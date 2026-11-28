@@ -502,6 +502,17 @@ func (s Service) continueSession(ctx context.Context, spec Spec) (Status, error)
 	if err != nil {
 		return Status{}, err
 	}
+	root, lease, claimErr := s.lockWorkspaceWriter(ctx, binding.Directory)
+	if claimErr == nil {
+		defer lease()
+		claimErr = s.workspaceWriterReady(root)
+		if claimErr != nil {
+			if s.workspaceSessionRunning(ctx, root, claimErr) {
+				return Status{}, fmt.Errorf("SESSION_WORKSPACE_OCCUPIED")
+			}
+			claimErr = s.workspaceWriterReady(root)
+		}
+	}
 	if err = ctx.Err(); err != nil {
 		return Status{}, err
 	}
@@ -512,14 +523,15 @@ func (s Service) continueSession(ctx context.Context, spec Spec) (Status, error)
 	if err = writeJSON(filepath.Join(dir, "receipt.json"), receipt); err != nil {
 		return Status{}, err
 	}
-	lease, err := s.claimWorkspace(ctx, binding.Directory, spec.Key)
-	if err != nil {
-		if writeErr := writeJSON(filepath.Join(dir, "result.json"), workspaceClaimResult(err)); writeErr != nil {
+	if claimErr == nil {
+		claimErr = recordWorkspaceWriter(root, spec.Key)
+	}
+	if claimErr != nil {
+		if writeErr := writeJSON(filepath.Join(dir, "result.json"), workspaceClaimResult(claimErr)); writeErr != nil {
 			return Status{}, writeErr
 		}
 		return s.Status(spec.Key)
 	}
-	defer lease()
 	state.Binding, state.LaunchKey, state.State, state.Workspace = binding, spec.Key, "submitting", &workspace
 	if err = writeJSON(path, state); err != nil {
 		return Status{}, err

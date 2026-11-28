@@ -85,9 +85,12 @@ async def latest_job(store):
     )
 
 
-@pytest.mark.parametrize("crash_during_retry", [False, True])
+@pytest.mark.parametrize(
+    ("crash_during_retry", "busy_code"),
+    [(False, "SESSION_NOT_IDLE"), (True, "SESSION_WORKSPACE_OCCUPIED")],
+)
 async def test_busy_followup_survives_restart_and_returns_only_its_own_result(
-    store, followup, crash_during_retry
+    store, followup, crash_during_retry, busy_code
 ):
     runtime, executor, task, old = followup
     busy, launches = True, []
@@ -96,7 +99,7 @@ async def test_busy_followup_survives_restart_and_returns_only_its_own_result(
         if sub == "launch":
             launches.append(spec)
             if busy:
-                raise DomainError("SESSION_NOT_IDLE")
+                raise DomainError(busy_code)
             return {"state": "running", "session": "original-session"}
         assert sub == "status"
         return {
