@@ -19,6 +19,7 @@ export type SwarmSnapshot = {
   mainModelWait?: { retryAtMs: number } | null
   mainState?: string; paused: boolean; archived: boolean; state: SwarmState; target: { projectId?: string; directory?: string }
   sessionIds?: string[]
+  currentMemberIds?: string[] | null
   currentWorkIds?: string[] | null
   teamMemory?: { available: boolean; content?: string; sha256?: string; source: string; updatedMs?: number | null; author?: string | null; errorCode?: string }
   memberProtocol?: number; members?: SwarmMember[]

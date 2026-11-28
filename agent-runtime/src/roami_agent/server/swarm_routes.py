@@ -294,7 +294,7 @@ def mount_swarm_routes(app, runtime):
     async def swarm_events(
         sid: str, request: Request, owner: Owner, after: int = Query(default=0, ge=0)
     ):
-        initial = await runtime.swarms.snapshot(owner, sid)
+        initial = await runtime.swarms.snapshot(owner, sid, include_memory=False)
 
         async def stream():
             cursor = after
@@ -304,7 +304,7 @@ def mount_swarm_routes(app, runtime):
                 while not await request.is_disconnected():
                     if needs_snapshot:
                         changed.clear()
-                        value = await runtime.swarms.snapshot(owner, sid)
+                        value = await runtime.swarms.snapshot(owner, sid, include_roster=True)
                     needs_snapshot = False
                     if value["sequence"] > cursor:
                         cursor = value["sequence"]

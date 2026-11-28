@@ -75,3 +75,18 @@ it('preserves unassigned member identities and rejects duplicate role bindings',
   expect(duplicate.current).toEqual([])
   expect(duplicate.unbound).toHaveLength(2)
 })
+
+it('uses current snapshot bindings while workspace role labels are stale or absent', () => {
+  const data = snapshot(); data.target.projectId = 'project'
+  data.members!.push({ ...member, id: 'replacement', name: 'Current Writer', workId: null })
+  data.currentMemberIds = ['replacement']
+  const roles = [{ id: 'writer', name: 'Content', duty: 'Write', executor: 'codex', memberId: 'role' }]
+  for (const labels of [roles, undefined]) {
+    const result = swarmRoleMembers(data, labels, 'project')
+    expect(result.current.map(member => member.id)).toEqual(['replacement'])
+    expect(result.historical.map(member => member.id)).toEqual(['role'])
+  }
+  data.currentMemberIds = null
+  expect(swarmRoleMembers(data, roles, 'project')).toMatchObject({ unavailable: true, members: [], current: [], historical: [] })
+  expect(swarmRoleMembers(data).current).toHaveLength(2)
+})

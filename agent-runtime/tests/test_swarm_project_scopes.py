@@ -1,13 +1,18 @@
 """Project names, receipts and Main messages share one durable scope."""
 
 import asyncio
+import json
+from contextlib import aclosing
+from types import SimpleNamespace
 
 import pytest
+from fastapi import FastAPI
 
 from roami_agent.conversation.transcript import Conversations
 from roami_agent.dispatch.swarm_plans import SwarmPlans
 from roami_agent.dispatch.tasks import Tasks
 from roami_agent.protocol.errors import DomainError
+from roami_agent.server.swarm_routes import mount_swarm_routes
 from roami_agent.storage.database import row
 from roami_agent.storage.swarm_repository import apply_current_work
 from roami_okr.identity import home_exclusions
@@ -145,12 +150,26 @@ async def test_swarm_status_counts_confirmed_current_work_and_keeps_history(scop
     assert value["work"] == old["work"]
     assert value["posts"] == old["posts"]
     assert value["mainConversationId"] == old["mainConversationId"]
+
+    app = FastAPI()
+    mount_swarm_routes(app, SimpleNamespace(swarms=swarms, db=swarms.db))
+    events = next(route.endpoint for route in app.routes if route.path == "/v1/swarms/{sid}/events")
+
+    async def connected():
+        return False
+
+    stream = await events(sid, SimpleNamespace(is_disconnected=connected), "alice", after=0)
+    async with aclosing(stream.body_iterator) as body:
+        line = (await asyncio.wait_for(anext(body), timeout=1)).splitlines()[1]
+        update = json.loads(line.removeprefix("data: "))["payload"]
+    assert update == value
+
     roster[historical["id"]] = "native"
     index = {value["id"]: value for value in await swarms.list("alice")}
     assert index[sid]["state"] == "blocked"
     assert len(index[sid]["currentWorkIds"]) == 2
     assert "currentWorkIds" not in index[general["id"]]
-    assert looked_up == ["project-a", "project-a"]
+    assert looked_up == ["project-a", "project-a", "project-a"]
 
     running = index[sid]
     running["work"][0]["state"] = "running"

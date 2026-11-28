@@ -724,6 +724,28 @@ it('does not expose a different project group behind configured role bindings', 
   expect(test.api).not.toHaveBeenCalled()
 })
 
+it('updates the project roster when an event changes only the confirmed membership', () => {
+  const members = [
+    { id: 'first', swarm_id: 'sw-one', name: 'First role', executor: 'codex', dutyPreview: '', workId: null, taskId: null, taskRevision: null, state: 'idle', memoryPath: '', roundCount: 1 },
+    { id: 'second', swarm_id: 'sw-one', name: 'Second role', executor: 'codex', dutyPreview: '', workId: null, taskId: null, taskRevision: null, state: 'idle', memoryPath: '', roundCount: 1 },
+  ]
+  test.data = { ...snapshot(), target: { projectId: 'project' }, memberProtocol: 1, members, currentMemberIds: ['first'] }
+  const back = vi.fn(), open = vi.fn()
+  const view = () => <ManagedSwarm id="sw-one" projectId="project" onBack={back} openTerm={open} />
+  const { rerender } = render(view())
+  const directory = screen.getByRole('navigation', { name: 'swarm.conversation.list' })
+  const current = () => Array.from(directory.querySelectorAll(':scope > button'), button => button.getAttribute('aria-label'))
+  expect(current()).toEqual(['swarm.managed.tab.chat', 'Main', 'First role'])
+  test.data = { ...test.data, currentMemberIds: ['second'] }
+  rerender(view())
+  expect(current()).toEqual(['swarm.managed.tab.chat', 'Main', 'Second role'])
+  test.data = { ...test.data, currentMemberIds: null }
+  rerender(view())
+  expect(current()).toEqual(['swarm.managed.tab.chat', 'Main'])
+  expect(screen.getByText('swarm.member.registryUnavailable').getAttribute('role')).toBe('status')
+  expect(screen.getByRole('button', { name: 'agent.retry' })).toBeTruthy()
+})
+
 it('puts Group before Main, then the current members', () => {
   render(<ManagedSwarm id="sw-one" embedded onBack={vi.fn()} openTerm={vi.fn()} />)
   const buttons = within(screen.getByRole('navigation', { name: 'swarm.conversation.list' })).getAllByRole('button')
