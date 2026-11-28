@@ -4282,10 +4282,10 @@ const zhCN = {
   // 行动卡（14 §5.2）
   'overview.cardWaiting': '等待输入',
   'overview.cardUnfinished': '待收尾',
-  'overview.cardSwarm': '蜂群待解锁',
+  'overview.cardSwarm': '蜂群待处理',
   'overview.cardWaitingDesc': '会话正在等待你的输入',
   'overview.cardUnfinishedDesc': '分支已可合并或工作区待清理，去项目页收尾',
-  'overview.cardSwarmDesc': '{count} 名成员在等依赖完成',
+  'overview.cardSwarmDesc': '{count} 项任务需要处理',
   'overview.cardGoSession': '进入会话',
   'overview.viewAllN': '查看全部 {count} 项',
   'agent.memorySource.message': "对话内容",

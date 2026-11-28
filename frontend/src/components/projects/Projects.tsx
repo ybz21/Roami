@@ -12,7 +12,7 @@ import { useSettingsDraft } from '../settings/settings-draft'
 import { useNativeSessionList } from '../sessions/native-session-list'
 import { closeSession, sendSessionPrompt, sessionActionError } from '../sessions/session-actions'
 import { refreshSessionLists } from '../sessions/native-session-list'
-import { mergeProjectSessions, mergeWorktreeSessions } from './project-list/project-sessions'
+import { independentProjectSessions, mergeProjectSessions, mergeWorktreeSessions } from './project-list/project-sessions'
 import { nativeSessionId, nativeSessionRecord } from '../sessions/session-record'
 import { useRegisteredAgents } from '../../agent-registry'
 import { agentName, useAgentKinds, type AgentKind } from '../../agent-kind'
@@ -341,7 +341,7 @@ export default function Projects({ openTerm, closeTerm, initialKey, activeTerm, 
       <style>{PRJ_CSS + NEEDS_CSS + CARD_CSS + RAIL_CSS + SESSION_ACTIVITY_CSS}</style>
       {initialKey
         ? <ProjectHome proj={displayed.projects.find((x) => x.key === initialKey)} allProjects={displayed.projects} loaded={loaded} openTerm={openTerm} closeTerm={closeTerm} refresh={load} activeTerm={activeTerm} swarm={projectSwarms?.find(team => team.projectId === initialKey)} />
-        : <ProjectList data={displayed} loaded={loaded} openTerm={openTerm} refresh={load} />}
+        : <ProjectList data={displayed} loaded={loaded} openTerm={openTerm} refresh={load} projectSwarms={projectSwarms} />}
     </>
   )
 }
@@ -457,9 +457,10 @@ export function NewProjectModal({ open, onClose, onCreated, inline = false }: { 
 // ①问候+状态条 ②「需要你」行动条 ③工具条(sticky) ④项目卡栅格 ⑤安静/散会话 ⑥最近活动轨
 // 数据只有一条 GET /projects（+ /swarms 投影、/activity 右轨）——绿点/黄点/agent 品牌标
 // 后端一趟进程树扫描就算好了，前端不再逐会话探测（18 §9）。
-function ProjectList({ data, loaded, openTerm, refresh }: {
+function ProjectList({ data: source, loaded, openTerm, refresh, projectSwarms }: {
   data: { projects: Proj[]; loose: ProjSession[]; overview: OverviewItem[] | null }; loaded: boolean
   openTerm: (n: string) => void; refresh: () => void
+  projectSwarms?: ProjectSwarm[] | null
 }) {
   const { t } = useI18n()
   const [newOpen, setNewOpen] = useState(false)
@@ -471,7 +472,19 @@ function ProjectList({ data, loaded, openTerm, refresh }: {
   })
   const changeSort = (v: ProjSort) => { setSortBy(v); try { localStorage.setItem(SORT_KEY, v) } catch {} }
 
-  const swarms = useSwarmProjection(data.projects)
+  const projectTeams = useMemo(() => new Map(projectSwarms?.map(team => [team.projectId, team])), [projectSwarms])
+  const data = useMemo(() => {
+    const sessionIds = new Map(projectSwarms?.map(team => [team.projectId, new Set(team.sessionIds)]))
+    return {
+      ...source,
+      projects: source.projects.map(project => {
+        const ids = sessionIds.get(project.key)
+        return ids ? independentProjectSessions(project, ids, source.overview) : project
+      }),
+      overview: source.overview?.filter(item => !sessionIds.get(item.projectKey || '')?.has(item.name)) ?? null,
+    }
+  }, [source, projectSwarms])
+  const swarms = useSwarmProjection(data.projects, projectTeams)
   const acts = useRecentActivity(data.projects)
 
   // 搜索 + 筛选（14 §6.1）：项目一多，「哪些还欠着事」比「一共有几个」有用得多
@@ -528,10 +541,15 @@ function ProjectList({ data, loaded, openTerm, refresh }: {
 
   // 行动队列与状态条：跨项目，不吃搜索/筛选（它们只作用于下面的栅格）
   const goProject = (key: string) => { location.hash = '#/projects/' + encodeURIComponent(key) }
-  const goSwarm = (name: string) => { location.hash = '#/swarm/' + encodeURIComponent(name) }
+  const goSwarm = (name: string) => {
+    const team = projectSwarms?.find(item => item.id === name)
+    const path = team ? projectSwarmPath(team.projectId) : 'swarm/' + encodeURIComponent(name)
+    const query = getHashParams().toString()
+    location.hash = '#/' + path + (query ? '?' + query : '')
+  }
   const cards = useMemo(
     () => buildNeedCards(data.projects, swarms, t, { openTerm, goProject, goSwarm }),
-    [data.projects, swarms, t])
+    [data.projects, swarms, t, projectSwarms])
   // 计数走后端的全量字段：top 只有三行，拿它数会漏掉第 4 个以后的会话（#186 的账）
   const stats = {
     running: data.overview ? data.overview.filter((item) => item.running).length : data.projects.reduce((n, p) => n + runningCount(p), 0),
@@ -555,7 +573,7 @@ function ProjectList({ data, loaded, openTerm, refresh }: {
   }
 
   const card = (p: Proj, i: number) => (
-    <ProjectCard key={p.key} p={p} swarms={swarms} index={i} openTerm={openTerm} refresh={refresh} />
+    <ProjectCard key={p.key} p={p} swarms={swarms} projectSwarm={projectTeams.get(p.key)} index={i} openTerm={openTerm} refresh={refresh} />
   )
 
   return (

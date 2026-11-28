@@ -51,6 +51,24 @@ async def operation(settings, pid, action, payload=None):
     return value
 
 
+async def confirmed_swarm_roster(settings, pid):
+    roster = await request(settings, ["project", "okr", "roster", project_id(pid)])
+    if roster is None:
+        return None
+    if (
+        not isinstance(roster, dict)
+        or roster.get("projectId") != pid
+        or not isinstance(roster.get("swarmId"), str)
+        or not isinstance(roster.get("members"), dict)
+        or any(
+            not member_id or not isinstance(executor, str) or not executor
+            for member_id, executor in roster["members"].items()
+        )
+    ):
+        raise DomainError("PROJECT_OKR_UNAVAILABLE", 503)
+    return roster
+
+
 async def bound_project(database, binding):
     if binding.get("taskId") or binding.get("executionRunId") or binding.get("role") == "worker":
         raise DomainError("PROJECT_OKR_MAIN_REQUIRED", 403)

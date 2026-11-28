@@ -1,4 +1,5 @@
 import type { SessionAgent as AgentKind } from '../../sessions/session-record'
+import type { SwarmState } from '../../swarm/swarm-protocol'
 // 项目列表页的读模型 —— 全部来自 GET /projects 一条接口（18 设计 §9）。
 // 会话的 running/waiting/agent/tail 由后端一趟进程树扫描算好，前端不再逐会话探测。
 
@@ -33,6 +34,7 @@ export type Proj = {
 // 受管蜂群目录在项目上的投影。
 export type ProjSwarm = {
   name: string; label?: string; projKey: string; projName: string
+  state?: SwarmState
   total: number; inProj: number; pending: number
 }
 

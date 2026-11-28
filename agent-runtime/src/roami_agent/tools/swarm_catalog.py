@@ -63,7 +63,7 @@ def register_swarm_tools(
         return value
 
     async def status(args, binding):
-        info = await swarms.snapshot(binding["owner"], args["swarmId"])
+        info = await swarms.snapshot(binding["owner"], args["swarmId"], include_roster=True)
         if binding.get("taskId"):
             if not any(item["task_id"] == binding["taskId"] for item in info["work"]):
                 raise DomainError("SWARM_MEMBER_REQUIRED", 403)

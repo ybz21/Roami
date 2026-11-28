@@ -36,7 +36,7 @@ export function buildNeedCards(
   for (const sw of swarms) {
     if (sw.pending <= 0) continue
     items.push({
-      key: 's' + sw.name, kind: 'swarm', proj: sw.projName, title: sw.name,
+      key: 's' + sw.name, kind: 'swarm', proj: sw.projName, title: sw.label || sw.name,
       desc: t('overview.cardSwarmDesc', { count: sw.pending }),
       action: t('project.swarm.board'), go: () => nav.goSwarm(sw.name),
     })

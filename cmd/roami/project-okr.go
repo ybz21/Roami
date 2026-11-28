@@ -45,6 +45,8 @@ Never probe a live write endpoint to discover its schema. A conflict requires re
 	switch action {
 	case "show":
 		method = "GET"
+	case "roster":
+		method, suffix = "GET", "/roster"
 	case "save":
 		method = "PUT"
 	case "sync":
@@ -124,7 +126,7 @@ Never probe a live write endpoint to discover its schema. A conflict requires re
 		}
 		body = json.RawMessage(content)
 	} else if *file != "" {
-		return fail(fmt.Errorf("show does not accept --file"))
+		return fail(fmt.Errorf("%s does not accept --file", action))
 	}
 	connection, err := connectAPI(*server)
 	if err != nil {

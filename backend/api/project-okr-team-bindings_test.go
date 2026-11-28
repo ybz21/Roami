@@ -87,6 +87,26 @@ func TestProjectOKRRoleBindingRoundTripAndOlderClient(t *testing.T) {
 	}
 }
 
+func TestProjectOKRSwarmRosterUsesConfirmedRoleBindings(t *testing.T) {
+	a, router, id, config, snapshot, file := roleBindingFixture(t)
+	writeBindingSnapshot(t, file, snapshot)
+	endpoint := "/projects/" + id + "/okr"
+	if got := projectOKRRequest(t, router, "GET", endpoint+"/roster", "", 200).Body.String(); got != `{"data":null}` {
+		t.Fatal(got)
+	}
+	projectOKRRequest(t, router, "PUT", endpoint, bindingConfigBody(t, config), 200)
+	entry, _ := a.Projects.Entry(id)
+	draft := `{"schemaVersion":1,"roles":[]}`
+	if err := os.WriteFile(filepath.Join(entry.Dir, ".roami/okr/agents/team.json"), []byte(draft), 0600); err != nil {
+		t.Fatal(err)
+	}
+	got := projectOKRRequest(t, router, "GET", endpoint+"/roster", "", 200).Body.String()
+	want := `{"data":{"projectId":"` + id + `","swarmId":"` + bindingSwarm + `","members":{"` + bindingMember + `":"codex"}}}`
+	if got != want {
+		t.Fatalf("GET roster = %s, want %s", got, want)
+	}
+}
+
 func TestProjectOKRRoleBindingRejectsForeignAmbiguousAndInvalidMembers(t *testing.T) {
 	for _, name := range []string{"foreign project", "session target", "foreign swarm", "foreign member", "archived", "legacy protocol", "missing member", "wrong executor", "duplicate member", "duplicate roles", "malformed member", "no team"} {
 		t.Run(name, func(t *testing.T) {

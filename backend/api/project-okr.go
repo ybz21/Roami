@@ -108,6 +108,19 @@ func (a *API) ProjectOKRGet(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"data": w})
 }
 
+func (a *API) ProjectOKRSwarmRoster(c *gin.Context) {
+	projectID, ok := a.okrProject(c)
+	if !ok {
+		return
+	}
+	roster, err := a.ProjectOKR.SwarmRoster(projectID)
+	if err != nil {
+		okrError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": roster})
+}
+
 func (a *API) ProjectOKROverview(c *gin.Context) {
 	if a.ProjectOKR == nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "OKR_UNAVAILABLE"})

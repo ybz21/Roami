@@ -323,7 +323,7 @@ func loadSnapshot(root *os.Root) (*confirmedSnapshot, error) {
 	return &snapshot, nil
 }
 
-func (s *Store) getFiles(projectID string) (*Workspace, error) {
+func (s *Store) getFiles(projectID string, decorate bool) (*Workspace, error) {
 	marked, err := s.marked(projectID)
 	if err != nil {
 		return nil, err
@@ -334,7 +334,7 @@ func (s *Store) getFiles(projectID string) (*Workspace, error) {
 			return nil, err
 		}
 		legacy, err := read(s.db, projectID)
-		if err != nil || legacy == nil {
+		if err != nil || legacy == nil || !decorate {
 			return legacy, err
 		}
 		return s.migrateFiles(projectID)
@@ -349,21 +349,24 @@ func (s *Store) getFiles(projectID string) (*Workspace, error) {
 			return nil, err
 		}
 		legacy, e := read(s.db, projectID)
-		if e != nil {
-			return nil, e
+		if e != nil || !decorate {
+			return legacy, e
 		}
 		if legacy != nil {
 			return s.migrateFiles(projectID)
 		}
 		return nil, nil
 	}
+	w := &snapshot.Workspace
+	w.ProjectID = projectID
+	if !decorate {
+		return w, nil
+	}
 	if !marked {
 		if _, err := s.db.Exec(`INSERT OR IGNORE INTO file_workspaces(project_id) VALUES(?)`, projectID); err != nil {
 			return nil, err
 		}
 	}
-	w := &snapshot.Workspace
-	w.ProjectID = projectID
 	if err := s.decorateConfirmed(root, w, snapshot.DashboardBundle); err != nil {
 		return nil, err
 	}
