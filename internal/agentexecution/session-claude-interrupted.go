@@ -59,8 +59,17 @@ func claudeInterruptedEvidence(binding SessionBinding, turn, promptHash string, 
 	if err != nil || !os.SameFile(info, opened) {
 		return nil, "", nil
 	}
+	result, digest, completed := readClaudeInterruptedEvidence(binding, turn, promptHash, since, file)
+	after, err := file.Stat()
+	if result == nil || err != nil || !os.SameFile(info, after) || after.Size() != info.Size() || !after.ModTime().Equal(info.ModTime()) {
+		return nil, "", nil
+	}
+	return result, digest, completed
+}
+
+func readClaudeInterruptedEvidence(binding SessionBinding, turn, promptHash string, since int64, input io.Reader) (*Result, string, map[string]int64) {
 	digest := sha256.New()
-	decoder := json.NewDecoder(io.TeeReader(io.LimitReader(file, (64<<20)+1), digest))
+	decoder := json.NewDecoder(io.TeeReader(io.LimitReader(input, (64<<20)+1), digest))
 	matched, terminal, compact := false, false, false
 	companions := newClaudeCompanions(binding)
 	reachable, pending, completed := map[string]bool{}, map[string]bool{}, map[string]int64{}
@@ -202,8 +211,7 @@ func claudeInterruptedEvidence(binding SessionBinding, turn, promptHash string, 
 		}
 		companions.observe(record, blocks)
 	}
-	after, err := file.Stat()
-	if !matched || !terminal || !companions.settled() || err != nil || !os.SameFile(info, after) || after.Size() != info.Size() || !after.ModTime().Equal(info.ModTime()) {
+	if !matched || !terminal || !companions.settled() {
 		return nil, "", nil
 	}
 	for _, stamp := range completed {
