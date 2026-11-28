@@ -40,17 +40,22 @@ func (s Service) claudePickerTarget(ctx context.Context, id string, settings []b
 }
 
 func claudePickerCatalogModel(gateway claudeGatewayCatalog, id string) (claudePickerModel, error) {
+	model, exists := claudePickerModels(gateway)[id]
+	if !exists {
+		return claudePickerModel{}, claudePickerUnavailable
+	}
+	return model, nil
+}
+
+func claudePickerModels(gateway claudeGatewayCatalog) map[string]claudePickerModel {
 	hidden := catalog.HiddenGatewayMembers(gateway.Models)
-	var selected claudePickerModel
+	models := make(map[string]claudePickerModel, len(gateway.Models))
 	visibleLabels := map[string]int{}
 	for _, model := range gateway.Models {
 		if !model.IsEnabled() || model.HiddenAtGateway(hidden) {
 			continue
 		}
 		visibleLabels[model.Name]++
-		if model.ID != id {
-			continue
-		}
 		wire := model.GatewayAlias
 		if wire == "" {
 			wire = gateway.QualifiedModelIDs[model.ID]
@@ -58,12 +63,14 @@ func claudePickerCatalogModel(gateway claudeGatewayCatalog, id string) (claudePi
 		if wire == "" {
 			wire = model.ID
 		}
-		selected = claudePickerModel{Display: model.Name, NativeID: agentproviders.ClaudeGatewayModelID(wire)}
+		models[model.ID] = claudePickerModel{Display: model.Name, NativeID: agentproviders.ClaudeGatewayModelID(wire)}
 	}
-	if selected.Display == "" || visibleLabels[selected.Display] != 1 || strings.ContainsAny(selected.Display+selected.NativeID, "\r\n\t`") {
-		return claudePickerModel{}, claudePickerUnavailable
+	for id, model := range models {
+		if model.Display == "" || visibleLabels[model.Display] != 1 || strings.ContainsAny(model.Display+model.NativeID, "\r\n\t`") {
+			delete(models, id)
+		}
 	}
-	return selected, nil
+	return models
 }
 
 const claudeModelSessionOnlyHint = "s to use this session only · Enter to save · Esc to cancel"

@@ -24,7 +24,7 @@ func claudeHooks(command string) map[string]any {
 	return map[string]any{"hooks": hooks}
 }
 
-// PrepareClaude scopes callbacks and an optional classifier model to one invocation.
+// PrepareClaude scopes callbacks and Gateway model settings to one invocation.
 func PrepareClaude(ctx context.Context, options SessionOptions) ([]string, error) {
 	for _, path := range []string{options.Executable, options.Directory, options.DataDir} {
 		if !filepath.IsAbs(path) {
@@ -56,6 +56,13 @@ func PrepareClaude(ctx context.Context, options SessionOptions) ([]string, error
 			"CLAUDE_CODE_AUTO_MODE_MODEL":  options.ClaudeClassifierModel,
 			"CLAUDE_CODE_AUTO_MODE_SERVER": "0",
 		}
+	}
+	if len(options.ClaudeCompactWindows) > 0 {
+		models := make(map[string]map[string]int, len(options.ClaudeCompactWindows))
+		for model, window := range options.ClaudeCompactWindows {
+			models[model] = map[string]int{"autoCompactWindow": window}
+		}
+		config["modelSettings"] = models
 	}
 	settings, err := json.Marshal(config)
 	if err != nil {
