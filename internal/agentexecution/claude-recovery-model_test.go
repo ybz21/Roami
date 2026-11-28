@@ -50,10 +50,21 @@ func TestClaudeRecoveryUsesSavedFreeModelWithoutWritingProviderSettings(t *testi
 		}
 		switch req.URL.Path {
 		case "/v1/model-gateway/models":
+			windows := map[string]int{}
+			for _, route := range req.URL.Query()["contextRoute"] {
+				switch route {
+				case selected:
+					windows[route] = 262144
+				case "quota-model":
+					windows[route] = 2000000
+				default:
+					t.Errorf("unexpected context lookup for %q", route)
+				}
+			}
 			rows := []directory.Row{
-				{ID: selected, Configured: true, Enabled: true, Pricing: "confirmed-free", MinKnownContext: 262144},
+				{ID: selected, Configured: true, Enabled: true, Pricing: "confirmed-free", MinKnownContext: windows[selected]},
 				{ID: "metered", Configured: true, Enabled: true, Pricing: "metered"},
-				{ID: "quota-model", Configured: true, Enabled: true, Pricing: "unknown", ContextWindow: 2000000},
+				{ID: "quota-model", Configured: true, Enabled: true, Pricing: "unknown", ContextWindow: windows["quota-model"]},
 				{ID: "unconfigured", Enabled: true, Pricing: "confirmed-free"},
 				{ID: "hidden", Configured: true, Enabled: true, GatewayHidden: true, Pricing: "confirmed-free"},
 				{ID: "disabled", Configured: true, Pricing: "free-only", FreeOnly: true},

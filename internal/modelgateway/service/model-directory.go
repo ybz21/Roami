@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ybz21/Roami/internal/agentproviders"
+	modelcatalog "github.com/ybz21/Roami/internal/modelgateway/catalog"
 	"github.com/ybz21/Roami/internal/modelgateway/directory"
 	"github.com/ybz21/Roami/internal/modelgateway/httpapi"
 	"github.com/ybz21/Roami/internal/modelgateway/routing"
@@ -134,6 +135,81 @@ func (s *CatalogStore) directoryRows(catalog ModelCatalog, all bool) []directory
 	}
 	return directory.Build(catalog.Models, catalog.Sources, details, pluginFree, pricing.Pricing, all)
 }
+
+func contextRouteSources(catalog ModelCatalog, routes []string) []ModelSource {
+	models := make(map[string]CatalogModel, len(catalog.Models))
+	for _, model := range catalog.Models {
+		models[model.ID] = model
+	}
+	hidden := modelcatalog.HiddenGatewayMembers(catalog.Models)
+	visited, sourceIDs := map[string]bool{}, map[string]bool{}
+	var visit func(CatalogModel)
+	visit = func(model CatalogModel) {
+		if visited[model.ID] || !model.IsEnabled() {
+			return
+		}
+		visited[model.ID] = true
+		for _, candidate := range model.Candidates {
+			if candidate.SourceID == groupSource {
+				if member, exists := models[candidate.Model]; exists {
+					visit(member)
+				}
+			} else {
+				sourceIDs[candidate.SourceID] = true
+			}
+		}
+	}
+	for _, route := range routes {
+		if model, exists := models[route]; exists && !model.HiddenAtGateway(hidden) {
+			visit(model)
+		}
+	}
+	sources := make([]ModelSource, 0, len(sourceIDs))
+	for _, source := range catalog.Sources {
+		if sourceIDs[source.ID] {
+			sources = append(sources, source)
+		}
+	}
+	return sources
+}
+
+func (h *Handler) refreshModelDirectory(ctx context.Context, revision string, sources []ModelSource, force bool) []string {
+	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	var wait sync.WaitGroup
+	var mu sync.Mutex
+	failures := []string{}
+	gate := make(chan struct{}, 4)
+	for _, source := range sources {
+		wait.Add(1)
+		go func(source ModelSource) {
+			defer wait.Done()
+			failed := false
+			select {
+			case gate <- struct{}{}:
+				defer func() { <-gate }()
+				if !force {
+					failed = h.routingSourceDirectory(ctx, source, revision).Problem != ""
+				} else if _, details, err := h.fetchSourceModels(ctx, source); err != nil {
+					failed = true
+				} else {
+					h.Catalog.rememberSourceDetails(source, revision, details)
+				}
+			case <-ctx.Done():
+				failed = true
+			}
+			if failed {
+				mu.Lock()
+				failures = append(failures, source.ID)
+				mu.Unlock()
+			}
+		}(source)
+	}
+	wait.Wait()
+	sort.Strings(failures)
+	return failures
+}
+
 func (h *Handler) modelDirectoryManagement(w http.ResponseWriter, r *http.Request) bool {
 	if r.URL.Path != "/v1/model-gateway/models" {
 		return false
@@ -150,50 +226,24 @@ func (h *Handler) modelDirectoryManagement(w http.ResponseWriter, r *http.Reques
 	s.mu.Lock()
 	catalog := s.snapshot()
 	s.mu.Unlock()
+	query := r.URL.Query()
 	failures := []string{}
-	if r.URL.Query().Get("refresh") == "true" {
-		ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
-		defer cancel()
-		var wait sync.WaitGroup
-		var mu sync.Mutex
-		gate := make(chan struct{}, 4)
-		for _, source := range catalog.Sources {
-			wait.Add(1)
-			go func(source ModelSource) {
-				defer wait.Done()
-				select {
-				case gate <- struct{}{}:
-					defer func() { <-gate }()
-				case <-ctx.Done():
-					mu.Lock()
-					failures = append(failures, source.ID)
-					mu.Unlock()
-					return
-				}
-				_, details, err := h.fetchSourceModels(ctx, source)
-				if err != nil {
-					mu.Lock()
-					failures = append(failures, source.ID)
-					mu.Unlock()
-				} else {
-					s.rememberSourceDetails(source, catalog.Revision, details)
-				}
-			}(source)
-		}
-		wait.Wait()
-		sort.Strings(failures)
+	if query.Get("refresh") == "true" {
+		failures = h.refreshModelDirectory(r.Context(), catalog.Revision, catalog.Sources, true)
+	} else if routes := query["contextRoute"]; len(routes) != 0 {
+		failures = h.refreshModelDirectory(r.Context(), catalog.Revision, contextRouteSources(catalog, routes), false)
 	}
-	rows := s.directoryRows(catalog, r.URL.Query().Get("all") == "true")
+	rows := s.directoryRows(catalog, query.Get("all") == "true")
 	filtered := []directory.Row{}
-	includeHidden := r.URL.Query().Get("includeHidden") == "true"
+	includeHidden := query.Get("includeHidden") == "true"
 	for _, row := range rows {
 		if row.GatewayHidden && !includeHidden {
 			continue
 		}
-		if r.URL.Query().Get("free") == "true" && !row.FreeOnly && row.Pricing != "confirmed-free" {
+		if query.Get("free") == "true" && !row.FreeOnly && row.Pricing != "confirmed-free" {
 			continue
 		}
-		if capability := r.URL.Query().Get("capability"); capability != "" && row.Capabilities[capability].Support != "supported" {
+		if capability := query.Get("capability"); capability != "" && row.Capabilities[capability].Support != "supported" {
 			continue
 		}
 		filtered = append(filtered, row)

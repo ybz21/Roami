@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 
@@ -42,10 +43,10 @@ func (s Service) claudeRecoveryGateway(ctx context.Context, model string) (strin
 }
 
 func (s Service) claudeGateway(ctx context.Context, model string, allowMetered bool) (claudeGatewayCatalog, error) {
-	return s.claudeGatewayRoutes(ctx, allowMetered, model)
+	return s.claudeGatewayRoutes(ctx, allowMetered, false, model)
 }
 
-func (s Service) claudeGatewayRoutes(ctx context.Context, allowMetered bool, requested ...string) (claudeGatewayCatalog, error) {
+func (s Service) claudeGatewayRoutes(ctx context.Context, allowMetered, loadContextWindows bool, requested ...string) (claudeGatewayCatalog, error) {
 	unavailable := errors.New("SESSION_RECOVERY_MODEL_NOT_AVAILABLE")
 	for _, model := range requested {
 		if !catalog.ValidID(model) {
@@ -70,8 +71,15 @@ func (s Service) claudeGatewayRoutes(ctx context.Context, allowMetered bool, req
 		} `json:"data"`
 	}
 	path := "/v1/model-gateway/models"
+	query := url.Values{}
 	if !allowMetered {
-		path += "?free=true"
+		query.Set("free", "true")
+	}
+	if loadContextWindows {
+		query["contextRoute"] = requested
+	}
+	if len(query) != 0 {
+		path += "?" + query.Encode()
 	}
 	if err := recoveryGatewayRead(ctx, client, path, &models); err != nil {
 		return claudeGatewayCatalog{}, err
@@ -123,7 +131,7 @@ func validateClassifierLaunch(spec Spec) error {
 }
 
 func (s Service) claudeLaunchRoutes(ctx context.Context, spec Spec, binding SessionBinding) (claudeScopedRoutes, error) {
-	gateway, err := s.claudeGatewayRoutes(ctx, spec.AllowMetered, spec.Model, spec.ClassifierModel)
+	gateway, err := s.claudeGatewayRoutes(ctx, spec.AllowMetered, true, spec.Model, spec.ClassifierModel)
 	if err != nil {
 		return claudeScopedRoutes{}, err
 	}
@@ -187,7 +195,7 @@ func recoveryGatewayRead(ctx context.Context, client *http.Client, path string, 
 }
 
 func (s Service) claudeRecoveryModel(ctx context.Context, model string, binding SessionBinding) (claudeScopedRoutes, error) {
-	gateway, err := s.claudeGateway(ctx, model, false)
+	gateway, err := s.claudeGatewayRoutes(ctx, false, true, model)
 	if err != nil {
 		return claudeScopedRoutes{}, err
 	}
