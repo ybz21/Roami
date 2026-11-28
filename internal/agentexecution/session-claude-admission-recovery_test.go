@@ -1,6 +1,8 @@
 package agentexecution
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -15,6 +17,7 @@ func TestClaudeRecoveryUsesBoundGatewayRefusalAndIdleCommandReceipts(t *testing.
 		"wrong receipt", "wrong finish", "wrong source digest", "wrong model", "partial exit",
 		"foreign directory", "foreign provider", "new work", "no idle proof",
 		"passive records without exit", "passive records without idle", "foreign passive record", "model without exit",
+		"verified model change and exit", "unverified model change", "changed verified receipt", "foreign selection receipt",
 	} {
 		t.Run(name, func(t *testing.T) {
 			binding, path, launch, prompt := reportFixture(t)
@@ -75,6 +78,28 @@ func TestClaudeRecoveryUsesBoundGatewayRefusalAndIdleCommandReceipts(t *testing.
 				records = append(records, local("model", "<local-command-stdout>Set model to `free` and saved as your default for new sessions\x1b[2m\x1b[22m\n\x1b[2m     ANTHROPIC_MODEL is set to \x1b[22m`existing-main`\x1b[2m — new sessions use that while it is set\x1b[22m</local-command-stdout>")...)
 			case "wrong model":
 				records = append(records, local("model", "<local-command-stdout>Set model to `different` and saved as your default for new sessions</local-command-stdout>")...)
+			case "verified model change and exit", "unverified model change", "changed verified receipt", "foreign selection receipt":
+				prefix, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				records = append(records, map[string]any{"type": "file-history-snapshot"})
+				records = append(records, local("model", "<local-command-stdout>Set model to `Scoped Model` for this session only</local-command-stdout>")...)
+				writeReportRecords(t, path, records)
+				updated, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				digest := sha256.Sum256(updated[len(prefix):])
+				if name != "unverified model change" {
+					state.SelectedModel = &ClaudeModelSelection{SessionID: binding.ID, ProviderID: binding.ProviderID, Proof: claudeModelProof{PromptID: "model", Digest: hex.EncodeToString(digest[:])}}
+				}
+				if name == "changed verified receipt" {
+					records[len(records)-1]["message"] = map[string]string{"content": "<local-command-stdout>Set model to `Other` for this session only</local-command-stdout>"}
+				}
+				if name == "foreign selection receipt" {
+					state.SelectedModel.SessionID = "another"
+				}
 			case "wrong receipt":
 				result.ErrorCode = "MODEL_ROUTE_NO_AVAILABLE_MEMBER"
 			case "wrong finish":
@@ -114,7 +139,7 @@ func TestClaudeRecoveryUsesBoundGatewayRefusalAndIdleCommandReceipts(t *testing.
 				state.EndedIdle = false
 			}
 			writeReportRecords(t, path, records)
-			want := name == "exact" || name == "exit" || name == "unchanged model and exit" || name == "saved same model and exit" || name == "passive records without exit"
+			want := name == "exact" || name == "exit" || name == "unchanged model and exit" || name == "saved same model and exit" || name == "passive records without exit" || name == "verified model change and exit"
 			if got := claudeAdmissionRecoveryProven(state, launch, result); got != want {
 				t.Fatalf("recovery accepted=%v, expected=%v", got, want)
 			}

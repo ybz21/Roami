@@ -229,9 +229,7 @@ func (s Service) providerRecovery(ctx context.Context, spec Spec, source provide
 			return Workspace{}, fmt.Errorf("SESSION_RECOVERY_TRANSCRIPT_UNAVAILABLE")
 		}
 	} else if result.ErrorCode == "CLAUDE_SESSION_INTERRUPTED" {
-		intent, ok := matchingClaudeInterrupt(dir, binding, state.TurnID, state.PromptHash)
-		terminal, evidence, _ := claudeInterruptedEvidence(binding, state.TurnID, state.PromptHash, intent.CreatedMS)
-		if !ok || terminal == nil || !nativeEvidenceDigest.MatchString(result.StopEvidence) || result.StopEvidence != evidence || result.FinishedMS != terminal.FinishedMS {
+		if !claudeInterruptedRecoveryProven(state, dir, result) {
 			return Workspace{}, fmt.Errorf("SESSION_RECOVERY_TRANSCRIPT_UNAVAILABLE")
 		}
 	} else if result.ErrorCode == "CLAUDE_MODEL_REQUEST_FAILED_AFTER_TOOLS" {

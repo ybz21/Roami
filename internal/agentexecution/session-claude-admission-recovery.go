@@ -39,7 +39,18 @@ func claudeToolFailureRecoveryProven(state sessionLifecycle, dir string, spec Sp
 	})
 }
 
-// A settled gateway refusal records the digest before local model and exit receipts.
+func claudeInterruptedRecoveryProven(state sessionLifecycle, dir string, result Result) bool {
+	intent, ok := matchingClaudeInterrupt(dir, state.Binding, state.TurnID, state.PromptHash)
+	if !ok {
+		return false
+	}
+	return verifyClaudeRecoveryPrefix(state, result, func(input io.Reader) bool {
+		terminal, digest, _ := readClaudeInterruptedEvidence(state.Binding, state.TurnID, state.PromptHash, intent.CreatedMS, input)
+		return terminal != nil && digest == result.StopEvidence && terminal.FinishedMS == result.FinishedMS
+	})
+}
+
+// Local receipts can follow the recorded stop without modifying its evidence.
 func verifyClaudeRecoveryPrefix(state sessionLifecycle, result Result, verify func(io.Reader) bool) bool {
 	if result.State != "failed" || !nativeEvidenceDigest.MatchString(result.StopEvidence) {
 		return false
@@ -59,7 +70,7 @@ func verifyClaudeRecoveryPrefix(state sessionLifecycle, result Result, verify fu
 		return false
 	}
 	offset, suffix := claudeRecoveryPrefix(file, info.Size(), result.StopEvidence)
-	if offset == 0 || !validClaudeAdmissionSuffix(suffix, binding, state) {
+	if offset == 0 || !validClaudeRecoverySuffix(suffix, binding, state, result.ErrorCode == "CLAUDE_SESSION_INTERRUPTED") {
 		return false
 	}
 	if !verify(io.NewSectionReader(file, 0, offset)) {
@@ -125,19 +136,20 @@ func claudeSameDefaultModelReceipt(value, model string) bool {
 	return ok && (value == "" || claudeModelDefaultNotice.MatchString(value))
 }
 
-func validClaudeAdmissionSuffix(suffix []byte, binding SessionBinding, state sessionLifecycle) bool {
+func validClaudeRecoverySuffix(suffix []byte, binding SessionBinding, state sessionLifecycle, interrupted bool) bool {
 	if len(suffix) == 0 {
 		return true
 	}
 	if !state.EndedIdle || suffix[len(suffix)-1] != '\n' {
 		return false
 	}
+	suffix = withoutVerifiedClaudeModelSelection(suffix, binding, state.SelectedModel)
 	decoder := json.NewDecoder(bytes.NewReader(suffix))
-	sawCommand, closed := false, false
+	requiresExit, closed := false, false
 	for {
 		var entry claudeAdmissionLocalRecord
 		if err := decoder.Decode(&entry); err == io.EOF {
-			return closed || !sawCommand
+			return closed || !requiresExit
 		} else if err != nil || entry.Sidechain || entry.Compact || entry.SessionID != "" && entry.SessionID != binding.ProviderID ||
 			entry.Cwd != "" && !claudeInputDirectory(binding, entry.Cwd) {
 			return false
@@ -146,7 +158,8 @@ func validClaudeAdmissionSuffix(suffix []byte, binding SessionBinding, state ses
 		case "file-history-snapshot", "last-prompt", "mode", "permission-mode", "atis-latch", "cost-state", "ai-title":
 			continue
 		case "system":
-			sawCommand = true
+			// Older Claude exits can leave bookkeeping only after a cancelled model picker.
+			requiresExit = requiresExit || !interrupted
 			var output claudeAdmissionLocalRecord
 			if closed || !entry.ownedBy(binding) || entry.Subtype != "local_command" || entry.Meta ||
 				entry.Run != nil || !claudeModelPickerCommand.MatchString(entry.Content) ||
@@ -161,7 +174,7 @@ func validClaudeAdmissionSuffix(suffix []byte, binding SessionBinding, state ses
 			if closed {
 				return false
 			}
-			sawCommand = true
+			requiresExit = true
 			command, output := claudeAdmissionLocalCommand(decoder, entry, binding)
 			switch {
 			case claudeLocalExitCommand.MatchString(command) && claudeLocalExitReceipt(output):
@@ -174,6 +187,27 @@ func validClaudeAdmissionSuffix(suffix []byte, binding SessionBinding, state ses
 			return false
 		}
 	}
+}
+
+// The model controller saves this digest only after verifying a session-only selection.
+func withoutVerifiedClaudeModelSelection(suffix []byte, binding SessionBinding, selected *ClaudeModelSelection) []byte {
+	if selected == nil || selected.SessionID != binding.ID || selected.ProviderID != binding.ProviderID || selected.Proof.PromptID == "" || !nativeEvidenceDigest.MatchString(selected.Proof.Digest) {
+		return suffix
+	}
+	expected, _ := hex.DecodeString(selected.Proof.Digest)
+	digest := sha256.New()
+	for rest := suffix; len(rest) != 0; {
+		length := bytes.IndexByte(rest, '\n') + 1
+		if length == 0 {
+			break
+		}
+		digest.Write(rest[:length])
+		rest = rest[length:]
+		if bytes.Equal(digest.Sum(nil), expected) {
+			return rest
+		}
+	}
+	return suffix
 }
 
 func claudeAdmissionLocalCommand(decoder *json.Decoder, caveat claudeAdmissionLocalRecord, binding SessionBinding) (string, string) {
