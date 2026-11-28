@@ -1,9 +1,76 @@
 package agentexecution
 
 import (
+	"bytes"
 	"encoding/json"
 	"testing"
 )
+
+func TestClaudeIdleAfterRefusedCompactionAndLocalDiagnostics(t *testing.T) {
+	const prefix = "{\"type\":\"assistant\",\"uuid\":\"stopped\"}\n"
+	binding := SessionBinding{ProviderID: "provider", Directory: "/project"}
+	parent := "stopped"
+	record := func(kind, id, body string, meta bool) map[string]any {
+		r := map[string]any{"type": kind, "uuid": id, "parentUuid": parent, "sessionId": binding.ProviderID, "cwd": binding.Directory, "isMeta": meta}
+		if kind == "user" {
+			r["promptId"] = "diagnosis"
+			r["message"] = map[string]any{"content": body}
+		} else {
+			r["subtype"], r["content"] = "local_command", body
+		}
+		parent = id
+		return r
+	}
+	records := []map[string]any{
+		{"type": "file-history-snapshot"},
+		record("user", "caveat", claudeLocalCommandCaveat, true),
+		record("user", "compact", "<command-name>/compact</command-name>\n <command-message>compact</command-message>\n <command-args>Keep the existing task</command-args>", false),
+		record("system", "failed", "<local-command-stderr>Error during compaction: API Error: 400 MODEL_HTTP_400</local-command-stderr>", false),
+		record("system", "context", "<command-name>/context</command-name>\n <command-message>context</command-message>\n <command-args></command-args>", false),
+		record("system", "output", "<local-command-stdout> \x1b[1mContext usage\x1b[22m\n report</local-command-stdout>", false),
+		record("user", "summary", "## Context Usage\n\n**Model:** roami-claude/free", true),
+	}
+	var transcript bytes.Buffer
+	transcript.WriteString(prefix)
+	for _, r := range records {
+		if err := json.NewEncoder(&transcript).Encode(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stopped := true
+	result := Result{State: "failed", ErrorCode: "CLAUDE_COMPACTION_INPUT_REJECTED",
+		StopEvidence: workspaceHash(prefix), InputStopped: &stopped, OutcomeKnown: &stopped}
+	state := sessionLifecycle{Binding: binding}
+	if !claudeModelIdleResult(result) || !claudeModelIdleTranscript(transcript.Bytes(), state, result) {
+		t.Fatal("settled refusal followed by complete local diagnostics did not establish idle")
+	}
+	for _, fault := range []struct{ name, from, to string }{
+		{"changed prefix", "\"stopped\"", "\"different\""},
+		{"changed provider", "\"provider\"", "\"different\""},
+		{"wrong parent", "\"parentUuid\":\"output\"", "\"parentUuid\":\"stopped\""},
+		{"new request", "\"user\"", "\"api-request\""},
+		{"real assistant work", "\"user\"", "\"assistant\""},
+		{"different command", "/context", "/rewind"},
+		{"successful compact", "API Error: 400 MODEL_HTTP_400", "Compacted"},
+		{"new user input", "**Model:** roami-claude/free", "do another task"},
+	} {
+		t.Run(fault.name, func(t *testing.T) {
+			changed := bytes.Replace(transcript.Bytes(), []byte(fault.from), []byte(fault.to), 1)
+			if bytes.Equal(transcript.Bytes(), changed) || claudeModelIdleTranscript(changed, state, result) {
+				t.Fatal("unproven idle accepted")
+			}
+		})
+	}
+	cut := bytes.LastIndex(bytes.TrimSuffix(transcript.Bytes(), []byte("\n")), []byte("\n"))
+	if claudeModelIdleTranscript(transcript.Bytes()[:cut+1], state, result) {
+		t.Fatal("partial context diagnostic accepted")
+	}
+	no := false
+	result.OutcomeKnown = &no
+	if claudeModelIdleResult(result) {
+		t.Fatal("unknown outcome accepted")
+	}
+}
 
 func TestClaudeIdleModelSelectionRequiresSameModelAndNoNewWork(t *testing.T) {
 	binding := SessionBinding{ProviderID: "provider", Directory: "/project"}

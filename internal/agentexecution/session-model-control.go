@@ -128,7 +128,16 @@ func (s Service) SelectClaudeModel(ctx context.Context, spec ModelSelectionSpec)
 		return ClaudeModelSelection{}, err
 	}
 	var state sessionLifecycle
-	if readJSON(statePath, &state) != nil || !claudeModelSelectionReady(binding, state) {
+	if readJSON(statePath, &state) != nil {
+		stateUnlock()
+		return ClaudeModelSelection{}, fmt.Errorf("SESSION_MODEL_SELECTION_ORIGIN_UNCONFIRMED")
+	}
+	if prepareErr == nil && state.State == "unknown" {
+		if normalized, _, ok := s.provenClaudeModelIdle(state); ok {
+			state = normalized
+		}
+	}
+	if !claudeModelSelectionReady(binding, state) {
 		stateUnlock()
 		return ClaudeModelSelection{}, fmt.Errorf("SESSION_MODEL_SELECTION_ORIGIN_UNCONFIRMED")
 	}
