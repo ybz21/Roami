@@ -45,13 +45,13 @@ export default function ManagedSwarm({ id, onBack, openTerm, embedded = false, p
   const taskList = useRef<HTMLUListElement>(null), taskScroll = useRef(0)
   const showWorkspace = (open: boolean) => { if (taskList.current) taskScroll.current = taskList.current.scrollTop; localStorage.setItem(sceneKey, open ? 'on' : 'off'); setSceneChoice(current => ({ ...current, [sceneKey]: open })) }
   const [memberDetail, setMemberDetail] = useState<string | null>(null)
-  const roster = useMemo(() => data ? swarmRoleMembers(data, roles, projectId) : null, [data?.members, data?.work, data?.memberProtocol, data?.id, data?.target.projectId, roles, projectId])
+  const roster = useMemo(() => data ? swarmRoleMembers(data, roles, projectId) : null, [data?.members, data?.work, data?.memberProtocol, data?.currentMemberIds, data?.id, data?.target.projectId, roles, projectId])
   const members = roster?.members || [], currentMembers = roster?.current || []
   const [includeHistory, setIncludeHistory] = useState(false)
   const filterKey = panelKey + ':tasks'
   const [taskFilter, setTaskFilter] = useState<SwarmTaskFilter>(() => { const saved = localStorage.getItem(filterKey); return swarmTaskFilters.includes(saved as SwarmTaskFilter) ? saved as SwarmTaskFilter : 'active' })
   const filterTasks = (value: SwarmTaskFilter) => { setTaskFilter(value); localStorage.setItem(filterKey, value); taskScroll.current = 0 }
-  const boardWork = data?.work.filter(work => !roster?.configured || includeHistory || currentMembers.some(member => member.work?.id === work.id)) || []
+  const boardWork = roster?.unavailable ? [] : data?.work.filter(work => !roster?.configured || includeHistory || currentMembers.some(member => member.work?.id === work.id)) || []
   const filteredWork = boardWork.filter(work => matchesSwarmTaskFilter(work, taskFilter))
   const [memoryOpen, setMemoryOpen] = useState(false), [teamOpen, setTeamOpen] = useState(false)
   const controlKey = useRef<{ action: string; revision: number; key: string } | null>(null)
@@ -82,9 +82,9 @@ export default function ManagedSwarm({ id, onBack, openTerm, embedded = false, p
   }
   if (!data && missing && projectId) return <LegacySwarmHistory projectId={projectId} onManage={onManage || onBack} />
   if (!data) return <div className="swarm-loading">{missing ? <><p role="alert">{t('swarm.managed.relinkTeam')}</p><button type="button" className="tt-act" onClick={onBack}>{t('swarm.managed.selectTeam')}</button></> : error ? <><p role="alert">{t('swarm.managed.unavailable')}</p><button type="button" className="tt-act" onClick={() => void refresh()}>{t('agent.retry')}</button></> : <Spin />}</div>
-  if (roster?.configured && (data.target.projectId !== projectId || data.memberProtocol !== 1)) return <p role="alert" className="swarm-stream-error">{t('swarm.member.registryUnavailable')}</p>
+  if (projectId && (data.target.projectId !== projectId || (roster?.configured && data.memberProtocol !== 1))) return <p role="alert" className="swarm-stream-error">{t('swarm.member.registryUnavailable')}</p>
   const inspectedMember = members.find(member => member.id === memberDetail)
-  const work = data.work.find(item => item.id === detail)
+  const work = roster?.unavailable ? undefined : data.work.find(item => item.id === detail)
   const openWork = (item: SwarmWork) => { setMemberDetail(null); setSelected(swarmMember(members, item.id)?.id || item.id); setDetail(item.id); switchTab('board'); showWorkspace(true) }
   const openChat = (requested: string) => { const id = swarmMember(members, requested)?.id || requested; setMemberDetail(null); setSelected(id); setRecipient(id); setDetail(null); setTeamOpen(false); onRecipientChange?.(id) }
   const view = <div className="swarm-work-detail">
@@ -115,7 +115,7 @@ export default function ManagedSwarm({ id, onBack, openTerm, embedded = false, p
       <div className="swarm-workbench-actions">{embedded && controls}{!phone && <button type="button" className="tt-act" aria-label={t('workspace.collapsePanel')} onClick={() => showWorkspace(false)}><CloseIcon /></button>}</div>
     </header>
     {tab === 'board' && !work && <div className="swarm-task-filters" role="group" aria-label={t('agent.task.filter.label')}>{swarmTaskFilters.map(value => <button type="button" key={value} aria-pressed={taskFilter === value} onClick={() => filterTasks(value)}>{t('agent.task.filter.' + value)}</button>)}</div>}
-    {tab === 'chat' ? studio : !phone && work ? view : !filteredWork.length ? <p className="swarm-note" role="status">{t(taskFilter === 'all' && !boardWork.length ? 'swarm.managed.planning' : 'agent.task.filter.empty')}</p> : <ul ref={taskList} className="swarm-task-list" aria-label={t('swarm.managed.tab.board')}>
+    {tab === 'chat' ? studio : roster?.unavailable ? null : !phone && work ? view : !filteredWork.length ? <p className="swarm-note" role="status">{t(taskFilter === 'all' && !boardWork.length ? 'swarm.managed.planning' : 'agent.task.filter.empty')}</p> : <ul ref={taskList} className="swarm-task-list" aria-label={t('swarm.managed.tab.board')}>
       {filteredWork.map(item => <li key={item.id}><button type="button" className="swarm-task-row" aria-pressed={detail === item.id} onClick={() => openWork(item)}><strong>{item.title}</strong><small>{swarmMember(members, item.id)?.name || item.member_name}</small><State state={item.state} /></button></li>)}
     </ul>}
   </div>
@@ -123,6 +123,7 @@ export default function ManagedSwarm({ id, onBack, openTerm, embedded = false, p
     {!embedded && <header className="tt-pagehead"><div className="swarm-page-identity">{!phone && <BackButton onClick={onBack} />}<h2>{data.name}</h2>{data.paused && !data.workPause && <span className="swarm-note">{t('swarm.managed.paused')}</span>}</div><div className="acts">{workControl}{controls}</div></header>}
     {(data.workPause || embedded && phone) && <div className="swarm-work-status">{data.workPause && <span role="status">{t(data.workPause.state === 'stopping' ? 'swarm.work.stoppingHint' : data.workPause.state === 'blocked' ? 'swarm.work.blockedHint' : 'swarm.work.paused')}</span>}{embedded && phone && workControl}</div>}
     {error && <div className="swarm-stream-error" role="status">{t('swarm.managed.reconnecting')}</div>}
+    {roster?.unavailable && <div className="tt-data-error" role="status">{t('swarm.member.registryUnavailable')} <button type="button" className="tt-act" onClick={() => void refresh()}>{t('agent.retry')}</button></div>}
     {data.archived && <p className="swarm-note">{t('swarm.managed.archived')}</p>}
 
     {(!memoryOpen || phone) && <>
