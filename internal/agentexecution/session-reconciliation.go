@@ -30,7 +30,7 @@ func (s Service) ReconcileSession(ctx context.Context, key string) (Status, erro
 	var previous Result
 	hasResult := false
 	if err = readJSON(filepath.Join(dir, "result.json"), &previous); err == nil {
-		if spec.Executor == "claude" && previous.State == "succeeded" && previous.InputStopped != nil && *previous.InputStopped && previous.OutcomeKnown != nil && *previous.OutcomeKnown {
+		if spec.Executor == "claude" && claudeModelIdleResult(previous) {
 			return s.reconcileClaudeModelIdle(ctx, key, receipt, previous)
 		}
 		if previous.Summary != "SESSION_SCOPE_CHANGED_STOPPED" || previous.InputStopped == nil || !*previous.InputStopped || previous.OutcomeKnown == nil || !*previous.OutcomeKnown || previous.State != "failed" || !nativeEvidenceDigest.MatchString(previous.StopEvidence) {
