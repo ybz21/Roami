@@ -61,4 +61,19 @@ Claude 把长输入包装成粘贴块时，宿主可能把开始回调归为 `SE
 
 中断对账复用已完成回合的图片说明校验。说明需要关联同一提示、同一提供者和同一工作目录内的成功图片读取，并匹配 Claude 原生的尺寸文本。工具配对、正式取消、稳定原始记录和进程停止证明共同决定目录能否交还。业务提交状态按平台回执核对。
 
+## Gateway 模型的会话级压缩窗口
+
+受管 Claude 使用 Gateway 模型别名时，会按别名推断上下文容量。Roami 宣传 Main 的原生
+`/context` 显示默认窗口 100 万 token。候选配置含 96 万 token 的 WorkBuddy 模型和
+26.2 万 token 的 Gemma 模型。聚合下游可能在压缩触发前拒绝输入。
+
+Gateway 保留单模型的 `contextWindow`，聚合另提供已知候选的最小上下文容量。运行时在
+已验证的 Gateway 配置中按原生模型 ID 传给 Claude 的 `modelSettings`。会话级设置保留
+用户已配置的更低窗口。缺少容量证据或低于 Claude 支持的最小压缩窗口时不填写该项。
+Gateway 保留现有选择策略和费用准入。原生会话保留现有钩子和审核模型设置。
+
+用 Claude Code 2.1.332 在隔离环境验证，`roami-claude/free` 的 `/context` 显示
+26.2 万 token 的自动压缩窗口。既有上下文超出可用容量的会话仍需独立核验原实例恢复。
+[Claude Code Gateway 模型上下文配置](https://code.claude.com/docs/en/model-config#correct-the-window-for-a-gateway-or-custom-model-id)
+
 已用生产原始记录只读复验，核对同一回合的中断时刻、98 个成对工具结果和原生进程停止证明。专项也覆盖关联错误、任意文本、缺少图片结果、其他工具和未结束工具的拒绝场景。

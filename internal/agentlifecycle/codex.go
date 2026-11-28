@@ -22,6 +22,7 @@ type SessionOptions struct {
 	BackupDir             string
 	TmuxBin               string
 	ClaudeClassifierModel string
+	ClaudeCompactWindows  map[string]int
 }
 
 type codexConfiguration struct {

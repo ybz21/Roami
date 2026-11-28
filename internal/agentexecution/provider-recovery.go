@@ -79,7 +79,7 @@ func (s Service) restoreProviderSession(ctx context.Context, dir string, spec Sp
 		return Status{}, err
 	}
 	if spec.ClassifierModel != "" {
-		if _, _, err = s.claudeLaunchRoutes(ctx, spec, *source.Receipt.Binding); err != nil {
+		if _, err = s.claudeLaunchRoutes(ctx, spec, *source.Receipt.Binding); err != nil {
 			return Status{}, err
 		}
 	} else if spec.Model != "" {

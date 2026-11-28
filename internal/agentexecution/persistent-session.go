@@ -44,10 +44,11 @@ func (s Service) runPersistent(ctx context.Context, dir string, spec Spec) error
 			return s.failPersistent(dir, err)
 		}
 		if spec.Model != "" && spec.ClassifierModel == "" {
-			recoveryModel, err = s.claudeRecoveryModel(ctx, spec.Model)
+			routes, err := s.claudeRecoveryModel(ctx, spec.Model, binding)
 			if err != nil {
 				return s.failPersistent(dir, err)
 			}
+			recoveryModel, ac.ClaudeCompactWindows = routes.primary, routes.compactWindows
 			ac.Model = spec.Model
 		}
 	}
@@ -56,10 +57,12 @@ func (s Service) runPersistent(ctx context.Context, dir string, spec Spec) error
 		if spec.ResumeFrom == "" {
 			profile.ProviderHome = providerHome("claude")
 		}
-		recoveryModel, ac.ClaudeClassifierModel, err = s.claudeLaunchRoutes(ctx, spec, profile)
+		routes, err := s.claudeLaunchRoutes(ctx, spec, profile)
 		if err != nil {
 			return s.failPersistent(dir, err)
 		}
+		recoveryModel, ac.ClaudeClassifierModel = routes.primary, routes.classifier
+		ac.ClaudeCompactWindows = routes.compactWindows
 		ac.Model = spec.Model
 	}
 	ac, err = ac.PrepareInteractive(s.Runtime)
