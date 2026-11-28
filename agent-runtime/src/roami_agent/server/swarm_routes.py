@@ -168,7 +168,7 @@ def mount_swarm_routes(app, runtime):
 
     @app.get("/v1/swarms/{sid}")
     async def swarm_snapshot(sid: str, owner: Owner):
-        return {"data": await runtime.swarms.snapshot(owner, sid)}
+        return {"data": await runtime.swarms.snapshot(owner, sid, include_roster=True)}
 
     @app.get("/v1/swarms/{sid}/members")
     async def members(sid: str, owner: Owner):

@@ -158,6 +158,71 @@ def task_dependencies_ready(db, task):
     )
 
 
+def team_work_state(work, active_work, *, missing_roles=False):
+    all_ids = {item["id"] for item in active_work}
+    graph = {item["id"]: [dep["upstreamId"] for dep in item["dependencies"]] for item in work}
+
+    def covers(ident):
+        reached = set()
+        pending = list(graph[ident])
+        while pending:
+            upstream = pending.pop()
+            if upstream in reached:
+                continue
+            reached.add(upstream)
+            pending.extend(graph.get(upstream, []))
+        return all_ids - {ident} <= reached
+
+    states = [item["state"] for item in active_work]
+    if missing_roles:
+        states.append("blocked")
+    if not states:
+        return "planning"
+    if all(st == "succeeded" for st in states):
+        return (
+            "done"
+            if any(item["integration"] and covers(item["id"]) for item in active_work)
+            else "review"
+        )
+    if all(st in {"succeeded", "cancelled"} for st in states):
+        return "cancelled"
+    if any(st in {"failed", "blocked", "unknown", "interrupted"} for st in states):
+        return "blocked"
+    if any(st in {"verifying", "waiting_user"} for st in states):
+        return "review"
+    return "running"
+
+
+def apply_current_work(value, members):
+    if value["memberProtocol"] != 1:
+        unavailable_current_work(value)
+        return
+    registered = [
+        member
+        for member in value["members"]
+        if member["id"] in members and members[member["id"]] == member["executor"]
+    ]
+    current_ids = {member["workId"] for member in registered if member["workId"]}
+    active_work = [item for item in value["work"] if item["id"] in current_ids]
+    states = {item["state"] for item in active_work}
+    state = next((st for st in ("running", "preparing", "cancelling") if st in states), None)
+    if state is None:
+        state = team_work_state(
+            value["work"], active_work, missing_roles=len(registered) < len(members)
+        )
+        if state == "running":
+            state = "queued"
+    value.update(
+        currentMemberIds=[member["id"] for member in registered],
+        currentWorkIds=[item["id"] for item in active_work],
+        state=state,
+    )
+
+
+def unavailable_current_work(value):
+    value.update(state="unknown", currentMemberIds=None, currentWorkIds=None)
+
+
 def snapshot(db, owner, swarm_id):
     value = group(db, owner, swarm_id)
     work = rows(db, "SELECT * FROM swarm_work_items WHERE swarm_id=? ORDER BY rowid", (swarm_id,))
@@ -245,36 +310,7 @@ def snapshot(db, owner, swarm_id):
     retired = [member for member in members if member["retiredAtMs"] is not None]
     retired_work_ids = {member["workId"] for member in retired}
     active_work = [item for item in work if item["id"] not in retired_work_ids]
-    all_ids = {item["id"] for item in active_work}
-    graph = {item["id"]: [dep["upstreamId"] for dep in item["dependencies"]] for item in work}
-
-    def covers(ident):
-        reached = set()
-        pending = list(graph[ident])
-        while pending:
-            upstream = pending.pop()
-            if upstream in reached:
-                continue
-            reached.add(upstream)
-            pending.extend(graph.get(upstream, []))
-        return all_ids - {ident} <= reached
-
-    integration_complete = any(item["integration"] and covers(item["id"]) for item in active_work)
-    states = [item["state"] for item in active_work]
-    state = (
-        "planning"
-        if not states
-        else "done"
-        if all(st == "succeeded" for st in states) and integration_complete
-        else "cancelled"
-        if all(st in {"succeeded", "cancelled"} for st in states) and "cancelled" in states
-        else "blocked"
-        if any(st in {"failed", "blocked", "unknown", "interrupted"} for st in states)
-        else "review"
-        if all(st == "succeeded" for st in states)
-        or any(st in {"verifying", "waiting_user"} for st in states)
-        else "running"
-    )
+    state = team_work_state(work, active_work)
     sequence = db.execute(
         "SELECT COALESCE(MAX(id),0) FROM events WHERE conversation_id=?",
         (value["conversation_id"],),

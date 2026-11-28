@@ -1,5 +1,26 @@
 import type { Proj } from './project-model'
 import { nativeSessionName, nativeSessionRecord, type NativeSessionRecord } from '../../sessions/session-record'
+import type { OverviewItem } from '../../../session-overview'
+
+export function independentProjectSessions(project: Proj, managed: ReadonlySet<string>, overview: OverviewItem[] | null): Proj {
+  if (!managed.size) return project
+  const known = new Map((project.top || []).map(session => [session.name, session]))
+  for (const item of overview || []) {
+    if (item.projectKey !== project.key || known.has(item.name)) continue
+    known.set(item.name, { ...item, attached: false, agent: item.agent || undefined, state: item.dormant ? 'dormant' : 'live' })
+  }
+  const all = [...known.values()]
+  const visible = all.filter(session => !managed.has(session.name))
+  const excluded = all.filter(session => managed.has(session.name))
+  return {
+    ...project,
+    sessions: Math.max(visible.length, project.sessions - excluded.length),
+    top: visible.sort((a, b) => b.lastActivity - a.lastActivity || a.name.localeCompare(b.name)).slice(0, 3),
+    needs: project.needs?.filter(session => !managed.has(session.name)) ?? project.needs,
+    running: project.running === undefined ? undefined : Math.max(0, project.running - excluded.filter(session => session.running).length),
+    waiting: project.waiting === undefined ? undefined : Math.max(0, project.waiting - excluded.filter(session => session.waiting).length),
+  }
+}
 
 export function mergeProjectSessions(projects: Proj[], sessions: NativeSessionRecord[]): Proj[] {
   return projects.map(project => {

@@ -46,8 +46,8 @@ async def test_large_status_overview_uses_admitted_original_members(coordinated_
     snapshot["members"].append({"id": "retired", "taskId": "retired-task"})
     snapshot["work"].append({"id": "retired-work", "memberId": "retired"})
 
-    async def large_snapshot(owner, sid):
-        assert owner == "alice" and sid == team["id"]
+    async def large_snapshot(owner, sid, *, include_roster):
+        assert owner == "alice" and sid == team["id"] and include_roster
         return snapshot
 
     monkeypatch.setattr(runtime.swarms, "snapshot", large_snapshot)

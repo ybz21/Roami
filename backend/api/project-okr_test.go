@@ -47,6 +47,7 @@ func projectOKRFixture(t *testing.T) (*API, *gin.Engine, string) {
 	r := gin.New()
 	r.GET("/okr", a.ProjectOKROverview)
 	r.GET("/projects/:key/okr", a.ProjectOKRGet)
+	r.GET("/projects/:key/okr/roster", a.ProjectOKRSwarmRoster)
 	r.PUT("/projects/:key/okr", a.ProjectOKRSave)
 	r.POST("/projects/:key/okr/sync", a.ProjectOKRSync)
 	r.PUT("/projects/:key/okr/memory", a.ProjectOKRMemory)

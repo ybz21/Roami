@@ -13,12 +13,14 @@ from roami_agent.storage.context_admission import assert_context_admitted
 from roami_agent.storage.database import row, rows
 from roami_agent.storage.swarm_coordination_admission import for_turn
 from roami_agent.storage.swarm_repository import (
+    apply_current_work,
     changed,
     dependency_ready,
     enqueue,
     group,
     receipt,
     snapshot,
+    unavailable_current_work,
 )
 from roami_agent.storage.swarm_scopes import project_scope, require_scope
 from roami_agent.storage.transcript_repository import owned
@@ -37,6 +39,7 @@ class SwarmPlans:
         memory_backend=None,
         check_reserved_provider=None,
         coordinator_sessions=None,
+        scope_roster=None,
     ):
         self.db, self.tasks, self.conversations, self.wakeup = (
             database,
@@ -49,6 +52,7 @@ class SwarmPlans:
         self.memory_backend = memory_backend
         self.check_reserved_provider = check_reserved_provider
         self.coordinator_sessions = coordinator_sessions
+        self.scope_roster = scope_roster
         self.chat = None
         self.locks = {}
 
@@ -213,7 +217,35 @@ class SwarmPlans:
                 result.append(value)
             return result
 
-        return await self.db.call(read)
+        values = await self.db.call(read)
+        scopes = {self.roster_scope(value) for value in values}
+        scopes.discard(None)
+        rosters = await asyncio.gather(*(self.read_scope_roster(scope) for scope in scopes))
+        by_scope = dict(zip(scopes, rosters, strict=True))
+        for value in values:
+            self.apply_scope_roster(value, by_scope.get(self.roster_scope(value)))
+        return values
+
+    @staticmethod
+    def roster_scope(value):
+        if not value["archived"] and value["memberProtocol"] == 1:
+            return value["scope"].get("projectId")
+        return None
+
+    async def read_scope_roster(self, scope):
+        if self.scope_roster:
+            try:
+                return await self.scope_roster(scope)
+            except (DomainError, OSError, TimeoutError):
+                return False
+        return None
+
+    @staticmethod
+    def apply_scope_roster(value, roster):
+        if roster is False:
+            unavailable_current_work(value)
+        elif roster and roster["swarmId"] == value["id"] and roster["members"]:
+            apply_current_work(value, roster["members"])
 
     def navigation_sessions(self, db, owner, value):
         sid = value["id"]
@@ -236,8 +268,10 @@ class SwarmPlans:
             sessions.update(self.coordinator_sessions(db, owner, value))
         return sorted(sessions)
 
-    async def snapshot(self, owner, sid, *, include_memory=True):
+    async def snapshot(self, owner, sid, *, include_memory=True, include_roster=False):
         value = await self.db.call(lambda db: snapshot(db, owner, sid))
+        if include_roster and (scope := self.roster_scope(value)):
+            self.apply_scope_roster(value, await self.read_scope_roster(scope))
         if include_memory:
             value["teamMemory"] = await self.memory_read(owner, sid)
         return value

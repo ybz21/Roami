@@ -238,6 +238,7 @@ func New(cfg Config) *gin.Engine {
 		g.PATCH("/projects/:key/prefs", h.ProjectPrefs)     // 置顶/显示名/默认 agent/base
 		g.GET("/okr", h.ProjectOKROverview)
 		g.GET("/projects/:key/okr", h.ProjectOKRGet)
+		g.GET("/projects/:key/okr/roster", h.ProjectOKRSwarmRoster)
 		g.GET("/projects/:key/okr/dashboard", h.ProjectOKRDashboard)
 		g.GET("/projects/:key/okr/dashboard/document", h.ProjectOKRDashboardDocument)
 		g.GET("/projects/:key/okr/legacy-swarm", h.ProjectOKRLegacySwarm)
