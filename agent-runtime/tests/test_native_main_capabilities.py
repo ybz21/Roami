@@ -663,6 +663,23 @@ async def test_signed_main_discovers_main_only_operations_through_tool_list(nati
     )
 
 
+async def test_native_main_starts_with_one_named_capability(native_main):
+    import shlex
+
+    runtime, main, turn, context = native_main
+    binding = await runtime.db.call(lambda db: main_binding(db, "alice", main["id"]))
+    brief = await runtime.main_capabilities.brief(binding, turn)
+    command = next(line for line in brief.splitlines() if "--call discover-swarm-status" in line)
+    arguments = json.loads(shlex.split(command)[-1])
+    result = await runtime.main_capabilities.call(
+        "tool_list", request(context, arguments, "discover-status"), "alice"
+    )
+    assert result["state"] == "succeeded"
+    (entry,) = result["result"]["items"]
+    assert entry["name"] == "swarm_status" and entry["inputSchema"]
+    assert "commands" not in entry
+
+
 async def test_first_reply_review_sees_actual_native_receipts_without_reexecution(native_main):
     from roami_agent.protocol.models import ModelEvent
     from roami_agent.replies.native_main_observations import review_native_context
