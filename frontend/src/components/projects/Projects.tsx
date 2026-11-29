@@ -308,7 +308,7 @@ export function Lifec({ done, cur }: { done: number; cur?: number }) {
   )
 }
 
-export default function Projects({ openTerm, closeTerm, initialKey, activeTerm, projectSwarms }: { openTerm: (n: string) => void; closeTerm: (n: string) => void; initialKey?: string; activeTerm?: string | null; projectSwarms?: ProjectSwarm[] | null }) {
+export default function Projects({ openTerm, closeTerm, initialKey, activeTerm, projectSwarms, managedSwarmSessions }: { openTerm: (n: string) => void; closeTerm: (n: string) => void; initialKey?: string; activeTerm?: string | null; projectSwarms?: ProjectSwarm[] | null; managedSwarmSessions?: ReadonlySet<string> }) {
   const [data, setData] = useState<{ projects: Proj[]; loose: ProjSession[] }>({ projects: [], loose: [] })
   const [loaded, setLoaded] = useState(false)
   const native = useNativeSessionList()
@@ -339,8 +339,8 @@ export default function Projects({ openTerm, closeTerm, initialKey, activeTerm, 
     <>
       <style>{PRJ_CSS + NEEDS_CSS + CARD_CSS + RAIL_CSS + SESSION_ACTIVITY_CSS}</style>
       {initialKey
-        ? <ProjectHome proj={displayed.projects.find((x) => x.key === initialKey)} allProjects={displayed.projects} loaded={loaded} openTerm={openTerm} closeTerm={closeTerm} refresh={load} activeTerm={activeTerm} swarm={projectSwarms?.find(team => team.projectId === initialKey)} swarmDirectoryReady={projectSwarms != null} />
-        : <ProjectList data={displayed} loaded={loaded} openTerm={openTerm} refresh={load} projectSwarms={projectSwarms} />}
+        ? <ProjectHome proj={displayed.projects.find((x) => x.key === initialKey)} allProjects={displayed.projects} loaded={loaded} openTerm={openTerm} closeTerm={closeTerm} refresh={load} activeTerm={activeTerm} swarm={projectSwarms?.find(team => team.projectId === initialKey)} swarmDirectoryReady={projectSwarms != null} managedSwarmSessions={managedSwarmSessions} />
+        : <ProjectList data={displayed} loaded={loaded} openTerm={openTerm} refresh={load} projectSwarms={projectSwarms} managedSwarmSessions={managedSwarmSessions} />}
     </>
   )
 }
@@ -456,10 +456,11 @@ export function NewProjectModal({ open, onClose, onCreated, inline = false }: { 
 // ①问候+状态条 ②「需要你」行动条 ③工具条(sticky) ④项目卡栅格 ⑤安静/散会话 ⑥最近活动轨
 // 数据只有一条 GET /projects（+ /swarms 投影、/activity 右轨）——绿点/黄点/agent 品牌标
 // 后端一趟进程树扫描就算好了，前端不再逐会话探测（18 §9）。
-function ProjectList({ data: source, loaded, openTerm, refresh, projectSwarms }: {
+function ProjectList({ data: source, loaded, openTerm, refresh, projectSwarms, managedSwarmSessions }: {
   data: { projects: Proj[]; loose: ProjSession[]; overview: OverviewItem[] | null }; loaded: boolean
   openTerm: (n: string) => void; refresh: () => void
   projectSwarms?: ProjectSwarm[] | null
+  managedSwarmSessions?: ReadonlySet<string>
 }) {
   const { t } = useI18n()
   const [newOpen, setNewOpen] = useState(false)
@@ -473,16 +474,18 @@ function ProjectList({ data: source, loaded, openTerm, refresh, projectSwarms }:
 
   const projectTeams = useMemo(() => new Map(projectSwarms?.map(team => [team.projectId, team])), [projectSwarms])
   const data = useMemo(() => {
-    const sessionIds = new Map(projectSwarms?.map(team => [team.projectId, new Set(team.sessionIds)]))
+    if (!managedSwarmSessions?.size) return source
+    const managedProjects = new Set(source.overview?.filter(item => managedSwarmSessions.has(item.name)).map(item => item.projectKey))
     return {
       ...source,
-      projects: source.projects.map(project => {
-        const ids = sessionIds.get(project.key)
-        return ids ? independentProjectSessions(project, ids, source.overview) : project
-      }),
-      overview: source.overview?.filter(item => !sessionIds.get(item.projectKey || '')?.has(item.name)) ?? null,
+      projects: source.projects.map(project => managedProjects.has(project.key)
+        || project.top?.some(item => managedSwarmSessions.has(item.name))
+        || project.needs?.some(item => managedSwarmSessions.has(item.name))
+        ? independentProjectSessions(project, managedSwarmSessions, source.overview)
+        : project),
+      overview: source.overview?.filter(item => !managedSwarmSessions.has(item.name)) ?? null,
     }
-  }, [source, projectSwarms])
+  }, [source, managedSwarmSessions])
   const acts = useRecentActivity(data.projects)
 
   // 搜索 + 筛选（14 §6.1）：项目一多，「哪些还欠着事」比「一共有几个」有用得多
@@ -832,10 +835,11 @@ function FinishModal({ w, base, onClose, onDone, onRevive }: {
 }
 
 // ── P2 项目主页：头部 + composer(hero) + 任务流/Worktree/编队/活动 ──
-function ProjectHome({ proj, allProjects, loaded, openTerm, closeTerm, refresh, activeTerm, swarm, swarmDirectoryReady }: {
+function ProjectHome({ proj, allProjects, loaded, openTerm, closeTerm, refresh, activeTerm, swarm, swarmDirectoryReady, managedSwarmSessions }: {
   activeTerm?: string | null
   swarm?: ProjectSwarm
   swarmDirectoryReady: boolean
+  managedSwarmSessions?: ReadonlySet<string>
   proj?: Proj; allProjects: Proj[]; loaded: boolean; openTerm: (n: string) => void; closeTerm: (n: string) => void; refresh: () => void
 }) {
   const { t } = useI18n()
@@ -975,7 +979,7 @@ function ProjectHome({ proj, allProjects, loaded, openTerm, closeTerm, refresh, 
   const mine = useMemo(() => [...cliMine, ...native.value.filter(session => session.projectId === proj?.key).map(session => {
     const record = nativeSessionRecord(session)
     return { ...record, last_activity: record.lastActivity }
-  })].filter(session => !swarm?.sessionIds.includes(session.name))
+  })].filter(session => !managedSwarmSessions?.has(session.name))
     .sort((a, b) => (b.last_activity || 0) - (a.last_activity || 0) || a.name.localeCompare(b.name)), [cliMine, native.value, proj?.key, swarm])
   usePageEffect(() => {
     if (!isGit || swarm || !proj?.key) return

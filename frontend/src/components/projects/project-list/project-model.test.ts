@@ -42,6 +42,6 @@ describe('项目的等待/运行计数', () => {
 
   it('待收尾与蜂群待解锁一并算进「需要你」', () => {
     const p = proj({ key: 'k', waiting: 1, unfinished: 2 })
-    expect(projNeeds(p, { id: 's', name: 'team', projectId: 'k', state: 'blocked', sessionIds: [], pending: 1 })).toBe(4)
+    expect(projNeeds(p, { id: 's', name: 'team', projectId: 'k', state: 'blocked', pending: 1 })).toBe(4)
   })
 })

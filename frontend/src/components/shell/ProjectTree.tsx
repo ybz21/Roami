@@ -40,12 +40,13 @@ function dot(o: { running?: boolean; waiting?: boolean }, label: string): ReactN
   return tone ? <i className={`dot ${tone}`} role="img" aria-label={label} /> : null
 }
 
-export function ProjectTree({ tree, activeTask, activeSession, projectSwarms, activeSwarmProject, onProject, onSession, onSwarm, onAddProject, onRename, onNewTask, onKill, onNewInTask, onRemoveProject }: {
+export function ProjectTree({ tree, activeTask, activeSession, projectSwarms, managedSwarmSessions, activeSwarmProject, onProject, onSession, onSwarm, onAddProject, onRename, onNewTask, onKill, onNewInTask, onRemoveProject }: {
   tree: TaskTree
   activeTask: TaskKey | null
   /** 当前会话用文字和选中线标识。 */
   activeSession: string | null
   projectSwarms?: ProjectSwarm[] | null
+  managedSwarmSessions?: ReadonlySet<string>
   activeSwarmProject?: string
   onProject: (key: string) => void
   onSession: (key: TaskKey, name: string) => void
@@ -64,7 +65,6 @@ export function ProjectTree({ tree, activeTask, activeSession, projectSwarms, ac
 }) {
   const agents = useRegisteredAgents()
   const { t } = useI18n()
-  const managedSessions = new Set(projectSwarms?.flatMap(swarm => swarm.sessionIds))
   const [closed, setClosed] = useState<Set<string>>(readClosed)
   const [, tick] = useReducer((n: number) => n + 1, 0)
   useEffect(() => {
@@ -140,7 +140,7 @@ export function ProjectTree({ tree, activeTask, activeSession, projectSwarms, ac
       {tree.projects.map((p) => {
         const open = !closed.has(p.key)
         const swarm = projectSwarms?.find(team => team.projectId === p.key)
-        const branches = sessionBranches(p.tasks.flatMap(task => task.sessions.filter(session => !managedSessions.has(session.name)).map(session => ({ session, task }))))
+        const branches = sessionBranches(p.tasks.flatMap(task => task.sessions.filter(session => !managedSwarmSessions?.has(session.name)).map(session => ({ session, task }))))
         return (
           <div key={p.key} className="tt-tree-proj">
             {/* 项目展开状态本地保留；项目主页从菜单进入。 */}
@@ -173,10 +173,10 @@ export function ProjectTree({ tree, activeTask, activeSession, projectSwarms, ac
         )
       })}
 
-      {tree.loose.some(session => !managedSessions.has(session.name)) && (
+      {tree.loose.some(session => !managedSwarmSessions?.has(session.name)) && (
         <div className="tt-tree-proj loose">
           <div className="gl">{t('tree.loose')}</div>
-          <div className="tt-tree-sessions tt-tree-roots">{sessionBranches(tree.loose.filter(session => !managedSessions.has(session.name)).map(session => ({ session, task: null }))).map(branch => branchRows(branch))}</div>
+          <div className="tt-tree-sessions tt-tree-roots">{sessionBranches(tree.loose.filter(session => !managedSwarmSessions?.has(session.name)).map(session => ({ session, task: null }))).map(branch => branchRows(branch))}</div>
         </div>
       )}
 

@@ -4,6 +4,8 @@ import { api } from '../api'
 import { useCurrentNodeId } from '../components/cluster/node-url'
 import { loadOkrDirectory, projectSwarmDirectory, type ProjectSwarm } from '../components/projects/okr/okr-directory'
 import { loadSwarmDirectory, standaloneSwarms } from '../components/swarm/swarm-directory'
+import { navigationSessionIds } from '../components/swarm/swarm-session-membership'
+import type { SwarmSnapshot } from '../components/swarm/swarm-protocol'
 import { buildSessionProjects, setSessionProjects } from '../components/sessions/session-project'
 import { loadTreeSrc, saveTreeSrc, type TreeSrc } from '../components/shell/task-tree-snapshot'
 
@@ -26,6 +28,8 @@ export function useProjectDirectory(hasSider: boolean, gitDir: string) {
   const [unfinished, setUnfinished] = useState(0)
   const [swarmCount, setSwarmCount] = useState(0)
   const [swarmIndex, setSwarmIndex] = useState<{ node: string | null; teams: ProjectSwarm[] | 'failed' }>()
+  const [sessionIndex, setSessionIndex] = useState<{ node: string | null; ids: ReadonlySet<string> }>()
+  const managedSwarmSessions = sessionIndex?.node === node ? sessionIndex.ids : undefined
   const teams = swarmIndex?.node === node ? swarmIndex.teams : undefined
   const projectSwarms = Array.isArray(teams) ? teams : null
   const projectSwarmsError = teams === 'failed'
@@ -53,9 +57,15 @@ export function useProjectDirectory(hasSider: boolean, gitDir: string) {
       try {
         const prP = api('GET', '/projects')
         const anP = api('GET', '/sessions/annotations').catch(() => null)
-        void Promise.all([loadSwarmDirectory().catch(() => null), loadOkrDirectory().catch(() => null)]).then(([sw, okrs]) => {
+        const swP = loadSwarmDirectory().catch((): SwarmSnapshot[] | null => null)
+        void swP.then(sw => {
+          if (stop || !sw) return
+          setSwarmCount(standaloneSwarms(sw).length)
+          const ids = new Set(sw.filter(group => !group.archived).flatMap(navigationSessionIds))
+          setSessionIndex(prior => prior?.node === node && prior.ids.size === ids.size && [...ids].every(id => prior.ids.has(id)) ? prior : { node, ids })
+        })
+        void Promise.all([swP, loadOkrDirectory().catch(() => null)]).then(([sw, okrs]) => {
           if (stop) return
-          if (sw) setSwarmCount(standaloneSwarms(sw).length)
           const linked = sw && okrs ? projectSwarmDirectory(okrs, sw) : null
           setSwarmIndex(prior => {
             if (prior?.node === node && (!linked || JSON.stringify(prior.teams) === JSON.stringify(linked))) return prior
@@ -103,6 +113,6 @@ export function useProjectDirectory(hasSider: boolean, gitDir: string) {
     return () => { stop = true; clearInterval(i); treeReload.current = null }
   }, [hasSider, node])
 
-  return { treeSrc, setTreeSrc, treeSrcRef, projectsLoaded, projectsError, unfinished, swarmCount, projectSwarms, projectSwarmsError, git, refresh: () => treeReload.current?.() }
+  return { treeSrc, setTreeSrc, treeSrcRef, projectsLoaded, projectsError, unfinished, swarmCount, projectSwarms, projectSwarmsError, managedSwarmSessions, git, refresh: () => treeReload.current?.() }
 }
 export type ProjectDirectory = ReturnType<typeof useProjectDirectory>

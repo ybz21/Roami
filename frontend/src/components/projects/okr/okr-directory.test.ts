@@ -7,14 +7,14 @@ const overview = { projectId: 'promo', swarm: 'confirmed' } as OkrOverview
 const work = [{ id: 'current', state: 'failed' }, { id: 'old', state: 'blocked' }] as SwarmWork[]
 const team = (changes: Partial<SwarmSnapshot> = {}) => ({
   id: 'confirmed', target: { kind: 'project', projectId: 'promo' }, scope: { kind: 'project', projectId: 'promo' },
-  state: 'blocked', archived: false, name: 'Production', sessionIds: ['member', 'past-member'],
+  state: 'blocked', archived: false, name: 'Production',
   work, currentWorkIds: ['current'], ...changes,
 } as SwarmSnapshot)
 
 it('uses the confirmed team for navigation and only its current work for pending counts', () => {
   const groups = [team({ id: 'verification', scope: { kind: 'unbound' } }), team()]
   expect(projectSwarmDirectory([overview], groups))
-    .toEqual([{ projectId: 'promo', id: 'confirmed', name: 'Production', sessionIds: ['member', 'past-member'], state: 'blocked', pending: 1 }])
+    .toEqual([{ projectId: 'promo', id: 'confirmed', name: 'Production', state: 'blocked', pending: 1 }])
   expect(projectSwarmDirectory([{ ...overview, swarm: undefined }], groups)).toEqual([])
   expect(projectSwarmDirectory([overview], [groups[0]])).toEqual([])
 })

@@ -53,7 +53,7 @@ type AppRoutesProps = {
   isMobile: boolean
   active: string | null
   projects: TreeSrc['projects']
-  projectDirectory?: { loaded: boolean; error: boolean; retry: () => void; projectSwarms?: ProjectSwarm[] | null; projectSwarmsError?: boolean }
+  projectDirectory?: { loaded: boolean; error: boolean; retry: () => void; projectSwarms?: ProjectSwarm[] | null; projectSwarmsError?: boolean; managedSwarmSessions?: ReadonlySet<string> }
   actions: RouteActions
   mobileProject: MobileProject
   mobileSearchNonce: number
@@ -90,6 +90,7 @@ function AppRouteContent({ foreground, routing, isMobile, hasDock, active, proje
   const { t } = useI18n()
   const okrProject = tab === 'okr' && route.includes('/') ? decodeURIComponent(route.split('/')[1]) : ''
   const projectSwarms = projectDirectory?.projectSwarms
+  const managedSwarmSessions = projectDirectory?.managedSwarmSessions
   const linkedProject = swarmSub ? projectSwarms?.find(swarm => swarm.id === swarmSub)?.projectId : undefined
   useEffect(() => {
     if (!foreground || !linkedProject) return
@@ -105,7 +106,7 @@ function AppRouteContent({ foreground, routing, isMobile, hasDock, active, proje
       : <Spin />
   }
   const mobileSessions = (
-    <MobileSessions initialProjectKey={projectSub || undefined} projectSwarms={projectSwarms} onOpen={(n) => openTerm(n)} openProject={mobileProject} searchNonce={mobileSearchNonce}
+    <MobileSessions initialProjectKey={projectSub || undefined} projectSwarms={projectSwarms} managedSwarmSessions={managedSwarmSessions} onOpen={(n) => openTerm(n)} openProject={mobileProject} searchNonce={mobileSearchNonce}
       onNewTask={actions.newTask}
       onNewInWorktree={(kind, path) => { void newTerminalAt(kind, path) }} />
   )
@@ -115,7 +116,7 @@ function AppRouteContent({ foreground, routing, isMobile, hasDock, active, proje
     swarm: definePage(swarmPage, { lifetime: 'retain' }),
     projects: definePage(projectSub && projectView === 'okr' ? <ProjectOkr key={`${curNodeId || 'local'}:${projectSub}`} projectId={projectSub} projectName={projects.find(p => p.key === projectSub)?.name} projectDir={projects.find(p => p.key === projectSub)?.dir} openSwarm={projectSwarm} onSession={openTerm} /> : isMobile
       ? mobileSessions
-      : <Projects openTerm={openTerm} closeTerm={closeTerm} initialKey={projectSub || undefined} activeTerm={active} projectSwarms={projectSwarms} />, { lifetime: 'retain' }),
+      : <Projects openTerm={openTerm} closeTerm={closeTerm} initialKey={projectSub || undefined} activeTerm={active} projectSwarms={projectSwarms} managedSwarmSessions={managedSwarmSessions} />, { lifetime: 'retain' }),
     sessions: definePage(isMobile
       ? mobileSessions
       : <Sessions openTerm={openTerm} closeTerm={closeTerm} activeTerm={active} />, { lifetime: 'retain' }),

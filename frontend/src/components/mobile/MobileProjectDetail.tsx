@@ -29,9 +29,10 @@ type Wt = { path: string; branch: string; isMain: boolean; directoryOnly?: boole
 
 const canRemove = (w: Wt) => !!w.branch && !w.isMain && !w.directoryOnly && !w.locked && !w.prunable && !w.sessions?.length
 
-export default function MobileProjectDetail({ projectId, dir, swarm, onOpenSession, onNewInWorktree }: {
+export default function MobileProjectDetail({ projectId, dir, swarm, managedSwarmSessions, onOpenSession, onNewInWorktree }: {
   projectId?: string
   swarm?: ProjectSwarm
+  managedSwarmSessions?: ReadonlySet<string>
   dir: string
   onOpenSession: (name: string) => void
   onNewInWorktree: (kind: string, path: string) => void
@@ -137,7 +138,7 @@ export default function MobileProjectDetail({ projectId, dir, swarm, onOpenSessi
         <div key={w.path} className="tt-mproj-wt">
           <div className="wn">{w.directoryOnly ? <FolderIcon size={12} /> : <BranchIcon size={12} />}<b>{w.isMain ? t('session.wt.mainRepo') : w.branch || w.path.split('/').pop() || t('tree.loose')}</b>{w.isMain && w.branch && <span>{w.branch}</span>}{!w.directoryOnly && <span>{wtStatus(w)}</span>}</div>
           {w.path && <SessionLocation cwd={w.path} />}
-          <SessionHierarchy sessions={(w.sessions || []).filter(s => !swarm?.sessionIds.includes(s.session)).map(s => ({ ...s, name: s.session, label: live.get(s.session)?.label, parent: live.get(s.session)?.parent }))} allSessions={[...live.values()]} renderRow={s => {
+          <SessionHierarchy sessions={(w.sessions || []).filter(s => !managedSwarmSessions?.has(s.session)).map(s => ({ ...s, name: s.session, label: live.get(s.session)?.label, parent: live.get(s.session)?.parent }))} allSessions={[...live.values()]} renderRow={s => {
             const o = live.get(s.name)
             return (
               <button key={s.session} type="button" className={`tt-msess-row sub${o?.waiting ? ' wait' : ''}${s.dormant || o?.dormant ? ' dormant' : ''}`} onClick={() => onOpenSession(s.session)}>
