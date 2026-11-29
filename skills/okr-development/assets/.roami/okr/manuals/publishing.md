@@ -16,11 +16,15 @@ Main 独立审核当前版本后，在已授权账号与自动模式范围内续
 
 发现缺项或字段与冻结值不一致时，留存对应的字段名和平台证据，交原 Main 补审，并由它受管续派原成员。点击后保留表单校验和平台提交响应。缺少提交回执时，用同一业务键对账原尝试和平台管理页；确认此前未提交且 Main 已补审后，再由原成员执行修正后的尝试。
 
-## 宿主准备清单：准确格式与顺序
+## 宿主发布准备清单
 
 制作任务的通用物料 manifest 不能直接当作发布准备清单。宿主要求顶层 `identity` 对象，包含来自当前真实任务的 `taskId`、整数 `revision`、`runId`；`files` 每一项直接包含这三个身份字段以及 `path`、正整数 `bytes`、完整小写 SHA256，仅有每项嵌套的 identity 不够。不要从旧轮次猜身份，也不把顶层三个字段当成 `identity` 对象。
 
-清单与待冻结的正文、图片放在同一主题目录。`files[].path` 相对 **manifest.json 所在目录**，不是项目根或执行目录。例如 manifest 在 `publication-input/manifest.json`、正文在同目录时，path 为 `01-post.en.txt`，不能再加 `publication-input/`。清单字段可按以下 Python 结构生成；`scope` 必须来自宿主当前任务，`root` 是实际清单目录：
+Main 派制作任务时，把独立的发布准备清单列入验收条件，并明确本次待冻结的文件。作者在本轮结束前用宿主给出的任务身份生成并回读清单，逐项核对扁平的 `taskId`、`revision`、`runId` 与顶层 `identity` 相等，再核对文件字节数和 SHA256。复用旧素材时也按本轮身份记录所选字节，保留原素材与原交付记录。最终对话将发布准备清单作为单独的文件交付，让宿主留存可供 Main 查验的 artifact ID。
+
+把候选编号、待审核、未提交等内部状态写进交付说明或清单。面向公众的正文、图卡、封面、字幕和 ALT 只放读者需要的信息。多个候选共用同一任务时，Main 在推进任务修订前一次看完待发布的候选，把同类问题合在一轮修正。上一轮尚未冻结的候选需用新轮次的留存材料重新准备。
+
+清单与待冻结的正文、图片放在同一主题目录。`files[].path` 相对 **发布准备清单所在目录**，不是项目根或执行目录。例如清单在 `publication-input/publication-manifest.json`、正文在同目录时，path 为 `01-post.en.txt`，不能再加 `publication-input/`。清单字段可按以下 Python 结构生成；`scope` 必须来自宿主当前任务，`root` 是实际清单目录：
 
 ```python
 import hashlib
@@ -34,14 +38,21 @@ for relative in selected_paths:
     files.append({**identity, "path": relative, "bytes": len(payload),
                   "sha256": hashlib.sha256(payload).hexdigest()})
 manifest = {"identity": identity, "files": files}
-(root / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2))
+with (root / "publication-manifest.json").open("x", encoding="utf-8") as out:
+    json.dump(manifest, out, ensure_ascii=False, indent=2)
 ```
 
 这只是格式，不授予读写任意文件的权限。路径保持在本次已分配目录，不能越界、用隐藏路径或把不可见文件塞进清单。已有受管文件不要被未分配的外部写入者覆盖；在原任务中续派必要修正。
 
 Main 的顺序是：读取当前任务与真实完成回执 → 通过 `read artifact://ID`（实际为 `artifact_read`）完整读取所选的宿主留存文本产物，再读取正文/ALT及当前图片（图片需实际视觉输入）→ 用 `swarm_verify` 验收制作/输入任务 → `swarm_publication_prepare` 冻结 → 读取返回的冻结内容 → `swarm_publication_review`。只看旧轮次图片、成员报告或 hash 字符串不足以通过 `SWARM_ARTIFACT_REVIEW_REQUIRED`。制作验收与发布审批分开，验收制作绝不等于已发布。
 
+制作任务只要求文本清单、正文或说明时，`swarm_verify.artifactIds` 选该轮已完整读取的文本证据。PNG、视频等二进制文件由对应的宿主媒体路径核验，冻结后在发布审核中仍须按项查看。若任务本身明确要求二进制种类，走该任务支持的宿主或界面验收，不用文本替代。每次修订交付发布准备清单时，把本轮使用的正文、图片、ALT 等所有选中输入都列作当前轮留存，未改动的文件也用本轮真实回执关联。
+
 prepare 的 `manifest.id` 必须是本轮结果中宿主留存的 artifact ID，不是文件名；`content.body`/`content.images` 必须逐字等于清单的相对 path。业务键对应真实计划发布条目，跨修正与重试保留。`PUBLICATION_AUTHOR_NOT_CURRENT` 先核对是否已验收、是否仍为当前任务及运行；`INVALID_PUBLICATION_MANIFEST` 核对上述结构和路径，均不能改称账号授权失败。
+
+B 站字幕通过 `content.subtitles` 引用原始 UTF-8 `.srt` 文件，确认宿主支持后按普通文本完整审核。如果冻结失败，先对照清单逐项核对原路径、字节数和 SHA256。内容一致但宿主仍拒绝某个文件类型时，记录宿主版本、错误码和该文件，沿用原业务键等待能力修复，避免反复续派成员重写清单。新宿主用 `PUBLICATION_SOURCE_TYPE_UNSUPPORTED` 报告未支持的类型。
+
+视频内嵌最终音轨时，用 `content.video` 冻结实际待发布的成片。备用 WAV 仍保留在审计证据目录。只有独立音频本身是待发布资产时才另选 `content.audio`，宿主对两项分别核验。视频审核从冻结成片提取完整音轨，旧转写可供比对，本轮发布审批仍使用宿主对当前冻结版生成的回执。
 
 `accountIdentity` 是有独立证据的平台数字账号 ID 字符串，不是 `@账号名`、昵称或主页网址。例如格式为 `"123456789"`，这里只示范格式，不能把示例 ID 用于真实账号。遇到 `INVALID_PUBLICATION_ACCOUNT_ID` 时保留原业务键、账号及已验收作者，从可信证据核对数字 ID；无法核对就如实停在该缺口，不猜 ID、不换账号。历史账号 ID 只说明身份对应，不能证明当前登录、投稿权限或发布成功；冻结版本也不授予发布权限。
 
