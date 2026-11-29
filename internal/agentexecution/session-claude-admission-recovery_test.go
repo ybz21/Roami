@@ -17,6 +17,7 @@ func TestClaudeRecoveryUsesBoundGatewayRefusalAndIdleCommandReceipts(t *testing.
 		"wrong receipt", "wrong finish", "wrong source digest", "wrong model", "partial exit",
 		"foreign directory", "foreign provider", "new work", "no idle proof",
 		"passive records without exit", "passive records without idle", "foreign passive record", "model without exit",
+		"rejection cursor", "foreign rejection cursor", "later rejection cursor", "foreign cost directory",
 		"verified model change and exit", "unverified model change", "changed verified receipt", "foreign selection receipt",
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -34,6 +35,8 @@ func TestClaudeRecoveryUsesBoundGatewayRefusalAndIdleCommandReceipts(t *testing.
 			}
 			records := claudeFailureRecords(binding, prompt, state.TurnID)[:2]
 			records[0]["uuid"], records[1]["parentUuid"] = "request", "request"
+			rejectionID := "00000000-0000-4000-8000-000000000201"
+			records[1]["uuid"] = rejectionID
 			records[1]["apiErrorType"], records[1]["error"] = "api_error", "unknown"
 			records[1]["message"].(map[string]any)["content"] = []any{map[string]any{
 				"type": "text", "text": "API Error: 400 MODEL_HTTP_400",
@@ -109,6 +112,20 @@ func TestClaudeRecoveryUsesBoundGatewayRefusalAndIdleCommandReceipts(t *testing.
 			}
 			switch name {
 			case "exact", "model without exit":
+			case "rejection cursor", "foreign rejection cursor", "later rejection cursor", "foreign cost directory":
+				state.EndedIdle = false
+				leaf, provider := rejectionID, binding.ProviderID
+				if name == "foreign rejection cursor" {
+					provider = "foreign"
+				}
+				if name == "later rejection cursor" {
+					leaf = "00000000-0000-4000-8000-000000000202"
+				}
+				records = append(records, map[string]any{"type": "last-prompt", "leafUuid": leaf, "sessionId": provider},
+					map[string]any{"type": "cost-state", "sessionId": provider})
+				if name == "foreign cost directory" {
+					records[len(records)-1]["cwd"] = t.TempDir()
+				}
 			case "passive records without exit", "passive records without idle", "foreign passive record":
 				state.EndedIdle = name != "passive records without idle"
 				records = append(records,
@@ -139,7 +156,7 @@ func TestClaudeRecoveryUsesBoundGatewayRefusalAndIdleCommandReceipts(t *testing.
 				state.EndedIdle = false
 			}
 			writeReportRecords(t, path, records)
-			want := name == "exact" || name == "exit" || name == "unchanged model and exit" || name == "saved same model and exit" || name == "passive records without exit" || name == "verified model change and exit"
+			want := name == "exact" || name == "exit" || name == "unchanged model and exit" || name == "saved same model and exit" || name == "passive records without exit" || name == "verified model change and exit" || name == "rejection cursor"
 			if got := claudeAdmissionRecoveryProven(state, launch, result); got != want {
 				t.Fatalf("recovery accepted=%v, expected=%v", got, want)
 			}
