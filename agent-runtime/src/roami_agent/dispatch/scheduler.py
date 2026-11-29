@@ -64,15 +64,20 @@ class Scheduler:
         queued = await self.db.call(
             lambda db: rows(
                 db,
-                "SELECT j.*,t.branch_id,b.id AS native_branch_id,a.executor_kind,k.target_json,k.intent_json FROM jobs j "
+                "SELECT j.*,t.branch_id,b.id AS native_branch_id,a.executor_kind,k.target_json,k.intent_json,"
+                "CASE WHEN j.kind='turn.run' AND t.trigger_kind='user' AND COALESCE(json_extract(j.payload_json,'$.deferred'),0)=0 "
+                "THEN 0 ELSE 1 END AS background_turn FROM jobs j "
                 "LEFT JOIN turns t ON j.kind='turn.run' AND t.id=j.aggregate_id "
                 "LEFT JOIN task_attempts a ON j.kind='task.run' AND a.id=json_extract(j.payload_json,'$.runId') "
                 "LEFT JOIN tasks k ON k.id=a.task_id "
                 "LEFT JOIN branches b ON b.id=a.native_branch_id "
                 "WHERE j.state='queued' AND (j.kind IN ('turn.run','context.compact','context.maintain','task.run','task.verify','task.close_session','task.yield','swarm.advance','swarm.coordinate','swarm.goal.start','swarm.goal.daily','swarm.inbox.wakeup','memory.daily','memory.extract') "
                 "OR j.kind IN (SELECT value FROM json_each(?))) "
-                "AND j.available_ms<=? ORDER BY CASE j.kind WHEN 'task.verify' THEN 0 WHEN 'task.close_session' THEN 1 WHEN 'task.yield' THEN 1 WHEN 'turn.run' THEN 2 WHEN 'swarm.coordinate' THEN 2 WHEN 'swarm.goal.start' THEN 2 WHEN 'swarm.goal.daily' THEN 2 WHEN 'swarm.inbox.wakeup' THEN 2 WHEN 'task.run' THEN 3 WHEN 'context.compact' THEN 4 WHEN 'memory.daily' THEN 5 ELSE 6 END,"
-                "CASE WHEN j.kind='turn.run' AND t.trigger_kind='user' AND COALESCE(json_extract(j.payload_json,'$.deferred'),0)=0 THEN 0 ELSE 1 END,j.rowid LIMIT 100",
+                "AND j.available_ms<=? ORDER BY CASE j.kind WHEN 'task.verify' THEN 0 WHEN 'task.close_session' THEN 1 WHEN 'task.yield' THEN 1 "
+                "WHEN 'swarm.coordinate' THEN 2 WHEN 'swarm.goal.start' THEN 2 WHEN 'swarm.goal.daily' THEN 2 WHEN 'swarm.inbox.wakeup' THEN 2 "
+                # Background turns share the task queue order when a workspace becomes free.
+                "WHEN 'turn.run' THEN 2+background_turn WHEN 'task.run' THEN 3 WHEN 'context.compact' THEN 4 WHEN 'memory.daily' THEN 5 ELSE 6 END,"
+                "background_turn,j.rowid LIMIT 100",
                 (json.dumps(list(self.control_jobs)), now_ms()),
             )
         )
