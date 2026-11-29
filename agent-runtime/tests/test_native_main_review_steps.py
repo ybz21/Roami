@@ -101,6 +101,49 @@ async def native_review(native_main):
     return runtime, turn, context, args, artifact
 
 
+async def test_native_review_names_unread_text_and_unsupported_binary(native_review):
+    runtime, _, context, args, report = native_review
+    card = await runtime.artifacts.put(
+        "alice",
+        b"card fixture",
+        mime_type="image/png",
+        name="card.png",
+        task_id=args["taskId"],
+        metadata={"source": "workspace_output", "runId": args["runId"]},
+    )
+    selected = {**args, "artifactIds": [report["id"], card["id"]]}
+    first = await runtime.main_capabilities.call(
+        "swarm_verify", request(context, selected, "first-review"), "alice"
+    )
+    assert first["result"]["error"] == "SWARM_ARTIFACT_REVIEW_REQUIRED"
+    assert first["result"]["unreviewedArtifacts"] == [
+        {
+            "id": report["id"],
+            "name": "report.json",
+            "mimeType": "application/json",
+            "reason": "text_read_required",
+        },
+        {
+            "id": card["id"],
+            "name": "card.png",
+            "mimeType": "image/png",
+            "reason": "unsupported_text_type",
+        },
+    ]
+    await runtime.main_capabilities.call(
+        "read", request(context, {"path": "artifact://" + report["id"]}, "read-report"), "alice"
+    )
+    second = await runtime.main_capabilities.call(
+        "swarm_verify", request(context, selected, "same-selection"), "alice"
+    )
+    assert [item["id"] for item in second["result"]["unreviewedArtifacts"]] == [card["id"]]
+    assert (await runtime.tasks.get("alice", args["taskId"]))["task"]["state"] == "waiting_user"
+    verified = await runtime.main_capabilities.call(
+        "swarm_verify", request(context, args, "verified-report"), "alice"
+    )
+    assert verified["state"] == "succeeded"
+
+
 async def test_native_review_requires_prior_read_and_replay_creates_no_step(native_review):
     runtime, turn, context, args, artifact = native_review
     missing = await runtime.main_capabilities.call(

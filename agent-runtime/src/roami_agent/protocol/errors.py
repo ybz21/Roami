@@ -16,6 +16,12 @@ class TaskVerificationRecorded(DomainError):
         super().__init__("TASK_NOT_WAITING_VERIFICATION", 409)
 
 
+class ArtifactReviewRequired(DomainError):
+    def __init__(self, artifacts):
+        self.artifacts = artifacts
+        super().__init__("SWARM_ARTIFACT_REVIEW_REQUIRED", 409)
+
+
 class GoalWorkUnsettled(DomainError):
     def __init__(self, work):
         self.work = work

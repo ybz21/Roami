@@ -4,6 +4,7 @@ import base64
 
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.tools import Tool, object_schema
+from roami_agent.storage.artifact_text_coverage import supports_artifact_text
 from roami_agent.storage.database import row
 from roami_agent.storage.file_lines import read_line_page
 
@@ -20,9 +21,7 @@ def register_artifact_tools(registry, artifacts):
             )
         ):
             raise DomainError("MEMORY_FORGOTTEN", 409)
-        if not (
-            reference["mimeType"].startswith("text/") or reference["mimeType"] == "application/json"
-        ):
+        if not supports_artifact_text(reference["mimeType"]):
             await artifacts.verified_path(owner, aid)
             return {"artifact": reference, "textAvailable": False}
         if (
