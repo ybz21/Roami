@@ -17,7 +17,7 @@ export type SwarmSnapshot = {
   id: string; name: string; goal: string; mainConversationId: string; revision: number; sequence: number
   workPause?: { state: 'stopping' | 'paused' | 'blocked'; errorCode?: string } | null
   mainModelWait?: { retryAtMs: number } | null
-  mainState?: string; paused: boolean; archived: boolean; state: SwarmState; target: { projectId?: string; directory?: string }
+  mainState?: string; paused: boolean; archived: boolean; state: SwarmState; target: { kind?: string; projectId?: string; directory?: string }
   sessionIds?: string[]
   currentMemberIds?: string[] | null
   currentWorkIds?: string[] | null
