@@ -11,7 +11,7 @@ import { useAgentData } from '../agent/useAgentData'
 import { currentNodeId, useCurrentNodeId } from '../cluster/node-url'
 import { freeGatewayModel, type GatewayModel, type GatewayModelCatalog } from '../capabilities/gateway-model-catalog'
 import type { SwarmTeamMember } from './swarm-members'
-import type { SwarmSnapshot } from './swarm-protocol'
+import type { SwarmLogo, SwarmSnapshot } from './swarm-protocol'
 import SwarmMark from './SwarmMark'
 
 type MainExecution = {
@@ -24,6 +24,8 @@ type MainExecution = {
   reviewRoute?: { revision: number; model: string | null; freeOnly: boolean }
 }
 
+const logoOptions: SwarmLogo[] = ['initial', 'broadcast', 'target', 'swarm']
+
 type ModelSelection = { state?: string }
 type CheckModel = () => Promise<ModelSelection | undefined>
 type ApplyModel = (model: string, allowMetered: boolean) => Promise<CheckModel | undefined>
@@ -35,10 +37,14 @@ export default function SwarmTeamSettings({ data, members, refresh }: {
 }) {
   const { t } = useI18n()
   const nameId = useId()
+  const logoId = useId()
   const node = useCurrentNodeId()
-  const [name, setName] = useState(data.name)
-  const [naming, setNaming] = useState(false)
-  const [nameError, setNameError] = useState(false)
+  const [draftName, setDraftName] = useState<string>()
+  const [draftLogo, setDraftLogo] = useState<SwarmLogo>()
+  const name = draftName ?? data.name
+  const logo = draftLogo ?? data.logo ?? 'initial'
+  const [savingProfile, setSavingProfile] = useState(false)
+  const [profileError, setProfileError] = useState(false)
   const [includeMetered, setIncludeMetered] = useState(false)
   const projectId = data.scope?.kind === 'project' ? data.scope.projectId : undefined
   const executionPath = projectId && data.mainConversationId
@@ -67,21 +73,24 @@ export default function SwarmTeamSettings({ data, members, refresh }: {
     return result?.state === 'pending' ? submit : undefined
   }
 
-  const rename = async () => {
-    setNaming(true)
-    setNameError(false)
+  const canSaveProfile = !data.archived && !savingProfile && !!name.trim()
+    && (name.trim() !== data.name || logo !== (data.logo ?? 'initial'))
+  const saveProfile = async () => {
+    setSavingProfile(true)
+    setProfileError(false)
     try {
       if (node !== currentNodeId()) throw new Error('NODE_CHANGED')
-      const result = await api('PUT', swarmPath + '/profile', { name: name.trim(), expectedRevision: data.revision, commandKey: crypto.randomUUID() })
+      await api('PUT', swarmPath + '/profile', { name: name.trim(), logo, expectedRevision: data.revision, commandKey: crypto.randomUUID() })
       if (node !== currentNodeId()) return
-      setName(result.data.name)
       window.dispatchEvent(new Event(SWARM_PROFILE_CHANGED))
       await refresh()
+      setDraftName(undefined)
+      setDraftLogo(undefined)
     } catch {
-      setNameError(true)
+      setProfileError(true)
       if (node === currentNodeId()) void refresh()
     } finally {
-      setNaming(false)
+      setSavingProfile(false)
     }
   }
 
@@ -89,14 +98,19 @@ export default function SwarmTeamSettings({ data, members, refresh }: {
     <TeamModelRow key={key} {...{ label, model, models, includeMetered, enabled: enabled && !data.archived, executor, onApply, pending }} />
 
   return <div className="swarm-settings">
-    <form className="swarm-settings-profile" onSubmit={event => { event.preventDefault(); if (name.trim() && name.trim() !== data.name && !naming && !data.archived) void rename() }}>
+    <form className="swarm-settings-profile" onSubmit={event => { event.preventDefault(); if (canSaveProfile) void saveProfile() }}>
       <label htmlFor={nameId}>{t('swarm.settings.name')}</label>
       <span className="swarm-settings-name">
-        <SwarmMark name={name} />
-        <Input id={nameId} value={name} maxLength={100} disabled={data.archived || naming} onChange={event => setName(event.target.value)} />
-        <Button htmlType="submit" loading={naming} disabled={data.archived || !name.trim() || name.trim() === data.name}>{t('swarm.settings.save')}</Button>
+        <SwarmMark name={name} logo={logo} />
+        <Input id={nameId} value={name} maxLength={100} disabled={data.archived || savingProfile} onChange={event => setDraftName(event.target.value)} />
       </span>
-      {nameError && <p className="swarm-note" role="alert">{t('swarm.settings.nameFailed')}</p>}
+      <label htmlFor={logoId}>{t('swarm.settings.logo')}</label>
+      <div className="swarm-settings-logo">
+        <Select id={logoId} value={logo} options={logoOptions.map(value => ({ value, label: t(`swarm.settings.logo.${value}`) }))}
+          disabled={data.archived || savingProfile} onChange={setDraftLogo} />
+        <Button htmlType="submit" loading={savingProfile} disabled={!canSaveProfile}>{t('swarm.settings.save')}</Button>
+      </div>
+      {profileError && <p className="swarm-note" role="alert">{t('swarm.settings.profileFailed')}</p>}
     </form>
     <section aria-label={t('swarm.settings.models')}>
       <div className="swarm-settings-section-head">

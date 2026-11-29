@@ -89,9 +89,9 @@ async def test_profile_rename_preserves_team_identity_and_checks_current_revisio
     sid = created["id"]
     request = {"name": " Release crew ", "commandKey": "rename-team", "expectedRevision": 1}
     before = await swarms.snapshot("alice", sid)
-    updated = await swarms.rename("alice", sid, request)
+    updated = await swarms.update_profile("alice", sid, request)
     assert updated == {"id": sid, "name": "Release crew", "revision": 2}
-    assert await swarms.rename("alice", sid, request) == updated
+    assert await swarms.update_profile("alice", sid, request) == updated
     after = await swarms.snapshot("alice", sid)
     assert (after["name"], after["mainConversationId"], after["posts"]) == (
         updated["name"],
@@ -99,9 +99,36 @@ async def test_profile_rename_preserves_team_identity_and_checks_current_revisio
         before["posts"],
     )
     with pytest.raises(DomainError, match="SWARM_PLAN_CHANGED"):
-        await swarms.rename("alice", sid, {**request, "commandKey": "stale-rename"})
+        await swarms.update_profile("alice", sid, {**request, "commandKey": "stale-rename"})
     with pytest.raises(DomainError, match="SWARM_NOT_FOUND"):
-        await swarms.rename("bob", sid, request)
+        await swarms.update_profile("bob", sid, request)
+
+    assert after["logo"] == "initial"
+    logo_request = {
+        "name": updated["name"],
+        "logo": "broadcast",
+        "commandKey": "team-logo",
+        "expectedRevision": 2,
+    }
+    logo_result = await swarms.update_profile("alice", sid, logo_request)
+    assert logo_result == {**updated, "logo": "broadcast", "revision": 3}
+    assert await swarms.update_profile("alice", sid, logo_request) == logo_result
+    assert await swarms.update_profile("alice", sid, request) == updated
+
+    updated = await swarms.update_profile(
+        "alice",
+        sid,
+        {"name": "Publishing crew", "commandKey": "legacy-rename", "expectedRevision": 3},
+    )
+    current = await swarms.snapshot("alice", sid)
+    assert (current["name"], current["logo"], current["revision"]) == (
+        updated["name"],
+        "broadcast",
+        4,
+    )
+    assert current["mainConversationId"] == before["mainConversationId"]
+    assert current["work"] == before["work"]
+    assert (await swarms.list("alice"))[0]["logo"] == "broadcast"
 
 
 async def test_plan_transaction_rejects_cycles_and_stale_revision(collaboration):

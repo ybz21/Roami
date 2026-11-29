@@ -44,6 +44,7 @@ class SwarmProfile(Payload):
     commandKey: str = Field(min_length=1, max_length=200)
     expectedRevision: int = Field(ge=1)
     name: str = Field(min_length=1, max_length=100)
+    logo: Literal["initial", "swarm", "broadcast", "target"] = "initial"
 
 
 class WorkSpec(Payload):
@@ -261,7 +262,11 @@ def mount_swarm_routes(app, runtime):
 
     @app.put("/v1/swarms/{sid}/profile")
     async def swarm_profile(sid: str, body: SwarmProfile, owner: Owner):
-        return {"data": await runtime.swarms.rename(owner, sid, body.model_dump())}
+        return {
+            "data": await runtime.swarms.update_profile(
+                owner, sid, body.model_dump(exclude_unset=True)
+            )
+        }
 
     @app.post("/v1/swarms/{sid}/messages")
     async def swarm_message(sid: str, body: PostSwarm, owner: Owner):

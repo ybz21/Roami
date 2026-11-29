@@ -404,6 +404,7 @@ def snapshot(db, owner, swarm_id):
     return {
         "id": swarm_id,
         "name": value["name"],
+        "logo": value["logo"],
         "scope": {"kind": "project", "projectId": value["scope_project_id"]}
         if value["scope_project_id"]
         else {

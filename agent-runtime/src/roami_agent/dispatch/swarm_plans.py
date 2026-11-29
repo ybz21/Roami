@@ -383,7 +383,7 @@ class SwarmPlans:
 
         return await read_memory(self, owner, sid)
 
-    async def rename(self, owner, sid, spec):
+    async def update_profile(self, owner, sid, spec):
         name = spec["name"].strip()
         if not name or len(name) > 100 or not spec["commandKey"].strip():
             raise DomainError("INVALID_SWARM")
@@ -392,11 +392,12 @@ class SwarmPlans:
             def apply():
                 team = group(db, owner, sid)
                 self.mutable(team, spec)
-                if team["name"] != name:
+                logo = spec.get("logo", team["logo"])
+                if team["name"] != name or team["logo"] != logo:
                     try:
                         db.execute(
-                            "UPDATE swarm_groups SET name=?,revision=revision+1 WHERE id=?",
-                            (name, sid),
+                            "UPDATE swarm_groups SET name=?,logo=?,revision=revision+1 WHERE id=?",
+                            (name, logo, sid),
                         )
                     except sqlite3.IntegrityError as exc:
                         if "UNIQUE constraint failed" not in str(exc):
@@ -405,7 +406,10 @@ class SwarmPlans:
                     team["name"] = name
                     team["revision"] += 1
                     changed(db, team, "swarm.profile.changed")
-                return {"id": sid, "name": name, "revision": team["revision"]}
+                result = {"id": sid, "name": name, "revision": team["revision"]}
+                if "logo" in spec:
+                    result["logo"] = logo
+                return result
 
             return receipt(
                 db, owner, spec["commandKey"], {"swarmId": sid, **spec}, apply, swarm_id=sid

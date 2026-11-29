@@ -127,7 +127,7 @@ export function ProjectCard({ p, projectSwarm, index, openTerm, refresh }: {
       )}
 
       {projectSwarm && <div className="prj-cfoot">
-        <SwarmMark name={projectSwarm.name} compact /><b>{projectSwarm.name}</b>
+        <SwarmMark name={projectSwarm.name} logo={projectSwarm.logo} compact /><b>{projectSwarm.name}</b>
         {teamState && <span style={{ color: `var(${swarmStateToken(teamState)})` }}>{t('swarm.managed.state.' + teamState)}</span>}
         <button type="button" onClick={(e) => { e.stopPropagation(); goSwarm(projectSwarmPath(p.key)) }}>{t('nav.swarm')}<Go /></button>
       </div>}

@@ -130,7 +130,7 @@ export default function ManagedSwarm({ id, onBack, openTerm, embedded = false, p
     <header className={embedded ? 'swarm-team-head' : 'tt-pagehead'}>
       <div className="swarm-page-identity">
         {!embedded && !phone && <BackButton onClick={onBack} />}
-        <SwarmMark name={data.name} compact={embedded} /><h2>{data.name}</h2>
+        <SwarmMark name={data.name} logo={data.logo} compact={embedded} /><h2>{data.name}</h2>
         {!embedded && data.paused && !data.workPause && <span className="swarm-note">{t('swarm.managed.paused')}</span>}
       </div>
       <div className="acts">
