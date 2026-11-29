@@ -1,6 +1,7 @@
 package agentexecution
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -46,7 +47,7 @@ func synchronousClaudeTool(block claudeInterruptedBlock) bool {
 
 // Only an explicitly delivered interruption can turn missing hooks into a failed outcome.
 func claudeInterruptedEvidence(binding SessionBinding, turn, promptHash string, since int64) (*Result, string, map[string]int64) {
-	path, info := claudeTranscriptPath(binding)
+	path, info := ownedClaudeTranscriptPath(binding)
 	if info == nil || turn == "" || promptHash == "" || since <= 0 {
 		return nil, "", nil
 	}
@@ -61,7 +62,7 @@ func claudeInterruptedEvidence(binding SessionBinding, turn, promptHash string, 
 	}
 	result, digest, completed := readClaudeInterruptedEvidence(binding, turn, promptHash, since, file)
 	after, err := file.Stat()
-	if result == nil || err != nil || !os.SameFile(info, after) || after.Size() != info.Size() || !after.ModTime().Equal(info.ModTime()) {
+	if result == nil || err != nil || !sameClaudeInputFile(info, after) {
 		return nil, "", nil
 	}
 	return result, digest, completed
@@ -69,16 +70,19 @@ func claudeInterruptedEvidence(binding SessionBinding, turn, promptHash string, 
 
 func readClaudeInterruptedEvidence(binding SessionBinding, turn, promptHash string, since int64, input io.Reader) (*Result, string, map[string]int64) {
 	digest := sha256.New()
-	decoder := json.NewDecoder(io.TeeReader(io.LimitReader(input, (64<<20)+1), digest))
+	scanner := bufio.NewScanner(io.TeeReader(input, digest))
+	scanner.Buffer(make([]byte, 64<<10), 64<<20)
 	matched, terminal, compact := false, false, false
 	companions := newClaudeCompanions(binding)
 	reachable, pending, completed := map[string]bool{}, map[string]bool{}, map[string]int64{}
 	finished := int64(0)
-	for {
+	for scanner.Scan() {
+		line := bytes.TrimSpace(scanner.Bytes())
+		if len(line) == 0 {
+			continue
+		}
 		var record claudeCompletionRecord
-		if err := decoder.Decode(&record); err == io.EOF {
-			break
-		} else if err != nil || record.Sidechain {
+		if json.Unmarshal(line, &record) != nil || record.Sidechain {
 			return nil, "", nil
 		}
 		normal := record.Type == "user" || record.Type == "assistant"
@@ -211,7 +215,7 @@ func readClaudeInterruptedEvidence(binding SessionBinding, turn, promptHash stri
 		}
 		companions.observe(record, blocks)
 	}
-	if !matched || !terminal || !companions.settled() {
+	if scanner.Err() != nil || !matched || !terminal || !companions.settled() {
 		return nil, "", nil
 	}
 	for _, stamp := range completed {
