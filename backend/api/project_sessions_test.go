@@ -1,14 +1,24 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http/httptest"
+	"net/url"
+	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/ybz21/Roami/backend/race"
 	"github.com/ybz21/Roami/backend/ttmux"
+	"github.com/ybz21/Roami/backend/worktree"
+	"github.com/ybz21/Roami/internal/sessionbackend"
+	"github.com/ybz21/Roami/internal/sessionhost"
 )
 
 func TestProjectMembershipIncludesSessionsBeyondTopThree(t *testing.T) {
@@ -41,4 +51,108 @@ func TestProjectMembershipIncludesSessionsBeyondTopThree(t *testing.T) {
 	if result.Data.Sessions[5].Name != "member-5" {
 		t.Fatalf("sixth session not discoverable: %+v", result.Data.Sessions)
 	}
+}
+
+type legacyNativeSessionList struct{ sessionbackend.SessionBackend }
+
+func (b legacyNativeSessionList) List(ctx context.Context) ([]sessionbackend.SessionSummary, error) {
+	rows, err := b.SessionBackend.List(ctx)
+	for i := range rows {
+		rows[i].HomeDir, rows[i].PID = "", 0
+	}
+	return rows, err
+}
+
+func TestNativeTerminalTaskMembershipAndRenderedChat(t *testing.T) {
+	cat, err := exec.LookPath("cat")
+	if err != nil {
+		t.Skip("cat is unavailable")
+	}
+	ctx := context.Background()
+	tmp := t.TempDir()
+	isolateTestStorage(t, tmp)
+	a, router, _ := projectOKRFixture(t)
+	bin := filepath.Join(tmp, "session-list")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\n[ \"$*\" = 'ls --json' ] && printf '[]\\n'\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMUX_BIN", bin)
+	a.TT = ttmux.New(bin)
+	a.WT = worktree.New(tmp, a.Meta)
+	a.WT.SetNativeSessionSource(a.listNativeSummaries)
+	a.Races = race.NewStore(tmp, a.Meta)
+	repo := e2eRepo(t, tmp)
+	project := a.Projects.Touch(repo)
+	wt, err := a.WT.Create(ctx, worktree.CreateReq{Dir: repo, Base: "main", Branch: "rendered-task"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherDir := t.TempDir()
+	codex := filepath.Join(tmp, "codex")
+	if err := os.Symlink(cat, codex); err != nil {
+		t.Fatal(err)
+	}
+	host := sessionhost.NewHost(sessionhost.Config{HostID: "native-terminal-test", LogsDir: tmp})
+	t.Cleanup(func() { host.Shutdown(ctx) })
+	a.NativeBackend = host
+	ref, err := host.Create(ctx, sessionbackend.CreateSpec{
+		SessionID: "2026-1129-2015-aaaa", Label: "Rendered task", Dir: wt.Path,
+		Exe: "/bin/sh", Args: []string{"-c", `cd "$1" && printf '\033]7;file://localhost%s\007' "$PWD" && exec "$2"`, "sh", otherDir, codex},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	codexHome := t.TempDir()
+	t.Setenv("CODEX_HOME", codexHome)
+	now := time.Now()
+	rollout := filepath.Join(codexHome, "sessions", now.Format("2006/01/02"), "rollout-"+now.Format("2006-01-02T15-04-05")+"-f7330902-ec20-4357-84d2-d5bca18ede9b.jsonl")
+	if err := os.MkdirAll(filepath.Dir(rollout), 0700); err != nil {
+		t.Fatal(err)
+	}
+	transcript := fmt.Sprintf("{\"timestamp\":%q,\"type\":\"session_meta\",\"payload\":{\"cwd\":%q}}\n", now.UTC().Format(time.RFC3339Nano), otherDir) +
+		`{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Native conversation"}]}}` + "\n"
+	if err := os.WriteFile(rollout, []byte(transcript), 0600); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		st, err := host.Observe(ctx, ref.SessionID)
+		if err == nil && st.Cwd == otherDir && cmdlineHasCodex(st.PID) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("native Codex process never became ready: %+v %v", st, err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	router.GET("/projects", a.ProjectsList)
+	router.GET("/git/worktrees", a.WorktreeList)
+	router.GET("/sessions/overview", a.SessionsOverview)
+	router.GET("/sessions/agents", a.SessionAgents)
+	router.GET("/sessions/:name/codex", a.CodexStatus)
+	router.GET("/sessions/:name/codex-transcript", a.CodexTranscript)
+	verify := func() {
+		t.Helper()
+		for _, tc := range []struct{ path, want string }{
+			{"/projects?sessionProject=" + project, `"name":"` + ref.SessionID + `"`},
+			{"/git/worktrees?dir=" + url.QueryEscape(repo), `"session":"` + ref.SessionID + `"`},
+			{"/sessions/overview", `"worktree":"` + wt.Path + `"`},
+			{"/sessions/agents", `"` + ref.SessionID + `":"codex"`},
+			{"/sessions/" + ref.SessionID + "/codex", `"file":"` + rollout + `"`},
+			{"/sessions/" + ref.SessionID + "/codex-transcript", "Native conversation"},
+		} {
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, httptest.NewRequest("GET", tc.path, nil))
+			if w.Code != 200 || !strings.Contains(w.Body.String(), tc.want) {
+				t.Errorf("%s: want %s, got %d %s", tc.path, tc.want, w.Code, w.Body.String())
+			}
+		}
+	}
+	verify()
+	if _, err := a.Meta.SQL().Exec(`INSERT INTO sessions(id,status,backend,host_instance_id,home_dir)
+		VALUES(?,'live','native',?,?)`, ref.SessionID, ref.HostInstanceID, wt.Path); err != nil {
+		t.Fatal(err)
+	}
+	a.NativeBackend = legacyNativeSessionList{host}
+	verify()
 }

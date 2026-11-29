@@ -195,9 +195,11 @@ func (a *API) ProjectsList(c *gin.Context) {
 	defer cancel()
 
 	var sessions []sessListItem
-	out, sessionErr := a.TT.Run("ls", "--json")
+	nativeRows := a.listNativeSummaries(ctx)
+	ctx = a.WT.WithNativeSessions(ctx, nativeRows)
+	out, sessionErr := a.TT.RunCtx(ctx, "ls", "--json")
 	if sessionErr == nil {
-		sessionErr = json.Unmarshal([]byte(out), &sessions)
+		sessionErr = json.Unmarshal(mergeNativeSessionRows([]byte(out), nativeRows), &sessions)
 	}
 	if sessionProject != "" && sessionErr != nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": gin.H{"code": "SESSION_OBSERVATION_FAILED"}})
@@ -227,7 +229,6 @@ func (a *API) ProjectsList(c *gin.Context) {
 		p   *projectSummary
 	}
 	var nonGit []pending
-	var cwds map[string][]string // 懒取：有非 git 项目才拉
 
 	sessMemOf := make(map[string]*sessMem, len(sessions))
 	for _, s := range sessions {
@@ -278,7 +279,35 @@ func (a *API) ProjectsList(c *gin.Context) {
 		list = append(list, *p)
 	}
 
-	for key, e := range a.Projects.Entries() {
+	entries := a.Projects.Entries()
+	// 各项目的 worktree 状态互不依赖，串行按项目排会把这一个接口压到 10s（本机 17 个
+	// 仓库，最慢的一个 2.8s）。预取并发上限 4：与 List 内部一致，再高只是 git 锁互等。
+	type wtResult struct {
+		list []worktree.Worktree
+		err  error
+	}
+	wtResults := make(map[string]wtResult, len(entries))
+	var wtMu sync.Mutex
+	var wtWG sync.WaitGroup
+	wtSem := make(chan struct{}, 4)
+	for _, e := range entries {
+		if _, err := os.Stat(e.Dir); err != nil {
+			continue // 缺目录的条目留在主循环里按退场 (a) 收敛
+		}
+		wtWG.Add(1)
+		wtSem <- struct{}{}
+		go func(dir string) {
+			defer wtWG.Done()
+			defer func() { <-wtSem }()
+			list, err := a.WT.List(ctx, dir)
+			wtMu.Lock()
+			wtResults[dir] = wtResult{list, err}
+			wtMu.Unlock()
+		}(e.Dir)
+	}
+	wtWG.Wait()
+
+	for key, e := range entries {
 		if _, err := os.Stat(e.Dir); err != nil {
 			a.Projects.Remove(key) // 退场 (a)：项目目录已不存在
 			continue
@@ -292,7 +321,14 @@ func (a *API) ProjectsList(c *gin.Context) {
 		if p.Name == "" {
 			p.Name = filepath.Base(e.Dir)
 		}
-		wts, err := a.WT.List(ctx, e.Dir)
+		pre, ok := wtResults[e.Dir]
+		var wts []worktree.Worktree
+		var err error
+		if ok {
+			wts, err = pre.list, pre.err
+		} else {
+			wts, err = a.WT.List(ctx, e.Dir)
+		}
 		if err != nil {
 			if we, ok := err.(*worktree.Err); ok && we.Code == "NOT_GIT_REPO" {
 				nonGit = append(nonGit, pending{key: key, e: e, p: &p}) // 非 git 项目：目录 + 会话
@@ -372,18 +408,15 @@ func (a *API) ProjectsList(c *gin.Context) {
 	// （详情页各按自身 dir 认领无此去重，于是子项目外层 0、里层 1）。对齐 worktree
 	// joinSessions 的「最长前缀命中」口径。
 	if len(nonGit) > 0 {
-		if cwds == nil {
-			cwds = a.WT.SessionCwds(ctx)
-		}
 		tops := make([][]projectSession, len(nonGit))
 		for _, s := range sessions {
 			if claimed[s.Name] {
 				continue
 			}
 			best, bestLen := -1, -1
-			for i, ng := range nonGit {
-				for _, c := range cwds[s.Name] {
-					if (c == ng.e.Dir || strings.HasPrefix(c, ng.e.Dir+string(filepath.Separator))) && len(ng.e.Dir) > bestLen {
+			if an := ann[s.Name]; an != nil {
+				for i, ng := range nonGit {
+					if (an.Home == ng.e.Dir || strings.HasPrefix(an.Home, ng.e.Dir+string(filepath.Separator))) && len(ng.e.Dir) > bestLen {
 						best, bestLen = i, len(ng.e.Dir)
 					}
 				}

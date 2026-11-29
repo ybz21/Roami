@@ -20,6 +20,7 @@ import (
 	"github.com/ybz21/Roami/internal/filelock"
 	"github.com/ybz21/Roami/internal/gitcontext"
 	"github.com/ybz21/Roami/internal/metadb"
+	"github.com/ybz21/Roami/internal/sessionbackend"
 	"github.com/ybz21/Roami/internal/sessionlifecycle"
 	"github.com/ybz21/Roami/internal/tmuxruntime"
 	"os"
@@ -50,11 +51,12 @@ func errf(code, format string, a ...any) *Err {
 // ── 服务与仓库解析 ────────────────────────────────────────
 
 type Service struct {
-	lifecycle *sessionlifecycle.Store
-	mu        sync.Mutex
-	cache     map[string]listCache   // key: commonDir
-	remote    map[string]remoteState // key: commonDir（Sync 的远端观测，进程内缓存）
-	homes     *homeStore             // session → 钉死的归属目录（见 sessionhome.go）
+	lifecycle      *sessionlifecycle.Store
+	mu             sync.Mutex
+	cache          map[string]listCache   // key: commonDir
+	remote         map[string]remoteState // key: commonDir（Sync 的远端观测，进程内缓存）
+	homes          *homeStore             // session → 钉死的归属目录（见 sessionhome.go）
+	nativeSessions func(context.Context) []sessionbackend.SessionSummary
 }
 
 type listCache struct {

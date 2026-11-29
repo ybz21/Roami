@@ -89,6 +89,7 @@ type SessionState struct {
 	PID            int             `json:"pid,omitempty"`
 	ProcessID      string          `json:"processIdentity,omitempty"`
 	Cwd            string          `json:"cwd,omitempty"`
+	HomeDir        string          `json:"homeDir,omitempty"`
 	CreatedAt      time.Time       `json:"createdAt,omitempty"`
 	LastActivityAt time.Time       `json:"lastActivityAt,omitempty"`
 	Attached       int             `json:"attached,omitempty"`
@@ -106,6 +107,8 @@ type SessionSummary struct {
 	LastActivityAt time.Time       `json:"lastActivityAt"`
 	Attached       int             `json:"attached"`
 	Dir            string          `json:"dir,omitempty"`
+	HomeDir        string          `json:"homeDir,omitempty"`
+	PID            int             `json:"pid,omitempty"`
 }
 
 // TerminalMode captures authoritative VT state maintained by the host.

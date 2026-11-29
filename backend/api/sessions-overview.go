@@ -100,16 +100,17 @@ func (a *API) SessionsOverview(c *gin.Context) {
 		c.JSON(http.StatusBadGateway, gin.H{"error": gin.H{"code": "TTMUX", "message": err.Error()}})
 		return
 	}
-	mergedRaw := a.mergeNativeSessionsJSON(c.Request.Context(), []byte(out))
+	nativeRows := a.listNativeSummaries(c.Request.Context())
+	mergedRaw := mergeNativeSessionRows([]byte(out), nativeRows)
 	var list []sessListItem
 	_ = json.Unmarshal(mergedRaw, &list)
 	nativeByID := map[string]string{}
-	for _, ns := range a.listNativeSummaries(c.Request.Context()) {
+	for _, ns := range nativeRows {
 		nativeByID[ns.ID] = nativeSessionIdentity(ns.HostInstanceID, ns.ID)
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 8*time.Second)
 	defer cancel()
-	ann := a.WT.Annotations(ctx)
+	ann := a.WT.Annotations(a.WT.WithNativeSessions(ctx, nativeRows))
 	// 项目：按目录认，主仓库根和非 git 项目目录都可能是归属点
 	byDir := map[string]struct{ key, name, dir string }{}
 	for key, e := range a.Projects.Entries() {

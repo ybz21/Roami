@@ -120,10 +120,46 @@ func (a *API) listNativeSummaries(ctx context.Context) []sessionbackend.SessionS
 	return out
 }
 
+func (a *API) nativeAgentPanes(ctx context.Context, rows []sessionbackend.SessionSummary) []sessionPane {
+	var panes []sessionPane
+	for _, row := range rows {
+		if row.Status != sessionbackend.StatusAlive {
+			continue
+		}
+		pid := row.PID
+		if pid == 0 {
+			// Older hosts report the active pane PID through Observe.
+			st, ok := a.nativeSession(ctx, row.ID)
+			if !ok || st.HostInstanceID != row.HostInstanceID || st.Status != sessionbackend.StatusAlive {
+				continue
+			}
+			pid = st.PID
+		}
+		panes = append(panes, sessionPane{session: row.ID, pid: pid, active: true})
+	}
+	return panes
+}
+
+func (a *API) captureAgentScreen(ctx context.Context, name string, lines int, native bool) string {
+	if !native {
+		return sessionCapture(name, lines)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	result, err := a.NativeBackend.Capture(ctx, sessionbackend.Target{SessionID: name}, sessionbackend.CaptureOpts{Lines: lines})
+	if err != nil {
+		return ""
+	}
+	return result.Text
+}
+
 // mergeNativeSessionsJSON merges native roami-term sessions into /api/sessions JSON output
 // (supporting both flat array and tree=1 format) without disturbing tmux rows.
 func (a *API) mergeNativeSessionsJSON(ctx context.Context, raw []byte) []byte {
-	nativeRows := a.listNativeSummaries(ctx)
+	return mergeNativeSessionRows(raw, a.listNativeSummaries(ctx))
+}
+
+func mergeNativeSessionRows(raw []byte, nativeRows []sessionbackend.SessionSummary) []byte {
 	if len(nativeRows) == 0 {
 		return raw
 	}
@@ -195,6 +231,8 @@ func nativeKeyBytes(key string) ([]byte, bool) {
 		return []byte("\x1b"), true
 	case "Tab":
 		return []byte("\t"), true
+	case "BTab":
+		return []byte("\x1b[Z"), true
 	case "BSpace":
 		return []byte{0x7f}, true
 	case "Space":

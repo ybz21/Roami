@@ -364,6 +364,7 @@ func (h *Host) Observe(_ context.Context, sessionID string) (sessionbackend.Sess
 		ActiveWindowID: s.activeWindowID,
 		Windows:        wins,
 		Cwd:            s.dir,
+		HomeDir:        s.dir,
 		CreatedAt:      s.createdAt,
 		LastActivityAt: s.createdAt,
 	}
@@ -437,6 +438,8 @@ func (h *Host) List(ctx context.Context) ([]sessionbackend.SessionSummary, error
 			LastActivityAt: st.LastActivityAt,
 			Attached:       st.Attached,
 			Dir:            st.Cwd,
+			HomeDir:        st.HomeDir,
+			PID:            st.PID,
 		})
 	}
 	return out, nil

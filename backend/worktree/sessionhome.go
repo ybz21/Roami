@@ -393,7 +393,8 @@ func (s *Service) SessionHome(session string) string {
 // 优先）钉一次；顺带收敛死会话残行。这是 session 归属的唯一入口，
 // Annotations / SessionCwds / worktree 会话 join / ListAll 全部走它。
 func (s *Service) sessionHomes(ctx context.Context) []sessionHome {
-	return append(s.livingHomes(ctx), s.homes.dormantHomes()...)
+	live := append(s.livingHomes(ctx), s.nativeHomes(ctx)...)
+	return append(live, s.homes.dormantHomes()...)
 }
 
 // livingHomes 活会话那一半（原 sessionHomes 的全部逻辑）。
