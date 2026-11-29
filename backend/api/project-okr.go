@@ -150,7 +150,7 @@ func (a *API) ProjectOKROverview(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"data": visible})
 }
 
-func (a *API) resolveOKRSwarm(ctx context.Context, key string) (string, error) {
+func (a *API) resolveOKRSwarm(ctx context.Context, projectID, key string) (string, error) {
 	if key == "" {
 		return "", nil
 	}
@@ -168,26 +168,31 @@ func (a *API) resolveOKRSwarm(ctx context.Context, key string) (string, error) {
 			ID       string `json:"id"`
 			Name     string `json:"name"`
 			Archived bool   `json:"archived"`
+			Target   struct {
+				Kind      string `json:"kind"`
+				ProjectID string `json:"projectId"`
+			} `json:"target"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal([]byte(out), &response); err != nil {
 		return "", err
 	}
-	for _, s := range response.Data {
-		if key == s.ID && !s.Archived {
-			return s.ID, nil
-		}
-	}
 	resolved := ""
+	ambiguous := false
 	for _, s := range response.Data {
-		if key == s.Name && s.ID != "" && !s.Archived {
-			if resolved != "" {
-				return "", okr.ErrInvalid
+		eligible := s.Target.Kind == "project" && s.Target.ProjectID == projectID && !s.Archived
+		if key == s.ID {
+			if eligible {
+				return s.ID, nil
 			}
+			return "", okr.ErrInvalid
+		}
+		if eligible && key == s.Name && s.ID != "" {
+			ambiguous = ambiguous || resolved != ""
 			resolved = s.ID
 		}
 	}
-	if resolved != "" {
+	if resolved != "" && !ambiguous {
 		return resolved, nil
 	}
 	return "", okr.ErrInvalid
@@ -202,7 +207,7 @@ func (a *API) ProjectOKRSave(c *gin.Context) {
 	if !decodeOKR(c, &config) {
 		return
 	}
-	swarmName, err := a.resolveOKRSwarm(c.Request.Context(), config.Swarm)
+	swarmName, err := a.resolveOKRSwarm(c.Request.Context(), projectID, config.Swarm)
 	if err != nil {
 		okrError(c, err)
 		return
@@ -349,7 +354,7 @@ func (a *API) ProjectOKRSync(c *gin.Context) {
 	}
 	// Validate the stable managed swarm reference before confirming edited definitions.
 	w, err := a.ProjectOKR.SyncValidated(projectID, body.Revision, func(config *okr.Config) error {
-		swarm, err := a.resolveOKRSwarm(c.Request.Context(), config.Swarm)
+		swarm, err := a.resolveOKRSwarm(c.Request.Context(), projectID, config.Swarm)
 		if err != nil {
 			return err
 		}

@@ -79,10 +79,10 @@ export default function ProjectOkr({ projectId, projectName, projectDir, fromOve
   const loadSwarms = useCallback(async () => {
     try {
       const rows = await loadSwarmDirectory()
-      setSwarms(rows.filter(s => !s.archived).map(s => ({ id: s.id, name: s.name })))
+      setSwarms(rows.filter(s => !s.archived && s.target?.kind === 'project' && s.target.projectId === projectId).map(s => ({ id: s.id, name: s.name })))
       setSwarmError(false)
     } catch { setSwarmError(true) }
-  }, [])
+  }, [projectId])
   useEffect(() => { void loadSwarms() }, [loadSwarms])
   useEffect(() => {
     const controller = new AbortController()

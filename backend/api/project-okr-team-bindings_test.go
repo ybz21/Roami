@@ -30,7 +30,7 @@ func roleBindingFixture(t *testing.T) (*API, *gin.Engine, string, okr.Config, ma
 	if err := os.WriteFile(bin, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(bin+".ls", []byte(`{"data":[{"id":"`+bindingSwarm+`","name":"Team"}]}`), 0600); err != nil {
+	if err := os.WriteFile(bin+".ls", []byte(`{"data":[{"id":"`+bindingSwarm+`","name":"Team","target":{"kind":"project","projectId":"`+projectID+`"}}]}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	a.TT = ttmux.New(bin)

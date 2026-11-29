@@ -220,10 +220,14 @@ func TestProjectOKRAPIBindsManagedSwarmByStableID(t *testing.T) {
 		name, key, directory string
 		status               int
 	}{
-		{"id", id, `{"data":[{"id":"` + id + `","name":"existing-group"}]}`, 200},
-		{"unique name", "existing-group", `{"data":[{"id":"` + id + `","name":"existing-group"}]}`, 200},
-		{"duplicate name", "existing-group", `{"data":[{"id":"` + id + `","name":"existing-group"},{"id":"` + other + `","name":"existing-group"}]}`, 400},
-		{"archived", id, `{"data":[{"id":"` + id + `","name":"existing-group","archived":true}]}`, 400},
+		{"id", id, `{"data":[{"id":"` + id + `","name":"existing-group","target":OWN}]}`, 200},
+		{"unique name within project", "existing-group", `{"data":[{"id":"` + id + `","name":"existing-group","target":OWN},{"id":"` + other + `","name":"existing-group","target":FOREIGN}]}`, 200},
+		{"duplicate name within project", "existing-group", `{"data":[{"id":"` + id + `","name":"existing-group","target":OWN},{"id":"` + other + `","name":"existing-group","target":OWN}]}`, 400},
+		{"exact id wins over name", id, `{"data":[{"id":"` + other + `","name":"` + id + `","target":OWN},{"id":"` + id + `","target":OWN}]}`, 200},
+		{"foreign id", id, `{"data":[{"id":"` + id + `","name":"existing-group","target":FOREIGN}]}`, 400},
+		{"foreign id cannot resolve as a name", id, `{"data":[{"id":"` + other + `","name":"` + id + `","target":OWN},{"id":"` + id + `","target":FOREIGN}]}`, 400},
+		{"standalone", id, `{"data":[{"id":"` + id + `","target":{"kind":"new_session","directory":"/project"}}]}`, 400},
+		{"archived", id, `{"data":[{"id":"` + id + `","name":"existing-group","archived":true,"target":OWN}]}`, 400},
 		{"legacy only", "legacy-group", `{"data":[]}`, 400},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -232,7 +236,9 @@ func TestProjectOKRAPIBindsManagedSwarmByStableID(t *testing.T) {
 				t.Fatal(err)
 			}
 			bin := filepath.Join(t.TempDir(), "directory-cli")
-			script := "#!/bin/sh\n[ \"$*\" = 'swarm ls --json' ] || exit 1\ncat <<'JSON'\n" + tc.directory + "\nJSON\n"
+			directory := strings.NewReplacer("OWN", `{"kind":"project","projectId":"`+projectID+`"}`,
+				"FOREIGN", `{"kind":"project","projectId":"other-project"}`).Replace(tc.directory)
+			script := "#!/bin/sh\n[ \"$*\" = 'swarm ls --json' ] || exit 1\ncat <<'JSON'\n" + directory + "\nJSON\n"
 			if err := os.WriteFile(bin, []byte(script), 0700); err != nil {
 				t.Fatal(err)
 			}
@@ -242,7 +248,26 @@ func TestProjectOKRAPIBindsManagedSwarmByStableID(t *testing.T) {
 			if tc.status == 200 && decodeProjectOKR(t, response).Swarm != id {
 				t.Fatal(response.Body.String())
 			}
+			if tc.status != 200 && decodeProjectOKR(t, projectOKRRequest(t, router, "GET", "/projects/"+projectID+"/okr", "", 200)) != nil {
+				t.Fatal("rejected swarm changed the confirmed OKR")
+			}
 		})
+	}
+}
+
+func TestProjectOKRSwarmSyncChecksScopeWithoutBoundMembers(t *testing.T) {
+	_, router, id, config, _, file := roleBindingFixture(t)
+	config.Team = nil
+	endpoint := "/projects/" + id + "/okr"
+	projectOKRRequest(t, router, "PUT", endpoint, bindingConfigBody(t, config), 200)
+	directory := strings.TrimSuffix(file, ".status") + ".ls"
+	if err := os.WriteFile(directory, []byte(`{"data":[{"id":"`+bindingSwarm+`","target":{"kind":"project","projectId":"other-project"}}]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	projectOKRRequest(t, router, "POST", endpoint+"/sync", `{"revision":1}`, 400)
+	current := decodeProjectOKR(t, projectOKRRequest(t, router, "GET", endpoint, "", 200))
+	if current.Revision != 1 || current.Swarm != bindingSwarm {
+		t.Fatal(current)
 	}
 }
 
