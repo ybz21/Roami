@@ -66,5 +66,7 @@ fill it and select Python/MCP parts before adding it to configuration.connectors
 The GitHub overlay includes its complete file/binding declaration and a preparation
 script. The optional Bilibili part similarly includes a Python fetch/prepare CLI
 for a confirmed public video's cumulative statistics; its Skill describes the
-source identity, declared files and field mapping. Keep existing custom code until reviewed; copy parts into a draft first,
-not over an existing live package. See [Connector batches](connector-batches.md).
+source identity, declared files and field mapping. The optional publication-workload
+part turns the reviewed project publication registry into a daily Connector batch.
+Copy parts into a draft first and preserve existing custom code through review.
+See [Connector batches](connector-batches.md).
