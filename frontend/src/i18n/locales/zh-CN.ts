@@ -2927,7 +2927,7 @@ const zhCN = {
   'swarm.subtitle': '一个 Leader 带一群 Member 协作',
   'swarm.active': '活跃',
   'swarm.new': '新建蜂群',
-  'swarm.empty': '还没有蜂群',
+  'swarm.empty': '没有独立蜂群',
   'swarm.newFirst': '新建第一个蜂群',
   'swarm.noStatus': '没有「{status}」的蜂群',
   'swarm.noMembers': '暂无成员',

@@ -3,6 +3,10 @@ import { nodeApi } from '../cluster/node-url'
 import type { SwarmSnapshot } from './swarm-protocol'
 
 const pending = new Map<string, Promise<SwarmSnapshot[]>>()
+export function standaloneSwarms(swarms: SwarmSnapshot[], archived = false) {
+  return swarms.filter(swarm => !swarm.target.projectId && swarm.archived === archived)
+}
+
 export function loadSwarmDirectory(): Promise<SwarmSnapshot[]> {
   const scope = nodeApi('/agent/swarms')
   let request = pending.get(scope)

@@ -3,6 +3,7 @@ export const NAV = [
   { key: 'home', labelKey: 'nav.home' },
   { key: 'activity', labelKey: 'agent.overview' },
   { key: 'projects', labelKey: 'nav.projects' },
+  { key: 'swarm', labelKey: 'nav.swarm' },
   { key: 'okr', labelKey: 'okr.title' },
   { key: 'files', labelKey: 'nav.files' },
   { key: 'browser', labelKey: 'nav.browser' },

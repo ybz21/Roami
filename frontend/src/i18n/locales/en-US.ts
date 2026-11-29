@@ -2925,7 +2925,7 @@ const enUS = {
   'swarm.subtitle': 'One Leader coordinates a group of Member sessions',
   'swarm.active': 'Active',
   'swarm.new': 'New swarm',
-  'swarm.empty': 'No swarms yet',
+  'swarm.empty': 'No standalone swarms',
   'swarm.newFirst': 'Create first swarm',
   'swarm.noStatus': 'No swarms with status "{status}"',
   'swarm.noMembers': 'No members',
