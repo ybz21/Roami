@@ -13,10 +13,10 @@ class GoalSchedule:
         self.db, self.source = database, source
 
     async def wait(self, args, binding):
-        context = await self.db.call(lambda db: wait_context(db, binding))
         reason = args["reason"].strip()
-        if args["swarmId"] != context["scope"]["swarmId"] or not reason:
+        if not reason:
             raise DomainError("SWARM_COORDINATION_SCOPE_CONFLICT", 403)
+        context = await self.db.call(lambda db: wait_context(db, binding, swarm_id=args["swarmId"]))
         previous = await self.db.call(lambda db: proposal(db, binding))
         schedule = await self.source.read(context["scope"])
         if previous:

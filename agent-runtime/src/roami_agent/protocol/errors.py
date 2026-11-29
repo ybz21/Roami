@@ -16,6 +16,12 @@ class TaskVerificationRecorded(DomainError):
         super().__init__("TASK_NOT_WAITING_VERIFICATION", 409)
 
 
+class GoalWorkUnsettled(DomainError):
+    def __init__(self, work):
+        self.work = work
+        super().__init__("SWARM_GOAL_WORK_UNSETTLED", 409)
+
+
 class ToolInputError(DomainError):
     def __init__(self, code, *, schema, recovery):
         super().__init__(code)
