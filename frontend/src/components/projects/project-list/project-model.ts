@@ -1,5 +1,5 @@
 import type { SessionAgent as AgentKind } from '../../sessions/session-record'
-import type { SwarmState } from '../../swarm/swarm-protocol'
+import type { ProjectSwarm } from '../okr/okr-directory'
 // 项目列表页的读模型 —— 全部来自 GET /projects 一条接口（18 设计 §9）。
 // 会话的 running/waiting/agent/tail 由后端一趟进程树扫描算好，前端不再逐会话探测。
 
@@ -31,18 +31,9 @@ export type Proj = {
   needs?: ProjSession[] | null
 }
 
-// 受管蜂群目录在项目上的投影。
-export type ProjSwarm = {
-  name: string; label?: string; projKey: string; projName: string
-  state?: SwarmState
-  total: number; inProj: number; pending: number
-}
-
 /** 一个项目「需要你」的件数：等待输入 + 待收尾 + 蜂群待解锁。排序与筛选都用它。 */
-export function projNeeds(p: Proj, swarms: ProjSwarm[]): number {
-  return waitingCount(p)
-    + (p.unfinished || 0)
-    + swarms.filter((sw) => sw.projKey === p.key && sw.pending > 0).length
+export function projNeeds(p: Proj, swarm?: ProjectSwarm): number {
+  return waitingCount(p) + (p.unfinished || 0) + Number(Boolean(swarm?.pending))
 }
 
 /** 等待输入的会话数。**别从 top 数**——它只有三行，第 4 个以后的等待会被漏掉，

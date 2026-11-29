@@ -67,7 +67,7 @@ it.each(['/okr', '/agent/swarms'])('keeps a project swarm out of the standalone 
       return { data: null }
     }
     if (path === '/okr') return { data: [{ projectId, swarm: swarmId }] }
-    if (path === '/agent/swarms') return { data: [{ id: swarmId, target: { projectId }, sessionIds: [], name: 'Promotion' }] }
+    if (path === '/agent/swarms') return { data: [{ id: swarmId, target: { kind: 'project', projectId }, scope: { kind: 'project', projectId }, work: [], sessionIds: [], name: 'Promotion', state: 'blocked' }] }
     return { data: {} }
   })
   layout.size = failingPath === '/okr' ? 'large' : 'compact'

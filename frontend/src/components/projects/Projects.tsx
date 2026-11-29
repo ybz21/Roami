@@ -54,7 +54,6 @@ import { NeedsQueue, WorkbenchHead, buildNeedCards, NEEDS_CSS } from './project-
 import { ActivityRail, useRecentActivity, RAIL_CSS } from './project-list/activity-rail'
 import { SessionActivity, SESSION_ACTIVITY_CSS } from './project-list/session-activity'
 import { ProjectCard, CARD_CSS } from './project-list/project-card'
-import { useSwarmProjection } from './project-list/swarm-projection'
 import FileBrowser from '../files/FileBrowser'
 import { AgentLogo, ArchiveIcon, ArrowDown, ArrowUp, CheckIcon, ChevronDown, CloseIcon, DiffIcon, ForkIcon, MergeIcon, PlayIcon, PlusIcon, PushIcon, SwarmIcon, TerminalIcon, TrashIcon, WarnIcon, WindowsIcon } from '../../icons'
 import { BranchIcon } from '../git/parts'
@@ -484,7 +483,6 @@ function ProjectList({ data: source, loaded, openTerm, refresh, projectSwarms }:
       overview: source.overview?.filter(item => !sessionIds.get(item.projectKey || '')?.has(item.name)) ?? null,
     }
   }, [source, projectSwarms])
-  const swarms = useSwarmProjection(data.projects, projectTeams)
   const acts = useRecentActivity(data.projects)
 
   // 搜索 + 筛选（14 §6.1）：项目一多，「哪些还欠着事」比「一共有几个」有用得多
@@ -495,7 +493,7 @@ function ProjectList({ data: source, loaded, openTerm, refresh, projectSwarms }:
   const searchRef = useRef<InputRef>(null)
   const [filter, setFilter] = useViewState<ProjFilter>('projects.filter', 'all')
 
-  const needsOf = (p: Proj) => projNeeds(p, swarms)
+  const needsOf = (p: Proj) => projNeeds(p, projectTeams.get(p.key))
   // 排序：置顶恒在最前；需要你(默认) / 名称(稳定) / 创建时间 / 最近活跃
   const sorted = useMemo(() => [...data.projects].sort((a, b) => {
     if (a.pinned !== b.pinned) return a.pinned ? -1 : 1
@@ -503,7 +501,7 @@ function ProjectList({ data: source, loaded, openTerm, refresh, projectSwarms }:
     if (sortBy === 'active') return (b.lastActivity || 0) - (a.lastActivity || 0)
     if (sortBy === 'needs') return (needsOf(b) - needsOf(a)) || ((b.lastActivity || 0) - (a.lastActivity || 0))
     return a.name.localeCompare(b.name)
-  }), [data.projects, sortBy, swarms])
+  }), [data.projects, sortBy, projectTeams])
 
   const counts = useMemo(() => ({
     needs: data.projects.filter((p) => needsOf(p) > 0).length,
@@ -511,7 +509,7 @@ function ProjectList({ data: source, loaded, openTerm, refresh, projectSwarms }:
     active: data.projects.filter((p) => p.sessions > 0).length,
     unfinished: data.projects.filter((p) => p.unfinished > 0).length,
     all: data.projects.length,
-  }), [data.projects, swarms])
+  }), [data.projects, projectTeams])
   const visible = useMemo(() => {
     const kw = q.trim().toLowerCase()
     return sorted.filter((p) => {
@@ -522,7 +520,7 @@ function ProjectList({ data: source, loaded, openTerm, refresh, projectSwarms }:
       if (!kw) return true
       return p.name.toLowerCase().includes(kw) || p.dir.toLowerCase().includes(kw)
     })
-  }, [sorted, q, filter, swarms])
+  }, [sorted, q, filter, projectTeams])
   // 「需要你」筛选下一个项目都没有时自动退回「活跃」：空列表不是答案，是死路
   useEffect(() => {
     if (filter === 'needs' && loaded && counts.needs === 0 && counts.all > 0) setFilter('active')
@@ -541,21 +539,19 @@ function ProjectList({ data: source, loaded, openTerm, refresh, projectSwarms }:
 
   // 行动队列与状态条：跨项目，不吃搜索/筛选（它们只作用于下面的栅格）
   const goProject = (key: string) => { location.hash = '#/projects/' + encodeURIComponent(key) }
-  const goSwarm = (name: string) => {
-    const team = projectSwarms?.find(item => item.id === name)
-    const path = team ? projectSwarmPath(team.projectId) : 'swarm/' + encodeURIComponent(name)
+  const goSwarm = (projectId: string) => {
     const query = getHashParams().toString()
-    location.hash = '#/' + path + (query ? '?' + query : '')
+    location.hash = '#/' + projectSwarmPath(projectId) + (query ? '?' + query : '')
   }
   const cards = useMemo(
-    () => buildNeedCards(data.projects, swarms, t, { openTerm, goProject, goSwarm }),
-    [data.projects, swarms, t, projectSwarms])
+    () => buildNeedCards(data.projects, projectTeams, t, { openTerm, goProject, goSwarm }),
+    [data.projects, projectTeams, t, openTerm])
   // 计数走后端的全量字段：top 只有三行，拿它数会漏掉第 4 个以后的会话（#186 的账）
   const stats = {
     running: data.overview ? data.overview.filter((item) => item.running).length : data.projects.reduce((n, p) => n + runningCount(p), 0),
     waiting: data.overview ? data.overview.filter((item) => item.waiting).length : data.projects.reduce((n, p) => n + waitingCount(p), 0),
     unfinished: data.projects.reduce((n, p) => n + (p.unfinished || 0), 0),
-    swarms: swarms.length,
+    swarms: data.projects.filter(project => projectTeams.has(project.key)).length,
   }
   const lastAt = data.projects.reduce((n, p) => Math.max(n, p.lastActivity || 0), 0)
 
@@ -573,7 +569,7 @@ function ProjectList({ data: source, loaded, openTerm, refresh, projectSwarms }:
   }
 
   const card = (p: Proj, i: number) => (
-    <ProjectCard key={p.key} p={p} swarms={swarms} projectSwarm={projectTeams.get(p.key)} index={i} openTerm={openTerm} refresh={refresh} />
+    <ProjectCard key={p.key} p={p} projectSwarm={projectTeams.get(p.key)} index={i} openTerm={openTerm} refresh={refresh} />
   )
 
   return (

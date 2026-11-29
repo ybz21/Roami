@@ -39,7 +39,7 @@ const mount = (worktreeStatus?: Record<string, unknown>, projectSwarms?: Project
 }
 
 it.each([false, true])('keeps a project with a Swarm visible and shows only its independent sessions (all managed=%s)', async allManaged => {
-  const team = { id: 'sw-team', name: 'Project team', projectId: 'project', sessionIds: allManaged ? ['roami:native', 'codex'] : ['roami:native'] }
+  const team: ProjectSwarm = { id: 'sw-team', name: 'Project team', projectId: 'project', state: 'blocked', pending: 1, sessionIds: allManaged ? ['roami:native', 'codex'] : ['roami:native'] }
   const view = mount(undefined, [team])
   const project = await screen.findByRole('button', { name: /Project/ })
   expect(screen.queryByRole('button', { name: /Roami chat/ })).toBeNull()

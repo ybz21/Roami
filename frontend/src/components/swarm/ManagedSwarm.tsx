@@ -27,7 +27,7 @@ import TeamMemory from './TeamMemory'
 import LegacySwarmHistory from './LegacySwarmHistory'
 import ExternalAcceptance from './ExternalAcceptance'
 import { artifactPreviewHref } from '../agent/artifact-preview-route'
-import { swarmStateToken, type SwarmSnapshot, type SwarmWork } from './swarm-protocol'
+import { matchesSwarmProject, swarmStateToken, type SwarmSnapshot, type SwarmWork } from './swarm-protocol'
 import './swarm.css'
 
 function State({ state }: { state: string }) {
@@ -45,7 +45,9 @@ export default function ManagedSwarm({ id, onBack, openTerm, embedded = false, p
   const taskList = useRef<HTMLUListElement>(null), taskScroll = useRef(0)
   const showWorkspace = (open: boolean) => { if (taskList.current) taskScroll.current = taskList.current.scrollTop; localStorage.setItem(sceneKey, open ? 'on' : 'off'); setSceneChoice(current => ({ ...current, [sceneKey]: open })) }
   const [memberDetail, setMemberDetail] = useState<string | null>(null)
-  const roster = useMemo(() => data ? swarmRoleMembers(data, roles, projectId) : null, [data?.members, data?.work, data?.memberProtocol, data?.currentMemberIds, data?.id, data?.target.projectId, roles, projectId])
+  const projectMatches = !projectId || (data && matchesSwarmProject(data, projectId))
+  const roster = useMemo(() => data && projectMatches ? swarmRoleMembers(data, roles, projectId) : null, [data?.members, data?.work, data?.memberProtocol, data?.currentMemberIds, data?.id, data?.target.projectId, projectMatches, roles, projectId])
+  const registryUnavailable = !projectMatches || (roster?.configured && data?.memberProtocol !== 1)
   const members = roster?.members || [], currentMembers = roster?.current || []
   const [includeHistory, setIncludeHistory] = useState(false)
   const filterKey = panelKey + ':tasks'
@@ -66,7 +68,7 @@ export default function ManagedSwarm({ id, onBack, openTerm, embedded = false, p
   const workspaceHost = useRef<HTMLDivElement>(null)
   const workspaceSize = useSwarmWorkspaceWidth(workspaceHost, panelKey, Boolean(data) && !phone && workspaceVisible)
   const sceneVisible = tab === 'chat' && workspaceVisible
-  const sceneActive = !data?.archived && sceneVisible && !memoryOpen
+  const sceneActive = !registryUnavailable && !data?.archived && sceneVisible && !memoryOpen
   const node = useCurrentNodeId()
   const mainThread = useAgentThread(sceneActive ? data?.mainConversationId || '' : '', '', node)
   const liveMain = mainThread.view?.turns.find(turn => ['queued', 'running'].includes(turn.state))
@@ -82,7 +84,7 @@ export default function ManagedSwarm({ id, onBack, openTerm, embedded = false, p
   }
   if (!data && missing && projectId) return <LegacySwarmHistory projectId={projectId} onManage={onManage || onBack} />
   if (!data) return <div className="swarm-loading">{missing ? <><p role="alert">{t('swarm.managed.relinkTeam')}</p><button type="button" className="tt-act" onClick={onBack}>{t('swarm.managed.selectTeam')}</button></> : error ? <><p role="alert">{t('swarm.managed.unavailable')}</p><button type="button" className="tt-act" onClick={() => void refresh()}>{t('agent.retry')}</button></> : <Spin />}</div>
-  if (projectId && (data.target.projectId !== projectId || (roster?.configured && data.memberProtocol !== 1))) return <p role="alert" className="swarm-stream-error">{t('swarm.member.registryUnavailable')}</p>
+  if (projectId && registryUnavailable) return <p role="alert" className="swarm-stream-error">{t('swarm.member.registryUnavailable')}</p>
   const inspectedMember = members.find(member => member.id === memberDetail)
   const work = roster?.unavailable ? undefined : data.work.find(item => item.id === detail)
   const openWork = (item: SwarmWork) => { setMemberDetail(null); setSelected(swarmMember(members, item.id)?.id || item.id); setDetail(item.id); switchTab('board'); showWorkspace(true) }
