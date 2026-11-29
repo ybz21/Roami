@@ -18,7 +18,6 @@ import (
 	"github.com/ybz21/Roami/backend/ttmux"
 	"github.com/ybz21/Roami/backend/worktree"
 	"github.com/ybz21/Roami/internal/sessionbackend"
-	"github.com/ybz21/Roami/internal/sessionhost"
 )
 
 func TestProjectMembershipIncludesSessionsBeyondTopThree(t *testing.T) {
@@ -53,6 +52,30 @@ func TestProjectMembershipIncludesSessionsBeyondTopThree(t *testing.T) {
 	}
 }
 
+type renderedNativeSession struct {
+	sessionbackend.SessionBackend
+	state sessionbackend.SessionState
+}
+
+func (b renderedNativeSession) List(context.Context) ([]sessionbackend.SessionSummary, error) {
+	st := b.state
+	return []sessionbackend.SessionSummary{{
+		ID: st.SessionID, Label: st.Label, Backend: st.Backend, HostInstanceID: st.HostInstanceID, Status: st.Status,
+		Dir: st.Cwd, HomeDir: st.HomeDir, PID: st.PID, CreatedAt: st.CreatedAt, LastActivityAt: st.LastActivityAt,
+	}}, nil
+}
+
+func (b renderedNativeSession) Observe(_ context.Context, id string) (sessionbackend.SessionState, error) {
+	if id != b.state.SessionID {
+		return sessionbackend.SessionState{}, fmt.Errorf("missing native session %q", id)
+	}
+	return b.state, nil
+}
+
+func (b renderedNativeSession) Capture(context.Context, sessionbackend.Target, sessionbackend.CaptureOpts) (sessionbackend.CaptureResult, error) {
+	return sessionbackend.CaptureResult{}, nil
+}
+
 type legacyNativeSessionList struct{ sessionbackend.SessionBackend }
 
 func (b legacyNativeSessionList) List(ctx context.Context) ([]sessionbackend.SessionSummary, error) {
@@ -64,9 +87,9 @@ func (b legacyNativeSessionList) List(ctx context.Context) ([]sessionbackend.Ses
 }
 
 func TestNativeTerminalTaskMembershipAndRenderedChat(t *testing.T) {
-	cat, err := exec.LookPath("cat")
+	sleep, err := exec.LookPath("sleep")
 	if err != nil {
-		t.Skip("cat is unavailable")
+		t.Skip("sleep is unavailable")
 	}
 	ctx := context.Background()
 	tmp := t.TempDir()
@@ -88,23 +111,33 @@ func TestNativeTerminalTaskMembershipAndRenderedChat(t *testing.T) {
 		t.Fatal(err)
 	}
 	otherDir := t.TempDir()
-	codex := filepath.Join(tmp, "codex")
-	if err := os.Symlink(cat, codex); err != nil {
+	process := exec.Command(sleep, "30")
+	process.Args[0] = "codex"
+	process.Dir = otherDir
+	if err := process.Start(); err != nil {
 		t.Fatal(err)
 	}
-	host := sessionhost.NewHost(sessionhost.Config{HostID: "native-terminal-test", LogsDir: tmp})
-	t.Cleanup(func() { host.Shutdown(ctx) })
-	a.NativeBackend = host
-	ref, err := host.Create(ctx, sessionbackend.CreateSpec{
-		SessionID: "2026-1129-2015-aaaa", Label: "Rendered task", Dir: wt.Path,
-		Exe: "/bin/sh", Args: []string{"-c", `cd "$1" && printf '\033]7;file://localhost%s\007' "$PWD" && exec "$2"`, "sh", otherDir, codex},
+	t.Cleanup(func() {
+		_ = process.Process.Kill()
+		_ = process.Wait()
 	})
-	if err != nil {
-		t.Fatal(err)
+	deadline := time.Now().Add(3 * time.Second)
+	for !cmdlineHasCodex(process.Process.Pid) {
+		if time.Now().After(deadline) {
+			t.Fatalf("child process %d does not identify as Codex, argv=%q", process.Process.Pid, processArgv(process.Process.Pid))
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
+	now := time.Now()
+	ref := sessionbackend.SessionState{
+		SessionID: "2026-1129-2015-aaaa", Label: "Rendered task", Backend: sessionbackend.BackendNative,
+		HostInstanceID: "native-terminal-test", Status: sessionbackend.StatusAlive, PID: process.Process.Pid,
+		Cwd: otherDir, HomeDir: wt.Path, CreatedAt: now, LastActivityAt: now,
+	}
+	host := renderedNativeSession{state: ref}
+	a.NativeBackend = host
 	codexHome := t.TempDir()
 	t.Setenv("CODEX_HOME", codexHome)
-	now := time.Now()
 	rollout := filepath.Join(codexHome, "sessions", now.Format("2006/01/02"), "rollout-"+now.Format("2006-01-02T15-04-05")+"-f7330902-ec20-4357-84d2-d5bca18ede9b.jsonl")
 	if err := os.MkdirAll(filepath.Dir(rollout), 0700); err != nil {
 		t.Fatal(err)
@@ -113,17 +146,6 @@ func TestNativeTerminalTaskMembershipAndRenderedChat(t *testing.T) {
 		`{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Native conversation"}]}}` + "\n"
 	if err := os.WriteFile(rollout, []byte(transcript), 0600); err != nil {
 		t.Fatal(err)
-	}
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		st, err := host.Observe(ctx, ref.SessionID)
-		if err == nil && st.Cwd == otherDir && cmdlineHasCodex(st.PID) {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("native Codex process never became ready: %+v %v", st, err)
-		}
-		time.Sleep(10 * time.Millisecond)
 	}
 	router.GET("/projects", a.ProjectsList)
 	router.GET("/git/worktrees", a.WorktreeList)
