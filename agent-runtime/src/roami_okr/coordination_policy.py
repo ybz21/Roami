@@ -9,6 +9,7 @@ from roami_agent.storage.database import row, rows
 from roami_agent.storage.swarm_coordination import admitted_batch
 from roami_agent.storage.swarm_coordination_admission import for_turn
 from roami_agent.storage.swarm_evidence import evidence
+from roami_agent.storage.swarm_inbox_recovery import recoverable_replies
 from roami_agent.tools.foundations import is_help_argv
 from roami_okr.command_paths import PROJECT_COMMAND_PATHS
 from roami_okr.coordination_artifacts import current_tool_artifact
@@ -193,12 +194,23 @@ class SwarmCoordinationPolicy:
                     (item for item in value["inputs"] if item["postId"] == args.get("replyTo")),
                     None,
                 )
+                if source:
+                    key = "coordination:" + value["id"] + ":reply:" + str(source["postId"])
+                else:
+                    post_id = args.get("replyTo")
+                    if type(post_id) is not int or post_id < 1:
+                        raise DomainError("SWARM_COORDINATION_SCOPE_CONFLICT", 403)
+                    source = recoverable_replies(
+                        db,
+                        value["swarm_id"],
+                        value["conversation_id"],
+                        delegation["id"],
+                        post_id=post_id,
+                    ).get(post_id)
+                    key = source["messageKey"] if source else None
                 if not source or recipient not in (None, source["memberId"]):
                     raise DomainError("SWARM_COORDINATION_SCOPE_CONFLICT", 403)
-                args = {
-                    **args,
-                    "messageKey": "coordination:" + value["id"] + ":reply:" + str(source["postId"]),
-                }
+                args = {**args, "messageKey": key}
             elif kind in {"progress", "question"} and (kind != "question" or recipient):
                 key = args.get("messageKey")
                 if not isinstance(key, str) or not key.strip():
@@ -225,10 +237,22 @@ class SwarmCoordinationPolicy:
                 "coordinationMemberIds": json.loads(value["delegation"]["member_ids_json"]),
             }
         if tool.name == "swarm_inbox_read":
+            recoverable = await self.db.call(
+                lambda db: recoverable_replies(
+                    db, value["swarm_id"], value["conversation_id"], value["delegation_id"]
+                )
+            )
             binding = {
                 **binding,
                 "coordinationInboxPostIds": tuple(item["postId"] for item in value["inputs"]),
+                "coordinationRecoverableReplyIds": tuple(recoverable),
             }
+        if (
+            tool.name == "swarm_post"
+            and args.get("kind") == "reply"
+            and all(item["postId"] != args["replyTo"] for item in value["inputs"])
+        ):
+            binding = {**binding, "coordinationReplyRecovery": value["delegation_id"]}
         if tool.name == "project_okr_context":
             binding = {**binding, "coordinationProjectId": value["delegation"]["projectId"]}
         if tool.name == "file_read":

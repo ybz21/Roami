@@ -6,6 +6,7 @@ from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import now_ms
 from roami_agent.protocol.serialization import encoded
 from roami_agent.storage.database import row, rows
+from roami_agent.storage.swarm_inbox_recovery import recoverable_replies
 
 KINDS = {"progress", "question", "blocker", "handoff", "reply"}
 
@@ -63,6 +64,20 @@ def record_post(db, group, spec, author, task_id, binding, delivery_key):
             if previous["payload_sha256"] != digest:
                 raise DomainError("SWARM_MESSAGE_KEY_CONFLICT", 409)
             return {"id": previous["post_id"], "swarmId": group["id"]}, False
+    if binding and (delegation := binding.get("coordinationReplyRecovery")):
+        recovery = recoverable_replies(
+            db, group["id"], group["conversation_id"], delegation, post_id=reply_to
+        ).get(reply_to)
+        if (
+            not recovery
+            or recovery["messageKey"] != key
+            or recipient
+            not in (
+                None,
+                recovery["memberId"],
+            )
+        ):
+            raise DomainError("SWARM_COORDINATION_SCOPE_CONFLICT", 403)
     parent = None
     if reply_to is not None:
         parent = row(

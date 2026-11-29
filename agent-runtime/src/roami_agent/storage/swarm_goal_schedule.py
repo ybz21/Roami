@@ -10,6 +10,7 @@ from roami_agent.storage.swarm_goal_checkpoint import (
     checkpoint_context,
     stored_checkpoint,
 )
+from roami_agent.storage.swarm_inbox_recovery import recoverable_replies
 from roami_agent.storage.swarm_repository import receipt
 
 PREFIX = "goal-scheduled-wait:"
@@ -92,10 +93,15 @@ def wait_context(db, binding, *, swarm_id=None):
         ),
     )
     if unanswered:
+        post_id = unanswered["post_id"]
+        recovered = recoverable_replies(
+            db, value["swarm_id"], binding["conversation"], goal["id"], post_id=post_id
+        )
         raise GoalWorkUnsettled(
             {
                 "kind": "unanswered_current_post",
-                "postId": unanswered["post_id"],
+                "postId": post_id,
+                **({"canRecoverReply": True} if post_id in recovered else {}),
                 "memberId": unanswered["author_member_id"],
                 "taskId": unanswered["id"],
                 "revision": unanswered["revision"],

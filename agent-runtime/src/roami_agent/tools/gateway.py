@@ -261,6 +261,13 @@ class ToolGateway:
                     "reconciliation, task_steer or waiting for admitted work. If a member task is unavailable, "
                     "read the current swarm roster. Use the registered schedule only after today's work is settled."
                 )
+                if exc.work.get("canRecoverReply"):
+                    value["recovery"] = (
+                        "This unanswered post was admitted in a finished Main turn for the same "
+                        "current member run. Read it in swarm_inbox_read, then use swarm_post "
+                        "kind=reply with that original postId when canRecoverReply=true. "
+                        "Keep any recorded results and do not rerun the member task."
+                    )
             if value["error"] in {
                 "GOAL_SCHEDULE_UNAVAILABLE",
                 "GOAL_SCHEDULE_DRIVER_UNAVAILABLE",
