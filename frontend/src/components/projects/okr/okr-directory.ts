@@ -1,6 +1,7 @@
 import { api } from '../../../api'
 import { nodeApi } from '../../cluster/node-url'
 import type { SwarmSnapshot } from '../../swarm/swarm-protocol'
+import { navigationSessionIds } from '../../swarm/swarm-session-membership'
 import type { OkrOverview } from './okr-workspace'
 
 export type ProjectSwarm = { projectId: string; id: string; name: string; sessionIds: string[] }
@@ -27,7 +28,6 @@ export function projectSwarmDirectory(okrs: OkrOverview[], swarms: SwarmSnapshot
   return okrs.flatMap(okr => {
     const team = okr.swarm && teams.get(okr.swarm)
     if (!team || team.target.projectId !== okr.projectId) return []
-    const sessionIds = team.sessionIds || team.work.flatMap(work => work.attempt?.sessionId || [])
-    return [{ projectId: okr.projectId, id: team.id, name: team.name, sessionIds }]
+    return [{ projectId: okr.projectId, id: team.id, name: team.name, sessionIds: navigationSessionIds(team) }]
   })
 }

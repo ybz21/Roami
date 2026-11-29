@@ -2372,7 +2372,7 @@ const zhCN = {
   'session.closed': '已关闭',
   'session.swarmPage': '蜂群页',
   'session.closeSwarmSessionTitle': '直接关闭蜂群会话？',
-  'session.closeSwarmSessionDesc': '这是蜂群 {swarm} 的{role}。从这里关闭只是 kill 会话，蜂群会据此把它当作「已完成」并解锁下游依赖，可能脱节。建议到蜂群页管理。',
+  'session.closeSwarmSessionDesc': '关闭「{swarm}」的受管会话可能中断团队任务。可在蜂群页查看进度和管理任务。',
   'session.closeAnyway': '仍要关闭',
   'session.close': '关闭',
   'session.closeChecking': '正在检查会话…',

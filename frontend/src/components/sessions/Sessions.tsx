@@ -8,8 +8,7 @@ import { useRegisteredAgents } from '../../agent-registry'
 import { agentName, useAgentKinds } from '../../agent-kind'
 // ── 会话（可新建/指定目录 / 进终端 / 关闭） ──
 import { Suspense, useEffect, useMemo, useState } from 'react'
-import { loadSwarmDirectory } from '../swarm/swarm-directory'
-import { swarmSessionMembership, type SwarmSessionMember } from '../swarm/swarm-session-membership'
+import { useSwarmSessionMembership } from '../swarm/swarm-session-membership'
 import { RaceComparePanel, RaceCreateModal } from '../swarm/Race'
 import WorktreePanel from '../git/WorktreePanel'
 import { api } from '../../api'
@@ -24,6 +23,7 @@ import { pollWhileVisible } from '../../visible-poll'
 import { sessionLabel, setSessionLabels } from './session-label'
 import { SESSION_MIME } from '../shell/session-drop'
 import { currentNodeId } from '../cluster/node-url'
+import { getHashParams } from '../../route-hash'
 import { sessionLocation, useSessionProjects } from './session-project'
 import { absTime, relTime } from '../../time-format'
 import { Button, Empty, Input, List, Popconfirm, Segmented, Select, Space, Tag, Tooltip, App as AntApp } from 'antd'
@@ -44,7 +44,7 @@ export default function Sessions({ openTerm, closeTerm, activeTerm, embedded }: 
   const agentKinds = useAgentKinds()
   const agents = useRegisteredAgents()
   const needsInput = useMemo(() => Object.fromEntries(overview.value.map(item => [item.name, item.waiting])), [overview.value])
-  const [swarmMap, setSwarmMap] = useState<Record<string, SwarmSessionMember>>({})
+  const { sessions: swarmMap } = useSwarmSessionMembership()
   const [newOpen, setNewOpen] = useState(false)
   const [wtOpen, setWtOpen] = useState(false)
   const [wtDir, setWtDir] = useState<string | undefined>(undefined)
@@ -79,13 +79,12 @@ export default function Sessions({ openTerm, closeTerm, activeTerm, embedded }: 
       .then((r) => { if (!signal.aborted) setRaces(Array.isArray(r?.data) ? r.data : []) }), 8000).stop
   }, [])
   const reloadRaces = () => api('GET', '/races').then((r) => setRaces(Array.isArray(r?.data) ? r.data : [])).catch(() => {})
-  usePageEffect(() => pollWhileVisible(async signal => {
-    const groups = await loadSwarmDirectory()
-    if (!signal.aborted) setSwarmMap(swarmSessionMembership(groups).sessions)
-  }, 10000).stop, [])
   // W7 关闭分流（非 worktree 确认后结束；worktree 有东西三选一；同 worktree 还有别人只关自己）和左树同一份
   const closer = useSessionCloser(closeTerm, () => { void load().catch(() => {}) })
-  const goSwarm = (sw: string) => { location.hash = '#/swarm/' + encodeURIComponent(sw) }
+  const goSwarm = (sw: string) => {
+    const query = getHashParams().toString()
+    location.hash = '#/swarm/' + encodeURIComponent(sw) + (query ? '?' + query : '')
+  }
   // ── 筛选 / 搜索 ──
   const [q, setQ] = useState('')
   const [filter, setFilter] = useState<string>('all')
@@ -437,7 +436,7 @@ export default function Sessions({ openTerm, closeTerm, activeTerm, embedded }: 
                       {sw ? (
                         <Popconfirm
                           title={t('session.closeSwarmSessionTitle')}
-                          description={<div style={{ maxWidth: 280 }}>{t('session.closeSwarmSessionDesc', { swarm: sw.label, role: t('swarm.member') })}</div>}
+                          description={<div style={{ maxWidth: 280 }}>{t('session.closeSwarmSessionDesc', { swarm: sw.label })}</div>}
                           okText={t('session.closeAnyway')} okButtonProps={{ danger: true }} cancelText={t('common.cancel')}
                           onConfirm={() => closer.kill(s.name)}>
                           <a style={{ color: '#f85149' }}>{t('session.close')}</a>

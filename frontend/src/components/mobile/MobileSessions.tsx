@@ -6,8 +6,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Input, Modal, Spin, App as AntApp } from 'antd'
 import { api } from '../../api'
 import { pollWhileVisible } from '../../visible-poll'
-import { loadSwarmDirectory } from '../swarm/swarm-directory'
-import { swarmSessionMembership, type SwarmSessionMember } from '../swarm/swarm-session-membership'
+import { useSwarmSessionMembership } from '../swarm/swarm-session-membership'
 import { useI18n } from '../../i18n'
 import { AgentLogo, ChevronRight, CloseIcon, PencilIcon, StopIcon, SwarmIcon, TerminalIcon, PlusIcon } from '../../icons'
 import { MobileSheet, SheetRow } from '../shell/MobileSheet'
@@ -53,10 +52,12 @@ export default function MobileSessions({ onOpen, onNewTask, onNewInWorktree, ope
   usePageEffect(() => pollWhileVisible(async () => { setActivityTick(tick => tick + 1) }, 30000).stop, [])
   const [projects, setProjects] = useState<MobileProject[] | null>(() => readMobileProjects())
   const native = useNativeSessionList()
+  const managedSessions = useMemo(() => new Set(projectSwarms?.flatMap(team => team.sessionIds)), [projectSwarms])
   const allItems = useMemo<OverviewItem[]>(() => [...(items || []), ...native.value.map(session => {
     const record = nativeSessionRecord(session), project = projects?.find(project => project.key === session.projectId)
     return { ...record, project: project?.name, projectDir: project?.dir }
-  })].sort((a, b) => b.lastActivity - a.lastActivity || a.name.localeCompare(b.name)), [items, native.value, projects])
+  })].filter(session => !managedSessions.has(session.name))
+    .sort((a, b) => b.lastActivity - a.lastActivity || a.name.localeCompare(b.name)), [items, native.value, projects, managedSessions])
   const loadError = overview.failed
   const [q, setQ] = useState('')
   const [searchOpen, setSearchOpen] = useState(false)
@@ -125,15 +126,7 @@ export default function MobileSessions({ onOpen, onNewTask, onNewInWorktree, ope
     return () => { stop = true; clearInterval(timer) }
   }, [])
 
-  const [swarmOf, setSwarmOf] = useState<Record<string, SwarmSessionMember>>({})
-  const [swarmPending, setSwarmPending] = useState<Record<string, number>>({})
-  usePageEffect(() => pollWhileVisible(async signal => {
-    const groups = await loadSwarmDirectory()
-    if (!signal.aborted) {
-      const membership = swarmSessionMembership(groups)
-      setSwarmOf(membership.sessions); setSwarmPending(membership.pending)
-    }
-  }, 10000).stop, [])
+  const { sessions: swarmOf, pending: swarmPending } = useSwarmSessionMembership()
 
   const needle = q.trim().toLowerCase()
   const inFilter = (s: OverviewItem) => filter === 'all' || (filter === 'waiting' ? s.waiting : filter === 'running' ? s.running : filter === 'activity' || filter === 'unfinished' ? false : !s.waiting && !s.running && !s.dormant)
@@ -153,7 +146,10 @@ export default function MobileSessions({ onOpen, onNewTask, onNewInWorktree, ope
   const unfinishedProjects = (projects || []).filter((p) => p.unfinished > 0 && (!needle || p.name.toLowerCase().includes(needle)))
   const visibleGroups = filter === 'all' ? [
     ...groups,
-    ...unfinishedProjects.filter(project => !groups.some(group => group.dir === project.dir)).map(project => ({ name: project.name, dir: project.dir, list: [] as OverviewItem[] })),
+    ...(projects || []).filter(project => !groups.some(group => group.dir === project.dir)
+      && (!needle || project.name.toLowerCase().includes(needle))
+      && (project.unfinished > 0 || projectSwarms?.some(team => team.projectId === project.key)))
+      .map(project => ({ name: project.name, dir: project.dir, list: [] as OverviewItem[] })),
   ] : groups
 
   const status = (s: OverviewItem) => s.lifecycle ? t('session.lifecycle.' + s.lifecycle) : s.mem?.paused ? t('session.mem.paused') : s.dormant ? t('mobile.st.dormant') : s.waiting ? t('mobile.st.waiting') : s.running ? t('mobile.st.running') : t('mobile.st.idle')
@@ -185,7 +181,10 @@ export default function MobileSessions({ onOpen, onNewTask, onNewInWorktree, ope
       const pending = swarmPending[sw.swarm] || 0
       return (
         <div key={'sw:' + sw.swarm} className="tt-msess-task swarm">
-          <button type="button" className="tn" onClick={() => { location.hash = '#/swarm/' + encodeURIComponent(sw.swarm) }}>
+          <button type="button" className="tn" onClick={() => {
+            const query = getHashParams().toString()
+            location.hash = '#/swarm/' + encodeURIComponent(sw.swarm) + (query ? '?' + query : '')
+          }}>
             <SwarmIcon size={14} /><b>{sw.label}</b><span>{members.length}</span>
             {pending > 0 && <i className="pend">{t('swarm.pendingSummary', { count: pending })}</i>}
             <ChevronRight size={14} />
