@@ -13,7 +13,7 @@ from test_swarm_goal_continuation import reply
 from test_swarm_goal_continuity import Reviewer
 from test_swarm_goal_continuity import delivery as delivery_fixture
 
-from roami_agent.protocol.errors import DomainError
+from roami_agent.protocol.errors import DomainError, GoalWorkUnsettled
 from roami_agent.protocol.identity import now_ms
 from roami_agent.storage.database import row
 from roami_agent.storage.swarm_goal_checkpoint import checkpoint_context, validate_final_checkpoint
@@ -40,6 +40,15 @@ async def wait_case(idle_delivery, monkeypatch):
     runtime, binding, actor = idle_delivery
     runtime.reply_review = ScheduleReviewer()
     value = await runtime.db.call(lambda db: checkpoint_context(db, binding))
+    member = await runtime.db.call(
+        lambda db: row(
+            db,
+            "SELECT m.id AS member_id FROM swarm_members m JOIN swarm_work_items w "
+            "ON w.id=m.current_work_id WHERE w.task_id=?",
+            (actor["taskId"],),
+        )
+    )
+    actor = {**actor, "memberId": member["member_id"]}
     proof = {
         "kind": "registered_goal_schedule",
         "projectId": "project-a",
@@ -138,9 +147,17 @@ async def test_explicit_wait_allows_actual_main_reply_without_new_jobs_or_instan
 
 
 async def test_unanswered_current_handoff_cannot_be_hidden_by_a_future_schedule(wait_case):
-    _, _, _, _, _, calls = wait_case
-    with pytest.raises(DomainError, match="SWARM_GOAL_WORK_UNSETTLED"):
+    _, _, actor, value, _, calls = wait_case
+    with pytest.raises(GoalWorkUnsettled, match="SWARM_GOAL_WORK_UNSETTLED") as error:
         await wait(wait_case)
+    assert error.value.work == {
+        "kind": "unanswered_current_post",
+        "postId": value["inputs"][0]["postId"],
+        "memberId": actor["memberId"],
+        "taskId": actor["taskId"],
+        "revision": actor["taskRevision"],
+        "runId": actor["runId"],
+    }
     assert not calls
 
 
@@ -164,8 +181,55 @@ async def test_unfinished_or_unknown_original_work_refuses_schedule_wait(
         db.execute("UPDATE task_attempts SET state=? WHERE id=?", (run_state, actor["runId"]))
 
     await runtime.db.call(change, write=True)
-    with pytest.raises(DomainError, match="SWARM_GOAL_WORK_UNSETTLED"):
+    with pytest.raises(GoalWorkUnsettled, match="SWARM_GOAL_WORK_UNSETTLED") as error:
         await wait(wait_case)
+    assert error.value.work["taskId"] == actor["taskId"]
+    assert error.value.work["revision"] == actor["taskRevision"]
+    assert not calls
+
+
+async def test_wait_returns_original_task_evidence_to_main_and_rejects_the_wrong_swarm(wait_case):
+    runtime, binding, actor, value, _, calls = wait_case
+    await acknowledge(wait_case)
+    await runtime.db.call(
+        lambda db: db.execute("UPDATE tasks SET state='failed' WHERE id=?", (actor["taskId"],)),
+        write=True,
+    )
+    turn = await runtime.db.call(
+        lambda db: row(
+            db,
+            "SELECT t.*,c.owner_id FROM turns t JOIN conversations c ON c.id=t.conversation_id WHERE t.id=?",
+            (binding["turnId"],),
+        )
+    )
+    mid = await runtime.journal.start(turn)
+
+    async def invoke_wait(swarm_id, call_id):
+        call = {
+            "id": call_id,
+            "type": "function",
+            "function": {
+                "name": "swarm_goal_wait",
+                "arguments": json.dumps({"swarmId": swarm_id, "reason": "Wait for morning"}),
+            },
+        }
+        return await runtime.gateway.invoke(
+            turn, mid, call, "main", {**binding, "toolCallId": call_id}
+        )
+
+    result = await invoke_wait(value["swarm_id"], "wait-current-swarm")
+    assert result["error"] == "SWARM_GOAL_WORK_UNSETTLED"
+    assert result["unsettledWork"] == {
+        "kind": "unsettled_original_task",
+        "memberId": actor["memberId"],
+        "taskId": actor["taskId"],
+        "revision": actor["taskRevision"],
+        "taskState": "failed",
+        "attempt": {"runId": actor["runId"], "state": "succeeded", "finished": True},
+    }
+    foreign = await invoke_wait("foreign-swarm", "wait-foreign-swarm")
+    assert foreign["error"] == "SWARM_COORDINATION_SCOPE_CONFLICT"
+    assert "unsettledWork" not in foreign
     assert not calls
 
 

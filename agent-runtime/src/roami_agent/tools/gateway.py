@@ -13,6 +13,7 @@ from roami_agent.conversation.activity_events import activity_event as event
 from roami_agent.protocol.delivery_receipts import delivery_receipt
 from roami_agent.protocol.errors import (
     DomainError,
+    GoalWorkUnsettled,
     TaskVerificationRecorded,
     ToolCancellation,
     ToolFinalizationRequired,
@@ -249,11 +250,13 @@ class ToolGateway:
                     "Do not ask the user to say continue, invent permission "
                     "problems, repeat published content, create replacements or claim the goal finished."
                 )
-            if value["error"] == "SWARM_GOAL_WORK_UNSETTLED":
+            if isinstance(exc, GoalWorkUnsettled):
+                value["unsettledWork"] = exc.work
                 value["recovery"] = (
-                    "An original task, unknown result, pending continuation or unanswered current inbox item "
-                    "still needs attention. Read the selected original task statuses and inbox. Handle "
-                    "those facts first; a future schedule must not hide an unreviewed delivery or unknown publication."
+                    "Start with unsettledWork. Read task_status for the named original task or swarm_inbox "
+                    "for the named post. Verify the current attempt before choosing verification, "
+                    "reconciliation, task_steer or waiting for admitted work. If a member task is unavailable, "
+                    "read the current swarm roster. Use the registered schedule only after today's work is settled."
                 )
             if value["error"] in {
                 "GOAL_SCHEDULE_UNAVAILABLE",

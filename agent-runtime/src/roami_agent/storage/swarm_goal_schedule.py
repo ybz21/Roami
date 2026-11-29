@@ -2,7 +2,7 @@
 
 import json
 
-from roami_agent.protocol.errors import DomainError
+from roami_agent.protocol.errors import DomainError, GoalWorkUnsettled
 from roami_agent.protocol.identity import now_ms
 from roami_agent.storage.database import row, rows
 from roami_agent.storage.swarm_goal_checkpoint import (
@@ -15,13 +15,13 @@ from roami_agent.storage.swarm_repository import receipt
 PREFIX = "goal-scheduled-wait:"
 
 
-def wait_context(db, binding):
+def wait_context(db, binding, *, swarm_id=None):
     value = checkpoint_context(db, binding)
-    if value is None:
+    if value is None or (swarm_id is not None and swarm_id != value["swarm_id"]):
         raise DomainError("SWARM_COORDINATION_SCOPE_CONFLICT", 403)
     goal = value["delegation"]
-    if active_next_steps(db, binding)["steps"]:
-        raise DomainError("SWARM_GOAL_WORK_UNSETTLED", 409)
+    if steps := active_next_steps(db, binding)["steps"]:
+        raise GoalWorkUnsettled(steps[0])
     members = json.loads(goal["member_ids_json"])
     tasks = rows(
         db,
@@ -33,7 +33,7 @@ def wait_context(db, binding):
     )
     settled = []
     if not members or len(tasks) != len(members):
-        raise DomainError("SWARM_GOAL_WORK_UNSETTLED", 409)
+        raise GoalWorkUnsettled({"kind": "member_task_unavailable"})
     for task in tasks:
         run = row(
             db,
@@ -47,7 +47,24 @@ def wait_context(db, binding):
             or run["state"] != "succeeded"
             or run["finished_ms"] is None
         ):
-            raise DomainError("SWARM_GOAL_WORK_UNSETTLED", 409)
+            raise GoalWorkUnsettled(
+                {
+                    "kind": "unsettled_original_task",
+                    "memberId": task["member_id"],
+                    "taskId": task["id"],
+                    "revision": task["revision"],
+                    "taskState": task["state"],
+                    "attempt": (
+                        {
+                            "runId": run["id"],
+                            "state": run["state"],
+                            "finished": run["finished_ms"] is not None,
+                        }
+                        if run
+                        else None
+                    ),
+                }
+            )
         settled.append(
             {
                 "memberId": task["member_id"],
@@ -58,14 +75,15 @@ def wait_context(db, binding):
         )
     unanswered = row(
         db,
-        "SELECT i.id FROM swarm_inbox i JOIN swarm_post_routes r ON r.post_id=i.post_id "
+        "SELECT i.post_id,r.author_member_id,t.id,t.revision,r.source_run_id "
+        "FROM swarm_inbox i JOIN swarm_post_routes r ON r.post_id=i.post_id "
         "JOIN swarm_posts p ON p.id=i.post_id JOIN tasks t ON t.id=p.task_id "
         "WHERE i.main_conversation_id=? AND r.swarm_id=? AND i.handled_post_id IS NULL "
         "AND r.author_kind='member' AND r.author_member_id IN (SELECT value FROM json_each(?)) "
         "AND t.id IN (SELECT value FROM json_each(?)) "
         "AND r.source_task_revision=t.revision AND r.source_run_id=(SELECT a.id "
         "FROM task_attempts a WHERE a.task_id=t.id AND a.task_revision=t.revision "
-        "ORDER BY a.attempt_no DESC LIMIT 1) LIMIT 1",
+        "ORDER BY a.attempt_no DESC LIMIT 1) ORDER BY i.post_id LIMIT 1",
         (
             binding["conversation"],
             value["swarm_id"],
@@ -74,7 +92,16 @@ def wait_context(db, binding):
         ),
     )
     if unanswered:
-        raise DomainError("SWARM_GOAL_WORK_UNSETTLED", 409)
+        raise GoalWorkUnsettled(
+            {
+                "kind": "unanswered_current_post",
+                "postId": unanswered["post_id"],
+                "memberId": unanswered["author_member_id"],
+                "taskId": unanswered["id"],
+                "revision": unanswered["revision"],
+                "runId": unanswered["source_run_id"],
+            }
+        )
     return {
         "batchId": value["id"],
         "delegationRevision": goal["revision"],
