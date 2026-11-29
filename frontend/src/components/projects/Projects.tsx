@@ -1357,7 +1357,7 @@ function ProjectHome({ proj, allProjects, loaded, openTerm, closeTerm, refresh, 
         {/* Tabs：任务 | Worktree | 编队 | 活动（非 git 只有任务）。同样 sticky，贴在项目头下面 */}
         <div className="prj-tabs prj-in" style={{ animationDelay: '110ms' }}>
           {tabBtn('tasks', t('nav.sessions'), mine.length)}
-          {swarm && <a className="prj-tab" href={'#/' + projectSwarmPath(proj.key) + (projectQuery ? '?' + projectQuery : '')}>{t('nav.swarm')}</a>}
+          {swarm && <a className="prj-tab" href={'#/' + projectSwarmPath(proj.key) + (projectQuery ? '?' + projectQuery : '')}>{swarm.name}</a>}
           {isGit && tabBtn('wt', 'Worktree', wts.length)}
           {isGit && tabBtn('race', t('project.tab.race'), races.length + swarms.length)}
           {isGit && tabBtn('act', t('project.tab.activity'))}

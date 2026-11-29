@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useNativeSessionList } from '../components/sessions/native-session-list'
 import { api } from '../api'
 import { useCurrentNodeId } from '../components/cluster/node-url'
-import { loadOkrDirectory, projectSwarmDirectory, type ProjectSwarm } from '../components/projects/okr/okr-directory'
+import { loadOkrDirectory, projectSwarmDirectory, SWARM_PROFILE_CHANGED, type ProjectSwarm } from '../components/projects/okr/okr-directory'
 import { loadSwarmDirectory, standaloneSwarms } from '../components/swarm/swarm-directory'
 import { navigationSessionIds } from '../components/swarm/swarm-session-membership'
 import type { SwarmSnapshot } from '../components/swarm/swarm-protocol'
@@ -109,8 +109,10 @@ export function useProjectDirectory(hasSider: boolean, gitDir: string) {
     let wtAt = 0
     treeReload.current = () => { wtAt = 0; void load() }
     load()
+    const reloadProfile = () => { void load() }
+    window.addEventListener(SWARM_PROFILE_CHANGED, reloadProfile)
     const i = setInterval(load, 15000)
-    return () => { stop = true; clearInterval(i); treeReload.current = null }
+    return () => { stop = true; clearInterval(i); window.removeEventListener(SWARM_PROFILE_CHANGED, reloadProfile); treeReload.current = null }
   }, [hasSider, node])
 
   return { treeSrc, setTreeSrc, treeSrcRef, projectsLoaded, projectsError, unfinished, swarmCount, projectSwarms, projectSwarmsError, managedSwarmSessions, git, refresh: () => treeReload.current?.() }

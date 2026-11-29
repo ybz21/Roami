@@ -13,7 +13,8 @@ import { useLayout } from '../../../layout'
 import { getHashParams } from '../../../route-hash'
 import { relTime } from '../../../time-format'
 import { sessionLabel } from '../../sessions/session-label'
-import { AgentLogo, ChevronRight, CloseIcon, FlagIcon, StarIcon, SwarmIcon } from '../../../icons'
+import { AgentLogo, ChevronRight, CloseIcon, FlagIcon, StarIcon } from '../../../icons'
+import SwarmMark from '../../swarm/SwarmMark'
 import { agentName } from '../../../agent-kind'
 import { BranchIcon } from '../../git/parts'
 import type { Proj } from './project-model'
@@ -126,7 +127,7 @@ export function ProjectCard({ p, projectSwarm, index, openTerm, refresh }: {
       )}
 
       {projectSwarm && <div className="prj-cfoot">
-        <SwarmIcon size={12} /><b>{projectSwarm.name}</b>
+        <SwarmMark name={projectSwarm.name} compact /><b>{projectSwarm.name}</b>
         {teamState && <span style={{ color: `var(${swarmStateToken(teamState)})` }}>{t('swarm.managed.state.' + teamState)}</span>}
         <button type="button" onClick={(e) => { e.stopPropagation(); goSwarm(projectSwarmPath(p.key)) }}>{t('nav.swarm')}<Go /></button>
       </div>}

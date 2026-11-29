@@ -4,6 +4,7 @@ import { matchesSwarmProject, type SwarmSnapshot, type SwarmState } from '../../
 import type { OkrOverview } from './okr-workspace'
 
 export type ProjectSwarm = { projectId: string; id: string; name: string; state: SwarmState; pending: number }
+export const SWARM_PROFILE_CHANGED = 'roami:swarm-profile-changed'
 
 const pending = new Map<string, Promise<OkrOverview[]>>()
 export function loadOkrDirectory(): Promise<OkrOverview[]> {

@@ -1,0 +1,183 @@
+import { useId, useState } from 'react'
+import { App, Button, Checkbox, Input, Select } from 'antd'
+import { api } from '../../api'
+import { AgentLogo } from '../../icons'
+import { isAgentKind } from '../../agent-kind'
+import { useI18n } from '../../i18n'
+import { usePageEffect } from '../../page-activity'
+import { pollWhileVisible } from '../../visible-poll'
+import { SWARM_PROFILE_CHANGED } from '../projects/okr/okr-directory'
+import { useAgentData } from '../agent/useAgentData'
+import { currentNodeId, useCurrentNodeId } from '../cluster/node-url'
+import { freeGatewayModel, type GatewayModel, type GatewayModelCatalog } from '../capabilities/gateway-model-catalog'
+import type { SwarmTeamMember } from './swarm-members'
+import type { SwarmSnapshot } from './swarm-protocol'
+import SwarmMark from './SwarmMark'
+
+type MainExecution = {
+  conversationId: string
+  projectId: string
+  executor: string
+  generation: number
+  model: string
+  modelSelection?: { state: string; model: string }
+  reviewRoute?: { revision: number; model: string | null; freeOnly: boolean }
+}
+
+type ModelSelection = { state?: string }
+type CheckModel = () => Promise<ModelSelection | undefined>
+type ApplyModel = (model: string, allowMetered: boolean) => Promise<CheckModel | undefined>
+
+export default function SwarmTeamSettings({ data, members, refresh }: {
+  data: SwarmSnapshot
+  members: SwarmTeamMember[]
+  refresh: () => Promise<void>
+}) {
+  const { t } = useI18n()
+  const nameId = useId()
+  const node = useCurrentNodeId()
+  const [name, setName] = useState(data.name)
+  const [naming, setNaming] = useState(false)
+  const [nameError, setNameError] = useState(false)
+  const [includeMetered, setIncludeMetered] = useState(false)
+  const projectId = data.scope?.kind === 'project' ? data.scope.projectId : undefined
+  const executionPath = projectId && data.mainConversationId
+    ? '/agent/conversations/' + encodeURIComponent(data.mainConversationId) + '/execution'
+    : null
+  const execution = useAgentData<MainExecution>(executionPath, 0, 5000)
+  const catalog = useAgentData<GatewayModelCatalog>('/agent/model-gateway/models', 30000)
+  const swarmPath = '/agent/swarms/' + encodeURIComponent(data.id)
+  const main = execution.value?.projectId === projectId && execution.value?.conversationId === data.mainConversationId
+    ? execution.value : undefined
+  const mainIdle = ['completed', 'idle', 'failed'].includes(data.mainState || '')
+  const models = (catalog.value?.models || []).filter(model => model.configured && model.enabled && !model.gatewayHidden)
+  const modelChange = async (path: string, method: 'PUT' | 'POST', body: object) => {
+    const request = { ...body, commandKey: crypto.randomUUID() }
+    const submit = async (): Promise<ModelSelection | undefined> => {
+      if (node !== currentNodeId()) throw new Error('NODE_CHANGED')
+      const { data: result } = await api(method, path, request)
+      if (node === currentNodeId() && result?.state !== 'pending') {
+        execution.refresh()
+        void refresh()
+      }
+      return result
+    }
+    const result = await submit()
+    if (result?.state === 'rejected') throw new Error('MODEL_SELECTION_REJECTED')
+    return result?.state === 'pending' ? submit : undefined
+  }
+
+  const rename = async () => {
+    setNaming(true)
+    setNameError(false)
+    try {
+      if (node !== currentNodeId()) throw new Error('NODE_CHANGED')
+      const result = await api('PUT', swarmPath + '/profile', { name: name.trim(), expectedRevision: data.revision, commandKey: crypto.randomUUID() })
+      if (node !== currentNodeId()) return
+      setName(result.data.name)
+      window.dispatchEvent(new Event(SWARM_PROFILE_CHANGED))
+      await refresh()
+    } catch {
+      setNameError(true)
+      if (node === currentNodeId()) void refresh()
+    } finally {
+      setNaming(false)
+    }
+  }
+
+  const row = (key: string, label: string, model: string | undefined, enabled: boolean, onApply: ApplyModel, executor?: string, pending?: string) =>
+    <TeamModelRow key={key} {...{ label, model, models, includeMetered, enabled: enabled && !data.archived, executor, onApply, pending }} />
+
+  return <div className="swarm-settings">
+    <form className="swarm-settings-profile" onSubmit={event => { event.preventDefault(); if (name.trim() && name.trim() !== data.name && !naming && !data.archived) void rename() }}>
+      <label htmlFor={nameId}>{t('swarm.settings.name')}</label>
+      <span className="swarm-settings-name">
+        <SwarmMark name={name} />
+        <Input id={nameId} value={name} maxLength={100} disabled={data.archived || naming} onChange={event => setName(event.target.value)} />
+        <Button htmlType="submit" loading={naming} disabled={data.archived || !name.trim() || name.trim() === data.name}>{t('swarm.settings.save')}</Button>
+      </span>
+      {nameError && <p className="swarm-note" role="alert">{t('swarm.settings.nameFailed')}</p>}
+    </form>
+    <section aria-label={t('swarm.settings.models')}>
+      <div className="swarm-settings-section-head">
+        <h3>{t('swarm.settings.models')}</h3>
+        <Checkbox checked={includeMetered} onChange={event => setIncludeMetered(event.target.checked)}>{t('swarm.settings.showMetered')}</Checkbox>
+      </div>
+      {catalog.failed && <p className="swarm-note" role="alert">{t('modelSelection.failed')} <button className="tt-act" type="button" onClick={catalog.refresh}>{t('agent.retry')}</button></p>}
+      {catalog.loading && <p role="status">{t('common.loading')}</p>}
+      {execution.failed && <p className="swarm-note" role="alert">{t('swarm.settings.loadFailed')} <button className="tt-act" type="button" onClick={execution.refresh}>{t('agent.retry')}</button></p>}
+      {main && executionPath && <>
+        {row('main', t('swarm.conversation.main'), main.model, main.executor === 'claude' && mainIdle, (model, allowMetered) =>
+          modelChange(executionPath + '/model', 'POST', { projectId, model, expectedModel: main.model, expectedGeneration: main.generation, allowMetered }), main.executor,
+          main.modelSelection?.state === 'pending' ? main.modelSelection.model : undefined)}
+        {row('review', t('swarm.settings.review'), main.reviewRoute?.model || undefined, mainIdle, (model, allowMetered) =>
+          modelChange(executionPath + '/review-model', 'PUT', { projectId, model, expectedGeneration: main.generation, expectedReviewRevision: main.reviewRoute?.revision || 0, allowMetered }))}
+      </>}
+      {members.map(member => {
+        const work = member.work, registered = member.registered, provider = registered?.provider
+        const mutable = !!(member.executor === 'claude' && work?.task_id && work.revision && work.attempt?.runId
+          && provider?.generation && registered?.model && ['succeeded', 'failed', 'interrupted', 'waiting_user'].includes(work.state))
+        return row(member.id, member.name, registered?.model || provider?.model, mutable, (model, allowMetered) =>
+          modelChange(swarmPath + '/members/' + encodeURIComponent(member.id) + '/model', 'POST', {
+            model, allowMetered, taskId: work!.task_id, expectedGeneration: provider!.generation,
+            expectedTaskRevision: work!.revision, expectedRunId: work!.attempt!.runId, expectedModel: registered!.model,
+          }), member.executor)
+      })}
+      <p className="swarm-note">{t('swarm.settings.runtimeHint')}</p>
+    </section>
+  </div>
+}
+
+function TeamModelRow({ label, model, models, includeMetered, enabled, executor, pending, onApply }: {
+  label: string; model?: string; models: GatewayModel[]; includeMetered: boolean; enabled: boolean; executor?: string; pending?: string; onApply: ApplyModel
+}) {
+  const { t } = useI18n()
+  const { modal } = App.useApp()
+  const [choice, setChoice] = useState<string>()
+  const [sent, setSent] = useState<{ model: string; check: CheckModel }>()
+  const [saving, setSaving] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const selected = models.find(entry => entry.id === choice)
+  const awaiting = Boolean(pending || sent)
+  usePageEffect(() => {
+    if (!sent) return
+    const check = pollWhileVisible(async signal => {
+      const result = await sent.check()
+      if (signal.aborted || result?.state === 'pending') return
+      setSent(undefined)
+      setFailed(result?.state !== 'applied')
+    }, 2000)
+    return check.stop
+  }, [sent])
+  const options = models.filter(entry => includeMetered || freeGatewayModel(entry) || entry.id === model)
+    .map(entry => ({ value: entry.id, label: entry.name, disabled: !includeMetered && !freeGatewayModel(entry) }))
+  if (model && !options.some(entry => entry.value === model)) options.unshift({ value: model, label: model, disabled: true })
+  const apply = async (allowMetered: boolean) => {
+    if (!choice) return
+    setSaving(true)
+    setFailed(false)
+    try {
+      const check = await onApply(choice, allowMetered)
+      if (check) setSent({ model: choice, check })
+      setChoice(undefined)
+    } catch { setFailed(true) }
+    finally { setSaving(false) }
+  }
+  const commit = () => {
+    if (!selected) return
+    if (freeGatewayModel(selected)) void apply(false)
+    else modal.confirm({ title: t('swarm.settings.meteredTitle'), content: selected.name, onOk: () => apply(true) })
+  }
+  return <div className="swarm-settings-model">
+    <label>
+      {isAgentKind(executor) && <AgentLogo kind={executor} />}
+      {label}
+      <Select aria-label={label} value={choice || pending || sent?.model || model}
+        placeholder={t('swarm.settings.unavailable')} options={options} onChange={setChoice}
+        disabled={!enabled || saving || awaiting || !models.length} />
+    </label>
+    <Button onClick={commit} loading={saving}
+      disabled={!enabled || awaiting || !selected || choice === model || (!includeMetered && !freeGatewayModel(selected))}>{t('swarm.settings.apply')}</Button>
+    {(awaiting || failed) && <small role={failed ? 'alert' : 'status'}>{t(failed ? 'swarm.settings.modelFailed' : 'swarm.settings.modelPending')}</small>}
+  </div>
+}

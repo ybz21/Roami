@@ -10,7 +10,8 @@ import { projectPath, projectSwarmPath } from '../projects/okr/okr-workspace'
 import type { ProjectSwarm } from '../projects/okr/okr-directory'
 import { api } from '../../api'
 import { useI18n } from '../../i18n'
-import { AgentLogo, ChevronRight, DiffIcon, FolderIcon, SwarmIcon, TargetIcon, TerminalIcon, TrashIcon } from '../../icons'
+import { AgentLogo, ChevronRight, DiffIcon, FolderIcon, TargetIcon, TerminalIcon, TrashIcon } from '../../icons'
+import SwarmMark from '../swarm/SwarmMark'
 import { currentNodeId, useCurrentNodeId } from '../cluster/node-url'
 import AdaptivePanel from '../shell/AdaptivePanel'
 import { useNativeSessionList } from '../sessions/native-session-list'
@@ -132,7 +133,7 @@ export default function MobileProjectDetail({ projectId, dir, swarm, managedSwar
   return (
     <div className="tt-mproj">
       {projectId && <a className="tt-msess-row" href={'#/' + projectPath(projectId, true) + (query ? '?' + query : '')}><span className="ic"><TargetIcon /></span><span className="t"><b>{t('okr.title')}</b></span><ChevronRight /></a>}
-      {swarm && <a className="tt-msess-row" href={'#/' + projectSwarmPath(swarm.projectId) + (query ? '?' + query : '')}><span className="ic"><SwarmIcon /></span><span className="t"><b>{t('nav.swarm')}</b></span><ChevronRight /></a>}
+      {swarm && <a className="tt-msess-row" href={'#/' + projectSwarmPath(swarm.projectId) + (query ? '?' + query : '')}><span className="ic"><SwarmMark name={swarm.name} compact /></span><span className="t"><b>{swarm.name}</b></span><ChevronRight /></a>}
       {wts === null && <div style={{ display: 'grid', placeItems: 'center', padding: 40 }}><Spin /></div>}
       {shown.map((w) => (
         <div key={w.path} className="tt-mproj-wt">
