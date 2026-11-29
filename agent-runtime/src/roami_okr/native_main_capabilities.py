@@ -72,7 +72,7 @@ class NativeMainCapabilities(ProfessionalCapabilities):
         await self.db.call(lambda db: self.admitted(db, context, context["owner"]))
         context["signature"] = self.signature(context)
         path = self.write_context(context)
-        discover = shlex.quote(encoded({"query": "swarm", "limit": 20}))
+        discover = shlex.quote(encoded({"query": "swarm_status", "limit": 1}))
         context_read = ""
         if prepared_context is not None:
             self.prepared_prompts[(context["leaseEpoch"], context["nativeLaunchKey"])] = (
@@ -122,14 +122,15 @@ class NativeMainCapabilities(ProfessionalCapabilities):
         return (
             context_read
             + "\n\nRegistered Main capabilities use this ORIGINAL running Main turn, not a worker. "
-            "Discover Main operations through the signed tool_list call below. Use the listed "
-            "operation's name and inputSchema for a signed capability call. "
+            "Use the operation schemas already supplied for this turn. To look up a missing schema, "
+            "call tool_list with the exact operation name and limit 1. Use its name and inputSchema "
+            "from data.result.items. The call below looks up swarm_status. "
             "Call managed Swarm, task, memory and project operations through this signed context:\n"
             "```bash\n"
             f"ROAMI_BIN={shlex.quote(self.runtime.settings.cli_bin)}\n"
             f"ROAMI_MAIN_CONTEXT={shlex.quote(str(path))}\n"
             '"$ROAMI_BIN" agent capability call tool_list --context "$ROAMI_MAIN_CONTEXT" '
-            f"--call discover-swarm --input {discover}\n"
+            f"--call discover-swarm-status --input {discover}\n"
             '"$ROAMI_BIN" agent capability call read --context "$ROAMI_MAIN_CONTEXT" '
             "--call STABLE_READ_ID --input "
             """'{"path":"artifact://RETAINED_ID","offset":0,"limit":8000}'\n"""
