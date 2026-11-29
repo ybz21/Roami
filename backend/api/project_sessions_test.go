@@ -111,11 +111,8 @@ func TestNativeTerminalTaskMembershipAndRenderedChat(t *testing.T) {
 		t.Fatal(err)
 	}
 	otherDir := t.TempDir()
-	codex := filepath.Join(tmp, "codex")
-	if err := os.Symlink(sleep, codex); err != nil {
-		t.Fatal(err)
-	}
-	process := exec.Command(codex, "30")
+	process := exec.Command(sleep, "30")
+	process.Args[0] = "codex"
 	process.Dir = otherDir
 	if err := process.Start(); err != nil {
 		t.Fatal(err)
@@ -127,7 +124,7 @@ func TestNativeTerminalTaskMembershipAndRenderedChat(t *testing.T) {
 	deadline := time.Now().Add(3 * time.Second)
 	for !cmdlineHasCodex(process.Process.Pid) {
 		if time.Now().After(deadline) {
-			t.Fatal("child process does not identify as Codex")
+			t.Fatalf("child process %d does not identify as Codex, argv=%q", process.Process.Pid, processArgv(process.Process.Pid))
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
