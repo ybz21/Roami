@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/ybz21/Roami/internal/fsguard"
 )
@@ -70,15 +71,55 @@ func verifyClaudeRecoveryPrefix(state sessionLifecycle, result Result, verify fu
 		return false
 	}
 	offset, suffix := claudeRecoveryPrefix(file, info.Size(), result.StopEvidence)
-	if offset == 0 || !validClaudeRecoverySuffix(suffix, binding, state, result.ErrorCode == "CLAUDE_SESSION_INTERRUPTED") {
+	if offset == 0 {
 		return false
 	}
 	if !verify(io.NewSectionReader(file, 0, offset)) {
 		return false
 	}
+	if !validClaudeRecoverySuffix(suffix, binding, state, result.ErrorCode == "CLAUDE_SESSION_INTERRUPTED") &&
+		!boundClaudeRejectionTail(io.NewSectionReader(file, 0, offset), suffix, binding, result.FinishedMS) {
+		return false
+	}
 	after, err := file.Stat()
 	current, problem := os.Lstat(path)
 	return err == nil && problem == nil && sameClaudeInputFile(info, after) && sameClaudeInputFile(info, current)
+}
+
+func boundClaudeRejectionTail(prefix io.Reader, suffix []byte, binding SessionBinding, finishedMS int64) bool {
+	if len(suffix) == 0 || suffix[len(suffix)-1] != '\n' {
+		return false
+	}
+	tail := json.NewDecoder(bytes.NewReader(suffix))
+	type metadata struct {
+		claudeInterruptedRecord
+		Leaf string `json:"leafUuid"`
+	}
+	owned := func(entry metadata) bool {
+		return entry.SessionID == binding.ProviderID && entry.Cwd == "" && entry.PromptID == "" &&
+			entry.UUID == "" && !entry.Meta && !entry.Sidechain && !entry.Compact
+	}
+	var last, cost metadata
+	var extra json.RawMessage
+	if tail.Decode(&last) != nil || last.Type != "last-prompt" || !owned(last) ||
+		!codexThreadID.MatchString(last.Leaf) || tail.Decode(&cost) != nil || cost.Type != "cost-state" ||
+		cost.Leaf != "" || !owned(cost) || tail.Decode(&extra) != io.EOF {
+		return false
+	}
+	// The UI cursor must point to the already verified rejection, not a later input.
+	records := json.NewDecoder(prefix)
+	for {
+		var record claudeFailureRecord
+		if records.Decode(&record) != nil {
+			return false
+		}
+		if record.UUID != last.Leaf {
+			continue
+		}
+		stamp, err := time.Parse(time.RFC3339Nano, record.Timestamp)
+		return err == nil && stamp.UnixMilli() == finishedMS && record.Type == "assistant" &&
+			record.SessionID == binding.ProviderID && record.APIError && !record.Sidechain
+	}
 }
 
 func claudeRecoveryPrefix(file *os.File, size int64, evidence string) (int64, []byte) {

@@ -44,3 +44,7 @@ Go 验证原 spec、receipt、生命周期与结果：executor/provider/session 
 证据目录 `/tmp/okr-provider-recovery/`。所有 provider 均为本仓测试夹具，未调用真实模型、手机或线上项目，没有部署、重启服务、修改路由、费用、账目和 busy。
 
 仍待后续：无任务职责的原生常驻实例、Web 成员预览/直接对话入口及旧重复职责显式 CAS 迁移。此恢复协议不替代这些需求，也不迁移线上 unknown 或已关闭实例。
+
+## 网关拒绝后的原会话尾部记录
+
+在原生进程已经停止、请求拒绝回执与转录前缀都核验通过时，允许该 provider 紧随拒绝写入的 `last-prompt` 和 `cost-state` 两条记录。游标必须指向原本已验证的同一个拒绝事件。外部 provider、目录偏移、其他游标或额外对话继续阻止恢复。
