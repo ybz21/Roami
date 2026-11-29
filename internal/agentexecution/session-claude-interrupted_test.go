@@ -2,9 +2,11 @@ package agentexecution
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -31,6 +33,38 @@ func interruptedClaudeRecords(binding SessionBinding, prompt, turn string, since
 	}
 	records = append(records, record("user", "interrupted", parent, 1, "[Request interrupted by user]"), map[string]any{"type": "cost-state"})
 	return records
+}
+
+func TestClaudeInterruptedEvidenceReadsLongOwnedHistory(t *testing.T) {
+	binding, path, _, prompt := reportFixture(t)
+	since := time.Now().Add(-time.Minute).UnixMilli()
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	encoder := json.NewEncoder(file)
+	history := map[string]any{"type": "file-history-snapshot", "description": strings.Repeat("x", 1<<20)}
+	for range 65 {
+		if err := encoder.Encode(history); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, record := range interruptedClaudeRecords(binding, prompt, "turn", since, true) {
+		if err := encoder.Encode(record); err != nil {
+			t.Fatal(err)
+		}
+	}
+	result, digest, completed := claudeInterruptedEvidence(binding, "turn", workspaceHash(prompt), since)
+	if result == nil || result.ErrorCode != "CLAUDE_SESSION_INTERRUPTED" || len(digest) != 64 || len(completed) != 2 {
+		t.Fatalf("missing scoped interruption after retained history: result=%+v completed=%v", result, completed)
+	}
+	if err := encoder.Encode(map[string]any{"type": "user", "promptId": "new-turn", "sessionId": binding.ProviderID}); err != nil {
+		t.Fatal(err)
+	}
+	if result, _, _ := claudeInterruptedEvidence(binding, "turn", workspaceHash(prompt), since); result != nil {
+		t.Fatal("accepted an interruption before a later input")
+	}
 }
 
 func TestClaudeInterruptedEvidenceRequiresCompleteScopedTerminalWindow(t *testing.T) {
