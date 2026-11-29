@@ -64,9 +64,9 @@ func (b legacyNativeSessionList) List(ctx context.Context) ([]sessionbackend.Ses
 }
 
 func TestNativeTerminalTaskMembershipAndRenderedChat(t *testing.T) {
-	cat, err := exec.LookPath("cat")
+	sleep, err := exec.LookPath("sleep")
 	if err != nil {
-		t.Skip("cat is unavailable")
+		t.Skip("sleep is unavailable")
 	}
 	ctx := context.Background()
 	tmp := t.TempDir()
@@ -89,7 +89,7 @@ func TestNativeTerminalTaskMembershipAndRenderedChat(t *testing.T) {
 	}
 	otherDir := t.TempDir()
 	codex := filepath.Join(tmp, "codex")
-	if err := os.Symlink(cat, codex); err != nil {
+	if err := os.Symlink(sleep, codex); err != nil {
 		t.Fatal(err)
 	}
 	host := sessionhost.NewHost(sessionhost.Config{HostID: "native-terminal-test", LogsDir: tmp})
@@ -97,7 +97,7 @@ func TestNativeTerminalTaskMembershipAndRenderedChat(t *testing.T) {
 	a.NativeBackend = host
 	ref, err := host.Create(ctx, sessionbackend.CreateSpec{
 		SessionID: "2026-1129-2015-aaaa", Label: "Rendered task", Dir: wt.Path,
-		Exe: "/bin/sh", Args: []string{"-c", `cd "$1" && printf '\033]7;file://localhost%s\007' "$PWD" && exec "$2"`, "sh", otherDir, codex},
+		Exe: "/bin/sh", Args: []string{"-c", `cd "$1" && printf '\033]7;file://localhost%s\007' "$PWD" && exec "$2" 30`, "sh", otherDir, codex},
 	})
 	if err != nil {
 		t.Fatal(err)
