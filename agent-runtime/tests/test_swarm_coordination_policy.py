@@ -39,6 +39,24 @@ async def invoke(runtime, binding, name, args):
     )
 
 
+async def test_swarm_directory_names_the_admitted_publication_capabilities(coordinated_tools):
+    runtime, _, _, _, _, binding = coordinated_tools
+    result = await invoke(runtime, binding, "tool_list", {"query": "swarm", "limit": 20})
+    assert result["scope"] == "current_coordination"
+    commands = {
+        command["name"]: command for item in result["items"] for command in item.get("commands", [])
+    }
+    for step in ("prepare", "media", "review", "release"):
+        command = commands["swarm_publication_" + step]
+        assert command["command"].startswith("roami swarm publication " + step)
+        assert command["description"]
+        assert command["inputSchema"]["additionalProperties"] is False
+    update = commands["swarm_project_update"]
+    assert update["inputSchema"]["properties"]["operation"]["enum"] == ["record", "review"]
+    assert "Publication uses separate registered operations" in update["description"]
+    assert "swarm_members_register" not in commands
+
+
 async def test_large_status_overview_uses_admitted_original_members(coordinated_tools, monkeypatch):
     runtime, team, _, _, actor, binding = coordinated_tools
     snapshot = await runtime.swarms.snapshot("alice", team["id"])

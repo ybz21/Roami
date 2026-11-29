@@ -57,7 +57,7 @@ def operation(tool):
             "Read swarm_connector_batch first: confirmed is already committed even after revision advances. "
             "CONNECTOR_BATCH_ALREADY_CONFIRMED_REQUEST_CONFLICT rejects this request, not the old fact; "
             "read the original receipt and never describe it as discarded. Do not supply operationKey. "
-            "Saving definitions, collection, sync and publication are unavailable in this batch."
+            "Use this operation for those records only. Publication uses separate registered operations."
         )
     elif tool.name == "swarm_memory_write":
         description = (
