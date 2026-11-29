@@ -12,7 +12,6 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -114,13 +113,6 @@ func codexResumeID(argv []string) string {
 }
 
 // Codex 可以在同一目录开多个会话；按 cwd 取最新会把旧会话的模型和消息串到新会话。
-func codexSessionRollout(name, cwd string, pid int, capture string) string {
-	if file, managed := managedTranscript(name, "codex"); managed {
-		return file
-	}
-	return codexRollout(cwd, pid, capture)
-}
-
 func codexRollout(cwd string, pid int, capture string) string {
 	files := listRollouts()
 	if len(files) == 0 {
@@ -305,31 +297,20 @@ func freshestCodexRollout(files []string, cwd string, started time.Time) (string
 // 如果某个 pane 的进程树同时命中 claude，说明 codex 是 Claude Code 的子进程，不算独立运行。
 func (a *API) CodexStatus(c *gin.Context) {
 	name := a.sessionTarget(c)
-	out, err := exec.Command("tmux", "list-panes", "-t", name, "-F", "#{pane_pid}\t#{pane_current_path}").Output()
-	if err != nil {
-		c.JSON(http.StatusOK, gin.H{"data": gin.H{"running": false}})
+	ctx := c.Request.Context()
+	if dir, pid, native := a.paneToolProc(ctx, name, cmdlineHasCodex, cmdlineHasClaude); dir != "" {
+		capture := a.captureAgentScreen(ctx, name, 80, native)
+		dir = paneWorktreeDir(dir, capture)
+		var file string
+		if native {
+			file = codexRollout(dir, pid, capture)
+		} else if bound, managed := managedTranscript(name, "codex"); managed {
+			file = bound
+		} else {
+			file = codexRollout(dir, pid, capture)
+		}
+		c.JSON(http.StatusOK, gin.H{"data": gin.H{"running": true, "dir": dir, "file": file}})
 		return
-	}
-	children := procChildren()
-	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		parts := strings.SplitN(line, "\t", 2)
-		if len(parts) != 2 {
-			continue
-		}
-		pid, err := strconv.Atoi(parts[0])
-		if err != nil {
-			continue
-		}
-		if treeMatch(pid, children, 0, cmdlineHasClaude) {
-			continue
-		}
-		if codexPID := treeFind(pid, children, 0, cmdlineHasCodex); codexPID != 0 {
-			dir := parts[1]
-			capture := sessionCapture(name, 80)
-			dir = paneWorktreeDir(dir, capture)
-			c.JSON(http.StatusOK, gin.H{"data": gin.H{"running": true, "dir": dir, "file": codexSessionRollout(name, dir, codexPID, capture)}})
-			return
-		}
 	}
 	c.JSON(http.StatusOK, gin.H{"data": gin.H{"running": false}})
 }
@@ -555,12 +536,13 @@ func (a *API) CodexTranscript(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_FILE"}})
 		return
 	}
-	if bound, managed := managedTranscript(a.sessionTarget(c), "codex"); managed {
+	if bound, managed := a.terminalTranscriptBinding(c.Request.Context(), a.sessionTarget(c), "codex"); managed {
 		file = bound
 	} else if file == "" {
 		name := a.sessionTarget(c)
-		if dir, pid := paneToolProc(name, cmdlineHasCodex); dir != "" {
-			capture := sessionCapture(name, 80)
+		ctx := c.Request.Context()
+		if dir, pid, native := a.paneToolProc(ctx, name, cmdlineHasCodex, nil); dir != "" {
+			capture := a.captureAgentScreen(ctx, name, 80, native)
 			file = codexRollout(paneWorktreeDir(dir, capture), pid, capture)
 		}
 	}

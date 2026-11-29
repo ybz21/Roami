@@ -35,7 +35,7 @@ var homeSynced sync.Map // 会话名 → 上次已同步的 worktree 路径
 
 func (a *API) syncSessionHomes(ann map[string]*worktree.Annotation) {
 	for name, an := range ann {
-		if an == nil || an.Primary == nil || !an.Primary.Linked || an.Primary.Worktree == "" {
+		if an == nil || an.SessionID == "" || an.Primary == nil || !an.Primary.Linked || an.Primary.Worktree == "" {
 			continue
 		}
 		dir := an.Primary.Worktree

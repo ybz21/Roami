@@ -81,7 +81,7 @@ func New(tt *ttmux.Client, browserHome, dataDir, fallbackBin string) *API {
 	if meta.OK() {
 		lifecycle = sessionlifecycle.New(meta, meta.Info().Path)
 	}
-	return &API{GitFootprints: NewGitFootprintStore(dataDir), Footprints: NewAIFootprintStore(dataDir), TT: tt, WT: worktree.New(dataDir, meta), BrowserHome: browserHome,
+	a := &API{GitFootprints: NewGitFootprintStore(dataDir), Footprints: NewAIFootprintStore(dataDir), TT: tt, WT: worktree.New(dataDir, meta), BrowserHome: browserHome,
 		Football: NewFootballStore(), Speech: NewSpeechStore(dataDir), AgentProviders: agentproviders.NewStore(dataDir),
 		AgentVerification: NewAgentVerificationStore(dataDir), Prefs: NewPreferencesStore(dataDir), Workspace: NewWorkspaceStore(dataDir), Races: race.NewStore(dataDir, meta),
 		Push: NewPushStore(dataDir), Inbox: NewInboxStore(dataDir, func() *sql.DB {
@@ -92,6 +92,8 @@ func New(tt *ttmux.Client, browserHome, dataDir, fallbackBin string) *API {
 		}),
 		Projects: projects, ProjectOKR: openProjectOKR(dataDir, projects), FileIndex: search.NewFileIndex(), Meta: meta, Lifecycle: lifecycle,
 		agentLink: newAgentLinker()}
+	a.WT.SetNativeSessionSource(a.listNativeSummaries)
+	return a
 }
 
 // json 透传 ttmux 的 --json 输出

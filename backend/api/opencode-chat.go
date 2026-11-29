@@ -31,10 +31,6 @@ func openCodeResumeID(argv []string) string {
 	return ""
 }
 
-func openCodeSessionDir(name, dir string) string {
-	return paneWorktreeDir(dir, sessionCapture(name, 8))
-}
-
 func openCodeSession(db *sql.DB, dir string, pid int) string {
 	if id := openCodeResumeID(processArgv(pid)); id != "" {
 		var found string
@@ -52,13 +48,14 @@ func openCodeSession(db *sql.DB, dir string, pid int) string {
 
 func (a *API) OpenCodeStatus(c *gin.Context) {
 	name := a.sessionTarget(c)
-	dir, pid := paneToolProc(name, cmdlineHasOpenCode)
+	ctx := c.Request.Context()
+	dir, pid, native := a.paneToolProc(ctx, name, cmdlineHasOpenCode, nil)
 	if dir == "" {
 		c.JSON(http.StatusOK, gin.H{"data": gin.H{"running": false}})
 		return
 	}
 	id := ""
-	dir = openCodeSessionDir(name, dir)
+	dir = paneWorktreeDir(dir, a.captureAgentScreen(ctx, name, 8, native))
 	if db, err := openCodeDB(); err == nil {
 		defer db.Close()
 		id = openCodeSession(db, dir, pid)
@@ -135,7 +132,8 @@ func parseOpenCodeMessage(id, kind, raw string) (cMsg, string) {
 
 func (a *API) OpenCodeTranscript(c *gin.Context) {
 	name := a.sessionTarget(c)
-	dir, pid := paneToolProc(name, cmdlineHasOpenCode)
+	ctx := c.Request.Context()
+	dir, pid, native := a.paneToolProc(ctx, name, cmdlineHasOpenCode, nil)
 	if dir == "" {
 		c.JSON(http.StatusOK, gin.H{"data": gin.H{"messages": []cMsg{}, "nextOffset": 0, "file": ""}})
 		return
@@ -146,7 +144,7 @@ func (a *API) OpenCodeTranscript(c *gin.Context) {
 		return
 	}
 	defer db.Close()
-	dir = openCodeSessionDir(name, dir)
+	dir = paneWorktreeDir(dir, a.captureAgentScreen(ctx, name, 8, native))
 	id := openCodeSession(db, dir, pid)
 	if id == "" {
 		c.JSON(http.StatusOK, gin.H{"data": gin.H{"messages": []cMsg{}, "nextOffset": 0, "file": ""}})

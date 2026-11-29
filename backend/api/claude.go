@@ -5,6 +5,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"os"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/ybz21/Roami/internal/agent"
+	"github.com/ybz21/Roami/internal/sessionbackend"
 	"github.com/ybz21/Roami/internal/tmuxruntime"
 )
 
@@ -189,11 +191,24 @@ func treeMatch(pid int, children map[int][]int, depth int, match func(int) bool)
 	return treeFind(pid, children, depth, match) != 0
 }
 
-// paneToolProc 返回会话中进程树命中 match（某交互式 CLI）的 pane 的工作目录和命中的进程 pid；没有则 "", 0。
-func paneToolProc(name string, match func(int) bool) (string, int) {
-	out, err := exec.Command("tmux", "list-panes", "-t", name, "-F", "#{pane_pid}\t#{pane_current_path}").Output()
+func (a *API) paneToolProc(ctx context.Context, name string, match, exclude func(int) bool) (dir string, pid int, native bool) {
+	if st, ok := a.nativeSession(ctx, name); ok {
+		if st.PID <= 0 || st.Status != sessionbackend.StatusAlive {
+			return "", 0, true
+		}
+		children := procChildren()
+		if exclude != nil && treeMatch(st.PID, children, 0, exclude) {
+			return "", 0, true
+		}
+		pid = treeFind(st.PID, children, 0, activeAgentMatch(match))
+		if pid != 0 {
+			return st.Cwd, pid, true
+		}
+		return "", 0, true
+	}
+	out, err := a.TT.RunCtx(ctx, "list-panes", "-t", "="+name+":", "-F", "#{pane_pid}\t#{pane_current_path}")
 	if err != nil {
-		return "", 0
+		return "", 0, false
 	}
 	children := procChildren()
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
@@ -205,20 +220,15 @@ func paneToolProc(name string, match func(int) bool) (string, int) {
 		if err != nil {
 			continue
 		}
+		if exclude != nil && treeMatch(pid, children, 0, exclude) {
+			continue
+		}
 		if got := treeFind(pid, children, 0, match); got != 0 {
-			return parts[1], got
+			return parts[1], got, false
 		}
 	}
-	return "", 0
+	return "", 0, false
 }
-
-func paneToolDir(name string, match func(int) bool) string {
-	d, _ := paneToolProc(name, match)
-	return d
-}
-
-// paneClaudeProc 返回正在跑 claude 的 pane 的工作目录和 claude 进程 pid；没有则返回 "", 0。
-func paneClaudeProc(name string) (string, int) { return paneToolProc(name, cmdlineHasClaude) }
 
 // runningAgentSessions 一次性扫全部 pane 的进程树，返回会话名 → 在跑的 agent 种类。
 // 供项目列表批量判「活跃」——绿点语义（设计 W2）：agent 进程在跑才算活跃。避免前端
@@ -235,7 +245,11 @@ func runningAgentSessions() map[string]string {
 
 // SessionAgents GET /sessions/agents —— 全部正在运行的交互式代理及其种类。
 func (a *API) SessionAgents(c *gin.Context) {
-	procs, alternatives := scanAgentPanes(true)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 6*time.Second)
+	defer cancel()
+	panes := scanSessionPanes(lifecycleRuntime(ctx))
+	panes = append(panes, a.nativeAgentPanes(ctx, a.listNativeSummaries(ctx))...)
+	procs, alternatives := agentProcsByPane(panes, true, nil)
 	kinds := make(map[string]string, len(procs))
 	for name, proc := range procs {
 		kinds[name] = proc.Kind
@@ -294,7 +308,7 @@ func newestJSONL(dir string) string { return newestJSONLSince(dir, time.Time{}) 
 // ClaudeStatus GET /sessions/:name/claude —— 检测会话是否在跑 claude，并定位其 JSONL。
 func (a *API) ClaudeStatus(c *gin.Context) {
 	name := a.sessionTarget(c)
-	dir, pid := paneClaudeProc(name)
+	dir, pid, native := a.paneToolProc(c.Request.Context(), name, cmdlineHasClaude, nil)
 	if dir == "" {
 		c.JSON(http.StatusOK, gin.H{"data": gin.H{"running": false}})
 		return
@@ -303,8 +317,10 @@ func (a *API) ClaudeStatus(c *gin.Context) {
 	pdir := filepath.Join(home, ".claude", "projects", encodeProject(dir))
 	// 按这个进程自己的命令行和启动时刻挑文件：新开的 claude 不认上一段的旧文件（claude-transcript-pick.go）
 	file := pickTranscript(pdir, processArgv(pid), processStart(pid))
-	if bound, managed := managedTranscript(name, "claude"); managed {
-		file = bound
+	if !native {
+		if bound, managed := managedTranscript(name, "claude"); managed {
+			file = bound
+		}
 	}
 	c.JSON(http.StatusOK, gin.H{"data": gin.H{"running": true, "dir": dir, "file": file}})
 }
@@ -583,10 +599,10 @@ func (a *API) ClaudeTranscript(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_FILE"}})
 		return
 	}
-	if bound, managed := managedTranscript(a.sessionTarget(c), "claude"); managed {
+	if bound, managed := a.terminalTranscriptBinding(c.Request.Context(), a.sessionTarget(c), "claude"); managed {
 		file = bound
 	} else if file == "" { // 未传则按会话现场定位
-		if dir, pid := paneClaudeProc(a.sessionTarget(c)); dir != "" {
+		if dir, pid, _ := a.paneToolProc(c.Request.Context(), a.sessionTarget(c), cmdlineHasClaude, nil); dir != "" {
 			file = pickTranscript(filepath.Join(root, encodeProject(dir)), processArgv(pid), processStart(pid))
 		}
 	}
