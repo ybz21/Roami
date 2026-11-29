@@ -1,15 +1,35 @@
+import { useState } from 'react'
+import { usePageEffect } from '../../page-activity'
+import { pollWhileVisible } from '../../visible-poll'
+import { useCurrentNodeId } from '../cluster/node-url'
+import { loadSwarmDirectory } from './swarm-directory'
 import type { SwarmSnapshot } from './swarm-protocol'
 
-export type SwarmSessionMember = { swarm: string; label: string; role: 'member' }
-export function swarmSessionMembership(groups: SwarmSnapshot[]) {
-  const sessions: Record<string, SwarmSessionMember> = {}, pending: Record<string, number> = {}
+type SwarmSession = { swarm: string; label: string }
+type Membership = { sessions: Record<string, SwarmSession>; pending: Record<string, number> }
+const emptyMembership: Membership = { sessions: {}, pending: {} }
+
+export function swarmSessionMembership(groups: SwarmSnapshot[]): Membership {
+  const { sessions, pending }: Membership = { sessions: {}, pending: {} }
   for (const group of groups) {
     if (group.archived) continue
-    pending[group.id] = group.work.filter(work => ['queued', 'blocked'].includes(work.state)).length
-    for (const work of group.work) {
-      const session = work.attempt?.sessionId
-      if (session) sessions[session] = { swarm: group.id, label: group.name, role: 'member' }
-    }
+    const current = group.currentWorkIds === undefined ? undefined : new Set(group.currentWorkIds)
+    pending[group.id] = group.work.filter(work => (!current || current.has(work.id)) && ['queued', 'blocked'].includes(work.state)).length
+    for (const session of navigationSessionIds(group)) sessions[session] = { swarm: group.id, label: group.name }
   }
   return { sessions, pending }
+}
+
+export function navigationSessionIds(group: SwarmSnapshot) {
+  return group.sessionIds ?? group.work.flatMap(work => work.attempt?.sessionId || [])
+}
+
+export function useSwarmSessionMembership() {
+  const node = useCurrentNodeId()
+  const [snapshot, setSnapshot] = useState<{ node: typeof node; membership: Membership }>()
+  usePageEffect(() => pollWhileVisible(async signal => {
+    const groups = await loadSwarmDirectory()
+    if (!signal.aborted) setSnapshot({ node, membership: swarmSessionMembership(groups) })
+  }, 10000).stop, [node])
+  return snapshot && snapshot.node === node ? snapshot.membership : emptyMembership
 }

@@ -2372,7 +2372,7 @@ const enUS = {
   'session.closed': 'Closed',
   'session.swarmPage': 'Swarm page',
   'session.closeSwarmSessionTitle': 'Close this swarm session directly?',
-  'session.closeSwarmSessionDesc': 'This is the {role} of swarm {swarm}. Closing it here only kills the session; the swarm may treat it as done and unlock downstream dependencies. Manage it from the swarm page when possible.',
+  'session.closeSwarmSessionDesc': 'Closing a managed session for {swarm} may interrupt team work. Open the swarm page to check progress and manage tasks.',
   'session.closeAnyway': 'Close anyway',
   'session.close': 'Close',
   'session.closeChecking': 'Checking session…',

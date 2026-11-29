@@ -6,6 +6,7 @@ import { api } from '../../api'
 import { closeSession, renameSession, stopSession } from '../sessions/session-actions'
 import { refreshSessionLists } from '../sessions/native-session-list'
 import { setSessionLabels } from '../sessions/session-label'
+import type { ProjectSwarm } from '../projects/okr/okr-directory'
 
 const scope = vi.hoisted(() => ({ node: 0 }))
 vi.mock('../cluster/node-url', () => ({ currentNodeId: () => String(scope.node), useCurrentNodeId: () => String(scope.node), nodeApi: (path: string) => '/test-node-' + scope.node + path }))
@@ -31,11 +32,22 @@ vi.mock('antd', () => ({
 }))
 afterEach(() => { cleanup(); setSessionLabels({}); localStorage.clear(); vi.resetAllMocks(); vi.useRealTimers() })
 
-const mount = (worktreeStatus?: Record<string, unknown>) => {
+const mount = (worktreeStatus?: Record<string, unknown>, projectSwarms?: ProjectSwarm[]) => {
   setSessionLabels({ codex: 'Codex chat' })
   vi.mocked(api).mockImplementation(async (_method, path, body) => ({ data: path === '/session-lifecycle/operations' ? (_method === 'POST' ? { operationId: crypto.randomUUID(), resourceId: 'codex', kind: 'close', state: 'queued', receipts: {}, intent: body.intent } : []) : path.endsWith('/worktree-status') ? worktreeStatus : path === '/projects' ? { projects: [{ key: 'project', name: 'Project', dir: '/work', unfinished: 0 }] } : { items: [{ name: 'codex', label: 'Codex chat', agent: 'codex', lastActivity: 100, running: true, waiting: false, dormant: false, projectKey: 'project', project: 'Project', projectDir: '/work' }] } }))
-  return render(<MobileSessions onOpen={vi.fn()} onNewTask={vi.fn()} onNewInWorktree={vi.fn()} />)
+  return render(<MobileSessions onOpen={vi.fn()} onNewTask={vi.fn()} onNewInWorktree={vi.fn()} projectSwarms={projectSwarms} />)
 }
+
+it.each([false, true])('keeps a project with a Swarm visible and shows only its independent sessions (all managed=%s)', async allManaged => {
+  const team = { id: 'sw-team', name: 'Project team', projectId: 'project', sessionIds: allManaged ? ['roami:native', 'codex'] : ['roami:native'] }
+  const view = mount(undefined, [team])
+  const project = await screen.findByRole('button', { name: /Project/ })
+  expect(screen.queryByRole('button', { name: /Roami chat/ })).toBeNull()
+  expect(Boolean(screen.queryByRole('button', { name: /Codex chat/ }))).toBe(!allManaged)
+  expect(view.container.querySelector('.tt-msess-task.swarm')).toBeNull()
+  fireEvent.click(project)
+  expect(location.hash.split('?')[0]).toBe('#/projects/project')
+})
 
 it('uses the same rows, ordering, navigation and menu for Roami and Codex', async () => {
   const view = mount()
