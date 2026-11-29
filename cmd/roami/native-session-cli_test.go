@@ -35,12 +35,20 @@ func TestNativeSessionCLIEndToEnd(t *testing.T) {
 	home, data := filepath.Join(tmp, "home"), filepath.Join(tmp, "data")
 	t.Setenv("ROAMI_HOME", home)
 	t.Setenv("ROAMI_DATA", data)
+	t.Setenv("ROAMI_DATABASE_DIR", filepath.Join(data, "database"))
+	t.Setenv("ROAMI_BACKUP_DIR", filepath.Join(data, "backups"))
 	t.Setenv("ROAMI_CONFIG", "")
 	t.Setenv("ROAM_CONFIG", "")
 	if err := os.Mkdir(home, 0700); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(home, "config.yaml"), []byte("storage:\n  terminal_log_max_file_mib: 1\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(data, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(data, "env"), []byte("ROAMI_CLI_FIXTURE=CLI_NATIVE\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	stopNativeCLIFixture(t, data)
@@ -114,7 +122,7 @@ func TestNativeSessionCLIEndToEnd(t *testing.T) {
 	}
 
 	// Send command and capture output using friendly label (zero env var or flags).
-	_, errOut, handled, code = run("send", "friendly-cli", "echo CLI_NATIVE_OK")
+	_, errOut, handled, code = run("send", "friendly-cli", `printf '%s_OK\n' "$ROAMI_CLI_FIXTURE"`)
 	if !handled || code != 0 {
 		t.Fatalf("send by label failed: handled=%v code=%d err=%q", handled, code, errOut)
 	}
@@ -241,6 +249,12 @@ func TestNativeSessionCLIEndToEnd(t *testing.T) {
 			t.Setenv(key, "")
 		}
 		data := filepath.Join(tmp, "flag-data")
+		if err := os.Mkdir(data, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(data, "env"), []byte("ROAMI_CLI_FIXTURE=CLI_SPLIT\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
 		args, err := globalPaths([]string{"--data-dir", data, "--detach", "cli-data-only", "--", "/bin/sh"})
 		if err != nil {
 			t.Fatal(err)
@@ -250,6 +264,20 @@ func TestNativeSessionCLIEndToEnd(t *testing.T) {
 			t.Fatalf("new with --data-dir failed: handled=%v code=%d err=%q", handled, code, errOut)
 		}
 		defer func() { _, _, _, _ = run("kill", "cli-data-only") }()
+		if _, errOut, handled, code := run("send", "cli-data-only", `printf '%s_FLAG\n' "$ROAMI_CLI_FIXTURE"`); !handled || code != 0 {
+			t.Fatalf("send with --data-dir failed: handled=%v code=%d err=%q", handled, code, errOut)
+		}
+		deadline := time.Now().Add(4 * time.Second)
+		for {
+			captured, _, _, _ := run("capture", "cli-data-only", "--lines", "50")
+			if strings.Contains(captured, "CLI_SPLIT_FLAG") {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("--data-dir session did not read its env file: %q", captured)
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
 		checkNativeCLILogCap(t, data, "cli-data-only")
 	})
 }

@@ -25,6 +25,7 @@ import (
 	"github.com/ybz21/Roami/internal/sessionstore"
 	metadb "github.com/ybz21/Roami/internal/storage"
 	ui "github.com/ybz21/Roami/internal/terminalui"
+	tmuxrt "github.com/ybz21/Roami/internal/tmuxruntime"
 	"github.com/ybz21/Roami/internal/ttyraw"
 )
 
@@ -339,6 +340,7 @@ func nativeCLICreate(cli *sessionipc.Client, args []string, in io.Reader, out, e
 	}
 	if !reused {
 		var err error
+		spec.Env = tmuxrt.New().EnvPairs()
 		ref, err = cli.Create(ctx, spec)
 		if err != nil {
 			fmt.Fprintln(errOut, err)
@@ -1475,6 +1477,7 @@ func nativeCLIFork(cli *sessionipc.Client, paths metadb.Paths, args []string, in
 	ref, err := cli.Create(ctx, sessionbackend.CreateSpec{
 		Label:      strings.TrimSpace(childLabel),
 		Dir:        dir,
+		Env:        tmuxrt.New().EnvPairs(),
 		LoginShell: true,
 	})
 	if err != nil {
