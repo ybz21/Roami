@@ -15,6 +15,25 @@ release, a group progress post is not execution, and a data-write receipt is not
 a platform publication receipt or an enabled schedule. Report a missing host
 operation as a concrete implementation gap instead of claiming the contract ran.
 
+## Recover a model route
+
+Read the configured Gateway routes and the exact failure receipt. Diagnose
+inference, Claude tool classification and media input separately. If the
+preferred free pool is exhausted or rate limited, use the existing settings to
+run a small isolated check with an available free route. Have it execute a
+harmless tool and return its result. With separate inference and classifier
+routes, check both Gateway receipts in the same run. For visual review, verify
+that the route uses an image and returns the required tool call in one request.
+Record the actual upstream model and confirm strict-free calls settled at zero
+cost.
+
+Once the failed execution is confirmed stopped, use the supported project or
+member model selection and host recovery operation. Keep the original provider
+conversation, task and business identity. When a classifier error is followed
+by a successful tool receipt, keep observing the original run. A probe supports
+the route choice. The next real role run supplies the execution receipt. Reconcile
+a publication attempt whose external effect is still unknown before retrying it.
+
 ## Authorization and review
 
 Record the user's project, channels/accounts and chosen mode. In an authorized
@@ -45,11 +64,17 @@ Main tool directory before using them. Their `roami swarm publication ...` alias
 run through the registered Main tool interface, not the host's public CLI. First
 independently accept the original member's artifact task with `swarm_verify`.
 
-The author delivers a retained manifest with `identity.taskId/revision/runId` and
-`files` entries containing the same identity plus `path`, `bytes` and `sha256`.
-Paths are relative to that manifest's directory. Main selects body, title, tags,
-images, video, audio or subtitles by those paths and keeps one stable businessKey
-per planned publication. The host snapshots exact bytes from the original run's
+Include a separate publication manifest in the production assignment's
+acceptance criteria. The author reports the file in the final handoff so the
+host retains it. Each selected `files[]` entry repeats the current task's
+`taskId`, `revision` and `runId` as flat fields matching the top-level
+`identity`, alongside `path`, `bytes` and `sha256`. This applies to reused
+media as well. Check the actual bytes and all identity fields before ending the
+author's run. The template's publishing manual includes the generator.
+
+Main selects body, title, tags, images, video, audio or subtitles by path
+relative to that manifest's directory and keeps one stable businessKey per
+planned publication. The host snapshots exact bytes from the original run's
 workspace; later edits and retry calls do not replace an existing frozen snapshot.
 
 Read every returned text artifact completely and read the exact image files so
@@ -72,6 +97,12 @@ version. Correct input errors using the same businessKey; do not report an
 unverified account failure or bypass the missing receipt with a manual claim of
 "frozen". Preserve old attempts if the member already advanced; use the current
 supported recovery workflow rather than rewriting its history.
+
+Review sibling candidates before advancing their shared author task. Check for
+internal review labels in the copy and media, and group the needed corrections
+in one bounded revision. Keep platform outcomes unresolved under their original
+business keys. Continue separately authorized new candidates while the old
+outcomes are reconciled.
 
 ## Publish and reconcile
 
@@ -161,6 +192,8 @@ offline replay. A compacted summary does not replace fresh host task/receipt sta
 先核对宿主目录是否实际提供 `roami swarm goal status/enable/revoke`；缺少时报告入口未接通，不猜命令或新建替代 Main。已有 active 目标直接接续。需要启用新目标时，先读真实版本与项目已确认的分工，按 memberId 选择当前职责；保留的历史成员不因同名加入本轮。引用当次用户的完整目标，按实际 schema 传 `expectedDelegationRevision` 和 `memberIds`。没有当前任务的角色先在真实用户回合完成分工；协调回合不新建替代任务。启用回执、首次唤醒、真实工作完成与每日排期是不同事实。
 
 成员向 Main 提问、报阻塞或交接时，使用当前任务/轮次/执行身份与稳定 messageKey。Main 对实际 postId 回答；普通 progress 不派工。群聊回复不代表成员已执行，仍需原任务继续工作时，先读最新 task_status，再用原 task_steer 接续。人的群聊输入已有真实 Main 用户入口，不再额外造一个协调回合；Main 自己的进度也不能再次唤醒自己。
+
+原生工具审批暂时无结果时，先查这条交接的宿主回执。如果已接纳，记录原 postId 并等待 Main。仍是同一轮且确认该内部命令未执行时，成员可以通过正常审批路径重提同一 messageKey 和同一交接内容。Main 读到交接后继续核对任务完成与产物登记。平台发送沿用原业务键对账规则。
 
 暂停时保留通知；已停止的同一批次不靠换键/换实例重新执行。要停止整个循环，应在 Main 撤销持续目标或暂停团队；来源遗忘或轮次失效后不继续执行。已冻结、已读取、已回答和已验收分别核对。报告用 Markdown 链接声明真实交付，行内配置路径可以只是输入引用；不因缺失提示重复执行已完成工作。
 
