@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { NewSwarmModal } from './NewSwarmModal'
-const test = vi.hoisted(() => ({ api: vi.fn(), projects: [] as { key: string; dir: string }[] }))
+const test = vi.hoisted(() => ({ api: vi.fn() }))
 vi.mock('../../api', () => ({ api: (...args: unknown[]) => test.api(...args) }))
 vi.mock('../../i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 vi.mock('../sessions/DirPicker', () => ({ DirPicker: () => null }))
@@ -14,16 +14,19 @@ vi.mock('antd', () => ({
   Modal: ({ children, onOk, okText, okButtonProps }: { children: ReactNode; onOk: () => void; okText: string; okButtonProps: { disabled: boolean } }) => <div>{children}<button disabled={okButtonProps.disabled} onClick={onOk}>{okText}</button></div>,
 }))
 beforeEach(() => {
-  test.projects = []
-  test.api.mockReset().mockImplementation(async (method: string, path: string) => ({ data: path === '/agent/conversations' ? [{ id: 'main', title: 'Main' }] : path === '/agent/main-conversation' ? { id: 'main' } : path === '/projects' ? { projects: test.projects } : { id: 'sw-created' } }))
+  test.api.mockReset().mockImplementation(async (_method: string, path: string) => ({ data: path === '/agent/conversations' ? [{ id: 'main', title: 'Main' }] : path === '/agent/main-conversation' ? { id: 'main' } : path === '/projects' ? { projects: [{ key: 'project-id', dir: '/registered' }] } : { id: 'sw-created' } }))
 })
 afterEach(cleanup)
-it.each([true, false])('uses registered project identity when matched: %s', async registered => {
-  test.projects = registered ? [{ key: 'project-id', dir: '/registered' }] : []
-  render(<NewSwarmModal open initialDir="/registered" lockDir onClose={vi.fn()} onDone={vi.fn()} />)
+it.each([
+  { projectId: 'project-id', dir: '/registered', target: { kind: 'project', projectId: 'project-id' } },
+  { projectId: undefined, dir: '/registered', target: { kind: 'new_session', directory: '/registered' } },
+  { projectId: undefined, dir: '', target: { kind: 'new_session', directory: undefined } },
+])('takes ownership from the entry point for $target.kind ($dir)', async ({ projectId, dir, target }) => {
+  render(<NewSwarmModal open initialDir={dir} projectId={projectId} onClose={vi.fn()} onDone={vi.fn()} />)
   fireEvent.change(screen.getByLabelText('swarm.managed.name'), { target: { value: 'Team' } })
   fireEvent.change(screen.getByLabelText('swarm.managed.goal'), { target: { value: 'Create and verify deliverables' } })
   await waitFor(() => expect((screen.getByRole('button', { name: 'file.create' }) as HTMLButtonElement).disabled).toBe(false))
   fireEvent.click(screen.getByRole('button', { name: 'file.create' }))
-  await waitFor(() => expect(test.api).toHaveBeenCalledWith('POST', '/agent/swarms', expect.objectContaining({ target: registered ? { kind: 'project', projectId: 'project-id' } : { kind: 'new_session', directory: '/registered' } })))
+  await waitFor(() => expect(test.api).toHaveBeenCalledWith('POST', '/agent/swarms', expect.objectContaining({ target })))
+  expect(test.api).not.toHaveBeenCalledWith('GET', '/projects')
 })

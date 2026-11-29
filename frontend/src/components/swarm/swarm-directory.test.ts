@@ -1,9 +1,20 @@
 import { beforeEach, expect, it, vi } from 'vitest'
-import { loadSwarmDirectory } from './swarm-directory'
+import { loadSwarmDirectory, standaloneSwarms } from './swarm-directory'
+import type { SwarmSnapshot } from './swarm-protocol'
 const test = vi.hoisted(() => ({ node: 'first', api: vi.fn() }))
 vi.mock('../../api', () => ({ api: (...args: unknown[]) => test.api(...args) }))
 vi.mock('../cluster/node-url', () => ({ nodeApi: (path: string) => test.node + path }))
 beforeEach(() => { test.node = 'first'; test.api.mockReset() })
+it('keeps project teams out of both standalone directory filters', () => {
+  const swarms = [
+    { id: 'project', target: { projectId: 'promotion' }, archived: false },
+    { id: 'project-history', target: { projectId: 'promotion' }, archived: true },
+    { id: 'standalone', target: { directory: '/workspace/promotion' }, archived: false },
+    { id: 'standalone-history', target: {}, archived: true },
+  ] as SwarmSnapshot[]
+  expect(standaloneSwarms(swarms).map(swarm => swarm.id)).toEqual(['standalone'])
+  expect(standaloneSwarms(swarms, true).map(swarm => swarm.id)).toEqual(['standalone-history'])
+})
 it('shares concurrent directory reads and separates node scopes', async () => {
   const finish: ((value: { data: [] }) => void)[] = []
   test.api.mockImplementation(() => new Promise(resolve => finish.push(resolve)))

@@ -4,7 +4,7 @@ import { api } from '../../api'
 import { useI18n } from '../../i18n'
 import { DirPicker } from '../sessions/DirPicker'
 
-export function NewSwarmModal({ open, onClose, onDone, initialDir, lockDir }: { open: boolean; onClose: () => void; onDone: (name?: string) => void; initialDir?: string; lockDir?: boolean }) {
+export function NewSwarmModal({ open, onClose, onDone, initialDir, projectId }: { open: boolean; onClose: () => void; onDone: (name?: string) => void; initialDir?: string; projectId?: string }) {
   const { t } = useI18n(), { message } = App.useApp()
   const [name, setName] = useState(''), [goal, setGoal] = useState(''), [dir, setDir] = useState(initialDir || '')
   const [cid, setCid] = useState(''), [conversations, setConversations] = useState<{ id: string; title: string }[]>([])
@@ -24,13 +24,8 @@ export function NewSwarmModal({ open, onClose, onDone, initialDir, lockDir }: { 
     if (!name.trim() || !goal.trim() || !cid) return
     setBusy(true)
     try {
-      let target: Record<string, unknown> = { kind: 'new_session' }
-      if (dir.trim()) {
-        const projects = await api('GET', '/projects')
-        const project = (projects.data?.projects || []).find((item: { dir: string }) => item.dir.replace(/\/+$/, '') === dir.trim().replace(/\/+$/, ''))
-        if (project) target = { kind: 'project', projectId: project.key }
-        else target = { kind: 'new_session', directory: dir.trim() }
-      }
+      const directory = dir.trim()
+      const target = projectId ? { kind: 'project', projectId } : { kind: 'new_session', directory: directory || undefined }
       const body = { name: name.trim(), goal: goal.trim(), mainConversationId: cid, target }
       const identity = JSON.stringify(body)
       if (payload.current && payload.current !== identity) key.current = crypto.randomUUID()
@@ -45,7 +40,7 @@ export function NewSwarmModal({ open, onClose, onDone, initialDir, lockDir }: { 
       <label>{t('swarm.managed.name')}<Input value={name} onChange={e => setName(e.target.value)} /></label>
       <label>{t('swarm.managed.goal')}<Input.TextArea rows={3} value={goal} onChange={e => setGoal(e.target.value)} /></label>
       <label>{t('swarm.managed.main')}<Select value={cid || undefined} onChange={setCid} options={conversations.map(c => ({ value: c.id, label: c.title }))} /></label>
-      <label>{t('swarm.managed.directory')}<Input value={dir} readOnly={lockDir} onChange={e => setDir(e.target.value)} addonAfter={!lockDir && <button type="button" className="tt-act" onClick={() => setPick(true)}>{t('common.browse')}</button>} /></label>
+      <label>{t('swarm.managed.directory')}<Input value={dir} readOnly={Boolean(projectId)} onChange={e => setDir(e.target.value)} addonAfter={!projectId && <button type="button" className="tt-act" onClick={() => setPick(true)}>{t('common.browse')}</button>} /></label>
       <p className="swarm-note" role={failed ? 'alert' : undefined}>{t(failed ? 'swarm.managed.unavailable' : 'swarm.managed.createHint')}</p>
     </div>
   </Modal><DirPicker open={pick} start={dir || undefined} onPick={value => { setDir(value); setPick(false) }} onClose={() => setPick(false)} /></>

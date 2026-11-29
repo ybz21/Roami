@@ -1713,7 +1713,7 @@ function ProjectHome({ proj, allProjects, loaded, openTerm, closeTerm, refresh, 
           </AdaptivePanel>
           {raceOpen && <RaceCreateModal open={raceOpen} onClose={() => setRaceOpen(false)} onDone={() => { setRaceOpen(false); refresh() }} />}
           {swarmOpen && (
-            <NewSwarmModal open={swarmOpen} initialDir={dir} lockDir
+            <NewSwarmModal open={swarmOpen} initialDir={dir} projectId={proj.key}
               onClose={() => setSwarmOpen(false)}
               onDone={(n) => { setSwarmOpen(false); refresh(); if (n) location.hash = '#/swarm/' + encodeURIComponent(n) }} />
           )}

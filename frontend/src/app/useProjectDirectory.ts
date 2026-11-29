@@ -3,7 +3,7 @@ import { useNativeSessionList } from '../components/sessions/native-session-list
 import { api } from '../api'
 import { useCurrentNodeId } from '../components/cluster/node-url'
 import { loadOkrDirectory, projectSwarmDirectory, type ProjectSwarm } from '../components/projects/okr/okr-directory'
-import { loadSwarmDirectory } from '../components/swarm/swarm-directory'
+import { loadSwarmDirectory, standaloneSwarms } from '../components/swarm/swarm-directory'
 import { buildSessionProjects, setSessionProjects } from '../components/sessions/session-project'
 import { loadTreeSrc, saveTreeSrc, type TreeSrc } from '../components/shell/task-tree-snapshot'
 
@@ -55,7 +55,7 @@ export function useProjectDirectory(hasSider: boolean, gitDir: string) {
         const anP = api('GET', '/sessions/annotations').catch(() => null)
         void Promise.all([loadSwarmDirectory().catch(() => null), loadOkrDirectory().catch(() => null)]).then(([sw, okrs]) => {
           if (stop) return
-          if (sw) setSwarmCount(sw.filter(group => !group.archived).length)
+          if (sw) setSwarmCount(standaloneSwarms(sw).length)
           const linked = sw && okrs ? projectSwarmDirectory(okrs, sw) : null
           setSwarmIndex(prior => {
             if (prior?.node === node && (!linked || JSON.stringify(prior.teams) === JSON.stringify(linked))) return prior
