@@ -8,8 +8,8 @@ import (
 	"time"
 )
 
-// Absence alone is insufficient: the entire original provider window must prove rejection.
-func (s Service) reconcileMissingClaudeRejection(ctx context.Context, key, dir string, spec Spec, receipt Receipt, previous Result, hasResult bool) (Status, error) {
+// A missing session can be settled only with conclusive evidence for the original input.
+func (s Service) reconcileMissingClaudeExecution(ctx context.Context, key, dir string, spec Spec, receipt Receipt, previous Result, hasResult bool) (Status, error) {
 	empty := Status{}
 	binding := *receipt.Binding
 	if binding.HostProof == "" || !s.sessionExecutionMissing(binding) {
@@ -25,22 +25,16 @@ func (s Service) reconcileMissingClaudeRejection(ctx context.Context, key, dir s
 	}
 	defer unlock()
 	var state sessionLifecycle
-	if readJSON(path, &state) != nil || state.Executor != "claude" || state.Structured || state.ProviderConflict != nil || !reflect.DeepEqual(state.Binding, binding) || state.Workspace == nil || receipt.Workspace == nil || *state.Workspace != *receipt.Workspace || len(state.Tools) != 0 {
+	if readJSON(path, &state) != nil || state.Executor != "claude" || state.Structured || state.ProviderConflict != nil || !reflect.DeepEqual(state.Binding, binding) || state.Workspace == nil || receipt.Workspace == nil || *state.Workspace != *receipt.Workspace {
 		return empty, fmt.Errorf("SESSION_RECONCILIATION_BINDING_REQUIRED")
 	}
 	if hasResult && state.CompletedKey == key && state.LaunchKey == "" {
 		receipt.State = previous.State
 		return Status{Receipt: receipt, Result: &previous}, nil
 	}
-	unsubmitted := state.UnknownReason == "SESSION_START_UNTRACKED" && receipt.State == "submitting" && spec.Persistent && spec.SessionID != ""
-	if state.LaunchKey != key || state.State != "unknown" || (!unsubmitted && (state.PromptHash != workspaceHash(sessionPrompt(dir, spec)) || (state.UnknownReason != "" && state.UnknownReason != "SESSION_PROMPT_MISMATCH" && state.UnknownReason != "SESSION_INTERRUPTED"))) {
+	observe := s.missingClaudeOutcome(key, dir, spec, receipt, state)
+	if observe == nil {
 		return empty, fmt.Errorf("SESSION_RECONCILIATION_SCOPE_REQUIRED")
-	}
-	observe := func() (*Result, string) {
-		if unsubmitted {
-			return s.claudeUnsubmittedCompaction(state, spec, receipt)
-		}
-		return claudeExplicitRejectionEvidence(binding, state.TurnID, state.PromptHash)
 	}
 	result, digest := observe()
 	if result == nil || (hasResult && previous.StopEvidence != digest) {
@@ -73,10 +67,46 @@ func (s Service) reconcileMissingClaudeRejection(ctx context.Context, key, dir s
 		return empty, err
 	}
 	state.State, state.UnknownReason, state.LaunchKey, state.CompletedKey, state.EndedIdle = "idle", "", "", key, true
+	state.Tools, state.ClaudeStop = nil, nil
 	state.UpdatedMS = time.Now().UnixMilli()
 	if err := writeJSON(path, state); err != nil {
 		return empty, err
 	}
 	receipt.State = "failed"
 	return Status{Receipt: receipt, Result: result}, nil
+}
+
+func (s Service) missingClaudeOutcome(key, dir string, spec Spec, receipt Receipt, state sessionLifecycle) func() (*Result, string) {
+	prompt := sessionPrompt(dir, spec)
+	if state.LaunchKey != key {
+		return nil
+	}
+	if state.State == "busy" && state.UnknownReason == "" && !state.InitialLaunch && !state.EndedIdle &&
+		spec.Persistent && spec.SessionID == receipt.Session && spec.PreparedFrom != "" && state.PromptHash == workspaceHash(prompt) {
+		scope := claudeReadonlyPromptScope(prompt)
+		since, err := storedClaudeSubmissionTime(dir, spec, receipt)
+		if err != nil || !scope.trusted(s.Runtime.DataDir) {
+			return nil
+		}
+		return func() (*Result, string) {
+			result, digest, completed := claudeReadonlyLossEvidence(state.Binding, state.TurnID, state.PromptHash, since, scope)
+			for id := range state.Tools {
+				if !completed[id] {
+					return nil, ""
+				}
+			}
+			return result, digest
+		}
+	}
+	unsubmitted := state.UnknownReason == "SESSION_START_UNTRACKED" && receipt.State == "submitting" && spec.Persistent && spec.SessionID != ""
+	if state.State != "unknown" || len(state.Tools) != 0 || (!unsubmitted &&
+		(state.PromptHash != workspaceHash(prompt) || (state.UnknownReason != "" && state.UnknownReason != "SESSION_PROMPT_MISMATCH" && state.UnknownReason != "SESSION_INTERRUPTED"))) {
+		return nil
+	}
+	if unsubmitted {
+		return func() (*Result, string) { return s.claudeUnsubmittedCompaction(state, spec, receipt) }
+	}
+	return func() (*Result, string) {
+		return claudeExplicitRejectionEvidence(state.Binding, state.TurnID, state.PromptHash)
+	}
 }

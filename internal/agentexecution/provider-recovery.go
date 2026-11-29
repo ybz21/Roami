@@ -228,6 +228,10 @@ func (s Service) providerRecovery(ctx context.Context, spec Spec, source provide
 		if result, _ := codexOutcome(binding, state.TurnID, state.PromptHash, result.State == "cancelled"); result == nil {
 			return Workspace{}, fmt.Errorf("SESSION_RECOVERY_TRANSCRIPT_UNAVAILABLE")
 		}
+	} else if result.ErrorCode == claudeReadonlyLossCode {
+		if !s.claudeReadonlyLossRecoveryProven(state, dir, prior, receipt, result) {
+			return Workspace{}, fmt.Errorf("SESSION_RECOVERY_TRANSCRIPT_UNAVAILABLE")
+		}
 	} else if result.ErrorCode == "CLAUDE_SESSION_INTERRUPTED" {
 		if !claudeInterruptedRecoveryProven(state, dir, result) {
 			return Workspace{}, fmt.Errorf("SESSION_RECOVERY_TRANSCRIPT_UNAVAILABLE")
