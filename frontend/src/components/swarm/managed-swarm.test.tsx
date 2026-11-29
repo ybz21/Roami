@@ -741,8 +741,12 @@ it('only offers current project members as group recipients and keeps historical
   await waitFor(() => expect(test.api).toHaveBeenCalledWith('POST', '/agent/swarms/sw-one/messages', expect.objectContaining({ text: '@frontend Continue this role', workId: 'work', taskRevision: 1 })))
 })
 
-it('does not expose a different project group behind configured role bindings', () => {
-  test.data = { ...snapshot(), target: { projectId: 'foreign-project' }, memberProtocol: 1 }
+it.each([
+  { target: { projectId: 'foreign-project' } },
+  { target: { kind: 'project', projectId: 'project' }, scope: { kind: 'unbound' } },
+  { target: { kind: 'project', projectId: 'project' }, scope: { kind: 'project', projectId: 'foreign-project' } },
+] as Partial<SwarmSnapshot>[])('blocks embedded dialogue when swarm ownership disagrees with the project: %j', identity => {
+  test.data = { ...snapshot(), memberProtocol: 1, ...identity }
   render(<ManagedSwarm id="sw-one" projectId="project" roles={[{ id: 'writer', memberId: 'member', name: 'Content', executor: 'codex', duty: 'Write' }]} onBack={vi.fn()} openTerm={vi.fn()} />)
   expect(screen.getByRole('alert').textContent).toContain('swarm.member.registryUnavailable')
   expect(screen.queryByRole('textbox')).toBeNull()

@@ -32,15 +32,15 @@ vi.mock('antd', () => ({
 }))
 afterEach(() => { cleanup(); setSessionLabels({}); localStorage.clear(); vi.resetAllMocks(); vi.useRealTimers() })
 
-const mount = (worktreeStatus?: Record<string, unknown>, projectSwarms?: ProjectSwarm[]) => {
+const mount = (worktreeStatus?: Record<string, unknown>, projectSwarms?: ProjectSwarm[], managedSwarmSessions?: ReadonlySet<string>) => {
   setSessionLabels({ codex: 'Codex chat' })
   vi.mocked(api).mockImplementation(async (_method, path, body) => ({ data: path === '/session-lifecycle/operations' ? (_method === 'POST' ? { operationId: crypto.randomUUID(), resourceId: 'codex', kind: 'close', state: 'queued', receipts: {}, intent: body.intent } : []) : path.endsWith('/worktree-status') ? worktreeStatus : path === '/projects' ? { projects: [{ key: 'project', name: 'Project', dir: '/work', unfinished: 0 }] } : { items: [{ name: 'codex', label: 'Codex chat', agent: 'codex', lastActivity: 100, running: true, waiting: false, dormant: false, projectKey: 'project', project: 'Project', projectDir: '/work' }] } }))
-  return render(<MobileSessions onOpen={vi.fn()} onNewTask={vi.fn()} onNewInWorktree={vi.fn()} projectSwarms={projectSwarms} />)
+  return render(<MobileSessions onOpen={vi.fn()} onNewTask={vi.fn()} onNewInWorktree={vi.fn()} projectSwarms={projectSwarms} managedSwarmSessions={managedSwarmSessions} />)
 }
 
 it.each([false, true])('keeps a project with a Swarm visible and shows only its independent sessions (all managed=%s)', async allManaged => {
-  const team = { id: 'sw-team', name: 'Project team', projectId: 'project', sessionIds: allManaged ? ['roami:native', 'codex'] : ['roami:native'] }
-  const view = mount(undefined, [team])
+  const team: ProjectSwarm = { id: 'sw-team', name: 'Project team', projectId: 'project', state: 'blocked', pending: 1 }
+  const view = mount(undefined, [team], new Set(allManaged ? ['roami:native', 'codex'] : ['roami:native']))
   const project = await screen.findByRole('button', { name: /Project/ })
   expect(screen.queryByRole('button', { name: /Roami chat/ })).toBeNull()
   expect(Boolean(screen.queryByRole('button', { name: /Codex chat/ }))).toBe(!allManaged)

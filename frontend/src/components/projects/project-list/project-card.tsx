@@ -16,7 +16,7 @@ import { sessionLabel } from '../../sessions/session-label'
 import { AgentLogo, ChevronRight, CloseIcon, FlagIcon, StarIcon, SwarmIcon } from '../../../icons'
 import { agentName } from '../../../agent-kind'
 import { BranchIcon } from '../../git/parts'
-import type { Proj, ProjSwarm } from './project-model'
+import type { Proj } from './project-model'
 import type { ProjectSwarm } from '../okr/okr-directory'
 import { projectSwarmPath } from '../okr/okr-workspace'
 import { swarmStateToken } from '../../swarm/swarm-protocol'
@@ -29,8 +29,8 @@ const StatusDot = ({ waiting, running, dormant }: { waiting?: boolean; running?:
   <i className={`prj-cdot${dormant ? ' d' : waiting ? ' a' : running ? ' g' : ''}`} />
 )
 
-export function ProjectCard({ p, swarms, projectSwarm, index, openTerm, refresh }: {
-  p: Proj; swarms: ProjSwarm[]; index: number
+export function ProjectCard({ p, projectSwarm, index, openTerm, refresh }: {
+  p: Proj; index: number
   projectSwarm?: ProjectSwarm
   openTerm: (n: string) => void; refresh: () => void
 }) {
@@ -38,8 +38,7 @@ export function ProjectCard({ p, swarms, projectSwarm, index, openTerm, refresh 
   const { coarse } = useLayout()
   const { message } = AntApp.useApp()
   const rows = p.top || []
-  const projSwarms = projectSwarm ? [] : swarms.filter((sw) => sw.projKey === p.key)
-  const teamState = projectSwarm && swarms.find(sw => sw.projKey === p.key && sw.name === projectSwarm.id)?.state
+  const teamState = projectSwarm?.state
   const open = () => { location.hash = '#/projects/' + encodeURIComponent(p.key) }
   const goSwarm = (path: string) => {
     const query = getHashParams().toString()
@@ -126,17 +125,11 @@ export function ProjectCard({ p, swarms, projectSwarm, index, openTerm, refresh 
         </div>
       )}
 
-      {projectSwarm ? <div className="prj-cfoot">
+      {projectSwarm && <div className="prj-cfoot">
         <SwarmIcon size={12} /><b>{projectSwarm.name}</b>
         {teamState && <span style={{ color: `var(${swarmStateToken(teamState)})` }}>{t('swarm.managed.state.' + teamState)}</span>}
         <button type="button" onClick={(e) => { e.stopPropagation(); goSwarm(projectSwarmPath(p.key)) }}>{t('nav.swarm')}<Go /></button>
-      </div> : projSwarms.map((sw) => (
-        <div key={sw.name} className="prj-cfoot">
-          <SwarmIcon size={12} /><b>{sw.label || sw.name}</b>
-          <span className="dim">{t('project.swarm.members', { mine: sw.inProj, total: sw.total })}</span>
-          <button type="button" onClick={(e) => { e.stopPropagation(); goSwarm('swarm/' + encodeURIComponent(sw.name)) }}>{t('project.swarm.board')}<Go /></button>
-        </div>
-      ))}
+      </div>}
       {p.unfinished > 0 && (
         <div className="prj-cfoot w">
           <FlagIcon size={12} /><b>{t('overview.unfinishedN', { count: p.unfinished })}</b>

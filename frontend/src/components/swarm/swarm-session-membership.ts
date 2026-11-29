@@ -20,8 +20,8 @@ export function swarmSessionMembership(groups: SwarmSnapshot[]): Membership {
   return { sessions, pending }
 }
 
-export function navigationSessionIds(group: SwarmSnapshot) {
-  return group.sessionIds ?? group.work.flatMap(work => work.attempt?.sessionId || [])
+export function navigationSessionIds(group: SwarmSnapshot): string[] {
+  return group.sessionIds ?? (group.work ?? []).flatMap(work => work.attempt?.sessionId ? [work.attempt.sessionId] : [])
 }
 
 export function useSwarmSessionMembership() {

@@ -11,7 +11,8 @@ vi.mock('../api', () => ({ api }))
 vi.mock('../layout', () => ({ useLayout: () => layout }))
 vi.mock('../i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 vi.mock('../components/sessions/native-session-list', () => ({ useNativeSessionList: () => sessionList }))
-vi.mock('../components/projects/Projects', () => ({ default: () => <div data-testid="project-home" /> }))
+vi.mock('../components/projects/Projects', () => ({ default: ({ projectSwarms, managedSwarmSessions }: { projectSwarms?: unknown[]; managedSwarmSessions?: ReadonlySet<string> }) =>
+  <div data-testid="project-home" data-swarms={projectSwarms?.length} data-managed={Array.from(managedSwarmSessions ?? []).join(',')} /> }))
 vi.mock('../components/mobile/MobileSessions', () => ({ default: () => <div data-testid="mobile-projects" /> }))
 vi.mock('../components/projects/okr/OkrProjects', () => ({ default: () => <div data-testid="okr-projects" /> }))
 vi.mock('../components/projects/okr/ProjectOkr', () => ({ default: ({ projectId, openSwarm }: { projectId: string; openSwarm?: boolean }) => { const [initial] = useState(projectId); return <div data-testid="okr" data-project={projectId} data-initial-project={initial} data-open-swarm={openSwarm} /> } }))
@@ -26,7 +27,7 @@ function RoutedPage({ projectDirectory }: { projectDirectory?: React.ComponentPr
 function ProjectDirectoryPage() {
   const directory = useProjectDirectory(false, '')
   return <RoutedPage projectDirectory={{ loaded: directory.projectsLoaded, error: directory.projectsError,
-    retry: directory.refresh, projectSwarms: directory.projectSwarms, projectSwarmsError: directory.projectSwarmsError }} />
+    retry: directory.refresh, projectSwarms: directory.projectSwarms, projectSwarmsError: directory.projectSwarmsError, managedSwarmSessions: directory.managedSwarmSessions }} />
 }
 it.each(['large', 'compact'])('routes the OKR URL to the same stable project on %s', async size => {
   layout.size = size
@@ -67,7 +68,7 @@ it.each(['/okr', '/agent/swarms'])('keeps a project swarm out of the standalone 
       return { data: null }
     }
     if (path === '/okr') return { data: [{ projectId, swarm: swarmId }] }
-    if (path === '/agent/swarms') return { data: [{ id: swarmId, target: { projectId }, sessionIds: [], name: 'Promotion' }] }
+    if (path === '/agent/swarms') return { data: [{ id: swarmId, target: { kind: 'project', projectId }, scope: { kind: 'project', projectId }, work: [], sessionIds: [], name: 'Promotion', state: 'blocked' }] }
     return { data: {} }
   })
   layout.size = failingPath === '/okr' ? 'large' : 'compact'
@@ -94,4 +95,19 @@ it('opens a standalone swarm when both successful directories show no project bi
   render(<ProjectDirectoryPage />)
   expect((await screen.findByTestId('standalone-swarm')).getAttribute('data-swarm')).toBe(swarmId)
   expect(screen.queryByRole('alert')).toBeNull()
+})
+
+it('keeps swarm sessions identified when the OKR directory cannot confirm a project entry', async () => {
+  layout.size = 'large'
+  history.replaceState(null, '', '#/projects')
+  api.mockImplementation(async (_method, path) => {
+    if (path === '/okr') throw new Error('HTTP 503')
+    return { data: path === '/agent/swarms'
+      ? [{ id: 'team', target: { projectId: 'promotion' }, archived: false, sessionIds: ['main', 'current', 'past'], work: [] }]
+      : {} }
+  })
+  render(<ProjectDirectoryPage />)
+  const project = await screen.findByTestId('project-home')
+  await waitFor(() => expect(project.getAttribute('data-managed')).toBe('main,current,past'))
+  expect(project.hasAttribute('data-swarms')).toBe(false)
 })

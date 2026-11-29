@@ -18,6 +18,7 @@ export type SwarmSnapshot = {
   workPause?: { state: 'stopping' | 'paused' | 'blocked'; errorCode?: string } | null
   mainModelWait?: { retryAtMs: number } | null
   mainState?: string; paused: boolean; archived: boolean; state: SwarmState; target: { kind?: string; projectId?: string; directory?: string }
+  scope?: { kind: 'project'; projectId: string } | { kind: 'general' | 'unbound' }
   sessionIds?: string[]
   currentMemberIds?: string[] | null
   currentWorkIds?: string[] | null
@@ -26,6 +27,12 @@ export type SwarmSnapshot = {
   work: SwarmWork[]; posts: { id: number; author: string; text: string; taskId?: string | null; createdMs: number; deliveryState?: 'accepted' | 'pending'; mainTurn?: { id: string; conversationId: string; state: string } }[]
   mainMessages: { id: string; role: string; text: string; createdMs: number }[]
 }
+export function matchesSwarmProject(group: SwarmSnapshot, projectId: string) {
+  return group.target.projectId === projectId
+    && (group.target.kind === undefined || group.target.kind === 'project')
+    && (group.scope === undefined || (group.scope.kind === 'project' && group.scope.projectId === projectId))
+}
+
 export type StudioNode = { id: string; name: string; executor: string; state: string; main?: boolean }
 export function swarmColumn(state: string) {
   if (state === 'succeeded' || state === 'done') return 'done'

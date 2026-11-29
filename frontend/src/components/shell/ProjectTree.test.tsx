@@ -86,7 +86,8 @@ it('opens the bound Swarm separately from an independent session in the same dir
     { name: 'independent', label: 'Independent review', parent: 'member' },
   ])
   render(<I18nProvider><ProjectTree tree={{ projects: [{ key: 'promo', name: 'Promotion', dir: '/project', needs: 0, tasks: [worktree] }], loose: [{ name: 'main-generation-1', label: 'Retained Main' }] }}
-    projectSwarms={[{ projectId: 'promo', id: 'swarm-id', name: 'Production team', sessionIds: ['main-generation-1', 'main-generation-2', 'member'] }]}
+    projectSwarms={[{ projectId: 'promo', id: 'swarm-id', name: 'Production team', state: 'blocked', pending: 1 }]}
+    managedSwarmSessions={new Set(['main-generation-1', 'main-generation-2', 'member'])}
     activeSwarmProject="promo" activeTask={null} activeSession={null} onProject={vi.fn()} onSession={openSession} onSwarm={openSwarm} /></I18nProvider>)
   const entry = screen.getByRole('button', { name: /蜂群|Swarm/ })
   expect(entry.getAttribute('aria-current')).toBe('page')

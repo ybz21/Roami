@@ -31,9 +31,10 @@ import { SessionPauseButton } from '../sessions/SessionMemoryControl'
 import { MemBar } from '../sessions/session-memory'
 export type { OverviewItem } from './mobile-overview-cache'
 
-export default function MobileSessions({ onOpen, onNewTask, onNewInWorktree, openProject, searchNonce = 0, initialProjectKey, projectSwarms }: {
+export default function MobileSessions({ onOpen, onNewTask, onNewInWorktree, openProject, searchNonce = 0, initialProjectKey, projectSwarms, managedSwarmSessions }: {
   initialProjectKey?: string
   projectSwarms?: ProjectSwarm[] | null
+  managedSwarmSessions?: ReadonlySet<string>
   onOpen: (name: string) => void
   /** 首页点项目进来：at 每次都变，同一个项目点两次也能再开 */
   openProject?: { name: string; dir: string; at: number } | null
@@ -52,12 +53,11 @@ export default function MobileSessions({ onOpen, onNewTask, onNewInWorktree, ope
   usePageEffect(() => pollWhileVisible(async () => { setActivityTick(tick => tick + 1) }, 30000).stop, [])
   const [projects, setProjects] = useState<MobileProject[] | null>(() => readMobileProjects())
   const native = useNativeSessionList()
-  const managedSessions = useMemo(() => new Set(projectSwarms?.flatMap(team => team.sessionIds)), [projectSwarms])
   const allItems = useMemo<OverviewItem[]>(() => [...(items || []), ...native.value.map(session => {
     const record = nativeSessionRecord(session), project = projects?.find(project => project.key === session.projectId)
     return { ...record, project: project?.name, projectDir: project?.dir }
-  })].filter(session => !managedSessions.has(session.name))
-    .sort((a, b) => b.lastActivity - a.lastActivity || a.name.localeCompare(b.name)), [items, native.value, projects, managedSessions])
+  })].filter(session => !managedSwarmSessions?.has(session.name))
+    .sort((a, b) => b.lastActivity - a.lastActivity || a.name.localeCompare(b.name)), [items, native.value, projects, managedSwarmSessions])
   const loadError = overview.failed
   const [q, setQ] = useState('')
   const [searchOpen, setSearchOpen] = useState(false)
@@ -201,13 +201,13 @@ export default function MobileSessions({ onOpen, onNewTask, onNewInWorktree, ope
     const project = projects?.find(project => project.key === initialProjectKey)
     return <MobileSubPage title={project?.name || t('nav.projects')} manageHistory={false} onBack={() => { const query = getHashParams().toString(); location.hash = '#/projects' + (query ? '?' + query : '') }} keepBottomNav
       action={project ? { label: t('mobile.proj.newTask'), icon: <PlusIcon size={20} />, onClick: () => onNewTask(project.dir) } : undefined}>
-      {project ? <MobileProjectDetail projectId={project.key} dir={project.dir} swarm={projectSwarm} onOpenSession={onOpen} onNewInWorktree={onNewInWorktree} /> : <p role="status">{projects === null ? t('common.loading') : t('agent.activity.detailsUnavailable')}</p>}
+      {project ? <MobileProjectDetail projectId={project.key} dir={project.dir} swarm={projectSwarm} managedSwarmSessions={managedSwarmSessions} onOpenSession={onOpen} onNewInWorktree={onNewInWorktree} /> : <p role="status">{projects === null ? t('common.loading') : t('agent.activity.detailsUnavailable')}</p>}
     </MobileSubPage>
   }
   if (items === null) return <div style={{ display: 'grid', placeItems: 'center', height: '100%' }}><Spin /></div>
   if (cur) return <MobileSubPage title={cur.name} onBack={() => setCur(null)} keepBottomNav
     action={{ label: t('mobile.proj.newTask'), icon: <PlusIcon size={20} />, onClick: () => onNewTask(cur.dir) }}>
-    <MobileProjectDetail projectId={openedProjectId} dir={cur.dir} swarm={projectSwarm} onOpenSession={onOpen} onNewInWorktree={onNewInWorktree} />
+    <MobileProjectDetail projectId={openedProjectId} dir={cur.dir} swarm={projectSwarm} managedSwarmSessions={managedSwarmSessions} onOpenSession={onOpen} onNewInWorktree={onNewInWorktree} />
   </MobileSubPage>
   return (
     <div className="tt-msess">

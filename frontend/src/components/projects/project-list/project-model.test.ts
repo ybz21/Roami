@@ -23,7 +23,7 @@ describe('项目的等待/运行计数', () => {
     expect(waitingCount(p)).toBe(3)
     expect(runningCount(p)).toBe(5)
     expect(waitingSessions(p).map((s) => s.name)).toEqual(['a', 'd', 'e'])
-    expect(projNeeds(p, [])).toBe(3)
+    expect(projNeeds(p)).toBe(3)
   })
 
   it('老后端没有这些字段时回落到 top，不至于变成 0', () => {
@@ -42,7 +42,6 @@ describe('项目的等待/运行计数', () => {
 
   it('待收尾与蜂群待解锁一并算进「需要你」', () => {
     const p = proj({ key: 'k', waiting: 1, unfinished: 2 })
-    const swarms = [{ name: 's', projKey: 'k', projName: 'p', total: 3, inProj: 3, pending: 1 }]
-    expect(projNeeds(p, swarms)).toBe(4)
+    expect(projNeeds(p, { id: 's', name: 'team', projectId: 'k', state: 'blocked', pending: 1 })).toBe(4)
   })
 })
