@@ -11,6 +11,8 @@ from test_swarm_goal_continuity import delivery as delivery_fixture
 
 from roami_agent.protocol.errors import DomainError
 from roami_agent.storage.database import row
+from roami_agent.storage.swarm_coordination_results import pending
+from roami_agent.storage.swarm_delegations import current_delegation
 from roami_agent.storage.swarm_goal_checkpoint import validate_final_checkpoint
 from roami_agent.storage.task_result_receipts import record_execution_result
 
@@ -183,6 +185,7 @@ async def test_blocker_needs_a_real_allowed_current_turn_failure(idle_delivery):
     "variant",
     [
         "confirmed",
+        "checkpointed_callback",
         "wrong_member",
         "stale",
         "foreign_run",
@@ -234,7 +237,7 @@ async def test_member_model_blocker_preserves_the_failure_and_goal(idle_delivery
     }
     if variant == "both":
         args["failedToolCallId"] = "other"
-    if variant != "confirmed":
+    if variant not in {"confirmed", "checkpointed_callback"}:
         with pytest.raises(DomainError, match="SWARM_GOAL_BLOCKER_EVIDENCE_REQUIRED"):
             await invoke(runtime, binding, "swarm_goal_checkpoint", args)
         return
@@ -242,6 +245,14 @@ async def test_member_model_blocker_preserves_the_failure_and_goal(idle_delivery
     assert proposal["goalComplete"] is False
     assert proposal["failure"]["receiptId"] == execution["receiptId"]
     assert proposal["failure"]["resultSha256"] == execution["resultSha256"]
+    if variant == "checkpointed_callback":
+        # The scheduled turn observed the failure without receiving a result callback.
+        await runtime.db.call(
+            lambda db: db.execute(
+                "DELETE FROM swarm_coordination_inputs WHERE batch_id=?", (proposal["batchId"],)
+            ),
+            write=True,
+        )
     result = await invoke(
         runtime, binding, "reply", {"text": "本批遇到模型线路不可用，保留原任务和日程。"}
     )
@@ -251,13 +262,32 @@ async def test_member_model_blocker_preserves_the_failure_and_goal(idle_delivery
     )
     assert states == {"state": "failed", "revision": actor["taskRevision"]}
 
-    turn = {
-        "id": binding["turnId"],
-        "owner_id": binding["owner"],
-        "conversation_id": binding["conversation"],
-        "lease_epoch": binding["leaseEpoch"],
-    }
+    turn = await runtime.db.call(
+        lambda db: row(
+            db,
+            "SELECT t.*,c.owner_id FROM turns t JOIN conversations c ON c.id=t.conversation_id WHERE t.id=?",
+            (binding["turnId"],),
+        )
+    )
     await runtime.db.call(lambda db: validate_final_checkpoint(db, turn))
+    if variant == "checkpointed_callback":
+
+        def pending_receipts(db):
+            goal = current_delegation(db, binding["owner"], member["swarm_id"])
+            return [item["executionReceipt"]["receiptId"] for item in pending(db, goal, limit=20)]
+
+        assert await runtime.db.call(pending_receipts) == [execution["receiptId"]]
+        assert not await runtime.db.call(
+            lambda db: row(
+                db, "SELECT 1 FROM swarm_commands WHERE command_key LIKE 'goal-checkpoint:%'"
+            )
+        )
+        mid = await runtime.journal.start(turn)
+        await runtime.journal.finish(
+            turn, mid, result["reply"], [], None, 1, final=True, completion=None
+        )
+        assert await runtime.db.call(pending_receipts) == []
+        return
     await runtime.db.call(
         lambda db: db.execute(
             "UPDATE tasks SET revision=revision+1 WHERE id=?", (actor["taskId"],)
