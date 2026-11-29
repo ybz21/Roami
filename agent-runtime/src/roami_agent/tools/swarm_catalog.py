@@ -84,6 +84,8 @@ def register_swarm_tools(
         if (post_ids := binding.get("coordinationInboxPostIds")) is not None:
             for item in result["items"]:
                 item["inCurrentBatch"] = item["postId"] in post_ids
+                if item["postId"] in binding.get("coordinationRecoverableReplyIds", ()):
+                    item["canRecoverReply"] = True
         return result
 
     async def control(args, binding):
