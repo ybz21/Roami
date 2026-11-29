@@ -1,10 +1,47 @@
 package agentexecution
 
 import (
+	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestClaudeTerminalEvidenceReadsLongProviderHistory(t *testing.T) {
+	binding, path, _, prompt := reportFixture(t)
+	since := time.Now().Add(-time.Minute).UnixMilli()
+	records := completionCompanionTrace(binding, prompt, since)
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	padding := []byte(`{"type":"file-history-snapshot","description":"` + strings.Repeat("x", 1<<20) + `"}` + "\n")
+	for range 65 {
+		if _, err := file.Write(padding); err != nil {
+			t.Fatal(err)
+		}
+	}
+	encoder := json.NewEncoder(file)
+	for _, record := range records {
+		if err := encoder.Encode(record); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	result, digest, completed := claudeCompletedEvidence(binding, "prompt", workspaceHash(prompt), since)
+	if result == nil || result.State != "succeeded" || len(digest) != 64 || completed["bash-1"] == 0 {
+		t.Fatal("missing bound terminal outcome after retained history")
+	}
+
+	if err := encoder.Encode(map[string]any{"type": "user", "promptId": "later", "sessionId": binding.ProviderID}); err != nil {
+		t.Fatal(err)
+	}
+	if result, _, _ := claudeCompletedEvidence(binding, "prompt", workspaceHash(prompt), since); result != nil {
+		t.Fatal("accepted an earlier outcome with a later user input")
+	}
+}
 
 func TestWrappedClaudeCompletionRequiresUnblockedStopAndAllToolResults(t *testing.T) {
 	for _, scenario := range []string{"complete", "missing tool result", "blocked stop", "missing stop fields", "new request", "async tool", "wrong input"} {
