@@ -11,6 +11,8 @@ RECOVERY = {
         "Check unreviewedArtifacts. For text_read_required, read the complete UTF-8 text "
         "with read artifact://ID (artifact_read) in this Main turn, then verify in a later "
         "assistant message. A filesystem file_read is not a retained-artifact read. "
+        "If nextTextRead is present, call read with those exact arguments and "
+        "retry verification to reuse already-read pages. "
         "For unsupported_text_type, choose current-run text only if it satisfies the task's "
         "declared deliverables. If binary is required, use its supported host or UI review. "
         "When preparing a publication, verify the actual binary later with the registered "

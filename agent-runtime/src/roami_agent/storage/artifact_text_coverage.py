@@ -8,7 +8,7 @@ def supports_artifact_text(mime_type):
     return mime_type.startswith("text/") or mime_type == "application/json"
 
 
-def text_coverage(receipts, artifact):
+def text_coverage(receipts, artifact, *, progress=None):
     pages = {"bytes": {}, "lines": {}}
     for receipt in receipts:
         try:
@@ -66,6 +66,8 @@ def text_coverage(receipts, artifact):
             if state in visited:
                 continue
             visited.add(state)
+            if progress is not None and unit == "bytes" and offset > progress.get("byteOffset", 0):
+                progress["byteOffset"] = offset
             for body, following, source in available.get(offset, []):
                 updated = digest.copy()
                 updated.update(body)
@@ -78,4 +80,10 @@ def text_coverage(receipts, artifact):
                         return reads
                 else:
                     pending.append((following, updated, size, reads))
+    if progress is not None and (offset := progress.get("byteOffset", 0)) > 0:
+        rejoin = min(
+            (start for start in pages["bytes"] if start > offset),
+            default=artifact["size_bytes"],
+        )
+        progress["byteLimit"] = min(16000, rejoin - offset)
     return None
