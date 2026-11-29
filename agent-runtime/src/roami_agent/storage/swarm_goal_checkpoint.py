@@ -4,10 +4,13 @@ import json
 import re
 
 from roami_agent.protocol.errors import DomainError
+from roami_agent.protocol.serialization import encoded
 from roami_agent.storage.database import row, rows
+from roami_agent.storage.swarm_completion_bridge import KIND as COORDINATION_JOB
 from roami_agent.storage.swarm_coordination_results import (
     _source_available as task_source_available,
 )
+from roami_agent.storage.swarm_coordination_results import pending as pending_results
 from roami_agent.storage.swarm_coordination_tasks import request_context
 from roami_agent.storage.task_result_receipts import receipt_for_run
 
@@ -33,7 +36,7 @@ def active_next_steps(db, binding):
     tasks = rows(
         db,
         "SELECT t.* FROM swarm_members m JOIN swarm_work_items w ON w.id=m.current_work_id "
-        "JOIN tasks t ON t.id=w.task_id WHERE m.swarm_id=? AND t.owner_id=? "
+        "JOIN tasks t ON t.id=w.task_id WHERE m.swarm_id=? AND m.retired_ms IS NULL AND t.owner_id=? "
         "AND t.origin_conversation_id=? AND m.id IN (SELECT value FROM json_each(?)) "
         "ORDER BY t.id",
         (value["swarm_id"], binding["owner"], value["conversation_id"], goal["member_ids_json"]),
@@ -94,6 +97,38 @@ def active_next_steps(db, binding):
             and run["finished_ms"] is None
         ):
             proofs.append({"kind": "running_original_task", **identity})
+    selected_ids = {task["id"] for task in tasks}
+    for result in pending_results(db, goal, limit=len(json.loads(goal["member_ids_json"]))):
+        if result["taskId"] not in selected_ids:
+            continue
+        receipt = result["executionReceipt"]
+        job = row(
+            db,
+            "SELECT id FROM jobs WHERE kind=? AND aggregate_id=? AND payload_json=? "
+            "AND state IN ('queued','running') ORDER BY rowid LIMIT 1",
+            (
+                COORDINATION_JOB,
+                result["taskId"],
+                encoded(
+                    {
+                        "swarmId": value["swarm_id"],
+                        "delegationId": goal["id"],
+                        "executionReceipt": receipt,
+                    }
+                ),
+            ),
+        )
+        if job:
+            proofs.append(
+                {
+                    "kind": "pending_original_result",
+                    "jobId": job["id"],
+                    "taskId": result["taskId"],
+                    "revision": result["taskRevision"],
+                    "runId": result["runId"],
+                    "receiptId": receipt["receiptId"],
+                }
+            )
     return {
         "swarmId": value["swarm_id"],
         "batchId": value["id"],
