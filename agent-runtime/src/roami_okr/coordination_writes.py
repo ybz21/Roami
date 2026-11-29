@@ -8,6 +8,7 @@ from copy import deepcopy
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.serialization import encoded
 from roami_agent.storage.database import rows
+from roami_okr.connector_batch_receipts import CONNECTOR_BATCH_REVISION_CONFLICT
 
 
 def project_write(db, value, name, args, binding):
@@ -117,13 +118,16 @@ def original_connector_payload(db, value, payload):
         "SELECT x.arguments_json,x.state,native_content(m.content_json) AS result FROM tool_calls x LEFT JOIN messages m ON m.id=x.result_message_id WHERE x.turn_id=? AND x.tool_name='swarm_project_update' AND x.effect='write' ORDER BY x.rowid",
         (value["turn_id"],),
     ):
+        error = None
         if call["state"] == "failed" and call["result"]:
             try:
                 result = json.loads(json.loads(call["result"]).get("text", "{}"))
             except (ValueError, TypeError):
                 result = {}
+            if isinstance(result, dict):
+                error = result.get("error")
             if isinstance(result, dict) and (
-                result.get("executionStarted") is False or result.get("error") == "OKR_INVALID"
+                result.get("executionStarted") is False or error == "OKR_INVALID"
             ):
                 continue
         arguments = json.loads(call["arguments_json"])
@@ -135,6 +139,10 @@ def original_connector_payload(db, value, payload):
         candidate["batch"]["id"] = original["batch"].get("id")
         if candidate != original:
             raise DomainError("SWARM_COORDINATION_CONNECTOR_CHANGED", 409)
+        if error == CONNECTOR_BATCH_REVISION_CONFLICT:
+            if payload["batch"].get("id") != original["batch"].get("id"):
+                raise DomainError("SWARM_COORDINATION_CONNECTOR_CHANGED", 409)
+            continue
         # The Go batch digest includes revision; replay the exact first body after uncertain writes.
         return original
     return payload

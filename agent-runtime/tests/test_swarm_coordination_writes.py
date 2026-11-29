@@ -471,6 +471,76 @@ async def test_gateway_connector_replay_pins_original_batch_and_revision(
     assert result["connectorBatchReceipt"]["id"] == "c" * 32
 
 
+async def test_connector_recovers_verified_stale_revision_without_changing_batch(
+    coordinated_tools, monkeypatch
+):
+    runtime, team, _, _, _, binding = coordinated_tools
+    writes = []
+    committed = []
+
+    async def context(swarms, owner, sid, **kwargs):
+        assert owner == "alice" and sid == team["id"]
+        if kwargs.get("operation") == "record":
+            payload = kwargs["payload"]
+            writes.append(payload)
+            if payload["revision"] != 2:
+                raise DomainError("OKR_CONFLICT", 409)
+            committed[:] = [{"id": payload["batch"]["id"], "requestSha256": "a" * 64}]
+        return {
+            "projectId": "project-a",
+            "revision": 3 if committed else 2,
+            "connectorBatches": committed,
+            "projectFiles": {"teamMemory": "", "teamMemorySha256": digest("")},
+        }
+
+    monkeypatch.setattr("roami_okr.swarm_memory.project_context", context)
+    turn = await runtime.db.call(
+        lambda db: row(
+            db,
+            "SELECT t.*,c.owner_id FROM turns t JOIN conversations c ON c.id=t.conversation_id WHERE t.id=?",
+            (binding["turnId"],),
+        )
+    )
+    batch = {
+        "id": "a" * 32,
+        "connectorId": "bili-project",
+        "sourceIdentity": "bilibili:project-a",
+        "date": "2026-11-07",
+        "windowStart": "2026-11-07T00:00:00Z",
+        "windowEnd": "2026-11-07T00:00:00Z",
+        "values": [{"metricId": "plays", "value": 331}],
+        "note": "Original source evidence",
+    }
+
+    async def record(key, revision, body):
+        args = {
+            "swarmId": team["id"],
+            "operation": "record",
+            "payload": {"revision": revision, "batch": body},
+        }
+        return await runtime.gateway.invoke(
+            turn,
+            await runtime.journal.start(turn),
+            {
+                "id": key,
+                "function": {"name": "swarm_project_update", "arguments": json.dumps(args)},
+            },
+            "main",
+            {**binding, "toolCallId": key},
+        )
+
+    stale = await record("stale-batch", 1, batch)
+    assert stale["error"] == "CONNECTOR_BATCH_REVISION_CONFLICT"
+    changed_key = await record("different-key", 2, {**batch, "id": "b" * 32})
+    changed_body = await record("different-body", 2, {**batch, "note": "Different"})
+    assert changed_key["error"] == changed_body["error"] == "SWARM_COORDINATION_CONNECTOR_CHANGED"
+    accepted = await record("same-batch-updated-revision", 2, batch)
+    assert accepted["connectorBatchReceipt"]["id"] == batch["id"]
+    replay = await record("after-commit", 3, batch)
+    assert replay == accepted
+    assert writes == [{"revision": revision, "batch": batch} for revision in (1, 2, 2)]
+
+
 @pytest.mark.parametrize("name", ["swarm_memory_write", "swarm_project_update"])
 async def test_old_project_host_is_rejected_before_any_keyed_write(
     project_transport, monkeypatch, name

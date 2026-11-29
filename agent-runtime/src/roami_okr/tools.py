@@ -3,7 +3,7 @@
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.tools import Tool, object_schema
 from roami_okr.main import project_team
-from roami_okr.project import bound_project, operation
+from roami_okr.project import PROJECT_CONTEXT_VIEW, bound_project, operation, workspace_revision
 
 
 def register_project_okr_tools(registry, database, settings):
@@ -17,6 +17,8 @@ def register_project_okr_tools(registry, database, settings):
     async def context(args, binding):
         pid = await bound_project(database, binding)
         workspace = await operation(settings, pid, "show")
+        if workspace is not None and args.get("view") == "revision":
+            return {**workspace_revision(workspace, pid), "saved": True}
         return {**(workspace or {}), "projectId": pid, "saved": workspace is not None}
 
     async def update(args, binding):
@@ -64,8 +66,8 @@ def register_project_okr_tools(registry, database, settings):
     registry.add(
         Tool(
             "project_okr_context",
-            "Read this goal conversation's bound registered project OKR: current revision, definitions, dashboard, dated observations/reviews and project instructions/memory. A new goal returns saved=false without invented metrics. Project selection is fixed by the host and cannot be supplied by the model.",
-            object_schema({}),
+            "Read this goal conversation's bound registered project OKR: current revision, definitions, dashboard, dated observations/reviews and project instructions/memory. Use view=revision when only checking the current revision. For one confirmed Swarm Connector batch use swarm_connector_batch with includeObservations instead of retrieving this full workspace. A new goal returns saved=false without invented metrics. Project selection is fixed by the host and cannot be supplied by the model.",
+            object_schema({"view": PROJECT_CONTEXT_VIEW}),
             context,
             effect="read",
             main=True,

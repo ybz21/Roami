@@ -1,3 +1,4 @@
+import json
 from dataclasses import replace
 
 import pytest
@@ -35,6 +36,46 @@ async def test_common_project_read_reuses_original_goal_scope(
     assert calls == [("project-a", "show", None)]
     directory = await invoke(runtime, binding, "tool_list", {"query": "project_okr_context"})
     assert any(item["name"] == "project_okr_context" for item in directory["items"])
+
+
+@pytest.mark.parametrize("style", ["project_okr_context", "swarm_project_context"])
+async def test_current_revision_view_omits_history_on_registered_cli_path(
+    coordinated_tools, monkeypatch, style
+):
+    runtime, team, _, _, _, binding = coordinated_tools
+    snapshot = {
+        "projectId": "project-a",
+        "revision": 7,
+        "observations": [0] * 90000,
+        "projectFiles": {
+            "teamMemory": "",
+            "teamMemorySha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        },
+    }
+
+    async def host(*args, **kwargs):
+        return snapshot
+
+    monkeypatch.setattr("roami_okr.tools.operation", host)
+    monkeypatch.setattr("roami_okr.swarm_memory.project_context", host)
+    if style == "project_okr_context":
+        command = ["project", "okr", "context"]
+        args = {}
+        expected = {"projectId": "project-a", "revision": 7, "saved": True}
+    else:
+        command = ["swarm", "project", "show"]
+        args = {"swarmId": team["id"]}
+        expected = {"projectId": "project-a", "revision": 7}
+    result = await invoke(
+        runtime,
+        binding,
+        "bash",
+        {"argv": ["roami", *command, "--input", json.dumps({**args, "view": "revision"})]},
+    )
+    assert result == expected
+    snapshot["projectId"] = "project-b"
+    with pytest.raises(DomainError, match="PROJECT_OKR_UNAVAILABLE"):
+        await invoke(runtime, binding, style, {**args, "view": "revision"})
 
 
 async def test_project_binding_change_before_read_cannot_cross_the_goal(

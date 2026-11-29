@@ -50,11 +50,14 @@ def operation(tool):
         fields["operation"]["enum"] = ["record", "review"]
         description = (
             "Record a dated observation or review evidence in this batch's bound project, using "
-            "its current revision and validated payload. Read swarm_project_context first. "
+            "its current revision and validated payload. Read swarm_project_context with view=revision when only the current revision is needed. "
             "The host keeps one review or one manual observation per metric/date in this batch; "
             "retries return the original receipt and changed content conflicts. Connector retries "
             "keep the complete original request including note, source/window, batch ID and revision. "
             "Read swarm_connector_batch first: confirmed is already committed even after revision advances. "
+            "Request includeObservations to read back the values from that confirmed batch. "
+            "After CONNECTOR_BATCH_REVISION_CONFLICT, read the current revision and retry the same batch "
+            "object and ID with only the revision changed. "
             "CONNECTOR_BATCH_ALREADY_CONFIRMED_REQUEST_CONFLICT rejects this request, not the old fact; "
             "read the original receipt and never describe it as discarded. Do not supply operationKey. "
             "Use this operation for those records only. Publication uses separate registered operations."

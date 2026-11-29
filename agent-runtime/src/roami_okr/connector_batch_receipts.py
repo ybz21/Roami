@@ -1,11 +1,49 @@
 """Compact facts from a project's confirmed Connector batch ledger."""
 
+import math
 import re
 
 from roami_agent.protocol.errors import DomainError
 
+CONNECTOR_BATCH_REVISION_CONFLICT = "CONNECTOR_BATCH_REVISION_CONFLICT"
 
-def connector_batch_receipt(workspace, batch_id):
+
+def _confirmed_observations(workspace, receipt):
+    observations = workspace.get("observations")
+    if not isinstance(observations, list):
+        return None
+    ids, points = set(receipt["observationIds"]), {}
+    for entry in observations:
+        if (
+            not isinstance(entry, dict)
+            or not isinstance(entry.get("id"), str)
+            or entry["id"] not in ids
+        ):
+            continue
+        ident = entry["id"]
+        value = entry.get("value")
+        if (
+            ident in points
+            or entry.get("batchId") != receipt["id"]
+            or entry.get("connectorId") != receipt["connectorId"]
+            or not isinstance(entry.get("metricId"), str)
+            or not 1 <= len(entry["metricId"]) <= 256
+            or entry.get("date") != receipt["date"]
+            or entry.get("capturedAt") != receipt["capturedAt"]
+            or type(value) not in (float, int)
+            or (isinstance(value, float) and not math.isfinite(value))
+            or (isinstance(value, int) and value.bit_length() > 1024)
+        ):
+            return None
+        points[ident] = {
+            key: entry[key] for key in ("id", "metricId", "value", "date", "capturedAt")
+        }
+    if points.keys() != ids:
+        return None
+    return [points[ident] for ident in receipt["observationIds"]]
+
+
+def connector_batch_receipt(workspace, batch_id, *, include_observations=False):
     if not isinstance(batch_id, str) or not re.fullmatch(r"[a-f0-9]{32}", batch_id):
         raise DomainError("INVALID_CONNECTOR_BATCH_ID")
     if (
@@ -66,10 +104,16 @@ def connector_batch_receipt(workspace, batch_id):
         or len(set(receipt["observationIds"])) != len(receipt["observationIds"])
     ):
         raise DomainError("CONNECTOR_BATCH_RECEIPT_UNAVAILABLE", 503)
-    return {
+    confirmed = {
         **result,
         "status": "confirmed",
         "receipt": {
             key: list(receipt[key]) if key == "observationIds" else receipt[key] for key in fields
         },
     }
+    if include_observations:
+        points = _confirmed_observations(workspace, receipt)
+        confirmed["observationsStatus"] = "available" if points is not None else "unavailable"
+        if points is not None:
+            confirmed["observations"] = points
+    return confirmed
