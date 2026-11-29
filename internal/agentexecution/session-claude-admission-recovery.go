@@ -57,7 +57,7 @@ func verifyClaudeRecoveryPrefix(state sessionLifecycle, result Result, verify fu
 		return false
 	}
 	binding := state.Binding
-	path, info := claudeTranscriptPath(binding)
+	path, info := ownedClaudeTranscriptPath(binding)
 	if info == nil {
 		return false
 	}

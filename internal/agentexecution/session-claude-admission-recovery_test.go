@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,6 +19,7 @@ func TestClaudeRecoveryUsesBoundGatewayRefusalAndIdleCommandReceipts(t *testing.
 		"foreign directory", "foreign provider", "new work", "no idle proof",
 		"passive records without exit", "passive records without idle", "foreign passive record", "model without exit",
 		"rejection cursor", "foreign rejection cursor", "later rejection cursor", "foreign cost directory",
+		"long history with rejection cursor",
 		"verified model change and exit", "unverified model change", "changed verified receipt", "foreign selection receipt",
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -42,6 +44,10 @@ func TestClaudeRecoveryUsesBoundGatewayRefusalAndIdleCommandReceipts(t *testing.
 				"type": "text", "text": "API Error: 400 MODEL_HTTP_400",
 			}}
 			writeReportRecords(t, path, records)
+			longHistory := name == "long history with rejection cursor"
+			if longHistory {
+				prependClaudeHistory(t, path)
+			}
 			rejected, evidence, _ := claudeAdmissionRejectedEvidence(binding, state.TurnID, state.PromptHash, since.UnixMilli())
 			if rejected == nil {
 				t.Fatal("missing original gateway refusal")
@@ -112,7 +118,7 @@ func TestClaudeRecoveryUsesBoundGatewayRefusalAndIdleCommandReceipts(t *testing.
 			}
 			switch name {
 			case "exact", "model without exit":
-			case "rejection cursor", "foreign rejection cursor", "later rejection cursor", "foreign cost directory":
+			case "rejection cursor", "foreign rejection cursor", "later rejection cursor", "foreign cost directory", "long history with rejection cursor":
 				state.EndedIdle = false
 				leaf, provider := rejectionID, binding.ProviderID
 				if name == "foreign rejection cursor" {
@@ -156,10 +162,35 @@ func TestClaudeRecoveryUsesBoundGatewayRefusalAndIdleCommandReceipts(t *testing.
 				state.EndedIdle = false
 			}
 			writeReportRecords(t, path, records)
-			want := name == "exact" || name == "exit" || name == "unchanged model and exit" || name == "saved same model and exit" || name == "passive records without exit" || name == "verified model change and exit" || name == "rejection cursor"
+			if longHistory {
+				prependClaudeHistory(t, path)
+			}
+			want := name == "exact" || name == "exit" || name == "unchanged model and exit" || name == "saved same model and exit" || name == "passive records without exit" || name == "verified model change and exit" || name == "rejection cursor" || longHistory
 			if got := claudeAdmissionRecoveryProven(state, launch, result); got != want {
 				t.Fatalf("recovery accepted=%v, expected=%v", got, want)
 			}
 		})
+	}
+}
+
+func prependClaudeHistory(t *testing.T, path string) {
+	t.Helper()
+	suffix, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_TRUNC, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	history := `{"type":"api-request-blob","data":"` + strings.Repeat("x", 1<<20) + "\"}\n"
+	for range 64 {
+		if _, err := io.WriteString(file, history); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := file.Write(suffix); err != nil {
+		t.Fatal(err)
 	}
 }

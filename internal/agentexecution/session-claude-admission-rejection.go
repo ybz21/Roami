@@ -1,6 +1,8 @@
 package agentexecution
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -12,25 +14,27 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/ybz21/Roami/internal/fsguard"
 )
 
 // A typed gateway refusal before generation needs no fabricated Stop hook.
 func claudeAdmissionRejectedEvidence(binding SessionBinding, turn, hash string, since int64) (*Result, string, map[string]int64) {
-	path, info := claudeTranscriptPath(binding)
-	if info == nil || info.Size() > 64<<20 || info.Mode().Perm()&0022 != 0 || turn == "" || hash == "" || since <= 0 {
+	path, info := ownedClaudeTranscriptPath(binding)
+	if info == nil || turn == "" || hash == "" || since <= 0 {
 		return nil, "", nil
 	}
-	file, err := os.Open(path)
+	file, err := fsguard.OpenReadNoFollow(path)
 	if err != nil {
 		return nil, "", nil
 	}
 	defer file.Close()
 	opened, err := file.Stat()
-	if err != nil || !os.SameFile(info, opened) {
+	if err != nil || !sameClaudeInputFile(info, opened) {
 		return nil, "", nil
 	}
 	digest := sha256.New()
-	result := readClaudeAdmissionRejection(binding, turn, hash, since, io.TeeReader(io.LimitReader(file, (64<<20)+1), digest))
+	result := readClaudeAdmissionRejection(binding, turn, hash, since, io.TeeReader(file, digest))
 	after, err := file.Stat()
 	current, problem := os.Lstat(path)
 	if result == nil || err != nil || problem != nil || !sameClaudeInputFile(info, after) || !sameClaudeInputFile(info, current) {
@@ -40,16 +44,20 @@ func claudeAdmissionRejectedEvidence(binding SessionBinding, turn, hash string, 
 }
 
 func readClaudeAdmissionRejection(binding SessionBinding, turn, hash string, since int64, input io.Reader) *Result {
-	decoder := json.NewDecoder(input)
+	// Bound each record while retaining the complete transcript digest for recovery.
+	scanner := bufio.NewScanner(input)
+	scanner.Buffer(make([]byte, 64<<10), 64<<20)
 	root := ""
 	var promptTime time.Time
 	parent := ""
 	var result *Result
-	for {
+	for scanner.Scan() {
+		line := bytes.TrimSpace(scanner.Bytes())
+		if len(line) == 0 {
+			continue
+		}
 		var r claudeFailureRecord
-		if err := decoder.Decode(&r); err == io.EOF {
-			break
-		} else if err != nil {
+		if json.Unmarshal(line, &r) != nil {
 			return nil
 		}
 		if root == "" {
@@ -113,6 +121,9 @@ func readClaudeAdmissionRejection(binding SessionBinding, turn, hash string, sin
 		default:
 			return nil
 		}
+	}
+	if scanner.Err() != nil {
+		return nil
 	}
 	return result
 }
