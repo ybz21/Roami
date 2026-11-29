@@ -28,7 +28,8 @@ export type SwarmRoleBinding = { id: string; name: string; executor: string; dut
 
 export function swarmRoleMembers(data: SwarmSnapshot, roles?: SwarmRoleBinding[], projectId?: string) {
   const members = swarmMembers(data)
-  const validProject = projectId && data.target.projectId === projectId && data.memberProtocol === 1
+  const targetProject = data.target.projectId
+  const validProject = targetProject && (!projectId || projectId === targetProject) && data.memberProtocol === 1
   const currentIds = validProject ? data.currentMemberIds : undefined
   const configured = currentIds !== undefined || Boolean(roles?.some(role => role.memberId))
   if (!configured) return { members, current: members, historical: [], unbound: [], configured, unavailable: false }
