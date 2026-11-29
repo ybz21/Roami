@@ -12,6 +12,7 @@ from jsonschema import ValidationError
 from roami_agent.conversation.activity_events import activity_event as event
 from roami_agent.protocol.delivery_receipts import delivery_receipt
 from roami_agent.protocol.errors import (
+    ArtifactReviewRequired,
     DomainError,
     GoalWorkUnsettled,
     TaskVerificationRecorded,
@@ -238,6 +239,8 @@ class ToolGateway:
             value = {"error": exc.code if isinstance(exc, DomainError) else "TOOL_FAILED"}
             if recovery := review_input_recovery(value["error"]):
                 value["recovery"] = recovery
+            if isinstance(exc, ArtifactReviewRequired):
+                value["unreviewedArtifacts"] = exc.artifacts
             if value["error"] == "SWARM_GOAL_NEXT_STEP_REQUIRED":
                 value["recovery"] = (
                     "The original ongoing goal still needs a next step. In this SAME Main turn, "

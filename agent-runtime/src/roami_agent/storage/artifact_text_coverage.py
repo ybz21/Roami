@@ -4,6 +4,10 @@ import hashlib
 import json
 
 
+def supports_artifact_text(mime_type):
+    return mime_type.startswith("text/") or mime_type == "application/json"
+
+
 def text_coverage(receipts, artifact):
     pages = {"bytes": {}, "lines": {}}
     for receipt in receipts:

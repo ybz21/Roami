@@ -2,8 +2,12 @@
 
 import json
 
-from roami_agent.protocol.errors import DomainError, TaskVerificationRecorded
-from roami_agent.storage.artifact_text_coverage import text_coverage
+from roami_agent.protocol.errors import (
+    ArtifactReviewRequired,
+    DomainError,
+    TaskVerificationRecorded,
+)
+from roami_agent.storage.artifact_text_coverage import supports_artifact_text, text_coverage
 from roami_agent.storage.context_admission import assert_context_admitted
 from roami_agent.storage.database import event, row, rows
 from roami_agent.storage.swarm_evidence import evidence, requirements
@@ -158,8 +162,20 @@ async def verify(swarms, confirm, artifacts, args, binding):
 
         def ready(db):
             admission(db, args, binding)
-            if any(not fully_read(db, item, binding) for item in selected):
-                raise DomainError("SWARM_ARTIFACT_REVIEW_REQUIRED", 409)
+            missing = [
+                {
+                    "id": item["id"],
+                    "name": item["name"][:120],
+                    "mimeType": item["mimeType"],
+                    "reason": "text_read_required"
+                    if supports_artifact_text(item["mimeType"])
+                    else "unsupported_text_type",
+                }
+                for item in selected
+                if not fully_read(db, item, binding)
+            ]
+            if missing:
+                raise ArtifactReviewRequired(missing)
 
         await swarms.db.call(ready)
         result = await confirm(
