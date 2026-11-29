@@ -714,6 +714,33 @@ it('focuses bound roles while retaining unknown history and exact task routing',
   expect(test.data.work[1].state).toBe('unknown')
 })
 
+it('only offers current project members as group recipients and keeps historical posts visible', async () => {
+  const current = snapshot().work[0]
+  test.data = { ...snapshot(), target: { projectId: 'project' }, memberProtocol: 1, currentMemberIds: ['member'], members: [
+    { id: 'member', swarm_id: 'sw-one', name: 'frontend', executor: 'codex', dutyPreview: 'Build', workId: 'work', taskId: 'task', taskRevision: 1, state: 'waiting_user', memoryPath: '', roundCount: 1 },
+    { id: 'old', swarm_id: 'sw-one', name: 'past-frontend', executor: 'codex', dutyPreview: 'Old', workId: 'old-work', taskId: 'old-task', taskRevision: 1, state: 'failed', memoryPath: '', roundCount: 1 },
+  ], work: [current, { ...current, id: 'old-work', task_id: 'old-task', title: 'Old work', state: 'failed' }],
+  posts: [{ id: 1, author: 'past-frontend', text: 'Historical post', taskId: 'old-task', createdMs: 1 }] }
+  render(<ManagedSwarm id="sw-one" projectId="project" onBack={vi.fn()} openTerm={vi.fn()} />)
+  chooseConversation('group')
+  const input = screen.getByRole('textbox')
+  fireEvent.change(input, { target: { value: '@' } })
+  expect(screen.getByRole('button', { name: '@leader' })).toBeTruthy()
+  expect(screen.getByRole('button', { name: '@frontend' })).toBeTruthy()
+  expect(screen.queryByRole('button', { name: '@past-frontend' })).toBeNull()
+  expect(screen.getByText('Historical post')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'swarm.managed.replyMember' })).toBeNull()
+
+  fireEvent.change(input, { target: { value: '@past-frontend Continue the old task' } })
+  fireEvent.click(screen.getByRole('button', { name: 'common.send' }))
+  expect(test.error).toHaveBeenCalledWith('swarm.member.recipientUnavailable')
+  expect(test.api).not.toHaveBeenCalled()
+
+  fireEvent.change(input, { target: { value: '@frontend Continue this role' } })
+  fireEvent.click(screen.getByRole('button', { name: 'common.send' }))
+  await waitFor(() => expect(test.api).toHaveBeenCalledWith('POST', '/agent/swarms/sw-one/messages', expect.objectContaining({ text: '@frontend Continue this role', workId: 'work', taskRevision: 1 })))
+})
+
 it('does not expose a different project group behind configured role bindings', () => {
   test.data = { ...snapshot(), target: { projectId: 'foreign-project' }, memberProtocol: 1 }
   render(<ManagedSwarm id="sw-one" projectId="project" roles={[{ id: 'writer', memberId: 'member', name: 'Content', executor: 'codex', duty: 'Write' }]} onBack={vi.fn()} openTerm={vi.fn()} />)
