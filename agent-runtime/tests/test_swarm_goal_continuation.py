@@ -6,12 +6,15 @@ from test_swarm_coordination_policy import coordinated_tools as coordinated_tool
 from test_swarm_coordination_policy import coordination as coordination_fixture
 from test_swarm_coordination_policy import delegated_team as delegated_team_fixture
 from test_swarm_coordination_policy import invoke
+from test_swarm_delegations import finish
 from test_swarm_goal_continuity import Reviewer
 from test_swarm_goal_continuity import delivery as delivery_fixture
 
 from roami_agent.protocol.errors import DomainError
 from roami_agent.storage.database import row
-from roami_agent.storage.swarm_coordination_results import pending
+from roami_agent.storage.swarm_completion_bridge import advance, route
+from roami_agent.storage.swarm_coordination import admitted_batch
+from roami_agent.storage.swarm_coordination_results import freeze, pending
 from roami_agent.storage.swarm_delegations import current_delegation
 from roami_agent.storage.swarm_goal_checkpoint import validate_final_checkpoint
 from roami_agent.storage.task_result_receipts import record_execution_result
@@ -91,6 +94,88 @@ async def test_direct_text_path_checks_the_same_guard(idle_delivery):
     )
     assert code == "SWARM_GOAL_NEXT_STEP_REQUIRED"
     assert await runtime.gateway.reply_error(turn, "先读取任务状态。") is None
+
+
+@pytest.mark.parametrize("fault", [None, "finished", "foreign", "stale", "frozen", "wrong_receipt"])
+async def test_reply_yields_for_an_unfrozen_original_result_with_a_durable_job(
+    idle_delivery, fault
+):
+    runtime, binding, actor = idle_delivery
+    native = {"state": "succeeded", "inputStopped": True, "outcomeKnown": True}
+    key = "callback-after-main-batch-froze"
+
+    def completed(db):
+        db.execute("UPDATE tasks SET state='waiting_user' WHERE id=?", (actor["taskId"],))
+        db.execute(
+            "UPDATE task_attempts SET result_json=? WHERE id=?",
+            (json.dumps(native), actor["runId"]),
+        )
+        task = row(db, "SELECT * FROM tasks WHERE id=?", (actor["taskId"],))
+        run = row(db, "SELECT * FROM task_attempts WHERE id=?", (actor["runId"],))
+        result = record_execution_result(db, actor["taskId"], actor["runId"])
+        assert route(db, task, run, {"state": "waiting_user", "executionReceipt": result}, key)
+        job = row(db, "SELECT * FROM jobs WHERE dedupe_key=?", (key,))
+        if fault == "finished":
+            db.execute("UPDATE jobs SET state='done' WHERE id=?", (job["id"],))
+        elif fault == "foreign":
+            db.execute(
+                "UPDATE jobs SET payload_json=json_set(payload_json,'$.delegationId','other') WHERE id=?",
+                (job["id"],),
+            )
+        elif fault == "stale":
+            db.execute("UPDATE tasks SET revision=revision+1 WHERE id=?", (actor["taskId"],))
+        elif fault == "frozen":
+            active = admitted_batch(db, "alice", binding["turnId"])
+            delegation = active["delegation"]
+            freeze(db, active["id"], delegation["id"], pending(db, delegation, limit=10))
+        elif fault == "wrong_receipt":
+            db.execute(
+                "UPDATE jobs SET payload_json=json_set(payload_json,'$.executionReceipt.runId','foreign') WHERE id=?",
+                (job["id"],),
+            )
+        return job, result
+
+    job, result = await runtime.db.call(completed, write=True)
+    if fault:
+        with pytest.raises(DomainError, match="SWARM_GOAL_NEXT_STEP_REQUIRED"):
+            await reply(runtime, binding)
+        return
+
+    waiting = await runtime.db.call(lambda db: advance(db, job["id"]), write=True)
+    assert waiting["waiting"] == "MAIN_BUSY"
+    assert "reply" in await reply(runtime, binding)
+    checkpoint, turn = await runtime.db.call(
+        lambda db: (
+            row(
+                db,
+                "SELECT receipt_json FROM swarm_commands WHERE command_key LIKE 'goal-checkpoint:%'",
+            ),
+            row(
+                db,
+                "SELECT t.*,c.owner_id FROM turns t JOIN conversations c ON c.id=t.conversation_id WHERE t.id=?",
+                (binding["turnId"],),
+            ),
+        )
+    )
+    assert json.loads(checkpoint["receipt_json"])["decision"] == {
+        "kind": "waiting_for_original_work",
+        "steps": [
+            {
+                "kind": "pending_original_result",
+                "jobId": job["id"],
+                "receiptId": result["receiptId"],
+                "taskId": actor["taskId"],
+                "revision": actor["taskRevision"],
+                "runId": actor["runId"],
+            }
+        ],
+    }
+    await finish(runtime, turn)
+    callback = await runtime.db.call(lambda db: advance(db, job["id"]), write=True)
+    next_batch = await runtime.db.call(lambda db: admitted_batch(db, "alice", callback["turnId"]))
+    assert next_batch["conversation_id"] == binding["conversation"]
+    assert next_batch["turn_id"] != binding["turnId"]
+    assert [item["executionReceipt"] for item in next_batch["results"]] == [result]
 
 
 async def test_finite_goal_can_finish_without_creating_new_work(idle_delivery):
