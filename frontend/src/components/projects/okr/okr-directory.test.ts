@@ -32,3 +32,7 @@ it('excludes historical work when the host cannot verify current members', () =>
   expect(projectSwarmDirectory([overview], [team({ currentWorkIds: null })])[0].pending).toBe(0)
   expect(projectSwarmDirectory([overview], [team({ currentWorkIds: undefined })])[0].pending).toBe(2)
 })
+
+it('projects the linked team emblem to the project navigation', () => {
+  expect(projectSwarmDirectory([overview], [team({ logo: 'broadcast' })])[0]).toMatchObject({ logo: 'broadcast' })
+})

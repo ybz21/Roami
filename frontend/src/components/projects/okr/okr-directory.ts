@@ -1,9 +1,9 @@
 import { api } from '../../../api'
 import { nodeApi } from '../../cluster/node-url'
-import { matchesSwarmProject, type SwarmSnapshot, type SwarmState } from '../../swarm/swarm-protocol'
+import { matchesSwarmProject, type SwarmLogo, type SwarmSnapshot, type SwarmState } from '../../swarm/swarm-protocol'
 import type { OkrOverview } from './okr-workspace'
 
-export type ProjectSwarm = { projectId: string; id: string; name: string; state: SwarmState; pending: number }
+export type ProjectSwarm = { projectId: string; id: string; name: string; logo?: SwarmLogo; state: SwarmState; pending: number }
 export const SWARM_PROFILE_CHANGED = 'roami:swarm-profile-changed'
 
 const pending = new Map<string, Promise<OkrOverview[]>>()
@@ -32,6 +32,6 @@ export function projectSwarmDirectory(okrs: OkrOverview[], swarms: SwarmSnapshot
     const pending = team.work.filter(item =>
       (!current || current.has(item.id)) && ['blocked', 'waiting_user', 'failed', 'unknown'].includes(item.state),
     ).length
-    return [{ projectId: okr.projectId, id: team.id, name: team.name, state: team.state, pending }]
+    return [{ projectId: okr.projectId, id: team.id, name: team.name, logo: team.logo, state: team.state, pending }]
   })
 }

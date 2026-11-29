@@ -133,7 +133,7 @@ export default function MobileProjectDetail({ projectId, dir, swarm, managedSwar
   return (
     <div className="tt-mproj">
       {projectId && <a className="tt-msess-row" href={'#/' + projectPath(projectId, true) + (query ? '?' + query : '')}><span className="ic"><TargetIcon /></span><span className="t"><b>{t('okr.title')}</b></span><ChevronRight /></a>}
-      {swarm && <a className="tt-msess-row" href={'#/' + projectSwarmPath(swarm.projectId) + (query ? '?' + query : '')}><span className="ic"><SwarmMark name={swarm.name} compact /></span><span className="t"><b>{swarm.name}</b></span><ChevronRight /></a>}
+      {swarm && <a className="tt-msess-row" href={'#/' + projectSwarmPath(swarm.projectId) + (query ? '?' + query : '')}><span className="ic"><SwarmMark name={swarm.name} logo={swarm.logo} compact /></span><span className="t"><b>{swarm.name}</b></span><ChevronRight /></a>}
       {wts === null && <div style={{ display: 'grid', placeItems: 'center', padding: 40 }}><Spin /></div>}
       {shown.map((w) => (
         <div key={w.path} className="tt-mproj-wt">

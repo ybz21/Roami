@@ -166,7 +166,7 @@ export function ProjectTree({ tree, activeTask, activeSession, projectSwarms, ma
             {open && <div className="tt-tree-sessions tt-tree-roots">
               {swarm && onSwarm && <button type="button" className={`tt-nav-item tt-tree-row tt-tree-swarm${activeSwarmProject === p.key ? ' on' : ''}`} title={swarm.name}
                 aria-current={activeSwarmProject === p.key ? 'page' : undefined} onClick={() => onSwarm(p.key)}>
-                <span className="ic"><SwarmMark name={swarm.name} compact /></span><span className="nm">{swarm.name}</span>
+                <span className="ic"><SwarmMark name={swarm.name} logo={swarm.logo} compact /></span><span className="nm">{swarm.name}</span>
               </button>}
               {branches.map(branch => branchRows(branch))}
             </div>}

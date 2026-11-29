@@ -15,7 +15,10 @@ export type SwarmMember = {
   provider?: { generation: number; model: string | null; sessionId: string }
   instance?: { id: string; conversationId: string; branchId: string; taskId: string | null; nativeSessionId: string | null; state: 'idle' | 'assigned' | 'closing' | 'closed' | 'unknown' } | null
 }
+export type SwarmLogo = 'initial' | 'swarm' | 'broadcast' | 'target'
+
 export type SwarmSnapshot = {
+  logo?: SwarmLogo
   id: string; name: string; goal: string; mainConversationId: string; revision: number; sequence: number
   workPause?: { state: 'stopping' | 'paused' | 'blocked'; errorCode?: string } | null
   mainModelWait?: { retryAtMs: number } | null

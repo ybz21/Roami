@@ -308,12 +308,13 @@ html[data-pointer="coarse"] .swarm-settings-trigger::after {
   transform:translateY(-50%);
 }
 .swarm-settings { min-height:0; overflow:auto; padding:var(--sp-3) var(--sp-4); }
-.swarm-settings-profile { padding-bottom:var(--sp-4); }
-.swarm-settings-name, .swarm-settings-section-head {
+.swarm-settings-profile { display:grid; gap:var(--sp-2); padding-bottom:var(--sp-4); }
+.swarm-settings-name, .swarm-settings-logo, .swarm-settings-section-head {
   display:flex;
   align-items:center;
   gap:var(--sp-2);
 }
+.swarm-settings-logo .ant-select { flex:1; min-width:0; }
 .swarm-settings-section-head {
   justify-content:space-between;
   flex-wrap:wrap;
