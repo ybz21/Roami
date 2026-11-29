@@ -1,18 +1,31 @@
 // @vitest-environment jsdom
-import { expect, it } from 'vitest'
-import type { SwarmWork } from '../../swarm/swarm-protocol'
-import { swarmProjectMatches, swarmWorkCounts } from './swarm-projection'
+import { renderHook, waitFor } from '@testing-library/react'
+import { expect, it, vi } from 'vitest'
+import { loadSwarmDirectory } from '../../swarm/swarm-directory'
+import type { SwarmSnapshot, SwarmWork } from '../../swarm/swarm-protocol'
+import type { ProjectSwarm } from '../okr/okr-directory'
+import type { Proj } from './project-model'
+import { swarmWorkCounts, useSwarmProjection } from './swarm-projection'
 
-it('keeps a team with its explicit project even when an execution directory names another project', () => {
-  const target = { projectId: 'promotion', directory: '/source' }
-  expect(swarmProjectMatches(target, { key: 'source', dir: '/source' })).toBe(false)
-  expect(swarmProjectMatches(target, { key: 'promotion', dir: '/promotion' })).toBe(true)
-  expect(swarmProjectMatches(target, { dir: '/source' })).toBe(false)
-})
+vi.mock('../../swarm/swarm-directory', () => ({ loadSwarmDirectory: vi.fn() }))
 
-it('matches a directory only for teams without an explicit project identity', () => {
-  expect(swarmProjectMatches({ directory: '/promotion/' }, { key: 'promotion', dir: '/promotion' })).toBe(true)
-  expect(swarmProjectMatches({}, { key: 'promotion', dir: '/promotion' })).toBe(false)
+it('uses explicit project ownership and projects only the confirmed swarm for an OKR', async () => {
+  const projects = [
+    { key: 'promotion', name: 'Promotion', dir: '/promotion' },
+    { key: 'source', name: 'Source', dir: '/source' },
+  ] as Proj[]
+  const snapshot = (id: string, target: SwarmSnapshot['target']) =>
+    ({ id, name: id, target, archived: false, work: [] }) as unknown as SwarmSnapshot
+  vi.mocked(loadSwarmDirectory).mockResolvedValue([
+    snapshot('same-directory', { directory: '/source/' }),
+    snapshot('other-project-team', { projectId: 'promotion' }),
+    snapshot('confirmed', { projectId: 'promotion', directory: '/source' }),
+    snapshot('source-team', { projectId: 'source' }),
+  ])
+  const team: ProjectSwarm = { id: 'confirmed', projectId: 'promotion', name: 'Confirmed', sessionIds: [] }
+  const { result } = renderHook(() => useSwarmProjection(projects, new Map([[team.projectId, team]])))
+  await waitFor(() => expect(result.current.map(swarm => [swarm.name, swarm.projKey]))
+    .toEqual([['confirmed', 'promotion'], ['source-team', 'source']]))
 })
 
 it('counts only confirmed current work and never counts history when the roster is unavailable', () => {
