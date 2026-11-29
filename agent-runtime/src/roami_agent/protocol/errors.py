@@ -1,6 +1,8 @@
 import asyncio
 import re
 
+NATIVE_ADMISSION_DEFERRED = frozenset({"SESSION_NOT_IDLE", "SESSION_WORKSPACE_OCCUPIED"})
+
 
 class DomainError(Exception):
     def __init__(self, code: str, status: int = 400):

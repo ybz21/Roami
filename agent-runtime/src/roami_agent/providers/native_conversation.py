@@ -5,7 +5,11 @@ import hashlib
 import re
 
 from roami_agent.context.native_prompt import INLINE_LIMIT, NativePrompt
-from roami_agent.protocol.errors import DomainError, NativeRouteUnavailable
+from roami_agent.protocol.errors import (
+    NATIVE_ADMISSION_DEFERRED,
+    DomainError,
+    NativeRouteUnavailable,
+)
 from roami_agent.protocol.models import ModelEvent
 from roami_agent.protocol.serialization import encoded
 
@@ -130,7 +134,7 @@ class NativeConversation:
                     receipt = await self.command("launch", "--file", "-", spec=spec)
                     break
                 except DomainError as error:
-                    if error.code != "SESSION_NOT_IDLE":
+                    if error.code not in NATIVE_ADMISSION_DEFERRED:
                         raise
                     # Go rejects this before writing the launch spec or submitting input.
                     may_have_submitted = False
