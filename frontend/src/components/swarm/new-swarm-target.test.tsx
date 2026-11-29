@@ -29,4 +29,13 @@ it.each([
   fireEvent.click(screen.getByRole('button', { name: 'file.create' }))
   await waitFor(() => expect(test.api).toHaveBeenCalledWith('POST', '/agent/swarms', expect.objectContaining({ target })))
   expect(test.api).not.toHaveBeenCalledWith('GET', '/projects')
+  const create = test.api.mock.calls.find(([method, path]) => method === 'POST' && path === '/agent/swarms')
+  if (projectId) {
+    expect(create?.[2]).not.toHaveProperty('mainConversationId')
+    expect(test.api).not.toHaveBeenCalledWith('POST', '/agent/main-conversation')
+    expect(screen.queryByLabelText('swarm.managed.main')).toBeNull()
+  } else {
+    expect(create?.[2]).toHaveProperty('mainConversationId', 'main')
+    expect(screen.getByLabelText('swarm.managed.main')).toBeTruthy()
+  }
 })
