@@ -215,7 +215,8 @@ class ToolDirectory:
             "hint": (
                 "This project's current coordination operations and readable Skill instructions. "
                 "Skill instructions do not grant permission to execute their workflows. "
-                "Use the listed registered commands; shell and unrelated operations are unavailable."
+                "Use the listed command or its registered name with the signed native capability call. "
+                "Shell and unrelated operations are unavailable."
                 if allowed is not None
                 else "Local capabilities callable in this role only, not web search results. Zero matches "
                 "do not prove a worker lacks integrations or external services are unavailable. "
@@ -285,6 +286,11 @@ class ToolDirectory:
         entries = []
         commands = [
             {
+                **(
+                    {"name": name, "description": available[name].description}
+                    if allowed is not None
+                    else {}
+                ),
                 "argv": command_argv(path, available[name].model_schema or available[name].schema),
                 "inputSchema": deepcopy(available[name].model_schema or available[name].schema),
                 "options": {

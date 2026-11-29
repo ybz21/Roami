@@ -122,7 +122,8 @@ class NativeMainCapabilities(ProfessionalCapabilities):
         return (
             context_read
             + "\n\nRegistered Main capabilities use this ORIGINAL running Main turn, not a worker. "
-            "Discover Main operation names and input schemas through the signed tool_list call below. "
+            "Discover Main operations through the signed tool_list call below. Use the listed "
+            "operation's name and inputSchema for a signed capability call. "
             "Call managed Swarm, task, memory and project operations through this signed context:\n"
             "```bash\n"
             f"ROAMI_BIN={shlex.quote(self.runtime.settings.cli_bin)}\n"
