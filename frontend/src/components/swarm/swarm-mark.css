@@ -1,0 +1,20 @@
+.swarm-mark {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: calc(var(--sp-5) + var(--sp-2));
+  height: calc(var(--sp-5) + var(--sp-2));
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-sm);
+  background: var(--swarm-soft);
+  color: var(--swarm);
+  font-size: var(--fs-body);
+  font-weight: 650;
+  line-height: 1;
+}
+.swarm-mark[data-compact="true"] {
+  width: var(--sp-5);
+  height: var(--sp-5);
+  border-radius: var(--r-xs);
+  font-size: var(--fs-meta);
+}

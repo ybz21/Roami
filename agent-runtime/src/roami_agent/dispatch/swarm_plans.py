@@ -383,6 +383,37 @@ class SwarmPlans:
 
         return await read_memory(self, owner, sid)
 
+    async def rename(self, owner, sid, spec):
+        name = spec["name"].strip()
+        if not name or len(name) > 100 or not spec["commandKey"].strip():
+            raise DomainError("INVALID_SWARM")
+
+        def write(db):
+            def apply():
+                team = group(db, owner, sid)
+                self.mutable(team, spec)
+                if team["name"] != name:
+                    try:
+                        db.execute(
+                            "UPDATE swarm_groups SET name=?,revision=revision+1 WHERE id=?",
+                            (name, sid),
+                        )
+                    except sqlite3.IntegrityError as exc:
+                        if "UNIQUE constraint failed" not in str(exc):
+                            raise
+                        raise DomainError("SWARM_NAME_EXISTS", 409) from exc
+                    team["name"] = name
+                    team["revision"] += 1
+                    changed(db, team, "swarm.profile.changed")
+                return {"id": sid, "name": name, "revision": team["revision"]}
+
+            return receipt(
+                db, owner, spec["commandKey"], {"swarmId": sid, **spec}, apply, swarm_id=sid
+            )
+
+        async with self.lock(sid):
+            return await self.db.call(write, write=True)
+
     async def memory_write(self, owner, sid, spec):
         from roami_agent.storage.swarm_memory import write_memory
 

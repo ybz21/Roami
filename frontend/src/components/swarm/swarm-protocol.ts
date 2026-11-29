@@ -11,6 +11,8 @@ export type SwarmWork = {
 export type SwarmMember = {
   id: string; swarm_id: string; name: string; executor: string; dutyPreview: string; workId: string | null
   taskId: string | null; taskRevision: number | null; state: string; memoryPath: string; roundCount: number
+  model?: string | null
+  provider?: { generation: number; model: string | null; sessionId: string }
   instance?: { id: string; conversationId: string; branchId: string; taskId: string | null; nativeSessionId: string | null; state: 'idle' | 'assigned' | 'closing' | 'closed' | 'unknown' } | null
 }
 export type SwarmSnapshot = {

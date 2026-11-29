@@ -40,6 +40,12 @@ class MemorySwarm(Payload):
     expectedSha256: str = Field(pattern=r"^[a-f0-9]{64}$")
 
 
+class SwarmProfile(Payload):
+    commandKey: str = Field(min_length=1, max_length=200)
+    expectedRevision: int = Field(ge=1)
+    name: str = Field(min_length=1, max_length=100)
+
+
 class WorkSpec(Payload):
     memberId: str | None = Field(
         default=None, min_length=1, max_length=200, exclude_if=lambda value: value is None
@@ -252,6 +258,10 @@ def mount_swarm_routes(app, runtime):
     @app.put("/v1/swarms/{sid}/memory")
     async def swarm_memory(sid: str, body: MemorySwarm, owner: Owner):
         return {"data": await runtime.swarms.memory_write(owner, sid, body.model_dump())}
+
+    @app.put("/v1/swarms/{sid}/profile")
+    async def swarm_profile(sid: str, body: SwarmProfile, owner: Owner):
+        return {"data": await runtime.swarms.rename(owner, sid, body.model_dump())}
 
     @app.post("/v1/swarms/{sid}/messages")
     async def swarm_message(sid: str, body: PostSwarm, owner: Owner):

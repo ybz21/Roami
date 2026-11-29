@@ -84,6 +84,26 @@ async def test_creation_reuses_main_and_never_spawns_a_commander(collaboration):
         await swarms.snapshot("bob", created["id"])
 
 
+async def test_profile_rename_preserves_team_identity_and_checks_current_revision(collaboration):
+    swarms, created = collaboration
+    sid = created["id"]
+    request = {"name": " Release crew ", "commandKey": "rename-team", "expectedRevision": 1}
+    before = await swarms.snapshot("alice", sid)
+    updated = await swarms.rename("alice", sid, request)
+    assert updated == {"id": sid, "name": "Release crew", "revision": 2}
+    assert await swarms.rename("alice", sid, request) == updated
+    after = await swarms.snapshot("alice", sid)
+    assert (after["name"], after["mainConversationId"], after["posts"]) == (
+        updated["name"],
+        before["mainConversationId"],
+        before["posts"],
+    )
+    with pytest.raises(DomainError, match="SWARM_PLAN_CHANGED"):
+        await swarms.rename("alice", sid, {**request, "commandKey": "stale-rename"})
+    with pytest.raises(DomainError, match="SWARM_NOT_FOUND"):
+        await swarms.rename("bob", sid, request)
+
+
 async def test_plan_transaction_rejects_cycles_and_stale_revision(collaboration):
     swarms, created = collaboration
     with pytest.raises(DomainError, match="SWARM_DEPENDENCY_CYCLE"):

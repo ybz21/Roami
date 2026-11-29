@@ -5,8 +5,9 @@ import { Dropdown, Tooltip } from 'antd'
 import { useI18n } from '../../i18n'
 import type { AgentKind } from '../../agent-kind'
 
-import { AgentLogo, ChevronDown, CloseIcon, HomeIcon, MoreIcon, OpenInIcon, PencilIcon, PlusIcon, SwarmIcon, TerminalIcon, TrashIcon } from '../../icons'
+import { AgentLogo, ChevronDown, CloseIcon, HomeIcon, MoreIcon, OpenInIcon, PencilIcon, PlusIcon, TerminalIcon, TrashIcon } from '../../icons'
 import type { ProjectSwarm } from '../projects/okr/okr-directory'
+import SwarmMark from '../swarm/SwarmMark'
 import { isLooseTask, taskKeyOf, type TaskKey } from '../sessions/task-key'
 import { sessionBranches, type SessionBranch } from './session-lineage'
 import type { TaskTree, TreeSession } from './task-tree'
@@ -165,7 +166,7 @@ export function ProjectTree({ tree, activeTask, activeSession, projectSwarms, ma
             {open && <div className="tt-tree-sessions tt-tree-roots">
               {swarm && onSwarm && <button type="button" className={`tt-nav-item tt-tree-row tt-tree-swarm${activeSwarmProject === p.key ? ' on' : ''}`} title={swarm.name}
                 aria-current={activeSwarmProject === p.key ? 'page' : undefined} onClick={() => onSwarm(p.key)}>
-                <span className="ic"><SwarmIcon size={15} /></span><span className="nm">{t('nav.swarm')}</span>
+                <span className="ic"><SwarmMark name={swarm.name} compact /></span><span className="nm">{swarm.name}</span>
               </button>}
               {branches.map(branch => branchRows(branch))}
             </div>}

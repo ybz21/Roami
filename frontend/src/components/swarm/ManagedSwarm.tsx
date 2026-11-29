@@ -1,13 +1,13 @@
 import BackButton from '../BackButton'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { nodeApi, useCurrentNodeId } from '../cluster/node-url'
-import { App, Button, Spin } from 'antd'
+import { App, Button, Modal, Spin } from 'antd'
 import { api } from '../../api'
 import { useSessionOverview } from '../../session-overview'
 import { useAgentThread } from '../agent/useAgentThread'
 import { useLayout } from '../../layout'
 import { useI18n } from '../../i18n'
-import { CloseIcon, MoreIcon, PanelRightIcon, PauseIcon, PlayIcon, UserIcon } from '../../icons'
+import { CloseIcon, GearIcon, MoreIcon, PanelRightIcon, PauseIcon, PlayIcon, UserIcon } from '../../icons'
 import MobileSubPage from '../MobileSubPage'
 import Markdown from '../markdown/Markdown'
 import { taskExecutor, type TaskDetail } from '../agent/agent-task-protocol'
@@ -22,6 +22,8 @@ import { useSwarmConversationSelection } from './swarm-conversation-selection'
 import { matchesSwarmTaskFilter, swarmTaskFilters, type SwarmTaskFilter } from './swarm-task-filter'
 import ConversationComposer from '../chat/ConversationComposer'
 import SwarmMemberDetails from './SwarmMemberDetails'
+import SwarmMark from './SwarmMark'
+import SwarmTeamSettings from './SwarmTeamSettings'
 import { swarmRoleMembers, swarmMember, type SwarmRoleBinding, type SwarmTeamMember } from './swarm-members'
 import TeamMemory from './TeamMemory'
 import LegacySwarmHistory from './LegacySwarmHistory'
@@ -36,6 +38,7 @@ function State({ state }: { state: string }) {
 }
 export default function ManagedSwarm({ id, onBack, openTerm, embedded = false, projectId, onManage, renderMain, mainRequest, onRecipientChange, roles }: { id: string; onBack: () => void; openTerm: (id: string) => void; embedded?: boolean; projectId?: string; onManage?: () => void; renderMain?: (id: string) => ReactNode; mainRequest?: string; onRecipientChange?: (recipient: string) => void; roles?: SwarmRoleBinding[] }) {
   const { data, error, missing, refresh } = useSwarmSnapshot(id), { t, locale } = useI18n(), { phone } = useLayout(), { message, modal } = App.useApp()
+  const [settingsOpen, setSettingsOpen] = useState(false)
   const panelKey = 'roami.swarm.panel.v2:' + nodeApi('/agent/swarms/' + id)
   const [recipient, setRecipient] = useSwarmConversationSelection(panelKey + ':conversation', mainRequest)
   const [selected, setSelected] = useState(recipient), [tab, setTab] = useState(() => localStorage.getItem(panelKey) === 'board' ? 'board' : 'chat'), [detail, setDetail] = useState<string | null>(null), [busy, setBusy] = useState(false)
@@ -121,8 +124,23 @@ export default function ManagedSwarm({ id, onBack, openTerm, embedded = false, p
       {filteredWork.map(item => <li key={item.id}><button type="button" className="swarm-task-row" aria-pressed={detail === item.id} onClick={() => openWork(item)}><strong>{item.title}</strong><small>{swarmMember(members, item.id)?.name || item.member_name}</small><State state={item.state} /></button></li>)}
     </ul>}
   </div>
+  const settingsTitle = t('swarm.settings.title')
+  const settings = settingsOpen && <SwarmTeamSettings data={data} members={currentMembers} refresh={refresh} />
   return <div className="swarm-managed" data-embedded={embedded} data-team-open={teamOpen}>
-    {!embedded && <header className="tt-pagehead"><div className="swarm-page-identity">{!phone && <BackButton onClick={onBack} />}<h2>{data.name}</h2>{data.paused && !data.workPause && <span className="swarm-note">{t('swarm.managed.paused')}</span>}</div><div className="acts">{workControl}{controls}</div></header>}
+    <header className={embedded ? 'swarm-team-head' : 'tt-pagehead'}>
+      <div className="swarm-page-identity">
+        {!embedded && !phone && <BackButton onClick={onBack} />}
+        <SwarmMark name={data.name} compact={embedded} /><h2>{data.name}</h2>
+        {!embedded && data.paused && !data.workPause && <span className="swarm-note">{t('swarm.managed.paused')}</span>}
+      </div>
+      <div className="acts">
+        <button type="button" className="tt-act swarm-settings-trigger" onClick={() => setSettingsOpen(true)}><GearIcon />{settingsTitle}</button>
+        {!embedded && <>{workControl}{controls}</>}
+      </div>
+    </header>
+    {settings && (phone
+      ? <MobileSubPage title={settingsTitle} search={false} onBack={() => setSettingsOpen(false)}>{settings}</MobileSubPage>
+      : <Modal open className="swarm-settings-modal" title={settingsTitle} footer={null} onCancel={() => setSettingsOpen(false)}>{settings}</Modal>)}
     {(data.workPause || embedded && phone) && <div className="swarm-work-status">{data.workPause && <span role="status">{t(data.workPause.state === 'stopping' ? 'swarm.work.stoppingHint' : data.workPause.state === 'blocked' ? 'swarm.work.blockedHint' : 'swarm.work.paused')}</span>}{embedded && phone && workControl}</div>}
     {error && <div className="swarm-stream-error" role="status">{t('swarm.managed.reconnecting')}</div>}
     {roster?.unavailable && <div className="tt-data-error" role="status">{t('swarm.member.registryUnavailable')} <button type="button" className="tt-act" onClick={() => void refresh()}>{t('agent.retry')}</button></div>}
