@@ -240,3 +240,41 @@ async def test_recorded_workspace_fallback_and_latest_provider_time_not_arrival_
         ] == original
     finally:
         await runtime.close()
+
+
+async def test_gateway_interaction_reports_current_input_wait_without_stopping(store, tmp_path):
+    runtime, task, run, receipt = await diagnostic_task(store, tmp_path)
+    receipt.pop("reportedToolError")
+    executor = CodingExecutor(store, Settings())
+    code = "CLAUDE_GATEWAY_COMPATIBILITY_WAIT"
+    waiting = {**receipt, "nativeInteraction": {"code": code}}
+    try:
+        await executor.record(task, run, waiting)
+        await executor.record(task, run, waiting)
+        await executor.record(task, run, receipt)
+        detail = await runtime.tasks.get("alice", task["id"])
+        assert detail["task"]["state"] == detail["attempts"][0]["state"] == "running"
+        assert detail["attempts"][0]["result"] is None
+        assert detail["task"]["latestAttempt"]["interactionCode"] == code
+        assert (await model_status(runtime, task))[0]["latestAttempt"]["interactionCode"] == code
+
+        await executor.record(task, run, {**receipt, "nativeInteraction": {}})
+        detail = await runtime.tasks.get("alice", task["id"])
+        assert "interactionCode" not in detail["task"]["latestAttempt"]
+        assert detail["task"]["state"] == "running"
+        events = await store.call(
+            lambda db: [
+                json.loads(row[0])
+                for row in db.execute(
+                    "SELECT payload_json FROM events WHERE task_id=? AND kind='task.native_interaction' ORDER BY id",
+                    (task["id"],),
+                )
+            ]
+        )
+        assert [event["code"] for event in events] == [code, None]
+        assert all(
+            event["runId"] == run["id"] and event["revision"] == task["revision"]
+            for event in events
+        )
+    finally:
+        await runtime.close()

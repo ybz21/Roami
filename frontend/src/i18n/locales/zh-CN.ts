@@ -4491,6 +4491,7 @@ const zhCN = {
   'agent.task.returnControl': '归还控制',
   'agent.task.openBrowser': '打开浏览器',
   'agent.task.untitled': '未命名任务',
+  'agent.task.gatewayCompatibilityNotice': 'Claude 正在等待网关兼容确认。打开原会话处理提示。',
   'agent.task.incomplete': '任务未完成，原因见执行记录。',
   'agent.task.resultPending': '执行器回报，尚待验收。',
   'agent.task.reportedLinks': '报告中的链接（待核验）',

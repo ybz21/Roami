@@ -616,8 +616,12 @@ func (s Service) sessionExecutionStatus(key string, status Status) (Status, erro
 	if _, err := os.Stat(filepath.Join(dir, "cancel.json")); err == nil {
 		status.State = "cancelling"
 	}
-	if status.State != "cancelling" && status.DeadlineMS != 0 && time.Now().UnixMilli() >= status.DeadlineMS {
+	now := time.Now()
+	if status.State != "cancelling" && status.DeadlineMS != 0 && now.UnixMilli() >= status.DeadlineMS {
 		status.State, status.ObservationErrorCode = "unknown", "EXECUTION_DEADLINE"
+	}
+	if status.State == "running" {
+		status.NativeInteraction = s.claudeNativeInteraction(state, binding, *status.Binding, now)
 	}
 	return status, nil
 }

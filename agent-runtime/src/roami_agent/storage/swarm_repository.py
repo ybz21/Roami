@@ -7,6 +7,7 @@ from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import identity, now_ms
 from roami_agent.protocol.serialization import encoded
 from roami_agent.storage.database import event, row, rows
+from roami_agent.storage.native_interaction import native_interaction_code
 from roami_agent.storage.swarm_scopes import legacy_receipt_in_scope, project_scope, require_scope
 from roami_agent.storage.transcript_repository import owned
 
@@ -245,6 +246,12 @@ def snapshot(db, owner, swarm_id):
             if task
             else None
         )
+        if item["state"] == "running" and item["attempt"] and item["attempt"]["state"] == "running":
+            code = native_interaction_code(
+                db, task["id"], item["attempt"]["runId"], task["revision"]
+            )
+            if code:
+                item["attempt"]["interactionCode"] = code
         from roami_agent.storage.swarm_evidence import evidence
 
         attempt = (
