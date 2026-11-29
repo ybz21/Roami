@@ -38,6 +38,7 @@ export default function SwarmMemberDetails({ swarmId, member, onClose, compact =
   return <section className="swarm-member-detail" data-compact={compact} aria-label={t('swarm.member.details')}>
     {!compact && <div className="swarm-panel-head"><h3>{member.name}</h3><button type="button" className="tt-act" aria-label={t('common.close')} onClick={onClose}><CloseIcon /></button></div>}
     <Markdown>{detail?.member.duty || member.duty}</Markdown>
+    {member.work?.attempt?.interactionCode === 'CLAUDE_GATEWAY_COMPATIBILITY_WAIT' && <p className="swarm-note" role="status">{t('agent.task.gatewayCompatibilityNotice')}</p>}
     {member.work?.task_id && <button type="button" className="tt-act" onClick={() => openAgentPage('tasks', member.work!.task_id!)}>{t('swarm.relations.openWork')}</button>}
     {failed && <p role="alert">{t('swarm.member.loadFailed')} <button type="button" className="tt-act" disabled={busy} onClick={() => void load()}>{t('agent.retry')}</button></p>}
     {busy && !detail && <p role="status">{t('common.loading')}</p>}

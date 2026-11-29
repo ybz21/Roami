@@ -5,7 +5,7 @@ export type SwarmWork = {
   dependencies: { upstreamId: string; revision: number; artifactId?: string }[]
   deliverables?: { kind: 'artifact' | 'external_action'; description: string; mimeType?: string }[]
   evidence?: { artifacts: { id: string; name: string; mimeType: string; sizeBytes: number; sha256: string; downloadUrl: string }[]; verification: { kind?: string; state?: string; externalAction?: string | null; receipt?: { artifactId: string; target: string; state: string }; [key: string]: unknown } | null }
-  attempt: { runId: string; state: string; sessionId?: string; finishedMs?: number; summary?: string } | null
+  attempt: { runId: string; state: string; interactionCode?: string; sessionId?: string; finishedMs?: number; summary?: string } | null
   memberId?: string
 }
 export type SwarmMember = {

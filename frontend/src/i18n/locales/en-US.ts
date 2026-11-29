@@ -4482,6 +4482,7 @@ const enUS = {
   'agent.task.returnControl': 'Return control',
   'agent.task.openBrowser': 'Open browser',
   'agent.task.untitled': 'Untitled task',
+  'agent.task.gatewayCompatibilityNotice': 'Claude is waiting for gateway compatibility confirmation. Open its session to continue.',
   'agent.task.incomplete': 'Task incomplete. See the execution record for details.',
   'agent.task.resultPending': 'Executor report, pending verification.',
   'agent.task.reportedLinks': 'Reported links (unverified)',

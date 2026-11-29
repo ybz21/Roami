@@ -24,6 +24,7 @@ from roami_agent.protocol.errors import (
 from roami_agent.protocol.identity import now_ms
 from roami_agent.protocol.serialization import encoded
 from roami_agent.storage.database import row, rows
+from roami_agent.storage.native_interaction import retain_native_interaction
 from roami_agent.storage.native_tool_observations import (
     retain_tool_activity,
     retain_tool_diagnostic,
@@ -448,6 +449,7 @@ class CodingExecutor:
                 "UPDATE task_attempts SET session_id=COALESCE(?,session_id),state=? WHERE id=?",
                 (receipt.get("session"), state or current["state"], run["id"]),
             )
+            retain_native_interaction(db, task, run, receipt)
             recovered = (
                 state == "running"
                 and current["state"] == "unknown"

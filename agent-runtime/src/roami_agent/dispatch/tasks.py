@@ -17,6 +17,7 @@ from roami_agent.protocol.identity import identity, now_ms
 from roami_agent.protocol.serialization import encoded
 from roami_agent.storage.context_admission import assert_context_admitted
 from roami_agent.storage.database import row, rows
+from roami_agent.storage.native_interaction import native_interaction_code
 from roami_agent.storage.native_session_registry import register as register_native_session
 from roami_agent.storage.native_tool_observations import tool_diagnostic
 from roami_agent.storage.request_quotes import source_quote
@@ -564,6 +565,12 @@ class Tasks:
                 and result.get("outcomeKnown") is not False
                 and result.get("inputStopped") is not False
             )
+            if task["state"] == "running" and task["latestAttempt"]["state"] == "running":
+                code = native_interaction_code(
+                    db, task["id"], task["latestAttempt"]["runId"], task["revision"]
+                )
+                if code:
+                    task["latestAttempt"]["interactionCode"] = code
             if task["latestAttempt"]["state"] == "unknown":
                 observation = row(
                     db,

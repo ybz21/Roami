@@ -84,6 +84,7 @@ type Status struct {
 	Progress             *ReportedProgress   `json:"progress,omitempty"`
 	ReportedToolError    *ReportedToolError  `json:"reportedToolError,omitempty"`
 	NativeToolActivity   *NativeToolActivity `json:"nativeToolActivity,omitempty"`
+	NativeInteraction    *NativeInteraction  `json:"nativeInteraction,omitempty"`
 	ObservationErrorCode string              `json:"observationErrorCode,omitempty"`
 }
 
