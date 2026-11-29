@@ -18,6 +18,7 @@ import (
 type claudeCompletionRecord struct {
 	SourceToolUseID string          `json:"sourceToolUseID"`
 	TurnCompanion   bool            `json:"turnCompanion"`
+	OwnNote         bool            `json:"ownNote"`
 	ToolUseResult   json.RawMessage `json:"toolUseResult"`
 	claudeInterruptedRecord
 	SnakeSessionID        string             `json:"session_id"`
@@ -31,6 +32,8 @@ type claudeCompletionRecord struct {
 	APIFailure            string             `json:"error"`
 	NoToolCall            bool               `json:"failedResponseHadNoToolCall"`
 }
+
+const claudeNoVisibleResponseNote = "[Your previous response had no visible output. Please continue and produce a user-visible response.]"
 
 func claudeCompletedEvidence(binding SessionBinding, turn, promptHash string, since int64) (*Result, string, map[string]int64) {
 	return claudeCompletedEvidenceForModel(binding, turn, promptHash, since, "")
@@ -69,7 +72,7 @@ func readClaudeTerminalOutcome(binding SessionBinding, turn, promptHash string, 
 	companions := newClaudeCompanions(binding)
 	reachable, pending, completed := map[string]bool{}, map[string]bool{}, map[string]int64{}
 	finished := int64(0)
-	finalText, refusal := "", ""
+	finalText, refusal, unseenResponse := "", "", ""
 	for {
 		var record claudeCompletionRecord
 		if err := decoder.Decode(&record); err == io.EOF {
@@ -182,10 +185,15 @@ func readClaudeTerminalOutcome(binding SessionBinding, turn, promptHash string, 
 			if finalText != "" || model != "" && strings.TrimPrefix(record.Message.Model, "roami-claude/") != strings.TrimPrefix(model, "roami-claude/") {
 				return nil, nil
 			}
+			thinkingOnly := len(blocks) > 0
+			unseenResponse = ""
 			for _, block := range blocks {
 				switch block.Type {
-				case "text", "thinking", "redacted_thinking":
+				case "text":
+					thinkingOnly = false
+				case "thinking", "redacted_thinking":
 				case "tool_use":
+					thinkingOnly = false
 					if block.ID == "" || pending[block.ID] || completed[block.ID] != 0 {
 						return nil, nil
 					}
@@ -194,8 +202,11 @@ func readClaudeTerminalOutcome(binding SessionBinding, turn, promptHash string, 
 					return nil, nil
 				}
 			}
-			if record.Message.StopReason == "end_turn" && len(pending) == 0 && text != "" {
+			if record.Message.StopReason == "end_turn" && len(pending) == 0 {
 				finalText = text
+				if thinkingOnly {
+					unseenResponse = record.UUID
+				}
 			}
 			continue
 		}
@@ -211,6 +222,13 @@ func readClaudeTerminalOutcome(binding SessionBinding, turn, promptHash string, 
 		}
 
 		if companions.accept(record, turn) {
+			continue
+		}
+		if unseenResponse != "" && record.Parent == unseenResponse && record.Cwd != "" &&
+			record.Meta && record.TurnCompanion && record.OwnNote && record.SourceToolUseID == "" &&
+			len(blocks) == 0 && text == claudeNoVisibleResponseNote &&
+			stamp.UnixMilli() >= since && !stamp.After(time.Now().Add(time.Second)) {
+			unseenResponse = ""
 			continue
 		}
 		if text != "" || len(blocks) == 0 {

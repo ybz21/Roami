@@ -145,3 +145,48 @@ func TestClaudePreviousInlineSkillCannotHideUnsettledFork(t *testing.T) {
 		})
 	}
 }
+
+func TestClaudeCompletionAcceptsOnlyLinkedNoVisibleResponseNote(t *testing.T) {
+	for _, mode := range []string{"native note", "ordinary input", "wrong prompt", "wrong parent", "different note", "pending tool", "visible response"} {
+		t.Run(mode, func(t *testing.T) {
+			binding, path, _, prompt := reportFixture(t)
+			since := time.Now().Add(-time.Minute).UnixMilli()
+			records := completionCompanionTrace(binding, prompt, since)
+			thinking, final := records[11], records[12]
+			final["parentUuid"] = "own-note"
+			const note = "[Your previous response had no visible output. Please continue and produce a user-visible response.]"
+			entry := map[string]any{
+				"type": "user", "uuid": "own-note", "parentUuid": "thinking",
+				"promptId": "prompt", "sessionId": binding.ProviderID, "cwd": binding.Directory,
+				"timestamp": thinking["timestamp"], "isMeta": true, "turnCompanion": true, "ownNote": true,
+				"message": map[string]any{"content": note},
+			}
+			switch mode {
+			case "ordinary input":
+				entry["ownNote"] = false
+			case "wrong prompt":
+				entry["promptId"] = "another"
+			case "wrong parent":
+				entry["parentUuid"] = "bash-result"
+			case "different note":
+				entry["message"] = map[string]any{"content": "Do other work."}
+			case "pending tool":
+				thinking["parentUuid"] = "bash"
+				records = append(records[:10:10], records[11:]...)
+			case "visible response":
+				thinking["message"] = map[string]any{"stop_reason": "end_turn", "content": []any{map[string]any{"type": "text", "text": "Visible answer"}}}
+			}
+			at := len(records) - 2
+			records = append(append(records[:at:at], entry), records[at:]...)
+			writeReportRecords(t, path, records)
+			result, _, completed := claudeCompletedEvidence(binding, "prompt", workspaceHash(prompt), since)
+			if mode == "native note" {
+				if result == nil || result.State != "succeeded" || completed["bash-1"] == 0 {
+					t.Fatalf("native completion or actual tool result lost: %+v %+v", result, completed)
+				}
+			} else if result != nil {
+				t.Fatalf("unconfirmed completion accepted: %s", mode)
+			}
+		})
+	}
+}
