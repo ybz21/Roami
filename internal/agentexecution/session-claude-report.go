@@ -97,6 +97,14 @@ func reportDirectory(root, value string) (string, bool) {
 }
 
 func claudeTranscriptPath(binding SessionBinding) (string, os.FileInfo) {
+	path, info := ownedClaudeTranscriptPath(binding)
+	if info == nil || info.Size() > 64<<20 {
+		return "", nil
+	}
+	return path, info
+}
+
+func ownedClaudeTranscriptPath(binding SessionBinding) (string, os.FileInfo) {
 	if !codexThreadID.MatchString(binding.ProviderID) {
 		return "", nil
 	}
@@ -125,7 +133,7 @@ func claudeTranscriptPath(binding SessionBinding) (string, os.FileInfo) {
 		return "", nil
 	}
 	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0022 != 0 || info.Size() > 64<<20 {
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0022 != 0 {
 		return "", nil
 	}
 	if !fsguard.OwnedByCurrentUser(info) {

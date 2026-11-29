@@ -1,6 +1,7 @@
 package agentexecution
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -44,7 +45,7 @@ func claudeCompletedEvidenceForModel(binding SessionBinding, turn, promptHash st
 }
 
 func claudeTerminalEvidence(binding SessionBinding, turn, promptHash string, since int64, model string, allowFailureAfterTools bool) (*Result, string, map[string]int64) {
-	path, info := claudeTranscriptPath(binding)
+	path, info := ownedClaudeTranscriptPath(binding)
 	if info == nil || turn == "" || promptHash == "" || since <= 0 {
 		return nil, "", nil
 	}
@@ -58,7 +59,7 @@ func claudeTerminalEvidence(binding SessionBinding, turn, promptHash string, sin
 		return nil, "", nil
 	}
 	digest := sha256.New()
-	result, completed := readClaudeTerminalOutcome(binding, turn, promptHash, since, model, allowFailureAfterTools, io.TeeReader(io.LimitReader(file, (64<<20)+1), digest))
+	result, completed := readClaudeTerminalOutcome(binding, turn, promptHash, since, model, allowFailureAfterTools, io.TeeReader(file, digest))
 	after, err := file.Stat()
 	if result == nil || err != nil || !sameClaudeInputFile(info, after) {
 		return nil, "", nil
@@ -67,17 +68,21 @@ func claudeTerminalEvidence(binding SessionBinding, turn, promptHash string, sin
 }
 
 func readClaudeTerminalOutcome(binding SessionBinding, turn, promptHash string, since int64, model string, allowFailureAfterTools bool, input io.Reader) (*Result, map[string]int64) {
-	decoder := json.NewDecoder(input)
+	// Bound each record so long-lived sessions can retain their original proof.
+	scanner := bufio.NewScanner(input)
+	scanner.Buffer(make([]byte, 64<<10), 64<<20)
 	matched, terminal, compact := false, false, false
 	companions := newClaudeCompanions(binding)
 	reachable, pending, completed := map[string]bool{}, map[string]bool{}, map[string]int64{}
 	finished := int64(0)
 	finalText, refusal, unseenResponse := "", "", ""
-	for {
+	for scanner.Scan() {
+		line := bytes.TrimSpace(scanner.Bytes())
+		if len(line) == 0 {
+			continue
+		}
 		var record claudeCompletionRecord
-		if err := decoder.Decode(&record); err == io.EOF {
-			break
-		} else if err != nil || record.Sidechain {
+		if json.Unmarshal(line, &record) != nil || record.Sidechain {
 			return nil, nil
 		}
 		normal := record.Type == "user" || record.Type == "assistant"
@@ -242,7 +247,7 @@ func readClaudeTerminalOutcome(binding SessionBinding, turn, promptHash string, 
 			completed[block.ToolUseID] = stamp.UnixMilli()
 		}
 	}
-	if !matched || !terminal {
+	if scanner.Err() != nil || !matched || !terminal {
 		return nil, nil
 	}
 	for _, stamp := range completed {
