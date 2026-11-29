@@ -12,12 +12,16 @@ coordination = coordination_fixture
 delegated_team = delegated_team_fixture
 
 
-async def prepared_command(value, tmp_path):
+async def prepared_command(value, tmp_path, extra_files=None):
     runtime, binding, scope, _ = await artifact_fixture(value)
     (tmp_path / "post.txt").write_bytes(b"Frozen post")
+    definition = bundle(scope)
+    for name, body in (extra_files or {}).items():
+        (tmp_path / name).write_bytes(body)
+        definition["files"].extend(bundle(scope, body, path=name)["files"])
     manifest = await runtime.artifacts.put(
         "alice",
-        json.dumps(bundle(scope)).encode(),
+        json.dumps(definition).encode(),
         name="manifest.json",
         mime_type="application/json",
         task_id=scope["taskId"],
@@ -121,6 +125,32 @@ async def test_original_coordinated_main_can_freeze_via_registered_cli_without_p
         lambda db: db.execute("SELECT count(*) FROM swarm_publication_versions").fetchone()[0]
     )
     assert count == 1
+
+
+async def test_bilibili_prepare_freezes_srt_for_text_review(coordination, tmp_path):
+    name = "subtitles.zh-CN.srt"
+    subtitles = "1\n00:00:00,000 --> 00:00:01,000\n文件工作台\n".encode()
+    runtime, binding, args = await prepared_command(coordination, tmp_path, {name: subtitles})
+    result = await invoke(
+        runtime,
+        binding,
+        {**args, "channel": "bilibili", "content": {**args["content"], "subtitles": name}},
+    )
+    assert result["state"] == "frozen" and result["publicationAuthorized"] is False
+    artifact = next(row for row in result["artifacts"] if row["path"] == name)
+    assert artifact["mimeType"] == "text/plain"
+    assert (await runtime.artifacts.read("alice", artifact["id"]))[1] == subtitles
+
+
+async def test_prepare_reports_unsupported_source_before_freezing_files(coordination, tmp_path):
+    name = "captions.unsupported"
+    runtime, binding, args = await prepared_command(coordination, tmp_path, {name: b"captions"})
+    with pytest.raises(DomainError, match="PUBLICATION_SOURCE_TYPE_UNSUPPORTED"):
+        await invoke(runtime, binding, {**args, "content": {**args["content"], "subtitles": name}})
+    count = await runtime.db.call(
+        lambda db: db.execute("SELECT count(*) FROM swarm_publication_source_files").fetchone()[0]
+    )
+    assert count == 0
 
 
 @pytest.mark.parametrize("fault", ["projectId", "delegationId", "memberId", "swarmId", "runId"])

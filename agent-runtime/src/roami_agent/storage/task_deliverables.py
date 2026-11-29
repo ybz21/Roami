@@ -32,6 +32,7 @@ OUTPUT_SUFFIXES = {
     ".webm",
     ".wav",
     ".mp3",
+    ".srt",
     ".py",
     ".js",
     ".jsx",
@@ -88,6 +89,12 @@ def output_path(root, path):
     if not path.is_absolute():
         path = Path(root) / path
     return path
+
+
+def output_mime_type(path):
+    if Path(path).suffix.lower() == ".srt":
+        return "text/plain"
+    return mimetypes.guess_type(path)[0] or "application/octet-stream"
 
 
 def read_output(root, path, maximum, destination=None):
@@ -341,7 +348,7 @@ class TaskDeliverables:
                             staged,
                             task_id=task["id"],
                             name=Path(path).name,
-                            mime_type=mimetypes.guess_type(path)[0] or "application/octet-stream",
+                            mime_type=output_mime_type(path),
                             metadata=metadata,
                         )
                     stored.append(reference)
