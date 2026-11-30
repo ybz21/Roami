@@ -29,8 +29,10 @@ export function useSessionOverview(enabled = true) {
       if (op.kind === 'close' && op.state !== 'cancelled') { if (index >= 0) result.splice(index, 1); continue }
       if (lifecycleEnded(op)) continue
       const lifecycle = op.state === 'attention' ? 'attention' : op.kind === 'create' ? 'preparing' : 'closing'
-      if (index >= 0) result[index] = { ...result[index], lifecycle }
-      else result.push({ name: op.resourceId, label: op.intent.name || op.resourceId, parent: op.intent.parent, cwd: op.receipts.workspace?.result?.path || op.intent.path || op.intent.dir, lastActivity: op.acceptedAt / 1000, dormant: false, running: false, waiting: false, lifecycle })
+      const workspacePath = op.receipts.workspace?.result?.path
+      const cwd = workspacePath || op.intent.path || op.intent.dir
+      if (index >= 0) result[index] = { ...result[index], projectKey: result[index].projectKey || op.intent.projectId, worktree: result[index].worktree || workspacePath, lifecycle }
+      else result.push({ name: op.resourceId, label: op.intent.name || op.resourceId, parent: op.intent.parent, projectKey: op.intent.projectId, cwd, worktree: workspacePath, lastActivity: op.acceptedAt / 1000, dormant: false, running: false, waiting: false, lifecycle })
     }
     return operations.value.length ? result : snapshot.value
   }, [snapshot.value, operations.value])

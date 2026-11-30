@@ -306,3 +306,31 @@ func TestServerGoneMarksLiveRowsDormant(t *testing.T) {
 		t.Fatalf("重复收敛不该改变结果: %+v", s.History(0))
 	}
 }
+
+func TestSessionProjectPersistence(t *testing.T) {
+	s, _ := newTestStore(t, map[string]string{"s1": "$1", "s2": "$2"})
+	db, err := s.db()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO projects(id,dir,origin) VALUES ('proj-a','/repos/a','user')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetHome("s1", "/repos/a/.worktrees/feat", "/repos/a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Put(Row{Session: "s1", CreatedBy: "test", InitialCwd: "/repos/a/.worktrees/feat"}); err != nil {
+		t.Fatal(err)
+	}
+	got, ok := s.Get("s1")
+	if !ok || got.ProjectID != "proj-a" {
+		t.Fatalf("SetHome should auto-fill project_id and Put should preserve it, got %+v", got)
+	}
+	if err := s.SetProject("s2", "proj-a"); err != nil {
+		t.Fatal(err)
+	}
+	lineage := s.Lineage()
+	if lineage["s1"].ProjectID != "proj-a" || lineage["s2"].ProjectID != "proj-a" {
+		t.Fatalf("Lineage should expose project_id, got %+v", lineage)
+	}
+}

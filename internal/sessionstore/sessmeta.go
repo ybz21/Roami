@@ -70,6 +70,7 @@ type Row struct {
 	Label          string `json:"label,omitempty"`            // 展示名快照（会话死后 @roam_name 就没了）
 	Home           string `json:"home,omitempty"`             // 归属目录
 	RepoRoot       string `json:"repo_root,omitempty"`        // 所属仓库根（建会话时算好的）
+	ProjectID      string `json:"project_id,omitempty"`       // 所属项目 ID（建会话或首次归属时落库）
 	AgentUUID      string `json:"agent_uuid,omitempty"`       // agent 那一侧的对话 id
 	AgentKind      string `json:"agent_kind,omitempty"`       // claude | codex：恢复时敲哪个命令
 	LastSeen       string `json:"last_seen,omitempty"`        // 最后一次被 Reconcile 看见（host-restart 的 died_at 取它）
@@ -212,8 +213,8 @@ func (s *Store) Put(r Row) error {
 		epoch = s.epoch()
 	}
 	_, err = db.Exec(`INSERT INTO sessions
-		(id,parent_id,created_by,created_at,initial_cwd,status,died_at,died_reason,tmux_id,tmux_epoch,backend,host_instance_id,boot_id)
-		VALUES(?,?,?,?,?,'live',NULL,NULL,NULLIF(?,''),NULLIF(?,''),?,NULLIF(?,''),NULLIF(?,''))
+		(id,parent_id,created_by,created_at,initial_cwd,status,died_at,died_reason,tmux_id,tmux_epoch,backend,host_instance_id,boot_id,project_id)
+		VALUES(?,?,?,?,?,'live',NULL,NULL,NULLIF(?,''),NULLIF(?,''),?,NULLIF(?,''),NULLIF(?,''),NULLIF(?,''))
 		ON CONFLICT(id) DO UPDATE SET
 			parent_id=excluded.parent_id,
 			created_by=excluded.created_by,
@@ -221,9 +222,26 @@ func (s *Store) Put(r Row) error {
 			initial_cwd=excluded.initial_cwd,
 			status='live', died_at=NULL, died_reason=NULL,
 			tmux_id=excluded.tmux_id, tmux_epoch=excluded.tmux_epoch,
-			backend=excluded.backend, host_instance_id=excluded.host_instance_id, boot_id=excluded.boot_id`,
+			backend=excluded.backend, host_instance_id=excluded.host_instance_id, boot_id=excluded.boot_id,
+			project_id=COALESCE(NULLIF(excluded.project_id,''), project_id)`,
 		r.Session, nullable(r.Parent), r.CreatedBy, r.CreatedAt, r.InitialCwd,
-		tmuxID, epoch, backend, r.HostInstanceID, r.BootID)
+		tmuxID, epoch, backend, r.HostInstanceID, r.BootID, r.ProjectID)
+	return err
+}
+
+// SetProject records the owning project ID on a session row without clobbering other fields.
+func (s *Store) SetProject(session, projectID string) error {
+	if session == "" || projectID == "" {
+		return nil
+	}
+	db, err := s.db()
+	if err != nil {
+		return err
+	}
+	_, err = db.Exec(`INSERT INTO sessions(id,created_by,created_at,project_id)
+		VALUES(?,'adopt',?,?)
+		ON CONFLICT(id) DO UPDATE SET project_id=excluded.project_id`,
+		session, s.Now().Format(time.RFC3339), projectID)
 	return err
 }
 
@@ -247,7 +265,22 @@ func (s *Store) SetHome(session, home, repoRoot string) error {
 			home_dir=COALESCE(NULLIF(excluded.home_dir,''), home_dir),
 			repo_root=COALESCE(NULLIF(excluded.repo_root,''), repo_root)`,
 		session, s.Now().Format(time.RFC3339), home, repoRoot)
-	return err
+	if err != nil {
+		return err
+	}
+	// Best-effort project_id backfill for CLI-created sessions when the projects table is present.
+	if metadb.HasTable(db.DB, "projects") {
+		_, _ = db.Exec(`UPDATE sessions
+			SET project_id = COALESCE(
+				(SELECT p.id FROM projects p WHERE ? <> '' AND p.dir = ? LIMIT 1),
+				(SELECT p.id FROM projects p
+				 WHERE ? <> '' AND (? = p.dir OR substr(?, 1, length(rtrim(p.dir, '/')) + 1) = rtrim(p.dir, '/') || '/')
+				 ORDER BY length(p.dir) DESC LIMIT 1)
+			)
+			WHERE id=? AND IFNULL(project_id,'')=''`,
+			repoRoot, repoRoot, home, home, home, session)
+	}
+	return nil
 }
 
 // SetLabel 记展示名快照。会话一死 tmux 的 @roam_name 就没了，而历史列表还要显示它。
@@ -280,11 +313,11 @@ func (s *Store) Lookup(session string) (Row, error) {
 	r := Row{Session: session}
 	err = db.QueryRow(`SELECT IFNULL(parent_id,''), IFNULL(created_by,''), IFNULL(created_at,''),
 		IFNULL(initial_cwd,''), status, IFNULL(died_at,''), IFNULL(died_reason,''),
-		IFNULL(label,''), IFNULL(home_dir,''), IFNULL(repo_root,''), IFNULL(agent_session_uuid,''),
+		IFNULL(label,''), IFNULL(home_dir,''), IFNULL(repo_root,''), IFNULL(project_id,''), IFNULL(agent_session_uuid,''),
 		IFNULL(agent_kind,''), IFNULL(backend,'tmux'), IFNULL(host_instance_id,''), IFNULL(boot_id,'')
 		FROM sessions WHERE id=?`, session).
 		Scan(&r.Parent, &r.CreatedBy, &r.CreatedAt, &r.InitialCwd, &r.Status,
-			&r.DiedAt, &r.DiedReason, &r.Label, &r.Home, &r.RepoRoot, &r.AgentUUID, &r.AgentKind,
+			&r.DiedAt, &r.DiedReason, &r.Label, &r.Home, &r.RepoRoot, &r.ProjectID, &r.AgentUUID, &r.AgentKind,
 			&r.Backend, &r.HostInstanceID, &r.BootID)
 	if r.Backend == "" {
 		r.Backend = "tmux"
@@ -400,14 +433,15 @@ func (s *Store) Lineage() map[string]Row {
 		return nil
 	}
 	rows, err := db.Query(`SELECT id, IFNULL(parent_id,''), IFNULL(created_by,''),
-		IFNULL(created_at,''), IFNULL(initial_cwd,'') FROM sessions WHERE status='live'`)
+		IFNULL(created_at,''), IFNULL(initial_cwd,''), IFNULL(home_dir,''), IFNULL(repo_root,''), IFNULL(project_id,'')
+		FROM sessions WHERE status='live'`)
 	if err != nil {
 		return nil
 	}
 	out := map[string]Row{}
 	for rows.Next() {
 		var r Row
-		if rows.Scan(&r.Session, &r.Parent, &r.CreatedBy, &r.CreatedAt, &r.InitialCwd) == nil {
+		if rows.Scan(&r.Session, &r.Parent, &r.CreatedBy, &r.CreatedAt, &r.InitialCwd, &r.Home, &r.RepoRoot, &r.ProjectID) == nil {
 			out[r.Session] = r
 		}
 	}
@@ -440,7 +474,7 @@ func (s *Store) History(limit int) []Row {
 	}
 	q := `SELECT id, IFNULL(parent_id,''), IFNULL(created_by,''), IFNULL(created_at,''),
 		IFNULL(initial_cwd,''), IFNULL(died_at,''), IFNULL(died_reason,''),
-		IFNULL(label,''), IFNULL(home_dir,''), IFNULL(repo_root,''), IFNULL(agent_session_uuid,'')
+		IFNULL(label,''), IFNULL(home_dir,''), IFNULL(repo_root,''), IFNULL(project_id,''), IFNULL(agent_session_uuid,'')
 		FROM sessions WHERE status='dead' ORDER BY IFNULL(died_at,created_at) DESC`
 	args := []any{}
 	if limit > 0 {
@@ -456,7 +490,7 @@ func (s *Store) History(limit int) []Row {
 	for rows.Next() {
 		r := Row{Status: "dead"}
 		if rows.Scan(&r.Session, &r.Parent, &r.CreatedBy, &r.CreatedAt, &r.InitialCwd,
-			&r.DiedAt, &r.DiedReason, &r.Label, &r.Home, &r.RepoRoot, &r.AgentUUID) == nil {
+			&r.DiedAt, &r.DiedReason, &r.Label, &r.Home, &r.RepoRoot, &r.ProjectID, &r.AgentUUID) == nil {
 			out = append(out, r)
 		}
 	}

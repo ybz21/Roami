@@ -32,6 +32,7 @@ export type TaskComposerHandle = { focus: () => void; insert: (text: string) => 
 
 export const TaskComposer = forwardRef<TaskComposerHandle, {
   dir: string
+  projectId?: string
   isGit: boolean
   openTerm: (name: string) => void
   /** 建完（会话已开）：项目主页刷新列表，弹窗关掉自己 */
@@ -41,7 +42,7 @@ export const TaskComposer = forwardRef<TaskComposerHandle, {
   draftKey?: string
   initialAgent?: AgentKind
   initialPrompt?: string
-}>(function TaskComposer({ dir, isGit: gitHint, openTerm, onCreated, autoFocus, allowNative, draftKey, initialAgent = 'claude', initialPrompt = '' }, ref) {
+}>(function TaskComposer({ dir, projectId, isGit: gitHint, openTerm, onCreated, autoFocus, allowNative, draftKey, initialAgent = 'claude', initialPrompt = '' }, ref) {
   const agents = useRegisteredAgents()
   const { t } = useI18n()
   const { phone, keyboard } = useLayout()
@@ -178,7 +179,7 @@ export const TaskComposer = forwardRef<TaskComposerHandle, {
       }
       const op = await submitLifecycle('create', {
         review: review.intent(prefs),
-        task: prompt, dir: sessionDir, worktree: !!(wantWt || adopt),
+        task: prompt, dir: sessionDir, ...(projectId ? { projectId } : {}), worktree: !!(wantWt || adopt),
         ...(adopt ? { branch: adopt, existing: true } : baseReq),
         launch: lifecycleLaunchIntent(agent, prefs, prompt, wantWt ? 'new' : adopt ? 'adopt' : isGit ? 'repo' : 'plain', false, t),
       })

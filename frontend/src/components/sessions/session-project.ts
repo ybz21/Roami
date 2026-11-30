@@ -61,21 +61,56 @@ export function useSessionProjects(): Record<string, SessionProject> {
   return useSyncExternalStore(subscribe, () => table, () => table)
 }
 
+export function projectIdForDir(projects: { key: string; dir: string }[], dir?: string | null): string | undefined {
+  const clean = dir?.replace(/\/+$/, '')
+  if (!clean) return undefined
+  let best: { key: string; len: number } | undefined
+  for (const p of projects) {
+    const base = p.dir.replace(/\/+$/, '')
+    if (!base) continue
+    if ((clean === base || clean.startsWith(base + '/')) && (!best || base.length > best.len)) {
+      best = { key: p.key, len: base.length }
+    }
+  }
+  return best?.key
+}
+
 /**
- * 从 `/projects` 与 `/sessions/annotations` 两条现成接口拼归属表。
+ * 从 `/projects` 与 `/sessions/annotations` 以及会话已记录的 `projectKey` 拼归属表。
  *
- * Git 按 repo 匹配，普通目录按已保存 home 的最长前缀匹配；top 只作旧节点兜底。
+ * Git 按 repo 匹配，普通目录按已保存 home 的最长前缀匹配；已落库的 `projectKey` 在 annotations 之前兜底。
  */
 export function buildSessionProjects(
   projects: { key: string; name: string; dir: string; git: boolean; top?: { name: string }[] | null }[],
   annotations: Record<string, any>,
   native: NativeSessionRecord[] = [],
+  sessions: { name: string; projectKey?: string; cwd?: string; worktree?: string; branch?: string }[] = [],
 ): Record<string, SessionProject> {
+  const byKey = new Map<string, { key: string; name: string; dir: string }>()
   const byDir = new Map<string, { key: string; name: string; dir: string }>()
-  for (const p of projects) if (p.git) byDir.set(p.dir, { key: p.key, name: p.name, dir: p.dir })
+  for (const p of projects) {
+    const entry = { key: p.key, name: p.name, dir: p.dir }
+    byKey.set(p.key, entry)
+    if (p.git) byDir.set(p.dir, entry)
+  }
 
   const out: Record<string, SessionProject> = {}
+  // 1. 持久化 projectKey 优先（与后端 /sessions/overview 一致），annotations 只补同项目的 branch/worktree
+  for (const s of sessions) {
+    if (!s.projectKey) continue
+    const project = byKey.get(s.projectKey)
+    if (!project) continue
+    const primary = (annotations?.[s.name] as any)?.primary
+    const sameRepo = primary?.repo && primary.repo === project.dir
+    out[s.name] = {
+      ...project,
+      branch: s.branch || (sameRepo ? primary.branch || undefined : undefined),
+      worktree: s.worktree || (sameRepo ? primary.worktree || undefined : undefined),
+    }
+  }
+  // 2. 无持久化 projectKey 的会话按 annotations（git repo 或非 git home 前缀）归属
   for (const [session, ann] of Object.entries(annotations || {})) {
+    if (out[session]) continue
     const primary = (ann as any)?.primary
     const hit = primary?.repo && byDir.get(primary.repo)
     // worktree 绝对路径就是任务的 key（22 设计 §3.2）：annotation 里本来就带着，多抄一个字段
@@ -85,6 +120,13 @@ export function buildSessionProjects(
       const project = projects.filter(p => !p.git && (home === p.dir.replace(/\/+$/, '') || home.startsWith(p.dir.replace(/\/+$/, '') + '/'))).sort((a, b) => b.dir.length - a.dir.length)[0]
       if (project) out[session] = { key: project.key, name: project.name, dir: project.dir }
     }
+  }
+  // 3. 仍无归属的会话（例如乐观创建仅带 cwd）按路径前缀兜底
+  for (const s of sessions) {
+    if (out[s.name]) continue
+    const key = projectIdForDir(projects, s.worktree || s.cwd)
+    const project = key ? byKey.get(key) : undefined
+    if (project) out[s.name] = { ...project, branch: s.branch || undefined, worktree: s.worktree || undefined }
   }
   // 非 git 项目兜底：已经有归属的不覆盖（annotation 比 top 名单准）
   for (const p of projects) {

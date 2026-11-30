@@ -65,9 +65,10 @@ func (s *Store) Dormant() []DormantSession {
 
 // DormantLedger reads unrestored restart records across all epochs.
 func DormantLedger(ctx context.Context, db *sql.DB) ([]Row, error) {
-	rows, err := db.QueryContext(ctx, `SELECT d.id, COALESCE(d.created_at,''), COALESCE(d.initial_cwd,''),
+	rows, err := db.QueryContext(ctx, `SELECT d.id, COALESCE(d.parent_id,''), COALESCE(d.created_by,''),
+		COALESCE(d.created_at,''), COALESCE(d.initial_cwd,''),
 		COALESCE(d.died_at,''), COALESCE(d.label,''), COALESCE(d.home_dir,''),
-		COALESCE(d.repo_root,''), COALESCE(d.agent_session_uuid,''), COALESCE(d.agent_kind,''),
+		COALESCE(d.repo_root,''), COALESCE(d.project_id,''), COALESCE(d.agent_session_uuid,''), COALESCE(d.agent_kind,''),
 		COALESCE(NULLIF(d.backend,''),'tmux'), COALESCE(d.host_instance_id,''), COALESCE(d.boot_id,'')
 		FROM sessions d WHERE `+dormantPredicate+`
 		AND NOT EXISTS (SELECT 1 FROM sessions r WHERE r.restored_from = d.id)
@@ -78,8 +79,8 @@ func DormantLedger(ctx context.Context, db *sql.DB) ([]Row, error) {
 	var candidates []Row
 	for rows.Next() {
 		r := Row{Status: "dead", DiedReason: "host-restart"}
-		if err := rows.Scan(&r.Session, &r.CreatedAt, &r.InitialCwd, &r.DiedAt,
-			&r.Label, &r.Home, &r.RepoRoot, &r.AgentUUID, &r.AgentKind,
+		if err := rows.Scan(&r.Session, &r.Parent, &r.CreatedBy, &r.CreatedAt, &r.InitialCwd, &r.DiedAt,
+			&r.Label, &r.Home, &r.RepoRoot, &r.ProjectID, &r.AgentUUID, &r.AgentKind,
 			&r.Backend, &r.HostInstanceID, &r.BootID); err != nil {
 			rows.Close()
 			return nil, err
@@ -110,17 +111,27 @@ func (s *Store) RecordRevival(source Row, session, dir, label string, started ti
 	}
 	createdAt := started.Format(time.RFC3339)
 	now := s.Now().Format(time.RFC3339)
+	parent := source.Parent
+	for depth := 0; parent != "" && depth < 16; depth++ {
+		next, err := s.RestoredAs(parent)
+		if err != nil || next == "" || next == parent || next == session {
+			break
+		}
+		parent = next
+	}
 	result, err := db.Exec(`INSERT INTO sessions
-		(id,created_by,created_at,last_seen,initial_cwd,home_dir,repo_root,label,
+		(id,parent_id,created_by,created_at,last_seen,initial_cwd,home_dir,repo_root,project_id,label,
 		 agent_kind,restored_from,backend,tmux_id,tmux_epoch)
-		VALUES(?,'revive',?,?,?,?,?,?,?,?,'tmux',?,?)
+		VALUES(?,NULLIF(?,''),'revive',?,?,?,?,?,NULLIF(?,''),?,?,?,'tmux',?,?)
 		ON CONFLICT(id) DO UPDATE SET
+			parent_id=COALESCE(NULLIF(sessions.parent_id,''),excluded.parent_id),
 			created_by=excluded.created_by,
 			created_at=excluded.created_at,
 			last_seen=COALESCE(NULLIF(sessions.last_seen,''),excluded.last_seen),
 			initial_cwd=excluded.initial_cwd,
 			home_dir=COALESCE(NULLIF(sessions.home_dir,''),excluded.home_dir),
 			repo_root=COALESCE(NULLIF(sessions.repo_root,''),excluded.repo_root),
+			project_id=COALESCE(NULLIF(sessions.project_id,''),excluded.project_id),
 			label=COALESCE(NULLIF(sessions.label,''),excluded.label),
 			agent_kind=COALESCE(NULLIF(sessions.agent_kind,''),excluded.agent_kind),
 			restored_from=excluded.restored_from,
@@ -136,7 +147,7 @@ func (s *Store) RecordRevival(source Row, session, dir, label string, started ti
 			AND julianday(sessions.created_at)>=julianday(excluded.created_at)
 			AND (COALESCE(sessions.tmux_id,'')='' OR
 				(sessions.tmux_id=excluded.tmux_id AND sessions.tmux_epoch=excluded.tmux_epoch))`,
-		session, createdAt, now, dir, dir, source.RepoRoot, label, source.AgentKind,
+		session, parent, createdAt, now, dir, dir, source.RepoRoot, source.ProjectID, label, source.AgentKind,
 		source.Session, tmuxID, epoch)
 	if err != nil {
 		return err
@@ -144,6 +155,10 @@ func (s *Store) RecordRevival(source Row, session, dir, label string, started ti
 	n, err := result.RowsAffected()
 	if err == nil && n != 1 {
 		return fmt.Errorf("恢复会话 %s 的台账标识冲突", session)
+	}
+	if err == nil && source.Session != "" && source.Session != session {
+		_, _ = db.Exec(`UPDATE sessions SET parent_id=? WHERE parent_id=? AND id<>? AND status='live'`,
+			session, source.Session, session)
 	}
 	return err
 }

@@ -89,8 +89,9 @@ type sessListItem struct {
 	Mem *sessMem `json:"mem,omitempty"`
 	// Dir/Repo 只有 dormant 会话带：它们没有 tmux 句柄，Annotations 那条归属路走不通，
 	// 只能靠台账里记下的目录。少了这一步，重启后所有会话都掉进「散会话」。
-	Dir  string `json:"dir,omitempty"`
-	Repo string `json:"repo,omitempty"`
+	Dir       string `json:"dir,omitempty"`
+	Repo      string `json:"repo,omitempty"`
+	ProjectID string `json:"project_id,omitempty"`
 }
 
 // sessMem 会话内存画像，原样从 roami session ls --json 透传给前端。
@@ -154,6 +155,56 @@ func (a *API) noteArchived(key string, e project.Entry, roamWts, sessions int) b
 		a.Projects.SetArchived(key, 0)
 	}
 	return idle
+}
+
+type projectCatalogItem struct {
+	Key          string `json:"key"`
+	Name         string `json:"name"`
+	Dir          string `json:"dir"`
+	Git          bool   `json:"git"`
+	Pinned       bool   `json:"pinned"`
+	DefaultAgent string `json:"defaultAgent,omitempty"`
+	DefaultBase  string `json:"defaultBase,omitempty"`
+	FirstSeen    int64  `json:"firstSeen"`
+	Archived     bool   `json:"archived,omitempty"`
+}
+
+func hasGitMarker(dir string) bool {
+	if dir == "" {
+		return false
+	}
+	_, err := os.Stat(filepath.Join(dir, ".git"))
+	return err == nil
+}
+
+// ProjectsCatalog GET /projects/catalog — fast DB/in-memory project list without git or tmux probes.
+func (a *API) ProjectsCatalog(c *gin.Context) {
+	entries := a.Projects.Entries()
+	list := make([]projectCatalogItem, 0, len(entries))
+	for key, e := range entries {
+		name := e.DisplayName
+		if name == "" {
+			name = filepath.Base(e.Dir)
+		}
+		list = append(list, projectCatalogItem{
+			Key:          key,
+			Name:         name,
+			Dir:          e.Dir,
+			Git:          hasGitMarker(e.Dir),
+			Pinned:       e.Pinned,
+			DefaultAgent: e.DefaultAgent,
+			DefaultBase:  e.DefaultBase,
+			FirstSeen:    e.FirstSeen,
+			Archived:     e.ArchivedAt != 0,
+		})
+	}
+	sort.Slice(list, func(i, j int) bool {
+		if list[i].Pinned != list[j].Pinned {
+			return list[i].Pinned
+		}
+		return list[i].Name < list[j].Name
+	})
+	c.JSON(http.StatusOK, gin.H{"data": gin.H{"projects": list}})
 }
 
 func (a *API) ProjectsList(c *gin.Context) {
@@ -408,6 +459,9 @@ preload:
 				branch = an.Primary.Branch
 			}
 			addSession(&p, &top, s.Name, s.Label, rawInt(s.Attached) > 0, a.Live.sessionActivity(s), branch, an.Primary.Linked, an.Dormant)
+			if s.ProjectID != key {
+				a.persistSessionProject(s.Name, key)
+			}
 		}
 		if p.Sessions > 0 {
 			apply(func() { a.Projects.NoteSessions(key) })
@@ -452,6 +506,9 @@ preload:
 			if best >= 0 {
 				ng := nonGit[best]
 				addSession(ng.p, &tops[best], s.Name, s.Label, rawInt(s.Attached) > 0, a.Live.sessionActivity(s), "", false, ann[s.Name] != nil && ann[s.Name].Dormant)
+				if s.ProjectID != ng.key {
+					a.persistSessionProject(s.Name, ng.key)
+				}
 			}
 		}
 		for i, ng := range nonGit {

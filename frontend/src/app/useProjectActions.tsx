@@ -15,7 +15,7 @@ import RenameSessionModal from '../components/sessions/RenameSessionModal'
 import { TaskComposer } from '../components/sessions/TaskComposer'
 import { useSessionCloser } from '../components/sessions/session-closer'
 import { sessionLabel } from '../components/sessions/session-label'
-import { sessionProject } from '../components/sessions/session-project'
+import { projectIdForDir, sessionProject } from '../components/sessions/session-project'
 import { isLooseTask, looseSessionOf, type TaskKey } from '../components/sessions/task-key'
 import { firstSessionOf, taskPathOf } from '../components/shell/ProjectTree'
 import { lastTabOf } from '../components/shell/task-last-tab'
@@ -92,8 +92,9 @@ export function useProjectActions({ data, directory, workspace, runtime, isMobil
     nameOf: (p) => prefs.taskNames?.[p] || undefined,
     agentOf: (n) => agentKinds[n],
     sessionsLoaded: sessListLoaded,
+    projectsLoaded: directory.projectsLoaded || directory.projectsError,
     nameOfId: (id) => sessIds?.byId[id],
-  }), [treeSrc, sessList, agentKinds, projTable, prefs.taskNames, sessIds, sessListLoaded])
+  }), [treeSrc, sessList, agentKinds, projTable, prefs.taskNames, sessIds, sessListLoaded, directory.projectsLoaded, directory.projectsError])
 
   const onTreeTask = (key: TaskKey) => {
     const open = terms.filter((n) => keyOf(n) === key)
@@ -124,8 +125,9 @@ export function useProjectActions({ data, directory, workspace, runtime, isMobil
     try {
       const candidate = parentArg || tree.projects.flatMap(project => project.tasks).find(task => task.path === dir)?.sessions.find(session => !session.dormant)?.name
       const parent = candidate && !nativeSessionId(candidate) ? candidate : undefined
+      const projectId = projectIdForDir(treeSrcRef.current.projects, dir) || (parent ? sessionProject(parent)?.key : undefined)
       const op = await submitLifecycle('create', {
-        dir, parent,
+        dir, ...(projectId ? { projectId } : {}), parent,
         launch: lifecycleLaunchIntent(kind === 'shell' ? 'none' : kind, prefs, '', 'plain', false, t),
       })
       const actual = op.resourceId
@@ -184,7 +186,8 @@ export function useProjectActions({ data, directory, workspace, runtime, isMobil
     <Select id="new-task-project" className="tt-project-task-select" value={newTaskDir} onChange={setNewTaskDir}
       classNames={isMobile ? { popup: { root: 'tt-project-task-options' } } : undefined} optionLabelProp="projectName"
       options={treeSrc.projects.map(p => ({ value: p.dir, projectName: p.name, label: isMobile ? p.name : <span>{p.name} <span className="tt-project-task-path">{p.dir}</span></span> }))} />
-    <TaskComposer dir={newTaskDir} isGit={treeSrc.projects.find(p => p.dir === newTaskDir)?.git !== false}
+    <TaskComposer dir={newTaskDir} projectId={treeSrc.projects.find(p => p.dir === newTaskDir)?.key}
+      isGit={treeSrc.projects.find(p => p.dir === newTaskDir)?.git !== false}
       allowNative openTerm={workspace.openTerm} onCreated={() => { directory.refresh(); closeTaskForm() }} autoFocus={!isMobile} />
   </>
   const dialogs = <>

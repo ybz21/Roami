@@ -70,18 +70,29 @@ func (a *API) forkNativeSession(ctx context.Context, parent, label, dir string) 
 	rt := lifecycleRuntime(ctx)
 	meta := sessmeta.New(rt.HomeDir)
 	meta.DataDir = rt.DataDir
+	repoRoot := ""
+	if dir != "" {
+		if repo, err := a.WT.ResolveRepo(ctx, dir); err == nil {
+			repoRoot = repo.Root
+		}
+	}
+	projectID := a.resolveSessionProjectID("", dir, repoRoot)
 	_ = meta.Put(sessmeta.Row{
 		Session:        ref.SessionID,
 		Label:          strings.TrimSpace(label),
 		Parent:         parent,
 		CreatedBy:      "fork",
 		InitialCwd:     dir,
+		ProjectID:      projectID,
 		Backend:        string(sessionbackend.BackendNative),
 		HostInstanceID: ref.HostInstanceID,
 	})
 	if dir != "" {
-		if repo, err := a.WT.ResolveRepo(ctx, dir); err == nil {
-			_ = meta.SetHome(ref.SessionID, dir, repo.Root)
+		if repoRoot != "" {
+			_ = meta.SetHome(ref.SessionID, dir, repoRoot)
+		}
+		if projectID != "" {
+			_ = meta.SetProject(ref.SessionID, projectID)
 		}
 		a.WT.BindSessionHome(ref.SessionID, dir)
 	}

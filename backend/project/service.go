@@ -417,6 +417,48 @@ func (s *Store) Dir(key string) (string, bool) {
 	return s.repos[k].Dir, true
 }
 
+// MatchDir resolves a session's directory or git repo root to a registered project ID.
+// Exact repoRoot match wins; otherwise exact or longest-prefix dir match wins.
+func (s *Store) MatchDir(dir, repoRoot string) (string, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if repo := cleanPath(repoRoot); repo != "" {
+		if id, ok := s.byDir[repo]; ok {
+			return id, true
+		}
+	}
+	clean := cleanPath(dir)
+	if clean == "" {
+		return "", false
+	}
+	if id, ok := s.byDir[clean]; ok {
+		return id, true
+	}
+	bestID, bestLen := "", -1
+	sep := string(filepath.Separator)
+	for id, e := range s.repos {
+		base := cleanPath(e.Dir)
+		if base == "" {
+			continue
+		}
+		if strings.HasPrefix(clean, base+sep) && len(base) > bestLen {
+			bestID, bestLen = id, len(base)
+		}
+	}
+	if bestID != "" {
+		return bestID, true
+	}
+	return "", false
+}
+
+func cleanPath(p string) string {
+	p = strings.TrimSpace(p)
+	if p == "" {
+		return ""
+	}
+	return filepath.Clean(p)
+}
+
 // SetPrefs 原子改偏好；key 不在册返回 false。
 func (s *Store) SetPrefs(key string, patch func(*Prefs)) bool {
 	s.mu.Lock()

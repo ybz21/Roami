@@ -265,7 +265,8 @@ func (a *API) resolveSession(token string) string {
 // 节点带 parent/children，供 W2 父子分组）；缺省平铺（兼容旧调用方）。
 func (a *API) Sessions(c *gin.Context) {
 	transform := func(raw []byte) []byte {
-		return a.Live.projectSessionActivity(a.mergeNativeSessionsJSON(c.Request.Context(), raw))
+		merged := a.mergeNativeSessionsJSON(c.Request.Context(), raw)
+		return a.enrichSessionLedgerJSON(a.Live.projectSessionActivity(merged))
 	}
 	if c.Query("tree") == "1" {
 		a.writeCLIJSON(c, transform, "ls", "--tree", "--json")
@@ -275,8 +276,9 @@ func (a *API) Sessions(c *gin.Context) {
 }
 func (a *API) NewSession(c *gin.Context) {
 	var b struct {
-		Name string `json:"name"`
-		Dir  string `json:"dir"`
+		Name      string `json:"name"`
+		Dir       string `json:"dir"`
+		ProjectID string `json:"projectId"`
 	}
 	if err := c.ShouldBindJSON(&b); err != nil || b.Name == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_REQUEST"}})
@@ -291,7 +293,9 @@ func (a *API) NewSession(c *gin.Context) {
 	}
 	// 在哪个目录建的，就永远属于那个项目——之后终端里 cd 去哪都不改归属。
 	// （不等轮询采样才钉：新会话头几秒就 cd 走的话会钉错。）
-	a.WT.BindSessionHome(sess, strings.TrimSpace(b.Dir))
+	dir := strings.TrimSpace(b.Dir)
+	a.WT.BindSessionHome(sess, dir)
+	a.recordSessionProject(sess, a.resolveSessionProjectID(b.ProjectID, dir, ""))
 	c.JSON(http.StatusOK, gin.H{"data": sess, "name": sess, "label": strings.TrimSpace(b.Name)})
 }
 

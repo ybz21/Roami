@@ -233,6 +233,7 @@ func New(cfg Config) *gin.Engine {
 
 		// ── 项目（08：项目=git 仓库，一等存储对象 + 读模型聚合）──
 		g.GET("/projects", h.ProjectsList)                  // 列表聚合（发现通道读时收敛）
+		g.GET("/projects/catalog", h.ProjectsCatalog)       // 轻量台账列表（纯库/内存，零 git 扫描）
 		g.POST("/projects", h.ProjectCreate)                // 显式创建（origin=user，不自动退场）
 		g.DELETE("/projects/:key", h.ProjectDelete)         // 显式移除（纯台账，不动目录/会话）
 		g.GET("/projects/:key/activity", h.ProjectActivity) // 活动流（全部分支近 30 天）

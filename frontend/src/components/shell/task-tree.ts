@@ -75,6 +75,8 @@ export function buildTaskTree(o: {
   nameOf?: (path: string) => string | undefined
   /** /sessions 已经回来过一轮：此后 sessions 就是「在」的全集，worktree 里多出来的名字都是已经没了的 */
   sessionsLoaded?: boolean
+  /** 项目目录是否已加载过至少一轮：未加载且项目表为空时不把会话提前归入散会话，避免首次加载闪烁 */
+  projectsLoaded?: boolean
   /** 会话 id → 会话名。互审陪跑叫 `<被审会话id>-review`，靠它把 id 还原成人看得懂的那个 */
   nameOfId?: (id: string) => string | undefined
 }): TaskTree {
@@ -119,6 +121,9 @@ export function buildTaskTree(o: {
   // 比那点整洁值钱。已经关掉的会话在快照里本来就是活的、不带这个标，照滤不误。
   const live = o.sessionsLoaded ? new Set(o.sessions.map((s) => s.name)) : null
   const alive = (n: string, dormant?: boolean) => !live || dormant || live.has(n)
+  const sessionProjectKey = new Map<string, string>()
+  for (const s of o.sessions) if (s.projectKey) sessionProjectKey.set(s.name, s.projectKey)
+  const ownerOf = (name: string) => sessionProjectKey.get(name) || o.placement?.[name]?.key
 
   const placed = new Set<string>()
   const projects: TreeProject[] = o.projects.map((p) => {
@@ -126,7 +131,11 @@ export function buildTaskTree(o: {
     for (const wt of o.worktrees[p.key] || []) {
       // worktree 带来的会话列表是**另一条来源**（不是 /sessions），基础设施会话得在这里
       // 再滤一遍——上一版只滤了 /sessions，于是 _ttmux-plugind 照样从这条路挂进任务里。
-      const names = (wt.sessions || []).filter((s) => s.session && !isInfraSession(s.session) && alive(s.session, s.dormant) && (!o.placement?.[s.session] || o.placement[s.session].key === p.key)).map((s) => s.session)
+      const names = (wt.sessions || []).filter((s) => {
+        if (!s.session || isInfraSession(s.session) || !alive(s.session, s.dormant)) return false
+        const owner = ownerOf(s.session)
+        return !owner || owner === p.key
+      }).map((s) => s.session)
       // 主仓库检出：有会话才立卡（在仓库根目录开的 claude 也得归到项目下，不能丢进散会话）；
       // 没会话不立——它不是一个可收尾的任务位，每个项目都挂一张空的「main」只会碍事
       if (wt.isMain && names.length === 0) continue
@@ -146,14 +155,15 @@ export function buildTaskTree(o: {
         ...(wt.isMain ? { main: true } : {}),
       })
     }
-    // 刚建的会话：worktree 轮询 60s 一轮还没追上，但 annotation 已经知道它在哪个 worktree——
-    // 先按 annotation 立一个任务位，别让它在「散会话」里闪一下、一分钟后再跳到项目下
+    // 刚建的会话：worktree 轮询 60s 一轮还没追上，但 annotation 或会话自身已带归属——
+    // 先立一个任务位，别让它在「散会话」里闪一下、一分钟后再跳到项目下
     const root = p.dir.replace(/\/+$/, '')
     for (const s of o.sessions) {
       if (placed.has(s.name)) continue
       const pl = o.placement?.[s.name]
-      const wt = pl?.worktree?.replace(/\/+$/, '')
-      if (!pl || pl.key !== p.key || !wt) continue
+      const assigned = s.projectKey || pl?.key
+      const wt = (s.worktree || (pl?.key === assigned ? pl?.worktree : undefined))?.replace(/\/+$/, '')
+      if (!assigned || assigned !== p.key || !wt) continue
       const isMain = wt === root
       placed.add(s.name)
       const hit = tasks.find((x) => x.path.replace(/\/+$/, '') === wt)
@@ -164,7 +174,7 @@ export function buildTaskTree(o: {
         continue
       }
       const ss = [sess(s.name)]
-      tasks.push({ key: taskKeyOf('', wt), name: o.nameOf?.(wt) || ss[0].label, branch: pl.branch || '', path: wt, ahead: 0, unfinished: false, sessions: ss, ...(isMain ? { main: true } : {}) })
+      tasks.push({ key: taskKeyOf('', wt), name: o.nameOf?.(wt) || ss[0].label, branch: pl?.branch || s.branch || '', path: wt, ahead: 0, unfinished: false, sessions: ss, ...(isMain ? { main: true } : {}) })
     }
 
     // 兜底：/projects 自己已经把这些会话算给了这个项目（top/needs 是后端按 cwd 归属出来的，
@@ -173,7 +183,7 @@ export function buildTaskTree(o: {
     // 左树却把它们扔进「散会话」，同一件事两处不一致。以项目页为准。
     const owned = new Set([...(p.top || []), ...(p.needs || [])].map((x) => x.name))
     for (const s of o.sessions) {
-      const assigned = o.placement?.[s.name]?.key || s.projectKey
+      const assigned = s.projectKey || o.placement?.[s.name]?.key
       if (placed.has(s.name) || (assigned ? assigned !== p.key : !owned.has(s.name)) || isInfraSession(s.name)) continue
       placed.add(s.name)
       const hit = tasks.find((x) => x.path.replace(/\/+$/, '') === root)
@@ -192,7 +202,9 @@ export function buildTaskTree(o: {
     return { key: p.key, name: p.name, dir: p.dir, needs: (p.waiting || 0) + (p.unfinished || 0), tasks }
   })
 
-  const loose = o.sessions.filter((s) => !placed.has(s.name)).map((s) => sess(s.name))
+  const loose = o.projectsLoaded === false && projects.length === 0
+    ? []
+    : o.sessions.filter((s) => !placed.has(s.name)).map((s) => sess(s.name))
 
   // ── 互审陪跑归位 ────────────────────────────────────────────────────────
   //

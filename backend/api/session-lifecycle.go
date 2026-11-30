@@ -66,6 +66,7 @@ func (a *API) LifecycleAccept(c *gin.Context) {
 			return
 		}
 		b.Intent.Dir = filepath.Clean(b.Intent.Dir)
+		b.Intent.ProjectID = a.resolveSessionProjectID(b.Intent.ProjectID, b.Intent.Dir, "")
 		if b.Intent.Parent != "" {
 			if !id.Valid(b.Intent.Parent) {
 				c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_REQUEST"}})

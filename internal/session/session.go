@@ -42,6 +42,8 @@ type sessionInfo struct {
 	// 项目归属算不出来（Annotations 那条路只认活会话），只能靠这一列——
 	// 少了它，重启后所有会话都掉进「散会话·不属于任何项目」。
 	Repo string `json:"repo,omitempty"`
+	// ProjectID 所属项目 ID（来自 sessions.project_id）。
+	ProjectID string `json:"project_id,omitempty"`
 	// Mem 这个会话此刻吃了多少（字节）。休眠会话没有进程，恒为 nil。
 	Mem *memInfo `json:"mem,omitempty"`
 	// 平铺与树形列表共用父子关系，供客户端按真实来历组织会话。

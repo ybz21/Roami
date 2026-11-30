@@ -14,7 +14,7 @@ export type ReviewIntent = { agent: string; command: string; trigger: 'submit' |
 
 export type LifecycleIntent = {
   review?: ReviewIntent
-  name?: string; task?: string; dir?: string; parent?: string; worktree?: boolean; branch?: string; base?: string; remote?: string; existing?: boolean
+  name?: string; task?: string; dir?: string; projectId?: string; parent?: string; worktree?: boolean; branch?: string; base?: string; remote?: string; existing?: boolean
   mode?: 'keep' | 'merge' | 'discard'; path?: string; snapshot?: string; sessionIdentity?: string; strategy?: string; keepBranch?: boolean
   launch?: { command: string; agent: string; nodeCommand?: boolean; task: string; preamble: string; taskHeading: string; setupHeading: string; fileBase: string; autoReview: boolean }
 }

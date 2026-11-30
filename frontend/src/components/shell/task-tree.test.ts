@@ -228,3 +228,48 @@ it('keeps recorded parents through dormant worktree enrichment', () => {
   })
   expect(tree.projects[0].tasks[0].sessions[1].parent).toBe('parent')
 })
+
+it('does not flash sessions as loose before projects catalog has loaded', () => {
+  const tree = buildTaskTree({
+    projects: [],
+    worktrees: {},
+    sessions: [{ name: 's1', label: 'Task', projectKey: 'p1' }],
+    sessionsLoaded: true,
+    projectsLoaded: false,
+  })
+  expect(tree.loose).toEqual([])
+  expect(tree.projects).toEqual([])
+})
+
+it('places sessions with persisted projectKey directly under the project before annotations or worktrees load', () => {
+  const tree = buildTaskTree({
+    projects: [{ key: 'p1', name: 'Roami', dir: '/repo', git: true }],
+    worktrees: {},
+    sessions: [
+      { name: 'creating', label: 'New Task', projectKey: 'p1' },
+      { name: 'in-wt', label: 'WT Task', projectKey: 'p1', worktree: '/repo/.worktrees/a', branch: 'feat/a' },
+      { name: 'standalone', label: 'Loose' },
+    ],
+    sessionsLoaded: true,
+    projectsLoaded: true,
+  })
+  expect(tree.loose.map((s) => s.name)).toEqual(['standalone'])
+  expect(tree.projects[0].tasks.flatMap((t) => t.sessions.map((s) => s.name))).toEqual(['in-wt', 'creating'])
+})
+
+it('prefers persisted session projectKey over a conflicting annotation placement', () => {
+  const tree = buildTaskTree({
+    projects: [
+      { key: 'repo-a', name: 'RepoA', dir: '/repo-a', git: true },
+      { key: 'okr-b', name: 'OkrB', dir: '/okr-b', git: false },
+    ],
+    worktrees: { 'repo-a': [{ path: '/repo-a/.worktrees/w1', branch: 'w1', isMain: false, sessions: [{ session: 'task-1' }] }] },
+    sessions: [{ name: 'task-1', label: 'OKR Task', projectKey: 'okr-b' }],
+    placement: { 'task-1': { key: 'repo-a', worktree: '/repo-a/.worktrees/w1', branch: 'w1' } },
+    sessionsLoaded: true,
+    projectsLoaded: true,
+  })
+  expect(tree.projects[0].tasks.flatMap((t) => t.sessions.map((s) => s.name))).toEqual([])
+  expect(tree.projects[1].tasks.flatMap((t) => t.sessions.map((s) => s.name))).toEqual(['task-1'])
+  expect(tree.loose).toEqual([])
+})

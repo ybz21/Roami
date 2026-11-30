@@ -37,6 +37,7 @@ type Intent struct {
 	Name            string  `json:"name,omitempty"`
 	Task            string  `json:"task,omitempty"`
 	Dir             string  `json:"dir,omitempty"`
+	ProjectID       string  `json:"projectId,omitempty"`
 	Parent          string  `json:"parent,omitempty"`
 	ParentIdentity  string  `json:"parentIdentity,omitempty"`
 	Worktree        bool    `json:"worktree,omitempty"`
@@ -160,6 +161,7 @@ func event(tx *sql.Tx, o Operation) error {
 func (s *Store) Accept(id, resource, key, kind string, intent Intent) (Operation, error) {
 	requestIntent := intent
 	requestIntent.ParentIdentity = ""
+	requestIntent.ProjectID = ""
 	payload, err := json.Marshal(struct {
 		Kind   string
 		Intent Intent
