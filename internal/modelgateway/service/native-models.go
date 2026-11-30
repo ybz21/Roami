@@ -18,10 +18,11 @@ func (s *CatalogStore) modelOptions(catalog ModelCatalog) []agentproviders.Model
 	hidden := modelcatalog.HiddenGatewayMembers(catalog.Models)
 	names := catalog.gatewayNames()
 	for _, model := range catalog.Models {
-		if (model.Aggregate && !model.IsEnabled()) || model.HiddenAtGateway(hidden) {
+		if !model.IsEnabled() || model.HiddenAtGateway(hidden) {
 			continue
 		}
-		models = append(models, agentproviders.ModelOption{ID: names.publicName(model), Name: model.Name})
+		entry := names.published[model.ID]
+		models = append(models, agentproviders.ModelOption{ID: entry.ID, Name: entry.displayName(model)})
 	}
 	return models
 }
@@ -49,13 +50,13 @@ func (s *CatalogStore) defaultModel(catalog ModelCatalog) *CatalogModel {
 	hidden := modelcatalog.HiddenGatewayMembers(catalog.Models)
 	if strings.TrimRight(route.Endpoint, "/") == s.baseURL+"/v1" {
 		model := catalog.findGatewayModel(route.Model)
-		if model != nil && (!model.Aggregate || model.IsEnabled()) && !model.HiddenAtGateway(hidden) {
+		if model != nil && model.IsEnabled() && !model.HiddenAtGateway(hidden) {
 			return model
 		}
 		return nil
 	}
 	for _, model := range catalog.Models {
-		if model.Aggregate || model.HiddenAtGateway(hidden) {
+		if model.Aggregate || !model.IsEnabled() || model.HiddenAtGateway(hidden) {
 			continue
 		}
 		for _, source := range catalog.Sources {

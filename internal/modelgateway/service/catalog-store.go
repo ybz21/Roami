@@ -19,6 +19,8 @@ func openCatalog(l *gatewayState) (*CatalogStore, error) {
 			return nil, catalogError()
 		}
 		s.value = d.Catalog
+		s.value.identity = localGatewayIdentity()
+		s.value.labels = d.Labels
 		s.value.Port = d.Port
 		s.value.LANEnabled = d.LANEnabled
 		s.value.Token = d.Token
@@ -36,7 +38,7 @@ func openCatalog(l *gatewayState) (*CatalogStore, error) {
 		if e != nil {
 			return nil, e
 		}
-		s.value = ModelCatalog{Sources: []ModelSource{}, Models: []CatalogModel{}, Drafts: []CatalogModel{}, Token: token}
+		s.value = ModelCatalog{identity: localGatewayIdentity(), Sources: []ModelSource{}, Models: []CatalogModel{}, Drafts: []CatalogModel{}, Token: token}
 		if route, e := hostroute.Read(l.paths, "main"); e == nil {
 			s.value.Sources = append(s.value.Sources, ModelSource{ID: "existing", Name: route.Endpoint, BaseURL: route.Endpoint, Protocol: "openai-completions", AuthMode: "bearer", APIKey: route.Key})
 			s.value.Models = append(s.value.Models, CatalogModel{ID: "existing-main", Name: route.Model, Protocol: "openai-completions", Strategy: "fixed", Candidates: []ModelCandidate{{"existing", route.Model}}})
@@ -51,6 +53,8 @@ func openCatalog(l *gatewayState) (*CatalogStore, error) {
 	return s, nil
 }
 func (s *CatalogStore) persist(value ModelCatalog) error {
+	value.identity = s.value.identity
+	value.labels = value.publicationLabels()
 	revision, err := randomCatalogID()
 	if err != nil {
 		return err
@@ -60,7 +64,7 @@ func (s *CatalogStore) persist(value ModelCatalog) error {
 	if err := writeCatalogVerificationRevision(s.state.paths.Data, ModelCatalog{}); err != nil {
 		return err
 	}
-	raw, err := json.Marshal(catalogDisk{Catalog: value, Port: value.Port, LANEnabled: value.LANEnabled, Token: value.Token, RolesBackup: value.RolesBackup, AgentKeys: value.AgentKeys, AccessKey: value.AccessKey, AccessKeys: value.AccessKeys})
+	raw, err := json.Marshal(catalogDisk{Catalog: value, Port: value.Port, LANEnabled: value.LANEnabled, Token: value.Token, RolesBackup: value.RolesBackup, AgentKeys: value.AgentKeys, AccessKey: value.AccessKey, AccessKeys: value.AccessKeys, Labels: value.labels})
 	if err != nil {
 		return err
 	}
@@ -77,6 +81,8 @@ func (s *CatalogStore) snapshot() ModelCatalog {
 	raw, _ := json.Marshal(s.value)
 	var v ModelCatalog
 	_ = json.Unmarshal(raw, &v)
+	v.identity = s.value.identity
+	v.labels = s.value.labels
 	// Aggregate member filtering must not become a request cost policy.
 	for _, models := range [][]CatalogModel{v.Models, v.Drafts} {
 		for i := range models {

@@ -13,6 +13,9 @@ async def require_gateway_model(socket, model, *, allow_metered):
     if not socket:
         raise DomainError("MODEL_GATEWAY_REQUIRED", 503)
     transport = httpx.AsyncHTTPTransport(uds=socket, retries=0)
+    params = {"route": model, "enabled": "true"}
+    if not allow_metered:
+        params["free"] = "true"
     try:
         async with (
             httpx.AsyncClient(transport=transport, timeout=5) as client,
@@ -20,7 +23,7 @@ async def require_gateway_model(socket, model, *, allow_metered):
                 "GET",
                 "http://roami-model/v1/model-gateway/models",
                 headers={"X-Roami-Owner": "local"},
-                params={} if allow_metered else {"free": "true"},
+                params=params,
             ) as response,
         ):
             response.raise_for_status()
@@ -34,7 +37,14 @@ async def require_gateway_model(socket, model, *, allow_metered):
         raise DomainError("MODEL_PROVIDER_UNAVAILABLE", 502) from None
     if not isinstance(entries, list):
         raise DomainError("MODEL_PROVIDER_UNAVAILABLE", 502)
-    row = next((item for item in entries if isinstance(item, dict) and item.get("id") == model), {})
+    row = next(
+        (
+            item
+            for item in entries
+            if isinstance(item, dict) and model in (item.get("id"), item.get("gatewayModelId"))
+        ),
+        {},
+    )
     if (
         row.get("enabled") is not True
         or row.get("configured") is not True

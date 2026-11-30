@@ -98,6 +98,10 @@ func TestNativeAgentDefaultsAndCompleteModelCatalogs(t *testing.T) {
 			if w = requestWithKey(h, s.credential(kind), path, payload); w.Code != 200 || got != "fixture" {
 				t.Fatalf("default forwarding: %d %s", w.Code, w.Body)
 			}
+			qualified := strings.Replace(payload, gatewayDefaultModel, s.value.identity.defaultName(), 1)
+			if w = requestWithKey(h, s.credential(kind), path, qualified); w.Code != 200 || got != "fixture" {
+				t.Fatalf("qualified default forwarding: %d %s", w.Code, w.Body)
+			}
 			main("second-route")
 			if w = requestWithKey(h, s.credential(kind), path, payload); w.Code != 200 || got != "second" {
 				t.Fatal("default did not follow main across sources")
@@ -127,7 +131,7 @@ func TestGatewayDefaultAndNativeCatalogRespectAggregateState(t *testing.T) {
 		t.Fatal("enabled group cannot be the gateway default")
 	}
 	options := s.modelOptions(s.value)
-	if len(options) != 3 || options[0].ID != gatewayDefaultModel || options[1].ID != active.ID || options[2].ID != "work/fixture" {
+	if len(options) != 3 || options[0].ID != gatewayDefaultModel || options[1].ID != s.value.identity.Prefix+"/pool/"+active.ID || options[2].ID != s.value.identity.Prefix+"/source/work/fixture" {
 		t.Fatalf("disabled group leaked into native catalog: %+v", options)
 	}
 	for _, kind := range []string{"claude", "codex"} {

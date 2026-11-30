@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>网关目录技术契约</title>
+<nav><a href="index.html">设计首页</a> · <a href="product.html">调用与调度示例</a></nav>
+<h1>网关目录技术契约</h1>
+<h2>部署身份</h2>
+<p>网关进程启动时读取以下环境变量。多节点部署应为每个网关设置唯一且稳定的三段身份。各段统一为小写字母、数字和连字符，最多 24 个字符。</p>
+<table>
+  <thead><tr><th scope="col">变量</th><th scope="col">含义</th><th scope="col">缺省</th></tr></thead>
+  <tbody>
+    <tr><td><code>ROAMI_MODEL_GATEWAY_RACK</code></td><td>机架</td><td><code>local</code></td></tr>
+    <tr><td><code>ROAMI_MODEL_GATEWAY_NODE</code></td><td>节点</td><td>系统主机名</td></tr>
+    <tr><td><code>ROAMI_MODEL_GATEWAY_NAME</code></td><td>网关</td><td><code>gateway</code></td></tr>
+  </tbody>
+</table>
+<h2>模型身份</h2>
+<p>前缀是 <code>roami.gateway/&lt;rack&gt;/&lt;node&gt;/&lt;gateway&gt;</code>。直连模型使用 <code>/source/&lt;source-key&gt;/&lt;upstream-model&gt;</code>，聚合池使用 <code>/pool/&lt;name&gt;</code>。重复来源、过长模型名和其他保存路由使用 <code>/route/…</code>。旧 UUID 源键和路由使用可读名称与短指纹，生成时的标签保存在网关目录。调整展示名或重排路由时，已发布的直连名称仍指向原路由。</p>
+<p>身份配置参与模型 ID。节点迁移后，使用完整 ID 的客户端需从新网关重新发现路由；短别名与保存的路由 ID 继续由本节点解析。Codex 继续读取专用 <code>models[].slug</code> 目录，Claude 的发现 ID 保留 <code>roami-claude/</code> 客户端前缀。</p>
+<h2>目录与准入</h2>
+<p>公开列表保留 <code>object</code> 和 <code>data</code>，顶层 <code>roami</code> 给出机架、节点、网关和完整前缀。模型行的 <code>roami</code> 提供路由类型、可用请求协议、单源信息、聚合策略、计费分类、能力证据和已有的上下文数据。聚合池的 <code>min_known_context_tokens</code> 是已观测成员的最小值，任务的实际可用成员仍由调用准入决定。</p>
+<p>Unix 管理目录保留保存的 <code>id</code> 和目录修订号，同时返回可调用的 <code>gatewayModelId</code>。它接受 <code>enabled</code>、<code>route</code>、<code>free</code>、<code>capability</code> 等查询条件。默认目录读取现有缓存，按路由刷新只访问该路由所需的模型源。</p>
+<p>公开响应仅列出启用且可见的路由。Go 网关按保存配置、调用身份和当前成本政策完成准入、选路、重试和结算。</p>
+</html>

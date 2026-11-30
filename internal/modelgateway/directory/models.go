@@ -17,10 +17,15 @@ type CapabilityFact struct {
 type Row struct {
 	ID               string                    `json:"id"`
 	Name             string                    `json:"name"`
+	GatewayModelID   string                    `json:"gatewayModelId,omitempty"`
+	SourceKey        string                    `json:"sourceKey,omitempty"`
 	GatewayAlias     string                    `json:"gatewayAlias,omitempty"`
 	GatewayHidden    bool                      `json:"gatewayHidden,omitempty"`
 	Kind             string                    `json:"kind"`
 	Protocol         string                    `json:"protocol"`
+	Strategy         string                    `json:"strategy,omitempty"`
+	RequiresTools    bool                      `json:"requiresTools,omitempty"`
+	MinimumContext   int                       `json:"minimumContextTokens,omitempty"`
 	Configured       bool                      `json:"configured"`
 	Enabled          bool                      `json:"enabled"`
 	FreeOnly         bool                      `json:"freeOnly"`
@@ -140,6 +145,7 @@ func Build(models []catalog.CatalogModel, sources []catalog.ModelSource, details
 		}
 		entry := Row{ID: model.ID, Name: model.Name, Kind: kind, Protocol: model.Protocol, Configured: true, Enabled: model.IsEnabled(), FreeOnly: model.FreeOnly, Pricing: "unknown", Capabilities: unknownCapabilities(), Candidates: model.Candidates}
 		entry.GatewayAlias, entry.GatewayHidden = model.GatewayAlias, model.HiddenAtGateway(hidden)
+		entry.Strategy, entry.RequiresTools, entry.MinimumContext = model.Strategy, model.RequireTools, model.MinContext
 		if model.Aggregate {
 			entry.MinKnownContext = minKnownContext(model, 0)
 		}

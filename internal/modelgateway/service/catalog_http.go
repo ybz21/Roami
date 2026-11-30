@@ -83,8 +83,9 @@ func (h *Handler) catalogManagement(w http.ResponseWriter, r *http.Request) bool
 			err = errors.New("MODEL_CATALOG_CHANGED")
 			break
 		}
-		model := s.value.findGatewayModel(input.Model)
-		if input.Model == gatewayDefaultModel && catalogProtocol(input.Kind, "openai-completions") && input.SourceID == "" && input.UpstreamModel == "" {
+		requested := s.value.catalogModelID(input.Kind, input.Model)
+		model := s.value.findGatewayModel(requested)
+		if requested == gatewayDefaultModel && catalogProtocol(input.Kind, "openai-completions") && input.SourceID == "" && input.UpstreamModel == "" {
 			model = s.defaultModel(s.value)
 		}
 		created := false
@@ -122,7 +123,7 @@ func (h *Handler) catalogManagement(w http.ResponseWriter, r *http.Request) bool
 				created = true
 			}
 		}
-		if model == nil || model.HiddenAtGateway(modelcatalog.HiddenGatewayMembers(s.value.Models)) || input.SourceID != "" && !(model.Aggregate && input.SourceID == groupSource || !model.Aggregate && model.Candidates[0].SourceID == input.SourceID) {
+		if model == nil || !model.IsEnabled() || model.HiddenAtGateway(modelcatalog.HiddenGatewayMembers(s.value.Models)) || input.SourceID != "" && !(model.Aggregate && input.SourceID == groupSource || !model.Aggregate && model.Candidates[0].SourceID == input.SourceID) {
 			err = catalogError()
 			break
 		}
@@ -166,18 +167,19 @@ func (h *Handler) catalogManagement(w http.ResponseWriter, r *http.Request) bool
 		if input.Kind == "claude" {
 			authMode = "bearer"
 		}
-		selectedModel := s.value.gatewayNames().publicName(*model)
+		published := s.value.gatewayNames().published[model.ID]
+		selectedModel := published.ID
 		if input.Kind == "claude" {
 			selectedModel = claudeModelPrefix + selectedModel
 		}
-		if input.Model == gatewayDefaultModel {
+		if requested == gatewayDefaultModel {
 			selectedModel = gatewayDefaultModel
 		}
 		var options []agentproviders.ModelOption
 		if input.Kind == "pi" || input.Kind == "opencode" {
 			options = s.modelOptions(s.value)
 		}
-		profile, e := s.agents.Save(r.Context(), input.Kind, profileID, agentproviders.ProfileInput{Name: "Roami Gateway", BaseURL: base, Model: selectedModel, ModelName: model.Name, Protocol: protocol, AuthMode: authMode, APIKey: &key, Models: options})
+		profile, e := s.agents.Save(r.Context(), input.Kind, profileID, agentproviders.ProfileInput{Name: "Roami Gateway", BaseURL: base, Model: selectedModel, ModelName: published.displayName(*model), Protocol: protocol, AuthMode: authMode, APIKey: &key, Models: options})
 		if e != nil {
 			err = e
 			break

@@ -142,6 +142,7 @@ func contextRouteSources(catalog ModelCatalog, routes []string) []ModelSource {
 		models[model.ID] = model
 	}
 	hidden := modelcatalog.HiddenGatewayMembers(catalog.Models)
+	names := catalog.gatewayNames()
 	visited, sourceIDs := map[string]bool{}, map[string]bool{}
 	var visit func(CatalogModel)
 	visit = func(model CatalogModel) {
@@ -160,8 +161,8 @@ func contextRouteSources(catalog ModelCatalog, routes []string) []ModelSource {
 		}
 	}
 	for _, route := range routes {
-		if model, exists := models[route]; exists && !model.HiddenAtGateway(hidden) {
-			visit(model)
+		if model := names.find(catalog.Models, route); model != nil && !model.HiddenAtGateway(hidden) {
+			visit(*model)
 		}
 	}
 	sources := make([]ModelSource, 0, len(sourceIDs))
@@ -227,9 +228,19 @@ func (h *Handler) modelDirectoryManagement(w http.ResponseWriter, r *http.Reques
 	catalog := s.snapshot()
 	s.mu.Unlock()
 	query := r.URL.Query()
+	names := catalog.gatewayNames()
+	requested := query.Get("route")
+	var selected *CatalogModel
+	if requested != "" {
+		selected = names.find(catalog.Models, requested)
+	}
 	failures := []string{}
 	if query.Get("refresh") == "true" {
-		failures = h.refreshModelDirectory(r.Context(), catalog.Revision, catalog.Sources, true)
+		sources := catalog.Sources
+		if requested != "" {
+			sources = contextRouteSources(catalog, []string{requested})
+		}
+		failures = h.refreshModelDirectory(r.Context(), catalog.Revision, sources, true)
 	} else if routes := query["contextRoute"]; len(routes) != 0 {
 		failures = h.refreshModelDirectory(r.Context(), catalog.Revision, contextRouteSources(catalog, routes), false)
 	}
@@ -237,7 +248,13 @@ func (h *Handler) modelDirectoryManagement(w http.ResponseWriter, r *http.Reques
 	filtered := []directory.Row{}
 	includeHidden := query.Get("includeHidden") == "true"
 	for _, row := range rows {
+		if requested != "" && (selected == nil || !row.Configured || row.ID != selected.ID) {
+			continue
+		}
 		if row.GatewayHidden && !includeHidden {
+			continue
+		}
+		if query.Get("enabled") == "true" && (!row.Configured || !row.Enabled) {
 			continue
 		}
 		if query.Get("free") == "true" && !row.FreeOnly && row.Pricing != "confirmed-free" {
@@ -245,6 +262,10 @@ func (h *Handler) modelDirectoryManagement(w http.ResponseWriter, r *http.Reques
 		}
 		if capability := query.Get("capability"); capability != "" && row.Capabilities[capability].Support != "supported" {
 			continue
+		}
+		if row.Configured && row.Enabled && !row.GatewayHidden {
+			route := names.published[row.ID]
+			row.GatewayModelID, row.SourceKey = route.ID, route.Source
 		}
 		filtered = append(filtered, row)
 	}
@@ -255,6 +276,6 @@ func (h *Handler) modelDirectoryManagement(w http.ResponseWriter, r *http.Reques
 		httpapi.Reject(w, 409, "MODEL_CATALOG_CHANGED")
 		return true
 	}
-	httpapi.WriteJSON(w, 200, map[string]any{"data": map[string]any{"revision": catalog.Revision, "models": filtered, "refreshFailures": failures}})
+	httpapi.WriteJSON(w, 200, map[string]any{"data": map[string]any{"revision": catalog.Revision, "gateway": catalog.identity, "models": filtered, "refreshFailures": failures}})
 	return true
 }

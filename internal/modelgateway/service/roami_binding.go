@@ -87,18 +87,19 @@ func (h *Handler) applyRoamiModels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !input.Restore {
-		names := []string{input.Main, input.Worker}
+		names := []*string{&input.Main, &input.Worker}
 		if input.Role != "" {
-			names = []string{input.Model}
+			names = []*string{&input.Model}
 		}
 		hidden := modelcatalog.HiddenGatewayMembers(s.value.Models)
 		for _, name := range names {
-			model := modelcatalog.FindModel(s.value.Models, name)
-			if model == nil || model.HiddenAtGateway(hidden) {
+			model := s.value.findGatewayModel(*name)
+			if model == nil || !model.IsEnabled() || model.HiddenAtGateway(hidden) {
 				s.mu.Unlock()
 				httpapi.Reject(w, 400, "INVALID_MODEL_PROTOCOL")
 				return
 			}
+			*name = model.ID
 		}
 	}
 	backup := s.value.RolesBackup
@@ -195,9 +196,13 @@ func (s *CatalogStore) roamiRolePatch(r *http.Request, catalog ModelCatalog, sel
 		return nil, err
 	}
 	matched := ""
-	for _, candidate := range catalog.Models {
-		if route.Endpoint == s.baseURL+"/v1" && route.Model == candidate.ID {
+	if route.Endpoint == s.baseURL+"/v1" {
+		if candidate := catalog.findGatewayModel(route.Model); candidate != nil {
 			matched = candidate.ID
+		}
+	}
+	for _, candidate := range catalog.Models {
+		if matched != "" {
 			break
 		}
 		if candidate.Strategy != "fixed" || len(candidate.Candidates) != 1 {
