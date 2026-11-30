@@ -356,18 +356,23 @@ func (a *API) readProjects(ctx context.Context, sessionProject string, generatio
 		}
 		p.Git = true
 		roamWts := 0
+		ownershipKnown := true
 		for _, w := range pre.list {
 			if w.IsMain || w.Prunable {
 				continue
 			}
 			p.Worktrees++
-			if !w.External {
+			if w.IdentityUnavailable {
+				ownershipKnown = false
+			} else if !w.External {
 				roamWts++
 				if len(w.Sessions) == 0 {
 					dirty := w.Dirty > 0 || w.Untracked > 0
 					switch {
 					case w.MergedInto != "" && !dirty:
-						p.Cleanable++ // 已合入·零损失：不进「需要你」，项目页一键清（10 §5）
+						if !w.StatusUnavailable {
+							p.Cleanable++
+						}
 					case w.CommittedAhead > 0 || dirty:
 						p.Unfinished++
 					}
@@ -399,12 +404,14 @@ func (a *API) readProjects(ctx context.Context, sessionProject string, generatio
 		// 判的是「有没有过」而不是「此刻有没有」：tmux 随机器重启清零，按当下会话数
 		// 收敛的话，重启后第一次刷新就把全部发现型项目删干净——项目是台账，不该由
 		// 运行时的生死决定存亡。干过活的项目留着（此刻空着只是没开会话）。
-		if catalogObserved && e.Origin != "user" && roamWts == 0 && p.Sessions == 0 && e.LastSessionAt == 0 && !e.Pinned {
+		if catalogObserved && ownershipKnown && e.Origin != "user" && roamWts == 0 && p.Sessions == 0 && e.LastSessionAt == 0 && !e.Pinned {
 			apply(func() { a.Projects.Remove(key) })
 			continue
 		}
 		p.Archived = e.ArchivedAt != 0
-		apply(func() { p.Archived = a.noteArchived(key, e, roamWts, p.Sessions) })
+		if ownershipKnown || roamWts > 0 || p.Sessions > 0 || e.Pinned {
+			apply(func() { p.Archived = a.noteArchived(key, e, roamWts, p.Sessions) })
+		}
 		finish(&p, top)
 	}
 
@@ -500,8 +507,10 @@ func (a *API) ProjectCreate(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "PROJECT_PROVISION_CLONE_UNSUPPORTED"}})
 			return
 		}
+		a.projectList.catalogMu.Lock()
 		receipt, err := a.Projects.Provision(c.Request.Context(), b.ProvisionKey, b.DisplayName, b.BaseDir, b.Dir)
-		a.projectList.invalidate()
+		a.projectList.invalidateCatalogLocked()
+		a.projectList.catalogMu.Unlock()
 		if err != nil {
 			c.JSON(http.StatusConflict, gin.H{"error": gin.H{"code": strings.SplitN(err.Error(), ":", 2)[0]}})
 			return
@@ -555,10 +564,10 @@ func (a *API) ProjectCreate(c *gin.Context) {
 		dir = filepath.Clean(dir)
 		git = false
 	}
-	a.projectList.mu.Lock()
+	a.projectList.catalogMu.Lock()
 	key, created := a.Projects.Add(dir, strings.TrimSpace(b.DisplayName))
-	a.projectList.invalidateLocked()
-	a.projectList.mu.Unlock()
+	a.projectList.invalidateCatalogLocked()
+	a.projectList.catalogMu.Unlock()
 	// 没新建 = 目录归位到了一个已在册的仓库（多半是它的某个 worktree）：把项目名和归位前的目录
 	// 一起告诉前端，让它说清楚「这是 X 的 worktree，已归到 X 下」，而不是「项目已创建」
 	resp := gin.H{"key": key, "dir": dir, "git": git, "created": created}
@@ -627,15 +636,15 @@ func cloneInto(parent context.Context, url, dir string) error {
 // 纯台账操作：从项目列表移除，不动目录/worktree/会话；有会话在跑的仓库
 // 下次聚合会被发现通道重新记入（这是特性——项目列表反映实况）。
 func (a *API) ProjectDelete(c *gin.Context) {
-	a.projectList.mu.Lock()
+	a.projectList.catalogMu.Lock()
 	if _, ok := a.Projects.Dir(c.Param("key")); !ok {
-		a.projectList.mu.Unlock()
+		a.projectList.catalogMu.Unlock()
 		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "UNKNOWN_PROJECT"}})
 		return
 	}
 	a.Projects.Remove(c.Param("key"))
-	a.projectList.invalidateLocked()
-	a.projectList.mu.Unlock()
+	a.projectList.invalidateCatalogLocked()
+	a.projectList.catalogMu.Unlock()
 	c.JSON(http.StatusOK, gin.H{"data": gin.H{"ok": true}})
 }
 
@@ -676,7 +685,7 @@ func (a *API) ProjectPrefs(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_REQUEST"}})
 		return
 	}
-	a.projectList.mu.Lock()
+	a.projectList.catalogMu.Lock()
 	ok := a.Projects.SetPrefs(c.Param("key"), func(p *project.Prefs) {
 		if b.Pinned != nil {
 			p.Pinned = *b.Pinned
@@ -692,9 +701,9 @@ func (a *API) ProjectPrefs(c *gin.Context) {
 		}
 	})
 	if ok {
-		a.projectList.invalidateLocked()
+		a.projectList.invalidateCatalogLocked()
 	}
-	a.projectList.mu.Unlock()
+	a.projectList.catalogMu.Unlock()
 	if !ok {
 		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "UNKNOWN_PROJECT"}})
 		return

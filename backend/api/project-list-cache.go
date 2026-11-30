@@ -15,6 +15,8 @@ const (
 )
 
 type projectListCache struct {
+	// Catalog writes can wait for SQLite while snapshot readers keep using mu.
+	catalogMu  sync.Mutex
 	mu         sync.Mutex
 	generation uint64
 	body       gin.H
@@ -90,12 +92,14 @@ func (a *API) refreshProjects(ctx context.Context, generation uint64, refresh *p
 }
 
 func (c *projectListCache) invalidate() {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.invalidateLocked()
+	c.catalogMu.Lock()
+	defer c.catalogMu.Unlock()
+	c.invalidateCatalogLocked()
 }
 
-func (c *projectListCache) invalidateLocked() {
+func (c *projectListCache) invalidateCatalogLocked() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	c.generation++
 	c.body = nil
 	c.retryAfter = time.Time{}
@@ -114,9 +118,9 @@ func (c *projectListCache) revision() uint64 {
 
 // List reads also maintain the catalog. Fence those writes against explicit changes.
 func (c *projectListCache) apply(ctx context.Context, generation uint64, update func()) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.generation == generation && ctx.Err() == nil {
+	c.catalogMu.Lock()
+	defer c.catalogMu.Unlock()
+	if c.revision() == generation && ctx.Err() == nil {
 		update()
 	}
 }

@@ -231,20 +231,20 @@ func TestProjectListSWRWriteFencesOldRefresh(t *testing.T) {
 	t.Log("rename, pin, delete and worktree creation were visible before the obsolete refresh finished")
 }
 
-func TestProjectListSWRKeepsSnapshotOnGitFailure(t *testing.T) {
+func TestProjectListSWRKeepsSnapshotOnInventoryFailure(t *testing.T) {
 	a, router, repo, _ := projectListFixture(t)
 	git, err := exec.LookPath("git")
 	if err != nil {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	statusMode := filepath.Join(dir, "status-mode")
+	inventoryMode := filepath.Join(dir, "inventory-mode")
 	t.Setenv("ROAMI_TEST_GIT", git)
-	t.Setenv("ROAMI_TEST_STATUS_MODE", statusMode)
+	t.Setenv("ROAMI_TEST_INVENTORY_MODE", inventoryMode)
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	if err := os.WriteFile(filepath.Join(dir, "git"), []byte(`#!/bin/sh
-if [ "$5" = status ] && [ -e "$ROAMI_TEST_STATUS_MODE" ]; then
-	echo "fixture status failure"
+if [ "$5" = worktree ] && [ "$6" = list ] && [ -e "$ROAMI_TEST_INVENTORY_MODE" ]; then
+	echo "fixture inventory failure"
 	exit 42
 fi
 exec "$ROAMI_TEST_GIT" "$@"
@@ -257,7 +257,7 @@ exec "$ROAMI_TEST_GIT" "$@"
 	if w.Code != 200 || !strings.Contains(want, "Fixture") {
 		t.Fatalf("cold list: %d %s", w.Code, w.Body)
 	}
-	if err := os.WriteFile(statusMode, nil, 0600); err != nil {
+	if err := os.WriteFile(inventoryMode, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
 	// Let the repository's own 3s TTL expire so the next aggregation actually reads Git.
@@ -288,7 +288,7 @@ exec "$ROAMI_TEST_GIT" "$@"
 	if w.Code == 200 {
 		t.Fatalf("strict worktree list hid Git failure: %s", w.Body)
 	}
-	if err := os.Remove(statusMode); err != nil {
+	if err := os.Remove(inventoryMode); err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(git, "-C", repo, "worktree", "add", "-b", "external", filepath.Join(t.TempDir(), "new"))
@@ -307,5 +307,5 @@ exec "$ROAMI_TEST_GIT" "$@"
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	t.Log("Git status failure preserved the snapshot; a later refresh observed the new worktree")
+	t.Log("Git inventory failure preserved the snapshot; a later refresh observed the new worktree")
 }

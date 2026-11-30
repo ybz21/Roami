@@ -271,6 +271,9 @@ type Worktree struct {
 	// 三态细化（已提交→已推送→已合入）：Pushed = 当前 HEAD 已落在 origin/<branch>，
 	// 把旧「待收尾」黄条里的「本地已提交未推送」与「已推送待合入」拆开（本地 ref 判定，无网络）。
 	Pushed bool `json:"pushed,omitempty"`
+
+	IdentityUnavailable bool `json:"-"`
+	StatusUnavailable   bool `json:"-"`
 }
 
 // ── Create ───────────────────────────────────────────────
@@ -580,6 +583,11 @@ var mergeSignals = []mergeSignal{
 // List shares 3-second Git snapshots and joins current sessions for each caller.
 func (s *Service) List(ctx context.Context, dir string) ([]Worktree, error) {
 	_, list, err := s.ListWithRepo(ctx, dir)
+	for i := range list {
+		if list[i].StatusUnavailable {
+			list[i].Dirty, list[i].Untracked = 0, 0
+		}
+	}
 	return list, err
 }
 
@@ -593,10 +601,14 @@ func (s *Service) ListWithRepo(ctx context.Context, dir string) (Repo, []Worktre
 		s.mu.Lock()
 		entry := s.cache[repo.CommonDir]
 		if entry == nil || (!entry.at.IsZero() && (entry.err != nil || time.Since(entry.at) >= listCacheTTL)) {
+			var previous []Worktree
+			if entry != nil {
+				previous = entry.data
+			}
 			refreshCtx, cancel := context.WithTimeout(context.Background(), listRefreshTimeout)
 			entry = &listCache{done: make(chan struct{}), cancel: cancel}
 			s.cache[repo.CommonDir] = entry
-			go s.refreshList(refreshCtx, repo, entry)
+			go s.refreshList(refreshCtx, repo, entry, previous)
 		}
 		s.mu.Unlock()
 
@@ -619,13 +631,38 @@ func (s *Service) ListWithRepo(ctx context.Context, dir string) (Repo, []Worktre
 	return repo, nil, ctx.Err()
 }
 
-func (s *Service) refreshList(ctx context.Context, repo Repo, entry *listCache) {
+func (s *Service) refreshList(ctx context.Context, repo Repo, entry *listCache, previous []Worktree) {
 	defer entry.cancel()
 	list, err := s.readList(ctx, repo)
+	if err != nil {
+		list = previous
+	} else {
+		retainWorktreeStatus(list, previous)
+	}
 	s.mu.Lock()
 	entry.at, entry.data, entry.err = time.Now(), list, err
 	close(entry.done)
 	s.mu.Unlock()
+}
+
+// Project counts can retain a failed observation for the same checkout and tip.
+func retainWorktreeStatus(list, previous []Worktree) {
+	var byPath map[string]Worktree
+	for i := range list {
+		w := &list[i]
+		if !w.StatusUnavailable || len(previous) == 0 {
+			continue
+		}
+		if byPath == nil {
+			byPath = make(map[string]Worktree, len(previous))
+			for _, old := range previous {
+				byPath[old.Path] = old
+			}
+		}
+		if old, ok := byPath[w.Path]; ok && !old.Prunable && w.Branch == old.Branch && w.Head == old.Head {
+			w.Dirty, w.Untracked = old.Dirty, old.Untracked
+		}
+	}
 }
 
 func (s *Service) readList(ctx context.Context, repo Repo) ([]Worktree, error) {
@@ -635,7 +672,6 @@ func (s *Service) readList(ctx context.Context, repo Repo) ([]Worktree, error) {
 	}
 	var list []Worktree
 	var cur *Worktree
-	bare := false
 	flush := func() {
 		if cur != nil {
 			list = append(list, *cur)
@@ -648,8 +684,6 @@ func (s *Service) readList(ctx context.Context, repo Repo) ([]Worktree, error) {
 			flush()
 			cur = &Worktree{Path: canonical(strings.TrimPrefix(line, "worktree "))}
 		case cur == nil:
-		case line == "bare":
-			bare = true
 		case strings.HasPrefix(line, "HEAD "):
 			cur.Head = strings.TrimPrefix(line, "HEAD ")
 		case strings.HasPrefix(line, "branch "):
@@ -681,18 +715,11 @@ func (s *Service) readList(ctx context.Context, repo Repo) ([]Worktree, error) {
 			continue
 		}
 		scans.Go(func() error {
-			statusErr := s.enrichWorktree(ctx, w, rs)
-			if statusErr != nil && !(bare && w.IsMain) {
-				if _, err := os.Stat(w.Path); !w.Locked || !os.IsNotExist(err) {
-					return statusErr
-				}
-			}
+			s.enrichWorktree(ctx, w, rs)
 			return nil
 		})
 	}
-	if err := scans.Wait(); err != nil {
-		return nil, err
-	}
+	_ = scans.Wait()
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -895,10 +922,15 @@ func resolveCwd(ctx context.Context, cwd string) *AnnotationHit {
 	}
 	cwdCacheMu.Unlock()
 	var hit *AnnotationHit
-	if top, err := git(ctx, cwd, "rev-parse", "--show-toplevel"); err == nil {
+	top, err := git(ctx, cwd, "rev-parse", "--show-toplevel")
+	cacheable := err == nil || strings.Contains(top, "not a git repository")
+	if err == nil {
 		top = canonical(top)
-		gitDir, _ := git(ctx, cwd, "rev-parse", "--absolute-git-dir")
-		commonDir, _ := git(ctx, cwd, "rev-parse", "--git-common-dir")
+		gitDir, gitDirErr := git(ctx, cwd, "rev-parse", "--absolute-git-dir")
+		commonDir, commonDirErr := git(ctx, cwd, "rev-parse", "--git-common-dir")
+		if gitDirErr != nil || commonDirErr != nil {
+			return nil
+		}
 		if !filepath.IsAbs(commonDir) {
 			commonDir = filepath.Join(cwd, commonDir)
 		}
@@ -916,12 +948,17 @@ func resolveCwd(ctx context.Context, cwd string) *AnnotationHit {
 		if linked {
 			cb, cbErr := git(ctx, top, "config", "--worktree", "--get", "roam.createdby")
 			external = cbErr != nil || strings.TrimSpace(cb) != "roam"
+			cacheable = cbErr == nil || noWorktreeConfig(cb, cbErr)
 		}
 		hit = &AnnotationHit{Repo: repoRoot, Worktree: top, Branch: strings.TrimSpace(branch), Linked: linked, External: external}
 	}
-	cwdCacheMu.Lock()
-	cwdCache[cwd] = cwdInfo{at: time.Now(), hit: hit}
-	cwdCacheMu.Unlock()
+	if cacheable {
+		cwdCacheMu.Lock()
+		if ctx.Err() == nil {
+			cwdCache[cwd] = cwdInfo{at: time.Now(), hit: hit}
+		}
+		cwdCacheMu.Unlock()
+	}
 	return hit
 }
 
@@ -1588,10 +1625,11 @@ func dedup(in []string) []string {
 
 // enrichWorktree 给一条 worktree 补状态：身份、脏改动、相对 base 的领先/落后、合入判定、已推送、最近提交。
 // 只写自己这一条 w；rs 是本轮的远端观测（只读）。List 里并发调用。
-func (s *Service) enrichWorktree(ctx context.Context, w *Worktree, rs remoteState) error {
-	// 身份（roam.* worktree config；读不到 = 外部创建 base unknown）。一条 --get-regexp 读全部：
-	// 原来 5 条 --get，25 个 worktree 的仓库光这一项就是 125 次 git 起进程
-	if out, e := git(ctx, w.Path, "config", "--worktree", "--get-regexp", `^roam\.`); e == nil {
+func (s *Service) enrichWorktree(ctx context.Context, w *Worktree, rs remoteState) {
+	// Missing config identifies external worktrees; a failed observation leaves ownership unknown.
+	out, configErr := git(ctx, w.Path, "config", "--worktree", "--get-regexp", `^roam\.`)
+	w.IdentityUnavailable = configErr != nil && !noWorktreeConfig(out, configErr)
+	if configErr == nil {
 		for _, l := range strings.Split(out, "\n") {
 			k, v, _ := strings.Cut(strings.TrimSpace(l), " ")
 			switch k {
@@ -1611,9 +1649,8 @@ func (s *Service) enrichWorktree(ctx context.Context, w *Worktree, rs remoteStat
 	w.External = w.CreatedBy != "roam"
 	// 状态
 	st, statusErr := git(ctx, w.Path, "status", "--porcelain=v1")
-	if statusErr != nil {
-		statusErr = errf("GIT_ERROR", "status %s: %s (%v)", w.Path, st, statusErr)
-	} else if st != "" {
+	w.StatusUnavailable = statusErr != nil
+	if statusErr == nil {
 		for _, l := range strings.Split(st, "\n") {
 			if strings.HasPrefix(l, "??") {
 				w.Untracked++
@@ -1671,5 +1708,13 @@ func (s *Service) enrichWorktree(ctx context.Context, w *Worktree, rs remoteStat
 	if ts, e := git(ctx, w.Path, "log", "-1", "--format=%ct"); e == nil {
 		w.LastCommitAt, _ = strconv.ParseInt(strings.TrimSpace(ts), 10, 64)
 	}
-	return statusErr
+}
+
+func noWorktreeConfig(out string, err error) bool {
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) {
+		return false
+	}
+	return (exit.ExitCode() == 1 && out == "") ||
+		(exit.ExitCode() == 128 && strings.HasPrefix(out, "fatal: --worktree cannot be used with multiple working trees unless the config"))
 }
