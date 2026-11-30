@@ -140,7 +140,7 @@ func (a *API) nativeAgentPanes(ctx context.Context, rows []sessionbackend.Sessio
 			}
 			pid = st.PID
 		}
-		panes = append(panes, sessionPane{session: row.ID, pid: pid, active: true})
+		panes = append(panes, sessionPane{session: row.ID, identity: nativeSessionIdentity(row.HostInstanceID, row.ID), pid: pid, active: true})
 	}
 	return panes
 }

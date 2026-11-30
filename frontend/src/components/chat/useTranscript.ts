@@ -39,8 +39,9 @@ function feedsFor(store: WorkspaceStateStore) {
   return feeds
 }
 
-function createFeed(scope: ViewStateScope, node: string | null, name: string, path: string, file?: string) {
-  let current = scope.get<Snapshot>('snapshot') || empty
+function createFeed(scope: ViewStateScope, node: string | null, name: string, path: string, file?: string, identity?: string) {
+  const liveBinding = path === 'antigravity-transcript'
+  let current = liveBinding ? empty : scope.get<Snapshot>('snapshot') || empty
   let revision = 0, quiet = 0
   let validate = true
   let source: string | undefined
@@ -58,21 +59,34 @@ function createFeed(scope: ViewStateScope, node: string | null, name: string, pa
   const eligible = (signal: AbortSignal, requestRevision: number) =>
     !signal.aborted && currentNodeId() === node && requestRevision === revision
 
+  const invalidate = (next: Snapshot = empty) => {
+    revision++
+    earlier?.abort()
+    update(next)
+  }
   const failure = (error: unknown) => {
     const e = error as Error & { status?: number }
     const denied = e?.status === 401 || e?.status === 403 || e?.message === 'UNAUTHORIZED'
     validate = true
-    if (denied) { revision++; earlier?.abort() }
-    update({ ...(denied ? empty : current), err: e?.message || String(error) })
+    const err = e?.message || String(error)
+    if (denied || liveBinding) invalidate({ ...empty, err })
+    else update({ ...current, err })
   }
   const load = async (signal: AbortSignal) => {
     if (currentNodeId() !== node) return
     const requestRevision = revision, snapshot = current
     const cursor = snapshot.offset
-    const requestedFile = validate ? file : snapshot.resolvedFile || file
+    const requestedFile = validate && !liveBinding ? file : snapshot.resolvedFile || file
     const query = new URLSearchParams({ offset: String(cursor), boff: '1' })
-    if (cursor === 0 || path === 'pi-transcript') query.set('tail', String(snapshot.tail))
+    if (cursor === 0 || path === 'pi-transcript' || liveBinding) query.set('tail', String(snapshot.tail))
     if (requestedFile) query.set('file', requestedFile)
+    if (liveBinding && identity) query.set('binding', identity)
+    const abort = () => {
+      if (requestRevision === revision && readers.size && !document.hidden && currentNodeId() === node) {
+        failure(new Error('Transcript request aborted'))
+      }
+    }
+    if (liveBinding) signal.addEventListener('abort', abort, { once: true })
     try {
       const { data: d } = await api('GET', basePath + '?' + query, undefined, { signal })
       if (!eligible(signal, requestRevision)) return
@@ -85,13 +99,13 @@ function createFeed(scope: ViewStateScope, node: string | null, name: string, pa
         revision++
         earlier?.abort()
         quiet = 0
-        if (cursor > 0) {
+        if (cursor > 0 && !liveBinding) {
           update({ ...empty, resolvedFile, tail: current.tail })
           return
         }
       }
       const previous = replaced || truncated ? empty : current
-      const replaceWindow = path === 'pi-transcript' && d.replace === true
+      const replaceWindow = (path === 'pi-transcript' || liveBinding) && d.replace === true
       const messages: Msg[] = d.messages || []
       const msgs = replaceWindow ? messages : mergeMessages(previous.msgs, messages, path === 'opencode-transcript')
       const offset = typeof d.nextOffset === 'number' ? d.nextOffset : previous.offset
@@ -107,6 +121,8 @@ function createFeed(scope: ViewStateScope, node: string | null, name: string, pa
     } catch (error) {
       if (eligible(signal, requestRevision)) failure(error)
       throw error
+    } finally {
+      if (liveBinding) signal.removeEventListener('abort', abort)
     }
   }
   const refresh = () => { quiet = 0; void poll?.refresh() }
@@ -122,7 +138,9 @@ function createFeed(scope: ViewStateScope, node: string | null, name: string, pa
     }
   }
   const visibility = () => {
-    if (document.hidden) { validate = true; quiet = 0; earlier?.abort() }
+    if (!document.hidden) return
+    validate = true; quiet = 0; earlier?.abort()
+    if (liveBinding) invalidate()
   }
   const attach = (reader: Reader, onEmpty: () => void) => {
     readers.add(reader)
@@ -139,6 +157,7 @@ function createFeed(scope: ViewStateScope, node: string | null, name: string, pa
       document.removeEventListener('visibilitychange', visibility)
       poll?.stop()
       earlier?.abort()
+      if (liveBinding) scope.delete('snapshot')
       onEmpty()
     }
   }
@@ -157,8 +176,16 @@ function createFeed(scope: ViewStateScope, node: string | null, name: string, pa
     earlier = controller
     try {
       const query = new URLSearchParams({ before: String(before), tail: String(FIRST_PAGE), boff: '1', file: resolvedFile })
+      if (liveBinding && identity) query.set('binding', identity)
       const { data: d } = await api('GET', basePath + '?' + query, undefined, { signal: controller.signal })
-      if (!eligible(controller.signal, requestRevision) || d.file !== resolvedFile) return
+      if (!eligible(controller.signal, requestRevision)) return
+      if (d.file !== resolvedFile) {
+        if (liveBinding) {
+          invalidate({ ...empty, resolvedFile: '' })
+          refresh()
+        }
+        return
+      }
       update({ ...current, before: d.before, hasEarlier: d.truncated === true, err: '', msgs: d.messages?.length ? [...d.messages, ...current.msgs] : current.msgs })
     } catch (error) {
       if (eligible(controller.signal, requestRevision)) failure(error)
@@ -173,7 +200,7 @@ export function useTranscript(name: string, file: string | undefined, path: stri
   const store = useWorkspaceStateStore(), node = useCurrentNodeId(), pageActive = usePageActive()
   const active = pageActive && (typeof options === 'number' || options.active !== false)
   const interval = typeof options === 'number' ? options : options.interval ?? 1500
-  const adaptive = typeof options !== 'number'
+  const adaptive = path !== 'antigravity-transcript' && typeof options !== 'number'
   const identity = typeof options === 'number' ? undefined : options.identity
   const source = typeof options === 'number' ? undefined : options.source
   const busy = typeof options === 'number' ? undefined : options.busy
@@ -190,9 +217,9 @@ export function useTranscript(name: string, file: string | undefined, path: stri
     if (!active || !name) return
     const feeds = feedsFor(store)
     let feed = feeds.get(key)
-    if (!feed) { feed = createFeed(scope, node, name, path, file); feeds.set(key, feed) }
+    if (!feed) { feed = createFeed(scope, node, name, path, file, identity); feeds.set(key, feed) }
     return feed.attach(reader, () => feeds.delete(key))
-  }, [active, file, key, name, node, path, reader, scope, store])
+  }, [active, file, identity, key, name, node, path, reader, scope, store])
 
   useEffect(() => {
     if (active) feedsFor(store).get(key)?.setSource(source)

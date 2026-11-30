@@ -2435,6 +2435,8 @@ const enUS = {
   'chat.fileManager': 'File manager',
   'chat.switchToTerminal': 'Switch to native terminal',
   'chat.switchToRendered': 'Switch to {name} chat',
+  'chat.antigravityHistoryUnavailable': 'Conversation history is unavailable. Open the terminal to continue.',
+  'chat.antigravityTerminalOnly': 'Antigravity is only available in the terminal.',
   'chat.switchToClaude': 'Switch to Claude Code chat view',
   'chat.switchToCodex': 'Switch to Codex chat view',
   'chat.switchToOpenCode': 'Switch to OpenCode chat view',

@@ -18,13 +18,18 @@ type sessionPane struct {
 	agent                      agentProc
 }
 
+const sessionPaneFormat = "#{session_name}\t#{session_id}:#{session_created}\t#{pane_id}\t#{pane_pid}\t" +
+	"#{window_activity}\t#{&&:#{window_active},#{pane_active}}\t#{pane_width}\t#{pane_height}\t#{pane_current_path}"
+
 func scanSessionPanes(rt runtime.Runtime) []sessionPane {
-	const format = "#{session_name}\t#{session_id}:#{session_created}\t#{pane_id}\t#{pane_pid}\t" +
-		"#{window_activity}\t#{&&:#{window_active},#{pane_active}}\t#{pane_width}\t#{pane_height}\t#{pane_current_path}"
-	out, err := rt.TmuxOutput("list-panes", "-a", "-F", format)
+	out, err := rt.TmuxOutput("list-panes", "-a", "-F", sessionPaneFormat)
 	if err != nil {
 		return nil
 	}
+	return parseSessionPanes(out)
+}
+
+func parseSessionPanes(out string) []sessionPane {
 	var panes []sessionPane
 	for _, line := range strings.Split(out, "\n") {
 		parts := strings.SplitN(line, "\t", 9)

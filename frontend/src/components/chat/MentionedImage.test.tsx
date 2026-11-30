@@ -36,6 +36,13 @@ describe('对话里被 @ 引用的图片', () => {
     expect(container.textContent).toContain('@/tmp/notes.txt')
   })
 
+  it('leaves Antigravity image mentions as text without loading the file', () => {
+    const { container } = render(<I18nProvider><ChatMessage m={user('查看 @/tmp/synthetic.png')}
+      results={{}} side="antigravity" allowImages={false} /></I18nProvider>)
+    expect(container.textContent).toContain('@/tmp/synthetic.png')
+    expect(container.querySelector('img, .tt-atimg')).toBeNull()
+  })
+
   it('取不到图就退回原样的路径文字', () => {
     // 对话是历史记录，文件早被删掉是常态：那时候一张碎图标比一行路径更没用
     const { container } = show('@/tmp/gone.png')

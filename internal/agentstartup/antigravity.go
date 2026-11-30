@@ -151,7 +151,10 @@ func runAntigravityTerminal(ctx context.Context, path string, observeUntil time.
 			return ModelUnsupported
 		}
 	}
-	term, err := terminal.NewBackend().Start(ctx, terminal.LaunchSpec{Exe: binary, Args: args, Cols: cols, Rows: rows})
+	log := openAntigravityConversationLog(ctx, path, binary, args)
+	started := false
+	defer func() { log.close(started) }()
+	term, err := terminal.NewBackend().Start(ctx, terminal.LaunchSpec{Exe: binary, Args: log.args(args), Cols: cols, Rows: rows})
 	if err != nil {
 		if proof && antigravityChildrenStopped() {
 			return StartFailed
@@ -159,6 +162,8 @@ func runAntigravityTerminal(ctx context.Context, path string, observeUntil time.
 		return Unknown
 	}
 	defer term.Close()
+	started = true
+	log.monitor(term.PID())
 	type size struct{ cols, rows uint16 }
 	resized := make(chan size, 1)
 	go ttyraw.WatchResize(ctx, fd, func(c, r uint16) {

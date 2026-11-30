@@ -18,7 +18,7 @@ import './conversation.css'
 
 export const CODEX_ACCENT = 'var(--accent)'
 
-export type Side = 'claude' | 'codex' | 'opencode' | 'pi' | 'native'
+export type Side = 'claude' | 'codex' | 'opencode' | 'pi' | 'native' | 'antigravity'
 type ResolveHref = ComponentProps<typeof Markdown>['resolveHref']
 
 // 后端对 redacted_thinking 只能给个占位；文案在前端出，后端不写死中文（见 backend/api/claude.go）
@@ -109,7 +109,8 @@ const isImagePath = (p: string) => IMG_EXT.includes((p.split('.').pop() || '').t
  * 就地替换而不是「正文照旧、图片另起一排」：路径常常嵌在句子里（「看看 @/tmp/a.png
  * 这个问题」），把它抽到底下，句子就断在半空；而留在原地又等于把同一件事说两遍。
  */
-function BodyWithImages({ text, accent }: { text: string; accent: string }) {
+function BodyWithImages({ text, accent, allowImages = true }: { text: string; accent: string; allowImages?: boolean }) {
+  if (!allowImages) return <Markdown accent={accent} allowImages={false}>{text}</Markdown>
   const segs = splitAtPaths(text, isImagePath)
   if (segs.length === 1 && segs[0].kind === 'text') return <Markdown accent={accent}>{text}</Markdown>
   return (
@@ -139,7 +140,7 @@ function RoamNotice({ m }: { m: Msg }) {
   )
 }
 
-function UserMessage({ m, accent, compactActions = false, footerActions, onCopy }: { m: Msg; accent: string; compactActions?: boolean; footerActions?: ReactNode; onCopy?: () => Promise<boolean> | boolean }) {
+function UserMessage({ m, accent, allowImages, compactActions = false, footerActions, onCopy }: { m: Msg; accent: string; allowImages?: boolean; compactActions?: boolean; footerActions?: ReactNode; onCopy?: () => Promise<boolean> | boolean }) {
   const { t } = useI18n()
   const parsed = m.blocks.map((b) => (b.kind === 'text' ? parseUserText(b.text || '') : null))
   const extras = parsed.filter(Boolean) as UserText[]
@@ -153,7 +154,7 @@ function UserMessage({ m, accent, compactActions = false, footerActions, onCopy 
           {m.blocks.map((b, i) => {
             const p = parsed[i]
             // 实心底上正文是白字，链接跟着走白色——默认那支蓝压在蓝底上根本看不见
-            if (!p) return b.text ? <BodyWithImages key={i} text={b.text} accent="#fff" /> : null
+            if (!p) return b.text ? <BodyWithImages key={i} text={b.text} accent="#fff" allowImages={allowImages} /> : null
             return (
               <div key={i} style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
                 {p.command && (
@@ -161,7 +162,7 @@ function UserMessage({ m, accent, compactActions = false, footerActions, onCopy 
                     <TerminalIcon size={12} />{p.command}{p.args ? ` ${p.args}` : ''}
                   </span>
                 )}
-                {p.body && <BodyWithImages text={p.body} accent="#fff" />}
+                {p.body && <BodyWithImages text={p.body} accent="#fff" allowImages={allowImages} />}
               </div>
             )
           })}
@@ -182,7 +183,7 @@ export const ChatMessage = memo(function ChatMessage({ m, results, side, resolve
   // SendPromptSubmit 投进输入框并回车的，转录里就记成一个 user turn——可它不是
   // 你说的话，画成实心蓝气泡会把对话搅浑。收成一条可展开的通知。
   if (m.role === 'user' && isRoamNotice(m)) return <RoamNotice m={m} />
-  if (m.role === 'user') return <UserMessage m={m} accent={solid} compactActions={side === 'native'} footerActions={footerActions} onCopy={onCopy} />
+  if (m.role === 'user') return <UserMessage m={m} accent={solid} allowImages={allowImages} compactActions={side === 'native'} footerActions={footerActions} onCopy={onCopy} />
 
   const segs = segments(m.blocks)
   const hasProse = segs.some((sg) => !sg.tool)

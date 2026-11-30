@@ -10,10 +10,11 @@ const names: Record<string, string> = { native: 'Roami', claude: 'Claude', codex
 export const agentName = (kind: string): string => names[kind] || agentDefinition(kind)?.displayName || kind
 export const hasRenderedChat = (kind: string): boolean => ['claude', 'codex', 'opencode', 'pi'].includes(kind)
 
-type Inventory = { kinds: Record<string, AgentKind>; alternatives: Record<string, AgentKind[]> }
-const empty: Inventory = { kinds: {}, alternatives: {} }
+type Inventory = { kinds: Record<string, AgentKind>; alternatives: Record<string, AgentKind[]>; antigravityChat?: Record<string, string> }
+const empty: Inventory = { kinds: {}, alternatives: {}, antigravityChat: {} }
 export const useAgentKindInventory = createSessionPoll<Inventory>('/sessions/agents', 6000, empty, response => ({
   kinds: Object.fromEntries(Object.entries(response?.data || {}).filter(([, kind]) => isAgentKind(kind))) as Inventory['kinds'],
+  antigravityChat: Object.fromEntries(Object.entries(response?.antigravityChat || {}).filter(([, id]) => typeof id === 'string')) as Inventory['antigravityChat'],
   alternatives: Object.fromEntries(Object.entries(response?.alternatives || {}).flatMap(([name, kinds]) =>
     Array.isArray(kinds) ? [[name, kinds.filter(isAgentKind)]] : [])),
 }))
