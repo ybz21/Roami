@@ -5,6 +5,7 @@ import httpx
 import pytest
 from test_swarm_provider_generations import prepared, setup_generation
 
+from roami_agent.dispatch.swarm_provider_generations import bind_prepared_member
 from roami_agent.protocol.errors import DomainError
 from roami_agent.storage.database import row
 from roami_agent.storage.swarm_members import MEMBER_MODEL_JOB
@@ -86,23 +87,47 @@ async def selection_job(runtime, task_id):
     )
 
 
-@pytest.mark.parametrize("allow_metered", [False, True])
+@pytest.mark.parametrize(
+    ("allow_metered", "prepared_successor"), [(False, False), (True, False), (False, True)]
+)
 async def test_original_member_and_task_survive_a_model_change(
-    delegated_team, monkeypatch, allow_metered
+    delegated_team, monkeypatch, allow_metered, prepared_successor
 ):
     runtime, group, member, spec = await member_with_review(delegated_team, monkeypatch)
     if allow_metered:
         spec["allowMetered"] = True
+    session, launch = "session-claude", "prepared-role"
+    if prepared_successor:
+        session, launch = "successor-session", "prepared-successor"
+        spec["expectedGeneration"] = 3
+
+        def bind_successor(db):
+            db.execute(
+                "UPDATE swarm_members SET execution_generation=3 WHERE id=?", (member["id"],)
+            )
+            bind_prepared_member(
+                db,
+                {"owner_id": "alice", "id": group["id"]},
+                member,
+                3,
+                prepared(launch, session=session, model=spec["expectedModel"]),
+            )
+            db.execute(
+                "UPDATE swarm_work_items SET execution_generation=3 WHERE task_id=?",
+                (spec["taskId"],),
+            )
+
+        await runtime.db.call(bind_successor, write=True)
     calls = []
 
     async def command(sub, *args, spec=None):
         if sub == "prepared":
-            return prepared("prepared-role", model="saved-alternate")
-        assert sub == "select-model"
+            return prepared(launch, session=session, model="saved-alternate")
+        assert sub == "select-model" and spec["preparedFrom"] == launch
         calls.append(spec)
         return {
             **spec,
-            "sessionId": "session-claude",
+            "sessionId": session,
             "providerConversationId": "provider-claude",
             "proof": {"sourceSha256": "b" * 64},
         }
@@ -152,8 +177,8 @@ async def test_original_member_and_task_survive_a_model_change(
         assert task["intent_json"] == original_intent
         team = await runtime.swarms.snapshot("alice", group["id"], include_memory=False)
         changed = next(item for item in team["members"] if item["id"] == member["id"])
-        assert changed["provider"]["generation"] == 2
-        assert changed["provider"]["sessionId"] == "session-claude"
+        assert changed["provider"]["generation"] == spec["expectedGeneration"]
+        assert changed["provider"]["sessionId"] == session
         assert changed["provider"]["model"] == "saved-alternate"
         assert team["work"][0]["task_id"] == tid
 
@@ -163,7 +188,7 @@ async def test_original_member_and_task_survive_a_model_change(
     assert next_task["revision"] == 2
     intent = json.loads(next_task["intent_json"])
     assert intent["model"] == "saved-alternate"
-    assert intent["target"]["sessionId"] == "session-claude"
+    assert intent["target"]["sessionId"] == session
     assert intent["initialIntent"] == json.loads(original_intent)
     old = await runtime.db.call(
         lambda db: row(

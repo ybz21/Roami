@@ -6,6 +6,7 @@ import pytest
 from test_swarm_member_model_selection import member_with_review
 from test_swarm_provider_generations import prepared
 
+from roami_agent.dispatch.swarm_provider_generations import bind_prepared_member
 from roami_agent.executors.roami_cli import CodingExecutor
 from roami_agent.storage.database import row
 from roami_okr.http import create_app
@@ -13,10 +14,12 @@ from roami_okr.http import create_app
 pytest_plugins = ["test_swarm_delegations"]
 
 
-@pytest.mark.parametrize("unsubmitted", [False, True])
+@pytest.mark.parametrize("variant", ["current", "unsubmitted", "prepared-successor"])
 async def test_original_member_recovery_preserves_a_stopped_run_and_continues_its_task(
-    delegated_team, monkeypatch, unsubmitted
+    delegated_team, monkeypatch, variant
 ):
+    unsubmitted = variant == "unsubmitted"
+    prepared_successor = variant == "prepared-successor"
     runtime, team, member, selection = await member_with_review(delegated_team, monkeypatch)
     spec = {**selection, "commandKey": "recover-role", "preparedLaunchKey": "recovered-role"}
     tid, rid = spec["taskId"], spec["expectedRunId"]
@@ -51,16 +54,38 @@ async def test_original_member_recovery_preserves_a_stopped_run_and_continues_it
         return binding, run
 
     old_binding, old_run = await runtime.db.call(original, write=True)
+    source_key = old_run["launch_id"]
+    source_session = old_run["session_id"]
+    if prepared_successor:
+        successor = prepared(
+            "prepared-successor", session="successor-session", model=spec["expectedModel"]
+        )
+        successor["sessionBinding"].update(
+            providerHome=old_binding["providerHome"],
+            providerHomeProof=old_binding["providerHomeProof"],
+        )
+
+        def bind_successor(db):
+            db.execute(
+                "UPDATE swarm_members SET execution_generation=3 WHERE id=?", (member["id"],)
+            )
+            bind_prepared_member(db, {"owner_id": "alice", "id": team["id"]}, member, 3, successor)
+            db.execute("UPDATE swarm_work_items SET execution_generation=3 WHERE task_id=?", (tid,))
+
+        await runtime.db.call(bind_successor, write=True)
+        source_key, source_session = successor["launchKey"], successor["sessionId"]
+        old_binding = successor["sessionBinding"]
+        spec["expectedGeneration"] = 3
     if unsubmitted:
         spec.update(expectedRunId="unsubmitted", expectedTaskRevision=2)
     later = {"state": "not_started"}
     recovery = prepared("recovered-role", session="replacement-session", model=spec["model"])
-    recovery.update(recoveredFrom=old_run["launch_id"])
+    recovery.update(recoveredFrom=source_key)
     recovery["sessionBinding"].update(
         providerHome=old_binding["providerHome"], providerHomeProof=old_binding["providerHomeProof"]
     )
     status = {
-        "session": old_run["session_id"],
+        "session": source_session,
         "sessionBinding": old_binding,
         "state": old_run["state"],
         "result": json.loads(old_run["result_json"]),
@@ -74,7 +99,7 @@ async def test_original_member_recovery_preserves_a_stopped_run_and_continues_it
             return copy.deepcopy(recovery)
         if unsubmitted and verb == "status" and args == ("--key", "unsubmitted-launch"):
             return copy.deepcopy(later)
-        assert verb == "status" and args == ("--key", old_run["launch_id"])
+        assert verb == "status" and args == ("--key", source_key)
         return copy.deepcopy(status)
 
     monkeypatch.setattr(CodingExecutor, "command", command)
@@ -89,6 +114,23 @@ async def test_original_member_recovery_preserves_a_stopped_run_and_continues_it
         ).status_code == 404
         assert (await client.put(path, json={**spec, "expectedRunId": "stale"})).status_code == 409
         assert not reads
+        if prepared_successor:
+            await runtime.db.call(
+                lambda db: db.execute(
+                    "UPDATE task_attempts SET agent_conversation_id='other-provider' WHERE id=?",
+                    (rid,),
+                ),
+                write=True,
+            )
+            assert (await client.put(path, json=spec)).status_code == 409
+            assert not reads
+            await runtime.db.call(
+                lambda db: db.execute(
+                    "UPDATE task_attempts SET agent_conversation_id=? WHERE id=?",
+                    (old_run["agent_conversation_id"], rid),
+                ),
+                write=True,
+            )
         expected_provider = recovery["sessionBinding"]["providerConversationId"]
         recovery["sessionBinding"]["providerConversationId"] = "another-provider"
         assert (await client.put(path, json=spec)).status_code == 409
@@ -103,14 +145,14 @@ async def test_original_member_recovery_preserves_a_stopped_run_and_continues_it
         updated = await client.put(path, json=spec)
         assert updated.status_code == 200, updated.text
         assert updated.json()["data"]["sessionId"] == "replacement-session"
-        assert updated.json()["data"]["generation"] == 3
+        assert updated.json()["data"]["generation"] == spec["expectedGeneration"] + 1
         count = len(reads)
         assert (await client.put(path, json=spec)).json() == updated.json()
         assert len(reads) == count
 
     current = await runtime.swarms.snapshot("alice", team["id"], include_memory=False)
     assert current["paused"] is False
-    assert current["members"][0]["provider"]["generation"] == 3
+    assert current["members"][0]["provider"]["generation"] == spec["expectedGeneration"] + 1
     assert current["work"][0]["task_id"] == tid
     assert (
         await runtime.db.call(lambda db: row(db, "SELECT * FROM task_attempts WHERE id=?", (rid,)))
