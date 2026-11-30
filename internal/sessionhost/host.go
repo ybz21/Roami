@@ -27,6 +27,7 @@ type Config struct {
 }
 
 type managedSession struct {
+	layoutMu       sync.Mutex
 	id             string
 	label          string
 	dir            string
@@ -458,26 +459,26 @@ func (h *Host) List(ctx context.Context) ([]sessionbackend.SessionSummary, error
 }
 
 func (h *Host) Close(ctx context.Context, sessionID string) error {
-	h.mu.Lock()
-	s, ok := h.sessions[sessionID]
-	if !ok {
-		h.mu.Unlock()
+	s := h.lockSessionLayout(sessionID)
+	if s == nil {
 		return sessionbackend.ErrSessionNotFound
 	}
-	delete(h.sessions, sessionID)
-	panes := make([]*managedPane, 0, len(s.panes))
-	for _, p := range s.panes {
-		panes = append(panes, p)
-	}
-	h.mu.Unlock()
-
+	defer s.layoutMu.Unlock()
 	var firstErr error
-	for _, p := range panes {
+	for _, p := range s.panes {
 		if err := p.terminate(ctx); err != nil && firstErr == nil {
 			firstErr = err
 		}
 	}
-	return firstErr
+	if firstErr != nil {
+		return firstErr
+	}
+	h.mu.Lock()
+	if h.sessions[sessionID] == s {
+		delete(h.sessions, sessionID)
+	}
+	h.mu.Unlock()
+	return nil
 }
 
 func (h *Host) Rename(_ context.Context, sessionID, label string) error {
@@ -557,19 +558,35 @@ func (h *Host) Capture(_ context.Context, target sessionbackend.Target, opts ses
 
 // ── LayoutBackend (multi-window and horizontal/vertical split support) ──────
 
-func (h *Host) NewWindow(ctx context.Context, sessionID string, spec sessionbackend.WindowSpec) (sessionbackend.Window, error) {
+// Serialize pane ownership changes without holding the host lock during process shutdown.
+func (h *Host) lockSessionLayout(sessionID string) *managedSession {
 	h.mu.RLock()
-	s, ok := h.sessions[sessionID]
-	if !ok {
-		h.mu.RUnlock()
+	s := h.sessions[sessionID]
+	h.mu.RUnlock()
+	if s == nil {
+		return nil
+	}
+	s.layoutMu.Lock()
+	h.mu.RLock()
+	current := h.sessions[sessionID]
+	h.mu.RUnlock()
+	if current != s {
+		s.layoutMu.Unlock()
+		return nil
+	}
+	return s
+}
+
+func (h *Host) NewWindow(ctx context.Context, sessionID string, spec sessionbackend.WindowSpec) (sessionbackend.Window, error) {
+	s := h.lockSessionLayout(sessionID)
+	if s == nil {
 		return sessionbackend.Window{}, sessionbackend.ErrSessionNotFound
 	}
-	defaultDir := s.dir
-	h.mu.RUnlock()
+	defer s.layoutMu.Unlock()
 
 	dir := spec.Dir
 	if dir == "" {
-		dir = defaultDir
+		dir = s.dir
 	}
 	winID := h.nextID("w")
 	nodeID := h.nextID("n")
@@ -589,8 +606,7 @@ func (h *Host) NewWindow(ctx context.Context, sessionID string, spec sessionback
 	win := sessionbackend.NewSinglePaneWindow(winID, name, nodeID, paneID)
 
 	h.mu.Lock()
-	s, ok = h.sessions[sessionID]
-	if !ok {
+	if h.sessions[sessionID] != s {
 		h.mu.Unlock()
 		_ = pane.terminate(context.Background())
 		return sessionbackend.Window{}, sessionbackend.ErrSessionNotFound
@@ -657,12 +673,12 @@ func (h *Host) SelectWindow(_ context.Context, sessionID, windowID string) error
 }
 
 func (h *Host) CloseWindow(ctx context.Context, sessionID, windowID string) error {
-	h.mu.Lock()
-	s, ok := h.sessions[sessionID]
-	if !ok {
-		h.mu.Unlock()
+	s := h.lockSessionLayout(sessionID)
+	if s == nil {
 		return sessionbackend.ErrSessionNotFound
 	}
+	defer s.layoutMu.Unlock()
+	h.mu.RLock()
 	idx := -1
 	for i := range s.windows {
 		if s.windows[i].ID == windowID {
@@ -671,16 +687,29 @@ func (h *Host) CloseWindow(ctx context.Context, sessionID, windowID string) erro
 		}
 	}
 	if idx < 0 {
-		h.mu.Unlock()
+		h.mu.RUnlock()
 		return sessionbackend.ErrWindowNotFound
 	}
 	paneIDs := s.windows[idx].Layout.PaneIDs()
-	var toStop []*managedPane
+	h.mu.RUnlock()
+	var firstErr error
 	for _, pid := range paneIDs {
 		if p := s.panes[pid]; p != nil {
-			toStop = append(toStop, p)
-			delete(s.panes, pid)
+			if err := p.terminate(ctx); err != nil && firstErr == nil {
+				firstErr = err
+			}
 		}
+	}
+	if firstErr != nil {
+		return firstErr
+	}
+	h.mu.Lock()
+	if h.sessions[sessionID] != s {
+		h.mu.Unlock()
+		return sessionbackend.ErrSessionNotFound
+	}
+	for _, pid := range paneIDs {
+		delete(s.panes, pid)
 	}
 	s.windows = append(s.windows[:idx], s.windows[idx+1:]...)
 	var updated *sessionbackend.Window
@@ -708,9 +737,6 @@ func (h *Host) CloseWindow(ctx context.Context, sessionID, windowID string) erro
 	}
 	h.mu.Unlock()
 
-	for _, p := range toStop {
-		_ = p.terminate(ctx)
-	}
 	if updated != nil {
 		for _, p := range notify {
 			p.broadcastLayout(*updated)
@@ -720,12 +746,12 @@ func (h *Host) CloseWindow(ctx context.Context, sessionID, windowID string) erro
 }
 
 func (h *Host) SplitPane(ctx context.Context, sessionID, paneID string, spec sessionbackend.SplitSpec) (sessionbackend.Window, string, error) {
-	h.mu.RLock()
-	s, ok := h.sessions[sessionID]
-	if !ok {
-		h.mu.RUnlock()
+	s := h.lockSessionLayout(sessionID)
+	if s == nil {
 		return sessionbackend.Window{}, "", sessionbackend.ErrSessionNotFound
 	}
+	defer s.layoutMu.Unlock()
+	h.mu.RLock()
 	if paneID == "" {
 		if _, p := h.activePaneLocked(s); p != nil {
 			paneID = p.id
@@ -755,8 +781,7 @@ func (h *Host) SplitPane(ctx context.Context, sessionID, paneID string, spec ses
 	}
 
 	h.mu.Lock()
-	s, ok = h.sessions[sessionID]
-	if !ok {
+	if h.sessions[sessionID] != s {
 		h.mu.Unlock()
 		_ = newPane.terminate(context.Background())
 		return sessionbackend.Window{}, "", sessionbackend.ErrSessionNotFound
@@ -865,16 +890,22 @@ func (h *Host) FocusPane(_ context.Context, sessionID, windowID, paneID string) 
 }
 
 func (h *Host) ClosePane(ctx context.Context, sessionID, paneID string) (*sessionbackend.Window, error) {
-	h.mu.Lock()
-	s, ok := h.sessions[sessionID]
-	if !ok {
-		h.mu.Unlock()
+	s := h.lockSessionLayout(sessionID)
+	if s == nil {
 		return nil, sessionbackend.ErrSessionNotFound
 	}
+	defer s.layoutMu.Unlock()
 	pane := s.panes[paneID]
 	if pane == nil {
-		h.mu.Unlock()
 		return nil, sessionbackend.ErrPaneNotFound
+	}
+	if err := pane.terminate(ctx); err != nil {
+		return nil, err
+	}
+	h.mu.Lock()
+	if h.sessions[sessionID] != s {
+		h.mu.Unlock()
+		return nil, sessionbackend.ErrSessionNotFound
 	}
 	var updated *sessionbackend.Window
 	var notify []*managedPane
@@ -925,7 +956,6 @@ func (h *Host) ClosePane(ctx context.Context, sessionID, paneID string) (*sessio
 	}
 	h.mu.Unlock()
 
-	_ = pane.terminate(ctx)
 	if updated != nil {
 		for _, p := range notify {
 			p.broadcastLayout(*updated)
