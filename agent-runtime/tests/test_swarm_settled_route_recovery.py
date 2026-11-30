@@ -33,6 +33,7 @@ async def query_job(runtime, batch):
 async def failed_route(coordination, monkeypatch):
     runtime, _, team, _, _, actor = coordination
     proof = prepared("prepared-original", session="original-main-session")
+    proof["sessionBinding"].update(providerHome="/profile", providerHomeProof="profile-proof")
     binding = {"session_id": proof["sessionId"], "binding": proof["sessionBinding"]}
     launches = []
 
@@ -252,6 +253,84 @@ async def test_runtime_restart_recovers_same_batch_from_latest_native_retry(
     assert await runtime.run_turn(turn, "main") == "Actual native answer"
     assert launches[-1]["key"].endswith(":retry-2")
     assert launches[-1]["sessionId"] == launches[0]["sessionId"] == proof["sessionId"]
+
+
+@pytest.mark.parametrize("change", [None, "stale_generation", "other_digest", "unknown"])
+async def test_provider_recovery_preserves_current_wait_and_result(
+    interrupted_retry, monkeypatch, change
+):
+    runtime, team, batch, original, launches, interrupted = interrupted_retry
+    before = await observations(runtime)
+    await runtime.main_executions.recover_settled_route_waits()
+    retained = await query_job(runtime, batch)
+    assert retained["state"] == "queued" and retained["attempts"] == 2
+    receipt = original["routeRefusal"]
+    source = receipt["launchKey"]
+    if change == "stale_generation":
+        source = source.removesuffix(":retry-1")
+    restored = prepared("same-provider-recovery", session="new-main-session", model="alternate")
+    restored["sessionBinding"].update(
+        providerConversationId=original["sessionBinding"]["providerConversationId"],
+        providerHome=original["sessionBinding"]["providerHome"],
+        providerHomeProof=original["sessionBinding"]["providerHomeProof"],
+    )
+    restored["recoveredFrom"] = source
+
+    async def command(sub, *args, spec=None):
+        if sub == "prepared":
+            assert args == ("--key", restored["launchKey"])
+            return copy.deepcopy(restored)
+        if sub == "status":
+            assert args == ("--key", source)
+            answer = stopped(
+                {"session_id": original["sessionId"], "binding": original["sessionBinding"]},
+                state="failed",
+                known=change != "unknown",
+            )
+            answer["result"].update(
+                errorCode=receipt["code"],
+                finishedMs=receipt["finishedMs"],
+                stopEvidenceSha256="c" * 64
+                if change == "other_digest"
+                else receipt["stopEvidenceSha256"],
+            )
+            return {"state": "failed", **answer}
+        assert sub == "launch"
+        launches.append(spec)
+        return stopped({"session_id": restored["sessionId"], "binding": restored["sessionBinding"]})
+
+    runtime.main_executions.executor = SimpleNamespace(command=command)
+    cid = team["mainConversationId"]
+    request = {
+        "projectId": "project-a",
+        "commandKey": "adopt-new-provider-with-current-wait",
+        "expectedGeneration": 1,
+        "executor": "claude",
+        "model": restored["configuredModel"],
+        "preparedLaunchKey": restored["launchKey"],
+        "recoverProviderFromLaunchKey": source,
+    }
+    current_time = now_ms()
+    monkeypatch.setattr("roami_okr.main_model_selection.now_ms", lambda: current_time)
+    if change:
+        with pytest.raises(DomainError, match="PROJECT_MAIN_PROVIDER_RECOVERY_UNCONFIRMED"):
+            await runtime.main_executions.configure("alice", cid, request)
+        assert await query_job(runtime, batch) == retained
+        assert len(launches) == 1
+        return
+
+    response = await runtime.main_executions.configure("alice", cid, request)
+    assert response["generation"] == 2 and response["sessionId"] == restored["sessionId"]
+    assert await runtime.main_executions.configure("alice", cid, request) == response
+    assert await query_job(runtime, batch) == {**retained, "available_ms": current_time}
+    monkeypatch.setattr("roami_agent.conversation.mailbox.now_ms", lambda: current_time)
+    turn = await claim(runtime, batch)
+    assert turn["id"] == interrupted["id"] and turn["native_route_retry"] == 2
+    admitted = await runtime.db.call(lambda db: admitted_batch(db, "alice", turn["id"]))
+    assert admitted["results"][0]["executionReceipt"]["receiptId"] == before[0]["receipt_id"]
+    assert await runtime.run_turn(turn, "main") == "Actual native answer"
+    assert launches[-1]["sessionId"] == restored["sessionId"]
+    assert launches[-1]["key"].endswith(":retry-2")
 
 
 @pytest.mark.parametrize(
