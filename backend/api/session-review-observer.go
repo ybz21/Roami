@@ -9,6 +9,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/ybz21/Roami/internal/sessionbackend"
 	"github.com/ybz21/Roami/internal/sessionreview"
 )
 
@@ -105,7 +107,7 @@ func (a *API) driveSessionReviews(sessions map[string]string, authors, paused ma
 			return ok && snap.Agent == endpoint.Agent && !snap.Busy && !snap.Waiting && !paused[endpoint.Session]
 		}
 		ready := func(endpoint sessionreview.Endpoint) bool {
-			return observedIdle(endpoint) && reviewPaneReady(rt, endpoint)
+			return observedIdle(endpoint) && a.reviewPaneReady(ctx, rt, endpoint)
 		}
 		probe := probes[author]
 		defer func() { probes[author] = probe }()
@@ -141,13 +143,26 @@ func (a *API) driveSessionReviews(sessions map[string]string, authors, paused ma
 		if pair.Pending != nil && !now.Before(probe.retryDelivery) && (pair.Pending.Started || observedIdle(pair.Recipient())) {
 			remaining--
 			probe.lastWork = now
-			if identity, err := rt.SessionIdentity(pair.Recipient().Session); err != nil {
+			if identity, err := a.resolveSessionIdentity(ctx, pair.Recipient().Session); err != nil {
 				return
 			} else if identity != pair.Recipient().Identity {
 				_ = store.Interrupt(ctx, author, "identity_changed")
 				return
 			}
 			if err := store.Deliver(ctx, author, ready, func(endpoint sessionreview.Endpoint, body string) error {
+				if isNativeIdentity(endpoint.Identity) {
+					identity, err := a.resolveSessionIdentity(ctx, endpoint.Session)
+					if err != nil || identity != endpoint.Identity || !ready(endpoint) {
+						return errors.New("native review endpoint not ready")
+					}
+					_, err = a.NativeBackend.Submit(ctx, sessionbackend.Target{SessionID: endpoint.Session, PaneID: endpoint.Pane}, sessionbackend.SubmitReq{
+						RequestID:      "review-" + uuid.NewString(),
+						Payload:        body,
+						SubmitEnter:    true,
+						BracketedPaste: true,
+					})
+					return err
+				}
 				return rt.SendReviewPrompt(endpoint.Session, endpoint.Pane, body, func() bool {
 					identity, err := rt.SessionIdentity(endpoint.Session)
 					return err == nil && identity == endpoint.Identity && ready(endpoint)
@@ -162,7 +177,7 @@ func (a *API) driveSessionReviews(sessions map[string]string, authors, paused ma
 			return
 		}
 		for _, endpoint := range []sessionreview.Endpoint{pair.Author, pair.Reviewer} {
-			identity, err := rt.SessionIdentity(endpoint.Session)
+			identity, err := a.resolveSessionIdentity(ctx, endpoint.Session)
 			if err != nil {
 				observe("", err)
 				return

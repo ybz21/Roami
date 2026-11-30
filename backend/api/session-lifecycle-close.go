@@ -121,7 +121,7 @@ func (a *API) lifecycleInspectClose(ctx context.Context, o life.Operation) (any,
 			return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_REVIEW_WORKSPACE"))
 		}
 		if pair, err := sessionreview.Open(rt).Load(o.ResourceID); err == nil {
-			identity, err := rt.SessionIdentity(pair.Reviewer.Session)
+			identity, err := a.resolveSessionIdentity(ctx, pair.Reviewer.Session)
 			if err != nil || identity != "" {
 				return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_REVIEW_WORKSPACE"))
 			}

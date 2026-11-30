@@ -9,12 +9,14 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"regexp"
 	"strings"
 	"time"
 
+	"github.com/ybz21/Roami/internal/sessionbackend"
 	"github.com/ybz21/Roami/internal/tmuxruntime"
 )
 
@@ -219,7 +221,26 @@ func (a *API) SessionEventLoop() {
 			}
 			paused[s.Name] = s.Mem != nil && s.Mem.Paused
 		}
+		nativeRows := a.listNativeSummaries(context.Background())
+		nativeByID := make(map[string]bool, len(nativeRows))
+		for _, ns := range nativeRows {
+			if ns.Status != sessionbackend.StatusAlive {
+				continue
+			}
+			nativeByID[ns.ID] = true
+			if sessions[ns.ID] == "" {
+				label := ns.Label
+				if label == "" {
+					label = ns.ID
+				}
+				sessions[ns.ID] = label
+			}
+			reviewAuthors[ns.ID] = true
+		}
 		panes := scanSessionPanes(rt)
+		if len(nativeRows) > 0 {
+			panes = append(panes, a.nativeAgentPanes(context.Background(), nativeRows)...)
+		}
 		agentPanes := make(map[string]agentProc)
 		procs, _ := agentProcsByPane(panes, false, agentPanes)
 		for i := range panes {
@@ -261,6 +282,14 @@ func (a *API) SessionEventLoop() {
 			return screen, ok
 		}
 		capture := func(name string) string {
+			if nativeByID[name] {
+				if c, ok := caps["native:"+name]; ok {
+					return c.text
+				}
+				screen := a.captureAgentScreen(context.Background(), name, 60, true)
+				caps["native:"+name] = paneCapture{screen, screen != ""}
+				return screen
+			}
 			target := activePanes[name]
 			if target == "" {
 				target = "=" + name + ":"

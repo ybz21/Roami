@@ -77,6 +77,19 @@ it('cancels the pending creation instead of starting a conflicting close', async
   expect(closed).toHaveBeenCalledWith('session')
 })
 
+it('dismisses a stuck dismissable pending creation from the close dialog', async () => {
+  const pending = { operationId: 'stuck-create', revision: 9, dismissable: true }
+  vi.mocked(api).mockResolvedValue({ data: { pendingCreation: pending } })
+  const closed = vi.fn()
+  const { result } = renderHook(() => useSessionCloser(closed))
+  await act(() => result.current.beginClose('session'))
+  render(result.current.node)
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'session.lifecycle.dismiss' })) })
+  expect(lifecycleAction).toHaveBeenCalledWith(pending, 'dismiss')
+  expect(submitLifecycle).not.toHaveBeenCalled()
+  expect(closed).toHaveBeenCalledWith('session')
+})
+
 it('opens native session confirmation without a worktree check', async () => {
   const { result } = renderHook(() => useSessionCloser(vi.fn()))
   await act(() => result.current.beginClose('roami:native'))

@@ -176,3 +176,10 @@ it('shows an empty pending inbox without deleting completed history', () => {
   expect(screen.getByText('No pending operations')).toBeTruthy()
   expect(state.operations).toHaveLength(1)
 })
+
+it('offers Remove record for a failed close operation in attention', async () => {
+  const failedClose: LifecycleOperation = { ...op, kind: 'close', state: 'attention', stage: 'inspect', errorCode: 'LIFECYCLE_IDENTITY_CHANGED' }
+  render(content(failedClose))
+  fireEvent.click(screen.getByRole('button', { name: 'Remove record' }))
+  await waitFor(() => expect(lifecycleAction).toHaveBeenCalledWith(failedClose, 'dismiss'))
+})

@@ -201,6 +201,13 @@ func (a *API) LifecycleAction(c *gin.Context) {
 			if o.State == "attention" {
 				o.State = "queued"
 			}
+		case "dismiss":
+			if o.State != "attention" {
+				return life.ErrConflict
+			}
+			o.State = "cancelled"
+			o.ErrorCode = ""
+			o.ErrorDetail = ""
 		case "retain":
 			if o.Kind != "close" || o.State != "attention" || o.Has("remove") {
 				return life.ErrConflict

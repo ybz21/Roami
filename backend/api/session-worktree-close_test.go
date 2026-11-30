@@ -14,7 +14,9 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/ybz21/Roami/backend/worktree"
+	"github.com/ybz21/Roami/internal/sessionbackend"
 	life "github.com/ybz21/Roami/internal/sessionlifecycle"
+	"github.com/ybz21/Roami/internal/sessionreview"
 	metadb "github.com/ybz21/Roami/internal/storage"
 )
 
@@ -189,5 +191,247 @@ func TestCloseWorktreeInspectionRejectsProtectedDirectories(t *testing.T) {
 		if _, err := service.LifecycleDetails(context.Background(), path); err == nil {
 			t.Fatalf("protected directory accepted: %s", path)
 		}
+	}
+}
+
+func TestLifecycleCancelReconcilesAbsentWorkspaceIntent(t *testing.T) {
+	a, router := lifecycleAPI(t)
+	root := t.TempDir()
+	isolateTestStorage(t, root)
+	repo := e2eRepo(t, root)
+	a.WT = worktree.New(root, nil)
+	session := "2026-1130-1630-a8kc"
+	path := filepath.Join(repo, ".worktrees", session)
+	o, err := a.Lifecycle.Accept("cancel-absent-wt", session, "cancel-absent-wt-req", "create", life.Intent{Name: "failed wt", Dir: repo, Worktree: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, _ := json.Marshal(map[string]string{"path": path})
+	o, err = a.Lifecycle.Mutate(o.ID, o.Revision, func(op *life.Operation) error {
+		op.State, op.Stage, op.Epoch = "attention", "workspace", 1
+		op.Receipts["workspace-intent"] = encoded
+		op.ErrorCode, op.ErrorDetail = "LIFECYCLE_STEP_FAILED", "git worktree add failed"
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, _ := post(t, router, "/operations/"+o.ID+"/cancel", map[string]any{"requestKey": "cancel-absent-wt-action", "revision": o.Revision})
+	if code != http.StatusAccepted {
+		t.Fatalf("cancel status=%d", code)
+	}
+	worker := life.Worker{Store: a.Lifecycle, Steps: a.lifecycleSteps}
+	if err = worker.RunOne(context.Background(), o.ID); err != nil {
+		t.Fatal(err)
+	}
+	done, err := a.Lifecycle.Get(o.ID)
+	if err != nil || done.State != "cancelled" || done.ErrorCode != "" {
+		t.Fatalf("expected clean cancellation for absent worktree, got state=%s errCode=%s err=%v", done.State, done.ErrorCode, err)
+	}
+}
+
+func TestLifecycleDismissAttentionOperation(t *testing.T) {
+	a, router := lifecycleAPI(t)
+	createOp, err := a.Lifecycle.Accept("stuck-create", "2026-1130-1630-dead", "stuck-create-req", "create", life.Intent{Name: "stuck", Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Queued operations cannot be dismissed directly.
+	code, _ := post(t, router, "/operations/"+createOp.ID+"/dismiss", map[string]any{"requestKey": "dismiss-queued-req", "revision": createOp.Revision})
+	if code != http.StatusConflict {
+		t.Fatalf("expected 409 for queued dismiss, got %d", code)
+	}
+	createOp, err = a.Lifecycle.Mutate(createOp.ID, createOp.Revision, func(op *life.Operation) error {
+		op.State, op.Stage, op.CancelRequested = "attention", "workspace", true
+		op.ErrorCode, op.ErrorDetail = "LIFECYCLE_RESULT_UNKNOWN", "LIFECYCLE_RESULT_UNKNOWN"
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending, err := a.Lifecycle.PendingCreation(createOp.ResourceID)
+	if err != nil || !pending.Dismissable {
+		t.Fatalf("expected dismissable pendingCreation, got %+v err=%v", pending, err)
+	}
+	code, _ = post(t, router, "/operations/"+createOp.ID+"/dismiss", map[string]any{"requestKey": "dismiss-attention-req", "revision": createOp.Revision})
+	if code != http.StatusAccepted {
+		t.Fatalf("dismiss status=%d", code)
+	}
+	dismissed, err := a.Lifecycle.Get(createOp.ID)
+	if err != nil || dismissed.State != "cancelled" || dismissed.ErrorCode != "" {
+		t.Fatalf("expected cancelled after dismiss, got %+v err=%v", dismissed, err)
+	}
+	if _, err := a.Lifecycle.PendingCreation(createOp.ResourceID); err == nil {
+		t.Fatal("dismissed operation should no longer appear as pendingCreation")
+	}
+
+	closeOp, err := a.Lifecycle.Accept("stuck-close", "2026-0921-1418-0002", "stuck-close-req", "close", life.Intent{Mode: "keep", SessionIdentity: "old:1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	closeOp, err = a.Lifecycle.Mutate(closeOp.ID, closeOp.Revision, func(op *life.Operation) error {
+		op.State, op.Stage = "attention", "inspect"
+		op.ErrorCode = "LIFECYCLE_IDENTITY_CHANGED"
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, _ = post(t, router, "/operations/"+closeOp.ID+"/dismiss", map[string]any{"requestKey": "dismiss-close-req", "revision": closeOp.Revision})
+	if code != http.StatusAccepted {
+		t.Fatalf("dismiss close status=%d", code)
+	}
+	closedOp, _ := a.Lifecycle.Get(closeOp.ID)
+	if closedOp.State != "cancelled" || closedOp.ErrorCode != "" {
+		t.Fatalf("expected cancelled close op, got %+v", closedOp)
+	}
+}
+
+type fakeNativeReviewBackend struct {
+	sessionbackend.SessionBackend
+	hostID   string
+	sessions map[string]sessionbackend.SessionState
+	closed   []string
+}
+
+func (f *fakeNativeReviewBackend) Create(_ context.Context, spec sessionbackend.CreateSpec) (sessionbackend.SessionRef, error) {
+	if f.sessions == nil {
+		f.sessions = map[string]sessionbackend.SessionState{}
+	}
+	paneID := "p-" + spec.SessionID
+	f.sessions[spec.SessionID] = sessionbackend.SessionState{
+		SessionID:      spec.SessionID,
+		Label:          spec.Label,
+		Backend:        sessionbackend.BackendNative,
+		HostInstanceID: f.hostID,
+		Status:         sessionbackend.StatusAlive,
+		ActiveWindowID: "w-1",
+		ActivePaneID:   paneID,
+		PID:            os.Getpid(),
+		Cwd:            spec.Dir,
+	}
+	return sessionbackend.SessionRef{
+		SessionID:      spec.SessionID,
+		Label:          spec.Label,
+		Backend:        sessionbackend.BackendNative,
+		HostInstanceID: f.hostID,
+		WindowID:       "w-1",
+		PaneID:         paneID,
+		PID:            os.Getpid(),
+	}, nil
+}
+
+func (f *fakeNativeReviewBackend) Observe(_ context.Context, sessionID string) (sessionbackend.SessionState, error) {
+	st, ok := f.sessions[sessionID]
+	if !ok {
+		return sessionbackend.SessionState{}, sessionbackend.ErrSessionNotFound
+	}
+	return st, nil
+}
+
+func (f *fakeNativeReviewBackend) Close(_ context.Context, sessionID string) error {
+	delete(f.sessions, sessionID)
+	f.closed = append(f.closed, sessionID)
+	return nil
+}
+
+func TestLifecycleNativeReviewEndpointAndCancelCleanup(t *testing.T) {
+	a, _ := lifecycleAPI(t)
+	root := t.TempDir()
+	isolateTestStorage(t, root)
+	repo := e2eRepo(t, root)
+	a.WT = worktree.New(root, nil)
+	fake := &fakeNativeReviewBackend{hostID: "host-test"}
+	a.NativeBackend = fake
+	ctx := context.Background()
+
+	authorID := "2026-1130-1832-acav"
+	reviewerID := "2026-1130-1832-rev1"
+	o, err := a.Lifecycle.Accept("native-review-op", authorID, "native-review-req", "create", life.Intent{
+		Name:     "native review",
+		Dir:      repo,
+		Worktree: true,
+		Launch:   &life.Launch{Agent: "codex", Command: "codex", Task: "implement feature"},
+		Review:   &life.Review{Agent: "claude", Command: "claude", Trigger: "submit"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Step 1: workspace + native author session
+	wsAny, err := a.lifecyclePrepareWorkspace(ctx, o)
+	if err != nil {
+		t.Fatalf("workspace failed: %v", err)
+	}
+	ws := wsAny.(lifecycleWorkspace)
+	wsRaw, _ := json.Marshal(struct {
+		Result lifecycleWorkspace `json:"result"`
+	}{ws})
+	o, err = a.Lifecycle.Get(o.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o, err = a.Lifecycle.Mutate(o.ID, o.Revision, func(op *life.Operation) error { op.Receipts["workspace"] = wsRaw; return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt := lifecycleRuntime(ctx)
+	sess, err := a.lifecyclePrepareNativeSession(ctx, o, rt, ws)
+	if err != nil {
+		t.Fatalf("native session failed: %v", err)
+	}
+	if !isNativeIdentity(sess.Identity) {
+		t.Fatalf("expected native identity, got %q", sess.Identity)
+	}
+	sessRaw, _ := json.Marshal(struct {
+		Result lifecycleSession `json:"result"`
+	}{sess})
+	o, err = a.Lifecycle.Get(o.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o, err = a.Lifecycle.Mutate(o.ID, o.Revision, func(op *life.Operation) error { op.Receipts["session"] = sessRaw; return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Verify author endpoint resolution works for native identity.
+	authorEp, err := a.reviewEndpoint(ctx, rt, o.ResourceID, sess.Identity, "codex")
+	if err != nil || authorEp.Session != authorID || authorEp.Identity != sess.Identity || authorEp.Pane == "" {
+		t.Fatalf("native reviewEndpoint failed: %+v err=%v", authorEp, err)
+	}
+
+	// Prepare native reviewer child.
+	plan := reviewPlan{Session: reviewerID, Base: "HEAD"}
+	o, err = a.lifecycleCheckpoint(o, "review-intent", plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reviewerEp, o, err := a.prepareReviewChild(ctx, rt, o, plan, ws.Path, "claude", true)
+	if err != nil {
+		t.Fatalf("prepareReviewChild failed: %v", err)
+	}
+	if !isNativeIdentity(reviewerEp.Identity) || reviewerEp.Session != reviewerID || reviewerEp.Pane == "" {
+		t.Fatalf("unexpected native reviewer endpoint: %+v", reviewerEp)
+	}
+	if pairErr := sessionreview.Open(rt).Bind(ctx, sessionreview.Pair{Author: authorEp, Reviewer: reviewerEp, Directory: ws.Path, Base: plan.Base, Trigger: "submit"}); pairErr != nil {
+		t.Fatalf("bind pair failed: %v", pairErr)
+	}
+
+	// Cancel and compensate must stop native reviewer, stop native author, AND clean up owned worktree.
+	o, err = a.Lifecycle.Mutate(o.ID, o.Revision, func(op *life.Operation) error { op.CancelRequested = true; return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = a.lifecycleCompensate(ctx, o); err != nil {
+		t.Fatalf("compensate failed: %v", err)
+	}
+	if _, ok := fake.sessions[reviewerID]; ok {
+		t.Fatal("native reviewer session was not closed")
+	}
+	if _, ok := fake.sessions[authorID]; ok {
+		t.Fatal("native author session was not closed")
+	}
+	if _, statErr := os.Lstat(ws.Path); !os.IsNotExist(statErr) {
+		t.Fatalf("owned worktree was leaked after native cancel: %s (err=%v)", ws.Path, statErr)
 	}
 }

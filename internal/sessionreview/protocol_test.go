@@ -145,3 +145,47 @@ func TestUnknownReviewDeliveryIsNotReplayed(t *testing.T) {
 		t.Fatalf("interrupted review: %+v %v", got, err)
 	}
 }
+
+func TestQueueCLINativeVerifiesIdentityAndQueuesRequest(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	for _, args := range [][]string{{"init", "-b", "main"}, {"commit", "--allow-empty", "-m", "baseline"}} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(gitcontext.ForDirectory(os.Environ()), "GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@example.invalid", "GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@example.invalid")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%s: %v", out, err)
+		}
+	}
+	base, err := Baseline(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "change.txt"), []byte("hello"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	rt := runtime.Runtime{HomeDir: t.TempDir(), DataDir: t.TempDir()}
+	s := Open(rt)
+	p := Pair{
+		Author:    Endpoint{Session: "2026-1130-1832-a001", Identity: "native:host-1:2026-1130-1832-a001", Pane: "p-1", Agent: "codex"},
+		Reviewer:  Endpoint{Session: "2026-1130-1832-r001", Identity: "native:host-1:2026-1130-1832-r001", Pane: "p-2", Agent: "claude"},
+		Base:      base,
+		Directory: dir,
+		Trigger:   "submit",
+	}
+	if err := s.Bind(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	// Wrong identity must be rejected.
+	if handled, err := s.QueueCLINative(ctx, rt, p.Author.Session, p.Author.Pane, "native:other:wrong", os.Getpid(), p.Reviewer.Session, "[review.request] ready"); !handled || err == nil {
+		t.Fatalf("expected identity mismatch error, got handled=%v err=%v", handled, err)
+	}
+	// Matching native author identity queues the review request.
+	if handled, err := s.QueueCLINative(ctx, rt, p.Author.Session, p.Author.Pane, p.Author.Identity, os.Getpid(), p.Reviewer.Session, "[review.request] ready"); !handled || err != nil {
+		t.Fatalf("expected native review request to queue, got handled=%v err=%v", handled, err)
+	}
+	got, err := s.Load(p.Author.Session)
+	if err != nil || got.Pending == nil || got.Pending.Kind != "request" || got.Pending.Round != 1 {
+		t.Fatalf("unexpected pending state: %+v err=%v", got, err)
+	}
+}

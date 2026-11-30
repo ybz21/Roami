@@ -22,7 +22,8 @@ export function CloseWorktreeModal({ info, onClose, onDone, checking = false, se
   const { t } = useI18n()
   const st = info?.st || {}
   const pendingCreation = st.pendingCreation
-  const closeLabel = t(pendingCreation ? 'session.lifecycle.cancel' : 'session.close')
+  const dismissPending = !!pendingCreation?.dismissable
+  const closeLabel = t(dismissPending ? 'session.lifecycle.dismiss' : pendingCreation ? 'session.lifecycle.cancel' : 'session.close')
   const merged = !!st.mergedInto // 合入检测（10 §5）：已合入时丢弃=清理，默认直选
   const unfinished = (st.dirty || 0) + (st.untracked || 0) + (st.committedAhead || 0) > 0
   const owned = st.inWorktree && !st.external && !(st.others > 0)
@@ -34,12 +35,12 @@ export function CloseWorktreeModal({ info, onClose, onDone, checking = false, se
     if (!info || checking || busy) return
     setBusy(true)
     try {
-      if (pendingCreation) await lifecycleAction(pendingCreation, 'cancel')
+      if (pendingCreation) await lifecycleAction(pendingCreation, dismissPending ? 'dismiss' : 'cancel')
       else if (sessionConfirmation && !choices && !removeOption) await closeSession(info.name)
       else await submitLifecycle('close', {
         mode: choices ? mode : removeToo ? 'discard' : 'keep', path: st.path, snapshot: st.snapshot, sessionIdentity: st.sessionIdentity, ...(choices && mode === 'merge' ? { strategy } : {}),
       }, info.name)
-      message.success(t(pendingCreation ? 'session.lifecycle.cancelling' : 'session.lifecycle.closeAccepted'))
+      message.success(t(dismissPending ? 'session.lifecycle.dismissed' : pendingCreation ? 'session.lifecycle.cancelling' : 'session.lifecycle.closeAccepted'))
       onClose(); onDone(info.name)
     } catch (e: any) {
       const ae = e.apiError || {}
@@ -54,7 +55,7 @@ export function CloseWorktreeModal({ info, onClose, onDone, checking = false, se
       cancelText={t('common.cancel')}
       cancelButtonProps={{ disabled: busy }} closable={!busy} maskClosable={!busy} keyboard={!busy}
       okButtonProps={{ 'aria-label': closeLabel, loading: checking || busy, disabled: checking, danger: !choices || (mode === 'discard' && (!merged || (st.dirty || 0) + (st.untracked || 0) > 0)) }}>
-      {checking ? <div role="status" aria-live="polite" style={{ fontSize: 'var(--fs-lg)', color: 'var(--text-bright)' }}>{t('session.closeChecking')}</div> : pendingCreation ? <p>{t('session.lifecycle.cancelFromClose')}</p> : choices ? <>
+      {checking ? <div role="status" aria-live="polite" style={{ fontSize: 'var(--fs-lg)', color: 'var(--text-bright)' }}>{t('session.closeChecking')}</div> : pendingCreation ? <p>{t(dismissPending ? 'session.lifecycle.dismissFromClose' : 'session.lifecycle.cancelFromClose')}</p> : choices ? <>
       <div style={{ color: 'var(--text-dim)', marginBottom: 'var(--sp-3)' }}>
         {/* 已合入（10 §5）：损失叙事换成绿色定心丸；未提交改动仍如实提示 */}
         {merged

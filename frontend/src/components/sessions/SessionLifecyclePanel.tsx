@@ -34,7 +34,7 @@ export function LifecycleOperationView({ op, onOpen }: { op: LifecycleOperation;
   const draftId = useId()
   const { draft, setDraft } = useLifecycleDraft(op.resourceId)
   const ready = op.kind === 'create' && op.state === 'succeeded'
-  const act = async (action: 'retry' | 'cancel' | 'retain' | 'retain-branch' | 'continue-without-review') => {
+  const act = async (action: 'retry' | 'cancel' | 'dismiss' | 'retain' | 'retain-branch' | 'continue-without-review') => {
     setBusy(true)
     try {
       await lifecycleAction(op, action)
@@ -94,6 +94,7 @@ export function LifecycleOperationView({ op, onOpen }: { op: LifecycleOperation;
       {failedCreation && <Button className="tt-lifecycle-delete" danger disabled={busy} onClick={() => setConfirmDelete(true)}>{t('session.lifecycle.delete')}</Button>}
       {op.kind === 'close' && op.state === 'attention' && !op.receipts.remove && <Button loading={busy} onClick={() => void act('retain')}>{t('session.lifecycle.retain')}</Button>}
       {op.kind === 'close' && op.state === 'attention' && op.receipts.remove && <Button loading={busy} onClick={() => void act('retain-branch')}>{t('session.lifecycle.keepBranch')}</Button>}
+      {op.kind === 'close' && op.state === 'attention' && <Button danger loading={busy} onClick={() => void act('dismiss')}>{t('session.lifecycle.dismiss')}</Button>}
       {ready && onOpen && <Button onClick={() => onOpen(op.resourceId)}>{t('session.lifecycle.open')}</Button>}
     </div>
     {failedCreation && <Modal

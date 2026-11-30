@@ -19,11 +19,15 @@ var ErrRequestKey = errors.New("LIFECYCLE_REQUEST_KEY_REUSED")
 type OperationRevision struct {
 	OperationID string `json:"operationId"`
 	Revision    int64  `json:"revision"`
+	Dismissable bool   `json:"dismissable,omitempty"`
 }
 
 func (s *Store) PendingCreation(resource string) (OperationRevision, error) {
 	var value OperationRevision
-	err := s.DB.QueryRow(`SELECT id,revision FROM session_lifecycle_operations WHERE resource_id=? AND kind='create' AND state NOT IN ('succeeded','cancelled')`, resource).Scan(&value.OperationID, &value.Revision)
+	var state, errorCode string
+	var cancelRequested bool
+	err := s.DB.QueryRow(`SELECT id,revision,state,cancel_requested,error_code FROM session_lifecycle_operations WHERE resource_id=? AND kind='create' AND state NOT IN ('succeeded','cancelled')`, resource).Scan(&value.OperationID, &value.Revision, &state, &cancelRequested, &errorCode)
+	value.Dismissable = state == "attention" && (cancelRequested || errorCode == "LIFECYCLE_RESULT_UNKNOWN")
 	return value, err
 }
 
