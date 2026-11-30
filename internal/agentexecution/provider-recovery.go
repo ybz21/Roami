@@ -189,6 +189,43 @@ func providerStopped(binding SessionBinding) bool {
 	return err == nil && providerProcessesGone(binding, snapshot, scoped)
 }
 
+// A bound continuation can provide the stop proof while recovery keeps the original binding key.
+func (s Service) providerRecoveryTerminalSource(source providerRecoverySource) (providerRecoverySource, error) {
+	state := source.Lifecycle
+	if state.CompletedKey == source.Spec.Key {
+		return source, nil
+	}
+	changed := fmt.Errorf("SESSION_RECOVERY_SOURCE_CHANGED")
+	if source.Spec.Executor != "claude" || source.Receipt.Binding == nil || source.Receipt.Workspace == nil ||
+		!preparedModelOrigin(source.Spec, source.Receipt) || state.CompletedKey == "" || state.ProviderConflict != nil {
+		return providerRecoverySource{}, changed
+	}
+	dir, err := s.directory(source.Spec.Key)
+	if err != nil {
+		return providerRecoverySource{}, changed
+	}
+	if _, err := os.Stat(filepath.Join(dir, "closed.json")); !os.IsNotExist(err) {
+		return providerRecoverySource{}, fmt.Errorf("SESSION_RECOVERY_EXPLICITLY_CLOSED")
+	}
+	latest, err := s.directory(state.CompletedKey)
+	if err != nil {
+		return providerRecoverySource{}, changed
+	}
+	var initial Result
+	var proof preparedTurnProof
+	if readJSON(filepath.Join(dir, "result.json"), &initial) != nil ||
+		readJSON(filepath.Join(latest, "spec.json"), &proof.Spec) != nil ||
+		readJSON(filepath.Join(latest, "receipt.json"), &proof.Receipt) != nil ||
+		readJSON(filepath.Join(latest, "result.json"), &proof.Result) != nil ||
+		proof.Spec.PreparedFrom != source.Spec.Key || !proof.Spec.Persistent || proof.Spec.ResumeFrom != "" ||
+		!preparedTurnMatches(state, proof) ||
+		!preparedOriginMatches(proof.Spec, state, source.Spec, source.Receipt, initial) ||
+		*proof.Receipt.Workspace != *source.Receipt.Workspace {
+		return providerRecoverySource{}, changed
+	}
+	return providerRecoverySource{Spec: proof.Spec, Receipt: proof.Receipt, Lifecycle: state}, nil
+}
+
 // The caller holds the original lifecycle lock until it records the recovery claim.
 func (s Service) providerRecovery(ctx context.Context, spec Spec, source providerRecoverySource) (Workspace, error) {
 	prior, receipt, state := source.Spec, source.Receipt, source.Lifecycle
@@ -201,11 +238,16 @@ func (s Service) providerRecovery(ctx context.Context, spec Spec, source provide
 	if spec.ResumeFrom == "" || spec.ResumeFrom == spec.Key || prior.Key != spec.ResumeFrom || !spec.Persistent || !prior.Persistent || prior.Executor != spec.Executor || (spec.Executor != "codex" && spec.Executor != "claude") || receipt.Binding == nil || receipt.Workspace == nil || spec.SessionID != receipt.Session || receipt.Binding.ID != receipt.Session || !codexThreadID.MatchString(spec.ResumeProvider) || receipt.Binding.ProviderID != spec.ResumeProvider {
 		return Workspace{}, fmt.Errorf("SESSION_RECOVERY_BINDING_CONFLICT")
 	}
+	terminal, err := s.providerRecoveryTerminalSource(source)
+	if err != nil {
+		return Workspace{}, err
+	}
+	prior, receipt = terminal.Spec, terminal.Receipt
 	binding := *receipt.Binding
-	if !reflect.DeepEqual(state.Binding, binding) || state.Workspace == nil || *state.Workspace != *receipt.Workspace || state.Executor != spec.Executor || state.InitialLaunch || state.Structured || state.CompletedKey != spec.ResumeFrom || state.LaunchKey != "" || state.TurnID == "" || len(state.Tools) != 0 || (state.State != "idle" && !(state.State == "unknown" && state.EndedIdle && state.UnknownReason == "SESSION_INTERRUPTED")) {
+	if !reflect.DeepEqual(state.Binding, binding) || state.Workspace == nil || *state.Workspace != *receipt.Workspace || state.Executor != spec.Executor || state.InitialLaunch || state.Structured || state.LaunchKey != "" || state.TurnID == "" || len(state.Tools) != 0 || (state.State != "idle" && !(state.State == "unknown" && state.EndedIdle && state.UnknownReason == "SESSION_INTERRUPTED")) {
 		return Workspace{}, fmt.Errorf("SESSION_RECOVERY_SOURCE_CHANGED")
 	}
-	dir, err := s.directory(spec.ResumeFrom)
+	dir, err := s.directory(prior.Key)
 	if err != nil {
 		return Workspace{}, fmt.Errorf("SESSION_RECOVERY_SOURCE_CHANGED")
 	}
