@@ -30,6 +30,8 @@ const claudePickerRetryHint = "Resend your message to try again"
 
 var claudePickerDimHint = regexp.MustCompile(`\x1b\[(?:0;)?2m[ \t]*` + regexp.QuoteMeta(claudePickerRetryHint))
 
+var claudeDimInputSuggestion = regexp.MustCompile(`\x1b\[(?:0;)?2m([^\x1b\r\n]+)`)
+
 func (s Service) claudePickerTargets(ctx context.Context, id, currentID string, settings []byte, allowMetered bool) (claudePickerModel, claudePickerModel, error) {
 	ctx, cancel := context.WithTimeout(ctx, 7*time.Second)
 	defer cancel()
@@ -251,7 +253,25 @@ func claudeEmptyPrompt(screen string) bool {
 
 func claudeContinuationInputReady(styled string) bool {
 	screen := claudePickerStyle.ReplaceAllString(styled, "")
-	return claudeEmptyPrompt(screen) || claudeRouteRetryPrompt(styled)
+	index, text := claudePickerPrompt(screen)
+	if index < 0 {
+		return false
+	}
+	if text == "" || claudeRouteRetryPrompt(styled) {
+		return true
+	}
+	if text == claudePickerRetryHint {
+		return false
+	}
+
+	// Claude draws its suggestion in faint text while the actual input is empty.
+	line := strings.Split(styled, "\n")[index]
+	for _, match := range claudeDimInputSuggestion.FindAllStringSubmatch(line, -1) {
+		if strings.TrimSpace(match[1]) == text {
+			return true
+		}
+	}
+	return false
 }
 
 func claudePickerPrompt(screen string) (int, string) {
