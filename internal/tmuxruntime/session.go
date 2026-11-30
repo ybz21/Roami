@@ -317,19 +317,45 @@ func (r Runtime) CreateSession(opt CreateOpts) (string, error) {
 	return sess, nil
 }
 
-// GuardMemory 给会话的所有 pane 套上内存上限。
-//
-// 新 pane（split-window / new-window）有自己的 scope，也得补设，所以这里按会话
-// 遍历而不是只管第一个 pane；调用方在建会话后、以及 Reconcile 巡检时都会经过。
+// GuardMemory 给刚创建会话中的 pane 套上内存上限。
 func (r Runtime) GuardMemory(sess string) {
-	// 额度来自设置页写的 env 文件，环境变量可临时覆盖（见 EnvValue）。
-	l := memguard.From(r.EnvValue(memguard.EnvMax), r.EnvValue(memguard.EnvHigh), r.EnvValue(memguard.EnvSwap))
+	l := r.paneMemoryLimits()
 	if l.Off() {
 		return
 	}
 	for _, pid := range r.PanePIDs(sess) {
 		_ = memguard.Apply(pid, l)
 	}
+}
+
+// CreatePane guards the pane reported by split-window or new-window.
+func (r Runtime) CreatePane(command string, args ...string) error {
+	l := r.paneMemoryLimits()
+	prefix := []string{command}
+	if !l.Off() {
+		prefix = append(prefix, "-P", "-F", "#{pane_pid}\t#{pid}")
+	}
+	out, err := r.TmuxOutput(append(prefix, args...)...)
+	if err != nil {
+		if message := strings.TrimSpace(out); message != "" {
+			return fmt.Errorf("%s: %w", message, err)
+		}
+		return err
+	}
+	if l.Off() {
+		return nil
+	}
+	pane, server, _ := strings.Cut(strings.TrimSpace(lastLine(out)), "\t")
+	pid, paneErr := strconv.Atoi(pane)
+	serverPID, serverErr := strconv.Atoi(server)
+	if paneErr == nil && serverErr == nil && pid > 0 && serverPID > 0 {
+		_ = memguard.ApplyTmuxPane(pid, serverPID, l)
+	}
+	return nil
+}
+
+func (r Runtime) paneMemoryLimits() memguard.Limits {
+	return memguard.From(r.EnvValue(memguard.EnvMax), r.EnvValue(memguard.EnvHigh), r.EnvValue(memguard.EnvSwap))
 }
 
 // PanePIDs 返回会话里每个 pane 的进程号。

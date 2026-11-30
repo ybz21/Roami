@@ -15,6 +15,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/ybz21/Roami/backend/pty"
 	"github.com/ybz21/Roami/internal/sessionbackend"
+	runtime "github.com/ybz21/Roami/internal/tmuxruntime"
 )
 
 var (
@@ -539,8 +540,21 @@ func (a *API) runTmuxTerminalAction(c *gin.Context, name, action, direction, win
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "UNKNOWN_ACTION", "message": action}})
 		return
 	}
-	if out, err := exec.Command(tmuxBinary(), args...).CombinedOutput(); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "ACTION_FAILED", "message": strings.TrimSpace(string(out))}})
+	var message string
+	var err error
+	switch args[0] {
+	case "split-window", "new-window":
+		err = runtime.NewReadOnly().CreatePane(args[0], args[1:]...)
+		if err != nil {
+			message = err.Error()
+		}
+	default:
+		var out []byte
+		out, err = exec.Command(tmuxBinary(), args...).CombinedOutput()
+		message = strings.TrimSpace(string(out))
+	}
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "ACTION_FAILED", "message": message}})
 		return
 	}
 	if reply, err := listTmuxWindows(name); err == nil {

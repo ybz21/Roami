@@ -48,7 +48,7 @@ func WindowCmd(rt runtime.Runtime, args []string, w io.Writer) error {
 		if dir != "" {
 			tmuxArgs = append(tmuxArgs, "-c", dir)
 		}
-		if err := rt.Tmux(tmuxArgs...); err != nil {
+		if err := rt.CreatePane(tmuxArgs[0], tmuxArgs[1:]...); err != nil {
 			return err
 		}
 		if name != "" {
@@ -194,12 +194,12 @@ func PaneCmd(rt runtime.Runtime, args []string, w io.Writer) error {
 		}
 		tmuxArgs := []string{"split-window", direction}
 		if sessionTarget != "" {
-			tmuxArgs = append(tmuxArgs, "-t", "="+sessionTarget)
+			tmuxArgs = append(tmuxArgs, "-t", "="+sessionTarget+":")
 		}
 		if dir != "" {
 			tmuxArgs = append(tmuxArgs, "-c", dir)
 		}
-		if err := rt.Tmux(tmuxArgs...); err != nil {
+		if err := rt.CreatePane(tmuxArgs[0], tmuxArgs[1:]...); err != nil {
 			return err
 		}
 		ui.Ok(w, "窗格已分割")
@@ -233,13 +233,13 @@ func NewWindow(rt runtime.Runtime, args []string, w io.Writer) error {
 		return fmt.Errorf("usage: roami session nw [name]")
 	}
 	if len(args) >= 1 {
-		if err := rt.Tmux("new-window", "-n", args[0]); err != nil {
+		if err := rt.CreatePane("new-window", "-n", args[0]); err != nil {
 			return err
 		}
 		ui.Ok(w, "新窗口 %s", ui.Bold(args[0]))
 		return nil
 	}
-	if err := rt.Tmux("new-window"); err != nil {
+	if err := rt.CreatePane("new-window"); err != nil {
 		return err
 	}
 	ui.Ok(w, "新窗口已创建")
@@ -303,7 +303,7 @@ func Split(rt runtime.Runtime, args []string, w io.Writer) error {
 	if len(args) == 1 {
 		direction = args[0]
 	}
-	if err := rt.Tmux("split-window", direction); err != nil {
+	if err := rt.CreatePane("split-window", direction); err != nil {
 		return err
 	}
 	ui.Ok(w, "窗格已分割")
