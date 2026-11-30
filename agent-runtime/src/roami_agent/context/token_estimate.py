@@ -43,10 +43,12 @@ def request_basis(context):
     return hashlib.sha256(encoded(context).encode()).hexdigest()
 
 
-def request_context(settings, instructions, catalog, role="main"):
+def request_context(settings, instructions, catalog, role="main", *, native_cli=False):
     return {
         "messageProjectionVersion": "message-reference-v1",
-        "instructions": image_role_instructions(settings, instructions, role),
+        "instructions": image_role_instructions(
+            settings, instructions, role, native_cli=native_cli
+        ),
         "catalog": catalog,
         "route": asdict(settings.route(role)),
         "inputBudget": settings.route(role).context_window,

@@ -98,6 +98,20 @@ async def test_scoped_search_only_returns_matching_commands_in_group(coordinatio
     assert all(command["inputSchema"] and command["command"] for command in group["commands"])
 
 
+async def test_scoped_image_search_reaches_frozen_publication_media(coordination):
+    runtime, _, binding = await current(coordination)
+    result = await runtime.tools.invoke(
+        call("tool_list", {"query": "image", "limit": 5}), "main", binding
+    )
+    assert result["scope"] == "current_coordination"
+    groups = [item for item in result["items"] if item["name"] == "roami"]
+    assert len(groups) == 1
+    commands = {entry["name"]: entry for entry in groups[0]["commands"]}
+    media = commands["swarm_publication_media"]
+    assert media["inputSchema"]["properties"]["operation"]["enum"] == ["inspect", "image"]
+    assert "browser_screenshot" not in commands and "file_write" not in commands
+
+
 @pytest.mark.parametrize("command", ["roami session help", "roami chrome help"])
 async def test_help_cannot_advertise_unrelated_operations(coordination, command):
     runtime, _, binding = await current(coordination)

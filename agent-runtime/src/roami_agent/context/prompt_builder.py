@@ -88,6 +88,7 @@ class PromptBuilder:
             instructions,
             catalog,
             "worker" if turn.get("executionRunId") else "main",
+            native_cli=turn.get("nativeCli", False),
         )
         if not turn.get("executionRunId") and self.settings.context_maintenance_enabled:
             configuration.update(

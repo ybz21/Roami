@@ -71,7 +71,7 @@ async def signed_native_launch(runtime, main, turn, retry_suffix=""):
 
 @pytest.mark.parametrize("batch_fits", [True, False])
 async def test_large_coordination_uses_bound_read_only_context_without_changing_launch(
-    native_main, batch_fits
+    native_main, batch_fits, monkeypatch
 ):
     runtime, main, turn, original_context = native_main
     binding = await runtime.db.call(lambda db: main_binding(db, "alice", main["id"]))
@@ -95,6 +95,29 @@ async def test_large_coordination_uses_bound_read_only_context_without_changing_
         + hashlib.sha256(encoded(messages).encode()).hexdigest()[:24]
     )
     context = None
+    allowed = {"task_status", "swarm_inbox_read", "swarm_verify", "task_steer", "file_write"}
+
+    async def turn_scope(value, role):
+        assert value == {"id": turn["id"], "owner_id": "alice", "lease_epoch": turn["lease_epoch"]}
+        assert role == "main"
+        return allowed
+
+    monkeypatch.setattr(runtime.tools, "turn_scope", turn_scope)
+    directory = runtime.tools.directory
+    real_list = directory.list
+    preferred = []
+    for name in ("task_status", "swarm_inbox_read", "swarm_verify"):
+        item = real_list(query=name, limit=1, allowed=allowed)["items"][0]
+        assert item["name"] == name
+        preferred.append({field: item[field] for field in ("name", "description", "inputSchema")})
+
+    def list_with_oversized_tool(*args, **kwargs):
+        result = real_list(*args, **kwargs)
+        if kwargs.get("query") == "task_steer" and result["items"]:
+            result["items"][0]["description"] = "OVERSIZED_TOOL" + "另" * PAGE_BYTES
+        return result
+
+    monkeypatch.setattr(directory, "list", list_with_oversized_tool)
 
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=create_app(runtime)),
@@ -111,6 +134,11 @@ async def test_large_coordination_uses_bound_read_only_context_without_changing_
             assert len(spec["prompt"].encode()) < INLINE_LIMIT
             assert READ_CAPABILITY in spec["prompt"] and "历史证据" not in spec["prompt"]
             assert "original goal are at index 2" in spec["prompt"]
+            assert "When nextOffset is null, this message is complete" in spec["prompt"]
+            assert encoded(preferred) in spec["prompt"]
+            assert '"name":"swarm_post"' not in spec["prompt"]
+            assert '"name":"file_write"' not in spec["prompt"]
+            assert "OVERSIZED_TOOL" not in spec["prompt"]
             assert "agent capability call read --context" in spec["prompt"]
             assert '{"path":"artifact://RETAINED_ID","offset":0,"limit":8000}' in spec["prompt"]
             assert (

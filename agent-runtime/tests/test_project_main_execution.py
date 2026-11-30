@@ -114,7 +114,10 @@ async def test_actual_main_turn_uses_native_provider_and_original_reply_pipeline
     launches = [c for c in calls if c[0] == "launch"]
     assert len(launches) == 1
     assert launches[0][2]["spec"]["sessionId"] == "native-session"
-    assert main["id"] in launches[0][2]["spec"]["prompt"]
+    prompt = launches[0][2]["spec"]["prompt"]
+    assert main["id"] in prompt
+    assert "Image input follows this session's bound native executor and model route" in prompt
+    assert "Image input availability (saved runtime configuration)" not in prompt
     assert runtime.loop.model.model == "injected-model"
 
 

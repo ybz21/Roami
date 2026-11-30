@@ -15,6 +15,7 @@ from roami_agent.protocol.serialization import encoded
 
 
 class NativeConversation:
+    native_cli = True
     launch_namespace = "native-conversation"
     model_conflict = "NATIVE_CONVERSATION_MODEL_CONFLICT"
     identity_mismatch = "NATIVE_CONVERSATION_IDENTITY_MISMATCH"
@@ -103,7 +104,10 @@ class NativeConversation:
         if self.capabilities:
             if prepared is not None:
                 prompt += await self.capabilities.brief(
-                    self.binding, launch_turn, prepared_context=prepared
+                    self.binding,
+                    launch_turn,
+                    prepared_context=prepared,
+                    available_bytes=INLINE_LIMIT - len(prompt.encode()),
                 )
             else:
                 schemas = [
