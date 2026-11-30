@@ -1,6 +1,7 @@
 package service
 
 import (
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -87,6 +89,101 @@ func TestFreeModelRetryUsesHTTPHeaderOnlyBeforeUpstreamAttempts(t *testing.T) {
 type freePoolTransport func(*http.Request) (*http.Response, error)
 
 func (f freePoolTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestOpenRouterCompressedQuotaSpansDuplicateSourcesAndPreservesLocalFailures(t *testing.T) {
+	clock := time.Date(2026, time.November, 30, 12, 0, 0, 0, time.UTC)
+	reset := clock.Add(120 * time.Second)
+	var attempts atomic.Int32
+	var compressed atomic.Bool
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		attempts.Add(1)
+		var payload struct{ Model string }
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			t.Errorf("decode fixture request: %v", err)
+			w.WriteHeader(400)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch payload.Model {
+		case "missing:free":
+			w.WriteHeader(404)
+			fmt.Fprint(w, `{"error":{"code":404}}`)
+		case "limited:free":
+			w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(reset.UnixMilli(), 10))
+			if r.Header.Get("Accept-Encoding") != "gzip" {
+				t.Error("gateway transport did not negotiate gzip")
+				w.WriteHeader(400)
+				return
+			}
+			compressed.Store(true)
+			w.Header().Set("Content-Encoding", "gzip")
+			w.WriteHeader(429)
+			writer := gzip.NewWriter(w)
+			fmt.Fprint(writer, `{"error":{"metadata":{"limit_source":"openrouter_free_tier_per_minute"}}}`)
+			if err := writer.Close(); err != nil {
+				t.Errorf("compress fixture response: %v", err)
+			}
+		default:
+			t.Errorf("dispatched again using the exhausted credential: %s", payload.Model)
+			w.WriteHeader(500)
+		}
+	}))
+	defer upstream.Close()
+	h := catalogHandler(t, catalog.OpenRouterBaseURL, "openai-completions")
+	h.state.now = func() time.Time { return clock }
+	transport := h.Client.Transport
+	h.Client.Transport = freePoolTransport(func(r *http.Request) (*http.Response, error) {
+		out := r.Clone(r.Context())
+		out.URL.Scheme = "http"
+		out.URL.Host = strings.TrimPrefix(upstream.URL, "http://")
+		return transport.RoundTrip(out)
+	})
+	value := h.Catalog.snapshot()
+	value.Sources[0].APIKey = "shared"
+	value.Sources = append(value.Sources, ModelSource{
+		ID: "duplicate", Name: "Duplicate", BaseURL: catalog.OpenRouterBaseURL,
+		APIKey: value.Sources[0].APIKey, Protocol: "openai-completions", AuthMode: "bearer",
+	})
+	missing := ModelCandidate{SourceID: "work", Model: "missing:free"}
+	value.Models[0].Aggregate, value.Models[0].Strategy = true, "order"
+	value.Models[0].Candidates = []ModelCandidate{missing, {"work", "limited:free"}, {"duplicate", "other:free"}}
+	value.Models = append(value.Models, CatalogModel{
+		ID: "missing-route", Name: "Missing route", Protocol: "openai-completions", Strategy: "fixed", Candidates: []ModelCandidate{missing},
+	})
+	if err := h.Catalog.update(context.Background(), value); err != nil {
+		t.Fatal(err)
+	}
+	config := defaultConfiguration()
+	confirmed := PriceRule{Mode: "free", Confirmed: true}
+	config.Pricing.Sources = map[string]SourcePricing{"work": {Default: confirmed}, "duplicate": {Default: confirmed}}
+	if err := h.state.accounting.Configure(config); err != nil {
+		t.Fatal(err)
+	}
+	call := func(model string) *httptest.ResponseRecorder {
+		body := fmt.Sprintf(`{"model":%q,"roami_free_only":true,"messages":[{"role":"user","content":"hello"}]}`, model)
+		request := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(body))
+		request.Header.Set("Authorization", "Bearer "+h.Catalog.credential("roami"))
+		request.Header.Set("Accept-Encoding", "gzip")
+		w := httptest.NewRecorder()
+		h.publicModels(w, request)
+		return w
+	}
+	const nextAvailable = "X-Roami-Model-Next-Available-At"
+	first := call("coding-main")
+	if first.Code != 503 || attempts.Load() != 2 || !compressed.Load() || first.Header().Get(nextAvailable) != reset.Format(time.RFC3339Nano) {
+		t.Fatalf("compressed shared quota: status=%d attempts=%d headers=%v", first.Code, attempts.Load(), first.Header())
+	}
+	blocked := call("missing-route")
+	if blocked.Code != 503 || blocked.Header().Get("Retry-After") != "" || blocked.Header().Get(nextAvailable) != "" || attempts.Load() != 2 {
+		t.Fatalf("active 404 was masked by shared quota: status=%d attempts=%d headers=%v", blocked.Code, attempts.Load(), blocked.Header())
+	}
+	clock = clock.Add(60 * time.Second)
+	blocked = call("missing-route")
+	if blocked.Code != 503 || blocked.Header().Get("Retry-After") != "60" || attempts.Load() != 2 {
+		t.Fatalf("expected shared quota hint after the local cooldown expired: status=%d attempts=%d headers=%v", blocked.Code, attempts.Load(), blocked.Header())
+	}
+	t.Log("gzip quota response blocked the duplicate source; active 404 suppressed the retry hint until its cooldown expired")
+}
 
 func TestOpenRouterCooldownFollowsCatalogCredential(t *testing.T) {
 	h := catalogHandler(t, catalog.OpenRouterBaseURL, "openai-completions")

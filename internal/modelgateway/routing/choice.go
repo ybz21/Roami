@@ -250,7 +250,7 @@ func (s *Selector) Choose(ctx context.Context, snapshot Snapshot, model catalog.
 					target.Price = ranked[0].Price
 					target.Quota = ranked[0].Quota
 					if !availableTarget(ranked[0], now) {
-						target.Channel.RestUntil = ranked[0].Channel.RestUntil
+						target.Channel.RestUntil = ranked[0].Channel.cooldownUntil()
 						target.Channel.ExhaustedUntil = ranked[0].Channel.ExhaustedUntil
 					}
 				}
@@ -525,7 +525,7 @@ func (c *Choice) readyAtLocked(now time.Time) time.Time {
 			continue
 		}
 		at := now
-		for _, blockedUntil := range []time.Time{channel.RestUntil, channel.ExhaustedUntil} {
+		for _, blockedUntil := range []time.Time{channel.cooldownUntil(), channel.ExhaustedUntil} {
 			if blockedUntil.After(at) {
 				at = blockedUntil
 			}

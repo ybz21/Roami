@@ -295,12 +295,17 @@ func (h *Handler) forwardCatalog(w http.ResponseWriter, r *http.Request, catalog
 				httpapi.Reject(w, 400, code)
 				return false
 			}
+			// Let the HTTP transport negotiate and decode gzip before quota inspection.
+			normalizeEncoding := bridge != nil || choice != nil && source.OpenRouterFreeVariant(candidate.Model)
 			for name, values := range r.Header {
 				lower := strings.ToLower(name)
 				if slices.Contains([]string{"authorization", "cookie", "x-api-key", "api-key", "proxy-authorization", "connection", "upgrade", "content-length", "host"}, lower) || strings.HasPrefix(lower, "x-roami-") || strings.HasPrefix(lower, "x-eval-") {
 					continue
 				}
-				if bridge != nil && (lower == "accept-encoding" || strings.HasPrefix(lower, "anthropic-") || strings.HasPrefix(lower, "openai-")) {
+				if normalizeEncoding && lower == "accept-encoding" {
+					continue
+				}
+				if bridge != nil && (strings.HasPrefix(lower, "anthropic-") || strings.HasPrefix(lower, "openai-")) {
 					continue
 				}
 				out.Header[name] = append([]string(nil), values...)

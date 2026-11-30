@@ -55,8 +55,8 @@ func (c *Choice) Inspect() (int, []ChannelStatus, []MemberStatus) {
 			expiry = &value
 		}
 		var rest *int64
-		if target.Channel.RestUntil.After(now) {
-			value := target.Channel.RestUntil.UnixMilli()
+		if until := target.Channel.cooldownUntil(); until.After(now) {
+			value := until.UnixMilli()
 			rest = &value
 		}
 		rows = append(rows, ChannelStatus{
