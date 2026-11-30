@@ -49,9 +49,10 @@ func (a AntigravityAttempt) OutcomePath(lockDir string) string {
 type Outcome int
 
 const (
-	Pending     Outcome = 0
-	Ready       Outcome = 1
-	Authorizing Outcome = 2
+	Pending       Outcome = 0
+	Ready         Outcome = 1
+	Authorizing   Outcome = 2
+	AwaitingTrust Outcome = 3
 
 	OAuthNetwork     Outcome = 80
 	OAuthFailed      Outcome = 81
@@ -60,7 +61,21 @@ const (
 	ModelUnsupported Outcome = 84
 	StartFailed      Outcome = 85
 	Unknown          Outcome = 86
+	TrustTimeout     Outcome = 87
 )
+
+func (o Outcome) AcceptsStartupInput() bool { return o == Authorizing || o == AwaitingTrust }
+
+func AntigravityStartupInteraction(receipt json.RawMessage) Outcome {
+	switch string(receipt) {
+	case "true":
+		return Authorizing
+	case `"trust"`:
+		return AwaitingTrust
+	default:
+		return Pending
+	}
+}
 
 func (o Outcome) FailureCode() string {
 	switch o {
@@ -76,6 +91,8 @@ func (o Outcome) FailureCode() string {
 		return "LIFECYCLE_ANTIGRAVITY_MODEL_UNSUPPORTED"
 	case StartFailed:
 		return "LIFECYCLE_ANTIGRAVITY_START_FAILED"
+	case TrustTimeout:
+		return "LIFECYCLE_ANTIGRAVITY_TRUST_TIMEOUT"
 	default:
 		return ""
 	}
@@ -213,6 +230,7 @@ func runAntigravityTerminal(ctx context.Context, path string, observeUntil time.
 	var drain <-chan time.Time
 	var exit terminal.ExitResult
 	var lastFailure Outcome
+	var lastInteraction, visibleInteraction Outcome
 	var readySince time.Time
 	var failureSince time.Time
 	var closeAuthorization func()
@@ -260,13 +278,17 @@ func runAntigravityTerminal(ctx context.Context, path string, observeUntil time.
 			}
 			if vt != nil {
 				vt.Feed(data)
-				failure, ready, authorizing := screen.classify(vt.CaptureText(0, false))
-				if authorizing && closeAuthorization == nil && observed != nil {
-					closeAuthorization, err = openAntigravityAuthorization(path, input)
+				failure, ready, interaction := screen.classify(vt.CaptureText(0, false))
+				visibleInteraction = interaction
+				if interaction.AcceptsStartupInput() && interaction != lastInteraction && observed != nil {
+					if closeAuthorization == nil {
+						closeAuthorization, err = openAntigravityAuthorization(path, input)
+					}
 					input.setAuthorizing(true)
-					if err != nil || writeOutcome(path, Authorizing) != nil {
+					if err != nil || writeOutcome(path, interaction) != nil {
 						return stopAntigravityTerminal(term, Unknown, proof)
 					}
+					lastInteraction = interaction
 				}
 				if failure != Pending && !ready {
 					if failure != lastFailure || failureSince.IsZero() {
@@ -299,6 +321,10 @@ func runAntigravityTerminal(ctx context.Context, path string, observeUntil time.
 			if remaining := time.Until(input.exchangeDeadline()); observed != nil && remaining > 0 {
 				timer.Reset(remaining)
 				continue
+			}
+			if observed != nil && visibleInteraction == AwaitingTrust {
+				closeAuthorizationInput()
+				return stopAntigravityTerminal(term, TrustTimeout, proof)
 			}
 			deadline = nil
 			if observed != nil && finishObservation(Unknown) != nil {

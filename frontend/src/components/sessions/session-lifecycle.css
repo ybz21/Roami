@@ -10,6 +10,13 @@
 .tt-lifecycle-draft { display:flex; flex-direction:column; align-items:stretch; gap:var(--sp-2); }
 .tt-lifecycle-draft > span { color:var(--text-dim); font-size:var(--fs-sm); }
 .tt-lifecycle-actions { display:flex; flex-wrap:wrap; gap:var(--sp-2); }
+.tt-lifecycle-actions:empty { display:none; }
+.tt-lifecycle-startup-keys { padding:var(--sp-2) var(--sp-4); border-top:1px solid var(--border-subtle); }
+:where(html[data-pointer="coarse"]) .tt-lifecycle-delete::after,
+:where(html[data-pointer="coarse"]) .tt-lifecycle-startup-keys > button::after {
+  content:''; position:absolute; inset-inline:calc(-1 * var(--sp-1)); top:50%;
+  height:max(100%, var(--tap)); min-width:var(--tap); transform:translateY(-50%);
+}
 .tt-lifecycle-row { display:flex; flex-direction:column; gap:var(--sp-2); padding:var(--sp-3) var(--sp-4); width:100%; text-align:start; color:var(--text); background:var(--bg-base); border:0; border-bottom:1px solid var(--border-subtle); cursor:pointer; font:inherit; }
 .tt-lifecycle-row > span { color:var(--text-dim); font-size:var(--fs-sm); }
 :where(html[data-pointer="fine"]) .tt-lifecycle-row:hover { background:var(--bg-hover); }

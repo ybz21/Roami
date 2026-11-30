@@ -35,7 +35,11 @@ func antigravityAuthorization(c *gin.Context, name string) (func([]byte) error, 
 	}
 	op, err := store.Get(ref.OperationID)
 	if err != nil || op.State != "running" || op.Stage != "launch" || op.CancelRequested ||
-		op.Intent.Launch == nil || op.Intent.Launch.Agent != "antigravity" || !op.Has(agentstartup.AntigravityAuthorizationReceipt) {
+		op.Intent.Launch == nil || op.Intent.Launch.Agent != "antigravity" {
+		return deny()
+	}
+	interaction := agentstartup.AntigravityStartupInteraction(op.Receipts[agentstartup.AntigravityAuthorizationReceipt])
+	if !interaction.AcceptsStartupInput() {
 		return deny()
 	}
 	attempt, ok := agentstartup.DecodeAntigravityAttempt(op.Receipts["launch-intent"])
@@ -48,6 +52,6 @@ func antigravityAuthorization(c *gin.Context, name string) (func([]byte) error, 
 		if len(data) == 0 {
 			return nil
 		}
-		return agentstartup.WriteAntigravityAuthorization(path, data)
+		return agentstartup.WriteAntigravityAuthorization(path, interaction, data)
 	}, true
 }

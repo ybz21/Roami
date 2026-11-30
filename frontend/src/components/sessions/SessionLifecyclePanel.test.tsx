@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { App as AntApp } from 'antd'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { I18nProvider } from '../../i18n'
 import { LifecycleOperationView, SessionLifecycleInbox } from './SessionLifecyclePanel'
@@ -41,6 +41,31 @@ it('opens the terminal for authorization and keeps unconfirmed startup fenced', 
   view.rerender(content({ ...auth, state: 'attention', errorCode: 'LIFECYCLE_RESULT_UNKNOWN' }))
   expect(screen.queryByRole('button', { name: 'Open terminal' })).toBeNull()
   expect(screen.queryByRole('button', { name: 'Retry this step' })).toBeNull()
+})
+
+it('confirms deletion of a creation that already got stuck cancelling', async () => {
+  const failure = { ...op, state: 'attention' as const, cancelRequested: true, errorCode: 'LIFECYCLE_RESULT_UNKNOWN' }
+  render(content(failure))
+  expect(screen.queryByRole('button', { name: 'Retry this step' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Delete session' }))
+  const dialog = await screen.findByRole('dialog', { name: 'Delete “My task”?' })
+  expect(dialog.textContent).toContain('Changed or unverified workspaces will be kept')
+  expect(lifecycleAction).not.toHaveBeenCalled()
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Delete session' }))
+  await waitFor(() => expect(lifecycleAction).toHaveBeenCalledWith(failure, 'cancel'))
+})
+
+it('offers the terminal while Antigravity waits for workspace trust', () => {
+  const onOpen = vi.fn()
+  const startup: LifecycleOperation = {
+    ...op, state: 'running', stage: 'launch',
+    intent: { ...op.intent, launch: { ...op.intent.launch!, agent: 'antigravity' } },
+    receipts: { 'launch-authorization-intent': JSON.parse('"trust"') },
+  }
+  render(<I18nProvider><AntApp><LifecycleOperationView op={startup} onOpen={onOpen} /></AntApp></I18nProvider>)
+  expect(screen.getByRole('status').textContent).toContain('workspace trust prompt')
+  fireEvent.click(screen.getByRole('button', { name: 'Open terminal' }))
+  expect(onOpen).toHaveBeenCalledWith('session')
 })
 
 it('saves drafts across navigation and never sends while preparing', async () => {

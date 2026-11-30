@@ -38,9 +38,9 @@ func TestAntigravityReadyWithModelOnShortcutLine(t *testing.T) {
 		">\n? for shortcuts                            Gemini 3.1 Pro · low",
 		"Antigravity CLI 1.5.18\n────────\n>\n────────\nuser-status",
 	} {
-		failure, ready, authorizing := screen.classify(capture)
-		if failure != Pending || !ready || authorizing {
-			t.Fatalf("screen result: %v %t %t", failure, ready, authorizing)
+		failure, ready, interaction := screen.classify(capture)
+		if failure != Pending || !ready || interaction != Pending {
+			t.Fatalf("screen result: %v %t %v", failure, ready, interaction)
 		}
 	}
 }

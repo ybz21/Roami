@@ -1,6 +1,6 @@
 import BackButton from '../BackButton'
 import { useId, useState } from 'react'
-import { App as AntApp, Button, Input, Spin } from 'antd'
+import { App as AntApp, Button, Input, Modal, Spin } from 'antd'
 import { useI18n } from '../../i18n'
 import { useLayout } from '../../layout'
 import { revealInspector } from '../shell/inspector'
@@ -8,14 +8,15 @@ import { CloseIcon, ClockIcon } from '../../icons'
 import { useLifecycleDraft } from './lifecycle-draft'
 import AdaptivePanel from '../shell/AdaptivePanel'
 import { sendSessionPrompt } from './session-actions'
-import { blockingLifecycle, lifecycleAction, lifecycleAuthorizing, lifecycleEnded, useSessionLifecycle, type LifecycleOperation } from './session-lifecycle'
+import { blockingLifecycle, lifecycleAction, lifecycleEnded, lifecycleStartupPrompt, useSessionLifecycle, type LifecycleOperation } from './session-lifecycle'
 import './session-lifecycle.css'
 import { useNativeSessionList } from './native-session-list'
 import { nativeSessionName } from './session-record'
 import { taskNameFromPrompt } from './task-name'
 
 export function lifecycleStatus(op: LifecycleOperation, t: (key: string) => string) {
-  if (lifecycleAuthorizing(op)) return t('session.lifecycle.antigravityAuthorizing')
+  const startupPrompt = lifecycleStartupPrompt(op)
+  if (startupPrompt) return t(startupPrompt)
   if (op.state === 'attention' && op.errorCode?.startsWith('LIFECYCLE_ANTIGRAVITY_')) return t('session.lifecycle.antigravityStartFailed')
   if (op.state === 'attention') return t(op.kind === 'close' && op.receipts.stop ? 'session.lifecycle.cleanupFailed' : 'session.lifecycle.attention')
   if (op.state === 'cancelled') return t(op.receipts.compensate?.result?.retained ? 'session.lifecycle.cancelledRetained' : 'session.lifecycle.cancelled')
@@ -29,12 +30,20 @@ export function LifecycleOperationView({ op, onOpen }: { op: LifecycleOperation;
   const { t, locale } = useI18n()
   const { message } = AntApp.useApp()
   const [busy, setBusy] = useState(false)
+  const [confirmDelete, setConfirmDelete] = useState(false)
   const draftId = useId()
   const { draft, setDraft } = useLifecycleDraft(op.resourceId)
   const ready = op.kind === 'create' && op.state === 'succeeded'
   const act = async (action: 'retry' | 'cancel' | 'retain' | 'retain-branch' | 'continue-without-review') => {
     setBusy(true)
-    try { await lifecycleAction(op, action) } catch { message.error(t('session.lifecycle.actionFailed')) } finally { setBusy(false) }
+    try {
+      await lifecycleAction(op, action)
+      setConfirmDelete(false)
+    } catch {
+      message.error(t('session.lifecycle.actionFailed'))
+    } finally {
+      setBusy(false)
+    }
   }
   const send = async () => {
     setBusy(true)
@@ -46,6 +55,7 @@ export function LifecycleOperationView({ op, onOpen }: { op: LifecycleOperation;
   const reviewSession = op.stage === 'review' && !op.cancelRequested ? op.receipts['review-endpoint-intent']?.session : undefined
   const openReview = reviewSession && onOpen && <Button onClick={() => onOpen(reviewSession)}>{t('session.review.openReviewer')}</Button>
   const preparing = op.kind === 'create' && !lifecycleEnded(op) && op.state !== 'attention'
+  const failedCreation = op.kind === 'create' && op.state === 'attention'
   if (preparing) return <div className="tt-lifecycle-wait">
     <div className="tt-lifecycle-wait-content">
       <div className="tt-lifecycle-wait-status" role="status" aria-live="polite">
@@ -55,7 +65,7 @@ export function LifecycleOperationView({ op, onOpen }: { op: LifecycleOperation;
       </div>
       <span className="tt-lifecycle-wait-name">{op.intent.name || op.resourceId}</span>
       {openReview}
-      {lifecycleAuthorizing(op) && onOpen && <Button className="tt-lifecycle-authorization-open" onClick={() => onOpen(op.resourceId)}>{t('session.lifecycle.openTerminal')}</Button>}
+      {lifecycleStartupPrompt(op) && onOpen && <Button className="tt-lifecycle-authorization-open" onClick={() => onOpen(op.resourceId)}>{t('session.lifecycle.openTerminal')}</Button>}
       {!op.cancelRequested && <Button loading={busy} onClick={() => void act('cancel')}>{t('session.lifecycle.cancel')}</Button>}
       <details className="tt-lifecycle-wait-draft">
         <summary>{t('session.lifecycle.draft')}</summary>
@@ -76,6 +86,28 @@ export function LifecycleOperationView({ op, onOpen }: { op: LifecycleOperation;
       <span>{new Intl.DateTimeFormat(locale, { dateStyle: 'short', timeStyle: 'short' }).format(op.acceptedAt)}</span>
     </div>
     {op.errorCode && <p role="alert">{t(errorKey) === errorKey ? t('session.lifecycle.error.generic') : t(errorKey)}</p>}
+    <div className="tt-lifecycle-actions">
+      {openReview}
+      {op.state === 'attention' && !op.cancelRequested && op.errorCode !== 'LIFECYCLE_RESULT_UNKNOWN' && <Button loading={busy} onClick={() => void act('retry')}>{t('session.lifecycle.retry')}</Button>}
+      {failedCreation && op.stage === 'review' && op.intent.review && !op.cancelRequested &&
+        <Button loading={busy} onClick={() => void act('continue-without-review')}>{t('session.review.continueWithout')}</Button>}
+      {failedCreation && <Button className="tt-lifecycle-delete" danger disabled={busy} onClick={() => setConfirmDelete(true)}>{t('session.lifecycle.delete')}</Button>}
+      {op.kind === 'close' && op.state === 'attention' && !op.receipts.remove && <Button loading={busy} onClick={() => void act('retain')}>{t('session.lifecycle.retain')}</Button>}
+      {op.kind === 'close' && op.state === 'attention' && op.receipts.remove && <Button loading={busy} onClick={() => void act('retain-branch')}>{t('session.lifecycle.keepBranch')}</Button>}
+      {ready && onOpen && <Button onClick={() => onOpen(op.resourceId)}>{t('session.lifecycle.open')}</Button>}
+    </div>
+    {failedCreation && <Modal
+      open={confirmDelete}
+      title={t('session.lifecycle.deleteConfirm', { name: op.intent.name || op.resourceId })}
+      okText={t('session.lifecycle.delete')}
+      cancelText={t('common.cancel')}
+      okButtonProps={{ danger: true }}
+      confirmLoading={busy}
+      onCancel={() => { if (!busy) setConfirmDelete(false) }}
+      onOk={() => void act('cancel')}
+    >
+      <p>{t('session.lifecycle.deleteHint')}</p>
+    </Modal>}
     {op.kind === 'close' && op.receipts.stop && <p>{t('session.lifecycle.stopConfirmed')}</p>}
     {(op.intent.task || op.intent.launch?.task) && <details><summary>{t('session.lifecycle.originalTask')}</summary><p className="tt-lifecycle-task">{op.intent.task || op.intent.launch?.task}</p></details>}
     {op.kind === 'create' && op.state !== 'cancelled' && <div className="tt-lifecycle-draft">
@@ -84,16 +116,6 @@ export function LifecycleOperationView({ op, onOpen }: { op: LifecycleOperation;
       <span>{t(ready ? 'session.lifecycle.draftReady' : 'session.lifecycle.draftHint')}</span>
       {ready && <Button type="primary" disabled={!draft.trim()} loading={busy} onClick={() => void send()}>{t('session.lifecycle.sendDraft')}</Button>}
     </div>}
-    <div className="tt-lifecycle-actions">
-      {openReview}
-      {op.state === 'attention' && op.errorCode !== 'LIFECYCLE_RESULT_UNKNOWN' && <Button loading={busy} onClick={() => void act('retry')}>{t('session.lifecycle.retry')}</Button>}
-      {op.kind === 'create' && op.stage === 'review' && op.state === 'attention' && op.intent.review && !op.cancelRequested &&
-        <Button loading={busy} onClick={() => void act('continue-without-review')}>{t('session.review.continueWithout')}</Button>}
-      {op.kind === 'create' && !lifecycleEnded(op) && !op.cancelRequested && <Button loading={busy} onClick={() => void act('cancel')}>{t('session.lifecycle.cancel')}</Button>}
-      {op.kind === 'close' && op.state === 'attention' && !op.receipts.remove && <Button loading={busy} onClick={() => void act('retain')}>{t('session.lifecycle.retain')}</Button>}
-      {op.kind === 'close' && op.state === 'attention' && op.receipts.remove && <Button loading={busy} onClick={() => void act('retain-branch')}>{t('session.lifecycle.keepBranch')}</Button>}
-      {ready && onOpen && <Button onClick={() => onOpen(op.resourceId)}>{t('session.lifecycle.open')}</Button>}
-    </div>
     <details><summary>{t('session.lifecycle.records')}</summary><dl>
       <dt>{t('session.lifecycle.operation')}</dt><dd>{op.operationId}</dd>
       {Object.entries(op.receipts).filter(([stage]) => !stage.endsWith('-intent')).map(([stage, receipt]) => <div key={stage}><dt>{t('session.lifecycle.stage.' + stage)}</dt><dd>{new Intl.NumberFormat(locale).format(receipt.durationMs)} ms</dd></div>)}
