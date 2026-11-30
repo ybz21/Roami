@@ -8,12 +8,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 )
 
-func TestGatewayDiscoveryLANPublishesIdentityAndSchedulingFacts(t *testing.T) {
+func TestGatewayDiscoveryLANUsesOpenRouterContract(t *testing.T) {
 	t.Setenv("ROAMI_MODEL_GATEWAY_RACK", "Rack 03")
 	t.Setenv("ROAMI_MODEL_GATEWAY_NODE", "Compute 01")
 	t.Setenv("ROAMI_MODEL_GATEWAY_NAME", "Inference")
@@ -27,7 +28,7 @@ func TestGatewayDiscoveryLANPublishesIdentityAndSchedulingFacts(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == "GET" {
 			discoveryCalls.Add(1)
-			_, _ = io.WriteString(w, `{"data":[{"id":"vendor/coder:free","context_length":65536,"top_provider":{"max_completion_tokens":4096},"architecture":{"input_modalities":["text","image"]},"supported_parameters":["tools"]}]}`)
+			_, _ = io.WriteString(w, `{"data":[{"id":"vendor/coder:free","created":1795705284,"description":"Fixture model","context_length":65536,"top_provider":{"context_length":32768,"max_completion_tokens":4096,"is_moderated":true},"architecture":{"input_modalities":["text","image"],"output_modalities":["text"],"tokenizer":"GPT"},"supported_parameters":["tools","temperature"]}]}`)
 			return
 		}
 		var body struct{ Model string }
@@ -89,26 +90,27 @@ func TestGatewayDiscoveryLANPublishesIdentityAndSchedulingFacts(t *testing.T) {
 		h.serveGatewayLAN(w, r)
 		return w
 	}
-	list := func() (gatewayIdentity, []gatewayModelEntry) {
+	list := func() []openRouterModel {
 		t.Helper()
 		w := lanRequest("GET", "/v1/models", key, "")
-		var response struct {
-			Object string
-			Data   []gatewayModelEntry
-			Roami  gatewayIdentity
+		var envelope map[string]json.RawMessage
+		if err := json.Unmarshal(w.Body.Bytes(), &envelope); err != nil || len(envelope) != 3 ||
+			string(envelope["total_count"]) != "2" || string(envelope["links"]) != `{"next":null}` {
+			t.Fatalf("OpenRouter envelope: %s (%v)", w.Body, err)
 		}
-		if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil || w.Code != 200 || response.Object != "list" || len(response.Data) != 2 {
+		var response openRouterModelList
+		if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil || w.Code != 200 || len(response.Data) != 2 {
 			t.Fatalf("discovery: %d %s (%v)", w.Code, w.Body, err)
 		}
-		for _, private := range []string{sourceID, poolID, "hidden-upstream", "disabled-upstream", "upstream-secret", upstream.URL} {
+		for _, private := range []string{sourceID, poolID, "hidden-upstream", "disabled-upstream", "upstream-secret", upstream.URL, `"roami":`, `"display_name":`, `"strategy":`} {
 			if strings.Contains(w.Body.String(), private) {
 				t.Fatalf("private catalog material published: %q", private)
 			}
 		}
-		return response.Roami, response.Data
+		return response.Data
 	}
-	identity, cold := list()
-	if identity.Prefix != prefix || cold[0].Roami.Capabilities["tools"].Support != "unknown" || discoveryCalls.Load() != 0 {
+	cold := list()
+	if !strings.HasPrefix(cold[0].ID, prefix+"/") || cold[0].SupportedParameters == nil || len(cold[0].SupportedParameters) != 0 || cold[0].TopProvider.ContextLength != nil || discoveryCalls.Load() != 0 {
 		t.Fatal("cold discovery performed an upstream request or invented capabilities")
 	}
 	if w := lanRequest("GET", "/v1/models", "", ""); w.Code != 401 {
@@ -123,15 +125,42 @@ func TestGatewayDiscoveryLANPublishesIdentityAndSchedulingFacts(t *testing.T) {
 	if private.Code != 200 || !strings.Contains(private.Body.String(), `"gatewayModelId":"`+directID+`"`) || !strings.Contains(private.Body.String(), `"id":"coding-main"`) || strings.Contains(private.Body.String(), poolID) {
 		t.Fatalf("agent lookup did not resolve the selected route: %d %s", private.Code, private.Body)
 	}
-	_, models := list()
+	models := list()
 	direct, pool := models[0], models[1]
-	if direct.ID != directID || direct.Roami.UpstreamModel != modelName || direct.Roami.ContextWindow != 65536 || direct.Roami.MaxOutputTokens != 4096 ||
-		direct.Roami.Alias != "coder" || direct.Roami.Pricing != "confirmed-free" || direct.Roami.Capabilities["tools"].Evidence != "advertised" ||
-		direct.Roami.Capabilities["tools"].Delivery != "unknown" || len(direct.Roami.Protocols) != 3 || discoveryCalls.Load() != 1 {
+	if direct.ID != directID || direct.CanonicalSlug != directID || direct.ContextLength == nil || *direct.ContextLength != 65536 ||
+		direct.TopProvider.MaxCompletionTokens == nil || *direct.TopProvider.MaxCompletionTokens != 4096 ||
+		direct.TopProvider.ContextLength == nil || *direct.TopProvider.ContextLength != 32768 || !direct.TopProvider.IsModerated ||
+		direct.Created != 1795705284 || direct.Description != "Fixture model" || direct.Architecture.Modality == nil || *direct.Architecture.Modality != "text+image->text" ||
+		direct.Architecture.Tokenizer != "GPT" || direct.Pricing.Prompt != "0" || direct.Pricing.Completion != "0" ||
+		!slices.Equal(direct.SupportedParameters, []string{"temperature", "tools"}) || len(direct.Endpoints) != 3 || discoveryCalls.Load() != 1 {
 		t.Fatalf("direct discovery facts: %+v", direct)
 	}
-	if pool.ID != publishedPool || pool.Roami.Kind != "aggregate" || pool.Roami.Strategy != "order" || pool.Roami.Source != "" || pool.Roami.Capabilities["tools"].Support != "unknown" {
+	if pool.ID != publishedPool || pool.ContextLength != nil || pool.Architecture.Modality != nil || len(pool.SupportedParameters) != 0 || pool.Architecture.InputModalities == nil || pool.TopProvider.MaxCompletionTokens != nil {
 		t.Fatalf("pool discovery facts: %+v", pool)
+	}
+	detail := lanRequest("GET", direct.Links.Details, key, "")
+	var item struct{ Data openRouterModel }
+	if err := json.Unmarshal(detail.Body.Bytes(), &item); err != nil || detail.Code != http.StatusOK || item.Data.ID != direct.ID {
+		t.Fatalf("model details link: %d %s (%v)", detail.Code, detail.Body, err)
+	}
+	hiddenID := prefix + "/source/openrouter-free." + gatewayDiscriminator(sourceID) + "/hidden-upstream"
+	if w := lanRequest("GET", "/v1/model/"+url.PathEscape(hiddenID), key, ""); w.Code != http.StatusNotFound {
+		t.Fatalf("hidden model details exposed: %d %s", w.Code, w.Body)
+	}
+	pricing.Currency = "USD"
+	pricing.Pricing.Models = map[string]ModelPricing{"coding-main": {InputPerMillion: 0.25, OutputPerMillion: 1.5}}
+	if err := h.state.accounting.Configure(pricing); err != nil {
+		t.Fatal(err)
+	}
+	if paid := list()[0].Pricing; paid.Prompt != "0.00000025" || paid.Completion != "0.0000015" {
+		t.Fatalf("expected per-token USD prices: %+v", paid)
+	}
+	pricing.Currency = "CNY"
+	if err := h.state.accounting.Configure(pricing); err != nil {
+		t.Fatal(err)
+	}
+	if unconverted := list()[0].Pricing; unconverted != dynamicOpenRouterPrice {
+		t.Fatalf("non-USD pricing was advertised as USD: %+v", unconverted)
 	}
 	call := func(id string) *httptest.ResponseRecorder {
 		body := fmt.Sprintf(`{"model":%q,"messages":[{"role":"user","content":"hi"}]}`, id)
@@ -148,10 +177,10 @@ func TestGatewayDiscoveryLANPublishesIdentityAndSchedulingFacts(t *testing.T) {
 	if w := call(strings.Replace(directID, "rack-03", "rack-99", 1)); w.Code != 400 || !strings.Contains(w.Body.String(), "MODEL_NOT_CONFIGURED") {
 		t.Fatalf("foreign gateway ID accepted: %d %s", w.Code, w.Body)
 	}
-	t.Logf("GET /v1/models (LAN) → 200  rack=%s  node=%s  gateway=%s", identity.Rack, identity.Node, identity.Gateway)
+	t.Log("GET /v1/models (LAN) → 200, OpenRouter envelope: data, total_count, links.next")
 	t.Logf("  %s", direct.ID)
-	t.Logf("    upstream=%s  context=%d  tools=%s  pricing=%s", direct.Roami.UpstreamModel, direct.Roami.ContextWindow, direct.Roami.Capabilities["tools"].Evidence, direct.Roami.Pricing)
-	t.Logf("  %s  strategy=%s", pool.ID, pool.Roami.Strategy)
+	t.Logf("    context_length=%d  supported_parameters=%v  pricing.prompt=%q", *direct.ContextLength, direct.SupportedParameters, direct.Pricing.Prompt)
+	t.Logf("  %s", pool.ID)
 	t.Log("GET management directory (route + enabled + tools + free) → 200, one match")
 	t.Log("POST /v1/chat/completions → 200 for listed IDs and legacy aliases")
 }

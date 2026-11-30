@@ -6,7 +6,7 @@
 <nav><a href="index.html">设计首页</a> · <a href="tech.html">技术契约</a></nav>
 <h1>网关调用与调度</h1>
 <h2>LAN 客户端</h2>
-<p>使用网关访问密钥读取 <code>/v1/models</code>。将选中行的 <code>id</code> 填入 <code>model</code>，再按该行的 <code>roami.protocols</code> 选择请求接口。</p>
+<p>使用网关访问密钥读取 <code>/v1/models</code>。将 <code>data</code> 中选中行的 <code>id</code> 填入 <code>model</code>，再按该行的 <code>endpoints</code> 选择请求接口。可读能力包括 <code>architecture</code>、<code>context_length</code> 和 <code>supported_parameters</code>。</p>
 <pre><code>roami.gateway/rack-03/compute-01/inference/source/bladeai/deepseek-flash
 roami.gateway/rack-03/compute-01/inference/pool/coding</code></pre>
 <h2>本机智能体</h2>

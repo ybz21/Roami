@@ -95,6 +95,11 @@ func (h *Handler) routingSourceDirectory(ctx context.Context, source ModelSource
 }
 func (s *CatalogStore) directoryRows(catalog ModelCatalog, all bool) []directory.Row {
 	pricing, _ := s.state.accounting.Configuration()
+	details, pluginFree := s.cachedModelDetails(catalog)
+	return directory.Build(catalog.Models, catalog.Sources, details, pluginFree, pricing.Pricing, all)
+}
+
+func (s *CatalogStore) cachedModelDetails(catalog ModelCatalog) (map[ModelCandidate]agentproviders.SourceModelDetail, map[ModelCandidate]bool) {
 	details := map[ModelCandidate]agentproviders.SourceModelDetail{}
 	pluginFree := map[ModelCandidate]bool{}
 	for _, source := range catalog.Sources {
@@ -133,7 +138,7 @@ func (s *CatalogStore) directoryRows(catalog ModelCatalog, all bool) []directory
 			}
 		}
 	}
-	return directory.Build(catalog.Models, catalog.Sources, details, pluginFree, pricing.Pricing, all)
+	return details, pluginFree
 }
 
 func contextRouteSources(catalog ModelCatalog, routes []string) []ModelSource {

@@ -19,7 +19,8 @@
 <p>前缀是 <code>roami.gateway/&lt;rack&gt;/&lt;node&gt;/&lt;gateway&gt;</code>。直连模型使用 <code>/source/&lt;source-key&gt;/&lt;upstream-model&gt;</code>，聚合池使用 <code>/pool/&lt;name&gt;</code>。重复来源、过长模型名和其他保存路由使用 <code>/route/…</code>。旧 UUID 源键和路由使用可读名称与短指纹，生成时的标签保存在网关目录。调整展示名或重排路由时，已发布的直连名称仍指向原路由。</p>
 <p>身份配置参与模型 ID。节点迁移后，使用完整 ID 的客户端需从新网关重新发现路由；短别名与保存的路由 ID 继续由本节点解析。Codex 继续读取专用 <code>models[].slug</code> 目录，Claude 的发现 ID 保留 <code>roami-claude/</code> 客户端前缀。</p>
 <h2>目录与准入</h2>
-<p>公开列表保留 <code>object</code> 和 <code>data</code>，顶层 <code>roami</code> 给出机架、节点、网关和完整前缀。模型行的 <code>roami</code> 提供路由类型、可用请求协议、单源信息、聚合策略、计费分类、能力证据和已有的上下文数据。聚合池的 <code>min_known_context_tokens</code> 是已观测成员的最小值，任务的实际可用成员仍由调用准入决定。</p>
-<p>Unix 管理目录保留保存的 <code>id</code> 和目录修订号，同时返回可调用的 <code>gatewayModelId</code>。它接受 <code>enabled</code>、<code>route</code>、<code>free</code>、<code>capability</code> 等查询条件。默认目录读取现有缓存，按路由刷新只访问该路由所需的模型源。</p>
+<p>公开列表使用 <code>data</code>、<code>total_count</code> 和 <code>links.next</code>。模型行使用 OpenRouter 的 <code>id</code>、<code>canonical_slug</code>、<code>name</code>、<code>context_length</code>、<code>architecture</code>、<code>pricing</code>、<code>top_provider</code> 和 <code>supported_parameters</code> 等字段。机架、节点、网关和模型源通过模型 ID 表达。<a href="https://openrouter.ai/docs/api/api-reference/models/get-models">OpenRouter 模型目录</a></p>
+<p><code>pricing.prompt</code> 和 <code>pricing.completion</code> 是每 token 的美元金额字符串。已确认免费的路由使用 <code>"0"</code>，动态、未知或无法按美元报价的价格使用 <code>"-1"</code>。缺少上下文证据时，目录使用 <code>null</code>。<code>links.details</code> 指向同样需要鉴权的单模型详情。</p>
+<p>Unix 管理目录提供路由策略、能力证据、计费分类、目录修订号、保存的 <code>id</code> 和可调用的 <code>gatewayModelId</code>。它接受 <code>enabled</code>、<code>route</code>、<code>free</code>、<code>capability</code> 等查询条件。默认目录读取现有缓存，按路由刷新只访问该路由所需的模型源。</p>
 <p>公开响应仅列出启用且可见的路由。Go 网关按保存配置、调用身份和当前成本政策完成准入、选路、重试和结算。</p>
 </html>

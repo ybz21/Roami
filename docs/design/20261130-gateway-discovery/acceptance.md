@@ -2,7 +2,7 @@
 
 | 场景 | 回归入口 | 核对结果 |
 | --- | --- | --- |
-| LAN 发现与推理 | `TestGatewayDiscoveryLANPublishesIdentityAndSchedulingFacts` | 同一访问密钥先读取目录，再用返回 ID 与旧别名调用测试上游。未授权发现返回 401，外网关 ID 返回 400。 |
+| LAN 发现与推理 | `TestGatewayDiscoveryLANUsesOpenRouterContract` | 验证 OpenRouter 响应键、能力字段、美元单价字符串及动态价格占位。同一访问密钥使用返回 ID 与旧别名调用测试上游。未授权发现返回 401，外网关 ID 返回 400。 |
 | 源与路由迁移 | `TestGatewayPublishesAndRoutesSourceQualifiedModelIDs` | 旧源键可调用，直连和聚合池拥有各自的 ID。重排重复路由保留原发布归属。 |
 | 智能体选模 | `TestContextRouteRefreshLoadsNestedCandidateWindowsFromColdGateway`、`TestSelectedNativeModelUsesFreeRoutesWithoutChangingDefaults` | 精确刷新只查询所选池的有效成员。选用完整 ID 可提交单次任务，免费准入仍由 Go 网关判定。 |
 | 现有客户端 | `TestNativeAgentDefaultsAndCompleteModelCatalogs` | Pi、OpenCode、Codex 继续发现模型并调用动态默认路由。 |
