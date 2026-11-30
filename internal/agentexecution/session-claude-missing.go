@@ -63,6 +63,12 @@ func (s Service) reconcileMissingClaudeExecution(ctx context.Context, key, dir s
 	}
 	stopped := true
 	result.State, result.Summary, result.InputStopped, result.OutcomeKnown, result.StopEvidence = "failed", "SESSION_SCOPE_CHANGED_STOPPED", &stopped, &stopped, digest
+	if result.ErrorCode == claudeUnsubmittedModelCode {
+		source := claudeUnsubmittedModelSource{Previous: state.CompletedKey}
+		if err := writeJSON(filepath.Join(dir, claudeUnsubmittedModelSourceFile), source); err != nil {
+			return empty, err
+		}
+	}
 	if err := writeJSON(filepath.Join(dir, "result.json"), result); err != nil {
 		return empty, err
 	}
@@ -80,6 +86,20 @@ func (s Service) missingClaudeOutcome(key, dir string, spec Spec, receipt Receip
 	prompt := sessionPrompt(dir, spec)
 	if state.LaunchKey != key {
 		return nil
+	}
+	if (state.State == "submitting" && state.UnknownReason == "" ||
+		state.State == "unknown" && state.UnknownReason == "SESSION_INTERRUPTED") &&
+		state.CompletedKey != "" && len(state.Tools) == 0 && state.ModelSelection == nil &&
+		receipt.State == "submitting" && state.PromptHash != workspaceHash(prompt) {
+		source := claudeUnsubmittedModelSource{Previous: state.CompletedKey}
+		return func() (*Result, string) {
+			digest := s.claudeUnsubmittedModelEvidence(dir, spec, receipt, state, source)
+			if digest == "" {
+				return nil, ""
+			}
+			started := false
+			return &Result{ErrorCode: claudeUnsubmittedModelCode, ExecutionStarted: &started, ExitCode: -1, FinishedMS: time.Now().UnixMilli()}, digest
+		}
 	}
 	if state.State == "busy" && state.UnknownReason == "" && !state.InitialLaunch && !state.EndedIdle &&
 		spec.Persistent && spec.SessionID == receipt.Session && spec.PreparedFrom != "" && state.PromptHash == workspaceHash(prompt) {

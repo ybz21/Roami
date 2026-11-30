@@ -206,7 +206,13 @@ func (s Service) providerRecovery(ctx context.Context, spec Spec, source provide
 		return Workspace{}, fmt.Errorf("SESSION_RECOVERY_SOURCE_CHANGED")
 	}
 	dir, err := s.directory(spec.ResumeFrom)
-	if err != nil || state.PromptHash != workspaceHash(sessionPrompt(dir, prior)) {
+	if err != nil {
+		return Workspace{}, fmt.Errorf("SESSION_RECOVERY_SOURCE_CHANGED")
+	}
+	var result Result
+	resultErr := readJSON(filepath.Join(dir, "result.json"), &result)
+	localModelOnly := resultErr == nil && spec.Executor == "claude" && result.ErrorCode == claudeUnsubmittedModelCode
+	if !localModelOnly && state.PromptHash != workspaceHash(sessionPrompt(dir, prior)) {
 		return Workspace{}, fmt.Errorf("SESSION_RECOVERY_SOURCE_CHANGED")
 	}
 	for _, path := range []string{filepath.Join(dir, "closed.json"), filepath.Join(s.Runtime.DataDir, "agents", "closed-sessions", binding.resourceID()+".json")} {
@@ -214,8 +220,7 @@ func (s Service) providerRecovery(ctx context.Context, spec Spec, source provide
 			return Workspace{}, fmt.Errorf("SESSION_RECOVERY_EXPLICITLY_CLOSED")
 		}
 	}
-	var result Result
-	if readJSON(filepath.Join(dir, "result.json"), &result) != nil || result.InputStopped == nil || !*result.InputStopped || result.OutcomeKnown == nil || !*result.OutcomeKnown || (result.State != "succeeded" && result.State != "failed" && result.State != "cancelled") {
+	if resultErr != nil || result.InputStopped == nil || !*result.InputStopped || result.OutcomeKnown == nil || !*result.OutcomeKnown || (result.State != "succeeded" && result.State != "failed" && result.State != "cancelled") {
 		return Workspace{}, fmt.Errorf("SESSION_RECOVERY_OUTCOME_UNRESOLVED")
 	}
 	if binding.DirectoryProof == "" || sessionDirectoryProof(binding.Directory) != binding.DirectoryProof || binding.Directory != receipt.Workspace.Directory || !providerStopped(binding) {
@@ -226,6 +231,14 @@ func (s Service) providerRecovery(ctx context.Context, spec Spec, source provide
 	}
 	if spec.Executor == "codex" {
 		if result, _ := codexOutcome(binding, state.TurnID, state.PromptHash, result.State == "cancelled"); result == nil {
+			return Workspace{}, fmt.Errorf("SESSION_RECOVERY_TRANSCRIPT_UNAVAILABLE")
+		}
+	} else if localModelOnly {
+		var anchor claudeUnsubmittedModelSource
+		if !state.EndedIdle || spec.Model == "" || spec.AllowMetered || result.ExecutionStarted == nil || *result.ExecutionStarted ||
+			!nativeEvidenceDigest.MatchString(result.StopEvidence) ||
+			readJSON(filepath.Join(dir, claudeUnsubmittedModelSourceFile), &anchor) != nil ||
+			s.claudeUnsubmittedModelEvidence(dir, prior, receipt, state, anchor) != result.StopEvidence {
 			return Workspace{}, fmt.Errorf("SESSION_RECOVERY_TRANSCRIPT_UNAVAILABLE")
 		}
 	} else if result.ErrorCode == claudeReadonlyLossCode {
