@@ -88,6 +88,16 @@ func TestClaudePickerCanSettleAnUnchangedModel(t *testing.T) {
 	if id, ok := claudeUnchangedModelProof([]byte(data), binding, "free"); id != commandID || !ok {
 		t.Fatal("original model was not confirmed")
 	}
+	annotations := `{"type":"last-prompt","sessionId":"` + binding.ProviderID + `","leafUuid":"` + resultID + `"}` + "\n" +
+		`{"type":"cost-state","sessionId":"` + binding.ProviderID + `"}` + "\n"
+	const display = "OKR 本机 Qwen 4B"
+	const nativeID = "roami-claude/okrqwenlocal/roami-okr-local-qwen"
+	for _, label := range []string{display, nativeID} {
+		transcript := strings.Replace(data, "`free`", "`"+label+"`", 1) + annotations
+		if id, ok := claudeUnchangedModelProof([]byte(transcript), binding, "free", display, nativeID); id != commandID || !ok {
+			t.Fatalf("native unchanged receipt was not confirmed for %q", label)
+		}
+	}
 	for _, modified := range []string{
 		strings.Replace(data, `"parentUuid":"`+commandID+`"`, `"parentUuid":"`+resultID+`"`, 1),
 		strings.Replace(data, "Kept model as", "Set model to", 1),
@@ -95,6 +105,9 @@ func TestClaudePickerCanSettleAnUnchangedModel(t *testing.T) {
 		strings.Replace(data, `"args":""`, `"args":"free"`, 1),
 		strings.Replace(data, binding.ProviderID, resultID, 1),
 		data + `{"type":"api-request"}` + "\n",
+		data + strings.Replace(annotations, binding.ProviderID, resultID, 1),
+		data + strings.Replace(annotations, resultID, commandID, 1),
+		data + annotations + data,
 	} {
 		if _, ok := claudeUnchangedModelProof([]byte(modified), binding, "free"); ok {
 			t.Fatalf("unbound unchanged receipt accepted: %s", modified)
@@ -207,11 +220,11 @@ func TestClaudePickerRequiresAnExactGatewayLabelAndSessionOnlyAction(t *testing.
 		QualifiedModelIDs: map[string]string{"route": "source/openrouter/free"},
 	}
 	want := claudePickerModel{Display: "openrouter/free", NativeID: "roami-claude/source/openrouter/free"}
-	if got, err := claudePickerCatalogModel(gateway, "route"); err != nil || got != want {
-		t.Fatalf("target = %v, %v", got, err)
+	if got := claudePickerModels(gateway)["route"]; got != want {
+		t.Fatalf("target = %v", got)
 	}
 	gateway.Models[1].Name = want.Display
-	if _, err := claudePickerCatalogModel(gateway, "route"); err == nil {
+	if _, exists := claudePickerModels(gateway)["route"]; exists {
 		t.Fatal("ambiguous display label accepted")
 	}
 	screen := "Select model\n  Your pick is the default for new sessions. For other models, use --model.\n" +

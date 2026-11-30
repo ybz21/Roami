@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/ybz21/Roami/internal/fsguard"
@@ -101,13 +102,25 @@ func claudeSessionModelProof(binding SessionBinding, anchor claudeModelAnchor, m
 	return claudeModelProof{PromptID: prompt, Digest: hex.EncodeToString(digest[:])}, true
 }
 
-func claudeUnchangedModelProof(data []byte, binding SessionBinding, model string) (string, bool) {
-	if len(data) == 0 || data[len(data)-1] != '\n' || model == "" || binding.ProviderID == "" || binding.Directory == "" {
-		return "", false
+func claudeUnchangedModelProof(data []byte, binding SessionBinding, models ...string) (string, bool) {
+	command, reply, ok := claudeLocalModelReply(data, binding)
+	if ok {
+		model, hasPrefix := strings.CutPrefix(reply, "<local-command-stdout>Kept model as `")
+		model, hasSuffix := strings.CutSuffix(model, "`</local-command-stdout>")
+		if hasPrefix && hasSuffix && model != "" && slices.Contains(models, model) {
+			return command, true
+		}
+	}
+	return "", false
+}
+
+func claudeLocalModelReply(data []byte, binding SessionBinding) (string, string, bool) {
+	if len(data) == 0 || data[len(data)-1] != '\n' || binding.ProviderID == "" || binding.Directory == "" {
+		return "", "", false
 	}
 	lines := bytes.Split(data[:len(data)-1], []byte("\n"))
-	if len(lines) != 2 {
-		return "", false
+	if len(lines) < 2 {
+		return "", "", false
 	}
 	type localCommand struct {
 		claudeInterruptedRecord
@@ -123,15 +136,27 @@ func claudeUnchangedModelProof(data []byte, binding SessionBinding, model string
 		if json.Unmarshal(lines[index], record) != nil || record.Type != "system" || record.Subtype != "local_command" ||
 			record.Level != "info" || record.Meta || record.Sidechain || record.SessionID != binding.ProviderID || record.Cwd == "" ||
 			!codexThreadID.MatchString(record.UUID) || !claudeInputDirectory(binding, record.Cwd) {
-			return "", false
+			return "", "", false
 		}
 	}
 	if command.Cwd != output.Cwd || command.UUID != output.Parent || command.UUID == output.UUID || command.Run != nil ||
-		!claudeModelPickerCommand.MatchString(command.Content) || output.Run == nil || output.Run.Name != "model" || output.Run.Args == nil || *output.Run.Args != "" ||
-		output.Content != "<local-command-stdout>Kept model as `"+model+"`</local-command-stdout>" {
-		return "", false
+		!claudeModelPickerCommand.MatchString(command.Content) || output.Run == nil || output.Run.Name != "model" || output.Run.Args == nil || *output.Run.Args != "" {
+		return "", "", false
 	}
-	return command.UUID, true
+	for _, line := range lines[2:] {
+		var record struct {
+			claudeInterruptedRecord
+			LeafUUID string `json:"leafUuid"`
+		}
+		if json.Unmarshal(line, &record) != nil || record.SessionID != binding.ProviderID || record.Meta ||
+			record.Sidechain || record.Cwd != "" || record.UUID != "" || record.Parent != "" {
+			return "", "", false
+		}
+		if !(record.Type == "last-prompt" && record.LeafUUID == output.UUID || record.Type == "cost-state" && record.LeafUUID == "") {
+			return "", "", false
+		}
+	}
+	return command.UUID, output.Content, true
 }
 
 func claudeSessionModelSuffix(data []byte, binding SessionBinding, models []string) (string, bool) {

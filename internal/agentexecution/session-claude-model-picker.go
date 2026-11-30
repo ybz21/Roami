@@ -30,7 +30,7 @@ const claudePickerRetryHint = "Resend your message to try again"
 
 var claudePickerDimHint = regexp.MustCompile(`\x1b\[(?:0;)?2m[ \t]*` + regexp.QuoteMeta(claudePickerRetryHint))
 
-func (s Service) claudePickerTarget(ctx context.Context, id string, settings []byte, allowMetered bool) (claudePickerModel, error) {
+func (s Service) claudePickerTargets(ctx context.Context, id, currentID string, settings []byte, allowMetered bool) (claudePickerModel, claudePickerModel, error) {
 	ctx, cancel := context.WithTimeout(ctx, 7*time.Second)
 	defer cancel()
 	gateway, err := s.claudeGateway(ctx, id, allowMetered)
@@ -39,17 +39,14 @@ func (s Service) claudePickerTarget(ctx context.Context, id string, settings []b
 	}
 	if err != nil || json.Unmarshal(settings, &profile) != nil ||
 		strings.TrimRight(profile.Environment["ANTHROPIC_BASE_URL"], "/") != strings.TrimRight(gateway.BaseURL, "/") {
-		return claudePickerModel{}, claudePickerUnavailable
+		return claudePickerModel{}, claudePickerModel{}, claudePickerUnavailable
 	}
-	return claudePickerCatalogModel(gateway, id)
-}
-
-func claudePickerCatalogModel(gateway claudeGatewayCatalog, id string) (claudePickerModel, error) {
-	model, exists := claudePickerModels(gateway)[id]
-	if !exists {
-		return claudePickerModel{}, claudePickerUnavailable
+	models := claudePickerModels(gateway)
+	target := models[id]
+	if target.NativeID == "" {
+		return claudePickerModel{}, claudePickerModel{}, claudePickerUnavailable
 	}
-	return model, nil
+	return target, models[currentID], nil
 }
 
 func claudePickerModels(gateway claudeGatewayCatalog) map[string]claudePickerModel {
