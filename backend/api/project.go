@@ -202,7 +202,7 @@ func (a *API) readProjects(ctx context.Context, sessionProject string, generatio
 	ann := a.WT.Annotations(ctx)
 	membershipKnown := catalogObserved
 	for _, session := range sessions {
-		if observation := ann[session.Name]; observation != nil && observation.RepoUnavailable {
+		if observation := ann[session.Name]; observation == nil || observation.RepoUnavailable {
 			membershipKnown = false
 			break
 		}
@@ -295,22 +295,29 @@ func (a *API) readProjects(ctx context.Context, sessionProject string, generatio
 		list []worktree.Worktree
 		err  error
 	}
+	// Bound the queued inventory phase separately so it can publish before the project deadline.
+	inventoryCtx, cancelInventory := context.WithTimeout(ctx, 12*time.Second)
+	defer cancelInventory()
 	wtResults := make(map[string]wtResult, len(entries))
 	var wtMu sync.Mutex
 	var wtWG sync.WaitGroup
 	wtSem := make(chan struct{}, 4)
+preload:
 	for _, e := range entries {
-		if ctx.Err() != nil {
-			break
+		select {
+		case wtSem <- struct{}{}:
+		case <-inventoryCtx.Done():
+			break preload
 		}
 		wtWG.Add(1)
-		wtSem <- struct{}{}
 		go func(dir string) {
 			defer wtWG.Done()
 			defer func() { <-wtSem }()
+			repoCtx, cancel := context.WithTimeout(inventoryCtx, 5*time.Second)
+			defer cancel()
 			var result wtResult
 			if _, result.err = os.Stat(dir); result.err == nil {
-				result.repo, result.list, result.err = a.WT.ListWithRepo(ctx, dir)
+				result.repo, result.list, result.err = a.WT.ListWithRepo(repoCtx, dir)
 			}
 			wtMu.Lock()
 			wtResults[dir] = result
@@ -322,8 +329,7 @@ func (a *API) readProjects(ctx context.Context, sessionProject string, generatio
 	for key, e := range entries {
 		pre, ok := wtResults[e.Dir]
 		if !ok {
-			complete = false
-			break
+			pre.repo, pre.list, pre.err = a.WT.ListWithRepo(inventoryCtx, e.Dir)
 		}
 		if os.IsNotExist(pre.err) {
 			if membershipKnown {

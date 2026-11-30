@@ -139,44 +139,41 @@ func canonical(p string) string {
 // ResolveRepo 从任意目录解析仓库身份。不能假设 root/.git 是目录
 // （linked worktree / submodule 是 gitfile）。
 func (s *Service) ResolveRepo(ctx context.Context, dir string) (Repo, error) {
-	repo, err := resolveRepo(ctx, dir)
+	dir = filepath.Clean(dir)
+	common, err := repoCommonDir(ctx, dir)
 	if err != nil {
 		return Repo{}, err
 	}
-	return repo, nil
+	out, err := git(ctx, dir, "worktree", "list", "--porcelain")
+	if err != nil {
+		return Repo{}, errf("GIT_ERROR", "%s", out)
+	}
+	for _, line := range strings.Split(out, "\n") {
+		if root, ok := strings.CutPrefix(line, "worktree "); ok {
+			return Repo{CommonDir: common, Root: canonical(root)}, nil
+		}
+	}
+	return Repo{}, errf("NOT_GIT_REPO", "no worktree entries under %s", dir)
 }
 
-func resolveRepo(ctx context.Context, dir string) (Repo, error) {
-	dir = filepath.Clean(dir)
+func repoCommonDir(ctx context.Context, dir string) (string, error) {
 	if !filepath.IsAbs(dir) {
-		return Repo{}, errf("BAD_PATH", "dir must be absolute: %s", dir)
+		return "", errf("BAD_PATH", "dir must be absolute: %s", dir)
 	}
 	common, err := git(ctx, dir, "rev-parse", "--git-common-dir")
 	if err != nil {
 		if ctx.Err() != nil {
-			return Repo{}, ctx.Err()
+			return "", ctx.Err()
 		}
 		if _, statErr := os.Stat(dir); os.IsNotExist(statErr) || strings.Contains(common, "not a git repository") {
-			return Repo{}, errf("NOT_GIT_REPO", "%s", common)
+			return "", errf("NOT_GIT_REPO", "%s", common)
 		}
-		return Repo{}, errf("GIT_ERROR", "%s: %v", common, err)
+		return "", errf("GIT_ERROR", "%s: %v", common, err)
 	}
 	if !filepath.IsAbs(common) {
 		common = filepath.Join(dir, common)
 	}
-	repo := Repo{CommonDir: canonical(common)}
-	// 主 worktree 根：porcelain 列表第一个条目即主 worktree
-	out, err := git(ctx, dir, "worktree", "list", "--porcelain")
-	if err != nil {
-		return repo, errf("GIT_ERROR", "%s", out)
-	}
-	for _, line := range strings.Split(out, "\n") {
-		if p, ok := strings.CutPrefix(line, "worktree "); ok {
-			repo.Root = canonical(p)
-			return repo, nil
-		}
-	}
-	return repo, errf("NOT_GIT_REPO", "no worktree entries under %s", dir)
+	return canonical(common), nil
 }
 
 // WorktreeRoot resolves the current checkout, preserving independence between linked worktrees.
@@ -586,7 +583,11 @@ var mergeSignals = []mergeSignal{
 
 // List shares 3-second Git snapshots and joins current sessions for each caller.
 func (s *Service) List(ctx context.Context, dir string) ([]Worktree, error) {
-	_, list, err := s.ListWithRepo(ctx, dir)
+	repo, err := s.ResolveRepo(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	_, list, err := s.listInventory(ctx, dir, repo)
 	if err != nil {
 		return nil, err
 	}
@@ -600,22 +601,21 @@ func (s *Service) List(ctx context.Context, dir string) ([]Worktree, error) {
 
 // ListWithRepo may return the last inventory alongside a failed observation.
 func (s *Service) ListWithRepo(ctx context.Context, dir string) (Repo, []Worktree, error) {
-	repo, err := resolveRepo(ctx, dir)
-	if err != nil {
-		var previous []Worktree
-		if repo.CommonDir != "" && ctx.Err() == nil {
-			s.mu.Lock()
-			if entry := s.cache[repo.CommonDir]; entry != nil {
-				previous = entry.data
-			}
-			s.mu.Unlock()
-		}
-		if len(previous) == 0 {
-			return repo, nil, err
-		}
-		repo.Root = previous[0].Path
-		return repo, s.joinSessions(ctx, previous), err
+	if err := ctx.Err(); err != nil {
+		return s.previousInventory(ctx, dir, Repo{}, err)
 	}
+	dir = filepath.Clean(dir)
+	common, err := repoCommonDir(ctx, dir)
+	if err != nil {
+		if gitErr, ok := err.(*Err); ok && gitErr.Code == "NOT_GIT_REPO" {
+			return Repo{}, nil, err
+		}
+		return s.previousInventory(ctx, dir, Repo{}, err)
+	}
+	return s.listInventory(ctx, dir, Repo{CommonDir: common})
+}
+
+func (s *Service) listInventory(ctx context.Context, dir string, repo Repo) (Repo, []Worktree, error) {
 	for ctx.Err() == nil {
 		s.mu.Lock()
 		entry := s.cache[repo.CommonDir]
@@ -627,13 +627,13 @@ func (s *Service) ListWithRepo(ctx context.Context, dir string) (Repo, []Worktre
 			refreshCtx, cancel := context.WithTimeout(context.Background(), listRefreshTimeout)
 			entry = &listCache{data: previous, done: make(chan struct{}), cancel: cancel}
 			s.cache[repo.CommonDir] = entry
-			go s.refreshList(refreshCtx, repo, entry, previous)
+			go s.refreshList(refreshCtx, dir, repo.CommonDir, entry, previous)
 		}
 		s.mu.Unlock()
 
 		select {
 		case <-ctx.Done():
-			return repo, nil, ctx.Err()
+			return s.previousInventory(ctx, dir, repo, ctx.Err())
 		case <-entry.done:
 		}
 		s.mu.Lock()
@@ -642,14 +642,45 @@ func (s *Service) ListWithRepo(ctx context.Context, dir string) (Repo, []Worktre
 		if !current {
 			continue
 		}
+		if len(entry.data) > 0 {
+			repo.Root = entry.data[0].Path
+		}
 		return repo, s.joinSessions(ctx, entry.data), entry.err
 	}
-	return repo, nil, ctx.Err()
+	return s.previousInventory(ctx, dir, repo, ctx.Err())
 }
 
-func (s *Service) refreshList(ctx context.Context, repo Repo, entry *listCache, previous []Worktree) {
+func (s *Service) previousInventory(ctx context.Context, dir string, repo Repo, err error) (Repo, []Worktree, error) {
+	s.mu.Lock()
+	var previous []Worktree
+	if repo.CommonDir != "" {
+		if entry := s.cache[repo.CommonDir]; entry != nil {
+			previous = entry.data
+		}
+	} else {
+		dir = filepath.Clean(dir)
+		for commonDir, entry := range s.cache {
+			if len(entry.data) > 0 && entry.data[0].Path == dir {
+				repo.CommonDir = commonDir
+				previous = entry.data
+				break
+			}
+		}
+	}
+	s.mu.Unlock()
+	if len(previous) != 0 {
+		repo.Root = previous[0].Path
+		// Project aggregation already attached its home snapshot before starting Git.
+		if _, hasHomes := ctx.Value(sessionHomesKey{}).([]sessionHome); hasHomes || ctx.Err() == nil {
+			return repo, s.joinSessions(ctx, previous), err
+		}
+	}
+	return repo, nil, err
+}
+
+func (s *Service) refreshList(ctx context.Context, dir, commonDir string, entry *listCache, previous []Worktree) {
 	defer entry.cancel()
-	list, err := s.readList(ctx, repo)
+	list, err := s.readList(ctx, dir, commonDir)
 	if err != nil {
 		list = previous
 	} else {
@@ -681,8 +712,8 @@ func retainWorktreeStatus(list, previous []Worktree) {
 	}
 }
 
-func (s *Service) readList(ctx context.Context, repo Repo) ([]Worktree, error) {
-	out, e := git(ctx, repo.Root, "worktree", "list", "--porcelain")
+func (s *Service) readList(ctx context.Context, dir, commonDir string) ([]Worktree, error) {
+	out, e := git(ctx, dir, "worktree", "list", "--porcelain")
 	if e != nil {
 		return nil, errf("GIT_ERROR", "%s", out)
 	}
@@ -712,11 +743,11 @@ func (s *Service) readList(ctx context.Context, repo Repo) ([]Worktree, error) {
 	}
 	flush()
 	if len(list) == 0 {
-		return nil, errf("GIT_ERROR", "no worktree entries under %s", repo.Root)
+		return nil, errf("GIT_ERROR", "no worktree entries under %s", dir)
 	}
 
 	s.mu.Lock()
-	rs := s.remote[repo.CommonDir]
+	rs := s.remote[commonDir]
 	s.mu.Unlock()
 
 	// 逐 worktree 的加工彼此独立（各写各的 w，rs 只读），并发跑：blade-agent 一个仓库 25 个
@@ -726,7 +757,7 @@ func (s *Service) readList(ctx context.Context, repo Repo) ([]Worktree, error) {
 	scans.SetLimit(4)
 	for i := range list {
 		w := &list[i]
-		w.IsMain = w.Path == repo.Root
+		w.IsMain = w.Path == list[0].Path
 		if w.Prunable {
 			continue
 		}

@@ -371,3 +371,154 @@ fi`)
 	}
 	t.Log("failed current-generation attribution preserved the SQLite row and recovered the same project ID")
 }
+
+func TestProjectListReviewRepositoryTimeoutAllowsHealthyPublication(t *testing.T) {
+	a, router, repo, key := projectListFixture(t)
+	other := e2eRepo(t, t.TempDir())
+	otherKey, _ := a.Projects.Add(other, "Healthy")
+	if _, err := a.WT.Create(context.Background(), worktree.CreateReq{Dir: repo, Base: "main", Branch: "fixture-owned"}); err != nil {
+		t.Fatal(err)
+	}
+	dir := projectGitFixture(t, repo, `
+if [ "$2" = "$ROAMI_FIXTURE_REPO" ] && [ "$5" = worktree ] && [ "$6" = list ] &&
+   [ -f "$ROAMI_FIXTURE_DIR/slow" ]; then
+    : > "$ROAMI_FIXTURE_DIR/started"
+    exec python3 -c 'import os, time; from pathlib import Path; p=Path(os.environ["ROAMI_FIXTURE_DIR"])/"slow"; end=time.monotonic()+45; exec("while p.exists() and time.monotonic()<end: time.sleep(.02)")'
+    exit 42
+fi`)
+	warm := projectSummaries(t, projectRead(t, router, "/projects"))
+	if warm[key].Worktrees != 1 || warm[otherKey].Worktrees != 0 {
+		t.Fatalf("unexpected initial summaries: %+v", warm)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "slow"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	projectExternalWorktree(t, other)
+	time.Sleep(3 * time.Second)
+	expireProjectList(a)
+	started := time.Now()
+	projectRead(t, router, "/projects")
+	projectWaitFor(t, "slow inventory command", func() bool {
+		_, err := os.Stat(filepath.Join(dir, "started"))
+		return err == nil
+	})
+	a.projectList.mu.Lock()
+	refresh := a.projectList.refresh
+	a.projectList.mu.Unlock()
+	defer func() {
+		a.projectList.invalidate()
+		waitProjectListTest(t, refresh.done)
+		_ = os.Remove(filepath.Join(dir, "slow"))
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_, _, _ = a.WT.ListWithRepo(ctx, repo)
+	}()
+	select {
+	case <-refresh.done:
+	case <-time.After(9 * time.Second):
+		t.Fatal("the slow repository prevented publishing the healthy repository")
+	}
+	elapsed := time.Since(started)
+	results := projectSummaries(t, projectRead(t, router, "/projects"))
+	if results[key].Worktrees != 1 || results[otherKey].Worktrees != 1 {
+		t.Fatalf("repository timeout discarded known results: A=%d B=%d", results[key].Worktrees, results[otherKey].Worktrees)
+	}
+	t.Logf("one repository timed out; the new snapshot retained A and published B in %s", elapsed.Round(time.Millisecond))
+}
+
+func TestProjectListReviewMissingAttributionPreservesProjectID(t *testing.T) {
+	a, router, repo, _ := projectListFixture(t)
+	db := projectSQLFixture(t, a)
+	key := a.Projects.Touch(repo)
+	idle := e2eRepo(t, t.TempDir())
+	idleKey := a.Projects.Touch(idle)
+	marker := filepath.Join(t.TempDir(), "pane-error")
+	if err := os.WriteFile(marker, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ROAMI_FIXTURE_PANE_ERROR", marker)
+	t.Setenv("ROAMI_FIXTURE_HOME", repo)
+	if err := os.WriteFile(os.Getenv("TMUX_BIN"), []byte(`#!/bin/sh
+case "$1" in
+ls) printf '%s\n' '[{"name":"fixture-live","state":"live"}]' ;;
+list-panes)
+    if [ -f "$ROAMI_FIXTURE_PANE_ERROR" ]; then exit 42; fi
+    printf '$42\tfixture-live\t1\t%s\n' "$ROAMI_FIXTURE_HOME" ;;
+*) exit 42 ;;
+esac
+`), 0700); err != nil {
+		t.Fatal(err)
+	}
+	row := projectSummaries(t, projectRead(t, router, "/projects"))[key]
+	var count int
+	if err := db.QueryRow("SELECT COUNT(*) FROM projects WHERE id = ?", key).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if row.Key != key || row.Archived || count != 1 {
+		t.Fatalf("missing live attribution retired the project: listed=%t archived=%t catalog rows=%d", row.Key == key, row.Archived, count)
+	}
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+	expireProjectList(a)
+	projectRead(t, router, "/projects")
+	projectRefreshDone(t, a)
+	row = projectSummaries(t, projectRead(t, router, "/projects"))[key]
+	if row.Sessions != 1 || row.Key != key {
+		t.Fatalf("live observation recovery lost the project ID: %+v", row)
+	}
+	if _, ok := a.Projects.Entry(idleKey); ok {
+		t.Fatal("complete observations did not retire the unrelated unused project")
+	}
+	t.Log("missing tmux panes preserved the SQLite project ID; complete observations resumed normal cleanup")
+}
+
+func TestProjectListReviewSlowInventoryEventuallyPublishes(t *testing.T) {
+	a, router, repo, key := projectListFixture(t)
+	if _, err := a.WT.Create(context.Background(), worktree.CreateReq{Dir: repo, Base: "main", Branch: "fixture-owned"}); err != nil {
+		t.Fatal(err)
+	}
+	dir := projectGitFixture(t, repo, `
+if [ "$2" = "$ROAMI_FIXTURE_REPO" ] && [ "$5" = worktree ] && [ "$6" = list ] &&
+   [ -f "$ROAMI_FIXTURE_DIR/slow" ]; then
+    printf 'scan\n' >> "$ROAMI_FIXTURE_DIR/scans"
+    exec python3 -c 'import os, time; time.sleep(6); open(os.environ["ROAMI_FIXTURE_DIR"]+"/finished", "w").close(); os.execv(os.environ["ROAMI_FIXTURE_GIT"], [os.environ["ROAMI_FIXTURE_GIT"]] + __import__("sys").argv[1:])' "$@"
+fi`)
+	if row := projectSummaries(t, projectRead(t, router, "/projects"))[key]; row.Worktrees != 1 {
+		t.Fatalf("unexpected initial worktree count: %+v", row)
+	}
+	projectExternalWorktree(t, repo)
+	if err := os.WriteFile(filepath.Join(dir, "slow"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(3 * time.Second)
+	expireProjectList(a)
+	projectRead(t, router, "/projects")
+	select {
+	case w := <-projectListHTTP(router, context.Background(), "/projects?sessionProject="+key):
+		if w.Code != 200 {
+			t.Fatalf("concurrent reader: %d %s", w.Code, w.Body)
+		}
+	case <-time.After(9 * time.Second):
+		t.Fatal("concurrent reader exceeded the repository wait budget")
+	}
+	projectRefreshDone(t, a)
+	if row := projectSummaries(t, projectRead(t, router, "/projects"))[key]; row.Worktrees != 1 {
+		t.Fatalf("read before the slow scan finished lost its snapshot: %+v", row)
+	}
+	projectWaitFor(t, "6-second Git scan to finish independently", func() bool {
+		_, err := os.Stat(filepath.Join(dir, "finished"))
+		return err == nil
+	})
+	expireProjectList(a)
+	projectRead(t, router, "/projects")
+	projectRefreshDone(t, a)
+	if row := projectSummaries(t, projectRead(t, router, "/projects"))[key]; row.Worktrees != 2 {
+		t.Fatalf("later refresh did not see the completed inventory: %+v", row)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "scans"))
+	if err != nil || string(b) != "scan\n" {
+		t.Fatalf("slow inventory was not coalesced: %q (%v)", b, err)
+	}
+	t.Log("a 6-second Git inventory finished once behind the 5-second wait budget and the next snapshot saw it")
+}
