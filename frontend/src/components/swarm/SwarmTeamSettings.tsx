@@ -56,6 +56,7 @@ export default function SwarmTeamSettings({ data, members, refresh }: {
   const main = execution.value?.projectId === projectId && execution.value?.conversationId === data.mainConversationId
     ? execution.value : undefined
   const mainIdle = ['completed', 'idle', 'failed'].includes(data.mainState || '')
+  const mainCanChangeModel = mainIdle || (data.mainState === 'queued' && !!data.mainModelWait)
   const models = (catalog.value?.models || []).filter(model => model.configured && model.enabled && !model.gatewayHidden)
   const modelChange = async (path: string, method: 'PUT' | 'POST', body: object) => {
     const request = { ...body, commandKey: crypto.randomUUID() }
@@ -121,7 +122,7 @@ export default function SwarmTeamSettings({ data, members, refresh }: {
       {catalog.loading && <p role="status">{t('common.loading')}</p>}
       {execution.failed && <p className="swarm-note" role="alert">{t('swarm.settings.loadFailed')} <button className="tt-act" type="button" onClick={execution.refresh}>{t('agent.retry')}</button></p>}
       {main && executionPath && <>
-        {row('main', t('swarm.conversation.main'), main.model, main.executor === 'claude' && mainIdle, (model, allowMetered) =>
+        {row('main', t('swarm.conversation.main'), main.model, main.executor === 'claude' && mainCanChangeModel, (model, allowMetered) =>
           modelChange(executionPath + '/model', 'POST', { projectId, model, expectedModel: main.model, expectedGeneration: main.generation, allowMetered }), main.executor,
           main.modelSelection?.state === 'pending' ? main.modelSelection.model : undefined)}
         {row('review', t('swarm.settings.review'), main.reviewRoute?.model || undefined, mainIdle, (model, allowMetered) =>
