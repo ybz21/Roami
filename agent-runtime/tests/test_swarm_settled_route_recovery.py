@@ -1,5 +1,6 @@
 import copy
 import json
+import shlex
 from types import SimpleNamespace
 
 import pytest
@@ -112,6 +113,13 @@ async def test_restart_requeues_legacy_refusal_and_keeps_original_receipt(
     assert await runtime.run_turn(turn, "main") == "Actual native answer"
     assert launches[-1]["sessionId"] == launches[0]["sessionId"] == proof["sessionId"]
     assert launches[-1]["key"].endswith(":retry-1")
+    status = next(
+        shlex.split(line)
+        for line in launches[-1]["prompt"].splitlines()
+        if "--call current-team-status" in line
+    )
+    assert status[:5] == [runtime.settings.cli_bin, "agent", "capability", "call", "swarm_status"]
+    assert json.loads(status[-1]) == {"swarmId": team["id"]}
     assert (await runtime.swarms.snapshot("alice", team["id"], include_memory=False))[
         "mainState"
     ] == "completed"

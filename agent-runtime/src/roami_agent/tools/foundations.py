@@ -176,10 +176,13 @@ class ToolDirectory:
             "总量": "workspace overview",
             "取消": "task cancel reminder",
         }
-        terms = set(words)
+        search = [set(words)]
         for word, alternatives in aliases.items():
             if word in query:
-                terms.update(alternatives.split())
+                search.append(set(alternatives.split()))
+        terms = set().union(*search)
+        if allowed is not None and words and normalize(query) != "roami":
+            entries = self.filter_scoped_command_group(entries, search, normalize)
         ranked = []
         for item in entries:
             name, description = (
@@ -249,6 +252,24 @@ class ToolDirectory:
                     "for bounded browser work or the configured default for complex investigations."
                 )
         return result
+
+    @staticmethod
+    def filter_scoped_command_group(entries, search, normalize):
+        filtered = []
+        for item in entries:
+            if item["id"] != "cli:roami":
+                filtered.append(item)
+                continue
+            commands = []
+            for command in item["commands"]:
+                tokens = set(normalize(command["name"] + " " + command["description"]).split())
+                if any(words <= tokens for words in search):
+                    commands.append(command)
+            if commands:
+                filtered.append(
+                    {**item, "commands": commands, "searchTerms": [cmd["name"] for cmd in commands]}
+                )
+        return filtered
 
     def command_entries(self, role, *, query="", allowed=None):
         available = {

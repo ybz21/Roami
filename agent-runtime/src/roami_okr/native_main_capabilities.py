@@ -69,23 +69,40 @@ class NativeMainCapabilities(ProfessionalCapabilities):
         launch_key = turn.get("native_launch_key")
         if launch_key and binding["executor"] == "claude":
             context["nativeLaunchKey"] = launch_key
-        await self.db.call(lambda db: self.admitted(db, context, context["owner"]))
+
+        def admitted_team(db):
+            live = self.admitted(db, context, context["owner"])
+            if live["trigger_kind"] == "continuation":
+                return row(
+                    db,
+                    "SELECT swarm_id FROM swarm_coordination_batches WHERE turn_id=?",
+                    (live["id"],),
+                )
+            return None
+
+        team = await self.db.call(admitted_team)
         context["signature"] = self.signature(context)
         path = self.write_context(context)
+        cli = shlex.quote(self.runtime.settings.cli_bin)
+        call = f"{cli} agent capability call"
+        scope_arg = f"--context {shlex.quote(str(path))}"
         discover = shlex.quote(encoded({"query": "swarm_status", "limit": 1}))
+        status_call = ""
+        if team:
+            arguments = shlex.quote(encoded({"swarmId": team["swarm_id"]}))
+            status_call = (
+                f"{call} swarm_status {scope_arg} --call current-team-status --input {arguments}\n"
+            )
         context_read = ""
         if prepared_context is not None:
             self.prepared_prompts[(context["leaseEpoch"], context["nativeLaunchKey"])] = (
                 context["signature"],
                 prepared_context,
             )
-            cli = shlex.quote(self.runtime.settings.cli_bin)
             batch_index = prepared_context.batch_index
             batch = prepared_context.read({"index": batch_index})
             index = encoded(prepared_context.read({}))
-            read_command = (
-                f"{cli} agent capability call {READ_CAPABILITY} --context {shlex.quote(str(path))}"
-            )
+            read_command = f"{call} {READ_CAPABILITY} {scope_arg}"
             index_context = (
                 "Host context index: " + index + "\n"
                 if len(index.encode()) <= 2 * 1024
@@ -124,17 +141,14 @@ class NativeMainCapabilities(ProfessionalCapabilities):
             + "\n\nRegistered Main capabilities use this ORIGINAL running Main turn, not a worker. "
             "Use the operation schemas already supplied for this turn. To look up a missing schema, "
             "call tool_list with the exact operation name and limit 1. Use its name and inputSchema "
-            "from data.result.items. The call below looks up swarm_status. "
-            "Call managed Swarm, task, memory and project operations through this signed context:\n"
+            "from data.result.items. Run each command below on its own with the signed context. "
+            "Use a new request ID for each different operation or arguments:\n"
             "```bash\n"
-            f"ROAMI_BIN={shlex.quote(self.runtime.settings.cli_bin)}\n"
-            f"ROAMI_MAIN_CONTEXT={shlex.quote(str(path))}\n"
-            '"$ROAMI_BIN" agent capability call tool_list --context "$ROAMI_MAIN_CONTEXT" '
-            f"--call discover-swarm-status --input {discover}\n"
-            '"$ROAMI_BIN" agent capability call read --context "$ROAMI_MAIN_CONTEXT" '
-            "--call STABLE_READ_ID --input "
+            + status_call
+            + f"{call} tool_list {scope_arg} --call discover-swarm-status --input {discover}\n"
+            f"{call} read {scope_arg} --call STABLE_READ_ID --input "
             """'{"path":"artifact://RETAINED_ID","offset":0,"limit":8000}'\n"""
-            '"$ROAMI_BIN" agent capability call CAPABILITY_NAME --context "$ROAMI_MAIN_CONTEXT" '
+            f"{call} CAPABILITY_NAME {scope_arg} "
             "--call STABLE_REQUEST_ID --input 'EXACT_JSON_ARGUMENTS'\n"
             "```\n"
             "For Swarm verification, get retained IDs from task_status reviewEvidence. "
