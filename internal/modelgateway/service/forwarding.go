@@ -105,8 +105,12 @@ func (h *Handler) forwardCatalog(w http.ResponseWriter, r *http.Request, catalog
 			if !ok {
 				if trace.Attempts == 0 {
 					trace.Blocks = choice.UnavailableReasons()
-					if index == 0 && model.FreeOnly {
-						wait := choice.NextAvailableAt().Sub(h.state.now())
+				}
+				if at := choice.NextAvailableAt(); !at.IsZero() {
+					w.Header().Set("X-Roami-Model-Next-Available-At", at.UTC().Format(time.RFC3339Nano))
+					// Retry-After also attests that no upstream request was made.
+					if trace.Attempts == 0 && model.FreeOnly {
+						wait := at.Sub(h.state.now())
 						if wait > 0 {
 							seconds := (wait-time.Nanosecond)/time.Second + 1
 							w.Header().Set("Retry-After", strconv.FormatInt(int64(seconds), 10))
@@ -341,7 +345,7 @@ func (h *Handler) forwardCatalog(w http.ResponseWriter, r *http.Request, catalog
 			call.RecordUpstream(upstream.ResponseReceipt(response))
 			status = response.StatusCode
 			if choice != nil && upstreamRouteFailure(status) {
-				h.restRoute(leaf, *model, status, upstream.RetryDelay(response.Header.Get("Retry-After"), h.state.now()))
+				h.restResponse(leaf, *model, source, response)
 				retry := true
 				if status == 429 {
 					retry = model.SwitchOnLimit()

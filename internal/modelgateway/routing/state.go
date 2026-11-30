@@ -36,10 +36,40 @@ type Selector struct {
 }
 type routeTarget struct {
 	ID, Member, Kind string
+	LimitScope       string
 	Weight           int
 	Quota            routingQuota
 	Price            *float64
 	Channel          routeChannel
+}
+
+func openRouterFreeLimitScope(source catalog.ModelSource) string {
+	key := sha256.Sum256([]byte(source.APIKey))
+	return "/openrouter-free/" + source.ID + "/" + hex.EncodeToString(key[:])
+}
+
+func channelCooldownID(channelID, scope string) string {
+	if scope == "" {
+		return channelID
+	}
+	return scope + "/" + channelID
+}
+
+func (s *Selector) targetChannel(target routeTarget, now time.Time) routeChannel {
+	channel := *s.channel(target.ID, now)
+	if target.LimitScope == "" {
+		return channel
+	}
+	// Keep fairness and measurements across key rotation. Scope only cooldowns to the key.
+	if local := s.channels[channelCooldownID(target.ID, target.LimitScope)]; local != nil {
+		channel.RestUntil, channel.RestStatus, channel.ExhaustedUntil = local.RestUntil, local.RestStatus, local.ExhaustedUntil
+		local.Touched = now
+	}
+	if limit := s.channels[target.LimitScope]; limit != nil && limit.RestUntil.After(channel.RestUntil) {
+		channel.RestUntil, channel.RestStatus = limit.RestUntil, limit.RestStatus
+		limit.Touched = now
+	}
+	return channel
 }
 
 func (s *Selector) channel(id string, now time.Time) *routeChannel {

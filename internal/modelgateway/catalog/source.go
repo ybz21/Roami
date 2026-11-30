@@ -7,6 +7,11 @@ import (
 	"strings"
 )
 
+func (p ModelSource) OpenRouterFreeVariant(model string) bool {
+	return p.PluginSourceID == "" && p.BaseURL == OpenRouterBaseURL &&
+		(strings.HasSuffix(model, ":free") || model == "openrouter/free")
+}
+
 func NormalizeHTTPSource(p ModelSource) (ModelSource, error) {
 	p.BaseURL = strings.TrimRight(strings.TrimSpace(p.BaseURL), "/")
 	if p.Connector == OpenRouterFreeConnector && (p.BaseURL != OpenRouterBaseURL || p.Protocol != "openai-completions" || p.AuthMode != "bearer") {
