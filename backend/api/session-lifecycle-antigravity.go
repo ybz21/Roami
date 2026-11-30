@@ -6,17 +6,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/ybz21/Roami/internal/agentstartup"
 	life "github.com/ybz21/Roami/internal/sessionlifecycle"
 )
-
-type antigravityAttempt struct {
-	ID       string `json:"id"`
-	Deadline int64  `json:"deadline"`
-}
 
 func (a *API) antigravityNodeCommand(launch *life.Launch) string {
 	if a.Prefs != nil && (launch.NodeCommand || launch.Command == "agy") {
@@ -28,10 +24,6 @@ func (a *API) antigravityNodeCommand(launch *life.Launch) string {
 	return launch.Command
 }
 
-func (a *API) antigravityOutcomePath(attempt antigravityAttempt) string {
-	return filepath.Join(a.Lifecycle.LockDir, "antigravity", attempt.ID)
-}
-
 // A failure receipt is written by the shell after the foreground relay has
 // returned and released its tty. Retrying can then submit to that same shell.
 const antigravityLaunchScript = `receipt=$1; shift; "$@"; status=$?; if [ "$status" -ne 0 ]; then umask 077; printf '%s' "$status" > "$receipt.pending" && mv -f "$receipt.pending" "$receipt"; fi`
@@ -41,8 +33,20 @@ func (a *API) lifecycleLaunchAntigravity(ctx context.Context, o life.Operation, 
 	if err != nil {
 		return nil, err
 	}
-	attempt := antigravityAttempt{ID: lifecycleID(), Deadline: time.Now().Add(agentstartup.StartupWait + 12*time.Second).UnixMilli()}
-	path := a.antigravityOutcomePath(attempt)
+	now := time.Now()
+	tail := agentstartup.AntigravityExchangeWait + agentstartup.AntigravityFinalizeWait
+	observeUntil := now.Add(agentstartup.StartupWait)
+	if bound, ok := ctx.Deadline(); ok && bound.Add(-tail).Before(observeUntil) {
+		observeUntil = bound.Add(-tail)
+	}
+	if !observeUntil.After(now) {
+		return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_RESULT_UNKNOWN"))
+	}
+	attempt := agentstartup.AntigravityAttempt{
+		ID: lifecycleID(), Deadline: observeUntil.Add(tail).UnixMilli(),
+		Version: agentstartup.AntigravityAttemptVersion,
+	}
+	path := attempt.OutcomePath(a.Lifecycle.LockDir)
 	if err = os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return nil, err
 	}
@@ -54,7 +58,7 @@ func (a *API) lifecycleLaunchAntigravity(ctx context.Context, o life.Operation, 
 	if err != nil {
 		return nil, err
 	}
-	words := append([]string{"sh", "-c", antigravityLaunchScript, "roami-agy", path, executable, agentstartup.CommandName, path, bin}, args...)
+	words := append([]string{"sh", "-c", antigravityLaunchScript, "roami-agy", path, executable, agentstartup.CommandName, path, strconv.FormatInt(observeUntil.UnixMilli(), 10), bin}, args...)
 	for i, word := range words {
 		words[i] = shellQuote(word)
 	}
@@ -65,8 +69,8 @@ func (a *API) lifecycleLaunchAntigravity(ctx context.Context, o life.Operation, 
 }
 
 func (a *API) waitAntigravityLaunch(ctx context.Context, o life.Operation) (any, error) {
-	var attempt antigravityAttempt
-	if o.Receipt("launch-intent", &attempt) != nil || attempt.ID == "" {
+	attempt, ok := agentstartup.DecodeAntigravityAttempt(o.Receipts["launch-intent"])
+	if !ok {
 		return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_RESULT_UNKNOWN"))
 	}
 	ctx, cancel := context.WithDeadline(ctx, time.UnixMilli(attempt.Deadline))
@@ -75,7 +79,7 @@ func (a *API) waitAntigravityLaunch(ctx context.Context, o life.Operation) (any,
 	defer poll.Stop()
 	checkCancel := time.NewTicker(time.Second)
 	defer checkCancel.Stop()
-	path := a.antigravityOutcomePath(attempt)
+	path := attempt.OutcomePath(a.Lifecycle.LockDir)
 	for {
 		outcome, err := agentstartup.ReadOutcome(path)
 		if err == nil && outcome == agentstartup.Ready {
@@ -84,7 +88,23 @@ func (a *API) waitAntigravityLaunch(ctx context.Context, o life.Operation) (any,
 		if code := outcome.FailureCode(); err == nil && code != "" {
 			return nil, &life.Failure{Code: code}
 		}
-		if err != nil || outcome != agentstartup.Pending {
+		if err == nil && outcome == agentstartup.Authorizing && !o.Has(agentstartup.AntigravityAuthorizationReceipt) {
+			latest, readErr := a.Lifecycle.Get(o.ID)
+			if readErr != nil {
+				return nil, readErr
+			}
+			if latest.CancelRequested {
+				return nil, nil
+			}
+			o, err = a.Lifecycle.Mutate(latest.ID, latest.Revision, func(op *life.Operation) error {
+				op.Receipts[agentstartup.AntigravityAuthorizationReceipt] = json.RawMessage(`true`)
+				return nil
+			})
+			if err != nil {
+				return nil, err
+			}
+		}
+		if err != nil || (outcome != agentstartup.Pending && outcome != agentstartup.Authorizing) {
 			return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_RESULT_UNKNOWN"))
 		}
 		select {
@@ -103,10 +123,10 @@ func (a *API) canRetryAntigravityLaunch(o *life.Operation) bool {
 	if o.Kind != "create" || o.Stage != "launch" || o.Intent.Launch == nil || o.Intent.Launch.Agent != "antigravity" {
 		return false
 	}
-	var attempt antigravityAttempt
-	if o.Receipt("launch-intent", &attempt) != nil || attempt.ID == "" {
+	attempt, ok := agentstartup.DecodeAntigravityAttempt(o.Receipts["launch-intent"])
+	if !ok {
 		return false
 	}
-	outcome, err := agentstartup.ReadOutcome(a.antigravityOutcomePath(attempt))
+	outcome, err := agentstartup.ReadOutcome(attempt.OutcomePath(a.Lifecycle.LockDir))
 	return err == nil && outcome.FailureCode() != "" && outcome.FailureCode() == o.ErrorCode
 }
