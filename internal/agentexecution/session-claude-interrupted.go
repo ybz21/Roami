@@ -39,7 +39,7 @@ func synchronousClaudeTool(block claudeInterruptedBlock) bool {
 		return false
 	}
 	switch block.Name {
-	case "Read", "Glob", "Grep", "ToolSearch", "Bash", "Write", "Edit":
+	case "Read", "Glob", "Grep", "ToolSearch", "Bash", "Write", "Edit", "AskUserQuestion":
 		return true
 	}
 	return false

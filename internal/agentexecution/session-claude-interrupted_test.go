@@ -175,6 +175,41 @@ func TestClaudeInterruptedEvidenceRequiresCompleteScopedTerminalWindow(t *testin
 	}
 }
 
+func TestClaudeInterruptedEvidenceRequiresClosureForDismissedQuestion(t *testing.T) {
+	for _, mode := range []string{"dismissed", "missing answer", "missing interruption"} {
+		t.Run(mode, func(t *testing.T) {
+			binding, path, _, prompt := reportFixture(t)
+			since := time.Now().Add(-time.Second).UnixMilli()
+			records := interruptedClaudeRecords(binding, prompt, "turn", since, false)
+			blocks := records[1]["message"].(map[string]any)["content"].([]any)
+			blocks[1] = map[string]any{
+				"type": "tool_use", "id": "blocked", "name": "AskUserQuestion",
+				"input": map[string]any{"questions": []any{map[string]any{"question": "Continue preparing the draft?"}}},
+			}
+			records[3]["timestamp"] = time.UnixMilli(since + 1).UTC().Format(time.RFC3339Nano)
+			records[4]["message"] = map[string]any{"content": []any{map[string]any{
+				"type": "text", "text": "[Request interrupted by user for tool use]",
+			}}}
+			switch mode {
+			case "missing answer":
+				records[4]["parentUuid"] = records[2]["uuid"]
+				records = append(records[:3], records[4:]...)
+			case "missing interruption":
+				records = records[:4]
+			}
+			writeReportRecords(t, path, records)
+			result, _, completed := claudeInterruptedEvidence(binding, "turn", workspaceHash(prompt), since)
+			if mode == "dismissed" {
+				if result == nil || result.ErrorCode != "CLAUDE_SESSION_INTERRUPTED" || completed["blocked"] != since+1 {
+					t.Fatalf("dismissed question was not recognized: result=%+v, completed=%v", result, completed)
+				}
+			} else if result != nil {
+				t.Fatalf("unsettled question accepted: %+v", result)
+			}
+		})
+	}
+}
+
 func TestClaudeInterruptedEvidenceRecognizesBoundImageReadCompanion(t *testing.T) {
 	for _, mode := range []string{"bound image", "arbitrary metadata", "no image result", "wrong tool", "foreign parent", "other prompt", "pending tool"} {
 		t.Run(mode, func(t *testing.T) {
