@@ -1,11 +1,85 @@
 package main
 
 import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
+	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"testing"
 )
+
+func TestAPIClientUsesConfiguredLoopbackCA(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("ROAMI_HOME", root)
+	t.Setenv("ROAMI_DATA", filepath.Join(root, "data"))
+	t.Setenv("ROAM_WEB_TLS_CERT", "")
+	t.Setenv("TTMUX_WEB_TLS_CERT", "")
+	certPath := filepath.Join(root, "deployed", "leaf.pem")
+	keyPath := filepath.Join(root, "deployed", "key.pem")
+	if _, err := ensureSelfSignedCert(certPath, keyPath, []string{"external.invalid"}); err != nil {
+		t.Fatal(err)
+	}
+	cert, err := tls.LoadX509KeyPair(certPath, keyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"version":"fixture"}`))
+	}))
+	srv.TLS = &tls.Config{Certificates: []tls.Certificate{cert}}
+	srv.StartTLS()
+	defer srv.Close()
+
+	t.Setenv("ROAMI_WEB_TLS_CERT", "")
+	unconfigured, err := connectAPI(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var unknownCA x509.UnknownAuthorityError
+	if _, err := unconfigured.request(http.MethodGet, "/api/version", nil); !errors.As(err, &unknownCA) {
+		t.Fatalf("expected failure without the deployed CA: %v", err)
+	}
+	t.Log("Default data directory has no issuing CA: client rejects certificate")
+
+	t.Setenv("ROAMI_WEB_TLS_CERT", certPath)
+	configured, err := connectAPI(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if version, err := configured.request(http.MethodGet, "/api/version", nil); err != nil || string(version) != `{"version":"fixture"}` {
+		t.Fatalf("local API with deployed CA: %s, %v", version, err)
+	}
+	t.Log("Configured certificate directory supplies the CA: local API succeeds")
+
+	dialFixture := func(host string) error {
+		_, port, _ := net.SplitHostPort(srv.Listener.Addr().String())
+		api, err := connectAPI("https://" + net.JoinHostPort(host, port))
+		if err != nil {
+			t.Fatal(err)
+		}
+		transport := api.client.Transport.(*http.Transport)
+		transport.Proxy = nil
+		transport.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, network, srv.Listener.Addr().String())
+		}
+		defer transport.CloseIdleConnections()
+		_, err = api.request(http.MethodGet, "/api/version", nil)
+		return err
+	}
+	var wrongHost x509.HostnameError
+	if err := dialFixture("127.0.0.2"); !errors.As(err, &wrongHost) {
+		t.Fatalf("expected name mismatch with the configured CA: %v", err)
+	}
+	if err := dialFixture("external.invalid"); !errors.As(err, &unknownCA) {
+		t.Fatalf("the configured loopback CA was trusted for an external origin: %v", err)
+	}
+	t.Log("Wrong loopback IP is rejected and the configured CA is not used for external origins")
+}
 
 func TestProjectShowUsesProjectsEnvelope(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

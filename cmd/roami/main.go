@@ -120,10 +120,10 @@ func main() {
 
 	// TLS：配置 web.tls 或 -tls 真值开启。证书缺失则就地生成自签证书（SAN 覆盖本机 IP + 配置的 tls_san）。
 	tlsOn := conf.Web.TLS || *tlsFlag
-	certPath := firstNonEmpty(*tlsCertFlag, envOr("ROAM_WEB_TLS_CERT", envOr("TTMUX_WEB_TLS_CERT", "")), filepath.Join(dataDir(), "tls", "cert.pem"))
+	certPath := webTLSCertPath(*tlsCertFlag)
 	keyPath := firstNonEmpty(*tlsKeyFlag, envOr("ROAM_WEB_TLS_KEY", envOr("TTMUX_WEB_TLS_KEY", "")), filepath.Join(dataDir(), "tls", "key.pem"))
 	// 「下载证书」端点下发的是根 CA（手机装它），而非服务器叶子证书。
-	caCertPath := filepath.Join(filepath.Dir(certPath), "ca-cert.pem")
+	caCertPath := webTLSCAPath(certPath)
 	scheme := "http"
 	if tlsOn {
 		scheme = "https"

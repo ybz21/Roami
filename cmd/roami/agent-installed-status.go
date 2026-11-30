@@ -1,14 +1,9 @@
 package main
 
 import (
-	"crypto/tls"
-	"crypto/x509"
 	"encoding/json"
 	"fmt"
-	"net"
 	"net/http"
-	"os"
-	"path/filepath"
 	"time"
 
 	"github.com/ybz21/Roami/backend/config"
@@ -43,31 +38,17 @@ func agentInstalledStatus() error {
 	if err != nil {
 		return err
 	}
-	host, port, err := net.SplitHostPort(cfg.Web.Bind)
+	origin, err := localWebOrigin(cfg.Web.Bind, cfg.Web.TLS)
 	if err != nil {
 		return err
 	}
-	if host == "" || host == "0.0.0.0" {
-		host = "127.0.0.1"
-	}
-	if host == "::" {
-		host = "::1"
-	}
-	scheme := "http"
-	roots, _ := x509.SystemCertPool()
-	if roots == nil {
-		roots = x509.NewCertPool()
-	}
-	if raw, err := os.ReadFile(filepath.Join(paths.Storage.Data, "tls", "ca-cert.pem")); err == nil {
-		roots.AppendCertsFromPEM(raw)
-	}
-	if cfg.Web.TLS {
-		scheme = "https"
-	}
-	transport := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}}
+	transport := &http.Transport{TLSClientConfig: webClientTLSConfig(webTLSCAPath(webTLSCertPath("")))}
 	defer transport.CloseIdleConnections()
-	client := &http.Client{Transport: transport, Timeout: 2 * time.Second}
-	response, err := client.Get(scheme + "://" + net.JoinHostPort(host, port) + "/api/version")
+	if err := upgradeLocalWebOrigin(origin, transport); err != nil {
+		return err
+	}
+	client := &http.Client{Transport: transport, Timeout: 2 * time.Second, CheckRedirect: stopAtWebRedirect}
+	response, err := client.Get(origin.String() + "/api/version")
 	if err != nil {
 		return err
 	}
