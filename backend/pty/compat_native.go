@@ -1,6 +1,7 @@
 package pty
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -21,6 +22,74 @@ var (
 	nativeLayoutMu   sync.RWMutex
 	nativeLayoutSubs = map[string]map[chan string]struct{}{}
 )
+
+// nativeScrollBytes 把一条滚动消息翻成该写给应用的输入。
+// 原生会话没有 tmux copy-mode，备用屏应用只能靠自己的按键/鼠标处理滚动：
+//   - 开了鼠标上报（Claude、vim 等）：合成滚轮序列，一格一条；
+//   - 没开（Codex、agy、less 等）：滚轮字节会被当普通输入吃掉，改发翻页键。
+//
+// 「回到底部」同理：有鼠标喂一串向下滚轮，没鼠标连发翻页键。
+// 普通屏由前端滚本地 xterm 缓冲，不会走到这里。翻页键按 tmux 那条路的节奏限流：
+// 一次滑动会连发几十条消息，不限流会一划飞出去几十屏。
+func nativeScrollBytes(m sessionbackend.TerminalMode, dir string, lines int, page *wheelState) ([]byte, bool) {
+	if !m.AltScreen {
+		return nil, false
+	}
+	if dir == "bottom" {
+		// 回到底部：开了鼠标上报就多喂些向下滚轮（同 tmux 的 200 格）；
+		// 没开鼠标只能翻页，翻一段够用的距离（应用没有统一的「跳到末尾」键）。
+		if !m.MouseOn {
+			return bytes.Repeat([]byte("\x1b[6~"), 10), true
+		}
+		return wheelSeq(m, "down", 200), true
+	}
+	if dir != "up" && dir != "down" {
+		return nil, false
+	}
+	if !m.MouseOn {
+		if page != nil && !page.pageTurn(dir, time.Now()) {
+			return nil, false
+		}
+		key := "\x1b[6~" // PageDown
+		if dir == "up" {
+			key = "\x1b[5~" // PageUp
+		}
+		return []byte(key), true
+	}
+	if lines <= 0 {
+		lines = 1
+	}
+	if lines > maxWheelNotches {
+		lines = maxWheelNotches
+	}
+	return wheelSeq(m, dir, lines), true
+}
+
+// wheelSeq 合成 n 格 SGR / X10 滚轮序列（备用屏应用自己滚缓冲）。
+func wheelSeq(m sessionbackend.TerminalMode, dir string, n int) []byte {
+	btn := 64
+	if dir != "up" {
+		btn = 65
+	}
+	col, row := int(m.Cols)/2, int(m.Rows)/2
+	if col < 1 {
+		col = 1
+	}
+	if row < 1 {
+		row = 1
+	}
+	var seq string
+	if m.MouseSGR {
+		seq = fmt.Sprintf("\x1b[<%d;%d;%dM", btn, col, row)
+	} else {
+		seq = fmt.Sprintf("\x1b[M%c%c%c", rune(32+btn), rune(32+min(col, 223)), rune(32+min(row, 223)))
+	}
+	buf := make([]byte, 0, len(seq)*n)
+	for i := 0; i < n; i++ {
+		buf = append(buf, seq...)
+	}
+	return buf
+}
 
 func subscribeNativeLayout(sessionID string) (chan string, func()) {
 	ch := make(chan string, 4)
@@ -161,6 +230,7 @@ func serveNativeCompatWS(c *gin.Context, backend sessionbackend.SessionBackend, 
 
 	inR, inW := io.Pipe()
 	defer inW.Close()
+	page := &wheelState{}
 
 	resizeCh := make(chan [2]uint16, 4)
 	selectCellCh := make(chan [2]int, 4)
@@ -253,35 +323,7 @@ func serveNativeCompatWS(c *gin.Context, backend sessionbackend.SessionBackend, 
 					continue
 				case "scroll":
 					m := getMode()
-					if m.AltScreen && m.MouseOn && (ctrl.Dir == "up" || ctrl.Dir == "down") {
-						lines := ctrl.Lines
-						if lines <= 0 {
-							lines = 1
-						}
-						if lines > maxWheelNotches {
-							lines = maxWheelNotches
-						}
-						btn := 64
-						if ctrl.Dir != "up" {
-							btn = 65
-						}
-						col, row := int(m.Cols)/2, int(m.Rows)/2
-						if col < 1 {
-							col = 1
-						}
-						if row < 1 {
-							row = 1
-						}
-						var seq string
-						if m.MouseSGR {
-							seq = fmt.Sprintf("\x1b[<%d;%d;%dM", btn, col, row)
-						} else {
-							seq = fmt.Sprintf("\x1b[M%c%c%c", rune(32+btn), rune(32+min(col, 223)), rune(32+min(row, 223)))
-						}
-						buf := make([]byte, 0, len(seq)*lines)
-						for i := 0; i < lines; i++ {
-							buf = append(buf, seq...)
-						}
+					if buf, ok := nativeScrollBytes(m, ctrl.Dir, ctrl.Lines, page); ok {
 						_, _ = inW.Write(buf)
 					}
 					continue
@@ -396,6 +438,7 @@ func serveNativeSinglePaneWS(
 
 	layoutCh, unsubLayout := subscribeNativeLayout(sessionID)
 	defer unsubLayout()
+	page := &wheelState{}
 
 	sendLayoutNotice := func() error {
 		return writeMessage(websocket.TextMessage, []byte(`{"type":"layout"}`))
@@ -531,35 +574,7 @@ func serveNativeSinglePaneWS(
 					continue
 				case "scroll":
 					m, _ := lastMode.Load().(sessionbackend.TerminalMode)
-					if m.AltScreen && m.MouseOn && (ctrl.Dir == "up" || ctrl.Dir == "down") {
-						lines := ctrl.Lines
-						if lines <= 0 {
-							lines = 1
-						}
-						if lines > maxWheelNotches {
-							lines = maxWheelNotches
-						}
-						btn := 64
-						if ctrl.Dir != "up" {
-							btn = 65
-						}
-						col, row := int(m.Cols)/2, int(m.Rows)/2
-						if col < 1 {
-							col = 1
-						}
-						if row < 1 {
-							row = 1
-						}
-						var seq string
-						if m.MouseSGR {
-							seq = fmt.Sprintf("\x1b[<%d;%d;%dM", btn, col, row)
-						} else {
-							seq = fmt.Sprintf("\x1b[M%c%c%c", rune(32+btn), rune(32+min(col, 223)), rune(32+min(row, 223)))
-						}
-						buf := make([]byte, 0, len(seq)*lines)
-						for i := 0; i < lines; i++ {
-							buf = append(buf, seq...)
-						}
+					if buf, ok := nativeScrollBytes(m, ctrl.Dir, ctrl.Lines, page); ok {
 						_ = writePaneInput(buf)
 					}
 					continue

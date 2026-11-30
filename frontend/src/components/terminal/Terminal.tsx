@@ -342,10 +342,11 @@ const Term = forwardRef<TermHandle, {
   }
 
   // 滚动会话历史：独立原生窗格普通屏直接滚本地 xterm 5000 行缓冲；tmux / 备用屏 TUI 交后端处理。
+  // 备用屏必须走后端：它没有本地 scrollback，滚 xterm 是空操作，而 Codex/agy/less 这类
+  // 没开鼠标上报的 TUI 要靠后端发翻页键才滚得动。
   const sendScroll = (dir: string, lines: number) => {
-    if (paneId && !mouseMode.current.on) {
-      const t = termRef.current
-      if (!t) return
+    const t = termRef.current
+    if (paneId && !mouseMode.current.on && t && t.buffer.active.type !== 'alternate') {
       if (dir === 'bottom') t.scrollToBottom()
       else t.scrollLines(dir === 'up' ? -lines : lines)
       return
