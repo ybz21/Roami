@@ -241,11 +241,34 @@ class NativeConversation:
                 raise
             # Cancellation of the host await alone does not stop a native provider.
             receipt = await asyncio.shield(self.command("cancel", "--key", key))
-            self.verify(receipt)
-            result = receipt.get("result") or {}
-            if result.get("inputStopped") is not True or result.get("outcomeKnown") is not True:
-                raise DomainError("SESSION_STOP_UNCONFIRMED", 409) from None
+            await self.confirm_cancel(key, receipt)
             raise
         finally:
             if prepared is not None:
                 self.capabilities.release_prompt(launch_turn)
+
+    async def confirm_cancel(self, key, receipt):
+        self.verify(receipt)
+        if self.stopped(receipt):
+            return
+        if receipt.get("state") in {"cancelling", "unknown"}:
+            # The interrupt is already delivered. Only observe this launch while its stop record settles.
+            for delay in (0.25, 0.75, 2):
+                await self.sleep(delay)
+                try:
+                    checked = await asyncio.shield(self.command("reconcile-session", "--key", key))
+                except DomainError as error:
+                    if error.code != "CODING_EXECUTOR_UNAVAILABLE":
+                        raise
+                    continue
+                except (TimeoutError, OSError):
+                    continue
+                self.verify(checked)
+                if self.stopped(checked):
+                    return
+        raise DomainError("SESSION_STOP_UNCONFIRMED", 409) from None
+
+    @staticmethod
+    def stopped(receipt):
+        result = receipt.get("result") or {}
+        return result.get("inputStopped") is True and result.get("outcomeKnown") is True

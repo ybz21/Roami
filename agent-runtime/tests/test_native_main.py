@@ -346,6 +346,62 @@ async def test_native_main_checks_missing_execution_before_reporting_uncertain_s
     assert calls[1][1] == ("--key", calls[0][2]["spec"]["key"])
 
 
+@pytest.mark.parametrize(
+    ("outcome", "expected_error", "reconcile_attempts"),
+    [
+        ("immediate", None, 0),
+        ("delayed", None, 2),
+        ("unconfirmed", "SESSION_STOP_UNCONFIRMED", 3),
+        ("foreign", "SESSION_PROVIDER_BINDING_CHANGED", 1),
+    ],
+)
+async def test_native_cancellation_confirms_only_the_original_launch(
+    outcome, expected_error, reconcile_attempts
+):
+    binding = fixture_binding()
+    started = asyncio.Event()
+    launched_key = None
+    calls, waits = [], []
+    pending = {
+        "session": binding["session_id"],
+        "sessionBinding": binding["binding"],
+        "state": "cancelling",
+    }
+
+    async def command(sub, *args, **kwargs):
+        nonlocal launched_key
+        calls.append(sub)
+        if sub == "launch":
+            launched_key = kwargs["spec"]["key"]
+            started.set()
+            await asyncio.Future()
+        assert args == ("--key", launched_key)
+        if sub == "cancel":
+            return stopped(binding, state="cancelled") if outcome == "immediate" else pending
+        assert sub == "reconcile-session"
+        if outcome == "foreign":
+            return {**stopped(binding, state="cancelled"), "session": "other-session"}
+        if outcome == "delayed" and calls.count("reconcile-session") > 1:
+            return stopped(binding, state="cancelled")
+        raise DomainError("CODING_EXECUTOR_UNAVAILABLE", 503)
+
+    async def sleep(delay):
+        waits.append(delay)
+
+    stream = NativeConversation(binding, fixture_turn(), command, sleep=sleep).stream([], [])
+    active = asyncio.create_task(anext(stream))
+    await started.wait()
+    active.cancel()
+    if expected_error:
+        with pytest.raises(DomainError, match=expected_error):
+            await active
+    else:
+        with pytest.raises(asyncio.CancelledError):
+            await active
+    assert calls == ["launch", "cancel"] + ["reconcile-session"] * reconcile_attempts
+    assert len(waits) == reconcile_attempts
+
+
 async def test_native_main_rejects_provider_change_while_waiting_for_startup():
     binding = fixture_binding()
     pending = {
