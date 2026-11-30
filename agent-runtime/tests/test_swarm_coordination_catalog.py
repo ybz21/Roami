@@ -86,6 +86,18 @@ async def test_directory_and_help_show_only_scoped_commands_and_argument_choices
     await runtime.tools.turn_catalog(turn)
 
 
+async def test_scoped_search_only_returns_matching_commands_in_group(coordination):
+    runtime, _, binding = await current(coordination)
+    result = await runtime.tools.invoke(
+        call("tool_list", {"query": "swarm memory", "kind": "cli"}), "main", binding
+    )
+    group = next(item for item in result["items"] if item["name"] == "roami")
+    names = {command["name"] for command in group["commands"]}
+    assert {"swarm_memory_read", "swarm_memory_write"} <= names
+    assert {"task_status", "swarm_status", "swarm_publication_release"}.isdisjoint(names)
+    assert all(command["inputSchema"] and command["command"] for command in group["commands"])
+
+
 @pytest.mark.parametrize("command", ["roami session help", "roami chrome help"])
 async def test_help_cannot_advertise_unrelated_operations(coordination, command):
     runtime, _, binding = await current(coordination)

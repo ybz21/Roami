@@ -609,11 +609,12 @@ async def test_real_main_queue_delivers_signed_context_to_native_cli_and_keeps_t
     async def command(sub, *args, spec=None):
         assert sub == "launch"
         launches.append(spec)
-        context_file = next(
-            line.partition("=")[2]
+        command_line = next(
+            shlex.split(line)
             for line in spec["prompt"].splitlines()
-            if line.startswith("ROAMI_MAIN_CONTEXT=")
+            if "--call discover-swarm-status" in line
         )
+        context_file = command_line[command_line.index("--context") + 1]
         context = json.loads(Path(context_file).read_text())
         assert context["signature"] not in spec["prompt"]
         async with httpx.AsyncClient(
@@ -664,13 +665,15 @@ async def test_signed_main_discovers_main_only_operations_through_tool_list(nati
 
 
 async def test_native_main_starts_with_one_named_capability(native_main):
-    import shlex
-
     runtime, main, turn, context = native_main
     binding = await runtime.db.call(lambda db: main_binding(db, "alice", main["id"]))
     brief = await runtime.main_capabilities.brief(binding, turn)
     command = next(line for line in brief.splitlines() if "--call discover-swarm-status" in line)
-    arguments = json.loads(shlex.split(command)[-1])
+    argv = shlex.split(command)
+    assert argv[:5] == [runtime.settings.cli_bin, "agent", "capability", "call", "tool_list"]
+    assert argv[5] == "--context"
+    assert json.loads(Path(argv[6]).read_text()) == context
+    arguments = json.loads(argv[-1])
     result = await runtime.main_capabilities.call(
         "tool_list", request(context, arguments, "discover-status"), "alice"
     )
