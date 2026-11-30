@@ -93,10 +93,23 @@ func TestClaudeIdleModelSelectionRequiresSameModelAndNoNewWork(t *testing.T) {
 		return data
 	}
 	verify := func(data []byte) bool {
-		return claudeSameModelSuffix(data, binding, "task", workspaceHash("initial input"), "Ready", "free", 1794960001000)
+		return claudeSameModelSuffix(data, binding, "task", workspaceHash("initial input"), "Ready", 1794960001000, "free")
 	}
 	if !verify(encode(records)) {
 		t.Fatal("same-model local command rejected")
+	}
+	repaired := append([]map[string]any{}, records...)
+	repaired[4] = user("picker", "<local-command-stdout>Set model to `workbuddy`</local-command-stdout>")
+	repairCaveat := user("repair", claudeLocalCommandCaveat)
+	repairCaveat["isMeta"] = true
+	repaired = append(repaired, repairCaveat,
+		user("repair", "<command-name>/model</command-name>\n <command-message>model</command-message>\n <command-args></command-args>"),
+		user("repair", "<local-command-stdout>Set model to `free` for this session only</local-command-stdout>"))
+	if !verify(encode(repaired)) {
+		t.Fatal("a proven return to the configured model did not restore idle")
+	}
+	if verify(encode(append(repaired, user("later", "new work")))) {
+		t.Fatal("repair acknowledged subsequent work as idle")
 	}
 	wrapped := append([]map[string]any{}, records...)
 	wrapped[0] = user("task", "\n\n<pasted_content id=\"fixture\">\ninitial input\n</pasted_content id=\"fixture\">\n")

@@ -1,0 +1,252 @@
+package agentexecution
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/ybz21/Roami/internal/agentruntime"
+	"github.com/ybz21/Roami/internal/modelgateway/httpapi"
+)
+
+func TestClaudeObservedModelCheckpointKeepsLargeBoundHistory(t *testing.T) {
+	_, binding, _, transcript, _ := rejectedClaudeTask(t)
+	binding.ProviderHome = filepath.Dir(filepath.Dir(filepath.Dir(transcript)))
+	state := sessionLifecycle{Binding: binding, TurnID: "original", PromptHash: workspaceHash("original request")}
+	result := Result{Summary: "Ready", FinishedMS: time.Date(2026, 11, 30, 12, 0, 1, 0, time.UTC).UnixMilli()}
+	line := func(recordType, turn, text string, meta bool) map[string]any {
+		return map[string]any{"type": recordType, "sessionId": binding.ProviderID, "cwd": binding.Directory,
+			"promptId": turn, "timestamp": "2026-11-30T12:00:00Z", "isMeta": meta, "message": map[string]string{"content": text}}
+	}
+	original := line("user", state.TurnID, "original request", false)
+	assistant := line("assistant", state.TurnID, "Ready", false)
+	const picker = "picker"
+	receipt := line("user", picker, "<local-command-stdout>Set model to `workbuddy` and saved as your default for new sessions</local-command-stdout>", false)
+	records := []map[string]any{
+		original, assistant, line("user", picker, claudeLocalCommandCaveat, true),
+		line("user", picker, "<command-name>/model</command-name>\n <command-message>model</command-message>\n <command-args></command-args>", false), receipt,
+	}
+	var payload bytes.Buffer
+	for _, record := range records {
+		if err := json.NewEncoder(&payload).Encode(record); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if suffix, found := claudeBoundModelSuffix(payload.Bytes(), state, result, "workbuddy"); !found || len(suffix) != payload.Len() {
+		t.Fatal("bound model receipt was rejected")
+	}
+	if suffix, found := claudeBoundModelSuffix(payload.Bytes(), state, result, "free"); !found || suffix != nil {
+		t.Fatal("a different model was treated as the recorded model")
+	}
+	file, err := os.OpenFile(transcript, os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = file.Seek(98<<20, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = file.Write(append([]byte("\n"), payload.Bytes()...)); err != nil {
+		t.Fatal(err)
+	}
+	if err = file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	anchor, digest, ok := claudeObservedModelCheckpoint(state, result, "workbuddy")
+	if !ok || len(digest) != 64 || anchor.Offset <= 64<<20 {
+		t.Fatalf("large transcript did not retain the original model proof: %v", ok)
+	}
+	if current, ok := claudeModelCheckpoint(binding); !ok || current != anchor {
+		t.Fatal("the picker discarded the append anchor for a large history")
+	}
+	later, err := json.Marshal(line("user", "next", "actual later input", false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err = os.OpenFile(transcript, os.O_WRONLY|os.O_APPEND, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = file.Write(append(later, '\n')); err != nil {
+		t.Fatal(err)
+	}
+	if err = file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if data := claudeModelAppend(binding, anchor); !bytes.Equal(data, append(later, '\n')) {
+		t.Fatal("large transcript checkpoint did not isolate the newly appended record")
+	}
+	if _, _, ok = claudeObservedModelCheckpoint(state, result, "workbuddy"); ok {
+		t.Fatal("model repair accepted later conversation work")
+	}
+}
+
+func TestSelectClaudeModelRepairsDriftWithinOriginalSession(t *testing.T) {
+	s, binding, _, trace, _ := rejectedClaudeTask(t)
+	binding.ProviderHome = filepath.Dir(filepath.Dir(filepath.Dir(trace)))
+	binding.ProviderHomeProof = sessionDirectoryProof(binding.ProviderHome)
+	const route = "configured-free"
+	const original = "prepared-model-repair"
+	const gateway = "http://127.0.0.1:19147"
+	origin, _ := s.directory(original)
+	if err := os.MkdirAll(origin, 0700); err != nil {
+		t.Fatal(err)
+	}
+	initial := Spec{Key: original, Executor: "claude", Model: route, Persistent: true, Prompt: "Start the existing session"}
+	stopped := true
+	result := Result{State: "succeeded", InputStopped: &stopped, OutcomeKnown: &stopped, Summary: "Ready", FinishedMS: time.Now().UnixMilli()}
+	receipt := Receipt{Session: binding.ID, Binding: &binding, Workspace: &Workspace{Directory: binding.Directory}}
+	for name, value := range map[string]any{"spec.json": initial, "receipt.json": receipt, "result.json": result} {
+		if err := writeJSON(filepath.Join(origin, name), value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	statePath, err := s.lifecycleFile(binding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := sessionLifecycle{Executor: "claude", Binding: binding, Model: route, State: "unknown",
+		TurnID: "original-prompt", CompletedKey: original, PromptHash: workspaceHash(sessionPrompt(origin, initial))}
+	if err = writeJSON(statePath, state); err != nil {
+		t.Fatal(err)
+	}
+	record := func(kind, prompt, content string, meta bool) map[string]any {
+		return map[string]any{"type": kind, "promptId": prompt, "sessionId": binding.ProviderID, "cwd": binding.Directory,
+			"timestamp": time.Now().Add(-time.Second).UTC().Format(time.RFC3339Nano),
+			"isMeta":    meta, "message": map[string]string{"content": content}}
+	}
+	picker := func(id, output string) []map[string]any {
+		return []map[string]any{record("user", id, claudeLocalCommandCaveat, true),
+			record("user", id, "<command-name>/model</command-name>\n <command-message>model</command-message>\n <command-args></command-args>", false),
+			record("user", id, output, false)}
+	}
+	records := []map[string]any{record("user", state.TurnID, sessionPrompt(origin, initial), false), record("assistant", state.TurnID, result.Summary, false)}
+	records = append(records, picker("external", "<local-command-stdout>Set model to `workbuddy` and saved as your default for new sessions</local-command-stdout>")...)
+	writeReportRecords(t, trace, records)
+	appendPath := filepath.Join(s.Runtime.DataDir, "session-only-proof")
+	writeReportRecords(t, appendPath, picker("repair", "<local-command-stdout>Set model to `Free project route` for this session only</local-command-stdout>"))
+
+	profile := filepath.Join(binding.ProviderHome, "settings.json")
+	settings := []byte(`{"env":{"ANTHROPIC_BASE_URL":"` + gateway + `"}}`)
+	if err = os.WriteFile(profile, settings, 0600); err != nil {
+		t.Fatal(err)
+	}
+	paths, err := agentruntime.Resolve(s.Runtime.HomeDir, s.Runtime.DataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	socket := httpapi.Socket(paths.Socket)
+	if err = os.MkdirAll(filepath.Dir(socket), 0700); err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Chmod(socket, 0600); err != nil {
+		t.Fatal(err)
+	}
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data := map[string]any{"revision": "fixture"}
+		switch r.URL.Path {
+		case "/v1/model-gateway/models":
+			if r.URL.Query().Get("free") != "true" {
+				t.Error("repair did not ask for free-only admission")
+			}
+			data["models"] = []map[string]any{{"id": route, "configured": true, "enabled": true, "pricing": "confirmed-free"}}
+		case "/v1/model-gateway/catalog":
+			data["baseUrl"] = gateway
+			data["models"] = []map[string]string{{"id": route, "name": "Free project route"}}
+		default:
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": data})
+	})}
+	t.Cleanup(func() { _ = server.Close() })
+	go func() { _ = server.Serve(listener) }()
+
+	script := `#!/bin/sh
+root=` + quote(s.Runtime.DataDir) + `
+trace=` + quote(trace) + `
+case "$1" in
+ list-sessions) printf '$1\t1792200000\t2026-1017-0900-0001\tlabel\n' ;;
+ list-panes) cat "$root/identity" ;;
+ display-message) case "$*" in *session_attached*) printf '0\n';; *) cat "$root/identity";; esac ;;
+ capture-pane) if test -f "$root/repair-screen"; then cat "$root/repair-screen"; else printf '%s\n' '────' '❯' '────'; fi ;;
+ load-buffer) cat > "$root/repair-paste" ;;
+ paste-buffer|delete-buffer) exit 0 ;;
+ send-keys)
+   printf '%s\n' "$4" >> "$root/repair-keys"
+   case "$4" in
+     Enter) printf '%s\n' 'Select model' 'Your pick is the default for new sessions. For other models, use --model.' '❯ 1. Free project route From gateway' 's to use this session only · Enter to save · Esc to cancel' > "$root/repair-screen" ;;
+     s) cat "$root/session-only-proof" >> "$trace"; printf '%s\n' 'Set model to Free project route for this session only' '────' '❯' '────' > "$root/repair-screen" ;;
+     *) exit 1 ;;
+   esac ;;
+ *) exit 1 ;;
+esac
+`
+	if err = os.WriteFile(s.Runtime.TmuxBin, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	spec := ModelSelectionSpec{Key: "repair-same-route", PreparedFrom: original, ExpectedModel: route, Model: route, ObservedNativeModel: "workbuddy"}
+	pane, err := s.paneBinding(binding.ID, false)
+	if err != nil || !claudeModelSelectionReady(pane, state, spec) {
+		t.Fatalf("fixture does not attest an idle pane: %v, directory match=%t host match=%t provider home=%t process=%t stopped=%t",
+			err, pane.DirectoryProof == binding.DirectoryProof, pane.HostProof == binding.HostProof, binding.ProviderHomeProof != "",
+			claudeCapabilityProcess(binding), sessionProcessesStopped(binding))
+	}
+	if err = s.preparedContinuation(Spec{SessionID: binding.ID, PreparedFrom: original, Executor: "claude"}, state); err != nil {
+		t.Fatalf("fixture does not attest the original execution: %v", err)
+	}
+	if _, ok := s.claudeCompletedModelRun(state); !ok {
+		t.Fatal("fixture does not attest the last managed stop")
+	}
+	if _, err = s.PreparedSession(original); err == nil {
+		t.Fatal("an unrelated model was accepted for ordinary continuation")
+	}
+	wrong := spec
+	wrong.ObservedNativeModel = "unrelated"
+	if _, err = s.SelectClaudeModel(context.Background(), wrong); err == nil {
+		t.Fatal("repair accepted a different observed model")
+	}
+	if _, err = os.Stat(filepath.Join(s.Runtime.DataDir, "repair-keys")); !os.IsNotExist(err) {
+		t.Fatalf("unproven repair touched the terminal: %v", err)
+	}
+	got, err := s.SelectClaudeModel(context.Background(), spec)
+	if err != nil || got.SessionID != binding.ID || got.ProviderID != binding.ProviderID || got.Model != route {
+		t.Fatalf("repair did not preserve the original identity: %+v %v", got, err)
+	}
+	replayed, err := s.SelectClaudeModel(context.Background(), spec)
+	if err != nil || replayed != got {
+		t.Fatalf("replayed repair changed its receipt: %+v %v", replayed, err)
+	}
+	keys, err := os.ReadFile(filepath.Join(s.Runtime.DataDir, "repair-keys"))
+	if err != nil || string(keys) != "Enter\ns\n" {
+		t.Fatalf("unexpected terminal control: %q %v", keys, err)
+	}
+	paste, err := os.ReadFile(filepath.Join(s.Runtime.DataDir, "repair-paste"))
+	if err != nil || string(paste) != "/model" {
+		t.Fatalf("repair submitted a conversation message: %q %v", paste, err)
+	}
+	current, err := os.ReadFile(profile)
+	if err != nil || !bytes.Equal(settings, current) {
+		t.Fatal("repair changed the saved model settings")
+	}
+	if err = readJSON(statePath, &state); err != nil {
+		t.Fatal(err)
+	}
+	state.State = "unknown"
+	if err = writeJSON(statePath, state); err != nil {
+		t.Fatal(err)
+	}
+	verified, err := s.PreparedSession(original)
+	if err != nil || verified.SessionID != binding.ID || verified.ConfiguredModel != route {
+		t.Fatalf("late idle notification lost the repaired binding: %+v %v", verified, err)
+	}
+}

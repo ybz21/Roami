@@ -12,18 +12,19 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
 
 // A local model picker has its own prompt ID but does not execute another user turn.
-func claudeSameModelSuffix(data []byte, binding SessionBinding, turn, promptHash, summary, model string, finished int64) bool {
-	if len(data) == 0 || data[len(data)-1] != '\n' || turn == "" || model == "" || summary == "" || finished <= 0 {
+func claudeSameModelSuffix(data []byte, binding SessionBinding, turn, promptHash, summary string, finished int64, models ...string) bool {
+	if len(data) == 0 || data[len(data)-1] != '\n' || turn == "" || len(models) == 0 || summary == "" || finished <= 0 {
 		return false
 	}
-	command := regexp.MustCompile(`^<command-name>/model</command-name>\n[ \t]*<command-message>model</command-message>\n[ \t]*<command-args>(?:` + regexp.QuoteMeta(model) + `)?</command-args>$`)
-	matched, terminal, count, phase := false, false, 0, 0
-	localPrompt := ""
+	command := regexp.MustCompile(`^<command-name>/model</command-name>\n[ \t]*<command-message>model</command-message>\n[ \t]*<command-args>([^\r\n` + "`" + `]*)</command-args>$`)
+	matched, terminal, phase := false, false, 0
+	var localPrompt, argument, latestModel string
 	for _, line := range bytes.Split(data, []byte("\n")) {
 		if len(line) == 0 {
 			continue
@@ -57,7 +58,7 @@ func claudeSameModelSuffix(data []byte, binding SessionBinding, turn, promptHash
 		switch r.Type {
 		case "file-history-snapshot", "last-prompt", "mode", "permission-mode", "atis-latch", "cost-state", "ai-title":
 		case "attachment":
-			if count != 0 || phase != 0 || (r.Attachment.Type != "prompt_snapshot" && r.Attachment.Type != "hook_success") {
+			if latestModel != "" || phase != 0 || (r.Attachment.Type != "prompt_snapshot" && r.Attachment.Type != "hook_success") {
 				return false
 			}
 		case "system":
@@ -80,36 +81,58 @@ func claudeSameModelSuffix(data []byte, binding SessionBinding, turn, promptHash
 				localPrompt = r.PromptID
 				phase = 1
 			case 1:
-				if r.Meta || r.PromptID != localPrompt || !command.MatchString(text) {
+				match := command.FindStringSubmatch(text)
+				if r.Meta || r.PromptID != localPrompt || match == nil {
 					return false
 				}
-				phase = 2
+				argument, phase = match[1], 2
 			case 2:
-				if r.Meta || r.PromptID != localPrompt || !strings.HasPrefix(text, "<local-command-stdout>Set model to `"+model+"`") || !strings.HasSuffix(text, "</local-command-stdout>") {
+				modelReply, prefix := strings.CutPrefix(text, "<local-command-stdout>Set model to `")
+				selected, _, quoted := strings.Cut(modelReply, "`")
+				if r.Meta || r.PromptID != localPrompt || !prefix || !quoted || selected == "" ||
+					argument != "" && selected != argument || !strings.HasSuffix(text, "</local-command-stdout>") {
 					return false
 				}
-				phase = 0
-				count++
+				latestModel, phase = selected, 0
 			}
 		default:
 			return false
 		}
 	}
-	return matched && terminal && count > 0 && phase == 0
+	return matched && terminal && latestModel != "" && slices.Contains(models, latestModel) && phase == 0
 }
 
-func (s Service) provenClaudeModelIdle(state sessionLifecycle) (sessionLifecycle, string, bool) {
+func (s Service) claudeCompletedModelRun(state sessionLifecycle) (Result, bool) {
 	if state.Executor != "claude" || state.State != "unknown" || state.UnknownReason != "" || state.LaunchKey != "" || state.CompletedKey == "" || state.EndedIdle || state.ProviderConflict != nil || state.ModelSelection != nil || len(state.Tools) != 0 {
-		return state, "", false
+		return Result{}, false
 	}
 	dir, err := s.directory(state.CompletedKey)
 	if err != nil {
-		return state, "", false
+		return Result{}, false
 	}
 	var spec Spec
 	var receipt Receipt
 	var result Result
 	if readJSON(filepath.Join(dir, "spec.json"), &spec) != nil || spec.Key != state.CompletedKey || spec.Executor != "claude" || readJSON(filepath.Join(dir, "receipt.json"), &receipt) != nil || receipt.Binding == nil || !reflect.DeepEqual(*receipt.Binding, state.Binding) || readJSON(filepath.Join(dir, "result.json"), &result) != nil || !claudeModelIdleResult(result) || state.PromptHash != workspaceHash(sessionPrompt(dir, spec)) {
+		return Result{}, false
+	}
+	return result, true
+}
+
+func (s Service) provenClaudeModelIdle(state sessionLifecycle) (sessionLifecycle, string, bool) {
+	result, ok := s.claudeCompletedModelRun(state)
+	if !ok {
+		return state, "", false
+	}
+	if result.State == "succeeded" {
+		models := []string{state.claudeTranscriptModel()}
+		if state.SelectedModel != nil && state.SelectedModel.NativeDisplay != "" {
+			models = append(models, state.SelectedModel.NativeDisplay)
+		}
+		if _, proof, ok := claudeObservedModelCheckpoint(state, result, models...); ok {
+			state.State = "idle"
+			return state, proof, true
+		}
 		return state, "", false
 	}
 	path, info := claudeTranscriptPath(state.Binding)
@@ -147,7 +170,7 @@ func claudeModelIdleResult(result Result) bool {
 
 func claudeModelIdleTranscript(data []byte, state sessionLifecycle, result Result) bool {
 	if result.State == "succeeded" {
-		return claudeSameModelSuffix(data, state.Binding, state.TurnID, state.PromptHash, result.Summary, state.Model, result.FinishedMS)
+		return claudeSameModelSuffix(data, state.Binding, state.TurnID, state.PromptHash, result.Summary, result.FinishedMS, state.Model)
 	}
 	return claudeLocalDiagnosticsAfterRefusal(data, state.Binding, result.StopEvidence)
 }
