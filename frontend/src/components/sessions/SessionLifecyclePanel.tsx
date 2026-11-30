@@ -15,6 +15,7 @@ import { nativeSessionName } from './session-record'
 import { taskNameFromPrompt } from './task-name'
 
 export function lifecycleStatus(op: LifecycleOperation, t: (key: string) => string) {
+  if (op.state === 'attention' && op.errorCode?.startsWith('LIFECYCLE_ANTIGRAVITY_')) return t('session.lifecycle.antigravityStartFailed')
   if (op.state === 'attention') return t(op.kind === 'close' && op.receipts.stop ? 'session.lifecycle.cleanupFailed' : 'session.lifecycle.attention')
   if (op.state === 'cancelled') return t(op.receipts.compensate?.result?.retained ? 'session.lifecycle.cancelledRetained' : 'session.lifecycle.cancelled')
   if (op.state === 'succeeded' && op.intent.mode === 'keep' && op.receipts['remove-intent']) return t('session.lifecycle.retainedRemaining')

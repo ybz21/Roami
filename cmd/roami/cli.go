@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"github.com/ybz21/Roami/backend/browser/automation"
+	"github.com/ybz21/Roami/internal/agentstartup"
 	"github.com/ybz21/Roami/internal/cli"
 	"github.com/ybz21/Roami/internal/cli/completion"
 	clihelp "github.com/ybz21/Roami/internal/cli/help"
@@ -234,6 +235,8 @@ func runCLI(args []string, _ string) (handled bool, code int) {
 		return true, runModel(rest)
 	case "agent":
 		return true, runAgent(rest)
+	case agentstartup.CommandName:
+		return true, agentstartup.RunAntigravity(rest)
 	case "db":
 		return true, runDatabase(rest)
 	case "plugin", "__autoconfirm", "_plugin-host":
