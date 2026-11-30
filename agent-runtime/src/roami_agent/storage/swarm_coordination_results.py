@@ -26,6 +26,34 @@ def _source_available(db, task, origin_message_id=None):
     return source is not None and task_user_request(db, source) is not None
 
 
+def _checkpointed_failure(db, delegation, receipt):
+    return receipt["executionState"] == "failed" and row(
+        db,
+        "SELECT 1 FROM swarm_coordination_batches b "
+        "JOIN turns t ON t.id=b.turn_id AND t.state='completed' "
+        "JOIN conversations c ON c.id=t.conversation_id AND c.active_branch_id=t.branch_id "
+        "JOIN swarm_commands s ON s.owner_id=c.owner_id "
+        "AND s.command_key='goal-blocker:'||b.id||':'||t.lease_epoch "
+        "WHERE b.delegation_id=? AND b.swarm_id=? AND c.id=? AND s.scope_project_id=? "
+        "AND json_extract(s.receipt_json,'$.kind')='goal_blocker' "
+        "AND json_extract(s.receipt_json,'$.batchId')=b.id "
+        "AND json_extract(s.receipt_json,'$.delegationRevision')=? "
+        "AND json_extract(s.receipt_json,'$.sourceSha256')=? "
+        "AND json_extract(s.receipt_json,'$.failure.receiptId')=? "
+        "AND json_extract(s.receipt_json,'$.failure.resultSha256')=? LIMIT 1",
+        (
+            delegation["id"],
+            delegation["swarm_id"],
+            delegation["mainConversationId"],
+            delegation["projectId"],
+            delegation["revision"],
+            delegation["source_sha256"],
+            receipt["receiptId"],
+            receipt["resultSha256"],
+        ),
+    )
+
+
 def pending(db, delegation, *, limit):
     candidates = rows(
         db,
@@ -53,6 +81,8 @@ def pending(db, delegation, *, limit):
             "UNION ALL SELECT 1 FROM swarm_result_observations WHERE delegation_id=? AND receipt_id=? LIMIT 1",
             (delegation["id"], receipt["receiptId"], delegation["id"], receipt["receiptId"]),
         ):
+            continue
+        if _checkpointed_failure(db, delegation, receipt):
             continue
         result.append(
             {

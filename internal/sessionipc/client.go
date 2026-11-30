@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"slices"
 	"sync"
 	"time"
 
@@ -13,10 +14,11 @@ import (
 	"github.com/ybz21/Roami/internal/sessionbackend"
 )
 
-// Client connects to a roami-sessiond instance over yamux and implements both
+// Client connects to a roami-term instance over yamux and implements both
 // SessionBackend and LayoutBackend transparently.
 type Client struct {
-	desc EndpointDescriptor
+	desc    EndpointDescriptor
+	paneEnv []string
 
 	mu   sync.Mutex
 	mux  *yamux.Session
@@ -116,8 +118,18 @@ func (c *Client) call(ctx context.Context, method string, in any, out any) error
 	return nil
 }
 
-func (c *Client) Kind() sessionbackend.BackendKind           { return sessionbackend.BackendNative }
-func (c *Client) Capabilities() sessionbackend.CapabilitySet { return c.caps }
+func (c *Client) Kind() sessionbackend.BackendKind { return sessionbackend.BackendNative }
+
+func (c *Client) Capabilities() sessionbackend.CapabilitySet {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if health, err := c.Health(ctx); err == nil {
+		return health.Caps
+	}
+	caps := c.caps
+	caps.MemoryLimit = false
+	return caps
+}
 
 func (c *Client) Health(ctx context.Context) (healthReply, error) {
 	var h healthReply
@@ -132,9 +144,17 @@ func (c *Client) Drain(ctx context.Context) (healthReply, error) {
 }
 
 func (c *Client) Create(ctx context.Context, spec sessionbackend.CreateSpec) (sessionbackend.SessionRef, error) {
+	spec.Env = c.withPaneEnv(spec.Env)
 	var ref sessionbackend.SessionRef
 	err := c.call(ctx, "create", spec, &ref)
 	return ref, err
+}
+
+func (c *Client) withPaneEnv(env []string) []string {
+	if len(c.paneEnv) == 0 {
+		return env
+	}
+	return slices.Concat(env, c.paneEnv)
 }
 
 func (c *Client) Observe(ctx context.Context, sessionID string) (sessionbackend.SessionState, error) {
@@ -265,6 +285,7 @@ func (c *Client) Attach(ctx context.Context, target sessionbackend.Target, opts 
 // ── LayoutBackend over IPC ──────────────────────────────────────────────────
 
 func (c *Client) NewWindow(ctx context.Context, sessionID string, spec sessionbackend.WindowSpec) (sessionbackend.Window, error) {
+	spec.Env = c.withPaneEnv(spec.Env)
 	var w sessionbackend.Window
 	err := c.call(ctx, "new_window", newWindowReq{SessionID: sessionID, Spec: spec}, &w)
 	return w, err
@@ -285,6 +306,7 @@ func (c *Client) CloseWindow(ctx context.Context, sessionID, windowID string) er
 }
 
 func (c *Client) SplitPane(ctx context.Context, sessionID, paneID string, spec sessionbackend.SplitSpec) (sessionbackend.Window, string, error) {
+	spec.Env = c.withPaneEnv(spec.Env)
 	var reply splitPaneReply
 	err := c.call(ctx, "split_pane", splitPaneReq{SessionID: sessionID, PaneID: paneID, Spec: spec}, &reply)
 	return reply.Window, reply.PaneID, err

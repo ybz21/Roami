@@ -502,6 +502,17 @@ func (s Service) continueSession(ctx context.Context, spec Spec) (Status, error)
 	if err != nil {
 		return Status{}, err
 	}
+	root, lease, claimErr := s.lockWorkspaceWriter(ctx, binding.Directory)
+	if claimErr == nil {
+		defer lease()
+		claimErr = s.workspaceWriterReady(root)
+		if claimErr != nil {
+			if s.workspaceSessionRunning(ctx, root, claimErr) {
+				return Status{}, fmt.Errorf("SESSION_WORKSPACE_OCCUPIED")
+			}
+			claimErr = s.workspaceWriterReady(root)
+		}
+	}
 	if err = ctx.Err(); err != nil {
 		return Status{}, err
 	}
@@ -509,17 +520,18 @@ func (s Service) continueSession(ctx context.Context, spec Spec) (Status, error)
 		return Status{}, err
 	}
 	receipt := Receipt{State: "submitting", Session: binding.ID, Workspace: &workspace, Binding: &binding, DeadlineMS: executionDeadline(spec.TimeoutSeconds)}
-	if err = writeJSON(filepath.Join(dir, "receipt.json"), receipt); err != nil {
+	if err = s.writeExecutionReceipt(dir, receipt); err != nil {
 		return Status{}, err
 	}
-	lease, err := s.claimWorkspace(ctx, binding.Directory, spec.Key)
-	if err != nil {
-		if writeErr := writeJSON(filepath.Join(dir, "result.json"), workspaceClaimResult(err)); writeErr != nil {
+	if claimErr == nil {
+		claimErr = recordWorkspaceWriter(root, spec.Key)
+	}
+	if claimErr != nil {
+		if writeErr := writeJSON(filepath.Join(dir, "result.json"), workspaceClaimResult(claimErr)); writeErr != nil {
 			return Status{}, writeErr
 		}
 		return s.Status(spec.Key)
 	}
-	defer lease()
 	state.Binding, state.LaunchKey, state.State, state.Workspace = binding, spec.Key, "submitting", &workspace
 	if err = writeJSON(path, state); err != nil {
 		return Status{}, err
@@ -604,8 +616,12 @@ func (s Service) sessionExecutionStatus(key string, status Status) (Status, erro
 	if _, err := os.Stat(filepath.Join(dir, "cancel.json")); err == nil {
 		status.State = "cancelling"
 	}
-	if status.State != "cancelling" && status.DeadlineMS != 0 && time.Now().UnixMilli() >= status.DeadlineMS {
+	now := time.Now()
+	if status.State != "cancelling" && status.DeadlineMS != 0 && now.UnixMilli() >= status.DeadlineMS {
 		status.State, status.ObservationErrorCode = "unknown", "EXECUTION_DEADLINE"
+	}
+	if status.State == "running" {
+		status.NativeInteraction = s.claudeNativeInteraction(state, binding, *status.Binding, now)
 	}
 	return status, nil
 }

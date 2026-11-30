@@ -149,7 +149,7 @@ func (s Service) structuredTurn(ctx context.Context, path, key string, initial b
 		latest.Binding.ProviderID = provider
 	}
 	receipt.Binding = &latest.Binding
-	if err = writeJSON(filepath.Join(dir, "receipt.json"), receipt); err != nil {
+	if err = s.writeExecutionReceipt(dir, receipt); err != nil {
 		return err
 	}
 	result.InputStopped = &stopped

@@ -40,6 +40,13 @@ class MemorySwarm(Payload):
     expectedSha256: str = Field(pattern=r"^[a-f0-9]{64}$")
 
 
+class SwarmProfile(Payload):
+    commandKey: str = Field(min_length=1, max_length=200)
+    expectedRevision: int = Field(ge=1)
+    name: str = Field(min_length=1, max_length=100)
+    logo: Literal["initial", "swarm", "broadcast", "target"] = "initial"
+
+
 class WorkSpec(Payload):
     memberId: str | None = Field(
         default=None, min_length=1, max_length=200, exclude_if=lambda value: value is None
@@ -168,7 +175,7 @@ def mount_swarm_routes(app, runtime):
 
     @app.get("/v1/swarms/{sid}")
     async def swarm_snapshot(sid: str, owner: Owner):
-        return {"data": await runtime.swarms.snapshot(owner, sid)}
+        return {"data": await runtime.swarms.snapshot(owner, sid, include_roster=True)}
 
     @app.get("/v1/swarms/{sid}/members")
     async def members(sid: str, owner: Owner):
@@ -253,6 +260,14 @@ def mount_swarm_routes(app, runtime):
     async def swarm_memory(sid: str, body: MemorySwarm, owner: Owner):
         return {"data": await runtime.swarms.memory_write(owner, sid, body.model_dump())}
 
+    @app.put("/v1/swarms/{sid}/profile")
+    async def swarm_profile(sid: str, body: SwarmProfile, owner: Owner):
+        return {
+            "data": await runtime.swarms.update_profile(
+                owner, sid, body.model_dump(exclude_unset=True)
+            )
+        }
+
     @app.post("/v1/swarms/{sid}/messages")
     async def swarm_message(sid: str, body: PostSwarm, owner: Owner):
         return {"data": await runtime.swarms.send(owner, sid, body.model_dump(exclude_none=True))}
@@ -294,7 +309,7 @@ def mount_swarm_routes(app, runtime):
     async def swarm_events(
         sid: str, request: Request, owner: Owner, after: int = Query(default=0, ge=0)
     ):
-        initial = await runtime.swarms.snapshot(owner, sid)
+        initial = await runtime.swarms.snapshot(owner, sid, include_memory=False)
 
         async def stream():
             cursor = after
@@ -304,7 +319,7 @@ def mount_swarm_routes(app, runtime):
                 while not await request.is_disconnected():
                     if needs_snapshot:
                         changed.clear()
-                        value = await runtime.swarms.snapshot(owner, sid)
+                        value = await runtime.swarms.snapshot(owner, sid, include_roster=True)
                     needs_snapshot = False
                     if value["sequence"] > cursor:
                         cursor = value["sequence"]

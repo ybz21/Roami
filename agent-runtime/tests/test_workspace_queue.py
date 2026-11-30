@@ -32,12 +32,12 @@ class QueueDatabase:
             "CREATE TABLE swarm_member_provider_generations(member_id,generation,executor,model,binding_json);"
         )
 
-    def main(self, name, directory, *, state="queued", native=True):
+    def main(self, name, directory, *, state="queued", native=True, trigger="user", deferred=False):
         cid, branch = name + "-conversation", name + "-branch"
         self.connection.execute("INSERT INTO branches VALUES(?)", (branch,))
         self.connection.execute("INSERT INTO conversations VALUES(?,'alice')", (cid,))
         self.connection.execute(
-            "INSERT INTO turns VALUES(?,?,'user','alice',?,?)", (name, branch, cid, state)
+            "INSERT INTO turns VALUES(?,?,?,'alice',?,?)", (name, branch, trigger, cid, state)
         )
         if native:
             self.connection.execute(
@@ -49,7 +49,8 @@ class QueueDatabase:
             )
         if state == "queued":
             self.connection.execute(
-                "INSERT INTO jobs VALUES(?,'turn.run',?,'{}','queued',0)", (name, name)
+                "INSERT INTO jobs VALUES(?,'turn.run',?,?,'queued',0)",
+                (name, name, json.dumps({"deferred": True} if deferred else {})),
             )
 
     def pin(self, task, directory):
@@ -268,6 +269,32 @@ async def test_running_native_main_is_occupied_without_an_in_memory_handle(tmp_p
         queue.db.connection.execute("UPDATE turns SET state='completed' WHERE id='detached-main'")
         await queue.scan()
         assert queue.started == ["data"]
+    finally:
+        await queue.close()
+
+
+@pytest.mark.parametrize(
+    ("trigger", "deferred", "first"),
+    [
+        ("continuation", False, "older-member"),
+        ("user", True, "older-member"),
+        ("user", False, "later-main"),
+    ],
+)
+async def test_released_workspace_admits_ready_work_in_order(tmp_path, trigger, deferred, first):
+    queue = Admission()
+    try:
+        queue.db.main("running-main", tmp_path, state="running")
+        queue.db.add("older-member", None, executor="cli")
+        queue.db.pin("older-member", tmp_path)
+        queue.db.main("later-main", tmp_path, trigger=trigger, deferred=deferred)
+        queue.db.add("independent", tmp_path / "other")
+        await queue.scan()
+        assert queue.started == ["independent"]
+
+        queue.db.connection.execute("UPDATE turns SET state='completed' WHERE id='running-main'")
+        await queue.scan()
+        assert queue.started == ["independent", first]
     finally:
         await queue.close()
 

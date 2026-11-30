@@ -28,16 +28,21 @@ export type SwarmRoleBinding = { id: string; name: string; executor: string; dut
 
 export function swarmRoleMembers(data: SwarmSnapshot, roles?: SwarmRoleBinding[], projectId?: string) {
   const members = swarmMembers(data)
-  const configured = Boolean(roles?.some(role => role.memberId))
-  if (!configured) return { members, current: members, historical: [], unbound: [], configured }
-  const validProject = projectId && data.target.projectId === projectId && data.memberProtocol === 1
+  const targetProject = data.target.projectId
+  const validProject = targetProject && (!projectId || projectId === targetProject) && data.memberProtocol === 1
+  const currentIds = validProject ? data.currentMemberIds : undefined
+  const configured = currentIds !== undefined || Boolean(roles?.some(role => role.memberId))
+  if (!configured) return { members, current: members, historical: [], unbound: [], configured, unavailable: false }
+  if (currentIds === null) return { members: [], current: [], historical: [], unbound: [], configured, unavailable: true }
+  const confirmed = currentIds && new Set(currentIds)
   const bound = new Map<string, SwarmRoleBinding>()
   const unbound: SwarmRoleBinding[] = []
   for (const role of roles || []) {
     const member = members.find(member => member.id === role.memberId && member.registered)
-    if (!validProject || !member || member.executor !== role.executor || roles!.filter(other => other.memberId === role.memberId).length !== 1) unbound.push(role)
+    if (!validProject || !member || member.executor !== role.executor || (confirmed && !confirmed.has(member.id)) || roles!.filter(other => other.memberId === role.memberId).length !== 1) unbound.push(role)
     else bound.set(member.id, role)
   }
   const named = members.map(member => { const role = bound.get(member.id); return role ? { ...member, name: role.name, duty: role.duty } : member })
-  return { members: named, current: named.filter(member => bound.has(member.id)), historical: named.filter(member => !bound.has(member.id)), unbound, configured }
+  const current = confirmed ?? bound
+  return { members: named, current: named.filter(member => current.has(member.id)), historical: named.filter(member => !current.has(member.id)), unbound, configured, unavailable: false }
 }

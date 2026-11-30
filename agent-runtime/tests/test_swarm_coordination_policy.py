@@ -9,6 +9,7 @@ from test_swarm_coordination import coordination as coordination_fixture
 from test_swarm_delegations import delegated_team as delegated_team_fixture
 
 from roami_agent.protocol.errors import DomainError
+from roami_agent.protocol.identity import now_ms
 from roami_agent.protocol.models import ModelEvent
 from roami_agent.storage.database import row
 
@@ -39,6 +40,24 @@ async def invoke(runtime, binding, name, args):
     )
 
 
+async def test_swarm_directory_names_the_admitted_publication_capabilities(coordinated_tools):
+    runtime, _, _, _, _, binding = coordinated_tools
+    result = await invoke(runtime, binding, "tool_list", {"query": "swarm", "limit": 20})
+    assert result["scope"] == "current_coordination"
+    commands = {
+        command["name"]: command for item in result["items"] for command in item.get("commands", [])
+    }
+    for step in ("prepare", "media", "review", "release"):
+        command = commands["swarm_publication_" + step]
+        assert command["command"].startswith("roami swarm publication " + step)
+        assert command["description"]
+        assert command["inputSchema"]["additionalProperties"] is False
+    update = commands["swarm_project_update"]
+    assert update["inputSchema"]["properties"]["operation"]["enum"] == ["record", "review"]
+    assert "Publication uses separate registered operations" in update["description"]
+    assert "swarm_members_register" not in commands
+
+
 async def test_large_status_overview_uses_admitted_original_members(coordinated_tools, monkeypatch):
     runtime, team, _, _, actor, binding = coordinated_tools
     snapshot = await runtime.swarms.snapshot("alice", team["id"])
@@ -46,8 +65,8 @@ async def test_large_status_overview_uses_admitted_original_members(coordinated_
     snapshot["members"].append({"id": "retired", "taskId": "retired-task"})
     snapshot["work"].append({"id": "retired-work", "memberId": "retired"})
 
-    async def large_snapshot(owner, sid):
-        assert owner == "alice" and sid == team["id"]
+    async def large_snapshot(owner, sid, *, include_roster):
+        assert owner == "alice" and sid == team["id"] and include_roster
         return snapshot
 
     monkeypatch.setattr(runtime.swarms, "snapshot", large_snapshot)
@@ -116,6 +135,54 @@ async def test_original_main_can_reply_once_via_actual_registered_cli_alias(coor
         )
         == before
     )
+
+
+async def test_original_main_recovers_a_still_current_unanswered_input(coordinated_tools):
+    runtime, team, _, question, actor, binding = coordinated_tools
+    await runtime.db.call(
+        lambda db: db.execute(
+            "UPDATE turns SET state='failed',finished_ms=? WHERE id=?",
+            (now_ms(), binding["turnId"]),
+        ),
+        write=True,
+    )
+    follow_up = await runtime.swarms.post(
+        "alice",
+        team["id"],
+        {"commandKey": "recovery-batch", "text": "Another handoff for Main", "kind": "handoff"},
+        binding=actor,
+    )
+    turn = await claim(runtime, await queue(runtime, team))
+    current = {**binding, "turnId": turn["id"], "leaseEpoch": turn["lease_epoch"]}
+    inbox = await invoke(runtime, current, "swarm_inbox_read", {"swarmId": team["id"]})
+    by_id = {item["postId"]: item for item in inbox["items"]}
+    recovered = by_id[question["id"]]
+    assert not recovered["inCurrentBatch"] and recovered["canRecoverReply"]
+    assert by_id[follow_up["id"]]["inCurrentBatch"]
+
+    response = {
+        "swarmId": team["id"],
+        "kind": "reply",
+        "replyTo": question["id"],
+        "text": "Input read",
+    }
+    result = await invoke(runtime, current, "swarm_post", response)
+    assert (
+        await invoke(runtime, {**current, "toolCallId": "recover-retry"}, "swarm_post", response)
+        == result
+    )
+    member = await runtime.swarms.inbox("alice", team["id"], {}, binding=actor)
+    assert [item["replyTo"] for item in member["items"]] == [question["id"]]
+    await runtime.db.call(
+        lambda db: db.execute(
+            "UPDATE tasks SET revision=revision+1 WHERE id=?", (actor["taskId"],)
+        ),
+        write=True,
+    )
+    with pytest.raises(DomainError, match="SWARM_COORDINATION_SCOPE_CONFLICT"):
+        await invoke(
+            runtime, {**current, "toolCallId": "recover-superseded"}, "swarm_post", response
+        )
 
 
 @pytest.mark.parametrize("kind", ["progress", "question"])

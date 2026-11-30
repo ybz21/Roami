@@ -4,12 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/ybz21/Roami/internal/agent"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/ybz21/Roami/backend/worktree"
+	"github.com/ybz21/Roami/internal/agent"
 	"github.com/ybz21/Roami/internal/memguard"
 	"github.com/ybz21/Roami/internal/sessionbackend"
 	life "github.com/ybz21/Roami/internal/sessionlifecycle"
@@ -54,7 +54,7 @@ func (a *API) lifecyclePrepareWorkspace(ctx context.Context, o life.Operation) (
 		return nil, lifecycleFailure(err)
 	}
 	if o.Intent.Parent != "" {
-		identity, err := rt.SessionIdentity(o.Intent.Parent)
+		identity, err := a.resolveSessionIdentity(ctx, o.Intent.Parent)
 		if err != nil || identity == "" || (o.Intent.ParentIdentity != "" && identity != o.Intent.ParentIdentity) {
 			return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_PARENT_UNAVAILABLE"))
 		}
@@ -117,12 +117,14 @@ func (a *API) lifecyclePrepareSession(ctx context.Context, o life.Operation) (an
 	}
 	rt := lifecycleRuntime(ctx)
 	if o.Intent.Parent != "" {
-		release, e := rt.InputLease("=" + o.Intent.Parent)
-		if e != nil {
-			return nil, lifecycleFailure(e)
+		if !isNativeIdentity(o.Intent.ParentIdentity) {
+			release, e := rt.InputLease("=" + o.Intent.Parent)
+			if e != nil {
+				return nil, lifecycleFailure(e)
+			}
+			defer release()
 		}
-		defer release()
-		identity, e := rt.SessionIdentity(o.Intent.Parent)
+		identity, e := a.resolveSessionIdentity(ctx, o.Intent.Parent)
 		if e != nil || identity == "" || (o.Intent.ParentIdentity != "" && identity != o.Intent.ParentIdentity) {
 			return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_PARENT_UNAVAILABLE"))
 		}
@@ -234,9 +236,6 @@ func (a *API) lifecycleLaunch(ctx context.Context, o life.Operation) (any, error
 	if o.CancelRequested || o.Intent.Launch == nil || o.Intent.Launch.Command == "" {
 		return nil, nil
 	}
-	if o.Has("launch-intent") {
-		return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_RESULT_UNKNOWN"))
-	}
 	prepared, err := life.Result[lifecycleWorkspace](o, "workspace")
 	if err != nil {
 		return nil, err
@@ -259,7 +258,19 @@ func (a *API) lifecycleLaunch(ctx context.Context, o life.Operation) (any, error
 		}
 	}
 	launch := o.Intent.Launch
+	if o.Has("launch-intent") {
+		if launch.Agent == "antigravity" {
+			return a.waitAntigravityLaunch(ctx, o)
+		}
+		return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_RESULT_UNKNOWN"))
+	}
 	command := launch.Command
+	var bin string
+	var args []string
+	if launch.Agent == "antigravity" {
+		command = a.antigravityNodeCommand(launch)
+		bin, args, _ = agent.AntigravityInvocation(command)
+	}
 	if strings.TrimSpace(launch.Task) != "" {
 		guide, err := readAgentCapabilities()
 		if err != nil {
@@ -291,29 +302,36 @@ func (a *API) lifecycleLaunch(ctx context.Context, o life.Operation) (any, error
 		if runner := agent.Get(launch.Agent); runner != nil {
 			if flag := agent.Describe(runner).PromptFlag; flag != "" {
 				command += " " + flag
+				args = append(args, flag)
 			}
 		}
 		command += " " + shellQuote(prompt)
+		args = append(args, prompt)
+	}
+	if bin != "" {
+		return a.lifecycleLaunchAntigravity(ctx, o, nativeSess, bin, args)
 	}
 	_, err = a.Lifecycle.Mutate(o.ID, o.Revision, func(o *life.Operation) error { o.Receipts["launch-intent"] = json.RawMessage(`true`); return nil })
 	if err != nil {
 		return nil, err
 	}
-	if nativeSess {
-		if _, err = a.NativeBackend.Submit(ctx, sessionbackend.Target{SessionID: o.ResourceID}, sessionbackend.SubmitReq{
-			RequestID:      o.ID,
-			Payload:        command,
-			SubmitEnter:    true,
-			BracketedPaste: false,
-		}); err != nil {
-			return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_RESULT_UNKNOWN: %w", err))
-		}
-		return true, nil
-	}
-	if err = rt.SendShellCommand("="+o.ResourceID+":", command); err != nil {
+	if err := a.submitLifecycleLaunch(ctx, o.ResourceID, o.ID, nativeSess, command); err != nil {
 		return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_RESULT_UNKNOWN: %w", err))
 	}
 	return true, nil
+}
+
+func (a *API) submitLifecycleLaunch(ctx context.Context, resource, request string, native bool, command string) error {
+	if native {
+		_, err := a.NativeBackend.Submit(ctx, sessionbackend.Target{SessionID: resource}, sessionbackend.SubmitReq{
+			RequestID:      request,
+			Payload:        command,
+			SubmitEnter:    true,
+			BracketedPaste: false,
+		})
+		return err
+	}
+	return lifecycleRuntime(ctx).SendShellCommand("="+resource+":", command)
 }
 
 func (a *API) lifecycleCompensate(ctx context.Context, o life.Operation) (any, error) {

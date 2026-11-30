@@ -10,7 +10,8 @@ import { useState } from 'react'
 import { useI18n } from '../../../i18n'
 import { relTime } from '../../../time-format'
 import { ChevronDown, ChevronRight, ChevronUp, FlagIcon, PlusIcon, SwarmIcon } from '../../../icons'
-import { waitingSessions, type Proj, type ProjSwarm } from './project-model'
+import { waitingSessions, type Proj } from './project-model'
+import type { ProjectSwarm } from '../okr/okr-directory'
 
 export type NeedCard = {
   key: string; kind: 'waiting' | 'unfinished' | 'swarm'
@@ -19,7 +20,7 @@ export type NeedCard = {
 
 /** 行动队列的三类事项。顺序即优先级：等待输入 > 蜂群待解锁 > 待收尾。 */
 export function buildNeedCards(
-  projects: Proj[], swarms: ProjSwarm[], t: (k: string, v?: any) => string,
+  projects: Proj[], teams: ReadonlyMap<string, ProjectSwarm>, t: (k: string, v?: any) => string,
   nav: { openTerm: (n: string) => void; goProject: (k: string) => void; goSwarm: (n: string) => void },
 ): NeedCard[] {
   const items: NeedCard[] = []
@@ -33,12 +34,13 @@ export function buildNeedCards(
       })
     }
   }
-  for (const sw of swarms) {
-    if (sw.pending <= 0) continue
+  for (const project of projects) {
+    const team = teams.get(project.key)
+    if (!team?.pending) continue
     items.push({
-      key: 's' + sw.name, kind: 'swarm', proj: sw.projName, title: sw.name,
-      desc: t('overview.cardSwarmDesc', { count: sw.pending }),
-      action: t('project.swarm.board'), go: () => nav.goSwarm(sw.name),
+      key: 's' + team.id, kind: 'swarm', proj: project.name, title: team.name,
+      desc: t('overview.cardSwarmDesc', { count: team.pending }),
+      action: t('project.swarm.board'), go: () => nav.goSwarm(project.key),
     })
   }
   for (const p of projects) {

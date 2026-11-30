@@ -128,7 +128,16 @@ func (s Service) SelectClaudeModel(ctx context.Context, spec ModelSelectionSpec)
 		return ClaudeModelSelection{}, err
 	}
 	var state sessionLifecycle
-	if readJSON(statePath, &state) != nil || !claudeModelSelectionReady(binding, state) {
+	if readJSON(statePath, &state) != nil {
+		stateUnlock()
+		return ClaudeModelSelection{}, fmt.Errorf("SESSION_MODEL_SELECTION_ORIGIN_UNCONFIRMED")
+	}
+	if prepareErr == nil && state.State == "unknown" {
+		if normalized, _, ok := s.provenClaudeModelIdle(state); ok {
+			state = normalized
+		}
+	}
+	if !claudeModelSelectionReady(binding, state) {
 		stateUnlock()
 		return ClaudeModelSelection{}, fmt.Errorf("SESSION_MODEL_SELECTION_ORIGIN_UNCONFIRMED")
 	}
@@ -141,7 +150,7 @@ func (s Service) SelectClaudeModel(ctx context.Context, spec ModelSelectionSpec)
 		if prior.ModelSelectionSpec != spec {
 			return ClaudeModelSelection{}, fmt.Errorf("SESSION_MODEL_SELECTION_KEY_CONFLICT")
 		}
-		return *prior, writeJSON(receiptPath, prior)
+		return *prior, s.writeExecutionReceipt(dir, prior)
 	}
 	start := state.ModelSelection == nil
 	if start {
@@ -223,7 +232,7 @@ func (s Service) SelectClaudeModel(ctx context.Context, spec ModelSelectionSpec)
 	if err = writeJSON(statePath, state); err != nil {
 		return ClaudeModelSelection{}, err
 	}
-	return prior, writeJSON(receiptPath, prior)
+	return prior, s.writeExecutionReceipt(dir, prior)
 }
 
 func clearUnchangedModelSelection(path string, state sessionLifecycle, spec ModelSelectionSpec) error {

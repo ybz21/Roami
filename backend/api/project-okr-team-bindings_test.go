@@ -30,7 +30,7 @@ func roleBindingFixture(t *testing.T) (*API, *gin.Engine, string, okr.Config, ma
 	if err := os.WriteFile(bin, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(bin+".ls", []byte(`{"data":[{"id":"`+bindingSwarm+`","name":"Team"}]}`), 0600); err != nil {
+	if err := os.WriteFile(bin+".ls", []byte(`{"data":[{"id":"`+bindingSwarm+`","name":"Team","target":{"kind":"project","projectId":"`+projectID+`"}}]}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	a.TT = ttmux.New(bin)
@@ -84,6 +84,26 @@ func TestProjectOKRRoleBindingRoundTripAndOlderClient(t *testing.T) {
 	w = decodeProjectOKR(t, projectOKRRequest(t, router, "PUT", endpoint, bindingConfigBody(t, config), 200))
 	if *w.Team.Roles[0].MemberID != "" {
 		t.Fatal("explicit clear ignored")
+	}
+}
+
+func TestProjectOKRSwarmRosterUsesConfirmedRoleBindings(t *testing.T) {
+	a, router, id, config, snapshot, file := roleBindingFixture(t)
+	writeBindingSnapshot(t, file, snapshot)
+	endpoint := "/projects/" + id + "/okr"
+	if got := projectOKRRequest(t, router, "GET", endpoint+"/roster", "", 200).Body.String(); got != `{"data":null}` {
+		t.Fatal(got)
+	}
+	projectOKRRequest(t, router, "PUT", endpoint, bindingConfigBody(t, config), 200)
+	entry, _ := a.Projects.Entry(id)
+	draft := `{"schemaVersion":1,"roles":[]}`
+	if err := os.WriteFile(filepath.Join(entry.Dir, ".roami/okr/agents/team.json"), []byte(draft), 0600); err != nil {
+		t.Fatal(err)
+	}
+	got := projectOKRRequest(t, router, "GET", endpoint+"/roster", "", 200).Body.String()
+	want := `{"data":{"projectId":"` + id + `","swarmId":"` + bindingSwarm + `","members":{"` + bindingMember + `":"codex"}}}`
+	if got != want {
+		t.Fatalf("GET roster = %s, want %s", got, want)
 	}
 }
 

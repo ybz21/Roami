@@ -864,3 +864,24 @@ it.each(['unknown', 'stopping'])('lets a cancelling task with %s observation rec
   expect(api).toHaveBeenCalledWith('POST', '/agent/tasks/stopping/reconcile', { revision: 1, runId: 'attempt-stopping' })
   expect(vi.mocked(api).mock.calls.filter(([method]) => method === 'POST')).toHaveLength(1)
 })
+
+it.each(['attempt-one', 'previous-run'])('shows the gateway notice only for the active run (%s)', async runId => {
+  const running = {
+    ...task('one'),
+    state: 'running',
+    latestAttempt: { runId, state: 'running', sessionId: 'live-session', interactionCode: 'CLAUDE_GATEWAY_COMPATIBILITY_WAIT' },
+  }
+  vi.mocked(api).mockImplementation(async (_method, path) => {
+    if (path.includes('?conversationId=')) return { data: { items: [running], nextCursor: null } }
+    if (path.endsWith('/resources')) return { data: controls() }
+    if (path.startsWith('/agent/artifacts')) return { data: [] }
+    return { data: { ...detail('one'), task: running, attempts: [{ id: 'attempt-one', revision: 1, state: 'running' }] } }
+  })
+  const session = vi.fn()
+  render(<AgentTasks cid="conversation" onSession={session} onChanged={vi.fn()} />)
+  fireEvent.click(await screen.findByRole('button', { name: /Goal one/ }))
+  fireEvent.click(await screen.findByRole('button', { name: 'agent.openSession' }))
+  expect(session).toHaveBeenCalledWith('live-session')
+  expect(screen.queryByRole('button', { name: 'agent.task.accept' })).toBeNull()
+  expect(Boolean(screen.queryByText('agent.task.gatewayCompatibilityNotice'))).toBe(runId === 'attempt-one')
+})

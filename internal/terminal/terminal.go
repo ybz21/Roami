@@ -1,4 +1,4 @@
-// Package terminal provides the cross-platform PTY and process boundary used by roami-sessiond.
+// Package terminal provides the cross-platform PTY and process boundary used by roami-term.
 package terminal
 
 import (
@@ -56,6 +56,14 @@ type Capabilities struct {
 type TerminalBackend interface {
 	Start(ctx context.Context, spec LaunchSpec) (Terminal, error)
 	Capabilities() Capabilities
+}
+
+// NewBackend returns the native TerminalBackend for the current operating system.
+func NewBackend() TerminalBackend { return newBackend(nil) }
+
+// NewBackendWithMemoryGuard supplies the configured limits when a native pane starts.
+func NewBackendWithMemoryGuard(value func(string) string) TerminalBackend {
+	return newBackend(value)
 }
 
 // Terminal is a running process bound to a platform PTY/ConPTY.

@@ -19,3 +19,27 @@ func TestSourceModelDetailDoesNotInferUnknownsOrExposeUnboundedData(t *testing.T
 		t.Fatal("unknown metadata inferred")
 	}
 }
+
+func TestSourceModelLlamaCppContextUsesTheServingSlot(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		wire string
+		want int
+	}{
+		{"serving slot", `{"id":"local","owned_by":"llamacpp","meta":{"n_ctx":8192,"n_ctx_train":262144}}`, 8192},
+		{"explicit context", `{"id":"local","owned_by":"llamacpp","context_length":16384,"meta":{"n_ctx":8192}}`, 16384},
+		{"older llama.cpp", `{"id":"local","owned_by":"llamacpp","meta":{"n_ctx_train":262144}}`, 0},
+		{"unexpected metadata", `{"id":"local","owned_by":"other","meta":{"n_ctx":"unknown"}}`, 0},
+		{"invalid slot", `{"id":"local","owned_by":"llamacpp","meta":{"n_ctx":100000001}}`, 0},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var source sourceModelWire
+			if err := json.Unmarshal([]byte(test.wire), &source); err != nil {
+				t.Fatal(err)
+			}
+			if got := source.detail("local", "").Context; got != test.want {
+				t.Fatalf("context window = %d, want %d", got, test.want)
+			}
+		})
+	}
+}

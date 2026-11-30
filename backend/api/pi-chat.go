@@ -189,9 +189,9 @@ func piBranch(lines []transcriptLine, limit int) ([]cMsg, cStatus, bool) {
 
 func (a *API) PiTranscript(c *gin.Context) {
 	name := a.sessionTarget(c)
-	file, managed := managedTranscript(name, "pi")
+	file, managed := a.terminalTranscriptBinding(c.Request.Context(), name, "pi")
 	if !managed {
-		if dir, pid := paneToolProc(name, cmdlineHasPi); dir != "" {
+		if dir, pid, _ := a.paneToolProc(c.Request.Context(), name, cmdlineHasPi, nil); dir != "" {
 			file = pickPiTranscript(piSessionsRoot(), dir, processArgv(pid), processStart(pid))
 		}
 	}

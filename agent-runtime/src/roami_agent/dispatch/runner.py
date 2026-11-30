@@ -9,7 +9,12 @@ import httpx
 from roami_agent.conversation.activity_events import activity_event as event
 from roami_agent.dispatch.web_evidence import retrieved_sources
 from roami_agent.executors.workspace import NativeWorkspaceRejected
-from roami_agent.protocol.errors import DomainError, ToolPreflightError, public_error_code
+from roami_agent.protocol.errors import (
+    NATIVE_ADMISSION_DEFERRED,
+    DomainError,
+    ToolPreflightError,
+    public_error_code,
+)
 from roami_agent.protocol.identity import identity, now_ms
 from roami_agent.protocol.serialization import encoded
 from roami_agent.storage.database import row, rows
@@ -303,7 +308,7 @@ class TaskDispatcher:
                 return
         if (
             isinstance(exc, DomainError)
-            and exc.code == "SESSION_NOT_IDLE"
+            and exc.code in NATIVE_ADMISSION_DEFERRED
             and run["executor_kind"] == "cli"
             and await self.defer_session_submission(task, run, job)
         ):

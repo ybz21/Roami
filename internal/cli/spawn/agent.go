@@ -23,6 +23,8 @@ type AgentConfig struct {
 	Permission            string
 	Model                 string
 	ClaudeClassifierModel string
+	ClaudeCompactWindows  map[string]int
+	ClaudeGatewayURL      string
 	Workdir               string
 	MaxTurns              string
 	// SessionUUID 让我们**指定** Claude Code 那一侧的对话 id（--session-id）。
@@ -148,6 +150,8 @@ func (c AgentConfig) PrepareInteractive(rt runtime.Runtime) (AgentConfig, error)
 		Binary: c.bin(c.resolve()), Executable: executable, Directory: c.Workdir,
 		HomeDir: paths.Home, DataDir: paths.Data, DatabaseDir: paths.Database, BackupDir: paths.Backup, TmuxBin: rt.TmuxBin,
 		ClaudeClassifierModel: c.ClaudeClassifierModel,
+		ClaudeCompactWindows:  c.ClaudeCompactWindows,
+		ClaudeGatewayURL:      c.ClaudeGatewayURL,
 	})
 	if err != nil {
 		return c, err

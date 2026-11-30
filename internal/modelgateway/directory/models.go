@@ -25,6 +25,7 @@ type Row struct {
 	Enabled          bool                      `json:"enabled"`
 	FreeOnly         bool                      `json:"freeOnly"`
 	ContextWindow    int                       `json:"contextWindow,omitempty"`
+	MinKnownContext  int                       `json:"minKnownContextTokens,omitempty"`
 	MaxOutputTokens  int                       `json:"maxOutputTokens,omitempty"`
 	InputModalities  []string                  `json:"inputModalities,omitempty"`
 	OutputModalities []string                  `json:"outputModalities,omitempty"`
@@ -78,6 +79,35 @@ func Build(models []catalog.CatalogModel, sources []catalog.ModelSource, details
 	for _, model := range models {
 		byID[model.ID] = model
 	}
+	contexts := make(map[string]int, len(models))
+	var minKnownContext func(catalog.CatalogModel, int) int
+	minKnownContext = func(model catalog.CatalogModel, depth int) int {
+		if depth > 8 || !model.IsEnabled() {
+			return 0
+		}
+		if result, checked := contexts[model.ID]; checked {
+			return result
+		}
+		contexts[model.ID] = 0
+		floor := 0
+		for _, candidate := range model.Candidates {
+			capacity := 0
+			if candidate.SourceID == catalog.GroupSource {
+				if child, exists := byID[candidate.Model]; exists {
+					capacity = minKnownContext(child, depth+1)
+				}
+			} else if detail, exists := details[candidate]; exists &&
+				(len(detail.OutputModalities) == 0 || slices.Contains(detail.OutputModalities, "text")) &&
+				(!model.RequireTools || detail.Tools != nil && *detail.Tools) && detail.Context >= model.MinContext {
+				capacity = detail.Context
+			}
+			if capacity > 0 && (floor == 0 || capacity < floor) {
+				floor = capacity
+			}
+		}
+		contexts[model.ID] = floor
+		return floor
+	}
 	var allMembersFree func(catalog.CatalogModel, int) bool
 	freePools := map[string]bool{}
 	allMembersFree = func(model catalog.CatalogModel, depth int) bool {
@@ -110,6 +140,9 @@ func Build(models []catalog.CatalogModel, sources []catalog.ModelSource, details
 		}
 		entry := Row{ID: model.ID, Name: model.Name, Kind: kind, Protocol: model.Protocol, Configured: true, Enabled: model.IsEnabled(), FreeOnly: model.FreeOnly, Pricing: "unknown", Capabilities: unknownCapabilities(), Candidates: model.Candidates}
 		entry.GatewayAlias, entry.GatewayHidden = model.GatewayAlias, model.HiddenAtGateway(hidden)
+		if model.Aggregate {
+			entry.MinKnownContext = minKnownContext(model, 0)
+		}
 		if model.FreeOnly {
 			entry.Pricing = "free-only"
 		} else if model.Aggregate && freeRoutePrice(model.ID) && allMembersFree(model, 0) {

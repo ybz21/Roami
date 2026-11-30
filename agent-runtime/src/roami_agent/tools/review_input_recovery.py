@@ -8,11 +8,13 @@ RECOVERY = {
         "a new version and review; keep the original publication businessKey."
     ),
     "SWARM_ARTIFACT_REVIEW_REQUIRED": (
-        "Read each selected current-run text artifact with read artifact://ID (artifact_read), "
-        "using its retained host ID. A filesystem file_read is not a retained-artifact read. "
-        "Read all pages without truncation, then call swarm_verify in a later assistant message "
-        "of this same Main turn. Keep the original task/revision/run and selected artifact IDs; "
-        "do not substitute summaries, hashes, old-run artifacts or an empty artifactIds list."
+        "Check unreviewedArtifacts. For text_read_required, read the complete UTF-8 text "
+        "with read artifact://ID (artifact_read) in this Main turn, then verify in a later "
+        "assistant message. A filesystem file_read is not a retained-artifact read. "
+        "For unsupported_text_type, choose current-run text only if it satisfies the task's "
+        "declared deliverables. If binary is required, use its supported host or UI review. "
+        "When preparing a publication, verify the actual binary later with the registered "
+        "image or media review. Keep the original task/revision/run and actual artifacts."
     ),
     "SWARM_DELIVERABLE_EVIDENCE_REQUIRED": (
         "Call task_status with the exact taskId for reviewEvidence and inspect which retained "

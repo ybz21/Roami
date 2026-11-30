@@ -36,6 +36,7 @@ import (
 const labelOption = "@roam_name"
 
 type API struct {
+	projectList       projectListCache
 	lifecycleContext  context.Context
 	Lifecycle         *sessionlifecycle.Store
 	AgentVerification *AgentVerificationStore
@@ -81,7 +82,7 @@ func New(tt *ttmux.Client, browserHome, dataDir, fallbackBin string) *API {
 	if meta.OK() {
 		lifecycle = sessionlifecycle.New(meta, meta.Info().Path)
 	}
-	return &API{GitFootprints: NewGitFootprintStore(dataDir), Footprints: NewAIFootprintStore(dataDir), TT: tt, WT: worktree.New(dataDir, meta), BrowserHome: browserHome,
+	a := &API{GitFootprints: NewGitFootprintStore(dataDir), Footprints: NewAIFootprintStore(dataDir), TT: tt, WT: worktree.New(dataDir, meta), BrowserHome: browserHome,
 		Football: NewFootballStore(), Speech: NewSpeechStore(dataDir), AgentProviders: agentproviders.NewStore(dataDir),
 		AgentVerification: NewAgentVerificationStore(dataDir), Prefs: NewPreferencesStore(dataDir), Workspace: NewWorkspaceStore(dataDir), Races: race.NewStore(dataDir, meta),
 		Push: NewPushStore(dataDir), Inbox: NewInboxStore(dataDir, func() *sql.DB {
@@ -92,6 +93,9 @@ func New(tt *ttmux.Client, browserHome, dataDir, fallbackBin string) *API {
 		}),
 		Projects: projects, ProjectOKR: openProjectOKR(dataDir, projects), FileIndex: search.NewFileIndex(), Meta: meta, Lifecycle: lifecycle,
 		agentLink: newAgentLinker()}
+	a.WT.SetNativeSessionSource(a.listNativeSummaries)
+	a.WT.SetListInvalidation(a.projectList.invalidate)
+	return a
 }
 
 // json 透传 ttmux 的 --json 输出
@@ -226,6 +230,16 @@ func (a *API) sessionTarget(c *gin.Context) string {
 func (a *API) resolveSession(token string) string {
 	if token == "" || id.Valid(token) {
 		return token
+	}
+	if a.NativeBackend != nil {
+		if st, ok := a.nativeSession(context.Background(), token); ok {
+			return st.SessionID
+		}
+		for _, s := range a.listNativeSummaries(context.Background()) {
+			if s.ID == token || strings.TrimSpace(s.Label) == token {
+				return s.ID
+			}
+		}
 	}
 	out, err := a.TT.Run("list-sessions", "-F", "#{session_name}\t#{"+labelOption+"}")
 	if err != nil {
@@ -519,6 +533,15 @@ func (a *API) Send(c *gin.Context) {
 		return
 	}
 	b.Sess = SanitizeSessionName(b.Sess)
+	if _, ok := a.nativeSession(c.Request.Context(), b.Sess); ok {
+		if err := a.submitNativeText(c.Request.Context(), b.Sess, b.Msg, true); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "NATIVE_ERROR", "message": err.Error()}})
+			return
+		}
+		a.Footprints.Record(b.Activity, 1)
+		c.JSON(http.StatusOK, gin.H{"data": "ok"})
+		return
+	}
 	unlock, leaseErr := lifecycleRuntime(c.Request.Context()).InputLease("=" + b.Sess)
 	if leaseErr != nil {
 		lifecycleError(c, leaseErr)

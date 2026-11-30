@@ -15,12 +15,12 @@ coordination = coordination_fixture
 delegated_team = delegated_team_fixture
 
 
-def bundle(scope, body=b"Frozen post"):
+def bundle(scope, body=b"Frozen post", *, path="post.txt"):
     return {
         "identity": {k: scope[k] for k in ("taskId", "revision", "runId")},
         "files": [
             {
-                "path": "post.txt",
+                "path": path,
                 "bytes": len(body),
                 "sha256": hashlib.sha256(body).hexdigest(),
                 **{k: scope[k] for k in ("taskId", "revision", "runId")},

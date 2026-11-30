@@ -1,4 +1,4 @@
-// Command roami-sessiond is the minimal standalone Go session host that owns native PTYs,
+// Command roami-term is the minimal standalone Go terminal host that owns native PTYs,
 // server-side VT state, window/split layouts, and reconnectable pane streams independently of the Web server.
 package main
 
@@ -13,9 +13,12 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ybz21/Roami/backend/config"
 	"github.com/ybz21/Roami/internal/sessionhost"
 	"github.com/ybz21/Roami/internal/sessionipc"
 	"github.com/ybz21/Roami/internal/terminal"
+	"github.com/ybz21/Roami/internal/terminallog"
+	"github.com/ybz21/Roami/internal/tmuxruntime"
 )
 
 var version = "dev"
@@ -31,7 +34,7 @@ func main() {
 	if root == "" {
 		home, err := os.UserHomeDir()
 		if err != nil {
-			log.Fatalf("roami-sessiond: resolve home dir: %v", err)
+			log.Fatalf("roami-term: resolve home dir: %v", err)
 		}
 		root = filepath.Join(home, ".roami")
 	}
@@ -50,32 +53,48 @@ func main() {
 	coordPath := filepath.Join(root, "session-host.db")
 	coord, err := sessionhost.OpenCoordDB(coordPath)
 	if err != nil {
-		log.Fatalf("roami-sessiond: open coord db: %v", err)
+		log.Fatalf("roami-term: open coord db: %v", err)
 	}
 	defer coord.Close()
 
-	backend := terminal.NewBackend()
+	rt := runtime.Runtime{EnvFile: filepath.Join(root, "env")}
+	backend := terminal.NewBackendWithMemoryGuard(rt.EnvValue)
 	procID := ""
 	if insp, ok := backend.(terminal.ProcessInspector); ok {
 		procID, _ = insp.ProcessIdentity(os.Getpid())
 	}
 
+	configPath := filepath.Join(root, "config.yaml")
+	for _, key := range []string{"ROAMI_CONFIG", "ROAM_CONFIG", "ROAMI_HOME", "ROAM_HOME", "TTMUX_HOME"} {
+		if os.Getenv(key) != "" {
+			configPath = config.ResolvePath()
+			break
+		}
+	}
 	host := sessionhost.NewHost(sessionhost.Config{
 		HostID:  id,
 		LogsDir: logs,
+		LogMaxBytes: func() int64 {
+			policy, err := config.ReadTerminalLogPolicy(configPath)
+			if err != nil {
+				log.Printf("roami-term: read terminal log policy: %v", err)
+				return terminallog.DefaultMaxBytes
+			}
+			return policy.MaxBytes()
+		},
 		Coord:   coord,
 		Backend: backend,
 	})
 	srv, err := sessionipc.NewServer(host, root)
 	if err != nil {
-		log.Fatalf("roami-sessiond: listen ipc: %v", err)
+		log.Fatalf("roami-term: listen ipc: %v", err)
 	}
 	defer srv.Close()
 
 	desc := srv.Descriptor()
 	descPath := filepath.Join(root, "hosts", id+".json")
 	if err := sessionipc.WriteEndpointDescriptor(descPath, desc); err != nil {
-		log.Fatalf("roami-sessiond: write endpoint descriptor: %v", err)
+		log.Fatalf("roami-term: write endpoint descriptor: %v", err)
 	}
 	defer os.Remove(descPath)
 
@@ -90,7 +109,7 @@ func main() {
 		ProcessID:   procID,
 		State:       sessionhost.HostStateReady,
 	}); err != nil {
-		log.Fatalf("roami-sessiond: register host: %v", err)
+		log.Fatalf("roami-term: register host: %v", err)
 	}
 
 	if *activate {
@@ -107,7 +126,7 @@ func main() {
 	go func() {
 		<-sigCh
 		host.SetDraining(true)
-		log.Printf("roami-sessiond (%s): draining (%d active panes)", id, host.ActivePaneCount())
+		log.Printf("roami-term (%s): draining (%d active panes)", id, host.ActivePaneCount())
 		ticker := time.NewTicker(200 * time.Millisecond)
 		defer ticker.Stop()
 		for {
@@ -130,9 +149,9 @@ func main() {
 		}
 	}()
 
-	log.Printf("roami-sessiond (%s) listening on %s://%s", id, desc.Network, desc.Address)
+	log.Printf("roami-term (%s) listening on %s://%s", id, desc.Network, desc.Address)
 	if err := srv.Serve(ctx); err != nil {
-		log.Fatalf("roami-sessiond: serve: %v", err)
+		log.Fatalf("roami-term: serve: %v", err)
 	}
 	_ = coord.MarkRetired(id)
 }

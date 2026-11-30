@@ -5,24 +5,39 @@ export type SwarmWork = {
   dependencies: { upstreamId: string; revision: number; artifactId?: string }[]
   deliverables?: { kind: 'artifact' | 'external_action'; description: string; mimeType?: string }[]
   evidence?: { artifacts: { id: string; name: string; mimeType: string; sizeBytes: number; sha256: string; downloadUrl: string }[]; verification: { kind?: string; state?: string; externalAction?: string | null; receipt?: { artifactId: string; target: string; state: string }; [key: string]: unknown } | null }
-  attempt: { runId: string; state: string; sessionId?: string; finishedMs?: number; summary?: string } | null
+  attempt: { runId: string; state: string; interactionCode?: string; sessionId?: string; finishedMs?: number; summary?: string } | null
   memberId?: string
 }
 export type SwarmMember = {
   id: string; swarm_id: string; name: string; executor: string; dutyPreview: string; workId: string | null
   taskId: string | null; taskRevision: number | null; state: string; memoryPath: string; roundCount: number
+  model?: string | null
+  provider?: { generation: number; model: string | null; sessionId: string }
   instance?: { id: string; conversationId: string; branchId: string; taskId: string | null; nativeSessionId: string | null; state: 'idle' | 'assigned' | 'closing' | 'closed' | 'unknown' } | null
 }
+export type SwarmLogo = 'initial' | 'swarm' | 'broadcast' | 'target'
+
 export type SwarmSnapshot = {
+  logo?: SwarmLogo
   id: string; name: string; goal: string; mainConversationId: string; revision: number; sequence: number
   workPause?: { state: 'stopping' | 'paused' | 'blocked'; errorCode?: string } | null
   mainModelWait?: { retryAtMs: number } | null
-  mainState?: string; paused: boolean; archived: boolean; state: SwarmState; target: { projectId?: string; directory?: string }
+  mainState?: string; paused: boolean; archived: boolean; state: SwarmState; target: { kind?: string; projectId?: string; directory?: string }
+  scope?: { kind: 'project'; projectId: string } | { kind: 'general' | 'unbound' }
+  sessionIds?: string[]
+  currentMemberIds?: string[] | null
+  currentWorkIds?: string[] | null
   teamMemory?: { available: boolean; content?: string; sha256?: string; source: string; updatedMs?: number | null; author?: string | null; errorCode?: string }
   memberProtocol?: number; members?: SwarmMember[]
   work: SwarmWork[]; posts: { id: number; author: string; text: string; taskId?: string | null; createdMs: number; deliveryState?: 'accepted' | 'pending'; mainTurn?: { id: string; conversationId: string; state: string } }[]
   mainMessages: { id: string; role: string; text: string; createdMs: number }[]
 }
+export function matchesSwarmProject(group: SwarmSnapshot, projectId: string) {
+  return group.target.projectId === projectId
+    && (group.target.kind === undefined || group.target.kind === 'project')
+    && (group.scope === undefined || (group.scope.kind === 'project' && group.scope.projectId === projectId))
+}
+
 export type StudioNode = { id: string; name: string; executor: string; state: string; main?: boolean }
 export function swarmColumn(state: string) {
   if (state === 'succeeded' || state === 'done') return 'done'

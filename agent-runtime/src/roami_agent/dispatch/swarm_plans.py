@@ -13,12 +13,14 @@ from roami_agent.storage.context_admission import assert_context_admitted
 from roami_agent.storage.database import row, rows
 from roami_agent.storage.swarm_coordination_admission import for_turn
 from roami_agent.storage.swarm_repository import (
+    apply_current_work,
     changed,
     dependency_ready,
     enqueue,
     group,
     receipt,
     snapshot,
+    unavailable_current_work,
 )
 from roami_agent.storage.swarm_scopes import project_scope, require_scope
 from roami_agent.storage.transcript_repository import owned
@@ -36,6 +38,8 @@ class SwarmPlans:
         open_leader=None,
         memory_backend=None,
         check_reserved_provider=None,
+        coordinator_sessions=None,
+        scope_roster=None,
     ):
         self.db, self.tasks, self.conversations, self.wakeup = (
             database,
@@ -47,6 +51,8 @@ class SwarmPlans:
         self.open_leader = open_leader
         self.memory_backend = memory_backend
         self.check_reserved_provider = check_reserved_provider
+        self.coordinator_sessions = coordinator_sessions
+        self.scope_roster = scope_roster
         self.chat = None
         self.locks = {}
 
@@ -198,17 +204,74 @@ class SwarmPlans:
         return result
 
     async def list(self, owner):
-        ids = await self.db.call(
-            lambda db: rows(
+        def read(db):
+            ids = rows(
                 db,
                 "SELECT g.id FROM swarm_groups g JOIN conversations c ON c.id=g.conversation_id WHERE g.owner_id=? AND c.deleted_ms IS NULL ORDER BY g.updated_ms DESC",
                 (owner,),
             )
-        )
-        return [await self.snapshot(owner, item["id"], include_memory=False) for item in ids]
+            result = []
+            for item in ids:
+                value = snapshot(db, owner, item["id"])
+                value["sessionIds"] = self.navigation_sessions(db, owner, value)
+                result.append(value)
+            return result
 
-    async def snapshot(self, owner, sid, *, include_memory=True):
+        values = await self.db.call(read)
+        scopes = {self.roster_scope(value) for value in values}
+        scopes.discard(None)
+        rosters = await asyncio.gather(*(self.read_scope_roster(scope) for scope in scopes))
+        by_scope = dict(zip(scopes, rosters, strict=True))
+        for value in values:
+            self.apply_scope_roster(value, by_scope.get(self.roster_scope(value)))
+        return values
+
+    @staticmethod
+    def roster_scope(value):
+        if not value["archived"] and value["memberProtocol"] == 1:
+            return value["scope"].get("projectId")
+        return None
+
+    async def read_scope_roster(self, scope):
+        if self.scope_roster:
+            try:
+                return await self.scope_roster(scope)
+            except (DomainError, OSError, TimeoutError):
+                return False
+        return None
+
+    @staticmethod
+    def apply_scope_roster(value, roster):
+        if roster is False:
+            unavailable_current_work(value)
+        elif roster and roster["swarmId"] == value["id"] and roster["members"]:
+            apply_current_work(value, roster["members"])
+
+    def navigation_sessions(self, db, owner, value):
+        sid = value["id"]
+        sessions = {
+            entry["session_id"]
+            for entry in rows(
+                db,
+                "SELECT a.session_id FROM task_attempts a JOIN tasks t ON t.id=a.task_id "
+                "JOIN swarm_work_items w ON w.task_id=t.id WHERE w.swarm_id=? AND t.owner_id=? "
+                "AND t.origin_conversation_id=? AND a.session_id IS NOT NULL "
+                "UNION SELECT session_id FROM swarm_member_provider_generations "
+                "WHERE swarm_id=? AND owner_id=? AND session_id IS NOT NULL",
+                (sid, owner, value["mainConversationId"], sid, owner),
+            )
+        }
+        for member in (*value["members"], *value["retiredMembers"]):
+            if native := (member.get("instance") or {}).get("nativeSessionId"):
+                sessions.add("roami:" + native)
+        if self.coordinator_sessions:
+            sessions.update(self.coordinator_sessions(db, owner, value))
+        return sorted(sessions)
+
+    async def snapshot(self, owner, sid, *, include_memory=True, include_roster=False):
         value = await self.db.call(lambda db: snapshot(db, owner, sid))
+        if include_roster and (scope := self.roster_scope(value)):
+            self.apply_scope_roster(value, await self.read_scope_roster(scope))
         if include_memory:
             value["teamMemory"] = await self.memory_read(owner, sid)
         return value
@@ -319,6 +382,41 @@ class SwarmPlans:
         from roami_agent.storage.swarm_memory import read_memory
 
         return await read_memory(self, owner, sid)
+
+    async def update_profile(self, owner, sid, spec):
+        name = spec["name"].strip()
+        if not name or len(name) > 100 or not spec["commandKey"].strip():
+            raise DomainError("INVALID_SWARM")
+
+        def write(db):
+            def apply():
+                team = group(db, owner, sid)
+                self.mutable(team, spec)
+                logo = spec.get("logo", team["logo"])
+                if team["name"] != name or team["logo"] != logo:
+                    try:
+                        db.execute(
+                            "UPDATE swarm_groups SET name=?,logo=?,revision=revision+1 WHERE id=?",
+                            (name, logo, sid),
+                        )
+                    except sqlite3.IntegrityError as exc:
+                        if "UNIQUE constraint failed" not in str(exc):
+                            raise
+                        raise DomainError("SWARM_NAME_EXISTS", 409) from exc
+                    team["name"] = name
+                    team["revision"] += 1
+                    changed(db, team, "swarm.profile.changed")
+                result = {"id": sid, "name": name, "revision": team["revision"]}
+                if "logo" in spec:
+                    result["logo"] = logo
+                return result
+
+            return receipt(
+                db, owner, spec["commandKey"], {"swarmId": sid, **spec}, apply, swarm_id=sid
+            )
+
+        async with self.lock(sid):
+            return await self.db.call(write, write=True)
 
     async def memory_write(self, owner, sid, spec):
         from roami_agent.storage.swarm_memory import write_memory

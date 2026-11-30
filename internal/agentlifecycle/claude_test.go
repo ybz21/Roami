@@ -65,20 +65,25 @@ func TestInstalledClaudeReadOnlyHelpContract(t *testing.T) {
 func TestClaudeLaunchKeepsHooksWhenSelectingGatewayClassifier(t *testing.T) {
 	options := fixtureOptions(t, map[string]any{})
 	options.ClaudeClassifierModel = "roami-claude/configured-approval"
+	options.ClaudeCompactWindows = map[string]int{"roami-claude/free": 262144}
+	options.ClaudeGatewayURL = "http://127.0.0.1:19147/claude/free-only"
 	args, err := PrepareClaude(context.Background(), options)
 	if err != nil || len(args) != 2 || args[0] != "--settings" {
 		t.Fatalf("claude arguments: %v %v", args, err)
 	}
 	var config struct {
-		Hooks map[string]json.RawMessage `json:"hooks"`
-		Env   map[string]string          `json:"env"`
+		Hooks         map[string]json.RawMessage `json:"hooks"`
+		Env           map[string]string          `json:"env"`
+		ModelSettings map[string]map[string]int  `json:"modelSettings"`
 	}
 	if err := json.Unmarshal([]byte(args[1]), &config); err != nil {
 		t.Fatal(err)
 	}
-	if len(config.Hooks) != 11 || len(config.Env) != 2 ||
+	if len(config.Hooks) != 11 || len(config.Env) != 3 ||
 		config.Env["CLAUDE_CODE_AUTO_MODE_MODEL"] != options.ClaudeClassifierModel ||
-		config.Env["CLAUDE_CODE_AUTO_MODE_SERVER"] != "0" {
+		config.Env["CLAUDE_CODE_AUTO_MODE_SERVER"] != "0" ||
+		config.Env["ANTHROPIC_BASE_URL"] != options.ClaudeGatewayURL ||
+		config.ModelSettings["roami-claude/free"]["autoCompactWindow"] != 262144 {
 		t.Fatalf("scoped Claude settings = %s", args[1])
 	}
 }

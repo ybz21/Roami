@@ -10,23 +10,54 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/ybz21/Roami/internal/fsguard"
 )
 
 const claudeAdmissionRecoverySuffixLimit = 64 << 10
 
-// A settled gateway refusal records the digest before local model and exit receipts.
 func claudeAdmissionRecoveryProven(state sessionLifecycle, dir string, result Result) bool {
-	if result.State != "failed" || !nativeEvidenceDigest.MatchString(result.StopEvidence) {
-		return false
-	}
 	spec, err := os.Stat(filepath.Join(dir, "spec.json"))
 	if err != nil {
 		return false
 	}
+	return verifyClaudeRecoveryPrefix(state, result, func(input io.Reader) bool {
+		refusal := readClaudeAdmissionRejection(state.Binding, state.TurnID, state.PromptHash, spec.ModTime().UnixMilli(), input)
+		return refusal != nil && refusal.ErrorCode == result.ErrorCode && refusal.FinishedMS == result.FinishedMS
+	})
+}
+
+func claudeToolFailureRecoveryProven(state sessionLifecycle, dir string, spec Spec, receipt Receipt, result Result) bool {
+	since, err := storedClaudeSubmissionTime(dir, spec, receipt)
+	if err != nil {
+		return false
+	}
+	return verifyClaudeRecoveryPrefix(state, result, func(input io.Reader) bool {
+		refusal, _ := readClaudeTerminalOutcome(state.Binding, state.TurnID, state.PromptHash, since, "", true, input)
+		return refusal != nil && refusal.State == result.State && refusal.ErrorCode == result.ErrorCode &&
+			refusal.Summary == result.Summary && refusal.FinishedMS == result.FinishedMS
+	})
+}
+
+func claudeInterruptedRecoveryProven(state sessionLifecycle, dir string, result Result) bool {
+	intent, ok := matchingClaudeInterrupt(dir, state.Binding, state.TurnID, state.PromptHash)
+	if !ok {
+		return false
+	}
+	return verifyClaudeRecoveryPrefix(state, result, func(input io.Reader) bool {
+		terminal, digest, _ := readClaudeInterruptedEvidence(state.Binding, state.TurnID, state.PromptHash, intent.CreatedMS, input)
+		return terminal != nil && digest == result.StopEvidence && terminal.FinishedMS == result.FinishedMS
+	})
+}
+
+// Local receipts can follow the recorded stop without modifying its evidence.
+func verifyClaudeRecoveryPrefix(state sessionLifecycle, result Result, verify func(io.Reader) bool) bool {
+	if result.State != "failed" || !nativeEvidenceDigest.MatchString(result.StopEvidence) {
+		return false
+	}
 	binding := state.Binding
-	path, info := claudeTranscriptPath(binding)
+	path, info := ownedClaudeTranscriptPath(binding)
 	if info == nil {
 		return false
 	}
@@ -40,14 +71,55 @@ func claudeAdmissionRecoveryProven(state sessionLifecycle, dir string, result Re
 		return false
 	}
 	offset, suffix := claudeRecoveryPrefix(file, info.Size(), result.StopEvidence)
-	if offset == 0 || !validClaudeAdmissionSuffix(suffix, binding, state) {
+	if offset == 0 {
 		return false
 	}
-	refusal := readClaudeAdmissionRejection(binding, state.TurnID, state.PromptHash, spec.ModTime().UnixMilli(), io.NewSectionReader(file, 0, offset))
+	if !verify(io.NewSectionReader(file, 0, offset)) {
+		return false
+	}
+	if !validClaudeRecoverySuffix(suffix, binding, state, result.ErrorCode == "CLAUDE_SESSION_INTERRUPTED") &&
+		!boundClaudeRejectionTail(io.NewSectionReader(file, 0, offset), suffix, binding, result.FinishedMS) {
+		return false
+	}
 	after, err := file.Stat()
 	current, problem := os.Lstat(path)
-	return refusal != nil && refusal.ErrorCode == result.ErrorCode && refusal.FinishedMS == result.FinishedMS &&
-		err == nil && problem == nil && sameClaudeInputFile(info, after) && sameClaudeInputFile(info, current)
+	return err == nil && problem == nil && sameClaudeInputFile(info, after) && sameClaudeInputFile(info, current)
+}
+
+func boundClaudeRejectionTail(prefix io.Reader, suffix []byte, binding SessionBinding, finishedMS int64) bool {
+	if len(suffix) == 0 || suffix[len(suffix)-1] != '\n' {
+		return false
+	}
+	tail := json.NewDecoder(bytes.NewReader(suffix))
+	type metadata struct {
+		claudeInterruptedRecord
+		Leaf string `json:"leafUuid"`
+	}
+	owned := func(entry metadata) bool {
+		return entry.SessionID == binding.ProviderID && entry.Cwd == "" && entry.PromptID == "" &&
+			entry.UUID == "" && !entry.Meta && !entry.Sidechain && !entry.Compact
+	}
+	var last, cost metadata
+	var extra json.RawMessage
+	if tail.Decode(&last) != nil || last.Type != "last-prompt" || !owned(last) ||
+		!codexThreadID.MatchString(last.Leaf) || tail.Decode(&cost) != nil || cost.Type != "cost-state" ||
+		cost.Leaf != "" || !owned(cost) || tail.Decode(&extra) != io.EOF {
+		return false
+	}
+	// The UI cursor must point to the already verified rejection, not a later input.
+	records := json.NewDecoder(prefix)
+	for {
+		var record claudeFailureRecord
+		if records.Decode(&record) != nil {
+			return false
+		}
+		if record.UUID != last.Leaf {
+			continue
+		}
+		stamp, err := time.Parse(time.RFC3339Nano, record.Timestamp)
+		return err == nil && stamp.UnixMilli() == finishedMS && record.Type == "assistant" &&
+			record.SessionID == binding.ProviderID && record.APIError && !record.Sidechain
+	}
 }
 
 func claudeRecoveryPrefix(file *os.File, size int64, evidence string) (int64, []byte) {
@@ -105,19 +177,20 @@ func claudeSameDefaultModelReceipt(value, model string) bool {
 	return ok && (value == "" || claudeModelDefaultNotice.MatchString(value))
 }
 
-func validClaudeAdmissionSuffix(suffix []byte, binding SessionBinding, state sessionLifecycle) bool {
+func validClaudeRecoverySuffix(suffix []byte, binding SessionBinding, state sessionLifecycle, interrupted bool) bool {
 	if len(suffix) == 0 {
 		return true
 	}
 	if !state.EndedIdle || suffix[len(suffix)-1] != '\n' {
 		return false
 	}
+	suffix = withoutVerifiedClaudeModelSelection(suffix, binding, state.SelectedModel)
 	decoder := json.NewDecoder(bytes.NewReader(suffix))
-	sawCommand, closed := false, false
+	requiresExit, closed := false, false
 	for {
 		var entry claudeAdmissionLocalRecord
 		if err := decoder.Decode(&entry); err == io.EOF {
-			return closed || !sawCommand
+			return closed || !requiresExit
 		} else if err != nil || entry.Sidechain || entry.Compact || entry.SessionID != "" && entry.SessionID != binding.ProviderID ||
 			entry.Cwd != "" && !claudeInputDirectory(binding, entry.Cwd) {
 			return false
@@ -126,7 +199,8 @@ func validClaudeAdmissionSuffix(suffix []byte, binding SessionBinding, state ses
 		case "file-history-snapshot", "last-prompt", "mode", "permission-mode", "atis-latch", "cost-state", "ai-title":
 			continue
 		case "system":
-			sawCommand = true
+			// Older Claude exits can leave bookkeeping only after a cancelled model picker.
+			requiresExit = requiresExit || !interrupted
 			var output claudeAdmissionLocalRecord
 			if closed || !entry.ownedBy(binding) || entry.Subtype != "local_command" || entry.Meta ||
 				entry.Run != nil || !claudeModelPickerCommand.MatchString(entry.Content) ||
@@ -141,7 +215,7 @@ func validClaudeAdmissionSuffix(suffix []byte, binding SessionBinding, state ses
 			if closed {
 				return false
 			}
-			sawCommand = true
+			requiresExit = true
 			command, output := claudeAdmissionLocalCommand(decoder, entry, binding)
 			switch {
 			case claudeLocalExitCommand.MatchString(command) && claudeLocalExitReceipt(output):
@@ -154,6 +228,27 @@ func validClaudeAdmissionSuffix(suffix []byte, binding SessionBinding, state ses
 			return false
 		}
 	}
+}
+
+// The model controller saves this digest only after verifying a session-only selection.
+func withoutVerifiedClaudeModelSelection(suffix []byte, binding SessionBinding, selected *ClaudeModelSelection) []byte {
+	if selected == nil || selected.SessionID != binding.ID || selected.ProviderID != binding.ProviderID || selected.Proof.PromptID == "" || !nativeEvidenceDigest.MatchString(selected.Proof.Digest) {
+		return suffix
+	}
+	expected, _ := hex.DecodeString(selected.Proof.Digest)
+	digest := sha256.New()
+	for rest := suffix; len(rest) != 0; {
+		length := bytes.IndexByte(rest, '\n') + 1
+		if length == 0 {
+			break
+		}
+		digest.Write(rest[:length])
+		rest = rest[length:]
+		if bytes.Equal(digest.Sum(nil), expected) {
+			return rest
+		}
+	}
+	return suffix
 }
 
 func claudeAdmissionLocalCommand(decoder *json.Decoder, caveat claudeAdmissionLocalRecord, binding SessionBinding) (string, string) {

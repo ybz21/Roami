@@ -1,6 +1,8 @@
 import asyncio
 import re
 
+NATIVE_ADMISSION_DEFERRED = frozenset({"SESSION_NOT_IDLE", "SESSION_WORKSPACE_OCCUPIED"})
+
 
 class DomainError(Exception):
     def __init__(self, code: str, status: int = 400):
@@ -12,6 +14,18 @@ class TaskVerificationRecorded(DomainError):
     def __init__(self, verification):
         self.verification = verification
         super().__init__("TASK_NOT_WAITING_VERIFICATION", 409)
+
+
+class ArtifactReviewRequired(DomainError):
+    def __init__(self, artifacts):
+        self.artifacts = artifacts
+        super().__init__("SWARM_ARTIFACT_REVIEW_REQUIRED", 409)
+
+
+class GoalWorkUnsettled(DomainError):
+    def __init__(self, work):
+        self.work = work
+        super().__init__("SWARM_GOAL_WORK_UNSETTLED", 409)
 
 
 class ToolInputError(DomainError):

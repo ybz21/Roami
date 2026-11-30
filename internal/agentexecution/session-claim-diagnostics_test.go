@@ -3,6 +3,7 @@ package agentexecution
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -75,6 +76,137 @@ func TestOriginalSessionClaimRetainsPreStartDiagnostics(t *testing.T) {
 			again, err := s.Launch(context.Background(), spec)
 			if err != nil || again.Result == nil || again.Result.ErrorCode != code {
 				t.Fatalf("lost replay receipt: %+v %v", again, err)
+			}
+		})
+	}
+}
+
+func TestPreparedSessionWaitsForConfirmedWorkspaceWriter(t *testing.T) {
+	for _, prior := range []string{"running", "running-no-deadline", "lost-pane", "unknown-input", "deadline", "different-workspace"} {
+		t.Run(prior, func(t *testing.T) {
+			ctx := context.Background()
+			s, writer := sessionFixture(t)
+			target := writer
+			target.Name, target.ID, target.TmuxID, target.Pane = "2026-1017-0900-0002", "2026-1017-0900-0002", "$2", "%4"
+			root := s.Runtime.DataDir
+			identity := fmt.Sprintf("%s\t%s\t%s\t%s\t%s\t%d\t%s\n", target.Name, target.TmuxID, target.Created, target.Server, target.Pane, target.PID, target.Directory)
+			if err := os.WriteFile(filepath.Join(root, "identity-target"), []byte(identity), 0600); err != nil {
+				t.Fatal(err)
+			}
+			script := `#!/bin/sh
+root=` + quote(root) + `
+case "$1" in
+ list-sessions)
+   test -f "$root/writer-gone" || printf '$1\t1792200000\t2026-1017-0900-0001\twriter\n'
+   printf '$2\t1792200000\t2026-1017-0900-0002\ttarget\n';;
+ list-panes|display-message)
+   case "$4" in
+     '=2026-1017-0900-0002'|'%4') cat "$root/identity-target";;
+     *) cat "$root/identity";;
+   esac;;
+ load-buffer) cat > "$root/prompt";;
+ paste-buffer) printf '%s\n' "$*" >> "$root/submits";;
+ send-keys|delete-buffer) exit 0;;
+ *) exit 1;;
+esac
+`
+			if err := os.WriteFile(s.Runtime.TmuxBin, []byte(script), 0700); err != nil {
+				t.Fatal(err)
+			}
+			seedSession(t, s, writer)
+			original, prompt := startSessionTask(t, s, writer, "prior-writer")
+
+			target, err := s.paneBinding(target.ID, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, scope, scoped, err := paneProcessSnapshot(target.PID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			target.ProviderID, target.Scope = "target-thread", scope
+			target.Processes = scoped
+			origin := Spec{Key: "prepared-target", Persistent: true, Executor: "codex", Model: "free"}
+			next := Spec{Key: "queued-target", Persistent: true, Executor: "codex", SessionID: target.ID, PreparedFrom: origin.Key, Prompt: "Submit once the writer stops"}
+			originDir, _ := s.directory(origin.Key)
+			if err = os.MkdirAll(originDir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			targetPath, _ := s.lifecycleFile(target)
+			known := true
+			for path, value := range map[string]any{
+				targetPath:                               sessionLifecycle{Binding: target, Executor: origin.Executor, Model: origin.Model, State: "idle"},
+				filepath.Join(originDir, "spec.json"):    origin,
+				filepath.Join(originDir, "receipt.json"): Receipt{Session: target.ID, Binding: &target, Workspace: &Workspace{Directory: target.Directory}},
+				filepath.Join(originDir, "result.json"):  Result{State: "succeeded", InputStopped: &known, OutcomeKnown: &known},
+			} {
+				if err := writeJSON(path, value); err != nil {
+					t.Fatal(err)
+				}
+			}
+			writerPath, _ := s.lifecycleFile(writer)
+			writerDir, _ := s.directory(original.Key)
+			switch prior {
+			case "lost-pane":
+				err = os.WriteFile(filepath.Join(root, "writer-gone"), nil, 0600)
+			case "unknown-input":
+				var state sessionLifecycle
+				if err := readJSON(writerPath, &state); err != nil {
+					t.Fatal(err)
+				}
+				state.State = "unknown"
+				err = writeJSON(writerPath, state)
+			case "deadline", "different-workspace", "running-no-deadline":
+				receiptPath := filepath.Join(writerDir, "receipt.json")
+				var receipt Receipt
+				if err := readJSON(receiptPath, &receipt); err != nil {
+					t.Fatal(err)
+				}
+				switch prior {
+				case "deadline":
+					receipt.DeadlineMS = 1
+				case "running-no-deadline":
+					receipt.DeadlineMS = 0
+					next.PreparedFrom = ""
+				case "different-workspace":
+					receipt.Workspace.Directory = t.TempDir()
+				}
+				err = writeJSON(receiptPath, receipt)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			status, err := s.Launch(ctx, next)
+			submits := filepath.Join(root, "submits")
+			log, readErr := os.ReadFile(submits)
+			if readErr != nil || bytes.Count(log, []byte{'\n'}) != 1 {
+				t.Fatalf("unexpected input during wait: %q %v", log, readErr)
+			}
+			if prior != "running" && prior != "running-no-deadline" {
+				if err != nil || status.Result == nil || status.Result.ErrorCode != "WORKSPACE_OUTCOME_UNKNOWN" {
+					t.Fatalf("unconfirmed writer must retain its fence: %+v %v", status, err)
+				}
+				return
+			}
+			if err == nil || err.Error() != "SESSION_WORKSPACE_OCCUPIED" {
+				t.Fatalf("confirmed prior writer did not defer the new input: %+v %v", status, err)
+			}
+			status, err = s.Status(next.Key)
+			if err != nil || status.State != "not_started" {
+				t.Fatalf("waiting input was journaled: %+v %v", status, err)
+			}
+			if err = s.applySessionEvent("codex", writer, SessionEvent{Type: "agent-turn-complete", ThreadID: "provider-thread", NotificationTurn: "task-turn", Inputs: []string{prompt}, LastAssistant: "Writer stopped"}); err != nil {
+				t.Fatal(err)
+			}
+			for i := 0; i < 2; i++ {
+				status, err = s.Launch(ctx, next)
+				if err != nil || status.Binding == nil || status.Binding.ProviderID != target.ProviderID || status.Result != nil {
+					t.Fatalf("same input did not reach the original target: %+v %v", status, err)
+				}
+			}
+			log, err = os.ReadFile(submits)
+			if err != nil || bytes.Count(log, []byte{'\n'}) != 2 || !bytes.Contains(log, []byte("-t %4")) {
+				t.Fatalf("queued input was missed or duplicated: %q %v", log, err)
 			}
 		})
 	}

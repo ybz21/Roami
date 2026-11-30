@@ -4,7 +4,10 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -12,26 +15,46 @@ import (
 	"github.com/ybz21/Roami/internal/sessioncoord"
 )
 
-// Manager connects to the active and draining roami-sessiond hosts for an instance root,
+// Manager connects to the active and draining roami-term hosts for an instance root,
 // optionally spawning a detached host on demand when none is running.
 type Manager struct {
 	instanceRoot string
-	sessiondBin  string
+	termBin      string
+	configPath   string
+	hostEnv      []string
+	paneEnv      []string
 
 	mu      sync.Mutex
 	clients map[string]*Client
 }
 
-func NewManager(instanceRoot, sessiondBin string) *Manager {
+func NewManager(instanceRoot, termBin, configPath string, omitHostEnv ...string) *Manager {
+	var hostEnv []string
+	var paneEnv []string
+	if len(omitHostEnv) > 0 {
+		hostEnv = slices.DeleteFunc(os.Environ(), func(entry string) bool {
+			key, value, _ := strings.Cut(entry, "=")
+			if !slices.Contains(omitHostEnv, key) {
+				return false
+			}
+			if value = strings.TrimSpace(value); value != "" {
+				paneEnv = append(paneEnv, key+"="+value)
+			}
+			return true
+		})
+	}
 	return &Manager{
 		instanceRoot: instanceRoot,
-		sessiondBin:  sessiondBin,
+		termBin:      termBin,
+		configPath:   configPath,
+		hostEnv:      hostEnv,
+		paneEnv:      paneEnv,
 		clients:      make(map[string]*Client),
 	}
 }
 
 // ConnectExisting connects to an already-running active host without creating
-// session-host.db or spawning a new roami-sessiond process.
+// session-host.db or spawning a new roami-term process.
 func (m *Manager) ConnectExisting(ctx context.Context) (*Client, sessioncoord.HostPointer, error) {
 	dbPath := filepath.Join(m.instanceRoot, "session-host.db")
 	if _, err := os.Stat(dbPath); err != nil {
@@ -55,7 +78,7 @@ func (m *Manager) ConnectExisting(ctx context.Context) (*Client, sessioncoord.Ho
 }
 
 // ConnectActive returns a live IPC client to the current active host, spawning one on demand
-// when sessiondBin is configured and no active host is reachable.
+// when termBin is configured and no active host is reachable.
 func (m *Manager) ConnectActive(ctx context.Context) (*Client, sessioncoord.HostPointer, error) {
 	coord, err := sessioncoord.Open(filepath.Join(m.instanceRoot, "session-host.db"))
 	if err != nil {
@@ -72,12 +95,17 @@ func (m *Manager) ConnectActive(ctx context.Context) (*Client, sessioncoord.Host
 			return cli, ptr, nil
 		}
 	}
-	if m.sessiondBin == "" {
-		return nil, ptr, fmt.Errorf("sessionipc: no active roami-sessiond for %s", m.instanceRoot)
+	if m.termBin == "" {
+		return nil, ptr, fmt.Errorf("sessionipc: no active roami-term for %s", m.instanceRoot)
 	}
 
 	hostID := fmt.Sprintf("host-%d-%d", os.Getpid(), time.Now().UnixMilli())
-	if _, err := SpawnDetached(m.sessiondBin, "--instance-root", m.instanceRoot, "--host-id", hostID, "--activate=false"); err != nil {
+	cmd := exec.Command(m.termBin, "--instance-root", m.instanceRoot, "--host-id", hostID, "--activate=false")
+	cmd.Env = m.hostEnv
+	if m.configPath != "" {
+		cmd.Env = append(cmd.Environ(), "ROAMI_CONFIG="+m.configPath)
+	}
+	if _, err := spawnDetached(cmd); err != nil {
 		return nil, ptr, err
 	}
 	descPath := filepath.Join(m.instanceRoot, "hosts", hostID+".json")
@@ -165,6 +193,7 @@ func (m *Manager) dialHost(ctx context.Context, coord *sessioncoord.DB, hostID s
 	if err != nil {
 		return nil, err
 	}
+	cli.paneEnv = m.paneEnv
 	m.mu.Lock()
 	m.clients[hostID] = cli
 	m.mu.Unlock()

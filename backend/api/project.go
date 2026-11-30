@@ -140,14 +140,6 @@ func rawInt(r json.RawMessage) int64 {
 	return n
 }
 
-// 列表响应 5s TTL 缓存（与 W4 轮询同拍，压住 O(R×N) 子进程）。
-var (
-	projRespMu sync.Mutex
-	projRespAt time.Time
-	projResp   gin.H
-)
-
-// ProjectsList GET /projects
 // noteArchived 判定并回写归档态，返回这个项目此刻算不算「不活跃」。
 //
 // 归档不是删除，也不是用户动作：它是读时收敛的判定结果——「干过活，但此刻既没有
@@ -182,36 +174,54 @@ func (a *API) ProjectsList(c *gin.Context) {
 		return
 	}
 	sessionProject := c.Query("sessionProject")
-	projRespMu.Lock()
-	if sessionProject == "" && projResp != nil && time.Since(projRespAt) < 5*time.Second {
-		resp := projResp
-		projRespMu.Unlock()
-		c.JSON(http.StatusOK, resp)
+	if sessionProject == "" {
+		if body := a.cachedProjects(c.Request.Context()); body != nil {
+			c.JSON(http.StatusOK, body)
+		}
 		return
 	}
-	projRespMu.Unlock()
-
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), projectListTimeout)
 	defer cancel()
+	status, body, _ := a.readProjects(ctx, sessionProject, a.projectList.revision())
+	c.JSON(status, body)
+}
 
+func (a *API) readProjects(ctx context.Context, sessionProject string, generation uint64) (int, gin.H, bool) {
 	var sessions []sessListItem
-	out, sessionErr := a.TT.Run("ls", "--json")
+	nativeRows, nativeErr := a.observeNativeSummaries(ctx)
+	out, sessionErr := a.TT.RunCtx(ctx, "ls", "--json")
 	if sessionErr == nil {
-		sessionErr = json.Unmarshal([]byte(out), &sessions)
+		sessionErr = json.Unmarshal(mergeNativeSessionRows([]byte(out), nativeRows), &sessions)
 	}
-	if sessionProject != "" && sessionErr != nil {
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": gin.H{"code": "SESSION_OBSERVATION_FAILED"}})
-		return
+	complete := sessionErr == nil && nativeErr == nil
+	catalogObserved := complete
+	if sessionProject != "" && !complete {
+		return http.StatusServiceUnavailable, gin.H{"error": gin.H{"code": "SESSION_OBSERVATION_FAILED"}}, false
 	}
+	ctx = a.WT.WithSessionHomes(a.WT.WithNativeSessions(ctx, nativeRows))
 	ann := a.WT.Annotations(ctx)
+	membershipKnown := catalogObserved
+	for _, session := range sessions {
+		if observation := ann[session.Name]; observation == nil || observation.RepoUnavailable {
+			membershipKnown = false
+			break
+		}
+	}
 
 	// 发现：会话归属目录(home，见 worktree/sessionhome.go)命中的仓库自动记入台账
 	// （读路径副作用，无注册流程）。归属钉死在建会话时的目录，用户 cd 走不改归属。
-	for _, an := range ann {
-		if an.Primary != nil && an.Primary.Repo != "" {
-			a.Projects.Touch(an.Primary.Repo)
+	apply := func(update func()) {
+		if catalogObserved {
+			a.projectList.apply(ctx, generation, update)
 		}
 	}
+	apply(func() {
+		for _, an := range ann {
+			if an.Primary != nil && an.Primary.Repo != "" {
+				a.Projects.Touch(an.Primary.Repo)
+			}
+		}
+	})
 
 	races := a.Races.RunningByDir() // dir → running 竞赛数
 
@@ -227,7 +237,6 @@ func (a *API) ProjectsList(c *gin.Context) {
 		p   *projectSummary
 	}
 	var nonGit []pending
-	var cwds map[string][]string // 懒取：有非 git 项目才拉
 
 	sessMemOf := make(map[string]*sessMem, len(sessions))
 	for _, s := range sessions {
@@ -278,9 +287,54 @@ func (a *API) ProjectsList(c *gin.Context) {
 		list = append(list, *p)
 	}
 
-	for key, e := range a.Projects.Entries() {
-		if _, err := os.Stat(e.Dir); err != nil {
-			a.Projects.Remove(key) // 退场 (a)：项目目录已不存在
+	entries := a.Projects.Entries()
+	// 各项目的 worktree 状态互不依赖，串行按项目排会把这一个接口压到 10s（本机 17 个
+	// 仓库，最慢的一个 2.8s）。预取并发上限 4：与 List 内部一致，再高只是 git 锁互等。
+	type wtResult struct {
+		repo worktree.Repo
+		list []worktree.Worktree
+		err  error
+	}
+	// Bound the queued inventory phase separately so it can publish before the project deadline.
+	inventoryCtx, cancelInventory := context.WithTimeout(ctx, 12*time.Second)
+	defer cancelInventory()
+	wtResults := make(map[string]wtResult, len(entries))
+	var wtMu sync.Mutex
+	var wtWG sync.WaitGroup
+	wtSem := make(chan struct{}, 4)
+preload:
+	for _, e := range entries {
+		select {
+		case wtSem <- struct{}{}:
+		case <-inventoryCtx.Done():
+			break preload
+		}
+		wtWG.Add(1)
+		go func(dir string) {
+			defer wtWG.Done()
+			defer func() { <-wtSem }()
+			repoCtx, cancel := context.WithTimeout(inventoryCtx, 5*time.Second)
+			defer cancel()
+			var result wtResult
+			if _, result.err = os.Stat(dir); result.err == nil {
+				result.repo, result.list, result.err = a.WT.ListWithRepo(repoCtx, dir)
+			}
+			wtMu.Lock()
+			wtResults[dir] = result
+			wtMu.Unlock()
+		}(e.Dir)
+	}
+	wtWG.Wait()
+
+	for key, e := range entries {
+		pre, ok := wtResults[e.Dir]
+		if !ok {
+			pre.repo, pre.list, pre.err = a.WT.ListWithRepo(inventoryCtx, e.Dir)
+		}
+		if os.IsNotExist(pre.err) {
+			if membershipKnown {
+				apply(func() { a.Projects.Remove(key) }) // 退场 (a)：项目目录已不存在
+			}
 			continue
 		}
 		p := projectSummary{
@@ -292,19 +346,20 @@ func (a *API) ProjectsList(c *gin.Context) {
 		if p.Name == "" {
 			p.Name = filepath.Base(e.Dir)
 		}
-		wts, err := a.WT.List(ctx, e.Dir)
-		if err != nil {
-			if we, ok := err.(*worktree.Err); ok && we.Code == "NOT_GIT_REPO" {
-				nonGit = append(nonGit, pending{key: key, e: e, p: &p}) // 非 git 项目：目录 + 会话
-				continue
-			}
-			continue // 一时读不出（锁竞争/超时）：保留台账，本轮跳过
+		if we, ok := pre.err.(*worktree.Err); ok && we.Code == "NOT_GIT_REPO" && pre.repo.CommonDir == "" {
+			nonGit = append(nonGit, pending{key: key, e: e, p: &p}) // 非 git 项目：目录 + 会话
+			continue
 		}
+		inventoryKnown := pre.err == nil
 		// 自愈：条目 dir 指向仓库子目录（历史脏数据/瞬时误判）→ 归位到仓库根。
 		// id 不变，所以偏好/置顶/老链接都不动，本轮直接按新 dir 继续算。
-		if repo, rerr := a.WT.ResolveRepo(ctx, e.Dir); rerr == nil && repo.Root != e.Dir {
-			if now := a.Projects.SetDir(key, repo.Root); now != key {
-				continue // 并进了已在册的根条目：本轮跳过，那条自己会出现
+		if repo := pre.repo; repo.Root != "" && repo.Root != e.Dir {
+			if inventoryKnown {
+				now := key
+				apply(func() { now = a.Projects.SetDir(key, repo.Root) })
+				if now != key {
+					continue // 并进了已在册的根条目：本轮跳过，那条自己会出现
+				}
 			}
 			e.Dir = repo.Root
 			p.Dir = repo.Root
@@ -313,20 +368,25 @@ func (a *API) ProjectsList(c *gin.Context) {
 				p.Name = filepath.Base(repo.Root)
 			}
 		}
-		p.Git = true
+		p.Git = pre.repo.CommonDir != ""
 		roamWts := 0
-		for _, w := range wts {
+		ownershipKnown := inventoryKnown
+		for _, w := range pre.list {
 			if w.IsMain || w.Prunable {
 				continue
 			}
 			p.Worktrees++
-			if !w.External {
+			if w.IdentityUnavailable {
+				ownershipKnown = false
+			} else if !w.External {
 				roamWts++
 				if len(w.Sessions) == 0 {
 					dirty := w.Dirty > 0 || w.Untracked > 0
 					switch {
 					case w.MergedInto != "" && !dirty:
-						p.Cleanable++ // 已合入·零损失：不进「需要你」，项目页一键清（10 §5）
+						if inventoryKnown && !w.StatusUnavailable {
+							p.Cleanable++
+						}
 					case w.CommittedAhead > 0 || dirty:
 						p.Unfinished++
 					}
@@ -342,6 +402,7 @@ func (a *API) ProjectsList(c *gin.Context) {
 			if an == nil || an.Primary == nil || an.Primary.Repo != e.Dir {
 				continue
 			}
+			p.Git = true
 			branch := ""
 			if an.Primary.Linked {
 				branch = an.Primary.Branch
@@ -349,7 +410,7 @@ func (a *API) ProjectsList(c *gin.Context) {
 			addSession(&p, &top, s.Name, s.Label, rawInt(s.Attached) > 0, a.Live.sessionActivity(s), branch, an.Primary.Linked, an.Dormant)
 		}
 		if p.Sessions > 0 {
-			a.Projects.NoteSessions(key)
+			apply(func() { a.Projects.NoteSessions(key) })
 		}
 		// 退场 (b) 只收敛「发现」通道：不存在任何 roam worktree（clean 也算存在）
 		// ∧ **从来没有过会话** ∧ 未置顶。用户显式创建（origin=user）的是一等对象，
@@ -358,11 +419,14 @@ func (a *API) ProjectsList(c *gin.Context) {
 		// 判的是「有没有过」而不是「此刻有没有」：tmux 随机器重启清零，按当下会话数
 		// 收敛的话，重启后第一次刷新就把全部发现型项目删干净——项目是台账，不该由
 		// 运行时的生死决定存亡。干过活的项目留着（此刻空着只是没开会话）。
-		if e.Origin != "user" && roamWts == 0 && p.Sessions == 0 && e.LastSessionAt == 0 && !e.Pinned {
-			a.Projects.Remove(key)
+		if membershipKnown && ownershipKnown && e.Origin != "user" && roamWts == 0 && p.Sessions == 0 && e.LastSessionAt == 0 && !e.Pinned {
+			apply(func() { a.Projects.Remove(key) })
 			continue
 		}
-		p.Archived = a.noteArchived(key, e, roamWts, p.Sessions)
+		p.Archived = e.ArchivedAt != 0
+		if (membershipKnown && ownershipKnown) || (inventoryKnown && roamWts > 0) || p.Sessions > 0 || e.Pinned {
+			apply(func() { p.Archived = a.noteArchived(key, e, roamWts, p.Sessions) })
+		}
 		finish(&p, top)
 	}
 
@@ -372,18 +436,15 @@ func (a *API) ProjectsList(c *gin.Context) {
 	// （详情页各按自身 dir 认领无此去重，于是子项目外层 0、里层 1）。对齐 worktree
 	// joinSessions 的「最长前缀命中」口径。
 	if len(nonGit) > 0 {
-		if cwds == nil {
-			cwds = a.WT.SessionCwds(ctx)
-		}
 		tops := make([][]projectSession, len(nonGit))
 		for _, s := range sessions {
 			if claimed[s.Name] {
 				continue
 			}
 			best, bestLen := -1, -1
-			for i, ng := range nonGit {
-				for _, c := range cwds[s.Name] {
-					if (c == ng.e.Dir || strings.HasPrefix(c, ng.e.Dir+string(filepath.Separator))) && len(ng.e.Dir) > bestLen {
+			if an := ann[s.Name]; an != nil && !an.RepoUnavailable {
+				for i, ng := range nonGit {
+					if (an.Home == ng.e.Dir || strings.HasPrefix(an.Home, ng.e.Dir+string(filepath.Separator))) && len(ng.e.Dir) > bestLen {
 						best, bestLen = i, len(ng.e.Dir)
 					}
 				}
@@ -430,18 +491,12 @@ func (a *API) ProjectsList(c *gin.Context) {
 
 	if sessionProject != "" {
 		if !selectedFound {
-			c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "PROJECT_NOT_FOUND"}})
-			return
+			return http.StatusNotFound, gin.H{"error": gin.H{"code": "PROJECT_NOT_FOUND"}}, false
 		}
 		sort.Slice(selectedSessions, func(i, j int) bool { return selectedSessions[i].Name < selectedSessions[j].Name })
-		c.JSON(http.StatusOK, gin.H{"data": gin.H{"projectId": sessionProject, "sessions": selectedSessions}})
-		return
+		return http.StatusOK, gin.H{"data": gin.H{"projectId": sessionProject, "sessions": selectedSessions}}, false
 	}
-	resp := gin.H{"data": gin.H{"projects": list, "loose": loose}}
-	projRespMu.Lock()
-	projResp, projRespAt = resp, time.Now()
-	projRespMu.Unlock()
-	c.JSON(http.StatusOK, resp)
+	return http.StatusOK, gin.H{"data": gin.H{"projects": list, "loose": loose}}, complete
 }
 
 // ProjectCreate POST /projects {dir, displayName?}
@@ -467,14 +522,14 @@ func (a *API) ProjectCreate(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "PROJECT_PROVISION_CLONE_UNSUPPORTED"}})
 			return
 		}
+		a.projectList.catalogMu.Lock()
 		receipt, err := a.Projects.Provision(c.Request.Context(), b.ProvisionKey, b.DisplayName, b.BaseDir, b.Dir)
+		a.projectList.invalidateCatalogLocked()
+		a.projectList.catalogMu.Unlock()
 		if err != nil {
 			c.JSON(http.StatusConflict, gin.H{"error": gin.H{"code": strings.SplitN(err.Error(), ":", 2)[0]}})
 			return
 		}
-		projRespMu.Lock()
-		projResp = nil
-		projRespMu.Unlock()
 		c.JSON(http.StatusOK, gin.H{"data": receipt})
 		return
 	}
@@ -524,10 +579,10 @@ func (a *API) ProjectCreate(c *gin.Context) {
 		dir = filepath.Clean(dir)
 		git = false
 	}
+	a.projectList.catalogMu.Lock()
 	key, created := a.Projects.Add(dir, strings.TrimSpace(b.DisplayName))
-	projRespMu.Lock()
-	projResp = nil
-	projRespMu.Unlock()
+	a.projectList.invalidateCatalogLocked()
+	a.projectList.catalogMu.Unlock()
 	// 没新建 = 目录归位到了一个已在册的仓库（多半是它的某个 worktree）：把项目名和归位前的目录
 	// 一起告诉前端，让它说清楚「这是 X 的 worktree，已归到 X 下」，而不是「项目已创建」
 	resp := gin.H{"key": key, "dir": dir, "git": git, "created": created}
@@ -596,14 +651,15 @@ func cloneInto(parent context.Context, url, dir string) error {
 // 纯台账操作：从项目列表移除，不动目录/worktree/会话；有会话在跑的仓库
 // 下次聚合会被发现通道重新记入（这是特性——项目列表反映实况）。
 func (a *API) ProjectDelete(c *gin.Context) {
+	a.projectList.catalogMu.Lock()
 	if _, ok := a.Projects.Dir(c.Param("key")); !ok {
+		a.projectList.catalogMu.Unlock()
 		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "UNKNOWN_PROJECT"}})
 		return
 	}
 	a.Projects.Remove(c.Param("key"))
-	projRespMu.Lock()
-	projResp = nil
-	projRespMu.Unlock()
+	a.projectList.invalidateCatalogLocked()
+	a.projectList.catalogMu.Unlock()
 	c.JSON(http.StatusOK, gin.H{"data": gin.H{"ok": true}})
 }
 
@@ -644,6 +700,7 @@ func (a *API) ProjectPrefs(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_REQUEST"}})
 		return
 	}
+	a.projectList.catalogMu.Lock()
 	ok := a.Projects.SetPrefs(c.Param("key"), func(p *project.Prefs) {
 		if b.Pinned != nil {
 			p.Pinned = *b.Pinned
@@ -658,13 +715,14 @@ func (a *API) ProjectPrefs(c *gin.Context) {
 			p.DefaultBase = *b.DefaultBase
 		}
 	})
+	if ok {
+		a.projectList.invalidateCatalogLocked()
+	}
+	a.projectList.catalogMu.Unlock()
 	if !ok {
 		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "UNKNOWN_PROJECT"}})
 		return
 	}
-	projRespMu.Lock()
-	projResp = nil // 偏好变更立即反映到下一次列表
-	projRespMu.Unlock()
 	c.JSON(http.StatusOK, gin.H{"data": gin.H{"ok": true}})
 }
 

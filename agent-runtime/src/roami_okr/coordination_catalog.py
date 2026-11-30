@@ -57,7 +57,7 @@ def operation(tool):
             "Read swarm_connector_batch first: confirmed is already committed even after revision advances. "
             "CONNECTOR_BATCH_ALREADY_CONFIRMED_REQUEST_CONFLICT rejects this request, not the old fact; "
             "read the original receipt and never describe it as discarded. Do not supply operationKey. "
-            "Saving definitions, collection, sync and publication are unavailable in this batch."
+            "Use this operation for those records only. Publication uses separate registered operations."
         )
     elif tool.name == "swarm_memory_write":
         description = (
@@ -95,7 +95,8 @@ def operation(tool):
     elif tool.name == "swarm_inbox_read":
         description = (
             "Read pending group messages. A coordinated reply may use replyTo only for an entry "
-            "with inCurrentBatch=true. Other entries may inform planning. An inbox read does not "
+            "with inCurrentBatch=true or canRecoverReply=true. Recovery applies only to the same current "
+            "member run from a finished original Main batch. Other entries may inform planning. An inbox read does not "
             "handle a delivery or change its batch."
         )
     elif tool.name == "swarm_post":
@@ -103,7 +104,7 @@ def operation(tool):
         description = (
             "Post as the original Main in this batch's group. progress is discussion only. "
             "question requires a selected recipientMemberId. For a reply, use replyTo from an "
-            "inCurrentBatch=true entry in swarm_inbox_read. Preserve messageKey through retries. "
+            "inCurrentBatch=true or canRecoverReply=true entry in swarm_inbox_read. Preserve messageKey through retries. "
             "This does not inject terminal input, "
             "dispatch tasks or create another Main wake."
         )

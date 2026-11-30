@@ -1,0 +1,37 @@
+import { api } from '../../../api'
+import { nodeApi } from '../../cluster/node-url'
+import { matchesSwarmProject, type SwarmLogo, type SwarmSnapshot, type SwarmState } from '../../swarm/swarm-protocol'
+import type { OkrOverview } from './okr-workspace'
+
+export type ProjectSwarm = { projectId: string; id: string; name: string; logo?: SwarmLogo; state: SwarmState; pending: number }
+export const SWARM_PROFILE_CHANGED = 'roami:swarm-profile-changed'
+
+const pending = new Map<string, Promise<OkrOverview[]>>()
+export function loadOkrDirectory(): Promise<OkrOverview[]> {
+  const scope = nodeApi('/okr')
+  let request = pending.get(scope)
+  if (!request) {
+    const abort = new AbortController(), timeout = setTimeout(() => abort.abort(), 15000)
+    request = api('GET', '/okr', undefined, { signal: abort.signal })
+      .then(value => {
+        if (!Array.isArray(value?.data)) throw new Error('OKR_DIRECTORY_UNAVAILABLE')
+        return value.data as OkrOverview[]
+      })
+      .finally(() => { clearTimeout(timeout); pending.delete(scope) })
+    pending.set(scope, request)
+  }
+  return request
+}
+
+export function projectSwarmDirectory(okrs: OkrOverview[], swarms: SwarmSnapshot[]): ProjectSwarm[] {
+  const teams = new Map(swarms.filter(team => !team.archived).map(team => [team.id, team]))
+  return okrs.flatMap(okr => {
+    const team = okr.swarm && teams.get(okr.swarm)
+    if (!team || !matchesSwarmProject(team, okr.projectId)) return []
+    const current = team.currentWorkIds === undefined ? undefined : new Set(team.currentWorkIds)
+    const pending = team.work.filter(item =>
+      (!current || current.has(item.id)) && ['blocked', 'waiting_user', 'failed', 'unknown'].includes(item.state),
+    ).length
+    return [{ projectId: okr.projectId, id: team.id, name: team.name, logo: team.logo, state: team.state, pending }]
+  })
+}

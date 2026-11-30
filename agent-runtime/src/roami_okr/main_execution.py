@@ -15,18 +15,26 @@ from roami_agent.executors.targets import TargetDirectory
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import now_ms
 from roami_agent.protocol.serialization import encoded
-from roami_agent.storage.database import event, row
+from roami_agent.storage.database import event, row, rows
 from roami_agent.storage.swarm_repository import receipt
 from roami_agent.storage.transcript_repository import owned
 from roami_okr.intake import assert_project_main
-from roami_okr.main_model_selection import main_model_selection_status, pending_model_selection
+from roami_okr.main_model_selection import (
+    expedite_route_retry,
+    main_model_selection_status,
+    pending_model_selection,
+)
 from roami_okr.main_review_model import main_review_route
 from roami_okr.native_main import NativeMain
-from roami_okr.settled_route_recovery import recover_route_wait, recovery_candidates
+from roami_okr.settled_route_recovery import (
+    current_provider_route_wait,
+    recover_route_wait,
+    recovery_candidates,
+)
 
 log = logging.getLogger(__name__)
 MAIN_LAUNCH_KEY = re.compile(
-    r"project-main:([a-f0-9]{32}):[a-f0-9]{24}(?::retry-[1-9][0-9]{0,18})?"
+    r"project-main:([a-f0-9]{32}):[a-f0-9]{24}(?::retry-([1-9][0-9]{0,18}))?"
 )
 
 
@@ -42,6 +50,20 @@ def main_binding(db, owner, cid):
         "WHERE p.owner_id=? AND p.conversation_id=? ORDER BY p.generation DESC LIMIT 1",
         (owner, cid),
     )
+
+
+def project_main_session_ids(db, owner, swarm):
+    return [
+        item["session_id"]
+        for item in rows(
+            db,
+            "SELECT p.session_id FROM project_okr_main_providers p JOIN project_okr_mains m "
+            "ON m.owner_id=p.owner_id AND m.project_id=p.project_id "
+            "AND m.conversation_id=p.conversation_id "
+            "WHERE m.owner_id=? AND m.project_id=? AND m.conversation_id=?",
+            (owner, swarm["target"].get("projectId"), swarm["mainConversationId"]),
+        )
+    ]
 
 
 def require_project_provider_available(db, session_id, provider_id):
@@ -133,11 +155,11 @@ class MainExecutions:
         workspace = await TargetDirectory(self.settings).project_workspace(project)
         proof = await self.executor.command("prepared", "--key", spec["preparedLaunchKey"])
         validate_prepared_member(spec, proof, workspace["directory"])
-        original = recovery = source_turn = None
+        original = recovery = provider_turn = None
         if provider_source or spec.get("recoverFromLaunchKey"):
             original = await self.db.call(lambda db: main_binding(db, owner, cid))
         if provider_source:
-            source_turn = await self.provider_recovery(original, spec, proof)
+            provider_turn = await self.provider_recovery(original, spec, proof)
         elif proof.get("recoveredFrom"):
             raise DomainError("PROJECT_MAIN_PROVIDER_RECOVERY_UNCONFIRMED", 409)
         elif spec.get("recoverFromLaunchKey"):
@@ -164,13 +186,21 @@ class MainExecutions:
                     raise DomainError("PROJECT_MAIN_GENERATION_CHANGED", 409)
                 if current and (not (recovery or provider_source) or original != current):
                     raise DomainError("PROJECT_MAIN_REPLACEMENT_REQUIRES_STOP", 409)
-                if source_turn and not row(
-                    db,
-                    "SELECT id FROM turns WHERE id=? AND conversation_id=? AND branch_id=? "
-                    "AND state IN ('completed','failed','interrupted','cancelled')",
-                    (source_turn, cid, conversation["active_branch_id"]),
-                ):
-                    raise DomainError("PROJECT_MAIN_PROVIDER_RECOVERY_UNCONFIRMED", 409)
+                resume_route_wait = False
+                if provider_turn:
+                    source_turn, retry_generation, result = provider_turn
+                    terminal = row(
+                        db,
+                        "SELECT id FROM turns WHERE id=? AND conversation_id=? AND branch_id=? "
+                        "AND state IN ('completed','failed','interrupted','cancelled')",
+                        (source_turn, cid, conversation["active_branch_id"]),
+                    )
+                    if not terminal:
+                        resume_route_wait = current_provider_route_wait(
+                            db, conversation, source_turn, retry_generation, result
+                        )
+                        if not resume_route_wait:
+                            raise DomainError("PROJECT_MAIN_PROVIDER_RECOVERY_UNCONFIRMED", 409)
                 if recovery is not None:
                     turn_id, refusal = recovery
                     if not row(
@@ -214,6 +244,8 @@ class MainExecutions:
                         now_ms(),
                     ),
                 )
+                if resume_route_wait:
+                    expedite_route_retry(db, current)
                 result = main_configuration(db, owner, cid)
                 details = {**result}
                 if recovery:
@@ -278,7 +310,7 @@ class MainExecutions:
             or result.get("outcomeKnown") is not True
         ):
             raise DomainError("PROJECT_MAIN_PROVIDER_RECOVERY_UNCONFIRMED", 409)
-        return launch[1] if launch else None
+        return (launch[1], int(launch[2] or 0) + 1, result) if launch else None
 
     async def context_rejection(self, original, spec, directory):
         key = spec["recoverFromLaunchKey"]

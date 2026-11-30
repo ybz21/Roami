@@ -12,6 +12,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/ybz21/Roami/internal/sessionbackend"
+	"github.com/ybz21/Roami/internal/sessionstore"
 )
 
 func nativeSessionIdentity(hostID, sessionID string) string {
@@ -20,6 +21,71 @@ func nativeSessionIdentity(hostID, sessionID string) string {
 
 func isNativeIdentity(identity string) bool {
 	return strings.HasPrefix(identity, "native:")
+}
+
+func (a *API) resolveSessionIdentity(ctx context.Context, name string) (string, error) {
+	if st, ok := a.nativeSession(ctx, name); ok {
+		return nativeSessionIdentity(st.HostInstanceID, st.SessionID), nil
+	}
+	return lifecycleRuntime(ctx).SessionIdentity(name)
+}
+
+func (a *API) submitNativeText(ctx context.Context, name, payload string, enter bool) error {
+	if a.NativeBackend == nil {
+		return fmt.Errorf("native terminal backend unavailable")
+	}
+	subCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	_, err := a.NativeBackend.Submit(subCtx, sessionbackend.Target{SessionID: name}, sessionbackend.SubmitReq{
+		RequestID:      "api-" + uuid.NewString(),
+		Payload:        payload,
+		SubmitEnter:    enter,
+		BracketedPaste: false,
+	})
+	return err
+}
+
+func (a *API) forkNativeSession(ctx context.Context, parent, label, dir string) (string, error) {
+	if a.NativeBackend == nil {
+		return "", fmt.Errorf("native terminal backend unavailable")
+	}
+	dir = strings.TrimSpace(dir)
+	if dir == "" {
+		if st, ok := a.nativeSession(ctx, parent); ok && strings.TrimSpace(st.Cwd) != "" {
+			dir = strings.TrimSpace(st.Cwd)
+		} else if home := a.WT.SessionHome(parent); home != "" {
+			dir = home
+		}
+	}
+	createCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+	ref, err := a.NativeBackend.Create(createCtx, sessionbackend.CreateSpec{
+		Label:      strings.TrimSpace(label),
+		Dir:        dir,
+		LoginShell: true,
+	})
+	if err != nil {
+		return "", err
+	}
+	rt := lifecycleRuntime(ctx)
+	meta := sessmeta.New(rt.HomeDir)
+	meta.DataDir = rt.DataDir
+	_ = meta.Put(sessmeta.Row{
+		Session:        ref.SessionID,
+		Label:          strings.TrimSpace(label),
+		Parent:         parent,
+		CreatedBy:      "fork",
+		InitialCwd:     dir,
+		Backend:        string(sessionbackend.BackendNative),
+		HostInstanceID: ref.HostInstanceID,
+	})
+	if dir != "" {
+		if repo, err := a.WT.ResolveRepo(ctx, dir); err == nil {
+			_ = meta.SetHome(ref.SessionID, dir, repo.Root)
+		}
+		a.WT.BindSessionHome(ref.SessionID, dir)
+	}
+	return ref.SessionID, nil
 }
 
 func (a *API) nativeSession(ctx context.Context, name string) (sessionbackend.SessionState, bool) {
@@ -36,14 +102,19 @@ func (a *API) nativeSession(ctx context.Context, name string) (sessionbackend.Se
 }
 
 func (a *API) listNativeSummaries(ctx context.Context) []sessionbackend.SessionSummary {
+	rows, _ := a.observeNativeSummaries(ctx)
+	return rows
+}
+
+func (a *API) observeNativeSummaries(ctx context.Context) ([]sessionbackend.SessionSummary, error) {
 	if a.NativeBackend == nil {
-		return nil
+		return nil, nil
 	}
 	listCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	rows, err := a.NativeBackend.List(listCtx)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	out := make([]sessionbackend.SessionSummary, 0, len(rows))
 	for _, r := range rows {
@@ -51,13 +122,49 @@ func (a *API) listNativeSummaries(ctx context.Context) []sessionbackend.SessionS
 			out = append(out, r)
 		}
 	}
-	return out
+	return out, nil
 }
 
-// mergeNativeSessionsJSON merges native roami-sessiond sessions into /api/sessions JSON output
+func (a *API) nativeAgentPanes(ctx context.Context, rows []sessionbackend.SessionSummary) []sessionPane {
+	var panes []sessionPane
+	for _, row := range rows {
+		if row.Status != sessionbackend.StatusAlive {
+			continue
+		}
+		pid := row.PID
+		if pid == 0 {
+			// Older hosts report the active pane PID through Observe.
+			st, ok := a.nativeSession(ctx, row.ID)
+			if !ok || st.HostInstanceID != row.HostInstanceID || st.Status != sessionbackend.StatusAlive {
+				continue
+			}
+			pid = st.PID
+		}
+		panes = append(panes, sessionPane{session: row.ID, pid: pid, active: true})
+	}
+	return panes
+}
+
+func (a *API) captureAgentScreen(ctx context.Context, name string, lines int, native bool) string {
+	if !native {
+		return sessionCapture(name, lines)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	result, err := a.NativeBackend.Capture(ctx, sessionbackend.Target{SessionID: name}, sessionbackend.CaptureOpts{Lines: lines})
+	if err != nil {
+		return ""
+	}
+	return result.Text
+}
+
+// mergeNativeSessionsJSON merges native roami-term sessions into /api/sessions JSON output
 // (supporting both flat array and tree=1 format) without disturbing tmux rows.
 func (a *API) mergeNativeSessionsJSON(ctx context.Context, raw []byte) []byte {
-	nativeRows := a.listNativeSummaries(ctx)
+	return mergeNativeSessionRows(raw, a.listNativeSummaries(ctx))
+}
+
+func mergeNativeSessionRows(raw []byte, nativeRows []sessionbackend.SessionSummary) []byte {
 	if len(nativeRows) == 0 {
 		return raw
 	}
@@ -129,6 +236,8 @@ func nativeKeyBytes(key string) ([]byte, bool) {
 		return []byte("\x1b"), true
 	case "Tab":
 		return []byte("\t"), true
+	case "BTab":
+		return []byte("\x1b[Z"), true
 	case "BSpace":
 		return []byte{0x7f}, true
 	case "Space":

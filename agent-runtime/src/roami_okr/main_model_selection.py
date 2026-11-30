@@ -42,6 +42,35 @@ def main_model_selection_status(job):
     return result
 
 
+def expedite_route_retry(db, binding):
+    ready_at = now_ms()
+    db.execute(
+        "UPDATE jobs SET available_ms=? WHERE id IN ("
+        "SELECT j.id FROM jobs j JOIN turns t ON t.id=j.aggregate_id "
+        "JOIN conversations c ON c.id=t.conversation_id AND c.active_branch_id=t.branch_id "
+        "JOIN swarm_coordination_batches b ON b.turn_id=t.id "
+        "JOIN swarm_groups g ON g.id=b.swarm_id AND g.conversation_id=c.id "
+        "JOIN swarm_goal_delegations d ON d.id=b.delegation_id AND d.swarm_id=g.id "
+        "JOIN events e ON e.id=(SELECT MAX(id) FROM events WHERE kind='turn.deferred' "
+        "AND turn_id=t.id) "
+        "WHERE c.owner_id=? AND c.id=? AND c.deleted_ms IS NULL "
+        "AND g.owner_id=c.owner_id AND g.scope_project_id=? AND g.paused=0 AND g.archived=0 "
+        "AND d.revoked_ms IS NULL AND t.trigger_kind='continuation' AND t.state='queued' "
+        "AND j.kind='turn.run' AND j.state='queued' AND j.available_ms>? "
+        "AND json_extract(j.payload_json,'$.coordinationBatchId')=b.id "
+        "AND j.attempts=json_extract(j.payload_json,'$.nativeRouteRetry') AND j.attempts>0 "
+        "AND j.attempts=json_extract(e.payload_json,'$.retryGeneration') "
+        "AND j.available_ms=json_extract(e.payload_json,'$.retryAtMs'))",
+        (
+            ready_at,
+            binding["owner_id"],
+            binding["conversation_id"],
+            binding["project_id"],
+            ready_at,
+        ),
+    )
+
+
 class MainModelSelections:
     def __init__(self, executions, wakeup):
         self.executions = executions
@@ -153,6 +182,7 @@ class MainModelSelections:
             "UPDATE project_okr_main_providers SET model=? WHERE launch_key=?",
             (selected["model"], current["launch_key"]),
         )
+        expedite_route_retry(db, current)
         value.pop("reason", None)
         db.execute(
             "UPDATE jobs SET state='done',payload_json=? WHERE id=?",

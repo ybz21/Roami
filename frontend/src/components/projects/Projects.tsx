@@ -12,7 +12,7 @@ import { useSettingsDraft } from '../settings/settings-draft'
 import { useNativeSessionList } from '../sessions/native-session-list'
 import { closeSession, sendSessionPrompt, sessionActionError } from '../sessions/session-actions'
 import { refreshSessionLists } from '../sessions/native-session-list'
-import { mergeProjectSessions, mergeWorktreeSessions } from './project-list/project-sessions'
+import { independentProjectSessions, mergeProjectSessions, mergeWorktreeSessions } from './project-list/project-sessions'
 import { nativeSessionId, nativeSessionRecord } from '../sessions/session-record'
 import { useRegisteredAgents } from '../../agent-registry'
 import { agentName, useAgentKinds, type AgentKind } from '../../agent-kind'
@@ -54,12 +54,12 @@ import { NeedsQueue, WorkbenchHead, buildNeedCards, NEEDS_CSS } from './project-
 import { ActivityRail, useRecentActivity, RAIL_CSS } from './project-list/activity-rail'
 import { SessionActivity, SESSION_ACTIVITY_CSS } from './project-list/session-activity'
 import { ProjectCard, CARD_CSS } from './project-list/project-card'
-import { useSwarmProjection, swarmProjectMatches } from './project-list/swarm-projection'
 import FileBrowser from '../files/FileBrowser'
 import { AgentLogo, ArchiveIcon, ArrowDown, ArrowUp, CheckIcon, ChevronDown, CloseIcon, DiffIcon, ForkIcon, MergeIcon, PlayIcon, PlusIcon, PushIcon, SwarmIcon, TerminalIcon, TrashIcon, WarnIcon, WindowsIcon } from '../../icons'
 import { BranchIcon } from '../git/parts'
 import { getHashParams } from '../../route-hash'
-import { projectPath } from './okr/okr-workspace'
+import { projectPath, projectSwarmPath } from './okr/okr-workspace'
+import type { ProjectSwarm } from './okr/okr-directory'
 import { lazyRetry } from '../lazy-retry'
 import { canCleanupMergedWorktree, MergedWorktreeCleanupButton, useMergedWorktreeCleanup } from './merged-worktree-cleanup'
 
@@ -309,7 +309,7 @@ export function Lifec({ done, cur }: { done: number; cur?: number }) {
   )
 }
 
-export default function Projects({ openTerm, closeTerm, initialKey, activeTerm }: { openTerm: (n: string) => void; closeTerm: (n: string) => void; initialKey?: string; activeTerm?: string | null }) {
+export default function Projects({ openTerm, closeTerm, initialKey, activeTerm, projectSwarms, managedSwarmSessions }: { openTerm: (n: string) => void; closeTerm: (n: string) => void; initialKey?: string; activeTerm?: string | null; projectSwarms?: ProjectSwarm[] | null; managedSwarmSessions?: ReadonlySet<string> }) {
   const [data, setData] = useState<{ projects: Proj[]; loose: ProjSession[] }>({ projects: [], loose: [] })
   const [loaded, setLoaded] = useState(false)
   const native = useNativeSessionList()
@@ -340,8 +340,8 @@ export default function Projects({ openTerm, closeTerm, initialKey, activeTerm }
     <>
       <style>{PRJ_CSS + NEEDS_CSS + CARD_CSS + RAIL_CSS + SESSION_ACTIVITY_CSS}</style>
       {initialKey
-        ? <ProjectHome proj={displayed.projects.find((x) => x.key === initialKey)} allProjects={displayed.projects} loaded={loaded} openTerm={openTerm} closeTerm={closeTerm} refresh={load} activeTerm={activeTerm} />
-        : <ProjectList data={displayed} loaded={loaded} openTerm={openTerm} refresh={load} />}
+        ? <ProjectHome proj={displayed.projects.find((x) => x.key === initialKey)} allProjects={displayed.projects} loaded={loaded} openTerm={openTerm} closeTerm={closeTerm} refresh={load} activeTerm={activeTerm} swarm={projectSwarms?.find(team => team.projectId === initialKey)} swarmDirectoryReady={projectSwarms != null} managedSwarmSessions={managedSwarmSessions} />
+        : <ProjectList data={displayed} loaded={loaded} openTerm={openTerm} refresh={load} projectSwarms={projectSwarms} managedSwarmSessions={managedSwarmSessions} />}
     </>
   )
 }
@@ -457,9 +457,11 @@ export function NewProjectModal({ open, onClose, onCreated, inline = false }: { 
 // ①问候+状态条 ②「需要你」行动条 ③工具条(sticky) ④项目卡栅格 ⑤安静/散会话 ⑥最近活动轨
 // 数据只有一条 GET /projects（+ /swarms 投影、/activity 右轨）——绿点/黄点/agent 品牌标
 // 后端一趟进程树扫描就算好了，前端不再逐会话探测（18 §9）。
-function ProjectList({ data, loaded, openTerm, refresh }: {
+function ProjectList({ data: source, loaded, openTerm, refresh, projectSwarms, managedSwarmSessions }: {
   data: { projects: Proj[]; loose: ProjSession[]; overview: OverviewItem[] | null }; loaded: boolean
   openTerm: (n: string) => void; refresh: () => void
+  projectSwarms?: ProjectSwarm[] | null
+  managedSwarmSessions?: ReadonlySet<string>
 }) {
   const { t } = useI18n()
   const [newOpen, setNewOpen] = useState(false)
@@ -471,7 +473,20 @@ function ProjectList({ data, loaded, openTerm, refresh }: {
   })
   const changeSort = (v: ProjSort) => { setSortBy(v); try { localStorage.setItem(SORT_KEY, v) } catch {} }
 
-  const swarms = useSwarmProjection(data.projects)
+  const projectTeams = useMemo(() => new Map(projectSwarms?.map(team => [team.projectId, team])), [projectSwarms])
+  const data = useMemo(() => {
+    if (!managedSwarmSessions?.size) return source
+    const managedProjects = new Set(source.overview?.filter(item => managedSwarmSessions.has(item.name)).map(item => item.projectKey))
+    return {
+      ...source,
+      projects: source.projects.map(project => managedProjects.has(project.key)
+        || project.top?.some(item => managedSwarmSessions.has(item.name))
+        || project.needs?.some(item => managedSwarmSessions.has(item.name))
+        ? independentProjectSessions(project, managedSwarmSessions, source.overview)
+        : project),
+      overview: source.overview?.filter(item => !managedSwarmSessions.has(item.name)) ?? null,
+    }
+  }, [source, managedSwarmSessions])
   const acts = useRecentActivity(data.projects)
 
   // 搜索 + 筛选（14 §6.1）：项目一多，「哪些还欠着事」比「一共有几个」有用得多
@@ -482,7 +497,7 @@ function ProjectList({ data, loaded, openTerm, refresh }: {
   const searchRef = useRef<InputRef>(null)
   const [filter, setFilter] = useViewState<ProjFilter>('projects.filter', 'all')
 
-  const needsOf = (p: Proj) => projNeeds(p, swarms)
+  const needsOf = (p: Proj) => projNeeds(p, projectTeams.get(p.key))
   // 排序：置顶恒在最前；需要你(默认) / 名称(稳定) / 创建时间 / 最近活跃
   const sorted = useMemo(() => [...data.projects].sort((a, b) => {
     if (a.pinned !== b.pinned) return a.pinned ? -1 : 1
@@ -490,7 +505,7 @@ function ProjectList({ data, loaded, openTerm, refresh }: {
     if (sortBy === 'active') return (b.lastActivity || 0) - (a.lastActivity || 0)
     if (sortBy === 'needs') return (needsOf(b) - needsOf(a)) || ((b.lastActivity || 0) - (a.lastActivity || 0))
     return a.name.localeCompare(b.name)
-  }), [data.projects, sortBy, swarms])
+  }), [data.projects, sortBy, projectTeams])
 
   const counts = useMemo(() => ({
     needs: data.projects.filter((p) => needsOf(p) > 0).length,
@@ -498,7 +513,7 @@ function ProjectList({ data, loaded, openTerm, refresh }: {
     active: data.projects.filter((p) => p.sessions > 0).length,
     unfinished: data.projects.filter((p) => p.unfinished > 0).length,
     all: data.projects.length,
-  }), [data.projects, swarms])
+  }), [data.projects, projectTeams])
   const visible = useMemo(() => {
     const kw = q.trim().toLowerCase()
     return sorted.filter((p) => {
@@ -509,7 +524,7 @@ function ProjectList({ data, loaded, openTerm, refresh }: {
       if (!kw) return true
       return p.name.toLowerCase().includes(kw) || p.dir.toLowerCase().includes(kw)
     })
-  }, [sorted, q, filter, swarms])
+  }, [sorted, q, filter, projectTeams])
   // 「需要你」筛选下一个项目都没有时自动退回「活跃」：空列表不是答案，是死路
   useEffect(() => {
     if (filter === 'needs' && loaded && counts.needs === 0 && counts.all > 0) setFilter('active')
@@ -528,16 +543,19 @@ function ProjectList({ data, loaded, openTerm, refresh }: {
 
   // 行动队列与状态条：跨项目，不吃搜索/筛选（它们只作用于下面的栅格）
   const goProject = (key: string) => { location.hash = '#/projects/' + encodeURIComponent(key) }
-  const goSwarm = (name: string) => { location.hash = '#/swarm/' + encodeURIComponent(name) }
+  const goSwarm = (projectId: string) => {
+    const query = getHashParams().toString()
+    location.hash = '#/' + projectSwarmPath(projectId) + (query ? '?' + query : '')
+  }
   const cards = useMemo(
-    () => buildNeedCards(data.projects, swarms, t, { openTerm, goProject, goSwarm }),
-    [data.projects, swarms, t])
+    () => buildNeedCards(data.projects, projectTeams, t, { openTerm, goProject, goSwarm }),
+    [data.projects, projectTeams, t, openTerm])
   // 计数走后端的全量字段：top 只有三行，拿它数会漏掉第 4 个以后的会话（#186 的账）
   const stats = {
     running: data.overview ? data.overview.filter((item) => item.running).length : data.projects.reduce((n, p) => n + runningCount(p), 0),
     waiting: data.overview ? data.overview.filter((item) => item.waiting).length : data.projects.reduce((n, p) => n + waitingCount(p), 0),
     unfinished: data.projects.reduce((n, p) => n + (p.unfinished || 0), 0),
-    swarms: swarms.length,
+    swarms: data.projects.filter(project => projectTeams.has(project.key)).length,
   }
   const lastAt = data.projects.reduce((n, p) => Math.max(n, p.lastActivity || 0), 0)
 
@@ -555,7 +573,7 @@ function ProjectList({ data, loaded, openTerm, refresh }: {
   }
 
   const card = (p: Proj, i: number) => (
-    <ProjectCard key={p.key} p={p} swarms={swarms} index={i} openTerm={openTerm} refresh={refresh} />
+    <ProjectCard key={p.key} p={p} projectSwarm={projectTeams.get(p.key)} index={i} openTerm={openTerm} refresh={refresh} />
   )
 
   return (
@@ -818,8 +836,11 @@ function FinishModal({ w, base, onClose, onDone, onRevive }: {
 }
 
 // ── P2 项目主页：头部 + composer(hero) + 任务流/Worktree/编队/活动 ──
-function ProjectHome({ proj, allProjects, loaded, openTerm, closeTerm, refresh, activeTerm }: {
+function ProjectHome({ proj, allProjects, loaded, openTerm, closeTerm, refresh, activeTerm, swarm, swarmDirectoryReady, managedSwarmSessions }: {
   activeTerm?: string | null
+  swarm?: ProjectSwarm
+  swarmDirectoryReady: boolean
+  managedSwarmSessions?: ReadonlySet<string>
   proj?: Proj; allProjects: Proj[]; loaded: boolean; openTerm: (n: string) => void; closeTerm: (n: string) => void; refresh: () => void
 }) {
   const { t } = useI18n()
@@ -840,7 +861,9 @@ function ProjectHome({ proj, allProjects, loaded, openTerm, closeTerm, refresh, 
   const cliKinds = ['shell', ...agents.map(agent => agent.kind)]
   const [races, setRaces] = useState<any[]>([])
   const swarmScope = nodeApi('/agent/swarms')
-  const [swarms, setSwarms] = useState<SwarmSnapshot[]>([])
+  const [unboundGroups, setUnboundGroups] = useState<SwarmSnapshot[]>([])
+  const swarms = useMemo(() => swarm ? [] : unboundGroups.filter(group => group.target.projectId === proj?.key), [swarm, unboundGroups, proj?.key])
+  const canCreateSwarm = swarmDirectoryReady && !swarm
   const [swarmOpen, setSwarmOpen] = useState(false)
   // 「＋ 开始」的主动作：回到 composer 并聚焦——这一页最主要的事就是在这儿描述需求
   const composerRef = useRef<HTMLDivElement>(null)
@@ -959,15 +982,15 @@ function ProjectHome({ proj, allProjects, loaded, openTerm, closeTerm, refresh, 
   const mine = useMemo(() => [...cliMine, ...native.value.filter(session => session.projectId === proj?.key).map(session => {
     const record = nativeSessionRecord(session)
     return { ...record, last_activity: record.lastActivity }
-  })].sort((a, b) => (b.last_activity || 0) - (a.last_activity || 0) || a.name.localeCompare(b.name)), [cliMine, native.value, proj?.key])
+  })].filter(session => !managedSwarmSessions?.has(session.name))
+    .sort((a, b) => (b.last_activity || 0) - (a.last_activity || 0) || a.name.localeCompare(b.name)), [cliMine, native.value, proj?.key, swarm])
   usePageEffect(() => {
-    if (!isGit) return
+    if (!isGit || swarm || !proj?.key) return
     return pollWhileVisible(async signal => {
       const groups = await loadSwarmDirectory()
-      const matching = groups.filter(group => !group.archived && swarmProjectMatches(group.target, { key: proj?.key, dir }))
-      if (!signal.aborted) setSwarms(matching)
+      if (!signal.aborted) setUnboundGroups(groups.filter(group => !group.archived && group.target.projectId === proj.key))
     }, 10000).stop
-  }, [isGit, dir, proj?.key, swarmScope])
+  }, [isGit, proj?.key, swarmScope, swarm?.id])
   const swarmMap = useMemo(() => {
     const members: Record<string, { swarm: string }> = {}
     for (const group of swarms) for (const work of group.work) {
@@ -1264,6 +1287,7 @@ function ProjectHome({ proj, allProjects, loaded, openTerm, closeTerm, refresh, 
       {label}{n !== undefined && n > 0 && <span className="n">{n}</span>}
     </button>
   )
+  const projectQuery = getHashParams().toString()
 
   return (
     // 这里**不能**加 overflow:auto——任何非 visible 的祖先都会成为 sticky 的
@@ -1304,7 +1328,7 @@ function ProjectHome({ proj, allProjects, loaded, openTerm, closeTerm, refresh, 
             menu={{ items: [
               { key: 'shell', label: t('project.shell'), onClick: newShell },
               ...(isGit ? [
-                { key: 'swarm', label: t('project.newSwarm'), onClick: () => setSwarmOpen(true) },
+                ...(canCreateSwarm ? [{ key: 'swarm', label: t('project.newSwarm'), onClick: () => setSwarmOpen(true) }] : []),
                 { key: 'race', label: t('project.newRace'), onClick: () => setRaceOpen(true) },
               ] : []),
             ] }}>
@@ -1321,6 +1345,7 @@ function ProjectHome({ proj, allProjects, loaded, openTerm, closeTerm, refresh, 
         {/* Tabs：任务 | Worktree | 编队 | 活动（非 git 只有任务）。同样 sticky，贴在项目头下面 */}
         <div className="prj-tabs prj-in" style={{ animationDelay: '110ms' }}>
           {tabBtn('tasks', t('nav.sessions'), mine.length)}
+          {swarm && <a className="prj-tab" href={'#/' + projectSwarmPath(proj.key) + (projectQuery ? '?' + projectQuery : '')}>{swarm.name}</a>}
           {isGit && tabBtn('wt', 'Worktree', wts.length)}
           {isGit && tabBtn('race', t('project.tab.race'), races.length + swarms.length)}
           {isGit && tabBtn('act', t('project.tab.activity'))}
@@ -1679,8 +1704,8 @@ function ProjectHome({ proj, allProjects, loaded, openTerm, closeTerm, refresh, 
               onClose={() => { setGitOpen(false); setGitAt(null) }} />
           </AdaptivePanel>
           {raceOpen && <RaceCreateModal open={raceOpen} onClose={() => setRaceOpen(false)} onDone={() => { setRaceOpen(false); refresh() }} />}
-          {swarmOpen && (
-            <NewSwarmModal open={swarmOpen} initialDir={dir} lockDir
+          {swarmOpen && canCreateSwarm && (
+            <NewSwarmModal open={swarmOpen} initialDir={dir} projectId={proj.key}
               onClose={() => setSwarmOpen(false)}
               onDone={(n) => { setSwarmOpen(false); refresh(); if (n) location.hash = '#/swarm/' + encodeURIComponent(n) }} />
           )}

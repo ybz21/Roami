@@ -74,7 +74,7 @@ type Config struct {
 	Bind       string
 	TLSEnabled bool
 
-	// NativeSessionBackend mounts the native roami-sessiond WebSocket bridge when configured.
+	// NativeSessionBackend mounts the native roami-term WebSocket bridge when configured.
 	NativeSessionBackend sessionbackend.SessionBackend
 }
 
@@ -239,6 +239,7 @@ func New(cfg Config) *gin.Engine {
 		g.PATCH("/projects/:key/prefs", h.ProjectPrefs)     // 置顶/显示名/默认 agent/base
 		g.GET("/okr", h.ProjectOKROverview)
 		g.GET("/projects/:key/okr", h.ProjectOKRGet)
+		g.GET("/projects/:key/okr/roster", h.ProjectOKRSwarmRoster)
 		g.GET("/projects/:key/okr/dashboard", h.ProjectOKRDashboard)
 		g.GET("/projects/:key/okr/dashboard/document", h.ProjectOKRDashboardDocument)
 		g.GET("/projects/:key/okr/legacy-swarm", h.ProjectOKRLegacySwarm)
@@ -270,6 +271,7 @@ func New(cfg Config) *gin.Engine {
 		g.POST("/sessions/:name/resume", h.SessionResume)
 		g.DELETE("/sessions/:name", h.KillSession)
 		g.GET("/sessions/:name/capture", h.Capture)
+		g.GET("/sessions/:name/logs", hub.LogTail)
 		g.POST("/sessions/:name/keys", h.Keys)                       // 注入原始按键（响应 TUI 选择框）
 		g.POST("/sessions/:name/type", h.SessionType)                // 字面量打字进 pane（终端页语音回填）
 		g.GET("/sessions/:name/cwd", h.SessionCwd)                   // 会话工作目录（文件侧栏定位）

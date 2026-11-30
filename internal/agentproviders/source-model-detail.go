@@ -1,6 +1,7 @@
 package agentproviders
 
 import (
+	"encoding/json"
 	"math"
 	"strconv"
 	"strings"
@@ -22,10 +23,12 @@ type SourceModelDetail struct {
 }
 
 type sourceModelWire struct {
-	ID           string   `json:"id"`
-	Name         string   `json:"name"`
-	Context      int      `json:"context_length"`
-	Parameters   []string `json:"supported_parameters"`
+	ID           string          `json:"id"`
+	Name         string          `json:"name"`
+	Context      int             `json:"context_length"`
+	OwnedBy      json.RawMessage `json:"owned_by"`
+	Metadata     json.RawMessage `json:"meta"`
+	Parameters   []string        `json:"supported_parameters"`
 	Architecture struct {
 		Input  []string `json:"input_modalities"`
 		Output []string `json:"output_modalities"`
@@ -46,6 +49,13 @@ func (m sourceModelWire) detail(id, secret string) SourceModelDetail {
 	}
 	if m.Context > 0 && m.Context <= 100000000 {
 		row.Context = m.Context
+	} else if string(m.OwnedBy) == `"llamacpp"` {
+		var metadata struct {
+			SlotContext int `json:"n_ctx"`
+		}
+		if err := json.Unmarshal(m.Metadata, &metadata); err == nil && metadata.SlotContext > 0 && metadata.SlotContext <= 100000000 {
+			row.Context = metadata.SlotContext
+		}
 	}
 	if m.TopProvider.Output > 0 && m.TopProvider.Output <= 100000000 {
 		row.Output = m.TopProvider.Output

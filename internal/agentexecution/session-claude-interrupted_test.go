@@ -2,8 +2,11 @@ package agentexecution
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -30,6 +33,38 @@ func interruptedClaudeRecords(binding SessionBinding, prompt, turn string, since
 	}
 	records = append(records, record("user", "interrupted", parent, 1, "[Request interrupted by user]"), map[string]any{"type": "cost-state"})
 	return records
+}
+
+func TestClaudeInterruptedEvidenceReadsLongOwnedHistory(t *testing.T) {
+	binding, path, _, prompt := reportFixture(t)
+	since := time.Now().Add(-time.Minute).UnixMilli()
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	encoder := json.NewEncoder(file)
+	history := map[string]any{"type": "file-history-snapshot", "description": strings.Repeat("x", 1<<20)}
+	for range 65 {
+		if err := encoder.Encode(history); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, record := range interruptedClaudeRecords(binding, prompt, "turn", since, true) {
+		if err := encoder.Encode(record); err != nil {
+			t.Fatal(err)
+		}
+	}
+	result, digest, completed := claudeInterruptedEvidence(binding, "turn", workspaceHash(prompt), since)
+	if result == nil || result.ErrorCode != "CLAUDE_SESSION_INTERRUPTED" || len(digest) != 64 || len(completed) != 2 {
+		t.Fatalf("missing scoped interruption after retained history: result=%+v completed=%v", result, completed)
+	}
+	if err := encoder.Encode(map[string]any{"type": "user", "promptId": "new-turn", "sessionId": binding.ProviderID}); err != nil {
+		t.Fatal(err)
+	}
+	if result, _, _ := claudeInterruptedEvidence(binding, "turn", workspaceHash(prompt), since); result != nil {
+		t.Fatal("accepted an interruption before a later input")
+	}
 }
 
 func TestClaudeInterruptedEvidenceRequiresCompleteScopedTerminalWindow(t *testing.T) {
@@ -179,6 +214,47 @@ func TestClaudeInterruptedEvidenceRecognizesBoundImageReadCompanion(t *testing.T
 				}
 			} else if result != nil {
 				t.Fatalf("unproved %s accepted: %+v", mode, result)
+			}
+		})
+	}
+}
+
+func TestClaudeInterruptedEvidenceAcceptsOnlySettledEarlierInlineSkills(t *testing.T) {
+	for _, mode := range []string{"inline", "inline in subdirectory", "missing expansion", "fork result", "foreign expansion"} {
+		t.Run(mode, func(t *testing.T) {
+			binding, path, _, prompt := reportFixture(t)
+			since := time.Now().UnixMilli()
+			history := completionCompanionTrace(binding, "Previous input", since-1000)[:5]
+			history[0]["uuid"] = "previous-root"
+			history[1]["parentUuid"] = "previous-root"
+			switch mode {
+			case "missing expansion":
+				history = history[:4]
+			case "fork result":
+				history[2]["toolUseResult"].(map[string]any)["context"] = "fork"
+			case "foreign expansion":
+				history[4]["sessionId"] = "other"
+			}
+			current := interruptedClaudeRecords(binding, prompt, "turn", since, false)
+			if mode == "inline in subdirectory" {
+				subdir := filepath.Join(binding.Directory, "project-material")
+				if err := os.Mkdir(subdir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				for _, record := range current {
+					if record["cwd"] != nil {
+						record["cwd"] = subdir
+					}
+				}
+			}
+			writeReportRecords(t, path, append(history, current...))
+			result, _, completed := claudeInterruptedEvidence(binding, "turn", workspaceHash(prompt), since)
+			if mode == "inline" || mode == "inline in subdirectory" {
+				if result == nil || len(completed) != 2 || completed["skill-1"] != 0 {
+					t.Fatalf("incorrect current interruption: %+v %+v", result, completed)
+				}
+			} else if result != nil {
+				t.Fatalf("accepted unproved earlier skill: %+v", result)
 			}
 		})
 	}
@@ -389,6 +465,35 @@ func TestClaudeInterruptedProviderRecoveryRevalidatesEvidenceAndExplicitClosure(
 	if _, err := s.providerRecovery(t.Context(), next, source); err == nil {
 		t.Fatal("changed evidence accepted")
 	}
+	source.Lifecycle.EndedIdle = true
+	source.Lifecycle.Model = "free"
+	first, second := "00000000-0000-4000-8000-000000000090", "00000000-0000-4000-8000-000000000091"
+	local := append(records[:len(records)-1:len(records)-1],
+		map[string]any{"type": "system", "subtype": "local_command", "uuid": first, "sessionId": binding.ProviderID, "cwd": binding.Directory, "content": "<command-name>/model</command-name>\n <command-message>model</command-message>\n <command-args></command-args>"},
+		map[string]any{"type": "system", "subtype": "local_command", "uuid": second, "parentUuid": first, "sessionId": binding.ProviderID, "cwd": binding.Directory, "content": "<local-command-stdout>Kept model as `free`</local-command-stdout>", "commandRun": map[string]string{"command": "model", "args": ""}},
+	)
+	parent := second
+	for index, content := range []string{claudeLocalCommandCaveat, "<command-name>/exit</command-name>\n <command-message>exit</command-message>\n <command-args></command-args>", "<local-command-stdout>Bye!</local-command-stdout>"} {
+		id := fmt.Sprintf("00000000-0000-4000-8000-%012d", 92+index)
+		local = append(local, map[string]any{"type": "user", "uuid": id, "parentUuid": parent, "sessionId": binding.ProviderID, "cwd": binding.Directory, "promptId": "exit", "isMeta": index == 0, "message": map[string]string{"content": content}})
+		parent = id
+	}
+	writeReportRecords(t, transcript, local)
+	if _, err := s.providerRecovery(t.Context(), next, source); err != nil {
+		t.Fatalf("interruption with proved idle receipts: %v", err)
+	}
+	legacyExit := append(local[:len(local)-3:len(local)-3],
+		map[string]any{"type": "cost-state"}, map[string]any{"type": "file-history-snapshot"},
+	)
+	writeReportRecords(t, transcript, legacyExit)
+	if _, err := s.providerRecovery(t.Context(), next, source); err != nil {
+		t.Fatalf("interruption with legacy idle exit: %v", err)
+	}
+	source.Lifecycle.EndedIdle = false
+	if _, err := s.providerRecovery(t.Context(), next, source); err == nil {
+		t.Fatal("legacy receipt bypassed the native idle exit proof")
+	}
+	source.Lifecycle.EndedIdle = true
 	late := map[string]any{"type": "assistant", "uuid": "late", "parentUuid": "interrupted", "sessionId": binding.ProviderID, "promptId": turn, "cwd": binding.Directory, "timestamp": time.Now().UTC().Format(time.RFC3339Nano), "message": map[string]any{"content": "Late final answer", "stop_reason": "end_turn"}}
 	writeReportRecords(t, transcript, append(records[:len(records)-1], late))
 	if claudeReportedProgress(binding, turn, workspaceHash(prompt), dir) == nil {

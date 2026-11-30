@@ -1,7 +1,10 @@
 package agentexecution
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,6 +18,9 @@ func TestClaudeRecoveryUsesBoundGatewayRefusalAndIdleCommandReceipts(t *testing.
 		"wrong receipt", "wrong finish", "wrong source digest", "wrong model", "partial exit",
 		"foreign directory", "foreign provider", "new work", "no idle proof",
 		"passive records without exit", "passive records without idle", "foreign passive record", "model without exit",
+		"rejection cursor", "foreign rejection cursor", "later rejection cursor", "foreign cost directory",
+		"long history with rejection cursor",
+		"verified model change and exit", "unverified model change", "changed verified receipt", "foreign selection receipt",
 	} {
 		t.Run(name, func(t *testing.T) {
 			binding, path, launch, prompt := reportFixture(t)
@@ -31,11 +37,17 @@ func TestClaudeRecoveryUsesBoundGatewayRefusalAndIdleCommandReceipts(t *testing.
 			}
 			records := claudeFailureRecords(binding, prompt, state.TurnID)[:2]
 			records[0]["uuid"], records[1]["parentUuid"] = "request", "request"
+			rejectionID := "00000000-0000-4000-8000-000000000201"
+			records[1]["uuid"] = rejectionID
 			records[1]["apiErrorType"], records[1]["error"] = "api_error", "unknown"
 			records[1]["message"].(map[string]any)["content"] = []any{map[string]any{
 				"type": "text", "text": "API Error: 400 MODEL_HTTP_400",
 			}}
 			writeReportRecords(t, path, records)
+			longHistory := name == "long history with rejection cursor"
+			if longHistory {
+				prependClaudeHistory(t, path)
+			}
 			rejected, evidence, _ := claudeAdmissionRejectedEvidence(binding, state.TurnID, state.PromptHash, since.UnixMilli())
 			if rejected == nil {
 				t.Fatal("missing original gateway refusal")
@@ -75,6 +87,28 @@ func TestClaudeRecoveryUsesBoundGatewayRefusalAndIdleCommandReceipts(t *testing.
 				records = append(records, local("model", "<local-command-stdout>Set model to `free` and saved as your default for new sessions\x1b[2m\x1b[22m\n\x1b[2m     ANTHROPIC_MODEL is set to \x1b[22m`existing-main`\x1b[2m — new sessions use that while it is set\x1b[22m</local-command-stdout>")...)
 			case "wrong model":
 				records = append(records, local("model", "<local-command-stdout>Set model to `different` and saved as your default for new sessions</local-command-stdout>")...)
+			case "verified model change and exit", "unverified model change", "changed verified receipt", "foreign selection receipt":
+				prefix, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				records = append(records, map[string]any{"type": "file-history-snapshot"})
+				records = append(records, local("model", "<local-command-stdout>Set model to `Scoped Model` for this session only</local-command-stdout>")...)
+				writeReportRecords(t, path, records)
+				updated, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				digest := sha256.Sum256(updated[len(prefix):])
+				if name != "unverified model change" {
+					state.SelectedModel = &ClaudeModelSelection{SessionID: binding.ID, ProviderID: binding.ProviderID, Proof: claudeModelProof{PromptID: "model", Digest: hex.EncodeToString(digest[:])}}
+				}
+				if name == "changed verified receipt" {
+					records[len(records)-1]["message"] = map[string]string{"content": "<local-command-stdout>Set model to `Other` for this session only</local-command-stdout>"}
+				}
+				if name == "foreign selection receipt" {
+					state.SelectedModel.SessionID = "another"
+				}
 			case "wrong receipt":
 				result.ErrorCode = "MODEL_ROUTE_NO_AVAILABLE_MEMBER"
 			case "wrong finish":
@@ -84,6 +118,20 @@ func TestClaudeRecoveryUsesBoundGatewayRefusalAndIdleCommandReceipts(t *testing.
 			}
 			switch name {
 			case "exact", "model without exit":
+			case "rejection cursor", "foreign rejection cursor", "later rejection cursor", "foreign cost directory", "long history with rejection cursor":
+				state.EndedIdle = false
+				leaf, provider := rejectionID, binding.ProviderID
+				if name == "foreign rejection cursor" {
+					provider = "foreign"
+				}
+				if name == "later rejection cursor" {
+					leaf = "00000000-0000-4000-8000-000000000202"
+				}
+				records = append(records, map[string]any{"type": "last-prompt", "leafUuid": leaf, "sessionId": provider},
+					map[string]any{"type": "cost-state", "sessionId": provider})
+				if name == "foreign cost directory" {
+					records[len(records)-1]["cwd"] = t.TempDir()
+				}
 			case "passive records without exit", "passive records without idle", "foreign passive record":
 				state.EndedIdle = name != "passive records without idle"
 				records = append(records,
@@ -114,10 +162,35 @@ func TestClaudeRecoveryUsesBoundGatewayRefusalAndIdleCommandReceipts(t *testing.
 				state.EndedIdle = false
 			}
 			writeReportRecords(t, path, records)
-			want := name == "exact" || name == "exit" || name == "unchanged model and exit" || name == "saved same model and exit" || name == "passive records without exit"
+			if longHistory {
+				prependClaudeHistory(t, path)
+			}
+			want := name == "exact" || name == "exit" || name == "unchanged model and exit" || name == "saved same model and exit" || name == "passive records without exit" || name == "verified model change and exit" || name == "rejection cursor" || longHistory
 			if got := claudeAdmissionRecoveryProven(state, launch, result); got != want {
 				t.Fatalf("recovery accepted=%v, expected=%v", got, want)
 			}
 		})
+	}
+}
+
+func prependClaudeHistory(t *testing.T, path string) {
+	t.Helper()
+	suffix, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_TRUNC, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	history := `{"type":"api-request-blob","data":"` + strings.Repeat("x", 1<<20) + "\"}\n"
+	for range 64 {
+		if _, err := io.WriteString(file, history); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := file.Write(suffix); err != nil {
+		t.Fatal(err)
 	}
 }

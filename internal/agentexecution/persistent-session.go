@@ -44,10 +44,12 @@ func (s Service) runPersistent(ctx context.Context, dir string, spec Spec) error
 			return s.failPersistent(dir, err)
 		}
 		if spec.Model != "" && spec.ClassifierModel == "" {
-			recoveryModel, err = s.claudeRecoveryModel(ctx, spec.Model)
+			routes, err := s.claudeRecoveryModel(ctx, spec.Model, binding)
 			if err != nil {
 				return s.failPersistent(dir, err)
 			}
+			recoveryModel, ac.ClaudeCompactWindows = routes.primary, routes.compactWindows
+			ac.ClaudeGatewayURL = routes.gatewayURL
 			ac.Model = spec.Model
 		}
 	}
@@ -56,10 +58,13 @@ func (s Service) runPersistent(ctx context.Context, dir string, spec Spec) error
 		if spec.ResumeFrom == "" {
 			profile.ProviderHome = providerHome("claude")
 		}
-		recoveryModel, ac.ClaudeClassifierModel, err = s.claudeLaunchRoutes(ctx, spec, profile)
+		routes, err := s.claudeLaunchRoutes(ctx, spec, profile)
 		if err != nil {
 			return s.failPersistent(dir, err)
 		}
+		recoveryModel, ac.ClaudeClassifierModel = routes.primary, routes.classifier
+		ac.ClaudeCompactWindows = routes.compactWindows
+		ac.ClaudeGatewayURL = routes.gatewayURL
 		ac.Model = spec.Model
 	}
 	ac, err = ac.PrepareInteractive(s.Runtime)
@@ -158,7 +163,7 @@ func (s Service) bindInitialSession(dir string, state *sessionLifecycle, binding
 	if state.Resuming {
 		receipt.ConfiguredModel = state.Model
 	}
-	if err = writeJSON(filepath.Join(dir, "receipt.json"), receipt); err != nil {
+	if err = s.writeExecutionReceipt(dir, receipt); err != nil {
 		return err
 	}
 	state.Binding, state.InitialLaunch = binding, false

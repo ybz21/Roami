@@ -64,6 +64,7 @@ type Review struct {
 type Launch struct {
 	Command      string `json:"command"`
 	Agent        string `json:"agent"`
+	NodeCommand  bool   `json:"nodeCommand,omitempty"`
 	Task         string `json:"task"`
 	Preamble     string `json:"preamble"`
 	TaskHeading  string `json:"taskHeading"`

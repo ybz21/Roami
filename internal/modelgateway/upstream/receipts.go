@@ -1,12 +1,54 @@
 package upstream
 
 import (
+	"bufio"
+	"encoding/json"
+	"io"
 	"net/http"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
 )
+
+// OpenRouterFreeLimit distinguishes an account-wide limit from an upstream model's 429.
+func OpenRouterFreeLimit(response *http.Response, now time.Time) (time.Duration, bool) {
+	body := bufio.NewReaderSize(response.Body, 16<<10)
+	response.Body = struct {
+		io.Reader
+		io.Closer
+	}{body, response.Body}
+	raw, err := body.Peek(body.Size())
+	if err != io.EOF {
+		return 0, false
+	}
+	var payload struct {
+		Error struct {
+			Metadata struct {
+				LimitSource string            `json:"limit_source"`
+				Headers     map[string]string `json:"headers"`
+			} `json:"metadata"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(raw, &payload) != nil {
+		return 0, false
+	}
+	meta := payload.Error.Metadata
+	daily := meta.LimitSource == "openrouter_free_tier_daily"
+	if !daily && meta.LimitSource != "openrouter_free_tier_per_minute" {
+		return 0, false
+	}
+	var wait time.Duration
+	for _, value := range []string{response.Header.Get("X-RateLimit-Reset"), meta.Headers["X-RateLimit-Reset"]} {
+		if ms, err := strconv.ParseInt(value, 10, 64); err == nil {
+			wait = max(wait, time.UnixMilli(ms).Sub(now))
+		}
+	}
+	if daily && wait == 0 && RetryDelay(response.Header.Get("Retry-After"), now) == 0 {
+		wait = now.Truncate(24 * time.Hour).Add(24 * time.Hour).Sub(now)
+	}
+	return wait, true
+}
 
 var upstreamRequestID = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,200}$`)
 

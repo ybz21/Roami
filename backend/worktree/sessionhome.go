@@ -26,12 +26,14 @@ import (
 	"os"
 	"os/exec"
 
-	"github.com/ybz21/Roami/internal/metadb"
 	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/ybz21/Roami/internal/metadb"
+	"github.com/ybz21/Roami/internal/sessionstore"
 )
 
 // homeRow 一个会话的归属。Name 只是名字快照（排障 + v1 文件认领），不参与判定。
@@ -281,48 +283,22 @@ func (h *homeStore) reconcile(alive map[string]bool) {
 	}
 }
 
-// dormantSQL 休眠会话：机器重启带走、点开即恢复的那批。
-//
-// **与 CLI 侧 sessmeta.Store.Dormant() 是同一个口径**，改一处就要改另一处
-// （两个 module 读同一张 sessions 表，没法共享代码）。逐条筛选条件的理由写在
-// cli/github.com/ybz21/Roami/internal/sessionstore/sessmeta.go 的 Dormant() 上，此处不再抄一遍。
-const dormantSQL = `SELECT d.id, IFNULL(d.home_dir,IFNULL(d.initial_cwd,''))
-	FROM sessions d
-	WHERE d.status='dead' AND d.died_reason='host-restart'
-	  AND IFNULL(d.tmux_epoch,'') <> ''
-	  AND d.tmux_epoch = (SELECT tmux_epoch FROM sessions
-	        WHERE status='dead' AND died_reason='host-restart' AND IFNULL(tmux_epoch,'') <> ''
-	        ORDER BY IFNULL(died_at,created_at) DESC LIMIT 1)
-	  AND IFNULL(d.home_dir,IFNULL(d.initial_cwd,'')) <> ''
-	  AND NOT EXISTS (SELECT 1 FROM sessions r WHERE r.restored_from = d.id)
-	ORDER BY IFNULL(d.died_at,d.created_at) DESC
-	LIMIT 200`
-
-// dormantHomes 休眠会话的归属。让它们和活会话走**同一条**归属通道，
-// 于是 Annotations / SessionCwds / worktree join / 项目详情全都自动认得它们——
-// 否则就会出现「概览卡里有、点进项目又没了」这种数据不一致。
-func (h *homeStore) dormantHomes() []sessionHome {
-	if h.db == nil {
+// dormantHomes projects only recorded homes because close operations use these annotations.
+func (h *homeStore) dormantHomes(ctx context.Context) []sessionHome {
+	if !h.db.OK() {
 		return nil
 	}
-	rows, err := h.db.Query(dormantSQL)
+	rows, err := sessmeta.DormantLedger(ctx, h.db.SQL())
 	if err != nil {
 		return nil
 	}
-	defer rows.Close()
-	var out []sessionHome
-	for rows.Next() {
-		var name, home string
-		if rows.Scan(&name, &home) != nil || home == "" {
-			continue
+	homes := make([]sessionHome, 0, len(rows))
+	for _, row := range rows {
+		if home := row.ExistingHome(); home != "" {
+			homes = append(homes, sessionHome{Name: row.Session, Home: canonical(home), Dormant: true})
 		}
-		// 目录没了就不算数：worktree 被清是常事，恢复不出来的不该占着归属。
-		if fi, err := os.Stat(home); err != nil || !fi.IsDir() {
-			continue
-		}
-		out = append(out, sessionHome{Name: name, Home: canonical(home), Dormant: true})
 	}
-	return out
+	return homes
 }
 
 // ── Service 外部接口 ──────────────────────────────────────
@@ -393,7 +369,24 @@ func (s *Service) SessionHome(session string) string {
 // 优先）钉一次；顺带收敛死会话残行。这是 session 归属的唯一入口，
 // Annotations / SessionCwds / worktree 会话 join / ListAll 全部走它。
 func (s *Service) sessionHomes(ctx context.Context) []sessionHome {
-	return append(s.livingHomes(ctx), s.homes.dormantHomes()...)
+	if homes, ok := ctx.Value(sessionHomesKey{}).([]sessionHome); ok {
+		return homes
+	}
+	live := append(s.livingHomes(ctx), s.nativeHomes(ctx)...)
+	dormant := s.homes.dormantHomes(ctx)
+	if len(dormant) == 0 {
+		return live
+	}
+	names := make(map[string]bool, len(live))
+	for _, home := range live {
+		names[home.Name] = true
+	}
+	for _, home := range dormant {
+		if !names[home.Name] {
+			live = append(live, home)
+		}
+	}
+	return live
 }
 
 // livingHomes 活会话那一半（原 sessionHomes 的全部逻辑）。
@@ -457,7 +450,10 @@ func (h *homeStore) registeredProjectHomes(ctx context.Context) map[string]sessi
 		var member sessionHome
 		if rows.Scan(&member.Name, &member.ID, &member.Home) == nil && member.ID != "" {
 			info, err := os.Stat(member.Home)
-			if err != nil || !info.IsDir() || resolveCwd(ctx, member.Home) != nil {
+			if err != nil || !info.IsDir() {
+				continue
+			}
+			if hit, known := resolveCwd(ctx, member.Home); !known || hit != nil {
 				continue
 			}
 			result[member.Name] = member

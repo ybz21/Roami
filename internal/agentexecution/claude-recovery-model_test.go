@@ -50,10 +50,21 @@ func TestClaudeRecoveryUsesSavedFreeModelWithoutWritingProviderSettings(t *testi
 		}
 		switch req.URL.Path {
 		case "/v1/model-gateway/models":
+			windows := map[string]int{}
+			for _, route := range req.URL.Query()["contextRoute"] {
+				switch route {
+				case selected:
+					windows[route] = 262144
+				case "quota-model":
+					windows[route] = 2000000
+				default:
+					t.Errorf("unexpected context lookup for %q", route)
+				}
+			}
 			rows := []directory.Row{
-				{ID: selected, Configured: true, Enabled: true, Pricing: "confirmed-free"},
+				{ID: selected, Configured: true, Enabled: true, Pricing: "confirmed-free", MinKnownContext: windows[selected]},
 				{ID: "metered", Configured: true, Enabled: true, Pricing: "metered"},
-				{ID: "quota-model", Configured: true, Enabled: true, Pricing: "unknown"},
+				{ID: "quota-model", Configured: true, Enabled: true, Pricing: "unknown", ContextWindow: windows["quota-model"]},
 				{ID: "unconfigured", Enabled: true, Pricing: "confirmed-free"},
 				{ID: "hidden", Configured: true, Enabled: true, GatewayHidden: true, Pricing: "confirmed-free"},
 				{ID: "disabled", Configured: true, Pricing: "free-only", FreeOnly: true},
@@ -110,28 +121,53 @@ func TestClaudeRecoveryUsesSavedFreeModelWithoutWritingProviderSettings(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, err := service.claudeRecoveryModel(ctx, selected); err != nil || got != "roami-claude/"+selected {
-		t.Fatalf("startup flag = %q, %v", got, err)
-	}
 	binding := SessionBinding{ProviderHome: profileHome}
+	if got, err := service.claudeRecoveryModel(ctx, selected, binding); err != nil ||
+		got.primary != "roami-claude/"+selected || got.compactWindows[got.primary] != 262144 ||
+		got.gatewayURL != gateway+httpapi.ClaudeFreeOnlyPath {
+		t.Fatalf("startup routes = %+v, %v", got, err)
+	}
 	spec := Spec{Executor: "claude", Persistent: true, Model: selected, ClassifierModel: "quota-model"}
-	if _, _, err := service.claudeLaunchRoutes(ctx, spec, binding); err == nil {
+	if _, err := service.claudeLaunchRoutes(ctx, spec, binding); err == nil {
 		t.Fatal("classifier plan route accepted without explicit opt-in")
 	}
+	free := spec
+	free.ClassifierModel = selected
+	t.Setenv("ANTHROPIC_BASE_URL", gateway+httpapi.ClaudeFreeOnlyPath)
+	if routes, err := service.claudeLaunchRoutes(ctx, free, binding); err != nil || routes.gatewayURL != gateway+httpapi.ClaudeFreeOnlyPath {
+		t.Fatalf("default launch inherited an unrestricted endpoint: %+v (%v)", routes, err)
+	}
 	spec.AllowMetered = true
-	primary, classifier, err := service.claudeLaunchRoutes(ctx, spec, binding)
-	if err != nil || primary != "roami-claude/"+selected || classifier != "roami-claude/workbuddy/approval" {
-		t.Fatalf("scoped routes = %q, %q (%v)", primary, classifier, err)
+	routes, err := service.claudeLaunchRoutes(ctx, spec, binding)
+	if err != nil || routes.primary != "roami-claude/"+selected || routes.classifier != "roami-claude/workbuddy/approval" ||
+		routes.gatewayURL != gateway {
+		t.Fatalf("scoped routes = %+v (%v)", routes, err)
+	}
+	if len(routes.compactWindows) != 2 || routes.compactWindows[routes.primary] != 262144 || routes.compactWindows[routes.classifier] != 1000000 {
+		t.Fatalf("scoped context windows = %+v", routes.compactWindows)
 	}
 	after, err := os.ReadFile(configPath)
 	if err != nil || string(after) != string(before) {
 		t.Fatal("existing profile settings changed")
 	}
+	var userProfile map[string]any
+	if err := json.Unmarshal(before, &userProfile); err != nil {
+		t.Fatal(err)
+	}
+	userProfile["modelSettings"] = map[string]any{routes.primary: map[string]int{"autoCompactWindow": 200000}}
+	custom, err := json.Marshal(userProfile)
+	if err != nil || os.WriteFile(configPath, custom, 0600) != nil {
+		t.Fatal("could not configure a smaller window for the fixture", err)
+	}
+	updated, err := service.claudeLaunchRoutes(ctx, spec, binding)
+	if err != nil || updated.compactWindows[routes.primary] != 200000 {
+		t.Fatalf("explicit smaller context was discarded: %+v (%v)", updated, err)
+	}
 	t.Setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:19148")
-	if _, err := service.claudeRecoveryModel(ctx, selected); err == nil || err.Error() != "SESSION_RECOVERY_GATEWAY_PROFILE_REQUIRED" {
+	if _, err := service.claudeRecoveryModel(ctx, selected, binding); err == nil || err.Error() != "SESSION_RECOVERY_GATEWAY_PROFILE_REQUIRED" {
 		t.Fatalf("different gateway accepted: %v", err)
 	}
-	if _, _, err := service.claudeLaunchRoutes(ctx, spec, binding); err == nil || err.Error() != "SESSION_RECOVERY_GATEWAY_PROFILE_REQUIRED" {
+	if _, err := service.claudeLaunchRoutes(ctx, spec, binding); err == nil || err.Error() != "SESSION_RECOVERY_GATEWAY_PROFILE_REQUIRED" {
 		t.Fatalf("classifier accepted on a foreign gateway: %v", err)
 	}
 }

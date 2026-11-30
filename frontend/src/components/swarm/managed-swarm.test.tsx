@@ -714,14 +714,67 @@ it('focuses bound roles while retaining unknown history and exact task routing',
   expect(test.data.work[1].state).toBe('unknown')
 })
 
-it('does not expose a different project group behind configured role bindings', () => {
-  test.data = { ...snapshot(), target: { projectId: 'foreign-project' }, memberProtocol: 1 }
+it('only offers current project members as group recipients and keeps historical posts visible', async () => {
+  const current = snapshot().work[0]
+  test.data = { ...snapshot(), target: { projectId: 'project' }, memberProtocol: 1, currentMemberIds: ['member'], members: [
+    { id: 'member', swarm_id: 'sw-one', name: 'frontend', executor: 'codex', dutyPreview: 'Build', workId: 'work', taskId: 'task', taskRevision: 1, state: 'waiting_user', memoryPath: '', roundCount: 1 },
+    { id: 'old', swarm_id: 'sw-one', name: 'past-frontend', executor: 'codex', dutyPreview: 'Old', workId: 'old-work', taskId: 'old-task', taskRevision: 1, state: 'failed', memoryPath: '', roundCount: 1 },
+  ], work: [current, { ...current, id: 'old-work', task_id: 'old-task', title: 'Old work', state: 'failed' }],
+  posts: [{ id: 1, author: 'past-frontend', text: 'Historical post', taskId: 'old-task', createdMs: 1 }] }
+  render(<ManagedSwarm id="sw-one" projectId="project" onBack={vi.fn()} openTerm={vi.fn()} />)
+  chooseConversation('group')
+  const input = screen.getByRole('textbox')
+  fireEvent.change(input, { target: { value: '@' } })
+  expect(screen.getByRole('button', { name: '@leader' })).toBeTruthy()
+  expect(screen.getByRole('button', { name: '@frontend' })).toBeTruthy()
+  expect(screen.queryByRole('button', { name: '@past-frontend' })).toBeNull()
+  expect(screen.getByText('Historical post')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'swarm.managed.replyMember' })).toBeNull()
+
+  fireEvent.change(input, { target: { value: '@past-frontend Continue the old task' } })
+  fireEvent.click(screen.getByRole('button', { name: 'common.send' }))
+  expect(test.error).toHaveBeenCalledWith('swarm.member.recipientUnavailable')
+  expect(test.api).not.toHaveBeenCalled()
+
+  fireEvent.change(input, { target: { value: '@frontend Continue this role' } })
+  fireEvent.click(screen.getByRole('button', { name: 'common.send' }))
+  await waitFor(() => expect(test.api).toHaveBeenCalledWith('POST', '/agent/swarms/sw-one/messages', expect.objectContaining({ text: '@frontend Continue this role', workId: 'work', taskRevision: 1 })))
+})
+
+it.each([
+  { target: { projectId: 'foreign-project' } },
+  { target: { kind: 'project', projectId: 'project' }, scope: { kind: 'unbound' } },
+  { target: { kind: 'project', projectId: 'project' }, scope: { kind: 'project', projectId: 'foreign-project' } },
+] as Partial<SwarmSnapshot>[])('blocks embedded dialogue when swarm ownership disagrees with the project: %j', identity => {
+  test.data = { ...snapshot(), memberProtocol: 1, ...identity }
   render(<ManagedSwarm id="sw-one" projectId="project" roles={[{ id: 'writer', memberId: 'member', name: 'Content', executor: 'codex', duty: 'Write' }]} onBack={vi.fn()} openTerm={vi.fn()} />)
   expect(screen.getByRole('alert').textContent).toContain('swarm.member.registryUnavailable')
   expect(screen.queryByRole('textbox')).toBeNull()
   expect(screen.queryByRole('navigation', { name: 'swarm.conversation.list' })).toBeNull()
   expect(screen.queryByText('Task update')).toBeNull()
   expect(test.api).not.toHaveBeenCalled()
+})
+
+it('updates the project roster when an event changes only the confirmed membership', () => {
+  const members = [
+    { id: 'first', swarm_id: 'sw-one', name: 'First role', executor: 'codex', dutyPreview: '', workId: null, taskId: null, taskRevision: null, state: 'idle', memoryPath: '', roundCount: 1 },
+    { id: 'second', swarm_id: 'sw-one', name: 'Second role', executor: 'codex', dutyPreview: '', workId: null, taskId: null, taskRevision: null, state: 'idle', memoryPath: '', roundCount: 1 },
+  ]
+  test.data = { ...snapshot(), target: { projectId: 'project' }, memberProtocol: 1, members, currentMemberIds: ['first'] }
+  const back = vi.fn(), open = vi.fn()
+  const view = () => <ManagedSwarm id="sw-one" projectId="project" onBack={back} openTerm={open} />
+  const { rerender } = render(view())
+  const directory = screen.getByRole('navigation', { name: 'swarm.conversation.list' })
+  const current = () => Array.from(directory.querySelectorAll(':scope > button'), button => button.getAttribute('aria-label'))
+  expect(current()).toEqual(['swarm.managed.tab.chat', 'Main', 'First role'])
+  test.data = { ...test.data, currentMemberIds: ['second'] }
+  rerender(view())
+  expect(current()).toEqual(['swarm.managed.tab.chat', 'Main', 'Second role'])
+  test.data = { ...test.data, currentMemberIds: null }
+  rerender(view())
+  expect(current()).toEqual(['swarm.managed.tab.chat', 'Main'])
+  expect(screen.getByText('swarm.member.registryUnavailable').getAttribute('role')).toBe('status')
+  expect(screen.getByRole('button', { name: 'agent.retry' })).toBeTruthy()
 })
 
 it('puts Group before Main, then the current members', () => {

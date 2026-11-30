@@ -8,6 +8,7 @@ import socket
 import stat
 import time
 from collections.abc import Awaitable, Callable
+from functools import partial
 from pathlib import Path
 
 import uvicorn
@@ -106,11 +107,13 @@ from roami_okr.main import swarm_leader
 from roami_okr.main_execution import (
     MainExecutions,
     conversation_model_binding,
+    project_main_session_ids,
     require_project_provider_available,
 )
 from roami_okr.main_model_selection import JOB_KIND, MainModelSelections, pending_model_selection
 from roami_okr.native_main_capabilities import NativeMainCapabilities
 from roami_okr.native_workspace_queue import native_turn_binding, running_native_mains
+from roami_okr.project import confirmed_swarm_roster
 from roami_okr.swarm_memory import ProjectSwarmMemory
 from roami_okr.swarm_tools import register_swarm_project_tools
 from roami_okr.tools import register_project_okr_tools
@@ -301,6 +304,8 @@ class Runtime:
             open_leader=swarm_leader(self.conversations),
             memory_backend=ProjectSwarmMemory(),
             check_reserved_provider=require_project_provider_available,
+            coordinator_sessions=project_main_session_ids,
+            scope_roster=partial(confirmed_swarm_roster, self.settings),
         )
         register_swarm_tools(
             self.tools,

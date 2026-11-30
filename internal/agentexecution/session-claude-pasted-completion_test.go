@@ -1,9 +1,47 @@
 package agentexecution
 
 import (
+	"encoding/json"
+	"os"
+	"strings"
 	"testing"
 	"time"
 )
+
+func TestClaudeTerminalEvidenceReadsLongProviderHistory(t *testing.T) {
+	binding, path, _, prompt := reportFixture(t)
+	since := time.Now().Add(-time.Minute).UnixMilli()
+	records := completionCompanionTrace(binding, prompt, since)
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	padding := []byte(`{"type":"file-history-snapshot","description":"` + strings.Repeat("x", 1<<20) + `"}` + "\n")
+	for range 65 {
+		if _, err := file.Write(padding); err != nil {
+			t.Fatal(err)
+		}
+	}
+	encoder := json.NewEncoder(file)
+	for _, record := range records {
+		if err := encoder.Encode(record); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	result, digest, completed := claudeCompletedEvidence(binding, "prompt", workspaceHash(prompt), since)
+	if result == nil || result.State != "succeeded" || len(digest) != 64 || completed["bash-1"] == 0 {
+		t.Fatal("missing bound terminal outcome after retained history")
+	}
+
+	if err := encoder.Encode(map[string]any{"type": "user", "promptId": "later", "sessionId": binding.ProviderID}); err != nil {
+		t.Fatal(err)
+	}
+	if result, _, _ := claudeCompletedEvidence(binding, "prompt", workspaceHash(prompt), since); result != nil {
+		t.Fatal("accepted an earlier outcome with a later user input")
+	}
+}
 
 func TestWrappedClaudeCompletionRequiresUnblockedStopAndAllToolResults(t *testing.T) {
 	for _, scenario := range []string{"complete", "missing tool result", "blocked stop", "missing stop fields", "new request", "async tool", "wrong input"} {
@@ -67,9 +105,9 @@ func TestWrappedClaudeCompletionRequiresUnblockedStopAndAllToolResults(t *testin
 }
 
 func TestClaudeGatewayRefusalAfterToolsPreservesKnownPartialOutcome(t *testing.T) {
-	for _, scenario := range []string{"settled tools", "pending tool", "foreign provider", "new request", "untyped refusal"} {
+	for _, scenario := range []string{"settled tools", "pending tool", "foreign provider", "new request", "untyped refusal", "settled HTTP 400", "HTTP 400 without tool marker", "HTTP 400 reported new tools", "HTTP 400 untyped", "HTTP 400 pending tool"} {
 		t.Run(scenario, func(t *testing.T) {
-			binding, path, _, _ := reportFixture(t)
+			binding, path, launch, _ := reportFixture(t)
 			since := time.Now().Add(-10 * time.Second).UnixMilli()
 			row := func(kind, id, parent string, ms int64) map[string]any {
 				return map[string]any{
@@ -93,8 +131,14 @@ func TestClaudeGatewayRefusalAfterToolsPreservesKnownPartialOutcome(t *testing.T
 				"content": []any{map[string]any{"type": "text", "text": `API Error: 503 {"error":{"code":"MODEL_ROUTE_NO_AVAILABLE_MEMBER"}}`}},
 			}
 			rows := []map[string]any{user, tool, output, failure}
+			expected := "MODEL_ROUTE_NO_AVAILABLE_MEMBER"
+			if strings.Contains(scenario, "HTTP 400") {
+				expected = "MODEL_HTTP_400"
+				failure["apiErrorStatus"], failure["apiErrorType"], failure["error"] = 400, "api_error", "unknown"
+				failure["message"].(map[string]any)["content"] = []any{map[string]any{"type": "text", "text": "API Error: 400 MODEL_HTTP_400"}}
+			}
 			switch scenario {
-			case "pending tool":
+			case "pending tool", "HTTP 400 pending tool":
 				failure["parentUuid"] = "call"
 				rows = []map[string]any{user, tool, failure}
 			case "foreign provider":
@@ -103,22 +147,53 @@ func TestClaudeGatewayRefusalAfterToolsPreservesKnownPartialOutcome(t *testing.T
 				later := row("user", "next", "refusal", 5000)
 				later["promptId"], later["message"] = "later", map[string]any{"content": "new work"}
 				rows = append(rows, later)
-			case "untyped refusal":
+			case "untyped refusal", "HTTP 400 reported new tools":
 				failure["failedResponseHadNoToolCall"] = false
+			case "HTTP 400 without tool marker":
+				delete(failure, "failedResponseHadNoToolCall")
+			case "HTTP 400 untyped":
+				delete(failure, "apiErrorType")
 			}
 			writeReportRecords(t, path, rows)
 			result, digest, completed := claudeTerminalEvidence(binding, "owned", workspaceHash("owned task"), since, "", true)
-			if scenario != "settled tools" {
+			if scenario != "settled tools" && scenario != "settled HTTP 400" {
 				if result != nil {
 					t.Fatalf("unsafe partial outcome accepted: %+v", result)
 				}
 				return
 			}
-			if result == nil || result.State != "failed" || result.ErrorCode != "CLAUDE_MODEL_REQUEST_FAILED_AFTER_TOOLS" || result.Summary != "MODEL_ROUTE_NO_AVAILABLE_MEMBER" || len(digest) != 64 || completed["bash-1"] == 0 {
+			if result == nil || result.State != "failed" || result.ErrorCode != "CLAUDE_MODEL_REQUEST_FAILED_AFTER_TOOLS" || result.Summary != expected || len(digest) != 64 || completed["bash-1"] == 0 {
 				t.Fatalf("missing partial failure and tool proof: %+v", result)
 			}
 			if result, _, _ := claudeCompletedEvidence(binding, "owned", workspaceHash("owned task"), since); result != nil {
 				t.Fatal("partial failure treated as success")
+			}
+			result.StopEvidence = digest
+			state := sessionLifecycle{Binding: binding, TurnID: "owned", PromptHash: workspaceHash("owned task"), EndedIdle: true}
+			script := Spec{TimeoutSeconds: 90}
+			receipt := Receipt{DeadlineMS: since + 90000}
+			rows = append(rows, map[string]any{"type": "last-prompt"})
+			for _, recovery := range []string{"passive exit history", "no idle proof", "changed digest", "changed refusal", "changed time", "new work"} {
+				t.Run(recovery, func(t *testing.T) {
+					current, saved := state, *result
+					history := rows
+					switch recovery {
+					case "no idle proof":
+						current.EndedIdle = false
+					case "changed digest":
+						saved.StopEvidence = strings.Repeat("a", 64)
+					case "changed refusal":
+						saved.Summary = "another refusal"
+					case "changed time":
+						saved.FinishedMS++
+					case "new work":
+						history = append(history, row("user", "late-request", "refusal", 5000))
+					}
+					writeReportRecords(t, path, history)
+					if got := claudeToolFailureRecoveryProven(current, launch, script, receipt, saved); got != (recovery == "passive exit history") {
+						t.Fatalf("partial recovery accepted=%v", got)
+					}
+				})
 			}
 		})
 	}

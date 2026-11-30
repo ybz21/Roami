@@ -12,7 +12,9 @@ from jsonschema import ValidationError
 from roami_agent.conversation.activity_events import activity_event as event
 from roami_agent.protocol.delivery_receipts import delivery_receipt
 from roami_agent.protocol.errors import (
+    ArtifactReviewRequired,
     DomainError,
+    GoalWorkUnsettled,
     TaskVerificationRecorded,
     ToolCancellation,
     ToolFinalizationRequired,
@@ -237,6 +239,8 @@ class ToolGateway:
             value = {"error": exc.code if isinstance(exc, DomainError) else "TOOL_FAILED"}
             if recovery := review_input_recovery(value["error"]):
                 value["recovery"] = recovery
+            if isinstance(exc, ArtifactReviewRequired):
+                value["unreviewedArtifacts"] = exc.artifacts
             if value["error"] == "SWARM_GOAL_NEXT_STEP_REQUIRED":
                 value["recovery"] = (
                     "The original ongoing goal still needs a next step. In this SAME Main turn, "
@@ -244,16 +248,26 @@ class ToolGateway:
                     "remaining work, or wait for real admitted original work. When today's work is settled, "
                     "use registered swarm_goal_wait to verify the existing project schedule and runner; "
                     "do not create housekeeping tasks just to keep busy. For a genuine capability "
-                    "blocker, call swarm_goal_checkpoint with the actual failed current-turn tool ID "
-                    "and a concrete reason. Do not ask the user to say continue, invent permission "
+                    "blocker, call swarm_goal_checkpoint with the failed current-turn tool ID or "
+                    "a selected member's confirmed model failure and a concrete reason. "
+                    "Do not ask the user to say continue, invent permission "
                     "problems, repeat published content, create replacements or claim the goal finished."
                 )
-            if value["error"] == "SWARM_GOAL_WORK_UNSETTLED":
+            if isinstance(exc, GoalWorkUnsettled):
+                value["unsettledWork"] = exc.work
                 value["recovery"] = (
-                    "An original task, unknown result, pending continuation or unanswered current inbox item "
-                    "still needs attention. Read the selected original task statuses and inbox. Handle "
-                    "those facts first; a future schedule must not hide an unreviewed delivery or unknown publication."
+                    "Start with unsettledWork. Read task_status for the named original task or swarm_inbox "
+                    "for the named post. Verify the current attempt before choosing verification, "
+                    "reconciliation, task_steer or waiting for admitted work. If a member task is unavailable, "
+                    "read the current swarm roster. Use the registered schedule only after today's work is settled."
                 )
+                if exc.work.get("canRecoverReply"):
+                    value["recovery"] = (
+                        "This unanswered post was admitted in a finished Main turn for the same "
+                        "current member run. Read it in swarm_inbox_read, then use swarm_post "
+                        "kind=reply with that original postId when canRecoverReply=true. "
+                        "Keep any recorded results and do not rerun the member task."
+                    )
             if value["error"] in {
                 "GOAL_SCHEDULE_UNAVAILABLE",
                 "GOAL_SCHEDULE_DRIVER_UNAVAILABLE",

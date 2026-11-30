@@ -1,6 +1,7 @@
 package agentexecution
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -10,6 +11,55 @@ import (
 
 	"github.com/ybz21/Roami/internal/modelgateway/catalog"
 )
+
+func TestClaudePickerRecognizesOnlyTheNativeRouteRetryHint(t *testing.T) {
+	const errorLine = `API Error: 503 {"error":{"code":"MODEL_ROUTE_NO_AVAILABLE_MEMBER"}}` + "\n"
+	frame := func(text string) string { return "──────\n❯ " + text + "\n──────\n" }
+	hint := "\x1b[2m" + claudePickerRetryHint + "\x1b[22m"
+	for _, tc := range []struct {
+		name, screen string
+		want         bool
+	}{
+		{"dimmed native hint", errorLine + frame(hint), true},
+		{"reset then dim", errorLine + frame(strings.Replace(hint, "[2m", "[0;2m", 1)), true},
+		{"literal draft", errorLine + frame(claudePickerRetryHint), false},
+		{"palette index is not dim", errorLine + frame("\x1b[38;5;2m"+claudePickerRetryHint), false},
+		{"style resets before text", errorLine + frame("\x1b[2m\x1b[22m"+claudePickerRetryHint), false},
+		{"foreign error", "API Error: 403\n" + frame(hint), false},
+		{"hint from older frame", errorLine + frame(hint) + frame("draft"), false},
+		{"draft outside the prior frame", errorLine + frame(hint) + "❯ draft", false},
+		{"hint combined with draft", errorLine + frame(hint+" draft"), false},
+		{"unframed log text", errorLine + "❯ " + hint, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := claudeRouteRetryPrompt(tc.screen); got != tc.want {
+				t.Fatalf("retry hint accepted = %v, want %v", got, tc.want)
+			}
+		})
+	}
+	if !claudeEmptyPrompt(frame("")) || claudeEmptyPrompt(frame("")+frame("pending text")) {
+		t.Fatal("the empty prompt check did not use the latest frame")
+	}
+}
+
+func TestClaudeRetryHintRequiresTheExactPickerInputBeforeSubmit(t *testing.T) {
+	frame := func(text string) string { return "──────\n❯ " + text + "\n──────\n" }
+	shown := []string{frame(claudePickerRetryHint), frame("/model")}
+	if !claudePickerInputReady(context.Background(), func() (string, error) {
+		screen := shown[0]
+		shown = shown[1:]
+		return screen, nil
+	}) {
+		t.Fatal("picker was not ready after the verified redraw")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	for _, input := range []string{"/model " + claudePickerRetryHint, "/model", "draft/model"} {
+		if claudePickerInputReady(ctx, func() (string, error) { return frame(input), nil }) {
+			t.Fatalf("accepted unverified input %q", input)
+		}
+	}
+}
 
 func TestClaudePickerCanSettleAnUnchangedModel(t *testing.T) {
 	binding := SessionBinding{ProviderID: completionThread, Directory: t.TempDir()}

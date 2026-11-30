@@ -102,7 +102,6 @@ export default function OkrConfiguration({ value, onChange, onSave, onCancel, bu
         </section>)}
         <Button icon={<PlusIcon />} onClick={() => patch({ dashboard: { ...dashboard, widgets: [...dashboard.widgets, { id: stableId('widget'), type: 'metricTrend' }] } })}>{t('okr.addWidget')}</Button></>}
       </details>
-      <h3>{t('okr.swarm')}</h3>
       <OkrField label={t('okr.swarm')}><Select disabled={busy} allowClear aria-label={t('okr.swarm')} value={value.swarm || undefined} onChange={swarm => patch({ swarm: swarm || '' })} options={swarms.map(s => ({ value: s.id, label: s.name }))} /></OkrField>
       {swarmError && <p role="alert">{t('okr.swarmLoadFailed')} <Button onClick={onLoadSwarms}>{t('inbox.retry')}</Button></p>}
       <p className="okr-muted">{t('okr.swarmHint')}</p>

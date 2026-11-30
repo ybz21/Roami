@@ -25,14 +25,28 @@ const initial: Workspace = {
   keyResults: [{ id: 'kr1', title: 'Reach people', metricId: 'visits', horizon: 'short', target: 100, mode: 'atLeast', dueDate: '2026-11-30' }],
   swarm: 'sw-11111111111111111111111111111111', autoCollect: false, observations: [], reviews: [], updatedAt: '2026-11-03T00:00:00Z',
 }
+const projectSwarm = { id: initial.swarm, name: 'real-team', target: { kind: 'project', projectId: initial.projectId } }
 beforeEach(() => {
   localStorage.clear()
   state.phone = false
   state.api.mockReset()
-  state.api.mockImplementation(async (_method, path) => path === '/agent/swarms' ? { data: [{ id: 'sw-11111111111111111111111111111111', name: 'real-team' }] } : { data: initial })
+  state.api.mockImplementation(async (_method, path) => path === '/agent/swarms' ? { data: [projectSwarm] } : { data: initial })
   window.matchMedia = vi.fn().mockImplementation(() => ({ matches: false, addListener: vi.fn(), removeListener: vi.fn(), addEventListener: vi.fn(), removeEventListener: vi.fn() }))
 })
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks() })
+
+it('offers only active swarms explicitly owned by the project in OKR settings', async () => {
+  state.api.mockImplementation(async (_method, path) => path === '/agent/swarms' ? { data: [
+    projectSwarm,
+    { ...projectSwarm, id: 'foreign', name: 'Foreign team', target: { kind: 'project', projectId: 'other' } },
+    { ...projectSwarm, id: 'standalone', name: 'Standalone team', target: { kind: 'new_session', directory: '/project' } },
+    { ...projectSwarm, id: 'archived', name: 'Archived team', archived: true },
+  ] } : { data: initial })
+  render(<ProjectOkr projectId={initial.projectId} projectDir="/project" />)
+  fireEvent.click(await screen.findByRole('button', { name: 'okr.edit' }))
+  fireEvent.mouseDown(screen.getByRole('combobox', { name: 'okr.swarm' }))
+  expect((await screen.findAllByRole('option')).map(option => option.getAttribute('aria-label'))).toEqual(['real-team'])
+})
 
 it.each([false, true])('restores the project view after leaving the workspace (phone=%s)', async phone => {
   state.phone = phone
@@ -68,7 +82,7 @@ it('keeps project navigation available and preserves a configuration draft acros
 it('keeps an edited objective across 409, reloads revision and saves only configuration', async () => {
   let conflicted = false
   state.api.mockImplementation(async (method, path, body) => {
-    if (path === '/agent/swarms') return { data: [{ id: 'sw-11111111111111111111111111111111', name: 'real-team' }] }
+    if (path === '/agent/swarms') return { data: [projectSwarm] }
     if (method === 'PUT' && !conflicted) { conflicted = true; throw Object.assign(new Error('OKR_CONFLICT'), { status: 409 }) }
     if (method === 'PUT') return { data: { ...initial, ...body, revision: 9 } }
     return { data: { ...initial, revision: conflicted ? 8 : 3 } }

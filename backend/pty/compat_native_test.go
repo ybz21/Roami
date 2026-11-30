@@ -85,3 +85,37 @@ func TestNativeSinglePaneWebSocketDirectAndLayoutNotify(t *testing.T) {
 		t.Fatalf("did not receive layout change text frame")
 	}
 }
+
+// 原生会话滚动：普通屏由前端滚本地缓冲（不发），备用屏没开鼠标上报时发翻页键，
+// 开了鼠标上报时合成滚轮；翻页键按 tmux 那条路的节奏 250ms 限流。
+func TestNativeScrollBytes(t *testing.T) {
+	normal := sessionbackend.TerminalMode{}
+	if buf, ok := nativeScrollBytes(normal, "up", 3, nil); ok || buf != nil {
+		t.Fatalf("普通屏不应由后端滚动: %q", buf)
+	}
+	altNoMouse := sessionbackend.TerminalMode{AltScreen: true, Cols: 80, Rows: 24}
+	var page wheelState
+	if buf, ok := nativeScrollBytes(altNoMouse, "up", 1, &page); !ok || string(buf) != "\x1b[5~" {
+		t.Fatalf("备用屏无鼠标应发 PageUp: %q ok=%v", buf, ok)
+	}
+	if buf, ok := nativeScrollBytes(altNoMouse, "up", 1, &page); ok {
+		t.Fatalf("同向连发应被限流: %q", buf)
+	}
+	page = wheelState{}
+	if buf, ok := nativeScrollBytes(altNoMouse, "down", 1, &page); !ok || string(buf) != "\x1b[6~" {
+		t.Fatalf("备用屏无鼠标应发 PageDown: %q ok=%v", buf, ok)
+	}
+	altMouse := sessionbackend.TerminalMode{AltScreen: true, MouseOn: true, MouseSGR: true, Cols: 80, Rows: 24}
+	if buf, ok := nativeScrollBytes(altMouse, "up", 2, nil); !ok || string(buf) != "\x1b[<64;40;12M\x1b[<64;40;12M" {
+		t.Fatalf("备用屏有鼠标应合成 SGR 滚轮: %q ok=%v", buf, ok)
+	}
+	if buf, ok := nativeScrollBytes(altMouse, "bottom", 0, nil); !ok || strings.Count(string(buf), "\x1b[<65;40;12M") != 200 {
+		t.Fatalf("备用屏回到底部应喂向下滚轮: n=%d ok=%v", strings.Count(string(buf), "\x1b[<65;40;12M"), ok)
+	}
+	if buf, ok := nativeScrollBytes(altNoMouse, "bottom", 0, nil); !ok || string(buf) != strings.Repeat("\x1b[6~", 10) {
+		t.Fatalf("无鼠标回到底部应连发 PageDown: %q ok=%v", buf, ok)
+	}
+	if _, ok := nativeScrollBytes(normal, "bottom", 0, nil); ok {
+		t.Fatal("普通屏回到底部应由前端滚本地缓冲")
+	}
+}

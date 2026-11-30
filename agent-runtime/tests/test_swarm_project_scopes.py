@@ -1,14 +1,20 @@
 """Project names, receipts and Main messages share one durable scope."""
 
 import asyncio
+import json
+from contextlib import aclosing
+from types import SimpleNamespace
 
 import pytest
+from fastapi import FastAPI
 
 from roami_agent.conversation.transcript import Conversations
 from roami_agent.dispatch.swarm_plans import SwarmPlans
 from roami_agent.dispatch.tasks import Tasks
 from roami_agent.protocol.errors import DomainError
+from roami_agent.server.swarm_routes import mount_swarm_routes
 from roami_agent.storage.database import row
+from roami_agent.storage.swarm_repository import apply_current_work
 from roami_okr.identity import home_exclusions
 from roami_okr.main import open_main, swarm_leader
 
@@ -76,6 +82,108 @@ async def test_two_projects_reuse_names_and_command_keys_with_independent_mains(
                 created["id"],
                 {"commandKey": "pause", "expectedRevision": 2, "action": "resume"},
             )
+
+
+async def test_swarm_status_counts_confirmed_current_work_and_keeps_history(scoped_swarms):
+    swarms = scoped_swarms
+    team = await create_project(swarms, "project-a")
+    sid = team["id"]
+    general = await swarms.create(
+        "alice", {"name": "Independent", "goal": "Independent", "commandKey": "general"}
+    )
+    registered = await swarms.register_members(
+        "alice",
+        sid,
+        {
+            "commandKey": "register",
+            "expectedRevision": 1,
+            "members": [
+                {"name": name, "executor": "native", "duty": name}
+                for name in ("Current", "Historical")
+            ],
+        },
+    )
+    current, historical = registered["members"]
+    await swarms.plan(
+        "alice",
+        sid,
+        {
+            "commandKey": "plan",
+            "expectedRevision": 2,
+            "items": [
+                {
+                    "memberId": member["id"],
+                    "member": member["name"],
+                    "executor": "native",
+                    "title": member["name"],
+                    "goal": "Collect evidence",
+                    "acceptance": "Verify outcome",
+                }
+                for member in (current, historical)
+            ],
+        },
+    )
+    await swarms.db.call(
+        lambda db: db.execute(
+            "UPDATE swarm_work_items SET dispatch_error='FIXTURE_FAILURE' "
+            "WHERE swarm_id=? AND member_name='Historical'",
+            (sid,),
+        ),
+        write=True,
+    )
+    old = await swarms.snapshot("alice", sid)
+    assert old["state"] == "blocked"
+    looked_up = []
+    roster = {current["id"]: "native"}
+
+    async def scope_roster(scope):
+        looked_up.append(scope)
+        return {"swarmId": sid, "members": roster}
+
+    swarms.scope_roster = scope_roster
+    assert await swarms.snapshot("alice", sid) == old
+    value = await swarms.snapshot("alice", sid, include_roster=True)
+    assert value["state"] == "queued"
+    assert value["currentMemberIds"] == [current["id"]]
+    assert value["currentWorkIds"] == [old["work"][0]["id"]]
+    assert value["members"] == old["members"]
+    assert value["work"] == old["work"]
+    assert value["posts"] == old["posts"]
+    assert value["mainConversationId"] == old["mainConversationId"]
+
+    app = FastAPI()
+    mount_swarm_routes(app, SimpleNamespace(swarms=swarms, db=swarms.db))
+    events = next(route.endpoint for route in app.routes if route.path == "/v1/swarms/{sid}/events")
+
+    async def connected():
+        return False
+
+    stream = await events(sid, SimpleNamespace(is_disconnected=connected), "alice", after=0)
+    async with aclosing(stream.body_iterator) as body:
+        line = (await asyncio.wait_for(anext(body), timeout=1)).splitlines()[1]
+        update = json.loads(line.removeprefix("data: "))["payload"]
+    assert update == value
+
+    roster[historical["id"]] = "native"
+    index = {value["id"]: value for value in await swarms.list("alice")}
+    assert index[sid]["state"] == "blocked"
+    assert len(index[sid]["currentWorkIds"]) == 2
+    assert "currentWorkIds" not in index[general["id"]]
+    assert looked_up == ["project-a", "project-a", "project-a"]
+
+    running = index[sid]
+    running["work"][0]["state"] = "running"
+    apply_current_work(running, roster)
+    assert running["state"] == "running"
+    assert [item["state"] for item in running["work"]] == ["running", "blocked"]
+
+    async def unavailable(_scope):
+        raise TimeoutError
+
+    swarms.scope_roster = unavailable
+    value = await swarms.snapshot("alice", sid, include_roster=True)
+    assert value["state"] == "unknown" and value["currentWorkIds"] is None
+    assert value["work"] == old["work"]
 
 
 async def test_same_message_key_in_two_projects_delivers_to_each_original_main(scoped_swarms):

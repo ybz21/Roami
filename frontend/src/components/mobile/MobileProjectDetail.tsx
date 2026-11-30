@@ -6,10 +6,12 @@ import { useRegisteredAgents } from '../../agent-registry'
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { App as AntApp, Spin } from 'antd'
 import { getHashParams } from '../../route-hash'
-import { projectPath } from '../projects/okr/okr-workspace'
+import { projectPath, projectSwarmPath } from '../projects/okr/okr-workspace'
+import type { ProjectSwarm } from '../projects/okr/okr-directory'
 import { api } from '../../api'
 import { useI18n } from '../../i18n'
 import { AgentLogo, ChevronRight, DiffIcon, FolderIcon, TargetIcon, TerminalIcon, TrashIcon } from '../../icons'
+import SwarmMark from '../swarm/SwarmMark'
 import { currentNodeId, useCurrentNodeId } from '../cluster/node-url'
 import AdaptivePanel from '../shell/AdaptivePanel'
 import { useNativeSessionList } from '../sessions/native-session-list'
@@ -29,8 +31,10 @@ type Wt = { path: string; branch: string; head: string; isMain: boolean; externa
 
 const canRemove = (w: Wt) => !!w.branch && !w.isMain && !w.directoryOnly && !w.locked && !w.prunable && !w.sessions?.length
 
-export default function MobileProjectDetail({ projectId, dir, onOpenSession, onNewInWorktree }: {
+export default function MobileProjectDetail({ projectId, dir, swarm, managedSwarmSessions, onOpenSession, onNewInWorktree }: {
   projectId?: string
+  swarm?: ProjectSwarm
+  managedSwarmSessions?: ReadonlySet<string>
   dir: string
   onOpenSession: (name: string) => void
   onNewInWorktree: (kind: string, path: string) => void
@@ -132,40 +136,40 @@ export default function MobileProjectDetail({ projectId, dir, onOpenSession, onN
   const quiet = all.filter((w) => !busy(w) && !w.isMain)
   const cleanupCandidates = quiet.filter(canCleanupMergedWorktree)
   const rank = (w: Wt) => ((w.sessions || []).length ? 0 : busy(w) ? 1 : 2)
-  const shown = all.filter((w) => busy(w) || w.isMain).sort((a, b) => rank(a) - rank(b))
-  const renderWorktree = (w: Wt) => (
-    <div key={w.path} className="tt-mproj-wt">
-      <div className="wn">{w.directoryOnly ? <FolderIcon size={12} /> : <BranchIcon size={12} />}<b>{w.isMain ? t('session.wt.mainRepo') : w.branch || w.path.split('/').pop() || t('tree.loose')}</b>{w.isMain && w.branch && <span>{w.branch}</span>}{!w.directoryOnly && <span>{wtStatus(w)}</span>}</div>
-      {w.path && <SessionLocation cwd={w.path} />}
-      <SessionHierarchy sessions={(w.sessions || []).map(s => ({ ...s, name: s.session, label: live.get(s.session)?.label, parent: live.get(s.session)?.parent }))} allSessions={[...live.values()]} renderRow={s => {
-        const o = live.get(s.name)
-        return (
-          <button key={s.session} type="button" className={`tt-msess-row sub${o?.waiting ? ' wait' : ''}${s.dormant || o?.dormant ? ' dormant' : ''}`} onClick={() => onOpenSession(s.session)}>
-            <span className="ic">{o?.agent ? <AgentLogo kind={o.agent} size={16} /> : <TerminalIcon size={16} />}</span>
-            <span className="t"><b>{o?.label || s.session}</b><span className="st"><i>{status(o, s.dormant)}</i>{o && (o.waiting || o.running) && o.tail ? <span className="tail"> · {o.tail}</span> : null}</span></span>
-            <em title={absTime(o?.lastActivity)}>{relTime(o?.lastActivity, t)}</em><ChevronRight size={14} />
-          </button>
-        )
-      }} />
-      {w.path && <div className="acts">
-        {agents.map(agent => <button key={agent.kind} type="button" className="tt-act" disabled={!agent.interactive} onClick={() => onNewInWorktree(agent.kind, w.path)}><AgentLogo kind={agent.kind} size={13} />{agent.interactive ? agent.displayName : t('capabilities.agents.taskOnly', { name: agent.displayName })}</button>)}
-        <button type="button" className="tt-act" onClick={() => onNewInWorktree('shell', w.path)}><TerminalIcon size={13} />{t('tabs.newTerminal')}</button>
-        {(w.dirty + w.untracked > 0 || w.committedAhead > 0) && <button type="button" className="tt-act" onClick={() => setGitAt(w.path)}><DiffIcon size={13} />{t('git.changes')}</button>}
-        {canRemove(w) && <button type="button" className="tt-act danger" onClick={() => removeWorktree(w)}><TrashIcon size={13} />{t('project.wt.delete')}</button>}
-      </div>}
-    </div>
-  )
+  const shown = [...all.filter((w) => busy(w) || w.isMain).sort((a, b) => rank(a) - rank(b)), ...(showQuiet ? quiet : [])]
+  const query = getHashParams().toString()
   return (
     <div className="tt-mproj">
-      {projectId && <a className="tt-msess-row" href={'#/' + projectPath(projectId, true) + (getHashParams().toString() ? '?' + getHashParams().toString() : '')}><span className="ic"><TargetIcon /></span><span className="t"><b>{t('okr.title')}</b></span><ChevronRight /></a>}
+      {projectId && <a className="tt-msess-row" href={'#/' + projectPath(projectId, true) + (query ? '?' + query : '')}><span className="ic"><TargetIcon /></span><span className="t"><b>{t('okr.title')}</b></span><ChevronRight /></a>}
+      {swarm && <a className="tt-msess-row" href={'#/' + projectSwarmPath(swarm.projectId) + (query ? '?' + query : '')}><span className="ic"><SwarmMark name={swarm.name} logo={swarm.logo} compact /></span><span className="t"><b>{swarm.name}</b></span><ChevronRight /></a>}
       {wts === null && <div style={{ display: 'grid', placeItems: 'center', padding: 40 }}><Spin /></div>}
-      {shown.map(renderWorktree)}
+      {shown.map((w) => (
+        <div key={w.path} className="tt-mproj-wt">
+          <div className="wn">{w.directoryOnly ? <FolderIcon size={12} /> : <BranchIcon size={12} />}<b>{w.isMain ? t('session.wt.mainRepo') : w.branch || w.path.split('/').pop() || t('tree.loose')}</b>{w.isMain && w.branch && <span>{w.branch}</span>}{!w.directoryOnly && <span>{wtStatus(w)}</span>}</div>
+          {w.path && <SessionLocation cwd={w.path} />}
+          <SessionHierarchy sessions={(w.sessions || []).filter(s => !managedSwarmSessions?.has(s.session)).map(s => ({ ...s, name: s.session, label: live.get(s.session)?.label, parent: live.get(s.session)?.parent }))} allSessions={[...live.values()]} renderRow={s => {
+            const o = live.get(s.name)
+            return (
+              <button key={s.session} type="button" className={`tt-msess-row sub${o?.waiting ? ' wait' : ''}${s.dormant || o?.dormant ? ' dormant' : ''}`} onClick={() => onOpenSession(s.session)}>
+                <span className="ic">{o?.agent ? <AgentLogo kind={o.agent} size={16} /> : <TerminalIcon size={16} />}</span>
+                <span className="t"><b>{o?.label || s.session}</b><span className="st"><i>{status(o, s.dormant)}</i>{o && (o.waiting || o.running) && o.tail ? <span className="tail"> · {o.tail}</span> : null}</span></span>
+                <em title={absTime(o?.lastActivity)}>{relTime(o?.lastActivity, t)}</em><ChevronRight size={14} />
+              </button>
+            )
+          }} />
+          {w.path && <div className="acts">
+            {agents.map(agent => <button key={agent.kind} type="button" className="tt-act" disabled={!agent.interactive} onClick={() => onNewInWorktree(agent.kind, w.path)}><AgentLogo kind={agent.kind} size={13} />{agent.interactive ? agent.displayName : t('capabilities.agents.taskOnly', { name: agent.displayName })}</button>)}
+            <button type="button" className="tt-act" onClick={() => onNewInWorktree('shell', w.path)}><TerminalIcon size={13} />{t('tabs.newTerminal')}</button>
+            {(w.dirty + w.untracked > 0 || w.committedAhead > 0) && <button type="button" className="tt-act" onClick={() => setGitAt(w.path)}><DiffIcon size={13} />{t('git.changes')}</button>}
+            {canRemove(w) && <button type="button" className="tt-act danger" onClick={() => removeWorktree(w)}><TrashIcon size={13} />{t('project.wt.delete')}</button>}
+          </div>}
+        </div>
+      ))}
       {cleanupCandidates.length > 0 && <div className="tt-mproj-cleanup">
         <b>{t('project.section.cleanable')}</b>
         <span>{cleanupCandidates.length}</span>
         <MergedWorktreeCleanupButton onClick={() => confirmMergedCleanup(cleanupCandidates)} />
       </div>}
-      {showQuiet && quiet.map(renderWorktree)}
       {quiet.length > 0 && (
         <button type="button" className="tt-mproj-more" onClick={() => setShowQuiet((v) => !v)}>
           {showQuiet ? t('mobile.proj.hideQuiet') : t('mobile.proj.showQuiet', { n: quiet.length })}

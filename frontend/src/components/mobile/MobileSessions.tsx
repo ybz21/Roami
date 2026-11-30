@@ -6,8 +6,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Input, Modal, Spin, App as AntApp } from 'antd'
 import { api } from '../../api'
 import { pollWhileVisible } from '../../visible-poll'
-import { loadSwarmDirectory } from '../swarm/swarm-directory'
-import { swarmSessionMembership, type SwarmSessionMember } from '../swarm/swarm-session-membership'
+import { useSwarmSessionMembership } from '../swarm/swarm-session-membership'
 import { useI18n } from '../../i18n'
 import { AgentLogo, ChevronRight, CloseIcon, PencilIcon, StopIcon, SwarmIcon, TerminalIcon, PlusIcon } from '../../icons'
 import { MobileSheet, SheetRow } from '../shell/MobileSheet'
@@ -25,14 +24,17 @@ import { SessionActivity, SESSION_ACTIVITY_CSS } from '../projects/project-list/
 import { readMobileOverview, writeMobileOverview, type OverviewItem } from './mobile-overview-cache'
 import { readMobileProjects, writeMobileProjects, type MobileProject } from './mobile-project-cache'
 import { projectPath } from '../projects/okr/okr-workspace'
+import type { ProjectSwarm } from '../projects/okr/okr-directory'
 import { getHashParams, setHashParams } from '../../route-hash'
 import { useSessionOverview } from '../../session-overview'
 import { SessionPauseButton } from '../sessions/SessionMemoryControl'
 import { MemBar } from '../sessions/session-memory'
 export type { OverviewItem } from './mobile-overview-cache'
 
-export default function MobileSessions({ onOpen, onNewTask, onNewInWorktree, openProject, searchNonce = 0, initialProjectKey }: {
+export default function MobileSessions({ onOpen, onNewTask, onNewInWorktree, openProject, searchNonce = 0, initialProjectKey, projectSwarms, managedSwarmSessions }: {
   initialProjectKey?: string
+  projectSwarms?: ProjectSwarm[] | null
+  managedSwarmSessions?: ReadonlySet<string>
   onOpen: (name: string) => void
   /** 首页点项目进来：at 每次都变，同一个项目点两次也能再开 */
   openProject?: { name: string; dir: string; at: number } | null
@@ -54,7 +56,8 @@ export default function MobileSessions({ onOpen, onNewTask, onNewInWorktree, ope
   const allItems = useMemo<OverviewItem[]>(() => [...(items || []), ...native.value.map(session => {
     const record = nativeSessionRecord(session), project = projects?.find(project => project.key === session.projectId)
     return { ...record, project: project?.name, projectDir: project?.dir }
-  })].sort((a, b) => b.lastActivity - a.lastActivity || a.name.localeCompare(b.name)), [items, native.value, projects])
+  })].filter(session => !managedSwarmSessions?.has(session.name))
+    .sort((a, b) => b.lastActivity - a.lastActivity || a.name.localeCompare(b.name)), [items, native.value, projects, managedSwarmSessions])
   const loadError = overview.failed
   const [q, setQ] = useState('')
   const [searchOpen, setSearchOpen] = useState(false)
@@ -123,15 +126,7 @@ export default function MobileSessions({ onOpen, onNewTask, onNewInWorktree, ope
     return () => { stop = true; clearInterval(timer) }
   }, [])
 
-  const [swarmOf, setSwarmOf] = useState<Record<string, SwarmSessionMember>>({})
-  const [swarmPending, setSwarmPending] = useState<Record<string, number>>({})
-  usePageEffect(() => pollWhileVisible(async signal => {
-    const groups = await loadSwarmDirectory()
-    if (!signal.aborted) {
-      const membership = swarmSessionMembership(groups)
-      setSwarmOf(membership.sessions); setSwarmPending(membership.pending)
-    }
-  }, 10000).stop, [])
+  const { sessions: swarmOf, pending: swarmPending } = useSwarmSessionMembership()
 
   const needle = q.trim().toLowerCase()
   const inFilter = (s: OverviewItem) => filter === 'all' || (filter === 'waiting' ? s.waiting : filter === 'running' ? s.running : filter === 'activity' || filter === 'unfinished' ? false : !s.waiting && !s.running && !s.dormant)
@@ -151,7 +146,10 @@ export default function MobileSessions({ onOpen, onNewTask, onNewInWorktree, ope
   const unfinishedProjects = (projects || []).filter((p) => p.unfinished > 0 && (!needle || p.name.toLowerCase().includes(needle)))
   const visibleGroups = filter === 'all' ? [
     ...groups,
-    ...unfinishedProjects.filter(project => !groups.some(group => group.dir === project.dir)).map(project => ({ name: project.name, dir: project.dir, list: [] as OverviewItem[] })),
+    ...(projects || []).filter(project => !groups.some(group => group.dir === project.dir)
+      && (!needle || project.name.toLowerCase().includes(needle))
+      && (project.unfinished > 0 || projectSwarms?.some(team => team.projectId === project.key)))
+      .map(project => ({ name: project.name, dir: project.dir, list: [] as OverviewItem[] })),
   ] : groups
 
   const status = (s: OverviewItem) => s.lifecycle ? t('session.lifecycle.' + s.lifecycle) : s.mem?.paused ? t('session.mem.paused') : s.dormant ? t('mobile.st.dormant') : s.waiting ? t('mobile.st.waiting') : s.running ? t('mobile.st.running') : t('mobile.st.idle')
@@ -183,7 +181,10 @@ export default function MobileSessions({ onOpen, onNewTask, onNewInWorktree, ope
       const pending = swarmPending[sw.swarm] || 0
       return (
         <div key={'sw:' + sw.swarm} className="tt-msess-task swarm">
-          <button type="button" className="tn" onClick={() => { location.hash = '#/swarm/' + encodeURIComponent(sw.swarm) }}>
+          <button type="button" className="tn" onClick={() => {
+            const query = getHashParams().toString()
+            location.hash = '#/swarm/' + encodeURIComponent(sw.swarm) + (query ? '?' + query : '')
+          }}>
             <SwarmIcon size={14} /><b>{sw.label}</b><span>{members.length}</span>
             {pending > 0 && <i className="pend">{t('swarm.pendingSummary', { count: pending })}</i>}
             <ChevronRight size={14} />
@@ -194,17 +195,19 @@ export default function MobileSessions({ onOpen, onNewTask, onNewInWorktree, ope
     }} />
   }
 
+  const openedProjectId = initialProjectKey || projects?.find(project => project.dir === cur?.dir)?.key
+  const projectSwarm = projectSwarms?.find(team => team.projectId === openedProjectId)
   if (initialProjectKey) {
     const project = projects?.find(project => project.key === initialProjectKey)
     return <MobileSubPage title={project?.name || t('nav.projects')} manageHistory={false} onBack={() => { const query = getHashParams().toString(); location.hash = '#/projects' + (query ? '?' + query : '') }} keepBottomNav
       action={project ? { label: t('mobile.proj.newTask'), icon: <PlusIcon size={20} />, onClick: () => onNewTask(project.dir) } : undefined}>
-      {project ? <MobileProjectDetail projectId={project.key} dir={project.dir} onOpenSession={onOpen} onNewInWorktree={onNewInWorktree} /> : <p role="status">{projects === null ? t('common.loading') : t('agent.activity.detailsUnavailable')}</p>}
+      {project ? <MobileProjectDetail projectId={project.key} dir={project.dir} swarm={projectSwarm} managedSwarmSessions={managedSwarmSessions} onOpenSession={onOpen} onNewInWorktree={onNewInWorktree} /> : <p role="status">{projects === null ? t('common.loading') : t('agent.activity.detailsUnavailable')}</p>}
     </MobileSubPage>
   }
   if (items === null) return <div style={{ display: 'grid', placeItems: 'center', height: '100%' }}><Spin /></div>
   if (cur) return <MobileSubPage title={cur.name} onBack={() => setCur(null)} keepBottomNav
     action={{ label: t('mobile.proj.newTask'), icon: <PlusIcon size={20} />, onClick: () => onNewTask(cur.dir) }}>
-    <MobileProjectDetail projectId={projects?.find(project => project.dir === cur.dir)?.key} dir={cur.dir} onOpenSession={onOpen} onNewInWorktree={onNewInWorktree} />
+    <MobileProjectDetail projectId={openedProjectId} dir={cur.dir} swarm={projectSwarm} managedSwarmSessions={managedSwarmSessions} onOpenSession={onOpen} onNewInWorktree={onNewInWorktree} />
   </MobileSubPage>
   return (
     <div className="tt-msess">

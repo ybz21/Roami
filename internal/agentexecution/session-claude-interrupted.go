@@ -1,6 +1,7 @@
 package agentexecution
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -46,7 +47,7 @@ func synchronousClaudeTool(block claudeInterruptedBlock) bool {
 
 // Only an explicitly delivered interruption can turn missing hooks into a failed outcome.
 func claudeInterruptedEvidence(binding SessionBinding, turn, promptHash string, since int64) (*Result, string, map[string]int64) {
-	path, info := claudeTranscriptPath(binding)
+	path, info := ownedClaudeTranscriptPath(binding)
 	if info == nil || turn == "" || promptHash == "" || since <= 0 {
 		return nil, "", nil
 	}
@@ -59,17 +60,29 @@ func claudeInterruptedEvidence(binding SessionBinding, turn, promptHash string, 
 	if err != nil || !os.SameFile(info, opened) {
 		return nil, "", nil
 	}
+	result, digest, completed := readClaudeInterruptedEvidence(binding, turn, promptHash, since, file)
+	after, err := file.Stat()
+	if result == nil || err != nil || !sameClaudeInputFile(info, after) {
+		return nil, "", nil
+	}
+	return result, digest, completed
+}
+
+func readClaudeInterruptedEvidence(binding SessionBinding, turn, promptHash string, since int64, input io.Reader) (*Result, string, map[string]int64) {
 	digest := sha256.New()
-	decoder := json.NewDecoder(io.TeeReader(io.LimitReader(file, (64<<20)+1), digest))
+	scanner := bufio.NewScanner(io.TeeReader(input, digest))
+	scanner.Buffer(make([]byte, 64<<10), 64<<20)
 	matched, terminal, compact := false, false, false
 	companions := newClaudeCompanions(binding)
 	reachable, pending, completed := map[string]bool{}, map[string]bool{}, map[string]int64{}
 	finished := int64(0)
-	for {
+	for scanner.Scan() {
+		line := bytes.TrimSpace(scanner.Bytes())
+		if len(line) == 0 {
+			continue
+		}
 		var record claudeCompletionRecord
-		if err := decoder.Decode(&record); err == io.EOF {
-			break
-		} else if err != nil || record.Sidechain {
+		if json.Unmarshal(line, &record) != nil || record.Sidechain {
 			return nil, "", nil
 		}
 		normal := record.Type == "user" || record.Type == "assistant"
@@ -80,23 +93,30 @@ func claudeInterruptedEvidence(binding SessionBinding, turn, promptHash string, 
 				return nil, "", nil
 			}
 		}
-		// Earlier deferred work must not disappear behind the selected prompt or compaction.
-		if record.Type == "assistant" {
-			for _, block := range blocks {
-				if block.Type == "tool_use" && !synchronousClaudeTool(block) {
-					return nil, "", nil
-				}
-			}
-		}
 		text := claudeReportText(record.Message.Content)
 		if !matched {
+			// Earlier deferred work must not disappear behind the selected prompt or compaction.
+			if record.Type == "assistant" {
+				for _, block := range blocks {
+					if block.Type == "tool_use" && !synchronousClaudeTool(block) && !companions.call(block) {
+						return nil, "", nil
+					}
+				}
+			}
+			if record.Type == "user" && record.SessionID == binding.ProviderID {
+				companions.accept(record, record.PromptID)
+				companions.observe(record, blocks)
+			}
 			if record.Type != "user" || record.Meta || record.Compact || record.PromptID != turn || claudeInputHash(text, promptHash) != promptHash {
 				continue
 			}
 			stamp, err := time.Parse(time.RFC3339Nano, record.Timestamp)
-			if err != nil || stamp.UnixMilli() > since || record.SessionID != binding.ProviderID || record.UUID == "" || record.Cwd != binding.Directory {
+			_, inWorkspace := reportDirectory(binding.Directory, record.Cwd)
+			if err != nil || stamp.UnixMilli() > since || record.SessionID != binding.ProviderID || record.UUID == "" || !inWorkspace || !companions.settled() {
 				return nil, "", nil
 			}
+			companions = newClaudeCompanions(binding)
+			companions.observe(record, nil)
 			matched, reachable[record.UUID] = true, true
 			continue
 		}
@@ -195,8 +215,7 @@ func claudeInterruptedEvidence(binding SessionBinding, turn, promptHash string, 
 		}
 		companions.observe(record, blocks)
 	}
-	after, err := file.Stat()
-	if !matched || !terminal || err != nil || !os.SameFile(info, after) || after.Size() != info.Size() || !after.ModTime().Equal(info.ModTime()) {
+	if scanner.Err() != nil || !matched || !terminal || !companions.settled() {
 		return nil, "", nil
 	}
 	for _, stamp := range completed {

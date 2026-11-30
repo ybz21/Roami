@@ -79,7 +79,7 @@ func (s Service) restoreProviderSession(ctx context.Context, dir string, spec Sp
 		return Status{}, err
 	}
 	if spec.ClassifierModel != "" {
-		if _, _, err = s.claudeLaunchRoutes(ctx, spec, *source.Receipt.Binding); err != nil {
+		if _, err = s.claudeLaunchRoutes(ctx, spec, *source.Receipt.Binding); err != nil {
 			return Status{}, err
 		}
 	} else if spec.Model != "" {
@@ -124,7 +124,7 @@ func (s Service) restoreProviderSession(ctx context.Context, dir string, spec Sp
 		State: "starting", Workspace: &workspace, DeadlineMS: executionDeadline(spec.TimeoutSeconds),
 		RecoveredFrom: spec.ResumeFrom,
 	}
-	if err := writeJSON(filepath.Join(dir, "receipt.json"), receipt); err != nil {
+	if err := s.writeExecutionReceipt(dir, receipt); err != nil {
 		return Status{}, err
 	}
 	return s.startExecutionSession(ctx, dir, spec, receipt)
@@ -228,10 +228,16 @@ func (s Service) providerRecovery(ctx context.Context, spec Spec, source provide
 		if result, _ := codexOutcome(binding, state.TurnID, state.PromptHash, result.State == "cancelled"); result == nil {
 			return Workspace{}, fmt.Errorf("SESSION_RECOVERY_TRANSCRIPT_UNAVAILABLE")
 		}
+	} else if result.ErrorCode == claudeReadonlyLossCode {
+		if !s.claudeReadonlyLossRecoveryProven(state, dir, prior, receipt, result) {
+			return Workspace{}, fmt.Errorf("SESSION_RECOVERY_TRANSCRIPT_UNAVAILABLE")
+		}
 	} else if result.ErrorCode == "CLAUDE_SESSION_INTERRUPTED" {
-		intent, ok := matchingClaudeInterrupt(dir, binding, state.TurnID, state.PromptHash)
-		terminal, evidence, _ := claudeInterruptedEvidence(binding, state.TurnID, state.PromptHash, intent.CreatedMS)
-		if !ok || terminal == nil || !nativeEvidenceDigest.MatchString(result.StopEvidence) || result.StopEvidence != evidence || result.FinishedMS != terminal.FinishedMS {
+		if !claudeInterruptedRecoveryProven(state, dir, result) {
+			return Workspace{}, fmt.Errorf("SESSION_RECOVERY_TRANSCRIPT_UNAVAILABLE")
+		}
+	} else if result.ErrorCode == "CLAUDE_MODEL_REQUEST_FAILED_AFTER_TOOLS" {
+		if !claudeToolFailureRecoveryProven(state, dir, prior, receipt, result) {
 			return Workspace{}, fmt.Errorf("SESSION_RECOVERY_TRANSCRIPT_UNAVAILABLE")
 		}
 	} else if progress, _, _ := claudeReportWithExit(binding, state.TurnID, state.PromptHash, dir, state.EndedIdle); progress == nil && !claudeAdmissionRecoveryProven(state, dir, result) {

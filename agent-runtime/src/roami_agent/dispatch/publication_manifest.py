@@ -2,14 +2,13 @@
 
 import hashlib
 import json
-import mimetypes
 import re
 from pathlib import Path
 
 from roami_agent.protocol.errors import DomainError
 from roami_agent.storage.database import row
 from roami_agent.storage.publication_author_scope import candidate_artifacts
-from roami_agent.storage.task_deliverables import read_output
+from roami_agent.storage.task_deliverables import OUTPUT_SUFFIXES, output_mime_type, read_output
 
 
 def selected_files(body, scope, paths):
@@ -45,6 +44,8 @@ def selected_files(body, scope, paths):
                 or any(part.startswith(".") for part in relative.parts)
             ):
                 raise ValueError("path")
+            if relative.suffix.lower() not in OUTPUT_SUFFIXES:
+                raise DomainError("PUBLICATION_SOURCE_TYPE_UNSUPPORTED", 409)
             if any(item[k] != scope[k] for k in ("taskId", "revision", "runId")):
                 raise ValueError("identity")
             if type(item["bytes"]) is not int or not 0 < item["bytes"] <= 128 * 1024 * 1024:
@@ -135,7 +136,7 @@ class PublicationManifest:
                 data,
                 task_id=scope["taskId"],
                 name=Path(entry["path"]).name,
-                mime_type=mimetypes.guess_type(entry["path"])[0] or "application/octet-stream",
+                mime_type=output_mime_type(entry["path"]),
                 metadata={
                     "kind": "deliverable",
                     "runId": scope["runId"],

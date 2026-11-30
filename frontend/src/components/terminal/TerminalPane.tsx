@@ -1,7 +1,7 @@
 import { usePageEffect } from '../../page-activity'
 import { SessionProcesses } from '../sessions/SessionProcesses'
 import { TBtn, TI } from './terminal-toolbar'
-import { useSessionLifecycle, blockingLifecycle } from '../sessions/session-lifecycle'
+import { useSessionLifecycle, blockingLifecycle, lifecycleAuthorizing } from '../sessions/session-lifecycle'
 import { PendingSessionLifecycle, SessionLifecycleDraftNotice } from '../sessions/SessionLifecyclePanel'
 import SessionReviewStatus from '../sessions/SessionReviewStatus'
 import { SessionMemoryBanner } from '../sessions/SessionMemoryControl'
@@ -29,7 +29,7 @@ import { PaneCloseConfirm, type PaneCloseTarget } from './PaneCloseConfirm'
 import { TabContextMenu } from './TabContextMenu'
 import SessionResourceMenu from './SessionResourceMenu'
 import { taskKeyOf } from '../sessions/task-key'
-import { type TermHandle, type TermStatus } from './Terminal'
+import Term, { type TermHandle, type TermStatus } from './Terminal'
 import NativeSplitWorkspace, { type NativeSplitWorkspaceHandle } from './NativeSplitWorkspace'
 import { api, makeClipboardImageFile, upload, uploadedPathOf } from '../../api'
 import { VoiceInput } from '../chat/VoiceInput'
@@ -134,6 +134,7 @@ export default function TerminalPane(props: {
   const { t } = useI18n()
   const lifecycle = useSessionLifecycle()
   const preparingSession = (name: string) => !!blockingLifecycle(lifecycle.value, name)
+  const authorizingSession = (name: string) => lifecycleAuthorizing(blockingLifecycle(lifecycle.value, name))
   const closeFile = (p: string) => {
     if (!onCloseFile) return
     if (dirtyFiles.has(p)) {
@@ -1191,7 +1192,12 @@ export default function TerminalPane(props: {
             pointerEvents: termName === active && !curFile ? 'auto' : 'none',
             zIndex: termName === active && !curFile ? 1 : 0,
           }}>
-            {preparingSession(termName) ? <PendingSessionLifecycle name={termName} onOpen={onOpenSession} /> : nativeSessionId(termName) ? (termName === active && !curFile && <NativeSession embedded id={nativeSessionId(termName)!} node={currentNodeId()} projects={[]} onChanged={refreshSessionLists} onSession={onOpenSession} />) : <NativeSplitWorkspace
+            {authorizingSession(termName) ? <div className="tt-lifecycle-authorization">
+              <span role="status">{t('session.lifecycle.antigravityAuthorizing')}</span>
+              <div className="tt-lifecycle-authorization-terminal">
+                <Term name={termName} fontSize={fontSize} active={termName === active && !curFile} restore={false} startupAuthorization />
+              </div>
+            </div> : preparingSession(termName) ? <PendingSessionLifecycle name={termName} onOpen={onOpenSession} /> : nativeSessionId(termName) ? (termName === active && !curFile && <NativeSession embedded id={nativeSessionId(termName)!} node={currentNodeId()} projects={[]} onChanged={refreshSessionLists} onSession={onOpenSession} />) : <NativeSplitWorkspace
               ref={(h) => { termRefs.current[termName] = h; splitRefs.current[termName] = h }}
               name={termName}
               fontSize={fontSize}
@@ -1228,7 +1234,7 @@ export default function TerminalPane(props: {
               <PiChat key={JSON.stringify([node, activityMap?.[termName]?.identity])} name={termName} sessionIdentity={activityMap?.[termName]?.identity} onOpenFile={openFileFromChat} onOpenGit={openGitFromChat} active={termName === visibleSession} />
             </div>}
             {/* 悬浮话筒只留给手机：桌面的在工具条上（重命名旁边） */}
-            {!nativeSessionId(termName) && showVoice && isPhone && !claudeView[termName] && !codexView[termName] && !openCodeView[termName] && !showPiChat(termName) && (
+            {!authorizingSession(termName) && !nativeSessionId(termName) && showVoice && isPhone && !claudeView[termName] && !codexView[termName] && !openCodeView[termName] && !showPiChat(termName) && (
               <VoiceInput accent="var(--accent)" onResult={(text) => { api('POST', `/sessions/${encodeURIComponent(termName)}/type`, { text }).catch((e: any) => message.error(e.message)) }} />
             )}
           </div>

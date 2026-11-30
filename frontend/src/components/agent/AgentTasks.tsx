@@ -165,6 +165,7 @@ function TaskInspector({ projects = [],  id, hideBack, onBack, select, onSession
   const current = latest?.revision === task?.revision ? latest : undefined
   const outcome = taskOutcome(current), reportLinks = taskReportLinks(current)
   const uncertain = !!task && ['running', 'preparing'].includes(task.state) && current?.state === 'unknown'
+  const waitingForGatewayNotice = task?.state === 'running' && !!current && task.latestAttempt?.runId === current.id && task.latestAttempt.interactionCode === 'CLAUDE_GATEWAY_COMPATIBILITY_WAIT'
   const stopUnconfirmed = task?.state === 'cancelling' && ['unknown', 'stopping'].includes(current?.state || '')
   const reported = !outcome && current?.progress?.source === 'provider_transcript' ? current.progress.summary : ''
   const failed = task?.state === 'failed' || task?.state === 'interrupted' || current?.result?.outcomeKnown === false
@@ -195,7 +196,7 @@ function TaskInspector({ projects = [],  id, hideBack, onBack, select, onSession
     {snapshot.detail.failed && <p role="alert">{t('agent.requestFailed')}</p>}
     {task && <>
       <div className="agent-task-layout">
-        <header className="agent-task-identity"><div className="agent-task-heading"><h3>{taskTopic(task) || t('agent.task.untitled')}</h3><span className="agent-task-state" data-state={uncertain ? 'unknown' : task.state}>{t(uncertain ? 'agent.task.executionUnconfirmed' : 'agent.state.' + task.state)}</span></div>
+        <header className="agent-task-identity"><div className="agent-task-heading"><h3>{taskTopic(task) || t('agent.task.untitled')}</h3><span className="agent-task-state" data-state={uncertain ? 'unknown' : waitingForGatewayNotice ? 'waiting_user' : task.state}>{t(uncertain ? 'agent.task.executionUnconfirmed' : 'agent.state.' + (waitingForGatewayNotice ? 'waiting_user' : task.state))}</span></div>
         <div className="agent-task-meta">
           {!!executor && <span className="agent-task-executor">{isAgentKind(executor) ? <AgentLogo kind={executor} size={14} /> : executor === 'native' ? <RoamiLogo size={14} /> : <BotIcon size={14} />}{executorLabel}</span>}
           <span>{t('agent.task.revision', { n: task.revision })}</span>
@@ -203,6 +204,7 @@ function TaskInspector({ projects = [],  id, hideBack, onBack, select, onSession
         </div>
         </header>
         <div className="agent-task-main">
+          {waitingForGatewayNotice && <p className="agent-task-note" role="status">{t('agent.task.gatewayCompatibilityNotice')}</p>}
           {(uncertain || stopUnconfirmed) && <>
             <p className="agent-task-note" role="status">{t(stopUnconfirmed ? 'agent.task.stopUnconfirmed' : 'agent.task.executionUnconfirmedHint')}</p>
             {(professional || task.latestAttempt?.executorKind === 'cli') && <div className="agent-task-actions"><Button disabled={!!busy || !detailSafe || !current || sessionClosing || sessionClosed} loading={busy === 'reconcile'} onClick={() => { void mutate('reconcile', '/agent/tasks/' + encodeURIComponent(id) + '/reconcile', { revision: task.revision, runId: current?.id }) }}>{t('agent.task.checkExecution')}</Button></div>}

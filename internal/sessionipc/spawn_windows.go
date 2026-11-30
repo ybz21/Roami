@@ -3,19 +3,20 @@
 package sessionipc
 
 import (
-	"os"
 	"os/exec"
 
 	"golang.org/x/sys/windows"
 )
 
-// SpawnDetached launches roami-sessiond detached from the caller's console/process group.
+// SpawnDetached launches roami-term detached from the caller's console/process group.
 func SpawnDetached(binary string, args ...string) (int, error) {
-	cmd := exec.Command(binary, args...)
+	return spawnDetached(exec.Command(binary, args...))
+}
+
+func spawnDetached(cmd *exec.Cmd) (int, error) {
 	cmd.Stdin = nil
 	cmd.Stdout = nil
 	cmd.Stderr = nil
-	cmd.Env = os.Environ()
 	cmd.SysProcAttr = &windows.SysProcAttr{
 		CreationFlags: windows.DETACHED_PROCESS | windows.CREATE_NEW_PROCESS_GROUP,
 	}

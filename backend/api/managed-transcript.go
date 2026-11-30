@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"io/fs"
 	"path/filepath"
 	"strings"
@@ -8,6 +9,13 @@ import (
 	"github.com/ybz21/Roami/internal/agentlifecycle"
 	runtime "github.com/ybz21/Roami/internal/tmuxruntime"
 )
+
+func (a *API) terminalTranscriptBinding(ctx context.Context, name, executor string) (string, bool) {
+	if _, native := a.nativeSession(ctx, name); native {
+		return "", false
+	}
+	return managedTranscript(name, executor)
+}
 
 func managedTranscript(name, executor string) (string, bool) {
 	provider, managed, err := agentlifecycle.SessionTranscriptProvider(runtime.New(), name, executor)

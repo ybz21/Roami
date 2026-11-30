@@ -84,6 +84,7 @@ type Status struct {
 	Progress             *ReportedProgress   `json:"progress,omitempty"`
 	ReportedToolError    *ReportedToolError  `json:"reportedToolError,omitempty"`
 	NativeToolActivity   *NativeToolActivity `json:"nativeToolActivity,omitempty"`
+	NativeInteraction    *NativeInteraction  `json:"nativeInteraction,omitempty"`
 	ObservationErrorCode string              `json:"observationErrorCode,omitempty"`
 }
 
@@ -97,7 +98,7 @@ func (s Service) directory(key string) (string, error) {
 		return "", fmt.Errorf("INVALID_LAUNCH_KEY")
 	}
 	hash := sha256.Sum256([]byte(key))
-	return filepath.Join(s.Runtime.DataDir, "agents", "executions", hex.EncodeToString(hash[:])), nil
+	return filepath.Join(s.executionsRoot(), hex.EncodeToString(hash[:])), nil
 }
 
 func lock(path string) (func(), error) {
@@ -221,7 +222,7 @@ func (s Service) Launch(ctx context.Context, spec Spec) (Status, error) {
 		return Status{}, err
 	}
 	receipt := Receipt{State: "preparing", DeadlineMS: executionDeadline(spec.TimeoutSeconds)}
-	if err = writeJSON(filepath.Join(dir, "receipt.json"), receipt); err != nil {
+	if err = s.writeExecutionReceipt(dir, receipt); err != nil {
 		return Status{}, err
 	}
 	hash := filepath.Base(dir)
@@ -237,7 +238,7 @@ func (s Service) Launch(ctx context.Context, spec Spec) (Status, error) {
 	}
 	receipt.Workspace = &workspace
 	receipt.State = "starting"
-	if err = writeJSON(filepath.Join(dir, "receipt.json"), receipt); err != nil {
+	if err = s.writeExecutionReceipt(dir, receipt); err != nil {
 		return Status{}, err
 	}
 	return s.startExecutionSession(ctx, dir, spec, receipt)
@@ -267,7 +268,7 @@ func (s Service) startExecutionSession(ctx context.Context, dir string, spec Spe
 		s.bindWorkspace(ctx, created.Session, workspace)
 	}
 	receipt.Session, receipt.State = created.Session, "launched"
-	if err = writeJSON(filepath.Join(dir, "receipt.json"), receipt); err != nil {
+	if err = s.writeExecutionReceipt(dir, receipt); err != nil {
 		return Status{}, err
 	}
 	return s.Status(spec.Key)

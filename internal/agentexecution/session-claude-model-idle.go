@@ -99,7 +99,7 @@ func claudeSameModelSuffix(data []byte, binding SessionBinding, turn, promptHash
 }
 
 func (s Service) provenClaudeModelIdle(state sessionLifecycle) (sessionLifecycle, string, bool) {
-	if state.Executor != "claude" || state.State != "unknown" || state.UnknownReason != "" || state.LaunchKey != "" || state.CompletedKey == "" || state.EndedIdle || state.ProviderConflict != nil || len(state.Tools) != 0 {
+	if state.Executor != "claude" || state.State != "unknown" || state.UnknownReason != "" || state.LaunchKey != "" || state.CompletedKey == "" || state.EndedIdle || state.ProviderConflict != nil || state.ModelSelection != nil || len(state.Tools) != 0 {
 		return state, "", false
 	}
 	dir, err := s.directory(state.CompletedKey)
@@ -109,7 +109,7 @@ func (s Service) provenClaudeModelIdle(state sessionLifecycle) (sessionLifecycle
 	var spec Spec
 	var receipt Receipt
 	var result Result
-	if readJSON(filepath.Join(dir, "spec.json"), &spec) != nil || spec.Key != state.CompletedKey || spec.Executor != "claude" || readJSON(filepath.Join(dir, "receipt.json"), &receipt) != nil || receipt.Binding == nil || !reflect.DeepEqual(*receipt.Binding, state.Binding) || readJSON(filepath.Join(dir, "result.json"), &result) != nil || result.State != "succeeded" || result.InputStopped == nil || !*result.InputStopped || result.OutcomeKnown == nil || !*result.OutcomeKnown || state.PromptHash != workspaceHash(sessionPrompt(dir, spec)) {
+	if readJSON(filepath.Join(dir, "spec.json"), &spec) != nil || spec.Key != state.CompletedKey || spec.Executor != "claude" || readJSON(filepath.Join(dir, "receipt.json"), &receipt) != nil || receipt.Binding == nil || !reflect.DeepEqual(*receipt.Binding, state.Binding) || readJSON(filepath.Join(dir, "result.json"), &result) != nil || !claudeModelIdleResult(result) || state.PromptHash != workspaceHash(sessionPrompt(dir, spec)) {
 		return state, "", false
 	}
 	path, info := claudeTranscriptPath(state.Binding)
@@ -126,7 +126,7 @@ func (s Service) provenClaudeModelIdle(state sessionLifecycle) (sessionLifecycle
 		return state, "", false
 	}
 	data, err := io.ReadAll(io.LimitReader(file, (64<<20)+1))
-	if err != nil || len(data) > 64<<20 || !claudeSameModelSuffix(data, state.Binding, state.TurnID, state.PromptHash, result.Summary, state.Model, result.FinishedMS) {
+	if err != nil || len(data) > 64<<20 || !claudeModelIdleTranscript(data, state, result) {
 		return state, "", false
 	}
 	after, err := os.Stat(path)
@@ -136,6 +136,20 @@ func (s Service) provenClaudeModelIdle(state sessionLifecycle) (sessionLifecycle
 	digest := sha256.Sum256(data)
 	state.State = "idle"
 	return state, hex.EncodeToString(digest[:]), true
+}
+
+func claudeModelIdleResult(result Result) bool {
+	if result.InputStopped == nil || !*result.InputStopped || result.OutcomeKnown == nil || !*result.OutcomeKnown {
+		return false
+	}
+	return result.State == "succeeded" || (result.State == "failed" && result.ErrorCode == "CLAUDE_COMPACTION_INPUT_REJECTED" && nativeEvidenceDigest.MatchString(result.StopEvidence))
+}
+
+func claudeModelIdleTranscript(data []byte, state sessionLifecycle, result Result) bool {
+	if result.State == "succeeded" {
+		return claudeSameModelSuffix(data, state.Binding, state.TurnID, state.PromptHash, result.Summary, state.Model, result.FinishedMS)
+	}
+	return claudeLocalDiagnosticsAfterRefusal(data, state.Binding, result.StopEvidence)
 }
 
 func (s Service) reconcileClaudeModelIdle(ctx context.Context, key string, receipt Receipt, result Result) (Status, error) {

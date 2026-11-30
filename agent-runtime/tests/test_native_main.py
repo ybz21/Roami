@@ -91,14 +91,15 @@ async def test_native_main_reuses_same_provider_and_never_reexecutes_native_tool
     assert calls[1][2]["spec"]["key"] == spec["key"]
 
 
-async def test_native_main_defers_proven_unsubmitted_busy_input_with_identical_identity():
+@pytest.mark.parametrize("code", ["SESSION_NOT_IDLE", "SESSION_WORKSPACE_OCCUPIED"])
+async def test_native_main_defers_proven_unsubmitted_busy_input_with_identical_identity(code):
     binding = fixture_binding()
     calls, delays = [], []
 
     async def command(sub, *args, **kwargs):
         calls.append((sub, args, copy.deepcopy(kwargs)))
         if len(calls) < 3:
-            raise DomainError("SESSION_NOT_IDLE", 409)
+            raise DomainError(code, 409)
         return stopped(binding)
 
     async def wait(delay):
@@ -110,12 +111,13 @@ async def test_native_main_defers_proven_unsubmitted_busy_input_with_identical_i
     assert delays == [1, 2]
 
 
-async def test_cancelling_unsubmitted_main_wait_does_not_cancel_previous_provider_input():
+@pytest.mark.parametrize("code", ["SESSION_NOT_IDLE", "SESSION_WORKSPACE_OCCUPIED"])
+async def test_cancelling_unsubmitted_main_wait_does_not_cancel_previous_provider_input(code):
     calls, waiting = [], asyncio.Event()
 
     async def command(sub, *args, **kwargs):
         calls.append(sub)
-        raise DomainError("SESSION_NOT_IDLE", 409)
+        raise DomainError(code, 409)
 
     async def wait(_):
         waiting.set()
@@ -288,6 +290,60 @@ async def test_native_main_reconciles_unknown_only_from_the_same_execution_proof
     assert [call[0] for call in calls].count("reconcile-session") == 1
     key = calls[0][2]["spec"]["key"]
     assert all(call[1] == ("--key", key) for call in calls[1:])
+
+
+@pytest.mark.parametrize(
+    ("reconciliation", "error"),
+    [
+        ("succeeded", None),
+        ("failed", "PROJECT_MAIN_EXECUTION_FAILED"),
+        ("unconfirmed", "SESSION_STOP_UNCONFIRMED"),
+        ("denied", "SESSION_STOP_UNCONFIRMED"),
+        ("foreign", "SESSION_PROVIDER_BINDING_CHANGED"),
+    ],
+)
+async def test_native_main_checks_missing_execution_before_reporting_uncertain_stop(
+    reconciliation, error
+):
+    binding = fixture_binding()
+    missing = {
+        "session": binding["session_id"],
+        "sessionBinding": binding["binding"],
+        "state": "unknown",
+        "observationErrorCode": "SESSION_EXECUTION_MISSING",
+        "result": {"state": "failed", "inputStopped": False, "outcomeKnown": False},
+    }
+    calls = []
+
+    async def command(sub, *args, **kwargs):
+        calls.append((sub, args, kwargs))
+        if sub == "launch":
+            return missing
+        assert sub == "reconcile-session"
+        if reconciliation == "denied":
+            raise DomainError("CODING_EXECUTOR_UNAVAILABLE", 503)
+        if reconciliation == "unconfirmed":
+            return missing
+        result = {**stopped(binding), "state": "succeeded"}
+        if reconciliation == "failed":
+            return {
+                **result,
+                "state": "failed",
+                "result": {**result["result"], "state": "failed"},
+            }
+        if reconciliation == "foreign":
+            return {**result, "session": "another-session"}
+        return result
+
+    stream = NativeMain(binding, fixture_turn(), command).stream([], [])
+    if error:
+        with pytest.raises(DomainError, match=error):
+            await anext(stream)
+    else:
+        parts = [part async for part in stream]
+        assert [(part.kind, part.value) for part in parts] == [("text", "Actual native answer")]
+    assert [call[0] for call in calls] == ["launch", "reconcile-session"]
+    assert calls[1][1] == ("--key", calls[0][2]["spec"]["key"])
 
 
 async def test_native_main_rejects_provider_change_while_waiting_for_startup():

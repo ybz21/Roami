@@ -15,10 +15,16 @@ from roami_agent.conversation.activity_events import activity_event as event
 from roami_agent.executors.professional_brief import professional_brief
 from roami_agent.executors.project import provision_project
 from roami_agent.executors.task_directory import automatic_task_directory, prepare_task_directory
-from roami_agent.protocol.errors import DomainError, ToolPreflightError, public_error_code
+from roami_agent.protocol.errors import (
+    NATIVE_ADMISSION_DEFERRED,
+    DomainError,
+    ToolPreflightError,
+    public_error_code,
+)
 from roami_agent.protocol.identity import now_ms
 from roami_agent.protocol.serialization import encoded
 from roami_agent.storage.database import row, rows
+from roami_agent.storage.native_interaction import retain_native_interaction
 from roami_agent.storage.native_tool_observations import (
     retain_tool_activity,
     retain_tool_diagnostic,
@@ -31,7 +37,6 @@ from roami_agent.tools.process import execute
 SESSION_REJECTIONS = {
     "SESSION_PROVIDER_BINDING_CHANGED",
     "SESSION_LIFECYCLE_UNAVAILABLE",
-    "SESSION_NOT_IDLE",
     "SESSION_DIRECTORY_CHANGED",
     "SESSION_TARGET_AMBIGUOUS",
     "SESSION_TARGET_NOT_FOUND",
@@ -50,7 +55,7 @@ SESSION_REJECTIONS = {
     "SESSION_RECOVERY_HOOKS_UNAVAILABLE",
     "TASK_SESSION_CLOSED",
     "TASK_SESSION_CLOSING",
-}
+} | NATIVE_ADMISSION_DEFERRED
 
 
 def observation_code(exc):
@@ -275,7 +280,7 @@ class CodingExecutor:
         except ToolPreflightError:
             raise
         except DomainError as exc:
-            if exc.code == "SESSION_NOT_IDLE":
+            if exc.code in NATIVE_ADMISSION_DEFERRED:
                 # Go rejects this before journaling or sending the new prompt.
                 raise
             if exc.code in SESSION_REJECTIONS:
@@ -444,6 +449,7 @@ class CodingExecutor:
                 "UPDATE task_attempts SET session_id=COALESCE(?,session_id),state=? WHERE id=?",
                 (receipt.get("session"), state or current["state"], run["id"]),
             )
+            retain_native_interaction(db, task, run, receipt)
             recovered = (
                 state == "running"
                 and current["state"] == "unknown"

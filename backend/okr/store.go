@@ -73,10 +73,36 @@ func read(q rowReader, projectID string) (*Workspace, error) {
 }
 
 func (s *Store) Get(projectID string) (*Workspace, error) {
+	return s.readWorkspace(projectID, true)
+}
+
+func (s *Store) readWorkspace(projectID string, decorate bool) (*Workspace, error) {
 	if s.projects != nil {
-		return s.getFiles(projectID)
+		return s.getFiles(projectID, decorate)
 	}
 	return read(s.db, projectID)
+}
+
+type SwarmRoster struct {
+	ProjectID string            `json:"projectId"`
+	SwarmID   string            `json:"swarmId"`
+	Members   map[string]string `json:"members"`
+}
+
+func (s *Store) SwarmRoster(projectID string) (*SwarmRoster, error) {
+	w, err := s.readWorkspace(projectID, false)
+	if err != nil || w == nil {
+		return nil, err
+	}
+	roster := &SwarmRoster{ProjectID: projectID, SwarmID: w.Swarm, Members: map[string]string{}}
+	if w.Team != nil {
+		for _, role := range w.Team.Roles {
+			if role.MemberID != nil && *role.MemberID != "" {
+				roster.Members[*role.MemberID] = role.Executor
+			}
+		}
+	}
+	return roster, nil
 }
 
 func (s *Store) Evidence(projectID, reviewID string) (*Workspace, error) {
