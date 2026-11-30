@@ -91,7 +91,7 @@ func claudeCapabilityProcess(binding SessionBinding) bool {
 }
 
 func readClaudeCapabilityInput(binding SessionBinding, turn, hash, capability, request string) *ClaudeModelInputEvidence {
-	path, info := claudeTranscriptPath(binding)
+	path, info := ownedClaudeTranscriptPath(binding)
 	if info == nil {
 		return nil
 	}
