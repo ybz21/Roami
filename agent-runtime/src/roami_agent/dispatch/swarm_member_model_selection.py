@@ -124,7 +124,13 @@ class MemberModelSelections:
             db,
             "SELECT p.* FROM swarm_member_provider_generations p "
             "JOIN task_attempts a ON a.task_id=? AND a.task_revision=? AND a.id=? "
-            "AND (a.session_id=p.session_id AND a.agent_conversation_id=p.provider_id OR a.id=?) "
+            "AND (a.session_id=p.session_id AND a.agent_conversation_id=p.provider_id OR a.id=? "
+            "OR (a.agent_conversation_id=p.provider_id AND a.finished_ms<=p.created_ms "
+            "AND EXISTS(SELECT 1 FROM swarm_member_provider_generations old WHERE "
+            "old.member_id=p.member_id AND old.swarm_id=p.swarm_id AND old.owner_id=p.owner_id "
+            "AND old.generation<p.generation AND old.session_id=a.session_id "
+            "AND old.provider_id=p.provider_id AND old.executor='claude') "
+            "AND NOT EXISTS(SELECT 1 FROM task_attempts used WHERE used.session_id=p.session_id))) "
             "WHERE p.member_id=? AND p.generation=? AND p.owner_id=? AND p.swarm_id=? "
             "AND p.executor='claude' AND p.model=? AND a.executor_kind='cli' "
             "AND NOT EXISTS(SELECT 1 FROM task_attempts n WHERE n.task_id=a.task_id AND n.attempt_no>a.attempt_no)",

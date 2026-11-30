@@ -34,10 +34,21 @@ def recovery_source(db, owner, sid, mid, spec):
         raise DomainError("SWARM_PROVIDER_RECOVERY_UNCONFIRMED", 409)
     unsubmitted = unsubmitted_attempt(run)
     team, work, provider = MemberModelSelections.binding(
-        db, owner, sid, mid, spec, unsubmitted_run=run["id"] if unsubmitted else None
+        db,
+        owner,
+        sid,
+        mid,
+        spec,
+        unsubmitted_run=run["id"] if unsubmitted else None,
     )
     if not unsubmitted:
-        return team, work, provider, run["launch_id"], []
+        # A previously recovered session can still be waiting for its first task attempt.
+        source = (
+            run["launch_id"]
+            if run["session_id"] == provider["session_id"]
+            else provider["launch_key"]
+        )
+        return team, work, provider, source, []
     source = row(
         db,
         "SELECT attempt_no,launch_id,session_id,agent_conversation_id FROM task_attempts "
