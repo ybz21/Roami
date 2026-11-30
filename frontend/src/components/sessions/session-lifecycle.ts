@@ -121,10 +121,11 @@ export async function lifecycleAction(op: Pick<LifecycleOperation, 'operationId'
   request.forget(); refreshSessionLists(); return response.data as LifecycleOperation
 }
 
-export function lifecycleAuthorizing(op?: LifecycleOperation) {
-  return op?.kind === 'create' && op.state === 'running' && op.stage === 'launch' &&
-    !op.cancelRequested && op.intent.launch?.agent === 'antigravity' &&
-    Boolean(op.receipts['launch-authorization-intent'])
+export function lifecycleStartupPrompt(op?: LifecycleOperation) {
+  if (op?.kind !== 'create' || op.state !== 'running' || op.stage !== 'launch' ||
+      op.cancelRequested || op.intent.launch?.agent !== 'antigravity') return
+  const receipt: unknown = op.receipts['launch-authorization-intent']
+  if (receipt) return receipt === 'trust' ? 'session.lifecycle.antigravityTrust' : 'session.lifecycle.antigravityAuthorizing'
 }
 
 export function blockingLifecycle(ops: LifecycleOperation[], name: string) {

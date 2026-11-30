@@ -136,6 +136,7 @@ func (w *Worker) RunOne(ctx context.Context, id string) error {
 			return err
 		}
 		started := time.Now()
+		cancelling := o.CancelRequested
 		stepContext, stop := context.WithTimeout(ctx, 2*time.Minute)
 		result, e := step.Run(stepContext, o)
 		stop()
@@ -147,6 +148,11 @@ func (w *Worker) RunOne(ctx context.Context, id string) error {
 		if e != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
+			}
+			if o.CancelRequested && !cancelling {
+				// Cancellation arrived during this step. Reconcile its checkpoints before retrying.
+				_, err = w.checkpoint(o, func(o *Operation) error { o.State = "queued"; return nil })
+				return err
 			}
 			code := "LIFECYCLE_STEP_FAILED"
 			var failure *Failure

@@ -34,8 +34,6 @@ func TestAntigravityLifecycleIsolated(t *testing.T) {
 	}
 	for _, native := range []bool{false, true} {
 		t.Run(fmt.Sprintf("native=%t", native), func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(context.Background(), 80*time.Second)
-			defer cancel()
 			root := os.Getenv("ROAMI_DATA")
 			a := New(ttmux.New("roami"), "", root, "")
 			if native {
@@ -51,7 +49,7 @@ func TestAntigravityLifecycleIsolated(t *testing.T) {
 			defer server.Close()
 			worker := life.Worker{Store: a.Lifecycle, Steps: func(o life.Operation) []life.Step {
 				steps := a.lifecycleSteps(o)
-				if o.Intent.Name == "silent" || o.Intent.Name == "late-oauth" {
+				if o.Intent.Name == "silent" || o.Intent.Name == "late-oauth" || o.Intent.Name == "trust-timeout" {
 					for i, step := range steps {
 						if step.Name == "launch" {
 							steps[i].Run = func(ctx context.Context, o life.Operation) (any, error) {
@@ -87,7 +85,7 @@ func TestAntigravityLifecycleIsolated(t *testing.T) {
 				}
 				return o
 			}
-			run := func(t *testing.T, o life.Operation, state, code string) life.Operation {
+			run := func(ctx context.Context, t *testing.T, o life.Operation, state, code string) life.Operation {
 				t.Helper()
 				if err := worker.RunOne(ctx, o.ID); err != nil {
 					t.Fatal(err)
@@ -109,11 +107,15 @@ func TestAntigravityLifecycleIsolated(t *testing.T) {
 				{"delayed", "OAUTH_NETWORK", false},
 				{"late-oauth", "OAUTH_NETWORK", false},
 				{"authorized", "", false},
+				{"trust", "", false},
+				{"trust-timeout", "TRUST_TIMEOUT", false},
 				{"silent", "UNKNOWN", false},
 				{"clean-exit", "UNKNOWN", false},
 				{"escaped", "UNKNOWN", false},
 			} {
 				t.Run(tc.mode, func(t *testing.T) {
+					ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+					defer cancel()
 					dir := t.TempDir()
 					bin := filepath.Join(dir, "agy")
 					if err := os.WriteFile(bin, []byte(agyStartupFixture), 0700); err != nil {
@@ -154,12 +156,18 @@ func TestAntigravityLifecycleIsolated(t *testing.T) {
 							}
 						})
 					}
-					if tc.mode == "delayed" || tc.mode == "authorized" || tc.mode == "late-oauth" {
+					if tc.mode == "delayed" || tc.mode == "authorized" || tc.mode == "late-oauth" || tc.mode == "trust" {
+						interaction := agentstartup.Authorizing
+						prompt, input := "Enter the authorization code:", "fixture-code"
+						if tc.mode == "trust" {
+							interaction = agentstartup.AwaitingTrust
+							prompt, input = "Do you trust the contents of this project?", ""
+						}
 						done := make(chan error, 1)
 						go func() { done <- worker.RunOne(ctx, o.ID) }()
 						eventuallyAntigravity(t, 6*time.Second, func() bool {
 							current, err := a.Lifecycle.Get(o.ID)
-							return err == nil && current.Has(agentstartup.AntigravityAuthorizationReceipt)
+							return err == nil && agentstartup.AntigravityStartupInteraction(current.Receipts[agentstartup.AntigravityAuthorizationReceipt]) == interaction
 						})
 						time.Sleep(1300 * time.Millisecond)
 						current := check(t, o, "running", "")
@@ -176,7 +184,7 @@ func TestAntigravityLifecycleIsolated(t *testing.T) {
 							t.Fatal(err)
 						}
 						var screen bytes.Buffer
-						for !bytes.Contains(screen.Bytes(), []byte("Enter the authorization code:")) {
+						for !bytes.Contains(screen.Bytes(), []byte(prompt)) {
 							_, frame, err := socket.ReadMessage()
 							if err != nil {
 								t.Fatalf("authorization prompt did not reach the terminal: %v", err)
@@ -191,7 +199,7 @@ func TestAntigravityLifecycleIsolated(t *testing.T) {
 							originalCutoff := time.UnixMilli(attempt.Deadline).Add(-agentstartup.AntigravityExchangeWait - agentstartup.AntigravityFinalizeWait)
 							time.Sleep(time.Until(originalCutoff.Add(-350 * time.Millisecond)))
 						}
-						if err := socket.WriteMessage(websocket.BinaryMessage, []byte("\x1b[?1;2c\x1b]10;rgb:e6e6/eded/f3f3\x1b\\fixture-code\r")); err != nil {
+						if err := socket.WriteMessage(websocket.BinaryMessage, []byte("\x1b[?1;2c\x1b]10;rgb:e6e6/eded/f3f3\x1b\\"+input+"\r")); err != nil {
 							t.Fatal(err)
 						}
 						select {
@@ -202,18 +210,18 @@ func TestAntigravityLifecycleIsolated(t *testing.T) {
 						case <-time.After(6 * time.Second):
 							t.Fatal("OAuth failure was not observed after authorization input")
 						}
-						if tc.mode == "authorized" {
+						if tc.mode == "authorized" || tc.mode == "trust" {
 							check(t, o, "succeeded", "")
 						} else {
 							check(t, o, "attention", "LIFECYCLE_ANTIGRAVITY_OAUTH_NETWORK")
 						}
-						if got, err := os.ReadFile(bin + ".authorized"); err != nil || string(got) != "fixture-code" {
+						if got, err := os.ReadFile(bin + ".authorized"); err != nil || string(got) != input {
 							t.Fatalf("authorization did not reach the same agy: %q (%v)", got, err)
 						}
 						return
 					}
 					if tc.code == "UNKNOWN" {
-						o = run(t, o, "attention", "LIFECYCLE_RESULT_UNKNOWN")
+						o = run(ctx, t, o, "attention", "LIFECYCLE_RESULT_UNKNOWN")
 						attempt, ok := agentstartup.DecodeAntigravityAttempt(o.Receipts["launch-intent"])
 						if !ok || o.Has("launch") {
 							t.Fatal("unconfirmed launch lost its dispatch fence")
@@ -246,9 +254,9 @@ func TestAntigravityLifecycleIsolated(t *testing.T) {
 						return
 					}
 					if tc.code == "" {
-						run(t, o, "succeeded", "")
+						run(ctx, t, o, "succeeded", "")
 					} else {
-						o = run(t, o, "attention", "LIFECYCLE_ANTIGRAVITY_"+tc.code)
+						o = run(ctx, t, o, "attention", "LIFECYCLE_ANTIGRAVITY_"+tc.code)
 						if tc.mode == "old" {
 							if _, err := os.Stat(bin + ".argv"); !os.IsNotExist(err) {
 								t.Fatal("CLI launched with an unsupported model option")
@@ -268,7 +276,7 @@ func TestAntigravityLifecycleIsolated(t *testing.T) {
 						if queued.ResourceID != o.ResourceID || queued.Has("launch-intent") || !queued.Has("session") {
 							t.Fatal("retry lost its session or kept the old dispatch marker")
 						}
-						run(t, queued, "succeeded", "")
+						run(ctx, t, queued, "succeeded", "")
 					}
 					got, err := os.ReadFile(bin + ".argv")
 					if err != nil || !strings.Contains(string(got), "--prompt-interactive\n") || !strings.Contains(string(got), intent.Launch.Task) {
@@ -304,6 +312,13 @@ fi
 printf 'launched\n' >> "$0.calls"
 printf '%s\n' "$@" > "$0.argv"
 case "$mode" in
+  trust|trust-timeout)
+    printf '\033[?1049hAccessing workspace:\nDo you trust the contents of this project?\n> Yes, I trust this folder\n  No, exit\n'
+    IFS= read -r input
+    printf '%s' "$input" > "$0.authorized"
+    printf '\033[2J\033[H> \n? for shortcuts\n'
+    IFS= read -r input
+    ;;
   delayed|authorized|late-oauth)
     printf '\033[?1049hEnter the authorization code:\n? for shortcuts\n'
     IFS= read -r input

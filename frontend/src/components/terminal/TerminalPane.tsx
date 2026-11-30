@@ -1,7 +1,7 @@
 import { usePageEffect } from '../../page-activity'
 import { SessionProcesses } from '../sessions/SessionProcesses'
 import { TBtn, TI } from './terminal-toolbar'
-import { useSessionLifecycle, blockingLifecycle, lifecycleAuthorizing } from '../sessions/session-lifecycle'
+import { useSessionLifecycle, blockingLifecycle, lifecycleStartupPrompt } from '../sessions/session-lifecycle'
 import { PendingSessionLifecycle, SessionLifecycleDraftNotice } from '../sessions/SessionLifecyclePanel'
 import SessionReviewStatus from '../sessions/SessionReviewStatus'
 import { SessionMemoryBanner } from '../sessions/SessionMemoryControl'
@@ -56,7 +56,7 @@ import { MobileSheet, SheetRow, SheetSection } from '../shell/MobileSheet'
 import { MobileSessionSwitch } from '../mobile/MobileSessionSwitch'
 import { tabCloseTargets, type TabCloseScope } from '../shell/tab-actions'
 import { Button, Dropdown, Input, Modal, Spin, Tooltip, App as AntApp } from 'antd'
-import { AgentLogo, ChevronDown, ChevronLeft, ChevronRight, CopyIcon, PlusIcon, StopIcon, TabsIcon, TerminalIcon, PanelRightIcon } from '../../icons'
+import { AgentLogo, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CopyIcon, PlusIcon, StopIcon, TabsIcon, TerminalIcon, PanelRightIcon } from '../../icons'
 import { useRegisteredAgents } from '../../agent-registry'
 import { agentName, type AgentKind } from '../../agent-kind'
 // ── 终端面板（多标签 + 工具栏 + 快捷键栏），桌面右栏与手机覆盖层共用 ──
@@ -136,7 +136,7 @@ export default function TerminalPane(props: {
   const { t } = useI18n()
   const lifecycle = useSessionLifecycle()
   const preparingSession = (name: string) => !!blockingLifecycle(lifecycle.value, name)
-  const authorizingSession = (name: string) => lifecycleAuthorizing(blockingLifecycle(lifecycle.value, name))
+  const startupPrompt = (name: string) => lifecycleStartupPrompt(blockingLifecycle(lifecycle.value, name))
   const closeFile = (p: string) => {
     if (!onCloseFile) return
     if (dirtyFiles.has(p)) {
@@ -1192,21 +1192,27 @@ export default function TerminalPane(props: {
         {!active && !curFile && onNew && (
           <div className="tt-tabs-empty">{t('tabs.empty')}<small>{t('tabs.emptyHint')}</small></div>
         )}
-        {(isPhone ? terms.filter(name => name === active) : terms).map((termName) => (
+        {(isPhone ? terms.filter(name => name === active) : terms).map((termName) => {
+          const prompt = startupPrompt(termName)
           // 非当前终端不能用 display:none：xterm 会暂停渲染且容器尺寸归零，切换或关闭当前标签时
           // 下一张 WebGL 画布要经过“重新量尺寸 → 清画布 → 重画”，中间会露出 1~2 帧黑屏。
           // visibility:hidden 保留真实尺寸并让后台画布保持就绪；pointerEvents/zIndex 隔离交互与层叠。
-          <div key={termName} style={{
+          return <div key={termName} style={{
             position: 'absolute', inset: 0, padding: nativeSessionId(termName) || sessionLayouts[termName]?.backend === 'native' ? 0 : 6,
             visibility: termName === active && !curFile ? 'visible' : 'hidden',
             pointerEvents: termName === active && !curFile ? 'auto' : 'none',
             zIndex: termName === active && !curFile ? 1 : 0,
           }}>
-            {authorizingSession(termName) ? <div className="tt-lifecycle-authorization">
-              <span role="status">{t('session.lifecycle.antigravityAuthorizing')}</span>
+            {prompt ? <div className="tt-lifecycle-authorization">
+              <span role="status">{t(prompt)}</span>
               <div className="tt-lifecycle-authorization-terminal">
-                <Term name={termName} fontSize={fontSize} active={termName === active && !curFile} restore={false} startupAuthorization />
+                <Term key={prompt} ref={h => { termRefs.current[termName] = h }} name={termName} fontSize={fontSize} active={termName === active && !curFile} preferWebgl={false} restore={false} startupAuthorization />
               </div>
+              {prompt === 'session.lifecycle.antigravityTrust' && <div className="tt-lifecycle-actions tt-lifecycle-startup-keys">
+                <Button icon={<ChevronUp />} aria-label={t('prompt.up')} onClick={() => termRefs.current[termName]?.send('\x1b[A', true)} />
+                <Button icon={<ChevronDown />} aria-label={t('prompt.down')} onClick={() => termRefs.current[termName]?.send('\x1b[B', true)} />
+                <Button onClick={() => termRefs.current[termName]?.send('\r', true)}>{t('mobile.dpadEnter')}</Button>
+              </div>}
             </div> : preparingSession(termName) ? <PendingSessionLifecycle name={termName} onOpen={onOpenSession} /> : nativeSessionId(termName) ? (termName === active && !curFile && <NativeSession embedded id={nativeSessionId(termName)!} node={currentNodeId()} projects={[]} onChanged={refreshSessionLists} onSession={onOpenSession} />) : <NativeSplitWorkspace
               ref={(h) => { termRefs.current[termName] = h; splitRefs.current[termName] = h }}
               name={termName}
@@ -1247,11 +1253,11 @@ export default function TerminalPane(props: {
               <AntigravityChat key={JSON.stringify([node, antigravityChat![termName]])} name={termName} identity={antigravityChat![termName]} active />
             </div>}
             {/* 悬浮话筒只留给手机：桌面的在工具条上（重命名旁边） */}
-            {!authorizingSession(termName) && !nativeSessionId(termName) && showVoice && isPhone && !claudeView[termName] && !codexView[termName] && !openCodeView[termName] && !showPiChat(termName) && !showAntigravity(termName) && (
+            {!prompt && !nativeSessionId(termName) && showVoice && isPhone && !claudeView[termName] && !codexView[termName] && !openCodeView[termName] && !showPiChat(termName) && !showAntigravity(termName) && (
               <VoiceInput accent="var(--accent)" onResult={(text) => { api('POST', `/sessions/${encodeURIComponent(termName)}/type`, { text }).catch((e: any) => message.error(e.message)) }} />
             )}
           </div>
-        ))}
+        })}
         {/* 文件层（22 设计 §3.3）：每个文件标签一层，只有当前那层显示；FileView 的 active 只给当前，
             其余的 Monaco 不渲染、draft 留着——二十个标签只有一个编辑器实例 */}
         {(fileTabs || []).map((f) => {

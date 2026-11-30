@@ -27,6 +27,10 @@ type lifecycleSession struct {
 	Identity string `json:"identity"`
 }
 
+type lifecycleWorkspaceIntent struct {
+	Path string `json:"path"`
+}
+
 func (a *API) lifecycleSteps(o life.Operation) []life.Step {
 	if o.Kind == "close" {
 		return a.lifecycleCloseSteps()
@@ -44,9 +48,6 @@ func (a *API) lifecycleSteps(o life.Operation) []life.Step {
 
 func (a *API) lifecyclePrepareWorkspace(ctx context.Context, o life.Operation) (any, error) {
 	if o.CancelRequested {
-		if o.Has("workspace-intent") {
-			return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_RESULT_UNKNOWN"))
-		}
 		return lifecycleWorkspace{}, nil
 	}
 	rt := lifecycleRuntime(ctx)
@@ -68,9 +69,7 @@ func (a *API) lifecyclePrepareWorkspace(ctx context.Context, o life.Operation) (
 	}
 	prepared := lifecycleWorkspace{CreateResp: worktree.CreateResp{Path: o.Intent.Dir, Branch: o.Intent.Branch, Base: o.Intent.Base}}
 	if o.Intent.Worktree {
-		planned := struct {
-			Path string `json:"path"`
-		}{}
+		planned := lifecycleWorkspaceIntent{}
 		if o.Has("workspace-intent") {
 			if err = o.Receipt("workspace-intent", &planned); err != nil {
 				return nil, err
@@ -105,17 +104,31 @@ func (a *API) lifecyclePrepareWorkspace(ctx context.Context, o life.Operation) (
 }
 
 func (a *API) lifecyclePrepareSession(ctx context.Context, o life.Operation) (any, error) {
+	var backend sessionbackend.BackendKind
+	_ = o.Receipt("session-intent", &backend) // Older operations recorded just a boolean.
+	rt := lifecycleRuntime(ctx)
 	if o.CancelRequested {
-		if o.Has("session-intent") {
+		if !o.Has("session-intent") {
+			return lifecycleSession{}, nil
+		}
+		if backend != sessionbackend.BackendTmux {
 			return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_RESULT_UNKNOWN"))
 		}
-		return lifecycleSession{}, nil
+		identity, err := rt.SessionIdentity(o.ResourceID)
+		if err != nil {
+			return nil, err
+		}
+		if identity != "" {
+			if err = verifyLifecycleSessionOwner(rt, o.ResourceID, o.ID); err != nil {
+				return nil, err
+			}
+		}
+		return lifecycleSession{Identity: identity}, nil
 	}
 	prepared, err := life.Result[lifecycleWorkspace](o, "workspace")
 	if err != nil {
 		return nil, err
 	}
-	rt := lifecycleRuntime(ctx)
 	if o.Intent.Parent != "" {
 		if !isNativeIdentity(o.Intent.ParentIdentity) {
 			release, e := rt.InputLease("=" + o.Intent.Parent)
@@ -129,7 +142,11 @@ func (a *API) lifecyclePrepareSession(ctx context.Context, o life.Operation) (an
 			return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_PARENT_UNAVAILABLE"))
 		}
 	}
-	if a.NativeBackend != nil {
+	// Peer review binds both endpoints to tmux pane identities.
+	if backend == sessionbackend.BackendNative || (backend == "" && a.NativeBackend != nil && (o.OriginalIntent.Review == nil || o.Has("session-intent"))) {
+		if a.NativeBackend == nil {
+			return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_UNAVAILABLE"))
+		}
 		return a.lifecyclePrepareNativeSession(ctx, o, rt, prepared)
 	}
 	identity, err := rt.SessionIdentity(o.ResourceID)
@@ -137,13 +154,12 @@ func (a *API) lifecyclePrepareSession(ctx context.Context, o life.Operation) (an
 		return nil, err
 	}
 	if identity != "" {
-		owner, e := rt.TmuxOutput("show-environment", "-t", "="+o.ResourceID, "ROAMI_LIFECYCLE_OPERATION")
-		if e != nil || strings.TrimSpace(owner) != "ROAMI_LIFECYCLE_OPERATION="+o.ID {
-			return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_IDENTITY_CHANGED"))
+		if err = verifyLifecycleSessionOwner(rt, o.ResourceID, o.ID); err != nil {
+			return nil, err
 		}
 	} else {
 		if !o.Has("session-intent") {
-			o, err = a.Lifecycle.Mutate(o.ID, o.Revision, func(o *life.Operation) error { o.Receipts["session-intent"] = json.RawMessage(`true`); return nil })
+			o, err = a.lifecycleCheckpoint(o, "session-intent", sessionbackend.BackendTmux)
 			if err != nil {
 				return nil, err
 			}
@@ -183,7 +199,7 @@ func (a *API) lifecyclePrepareSession(ctx context.Context, o life.Operation) (an
 func (a *API) lifecyclePrepareNativeSession(ctx context.Context, o life.Operation, rt runtime.Runtime, prepared lifecycleWorkspace) (lifecycleSession, error) {
 	if !o.Has("session-intent") {
 		var err error
-		o, err = a.Lifecycle.Mutate(o.ID, o.Revision, func(o *life.Operation) error { o.Receipts["session-intent"] = json.RawMessage(`true`); return nil })
+		o, err = a.lifecycleCheckpoint(o, "session-intent", sessionbackend.BackendNative)
 		if err != nil {
 			return lifecycleSession{}, err
 		}
@@ -359,14 +375,18 @@ func (a *API) lifecycleCompensate(ctx context.Context, o life.Operation) (any, e
 		o = latest
 	}
 	rt := lifecycleRuntime(ctx)
+	if !o.Has("session-intent") {
+		return a.lifecycleCompensateWorkspace(ctx, o)
+	}
 	if session, e := life.Result[lifecycleSession](o, "session"); e == nil && isNativeIdentity(session.Identity) {
-		if _, ok := a.nativeSession(ctx, o.ResourceID); ok {
-			_ = a.NativeBackend.Close(ctx, o.ResourceID)
+		if err := a.lifecycleStopNative(ctx, o.ResourceID, session.Identity); err != nil {
+			return nil, err
 		}
-		meta := sessmeta.New(rt.HomeDir)
-		meta.DataDir = rt.DataDir
-		_ = meta.OnKill(o.ResourceID)
-		return true, nil
+		prepared, err := life.Result[lifecycleWorkspace](o, "workspace")
+		if err == nil && prepared.Owned {
+			return map[string]any{"retained": true, "path": prepared.Path}, nil
+		}
+		return true, err
 	}
 	identity, err := rt.SessionIdentity(o.ResourceID)
 	if err != nil {
@@ -422,9 +442,23 @@ func (a *API) lifecycleCompensate(ctx context.Context, o life.Operation) (any, e
 	if err = meta.OnKill(o.ResourceID); err != nil {
 		return nil, err
 	}
+	return a.lifecycleCompensateWorkspace(ctx, o)
+}
+
+func (a *API) lifecycleCompensateWorkspace(ctx context.Context, o life.Operation) (any, error) {
 	prepared, err := life.Result[lifecycleWorkspace](o, "workspace")
 	if err != nil {
 		return nil, err
+	}
+	if prepared.Path == "" && o.Has("workspace-intent") {
+		// Preparation never recorded a snapshot. Leave any partial checkout alone.
+		var planned lifecycleWorkspaceIntent
+		if err = o.Receipt("workspace-intent", &planned); err != nil {
+			return nil, err
+		}
+		if _, err = os.Lstat(planned.Path); !os.IsNotExist(err) {
+			return map[string]any{"retained": true, "path": planned.Path}, nil
+		}
 	}
 	if prepared.Owned {
 		if _, e := os.Lstat(prepared.Path); os.IsNotExist(e) {

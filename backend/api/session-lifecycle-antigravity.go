@@ -88,7 +88,8 @@ func (a *API) waitAntigravityLaunch(ctx context.Context, o life.Operation) (any,
 		if code := outcome.FailureCode(); err == nil && code != "" {
 			return nil, &life.Failure{Code: code}
 		}
-		if err == nil && outcome == agentstartup.Authorizing && !o.Has(agentstartup.AntigravityAuthorizationReceipt) {
+		if err == nil && outcome.AcceptsStartupInput() &&
+			outcome != agentstartup.AntigravityStartupInteraction(o.Receipts[agentstartup.AntigravityAuthorizationReceipt]) {
 			latest, readErr := a.Lifecycle.Get(o.ID)
 			if readErr != nil {
 				return nil, readErr
@@ -97,14 +98,18 @@ func (a *API) waitAntigravityLaunch(ctx context.Context, o life.Operation) (any,
 				return nil, nil
 			}
 			o, err = a.Lifecycle.Mutate(latest.ID, latest.Revision, func(op *life.Operation) error {
-				op.Receipts[agentstartup.AntigravityAuthorizationReceipt] = json.RawMessage(`true`)
+				receipt := json.RawMessage(`true`)
+				if outcome == agentstartup.AwaitingTrust {
+					receipt = json.RawMessage(`"trust"`)
+				}
+				op.Receipts[agentstartup.AntigravityAuthorizationReceipt] = receipt
 				return nil
 			})
 			if err != nil {
 				return nil, err
 			}
 		}
-		if err != nil || (outcome != agentstartup.Pending && outcome != agentstartup.Authorizing) {
+		if err != nil || (outcome != agentstartup.Pending && !outcome.AcceptsStartupInput()) {
 			return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_RESULT_UNKNOWN"))
 		}
 		select {

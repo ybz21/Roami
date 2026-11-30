@@ -59,7 +59,7 @@ func (a *API) lifecycleReview(ctx context.Context, o life.Operation) (any, error
 			return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_REVIEW_REPOSITORY: %w", err))
 		}
 		plan.Session = id.NewAt(time.Now())
-		o, err = a.reviewCheckpoint(o, "review-intent", plan)
+		o, err = a.lifecycleCheckpoint(o, "review-intent", plan)
 		if err != nil {
 			return nil, err
 		}
@@ -87,7 +87,7 @@ func (a *API) lifecycleReview(ctx context.Context, o life.Operation) (any, error
 		}
 		command = reviewAgentCommand(ctx, spec.Agent, command)
 		command += " " + shellQuote(prompt)
-		o, err = a.reviewCheckpoint(o, "review-launch-intent", true)
+		o, err = a.lifecycleCheckpoint(o, "review-launch-intent", true)
 		if err != nil {
 			return nil, err
 		}
@@ -135,7 +135,7 @@ func reviewAgentCommand(ctx context.Context, kind, command string) string {
 	return command
 }
 
-func (a *API) reviewCheckpoint(o life.Operation, key string, value any) (life.Operation, error) {
+func (a *API) lifecycleCheckpoint(o life.Operation, key string, value any) (life.Operation, error) {
 	encoded, err := json.Marshal(value)
 	if err != nil {
 		return o, err
@@ -168,7 +168,7 @@ func (a *API) prepareReviewChild(rt runtime.Runtime, o life.Operation, plan revi
 			return endpoint, o, lifecycleFailure(fmt.Errorf("LIFECYCLE_REVIEW_NOT_READY"))
 		}
 	}
-	if err = verifyReviewOwner(rt, plan.Session, o.ID); err != nil {
+	if err = verifyLifecycleSessionOwner(rt, plan.Session, o.ID); err != nil {
 		return endpoint, o, err
 	}
 	if err = rt.InjectEnv(plan.Session); err != nil {
@@ -198,11 +198,11 @@ func (a *API) prepareReviewChild(rt runtime.Runtime, o life.Operation, plan revi
 		_ = meta.SetProject(plan.Session, projectID)
 	}
 	a.WT.BindSessionHome(plan.Session, directory)
-	o, err = a.reviewCheckpoint(o, "review-endpoint-intent", endpoint)
+	o, err = a.lifecycleCheckpoint(o, "review-endpoint-intent", endpoint)
 	return endpoint, o, err
 }
 
-func verifyReviewOwner(rt runtime.Runtime, child, op string) error {
+func verifyLifecycleSessionOwner(rt runtime.Runtime, child, op string) error {
 	owner, err := rt.TmuxOutput("show-environment", "-t", "="+child, "ROAMI_LIFECYCLE_OPERATION")
 	if err != nil || strings.TrimSpace(owner) != "ROAMI_LIFECYCLE_OPERATION="+op {
 		return lifecycleFailure(fmt.Errorf("LIFECYCLE_IDENTITY_CHANGED"))
@@ -292,7 +292,7 @@ func (a *API) stopLifecycleReview(ctx context.Context, o life.Operation) error {
 		}
 	}
 	if identity != "" {
-		if err = verifyReviewOwner(rt, plan.Session, o.ID); err != nil {
+		if err = verifyLifecycleSessionOwner(rt, plan.Session, o.ID); err != nil {
 			return err
 		}
 		if o.Has("review-endpoint-intent") {
@@ -306,7 +306,7 @@ func (a *API) stopLifecycleReview(ctx context.Context, o life.Operation) error {
 			if err != nil {
 				return lifecycleFailure(fmt.Errorf("LIFECYCLE_STOP_UNCONFIRMED: %w", err))
 			}
-			if _, err = a.reviewCheckpoint(o, "review-stop-intent", proof); err != nil {
+			if _, err = a.lifecycleCheckpoint(o, "review-stop-intent", proof); err != nil {
 				return err
 			}
 		}

@@ -28,9 +28,9 @@ func openAntigravityAuthorization(path string, target io.Writer) (func(), error)
 
 // Authorization bytes go to the attempt's child PTY. A late frame cannot
 // become input to the outer shell or to a subsequent attempt.
-func WriteAntigravityAuthorization(path string, data []byte) error {
+func WriteAntigravityAuthorization(path string, expected Outcome, data []byte) error {
 	outcome, err := ReadOutcome(path)
-	if err != nil || outcome != Authorizing {
+	if err != nil || !outcome.AcceptsStartupInput() || outcome != expected {
 		return os.ErrClosed
 	}
 	fd, err := unix.Open(path+".auth", unix.O_WRONLY|unix.O_NONBLOCK|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)

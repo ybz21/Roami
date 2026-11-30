@@ -13,6 +13,7 @@ import (
 	"github.com/ybz21/Roami/backend/project"
 	"github.com/ybz21/Roami/backend/worktree"
 	"github.com/ybz21/Roami/internal/memguard"
+	"github.com/ybz21/Roami/internal/sessionbackend"
 	life "github.com/ybz21/Roami/internal/sessionlifecycle"
 	"github.com/ybz21/Roami/internal/sessionreview"
 	"github.com/ybz21/Roami/internal/sessionstore"
@@ -180,20 +181,7 @@ func (a *API) lifecycleStop(ctx context.Context, o life.Operation) (any, error) 
 		return true, err
 	}
 	if isNativeIdentity(o.Intent.SessionIdentity) {
-		if st, ok := a.nativeSession(ctx, o.ResourceID); ok {
-			if nativeSessionIdentity(st.HostInstanceID, st.SessionID) != o.Intent.SessionIdentity {
-				return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_IDENTITY_CHANGED"))
-			}
-			if cerr := a.NativeBackend.Close(ctx, o.ResourceID); cerr != nil {
-				return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_STOP_UNCONFIRMED: %w", cerr))
-			}
-		}
-		meta := sessmeta.New(rt.HomeDir)
-		meta.DataDir = rt.DataDir
-		if err = meta.OnKill(o.ResourceID); err != nil {
-			return nil, err
-		}
-		return true, nil
+		return true, a.lifecycleStopNative(ctx, o.ResourceID, o.Intent.SessionIdentity)
 	}
 	actual, err := rt.SessionIdentity(o.ResourceID)
 	if err != nil {
@@ -217,6 +205,26 @@ func (a *API) lifecycleStop(ctx context.Context, o life.Operation) (any, error) 
 		return nil, err
 	}
 	return true, nil
+}
+
+func (a *API) lifecycleStopNative(ctx context.Context, name, identity string) error {
+	if a.NativeBackend == nil {
+		return lifecycleFailure(fmt.Errorf("LIFECYCLE_UNAVAILABLE"))
+	}
+	st, err := a.NativeBackend.Observe(ctx, name)
+	if err == nil {
+		if nativeSessionIdentity(st.HostInstanceID, st.SessionID) != identity {
+			return lifecycleFailure(fmt.Errorf("LIFECYCLE_IDENTITY_CHANGED"))
+		}
+		err = a.NativeBackend.Close(ctx, name)
+	}
+	if err != nil && !errors.Is(err, sessionbackend.ErrSessionNotFound) {
+		return lifecycleFailure(fmt.Errorf("LIFECYCLE_STOP_UNCONFIRMED: %w", err))
+	}
+	rt := lifecycleRuntime(ctx)
+	meta := sessmeta.New(rt.HomeDir)
+	meta.DataDir = rt.DataDir
+	return meta.OnKill(name)
 }
 
 func (a *API) lifecycleSeal(ctx context.Context, o life.Operation) (any, error) {

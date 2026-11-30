@@ -11,14 +11,14 @@ type antigravityScreen struct {
 	fetchFailed bool
 }
 
-func (s *antigravityScreen) classify(screen string) (failure Outcome, ready, authorizing bool) {
+func (s *antigravityScreen) classify(screen string) (failure Outcome, ready bool, interaction Outcome) {
 	lines := strings.Split(strings.ToLower(screen), "\n")
 	for i, line := range lines {
 		lines[i] = strings.Trim(line, " \t\r│┃")
 	}
 	visible := strings.Join(lines, "\n")
 	s.fetchFailed = s.fetchFailed || agyConfigWarning.MatchString(visible)
-	var dialog, banner, prompt bool
+	var dialog, banner, prompt, trustQuestion, trustOption bool
 	for i, line := range lines {
 		dialog = dialog || line == "press any key to go back" || line == "press any key to go back."
 		ready = ready || strings.HasSuffix(line, "? for shortcuts") ||
@@ -28,9 +28,16 @@ func (s *antigravityScreen) classify(screen string) (failure Outcome, ready, aut
 		if line == ">" && i > 0 && i+1 < len(lines) {
 			prompt = prompt || antigravityPromptRule(lines[i-1]) && antigravityPromptRule(lines[i+1])
 		}
-		authorizing = authorizing || strings.HasPrefix(line, "enter the authorization code:") ||
+		trustQuestion = trustQuestion || line == "do you trust the contents of this project?"
+		trustOption = trustOption || strings.HasSuffix(line, "yes, i trust this folder")
+		if strings.HasPrefix(line, "enter the authorization code:") ||
 			strings.HasPrefix(line, "paste the authorization code below:") ||
-			strings.HasPrefix(line, "paste the authorization code here and press enter:")
+			strings.HasPrefix(line, "paste the authorization code here and press enter:") {
+			interaction = Authorizing
+		}
+	}
+	if trustQuestion && trustOption {
+		return Pending, false, AwaitingTrust
 	}
 	ready = ready || banner && prompt
 	for i, line := range lines {
@@ -41,9 +48,9 @@ func (s *antigravityScreen) classify(screen string) (failure Outcome, ready, aut
 			if strings.Contains(message, "timeout") || strings.Contains(message, "timed out") ||
 				strings.Contains(message, "deadline exceeded") || strings.Contains(message, "proxyconnect") ||
 				strings.Contains(message, "network error") || strings.Contains(message, "dial tcp") {
-				return OAuthNetwork, false, false
+				return OAuthNetwork, false, Pending
 			}
-			return OAuthFailed, false, false
+			return OAuthFailed, false, Pending
 		case strings.HasPrefix(line, "failed to construct executor:") ||
 			strings.HasPrefix(line, "error: failed to construct executor:") ||
 			(dialog && strings.HasPrefix(line, "got an error: failed to construct executor:")):
@@ -52,18 +59,18 @@ func (s *antigravityScreen) classify(screen string) (failure Outcome, ready, aut
 					continue
 				}
 				if s.fetchFailed {
-					return ConfigFailed, false, false
+					return ConfigFailed, false, Pending
 				}
-				return ModelMissing, false, false
+				return ModelMissing, false, Pending
 			}
 		case strings.HasPrefix(line, "error: failed to fetch config"),
 			dialog && strings.HasPrefix(line, "got an error: failed to fetch config"):
 			if !ready || dialog {
-				return ConfigFailed, false, false
+				return ConfigFailed, false, Pending
 			}
 		}
 	}
-	return Pending, ready && !authorizing, authorizing
+	return Pending, ready && interaction == Pending, interaction
 }
 
 func antigravityPromptRule(line string) bool {

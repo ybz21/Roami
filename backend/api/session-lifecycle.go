@@ -174,7 +174,7 @@ func (a *API) LifecycleAction(c *gin.Context) {
 		}
 		switch action {
 		case "continue-without-review":
-			if o.Kind != "create" || o.State != "attention" || o.Stage != "review" || o.Intent.Review == nil || o.Has("launch-intent") {
+			if o.Kind != "create" || o.State != "attention" || o.Stage != "review" || o.Intent.Review == nil || o.CancelRequested || o.Has("launch-intent") {
 				return life.ErrConflict
 			}
 			o.Intent.Review = nil
