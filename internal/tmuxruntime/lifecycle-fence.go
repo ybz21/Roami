@@ -89,18 +89,26 @@ func (r Runtime) inputLease(target string, shared bool) (func(), error) {
 
 // WithExclusivePaneInput keeps session-targeted and pane-targeted submissions out of modal controls.
 func (r Runtime) WithExclusivePaneInput(session, pane string, operation func(Runtime) error) error {
+	scoped, release, err := r.ExclusivePaneInput(session, pane)
+	if err != nil {
+		return err
+	}
+	defer release()
+	return operation(scoped)
+}
+
+func (r Runtime) ExclusivePaneInput(session, pane string) (Runtime, func(), error) {
 	releaseSession, err := r.inputLease("="+session+":", false)
 	if err != nil {
-		return err
+		return r, nil, err
 	}
-	defer releaseSession()
 	releasePane, err := r.inputLease(pane, false)
 	if err != nil {
-		return err
+		releaseSession()
+		return r, nil, err
 	}
-	defer releasePane()
 	r.inputFence = map[string]bool{session: true, pane: true}
-	return operation(r)
+	return r, func() { releasePane(); releaseSession() }, nil
 }
 
 func (r Runtime) WorkspaceLease(directory string) (func(), error) {

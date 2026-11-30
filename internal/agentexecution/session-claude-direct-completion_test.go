@@ -9,7 +9,7 @@ import (
 )
 
 func TestPreparedClaudeReconcilesOnlyTheCompletedDirectInput(t *testing.T) {
-	for _, mode := range []string{"automatic", "explicit", "pending tool", "wrong model", "wrong prompt", "blocked stop", "later input", "managed input", "foreign prepared provider"} {
+	for _, mode := range []string{"automatic", "explicit", "model draft", "model picker", "retry hint", "pending tool", "wrong model", "wrong prompt", "blocked stop", "later input", "managed input", "foreign prepared provider"} {
 		t.Run(mode, func(t *testing.T) {
 			s, binding, _, transcript, _ := rejectedClaudeTask(t)
 			const prepared = "original-prepared"
@@ -75,7 +75,9 @@ func TestPreparedClaudeReconcilesOnlyTheCompletedDirectInput(t *testing.T) {
 					t.Fatalf("original session not ready: %+v %v", ready, err)
 				}
 			}
-			if mode != "explicit" && mode != "automatic" {
+			switch mode {
+			case "explicit", "automatic", "model draft", "model picker", "retry hint":
+			default:
 				if _, err := s.ReconcileSession(context.Background(), prepared); err == nil {
 					t.Fatal("unconfirmed input explicitly reconciled")
 				}
@@ -91,6 +93,32 @@ func TestPreparedClaudeReconcilesOnlyTheCompletedDirectInput(t *testing.T) {
 			old, _ := s.directory("claude-rejected")
 			if err := writeJSON(filepath.Join(old, "result.json"), Result{State: "failed", InputStopped: &known, OutcomeKnown: &known}); err != nil {
 				t.Fatal(err)
+			}
+			screenFile := filepath.Join(s.Runtime.DataDir, "screen")
+			retryScreen := "API Error: MODEL_ROUTE_NO_AVAILABLE_MEMBER\n────\n❯ \x1b[2mResend your message to try again\x1b[0m\n────\n"
+			switch mode {
+			case "model draft", "model picker":
+				screen := "────\n❯ /model\n────\n"
+				if mode == "model picker" {
+					screen = "Select model\n❯ 1. free From gateway\n" + claudeModelSessionOnlyHint
+				}
+				if err := os.WriteFile(screenFile, []byte(screen), 0600); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := s.Launch(context.Background(), next); err == nil || err.Error() != "SESSION_NOT_IDLE" {
+					t.Fatalf("managed prompt reached an occupied input: %v", err)
+				}
+				dir, _ := s.directory(next.Key)
+				if _, err := os.Stat(filepath.Join(dir, "spec.json")); !os.IsNotExist(err) {
+					t.Fatalf("deferral recorded a submission: %v", err)
+				}
+				if err := os.Remove(screenFile); err != nil {
+					t.Fatal(err)
+				}
+			case "retry hint":
+				if err := os.WriteFile(screenFile, []byte(retryScreen), 0600); err != nil {
+					t.Fatal(err)
+				}
 			}
 			launched, err := s.Launch(context.Background(), next)
 			if err != nil || launched.Session != binding.ID || launched.Binding == nil || launched.Binding.ProviderID != binding.ProviderID || launched.Result != nil {
