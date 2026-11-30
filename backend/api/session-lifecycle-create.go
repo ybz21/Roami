@@ -165,12 +165,16 @@ func (a *API) lifecyclePrepareSession(ctx context.Context, o life.Operation) (an
 	}
 	meta := sessmeta.New(rt.HomeDir)
 	meta.DataDir = rt.DataDir
-	if err = meta.Put(sessmeta.Row{Session: o.ResourceID, Parent: o.Intent.Parent, CreatedBy: "lifecycle", InitialCwd: prepared.Path}); err != nil {
+	repo, _ := a.WT.ResolveRepo(ctx, prepared.Path)
+	projectID := a.resolveSessionProjectID(o.Intent.ProjectID, prepared.Path, repo.Root)
+	if err = meta.Put(sessmeta.Row{Session: o.ResourceID, Parent: o.Intent.Parent, CreatedBy: "lifecycle", InitialCwd: prepared.Path, ProjectID: projectID}); err != nil {
 		return nil, err
 	}
-	repo, _ := a.WT.ResolveRepo(ctx, prepared.Path)
 	if err = meta.SetHome(o.ResourceID, prepared.Path, repo.Root); err != nil {
 		return nil, err
+	}
+	if projectID != "" {
+		_ = meta.SetProject(o.ResourceID, projectID)
 	}
 	a.WT.BindSessionHome(o.ResourceID, prepared.Path)
 	return lifecycleSession{Identity: identity}, nil
@@ -197,20 +201,25 @@ func (a *API) lifecyclePrepareNativeSession(ctx context.Context, o life.Operatio
 	identity := nativeSessionIdentity(ref.HostInstanceID, ref.SessionID)
 	meta := sessmeta.New(rt.HomeDir)
 	meta.DataDir = rt.DataDir
+	repo, _ := a.WT.ResolveRepo(ctx, prepared.Path)
+	projectID := a.resolveSessionProjectID(o.Intent.ProjectID, prepared.Path, repo.Root)
 	if err = meta.Put(sessmeta.Row{
 		Session:        o.ResourceID,
 		Label:          o.Intent.Name,
 		Parent:         o.Intent.Parent,
 		CreatedBy:      "lifecycle",
 		InitialCwd:     prepared.Path,
+		ProjectID:      projectID,
 		Backend:        string(sessionbackend.BackendNative),
 		HostInstanceID: ref.HostInstanceID,
 	}); err != nil {
 		return lifecycleSession{}, err
 	}
-	repo, _ := a.WT.ResolveRepo(ctx, prepared.Path)
 	if err = meta.SetHome(o.ResourceID, prepared.Path, repo.Root); err != nil {
 		return lifecycleSession{}, err
+	}
+	if projectID != "" {
+		_ = meta.SetProject(o.ResourceID, projectID)
 	}
 	a.WT.BindSessionHome(o.ResourceID, prepared.Path)
 	return lifecycleSession{Identity: identity}, nil

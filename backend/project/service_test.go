@@ -377,3 +377,22 @@ func TestAddExistingKeepsDisplayName(t *testing.T) {
 		t.Fatalf("没起过名的可以补: %q", got)
 	}
 }
+
+func TestMatchDir(t *testing.T) {
+	s := NewStore(t.TempDir(), nil)
+	rootID, _ := s.Add("/work", "Work")
+	appID, _ := s.Add("/work/app", "App")
+
+	if got, ok := s.MatchDir("/tmp/elsewhere", "/work/app"); !ok || got != appID {
+		t.Fatalf("repoRoot exact match failed: got %q/%v, want %q", got, ok, appID)
+	}
+	if got, ok := s.MatchDir("/work/app/.worktrees/t1", ""); !ok || got != appID {
+		t.Fatalf("longest prefix match failed: got %q/%v, want %q", got, ok, appID)
+	}
+	if got, ok := s.MatchDir("/work/notes", ""); !ok || got != rootID {
+		t.Fatalf("parent dir match failed: got %q/%v, want %q", got, ok, rootID)
+	}
+	if got, ok := s.MatchDir("/work-other/file", ""); ok || got != "" {
+		t.Fatalf("sibling prefix should not match: got %q/%v", got, ok)
+	}
+}

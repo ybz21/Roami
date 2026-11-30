@@ -1037,7 +1037,7 @@ function ProjectHome({ proj, allProjects, loaded, openTerm, closeTerm, refresh, 
     let name = base
     for (let i = 2; taken.has(name); i++) name = base + i
     try {
-      const res = await api('POST', '/sessions', { name, dir })
+      const res = await api('POST', '/sessions', { name, dir, projectId: proj.key })
       message.success(t('session.created')); openTerm(res.name || name); refresh()
     } catch (e: any) { message.error(e.message) }
   }
@@ -1351,7 +1351,7 @@ function ProjectHome({ proj, allProjects, loaded, openTerm, closeTerm, refresh, 
 
         {/* Composer（hero）：需求 ⏎ 开干——抽成 TaskComposer，项目行「+」/ ⌘N 的弹窗用同一份 */}
         <div ref={composerRef} className="prj-task-composer">
-          <TaskComposer ref={composerApi} dir={dir} isGit={isGit} openTerm={openTerm} onCreated={() => refresh()} />
+          <TaskComposer ref={composerApi} dir={dir} projectId={proj.key} isGit={isGit} openTerm={openTerm} onCreated={() => refresh()} />
         </div>
 
         {/* Tabs：任务 | Worktree | 编队 | 活动（非 git 只有任务）。同样 sticky，贴在项目头下面 */}

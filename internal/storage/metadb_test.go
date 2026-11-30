@@ -46,7 +46,7 @@ func TestFreshDBReachesLatestVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, c := range []string{"home_dir", "repo_root", "label", "status", "died_reason"} {
+	for _, c := range []string{"home_dir", "repo_root", "label", "status", "died_reason", "project_id"} {
 		if !cols[c] {
 			t.Errorf("sessions 缺列 %s", c)
 		}
@@ -351,4 +351,43 @@ func TestImportsActivityLog(t *testing.T) {
 // importTraces2 手动再跑一次收编（版本链已盖章，正常路径不会再跑）。
 func importTraces2(d *DB, dataDir string) error {
 	return d.Tx(func(tx *sql.Tx) error { return importTraces(tx, Options{DataDir: dataDir}) })
+}
+
+func TestSessionProjectBackfill(t *testing.T) {
+	d := testOpen(t)
+	if _, err := d.Exec(`INSERT INTO projects(id,dir,origin) VALUES
+		('p-root','/work','user'),
+		('p-repo','/work/app','user'),
+		('p-under','/work/foo_bar','user')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec(`INSERT INTO sessions(id,status,home_dir,repo_root,initial_cwd) VALUES
+		('by-repo','live','/tmp/other','/work/app','/tmp/other'),
+		('by-subdir','live','/work/app/.worktrees/task-1','','/work/app/.worktrees/task-1'),
+		('by-parent','live','/work/docs','','/work/docs'),
+		('by-underscore','live','/work/foo_bar/sub','','/work/foo_bar/sub'),
+		('not-wildcard','live','/work/fooXbar/sub','','/work/fooXbar/sub'),
+		('loose','live','/tmp/loose','','/tmp/loose')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Tx(func(tx *sql.Tx) error { return addSessionProject(tx, Options{}) }); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"by-repo":       "p-repo",
+		"by-subdir":     "p-repo",
+		"by-parent":     "p-root",
+		"by-underscore": "p-under",
+		"not-wildcard":  "p-root",
+		"loose":         "",
+	}
+	for id, wantProject := range want {
+		var got string
+		if err := d.QueryRow(`SELECT IFNULL(project_id,'') FROM sessions WHERE id=?`, id).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if got != wantProject {
+			t.Errorf("session %s project_id = %q, want %q", id, got, wantProject)
+		}
+	}
 }

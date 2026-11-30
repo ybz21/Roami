@@ -101,7 +101,7 @@ func (a *API) SessionsOverview(c *gin.Context) {
 		return
 	}
 	nativeRows := a.listNativeSummaries(c.Request.Context())
-	mergedRaw := mergeNativeSessionRows([]byte(out), nativeRows)
+	mergedRaw := a.enrichSessionLedgerJSON(mergeNativeSessionRows([]byte(out), nativeRows))
 	var list []sessListItem
 	_ = json.Unmarshal(mergedRaw, &list)
 	nativeByID := map[string]string{}
@@ -149,6 +149,15 @@ func (a *API) SessionsOverview(c *gin.Context) {
 		if it.Label == "" {
 			it.Label = s.Name
 		}
+		if s.ProjectID != "" {
+			if e, ok := a.Projects.Entry(s.ProjectID); ok {
+				name := e.DisplayName
+				if name == "" {
+					name = filepath.Base(e.Dir)
+				}
+				it.ProjectKey, it.Project, it.ProjectDir = e.ID, name, e.Dir
+			}
+		}
 		if an := ann[s.Name]; an != nil {
 			it.Cwd = an.Home
 			dir := an.Home
@@ -157,16 +166,21 @@ func (a *API) SessionsOverview(c *gin.Context) {
 				it.Worktree = an.Primary.Worktree
 				dir = an.Primary.Repo
 			}
-			// 主仓库根命中项目；没命中就按 home 目录最长前缀找非 git 项目
-			if p, ok := byDir[filepath.Clean(dir)]; ok {
-				it.ProjectKey, it.Project, it.ProjectDir = p.key, p.name, p.dir
-			} else {
-				best := ""
-				for d, p := range byDir {
-					if strings.HasPrefix(filepath.Clean(an.Home)+"/", d+"/") && len(d) > len(best) {
-						best = d
-						it.ProjectKey, it.Project, it.ProjectDir = p.key, p.name, p.dir
+			if it.ProjectKey == "" {
+				// 主仓库根命中项目；没命中就按 home 目录最长前缀找非 git 项目
+				if p, ok := byDir[filepath.Clean(dir)]; ok {
+					it.ProjectKey, it.Project, it.ProjectDir = p.key, p.name, p.dir
+				} else {
+					best := ""
+					for d, p := range byDir {
+						if strings.HasPrefix(filepath.Clean(an.Home)+"/", d+"/") && len(d) > len(best) {
+							best = d
+							it.ProjectKey, it.Project, it.ProjectDir = p.key, p.name, p.dir
+						}
 					}
+				}
+				if it.ProjectKey != "" {
+					a.persistSessionProject(s.Name, it.ProjectKey)
 				}
 			}
 		}

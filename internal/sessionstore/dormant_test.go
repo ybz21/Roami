@@ -368,3 +368,48 @@ func TestDormantPruneUsesLiteralPercentPath(t *testing.T) {
 		t.Fatalf("backup came from another database: %q, %v", label, err)
 	}
 }
+
+func TestRecordRevivalPreservesParentLineage(t *testing.T) {
+	s, _ := newTestStore(t, map[string]string{"child-new": "$1", "parent-new": "$2", "child2-new": "$3"})
+	s.Epoch = func() string { return "2000" }
+	dir := t.TempDir()
+	db, err := s.db()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO sessions(id,parent_id,status,died_reason,died_at,home_dir,project_id,label) VALUES
+		('parent-old',NULL,'dead','host-restart','2026-07-01T00:00:00Z',?,'proj-1','Parent'),
+		('child-old','parent-old','dead','host-restart','2026-07-01T00:00:01Z',?,'proj-1','Child'),
+		('child2-old','parent-old','dead','host-restart','2026-07-01T00:00:02Z',?,'proj-1','Child2')`,
+		dir, dir, dir); err != nil {
+		t.Fatal(err)
+	}
+	// Revive child first while parent is still dormant.
+	childRow, ok := s.Get("child-old")
+	if !ok || childRow.Parent != "parent-old" {
+		t.Fatalf("child-old lookup = %+v", childRow)
+	}
+	started := time.Date(2026, 7, 2, 10, 0, 0, 0, time.UTC)
+	if err := s.RecordRevival(childRow, "child-new", dir, "Child", started); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Get("child-new"); got.Parent != "parent-old" || got.ProjectID != "proj-1" {
+		t.Fatalf("child-new should keep parent-old and project_id, got %+v", got)
+	}
+	// Now revive parent: already-revived live child should re-parent to parent-new.
+	parentRow, _ := s.Get("parent-old")
+	if err := s.RecordRevival(parentRow, "parent-new", dir, "Parent", started.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Get("child-new"); got.Parent != "parent-new" {
+		t.Fatalf("child-new should re-parent to parent-new after parent revives, got %+v", got)
+	}
+	// Reviving second child after parent already revived should point directly to parent-new.
+	child2Row, _ := s.Get("child2-old")
+	if err := s.RecordRevival(child2Row, "child2-new", dir, "Child2", started.Add(2*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Get("child2-new"); got.Parent != "parent-new" || got.ProjectID != "proj-1" {
+		t.Fatalf("child2-new should follow restored parent-new, got %+v", got)
+	}
+}

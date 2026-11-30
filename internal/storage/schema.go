@@ -27,6 +27,34 @@ var mainSteps = []Step{
 	{Version: 12, Name: "session-backend", Fn: addSessionBackendColumns},
 	{Version: 13, Name: "session-restore-lineage", SQL: `CREATE INDEX IF NOT EXISTS sessions_restored_from
 		ON sessions(restored_from) WHERE restored_from IS NOT NULL`},
+	{Version: 14, Name: "session-project", Fn: addSessionProject},
+}
+
+func addSessionProject(tx *sql.Tx, _ Options) error {
+	if err := addColumns(tx, "sessions", map[string]string{
+		"project_id": "TEXT",
+	}); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`CREATE INDEX IF NOT EXISTS sessions_project
+		ON sessions(project_id, status) WHERE project_id IS NOT NULL`); err != nil {
+		return err
+	}
+	if !HasTable(tx, "projects") {
+		return nil
+	}
+	// Backfill project_id for existing sessions from recorded repo_root or home_dir/initial_cwd.
+	// Use exact substr prefix checks rather than LIKE so '_' and '%' in paths stay literal.
+	_, err := tx.Exec(`UPDATE sessions
+		SET project_id = COALESCE(
+			(SELECT p.id FROM projects p WHERE sessions.repo_root <> '' AND p.dir = sessions.repo_root LIMIT 1),
+			(SELECT p.id FROM projects p
+			 WHERE COALESCE(NULLIF(sessions.home_dir,''), sessions.initial_cwd, '') = p.dir
+			    OR substr(COALESCE(NULLIF(sessions.home_dir,''), sessions.initial_cwd, ''), 1, length(rtrim(p.dir, '/')) + 1) = rtrim(p.dir, '/') || '/'
+			 ORDER BY length(p.dir) DESC LIMIT 1)
+		)
+		WHERE IFNULL(project_id, '') = ''`)
+	return err
 }
 
 func addSessionBackendColumns(tx *sql.Tx, _ Options) error {

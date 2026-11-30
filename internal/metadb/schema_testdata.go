@@ -32,5 +32,5 @@ CREATE TABLE IF NOT EXISTS sessions(
 	id TEXT PRIMARY KEY, parent_id TEXT, created_by TEXT, created_at TEXT,
 	initial_cwd TEXT, status TEXT NOT NULL DEFAULT 'live', died_at TEXT,
 	died_reason TEXT, tmux_id TEXT, tmux_epoch TEXT,
-	home_dir TEXT, repo_root TEXT, label TEXT);
+	home_dir TEXT, repo_root TEXT, label TEXT, project_id TEXT);
 `

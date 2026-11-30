@@ -166,7 +166,7 @@ func dispatchNativeSessionCLI(cmd string, args []string, in io.Reader, out, errO
 	case "resolve":
 		return nativeCLIResolve(cli, rest, out, errOut)
 	case "ls":
-		return nativeCLIList(cli, rest, backendFlag == "native" || runtime.GOOS == "windows", out, errOut)
+		return nativeCLIList(cli, paths, rest, backendFlag == "native" || runtime.GOOS == "windows", out, errOut)
 	case "a", "attach":
 		return nativeCLIAttach(cli, rest, in, out, errOut)
 	case "window":
@@ -404,6 +404,48 @@ func nativeSummaryAsSessionJSON(s sessionbackend.SessionSummary) map[string]any 
 	}
 }
 
+func attachMergedSessionLineage(items []map[string]any, paths metadb.Paths) {
+	if len(items) == 0 {
+		return
+	}
+	meta := sessmeta.New(paths.Home)
+	meta.DataDir = paths.Data
+	rows := meta.Lineage()
+	if len(rows) == 0 {
+		return
+	}
+	present := make(map[string]bool, len(items))
+	for _, it := range items {
+		if name, _ := it["name"].(string); name != "" {
+			present[name] = true
+		}
+	}
+	for _, it := range items {
+		name, _ := it["name"].(string)
+		row, ok := rows[name]
+		if !ok {
+			continue
+		}
+		if cur, _ := it["parent"].(string); cur == "" && row.Parent != "" && row.Parent != name && present[row.Parent] {
+			it["parent"] = row.Parent
+		}
+		if cur, _ := it["created_by"].(string); cur == "" && row.CreatedBy != "" {
+			it["created_by"] = row.CreatedBy
+		}
+		if cur, _ := it["project_id"].(string); cur == "" && row.ProjectID != "" {
+			it["project_id"] = row.ProjectID
+		}
+		if cur, _ := it["dir"].(string); cur == "" {
+			if dir := row.Dir(); dir != "" {
+				it["dir"] = dir
+			}
+		}
+		if cur, _ := it["repo"].(string); cur == "" && row.RepoRoot != "" {
+			it["repo"] = row.RepoRoot
+		}
+	}
+}
+
 func formatNativeSessionLines(list []sessionbackend.SessionSummary, w io.Writer) {
 	p := ui.P()
 	for _, s := range list {
@@ -426,7 +468,7 @@ func formatNativeSessionLines(list []sessionbackend.SessionSummary, w io.Writer)
 	}
 }
 
-func nativeCLIList(cli *sessionipc.Client, args []string, nativeOnly bool, out, errOut io.Writer) (bool, int) {
+func nativeCLIList(cli *sessionipc.Client, paths metadb.Paths, args []string, nativeOnly bool, out, errOut io.Writer) (bool, int) {
 	asJSON := false
 	for _, a := range args {
 		switch a {
@@ -478,6 +520,7 @@ func nativeCLIList(cli *sessionipc.Client, args []string, nativeOnly bool, out, 
 		for _, s := range list {
 			merged = append(merged, nativeSummaryAsSessionJSON(s))
 		}
+		attachMergedSessionLineage(merged, paths)
 		if merged == nil {
 			merged = []map[string]any{}
 		}
@@ -1492,6 +1535,9 @@ func nativeCLIFork(cli *sessionipc.Client, paths metadb.Paths, args []string, in
 		Backend:        string(sessionbackend.BackendNative),
 		HostInstanceID: ref.HostInstanceID,
 	})
+	if dir != "" {
+		_ = meta.SetHome(ref.SessionID, dir, "")
+	}
 	if asJSON {
 		_ = json.NewEncoder(out).Encode(map[string]any{
 			"session": ref.SessionID,

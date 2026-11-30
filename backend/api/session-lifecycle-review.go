@@ -178,20 +178,24 @@ func (a *API) prepareReviewChild(rt runtime.Runtime, o life.Operation, plan revi
 	if err != nil {
 		return endpoint, o, err
 	}
+	repo, err := a.WT.ResolveRepo(rt.Context, directory)
+	if err != nil {
+		return endpoint, o, err
+	}
+	projectID := a.resolveSessionProjectID(o.Intent.ProjectID, directory, repo.Root)
 	meta := sessmeta.New(rt.HomeDir)
 	meta.DataDir = rt.DataDir
-	if err = meta.Put(sessmeta.Row{Session: plan.Session, Parent: o.ResourceID, CreatedBy: "review", InitialCwd: directory}); err != nil {
+	if err = meta.Put(sessmeta.Row{Session: plan.Session, Parent: o.ResourceID, CreatedBy: "review", InitialCwd: directory, ProjectID: projectID}); err != nil {
 		return endpoint, o, err
 	}
 	if err = meta.SetAgentKind(plan.Session, kind); err != nil {
 		return endpoint, o, err
 	}
-	repo, err := a.WT.ResolveRepo(rt.Context, directory)
-	if err != nil {
-		return endpoint, o, err
-	}
 	if err = meta.SetHome(plan.Session, directory, repo.Root); err != nil {
 		return endpoint, o, err
+	}
+	if projectID != "" {
+		_ = meta.SetProject(plan.Session, projectID)
 	}
 	a.WT.BindSessionHome(plan.Session, directory)
 	o, err = a.reviewCheckpoint(o, "review-endpoint-intent", endpoint)

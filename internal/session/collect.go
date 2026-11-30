@@ -314,6 +314,7 @@ func appendDormant(sessions []sessionInfo, meta *sessmeta.Store, exclude map[str
 			Resumable: agent.ResumeCommandFor(r.AgentKind, r.AgentUUID) != "",
 			Dir:       r.RecoveryPath,
 			Repo:      r.RepoRoot,
+			ProjectID: r.ProjectID,
 			CreatedBy: r.CreatedBy,
 			Parent:    r.Parent,
 		})
@@ -336,6 +337,15 @@ func attachLineage(sessions []sessionInfo, meta *sessmeta.Store) []sessionInfo {
 		if row, ok := rows[session.Name]; ok {
 			session.Parent = row.Parent
 			session.CreatedBy = row.CreatedBy
+			if session.ProjectID == "" {
+				session.ProjectID = row.ProjectID
+			}
+			if session.Dir == "" {
+				session.Dir = row.Dir()
+			}
+			if session.Repo == "" {
+				session.Repo = row.RepoRoot
+			}
 		}
 		if session.Parent == session.Name || !present[session.Parent] {
 			session.Parent = ""

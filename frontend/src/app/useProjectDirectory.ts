@@ -6,20 +6,54 @@ import { loadOkrDirectory, projectSwarmDirectory, SWARM_PROFILE_CHANGED, type Pr
 import { loadSwarmDirectory, standaloneSwarms } from '../components/swarm/swarm-directory'
 import { navigationSessionIds } from '../components/swarm/swarm-session-membership'
 import type { SwarmSnapshot } from '../components/swarm/swarm-protocol'
-import { buildSessionProjects, setSessionProjects } from '../components/sessions/session-project'
+import { buildSessionProjects, setSessionProjects, type SessionProject } from '../components/sessions/session-project'
 import { loadTreeSrc, saveTreeSrc, type TreeSrc } from '../components/shell/task-tree-snapshot'
 
-export function useProjectDirectory(hasSider: boolean, gitDir: string) {
+type SessionAttributionInput = { name: string; projectKey?: string; cwd?: string; worktree?: string; branch?: string }
+
+function mergeCatalogProjects(current: any[], catalog: any[], replace: boolean): any[] {
+  const byKey = new Map(current.map(p => [p.key, p]))
+  const merged = catalog.map(item => {
+    const prev = byKey.get(item.key)
+    return prev ? { ...prev, ...item } : item
+  })
+  if (replace) return merged
+  const seen = new Set(catalog.map(item => item.key))
+  for (const prev of current) {
+    if (!seen.has(prev.key)) merged.push(prev)
+  }
+  return merged
+}
+
+export function useProjectDirectory(hasSider: boolean, gitDir: string, sessions: SessionAttributionInput[] = []) {
   const node = useCurrentNodeId()
   const native = useNativeSessionList()
-  const nativeRef = useRef(native.value), annotations = useRef<Record<string, any>>({})
+  const nativeRef = useRef(native.value)
+  const sessionsRef = useRef(sessions)
+  const annotations = useRef<Record<string, any>>({})
+  const annotationsLoaded = useRef(false)
+  const seedPlacement = useRef<Record<string, SessionProject>>({})
   nativeRef.current = native.value
+  sessionsRef.current = sessions
   const [treeSrc, setTreeSrc] = useState<TreeSrc>(() => {
     const s = loadTreeSrc()
-    if (s.placement && Object.keys(s.placement).length) setSessionProjects(s.placement)
+    if (s.placement && Object.keys(s.placement).length) {
+      seedPlacement.current = s.placement
+      setSessionProjects(s.placement)
+    }
     return s
   })
-  useEffect(() => { setSessionProjects(buildSessionProjects(treeSrc.projects, annotations.current, native.value)) }, [treeSrc.projects, native.value])
+  const syncPlacement = (projects: any[], ann: Record<string, any>) => {
+    const computed = buildSessionProjects(projects, ann, nativeRef.current, sessionsRef.current)
+    const next = !annotationsLoaded.current && Object.keys(seedPlacement.current).length
+      ? { ...seedPlacement.current, ...computed }
+      : computed
+    setSessionProjects(next)
+    return next
+  }
+  useEffect(() => {
+    syncPlacement(treeSrc.projects, annotations.current)
+  }, [treeSrc.projects, native.value, sessions])
   const treeSrcRef = useRef(treeSrc)
   const [projectsLoaded, setProjectsLoaded] = useState(treeSrc.projects.length > 0)
   const [projectsError, setProjectsError] = useState(false)
@@ -52,11 +86,46 @@ export function useProjectDirectory(hasSider: boolean, gitDir: string) {
   useEffect(() => { void loadGit() }, [gitDir])
   useEffect(() => {
     let stop = false
+    annotationsLoaded.current = false
+    let annInFlight: Promise<any> | null = null
+    let annQueued = false
+    const loadAnnotations = (queueOnBusy = false): Promise<any> => {
+      if (stop || document.hidden) return Promise.resolve(null)
+      if (annInFlight) {
+        if (queueOnBusy) annQueued = true
+        return annInFlight
+      }
+      const req = api('GET', '/sessions/annotations').then((an) => {
+        if (stop || !an?.data) return null
+        annotations.current = an.data
+        annotationsLoaded.current = true
+        seedPlacement.current = {}
+        const known = treeSrcRef.current.projects
+        if (known.length) syncPlacement(known, an.data)
+        return an
+      }).catch(() => null).finally(() => {
+        annInFlight = null
+        if (annQueued && !stop && !document.hidden) {
+          annQueued = false
+          void loadAnnotations()
+        }
+      })
+      annInFlight = req
+      return req
+    }
+    const loadCatalog = (replace = false) => api('GET', '/projects/catalog').then((res) => {
+      if (stop || !Array.isArray(res?.data?.projects)) return
+      const catalog = res.data.projects
+      if (catalog.length === 0 && !replace) return
+      setProjectsLoaded(true)
+      setProjectsError(false)
+      setTreeSrc((cur) => ({ ...cur, projects: mergeCatalogProjects(cur.projects, catalog, replace) }))
+    }).catch(() => null)
     const load = async () => {
       if (stop || document.hidden) return
       try {
         const prP = api('GET', '/projects')
-        const anP = api('GET', '/sessions/annotations').catch(() => null)
+        const anP = loadAnnotations()
         const swP = loadSwarmDirectory().catch((): SwarmSnapshot[] | null => null)
         void swP.then(sw => {
           if (stop || !sw) return
@@ -72,21 +141,18 @@ export function useProjectDirectory(hasSider: boolean, gitDir: string) {
             return { node, teams: linked ?? 'failed' }
           })
         })
-        void anP.then((an) => {
-          if (stop || !an?.data) return
-          const known = treeSrcRef.current.projects
-          annotations.current = an.data
-          if (known.length) setSessionProjects(buildSessionProjects(known, an.data, nativeRef.current))
-        })
         const [pr, an] = await Promise.all([prP, anP])
         if (stop) return
         const projects = pr?.data?.projects || []
         setProjectsLoaded(true)
         setProjectsError(false)
         setUnfinished(projects.reduce((n: number, p: any) => n + (p.unfinished || 0), 0))
-        annotations.current = an?.data || {}
-        const placement = buildSessionProjects(projects, annotations.current, nativeRef.current)
-        setSessionProjects(placement)
+        if (an?.data) {
+          annotations.current = an.data
+          annotationsLoaded.current = true
+          seedPlacement.current = {}
+        }
+        const placement = syncPlacement(projects, annotations.current)
         void loadGit()
         setTreeSrc((cur) => ({ ...cur, projects }))
         // Worktree scans are expensive: serialize them and keep the slower cadence.
@@ -107,12 +173,21 @@ export function useProjectDirectory(hasSider: boolean, gitDir: string) {
       } catch { if (!stop) setProjectsError(true) }
     }
     let wtAt = 0
-    treeReload.current = () => { wtAt = 0; void load() }
-    load()
+    treeReload.current = () => { wtAt = 0; void loadCatalog(true); void load() }
+    void loadCatalog(false)
+    void load()
     const reloadProfile = () => { void load() }
+    const reloadOnSessionChange = () => { if (!stop && !document.hidden) void loadAnnotations(true) }
     window.addEventListener(SWARM_PROFILE_CHANGED, reloadProfile)
+    window.addEventListener('roami:sessions-changed', reloadOnSessionChange)
     const i = setInterval(load, 15000)
-    return () => { stop = true; clearInterval(i); window.removeEventListener(SWARM_PROFILE_CHANGED, reloadProfile); treeReload.current = null }
+    return () => {
+      stop = true
+      clearInterval(i)
+      window.removeEventListener(SWARM_PROFILE_CHANGED, reloadProfile)
+      window.removeEventListener('roami:sessions-changed', reloadOnSessionChange)
+      treeReload.current = null
+    }
   }, [hasSider, node])
 
   return { treeSrc, setTreeSrc, treeSrcRef, projectsLoaded, projectsError, unfinished, swarmCount, projectSwarms, projectSwarmsError, managedSwarmSessions, git, refresh: () => treeReload.current?.() }

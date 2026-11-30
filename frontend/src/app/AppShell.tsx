@@ -75,7 +75,7 @@ function AppShellContent({ routing, logout }: AppShellProps) {
   const cluster = useClusterNavigation(go)
   const { clusterNodes, curNode, hubHealth, nodeItems } = cluster
   const activeProject = useSessionProject(active)
-  const directory = useProjectDirectory(hasSider, activeProject?.worktree || activeProject?.dir || '')
+  const directory = useProjectDirectory(hasSider, activeProject?.worktree || activeProject?.dir || '', data.sessList)
   const { treeSrc, unfinished, swarmCount, git } = directory
   const sessionVisible = (isMobile ? overlay : space.mode !== 'page') && !curFile
   const runtime = useTerminalRuntime(sessionVisible ? active : null, inventory, isMobile)
