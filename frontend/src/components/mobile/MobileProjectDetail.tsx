@@ -21,12 +21,13 @@ import { pollWhileVisible } from '../../visible-poll'
 import SessionHierarchy from '../sessions/SessionHierarchy'
 import SessionLocation from '../sessions/SessionLocation'
 import { absTime, relTime } from '../../time-format'
+import { canCleanupMergedWorktree, MergedWorktreeCleanupButton, useMergedWorktreeCleanup } from '../projects/merged-worktree-cleanup'
 
 const GitPanel = lazy(() => import('../git/GitPanel'))
 import { BranchIcon } from '../git/parts'
 import type { OverviewItem } from './MobileSessions'
 
-type Wt = { path: string; branch: string; isMain: boolean; directoryOnly?: boolean; dirty: number; untracked: number; committedAhead: number; behind: number; mergedInto?: string; locked?: boolean; prunable?: boolean; sessions: { session: string; primary?: boolean; dormant?: boolean }[] | null }
+type Wt = { path: string; branch: string; head: string; isMain: boolean; external?: boolean; directoryOnly?: boolean; dirty: number; untracked: number; committedAhead: number; behind: number; mergedInto?: string; locked?: boolean; prunable?: boolean; sessions: { session: string; primary?: boolean; dormant?: boolean }[] | null }
 
 const canRemove = (w: Wt) => !!w.branch && !w.isMain && !w.directoryOnly && !w.locked && !w.prunable && !w.sessions?.length
 
@@ -45,6 +46,12 @@ export default function MobileProjectDetail({ projectId, dir, swarm, managedSwar
   const [loaded, setLoaded] = useState<{ dir: string; node: typeof node; worktrees: Wt[] } | null>(null)
   const wts = loaded?.dir === dir && loaded.node === node ? loaded.worktrees : null
   const [revision, setRevision] = useState(0)
+  const confirmMergedCleanup = useMergedWorktreeCleanup(dir, removed => {
+    setLoaded(current => current?.dir === dir && current.node === node ? {
+      ...current, worktrees: current.worktrees.filter(w => !removed.has(w.path)),
+    } : current)
+    setRevision(value => value + 1)
+  })
   const confirmation = useRef<ReturnType<typeof modal.confirm>>()
   // worktree 接口只给会话名；名字 / agent / 活状态从 overview 补，和会话页同一份
   const overview = useSessionOverview(), native = useNativeSessionList()
@@ -121,12 +128,13 @@ export default function MobileProjectDetail({ projectId, dir, swarm, managedSwar
       if (groups.some(group => group.sessions.some(item => item.session === session.name))) continue
       const directory = session.worktree || session.cwd || ''
       let group = groups.find(worktree => worktree.path === directory)
-      if (!group) { group = { path: directory, branch: session.branch || '', isMain: directory === dir, directoryOnly: true, dirty: 0, untracked: 0, committedAhead: 0, behind: 0, sessions: [] }; groups.push(group) }
+      if (!group) { group = { path: directory, branch: session.branch || '', head: '', isMain: directory === dir, directoryOnly: true, dirty: 0, untracked: 0, committedAhead: 0, behind: 0, sessions: [] }; groups.push(group) }
       if (!group.sessions.some(item => item.session === session.name)) group.sessions.push({ session: session.name })
     }
     return groups
   }, [wts, overview.value, owned, dir, projectId])
   const quiet = all.filter((w) => !busy(w) && !w.isMain)
+  const cleanupCandidates = quiet.filter(canCleanupMergedWorktree)
   const rank = (w: Wt) => ((w.sessions || []).length ? 0 : busy(w) ? 1 : 2)
   const shown = [...all.filter((w) => busy(w) || w.isMain).sort((a, b) => rank(a) - rank(b)), ...(showQuiet ? quiet : [])]
   const query = getHashParams().toString()
@@ -157,6 +165,11 @@ export default function MobileProjectDetail({ projectId, dir, swarm, managedSwar
           </div>}
         </div>
       ))}
+      {cleanupCandidates.length > 0 && <div className="tt-mproj-cleanup">
+        <b>{t('project.section.cleanable')}</b>
+        <span>{cleanupCandidates.length}</span>
+        <MergedWorktreeCleanupButton onClick={() => confirmMergedCleanup(cleanupCandidates)} />
+      </div>}
       {quiet.length > 0 && (
         <button type="button" className="tt-mproj-more" onClick={() => setShowQuiet((v) => !v)}>
           {showQuiet ? t('mobile.proj.hideQuiet') : t('mobile.proj.showQuiet', { n: quiet.length })}
