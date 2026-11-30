@@ -95,7 +95,9 @@ func (a *API) LifecycleAccept(c *gin.Context) {
 		}
 		b.ResourceID = id.NewAt(time.Now())
 	} else {
-		if !id.Valid(b.ResourceID) || (b.Intent.Mode != "keep" && b.Intent.Mode != "discard" && b.Intent.Mode != "merge") {
+		// 关闭以会话名为目标：早于可读 id 格式的旧会话（swarm-*、api …）也必须能关，
+		// 用 id.Valid 挡会把它们的关闭请求直接拒在 400。
+		if b.ResourceID == "" || len(b.ResourceID) > 256 || (b.Intent.Mode != "keep" && b.Intent.Mode != "discard" && b.Intent.Mode != "merge") {
 			c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_REQUEST"}})
 			return
 		}
