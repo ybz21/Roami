@@ -14,8 +14,8 @@ import (
 )
 
 func TestPruneTerminalLogsKeepsProtectedSessions(t *testing.T) {
-	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
-		t.Skip("legacy descriptor observation is unavailable")
+	if runtime.GOOS != "linux" {
+		t.Skip("kernel lease verification is unavailable")
 	}
 	dir := t.TempDir()
 	db, err := metadb.Open(dir, metadb.Options{})

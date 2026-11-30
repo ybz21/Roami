@@ -152,10 +152,10 @@ func (h *Hub) Logs(c *gin.Context) {
 		}
 		if err == io.EOF {
 			current, err := os.Stat(path)
-			if err != nil {
+			if err != nil && !os.IsNotExist(err) {
 				return
 			}
-			if !os.SameFile(opened, current) {
+			if current == nil || !os.SameFile(opened, current) {
 				offset, err := f.Seek(0, io.SeekCurrent)
 				if err != nil {
 					return

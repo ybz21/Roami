@@ -43,8 +43,8 @@ func TestWritersRollLatestOutputAcrossPanesAndReopen(t *testing.T) {
 }
 
 func TestPruneSkipsOpenLogsAndReaders(t *testing.T) {
-	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
-		t.Skip("legacy descriptor observation is unavailable")
+	if runtime.GOOS != "linux" {
+		t.Skip("kernel lease verification is unavailable")
 	}
 	dir := t.TempDir()
 	const session = "2026-1120-1000-000a"
@@ -103,8 +103,8 @@ func TestPruneSkipsOpenLogsAndReaders(t *testing.T) {
 }
 
 func TestPruneRevalidatesFileAfterLookup(t *testing.T) {
-	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
-		t.Skip("legacy descriptor observation is unavailable")
+	if runtime.GOOS != "linux" {
+		t.Skip("kernel lease verification is unavailable")
 	}
 	dir := t.TempDir()
 	const session = "2026-1120-1000-000b"
@@ -126,7 +126,7 @@ func TestPruneRevalidatesFileAfterLookup(t *testing.T) {
 		}
 		return Lifetime{Created: old.Add(-time.Hour), Ended: old.Add(time.Hour)}, nil
 	})
-	if n != 0 || err == nil {
+	if n != 0 || err != nil {
 		t.Fatalf("prune = %d, %v", n, err)
 	}
 	if b, err := os.ReadFile(path); err != nil || string(b) != "replacement" {
@@ -188,5 +188,94 @@ func TestTailKeepsReadableCurrentSegmentWithUnknownArchive(t *testing.T) {
 	b, err := Tail(path, 3)
 	if err != nil || string(b) != "latest\n" {
 		t.Fatalf("tail with unknown archive = %q, %v", b, err)
+	}
+}
+
+func TestRotationKeepsPinnedSymlinkTargetAfterRebind(t *testing.T) {
+	parent := t.TempDir()
+	original, replacement := t.TempDir(), t.TempDir()
+	alias := filepath.Join(parent, "logs")
+	if err := os.Symlink(original, alias); err != nil {
+		t.Fatal(err)
+	}
+	const session = "2026-1120-1000-000a"
+	name := session + ".log"
+	for _, suffix := range []string{"", ".1"} {
+		if err := os.WriteFile(filepath.Join(replacement, name+suffix), []byte("other instance"+suffix), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w := openWriter(t, &Writers{Dir: alias}, session, 8)
+	write(t, w, "previous")
+	if err := os.Remove(alias); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(replacement, alias); err != nil {
+		t.Fatal(err)
+	}
+	write(t, w, "latest")
+	w.Close()
+	paths := map[string]string{
+		filepath.Join(original, name):         "latest",
+		filepath.Join(original, name+".1"):    "previous",
+		filepath.Join(replacement, name):      "other instance",
+		filepath.Join(replacement, name+".1"): "other instance.1",
+	}
+	for path, want := range paths {
+		if b, err := os.ReadFile(path); err != nil || string(b) != want {
+			t.Fatalf("log at %s = %q, %v, want %q", path, b, err, want)
+		}
+	}
+}
+
+func TestTailWaitsForRotationPair(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "session.log")
+	store := &Writers{Dir: dir}
+	writer := openWriter(t, store, "session", 8)
+	write(t, writer, "before\n")
+	root, err := openLogDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	release, err := root.guard(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(path, path+".1"); err != nil {
+		release()
+		t.Fatal(err)
+	}
+	started := make(chan struct{})
+	result := make(chan string, 1)
+	go func() {
+		close(started)
+		b, err := Tail(path, 4)
+		if err != nil {
+			result <- err.Error()
+			return
+		}
+		result <- string(b)
+	}()
+	<-started
+	select {
+	case got := <-result:
+		release()
+		t.Fatalf("tail returned before the pair was published: %q", got)
+	case <-time.After(30 * time.Millisecond):
+	}
+	err = os.WriteFile(path, []byte("after\n"), 0600)
+	release()
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-result:
+		if got != "before\nafter\n" {
+			t.Fatalf("tail = %q", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("tail did not reopen after rotation")
 	}
 }

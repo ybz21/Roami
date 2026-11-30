@@ -62,12 +62,12 @@ func main() {
 		procID, _ = insp.ProcessIdentity(os.Getpid())
 	}
 
-	configPath := os.Getenv("ROAMI_CONFIG")
-	if configPath == "" {
-		configPath = os.Getenv("ROAM_CONFIG")
-	}
-	if configPath == "" {
-		configPath = filepath.Join(root, "config.yaml")
+	configPath := filepath.Join(root, "config.yaml")
+	for _, key := range []string{"ROAMI_CONFIG", "ROAM_CONFIG", "ROAMI_HOME", "ROAM_HOME", "TTMUX_HOME"} {
+		if os.Getenv(key) != "" {
+			configPath = config.ResolvePath()
+			break
+		}
 	}
 	host := sessionhost.NewHost(sessionhost.Config{
 		HostID:  id,

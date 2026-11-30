@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -23,7 +22,7 @@ type Writers struct {
 
 type appendLog struct {
 	mu   sync.Mutex
-	root *os.Root
+	root *logDirectory
 	name string
 	file *os.File
 	size int64
@@ -74,6 +73,11 @@ func (s *Writers) open(session string, maxBytes int64) (io.WriteCloser, error) {
 			_ = root.Close()
 		}
 	}()
+	release, err := root.guard(false)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	name := session + ".log"
 	if st, err := root.Lstat(name); err == nil && !st.Mode().IsRegular() {
 		return nil, fmt.Errorf("terminal log is not a regular file: %s", name)
@@ -145,114 +149,92 @@ func (w *writer) Write(p []byte) (int, error) {
 	return written, nil
 }
 
-func (log *appendLog) rotate(data []byte) (int, error) {
-	if _, err := currentFile(log.root, log.name, log.file); err != nil {
-		return 0, err
-	}
-	dir := log.root.Name()
-	dirInfo, err := log.root.Stat(".")
+func (log *appendLog) rotate(data []byte) (n int, err error) {
+	release, err := log.root.guard(false)
 	if err != nil {
 		return 0, err
 	}
-	if current, err := os.Lstat(dir); err != nil || !os.SameFile(current, dirInfo) {
-		return 0, errLogReplaced
+	defer release()
+	current, err := currentFile(log.root, log.name, log.file)
+	if err != nil {
+		return 0, err
 	}
 	previous := log.name + ".1"
-	if st, err := log.root.Lstat(previous); err == nil && !st.Mode().IsRegular() {
+	prior, err := log.root.Lstat(previous)
+	if err == nil && !prior.Mode().IsRegular() {
 		return 0, fmt.Errorf("terminal log is not a regular file: %s", previous)
 	} else if err != nil && !os.IsNotExist(err) {
 		return 0, err
 	}
-	fresh, err := os.CreateTemp(dir, ".terminal-log-*")
+	stage, err := log.root.stage()
 	if err != nil {
 		return 0, err
 	}
-	keep := false
+	defer stage.close()
+
+	const next, copied = "next", "previous-tail"
+	fresh, err := stage.OpenFile(next, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return 0, err
+	}
 	defer func() {
-		if !keep {
+		if n == 0 {
 			_ = fresh.Close()
-			_ = os.Remove(fresh.Name())
+			_ = stage.Remove(next)
 		}
 	}()
-	// Hold both file leases during atomic replacement so a writer or cleaner cannot slip in.
 	if _, err = filelock.Lock(fresh, false, true); err != nil {
 		return 0, err
 	}
-	if _, err := fresh.Write(data); err != nil {
+	if _, err = fresh.Write(data); err != nil {
 		return 0, err
 	}
-	path := filepath.Join(dir, log.name)
-	archive := fresh.Name() + ".previous"
-	defer os.Remove(archive)
-	if err := log.stagePrevious(path, archive); err != nil {
+
+	archive := log.name
+	if current.Size() > log.max {
+		archive = copied
+		defer stage.Remove(copied)
+		if err = log.copyTail(stage, archive, current); err != nil {
+			return 0, err
+		}
+	}
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, stage.restore(log.name), stage.restore(previous))
+		}
+	}()
+	if err = stage.take(log.name, current); err != nil {
 		return 0, err
 	}
-	if err := os.Rename(archive, filepath.Join(dir, previous)); err != nil {
+	if prior != nil {
+		if err = stage.take(previous, prior); err != nil {
+			return 0, err
+		}
+	}
+	if err = stage.publish(archive, previous); err != nil {
 		return 0, err
 	}
-	if err := os.Rename(fresh.Name(), path); err != nil {
+	if err = stage.publish(next, log.name); err != nil {
 		return 0, err
 	}
+
 	_ = log.file.Close()
 	log.file, log.size = fresh, 0
-	keep = true
+	stage.discard(previous)
+	if archive == copied {
+		stage.discard(log.name)
+	}
 	return len(data), nil
 }
 
-func (log *appendLog) stagePrevious(path, archive string) error {
-	if log.size <= log.max {
-		if err := os.Link(path, archive); err == nil {
-			return nil
-		}
-	}
-	// When reopening an older oversized file, the rolling segment keeps its latest bytes.
-	f, err := os.OpenFile(archive, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+func (log *appendLog) copyTail(stage *stagedLogs, name string, current os.FileInfo) error {
+	f, err := stage.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return err
 	}
-	st, statErr := log.file.Stat()
-	if statErr != nil {
-		return errors.Join(statErr, f.Close())
+	_, err = io.CopyN(f, io.NewSectionReader(log.file, current.Size()-log.max, log.max), log.max)
+	if err == nil {
+		err = setFileTimes(f, current.ModTime())
 	}
-	length := min(log.max, log.size)
-	_, err = io.CopyN(f, io.NewSectionReader(log.file, log.size-length, length), length)
-	if err := errors.Join(err, f.Close()); err != nil {
-		return err
-	}
-	return os.Chtimes(archive, st.ModTime(), st.ModTime())
-}
-
-func openLogDir(dir string) (*os.Root, error) {
-	st, err := os.Lstat(dir)
-	if err != nil {
-		return nil, err
-	}
-	if !st.IsDir() {
-		return nil, fmt.Errorf("terminal log directory is not a directory: %s", dir)
-	}
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		return nil, err
-	}
-	current, err := root.Stat(".")
-	if err != nil || !os.SameFile(st, current) {
-		root.Close()
-		return nil, fmt.Errorf("terminal log directory changed: %s", filepath.Base(dir))
-	}
-	return root, nil
-}
-
-func currentFile(root *os.Root, name string, f *os.File) (os.FileInfo, error) {
-	st, err := f.Stat()
-	if err != nil {
-		return nil, err
-	}
-	entry, err := root.Lstat(name)
-	if err != nil {
-		return nil, err
-	}
-	if !entry.Mode().IsRegular() || !os.SameFile(st, entry) {
-		return nil, fmt.Errorf("%w: %s", errLogReplaced, name)
-	}
-	return st, nil
+	return errors.Join(err, f.Close())
 }

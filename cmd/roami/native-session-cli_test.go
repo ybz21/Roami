@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"io"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -31,8 +32,17 @@ func TestNativeSessionCLIEndToEnd(t *testing.T) {
 	// while --backend tmux and ROAMI_NATIVE_TERMINAL=0 still fall back cleanly to tmux.
 	t.Setenv("ROAMI_NATIVE_TERMINAL", "")
 	t.Setenv("ROAMI_TERM_BIN", termBin)
-	t.Setenv("ROAMI_HOME", filepath.Join(tmp, "home"))
-	t.Setenv("ROAMI_DATA", filepath.Join(tmp, "data"))
+	home, data := filepath.Join(tmp, "home"), filepath.Join(tmp, "data")
+	t.Setenv("ROAMI_HOME", home)
+	t.Setenv("ROAMI_DATA", data)
+	t.Setenv("ROAMI_CONFIG", "")
+	t.Setenv("ROAM_CONFIG", "")
+	if err := os.Mkdir(home, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "config.yaml"), []byte("storage:\n  terminal_log_max_file_mib: 1\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() {
 		if coord, err := sessioncoord.Open(filepath.Join(tmp, "data", "session-host.db")); err == nil {
 			defer coord.Close()
@@ -218,6 +228,29 @@ func TestNativeSessionCLIEndToEnd(t *testing.T) {
 	_ = inW.Close()
 	if !strings.Contains(attachOut.String(), "CLI_NATIVE_OK") {
 		t.Fatalf("attach output missing snapshot replay: %q", attachOut.String())
+	}
+
+	// A host started by the CLI reads the policy from the config root.
+	const bulk = "yes 'rotate fixture' | head -c 1310720; printf '\\n%s%s\\n' 'LATEST_' 'SPLIT_ROOT'"
+	if _, errOut, handled, code := run("send", "cli-e2e", bulk); !handled || code != 0 {
+		t.Fatalf("send bulk output failed: handled=%v code=%d err=%q", handled, code, errOut)
+	}
+	logPath := filepath.Join(data, "logs", "cli-e2e.log")
+	deadline = time.Now().Add(8 * time.Second)
+	seen := false
+	for time.Now().Before(deadline) {
+		if content, err := os.ReadFile(logPath); err == nil && bytes.Contains(content, []byte("LATEST_SPLIT_ROOT")) {
+			previous, err := os.Stat(logPath + ".1")
+			if err != nil || previous.Size() != 1<<20 || len(content) > 1<<20 {
+				t.Fatalf("config-root limit: current %d, previous %v, %v", len(content), previous, err)
+			}
+			seen = true
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !seen {
+		t.Fatal("latest persisted output was not observed")
 	}
 
 	// Unknown session falls back cleanly to legacy tmux (handled=false).

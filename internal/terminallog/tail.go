@@ -5,20 +5,44 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 )
 
 const maxTailBytes = 16 << 20
 
-// OpenSegment opens a regular log, leaving unknown directory entries alone.
+// OpenSegment opens a regular log under the same namespace guard as rotation.
 func OpenSegment(path string) (*os.File, error) {
-	st, err := os.Lstat(path)
+	dir, err := openLogDir(filepath.Dir(path))
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	release, err := dir.readGuard()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	return dir.openSegment(filepath.Base(path))
+}
+
+func (d *logDirectory) readGuard() (func(), error) {
+	release, err := d.guard(true)
+	if os.IsNotExist(err) {
+		// Existing logs can predate the namespace guard.
+		return func() {}, nil
+	}
+	return release, err
+}
+
+func (d *logDirectory) openSegment(name string) (*os.File, error) {
+	st, err := d.Lstat(name)
 	if err != nil {
 		return nil, err
 	}
 	if !st.Mode().IsRegular() {
 		return nil, fmt.Errorf("terminal log is not a regular file")
 	}
-	return os.Open(path)
+	return d.Open(name)
 }
 
 // Tail reads the most recent lines across both segments, including the current
@@ -27,16 +51,12 @@ func Tail(path string, lines int) ([]byte, error) {
 	if lines <= 0 {
 		return nil, fmt.Errorf("line count must be positive")
 	}
-	current, err := OpenSegment(path)
-	if err != nil && !os.IsNotExist(err) {
+	current, previous, err := openTailSegments(path)
+	if err != nil {
 		return nil, err
 	}
 	if current != nil {
 		defer current.Close()
-	}
-	previous, err := OpenSegment(path + ".1")
-	if err != nil && current == nil {
-		return nil, err
 	}
 	if previous != nil {
 		defer previous.Close()
@@ -69,6 +89,29 @@ func Tail(path string, lines int) ([]byte, error) {
 		}
 	}
 	return append(older, newest...), nil
+}
+
+func openTailSegments(path string) (*os.File, *os.File, error) {
+	dir, err := openLogDir(filepath.Dir(path))
+	if err != nil {
+		return nil, nil, err
+	}
+	defer dir.Close()
+	release, err := dir.readGuard()
+	if err != nil {
+		return nil, nil, err
+	}
+	defer release()
+	name := filepath.Base(path)
+	current, err := dir.openSegment(name)
+	if err != nil && !os.IsNotExist(err) {
+		return nil, nil, err
+	}
+	previous, err := dir.openSegment(name + ".1")
+	if err != nil && current == nil {
+		return nil, nil, err
+	}
+	return current, previous, nil
 }
 
 func readSuffix(file *os.File, info os.FileInfo, lines, limit int) ([]byte, int, error) {
