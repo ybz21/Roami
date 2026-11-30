@@ -292,3 +292,69 @@ func TestRecoverySourceRequiresSameHostProfileAndCompleteOriginalTranscript(t *t
 		t.Fatalf("missing transcript: %v", err)
 	}
 }
+
+func TestProviderRecoveryUsesBoundPreparedContinuation(t *testing.T) {
+	for _, name := range []string{"valid continuation", "unrelated continuation", "pending stop", "changed provider", "changed workspace", "closed origin"} {
+		t.Run(name, func(t *testing.T) {
+			s := testService(t)
+			bound := SessionBinding{ID: "session", ProviderID: completionThread, PID: 7, Processes: map[int]string{7: "owner"}, Directory: t.TempDir()}
+			prior := Spec{Key: "prepared", Executor: "claude", Persistent: true, Model: "original", ClassifierModel: "classifier"}
+			workspace := Workspace{ID: "workspace", Directory: bound.Directory}
+			initialReceipt := Receipt{Session: bound.ID, Workspace: &workspace, Binding: &bound, ClassifierModel: prior.ClassifierModel}
+			continued := bound
+			continued.Processes = map[int]string{7: "owner", 8: "child"}
+			later := Spec{Key: "continuation", PreparedFrom: prior.Key, Executor: "claude", Persistent: true, SessionID: bound.ID}
+			laterReceipt := Receipt{Session: bound.ID, Workspace: &workspace, Binding: &continued}
+			state := sessionLifecycle{
+				Binding: continued, Executor: "claude", State: "idle", CompletedKey: later.Key,
+				Workspace: &workspace, Model: prior.Model, ClassifierModel: prior.ClassifierModel,
+			}
+			success := Result{State: "succeeded", InputStopped: boolPointer(true), OutcomeKnown: boolPointer(true)}
+			result := success
+			switch name {
+			case "unrelated continuation":
+				later.PreparedFrom = "someone-else"
+			case "pending stop":
+				result.InputStopped = boolPointer(false)
+			case "changed provider":
+				continued.ProviderID = "different-provider"
+				state.Binding = continued
+			case "changed workspace":
+				laterReceipt.Workspace = &Workspace{ID: "other-workspace", Directory: bound.Directory}
+			}
+			save := func(key, name string, data any) {
+				t.Helper()
+				dir, _ := s.directory(key)
+				if err := os.MkdirAll(dir, 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := writeJSON(filepath.Join(dir, name), data); err != nil {
+					t.Fatal(err)
+				}
+			}
+			save(prior.Key, "result.json", success)
+			save(later.Key, "spec.json", later)
+			save(later.Key, "receipt.json", laterReceipt)
+			save(later.Key, "result.json", result)
+			if name == "closed origin" {
+				save(prior.Key, "closed.json", map[string]bool{"closed": true})
+			}
+			source := providerRecoverySource{Spec: prior, Receipt: initialReceipt, Lifecycle: state}
+			got, err := s.providerRecoveryTerminalSource(source)
+			switch name {
+			case "valid continuation":
+				if err != nil || got.Spec.Key != later.Key || got.Receipt.Binding.PID != bound.PID {
+					t.Fatalf("expected bound terminal continuation: %+v %v", got, err)
+				}
+			case "closed origin":
+				if err == nil || err.Error() != "SESSION_RECOVERY_EXPLICITLY_CLOSED" {
+					t.Fatalf("closed source was not rejected: %v", err)
+				}
+			default:
+				if err == nil || err.Error() != "SESSION_RECOVERY_SOURCE_CHANGED" {
+					t.Fatalf("untrusted continuation was not rejected: %v", err)
+				}
+			}
+		})
+	}
+}
