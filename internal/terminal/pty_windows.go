@@ -32,12 +32,10 @@ const (
 // WindowsBackend implements TerminalBackend using native Windows ConPTY and Job Objects.
 type WindowsBackend struct{}
 
-// NewBackend returns the native TerminalBackend for the current operating system.
-func NewBackend() TerminalBackend { return WindowsBackend{} }
+func newBackend(_ func(string) string) TerminalBackend { return WindowsBackend{} }
 
 func (WindowsBackend) Capabilities() Capabilities {
 	return Capabilities{
-		MemoryLimit:    true,
 		Pause:          false,
 		ProcessInspect: true,
 		CurrentDir:     false,

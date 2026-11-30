@@ -58,6 +58,14 @@ type TerminalBackend interface {
 	Capabilities() Capabilities
 }
 
+// NewBackend returns the native TerminalBackend for the current operating system.
+func NewBackend() TerminalBackend { return newBackend(nil) }
+
+// NewBackendWithMemoryGuard supplies the configured limits when a native pane starts.
+func NewBackendWithMemoryGuard(value func(string) string) TerminalBackend {
+	return newBackend(value)
+}
+
 // Terminal is a running process bound to a platform PTY/ConPTY.
 type Terminal interface {
 	io.ReadWriteCloser

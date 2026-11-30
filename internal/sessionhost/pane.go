@@ -600,10 +600,12 @@ func (p *managedPane) cwd() string {
 }
 
 func (p *managedPane) terminate(ctx context.Context) error {
-	err := p.term.Terminate(ctx, 2*time.Second)
+	if err := p.term.Terminate(ctx, 2*time.Second); err != nil {
+		return err
+	}
 	_ = p.term.Close()
 	p.finishClose()
-	return err
+	return nil
 }
 
 func (p *managedPane) status() (alive bool, exit terminal.ExitResult, attached int, lastAct time.Time) {
