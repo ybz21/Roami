@@ -177,6 +177,8 @@ offline replay. A compacted summary does not replace fresh host task/receipt sta
 
 先读当前宿主返回的工具目录与 schema；内部日志名称不等于模型可直接调用的工具名。Foundation Main 用 `read` 读取 `artifact://<真实ID>`，而不是猜一个直接 `artifact_read` 调用。文本有 `nextOffset` 时按页完整读取；每页偏移沿用宿主回执，同一验收回合读取当前轮实际字节。图片应进入真实模型图像输入，不能只读文件名、元数据或 Base64 图库。
 
+宿主已提供本轮操作定义时直接调用。缺少参数定义时，用 `tool_list` 按当前操作的准确名称查询，限制返回一项。原生签名调用的目录项在 `data.result.items`，读取该项的 `inputSchema` 后即可继续。
+
 使用注册命令时，以单条命令和一个 `--input` JSON 传完整参数，不混用同名 scalar flags，不串接 shell 管道/重定向。下列是结构说明，不能拿占位符请求线上写接口：
 
 - `roami swarm verify --input '<JSON>'`：`swarmId/taskId/revision/runId` 全部取当前真实回执；`accepted` 为布尔值、`checks` 为字符串、`artifactIds` 为实际完整读取的当前文本产物 ID 数组。文本验收不授予外部发布权限，也不能把二进制或外部动作伪装成文本验收。
@@ -186,6 +188,8 @@ offline replay. A compacted summary does not replace fresh host task/receipt sta
 成员后续工作走原 task_steer，检查最新 revision/run 后再接续；不能用 legacy session_send 给受管成员另起一条独立工作流。旧直接消息 callback 只是独立回传，`verified=false` 保持不变；不凭该回传完成新任务。路由 guard、完成恢复与独立验收是不同宿主能力，按当前部署实测，不凭仓库文档假设已经上线。
 
 不同 workspaceId 不保证目录隔离，先核对实际目录，共享目录写任务串行。Native 启动前的工作区拒绝只描述新执行没有开始；前一 writer 的停止和结果仍需独立确认。按实际 failure 阶段与阻塞引用对账，不清锁、改 busy、换业务键或复制角色。没有完整启动前证明的未知结果继续保留未知。
+
+Main 与成员共用实际目录时，Main 续派后检查原任务已入队，然后结束当前回合并释放写入权。成员交付后由原任务回调唤醒 Main 验收。状态记录中把入队、真实启动、交付和独立验收分别写明。
 
 ## 持续目标与成员提问
 

@@ -61,7 +61,12 @@ cryptographic proof of remote truth. Generic/MCP values still need Main's semant
 review. GitHub additionally checks raw public repository JSON identity and counts.
 
 For the GitHub part, run fetch_github.py with the confirmed repository ID. Export
-the current workspace, then use `scripts/prepare_batch.py` with --workspace,
+the current workspace with `roami project okr show "$PROJECT_ID" --json` when
+the native data member has that read access. Check `data.projectId`,
+`data.revision`, `data.projectFiles.connectorSkillBatches`, and the Connector's
+confirmed digest. Otherwise, use the confirmed workspace export from the bound
+Main. Main reads the write protocol through its own admitted project context.
+Use `scripts/prepare_batch.py` with --workspace,
 --candidate, --connector, --project, --evidence, --output and one persisted
 --batch-id (32 lowercase hex). These output paths are project-relative, normally
 inside this member's assigned dated topic directory; task/revision/run belong in the manifest metadata. The batch key
@@ -108,6 +113,11 @@ authority. Data-only publication retains the confirmed HTML bundle.
 
 After an unknown result, read context and find connectorBatches by the same id.
 A matching receipt is already committed, even if the current revision advanced.
+Before the first submission, an unrelated collect may advance the project revision.
+If this key was never submitted or the prior submission was definitively rejected,
+the key remains unconfirmed, and the binding, package digest and evidence still
+match, retain the original and prepare a separate request with the current revision
+and the same batch key. An unknown submission is handled by checking its receipt.
 When advertised, `roami swarm connector batch --input '{"swarmId":"...","batchId":"..."}'`
 reads a compact receipt from the original Main's bound project. `confirmed` is a
 historical fact; its receipt revision differs from the current workspace revision.
