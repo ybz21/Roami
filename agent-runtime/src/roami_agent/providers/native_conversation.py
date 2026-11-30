@@ -20,6 +20,7 @@ class NativeConversation:
     identity_mismatch = "NATIVE_CONVERSATION_IDENTITY_MISMATCH"
     execution_failed = "NATIVE_CONVERSATION_EXECUTION_FAILED"
     empty_result = "NATIVE_CONVERSATION_EMPTY_RESULT"
+    admission_retry_limit = None
 
     def __init__(
         self, binding, turn, command, *, sleep=asyncio.sleep, capabilities=None, delivery=None
@@ -139,6 +140,13 @@ class NativeConversation:
                     # Go rejects this before writing the launch spec or submitting input.
                     may_have_submitted = False
                     admission_waits += 1
+                    if (
+                        self.admission_retry_limit is not None
+                        and admission_waits >= self.admission_retry_limit
+                        and self.stream_count == 1
+                        and self.turn.get("trigger_kind") == "continuation"
+                    ):
+                        raise NativeRouteUnavailable(error.code, None) from error
                     await self.sleep(min(admission_waits, 10))
             unknown_polls = 0
             delivery_pending = False

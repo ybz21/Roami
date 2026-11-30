@@ -3,6 +3,7 @@
 import json
 import re
 
+from roami_agent.protocol.errors import NATIVE_ADMISSION_DEFERRED
 from roami_agent.protocol.identity import now_ms
 from roami_agent.storage.context_admission import assert_context_admitted
 from roami_agent.storage.database import event, row
@@ -13,9 +14,12 @@ RETRY_DELAYS_MS = (60_000, 180_000, 600_000, 900_000)
 
 
 def defer_native_route(db, turn, code, stop_evidence):
-    if turn.get("trigger_kind") != "continuation" or not re.fullmatch(
-        r"[a-f0-9]{64}", stop_evidence
-    ):
+    proven = (
+        code in NATIVE_ADMISSION_DEFERRED
+        if stop_evidence is None
+        else isinstance(stop_evidence, str) and re.fullmatch(r"[a-f0-9]{64}", stop_evidence)
+    )
+    if turn.get("trigger_kind") != "continuation" or not proven:
         return False
     batch = for_turn(db, turn, allow_paused=True)
     if batch is None:
@@ -62,7 +66,11 @@ def queue_route_retry(db, turn, job_id, generation, code, stop_evidence):
             "reason": code,
             "retryAtMs": retry_at,
             "retryGeneration": generation + 1,
-            "stopEvidenceSha256": stop_evidence,
+            **(
+                {"nativeAdmission": "not_submitted"}
+                if stop_evidence is None
+                else {"stopEvidenceSha256": stop_evidence}
+            ),
         },
         turn_id=turn["id"],
     )

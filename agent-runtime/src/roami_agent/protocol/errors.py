@@ -39,7 +39,7 @@ class ModelAdmissionRejected(DomainError):
 
 
 class NativeRouteUnavailable(DomainError):
-    """A bound native input settled before producing assistant output or tools."""
+    """The native attempt was refused before submission or settled without output or tools."""
 
     def __init__(self, code, stop_evidence):
         super().__init__(code, 503)
