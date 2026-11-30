@@ -190,6 +190,8 @@ const zhCN = {
   'session.lifecycle.loadFailed': "进度暂不可用，请稍后重试。",
   'session.lifecycle.empty': "暂无待处理事项",
   'session.lifecycle.error.generic': "此步骤未完成，可重试或保留资源。",
+  'session.lifecycle.antigravityAuthorizing': '在终端中完成 Antigravity 登录',
+  'session.lifecycle.openTerminal': '打开终端',
   'session.lifecycle.antigravityStartFailed': 'Antigravity 启动失败',
   'session.lifecycle.error.LIFECYCLE_ANTIGRAVITY_OAUTH_NETWORK': '无法连接 Google 登录服务。请检查节点的网络或代理，再重试。',
   'session.lifecycle.error.LIFECYCLE_ANTIGRAVITY_OAUTH_FAILED': 'Google 登录失败。请在 Antigravity CLI 中重新登录，再重试。',

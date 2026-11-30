@@ -2,6 +2,8 @@ package agentstartup
 
 import (
 	"context"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -19,15 +21,37 @@ import (
 )
 
 const (
-	CommandName = "_antigravity-start"
-	StartupWait = 90 * time.Second
+	CommandName                     = "_antigravity-start"
+	StartupWait                     = 90 * time.Second
+	AntigravityExchangeWait         = 20 * time.Second
+	AntigravityFinalizeWait         = 8 * time.Second
+	AntigravityAttemptVersion       = 2
+	AntigravityAuthorizationReceipt = "launch-authorization-intent"
 )
+
+type AntigravityAttempt struct {
+	ID       string `json:"id"`
+	Deadline int64  `json:"deadline"`
+	Version  int    `json:"version"`
+}
+
+func DecodeAntigravityAttempt(data json.RawMessage) (AntigravityAttempt, bool) {
+	var attempt AntigravityAttempt
+	err := json.Unmarshal(data, &attempt)
+	_, idErr := hex.DecodeString(attempt.ID)
+	return attempt, err == nil && idErr == nil && len(attempt.ID) == 32 && attempt.Version == AntigravityAttemptVersion
+}
+
+func (a AntigravityAttempt) OutcomePath(lockDir string) string {
+	return filepath.Join(lockDir, "antigravity", a.ID)
+}
 
 type Outcome int
 
 const (
-	Pending Outcome = 0
-	Ready   Outcome = 1
+	Pending     Outcome = 0
+	Ready       Outcome = 1
+	Authorizing Outcome = 2
 
 	OAuthNetwork     Outcome = 80
 	OAuthFailed      Outcome = 81
@@ -69,13 +93,13 @@ func ReadOutcome(path string) (Outcome, error) {
 	return Outcome(code), err
 }
 
-func writeReady(path string) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".agy-ready-")
+func writeOutcome(path string, outcome Outcome) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".agy-outcome-")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(tmp.Name())
-	_, writeErr := tmp.WriteString(strconv.Itoa(int(Ready)))
+	_, writeErr := tmp.WriteString(strconv.Itoa(int(outcome)))
 	if err := errors.Join(writeErr, tmp.Close()); err != nil {
 		return err
 	}
@@ -85,13 +109,16 @@ func writeReady(path string) error {
 // RunAntigravity relays the real terminal and records only the startup outcome.
 // After startup the CLI's normal stdout, stdin, and resize behavior continue.
 func RunAntigravity(args []string) int {
-	if len(args) < 2 || !filepath.IsAbs(args[0]) || filepath.Base(args[1]) != "agy" {
+	if len(args) < 3 || !filepath.IsAbs(args[0]) || filepath.Base(args[2]) != "agy" {
 		return int(Unknown)
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGHUP, syscall.SIGTERM)
 	defer cancel()
-	path, binary := args[0], args[1]
-	var err error
+	path, binary := args[0], args[2]
+	observeUntil, err := strconv.ParseInt(args[1], 10, 64)
+	if err != nil || time.Until(time.UnixMilli(observeUntil)) <= 0 {
+		return int(Unknown)
+	}
 	if binary == "agy" {
 		binary, err = agent.ResolveBinary("antigravity")
 	} else {
@@ -100,13 +127,10 @@ func RunAntigravity(args []string) int {
 	if err != nil {
 		return int(StartFailed)
 	}
-	if agent.AntigravityHasModelArg(args[2:]) && !agent.AntigravitySupportsModel(ctx, binary) {
-		return int(ModelUnsupported)
-	}
-	return int(runAntigravityTerminal(ctx, path, binary, args[2:]))
+	return int(runAntigravityTerminal(ctx, path, time.UnixMilli(observeUntil), binary, args[3:]))
 }
 
-func runAntigravityTerminal(ctx context.Context, path, binary string, args []string) Outcome {
+func runAntigravityTerminal(ctx context.Context, path string, observeUntil time.Time, binary string, args []string) Outcome {
 	fd := os.Stdin.Fd()
 	cols, rows, _ := ttyraw.Size(fd)
 	restore, err := ttyraw.MakeRaw(fd)
@@ -114,9 +138,25 @@ func runAntigravityTerminal(ctx context.Context, path, binary string, args []str
 		return StartFailed
 	}
 	defer restore()
+	proof := armAntigravityStopProof()
+	if agent.AntigravityHasModelArg(args) {
+		supported := agent.AntigravitySupportsModel(ctx, binary)
+		if proof && !antigravityChildrenStopped() {
+			return Unknown
+		}
+		if !supported {
+			if !proof {
+				return Unknown
+			}
+			return ModelUnsupported
+		}
+	}
 	term, err := terminal.NewBackend().Start(ctx, terminal.LaunchSpec{Exe: binary, Args: args, Cols: cols, Rows: rows})
 	if err != nil {
-		return StartFailed
+		if proof && antigravityChildrenStopped() {
+			return StartFailed
+		}
+		return Unknown
 	}
 	defer term.Close()
 	type size struct{ cols, rows uint16 }
@@ -129,7 +169,8 @@ func runAntigravityTerminal(ctx context.Context, path, binary string, args []str
 		}
 		resized <- size{c, r}
 	})
-	go func() { _, _ = io.Copy(term, os.Stdin) }()
+	input := &antigravityInput{pty: term, startupUntil: observeUntil}
+	go func() { _, _ = io.Copy(input, os.Stdin) }()
 	observed := make(chan terminal.ExitResult, 1)
 	go func() { result, _ := term.Wait(); observed <- result }()
 	readCtx, cancelRead := context.WithCancel(ctx)
@@ -158,7 +199,7 @@ func runAntigravityTerminal(ctx context.Context, path, binary string, args []str
 	const diagnosticCols uint16 = 512
 	vt := sessionhost.NewEmulator(max(cols, diagnosticCols), rows, 1)
 	var screen antigravityScreen
-	timer := time.NewTimer(StartupWait)
+	timer := time.NewTimer(time.Until(observeUntil))
 	defer timer.Stop()
 	deadline := timer.C
 	quiet := time.NewTicker(150 * time.Millisecond)
@@ -169,10 +210,31 @@ func runAntigravityTerminal(ctx context.Context, path, binary string, args []str
 	var lastFailure Outcome
 	var readySince time.Time
 	var failureSince time.Time
+	var closeAuthorization func()
+	closeAuthorizationInput := func() {
+		input.setAuthorizing(false)
+		if closeAuthorization != nil {
+			closeAuthorization()
+			closeAuthorization = nil
+		}
+	}
+	defer closeAuthorizationInput()
+	finishObservation := func(outcome Outcome) error {
+		if err := writeOutcome(path, outcome); err != nil {
+			return err
+		}
+		closeAuthorizationInput()
+		if proof {
+			disarmAntigravityStopProof()
+			proof = false
+		}
+		vt, deadline, tick = nil, nil, nil
+		return nil
+	}
 	for output != nil || observed != nil {
 		select {
 		case <-ctx.Done():
-			return stopAntigravityTerminal(term, Unknown)
+			return stopAntigravityTerminal(term, Unknown, proof)
 		case exit = <-observed:
 			observed = nil
 			// A descendant holding the PTY must not delay the shell's exit receipt.
@@ -189,11 +251,18 @@ func runAntigravityTerminal(ctx context.Context, path, binary string, args []str
 				continue
 			}
 			if _, err = os.Stdout.Write(data); err != nil {
-				return stopAntigravityTerminal(term, Unknown)
+				return stopAntigravityTerminal(term, Unknown, proof)
 			}
 			if vt != nil {
 				vt.Feed(data)
-				failure, ready := screen.classify(vt.CaptureText(0, false))
+				failure, ready, authorizing := screen.classify(vt.CaptureText(0, false))
+				if authorizing && closeAuthorization == nil && observed != nil {
+					closeAuthorization, err = openAntigravityAuthorization(path, input)
+					input.setAuthorizing(true)
+					if err != nil || writeOutcome(path, Authorizing) != nil {
+						return stopAntigravityTerminal(term, Unknown, proof)
+					}
+				}
 				if failure != Pending && !ready {
 					if failure != lastFailure || failureSince.IsZero() {
 						failureSince = time.Now()
@@ -213,20 +282,22 @@ func runAntigravityTerminal(ctx context.Context, path, binary string, args []str
 			}
 		case <-tick:
 			if observed != nil && !failureSince.IsZero() && time.Since(failureSince) >= 600*time.Millisecond {
-				return stopAntigravityTerminal(term, lastFailure)
+				closeAuthorizationInput()
+				return stopAntigravityTerminal(term, lastFailure, proof)
 			}
 			if observed != nil && !readySince.IsZero() && failureSince.IsZero() && time.Since(readySince) >= time.Second {
-				if writeReady(path) != nil {
-					return stopAntigravityTerminal(term, Unknown)
+				if finishObservation(Ready) != nil {
+					return stopAntigravityTerminal(term, Unknown, proof)
 				}
-				vt, deadline, tick = nil, nil, nil
 			}
 		case <-deadline:
-			if observed != nil && writeReady(path) != nil {
-				return stopAntigravityTerminal(term, Unknown)
+			if remaining := time.Until(input.exchangeDeadline()); observed != nil && remaining > 0 {
+				timer.Reset(remaining)
+				continue
 			}
-			if observed != nil {
-				vt, deadline, tick = nil, nil, nil
+			deadline = nil
+			if observed != nil && finishObservation(Unknown) != nil {
+				return stopAntigravityTerminal(term, Unknown, proof)
 			}
 		}
 	}
@@ -237,18 +308,18 @@ func runAntigravityTerminal(ctx context.Context, path, binary string, args []str
 		return Pending
 	}
 	if lastFailure != Pending {
-		return stopAntigravityTerminal(term, lastFailure)
+		return stopAntigravityTerminal(term, lastFailure, proof)
 	}
 	if exit.ExitCode == 0 {
-		return Ready
+		return Unknown
 	}
 	if screen.fetchFailed {
-		return stopAntigravityTerminal(term, ConfigFailed)
+		return stopAntigravityTerminal(term, ConfigFailed, proof)
 	}
-	return stopAntigravityTerminal(term, StartFailed)
+	return stopAntigravityTerminal(term, StartFailed, proof)
 }
 
-func stopAntigravityTerminal(term terminal.Terminal, outcome Outcome) Outcome {
+func stopAntigravityTerminal(term terminal.Terminal, outcome Outcome, proof bool) Outcome {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	if err := term.Terminate(ctx, 300*time.Millisecond); err != nil {
@@ -256,5 +327,8 @@ func stopAntigravityTerminal(term terminal.Terminal, outcome Outcome) Outcome {
 	}
 	// A killed TUI cannot leave its alternate screen or restore terminal modes.
 	_, _ = io.WriteString(os.Stdout, "\x1b[?1049l\x1b[?25h\x1b[?2004l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1l\x1b[<u\x1b[>4m\x1b[0m")
+	if !proof || !antigravityChildrenStopped() {
+		return Unknown
+	}
 	return outcome
 }
