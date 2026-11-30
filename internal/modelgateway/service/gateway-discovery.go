@@ -20,31 +20,6 @@ type openRouterModelList struct {
 	Links      openRouterListLinks `json:"links"`
 }
 
-// Native clients keep the lightweight list shape used before LAN discovery adopted OpenRouter.
-func (s *CatalogStore) writeNativeModelList(w http.ResponseWriter, catalog ModelCatalog, kind string) {
-	type model struct {
-		ID          string `json:"id"`
-		Type        string `json:"type"`
-		Object      string `json:"object"`
-		DisplayName string `json:"display_name"`
-		OwnedBy     string `json:"owned_by"`
-	}
-	data := []model{}
-	if catalogProtocol(kind, "openai-completions") && s.defaultModel(catalog) != nil {
-		data = append(data, model{catalog.identity.defaultName(), "model", "model", "Roami Default", "roami"})
-	}
-	hidden := modelcatalog.HiddenGatewayMembers(catalog.Models)
-	names := catalog.gatewayNames()
-	for _, entry := range catalog.Models {
-		if !entry.IsEnabled() || entry.HiddenAtGateway(hidden) {
-			continue
-		}
-		published := names.published[entry.ID]
-		data = append(data, model{published.ID, "model", "model", published.displayName(entry), "roami"})
-	}
-	httpapi.WriteJSON(w, 200, map[string]any{"object": "list", "data": data, "has_more": false})
-}
-
 type openRouterListLinks struct {
 	Next *string `json:"next"`
 }

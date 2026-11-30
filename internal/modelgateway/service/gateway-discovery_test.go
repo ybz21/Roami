@@ -185,7 +185,7 @@ func TestGatewayDiscoveryLANUsesOpenRouterContract(t *testing.T) {
 	t.Log("POST /v1/chat/completions → 200 for listed IDs and legacy aliases")
 }
 
-func TestNativeModelDiscoveryKeepsLegacyListContract(t *testing.T) {
+func TestOpenAIClientDiscoverySharesOpenRouterContract(t *testing.T) {
 	h := catalogHandler(t, "https://upstream.example/v1", "openai-completions")
 	s := h.Catalog
 	catalog := s.snapshot()
@@ -196,27 +196,23 @@ func TestNativeModelDiscoveryKeepsLegacyListContract(t *testing.T) {
 	publishedID := s.value.gatewayNames().published[catalog.Models[0].ID].ID
 	for _, kind := range []string{"pi", "opencode", "roami", "codex"} {
 		t.Run(kind, func(t *testing.T) {
-			w := requestWithKey(h, s.credential(kind), "/v1/models", "")
-			var response struct {
-				Object string `json:"object"`
-				Data   []struct {
-					ID          string `json:"id"`
-					DisplayName string `json:"display_name"`
-				} `json:"data"`
-				HasMore    bool `json:"has_more"`
-				TotalCount *int `json:"total_count"`
-			}
-			if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil || w.Code != http.StatusOK || response.Object != "list" || response.HasMore || response.TotalCount != nil {
-				t.Fatalf("native discovery contract: %d %s (%v)", w.Code, w.Body, err)
+			key := s.credential(kind)
+			r := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
+			r.Header.Set("Authorization", "Bearer "+key)
+			w := httptest.NewRecorder()
+			h.servePublicModels(w, r, false)
+			var response openRouterModelList
+			if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil || w.Code != http.StatusOK || response.Links.Next != nil {
+				t.Fatalf("OpenRouter discovery contract: %d %s (%v)", w.Code, w.Body, err)
 			}
 			found := false
 			for _, entry := range response.Data {
-				if entry.ID == publishedID {
+				if entry.ID == publishedID && entry.CanonicalSlug == publishedID && entry.Links.Details == "/v1/model/"+url.PathEscape(publishedID) {
 					found = true
 				}
 			}
 			if !found {
-				t.Fatalf("published ID absent from native discovery: %s", w.Body)
+				t.Fatalf("published ID absent from unified OpenRouter discovery: %s", w.Body)
 			}
 		})
 	}
