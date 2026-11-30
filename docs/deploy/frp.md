@@ -136,14 +136,23 @@ Access `https://roami.example.com` — real cert, zero warnings, secure context.
 ## Verify
 
 ```bash
-# locally on the Roami host
-curl -sk -o /dev/null -w "%{http_code}\n" https://127.0.0.1:13579/      # 200
-# through frp
-curl -sk -o /dev/null -w "%{http_code}\n" https://<public-host>:13579/  # 200
+# Option A, locally on the Roami host
+curl --cacert "$HOME/.roami/tls/ca-cert.pem" https://127.0.0.1:13579/
+# Option A, through frp, with a copy of the Roami CA and a host covered by the leaf certificate
+curl --cacert ./roami-ca.pem https://roami.example.com:13579/
+# Option B, through the public HTTPS entry
+curl https://roami.example.com/
 ```
 
-`-k` skips cert validation. With Option A the cert stays self-signed (expected
-warning); with Option B it validates cleanly.
+For `remote error: tls: unknown certificate`, check the connecting client's
+trust store and whether its URL host is in the server certificate's SAN. With
+TCP passthrough, a client beyond frp can send this TLS alert even when the
+backend sees a loopback peer. An established frp socket shows a TCP connection.
+To trace a recurrence, match the timestamp and peer port in Roami's journal to
+the connecting process's logs or a concurrent `ss -tnp` capture. Failed sockets
+can disappear before a later snapshot. Roami logs the first loopback alert and
+summarizes repeats after 30 seconds with the count and the last peer's port and
+timestamp. EOF, other TLS errors and alerts from non-loopback peers are logged individually.
 
 ---
 
@@ -376,13 +385,21 @@ remote_port = 13579
 ## 验证
 
 ```bash
-# 在 Roami 所在机器本地
-curl -sk -o /dev/null -w "%{http_code}\n" https://127.0.0.1:13579/      # 200
-# 经 frp
-curl -sk -o /dev/null -w "%{http_code}\n" https://<公网地址>:13579/      # 200
+# 方案 A，在 Roami 所在机器本地
+curl --cacert "$HOME/.roami/tls/ca-cert.pem" https://127.0.0.1:13579/
+# 方案 A，经 frp，使用复制到客户端的 Roami 根 CA，域名须在叶子证书 SAN 中
+curl --cacert ./roami-ca.pem https://roami.example.com:13579/
+# 方案 B，经公网 HTTPS 入口
+curl https://roami.example.com/
 ```
 
-`-k` 跳过证书校验。方案 A 证书仍是自签（告警属预期）；方案 B 可正常校验通过。
+遇到 `remote error: tls: unknown certificate`，检查发起连接的客户端是否信任签发 CA，
+以及访问地址是否在服务端证书 SAN 中。TCP 透传时，frp 后的客户端也可能发出该 TLS
+告警，即使后端看到的对端是回环地址。frp 的 ESTABLISHED 套接字只能证明 TCP 连接已建立。
+复现时可用 Roami journal 的时间和对端端口关联客户端日志，或与同一时段的 `ss -tnp`
+快照核对。失败的套接字可能已在后续检查前退出。Roami 逐条记录首条回环告警，30 秒后
+汇总重复次数，并保留最后一条的对端端口和发生时间。EOF、其他 TLS 错误以及非回环
+对端的告警都逐条记录。
 
 ---
 

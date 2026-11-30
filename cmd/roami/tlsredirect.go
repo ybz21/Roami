@@ -94,6 +94,14 @@ func serveTLSWithRedirect(h http.Handler, bind, certPath, keyPath string) error 
 	if err != nil {
 		return err
 	}
+	return serveTLSListenerWithRedirect(ln, &http.Server{
+		Handler:   h,
+		TLSConfig: &tls.Config{Certificates: []tls.Certificate{cert}},
+		ErrorLog:  newTLSHandshakeLogger(log.Default(), 30*time.Second),
+	})
+}
+
+func serveTLSListenerWithRedirect(ln net.Listener, srv *http.Server) error {
 	defer ln.Close()
 
 	tlsLn := newChanListener(ln.Addr())
@@ -110,10 +118,6 @@ func serveTLSWithRedirect(h http.Handler, bind, certPath, keyPath string) error 
 		}).Serve(plainLn)
 	}()
 
-	srv := &http.Server{
-		Handler:   h,
-		TLSConfig: &tls.Config{Certificates: []tls.Certificate{cert}},
-	}
 	go func() {
 		for {
 			c, err := ln.Accept()
