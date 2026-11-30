@@ -757,9 +757,14 @@ class SwarmPlans:
         )
 
         def write(db):
+            from roami_agent.storage.swarm_inbox import member_post_command_key, record_post
+
+            command_key = member_post_command_key(
+                db, owner, sid, spec["commandKey"], identity_binding
+            )
+
             def apply():
                 from roami_agent.dispatch.swarm_message_binding import bound_member
-                from roami_agent.storage.swarm_inbox import record_post
                 from roami_agent.storage.swarm_members import assert_member_active
 
                 value = group(db, owner, sid)
@@ -794,7 +799,7 @@ class SwarmPlans:
                         author = "main"
                 delivery_key = (
                     "swarm.message:"
-                    + hashlib.sha256(encoded([sid, spec["commandKey"]]).encode()).hexdigest()
+                    + hashlib.sha256(encoded([sid, command_key]).encode()).hexdigest()
                 )
                 result, created = record_post(
                     db, value, spec, author, task_id, binding, delivery_key
@@ -802,7 +807,9 @@ class SwarmPlans:
                 if spec.get("yieldToMain"):
                     from roami_agent.storage.swarm_member_yield import request
 
-                    result.update(request(db, value, binding, spec, result["id"]))
+                    result.update(
+                        request(db, value, binding, spec, result["id"], command_key=command_key)
+                    )
                 if created:
                     changed(db, value, "swarm.message")
                 return result
@@ -810,7 +817,7 @@ class SwarmPlans:
             return receipt(
                 db,
                 owner,
-                spec["commandKey"],
+                command_key,
                 {"swarmId": sid, **spec, "binding": identity_binding},
                 apply,
                 swarm_id=sid,

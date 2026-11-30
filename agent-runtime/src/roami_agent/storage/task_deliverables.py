@@ -192,6 +192,39 @@ class TaskDeliverables:
                 )
         return updates
 
+    async def handoff_links(self, owner, task_id, attempt):
+        result = attempt.get("result") or {}
+        if (
+            not attempt.get("finishedMs")
+            or result.get("state") != "succeeded"
+            or result.get("inputStopped") is not True
+            or result.get("outcomeKnown") is not True
+        ):
+            return {}
+        posts = await self.artifacts.db.call(
+            lambda db: rows(
+                db,
+                "SELECT p.id,p.text FROM task_attempts a JOIN tasks t ON t.id=a.task_id "
+                "JOIN swarm_work_items w ON w.task_id=t.id "
+                "JOIN swarm_groups g ON g.id=w.swarm_id AND g.owner_id=t.owner_id "
+                "AND g.conversation_id=t.origin_conversation_id "
+                "JOIN swarm_member_work m ON m.work_id=w.id "
+                "JOIN swarm_posts p ON p.task_id=t.id AND p.swarm_id=g.id "
+                "JOIN swarm_post_routes r ON r.post_id=p.id AND r.swarm_id=g.id "
+                "AND r.author_member_id=m.member_id AND r.author_kind='member' AND r.kind='handoff' "
+                "AND r.source_task_revision=a.task_revision AND r.source_run_id=a.id "
+                "WHERE a.id=? AND t.id=? AND t.owner_id=? "
+                "AND p.created_ms BETWEEN a.started_ms AND a.finished_ms "
+                "ORDER BY p.id DESC LIMIT 12",
+                (attempt["id"], task_id, owner),
+            )
+        )
+        links = {}
+        for post in posts:
+            for path in reported_paths(post["text"]):
+                links.setdefault(path, post["id"])
+        return links
+
     async def collect(self, owner, detail):
         task = detail["task"]
         stored = await self.artifacts.list(owner, task_id=task["id"], limit=100)
@@ -241,6 +274,10 @@ class TaskDeliverables:
                             declared.add(normalized)
                         source = normalized
                     sources.append(source)
+            result_sources = set(sources)
+            handoff_links = await self.handoff_links(owner, task["id"], attempt)
+            sources.extend(handoff_links)
+            declared.update(handoff_links)
             reported = set(sources)
             observed = await self.artifacts.db.call(
                 lambda db, attempt=attempt: rows(
@@ -284,6 +321,8 @@ class TaskDeliverables:
                     "kind": "deliverable",
                     "provisional": not bool(attempt.get("finishedMs")),
                 }
+                if source in handoff_links:
+                    metadata["sourceHandoffPostId"] = handoff_links[source]
                 if canonical in reported_aliases:
                     metadata["reportedAliases"] = list(dict.fromkeys(reported_aliases[canonical]))
                 update = updates.get(canonical)
@@ -317,6 +356,16 @@ class TaskDeliverables:
                 if existing:
                     if existing not in references:
                         references.append(existing)
+                    continue
+                # An older handoff may only reuse a retained snapshot, never reopen the shared path.
+                if (
+                    source in handoff_links
+                    and source not in result_sources
+                    and (
+                        attempt["id"] != detail["attempts"][0]["id"]
+                        or attempt.get("revision", task["revision"]) != task["revision"]
+                    )
+                ):
                     continue
                 # Reaching the best-effort collection limit is not evidence of a missing side file.
                 if len(references) >= 12 and source not in reported:

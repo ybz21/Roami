@@ -41,7 +41,7 @@ dab577afcaf521fc7e0e47b2de894191586a9fdf13b6e9893376319fad42f2cd  assets/.roami/
 4483885d7ab29329c01236d3cf62a3882610e648e4ad023e9de3399b16f55f9a  assets/.roami/okr/skills/dashboard-storage/scripts/sqlite_store.py
 dc26c98342033ba7ad2a768792a5ea3b7eb39fd49b91dcb26167790d8d3a89bc  assets/.roami/okr/skills/metric-collection/SKILL.md
 d92c62d3b31885163368e3f412bb49f5d1bec00ecbcda35cd01d55d56df46e5e  assets/.roami/okr/skills/okr-planning/SKILL.md
-9da4f9c3d0451e7c8daffc836bbd66a4eee48d6cf69ae95c02bf5805a1c0aa79  assets/.roami/okr/skills/swarm-execution/SKILL.md
+23e8d614b7da44d8d34cded58687bf4408d84aea7ab562b79c5eea2cb7293ee2  assets/.roami/okr/skills/swarm-execution/SKILL.md
 c955d2096845a71f9412569b4c5e151e453c61b7b0c2d8a6de0302c09ac050be  assets/.roami/okr/skills/swarm-execution/scripts/artifact_manifest.py
 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  assets/.roami/okr/state/.gitkeep
 c36581d2e3ab0c19ea2d4c20088e86bdb4cb164774b9588391dc3e4ce9ea9e81  assets/AGENTS.md

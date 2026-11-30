@@ -74,7 +74,7 @@ def test_managed_completion_and_swarm_message_bind_to_current_revision():
     message = json.loads(re.search(r"```json\n(.*?)\n```", swarm, re.DOTALL)[1])
     report = MemberPost.model_validate(message)
     assert report.taskId == "task-one" and report.runId == "run-two" and report.taskRevision == 2
-    assert report.kind == "progress"
+    assert report.kind == "progress" and report.commandKey == "run-two-progress-1"
     assert "'/bin/roami path' swarm post team --file MESSAGE.json" in swarm
     assert "不能用发一条群聊消息替代交付" in swarm
 

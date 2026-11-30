@@ -7,7 +7,7 @@ from test_runtime import ConversationModel
 
 from roami_agent.app import Runtime
 from roami_agent.protocol.errors import DomainError
-from roami_agent.protocol.identity import identity
+from roami_agent.protocol.identity import identity, now_ms
 from roami_agent.storage.database import row
 
 
@@ -135,6 +135,174 @@ async def verify(runtime, turn, binding, args, **options):
         {"command": "roami swarm verify --input '" + json.dumps(args) + "'"},
         **options,
     )
+
+
+@pytest.mark.parametrize("completion", ["known", "unknown", "superseded"])
+async def test_member_handoff_retains_final_link_without_replacing_main_review(
+    store, tmp_path, completion
+):
+    runtime = Runtime(store, ConversationModel())
+    try:
+        conversation = await runtime.conversations.create("alice")
+        turn, binding = await main_turn(runtime, conversation["id"], "handoff-review")
+        group = await runtime.swarms.create(
+            "alice",
+            {
+                "name": "Handoff",
+                "goal": "Verify linked original outputs",
+                "mainConversationId": conversation["id"],
+                "commandKey": "handoff-new",
+            },
+            binding=binding,
+        )
+        writers = [
+            {
+                "member": name,
+                "executor": "claude",
+                "title": name,
+                "goal": "Write a single JSON report",
+                "acceptance": "Main reads the report",
+                "deliverables": [
+                    {
+                        "kind": "artifact",
+                        "description": "JSON report",
+                        "mimeType": "application/json",
+                    }
+                ],
+            }
+            for name in ("writer", "other")
+        ]
+        await runtime.swarms.plan(
+            "alice",
+            group["id"],
+            {"expectedRevision": 1, "commandKey": "handoff-plan", "items": writers},
+        )
+        await runtime.swarms.advance({"id": "advance", "aggregate_id": group["id"]})
+        work = {
+            item["member_name"]: item
+            for item in (await runtime.swarms.snapshot("alice", group["id"]))["work"]
+        }
+        actors = {
+            name: {
+                "taskId": item["task_id"],
+                "runId": item["attempt"]["runId"],
+                "taskRevision": item["revision"],
+            }
+            for name, item in work.items()
+        }
+        actor = actors["writer"]
+        await store.call(
+            lambda db: db.execute(
+                "UPDATE task_attempts SET started_ms=? WHERE id=?",
+                (now_ms(), actor["runId"]),
+            ),
+            write=True,
+        )
+        files = {
+            "manifest.json": b'{"verified":true}\n',
+            "progress.json": b"{}",
+            "foreign.json": b"{}",
+        }
+        for name, content in files.items():
+            (tmp_path / name).write_bytes(content)
+        posted = await runtime.swarms.post(
+            "alice",
+            group["id"],
+            {"commandKey": "linked", "kind": "handoff", "text": "[Manifest](manifest.json)"},
+            binding=actor,
+        )
+        await runtime.swarms.post(
+            "alice",
+            group["id"],
+            {
+                "commandKey": "merely-mentioned",
+                "kind": "progress",
+                "text": "[Other](progress.json)",
+            },
+            binding=actor,
+        )
+        await runtime.swarms.post(
+            "alice",
+            group["id"],
+            {"commandKey": "other-linked", "kind": "handoff", "text": "[Other](foreign.json)"},
+            binding=actors["other"],
+        )
+        await store.call(
+            lambda db: db.execute(
+                "INSERT INTO events(conversation_id,task_id,event_key,kind,payload_json,created_ms) "
+                "VALUES(?, ?, ?, 'task.workspace_prepared', ?, ?)",
+                (
+                    conversation["id"],
+                    actor["taskId"],
+                    "workspace:" + actor["runId"],
+                    json.dumps({"workspace": {"directory": str(tmp_path)}}),
+                    now_ms(),
+                ),
+            ),
+            write=True,
+        )
+        assert not (await runtime.tasks.get("alice", actor["taskId"]))["delivery"]["artifacts"]
+        if completion == "superseded":
+            await store.call(
+                lambda db: db.execute(
+                    "UPDATE tasks SET revision=revision+1 WHERE id=?", (actor["taskId"],)
+                ),
+                write=True,
+            )
+        await runtime.tasks.report(
+            "alice",
+            actor["taskId"],
+            actor["runId"],
+            actor["taskRevision"],
+            {
+                "state": "succeeded",
+                "summary": "The artifact was linked in the original handoff.",
+                "inputStopped": True,
+                "outcomeKnown": completion != "unknown",
+            },
+        )
+        details = await runtime.tasks.get("alice", actor["taskId"])
+        if completion != "known":
+            assert not details["delivery"]["artifacts"]
+            return
+        (artifact,) = details["delivery"]["artifacts"]
+        assert artifact["name"] == "manifest.json"
+        assert artifact["metadata"]["sourceHandoffPostId"] == posted["id"]
+        assert artifact["metadata"]["runId"] == actor["runId"]
+        assert (await runtime.artifacts.read("alice", artifact["id"]))[1] == files["manifest.json"]
+        (tmp_path / "manifest.json").write_text('{"changed":true}')
+        (again,) = (await runtime.tasks.get("alice", actor["taskId"]))["delivery"]["artifacts"]
+        assert again["id"] == artifact["id"]
+
+        verification = await store.call(
+            lambda db: row(
+                db,
+                "SELECT * FROM jobs WHERE kind='task.verify' AND aggregate_id=?",
+                (actor["taskId"],),
+            )
+        )
+        await runtime.dispatch.verify(verification)
+        assert (await runtime.tasks.get("alice", actor["taskId"]))["task"][
+            "state"
+        ] == "waiting_user"
+        await read(runtime, turn, binding, artifact)
+        decision = await verify(
+            runtime,
+            turn,
+            binding,
+            {
+                "swarmId": group["id"],
+                "taskId": actor["taskId"],
+                "revision": actor["taskRevision"],
+                "runId": actor["runId"],
+                "accepted": True,
+                "checks": "Independently read the retained manifest",
+                "artifactIds": [artifact["id"]],
+            },
+        )
+        assert decision["state"] == "succeeded"
+    finally:
+        await runtime.close()
 
 
 async def test_discovery_registered_cli_and_success_require_real_prior_read(

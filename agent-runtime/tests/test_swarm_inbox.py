@@ -15,6 +15,7 @@ from test_swarm_project_scopes import scoped_swarms as scoped_swarms_fixture
 
 from roami_agent.app import Runtime
 from roami_agent.protocol.errors import DomainError
+from roami_agent.protocol.identity import identity
 from roami_agent.server.swarm_routes import mount_swarm_routes
 from roami_agent.storage.database import row
 from roami_okr.main import open_main
@@ -268,8 +269,8 @@ async def test_different_members_can_use_the_same_local_business_key(inbox_team)
             "alice",
             team["id"],
             {
-                "commandKey": str(index),
-                "text": "My question",
+                "commandKey": "daily",
+                "text": f"My question {index}",
                 "kind": "question",
                 "messageKey": "daily",
             },
@@ -279,6 +280,71 @@ async def test_different_members_can_use_the_same_local_business_key(inbox_team)
     ]
     assert posted[0]["id"] != posted[1]["id"]
     assert len((await swarms.inbox("alice", team["id"], {}))["items"]) == 2
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+async def test_member_post_command_is_idempotent_per_run_preserving_old_receipts(
+    inbox_team, legacy
+):
+    swarms, team, actors, _ = inbox_team
+    original = actors[0]
+    spec = {
+        "commandKey": "progress-1",
+        "messageKey": "progress-1",
+        "kind": "progress",
+        "text": "Read the frozen original inputs",
+    }
+    first = await swarms.post("alice", team["id"], spec, binding=original)
+    if legacy:
+        await swarms.db.call(
+            lambda db: db.execute(
+                "UPDATE swarm_commands SET command_key=? WHERE owner_id='alice' "
+                "AND command_key LIKE 'swarm.member-post:%' "
+                "AND json_extract(receipt_json,'$.id')=?",
+                (spec["commandKey"], first["id"]),
+            ),
+            write=True,
+        )
+    assert await swarms.post("alice", team["id"], spec, binding=original) == first
+    with pytest.raises(DomainError, match="REQUEST_KEY_CONFLICT"):
+        await swarms.post(
+            "alice", team["id"], {**spec, "text": "Different actual work"}, binding=original
+        )
+    replacement = identity()
+
+    def next_run(db):
+        db.execute("UPDATE tasks SET revision=2 WHERE id=?", (original["taskId"],))
+        db.execute(
+            "INSERT INTO task_attempts(id,task_id,task_revision,attempt_no,executor_kind,launch_id,state,lease_epoch) "
+            "SELECT ?,task_id,2,attempt_no+1,executor_kind,?,'accepted',lease_epoch "
+            "FROM task_attempts WHERE id=?",
+            (replacement, "next-" + replacement, original["runId"]),
+        )
+
+    await swarms.db.call(next_run, write=True)
+    continued = {**original, "taskRevision": 2, "runId": replacement}
+    updated = {**spec, "text": "Finished the next original member round"}
+    second = await swarms.post("alice", team["id"], updated, binding=continued)
+    assert second["id"] != first["id"]
+    assert await swarms.post("alice", team["id"], updated, binding=continued) == second
+    assert await swarms.post("alice", team["id"], spec, binding=original) == first
+    with pytest.raises(DomainError, match="TASK_RESULT_SUPERSEDED"):
+        await swarms.post(
+            "alice", team["id"], {**spec, "commandKey": "old-resend"}, binding=original
+        )
+    routes = await swarms.db.call(
+        lambda db: db.execute(
+            "SELECT p.task_id,r.source_task_revision,r.source_run_id,p.delivery_key "
+            "FROM swarm_posts p JOIN swarm_post_routes r ON r.post_id=p.id "
+            "WHERE p.id IN (?,?) ORDER BY p.id",
+            (first["id"], second["id"]),
+        ).fetchall()
+    )
+    assert [tuple(route)[:3] for route in routes] == [
+        (original["taskId"], 1, original["runId"]),
+        (original["taskId"], 2, replacement),
+    ]
+    assert routes[0][3] != routes[1][3]
 
 
 @pytest.mark.parametrize("field", ["replyTo", "recipientMemberId"])

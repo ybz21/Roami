@@ -52,7 +52,7 @@ def current_source(db, owner, payload):
     return task, run, goal
 
 
-def request(db, team, binding, spec, post_id):
+def request(db, team, binding, spec, post_id, *, command_key):
     if not binding or not binding.get("taskId") or spec.get("kind") not in {"question", "blocker"}:
         raise DomainError("SWARM_MEMBER_REQUIRED", 403)
     if type(binding.get("taskRevision")) is not int or binding["taskRevision"] < 1:
@@ -64,7 +64,7 @@ def request(db, team, binding, spec, post_id):
         "runId": binding["runId"],
         "revision": binding["taskRevision"],
         "postId": post_id,
-        "commandKey": spec["commandKey"],
+        "commandKey": command_key,
         "scopeProjectId": team["scope_project_id"] or "",
     }
     task, run, goal = current_source(db, team["owner_id"], payload)

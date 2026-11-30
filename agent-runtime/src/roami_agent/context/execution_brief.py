@@ -48,7 +48,7 @@ def swarm_handoff(cli, swarm, task, run):
         "taskId": task["id"],
         "runId": run["id"],
         "taskRevision": run["task_revision"],
-        "commandKey": "progress-1",
+        "commandKey": f"{run['id']}-progress-1",
         "messageKey": "progress-1",
         "kind": "progress",
         "text": "替换为本次实际进展、下一步和阻塞。",
