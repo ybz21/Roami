@@ -118,7 +118,7 @@ func revive(rt runtime.Runtime, meta *sessmeta.Store, name string, automatic boo
 		rt.Context = cleanup
 		return Result{}, errors.Join(err, rt.Tmux("kill-session", "-t", "="+sess))
 	}
-	_ = rt.Tmux("pipe-pane", "-t", "="+sess+":", "-o", "cat >> '"+rt.LogFile(sess)+"'")
+	_ = rt.StartTerminalLog(sess)
 
 	res := Result{Session: sess, Label: label, Dir: dir, From: name}
 	if cmd, uuid := resumeCommand(row); cmd != "" {

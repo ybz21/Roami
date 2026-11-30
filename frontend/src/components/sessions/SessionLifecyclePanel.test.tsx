@@ -10,7 +10,7 @@ import { sendSessionPrompt } from './session-actions'
 const state = vi.hoisted(() => ({ operations: [] as any[], native: [] as any[] }))
 vi.mock('../../layout', () => ({ useLayout: () => ({ phone: true }) }))
 vi.mock('./native-session-list', () => ({ useNativeSessionList: () => ({ value: state.native }) }))
-vi.mock('./session-lifecycle', () => ({ lifecycleAction: vi.fn(), useSessionLifecycle: () => ({ value: state.operations, loaded: true }), blockingLifecycle: () => undefined, lifecycleEnded: (op: LifecycleOperation) => ['succeeded', 'cancelled'].includes(op.state) }))
+vi.mock('./session-lifecycle', async importOriginal => ({ ...(await importOriginal<typeof import('./session-lifecycle')>()), lifecycleAction: vi.fn(), useSessionLifecycle: () => ({ value: state.operations, loaded: true }), blockingLifecycle: () => undefined, lifecycleEnded: (op: LifecycleOperation) => ['succeeded', 'cancelled'].includes(op.state) }))
 vi.mock('../../preferences', () => { const prefs = { locale: 'en-US' }; return { usePreferences: () => [prefs], savePreferences: vi.fn() } })
 vi.mock('./session-actions', () => ({ sendSessionPrompt: vi.fn() }))
 const op: LifecycleOperation = { operationId: 'operation', resourceId: 'session', requestKey: 'key', kind: 'create', intent: { name: 'My task', launch: { command: 'codex', agent: 'codex', task: 'Original request', preamble: '', taskHeading: '', setupHeading: '', fileBase: '/api/file', autoReview: false } }, state: 'queued', stage: 'workspace', revision: 7, cancelRequested: false, receipts: {}, acceptedAt: 100, updatedAt: 100 }
@@ -24,6 +24,23 @@ it.each(['running', 'attention'] as const)('opens the exact review session durin
   render(<I18nProvider><AntApp><LifecycleOperationView op={pending} onOpen={onOpen} /></AntApp></I18nProvider>)
   fireEvent.click(screen.getByRole('button', { name: 'Open review' }))
   expect(onOpen).toHaveBeenCalledWith('review-child')
+})
+
+it('opens the terminal for authorization and keeps unconfirmed startup fenced', () => {
+  const onOpen = vi.fn()
+  const auth: LifecycleOperation = {
+    ...op, state: 'running', stage: 'launch',
+    intent: { ...op.intent, launch: { ...op.intent.launch!, agent: 'antigravity' } },
+    receipts: { 'launch-authorization-intent': { result: true, durationMs: 0 } },
+  }
+  const view = render(<I18nProvider><AntApp><LifecycleOperationView op={auth} onOpen={onOpen} /></AntApp></I18nProvider>)
+  expect(screen.getByRole('status').textContent).toContain('Finish signing in')
+  fireEvent.click(screen.getByRole('button', { name: 'Open terminal' }))
+  expect(onOpen).toHaveBeenCalledWith('session')
+  expect(screen.queryByRole('button', { name: 'Send follow-up' })).toBeNull()
+  view.rerender(content({ ...auth, state: 'attention', errorCode: 'LIFECYCLE_RESULT_UNKNOWN' }))
+  expect(screen.queryByRole('button', { name: 'Open terminal' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Retry this step' })).toBeNull()
 })
 
 it('saves drafts across navigation and never sends while preparing', async () => {

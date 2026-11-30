@@ -126,6 +126,7 @@ echo "PASS: receipt publication and ledger apply excluded each other"
 
 export DORMANT_TMUX_BIN="$TMUX_BIN" DORMANT_ROAMI_BIN="$binary"
 mkdir "$root/adopted-home"
+printf 'storage:\n  terminal_log_max_file_mib: 1\n' >"$root/config.yaml"
 cat > "$root/delayed-tmux" <<'TMUX'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -174,6 +175,17 @@ rmdir "$root/old-home"
 [[ "$("$binary" session db revive old-keep --json | jget 'd["session"]')" == "$first_id" ]]
 echo "PASS: prune blocked during recovery; concurrent and repeated recovery reused one session"
 
+log="$root/logs/$first_id.log"
+"$binary" session send "$first_id" 'head -c 1179648 /dev/zero | tr "\000" x; printf "\n%s%s\n" ROAMI_REVIVED _LOG_BOUND' >/dev/null
+for ((attempt=0; attempt<200; attempt++)); do
+    if [[ -s "$log.1" ]] && rg -aq '^ROAMI_REVIVED_LOG_BOUND\r?$' "$log"; then break; fi
+    sleep 0.05
+done
+rg -aq '^ROAMI_REVIVED_LOG_BOUND\r?$' "$log"
+[[ -s "$log.1" && "$(wc -c <"$log.1")" -le 1048576 && "$(wc -c <"$log")" -le 1048576 ]]
+echo "PASS: revived session rotated its terminal log at the configured 1 MiB limit in the literal %20 directory"
+printf 'prior terminal output\n' >"$root/logs/old-stale.log"
+
 if prune --apply "$confirmation" >"$root/stale.log" 2>&1; then
     echo 'FAIL: stale token accepted after revival' >&2
     exit 1
@@ -206,5 +218,7 @@ echo "PASS: plugin-owned history retained; preview, apply and backup used the li
 echo "PASS: legacy execution receipt protected a managed session without a provider UUID"
 [[ "$(query "SELECT COUNT(*) FROM sessions WHERE id='old-stale'")" == 0 ]]
 echo "PASS: fresh preview removed 1 stale ledger row, with its row in the backup"
+[[ "$(<"$root/logs/old-stale.log")" == 'prior terminal output' ]]
+echo "PASS: pruning the ledger preserved the old terminal log"
 [[ "$(prune --apply "$confirmation" --json | jget 'd["removed"]')" == 0 ]]
 echo "PASS: repeat apply removed 0 rows"

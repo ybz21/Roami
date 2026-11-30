@@ -175,6 +175,10 @@ func (w *wsBinaryWriter) Write(p []byte) (int, error) {
 }
 
 func serveNativeCompatWS(c *gin.Context, backend sessionbackend.SessionBackend, name string, initial sessionbackend.SessionState) {
+	authorization, ok := antigravityAuthorization(c, name)
+	if !ok {
+		return
+	}
 	conn, err := upgrader.Upgrade(c.Writer, c.Request, nil)
 	if err != nil {
 		return
@@ -281,6 +285,9 @@ func serveNativeCompatWS(c *gin.Context, backend sessionbackend.SessionBackend, 
 				ID    string `json:"id"`
 			}
 			if json.Unmarshal(data, &ctrl) == nil && ctrl.Type != "" {
+				if authorization != nil && ctrl.Type != "ping" && ctrl.Type != "resize" {
+					continue
+				}
 				switch ctrl.Type {
 				case "ping":
 					pong, _ := json.Marshal(struct {
@@ -329,6 +336,12 @@ func serveNativeCompatWS(c *gin.Context, backend sessionbackend.SessionBackend, 
 					continue
 				}
 			}
+		}
+		if authorization != nil {
+			if err := authorization(data); err != nil {
+				return
+			}
+			continue
 		}
 		if _, err := inW.Write(data); err != nil {
 			return

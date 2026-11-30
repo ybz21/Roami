@@ -22,6 +22,7 @@ import (
 	"github.com/ybz21/Roami/backend/server"
 	"github.com/ybz21/Roami/backend/ttmux"
 	metadb "github.com/ybz21/Roami/internal/storage"
+	tmuxrt "github.com/ybz21/Roami/internal/tmuxruntime"
 	"github.com/ybz21/Roami/internal/webui"
 )
 
@@ -36,6 +37,7 @@ func main() {
 		_, code := runCLI(nil, "")
 		os.Exit(code)
 	}
+	tmuxrt.SetTerminalLogExecutable(embeddedBin())
 	// 子命令层（roam im send / roam cron list / roam ttmux ls…）。
 	// 必须在 flag.Parse 之前：flag 包遇到非 flag 参数就停下，之后的 --text 会被当成
 	// 本进程的 flag 报错。不带子命令（或第一个参数是 -flag）时原样往下走，启动服务。
@@ -175,6 +177,7 @@ func main() {
 	var r *gin.Engine
 	stopBrowserRecovery := func() {}
 	stopAgent := func() {}
+	stopLogCleanup := func() {}
 	if conf.Cluster.Mode == "hub" {
 		log.Printf("以「中心」模式启动（只做入口 + 机器注册表 + 控制台，不跑本机业务）")
 		r = server.NewHub(cfg)
@@ -206,6 +209,8 @@ func main() {
 		}
 		defer stopAgent()
 		r = server.New(cfg)
+		stopLogCleanup = startTerminalLogCleanup(conf.Storage, nativeBackend)
+		defer stopLogCleanup()
 		stopBrowserRecovery = browser.StartRecovery(context.Background())
 		go maintainPluginDaemon(context.Background(), bin, 15*time.Second)
 		if cl != nil {
@@ -222,6 +227,7 @@ func main() {
 	go func() {
 		<-sig
 		server.Close(r)
+		stopLogCleanup()
 		stopBrowserRecovery()
 		stopAgent()
 		browser.Shutdown()

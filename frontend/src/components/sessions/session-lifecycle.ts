@@ -121,6 +121,12 @@ export async function lifecycleAction(op: Pick<LifecycleOperation, 'operationId'
   request.forget(); refreshSessionLists(); return response.data as LifecycleOperation
 }
 
+export function lifecycleAuthorizing(op?: LifecycleOperation) {
+  return op?.kind === 'create' && op.state === 'running' && op.stage === 'launch' &&
+    !op.cancelRequested && op.intent.launch?.agent === 'antigravity' &&
+    Boolean(op.receipts['launch-authorization-intent'])
+}
+
 export function blockingLifecycle(ops: LifecycleOperation[], name: string) {
   const op = ops.find(op => op.resourceId === name)
   return op && (op.kind === 'close' || op.state !== 'succeeded') ? op : undefined

@@ -190,6 +190,8 @@ const enUS = {
   'session.lifecycle.loadFailed': "Progress is unavailable. Try again shortly.",
   'session.lifecycle.empty': "No pending operations",
   'session.lifecycle.error.generic': "This step did not finish. Retry or keep the resources.",
+  'session.lifecycle.antigravityAuthorizing': 'Finish signing in to Antigravity in the terminal',
+  'session.lifecycle.openTerminal': 'Open terminal',
   'session.lifecycle.antigravityStartFailed': 'Antigravity failed to start',
   'session.lifecycle.error.LIFECYCLE_ANTIGRAVITY_OAUTH_NETWORK': 'Could not reach Google sign-in. Check the node’s network or proxy, then retry.',
   'session.lifecycle.error.LIFECYCLE_ANTIGRAVITY_OAUTH_FAILED': 'Google sign-in failed. Sign in again from Antigravity CLI, then retry.',
