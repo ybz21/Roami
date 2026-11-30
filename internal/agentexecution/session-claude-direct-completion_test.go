@@ -4,12 +4,13 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
 
 func TestPreparedClaudeReconcilesOnlyTheCompletedDirectInput(t *testing.T) {
-	for _, mode := range []string{"automatic", "explicit", "model draft", "model picker", "retry hint", "pending tool", "wrong model", "wrong prompt", "blocked stop", "later input", "managed input", "foreign prepared provider"} {
+	for _, mode := range []string{"automatic", "explicit", "model draft", "model picker", "retry hint", "idle suggestion", "typed suggestion text", "partly dim draft", "pending tool", "wrong model", "wrong prompt", "blocked stop", "later input", "managed input", "foreign prepared provider"} {
 		t.Run(mode, func(t *testing.T) {
 			s, binding, _, transcript, _ := rejectedClaudeTask(t)
 			const prepared = "original-prepared"
@@ -76,7 +77,7 @@ func TestPreparedClaudeReconcilesOnlyTheCompletedDirectInput(t *testing.T) {
 				}
 			}
 			switch mode {
-			case "explicit", "automatic", "model draft", "model picker", "retry hint":
+			case "explicit", "automatic", "model draft", "model picker", "retry hint", "idle suggestion", "typed suggestion text", "partly dim draft":
 			default:
 				if _, err := s.ReconcileSession(context.Background(), prepared); err == nil {
 					t.Fatal("unconfirmed input explicitly reconciled")
@@ -97,10 +98,16 @@ func TestPreparedClaudeReconcilesOnlyTheCompletedDirectInput(t *testing.T) {
 			screenFile := filepath.Join(s.Runtime.DataDir, "screen")
 			retryScreen := "API Error: MODEL_ROUTE_NO_AVAILABLE_MEMBER\n────\n❯ \x1b[2mResend your message to try again\x1b[0m\n────\n"
 			switch mode {
-			case "model draft", "model picker":
+			case "model draft", "model picker", "typed suggestion text", "partly dim draft":
 				screen := "────\n❯ /model\n────\n"
 				if mode == "model picker" {
 					screen = "Select model\n❯ 1. free From gateway\n" + claudeModelSessionOnlyHint
+				}
+				if mode == "typed suggestion text" {
+					screen = "────\n❯ \"push it to main branch\"\n────\n"
+				}
+				if mode == "partly dim draft" {
+					screen = "────\n❯ \"push it \x1b[2mto main branch\"\x1b[22m\n────\n"
 				}
 				if err := os.WriteFile(screenFile, []byte(screen), 0600); err != nil {
 					t.Fatal(err)
@@ -115,6 +122,11 @@ func TestPreparedClaudeReconcilesOnlyTheCompletedDirectInput(t *testing.T) {
 				if err := os.Remove(screenFile); err != nil {
 					t.Fatal(err)
 				}
+			case "idle suggestion":
+				screen := "────\n❯ \x1b[2m\"push it to main branch\"\x1b[22m\n────\n"
+				if err := os.WriteFile(screenFile, []byte(screen), 0600); err != nil {
+					t.Fatal(err)
+				}
 			case "retry hint":
 				if err := os.WriteFile(screenFile, []byte(retryScreen), 0600); err != nil {
 					t.Fatal(err)
@@ -123,6 +135,16 @@ func TestPreparedClaudeReconcilesOnlyTheCompletedDirectInput(t *testing.T) {
 			launched, err := s.Launch(context.Background(), next)
 			if err != nil || launched.Session != binding.ID || launched.Binding == nil || launched.Binding.ProviderID != binding.ProviderID || launched.Result != nil {
 				t.Fatalf("original session did not keep its identity: %+v %v", launched, err)
+			}
+			if mode == "idle suggestion" {
+				replayed, err := s.Launch(context.Background(), next)
+				if err != nil || replayed.Session != launched.Session || replayed.Binding == nil || replayed.Binding.ProviderID != binding.ProviderID {
+					t.Fatalf("replay changed the prepared session: %+v %v", replayed, err)
+				}
+				submits, err := os.ReadFile(filepath.Join(s.Runtime.DataDir, "submits"))
+				if err != nil || strings.Count(string(submits), "submitted") != 2 {
+					t.Fatalf("expected original delivery and one continuation: %q %v", submits, err)
+				}
 			}
 			var proof completionSource
 			if err := readJSON(directClaudeCompletionPath(path, state.TurnID), &proof); err != nil || proof.ProviderID != binding.ProviderID || len(proof.TranscriptSHA256) != 64 {
