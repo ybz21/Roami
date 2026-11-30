@@ -36,6 +36,58 @@ def recovery_candidates(db):
     )
 
 
+def current_provider_route_wait(db, conversation, turn_id, retry_generation, result):
+    code, digest, finished = (
+        result.get("errorCode"),
+        result.get("stopEvidenceSha256"),
+        result.get("finishedMs"),
+    )
+    if (
+        result["state"] != "failed"
+        or code not in ("MODEL_ROUTE_NO_AVAILABLE_MEMBER", "CLAUDE_COMPACTION_FAILED")
+        or not isinstance(digest, str)
+        or not re.fullmatch(r"[a-f0-9]{64}", digest)
+        or type(finished) is not int
+        or finished <= 0
+    ):
+        return False
+    current = row(
+        db,
+        "SELECT 1 FROM turns t JOIN swarm_coordination_batches b ON b.turn_id=t.id "
+        "JOIN jobs j ON j.aggregate_id=t.id AND j.kind='turn.run' AND j.state='queued' "
+        "JOIN events e ON e.id=(SELECT MAX(id) FROM events WHERE kind='turn.deferred' "
+        "AND turn_id=t.id) "
+        "WHERE t.id=? AND t.conversation_id=? AND t.branch_id=? AND t.state='queued' "
+        "AND t.id=(SELECT id FROM turns WHERE branch_id=t.branch_id "
+        "ORDER BY created_ms DESC,rowid DESC LIMIT 1) "
+        "AND t.created_ms<=? AND e.created_ms>=? "
+        "AND j.attempts=? AND json_extract(j.payload_json,'$.nativeRouteRetry')=j.attempts "
+        "AND json_extract(j.payload_json,'$.coordinationBatchId')=b.id "
+        "AND json_extract(e.payload_json,'$.retryGeneration')=j.attempts "
+        "AND json_extract(e.payload_json,'$.retryAtMs')=j.available_ms "
+        "AND json_extract(e.payload_json,'$.reason')=? "
+        "AND json_extract(e.payload_json,'$.stopEvidenceSha256')=? "
+        "AND NOT EXISTS(SELECT 1 FROM tool_calls WHERE turn_id=t.id) "
+        "AND NOT EXISTS(SELECT 1 FROM messages WHERE turn_id=t.id "
+        "AND role='assistant' AND status='completed')",
+        (
+            turn_id,
+            conversation["id"],
+            conversation["active_branch_id"],
+            finished,
+            finished,
+            retry_generation,
+            code,
+            digest,
+        ),
+    )
+    if not current:
+        return False
+    batch_context(db, conversation["owner_id"], turn_id)
+    assert_context_admitted(db, {"id": turn_id, "owner_id": conversation["owner_id"]})
+    return True
+
+
 def recover_route_wait(db, turn_id, model, proof):
     turn = row(
         db,
