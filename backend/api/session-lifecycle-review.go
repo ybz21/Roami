@@ -14,6 +14,7 @@ import (
 	"github.com/ybz21/Roami/internal/agentlifecycle"
 	"github.com/ybz21/Roami/internal/id"
 	"github.com/ybz21/Roami/internal/memguard"
+	"github.com/ybz21/Roami/internal/sessionbackend"
 	life "github.com/ybz21/Roami/internal/sessionlifecycle"
 	"github.com/ybz21/Roami/internal/sessionreview"
 	"github.com/ybz21/Roami/internal/sessionstore"
@@ -68,11 +69,11 @@ func (a *API) lifecycleReview(ctx context.Context, o life.Operation) (any, error
 	if err != nil {
 		return nil, err
 	}
-	author, err := reviewEndpoint(rt, o.ResourceID, authorSession.Identity, o.Intent.Launch.Agent)
+	author, err := a.reviewEndpoint(ctx, rt, o.ResourceID, authorSession.Identity, o.Intent.Launch.Agent)
 	if err != nil {
 		return nil, lifecycleFailure(err)
 	}
-	reviewer, next, err := a.prepareReviewChild(rt, o, plan, prepared.Path, spec.Agent)
+	reviewer, next, err := a.prepareReviewChild(ctx, rt, o, plan, prepared.Path, spec.Agent, isNativeIdentity(author.Identity))
 	if err != nil {
 		return nil, err
 	}
@@ -91,7 +92,11 @@ func (a *API) lifecycleReview(ctx context.Context, o life.Operation) (any, error
 		if err != nil {
 			return nil, err
 		}
-		if err = rt.SendShellCommand("="+reviewer.Session+":", command); err != nil {
+		if isNativeIdentity(reviewer.Identity) {
+			if err = a.submitLifecycleLaunch(ctx, reviewer.Session, o.ID+"-review", true, command); err != nil {
+				return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_REVIEW_NOT_READY: %w", err))
+			}
+		} else if err = rt.SendShellCommand("="+reviewer.Session+":", command); err != nil {
 			return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_REVIEW_NOT_READY: %w", err))
 		}
 	}
@@ -99,7 +104,7 @@ func (a *API) lifecycleReview(ctx context.Context, o life.Operation) (any, error
 	defer stop()
 	ticker := time.NewTicker(500 * time.Millisecond)
 	defer ticker.Stop()
-	for !reviewLaunchReady(rt, reviewer) {
+	for !a.reviewLaunchReady(ctx, rt, reviewer) {
 		current, err := a.Lifecycle.Get(o.ID)
 		if err != nil || current.CancelRequested {
 			return nil, err
@@ -146,7 +151,10 @@ func (a *API) lifecycleCheckpoint(o life.Operation, key string, value any) (life
 	})
 }
 
-func (a *API) prepareReviewChild(rt runtime.Runtime, o life.Operation, plan reviewPlan, directory, kind string) (sessionreview.Endpoint, life.Operation, error) {
+func (a *API) prepareReviewChild(ctx context.Context, rt runtime.Runtime, o life.Operation, plan reviewPlan, directory, kind string, native bool) (sessionreview.Endpoint, life.Operation, error) {
+	if native && a.NativeBackend != nil {
+		return a.prepareNativeReviewChild(ctx, rt, o, plan, directory, kind)
+	}
 	var endpoint sessionreview.Endpoint
 	identity, err := rt.SessionIdentity(plan.Session)
 	if err != nil {
@@ -174,7 +182,7 @@ func (a *API) prepareReviewChild(rt runtime.Runtime, o life.Operation, plan revi
 	if err = rt.InjectEnv(plan.Session); err != nil {
 		return endpoint, o, err
 	}
-	endpoint, err = reviewEndpoint(rt, plan.Session, identity, kind)
+	endpoint, err = a.reviewEndpoint(ctx, rt, plan.Session, identity, kind)
 	if err != nil {
 		return endpoint, o, err
 	}
@@ -202,6 +210,74 @@ func (a *API) prepareReviewChild(rt runtime.Runtime, o life.Operation, plan revi
 	return endpoint, o, err
 }
 
+func (a *API) prepareNativeReviewChild(ctx context.Context, rt runtime.Runtime, o life.Operation, plan reviewPlan, directory, kind string) (sessionreview.Endpoint, life.Operation, error) {
+	var endpoint sessionreview.Endpoint
+	st, ok := a.nativeSession(ctx, plan.Session)
+	identity := ""
+	hostInstanceID := ""
+	if ok && st.Status == sessionbackend.StatusAlive {
+		identity = nativeSessionIdentity(st.HostInstanceID, st.SessionID)
+		hostInstanceID = st.HostInstanceID
+	}
+	if o.Has("review-endpoint-intent") {
+		err := o.Receipt("review-endpoint-intent", &endpoint)
+		if err != nil || endpoint.Session != plan.Session || endpoint.Identity != identity || identity == "" {
+			return endpoint, o, lifecycleFailure(fmt.Errorf("LIFECYCLE_IDENTITY_CHANGED"))
+		}
+		return endpoint, o, nil
+	}
+	if identity == "" {
+		ref, err := a.NativeBackend.Create(ctx, sessionbackend.CreateSpec{
+			SessionID:   plan.Session,
+			OperationID: o.ID + ":review",
+			Label:       "review",
+			Dir:         directory,
+			Env:         rt.EnvPairs(),
+			LoginShell:  true,
+		})
+		if err != nil {
+			return endpoint, o, lifecycleFailure(err)
+		}
+		identity = nativeSessionIdentity(ref.HostInstanceID, ref.SessionID)
+		hostInstanceID = ref.HostInstanceID
+	}
+	endpoint, err := a.reviewEndpoint(ctx, rt, plan.Session, identity, kind)
+	if err != nil {
+		return endpoint, o, err
+	}
+	repo, err := a.WT.ResolveRepo(ctx, directory)
+	if err != nil {
+		return endpoint, o, err
+	}
+	projectID := a.resolveSessionProjectID(o.Intent.ProjectID, directory, repo.Root)
+	meta := sessmeta.New(rt.HomeDir)
+	meta.DataDir = rt.DataDir
+	if err = meta.Put(sessmeta.Row{
+		Session:        plan.Session,
+		Label:          "review",
+		Parent:         o.ResourceID,
+		CreatedBy:      "review",
+		InitialCwd:     directory,
+		ProjectID:      projectID,
+		Backend:        string(sessionbackend.BackendNative),
+		HostInstanceID: hostInstanceID,
+	}); err != nil {
+		return endpoint, o, err
+	}
+	if err = meta.SetAgentKind(plan.Session, kind); err != nil {
+		return endpoint, o, err
+	}
+	if err = meta.SetHome(plan.Session, directory, repo.Root); err != nil {
+		return endpoint, o, err
+	}
+	if projectID != "" {
+		_ = meta.SetProject(plan.Session, projectID)
+	}
+	a.WT.BindSessionHome(plan.Session, directory)
+	o, err = a.lifecycleCheckpoint(o, "review-endpoint-intent", endpoint)
+	return endpoint, o, err
+}
+
 func verifyLifecycleSessionOwner(rt runtime.Runtime, child, op string) error {
 	owner, err := rt.TmuxOutput("show-environment", "-t", "="+child, "ROAMI_LIFECYCLE_OPERATION")
 	if err != nil || strings.TrimSpace(owner) != "ROAMI_LIFECYCLE_OPERATION="+op {
@@ -210,7 +286,18 @@ func verifyLifecycleSessionOwner(rt runtime.Runtime, child, op string) error {
 	return nil
 }
 
-func reviewEndpoint(rt runtime.Runtime, name, identity, kind string) (sessionreview.Endpoint, error) {
+func (a *API) reviewEndpoint(ctx context.Context, rt runtime.Runtime, name, identity, kind string) (sessionreview.Endpoint, error) {
+	if isNativeIdentity(identity) {
+		st, ok := a.nativeSession(ctx, name)
+		if !ok || st.Status != sessionbackend.StatusAlive || nativeSessionIdentity(st.HostInstanceID, st.SessionID) != identity {
+			return sessionreview.Endpoint{}, lifecycleFailure(fmt.Errorf("LIFECYCLE_IDENTITY_CHANGED"))
+		}
+		pane := strings.TrimSpace(st.ActivePaneID)
+		if pane == "" {
+			return sessionreview.Endpoint{}, lifecycleFailure(fmt.Errorf("LIFECYCLE_REVIEW_NOT_READY"))
+		}
+		return sessionreview.Endpoint{Session: name, Identity: identity, Pane: pane, Agent: kind}, nil
+	}
 	actual, err := rt.SessionIdentity(name)
 	if err != nil || actual == "" || actual != identity {
 		return sessionreview.Endpoint{}, lifecycleFailure(fmt.Errorf("LIFECYCLE_IDENTITY_CHANGED"))
@@ -223,7 +310,30 @@ func reviewEndpoint(rt runtime.Runtime, name, identity, kind string) (sessionrev
 	return sessionreview.Endpoint{Session: name, Identity: identity, Pane: pane, Agent: kind}, nil
 }
 
-func reviewPaneReady(rt runtime.Runtime, endpoint sessionreview.Endpoint) bool {
+func (a *API) reviewPaneReady(ctx context.Context, rt runtime.Runtime, endpoint sessionreview.Endpoint) bool {
+	if isNativeIdentity(endpoint.Identity) {
+		st, ok := a.nativeSession(ctx, endpoint.Session)
+		if !ok || st.Status != sessionbackend.StatusAlive || nativeSessionIdentity(st.HostInstanceID, st.SessionID) != endpoint.Identity {
+			return false
+		}
+		if endpoint.Pane != "" && st.ActivePaneID != "" && st.ActivePaneID != endpoint.Pane {
+			return false
+		}
+		if st.PID <= 1 {
+			return false
+		}
+		kind, _ := registeredAgentInTree(st.PID, procChildren(), func(pid int) []string {
+			if procStopped(pid) {
+				return nil
+			}
+			return processArgv(pid)
+		})
+		if kind != endpoint.Agent {
+			return false
+		}
+		screen := a.captureAgentScreen(ctx, endpoint.Session, 120, true)
+		return strings.TrimSpace(screen) != "" && !screenBusy(screen) && !sessionWaiting(screen)
+	}
 	out, err := rt.TmuxOutput("display-message", "-p", "-t", endpoint.Pane, "#{session_name}\t#{pane_pid}\t#{pane_in_mode}\t#{pane_dead}")
 	fields := strings.Split(strings.TrimSpace(out), "\t")
 	if err != nil || len(fields) != 4 || fields[0] != endpoint.Session || fields[2] != "0" || fields[3] != "0" {
@@ -248,13 +358,19 @@ func reviewPaneReady(rt runtime.Runtime, endpoint sessionreview.Endpoint) bool {
 
 const reviewReadyLine = "ROAMI_REVIEW_READY"
 
-func reviewLaunchReady(rt runtime.Runtime, reviewer sessionreview.Endpoint) bool {
-	if !reviewPaneReady(rt, reviewer) {
+func (a *API) reviewLaunchReady(ctx context.Context, rt runtime.Runtime, reviewer sessionreview.Endpoint) bool {
+	if !a.reviewPaneReady(ctx, rt, reviewer) {
 		return false
 	}
-	out, err := rt.TmuxOutput("capture-pane", "-p", "-t", reviewer.Pane)
-	if err != nil {
-		return false
+	var out string
+	if isNativeIdentity(reviewer.Identity) {
+		out = a.captureAgentScreen(ctx, reviewer.Session, 120, true)
+	} else {
+		var err error
+		out, err = rt.TmuxOutput("capture-pane", "-p", "-t", reviewer.Pane)
+		if err != nil {
+			return false
+		}
 	}
 	for _, line := range strings.Split(out, "\n") {
 		if strings.TrimSpace(strings.TrimLeft(waitClean(line), "●•◆")) == reviewReadyLine {
@@ -281,6 +397,27 @@ func (a *API) stopLifecycleReview(ctx context.Context, o life.Operation) error {
 		return err
 	}
 	defer release()
+	var reviewer sessionreview.Endpoint
+	hasReviewer := o.Has("review-endpoint-intent")
+	if hasReviewer {
+		if err = o.Receipt("review-endpoint-intent", &reviewer); err != nil {
+			return err
+		}
+	}
+	nativeSt, nativeExists := a.nativeSession(ctx, plan.Session)
+	if (hasReviewer && isNativeIdentity(reviewer.Identity)) || nativeExists {
+		if nativeExists {
+			if hasReviewer && nativeSessionIdentity(nativeSt.HostInstanceID, nativeSt.SessionID) != reviewer.Identity {
+				return lifecycleFailure(fmt.Errorf("LIFECYCLE_IDENTITY_CHANGED"))
+			}
+			if cerr := a.NativeBackend.Close(ctx, plan.Session); cerr != nil {
+				return lifecycleFailure(fmt.Errorf("LIFECYCLE_STOP_UNCONFIRMED: %w", cerr))
+			}
+		}
+		meta := sessmeta.New(rt.HomeDir)
+		meta.DataDir = rt.DataDir
+		return meta.OnKill(plan.Session)
+	}
 	identity, err := rt.SessionIdentity(plan.Session)
 	if err != nil {
 		return err
@@ -295,11 +432,8 @@ func (a *API) stopLifecycleReview(ctx context.Context, o life.Operation) error {
 		if err = verifyLifecycleSessionOwner(rt, plan.Session, o.ID); err != nil {
 			return err
 		}
-		if o.Has("review-endpoint-intent") {
-			var reviewer sessionreview.Endpoint
-			if err = o.Receipt("review-endpoint-intent", &reviewer); err != nil || identity != reviewer.Identity {
-				return lifecycleFailure(fmt.Errorf("LIFECYCLE_IDENTITY_CHANGED"))
-			}
+		if hasReviewer && identity != reviewer.Identity {
+			return lifecycleFailure(fmt.Errorf("LIFECYCLE_IDENTITY_CHANGED"))
 		}
 		if o.Has("review-launch-intent") && len(proof.Scopes) == 0 {
 			proof, err = memguard.CapturePaneStopProof(rt.PanePIDs(plan.Session))

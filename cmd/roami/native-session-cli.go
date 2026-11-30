@@ -22,6 +22,7 @@ import (
 	"github.com/ybz21/Roami/internal/memguard"
 	"github.com/ybz21/Roami/internal/sessionbackend"
 	"github.com/ybz21/Roami/internal/sessionipc"
+	"github.com/ybz21/Roami/internal/sessionreview"
 	"github.com/ybz21/Roami/internal/sessionstore"
 	metadb "github.com/ybz21/Roami/internal/storage"
 	ui "github.com/ybz21/Roami/internal/terminalui"
@@ -1319,7 +1320,7 @@ func nativeCLICapture(cli *sessionipc.Client, args []string, out, errOut io.Writ
 	return true, 0
 }
 
-func nativeCLISend(cli *sessionipc.Client, args []string, _ io.Writer, errOut io.Writer) (bool, int) {
+func nativeCLISend(cli *sessionipc.Client, args []string, out io.Writer, errOut io.Writer) (bool, int) {
 	if len(args) < 2 {
 		return false, 0
 	}
@@ -1333,6 +1334,28 @@ func nativeCLISend(cli *sessionipc.Client, args []string, _ io.Writer, errOut io
 	if err != nil {
 		fmt.Fprintln(errOut, err)
 		return true, 1
+	}
+	if strings.HasPrefix(payload, "[review.") {
+		rt := tmuxrt.New()
+		rt.Context = ctx
+		source := strings.TrimSpace(os.Getenv("ROAMI_SESSION"))
+		sourcePane := strings.TrimSpace(os.Getenv("ROAMI_PANE"))
+		identity := ""
+		rootPID := 0
+		if source != "" {
+			if st, oerr := cli.Observe(ctx, source); oerr == nil && st.Backend == sessionbackend.BackendNative && st.Status == sessionbackend.StatusAlive {
+				identity = "native:" + st.HostInstanceID + ":" + st.SessionID
+				rootPID = st.PID
+			}
+		}
+		if handled, qerr := sessionreview.Open(rt).QueueCLINative(ctx, rt, source, sourcePane, identity, rootPID, sessionID, payload); handled {
+			if qerr != nil {
+				ui.Err(errOut, "%s", qerr)
+				return true, 1
+			}
+			ui.Ok(out, "互审消息已排队发送到 %s", ui.Bold(sessionID))
+			return true, 0
+		}
 	}
 	if _, err := cli.Submit(ctx, sessionbackend.Target{SessionID: sessionID}, sessionbackend.SubmitReq{
 		RequestID:      uuid.NewString(),

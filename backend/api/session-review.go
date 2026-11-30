@@ -69,7 +69,7 @@ func (a *API) ContinueSessionReview(c *gin.Context) {
 	}
 	if err := store.Continue(ctx, pair.Author.Session, input.Round, func(pair sessionreview.Pair) error {
 		for _, endpoint := range []sessionreview.Endpoint{pair.Author, pair.Reviewer} {
-			identity, err := rt.SessionIdentity(endpoint.Session)
+			identity, err := a.resolveSessionIdentity(ctx, endpoint.Session)
 			if err != nil || identity != endpoint.Identity {
 				return errReviewSessionChanged
 			}

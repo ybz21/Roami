@@ -112,6 +112,15 @@ func (a *API) lifecyclePrepareSession(ctx context.Context, o life.Operation) (an
 			return lifecycleSession{}, nil
 		}
 		if backend != sessionbackend.BackendTmux {
+			if a.NativeBackend != nil {
+				st, ok := a.nativeSession(ctx, o.ResourceID)
+				if !ok {
+					return lifecycleSession{}, nil
+				}
+				if prev, err := life.Result[lifecycleSession](o, "session"); err == nil && prev.Identity == nativeSessionIdentity(st.HostInstanceID, st.SessionID) {
+					return prev, nil
+				}
+			}
 			return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_RESULT_UNKNOWN"))
 		}
 		identity, err := rt.SessionIdentity(o.ResourceID)
@@ -319,7 +328,7 @@ func (a *API) lifecycleLaunch(ctx context.Context, o life.Operation) (any, error
 			if err != nil || reviewer.Session == "" {
 				return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_REVIEW_NOT_READY"))
 			}
-			if identity, err := rt.SessionIdentity(reviewer.Session); err != nil || identity == "" || identity != reviewer.Identity {
+			if identity, err := a.resolveSessionIdentity(ctx, reviewer.Session); err != nil || identity == "" || identity != reviewer.Identity {
 				return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_REVIEW_NOT_READY"))
 			}
 			prompt += authorReviewAppendix(reviewer.Session, o.Intent.Review.Trigger)
@@ -382,11 +391,7 @@ func (a *API) lifecycleCompensate(ctx context.Context, o life.Operation) (any, e
 		if err := a.lifecycleStopNative(ctx, o.ResourceID, session.Identity); err != nil {
 			return nil, err
 		}
-		prepared, err := life.Result[lifecycleWorkspace](o, "workspace")
-		if err == nil && prepared.Owned {
-			return map[string]any{"retained": true, "path": prepared.Path}, nil
-		}
-		return true, err
+		return a.lifecycleCompensateWorkspace(ctx, o)
 	}
 	identity, err := rt.SessionIdentity(o.ResourceID)
 	if err != nil {
@@ -446,6 +451,9 @@ func (a *API) lifecycleCompensate(ctx context.Context, o life.Operation) (any, e
 }
 
 func (a *API) lifecycleCompensateWorkspace(ctx context.Context, o life.Operation) (any, error) {
+	if !o.Has("workspace") {
+		return true, nil
+	}
 	prepared, err := life.Result[lifecycleWorkspace](o, "workspace")
 	if err != nil {
 		return nil, err

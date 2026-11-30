@@ -38,19 +38,43 @@ func (s *Store) QueueCLI(ctx context.Context, rt runtime.Runtime, target, text s
 	if err != nil || !found || !memguard.ProcessDescendsFrom(os.Getpid(), pid) {
 		return true, errors.New("cannot verify the source review pane")
 	}
+	actual, err := rt.SessionIdentity(source)
+	if err != nil {
+		return true, err
+	}
+	return true, s.queueVerified(ctx, rt, source, sourcePane, actual, target, header, body)
+}
+
+func (s *Store) QueueCLINative(ctx context.Context, rt runtime.Runtime, source, sourcePane, sourceIdentity string, rootPID int, target, text string) (bool, error) {
+	if !strings.HasPrefix(text, "[review.") {
+		return false, nil
+	}
+	if strings.IndexFunc(text, func(r rune) bool { return r < ' ' && r != '\n' && r != '\t' || r == 127 }) >= 0 {
+		return true, errors.New("review messages cannot contain terminal control characters")
+	}
+	header, body, ok := strings.Cut(text, "]")
+	if !ok || strings.TrimSpace(body) == "" {
+		return true, errors.New("review message requires a type and text")
+	}
+	if source == "" || sourcePane == "" || sourceIdentity == "" || rootPID <= 1 || !memguard.ProcessDescendsFrom(os.Getpid(), rootPID) {
+		return true, errors.New("cannot verify the source review pane")
+	}
+	return true, s.queueVerified(ctx, rt, source, sourcePane, sourceIdentity, target, header, body)
+}
+
+func (s *Store) queueVerified(ctx context.Context, rt runtime.Runtime, source, sourcePane, actual, target, header, body string) error {
 	author := source
 	meta := sessmeta.New(rt.HomeDir)
 	meta.DataDir = rt.DataDir
 	if row, found := meta.Get(source); found && row.CreatedBy == "review" {
 		author = row.Parent
 	}
-	err = s.Change(ctx, author, func(p *Pair) (bool, error) {
+	return s.Change(ctx, author, func(p *Pair) (bool, error) {
 		from, to := p.Author, p.Reviewer
 		if source == p.Reviewer.Session {
 			from, to = p.Reviewer, p.Author
 		}
-		actual, err := rt.SessionIdentity(source)
-		if err != nil || actual != from.Identity || source != from.Session || sourcePane != from.Pane || target != to.Session {
+		if actual != from.Identity || source != from.Session || sourcePane != from.Pane || target != to.Session {
 			return false, errors.New("review message does not match the bound sessions")
 		}
 		if p.Pending != nil {
@@ -72,7 +96,6 @@ func (s *Store) QueueCLI(ctx context.Context, rt runtime.Runtime, target, text s
 			return false, errors.New("unknown review message type")
 		}
 	})
-	return true, err
 }
 
 func (s *Store) QueueIdle(ctx context.Context, author, version string) error {

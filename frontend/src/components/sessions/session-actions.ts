@@ -27,7 +27,7 @@ async function nativeTask(name: string) {
 export async function closeSession(name: string) {
   if (!nativeSessionId(name)) {
     const st = (await api('GET', '/sessions/' + encodeURIComponent(name) + '/worktree-status')).data
-    if (st.pendingCreation) return lifecycleAction(st.pendingCreation, 'cancel')
+    if (st.pendingCreation) return lifecycleAction(st.pendingCreation, st.pendingCreation.dismissable ? 'dismiss' : 'cancel')
     return submitLifecycle('close', { mode: 'keep', path: st.path, sessionIdentity: st.sessionIdentity }, name)
   }
   const { path, detail } = await nativeTask(name)
