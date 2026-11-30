@@ -1,6 +1,7 @@
 package agentexecution
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
@@ -134,12 +135,15 @@ func claudeModelInput(reader io.Reader, binding SessionBinding, turn, promptHash
 	var latest, selected *claudeRequestDelta
 	current, awaitingSummary := false, false
 	selectedTool, reviewCommand := "", ""
-	decoder := json.NewDecoder(reader)
-	for {
+	scanner := bufio.NewScanner(reader)
+	scanner.Buffer(make([]byte, 64<<10), 64<<20)
+	for scanner.Scan() {
+		line := bytes.TrimSpace(scanner.Bytes())
+		if len(line) == 0 {
+			continue
+		}
 		var record claudeModelInputRecord
-		if err := decoder.Decode(&record); err == io.EOF {
-			break
-		} else if err != nil {
+		if json.Unmarshal(line, &record) != nil {
 			return nil
 		}
 		if record.Type == "api-request" && record.Source == "repl_main_thread" {
@@ -269,7 +273,7 @@ func claudeModelInput(reader io.Reader, binding SessionBinding, turn, promptHash
 			}
 		}
 	}
-	if selected == nil || selected != latest {
+	if scanner.Err() != nil || selected == nil || selected != latest {
 		return nil
 	}
 	result := &ClaudeModelInputEvidence{ProviderID: binding.ProviderID, PromptID: turn, RequestSHA256: selected.digest, Capabilities: []ClaudeInputRead{}, Images: []ClaudeInputImage{}}

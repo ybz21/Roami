@@ -331,8 +331,19 @@ func TestClaudeCapabilityInputUsesOnlyCurrentPreparedMain(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	var transcript bytes.Buffer
-	enc := json.NewEncoder(&transcript)
+	path := filepath.Join(binding.ProviderHome, "projects", "workspace", binding.ProviderID+".jsonl")
+	transcript, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = transcript.Close() })
+	historicalRecord := "{\"type\":\"attachment\",\"payload\":\"" + strings.Repeat("x", 1<<20) + "\"}\n"
+	for range 65 {
+		if _, err := transcript.WriteString(historicalRecord); err != nil {
+			t.Fatal(err)
+		}
+	}
+	enc := json.NewEncoder(transcript)
 	records, _, _ := claudeReviewFixture(binding)
 	records[1]["message"].(map[string]any)["content"] = prompt
 	for _, record := range records {
@@ -340,8 +351,7 @@ func TestClaudeCapabilityInputUsesOnlyCurrentPreparedMain(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	path := filepath.Join(binding.ProviderHome, "projects", "workspace", binding.ProviderID+".jsonl")
-	if err := os.WriteFile(path, transcript.Bytes(), 0600); err != nil {
+	if err := transcript.Close(); err != nil {
 		t.Fatal(err)
 	}
 	evidence, err := service.ClaudeCapabilityInput(spec.Key, claudeEvidenceCapability, "approve")
