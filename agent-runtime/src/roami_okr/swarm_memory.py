@@ -79,6 +79,23 @@ def guidance_skill_kind(name, path):
     return None
 
 
+def project_guidance_index(workspace):
+    files = workspace["projectFiles"]
+    paths = {
+        key: files[key]
+        for key in ("root", "workflowFile", "mainInstructionsFile", "teamMemoryFile")
+        if isinstance(files.get(key), str) and files[key]
+    }
+    return {
+        **paths,
+        "skills": [
+            {"id": skill["id"], "path": skill["path"]}
+            for skill in files.get("skills") or ()
+            if isinstance(skill, dict) and guidance_skill_kind(skill.get("id"), skill.get("path"))
+        ],
+    }
+
+
 def from_project(workspace):
     files = workspace["projectFiles"]
     content, sha = files.get("teamMemory", ""), files.get("teamMemorySha256")

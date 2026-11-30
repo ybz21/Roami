@@ -53,12 +53,16 @@ def register_swarm_project_tools(registry, swarms, *, main, status):
         workspace = await swarm_memory.project_context(swarms, binding["owner"], args["swarmId"])
         if workspace is None:
             raise DomainError("SWARM_PROJECT_REQUIRED", 409)
-        if args.get("view") == "revision":
-            project = (info.get("scope") or {}).get("projectId")
-            if not project:
-                raise DomainError("SWARM_PROJECT_REQUIRED", 409)
-            return workspace_revision(workspace, project)
-        return workspace
+        view = args.get("view", "full")
+        if view == "full":
+            return workspace
+        project = (info.get("scope") or {}).get("projectId")
+        if not project:
+            raise DomainError("SWARM_PROJECT_REQUIRED", 409)
+        revision = workspace_revision(workspace, project)
+        if view == "revision":
+            return revision
+        return {**revision, "projectFiles": swarm_memory.project_guidance_index(workspace)}
 
     async def project_update(args, binding):
         info = await main(binding, args["swarmId"])
@@ -190,8 +194,17 @@ def register_swarm_project_tools(registry, swarms, *, main, status):
         ),
         (
             "swarm_project_context",
-            "Read the bound project's current flat OKR workspace: definitions, dashboard, observations, reviews, instructions and team memory. Use view=revision when only checking the current revision. For one Connector confirmation use swarm_connector_batch. If this full context is externalized, read the retained artifact; its preview is incomplete and may show only old receipts. No shell or host paths. Missing project bundles remain unavailable.",
-            object_schema({"swarmId": string, "view": PROJECT_CONTEXT_VIEW}, ["swarmId"]),
+            "Read the bound OKR project. Start daily work with view=guidance for its current revision and declared files. Use view=revision for the revision alone, and read the declared project files with read. Use view=full for definitions, dashboard and historical data. For a specific Connector confirmation, use swarm_connector_batch. A preview of an externalized full workspace is incomplete. Missing project bundles remain unavailable.",
+            object_schema(
+                {
+                    "swarmId": string,
+                    "view": {
+                        **PROJECT_CONTEXT_VIEW,
+                        "enum": [*PROJECT_CONTEXT_VIEW["enum"], "guidance"],
+                    },
+                },
+                ["swarmId"],
+            ),
             project_read,
             True,
             "read",

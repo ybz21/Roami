@@ -57,6 +57,9 @@ func TestAgentCapabilitiesCreatesEditableGuide(t *testing.T) {
 	if !strings.Contains(response.Data.ExecutionGuide, "推送任务分支并创建 PR") || !strings.Contains(response.Data.ExecutionGuide, "无改动不空提交") {
 		t.Fatal("Git task delivery must include commit and PR while preserving read-only tasks")
 	}
+	if !strings.Contains(response.Data.ExecutionGuide, "文件型工作直接交付文件及核验凭证") {
+		t.Fatal("file tasks must have a deliverable without a Git workflow")
+	}
 }
 
 func TestAgentCapabilitiesUpgradesShippedGuides(t *testing.T) {

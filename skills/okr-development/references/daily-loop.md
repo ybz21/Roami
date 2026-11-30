@@ -140,6 +140,10 @@ action=exec 执行 daily-operations Skill 的有界脚本：先核对 projectGoa
 Main 读取本日计划、当前任务并续派原成员；不要定时启动替代 Agent。普通 reminder
 只产生提醒，不证明模型已执行 Connector；autoCollect 也不是任意Skill的日更调度器。
 
+协调回合先用 `swarm_project_context` 的 `view=guidance` 获取当前 revision 和项目文件索引，
+用作用域内的 `read` 查本轮所需的工作约定、日常 Skill 和阶段提示。只核对写入版本时用
+`view=revision`。核验单个 Connector 批次用 `swarm_connector_batch`，需要完整工作区时用 `view=full`。
+
 日期索引缺失时先核对宿主当前任务、真实交付与已知发布回执。明确需要制作时续派原内容
 成员查重并补齐索引，避免把缺失索引当作没有稿件、没有公开发布或必须推迟到下一轮。
 
