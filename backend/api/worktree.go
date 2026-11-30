@@ -158,6 +158,10 @@ func (a *API) WorktreeRemove(c *gin.Context) {
 			}
 		}
 	}
+	if err := a.checkWorktreeNativeSessions(ctx, b.Path); err != nil {
+		wtErr(c, err)
+		return
+	}
 	if err := a.WT.Remove(ctx, b); err != nil {
 		wtErr(c, err)
 		return
@@ -190,30 +194,9 @@ func (a *API) WorktreeCleanupMerged(c *gin.Context) {
 	}
 	ctx, cancel := wtCtx(c)
 	defer cancel()
-	if a.NativeBackend != nil {
-		listCtx, stop := context.WithTimeout(ctx, 3*time.Second)
-		list := a.NativeBackend.List
-		if router, ok := a.NativeBackend.(*sessionbackend.Router); ok {
-			list = func(ctx context.Context) ([]sessionbackend.SessionSummary, error) {
-				return router.ListByKind(ctx, sessionbackend.BackendNative)
-			}
-		}
-		rows, err := list(listCtx)
-		stop()
-		if err != nil {
-			wtErr(c, &worktree.Err{Code: "WORKTREE_SESSIONS_UNKNOWN"})
-			return
-		}
-		root := resolveWorktreePath(b.Path)
-		for _, row := range rows {
-			if row.Backend != sessionbackend.BackendNative || row.Dir == "" {
-				continue
-			}
-			if withinWorktree(resolveWorktreePath(row.Dir), root) {
-				wtErr(c, &worktree.Err{Code: "SESSIONS_INSIDE"})
-				return
-			}
-		}
+	if err := a.checkWorktreeNativeSessions(ctx, b.Path); err != nil {
+		wtErr(c, err)
+		return
 	}
 	gone, err := a.WT.RemoveMerged(ctx, b.Path, b.Branch, b.Head)
 	if err != nil {
@@ -227,6 +210,35 @@ func (a *API) WorktreeCleanupMerged(c *gin.Context) {
 		})
 	}
 	c.JSON(http.StatusOK, gin.H{"data": gin.H{"ok": true}})
+}
+
+func (a *API) checkWorktreeNativeSessions(ctx context.Context, path string) error {
+	if a.NativeBackend == nil {
+		return nil
+	}
+	listCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	list := a.NativeBackend.List
+	if router, ok := a.NativeBackend.(*sessionbackend.Router); ok {
+		list = func(ctx context.Context) ([]sessionbackend.SessionSummary, error) {
+			return router.ListByKind(ctx, sessionbackend.BackendNative)
+		}
+	}
+	rows, err := list(listCtx)
+	if err != nil {
+		return &worktree.Err{Code: "WORKTREE_SESSIONS_UNKNOWN", Message: "cannot observe native sessions"}
+	}
+	root := resolveWorktreePath(path)
+	var sessions []string
+	for _, row := range rows {
+		if row.Backend == sessionbackend.BackendNative && row.Dir != "" && withinWorktree(resolveWorktreePath(row.Dir), root) {
+			sessions = append(sessions, row.ID)
+		}
+	}
+	if len(sessions) > 0 {
+		return &worktree.Err{Code: "SESSIONS_INSIDE", Message: "sessions are still using this worktree", Extra: map[string]any{"sessions": sessions}}
+	}
+	return nil
 }
 
 func resolveWorktreePath(path string) string {
@@ -573,7 +585,7 @@ func (a *API) SessionCloseWithWorktree(c *gin.Context) {
 }
 
 // WorktreeFinish POST /git/worktree/finish
-// {path, strategy?, expectedHead?, deleteBranch?, forceDeleteBranch?}
+// {path, strategy?, expectedHead?, deleteBranch?, forceDeleteBranch?, committedOnly?}
 // P3 孤儿任务收尾（08 §5.4）：与 close-with-worktree 的 merge 档同一条链但没有
 // kill 步（会话已不在）。冻结校验 expectedHead（确认时的 source HEAD，校验后即
 // 作废）→ wip-commit → merge（不把旧 expectedHead 传给 Merge——wip 合法挪 HEAD，
@@ -586,6 +598,7 @@ func (a *API) WorktreeFinish(c *gin.Context) {
 		ExpectedHead      string `json:"expectedHead"`
 		DeleteBranch      bool   `json:"deleteBranch"`
 		ForceDeleteBranch bool   `json:"forceDeleteBranch"`
+		CommittedOnly     bool   `json:"committedOnly"`
 	}
 	if err := c.ShouldBindJSON(&b); err != nil || strings.TrimSpace(b.Path) == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_REQUEST"}})
@@ -628,21 +641,33 @@ func (a *API) WorktreeFinish(c *gin.Context) {
 		}
 	}
 	stages = append(stages, "freeze")
-	if err := a.WT.CommitAll(ctx, b.Path, "wip: auto-commit before finish (roam)"); err != nil {
-		fail("wip-commit", err)
+	if err := a.checkWorktreeNativeSessions(ctx, b.Path); err != nil {
+		fail("freeze", err)
 		return
 	}
-	stages = append(stages, "wip-commit")
+	mergeHead := b.ExpectedHead
+	if !b.CommittedOnly {
+		if err := a.WT.CommitAll(ctx, b.Path, "wip: auto-commit before finish (roam)"); err != nil {
+			fail("wip-commit", err)
+			return
+		}
+		stages = append(stages, "wip-commit")
+		mergeHead = ""
+	}
 	strategy := b.Strategy
 	if strategy == "" {
 		strategy = "squash"
 	}
-	if _, err := a.WT.Merge(ctx, worktree.MergeReq{Path: b.Path, Strategy: strategy}); err != nil {
+	if _, err := a.WT.Merge(ctx, worktree.MergeReq{Path: b.Path, Strategy: strategy, ExpectedHead: mergeHead, RequireClean: b.CommittedOnly}); err != nil {
 		fail("merge", err)
 		return
 	}
 	stages = append(stages, "merge")
 	head, _ := a.WT.Head(ctx, b.Path)
+	if err := a.checkWorktreeNativeSessions(ctx, b.Path); err != nil {
+		fail("remove", err)
+		return
+	}
 	if err := a.WT.Remove(ctx, worktree.RemoveReq{
 		Path: b.Path, DeleteBranch: b.DeleteBranch,
 		ForceDeleteBranch: b.DeleteBranch && (b.ForceDeleteBranch || strategy == "squash"),

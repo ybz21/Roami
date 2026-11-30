@@ -22,14 +22,15 @@ import SessionHierarchy from '../sessions/SessionHierarchy'
 import SessionLocation from '../sessions/SessionLocation'
 import { absTime, relTime } from '../../time-format'
 import { canCleanupMergedWorktree, MergedWorktreeCleanupButton, useMergedWorktreeCleanup } from '../projects/merged-worktree-cleanup'
+import FinishModal, { canFinishWorktree, type FinishWorktree } from '../projects/FinishModal'
 
 const GitPanel = lazy(() => import('../git/GitPanel'))
 import { BranchIcon } from '../git/parts'
 import type { OverviewItem } from './MobileSessions'
 
-type Wt = { path: string; branch: string; head: string; isMain: boolean; external?: boolean; directoryOnly?: boolean; dirty: number; untracked: number; committedAhead: number; behind: number; mergedInto?: string; locked?: boolean; prunable?: boolean; sessions: { session: string; primary?: boolean; dormant?: boolean }[] | null }
+type Wt = FinishWorktree & { behind: number; sessions: { session: string; primary?: boolean; dormant?: boolean }[] | null }
 
-const canRemove = (w: Wt) => !!w.branch && !w.isMain && !w.directoryOnly && !w.locked && !w.prunable && !w.sessions?.length
+const canRemove = (w: Wt) => !!w.branch && !w.isMain && !w.directoryOnly && !w.locked && !w.prunable && !w.statusUnavailable && !w.sessions?.length
 
 export default function MobileProjectDetail({ projectId, dir, swarm, managedSwarmSessions, onOpenSession, onNewInWorktree }: {
   projectId?: string
@@ -46,12 +47,14 @@ export default function MobileProjectDetail({ projectId, dir, swarm, managedSwar
   const [loaded, setLoaded] = useState<{ dir: string; node: typeof node; worktrees: Wt[] } | null>(null)
   const wts = loaded?.dir === dir && loaded.node === node ? loaded.worktrees : null
   const [revision, setRevision] = useState(0)
-  const confirmMergedCleanup = useMergedWorktreeCleanup(dir, removed => {
+  const refreshWorktrees = (removed: ReadonlySet<string>) => {
     setLoaded(current => current?.dir === dir && current.node === node ? {
       ...current, worktrees: current.worktrees.filter(w => !removed.has(w.path)),
     } : current)
     setRevision(value => value + 1)
-  })
+  }
+  const confirmMergedCleanup = useMergedWorktreeCleanup(dir, refreshWorktrees)
+  const [finish, setFinish] = useState<{ dir: string; node: typeof node; worktree: Wt } | null>(null)
   const confirmation = useRef<ReturnType<typeof modal.confirm>>()
   // worktree 接口只给会话名；名字 / agent / 活状态从 overview 补，和会话页同一份
   const overview = useSessionOverview(), native = useNativeSessionList()
@@ -161,7 +164,9 @@ export default function MobileProjectDetail({ projectId, dir, swarm, managedSwar
             {agents.map(agent => <button key={agent.kind} type="button" className="tt-act" disabled={!agent.interactive} onClick={() => onNewInWorktree(agent.kind, w.path)}><AgentLogo kind={agent.kind} size={13} />{agent.interactive ? agent.displayName : t('capabilities.agents.taskOnly', { name: agent.displayName })}</button>)}
             <button type="button" className="tt-act" onClick={() => onNewInWorktree('shell', w.path)}><TerminalIcon size={13} />{t('tabs.newTerminal')}</button>
             {(w.dirty + w.untracked > 0 || w.committedAhead > 0) && <button type="button" className="tt-act" onClick={() => setGitAt(w.path)}><DiffIcon size={13} />{t('git.changes')}</button>}
-            {canRemove(w) && <button type="button" className="tt-act danger" onClick={() => removeWorktree(w)}><TrashIcon size={13} />{t('project.wt.delete')}</button>}
+            {canFinishWorktree(w)
+              ? <button type="button" className="tt-act" onClick={() => setFinish({ dir, node, worktree: w })}>{t('project.finish')}</button>
+              : canRemove(w) && <button type="button" className="tt-act danger" onClick={() => removeWorktree(w)}><TrashIcon size={13} />{t('project.wt.delete')}</button>}
           </div>}
         </div>
       ))}
@@ -181,6 +186,8 @@ export default function MobileProjectDetail({ projectId, dir, swarm, managedSwar
           {gitAt && <GitPanel dir={gitAt} onClose={() => setGitAt(null)} />}
         </Suspense>
       </AdaptivePanel>
+      {finish?.dir === dir && finish.node === node && <FinishModal w={finish.worktree} onClose={() => setFinish(null)}
+        onRevive={w => onNewInWorktree('shell', w.path)} onDone={path => refreshWorktrees(new Set([path]))} />}
     </div>
   )
 }

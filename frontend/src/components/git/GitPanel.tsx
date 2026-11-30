@@ -839,7 +839,7 @@ export default function GitPanel({ dir, accent = 'var(--accent)', onClose, openT
       {/* W3 底部操作条：合并回 base + Worktree 管理（worktree 态才有） */}
       {wt && tab !== 'graph' && (
         <div style={{ borderTop: '1px solid var(--border-subtle)', padding: 8, display: 'flex', gap: 8, flex: '0 0 auto' }}>
-          {!!wt.base && !wt.external && (
+          {!!wt.base && !wt.external && !wt.mergedInto && (
             <Dropdown.Button size="small" type="primary" style={{ flex: 1 }} disabled={merging}
               icon={<ChevronDown size={11} />}
               onClick={() => doWtMerge('squash')}

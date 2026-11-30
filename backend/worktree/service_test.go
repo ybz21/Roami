@@ -191,6 +191,59 @@ func TestGitIDPreservesAuthorWhenCommitterMissing(t *testing.T) {
 	}
 }
 
+func TestMergeRequiresCleanSourceBeforeChangingBase(t *testing.T) {
+	ctx := context.Background()
+	s := New(t.TempDir(), nil)
+	repo := mkRepo(t)
+	wt, err := s.Create(ctx, CreateReq{Dir: repo, Branch: "pending", Base: "main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	commitFile(t, wt.Path, "committed.txt", "committed\n", "pending")
+	sourceHead, err := s.Head(ctx, wt.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseHead, err := s.Head(ctx, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := MergeReq{Path: wt.Path, Strategy: "squash", ExpectedHead: sourceHead, RequireClean: true}
+	assertRejected := func(code string) {
+		t.Helper()
+		_, err := s.Merge(ctx, req)
+		if failure, ok := err.(*Err); !ok || failure.Code != code {
+			t.Fatalf("expected %s, got %v", code, err)
+		}
+		if got, err := s.Head(ctx, repo); err != nil || got != baseHead || !isClean(ctx, repo) {
+			t.Fatalf("base changed after refusal: %s, %v", got, err)
+		}
+		if got, err := s.Head(ctx, wt.Path); err != nil || got != sourceHead {
+			t.Fatalf("source changed after refusal: %s, %v", got, err)
+		}
+	}
+
+	draft := filepath.Join(wt.Path, "untracked.txt")
+	if err := os.WriteFile(draft, []byte("keep me\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	assertRejected("WORKTREE_DIRTY")
+	if got, err := os.ReadFile(draft); err != nil || string(got) != "keep me\n" {
+		t.Fatalf("draft changed after refusal: %q, %v", got, err)
+	}
+	if err := os.Remove(draft); err != nil {
+		t.Fatal(err)
+	}
+	index, err := git(ctx, wt.Path, "rev-parse", "--path-format=absolute", "--git-path", "index")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(index, []byte("invalid index"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	assertRejected("GIT_ERROR")
+}
+
 func TestMergeSquashAndConflict(t *testing.T) {
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
