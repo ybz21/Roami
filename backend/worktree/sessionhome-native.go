@@ -7,8 +7,14 @@ import (
 )
 
 type nativeSessionsKey struct{}
+type sessionHomesKey struct{}
 
-// WithNativeSessions shares one home snapshot across a request's worktree reads.
+// WithSessionHomes shares a single live and dormant observation across repository reads.
+func (s *Service) WithSessionHomes(ctx context.Context) context.Context {
+	return context.WithValue(ctx, sessionHomesKey{}, s.sessionHomes(ctx))
+}
+
+// WithNativeSessions resolves native homes from the same session list as the caller.
 func (s *Service) WithNativeSessions(ctx context.Context, rows []sessionbackend.SessionSummary) context.Context {
 	return context.WithValue(ctx, nativeSessionsKey{}, s.resolveNativeHomes(ctx, rows))
 }

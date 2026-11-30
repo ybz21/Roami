@@ -102,14 +102,19 @@ func (a *API) nativeSession(ctx context.Context, name string) (sessionbackend.Se
 }
 
 func (a *API) listNativeSummaries(ctx context.Context) []sessionbackend.SessionSummary {
+	rows, _ := a.observeNativeSummaries(ctx)
+	return rows
+}
+
+func (a *API) observeNativeSummaries(ctx context.Context) ([]sessionbackend.SessionSummary, error) {
 	if a.NativeBackend == nil {
-		return nil
+		return nil, nil
 	}
 	listCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	rows, err := a.NativeBackend.List(listCtx)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	out := make([]sessionbackend.SessionSummary, 0, len(rows))
 	for _, r := range rows {
@@ -117,7 +122,7 @@ func (a *API) listNativeSummaries(ctx context.Context) []sessionbackend.SessionS
 			out = append(out, r)
 		}
 	}
-	return out
+	return out, nil
 }
 
 func (a *API) nativeAgentPanes(ctx context.Context, rows []sessionbackend.SessionSummary) []sessionPane {
