@@ -21,7 +21,7 @@ func TestContextRouteRefreshLoadsNestedCandidateWindowsFromColdGateway(t *testin
 			return
 		}
 		requests.Add(1)
-		_, _ = io.WriteString(w, `{"data":[{"id":"fixture","context_length":262144}]}`)
+		_, _ = io.WriteString(w, `{"data":[{"id":"fixture","owned_by":"llamacpp","meta":{"n_ctx":262144,"n_ctx_train":1048576}}]}`)
 	}))
 	defer source.Close()
 	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
