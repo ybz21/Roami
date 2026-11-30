@@ -98,6 +98,46 @@ async def test_svg_serve_aliases_keep_one_snapshot(store, tmp_path, form):
         await runtime.close()
 
 
+@pytest.mark.parametrize(
+    ("prefix", "suffix"),
+    [
+        ("/api/file", "?dl=1"),
+        ("/api/file", "#preview"),
+        ("/api/file/raw", ""),
+        ("/api/file/serve", "?dl=1"),
+    ],
+)
+async def test_roami_file_links_retain_exact_deliverables(store, tmp_path, prefix, suffix):
+    runtime, _, _, _, binding = await setup(store)
+    try:
+        task = await admit(runtime, binding, "Create release evidence", "report", executor="codex")
+        output = tmp_path / "proof #1 ? 50%20.md"
+        body = b"Verified release evidence."
+        output.write_bytes(body)
+        link = prefix + quote(str(output), safe="/") + suffix
+        await mark(
+            runtime,
+            task,
+            "waiting_user",
+            {
+                "state": "succeeded",
+                "summary": f"[Evidence]({link})",
+                "workspace": {"directory": str(tmp_path)},
+            },
+        )
+        delivery = (await runtime.tasks.get("alice", task["id"]))["delivery"]
+        assert not delivery["unavailable"]
+        assert len(delivery["artifacts"]) == 1
+        artifact = delivery["artifacts"][0]
+        assert artifact["name"] == output.name
+        assert artifact["metadata"]["sourcePath"] == link
+        assert artifact["metadata"]["sourceFile"] == str(output)
+        output.unlink()
+        assert (await runtime.artifacts.read("alice", artifact["id"]))[1] == body
+    finally:
+        await runtime.close()
+
+
 @pytest.mark.parametrize("relative", [False, True])
 async def test_literal_percent_and_space_in_source_names_remain_distinct(store, tmp_path, relative):
     runtime, _, _, _, binding = await setup(store)

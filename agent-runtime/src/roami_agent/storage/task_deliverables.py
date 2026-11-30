@@ -79,10 +79,15 @@ def reported_paths(text, root=None, *, include_inline=True):
 
 
 def output_path(root, path):
-    if path.startswith("/api/file/raw?"):
-        path = parse_qs(urlsplit(path).query).get("path", [""])[0]
-    elif path.startswith("/api/file/serve/"):
-        path = "/" + unquote(path.removeprefix("/api/file/serve/")).lstrip("/")
+    if path.startswith("/api/file/"):
+        link = urlsplit(path)
+        if link.path == "/api/file/raw":
+            path = parse_qs(link.query).get("path", [""])[0]
+        else:
+            file_path = unquote(link.path).removeprefix("/api/file/")
+            if file_path.startswith(("raw/", "serve/")):
+                file_path = file_path.split("/", 1)[1]
+            path = "/" + file_path.lstrip("/")
     else:
         path = unquote(path)
     path = Path(path)
@@ -228,10 +233,13 @@ class TaskDeliverables:
                 for source in reported_paths(
                     progress.get("summary", ""), progress.get("directory")
                 ):
-                    original = source
                     if not re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", source):
-                        source = str(output_path(progress["directory"], source))
-                        reported_aliases.setdefault(source, []).append(original)
+                        canonical = str(output_path(progress["directory"], source))
+                        reported_aliases.setdefault(canonical, []).append(source)
+                        normalized = quote(canonical, safe="/")
+                        if source in declared:
+                            declared.add(normalized)
+                        source = normalized
                     sources.append(source)
             reported = set(sources)
             observed = await self.artifacts.db.call(
