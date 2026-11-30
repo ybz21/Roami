@@ -41,3 +41,15 @@ CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build ./cmd/roami ./cmd/roami-session
 | 升级与恢复 | 重启 Web、宿主滚动升级（主库 `meta.db` 迁移期间老宿主稳定）不断线；按宿主分片对账，整机重启不漏休眠；异常或 PID 复用绝不误放围栏；重连/超时不重发输入。 |
 | 并发与排空 | 同 `operation_id` 并发只建一个窗格；并发升级仅一次 CAS 成功；协调数据全在 `session-host.db`；2 代排空上限拦截新升级，宿主真退无引用才删二进制。 |
 | 灰度与性能 | tmux 与原生并存，切默认/回滚只影响新建；1/10/30 会话（各 5000 行历史）对照首屏/打字延迟与 CPU/内存；卡死单个慢客户端不影响他人。 |
+
+## Linux 原生窗格内存护栏
+
+新窗格读取与 tmux 相同的环境变量和实例 `env` 配置。用户级 systemd 为每个窗格创建新 scope。宿主先确认 scope 独立并回读 `memory.high`、`memory.max`、`memory.swap.max`，再通过 cgroup FD 启动窗格。后代继承该 cgroup。缺少 systemd、cgroup v2 内存控制器或 cgroup FD 启动权限时，终端仍可正常启动，宿主的能力探测会反映隔离是否可用。
+
+Linux 实测启动独立 `roami-term`，通过 IPC 新建会话和分屏。首个窗格回读 192/256/64 MiB，分屏在配置更新后回读 288/384/96 MiB。两个窗格分别与其子进程同组。关闭首个窗格后，其 scope 清空，分屏和宿主的 cgroup 与限额均保持原值。移除 systemd 命令可达性后，普通 PTY 的输入输出与退出码仍正常，内存限额能力为 false。
+
+```bash
+ROAMI_NATIVE_MEMORY_SCOPE_TEST=1 scripts/dev/isolated-roami.sh <测试目录> \
+  go test ./cmd/roami-term -run '^TestNativePaneMemoryIsolation$' -count=1 -v
+scripts/dev/isolated-roami.sh <测试目录> --stop
+```

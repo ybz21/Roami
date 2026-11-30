@@ -12,21 +12,29 @@ import (
 	"path/filepath"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
 	creackpty "github.com/creack/pty"
+
+	"github.com/ybz21/Roami/internal/memguard"
 )
 
 // UnixBackend implements TerminalBackend using system PTYs via creack/pty.
-type UnixBackend struct{}
+type UnixBackend struct {
+	memory *paneMemoryGuard
+}
 
-// NewBackend returns the native TerminalBackend for the current operating system.
-func NewBackend() TerminalBackend { return UnixBackend{} }
+type paneMemoryGuard struct {
+	limits   func() memguard.Limits
+	verified atomic.Bool
+	report   sync.Once
+}
 
-func (UnixBackend) Capabilities() Capabilities {
+func (b UnixBackend) Capabilities() Capabilities {
 	return Capabilities{
-		MemoryLimit:    runtime.GOOS == "linux",
+		MemoryLimit:    b.memory != nil && b.memory.verified.Load(),
 		Pause:          runtime.GOOS == "linux",
 		ProcessInspect: true,
 		CurrentDir:     runtime.GOOS == "linux",
@@ -34,7 +42,7 @@ func (UnixBackend) Capabilities() Capabilities {
 	}
 }
 
-func (UnixBackend) Start(ctx context.Context, spec LaunchSpec) (Terminal, error) {
+func (b UnixBackend) Start(ctx context.Context, spec LaunchSpec) (Terminal, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -46,18 +54,19 @@ func (UnixBackend) Start(ctx context.Context, spec LaunchSpec) (Terminal, error)
 			args = []string{"-l"}
 		}
 	}
-	cmd := exec.Command(exe, args...)
-	if spec.Cwd != "" {
-		cmd.Dir = spec.Cwd
-	}
 	env := ensureUTF8Locale(mergeEnv(os.Environ(), spec.Env))
-	cmd.Env = env
-	if spec.LoginShell && len(args) == 0 {
-		cmd.Args = []string{"-" + filepath.Base(exe)}
+	newCommand := func() *exec.Cmd {
+		cmd := exec.Command(exe, args...)
+		cmd.Dir = spec.Cwd
+		cmd.Env = env
+		if spec.LoginShell && len(args) == 0 {
+			cmd.Args = []string{"-" + filepath.Base(exe)}
+		}
+		return cmd
 	}
 
 	cols, rows := normalizeSize(spec.Cols, spec.Rows)
-	ptmx, err := creackpty.StartWithSize(cmd, &creackpty.Winsize{Cols: cols, Rows: rows})
+	cmd, ptmx, err := b.startPTY(ctx, newCommand, &creackpty.Winsize{Cols: cols, Rows: rows})
 	if err != nil {
 		return nil, fmt.Errorf("terminal: start unix pty: %w", err)
 	}

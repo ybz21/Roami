@@ -360,14 +360,19 @@ func Apply(pid int, l Limits) error {
 }
 
 func setProperty(unit string, l Limits) error {
-	args := []string{"--user", "set-property", unit, "MemoryMax=" + l.Max}
+	args := append([]string{"--user", "set-property", unit}, l.properties()...)
+	return exec.Command("systemctl", args...).Run()
+}
+
+func (l Limits) properties() []string {
+	args := []string{"MemoryMax=" + l.Max}
 	if l.High != "" {
 		args = append(args, "MemoryHigh="+l.High)
 	}
 	if l.Swap != "" {
 		args = append(args, "MemorySwapMax="+l.Swap)
 	}
-	return exec.Command("systemctl", args...).Run()
+	return args
 }
 
 // Limit 这个 pane 所在 cgroup 的内存上限（字节）。0 = 未设限（cgroup 里写着 "max"）。

@@ -13,9 +13,11 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ybz21/Roami/internal/memguard"
 	"github.com/ybz21/Roami/internal/sessionhost"
 	"github.com/ybz21/Roami/internal/sessionipc"
 	"github.com/ybz21/Roami/internal/terminal"
+	"github.com/ybz21/Roami/internal/tmuxruntime"
 )
 
 var version = "dev"
@@ -54,7 +56,10 @@ func main() {
 	}
 	defer coord.Close()
 
-	backend := terminal.NewBackend()
+	rt := runtime.Runtime{EnvFile: filepath.Join(root, "env")}
+	backend := terminal.NewBackendWithMemoryGuard(func() memguard.Limits {
+		return memguard.From(rt.EnvValue(memguard.EnvMax), rt.EnvValue(memguard.EnvHigh), rt.EnvValue(memguard.EnvSwap))
+	})
 	procID := ""
 	if insp, ok := backend.(terminal.ProcessInspector); ok {
 		procID, _ = insp.ProcessIdentity(os.Getpid())
