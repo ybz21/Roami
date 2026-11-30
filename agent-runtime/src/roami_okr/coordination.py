@@ -5,8 +5,10 @@ def daily_guidance(value):
     if not value.get("dailySlot") or not value["delegation"].get("projectId"):
         return ""
     return (
-        "For an OKR project, first read swarm_project_context and the project's declared daily Skill "
-        "and phase prompt. The standard bundle uses .roami/okr/skills/daily-operations/SKILL.md, "
+        "Start with swarm_project_context view=guidance for the current revision and file index. "
+        "Use the scoped read tool for the workflow, the declared daily Skill and the current phase prompt. "
+        "Use view=full only when a decision needs the complete workspace. "
+        "The standard bundle uses .roami/okr/skills/daily-operations/SKILL.md, "
         "with .roami/okr/skills/daily-operations/prompts/kickoff.md for kickoff and "
         ".roami/okr/skills/daily-operations/prompts/review.md for reflection. Read these as "
         "project files, not guessed skill:// names; a phase prompt does not replace the Skill body. "

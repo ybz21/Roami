@@ -78,6 +78,55 @@ async def test_current_revision_view_omits_history_on_registered_cli_path(
         await invoke(runtime, binding, style, {**args, "view": "revision"})
 
 
+async def test_swarm_guidance_view_reads_declared_files_without_workspace_history(
+    coordinated_tools, monkeypatch
+):
+    runtime, team, _, _, _, binding = coordinated_tools
+    path = "skills/custom-daily/SKILL.md"
+    files = {
+        "root": ".roami/okr",
+        "workflowFile": "AGENTS.md",
+        "mainInstructionsFile": "agents/main.md",
+        "teamMemoryFile": "memory/team.md",
+    }
+    workspace = {
+        "projectId": "project-a",
+        "revision": 21,
+        "observations": [0] * 200_000,
+        "reviews": [{"id": "previous-review"}],
+        "projectFiles": {
+            **files,
+            "workflow": "Full instructions",
+            "teamMemory": "Old review history",
+            "skills": [
+                {"id": "custom-daily", "path": path, "content": "Read the active phase"},
+                {"id": "foreign", "path": "../other/secret", "content": "Outside project"},
+            ],
+        },
+    }
+
+    async def host(_, owner, swarm):
+        assert owner == "alice" and swarm == team["id"]
+        return workspace
+
+    monkeypatch.setattr("roami_okr.swarm_memory.project_context", host)
+    args = {"swarmId": team["id"], "view": "guidance"}
+    result = await invoke(
+        runtime,
+        binding,
+        "bash",
+        {"argv": ["roami", "swarm", "project", "show", "--input", json.dumps(args)]},
+    )
+    assert result == {
+        "projectId": "project-a",
+        "revision": 21,
+        "projectFiles": {**files, "skills": [{"id": "custom-daily", "path": path}]},
+    }
+    workspace["projectId"] = "project-b"
+    with pytest.raises(DomainError, match="PROJECT_OKR_UNAVAILABLE"):
+        await invoke(runtime, binding, "swarm_project_context", args)
+
+
 async def test_project_binding_change_before_read_cannot_cross_the_goal(
     coordinated_tools, monkeypatch
 ):
