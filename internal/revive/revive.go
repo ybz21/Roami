@@ -12,7 +12,6 @@ package revive
 import (
 	"fmt"
 	"os"
-	"sync"
 
 	"github.com/ybz21/Roami/internal/agent"
 	"github.com/ybz21/Roami/internal/cli/spawn"
@@ -30,18 +29,6 @@ type Result struct {
 	Resumed string `json:"resumed_agent,omitempty"`
 	// Reused 表示这一次没有新建：并发的另一个客户端已经把它恢复了，这里直接复用。
 	Reused bool `json:"reused,omitempty"`
-}
-
-// locks 按**休眠会话 id** 串行化恢复。
-//
-// 手机和桌面同时点开同一个休眠会话时，两个请求会同时发现「tmux 里没有」并各建一个
-// 会话：两个都顶着同一个名字和目录，还都敲 claude --resume 抢同一份 transcript。
-// Roami 是单进程，进程内锁就够。
-var locks sync.Map // dormant id -> *sync.Mutex
-
-func lockFor(id string) *sync.Mutex {
-	m, _ := locks.LoadOrStore(id, &sync.Mutex{})
-	return m.(*sync.Mutex)
 }
 
 // Candidate 判断一个会话是不是「点开就能恢复」的休眠会话。
@@ -85,10 +72,7 @@ func isDir(p string) bool {
 // ReviveDormant 是**自动**恢复的入口：用户点开一个休眠会话时由 attach 路径调用。
 // 只认机器重启带走的那些，其余一律拒绝（让调用方按「会话不存在」处理）。
 func ReviveDormant(rt runtime.Runtime, meta *sessmeta.Store, name string) (Result, error) {
-	if _, ok := Candidate(meta, name); !ok {
-		return Result{}, fmt.Errorf("会话 %s 不是可自动恢复的休眠会话", name)
-	}
-	return Revive(rt, meta, name)
+	return revive(rt, meta, name, true)
 }
 
 // Revive 是**显式**恢复的入口：按台账重开一个壳，并在有对话 id 时接回原对话。
@@ -97,15 +81,21 @@ func ReviveDormant(rt runtime.Runtime, meta *sessmeta.Store, name string) (Resul
 // 重开的是**壳**不是现场：pane 里的进程死了就是死了。旧行保持 dead、新会话是新 id，
 // 「谁是谁的重开」由 restored_from 记着——历史不被改写，也不会重复恢复同一行。
 func Revive(rt runtime.Runtime, meta *sessmeta.Store, name string) (Result, error) {
-	if err := rt.CheckLifecycle(name, ""); err != nil {
+	return revive(rt, meta, name, false)
+}
+
+func revive(rt runtime.Runtime, meta *sessmeta.Store, name string, automatic bool) (Result, error) {
+	release, err := rt.RevivalLease(name)
+	if err != nil {
 		return Result{}, err
 	}
-	mu := lockFor(name)
-	mu.Lock()
-	defer mu.Unlock()
+	defer release()
+	if automatic {
+		if _, ok := Candidate(meta, name); !ok {
+			return Result{}, fmt.Errorf("会话 %s 不是可自动恢复的休眠会话", name)
+		}
+	}
 
-	// 拿到锁后再查一次：等锁的这段时间里，另一个客户端可能已经把它恢复好了。
-	// 省掉这一步，并发点击就会建出两个会话（经典的 double-checked locking）。
 	if got := meta.RestoredAs(name); got != "" && rt.HasSession(got) {
 		row, _ := meta.Get(got)
 		return Result{Session: got, Label: row.DisplayLabel(), Dir: row.Dir(), From: name, Reused: true}, nil

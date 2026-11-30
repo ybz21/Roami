@@ -2,7 +2,9 @@ package api
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -29,6 +31,25 @@ type lifecycleSeal struct {
 	Head          string `json:"head"`
 }
 
+func dormantClosePrefix(name string) string {
+	return "dormant:" + name + ":"
+}
+
+func (a *API) resolveCloseSessionIdentity(ctx context.Context, name string) (string, error) {
+	identity, err := a.resolveSessionIdentity(ctx, name)
+	if err != nil || identity != "" {
+		return identity, err
+	}
+	rt := lifecycleRuntime(ctx)
+	meta := sessmeta.New(rt.HomeDir)
+	meta.DataDir = rt.DataDir
+	stamp, err := meta.DormantCloseStamp(name)
+	if err != nil {
+		return "", err
+	}
+	return dormantClosePrefix(name) + stamp, nil
+}
+
 func (a *API) lifecycleCloseSteps() []life.Step {
 	return []life.Step{
 		{Name: "inspect", Run: a.lifecycleInspectClose},
@@ -45,12 +66,40 @@ func (a *API) lifecycleCloseSteps() []life.Step {
 func (a *API) lifecycleInspectClose(ctx context.Context, o life.Operation) (any, error) {
 	rt := lifecycleRuntime(ctx)
 	var proof memguard.PaneStopProof
-	if isNativeIdentity(o.Intent.SessionIdentity) {
+	stamp, dormant := strings.CutPrefix(o.Intent.SessionIdentity, dormantClosePrefix(o.ResourceID))
+	switch {
+	case dormant:
+		if err := a.verifyDormantSessionAbsent(ctx, o.ResourceID); err != nil {
+			return nil, err
+		}
+		meta := sessmeta.New(rt.HomeDir)
+		meta.DataDir = rt.DataDir
+		current, err := meta.DormantCloseStamp(o.ResourceID)
+		if errors.Is(err, sql.ErrNoRows) || err == nil && current != stamp {
+			return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_IDENTITY_CHANGED"))
+		}
+		if err != nil {
+			return nil, err
+		}
+		if o.Intent.Mode != "keep" {
+			annotations := a.WT.Annotations(ctx)
+			session := annotations[o.ResourceID]
+			path := life.CanonicalPath(o.Intent.Path)
+			if session == nil || !session.Dormant || session.Primary == nil || session.Primary.Worktree != path {
+				return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_WORKSPACE_PROTECTED"))
+			}
+			for name, annotation := range annotations {
+				if name != o.ResourceID && annotation.Primary != nil && annotation.Primary.Worktree == path {
+					return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_WORKSPACE_PROTECTED"))
+				}
+			}
+		}
+	case isNativeIdentity(o.Intent.SessionIdentity):
 		st, ok := a.nativeSession(ctx, o.ResourceID)
 		if !ok || nativeSessionIdentity(st.HostInstanceID, st.SessionID) != o.Intent.SessionIdentity {
 			return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_IDENTITY_CHANGED"))
 		}
-	} else {
+	default:
 		actual, err := rt.SessionIdentity(o.ResourceID)
 		if err != nil {
 			return nil, err
@@ -101,12 +150,35 @@ func (a *API) lifecycleInspectClose(ctx context.Context, o life.Operation) (any,
 	return plan, nil
 }
 
+func (a *API) verifyDormantSessionAbsent(ctx context.Context, name string) error {
+	identity, err := a.resolveSessionIdentity(ctx, name)
+	if err != nil {
+		return err
+	}
+	if identity != "" {
+		return lifecycleFailure(fmt.Errorf("LIFECYCLE_IDENTITY_CHANGED"))
+	}
+	return nil
+}
+
 func (a *API) lifecycleStop(ctx context.Context, o life.Operation) (any, error) {
 	plan, err := life.Result[lifecycleClosePlan](o, "inspect")
 	if err != nil {
 		return nil, err
 	}
 	rt := lifecycleRuntime(ctx)
+	if stamp, dormant := strings.CutPrefix(o.Intent.SessionIdentity, dormantClosePrefix(o.ResourceID)); dormant {
+		if err := a.verifyDormantSessionAbsent(ctx, o.ResourceID); err != nil {
+			return nil, err
+		}
+		meta := sessmeta.New(rt.HomeDir)
+		meta.DataDir = rt.DataDir
+		err := meta.CloseDormant(o.ResourceID, stamp)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_IDENTITY_CHANGED"))
+		}
+		return true, err
+	}
 	if isNativeIdentity(o.Intent.SessionIdentity) {
 		if st, ok := a.nativeSession(ctx, o.ResourceID); ok {
 			if nativeSessionIdentity(st.HostInstanceID, st.SessionID) != o.Intent.SessionIdentity {
