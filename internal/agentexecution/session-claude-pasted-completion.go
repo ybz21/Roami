@@ -32,7 +32,13 @@ type claudeCompletionRecord struct {
 	APIType               string             `json:"apiErrorType"`
 	APIFailure            string             `json:"error"`
 	NoToolCall            bool               `json:"failedResponseHadNoToolCall"`
+	ToolDenialBeforeRun   bool               `json:"toolDenialBeforeRun"`
+	ToolDenialKind        string             `json:"toolDenialKind"`
+	SourceToolAssistant   string             `json:"sourceToolAssistantUUID"`
+	RowSource             string             `json:"rowSource"`
 }
+
+const claudeToolPermissionDenied = "CLAUDE_TOOL_PERMISSION_DENIED"
 
 const claudeNoVisibleResponseNote = "[Your previous response had no visible output. Please continue and produce a user-visible response.]"
 
@@ -73,9 +79,13 @@ func readClaudeTerminalOutcome(binding SessionBinding, turn, promptHash string, 
 	scanner.Buffer(make([]byte, 64<<10), 64<<20)
 	matched, terminal, compact := false, false, false
 	companions := newClaudeCompanions(binding)
-	reachable, pending, completed := map[string]bool{}, map[string]bool{}, map[string]int64{}
+	reachable := map[string]bool{}
+	pending := map[string]string{}
+	completed := map[string]int64{}
+	var permissionDenial string
+	var denialAt int64
 	finished := int64(0)
-	finalText, refusal, unseenResponse := "", "", ""
+	finalText, failureCode, refusal, unseenResponse := "", "", "", ""
 	for scanner.Scan() {
 		line := bytes.TrimSpace(scanner.Bytes())
 		if len(line) == 0 {
@@ -184,9 +194,11 @@ func readClaudeTerminalOutcome(binding SessionBinding, turn, promptHash string, 
 				if refusal == "" {
 					return nil, nil
 				}
+				failureCode = "CLAUDE_MODEL_REQUEST_FAILED_AFTER_TOOLS"
 				terminal, finished = true, stamp.UnixMilli()
 				continue
 			}
+			permissionDenial = ""
 			if finalText != "" || model != "" && strings.TrimPrefix(record.Message.Model, "roami-claude/") != strings.TrimPrefix(model, "roami-claude/") {
 				return nil, nil
 			}
@@ -199,10 +211,10 @@ func readClaudeTerminalOutcome(binding SessionBinding, turn, promptHash string, 
 				case "thinking", "redacted_thinking":
 				case "tool_use":
 					thinkingOnly = false
-					if block.ID == "" || pending[block.ID] || completed[block.ID] != 0 {
+					if block.ID == "" || pending[block.ID] != "" || completed[block.ID] != 0 {
 						return nil, nil
 					}
-					pending[block.ID] = true
+					pending[block.ID] = record.UUID
 				default:
 					return nil, nil
 				}
@@ -236,12 +248,32 @@ func readClaudeTerminalOutcome(binding SessionBinding, turn, promptHash string, 
 			unseenResponse = ""
 			continue
 		}
+		if allowFailureAfterTools && text == "[Request interrupted by user for tool use]" {
+			if permissionDenial == "" || record.Parent != permissionDenial || record.Meta ||
+				record.RowSource != "harness" || record.Cwd != binding.Directory ||
+				finalText != "" || compact || len(pending) != 0 || !companions.settled() ||
+				stamp.UnixMilli() < denialAt || stamp.After(time.Now().Add(time.Second)) {
+				return nil, nil
+			}
+			failureCode, refusal = claudeToolPermissionDenied, claudeToolPermissionDenied
+			terminal, finished = true, stamp.UnixMilli()
+			continue
+		}
 		if text != "" || len(blocks) == 0 {
 			return nil, nil
 		}
+		permissionDenial = ""
 		for _, block := range blocks {
-			if block.Type != "tool_result" || !pending[block.ToolUseID] || stamp.UnixMilli() > time.Now().Add(time.Second).UnixMilli() {
+			toolParent := pending[block.ToolUseID]
+			if block.Type != "tool_result" || toolParent == "" || stamp.UnixMilli() > time.Now().Add(time.Second).UnixMilli() {
 				return nil, nil
+			}
+			if allowFailureAfterTools && len(blocks) == 1 && block.IsError && !record.Meta &&
+				record.ToolDenialBeforeRun && record.ToolDenialKind == "user-rejected" &&
+				record.SourceToolAssistant == toolParent && record.Parent == toolParent &&
+				record.Cwd == binding.Directory && string(record.ToolUseResult) == `"User rejected tool use"` &&
+				stamp.UnixMilli() >= since {
+				permissionDenial, denialAt = record.UUID, stamp.UnixMilli()
 			}
 			delete(pending, block.ToolUseID)
 			completed[block.ToolUseID] = stamp.UnixMilli()
@@ -256,9 +288,9 @@ func readClaudeTerminalOutcome(binding SessionBinding, turn, promptHash string, 
 		}
 	}
 	result := &Result{State: "succeeded", Summary: finalText, ExitCode: 0, FinishedMS: finished}
-	if refusal != "" {
-		// This is a partial execution and must not trigger a no-work retry.
-		result.State, result.ErrorCode, result.Summary, result.ExitCode = "failed", "CLAUDE_MODEL_REQUEST_FAILED_AFTER_TOOLS", refusal, -1
+	if failureCode != "" {
+		// Partial execution must not trigger a no-work retry.
+		result.State, result.ErrorCode, result.Summary, result.ExitCode = "failed", failureCode, refusal, -1
 	}
 	return result, completed
 }

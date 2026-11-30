@@ -216,3 +216,66 @@ func TestClaudeGatewayRefusalAfterToolsPreservesKnownPartialOutcome(t *testing.T
 		})
 	}
 }
+
+func TestClaudePermissionDenialSettlesOriginalTurnAsFailure(t *testing.T) {
+	for _, scenario := range []string{"confirmed denial", "missing denial type", "after tool ran", "unrelated tool", "no harness marker", "wrong parent", "another tool pending", "later input"} {
+		t.Run(scenario, func(t *testing.T) {
+			binding, path, _, _ := reportFixture(t)
+			since := time.Now().Add(-10 * time.Second).UnixMilli()
+			user := func(id, parent string, ms int64, contents any) map[string]any {
+				return map[string]any{
+					"type": "user", "uuid": id, "parentUuid": parent, "promptId": "owned",
+					"sessionId": binding.ProviderID, "cwd": binding.Directory,
+					"timestamp": time.UnixMilli(since + ms).UTC().Format(time.RFC3339Nano),
+					"message":   map[string]any{"role": "user", "content": contents},
+				}
+			}
+			input := user("input", "", 1000, "owned task")
+			calls := []any{map[string]any{"type": "tool_use", "id": "bash-1", "name": "Bash"}}
+			if scenario == "another tool pending" {
+				calls = append(calls, map[string]any{"type": "tool_use", "id": "read-2", "name": "Read"})
+			}
+			call := user("call", "input", 2000, calls)
+			call["type"] = "assistant"
+			delete(call, "promptId")
+			denial := user("denial", "call", 3000, []any{map[string]any{"type": "tool_result", "tool_use_id": "bash-1", "is_error": true}})
+			denial["toolDenialBeforeRun"], denial["toolDenialKind"] = true, "user-rejected"
+			denial["sourceToolAssistantUUID"], denial["toolUseResult"] = "call", "User rejected tool use"
+			stopped := user("stopped", "denial", 4000, []any{map[string]any{"type": "text", "text": "[Request interrupted by user for tool use]"}})
+			stopped["rowSource"] = "harness"
+			rows := []map[string]any{input, call, denial, stopped}
+			switch scenario {
+			case "missing denial type":
+				delete(denial, "toolDenialKind")
+			case "after tool ran":
+				denial["toolDenialBeforeRun"] = false
+			case "unrelated tool":
+				denial["sourceToolAssistantUUID"] = "input"
+			case "no harness marker":
+				delete(stopped, "rowSource")
+			case "wrong parent":
+				stopped["parentUuid"] = "call"
+			case "later input":
+				later := user("later", "stopped", 5000, "new task")
+				later["promptId"] = "later"
+				rows = append(rows, later)
+			}
+			writeReportRecords(t, path, rows)
+			hash := workspaceHash("owned task")
+			result, digest, completed := claudeTerminalEvidence(binding, "owned", hash, since, "", true)
+			if scenario != "confirmed denial" {
+				if result != nil {
+					t.Fatalf("unconfirmed denial settled: %+v", result)
+				}
+				return
+			}
+			if result == nil || result.State != "failed" || result.ErrorCode != claudeToolPermissionDenied ||
+				result.FinishedMS != since+4000 || len(digest) != 64 || completed["bash-1"] != since+3000 {
+				t.Fatalf("missing bound permission denial: %+v", result)
+			}
+			if success, _, _ := claudeCompletedEvidence(binding, "owned", hash, since); success != nil {
+				t.Fatal("permission denial was accepted as success")
+			}
+		})
+	}
+}

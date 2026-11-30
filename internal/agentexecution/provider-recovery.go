@@ -249,7 +249,7 @@ func (s Service) providerRecovery(ctx context.Context, spec Spec, source provide
 		if !claudeInterruptedRecoveryProven(state, dir, result) {
 			return Workspace{}, fmt.Errorf("SESSION_RECOVERY_TRANSCRIPT_UNAVAILABLE")
 		}
-	} else if result.ErrorCode == "CLAUDE_MODEL_REQUEST_FAILED_AFTER_TOOLS" {
+	} else if result.ErrorCode == "CLAUDE_MODEL_REQUEST_FAILED_AFTER_TOOLS" || result.ErrorCode == claudeToolPermissionDenied {
 		if !claudeToolFailureRecoveryProven(state, dir, prior, receipt, result) {
 			return Workspace{}, fmt.Errorf("SESSION_RECOVERY_TRANSCRIPT_UNAVAILABLE")
 		}
