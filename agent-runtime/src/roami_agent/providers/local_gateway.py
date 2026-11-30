@@ -1,6 +1,7 @@
 """Route configured model calls through the host's private Go accounting socket."""
 
 import os
+from datetime import UTC, datetime
 
 import httpx
 
@@ -50,13 +51,32 @@ class LocalGatewayTransport(httpx.AsyncBaseTransport):
             "MODEL_GATEWAY_CONFIGURATION_INVALID",
             "INVALID_MODEL_CONFIG",
         }:
+            retry_after = (
+                route_retry_after(response.headers)
+                if code == "MODEL_ROUTE_NO_AVAILABLE_MEMBER" and response.status_code == 503
+                else None
+            )
             await response.aclose()
-            raise ModelAdmissionRejected(code, response.status_code)
+            raise ModelAdmissionRejected(code, response.status_code, retry_after=retry_after)
         return response
 
     async def aclose(self):
         if self.transport is not None:
             await self.transport.aclose()
+
+
+def route_retry_after(headers):
+    delay = headers.get("retry-after", "")
+    if 0 < len(delay) <= 8 and delay.isascii() and delay.isdecimal():
+        return int(delay)
+    ready_at = headers.get("x-roami-model-next-available-at", "")
+    if ready_at.endswith("Z"):
+        try:
+            ready = datetime.fromisoformat(ready_at)
+        except ValueError:
+            return None
+        return max(0, (ready - datetime.now(UTC)).total_seconds())
+    return None
 
 
 def local_gateway_client(role, timeout, *, socket=None, route_id=None):

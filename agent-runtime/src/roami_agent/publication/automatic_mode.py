@@ -1,12 +1,15 @@
 """Review literal user authority for automatic mode; account and execution gates remain separate."""
 
+import asyncio
 import hashlib
 import json
+import re
 
 from roami_agent.conversation.message_content import message_content
-from roami_agent.protocol.errors import DomainError
+from roami_agent.protocol.errors import DomainError, ModelAdmissionRejected
 from roami_agent.protocol.identity import identity
 from roami_agent.protocol.serialization import encoded
+from roami_agent.replies.source_review import ReplyReviewUnavailable
 from roami_agent.storage.database import row, rows
 from roami_agent.storage.publication_versions import current_goal
 from roami_agent.storage.swarm_delegations import (
@@ -29,6 +32,29 @@ INSTRUCTIONS = (
     "approved. Decide only the requested automatic mode and its scope. Submit exactly one "
     "source_review_verdict tool call with accepted(boolean) and feedback(string)."
 )
+
+
+# Only an explicit numeric destination in the source goal constrains this preflight.
+DESTINATION_ACCOUNT = re.compile(
+    r"(?:自动(?:发布|发帖|发)(?:到|至)|automatically\s+(?:publish|post)\s+to)\s*"
+    r"(?P<channel>x|twitter|b\s*站|bilibili|哔哩哔哩)\s*"
+    r"(?:(?:测试|指定|生产|正式|test|production)\s*)?"
+    r"(?:账号|帐号|账户|uid|用户\s*id|account(?:\s+id)?)\s*[:：=]?\s*"
+    r"(?P<accounts>[1-9][0-9]{0,29}(?:\s*(?:、|和|及|and)\s*[1-9][0-9]{0,29})*)(?![0-9])",
+    re.IGNORECASE,
+)
+
+
+def assert_explicit_goal_account(payload):
+    channel = payload["channel"]
+    permitted = {
+        account
+        for match in DESTINATION_ACCOUNT.finditer(payload["goalUserMessage"]["text"])
+        if ("x" if match["channel"].lower() in {"x", "twitter"} else "bilibili") == channel
+        for account in re.findall(r"[0-9]+", match["accounts"])
+    }
+    if permitted and payload["accountId"] not in permitted:
+        raise DomainError("PUBLICATION_AUTOMATIC_MODE_NOT_AUTHORIZED", 409)
 
 
 def source_evidence(db, owner, scope, channel, account):
@@ -78,6 +104,7 @@ def evidence(db, binding, scope, channel, account):
 
 def current_mode_proof(db, owner, scope, channel, account):
     payload = source_evidence(db, owner, scope, channel, account)
+    assert_explicit_goal_account(payload)
     digest = hashlib.sha256(encoded(payload).encode()).hexdigest()
     stored = row(
         db,
@@ -135,18 +162,49 @@ class AutomaticModeReview:
         previous = await self.db.call(cached)
         if previous:
             return previous
-        verdict = await self.reviewer.request(
-            binding["turnId"], model, INSTRUCTIONS, encoded(payload), "publication_automatic_mode"
+
+        async def assert_current_source():
+            latest, _ = await self.reviewer.sources(binding)
+            current = await self.db.call(lambda db: evidence(db, binding, scope, channel, account))
+            if (
+                latest is not context
+                or current != payload
+                or self.reviewer.model_for(latest) is not model
+                or getattr(model, "settings_hash", None) != settings
+            ):
+                raise DomainError("PUBLICATION_POLICY_SOURCE_CHANGED", 409)
+
+        request = (
+            binding["turnId"],
+            model,
+            INSTRUCTIONS,
+            encoded(payload),
+            "publication_automatic_mode",
         )
-        latest, _ = await self.reviewer.sources(binding)
-        current = await self.db.call(lambda db: evidence(db, binding, scope, channel, account))
-        if (
-            latest is not context
-            or current != payload
-            or self.reviewer.model_for(latest) is not model
-            or getattr(model, "settings_hash", None) != settings
-        ):
-            raise DomainError("PUBLICATION_POLICY_SOURCE_CHANGED", 409)
+        # Leave time for the host's capability response after one free-route retry.
+        loop = asyncio.get_running_loop()
+        retry_deadline = loop.time() + 90
+        try:
+            verdict = await self.reviewer.request(*request)
+        except ReplyReviewUnavailable as exc:
+            refusal = exc.__cause__
+            if (
+                not isinstance(refusal, ModelAdmissionRejected)
+                or refusal.code != "MODEL_ROUTE_NO_AVAILABLE_MEMBER"
+                or refusal.retry_after is None
+                or not 0 <= refusal.retry_after <= 60
+                or getattr(model, "parameters", {}).get("roami_free_only") is not True
+                or loop.time() + refusal.retry_after >= retry_deadline
+            ):
+                raise
+            try:
+                async with asyncio.timeout_at(retry_deadline):
+                    await asyncio.sleep(refusal.retry_after)
+                    await assert_current_source()
+                    verdict = await self.reviewer.request(*request)
+            except TimeoutError as timeout:
+                raise exc from timeout
+        await assert_current_source()
         if (
             not isinstance(verdict, dict)
             or type(verdict.get("accepted")) is not bool
