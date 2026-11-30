@@ -20,6 +20,29 @@ def member_for_task(db, swarm_id, task_id):
     )
 
 
+def member_post_command_key(db, owner, swarm_id, key, binding):
+    if not binding or not binding.get("taskId"):
+        return key
+    if not isinstance(key, str) or not key.strip() or len(key) > 200:
+        raise DomainError("INVALID_REQUEST_KEY")
+    task_id, run = binding["taskId"], binding.get("runId")
+    legacy = row(
+        db,
+        "SELECT 1 FROM swarm_commands c "
+        "JOIN swarm_posts p ON p.id=json_extract(c.receipt_json,'$.id') "
+        "JOIN swarm_post_routes r ON r.post_id=p.id AND r.swarm_id=p.swarm_id "
+        "JOIN swarm_groups g ON g.id=p.swarm_id AND g.owner_id=c.owner_id "
+        "WHERE c.owner_id=? AND c.command_key=? AND p.swarm_id=? AND p.task_id=? "
+        "AND r.author_kind='member' AND r.source_run_id=? "
+        "AND c.scope_project_id IN ('',COALESCE(g.scope_project_id,''))",
+        (owner, key, swarm_id, task_id, run),
+    )
+    if legacy:
+        return key
+    digest = hashlib.sha256(encoded([swarm_id, task_id, run, key]).encode()).hexdigest()
+    return "swarm.member-post:" + digest
+
+
 def record_post(db, group, spec, author, task_id, binding, delivery_key):
     kind = spec.get("kind") or "progress"
     key, reply_to, recipient = (

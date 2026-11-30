@@ -80,7 +80,11 @@ async def test_yield_does_not_cancel_a_replaced_run_or_uncommitted_message(yield
         elif fault == "archived":
             db.execute("UPDATE swarm_groups SET archived=1")
         else:
-            db.execute("DELETE FROM swarm_commands WHERE command_key='yield-question'")
+            db.execute(
+                "DELETE FROM swarm_commands WHERE owner_id='alice' "
+                "AND json_extract(receipt_json,'$.operationId')=?",
+                (result["operationId"],),
+            )
 
     await runtime.db.call(change, write=True)
     if fault == "receipt":
