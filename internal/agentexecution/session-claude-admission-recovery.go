@@ -51,9 +51,28 @@ func claudeInterruptedRecoveryProven(state sessionLifecycle, dir string, result 
 	})
 }
 
-// Local receipts can follow the recorded stop without modifying its evidence.
+func claudeSuccessfulRecoveryProven(state sessionLifecycle, dir string, spec Spec, receipt Receipt, result Result) bool {
+	if result.State != "succeeded" || result.ErrorCode != "" || result.ExitCode != 0 || result.FinishedMS <= 0 {
+		return false
+	}
+	since, err := storedClaudeSubmissionTime(dir, spec, receipt)
+	if err != nil {
+		return false
+	}
+	return verifyClaudeRecoveryTranscriptPrefix(state, result, func(input io.Reader) bool {
+		finished, _ := readClaudeTerminalOutcome(state.Binding, state.TurnID, state.PromptHash, since, "", false, input)
+		return finished != nil && finished.State == result.State && finished.FinishedMS == result.FinishedMS &&
+			truncate(finished.Summary, 32000) == result.Summary
+	})
+}
+
 func verifyClaudeRecoveryPrefix(state sessionLifecycle, result Result, verify func(io.Reader) bool) bool {
-	if result.State != "failed" || !nativeEvidenceDigest.MatchString(result.StopEvidence) {
+	return result.State == "failed" && verifyClaudeRecoveryTranscriptPrefix(state, result, verify)
+}
+
+// Local receipts can follow the recorded stop without modifying its evidence.
+func verifyClaudeRecoveryTranscriptPrefix(state sessionLifecycle, result Result, verify func(io.Reader) bool) bool {
+	if !nativeEvidenceDigest.MatchString(result.StopEvidence) {
 		return false
 	}
 	binding := state.Binding
@@ -78,7 +97,7 @@ func verifyClaudeRecoveryPrefix(state sessionLifecycle, result Result, verify fu
 		return false
 	}
 	if !validClaudeRecoverySuffix(suffix, binding, state, result.ErrorCode == "CLAUDE_SESSION_INTERRUPTED") &&
-		!boundClaudeRejectionTail(io.NewSectionReader(file, 0, offset), suffix, binding, result.FinishedMS) {
+		!(result.State == "failed" && boundClaudeRejectionTail(io.NewSectionReader(file, 0, offset), suffix, binding, result.FinishedMS)) {
 		return false
 	}
 	after, err := file.Stat()

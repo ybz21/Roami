@@ -9,7 +9,7 @@ import (
 )
 
 func TestClaudeTerminalEvidenceReadsLongProviderHistory(t *testing.T) {
-	binding, path, _, prompt := reportFixture(t)
+	binding, path, launch, prompt := reportFixture(t)
 	since := time.Now().Add(-time.Minute).UnixMilli()
 	records := completionCompanionTrace(binding, prompt, since)
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
@@ -35,11 +35,29 @@ func TestClaudeTerminalEvidenceReadsLongProviderHistory(t *testing.T) {
 		t.Fatal("missing bound terminal outcome after retained history")
 	}
 
+	result.StopEvidence = digest
+	state := sessionLifecycle{Binding: binding, TurnID: "prompt", PromptHash: workspaceHash(prompt), EndedIdle: true}
+	spec := Spec{TimeoutSeconds: 60}
+	receipt := Receipt{DeadlineMS: since + 60_000}
+	if err := encoder.Encode(map[string]any{"type": "cost-state", "sessionId": binding.ProviderID}); err != nil {
+		t.Fatal(err)
+	}
+	if !claudeSuccessfulRecoveryProven(state, launch, spec, receipt, *result) {
+		t.Fatal("recovery lost the completed turn after the large transcript and idle bookkeeping")
+	}
+	mismatch := *result
+	mismatch.FinishedMS++
+	if claudeSuccessfulRecoveryProven(state, launch, spec, receipt, mismatch) {
+		t.Fatal("recovery accepted a different completion time")
+	}
 	if err := encoder.Encode(map[string]any{"type": "user", "promptId": "later", "sessionId": binding.ProviderID}); err != nil {
 		t.Fatal(err)
 	}
 	if result, _, _ := claudeCompletedEvidence(binding, "prompt", workspaceHash(prompt), since); result != nil {
 		t.Fatal("accepted an earlier outcome with a later user input")
+	}
+	if claudeSuccessfulRecoveryProven(state, launch, spec, receipt, *result) {
+		t.Fatal("recovery accepted a later user input")
 	}
 }
 
