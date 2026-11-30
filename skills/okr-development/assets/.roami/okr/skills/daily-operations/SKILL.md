@@ -39,3 +39,17 @@ Main 已开始、成员已执行或发布成功。
 先受控触发核对原 Main 日期槽、turn、原成员 task/revision/run 和独立验收，再核对下一次
 真实定时的 lastRun、结果和 nextRun。脚本不执行 Connector、不冻结内容或发布，不修改任务
 状态、路由和费用；取数与发布由原团队按实际能力和原目标范围执行。
+
+## Main 的受管调用
+
+读取本 Skill 与当前阶段说明时，使用本回合已有的文件读取能力。核对团队状态时，
+使用本轮签名上下文调用 `swarm_status`。把示例中的上下文路径和蜂群 ID 换成本轮绑定值，
+并优先使用本轮给出的 CLI 绝对路径。每次 Bash 运行一条完整命令。
+
+```bash
+roami agent capability call swarm_status --context 'CURRENT_CONTEXT' --call ops-current-status --input '{"swarmId":"BOUND_SWARM_ID"}'
+```
+
+已有操作参数时直接调用。缺少参数定义时，用 `tool_list` 按准确的操作名搜索，
+限制一项结果。不同操作或不同参数用不同的 `--call`。结果未知时，用原请求 ID
+和原参数核对该请求。权限拒绝或上下文失效时，记录实际错误，把尚未执行的工作留给原日程。

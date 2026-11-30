@@ -6,6 +6,7 @@ import json
 import os
 import re
 import subprocess
+import time
 from datetime import datetime
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -39,6 +40,29 @@ def run_cli(arguments):
     if not isinstance(data, dict) or not isinstance(data.get("data"), dict):
         raise CommandFailure("INVALID_CLI_RESPONSE")
     return data["data"]
+
+
+def verify_main(cli, project, conversation):
+    # A scheduler tick can land while the local agent service is reconnecting.
+    for delay in (0, 1, 3):
+        if delay:
+            time.sleep(delay)
+        try:
+            status = cli(["agent", "status"])
+            if status.get("projectGoalDailyWake") is not True:
+                return "GOAL_DAILY_NOT_SUPPORTED"
+            actual = cli(["agent", "identity", "--conversation", conversation])
+        except (CommandFailure, subprocess.TimeoutExpired):
+            continue
+        if (
+            actual.get("kind") != "project_main"
+            or actual.get("projectId") != project
+            or actual.get("conversationId") != conversation
+            or not actual.get("activeBranchId")
+        ):
+            return "PROJECT_MAIN_IDENTITY_MISMATCH"
+        return None
+    return "MAIN_VERIFICATION_UNAVAILABLE"
 
 
 def wake(
@@ -86,33 +110,11 @@ def wake(
         "date": local_date,
         "slot": slot,
     }
-    try:
-        status = cli(["agent", "status"])
-        if status.get("projectGoalDailyWake") is not True:
-            return {
-                **receipt,
-                "state": "blocked",
-                "reason": "GOAL_DAILY_NOT_SUPPORTED",
-                "delivered": False,
-            }
-        actual = cli(["agent", "identity", "--conversation", conversation])
-        if (
-            actual.get("kind") != "project_main"
-            or actual.get("projectId") != project
-            or actual.get("conversationId") != conversation
-            or not actual.get("activeBranchId")
-        ):
-            return {
-                **receipt,
-                "state": "blocked",
-                "reason": "PROJECT_MAIN_IDENTITY_MISMATCH",
-                "delivered": False,
-            }
-    except (CommandFailure, subprocess.TimeoutExpired):
+    if reason := verify_main(cli, project, conversation):
         return {
             **receipt,
             "state": "blocked",
-            "reason": "MAIN_VERIFICATION_UNAVAILABLE",
+            "reason": reason,
             "delivered": False,
         }
     arguments = [

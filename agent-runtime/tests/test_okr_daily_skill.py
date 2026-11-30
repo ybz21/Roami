@@ -105,6 +105,37 @@ def test_wrong_main_stops_before_any_notification(changed):
     assert len(host.calls) == 2
 
 
+@pytest.mark.parametrize("recovers", [True, False])
+def test_main_lookup_retries_transient_errors_before_one_durable_notification(
+    monkeypatch, recovers
+):
+    host = Host()
+    delays = []
+    attempts = []
+    monkeypatch.setattr(waker.time, "sleep", delays.append)
+
+    def cli(args):
+        if args[:2] == ["agent", "identity"]:
+            attempts.append(args)
+            if len(attempts) == 1:
+                raise CommandFailure("CLI_REQUEST_FAILED")
+            if len(attempts) == 2 or not recovers:
+                raise subprocess.TimeoutExpired("roami", 45)
+        return host(args)
+
+    result = invoke(cli)
+    assert delays == [1, 3]
+    assert len(attempts) == 3
+    notifications = [args for args in host.calls if args[:2] == ["swarm", "daily"]]
+    assert len(notifications) == (1 if recovers else 0)
+    if recovers:
+        assert result["state"] == "accepted"
+        assert result["date"] == "2026-11-08"
+    else:
+        assert result["reason"] == "MAIN_VERIFICATION_UNAVAILABLE"
+        assert result["delivered"] is False
+
+
 @pytest.mark.parametrize("error", [CommandFailure(), subprocess.TimeoutExpired("roami", 45)])
 def test_unknown_delivery_keeps_original_date_identity_and_does_not_retry(error):
     host = Host(final=error)
