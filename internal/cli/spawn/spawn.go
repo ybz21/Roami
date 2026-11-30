@@ -52,8 +52,7 @@ func spawnOne(rt runtime.Runtime, group, name, taskType, payload string, ac Agen
 		}
 	}()
 	rt.InjectEnv(sess)
-	_ = rt.Tmux("pipe-pane", "-t", "="+sess+":", "-o", "cat >> '"+rt.LogFile(sess)+"'")
-	_ = os.WriteFile(rt.LogFile(sess), nil, 0o644)
+	_ = rt.StartTerminalLog(sess)
 	RecordAgentSession(rt, sess, ac)
 	if err := rt.WriteTaskMeta(sess, taskType, payload, ac.Workdir, label); err != nil {
 		return false, sess, err

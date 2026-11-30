@@ -5,7 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"path/filepath"
+	"io"
+	"log"
 	"sort"
 	"strings"
 	"sync"
@@ -14,13 +15,15 @@ import (
 
 	"github.com/ybz21/Roami/internal/sessionbackend"
 	"github.com/ybz21/Roami/internal/terminal"
+	"github.com/ybz21/Roami/internal/terminallog"
 )
 
 type Config struct {
-	HostID  string
-	LogsDir string
-	Coord   *CoordDB
-	Backend terminal.TerminalBackend
+	HostID      string
+	LogsDir     string
+	LogMaxBytes func() int64
+	Coord       *CoordDB
+	Backend     terminal.TerminalBackend
 }
 
 type managedSession struct {
@@ -37,10 +40,11 @@ type managedSession struct {
 // Host owns native terminal sessions, windows, split trees, and panes in-process.
 // It implements both SessionBackend and LayoutBackend.
 type Host struct {
-	hostID  string
-	logsDir string
-	coord   *CoordDB
-	backend terminal.TerminalBackend
+	hostID      string
+	logs        terminallog.Writers
+	logMaxBytes func() int64
+	coord       *CoordDB
+	backend     terminal.TerminalBackend
 
 	mu       sync.RWMutex
 	sessions map[string]*managedSession
@@ -63,11 +67,12 @@ func NewHost(cfg Config) *Host {
 		id = fmt.Sprintf("host-%d", time.Now().UnixNano())
 	}
 	return &Host{
-		hostID:   id,
-		logsDir:  cfg.LogsDir,
-		coord:    cfg.Coord,
-		backend:  b,
-		sessions: make(map[string]*managedSession),
+		hostID:      id,
+		logs:        terminallog.Writers{Dir: cfg.LogsDir},
+		logMaxBytes: cfg.LogMaxBytes,
+		coord:       cfg.Coord,
+		backend:     b,
+		sessions:    make(map[string]*managedSession),
 	}
 }
 
@@ -275,9 +280,16 @@ func (h *Host) spawnPane(ctx context.Context, sessionID, paneID string, spec ter
 	if insp, ok := h.backend.(terminal.ProcessInspector); ok {
 		procID, _ = insp.ProcessIdentity(term.PID())
 	}
-	logPath := ""
-	if h.logsDir != "" {
-		logPath = filepath.Join(h.logsDir, sessionID+".log")
+	var outputLog io.WriteCloser
+	if h.logs.Dir != "" {
+		maxBytes := terminallog.DefaultMaxBytes
+		if h.logMaxBytes != nil {
+			maxBytes = h.logMaxBytes()
+		}
+		outputLog, err = h.logs.Open(sessionID, maxBytes)
+		if err != nil {
+			log.Printf("roami-term: open output log for %s: %v", sessionID, err)
+		}
 	}
 	cols, rows := spec.Cols, spec.Rows
 	if cols == 0 {
@@ -286,7 +298,7 @@ func (h *Host) spawnPane(ctx context.Context, sessionID, paneID string, spec ter
 	if rows == 0 {
 		rows = terminal.DefaultRows
 	}
-	return newManagedPane(sessionID, paneID, int64(h.seq.Add(1)), term, procID, spec.Cwd, logPath, cols, rows), nil
+	return newManagedPane(sessionID, paneID, int64(h.seq.Add(1)), term, procID, spec.Cwd, outputLog, cols, rows), nil
 }
 
 func (h *Host) activePaneLocked(s *managedSession) (*sessionbackend.Window, *managedPane) {

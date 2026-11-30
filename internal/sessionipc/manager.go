@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -19,6 +20,7 @@ import (
 type Manager struct {
 	instanceRoot string
 	termBin      string
+	configPath   string
 	hostEnv      []string
 	paneEnv      []string
 
@@ -26,7 +28,7 @@ type Manager struct {
 	clients map[string]*Client
 }
 
-func NewManager(instanceRoot, termBin string, omitHostEnv ...string) *Manager {
+func NewManager(instanceRoot, termBin, configPath string, omitHostEnv ...string) *Manager {
 	var hostEnv []string
 	var paneEnv []string
 	if len(omitHostEnv) > 0 {
@@ -44,6 +46,7 @@ func NewManager(instanceRoot, termBin string, omitHostEnv ...string) *Manager {
 	return &Manager{
 		instanceRoot: instanceRoot,
 		termBin:      termBin,
+		configPath:   configPath,
 		hostEnv:      hostEnv,
 		paneEnv:      paneEnv,
 		clients:      make(map[string]*Client),
@@ -97,7 +100,12 @@ func (m *Manager) ConnectActive(ctx context.Context) (*Client, sessioncoord.Host
 	}
 
 	hostID := fmt.Sprintf("host-%d-%d", os.Getpid(), time.Now().UnixMilli())
-	if _, err := spawnDetached(m.termBin, m.hostEnv, "--instance-root", m.instanceRoot, "--host-id", hostID, "--activate=false"); err != nil {
+	cmd := exec.Command(m.termBin, "--instance-root", m.instanceRoot, "--host-id", hostID, "--activate=false")
+	cmd.Env = m.hostEnv
+	if m.configPath != "" {
+		cmd.Env = append(cmd.Environ(), "ROAMI_CONFIG="+m.configPath)
+	}
+	if _, err := spawnDetached(cmd); err != nil {
 		return nil, ptr, err
 	}
 	descPath := filepath.Join(m.instanceRoot, "hosts", hostID+".json")

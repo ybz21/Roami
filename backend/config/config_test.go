@@ -126,3 +126,26 @@ func TestICEServersFromEnv(t *testing.T) {
 		t.Errorf("环境变量多台解析失败：%v", c.Web.P2PICEServers)
 	}
 }
+
+func TestTerminalLogPolicy(t *testing.T) {
+	cfg, err := Parse([]byte("storage:\n  database_dir: database\n"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Storage.RetentionDays != 3 || cfg.Storage.MaxBytes() != 10<<20 {
+		t.Fatalf("unexpected defaults: %+v", cfg.Storage)
+	}
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("storage:\n  terminal_log_retention_days: 0\n  terminal_log_max_file_mib: 4\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	policy, err := ReadTerminalLogPolicy(path)
+	if err != nil || policy.RetentionDays != 0 || policy.MaxBytes() != 4<<20 {
+		t.Fatalf("custom policy: %+v (%v)", policy, err)
+	}
+	for _, line := range []string{"terminal_log_retention_days: -1", "terminal_log_max_file_mib: 0"} {
+		if _, err = Parse([]byte("storage:\n  "+line+"\n"), ""); err == nil {
+			t.Fatalf("accepted invalid policy %q", line)
+		}
+	}
+}

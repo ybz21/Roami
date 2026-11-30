@@ -13,9 +13,11 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ybz21/Roami/backend/config"
 	"github.com/ybz21/Roami/internal/sessionhost"
 	"github.com/ybz21/Roami/internal/sessionipc"
 	"github.com/ybz21/Roami/internal/terminal"
+	"github.com/ybz21/Roami/internal/terminallog"
 	"github.com/ybz21/Roami/internal/tmuxruntime"
 )
 
@@ -62,9 +64,24 @@ func main() {
 		procID, _ = insp.ProcessIdentity(os.Getpid())
 	}
 
+	configPath := filepath.Join(root, "config.yaml")
+	for _, key := range []string{"ROAMI_CONFIG", "ROAM_CONFIG", "ROAMI_HOME", "ROAM_HOME", "TTMUX_HOME"} {
+		if os.Getenv(key) != "" {
+			configPath = config.ResolvePath()
+			break
+		}
+	}
 	host := sessionhost.NewHost(sessionhost.Config{
 		HostID:  id,
 		LogsDir: logs,
+		LogMaxBytes: func() int64 {
+			policy, err := config.ReadTerminalLogPolicy(configPath)
+			if err != nil {
+				log.Printf("roami-term: read terminal log policy: %v", err)
+				return terminallog.DefaultMaxBytes
+			}
+			return policy.MaxBytes()
+		},
 		Coord:   coord,
 		Backend: backend,
 	})

@@ -150,7 +150,7 @@ func (s Service) SelectClaudeModel(ctx context.Context, spec ModelSelectionSpec)
 		if prior.ModelSelectionSpec != spec {
 			return ClaudeModelSelection{}, fmt.Errorf("SESSION_MODEL_SELECTION_KEY_CONFLICT")
 		}
-		return *prior, writeJSON(receiptPath, prior)
+		return *prior, s.writeExecutionReceipt(dir, prior)
 	}
 	start := state.ModelSelection == nil
 	if start {
@@ -232,7 +232,7 @@ func (s Service) SelectClaudeModel(ctx context.Context, spec ModelSelectionSpec)
 	if err = writeJSON(statePath, state); err != nil {
 		return ClaudeModelSelection{}, err
 	}
-	return prior, writeJSON(receiptPath, prior)
+	return prior, s.writeExecutionReceipt(dir, prior)
 }
 
 func clearUnchangedModelSelection(path string, state sessionLifecycle, spec ModelSelectionSpec) error {

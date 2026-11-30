@@ -124,7 +124,7 @@ func (s Service) restoreProviderSession(ctx context.Context, dir string, spec Sp
 		State: "starting", Workspace: &workspace, DeadlineMS: executionDeadline(spec.TimeoutSeconds),
 		RecoveredFrom: spec.ResumeFrom,
 	}
-	if err := writeJSON(filepath.Join(dir, "receipt.json"), receipt); err != nil {
+	if err := s.writeExecutionReceipt(dir, receipt); err != nil {
 		return Status{}, err
 	}
 	return s.startExecutionSession(ctx, dir, spec, receipt)

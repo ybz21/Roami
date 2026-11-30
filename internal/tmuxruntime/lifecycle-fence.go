@@ -52,6 +52,10 @@ func (r Runtime) InputLease(target string) (func(), error) {
 	return r.inputLease(target, true)
 }
 
+func (r Runtime) RevivalLease(name string) (func(), error) {
+	return r.inputLease(name, false)
+}
+
 func (r Runtime) inputLease(target string, shared bool) (func(), error) {
 	if r.HomeDir == "" {
 		return func() {}, nil

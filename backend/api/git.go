@@ -382,9 +382,7 @@ func (a *API) GitInitialize(c *gin.Context) {
 		wtErr(c, err)
 		return
 	}
-	projRespMu.Lock()
-	projResp = nil
-	projRespMu.Unlock()
+	a.projectList.invalidate()
 	c.JSON(http.StatusOK, gin.H{"data": state})
 }
 

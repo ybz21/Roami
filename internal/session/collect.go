@@ -302,7 +302,6 @@ func appendDormant(sessions []sessionInfo, meta *sessmeta.Store, exclude map[str
 		if live[r.Session] || exclude[r.Session] {
 			continue
 		}
-		dir := r.Dir()
 		sessions = append(sessions, sessionInfo{
 			Name:         r.Session,
 			Label:        r.DisplayLabel(),
@@ -313,7 +312,7 @@ func appendDormant(sessions []sessionInfo, meta *sessmeta.Store, exclude map[str
 			Agent:        r.AgentKind,
 			// 能不能接回对话，由那一型自己说了算——别在这里硬判 kind。
 			Resumable: agent.ResumeCommandFor(r.AgentKind, r.AgentUUID) != "",
-			Dir:       dir,
+			Dir:       r.RecoveryPath,
 			Repo:      r.RepoRoot,
 			CreatedBy: r.CreatedBy,
 			Parent:    r.Parent,

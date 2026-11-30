@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ybz21/Roami/internal/agentstartup"
 	metadb "github.com/ybz21/Roami/internal/storage"
 )
 
@@ -36,6 +37,9 @@ func isolateTestStorage(t *testing.T, root string) {
 }
 
 func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == agentstartup.CommandName {
+		os.Exit(agentstartup.RunAntigravity(os.Args[2:]))
+	}
 	if os.Getenv("ROAMI_API_TEST_ISOLATED") == "1" {
 		os.Exit(m.Run())
 	}

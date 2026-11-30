@@ -48,6 +48,35 @@ func TestRegisteredNonGitProjectRepairsIncidentalLauncherHome(t *testing.T) {
 	}
 }
 
+func TestAnnotationsKeepDormantSessionsAcrossEpochs(t *testing.T) {
+	root, dormantHome, liveHome := t.TempDir(), t.TempDir(), t.TempDir()
+	db, err := storage.Open(root, storage.Options{DataDir: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = storage.Discard(db.Path()) })
+	_, err = db.Exec(`INSERT INTO sessions(id,status,died_reason,died_at,tmux_epoch,home_dir)
+		VALUES ('older','dead','host-restart','2026-07-01T00:00:00Z','1',?),
+		       ('latest','dead','host-restart','2026-07-02T00:00:00Z','2',?),
+		       ('missing','dead','host-restart','2026-07-02T00:00:00Z','2',?)`,
+		dormantHome, dormantHome, filepath.Join(root, "missing"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	panes := fakeTmux(t)
+	setPanes(t, panes, "$1\tlatest\t1\t"+liveHome+"\n")
+	annotations := New(root, metadb.NewLocal(db)).Annotations(context.Background())
+	if got := annotations["older"]; got == nil || !got.Dormant || got.Home != canonical(dormantHome) {
+		t.Fatalf("older restart lost project attribution: %+v", got)
+	}
+	if got := annotations["latest"]; got == nil || got.Dormant || got.Home != canonical(liveHome) {
+		t.Fatalf("stale dormant row overrode the live observation: %+v", got)
+	}
+	if annotations["missing"] != nil {
+		t.Fatal("missing directory unexpectedly has a project annotation")
+	}
+}
+
 // fakeTmux 装一个假 tmux：list-panes 的输出从 panesFile 读，测试中途改文件即可
 // 模拟「用户在会话里 cd 走了」/「会话没了」。display-message 也走同一份数据，
 // 让 resolveSessionID 能按名字查到 id。返回 panesFile 路径。
