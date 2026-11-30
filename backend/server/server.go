@@ -270,6 +270,7 @@ func New(cfg Config) *gin.Engine {
 		g.POST("/sessions/:name/resume", h.SessionResume)
 		g.DELETE("/sessions/:name", h.KillSession)
 		g.GET("/sessions/:name/capture", h.Capture)
+		g.GET("/sessions/:name/logs", hub.LogTail)
 		g.POST("/sessions/:name/keys", h.Keys)                       // 注入原始按键（响应 TUI 选择框）
 		g.POST("/sessions/:name/type", h.SessionType)                // 字面量打字进 pane（终端页语音回填）
 		g.GET("/sessions/:name/cwd", h.SessionCwd)                   // 会话工作目录（文件侧栏定位）

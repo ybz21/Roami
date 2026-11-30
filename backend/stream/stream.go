@@ -10,12 +10,14 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
 	"github.com/ybz21/Roami/backend/ttmux"
+	"github.com/ybz21/Roami/internal/terminallog"
 )
 
 type Hub struct {
@@ -79,6 +81,30 @@ func (h *Hub) Status(c *gin.Context) {
 	}
 }
 
+// LogTail returns a bounded snapshot of the latest persisted output.
+func (h *Hub) LogTail(c *gin.Context) {
+	name := c.Param("name")
+	if name == "" || strings.ContainsAny(name, "/\\:\x00") {
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "INVALID_SESSION_NAME"}})
+		return
+	}
+	lines, err := strconv.Atoi(c.DefaultQuery("lines", "200"))
+	if err != nil || lines < 1 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "INVALID_LINE_COUNT"}})
+		return
+	}
+	data, err := terminallog.Tail(filepath.Join(h.logsDir, name+".log"), lines)
+	if os.IsNotExist(err) {
+		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "SESSION_LOG_NOT_FOUND"}})
+		return
+	}
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "SESSION_LOG_UNAVAILABLE"}})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": string(data)})
+}
+
 // Logs WebSocket：tail -f 指定会话日志
 func (h *Hub) Logs(c *gin.Context) {
 	name := c.Param("name")
@@ -89,12 +115,16 @@ func (h *Hub) Logs(c *gin.Context) {
 	defer conn.Close()
 
 	path := filepath.Join(h.logsDir, name+".log")
-	f, err := os.Open(path)
+	f, err := terminallog.OpenSegment(path)
 	if err != nil {
 		conn.WriteMessage(websocket.TextMessage, []byte("[无日志: "+name+"]"))
 		return
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
+	opened, err := f.Stat()
+	if err != nil {
+		return
+	}
 
 	// 读取端用于探测客户端断开
 	closed := make(chan struct{})
@@ -121,6 +151,31 @@ func (h *Hub) Logs(c *gin.Context) {
 			}
 		}
 		if err == io.EOF {
+			current, err := os.Stat(path)
+			if err != nil {
+				return
+			}
+			if !os.SameFile(opened, current) {
+				offset, err := f.Seek(0, io.SeekCurrent)
+				if err != nil {
+					return
+				}
+				if st, err := f.Stat(); err == nil && st.Size() > offset {
+					continue
+				}
+				next, err := terminallog.OpenSegment(path)
+				if err != nil {
+					return
+				}
+				_ = f.Close()
+				f = next
+				opened, err = f.Stat()
+				if err != nil {
+					return
+				}
+				reader.Reset(f)
+				continue
+			}
 			time.Sleep(400 * time.Millisecond)
 		} else if err != nil {
 			return

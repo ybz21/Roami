@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	metadb "github.com/ybz21/Roami/internal/storage"
 	"io"
 	"os"
 	"os/exec"
@@ -13,6 +12,9 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	metadb "github.com/ybz21/Roami/internal/storage"
+	"github.com/ybz21/Roami/internal/terminallog"
 )
 
 type Runtime struct {
@@ -486,7 +488,7 @@ func (r Runtime) ReadCapture(name string, lines string) (string, error) {
 	log := filepath.Join(r.LogsDir, name+".log")
 	lineCount := 200
 	_, _ = fmt.Sscanf(lines, "%d", &lineCount)
-	b, err := tailFile(log, lineCount)
+	b, err := terminallog.Tail(log, lineCount)
 	if err != nil {
 		return "", fmt.Errorf("session not found and no log: %s", name)
 	}

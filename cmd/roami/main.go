@@ -175,6 +175,7 @@ func main() {
 	var r *gin.Engine
 	stopBrowserRecovery := func() {}
 	stopAgent := func() {}
+	stopLogCleanup := func() {}
 	if conf.Cluster.Mode == "hub" {
 		log.Printf("以「中心」模式启动（只做入口 + 机器注册表 + 控制台，不跑本机业务）")
 		r = server.NewHub(cfg)
@@ -206,6 +207,8 @@ func main() {
 		}
 		defer stopAgent()
 		r = server.New(cfg)
+		stopLogCleanup = startTerminalLogCleanup(conf.Storage, nativeBackend)
+		defer stopLogCleanup()
 		stopBrowserRecovery = browser.StartRecovery(context.Background())
 		go maintainPluginDaemon(context.Background(), bin, 15*time.Second)
 		if cl != nil {
@@ -222,6 +225,7 @@ func main() {
 	go func() {
 		<-sig
 		server.Close(r)
+		stopLogCleanup()
 		stopBrowserRecovery()
 		stopAgent()
 		browser.Shutdown()
