@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"sync/atomic"
 	"testing"
 
@@ -82,7 +83,8 @@ func TestContextRouteRefreshLoadsNestedCandidateWindowsFromColdGateway(t *testin
 	if floor := window("?free=true"); floor != 0 || requests.Load() != 0 {
 		t.Fatalf("ordinary read on cold gateway: window=%d requests=%d", floor, requests.Load())
 	}
-	query := "?free=true&contextRoute=pool&contextRoute=pool&contextRoute=unconfigured"
+	id := h.Catalog.value.identity.Prefix + "/pool/pool"
+	query := "?free=true&enabled=true&route=" + url.QueryEscape(id) + "&contextRoute=" + url.QueryEscape(id) + "&contextRoute=pool&contextRoute=unconfigured"
 	for range 2 {
 		if floor := window(query); floor != 262144 {
 			t.Fatalf("selected route window: got %d, want 262144", floor)

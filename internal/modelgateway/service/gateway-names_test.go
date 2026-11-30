@@ -42,6 +42,9 @@ func TestGatewayPublishesAndRoutesSourceQualifiedModelIDs(t *testing.T) {
 		t.Fatal(err)
 	}
 	firstID, secondID := firstKey+"/"+upstreamModel, secondKey+"/"+upstreamModel
+	prefix := s.value.identity.Prefix
+	firstPublished, secondPublished := prefix+"/source/"+firstID, prefix+"/source/"+secondID
+	duplicatePublished, poolPublished := prefix+"/route/"+duplicate.ID, prefix+"/pool/"+pool.ID
 	if got := s.view(ctx).QualifiedModelIDs; !maps.Equal(got, map[string]string{"coding-main": firstID, other.ID: secondID}) {
 		t.Fatalf("wrong management model IDs: %v", got)
 	}
@@ -66,9 +69,9 @@ func TestGatewayPublishesAndRoutesSourceQualifiedModelIDs(t *testing.T) {
 			t.Fatalf("%s discovery: got %v, want %v", kind, got, want)
 		}
 	}
-	list("/v1/models", "roami", []string{firstID, secondID, duplicate.ID, pool.ID})
-	list("/v1/models?client_version=1", "codex", []string{firstID, secondID, duplicate.ID, pool.ID})
-	list("/v1/models", "claude", []string{claudeModelPrefix + firstID, claudeModelPrefix + secondID, claudeModelPrefix + duplicate.ID, claudeModelPrefix + pool.ID})
+	list("/v1/models", "roami", []string{firstPublished, secondPublished, duplicatePublished, poolPublished})
+	list("/v1/models?client_version=1", "codex", []string{firstPublished, secondPublished, duplicatePublished, poolPublished})
+	list("/v1/models", "claude", []string{claudeModelPrefix + firstPublished, claudeModelPrefix + secondPublished, claudeModelPrefix + duplicatePublished, claudeModelPrefix + poolPublished})
 	call := func(name, wantPath string) {
 		t.Helper()
 		body := fmt.Sprintf(`{"model":%q,"messages":[{"role":"user","content":"hi"}]}`, name)
@@ -80,17 +83,20 @@ func TestGatewayPublishesAndRoutesSourceQualifiedModelIDs(t *testing.T) {
 	call(firstID, "/first")
 	call(secondID, "/second")
 	call("coding-main", "/first")
+	call(firstPublished, "/first")
+	call(secondPublished, "/second")
+	call(duplicatePublished, "/first")
 
 	next = s.snapshot()
 	next.Models[1].GatewayAlias = "backup-alias"
 	if err := s.update(ctx, next); err != nil {
 		t.Fatal(err)
 	}
-	list("/v1/models", "roami", []string{firstID, "backup-alias", duplicate.ID, pool.ID})
+	list("/v1/models", "roami", []string{firstPublished, secondPublished, duplicatePublished, poolPublished})
 	call("backup-alias", "/second")
 	call(secondID, "/second")
 
-	saveNodeModels(t, h.state, map[string]any{"connection": map[string]string{"baseUrl": s.baseURL + "/v1"}, "main": map[string]string{"model": firstID}})
+	saveNodeModels(t, h.state, map[string]any{"connection": map[string]string{"baseUrl": s.baseURL + "/v1"}, "main": map[string]string{"model": firstPublished}})
 	if view := s.view(ctx); view.DefaultModel != "coding-main" || view.RoamiModels["main"] != "coding-main" || len(view.Uses["coding-main"]) != 1 {
 		t.Fatalf("qualified binding did not resolve to the saved route: %+v", view.Uses)
 	}
@@ -101,4 +107,13 @@ func TestGatewayPublishesAndRoutesSourceQualifiedModelIDs(t *testing.T) {
 		t.Fatalf("renamed a source key in use: %v", err)
 	}
 	call(firstID, "/first")
+	next = s.snapshot()
+	next.Models[0], next.Models[2] = next.Models[2], next.Models[0]
+	if err := s.update(ctx, next); err != nil {
+		t.Fatal(err)
+	}
+	list("/v1/models", "roami", []string{duplicatePublished, secondPublished, firstPublished, poolPublished})
+	if owner := s.value.findGatewayModel(firstPublished); owner == nil || owner.ID != "coding-main" {
+		t.Fatal("reordering duplicate routes changed the owner of the advertised ID")
+	}
 }

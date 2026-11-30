@@ -3,9 +3,9 @@ package service
 import (
 	"context"
 	"net/http"
+	"slices"
 	"strings"
 
-	modelcatalog "github.com/ybz21/Roami/internal/modelgateway/catalog"
 	"github.com/ybz21/Roami/internal/modelgateway/httpapi"
 )
 
@@ -36,12 +36,13 @@ func (h *Handler) servePublicModels(w http.ResponseWriter, r *http.Request, exte
 	if externalOnly && (!s.value.LANEnabled || kind != "external") {
 		kind = ""
 	}
-	snapshot := s.snapshot()
-	s.mu.Unlock()
 	if kind == "" {
+		s.mu.Unlock()
 		httpapi.Reject(w, 401, "MODEL_GATEWAY_UNAUTHORIZED")
 		return
 	}
+	snapshot := s.snapshot()
+	s.mu.Unlock()
 	if path, scoped := strings.CutPrefix(r.URL.Path, httpapi.ClaudeFreeOnlyPath+"/"); scoped {
 		if kind != "claude" {
 			httpapi.Reject(w, 404, "MODEL_GATEWAY_ROUTE_NOT_FOUND")
@@ -51,27 +52,11 @@ func (h *Handler) servePublicModels(w http.ResponseWriter, r *http.Request, exte
 		r.URL.Path, r.URL.RawPath = "/"+path, ""
 	}
 	if r.Method == "GET" && r.URL.Path == "/v1/models" {
-		if kind == "codex" && r.URL.Query().Get("client_version") != "" {
-			httpapi.WriteJSON(w, 200, codexModelCatalog(s.modelOptions(snapshot)))
-			return
-		}
-		data := []map[string]any{}
-		if kind != "claude" && catalogProtocol(kind, "openai-completions") && s.defaultModel(snapshot) != nil {
-			data = append(data, map[string]any{"id": gatewayDefaultModel, "type": "model", "object": "model", "display_name": "Roami Default", "owned_by": "roami"})
-		}
-		hidden := modelcatalog.HiddenGatewayMembers(snapshot.Models)
-		names := snapshot.gatewayNames()
-		for _, m := range snapshot.Models {
-			if (m.Aggregate && !m.IsEnabled()) || m.HiddenAtGateway(hidden) {
-				continue
-			}
-			id := names.publicName(m)
-			if kind == "claude" {
-				id = claudeModelPrefix + id
-			}
-			data = append(data, map[string]any{"id": id, "type": "model", "object": "model", "display_name": m.Name, "owned_by": "roami"})
-		}
-		httpapi.WriteJSON(w, 200, map[string]any{"object": "list", "data": data, "has_more": false})
+		s.writeGatewayDiscovery(w, snapshot, kind, kind == "codex" && r.URL.Query().Get("client_version") != "", "")
+		return
+	}
+	if id, found := strings.CutPrefix(r.URL.Path, "/v1/model/"); found && id != "" && kind != "claude" && r.Method == "GET" {
+		s.writeGatewayDiscovery(w, snapshot, kind, false, id)
 		return
 	}
 	protocol := ""
@@ -87,7 +72,7 @@ func (h *Handler) servePublicModels(w http.ResponseWriter, r *http.Request, exte
 		httpapi.Reject(w, 404, "MODEL_GATEWAY_ROUTE_NOT_FOUND")
 		return
 	}
-	if kind == "codex" && protocol != "openai-responses" || kind == "claude" && protocol != "anthropic-messages" || kind == "roami" && protocol != "openai-completions" {
+	if !slices.Contains(gatewayClientProtocols(kind), protocol) {
 		httpapi.Reject(w, 400, "INVALID_MODEL_PROTOCOL")
 		return
 	}

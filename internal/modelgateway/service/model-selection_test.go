@@ -131,7 +131,7 @@ func TestSelectedNativeModelUsesFreeRoutesWithoutChangingDefaults(t *testing.T) 
 	}
 	call := func(identity string, freeOnly bool) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
-		body := `{"model":"pool","messages":[{"role":"user","content":"hello"}]}`
+		body := `{"model":"` + s.value.identity.Prefix + `/pool/pool","messages":[{"role":"user","content":"hello"}]}`
 		if freeOnly {
 			body = `{"roami_free_only":true,` + body[1:]
 		}

@@ -11,10 +11,13 @@ func (c ModelCatalog) catalogModelID(kind, id string) string {
 		if trimmed, suffix := strings.CutSuffix(name, "[1m]"); suffix && c.findGatewayModel(name) == nil {
 			name = trimmed
 		}
-		if name != id && name != gatewayDefaultModel && c.findGatewayModel(name) == nil && c.findGatewayModel(id) != nil {
+		if name != id && name != gatewayDefaultModel && name != c.identity.defaultName() && c.findGatewayModel(name) == nil && c.findGatewayModel(id) != nil {
 			return id
 		}
-		return name
+		id = name
+	}
+	if id == c.identity.defaultName() {
+		return gatewayDefaultModel
 	}
 	return id
 }

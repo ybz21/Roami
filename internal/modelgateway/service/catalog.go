@@ -25,6 +25,8 @@ type ModelCandidate = modelcatalog.ModelCandidate
 type CatalogModel = modelcatalog.CatalogModel
 
 type ModelCatalog struct {
+	identity          gatewayIdentity
+	labels            gatewayLabels
 	Revision          string                   `json:"revision"`
 	Sources           []ModelSource            `json:"sources"`
 	Models            []CatalogModel           `json:"models"`
@@ -52,6 +54,7 @@ type catalogDisk struct {
 	AccessKeys  []gatewayAccessKey       `json:"accessKeys,omitempty"`
 	RolesBackup map[string]any           `json:"rolesBackup,omitempty"`
 	AgentKeys   map[string]agentKeyState `json:"agentKeys,omitempty"`
+	Labels      gatewayLabels            `json:"gatewayLabels,omitempty"`
 }
 type CatalogStore struct {
 	directory      map[string]sourceDirectoryEntry
@@ -260,15 +263,16 @@ func (s *CatalogStore) update(ctx context.Context, v ModelCatalog) error {
 		return err
 	}
 	uses, known := s.references(ctx)
+	v.identity = s.value.identity
+	v.labels = s.value.labels
 	previousNames, nextNames := s.value.gatewayNames(), v.gatewayNames()
 	for _, old := range s.value.Models {
-		for _, id := range append([]string{old.ID}, old.AdditionalGatewayNames()...) {
-			if modelcatalog.FindModel(v.Models, id) == nil && (!known || len(uses[id]) > 0) {
-				return errors.New("MODEL_CATALOG_IN_USE")
+		for _, id := range append([]string{old.ID}, previousNames.additionalNames(old)...) {
+			if known && len(uses[id]) == 0 {
+				continue
 			}
-		}
-		if name := previousNames.qualified[old.ID]; name != "" && (!known || len(uses[name]) > 0) {
-			if i, ok := nextNames.owners[name]; !ok || !v.Models[i].MatchesGatewayName(old.ID) {
+			next := nextNames.find(v.Models, id)
+			if next == nil || !next.MatchesGatewayName(old.ID) {
 				return errors.New("MODEL_CATALOG_IN_USE")
 			}
 		}
