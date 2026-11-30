@@ -52,7 +52,15 @@ func (h *Handler) servePublicModels(w http.ResponseWriter, r *http.Request, exte
 		r.URL.Path, r.URL.RawPath = "/"+path, ""
 	}
 	if r.Method == "GET" && r.URL.Path == "/v1/models" {
-		s.writeGatewayDiscovery(w, snapshot, kind, kind == "codex" && r.URL.Query().Get("client_version") != "", "")
+		if kind != "external" && kind != "claude" {
+			if kind == "codex" && r.URL.Query().Get("client_version") != "" {
+				s.writeGatewayDiscovery(w, snapshot, kind, true, "")
+			} else {
+				s.writeNativeModelList(w, snapshot, kind)
+			}
+			return
+		}
+		s.writeGatewayDiscovery(w, snapshot, kind, false, "")
 		return
 	}
 	if id, found := strings.CutPrefix(r.URL.Path, "/v1/model/"); found && id != "" && kind != "claude" && r.Method == "GET" {

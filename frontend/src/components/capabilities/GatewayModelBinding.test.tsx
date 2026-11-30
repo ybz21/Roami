@@ -40,6 +40,18 @@ it('marks a matching gateway profile as applied', async () => {
   expect(screen.queryByText('hub.directConnection')).toBeNull()
   expect(screen.getByText('hub.gatewayCurrent')).toBeTruthy()
 })
+it.each(['pi', 'opencode'] as const)('recognizes a published model ID already applied to %s', async kind => {
+  const publishedModelIds = { 'model-a': 'roami.gateway/rack-03/compute-01/inference/route/coding-main', 'model-b': 'roami.gateway/rack-03/compute-01/inference/route/model-b' }
+  const profile = {
+    ...view.profiles[0],
+    models: models.map(model => ({ id: publishedModelIds[model.id as keyof typeof publishedModelIds], name: model.name })),
+  }
+  vi.mocked(api).mockResolvedValue({ data: { ...catalog, publishedModelIds } })
+  render(<App><GatewayModelBinding kind={kind} view={{ ...view, activeId: 'active', profiles: [profile], current: { model: publishedModelIds['model-a'] } }} onChanged={async () => {}} /></App>)
+  await screen.findByText('Model a', { selector: '.ant-select-selection-item' })
+  expect((screen.getByRole('button', { name: 'capabilities.models.applied' }) as HTMLButtonElement).disabled).toBe(true)
+  expect(screen.queryByText('hub.gatewayCatalogChanged')).toBeNull()
+})
 it.each(['upstream-a', 'model-a'])('does not match a direct preset to a different protocol or a gateway alias: %s', async model => {
   mount({ ...view, profiles: [{ ...view.profiles[0], baseUrl: sources[0].baseUrl, protocol: 'openai-completions', model }], current: { provider: 'Native preset', model } })
   await waitFor(() => expect(api).toHaveBeenCalledWith('GET', '/agent/model-gateway/catalog', undefined, expect.anything()))

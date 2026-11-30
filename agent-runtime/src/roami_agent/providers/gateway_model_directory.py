@@ -41,7 +41,8 @@ async def require_gateway_model(socket, model, *, allow_metered):
         (
             item
             for item in entries
-            if isinstance(item, dict) and model in (item.get("id"), item.get("gatewayModelId"))
+            if isinstance(item, dict)
+            and model in (item.get("id"), item.get("gatewayModelId"), item.get("gatewayAlias"))
         ),
         {},
     )

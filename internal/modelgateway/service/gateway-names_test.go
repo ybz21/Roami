@@ -48,6 +48,9 @@ func TestGatewayPublishesAndRoutesSourceQualifiedModelIDs(t *testing.T) {
 	if got := s.view(ctx).QualifiedModelIDs; !maps.Equal(got, map[string]string{"coding-main": firstID, other.ID: secondID}) {
 		t.Fatalf("wrong management model IDs: %v", got)
 	}
+	if got := s.view(ctx).PublishedModelIDs; got["coding-main"] != firstPublished || got[other.ID] != secondPublished {
+		t.Fatalf("wrong published model IDs: %v", got)
+	}
 	list := func(path, kind string, want []string) {
 		t.Helper()
 		w := requestWithKey(h, s.credential(kind), path, "")
@@ -115,5 +118,22 @@ func TestGatewayPublishesAndRoutesSourceQualifiedModelIDs(t *testing.T) {
 	list("/v1/models", "roami", []string{duplicatePublished, secondPublished, firstPublished, poolPublished})
 	if owner := s.value.findGatewayModel(firstPublished); owner == nil || owner.ID != "coding-main" {
 		t.Fatal("reordering duplicate routes changed the owner of the advertised ID")
+	}
+}
+
+func TestPublicationLabelsForgetDeletedDirectOwner(t *testing.T) {
+	key := "upstream"
+	source := ModelSource{ID: "source-id", Name: "Source", SourceKey: &key}
+	candidate := ModelCandidate{SourceID: source.ID, Model: "vendor/model"}
+	removed := CatalogModel{ID: "removed", Name: "Removed", Protocol: "openai-completions", Candidates: []ModelCandidate{candidate}}
+	survivor := CatalogModel{ID: "survivor", Name: "Survivor", Protocol: "openai-completions", Candidates: []ModelCandidate{candidate}}
+	catalog := ModelCatalog{Sources: []ModelSource{source}, Models: []CatalogModel{survivor}, labels: gatewayLabels{DirectOwners: map[string]string{candidate.Identity(): removed.ID}}}
+	labels := catalog.publicationLabels()
+	if labels.DirectOwners[candidate.Identity()] != survivor.ID {
+		t.Fatalf("stale direct owner survived deletion: %v", labels.DirectOwners)
+	}
+	catalog.labels = labels
+	if got := catalog.gatewayNames().published[survivor.ID]; got.ID == "" || !strings.Contains(got.ID, "/source/upstream/vendor/model") {
+		t.Fatalf("surviving route did not regain its source ID: %+v", got)
 	}
 }

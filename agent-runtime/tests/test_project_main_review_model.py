@@ -45,6 +45,27 @@ async def test_review_model_lookup_accepts_qualified_gateway_id(monkeypatch):
         await require_gateway_model("fixture", qualified, allow_metered=False)
 
 
+async def test_review_model_lookup_accepts_gateway_alias(monkeypatch):
+    alias = "team-review"
+    record = {
+        "id": "internal-route",
+        "gatewayAlias": alias,
+        "enabled": True,
+        "configured": True,
+        "pricing": "confirmed-free",
+    }
+
+    def directory(request):
+        assert request.url.params["route"] == alias
+        return httpx.Response(200, json={"data": {"models": [record]}})
+
+    monkeypatch.setattr(
+        "roami_agent.providers.gateway_model_directory.httpx.AsyncHTTPTransport",
+        lambda **_: httpx.MockTransport(directory),
+    )
+    await require_gateway_model("fixture", alias, allow_metered=False)
+
+
 async def test_review_route_can_change_before_a_queued_turn_starts(wake_runtime, monkeypatch):
     runtime, main, launch, _, _ = await setup_main(wake_runtime, monkeypatch)
     await runtime.main_executions.configure("alice", main["id"], launch)

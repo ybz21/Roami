@@ -25,25 +25,27 @@ type ModelCandidate = modelcatalog.ModelCandidate
 type CatalogModel = modelcatalog.CatalogModel
 
 type ModelCatalog struct {
-	identity          gatewayIdentity
-	labels            gatewayLabels
-	Revision          string                   `json:"revision"`
-	Sources           []ModelSource            `json:"sources"`
-	Models            []CatalogModel           `json:"models"`
-	Drafts            []CatalogModel           `json:"drafts"`
-	BaseURL           string                   `json:"baseUrl,omitempty"`
-	Uses              map[string][]string      `json:"uses"`
-	Port              int                      `json:"-"`
-	LANEnabled        bool                     `json:"-"`
-	Token             string                   `json:"-"`
-	AccessKey         gatewayAccessKey         `json:"-"`
-	AccessKeys        []gatewayAccessKey       `json:"-"`
-	RolesBackup       map[string]any           `json:"-"`
-	AgentKeys         map[string]agentKeyState `json:"-"`
-	CanRestoreRoami   bool                     `json:"canRestoreRoami"`
-	RoamiModels       map[string]string        `json:"roamiModels"`
-	DefaultModel      string                   `json:"defaultModel,omitempty"`
-	QualifiedModelIDs map[string]string        `json:"qualifiedModelIds,omitempty"`
+	identity            gatewayIdentity
+	labels              gatewayLabels
+	Revision            string                   `json:"revision"`
+	Sources             []ModelSource            `json:"sources"`
+	Models              []CatalogModel           `json:"models"`
+	Drafts              []CatalogModel           `json:"drafts"`
+	BaseURL             string                   `json:"baseUrl,omitempty"`
+	Uses                map[string][]string      `json:"uses"`
+	Port                int                      `json:"-"`
+	LANEnabled          bool                     `json:"-"`
+	Token               string                   `json:"-"`
+	AccessKey           gatewayAccessKey         `json:"-"`
+	AccessKeys          []gatewayAccessKey       `json:"-"`
+	RolesBackup         map[string]any           `json:"-"`
+	AgentKeys           map[string]agentKeyState `json:"-"`
+	CanRestoreRoami     bool                     `json:"canRestoreRoami"`
+	RoamiModels         map[string]string        `json:"roamiModels"`
+	DefaultModel        string                   `json:"defaultModel,omitempty"`
+	QualifiedModelIDs   map[string]string        `json:"qualifiedModelIds,omitempty"`
+	PublishedModelIDs   map[string]string        `json:"publishedModelIds,omitempty"`
+	PublishedModelNames map[string]string        `json:"publishedModelNames,omitempty"`
 }
 type catalogDisk struct {
 	Catalog     ModelCatalog             `json:"catalog"`
@@ -146,8 +148,18 @@ func (s *CatalogStore) view(ctx context.Context) ModelCatalog {
 	hidden := modelcatalog.HiddenGatewayMembers(v.Models)
 	names := v.gatewayNames()
 	v.QualifiedModelIDs = names.qualified
+	modelsByID := make(map[string]CatalogModel, len(v.Models))
 	for i, model := range v.Models {
 		v.Models[i].GatewayHidden = model.HiddenAtGateway(hidden)
+		modelsByID[model.ID] = v.Models[i]
+	}
+	v.PublishedModelIDs = make(map[string]string, len(names.published))
+	v.PublishedModelNames = make(map[string]string, len(names.published))
+	for id, route := range names.published {
+		v.PublishedModelIDs[id] = route.ID
+		if model, ok := modelsByID[id]; ok {
+			v.PublishedModelNames[id] = route.displayName(model)
+		}
 	}
 	v.CanRestoreRoami = s.value.RolesBackup != nil
 	v.RoamiModels = map[string]string{}
