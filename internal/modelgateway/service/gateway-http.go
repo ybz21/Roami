@@ -9,6 +9,8 @@ import (
 	"github.com/ybz21/Roami/internal/modelgateway/httpapi"
 )
 
+type claudeFreeOnlyContext struct{}
+
 func (h *Handler) publicModels(w http.ResponseWriter, r *http.Request) {
 	h.servePublicModels(w, r, false)
 }
@@ -39,6 +41,14 @@ func (h *Handler) servePublicModels(w http.ResponseWriter, r *http.Request, exte
 	if kind == "" {
 		httpapi.Reject(w, 401, "MODEL_GATEWAY_UNAUTHORIZED")
 		return
+	}
+	if path, scoped := strings.CutPrefix(r.URL.Path, httpapi.ClaudeFreeOnlyPath+"/"); scoped {
+		if kind != "claude" {
+			httpapi.Reject(w, 404, "MODEL_GATEWAY_ROUTE_NOT_FOUND")
+			return
+		}
+		r = r.Clone(context.WithValue(r.Context(), claudeFreeOnlyContext{}, true))
+		r.URL.Path, r.URL.RawPath = "/"+path, ""
 	}
 	if r.Method == "GET" && r.URL.Path == "/v1/models" {
 		if kind == "codex" && r.URL.Query().Get("client_version") != "" {

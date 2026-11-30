@@ -51,11 +51,16 @@ func PrepareClaude(ctx context.Context, options SessionOptions) ([]string, error
 		quoted[index] = shellQuote(arg)
 	}
 	config := claudeHooks(strings.Join(quoted, " "))
+	env := map[string]string{}
 	if options.ClaudeClassifierModel != "" {
-		config["env"] = map[string]string{
-			"CLAUDE_CODE_AUTO_MODE_MODEL":  options.ClaudeClassifierModel,
-			"CLAUDE_CODE_AUTO_MODE_SERVER": "0",
-		}
+		env["CLAUDE_CODE_AUTO_MODE_MODEL"] = options.ClaudeClassifierModel
+		env["CLAUDE_CODE_AUTO_MODE_SERVER"] = "0"
+	}
+	if options.ClaudeGatewayURL != "" {
+		env["ANTHROPIC_BASE_URL"] = options.ClaudeGatewayURL
+	}
+	if len(env) > 0 {
+		config["env"] = env
 	}
 	if len(options.ClaudeCompactWindows) > 0 {
 		models := make(map[string]map[string]int, len(options.ClaudeCompactWindows))

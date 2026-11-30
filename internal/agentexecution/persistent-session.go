@@ -49,6 +49,7 @@ func (s Service) runPersistent(ctx context.Context, dir string, spec Spec) error
 				return s.failPersistent(dir, err)
 			}
 			recoveryModel, ac.ClaudeCompactWindows = routes.primary, routes.compactWindows
+			ac.ClaudeGatewayURL = routes.gatewayURL
 			ac.Model = spec.Model
 		}
 	}
@@ -63,6 +64,7 @@ func (s Service) runPersistent(ctx context.Context, dir string, spec Spec) error
 		}
 		recoveryModel, ac.ClaudeClassifierModel = routes.primary, routes.classifier
 		ac.ClaudeCompactWindows = routes.compactWindows
+		ac.ClaudeGatewayURL = routes.gatewayURL
 		ac.Model = spec.Model
 	}
 	ac, err = ac.PrepareInteractive(s.Runtime)

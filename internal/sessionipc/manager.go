@@ -6,6 +6,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -19,16 +21,34 @@ type Manager struct {
 	instanceRoot string
 	termBin      string
 	configPath   string
+	hostEnv      []string
+	paneEnv      []string
 
 	mu      sync.Mutex
 	clients map[string]*Client
 }
 
-func NewManager(instanceRoot, termBin, configPath string) *Manager {
+func NewManager(instanceRoot, termBin, configPath string, omitHostEnv ...string) *Manager {
+	var hostEnv []string
+	var paneEnv []string
+	if len(omitHostEnv) > 0 {
+		hostEnv = slices.DeleteFunc(os.Environ(), func(entry string) bool {
+			key, value, _ := strings.Cut(entry, "=")
+			if !slices.Contains(omitHostEnv, key) {
+				return false
+			}
+			if value = strings.TrimSpace(value); value != "" {
+				paneEnv = append(paneEnv, key+"="+value)
+			}
+			return true
+		})
+	}
 	return &Manager{
 		instanceRoot: instanceRoot,
 		termBin:      termBin,
 		configPath:   configPath,
+		hostEnv:      hostEnv,
+		paneEnv:      paneEnv,
 		clients:      make(map[string]*Client),
 	}
 }
@@ -81,8 +101,9 @@ func (m *Manager) ConnectActive(ctx context.Context) (*Client, sessioncoord.Host
 
 	hostID := fmt.Sprintf("host-%d-%d", os.Getpid(), time.Now().UnixMilli())
 	cmd := exec.Command(m.termBin, "--instance-root", m.instanceRoot, "--host-id", hostID, "--activate=false")
+	cmd.Env = m.hostEnv
 	if m.configPath != "" {
-		cmd.Env = append(os.Environ(), "ROAMI_CONFIG="+m.configPath)
+		cmd.Env = append(cmd.Environ(), "ROAMI_CONFIG="+m.configPath)
 	}
 	if _, err := spawnDetached(cmd); err != nil {
 		return nil, ptr, err
@@ -172,6 +193,7 @@ func (m *Manager) dialHost(ctx context.Context, coord *sessioncoord.DB, hostID s
 	if err != nil {
 		return nil, err
 	}
+	cli.paneEnv = m.paneEnv
 	m.mu.Lock()
 	m.clients[hostID] = cli
 	m.mu.Unlock()

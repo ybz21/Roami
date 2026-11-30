@@ -12,6 +12,7 @@ import (
 	"github.com/ybz21/Roami/internal/agentproviders"
 	"github.com/ybz21/Roami/internal/modelgateway/directory"
 	"github.com/ybz21/Roami/internal/modelgateway/hostroute"
+	"github.com/ybz21/Roami/internal/modelgateway/httpapi"
 )
 
 func TestModelDirectoryEvidenceIsCachedScopedAndNeverInvented(t *testing.T) {
@@ -180,6 +181,64 @@ func TestNativeModelRejectsMissingAndDisabledRoutes(t *testing.T) {
 		if id == "missing" && w.Code != 400 || id == "coding-main" && w.Code != 403 {
 			t.Fatal(id, w.Code, w.Body.String())
 		}
+	}
+}
+
+func TestClaudeFreeEndpointRechecksCandidatePricing(t *testing.T) {
+	var metered, confirmed atomic.Int32
+	upstream := func(counter *atomic.Int32) *httptest.Server {
+		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			counter.Add(1)
+			if r.URL.Path != "/v1/chat/completions" {
+				t.Errorf("unexpected upstream path %s", r.URL.Path)
+			}
+			_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":4,"completion_tokens":1}}`))
+		}))
+	}
+	a, b := upstream(&metered), upstream(&confirmed)
+	defer a.Close()
+	defer b.Close()
+	h := catalogHandler(t, a.URL, "openai-completions")
+	store := h.Catalog
+	next := store.snapshot()
+	next.Sources = append(next.Sources, ModelSource{ID: "free", Name: "Free", BaseURL: b.URL, Protocol: "openai-completions", AuthMode: "bearer"})
+	next.Models = append(next.Models, CatalogModel{ID: "pool", Name: "Pool", Protocol: "openai-completions", Strategy: "order", Aggregate: true,
+		Candidates: []ModelCandidate{{"work", "paid"}, {"free", "free"}}})
+	if err := store.update(context.Background(), next); err != nil {
+		t.Fatal(err)
+	}
+	settings := testConfiguration(nil)
+	settings.Pricing.Sources = map[string]SourcePricing{
+		"work": {Default: PriceRule{Mode: "tokens", Price: ModelPricing{1, 1, 0}}},
+		"free": {Default: PriceRule{Mode: "free", Confirmed: true}},
+	}
+	if err := h.state.accounting.Configure(settings); err != nil {
+		t.Fatal(err)
+	}
+	call := func(path, key string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest("POST", path, strings.NewReader(`{"model":"roami-claude/pool","roami_free_only":false,"max_tokens":16,"messages":[{"role":"user","content":"hello"}]}`))
+		r.Header.Set("X-Api-Key", key)
+		h.publicModels(w, r)
+		return w
+	}
+	scoped := httpapi.ClaudeFreeOnlyPath + "/v1/messages"
+	claudeKey := store.credential("claude")
+	if w := call(scoped, claudeKey); w.Code != 200 || metered.Load() != 0 || confirmed.Load() != 1 {
+		t.Fatalf("Claude free request = %d %s, counts = %d/%d", w.Code, w.Body.String(), metered.Load(), confirmed.Load())
+	}
+	settings.Pricing.Sources["free"] = SourcePricing{Default: PriceRule{Mode: "unknown"}}
+	if err := h.state.accounting.Configure(settings); err != nil {
+		t.Fatal(err)
+	}
+	if w := call(scoped, claudeKey); w.Code != 503 || !strings.Contains(w.Body.String(), "MODEL_ROUTE_NO_AVAILABLE_MEMBER") || metered.Load() != 0 || confirmed.Load() != 1 {
+		t.Fatalf("changed pricing was forwarded: %d %s", w.Code, w.Body.String())
+	}
+	if w := call(scoped, store.credential("codex")); w.Code != 404 || metered.Load() != 0 || confirmed.Load() != 1 {
+		t.Fatalf("Claude route admitted another client: %d %s", w.Code, w.Body.String())
+	}
+	if w := call("/v1/messages", claudeKey); w.Code != 200 || metered.Load() != 1 || confirmed.Load() != 1 {
+		t.Fatalf("standard endpoint = %d %s", w.Code, w.Body.String())
 	}
 }
 

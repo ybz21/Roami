@@ -56,11 +56,11 @@ def mount_main_execution_routes(app, runtime):
 
     @app.put("/v1/conversations/{cid}/execution")
     async def configure(cid: str, body: MainExecution, owner: Owner):
-        return {
-            "data": await runtime.main_executions.configure(
-                owner, cid, body.model_dump(exclude_unset=True)
-            )
-        }
+        result = await runtime.main_executions.configure(
+            owner, cid, body.model_dump(exclude_unset=True)
+        )
+        runtime.wakeup.set()
+        return {"data": result}
 
     @app.post("/v1/conversations/{cid}/execution/model", status_code=202)
     async def select_model(cid: str, body: MainModelSelection, owner: Owner):
