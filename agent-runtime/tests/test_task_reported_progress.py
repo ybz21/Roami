@@ -5,6 +5,7 @@ import io
 import json
 import os
 from pathlib import Path
+from urllib.parse import quote
 
 import pytest
 from test_routing_policy import setup
@@ -101,6 +102,29 @@ async def test_unknown_task_retains_reported_files_without_fabricating_completio
             )
             == 0
         )
+    finally:
+        await runtime.close()
+
+
+async def test_reported_progress_keeps_literal_percent_in_roami_file_link(store, tmp_path):
+    runtime, task, run, receipt, page = await reported_task(store, tmp_path)
+    try:
+        actual = page / "evidence 50%20.md"
+        actual.write_bytes(b"exact reported evidence")
+        (page / "evidence 50 .md").write_bytes(b"different file")
+        link = "/api/file" + quote(str(actual), safe="/") + "?dl=1"
+        receipt["progress"]["summary"] = f"[Evidence]({link})"
+        await CodingExecutor(store, Settings()).record(task, run, receipt)
+        detail = await runtime.tasks.get("alice", task["id"])
+        assert detail["task"]["state"] == "running"
+        assert not detail["delivery"]["unavailable"]
+        (artifact,) = detail["delivery"]["artifacts"]
+        assert artifact["metadata"]["provisional"]
+        assert artifact["metadata"]["sourceFile"] == str(actual)
+        assert artifact["metadata"]["reportedAliases"] == [link]
+        assert (await runtime.artifacts.read("alice", artifact["id"]))[
+            1
+        ] == b"exact reported evidence"
     finally:
         await runtime.close()
 
