@@ -15,7 +15,7 @@ type inode struct {
 	ino uint64
 }
 
-func openLogSessions(ctx context.Context, _ string, known map[string]os.FileInfo) (map[string]bool, error) {
+func openLogSessions(ctx context.Context, logsDir string, known map[string]os.FileInfo) (map[string]bool, error) {
 	logs := make(map[inode]string, len(known))
 	for name, info := range known {
 		st := info.Sys().(*syscall.Stat_t)
@@ -41,12 +41,13 @@ func openLogSessions(ctx context.Context, _ string, known map[string]os.FileInfo
 		if err != nil {
 			return nil, err
 		}
-		dir := filepath.Join("/proc", process.Name(), "fd")
+		proc := filepath.Join("/proc", process.Name())
+		dir := filepath.Join(proc, "fd")
 		files, err := os.ReadDir(dir)
 		if os.IsNotExist(err) {
 			continue
 		}
-		if os.IsPermission(err) && unrelatedProcess(process.Name()) {
+		if os.IsPermission(err) && !mayHoldLegacyLog(proc, logsDir) {
 			continue
 		}
 		if err != nil {
@@ -56,6 +57,9 @@ func openLogSessions(ctx context.Context, _ string, known map[string]os.FileInfo
 			info, err := os.Stat(filepath.Join(dir, file.Name()))
 			if os.IsNotExist(err) {
 				continue
+			}
+			if os.IsPermission(err) && !mayHoldLegacyLog(proc, logsDir) {
+				break
 			}
 			if err != nil {
 				return nil, fmt.Errorf("check legacy terminal log descriptors: %w", err)
@@ -69,33 +73,72 @@ func openLogSessions(ctx context.Context, _ string, known map[string]os.FileInfo
 	return out, nil
 }
 
-// Non-dumpable processes such as Codex can hide their descriptors. The legacy
-// sinks were cat (possibly still in its launching shell) and roami-term.
-func unrelatedProcess(pid string) bool {
-	process := filepath.Join("/proc", pid)
-	comm, err := os.ReadFile(filepath.Join(process, "comm"))
-	if os.IsNotExist(err) {
-		return true
+// Only a possible legacy writer for this directory makes hidden descriptors ambiguous.
+func mayHoldLegacyLog(proc, dir string) bool {
+	comm, commErr := os.ReadFile(filepath.Join(proc, "comm"))
+	if os.IsNotExist(commErr) {
+		return false
 	}
+	name := strings.TrimSpace(string(comm))
+	cmdline, err := os.ReadFile(filepath.Join(proc, "cmdline"))
 	if err != nil {
+		return !os.IsNotExist(err) && (commErr != nil || name == "cat" || name == "roami-term" || name == "roami-sessiond")
+	}
+	args := strings.Split(strings.TrimSuffix(string(cmdline), "\x00"), "\x00")
+	return isLegacyLogCommand(name, args, dir)
+}
+
+func isLegacyLogCommand(name string, args []string, dir string) bool {
+	if len(args) == 0 || args[0] == "" {
 		return false
 	}
-	switch strings.TrimSpace(string(comm)) {
-	case "cat", "roami-term", "roami-sessiond":
-		return false
+	if name == "cat" || filepath.Base(args[0]) == "cat" {
+		return len(args) == 1
 	}
-	cmdline, err := os.ReadFile(filepath.Join(process, "cmdline"))
-	if err != nil {
-		return os.IsNotExist(err)
-	}
-	args := strings.Split(string(cmdline), "\x00")
-	if len(args) > 2 && args[1] == "-c" && strings.HasPrefix(args[2], "cat >>") {
-		return false
-	}
-	for _, arg := range args[1:] {
-		if arg == "--instance-root" || strings.HasPrefix(arg, "--instance-root=") {
-			return false
+	if len(args) > 2 && args[1] == "-c" {
+		if target, ok := strings.CutPrefix(args[2], "cat >>"); ok {
+			path := strings.TrimSpace(target)
+			quoted, ok := strings.CutPrefix(path, "'")
+			quoted, closed := strings.CutSuffix(quoted, "'")
+			if !ok || !closed || strings.Contains(quoted, "'") {
+				return true
+			}
+			return mayShareLogDir(filepath.Dir(quoted), dir)
 		}
 	}
-	return true
+
+	var root, explicitLogs, hostID string
+	for i := 1; i < len(args); i++ {
+		key, value, assigned := strings.Cut(strings.TrimLeft(args[i], "-"), "=")
+		if !assigned && i+1 < len(args) {
+			value = args[i+1]
+		}
+		switch key {
+		case "logs-dir":
+			explicitLogs = value
+		case "instance-root":
+			root = value
+		case "host-id":
+			hostID = value
+		}
+	}
+	if name != "roami-term" && name != "roami-sessiond" && !(root != "" && hostID != "") {
+		return false
+	}
+	if explicitLogs == "" && root != "" {
+		explicitLogs = filepath.Join(root, "logs")
+	}
+	return mayShareLogDir(explicitLogs, dir)
+}
+
+func mayShareLogDir(writerPath, logPath string) bool {
+	if !filepath.IsAbs(writerPath) || !filepath.IsAbs(logPath) {
+		return true
+	}
+	writerDir, writerErr := os.Stat(writerPath)
+	logDir, logErr := os.Stat(logPath)
+	if writerErr != nil || logErr != nil || !writerDir.IsDir() || !logDir.IsDir() {
+		return true
+	}
+	return os.SameFile(writerDir, logDir)
 }
