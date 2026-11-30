@@ -6,13 +6,11 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/ybz21/Roami/internal/memguard"
 )
 
 func TestNativePaneStartsWithoutSystemd(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
-	b := NewBackendWithMemoryGuard(func() memguard.Limits { return memguard.From("256M", "", "") })
+	b := NewBackendWithMemoryGuard(func(string) string { return "" })
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	term, err := b.Start(ctx, LaunchSpec{Exe: "/bin/sh", Args: []string{"-c", "test -t 0 && printf fallback; exit 7"}})

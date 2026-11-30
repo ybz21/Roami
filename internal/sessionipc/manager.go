@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -17,15 +19,33 @@ import (
 type Manager struct {
 	instanceRoot string
 	termBin      string
+	hostEnv      []string
+	paneEnv      []string
 
 	mu      sync.Mutex
 	clients map[string]*Client
 }
 
-func NewManager(instanceRoot, termBin string) *Manager {
+func NewManager(instanceRoot, termBin string, omitHostEnv ...string) *Manager {
+	var hostEnv []string
+	var paneEnv []string
+	if len(omitHostEnv) > 0 {
+		hostEnv = slices.DeleteFunc(os.Environ(), func(entry string) bool {
+			key, value, _ := strings.Cut(entry, "=")
+			if !slices.Contains(omitHostEnv, key) {
+				return false
+			}
+			if value = strings.TrimSpace(value); value != "" {
+				paneEnv = append(paneEnv, key+"="+value)
+			}
+			return true
+		})
+	}
 	return &Manager{
 		instanceRoot: instanceRoot,
 		termBin:      termBin,
+		hostEnv:      hostEnv,
+		paneEnv:      paneEnv,
 		clients:      make(map[string]*Client),
 	}
 }
@@ -77,7 +97,7 @@ func (m *Manager) ConnectActive(ctx context.Context) (*Client, sessioncoord.Host
 	}
 
 	hostID := fmt.Sprintf("host-%d-%d", os.Getpid(), time.Now().UnixMilli())
-	if _, err := SpawnDetached(m.termBin, "--instance-root", m.instanceRoot, "--host-id", hostID, "--activate=false"); err != nil {
+	if _, err := spawnDetached(m.termBin, m.hostEnv, "--instance-root", m.instanceRoot, "--host-id", hostID, "--activate=false"); err != nil {
 		return nil, ptr, err
 	}
 	descPath := filepath.Join(m.instanceRoot, "hosts", hostID+".json")
@@ -165,6 +185,7 @@ func (m *Manager) dialHost(ctx context.Context, coord *sessioncoord.DB, hostID s
 	if err != nil {
 		return nil, err
 	}
+	cli.paneEnv = m.paneEnv
 	m.mu.Lock()
 	m.clients[hostID] = cli
 	m.mu.Unlock()

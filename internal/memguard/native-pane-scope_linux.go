@@ -17,18 +17,25 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// WithNativePaneScope keeps a newly limited scope alive while start forks into its cgroup FD.
-func WithNativePaneScope(ctx context.Context, limits Limits, start func(fd int) error) error {
+// NativePaneScope holds the verified cgroup instance for the pane's lifetime.
+type NativePaneScope struct {
+	dir    *os.File
+	kill   *os.File
+	events *os.File
+}
+
+// WithNativePaneScope keeps the scope alive while start forks into its cgroup FD.
+func WithNativePaneScope(ctx context.Context, limits Limits, start func(fd int) error) (*NativePaneScope, error) {
 	binary, err := exec.LookPath("systemd-run")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if limits.Off() || !available() {
-		return errors.New("dedicated memory scope unavailable")
+		return nil, errors.New("dedicated memory scope unavailable")
 	}
 	controller := cgroupPath(os.Getpid())
 	if !filepath.IsAbs(controller) || filepath.Clean(controller) != controller {
-		return errors.New("controller cgroup unavailable")
+		return nil, errors.New("controller cgroup unavailable")
 	}
 	unit := "roami-native-pane-" + strings.ToLower(rand.Text()) + ".scope"
 	ctx, cancel := context.WithTimeout(ctx, applyWait)
@@ -41,13 +48,13 @@ func WithNativePaneScope(ctx context.Context, limits Limits, start func(fd int) 
 	keeper := exec.CommandContext(ctx, binary, append(args, "--", "/bin/cat")...)
 	input, err := keeper.StdinPipe()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var stderr bytes.Buffer
 	keeper.Stderr = &stderr
 	if err := keeper.Start(); err != nil {
 		_ = input.Close()
-		return err
+		return nil, err
 	}
 	done := make(chan struct{})
 	var waitErr error
@@ -67,33 +74,37 @@ func WithNativePaneScope(ctx context.Context, limits Limits, start func(fd int) 
 		pid := keeper.Process.Pid
 		path := cgroupPath(pid)
 		if filepath.Base(path) == unit {
-			group, err := openNativePaneScope(ctx, pid, path, controller, unit)
+			scope, err := openNativePaneScope(ctx, pid, path, controller, unit)
 			if err == nil {
-				defer group.Close()
-				if err := ctx.Err(); err != nil {
-					return err
+				err = ctx.Err()
+				if err == nil {
+					err = start(int(scope.dir.Fd()))
 				}
-				return start(int(group.Fd()))
+				if err != nil {
+					scope.Close()
+					return nil, err
+				}
+				return scope, nil
 			}
 			lastErr = err
 		}
 		select {
 		case <-done:
 			if waitErr != nil {
-				return fmt.Errorf("start native pane scope: %w: %s", waitErr, strings.TrimSpace(stderr.String()))
+				return nil, fmt.Errorf("start native pane scope: %w: %s", waitErr, strings.TrimSpace(stderr.String()))
 			}
-			return errors.New("scope keeper exited before pane launch")
+			return nil, errors.New("scope keeper exited before pane launch")
 		case <-ctx.Done():
 			if lastErr != nil {
-				return lastErr
+				return nil, lastErr
 			}
-			return ctx.Err()
+			return nil, ctx.Err()
 		case <-ticker.C:
 		}
 	}
 }
 
-func openNativePaneScope(ctx context.Context, pid int, path, controller, unit string) (*os.File, error) {
+func openNativePaneScope(ctx context.Context, pid int, path, controller, unit string) (*NativePaneScope, error) {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path || filepath.Base(path) != unit ||
 		controller == path || strings.HasPrefix(controller, path+"/") {
 		return nil, errors.New("native pane scope overlaps the controller")
@@ -107,7 +118,134 @@ func openNativePaneScope(ctx context.Context, pid int, path, controller, unit st
 		dir.Close()
 		return nil, err
 	}
-	return dir, nil
+	kill, err := openScopeFile(dir, "cgroup.kill", unix.O_WRONLY)
+	if err != nil {
+		dir.Close()
+		return nil, fmt.Errorf("open pane scope cgroup.kill: %w", err)
+	}
+	events, err := openScopeFile(dir, "cgroup.events", unix.O_RDONLY)
+	if err != nil {
+		kill.Close()
+		dir.Close()
+		return nil, err
+	}
+	return &NativePaneScope{dir: dir, kill: kill, events: events}, nil
+}
+
+func (s *NativePaneScope) Close() {
+	if s.events == nil {
+		return
+	}
+	_ = s.kill.Close()
+	_ = s.events.Close()
+	_ = s.dir.Close()
+	s.kill, s.events, s.dir = nil, nil, nil
+}
+
+// ReleaseIfEmpty drops the handles after natural exit without losing a populated scope.
+func (s *NativePaneScope) ReleaseIfEmpty() bool {
+	empty, err := s.empty()
+	if err == nil && empty {
+		s.Close()
+		return true
+	}
+	return false
+}
+
+// Stop escalates to cgroup.kill only in the pinned scope, including detached descendants.
+func (s *NativePaneScope) Stop(ctx context.Context, grace time.Duration) error {
+	empty, err := s.empty()
+	if err != nil || empty {
+		return err
+	}
+	s.signalTerm()
+	graceCtx, cancel := context.WithTimeout(ctx, grace)
+	err = s.waitEmpty(graceCtx)
+	cancel()
+	if err == nil {
+		return nil
+	}
+	if _, err := s.kill.WriteAt([]byte("1"), 0); err != nil {
+		if empty, observationErr := s.empty(); observationErr == nil && empty {
+			return nil
+		}
+		return fmt.Errorf("stop native pane scope: %w", err)
+	}
+	killCtx, stopWait := context.WithTimeout(context.WithoutCancel(ctx), applyWait)
+	defer stopWait()
+	if err := s.waitEmpty(killCtx); err != nil {
+		return fmt.Errorf("native pane scope still populated: %w", err)
+	}
+	return nil
+}
+
+func (s *NativePaneScope) signalTerm() {
+	raw, err := readScopeFile(s.dir, "cgroup.procs")
+	if err != nil {
+		return
+	}
+	pidfds := make(map[string]int)
+	for _, entry := range strings.Fields(raw) {
+		if _, pinned := pidfds[entry]; pinned {
+			continue
+		}
+		pid, err := strconv.Atoi(entry)
+		if err != nil || pid <= 0 {
+			continue
+		}
+		if fd, err := unix.PidfdOpen(pid, 0); err == nil {
+			pidfds[entry] = fd
+			defer unix.Close(fd)
+		}
+	}
+	// Membership must be checked again after pinning PIDs that could have been reused.
+	raw, err = readScopeFile(s.dir, "cgroup.procs")
+	if err != nil {
+		return
+	}
+	for _, entry := range strings.Fields(raw) {
+		if fd, ok := pidfds[entry]; ok {
+			_ = unix.PidfdSendSignal(fd, unix.SIGTERM, nil, 0)
+		}
+	}
+}
+
+func (s *NativePaneScope) waitEmpty(ctx context.Context) error {
+	ticker := time.NewTicker(applyRetry)
+	defer ticker.Stop()
+	for {
+		if empty, err := s.empty(); err != nil || empty {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+		}
+	}
+}
+
+func (s *NativePaneScope) empty() (bool, error) {
+	if s.events == nil {
+		return true, nil
+	}
+	var events [128]byte
+	n, err := s.events.ReadAt(events[:], 0)
+	if errors.Is(err, unix.ENODEV) || errors.Is(err, unix.ENOENT) {
+		return true, nil // The pinned cgroup has been removed.
+	}
+	if err != nil && !errors.Is(err, io.EOF) {
+		return false, err
+	}
+	for _, line := range strings.Split(string(events[:n]), "\n") {
+		switch line {
+		case "populated 0":
+			return true, nil
+		case "populated 1":
+			return false, nil
+		}
+	}
+	return false, errors.New("native pane scope population unavailable")
 }
 
 func verifyNativePaneScope(ctx context.Context, dir *os.File, pid int, unit string) error {
@@ -151,12 +289,19 @@ func verifyNativePaneScope(ctx context.Context, dir *os.File, pid int, unit stri
 }
 
 func readScopeFile(dir *os.File, name string) (string, error) {
-	fd, err := unix.Openat(int(dir.Fd()), name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	file, err := openScopeFile(dir, name, unix.O_RDONLY)
 	if err != nil {
 		return "", err
 	}
-	file := os.NewFile(uintptr(fd), name)
 	defer file.Close()
 	raw, err := io.ReadAll(file)
 	return string(raw), err
+}
+
+func openScopeFile(dir *os.File, name string, mode int) (*os.File, error) {
+	fd, err := unix.Openat(int(dir.Fd()), name, mode|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, err
+	}
+	return os.NewFile(uintptr(fd), name), nil
 }

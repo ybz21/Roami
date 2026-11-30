@@ -9,8 +9,6 @@ import (
 	"runtime"
 	"strings"
 	"time"
-
-	"github.com/ybz21/Roami/internal/memguard"
 )
 
 var (
@@ -64,8 +62,8 @@ type TerminalBackend interface {
 func NewBackend() TerminalBackend { return newBackend(nil) }
 
 // NewBackendWithMemoryGuard supplies the configured limits when a native pane starts.
-func NewBackendWithMemoryGuard(limits func() memguard.Limits) TerminalBackend {
-	return newBackend(limits)
+func NewBackendWithMemoryGuard(value func(string) string) TerminalBackend {
+	return newBackend(value)
 }
 
 // Terminal is a running process bound to a platform PTY/ConPTY.

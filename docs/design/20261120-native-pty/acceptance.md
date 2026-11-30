@@ -44,9 +44,9 @@ CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build ./cmd/roami ./cmd/roami-session
 
 ## Linux 原生窗格内存护栏
 
-新窗格读取与 tmux 相同的环境变量和实例 `env` 配置。用户级 systemd 为每个窗格创建新 scope。宿主先确认 scope 独立并回读 `memory.high`、`memory.max`、`memory.swap.max`，再通过 cgroup FD 启动窗格。后代继承该 cgroup。缺少 systemd、cgroup v2 内存控制器或 cgroup FD 启动权限时，终端仍可正常启动，宿主的能力探测会反映隔离是否可用。
+新窗格读取与 tmux 相同的环境变量和实例 `env` 配置。CLI 的临时限额随当前请求传递，宿主能力反映已验证的实例默认限额。用户级 systemd 为每个窗格创建新 scope。宿主先确认 scope 独立并回读 `memory.high`、`memory.max`、`memory.swap.max`，再通过 cgroup FD 启动窗格。后代继承该 cgroup。关闭时向已核对的 scope 成员发送 TERM，宽限期后用启动时固定的 `cgroup.kill` 清理余下子进程。同一 scope 的 `cgroup.events` 用于确认清空和在自然退出后释放句柄。缺少 systemd、cgroup v2 委派、cgroup FD 启动权限或 `cgroup.kill` 时，终端仍可正常启动。
 
-Linux 实测启动独立 `roami-term`，通过 IPC 新建会话和分屏。首个窗格回读 192/256/64 MiB，分屏在配置更新后回读 288/384/96 MiB。两个窗格分别与其子进程同组。关闭首个窗格后，其 scope 清空，分屏和宿主的 cgroup 与限额均保持原值。移除 systemd 命令可达性后，普通 PTY 的输入输出与退出码仍正常，内存限额能力为 false。
+Linux 实测启动独立 `roami-term`，通过 IPC 新建会话和分屏。首个窗格回读 192/256/64 MiB，分屏在配置更新后回读 288/384/96 MiB。关闭首个窗格时，shell 写出 TERM 回执，忽略 TERM 的 `setsid` 后代随后被清理，分屏和宿主的 cgroup 与限额均保持原值。短命窗格和稍后自然退出的后代清空后，宿主释放 scope 句柄。关闭一个会话或窗口期间，独立会话仍能接收输入。单次关闭护栏时 IPC 的默认能力仍可用，实例关闭护栏后已连接的 IPC 客户端收到更新。CLI 回归覆盖冷启动仅本次关闭护栏、热启动使用默认额度和热启动临时额度。缺少 systemd 时，普通 PTY 的输出、退出码和能力回退测试通过。
 
 ```bash
 ROAMI_NATIVE_MEMORY_SCOPE_TEST=1 scripts/dev/isolated-roami.sh <测试目录> \

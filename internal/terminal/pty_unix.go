@@ -12,13 +12,10 @@ import (
 	"path/filepath"
 	"runtime"
 	"sync"
-	"sync/atomic"
 	"syscall"
 	"time"
 
 	creackpty "github.com/creack/pty"
-
-	"github.com/ybz21/Roami/internal/memguard"
 )
 
 // UnixBackend implements TerminalBackend using system PTYs via creack/pty.
@@ -26,15 +23,9 @@ type UnixBackend struct {
 	memory *paneMemoryGuard
 }
 
-type paneMemoryGuard struct {
-	limits   func() memguard.Limits
-	verified atomic.Bool
-	report   sync.Once
-}
-
 func (b UnixBackend) Capabilities() Capabilities {
 	return Capabilities{
-		MemoryLimit:    b.memory != nil && b.memory.verified.Load(),
+		MemoryLimit:    b.memory.available(),
 		Pause:          runtime.GOOS == "linux",
 		ProcessInspect: true,
 		CurrentDir:     runtime.GOOS == "linux",
@@ -66,7 +57,7 @@ func (b UnixBackend) Start(ctx context.Context, spec LaunchSpec) (Terminal, erro
 	}
 
 	cols, rows := normalizeSize(spec.Cols, spec.Rows)
-	cmd, ptmx, err := b.startPTY(ctx, newCommand, &creackpty.Winsize{Cols: cols, Rows: rows})
+	cmd, ptmx, scope, err := b.startPTY(ctx, spec.Env, newCommand, &creackpty.Winsize{Cols: cols, Rows: rows})
 	if err != nil {
 		return nil, fmt.Errorf("terminal: start unix pty: %w", err)
 	}
@@ -75,6 +66,7 @@ func (b UnixBackend) Start(ctx context.Context, spec LaunchSpec) (Terminal, erro
 		ptmx:     ptmx,
 		cmd:      cmd,
 		pid:      cmd.Process.Pid,
+		scope:    scope,
 		waitDone: make(chan struct{}),
 	}
 	go t.reap()
@@ -82,10 +74,12 @@ func (b UnixBackend) Start(ctx context.Context, spec LaunchSpec) (Terminal, erro
 }
 
 type unixTerminal struct {
-	ptmx *os.File
-	cmd  *exec.Cmd
-	pid  int
+	ptmx  *os.File
+	cmd   *exec.Cmd
+	pid   int
+	scope paneScope
 
+	stopMu sync.Mutex
 	mu     sync.Mutex
 	closed bool
 
@@ -94,7 +88,20 @@ type unixTerminal struct {
 	waitErr  error
 }
 
+type paneScope interface {
+	Stop(context.Context, time.Duration) error
+	ReleaseIfEmpty() bool
+	Close()
+}
+
 func (t *unixTerminal) reap() {
+	t.reapProcess()
+	if t.scope != nil {
+		t.releaseEmptyScope()
+	}
+}
+
+func (t *unixTerminal) reapProcess() {
 	defer close(t.waitDone)
 	err := t.cmd.Wait()
 	if err == nil {
@@ -113,6 +120,20 @@ func (t *unixTerminal) reap() {
 	}
 	t.exit = ExitResult{Unknown: true, Reason: err.Error()}
 	t.waitErr = err
+}
+
+func (t *unixTerminal) releaseEmptyScope() {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		t.stopMu.Lock()
+		released := t.closed || t.scope.ReleaseIfEmpty()
+		t.stopMu.Unlock()
+		if released {
+			return
+		}
+		<-ticker.C
+	}
 }
 
 func (t *unixTerminal) PID() int { return t.pid }
@@ -151,8 +172,16 @@ func (t *unixTerminal) Resize(cols, rows uint16) error {
 }
 
 func (t *unixTerminal) Terminate(ctx context.Context, grace time.Duration) error {
+	t.stopMu.Lock()
+	defer t.stopMu.Unlock()
+	if t.closed {
+		return nil
+	}
 	if grace <= 0 {
 		grace = 2 * time.Second
+	}
+	if t.scope != nil {
+		return t.scope.Stop(ctx, grace)
 	}
 	// creack/pty starts the child with Setsid, so -pid targets its entire session process group.
 	_ = syscall.Kill(-t.pid, syscall.SIGTERM)
@@ -188,6 +217,8 @@ func (t *unixTerminal) Wait() (ExitResult, error) {
 }
 
 func (t *unixTerminal) Close() error {
+	t.stopMu.Lock()
+	defer t.stopMu.Unlock()
 	t.mu.Lock()
 	if t.closed {
 		t.mu.Unlock()
@@ -195,5 +226,8 @@ func (t *unixTerminal) Close() error {
 	}
 	t.closed = true
 	t.mu.Unlock()
+	if t.scope != nil {
+		t.scope.Close()
+	}
 	return t.ptmx.Close()
 }
