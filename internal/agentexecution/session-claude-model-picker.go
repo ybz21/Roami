@@ -24,6 +24,11 @@ var claudePickerActiveRow = regexp.MustCompile(`^\s*❯\s*([0-9]+)\.\s+`)
 var claudePickerMoreBelow = regexp.MustCompile(`^\s*↓\s+[0-9]+\s+more\s*$`)
 var claudePickerUnavailable = errors.New("SESSION_MODEL_PICKER_UNCONFIRMED")
 var claudePickerNotOpened = errors.New("SESSION_MODEL_PICKER_NOT_OPENED")
+var claudePickerStyle = regexp.MustCompile(`\x1b\[[0-9:;]*m`)
+
+const claudePickerRetryHint = "Resend your message to try again"
+
+var claudePickerDimHint = regexp.MustCompile(`\x1b\[(?:0;)?2m[ \t]*` + regexp.QuoteMeta(claudePickerRetryHint))
 
 func (s Service) claudePickerTarget(ctx context.Context, id string, settings []byte, allowMetered bool) (claudePickerModel, error) {
 	ctx, cancel := context.WithTimeout(ctx, 7*time.Second)
@@ -169,11 +174,22 @@ func (s Service) runClaudePicker(ctx context.Context, binding SessionBinding, mo
 			return claudePickerUnavailable
 		}
 	} else {
-		if err != nil || !claudeEmptyPrompt(screen) || !safePane() {
+		if err != nil || !safePane() {
 			return claudePickerNotOpened
+		}
+		retryHint := !claudeEmptyPrompt(screen)
+		if retryHint {
+			styled, captureErr := s.Runtime.TmuxOutput("capture-pane", "-p", "-e", "-t", binding.Pane)
+			if captureErr != nil || !claudeRouteRetryPrompt(styled) || !safePane() {
+				return claudePickerNotOpened
+			}
 		}
 		if err = s.Runtime.PasteInput(binding.Pane, "/model"); err != nil {
 			return err
+		}
+		// Verify the retry hint was replaced before submitting anything.
+		if retryHint && !claudePickerInputReady(ctx, capture) {
+			return claudePickerUnavailable
 		}
 		// A second Enter on the chooser saves a profile-wide default.
 		if err = send("Enter"); err != nil {
@@ -232,12 +248,53 @@ func (s Service) runClaudePicker(ctx context.Context, binding SessionBinding, mo
 }
 
 func claudeEmptyPrompt(screen string) bool {
-	lines := strings.Split(strings.TrimSpace(screen), "\n")
-	for index := len(lines) - 1; index > 0; index-- {
-		if strings.TrimSpace(lines[index]) == "❯" && index+1 < len(lines) {
+	index, text := claudePickerPrompt(screen)
+	return index >= 0 && text == ""
+}
+
+func claudePickerPrompt(screen string) (int, string) {
+	lines := strings.Split(screen, "\n")
+	for index := len(lines) - 1; index >= 0; index-- {
+		text, ok := strings.CutPrefix(strings.TrimSpace(lines[index]), "❯")
+		if !ok {
+			continue
+		}
+		if index > 0 && index+1 < len(lines) {
 			before, after := strings.TrimSpace(lines[index-1]), strings.TrimSpace(lines[index+1])
-			return len(before) > 0 && len(after) > 0 && strings.Trim(before, "─") == "" && strings.Trim(after, "─") == ""
+			if before != "" && after != "" && strings.Trim(before, "─") == "" && strings.Trim(after, "─") == "" {
+				return index, strings.TrimSpace(text)
+			}
+		}
+		break
+	}
+	return -1, ""
+}
+
+func claudeRouteRetryPrompt(styled string) bool {
+	screen := claudePickerStyle.ReplaceAllString(styled, "")
+	index, text := claudePickerPrompt(screen)
+	return text == claudePickerRetryHint && strings.Contains(screen, "MODEL_ROUTE_NO_AVAILABLE_MEMBER") &&
+		claudePickerDimHint.MatchString(strings.Split(styled, "\n")[index])
+}
+
+func claudePickerInputReady(ctx context.Context, capture func() (string, error)) bool {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	tick := time.NewTicker(25 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		screen, err := capture()
+		if err != nil {
+			return false
+		}
+		_, text := claudePickerPrompt(screen)
+		if text == "/model" {
+			return ctx.Err() == nil
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-tick.C:
 		}
 	}
-	return false
 }
