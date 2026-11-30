@@ -40,13 +40,21 @@ const claudeInputBatchBytes = 24 << 20
 
 type claudeModelInputRecord struct {
 	claudeInterruptedRecord
-	RequestID       string   `json:"id"`
-	Source          string   `json:"querySource"`
-	RequestDigest   string   `json:"requestDigest"`
-	Base            string   `json:"base"`
-	Keep            *int     `json:"keep"`
-	Tail            []string `json:"tail"`
-	SourceAssistant string   `json:"sourceToolAssistantUUID"`
+	RequestID          string   `json:"id"`
+	Source             string   `json:"querySource"`
+	RequestDigest      string   `json:"requestDigest"`
+	Base               string   `json:"base"`
+	Keep               *int     `json:"keep"`
+	Tail               []string `json:"tail"`
+	SourceAssistant    string   `json:"sourceToolAssistantUUID"`
+	ClassifierBoundary bool     `json:"classifierBoundary"`
+	ToolDenialKind     string   `json:"toolDenialKind"`
+	Permission         struct {
+		Decision   string `json:"decision"`
+		Source     string `json:"source"`
+		ReasonType string `json:"reasonType"`
+		ReasonCode string `json:"reasonCode"`
+	} `json:"permissionDecision"`
 }
 
 type claudeRequestDelta struct {
@@ -124,7 +132,8 @@ func claudeModelInput(reader io.Reader, binding SessionBinding, turn, promptHash
 	var observed []claudeInputFingerprint
 	var batch claudeInputBatch
 	var latest, selected *claudeRequestDelta
-	current, selectedTool := false, ""
+	current, awaitingSummary := false, false
+	selectedTool, reviewCommand := "", ""
 	decoder := json.NewDecoder(reader)
 	for {
 		var record claudeModelInputRecord
@@ -134,6 +143,9 @@ func claudeModelInput(reader io.Reader, binding SessionBinding, turn, promptHash
 			return nil
 		}
 		if record.Type == "api-request" && record.Source == "repl_main_thread" {
+			if awaitingSummary {
+				return nil
+			}
 			delta := claudeModelRequest(record, requests, binding.ProviderID)
 			if delta == nil {
 				return nil
@@ -171,13 +183,36 @@ func claudeModelInput(reader io.Reader, binding SessionBinding, turn, promptHash
 		if !current || !(linked[record.Parent] || linked[record.LogicalParent]) {
 			continue
 		}
-		if record.Compact || record.Subtype == "compact_boundary" || record.Subtype == "stop_hook_summary" ||
-			record.SessionID != "" && record.SessionID != binding.ProviderID ||
+		if record.Subtype == "stop_hook_summary" || record.SessionID != "" && record.SessionID != binding.ProviderID ||
 			record.Cwd != "" && !claudeInputDirectory(binding, record.Cwd) || linked[record.UUID] {
 			return nil
 		}
+		if record.Subtype == "compact_boundary" {
+			if selected != nil || awaitingSummary || record.Type != "system" || record.UUID == "" ||
+				record.Parent != "" || !linked[record.LogicalParent] || record.SessionID != binding.ProviderID ||
+				record.Cwd == "" {
+				return nil
+			}
+			// Only fresh tool results can prove content after Claude rewrites its context.
+			clear(linked)
+			clear(requests)
+			clear(tools)
+			observed, batch, latest, awaitingSummary = nil, claudeInputBatch{}, nil, true
+		}
 		if record.UUID != "" {
 			linked[record.UUID] = true
+		}
+		if record.Compact {
+			if !awaitingSummary || record.Type != "user" || record.UUID == "" || record.Parent == "" ||
+				!linked[record.Parent] || record.PromptID != turn || record.SessionID != binding.ProviderID {
+				return nil
+			}
+			awaitingSummary = false
+			continue
+		}
+		if awaitingSummary && record.Subtype != "compact_boundary" &&
+			(record.Type != "attachment" || record.UUID == "" || !linked[record.Parent]) {
+			return nil
 		}
 		if record.VisibleOnly || record.Meta || record.Type != "assistant" && record.Type != "user" {
 			continue
@@ -202,17 +237,20 @@ func claudeModelInput(reader io.Reader, binding SessionBinding, turn, promptHash
 				tools[block.ID] = claudeInputTool{assistant: record.UUID, name: block.Name}
 				command, _ := block.Input["command"].(string)
 				if block.Name == "Bash" && matchesClaudeCapability(command, capability, request) {
-					if selected != nil || latest == nil {
+					if selected != nil || latest == nil || reviewCommand != "" && command != reviewCommand {
 						return nil
 					}
-					selected, selectedTool = latest, block.ID
+					selected, selectedTool, reviewCommand = latest, block.ID, command
 				}
 			}
 		} else {
 			if selectedTool != "" && slices.ContainsFunc(blocks, func(block claudeInterruptedBlock) bool {
 				return block.Type == "tool_result" && block.ToolUseID == selectedTool
 			}) {
-				return nil
+				if !record.deniedBeforeRun(blocks, tools[selectedTool], selectedTool) {
+					return nil
+				}
+				selected, selectedTool = nil, ""
 			}
 			if selected == nil && slices.ContainsFunc(blocks, func(block claudeInterruptedBlock) bool {
 				return block.Type == "tool_result"
@@ -259,6 +297,14 @@ func claudeModelInput(reader io.Reader, binding SessionBinding, turn, promptHash
 		return nil
 	}
 	return result
+}
+
+func (record claudeModelInputRecord) deniedBeforeRun(blocks []claudeInterruptedBlock, tool claudeInputTool, id string) bool {
+	return len(blocks) == 1 && blocks[0].Type == "tool_result" && blocks[0].ToolUseID == id &&
+		blocks[0].IsError && tool.assistant == record.Parent && tool.assistant == record.SourceAssistant &&
+		record.ClassifierBoundary && record.ToolDenialKind == "automode-blocked" &&
+		record.Permission.Decision == "reject" && record.Permission.Source == "config" &&
+		record.Permission.ReasonType == "classifier" && record.Permission.ReasonCode == "classifier:auto-mode"
 }
 
 func matchesClaudeCapability(command, capability, request string) bool {
