@@ -37,38 +37,53 @@ func TestIsolationLauncherDiscardsInheritedStorageRoots(t *testing.T) {
 }
 
 func TestIsolatedCleanupKeepsOtherServerAlive(t *testing.T) {
-	binary, err := exec.LookPath("tmux")
-	if err != nil {
+	if _, err := exec.LookPath("tmux"); err != nil {
 		t.Skip("tmux not installed")
 	}
-	host := filepath.Join(t.TempDir(), "host.sock")
-	native := func(args ...string) []byte {
+	const launcherPath = "../../scripts/dev/isolated-roami.sh"
+	sentinelRoot, testRoot := t.TempDir(), t.TempDir()
+	t.Cleanup(func() { _ = exec.Command("bash", launcherPath, sentinelRoot, "--stop").Run() })
+	t.Cleanup(func() { _ = exec.Command("bash", launcherPath, testRoot, "--stop").Run() })
+	sentinel := func(args ...string) string {
 		t.Helper()
-		output, err := exec.Command(binary, append([]string{"-S", host}, args...)...).CombinedOutput()
+		output, err := exec.Command("bash", append([]string{launcherPath, sentinelRoot}, args...)...).CombinedOutput()
 		if err != nil {
-			t.Fatalf("host fixture: %v %s", err, output)
+			t.Fatalf("sentinel fixture: %v %s", err, output)
 		}
-		return output
+		return strings.TrimSpace(string(output))
 	}
-	native("new-session", "-d", "-s", "sentinel")
-	t.Cleanup(func() { _ = exec.Command(binary, "-S", host, "kill-server").Run() })
-	pid := strings.TrimSpace(string(native("display-message", "-p", "#{pid}")))
-	root := t.TempDir()
-	launcher := func(args ...string) *exec.Cmd {
-		cmd := exec.Command("bash", append([]string{"../../scripts/dev/isolated-roami.sh", root}, args...)...)
-		cmd.Env = append(os.Environ(), "TMUX="+host+","+pid+",0", "TMUX_BIN=/must-not-be-used", "TTMUX_BIN=/must-not-be-used")
+	tmuxEnv := sentinel("sh", "-c", `"$TMUX_BIN" new-session -d -s sentinel && printf '%s\n' "$TMUX"`)
+	sentinelSocket, _, ok := strings.Cut(tmuxEnv, ",")
+	if !ok || sentinelSocket == "" {
+		t.Fatalf("invalid sentinel TMUX: %q", tmuxEnv)
+	}
+	sameSocket := sentinel("sh", "-c", `TMUX_TMPDIR=$1 tmux display-message -p '#{socket_path}'`, "sh", testRoot)
+	if sameSocket != sentinelSocket {
+		t.Fatalf("TMUX_TMPDIR-only probe reached %q, want inherited socket %q", sameSocket, sentinelSocket)
+	}
+	t.Log("TMUX_TMPDIR alone still selects the inherited sentinel socket")
+
+	launcher := func(root string, args ...string) *exec.Cmd {
+		cmd := exec.Command("bash", append([]string{launcherPath, root}, args...)...)
+		cmd.Env = append(os.Environ(), "TMUX="+tmuxEnv, "TMUX_BIN=/must-not-be-used", "TTMUX_BIN=/must-not-be-used")
 		return cmd
 	}
-	t.Cleanup(func() { _ = launcher("--stop").Run() })
-	output, err := launcher("sh", "-c", `"$TMUX_BIN" new-session -d -s test-session; tmux display-message -p '#{socket_path}'`).CombinedOutput()
+	output, err := launcher(testRoot, "--stop").CombinedOutput()
+	if err == nil || !strings.Contains(string(output), "No recorded test instance") {
+		t.Fatalf("cleanup without a recorded instance: %v %s", err, output)
+	}
+	sentinel("tmux", "has-session", "-t", "=sentinel")
+
+	output, err = launcher(testRoot, "sh", "-c", `"$TMUX_BIN" new-session -d -s test-session && tmux display-message -p '#{socket_path}'`).CombinedOutput()
 	if err != nil {
 		t.Fatalf("launch: %v %s", err, output)
 	}
-	if strings.Contains(string(output), host) {
-		t.Fatalf("test command reached host socket: %s", output)
+	testSocket := strings.TrimSpace(string(output))
+	if testSocket == sentinelSocket || testSocket == "" {
+		t.Fatalf("test command did not use its own socket: %q", testSocket)
 	}
 	// A tampered manifest must never redirect cleanup to another socket.
-	manifest := filepath.Join(root, "tmux-instance.json")
+	manifest := filepath.Join(testRoot, "tmux-instance.json")
 	saved, err := os.ReadFile(manifest)
 	if err != nil {
 		t.Fatal(err)
@@ -77,22 +92,31 @@ func TestIsolatedCleanupKeepsOtherServerAlive(t *testing.T) {
 	if err = json.Unmarshal(saved, &state); err != nil {
 		t.Fatal(err)
 	}
-	state["socket"] = host
+	if state["socket"] != testSocket {
+		t.Fatalf("test command used %q, recorded socket is %q", testSocket, state["socket"])
+	}
+	state["socket"] = sentinelSocket
 	corrupt, _ := json.Marshal(state)
 	if err = os.WriteFile(manifest, corrupt, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if output, err = launcher("--stop").CombinedOutput(); err == nil {
-		t.Fatalf("tampered manifest accepted: %s", output)
+	output, err = launcher(testRoot, "--stop").CombinedOutput()
+	if restoreErr := os.WriteFile(manifest, saved, 0600); restoreErr != nil {
+		t.Fatal(restoreErr)
 	}
-	native("has-session", "-t", "=sentinel")
-	if err = os.WriteFile(manifest, saved, 0600); err != nil {
-		t.Fatal(err)
+	if err == nil || !strings.Contains(string(output), "manifest does not match") {
+		t.Fatalf("cleanup with a tampered manifest: %v %s", err, output)
 	}
+	sentinel("tmux", "has-session", "-t", "=sentinel")
 	for range 2 {
-		if output, err = launcher("--stop").CombinedOutput(); err != nil {
+		if output, err = launcher(testRoot, "--stop").CombinedOutput(); err != nil {
 			t.Fatalf("cleanup: %v %s", err, output)
 		}
-		native("has-session", "-t", "=sentinel")
+		stopped := sentinel("sh", "-c", `if "$1" display-message -p '#{pid}' 2>/dev/null; then exit 1; fi`, "sh", filepath.Join(testRoot, "tmux"))
+		if stopped != "" {
+			t.Fatalf("stopped server returned a PID: %q", stopped)
+		}
+		sentinel("tmux", "has-session", "-t", "=sentinel")
 	}
+	t.Log("Cleanup refused missing or tampered records and stopped only the recorded test server")
 }

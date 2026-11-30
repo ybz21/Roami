@@ -22,9 +22,11 @@ scripts/dev/isolated-roami.sh /tmp/roami-check /tmp/roami session ls --json
 scripts/dev/isolated-roami.sh /tmp/roami-check --stop
 ```
 
-隔离启动器固定存储根与独立 tmux socket，覆盖继承的 `TMUX`、`TMUX_BIN` 和 `TTMUX_BIN`，记录 server PID 与实例标记。`--stop` 仅清理此目录记录的 tmux server，拒绝篡改的 socket、PID 或实例标记；它不停止另行后台启动的 Web/Agent 进程，完整验收实例的进程由 `scripts/dev/agent-acceptance/instance.py --stop` 校验并停止。
+隔离启动器固定存储根与独立 tmux socket，覆盖继承的 `TMUX`、`TMUX_BIN` 和 `TTMUX_BIN`，记录 server PID 与实例标记。`--stop` 核对 socket、PID 和实例标记后停止记录中的 tmux server，并清理该目录登记且命令行匹配的原生终端宿主。完整 Web/Agent 验收实例使用 `scripts/dev/agent-acceptance/instance.py --stop` 核验并停止服务进程。
 
-不要只改 `TMUX_TMPDIR` 后清理；不要手写未核对目标的全局停止命令。禁止在用户实际数据库上测试迁移。回归使用两个一次性 server，模拟主实例在测试清理后仍须存活。
+原生 tmux 在没有显式 socket 参数时优先使用继承的 `TMUX`，因此切换 `TMUX_TMPDIR` 后仍可能连到主 server。如果启动中途失败，仍用原测试目录执行 `--stop`。清理拒绝缺失或不匹配的记录时，先保留现场，再核对启动目录和实例记录。禁止在用户实际数据库上测试迁移。回归使用两个一次性 server，验证继承的 socket 仍可访问，以及清理只会停止记录匹配的实例。
+
+2026-11-29 性能测试绕过隔离入口清理，误停主 tmux server。见[事故记录和复核方法](../design/20261021-会话CLI隔离/20261129-cleanup-incident.md)。
 
 新任务 worktree 每次成功 fetch 后固定远端 OID；失败返回错误，既有任务分支不自动 reset/rebase。Go 回归在 `backend/worktree/remote-base_test.go`。
 
