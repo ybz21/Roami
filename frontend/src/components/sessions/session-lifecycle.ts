@@ -16,7 +16,7 @@ export type LifecycleIntent = {
   review?: ReviewIntent
   name?: string; task?: string; dir?: string; parent?: string; worktree?: boolean; branch?: string; base?: string; remote?: string; existing?: boolean
   mode?: 'keep' | 'merge' | 'discard'; path?: string; snapshot?: string; sessionIdentity?: string; strategy?: string; keepBranch?: boolean
-  launch?: { command: string; agent: string; task: string; preamble: string; taskHeading: string; setupHeading: string; fileBase: string; autoReview: boolean }
+  launch?: { command: string; agent: string; nodeCommand?: boolean; task: string; preamble: string; taskHeading: string; setupHeading: string; fileBase: string; autoReview: boolean }
 }
 export type LifecycleOperation = {
   operationId: string; resourceId: string; requestKey: string; kind: 'create' | 'close'; intent: LifecycleIntent
@@ -110,7 +110,7 @@ export function submitLifecycle(kind: 'create' | 'close', intent: LifecycleInten
 export function lifecycleLaunchIntent(agent: AgentKind | 'none', prefs: Preferences, task: string, where: BriefWhere['kind'], autoReview: boolean, t: (key: string, vars?: Record<string, unknown>) => string) {
   if (agent === 'none') return undefined
   const vars = { path: '{{PATH}}', branch: '{{BRANCH}}', base: '{{BASE}}', sess: '{{SESSION}}' }
-  return { command: agentLaunch(agent, prefs), agent, task, preamble: briefPreamble({ kind: where, ...vars } as BriefWhere, vars.sess, autoReview, t), taskHeading: t('session.wt.briefTask'), setupHeading: t('session.wt.briefSetup'), fileBase: nodeApi('/file'), autoReview }
+  return { command: agentLaunch(agent, prefs), agent, ...(agent === 'antigravity' ? { nodeCommand: true } : {}), task, preamble: briefPreamble({ kind: where, ...vars } as BriefWhere, vars.sess, autoReview, t), taskHeading: t('session.wt.briefTask'), setupHeading: t('session.wt.briefSetup'), fileBase: nodeApi('/file'), autoReview }
 }
 
 export async function lifecycleAction(op: Pick<LifecycleOperation, 'operationId' | 'revision'>, action: 'retry' | 'cancel' | 'retain' | 'retain-branch' | 'continue-without-review') {

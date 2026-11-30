@@ -179,6 +179,12 @@ func (a *API) LifecycleAction(c *gin.Context) {
 			if o.State != "attention" || o.ErrorCode == "LIFECYCLE_RESULT_UNKNOWN" {
 				return life.ErrConflict
 			}
+			if o.Kind == "create" && o.Stage == "launch" && o.Has("launch-intent") {
+				if !a.canRetryAntigravityLaunch(o) {
+					return life.ErrConflict
+				}
+				delete(o.Receipts, "launch-intent")
+			}
 			o.State = "queued"
 			o.ErrorCode = ""
 			o.ErrorDetail = ""
