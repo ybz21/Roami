@@ -2,11 +2,10 @@ package api
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -231,81 +230,40 @@ func TestProjectListSWRWriteFencesOldRefresh(t *testing.T) {
 	t.Log("rename, pin, delete and worktree creation were visible before the obsolete refresh finished")
 }
 
-func TestProjectListSWRKeepsSnapshotOnInventoryFailure(t *testing.T) {
-	a, router, repo, _ := projectListFixture(t)
-	git, err := exec.LookPath("git")
-	if err != nil {
-		t.Fatal(err)
+func TestProjectListSWRKeepsSnapshotOnSessionFailure(t *testing.T) {
+	a, router, _, _ := projectListFixture(t)
+	var mode atomic.Int32
+	a.NativeBackend = projectSessionObserver{list: func(context.Context) ([]sessionbackend.SessionSummary, error) {
+		switch mode.Load() {
+		case 1:
+			return nil, errors.New("fixture session observation failure")
+		case 2:
+			return []sessionbackend.SessionSummary{{ID: "recovered-session", Backend: sessionbackend.BackendNative, Status: sessionbackend.StatusAlive}}, nil
+		default:
+			return nil, nil
+		}
+	}}
+	first := projectRead(t, router, "/projects")
+	if first.Code != 200 || !strings.Contains(first.Body.String(), "Fixture") {
+		t.Fatalf("cold list: %d %s", first.Code, first.Body)
 	}
-	dir := t.TempDir()
-	inventoryMode := filepath.Join(dir, "inventory-mode")
-	t.Setenv("ROAMI_TEST_GIT", git)
-	t.Setenv("ROAMI_TEST_INVENTORY_MODE", inventoryMode)
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	if err := os.WriteFile(filepath.Join(dir, "git"), []byte(`#!/bin/sh
-if [ "$5" = worktree ] && [ "$6" = list ] && [ -e "$ROAMI_TEST_INVENTORY_MODE" ]; then
-	echo "fixture inventory failure"
-	exit 42
-fi
-exec "$ROAMI_TEST_GIT" "$@"
-`), 0700); err != nil {
-		t.Fatal(err)
-	}
-	ctx := context.Background()
-	w := waitProjectListTest(t, projectListHTTP(router, ctx, "/projects"))
-	want := w.Body.String()
-	if w.Code != 200 || !strings.Contains(want, "Fixture") {
-		t.Fatalf("cold list: %d %s", w.Code, w.Body)
-	}
-	if err := os.WriteFile(inventoryMode, nil, 0600); err != nil {
-		t.Fatal(err)
-	}
-	// Let the repository's own 3s TTL expire so the next aggregation actually reads Git.
-	time.Sleep(3 * time.Second)
+	mode.Store(1)
 	expireProjectList(a)
-	w = waitProjectListTest(t, projectListHTTP(router, ctx, "/projects"))
-	if w.Code != 200 || w.Body.String() != want {
-		t.Fatalf("expired response: %d %s", w.Code, w.Body)
+	projectRead(t, router, "/projects")
+	projectRefreshDone(t, a)
+	a.projectList.mu.Lock()
+	retryScheduled := !a.projectList.retryAfter.IsZero()
+	a.projectList.mu.Unlock()
+	if !retryScheduled {
+		t.Fatal("failed session refresh did not set a retry time")
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		a.projectList.mu.Lock()
-		retryAfter := a.projectList.retryAfter
-		a.projectList.mu.Unlock()
-		if !retryAfter.IsZero() {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("failed refresh did not set retry time")
-		}
-		time.Sleep(time.Millisecond)
+	if failed := projectRead(t, router, "/projects"); failed.Code != 200 || failed.Body.String() != first.Body.String() {
+		t.Fatalf("failed refresh replaced the snapshot: %d %s", failed.Code, failed.Body)
 	}
-	w = waitProjectListTest(t, projectListHTTP(router, ctx, "/projects"))
-	if w.Code != 200 || w.Body.String() != want {
-		t.Fatalf("failed refresh replaced snapshot: %d %s", w.Code, w.Body)
-	}
-	w = waitProjectListTest(t, projectListHTTP(router, ctx, "/git/worktrees?dir="+url.QueryEscape(repo)))
-	if w.Code == 200 {
-		t.Fatalf("strict worktree list hid Git failure: %s", w.Body)
-	}
-	if err := os.Remove(inventoryMode); err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.Command(git, "-C", repo, "worktree", "add", "-b", "external", filepath.Join(t.TempDir(), "new"))
-	cmd.Env = scrubGitEnv()
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("external Git change: %v %s", err, out)
-	}
-	deadline = time.Now().Add(5 * time.Second)
-	for {
-		w = waitProjectListTest(t, projectListHTTP(router, ctx, "/projects"))
-		if w.Code == 200 && strings.Contains(w.Body.String(), `"worktrees":1`) {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("retry never published updated worktree count: %d %s", w.Code, w.Body)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	t.Log("Git inventory failure preserved the snapshot; a later refresh observed the new worktree")
+	mode.Store(2)
+	projectWaitFor(t, "session retry", func() bool {
+		w := projectRead(t, router, "/projects")
+		return w.Code == 200 && strings.Contains(w.Body.String(), "recovered-session")
+	})
+	t.Log("session failure preserved the whole snapshot; the next attempt published the recovered session")
 }

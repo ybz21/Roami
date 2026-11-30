@@ -461,7 +461,10 @@ func (h *homeStore) registeredProjectHomes(ctx context.Context) map[string]sessi
 		var member sessionHome
 		if rows.Scan(&member.Name, &member.ID, &member.Home) == nil && member.ID != "" {
 			info, err := os.Stat(member.Home)
-			if err != nil || !info.IsDir() || resolveCwd(ctx, member.Home) != nil {
+			if err != nil || !info.IsDir() {
+				continue
+			}
+			if hit, known := resolveCwd(ctx, member.Home); !known || hit != nil {
 				continue
 			}
 			result[member.Name] = member

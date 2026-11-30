@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -274,4 +275,99 @@ func TestProjectListReviewCachedReadDuringSQLiteWrite(t *testing.T) {
 	if got := projectSummaries(t, projectRead(t, router, "/projects"))[key]; got.Sessions != 1 {
 		t.Fatalf("background SQLite write did not finish: %+v", got)
 	}
+}
+
+func TestProjectListReviewInventoryFailureIsLocal(t *testing.T) {
+	a, router, repo, key := projectListFixture(t)
+	other := e2eRepo(t, t.TempDir())
+	otherKey, _ := a.Projects.Add(other, "Healthy")
+	if _, err := a.WT.Create(context.Background(), worktree.CreateReq{Dir: repo, Base: "main", Branch: "fixture-owned"}); err != nil {
+		t.Fatal(err)
+	}
+	a.NativeBackend = projectSessionObserver{list: func(context.Context) ([]sessionbackend.SessionSummary, error) {
+		return []sessionbackend.SessionSummary{{ID: "repo-session", HomeDir: repo, Backend: sessionbackend.BackendNative, Status: sessionbackend.StatusAlive}}, nil
+	}}
+	dir := projectGitFixture(t, repo, `
+if [ "$5" = worktree ] && [ "$6" = list ] &&
+   { [ "$2" = "$ROAMI_FIXTURE_REPO" ] || [ "$2" = "$ROAMI_FIXTURE_COLD" ]; } &&
+   [ -f "$ROAMI_FIXTURE_DIR/fail" ]; then
+    exit 42
+fi`)
+	warm := projectSummaries(t, projectRead(t, router, "/projects"))
+	if warm[key].Worktrees != 1 || warm[key].Sessions != 1 || warm[otherKey].Worktrees != 0 {
+		t.Fatalf("unexpected initial summaries: %+v", warm)
+	}
+	mode := filepath.Join(dir, "fail")
+	if err := os.WriteFile(mode, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	projectExternalWorktree(t, other)
+	time.Sleep(3 * time.Second)
+	expireProjectList(a)
+	projectRead(t, router, "/projects")
+	projectRefreshDone(t, a)
+	hot := projectSummaries(t, projectRead(t, router, "/projects"))
+
+	coldRepo := e2eRepo(t, t.TempDir())
+	coldKey, _ := a.Projects.Add(coldRepo, "No prior inventory")
+	t.Setenv("ROAMI_FIXTURE_COLD", coldRepo)
+	projectOKRRequest(t, router, "PATCH", "/projects/"+key+"/prefs", `{"displayName":"Renamed"}`, http.StatusOK)
+	cold := projectSummaries(t, projectRead(t, router, "/projects"))
+	membership := projectRead(t, router, "/projects?sessionProject="+key)
+	direct := projectRead(t, router, "/git/worktrees?dir="+url.QueryEscape(repo))
+	if hot[key].Worktrees != 1 || hot[otherKey].Worktrees != 1 || cold[key].Name != "Renamed" ||
+		cold[key].Worktrees != 1 || cold[coldKey].Key != coldKey || !cold[coldKey].Git ||
+		membership.Code != 200 || !strings.Contains(membership.Body.String(), "repo-session") || direct.Code != 409 {
+		t.Fatalf("inventory failure spread beyond its repository: hot[A].worktrees=%d hot[B].worktrees=%d cold[A]=%+v cold[C]=%+v membership=%d direct=%d",
+			hot[key].Worktrees, hot[otherKey].Worktrees, cold[key], cold[coldKey], membership.Code, direct.Code)
+	}
+	if err := os.Remove(mode); err != nil {
+		t.Fatal(err)
+	}
+	projectExternalWorktree(t, repo)
+	expireProjectList(a)
+	projectRead(t, router, "/projects")
+	projectRefreshDone(t, a)
+	projectWaitFor(t, "healthy inventory retry", func() bool {
+		row := projectSummaries(t, projectRead(t, router, "/projects"))[key]
+		return row.Worktrees == 2
+	})
+	t.Log("inventory failure retained A, published B, kept a cold project queryable and retried successfully")
+}
+
+func TestProjectListReviewUnknownAttributionPreservesProjectID(t *testing.T) {
+	a, router, repo, _ := projectListFixture(t)
+	db := projectSQLFixture(t, a)
+	key := a.Projects.Touch(repo)
+	a.NativeBackend = projectSessionObserver{list: func(context.Context) ([]sessionbackend.SessionSummary, error) {
+		return []sessionbackend.SessionSummary{{ID: "repo-session", HomeDir: repo, Backend: sessionbackend.BackendNative, Status: sessionbackend.StatusAlive}}, nil
+	}}
+	dir := projectGitFixture(t, repo, `
+if [ "$2" = "$ROAMI_FIXTURE_REPO" ] && [ "$5" = rev-parse ] && [ "$6" = --show-toplevel ] &&
+   [ -f "$ROAMI_FIXTURE_DIR/fail" ]; then
+    exit 42
+fi`)
+	mode := filepath.Join(dir, "fail")
+	if err := os.WriteFile(mode, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	row := projectSummaries(t, projectRead(t, router, "/projects"))[key]
+	var count int
+	if err := db.QueryRow("SELECT COUNT(*) FROM projects WHERE id = ?", key).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if row.Key != key || row.Archived || count != 1 {
+		t.Fatalf("unknown session attribution retired the discovered project: listed=%t archived=%t catalog rows=%d", row.Key == key, row.Archived, count)
+	}
+	if err := os.Remove(mode); err != nil {
+		t.Fatal(err)
+	}
+	expireProjectList(a)
+	projectRead(t, router, "/projects")
+	projectRefreshDone(t, a)
+	row = projectSummaries(t, projectRead(t, router, "/projects"))[key]
+	if row.Sessions != 1 || row.Key != key {
+		t.Fatalf("attribution recovery did not retain the project ID: %+v", row)
+	}
+	t.Log("failed current-generation attribution preserved the SQLite row and recovered the same project ID")
 }

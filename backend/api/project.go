@@ -200,6 +200,13 @@ func (a *API) readProjects(ctx context.Context, sessionProject string, generatio
 	}
 	ctx = a.WT.WithSessionHomes(a.WT.WithNativeSessions(ctx, nativeRows))
 	ann := a.WT.Annotations(ctx)
+	membershipKnown := catalogObserved
+	for _, session := range sessions {
+		if observation := ann[session.Name]; observation != nil && observation.RepoUnavailable {
+			membershipKnown = false
+			break
+		}
+	}
 
 	// 发现：会话归属目录(home，见 worktree/sessionhome.go)命中的仓库自动记入台账
 	// （读路径副作用，无注册流程）。归属钉死在建会话时的目录，用户 cd 走不改归属。
@@ -319,7 +326,9 @@ func (a *API) readProjects(ctx context.Context, sessionProject string, generatio
 			break
 		}
 		if os.IsNotExist(pre.err) {
-			apply(func() { a.Projects.Remove(key) }) // 退场 (a)：项目目录已不存在
+			if membershipKnown {
+				apply(func() { a.Projects.Remove(key) }) // 退场 (a)：项目目录已不存在
+			}
 			continue
 		}
 		p := projectSummary{
@@ -331,21 +340,20 @@ func (a *API) readProjects(ctx context.Context, sessionProject string, generatio
 		if p.Name == "" {
 			p.Name = filepath.Base(e.Dir)
 		}
-		if pre.err != nil {
-			if we, ok := pre.err.(*worktree.Err); ok && we.Code == "NOT_GIT_REPO" {
-				nonGit = append(nonGit, pending{key: key, e: e, p: &p}) // 非 git 项目：目录 + 会话
-				continue
-			}
-			complete = false
-			continue // 一时读不出（锁竞争/超时）：保留台账，本轮跳过
+		if we, ok := pre.err.(*worktree.Err); ok && we.Code == "NOT_GIT_REPO" && pre.repo.CommonDir == "" {
+			nonGit = append(nonGit, pending{key: key, e: e, p: &p}) // 非 git 项目：目录 + 会话
+			continue
 		}
+		inventoryKnown := pre.err == nil
 		// 自愈：条目 dir 指向仓库子目录（历史脏数据/瞬时误判）→ 归位到仓库根。
 		// id 不变，所以偏好/置顶/老链接都不动，本轮直接按新 dir 继续算。
-		if repo := pre.repo; repo.Root != e.Dir {
-			now := key
-			apply(func() { now = a.Projects.SetDir(key, repo.Root) })
-			if now != key {
-				continue // 并进了已在册的根条目：本轮跳过，那条自己会出现
+		if repo := pre.repo; repo.Root != "" && repo.Root != e.Dir {
+			if inventoryKnown {
+				now := key
+				apply(func() { now = a.Projects.SetDir(key, repo.Root) })
+				if now != key {
+					continue // 并进了已在册的根条目：本轮跳过，那条自己会出现
+				}
 			}
 			e.Dir = repo.Root
 			p.Dir = repo.Root
@@ -354,9 +362,9 @@ func (a *API) readProjects(ctx context.Context, sessionProject string, generatio
 				p.Name = filepath.Base(repo.Root)
 			}
 		}
-		p.Git = true
+		p.Git = pre.repo.CommonDir != ""
 		roamWts := 0
-		ownershipKnown := true
+		ownershipKnown := inventoryKnown
 		for _, w := range pre.list {
 			if w.IsMain || w.Prunable {
 				continue
@@ -370,7 +378,7 @@ func (a *API) readProjects(ctx context.Context, sessionProject string, generatio
 					dirty := w.Dirty > 0 || w.Untracked > 0
 					switch {
 					case w.MergedInto != "" && !dirty:
-						if !w.StatusUnavailable {
+						if inventoryKnown && !w.StatusUnavailable {
 							p.Cleanable++
 						}
 					case w.CommittedAhead > 0 || dirty:
@@ -388,6 +396,7 @@ func (a *API) readProjects(ctx context.Context, sessionProject string, generatio
 			if an == nil || an.Primary == nil || an.Primary.Repo != e.Dir {
 				continue
 			}
+			p.Git = true
 			branch := ""
 			if an.Primary.Linked {
 				branch = an.Primary.Branch
@@ -404,12 +413,12 @@ func (a *API) readProjects(ctx context.Context, sessionProject string, generatio
 		// 判的是「有没有过」而不是「此刻有没有」：tmux 随机器重启清零，按当下会话数
 		// 收敛的话，重启后第一次刷新就把全部发现型项目删干净——项目是台账，不该由
 		// 运行时的生死决定存亡。干过活的项目留着（此刻空着只是没开会话）。
-		if catalogObserved && ownershipKnown && e.Origin != "user" && roamWts == 0 && p.Sessions == 0 && e.LastSessionAt == 0 && !e.Pinned {
+		if membershipKnown && ownershipKnown && e.Origin != "user" && roamWts == 0 && p.Sessions == 0 && e.LastSessionAt == 0 && !e.Pinned {
 			apply(func() { a.Projects.Remove(key) })
 			continue
 		}
 		p.Archived = e.ArchivedAt != 0
-		if ownershipKnown || roamWts > 0 || p.Sessions > 0 || e.Pinned {
+		if (membershipKnown && ownershipKnown) || (inventoryKnown && roamWts > 0) || p.Sessions > 0 || e.Pinned {
 			apply(func() { p.Archived = a.noteArchived(key, e, roamWts, p.Sessions) })
 		}
 		finish(&p, top)
@@ -427,7 +436,7 @@ func (a *API) readProjects(ctx context.Context, sessionProject string, generatio
 				continue
 			}
 			best, bestLen := -1, -1
-			if an := ann[s.Name]; an != nil {
+			if an := ann[s.Name]; an != nil && !an.RepoUnavailable {
 				for i, ng := range nonGit {
 					if (an.Home == ng.e.Dir || strings.HasPrefix(an.Home, ng.e.Dir+string(filepath.Separator))) && len(ng.e.Dir) > bestLen {
 						best, bestLen = i, len(ng.e.Dir)

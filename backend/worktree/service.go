@@ -139,6 +139,14 @@ func canonical(p string) string {
 // ResolveRepo 从任意目录解析仓库身份。不能假设 root/.git 是目录
 // （linked worktree / submodule 是 gitfile）。
 func (s *Service) ResolveRepo(ctx context.Context, dir string) (Repo, error) {
+	repo, err := resolveRepo(ctx, dir)
+	if err != nil {
+		return Repo{}, err
+	}
+	return repo, nil
+}
+
+func resolveRepo(ctx context.Context, dir string) (Repo, error) {
 	dir = filepath.Clean(dir)
 	if !filepath.IsAbs(dir) {
 		return Repo{}, errf("BAD_PATH", "dir must be absolute: %s", dir)
@@ -156,23 +164,19 @@ func (s *Service) ResolveRepo(ctx context.Context, dir string) (Repo, error) {
 	if !filepath.IsAbs(common) {
 		common = filepath.Join(dir, common)
 	}
-	common = canonical(common)
+	repo := Repo{CommonDir: canonical(common)}
 	// 主 worktree 根：porcelain 列表第一个条目即主 worktree
 	out, err := git(ctx, dir, "worktree", "list", "--porcelain")
 	if err != nil {
-		return Repo{}, errf("GIT_ERROR", "%s", out)
+		return repo, errf("GIT_ERROR", "%s", out)
 	}
-	root := ""
 	for _, line := range strings.Split(out, "\n") {
 		if p, ok := strings.CutPrefix(line, "worktree "); ok {
-			root = canonical(p)
-			break
+			repo.Root = canonical(p)
+			return repo, nil
 		}
 	}
-	if root == "" {
-		return Repo{}, errf("NOT_GIT_REPO", "no worktree entries under %s", dir)
-	}
-	return Repo{CommonDir: common, Root: root}, nil
+	return repo, errf("NOT_GIT_REPO", "no worktree entries under %s", dir)
 }
 
 // WorktreeRoot resolves the current checkout, preserving independence between linked worktrees.
@@ -583,19 +587,34 @@ var mergeSignals = []mergeSignal{
 // List shares 3-second Git snapshots and joins current sessions for each caller.
 func (s *Service) List(ctx context.Context, dir string) ([]Worktree, error) {
 	_, list, err := s.ListWithRepo(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
 	for i := range list {
 		if list[i].StatusUnavailable {
 			list[i].Dirty, list[i].Untracked = 0, 0
 		}
 	}
-	return list, err
+	return list, nil
 }
 
-// ListWithRepo also returns the resolved repository identity used for the snapshot.
+// ListWithRepo may return the last inventory alongside a failed observation.
 func (s *Service) ListWithRepo(ctx context.Context, dir string) (Repo, []Worktree, error) {
-	repo, err := s.ResolveRepo(ctx, dir)
+	repo, err := resolveRepo(ctx, dir)
 	if err != nil {
-		return Repo{}, nil, err
+		var previous []Worktree
+		if repo.CommonDir != "" && ctx.Err() == nil {
+			s.mu.Lock()
+			if entry := s.cache[repo.CommonDir]; entry != nil {
+				previous = entry.data
+			}
+			s.mu.Unlock()
+		}
+		if len(previous) == 0 {
+			return repo, nil, err
+		}
+		repo.Root = previous[0].Path
+		return repo, s.joinSessions(ctx, previous), err
 	}
 	for ctx.Err() == nil {
 		s.mu.Lock()
@@ -606,7 +625,7 @@ func (s *Service) ListWithRepo(ctx context.Context, dir string) (Repo, []Worktre
 				previous = entry.data
 			}
 			refreshCtx, cancel := context.WithTimeout(context.Background(), listRefreshTimeout)
-			entry = &listCache{done: make(chan struct{}), cancel: cancel}
+			entry = &listCache{data: previous, done: make(chan struct{}), cancel: cancel}
 			s.cache[repo.CommonDir] = entry
 			go s.refreshList(refreshCtx, repo, entry, previous)
 		}
@@ -623,10 +642,7 @@ func (s *Service) ListWithRepo(ctx context.Context, dir string) (Repo, []Worktre
 		if !current {
 			continue
 		}
-		if entry.err != nil {
-			return repo, nil, entry.err
-		}
-		return repo, s.joinSessions(ctx, entry.data), nil
+		return repo, s.joinSessions(ctx, entry.data), entry.err
 	}
 	return repo, nil, ctx.Err()
 }
@@ -893,7 +909,8 @@ type Annotation struct {
 	Ambiguous bool            `json:"ambiguous"` // 保留字段：归属已钉死为单一 home，恒 false
 	// Dormant 会话只存在于台账里（机器重启带走了 tmux 那一半），点开即恢复。
 	// 归属照常算，但它没有 pane、没有进程——绿点/待输入一类的判断都不适用。
-	Dormant bool `json:"dormant,omitempty"`
+	Dormant         bool `json:"dormant,omitempty"`
+	RepoUnavailable bool `json:"-"`
 }
 
 type AnnotationHit struct {
@@ -914,22 +931,28 @@ var (
 	cwdCache   = map[string]cwdInfo{}
 )
 
-func resolveCwd(ctx context.Context, cwd string) *AnnotationHit {
+// resolveCwd distinguishes a confirmed non-Git home from one Git could not inspect.
+func resolveCwd(ctx context.Context, cwd string) (*AnnotationHit, bool) {
 	cwdCacheMu.Lock()
 	if c, ok := cwdCache[cwd]; ok && time.Since(c.at) < 5*time.Second {
 		cwdCacheMu.Unlock()
-		return c.hit
+		return c.hit, true
 	}
 	cwdCacheMu.Unlock()
 	var hit *AnnotationHit
 	top, err := git(ctx, cwd, "rev-parse", "--show-toplevel")
-	cacheable := err == nil || strings.Contains(top, "not a git repository")
+	known := err == nil || strings.Contains(top, "not a git repository")
+	if !known {
+		_, statErr := os.Stat(cwd)
+		known = os.IsNotExist(statErr)
+	}
+	cacheable := known
 	if err == nil {
 		top = canonical(top)
 		gitDir, gitDirErr := git(ctx, cwd, "rev-parse", "--absolute-git-dir")
 		commonDir, commonDirErr := git(ctx, cwd, "rev-parse", "--git-common-dir")
 		if gitDirErr != nil || commonDirErr != nil {
-			return nil
+			return nil, false
 		}
 		if !filepath.IsAbs(commonDir) {
 			commonDir = filepath.Join(cwd, commonDir)
@@ -959,7 +982,7 @@ func resolveCwd(ctx context.Context, cwd string) *AnnotationHit {
 		}
 		cwdCacheMu.Unlock()
 	}
-	return hit
+	return hit, known && ctx.Err() == nil
 }
 
 // RepoWorktrees 是 ListAll 的分组单元：一个仓库 + 其全部 worktree。
@@ -974,7 +997,7 @@ func (s *Service) ListAll(ctx context.Context) []RepoWorktrees {
 	seen := map[string]bool{}
 	var repos []string
 	for _, p := range homePanes(s.sessionHomes(ctx)) {
-		hit := resolveCwd(ctx, p.Cwd)
+		hit, _ := resolveCwd(ctx, p.Cwd)
 		if hit == nil || hit.Repo == "" || seen[hit.Repo] {
 			continue
 		}
@@ -1013,7 +1036,9 @@ func (s *Service) Annotations(ctx context.Context) map[string]*Annotation {
 	res := map[string]*Annotation{}
 	for _, sh := range s.sessionHomes(ctx) {
 		a := &Annotation{SessionID: sh.ID, Home: sh.Home, Dormant: sh.Dormant, Matches: []AnnotationHit{}}
-		if hit := resolveCwd(ctx, sh.Home); hit != nil {
+		hit, known := resolveCwd(ctx, sh.Home)
+		a.RepoUnavailable = !known
+		if hit != nil {
 			h := *hit
 			a.Primary = &h
 			a.Matches = append(a.Matches, h)
