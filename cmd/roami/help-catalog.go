@@ -20,6 +20,7 @@ var commandGuides = map[string]commandGuide{
 	"version":                            {"查看版本", "", "roami version", "", nil},
 	"completion":                         {"输出 Shell 补全脚本", "", "roami completion", "", []string{"输出 bash/zsh 补全脚本；会话补全安装使用 roami session completion。"}},
 	"db history":                         {"查看已结束会话", "[--json]", "roami db history --json", "json", nil},
+	"db prune dormant":                   {"预览或清理过期的休眠台账", "--before YYYY-MM-DD [--apply TOKEN] [--json]", "roami db prune dormant --before 2026-10-01", "before apply json", []string{"默认只预览。确认候选后提交预览确认码，清理前会备份数据库。"}},
 	"db revive":                          {"恢复休眠会话", "SESSION [--json]", "roami db revive SESSION_ID --json", "json", nil},
 	"db set-home":                        {"登记会话目录", "SESSION PATH", "roami db set-home SESSION_ID /path/to/project", "", nil},
 	"db link-agent":                      {"关联 Agent 对话", "SESSION CONVERSATION_ID [KIND]", "roami db link-agent SESSION_ID CONVERSATION_ID codex", "", nil},

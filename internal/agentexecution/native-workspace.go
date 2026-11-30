@@ -37,7 +37,7 @@ func (s Service) HoldNative(ctx context.Context, spec Spec, input *json.Decoder,
 	ctx, cancel := executionContext(ctx, deadline)
 	defer cancel()
 	receipt := Receipt{State: "preparing", DeadlineMS: deadline}
-	if err = writeJSON(filepath.Join(dir, "receipt.json"), receipt); err != nil {
+	if err = s.writeExecutionReceipt(dir, receipt); err != nil {
 		return err
 	}
 	workspace, err := s.prepareWorkspace(ctx, spec, filepath.Base(dir))
@@ -61,7 +61,7 @@ func (s Service) HoldNative(ctx context.Context, spec Spec, input *json.Decoder,
 		return err
 	}
 	receipt.Workspace, receipt.State = &workspace, "native_running"
-	if err = writeJSON(filepath.Join(dir, "receipt.json"), receipt); err != nil {
+	if err = s.writeExecutionReceipt(dir, receipt); err != nil {
 		return err
 	}
 	unlock()

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"database/sql"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -9,7 +8,11 @@ import (
 	"path/filepath"
 
 	"github.com/ybz21/Roami/backend/config"
+	"github.com/ybz21/Roami/internal/agentexecution"
+	dbcmd "github.com/ybz21/Roami/internal/cli/db"
+	clihelp "github.com/ybz21/Roami/internal/cli/help"
 	metadb "github.com/ybz21/Roami/internal/storage"
+	"github.com/ybz21/Roami/internal/tmuxruntime"
 )
 
 func runDatabase(args []string) int {
@@ -20,6 +23,19 @@ func runDatabase(args []string) int {
 	}
 	if sub == "help" || sub == "--help" || sub == "-h" {
 		_ = groupHelpPage("db").Render(os.Stdout)
+		return 0
+	}
+	if sub == "prune" {
+		if len(args) == 2 && args[0] == "dormant" && clihelp.IsHelp(args[1]) {
+			_ = guidePage("db prune dormant").Render(os.Stdout)
+			return 0
+		}
+		rt := runtime.NewReadOnly()
+		host := agentexecution.Service{Runtime: rt}
+		if err := dbcmd.PruneDormant(rt, args, host, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
 		return 0
 	}
 	fs := newCommandFlags("db " + sub)
@@ -73,7 +89,7 @@ func runDatabase(args []string) int {
 			e = err
 			break
 		}
-		db, err := sql.Open("sqlite", "file:"+p.MainPath()+"?mode=ro")
+		db, err := metadb.OpenReadOnly(p.MainPath())
 		if err != nil {
 			e = err
 			break

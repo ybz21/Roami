@@ -11,9 +11,11 @@ from test_swarm_provider_generations import prepared
 from test_swarm_result_observations import build, observations, report
 
 from roami_agent.executors.targets import TargetDirectory
+from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import now_ms
 from roami_agent.storage.database import event, row
 from roami_agent.storage.swarm_coordination import admitted_batch
+from roami_okr.main_model_selection import pending_model_selection
 
 coordination = coordination_fixture
 delegated_team = delegated_team_fixture
@@ -112,6 +114,80 @@ async def test_restart_requeues_legacy_refusal_and_keeps_original_receipt(
     assert (await runtime.swarms.snapshot("alice", team["id"], include_memory=False))[
         "mainState"
     ] == "completed"
+
+
+@pytest.mark.parametrize("case", ["applied", "rejected", "changed_deadline", "paused"])
+async def test_confirmed_main_model_change_only_expedites_current_route_retry(
+    failed_route, monkeypatch, case
+):
+    runtime, team, batch, proof, launches, before = failed_route
+    cid = team["mainConversationId"]
+    await runtime.main_executions.recover_settled_route_waits()
+    retry = await query_job(runtime, batch)
+    switch = {
+        "commandKey": "change-while-waiting",
+        "projectId": "project-a",
+        "expectedGeneration": 1,
+        "expectedModel": "free",
+        "model": "alternate",
+    }
+    current_time = now_ms()
+    assert retry["available_ms"] > current_time
+    monkeypatch.setattr("roami_okr.main_model_selection.now_ms", lambda: current_time)
+
+    async def command(sub, *args, spec=None):
+        if sub == "select-model":
+            if case == "rejected":
+                raise DomainError("SESSION_MODEL_PICKER_NOT_OPENED", 409)
+            return {
+                **spec,
+                "sessionId": proof["sessionId"],
+                "providerConversationId": proof["sessionBinding"]["providerConversationId"],
+                "proof": {"sourceSha256": "a" * 64},
+            }
+        if sub == "prepared":
+            return {**copy.deepcopy(proof), "configuredModel": "alternate"}
+        assert sub == "launch"
+        launches.append(spec)
+        return stopped({"session_id": proof["sessionId"], "binding": proof["sessionBinding"]})
+
+    if case == "changed_deadline":
+        await runtime.db.call(
+            lambda db: db.execute(
+                "UPDATE jobs SET available_ms=available_ms+1000 WHERE id=?", (retry["id"],)
+            ),
+            write=True,
+        )
+    if case == "paused":
+        state = await runtime.swarms.snapshot("alice", team["id"], include_memory=False)
+        await runtime.swarms.control(
+            "alice",
+            team["id"],
+            {
+                "action": "pause",
+                "commandKey": "pause-before-model",
+                "expectedRevision": state["revision"],
+            },
+        )
+    retry = await query_job(runtime, batch)
+    runtime.main_executions.executor = SimpleNamespace(command=command)
+    assert (await runtime.main_model_selections.request("alice", cid, switch))["state"] == "pending"
+    operation = await runtime.db.call(lambda db: pending_model_selection(db, cid))
+    await runtime.main_model_selections.advance(operation)
+    receipt = await runtime.main_model_selections.request("alice", cid, switch)
+    after = await query_job(runtime, batch)
+    assert receipt["state"] == ("rejected" if case == "rejected" else "applied")
+    if case != "applied":
+        assert after == retry
+        return
+    assert after == {**retry, "available_ms": current_time}
+    same_turn = await claim(runtime, batch)
+    assert same_turn["id"] == batch["turnId"] and same_turn["native_route_retry"] == 1
+    retained = await runtime.db.call(lambda db: admitted_batch(db, "alice", same_turn["id"]))
+    assert retained["results"][0]["executionReceipt"]["receiptId"] == before[0]["receipt_id"]
+    assert await runtime.run_turn(same_turn, "main") == "Actual native answer"
+    assert len(launches) == 2 and launches[-1]["key"].endswith(":retry-1")
+    assert launches[-1]["sessionId"] == launches[0]["sessionId"] == proof["sessionId"]
 
 
 @pytest.fixture

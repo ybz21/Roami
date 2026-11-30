@@ -117,7 +117,7 @@ func (s Service) reconcileInitialCodex(key string, status Status) (Status, bool,
 	if err := writeJSON(path, state); err != nil {
 		return status, false, err
 	}
-	if err := writeJSON(filepath.Join(dir, "receipt.json"), status.Receipt); err != nil {
+	if err := s.writeExecutionReceipt(dir, status.Receipt); err != nil {
 		return status, false, err
 	}
 	meta := sessmeta.New(s.Runtime.HomeDir)

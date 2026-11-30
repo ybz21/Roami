@@ -1,0 +1,57 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import type { ButtonHTMLAttributes, InputHTMLAttributes } from 'react'
+import { afterEach, expect, it, vi } from 'vitest'
+import SwarmTeamSettings from './SwarmTeamSettings'
+import type { SwarmSnapshot } from './swarm-protocol'
+
+const test = vi.hoisted(() => ({ api: vi.fn(), refresh: vi.fn() }))
+vi.mock('../../i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
+vi.mock('../../api', () => ({ api: test.api }))
+vi.mock('../cluster/node-url', () => ({ currentNodeId: () => null, useCurrentNodeId: () => null }))
+vi.mock('../agent/useAgentData', () => ({ useAgentData: (path: string) => ({
+  value: path.endsWith('/execution')
+    ? { projectId: 'project', conversationId: 'main', model: 'free', executor: 'claude', generation: 7 }
+    : { models: ['free', 'vision'].map(id => ({ id, name: id, configured: true, enabled: true, pricing: 'confirmed-free' })) },
+  refresh: test.refresh,
+}) }))
+vi.mock('antd', () => ({
+  App: { useApp: () => ({ modal: { confirm: vi.fn() } }) },
+  Button: ({ loading, htmlType, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { loading?: boolean; htmlType?: 'submit' }) => <button {...props} type={htmlType || 'button'} disabled={props.disabled || loading} />,
+  Checkbox: ({ children }: { children: string }) => <label><input type="checkbox" />{children}</label>,
+  Input: (props: InputHTMLAttributes<HTMLInputElement>) => <input {...props} />,
+  Select: ({ options, onChange, ...props }: { options: { label: string; value: string; disabled?: boolean }[]; value?: string; disabled?: boolean; onChange: (value: string) => void; 'aria-label'?: string }) =>
+    <select {...props} onChange={event => onChange(event.target.value)}>{options.map(({ label, ...option }) => <option key={option.value} {...option}>{label}</option>)}</select>,
+}))
+
+const swarm: SwarmSnapshot = {
+  id: 'team', name: 'Team', goal: 'Goal', mainConversationId: 'main', revision: 1, sequence: 1,
+  paused: false, archived: false, state: 'running', scope: { kind: 'project', projectId: 'project' },
+  target: {}, work: [], posts: [], mainMessages: [],
+}
+const waiting = { retryAtMs: 1796003092000 }
+const mainPicker = () => screen.getByRole<HTMLSelectElement>('combobox', { name: 'swarm.conversation.main' })
+afterEach(() => { cleanup(); vi.clearAllMocks() })
+
+it('changes the original Main model during a confirmed route wait', async () => {
+  test.api.mockResolvedValueOnce({ data: { state: 'applied' } })
+  render(<SwarmTeamSettings data={{ ...swarm, mainState: 'queued', mainModelWait: waiting }} members={[]} refresh={test.refresh} />)
+  expect(mainPicker().disabled).toBe(false)
+  expect(screen.getByRole<HTMLSelectElement>('combobox', { name: 'swarm.settings.review' }).disabled).toBe(true)
+  fireEvent.change(mainPicker(), { target: { value: 'vision' } })
+  fireEvent.click(screen.getAllByRole('button', { name: 'swarm.settings.apply' })[0]!)
+  await waitFor(() => expect(test.api).toHaveBeenCalledWith('POST', '/agent/conversations/main/execution/model', {
+    projectId: 'project', model: 'vision', expectedModel: 'free', expectedGeneration: 7,
+    allowMetered: false, commandKey: expect.any(String),
+  }))
+})
+
+it.each([
+  { mainState: 'queued' },
+  { mainState: 'running', mainModelWait: waiting },
+  { mainState: 'queued', mainModelWait: waiting, archived: true },
+])('keeps Main controls closed outside a current route wait %s', state => {
+  render(<SwarmTeamSettings data={{ ...swarm, ...state }} members={[]} refresh={test.refresh} />)
+  expect(mainPicker().disabled).toBe(true)
+  expect(test.api).not.toHaveBeenCalled()
+})

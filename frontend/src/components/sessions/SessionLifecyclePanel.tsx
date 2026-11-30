@@ -8,13 +8,15 @@ import { CloseIcon, ClockIcon } from '../../icons'
 import { useLifecycleDraft } from './lifecycle-draft'
 import AdaptivePanel from '../shell/AdaptivePanel'
 import { sendSessionPrompt } from './session-actions'
-import { blockingLifecycle, lifecycleAction, lifecycleEnded, useSessionLifecycle, type LifecycleOperation } from './session-lifecycle'
+import { blockingLifecycle, lifecycleAction, lifecycleAuthorizing, lifecycleEnded, useSessionLifecycle, type LifecycleOperation } from './session-lifecycle'
 import './session-lifecycle.css'
 import { useNativeSessionList } from './native-session-list'
 import { nativeSessionName } from './session-record'
 import { taskNameFromPrompt } from './task-name'
 
 export function lifecycleStatus(op: LifecycleOperation, t: (key: string) => string) {
+  if (lifecycleAuthorizing(op)) return t('session.lifecycle.antigravityAuthorizing')
+  if (op.state === 'attention' && op.errorCode?.startsWith('LIFECYCLE_ANTIGRAVITY_')) return t('session.lifecycle.antigravityStartFailed')
   if (op.state === 'attention') return t(op.kind === 'close' && op.receipts.stop ? 'session.lifecycle.cleanupFailed' : 'session.lifecycle.attention')
   if (op.state === 'cancelled') return t(op.receipts.compensate?.result?.retained ? 'session.lifecycle.cancelledRetained' : 'session.lifecycle.cancelled')
   if (op.state === 'succeeded' && op.intent.mode === 'keep' && op.receipts['remove-intent']) return t('session.lifecycle.retainedRemaining')
@@ -53,6 +55,7 @@ export function LifecycleOperationView({ op, onOpen }: { op: LifecycleOperation;
       </div>
       <span className="tt-lifecycle-wait-name">{op.intent.name || op.resourceId}</span>
       {openReview}
+      {lifecycleAuthorizing(op) && onOpen && <Button className="tt-lifecycle-authorization-open" onClick={() => onOpen(op.resourceId)}>{t('session.lifecycle.openTerminal')}</Button>}
       {!op.cancelRequested && <Button loading={busy} onClick={() => void act('cancel')}>{t('session.lifecycle.cancel')}</Button>}
       <details className="tt-lifecycle-wait-draft">
         <summary>{t('session.lifecycle.draft')}</summary>

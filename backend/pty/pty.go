@@ -485,6 +485,10 @@ const closeSessionGone = 4404
 // Handler 处理 /api/term/:name 的 WebSocket 升级与 PTY 桥接。
 func Handler(c *gin.Context) {
 	name := SanitizeSessionName(c.Param("name"))
+	authorization, ok := antigravityAuthorization(c, name)
+	if !ok {
+		return
+	}
 	conn, err := upgrader.Upgrade(c.Writer, c.Request, nil)
 	if err != nil {
 		return
@@ -501,7 +505,7 @@ func Handler(c *gin.Context) {
 	// 「普通断线」1.2s 后重连 → 再来一遍，永远停在「连接中」。
 	if !sessionExists(name) {
 		revived, ok := "", false
-		if c.Query("restore") != "0" {
+		if authorization == nil && c.Query("restore") != "0" {
 			revived, ok = reviveDormant(name)
 		}
 		if !ok {
@@ -614,6 +618,9 @@ func Handler(c *gin.Context) {
 				ID    string `json:"id"`
 			}
 			if json.Unmarshal(data, &ctrl) == nil && ctrl.Type != "" {
+				if authorization != nil && ctrl.Type != "ping" && ctrl.Type != "resize" {
+					continue
+				}
 				switch ctrl.Type {
 				case "ping":
 					// 浏览器从长时间后台恢复时先探测连接，不再无条件 close 全部终端。
@@ -655,6 +662,12 @@ func Handler(c *gin.Context) {
 					continue
 				}
 			}
+		}
+		if authorization != nil {
+			if err := authorization(data); err != nil {
+				return
+			}
+			continue
 		}
 		// 有真实键入：若还停在 copy-mode，先退出回到底部，否则按键会被吃掉、打不到 shell。
 		if inCopy {

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ybz21/Roami/backend/config"
 	"github.com/ybz21/Roami/internal/sessionbackend"
 	"github.com/ybz21/Roami/internal/sessionipc"
 	tmuxrt "github.com/ybz21/Roami/internal/tmuxruntime"
@@ -31,7 +32,7 @@ func maybeConnectNativeTerminal(roamiBin, instanceRoot string) (sessionbackend.S
 		return nil, func() {}
 	}
 	termBin := resolveTermBin(roamiBin)
-	mgr := sessionipc.NewManager(instanceRoot, termBin)
+	mgr := sessionipc.NewManager(instanceRoot, termBin, config.ResolvePath())
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 	defer cancel()
 	router, err := mgr.Router(ctx, tmuxrt.New().Backend())
