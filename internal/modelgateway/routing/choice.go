@@ -34,6 +34,7 @@ type Leaf struct {
 	Free               bool
 	PricingRevision    string
 	ProviderStrategy   string
+	limitScope         string
 }
 type routingNode struct {
 	target routeTarget
@@ -54,6 +55,7 @@ type Choice struct {
 	cursor                int
 	initialized, reserved bool
 	providersReserved     map[string]bool
+	dispatched            map[string]bool
 }
 
 func (s *Selector) routingFacts(ctx context.Context, snapshot Snapshot, model catalog.CatalogModel, inspect bool, deps Dependencies) (map[string]*sourceRouteFacts, error) {
@@ -62,27 +64,28 @@ func (s *Selector) routingFacts(ctx context.Context, snapshot Snapshot, model ca
 	for _, m := range snapshot.Models {
 		byModel[m.ID] = m
 	}
-	var collect func(catalog.CatalogModel, int) error
-	collect = func(m catalog.CatalogModel, depth int) error {
+	var collect func(catalog.CatalogModel, int, bool) error
+	collect = func(m catalog.CatalogModel, depth int, inspect bool) error {
 		if depth > 8 {
 			return errors.New("MODEL_ROUTE_CYCLE")
 		}
+		inspect = inspect || m.RequireTools || m.MinContext > 0
 		for _, candidate := range m.Candidates {
 			if candidate.SourceID == catalog.GroupSource {
 				child, ok := byModel[candidate.Model]
 				if !ok {
 					return errors.New("INVALID_MODEL_CATALOG")
 				}
-				if err := collect(child, depth+1); err != nil {
+				if err := collect(child, depth+1, inspect); err != nil {
 					return err
 				}
 			} else {
-				needed[candidate.SourceID] = needed[candidate.SourceID] || inspect || m.RequireTools || m.MinContext > 0
+				needed[candidate.SourceID] = needed[candidate.SourceID] || inspect
 			}
 		}
 		return nil
 	}
-	if err := collect(model, 0); err != nil {
+	if err := collect(model, 0, inspect); err != nil {
 		return nil, err
 	}
 	facts := map[string]*sourceRouteFacts{}
@@ -206,16 +209,18 @@ func (s *Selector) Choose(ctx context.Context, snapshot Snapshot, model catalog.
 	count := 0
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var build func(catalog.CatalogModel, int, bool) (*Choice, error)
-	build = func(m catalog.CatalogModel, depth int, freeOnly bool) (*Choice, error) {
+	var build func(catalog.CatalogModel, int, catalog.CatalogModel) (*Choice, error)
+	build = func(m catalog.CatalogModel, depth int, parent catalog.CatalogModel) (*Choice, error) {
 		if depth > 8 {
 			return nil, errors.New("MODEL_ROUTE_CYCLE")
 		}
-		configured := m
-		if freeOnly {
+		choice := &Choice{selector: s, now: deps.Now, anchors: deps.Anchors, model: m, nodes: map[string]*routingNode{}, providersReserved: map[string]bool{}, blocks: map[catalog.ModelCandidate]string{}, contexts: map[catalog.ModelCandidate]int{}}
+		if parent.FreeOnly {
 			m.FreeOnly = true
+			m.AllowPlan = m.AllowPlan && parent.AllowPlan
 		}
-		choice := &Choice{selector: s, now: deps.Now, anchors: deps.Anchors, model: configured, nodes: map[string]*routingNode{}, providersReserved: map[string]bool{}, blocks: map[catalog.ModelCandidate]string{}, contexts: map[catalog.ModelCandidate]int{}}
+		m.RequireTools = m.RequireTools || parent.RequireTools
+		m.MinContext = max(m.MinContext, parent.MinContext)
 		if !m.IsEnabled() {
 			return choice, nil
 		}
@@ -230,15 +235,10 @@ func (s *Selector) Choose(ctx context.Context, snapshot Snapshot, model catalog.
 				if !ok {
 					return nil, errors.New("INVALID_MODEL_CATALOG")
 				}
-				configuredChild := childModel
-				if m.FreeOnly && !m.AllowPlan {
-					childModel.AllowPlan = false
-				}
-				child, err := build(childModel, depth+1, m.FreeOnly)
+				child, err := build(childModel, depth+1, m)
 				if err != nil {
 					return nil, err
 				}
-				child.model = configuredChild
 				if len(child.targets) == 0 {
 					continue
 				}
@@ -339,7 +339,11 @@ func (s *Selector) Choose(ctx context.Context, snapshot Snapshot, model catalog.
 					return nil, errors.New("MODEL_ROUTE_TOO_LARGE")
 				}
 				channelID := candidate.Identity() + "/" + account.Key
-				channel := *s.channel(channelID, now)
+				target := routeTarget{ID: channelID, Member: candidate.Identity(), Weight: weight, Quota: quota}
+				if fact.source.OpenRouterFreeVariant(candidate.Model) {
+					target.LimitScope = openRouterFreeLimitScope(fact.source)
+				}
+				channel := s.targetChannel(target, now)
 				if now.Sub(channel.RecentAt) > time.Hour {
 					channel.Input, channel.Output = 0, 0
 				}
@@ -347,7 +351,7 @@ func (s *Selector) Choose(ctx context.Context, snapshot Snapshot, model catalog.
 				if account.Type == "api" || account.Type == "api_key" || fact.source.PluginSourceID == "" {
 					kind = "key"
 				}
-				target := routeTarget{ID: channelID, Member: candidate.Identity(), Kind: kind, Weight: weight, Quota: quota, Channel: channel}
+				target.Kind, target.Channel = kind, channel
 				price, known := config.Pricing.RoutePriceAt(candidate.SourceID, candidate.Model, now)
 				if !known && pluginModel != nil && pluginModel.Cost != nil && config.Currency == "USD" {
 					price = accounting.ModelPricing{pluginModel.Cost.Input, pluginModel.Cost.Output, pluginModel.Cost.CacheRead}
@@ -366,7 +370,7 @@ func (s *Selector) Choose(ctx context.Context, snapshot Snapshot, model catalog.
 					target.Price = &value
 				}
 				choice.targets = append(choice.targets, target)
-				choice.nodes[target.ID] = &routingNode{target: target, leaf: &Leaf{Candidate: candidate, Account: account.Key, ChannelID: channelID, Free: m.FreeOnly, PricingRevision: priceRevision, ProviderStrategy: config.Pricing.Sources[candidate.SourceID].AccountStrategy}}
+				choice.nodes[target.ID] = &routingNode{target: target, leaf: &Leaf{Candidate: candidate, Account: account.Key, ChannelID: channelID, Free: m.FreeOnly, PricingRevision: priceRevision, ProviderStrategy: config.Pricing.Sources[candidate.SourceID].AccountStrategy, limitScope: target.LimitScope}}
 			}
 			if len(choice.targets) > start {
 				delete(choice.blocks, candidate)
@@ -388,9 +392,9 @@ func (s *Selector) Choose(ctx context.Context, snapshot Snapshot, model catalog.
 		}
 		return choice, nil
 	}
-	return build(model, 0, model.FreeOnly)
+	return build(model, 0, catalog.CatalogModel{})
 }
-func (c *Choice) nextLocked() (Leaf, bool, error) {
+func (c *Choice) nextLocked(dispatched map[string]bool) (Leaf, bool, error) {
 	now := c.now()
 	memory := c.selector.memory(c.model, c.anchors)
 	if !c.initialized {
@@ -400,8 +404,8 @@ func (c *Choice) nextLocked() (Leaf, bool, error) {
 	for c.cursor < len(c.ordered) {
 		target := c.ordered[c.cursor]
 		node := c.nodes[target.ID]
-		target.Channel = *c.selector.channel(target.ID, now)
-		if !availableTarget(target, now) {
+		target.Channel = c.selector.targetChannel(target, now)
+		if node.child == nil && !availableTarget(target, now) {
 			reason := "cooldown"
 			if target.Channel.ExhaustedUntil.After(now) || target.Quota.Remaining != nil && *target.Quota.Remaining <= 0 {
 				reason = "quota"
@@ -414,7 +418,7 @@ func (c *Choice) nextLocked() (Leaf, bool, error) {
 			continue
 		}
 		if node.child != nil {
-			leaf, ok, err := node.child.nextLocked()
+			leaf, ok, err := node.child.nextLocked(dispatched)
 			if err != nil {
 				return Leaf{}, false, err
 			}
@@ -430,9 +434,14 @@ func (c *Choice) nextLocked() (Leaf, bool, error) {
 			return leaf, true, nil
 		}
 		c.cursor++
+		if dispatched[target.ID] {
+			continue
+		}
 		targets := append([]routeTarget(nil), c.targets...)
 		for i := range targets {
-			targets[i].Channel = *c.selector.channel(targets[i].ID, now)
+			if targets[i].Kind != "group" {
+				targets[i].Channel = c.selector.targetChannel(targets[i], now)
+			}
 		}
 		if c.model.Strategy == "weight" {
 			provider := ProviderModel(node.leaf.Candidate, node.leaf.ProviderStrategy)
@@ -452,6 +461,7 @@ func (c *Choice) nextLocked() (Leaf, bool, error) {
 			return Leaf{}, false, err
 		}
 		c.reserved = true
+		dispatched[target.ID] = true
 		return *node.leaf, true, nil
 	}
 	return Leaf{}, false, nil
@@ -483,7 +493,10 @@ func (c *Choice) UnavailableReasons() map[string]int {
 func (c *Choice) Next() (Leaf, bool, error) {
 	c.selector.mu.Lock()
 	defer c.selector.mu.Unlock()
-	return c.nextLocked()
+	if c.dispatched == nil {
+		c.dispatched = map[string]bool{}
+	}
+	return c.nextLocked(c.dispatched)
 }
 
 func (c *Choice) NextAvailableAt() time.Time {
@@ -500,7 +513,14 @@ func (c *Choice) NextAvailableAt() time.Time {
 func (c *Choice) readyAtLocked(now time.Time) time.Time {
 	var earliest time.Time
 	for _, target := range c.targets {
-		channel := c.selector.channel(target.ID, now)
+		if child := c.nodes[target.ID].child; child != nil {
+			at := child.readyAtLocked(now)
+			if !at.IsZero() && (earliest.IsZero() || at.Before(earliest)) {
+				earliest = at
+			}
+			continue
+		}
+		channel := c.selector.targetChannel(target, now)
 		if channel.RestUntil.After(now) && channel.RestStatus != http.StatusTooManyRequests && channel.RestStatus != http.StatusPaymentRequired {
 			continue
 		}
@@ -518,15 +538,6 @@ func (c *Choice) readyAtLocked(now time.Time) time.Time {
 				at = target.Quota.RetryAt
 			}
 		}
-		if child := c.nodes[target.ID].child; child != nil {
-			childAt := child.readyAtLocked(now)
-			if childAt.IsZero() {
-				continue
-			}
-			if childAt.After(at) {
-				at = childAt
-			}
-		}
 		if earliest.IsZero() || at.Before(earliest) {
 			earliest = at
 		}
@@ -535,18 +546,26 @@ func (c *Choice) readyAtLocked(now time.Time) time.Time {
 }
 
 func (s *Selector) Rest(leaf Leaf, model catalog.CatalogModel, status int, retry time.Duration, now time.Time) {
+	s.rest(channelCooldownID(leaf.ChannelID, leaf.limitScope), model, status, retry, now)
+}
+
+func (s *Selector) rest(id string, model catalog.CatalogModel, status int, retry time.Duration, now time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	channel := s.channel(leaf.ChannelID, now)
 	duration := time.Duration(model.Cooldown()) * time.Second
-	if retry > duration {
-		duration = retry
+	channel := s.channel(id, now)
+	until := now.Add(max(duration, retry))
+	if !until.Before(channel.RestUntil) {
+		channel.RestUntil = until
+		channel.RestStatus = status
 	}
-	channel.RestUntil = now.Add(duration)
-	channel.RestStatus = status
-	if status == 402 {
-		channel.ExhaustedUntil = channel.RestUntil
+	if status == http.StatusPaymentRequired && until.After(channel.ExhaustedUntil) {
+		channel.ExhaustedUntil = until
 	}
+}
+
+func (s *Selector) RestOpenRouterFree(leaf Leaf, model catalog.CatalogModel, retry time.Duration, now time.Time) {
+	s.rest(leaf.limitScope, model, http.StatusTooManyRequests, retry, now)
 }
 func AccountLabel(account string) string {
 	if len(account) > 200 {

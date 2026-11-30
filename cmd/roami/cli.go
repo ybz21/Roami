@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"github.com/ybz21/Roami/backend/browser/automation"
+	"github.com/ybz21/Roami/internal/agentstartup"
 	"github.com/ybz21/Roami/internal/cli"
 	"github.com/ybz21/Roami/internal/cli/completion"
 	clihelp "github.com/ybz21/Roami/internal/cli/help"
@@ -153,6 +154,9 @@ func runSessionEngine(args []string) int {
 		fmt.Fprintln(os.Stderr, "未知会话帮助主题；使用 roami session --help 查看命令")
 		return 2
 	}
+	if len(args) >= 2 && args[0] == "db" && args[1] == "prune" {
+		return runDatabase(args[1:])
+	}
 	needsStorage := len(args) == 0 || (args[0] != "help" && args[0] != "--help" && args[0] != "-h" && args[0] != "--version" && args[0] != "-v")
 	if needsStorage {
 		release, err := instanceLease()
@@ -234,8 +238,12 @@ func runCLI(args []string, _ string) (handled bool, code int) {
 		return true, runModel(rest)
 	case "agent":
 		return true, runAgent(rest)
+	case agentstartup.CommandName:
+		return true, agentstartup.RunAntigravity(rest)
 	case "db":
 		return true, runDatabase(rest)
+	case "__terminal-log":
+		return true, runTerminalLog(rest)
 	case "plugin", "__autoconfirm", "_plugin-host":
 		return true, runSession(args)
 	case "chrome":

@@ -10,9 +10,11 @@
 package revive
 
 import (
+	"context"
+	"database/sql"
+	"errors"
 	"fmt"
-	"os"
-	"sync"
+	"time"
 
 	"github.com/ybz21/Roami/internal/agent"
 	"github.com/ybz21/Roami/internal/cli/spawn"
@@ -32,95 +34,70 @@ type Result struct {
 	Reused bool `json:"reused,omitempty"`
 }
 
-// locks 按**休眠会话 id** 串行化恢复。
-//
-// 手机和桌面同时点开同一个休眠会话时，两个请求会同时发现「tmux 里没有」并各建一个
-// 会话：两个都顶着同一个名字和目录，还都敲 claude --resume 抢同一份 transcript。
-// Roami 是单进程，进程内锁就够。
-var locks sync.Map // dormant id -> *sync.Mutex
-
-func lockFor(id string) *sync.Mutex {
-	m, _ := locks.LoadOrStore(id, &sync.Mutex{})
-	return m.(*sync.Mutex)
-}
-
-// Candidate 判断一个会话是不是「点开就能恢复」的休眠会话。
-//
-// 只认 host-restart：**用户显式 kill 掉的会话就该是死的**，它自己在列表里
-// 冒出来比消失更让人恼火。这条只约束**自动**恢复；用户在历史面板里明确点
-// 「重开」时走 Revive，那是他自己的意思，killed 的也照开。
-func Candidate(meta *sessmeta.Store, name string) (sessmeta.Row, bool) {
-	row, ok := meta.Get(name)
-	if !ok || row.DiedReason != "host-restart" {
-		return sessmeta.Row{}, false
-	}
-	return row, restorable(row)
-}
-
-// restorable 目录还在才谈得上重开。worktree 被清是常事——据实报错，
-// 别糊里糊涂在别处建一个会话出来。
-func restorable(row sessmeta.Row) bool { return row.Status == "dead" && targetDir(row) != "" }
-
-// targetDir 重开该回到哪个目录：**台账目录**。
-//
-// 后端会把跑进 worktree 的会话在台账里改钉过去（api/session-home-sync.go），所以台账目录
-// 就是树上显示它的那个位置。只有台账目录没了（worktree 被清）才退回对话文件自己记的目录。
-// 从前是反过来的：对话文件优先——而对话 id 是靠「目录下新冒出来的文件」猜的，猜错一次，
-// 恢复就跑到一个八竿子打不着的目录去接一段别人的对话。
-func targetDir(row sessmeta.Row) string {
-	if d := row.Dir(); d != "" && isDir(d) {
-		return d
-	}
-	if d := agent.ConversationDirFor(row.AgentKind, row.AgentUUID); d != "" && isDir(d) {
-		return d
-	}
-	return ""
-}
-
-func isDir(p string) bool {
-	fi, err := os.Stat(p)
-	return err == nil && fi.IsDir()
-}
-
-// ReviveDormant 是**自动**恢复的入口：用户点开一个休眠会话时由 attach 路径调用。
-// 只认机器重启带走的那些，其余一律拒绝（让调用方按「会话不存在」处理）。
+// ReviveDormant only automatically recovers sessions lost to a host restart.
 func ReviveDormant(rt runtime.Runtime, meta *sessmeta.Store, name string) (Result, error) {
-	if _, ok := Candidate(meta, name); !ok {
-		return Result{}, fmt.Errorf("会话 %s 不是可自动恢复的休眠会话", name)
-	}
-	return Revive(rt, meta, name)
+	return revive(rt, meta, name, true)
 }
 
-// Revive 是**显式**恢复的入口：按台账重开一个壳，并在有对话 id 时接回原对话。
-// 用户主动要求重开，所以 killed 的会话也照开——只要归属目录还在。
-//
-// 重开的是**壳**不是现场：pane 里的进程死了就是死了。旧行保持 dead、新会话是新 id，
-// 「谁是谁的重开」由 restored_from 记着——历史不被改写，也不会重复恢复同一行。
+// Revive explicitly reopens a historical session, including sessions the user closed.
 func Revive(rt runtime.Runtime, meta *sessmeta.Store, name string) (Result, error) {
-	if err := rt.CheckLifecycle(name, ""); err != nil {
+	return revive(rt, meta, name, false)
+}
+
+func revive(rt runtime.Runtime, meta *sessmeta.Store, name string, automatic bool) (Result, error) {
+	ctx := rt.Context
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	releaseMaintenance, err := meta.LockRecovery(ctx)
+	if err != nil {
 		return Result{}, err
 	}
-	mu := lockFor(name)
-	mu.Lock()
-	defer mu.Unlock()
-
-	// 拿到锁后再查一次：等锁的这段时间里，另一个客户端可能已经把它恢复好了。
-	// 省掉这一步，并发点击就会建出两个会话（经典的 double-checked locking）。
-	if got := meta.RestoredAs(name); got != "" && rt.HasSession(got) {
-		row, _ := meta.Get(got)
-		return Result{Session: got, Label: row.DisplayLabel(), Dir: row.Dir(), From: name, Reused: true}, nil
+	defer releaseMaintenance()
+	releaseRevival, err := rt.RevivalLease(name)
+	if err != nil {
+		return Result{}, err
 	}
+	defer releaseRevival()
 
-	row, ok := meta.Get(name)
-	if !ok {
+	row, err := meta.Lookup(name)
+	if errors.Is(err, sql.ErrNoRows) {
 		return Result{}, fmt.Errorf("台账里没有会话 %s", name)
+	}
+	if err != nil {
+		return Result{}, err
 	}
 	if row.Status != "dead" {
 		return Result{}, fmt.Errorf("会话 %s 还活着，不需要重开", name)
 	}
-	dir := targetDir(row) // 台账目录还在就回台账目录，否则退回对话文件记的目录；都没了才是真没了
+	if automatic && row.DiedReason != "host-restart" {
+		return Result{}, fmt.Errorf("会话 %s 不是可自动恢复的休眠会话", name)
+	}
+	successor, err := meta.RestoredAs(name)
+	if err != nil {
+		return Result{}, err
+	}
+	if successor != "" {
+		rows, err := rt.ObserveSessionRows()
+		if err != nil {
+			return Result{}, err
+		}
+		for _, live := range rows {
+			if live.Name == successor {
+				r, err := meta.Lookup(successor)
+				if err != nil {
+					return Result{}, err
+				}
+				return Result{Session: successor, Label: r.DisplayLabel(), Dir: r.Dir(), From: name, Reused: true}, nil
+			}
+		}
+		if automatic {
+			return Result{}, fmt.Errorf("会话 %s 已恢复为 %s，请打开恢复后的会话", name, successor)
+		}
+	}
+	dir := row.RecoveryDir()
 	if dir == "" {
-		return Result{}, fmt.Errorf("会话 %s 的目录已不存在：%s", name, row.Dir())
+		return Result{}, fmt.Errorf("会话 %s 的目录不可用：%s", name, row.Dir())
 	}
 
 	// 名字**一定要带过去**，而且要落库。
@@ -128,22 +105,20 @@ func Revive(rt runtime.Runtime, meta *sessmeta.Store, name string) (Result, erro
 	// 从前这里是 `if row.Label != ""` 才设：没显式改过名的会话（本机 17 个里有 11 个）
 	// 于是恢复出来是一串裸 id——而它在休眠列表里明明显示着目录名。同一个会话，
 	// 恢复前后两个名字，因为那个名字是显示时现算的、从没进过库。
-	// DisplayLabel 把兜底规则收在一处，这里算一次就写进台账，从此它就是真名字。
+	// DisplayLabel 的兜底结果也写进新台账。
 	label := row.DisplayLabel()
-	sess, err := rt.CreateSession(runtime.CreateOpts{Label: label, Dir: dir})
+	started := rt.Now()
+	sess, err := rt.CreateSession(runtime.CreateOpts{Label: label, Dir: dir, FreshName: true})
 	if err != nil {
 		return Result{}, err
 	}
-	_ = meta.Put(sessmeta.Row{Session: sess, CreatedBy: "revive", InitialCwd: dir})
-	_ = meta.SetHome(sess, dir, row.RepoRoot)
-	_ = meta.SetLabel(sess, label)
-	if row.AgentKind != "" {
-		_ = meta.SetAgentKind(sess, row.AgentKind)
+	if err := meta.RecordRevival(row, sess, dir, label, started); err != nil {
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		defer cancel()
+		rt.Context = cleanup
+		return Result{}, errors.Join(err, rt.Tmux("kill-session", "-t", "="+sess))
 	}
-	// 先记 restored_from 再敲命令：万一 agent 那一步出岔子，这一行也已经「被恢复过」了，
-	// 不会在列表里重新冒出来诱人再点一次。
-	_ = meta.SetRestoredFrom(sess, name)
-	_ = rt.Tmux("pipe-pane", "-t", "="+sess+":", "-o", "cat >> '"+rt.LogFile(sess)+"'")
+	_ = rt.StartTerminalLog(sess)
 
 	res := Result{Session: sess, Label: label, Dir: dir, From: name}
 	if cmd, uuid := resumeCommand(row); cmd != "" {

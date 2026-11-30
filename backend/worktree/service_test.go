@@ -103,7 +103,6 @@ func TestCreateListRemove(t *testing.T) {
 	}
 
 	// list：身份/主 worktree 标记
-	s.cache = map[string]listCache{} // 绕过缓存
 	list, err := s.List(ctx, repo)
 	if err != nil {
 		t.Fatalf("list: %v", err)
@@ -686,7 +685,6 @@ func TestCreateAdoptsExistingBranch(t *testing.T) {
 		t.Fatalf("worktree HEAD = %s, want branch tip %s", got, tip)
 	}
 
-	s.cache = map[string]listCache{}
 	list, err := s.List(ctx, repo)
 	if err != nil {
 		t.Fatalf("list: %v", err)

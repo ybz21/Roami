@@ -4,8 +4,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -15,8 +13,7 @@ import (
 )
 
 const (
-	defaultReplayBytes = 2 << 20  // 2 MiB bounded output history per pane
-	defaultMaxLogBytes = 10 << 20 // 10 MiB per log file before single-generation rotation
+	defaultReplayBytes = 2 << 20 // 2 MiB bounded output history per pane
 	subChannelSize     = 128
 )
 
@@ -77,12 +74,10 @@ type managedPane struct {
 	inputMu  sync.Mutex
 	receipts map[string]sessionbackend.SubmitReceipt
 
-	logPath string
-	logFile *os.File
-	logSize int64
+	outputLog io.WriteCloser
 }
 
-func newManagedPane(sessionID, paneID string, paneGen int64, term terminal.Terminal, processID, initialDir, logPath string, cols, rows uint16) *managedPane {
+func newManagedPane(sessionID, paneID string, paneGen int64, term terminal.Terminal, processID, initialDir string, outputLog io.WriteCloser, cols, rows uint16) *managedPane {
 	now := time.Now()
 	p := &managedPane{
 		id:           paneID,
@@ -99,17 +94,7 @@ func newManagedPane(sessionID, paneID string, paneGen int64, term terminal.Termi
 		lastOutputAt: now,
 		doneCh:       make(chan struct{}),
 		receipts:     make(map[string]sessionbackend.SubmitReceipt),
-		logPath:      logPath,
-	}
-	if logPath != "" {
-		if err := os.MkdirAll(filepath.Dir(logPath), 0700); err == nil {
-			if f, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600); err == nil {
-				if st, err := f.Stat(); err == nil {
-					p.logSize = st.Size()
-				}
-				p.logFile = f
-			}
-		}
+		outputLog:    outputLog,
 	}
 	go p.readLoop()
 	go p.waitLoop()
@@ -184,10 +169,7 @@ func (p *managedPane) handleDrained() {
 
 func (p *managedPane) finishClose() {
 	p.mu.Lock()
-	if p.logFile != nil {
-		_ = p.logFile.Close()
-		p.logFile = nil
-	}
+	p.closeLogLocked()
 	select {
 	case <-p.doneCh:
 	default:
@@ -203,7 +185,11 @@ func (p *managedPane) handleOutput(chunk []byte) {
 	p.seq++
 	seq := p.seq
 	p.appendReplayLocked(seq, chunk)
-	p.writeLogLocked(chunk)
+	if p.outputLog != nil {
+		if _, err := p.outputLog.Write(chunk); err != nil {
+			p.closeLogLocked()
+		}
+	}
 	p.broadcastLocked(sessionbackend.StreamEvent{
 		Seq:     seq,
 		PaneID:  p.id,
@@ -241,23 +227,11 @@ func (p *managedPane) appendReplayLocked(seq uint64, data []byte) {
 	}
 }
 
-func (p *managedPane) writeLogLocked(data []byte) {
-	if p.logFile == nil {
-		return
+func (p *managedPane) closeLogLocked() {
+	if p.outputLog != nil {
+		_ = p.outputLog.Close()
+		p.outputLog = nil
 	}
-	if p.logSize+int64(len(data)) > defaultMaxLogBytes {
-		_ = p.logFile.Close()
-		_ = os.Rename(p.logPath, p.logPath+".1")
-		f, err := os.OpenFile(p.logPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
-		if err != nil {
-			p.logFile = nil
-			return
-		}
-		p.logFile = f
-		p.logSize = 0
-	}
-	n, _ := p.logFile.Write(data)
-	p.logSize += int64(n)
 }
 
 func (p *managedPane) broadcastLocked(ev sessionbackend.StreamEvent) {

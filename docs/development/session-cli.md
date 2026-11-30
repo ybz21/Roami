@@ -29,3 +29,30 @@ scripts/dev/isolated-roami.sh /tmp/roami-check --stop
 新任务 worktree 每次成功 fetch 后固定远端 OID；失败返回错误，既有任务分支不自动 reset/rebase。Go 回归在 `backend/worktree/remote-base_test.go`。
 
 端到端验收：`ROAMI_BIN=/tmp/roami bash tests/test-session-cli.sh`，覆盖创建、派生、改名、输入提交、读取及明确目标关闭；拒绝全局停止和原生命令后，已有测试会话仍然可访问。旧入口迁移的回归为 `scripts/dev/selftest/retired-session-entries.sh`。
+
+## 盘点和清理休眠会话台账
+
+会话列表展示历次重启留下且仍有恢复目录的会话，包括缺少 epoch 的旧记录。项目归属与关闭
+清理以台账记录的目录为准。对话记录里的目录只用于找到可以重开的会话。
+已恢复的源记录保留历史，按旧 ID 再次打开时会复用仍在运行的后续会话。
+
+```bash
+roami db prune dormant --before 2026-10-01
+roami db prune dormant --before 2026-10-01 --apply TOKEN_FROM_PREVIEW
+```
+
+预览按 tmux epoch、boot ID 和终端引擎汇总，并列出候选 ID、退出时间和目录。截止日期按
+UTC 计算，当天的记录继续保留。只有本地 tmux 的 `dead/host-restart` 行、明确缺失且父目录
+可访问的工作目录、以及早于截止日期的有效退出时间才进入候选。运行中、有关联对话或会话关系、
+受管、插件持有或其他宿主的记录，以及探测失败或状态不明的记录继续保留。已有执行回执
+记录的会话也继续保留，包含尚未取得 Agent 对话 ID 的会话。使用默认本地数据布局的实例
+可在首次执行前预览，包括已保存模型配置的实例。执行目录离线、无法核实或回执读取失败时
+清理停止。若目录可能由外部卷恢复，
+请等待卷恢复再预览。
+
+执行前会检查预览确认码并备份主数据库。回执发布与清理共用宿主锁，回执、目录和 tmux
+探测在 SQLite 写事务前完成。删除事务复查台账范围，并核对候选行仍与备份一致。若恢复正在进行或仍有候选但
+预览已变化，重新预览后再执行。成功输出删除数量和备份路径。清理范围是列出的台账行，
+日志、对话文件和目录继续保留。
+
+隔离回归可用 `ROAMI_BIN=/tmp/roami bash internal/cli/db/testdata/dormant-ledger.sh` 运行。

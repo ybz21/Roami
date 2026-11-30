@@ -25,7 +25,7 @@ func TestManagerOnDemandSpawnAndRouter(t *testing.T) {
 	}
 
 	root := t.TempDir()
-	mgr := NewManager(root, bin)
+	mgr := NewManager(root, bin, "")
 	defer mgr.Close()
 
 	router, err := mgr.Router(ctx, nil)

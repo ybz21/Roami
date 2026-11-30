@@ -33,3 +33,11 @@
 @media (prefers-reduced-motion: reduce) {
   .tt-lifecycle-wait .ant-spin-dot,.tt-lifecycle-wait .ant-spin-dot-item { animation:none; }
 }
+
+.tt-lifecycle-authorization { height:100%; display:flex; flex-direction:column; min-height:0; background:var(--bg-base); }
+.tt-lifecycle-authorization > [role="status"] { padding:var(--sp-2) var(--sp-4); color:var(--text-bright); font-size:var(--fs-body); border-bottom:1px solid var(--border-subtle); }
+.tt-lifecycle-authorization-terminal { flex:1; min-height:0; position:relative; }
+:where(html[data-pointer="coarse"]) .tt-lifecycle-authorization-open::after {
+  content:''; position:absolute; inset-inline:calc(-1 * var(--sp-1)); top:50%;
+  height:max(100%, var(--tap)); min-width:var(--tap); transform:translateY(-50%);
+}

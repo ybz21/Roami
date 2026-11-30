@@ -25,6 +25,8 @@ var mainSteps = []Step{
 	{Version: 10, Name: "session-mem-alert", Fn: addSessionMemAlert},
 	{Version: 11, Name: "session-lifecycle", SQL: sessionLifecycleTables},
 	{Version: 12, Name: "session-backend", Fn: addSessionBackendColumns},
+	{Version: 13, Name: "session-restore-lineage", SQL: `CREATE INDEX IF NOT EXISTS sessions_restored_from
+		ON sessions(restored_from) WHERE restored_from IS NOT NULL`},
 }
 
 func addSessionBackendColumns(tx *sql.Tx, _ Options) error {

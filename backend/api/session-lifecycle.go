@@ -15,6 +15,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/ybz21/Roami/internal/agent"
+	"github.com/ybz21/Roami/internal/agentstartup"
 	"github.com/ybz21/Roami/internal/id"
 	life "github.com/ybz21/Roami/internal/sessionlifecycle"
 	"github.com/ybz21/Roami/internal/tmuxruntime"
@@ -178,6 +179,13 @@ func (a *API) LifecycleAction(c *gin.Context) {
 		case "retry":
 			if o.State != "attention" || o.ErrorCode == "LIFECYCLE_RESULT_UNKNOWN" {
 				return life.ErrConflict
+			}
+			if o.Kind == "create" && o.Stage == "launch" && o.Has("launch-intent") {
+				if !a.canRetryAntigravityLaunch(o) {
+					return life.ErrConflict
+				}
+				delete(o.Receipts, "launch-intent")
+				delete(o.Receipts, agentstartup.AntigravityAuthorizationReceipt)
 			}
 			o.State = "queued"
 			o.ErrorCode = ""

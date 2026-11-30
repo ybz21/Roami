@@ -205,30 +205,6 @@ func TestHostRestartKeepsEverything(t *testing.T) {
 	}
 }
 
-// 死行按保留上限收口，读放大有界。
-func TestPruneBoundsDeadRows(t *testing.T) {
-	s, setIDs := newTestStore(t, map[string]string{"a": "$1", "b": "$2", "c": "$3"})
-	for i, n := range []string{"a", "b", "c"} {
-		if err := s.Put(Row{Session: n, CreatedAt: time.Date(2026, 7, 1+i, 0, 0, 0, 0, time.UTC).Format(time.RFC3339)}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	setIDs(map[string]string{"c": "$3"})
-	s.Reconcile(map[string]bool{"c": true})
-	db, err := s.db()
-	if err != nil {
-		t.Fatal(err)
-	}
-	s.prune(db, 1)
-	var n int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM sessions WHERE status='dead'`).Scan(&n); err != nil {
-		t.Fatal(err)
-	}
-	if n != 1 {
-		t.Fatalf("prune 后死行 = %d, want 1", n)
-	}
-}
-
 // Put 曾经用 INSERT OR REPLACE —— 那是 DELETE+INSERT、整行重置。
 // sessions 上还有别处写的列（home_dir / repo_root / label），一旦被 Put 抹掉，
 // 「重开」拿到的就永远是空壳。这条钉死它不会再回去。

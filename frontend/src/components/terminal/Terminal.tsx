@@ -20,6 +20,7 @@ import { parseTerminalPong, parseTerminalRevived } from './terminal-lifecycle'
 import { synchronizeTerminalAtlas } from './terminal-atlas'
 import { createTerminalRenderer, disposeTerminalWebgl } from './terminal-renderer'
 import { bindTerminalInput, clearTerminalInputContext } from './terminal-ime'
+import { isTerminalPasteShortcut, forwardAuthorizationPaste } from './terminal-paste'
 import { useLayout } from '../../layout'
 
 export type TermStatus = 'connecting' | 'connected' | 'closed'
@@ -215,6 +216,7 @@ const Term = forwardRef<TermHandle, {
   focused?: boolean
   preferWebgl?: boolean
   restore?: boolean
+  startupAuthorization?: boolean
   onStatus?: (s: TermStatus) => void
   onLayoutChange?: () => void
   // 后端懒恢复了一个被机器重启带走的会话：它换了新 id，标签/URL/后续请求都得跟着换。
@@ -223,13 +225,13 @@ const Term = forwardRef<TermHandle, {
   onSelectionMenu?: (e: { x: number; y: number; selection: string }) => void
   onPaste?: () => void // Ctrl+Shift+V / Cmd+V：交父组件走应用粘贴（读剪贴板→失败弹手动框）
   onImagePaste?: (files: File[]) => void // 粘贴事件含图片时回调（绕过键盘拦截时的兜底）
-}>(function Term({ name, paneId, fontSize, active, focused, preferWebgl = true, restore = true, onStatus, onLayoutChange, onRevived, onContextMenu, onSelectionMenu, onPaste, onImagePaste }, ref) {
+}>(function Term({ name, paneId, fontSize, active, focused, preferWebgl = true, restore = true, startupAuthorization = false, onStatus, onLayoutChange, onRevived, onContextMenu, onSelectionMenu, onPaste, onImagePaste }, ref) {
   const { coarse } = useLayout()
   const elRef = useRef<HTMLDivElement>(null)
   const handoffCanvasRef = useRef<HTMLCanvasElement>(null)
   const restoredFrameRef = useRef<HTMLImageElement>(null)
   const frameKey = paneId ? `${name}:${paneId}` : name
-  const [restoredFrame] = useState(() => loadStoredTerminalFrame(frameKey))
+  const [restoredFrame] = useState(() => startupAuthorization ? undefined : loadStoredTerminalFrame(frameKey))
   const termRef = useRef<Terminal>()
   const fitRef = useRef<FitAddon>()
   const wsRef = useRef<WebSocket>()
@@ -342,10 +344,11 @@ const Term = forwardRef<TermHandle, {
   }
 
   // 滚动会话历史：独立原生窗格普通屏直接滚本地 xterm 5000 行缓冲；tmux / 备用屏 TUI 交后端处理。
+  // 备用屏必须走后端：它没有本地 scrollback，滚 xterm 是空操作，而 Codex/agy/less 这类
+  // 没开鼠标上报的 TUI 要靠后端发翻页键才滚得动。
   const sendScroll = (dir: string, lines: number) => {
-    if (paneId && !mouseMode.current.on) {
-      const t = termRef.current
-      if (!t) return
+    const t = termRef.current
+    if (paneId && !mouseMode.current.on && t && t.buffer.active.type !== 'alternate') {
       if (dir === 'bottom') t.scrollToBottom()
       else t.scrollLines(dir === 'up' ? -lines : lines)
       return
@@ -541,6 +544,7 @@ const Term = forwardRef<TermHandle, {
     const query = new URLSearchParams(requested ? { cols: String(requested.cols), rows: String(requested.rows) } : {})
     if (paneId) query.set('pane', paneId)
     if (!restore) query.set('restore', '0')
+    if (startupAuthorization) query.set('startupAuthorization', '1')
     const q = query.size ? '?' + query.toString() : ''
     const ws = new WebSocket(nodeWs(`/term/${encodeURIComponent(name)}${q}`))
     ws.binaryType = 'arraybuffer'
@@ -814,7 +818,7 @@ const Term = forwardRef<TermHandle, {
     // 硬刷新会销毁整个 document，运行时的覆盖层无法跨文档存在。离开前仅为当前终端保存一张
     // 短时 session 快照；新文档首个真实 PTY 帧完成后立即移除。bfcache 自带旧 DOM，无需保存。
     const onPageHide = (e: PageTransitionEvent) => {
-      if (e.persisted || !activeRef.current || !hasServerFrame.current || !elRef.current) return
+      if (startupAuthorization || e.persisted || !activeRef.current || !hasServerFrame.current || !elRef.current) return
       const frame = document.createElement('canvas')
       if (!copyTerminalFrame(elRef.current, frame)) return
       try {
@@ -848,8 +852,22 @@ const Term = forwardRef<TermHandle, {
       applyResize()
     }).catch(() => {})
 
-// xterm does not translate Command+C to the terminal interrupt byte.
-    let nativePasteSeen = true // Ctrl+V 之后浏览器有没有真的送来 paste 事件（见下）
+    let pasteTimer: ReturnType<typeof setTimeout> | undefined
+    let pasteRequest = 0
+    const schedulePaste = () => {
+      const socket = wsRef.current
+      const request = ++pasteRequest
+      clearTimeout(pasteTimer)
+      pasteTimer = window.setTimeout(() => {
+        if (request !== pasteRequest) return
+        if (!startupAuthorization) {
+          onPaste?.()
+        } else if (socket?.readyState === WebSocket.OPEN && navigator.clipboard?.readText) {
+          void forwardAuthorizationPaste(socket, () => navigator.clipboard.readText(),
+            () => request === pasteRequest && wsRef.current === socket && !unmounted.current).catch(() => {})
+        }
+      }, 250)
+    }
     term.attachCustomKeyEventHandler((e) => {
       if (e.type !== 'keydown') return true
       // Shift+Enter → CSI u 序列 \x1b[13;2u：让 Claude Code / Codex 等 TUI 识别为换行而非提交。
@@ -864,10 +882,13 @@ const Term = forwardRef<TermHandle, {
       // Ctrl+Shift+V / Cmd+V：接管粘贴。xterm 原生 paste 依赖浏览器 paste 事件，在局域网
       // http(非安全上下文)读不到剪贴板，这里统一交给应用：能读则读、读不到弹手动粘贴框。
       const isV = e.key === 'v' || e.key === 'V'
-      if (isV && ((e.ctrlKey && e.shiftKey && !e.altKey) || (e.metaKey && !e.ctrlKey && !e.altKey))) {
-        e.preventDefault()
-        onPaste?.()
-        return false // 吞掉，避免 xterm 再触发一次原生 paste 造成重复
+      if (isTerminalPasteShortcut(e)) {
+        if (startupAuthorization) schedulePaste()
+        else {
+          e.preventDefault()
+          onPaste?.()
+        }
+        return false
       }
       // 普通 Ctrl+V 靠浏览器的原生 paste 事件（不需要剪贴板权限，最省事）；
       // 但它不一定来——有的环境 keydown 到了 paste 却没触发。等一拍没等到就走应用粘贴，
@@ -875,8 +896,7 @@ const Term = forwardRef<TermHandle, {
       // 返回 false 是为了**不让 xterm 把 ^V(\x16) 送进终端**：不 preventDefault，paste 照样来；
       // 而 Claude Code 收到 ^V 会往输入框里塞一条横线，之前每次粘贴前面都多出一行 ───。
       if (isV && e.ctrlKey && !e.shiftKey && !e.altKey && !e.metaKey) {
-        nativePasteSeen = false
-        window.setTimeout(() => { if (!nativePasteSeen) onPaste?.() }, 250)
+        schedulePaste()
         return false
       }
       const selection = term.getSelection()
@@ -1083,7 +1103,8 @@ const Term = forwardRef<TermHandle, {
         e.preventDefault()
         e.stopPropagation()
         selectPaneAtClient(e.clientX, e.clientY)
-        onPaste?.()
+        if (startupAuthorization) schedulePaste()
+        else onPaste?.()
         return
       }
       if (e.button === 0) mouseDownAt = { x: e.clientX, y: e.clientY }
@@ -1102,7 +1123,18 @@ const Term = forwardRef<TermHandle, {
       if (touchRangeRef.current && !term.hasSelection()) { touchRangeRef.current = null; setHandles(null) }
     })
     const onPasteCapture = (e: ClipboardEvent) => {
-      nativePasteSeen = true
+      ++pasteRequest
+      if (startupAuthorization) {
+        e.preventDefault()
+        e.stopPropagation()
+        const socket = wsRef.current
+        const clipboard = e.clipboardData
+        if (socket && clipboard) {
+          void forwardAuthorizationPaste(socket, () => clipboard.getData('text/plain'),
+            () => wsRef.current === socket && !unmounted.current).catch(() => {})
+        }
+        return
+      }
       if (!e.clipboardData?.items) return
       // 一次粘贴只取一张图：同一张截图常以多种 MIME(image/png + image/jpeg…)重复出现，
       // 全收会重复上传 → 终端里出现两次 @路径。取到第一张就停。
@@ -1151,6 +1183,8 @@ const Term = forwardRef<TermHandle, {
       el.removeEventListener('touchcancel', onTouchCancel)
       el.removeEventListener('contextmenu', onCtx)
       clearTimeout(lpTimer)
+      ++pasteRequest
+      clearTimeout(pasteTimer)
       selDisp.dispose()
       el.removeEventListener('paste', onPasteCapture, { capture: true } as any)
       el.removeEventListener('drop', onDropGuard)

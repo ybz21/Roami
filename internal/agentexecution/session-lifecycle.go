@@ -520,7 +520,7 @@ func (s Service) continueSession(ctx context.Context, spec Spec) (Status, error)
 		return Status{}, err
 	}
 	receipt := Receipt{State: "submitting", Session: binding.ID, Workspace: &workspace, Binding: &binding, DeadlineMS: executionDeadline(spec.TimeoutSeconds)}
-	if err = writeJSON(filepath.Join(dir, "receipt.json"), receipt); err != nil {
+	if err = s.writeExecutionReceipt(dir, receipt); err != nil {
 		return Status{}, err
 	}
 	if claimErr == nil {
