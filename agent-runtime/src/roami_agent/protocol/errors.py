@@ -35,7 +35,11 @@ class ToolInputError(DomainError):
 
 
 class ModelAdmissionRejected(DomainError):
-    """The trusted model transport rejected admission before sending a request."""
+    """The trusted model transport rejected the request without returning model output."""
+
+    def __init__(self, code, status=400, *, retry_after=None):
+        super().__init__(code, status)
+        self.retry_after = retry_after
 
 
 class NativeRouteUnavailable(DomainError):

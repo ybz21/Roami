@@ -2,6 +2,7 @@
 
 import json
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import httpx
@@ -10,7 +11,7 @@ from test_model_error_telemetry import PrivateBody
 
 from roami_agent.improvement.integrations.measurements import EpisodeBudget, MeteredModel
 from roami_agent.improvement.integrations.model_gateway import ModelGateway
-from roami_agent.protocol.errors import DomainError
+from roami_agent.protocol.errors import DomainError, ModelAdmissionRejected
 from roami_agent.protocol.models import ModelEvent
 from roami_agent.providers.chat_completions import ChatCompletions
 from roami_agent.providers.local_gateway import LocalGatewayTransport
@@ -470,3 +471,35 @@ async def test_real_private_bridge_keeps_gateway_admission_duration(tmp_path, st
     local = next(value for value in receipts if value["phase"] == "headers")
     assert remote["gatewayAdmissionMs"] == 137 and remote["gatewayCallId"] == CALL
     assert "gatewayAdmissionMs" not in local
+
+
+@pytest.mark.parametrize(
+    "code,retry_header,timed,expected_range",
+    [
+        ("MODEL_ROUTE_NO_AVAILABLE_MEMBER", "17", False, (17, 17)),
+        ("MODEL_ROUTE_NO_AVAILABLE_MEMBER", None, True, (18, 20)),
+        ("MODEL_ROUTE_NO_AVAILABLE_MEMBER", "invalid", False, None),
+        ("MODEL_GATEWAY_UNAVAILABLE", "17", True, None),
+    ],
+)
+async def test_private_gateway_keeps_retry_hints_only_for_model_route_capacity(
+    code, retry_header, timed, expected_range
+):
+    headers = {"x-roami-model-error": code}
+    if retry_header is not None:
+        headers["Retry-After"] = retry_header
+    if timed:
+        headers["X-Roami-Model-Next-Available-At"] = (
+            (datetime.now(UTC) + timedelta(seconds=20)).isoformat().replace("+00:00", "Z")
+        )
+    transport = LocalGatewayTransport(None, "main")
+    transport.transport = httpx.MockTransport(lambda request: httpx.Response(503, headers=headers))
+    async with httpx.AsyncClient(transport=transport) as client:
+        provider = ChatCompletions("http://localhost/v1", "fixture", client=client)
+        with pytest.raises(ModelAdmissionRejected, match=code) as rejected:
+            _ = [event async for event in provider.stream([], [])]
+    delay = rejected.value.retry_after
+    if expected_range is None:
+        assert delay is None
+    else:
+        assert expected_range[0] <= delay <= expected_range[1]
