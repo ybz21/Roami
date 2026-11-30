@@ -70,11 +70,59 @@ def test_confirmed_receipt_survives_later_revision_without_large_context(fault):
     assert current == before
 
 
+def add_confirmed_observations(current):
+    receipt = current["connectorBatches"][0]
+    current["observations"] += [
+        {
+            "id": ident,
+            "batchId": BATCH,
+            "connectorId": receipt["connectorId"],
+            "metricId": f"metric-{index}",
+            "date": receipt["date"],
+            "capturedAt": receipt["capturedAt"],
+            "value": 331 if index == 0 else index - 1,
+            "note": "old evidence text/" * 400,
+        }
+        for index, ident in enumerate(receipt["observationIds"])
+    ]
+
+
+@pytest.mark.parametrize(
+    "fault", [None, "missing", "same_id_twice", "foreign_batch", "foreign_connector", "value"]
+)
+def test_only_confirmed_batch_values_are_projected_in_receipt_order(fault):
+    current = workspace()
+    add_confirmed_observations(current)
+    points = current["observations"]
+    if fault == "missing":
+        points.pop()
+    elif fault == "same_id_twice":
+        points.append({**points[-1]})
+    elif fault == "foreign_batch":
+        points[-1]["batchId"] = "f" * 32
+    elif fault == "foreign_connector":
+        points[-1]["connectorId"] = "other-source"
+    elif fault == "value":
+        points[-1]["value"] = True
+    points.reverse()
+    result = connector_batch_receipt(current, BATCH, include_observations=True)
+    assert result["status"] == "confirmed"
+    assert result["observationsStatus"] == ("available" if fault is None else "unavailable")
+    if fault is None:
+        assert [row["id"] for row in result["observations"]] == result["receipt"]["observationIds"]
+        assert [row["value"] for row in result["observations"]] == [331, 0, 1, 2, 3, 4]
+        assert "note" not in result["observations"][0]
+        assert len(json.dumps(result)) < 2500
+    else:
+        assert "observations" not in result
+
+
 async def test_original_main_reads_receipt_through_actual_coordinated_cli(
     coordinated_tools, monkeypatch
 ):
     runtime, team, _, _, _, binding = coordinated_tools
     current = workspace()
+    add_confirmed_observations(current)
     before = copy.deepcopy(current)
     calls = []
 
@@ -84,7 +132,7 @@ async def test_original_main_reads_receipt_through_actual_coordinated_cli(
         return current
 
     monkeypatch.setattr("roami_okr.swarm_memory.project_context", context)
-    args = {"swarmId": team["id"], "batchId": BATCH}
+    args = {"swarmId": team["id"], "batchId": BATCH, "includeObservations": True}
     result = await invoke(
         runtime,
         binding,
@@ -92,6 +140,7 @@ async def test_original_main_reads_receipt_through_actual_coordinated_cli(
         {"argv": ["roami", "swarm", "connector", "batch", "--input", json.dumps(args)]},
     )
     assert result["status"] == "confirmed" and result["receipt"]["revision"] == 48
+    assert result["observationsStatus"] == "available" and result["observations"][0]["value"] == 331
     listed = await invoke(runtime, binding, "tool_list", {"query": "swarm_connector_batch"})
     assert any(item["name"] == "swarm_connector_batch" for item in listed["items"])
     handler = runtime.tools.registry["swarm_connector_batch"].handler

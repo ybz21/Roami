@@ -3,12 +3,16 @@
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.tools import Tool, object_schema
 from roami_okr import swarm_memory
-from roami_okr.connector_batch_receipts import connector_batch_receipt
+from roami_okr.connector_batch_receipts import (
+    CONNECTOR_BATCH_REVISION_CONFLICT,
+    connector_batch_receipt,
+)
 from roami_okr.memory_edit import (
     memory_edit_fields,
     memory_edit_payload,
     memory_edit_receipt,
 )
+from roami_okr.project import PROJECT_CONTEXT_VIEW, workspace_revision
 from roami_okr.review import (
     checked_review,
     review_fields,
@@ -44,11 +48,16 @@ def register_swarm_project_tools(registry, swarms, *, main, status):
         return receipt
 
     async def project_read(args, binding):
-        await status(args, binding)
+        info = await status(args, binding)
 
         workspace = await swarm_memory.project_context(swarms, binding["owner"], args["swarmId"])
         if workspace is None:
             raise DomainError("SWARM_PROJECT_REQUIRED", 409)
+        if args.get("view") == "revision":
+            project = (info.get("scope") or {}).get("projectId")
+            if not project:
+                raise DomainError("SWARM_PROJECT_REQUIRED", 409)
+            return workspace_revision(workspace, project)
         return workspace
 
     async def project_update(args, binding):
@@ -95,6 +104,14 @@ def register_swarm_project_tools(registry, swarms, *, main, status):
                     raise DomainError(
                         "CONNECTOR_BATCH_ALREADY_CONFIRMED_REQUEST_CONFLICT", 409
                     ) from error
+                revision = args["payload"].get("revision")
+                if (
+                    confirmed
+                    and confirmed["status"] == "not_found"
+                    and type(revision) is int
+                    and confirmed["revision"] > revision
+                ):
+                    raise DomainError(CONNECTOR_BATCH_REVISION_CONFLICT, 409) from error
             raise
         if workspace is None:
             raise DomainError("SWARM_PROJECT_REQUIRED", 409)
@@ -149,7 +166,9 @@ def register_swarm_project_tools(registry, swarms, *, main, status):
             raise DomainError("SWARM_PROJECT_REQUIRED", 409)
         if workspace.get("projectId") != (info.get("scope") or {}).get("projectId"):
             raise DomainError("SWARM_PROJECT_SCOPE_CONFLICT", 403)
-        return connector_batch_receipt(workspace, args["batchId"])
+        return connector_batch_receipt(
+            workspace, args["batchId"], include_observations=args.get("includeObservations", False)
+        )
 
     string = {"type": "string", "minLength": 1}
     for name, description, schema, call, is_main, effect in [
@@ -171,15 +190,15 @@ def register_swarm_project_tools(registry, swarms, *, main, status):
         ),
         (
             "swarm_project_context",
-            "Read the bound project's current flat OKR workspace: definitions, dashboard, observations, reviews, instructions and team memory. For one Connector confirmation use swarm_connector_batch. If this full context is externalized, read the retained artifact; its preview is incomplete and may show only old receipts. No shell or host paths. Missing project bundles remain unavailable.",
-            object_schema({"swarmId": string}, ["swarmId"]),
+            "Read the bound project's current flat OKR workspace: definitions, dashboard, observations, reviews, instructions and team memory. Use view=revision when only checking the current revision. For one Connector confirmation use swarm_connector_batch. If this full context is externalized, read the retained artifact; its preview is incomplete and may show only old receipts. No shell or host paths. Missing project bundles remain unavailable.",
+            object_schema({"swarmId": string, "view": PROJECT_CONTEXT_VIEW}, ["swarmId"]),
             project_read,
             True,
             "read",
         ),
         (
             "swarm_project_update",
-            "Apply a user-authorized OKR change to this Main swarm's bound registered project using its current revision. Read swarm_project_context first. Payload is exactly the operation's JSON body. For Connector retries, first read swarm_connector_batch with the same batchId: confirmed means already committed even after revision advances. Preserve the complete original request including note; CONNECTOR_BATCH_ALREADY_CONFIRMED_REQUEST_CONFLICT never invalidates old facts. Read its receipt, do not resubmit or claim it was discarded. No shell, host paths, credentials, model routes or public publication.",
+            "Apply a user-authorized OKR change to this Main swarm's bound registered project using its current revision. Read swarm_project_context with view=revision if only the CAS revision is needed. Payload is exactly the operation's JSON body. For Connector retries, first read swarm_connector_batch with the same batchId: confirmed means already committed even after revision advances. Preserve the complete original request including note. CONNECTOR_BATCH_REVISION_CONFLICT means the write was rejected with no confirmed batch; use the current revision and preserve the batch object and ID. CONNECTOR_BATCH_ALREADY_CONFIRMED_REQUEST_CONFLICT never invalidates old facts. Read its receipt, do not resubmit or claim it was discarded. No shell, host paths, credentials, model routes or public publication.",
             object_schema(
                 {
                     "swarmId": string,
@@ -197,9 +216,13 @@ def register_swarm_project_tools(registry, swarms, *, main, status):
         ),
         (
             "swarm_connector_batch",
-            "Read one confirmed Connector batch receipt from this Main's bound project. Use the same batchId after an unknown result or conflict, without replaying a write. confirmed remains a historical fact after reviews or new publications; not_found is not permission to submit again. Returns current workspace revision separately from the original receipt revision. Full source evidence stays in project context.",
+            "Read one confirmed Connector batch receipt from this Main's bound project. Use the same batchId after an unknown result or conflict, without replaying a write. confirmed remains a historical fact after reviews or new publications; not_found is not permission to submit again. Returns current workspace revision separately from the original receipt revision. Set includeObservations=true to read only this confirmed batch’s metric values for dashboard and handoff checks. Missing values do not invalidate a confirmed receipt. Full source evidence stays in project context.",
             object_schema(
-                {"swarmId": string, "batchId": {"type": "string", "pattern": "^[a-f0-9]{32}$"}},
+                {
+                    "swarmId": string,
+                    "batchId": {"type": "string", "pattern": "^[a-f0-9]{32}$"},
+                    "includeObservations": {"type": "boolean"},
+                },
                 ["swarmId", "batchId"],
             ),
             project_batch,

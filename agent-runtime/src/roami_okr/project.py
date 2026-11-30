@@ -8,6 +8,15 @@ from roami_agent.storage.database import row
 from roami_agent.storage.transcript_repository import owned
 from roami_agent.tools.process import execute
 
+PROJECT_CONTEXT_VIEW = {"type": "string", "enum": ["full", "revision"]}
+
+
+def workspace_revision(workspace, project):
+    revision = workspace.get("revision")
+    if workspace.get("projectId", project) != project or type(revision) is not int or revision < 0:
+        raise DomainError("PROJECT_OKR_UNAVAILABLE", 503)
+    return {"projectId": project, "revision": revision}
+
 
 def project_id(value):
     if not isinstance(value, str) or not value.strip() or value.startswith("-") or "\0" in value:
