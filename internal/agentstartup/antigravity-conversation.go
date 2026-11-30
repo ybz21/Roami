@@ -1,0 +1,107 @@
+package agentstartup
+
+import (
+	"bufio"
+	"encoding/hex"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	"github.com/ybz21/Roami/internal/agent"
+)
+
+const (
+	antigravityLogSuffix     = ".conversation.pipe"
+	antigravityBindingSuffix = ".conversation.json"
+)
+
+type AntigravityConversation struct {
+	Process    string `json:"process"`
+	Observer   string `json:"observer"`
+	Home       string `json:"home"`
+	ID         string `json:"id"`
+	Generation uint64 `json:"generation"`
+}
+
+type AntigravityTranscriptFile struct {
+	*os.File
+	Device, Inode uint64
+}
+
+func validAntigravityAttemptName(name string) bool {
+	_, err := hex.DecodeString(name)
+	return len(name) == 32 && err == nil
+}
+
+var antigravityLogLine = regexp.MustCompile(`^I[0-9]{4} [0-9:.]+ +[0-9]+ ([a-z_]+[.]go):[0-9]+\] (.*)$`)
+
+type antigravityStream struct {
+	active, candidate string
+}
+
+func (s *antigravityStream) observe(line string) {
+	match := antigravityLogLine.FindStringSubmatch(line)
+	if match == nil {
+		return
+	}
+	source, message := match[1], match[2]
+	switch source {
+	case "conversation_manager.go":
+		if message == "Stopping conversation stream" {
+			s.active, s.candidate = "", ""
+		} else if id, ok := antigravityLogUUID(message, "Streaming conversation "); ok {
+			s.active, s.candidate = "", id
+		}
+	case "server.go":
+		if id, ok := antigravityLogUUID(message, "Starting conversation update stream for "); ok && id == s.candidate {
+			s.active = id
+			s.candidate = ""
+		} else if id, ok := antigravityLogUUID(strings.TrimSuffix(message, ", sending completion signal"), "Stream goroutine exited for "); ok && id == s.active {
+			s.active = ""
+		}
+	}
+}
+
+func antigravityLogUUID(message, prefix string) (string, bool) {
+	if len(message) != len(prefix)+36 || message[:len(prefix)] != prefix {
+		return "", false
+	}
+	id := message[len(prefix):]
+	return id, agent.ValidAntigravityConversationID(id)
+}
+
+func observeAntigravityStream(scanner *bufio.Scanner, connected func(), publish func(string) bool) {
+	scanner.Buffer(make([]byte, 4096), 256<<10)
+	var stream antigravityStream
+	for scanner.Scan() {
+		if connected != nil {
+			connected()
+			connected = nil
+		}
+		previous := stream.active
+		stream.observe(scanner.Text())
+		if previous != stream.active && !publish(stream.active) {
+			return
+		}
+	}
+	// An interrupted log cannot attest to the currently open conversation.
+	publish("")
+}
+
+func writeAntigravityConversation(path string, binding AntigravityConversation) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".agy-conversation-")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	writeErr := json.NewEncoder(tmp).Encode(binding)
+	if closeErr := tmp.Close(); closeErr != nil {
+		return closeErr
+	}
+	if writeErr != nil {
+		return writeErr
+	}
+	return os.Rename(tmp.Name(), path)
+}

@@ -17,6 +17,7 @@ import ClaudeChat from '../chat/ClaudeChat'
 import CodexChat from '../chat/CodexChat'
 import OpenCodeChat from '../chat/OpenCodeChat'
 import PiChat from '../chat/PiChat'
+import AntigravityChat from '../chat/AntigravityChat'
 import AgentViewToggle from './AgentViewToggle'
 import FileBrowser from '../files/FileBrowser'
 import { FileView } from '../files/fileview'
@@ -78,6 +79,7 @@ export default function TerminalPane(props: {
   codexMap: Record<string, ClaudeInfo>; codexView: Record<string, boolean>; setCodexView: React.Dispatch<React.SetStateAction<Record<string, boolean>>>
   openCodeMap: Record<string, ClaudeInfo>; openCodeView: Record<string, boolean>; setOpenCodeView: React.Dispatch<React.SetStateAction<Record<string, boolean>>>
   agentKinds: Record<string, AgentKind>
+  antigravityChat?: Record<string, string>
   onRename: (oldName: string, newName: string) => void
   /** 标签拖拽排序；不传就不可拖（独立单终端页没有多标签） */
   onReorder?: (name: string, to: number) => void
@@ -112,7 +114,7 @@ export default function TerminalPane(props: {
 }) {
   const registeredAgents = useRegisteredAgents()
   const node = useCurrentNodeId()
-  const { terms, active, setActive, closeTerm, pageTabs, activePage, onPageTab, onClosePage, onClosePages, tabBarHost, tabLead, tabEnd, fontSize, setFontSize, statusMap, setStatus, activityMap, termRefs, sendKey, onCollapse, claudeMap, claudeView, setClaudeView, codexMap, codexView, setCodexView, openCodeMap, openCodeView, setOpenCodeView, agentKinds, onRename, onReorder, sessionVisible = true, focus, onNew, onOpenSession, inspector, onOpenFile, onOpenGit, fileTabs, activeFile, taskDir, sessionTask, onReturnToSession, onFileTab, onCloseFile, onPinFile, onFileMode, reveal } = props
+  const { terms, active, setActive, closeTerm, pageTabs, activePage, onPageTab, onClosePage, onClosePages, tabBarHost, tabLead, tabEnd, fontSize, setFontSize, statusMap, setStatus, activityMap, termRefs, sendKey, onCollapse, claudeMap, claudeView, setClaudeView, codexMap, codexView, setCodexView, openCodeMap, openCodeView, setOpenCodeView, agentKinds, antigravityChat, onRename, onReorder, sessionVisible = true, focus, onNew, onOpenSession, inspector, onOpenFile, onOpenGit, fileTabs, activeFile, taskDir, sessionTask, onReturnToSession, onFileTab, onCloseFile, onPinFile, onFileMode, reveal } = props
   const activeProject = useSessionProject(active)
   const activeLabel = useSessionLabel(active)
   const opaqueLabel = !!activeProject && (activeLabel === active || /^\d{4}-\d{4}-\d{4}-\d{4}(?:-[a-z0-9]+)?$/i.test(activeLabel))
@@ -275,7 +277,11 @@ export default function TerminalPane(props: {
     (openCodeMap[name]?.running || (isPhone && !openCodeMap[name] && agentKinds[name] === 'opencode'))
   const [piView, setPiView] = useState<Record<string, boolean>>({})
   const showPiChat = (name: string) => agentKinds[name] === 'pi' && (piView[name] === true || (isPhone && piView[name] !== false))
-  const inChat = !!active && !!(nativeSessionId(active) || showClaudeChat(active) || showCodexChat(active) || showOpenCodeChat(active) || showPiChat(active))
+  const [antigravityView, setAntigravityView] = useState<Record<string, boolean>>({})
+  const canShowAntigravity = (name: string) => agentKinds[name] === 'antigravity' && !!antigravityChat?.[name] && !preparingSession(name)
+  const showAntigravity = (name: string) => canShowAntigravity(name) && (antigravityView[name] ?? isPhone)
+  const toggleAntigravity = (name: string) => setAntigravityView(v => ({ ...v, [name]: !showAntigravity(name) }))
+  const inChat = !!active && !!(nativeSessionId(active) || showClaudeChat(active) || showCodexChat(active) || showOpenCodeChat(active) || showPiChat(active) || showAntigravity(active))
   const sendRaw = (s: string) => { if (active) termRefs.current[active]?.send(s, true) } // keepFocus：不抢 xterm 焦点 → 软键盘不收起
   // 滚上去看历史会让 tmux 进 copy-mode，此时输入被它截走（要先按「底」才生效）。
   // 发送前先回到底部退出 copy-mode，省去手动按「底」。
@@ -1010,6 +1016,9 @@ export default function TerminalPane(props: {
         <SheetRow icon={TI.rename} title={t('session.rename')} onClick={() => { setMoreSheet(false); active && setRenameSession(active) }} />
         <SheetRow icon={TI.newTab} title={t('terminal.newTab')}
           onClick={() => { setMoreSheet(false); active && window.open(`/#/term/${encodeURIComponent(active)}`, '_blank') }} />
+        {active && canShowAntigravity(active) && <SheetRow icon={<AgentLogo kind="antigravity" size={20} />} title={agentName('antigravity')}
+          desc={t(showAntigravity(active) ? 'chat.switchToTerminal' : 'chat.switchToRendered', { name: agentName('antigravity') })}
+          onClick={() => { setMoreSheet(false); toggleAntigravity(active) }} />}
         {active && (agentKinds[active] === 'codex' || codexMap[active]?.running || reconnectFailure) &&
           <SheetRow icon={TI.reconnect} title={t('terminal.recoveryTitle')}
             desc={t('terminal.recoveryEntry')} onClick={() => { void openRecovery() }} />}
@@ -1072,6 +1081,7 @@ export default function TerminalPane(props: {
       {active && claudeMap[active]?.running && <AgentViewToggle agent="claude" chat={!!showClaudeChat(active)} onToggle={() => setClaudeView(v => ({ ...v, [active]: !showClaudeChat(active) }))} />}
       {active && codexMap[active]?.running && <AgentViewToggle agent="codex" chat={!!showCodexChat(active)} onToggle={() => setCodexView(v => ({ ...v, [active]: !showCodexChat(active) }))} />}
       {active && openCodeMap[active]?.running && <AgentViewToggle agent="opencode" chat={!!showOpenCodeChat(active)} onToggle={() => setOpenCodeView(v => ({ ...v, [active]: !showOpenCodeChat(active) }))} />}
+      {active && canShowAntigravity(active) && <AgentViewToggle agent="antigravity" chat={showAntigravity(active)} onToggle={() => toggleAntigravity(active)} />}
       {active && agentKinds[active] === 'pi' && <AgentViewToggle agent="pi" chat={showPiChat(active)} onToggle={() => setPiView(v => ({ ...v, [active]: !showPiChat(active) }))} />}
     </>
   )
@@ -1233,8 +1243,11 @@ export default function TerminalPane(props: {
             {showPiChat(termName) && <div style={{ position: 'absolute', inset: 0 }}>
               <PiChat key={JSON.stringify([node, activityMap?.[termName]?.identity])} name={termName} sessionIdentity={activityMap?.[termName]?.identity} onOpenFile={openFileFromChat} onOpenGit={openGitFromChat} active={termName === visibleSession} />
             </div>}
+            {showAntigravity(termName) && termName === visibleSession && <div style={{ position: 'absolute', inset: 0 }}>
+              <AntigravityChat key={JSON.stringify([node, antigravityChat![termName]])} name={termName} identity={antigravityChat![termName]} active />
+            </div>}
             {/* 悬浮话筒只留给手机：桌面的在工具条上（重命名旁边） */}
-            {!authorizingSession(termName) && !nativeSessionId(termName) && showVoice && isPhone && !claudeView[termName] && !codexView[termName] && !openCodeView[termName] && !showPiChat(termName) && (
+            {!authorizingSession(termName) && !nativeSessionId(termName) && showVoice && isPhone && !claudeView[termName] && !codexView[termName] && !openCodeView[termName] && !showPiChat(termName) && !showAntigravity(termName) && (
               <VoiceInput accent="var(--accent)" onResult={(text) => { api('POST', `/sessions/${encodeURIComponent(termName)}/type`, { text }).catch((e: any) => message.error(e.message)) }} />
             )}
           </div>
@@ -1352,7 +1365,7 @@ export default function TerminalPane(props: {
                 onBack={isPhone ? undefined : onReturnToSession} onClose={() => closeFile(curFile)} />
             : !phoneChrome && sessionToolbar}
           {active && !curFile && <><SessionReviewStatus name={active} open={onOpenSession} /><SessionMemoryBanner name={active} /></>}
-          {active && !curFile && !inChat && !preparingSession(active) && agentKinds[active] === 'antigravity' &&
+          {active && !curFile && !inChat && !preparingSession(active) && agentKinds[active] === 'antigravity' && !canShowAntigravity(active) &&
             <div className="tt-terminal-only tt-terminal-only-bar" role="status">{t('chat.antigravityTerminalOnly')}</div>}
           {isPhone && active && reconnectFailure && !curFile &&
             <button type="button" className="tt-recovery-alert" onClick={() => { void openRecovery() }}>

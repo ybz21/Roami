@@ -251,10 +251,29 @@ func (a *API) SessionAgents(c *gin.Context) {
 	panes = append(panes, a.nativeAgentPanes(ctx, a.listNativeSummaries(ctx))...)
 	procs, alternatives := agentProcsByPane(panes, true, nil)
 	kinds := make(map[string]string, len(procs))
+	antigravityChat := map[string]string{}
 	for name, proc := range procs {
 		kinds[name] = proc.Kind
 	}
-	c.JSON(http.StatusOK, gin.H{"data": kinds, "alternatives": alternatives})
+	for name, pane := range activeAntigravityPanes(panes) {
+		if kinds[name] != "antigravity" && !slices.Contains(alternatives[name], "antigravity") {
+			continue
+		}
+		if binding, ok := a.paneAntigravityConversation(pane); ok {
+			if isNativeIdentity(pane.identity) {
+				current := a.currentAntigravityPane(ctx, name)
+				if current.pid != pane.pid || current.identity != pane.identity {
+					continue
+				}
+			}
+			antigravityChat[name] = binding.Process
+			if kind := kinds[name]; kind != "" && kind != "antigravity" && !slices.Contains(alternatives[name], kind) {
+				alternatives[name] = append(alternatives[name], kind)
+			}
+			kinds[name] = "antigravity"
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{"data": kinds, "alternatives": alternatives, "antigravityChat": antigravityChat})
 }
 
 // runningAgentProcs keeps the first Agent for consumers that need one process per session.

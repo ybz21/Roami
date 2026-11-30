@@ -35,10 +35,11 @@ type ReadingPosition = { height: number; top: number; firstId: string }
 type ReadingState = { position: ReadingPosition; limit: number; atBottom: boolean; seen: number }
 const firstPosition: ReadingPosition = { height: 0, top: 0, firstId: '' }
 
-export function ChatShell({ name, sessionIdentity, accent, placeholder, messages, results, renderMessage, pending, busy, liveOutput = true, mainTurnId, error, onOpenFile, tasks, status, onOpenGit, lastErrorId, hasEarlier, onLoadEarlier, onTranscriptRefresh, agent, emptyHint, active, onSend, onCommand }: {
+export function ChatShell({ name, sessionIdentity, accent, placeholder, messages, results, renderMessage, pending, busy, liveOutput = true, mainTurnId, error, onOpenFile, tasks, status, onOpenGit, lastErrorId, hasEarlier, onLoadEarlier, onTranscriptRefresh, agent, emptyHint, active, onSend, onCommand, readOnly = false }: {
   /** 这条 composer 发给谁：左端那枚亮着的 agent pill（22 设计 §3.3） */
   onSend?: (text: string) => Promise<void>
   onCommand?: (text: string) => Promise<void>
+  readOnly?: boolean
   agent?: string
   /** 还没有对话文件（agent 刚起、一句没说）：显示这句而不是「加载中」 */
   emptyHint?: string
@@ -282,7 +283,7 @@ export function ChatShell({ name, sessionIdentity, accent, placeholder, messages
   //（同一时间只挂一个终端连接），ChatShell 跟着卸载，state 初始化一次就清零了——
   // 于是"切一下会话再切回来，排队中的气泡凭空消失"，其实消息已经发出去、真排在 TUI 队列里，
   // 消失的只是本地这个提示气泡。按会话名存到组件外面，卸载/重挂都读得到同一份。
-  const [outbox, setOutboxState] = useState<{ id: number; text: string }[]>(() => outboxStore.get(name) || [])
+  const [outbox, setOutboxState] = useState<{ id: number; text: string }[]>(() => readOnly ? [] : outboxStore.get(name) || [])
   useLayoutEffect(() => {
     const el = boxRef.current
     if (!live) { wasLive.current = false; return }
@@ -315,19 +316,20 @@ export function ChatShell({ name, sessionIdentity, accent, placeholder, messages
   // 会话名变了（同一个 ChatShell 实例被换绑到另一个会话，理论上不会发生，防御一下）：重新挂载那份
   const lastName = useRef(name)
   useEffect(() => {
-    if (lastName.current === name) return
+    if (readOnly || lastName.current === name) return
     lastName.current = name
     setOutboxState(outboxStore.get(name) || [])
-  }, [name])
+  }, [name, readOnly])
   // 兜底：忙完了就把排队区清空。按原文对账是主路，但转录里的用户消息可能被加工过
   //（命令展开、系统提醒拼进同一条），万一对不上，这条保证气泡不会永远挂着——
   //  Agent 闲下来就说明队列已经消化完了。
   const wasBusy = useRef(busy)
   useEffect(() => {
-    if (wasBusy.current && !busy) setOutbox(() => [])
+    if (!readOnly && wasBusy.current && !busy) setOutbox(() => [])
     wasBusy.current = busy
-  }, [busy])
+  }, [busy, readOnly])
   useEffect(() => {
+    if (readOnly) return
     setOutbox((q) => {
       if (!q.length) return q
       // 不按原文逐字比：实测发出去的和转录里的会差一两个字（开头少一个「你」），
@@ -339,7 +341,7 @@ export function ChatShell({ name, sessionIdentity, accent, placeholder, messages
       const next = q.filter((x) => !same(x.text))
       return next.length === q.length ? q : next
     })
-  }, [messages])
+  }, [messages, readOnly])
 
   const send = async () => {
     const original = input, text = original.trim()
@@ -440,6 +442,7 @@ export function ChatShell({ name, sessionIdentity, accent, placeholder, messages
         onDragOver={(e) => {
           e.preventDefault()
           e.stopPropagation() // 对话区自己接住,别冒泡到 FileWorkspace 分栏层(否则会显示「分栏」提示并抢走 drop)
+          if (readOnly) return
           const types = Array.from(e.dataTransfer.types || [])
           const isPath = types.includes('application/x-ttmux-path')
           e.dataTransfer.dropEffect = 'copy'
@@ -452,6 +455,7 @@ export function ChatShell({ name, sessionIdentity, accent, placeholder, messages
           // 会话拖进来 = 告诉这个会话怎么跟对面说话（21 设计）。**必须排在下面那条前面**：
           // 这个处理器无条件接住一切，而 text/plain 一有值就会被当成路径插成 @引用——
           // 于是拖会话进来只会得到一个莫名其妙的 @xxx
+          if (readOnly) return
           const drag = readDrag(e.dataTransfer)
           if (drag) { void introduce(drag); return }
           const p = e.dataTransfer.getData('application/x-ttmux-path') || e.dataTransfer.getData('text/plain')
@@ -496,17 +500,17 @@ export function ChatShell({ name, sessionIdentity, accent, placeholder, messages
           </div>
           {/* 「回到底部」已并进下方状态条（带未读数）；状态条一个字段都没有时（刚进页面、
               转录还没扫出状态）才退回这颗悬浮钮，免得离底了没处点。 */}
-          {showJump && !hasStatus && !unread && (
-            <button onClick={jump} title={t('chat.jumpToBottom')}
+          {showJump && !hasStatus && (readOnly || !unread) && (
+            <button type="button" onClick={jump} aria-label={t('chat.jumpToBottom')} title={t('chat.jumpToBottom')}
               style={{ position: 'absolute', right: 14, bottom: 12, width: 34, height: 34, borderRadius: '50%', border: '1px solid var(--border)', background: 'var(--bg-container)', color: accent, cursor: 'pointer', boxShadow: 'var(--card-hover-shadow)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
               <ArrowToBottom size={16} />
             </button>
           )}
         </div>
         {/* 交互式选择框（权限确认/选项菜单）：检测到才显示，可点选 */}
-        <PromptPanel name={name} sessionIdentity={sessionIdentity} accent={accent} enabled={live} />
+        {!readOnly && <PromptPanel name={name} sessionIdentity={sessionIdentity} accent={accent} enabled={live} />}
         {errMsg && <div style={{ color: '#f85149', fontSize: 12, padding: '2px 12px' }}>{errMsg}</div>}
-        <div className="conversation-composer-dock">
+        {!readOnly && <div className="conversation-composer-dock">
           <input ref={fileRef} type="file" multiple style={{ display: 'none' }} onChange={event => { const files = Array.from(event.target.files || []); event.target.value = ''; if (files.length) void doUpload(files) }} />
           <ConversationComposer value={input} onChange={setInput} label={placeholder} placeholder={placeholder} onPaste={onPaste}
             header={(hasStatus || unread > 0) && <StatusBar hideModel status={status || {}} accent={accent} unread={unread} onJump={jump} actions={statusActions} />}
@@ -515,7 +519,7 @@ export function ChatShell({ name, sessionIdentity, accent, placeholder, messages
             leading={<ComposerPlus name={name} agent={agent} status={status} uploading={uploading} onMouseDown={noBlur} onFiles={() => fileRef.current?.click()} onCycleMode={cycleMode} onCommand={sendCommand} onOpenGit={onOpenGit} />}
             settings={agent && <><button type="button" className="tt-pill conversation-model" aria-label={t('chat.modelPick')} onClick={() => sendCommand('/model')}><span>{status?.model || t('chat.model')}</span><ChevronDown size={14} /></button>{(agent === 'codex' || agent === 'claude' || status?.effort) && <button type="button" className="tt-pill conversation-thinking" aria-label={t('agent.reasoning.picker', { effort: effortText })} onClick={() => sendCommand(agent === 'claude' ? '/effort' : '/model')}><span>{effortText}</span></button>}</>}
             voice={<VoiceInput inline scope={name + ':' + currentNodeId()} hotkey={live} disabled={!live} accent={accent} onResult={appendText} />} />
-        </div>
+        </div>}
       </div>
     </div>
     </ChatActionsProvider>

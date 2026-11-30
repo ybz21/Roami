@@ -18,15 +18,21 @@ func (s *antigravityScreen) classify(screen string) (failure Outcome, ready, aut
 	}
 	visible := strings.Join(lines, "\n")
 	s.fetchFailed = s.fetchFailed || agyConfigWarning.MatchString(visible)
-	var dialog bool
-	for _, line := range lines {
+	var dialog, banner, prompt bool
+	for i, line := range lines {
 		dialog = dialog || line == "press any key to go back" || line == "press any key to go back."
 		ready = ready || strings.HasSuffix(line, "? for shortcuts") ||
+			strings.HasPrefix(line, "? for shortcuts  ") ||
 			strings.HasSuffix(line, "(shift+tab to cycle)")
+		banner = banner || strings.Contains(line, "antigravity cli ")
+		if line == ">" && i > 0 && i+1 < len(lines) {
+			prompt = prompt || antigravityPromptRule(lines[i-1]) && antigravityPromptRule(lines[i+1])
+		}
 		authorizing = authorizing || strings.HasPrefix(line, "enter the authorization code:") ||
 			strings.HasPrefix(line, "paste the authorization code below:") ||
 			strings.HasPrefix(line, "paste the authorization code here and press enter:")
 	}
+	ready = ready || banner && prompt
 	for i, line := range lines {
 		switch {
 		case dialog && (strings.HasPrefix(line, "got an error: token exchange failed") ||
@@ -58,4 +64,8 @@ func (s *antigravityScreen) classify(screen string) (failure Outcome, ready, aut
 		}
 	}
 	return Pending, ready && !authorizing, authorizing
+}
+
+func antigravityPromptRule(line string) bool {
+	return len(line) >= 12 && strings.Trim(line, "─") == ""
 }
