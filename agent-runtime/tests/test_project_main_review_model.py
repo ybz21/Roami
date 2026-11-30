@@ -1,6 +1,7 @@
 import asyncio
 
 import httpx
+import pytest
 from test_project_main_execution import setup_main
 from test_runtime import until
 from test_source_reply_review import ReviewModel
@@ -10,8 +11,42 @@ from roami_agent.providers.live_model import LiveModel
 from roami_agent.replies.source_review import SourceReplyReview
 from roami_agent.storage.database import row
 from roami_okr.http import create_app
+from roami_okr.main_review_model import configure_review_model
 
 pytest_plugins = ["test_project_main_wakeup"]
+
+
+async def test_review_route_can_change_before_a_queued_turn_starts(wake_runtime, monkeypatch):
+    runtime, main, launch, _, _ = await setup_main(wake_runtime, monkeypatch)
+    await runtime.main_executions.configure("alice", main["id"], launch)
+
+    async def gateway(_socket, model, *, allow_metered):
+        assert model == "review-alt" and not allow_metered
+
+    monkeypatch.setattr("roami_okr.main_review_model.require_gateway_model", gateway)
+    turn = await runtime.chat.submit("alice", main["id"], "queued-review-turn", "Read the plan")
+    update = {
+        "commandKey": "choose-review",
+        "projectId": "project",
+        "expectedGeneration": 1,
+        "expectedReviewRevision": 0,
+        "model": "review-alt",
+    }
+    selected = await configure_review_model(runtime.main_executions, "alice", main["id"], update)
+    assert selected == {"revision": 1, "model": "review-alt", "freeOnly": True}
+
+    def claim(db):
+        assert row(db, "SELECT state FROM turns WHERE id=?", (turn["turnId"],))["state"] == "queued"
+        db.execute("UPDATE turns SET state='running' WHERE id=?", (turn["turnId"],))
+
+    await runtime.db.call(claim, write=True)
+    with pytest.raises(DomainError, match="MAIN_BUSY"):
+        await configure_review_model(
+            runtime.main_executions,
+            "alice",
+            main["id"],
+            {**update, "commandKey": "change-running-review", "expectedReviewRevision": 1},
+        )
 
 
 async def test_independent_review_route_cas_keeps_project_and_native_models_separate(

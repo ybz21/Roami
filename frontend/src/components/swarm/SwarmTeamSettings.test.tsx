@@ -20,8 +20,8 @@ vi.mock('antd', () => ({
   Button: ({ loading, htmlType, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { loading?: boolean; htmlType?: 'submit' }) => <button {...props} type={htmlType || 'button'} disabled={props.disabled || loading} />,
   Checkbox: ({ children }: { children: string }) => <label><input type="checkbox" />{children}</label>,
   Input: (props: InputHTMLAttributes<HTMLInputElement>) => <input {...props} />,
-  Select: ({ options, onChange, ...props }: { options: { label: string; value: string; disabled?: boolean }[]; value?: string; disabled?: boolean; onChange: (value: string) => void; 'aria-label'?: string }) =>
-    <select {...props} onChange={event => onChange(event.target.value)}>{options.map(({ label, ...option }) => <option key={option.value} {...option}>{label}</option>)}</select>,
+  Select: ({ options, onChange, value, disabled, 'aria-label': label }: { options: { label: string; value: string; disabled?: boolean }[]; value?: string; disabled?: boolean; onChange: (value: string) => void; 'aria-label'?: string }) =>
+    <select value={value} disabled={disabled} aria-label={label} onChange={event => onChange(event.target.value)}>{options.map(({ label, ...option }) => <option key={option.value} {...option}>{label}</option>)}</select>,
 }))
 
 const swarm: SwarmSnapshot = {
@@ -31,13 +31,14 @@ const swarm: SwarmSnapshot = {
 }
 const waiting = { retryAtMs: 1796003092000 }
 const mainPicker = () => screen.getByRole<HTMLSelectElement>('combobox', { name: 'swarm.conversation.main' })
+const reviewPicker = () => screen.getByRole<HTMLSelectElement>('combobox', { name: 'swarm.settings.review' })
 afterEach(() => { cleanup(); vi.clearAllMocks() })
 
 it('changes the original Main model during a confirmed route wait', async () => {
   test.api.mockResolvedValueOnce({ data: { state: 'applied' } })
   render(<SwarmTeamSettings data={{ ...swarm, mainState: 'queued', mainModelWait: waiting }} members={[]} refresh={test.refresh} />)
   expect(mainPicker().disabled).toBe(false)
-  expect(screen.getByRole<HTMLSelectElement>('combobox', { name: 'swarm.settings.review' }).disabled).toBe(true)
+  expect(reviewPicker().disabled).toBe(false)
   fireEvent.change(mainPicker(), { target: { value: 'vision' } })
   fireEvent.click(screen.getAllByRole('button', { name: 'swarm.settings.apply' })[0]!)
   await waitFor(() => expect(test.api).toHaveBeenCalledWith('POST', '/agent/conversations/main/execution/model', {
@@ -46,12 +47,32 @@ it('changes the original Main model during a confirmed route wait', async () => 
   }))
 })
 
+it('applies a Gateway review model while the original Main waits for a route', async () => {
+  test.api.mockResolvedValueOnce({ data: { revision: 1, model: 'vision' } })
+  render(<SwarmTeamSettings data={{ ...swarm, mainState: 'queued', mainModelWait: waiting }} members={[]} refresh={test.refresh} />)
+  fireEvent.change(reviewPicker(), { target: { value: 'vision' } })
+  fireEvent.click(screen.getAllByRole('button', { name: 'swarm.settings.apply' })[1]!)
+  await waitFor(() => expect(test.api).toHaveBeenCalledWith('PUT', '/agent/conversations/main/execution/review-model', {
+    projectId: 'project', model: 'vision', expectedGeneration: 7, expectedReviewRevision: 0,
+    allowMetered: false, commandKey: expect.any(String),
+  }))
+})
+
 it.each([
   { mainState: 'queued' },
   { mainState: 'running', mainModelWait: waiting },
   { mainState: 'queued', mainModelWait: waiting, archived: true },
-])('keeps Main controls closed outside a current route wait %s', state => {
+])('exposes Gateway choices without applying outside a current route wait %s', state => {
   render(<SwarmTeamSettings data={{ ...swarm, ...state }} members={[]} refresh={test.refresh} />)
-  expect(mainPicker().disabled).toBe(true)
+  expect(mainPicker().disabled).toBe(Boolean(state.archived))
+  expect(reviewPicker().disabled).toBe(Boolean(state.archived))
+  expect(Array.from(reviewPicker().options, option => option.value)).toContain('vision')
+  if (!state.archived) {
+    fireEvent.change(mainPicker(), { target: { value: 'vision' } })
+    fireEvent.change(reviewPicker(), { target: { value: 'vision' } })
+  }
+  for (const button of screen.getAllByRole<HTMLButtonElement>('button', { name: 'swarm.settings.apply' })) {
+    expect(button.disabled).toBe(true)
+  }
   expect(test.api).not.toHaveBeenCalled()
 })

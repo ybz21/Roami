@@ -10,6 +10,7 @@ import { SWARM_PROFILE_CHANGED } from '../projects/okr/okr-directory'
 import { useAgentData } from '../agent/useAgentData'
 import { currentNodeId, useCurrentNodeId } from '../cluster/node-url'
 import { freeGatewayModel, type GatewayModel, type GatewayModelCatalog } from '../capabilities/gateway-model-catalog'
+import { MODEL_CATALOG_CHANGED } from '../capabilities/model-hub-api'
 import type { SwarmTeamMember } from './swarm-members'
 import type { SwarmLogo, SwarmSnapshot } from './swarm-protocol'
 import SwarmMark from './SwarmMark'
@@ -51,7 +52,12 @@ export default function SwarmTeamSettings({ data, members, refresh }: {
     ? '/agent/conversations/' + encodeURIComponent(data.mainConversationId) + '/execution'
     : null
   const execution = useAgentData<MainExecution>(executionPath, 0, 5000)
-  const catalog = useAgentData<GatewayModelCatalog>('/agent/model-gateway/models', 30000)
+  const catalog = useAgentData<GatewayModelCatalog>('/agent/model-gateway/models', 0)
+  const refreshCatalog = catalog.refresh
+  usePageEffect(() => {
+    window.addEventListener(MODEL_CATALOG_CHANGED, refreshCatalog)
+    return () => window.removeEventListener(MODEL_CATALOG_CHANGED, refreshCatalog)
+  }, [refreshCatalog])
   const swarmPath = '/agent/swarms/' + encodeURIComponent(data.id)
   const main = execution.value?.projectId === projectId && execution.value?.conversationId === data.mainConversationId
     ? execution.value : undefined
@@ -96,7 +102,7 @@ export default function SwarmTeamSettings({ data, members, refresh }: {
   }
 
   const row = (key: string, label: string, model: string | undefined, enabled: boolean, onApply: ApplyModel, executor?: string, pending?: string) =>
-    <TeamModelRow key={key} {...{ label, model, models, includeMetered, enabled: enabled && !data.archived, executor, onApply, pending }} />
+    <TeamModelRow key={key} {...{ label, model, models, includeMetered, enabled: enabled && !data.archived, readOnly: data.archived, executor, onApply, pending }} />
 
   return <div className="swarm-settings">
     <form className="swarm-settings-profile" onSubmit={event => { event.preventDefault(); if (canSaveProfile) void saveProfile() }}>
@@ -125,7 +131,7 @@ export default function SwarmTeamSettings({ data, members, refresh }: {
         {row('main', t('swarm.conversation.main'), main.model, main.executor === 'claude' && mainCanChangeModel, (model, allowMetered) =>
           modelChange(executionPath + '/model', 'POST', { projectId, model, expectedModel: main.model, expectedGeneration: main.generation, allowMetered }), main.executor,
           main.modelSelection?.state === 'pending' ? main.modelSelection.model : undefined)}
-        {row('review', t('swarm.settings.review'), main.reviewRoute?.model || undefined, mainIdle, (model, allowMetered) =>
+        {row('review', t('swarm.settings.review'), main.reviewRoute?.model || undefined, mainCanChangeModel, (model, allowMetered) =>
           modelChange(executionPath + '/review-model', 'PUT', { projectId, model, expectedGeneration: main.generation, expectedReviewRevision: main.reviewRoute?.revision || 0, allowMetered }))}
       </>}
       {members.map(member => {
@@ -143,8 +149,8 @@ export default function SwarmTeamSettings({ data, members, refresh }: {
   </div>
 }
 
-function TeamModelRow({ label, model, models, includeMetered, enabled, executor, pending, onApply }: {
-  label: string; model?: string; models: GatewayModel[]; includeMetered: boolean; enabled: boolean; executor?: string; pending?: string; onApply: ApplyModel
+function TeamModelRow({ label, model, models, includeMetered, enabled, readOnly, executor, pending, onApply }: {
+  label: string; model?: string; models: GatewayModel[]; includeMetered: boolean; enabled: boolean; readOnly?: boolean; executor?: string; pending?: string; onApply: ApplyModel
 }) {
   const { t } = useI18n()
   const { modal } = App.useApp()
@@ -188,8 +194,9 @@ function TeamModelRow({ label, model, models, includeMetered, enabled, executor,
       {isAgentKind(executor) && <AgentLogo kind={executor} />}
       {label}
       <Select aria-label={label} value={choice || pending || sent?.model || model}
+        showSearch optionFilterProp="label"
         placeholder={t('swarm.settings.unavailable')} options={options} onChange={setChoice}
-        disabled={!enabled || saving || awaiting || !models.length} />
+        disabled={readOnly || saving || awaiting || !models.length} />
     </label>
     <Button onClick={commit} loading={saving}
       disabled={!enabled || awaiting || !selected || choice === model || (!includeMetered && !freeGatewayModel(selected))}>{t('swarm.settings.apply')}</Button>
