@@ -10,6 +10,7 @@ class NativeMain(NativeConversation):
     identity_mismatch = "PROJECT_MAIN_IDENTITY_MISMATCH"
     execution_failed = "PROJECT_MAIN_EXECUTION_FAILED"
     empty_result = "PROJECT_MAIN_EMPTY_RESULT"
+    admission_retry_limit = 4
 
     def prompt_intro(self):
         return (

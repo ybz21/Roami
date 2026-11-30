@@ -11,6 +11,7 @@ from test_swarm_coordination import coordination as coordination_fixture
 from test_swarm_coordination import delegated_team as delegated_team_fixture
 
 from roami_agent.app import Runtime
+from roami_agent.protocol.errors import NATIVE_ADMISSION_DEFERRED, DomainError
 from roami_agent.storage.database import Database, row
 from roami_agent.storage.swarm_coordination import admitted_batch
 from roami_okr.native_main import NativeMain
@@ -19,7 +20,15 @@ coordination = coordination_fixture
 delegated_team = delegated_team_fixture
 
 
-@pytest.mark.parametrize("code", ["MODEL_ROUTE_NO_AVAILABLE_MEMBER", "CLAUDE_COMPACTION_FAILED"])
+@pytest.mark.parametrize(
+    "code",
+    [
+        "MODEL_ROUTE_NO_AVAILABLE_MEMBER",
+        "CLAUDE_COMPACTION_FAILED",
+        "SESSION_NOT_IDLE",
+        "SESSION_WORKSPACE_OCCUPIED",
+    ],
+)
 async def test_confirmed_no_output_route_failure_resumes_the_same_batch(
     coordination, monkeypatch, code
 ):
@@ -33,10 +42,17 @@ async def test_confirmed_no_output_route_failure_resumes_the_same_batch(
         "owner_id": turn["owner_id"],
     }
     launches = []
+    delays = []
+    admission_refusal = code in NATIVE_ADMISSION_DEFERRED
+
+    async def sleep(delay):
+        delays.append(delay)
 
     async def command(sub, *args, spec=None):
         assert sub == "launch"
         launches.append(spec)
+        if admission_refusal:
+            raise DomainError(code, 409)
         return stopped(binding, state="failed") | {
             "result": {
                 "state": "failed",
@@ -47,8 +63,12 @@ async def test_confirmed_no_output_route_failure_resumes_the_same_batch(
             },
         }
 
-    runtime.loop.model = NativeMain(binding, turn, command)
+    runtime.loop.model = NativeMain(binding, turn, command, sleep=sleep)
     await runtime.loop.run(turn, "main")
+    expected_launches = 4 if admission_refusal else 1
+    assert len(launches) == expected_launches
+    assert delays == ([1, 2, 3] if admission_refusal else [])
+    assert all(attempt == launches[0] for attempt in launches)
     job = await runtime.db.call(
         lambda db: row(
             db, "SELECT * FROM jobs WHERE kind='turn.run' AND aggregate_id=?", (turn["id"],)
@@ -71,7 +91,11 @@ async def test_confirmed_no_output_route_failure_resumes_the_same_batch(
         "reason": code,
         "retryAtMs": job["available_ms"],
         "retryGeneration": 1,
-        "stopEvidenceSha256": "e" * 64,
+        **(
+            {"nativeAdmission": "not_submitted"}
+            if admission_refusal
+            else {"stopEvidenceSha256": "e" * 64}
+        ),
     }
     snapshot = await runtime.swarms.snapshot("alice", team["id"], include_memory=False)
     assert snapshot["mainModelWait"] == {"retryAtMs": job["available_ms"]}
@@ -99,9 +123,10 @@ async def test_confirmed_no_output_route_failure_resumes_the_same_batch(
         lambda db: row(db, "SELECT state FROM turns WHERE id=?", (turn["id"],))
     )
     assert actual == {"state": "completed"}
-    assert launches[1]["key"].endswith(":retry-1")
-    assert launches[0]["sessionId"] == launches[1]["sessionId"] == binding["session_id"]
-    assert launches[0]["preparedFrom"] == launches[1]["preparedFrom"] == binding["launch_key"]
+    next_launch = launches[expected_launches]
+    assert next_launch["key"].endswith(":retry-1")
+    assert launches[0]["sessionId"] == next_launch["sessionId"] == binding["session_id"]
+    assert launches[0]["preparedFrom"] == next_launch["preparedFrom"] == binding["launch_key"]
 
 
 async def test_unverified_or_noncurrent_turn_cannot_enter_route_retry(coordination):
@@ -110,6 +135,7 @@ async def test_unverified_or_noncurrent_turn_cannot_enter_route_retry(coordinati
     turn = await claim(runtime, await queue(runtime, team))
     code = "MODEL_ROUTE_NO_AVAILABLE_MEMBER"
     assert not await runtime.journal.defer_native_route(turn, code, "")
+    assert not await runtime.journal.defer_native_route(turn, code, None)
     assert not await runtime.journal.defer_native_route(
         {**turn, "trigger_kind": "user"}, code, "e" * 64
     )
