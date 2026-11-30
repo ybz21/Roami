@@ -279,3 +279,52 @@ func TestTailWaitsForRotationPair(t *testing.T) {
 		t.Fatal("tail did not reopen after rotation")
 	}
 }
+
+func TestLegacyTailRetriesFirstRotation(t *testing.T) {
+	const name = "session.log"
+	dir := t.TempDir()
+	path := filepath.Join(dir, name)
+	if err := os.WriteFile(path, []byte("before\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	d, err := openLogDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if release, err := d.readGuard(); release != nil || err != nil {
+		if release != nil {
+			release()
+		}
+		t.Fatalf("unexpected guard in legacy directory: %v", err)
+	}
+	oldCurrent, err := d.openSegment(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer oldCurrent.Close()
+	writer := openWriter(t, &Writers{Dir: dir}, "session", 7)
+	write(t, writer, "after\n")
+	archive, err := d.openSegment(name + ".1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer archive.Close()
+	if first, _ := oldCurrent.Stat(); first == nil {
+		t.Fatal("missing old current descriptor")
+	} else if second, _ := archive.Stat(); second == nil || !os.SameFile(first, second) {
+		t.Fatal("fixture did not open the same old log twice")
+	}
+	current, previous, err := d.checkLegacyTailPair(name, oldCurrent, archive, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer current.Close()
+	defer previous.Close()
+	for file, want := range map[*os.File]string{current: "after\n", previous: "before\n"} {
+		got, err := io.ReadAll(file)
+		if err != nil || string(got) != want {
+			t.Fatalf("snapshot = %q, %v; want %q", got, err, want)
+		}
+	}
+}

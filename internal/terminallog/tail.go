@@ -21,15 +21,16 @@ func OpenSegment(path string) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer release()
+	if release != nil {
+		defer release()
+	}
 	return dir.openSegment(filepath.Base(path))
 }
 
 func (d *logDirectory) readGuard() (func(), error) {
 	release, err := d.guard(true)
 	if os.IsNotExist(err) {
-		// Existing logs can predate the namespace guard.
-		return func() {}, nil
+		return nil, nil
 	}
 	return release, err
 }
@@ -101,13 +102,41 @@ func openTailSegments(path string) (*os.File, *os.File, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	defer release()
 	name := filepath.Base(path)
-	current, err := dir.openSegment(name)
+	if release != nil {
+		defer release()
+		return dir.openTailPair(name)
+	}
+
+	current, previous, openErr := dir.openTailPair(name)
+	return dir.checkLegacyTailPair(name, current, previous, openErr)
+}
+
+// A writer must create the guard before its first rotation.
+func (d *logDirectory) checkLegacyTailPair(name string, current, previous *os.File, openErr error) (*os.File, *os.File, error) {
+	release, err := d.readGuard()
+	if release == nil && err == nil {
+		return current, previous, openErr
+	}
+	if current != nil {
+		_ = current.Close()
+	}
+	if previous != nil {
+		_ = previous.Close()
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	defer release()
+	return d.openTailPair(name)
+}
+
+func (d *logDirectory) openTailPair(name string) (*os.File, *os.File, error) {
+	current, err := d.openSegment(name)
 	if err != nil && !os.IsNotExist(err) {
 		return nil, nil, err
 	}
-	previous, err := dir.openSegment(name + ".1")
+	previous, err := d.openSegment(name + ".1")
 	if err != nil && current == nil {
 		return nil, nil, err
 	}

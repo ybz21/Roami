@@ -43,18 +43,7 @@ func TestNativeSessionCLIEndToEnd(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(home, "config.yaml"), []byte("storage:\n  terminal_log_max_file_mib: 1\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		if coord, err := sessioncoord.Open(filepath.Join(tmp, "data", "session-host.db")); err == nil {
-			defer coord.Close()
-			if hosts, err := coord.ListHosts(); err == nil {
-				for _, h := range hosts {
-					if h.PID > 0 {
-						_ = procctl.KillPID(h.PID, false)
-					}
-				}
-			}
-		}
-	})
+	stopNativeCLIFixture(t, data)
 
 	run := func(cmd string, args ...string) (string, string, bool, int) {
 		var out, errOut bytes.Buffer
@@ -230,34 +219,81 @@ func TestNativeSessionCLIEndToEnd(t *testing.T) {
 		t.Fatalf("attach output missing snapshot replay: %q", attachOut.String())
 	}
 
-	// A host started by the CLI reads the policy from the config root.
-	const bulk = "yes 'rotate fixture' | head -c 1310720; printf '\\n%s%s\\n' 'LATEST_' 'SPLIT_ROOT'"
-	if _, errOut, handled, code := run("send", "cli-e2e", bulk); !handled || code != 0 {
-		t.Fatalf("send bulk output failed: handled=%v code=%d err=%q", handled, code, errOut)
-	}
-	logPath := filepath.Join(data, "logs", "cli-e2e.log")
-	deadline = time.Now().Add(8 * time.Second)
-	seen := false
-	for time.Now().Before(deadline) {
-		if content, err := os.ReadFile(logPath); err == nil && bytes.Contains(content, []byte("LATEST_SPLIT_ROOT")) {
-			previous, err := os.Stat(logPath + ".1")
-			if err != nil || previous.Size() != 1<<20 || len(content) > 1<<20 {
-				t.Fatalf("config-root limit: current %d, previous %v, %v", len(content), previous, err)
-			}
-			seen = true
-			break
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	if !seen {
-		t.Fatal("latest persisted output was not observed")
-	}
+	checkNativeCLILogCap(t, data, "cli-e2e")
 
 	// Unknown session falls back cleanly to legacy tmux (handled=false).
 	_, _, handled, _ = run("a", "nonexistent-tmux-only-session")
 	if handled {
 		t.Fatalf("unknown native session should fall back to tmux (handled=false)")
 	}
+
+	t.Run("only-data-dir", func(t *testing.T) {
+		userHome := filepath.Join(tmp, "user-home")
+		defaultConfigRoot := filepath.Join(userHome, ".roami")
+		if err := os.MkdirAll(defaultConfigRoot, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(defaultConfigRoot, "config.yaml"), []byte("storage:\n  terminal_log_max_file_mib: 1\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("HOME", userHome)
+		for _, key := range []string{"ROAMI_HOME", "ROAM_HOME", "TTMUX_HOME", "ROAMI_CONFIG", "ROAM_CONFIG", "ROAMI_DATA", "ROAM_DATA", "ROAMI_DATABASE_DIR", "ROAMI_BACKUP_DIR"} {
+			t.Setenv(key, "")
+		}
+		data := filepath.Join(tmp, "flag-data")
+		args, err := globalPaths([]string{"--data-dir", data, "--detach", "cli-data-only", "--", "/bin/sh"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		stopNativeCLIFixture(t, data)
+		if _, errOut, handled, code := run("new", args...); !handled || code != 0 {
+			t.Fatalf("new with --data-dir failed: handled=%v code=%d err=%q", handled, code, errOut)
+		}
+		defer func() { _, _, _, _ = run("kill", "cli-data-only") }()
+		checkNativeCLILogCap(t, data, "cli-data-only")
+	})
+}
+
+func stopNativeCLIFixture(t *testing.T, data string) {
+	t.Helper()
+	t.Cleanup(func() {
+		coord, err := sessioncoord.Open(filepath.Join(data, "session-host.db"))
+		if err != nil {
+			return
+		}
+		defer coord.Close()
+		hosts, err := coord.ListHosts()
+		if err != nil {
+			return
+		}
+		for _, h := range hosts {
+			if h.PID > 0 {
+				_ = procctl.KillPID(h.PID, false)
+			}
+		}
+	})
+}
+
+func checkNativeCLILogCap(t *testing.T, data, session string) {
+	t.Helper()
+	const bulk = "yes 'rotate fixture' | head -c 1310720; printf '\n%s%s\n' 'LATEST_' 'SPLIT_ROOT'"
+	var errOut bytes.Buffer
+	if handled, code := dispatchNativeSessionCLI("send", []string{session, bulk}, bytes.NewReader(nil), io.Discard, &errOut); !handled || code != 0 {
+		t.Fatalf("send bulk output failed: handled=%v code=%d err=%q", handled, code, errOut.String())
+	}
+	logPath := filepath.Join(data, "logs", session+".log")
+	deadline := time.Now().Add(8 * time.Second)
+	for time.Now().Before(deadline) {
+		if content, err := os.ReadFile(logPath); err == nil && bytes.Contains(content, []byte("LATEST_SPLIT_ROOT")) {
+			previous, err := os.Stat(logPath + ".1")
+			if err != nil || previous.Size() != 1<<20 || len(content) > 1<<20 {
+				t.Fatalf("config-root limit: current %d, previous %v, %v", len(content), previous, err)
+			}
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatal("latest persisted output was not observed")
 }
 
 func TestNativeTerminalEnabledDefaultAndOptOut(t *testing.T) {

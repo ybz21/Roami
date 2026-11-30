@@ -38,8 +38,10 @@ func (d *logDirectory) Close() error {
 }
 
 // A stable guard serializes namespace changes across Roami writers and readers.
+const logGuardName = ".terminal-log.lock"
+
 func (d *logDirectory) guard(shared bool) (func(), error) {
-	const name = ".terminal-log.lock"
+	name := logGuardName
 	flag := os.O_RDWR | os.O_CREATE
 	if shared {
 		flag = os.O_RDONLY

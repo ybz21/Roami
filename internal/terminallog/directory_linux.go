@@ -4,7 +4,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
+	"sync"
 	"syscall"
+	"unsafe"
 
 	"golang.org/x/sys/unix"
 )
@@ -24,20 +27,50 @@ func acquirePruneLease(f *os.File) (bool, error) {
 	return acquireLogLease(f, unix.F_WRLCK)
 }
 
-func acquireLogLease(f *os.File, kind int) (bool, error) {
-	_, err := unix.FcntlInt(f.Fd(), unix.F_SETLEASE, kind)
-	if errors.Is(err, unix.EAGAIN) {
-		return false, nil
+// By default, Linux assigns an async lease to the process on acquisition.
+type leaseSignalOwner struct {
+	kind int32
+	tid  int32
+}
+
+const leaseOwnerThread = 0 // Linux F_OWNER_TID
+
+var leaseSignalThread = sync.OnceValues(func() (int32, error) {
+	type result struct {
+		tid int32
+		err error
 	}
+	ready := make(chan result)
+	go func() {
+		runtime.LockOSThread()
+		var mask unix.Sigset_t
+		mask.Val[0] = 1 << (unix.SIGIO - 1)
+		err := unix.PthreadSigmask(unix.SIG_BLOCK, &mask, nil)
+		ready <- result{int32(unix.Gettid()), err}
+		if err == nil {
+			// Keep the blocked thread dedicated to lease notifications.
+			select {}
+		}
+	}()
+	thread := <-ready
+	return thread.tid, thread.err
+})
+
+func acquireLogLease(f *os.File, kind int) (bool, error) {
+	tid, err := leaseSignalThread()
 	if err != nil {
 		return false, err
 	}
-	// The inode is private now. Disable notifications on this fd without touching process handlers.
-	if _, err := unix.FcntlInt(f.Fd(), unix.F_SETOWN, 0); err != nil {
-		releasePruneLease(f)
-		return false, err
+	// The kernel preserves an explicit owner through F_SETLEASE.
+	owner := leaseSignalOwner{leaseOwnerThread, tid}
+	if _, _, errno := unix.Syscall(unix.SYS_FCNTL, f.Fd(), unix.F_SETOWN_EX, uintptr(unsafe.Pointer(&owner))); errno != 0 {
+		return false, errno
 	}
-	return true, nil
+	_, err = unix.FcntlInt(f.Fd(), unix.F_SETLEASE, kind)
+	if errors.Is(err, unix.EAGAIN) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 func pruneLeaseIntact(f *os.File) bool {

@@ -10,9 +10,11 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/unix"
 )
@@ -203,6 +205,17 @@ func TestPruneLeaseBreakDoesNotSignalService(t *testing.T) {
 		t.Fatalf("lease = %v, %v", ok, err)
 	}
 	defer releasePruneLease(file)
+	tid, err := leaseSignalThread()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var owner leaseSignalOwner
+	if _, _, errno := unix.Syscall(unix.SYS_FCNTL, file.Fd(), unix.F_GETOWN_EX, uintptr(unsafe.Pointer(&owner))); errno != 0 {
+		t.Fatal(errno)
+	}
+	if owner.kind != leaseOwnerThread || owner.tid != tid {
+		t.Fatalf("lease owner = %+v, want dedicated thread %d", owner, tid)
+	}
 
 	ready := make(chan error, 1)
 	go func() {
@@ -219,9 +232,21 @@ func TestPruneLeaseBreakDoesNotSignalService(t *testing.T) {
 	if pruneLeaseIntact(file) {
 		t.Fatal("reader did not request a lease break")
 	}
+	status, err := os.ReadFile(fmt.Sprintf("/proc/self/task/%d/status", tid))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{"SigPnd:", "SigBlk:"} {
+		_, value, found := strings.Cut(string(status), field)
+		line, _, _ := strings.Cut(value, "\n")
+		mask, err := strconv.ParseUint(strings.TrimSpace(line), 16, 64)
+		if !found || err != nil || mask&(1<<(unix.SIGIO-1)) == 0 {
+			t.Fatalf("thread %d %s = %q, expected SIGIO", tid, field, line)
+		}
+	}
 	select {
 	case <-notified:
-		t.Fatal("lease notification reached the process instead of staying disabled on this fd")
+		t.Fatal("lease notification reached the service signal handler")
 	default:
 	}
 	start := time.Now()
