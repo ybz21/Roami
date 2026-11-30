@@ -193,6 +193,7 @@ func (a *API) lifecyclePrepareNativeSession(ctx context.Context, o life.Operatio
 		OperationID: o.ID,
 		Label:       o.Intent.Name,
 		Dir:         prepared.Path,
+		Env:         rt.EnvPairs(),
 		LoginShell:  true,
 	})
 	if err != nil {

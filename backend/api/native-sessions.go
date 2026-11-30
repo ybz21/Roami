@@ -57,17 +57,18 @@ func (a *API) forkNativeSession(ctx context.Context, parent, label, dir string) 
 			dir = home
 		}
 	}
+	rt := lifecycleRuntime(ctx)
 	createCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
 	ref, err := a.NativeBackend.Create(createCtx, sessionbackend.CreateSpec{
 		Label:      strings.TrimSpace(label),
 		Dir:        dir,
+		Env:        rt.EnvPairs(),
 		LoginShell: true,
 	})
 	if err != nil {
 		return "", err
 	}
-	rt := lifecycleRuntime(ctx)
 	meta := sessmeta.New(rt.HomeDir)
 	meta.DataDir = rt.DataDir
 	repoRoot := ""
@@ -231,6 +232,7 @@ func (a *API) createNativeSession(ctx context.Context, label, dir string) (strin
 	ref, err := a.NativeBackend.Create(createCtx, sessionbackend.CreateSpec{
 		Label:      strings.TrimSpace(label),
 		Dir:        strings.TrimSpace(dir),
+		Env:        lifecycleRuntime(ctx).EnvPairs(),
 		LoginShell: true,
 	})
 	if err != nil {
