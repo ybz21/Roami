@@ -32,7 +32,7 @@ type claudeModelProof struct {
 }
 
 func claudeModelCheckpoint(binding SessionBinding) (claudeModelAnchor, bool) {
-	path, info := claudeTranscriptPath(binding)
+	path, info := ownedClaudeTranscriptPath(binding)
 	if info == nil {
 		return claudeModelAnchor{}, false
 	}
@@ -70,7 +70,7 @@ func claudeModelSnapshot(file *os.File, info os.FileInfo, offset int64) (claudeM
 }
 
 func claudeModelAppend(binding SessionBinding, anchor claudeModelAnchor) []byte {
-	path, info := claudeTranscriptPath(binding)
+	path, info := ownedClaudeTranscriptPath(binding)
 	if info == nil || anchor.Offset <= 0 || info.Size() <= anchor.Offset || info.Size()-anchor.Offset > claudeModelSelectionLimit {
 		return nil
 	}

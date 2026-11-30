@@ -16,20 +16,22 @@ import (
 )
 
 type ModelSelectionSpec struct {
-	Key           string `json:"key"`
-	PreparedFrom  string `json:"preparedFrom"`
-	ExpectedModel string `json:"expectedModel"`
-	Model         string `json:"model"`
-	AllowMetered  bool   `json:"allowMetered,omitempty"`
+	Key                 string `json:"key"`
+	PreparedFrom        string `json:"preparedFrom"`
+	ExpectedModel       string `json:"expectedModel"`
+	ObservedNativeModel string `json:"observedNativeModel,omitempty"`
+	Model               string `json:"model"`
+	AllowMetered        bool   `json:"allowMetered,omitempty"`
 }
 
 type ClaudeModelSelection struct {
 	ModelSelectionSpec
-	SessionID  string           `json:"sessionId"`
-	ProviderID string           `json:"providerConversationId"`
-	Proof      claudeModelProof `json:"proof"`
-	SelectedMS int64            `json:"selectedMs"`
-	NativeID   string           `json:"nativeModelId"`
+	SessionID     string           `json:"sessionId"`
+	ProviderID    string           `json:"providerConversationId"`
+	Proof         claudeModelProof `json:"proof"`
+	SelectedMS    int64            `json:"selectedMs"`
+	NativeID      string           `json:"nativeModelId"`
+	NativeDisplay string           `json:"nativeDisplay,omitempty"`
 }
 
 type claudeModelSelection struct {
@@ -66,7 +68,10 @@ func (state sessionLifecycle) claudeTranscriptModel() string {
 
 // SelectClaudeModel sends a local control command once. A retry reconciles the saved evidence.
 func (s Service) SelectClaudeModel(ctx context.Context, spec ModelSelectionSpec) (ClaudeModelSelection, error) {
-	if spec.Key == "" || len(spec.Key) > 200 || spec.PreparedFrom == "" || spec.ExpectedModel == "" || spec.ExpectedModel == spec.Model {
+	if spec.Key == "" || len(spec.Key) > 200 || spec.PreparedFrom == "" || spec.ExpectedModel == "" || spec.Model == "" ||
+		(spec.ObservedNativeModel == "" && spec.ExpectedModel == spec.Model) ||
+		(spec.ObservedNativeModel != "" && (spec.Model != spec.ExpectedModel || spec.AllowMetered ||
+			!claudeObservedModelName.MatchString(spec.ObservedNativeModel))) {
 		return ClaudeModelSelection{}, fmt.Errorf("INVALID_SESSION_MODEL_SELECTION")
 	}
 	dir, err := s.directory("model-selection:" + spec.Key)
@@ -138,7 +143,7 @@ func (s Service) SelectClaudeModel(ctx context.Context, spec ModelSelectionSpec)
 			state = normalized
 		}
 	}
-	if !claudeModelSelectionReady(binding, state) {
+	if !claudeModelSelectionReady(binding, state, spec) {
 		stateUnlock()
 		return ClaudeModelSelection{}, fmt.Errorf("SESSION_MODEL_SELECTION_ORIGIN_UNCONFIRMED")
 	}
@@ -155,12 +160,28 @@ func (s Service) SelectClaudeModel(ctx context.Context, spec ModelSelectionSpec)
 	}
 	start := state.ModelSelection == nil
 	if start {
-		if prepareErr != nil || prepared.Executor != "claude" || prepared.ConfiguredModel != spec.ExpectedModel ||
+		var anchor claudeModelAnchor
+		var anchorOK bool
+		if spec.ObservedNativeModel != "" {
+			if state.configuredModel() != spec.ExpectedModel || state.claudeTranscriptModel() == spec.ObservedNativeModel ||
+				s.preparedContinuation(Spec{SessionID: binding.ID, PreparedFrom: spec.PreparedFrom, Executor: "claude"}, state) != nil {
+				stateUnlock()
+				return ClaudeModelSelection{}, fmt.Errorf("SESSION_MODEL_SELECTION_ORIGIN_UNCONFIRMED")
+			}
+			result, ok := s.claudeCompletedModelRun(state)
+			if !ok || result.State != "succeeded" {
+				stateUnlock()
+				return ClaudeModelSelection{}, fmt.Errorf("SESSION_MODEL_SELECTION_ORIGIN_UNCONFIRMED")
+			}
+			anchor, _, anchorOK = claudeObservedModelCheckpoint(state, result, spec.ObservedNativeModel)
+		} else if prepareErr != nil || prepared.Executor != "claude" || prepared.ConfiguredModel != spec.ExpectedModel ||
 			state.configuredModel() != spec.ExpectedModel || state.CompletedKey != prepared.completedKey || !reflect.DeepEqual(prepared.Binding, state.Binding) {
 			stateUnlock()
 			return ClaudeModelSelection{}, fmt.Errorf("SESSION_MODEL_SELECTION_ORIGIN_UNCONFIRMED")
 		}
-		anchor, anchorOK := claudeModelCheckpoint(state.Binding)
+		if spec.ObservedNativeModel == "" {
+			anchor, anchorOK = claudeModelCheckpoint(state.Binding)
+		}
 		settings := readClaudeModelSettings(state.Binding)
 		target, current, resolveErr := s.claudePickerTargets(ctx, spec.Model, spec.ExpectedModel, settings, spec.AllowMetered)
 		if resolveErr != nil || !anchorOK || settings == nil {
@@ -179,13 +200,18 @@ func (s Service) SelectClaudeModel(ctx context.Context, spec ModelSelectionSpec)
 	intent := *state.ModelSelection
 	knownBinding := state.Binding
 	previousModels := []string{state.configuredModel(), state.claudeTranscriptModel(), intent.Current.Display, intent.Current.NativeID}
+	var repairAnchor *claudeModelAnchor
+	if spec.ObservedNativeModel != "" {
+		previousModels = []string{spec.ObservedNativeModel}
+		repairAnchor = &intent.Anchor
+	}
 	stateUnlock()
 
 	var resume *claudeModelAnchor
 	if !start {
 		resume = &intent.Anchor
 	}
-	actionErr := s.operateClaudePicker(ctx, knownBinding, intent.Target, resume)
+	actionErr := s.operateClaudePicker(ctx, knownBinding, intent.Target, resume, repairAnchor)
 	if !errors.Is(actionErr, claudePickerNotOpened) {
 		wait, cancel := context.WithTimeout(ctx, 2*time.Second)
 		waitForClaudeModelProof(wait, knownBinding, intent, previousModels)
@@ -198,7 +224,7 @@ func (s Service) SelectClaudeModel(ctx context.Context, spec ModelSelectionSpec)
 	defer stateUnlock()
 	actual, err := s.paneBinding(binding.ID, false)
 	if err != nil || readJSON(statePath, &state) != nil || state.ModelSelection == nil || *state.ModelSelection != intent ||
-		!reflect.DeepEqual(knownBinding, state.Binding) || !claudeModelSelectionReady(actual, state) ||
+		!reflect.DeepEqual(knownBinding, state.Binding) || !claudeModelSelectionReady(actual, state, spec) ||
 		state.CompletedKey != intent.CompletedKey || state.TurnID != intent.TurnID {
 		return ClaudeModelSelection{}, fmt.Errorf("SESSION_MODEL_SELECTION_UNCONFIRMED")
 	}
@@ -229,8 +255,8 @@ func (s Service) SelectClaudeModel(ctx context.Context, spec ModelSelectionSpec)
 	if err = ctx.Err(); err != nil {
 		return ClaudeModelSelection{}, err
 	}
-	prior = ClaudeModelSelection{ModelSelectionSpec: spec, SessionID: binding.ID, ProviderID: state.Binding.ProviderID, Proof: proof, SelectedMS: time.Now().UnixMilli(), NativeID: intent.Target.NativeID}
-	state.SelectedModel, state.ModelSelection = &prior, nil
+	prior = ClaudeModelSelection{ModelSelectionSpec: spec, SessionID: binding.ID, ProviderID: state.Binding.ProviderID, Proof: proof, SelectedMS: time.Now().UnixMilli(), NativeID: intent.Target.NativeID, NativeDisplay: intent.Target.Display}
+	state.SelectedModel, state.ModelSelection, state.State = &prior, nil, "idle"
 	if err = writeJSON(statePath, state); err != nil {
 		return ClaudeModelSelection{}, err
 	}
@@ -265,9 +291,10 @@ func waitForClaudeModelProof(ctx context.Context, binding SessionBinding, intent
 	}
 }
 
-func claudeModelSelectionReady(pane SessionBinding, state sessionLifecycle) bool {
+func claudeModelSelectionReady(pane SessionBinding, state sessionLifecycle, spec ModelSelectionSpec) bool {
 	binding := state.Binding
-	return state.Executor == "claude" && state.State == "idle" && state.CompletedKey != "" && state.LaunchKey == "" &&
+	validState := state.State == "idle" || (state.State == "unknown" && spec.ObservedNativeModel != "")
+	return state.Executor == "claude" && validState && state.CompletedKey != "" && state.LaunchKey == "" &&
 		state.ProviderConflict == nil && state.UnknownReason == "" && !state.EndedIdle && len(state.Tools) == 0 &&
 		pane.resourceID() == binding.resourceID() && pane.PID == binding.PID && pane.Directory == binding.Directory &&
 		pane.HostProof == binding.HostProof && pane.DirectoryProof == binding.DirectoryProof && claudeCapabilityProcess(binding) &&

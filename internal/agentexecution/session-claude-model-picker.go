@@ -129,7 +129,7 @@ func claudePickerConfirmation(screen, model string) bool {
 	return false
 }
 
-func (s Service) operateClaudePicker(ctx context.Context, binding SessionBinding, model claudePickerModel, resume *claudeModelAnchor) error {
+func (s Service) operateClaudePicker(ctx context.Context, binding SessionBinding, model claudePickerModel, resume, repairAnchor *claudeModelAnchor) error {
 	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
 	s.Runtime.Context = ctx
@@ -137,7 +137,7 @@ func (s Service) operateClaudePicker(ctx context.Context, binding SessionBinding
 	err := s.Runtime.WithExclusivePaneInput(binding.Name, binding.Pane, func(scoped runtime.Runtime) error {
 		entered = true
 		s.Runtime = scoped
-		return s.runClaudePicker(ctx, binding, model, resume)
+		return s.runClaudePicker(ctx, binding, model, resume, repairAnchor)
 	})
 	if !entered && resume == nil {
 		return claudePickerNotOpened
@@ -145,7 +145,7 @@ func (s Service) operateClaudePicker(ctx context.Context, binding SessionBinding
 	return err
 }
 
-func (s Service) runClaudePicker(ctx context.Context, binding SessionBinding, model claudePickerModel, resume *claudeModelAnchor) error {
+func (s Service) runClaudePicker(ctx context.Context, binding SessionBinding, model claudePickerModel, resume, repairAnchor *claudeModelAnchor) error {
 	capture := func() (string, error) {
 		return s.Runtime.TmuxOutput("capture-pane", "-p", "-t", binding.Pane)
 	}
@@ -176,10 +176,16 @@ func (s Service) runClaudePicker(ctx context.Context, binding SessionBinding, mo
 		if err != nil || !safePane() {
 			return claudePickerNotOpened
 		}
+		if repairAnchor != nil {
+			actual, ok := claudeModelCheckpoint(binding)
+			if !ok || actual != *repairAnchor {
+				return claudePickerNotOpened
+			}
+		}
 		retryHint := !claudeEmptyPrompt(screen)
 		if retryHint {
 			styled, captureErr := s.Runtime.TmuxOutput("capture-pane", "-p", "-e", "-t", binding.Pane)
-			if captureErr != nil || !claudeRouteRetryPrompt(styled) || !safePane() {
+			if captureErr != nil || !claudeContinuationInputReady(styled) || !safePane() {
 				return claudePickerNotOpened
 			}
 		}
