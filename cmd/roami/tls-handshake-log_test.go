@@ -63,13 +63,16 @@ func TestTLSLoopbackCertificateDiagnostics(t *testing.T) {
 		t.Fatal(err)
 	}
 	lines := make(tlsLogLines, 16)
+	diagnostics := &tlsHandshakeLog{sink: log.New(lines, "", 0), window: 2 * time.Second}
 	srv := &http.Server{
 		Handler:   http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }),
 		TLSConfig: &tls.Config{Certificates: []tls.Certificate{cert}},
-		ErrorLog:  newTLSHandshakeLogger(log.New(lines, "", 0), 2*time.Second),
 	}
 	serveDone := make(chan error, 1)
-	go func() { serveDone <- serveTLSListenerWithRedirect(ln, srv) }()
+	go func() {
+		defer close(serveDone)
+		serveDone <- serveTLSListenerWithRedirect(ln, srv, diagnostics)
+	}()
 	t.Cleanup(func() {
 		_ = ln.Close()
 		_ = srv.Close()
@@ -88,34 +91,9 @@ func TestTLSLoopbackCertificateDiagnostics(t *testing.T) {
 			t.Fatalf("timed out waiting for log containing %q", want)
 		}
 	}
-	exchange := func(send func(*net.TCPConn)) string {
-		t.Helper()
-		conn, err := net.DialTimeout("tcp", addr, 5*time.Second)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer conn.Close()
-		if err := conn.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
-			t.Fatal(err)
-		}
-		send(conn.(*net.TCPConn))
-		if _, err := io.Copy(io.Discard, conn); err != nil {
-			t.Fatal(err)
-		}
-		return conn.LocalAddr().String()
-	}
-
+	exchange := func(send func(*net.TCPConn)) string { return exchangeTLSFixture(t, addr, send) }
 	sendCertificateRejection := func(conn *net.TCPConn) {
-		t.Helper()
-		client := tls.Client(certificateUnknownConn{conn}, &tls.Config{
-			RootCAs:    x509.NewCertPool(),
-			ServerName: "127.0.0.1",
-			MaxVersion: tls.VersionTLS12,
-		})
-		var untrusted x509.UnknownAuthorityError
-		if err := client.Handshake(); !errors.As(err, &untrusted) {
-			t.Fatalf("expected unknown CA error, got %v", err)
-		}
+		rejectTLSFixtureCertificate(t, conn)
 	}
 	first := exchange(sendCertificateRejection)
 	expectLog("from " + first + ": remote error: tls: unknown certificate (loopback certificate rejection;")
@@ -172,6 +150,60 @@ func TestTLSLoopbackCertificateDiagnostics(t *testing.T) {
 	expectLog("remote error: tls: bad certificate")
 	next := exchange(sendCertificateRejection)
 	expectLog("from " + next + ": remote error: tls: unknown certificate (loopback certificate rejection;")
+
+	pending := exchange(sendCertificateRejection)
+	if err := ln.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-serveDone:
+		if !errors.Is(err, net.ErrClosed) {
+			t.Fatalf("expected listener error, got %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("TLS server did not return its listener error")
+	}
+	select {
+	case line := <-lines:
+		if !strings.Contains(line, "1 additional loopback certificate rejections in 2s (last from "+pending+" at ") ||
+			!strings.Contains(line, "(server stopping)") {
+			t.Fatalf("expected the pending repeat in the listener error summary, got %q", line)
+		}
+		t.Log(strings.TrimSpace(line))
+		t.Log("Pending summary written before the listener error returned")
+	default:
+		t.Fatal("listener returned before logging its pending summary")
+	}
+}
+
+func exchangeTLSFixture(t *testing.T, addr string, send func(*net.TCPConn)) string {
+	t.Helper()
+	conn, err := net.DialTimeout("tcp", addr, 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if err := conn.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	send(conn.(*net.TCPConn))
+	if _, err := io.Copy(io.Discard, conn); err != nil {
+		t.Fatal(err)
+	}
+	return conn.LocalAddr().String()
+}
+
+func rejectTLSFixtureCertificate(t *testing.T, conn *net.TCPConn) {
+	t.Helper()
+	client := tls.Client(certificateUnknownConn{conn}, &tls.Config{
+		RootCAs:    x509.NewCertPool(),
+		ServerName: "127.0.0.1",
+		MaxVersion: tls.VersionTLS12,
+	})
+	var untrusted x509.UnknownAuthorityError
+	if err := client.Handshake(); !errors.As(err, &untrusted) {
+		t.Fatalf("expected unknown CA error, got %v", err)
+	}
 }
 
 type tlsLogLines chan string

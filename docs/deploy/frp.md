@@ -28,8 +28,10 @@ Relevant settings (env vars, also accepted as flags):
 | `TTMUX_WEB_TLS_SAN=host1,host2` | — | Extra SAN entries (IPs or domains) baked into the cert |
 | `TTMUX_WEB_TLS_CERT` / `_KEY` | `-tls-cert` / `-tls-key` | Use your own cert/key instead of self-signed |
 
-- The self-signed cert is written to `<data>/tls/{cert,key}.pem`
-  (`<data>` = `$TTMUX_DATA` or `~/.local/share/ttmux`). Delete it to regenerate.
+- By default Roami writes `cert.pem`, `key.pem`, and `ca-cert.pem` under
+  `<data>/tls/`. Use the running service's resolved data directory, including
+  overrides such as `ROAMI_DATA` or `storage.data_dir`. The default data directory
+  is the Roami home, normally `~/.roami`.
 - Its SAN auto-includes `localhost`, `127.0.0.1`, `::1`, and every non-loopback
   local IP. **Add the public IP / domain you reach it by via `TTMUX_WEB_TLS_SAN`**,
   otherwise the browser shows an extra "name mismatch" warning.
@@ -135,9 +137,16 @@ Access `https://roami.example.com` — real cert, zero warnings, secure context.
 
 ## Verify
 
+For the generated CA, set `tls_dir` below to the directory containing the
+server's active certificate. This is normally `<data>/tls/`. When `-tls-cert`
+or `ROAMI_WEB_TLS_CERT` (also `ROAM_WEB_TLS_CERT` or `TTMUX_WEB_TLS_CERT`) sets
+the certificate path, use that file's directory. For a custom chain, use its
+issuing CA bundle.
+
 ```bash
 # Option A, locally on the Roami host
-curl --cacert "$HOME/.roami/tls/ca-cert.pem" https://127.0.0.1:13579/
+tls_dir=/path/to/running-service-certificate-directory
+curl --cacert "$tls_dir/ca-cert.pem" https://127.0.0.1:13579/
 # Option A, through frp, with a copy of the Roami CA and a host covered by the leaf certificate
 curl --cacert ./roami-ca.pem https://roami.example.com:13579/
 # Option B, through the public HTTPS entry
@@ -151,8 +160,9 @@ backend sees a loopback peer. An established frp socket shows a TCP connection.
 To trace a recurrence, match the timestamp and peer port in Roami's journal to
 the connecting process's logs or a concurrent `ss -tnp` capture. Failed sockets
 can disappear before a later snapshot. Roami logs the first loopback alert and
-summarizes repeats after 30 seconds with the count and the last peer's port and
-timestamp. EOF, other TLS errors and alerts from non-loopback peers are logged individually.
+summarizes repeats after 30 seconds or when shutdown begins. The summary includes
+the count and the last peer's port and timestamp. EOF, other TLS errors and
+alerts from non-loopback peers are logged individually.
 
 ---
 
@@ -287,8 +297,9 @@ Roami 后端可自带 HTTPS，证书缺失时自动生成自签证书。相关�
 | `TTMUX_WEB_TLS_SAN=host1,host2` | — | 额外写入证书 SAN 的 IP 或域名 |
 | `TTMUX_WEB_TLS_CERT` / `_KEY` | `-tls-cert` / `-tls-key` | 用你自己的证书/私钥，替代自签 |
 
-- 自签证书写到 `<data>/tls/{cert,key}.pem`（`<data>` = `$TTMUX_DATA` 或
-  `~/.local/share/ttmux`）。删掉即可重新生成。
+- Roami 默认将 `cert.pem`、`key.pem` 和 `ca-cert.pem` 写入 `<data>/tls/`。
+  `<data>` 取当前服务解析后的数据目录，包含 `ROAMI_DATA` 或 `storage.data_dir`
+  等配置覆盖。默认使用 Roami 主目录，通常为 `~/.roami`。
 - SAN 自动包含 `localhost`、`127.0.0.1`、`::1` 与本机所有非回环 IP。**务必把你实际访问
   用的公网 IP / 域名加进 `TTMUX_WEB_TLS_SAN`**，否则浏览器会多报一条「域名不匹配」。
 - `start.sh`从 `.env` 读取这些，并默认开启 TLS。
@@ -384,9 +395,15 @@ remote_port = 13579
 
 ## 验证
 
+使用 Roami 生成的 CA 时，将下方的 `tls_dir` 设为当前服务证书所在目录，通常为
+`<data>/tls/`。若通过 `-tls-cert` 或 `ROAMI_WEB_TLS_CERT`（也兼容
+`ROAM_WEB_TLS_CERT` 和 `TTMUX_WEB_TLS_CERT`）指定了证书路径，取该文件所在目录。
+自备证书链请使用对应的签发 CA 证书包。
+
 ```bash
 # 方案 A，在 Roami 所在机器本地
-curl --cacert "$HOME/.roami/tls/ca-cert.pem" https://127.0.0.1:13579/
+tls_dir=/path/to/running-service-certificate-directory
+curl --cacert "$tls_dir/ca-cert.pem" https://127.0.0.1:13579/
 # 方案 A，经 frp，使用复制到客户端的 Roami 根 CA，域名须在叶子证书 SAN 中
 curl --cacert ./roami-ca.pem https://roami.example.com:13579/
 # 方案 B，经公网 HTTPS 入口
@@ -397,9 +414,9 @@ curl https://roami.example.com/
 以及访问地址是否在服务端证书 SAN 中。TCP 透传时，frp 后的客户端也可能发出该 TLS
 告警，即使后端看到的对端是回环地址。frp 的 ESTABLISHED 套接字只能证明 TCP 连接已建立。
 复现时可用 Roami journal 的时间和对端端口关联客户端日志，或与同一时段的 `ss -tnp`
-快照核对。失败的套接字可能已在后续检查前退出。Roami 逐条记录首条回环告警，30 秒后
-汇总重复次数，并保留最后一条的对端端口和发生时间。EOF、其他 TLS 错误以及非回环
-对端的告警都逐条记录。
+快照核对。失败的套接字可能已在后续检查前退出。Roami 立即记录首条回环告警，30 秒后或
+开始停服时汇总重复次数，并保留最后一条的对端端口和发生时间。EOF、其他 TLS 错误以及
+非回环对端的告警都逐条记录。
 
 ---
 

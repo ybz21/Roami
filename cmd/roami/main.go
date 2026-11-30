@@ -216,11 +216,13 @@ func main() {
 	}
 
 	defer server.Close(r)
+	tlsErrors := &tlsHandshakeLog{sink: log.Default(), window: 30 * time.Second}
 	// 退出时回收本进程拉起的 Chrome（含其子进程组），避免泄漏孤儿进程
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
 	go func() {
 		<-sig
+		tlsErrors.stopSummarizing()
 		server.Close(r)
 		stopBrowserRecovery()
 		stopAgent()
@@ -240,7 +242,7 @@ func main() {
 		// 不用 r.RunTLS：它只认 TLS 握手，地址栏少打个 s 就是一句
 		// "Client sent an HTTP request to an HTTPS server."（HTTP 400），
 		// 用户看不出该怎么办。见 tlsredirect.go。
-		if err := serveTLSWithRedirect(r, bind, certPath, keyPath); err != nil {
+		if err := serveTLSWithRedirect(r, bind, certPath, keyPath, tlsErrors); err != nil {
 			log.Fatal(err)
 		}
 		return
