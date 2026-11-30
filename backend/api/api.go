@@ -36,6 +36,7 @@ import (
 const labelOption = "@roam_name"
 
 type API struct {
+	projectList       projectListCache
 	lifecycleContext  context.Context
 	Lifecycle         *sessionlifecycle.Store
 	AgentVerification *AgentVerificationStore
@@ -93,6 +94,7 @@ func New(tt *ttmux.Client, browserHome, dataDir, fallbackBin string) *API {
 		Projects: projects, ProjectOKR: openProjectOKR(dataDir, projects), FileIndex: search.NewFileIndex(), Meta: meta, Lifecycle: lifecycle,
 		agentLink: newAgentLinker()}
 	a.WT.SetNativeSessionSource(a.listNativeSummaries)
+	a.WT.SetListInvalidation(a.projectList.invalidate)
 	return a
 }
 

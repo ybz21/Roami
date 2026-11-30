@@ -32,6 +32,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/sync/errgroup"
 )
 
 // ── 错误模型 ──────────────────────────────────────────────
@@ -53,15 +55,19 @@ func errf(code, format string, a ...any) *Err {
 type Service struct {
 	lifecycle      *sessionlifecycle.Store
 	mu             sync.Mutex
-	cache          map[string]listCache   // key: commonDir
+	cache          map[string]*listCache // key: commonDir
+	onInvalidate   func()
 	remote         map[string]remoteState // key: commonDir（Sync 的远端观测，进程内缓存）
 	homes          *homeStore             // session → 钉死的归属目录（见 sessionhome.go）
 	nativeSessions func(context.Context) []sessionbackend.SessionSummary
 }
 
 type listCache struct {
-	at   time.Time
-	data []Worktree
+	at     time.Time
+	data   []Worktree
+	err    error
+	done   chan struct{}
+	cancel context.CancelFunc
 }
 
 // remoteState 一次 Sync 的远端观测（10 设计 §3/§4 S3）：heads = ls-remote 到的
@@ -79,10 +85,13 @@ func New(dataDir string, db *metadb.DB) *Service {
 	if db.OK() {
 		lifecycle = sessionlifecycle.New(db, db.Info().Path)
 	}
-	return &Service{cache: map[string]listCache{}, remote: map[string]remoteState{}, homes: newHomeStore(dataDir, db), lifecycle: lifecycle}
+	return &Service{cache: map[string]*listCache{}, remote: map[string]remoteState{}, homes: newHomeStore(dataDir, db), lifecycle: lifecycle}
 }
 
-const listCacheTTL = 3 * time.Second
+const (
+	listCacheTTL       = 3 * time.Second
+	listRefreshTimeout = time.Minute
+)
 
 // scrubGitEnv 去掉环境里的 GIT_*（GIT_DIR/GIT_INDEX_FILE/GIT_WORK_TREE…）：
 // 进程若诞生于 git 钩子或被设置过这些变量，子进程 git 会被劫持到错误仓库。
@@ -136,7 +145,13 @@ func (s *Service) ResolveRepo(ctx context.Context, dir string) (Repo, error) {
 	}
 	common, err := git(ctx, dir, "rev-parse", "--git-common-dir")
 	if err != nil {
-		return Repo{}, errf("NOT_GIT_REPO", "%s", common)
+		if ctx.Err() != nil {
+			return Repo{}, ctx.Err()
+		}
+		if _, statErr := os.Stat(dir); os.IsNotExist(statErr) || strings.Contains(common, "not a git repository") {
+			return Repo{}, errf("NOT_GIT_REPO", "%s", common)
+		}
+		return Repo{}, errf("GIT_ERROR", "%s: %v", common, err)
 	}
 	if !filepath.IsAbs(common) {
 		common = filepath.Join(dir, common)
@@ -201,10 +216,19 @@ func (s *Service) lock(ctx context.Context, repo Repo) (func(), error) {
 	return func() { _ = unlock(); f.Close() }, nil
 }
 
+// SetListInvalidation connects dependent read models before the service starts serving.
+func (s *Service) SetListInvalidation(notify func()) { s.onInvalidate = notify }
+
 func (s *Service) invalidate(repo Repo) {
 	s.mu.Lock()
-	delete(s.cache, repo.CommonDir)
+	if entry := s.cache[repo.CommonDir]; entry != nil {
+		entry.cancel()
+		delete(s.cache, repo.CommonDir)
+	}
 	s.mu.Unlock()
+	if s.onInvalidate != nil {
+		s.onInvalidate()
+	}
 }
 
 // ── 数据模型 ─────────────────────────────────────────────
@@ -553,25 +577,65 @@ var mergeSignals = []mergeSignal{
 
 // ── List ─────────────────────────────────────────────────
 
-// List 解析 porcelain 清单并补状态；带 3s 缓存。无任何写副作用。
+// List shares 3-second Git snapshots and joins current sessions for each caller.
 func (s *Service) List(ctx context.Context, dir string) ([]Worktree, error) {
+	_, list, err := s.ListWithRepo(ctx, dir)
+	return list, err
+}
+
+// ListWithRepo also returns the resolved repository identity used for the snapshot.
+func (s *Service) ListWithRepo(ctx context.Context, dir string) (Repo, []Worktree, error) {
 	repo, err := s.ResolveRepo(ctx, dir)
 	if err != nil {
-		return nil, err
+		return Repo{}, nil, err
 	}
-	s.mu.Lock()
-	if c, ok := s.cache[repo.CommonDir]; ok && time.Since(c.at) < listCacheTTL {
+	for ctx.Err() == nil {
+		s.mu.Lock()
+		entry := s.cache[repo.CommonDir]
+		if entry == nil || (!entry.at.IsZero() && (entry.err != nil || time.Since(entry.at) >= listCacheTTL)) {
+			refreshCtx, cancel := context.WithTimeout(context.Background(), listRefreshTimeout)
+			entry = &listCache{done: make(chan struct{}), cancel: cancel}
+			s.cache[repo.CommonDir] = entry
+			go s.refreshList(refreshCtx, repo, entry)
+		}
 		s.mu.Unlock()
-		return s.joinSessions(ctx, c.data), nil
-	}
-	s.mu.Unlock()
 
+		select {
+		case <-ctx.Done():
+			return repo, nil, ctx.Err()
+		case <-entry.done:
+		}
+		s.mu.Lock()
+		current := s.cache[repo.CommonDir] == entry
+		s.mu.Unlock()
+		if !current {
+			continue
+		}
+		if entry.err != nil {
+			return repo, nil, entry.err
+		}
+		return repo, s.joinSessions(ctx, entry.data), nil
+	}
+	return repo, nil, ctx.Err()
+}
+
+func (s *Service) refreshList(ctx context.Context, repo Repo, entry *listCache) {
+	defer entry.cancel()
+	list, err := s.readList(ctx, repo)
+	s.mu.Lock()
+	entry.at, entry.data, entry.err = time.Now(), list, err
+	close(entry.done)
+	s.mu.Unlock()
+}
+
+func (s *Service) readList(ctx context.Context, repo Repo) ([]Worktree, error) {
 	out, e := git(ctx, repo.Root, "worktree", "list", "--porcelain")
 	if e != nil {
 		return nil, errf("GIT_ERROR", "%s", out)
 	}
 	var list []Worktree
 	var cur *Worktree
+	bare := false
 	flush := func() {
 		if cur != nil {
 			list = append(list, *cur)
@@ -584,6 +648,8 @@ func (s *Service) List(ctx context.Context, dir string) ([]Worktree, error) {
 			flush()
 			cur = &Worktree{Path: canonical(strings.TrimPrefix(line, "worktree "))}
 		case cur == nil:
+		case line == "bare":
+			bare = true
 		case strings.HasPrefix(line, "HEAD "):
 			cur.Head = strings.TrimPrefix(line, "HEAD ")
 		case strings.HasPrefix(line, "branch "):
@@ -595,6 +661,9 @@ func (s *Service) List(ctx context.Context, dir string) ([]Worktree, error) {
 		}
 	}
 	flush()
+	if len(list) == 0 {
+		return nil, errf("GIT_ERROR", "no worktree entries under %s", repo.Root)
+	}
 
 	s.mu.Lock()
 	rs := s.remote[repo.CommonDir]
@@ -603,27 +672,31 @@ func (s *Service) List(ctx context.Context, dir string) ([]Worktree, error) {
 	// 逐 worktree 的加工彼此独立（各写各的 w，rs 只读），并发跑：blade-agent 一个仓库 25 个
 	// worktree、每个八九条 git，串行 1.7s，/projects 整个被它压着。并发上限 4：git 起进程不算重，
 	// 但同一仓库的 index / packed-refs 锁会让更高的并发互相等
-	var wg sync.WaitGroup
-	sem := make(chan struct{}, 4)
+	var scans errgroup.Group
+	scans.SetLimit(4)
 	for i := range list {
 		w := &list[i]
 		w.IsMain = w.Path == repo.Root
 		if w.Prunable {
 			continue
 		}
-		wg.Add(1)
-		sem <- struct{}{}
-		go func(w *Worktree) {
-			defer wg.Done()
-			defer func() { <-sem }()
-			s.enrichWorktree(ctx, w, rs)
-		}(w)
+		scans.Go(func() error {
+			statusErr := s.enrichWorktree(ctx, w, rs)
+			if statusErr != nil && !(bare && w.IsMain) {
+				if _, err := os.Stat(w.Path); !w.Locked || !os.IsNotExist(err) {
+					return statusErr
+				}
+			}
+			return nil
+		})
 	}
-	wg.Wait()
-	s.mu.Lock()
-	s.cache[repo.CommonDir] = listCache{at: time.Now(), data: list}
-	s.mu.Unlock()
-	return s.joinSessions(ctx, list), nil
+	if err := scans.Wait(); err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return list, nil
 }
 
 // ── 远端同步（10 设计 §3）────────────────────────────────
@@ -1515,7 +1588,7 @@ func dedup(in []string) []string {
 
 // enrichWorktree 给一条 worktree 补状态：身份、脏改动、相对 base 的领先/落后、合入判定、已推送、最近提交。
 // 只写自己这一条 w；rs 是本轮的远端观测（只读）。List 里并发调用。
-func (s *Service) enrichWorktree(ctx context.Context, w *Worktree, rs remoteState) {
+func (s *Service) enrichWorktree(ctx context.Context, w *Worktree, rs remoteState) error {
 	// 身份（roam.* worktree config；读不到 = 外部创建 base unknown）。一条 --get-regexp 读全部：
 	// 原来 5 条 --get，25 个 worktree 的仓库光这一项就是 125 次 git 起进程
 	if out, e := git(ctx, w.Path, "config", "--worktree", "--get-regexp", `^roam\.`); e == nil {
@@ -1537,7 +1610,10 @@ func (s *Service) enrichWorktree(ctx context.Context, w *Worktree, rs remoteStat
 	}
 	w.External = w.CreatedBy != "roam"
 	// 状态
-	if st, e := git(ctx, w.Path, "status", "--porcelain=v1"); e == nil && st != "" {
+	st, statusErr := git(ctx, w.Path, "status", "--porcelain=v1")
+	if statusErr != nil {
+		statusErr = errf("GIT_ERROR", "status %s: %s (%v)", w.Path, st, statusErr)
+	} else if st != "" {
 		for _, l := range strings.Split(st, "\n") {
 			if strings.HasPrefix(l, "??") {
 				w.Untracked++
@@ -1595,4 +1671,5 @@ func (s *Service) enrichWorktree(ctx context.Context, w *Worktree, rs remoteStat
 	if ts, e := git(ctx, w.Path, "log", "-1", "--format=%ct"); e == nil {
 		w.LastCommitAt, _ = strconv.ParseInt(strings.TrimSpace(ts), 10, 64)
 	}
+	return statusErr
 }
