@@ -1346,6 +1346,8 @@ export default function TerminalPane(props: {
                 onBack={isPhone ? undefined : onReturnToSession} onClose={() => closeFile(curFile)} />
             : !phoneChrome && sessionToolbar}
           {active && !curFile && <><SessionReviewStatus name={active} open={onOpenSession} /><SessionMemoryBanner name={active} /></>}
+          {active && !curFile && !inChat && !preparingSession(active) && agentKinds[active] === 'antigravity' &&
+            <div className="tt-terminal-only tt-terminal-only-bar" role="status">{t('chat.antigravityTerminalOnly')}</div>}
           {isPhone && active && reconnectFailure && !curFile &&
             <button type="button" className="tt-recovery-alert" onClick={() => { void openRecovery() }}>
               <span>{t('terminal.recoveryAlert')}</span><strong>{t('terminal.recoveryAction')}</strong>

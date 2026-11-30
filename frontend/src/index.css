@@ -1243,6 +1243,11 @@ html[data-pointer="coarse"] .tt-srow .acts { opacity: 1; }
   display: grid; place-items: center; border-radius: 9px;
   background: var(--accent-solid); color: #fff; font: 600 var(--fs-micro)/1 ui-monospace, monospace;
 }
+.tt-terminal-only { color: var(--text-dim); font-size: var(--fs-sm); }
+.tt-terminal-only-bar {
+  flex: 0 0 auto; padding: var(--sp-1) var(--sp-3);
+  border-bottom: 1px solid var(--border-subtle);
+}
 .tt-recovery-alert {
   display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2);
   min-height: var(--tap); padding: var(--sp-2) var(--sp-3);

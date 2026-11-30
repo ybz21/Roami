@@ -26,6 +26,7 @@ export default function ExecutorSessionChat({ sessionId, sessionIdentity, execut
   return <div className="executor-session-chat">
     <div className="executor-session-actions">
       {hasRenderedChat(executor) && <AgentViewToggle agent={executor} chat={chat} onToggle={toggle} />}
+      {executor === 'antigravity' && <span className="tt-terminal-only" role="status">{t('chat.antigravityTerminalOnly')}</span>}
       {onSession && <button type="button" className="tt-act" onClick={() => onSession(sessionId)}>{t('agent.openSession')}</button>}
     </div>
     <div className="executor-session-view">

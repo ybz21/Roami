@@ -201,6 +201,7 @@ describe('SoloTerminal', () => {
     const brand = container.querySelector<HTMLAnchorElement>('.tt-solo-brand')
     expect(brand?.getAttribute('href')).toBe('#/home')
     expect(container.querySelector('.tt-session-toolbar')).not.toBeNull()
+    expect(screen.getByText('Antigravity 仅支持终端视图。')).toBeTruthy()
     expect(container.querySelector('.tt-statusbar')).not.toBeNull()
     await waitFor(() => {
       expect(container.querySelector('.tt-statusbar')?.textContent).toContain('feat/demo')
@@ -216,6 +217,7 @@ describe('SoloTerminal', () => {
     await waitFor(() => {
       expect(screen.getByTestId('solo-file-view').textContent).toBe('/repo/.worktrees/task-a/acceptance.md')
       expect(container.querySelector('.tt-pathbar')).not.toBeNull()
+      expect(screen.queryByText('Antigravity 仅支持终端视图。')).toBeNull()
     })
 
     fireEvent.click(screen.getByRole('button', { name: '返回来源会话' }))
@@ -239,8 +241,15 @@ describe('SoloTerminal', () => {
     expect(screen.queryByTestId('solo-inspector')).toBeNull()
     expect(container.querySelector('.tt-solo-brand')).toBeNull()
     expect(container.querySelector('.tt-statusbar')).toBeNull()
+    expect(screen.getByText('Antigravity 仅支持终端视图。')).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: '收起' }))
     expect(location.hash).toBe('#/home')
+  })
+
+  it('omits the Antigravity notice for a different terminal', async () => {
+    renderSolo('shell')
+    expect(await screen.findByTestId('xterm-canvas')).toBeTruthy()
+    expect(screen.queryByText('Antigravity 仅支持终端视图。')).toBeNull()
   })
 })

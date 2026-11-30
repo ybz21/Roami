@@ -32,6 +32,14 @@ it.each(['codex', 'claude', 'opencode', 'pi', 'native'])('embeds the original %s
   expect(state.api).toHaveBeenCalledWith('GET', '/agent/tasks/task', undefined, expect.objectContaining({ signal: expect.any(AbortSignal) }))
   expect(state.api.mock.calls.every(call => call[0] === 'GET')).toBe(true)
 })
+it('shows the terminal-only notice for the verified Antigravity member', async () => {
+  state.sessions[0].agent = 'antigravity'
+  state.api.mockResolvedValue({ data: detail('antigravity') })
+  render(view(snapshot('antigravity')))
+  expect(await screen.findByText('chat.antigravityTerminalOnly')).toBeTruthy()
+  expect(screen.getByTestId('terminal').textContent).toBe('terminal:original')
+  expect(screen.queryByText('antigravity-view')).toBeNull()
+})
 it.each(['project', 'revision', 'run', 'closure', 'native identity', 'instance Main', 'live executor', 'live missing'])('rejects %s mismatches without creating or falling back to Main', async kind => {
   const data = snapshot(kind === 'native identity' ? 'native' : 'codex'), result: any = detail(data.work[0].executor)
   if (kind === 'project') result.task.projectId = 'foreign'

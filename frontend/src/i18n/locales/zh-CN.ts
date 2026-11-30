@@ -2426,6 +2426,7 @@ const zhCN = {
   'chat.fileManager': '文件管理',
   'chat.switchToTerminal': '切换到原生终端',
   'chat.switchToRendered': '切换到 {name} 对话',
+  'chat.antigravityTerminalOnly': 'Antigravity 仅支持终端视图。',
   'chat.switchToClaude': '切换到 Claude Code 对话界面',
   'chat.switchToCodex': '切换到 Codex 对话界面',
   'chat.switchToOpenCode': '切换到 OpenCode 对话界面',
