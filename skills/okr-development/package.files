@@ -33,10 +33,10 @@ e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  assets/.roami/
 092f1c26f987cd0ba948ced6faf5dfe62412eada49220d3666705095c200c420  assets/.roami/okr/schedules/daily.json
 ae197451345ac75d04f93747327e057a9bae6a6bbe0bd96779fe2601021fede3  assets/.roami/okr/skills/collection-store/SKILL.md
 e175b20f3475dc2ec44f981df5643b9b11ce1ee235811090e3623c0d2e565010  assets/.roami/okr/skills/collection-store/scripts/collection_store.py
-782f6a024ec963e6c5238520a522227c5bf2bfb92dc85c414c6a31af0be0aa73  assets/.roami/okr/skills/daily-operations/SKILL.md
+1562ae03e6ad195765b0adccf813c0d5d13dd4599fab14936b148ce50de1d3cc  assets/.roami/okr/skills/daily-operations/SKILL.md
 b3f28efe9b7b75d3ceb66cae99dc32497cf9dd2e4e370b1f1488e78dfa039265  assets/.roami/okr/skills/daily-operations/prompts/kickoff.md
 8641b996d70f66084e8292a783d676a11989593dd198df1c8b10a94df91dcd8b  assets/.roami/okr/skills/daily-operations/prompts/review.md
-e7a4dbdc2e83fcd2db4d9705d75470105f605dc3923164daab8a5bbf6a8c4cfc  assets/.roami/okr/skills/daily-operations/scripts/wake_main.py
+d64f21965201b784243f65b60180941def03b6699e6f958dccdbbe458b088ffa  assets/.roami/okr/skills/daily-operations/scripts/wake_main.py
 dab577afcaf521fc7e0e47b2de894191586a9fdf13b6e9893376319fad42f2cd  assets/.roami/okr/skills/dashboard-storage/SKILL.md
 4483885d7ab29329c01236d3cf62a3882610e648e4ad023e9de3399b16f55f9a  assets/.roami/okr/skills/dashboard-storage/scripts/sqlite_store.py
 dc26c98342033ba7ad2a768792a5ea3b7eb39fd49b91dcb26167790d8d3a89bc  assets/.roami/okr/skills/metric-collection/SKILL.md
