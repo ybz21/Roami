@@ -14,6 +14,7 @@
 package runtime
 
 import (
+	"crypto/rand"
 	"fmt"
 	"sort"
 	"strconv"
@@ -317,19 +318,83 @@ func (r Runtime) CreateSession(opt CreateOpts) (string, error) {
 	return sess, nil
 }
 
-// GuardMemory 给会话的所有 pane 套上内存上限。
-//
-// 新 pane（split-window / new-window）有自己的 scope，也得补设，所以这里按会话
-// 遍历而不是只管第一个 pane；调用方在建会话后、以及 Reconcile 巡检时都会经过。
+// GuardMemory 给刚创建会话中的 pane 套上内存上限。
 func (r Runtime) GuardMemory(sess string) {
-	// 额度来自设置页写的 env 文件，环境变量可临时覆盖（见 EnvValue）。
-	l := memguard.From(r.EnvValue(memguard.EnvMax), r.EnvValue(memguard.EnvHigh), r.EnvValue(memguard.EnvSwap))
+	l := r.paneMemoryLimits()
 	if l.Off() {
 		return
 	}
 	for _, pid := range r.PanePIDs(sess) {
 		_ = memguard.Apply(pid, l)
 	}
+}
+
+// CreatePane guards the pane reported by split-window or new-window.
+func (r Runtime) CreatePane(command string, args ...string) error {
+	l := r.paneMemoryLimits()
+	prefix := []string{command}
+	var marker, format string
+	if !l.Off() {
+		marker = "roami-pane-" + rand.Text()
+		format = marker + "\t#{pane_id}\t#{pane_pid}\t#{pid}"
+		prefix = append(prefix, "-P", "-F", format)
+	}
+	out, err := r.TmuxOutput(append(prefix, args...)...)
+	if err != nil {
+		if message := strings.TrimSpace(out); message != "" {
+			return fmt.Errorf("%s: %w", message, err)
+		}
+		return err
+	}
+	if l.Off() {
+		return nil
+	}
+	// after-* hooks can append stdout to the creation command's receipt.
+	pane, ok := readPaneReceipt(out, marker)
+	if !ok {
+		return nil
+	}
+	out, err = r.TmuxOutput("display-message", "-p", "-t", pane.id, format)
+	if verified, ok := readPaneReceipt(out, marker); err == nil && ok && verified == pane {
+		_ = memguard.ApplyTmuxPane(pane.pid, pane.serverPID, l)
+	}
+	return nil
+}
+
+type paneReceipt struct {
+	id        string
+	pid       int
+	serverPID int
+}
+
+func readPaneReceipt(output, marker string) (paneReceipt, bool) {
+	prefix := marker + "\t"
+	var result paneReceipt
+	for _, line := range strings.Split(output, "\n") {
+		fields, matched := strings.CutPrefix(line, prefix)
+		if !matched {
+			continue
+		}
+		parts := strings.Split(fields, "\t")
+		if result.id != "" || len(parts) != 3 {
+			return paneReceipt{}, false
+		}
+		id, hasID := strings.CutPrefix(parts[0], "%")
+		number, idErr := strconv.ParseUint(id, 10, 64)
+		pid, pidErr := strconv.Atoi(parts[1])
+		server, serverErr := strconv.Atoi(parts[2])
+		if !hasID || idErr != nil || strconv.FormatUint(number, 10) != id ||
+			pidErr != nil || pid <= 0 || strconv.Itoa(pid) != parts[1] ||
+			serverErr != nil || server <= 0 || strconv.Itoa(server) != parts[2] {
+			return paneReceipt{}, false
+		}
+		result = paneReceipt{id: parts[0], pid: pid, serverPID: server}
+	}
+	return result, result.id != ""
+}
+
+func (r Runtime) paneMemoryLimits() memguard.Limits {
+	return memguard.From(r.EnvValue(memguard.EnvMax), r.EnvValue(memguard.EnvHigh), r.EnvValue(memguard.EnvSwap))
 }
 
 // PanePIDs 返回会话里每个 pane 的进程号。

@@ -13,6 +13,7 @@
 package memguard
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -322,9 +323,19 @@ const (
 // Apply 给一个 pane 所在的 scope 设上限，并确认真的生效。
 //
 // 装不上就静默跳过：返回 error 只为让调用方能记一行日志，绝不该因此中断建会话。
-// 重复调用安全（set-property 幂等），所以除了建会话，attach 时也会再补一次——
-// split-window / new-window 开出来的新 pane 有自己的 scope，只在建会话时设一次会漏掉。
 func Apply(pid int, l Limits) error {
+	return apply(pid, 0, l)
+}
+
+// ApplyTmuxPane verifies that the new pane PID belongs to the reporting tmux server.
+func ApplyTmuxPane(pid, serverPID int, l Limits) error {
+	if pid <= 0 || serverPID <= 0 {
+		return fmt.Errorf("memguard: invalid tmux pane identity")
+	}
+	return apply(pid, serverPID, l)
+}
+
+func apply(pid, serverPID int, l Limits) error {
 	if l.Off() || !available() {
 		return nil
 	}
@@ -332,7 +343,17 @@ func Apply(pid int, l Limits) error {
 	if !ok {
 		return fmt.Errorf("memguard: 认不出的额度 %q", l.Max)
 	}
-	deadline := time.Now().Add(applyWait)
+	var start string
+	if serverPID > 0 {
+		start = tmuxPaneStart(pid, serverPID)
+		if start == "" {
+			return fmt.Errorf("memguard: cannot verify tmux pane process")
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), applyWait)
+	defer cancel()
+	ticker := time.NewTicker(applyRetry)
+	defer ticker.Stop()
 	var lastErr error
 	for {
 		// 进程没了就没什么好设的：直接走人，别干等满 applyWait。
@@ -340,28 +361,47 @@ func Apply(pid int, l Limits) error {
 		if cgroupPath(pid) == "" {
 			return nil
 		}
+		if start != "" && tmuxPaneStart(pid, serverPID) != start {
+			return fmt.Errorf("memguard: tmux pane process changed")
+		}
 		if unit, err := memoryScope(pid); err != nil {
 			lastErr = err
 		} else {
-			if err := setProperty(unit, l); err != nil {
+			if start != "" && tmuxPaneStart(pid, serverPID) != start {
+				return fmt.Errorf("memguard: tmux pane process changed")
+			}
+			if err := setProperty(ctx, unit, l); err != nil {
 				lastErr = err
 			} else if got, ok := currentMax(pid); ok && got == want {
 				return nil // 回读确认：这一次是真的设上了
 			}
 		}
-		if time.Now().After(deadline) {
+		select {
+		case <-ctx.Done():
 			if lastErr != nil {
 				return lastErr
 			}
 			return fmt.Errorf("memguard: %s 上限未在 %v 内生效", l.Max, applyWait)
+		case <-ticker.C:
 		}
-		time.Sleep(applyRetry)
 	}
 }
 
-func setProperty(unit string, l Limits) error {
-	args := append([]string{"--user", "set-property", unit}, l.properties()...)
-	return exec.Command("systemctl", args...).Run()
+func tmuxPaneStart(pid, serverPID int) string {
+	raw, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat"))
+	if err != nil {
+		return ""
+	}
+	parent, _, start, err := processStat(string(raw))
+	if err != nil || parent != serverPID {
+		return ""
+	}
+	return start
+}
+
+func setProperty(ctx context.Context, unit string, l Limits) error {
+	args := append([]string{"--user", "--runtime", "set-property", unit}, l.properties()...)
+	return exec.CommandContext(ctx, "systemctl", args...).Run()
 }
 
 func (l Limits) properties() []string {
