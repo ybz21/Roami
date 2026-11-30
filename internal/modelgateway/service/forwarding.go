@@ -64,9 +64,9 @@ func (h *Handler) forwardCatalog(w http.ResponseWriter, r *http.Request, catalog
 		}
 		delete(payload, "roami_free_only")
 		body, _ = json.Marshal(payload)
-		if freeOnlyRequested {
-			model.FreeOnly, model.AllowPlan = true, false
-		}
+	}
+	if scoped, _ := r.Context().Value(claudeFreeOnlyContext{}).(bool); scoped || freeOnlyRequested {
+		model.FreeOnly, model.AllowPlan = true, false
 	}
 	if model.FreeOnly && !model.Aggregate {
 		model.Aggregate, model.Strategy = true, "order"

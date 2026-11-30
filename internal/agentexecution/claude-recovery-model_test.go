@@ -123,16 +123,24 @@ func TestClaudeRecoveryUsesSavedFreeModelWithoutWritingProviderSettings(t *testi
 	}
 	binding := SessionBinding{ProviderHome: profileHome}
 	if got, err := service.claudeRecoveryModel(ctx, selected, binding); err != nil ||
-		got.primary != "roami-claude/"+selected || got.compactWindows[got.primary] != 262144 {
+		got.primary != "roami-claude/"+selected || got.compactWindows[got.primary] != 262144 ||
+		got.gatewayURL != gateway+httpapi.ClaudeFreeOnlyPath {
 		t.Fatalf("startup routes = %+v, %v", got, err)
 	}
 	spec := Spec{Executor: "claude", Persistent: true, Model: selected, ClassifierModel: "quota-model"}
 	if _, err := service.claudeLaunchRoutes(ctx, spec, binding); err == nil {
 		t.Fatal("classifier plan route accepted without explicit opt-in")
 	}
+	free := spec
+	free.ClassifierModel = selected
+	t.Setenv("ANTHROPIC_BASE_URL", gateway+httpapi.ClaudeFreeOnlyPath)
+	if routes, err := service.claudeLaunchRoutes(ctx, free, binding); err != nil || routes.gatewayURL != gateway+httpapi.ClaudeFreeOnlyPath {
+		t.Fatalf("default launch inherited an unrestricted endpoint: %+v (%v)", routes, err)
+	}
 	spec.AllowMetered = true
 	routes, err := service.claudeLaunchRoutes(ctx, spec, binding)
-	if err != nil || routes.primary != "roami-claude/"+selected || routes.classifier != "roami-claude/workbuddy/approval" {
+	if err != nil || routes.primary != "roami-claude/"+selected || routes.classifier != "roami-claude/workbuddy/approval" ||
+		routes.gatewayURL != gateway {
 		t.Fatalf("scoped routes = %+v (%v)", routes, err)
 	}
 	if len(routes.compactWindows) != 2 || routes.compactWindows[routes.primary] != 262144 || routes.compactWindows[routes.classifier] != 1000000 {
