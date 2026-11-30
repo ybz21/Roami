@@ -133,7 +133,7 @@ func revive(rt runtime.Runtime, meta *sessmeta.Store, name string, automatic boo
 	// 先记 restored_from 再敲命令：万一 agent 那一步出岔子，这一行也已经「被恢复过」了，
 	// 不会在列表里重新冒出来诱人再点一次。
 	_ = meta.SetRestoredFrom(sess, name)
-	_ = rt.Tmux("pipe-pane", "-t", "="+sess+":", "-o", "cat >> '"+rt.LogFile(sess)+"'")
+	_ = rt.StartTerminalLog(sess)
 
 	res := Result{Session: sess, Label: label, Dir: dir, From: name}
 	if cmd, uuid := resumeCommand(row); cmd != "" {

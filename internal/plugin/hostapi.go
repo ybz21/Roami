@@ -217,8 +217,7 @@ func (h *HostAPI) agentSpawn(params json.RawMessage) (any, error) {
 	}
 	rt.InjectEnv(sess)
 	spawn.RecordAgentSession(rt, sess, ac)
-	_ = os.WriteFile(rt.LogFile(sess), nil, 0o644)
-	_ = rt.Tmux("pipe-pane", "-t", sess, "-o", "cat >> '"+rt.LogFile(sess)+"'")
+	_ = rt.StartTerminalLog(sess)
 	_ = rt.WriteTaskMeta(sess, "agent", "plugin:"+h.Plugin.Manifest.ID, workdir, req.SessionName)
 	// `; exit` 与命令同行提交:Agent 进程退出(一次性跑完 / 交互 TUI 被 /exit)
 	// 后 shell 立即退出,会话消亡就是完成信号(WaitSession 与 plugind watcher

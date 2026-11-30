@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/ybz21/Roami/backend/config"
 	app "github.com/ybz21/Roami/internal/cli"
 	"github.com/ybz21/Roami/internal/cli/nativeattach"
 	"github.com/ybz21/Roami/internal/sessionbackend"
@@ -131,7 +132,7 @@ func dispatchNativeSessionCLI(cmd string, args []string, in io.Reader, out, errO
 		}
 	}
 	termBin := resolveTermBin(selfBin)
-	mgr := sessionipc.NewManager(paths.Data, termBin)
+	mgr := sessionipc.NewManager(paths.Data, termBin, config.ResolvePath())
 	defer mgr.Close()
 
 	connCtx, cancel := context.WithTimeout(context.Background(), 6*time.Second)

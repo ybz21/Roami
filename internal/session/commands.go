@@ -218,10 +218,7 @@ func recordNewSession(rt runtime.Runtime, sess, dir string) {
 	} else {
 		_ = meta.SetLabel(sess, label)
 	}
-	// 目标写 `=<会话>:`：`=` 关掉前缀匹配（`dev` 会命中 `dev-review`），末尾的冒号
-	// 是必须的——pipe-pane 要的是 pane，裸 `=<会话>` tmux 会报 can't find pane。
-	// -o：已经在管道就不重复开（fork/spawn 路径可能先开过）
-	_ = rt.Tmux("pipe-pane", "-t", "="+sess+":", "-o", "cat >> '"+rt.LogFile(sess)+"'")
+	_ = rt.StartTerminalLog(sess)
 }
 
 // repoRootOf 求目录所属的 git 主仓库根（worktree 会归位到主仓库，不是它自己）。

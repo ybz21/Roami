@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/ybz21/Roami/internal/terminallog"
 	"gopkg.in/yaml.v3"
 )
 
@@ -86,6 +87,7 @@ type Cluster struct {
 type Config struct {
 	Web     Web
 	Cluster Cluster
+	Storage terminallog.Policy
 	Path    string // 实际配置文件路径（供 SavePassword 落盘）
 }
 
@@ -133,6 +135,10 @@ func Parse(b []byte, path string) (*Config, error) {
 		Web     Web     `yaml:"web"`
 		Cluster Cluster `yaml:"cluster"`
 	}
+	storage, err := parseTerminalLogPolicy(b)
+	if err != nil {
+		return nil, err
+	}
 	// 旧键兼容：这套东西一度叫 broker / cloud。用户口径统一成「中心 / hub」之后，
 	// 配置也跟着改名——但已经写进 config.yaml 的那些不能一改就断，所以旧键仍然读，
 	// 只是不再往外写（SaveCluster 只写新键）。
@@ -159,10 +165,32 @@ func Parse(b []byte, path string) (*Config, error) {
 	if file.Cluster.Hub == "" {
 		file.Cluster.Hub = legacy.Cluster.Broker
 	}
-	c := &Config{Web: file.Web, Cluster: file.Cluster, Path: path}
+	c := &Config{Web: file.Web, Cluster: file.Cluster, Storage: storage, Path: path}
 	c.applyDefaults()
 	c.applyEnv()
 	return c, nil
+}
+
+// ReadTerminalLogPolicy reads the writer settings without creating configuration files.
+func ReadTerminalLogPolicy(path string) (terminallog.Policy, error) {
+	b, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return terminallog.DefaultPolicy(), nil
+	}
+	if err != nil {
+		return terminallog.Policy{}, err
+	}
+	return parseTerminalLogPolicy(b)
+}
+
+func parseTerminalLogPolicy(b []byte) (terminallog.Policy, error) {
+	file := struct {
+		Storage terminallog.Policy `yaml:"storage"`
+	}{Storage: terminallog.DefaultPolicy()}
+	if err := yaml.Unmarshal(b, &file); err != nil {
+		return terminallog.Policy{}, err
+	}
+	return file.Storage, file.Storage.Validate()
 }
 
 func (c *Config) applyDefaults() {

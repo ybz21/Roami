@@ -239,6 +239,8 @@ func runCLI(args []string, _ string) (handled bool, code int) {
 		return true, agentstartup.RunAntigravity(rest)
 	case "db":
 		return true, runDatabase(rest)
+	case "__terminal-log":
+		return true, runTerminalLog(rest)
 	case "plugin", "__autoconfirm", "_plugin-host":
 		return true, runSession(args)
 	case "chrome":
