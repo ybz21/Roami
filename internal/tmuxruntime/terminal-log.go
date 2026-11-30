@@ -19,9 +19,10 @@ func (r Runtime) StartTerminalLog(session string) error {
 		return fmt.Errorf("terminal log writer executable unavailable")
 	}
 	configPath := envOr("ROAMI_CONFIG", envOr("ROAM_CONFIG", filepath.Join(r.HomeDir, "config.yaml")))
+	// pipe-pane expands tmux formats and strftime before the shell sees its arguments.
+	escape := strings.NewReplacer("#", "##", "%", "%%")
 	quote := func(value string) string {
-		value = strings.ReplaceAll(value, "#", "##") // tmux expands formats before invoking the shell.
-		return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
+		return "'" + strings.ReplaceAll(escape.Replace(value), "'", "'\\''") + "'"
 	}
 	pipe := "exec " + quote(terminalLogExecutable) + " __terminal-log " + quote(r.LogsDir) + " " + quote(session) + " " + quote(configPath)
 	return r.Tmux("pipe-pane", "-t", "="+session+":", "-o", pipe)

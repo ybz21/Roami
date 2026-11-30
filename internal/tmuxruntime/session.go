@@ -243,6 +243,7 @@ func (r Runtime) SessionLabel(name string) string {
 type CreateOpts struct {
 	ReservedName string // Server-owned lifecycle identity; never parsed from CLI input.
 	OperationID  string
+	FreshName    bool // A restored session must not reuse an ID from an earlier tmux epoch.
 	Label        string
 	Dir          string
 	Width        string // -x，空则不传
@@ -265,11 +266,15 @@ func (r Runtime) CreateSession(opt CreateOpts) (string, error) {
 		return "", err
 	}
 	args := []string{"new-session", "-d", "-P", "-F", "#{session_id}\t#{session_created}"}
-	if opt.ReservedName != "" {
+	name := opt.ReservedName
+	if name != "" {
 		if !id.Valid(opt.ReservedName) || opt.OperationID == "" {
 			return "", fmt.Errorf("LIFECYCLE_IDENTITY_REQUIRED")
 		}
-		args = append(args, "-s", opt.ReservedName, "-e", "ROAMI_LIFECYCLE_OPERATION="+opt.OperationID)
+		args = append(args, "-s", name, "-e", "ROAMI_LIFECYCLE_OPERATION="+opt.OperationID)
+	} else if opt.FreshName {
+		name = id.NewAt(r.Now())
+		args = append(args, "-s", name)
 	}
 	if opt.Dir != "" {
 		args = append(args, "-c", opt.Dir)
@@ -291,13 +296,13 @@ func (r Runtime) CreateSession(opt CreateOpts) (string, error) {
 	}
 	created, _ := strconv.ParseInt(strings.TrimSpace(createdStr), 10, 64)
 	sess := id.ForSession(created, tmuxID)
-	if opt.ReservedName != "" {
-		sess = opt.ReservedName
+	if name != "" {
+		sess = name
 	}
 	if sess == "" || sess == tmuxID { // 派生不出（数据不全）：退回随机 id，别把 `$3` 当会话名
 		sess = id.NewAt(r.Now())
 	}
-	if opt.ReservedName == "" {
+	if name == "" {
 		if err := r.Tmux("rename-session", "-t", tmuxID, sess); err != nil {
 			// 改名失败（极罕见）：会话还在，用 tmux 给的临时名兜底，别把它漏成孤儿
 			return r.sessionNameByID(tmuxID), err

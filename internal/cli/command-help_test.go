@@ -15,7 +15,7 @@ func TestCommandHelpPreservesLiteralArguments(t *testing.T) {
 }
 
 func TestSessionCommandsHaveFocusedHelp(t *testing.T) {
-	commands := []string{"ls", "new", "fork", "capture", "resolve", "rename", "send", "keys", "a", "attach", "d", "detach", "kill", "pause", "resume", "reclaim", "compact", "processes", "process-stop", "memory-status", "memory-setup-script", "children", "parent", "parent get", "parent set", "parent clear", "window", "window new", "window ls", "window select", "window kill", "pane", "pane ls", "pane split", "pane kill", "nw", "lw", "kw", "sp", "split", "kp", "status", "info", "completion", "env", "env ls", "env set", "env rm", "env clear", "env push", "db", "db status", "db migrate", "db backup", "db history", "db restore", "db revive", "db set-home", "db link-agent"}
+	commands := []string{"ls", "new", "fork", "capture", "resolve", "rename", "send", "keys", "a", "attach", "d", "detach", "kill", "pause", "resume", "reclaim", "compact", "processes", "process-stop", "memory-status", "memory-setup-script", "children", "parent", "parent get", "parent set", "parent clear", "window", "window new", "window ls", "window select", "window kill", "pane", "pane ls", "pane split", "pane kill", "nw", "lw", "kw", "sp", "split", "kp", "status", "info", "completion", "env", "env ls", "env set", "env rm", "env clear", "env push", "db", "db status", "db migrate", "db backup", "db history", "db restore", "db revive", "db prune dormant", "db set-home", "db link-agent"}
 	for _, command := range commands {
 		for _, form := range []string{"-h", "--help", "help"} {
 			if (command == "sp" || command == "split") && form == "-h" {

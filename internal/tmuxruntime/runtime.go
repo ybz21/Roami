@@ -31,12 +31,19 @@ type Runtime struct {
 	inputFence map[string]bool
 }
 
-func New() Runtime {
+func New() Runtime { return newRuntime(true) }
+
+// NewReadOnly resolves runtime paths without adopting a legacy home.
+func NewReadOnly() Runtime { return newRuntime(false) }
+
+func newRuntime(migrate bool) Runtime {
 	BridgeEnvAliases() // ROAMI_* 与 ROAM_* 互为别名（改名前写好的脚本继续有效）
 	home, _ := os.UserHomeDir()
 	// Roami 主目录 ~/.roami（数据/配置根）。优先 ROAMI_HOME，兼容旧 ROAM_HOME / TTMUX_HOME。
 	homeDir := envOr("ROAMI_HOME", envOr("ROAM_HOME", envOr("TTMUX_HOME", filepath.Join(home, ".roami"))))
-	MigrateLegacyHome(homeDir) // 首次把 ~/.roam（更早是 ~/.ttmux）并入 ~/.roami
+	if migrate {
+		MigrateLegacyHome(homeDir)
+	}
 	// 运行时数据默认与主目录同根；可用 ROAM_DATA 覆盖（兼容旧 TTMUX_DATA）。
 	dataDir := envOr("ROAMI_DATA", envOr("ROAM_DATA", envOr("TTMUX_DATA", homeDir)))
 	if paths, e := metadb.ResolvePaths(homeDir, dataDir); e == nil {
