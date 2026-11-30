@@ -6,7 +6,7 @@ from roami_agent.protocol.tools import object_schema
 
 INPUTS = {
     "bash": ("command timeout", "command"),
-    "read": ("path offset limit", "path"),
+    "read": ("path offset limit paginationUnit", "path"),
     "write": ("path content", "path content"),
     "edit": ("path oldText newText", "path oldText newText"),
     "tool_list": ("query kind offset", ""),
@@ -29,7 +29,7 @@ INPUTS = {
 
 DESCRIPTIONS = {
     "bash": "Execute a shell command in the current working directory. Optionally set timeout in seconds.",
-    "read": "Read a file, image, skill:// path or artifact:// ID. Text offset and limit are in lines, starting at 1.",
+    "read": "Read a file, image, skill:// path or artifact:// ID. Text offsets are in lines starting at 1. For an artifact byte range, set paginationUnit to bytes and use the host's exact offset and limit.",
     "write": "Write UTF-8 content to a file. The host checks for changes since the last read.",
     "edit": "Replace one exact occurrence of oldText with newText. Read the file before editing.",
     "tool_list": "Find installed skills, tools and CLI commands. Use nextOffset to read another page.",
@@ -65,14 +65,14 @@ def register_model_inputs(registry):
         if name == "read":
             public["offset"] = {
                 "type": "integer",
-                "minimum": 1,
-                "description": "Starting line (1-indexed).",
+                "minimum": 0,
+                "description": "Starting line (1-indexed), or byte offset (0-indexed).",
             }
             public["limit"] = {
                 "type": "integer",
                 "minimum": 1,
-                "maximum": 2000,
-                "description": "Maximum lines to read.",
+                "maximum": 16000,
+                "description": "Up to 2000 lines, or up to 16000 bytes with explicit byte pagination.",
             }
         if name == "browser_act":
             public["resourceId"] = {"type": "string", "minLength": 1, "maxLength": 128}

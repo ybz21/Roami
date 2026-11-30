@@ -96,7 +96,7 @@ def admission(db, args, binding):
     return task, run, required
 
 
-def fully_read(db, item, binding):
+def artifact_review_issue(db, item, binding):
     if row(
         db,
         "SELECT 1 FROM memory_tombstones WHERE owner_id=? AND source_fingerprint=?",
@@ -119,13 +119,30 @@ def fully_read(db, item, binding):
             binding["conversation"],
         ),
     )
-    return (
-        text_coverage(
-            receipts,
-            {"id": item["id"], "sha256": item["sha256"], "size_bytes": item["sizeBytes"]},
-        )
-        is not None
+    progress = {}
+    proof = text_coverage(
+        receipts,
+        {"id": item["id"], "sha256": item["sha256"], "size_bytes": item["sizeBytes"]},
+        progress=progress,
     )
+    if proof is not None:
+        return None
+    issue = {
+        "id": item["id"],
+        "name": item["name"][:120],
+        "mimeType": item["mimeType"],
+        "reason": "text_read_required"
+        if supports_artifact_text(item["mimeType"])
+        else "unsupported_text_type",
+    }
+    if (limit := progress.get("byteLimit", 0)) > 0:
+        issue["nextTextRead"] = {
+            "path": "artifact://" + item["id"],
+            "offset": progress["byteOffset"],
+            "limit": limit,
+            "paginationUnit": "bytes",
+        }
+    return issue
 
 
 async def verify(swarms, confirm, artifacts, args, binding):
@@ -163,16 +180,7 @@ async def verify(swarms, confirm, artifacts, args, binding):
         def ready(db):
             admission(db, args, binding)
             missing = [
-                {
-                    "id": item["id"],
-                    "name": item["name"][:120],
-                    "mimeType": item["mimeType"],
-                    "reason": "text_read_required"
-                    if supports_artifact_text(item["mimeType"])
-                    else "unsupported_text_type",
-                }
-                for item in selected
-                if not fully_read(db, item, binding)
+                issue for item in selected if (issue := artifact_review_issue(db, item, binding))
             ]
             if missing:
                 raise ArtifactReviewRequired(missing)

@@ -576,6 +576,9 @@ class ToolDirectory:
     def resolve(self, tool, args, role):
         if tool.name == "read":
             path = args["path"]
+            byte_read = args.get("paginationUnit") == "bytes"
+            if byte_read and not path.startswith("artifact://"):
+                raise DomainError("INVALID_TOOL_ARGUMENTS")
             if path.startswith("skill://"):
                 skill, _separator, reference = path.removeprefix("skill://").partition("/")
                 skill, reference = skill_location(skill, reference)
@@ -586,13 +589,19 @@ class ToolDirectory:
                 original = self.registry.registry["artifact_read"]
                 args = {
                     "id": path.removeprefix("artifact://"),
-                    **{key: value for key, value in args.items() if key != "path"},
+                    **{
+                        key: value
+                        for key, value in args.items()
+                        if key not in {"path", "paginationUnit"}
+                    },
                 }
 
-                async def artifact_lines(arguments, binding):
-                    return await original.handler(arguments, dict(binding, fileReadLines=True))
+                async def read_artifact(arguments, binding):
+                    return await original.handler(
+                        arguments, dict(binding, fileReadLines=not byte_read)
+                    )
 
-                return replace(original, main=True, handler=artifact_lines), args
+                return replace(original, main=True, handler=read_artifact), args
             else:
                 original = self.registry.registry["file_read"]
 
@@ -751,7 +760,13 @@ def register_foundations(registry, settings, *, command_paths=COMMANDS):
         Tool(
             "read",
             "Read files within bound/configured roots, skill://NAME[/references/FILE.md] or artifact://ID. Project Main reads known paths relative to its registered project root. Load relevant references only. Text pages return nextRead arguments; apply them to the same path until null. A truncated line restarts byte paging at offset 0; never treat its preview as complete. First-page local images reach Main or Worker when that role is configured for image input; other roles receive metadata.",
-            registry.registry["file_read"].schema,
+            {
+                **registry.registry["file_read"].schema,
+                "properties": {
+                    **registry.registry["file_read"].schema["properties"],
+                    "paginationUnit": {"type": "string", "enum": ["bytes"]},
+                },
+            },
             resolved_only,
             main=True,
         )

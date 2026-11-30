@@ -144,6 +144,27 @@ async def test_native_review_names_unread_text_and_unsupported_binary(native_rev
     assert verified["state"] == "succeeded"
 
 
+async def test_native_main_can_read_a_short_explicit_artifact_byte_range(native_review):
+    runtime, _, context, _, report = native_review
+    result = await runtime.main_capabilities.call(
+        "read",
+        request(
+            context,
+            {
+                "path": "artifact://" + report["id"],
+                "offset": 1,
+                "limit": 3,
+                "paginationUnit": "bytes",
+            },
+            "read-short-byte-range",
+        ),
+        "alice",
+    )
+    assert result["state"] == "succeeded"
+    assert result["result"]["paginationUnit"] == "bytes"
+    assert result["result"]["text"] == '"ob'
+
+
 async def test_native_review_requires_prior_read_and_replay_creates_no_step(native_review):
     runtime, turn, context, args, artifact = native_review
     missing = await runtime.main_capabilities.call(

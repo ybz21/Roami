@@ -78,7 +78,9 @@ def register_artifact_tools(registry, artifacts):
     registry.add(
         Tool(
             "artifact_read",
-            "Read a bounded UTF-8 excerpt of a stored artifact; binary returns metadata only.",
+            "Read a bounded UTF-8 excerpt of a stored artifact; binary returns metadata only. "
+            "For a complete byte read, start at offset 0 and reuse each returned nextRead.offset "
+            "exactly. UTF-8 boundaries can shorten a page, so do not add the limit to the offset.",
             object_schema(
                 {
                     "id": {"type": "string", "minLength": 1, "maxLength": 200},
