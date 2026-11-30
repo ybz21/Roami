@@ -64,7 +64,9 @@ async def configure_review_model(executions, owner, cid, spec):
             current = main_binding(db, owner, cid)
             if current is None or current["generation"] != spec["expectedGeneration"]:
                 raise DomainError("PROJECT_MAIN_GENERATION_CHANGED", 409)
-            assert_main_idle(db, owned(db, owner, cid))
+            assert_main_idle(db, owned(db, owner, cid), allow_queued=True)
+            if row(db, "SELECT id FROM turns WHERE conversation_id=? AND state='running'", (cid,)):
+                raise DomainError("MAIN_BUSY", 409)
             old = main_review_route(db, owner, cid)
             revision = old["revision"] if old else 0
             if revision != spec["expectedReviewRevision"]:
