@@ -61,11 +61,20 @@ func (c ModelCatalog) publicationLabels() gatewayLabels {
 		key := model.Candidates[0].Identity()
 		if _, assigned := labels.DirectOwners[key]; !assigned {
 			owner := c.labels.DirectOwners[key]
-			if owner == "" {
+			if owner == "" || !directOwnerExists(c.Models, owner, key) {
 				owner = model.ID
 			}
 			labels.DirectOwners[key] = owner
 		}
 	}
 	return labels
+}
+
+func directOwnerExists(models []CatalogModel, id, identity string) bool {
+	for _, model := range models {
+		if model.ID == id && !model.Aggregate && len(model.Candidates) == 1 && model.Candidates[0].Identity() == identity {
+			return true
+		}
+	}
+	return false
 }

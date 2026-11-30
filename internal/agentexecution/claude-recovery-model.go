@@ -22,6 +22,7 @@ type claudeGatewayCatalog struct {
 	Revision          string                 `json:"revision"`
 	Models            []catalog.CatalogModel `json:"models"`
 	QualifiedModelIDs map[string]string      `json:"qualifiedModelIds"`
+	PublishedModelIDs map[string]string      `json:"publishedModelIds"`
 	contextWindows    map[string]int
 }
 

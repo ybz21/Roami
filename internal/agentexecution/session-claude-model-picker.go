@@ -60,12 +60,15 @@ func claudePickerModels(gateway claudeGatewayCatalog) map[string]claudePickerMod
 			continue
 		}
 		visibleLabels[model.Name]++
-		wire := model.GatewayAlias
+		wire := gateway.PublishedModelIDs[model.ID]
 		if wire == "" {
-			wire = gateway.QualifiedModelIDs[model.ID]
-		}
-		if wire == "" {
-			wire = model.ID
+			wire = model.GatewayAlias
+			if wire == "" {
+				wire = gateway.QualifiedModelIDs[model.ID]
+			}
+			if wire == "" {
+				wire = model.ID
+			}
 		}
 		models[model.ID] = claudePickerModel{Display: model.Name, NativeID: agentproviders.ClaudeGatewayModelID(wire)}
 	}

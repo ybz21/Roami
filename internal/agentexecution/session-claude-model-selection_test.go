@@ -218,8 +218,9 @@ func TestClaudePickerRequiresAnExactGatewayLabelAndSessionOnlyAction(t *testing.
 	gateway := claudeGatewayCatalog{
 		Models:            []catalog.CatalogModel{{ID: "route", Name: "openrouter/free"}, {ID: "other", Name: "openrouter/free-plus"}},
 		QualifiedModelIDs: map[string]string{"route": "source/openrouter/free"},
+		PublishedModelIDs: map[string]string{"route": "roami.gateway/rack-a/node-a/inference/source/openrouter/free"},
 	}
-	want := claudePickerModel{Display: "openrouter/free", NativeID: "roami-claude/source/openrouter/free"}
+	want := claudePickerModel{Display: "openrouter/free", NativeID: "roami-claude/roami.gateway/rack-a/node-a/inference/source/openrouter/free"}
 	if got := claudePickerModels(gateway)["route"]; got != want {
 		t.Fatalf("target = %v", got)
 	}
