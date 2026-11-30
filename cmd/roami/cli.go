@@ -154,6 +154,9 @@ func runSessionEngine(args []string) int {
 		fmt.Fprintln(os.Stderr, "未知会话帮助主题；使用 roami session --help 查看命令")
 		return 2
 	}
+	if len(args) >= 2 && args[0] == "db" && args[1] == "prune" {
+		return runDatabase(args[1:])
+	}
 	needsStorage := len(args) == 0 || (args[0] != "help" && args[0] != "--help" && args[0] != "-h" && args[0] != "--version" && args[0] != "-v")
 	if needsStorage {
 		release, err := instanceLease()

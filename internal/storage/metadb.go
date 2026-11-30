@@ -4,6 +4,7 @@ package metadb
 import (
 	"database/sql"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sync"
@@ -179,11 +180,37 @@ func OpenFile(path string, steps []Step, opt Options) (*DB, error) {
 	return d, nil
 }
 
+func sqliteFileURI(path string) (string, error) {
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	name := filepath.ToSlash(absolute)
+	if filepath.VolumeName(absolute) != "" && name[0] != '/' {
+		name = "/" + name
+	}
+	source := url.URL{Scheme: "file", Path: name}
+	return source.String(), nil
+}
+
+// OpenReadOnly opens the literal database path without running schema migrations.
+func OpenReadOnly(path string) (*sql.DB, error) {
+	uri, err := sqliteFileURI(path)
+	if err != nil {
+		return nil, err
+	}
+	return sql.Open("sqlite", uri+"?mode=ro&_pragma=busy_timeout(10000)")
+}
+
 // openWithFallback 先按带 WAL 的参数开；拿不到 WAL（网络文件系统）就退回不带的，
 // 行为回到今天，不阻断。
 func openWithFallback(path string) (*sql.DB, error) {
+	uri, err := sqliteFileURI(path)
+	if err != nil {
+		return nil, err
+	}
 	for _, args := range []string{dsnArgs, dsnNoWAL} {
-		db, err := sql.Open("sqlite", "file:"+path+args)
+		db, err := sql.Open("sqlite", uri+args)
 		if err != nil {
 			continue
 		}

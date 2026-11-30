@@ -161,7 +161,7 @@ func (s Service) bindInitialSession(dir string, state *sessionLifecycle, binding
 	if state.Resuming {
 		receipt.ConfiguredModel = state.Model
 	}
-	if err = writeJSON(filepath.Join(dir, "receipt.json"), receipt); err != nil {
+	if err = s.writeExecutionReceipt(dir, receipt); err != nil {
 		return err
 	}
 	state.Binding, state.InitialLaunch = binding, false

@@ -15,6 +15,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/ybz21/Roami/backend/ttmux"
 	"github.com/ybz21/Roami/backend/worktree"
+	"github.com/ybz21/Roami/internal/agent"
 	"github.com/ybz21/Roami/internal/gitcontext"
 	"github.com/ybz21/Roami/internal/id"
 	"github.com/ybz21/Roami/internal/revive"
@@ -163,7 +164,78 @@ func TestDormantSessionClose(t *testing.T) {
 			t.Logf("Dormant session closed with %s; original history preserved", mode)
 		})
 	}
+
+	t.Run("transcript-fallback", func(t *testing.T) {
+		name := id.New()
+		workspace, err := h.WT.Create(ctx, worktree.CreateReq{Dir: repo, Branch: "transcript-worktree", Base: "main"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		recorded := filepath.Join(t.TempDir(), "removed-worktree")
+		agent.Register(dormantTranscriptAgent{Agent: agent.Get("claude"), dir: workspace.Path})
+		if err := meta.Put(sessmeta.Row{Session: name, InitialCwd: recorded}); err != nil {
+			t.Fatal(err)
+		}
+		if err := meta.SetAgentKind(name, "dormant-transcript-fixture"); err != nil {
+			t.Fatal(err)
+		}
+		if err := meta.SetAgentSession(name, "transcript-fixture"); err != nil {
+			t.Fatal(err)
+		}
+		meta.ReconcileHostGone("tmux", "", "close-test-boot")
+		row, ok := meta.Get(name)
+		if !ok || row.Dir() != recorded || row.RecoveryDir() != workspace.Path {
+			t.Fatalf("fixture did not have distinct attribution and recovery paths: %+v", row)
+		}
+		preflight := call("GET", "/sessions/"+name+"/worktree-status", nil)
+		var status struct {
+			Data struct {
+				InWorktree      bool   `json:"inWorktree"`
+				Path            string `json:"path"`
+				SessionIdentity string `json:"sessionIdentity"`
+			}
+		}
+		if err := json.Unmarshal(preflight.Body.Bytes(), &status); err != nil || preflight.Code != http.StatusOK ||
+			status.Data.SessionIdentity == "" || status.Data.InWorktree || status.Data.Path != "" {
+			t.Fatalf("transcript directory was published as a worktree target: %s", preflight.Body.String())
+		}
+
+		snapshot, err := h.WT.Snapshot(ctx, workspace.Path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		accepted := call("POST", "/operations", map[string]any{"kind": "close", "resourceId": name, "requestKey": "close-" + name,
+			"intent": life.Intent{Mode: "discard", Path: workspace.Path, Snapshot: snapshot, SessionIdentity: status.Data.SessionIdentity}})
+		if accepted.Code != http.StatusAccepted {
+			t.Fatalf("close transcript fixture: HTTP %d %s", accepted.Code, accepted.Body.String())
+		}
+		var response struct{ Data life.Operation }
+		if err := json.Unmarshal(accepted.Body.Bytes(), &response); err != nil {
+			t.Fatal(err)
+		}
+		if err := worker.RunOne(ctx, response.Data.ID); err != nil {
+			t.Fatal(err)
+		}
+		closed, err := h.Lifecycle.Get(response.Data.ID)
+		if err != nil || closed.State != "attention" || closed.ErrorCode != "LIFECYCLE_WORKSPACE_PROTECTED" || closed.Has("stop") || closed.Has("remove") {
+			t.Fatalf("unattributed worktree reached cleanup: %+v, %v", closed, err)
+		}
+		if _, err := os.Stat(workspace.Path); err != nil {
+			t.Fatal(err)
+		}
+		git("show-ref", "--verify", "refs/heads/"+workspace.Branch)
+		t.Log("Transcript fallback remains recoverable and cannot authorize worktree discard")
+	})
+
 }
+
+type dormantTranscriptAgent struct {
+	agent.Agent
+	dir string
+}
+
+func (dormantTranscriptAgent) Kind() string                    { return "dormant-transcript-fixture" }
+func (a dormantTranscriptAgent) ConversationDir(string) string { return a.dir }
 
 func isolatedSessionLifecycleFixture(t *testing.T) bool {
 	t.Helper()
