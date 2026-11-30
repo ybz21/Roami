@@ -55,6 +55,23 @@ func TestTmuxLayoutAppliesPaneMemoryGuard(t *testing.T) {
 	if got := tmuxPaneLimits(t, originalScope); got != unlimited {
 		t.Fatalf("initial pane must be unlimited: %v", got)
 	}
+	target, err := rt.TmuxOutput("display-message", "-t", "="+name+":", "-p", "#{session_id}\t#{pane_id}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessionID, originalPane, ok := strings.Cut(strings.TrimSpace(target), "\t")
+	if !ok {
+		t.Fatalf("unexpected tmux target: %q", target)
+	}
+	for _, hook := range [][2]string{
+		{"after-split-window", "display-message -p 'split hook diagnostic'"},
+		{"after-new-window", "display-message -p -t " + originalPane + " '#{pane_pid}\t#{pid}'"},
+	} {
+		if out, err := rt.TmuxOutput("set-hook", "-t", sessionID, hook[0], hook[1]); err != nil {
+			t.Fatalf("install %s: %s (%v)", hook[0], out, err)
+		}
+	}
+	t.Log("split hook prints ordinary output and new-window hook prints the sibling PID and server PID")
 	t.Setenv(memguard.EnvMax, "256M")
 
 	web := func(action string) func() error {
@@ -127,7 +144,30 @@ func TestTmuxLayoutAppliesPaneMemoryGuard(t *testing.T) {
 			}
 		})
 	}
-	t.Log("existing pane and launcher server retained their original limits")
+	t.Run("create-error", func(t *testing.T) {
+		before := len(rt.PanePIDs(name))
+		beforeLimits := make(map[string][3]string, len(seen))
+		for scope := range seen {
+			beforeLimits[scope] = tmuxPaneLimits(t, scope)
+		}
+		if err := session.PaneCmd(rt, []string{"split", name + "-missing"}, io.Discard); err == nil {
+			t.Fatal("expected split of a missing session to fail")
+		}
+		if len(rt.PanePIDs(name)) != before {
+			t.Fatal("failed creation changed the existing session")
+		}
+		for scope, limit := range beforeLimits {
+			if got := tmuxPaneLimits(t, scope); got != limit {
+				t.Errorf("failed creation changed existing scope limits from %v to %v", limit, got)
+			}
+		}
+		if !t.Failed() {
+			t.Log("failed creation left existing scope limits intact")
+		}
+	})
+	if !t.Failed() {
+		t.Log("existing pane and launcher server retained their original limits")
+	}
 }
 
 func tmuxPaneScope(t *testing.T, pid int, serverScope string) string {

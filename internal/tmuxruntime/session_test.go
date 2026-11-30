@@ -8,6 +8,34 @@ import (
 	"github.com/ybz21/Roami/internal/id"
 )
 
+func TestReadPaneReceipt(t *testing.T) {
+	const marker = "roami-pane-test"
+	const complete = marker + "\t%12\t341\t279"
+	want := paneReceipt{id: "%12", pid: 341, serverPID: 279}
+	for _, tc := range []struct {
+		name   string
+		output string
+		valid  bool
+	}{
+		{"hook-output", complete + "\nstep completed\n83\t279\n", true},
+		{"other-marker", "different\t%8\t83\t279\n" + complete, true},
+		{"missing", "83\t279\n", false},
+		{"not-a-full-line", "hook " + complete, false},
+		{"duplicate", complete + "\n" + complete, false},
+		{"malformed-and-valid", marker + "\t%8\n" + complete, false},
+		{"trailing-fields", complete + "\textra", false},
+		{"invalid-pane-id", marker + "\t%+8\t83\t279", false},
+		{"invalid-pid", marker + "\t%8\t0\t279", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := readPaneReceipt(tc.output, marker)
+			if ok != tc.valid || (ok && got != want) {
+				t.Fatalf("readPaneReceipt(%q) = %+v, %v", tc.output, got, ok)
+			}
+		})
+	}
+}
+
 // fakeTmux 造一个只认 list-sessions -F 的假 tmux：把 state 文件里的
 // "id<TAB>created<TAB>name<TAB>label" 按格式串渲染出来，够 SessionRows/Resolve 用。
 func fakeTmux(t *testing.T, rows string) Runtime {

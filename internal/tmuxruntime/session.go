@@ -14,6 +14,7 @@
 package runtime
 
 import (
+	"crypto/rand"
 	"fmt"
 	"sort"
 	"strconv"
@@ -332,8 +333,11 @@ func (r Runtime) GuardMemory(sess string) {
 func (r Runtime) CreatePane(command string, args ...string) error {
 	l := r.paneMemoryLimits()
 	prefix := []string{command}
+	var marker, format string
 	if !l.Off() {
-		prefix = append(prefix, "-P", "-F", "#{pane_pid}\t#{pid}")
+		marker = "roami-pane-" + rand.Text()
+		format = marker + "\t#{pane_id}\t#{pane_pid}\t#{pid}"
+		prefix = append(prefix, "-P", "-F", format)
 	}
 	out, err := r.TmuxOutput(append(prefix, args...)...)
 	if err != nil {
@@ -345,13 +349,48 @@ func (r Runtime) CreatePane(command string, args ...string) error {
 	if l.Off() {
 		return nil
 	}
-	pane, server, _ := strings.Cut(strings.TrimSpace(lastLine(out)), "\t")
-	pid, paneErr := strconv.Atoi(pane)
-	serverPID, serverErr := strconv.Atoi(server)
-	if paneErr == nil && serverErr == nil && pid > 0 && serverPID > 0 {
-		_ = memguard.ApplyTmuxPane(pid, serverPID, l)
+	// after-* hooks can append stdout to the creation command's receipt.
+	pane, ok := readPaneReceipt(out, marker)
+	if !ok {
+		return nil
+	}
+	out, err = r.TmuxOutput("display-message", "-p", "-t", pane.id, format)
+	if verified, ok := readPaneReceipt(out, marker); err == nil && ok && verified == pane {
+		_ = memguard.ApplyTmuxPane(pane.pid, pane.serverPID, l)
 	}
 	return nil
+}
+
+type paneReceipt struct {
+	id        string
+	pid       int
+	serverPID int
+}
+
+func readPaneReceipt(output, marker string) (paneReceipt, bool) {
+	prefix := marker + "\t"
+	var result paneReceipt
+	for _, line := range strings.Split(output, "\n") {
+		fields, matched := strings.CutPrefix(line, prefix)
+		if !matched {
+			continue
+		}
+		parts := strings.Split(fields, "\t")
+		if result.id != "" || len(parts) != 3 {
+			return paneReceipt{}, false
+		}
+		id, hasID := strings.CutPrefix(parts[0], "%")
+		number, idErr := strconv.ParseUint(id, 10, 64)
+		pid, pidErr := strconv.Atoi(parts[1])
+		server, serverErr := strconv.Atoi(parts[2])
+		if !hasID || idErr != nil || strconv.FormatUint(number, 10) != id ||
+			pidErr != nil || pid <= 0 || strconv.Itoa(pid) != parts[1] ||
+			serverErr != nil || server <= 0 || strconv.Itoa(server) != parts[2] {
+			return paneReceipt{}, false
+		}
+		result = paneReceipt{id: parts[0], pid: pid, serverPID: server}
+	}
+	return result, result.id != ""
 }
 
 func (r Runtime) paneMemoryLimits() memguard.Limits {
