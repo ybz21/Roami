@@ -28,6 +28,7 @@ type claudeGatewayCatalog struct {
 type claudeScopedRoutes struct {
 	primary, classifier string
 	compactWindows      map[string]int
+	gatewayURL          string
 }
 
 type claudeGatewayProfile struct {
@@ -140,7 +141,7 @@ func (s Service) claudeLaunchRoutes(ctx context.Context, spec Spec, binding Sess
 	envBase := strings.TrimRight(os.Getenv("ANTHROPIC_BASE_URL"), "/")
 	if json.Unmarshal(readClaudeModelSettings(binding), &profile) != nil ||
 		strings.TrimRight(profile.Environment["ANTHROPIC_BASE_URL"], "/") != base ||
-		envBase != "" && envBase != base {
+		!matchesClaudeGatewayOverride(envBase, base) {
 		return claudeScopedRoutes{}, errors.New("SESSION_RECOVERY_GATEWAY_PROFILE_REQUIRED")
 	}
 	models := claudePickerModels(gateway)
@@ -151,7 +152,19 @@ func (s Service) claudeLaunchRoutes(ctx context.Context, spec Spec, binding Sess
 	return claudeScopedRoutes{
 		primary: inference.NativeID, classifier: approval.NativeID,
 		compactWindows: profile.compactWindows(gateway, models),
+		gatewayURL:     claudeGatewayURL(base, spec.AllowMetered),
 	}, nil
+}
+
+func claudeGatewayURL(base string, allowMetered bool) string {
+	if allowMetered {
+		return base
+	}
+	return base + httpapi.ClaudeFreeOnlyPath
+}
+
+func matchesClaudeGatewayOverride(override, base string) bool {
+	return override == "" || override == base || override == claudeGatewayURL(base, false)
 }
 
 func (profile claudeGatewayProfile) compactWindows(gateway claudeGatewayCatalog, models map[string]claudePickerModel) map[string]int {
@@ -203,10 +216,10 @@ func (s Service) claudeRecoveryModel(ctx context.Context, model string, binding 
 	view, err := agentproviders.NewStore(s.Runtime.DataDir).View(ctx, "claude")
 	nativeModel := agentproviders.NativeModelID("claude", model, view)
 	override := strings.TrimRight(os.Getenv("ANTHROPIC_BASE_URL"), "/")
-	if err != nil || strings.TrimRight(view.Current.BaseURL, "/") != base || (override != "" && override != base) || nativeModel != agentproviders.ClaudeGatewayModelID(model) {
+	if err != nil || strings.TrimRight(view.Current.BaseURL, "/") != base || !matchesClaudeGatewayOverride(override, base) || nativeModel != agentproviders.ClaudeGatewayModelID(model) {
 		return claudeScopedRoutes{}, errors.New("SESSION_RECOVERY_GATEWAY_PROFILE_REQUIRED")
 	}
-	routes := claudeScopedRoutes{primary: nativeModel}
+	routes := claudeScopedRoutes{primary: nativeModel, gatewayURL: claudeGatewayURL(base, false)}
 	var profile claudeGatewayProfile
 	if json.Unmarshal(readClaudeModelSettings(binding), &profile) == nil &&
 		strings.TrimRight(profile.Environment["ANTHROPIC_BASE_URL"], "/") == base {
