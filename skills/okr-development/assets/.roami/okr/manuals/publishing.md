@@ -24,23 +24,20 @@ Main 派制作任务时，把独立的发布准备清单列入验收条件，并
 
 把候选编号、待审核、未提交等内部状态写进交付说明或清单。面向公众的正文、图卡、封面、字幕和 ALT 只放读者需要的信息。多个候选共用同一任务时，Main 在推进任务修订前一次看完待发布的候选，把同类问题合在一轮修正。上一轮尚未冻结的候选需用新轮次的留存材料重新准备。
 
-清单与待冻结的正文、图片放在同一主题目录。`files[].path` 相对 **发布准备清单所在目录**，不是项目根或执行目录。例如清单在 `publication-input/publication-manifest.json`、正文在同目录时，path 为 `01-post.en.txt`，不能再加 `publication-input/`。清单字段可按以下 Python 结构生成；`scope` 必须来自宿主当前任务，`root` 是实际清单目录：
+清单与待冻结的正文、图片放在同一主题目录。`files[].path` 相对 **发布准备清单所在目录**，不是项目根或执行目录。例如清单在 `publication-input/publication-manifest.json`、正文在同目录时，path 为 `01-post.en.txt`，不能再加 `publication-input/`。
 
-```python
-import hashlib
-import json
+在本轮已分配的主题目录生成清单。写完交付文件后，使用宿主当前任务的 ID、整数修订和运行 ID，按实际文件计算字节数与 SHA256。示例使用一个新清单名，历史版随原产物保留。
 
-identity = {key: scope[key] for key in ("taskId", "revision", "runId")}
-assert type(identity["revision"]) is int and identity["revision"] > 0
-files = []
-for relative in selected_paths:
-    payload = (root / relative).read_bytes()
-    files.append({**identity, "path": relative, "bytes": len(payload),
-                  "sha256": hashlib.sha256(payload).hexdigest()})
-manifest = {"identity": identity, "files": files}
-with (root / "publication-manifest.json").open("x", encoding="utf-8") as out:
-    json.dump(manifest, out, ensure_ascii=False, indent=2)
+```sh
+python3 .roami/okr/skills/swarm-execution/scripts/artifact_manifest.py "$topic" \
+  --task-id "$task_id" --revision "$task_revision" --run-id "$run_id" \
+  --files README.md script.md > "$topic/manifest-v2.json"
+python3 .roami/okr/skills/swarm-execution/scripts/artifact_manifest.py "$topic" \
+  --task-id "$task_id" --revision "$task_revision" --run-id "$run_id" \
+  --check manifest-v2.json
 ```
+
+从项目根运行，将示例文件列表换成本轮完整产物。Main 用同一版本的清单和文件独立核对。发布冻结仍走宿主能力与独立审核。
 
 这只是格式，不授予读写任意文件的权限。路径保持在本次已分配目录，不能越界、用隐藏路径或把不可见文件塞进清单。已有受管文件不要被未分配的外部写入者覆盖；在原任务中续派必要修正。
 
