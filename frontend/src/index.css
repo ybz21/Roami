@@ -3357,9 +3357,32 @@ html[data-size="compact"] .ant-modal-wrap { overflow-x: hidden; }
 html[data-size="compact"] .ant-modal { max-width: calc(100vw - 24px); margin-inline: auto; }
 :is(.tt-mproj-remove, .tt-worktree-cleanup) .ant-modal-confirm-title,
 .tt-worktree-cleanup details { overflow-wrap: anywhere; }
-html[data-pointer="coarse"] :is(.tt-mproj-remove, .tt-worktree-cleanup) .ant-modal-confirm-btns .ant-btn::after {
+html[data-pointer="coarse"] :is(.tt-mproj-remove, .tt-worktree-cleanup) .ant-modal-confirm-btns .ant-btn::after,
+html[data-pointer="coarse"] .tt-worktree-finish .ant-modal-footer .ant-btn::after {
   content: ''; position: absolute; top: 50%; inset-inline: calc(-1 * var(--sp-1));
   height: var(--tap); transform: translateY(-50%);
+}
+html[data-pointer="coarse"] .tt-worktree-finish :is(.ant-radio-wrapper, .ant-checkbox-wrapper) {
+  min-height: var(--tap);
+}
+.tt-worktree-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-top: var(--sp-3);
+}
+.tt-worktree-filter[aria-pressed="true"] {
+  color: var(--accent);
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+}
+.tt-worktree-panel .tt-act:disabled {
+  opacity: .55;
+  pointer-events: none;
+}
+html[data-pointer="coarse"] .tt-worktree-filters {
+  row-gap: var(--sp-3);
 }
 /* 手机首页 */
 .tt-mhome { padding: var(--pad-page, 12px); padding-bottom: var(--sp-5); }

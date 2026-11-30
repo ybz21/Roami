@@ -275,7 +275,7 @@ type Worktree struct {
 	Pushed bool `json:"pushed,omitempty"`
 
 	IdentityUnavailable bool `json:"-"`
-	StatusUnavailable   bool `json:"-"`
+	StatusUnavailable   bool `json:"statusUnavailable,omitempty"`
 }
 
 // ── Create ───────────────────────────────────────────────
@@ -1228,6 +1228,7 @@ type MergeReq struct {
 	Path         string `json:"path"`
 	Strategy     string `json:"strategy"` // merge | squash | rebase
 	ExpectedHead string `json:"expectedHead,omitempty"`
+	RequireClean bool   `json:"-"`
 }
 
 type MergeResp struct {
@@ -1328,6 +1329,15 @@ func (s *Service) Merge(ctx context.Context, req MergeReq) (MergeResp, error) {
 	}
 	if p := inProgress(ctx, path); p != "" {
 		return MergeResp{}, errf("OPERATION_IN_PROGRESS", "source worktree has %s in progress", p)
+	}
+	if req.RequireClean {
+		status, err := git(ctx, path, "status", "--porcelain=v1")
+		if err != nil {
+			return MergeResp{}, errf("GIT_ERROR", "cannot verify source worktree status: %s", status)
+		}
+		if strings.TrimSpace(status) != "" {
+			return MergeResp{}, errf("WORKTREE_DIRTY", "source worktree has uncommitted changes")
+		}
 	}
 
 	site, cleanup, err := s.baseSite(ctx, repo, base)

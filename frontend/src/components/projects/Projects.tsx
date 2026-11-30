@@ -3,7 +3,7 @@ import { usePageEffect } from '../../page-activity'
 import BackButton, { BackLink } from '../BackButton'
 import SessionLocation from '../sessions/SessionLocation'
 import SessionHierarchy from '../sessions/SessionHierarchy'
-import { nodeApi } from '../cluster/node-url'
+import { nodeApi, useCurrentNodeId } from '../cluster/node-url'
 import '../swarm/swarm.css'
 import { loadSwarmDirectory } from '../swarm/swarm-directory'
 import { swarmStateToken, type SwarmSnapshot } from '../swarm/swarm-protocol'
@@ -62,6 +62,7 @@ import { projectPath, projectSwarmPath } from './okr/okr-workspace'
 import type { ProjectSwarm } from './okr/okr-directory'
 import { lazyRetry } from '../lazy-retry'
 import { canCleanupMergedWorktree, MergedWorktreeCleanupButton, useMergedWorktreeCleanup } from './merged-worktree-cleanup'
+import FinishModal, { canFinishWorktree, type FinishWorktree } from './FinishModal'
 
 const WorktreePanel = lazyRetry(() => import('../git/WorktreePanel'))
 const GitPanel = lazyRetry(() => import('../git/GitPanel'))
@@ -310,6 +311,7 @@ export function Lifec({ done, cur }: { done: number; cur?: number }) {
 }
 
 export default function Projects({ openTerm, closeTerm, initialKey, activeTerm, projectSwarms, managedSwarmSessions }: { openTerm: (n: string) => void; closeTerm: (n: string) => void; initialKey?: string; activeTerm?: string | null; projectSwarms?: ProjectSwarm[] | null; managedSwarmSessions?: ReadonlySet<string> }) {
+  const node = useCurrentNodeId()
   const [data, setData] = useState<{ projects: Proj[]; loose: ProjSession[] }>({ projects: [], loose: [] })
   const [loaded, setLoaded] = useState(false)
   const native = useNativeSessionList()
@@ -340,7 +342,7 @@ export default function Projects({ openTerm, closeTerm, initialKey, activeTerm, 
     <>
       <style>{PRJ_CSS + NEEDS_CSS + CARD_CSS + RAIL_CSS + SESSION_ACTIVITY_CSS}</style>
       {initialKey
-        ? <ProjectHome proj={displayed.projects.find((x) => x.key === initialKey)} allProjects={displayed.projects} loaded={loaded} openTerm={openTerm} closeTerm={closeTerm} refresh={load} activeTerm={activeTerm} swarm={projectSwarms?.find(team => team.projectId === initialKey)} swarmDirectoryReady={projectSwarms != null} managedSwarmSessions={managedSwarmSessions} />
+        ? <ProjectHome key={JSON.stringify([node, initialKey])} proj={displayed.projects.find((x) => x.key === initialKey)} allProjects={displayed.projects} loaded={loaded} openTerm={openTerm} closeTerm={closeTerm} refresh={load} activeTerm={activeTerm} swarm={projectSwarms?.find(team => team.projectId === initialKey)} swarmDirectoryReady={projectSwarms != null} managedSwarmSessions={managedSwarmSessions} />
         : <ProjectList data={displayed} loaded={loaded} openTerm={openTerm} refresh={load} projectSwarms={projectSwarms} managedSwarmSessions={managedSwarmSessions} />}
     </>
   )
@@ -721,120 +723,6 @@ function ProjectList({ data: source, loaded, openTerm, refresh, projectSwarms, m
   )
 }
 
-// ── P3 收尾抽屉：孤儿 worktree 的三选一（合并并删除 / 复活 / 丢弃删除）──
-// 合并档走 POST /git/worktree/finish（冻结 expectedHead→wip→merge→remove→留痕，
-// 08 §5.4）；复活 = 新命令行进入；丢弃 = force remove。损失清单先行。
-function FinishModal({ w, base, onClose, onDone, onRevive }: {
-  w: any | null; base: string
-  onClose: () => void; onDone: () => void; onRevive: (w: any) => void
-}) {
-  const { t } = useI18n()
-  const { message } = AntApp.useApp()
-  const [mode, setMode] = useState<'merge' | 'revive' | 'discard'>('merge')
-  const [strategy, setStrategy] = useState<'squash' | 'merge' | 'rebase'>('squash')
-  const [delBranch, setDelBranch] = useState(true)
-  const [diff, setDiff] = useState<any>(null)
-  const [busy, setBusy] = useState(false)
-  useEffect(() => {
-    if (!w) return
-    // 已合入（10 §5）：丢弃升为推荐首选——零损失，只是删掉本地载体
-    // 收养来的分支（开工时选的「已有分支」）不是随工作区建的：默认不勾「删分支」，
-    // 那是用户自己的东西，删了它连 reflog 之外都不剩什么
-    setMode(w.mergedInto ? 'discard' : 'merge'); setStrategy('squash'); setDelBranch(!w.adopted); setDiff(null)
-    api('GET', `/git/worktree/diff?path=${encodeURIComponent(w.path)}`)
-      .then((r) => setDiff(r?.data || null)).catch(() => {})
-  }, [w])
-  if (!w) return null
-  const merged = !!w.mergedInto
-  const wtBase = w.base || base
-  const uncommitted = (diff?.workingTree?.files?.length || 0) + (diff?.untracked ?? w.untracked ?? 0)
-  const ok = async () => {
-    if (mode === 'revive') { onRevive(w); onClose(); return }
-    setBusy(true)
-    try {
-      if (mode === 'merge') {
-        await api('POST', '/git/worktree/finish', { path: w.path, strategy, expectedHead: w.head, deleteBranch: delBranch })
-        message.success(t('project.finish.merged', { base: wtBase }))
-      } else {
-        await api('POST', '/git/worktree/remove', { path: w.path, forceWorktree: true, deleteBranch: delBranch, forceDeleteBranch: delBranch })
-        message.success(t('project.finish.discarded'))
-      }
-      onClose(); onDone()
-    } catch (e: any) {
-      const ae = e.apiError || {}
-      message.error(ae.stage ? t('worktree.close.failedAtStage', { stage: ae.stage, msg: e.message }) : e.message)
-    } finally { setBusy(false) }
-  }
-  const radio = (k: typeof mode, title: any, desc: string, danger?: boolean) => (
-    <div onClick={() => setMode(k)} style={{
-      display: 'flex', gap: 'var(--sp-2)', padding: '10px 12px', borderRadius: 10, cursor: 'pointer',
-      border: `1px solid ${mode === k ? 'rgba(88,166,255,.6)' : 'var(--border)'}`,
-      background: mode === k ? 'rgba(31,111,235,.09)' : 'transparent',
-    }}>
-      <span style={{
-        width: 14, height: 14, borderRadius: '50%', marginTop: 3, flex: '0 0 14px',
-        border: `1.5px solid ${mode === k ? 'var(--accent)' : 'var(--text-dimmer)'}`,
-        background: mode === k ? 'radial-gradient(circle at center, var(--accent) 40%, transparent 45%)' : 'transparent',
-      }} />
-      <span style={{ minWidth: 0 }}>
-        <b style={{ display: 'block', fontSize: 13.5, color: danger ? '#f85149' : undefined }}>{title}</b>
-        <span style={{ fontSize: 'var(--fs-meta)', color: 'var(--text-dim)' }}>{desc}</span>
-      </span>
-    </div>
-  )
-  return (
-    <Modal open onCancel={onClose} onOk={ok} okText={t('project.finish.ok')} confirmLoading={busy}
-      okButtonProps={mode === 'discard' && !merged ? { danger: true } : undefined}
-      title={<span>{t('project.finish.title')} <span className="tt-branch" style={{ marginLeft: 4 }}><BranchIcon size={10} />{w.branch}</span></span>} destroyOnClose>
-      <Space direction="vertical" style={{ width: '100%' }} size={12}>
-        <div className="prj-mono" style={{ fontSize: 'var(--fs-meta)', color: 'var(--text-dim)', lineHeight: 1.8, padding: '9px 12px', border: '1px solid var(--border-subtle)', borderRadius: 'var(--r-sm)', background: 'var(--bg-term)' }}>
-          <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{t('project.finish.kept', { path: w.path })}</div>
-          {/* 已合入：损失清单换成绿色定心丸（10 §5），未提交改动仍如实提示 */}
-          {merged
-            ? (<>
-              <div style={{ color: 'var(--ok)' }}>{t('project.finish.mergedRemote', { target: w.mergedInto, kind: w.mergedKind })}</div>
-              {uncommitted > 0 && <div style={{ color: '#d29922' }}>{t('project.finish.uncommitted', { count: uncommitted })}</div>}
-            </>)
-            : <div>{t('project.finish.stats', { base: wtBase || '?', ahead: w.committedAhead, dirty: uncommitted })}</div>}
-        </div>
-        {(diff?.committed?.files?.length || 0) > 0 && (
-          <div>
-            <div style={{ fontSize: 'var(--fs-meta)', color: 'var(--text-dim)', marginBottom: 5 }}>{t('project.finish.take', { base: wtBase })}</div>
-            <div style={{ border: '1px solid var(--border-subtle)', borderRadius: 'var(--r-sm)', padding: '4px 2px', maxHeight: 160, overflow: 'auto' }}>
-              {diff.committed.files.slice(0, 20).map((f: any) => (
-                <div key={f.path} className="prj-mono" style={{ display: 'flex', gap: 8, padding: '3px 10px', fontSize: 'var(--fs-meta)' }}>
-                  <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{f.path}</span>
-                  {f.binary ? <span style={{ color: 'var(--text-dimmer)' }}>bin</span> : (<span style={{ flex: '0 0 auto' }}>
-                    <span style={{ color: 'var(--ok)' }}>+{f.adds}</span> <span style={{ color: '#f85149' }}>-{f.dels}</span>
-                  </span>)}
-                </div>
-              ))}
-            </div>
-            {uncommitted > 0 && <div style={{ fontSize: 'var(--fs-meta)', color: '#d29922', marginTop: 5 }}>{t('project.finish.uncommitted', { count: uncommitted })}</div>}
-          </div>
-        )}
-        {radio('merge', <>
-          {t('project.finish.optMerge', { base: wtBase || '?' })}
-          <Select size="small" value={strategy} onChange={(v) => setStrategy(v)} style={{ marginLeft: 8, minWidth: 96 }}
-            onClick={(e) => e.stopPropagation()}
-            options={[{ value: 'squash', label: 'squash' }, { value: 'merge', label: 'merge' }, { value: 'rebase', label: 'rebase' }]} />
-        </>, t('project.finish.optMergeDesc'))}
-        {radio('revive', t('project.finish.optRevive'), t('project.finish.optReviveDesc'))}
-        {merged
-          ? radio('discard', t('project.finish.optDiscard'), t('project.finish.optDiscardMergedDesc', { target: w.mergedInto }))
-          : radio('discard', t('project.finish.optDiscard'), t('project.finish.optDiscardDesc', { ahead: w.committedAhead }), true)}
-        {mode !== 'revive' && (
-          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 'var(--fs-sm)', color: 'var(--text-dim)' }}>
-            <input type="checkbox" checked={delBranch} onChange={(e) => setDelBranch(e.target.checked)} style={{ accentColor: 'var(--accent-solid)' }} />
-            {t('project.finish.delBranch', { branch: w.branch })}
-            {w.adopted && <span style={{ color: 'var(--text-dimmer)', fontSize: 'var(--fs-micro)' }}>{t('worktree.adoptedKeepBranch')}</span>}
-          </label>
-        )}
-      </Space>
-    </Modal>
-  )
-}
-
 // ── P2 项目主页：头部 + composer(hero) + 任务流/Worktree/编队/活动 ──
 function ProjectHome({ proj, allProjects, loaded, openTerm, closeTerm, refresh, activeTerm, swarm, swarmDirectoryReady, managedSwarmSessions }: {
   activeTerm?: string | null
@@ -873,7 +761,7 @@ function ProjectHome({ proj, allProjects, loaded, openTerm, closeTerm, refresh, 
     composerApi.current?.focus()
   }
   const [activity, setActivity] = useState<any[]>([])
-  const [finishing, setFinishing] = useState<any>(null)
+  const [finishing, setFinishing] = useState<FinishWorktree | null>(null)
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
   const [creating, setCreating] = useState(false)
   const [wtOpen, setWtOpen] = useState(false)
@@ -1091,7 +979,7 @@ function ProjectHome({ proj, allProjects, loaded, openTerm, closeTerm, refresh, 
   )
   // ── Worktree 分叉图的就地操作（设计 11 §8.3：三个动作都在行内做完，不再跳面板）──
   // 对比 base：把 Git 面板开到这条 worktree 上并直接落在「对比 base」tab
-  const compareWt = (w: any) => setGitAt({ dir: w.path, tab: 'base' })
+  const compareWt = (w: any) => setGitAt({ dir: w.path, tab: w.base ? 'base' : 'changes' })
   const mergeWt = async (w: any, strategy: 'merge' | 'squash' | 'rebase') => {
     if (mergingWt) return
     setMergingWt(w.path)
@@ -1458,9 +1346,9 @@ function ProjectHome({ proj, allProjects, loaded, openTerm, closeTerm, refresh, 
                   </div>
                 </div>
                 <span className="acts">
-                  <ActBtn icon={<ArchiveIcon size={14} />} label={t('project.finish')} tone="danger" onClick={() => setFinishing(w)} />
+                  {canFinishWorktree(w) && <button type="button" className="tt-act" onClick={() => setFinishing(w)}>{t('project.finish')}</button>}
                   <ActBtn icon={<PlayIcon size={13} />} label={t('project.revive')} onClick={() => newCli(w, 'shell')} />
-                  <ActBtn icon={<DiffIcon size={14} />} label={t('project.compare')} onClick={() => setGitOpen(true)} />
+                  <ActBtn icon={<DiffIcon size={14} />} label={t('project.compare')} onClick={() => compareWt(w)} />
                 </span>
               </div>
             ))}
@@ -1608,7 +1496,8 @@ function ProjectHome({ proj, allProjects, loaded, openTerm, closeTerm, refresh, 
                         </Button>
                       )}
                       {canCleanupMergedWorktree(w) && <Button size="small" onClick={() => confirmMergedCleanup([w])}>{t('project.cleanup')}</Button>}
-                      {!cleanable && !w.external && !!w.base && (
+                      {canFinishWorktree(w) && <Button size="small" onClick={() => setFinishing(w)}>{t('project.finish')}</Button>}
+                      {!w.mergedInto && !canFinishWorktree(w) && !w.external && !!w.base && (
                         live === 0 && w.committedAhead === 0 && dirty === 0
                           ? <Dropdown menu={{ items: cliKinds.map((k) => ({ key: k, label: k === 'shell' ? 'shell' : agents.find(agent => agent.kind === k)?.interactive === false ? t('capabilities.agents.taskOnly', { name: agentName(k) }) : agentName(k), disabled: agents.find(agent => agent.kind === k)?.interactive === false })), onClick: ({ key }) => newCli(w, key as 'shell' | AgentKind) }}>
                               <Button size="small" iconPosition="end" icon={<ChevronDown size={11} />}>{t('project.wt.resume')}</Button>
@@ -1717,8 +1606,13 @@ function ProjectHome({ proj, allProjects, loaded, openTerm, closeTerm, refresh, 
           onClose={() => setForking(null)}
           onDone={(n) => { openTerm(n); refresh() }} />
         <CloseWorktreeModal info={closing} onClose={() => setClosing(null)} onDone={(name) => { closeTerm(name); setClosing(null); refresh() }} />
-        <FinishModal w={finishing} base={defBranch} onClose={() => setFinishing(null)}
-          onDone={() => { setFinishing(null); refresh() }} onRevive={(w) => newCli(w, 'shell')} />
+        {finishing && <FinishModal key={finishing.path} w={finishing} base={defBranch}
+          onClose={() => setFinishing(null)} onRevive={(w) => newCli(w, 'shell')}
+          onDone={path => {
+            setWtsAll(current => current.filter(w => w.path !== path))
+            setWorktreeRevision(revision => revision + 1)
+            refresh()
+          }} />}
       </div>
     </div>
   )

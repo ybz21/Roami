@@ -9,12 +9,18 @@ import { dirTailName } from '../files/dir-name'
 type CleanupTarget = { path: string; branch: string; head: string }
 type Worktree = CleanupTarget & {
   isMain?: boolean; external?: boolean; directoryOnly?: boolean; locked?: boolean; prunable?: boolean
-  dirty: number; untracked: number; mergedInto?: string; sessions?: unknown[] | null
+  dirty: number; untracked: number; statusUnavailable?: boolean; mergedInto?: string; sessions?: unknown[] | null
+}
+
+export function worktreeChangeCount(w: Pick<Worktree, 'dirty' | 'untracked' | 'statusUnavailable'>) {
+  if (w.statusUnavailable || !Number.isInteger(w.dirty) || !Number.isInteger(w.untracked)) return null
+  return w.dirty + w.untracked
 }
 
 export function canCleanupMergedWorktree(w: Worktree) {
-  return Boolean(w.head && w.mergedInto && !w.isMain && !w.external && !w.directoryOnly && !w.locked && !w.prunable
-    && !w.sessions?.length && w.dirty === 0 && w.untracked === 0)
+  return Boolean(w.path && typeof w.branch === 'string' && w.head && w.mergedInto
+    && !w.isMain && !w.external && !w.directoryOnly && !w.locked && !w.prunable
+    && (w.sessions === null || w.sessions?.length === 0) && worktreeChangeCount(w) === 0)
 }
 
 const cleanupErrors: Partial<Record<string, string>> = {
@@ -26,7 +32,7 @@ const cleanupErrors: Partial<Record<string, string>> = {
   WORKTREE_BRANCH_RETAINED: 'project.cleanupBranchRetained',
 }
 
-export function useMergedWorktreeCleanup(dir: string, onDone: (removed: ReadonlySet<string>) => void) {
+export function useMergedWorktreeCleanup(dir: string | null, onDone: (removed: ReadonlySet<string>) => void) {
   const { t } = useI18n()
   const { message, modal } = AntApp.useApp()
   const node = useCurrentNodeId()
@@ -37,7 +43,7 @@ export function useMergedWorktreeCleanup(dir: string, onDone: (removed: Readonly
   }, [dir, node])
 
   return (worktrees: CleanupTarget[]) => {
-    if (confirmation.current || !worktrees.length) return
+    if (dir === null || confirmation.current || !worktrees.length) return
     const targets = worktrees.map(({ path, branch, head }) => ({ path, branch, head }))
     const name = (target: CleanupTarget) => target.branch || dirTailName(target.path)
     const dialog = modal.confirm({
@@ -88,10 +94,10 @@ export function useMergedWorktreeCleanup(dir: string, onDone: (removed: Readonly
   }
 }
 
-export function MergedWorktreeCleanupButton({ onClick }: { onClick: () => void }) {
+export function MergedWorktreeCleanupButton({ onClick, label, disabled }: { onClick: () => void; label?: string; disabled?: boolean }) {
   const { t } = useI18n()
-  return <button type="button" className="tt-act danger" onClick={onClick}>
+  return <button type="button" className="tt-act danger" onClick={onClick} disabled={disabled}>
     <TrashIcon size={14} />
-    {t('project.cleanupAll')}
+    {label ?? t('project.cleanupAll')}
   </button>
 }
