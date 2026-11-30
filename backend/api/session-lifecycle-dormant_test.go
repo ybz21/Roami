@@ -1,0 +1,192 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/ybz21/Roami/backend/ttmux"
+	"github.com/ybz21/Roami/backend/worktree"
+	"github.com/ybz21/Roami/internal/gitcontext"
+	"github.com/ybz21/Roami/internal/id"
+	"github.com/ybz21/Roami/internal/revive"
+	life "github.com/ybz21/Roami/internal/sessionlifecycle"
+	"github.com/ybz21/Roami/internal/sessionstore"
+	"github.com/ybz21/Roami/internal/tmuxruntime"
+)
+
+func TestDormantSessionClose(t *testing.T) {
+	if isolatedSessionLifecycleFixture(t) {
+		return
+	}
+	ctx := context.Background()
+	rt := runtime.New()
+	h := New(ttmux.New("roami"), "", rt.DataDir, "")
+	meta := sessmeta.New(rt.HomeDir)
+	meta.DataDir = rt.DataDir
+	repo := t.TempDir()
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
+		cmd.Env = gitcontext.ForDirectory(os.Environ())
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	git("init", "-b", "main")
+	git("-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-m", "initial")
+
+	router := gin.New()
+	router.GET("/sessions/:name/worktree-status", h.SessionWorktreeStatus)
+	router.POST("/operations", h.LifecycleAccept)
+	call := func(method, path string, body any) *httptest.ResponseRecorder {
+		t.Helper()
+		payload, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, httptest.NewRequest(method, path, bytes.NewReader(payload)))
+		return response
+	}
+	worker := life.Worker{Store: h.Lifecycle, Steps: h.lifecycleSteps}
+	for _, mode := range []string{"keep", "discard", "changed", "shared", "restored"} {
+		t.Run(mode, func(t *testing.T) {
+			name := id.New()
+			workspace, err := h.WT.Create(ctx, worktree.CreateReq{Dir: repo, Branch: "close-" + mode, Base: "main"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := meta.Put(sessmeta.Row{Session: name, InitialCwd: workspace.Path}); err != nil {
+				t.Fatal(err)
+			}
+			meta.ReconcileHostGone("tmux", "", "close-test-boot")
+			before, exists := meta.Get(name)
+			if !exists || before.DiedReason != "host-restart" || before.DiedAt == "" {
+				t.Fatalf("fixture did not enter dormancy: %+v", before)
+			}
+
+			preflight := call("GET", "/sessions/"+name+"/worktree-status", nil)
+			var status struct {
+				Data struct {
+					Path            string `json:"path"`
+					Snapshot        string `json:"snapshot"`
+					SessionIdentity string `json:"sessionIdentity"`
+				}
+			}
+			if err := json.Unmarshal(preflight.Body.Bytes(), &status); err != nil || preflight.Code != http.StatusOK ||
+				status.Data.Path != workspace.Path || status.Data.Snapshot == "" {
+				t.Fatalf("close preflight: %s", preflight.Body.String())
+			}
+			action := "discard"
+			switch mode {
+			case "keep":
+				action = "keep"
+			case "changed":
+				if err := os.WriteFile(filepath.Join(workspace.Path, "late-file"), []byte("keep this"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			case "shared":
+				if err := meta.Put(sessmeta.Row{Session: id.New(), InitialCwd: workspace.Path}); err != nil {
+					t.Fatal(err)
+				}
+				meta.ReconcileHostGone("tmux", "", "close-test-boot")
+			case "restored":
+				if _, err := revive.ReviveDormant(rt, meta, name); err != nil {
+					t.Fatal(err)
+				}
+			}
+			accepted := call("POST", "/operations", map[string]any{"kind": "close", "resourceId": name, "requestKey": "close-" + name,
+				"intent": life.Intent{Mode: action, Path: status.Data.Path, Snapshot: status.Data.Snapshot, SessionIdentity: status.Data.SessionIdentity}})
+			if accepted.Code != http.StatusAccepted {
+				t.Fatalf("close %s: HTTP %d %s", mode, accepted.Code, accepted.Body.String())
+			}
+			var response struct{ Data life.Operation }
+			if err := json.Unmarshal(accepted.Body.Bytes(), &response); err != nil {
+				t.Fatal(err)
+			}
+			if err := worker.RunOne(ctx, response.Data.ID); err != nil {
+				t.Fatal(err)
+			}
+			closed, err := h.Lifecycle.Get(response.Data.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			blocked := map[string]string{
+				"changed":  "LIFECYCLE_WORKSPACE_CHANGED",
+				"shared":   "LIFECYCLE_WORKSPACE_PROTECTED",
+				"restored": "LIFECYCLE_IDENTITY_CHANGED",
+			}[mode]
+			if blocked != "" {
+				if closed.State != "attention" || closed.ErrorCode != blocked || closed.Has("remove") {
+					t.Fatalf("stale confirmation reached cleanup: %+v", closed)
+				}
+				if _, err := os.Stat(workspace.Path); err != nil {
+					t.Fatal(err)
+				}
+				t.Logf("Cleanup blocked after %s: %s", mode, blocked)
+				return
+			}
+			if closed.State != "succeeded" || !closed.Has("stop") {
+				t.Fatalf("close did not complete: %s %s", closed.State, closed.ErrorDetail)
+			}
+			row, ok := meta.Get(name)
+			if !ok || row.DiedReason != "killed" || row.DiedAt != before.DiedAt {
+				t.Fatalf("close did not preserve session history: %+v", row)
+			}
+			for _, dormant := range meta.Dormant() {
+				if dormant.Session == name {
+					t.Fatal("closed session remained in the dormant list")
+				}
+			}
+			if _, err := revive.ReviveDormant(rt, meta, name); err == nil {
+				t.Fatal("closed session was still eligible for automatic restore")
+			}
+			_, statErr := os.Stat(workspace.Path)
+			branch := exec.Command("git", "-C", repo, "show-ref", "--verify", "--quiet", "refs/heads/"+workspace.Branch)
+			branch.Env = gitcontext.ForDirectory(os.Environ())
+			branchErr := branch.Run()
+			if mode == "discard" && (!os.IsNotExist(statErr) || branchErr == nil) {
+				t.Fatalf("discard left the worktree or branch: %v, %v", statErr, branchErr)
+			}
+			if mode == "keep" && (statErr != nil || branchErr != nil) {
+				t.Fatalf("keep removed the worktree or branch: %v, %v", statErr, branchErr)
+			}
+			t.Logf("Dormant session closed with %s; original history preserved", mode)
+		})
+	}
+}
+
+func isolatedSessionLifecycleFixture(t *testing.T) bool {
+	t.Helper()
+	if os.Getenv("ROAMI_LIFECYCLE_TEST_CHILD") == "1" {
+		return false
+	}
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("tmux is unavailable")
+	}
+	directory := t.TempDir()
+	const launcher = "../../scripts/dev/isolated-roami.sh"
+	t.Cleanup(func() {
+		if out, err := exec.Command(launcher, directory, "--stop").CombinedOutput(); err != nil {
+			t.Errorf("isolated cleanup: %v %s", err, out)
+		}
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, launcher, directory, "env", "ROAMI_LIFECYCLE_TEST_CHILD=1", os.Args[0], "-test.run=^"+t.Name()+"$", "-test.v")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("isolated fixture: %v\n%s", err, out)
+	} else {
+		t.Log(string(out))
+	}
+	return true
+}

@@ -252,12 +252,13 @@ func (a *API) SessionWorktreeStatus(c *gin.Context) {
 	}
 	ctx, cancel := wtCtx(c)
 	defer cancel()
-	identity, identityErr := a.resolveSessionIdentity(ctx, name)
+	identity, identityErr := a.resolveCloseSessionIdentity(ctx, name)
 	if identityErr != nil {
-		wtErr(c, identityErr)
+		lifecycleError(c, identityErr)
 		return
 	}
-	ann := a.WT.Annotations(ctx)[name]
+	annotations := a.WT.Annotations(ctx)
+	ann := annotations[name]
 	if ann == nil || ann.Primary == nil || !ann.Primary.Linked {
 		c.JSON(http.StatusOK, gin.H{"data": gin.H{"inWorktree": false, "sessionIdentity": identity}})
 		return
@@ -276,7 +277,7 @@ func (a *API) SessionWorktreeStatus(c *gin.Context) {
 		res["snapshot"] = snapshot
 	}
 	others := 0
-	for other, ann := range a.WT.Annotations(ctx) {
+	for other, ann := range annotations {
 		if other != name && ann.Primary != nil && ann.Primary.Worktree == hit.Worktree {
 			others++
 		}
@@ -466,7 +467,7 @@ func (a *API) SessionCloseWithWorktree(c *gin.Context) {
 	ctx, cancel := wtCtx(c)
 	defer cancel()
 	name := a.sessionTarget(c)
-	identity, err := a.resolveSessionIdentity(ctx, name)
+	identity, err := a.resolveCloseSessionIdentity(ctx, name)
 	if err != nil {
 		lifecycleError(c, err)
 		return
