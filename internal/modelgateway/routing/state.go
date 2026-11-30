@@ -16,6 +16,7 @@ import (
 type routeChannel struct {
 	RestUntil         time.Time
 	RestStatus        int
+	SharedRestUntil   time.Time
 	ExhaustedUntil    time.Time
 	Input, Output     int64
 	RecentAt          time.Time
@@ -44,8 +45,11 @@ type routeTarget struct {
 }
 
 func openRouterFreeLimitScope(source catalog.ModelSource) string {
+	if source.APIKey == "" {
+		return "/openrouter-free/unkeyed/" + source.ID
+	}
 	key := sha256.Sum256([]byte(source.APIKey))
-	return "/openrouter-free/" + source.ID + "/" + hex.EncodeToString(key[:])
+	return "/openrouter-free/" + hex.EncodeToString(key[:])
 }
 
 func channelCooldownID(channelID, scope string) string {
@@ -65,11 +69,18 @@ func (s *Selector) targetChannel(target routeTarget, now time.Time) routeChannel
 		channel.RestUntil, channel.RestStatus, channel.ExhaustedUntil = local.RestUntil, local.RestStatus, local.ExhaustedUntil
 		local.Touched = now
 	}
-	if limit := s.channels[target.LimitScope]; limit != nil && limit.RestUntil.After(channel.RestUntil) {
-		channel.RestUntil, channel.RestStatus = limit.RestUntil, limit.RestStatus
+	if limit := s.channels[target.LimitScope]; limit != nil {
+		channel.SharedRestUntil = limit.RestUntil
 		limit.Touched = now
 	}
 	return channel
+}
+
+func (c routeChannel) cooldownUntil() time.Time {
+	if c.SharedRestUntil.After(c.RestUntil) {
+		return c.SharedRestUntil
+	}
+	return c.RestUntil
 }
 
 func (s *Selector) channel(id string, now time.Time) *routeChannel {
@@ -150,7 +161,7 @@ func quotaUrgency(quota routingQuota, now time.Time) float64 {
 	return result
 }
 func availableTarget(target routeTarget, now time.Time) bool {
-	return !target.Channel.RestUntil.After(now) && !target.Channel.ExhaustedUntil.After(now) && (target.Quota.Remaining == nil || *target.Quota.Remaining > 0)
+	return !target.Channel.cooldownUntil().After(now) && !target.Channel.ExhaustedUntil.After(now) && (target.Quota.Remaining == nil || *target.Quota.Remaining > 0)
 }
 func rankRouteTargets(strategy string, targets []routeTarget, now time.Time, memory *routeMemory) []routeTarget {
 	result := append([]routeTarget(nil), targets...)
