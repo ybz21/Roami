@@ -35,6 +35,7 @@ type ClaudeModelSelection struct {
 type claudeModelSelection struct {
 	Spec         ModelSelectionSpec `json:"spec"`
 	Target       claudePickerModel  `json:"target"`
+	Current      claudePickerModel  `json:"current"`
 	Anchor       claudeModelAnchor  `json:"anchor"`
 	SettingsHash string             `json:"settingsSha256"`
 	CompletedKey string             `json:"completedLaunchKey"`
@@ -161,12 +162,12 @@ func (s Service) SelectClaudeModel(ctx context.Context, spec ModelSelectionSpec)
 		}
 		anchor, anchorOK := claudeModelCheckpoint(state.Binding)
 		settings := readClaudeModelSettings(state.Binding)
-		target, resolveErr := s.claudePickerTarget(ctx, spec.Model, settings, spec.AllowMetered)
+		target, current, resolveErr := s.claudePickerTargets(ctx, spec.Model, spec.ExpectedModel, settings, spec.AllowMetered)
 		if resolveErr != nil || !anchorOK || settings == nil {
 			stateUnlock()
 			return ClaudeModelSelection{}, claudePickerTargetUnconfirmed
 		}
-		state.ModelSelection = &claudeModelSelection{Spec: spec, Target: target, Anchor: anchor, SettingsHash: claudeSettingsHash(settings), CompletedKey: state.CompletedKey, TurnID: state.TurnID}
+		state.ModelSelection = &claudeModelSelection{Spec: spec, Target: target, Current: current, Anchor: anchor, SettingsHash: claudeSettingsHash(settings), CompletedKey: state.CompletedKey, TurnID: state.TurnID}
 		if err = writeJSON(statePath, state); err != nil {
 			stateUnlock()
 			return ClaudeModelSelection{}, err
@@ -177,6 +178,7 @@ func (s Service) SelectClaudeModel(ctx context.Context, spec ModelSelectionSpec)
 	}
 	intent := *state.ModelSelection
 	knownBinding := state.Binding
+	previousModels := []string{state.configuredModel(), state.claudeTranscriptModel(), intent.Current.Display, intent.Current.NativeID}
 	stateUnlock()
 
 	var resume *claudeModelAnchor
@@ -184,10 +186,10 @@ func (s Service) SelectClaudeModel(ctx context.Context, spec ModelSelectionSpec)
 		resume = &intent.Anchor
 	}
 	actionErr := s.operateClaudePicker(ctx, knownBinding, intent.Target, resume)
-	if actionErr == nil {
+	if !errors.Is(actionErr, claudePickerNotOpened) {
 		wait, cancel := context.WithTimeout(ctx, 2*time.Second)
-		defer cancel()
-		waitForClaudeModelProof(wait, knownBinding, intent)
+		waitForClaudeModelProof(wait, knownBinding, intent, previousModels)
+		cancel()
 	}
 	stateUnlock, err = lock(stateLockPath)
 	if err != nil {
@@ -213,7 +215,7 @@ func (s Service) SelectClaudeModel(ctx context.Context, spec ModelSelectionSpec)
 	proof, proven := claudeSessionModelProof(state.Binding, intent.Anchor, []string{intent.Target.Display, intent.Target.NativeID})
 	if !proven {
 		appendix := claudeModelAppend(state.Binding, intent.Anchor)
-		command, unchanged := claudeUnchangedModelProof(appendix, state.Binding, state.configuredModel())
+		command, unchanged := claudeUnchangedModelProof(appendix, state.Binding, previousModels...)
 		if !unchanged {
 			return ClaudeModelSelection{}, fmt.Errorf("SESSION_MODEL_SELECTION_UNCONFIRMED")
 		}
@@ -245,11 +247,14 @@ func clearUnchangedModelSelection(path string, state sessionLifecycle, spec Mode
 	return claudePickerTargetUnconfirmed
 }
 
-func waitForClaudeModelProof(ctx context.Context, binding SessionBinding, intent claudeModelSelection) {
+func waitForClaudeModelProof(ctx context.Context, binding SessionBinding, intent claudeModelSelection, previousModels []string) {
 	tick := time.NewTicker(80 * time.Millisecond)
 	defer tick.Stop()
 	for {
-		if _, ok := claudeSessionModelProof(binding, intent.Anchor, []string{intent.Target.Display, intent.Target.NativeID}); ok && sessionProcessesStopped(binding) {
+		appendix := claudeModelAppend(binding, intent.Anchor)
+		_, selected := claudeSessionModelSuffix(appendix, binding, []string{intent.Target.Display, intent.Target.NativeID})
+		_, unchanged := claudeUnchangedModelProof(appendix, binding, previousModels...)
+		if (selected || unchanged) && sessionProcessesStopped(binding) {
 			return
 		}
 		select {
