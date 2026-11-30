@@ -4,8 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/tls"
-	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -37,7 +35,8 @@ func connectAPI(server string) (*apiConnection, error) {
 	if server == "" {
 		server = os.Getenv("ROAMI_SERVER")
 	}
-	if server == "" {
+	inferred := server == ""
+	if inferred {
 		// Reading CLI connection settings must not create or rewrite config.yaml.
 		content, err := os.ReadFile(config.ResolvePath())
 		if err != nil {
@@ -47,37 +46,33 @@ func connectAPI(server string) (*apiConnection, error) {
 		if err != nil {
 			return nil, err
 		}
-		host := conf.Web.Bind
-		host = strings.Replace(host, "0.0.0.0", "127.0.0.1", 1)
-		if strings.HasPrefix(host, ":") {
-			host = "127.0.0.1" + host
+		local, err := localWebOrigin(conf.Web.Bind, conf.Web.TLS)
+		if err != nil {
+			return nil, err
 		}
-		if host == "" {
-			host = "127.0.0.1:13579"
-		}
-		scheme := "http"
-		if conf.Web.TLS {
-			scheme = "https"
-		}
-		server = scheme + "://" + host
+		server = local.String()
 	}
 	u, err := url.Parse(server)
 	if err != nil || u.Host == "" || u.User != nil || (u.Scheme != "https" && u.Scheme != "http") || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
 		return nil, fmt.Errorf("无效服务地址")
 	}
 	u.Path = ""
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	caPath := filepath.Join(dataDir(), "tls", "ca-cert.pem")
+	loopback := isLoopbackWebHost(u.Hostname())
+	if loopback {
+		caPath = webTLSCAPath(webTLSCertPath(""))
+	}
+	transport.TLSClientConfig = webClientTLSConfig(caPath)
+	if inferred && loopback {
+		if err := upgradeLocalWebOrigin(u, transport); err != nil {
+			transport.CloseIdleConnections()
+			return nil, fmt.Errorf("连接失败（先运行 roami server）: %w", err)
+		}
+	}
 	origin := strings.TrimRight(u.String(), "/")
 	jar, _ := cookiejar.New(nil)
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	roots, _ := x509.SystemCertPool()
-	if roots == nil {
-		roots = x509.NewCertPool()
-	}
-	if ca, e := os.ReadFile(filepath.Join(dataDir(), "tls", "ca-cert.pem")); e == nil {
-		roots.AppendCertsFromPEM(ca)
-	}
-	transport.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
-	client := &http.Client{Timeout: 30 * time.Second, Jar: jar, Transport: transport, CheckRedirect: func(req *http.Request, via []*http.Request) error { return http.ErrUseLastResponse }}
+	client := &http.Client{Timeout: 30 * time.Second, Jar: jar, Transport: transport, CheckRedirect: stopAtWebRedirect}
 	path := filepath.Join(config.Home(), "credentials", url.QueryEscape(origin)+".json")
 	var saved savedCookie
 	if b, e := os.ReadFile(path); e == nil {

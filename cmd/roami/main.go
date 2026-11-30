@@ -120,10 +120,10 @@ func main() {
 
 	// TLS：配置 web.tls 或 -tls 真值开启。证书缺失则就地生成自签证书（SAN 覆盖本机 IP + 配置的 tls_san）。
 	tlsOn := conf.Web.TLS || *tlsFlag
-	certPath := firstNonEmpty(*tlsCertFlag, envOr("ROAM_WEB_TLS_CERT", envOr("TTMUX_WEB_TLS_CERT", "")), filepath.Join(dataDir(), "tls", "cert.pem"))
+	certPath := webTLSCertPath(*tlsCertFlag)
 	keyPath := firstNonEmpty(*tlsKeyFlag, envOr("ROAM_WEB_TLS_KEY", envOr("TTMUX_WEB_TLS_KEY", "")), filepath.Join(dataDir(), "tls", "key.pem"))
 	// 「下载证书」端点下发的是根 CA（手机装它），而非服务器叶子证书。
-	caCertPath := filepath.Join(filepath.Dir(certPath), "ca-cert.pem")
+	caCertPath := webTLSCAPath(certPath)
 	scheme := "http"
 	if tlsOn {
 		scheme = "https"
@@ -221,11 +221,13 @@ func main() {
 	}
 
 	defer server.Close(r)
+	tlsErrors := &tlsHandshakeLog{sink: log.Default(), window: 30 * time.Second}
 	// 退出时回收本进程拉起的 Chrome（含其子进程组），避免泄漏孤儿进程
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
 	go func() {
 		<-sig
+		tlsErrors.stopSummarizing()
 		server.Close(r)
 		stopLogCleanup()
 		stopBrowserRecovery()
@@ -246,7 +248,7 @@ func main() {
 		// 不用 r.RunTLS：它只认 TLS 握手，地址栏少打个 s 就是一句
 		// "Client sent an HTTP request to an HTTPS server."（HTTP 400），
 		// 用户看不出该怎么办。见 tlsredirect.go。
-		if err := serveTLSWithRedirect(r, bind, certPath, keyPath); err != nil {
+		if err := serveTLSWithRedirect(r, bind, certPath, keyPath, tlsErrors); err != nil {
 			log.Fatal(err)
 		}
 		return

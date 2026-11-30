@@ -28,8 +28,10 @@ Relevant settings (env vars, also accepted as flags):
 | `TTMUX_WEB_TLS_SAN=host1,host2` | — | Extra SAN entries (IPs or domains) baked into the cert |
 | `TTMUX_WEB_TLS_CERT` / `_KEY` | `-tls-cert` / `-tls-key` | Use your own cert/key instead of self-signed |
 
-- The self-signed cert is written to `<data>/tls/{cert,key}.pem`
-  (`<data>` = `$TTMUX_DATA` or `~/.local/share/ttmux`). Delete it to regenerate.
+- By default Roami writes `cert.pem`, `key.pem`, and `ca-cert.pem` under
+  `<data>/tls/`. Use the running service's resolved data directory, including
+  overrides such as `ROAMI_DATA` or `storage.data_dir`. The default data directory
+  is the Roami home, normally `~/.roami`.
 - Its SAN auto-includes `localhost`, `127.0.0.1`, `::1`, and every non-loopback
   local IP. **Add the public IP / domain you reach it by via `TTMUX_WEB_TLS_SAN`**,
   otherwise the browser shows an extra "name mismatch" warning.
@@ -135,15 +137,56 @@ Access `https://roami.example.com` — real cert, zero warnings, secure context.
 
 ## Verify
 
+For the generated CA, set `tls_dir` below to the directory containing the
+server's active certificate. This is normally `<data>/tls/`. When `-tls-cert`
+or `ROAMI_WEB_TLS_CERT` (also `ROAM_WEB_TLS_CERT` or `TTMUX_WEB_TLS_CERT`) sets
+the certificate path, use that file's directory. For a custom chain, use its
+issuing CA bundle.
+
+When the service sets a custom certificate, give the local API CLI and
+`roami agent installed-status` the same certificate path via
+`ROAMI_WEB_TLS_CERT`. They read `ca-cert.pem` from that directory. If the
+service uses a different bind address from the config file, set `--server`
+for API commands and align the readiness probe's `web.bind` with the service.
+For an inferred loopback address, the API CLI checks for the service's HTTPS
+redirect to the same address and port before loading credentials.
+
 ```bash
-# locally on the Roami host
-curl -sk -o /dev/null -w "%{http_code}\n" https://127.0.0.1:13579/      # 200
-# through frp
-curl -sk -o /dev/null -w "%{http_code}\n" https://<public-host>:13579/  # 200
+# Option A, locally on the Roami host
+tls_dir=/path/to/running-service-certificate-directory
+curl --cacert "$tls_dir/ca-cert.pem" https://127.0.0.1:13579/
+# Option A, through frp, with a copy of the Roami CA and a host covered by the leaf certificate
+curl --cacert ./roami-ca.pem https://roami.example.com:13579/
+# Option B, through the public HTTPS entry
+curl https://roami.example.com/
 ```
 
-`-k` skips cert validation. With Option A the cert stays self-signed (expected
-warning); with Option B it validates cleanly.
+For `remote error: tls: unknown certificate`, check the connecting client's
+trust store and whether its URL host is in the server certificate's SAN. With
+TCP passthrough, a client beyond frp can send this TLS alert even when the
+backend sees a loopback peer. An established frp socket shows a TCP connection.
+To trace a recurrence, match the timestamp and peer port in Roami's journal to
+the connecting process's logs or a concurrent `ss -tnp` capture. Failed sockets
+can disappear before a later snapshot. Roami logs the first loopback alert and
+summarizes repeats after 30 seconds or when shutdown begins. The summary includes
+the count and the last peer's port and timestamp. EOF, other TLS errors and
+alerts from non-loopback peers are logged individually.
+
+On a recurrence, follow the existing journal and inspect sockets in separate terminals:
+
+```bash
+journalctl --user -u roami.service -n 0 -f -o short-iso-precise \
+  -g 'http: TLS handshake error (from|summary)'
+ss -Htnp '( dport = :13579 )'
+```
+
+Match the alert time and source port to a contemporaneous socket's source
+address, port, PID and process name. A short-lived socket can close between
+snapshots. Where an authorized TCP connect tracer is already available, record
+the same fields for the backend port (for example `tcpconnect-bpfcc -L -P 13579`).
+A frpc/frpp match identifies the backend hop. Use the corresponding proxy
+connection or downstream client's certificate error to identify who rejected
+the certificate.
 
 ---
 
@@ -278,8 +321,9 @@ Roami 后端可自带 HTTPS，证书缺失时自动生成自签证书。相关�
 | `TTMUX_WEB_TLS_SAN=host1,host2` | — | 额外写入证书 SAN 的 IP 或域名 |
 | `TTMUX_WEB_TLS_CERT` / `_KEY` | `-tls-cert` / `-tls-key` | 用你自己的证书/私钥，替代自签 |
 
-- 自签证书写到 `<data>/tls/{cert,key}.pem`（`<data>` = `$TTMUX_DATA` 或
-  `~/.local/share/ttmux`）。删掉即可重新生成。
+- Roami 默认将 `cert.pem`、`key.pem` 和 `ca-cert.pem` 写入 `<data>/tls/`。
+  `<data>` 取当前服务解析后的数据目录，包含 `ROAMI_DATA` 或 `storage.data_dir`
+  等配置覆盖。默认使用 Roami 主目录，通常为 `~/.roami`。
 - SAN 自动包含 `localhost`、`127.0.0.1`、`::1` 与本机所有非回环 IP。**务必把你实际访问
   用的公网 IP / 域名加进 `TTMUX_WEB_TLS_SAN`**，否则浏览器会多报一条「域名不匹配」。
 - `start.sh`从 `.env` 读取这些，并默认开启 TLS。
@@ -375,14 +419,47 @@ remote_port = 13579
 
 ## 验证
 
+使用 Roami 生成的 CA 时，将下方的 `tls_dir` 设为当前服务证书所在目录，通常为
+`<data>/tls/`。若通过 `-tls-cert` 或 `ROAMI_WEB_TLS_CERT`（也兼容
+`ROAM_WEB_TLS_CERT` 和 `TTMUX_WEB_TLS_CERT`）指定了证书路径，取该文件所在目录。
+自备证书链请使用对应的签发 CA 证书包。
+
+服务使用自定义证书时，让本机 API CLI 和 `roami agent installed-status` 也通过
+`ROAMI_WEB_TLS_CERT` 使用同一个证书路径，两者从该目录读取 `ca-cert.pem`。
+如果服务实际监听地址与配置文件不同，API 命令可用 `--server` 指定地址，并使安装探测
+读取的 `web.bind` 与服务一致。API CLI 自动推断回环地址时，会在载入凭据前检查同一
+地址的 HTTPS 跳转。
+
 ```bash
-# 在 Roami 所在机器本地
-curl -sk -o /dev/null -w "%{http_code}\n" https://127.0.0.1:13579/      # 200
-# 经 frp
-curl -sk -o /dev/null -w "%{http_code}\n" https://<公网地址>:13579/      # 200
+# 方案 A，在 Roami 所在机器本地
+tls_dir=/path/to/running-service-certificate-directory
+curl --cacert "$tls_dir/ca-cert.pem" https://127.0.0.1:13579/
+# 方案 A，经 frp，使用复制到客户端的 Roami 根 CA，域名须在叶子证书 SAN 中
+curl --cacert ./roami-ca.pem https://roami.example.com:13579/
+# 方案 B，经公网 HTTPS 入口
+curl https://roami.example.com/
 ```
 
-`-k` 跳过证书校验。方案 A 证书仍是自签（告警属预期）；方案 B 可正常校验通过。
+遇到 `remote error: tls: unknown certificate`，检查发起连接的客户端是否信任签发 CA，
+以及访问地址是否在服务端证书 SAN 中。TCP 透传时，frp 后的客户端也可能发出该 TLS
+告警，即使后端看到的对端是回环地址。frp 的 ESTABLISHED 套接字只能证明 TCP 连接已建立。
+复现时可用 Roami journal 的时间和对端端口关联客户端日志，或与同一时段的 `ss -tnp`
+快照核对。失败的套接字可能已在后续检查前退出。Roami 立即记录首条回环告警，30 秒后或
+开始停服时汇总重复次数，并保留最后一条的对端端口和发生时间。EOF、其他 TLS 错误以及
+非回环对端的告警都逐条记录。
+
+复现时，在两个终端分别跟踪已有日志的精确时间和查看 socket：
+
+```bash
+journalctl --user -u roami.service -n 0 -f -o short-iso-precise \
+  -g 'http: TLS handshake error (from|summary)'
+ss -Htnp '( dport = :13579 )'
+```
+
+按告警时间和源端口匹配同一时刻的 socket 源地址、端口、PID 和进程名。短连接可能在
+两次快照之间关闭。若机器已授权 TCP 连接跟踪，可限定后端端口记录同样的元数据，例如
+`tcpconnect-bpfcc -L -P 13579`。匹配到 frpc/frpp 时，定位到的是通往 Roami 的代理
+连接。还需要对应的代理连接记录或下游客户端证书错误，才能确定实际拒绝方。
 
 ---
 

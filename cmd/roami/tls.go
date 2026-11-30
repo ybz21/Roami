@@ -18,6 +18,16 @@ import (
 	"time"
 )
 
+func webTLSCertPath(explicit string) string {
+	return firstNonEmpty(explicit,
+		os.Getenv("ROAM_WEB_TLS_CERT"), os.Getenv("ROAMI_WEB_TLS_CERT"), os.Getenv("TTMUX_WEB_TLS_CERT"),
+		filepath.Join(dataDir(), "tls", "cert.pem"))
+}
+
+func webTLSCAPath(certPath string) string {
+	return filepath.Join(filepath.Dir(certPath), "ca-cert.pem")
+}
+
 // ensureSelfSignedCert 在 cert/key 任一缺失时生成「根 CA + 叶子服务器证书」两张。
 //   - ca-cert.pem（IsCA）：供手机/电脑安装为「受信任证书」。安卓走「CA 证书」安装路径，不要私钥。
 //   - cert.pem（叶子, CA:FALSE, 由 CA 签发, 带 SAN）+ ca-cert.pem 合成链：服务器实际呈现给浏览器。

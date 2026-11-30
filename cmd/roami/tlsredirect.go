@@ -85,7 +85,7 @@ func (l *chanListener) put(c net.Conn) {
 }
 
 // serveTLSWithRedirect 在 bind 上同时提供 HTTPS 服务与「明文 → HTTPS」跳转。
-func serveTLSWithRedirect(h http.Handler, bind, certPath, keyPath string) error {
+func serveTLSWithRedirect(h http.Handler, bind, certPath, keyPath string, diagnostics *tlsHandshakeLog) error {
 	cert, err := tls.LoadX509KeyPair(certPath, keyPath)
 	if err != nil {
 		return err
@@ -94,7 +94,15 @@ func serveTLSWithRedirect(h http.Handler, bind, certPath, keyPath string) error 
 	if err != nil {
 		return err
 	}
+	return serveTLSListenerWithRedirect(ln, &http.Server{
+		Handler:   h,
+		TLSConfig: &tls.Config{Certificates: []tls.Certificate{cert}},
+	}, diagnostics)
+}
+
+func serveTLSListenerWithRedirect(ln net.Listener, srv *http.Server, diagnostics *tlsHandshakeLog) error {
 	defer ln.Close()
+	srv.ErrorLog = log.New(diagnostics, "", 0)
 
 	tlsLn := newChanListener(ln.Addr())
 	plainLn := newChanListener(ln.Addr())
@@ -110,10 +118,6 @@ func serveTLSWithRedirect(h http.Handler, bind, certPath, keyPath string) error 
 		}).Serve(plainLn)
 	}()
 
-	srv := &http.Server{
-		Handler:   h,
-		TLSConfig: &tls.Config{Certificates: []tls.Certificate{cert}},
-	}
 	go func() {
 		for {
 			c, err := ln.Accept()
@@ -125,7 +129,10 @@ func serveTLSWithRedirect(h http.Handler, bind, certPath, keyPath string) error 
 			go classify(c, tlsLn, plainLn)
 		}
 	}()
-	return srv.ServeTLS(tlsLn, "", "")
+	err := srv.ServeTLS(tlsLn, "", "")
+	// Flush before main can exit on a listener error.
+	diagnostics.stopSummarizing()
+	return err
 }
 
 // classify 偷看第一个字节，决定这条连接归谁。
