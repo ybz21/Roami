@@ -252,6 +252,11 @@ func claudeEmptyPrompt(screen string) bool {
 	return index >= 0 && text == ""
 }
 
+func claudeContinuationInputReady(styled string) bool {
+	screen := claudePickerStyle.ReplaceAllString(styled, "")
+	return claudeEmptyPrompt(screen) || claudeRouteRetryPrompt(styled)
+}
+
 func claudePickerPrompt(screen string) (int, string) {
 	lines := strings.Split(screen, "\n")
 	for index := len(lines) - 1; index >= 0; index-- {

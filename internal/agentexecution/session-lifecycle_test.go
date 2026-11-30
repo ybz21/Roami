@@ -34,6 +34,7 @@ root=` + quote(s.Runtime.DataDir) + `
 case "$1" in
  list-sessions) printf '$1\t1792200000\t2026-1017-0900-0001\tlabel\n' ;;
  list-panes|display-message) cat "$root/identity" ;;
+ capture-pane) if test -f "$root/screen"; then cat "$root/screen"; else printf '%s\n' '────' '❯' '────'; fi ;;
  load-buffer) cat > "$root/prompt" ;;
  paste-buffer) printf 'submitted\n' >> "$root/submits"; test ! -f "$root/fail-submit" ;;
  send-keys|delete-buffer) exit 0 ;;

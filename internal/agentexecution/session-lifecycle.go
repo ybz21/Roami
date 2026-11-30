@@ -516,6 +516,20 @@ func (s Service) continueSession(ctx context.Context, spec Spec) (Status, error)
 	if err = ctx.Err(); err != nil {
 		return Status{}, err
 	}
+	rt := s.Runtime
+	rt.Context = ctx
+	if spec.Executor == "claude" && spec.PreparedFrom != "" {
+		var releaseInput func()
+		rt, releaseInput, err = rt.ExclusivePaneInput(binding.Name, binding.Pane)
+		if err != nil {
+			return Status{}, err
+		}
+		defer releaseInput()
+		screen, err := rt.TmuxOutput("capture-pane", "-p", "-e", "-t", binding.Pane)
+		if err != nil || !claudeContinuationInputReady(screen) {
+			return Status{}, fmt.Errorf("SESSION_NOT_IDLE")
+		}
+	}
 	if err = writeJSON(filepath.Join(dir, "spec.json"), spec); err != nil {
 		return Status{}, err
 	}
@@ -543,8 +557,6 @@ func (s Service) continueSession(ctx context.Context, spec Spec) (Status, error)
 		stateUnlock = func() {}
 		return s.Status(spec.Key)
 	}
-	rt := s.Runtime
-	rt.Context = ctx
 	if err = rt.SendPromptSubmit(binding.Pane, sessionPrompt(dir, spec)); err != nil {
 		return Status{}, fmt.Errorf("SESSION_SUBMISSION_UNKNOWN")
 	}
