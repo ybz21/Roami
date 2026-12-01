@@ -73,7 +73,7 @@ func TestPreparedInteractivePreservesArgumentsAndInstance(t *testing.T) {
 		}
 	}
 	joined := strings.Join(notify.Notify, "\n")
-	for _, expected := range []string{"--home\n" + root, "--data-dir\n" + root, "--database-dir\n" + filepath.Join(root, "database"), "--tmux-bin\n" + rt.TmuxBin} {
+	for _, expected := range []string{"--home\n" + root, "--data-dir\n" + root, "--database-dir\n" + filepath.Join(root, "database")} {
 		if !strings.Contains(joined, expected) {
 			t.Fatalf("missing instance routing: %q", notify.Notify)
 		}

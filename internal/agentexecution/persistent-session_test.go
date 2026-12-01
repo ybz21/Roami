@@ -6,19 +6,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/ybz21/Roami/internal/memguard"
 )
 
 func TestPersistentSessionsRetainContextUntilExplicitClosure(t *testing.T) {
 	if _, err := exec.LookPath("uv"); err != nil {
 		t.Skip("uv required")
-	}
-	if _, err := exec.LookPath("tmux"); err != nil {
-		t.Skip("tmux required")
-	}
-	if _, _, err := memguard.ScopeProcesses(os.Getpid()); err != nil {
-		t.Skip("process proof requires a pane scope")
 	}
 	repository, err := filepath.Abs("../..")
 	if err != nil {
@@ -30,7 +22,7 @@ func TestPersistentSessionsRetainContextUntilExplicitClosure(t *testing.T) {
 	}
 	root := t.TempDir()
 	binary := filepath.Join(root, "roami")
-	build := exec.Command("go", "build", "-o", binary, "./cmd/roami")
+	build := exec.Command("go", "build", "-o", root+string(os.PathSeparator), "./cmd/roami", "./cmd/roami-term")
 	build.Dir = repository
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build: %v %s", err, output)

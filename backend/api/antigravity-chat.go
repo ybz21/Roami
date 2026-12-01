@@ -44,11 +44,7 @@ func (a *API) currentAntigravityPane(ctx context.Context, name string) antigravi
 		}
 		return antigravityPane{nativeSessionIdentity(state.HostInstanceID, state.SessionID), state.ActivePaneID, state.PID}
 	}
-	out, err := a.TT.RunCtx(ctx, "list-panes", "-t", "="+name+":", "-F", sessionPaneFormat)
-	if err != nil {
-		return antigravityPane{}
-	}
-	return activeAntigravityPanes(parseSessionPanes(string(out)))[name]
+	return antigravityPane{}
 }
 
 func (a *API) paneAntigravityConversation(pane antigravityPane) (agentstartup.AntigravityConversation, bool) {

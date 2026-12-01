@@ -7,11 +7,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"testing"
 	"time"
 
@@ -20,89 +17,6 @@ import (
 	"github.com/ybz21/Roami/internal/sessionbackend"
 	"github.com/ybz21/Roami/internal/sessionhost"
 )
-
-func TestParsePanesGroupsByActiveWindowOnly(t *testing.T) {
-	// 两个窗口：window0 有 2 个 pane（第二个是 active），window1 有 1 个 pane。
-	// 期望只返回 window0 那一组，panesInWindow=2。
-	raw := strings.Join([]string{
-		"%1\t0\t0\t0\t80\t24\t/home/a\tbash\t@0",
-		"%2\t1\t80\t0\t80\t24\t/home/b\tvim\t@0",
-		"%3\t0\t0\t0\t160\t24\t/home/c\tclaude\t@1",
-	}, "\n")
-	panes, window := parsePanes(raw)
-	if window != "@0" {
-		t.Fatalf("expected active window @0, got %q", window)
-	}
-	if len(panes) != 2 {
-		t.Fatalf("expected 2 panes in active window, got %d", len(panes))
-	}
-	for _, p := range panes {
-		if p.PanesInWindow != 2 {
-			t.Fatalf("expected panesInWindow=2, got %d", p.PanesInWindow)
-		}
-	}
-	if panes[1].PaneID != "%2" || panes[1].Cwd != "/home/b" || panes[1].Cmd != "vim" {
-		t.Fatalf("unexpected active pane fields: %+v", panes[1])
-	}
-	if panes[1].Left != 80 || panes[1].Width != 80 {
-		t.Fatalf("unexpected geometry: %+v", panes[1])
-	}
-}
-
-func TestParsePanesLastPaneInWindow(t *testing.T) {
-	panes, _ := parsePanes("%1\t1\t0\t0\t80\t24\t/home/a\tbash\t@0")
-	if len(panes) != 1 || panes[0].PanesInWindow != 1 {
-		t.Fatalf("expected a single pane with panesInWindow=1, got %+v", panes)
-	}
-}
-
-func TestParsePanesEmptyAndMalformed(t *testing.T) {
-	if panes, window := parsePanes(""); panes != nil || window != "" {
-		t.Fatalf("expected nil/empty for blank input, got %+v %q", panes, window)
-	}
-	// 少一个字段的行应该被跳过，不 panic、不产生半条记录
-	panes, _ := parsePanes("%1\t1\t0\t0\t80\t24\t/home/a\tbash")
-	if len(panes) != 0 {
-		t.Fatalf("expected malformed row to be skipped, got %+v", panes)
-	}
-}
-
-// ── 真实 tmux 集成测试：结构化关闭只删目标 pane，不影响同窗口其它 pane ──
-//
-// pane.go 里的 tmux 调用走 tmuxBinary()（TMUX_BIN 可覆盖），这里同 worktree_e2e_test.go
-// 的 e2eSetup 手法：用一个转发 `-L <隔离socket>` 的 wrapper 脚本当 TMUX_BIN，
-// 测试只碰这个专属 socket，不影响开发机上任何真实会话。
-//
-// 会话名故意用 id.Valid() 认得的格式（YYYY-MMDD-HHMM-xxxx），让 a.sessionTarget 走
-// resolveSession 里「已经是合法 id，直接返回」的分支，不需要真的起一个 ttmux CLI/TT client。
-func paneE2ESetup(t *testing.T) (*gin.Engine, string) {
-	t.Helper()
-	if _, err := exec.LookPath("tmux"); err != nil {
-		t.Skip("tmux not available")
-	}
-	tmp := t.TempDir()
-	// 显式 socket 路径（-S）而不是共享命名空间的 -L <name>：每个测试的 t.TempDir() 天然
-	// 互不相同，避免同名 socket 在测试间残留/复用导致「server exited unexpectedly」。
-	sock := filepath.Join(tmp, "tmux.sock")
-	wrapper := filepath.Join(tmp, "tmux-wrapper")
-	if err := os.WriteFile(wrapper, []byte("#!/bin/sh\nexec tmux -S "+sock+" \"$@\"\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("TMUX_BIN", wrapper)
-	t.Cleanup(func() { _ = exec.Command("tmux", "-S", sock, "kill-server").Run() })
-
-	name := "2026-0101-0000-tabc"
-	if out, err := exec.Command(wrapper, "new-session", "-d", "-s", name, "-x", "80", "-y", "24").CombinedOutput(); err != nil {
-		t.Fatalf("new-session: %v\n%s", err, out)
-	}
-
-	gin.SetMode(gin.TestMode)
-	h := &API{}
-	r := gin.New()
-	r.GET("/sessions/:name/panes/active", h.ActivePane)
-	r.POST("/sessions/:name/panes/:paneId/close", h.ClosePane)
-	return r, name
-}
 
 func doJSON(t *testing.T, r *gin.Engine, method, path string) (int, map[string]any) {
 	t.Helper()
@@ -116,79 +30,6 @@ func doJSON(t *testing.T, r *gin.Engine, method, path string) (int, map[string]a
 		}
 	}
 	return w.Code, body
-}
-
-func TestActivePaneReturnsGeometryAndImpactCount(t *testing.T) {
-	r, name := paneE2ESetup(t)
-	wrapper := os.Getenv("TMUX_BIN")
-	run := func(args ...string) {
-		if out, err := exec.Command(wrapper, args...).CombinedOutput(); err != nil {
-			t.Fatalf("tmux %v: %v\n%s", args, err, out)
-		}
-	}
-	run("split-window", "-t", name, "-h")
-	run("select-pane", "-t", name+".0")
-
-	code, body := doJSON(t, r, http.MethodGet, "/sessions/"+name+"/panes/active")
-	if code != http.StatusOK {
-		t.Fatalf("expected 200, got %d body=%v", code, body)
-	}
-	data := body["data"].(map[string]any)
-	if data["panesInWindow"].(float64) != 2 {
-		t.Fatalf("expected panesInWindow=2 (split into two), got %v", data["panesInWindow"])
-	}
-	if data["paneId"].(string) == "" {
-		t.Fatalf("expected a non-empty paneId, got %+v", data)
-	}
-}
-
-func TestClosePaneRemovesOnlyTargetAndVerifies(t *testing.T) {
-	r, name := paneE2ESetup(t)
-	wrapper := os.Getenv("TMUX_BIN")
-	run := func(args ...string) string {
-		out, err := exec.Command(wrapper, args...).CombinedOutput()
-		if err != nil {
-			t.Fatalf("tmux %v: %v\n%s", args, err, out)
-		}
-		return strings.TrimSpace(string(out))
-	}
-	run("split-window", "-t", name, "-h")
-	run("select-pane", "-t", name+".0")
-
-	_, body := doJSON(t, r, http.MethodGet, "/sessions/"+name+"/panes/active")
-	target := body["data"].(map[string]any)["paneId"].(string)
-
-	code, closeBody := doJSON(t, r, http.MethodPost, "/sessions/"+name+"/panes/"+url.PathEscape(target)+"/close")
-	if code != http.StatusOK {
-		t.Fatalf("expected close to succeed, got %d body=%v", code, closeBody)
-	}
-
-	remaining := run("list-panes", "-t", name, "-F", "#{pane_id}")
-	if strings.Contains(remaining, target) {
-		t.Fatalf("target pane %s still listed after close: %s", target, remaining)
-	}
-	if remaining == "" {
-		t.Fatalf("expected the other split pane to survive, session has no panes left")
-	}
-}
-
-func TestClosePaneRejectsBadPaneID(t *testing.T) {
-	r, name := paneE2ESetup(t)
-	code, body := doJSON(t, r, http.MethodPost, "/sessions/"+name+"/panes/not-a-pane-id/close")
-	if code != http.StatusBadRequest {
-		t.Fatalf("expected 400 for malformed pane id, got %d body=%v", code, body)
-	}
-}
-
-func TestClosePaneOfLastPaneEndsSessionAndStillReportsSuccess(t *testing.T) {
-	r, name := paneE2ESetup(t)
-	_, body := doJSON(t, r, http.MethodGet, "/sessions/"+name+"/panes/active")
-	target := body["data"].(map[string]any)["paneId"].(string)
-
-	code, closeBody := doJSON(t, r, http.MethodPost, "/sessions/"+name+"/panes/"+url.PathEscape(target)+"/close")
-	if code != http.StatusOK {
-		t.Fatalf("closing the last pane (killing the whole session) should still report success, got %d body=%v", code, closeBody)
-	}
 }
 
 func TestNativeTerminalActionAndWindowsAPI(t *testing.T) {
@@ -299,6 +140,11 @@ func TestNativeTerminalActionAndWindowsAPI(t *testing.T) {
 		t.Fatalf("ClosePane(%s) = %d body=%v", secondPane, code, closeBody)
 	}
 
+	state, err := host.Observe(ctx, ref.SessionID)
+	if err != nil || state.ActivePaneID != firstPane || len(state.Windows[0].Layout.PaneIDs()) != 1 {
+		t.Fatalf("closing split pane did not preserve its sibling: %+v (%v)", state, err)
+	}
+
 	// 4. new-window -> 2 windows; prev-window -> back to window 1; close-window -> back to 1 window.
 	code, newWinBody := postJSON("/sessions/"+ref.SessionID+"/terminal-action", map[string]any{"action": "new-window"})
 	if code != http.StatusOK {
@@ -324,6 +170,19 @@ func TestNativeTerminalActionAndWindowsAPI(t *testing.T) {
 	if code != http.StatusOK || len(closeWinBody["data"].(map[string]any)["windows"].([]any)) != 1 {
 		t.Fatalf("close-window failed: code=%d body=%v", code, closeWinBody)
 	}
+	code, malformed := doJSON(t, r, http.MethodPost, "/sessions/"+ref.SessionID+"/panes/%251/close")
+	if code != http.StatusBadRequest {
+		t.Fatalf("malformed pane returned %d: %v", code, malformed)
+	}
+	code, last := doJSON(t, r, http.MethodPost, "/sessions/"+ref.SessionID+"/panes/"+firstPane+"/close")
+	if code != http.StatusOK {
+		t.Fatalf("closing the last pane returned %d: %v", code, last)
+	}
+	code, absent := doJSON(t, r, http.MethodGet, "/sessions/"+ref.SessionID+"/windows")
+	if code != http.StatusNotFound {
+		t.Fatalf("closed session windows returned %d: %v", code, absent)
+	}
+
 }
 
 func TestNativeSendForkAndIdentityResolution(t *testing.T) {

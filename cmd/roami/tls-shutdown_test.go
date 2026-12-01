@@ -21,9 +21,6 @@ func TestTLSShutdownFlushesLoopbackCertificateRejections(t *testing.T) {
 		main()
 		return
 	}
-	if _, err := exec.LookPath("tmux"); err != nil {
-		t.Skip("tmux not installed")
-	}
 
 	root := t.TempDir()
 	data := filepath.Join(root, "custom-data")

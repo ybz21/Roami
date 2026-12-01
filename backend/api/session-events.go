@@ -1,6 +1,6 @@
 package api
 
-// 会话事件（24 稿 §6）：把 tmux 里看得见的三件事变成通知——
+// 会话事件（24 稿 §6）：从终端状态生成通知——
 //   session.waiting  屏上出现等你的选择框（抓屏，连续两轮为真才发；回到不等就复位）
 //   session.done     Claude 一轮说完了（转录最后一条 assistant 是 end_turn 且不在等你）
 //   session.error    agent 进程没了、屏上还留着报错
@@ -17,7 +17,7 @@ import (
 	"time"
 
 	"github.com/ybz21/Roami/internal/sessionbackend"
-	"github.com/ybz21/Roami/internal/tmuxruntime"
+	"github.com/ybz21/Roami/internal/sessionstore"
 )
 
 type sessionEventState struct {
@@ -179,7 +179,6 @@ func claudeLastTurn(file string) lastTurnInfo {
 // SessionEventLoop 后台探测循环
 func (a *API) SessionEventLoop() {
 	ev := newSessionEvents()
-	rt := runtime.New()
 	t := time.NewTicker(5 * time.Second)
 	defer t.Stop()
 	var openCodeAt time.Time
@@ -192,73 +191,33 @@ func (a *API) SessionEventLoop() {
 		pid  int
 	}
 	files := map[fileKey]string{}
-	var activities activityTranscripts
+	rt := lifecycleRuntime(context.Background())
+	meta := sessmeta.New(rt.HomeDir)
+	meta.DataDir = rt.DataDir
 	for range t.C {
-		out, err := a.TT.Run("ls", "--json")
+		nativeRows, err := a.observeNativeSummaries(context.Background())
 		if err != nil {
 			continue
 		}
-		var list []sessListItem
-		if json.Unmarshal([]byte(out), &list) != nil {
-			continue
-		}
-		sessions := map[string]string{}
-		rows := make(map[string]sessListItem, len(list))
-		reviewAuthors, paused := map[string]bool{}, map[string]bool{}
-		for _, s := range list {
-			if s.State == "dormant" || strings.HasPrefix(s.Name, "_ttmux-") {
+		sessions := make(map[string]string, len(nativeRows))
+		reviewAuthors := make(map[string]bool, len(nativeRows))
+		lineage := meta.Lineage()
+		for _, row := range nativeRows {
+			if row.Status != sessionbackend.StatusAlive || strings.HasPrefix(row.ID, "_ttmux-") {
 				continue
 			}
-			label := s.Label
+			label := row.Label
 			if label == "" {
-				label = s.Name
+				label = row.ID
 			}
-			sessions[s.Name] = label
-			rows[s.Name] = s
-			reviewAuthors[s.Name] = true
-			if s.Parent != "" {
-				reviewAuthors[s.Parent] = true
-			}
-			paused[s.Name] = s.Mem != nil && s.Mem.Paused
-		}
-		nativeRows := a.listNativeSummaries(context.Background())
-		nativeByID := make(map[string]bool, len(nativeRows))
-		for _, ns := range nativeRows {
-			if ns.Status != sessionbackend.StatusAlive {
-				continue
-			}
-			nativeByID[ns.ID] = true
-			if sessions[ns.ID] == "" {
-				label := ns.Label
-				if label == "" {
-					label = ns.ID
-				}
-				sessions[ns.ID] = label
-			}
-			reviewAuthors[ns.ID] = true
-		}
-		panes := scanSessionPanes(rt)
-		if len(nativeRows) > 0 {
-			panes = append(panes, a.nativeAgentPanes(context.Background(), nativeRows)...)
-		}
-		agentPanes := make(map[string]agentProc)
-		procs, _ := agentProcsByPane(panes, false, agentPanes)
-		for i := range panes {
-			panes[i].agent = agentPanes[panes[i].id]
-		}
-		now := time.Now()
-		activities = activities.sample(panes, now)
-		panesBySession := make(map[string][]sessionPane, len(sessions))
-		activePanes := make(map[string]string, len(sessions))
-		for _, pane := range panes {
-			if row, ok := rows[pane.session]; !ok || row.identity() != pane.identity {
-				continue
-			}
-			panesBySession[pane.session] = append(panesBySession[pane.session], pane)
-			if pane.active {
-				activePanes[pane.session] = pane.id
+			sessions[row.ID] = label
+			reviewAuthors[row.ID] = true
+			if parent := lineage[row.ID].Parent; parent != "" {
+				reviewAuthors[parent] = true
 			}
 		}
+		panes := a.nativeAgentPanes(context.Background(), nativeRows)
+		procs, _ := agentProcsByPane(panes, false, nil)
 		if time.Since(openCodeAt) >= 10*time.Second {
 			openCodeActive = scanOpenCodeActive(procs, openCodeDirs)
 			openCodeAt = time.Now()
@@ -267,37 +226,15 @@ func (a *API) SessionEventLoop() {
 		for name, p := range procs {
 			agents[name] = p.Kind != ""
 		}
-		// Share captures between session events, status, and activity.
-		type paneCapture struct {
-			text string
-			ok   bool
-		}
-		caps := map[string]paneCapture{}
-		capturePane := func(target string) (string, bool) {
-			if c, ok := caps[target]; ok {
-				return c.text, c.ok
-			}
-			screen, ok := captureTerminalTarget(rt, target, 60)
-			caps[target] = paneCapture{screen, ok}
-			return screen, ok
-		}
+		caps := make(map[string]string, len(sessions))
 		capture := func(name string) string {
-			if nativeByID[name] {
-				if c, ok := caps["native:"+name]; ok {
-					return c.text
-				}
-				screen := a.captureAgentScreen(context.Background(), name, 60, true)
-				caps["native:"+name] = paneCapture{screen, screen != ""}
-				return screen
+			screen, ok := caps[name]
+			if !ok {
+				screen = a.captureAgentScreen(context.Background(), name, 60, true)
+				caps[name] = screen
 			}
-			target := activePanes[name]
-			if target == "" {
-				target = "=" + name + ":"
-			}
-			screen, _ := capturePane(target)
 			return screen
 		}
-		observedAt := time.Now().Unix()
 		lastTurn := func(name string) lastTurnInfo {
 			p, ok := procs[name]
 			if !ok || p.Kind != "claude" {
@@ -306,7 +243,11 @@ func (a *API) SessionEventLoop() {
 			k := fileKey{name, p.Pid}
 			file, cached := files[k]
 			if !cached {
-				file = pickTranscript(projectDirFor(p.Dir), procArgvOf(p.Pid), procStartOf(p.Pid))
+				var managed bool
+				file, managed = a.terminalTranscriptBinding(context.Background(), name, "claude")
+				if !managed {
+					file = pickTranscript(projectDirFor(p.Dir), procArgvOf(p.Pid), procStartOf(p.Pid))
+				}
 				if file != "" {
 					files[k] = file
 				}
@@ -319,12 +260,10 @@ func (a *API) SessionEventLoop() {
 			a.Push.Broadcast(p)
 			a.Events.Broadcast(p)
 		}
-		now = time.Now()
+		now := time.Now()
 		for name := range sessions {
 			cap := capture(name)
-			prior, _ := a.Live.get(name)
-			activity := prior.Activity.observe(rows[name], panesBySession[name], observedAt, capturePane)
-			snap := liveSnap{Waiting: sessionWaiting(cap), At: now, Activity: activity}
+			snap := liveSnap{Waiting: sessionWaiting(cap), At: now}
 			if p, ok := procs[name]; ok && p.Kind != "" {
 				snap.Agent = p.Kind
 				snap.Busy = screenBusy(cap) || (p.Kind == "opencode" && openCodeActive[name])
@@ -339,7 +278,7 @@ func (a *API) SessionEventLoop() {
 			a.Live.set(name, snap)
 		}
 		a.Live.prune(sessions)
-		a.driveSessionReviews(sessions, reviewAuthors, paused, reviewProbes, now)
+		a.driveSessionReviews(sessions, reviewAuthors, nil, reviewProbes, now)
 		for k := range files { // 进程换了就丢缓存
 			if p, ok := procs[k.name]; !ok || p.Pid != k.pid {
 				delete(files, k)

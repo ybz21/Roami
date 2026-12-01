@@ -40,8 +40,8 @@ var fallbackHTML []byte
 
 type Config struct {
 	// Lifecycle cancels background OKR collection; nil requires Close when the engine ends.
-	Lifecycle context.Context
-	TTmuxBin  string
+	Lifecycle  context.Context
+	SessionCLI string
 	// EmbeddedBin 是内嵌的那份 ttmux（release 构建才有真货）。台账握手失败时用它
 	// 重试一次——救「PATH 上残留一个老 ttmux，而 roam 二进制是新的」这种情况。
 	EmbeddedBin  string
@@ -84,7 +84,7 @@ func New(cfg Config) *gin.Engine {
 	r.UseRawPath = true
 	r.Use(gin.Recovery())
 
-	tt := ttmux.New(cfg.TTmuxBin)
+	tt := ttmux.New(cfg.SessionCLI)
 	a := auth.New(cfg.Password, cfg.TOTPSecret, cfg.TOTPState, cfg.LockAfter, cfg.LockSecs, cfg.SavePassword)
 	h := api.New(tt, cfg.BrowserHome, cfg.DataDir, cfg.EmbeddedBin)
 	h.NativeBackend = cfg.NativeSessionBackend

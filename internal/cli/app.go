@@ -16,7 +16,6 @@ import (
 	plugincmd "github.com/ybz21/Roami/internal/cli/plugin"
 	"github.com/ybz21/Roami/internal/cli/spawn"
 	swarmcommand "github.com/ybz21/Roami/internal/cli/swarm"
-	"github.com/ybz21/Roami/internal/plugin"
 	"github.com/ybz21/Roami/internal/session"
 	"github.com/ybz21/Roami/internal/sessionstore"
 	"github.com/ybz21/Roami/internal/terminalui"
@@ -62,7 +61,6 @@ func (a App) Run(args []string) error {
 	if len(args) > 0 && !sessionCommand(args[0]) {
 		return fmt.Errorf("unknown session command %q; use roami session help", args[0])
 	}
-	a.migrateSessionsToID()
 	if len(args) == 0 {
 		return a.interactive()
 	}
@@ -72,10 +70,7 @@ func (a App) Run(args []string) error {
 	switch cmd {
 	// ── hidden helpers ──
 	case "__autoconfirm":
-		switch len(rest) {
-		case 1:
-			spawn.RunAutoconfirm(a.rt, rest[0])
-		case 3:
+		if len(rest) == 3 {
 			spawn.RunNativeAutoconfirm(a.rt, rest[0], rest[1], rest[2])
 		}
 		return nil
@@ -233,26 +228,6 @@ func (a App) runStatus(args []string) error {
 		return group.StatusJSON(a.rt, args[0], a.out)
 	}
 	return group.Status(a.rt, args[0], a.out)
-}
-
-// migrateSessionsToID 一次性把存量会话改名成会话 id（原名转存为展示名），
-// 并把各处按会话名记的台账跟着改：任务组文件与 logs/meta 在 runtime 里搬，
-// 蜂群（supervisor / members.session）与插件会话表在这里串起来——那两个包
-// import 了 runtime，反过来不能，所以汇合点只能在 app 层。
-//
-// 幂等：做完落一个标记文件，之后每条命令只多一次 os.Stat。tmux 盲态不迁移。
-func (a App) migrateSessionsToID() {
-	if a.rt.SessionIDMigrationDone() {
-		return
-	}
-	mapping := a.rt.MigrateSessionsToID()
-	if len(mapping) == 0 {
-		return
-	}
-	if st, err := plugin.Open(plugin.NewEnv(a.rt)); err == nil {
-		st.MigrateSessionNames(mapping)
-		st.Close()
-	}
 }
 
 // Infrastructure sessions remain hidden from ordinary session listings.

@@ -301,12 +301,8 @@ func (a *API) CodexStatus(c *gin.Context) {
 	if dir, pid, native := a.paneToolProc(ctx, name, cmdlineHasCodex, cmdlineHasClaude); dir != "" {
 		capture := a.captureAgentScreen(ctx, name, 80, native)
 		dir = paneWorktreeDir(dir, capture)
-		var file string
-		if native {
-			file = codexRollout(dir, pid, capture)
-		} else if bound, managed := managedTranscript(name, "codex"); managed {
-			file = bound
-		} else {
+		file, managed := a.terminalTranscriptBinding(ctx, name, "codex")
+		if !managed {
 			file = codexRollout(dir, pid, capture)
 		}
 		c.JSON(http.StatusOK, gin.H{"data": gin.H{"running": true, "dir": dir, "file": file}})

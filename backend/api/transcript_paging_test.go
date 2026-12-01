@@ -16,7 +16,7 @@ import (
 func TestTranscriptPagesStartAtNewestAndReadOlderWithoutGaps(t *testing.T) {
 	for _, executor := range []string{"claude", "codex"} {
 		t.Run(executor, func(t *testing.T) {
-			name, file, _ := managedHistoryFixture(t, executor)
+			name, file, _, host := managedHistoryFixture(t, executor)
 			var content strings.Builder
 			for i := 0; i < 275; i++ {
 				if executor == "claude" {
@@ -29,9 +29,10 @@ func TestTranscriptPagesStartAtNewestAndReadOlderWithoutGaps(t *testing.T) {
 				t.Fatal(err)
 			}
 			r := gin.New()
-			handler := (&API{}).ClaudeTranscript
+			api := &API{NativeBackend: host}
+			handler := api.ClaudeTranscript
 			if executor == "codex" {
-				handler = (&API{}).CodexTranscript
+				handler = api.CodexTranscript
 			}
 			r.GET("/sessions/:name/history", handler)
 			type pageData struct {

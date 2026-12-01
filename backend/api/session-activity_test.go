@@ -14,6 +14,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/ybz21/Roami/backend/ttmux"
+	"github.com/ybz21/Roami/internal/sessionbackend"
+	"github.com/ybz21/Roami/internal/sessionhost"
 	"github.com/ybz21/Roami/internal/tmuxruntime"
 )
 
@@ -136,9 +138,6 @@ const activityFixture = "ROAMI_ACTIVITY_TEST_CHILD"
 
 func TestSessionActivityIsolatedE2E(t *testing.T) {
 	if os.Getenv(activityFixture) != "1" {
-		if _, err := exec.LookPath("tmux"); err != nil {
-			t.Skip("tmux is unavailable")
-		}
 		launcher, err := filepath.Abs("../../scripts/dev/isolated-roami.sh")
 		if err != nil {
 			t.Fatal(err)
@@ -156,7 +155,7 @@ func TestSessionActivityIsolatedE2E(t *testing.T) {
 		if err != nil {
 			t.Fatalf("isolated session activity: %v\n%s", err, out)
 		}
-		t.Logf("isolated tmux:\n%s", out)
+		t.Logf("isolated terminal:\n%s", out)
 		return
 	}
 
@@ -169,59 +168,23 @@ func TestSessionActivityIsolatedE2E(t *testing.T) {
 	router.GET("/sessions/overview", a.SessionsOverview)
 	router.GET("/projects", a.ProjectsList)
 
-	tmux := func(args ...string) {
-		t.Helper()
-		if out, err := exec.Command(rt.TmuxBin, args...).CombinedOutput(); err != nil {
-			t.Fatalf("tmux %v: %v: %s", args, err, out)
-		}
-	}
-
+	ctx := context.Background()
+	host := sessionhost.NewHost(sessionhost.Config{HostID: "activity-test", LogsDir: t.TempDir()})
+	t.Cleanup(func() { host.Shutdown(ctx) })
+	a.NativeBackend = host
 	const name = "activity-check"
-	const terminal = "stty -echo; printf 'ready'; while IFS= read -r line; do printf '\\r\\033[2K%s' \"$line\"; done"
-	agent := filepath.Join(t.TempDir(), "codex")
-	agentScript := `#!/bin/sh
-stty -echo
-printf 'ready\n✻ Working for 1s'
-while IFS= read -r line; do
-  printf '\r\033[2K%s' "$line"
-done
-`
-	if err := os.WriteFile(agent, []byte(agentScript), 0700); err != nil {
+	ref, err := host.Create(ctx, sessionbackend.CreateSpec{SessionID: name, Exe: "/bin/sh", Dir: t.TempDir()})
+	if err != nil {
 		t.Fatal(err)
 	}
-	tmux("new-session", "-d", "-s", name, "-n", "foreground", agent)
-	tmux("new-window", "-d", "-t", "="+name+":", "-n", "background", terminal)
 
-	sessionRow := func() sessListItem {
+	summary := func() sessionbackend.SessionSummary {
 		t.Helper()
-		out, err := tt.Run("ls", "--json")
-		if err != nil {
-			t.Fatal(err)
+		rows, err := host.List(ctx)
+		if err != nil || len(rows) != 1 {
+			t.Fatalf("native session list = %+v (%v)", rows, err)
 		}
-		var rows []sessListItem
-		if err := json.Unmarshal([]byte(out), &rows); err != nil {
-			t.Fatal(err)
-		}
-		for _, row := range rows {
-			if row.Name == name {
-				return row
-			}
-		}
-		t.Fatal("session omitted from CLI list")
-		return sessListItem{}
-	}
-
-	waitForSample := func(after time.Time) liveSnap {
-		t.Helper()
-		deadline := time.Now().Add(8 * time.Second)
-		for time.Now().Before(deadline) {
-			if snap, ok := a.Live.get(name); ok && snap.At.After(after) {
-				return snap
-			}
-			time.Sleep(25 * time.Millisecond)
-		}
-		t.Fatal("session probe did not publish a sample")
-		return liveSnap{}
+		return rows[0]
 	}
 
 	get := func(path string, into any) {
@@ -294,56 +257,23 @@ done
 		}
 	}
 
-	send := func(window, line string) {
-		t.Helper()
-		target := "=" + name + ":" + window
-		tmux("send-keys", "-t", target, "-l", line)
-		tmux("send-keys", "-t", target, "Enter")
-	}
-
-	before := sessionRow().activityBaseline()
-	time.Sleep(1100 * time.Millisecond)
-	send("background", "ready")
-	go a.SessionEventLoop()
-	first := waitForSample(time.Time{})
-	startRaw := rawInt(sessionRow().LastActivity)
-	if first.Activity.at != before || startRaw <= before {
-		t.Fatalf("first activity = %d, raw = %d, created = %d", first.Activity.at, startRaw, before)
-	}
-	t.Logf("Redraw before observer start   tmux=%d  observed=%d", startRaw, first.Activity.at)
-
-	send("background", "ready")
-	redraw := waitForSample(time.Now())
-	rawRedraw := rawInt(sessionRow().LastActivity)
-	if rawRedraw <= startRaw || redraw.Activity.at != before {
-		t.Fatalf("identical redraw: raw = %d, confirmed = %d, started at %d", rawRedraw, redraw.Activity.at, before)
-	}
-	t.Logf("Redrew the same text           tmux=%d  observed=%d", rawRedraw, redraw.Activity.at)
-
-	send("foreground", "✻ Working for 2s")
-	updatedChrome := waitForSample(time.Now())
-	rawChrome := rawInt(sessionRow().LastActivity)
-	if rawChrome <= rawRedraw || updatedChrome.Agent != "codex" || updatedChrome.Activity.at != before {
-		t.Fatalf("Agent timer: raw = %d, observed = %d, agent = %q, started at %d", rawChrome, updatedChrome.Activity.at, updatedChrome.Agent, before)
-	}
-	t.Logf("Agent chrome timer incremented tmux=%d  observed=%d", rawChrome, updatedChrome.Activity.at)
-
-	tmux("select-window", "-t", "="+name+":background")
-	switched := waitForSample(time.Now())
-	rawSwitch := rawInt(sessionRow().LastActivity)
-	if rawSwitch <= rawChrome || switched.Activity.at != before {
-		t.Fatalf("window switch: raw = %d, confirmed = %d, started at %d", rawSwitch, switched.Activity.at, before)
-	}
+	before := summary().LastActivityAt.Unix()
 	checkHTTP(before)
-	t.Logf("Selected a quiet window        tmux=%d  observed=%d", rawSwitch, switched.Activity.at)
-
-	tmux("select-window", "-t", "="+name+":foreground")
-	send("background", "new background output")
-	updated := waitForSample(time.Now())
-	if updated.Activity.at <= rawSwitch {
-		t.Fatalf("background output: confirmed = %d, switch = %d", updated.Activity.at, rawSwitch)
+	time.Sleep(time.Until(time.Unix(before+1, 0)) + 25*time.Millisecond)
+	if _, err := host.Submit(ctx, sessionbackend.Target{SessionID: name, PaneID: ref.PaneID}, sessionbackend.SubmitReq{
+		RequestID: "activity-command", Payload: "printf '%s\\n' native-activity-proof", SubmitEnter: true,
+	}); err != nil {
+		t.Fatal(err)
 	}
-	checkHTTP(updated.Activity.at)
-	t.Logf("New shell output in background observed=%d", updated.Activity.at)
-	t.Log("Flat list, tree, overview, and project timestamps agree.")
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		updated := summary()
+		if updated.LastActivityAt.Unix() > before {
+			checkHTTP(updated.LastActivityAt.Unix())
+			t.Log("Flat list, tree, overview, and projects report the native activity timestamp")
+			return
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	t.Fatal("terminal output did not update the native activity timestamp")
 }

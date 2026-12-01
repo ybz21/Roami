@@ -23,8 +23,10 @@ func (a *API) AgentLinkLoop() {
 	t := time.NewTicker(15 * time.Second)
 	defer t.Stop()
 	for {
-		a.agentLink.reconcile(runningAgentProcs(), a.linkAgentSession)
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		panes := a.nativeAgentPanes(ctx, a.listNativeSummaries(ctx))
+		procs, _ := agentProcsByPane(panes, false, nil)
+		a.agentLink.reconcile(procs, a.linkAgentSession)
 		a.syncSessionHomes(a.WT.Annotations(ctx))
 		cancel()
 		<-t.C
@@ -35,7 +37,7 @@ var homeSynced sync.Map // 会话名 → 上次已同步的 worktree 路径
 
 func (a *API) syncSessionHomes(ann map[string]*worktree.Annotation) {
 	for name, an := range ann {
-		if an == nil || an.SessionID == "" || an.Primary == nil || !an.Primary.Linked || an.Primary.Worktree == "" {
+		if an == nil || an.Dormant || an.SessionID == "" || an.Primary == nil || !an.Primary.Linked || an.Primary.Worktree == "" {
 			continue
 		}
 		dir := an.Primary.Worktree

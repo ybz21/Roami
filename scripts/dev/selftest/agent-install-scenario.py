@@ -173,7 +173,6 @@ env = {
 env.update(
     HOME=str(root / "user-home"),
     ROAMI_INSTALL_TEST_ROOT=str(root),
-    ROAMI_TEST_NATIVE_ONLY="1",
     ROAMI_BIN_DIR=str(root / "bin"),
     ROAMI_INSTALL_ROOT=str(root / "versions with spaces"),
     ROAMI_VERSION=os.environ.get("ROAMI_TEST_VERSION", "dev"),

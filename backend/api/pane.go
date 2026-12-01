@@ -1,5 +1,4 @@
-// Pane & window structured API: supports both native roami-term sessions and legacy tmux
-// sessions so Web UI actions call real backend APIs instead of injecting raw Ctrl-b keystrokes.
+// Structured pane and window operations for the native terminal host.
 package api
 
 import (
@@ -13,13 +12,9 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/ybz21/Roami/backend/pty"
 	"github.com/ybz21/Roami/internal/sessionbackend"
-	runtime "github.com/ybz21/Roami/internal/tmuxruntime"
 )
 
-var (
-	paneIDPattern       = regexp.MustCompile(`^%\d+$`)
-	nativePaneIDPattern = regexp.MustCompile(`^p-\d+$`)
-)
+var nativePaneIDPattern = regexp.MustCompile(`^p-\d+$`)
 
 type paneInfo struct {
 	PaneID        string `json:"paneId"`
@@ -49,73 +44,6 @@ type sessionWindowsReply struct {
 	ActivePaneID   string          `json:"activePaneId"`
 	PanesInWindow  int             `json:"panesInWindow"`
 	Windows        []windowSummary `json:"windows"`
-}
-
-const listPanesFormat = "#{pane_id}\t#{pane_active}\t#{pane_left}\t#{pane_top}\t#{pane_width}\t#{pane_height}\t#{pane_current_path}\t#{pane_current_command}\t#{window_id}"
-
-// parsePanes 解析 listPanesFormat 的输出：只留活动 pane 所在窗口的那一组，panesInWindow 就是这一组的长度，
-// 供前端判断「关了会不会连窗口一起没」。纯函数、不碰子进程，方便直接灌固定文本测试。
-func parsePanes(raw string) ([]paneInfo, string) {
-	type row struct {
-		info   paneInfo
-		window string
-		active bool
-	}
-	var rows []row
-	for _, line := range strings.Split(strings.TrimSpace(raw), "\n") {
-		if line == "" {
-			continue
-		}
-		parts := strings.Split(line, "\t")
-		if len(parts) != 9 {
-			continue
-		}
-		left, e1 := strconv.Atoi(parts[2])
-		top, e2 := strconv.Atoi(parts[3])
-		width, e3 := strconv.Atoi(parts[4])
-		height, e4 := strconv.Atoi(parts[5])
-		if e1 != nil || e2 != nil || e3 != nil || e4 != nil {
-			continue
-		}
-		rows = append(rows, row{
-			info: paneInfo{
-				PaneID: parts[0], Left: left, Top: top, Width: width, Height: height,
-				Cwd: parts[6], Cmd: parts[7],
-			},
-			window: parts[8],
-			active: parts[1] == "1",
-		})
-	}
-	var activeWindow string
-	for _, r := range rows {
-		if r.active {
-			activeWindow = r.window
-			break
-		}
-	}
-	count := 0
-	for _, r := range rows {
-		if r.window == activeWindow {
-			count++
-		}
-	}
-	var out []paneInfo
-	for _, r := range rows {
-		if activeWindow == "" || r.window == activeWindow {
-			p := r.info
-			p.PanesInWindow = count
-			out = append(out, p)
-		}
-	}
-	return out, activeWindow
-}
-
-func listPanes(name string) ([]paneInfo, string) {
-	out, err := runtime.ScopedCommand(context.Background(), "list-panes", "-t", name, "-F", listPanesFormat).Output()
-	if err != nil {
-		return nil, ""
-	}
-	return parsePanes(string(out))
 }
 
 func nativeActiveWindow(st sessionbackend.SessionState) *sessionbackend.Window {
@@ -218,126 +146,53 @@ func (a *API) ActivePane(c *gin.Context) {
 		return
 	}
 
-	name := a.sessionTarget(c)
-	out, err := runtime.ScopedCommand(context.Background(), "display-message", "-t", "="+name+":", "-p", "#{pane_id}").Output()
-	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "SESSION_NOT_FOUND"}})
-		return
-	}
-	activeID := strings.TrimSpace(string(out))
-	panes, _ := listPanes(name)
-	for _, p := range panes {
-		if p.PaneID == activeID {
-			c.JSON(http.StatusOK, gin.H{"data": p})
-			return
-		}
-	}
-	c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "PANE_NOT_FOUND"}})
+	c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "SESSION_NOT_FOUND"}})
 }
 
 // ClosePane POST /sessions/:name/panes/:paneId/close —— 结构化关闭指定 pane。
 func (a *API) ClosePane(c *gin.Context) {
-	rawName := c.Param("name")
 	paneID := c.Param("paneId")
-	if _, ok := a.nativeSession(c.Request.Context(), rawName); ok {
-		if !nativePaneIDPattern.MatchString(paneID) {
-			c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_PANE_ID"}})
-			return
-		}
-		lb, ok := a.NativeBackend.(sessionbackend.LayoutBackend)
-		if !ok {
-			c.JSON(http.StatusNotImplemented, gin.H{"error": gin.H{"code": "UNSUPPORTED"}})
-			return
-		}
-		ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
-		defer cancel()
-		if _, err := lb.ClosePane(ctx, rawName, paneID); err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "KILL_PANE_FAILED", "message": err.Error()}})
-			return
-		}
-		nextPane := ""
-		resp := gin.H{"closed": paneID}
-		if updated, ok := a.nativeSession(c.Request.Context(), rawName); ok {
-			nextPane = updated.ActivePaneID
-			resp["layout"] = buildNativeWindowsReply(updated)
-		}
-		pty.NotifyNativeLayout(rawName, nextPane)
-		c.JSON(http.StatusOK, gin.H{"data": resp})
-		return
-	}
-
-	name := a.sessionTarget(c)
-	if !paneIDPattern.MatchString(paneID) {
+	if !nativePaneIDPattern.MatchString(paneID) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_PANE_ID"}})
 		return
 	}
-	if out, err := runtime.ScopedCommand(context.Background(), "kill-pane", "-t", paneID).CombinedOutput(); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "KILL_PANE_FAILED", "message": strings.TrimSpace(string(out))}})
+	st, ok := a.nativeSession(c.Request.Context(), c.Param("name"))
+	if !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "SESSION_NOT_FOUND"}})
 		return
 	}
-	panes, _ := listPanes(name)
-	for _, p := range panes {
-		if p.PaneID == paneID {
-			c.JSON(http.StatusConflict, gin.H{"error": gin.H{"code": "PANE_STILL_ALIVE"}})
-			return
-		}
+	lb, ok := a.NativeBackend.(sessionbackend.LayoutBackend)
+	if !ok {
+		c.JSON(http.StatusNotImplemented, gin.H{"error": gin.H{"code": "UNSUPPORTED"}})
+		return
 	}
-	c.JSON(http.StatusOK, gin.H{"data": gin.H{"closed": paneID}})
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
+	defer cancel()
+	if _, err := lb.ClosePane(ctx, st.SessionID, paneID); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "KILL_PANE_FAILED", "message": err.Error()}})
+		return
+	}
+	nextPane := ""
+	resp := gin.H{"closed": paneID}
+	if updated, ok := a.nativeSession(c.Request.Context(), st.SessionID); ok {
+		nextPane = updated.ActivePaneID
+		resp["layout"] = buildNativeWindowsReply(updated)
+	}
+	pty.NotifyNativeLayout(st.SessionID, nextPane)
+	c.JSON(http.StatusOK, gin.H{"data": resp})
 }
 
-// SessionWindows GET /sessions/:name/windows —— 返回会话的窗口列表与活跃窗格摘要（原生 + tmux 统一）。
+// SessionWindows returns windows and active pane information for a native session.
 func (a *API) SessionWindows(c *gin.Context) {
-	rawName := c.Param("name")
-	if st, ok := a.nativeSession(c.Request.Context(), rawName); ok {
-		c.JSON(http.StatusOK, gin.H{"data": buildNativeWindowsReply(st)})
+	st, ok := a.nativeSession(c.Request.Context(), c.Param("name"))
+	if !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "SESSION_NOT_FOUND"}})
 		return
 	}
-	name := a.sessionTarget(c)
-	reply, err := listTmuxWindows(name)
-	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "SESSION_NOT_FOUND", "message": err.Error()}})
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"data": reply})
+	c.JSON(http.StatusOK, gin.H{"data": buildNativeWindowsReply(st)})
 }
 
-func listTmuxWindows(name string) (sessionWindowsReply, error) {
-	out, err := runtime.ScopedCommand(context.Background(), "list-windows", "-t", "="+name, "-F", "#{window_id}\t#{window_index}\t#{window_name}\t#{window_active}\t#{window_panes}").Output()
-	if err != nil {
-		return sessionWindowsReply{}, err
-	}
-	reply := sessionWindowsReply{Backend: string(sessionbackend.BackendTmux)}
-	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		if line == "" {
-			continue
-		}
-		parts := strings.Split(line, "\t")
-		if len(parts) < 5 {
-			continue
-		}
-		idx, _ := strconv.Atoi(parts[1])
-		panes, _ := strconv.Atoi(parts[4])
-		active := parts[3] == "1"
-		if active {
-			reply.ActiveWindowID = parts[0]
-			reply.PanesInWindow = panes
-		}
-		reply.Windows = append(reply.Windows, windowSummary{
-			ID:     parts[0],
-			Index:  idx,
-			Name:   parts[2],
-			Active: active,
-			Panes:  panes,
-		})
-	}
-	if activePane, err := runtime.ScopedCommand(context.Background(), "display-message", "-t", "="+name+":", "-p", "#{pane_id}").Output(); err == nil {
-		reply.ActivePaneID = strings.TrimSpace(string(activePane))
-	}
-	return reply, nil
-}
-
-// SessionTerminalAction POST /sessions/:name/terminal-action —— 结构化执行分屏/窗格/窗口动作，
-// 取代前端直接向 PTY 注入 Ctrl+b 原始字节的做法，同时兼容原生宿主和 tmux 会话。
+// SessionTerminalAction applies a layout operation to a native session.
 func (a *API) SessionTerminalAction(c *gin.Context) {
 	rawName := c.Param("name")
 	var req struct {
@@ -355,11 +210,10 @@ func (a *API) SessionTerminalAction(c *gin.Context) {
 	}
 
 	if st, ok := a.nativeSession(c.Request.Context(), rawName); ok {
-		a.runNativeTerminalAction(c, rawName, st, req.Action, req.Direction, req.WindowID, req.PaneID, req.NodeID, req.Ratio, req.ExpectedVersion)
+		a.runNativeTerminalAction(c, st.SessionID, st, req.Action, req.Direction, req.WindowID, req.PaneID, req.NodeID, req.Ratio, req.ExpectedVersion)
 		return
 	}
-	name := a.sessionTarget(c)
-	a.runTmuxTerminalAction(c, name, req.Action, req.Direction, req.WindowID)
+	c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "SESSION_NOT_FOUND"}})
 }
 
 func (a *API) runNativeTerminalAction(c *gin.Context, name string, st sessionbackend.SessionState, action, direction, windowID, paneID, nodeID string, ratio float64, expectedVersion int64) {
@@ -479,76 +333,5 @@ func (a *API) runNativeTerminalAction(c *gin.Context, name string, st sessionbac
 		return
 	}
 	pty.NotifyNativeLayout(name, "")
-	c.JSON(http.StatusOK, gin.H{"data": gin.H{"ok": true}})
-}
-
-func (a *API) runTmuxTerminalAction(c *gin.Context, name, action, direction, windowID string) {
-	var args []string
-	switch action {
-	case "split-right":
-		args = []string{"split-window", "-h", "-t", "=" + name + ":"}
-	case "split-down":
-		args = []string{"split-window", "-v", "-t", "=" + name + ":"}
-	case "next-pane":
-		args = []string{"select-pane", "-t", "=" + name + ":.+"}
-	case "focus-pane":
-		flag := ""
-		switch direction {
-		case "up":
-			flag = "-U"
-		case "down":
-			flag = "-D"
-		case "left":
-			flag = "-L"
-		case "right":
-			flag = "-R"
-		default:
-			c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_DIRECTION"}})
-			return
-		}
-		args = []string{"select-pane", flag, "-t", "=" + name + ":"}
-	case "new-window":
-		args = []string{"new-window", "-t", "=" + name + ":"}
-	case "next-window":
-		args = []string{"next-window", "-t", "=" + name}
-	case "prev-window":
-		args = []string{"previous-window", "-t", "=" + name}
-	case "select-window":
-		if windowID == "" {
-			c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "WINDOW_ID_REQUIRED"}})
-			return
-		}
-		args = []string{"select-window", "-t", "=" + name + ":" + windowID}
-	case "close-window":
-		target := "=" + name + ":"
-		if windowID != "" {
-			target = "=" + name + ":" + windowID
-		}
-		args = []string{"kill-window", "-t", target}
-	default:
-		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "UNKNOWN_ACTION", "message": action}})
-		return
-	}
-	var message string
-	var err error
-	switch args[0] {
-	case "split-window", "new-window":
-		err = runtime.NewReadOnly().CreatePane(args[0], args[1:]...)
-		if err != nil {
-			message = err.Error()
-		}
-	default:
-		var out []byte
-		out, err = runtime.ScopedCommand(context.Background(), args...).CombinedOutput()
-		message = strings.TrimSpace(string(out))
-	}
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "ACTION_FAILED", "message": message}})
-		return
-	}
-	if reply, err := listTmuxWindows(name); err == nil {
-		c.JSON(http.StatusOK, gin.H{"data": reply})
-		return
-	}
 	c.JSON(http.StatusOK, gin.H{"data": gin.H{"ok": true}})
 }

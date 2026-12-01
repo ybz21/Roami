@@ -19,6 +19,7 @@ import (
 	"github.com/ybz21/Roami/internal/gitcontext"
 	"github.com/ybz21/Roami/internal/id"
 	"github.com/ybz21/Roami/internal/revive"
+	"github.com/ybz21/Roami/internal/sessionbackend"
 	"github.com/ybz21/Roami/internal/sessionhost"
 	life "github.com/ybz21/Roami/internal/sessionlifecycle"
 	"github.com/ybz21/Roami/internal/sessionstore"
@@ -32,6 +33,9 @@ func TestDormantSessionClose(t *testing.T) {
 	ctx := context.Background()
 	rt := runtime.New()
 	h := New(ttmux.New("roami"), "", rt.DataDir, "")
+	host := sessionhost.NewHost(sessionhost.Config{LogsDir: t.TempDir()})
+	t.Cleanup(func() { host.Shutdown(context.Background()) })
+	h.NativeBackend = host
 	meta := sessmeta.New(rt.HomeDir)
 	meta.DataDir = rt.DataDir
 	repo := t.TempDir()
@@ -67,10 +71,10 @@ func TestDormantSessionClose(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := meta.Put(sessmeta.Row{Session: name, InitialCwd: workspace.Path}); err != nil {
+			if err := meta.Put(sessmeta.Row{Session: name, InitialCwd: workspace.Path, Backend: string(sessionbackend.BackendNative), HostInstanceID: "previous-host"}); err != nil {
 				t.Fatal(err)
 			}
-			meta.ReconcileHostGone("tmux", "", "close-test-boot")
+			meta.ReconcileHostGone("native", "previous-host", "close-test-boot")
 			before, exists := meta.Get(name)
 			if !exists || before.DiedReason != "host-restart" || before.DiedAt == "" {
 				t.Fatalf("fixture did not enter dormancy: %+v", before)
@@ -97,14 +101,11 @@ func TestDormantSessionClose(t *testing.T) {
 					t.Fatal(err)
 				}
 			case "shared":
-				if err := meta.Put(sessmeta.Row{Session: id.New(), InitialCwd: workspace.Path}); err != nil {
+				if err := meta.Put(sessmeta.Row{Session: id.New(), InitialCwd: workspace.Path, Backend: string(sessionbackend.BackendNative), HostInstanceID: "previous-host"}); err != nil {
 					t.Fatal(err)
 				}
-				meta.ReconcileHostGone("tmux", "", "close-test-boot")
+				meta.ReconcileHostGone("native", "previous-host", "close-test-boot")
 			case "restored":
-				host := sessionhost.NewHost(sessionhost.Config{LogsDir: t.TempDir()})
-				t.Cleanup(func() { host.Shutdown(context.Background()) })
-				h.NativeBackend = host
 				if _, err := revive.ReviveDormantWithBackend(rt, meta, name, host); err != nil {
 					t.Fatal(err)
 				}
@@ -152,7 +153,7 @@ func TestDormantSessionClose(t *testing.T) {
 					t.Fatal("closed session remained in the dormant list")
 				}
 			}
-			if _, err := revive.ReviveDormant(rt, meta, name); err == nil {
+			if _, err := revive.ReviveDormantWithBackend(rt, meta, name, host); err == nil {
 				t.Fatal("closed session was still eligible for automatic restore")
 			}
 			_, statErr := os.Stat(workspace.Path)
@@ -177,7 +178,7 @@ func TestDormantSessionClose(t *testing.T) {
 		}
 		recorded := filepath.Join(t.TempDir(), "removed-worktree")
 		agent.Register(dormantTranscriptAgent{Agent: agent.Get("claude"), dir: workspace.Path})
-		if err := meta.Put(sessmeta.Row{Session: name, InitialCwd: recorded}); err != nil {
+		if err := meta.Put(sessmeta.Row{Session: name, InitialCwd: recorded, Backend: string(sessionbackend.BackendNative), HostInstanceID: "previous-host"}); err != nil {
 			t.Fatal(err)
 		}
 		if err := meta.SetAgentKind(name, "dormant-transcript-fixture"); err != nil {
@@ -186,7 +187,7 @@ func TestDormantSessionClose(t *testing.T) {
 		if err := meta.SetAgentSession(name, "transcript-fixture"); err != nil {
 			t.Fatal(err)
 		}
-		meta.ReconcileHostGone("tmux", "", "close-test-boot")
+		meta.ReconcileHostGone("native", "previous-host", "close-test-boot")
 		row, ok := meta.Get(name)
 		if !ok || row.Dir() != recorded || row.RecoveryDir() != workspace.Path {
 			t.Fatalf("fixture did not have distinct attribution and recovery paths: %+v", row)
@@ -245,9 +246,6 @@ func isolatedSessionLifecycleFixture(t *testing.T) bool {
 	t.Helper()
 	if os.Getenv("ROAMI_LIFECYCLE_TEST_CHILD") == "1" {
 		return false
-	}
-	if _, err := exec.LookPath("tmux"); err != nil {
-		t.Skip("tmux is unavailable")
 	}
 	directory := t.TempDir()
 	const launcher = "../../scripts/dev/isolated-roami.sh"

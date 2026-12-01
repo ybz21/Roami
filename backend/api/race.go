@@ -17,30 +17,18 @@ import (
 	"github.com/ybz21/Roami/internal/id"
 )
 
-// killContestant 杀掉选手会话：优先用 tmux session_id 反查它**现在**叫什么（用户
-// 可能改过名），拿不到再退回建赛时记下的名字。走 roami session kill 以便清 meta。
 func (a *API) killContestant(ct *race.Contestant) {
-	name := ct.Session
-	if ct.SessionID != "" {
-		if live := a.WT.SessionNameByID(ct.SessionID); live != "" {
-			name = live
-		}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if state, ok := a.nativeSession(ctx, ct.Session); ok {
+		_ = a.lifecycleStopNative(ctx, state.SessionID, nativeSessionIdentity(state.HostInstanceID, state.SessionID))
 	}
-	if name == "" {
-		return
-	}
-	if _, ok := a.nativeSession(context.Background(), name); ok {
-		_ = a.NativeBackend.Close(context.Background(), name)
-		return
-	}
-	_, _ = a.TT.Run("kill", name, "--yes")
 }
 
 // ── handlers ─────────────────────────────────────────────
 
 // RaceCreate POST /races {name, dir, base?, prompt, contestants: [{agent, cmd}]}
-// 逐选手编排（先会话后 worktree，同组合 API）：建会话 → 建 worktree（分支
-// <竞赛名>-<a/b/c>，即赛道身份，不随 agent 改名）→ cd → 发同一道题。
+// Reserve a stable ID for each worktree and start its shell directly inside that directory.
 // 单个选手失败只标记该选手，不拖累其他人。
 func (a *API) RaceCreate(c *gin.Context) {
 	var b struct {
@@ -88,33 +76,23 @@ func (a *API) RaceCreate(c *gin.Context) {
 			ct.Status, ct.Error = "failed", msg
 			r.Contestants = append(r.Contestants, ct)
 		}
-		// 选手会话叫 id，`<竞赛>-<字母>` 只是展示名
-		sess, err := a.createNativeSession(ctx, ct.Label, b.Dir)
+		session := id.New()
+		wt, err := a.WT.CreateFromBase(ctx, worktree.CreateReq{Dir: b.Dir, Branch: autoBranch(b.Name) + "-" + letter, Base: b.Base, Dirname: session}, prepared)
 		if err != nil {
-			fail("session: " + err.Error())
-			continue
-		}
-		ct.Session = sess
-		a.WT.BindSessionHome(ct.Session, b.Dir) // 选手会话归属本仓库；cdInto 之后改钉到各自 worktree
-		ct.SessionID = a.WT.SessionID(ct.Session)
-		wt, err := a.WT.CreateFromBase(ctx, worktree.CreateReq{Dir: b.Dir, Branch: autoBranch(b.Name) + "-" + letter, Base: b.Base, Dirname: sess}, prepared)
-		if err != nil {
-			if _, ok := a.nativeSession(ctx, ct.Session); ok {
-				_ = a.NativeBackend.Close(ctx, ct.Session)
-			} else {
-				_, _ = a.TT.Run("kill", ct.Session, "--yes")
-			}
 			fail("worktree: " + err.Error())
 			continue
 		}
 		ct.Branch, ct.Path = wt.Branch, wt.Path
+		ct.Session, err = a.createNativeSession(ctx, session, ct.Label, wt.Path)
+		if err != nil {
+			a.rollbackPreparedSession(session, wt, true)
+			fail("session: " + err.Error())
+			continue
+		}
+		ct.SessionID = ct.Session
+		a.WT.BindSessionHome(ct.Session, wt.Path)
 		if r.Base == "" {
 			r.Base = wt.Base
-		}
-		if err = a.cdInto(ct.Session, wt.Path); err != nil {
-			a.rollbackPreparedSession(ct.Session, wt, true)
-			fail("workspace: " + err.Error())
-			continue
 		}
 		if cmd := strings.TrimSpace(in.Cmd); cmd != "" {
 			if runner := agent.Get(in.Agent); runner != nil {
@@ -123,11 +101,7 @@ func (a *API) RaceCreate(c *gin.Context) {
 				}
 			}
 			payload := cmd + " " + shellQuote(b.Prompt)
-			if _, ok := a.nativeSession(ctx, ct.Session); ok {
-				err = a.submitNativeText(ctx, ct.Session, payload, true)
-			} else {
-				_, err = a.TT.Run("send", ct.Session, payload)
-			}
+			err = a.submitNativeText(ctx, ct.Session, payload, true)
 			if err != nil {
 				a.rollbackPreparedSession(ct.Session, wt, true)
 				fail("launch: " + err.Error())

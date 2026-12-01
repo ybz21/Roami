@@ -56,7 +56,7 @@ func (s *Service) resolveNativeHomes(ctx context.Context, rows []sessionbackend.
 			home = row.Dir // hosts predating homeDir
 		}
 		if home != "" {
-			homes = append(homes, sessionHome{Name: row.ID, Home: canonical(home)})
+			homes = append(homes, sessionHome{ID: row.ID, Name: row.ID, Home: canonical(home)})
 		}
 	}
 	return homes

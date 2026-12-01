@@ -1,8 +1,8 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,7 +14,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/ybz21/Roami/internal/agentlifecycle"
-	runtime "github.com/ybz21/Roami/internal/tmuxruntime"
+	"github.com/ybz21/Roami/internal/sessionbackend"
+	"github.com/ybz21/Roami/internal/sessionhost"
 )
 
 func TestProviderTranscriptIgnoresNewerSameDirectoryConversation(t *testing.T) {
@@ -62,37 +63,43 @@ func TestClaudeProviderTranscriptMatchesExactFilename(t *testing.T) {
 	}
 }
 
-func managedHistoryFixture(t *testing.T, executor string) (name, file, stateFile string) {
+func managedHistoryFixture(t *testing.T, executor string) (name, file, stateFile string, host *sessionhost.Host) {
 	t.Helper()
-	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	root := t.TempDir()
-	for _, key := range []string{"HOME", "ROAMI_HOME", "ROAMI_DATA", "ROAM_HOME", "ROAM_DATA", "TTMUX_HOME", "TTMUX_DATA", "ROAMI_DATABASE_DIR", "ROAM_DATABASE_DIR", "TTMUX_DATABASE_DIR"} {
-		t.Setenv(key, root)
-	}
+	isolateTestStorage(t, root)
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(root, ".claude"))
+	t.Setenv("CODEX_HOME", filepath.Join(root, ".codex"))
 	name = "2026-1113-0900-abcd"
 	provider := "11111111-1111-4111-8111-111111111111"
-	pid := os.Getpid()
-	stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
-	if err != nil {
-		t.Skip("requires procfs")
+	host = sessionhost.NewHost(sessionhost.Config{HostID: "fixture-server", LogsDir: t.TempDir()})
+	ctx := context.Background()
+	t.Cleanup(func() { host.Shutdown(ctx) })
+	if _, err := host.Create(ctx, sessionbackend.CreateSpec{
+		SessionID: name, Exe: "/bin/sh", Dir: root,
+	}); err != nil {
+		t.Fatal(err)
 	}
-	token := strings.Fields(string(stat[strings.LastIndexByte(string(stat), ')')+1:]))[19]
+	observed, err := host.Observe(ctx, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pane, ok := observed.ProcessForPane(observed.ActivePaneID)
+	if !ok || pane.ProcessID == "" {
+		t.Fatalf("native fixture pane process: %+v", observed)
+	}
 	directory, err := filepath.EvalSymlinks(root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	bin := filepath.Join(root, "tmux-fixture")
-	script := fmt.Sprintf("#!/bin/sh\ncase \"$1\" in\nlist-sessions) printf '$1\\t1794528000\\t%s\\thistory\\n';;\nlist-panes) printf '%s\\t$1\\t1794528000\\tfixture-server\\t%%%%1\\t%d\\t%s\\n';;\n*) exit 1;;\nesac\n", name, name, pid, directory)
-	if err := os.WriteFile(bin, []byte(script), 0700); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("TMUX_BIN", bin)
-	key := agentlifecycle.SessionResourceID(name, "$1", "1794528000", "fixture-server", "%1")
+	pid := pane.PID
+	token := strings.TrimPrefix(pane.ProcessID, "linux:"+strconv.Itoa(pid)+":")
+	created := strconv.FormatInt(observed.CreatedAt.UnixNano(), 10)
+	key := agentlifecycle.SessionResourceID(name, pane.ProcessID, created, observed.HostInstanceID, pane.PaneID)
 	stateFile = filepath.Join(root, "agents", "session-lifecycle", key, "state.json")
 	state, err := json.Marshal(map[string]any{
 		"executor": executor, "state": "unknown",
 		"binding": map[string]any{
-			"name": name, "tmuxId": "$1", "created": "1794528000", "server": "fixture-server", "pane": "%1",
+			"name": name, "nativeProcessIdentity": pane.ProcessID, "created": created, "server": observed.HostInstanceID, "pane": pane.PaneID,
 			"pid": pid, "directory": directory, "providerConversationId": provider,
 			"hostProof": agentlifecycle.HostProof(), "directoryProof": agentlifecycle.DirectoryProof(directory),
 			"processes": map[string]string{strconv.Itoa(pid): token},
@@ -116,20 +123,20 @@ func managedHistoryFixture(t *testing.T, executor string) (name, file, stateFile
 			t.Fatal(err)
 		}
 	}
-	if id, managed, err := agentlifecycle.SessionTranscriptProvider(runtime.New(), name, executor); err != nil || !managed || id != provider {
+	if id, managed, err := agentlifecycle.SessionTranscriptProvider(root, observed, executor); err != nil || !managed || id != provider {
 		t.Fatalf("fixture binding: %q %v %v", id, managed, err)
 	}
-	return name, file, stateFile
+	return name, file, stateFile, host
 }
 
 func TestUnknownManagedClaudeHistoryStaysReadable(t *testing.T) {
-	name, file, stateFile := managedHistoryFixture(t, "claude")
+	name, file, stateFile, host := managedHistoryFixture(t, "claude")
 	state, err := os.ReadFile(stateFile)
 	if err != nil {
 		t.Fatal(err)
 	}
 	r := gin.New()
-	r.GET("/sessions/:name/transcript", (&API{}).ClaudeTranscript)
+	r.GET("/sessions/:name/transcript", (&API{NativeBackend: host}).ClaudeTranscript)
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/sessions/"+name+"/transcript?tail=200&boff=1", nil))
 	var result struct {
@@ -151,7 +158,7 @@ func TestUnknownManagedClaudeHistoryStaysReadable(t *testing.T) {
 }
 
 func TestManagedClaudeHistoryUsesConfiguredProfile(t *testing.T) {
-	name, defaultFile, _ := managedHistoryFixture(t, "claude")
+	name, defaultFile, _, host := managedHistoryFixture(t, "claude")
 	config := t.TempDir()
 	t.Setenv("CLAUDE_CONFIG_DIR", config)
 	dir := filepath.Join(config, "projects", "fixture")
@@ -163,7 +170,7 @@ func TestManagedClaudeHistoryUsesConfiguredProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := gin.New()
-	r.GET("/sessions/:name/transcript", (&API{}).ClaudeTranscript)
+	r.GET("/sessions/:name/transcript", (&API{NativeBackend: host}).ClaudeTranscript)
 	path := "/sessions/" + name + "/transcript?boff=1"
 	for _, suffix := range []string{"", "&file=" + file} {
 		w := httptest.NewRecorder()

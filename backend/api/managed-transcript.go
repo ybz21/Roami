@@ -11,14 +11,11 @@ import (
 )
 
 func (a *API) terminalTranscriptBinding(ctx context.Context, name, executor string) (string, bool) {
-	if _, native := a.nativeSession(ctx, name); native {
+	observed, ok := a.nativeSession(ctx, name)
+	if !ok {
 		return "", false
 	}
-	return managedTranscript(name, executor)
-}
-
-func managedTranscript(name, executor string) (string, bool) {
-	provider, managed, err := agentlifecycle.SessionTranscriptProvider(runtime.New(), name, executor)
+	provider, managed, err := agentlifecycle.SessionTranscriptProvider(runtime.NewReadOnly().DataDir, observed, executor)
 	if !managed {
 		return "", false
 	}

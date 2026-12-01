@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -28,9 +27,6 @@ import (
 func TestAntigravityLifecycleIsolated(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("Linux descendant stop evidence fixture")
-	}
-	if _, err := exec.LookPath("tmux"); err != nil {
-		t.Skip("isolated Roami launcher requires tmux")
 	}
 	for _, native := range []bool{true} {
 		t.Run(fmt.Sprintf("native=%t", native), func(t *testing.T) {

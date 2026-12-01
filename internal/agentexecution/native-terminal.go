@@ -120,10 +120,7 @@ func (s Service) nativePaneBinding(session, pane string) (SessionBinding, error)
 }
 
 func CurrentPane() string {
-	if pane := os.Getenv("ROAMI_PANE"); pane != "" && os.Getenv("ROAMI_SESSION") != "" {
-		return pane
-	}
-	return os.Getenv("TMUX_PANE")
+	return os.Getenv("ROAMI_PANE")
 }
 
 func (s Service) closeNativeExecution(ctx context.Context, binding SessionBinding) error {
@@ -162,7 +159,7 @@ func (s Service) executionAttached(binding SessionBinding) (bool, error) {
 }
 
 func (s Service) resolveExecutionSession(id string) error {
-	if strings.HasPrefix(id, executionSessionPrefix) {
+	if s.Terminal != nil {
 		_, err := s.nativePaneBinding(id, "")
 		return err
 	}

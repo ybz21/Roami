@@ -3,27 +3,65 @@
 import asyncio
 import json
 import os
+import select
+import subprocess
 import sys
+import tty
 from pathlib import Path
 
-from roami_agent.app import Runtime
-from roami_agent.conversation.transcript import Conversations
-from roami_agent.dispatch.tasks import Tasks
-from roami_agent.executors.roami_cli import CodingExecutor
-from roami_agent.protocol.models import ModelEvent
-from roami_agent.server.configuration import Settings
-from roami_agent.storage.database import Database, row
-from roami_agent.tools.process import execute
 
-
-class CompletionModel:
-    model = "injected-completion-model"
-
-    async def stream(self, messages, tools):
-        yield ModelEvent("text", "The existing session returned evidence; acceptance is pending.")
+def terminal_fixture(binary, root):
+    tty.setraw(sys.stdin.fileno())
+    root = Path(root)
+    print("Terminal fixture ready", flush=True)
+    (root / "ready").touch()
+    prompt = bytearray()
+    request = root / "event-request.json"
+    response = root / "event-response.json"
+    while True:
+        if select.select([sys.stdin], [], [], 0.02)[0]:
+            chunk = os.read(sys.stdin.fileno(), 65536)
+            if not chunk:
+                return
+            prompt.extend(chunk)
+            if b"\r" in prompt:
+                received, _, remaining = prompt.partition(b"\r")
+                (root / "prompt").write_bytes(received)
+                with (root / "submits").open("a") as log:
+                    log.write("submitted\n")
+                prompt = bytearray(remaining)
+        if request.exists():
+            call = json.loads(request.read_text())
+            request.unlink()
+            result = subprocess.run(
+                [binary, *call["args"]],
+                input=call["input"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            staged = response.with_suffix(".pending")
+            staged.write_text(json.dumps([result.returncode, result.stdout, result.stderr]))
+            staged.replace(response)
 
 
 async def main():
+    from roami_agent.app import Runtime
+    from roami_agent.conversation.transcript import Conversations
+    from roami_agent.dispatch.tasks import Tasks
+    from roami_agent.executors.roami_cli import CodingExecutor
+    from roami_agent.protocol.models import ModelEvent
+    from roami_agent.server.configuration import Settings
+    from roami_agent.storage.database import Database, row
+
+    class CompletionModel:
+        model = "injected-completion-model"
+
+        async def stream(self, messages, tools):
+            yield ModelEvent(
+                "text", "The existing session returned evidence; acceptance is pending."
+            )
+
     binary, root, session_id, *options = sys.argv[1:]
     provider = options[0] if options else "codex"
     assert provider in {"codex", "claude"}
@@ -47,14 +85,21 @@ async def main():
     )
 
     async def event(payload, *, notification=False):
-        response = await execute(
-            [binary, "agent", "execution", "event", "--executor", provider]
-            + (["--notification", json.dumps(payload)] if notification else ["--file", "-"]),
-            input_data=None if notification else json.dumps(payload).encode(),
-            env=dict(os.environ, TMUX_PANE="%3"),
-        )
-        assert response["exitCode"] == 0, response["stderr"]
-        assert json.loads(response["stdout"]) == {}
+        serialized = json.dumps(payload)
+        args = ["agent", "execution", "event", "--executor", provider]
+        args += ["--notification", serialized] if notification else ["--file", "-"]
+        request = root / "event-request.json"
+        staged = request.with_suffix(".pending")
+        staged.write_text(json.dumps({"args": args, "input": None if notification else serialized}))
+        staged.replace(request)
+        response = root / "event-response.json"
+        async with asyncio.timeout(10):
+            while not response.exists():
+                await asyncio.sleep(0.02)
+        exit_code, stdout, stderr = json.loads(response.read_text())
+        response.unlink()
+        assert exit_code == 0, stderr
+        assert json.loads(stdout) == {}
 
     runtime = Runtime(database, CompletionModel(), settings=settings, executor=executor)
     # The previous reply arrived before the TUI's trusted idle callback.
@@ -109,6 +154,9 @@ async def main():
             notification=True,
         )
     await runtime.scheduler._job(pending)
+    async with asyncio.timeout(10):
+        while not (root / "submits").exists():
+            await asyncio.sleep(0.02)
     prompt = (root / "prompt").read_text()
     assert prompt.startswith("# 任务：\n\n" + json.loads(task["intent_json"])["goal"] + "\n\n")
     assert "\n\n# 开工准备\n\n" in prompt and "\n\n# 回报通道\n\n" in prompt
@@ -188,4 +236,7 @@ async def main():
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    if sys.argv[1] == "--terminal-fixture":
+        terminal_fixture(*sys.argv[2:])
+    else:
+        asyncio.run(main())

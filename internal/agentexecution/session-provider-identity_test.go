@@ -4,20 +4,37 @@ import (
 	"github.com/ybz21/Roami/internal/agentlifecycle"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
+	"time"
+
+	"github.com/ybz21/Roami/internal/sessionbackend"
 )
 
 func TestSessionProviderReadsExactLiveBindingWithoutCreatingState(t *testing.T) {
-	s, original := sessionFixture(t)
-	binding, err := s.paneBinding(original.Name, false)
-	if err != nil {
-		t.Fatal(err)
+	dir := t.TempDir()
+	pid := os.Getpid()
+	token := observedProcessToken(pid)
+	if token == "" {
+		t.Skip("requires Linux process identity")
 	}
-	path := filepath.Join(s.Runtime.DataDir, "agents", "session-lifecycle", binding.resourceID(), "state.json")
-	if id, managed, err := agentlifecycle.SessionProvider(s.Runtime, original.Name, "codex"); err != nil || managed || id != "" {
+	created := time.Now()
+	process := "linux:" + strconv.Itoa(pid) + ":" + token
+	binding := SessionBinding{
+		Name: "native-fixture", ID: "native-fixture", NativeProcess: process,
+		Created: strconv.FormatInt(created.UnixNano(), 10), Server: "test-host", Pane: "p-1", PID: pid,
+		Directory: dir, HostProof: agentlifecycle.HostProof(), DirectoryProof: agentlifecycle.DirectoryProof(dir),
+	}
+	observed := sessionbackend.SessionState{
+		SessionID: binding.ID, CreatedAt: created, Cwd: dir, HostInstanceID: binding.Server,
+		ActivePaneID: binding.Pane, Status: sessionbackend.StatusAlive,
+		PaneProcesses: []sessionbackend.PaneProcess{{PaneID: binding.Pane, PID: pid, ProcessID: process}},
+	}
+	path := filepath.Join(dir, "agents", "session-lifecycle", binding.resourceID(), "state.json")
+	if id, managed, err := agentlifecycle.SessionProvider(dir, observed, "codex"); err != nil || managed || id != "" {
 		t.Fatalf("unmanaged: %q %v %v", id, managed, err)
 	}
-	if id, managed, err := agentlifecycle.SessionTranscriptProvider(s.Runtime, original.Name, "codex"); err != nil || managed || id != "" {
+	if id, managed, err := agentlifecycle.SessionTranscriptProvider(dir, observed, "codex"); err != nil || managed || id != "" {
 		t.Fatalf("unmanaged transcript: %q %v %v", id, managed, err)
 	}
 	if _, err := os.Stat(filepath.Dir(path)); !os.IsNotExist(err) {
@@ -33,7 +50,7 @@ func TestSessionProviderReadsExactLiveBindingWithoutCreatingState(t *testing.T) 
 		t.Fatal(err)
 	}
 	before, _ := os.ReadFile(path)
-	if id, managed, err := agentlifecycle.SessionProvider(s.Runtime, original.Name, "codex"); err != nil || !managed || id != binding.ProviderID {
+	if id, managed, err := agentlifecycle.SessionProvider(dir, observed, "codex"); err != nil || !managed || id != binding.ProviderID {
 		t.Fatalf("bound: %q %v %v", id, managed, err)
 	}
 	after, _ := os.ReadFile(path)
@@ -62,14 +79,14 @@ func TestSessionProviderReadsExactLiveBindingWithoutCreatingState(t *testing.T) 
 			if err := writeJSON(path, changed); err != nil {
 				t.Fatal(err)
 			}
-			if id, managed, err := agentlifecycle.SessionProvider(s.Runtime, original.Name, "codex"); err == nil || !managed || id != "" {
+			if id, managed, err := agentlifecycle.SessionProvider(dir, observed, "codex"); err == nil || !managed || id != "" {
 				t.Fatalf("mismatch accepted: %q %v %v", id, managed, err)
 			}
 			before, err := os.ReadFile(path)
 			if err != nil {
 				t.Fatal(err)
 			}
-			id, managed, err := agentlifecycle.SessionTranscriptProvider(s.Runtime, original.Name, "codex")
+			id, managed, err := agentlifecycle.SessionTranscriptProvider(dir, observed, "codex")
 			if mismatch == "unknown" {
 				if err != nil || !managed || id != binding.ProviderID {
 					t.Fatalf("uncertain execution hid verified history: %q %v %v", id, managed, err)

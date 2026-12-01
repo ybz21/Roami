@@ -97,7 +97,6 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	_ = os.Setenv("TTMUX_BIN", bin)
 	bind := firstNonEmpty(*addrFlag, conf.Web.Bind)
 	// 前端目录：显式 -web > 磁盘探测（开发）> 内嵌产物解压（单一二进制发行）。
 	fdir := *webFlag
@@ -138,7 +137,7 @@ func main() {
 	homeURL := scheme + "://127.0.0.1:" + port + "/home"
 
 	cfg := server.Config{
-		TTmuxBin:    bin,
+		SessionCLI:  bin,
 		EmbeddedBin: embeddedBin(),
 		LogsDir:     logsDir(),
 		FrontendDir: fdir,
@@ -244,7 +243,7 @@ func main() {
 		if gen {
 			log.Printf("已生成自签 TLS 证书: %s", certPath)
 		}
-		log.Printf("ttmux-web 监听 https://%s  (ttmux=%s；自签证书：桌面/安卓首访点「继续前往」即可，iPhone 要收推送须先装 /cert.crt 并信任；明文 http 会自动跳转)", bind, bin)
+		log.Printf("Roami Web 监听 https://%s  (CLI=%s；自签证书：桌面/安卓首访点「继续前往」即可，iPhone 要收推送须先装 /cert.crt 并信任；明文 http 会自动跳转)", bind, bin)
 		// 不用 r.RunTLS：它只认 TLS 握手，地址栏少打个 s 就是一句
 		// "Client sent an HTTP request to an HTTPS server."（HTTP 400），
 		// 用户看不出该怎么办。见 tlsredirect.go。
@@ -253,7 +252,7 @@ func main() {
 		}
 		return
 	}
-	log.Printf("ttmux-web 监听 http://%s  (ttmux=%s)", bind, bin)
+	log.Printf("Roami Web 监听 http://%s  (CLI=%s)", bind, bin)
 	if err := r.Run(bind); err != nil {
 		log.Fatal(err)
 	}

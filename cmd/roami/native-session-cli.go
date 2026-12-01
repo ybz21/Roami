@@ -84,7 +84,7 @@ func extractBackendFlag(args []string) (backend string, filtered []string, err e
 		}
 		if arg == "--backend" {
 			if i+1 >= len(args) {
-				return "", nil, fmt.Errorf("missing value for --backend (use native or tmux)")
+				return "", nil, fmt.Errorf("missing value for --backend (use native)")
 			}
 			i++
 			backend = strings.ToLower(strings.TrimSpace(args[i]))
@@ -97,7 +97,7 @@ func extractBackendFlag(args []string) (backend string, filtered []string, err e
 		filtered = append(filtered, arg)
 	}
 	if backend != "" && backend != "native" && backend != "tmux" {
-		return "", nil, fmt.Errorf("unknown --backend %q (use native or tmux)", backend)
+		return "", nil, fmt.Errorf("unknown --backend %q (use native)", backend)
 	}
 	return backend, filtered, nil
 }
@@ -115,11 +115,8 @@ func dispatchNativeSessionCLI(cmd string, args []string, in io.Reader, out, errO
 	}
 	creates := cmd == "new" || cmd == "fork"
 	if backendFlag == "tmux" {
-		if creates || os.Getenv("ROAMI_ISOLATED_TMUX") == "" {
-			fmt.Fprintln(errOut, "session commands require the native terminal host (roami-term)")
-			return true, 2
-		}
-		return false, 0
+		fmt.Fprintln(errOut, "session commands require the native terminal host (roami-term)")
+		return true, 2
 	}
 	explicitNative := backendFlag == "native" || runtime.GOOS == "windows"
 

@@ -44,7 +44,7 @@ def stop(state_path):
         except FileNotFoundError:
             pass
     subprocess.run([*launcher, "--stop"], check=True, capture_output=True)
-    print("Stopped only the isolated acceptance process groups and tmux socket")
+    print("Stopped only the isolated acceptance process groups and terminal host")
 
 
 def start(args):
@@ -57,6 +57,12 @@ def start(args):
     for directory in ["logs", "workspaces", "agents", "bin"]:
         (root / directory).mkdir(mode=0o700)
     shutil.copy2(binary, root / "bin/roami")
+    term = Path(
+        os.environ.get("ROAMI_TERM_BIN") or Path(binary).with_name("roami-term")
+    )
+    if not term.is_file():
+        raise ValueError("The Roami CLI requires its accompanying roami-term binary")
+    shutil.copy2(term, root / "bin/roami-term")
     binary = str(root / "bin/roami")
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))

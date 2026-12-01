@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/ybz21/Roami/internal/cli"
-	"github.com/ybz21/Roami/internal/tmuxruntime"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -36,14 +35,6 @@ func (c *Client) Run(args ...string) (string, error) {
 func (c *Client) RunCtx(ctx context.Context, args ...string) (string, error) {
 	if err := operationError(args); err != nil {
 		return "", err
-	}
-	if (c.Local() || c.roamiEntry()) && len(args) > 0 {
-		switch args[0] {
-		case "list-sessions", "list-panes", "display-message", "send-keys":
-			rt := runtime.New()
-			rt.Context = ctx
-			return rt.TmuxOutput(args...)
-		}
 	}
 	if c.Local() {
 		service := app.New().WithContext(ctx).Sessions()
@@ -151,7 +142,7 @@ func slicesContain(args []string, word string) bool {
 func operationError(args []string) error {
 	if len(args) > 0 {
 		switch args[0] {
-		case "kill-server", "killall", "kill-session", "source-file", "run-shell":
+		case "kill-server", "killall", "kill-session", "source-file", "run-shell", "list-sessions", "list-panes", "display-message", "send-keys":
 			return fmt.Errorf("unsupported session operation %q", args[0])
 		}
 	}

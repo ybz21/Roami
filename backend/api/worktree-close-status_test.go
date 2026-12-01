@@ -16,14 +16,12 @@ import (
 	"github.com/ybz21/Roami/backend/ttmux"
 	"github.com/ybz21/Roami/backend/worktree"
 	"github.com/ybz21/Roami/internal/gitcontext"
+	"github.com/ybz21/Roami/internal/sessionhost"
 	"github.com/ybz21/Roami/internal/tmuxruntime"
 )
 
 func TestWorktreeCloseStatusSync(t *testing.T) {
 	if os.Getenv("ROAMI_CLOSE_STATUS_TEST_CHILD") != "1" {
-		if _, err := exec.LookPath("tmux"); err != nil {
-			t.Skip("tmux is unavailable")
-		}
 		root, _ := filepath.Abs("../..")
 		directory := t.TempDir()
 		launcher := filepath.Join(root, "scripts/dev/isolated-roami.sh")
@@ -47,6 +45,9 @@ func TestWorktreeCloseStatusSync(t *testing.T) {
 			ctx := context.Background()
 			rt := runtime.New()
 			h := New(ttmux.New("roami"), "", rt.DataDir, "")
+			host := sessionhost.NewHost(sessionhost.Config{LogsDir: t.TempDir()})
+			t.Cleanup(func() { host.Shutdown(context.Background()) })
+			h.NativeBackend = host
 			router := gin.New()
 			router.GET("/sessions/:name/worktree-status", h.SessionWorktreeStatus)
 			repo := t.TempDir()
@@ -84,7 +85,7 @@ func TestWorktreeCloseStatusSync(t *testing.T) {
 				commit(wt.Path, "feature", "feature revised")
 				commit(wt.Path, "another", "another feature")
 			}
-			name, err := rt.CreateSession(runtime.CreateOpts{Label: "close status", Dir: wt.Path})
+			name, err := h.createNativeSession(ctx, "", "close status", wt.Path)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -145,7 +146,7 @@ func TestWorktreeCloseStatusSync(t *testing.T) {
 			if _, err := os.Stat(attempt); !os.IsNotExist(err) {
 				t.Fatal("already merged close precheck attempted a network connection")
 			}
-			peer, err := rt.CreateSession(runtime.CreateOpts{Label: "other occupant", Dir: wt.Path})
+			peer, err := h.createNativeSession(ctx, "", "other occupant", wt.Path)
 			if err != nil {
 				t.Fatal(err)
 			}

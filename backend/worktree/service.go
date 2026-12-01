@@ -32,7 +32,6 @@ import (
 	"github.com/ybz21/Roami/internal/metadb"
 	"github.com/ybz21/Roami/internal/sessionbackend"
 	"github.com/ybz21/Roami/internal/sessionlifecycle"
-	"github.com/ybz21/Roami/internal/tmuxruntime"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -865,29 +864,13 @@ func (s *Service) Sync(ctx context.Context, dir string) (SyncResult, error) {
 // ── session ↔ worktree join（cwd 现算，不写台账）──────────
 
 type pane struct {
-	ID      string // tmux #{session_id}（$3）：改名不变、server 内唯一，会话归属的内部键
+	ID      string // Stable session identity.
 	Session string
 	Active  bool
 	Cwd     string
 	// Dormant 只有 homePanes 造出来的「归属 pane」会置位：那不是真 pane，
 	// 是台账里一个等着被点开恢复的会话。
 	Dormant bool
-}
-
-func tmuxPanes(ctx context.Context) []pane {
-	cmd := runtime.ScopedCommand(ctx, "list-panes", "-a", "-F", "#{session_id}\t#{session_name}\t#{pane_active}\t#{pane_current_path}")
-	out, err := cmd.Output()
-	if err != nil {
-		return nil
-	}
-	var panes []pane
-	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		parts := strings.SplitN(line, "\t", 4)
-		if len(parts) == 4 {
-			panes = append(panes, pane{ID: parts[0], Session: parts[1], Active: parts[2] == "1", Cwd: canonical(parts[3])})
-		}
-	}
-	return panes
 }
 
 // underPath 按路径段边界判断 p 是否在 root 内。
@@ -931,7 +914,7 @@ func (s *Service) joinSessions(ctx context.Context, list []Worktree) []Worktree 
 // ── Annotations（跨仓库：session → worktree 归属）─────────
 
 type Annotation struct {
-	SessionID string          `json:"sessionId,omitempty"` // tmux #{session_id}：改名不变的会话身份
+	SessionID string          `json:"sessionId,omitempty"` // Stable session identity.
 	Home      string          `json:"home"`                // 会话钉死的归属目录（非 git 项目按它做前缀归属）
 	Primary   *AnnotationHit  `json:"primary,omitempty"`
 	Matches   []AnnotationHit `json:"matches"`
@@ -1449,12 +1432,8 @@ func (s *Service) remove(ctx context.Context, req RemoveReq, merged *Worktree) e
 	}
 	defer unlock()
 	defer s.invalidate(repo)
-	rt := runtime.NewReadOnly()
-	rt.Context = ctx
-	if rt.TmuxBin == "" {
-		if err := s.homes.checkUnobservedLegacyHome(ctx, path); err != nil {
-			return err
-		}
+	if err := s.homes.checkUnobservedLegacyHome(ctx, path); err != nil {
+		return err
 	}
 	if merged != nil {
 		current, err := s.LifecycleDetails(ctx, path)
@@ -1467,11 +1446,6 @@ func (s *Service) remove(ctx context.Context, req RemoveReq, merged *Worktree) e
 		s.enrichWorktree(ctx, &current, remoteState{})
 		if current.MergedInto == "" {
 			return errf("WORKTREE_NOT_MERGED", "worktree is no longer merged")
-		}
-		if rt.TmuxBin != "" {
-			if _, err := rt.ObserveSessionRows(); err != nil {
-				return errf("WORKTREE_SESSIONS_UNKNOWN", "cannot observe live sessions")
-			}
 		}
 		if len(s.joinSessions(ctx, []Worktree{current})[0].Sessions) > 0 {
 			return errf("SESSIONS_INSIDE", "sessions are still using this worktree")
@@ -1486,11 +1460,6 @@ func (s *Service) remove(ctx context.Context, req RemoveReq, merged *Worktree) e
 		if actual != req.ExpectedSnapshot {
 			return errf("LIFECYCLE_WORKSPACE_CHANGED", "worktree changed after confirmation")
 		}
-		if rt.TmuxBin != "" {
-			if _, e := rt.ObserveSessionRows(); e != nil {
-				return errf("LIFECYCLE_STOP_UNCONFIRMED", "cannot observe live sessions")
-			}
-		}
 	}
 
 	// 占用检查：还有 session/pane 在里面默认禁止删
@@ -1499,11 +1468,6 @@ func (s *Service) remove(ctx context.Context, req RemoveReq, merged *Worktree) e
 		for _, home := range s.nativeHomes(ctx) {
 			if underPath(home.Home, path) {
 				inside = append(inside, home.Name)
-			}
-		}
-		for _, p := range tmuxPanes(ctx) {
-			if underPath(p.Cwd, path) {
-				inside = append(inside, p.Session)
 			}
 		}
 		if len(inside) > 0 {

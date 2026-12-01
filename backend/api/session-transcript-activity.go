@@ -26,7 +26,7 @@ type activityTranscript struct {
 
 func usesTranscriptActivity(kind string) bool { return kind == "codex" || kind == "claude" }
 
-func (previous activityTranscripts) sample(panes []sessionPane, now time.Time) activityTranscripts {
+func (previous activityTranscripts) sample(panes []sessionPane, now time.Time, binding func(string, string) (string, bool)) activityTranscripts {
 	next := make(activityTranscripts)
 	codexByDir := make(map[string]map[int]bool)
 	for _, pane := range panes {
@@ -46,7 +46,7 @@ func (previous activityTranscripts) sample(panes []sessionPane, now time.Time) a
 		record := previous[key]
 		unique := len(codexByDir[pane.agent.Dir]) == 1
 		if unique != record.unique || !now.Before(record.recheckAt) {
-			file := activityTranscriptFile(pane.session, pane.agent, unique)
+			file := activityTranscriptFile(pane.session, pane.agent, unique, binding)
 			if record.file != file {
 				record = activityTranscript{file: file}
 			}
@@ -133,8 +133,8 @@ func transcriptMessageTime(kind, text string, now time.Time) int64 {
 	return 0
 }
 
-func activityTranscriptFile(name string, p agentProc, uniqueCodexDir bool) string {
-	file, managed := managedTranscript(name, p.Kind)
+func activityTranscriptFile(name string, p agentProc, uniqueCodexDir bool, binding func(string, string) (string, bool)) string {
+	file, managed := binding(name, p.Kind)
 	if file != "" {
 		return file
 	}

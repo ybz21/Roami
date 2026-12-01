@@ -95,9 +95,6 @@ func TestSessionReviewHarness(t *testing.T) {
 
 func TestSessionReviewIsolatedE2E(t *testing.T) {
 	if os.Getenv("ROAMI_REVIEW_TEST_CHILD") != "1" {
-		if _, err := exec.LookPath("tmux"); err != nil {
-			t.Skip("tmux is unavailable")
-		}
 		root, _ := filepath.Abs("../..")
 		instance := t.TempDir()
 		launcher := filepath.Join(root, "scripts/dev/isolated-roami.sh")
@@ -221,7 +218,7 @@ func TestSessionReviewIsolatedE2E(t *testing.T) {
 	if err := operation.Receipt("review-intent", &plan); err != nil {
 		t.Fatal(err)
 	}
-	recovered, _, err := handler.prepareReviewChild(ctx, rt, operation, plan, pair.Directory, pair.Reviewer.Agent, pair.Author.Identity)
+	recovered, _, err := handler.prepareReviewChild(ctx, rt, operation, plan, pair.Directory, pair.Reviewer.Agent)
 	if err != nil || recovered != pair.Reviewer {
 		t.Fatalf("recover review with an inactive bound pane: %+v %v", recovered, err)
 	}

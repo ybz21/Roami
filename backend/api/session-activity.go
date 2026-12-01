@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"strconv"
 	"strings"
-
-	"github.com/ybz21/Roami/internal/tmuxruntime"
 )
 
 type sessionPane struct {
@@ -16,17 +14,6 @@ type sessionPane struct {
 	width, height              int
 	active                     bool
 	agent                      agentProc
-}
-
-const sessionPaneFormat = "#{session_name}\t#{session_id}:#{session_created}\t#{pane_id}\t#{pane_pid}\t" +
-	"#{window_activity}\t#{&&:#{window_active},#{pane_active}}\t#{pane_width}\t#{pane_height}\t#{pane_current_path}"
-
-func scanSessionPanes(rt runtime.Runtime) []sessionPane {
-	out, err := rt.TmuxOutput("list-panes", "-a", "-F", sessionPaneFormat)
-	if err != nil {
-		return nil
-	}
-	return parseSessionPanes(out)
 }
 
 func parseSessionPanes(out string) []sessionPane {

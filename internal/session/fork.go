@@ -176,7 +176,7 @@ func WriteSessionTree(sessions []Session, asJSON bool, w io.Writer) error {
 }
 
 func collectTreeSessions(rt runtime.Runtime, meta *sessmeta.Store, exclude map[string]bool) []Session {
-	sessions := Collect(rt, meta, exclude)
+	sessions := Collect(meta, exclude)
 	panes, err := rt.TmuxOutput("list-panes", "-a", "-F", "#{session_name}\t#{pane_active}\t#{pane_current_path}")
 	if err != nil {
 		return sessions

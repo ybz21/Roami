@@ -1,4 +1,4 @@
-"""Exercise real tmux, Go receipts and Python revisions without a model service."""
+"""Exercise native sessions, Go receipts and Python revisions without a model service."""
 
 import asyncio
 import json
@@ -165,13 +165,14 @@ async def main():
             assert closed["state"] == "closed" and closed["session"] == sid
             assert cli("close", "--key", next_run["launch_id"])["state"] == "closed"
             assert (work / "turn-count.txt").read_text() == "3"
-            sentinel = await asyncio.to_thread(
-                subprocess.run,
-                [os.environ["TMUX_BIN"], "has-session", "-t", "=_roami-test"],
-                capture_output=True,
-                check=False,
+            sessions = json.loads(
+                await asyncio.to_thread(
+                    subprocess.check_output,
+                    [binary, "session", "ls", "--backend", "native", "--live", "--json"],
+                    text=True,
+                )
             )
-            assert sentinel.returncode == 0
+            assert all(session["id"] != sid for session in sessions)
             results.append(
                 {
                     "provider": provider,

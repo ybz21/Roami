@@ -254,7 +254,7 @@ plain HTTP without saying so.
 
 Create sessions in the instance-owned `roami-term` host. Keep environment settings scoped to
 the new pane. Resume by the recorded session and pane IDs. Use the typed submission API for
-multiline input and bracketed paste. Legacy tmux adapters run through the isolated test launcher.
+multiline input and bracketed paste. Session creation, observation and input use the native terminal host.
 
 ## Session CLI and Test Isolation
 
@@ -271,11 +271,9 @@ host's prompt binding. Reconcile real stop evidence before resuming an uncertain
 never clear its lifecycle or workspace fence by hand, and never replay an unknown external action.
 
 Run development instances through `scripts/dev/isolated-roami.sh <test-directory> <command...>`
-and clean up through the same entry with `--stop`. Set `ROAMI_TEST_NATIVE_ONLY=1` for tests that
-exercise the packaged application without tmux. For legacy tests, the launcher records a private
-socket and verifies its server identity before cleanup. Setting only `TMUX_TMPDIR` does not isolate
-an inherited `TMUX` target. Never use the user's live tmux server as a test fixture or cleanup target.
-The session-isolation regression uses two disposable servers and proves the other server survives.
+and clean up through the same entry with `--stop`. It verifies the instance directory and stops
+only the native hosts registered there. Never use a live user session as a test fixture or cleanup
+target. The isolation regression proves a separate native instance survives cleanup.
 
 RSI and Agent model quota admission belongs to the Go gateway. Python records usage and propagates
 gateway decisions; do not add Token, request-count, or spending caps in those frameworks.

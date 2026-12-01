@@ -1,41 +1,66 @@
 package spawn
 
 import (
-	"os"
-	"path/filepath"
-	"strings"
+	"context"
+	"errors"
 	"testing"
+	"time"
 
-	runtime "github.com/ybz21/Roami/internal/tmuxruntime"
+	"github.com/ybz21/Roami/internal/sessionbackend"
 )
 
-func TestAutoconfirmCannotReachPrefixSibling(t *testing.T) {
-	directory := t.TempDir()
-	binary := filepath.Join(directory, "tmux")
-	script := `#!/usr/bin/env python3
-import pathlib, sys
-root = pathlib.Path(__file__).parent
-with (root / 'calls').open('a') as output:
-    output.write(' '.join(sys.argv[1:]) + '\n')
-if sys.argv[1] == 'capture-pane':
-    print('trust this folder' if not (root / 'seen').exists() else 'Bypass Permissions mode')
-    (root / 'seen').touch()
-`
-	if err := os.WriteFile(binary, []byte(script), 0700); err != nil {
-		t.Fatal(err)
+type startupTerminal struct {
+	sessionbackend.SessionBackend
+	state   sessionbackend.SessionState
+	targets []sessionbackend.Target
+	pastes  []string
+	attempt int
+}
+
+func (s *startupTerminal) Observe(context.Context, string) (sessionbackend.SessionState, error) {
+	return s.state, nil
+}
+
+func (s *startupTerminal) Capture(_ context.Context, target sessionbackend.Target, _ sessionbackend.CaptureOpts) (sessionbackend.CaptureResult, error) {
+	s.attempt++
+	s.targets = append(s.targets, target)
+	if s.attempt == 1 {
+		return sessionbackend.CaptureResult{}, errors.New("temporary capture error")
 	}
-	RunAutoconfirm(runtime.Runtime{TmuxBin: binary}, "worker")
-	data, err := os.ReadFile(filepath.Join(directory, "calls"))
-	if err != nil {
-		t.Fatal(err)
+	if s.attempt == 2 {
+		return sessionbackend.CaptureResult{Text: "trust this folder"}, nil
 	}
-	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
-	if len(lines) != 4 {
-		t.Fatalf("missing dialog observations or replies: %s", data)
+	return sessionbackend.CaptureResult{Text: "Bypass Permissions mode"}, nil
+}
+
+func (s *startupTerminal) Submit(_ context.Context, target sessionbackend.Target, request sessionbackend.SubmitReq) (sessionbackend.SubmitReceipt, error) {
+	s.targets = append(s.targets, target)
+	if !request.SubmitEnter {
+		return sessionbackend.SubmitReceipt{}, errors.New("missing Enter")
 	}
-	for _, line := range lines {
-		if !strings.Contains(line, " -t =worker ") {
-			t.Fatalf("dialog worker can target a prefix sibling: %s", line)
+	s.pastes = append(s.pastes, request.Payload)
+	return sessionbackend.SubmitReceipt{}, nil
+}
+
+func TestAutoconfirmKeepsBoundPaneAfterFocusChanges(t *testing.T) {
+	target := sessionbackend.Target{SessionID: "worker", PaneID: "p-worker"}
+	terminal := &startupTerminal{state: sessionbackend.SessionState{
+		SessionID: "worker", HostInstanceID: "host", Status: sessionbackend.StatusAlive, ActivePaneID: "p-other",
+		Windows: []sessionbackend.Window{{Layout: &sessionbackend.LayoutNode{PaneID: target.PaneID}}},
+	}}
+	ticks := make(chan time.Time, 3)
+	for range cap(ticks) {
+		ticks <- time.Now()
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	confirmStartup(ctx, terminal, target, "host", ticks)
+	if len(terminal.pastes) != 2 || terminal.pastes[0] != "" || terminal.pastes[1] != "\x1b[B" {
+		t.Fatalf("startup responses: %q", terminal.pastes)
+	}
+	for _, got := range terminal.targets {
+		if got != target {
+			t.Fatalf("startup responses left the bound pane: %+v", got)
 		}
 	}
 }

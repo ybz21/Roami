@@ -432,23 +432,17 @@ func TestProjectListReviewMissingAttributionPreservesProjectID(t *testing.T) {
 	key := a.Projects.Touch(repo)
 	idle := e2eRepo(t, t.TempDir())
 	idleKey := a.Projects.Touch(idle)
-	marker := filepath.Join(t.TempDir(), "pane-error")
-	if err := os.WriteFile(marker, nil, 0600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("ROAMI_FIXTURE_PANE_ERROR", marker)
-	t.Setenv("ROAMI_FIXTURE_HOME", repo)
-	if err := os.WriteFile(os.Getenv("TMUX_BIN"), []byte(`#!/bin/sh
-case "$1" in
-ls) printf '%s\n' '[{"name":"fixture-live","state":"live"}]' ;;
-list-panes)
-    if [ -f "$ROAMI_FIXTURE_PANE_ERROR" ]; then exit 42; fi
-    printf '$42\tfixture-live\t1\t%s\n' "$ROAMI_FIXTURE_HOME" ;;
-*) exit 42 ;;
-esac
-`), 0700); err != nil {
-		t.Fatal(err)
-	}
+	var missing atomic.Bool
+	missing.Store(true)
+	a.NativeBackend = projectSessionObserver{list: func(context.Context) ([]sessionbackend.SessionSummary, error) {
+		dir := repo
+		if missing.Load() {
+			dir = ""
+		}
+		return []sessionbackend.SessionSummary{
+			{ID: "fixture-live", Backend: sessionbackend.BackendNative, Status: sessionbackend.StatusAlive, Dir: dir},
+		}, nil
+	}}
 	row := projectSummaries(t, projectRead(t, router, "/projects"))[key]
 	var count int
 	if err := db.QueryRow("SELECT COUNT(*) FROM projects WHERE id = ?", key).Scan(&count); err != nil {
@@ -457,9 +451,7 @@ esac
 	if row.Key != key || row.Archived || count != 1 {
 		t.Fatalf("missing live attribution retired the project: listed=%t archived=%t catalog rows=%d", row.Key == key, row.Archived, count)
 	}
-	if err := os.Remove(marker); err != nil {
-		t.Fatal(err)
-	}
+	missing.Store(false)
 	expireProjectList(a)
 	projectRead(t, router, "/projects")
 	projectRefreshDone(t, a)
@@ -470,7 +462,7 @@ esac
 	if _, ok := a.Projects.Entry(idleKey); ok {
 		t.Fatal("complete observations did not retire the unrelated unused project")
 	}
-	t.Log("missing tmux panes preserved the SQLite project ID; complete observations resumed normal cleanup")
+	t.Log("missing native pane directory preserved the SQLite project ID; complete observations resumed normal cleanup")
 }
 
 func TestProjectListReviewSlowInventoryEventuallyPublishes(t *testing.T) {

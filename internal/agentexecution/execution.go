@@ -19,13 +19,11 @@ import (
 	"time"
 
 	"github.com/ybz21/Roami/internal/agent"
-	"github.com/ybz21/Roami/internal/application"
 	"github.com/ybz21/Roami/internal/filelock"
 	"github.com/ybz21/Roami/internal/gitcontext"
 	"github.com/ybz21/Roami/internal/procctl"
 	"github.com/ybz21/Roami/internal/sessionbackend"
 	"github.com/ybz21/Roami/internal/sessionipc"
-	sessmeta "github.com/ybz21/Roami/internal/sessionstore"
 	runtime "github.com/ybz21/Roami/internal/tmuxruntime"
 )
 
@@ -248,40 +246,10 @@ func (s Service) Launch(ctx context.Context, spec Spec) (Status, error) {
 }
 
 func (s Service) startExecutionSession(ctx context.Context, dir string, spec Spec, receipt Receipt) (Status, error) {
-	if s.Terminal != nil {
-		return s.startNativeExecution(ctx, dir, spec, receipt)
-	}
-	if s.Runtime.TmuxBin == "" {
+	if s.Terminal == nil {
 		return Status{}, fmt.Errorf("NATIVE_TERMINAL_UNAVAILABLE")
 	}
-	workspace := *receipt.Workspace
-	hash := filepath.Base(dir)
-	command := "exec " + quote(s.Executable) + " agent execution run --key " + quote(spec.Key)
-	opt := runtime.CreateOpts{Label: executionTitle(spec), Dir: workspace.Directory, Extra: []string{
-		"-e", "ROAMI_HOME=" + s.Runtime.HomeDir, "-e", "ROAMI_DATA=" + s.Runtime.DataDir,
-		"-e", "TMUX_BIN=" + s.Runtime.TmuxBin, "-e", "ROAMI_ISOLATED_TMUX=" + os.Getenv("ROAMI_ISOLATED_TMUX"),
-		"-e", "PATH=" + os.Getenv("PATH"),
-		"-e", "ROAMI_AGENT_LAUNCH=" + hash, command,
-	}}
-	meta := sessmeta.New(s.Runtime.HomeDir)
-	meta.DataDir = s.Runtime.DataDir
-	created, err := application.NewSessions(s.Runtime, meta, nil).Create(ctx, opt, false)
-	if err != nil {
-		// tmux may have accepted the command even if its response was lost.
-		return Status{}, fmt.Errorf("EXECUTION_LAUNCH_UNCERTAIN: %w", err)
-	}
-	_ = meta.SetAgentKind(created.Session, spec.Executor)
-	if spec.ResumeFrom != "" {
-		_ = meta.SetRestoredFrom(created.Session, spec.SessionID)
-	}
-	if workspace.ProjectID != "" {
-		s.bindWorkspace(ctx, created.Session, workspace)
-	}
-	receipt.Session, receipt.State = created.Session, "launched"
-	if err = s.writeExecutionReceipt(dir, receipt); err != nil {
-		return Status{}, err
-	}
-	return s.Status(spec.Key)
+	return s.startNativeExecution(ctx, dir, spec, receipt)
 }
 
 func executionTitle(spec Spec) string {
@@ -343,6 +311,10 @@ func (s Service) Status(key string) (status Status, err error) {
 		} else {
 			status.State = "unknown"
 		}
+		return status, nil
+	}
+	if s.Runtime.TmuxBin == "" && s.Terminal != nil {
+		status.State = "unknown"
 		return status, nil
 	}
 	// Query success matters: a transport failure is not proof that an agent stopped.

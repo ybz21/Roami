@@ -148,7 +148,7 @@ func (c AgentConfig) PrepareInteractive(rt runtime.Runtime) (AgentConfig, error)
 	}
 	args, err := prepare(ctx, agentlifecycle.SessionOptions{
 		Binary: c.bin(c.resolve()), Executable: executable, Directory: c.Workdir,
-		HomeDir: paths.Home, DataDir: paths.Data, DatabaseDir: paths.Database, BackupDir: paths.Backup, TmuxBin: rt.TmuxBin,
+		HomeDir: paths.Home, DataDir: paths.Data, DatabaseDir: paths.Database, BackupDir: paths.Backup,
 		ClaudeClassifierModel: c.ClaudeClassifierModel,
 		ClaudeCompactWindows:  c.ClaudeCompactWindows,
 		ClaudeGatewayURL:      c.ClaudeGatewayURL,

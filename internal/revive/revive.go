@@ -107,16 +107,16 @@ func reviveWithBackend(rt runtime.Runtime, meta *sessmeta.Store, name string, au
 		if err != nil {
 			return Result{}, err
 		}
-		owner := backend
-		if r.Backend != string(sessionbackend.BackendNative) {
-			owner = rt.Backend()
-		}
-		live, err := owner.Observe(ctx, successor)
-		if err != nil && !errors.Is(err, sessionbackend.ErrSessionNotFound) {
-			return Result{}, err
-		}
-		if live.Status == sessionbackend.StatusAlive && live.HostInstanceID == r.HostInstanceID {
-			return Result{Session: successor, Label: r.DisplayLabel(), Dir: r.Dir(), From: name, Reused: true}, nil
+		if r.Backend == string(sessionbackend.BackendNative) {
+			live, err := backend.Observe(ctx, successor)
+			if err != nil && !errors.Is(err, sessionbackend.ErrSessionNotFound) {
+				return Result{}, err
+			}
+			if live.Status == sessionbackend.StatusAlive && live.HostInstanceID == r.HostInstanceID {
+				return Result{Session: successor, Label: r.DisplayLabel(), Dir: r.Dir(), From: name, Reused: true}, nil
+			}
+		} else if r.Status == "live" {
+			return Result{}, fmt.Errorf("无法确认此前恢复的会话 %s 是否已退出", successor)
 		}
 		if automatic {
 			return Result{}, fmt.Errorf("会话 %s 已恢复为 %s，请打开恢复后的会话", name, successor)

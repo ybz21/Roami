@@ -6,12 +6,16 @@ const failures = [];
 for (const file of files) {
   if (!existsSync(file)) continue;
   if (!/^(backend|internal|pkg|plugins|cmd|scripts|tests|skills|frontend\/src|\.github)\//.test(file)) continue;
-  if (!/\.(go|ts|tsx|sh|py|yml|yaml|md|tmpl)$/.test(file)) continue;
+  if (!/\.(go|ts|tsx|sh|bash|py|yml|yaml|md|tmpl)$/.test(file)) continue;
   const lines = readFileSync(file, 'utf8').split('\n');
   for (const [index, line] of lines.entries()) {
     if (/^\s*(#|\/\/)/.test(line)) continue;
     if (/^(skills|backend\/api\/prompts)\//.test(file) && /Bash\((?:ttmux|tmux) \*\)/.test(line)) failures.push(`${file}:${index + 1}: unmanaged session command permission`);
-    if (!file.includes('test') && /(?<![\w/-])tmux\s+kill-server\b/.test(line)) failures.push(`${file}:${index + 1}: tmux cleanup must use recorded isolated instance`);
+    if (/\.(sh|bash|ya?ml)$/.test(file)) {
+      const rawTerminal = /(?:^\s*(?:run:\s*)?|[;&|(`]\s*|\b(?:exec|then|do|if|elif|sudo)\s+)\s*(?:[\w./-]+\/)?tmux(?=\s|$)/;
+      const installsTmux = /\b(?:apt(?:-get)?|brew|dnf|yum|apk)\s+(?:[^;&|]*?\s+)?(?:install|add)\s+[^;&|]*\btmux\b/;
+      if (rawTerminal.test(line) || installsTmux.test(line)) failures.push(`${file}:${index + 1}: external terminal dependency; use roami session and the isolated launcher`);
+    }
     if (/TMUX_TMPDIR=.*\bkill-server\b/.test(line)) failures.push(`${file}:${index + 1}: a temporary directory does not identify a cleanup target`);
     if (/"(?:ttmux-web\/|ttmux-cli-go\/|roam-plugins\/)/.test(line)) failures.push(`${file}:${index + 1}: obsolete Go import`);
     if (/^(scripts|tests|\.github)\//.test(file) && /(?:cli\/ttmux-cli-go|backend\/go\.(?:mod|sum)|cli\/chrome-cli\/)/.test(line)) failures.push(`${file}:${index + 1}: removed build path`);

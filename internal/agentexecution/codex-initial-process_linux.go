@@ -58,7 +58,7 @@ func initialCodexProcesses(binding SessionBinding, prompt string, sourceMS int64
 	if token == "" || binding.Processes[binding.PID] != "" && binding.Processes[binding.PID] != token {
 		return binding, false
 	}
-	created, err := strconv.ParseInt(binding.Created, 10, 64)
+	created, err := initialSessionCreatedUnix(binding)
 	started, startErr := initialProcessStartedMS(token)
 	if err != nil || startErr != nil || started < created*1000-2000 || started > created*1000+2000 {
 		return binding, false

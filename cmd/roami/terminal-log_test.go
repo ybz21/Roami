@@ -2,13 +2,14 @@ package main
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
 	"time"
 
+	"github.com/ybz21/Roami/internal/sessionbackend"
 	metadb "github.com/ybz21/Roami/internal/storage"
 	tmuxrt "github.com/ybz21/Roami/internal/tmuxruntime"
 )
@@ -72,21 +73,16 @@ func TestPruneTerminalLogsKeepsProtectedSessions(t *testing.T) {
 	if err := os.Symlink(protectedFile, link); err != nil {
 		t.Fatal(err)
 	}
-	wrapper := filepath.Join(dir, "tmux-fixture")
-	rt := tmuxrt.Runtime{TmuxBin: wrapper, LogsDir: logs}
+	rt := tmuxrt.Runtime{LogsDir: logs}
 	ctx := context.Background()
 	cutoff := now.Add(-72 * time.Hour)
-	if err := os.WriteFile(wrapper, []byte("#!/bin/sh\nexit 1\n"), 0700); err != nil {
-		t.Fatal(err)
+	terminal := terminalLogSessions{err: errors.New("unreachable host")}
+	if n, err := pruneTerminalLogs(ctx, rt, db, terminal, cutoff); n != 0 || err == nil {
+		t.Fatalf("unreadable terminal host: removed %d, err = %v", n, err)
 	}
-	if n, err := pruneTerminalLogs(ctx, rt, db, nil, cutoff); n != 0 || err == nil {
-		t.Fatalf("unreadable tmux: removed %d, err = %v", n, err)
-	}
-	fake := fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' '\u00241\t1700000000\t%s\tactive fixture'\n", live)
-	if err := os.WriteFile(wrapper, []byte(fake), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if n, err := pruneTerminalLogs(ctx, rt, db, nil, cutoff); n != 1 || err != nil {
+	terminal.err = nil
+	terminal.rows = []sessionbackend.SessionSummary{{ID: live, Status: sessionbackend.StatusAlive}}
+	if n, err := pruneTerminalLogs(ctx, rt, db, terminal, cutoff); n != 1 || err != nil {
 		t.Fatalf("removed %d, err = %v", n, err)
 	}
 	for _, c := range cases {
@@ -100,4 +96,14 @@ func TestPruneTerminalLogsKeepsProtectedSessions(t *testing.T) {
 			t.Errorf("unknown entry %s: %v", filepath.Base(path), err)
 		}
 	}
+}
+
+type terminalLogSessions struct {
+	sessionbackend.SessionBackend
+	rows []sessionbackend.SessionSummary
+	err  error
+}
+
+func (b terminalLogSessions) List(context.Context) ([]sessionbackend.SessionSummary, error) {
+	return b.rows, b.err
 }

@@ -56,7 +56,6 @@ func newRuntime(migrate bool) Runtime {
 		GroupsDir: filepath.Join(dataDir, "groups"),
 		MetaDir:   filepath.Join(dataDir, "meta"),
 		EnvFile:   filepath.Join(dataDir, "env"),
-		TmuxBin:   scopedTmuxBinary(),
 		Now:       time.Now,
 	}
 }
@@ -124,6 +123,9 @@ func (r Runtime) EnsureDirs() error {
 }
 
 func (r Runtime) Tmux(args ...string) error {
+	if r.TmuxBin == "" {
+		return fmt.Errorf("terminal operation requires roami-term")
+	}
 	unlock, err := r.mutationLease(args)
 	if err != nil {
 		return err
@@ -145,6 +147,9 @@ func (r Runtime) Tmux(args ...string) error {
 }
 
 func (r Runtime) TmuxOutput(args ...string) (string, error) {
+	if r.TmuxBin == "" {
+		return "", fmt.Errorf("terminal operation requires roami-term")
+	}
 	unlock, err := r.mutationLease(args)
 	if err != nil {
 		return "", err
@@ -163,6 +168,9 @@ func (r Runtime) TmuxOutput(args ...string) (string, error) {
 }
 
 func (r Runtime) HasSession(name string) bool {
+	if r.TmuxBin == "" {
+		return false
+	}
 	// "=" 强制精确匹配:tmux -t 默认按前缀匹配,dev 会话死后 has-session
 	// 会命中它的陪跑会话 <dev>-review,导致存活误判、退出事件永不触发
 	cmd := exec.Command(r.TmuxBin, "has-session", "-t", "="+name)
@@ -260,6 +268,9 @@ var promptSequence atomic.Uint64
 
 // PasteInput loads through stdin and leaves submission to the caller.
 func (r Runtime) PasteInput(target, message string) error {
+	if r.TmuxBin == "" {
+		return fmt.Errorf("terminal operation requires roami-term")
+	}
 	buffer := "roami-prompt-" + strconv.Itoa(os.Getpid()) + "-" + strconv.FormatUint(promptSequence.Add(1), 36)
 	ctx := r.Context
 	if ctx == nil {
@@ -495,16 +506,4 @@ func envOr(key, fallback string) string {
 		return v
 	}
 	return fallback
-}
-
-func scopedTmuxBinary() string {
-	if os.Getenv("ROAMI_ISOLATED_TMUX") != "" {
-		return os.Getenv("TMUX_BIN")
-	}
-	return ""
-}
-
-// ScopedCommand serves legacy compatibility tests through the isolated launcher.
-func ScopedCommand(ctx context.Context, args ...string) *exec.Cmd {
-	return exec.CommandContext(ctx, scopedTmuxBinary(), args...)
 }

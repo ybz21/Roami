@@ -66,7 +66,7 @@ MAIN_INSTRUCTIONS = (
     "Continue edits, additions, corrections and missing outputs with task_steer using taskId and text, preserving "
     "executor/workspace/session even after completion or without 'continue'/executor repetition. A missing-output "
     "question can request correction. Never reroute to node defaults or quote old messages as new executor choices. "
-    "Independent goals may create tasks. taskId/native branchId is not a tmux sessionId. "
+    "Independent goals may create tasks. taskId/native branchId is not a terminal session ID. "
     "Interrupted is not stop proof: task_steer checks stopped navigation, preserves unknown history and blocks "
     "unknown writes. Its stopping receipt means queued for stop proof; never poll or replace. "
     "Delegate with goal and an optional short title. Preserve explicit user task names verbatim in the title and goal; selecting a filename does not rename the task. Use executor=native for a known bounded procedure with direct verification; "

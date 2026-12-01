@@ -307,15 +307,8 @@ func EnsureDaemon(env Env) error {
 		return err
 	}
 	defer func() { _ = unlock() }()
-	name := env.HostSession(DaemonSession)
 	if pingSock(env.SockPath()) {
 		return nil
-	}
-	// A daemon from an older installation may be inside the instance's legacy session.
-	if env.RT.HasSession(name) {
-		if err := env.RT.Tmux("kill-session", "-t", "="+name); err != nil && env.RT.HasSession(name) {
-			return err
-		}
 	}
 	if err := removeDeadDaemonSocket(env.SockPath()); err != nil {
 		return err
@@ -329,5 +322,5 @@ func EnsureDaemon(env Env) error {
 			return nil
 		}
 	}
-	return fmt.Errorf("plugind did not become healthy (inspect: roami session a %s)", name)
+	return fmt.Errorf("plugind did not become healthy (inspect: roami session a %s)", env.HostSession(DaemonSession))
 }

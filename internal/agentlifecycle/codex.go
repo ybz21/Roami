@@ -20,7 +20,6 @@ type SessionOptions struct {
 	HomeDir               string
 	DatabaseDir           string
 	BackupDir             string
-	TmuxBin               string
 	ClaudeClassifierModel string
 	ClaudeCompactWindows  map[string]int
 	ClaudeGatewayURL      string
@@ -207,8 +206,5 @@ func callbackArguments(options SessionOptions, executor, sub string) []string {
 		}
 	}
 	args = append(args, "agent", "execution", sub, "--executor", executor)
-	if options.TmuxBin != "" {
-		args = append(args, "--tmux-bin", options.TmuxBin)
-	}
 	return args
 }

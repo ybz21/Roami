@@ -65,14 +65,6 @@ jobs:
         working-directory: frontend
         run: npm ci
 
-      - name: Install terminal test dependency
-        if: steps.python.outputs.go == 'true'
-        run: |
-          if ! command -v tmux >/dev/null; then
-            sudo apt-get update
-            sudo apt-get install -y tmux
-          fi
-
       - name: Run quality gate
         env:
           CHECK_MODE: ${{ github.event_name == 'workflow_dispatch' && 'release' || 'full' }}

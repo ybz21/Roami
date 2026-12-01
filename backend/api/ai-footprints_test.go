@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -37,23 +38,21 @@ func TestAIFootprintsPersistCountsOnly(t *testing.T) {
 
 func TestAIFootprintsCountSuccessfulSubmissions(t *testing.T) {
 	for _, tc := range []struct {
-		name, script, body, kind string
-		want, status             int
+		name, body, kind string
+		want, status     int
+		submitErr        error
 	}{
-		{"dialogue", "exit 0", `{"sess":"test","msg":"hello","activity":"dialogue"}`, "dialogue", 1, 200},
-		{"task", "exit 0", `{"sess":"test","msg":"launch","activity":"task"}`, "task", 1, 200},
-		{"shell", "exit 0", `{"sess":"test","msg":"ls"}`, "", 0, 200},
-		{"paste failed", "exit 1", `{"sess":"test","msg":"hello","activity":"dialogue"}`, "", 0, 500},
-		{"enter failed", `case "$*" in *Enter*) exit 1;; *) exit 0;; esac`, `{"sess":"test","msg":"hello","activity":"dialogue"}`, "", 0, 500},
-		{"invalid kind", "exit 0", `{"sess":"test","msg":"hello","activity":"invalid"}`, "", 0, 400},
+		{"dialogue", `{"sess":"2026-0101-0000-tabc","msg":"hello","activity":"dialogue"}`, "dialogue", 1, 200, nil},
+		{"task", `{"sess":"2026-0101-0000-tabc","msg":"launch","activity":"task"}`, "task", 1, 200, nil},
+		{"shell", `{"sess":"2026-0101-0000-tabc","msg":"ls"}`, "", 0, 200, nil},
+		{"paste failed", `{"sess":"2026-0101-0000-tabc","msg":"hello","activity":"dialogue"}`, "", 0, 500, errors.New("paste failed")},
+		{"enter failed", `{"sess":"2026-0101-0000-tabc","msg":"hello","activity":"dialogue"}`, "", 0, 500, errors.New("enter failed")},
+		{"invalid kind", `{"sess":"2026-0101-0000-tabc","msg":"hello","activity":"invalid"}`, "", 0, 400, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			bin := filepath.Join(dir, "ttmux")
-			if err := os.WriteFile(bin, []byte("#!/bin/sh\n"+tc.script+"\n"), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			a := &API{TT: ttmux.New(bin), Footprints: NewAIFootprintStore(dir)}
+			terminal := &inputSessionBackend{name: "2026-0101-0000-tabc", submitErr: tc.submitErr}
+			a := &API{NativeBackend: terminal, Footprints: NewAIFootprintStore(dir)}
 			recorder := httptest.NewRecorder()
 			c, _ := gin.CreateTestContext(recorder)
 			c.Request = httptest.NewRequest("POST", "/tasks/_/send", bytes.NewBufferString(tc.body))

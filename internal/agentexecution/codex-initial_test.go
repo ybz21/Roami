@@ -2,6 +2,7 @@ package agentexecution
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -12,6 +13,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ybz21/Roami/internal/id"
+	"github.com/ybz21/Roami/internal/memguard"
+	"github.com/ybz21/Roami/internal/sessionbackend"
+	"github.com/ybz21/Roami/internal/sessionipc"
 	runtime "github.com/ybz21/Roami/internal/tmuxruntime"
 )
 
@@ -97,37 +102,76 @@ func TestCodexInitialProcessFixture(t *testing.T) {
 	<-stopped
 }
 
-func initialRealFixture(t *testing.T, mode string) (Service, Spec, SessionBinding, []map[string]any) {
+func buildInitialTestTerminal(t *testing.T) string {
 	t.Helper()
+	bin := filepath.Join(t.TempDir(), "roami-term")
+	build := exec.Command("go", "build", "-o", bin, "../../cmd/roami-term")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build test host: %v %s", err, out)
+	}
+	return bin
+}
+
+func initialRealFixture(t *testing.T, mode, term string) (Service, Spec, SessionBinding, []map[string]any) {
+	t.Helper()
+	root := t.TempDir()
+	const launcher = "../../scripts/dev/isolated-roami.sh"
+	if out, err := exec.Command(launcher, root, "true").CombinedOutput(); err != nil {
+		t.Fatalf("prepare test instance: %v %s", err, out)
+	}
+	t.Cleanup(func() {
+		if out, err := exec.Command(launcher, root, "--stop").CombinedOutput(); err != nil {
+			t.Errorf("stop test instance: %v %s", err, out)
+		}
+	})
+	t.Setenv("ROAMI_HOME", root)
+	t.Setenv("ROAMI_DATA", root)
+	t.Setenv("ROAMI_DATABASE_DIR", filepath.Join(root, "database"))
+	t.Setenv("ROAMI_BACKUP_DIR", filepath.Join(root, "backups"))
+	t.Setenv("ROAMI_CONFIG", filepath.Join(root, "config.yaml"))
+	t.Setenv(memguard.EnvMax, "")
+	t.Setenv(memguard.EnvHigh, "")
+	t.Setenv(memguard.EnvSwap, "")
 	rt := runtime.New()
-	if rt.TmuxBin != filepath.Join(rt.DataDir, "tmux") {
-		t.Skip("requires isolated launcher")
+	manager := sessionipc.NewManager(root, term, os.Getenv("ROAMI_CONFIG"))
+	t.Cleanup(manager.Close)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	router, err := manager.Router(ctx)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(rt.DataDir, "tmux-instance.json")); err != nil {
-		t.Skip("requires recorded private server")
+	if !router.Capabilities().MemoryLimit {
+		t.Skip("requires a verified native pane scope")
 	}
+
 	directory, executables := t.TempDir(), t.TempDir()
 	provider, host := filepath.Join(executables, "codex"), filepath.Join(executables, "codex-code-mode-host")
 	copyCodeModeExecutable(t, provider)
 	copyCodeModeExecutable(t, host)
-	name, err := rt.CreateSession(runtime.CreateOpts{Dir: directory})
-	if err != nil {
+	name := id.New()
+	s := Service{Runtime: rt, Terminal: manager}
+	execution, _ := s.directory("initial-codex:" + name)
+	marker := filepath.Base(execution)
+	if mode == "wrong-marker" {
+		marker = "other"
+	}
+	if _, err := router.Create(ctx, sessionbackend.CreateSpec{
+		SessionID: name, Dir: directory, Exe: "/bin/sh", Env: []string{"ROAMI_AGENT_LAUNCH=" + marker},
+	}); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = rt.Tmux("kill-session", "-t", "="+name) })
-	s := Service{Runtime: rt}
+	t.Cleanup(func() { _ = router.Close(context.Background(), name) })
 	binding, err := s.paneBinding(name, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	spec, prompt := initialController(t, s, binding)
-	dir, _ := s.directory(spec.Key)
-	if err := rt.Tmux("set-environment", "-t", "="+name, "ROAMI_AGENT_LAUNCH", filepath.Base(dir)); err != nil {
-		t.Fatal(err)
-	}
 	ready := filepath.Join(directory, "ready")
-	command := "ROAMI_INITIAL_FIXTURE=1 ROAMI_AGENT_LAUNCH=" + quote(filepath.Base(dir)) + " exec " + quote(provider) + " -test.run=TestCodexInitialProcessFixture -- " + quote(prompt) + " " + quote(ready) + " " + quote(host) + " " + quote(mode)
-	if err := rt.SendPromptSubmit(binding.Pane, command); err != nil {
+	command := "ROAMI_INITIAL_FIXTURE=1 exec " + quote(provider) + " -test.run=TestCodexInitialProcessFixture -- " + quote(prompt) + " " + quote(ready) + " " + quote(host) + " " + quote(mode)
+	if _, err := router.Submit(ctx, sessionbackend.Target{SessionID: name, PaneID: binding.Pane}, sessionbackend.SubmitReq{
+		RequestID: "test-initial-process", Payload: command, SubmitEnter: true,
+	}); err != nil {
 		t.Fatal(err)
 	}
 	waitCodeModeFile(t, ready)
@@ -138,9 +182,9 @@ func initialRealFixture(t *testing.T, mode string) (Service, Spec, SessionBindin
 		t.Fatal(err)
 	}
 	t.Setenv("CODEX_HOME", t.TempDir())
-	root := binding
-	root.ProviderID = completionThread
-	records := completionRecords(root, "initial-turn", prompt)
+	receiptBinding := binding
+	receiptBinding.ProviderID = completionThread
+	records := completionRecords(receiptBinding, "initial-turn", prompt)
 	stamp := time.Now().UTC().Format(time.RFC3339Nano)
 	for _, record := range records {
 		record["timestamp"] = stamp
@@ -152,13 +196,14 @@ func initialRealFixture(t *testing.T, mode string) (Service, Spec, SessionBindin
 }
 
 func TestInitialCodexRecoveryUsesOnlyAuthenticatedRootAndIdleResidents(t *testing.T) {
+	term := buildInitialTestTerminal(t)
 	for _, mode := range []string{"valid", "future-baseline", "unrelated-large", "worker", "orphan", "wrong-source", "wrong-originator", "wrong-input", "wrong-root-start", "changed-prompt-file", "missing-structured-final", "pending-tool", "new-user", "ambiguous-root", "wrong-marker", "wrong-pane-pid", "wrong-launch", "bound-receipt", "ordinary-unknown", "claude", "missing-process-token", "wrong-saved-token"} {
 		t.Run(mode, func(t *testing.T) {
 			processMode := mode
-			if mode != "worker" && mode != "orphan" {
+			if mode != "worker" && mode != "orphan" && mode != "wrong-marker" {
 				processMode = "clean"
 			}
-			s, spec, binding, records := initialRealFixture(t, processMode)
+			s, spec, binding, records := initialRealFixture(t, processMode, term)
 			dir, _ := s.directory(spec.Key)
 			path, _ := s.lifecycleFile(binding)
 			var state sessionLifecycle
@@ -194,10 +239,6 @@ func TestInitialCodexRecoveryUsesOnlyAuthenticatedRootAndIdleResidents(t *testin
 				records = append(records[:4], records[5:]...)
 			case "new-user":
 				records = append(records[:5], append([]map[string]any{records[2]}, records[5:]...)...)
-			case "wrong-marker":
-				if err := s.Runtime.Tmux("set-environment", "-t", "="+binding.Name, "ROAMI_AGENT_LAUNCH", "other"); err != nil {
-					t.Fatal(err)
-				}
 			case "wrong-pane-pid":
 				state.Binding.PID++
 			case "wrong-launch":
@@ -323,9 +364,10 @@ func TestInitialCodexInputRequiresOriginalControllerStartToken(t *testing.T) {
 }
 
 func TestInitialCodexControlSerializesCancelAndTerminalRecovery(t *testing.T) {
+	term := buildInitialTestTerminal(t)
 	for _, first := range []string{"cancel", "completion"} {
 		t.Run(first, func(t *testing.T) {
-			s, spec, _, records := initialRealFixture(t, "clean")
+			s, spec, _, records := initialRealFixture(t, "clean", term)
 			dir, _ := s.directory(spec.Key)
 			var receipt Receipt
 			if err := readJSON(filepath.Join(dir, "receipt.json"), &receipt); err != nil {
