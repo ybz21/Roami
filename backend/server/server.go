@@ -91,7 +91,6 @@ func New(cfg Config) *gin.Engine {
 	startProjectOKRCollector(r, h, cfg.Lifecycle)
 	go h.SyncLoop()                 // 后台兜底远端同步（10 §3 第三档），失败静默
 	go h.AgentLinkLoop()            // 会话 ↔ claude 对话 id 对账、归属跟着 worktree 走（api/session-home-sync.go）
-	h.SyncClaudeThemeOnce()         // Claude Code 主题对齐 Roami 主题（api/claude-theme-sync.go）
 	go h.SessionEventLoop()         // 「会话在等你」→ 收件箱 + Web Push（api/session-events.go）
 	browser.InitConfig(cfg.DataDir) // Chrome 启动配置持久化到 dataDir
 	phone.InitConfig(cfg.DataDir)   // 手机后端配置（本机模拟器/远程设备/真机）持久化到 dataDir
