@@ -130,6 +130,10 @@ func mergeEnv(base, extra []string) []string {
 		if !ok || k == "" {
 			return
 		}
+		switch strings.ToUpper(k) {
+		case "TMUX", "TMUX_PANE", "TMUX_BIN", "TMUX_TMPDIR", "ROAMI_ISOLATED_TMUX":
+			return
+		}
 		key := k
 		if runtime.GOOS == "windows" {
 			key = strings.ToUpper(k)

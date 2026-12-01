@@ -96,11 +96,11 @@ run_plugin() {
 run_plugin "host-monitor.stats" "roam.host-monitor" "host-monitor.stats" "cpu.usagePercent" "% CPU"
 run_plugin "cron.list"          "roam.cron"         "cron.list"          "count"            " 条定时任务"
 
-section "tmux 底座"
-if tmux ls >/dev/null 2>&1; then
-  ok "tmux server" "$(tmux ls 2>/dev/null | wc -l) 个会话"
+section "原生终端"
+if roami session ls --backend native --json >/dev/null; then
+  ok "原生终端会话"
 else
-  bad "tmux server" "连不上（会话全在这上面）"
+  bad "原生终端会话" "无法查询"
 fi
 roami plugin status --json 2>/dev/null | python3 -c 'import json,sys; sys.exit(0 if json.load(sys.stdin).get("daemon") else 1)' \
   && ok "plugind 守护进程" "在" \

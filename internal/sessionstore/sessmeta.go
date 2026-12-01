@@ -24,16 +24,16 @@
 package sessmeta
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
-	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/ybz21/Roami/internal/storage"
+	"github.com/ybz21/Roami/internal/tmuxruntime"
 )
 
 type Store struct {
@@ -121,17 +121,10 @@ func (s *Store) WithIDs(f func() map[string]string) *Store {
 
 func (s *Store) path() string { p, _ := metadb.ResolvePaths(s.HomeDir, s.DataDir); return p.MainPath() }
 
-func tmuxBin() string {
-	if b := os.Getenv("TMUX_BIN"); b != "" {
-		return b
-	}
-	return "tmux"
-}
-
 // tmuxNameToID 问 tmux 要 {会话名 → session_id}。tmux 没起/出错返回 nil——
 // 调用方据此进入「盲态」：不收敛、不改任何行的 status。
 func tmuxNameToID() map[string]string {
-	out, err := exec.Command(tmuxBin(), "list-sessions", "-F", "#{session_name}\t#{session_id}").Output()
+	out, err := runtime.ScopedCommand(context.Background(), "list-sessions", "-F", "#{session_name}\t#{session_id}").Output()
 	if err != nil {
 		return nil
 	}
@@ -156,7 +149,7 @@ func (s *Store) epoch() string {
 }
 
 func tmuxServerEpoch() string {
-	out, err := exec.Command(tmuxBin(), "display-message", "-p", "#{pid}").Output()
+	out, err := runtime.ScopedCommand(context.Background(), "display-message", "-p", "#{pid}").Output()
 	if err != nil {
 		return ""
 	}

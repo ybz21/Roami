@@ -171,7 +171,7 @@ func dispatchTask(ctx *sdk.Ctx, chatID, text string) {
 - 缺信息或需要用户拍板时,发消息提问后停下等待,用户的回复会作为新消息直接出现在本对话里;
 - 干活过程中关键节点可发简短进度;
 - 完成后必须发一条最终总结(做了什么、结果、涉及路径),控制在几百字内;
-- 发完最终总结后执行 Bash 命令 tmux kill-session -t %s 结束本会话(这就是"交活"信号)。
+- 发完最终总结后执行 Bash 命令 roami session kill %s 结束本会话(这就是"交活"信号)。
 用户的任务:
 %s`, chatID, sess, text)
 	} else {

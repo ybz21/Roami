@@ -46,12 +46,8 @@ can_autoinstall() {
 }
 
 # 某工具在当前平台的安装命令(仅用于提示)
-pkg_cmd() {  # <tmux|node|go|chromium>
+pkg_cmd() {  # <node|go|chromium>
     case "$1:$PKG" in
-        tmux:brew)       echo "brew install tmux" ;;
-        tmux:apt)        echo "sudo apt install -y tmux" ;;
-        tmux:dnf)        echo "sudo dnf install -y tmux" ;;
-        tmux:pacman)     echo "sudo pacman -S tmux" ;;
         node:brew)       echo "brew install node" ;;
         node:apt)        echo "sudo apt install -y nodejs npm" ;;
         node:dnf)        echo "sudo dnf install -y nodejs npm" ;;
@@ -69,17 +65,17 @@ pkg_cmd() {  # <tmux|node|go|chromium>
 }
 
 # best-effort 装包；失败返回非零
-pkg_do() {  # <tmux|node|go|chromium>
+pkg_do() {  # <node|go|chromium>
     local p=""
     case "$PKG" in
         apt)
-            case "$1" in tmux) p=tmux ;; node) p="nodejs npm" ;; go) p=golang ;; chromium) p="chromium-browser" ;; esac
+            case "$1" in node) p="nodejs npm" ;; go) p=golang ;; chromium) p="chromium-browser" ;; esac
             $SUDO apt-get update -qq && $SUDO apt-get install -y $p ;;
         dnf)
-            case "$1" in tmux) p=tmux ;; node) p="nodejs npm" ;; go) p=golang ;; chromium) p=chromium ;; esac
+            case "$1" in node) p="nodejs npm" ;; go) p=golang ;; chromium) p=chromium ;; esac
             $SUDO dnf install -y $p ;;
         pacman)
-            case "$1" in tmux) p=tmux ;; node) p="nodejs npm" ;; go) p=go ;; chromium) p=chromium ;; esac
+            case "$1" in node) p="nodejs npm" ;; go) p=go ;; chromium) p=chromium ;; esac
             $SUDO pacman -S --noconfirm $p ;;
         brew)
             case "$1" in chromium) brew install --cask google-chrome ;; *) brew install "$1" ;; esac ;;

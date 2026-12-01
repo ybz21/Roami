@@ -81,7 +81,7 @@ func TestSenderAllowed(t *testing.T) {
 
 func TestWorkerContract(t *testing.T) {
 	c := workerContract("oc_1", "im-w-x", "/w/tasks/w-x/RESULT.md", true)
-	for _, want := range []string{"RESULT.md", "im-bridge.send --chat oc_1", "tmux kill-session -t im-w-x"} {
+	for _, want := range []string{"RESULT.md", "im-bridge.send --chat oc_1", "roami session kill im-w-x"} {
 		if !strings.Contains(c, want) {
 			t.Fatalf("contract missing %q:\n%s", want, c)
 		}

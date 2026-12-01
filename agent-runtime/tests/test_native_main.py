@@ -44,6 +44,18 @@ def stopped(binding, *, state="succeeded", known=True):
     }
 
 
+def test_native_conversation_rejects_replaced_process_identity():
+    binding = fixture_binding()
+    binding["binding"]["nativeProcessIdentity"] = "linux:1:100"
+    model = NativeConversation(binding, fixture_turn(), None)
+    receipt = copy.deepcopy(stopped(binding))
+    model.verify(receipt)
+
+    receipt["sessionBinding"]["nativeProcessIdentity"] = "linux:1:101"
+    with pytest.raises(DomainError, match="SESSION_PROVIDER_BINDING_CHANGED"):
+        model.verify(receipt)
+
+
 async def test_native_conversation_uses_a_prepared_provider_without_project_fields():
     binding = fixture_binding()
     del binding["project_id"]

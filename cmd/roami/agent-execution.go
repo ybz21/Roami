@@ -11,10 +11,19 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/ybz21/Roami/backend/config"
 	"github.com/ybz21/Roami/internal/agentexecution"
 	"github.com/ybz21/Roami/internal/agentlifecycle"
+	"github.com/ybz21/Roami/internal/memguard"
+	"github.com/ybz21/Roami/internal/sessionipc"
 	runtime "github.com/ybz21/Roami/internal/tmuxruntime"
 )
+
+func agentExecutionService(executable string) (agentexecution.Service, func()) {
+	rt := runtime.New()
+	host := sessionipc.NewManager(rt.DataDir, sessionipc.ResolveTerminalBinary(executable), config.ResolvePath(), memguard.EnvMax, memguard.EnvHigh, memguard.EnvSwap)
+	return agentexecution.Service{Runtime: rt, Executable: executable, Terminal: host}, host.Close
+}
 
 func runAgentExecution(args []string) int {
 	if len(args) > 0 && args[0] == "context" {
@@ -30,8 +39,10 @@ func runAgentExecution(args []string) int {
 			fmt.Fprintln(os.Stderr, "execution context accepts no identity arguments")
 			return 2
 		}
-		service := agentexecution.Service{Runtime: runtime.New()}
-		value, err := service.CurrentNativeContext(os.Getenv("TMUX_PANE"), os.Getppid())
+		exe, _ := os.Executable()
+		service, closeHost := agentExecutionService(exe)
+		defer closeHost()
+		value, err := service.CurrentNativeContext(agentexecution.CurrentPane(), os.Getppid())
 		if err == nil {
 			err = json.NewEncoder(os.Stdout).Encode(value)
 		}
@@ -111,8 +122,9 @@ func runAgentExecution(args []string) int {
 	if err != nil {
 		return fail(err)
 	}
-	service := agentexecution.Service{Runtime: runtime.New(), Executable: exe}
-	if *tmuxBin != "" {
+	service, closeHost := agentExecutionService(exe)
+	defer closeHost()
+	if *tmuxBin != "" && service.Runtime.TmuxBin != "" {
 		service.Runtime.TmuxBin = *tmuxBin
 	}
 	var status agentexecution.Status
@@ -166,7 +178,7 @@ func runAgentExecution(args []string) int {
 		if err != nil {
 			return fail(err)
 		}
-		if err = service.ObserveSessionEvent(context.Background(), *executor, os.Getenv("TMUX_PANE"), event); err != nil {
+		if err = service.ObserveSessionEvent(context.Background(), *executor, agentexecution.CurrentPane(), event); err != nil {
 			if err.Error() == "SESSION_TASK_CANCEL_REQUESTED" {
 				_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"hookSpecificOutput": map[string]string{"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "The Roami task was cancelled; finish without starting another tool."}})
 				return 0

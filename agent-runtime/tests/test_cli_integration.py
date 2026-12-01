@@ -28,7 +28,28 @@ def roami_binary(tmp_path_factory):
     subprocess.run(
         ["go", "build", "-o", str(binary), "./cmd/roami"], cwd=root, check=True, capture_output=True
     )
+    subprocess.run(
+        ["go", "build", "-o", str(binary.with_name("roami-term")), "./cmd/roami-term"],
+        cwd=root,
+        check=True,
+        capture_output=True,
+    )
     return binary
+
+
+@pytest.fixture
+def terminal_instance(tmp_path, monkeypatch):
+    launcher = Path(__file__).resolve().parents[2] / "scripts/dev/isolated-roami.sh"
+    directory = tmp_path / "home"
+    raw = subprocess.check_output([str(launcher), str(directory), "env", "-0"])
+    env = dict(os.fsdecode(entry).split("=", 1) for entry in raw.split(b"\0") if entry)
+    for key in ("ROAMI_ISOLATED_TMUX", "TMUX", "TMUX_BIN", "TMUX_PANE"):
+        env.pop(key, None)
+        monkeypatch.delenv(key, raising=False)
+    try:
+        yield env
+    finally:
+        subprocess.run([str(launcher), str(directory), "--stop"], check=True, capture_output=True)
 
 
 async def test_python_artifacts_survive_real_go_backup_and_restore(tmp_path, roami_binary):
@@ -392,15 +413,13 @@ async def test_go_cli_managed_runtime_round_trip(tmp_path, roami_binary):
         await provider_task
 
 
-async def test_go_coding_execution_tmux_replay_cancel_and_unknown(
-    tmp_path, roami_binary, monkeypatch, store
+async def test_go_coding_execution_native_replay_cancel_and_unknown(
+    tmp_path, roami_binary, monkeypatch, store, terminal_instance
 ):
-    """Real isolated tmux and Go runners; fake agent binaries avoid paid/account calls."""
+    """Real isolated native terminals and Go runners with synthetic providers."""
     import shlex
     import sqlite3
 
-    if not shutil.which("tmux"):
-        pytest.skip("tmux required for coding executor integration")
     binary_dir = tmp_path / "bin with 'quotes"
     binary_dir.mkdir()
     calls = tmp_path / "calls"
@@ -415,27 +434,7 @@ async def test_go_coding_execution_tmux_replay_cancel_and_unknown(
             + 'esac\nprintf "Answer: %s" "$prompt"\n'
         )
         agent.chmod(0o755)
-    tmux_socket = "roami-execution-" + tmp_path.name + "-" + str(os.getpid())
-    wrapper = binary_dir / "tmux"
-    actual_tmux = shutil.which("tmux")
-    wrapper.write_text(
-        f'#!/bin/sh\nexec {shlex.quote(actual_tmux)} -L {shlex.quote(tmux_socket)} "$@"\n'
-    )
-    wrapper.chmod(0o755)
-    env = {
-        k: v
-        for k, v in os.environ.items()
-        if not k.startswith(("ROAMI_", "ROAM_", "TTMUX_")) and k != "TMUX"
-    }
-    env.update(
-        ROAMI_HOME=str(tmp_path / "home"),
-        ROAMI_DATA=str(tmp_path / "home"),
-        ROAMI_DATABASE_DIR=str(tmp_path / "home/database"),
-        ROAMI_BACKUP_DIR=str(tmp_path / "home/backups"),
-        ROAMI_CONFIG=str(tmp_path / "home/config.yaml"),
-        TMUX_BIN=str(wrapper),
-        PATH=str(binary_dir) + os.pathsep + os.environ["PATH"],
-    )
+    env = {**terminal_instance, "PATH": str(binary_dir) + os.pathsep + os.environ["PATH"]}
 
     async def cli(sub, *args, spec=None, success=True):
         p = await asyncio.create_subprocess_exec(
@@ -464,176 +463,168 @@ async def test_go_coding_execution_tmux_replay_cancel_and_unknown(
                     return result
                 await asyncio.sleep(0.05)
 
-    try:
-        for kind in ["codex", "claude"]:
-            spec = {
-                "key": kind,
-                "executor": kind,
-                "title": "修复报告链接",
-                "directory": str(binary_dir),
-                "prompt": "literal $(touch SHOULD_NOT_EXIST) `uname` ' 中文\nnext line",
-                "timeoutSeconds": 20,
-            }
-            first = await cli("launch", "--file", "-", spec=spec)
-            assert first["session"]
-            result = await finished(kind)
-            assert result["result"]["state"] == "succeeded"
-            assert result["result"]["summary"] == "Answer: " + spec["prompt"]
-            with sqlite3.connect(tmp_path / "home/database/meta.db") as metadata:
-                label = metadata.execute(
-                    "SELECT label FROM sessions WHERE id=?", (first["session"],)
-                ).fetchone()[0]
-            assert label == "修复报告链接"
-            assert not (binary_dir / "SHOULD_NOT_EXIST").exists()
-            assert await cli("launch", "--file", "-", spec=spec) == result
-            assert "LAUNCH_KEY_CONFLICT" in await cli(
-                "launch", "--file", "-", spec={**spec, "prompt": "different"}, success=False
-            )
-        assert calls.read_text().splitlines() == ["codex", "claude"]
-
-        from roami_agent.app import Runtime
-        from roami_agent.executors.roami_cli import CodingExecutor
-        from roami_agent.protocol.models import ModelEvent
-        from roami_agent.server.configuration import Settings
-        from roami_agent.storage.database import row
-
-        for name, value in env.items():
-            monkeypatch.setenv(name, value)
-        settings = Settings(cli_bin=str(roami_binary), coding_directory=binary_dir)
-
-        class ResultModel:
-            model = "injected-result-model"
-
-            async def stream(self, messages, tools):
-                yield ModelEvent("text", "Coding result received in its original conversation.")
-
-        async def verifier(task, result):
-            return result["exitCode"] == 0 and result["summary"].startswith(
-                "Answer: # 任务：\n\nresume delegated task\n\n# 开工准备\n\n"
-            )
-
-        def runtime():
-            return Runtime(
-                store,
-                ResultModel(),
-                settings=settings,
-                executor=CodingExecutor(store, settings, persistent=False),
-                verifier=verifier,
-            )
-
-        agent_runtime = runtime()
-        await agent_runtime.start()
-        try:
-            origin = await agent_runtime.conversations.create("alice")
-            other = await agent_runtime.conversations.create("alice")
-            delegated = await agent_runtime.tasks.create(
-                "alice",
-                origin["id"],
-                "resume delegated task",
-                key="runtime-restart",
-                executor="claude",
-                record_intent=True,
-            )
-            async with asyncio.timeout(15):
-                while not await store.call(
-                    lambda db: row(
-                        db,
-                        "SELECT session_id FROM task_attempts WHERE task_id=? AND session_id IS NOT NULL",
-                        (delegated["id"],),
-                    )
-                ):
-                    await asyncio.sleep(0.02)
-            await agent_runtime.close()
-            # The coding process survives a Python restart; the same launch is observed.
-            agent_runtime = runtime()
-            await agent_runtime.start()
-            async with asyncio.timeout(15):
-                while not await store.call(
-                    lambda db: row(
-                        db,
-                        "SELECT id FROM turns WHERE conversation_id=? AND trigger_kind='completion' AND state='completed'",
-                        (origin["id"],),
-                    )
-                ):
-                    await asyncio.sleep(0.02)
-            original_messages = await agent_runtime.conversations.messages("alice", origin["id"])
-            assert original_messages["messages"][-1]["content"]["text"].startswith("Coding result")
-            assert not (await agent_runtime.conversations.messages("alice", other["id"]))[
-                "messages"
-            ]
-            completed = await agent_runtime.tasks.list("alice", origin["id"])
-            assert completed[0]["state"] == "succeeded"
-            assert calls.read_text().splitlines().count("claude") == 2
-            cancelling = await agent_runtime.tasks.create(
-                "alice",
-                origin["id"],
-                "slow delegated task",
-                key="runtime-cancel",
-                executor="codex",
-                record_intent=True,
-            )
-            async with asyncio.timeout(15):
-                while not await store.call(
-                    lambda db: row(
-                        db,
-                        "SELECT session_id FROM task_attempts WHERE task_id=? AND session_id IS NOT NULL",
-                        (cancelling["id"],),
-                    )
-                ):
-                    await asyncio.sleep(0.02)
-            await agent_runtime.tasks.cancel("alice", cancelling["id"])
-            async with asyncio.timeout(15):
-                while not await store.call(
-                    lambda db: row(
-                        db,
-                        "SELECT id FROM tasks WHERE id=? AND state='cancelled'",
-                        (cancelling["id"],),
-                    )
-                ):
-                    await asyncio.sleep(0.02)
-        finally:
-            await agent_runtime.close()
-        slow = {
-            "key": "slow",
-            "executor": "codex",
+    for kind in ["codex", "claude"]:
+        spec = {
+            "key": kind,
+            "executor": kind,
+            "title": "修复报告链接",
             "directory": str(binary_dir),
-            "prompt": "slow please",
+            "prompt": "literal $(touch SHOULD_NOT_EXIST) `uname` ' 中文\nnext line",
             "timeoutSeconds": 20,
         }
-        await cli("launch", "--file", "-", spec=slow)
-        cancelled = await cli("cancel", "--key", "slow")
-        assert cancelled["state"] == "cancelling"
-        assert (await finished("slow"))["state"] == "cancelled"
-        failed = {**slow, "key": "failure", "prompt": "fail please"}
-        await cli("launch", "--file", "-", spec=failed)
-        result = await finished("failure")
-        assert result["result"]["exitCode"] == 7
-        assert result["result"]["stderr"] == "intentional stderr"
-        unknown = {**slow, "key": "unknown"}
-        live = await cli("launch", "--file", "-", spec=unknown)
-        await asyncio.to_thread(
-            subprocess.run, [str(wrapper), "kill-session", "-t", "=" + live["session"]], check=True
+        first = await cli("launch", "--file", "-", spec=spec)
+        assert first["session"]
+        result = await finished(kind)
+        assert result["result"]["state"] == "succeeded"
+        assert result["result"]["summary"] == "Answer: " + spec["prompt"]
+        with sqlite3.connect(tmp_path / "home/database/meta.db") as metadata:
+            label = metadata.execute(
+                "SELECT label FROM sessions WHERE id=?", (first["session"],)
+            ).fetchone()[0]
+        assert label == "修复报告链接"
+        assert not (binary_dir / "SHOULD_NOT_EXIST").exists()
+        assert await cli("launch", "--file", "-", spec=spec) == result
+        assert "LAUNCH_KEY_CONFLICT" in await cli(
+            "launch", "--file", "-", spec={**spec, "prompt": "different"}, success=False
         )
-        observed = await cli("status", "--key", "unknown")
-        assert observed["state"] in {"unknown", "failed"}
-        before_retry = calls.read_text()
-        retried = await cli("launch", "--file", "-", spec=unknown)
-        assert retried["state"] in {"unknown", "failed"}
-        assert calls.read_text() == before_retry
+    assert calls.read_text().splitlines() == ["codex", "claude"]
+
+    from roami_agent.app import Runtime
+    from roami_agent.executors.roami_cli import CodingExecutor
+    from roami_agent.protocol.models import ModelEvent
+    from roami_agent.server.configuration import Settings
+    from roami_agent.storage.database import row
+
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    settings = Settings(cli_bin=str(roami_binary), coding_directory=binary_dir)
+
+    class ResultModel:
+        model = "injected-result-model"
+
+        async def stream(self, messages, tools):
+            yield ModelEvent("text", "Coding result received in its original conversation.")
+
+    async def verifier(task, result):
+        return result["exitCode"] == 0 and result["summary"].startswith(
+            "Answer: # 任务：\n\nresume delegated task\n\n# 开工准备\n\n"
+        )
+
+    def runtime():
+        return Runtime(
+            store,
+            ResultModel(),
+            settings=settings,
+            executor=CodingExecutor(store, settings, persistent=False),
+            verifier=verifier,
+        )
+
+    agent_runtime = runtime()
+    await agent_runtime.start()
+    try:
+        origin = await agent_runtime.conversations.create("alice")
+        other = await agent_runtime.conversations.create("alice")
+        delegated = await agent_runtime.tasks.create(
+            "alice",
+            origin["id"],
+            "resume delegated task",
+            key="runtime-restart",
+            executor="claude",
+            record_intent=True,
+        )
+        async with asyncio.timeout(15):
+            while not await store.call(
+                lambda db: row(
+                    db,
+                    "SELECT session_id FROM task_attempts WHERE task_id=? AND session_id IS NOT NULL",
+                    (delegated["id"],),
+                )
+            ):
+                await asyncio.sleep(0.02)
+        await agent_runtime.close()
+        # The coding process survives a Python restart; the same launch is observed.
+        agent_runtime = runtime()
+        await agent_runtime.start()
+        async with asyncio.timeout(15):
+            while not await store.call(
+                lambda db: row(
+                    db,
+                    "SELECT id FROM turns WHERE conversation_id=? AND trigger_kind='completion' AND state='completed'",
+                    (origin["id"],),
+                )
+            ):
+                await asyncio.sleep(0.02)
+        original_messages = await agent_runtime.conversations.messages("alice", origin["id"])
+        assert original_messages["messages"][-1]["content"]["text"].startswith("Coding result")
+        assert not (await agent_runtime.conversations.messages("alice", other["id"]))["messages"]
+        completed = await agent_runtime.tasks.list("alice", origin["id"])
+        assert completed[0]["state"] == "succeeded"
+        assert calls.read_text().splitlines().count("claude") == 2
+        cancelling = await agent_runtime.tasks.create(
+            "alice",
+            origin["id"],
+            "slow delegated task",
+            key="runtime-cancel",
+            executor="codex",
+            record_intent=True,
+        )
+        async with asyncio.timeout(15):
+            while not await store.call(
+                lambda db: row(
+                    db,
+                    "SELECT session_id FROM task_attempts WHERE task_id=? AND session_id IS NOT NULL",
+                    (cancelling["id"],),
+                )
+            ):
+                await asyncio.sleep(0.02)
+        await agent_runtime.tasks.cancel("alice", cancelling["id"])
+        async with asyncio.timeout(15):
+            while not await store.call(
+                lambda db: row(
+                    db,
+                    "SELECT id FROM tasks WHERE id=? AND state='cancelled'",
+                    (cancelling["id"],),
+                )
+            ):
+                await asyncio.sleep(0.02)
     finally:
-        await asyncio.to_thread(
-            subprocess.run, [str(wrapper), "kill-server"], capture_output=True, check=False
-        )
+        await agent_runtime.close()
+    slow = {
+        "key": "slow",
+        "executor": "codex",
+        "directory": str(binary_dir),
+        "prompt": "slow please",
+        "timeoutSeconds": 20,
+    }
+    await cli("launch", "--file", "-", spec=slow)
+    cancelled = await cli("cancel", "--key", "slow")
+    assert cancelled["state"] == "cancelling"
+    assert (await finished("slow"))["state"] == "cancelled"
+    failed = {**slow, "key": "failure", "prompt": "fail please"}
+    await cli("launch", "--file", "-", spec=failed)
+    result = await finished("failure")
+    assert result["result"]["exitCode"] == 7
+    assert result["result"]["stderr"] == "intentional stderr"
+    unknown = {**slow, "key": "unknown"}
+    live = await cli("launch", "--file", "-", spec=unknown)
+    await asyncio.to_thread(
+        subprocess.run,
+        [str(roami_binary), "session", "kill", live["session"]],
+        env=env,
+        check=True,
+        capture_output=True,
+    )
+    observed = await cli("status", "--key", "unknown")
+    assert observed["state"] in {"unknown", "failed"}
+    before_retry = calls.read_text()
+    retried = await cli("launch", "--file", "-", spec=unknown)
+    assert retried["state"] in {"unknown", "failed"}
+    assert calls.read_text() == before_retry
 
 
-async def test_existing_legacy_codex_receives_main_message_through_real_go_cli(
-    tmp_path, roami_binary, monkeypatch, store
+async def test_existing_native_codex_receives_main_message_through_real_go_cli(
+    tmp_path, roami_binary, monkeypatch, store, terminal_instance
 ):
-    import asyncio
-    import os
-    import shlex
-    import shutil
-    import subprocess
     import sys
 
     from test_runtime import until
@@ -643,19 +634,12 @@ async def test_existing_legacy_codex_receives_main_message_through_real_go_cli(
     from roami_agent.server.configuration import Settings
     from roami_agent.storage.database import row
 
-    tmux = shutil.which("tmux")
-    if not tmux:
-        pytest.skip("tmux required")
-    socket = "roami-main-message-" + tmp_path.name + "-" + str(os.getpid())
-    wrapper = tmp_path / "tmux"
-    wrapper.write_text(f'#!/bin/sh\nexec {shlex.quote(tmux)} -L {shlex.quote(socket)} "$@"\n')
-    wrapper.chmod(0o700)
     received = tmp_path / "received.txt"
     receiver = tmp_path / "receiver.py"
     receiver.write_text(
         "import codecs,os,pathlib,sys,time,tty\n"
         "tty.setraw(sys.stdin.fileno())\n"
-        'print("\\x1b[?2004hlegacy ready",flush=True)\n'
+        'print("\\x1b[?2004hterminal ready",flush=True)\n'
         'buffer,pasting="",False\n'
         'decoder=codecs.getincrementaldecoder("utf-8")()\n'
         "while True:\n"
@@ -674,35 +658,26 @@ async def test_existing_legacy_codex_receives_main_message_through_real_go_cli(
     )
     name = "2026-1018-1935-0001"
     for key in list(os.environ):
-        if key.startswith(("ROAMI_", "ROAM_", "TTMUX_")) or key == "TMUX":
+        if key.startswith(("ROAMI_", "ROAM_", "TTMUX_")) and key not in terminal_instance:
             monkeypatch.delenv(key)
-    monkeypatch.setenv("TMUX_BIN", str(wrapper))
-    monkeypatch.setenv("ROAMI_HOME", str(tmp_path / "home"))
-    monkeypatch.setenv("ROAMI_DATA", str(tmp_path / "home"))
-    monkeypatch.setenv("ROAMI_CONFIG", str(tmp_path / "config.yaml"))
-    await asyncio.to_thread(
-        subprocess.run,
+    for key, value in terminal_instance.items():
+        monkeypatch.setenv(key, value)
+    created = await asyncio.to_thread(
+        subprocess.check_output,
         [
-            tmux,
-            "-L",
-            socket,
-            "-f",
-            "/dev/null",
-            "new-session",
-            "-d",
-            "-s",
+            str(roami_binary),
+            "session",
+            "new",
             name,
-            "-c",
+            "--dir",
             str(tmp_path),
-            shlex.join([sys.executable, str(receiver)]) + "; sleep 15",
+            "--json",
+            "--",
+            sys.executable,
+            str(receiver),
         ],
-        check=True,
     )
-    await asyncio.to_thread(
-        subprocess.run,
-        [tmux, "-L", socket, "set-option", "-t", "$0", "@roam_name", "Legacy Codex"],
-        check=True,
-    )
+    assert json.loads(created)["backend"] == "native"
 
     class Model:
         model = "go-send-fixture"
@@ -714,7 +689,7 @@ async def test_existing_legacy_codex_receives_main_message_through_real_go_cli(
                 yield ModelEvent(
                     "tool",
                     {
-                        "id": "legacy",
+                        "id": "native",
                         "function": {
                             "name": "delegate",
                             "arguments": json.dumps(
@@ -732,14 +707,14 @@ async def test_existing_legacy_codex_receives_main_message_through_real_go_cli(
     runtime = Runtime(store, Model(), settings=Settings(cli_bin=str(roami_binary)))
     try:
         async with asyncio.timeout(5):
-            while b"legacy ready" not in await asyncio.to_thread(
+            while b"terminal ready" not in await asyncio.to_thread(
                 subprocess.check_output,
-                [tmux, "-L", socket, "capture-pane", "-p", "-t", "$0"],
+                [str(roami_binary), "session", "capture", name],
             ):
                 await asyncio.sleep(0.05)
         await runtime.start()
         c = await runtime.conversations.create("alice")
-        sent = await runtime.chat.submit("alice", c["id"], "send", "Send the fix to Legacy Codex")
+        sent = await runtime.chat.submit("alice", c["id"], "send", "Send the fix to existing Codex")
         await until(
             store,
             lambda db: row(
@@ -769,6 +744,3 @@ async def test_existing_legacy_codex_receives_main_message_through_real_go_cli(
         )
     finally:
         await runtime.close()
-        await asyncio.to_thread(
-            subprocess.run, [tmux, "-L", socket, "kill-server"], check=False, capture_output=True
-        )

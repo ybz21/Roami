@@ -2,10 +2,12 @@ package plugin
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	"github.com/ybz21/Roami/internal/filelock"
@@ -43,7 +45,9 @@ func RunDaemonForeground(env Env) error {
 	if pingSock(sock) {
 		return fmt.Errorf("plugind already running on %s", sock)
 	}
-	_ = os.Remove(sock)
+	if err := removeDeadDaemonSocket(sock); err != nil {
+		return err
+	}
 	ln, err := net.Listen("unix", sock)
 	if err != nil {
 		return err
@@ -249,6 +253,25 @@ func pingSock(sock string) bool {
 	return err == nil
 }
 
+// A failed RPC does not make an existing listener safe to replace.
+func removeDeadDaemonSocket(sock string) error {
+	conn, err := net.DialTimeout("unix", sock, time.Second)
+	if err == nil {
+		conn.Close()
+		return fmt.Errorf("plugind socket still has a listener")
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if !errors.Is(err, syscall.ECONNREFUSED) {
+		return err
+	}
+	if err := os.Remove(sock); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
 // DaemonStatus queries the daemon; returns nil map when not running.
 func DaemonStatus(env Env) map[string]any {
 	sock := env.SockPath()
@@ -294,7 +317,9 @@ func EnsureDaemon(env Env) error {
 			return err
 		}
 	}
-	_ = os.Remove(env.SockPath())
+	if err := removeDeadDaemonSocket(env.SockPath()); err != nil {
+		return err
+	}
 	if err := env.startHostSession(DaemonSession, true, "plugin", "daemon", "--foreground"); err != nil {
 		return err
 	}

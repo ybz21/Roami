@@ -252,19 +252,9 @@ plain HTTP without saying so.
 
 ## Session Terminal Ownership
 
-New interactive terminals and peer-review pairs use the native `roami-term` host. Keep environment
-settings scoped to the new pane. Resume an existing runtime by its recorded identity and surface
-an unavailable native host as an error.
-
-The tmux compatibility paths use the existing Go CLI helpers:
-
-- **Target names are prefix-matched.** Always pass `-t "=" + name`. Without the `=`, a session
-  named `dev-review` keeps `dev` looking alive forever.
-- **Sending to a TUI agent is not `send-keys text C-m`.** That types without submitting. Use
-  `rt.SendPromptSubmit` (paste-buffer, then a separate Enter), which is also the only reliable
-  path for multi-line prompts and bracketed-paste apps.
-- **`send-keys` has a length limit.** Large prompts go to a file and in over stdin; if the send
-  fails, kill the session you just created rather than leaking an empty one.
+Create sessions in the instance-owned `roami-term` host. Keep environment settings scoped to
+the new pane. Resume by the recorded session and pane IDs. Use the typed submission API for
+multiline input and bracketed paste. Legacy tmux adapters run through the isolated test launcher.
 
 ## Session CLI and Test Isolation
 

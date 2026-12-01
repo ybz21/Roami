@@ -3,11 +3,11 @@
 package pty
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
-	"os/exec"
 	"strconv"
 	"strings"
 	"sync"
@@ -75,7 +75,7 @@ func paneTarget(name string) string { return "=" + name + ":" }
 
 // sessionExists 判断会话是否真的还在（精确匹配，见 target）。
 func sessionExists(name string) bool {
-	return exec.Command("tmux", "has-session", "-t", target(name)).Run() == nil
+	return runtime.ScopedCommand(context.Background(), "has-session", "-t", target(name)).Run() == nil
 }
 
 // paneState 读活动 pane 的备用屏状态、鼠标上报模式与尺寸。
@@ -86,7 +86,7 @@ func sessionExists(name string) bool {
 //     表现就是命令行被 "65;137;33M65;137;33M…" 灌满、整屏花掉。
 //   - sgr：应用用 SGR(1006) 扩展坐标编码；否则回退 X10 编码。
 func paneState(name string) (alt, mouseOn, sgr bool, w, h int) {
-	out, err := exec.Command("tmux", "display-message", "-p", "-t", paneTarget(name), "-F",
+	out, err := runtime.ScopedCommand(context.Background(), "display-message", "-p", "-t", paneTarget(name), "-F",
 		"#{alternate_on} #{pane_width} #{pane_height} #{mouse_any_flag} #{mouse_standard_flag} #{mouse_button_flag} #{mouse_all_flag} #{mouse_sgr_flag}").Output()
 	if err != nil {
 		return false, false, false, 0, 0
@@ -135,7 +135,7 @@ func altScreenWheel(name, dir string, notches, w, h int, sgr bool) {
 		}
 		seq = fmt.Sprintf("\x1b[M%c%c%c", rune(32+btn), rune(32+col), rune(32+row))
 	}
-	_ = exec.Command("tmux", "send-keys", "-t", paneTarget(name), "-l", "--", strings.Repeat(seq, notches)).Run()
+	_ = runtime.ScopedCommand(context.Background(), "send-keys", "-t", paneTarget(name), "-l", "--", strings.Repeat(seq, notches)).Run()
 }
 
 func altScreenPage(name, dir string) {
@@ -143,7 +143,7 @@ func altScreenPage(name, dir string) {
 	if dir == "down" {
 		key = "PageDown"
 	}
-	_ = exec.Command("tmux", "send-keys", "-t", paneTarget(name), key).Run()
+	_ = runtime.ScopedCommand(context.Background(), "send-keys", "-t", paneTarget(name), key).Run()
 }
 
 // tmuxScroll 滚动会话历史，返回本连接是否仍停在 tmux copy-mode（供 handler 决定真实键入前是否需退出）。
@@ -176,14 +176,14 @@ func tmuxScroll(name, dir string, lines int) (inCopyMode bool) {
 	n := strconv.Itoa(lines)
 	switch dir {
 	case "up":
-		_ = exec.Command("tmux", "copy-mode", "-t", paneTarget(name)).Run()
-		_ = exec.Command("tmux", "send-keys", "-t", paneTarget(name), "-N", n, "-X", "scroll-up").Run()
+		_ = runtime.ScopedCommand(context.Background(), "copy-mode", "-t", paneTarget(name)).Run()
+		_ = runtime.ScopedCommand(context.Background(), "send-keys", "-t", paneTarget(name), "-N", n, "-X", "scroll-up").Run()
 		return true
 	case "down":
-		_ = exec.Command("tmux", "send-keys", "-t", paneTarget(name), "-N", n, "-X", "scroll-down").Run()
+		_ = runtime.ScopedCommand(context.Background(), "send-keys", "-t", paneTarget(name), "-N", n, "-X", "scroll-down").Run()
 		return true
 	case "bottom":
-		_ = exec.Command("tmux", "send-keys", "-t", paneTarget(name), "-X", "cancel").Run() // 退出 copy-mode 回到最新
+		_ = runtime.ScopedCommand(context.Background(), "send-keys", "-t", paneTarget(name), "-X", "cancel").Run() // 退出 copy-mode 回到最新
 	}
 	return false
 }
@@ -246,7 +246,7 @@ func tmuxSelectPaneAt(name string, col, row int) {
 	if col < 0 || row < 0 {
 		return
 	}
-	out, err := exec.Command("tmux", "list-panes", "-t", target(name), "-F", "#{pane_id}\t#{pane_left}\t#{pane_top}\t#{pane_width}\t#{pane_height}").Output()
+	out, err := runtime.ScopedCommand(context.Background(), "list-panes", "-t", target(name), "-F", "#{pane_id}\t#{pane_left}\t#{pane_top}\t#{pane_width}\t#{pane_height}").Output()
 	if err != nil {
 		return
 	}
@@ -263,7 +263,7 @@ func tmuxSelectPaneAt(name string, col, row int) {
 			continue
 		}
 		if col >= left && col < left+width && row >= top && row < top+height {
-			_ = exec.Command("tmux", "select-pane", "-t", parts[0]).Run()
+			_ = runtime.ScopedCommand(context.Background(), "select-pane", "-t", parts[0]).Run()
 			return
 		}
 	}
@@ -282,7 +282,7 @@ func tmuxMoveCursorAt(name string, col, row int) {
 	if col < 0 || row < 0 {
 		return
 	}
-	out, err := exec.Command("tmux", "list-panes", "-t", target(name), "-F",
+	out, err := runtime.ScopedCommand(context.Background(), "list-panes", "-t", target(name), "-F",
 		"#{pane_id}\t#{pane_left}\t#{pane_top}\t#{pane_width}\t#{pane_height}\t#{alternate_on}\t#{cursor_x}\t#{cursor_y}\t#{pane_in_mode}").Output()
 	if err != nil {
 		return
@@ -348,7 +348,7 @@ func tmuxMoveCursorAt(name string, col, row int) {
 // 让 tmux 按应用的光标键模式(DECCKM)选 CSI/SS3 编码。
 // capturePaneRow 取 pane 第 row 行（0 起）的内容，带 SGR 转义（-e），供 lastRealCol 判断。
 func capturePaneRow(pane string, row int) string {
-	out, err := exec.Command("tmux", "capture-pane", "-p", "-e", "-t", pane,
+	out, err := runtime.ScopedCommand(context.Background(), "capture-pane", "-p", "-e", "-t", pane,
 		"-S", strconv.Itoa(row), "-E", strconv.Itoa(row)).Output()
 	if err != nil {
 		return ""
@@ -446,7 +446,7 @@ func cellWidth(r rune) int {
 func sendArrows(pane string, dy, dx int) {
 	send := func(key string, n int) {
 		if n > 0 {
-			_ = exec.Command("tmux", "send-keys", "-t", pane, "-N", strconv.Itoa(n), key).Run()
+			_ = runtime.ScopedCommand(context.Background(), "send-keys", "-t", pane, "-N", strconv.Itoa(n), key).Run()
 		}
 	}
 	if dy > 0 {
@@ -504,24 +504,24 @@ func Handler(c *gin.Context) {
 
 	// 关闭 tmux 鼠标模式，保留浏览器/xterm 原生拖选复制体验。
 	// Web 端需要点击切换 pane 时，会发送 select-pane 控制消息，由后端按点击坐标选择窗格。
-	_ = exec.Command("tmux", "set-option", "-t", target(name), "mouse", "off").Run()
+	_ = runtime.ScopedCommand(context.Background(), "set-option", "-t", target(name), "mouse", "off").Run()
 
 	// 窗口尺寸跟随「最近活跃的客户端」，而非被所有 attach 客户端里最小的那个限制。
 	// 同一会话被多处 attach（网页多标签 / 手机+桌面 / CLI）时，默认会缩到最小客户端，
 	// 表现为当前这个明明很宽却渲染成左侧窄条；latest + aggressive-resize 让在用的客户端尺寸生效。
-	_ = exec.Command("tmux", "set-option", "-t", target(name), "window-size", "latest").Run()
-	_ = exec.Command("tmux", "set-window-option", "-t", target(name), "aggressive-resize", "on").Run()
+	_ = runtime.ScopedCommand(context.Background(), "set-option", "-t", target(name), "window-size", "latest").Run()
+	_ = runtime.ScopedCommand(context.Background(), "set-window-option", "-t", target(name), "aggressive-resize", "on").Run()
 	// extended-keys always: 让 tmux 接受并透传 CSI u 修饰键序列（如 Shift+Enter = \x1b[13;2u），
 	// 使 Claude Code / Codex 等 TUI 能区分 Enter(提交) 与 Shift+Enter(换行)。
-	_ = exec.Command("tmux", "set-option", "-t", target(name), "extended-keys", "always").Run()
+	_ = runtime.ScopedCommand(context.Background(), "set-option", "-t", target(name), "extended-keys", "always").Run()
 
 	// 新连接一律退出可能残留的 copy-mode：copy-mode 是会话级状态，会跨 attach/重连存活。
 	// 上次滚动历史进了 copy-mode 后断线重连时，本连接的 inCopy 会重置为 false，但 tmux 仍停在
 	// copy-mode，键入被导航键吃掉到不了 shell（表现为「要先按底才能输入」）。这里让新客户端
 	// 一律从实时提示符开始。
-	_ = exec.Command("tmux", "send-keys", "-t", paneTarget(name), "-X", "cancel").Run()
+	_ = runtime.ScopedCommand(context.Background(), "send-keys", "-t", paneTarget(name), "-X", "cancel").Run()
 
-	cmd := exec.Command("tmux", "attach", "-t", target(name))
+	cmd := runtime.ScopedCommand(context.Background(), "attach", "-t", target(name))
 	cmd.Env = utf8Env(append(os.Environ(), "TERM=xterm-256color"))
 	// 用客户端带来的尺寸建 pty（StartWithSize 在 c.Start 前就把窗口大小设好）：
 	// 先 Start 再 Setsize 会让 tmux attach 按默认 80x24 画完首帧、随即因 SIGWINCH 整屏重画一次，

@@ -5,8 +5,6 @@ package api
 import (
 	"context"
 	"net/http"
-	"os"
-	"os/exec"
 	"regexp"
 	"strconv"
 	"strings"
@@ -22,15 +20,6 @@ var (
 	paneIDPattern       = regexp.MustCompile(`^%\d+$`)
 	nativePaneIDPattern = regexp.MustCompile(`^p-\d+$`)
 )
-
-// tmuxBinary 同 worktree.tmuxBin()：TMUX_BIN 可指向一个转发到隔离 socket 的 wrapper 脚本，
-// 测试借此在真实 tmux 上跑，不会碰到用户自己的 tmux server。生产环境不设该变量，行为不变。
-func tmuxBinary() string {
-	if b := os.Getenv("TMUX_BIN"); b != "" {
-		return b
-	}
-	return "tmux"
-}
 
 type paneInfo struct {
 	PaneID        string `json:"paneId"`
@@ -122,7 +111,7 @@ func parsePanes(raw string) ([]paneInfo, string) {
 }
 
 func listPanes(name string) ([]paneInfo, string) {
-	out, err := exec.Command(tmuxBinary(), "list-panes", "-t", name, "-F", listPanesFormat).Output()
+	out, err := runtime.ScopedCommand(context.Background(), "list-panes", "-t", name, "-F", listPanesFormat).Output()
 	if err != nil {
 		return nil, ""
 	}
@@ -230,7 +219,7 @@ func (a *API) ActivePane(c *gin.Context) {
 	}
 
 	name := a.sessionTarget(c)
-	out, err := exec.Command(tmuxBinary(), "display-message", "-t", "="+name+":", "-p", "#{pane_id}").Output()
+	out, err := runtime.ScopedCommand(context.Background(), "display-message", "-t", "="+name+":", "-p", "#{pane_id}").Output()
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "SESSION_NOT_FOUND"}})
 		return
@@ -282,7 +271,7 @@ func (a *API) ClosePane(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_PANE_ID"}})
 		return
 	}
-	if out, err := exec.Command(tmuxBinary(), "kill-pane", "-t", paneID).CombinedOutput(); err != nil {
+	if out, err := runtime.ScopedCommand(context.Background(), "kill-pane", "-t", paneID).CombinedOutput(); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "KILL_PANE_FAILED", "message": strings.TrimSpace(string(out))}})
 		return
 	}
@@ -313,7 +302,7 @@ func (a *API) SessionWindows(c *gin.Context) {
 }
 
 func listTmuxWindows(name string) (sessionWindowsReply, error) {
-	out, err := exec.Command(tmuxBinary(), "list-windows", "-t", "="+name, "-F", "#{window_id}\t#{window_index}\t#{window_name}\t#{window_active}\t#{window_panes}").Output()
+	out, err := runtime.ScopedCommand(context.Background(), "list-windows", "-t", "="+name, "-F", "#{window_id}\t#{window_index}\t#{window_name}\t#{window_active}\t#{window_panes}").Output()
 	if err != nil {
 		return sessionWindowsReply{}, err
 	}
@@ -341,7 +330,7 @@ func listTmuxWindows(name string) (sessionWindowsReply, error) {
 			Panes:  panes,
 		})
 	}
-	if activePane, err := exec.Command(tmuxBinary(), "display-message", "-t", "="+name+":", "-p", "#{pane_id}").Output(); err == nil {
+	if activePane, err := runtime.ScopedCommand(context.Background(), "display-message", "-t", "="+name+":", "-p", "#{pane_id}").Output(); err == nil {
 		reply.ActivePaneID = strings.TrimSpace(string(activePane))
 	}
 	return reply, nil
@@ -550,7 +539,7 @@ func (a *API) runTmuxTerminalAction(c *gin.Context, name, action, direction, win
 		}
 	default:
 		var out []byte
-		out, err = exec.Command(tmuxBinary(), args...).CombinedOutput()
+		out, err = runtime.ScopedCommand(context.Background(), args...).CombinedOutput()
 		message = strings.TrimSpace(string(out))
 	}
 	if err != nil {

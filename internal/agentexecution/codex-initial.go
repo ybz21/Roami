@@ -58,8 +58,15 @@ func (s Service) reconcileInitialCodex(key string, status Status) (Status, bool,
 			status.ObservationErrorCode = "SESSION_INITIAL_IDENTITY_UNCONFIRMED"
 		}
 	}
-	marker, err := s.Runtime.TmuxOutput("display-message", "-p", "-t", binding.Pane, "#{ROAMI_AGENT_LAUNCH}")
-	if err != nil || strings.TrimSpace(marker) != filepath.Base(dir) {
+	hash := filepath.Base(dir)
+	launchVerified := false
+	if binding.NativeProcess != "" {
+		launchVerified = executionLaunchMarker(binding, hash)
+	} else {
+		marker, err := s.Runtime.TmuxOutput("display-message", "-p", "-t", binding.Pane, "#{ROAMI_AGENT_LAUNCH}")
+		launchVerified = err == nil && strings.TrimSpace(marker) == hash
+	}
+	if !launchVerified {
 		return status, unconfirmed, nil
 	}
 	if _, err := os.Stat(filepath.Join(dir, "cancel.json")); !os.IsNotExist(err) {

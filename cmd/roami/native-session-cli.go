@@ -113,8 +113,8 @@ func dispatchNativeSessionCLI(cmd string, args []string, in io.Reader, out, errO
 	}
 	creates := cmd == "new" || cmd == "fork"
 	if backendFlag == "tmux" {
-		if creates {
-			fmt.Fprintln(errOut, "new sessions require the native terminal host (roami-term)")
+		if creates || os.Getenv("ROAMI_ISOLATED_TMUX") == "" {
+			fmt.Fprintln(errOut, "session commands require the native terminal host (roami-term)")
 			return true, 2
 		}
 		return false, 0
@@ -206,7 +206,7 @@ func dispatchNativeSessionCLI(cmd string, args []string, in io.Reader, out, errO
 	case "rename":
 		return nativeCLIRename(cli, rest, out, errOut)
 	case "kill":
-		return nativeCLIKill(cli, rest, out, errOut)
+		return nativeCLIKill(cli, paths, rest, out, errOut)
 	default:
 		return false, 0
 	}
@@ -1492,7 +1492,7 @@ func nativeCLIRename(cli *sessionipc.Client, args []string, _ io.Writer, errOut 
 	return true, 0
 }
 
-func nativeCLIKill(cli *sessionipc.Client, args []string, _ io.Writer, errOut io.Writer) (bool, int) {
+func nativeCLIKill(cli *sessionipc.Client, paths metadb.Paths, args []string, _ io.Writer, errOut io.Writer) (bool, int) {
 	if len(args) < 1 {
 		return false, 0
 	}
@@ -1507,6 +1507,12 @@ func nativeCLIKill(cli *sessionipc.Client, args []string, _ io.Writer, errOut io
 		return true, 1
 	}
 	if err := cli.Close(ctx, sessionID); err != nil {
+		fmt.Fprintln(errOut, err)
+		return true, 1
+	}
+	meta := sessmeta.New(paths.Home)
+	meta.DataDir = paths.Data
+	if err := meta.OnKill(sessionID); err != nil {
 		fmt.Fprintln(errOut, err)
 		return true, 1
 	}
@@ -1573,6 +1579,7 @@ func nativeCLIResolve(cli *sessionipc.Client, args []string, out, errOut io.Writ
 			label = hit.ID
 		}
 		_ = json.NewEncoder(out).Encode(map[string]any{
+			"id":             hit.ID,
 			"session":        hit.ID,
 			"label":          label,
 			"backend":        string(hit.Backend),

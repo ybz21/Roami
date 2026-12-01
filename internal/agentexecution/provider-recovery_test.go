@@ -128,11 +128,18 @@ func TestProviderRecoveryThroughRealPythonAndGoCLI(t *testing.T) {
 	recordRuntimeSources(t, repository, "provider_recovery_scenario.py", "persistent_provider.py")
 	root := t.TempDir()
 	binary := filepath.Join(root, "roami")
-	build := exec.Command("go", "build", "-o", binary, "./cmd/roami")
-	build.Dir = repository
-	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build: %v %s", err, output)
+	terminal := filepath.Join(root, "roami-term")
+	for _, target := range []struct{ path, pkg string }{
+		{binary, "./cmd/roami"},
+		{terminal, "./cmd/roami-term"},
+	} {
+		build := exec.Command("go", "build", "-o", target.path, target.pkg)
+		build.Dir = repository
+		if output, err := build.CombinedOutput(); err != nil {
+			t.Fatalf("build %s: %v %s", target.pkg, err, output)
+		}
 	}
+	t.Setenv("ROAMI_TERM_BIN", terminal)
 	instance := filepath.Join(root, "instance")
 	launcher := filepath.Join(repository, "scripts/dev/isolated-roami.sh")
 	t.Cleanup(func() {

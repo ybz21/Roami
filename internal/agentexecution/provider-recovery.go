@@ -40,7 +40,7 @@ func (s Service) recheckProviderRecovery(ctx context.Context, dir string, spec S
 	if readJSON(filepath.Join(filepath.Dir(path), "recovery-claim.json"), &claim) != nil || claim != spec || readJSON(filepath.Join(priorDir, "spec.json"), &current.Spec) != nil || readJSON(filepath.Join(priorDir, "receipt.json"), &current.Receipt) != nil || readJSON(path, &current.Lifecycle) != nil || !reflect.DeepEqual(current, saved) {
 		return saved, fmt.Errorf("SESSION_RECOVERY_SOURCE_CHANGED")
 	}
-	if _, err := s.Runtime.ResolveStrict(spec.SessionID); err == nil || err.Error() != "SESSION_TARGET_NOT_FOUND" {
+	if err := s.resolveExecutionSession(spec.SessionID); err == nil || err.Error() != "SESSION_TARGET_NOT_FOUND" {
 		return saved, fmt.Errorf("SESSION_RECOVERY_TARGET_OBSERVATION_FAILED")
 	}
 	_, err = s.providerRecovery(ctx, spec, current)
@@ -51,7 +51,7 @@ func (s Service) restoreProviderSession(ctx context.Context, dir string, spec Sp
 	if spec.ResumeFrom == "" || spec.ResumeFrom == spec.Key || spec.ResumeProvider == "" {
 		return Status{}, fmt.Errorf("INVALID_SESSION_EXECUTION_SPEC")
 	}
-	if _, err := s.Runtime.ResolveStrict(spec.SessionID); err == nil || err.Error() != "SESSION_TARGET_NOT_FOUND" {
+	if err := s.resolveExecutionSession(spec.SessionID); err == nil || err.Error() != "SESSION_TARGET_NOT_FOUND" {
 		return Status{}, fmt.Errorf("SESSION_RECOVERY_TARGET_OBSERVATION_FAILED")
 	}
 	priorDir, err := s.directory(spec.ResumeFrom)
@@ -144,7 +144,7 @@ func (s Service) availableRecoveryClaim(path string, spec Spec) (*Spec, error) {
 	if err != nil || readJSON(filepath.Join(dir, "spec.json"), &stored) != nil || stored != prior || readJSON(filepath.Join(dir, "receipt.json"), &receipt) != nil || receipt.Binding != nil || readJSON(filepath.Join(dir, "result.json"), &result) != nil || result.State != "failed" || result.ExecutionStarted == nil || *result.ExecutionStarted || result.ExitCodeSource != "not_started" || result.InputStopped == nil || !*result.InputStopped || result.OutcomeKnown == nil || !*result.OutcomeKnown {
 		return nil, fmt.Errorf("SESSION_RECOVERY_ALREADY_CLAIMED")
 	}
-	if _, err := s.Runtime.ResolveStrict(receipt.Session); receipt.Session == "" || err == nil || err.Error() != "SESSION_TARGET_NOT_FOUND" {
+	if err := s.resolveExecutionSession(receipt.Session); receipt.Session == "" || err == nil || err.Error() != "SESSION_TARGET_NOT_FOUND" {
 		return nil, fmt.Errorf("SESSION_RECOVERY_ALREADY_CLAIMED")
 	}
 	return &prior, nil

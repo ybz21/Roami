@@ -232,11 +232,16 @@ func ScopeOf(pid int) string {
 // ScopeProcesses includes orphaned children that remain in the pane's dedicated cgroup.
 func ScopeProcesses(pid int) (string, []int, error) {
 	directory := cgroupDir(pid)
-	if directory == "" || !strings.HasPrefix(filepath.Base(directory), "tmux-spawn-") || !strings.HasSuffix(directory, ".scope") {
+	if directory == "" || !isPaneScopeUnit(filepath.Base(directory)) {
 		return "", nil, fmt.Errorf("pane process scope unavailable")
 	}
 	pids, err := scopeProcesses(directory)
 	return directory, pids, err
+}
+
+func isPaneScopeUnit(unit string) bool {
+	return strings.HasSuffix(unit, ".scope") &&
+		(strings.HasPrefix(unit, "tmux-spawn-") || strings.HasPrefix(unit, "roami-native-pane-"))
 }
 
 // RecordedScopeProcesses observes a saved pane scope even after its root PID disappeared.
@@ -244,7 +249,7 @@ func RecordedScopeProcesses(directory string) ([]int, error) {
 	const root = "/sys/fs/cgroup"
 	relative, err := filepath.Rel(root, directory)
 	base := filepath.Base(directory)
-	if err != nil || !filepath.IsAbs(directory) || filepath.Clean(directory) != directory || relative == "." || relative == ".." || strings.HasPrefix(relative, "../") || !strings.HasPrefix(base, "tmux-spawn-") || !strings.HasSuffix(base, ".scope") {
+	if err != nil || !filepath.IsAbs(directory) || filepath.Clean(directory) != directory || relative == "." || relative == ".." || strings.HasPrefix(relative, "../") || !isPaneScopeUnit(base) {
 		return nil, fmt.Errorf("invalid recorded pane scope")
 	}
 	if !isCgroup2Filesystem(root) {

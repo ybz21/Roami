@@ -218,7 +218,12 @@ func (s Service) CloseSession(ctx context.Context, key string) (Status, error) {
 	if err = os.MkdirAll(filepath.Join(s.Runtime.DataDir, "agents", "closed-sessions"), 0700); err != nil {
 		return Status{}, err
 	}
-	if err = application.NewSessions(s.Runtime, meta, nil).Kill(ctx, binding.ID, false); err != nil {
+	if binding.NativeProcess != "" {
+		err = s.closeNativeExecution(ctx, binding)
+	} else {
+		err = application.NewSessions(s.Runtime, meta, nil).Kill(ctx, binding.ID, false)
+	}
+	if err != nil {
 		return Status{}, err
 	}
 	closed = Status{Receipt: receipt}
