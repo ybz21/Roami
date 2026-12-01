@@ -1,15 +1,32 @@
 // @vitest-environment jsdom
-import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
-import { afterEach, expect, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
+import { App as AntApp } from 'antd'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { I18nProvider } from '../../i18n'
 import { WorkspaceStateProvider } from '../../view-state'
+import AntigravityChat from './AntigravityChat'
 import { useTranscript } from './useTranscript'
 import type { ReactNode } from 'react'
 
-const api = vi.hoisted(() => vi.fn())
-vi.mock('../../api', () => ({ api: (...args: unknown[]) => api(...args) }))
-afterEach(cleanup)
+class ResizeObserverStub {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
 
-const Wrapper = ({ children }: { children: ReactNode }) => <WorkspaceStateProvider>{children}</WorkspaceStateProvider>
+const api = vi.hoisted(() => vi.fn())
+vi.mock('../../api', () => ({ api: (...args: unknown[]) => api(...args), upload: vi.fn(), makeClipboardImageFile: vi.fn() }))
+beforeEach(() => {
+  localStorage.clear()
+  localStorage.setItem('ttmux-locale', 'zh-CN')
+  vi.stubGlobal('ResizeObserver', ResizeObserverStub)
+  vi.stubGlobal('matchMedia', vi.fn().mockReturnValue({
+    matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn(), addListener: vi.fn(), removeListener: vi.fn(),
+  }))
+})
+afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+
+const Wrapper = ({ children }: { children: ReactNode }) => <I18nProvider><AntApp><WorkspaceStateProvider>{children}</WorkspaceStateProvider></AntApp></I18nProvider>
 const result = (file: string, id: string) => ({ data: { file, nextOffset: file ? 100 : 0, replace: true,
   messages: id ? [{ id, role: 'assistant', blocks: [{ kind: 'text', text: id }] }] : [] } })
 
@@ -61,4 +78,37 @@ it.each(['', 'stream-b'])('clears and revalidates when pagination returns file %
   expect(hook.result.current.hasEarlier).toBe(false)
   expect(api.mock.calls[1][1]).toContain('before=20')
   expect(api.mock.calls[2][1]).toContain('offset=0')
+})
+
+it('renders interactive AntigravityChat with paired tool calls, model status, and composer send', async () => {
+  const onSend = vi.fn().mockResolvedValue(undefined)
+  api.mockReset().mockResolvedValue({
+    data: {
+      file: 'stream-rich',
+      nextOffset: 240,
+      replace: true,
+      pending: false,
+      status: { model: 'gemini-4-neon-high', used: 12000, window: 1000000 },
+      messages: [
+        { id: '0', role: 'user', blocks: [{ kind: 'text', text: 'Check tests' }] },
+        {
+          id: '100', role: 'assistant', blocks: [
+            { kind: 'thinking', text: 'Run vitest first' },
+            { kind: 'tool_use', id: 'agy-100-0', name: 'run_command', input: JSON.stringify({ command: 'npm test', description: 'Run unit tests' }) },
+            { kind: 'text', text: 'All tests passed.' },
+          ],
+        },
+        { id: '200', role: 'tool', blocks: [{ kind: 'tool_result', toolUseId: 'agy-100-0', text: 'ok' }] },
+      ],
+    },
+  })
+  render(<AntigravityChat name="agy-sess" identity="linux:42:99" active onSend={onSend} />, { wrapper: Wrapper })
+  expect(await screen.findByText('All tests passed.')).toBeTruthy()
+  expect(screen.getByText('npm test')).toBeTruthy()
+  expect(screen.getByText('gemini-4-neon-high')).toBeTruthy()
+
+  const textarea = screen.getByRole('textbox')
+  fireEvent.change(textarea, { target: { value: 'Follow up' } })
+  fireEvent.click(screen.getByRole('button', { name: '发送' }))
+  await waitFor(() => expect(onSend).toHaveBeenCalledWith('Follow up'))
 })

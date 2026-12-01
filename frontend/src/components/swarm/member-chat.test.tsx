@@ -5,11 +5,16 @@ import SwarmMemberChat from './SwarmMemberChat'
 import type { SwarmSnapshot } from './swarm-protocol'
 import { swarmMembers } from './swarm-members'
 
-const state = vi.hoisted(() => ({ api: vi.fn(), sessions: [{ name: 'original', agent: 'codex', dormant: false, projectKey: 'project' }], failed: false }))
+const state = vi.hoisted(() => ({ api: vi.fn(), sessions: [{ name: 'original', agent: 'codex', dormant: false, projectKey: 'project' }], failed: false, antigravityChat: {} as Record<string, string> }))
 vi.mock('../../api', () => ({ api: (...args: unknown[]) => state.api(...args) }))
 vi.mock('../../i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 vi.mock('../../session-overview', () => ({ useSessionOverview: () => ({ value: state.sessions, failed: state.failed }) }))
+vi.mock('../../agent-kind', async () => {
+  const actual = await vi.importActual<typeof import('../../agent-kind')>('../../agent-kind')
+  return { ...actual, useAgentKindInventory: () => ({ value: { kinds: {}, alternatives: {}, antigravityChat: state.antigravityChat }, loaded: true, failed: false }) }
+})
 vi.mock('../cluster/node-url', () => ({ nodeApi: (path: string) => path, useCurrentNodeId: () => null, currentNodeId: () => null }))
+vi.mock('../chat/AntigravityChat', () => ({ default: ({ name, identity }: any) => <p>antigravity:{name}:{identity}</p> }))
 vi.mock('../chat/CodexChat', () => ({ default: ({ name, onSend }: any) => <button onClick={() => { void onSend('Continue').catch(() => {}) }}>codex:{name}</button> }))
 vi.mock('../chat/ClaudeChat', () => ({ default: ({ name }: any) => <p>claude:{name}</p> }))
 vi.mock('../chat/OpenCodeChat', () => ({ default: ({ name }: any) => <p>opencode:{name}</p> }))
@@ -23,7 +28,7 @@ function snapshot(executor = 'codex'): SwarmSnapshot {
 function detail(executor = 'codex') { return { task: { id: 'task', revision: 2, executor, projectId: 'project', ...(executor === 'native' ? { nativeSession: { id: 'native-original', conversationId: 'worker' } } : {}) }, attempts: [{ id: 'run', revision: 2, sessionId: 'original', state: 'running' }] } }
 const props = { onMain: vi.fn(), onSession: vi.fn(), onChanged: vi.fn() }
 function view(data: SwarmSnapshot) { return <SwarmMemberChat data={data} member={swarmMembers(data)[0]} {...props} /> }
-beforeEach(() => { localStorage.clear(); state.failed = false; state.sessions = [{ name: 'original', agent: 'codex', dormant: false, projectKey: 'project' }]; state.api.mockReset().mockResolvedValue({ data: detail() }); vi.clearAllMocks() })
+beforeEach(() => { localStorage.clear(); state.failed = false; state.antigravityChat = {}; state.sessions = [{ name: 'original', agent: 'codex', dormant: false, projectKey: 'project' }]; state.api.mockReset().mockResolvedValue({ data: detail() }); vi.clearAllMocks() })
 afterEach(cleanup)
 it.each(['codex', 'claude', 'opencode', 'pi', 'native'])('embeds the original %s conversation after exact identity verification', async executor => {
   state.sessions[0].agent = executor; state.api.mockResolvedValue({ data: detail(executor) })
@@ -32,13 +37,18 @@ it.each(['codex', 'claude', 'opencode', 'pi', 'native'])('embeds the original %s
   expect(state.api).toHaveBeenCalledWith('GET', '/agent/tasks/task', undefined, expect.objectContaining({ signal: expect.any(AbortSignal) }))
   expect(state.api.mock.calls.every(call => call[0] === 'GET')).toBe(true)
 })
-it('shows the terminal-only notice for the verified Antigravity member', async () => {
+it('shows the terminal-only notice for an unbound Antigravity member and renders chat when bound', async () => {
   state.sessions[0].agent = 'antigravity'
   state.api.mockResolvedValue({ data: detail('antigravity') })
-  render(view(snapshot('antigravity')))
+  const mounted = render(view(snapshot('antigravity')))
   expect(await screen.findByText('chat.antigravityTerminalOnly')).toBeTruthy()
   expect(screen.getByTestId('terminal').textContent).toBe('terminal:original')
   expect(screen.queryByText('antigravity-view')).toBeNull()
+
+  state.antigravityChat = { original: 'linux:42:99' }
+  mounted.rerender(view(snapshot('antigravity')))
+  expect(await screen.findByText('antigravity:original:linux:42:99')).toBeTruthy()
+  expect(screen.getByText('antigravity-view')).toBeTruthy()
 })
 it.each(['project', 'revision', 'run', 'closure', 'native identity', 'instance Main', 'live executor', 'live missing'])('rejects %s mismatches without creating or falling back to Main', async kind => {
   const data = snapshot(kind === 'native identity' ? 'native' : 'codex'), result: any = detail(data.work[0].executor)

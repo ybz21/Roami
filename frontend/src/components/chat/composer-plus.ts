@@ -128,7 +128,7 @@ export function plusGroups(o: {
     // 认不出的模式 id 原样显示：新模式先出现在 CLI 里是常态，不该把 key 画到面板上
     const mode = o.mode ?? status?.mode
     const label = mode ? t(modeKey(mode.id)) : ''
-    if (o.agent === 'claude' || o.agent === 'codex') rows.push({
+    if (o.agent === 'claude' || o.agent === 'codex' || o.agent === 'antigravity') rows.push({
       id: 'mode',
       value: o.modePending ? t('chat.plus.modeWaiting') : mode ? (label.startsWith('chat.mode.') ? mode.id : label) : undefined,
       dot: mode && !o.modePending ? MODE_COLOR[mode.tone] : undefined,

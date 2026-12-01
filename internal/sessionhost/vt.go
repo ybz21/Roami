@@ -25,15 +25,16 @@ type vtCell struct {
 }
 
 type vtScreen struct {
-	cols, rows int
-	grid       [][]vtCell
-	scrollback [][]vtCell
-	maxScroll  int
-	cx, cy     int
-	savedX     int
-	savedY     int
-	scrollTop  int
-	scrollBot  int
+	cols, rows  int
+	grid        [][]vtCell
+	scrollback  [][]vtCell
+	maxScroll   int
+	cx, cy      int
+	savedX      int
+	savedY      int
+	scrollTop   int
+	scrollBot   int
+	pendingWrap bool
 }
 
 func newVTScreen(cols, rows, maxScroll int) *vtScreen {
@@ -64,33 +65,110 @@ func makeGrid(cols, rows int) [][]vtCell {
 	return g
 }
 
-func (s *vtScreen) resize(cols, rows int) {
+func rowBlank(row []vtCell) bool {
+	for _, c := range row {
+		if c.width != 0 && c.ch != 0 && c.ch != ' ' {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *vtScreen) lastUsedRow() int {
+	last := s.cy
+	for y := len(s.grid) - 1; y > last; y-- {
+		if !rowBlank(s.grid[y]) {
+			return y
+		}
+	}
+	return last
+}
+
+func (s *vtScreen) appendScrollback(row []vtCell) {
+	if s.maxScroll <= 0 {
+		return
+	}
+	saved := make([]vtCell, len(row))
+	copy(saved, row)
+	s.scrollback = append(s.scrollback, saved)
+	if len(s.scrollback) > s.maxScroll {
+		s.scrollback = s.scrollback[len(s.scrollback)-s.maxScroll:]
+	}
+}
+
+func (s *vtScreen) resize(cols, rows int, keepHistory bool) {
 	if cols < 1 {
 		cols = 1
 	}
 	if rows < 1 {
 		rows = 1
 	}
+	oldRows := len(s.grid)
 	next := makeGrid(cols, rows)
-	copyRows := rows
-	if len(s.grid) < copyRows {
-		copyRows = len(s.grid)
-	}
-	for y := 0; y < copyRows; y++ {
-		copyCols := cols
-		if len(s.grid[y]) < copyCols {
-			copyCols = len(s.grid[y])
+	copyRow := func(dst, src []vtCell) {
+		n := len(dst)
+		if len(src) < n {
+			n = len(src)
 		}
-		copy(next[y][:copyCols], s.grid[y][:copyCols])
+		copy(dst[:n], src[:n])
+	}
+	if keepHistory && rows < oldRows {
+		// Push overflow top rows into scrollback so the cursor and bottom TUI area stay visible on narrow/short mobile panes.
+		drop := 0
+		if last := s.lastUsedRow(); last >= rows {
+			drop = last - (rows - 1)
+			if drop > oldRows-rows {
+				drop = oldRows - rows
+			}
+		}
+		for y := 0; y < drop; y++ {
+			s.appendScrollback(s.grid[y])
+		}
+		for y := 0; y < rows; y++ {
+			copyRow(next[y], s.grid[drop+y])
+		}
+		s.cy = clampInt(s.cy-drop, 0, rows-1)
+		s.savedY = clampInt(s.savedY-drop, 0, rows-1)
+	} else if keepHistory && rows > oldRows && len(s.scrollback) > 0 {
+		// Pull recent history back into the top of the taller screen instead of leaving dead space below.
+		pull := rows - oldRows
+		if pull > len(s.scrollback) {
+			pull = len(s.scrollback)
+		}
+		start := len(s.scrollback) - pull
+		for y := 0; y < pull; y++ {
+			copyRow(next[y], s.scrollback[start+y])
+		}
+		s.scrollback = s.scrollback[:start]
+		for y := 0; y < oldRows; y++ {
+			copyRow(next[pull+y], s.grid[y])
+		}
+		s.cy = clampInt(s.cy+pull, 0, rows-1)
+		s.savedY = clampInt(s.savedY+pull, 0, rows-1)
+	} else {
+		copyRows := rows
+		if oldRows < copyRows {
+			copyRows = oldRows
+		}
+		for y := 0; y < copyRows; y++ {
+			copyRow(next[y], s.grid[y])
+		}
+		if s.cy >= rows {
+			s.cy = rows - 1
+		}
+		if s.savedY >= rows {
+			s.savedY = rows - 1
+		}
 	}
 	s.grid = next
 	s.cols, s.rows = cols, rows
 	s.scrollTop, s.scrollBot = 0, rows-1
+	s.pendingWrap = false
 	if s.cx >= cols {
 		s.cx = cols - 1
 	}
-	if s.cy >= rows {
-		s.cy = rows - 1
+	if s.savedX >= cols {
+		s.savedX = cols - 1
 	}
 }
 
@@ -156,6 +234,7 @@ type Emulator struct {
 	cur    *vtScreen
 
 	altOn          bool
+	autoWrap       bool
 	mouseOn        bool
 	mouseSGR       bool
 	decckm         bool
@@ -190,9 +269,10 @@ func NewEmulator(cols, rows uint16, maxScrollback int) *Emulator {
 	norm := newVTScreen(int(cols), int(rows), maxScrollback)
 	alt := newVTScreen(int(cols), int(rows), 0)
 	return &Emulator{
-		normal: norm,
-		alt:    alt,
-		cur:    norm,
+		normal:   norm,
+		alt:      alt,
+		cur:      norm,
+		autoWrap: true,
 	}
 }
 
@@ -216,8 +296,8 @@ func (e *Emulator) Resize(cols, rows uint16) {
 	if cols < 1 || rows < 1 {
 		return
 	}
-	e.normal.resize(int(cols), int(rows))
-	e.alt.resize(int(cols), int(rows))
+	e.normal.resize(int(cols), int(rows), true)
+	e.alt.resize(int(cols), int(rows), false)
 }
 
 // Feed processes raw PTY output bytes, updating screen state and returning any terminal query replies
@@ -254,13 +334,17 @@ func (e *Emulator) Feed(data []byte) (replies [][]byte, modeChanged bool) {
 				e.state = vtEsc
 			case '\r':
 				e.cur.cx = 0
+				e.cur.pendingWrap = false
 			case '\n', '\v', '\f':
+				e.cur.pendingWrap = false
 				e.lineFeed()
 			case '\b':
+				e.cur.pendingWrap = false
 				if e.cur.cx > 0 {
 					e.cur.cx--
 				}
 			case '\t':
+				e.cur.pendingWrap = false
 				next := (e.cur.cx/8 + 1) * 8
 				if next >= e.cur.cols {
 					next = e.cur.cols - 1
@@ -288,8 +372,10 @@ func (e *Emulator) Feed(data []byte) (replies [][]byte, modeChanged bool) {
 				e.state = vtGround
 			case '8':
 				e.cur.cx, e.cur.cy = clampInt(e.cur.savedX, 0, e.cur.cols-1), clampInt(e.cur.savedY, 0, e.cur.rows-1)
+				e.cur.pendingWrap = false
 				e.state = vtGround
 			case 'M': // Reverse index
+				e.cur.pendingWrap = false
 				if e.cur.cy == e.cur.scrollTop {
 					e.cur.scrollDown(1)
 				} else if e.cur.cy > 0 {
@@ -297,6 +383,7 @@ func (e *Emulator) Feed(data []byte) (replies [][]byte, modeChanged bool) {
 				}
 				e.state = vtGround
 			case 'D': // Index
+				e.cur.pendingWrap = false
 				e.lineFeed()
 				e.state = vtGround
 			case 'c': // RIS full reset
@@ -350,7 +437,7 @@ func (e *Emulator) reset() {
 	e.normal = newVTScreen(cols, rows, maxScroll)
 	e.alt = newVTScreen(cols, rows, 0)
 	e.cur = e.normal
-	e.altOn, e.mouseOn, e.mouseSGR, e.decckm, e.bracketedPaste = false, false, false, false, false
+	e.altOn, e.autoWrap, e.mouseOn, e.mouseSGR, e.decckm, e.bracketedPaste = false, true, false, false, false, false
 	e.dim, e.gray, e.bold, e.inv, e.fg, e.bg = false, false, false, false, "", ""
 }
 
@@ -369,9 +456,20 @@ func (e *Emulator) putRune(r rune) {
 	if w == 0 {
 		return
 	}
+	if e.cur.pendingWrap {
+		if e.autoWrap {
+			e.cur.cx = 0
+			e.lineFeed()
+		}
+		e.cur.pendingWrap = false
+	}
 	if e.cur.cx+w > e.cur.cols {
-		e.cur.cx = 0
-		e.lineFeed()
+		if e.autoWrap && w <= e.cur.cols {
+			e.cur.cx = 0
+			e.lineFeed()
+		} else {
+			e.cur.cx = max(0, e.cur.cols-w)
+		}
 	}
 	if e.cur.cy >= 0 && e.cur.cy < e.cur.rows && e.cur.cx >= 0 && e.cur.cx < e.cur.cols {
 		e.cur.grid[e.cur.cy][e.cur.cx] = vtCell{
@@ -381,15 +479,17 @@ func (e *Emulator) putRune(r rune) {
 			e.cur.grid[e.cur.cy][e.cur.cx+1] = vtCell{ch: 0, width: 0, dim: e.dim, gray: e.gray, bold: e.bold, inv: e.inv, fg: e.fg, bg: e.bg}
 		}
 	}
-	e.cur.cx += w
-	if e.cur.cx >= e.cur.cols {
+	if e.cur.cx+w >= e.cur.cols {
 		e.cur.cx = e.cur.cols - 1
+		e.cur.pendingWrap = true
+	} else {
+		e.cur.cx += w
 	}
 }
 
 func (e *Emulator) execCSI(raw string, final byte) []byte {
 	private := byte(0)
-	if len(raw) > 0 && (raw[0] == '?' || raw[0] == '>') {
+	if len(raw) > 0 && (raw[0] == '?' || raw[0] == '>' || raw[0] == '<' || raw[0] == '=') {
 		private = raw[0]
 		raw = raw[1:]
 	}
@@ -408,6 +508,11 @@ func (e *Emulator) execCSI(raw string, final byte) []byte {
 				switch p {
 				case 1:
 					e.decckm = on
+				case 7:
+					e.autoWrap = on
+					if !on {
+						e.cur.pendingWrap = false
+					}
 				case 47, 1047, 1049:
 					if on && !e.altOn {
 						e.normal.savedX, e.normal.savedY = e.normal.cx, e.normal.cy
@@ -421,6 +526,7 @@ func (e *Emulator) execCSI(raw string, final byte) []byte {
 							e.normal.cx = clampInt(e.normal.savedX, 0, e.normal.cols-1)
 							e.normal.cy = clampInt(e.normal.savedY, 0, e.normal.rows-1)
 						}
+						e.normal.pendingWrap = false
 					}
 				case 1000, 1001, 1002, 1003:
 					e.mouseOn = on
@@ -441,6 +547,11 @@ func (e *Emulator) execCSI(raw string, final byte) []byte {
 		return nil
 	}
 
+	// Ignore Kitty keyboard protocol (<u) and other private CSI prefixes so they never hit DECRC (u).
+	if private != 0 {
+		return nil
+	}
+
 	switch final {
 	case 'c': // Primary DA1 query
 		if len(params) == 0 || params[0] == 0 {
@@ -455,24 +566,40 @@ func (e *Emulator) execCSI(raw string, final byte) []byte {
 		}
 	case 'A':
 		e.cur.cy = clampInt(e.cur.cy-arg(0, 1), 0, e.cur.rows-1)
+		e.cur.pendingWrap = false
 	case 'B':
 		e.cur.cy = clampInt(e.cur.cy+arg(0, 1), 0, e.cur.rows-1)
+		e.cur.pendingWrap = false
 	case 'C':
 		e.cur.cx = clampInt(e.cur.cx+arg(0, 1), 0, e.cur.cols-1)
+		e.cur.pendingWrap = false
 	case 'D':
 		e.cur.cx = clampInt(e.cur.cx-arg(0, 1), 0, e.cur.cols-1)
+		e.cur.pendingWrap = false
+	case 'E':
+		e.cur.cy = clampInt(e.cur.cy+arg(0, 1), 0, e.cur.rows-1)
+		e.cur.cx = 0
+		e.cur.pendingWrap = false
+	case 'F':
+		e.cur.cy = clampInt(e.cur.cy-arg(0, 1), 0, e.cur.rows-1)
+		e.cur.cx = 0
+		e.cur.pendingWrap = false
 	case 'G':
 		e.cur.cx = clampInt(arg(0, 1)-1, 0, e.cur.cols-1)
+		e.cur.pendingWrap = false
 	case 'd':
 		e.cur.cy = clampInt(arg(0, 1)-1, 0, e.cur.rows-1)
+		e.cur.pendingWrap = false
 	case 'H', 'f':
 		e.cur.cy = clampInt(arg(0, 1)-1, 0, e.cur.rows-1)
 		e.cur.cx = clampInt(arg(1, 1)-1, 0, e.cur.cols-1)
+		e.cur.pendingWrap = false
 	case 'J':
 		mode := 0
 		if len(params) > 0 {
 			mode = params[0]
 		}
+		e.cur.pendingWrap = false
 		switch mode {
 		case 0:
 			for x := e.cur.cx; x < e.cur.cols; x++ {
@@ -488,19 +615,19 @@ func (e *Emulator) execCSI(raw string, final byte) []byte {
 			for x := 0; x <= e.cur.cx && x < e.cur.cols; x++ {
 				e.cur.grid[e.cur.cy][x] = vtCell{ch: ' ', width: 1}
 			}
-		case 2, 3:
+		case 2:
 			for y := 0; y < e.cur.rows; y++ {
 				e.cur.grid[y] = makeRow(e.cur.cols)
 			}
-			if mode == 3 {
-				e.cur.scrollback = nil
-			}
+		case 3:
+			e.cur.scrollback = nil
 		}
 	case 'K':
 		mode := 0
 		if len(params) > 0 {
 			mode = params[0]
 		}
+		e.cur.pendingWrap = false
 		switch mode {
 		case 0:
 			for x := e.cur.cx; x < e.cur.cols; x++ {
@@ -512,6 +639,26 @@ func (e *Emulator) execCSI(raw string, final byte) []byte {
 			}
 		case 2:
 			e.cur.grid[e.cur.cy] = makeRow(e.cur.cols)
+		}
+	case 'X':
+		n := arg(0, 1)
+		e.cur.pendingWrap = false
+		for x := e.cur.cx; x < e.cur.cx+n && x < e.cur.cols; x++ {
+			e.cur.grid[e.cur.cy][x] = vtCell{ch: ' ', width: 1}
+		}
+	case 'P':
+		n := arg(0, 1)
+		e.cur.pendingWrap = false
+		row := e.cur.grid[e.cur.cy]
+		if e.cur.cx+n < e.cur.cols {
+			copy(row[e.cur.cx:], row[e.cur.cx+n:])
+			for x := e.cur.cols - n; x < e.cur.cols; x++ {
+				row[x] = vtCell{ch: ' ', width: 1}
+			}
+		} else {
+			for x := e.cur.cx; x < e.cur.cols; x++ {
+				row[x] = vtCell{ch: ' ', width: 1}
+			}
 		}
 	case 'S':
 		e.cur.scrollUp(arg(0, 1), !e.altOn)
@@ -526,10 +673,12 @@ func (e *Emulator) execCSI(raw string, final byte) []byte {
 			e.cur.scrollTop, e.cur.scrollBot = 0, e.cur.rows-1
 		}
 		e.cur.cx, e.cur.cy = 0, 0
+		e.cur.pendingWrap = false
 	case 's':
 		e.cur.savedX, e.cur.savedY = e.cur.cx, e.cur.cy
 	case 'u':
 		e.cur.cx, e.cur.cy = clampInt(e.cur.savedX, 0, e.cur.cols-1), clampInt(e.cur.savedY, 0, e.cur.rows-1)
+		e.cur.pendingWrap = false
 	case 'm':
 		e.applySGR(params)
 	}
@@ -700,7 +849,7 @@ func (e *Emulator) SnapshotANSI() []byte {
 		b.WriteString("\x1b[?1049h\x1b[2J\x1b[H")
 		writeGridANSI(&b, e.alt.grid)
 	} else {
-		b.WriteString("\x1b[?1049l\x1b[2J\x1b[H")
+		b.WriteString("\x1b[?1049l\x1b[3J\x1b[2J\x1b[H")
 		for _, row := range e.normal.scrollback {
 			writeRowANSI(&b, row)
 			b.WriteString("\r\n")

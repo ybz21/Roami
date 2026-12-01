@@ -19,20 +19,22 @@ const FAMILY: Record<string, Family> = {
   // 终端
   Bash: 'term', BashOutput: 'term', KillShell: 'term',
   shell: 'term', local_shell: 'term', exec_command: 'term', container_exec: 'term', write_stdin: 'term',
+  run_command: 'term',
   // 改文件
   Edit: 'edit', Write: 'edit', MultiEdit: 'edit', NotebookEdit: 'edit', apply_patch: 'edit',
+  edit_file: 'edit', write_file: 'edit',
   // 读 / 查
   Read: 'read', read_file: 'read', Grep: 'read', Glob: 'read',
-  WebFetch: 'read', WebSearch: 'read', web_search: 'read', view_image: 'read',
+  WebFetch: 'read', WebSearch: 'read', web_search: 'read', search_web: 'read', view_image: 'read',
   // 任务 / 待办面板
-  TodoWrite: 'task', update_plan: 'task',
+  TodoWrite: 'task', update_plan: 'task', update_steps: 'task',
   TaskCreate: 'task', TaskUpdate: 'task', TaskList: 'task', TaskGet: 'task',
   TaskOutput: 'task', TaskStop: 'task',
 }
 
 // 这几样永远单独成条：它们要么在等人做决定（选择框、计划），要么本身就是一大段
 // 汇报（子代理）。收进组里等于把最该看见的东西藏起来。
-const NO_GROUP = new Set(['AskUserQuestion', 'ExitPlanMode', 'exit_plan_mode', 'Task', 'Agent'])
+const NO_GROUP = new Set(['AskUserQuestion', 'ask_question', 'ExitPlanMode', 'exit_plan_mode', 'Task', 'Agent', 'invoke_subagent'])
 
 /** 这个工具属于哪一族；null = 不参与分组 */
 export function familyOf(name: string): Family | null {

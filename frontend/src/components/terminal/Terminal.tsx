@@ -602,11 +602,15 @@ const Term = forwardRef<TermHandle, {
       }
       // 收到任何 PTY 数据都足以证明连接存活；写入解析完成后再让新帧接管旧帧。
       acknowledgeConnection()
+      const firstFrame = !hasServerFrame.current
       hasServerFrame.current = true
       const data = typeof e.data === 'string'
         ? stripMouseEnableStr(e.data, mouseMode.current)
         : stripMouseEnableBytes(new Uint8Array(e.data as ArrayBuffer), mouseMode.current)
-      t.write(data, () => releaseVisualHandoff())
+      t.write(data, () => {
+        if (firstFrame && paneId && t.buffer.active.type !== 'alternate') t.scrollToBottom()
+        releaseVisualHandoff()
+      })
     }
     ws.onclose = (e) => {
       acknowledgeConnection()

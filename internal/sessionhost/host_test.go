@@ -141,6 +141,76 @@ func TestEmulatorQueriesScrollbackAndLastRealCol(t *testing.T) {
 	}
 }
 
+func TestEmulatorResizePreservesBottomAndSupportsAgySequences(t *testing.T) {
+	// Desktop-tall normal-screen session (10 rows) shrinking to mobile height (4 rows) must keep bottom rows & push top to scrollback.
+	em := NewEmulator(20, 10, 100)
+	em.Feed([]byte("row0\r\nrow1\r\nrow2\r\nrow3\r\nrow4\r\nrow5\r\nrow6\r\nrow7\r\nrow8\r\n> prompt"))
+	if got := em.Mode().CursorY; got != 9 {
+		t.Fatalf("before resize CursorY = %d, want 9", got)
+	}
+	em.Resize(20, 4)
+	visible := em.CaptureText(10, false)
+	if !strings.Contains(visible, "> prompt") || !strings.Contains(visible, "row8") {
+		t.Fatalf("after shrink, visible screen lost bottom rows:\n%s", visible)
+	}
+	if strings.Contains(visible, "row0") {
+		t.Fatalf("after shrink, visible screen kept top row0 instead of scrolling it into history:\n%s", visible)
+	}
+	if full := em.CaptureText(20, true); !strings.Contains(full, "row0") || !strings.Contains(full, "> prompt") {
+		t.Fatalf("after shrink, scrollback lost top rows:\n%s", full)
+	}
+	if got := em.Mode().CursorY; got != 3 {
+		t.Fatalf("after shrink CursorY = %d, want 3", got)
+	}
+
+	// Growing rows pulls recent scrollback back into the visible screen.
+	em.Resize(20, 6)
+	grown := em.CaptureText(10, false)
+	if !strings.Contains(grown, "row4") || !strings.Contains(grown, "> prompt") {
+		t.Fatalf("after grow, expected pulled history and prompt:\n%s", grown)
+	}
+	if got := em.Mode().CursorY; got != 5 {
+		t.Fatalf("after grow CursorY = %d, want 5", got)
+	}
+
+	// Auto-wrap wraps long lines across rows, while DECAWM off (?7l) clamps without wrapping.
+	wrap := NewEmulator(5, 4, 100)
+	wrap.Feed([]byte("abcdefgh"))
+	if txt := wrap.CaptureText(10, false); txt != "abcde\nfgh" {
+		t.Fatalf("auto-wrap mismatch: got %q, want %q", txt, "abcde\nfgh")
+	}
+	wrap.Feed([]byte("\r\n\x1b[?7l1234567\x1b[?7h"))
+	if lines := strings.Split(wrap.CaptureText(10, false), "\n"); len(lines) != 3 || lines[2] != "12347" {
+		t.Fatalf("DECAWM off mismatch: %q", lines)
+	}
+
+	// Kitty keyboard protocol CSI < 1 u must NOT trigger DECRC (restore cursor to 0,0).
+	kitty := NewEmulator(20, 5, 100)
+	kitty.Feed([]byte("line0\r\nline1\r\nline2\r\n> input"))
+	before := kitty.Mode()
+	kitty.Feed([]byte("\x1b[<1u"))
+	after := kitty.Mode()
+	if after.CursorY != before.CursorY || after.CursorX != before.CursorX {
+		t.Fatalf("CSI < 1 u corrupted cursor: before=(%d,%d) after=(%d,%d)", before.CursorX, before.CursorY, after.CursorX, after.CursorY)
+	}
+
+	// ECH (CSI n X), DCH (CSI n P), and ED 3 (CSI 3 J clears scrollback only).
+	edit := NewEmulator(10, 2, 100)
+	edit.Feed([]byte("old0\r\nold1\r\nabcdef"))
+	edit.Feed([]byte("\x1b[3J"))
+	if full := edit.CaptureText(10, true); strings.Contains(full, "old0") || !strings.Contains(full, "abcdef") {
+		t.Fatalf("CSI 3 J should clear scrollback only: %q", full)
+	}
+	edit.Feed([]byte("\x1b[2G\x1b[2X"))
+	if line := strings.Split(edit.CaptureText(10, false), "\n")[1]; line != "a  def" {
+		t.Fatalf("ECH mismatch: got %q, want %q", line, "a  def")
+	}
+	edit.Feed([]byte("\x1b[2P"))
+	if line := strings.Split(edit.CaptureText(10, false), "\n")[1]; line != "adef" {
+		t.Fatalf("DCH mismatch: got %q, want %q", line, "adef")
+	}
+}
+
 func TestHostSessionLifecycleReconnectAndSplits(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
