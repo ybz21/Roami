@@ -1238,13 +1238,14 @@ const Term = forwardRef<TermHandle, {
 
   // 触摸选区手柄（Android 风格泪滴）：start 挂在选区首字符左下、end 挂在末字符右下，可拖动微调
   const handleSize = 22
+  const handleBorder = 1.5
   const handleStyle = (which: 'start' | 'end'): CSSProperties => ({
     position: 'absolute',
     left: which === 'start' ? (handles?.sx ?? 0) - handleSize : handles?.ex ?? 0,
-    top: `min(${(which === 'start' ? handles?.sy : handles?.ey) ?? 0}px, 100% - ${handleSize}px)`,
+    top: `min(${(which === 'start' ? handles?.sy : handles?.ey) ?? 0}px, 100% - ${handleSize + 2 * handleBorder}px)`,
     width: handleSize, height: handleSize, zIndex: 6, touchAction: 'none',
     background: 'var(--accent)',
-    border: '1.5px solid rgba(255,255,255,.9)',
+    border: `${handleBorder}px solid rgba(255,255,255,.9)`,
     boxShadow: '0 1px 4px rgba(0,0,0,.4)',
     borderRadius: which === 'start' ? '50% 0 50% 50%' : '0 50% 50% 50%',
   })
