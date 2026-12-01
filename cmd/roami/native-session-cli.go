@@ -41,7 +41,7 @@ func maybeRunNativeSessionCLI(args []string) (bool, int) {
 	}
 	cmd, rest := args[0], args[1:]
 	switch cmd {
-	case "new", "fork", "resolve", "ls", "a", "attach", "window", "pane", "sp", "split", "kp", "nw", "lw", "kw", "capture", "send", "rename", "kill":
+	case "new", "fork", "resolve", "ls", "a", "attach", "window", "pane", "sp", "split", "kp", "nw", "lw", "kw", "capture", "send", "rename", "kill", "processes", "process-stop":
 	default:
 		return false, 0
 	}
@@ -185,6 +185,8 @@ func dispatchNativeSessionCLI(cmd string, args []string, in io.Reader, out, errO
 		return nativeCLIListWindows(cli, rest, out, errOut)
 	case "kw":
 		return nativeCLICloseWindow(cli, rest, out, errOut)
+	case "processes", "process-stop":
+		return nativeCLIProcesses(cli, rest, cmd == "process-stop", out, errOut)
 	case "capture":
 		return nativeCLICapture(cli, rest, out, errOut)
 	case "send":

@@ -25,6 +25,22 @@ describe('session process controls', () => {
     expect(mocks.api).toHaveBeenCalledWith('POST', '/sessions/one%2Ftwo/processes/20/stop', { start: '222', force: true })
     view.unmount(); expect(mocks.stop).toHaveBeenCalled(); expect(mocks.destroy).toHaveBeenCalled()
   })
+  it('uses one sample interval for the session CPU and displays the resource totals', async () => {
+    const usage = { memoryBytes: 104857600, swapBytes: 0, sampledAt: 1000, cpu: [
+      { id: 'first-pane', microseconds: 600000 }, { id: 'second-pane', microseconds: 1200000 },
+    ] }
+    mocks.api.mockResolvedValueOnce({ processes: [root, child], usage })
+    render(<SessionProcesses name="one" onClose={() => {}} />)
+    expect(await screen.findByText('100M')).toBeTruthy()
+    expect(screen.getByText('session.process.sampling')).toBeTruthy()
+    mocks.api.mockResolvedValueOnce({ processes: [root, child], usage: { ...usage, sampledAt: 3000, cpu: [
+      { id: 'first-pane', microseconds: 1400000 }, { id: 'second-pane', microseconds: 2400000 },
+    ] } })
+    await mocks.load(new AbortController().signal)
+    expect(await screen.findByText('100%')).toBeTruthy()
+    expect(screen.getByText('0 B')).toBeTruthy()
+  })
+
   it('disables stale rows after a snapshot read fails', async () => {
     render(<SessionProcesses name="one" onClose={() => {}} />)
     await screen.findByText('java')

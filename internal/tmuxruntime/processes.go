@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"context"
 	"fmt"
 	"strconv"
 	"strings"
@@ -37,12 +38,16 @@ func (r Runtime) processPanes(name string) ([]int, error) {
 	return pids, nil
 }
 
-func (r Runtime) SessionProcesses(name string) ([]memguard.Process, error) {
+func (r Runtime) SessionProcesses(name string) (memguard.ProcessSnapshot, error) {
 	pids, err := r.processPanes(name)
 	if err != nil {
-		return nil, err
+		return memguard.ProcessSnapshot{}, err
 	}
-	return memguard.Processes(pids)
+	ctx := r.Context
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return memguard.InspectProcesses(ctx, pids)
 }
 
 func (r Runtime) StopSessionProcess(name string, pid int, start string, force bool) error {
