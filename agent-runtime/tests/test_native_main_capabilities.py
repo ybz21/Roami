@@ -95,7 +95,14 @@ async def test_large_coordination_uses_bound_read_only_context_without_changing_
         + hashlib.sha256(encoded(messages).encode()).hexdigest()[:24]
     )
     context = None
-    allowed = {"task_status", "swarm_inbox_read", "swarm_verify", "task_steer", "file_write"}
+    allowed = {
+        "swarm_publication_release",
+        "task_status",
+        "swarm_inbox_read",
+        "swarm_verify",
+        "task_steer",
+        "file_write",
+    }
 
     async def turn_scope(value, role):
         assert value == {"id": turn["id"], "owner_id": "alice", "lease_epoch": turn["lease_epoch"]}
@@ -106,7 +113,7 @@ async def test_large_coordination_uses_bound_read_only_context_without_changing_
     directory = runtime.tools.directory
     real_list = directory.list
     preferred = []
-    for name in ("task_status", "swarm_inbox_read", "swarm_verify"):
+    for name in ("swarm_publication_release", "task_status", "swarm_inbox_read", "swarm_verify"):
         item = real_list(query=name, limit=1, allowed=allowed)["items"][0]
         assert item["name"] == name
         preferred.append({field: item[field] for field in ("name", "description", "inputSchema")})

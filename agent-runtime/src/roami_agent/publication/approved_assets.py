@@ -5,7 +5,7 @@ import json
 
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.serialization import encoded
-from roami_agent.storage.database import row
+from roami_agent.storage.database import row, rows
 from roami_agent.storage.publication_media_sources import retained_review_media
 from roami_agent.storage.swarm_delegations import current_delegation, visible_source
 
@@ -89,3 +89,76 @@ def approved_assets(db, owner, scope, version_id, review_id, channel, account):
         "publicationAuthorized": False,
         **({"reviewMediaArtifacts": media} if media else {}),
     }
+
+
+def reviewed_candidates(db, owner, project, swarm, delegation):
+    recent = rows(
+        db,
+        """
+        SELECT i.member_id AS memberId, i.business_key AS businessKey, i.channel,
+               v.account_identity AS accountId, v.author_task_id AS taskId,
+               v.id AS versionId, r.id AS reviewId, r.created_ms AS reviewedAtMs, r.proof_json
+        FROM swarm_publication_items i
+        JOIN swarm_members m ON m.id=i.member_id AND m.swarm_id=i.swarm_id
+        JOIN swarm_work_items w ON w.id=m.current_work_id AND w.swarm_id=i.swarm_id
+        JOIN swarm_publication_versions v ON v.item_id=i.id AND v.author_task_id=w.task_id
+        JOIN tasks t ON t.id=v.author_task_id AND t.owner_id=i.owner_id AND t.origin_conversation_id=?
+        JOIN swarm_publication_reviews r ON r.id=(
+            SELECT id FROM swarm_publication_reviews WHERE version_id=v.id
+            ORDER BY created_ms DESC, rowid DESC LIMIT 1
+        )
+        WHERE i.owner_id=? AND i.project_id=? AND i.swarm_id=? AND i.delegation_id=?
+          AND i.member_id IN (SELECT value FROM json_each(?))
+          AND v.account_identity IS NOT NULL AND r.decision='approved'
+          AND NOT EXISTS (
+              SELECT 1 FROM swarm_publication_versions newer
+              WHERE newer.item_id=i.id AND newer.sequence>v.sequence
+          )
+        ORDER BY r.created_ms DESC, r.rowid DESC LIMIT 8
+        """,
+        (
+            delegation["mainConversationId"],
+            owner,
+            project,
+            swarm,
+            delegation["id"],
+            delegation["member_ids_json"],
+        ),
+    )
+    candidates = []
+    for item in recent:
+        scope = {
+            "projectId": project,
+            "swarmId": swarm,
+            "delegationId": delegation["id"],
+            "memberId": item["memberId"],
+        }
+        try:
+            assets = approved_assets(
+                db,
+                owner,
+                scope,
+                item["versionId"],
+                item["reviewId"],
+                item["channel"],
+                item["accountId"],
+            )
+        except DomainError:
+            continue
+        proof = json.loads(item.pop("proof_json"))
+        candidates.append(
+            {
+                **scope,
+                **item,
+                "manifestSha256": assets["manifestSha256"],
+                "reviewEvidence": {
+                    "nativeFrozenImageInputs": sum(
+                        image.get("source") == "claude_model_input"
+                        for image in proof.get("images", [])
+                    ),
+                    "hasVideoOrAudioReview": bool(proof.get("media")),
+                },
+                "publicationAuthorized": False,
+            }
+        )
+    return candidates
