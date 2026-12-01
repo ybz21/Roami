@@ -87,6 +87,6 @@ html[data-pointer="coarse"] .tt-win-add::before {
   height: 100%;
   min-width: 0;
   min-height: 0;
-  padding: 4px;
+  padding: var(--sp-1) var(--sp-1) 0;
   box-sizing: border-box;
 }

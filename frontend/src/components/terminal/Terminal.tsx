@@ -10,6 +10,7 @@ import { FitAddon } from '@xterm/addon-fit'
 import { WebglAddon } from '@xterm/addon-webgl'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import '@xterm/xterm/css/xterm.css'
+import './Terminal.css'
 // 终端符号补字集（约 46KB，仅覆盖框线/箭头/技术符号等区段）：见 FONT_FAMILY 的说明
 import '../../assets/fonts/roam-symbols.css'
 import { terminalCopyAction } from './terminal-copy-key'
@@ -373,7 +374,7 @@ const Term = forwardRef<TermHandle, {
   }
 
   // 单元格像素尺寸：优先取 xterm 渲染器的真实值（私有 API，升级失效则回退按容器等分——
-  // 容器右/下常留半格空白，等分会向右下略漂）
+  // 容器可能留有不足一格的空白，按容器等分会偏移）
   const cellSize = () => {
     const t = termRef.current, el = elRef.current
     if (!t || !el || t.cols <= 0 || t.rows <= 0) return null
@@ -473,11 +474,12 @@ const Term = forwardRef<TermHandle, {
   }
 
   const updateHandles = () => {
-    const m = cellSize(), r = touchRangeRef.current
-    if (!m || !r) { setHandles(null); return }
+    const m = cellSize(), r = touchRangeRef.current, host = elRef.current
+    if (!m || !r || !host) { setHandles(null); return }
+    const top = m.rect.top - host.getBoundingClientRect().top
     setHandles({
-      sx: r.start.col * m.cw, sy: (r.start.row + 1) * m.ch,
-      ex: (r.end.col + 1) * m.cw, ey: (r.end.row + 1) * m.ch,
+      sx: r.start.col * m.cw, sy: top + (r.start.row + 1) * m.ch,
+      ex: (r.end.col + 1) * m.cw, ey: top + (r.end.row + 1) * m.ch,
     })
   }
 
@@ -1235,11 +1237,12 @@ const Term = forwardRef<TermHandle, {
   }, [active, isFocused, preferWebgl, coarse])
 
   // 触摸选区手柄（Android 风格泪滴）：start 挂在选区首字符左下、end 挂在末字符右下，可拖动微调
+  const handleSize = 22
   const handleStyle = (which: 'start' | 'end'): CSSProperties => ({
     position: 'absolute',
-    left: which === 'start' ? (handles?.sx ?? 0) - 22 : handles?.ex ?? 0,
-    top: (which === 'start' ? handles?.sy : handles?.ey) ?? 0,
-    width: 22, height: 22, zIndex: 6, touchAction: 'none',
+    left: which === 'start' ? (handles?.sx ?? 0) - handleSize : handles?.ex ?? 0,
+    top: `min(${(which === 'start' ? handles?.sy : handles?.ey) ?? 0}px, 100% - ${handleSize}px)`,
+    width: handleSize, height: handleSize, zIndex: 6, touchAction: 'none',
     background: 'var(--accent)',
     border: '1.5px solid rgba(255,255,255,.9)',
     boxShadow: '0 1px 4px rgba(0,0,0,.4)',
@@ -1252,7 +1255,7 @@ const Term = forwardRef<TermHandle, {
     // 表现为对话区滑不动历史、发送/停止按不动（画布吃掉了所有 pointer/touch）。isolate 把这些
     // z-index 关回终端自己这一层，覆盖层就能正常接事件。真机 CDP 命中测试可复现/回归。
     <div style={{ position: 'relative', width: '100%', height: '100%', isolation: 'isolate', contain: 'layout paint style', WebkitTouchCallout: 'none' } as CSSProperties}>
-      <div ref={elRef} style={{ width: '100%', height: '100%' }} />
+      <div ref={elRef} className="tt-terminal-host" style={{ width: '100%', height: '100%' }} />
       {restoredFrame && <img ref={restoredFrameRef} data-terminal-restored-frame src={restoredFrame} onError={hideVisualHandoff} alt="" aria-hidden style={{
         position: 'absolute', inset: 0, zIndex: 5, width: '100%', height: '100%', objectFit: 'fill',
         pointerEvents: 'none', background: 'var(--xterm-bg)',
