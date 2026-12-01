@@ -94,6 +94,8 @@ async def test_automatic_mode_checks_explicit_destination_before_asking_reviewer
     mode = AutomaticModeReview(runtime.db, reviewer)
     with pytest.raises(DomainError, match="PUBLICATION_AUTOMATIC_MODE_NOT_AUTHORIZED"):
         await mode.inspect(binding, scope, "bilibili", "34567890")
+    with pytest.raises(DomainError, match="PUBLICATION_AUTOMATIC_MODE_NOT_AUTHORIZED"):
+        await mode.inspect(binding, scope, "x", "23456789")
     assert not model.calls
 
     assert (await mode.inspect(binding, scope, "bilibili", "23456789"))["modeAuthorized"] is True
@@ -101,22 +103,39 @@ async def test_automatic_mode_checks_explicit_destination_before_asking_reviewer
 
 
 @pytest.mark.parametrize("goal_text", [EXPLICIT], indirect=True)
-async def test_explicit_destination_blocks_a_previously_cached_wrong_account(
-    coordination, goal_text, monkeypatch
+@pytest.mark.parametrize(("channel", "account"), [("bilibili", "34567890"), ("x", "23456789")])
+async def test_explicit_destination_blocks_previously_cached_wrong_scope(
+    coordination, goal_text, monkeypatch, channel, account
 ):
     runtime, binding, scope, reviewer, model = await prepared(coordination, True, goal_text)
     with monkeypatch.context() as legacy:
         legacy.setattr(automatic_mode, "assert_explicit_goal_account", lambda _payload: None)
         mode = AutomaticModeReview(runtime.db, reviewer)
-        assert (await mode.inspect(binding, scope, "bilibili", "34567890"))["modeAuthorized"]
+        assert (await mode.inspect(binding, scope, channel, account))["modeAuthorized"]
 
     with pytest.raises(DomainError, match="PUBLICATION_AUTOMATIC_MODE_NOT_AUTHORIZED"):
         await runtime.db.call(
             lambda db: automatic_mode.current_mode_proof(
-                db, binding["owner"], scope, "bilibili", "34567890"
+                db, binding["owner"], scope, channel, account
             )
         )
     assert len(model.calls) == 1
+
+
+@pytest.mark.parametrize("goal_text", [EXPLICIT + "并且自动发到 X 账号 34567890。"], indirect=True)
+async def test_automatic_mode_accepts_both_explicit_goal_destinations(coordination, goal_text):
+    runtime, binding, scope, reviewer, model = await prepared(coordination, True, goal_text)
+    mode = AutomaticModeReview(runtime.db, reviewer)
+    for channel, account in (("bilibili", "23456789"), ("x", "34567890")):
+        assert (await mode.inspect(binding, scope, channel, account))["modeAuthorized"]
+    assert len(model.calls) == 2
+
+
+@pytest.mark.parametrize("goal_text", [EXPLICIT + "X 也按原计划自动发布。"], indirect=True)
+async def test_named_channel_without_numeric_destination_still_gets_review(coordination, goal_text):
+    runtime, binding, scope, reviewer, model = await prepared(coordination, True, goal_text)
+    proof = await AutomaticModeReview(runtime.db, reviewer).inspect(binding, scope, "x", "34567890")
+    assert proof["modeAuthorized"] is True and len(model.calls) == 1
 
 
 @pytest.mark.parametrize("goal_text", [MANUAL], indirect=True)
