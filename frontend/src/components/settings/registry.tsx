@@ -107,11 +107,6 @@ export function buildSettings(deps: {
       options: [{ value: 'dark', label: t('common.darkTheme') }, { value: 'light', label: t('common.lightTheme') }],
     },
   }
-  const claudeThemeItem: SettingItem = {
-    id: 'claudeThemeSync', label: t('set.claudeTheme'), desc: t('set.claudeThemeHelp'), key: 'claudeThemeSync',
-    keywords: 'claude theme 主题 对比度',
-    control: { kind: 'switch', get: () => prefs.claudeThemeSync !== false, set: (on) => deps.setPrefs({ claudeThemeSync: on }) },
-  }
   const localeItem: SettingItem = {
     id: 'locale', label: t('settings.language'), desc: t('settings.languageHelp'), key: 'locale',
     control: {
@@ -149,7 +144,6 @@ export function buildSettings(deps: {
       id: 'ui.look', name: t('set.pageLook'), scope: 'mine',
       items: [
         themeItem,
-        claudeThemeItem,
         localeItem,
         {
           id: 'density', label: t('set.density'), desc: t('set.densityHelp'), key: 'workspace.density',
