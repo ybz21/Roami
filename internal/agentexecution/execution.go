@@ -1,4 +1,4 @@
-// Package agentexecution runs registry-backed coding tasks in observable tmux sessions.
+// Package agentexecution runs registry-backed coding tasks in observable terminal sessions.
 package agentexecution
 
 import (
@@ -23,6 +23,8 @@ import (
 	"github.com/ybz21/Roami/internal/filelock"
 	"github.com/ybz21/Roami/internal/gitcontext"
 	"github.com/ybz21/Roami/internal/procctl"
+	"github.com/ybz21/Roami/internal/sessionbackend"
+	"github.com/ybz21/Roami/internal/sessionipc"
 	sessmeta "github.com/ybz21/Roami/internal/sessionstore"
 	runtime "github.com/ybz21/Roami/internal/tmuxruntime"
 )
@@ -89,6 +91,7 @@ type Status struct {
 }
 
 type Service struct {
+	Terminal   *sessionipc.Manager
 	Runtime    runtime.Runtime
 	Executable string
 }
@@ -245,12 +248,19 @@ func (s Service) Launch(ctx context.Context, spec Spec) (Status, error) {
 }
 
 func (s Service) startExecutionSession(ctx context.Context, dir string, spec Spec, receipt Receipt) (Status, error) {
+	if s.Terminal != nil {
+		return s.startNativeExecution(ctx, dir, spec, receipt)
+	}
+	if s.Runtime.TmuxBin == "" {
+		return Status{}, fmt.Errorf("NATIVE_TERMINAL_UNAVAILABLE")
+	}
 	workspace := *receipt.Workspace
 	hash := filepath.Base(dir)
 	command := "exec " + quote(s.Executable) + " agent execution run --key " + quote(spec.Key)
 	opt := runtime.CreateOpts{Label: executionTitle(spec), Dir: workspace.Directory, Extra: []string{
 		"-e", "ROAMI_HOME=" + s.Runtime.HomeDir, "-e", "ROAMI_DATA=" + s.Runtime.DataDir,
-		"-e", "TMUX_BIN=" + s.Runtime.TmuxBin, "-e", "PATH=" + os.Getenv("PATH"),
+		"-e", "TMUX_BIN=" + s.Runtime.TmuxBin, "-e", "ROAMI_ISOLATED_TMUX=" + os.Getenv("ROAMI_ISOLATED_TMUX"),
+		"-e", "PATH=" + os.Getenv("PATH"),
 		"-e", "ROAMI_AGENT_LAUNCH=" + hash, command,
 	}}
 	meta := sessmeta.New(s.Runtime.HomeDir)
@@ -316,10 +326,29 @@ func (s Service) Status(key string) (status Status, err error) {
 	if recovered, ok, problem := s.reconcileInitialCodex(key, status); ok || problem != nil {
 		return recovered, problem
 	}
+	if strings.HasPrefix(status.Session, executionSessionPrefix) {
+		router, ctx, cancel, err := s.nativeTerminal()
+		defer cancel()
+		if err != nil {
+			return status, fmt.Errorf("EXECUTION_OBSERVATION_FAILED: %w", err)
+		}
+		native, err := router.Observe(ctx, status.Session)
+		if err != nil && !errors.Is(err, sessionbackend.ErrSessionNotFound) {
+			return status, fmt.Errorf("EXECUTION_OBSERVATION_FAILED: %w", err)
+		}
+		if native.Status == sessionbackend.StatusAlive && executionLaunchMarker(SessionBinding{PID: native.PID, Pane: native.ActivePaneID}, filepath.Base(dir)) {
+			status.State = "running"
+		} else if readJSON(filepath.Join(dir, "result.json"), &result) == nil {
+			status.State, status.Result = result.State, &result
+		} else {
+			status.State = "unknown"
+		}
+		return status, nil
+	}
 	// Query success matters: a transport failure is not proof that an agent stopped.
 	out, err := s.Runtime.TmuxOutput("list-sessions", "-F", "#{session_name}\t#{ROAMI_AGENT_LAUNCH}")
 	if err != nil {
-		// The runner can persist its result and exit while tmux is being queried.
+		// The runner can persist its result and exit during observation.
 		if resultErr := readJSON(filepath.Join(dir, "result.json"), &result); resultErr == nil {
 			status.State, status.Result = result.State, &result
 			return status, nil
@@ -365,7 +394,7 @@ func (s Service) Cancel(key string) (Status, error) {
 	return status, nil
 }
 
-// Run is re-executed inside tmux and writes a durable terminal result before exiting.
+// Run is re-executed inside the terminal and writes a durable terminal result before exiting.
 func (s Service) Run(ctx context.Context, key string, stdout, stderr io.Writer) error {
 	dir, err := s.directory(key)
 	if err != nil {

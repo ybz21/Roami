@@ -32,7 +32,7 @@ func (s Service) claudeNativeInteraction(state sessionLifecycle, binding, record
 		return nil
 	}
 	// The visible pane is evidence of a prompt and conveys no authority to answer it.
-	screen, err := s.Runtime.TmuxOutput("capture-pane", "-p", "-J", "-t", binding.Pane)
+	screen, err := s.captureExecutionPane(binding, false, true)
 	if err != nil || len(screen) > 128<<10 {
 		return nil
 	}

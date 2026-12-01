@@ -17,23 +17,22 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/ybz21/Roami/internal/filelock"
-	"github.com/ybz21/Roami/internal/gitcontext"
-	"github.com/ybz21/Roami/internal/metadb"
-	"github.com/ybz21/Roami/internal/sessionbackend"
-	"github.com/ybz21/Roami/internal/sessionlifecycle"
-	"github.com/ybz21/Roami/internal/tmuxruntime"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	goruntime "runtime"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/ybz21/Roami/internal/filelock"
+	"github.com/ybz21/Roami/internal/gitcontext"
+	"github.com/ybz21/Roami/internal/metadb"
+	"github.com/ybz21/Roami/internal/sessionbackend"
+	"github.com/ybz21/Roami/internal/sessionlifecycle"
+	"github.com/ybz21/Roami/internal/tmuxruntime"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -875,15 +874,8 @@ type pane struct {
 	Dormant bool
 }
 
-func tmuxBin() string {
-	if b := os.Getenv("TMUX_BIN"); b != "" {
-		return b
-	}
-	return "tmux"
-}
-
 func tmuxPanes(ctx context.Context) []pane {
-	cmd := exec.CommandContext(ctx, tmuxBin(), "list-panes", "-a", "-F", "#{session_id}\t#{session_name}\t#{pane_active}\t#{pane_current_path}")
+	cmd := runtime.ScopedCommand(ctx, "list-panes", "-a", "-F", "#{session_id}\t#{session_name}\t#{pane_active}\t#{pane_current_path}")
 	out, err := cmd.Output()
 	if err != nil {
 		return nil
@@ -1457,6 +1449,13 @@ func (s *Service) remove(ctx context.Context, req RemoveReq, merged *Worktree) e
 	}
 	defer unlock()
 	defer s.invalidate(repo)
+	rt := runtime.NewReadOnly()
+	rt.Context = ctx
+	if rt.TmuxBin == "" {
+		if err := s.homes.checkUnobservedLegacyHome(ctx, path); err != nil {
+			return err
+		}
+	}
 	if merged != nil {
 		current, err := s.LifecycleDetails(ctx, path)
 		if err != nil {
@@ -1469,10 +1468,7 @@ func (s *Service) remove(ctx context.Context, req RemoveReq, merged *Worktree) e
 		if current.MergedInto == "" {
 			return errf("WORKTREE_NOT_MERGED", "worktree is no longer merged")
 		}
-		rt := runtime.New()
-		rt.Context = ctx
-		// Native-only Windows nodes have no tmux observer.
-		if _, lookupErr := exec.LookPath(rt.TmuxBin); goruntime.GOOS != "windows" || lookupErr == nil {
+		if rt.TmuxBin != "" {
 			if _, err := rt.ObserveSessionRows(); err != nil {
 				return errf("WORKTREE_SESSIONS_UNKNOWN", "cannot observe live sessions")
 			}
@@ -1490,16 +1486,21 @@ func (s *Service) remove(ctx context.Context, req RemoveReq, merged *Worktree) e
 		if actual != req.ExpectedSnapshot {
 			return errf("LIFECYCLE_WORKSPACE_CHANGED", "worktree changed after confirmation")
 		}
-		rt := runtime.New()
-		rt.Context = ctx
-		if _, e := rt.ObserveSessionRows(); e != nil {
-			return errf("LIFECYCLE_STOP_UNCONFIRMED", "cannot observe live sessions")
+		if rt.TmuxBin != "" {
+			if _, e := rt.ObserveSessionRows(); e != nil {
+				return errf("LIFECYCLE_STOP_UNCONFIRMED", "cannot observe live sessions")
+			}
 		}
 	}
 
 	// 占用检查：还有 session/pane 在里面默认禁止删
 	if !req.IgnoreSessions {
 		var inside []string
+		for _, home := range s.nativeHomes(ctx) {
+			if underPath(home.Home, path) {
+				inside = append(inside, home.Name)
+			}
+		}
 		for _, p := range tmuxPanes(ctx) {
 			if underPath(p.Cwd, path) {
 				inside = append(inside, p.Session)

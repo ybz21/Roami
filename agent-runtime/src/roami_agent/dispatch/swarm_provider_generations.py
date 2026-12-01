@@ -53,6 +53,7 @@ async def prepared_members(database, settings, value, spec):
 def validate_prepared_member(item, proof, directory):
     binding = proof.get("sessionBinding") or {}
     workspace = proof.get("workspace") or {}
+    process = binding.get("nativeProcessIdentity") or binding.get("tmuxId")
     if (
         proof.get("ready") is not True
         or proof.get("launchKey") != item.get("preparedLaunchKey")
@@ -63,7 +64,8 @@ def validate_prepared_member(item, proof, directory):
         or binding.get("id") != proof["sessionId"]
         or binding.get("name") != proof["sessionId"]
         or not binding.get("providerConversationId")
-        or not binding.get("tmuxId")
+        or not isinstance(process, str)
+        or not process
         or not binding.get("pane")
         or not binding.get("created")
         or not binding.get("hostProof")

@@ -89,7 +89,11 @@ func initialCodexProcesses(binding SessionBinding, prompt string, sourceMS int64
 		launch, pane := false, false
 		for _, value := range strings.Split(string(environment), "\x00") {
 			launch = launch || value == "ROAMI_AGENT_LAUNCH="+launchHash
-			pane = pane || value == "TMUX_PANE="+binding.Pane
+			if binding.NativeProcess != "" {
+				pane = pane || value == "ROAMI_PANE="+binding.Pane
+			} else {
+				pane = pane || value == "TMUX_PANE="+binding.Pane
+			}
 		}
 		if !launch || !pane {
 			return binding, false

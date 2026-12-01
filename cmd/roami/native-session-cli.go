@@ -105,6 +105,11 @@ func extractBackendFlag(args []string) (backend string, filtered []string, err e
 	return backend, filtered, nil
 }
 
+type nativeTerminalBackend interface {
+	sessionbackend.SessionBackend
+	sessionbackend.LayoutBackend
+}
+
 func dispatchNativeSessionCLI(cmd string, args []string, in io.Reader, out, errOut io.Writer) (bool, int) {
 	backendFlag, rest, err := extractBackendFlag(args)
 	if err != nil {
@@ -113,8 +118,8 @@ func dispatchNativeSessionCLI(cmd string, args []string, in io.Reader, out, errO
 	}
 	creates := cmd == "new" || cmd == "fork"
 	if backendFlag == "tmux" {
-		if creates {
-			fmt.Fprintln(errOut, "new sessions require the native terminal host (roami-term)")
+		if creates || os.Getenv("ROAMI_ISOLATED_TMUX") == "" {
+			fmt.Fprintln(errOut, "session commands require the native terminal host (roami-term)")
 			return true, 2
 		}
 		return false, 0
@@ -156,12 +161,12 @@ func dispatchNativeSessionCLI(cmd string, args []string, in io.Reader, out, errO
 	defer mgr.Close()
 
 	connCtx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
-	var cli *sessionipc.Client
+	var cli *sessionbackend.Router
 	if creates || explicitNative || dormant {
-		cli, _, err = mgr.ConnectActive(connCtx)
+		cli, err = mgr.Router(connCtx)
 	} else {
 		// Never spawn roami-term just to list or probe whether an existing target lives in native.
-		cli, _, err = mgr.ConnectExisting(connCtx)
+		cli, err = mgr.ExistingRouter(connCtx)
 	}
 	cancel()
 	if err != nil {
@@ -208,7 +213,7 @@ func dispatchNativeSessionCLI(cmd string, args []string, in io.Reader, out, errO
 	case "rename":
 		return nativeCLIRename(cli, rest, out, errOut)
 	case "kill":
-		return nativeCLIKill(cli, rest, out, errOut)
+		return nativeCLIKill(cli, paths, rest, out, errOut)
 	default:
 		return false, 0
 	}
@@ -268,7 +273,7 @@ func parseTermSize(raw string) (cols, rows uint16, err error) {
 	return uint16(w), uint16(h), nil
 }
 
-func nativeCLICreate(cli *sessionipc.Client, args []string, in io.Reader, out, errOut io.Writer) int {
+func nativeCLICreate(cli nativeTerminalBackend, args []string, in io.Reader, out, errOut io.Writer) int {
 	spec := sessionbackend.CreateSpec{LoginShell: true}
 	detach := false
 	asJSON := false
@@ -502,7 +507,7 @@ func formatNativeSessionLines(list []sessionbackend.SessionSummary, w io.Writer)
 	}
 }
 
-func nativeCLIList(cli *sessionipc.Client, paths metadb.Paths, args []string, nativeOnly bool, out, errOut io.Writer) (bool, int) {
+func nativeCLIList(cli nativeTerminalBackend, paths metadb.Paths, args []string, nativeOnly bool, out, errOut io.Writer) (bool, int) {
 	asJSON := false
 	for _, a := range args {
 		switch a {
@@ -628,7 +633,7 @@ func resolveNativeWindow(wins []sessionbackend.Window, query string) (sessionbac
 	return sessionbackend.Window{}, fmt.Errorf("找不到窗口 %q（共 %d 个窗口，可用 roami session window ls 查看）", query, len(wins))
 }
 
-func nativeCLIAttach(cli *sessionipc.Client, args []string, in io.Reader, out, errOut io.Writer) (bool, int) {
+func nativeCLIAttach(cli nativeTerminalBackend, args []string, in io.Reader, out, errOut io.Writer) (bool, int) {
 	var sessionQuery, windowQuery, paneID string
 	var showStatusBar bool
 	for i := 0; i < len(args); i++ {
@@ -797,7 +802,7 @@ func nativeCLIAttach(cli *sessionipc.Client, args []string, in io.Reader, out, e
 	return true, 0
 }
 
-func nativeCLIWindow(cli *sessionipc.Client, args []string, in io.Reader, out, errOut io.Writer) (bool, int) {
+func nativeCLIWindow(cli nativeTerminalBackend, args []string, in io.Reader, out, errOut io.Writer) (bool, int) {
 	if len(args) == 0 {
 		return false, 0
 	}
@@ -947,7 +952,7 @@ func nativeCLIWindow(cli *sessionipc.Client, args []string, in io.Reader, out, e
 	}
 }
 
-func nativeCLIPane(cli *sessionipc.Client, args []string, out, errOut io.Writer) (bool, int) {
+func nativeCLIPane(cli nativeTerminalBackend, args []string, out, errOut io.Writer) (bool, int) {
 	if len(args) == 0 {
 		return false, 0
 	}
@@ -1106,7 +1111,7 @@ func nativeCLIPane(cli *sessionipc.Client, args []string, out, errOut io.Writer)
 	}
 }
 
-func nativeCLISplit(cli *sessionipc.Client, args []string, out, errOut io.Writer) (bool, int) {
+func nativeCLISplit(cli nativeTerminalBackend, args []string, out, errOut io.Writer) (bool, int) {
 	dir := sessionbackend.SplitHorizontal
 	var sessionQuery, paneID, cwd string
 	for i := 0; i < len(args); i++ {
@@ -1164,7 +1169,7 @@ func nativeCLISplit(cli *sessionipc.Client, args []string, out, errOut io.Writer
 	return true, 0
 }
 
-func nativeCLIClosePane(cli *sessionipc.Client, args []string, out, errOut io.Writer) (bool, int) {
+func nativeCLIClosePane(cli nativeTerminalBackend, args []string, out, errOut io.Writer) (bool, int) {
 	var sessionQuery, paneID string
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
@@ -1212,7 +1217,7 @@ func nativeCLIClosePane(cli *sessionipc.Client, args []string, out, errOut io.Wr
 	return true, 0
 }
 
-func nativeCLINewWindow(cli *sessionipc.Client, args []string, out, errOut io.Writer) (bool, int) {
+func nativeCLINewWindow(cli nativeTerminalBackend, args []string, out, errOut io.Writer) (bool, int) {
 	if len(args) < 1 {
 		return false, 0
 	}
@@ -1239,7 +1244,7 @@ func nativeCLINewWindow(cli *sessionipc.Client, args []string, out, errOut io.Wr
 	return true, 0
 }
 
-func nativeCLIListWindows(cli *sessionipc.Client, args []string, out, errOut io.Writer) (bool, int) {
+func nativeCLIListWindows(cli nativeTerminalBackend, args []string, out, errOut io.Writer) (bool, int) {
 	if len(args) < 1 {
 		return false, 0
 	}
@@ -1275,7 +1280,7 @@ func nativeCLIListWindows(cli *sessionipc.Client, args []string, out, errOut io.
 	return true, 0
 }
 
-func nativeCLICloseWindow(cli *sessionipc.Client, args []string, _ io.Writer, errOut io.Writer) (bool, int) {
+func nativeCLICloseWindow(cli nativeTerminalBackend, args []string, _ io.Writer, errOut io.Writer) (bool, int) {
 	if len(args) < 2 {
 		return false, 0
 	}
@@ -1306,7 +1311,7 @@ func nativeCLICloseWindow(cli *sessionipc.Client, args []string, _ io.Writer, er
 	return true, 0
 }
 
-func nativeCLICapture(cli *sessionipc.Client, args []string, out, errOut io.Writer) (bool, int) {
+func nativeCLICapture(cli nativeTerminalBackend, args []string, out, errOut io.Writer) (bool, int) {
 	var sessionQuery, windowQuery, paneID string
 	includeHistory := false
 	lines := 0
@@ -1377,7 +1382,7 @@ func nativeCLICapture(cli *sessionipc.Client, args []string, out, errOut io.Writ
 	return true, 0
 }
 
-func nativeCLISend(cli *sessionipc.Client, args []string, out io.Writer, errOut io.Writer) (bool, int) {
+func nativeCLISend(cli nativeTerminalBackend, args []string, out io.Writer, errOut io.Writer) (bool, int) {
 	if len(args) < 2 {
 		return false, 0
 	}
@@ -1473,7 +1478,7 @@ func nativeCLIKeys(backend sessionbackend.SessionBackend, args []string, errOut 
 	return true, 0
 }
 
-func nativeCLIRename(cli *sessionipc.Client, args []string, _ io.Writer, errOut io.Writer) (bool, int) {
+func nativeCLIRename(cli nativeTerminalBackend, args []string, _ io.Writer, errOut io.Writer) (bool, int) {
 	if len(args) < 2 {
 		return false, 0
 	}
@@ -1494,7 +1499,7 @@ func nativeCLIRename(cli *sessionipc.Client, args []string, _ io.Writer, errOut 
 	return true, 0
 }
 
-func nativeCLIKill(cli *sessionipc.Client, args []string, _ io.Writer, errOut io.Writer) (bool, int) {
+func nativeCLIKill(cli nativeTerminalBackend, paths metadb.Paths, args []string, _ io.Writer, errOut io.Writer) (bool, int) {
 	if len(args) < 1 {
 		return false, 0
 	}
@@ -1512,10 +1517,16 @@ func nativeCLIKill(cli *sessionipc.Client, args []string, _ io.Writer, errOut io
 		fmt.Fprintln(errOut, err)
 		return true, 1
 	}
+	meta := sessmeta.New(paths.Home)
+	meta.DataDir = paths.Data
+	if err := meta.OnKill(sessionID); err != nil {
+		fmt.Fprintln(errOut, err)
+		return true, 1
+	}
 	return true, 0
 }
 
-func nativeCLIResolve(cli *sessionipc.Client, args []string, out, errOut io.Writer) (bool, int) {
+func nativeCLIResolve(cli nativeTerminalBackend, args []string, out, errOut io.Writer) (bool, int) {
 	var token string
 	strict, asJSON := false, false
 	for _, a := range args {
@@ -1575,6 +1586,7 @@ func nativeCLIResolve(cli *sessionipc.Client, args []string, out, errOut io.Writ
 			label = hit.ID
 		}
 		_ = json.NewEncoder(out).Encode(map[string]any{
+			"id":             hit.ID,
 			"session":        hit.ID,
 			"label":          label,
 			"backend":        string(hit.Backend),
@@ -1587,7 +1599,7 @@ func nativeCLIResolve(cli *sessionipc.Client, args []string, out, errOut io.Writ
 	return true, 0
 }
 
-func nativeCLIFork(cli *sessionipc.Client, paths metadb.Paths, args []string, in io.Reader, out, errOut io.Writer) (bool, int) {
+func nativeCLIFork(cli nativeTerminalBackend, paths metadb.Paths, args []string, in io.Reader, out, errOut io.Writer) (bool, int) {
 	var pos []string
 	dir, detach, asJSON := "", false, false
 	for i := 0; i < len(args); i++ {

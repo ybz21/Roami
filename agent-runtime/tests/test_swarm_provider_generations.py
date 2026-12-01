@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 from test_swarm_execution_migration import pause
 
+from roami_agent.dispatch.swarm_provider_generations import validate_prepared_member
 from roami_agent.executors.roami_cli import CodingExecutor
 from roami_agent.executors.targets import TargetDirectory
 from roami_agent.protocol.errors import DomainError
@@ -37,6 +38,19 @@ def prepared(key, *, session="session-claude", model="free", directory="/project
         },
         "workspace": {"directory": directory},
     }
+
+
+def test_prepared_member_accepts_native_process_identity():
+    proof = prepared("key")
+    binding = proof["sessionBinding"]
+    del binding["tmuxId"]
+    binding["nativeProcessIdentity"] = "linux:15:100"
+    member = {"preparedLaunchKey": "key", "executor": "claude", "model": "free"}
+    validate_prepared_member(member, proof, "/project")
+
+    del binding["nativeProcessIdentity"]
+    with pytest.raises(DomainError, match="SWARM_PREPARATION_UNCONFIRMED"):
+        validate_prepared_member(member, proof, "/project")
 
 
 async def setup_generation(fixture, monkeypatch, *, proof=None):

@@ -155,7 +155,7 @@ def main():
     for prefix in ("ROAMI", "ROAM", "TTMUX"):
         for suffix in ("HOME", "DATA", "CONFIG", "DATABASE_DIR", "BACKUP_DIR"):
             env.pop(prefix + "_" + suffix, None)
-    for key in ("TMUX", "TMUX_PANE", "TMUX_TMPDIR", "TMUX_BIN", "TTMUX_BIN"):
+    for key in ("TMUX", "TMUX_PANE", "TMUX_TMPDIR", "TMUX_BIN", "TTMUX_BIN", "ROAMI_ISOLATED_TMUX"):
         env.pop(key, None)
     env.update(
         ROAMI_HOME=str(root),
@@ -243,7 +243,7 @@ def main():
         )
         wrapper.chmod(0o700)
     # Raw tmux in tests inherits the private socket, even if TMUX_TMPDIR changes.
-    env.update(TMUX_BIN=str(wrapper), TMUX=str(socket) + "," + state["pid"] + ",0")
+    env.update(ROAMI_ISOLATED_TMUX=str(socket), TMUX_BIN=str(wrapper), TMUX=str(socket) + "," + state["pid"] + ",0")
     private_tmp = Path(tempfile.gettempdir()) / (
         "rt" + str(os.getuid()) + "-" + digest[:8]
     )

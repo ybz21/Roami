@@ -150,7 +150,7 @@ func (s Service) operateClaudePicker(ctx context.Context, binding SessionBinding
 
 func (s Service) runClaudePicker(ctx context.Context, binding SessionBinding, model claudePickerModel, resume, repairAnchor *claudeModelAnchor) error {
 	capture := func() (string, error) {
-		return s.Runtime.TmuxOutput("capture-pane", "-p", "-t", binding.Pane)
+		return s.captureExecutionPane(binding, false, false)
 	}
 	safePane := func() bool {
 		actual, err := s.paneBinding(binding.ID, false)
@@ -158,14 +158,14 @@ func (s Service) runClaudePicker(ctx context.Context, binding SessionBinding, mo
 			actual.PID != binding.PID || actual.Directory != binding.Directory || !claudeCapabilityProcess(binding) {
 			return false
 		}
-		attached, err := s.Runtime.TmuxOutput("display-message", "-p", "-t", binding.Pane, "#{session_attached}")
-		return err == nil && strings.TrimSpace(attached) == "0"
+		attached, err := s.executionAttached(binding)
+		return err == nil && !attached
 	}
 	send := func(keys ...string) error {
 		if !safePane() {
 			return claudePickerUnavailable
 		}
-		return s.Runtime.Tmux(append([]string{"send-keys", "-t", binding.Pane}, keys...)...)
+		return s.sendExecutionKeys(binding, keys...)
 	}
 	screen, err := capture()
 	if resume != nil {
@@ -187,12 +187,12 @@ func (s Service) runClaudePicker(ctx context.Context, binding SessionBinding, mo
 		}
 		retryHint := !claudeEmptyPrompt(screen)
 		if retryHint {
-			styled, captureErr := s.Runtime.TmuxOutput("capture-pane", "-p", "-e", "-t", binding.Pane)
+			styled, captureErr := s.captureExecutionPane(binding, true, false)
 			if captureErr != nil || !claudeContinuationInputReady(styled) || !safePane() {
 				return claudePickerNotOpened
 			}
 		}
-		if err = s.Runtime.PasteInput(binding.Pane, "/model"); err != nil {
+		if err = s.submitExecutionPane(binding, "/model", false); err != nil {
 			return err
 		}
 		// Verify the retry hint was replaced before submitting anything.

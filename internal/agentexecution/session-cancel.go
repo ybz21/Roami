@@ -96,7 +96,7 @@ func (s Service) cancelSession(key string, status Status) (Status, error) {
 	if err = writeJSON(interruptPath, intent); err != nil {
 		return status, err
 	}
-	if err = s.Runtime.Tmux("send-keys", "-t", binding.Pane, "Escape"); err != nil {
+	if err = s.sendExecutionKeys(binding, "Escape"); err != nil {
 		status.ObservationErrorCode = "SESSION_INTERRUPT_UNKNOWN"
 		return status, nil
 	}

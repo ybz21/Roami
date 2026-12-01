@@ -31,8 +31,7 @@ func sessionCommandPage(command string) (Page, bool) {
 		notes         []string
 	}
 	specs := map[string]spec{
-		"ls": {"列出会话", "[--backend native|tmux] [--json] [--tree]", []Entry{
-			{"--backend native|tmux", "只列出指定终端引擎的会话；省略时合并展示"},
+		"ls": {"列出会话", "[--json] [--tree]", []Entry{
 			{"--json", "输出 JSON"},
 			{"--tree", "按父子层级显示"},
 			{"--live --json", "读取当前存活会话；不可与 --tree 合用"},

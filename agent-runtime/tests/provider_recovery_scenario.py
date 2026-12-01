@@ -127,6 +127,7 @@ async def main():
             original = await observed(run, "succeeded")
             await settle(task, run, original)
             sid = original["session"]
+            assert original["sessionBinding"]["nativeProcessIdentity"], original
             provider_id = original["sessionBinding"]["providerConversationId"]
             assert (
                 original["result"]["outcomeKnown"] is True

@@ -24,8 +24,6 @@ import (
 	"encoding/json"
 	"log"
 	"os"
-	"os/exec"
-
 	"path/filepath"
 	"sort"
 	"strings"
@@ -34,6 +32,7 @@ import (
 
 	"github.com/ybz21/Roami/internal/metadb"
 	"github.com/ybz21/Roami/internal/sessionstore"
+	"github.com/ybz21/Roami/internal/tmuxruntime"
 )
 
 // homeRow 一个会话的归属。Name 只是名字快照（排障 + v1 文件认领），不参与判定。
@@ -211,7 +210,7 @@ func sameSession(row homeRow, name, epoch string) bool {
 func tmuxEpoch() string {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, tmuxBin(), "display-message", "-p", "#{pid}").Output()
+	out, err := runtime.ScopedCommand(ctx, "display-message", "-p", "#{pid}").Output()
 	if err != nil {
 		return ""
 	}
@@ -283,6 +282,28 @@ func (h *homeStore) reconcile(alive map[string]bool) {
 	}
 }
 
+func (h *homeStore) checkUnobservedLegacyHome(ctx context.Context, path string) error {
+	if !h.db.OK() {
+		return nil
+	}
+	rows, err := h.db.SQL().QueryContext(ctx, `SELECT COALESCE(NULLIF(home_dir,''),initial_cwd,'')
+		FROM sessions WHERE status='live' AND COALESCE(backend,'tmux') IN ('','tmux')`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var home string
+		if err := rows.Scan(&home); err != nil {
+			return err
+		}
+		if home != "" && underPath(canonical(home), path) {
+			return errf("WORKTREE_SESSIONS_UNKNOWN", "cannot verify that the prior session released this worktree")
+		}
+	}
+	return rows.Err()
+}
+
 // dormantHomes projects only recorded homes because close operations use these annotations.
 func (h *homeStore) dormantHomes(ctx context.Context) []sessionHome {
 	if !h.db.OK() {
@@ -321,7 +342,7 @@ func resolveSessionID(name string) string {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, tmuxBin(), "display-message", "-t", "="+name+":", "-p", "#{session_id}").Output()
+	out, err := runtime.ScopedCommand(ctx, "display-message", "-t", "="+name+":", "-p", "#{session_id}").Output()
 	if err != nil {
 		return ""
 	}
@@ -339,7 +360,7 @@ func (s *Service) SessionNameByID(sessID string) string {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, tmuxBin(), "display-message", "-t", sessID, "-p", "#{session_name}").Output()
+	out, err := runtime.ScopedCommand(ctx, "display-message", "-t", sessID, "-p", "#{session_name}").Output()
 	if err != nil {
 		return ""
 	}

@@ -48,6 +48,7 @@ class NativeConversation:
             "id",
             "name",
             "tmuxId",
+            "nativeProcessIdentity",
             "created",
             "server",
             "pane",

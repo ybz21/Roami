@@ -83,7 +83,7 @@ func workerContract(chat, sess, resultPath string, interactive bool) string {
 		b.WriteString("2. 不要直接给用户发消息,一切经 RESULT.md 汇报;\n")
 	}
 	if interactive {
-		fmt.Fprintf(&b, "3. 全部完成并写好 RESULT.md 后,执行 Bash 命令 tmux kill-session -t %s 结束本会话——这就是交活信号。\n", sess)
+		fmt.Fprintf(&b, "3. 全部完成并写好 RESULT.md 后,执行 Bash 命令 roami session kill %s 结束本会话——这就是交活信号。\n", sess)
 	} else {
 		b.WriteString("3. 输出完成即视为交活,无需其他收尾。\n")
 	}

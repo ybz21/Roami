@@ -85,7 +85,7 @@ func (s Service) SendMessage(spec MessageSpec) (MessageReceipt, error) {
 		return MessageReceipt{}, err
 	}
 	// Persist uncertainty before input: a crash or partial paste must never trigger an automatic replay.
-	if err = s.Runtime.SendPromptSubmit(binding.Pane, spec.Text); err != nil {
+	if err = s.submitExecutionPane(binding, spec.Text, true); err != nil {
 		return receipt, nil
 	}
 	receipt.State = "delivered"

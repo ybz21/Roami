@@ -21,7 +21,8 @@ import (
 type SessionBinding struct {
 	Name                 string         `json:"name"`
 	ID                   string         `json:"id"`
-	TmuxID               string         `json:"tmuxId"`
+	TmuxID               string         `json:"tmuxId,omitempty"`
+	NativeProcess        string         `json:"nativeProcessIdentity,omitempty"`
 	Created              string         `json:"created"`
 	Server               string         `json:"server"`
 	Pane                 string         `json:"pane"`
@@ -95,6 +96,15 @@ type SessionEvent struct {
 const paneIdentityFormat = "#{session_name}\t#{session_id}\t#{session_created}\t#{pid}\t#{pane_id}\t#{pane_pid}\t#{pane_current_path}"
 
 func (s Service) paneBinding(target string, pane bool) (SessionBinding, error) {
+	if pane && strings.HasPrefix(target, "p-") && os.Getenv("ROAMI_SESSION") != "" {
+		return s.nativePaneBinding(os.Getenv("ROAMI_SESSION"), target)
+	}
+	if !pane && s.Terminal != nil {
+		binding, err := s.nativePaneBinding(target, "")
+		if err == nil || strings.HasPrefix(target, executionSessionPrefix) || s.Runtime.TmuxBin == "" {
+			return binding, err
+		}
+	}
 	var output string
 	var err error
 	if pane {
@@ -137,7 +147,11 @@ func (s Service) paneBinding(target string, pane bool) (SessionBinding, error) {
 }
 
 func (binding SessionBinding) resourceID() string {
-	return agentlifecycle.SessionResourceID(binding.Name, binding.TmuxID, binding.Created, binding.Server, binding.Pane)
+	id := binding.TmuxID
+	if binding.NativeProcess != "" {
+		id = binding.NativeProcess
+	}
+	return agentlifecycle.SessionResourceID(binding.Name, id, binding.Created, binding.Server, binding.Pane)
 }
 
 func (s Service) lifecycleFile(binding SessionBinding) (string, error) {
@@ -183,6 +197,9 @@ func (s Service) ObserveSessionEvent(ctx context.Context, executor, pane string,
 	binding, err := s.paneBinding(pane, true)
 	if err != nil {
 		return err
+	}
+	if binding.NativeProcess != "" && !nativeExecutionCaller(binding) {
+		return fmt.Errorf("NATIVE_CALLER_SESSION_MISMATCH")
 	}
 	return s.applySessionEvent(executor, binding, event)
 }
@@ -525,7 +542,8 @@ func (s Service) continueSession(ctx context.Context, spec Spec) (Status, error)
 			return Status{}, err
 		}
 		defer releaseInput()
-		screen, err := rt.TmuxOutput("capture-pane", "-p", "-e", "-t", binding.Pane)
+		s.Runtime = rt
+		screen, err := s.captureExecutionPane(binding, true, false)
 		if err != nil || !claudeContinuationInputReady(screen) {
 			return Status{}, fmt.Errorf("SESSION_NOT_IDLE")
 		}
@@ -557,7 +575,8 @@ func (s Service) continueSession(ctx context.Context, spec Spec) (Status, error)
 		stateUnlock = func() {}
 		return s.Status(spec.Key)
 	}
-	if err = rt.SendPromptSubmit(binding.Pane, sessionPrompt(dir, spec)); err != nil {
+	s.Runtime = rt
+	if err = s.submitExecutionPane(binding, sessionPrompt(dir, spec), true); err != nil {
 		return Status{}, fmt.Errorf("SESSION_SUBMISSION_UNKNOWN")
 	}
 	// A hook can now advance the durable state; never overwrite it after sending.

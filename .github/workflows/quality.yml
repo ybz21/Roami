@@ -65,5 +65,23 @@ jobs:
         working-directory: frontend
         run: npm ci
 
+      - name: Install terminal test dependency
+        if: steps.python.outputs.go == 'true'
+        run: |
+          if ! command -v tmux >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y tmux
+          fi
+
       - name: Run quality gate
-        run: scripts/dev/quality/check.sh "${{ github.event_name == 'workflow_dispatch' && 'release' || 'full' }}"
+        env:
+          CHECK_MODE: ${{ github.event_name == 'workflow_dispatch' && 'release' || 'full' }}
+          CHECK_GO: ${{ steps.python.outputs.go }}
+        run: |
+          if [ "$CHECK_GO" != true ]; then
+            scripts/dev/quality/check.sh "$CHECK_MODE"
+            exit
+          fi
+          instance=$(mktemp -d "$RUNNER_TEMP/roami-quality.XXXXXX")
+          trap 'scripts/dev/isolated-roami.sh "$instance" --stop' EXIT
+          scripts/dev/isolated-roami.sh "$instance" scripts/dev/quality/check.sh "$CHECK_MODE"

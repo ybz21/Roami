@@ -11,11 +11,10 @@ import (
 
 	"github.com/ybz21/Roami/internal/session"
 	"github.com/ybz21/Roami/internal/sessionbackend"
-	"github.com/ybz21/Roami/internal/sessionipc"
 	tmuxrt "github.com/ybz21/Roami/internal/tmuxruntime"
 )
 
-func nativeCLIProcesses(cli *sessionipc.Client, args []string, stop bool, out, errOut io.Writer) (bool, int) {
+func nativeCLIProcesses(cli sessionbackend.SessionBackend, args []string, stop bool, out, errOut io.Writer) (bool, int) {
 	if len(args) == 0 {
 		return false, 0
 	}

@@ -7,20 +7,22 @@ source "${SCRIPT_DIR}/scripts/install/retire-session-entries.sh"
 roami_bin() {
     mkdir -p "$INSTALL_DIR"
     if [[ -f "${GO_SRC}/go.mod" ]]; then
-        (cd "$GO_SRC" && CGO_ENABLED=0 go build -o "${INSTALL_DIR}/roami.next" ./cmd/roami && mv -f "${INSTALL_DIR}/roami.next" "${INSTALL_DIR}/roami")
-        (cd "$GO_SRC" && CGO_ENABLED=0 go build -o "${INSTALL_DIR}/roami-term.next" ./cmd/roami-term && mv -f "${INSTALL_DIR}/roami-term.next" "${INSTALL_DIR}/roami-term")
+        (cd "$GO_SRC" && CGO_ENABLED=0 go build -o "${INSTALL_DIR}/roami.next" ./cmd/roami &&
+            CGO_ENABLED=0 go build -o "${INSTALL_DIR}/roami-term.next" ./cmd/roami-term)
+        mv -f "${INSTALL_DIR}/roami-term.next" "${INSTALL_DIR}/roami-term"
+        mv -f "${INSTALL_DIR}/roami.next" "${INSTALL_DIR}/roami"
     else
+        if [[ ! -x "${INSTALL_DIR}/roami-term" ]]; then
+            if ! download_asset roami-term.next "roami-term-$(release_target)"; then
+                rm -f "${INSTALL_DIR}/roami-term.next"
+                die "无法下载原生终端宿主 roami-term"
+            fi
+            chmod +x "${INSTALL_DIR}/roami-term.next"
+            mv -f "${INSTALL_DIR}/roami-term.next" "${INSTALL_DIR}/roami-term"
+        fi
         if [[ ! -x "${INSTALL_DIR}/roami" ]]; then
             download_asset roami "roami-$(release_target)" || die "Roami download failed"
             chmod +x "${INSTALL_DIR}/roami"
-        fi
-        if [[ ! -x "${INSTALL_DIR}/roami-term" ]]; then
-            if download_asset roami-term "roami-term-$(release_target)"; then
-                chmod +x "${INSTALL_DIR}/roami-term"
-            else
-                rm -f "${INSTALL_DIR}/roami-term"
-                warn "未能下载 roami-term，将回退到 tmux"
-            fi
         fi
     fi
     retire_roami_session_entries "$INSTALL_DIR"

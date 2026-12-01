@@ -274,21 +274,6 @@ activate_installation() {
   link_legacy_name "$BIN_DIR/roami"
 }
 
-# ── tmux（会话基座）：roami 内置会话核心，但会话/蜂群仍需宿主机的 tmux ─────
-ensure_tmux() {
-  command -v tmux >/dev/null && { info "tmux 已就绪"; return 0; }
-  local sudo=""; [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null && sudo=sudo
-  step "未检测到 tmux，尝试自动安装（可能需要 sudo 口令）..."
-  if   command -v apt-get >/dev/null; then $sudo apt-get update -qq && $sudo apt-get install -y -qq tmux
-  elif command -v dnf     >/dev/null; then $sudo dnf install -y tmux
-  elif command -v yum     >/dev/null; then $sudo yum install -y tmux
-  elif command -v pacman  >/dev/null; then $sudo pacman -Sy --noconfirm tmux
-  elif command -v zypper  >/dev/null; then $sudo zypper -n install tmux
-  elif command -v apk     >/dev/null; then $sudo apk add tmux
-  elif command -v brew    >/dev/null; then brew install tmux
-  fi
-  command -v tmux >/dev/null && info "tmux 已安装" || die "tmux 未安装；安装完成后重试本命令"
-}
 
 # ── Chromium（「浏览器」镜像页需要一台 Chrome/Chromium 才能投屏）─────
 # roami 后端按 google-chrome → chromium → chromium-browser 的顺序在 PATH 里探测，
@@ -473,7 +458,7 @@ ExecStart="$(systemd_escape "$BIN_DIR/roami")"
 Restart=always
 RestartSec=3
 TimeoutStopSec=25
-# roami 起的 tmux server 在同一个 cgroup 里：默认 KillMode 会在 restart 时连 tmux 一起杀，所有会话当场没了
+# 重启 Web 时保留同一 cgroup 里的原生终端宿主
 KillMode=process
 
 [Install]
@@ -507,7 +492,7 @@ ExecStart="$(systemd_escape "$BIN_DIR/roami")"
 Restart=always
 RestartSec=3
 TimeoutStopSec=25
-# roami 起的 tmux server 在同一个 cgroup 里：默认 KillMode 会在 restart 时连 tmux 一起杀，所有会话当场没了
+# 重启 Web 时保留同一 cgroup 里的原生终端宿主
 KillMode=process
 
 [Install]
@@ -559,7 +544,6 @@ trap cleanup_installation EXIT
 detect_asset
 install_binary
 install_antigravity
-ensure_tmux
 ensure_chrome || warn "Chrome 安装失败，可稍后安装"
 ensure_adb || warn "ADB 安装失败，可稍后安装"
 ensure_kvm || warn "KVM 授权未完成"

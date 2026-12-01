@@ -56,7 +56,7 @@ func newRuntime(migrate bool) Runtime {
 		GroupsDir: filepath.Join(dataDir, "groups"),
 		MetaDir:   filepath.Join(dataDir, "meta"),
 		EnvFile:   filepath.Join(dataDir, "env"),
-		TmuxBin:   envOrLookup("TMUX_BIN", "tmux"),
+		TmuxBin:   scopedTmuxBinary(),
 		Now:       time.Now,
 	}
 }
@@ -497,12 +497,14 @@ func envOr(key, fallback string) string {
 	return fallback
 }
 
-func envOrLookup(key, fallback string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
+func scopedTmuxBinary() string {
+	if os.Getenv("ROAMI_ISOLATED_TMUX") != "" {
+		return os.Getenv("TMUX_BIN")
 	}
-	if v, err := exec.LookPath(fallback); err == nil {
-		return v
-	}
-	return fallback
+	return ""
+}
+
+// ScopedCommand serves legacy compatibility tests through the isolated launcher.
+func ScopedCommand(ctx context.Context, args ...string) *exec.Cmd {
+	return exec.CommandContext(ctx, scopedTmuxBinary(), args...)
 }
