@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -11,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -19,7 +17,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/ybz21/Roami/backend/config"
-	app "github.com/ybz21/Roami/internal/cli"
 	"github.com/ybz21/Roami/internal/cli/nativeattach"
 	"github.com/ybz21/Roami/internal/id"
 	"github.com/ybz21/Roami/internal/memguard"
@@ -37,7 +34,7 @@ import (
 
 // maybeRunNativeSessionCLI integrates native roami-term sessions into `roami session`:
 //   - `new` and `fork`: create on roami-term on all platforms.
-//   - `ls`: merges live native sessions alongside legacy tmux sessions (plain and --json).
+//   - `ls`: reads the native session roster.
 //   - target commands (`a/attach/sp/kp/nw/lw/kw/capture/send/rename/kill`): auto-route by ID
 //     or unique friendly label to an already-running native host without needing any env var.
 func maybeRunNativeSessionCLI(args []string) (bool, int) {
@@ -137,7 +134,7 @@ func dispatchNativeSessionCLI(cmd string, args []string, in io.Reader, out, errO
 
 	paths, err := metadb.ResolvePaths("", "")
 	if err != nil {
-		if creates || explicitNative {
+		if creates || explicitNative || cmd == "ls" {
 			fmt.Fprintln(errOut, err)
 			return true, 1
 		}
@@ -162,13 +159,20 @@ func dispatchNativeSessionCLI(cmd string, args []string, in io.Reader, out, errO
 
 	connCtx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 	var cli *sessionbackend.Router
-	if creates || explicitNative || dormant {
+	if cmd != "ls" && (creates || explicitNative || dormant) {
 		cli, err = mgr.Router(connCtx)
 	} else {
 		// Never spawn roami-term just to list or probe whether an existing target lives in native.
 		cli, err = mgr.ExistingRouter(connCtx)
 	}
 	cancel()
+	if cmd == "ls" {
+		if err != nil && !errors.Is(err, sessionipc.ErrNoActiveHost) {
+			fmt.Fprintf(errOut, "native terminal host unavailable: %v\n", err)
+			return true, 1
+		}
+		return true, nativeCLIList(cli, paths, rest, backendFlag == "native", out, errOut)
+	}
 	if err != nil {
 		if creates || explicitNative || dormant {
 			fmt.Fprintf(errOut, "native terminal host unavailable: %v\n", err)
@@ -184,8 +188,6 @@ func dispatchNativeSessionCLI(cmd string, args []string, in io.Reader, out, errO
 		return nativeCLIFork(cli, paths, rest, in, out, errOut)
 	case "resolve":
 		return nativeCLIResolve(cli, rest, out, errOut)
-	case "ls":
-		return nativeCLIList(cli, paths, rest, backendFlag == "native" || runtime.GOOS == "windows", out, errOut)
 	case "a", "attach":
 		return nativeCLIAttach(cli, rest, in, out, errOut)
 	case "window":
@@ -419,186 +421,63 @@ func nativeCLICreate(cli nativeTerminalBackend, args []string, in io.Reader, out
 	return 0
 }
 
-func nativeSummaryAsSessionJSON(s sessionbackend.SessionSummary) map[string]any {
-	label := s.Label
-	if label == "" {
-		label = s.ID
-	}
-	state := "live"
-	if s.Status == sessionbackend.StatusExited {
-		state = "exited"
-	}
-	return map[string]any{
-		"name":           s.ID,
-		"id":             s.ID,
-		"label":          label,
-		"backend":        string(s.Backend),
-		"hostInstanceId": s.HostInstanceID,
-		"windows":        s.Windows,
-		"created":        strconv.FormatInt(s.CreatedAt.Unix(), 10),
-		"last_activity":  strconv.FormatInt(s.LastActivityAt.Unix(), 10),
-		"attached":       s.Attached,
-		"state":          state,
-		"dir":            s.Dir,
-	}
-}
-
-func attachMergedSessionLineage(items []map[string]any, paths metadb.Paths) {
-	if len(items) == 0 {
-		return
-	}
-	meta := sessmeta.New(paths.Home)
-	meta.DataDir = paths.Data
-	rows := meta.Lineage()
-	if len(rows) == 0 {
-		return
-	}
-	present := make(map[string]bool, len(items))
-	for _, it := range items {
-		if name, _ := it["name"].(string); name != "" {
-			present[name] = true
-		}
-	}
-	for _, it := range items {
-		name, _ := it["name"].(string)
-		row, ok := rows[name]
-		if !ok {
-			continue
-		}
-		if cur, _ := it["parent"].(string); cur == "" && row.Parent != "" && row.Parent != name && present[row.Parent] {
-			it["parent"] = row.Parent
-		}
-		if cur, _ := it["created_by"].(string); cur == "" && row.CreatedBy != "" {
-			it["created_by"] = row.CreatedBy
-		}
-		if cur, _ := it["project_id"].(string); cur == "" && row.ProjectID != "" {
-			it["project_id"] = row.ProjectID
-		}
-		if cur, _ := it["dir"].(string); cur == "" {
-			if dir := row.Dir(); dir != "" {
-				it["dir"] = dir
-			}
-		}
-		if cur, _ := it["repo"].(string); cur == "" && row.RepoRoot != "" {
-			it["repo"] = row.RepoRoot
-		}
-	}
-}
-
-func formatNativeSessionLines(list []sessionbackend.SessionSummary, w io.Writer) {
-	p := ui.P()
-	for _, s := range list {
-		ts := s.CreatedAt.Format("01-02 15:04")
-		display := s.Label
-		if display == "" {
-			display = s.ID
-		}
-		label := ui.Bold(display)
-		if s.ID != "" && s.ID != display {
-			label += p.Dim + "(" + s.ID + ")" + p.Reset
-		}
-		att := ui.Dim("[空闲]")
-		if s.Attached > 0 {
-			att = p.Green + "[已连接]" + p.Reset
-		}
-		tag := p.Dim + "[native]" + p.Reset
-		fmt.Fprintf(w, "   %s %s  %s%d 个窗口  %s%s  %s  %s\n",
-			ui.IconSession, label, p.Dim, s.Windows, ts, p.Reset, tag, att)
-	}
-}
-
-func nativeCLIList(cli nativeTerminalBackend, paths metadb.Paths, args []string, nativeOnly bool, out, errOut io.Writer) (bool, int) {
-	asJSON := false
-	for _, a := range args {
-		switch a {
+func nativeCLIList(cli *sessionbackend.Router, paths metadb.Paths, args []string, hostRows bool, out, errOut io.Writer) int {
+	var asJSON, tree, liveOnly bool
+	for _, arg := range args {
+		switch strings.ToLower(arg) {
 		case "--json":
 			asJSON = true
-		case "--tree", "--live":
-			if !nativeOnly {
-				return false, 0
-			}
+		case "--tree":
+			tree = true
+		case "--live":
+			liveOnly = true
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	list, err := cli.List(ctx)
-	cancel()
-	if err != nil {
-		if nativeOnly {
-			fmt.Fprintln(errOut, err)
-			return true, 1
-		}
-		return false, 0
-	}
-	if !nativeOnly {
-		list = slices.DeleteFunc(list, func(row sessionbackend.SessionSummary) bool {
-			return strings.HasPrefix(row.ID, "_ttmux-")
-		})
+	if liveOnly && (!asJSON || tree) {
+		fmt.Fprintln(errOut, "--live requires --json and cannot be combined with --tree")
+		return 2
 	}
 
-	if asJSON {
-		if nativeOnly {
-			if list == nil {
-				list = []sessionbackend.SessionSummary{}
-			}
-			enc := json.NewEncoder(out)
-			enc.SetIndent("", "  ")
-			_ = enc.Encode(list)
-			return true, 0
+	list := []sessionbackend.SessionSummary{}
+	if cli != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		rows, err := cli.ListByKind(ctx, sessionbackend.BackendNative)
+		if err != nil {
+			fmt.Fprintln(errOut, err)
+			return 1
 		}
-		// Merge tmux JSON rows with native rows so `roami session ls --json` never hides tmux sessions.
-		var merged []map[string]any
-		var tmuxBuf bytes.Buffer
-		if app.New().WithOutput(&tmuxBuf).Run(append([]string{"ls"}, args...)) == nil {
-			var tmuxRows []map[string]any
-			if json.Unmarshal(bytes.TrimSpace(tmuxBuf.Bytes()), &tmuxRows) == nil {
-				for _, r := range tmuxRows {
-					if _, ok := r["backend"]; !ok {
-						r["backend"] = string(sessionbackend.BackendTmux)
-					}
-					merged = append(merged, r)
-				}
+		for _, row := range rows {
+			if liveOnly && row.Status == sessionbackend.StatusUnknown {
+				fmt.Fprintln(errOut, "SESSION_OBSERVATION_FAILED")
+				return 1
+			}
+			if !liveOnly || row.Status == sessionbackend.StatusAlive {
+				list = append(list, row)
 			}
 		}
-		for _, s := range list {
-			merged = append(merged, nativeSummaryAsSessionJSON(s))
-		}
-		attachMergedSessionLineage(merged, paths)
-		if merged == nil {
-			merged = []map[string]any{}
-		}
+	}
+
+	var err error
+	if hostRows && asJSON && !tree {
 		enc := json.NewEncoder(out)
 		enc.SetIndent("", "  ")
-		_ = enc.Encode(merged)
-		return true, 0
-	}
-
-	if nativeOnly {
-		if len(list) == 0 {
-			ui.Info(out, "没有原生会话")
-			return true, 0
-		}
-		fmt.Fprintln(out)
-		formatNativeSessionLines(list, out)
-		fmt.Fprintf(out, "\n   %s共 %d 个原生会话%s\n\n", ui.P().Dim, len(list), ui.P().Reset)
-		return true, 0
-	}
-
-	// Render legacy tmux sessions first, then append native rows in the same visual style.
-	var tmuxBuf bytes.Buffer
-	_ = app.New().WithOutput(&tmuxBuf).Run(append([]string{"ls"}, args...))
-	tmuxOut := tmuxBuf.String()
-	if len(list) == 0 {
-		_, _ = io.WriteString(out, tmuxOut)
-		return true, 0
-	}
-	if !strings.Contains(tmuxOut, "没有活跃会话") && strings.TrimSpace(tmuxOut) != "" {
-		_, _ = io.WriteString(out, tmuxOut)
+		err = enc.Encode(list)
 	} else {
-		fmt.Fprintln(out)
+		meta := sessmeta.New(paths.Home)
+		meta.DataDir = paths.Data
+		items := session.NativeRoster(list, meta, liveOnly, hostRows)
+		if tree {
+			err = session.WriteSessionTree(items, asJSON, out)
+		} else {
+			err = session.WriteSessionList(items, asJSON, out)
+		}
 	}
-	formatNativeSessionLines(list, out)
-	fmt.Fprintf(out, "\n   %s另有 %d 个原生会话（native）%s\n\n", ui.P().Dim, len(list), ui.P().Reset)
-	return true, 0
+	if err != nil {
+		fmt.Fprintln(errOut, err)
+		return 1
+	}
+	return 0
 }
 
 // resolveNativeWindow resolves a window query by exact ID, exact Name, or 1-based index.

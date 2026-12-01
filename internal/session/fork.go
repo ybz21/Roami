@@ -7,12 +7,12 @@ package session
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/ybz21/Roami/internal/memguard"
 	"io"
 	"os"
 	"sort"
 	"strings"
 
+	"github.com/ybz21/Roami/internal/memguard"
 	"github.com/ybz21/Roami/internal/sessionstore"
 	"github.com/ybz21/Roami/internal/terminalui"
 	"github.com/ybz21/Roami/internal/tmuxruntime"
@@ -111,17 +111,19 @@ type treeNode struct {
 	Name string `json:"name"`
 	// Label 展示名（@roam_name）；ID 会话 id（会话名本身，老会话现算派生）；
 	// TmuxID 是原始 $142（内部键：meta.db 主键、session-homes 的键）。
-	Label        string      `json:"label,omitempty"`
-	ID           string      `json:"id,omitempty"`
-	TmuxID       string      `json:"tmux_id,omitempty"`
-	Windows      int         `json:"windows"`
-	Created      string      `json:"created"`
-	Attached     int         `json:"attached"`
-	LastActivity string      `json:"last_activity"`
-	Cwd          string      `json:"cwd,omitempty"`
-	Parent       string      `json:"parent,omitempty"`
-	CreatedBy    string      `json:"created_by,omitempty"`
-	Children     []*treeNode `json:"children,omitempty"`
+	Label          string      `json:"label,omitempty"`
+	ID             string      `json:"id,omitempty"`
+	TmuxID         string      `json:"tmux_id,omitempty"`
+	Backend        string      `json:"backend,omitempty"`
+	HostInstanceID string      `json:"hostInstanceId,omitempty"`
+	Windows        int         `json:"windows"`
+	Created        string      `json:"created"`
+	Attached       int         `json:"attached"`
+	LastActivity   string      `json:"last_activity"`
+	Cwd            string      `json:"cwd,omitempty"`
+	Parent         string      `json:"parent,omitempty"`
+	CreatedBy      string      `json:"created_by,omitempty"`
+	Children       []*treeNode `json:"children,omitempty"`
 	// 与 sessionInfo 同义：live | dormant，以及休眠会话点开后能不能接回对话。
 	State     string `json:"state,omitempty"`
 	Agent     string `json:"agent,omitempty"`
@@ -132,19 +134,21 @@ type treeNode struct {
 	Mem *memInfo `json:"mem,omitempty"`
 }
 
-// TreeJSON 输出 parent 投影的会话森林（含每会话活动 pane cwd）。
+// TreeJSON outputs the parent hierarchy with pane working directories.
 func TreeJSON(rt runtime.Runtime, meta *sessmeta.Store, exclude map[string]bool, w io.Writer) error {
-	nodes, roots := buildTree(rt, meta, exclude)
-	_ = nodes
-	if roots == nil {
-		roots = []*treeNode{}
-	}
-	return json.NewEncoder(w).Encode(roots)
+	return WriteSessionTree(collectTreeSessions(rt, meta, exclude), true, w)
 }
 
-// Tree 人类可读树。
+// Tree renders the parent hierarchy.
 func Tree(rt runtime.Runtime, meta *sessmeta.Store, exclude map[string]bool, w io.Writer) error {
-	_, roots := buildTree(rt, meta, exclude)
+	return WriteSessionTree(collectTreeSessions(rt, meta, exclude), false, w)
+}
+
+func WriteSessionTree(sessions []Session, asJSON bool, w io.Writer) error {
+	roots := projectSessionTree(sessions)
+	if asJSON {
+		return json.NewEncoder(w).Encode(roots)
+	}
 	var walk func(n *treeNode, prefix string, last bool)
 	walk = func(n *treeNode, prefix string, last bool) {
 		branch := "├─ "
@@ -171,63 +175,53 @@ func Tree(rt runtime.Runtime, meta *sessmeta.Store, exclude map[string]bool, w i
 	return nil
 }
 
-// buildTree 把 Collect 给的会话集合投影成 parent 森林。
-//
-// **不再自己跑一遍 list-sessions**：从前它和 ListJSON 各解析一次同样的字段，
-// 于是「概览里有、点进项目又没了」——加一类会话只在一处补，另一处就静默漏掉。
-func buildTree(rt runtime.Runtime, meta *sessmeta.Store, exclude map[string]bool) (map[string]*treeNode, []*treeNode) {
+func collectTreeSessions(rt runtime.Runtime, meta *sessmeta.Store, exclude map[string]bool) []Session {
 	sessions := Collect(rt, meta, exclude)
-	rows := meta.All()
+	panes, err := rt.TmuxOutput("list-panes", "-a", "-F", "#{session_name}\t#{pane_active}\t#{pane_current_path}")
+	if err != nil {
+		return sessions
+	}
+	cwds := make(map[string]string)
+	for _, line := range strings.Split(strings.TrimSpace(panes), "\n") {
+		parts := strings.SplitN(line, "\t", 3)
+		if len(parts) == 3 && (cwds[parts[0]] == "" || parts[1] == "1") {
+			cwds[parts[0]] = parts[2]
+		}
+	}
+	for i := range sessions {
+		if cwd := cwds[sessions[i].Name]; cwd != "" && sessions[i].State != "dormant" {
+			sessions[i].Dir = cwd
+		}
+	}
+	return sessions
+}
 
-	nodes := map[string]*treeNode{}
-	var order []string
+func projectSessionTree(sessions []Session) []*treeNode {
+	nodes := make(map[string]*treeNode, len(sessions))
 	for _, s := range sessions {
-		n := &treeNode{
-			Name: s.Name, Label: s.Label, ID: s.ID, TmuxID: s.TmuxID,
+		nodes[s.Name] = &treeNode{
+			Name: s.Name, Label: s.Label, ID: s.ID, TmuxID: s.TmuxID, Backend: s.Backend, HostInstanceID: s.HostInstanceID,
 			Windows: s.Windows, Created: s.Created, Attached: s.Attached,
 			LastActivity: s.LastActivity, State: s.State, Agent: s.Agent,
-			Resumable: s.Resumable, Repo: s.Repo, Mem: s.Mem,
-		}
-		// 休眠会话没有 pane，cwd 只能取台账里记下的归属目录——项目详情页正是靠它归位。
-		if s.State == "dormant" {
-			n.Cwd = s.Dir
-			n.CreatedBy = s.CreatedBy
-			n.Parent = s.Parent
-		}
-		nodes[n.Name] = n
-		order = append(order, n.Name)
-	}
-
-	// 活会话的 cwd 取自活动 pane（一次 list-panes -a）。休眠会话上面已经填过，不覆盖。
-	if pout, err := rt.TmuxOutput("list-panes", "-a", "-F", "#{session_name}\t#{pane_active}\t#{pane_current_path}"); err == nil {
-		for _, line := range strings.Split(strings.TrimSpace(pout), "\n") {
-			parts := strings.Split(line, "\t")
-			if len(parts) < 3 {
-				continue
-			}
-			if n, ok := nodes[parts[0]]; ok && (n.Cwd == "" || parts[1] == "1") {
-				n.Cwd = parts[2]
-			}
+			Resumable: s.Resumable, Repo: s.Repo, Mem: s.Mem, Cwd: s.Dir,
+			CreatedBy: s.CreatedBy,
 		}
 	}
 
-	var roots []*treeNode
-	for _, name := range order {
-		n := nodes[name]
-		if r, ok := rows[name]; ok {
-			n.CreatedBy = r.CreatedBy
-			if p, ok2 := nodes[r.Parent]; ok2 && r.Parent != "" {
-				n.Parent = r.Parent
-				p.Children = append(p.Children, n)
-				continue
-			}
+	roots := make([]*treeNode, 0)
+	for _, s := range sessions {
+		node, parent := nodes[s.Name], nodes[s.Parent]
+		if parent != nil && parent != node {
+			node.Parent = s.Parent
+			parent.Children = append(parent.Children, node)
+		} else {
+			roots = append(roots, node)
 		}
-		roots = append(roots, n)
 	}
-	for _, n := range nodes {
-		sort.Slice(n.Children, func(i, j int) bool { return n.Children[i].Name < n.Children[j].Name })
+	for _, node := range nodes {
+		sort.Slice(node.Children, func(i, j int) bool { return node.Children[i].Name < node.Children[j].Name })
 	}
-	return nodes, roots
+	return roots
 }
 
 // KillTree 处理 `roami session kill <名> [--cascade] [--yes]`：默认孤儿收养，--cascade 级联。

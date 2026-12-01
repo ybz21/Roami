@@ -87,7 +87,7 @@ func TestNativeSinglePaneWebSocketDirectAndLayoutNotify(t *testing.T) {
 }
 
 // 原生会话滚动：普通屏由前端滚本地缓冲（不发），备用屏没开鼠标上报时发翻页键，
-// 开了鼠标上报时合成滚轮；翻页键按 tmux 那条路的节奏 250ms 限流。
+// 开了鼠标上报时合成滚轮；翻页键按 250ms 限流。
 func TestNativeScrollBytes(t *testing.T) {
 	normal := sessionbackend.TerminalMode{}
 	if buf, ok := nativeScrollBytes(normal, "up", 3, nil); ok || buf != nil {
@@ -117,5 +117,40 @@ func TestNativeScrollBytes(t *testing.T) {
 	}
 	if _, ok := nativeScrollBytes(normal, "bottom", 0, nil); ok {
 		t.Fatal("普通屏回到底部应由前端滚本地缓冲")
+	}
+}
+
+func TestTerminalAttachClosesDistinguishMissingSessionFromUnavailableHost(t *testing.T) {
+	host := sessionhost.NewHost(sessionhost.Config{LogsDir: t.TempDir()})
+	t.Cleanup(func() { host.Shutdown(context.Background()) })
+	for _, tc := range []struct {
+		name    string
+		backend sessionbackend.SessionBackend
+		code    int
+	}{
+		{name: "confirmed missing", backend: host, code: closeSessionGone},
+		{name: "host unavailable", code: websocket.CloseTryAgainLater},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			router := gin.New()
+			router.GET("/term/:name", HandlerWithNative(tc.backend))
+			server := httptest.NewServer(router)
+			defer server.Close()
+			url := "ws" + strings.TrimPrefix(server.URL, "http") + "/term/unknown-session?restore=0"
+			conn, _, err := websocket.DefaultDialer.Dial(url, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+			for {
+				if _, _, err = conn.ReadMessage(); err != nil {
+					if !websocket.IsCloseError(err, tc.code) {
+						t.Fatalf("close error %v, want code %d", err, tc.code)
+					}
+					return
+				}
+			}
+		})
 	}
 }

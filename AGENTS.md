@@ -271,7 +271,8 @@ host's prompt binding. Reconcile real stop evidence before resuming an uncertain
 never clear its lifecycle or workspace fence by hand, and never replay an unknown external action.
 
 Run development instances through `scripts/dev/isolated-roami.sh <test-directory> <command...>`
-and clean up their tmux server through the same entry with `--stop`. The launcher records a private
+and clean up through the same entry with `--stop`. Set `ROAMI_TEST_NATIVE_ONLY=1` for tests that
+exercise the packaged application without tmux. For legacy tests, the launcher records a private
 socket and verifies its server identity before cleanup. Setting only `TMUX_TMPDIR` does not isolate
 an inherited `TMUX` target. Never use the user's live tmux server as a test fixture or cleanup target.
 The session-isolation regression uses two disposable servers and proves the other server survives.
