@@ -139,6 +139,49 @@ func TestNativeSessionCLIEndToEnd(t *testing.T) {
 		t.Fatalf("capture by label missing CLI_NATIVE_OK: %q", captured)
 	}
 
+	t.Run("send bracketed paste then enter", func(t *testing.T) {
+		const payload = "first line\nsecond line"
+		const fixture = `
+stty raw -echo min 0 time 20 || exit 1
+printf '\033[?2004hPASTE_READY\r\n'
+expected=$(printf '\033[200~%s\033[201~\r' "$1")
+received=$(dd bs=1 count="${#expected}" 2>/dev/null)
+if [ "$received" = "$expected" ]; then
+	printf 'PASTE_SUBMITTED\r\n'
+else
+	printf 'PASTE_MISMATCH\r\n'
+fi
+stty min 1 time 0
+IFS= read -r ignored
+`
+		const target = "cli-paste"
+		if _, errOut, handled, code := run("new", "--detach", target, "--", "/bin/sh", "-c", fixture, "fixture", payload); !handled || code != 0 {
+			t.Fatalf("new paste fixture failed: handled=%v code=%d err=%q", handled, code, errOut)
+		}
+		t.Cleanup(func() { _, _, _, _ = run("kill", target) })
+
+		waitForCapture := func(marker string) string {
+			t.Helper()
+			deadline := time.Now().Add(4 * time.Second)
+			for {
+				captured, _, _, _ := run("capture", target, "--lines", "20")
+				if strings.Contains(captured, marker) || strings.Contains(captured, "PASTE_MISMATCH") || time.Now().After(deadline) {
+					return captured
+				}
+				time.Sleep(50 * time.Millisecond)
+			}
+		}
+		if got := waitForCapture("PASTE_READY"); !strings.Contains(got, "PASTE_READY") {
+			t.Fatalf("paste fixture failed to start: %q", got)
+		}
+		if _, errOut, handled, code := run("send", target, payload); !handled || code != 0 {
+			t.Fatalf("send paste failed: handled=%v code=%d err=%q", handled, code, errOut)
+		}
+		if got := waitForCapture("PASTE_SUBMITTED"); !strings.Contains(got, "PASTE_SUBMITTED") {
+			t.Fatalf("expected a bracketed paste followed by Enter: %q", got)
+		}
+	})
+
 	// Window & pane subcommands: create named window `logs`, list, select, split with --right, pane ls, then close.
 	winID, errOut, handled, code := run("window", "new", "cli-e2e", "logs")
 	if !handled || code != 0 || winID == "" {
