@@ -1,8 +1,10 @@
 package service
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
+	"log"
 
 	"github.com/ybz21/Roami/internal/agentproviders"
 	modelcatalog "github.com/ybz21/Roami/internal/modelgateway/catalog"
@@ -74,6 +76,11 @@ func (s *CatalogStore) persist(value ModelCatalog) error {
 	if err == nil {
 		s.value = value
 		err = writeCatalogVerificationRevision(s.state.paths.Data, value)
+		if s.baseURL != "" {
+			if refreshErr := s.agents.RefreshGatewayModels(context.Background(), s.baseURL+"/v1", s.modelOptions(value)); refreshErr != nil {
+				log.Print("model gateway: failed to refresh native provider catalog")
+			}
+		}
 	}
 	return err
 }

@@ -78,7 +78,7 @@ func TestClaudeDiscoveryAndDefaultFollowSavedMainAcrossSources(t *testing.T) {
 	for index, route := range []string{"coding-main", "another-model"} {
 		row := list.Data[index]
 		wantName := []string{"work/fixture", "other/second"}[index]
-		if row.DisplayName != wantName || row.DisplayName != catalog.ClaudeModelNames[route] || row.ID != claudeModelPrefix+catalog.PublishedModelIDs[route] {
+		if row.DisplayName != wantName || row.DisplayName != catalog.PublishedModelNames[route] || row.ID != claudeModelPrefix+catalog.PublishedModelIDs[route] {
 			t.Fatalf("Claude discovery and catalog differ for %s: %+v", route, row)
 		}
 	}
@@ -122,7 +122,7 @@ func TestClaudeLabelsDistinguishRoutesSharingTheSameUpstream(t *testing.T) {
 	pool := CatalogModel{ID: "pool", Name: "Coding Pool", GatewayAlias: "coding-pool", Aggregate: true, Strategy: "order", Protocol: source.Protocol, Candidates: model.Candidates}
 	failover := CatalogModel{ID: "backup", Name: "Backups", GatewayAlias: "coding-backup", Strategy: "failover", Protocol: source.Protocol, Candidates: []ModelCandidate{{source.ID, "fixture"}, {source.ID, "backup"}}}
 	c.Models = append(c.Models, duplicate, pool, failover)
-	names := c.gatewayNames().claudeModelNames(c, nil)
+	names := c.gatewayNames().modelLabels(c, nil)
 	if a, b := names[model.ID], names[duplicate.ID]; a == b || !strings.HasPrefix(a, "work/fixture · ") || !strings.HasPrefix(b, "work/fixture · ") {
 		t.Fatalf("routes sharing the upstream do not have distinct source-qualified labels: %q, %q", a, b)
 	}

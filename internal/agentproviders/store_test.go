@@ -440,6 +440,54 @@ func TestCodexGatewayUsesRemoteCatalogAndRestoresLocalCatalog(t *testing.T) {
 	}
 }
 
+func TestGatewayModelRefreshPreservesNativeSelectionAndProviderEdits(t *testing.T) {
+	ctx := context.Background()
+	store, home := isolatedProviderStore(t)
+	input := modelInput("pi")
+	input.Name = "Roami Gateway"
+	input.Models = []ModelOption{{ID: input.Model, Name: "work/main"}, {ID: "chosen", Name: "work/chosen"}}
+	profile, err := store.Save(ctx, "pi", "", input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, _ := store.View(ctx, "pi")
+	if _, err := store.Apply(ctx, "pi", profile.ID, before.Revision); err != nil {
+		t.Fatal(err)
+	}
+	config, _ := loadNative(ctx, "pi")
+	update, err := config.render([]field{{Document: "settings", Path: []string{"defaultModel"}, Value: jsonValue("chosen")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writePrivate(update.Documents[0].Path, update.Documents[0].Data); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := append(input.Models, ModelOption{ID: "new", Name: "work/new"})
+	if err := store.RefreshGatewayModels(ctx, input.BaseURL, snapshot); err != nil {
+		t.Fatal(err)
+	}
+	view, _ := store.View(ctx, "pi")
+	if view.Current.Model != "chosen" || !view.Changed || len(view.Profiles[0].Models) != 3 {
+		t.Fatalf("refresh did not preserve the changed native default: %+v", view)
+	}
+	config, _ = loadNative(ctx, "pi")
+	update, err = config.render([]field{{Document: "models", Path: []string{"providers", providerID(Profile{ID: profile.ID}), "name"}, Value: jsonValue("Edited by user")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(home, ".pi", "agent", "models.json")
+	if err := writePrivate(path, update.Documents[1].Data); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RefreshGatewayModels(ctx, input.BaseURL, input.Models); err != nil {
+		t.Fatal(err)
+	}
+	native, _ := os.ReadFile(path)
+	if !bytes.Equal(native, update.Documents[1].Data) {
+		t.Fatal("refresh overwrote an edited provider")
+	}
+}
+
 func TestFactoryModeClearsCustomConnectionAndKeepsOriginalBackup(t *testing.T) {
 	for _, kind := range []string{"claude", "codex", "opencode", "pi"} {
 		t.Run(kind, func(t *testing.T) {

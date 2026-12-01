@@ -18,13 +18,13 @@ import (
 )
 
 type claudeGatewayCatalog struct {
-	BaseURL           string                 `json:"baseUrl"`
-	Revision          string                 `json:"revision"`
-	Models            []catalog.CatalogModel `json:"models"`
-	QualifiedModelIDs map[string]string      `json:"qualifiedModelIds"`
-	PublishedModelIDs map[string]string      `json:"publishedModelIds"`
-	ClaudeModelNames  map[string]string      `json:"claudeModelNames"`
-	contextWindows    map[string]int
+	BaseURL             string                 `json:"baseUrl"`
+	Revision            string                 `json:"revision"`
+	Models              []catalog.CatalogModel `json:"models"`
+	QualifiedModelIDs   map[string]string      `json:"qualifiedModelIds"`
+	PublishedModelIDs   map[string]string      `json:"publishedModelIds"`
+	PublishedModelNames map[string]string      `json:"publishedModelNames"`
+	contextWindows      map[string]int
 }
 
 type claudeScopedRoutes struct {

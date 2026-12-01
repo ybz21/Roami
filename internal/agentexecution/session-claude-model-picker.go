@@ -59,7 +59,7 @@ func claudePickerModels(gateway claudeGatewayCatalog) map[string]claudePickerMod
 		if !model.IsEnabled() || model.HiddenAtGateway(hidden) {
 			continue
 		}
-		label := gateway.ClaudeModelNames[model.ID]
+		label := gateway.PublishedModelNames[model.ID]
 		if label == "" {
 			label = model.Name
 		}
