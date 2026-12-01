@@ -2,9 +2,11 @@ package agentinventory
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -105,5 +107,79 @@ func TestVersionProbeIsBoundedAndKeepsMissingToolsDistinct(t *testing.T) {
 	_, _ = output.Write(make([]byte, 10000))
 	if len(output.text) != 4096 {
 		t.Fatal("version output was not bounded")
+	}
+}
+
+func writeFakeNpm(t *testing.T, dir, script string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, "npm"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestInstallHealsStaleNpmStagingDir(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	bin := t.TempDir()
+	staging := filepath.Join(t.TempDir(), "node_modules", "@anthropic-ai", ".claude-code-duVH3OdT")
+	if err := os.MkdirAll(filepath.Join(staging, "pkg"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(staging, "pkg", "stale"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(t.TempDir(), "calls")
+	writeFakeNpm(t, bin, `#!/bin/sh
+if [ ! -e `+marker+` ]; then
+  : > `+marker+`
+  echo 'npm error code ENOTEMPTY' >&2
+  echo 'npm error syscall rename' >&2
+  echo 'npm error path /absent/node_modules/@anthropic-ai/claude-code' >&2
+  echo 'npm error dest `+filepath.ToSlash(staging)+`' >&2
+  exit 1
+fi
+echo 'added 2 packages' >&2
+exit 0
+`)
+	t.Setenv("PATH", bin)
+	if err := InstallProfessionalAgent(context.Background(), "claude"); err != nil {
+		t.Fatalf("install did not self-heal: %v", err)
+	}
+	if _, err := os.Stat(staging); !os.IsNotExist(err) {
+		t.Fatal("stale staging directory survived")
+	}
+}
+
+func TestInstallFailureCarriesNpmDetail(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	bin := t.TempDir()
+	writeFakeNpm(t, bin, `#!/bin/sh
+echo 'npm warn deprecated x' >&2
+echo 'npm error code E404' >&2
+echo 'npm error 404 Not Found - GET https://registry.npmjs.org/@nope/missing' >&2
+echo 'npm error A complete log of this run can be found in: /tmp/npm.log' >&2
+exit 1
+`)
+	t.Setenv("PATH", bin)
+	err := InstallProfessionalAgent(context.Background(), "claude")
+	var maint *MaintenanceError
+	if !errors.As(err, &maint) || maint.Code != "AGENT_INSTALL_FAILED" {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !strings.Contains(maint.Detail, "E404") {
+		t.Fatalf("detail lost the npm code: %q", maint.Detail)
+	}
+}
+
+func TestInstallTimeoutClassified(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	bin := t.TempDir()
+	writeFakeNpm(t, bin, "#!/bin/sh\n/bin/sleep 5\n")
+	t.Setenv("PATH", bin)
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	err := InstallProfessionalAgent(ctx, "claude")
+	var maint *MaintenanceError
+	if !errors.As(err, &maint) || maint.Code != "AGENT_INSTALL_TIMEOUT" {
+		t.Fatalf("timeout not classified: %v", err)
 	}
 }

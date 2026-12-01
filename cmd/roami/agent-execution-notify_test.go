@@ -14,7 +14,8 @@ func TestOriginalNotifierAndLifecycleFailIndependently(t *testing.T) {
 	for _, scenario := range []string{"success", "original-fails", "storage-fails"} {
 		t.Run(scenario, func(t *testing.T) {
 			root := t.TempDir()
-			for key, value := range map[string]string{"ROAMI_HOME": root, "ROAMI_DATA": root, "ROAMI_DATABASE_DIR": filepath.Join(root, "database"), "ROAMI_BACKUP_DIR": filepath.Join(root, "backups"), "ROAMI_CONFIG": filepath.Join(root, "config.yaml"), "TMUX_PANE": "%fixture"} {
+			// Clear the enclosing Roami session's native-pane hints: this fixture is a tmux pane.
+			for key, value := range map[string]string{"ROAMI_HOME": root, "ROAMI_DATA": root, "ROAMI_DATABASE_DIR": filepath.Join(root, "database"), "ROAMI_BACKUP_DIR": filepath.Join(root, "backups"), "ROAMI_CONFIG": filepath.Join(root, "config.yaml"), "ROAMI_PANE": "", "ROAMI_SESSION": "", "TMUX_PANE": "%fixture", "TMUX_BIN": filepath.Join(root, "tmux"), "ROAMI_ISOLATED_TMUX": filepath.Join(root, "fixture.sock")} {
 				t.Setenv(key, value)
 			}
 			notifier := filepath.Join(root, "notifier")

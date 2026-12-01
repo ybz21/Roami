@@ -3,6 +3,7 @@ package agentinventory
 import (
 	"context"
 	_ "embed"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -16,6 +17,15 @@ import (
 
 //go:embed install-antigravity-cli.sh
 var antigravityInstaller string
+
+// MaintenanceError keeps a stable code for the UI plus the last meaningful
+// output line; without the detail an install failure is unexplainable to users.
+type MaintenanceError struct {
+	Code   string
+	Detail string
+}
+
+func (e *MaintenanceError) Error() string { return e.Code }
 
 type ProfessionalAgent struct {
 	agent.Descriptor
@@ -133,28 +143,125 @@ func InstallProfessionalAgent(ctx context.Context, kind string) error {
 	case professionalMaintenance <- struct{}{}:
 		defer func() { <-professionalMaintenance }()
 	default:
-		return fmt.Errorf("AGENT_MAINTENANCE_BUSY")
+		return &MaintenanceError{Code: "AGENT_MAINTENANCE_BUSY"}
 	}
-	var command *exec.Cmd
+	var newCommand func() *exec.Cmd
 	if kind == "antigravity" {
 		home, err := os.UserHomeDir()
 		if err != nil {
-			return err
+			return &MaintenanceError{Code: "AGENT_INSTALL_FAILED", Detail: err.Error()}
 		}
-		command = exec.CommandContext(ctx, "bash", "-c", antigravityInstaller,
-			"install-antigravity-cli.sh", filepath.Join(home, ".local", "bin"))
+		newCommand = func() *exec.Cmd {
+			return exec.CommandContext(ctx, "bash", "-c", antigravityInstaller, "install-antigravity-cli.sh", filepath.Join(home, ".local", "bin"))
+		}
 	} else {
 		args, err := ProfessionalInstallArgs(kind)
 		if err != nil {
 			return err
 		}
-		command = exec.CommandContext(ctx, "npm", args...)
+		newCommand = func() *exec.Cmd { return exec.CommandContext(ctx, "npm", args...) }
 	}
-	if err := command.Run(); err != nil {
-		return err
+	output, err := runMaintenanceCommand(ctx, newCommand)
+	if err != nil {
+		return maintenanceFailure(ctx, "AGENT_INSTALL_FAILED", output, err)
 	}
 	professionalVersions.Lock()
 	clear(professionalVersions.entries)
 	professionalVersions.Unlock()
 	return nil
 }
+
+func runMaintenanceCommand(ctx context.Context, newCommand func() *exec.Cmd) (string, error) {
+	output, err := runCaptured(newCommand())
+	// A run killed by timeout leaves npm's aside-renamed staging dir; every later
+	// install then dies with ENOTEMPTY before doing any work. Clear it and retry once.
+	if err != nil && ctx.Err() == nil && strings.Contains(output, "ENOTEMPTY") && cleanNpmStagingDirs(output) > 0 {
+		output, err = runCaptured(newCommand())
+	}
+	return output, err
+}
+
+func runCaptured(command *exec.Cmd) (string, error) {
+	tail := &tailBuffer{max: 8192}
+	command.Stdout, command.Stderr = tail, tail
+	// Orphaned children keep the output pipes open after ctx kills the leader.
+	command.WaitDelay = 3 * time.Second
+	err := command.Run()
+	return tail.String(), err
+}
+
+func cleanNpmStagingDirs(output string) int {
+	removed := 0
+	for _, line := range strings.Split(output, "\n") {
+		dest, ok := strings.CutPrefix(strings.TrimSpace(line), "npm error dest ")
+		if !ok {
+			continue
+		}
+		dest = strings.Trim(strings.TrimSpace(dest), `'"`)
+		if !strings.Contains(filepath.ToSlash(dest), "/node_modules/") || !strings.HasPrefix(filepath.Base(dest), ".") {
+			continue
+		}
+		if os.RemoveAll(dest) == nil {
+			removed++
+		}
+	}
+	return removed
+}
+
+func maintenanceFailure(ctx context.Context, fallbackCode, output string, cause error) error {
+	detail := npmErrorDetail(output)
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(cause, context.DeadlineExceeded) {
+		if detail == "" {
+			detail = "time limit exceeded (slow network or registry mirror)"
+		}
+		return &MaintenanceError{Code: strings.Replace(fallbackCode, "_FAILED", "_TIMEOUT", 1), Detail: detail}
+	}
+	if detail == "" {
+		detail = cause.Error()
+	}
+	return &MaintenanceError{Code: fallbackCode, Detail: detail}
+}
+
+// npm writes the complete-log pointer last and notices between errors; the line
+// naming the real failure is above them.
+func npmErrorDetail(output string) string {
+	lines := strings.Split(strings.TrimSpace(output), "\n")
+	fallback := ""
+	for i := len(lines) - 1; i >= 0; i-- {
+		line := strings.TrimSpace(lines[i])
+		if line == "" || strings.HasPrefix(line, "npm notice") || strings.HasPrefix(line, "npm error A complete log") {
+			continue
+		}
+		line = strings.TrimPrefix(line, "npm error ")
+		if fallback == "" {
+			fallback = line
+		}
+		if strings.HasPrefix(line, "code ") || strings.Contains(line, "ENOTEMPTY") || strings.Contains(line, "ERR!") || strings.Contains(line, "gyp ERR") {
+			return clipDetail(line)
+		}
+	}
+	return clipDetail(fallback)
+}
+
+func clipDetail(line string) string {
+	runes := []rune(line)
+	if len(runes) <= 240 {
+		return line
+	}
+	return string(runes[:240]) + "…"
+}
+
+type tailBuffer struct {
+	data []byte
+	max  int
+}
+
+func (b *tailBuffer) Write(p []byte) (int, error) {
+	b.data = append(b.data, p...)
+	if over := len(b.data) - b.max; over > 0 {
+		b.data = append(b.data[:0], b.data[over:]...)
+	}
+	return len(p), nil
+}
+
+func (b *tailBuffer) String() string { return string(b.data) }

@@ -82,7 +82,10 @@ function ProfessionalAgentCatalog({ initialKind, initialSection, onSelect, onLau
       await installAgent(kind)
       if (!mounted.current) return
       message.success(t('agentDiscovery.installed')); setVersion(value => value + 1); onboardingChanged()
-    } catch { message.error(t('agent.professional.installFailed')) }
+    } catch (cause) {
+      const detail = (cause as { apiError?: { message?: string } })?.apiError?.message
+      message.error(detail ? t('agent.professional.installFailed') + ': ' + detail : t('agent.professional.installFailed'))
+    }
     finally { setBusy('') }
   }
   const upgrade = async (kind: AgentKind) => {
@@ -94,9 +97,11 @@ function ProfessionalAgentCatalog({ initialKind, initialSection, onSelect, onLau
       setAgents(previous => previous ? previous.map(row => row.kind === kind ? result : row) : [result])
       message.success(t('capabilities.agents.upgraded'))
     } catch (cause) {
-      const code = (cause as { apiError?: { code?: string } })?.apiError?.code
+      const failure = cause as { apiError?: { code?: string; message?: string } }
+      const code = failure?.apiError?.code
       if (code === 'AGENT_UPGRADE_UNVERIFIED') setVersion(value => value + 1)
-      message.error(t(code === 'AGENT_UPGRADE_UNSUPPORTED' ? 'capabilities.agents.manualUpgrade' : code === 'AGENT_MAINTENANCE_BUSY' ? 'capabilities.agents.maintenanceBusy' : code === 'AGENT_UPGRADE_UNVERIFIED' ? 'capabilities.agents.upgradeUnverified' : 'capabilities.agents.upgradeFailed'))
+      const label = t(code === 'AGENT_UPGRADE_UNSUPPORTED' ? 'capabilities.agents.manualUpgrade' : code === 'AGENT_MAINTENANCE_BUSY' ? 'capabilities.agents.maintenanceBusy' : code === 'AGENT_UPGRADE_UNVERIFIED' ? 'capabilities.agents.upgradeUnverified' : 'capabilities.agents.upgradeFailed')
+      message.error(failure?.apiError?.message ? label + ': ' + failure.apiError.message : label)
     } finally { setBusy('') }
   }
   const installation = (row?: RegisteredAgent) => t(!row ? 'agent.professional.probeUnknown' : row.installed ? 'agent.professional.installed' : 'agent.professional.missing')

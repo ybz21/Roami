@@ -98,6 +98,7 @@ esac
 		t.Fatal(err)
 	}
 	t.Setenv("TMUX_BIN", bin)
+	t.Setenv("ROAMI_ISOLATED_TMUX", "1") // ScopedCommand only honors TMUX_BIN inside the isolated launcher
 	return panesFile
 }
 

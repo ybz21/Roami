@@ -175,6 +175,16 @@ it('uses the installation endpoint only after confirming a missing agent install
   await waitFor(() => expect(installAgent).toHaveBeenCalledWith('pi'))
 })
 
+it('shows the server-reported reason when an installation fails', async () => {
+  vi.mocked(discoverAgents).mockResolvedValue([snapshot, { kind: 'pi', installed: false, quota: { state: 'unknown' } }])
+  vi.mocked(installAgent).mockRejectedValue(Object.assign(new Error('code ENOTEMPTY'), { status: 500, apiError: { code: 'AGENT_INSTALL_FAILED', message: 'code ENOTEMPTY' } }))
+  render(<AgentCatalog onSelect={vi.fn()} />)
+  const card = await screen.findByRole('article', { name: 'Pi' })
+  fireEvent.click(await within(card).findByRole('button', { name: 'agentDiscovery.install' }))
+  fireEvent.click(within(await screen.findByRole('tooltip')).getByRole('button', { name: 'agentDiscovery.install' }))
+  expect(await screen.findByText('agent.professional.installFailed: code ENOTEMPTY')).toBeTruthy()
+})
+
 it('opens the existing terminal workflow for login and model configuration', async () => {
   const launch = vi.fn().mockResolvedValue(undefined)
   render(<AgentCatalog initialKind="codex" onSelect={vi.fn()} onLaunch={launch} />)
