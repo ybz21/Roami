@@ -4,6 +4,7 @@ import { App } from 'antd'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../../api'
 import GatewayModelBinding from './GatewayModelBinding'
+import { clearAgentDataCache } from '../agent/agent-data-cache'
 import type { AgentModelView } from '../../agent-registry'
 
 vi.mock('../../api', () => ({ api: vi.fn() }))
@@ -17,15 +18,15 @@ beforeEach(() => {
   window.matchMedia = vi.fn().mockImplementation(() => ({ matches: false, addListener: vi.fn(), removeListener: vi.fn(), addEventListener: vi.fn(), removeEventListener: vi.fn() }))
   vi.mocked(api).mockResolvedValue({ data: catalog })
 })
-afterEach(() => { cleanup(); vi.clearAllMocks() })
+afterEach(() => { cleanup(); clearAgentDataCache(); vi.clearAllMocks() })
 const mount = (current = view, installed = true) => { const changed = vi.fn(async () => {}); render(<App><GatewayModelBinding kind="claude" view={current} installed={installed} onChanged={changed} /></App>); return changed }
 const select = async (option: string) => {
   fireEvent.mouseDown(screen.getByRole('combobox', { name: 'modelUsage.model' }))
-  fireEvent.click(await screen.findByText(option, { selector: '.ant-select-item-option-content' }))
+  fireEvent.click(await screen.findByRole('option', { name: option }))
 }
 it('allows applying a direct native preset that already matches a saved source and model', async () => {
   mount({ ...view, profiles: [{ ...view.profiles[0], name: 'Native preset', baseUrl: sources[0].baseUrl + '/v1', model: 'upstream-a' }], current: { provider: 'Native preset', model: 'upstream-a' } })
-  await screen.findByText('Model a', { selector: '.ant-select-selection-item' })
+  await screen.findByText('Model a', { selector: '.tt-gateway-model-picker-selected strong' })
   expect(screen.getByText('hub.directConnection')).toBeTruthy()
   expect(screen.queryByText('hub.gatewayCurrent')).toBeNull()
   expect((screen.getByRole('button', { name: 'capabilities.models.apply' }) as HTMLButtonElement).disabled).toBe(false)
@@ -35,7 +36,7 @@ it('allows applying a direct native preset that already matches a saved source a
 })
 it('marks a matching gateway profile as applied', async () => {
   mount({ ...view, profiles: [{ ...view.profiles[0], baseUrl: view.profiles[0].baseUrl + '/v1/' }] })
-  await screen.findByText('Model a', { selector: '.ant-select-selection-item' })
+  await screen.findByText('Model a', { selector: '.tt-gateway-model-picker-selected strong' })
   expect((screen.getByRole('button', { name: 'capabilities.models.applied' }) as HTMLButtonElement).disabled).toBe(true)
   expect(screen.queryByText('hub.directConnection')).toBeNull()
   expect(screen.getByText('hub.gatewayCurrent')).toBeTruthy()
@@ -48,7 +49,7 @@ it.each(['pi', 'opencode'] as const)('recognizes a published model ID already ap
   }
   vi.mocked(api).mockResolvedValue({ data: { ...catalog, publishedModelIds } })
   render(<App><GatewayModelBinding kind={kind} view={{ ...view, activeId: 'active', profiles: [profile], current: { model: publishedModelIds['model-a'] } }} onChanged={async () => {}} /></App>)
-  await screen.findByText('Model a', { selector: '.ant-select-selection-item' })
+  await screen.findByText('Model a', { selector: '.tt-gateway-model-picker-selected strong' })
   expect((screen.getByRole('button', { name: 'capabilities.models.applied' }) as HTMLButtonElement).disabled).toBe(true)
   expect(screen.queryByText('hub.gatewayCatalogChanged')).toBeNull()
 })
@@ -80,7 +81,7 @@ it('marks default as applied and recognizes a model selected inside Claude Code'
   expect((screen.getByRole('button', { name: 'capabilities.models.applied' }) as HTMLButtonElement).disabled).toBe(true)
   cleanup()
   mount({ ...view, activeId: undefined, changed: true, profiles: [{ ...view.profiles[0], applied: false }], current: { model: 'roami-claude/model-b[1m]', baseUrl: view.profiles[0].baseUrl } })
-  expect(await screen.findByText('Model b', { selector: '.ant-select-selection-item' })).toBeTruthy()
+  expect(await screen.findByText('Model b', { selector: '.tt-gateway-model-picker-selected strong' })).toBeTruthy()
 })
 it('lists models across sources and aggregates while excluding unavailable routes and drafts', async () => {
   const group = { ...models[0], id: 'group', name: 'Routing group', aggregate: true }
@@ -89,16 +90,16 @@ it('lists models across sources and aggregates while excluding unavailable route
   const draft = { ...models[0], id: 'draft', name: 'Unpublished model' }
   vi.mocked(api).mockResolvedValue({ data: { ...catalog, models: [...models, group, hidden, disabled], drafts: [draft] } })
   mount()
-  await screen.findByText('Model a', { selector: '.ant-select-selection-item' })
+  await screen.findByText('Model a', { selector: '.tt-gateway-model-picker-selected strong' })
   expect(screen.queryByRole('combobox', { name: 'hub.upstreamSource' })).toBeNull()
   fireEvent.mouseDown(screen.getByRole('combobox', { name: 'modelUsage.model' }))
   const list = await screen.findByRole('listbox')
-  expect(within(list).getAllByRole('option').map(option => option.textContent)).toEqual(['Model a', 'Model b', 'Routing group'])
+  expect(within(list).getAllByRole('option').map(option => within(option).getByText(/^(Model [ab]|Routing group)$/).textContent)).toEqual(['Routing group', 'Model a', 'Model b'])
   expect(api).not.toHaveBeenCalledWith('POST', expect.stringContaining('/source-models'), expect.anything(), expect.anything())
 })
 
 it('uses a real factory-mode action instead of restoring an old third-party connection', async () => {
-  const changed = mount(); await screen.findByText('Model a', { selector: '.ant-select-selection-item' })
+  const changed = mount(); await screen.findByText('Model a', { selector: '.tt-gateway-model-picker-selected strong' })
   fireEvent.click(screen.getByRole('radio', { name: 'hub.mode.official' }))
   expect(screen.queryByRole('combobox', { name: 'modelUsage.model' })).toBeNull()
   expect(api).not.toHaveBeenCalledWith('POST', '/agent/model-gateway/catalog/apply', expect.anything())
@@ -143,7 +144,7 @@ it.each(['claude', 'codex', 'opencode', 'pi'])('applies a published Chat Complet
   expect(screen.queryByRole('option')).toBeNull()
   expect((screen.getByRole('button', { name: 'capabilities.models.apply' }) as HTMLButtonElement).disabled).toBe(true)
   fireEvent.change(field, { target: { value: alias } })
-  fireEvent.click(await screen.findByRole('option', { name: 'Model a' }))
+  fireEvent.click(await screen.findByRole('option', { name: /Model a/ }))
   fireEvent.click(screen.getByRole('button', { name: 'capabilities.models.apply' }))
   fireEvent.click(within(await screen.findByRole('tooltip')).getByRole('button', { name: 'capabilities.models.apply' }))
   await waitFor(() => expect(api).toHaveBeenCalledWith('POST', '/agent/model-gateway/catalog/apply', { kind, model: 'model-a', revision: 'native-r1', catalogRevision: 'catalog-r1' }))
@@ -153,12 +154,12 @@ it.each(['pi', 'opencode'] as const)('allows syncing a changed gateway catalog t
   const profile = { ...view.profiles[0], models: models.map(model => ({ id: model.id, name: model.name })) }
   vi.mocked(api).mockResolvedValue({ data: { revision: 'catalog-r1', sources, models, baseUrl: profile.baseUrl } })
   const mounted = render(<App><GatewayModelBinding kind={kind} view={{ ...view, profiles: [profile] }} onChanged={async () => {}} /></App>)
-  await screen.findByText('Model a', { selector: '.ant-select-selection-item' })
+  await screen.findByText('Model a', { selector: '.tt-gateway-model-picker-selected strong' })
   expect((screen.getByRole('button', { name: 'capabilities.models.applied' }) as HTMLButtonElement).disabled).toBe(true)
   mounted.rerender(<App><GatewayModelBinding kind={kind} view={{ ...view, profiles: [{ ...profile, models: [] }] }} onChanged={async () => {}} /></App>)
   expect(screen.getByText('hub.gatewayCatalogChanged')).toBeTruthy()
   expect((screen.getByRole('button', { name: 'capabilities.models.apply' }) as HTMLButtonElement).disabled).toBe(false)
-  expect(screen.getByText('Model a', { selector: '.ant-select-selection-item' })).toBeTruthy()
+  expect(screen.getByText('Model a', { selector: '.tt-gateway-model-picker-selected strong' })).toBeTruthy()
 })
 
 
@@ -166,7 +167,7 @@ it('recognizes a Claude routing group alias and preserves the gateway default en
   const group = { ...models[0], id: 'pool-id', gatewayAlias: 'free-pool', name: 'Free pool', aggregate: true, strategy: 'smart' }
   vi.mocked(api).mockResolvedValue({ data: { revision: 'catalog-r1', sources, models: [...models, group], baseUrl: view.profiles[0].baseUrl, defaultModel: group.id } })
   mount({ ...view, current: { model: 'roami-claude/free-pool[1m]' } })
-  expect(await screen.findByText('Free pool', { selector: '.ant-select-selection-item' })).toBeTruthy()
+  expect(await screen.findByText('Free pool', { selector: '.tt-gateway-model-picker-selected strong' })).toBeTruthy()
   expect((screen.getByRole('button', { name: 'capabilities.models.applied' }) as HTMLButtonElement).disabled).toBe(true)
   expect(api).not.toHaveBeenCalledWith('POST', '/agent/model-gateway/catalog/source-models', expect.anything(), expect.anything())
   await select('hub.gatewayDefault')
@@ -182,7 +183,28 @@ it.each(['pi', 'opencode'] as const)('excludes disabled groups when checking the
   const profile = { ...view.profiles[0], models: [{ id: 'roami-default', name: 'Roami Default' }, ...active.map(({ id, name }) => ({ id, name }))] }
   vi.mocked(api).mockResolvedValue({ data: { revision: 'catalog-r1', sources, models: [...active, disabled], baseUrl: profile.baseUrl, defaultModel: group.id } })
   render(<App><GatewayModelBinding kind={kind} view={{ ...view, profiles: [profile], current: { model: group.id } }} onChanged={async () => {}} /></App>)
-  await screen.findByText('Free pool', { selector: '.ant-select-selection-item' })
+  await screen.findByText('Free pool', { selector: '.tt-gateway-model-picker-selected strong' })
   expect((screen.getByRole('button', { name: 'capabilities.models.applied' }) as HTMLButtonElement).disabled).toBe(true)
   expect(screen.queryByText('hub.gatewayCatalogChanged')).toBeNull()
+})
+
+it('shows the gateway directory identity and capabilities while keeping saved route IDs for binding', async () => {
+  const direct = { ...models[0], gatewayAlias: 'coding' }
+  const publishedModelIds = { [direct.id]: 'roami.gateway/local/test/gateway/source/a/upstream-a' }
+  const qualifiedModelIds = { [direct.id]: 'a/upstream-a' }
+  vi.mocked(api).mockImplementation(async (_method, path) => path.startsWith('/agent/model-gateway/models?')
+    ? { data: { revision: catalog.revision, models: [{
+      id: direct.id, configured: true, capabilities: { tools: { support: 'supported' } },
+    }] } }
+    : { data: { ...catalog, models: [direct], publishedModelIds, qualifiedModelIds } })
+  mount()
+  await screen.findByText('Model a', { selector: '.tt-gateway-model-picker-selected strong' })
+  const field = screen.getByRole('combobox', { name: 'modelUsage.model' })
+  fireEvent.mouseDown(field)
+  fireEvent.change(field, { target: { value: 'a/upstream-a' } })
+  const option = await screen.findByRole('option', { name: /Model a/ })
+  expect(within(option).getByText('a/upstream-a')).toBeTruthy()
+  expect(within(option).getByText('Source a')).toBeTruthy()
+  expect(await within(option).findByText('modelSelection.capability.tools')).toBeTruthy()
+  expect(within(option).queryByText(publishedModelIds[direct.id])).toBeNull()
 })

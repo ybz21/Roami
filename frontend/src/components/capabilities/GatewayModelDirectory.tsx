@@ -4,8 +4,8 @@ import { Alert, Button, Input, Pagination, Select, Spin } from './model-controls
 import { CopyIcon, ChevronRight, SearchIcon } from '../../icons'
 import { useI18n } from '../../i18n'
 import { api } from '../../api'
-import { gatewayModelName, sourceModelName, type ModelCatalog, type ModelDirectoryEntry } from './model-hub-api'
-import { configuredGatewayModels, freeGatewayModel, prioritizeGatewayModels, useGatewayModelCatalog } from './gateway-model-catalog'
+import { sourceModelName, type ModelCatalog, type ModelDirectoryEntry } from './model-hub-api'
+import { configuredGatewayModels, directoryModelId, freeGatewayModel, prioritizeGatewayModels, useGatewayModelCatalog } from './gateway-model-catalog'
 import { requestBlockReasons, upstreamRejectedRequest } from './gateway-request-api'
 import ModelCapabilities from './ModelCapabilities'
 import GatewayInspector from './GatewayInspector'
@@ -95,7 +95,7 @@ export default function GatewayModelDirectory({ active = true, catalog, onSource
     const candidate = row.kind === 'aggregate' ? undefined : row.candidates?.[0]
     const upstream = candidate && sources.get(candidate.sourceId)
     const qualifiedName = candidate && sourceModelName(upstream || { id: candidate.sourceId }, candidate.model)
-    return { ...row, gatewayName: gatewayModelName(row, catalog), qualifiedName, sourceId: candidate?.sourceId, unavailable: upstream?.pluginDesktopUnavailable, sourceName: candidate ? upstream?.name || candidate.sourceId : t('gatewayWorkspace.kind.pool') }
+    return { ...row, gatewayName: directoryModelId(row), qualifiedName, sourceId: candidate?.sourceId, unavailable: upstream?.pluginDesktopUnavailable, sourceName: candidate ? row.sourceName || upstream?.name || t('gatewayModelPicker.sourceUnknown') : t('gatewayWorkspace.kind.pool') }
   })
   const rows = allRows.filter(row => (kind === 'configured' ? row.configured : kindOf(row) === kind) && (!source || row.candidates?.some(candidate => candidate.sourceId === source)) && (!query.trim() || [row.name, row.id, row.gatewayName, row.sourceName, row.qualifiedName || '', ...(row.candidates || []).map(candidate => candidate.model)].some(value => value.toLowerCase().includes(query.trim().toLowerCase()))) && (!capability || row.capabilities?.[capability]?.support === 'supported') && (!price || (price === 'free' ? freeGatewayModel(row) : row.pricing === price)))
   const selected = allRows.find(row => rowKey(row) === selectedKey), gateway = catalog.models.find(model => selected?.configured && model.id === selected.id)

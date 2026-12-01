@@ -2,7 +2,7 @@ import { usePageEffect } from '../../page-activity'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../../api'
 import { MODEL_CATALOG_CHANGED, type ModelCatalog, type ModelDirectoryEntry } from '../capabilities/model-hub-api'
-import { configuredGatewayModels, gatewayDirectoryPath, loadGatewayModels, selectableGatewayModels } from '../capabilities/gateway-model-catalog'
+import { configuredGatewayModels, gatewayDirectoryPath, isSelectableGatewayModel, loadGatewayModels } from '../capabilities/gateway-model-catalog'
 import { agentDataKey, invalidateAgentData } from './agent-data-cache'
 import { useAgentData } from './useAgentData'
 import { MODEL_SETTINGS_CHANGED, saveAgentModels, type AgentModelSettings } from './agent-models'
@@ -83,15 +83,11 @@ export function useAgentModels(node: string | null, role: 'main' | 'worker' = 'm
   const catalogAvailable = Array.isArray(catalog.value?.models)
   const currentModel = settings?.[role]?.model || ''
   const currentRouteId = throughGateway && currentModel === 'roami-default' ? catalog.value?.defaultModel : currentModel
-  const currentRoute = gatewayModels.find(model => throughGateway ? model.id === currentRouteId || !!currentRouteId && model.aliases?.includes(currentRouteId) : !model.aggregate && model.candidates?.length === 1 && model.candidates[0].model === currentModel && catalog.value?.sources?.find(source => source.id === model.candidates[0].sourceId)?.baseUrl?.replace(/\/+$/, '') === endpoint?.replace(/\/+$/, ''))
+  const currentRoute = gatewayModels.find(model => throughGateway ? !!currentRouteId && [model.id, model.gatewayAlias, catalog.value?.qualifiedModelIds?.[model.id], catalog.value?.publishedModelIds?.[model.id], ...(model.aliases || [])].includes(currentRouteId) : !model.aggregate && model.candidates?.length === 1 && model.candidates[0].model === currentModel && catalog.value?.sources?.find(source => source.id === model.candidates[0].sourceId)?.baseUrl?.replace(/\/+$/, '') === endpoint?.replace(/\/+$/, ''))
   const selectedOption = currentRoute ? throughGateway ? currentRoute.id : gatewayChoice + currentRoute.id : currentModel
-  const choices = catalogAvailable ? selectableGatewayModels(catalog.value).map(model => throughGateway ? model.id : gatewayChoice + model.id) : models
-  const modelDetails: Record<string, ModelDirectoryEntry> = {}
   const configured = configuredGatewayModels(catalog.value, directory)
-  for (const model of gatewayModels) {
-    const detail = configured.find(row => row.id === model.id)
-    if (detail) for (const id of throughGateway ? [model.id, ...(model.aliases || [])] : [gatewayChoice + model.id]) modelDetails[id] = detail
-  }
+  const choices = catalogAvailable ? configured.filter(isSelectableGatewayModel).map(model => throughGateway ? model.id : gatewayChoice + model.id) : models
+  const modelDetails: Record<string, ModelDirectoryEntry> = Object.fromEntries(configured.map(row => [throughGateway ? row.id : gatewayChoice + row.id, row]))
   const modelKinds: Record<string, 'native' | 'aggregate'> = Object.fromEntries(catalog.value ? models.map(id => [id, 'native']) : [])
   for (const entry of throughGateway ? gatewayModels : additionalModels) {
     for (const id of throughGateway ? [entry.id, ...(entry.aliases || [])] : [gatewayChoice + entry.id]) modelKinds[id] = entry.aggregate ? 'aggregate' : 'native'

@@ -228,7 +228,7 @@ it.each([false, true])('shows and searches gateway names while saving stable mod
   let selected = { ...role, model: current, baseUrl: 'http://127.0.0.1:19999/v1' }
   let nextName = 'k3.1-pro-highspeed'
   vi.mocked(api).mockImplementation(async (method, path, data) => {
-    if (path === '/agent/model-gateway/catalog') return { data: { baseUrl: 'http://127.0.0.1:19999', models: [{ id: current, name: 'k3.1-pro' }, { id: next, name: nextName }] } }
+    if (path === '/agent/model-gateway/catalog') return { data: { baseUrl: 'http://127.0.0.1:19999', models: [{ id: current, name: 'k3.1-pro', protocol: 'openai-completions' }, { id: next, name: nextName, protocol: 'openai-completions' }] } }
     if (path === '/agent/models') return { data: { models: [current, next] } }
     if (method === 'PUT') selected = { ...selected, model: data.main.model }
     return { data: { main: selected, worker: role } }
@@ -282,8 +282,8 @@ it.each([false, true])('finds and selects WorkBuddy from a direct provider on mo
     }
     if (path === '/agent/model-gateway/catalog') return { data: { revision: 'catalog-revision', baseUrl: gatewayUrl,
       sources: [{ id: 'direct', baseUrl }], models: [
-        { id: 'direct-glm', name: role.model, strategy: 'fixed', candidates: [{ sourceId: 'direct', model: role.model }] },
-        { id: 'workbuddy-hy4', name: 'WorkBuddy Hy4', strategy: 'fixed', candidates: [{ sourceId: 'workbuddy', model: 'hy4-preview-f' }] },
+        { id: 'direct-glm', name: role.model, strategy: 'fixed', protocol: 'openai-completions', candidates: [{ sourceId: 'direct', model: role.model }] },
+        { id: 'workbuddy-hy4', name: 'WorkBuddy Hy4', strategy: 'fixed', protocol: 'openai-completions', candidates: [{ sourceId: 'workbuddy', model: 'hy4-preview-f' }] },
       ] } }
     if (path === '/agent/models') return { data: { models: [role.model] } }
     return { data: { main: selected, worker: role } }
@@ -302,7 +302,7 @@ it.each([false, true])('finds and selects WorkBuddy from a direct provider on mo
 })
 
 it('keeps the old selection after a failed gateway binding and retries the worker role', async () => {
-  const catalog = { revision: 'revision', baseUrl: 'http://127.0.0.1:19999', models: [{ id: 'hy', name: 'WorkBuddy Hy4' }] }
+  const catalog = { revision: 'revision', baseUrl: 'http://127.0.0.1:19999', models: [{ id: 'hy', name: 'WorkBuddy Hy4', protocol: 'openai-completions' }] }
   let fail = true
   vi.mocked(api).mockImplementation(async (method, path) => {
     if (path === '/agent/model-gateway/catalog') return { data: catalog }
@@ -355,10 +355,10 @@ it('reads a model changed on another client when reopening the list', async () =
   expect(vi.mocked(api).mock.calls.every(([method]) => method === 'GET')).toBe(true)
 })
 
-it('finds equal display names by hidden call ID and saves the selected route', async () => {
+it('finds equal display names by their gateway call IDs and saves the selected route', async () => {
  let selected = { ...role, model: 'route-one', baseUrl: 'http://127.0.0.1:19999/v1' }
  vi.mocked(api).mockImplementation(async (method, path, data) => {
-  if (path === '/agent/model-gateway/catalog') return { data: { baseUrl: 'http://127.0.0.1:19999', models: ['route-one', 'route-two'].map(id => ({id, name:'Office model'})) } }
+  if (path === '/agent/model-gateway/catalog') return { data: { baseUrl: 'http://127.0.0.1:19999', qualifiedModelIds: { 'route-one': 'source-a/office', 'route-two': 'source-b/office' }, models: ['route-one', 'route-two'].map(id => ({id, name:'Office model', protocol: 'openai-completions'})) } }
   if (path === '/agent/models') return {data:{models:['route-one','route-two']}}
   if (method === 'PUT') selected = { ...selected, model: data.main.model }
   return {data:{main:selected,worker:role}}
@@ -368,8 +368,8 @@ it('finds equal display names by hidden call ID and saves the selected route', a
  fireEvent.click(screen.getByRole('button', {name:'agent.models.trigger'}))
  const options = await screen.findAllByRole('option', {name:'Office model'})
  expect(options).toHaveLength(2)
- expect(options.every(option => !option.textContent?.includes('Model ID:'))).toBe(true)
- fireEvent.change(screen.getByRole('textbox', { name: 'agent.models.search' }), { target: { value: 'route-two' } })
+ expect(options.map(option => option.querySelector('small')?.textContent)).toEqual(['source-a/office', 'source-b/office'])
+ fireEvent.change(screen.getByRole('textbox', { name: 'agent.models.search' }), { target: { value: 'source-b/office' } })
  fireEvent.click(screen.getByRole('option', { name: 'Office model' }))
  await waitFor(() => expect(api).toHaveBeenCalledWith('PUT','/agent/model-settings',{main:{model:'route-two',reasoningEffort:null}}))
 })
@@ -400,8 +400,8 @@ it.each(['native', 'roami-default'])('prioritizes gateway aggregates and resolve
 
 it('puts aggregates first and uses gateway input/output evidence without changing the selection', async () => {
   const baseUrl = 'http://127.0.0.1:19999'
-  const fixed = { id: 'vision', name: 'Vision', aggregate: false, candidates: [{ sourceId: 'source', model: 'upstream-vision' }] }
-  const pool = { id: 'pool', name: 'Auto', aggregate: true, candidates: [{ sourceId: '@group', model: 'vision' }] }
+  const fixed = { id: 'vision', name: 'Vision', aggregate: false, protocol: 'openai-completions', candidates: [{ sourceId: 'source', model: 'upstream-vision' }] }
+  const pool = { id: 'pool', name: 'Auto', aggregate: true, protocol: 'openai-completions', candidates: [{ sourceId: '@group', model: 'vision' }] }
   vi.mocked(api).mockImplementation(async (_method, path) => {
     if (path === '/agent/model-gateway/catalog') return { data: { revision: 'live', baseUrl, models: [fixed, pool] } }
     if (path.startsWith('/agent/model-gateway/models?')) return { data: { revision: 'live', refreshFailures: [], models: [

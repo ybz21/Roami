@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react'
-import { Alert, Button, Popconfirm, Radio, Select, message } from 'antd'
+import { Alert, Button, Popconfirm, Radio, message } from 'antd'
 import { api } from '../../api'
 import { type AgentKind } from '../../agent-kind'
 import type { AgentModelView } from '../../agent-registry'
 import { useI18n } from '../../i18n'
 import { useLayout } from '../../layout'
-import { selectableGatewayModels } from './gateway-model-catalog'
+import { configuredGatewayModels, isSelectableGatewayModel, useGatewayModelCatalog } from './gateway-model-catalog'
 import { catalogFailure, gatewayModelName, useModelCatalog } from './model-hub-api'
 import { getHashParams } from '../../route-hash'
+import GatewayModelPicker from './GatewayModelPicker'
 import './model-hub.css'
 
 const gatewayDefault = 'roami-default'
@@ -33,13 +34,12 @@ export default function GatewayModelBinding({ kind, view, onChanged, onModelLabe
     })
   const currentMode = view.mode || (profile || view.current.provider && view.current.provider !== 'openai' ? 'custom' : 'official')
   const selectedMode = mode || currentMode
-  const available = selectableGatewayModels(catalog.value)
+  const directory = useGatewayModelCatalog(catalog.value?.revision, selectedMode === 'custom', false)
+  const available = configuredGatewayModels(catalog.value, directory.value).filter(isSelectableGatewayModel)
   const hasDefault = available.some(model => model.id === catalog.value?.defaultModel)
-  const options = available.map(model => ({ value: model.id, label: model.name, title: model.name, callId: gatewayModelName(model, catalog.value) }))
-  if (hasDefault) options.unshift({ value: gatewayDefault, label: t('hub.gatewayDefault'), title: t('hub.gatewayDefault'), callId: gatewayDefault })
   const currentSelection = usesDefault ? gatewayDefault : currentModel?.id
   const choice = model || currentSelection || (!throughGateway && hasDefault ? gatewayDefault : undefined)
-  const selected = options.find(option => option.value === choice)?.value
+  const selected = (choice === gatewayDefault && hasDefault || available.some(row => row.id === choice)) ? choice : undefined
   const currentLabel = usesDefault ? t('hub.gatewayDefault') : currentModel?.name || view.current.model || t('agent.models.notConfigured')
   const gatewayApplied = throughGateway && !!profile?.applied && !view.changed
   const expectedModels = [...(catalog.value?.defaultModel ? [{ id: gatewayDefault, name: 'Roami Default' }] : []), ...models.filter(model => model.enabled !== false && !model.gatewayHidden).map(model => ({ id: catalog.value?.publishedModelIds?.[model.id] || gatewayModelName(model, catalog.value), name: catalog.value?.publishedModelNames?.[model.id] || model.name }))]
@@ -67,13 +67,13 @@ export default function GatewayModelBinding({ kind, view, onChanged, onModelLabe
     {selectedMode === 'official' ? <p>{t('hub.factoryHint')}</p> : <>
       <div className="tt-model-binding-field">
         <label htmlFor={'agent-model-' + kind}>{t('modelUsage.model')}</label>
-        <Select id={'agent-model-' + kind} virtual={false} classNames={{ popup: { root: 'tt-capability-select-popup' } }}
-          aria-label={t('modelUsage.model')} placeholder={t('hub.chooseModel')} value={selected} options={options}
-          placement={phone ? 'topLeft' : 'bottomLeft'} showSearch onChange={setModel}
-          filterOption={(input, option) => [option?.label, option?.callId, option?.value].some(text => text?.toLowerCase().includes(input.trim().toLowerCase()))}
-          loading={!catalog.value && !catalog.error} disabled={busy || !installed || !!catalog.error || !options.length} />
+        <GatewayModelPicker id={'agent-model-' + kind} ariaLabel={t('modelUsage.model')} placeholder={t('hub.chooseModel')}
+          value={selected} models={available} onChange={setModel}
+          defaultOption={hasDefault ? { value: gatewayDefault, label: t('hub.gatewayDefault') } : undefined}
+          placement={phone ? 'topLeft' : 'bottomLeft'}
+          loading={!catalog.value && !catalog.error} disabled={busy || !installed || !!catalog.error || !available.length} />
       </div>
-      {catalog.value && !catalog.error && !options.length && <p role="status">{t('gatewayWorkspace.noCallable')}</p>}
+      {catalog.value && !catalog.error && !available.length && <p role="status">{t('gatewayWorkspace.noCallable')}</p>}
       {selected === gatewayDefault && <p>{t('hub.gatewayDefaultHint')}</p>}
       {throughGateway && !catalogCurrent && <p role="status">{t('hub.gatewayCatalogChanged')}</p>}
       <details><summary>{t('hub.compatibility')}</summary><p>{t('hub.continuationHint')}</p></details>
