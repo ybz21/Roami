@@ -484,12 +484,13 @@ func (h *HostAPI) sessionList(params json.RawMessage) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	exited := h.Env.exitedSessions(rows, req.Job)
 	var out []SessionRow
 	for _, r := range rows {
 		if req.Job != "" && r.Job != req.Job {
 			continue
 		}
-		if alive, err := h.Env.sessionAlive(r.Session); r.Status == "running" && err == nil && !alive {
+		if exited[r.Session] {
 			r.Status = "exited"
 			_ = h.Store.UpdateSessionStatus(r.Session, "exited")
 		}

@@ -18,6 +18,7 @@ import (
 	"github.com/ybz21/Roami/backend/ttmux"
 	"github.com/ybz21/Roami/internal/gitcontext"
 	"github.com/ybz21/Roami/internal/id"
+	"github.com/ybz21/Roami/internal/sessionbackend"
 	"github.com/ybz21/Roami/internal/sessionipc"
 	life "github.com/ybz21/Roami/internal/sessionlifecycle"
 	"github.com/ybz21/Roami/internal/sessionreview"
@@ -207,6 +208,23 @@ func TestSessionReviewIsolatedE2E(t *testing.T) {
 	}
 	await(reviewerFile+".prompt", "roami session send "+pair.Author.Session)
 
+	for _, ep := range []sessionreview.Endpoint{pair.Author, pair.Reviewer} {
+		window, err := host.NewWindow(ctx, ep.Session, sessionbackend.WindowSpec{Dir: pair.Directory, Exe: "/bin/sh"})
+		if err != nil || window.ActivePaneID == ep.Pane {
+			t.Fatalf("switch review window: %+v %v", window, err)
+		}
+		if err := host.SelectWindow(ctx, ep.Session, window.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var plan reviewPlan
+	if err := operation.Receipt("review-intent", &plan); err != nil {
+		t.Fatal(err)
+	}
+	recovered, _, err := handler.prepareReviewChild(ctx, rt, operation, plan, pair.Directory, pair.Reviewer.Agent, pair.Author.Identity)
+	if err != nil || recovered != pair.Reviewer {
+		t.Fatalf("recover review with an inactive bound pane: %+v %v", recovered, err)
+	}
 	sessions := map[string]string{pair.Author.Session: "author", pair.Reviewer.Session: "review"}
 	authors := map[string]bool{pair.Author.Session: true}
 	probes := map[string]idleReviewProbe{}

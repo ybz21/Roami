@@ -159,14 +159,7 @@ func (a *API) prepareReviewChild(ctx context.Context, rt runtime.Runtime, o life
 		if err := o.Receipt("review-endpoint-intent", &endpoint); err != nil {
 			return endpoint, o, err
 		}
-		if endpoint.Session != plan.Session {
-			return endpoint, o, lifecycleFailure(fmt.Errorf("LIFECYCLE_IDENTITY_CHANGED"))
-		}
-		actual, err := a.reviewEndpoint(ctx, rt, plan.Session, endpoint.Identity, kind)
-		if err != nil {
-			return endpoint, o, err
-		}
-		if actual != endpoint {
+		if endpoint.Session != plan.Session || endpoint.Agent != kind || !a.boundReviewPaneExists(ctx, rt, endpoint) {
 			return endpoint, o, lifecycleFailure(fmt.Errorf("LIFECYCLE_IDENTITY_CHANGED"))
 		}
 		return endpoint, o, nil
@@ -253,6 +246,20 @@ func verifyLifecycleSessionOwner(rt runtime.Runtime, child, op string) error {
 	return nil
 }
 
+func (a *API) boundReviewPaneExists(ctx context.Context, rt runtime.Runtime, endpoint sessionreview.Endpoint) bool {
+	if isNativeIdentity(endpoint.Identity) {
+		state, ok := a.nativeSession(ctx, endpoint.Session)
+		return ok && state.Status == sessionbackend.StatusAlive && state.HasPane(endpoint.Pane) &&
+			nativeSessionIdentity(state.HostInstanceID, state.SessionID) == endpoint.Identity
+	}
+	identity, err := rt.SessionIdentity(endpoint.Session)
+	if err != nil || identity != endpoint.Identity {
+		return false
+	}
+	name, err := rt.TmuxOutput("display-message", "-p", "-t", endpoint.Pane, "#{session_name}")
+	return err == nil && strings.TrimSpace(name) == endpoint.Session
+}
+
 func (a *API) reviewEndpoint(ctx context.Context, rt runtime.Runtime, name, identity, kind string) (sessionreview.Endpoint, error) {
 	if isNativeIdentity(identity) {
 		st, ok := a.nativeSession(ctx, name)
@@ -263,7 +270,8 @@ func (a *API) reviewEndpoint(ctx context.Context, rt runtime.Runtime, name, iden
 		if pane == "" {
 			return sessionreview.Endpoint{}, lifecycleFailure(fmt.Errorf("LIFECYCLE_REVIEW_NOT_READY"))
 		}
-		return sessionreview.Endpoint{Session: name, Identity: identity, Pane: pane, Agent: kind}, nil
+		root, _ := st.ProcessForPane(pane)
+		return sessionreview.Endpoint{Session: name, Identity: identity, Pane: pane, Agent: kind, RootPID: root.PID, ProcessID: root.ProcessID}, nil
 	}
 	actual, err := rt.SessionIdentity(name)
 	if err != nil || actual == "" || actual != identity {
@@ -283,13 +291,11 @@ func (a *API) reviewPaneReady(ctx context.Context, rt runtime.Runtime, endpoint 
 		if !ok || st.Status != sessionbackend.StatusAlive || nativeSessionIdentity(st.HostInstanceID, st.SessionID) != endpoint.Identity {
 			return false
 		}
-		if endpoint.Pane != "" && st.ActivePaneID != "" && st.ActivePaneID != endpoint.Pane {
+		root := endpoint.NativeRoot(st)
+		if root <= 1 {
 			return false
 		}
-		if st.PID <= 1 {
-			return false
-		}
-		kind, _ := registeredAgentInTree(st.PID, procChildren(), func(pid int) []string {
+		kind, _ := registeredAgentInTree(root, procChildren(), func(pid int) []string {
 			if procStopped(pid) {
 				return nil
 			}
@@ -298,7 +304,7 @@ func (a *API) reviewPaneReady(ctx context.Context, rt runtime.Runtime, endpoint 
 		if kind != endpoint.Agent {
 			return false
 		}
-		screen := a.captureAgentScreen(ctx, endpoint.Session, 120, true)
+		screen := a.captureReviewPane(ctx, endpoint)
 		return strings.TrimSpace(screen) != "" && !screenBusy(screen) && !sessionWaiting(screen)
 	}
 	out, err := rt.TmuxOutput("display-message", "-p", "-t", endpoint.Pane, "#{session_name}\t#{pane_pid}\t#{pane_in_mode}\t#{pane_dead}")
@@ -323,6 +329,13 @@ func (a *API) reviewPaneReady(ctx context.Context, rt runtime.Runtime, endpoint 
 	return err == nil && strings.TrimSpace(screen) != "" && !screenBusy(screen) && !sessionWaiting(screen)
 }
 
+func (a *API) captureReviewPane(ctx context.Context, endpoint sessionreview.Endpoint) string {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	result, _ := a.NativeBackend.Capture(ctx, sessionbackend.Target{SessionID: endpoint.Session, PaneID: endpoint.Pane}, sessionbackend.CaptureOpts{Lines: 120})
+	return result.Text
+}
+
 const reviewReadyLine = "ROAMI_REVIEW_READY"
 
 func (a *API) reviewLaunchReady(ctx context.Context, rt runtime.Runtime, reviewer sessionreview.Endpoint) bool {
@@ -331,7 +344,7 @@ func (a *API) reviewLaunchReady(ctx context.Context, rt runtime.Runtime, reviewe
 	}
 	var out string
 	if isNativeIdentity(reviewer.Identity) {
-		out = a.captureAgentScreen(ctx, reviewer.Session, 120, true)
+		out = a.captureReviewPane(ctx, reviewer)
 	} else {
 		var err error
 		out, err = rt.TmuxOutput("capture-pane", "-p", "-t", reviewer.Pane)

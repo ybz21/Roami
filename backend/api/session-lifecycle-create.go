@@ -2,7 +2,9 @@ package api
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,6 +14,7 @@ import (
 	"github.com/ybz21/Roami/internal/agent"
 	"github.com/ybz21/Roami/internal/memguard"
 	"github.com/ybz21/Roami/internal/sessionbackend"
+	"github.com/ybz21/Roami/internal/sessioncoord"
 	life "github.com/ybz21/Roami/internal/sessionlifecycle"
 	"github.com/ybz21/Roami/internal/sessionreview"
 	"github.com/ybz21/Roami/internal/sessionstore"
@@ -136,15 +139,11 @@ func (a *API) lifecyclePrepareSession(ctx context.Context, o life.Operation) (an
 		return a.recordLegacyLifecycleSession(ctx, o, rt, prepared, identity)
 	}
 
+	if o.CancelRequested {
+		return a.resolveCancelledNativeCreate(ctx, rt, o)
+	}
 	if a.NativeBackend == nil {
 		return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_UNAVAILABLE"))
-	}
-	if o.CancelRequested {
-		prev, err := life.Result[lifecycleSession](o, "session")
-		if err == nil && isNativeIdentity(prev.Identity) {
-			return prev, nil
-		}
-		return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_RESULT_UNKNOWN"))
 	}
 	prepared, err := life.Result[lifecycleWorkspace](o, "workspace")
 	if err != nil {
@@ -164,6 +163,40 @@ func (a *API) lifecyclePrepareSession(ctx context.Context, o life.Operation) (an
 		}
 	}
 	return a.lifecyclePrepareNativeSession(ctx, o, rt, prepared)
+}
+
+func (a *API) resolveCancelledNativeCreate(ctx context.Context, rt runtime.Runtime, o life.Operation) (lifecycleSession, error) {
+	if previous, err := life.Result[lifecycleSession](o, "session"); err == nil && isNativeIdentity(previous.Identity) {
+		return previous, nil
+	}
+	var state sessionbackend.SessionState
+	var observeErr error
+	if a.NativeBackend != nil {
+		state, observeErr = a.NativeBackend.Observe(ctx, o.ResourceID)
+		if errors.Is(observeErr, sessionbackend.ErrSessionNotFound) {
+			return lifecycleSession{}, nil
+		}
+	}
+	coordPath := filepath.Join(rt.DataDir, "session-host.db")
+	if _, err := os.Stat(coordPath); os.IsNotExist(err) && (observeErr != nil || a.NativeBackend == nil) {
+		return lifecycleSession{}, nil
+	}
+	coord, err := sessioncoord.Open(coordPath)
+	if err == nil {
+		defer coord.Close()
+		record, err := coord.Operation(o.ID)
+		if errors.Is(err, sql.ErrNoRows) && observeErr != nil {
+			return lifecycleSession{}, nil
+		}
+		if err == nil && record.State == sessioncoord.OpStateFailed && state.SessionID == "" {
+			return lifecycleSession{}, nil
+		}
+		if err == nil && observeErr == nil && record.State == sessioncoord.OpStateSucceeded &&
+			record.SessionID == o.ResourceID && state.SessionID == record.SessionID && record.HostID == state.HostInstanceID {
+			return lifecycleSession{Identity: nativeSessionIdentity(state.HostInstanceID, state.SessionID)}, nil
+		}
+	}
+	return lifecycleSession{}, lifecycleFailure(fmt.Errorf("LIFECYCLE_RESULT_UNKNOWN"))
 }
 
 func (a *API) recordLegacyLifecycleSession(ctx context.Context, o life.Operation, rt runtime.Runtime, prepared lifecycleWorkspace, identity string) (lifecycleSession, error) {
@@ -372,9 +405,17 @@ func (a *API) lifecycleCompensate(ctx context.Context, o life.Operation) (any, e
 	if !o.Has("session-intent") {
 		return a.lifecycleCompensateWorkspace(ctx, o)
 	}
-	if session, e := life.Result[lifecycleSession](o, "session"); e == nil && isNativeIdentity(session.Identity) {
-		if err := a.lifecycleStopNative(ctx, o.ResourceID, session.Identity); err != nil {
+	var backend sessionbackend.BackendKind
+	_ = o.Receipt("session-intent", &backend)
+	if backend == sessionbackend.BackendNative {
+		session, err := life.Result[lifecycleSession](o, "session")
+		if err != nil {
 			return nil, err
+		}
+		if session.Identity != "" {
+			if err := a.lifecycleStopNative(ctx, o.ResourceID, session.Identity); err != nil {
+				return nil, err
+			}
 		}
 		return a.lifecycleCompensateWorkspace(ctx, o)
 	}

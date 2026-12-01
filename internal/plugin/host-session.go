@@ -162,3 +162,51 @@ func (e Env) StopSession(name string) error {
 	}
 	return backend.Close(ctx, name)
 }
+
+// exitedSessions observes each backend once and leaves unobservable rows pending.
+func (e Env) exitedSessions(rows []SessionRow, job string) map[string]bool {
+	var pending []string
+	for _, row := range rows {
+		if row.Status == "running" && (job == "" || row.Job == job) {
+			pending = append(pending, row.Session)
+		}
+	}
+	exited := make(map[string]bool)
+	if len(pending) == 0 {
+		return exited
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	host, closeHost, connectErr := e.nativeSessions(ctx)
+	defer closeHost()
+	native := make(map[string]sessionbackend.LifecycleStatus)
+	nativeComplete := false
+	if connectErr == nil {
+		snapshot, err := host.ListByKind(ctx, sessionbackend.BackendNative)
+		nativeComplete = err == nil
+		for _, row := range snapshot {
+			native[row.ID] = row.Status
+		}
+	}
+	rt := e.RT
+	rt.Context = ctx
+	legacyRows, legacyErr := rt.ObserveSessionRows()
+	legacy := make(map[string]bool, len(legacyRows))
+	for _, row := range legacyRows {
+		legacy[row.Name] = true
+	}
+	meta := sessmeta.New(rt.HomeDir)
+	meta.DataDir = rt.DataDir
+	for _, name := range pending {
+		if status, ok := native[name]; ok {
+			exited[name] = status == sessionbackend.StatusExited
+			continue
+		}
+		if row, ok := meta.Get(name); ok && row.Backend == string(sessionbackend.BackendNative) {
+			exited[name] = nativeComplete && row.Status == "dead"
+			continue
+		}
+		exited[name] = legacyErr == nil && !legacy[name]
+	}
+	return exited
+}

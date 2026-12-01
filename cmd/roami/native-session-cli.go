@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -141,8 +142,8 @@ func dispatchNativeSessionCLI(cmd string, args []string, in io.Reader, out, errO
 	if (cmd == "a" || cmd == "attach") && len(rest) > 0 {
 		meta := sessmeta.New(paths.Home)
 		meta.DataDir = paths.Data
-		row, ok := meta.Get(strings.SplitN(rest[0], ":", 2)[0])
-		dormant = ok && row.Status == "dead" && row.DiedReason == "host-restart"
+		_, err := meta.ResolveDormant(strings.SplitN(rest[0], ":", 2)[0])
+		dormant = !errors.Is(err, sql.ErrNoRows)
 	}
 	selfBin, _ := os.Executable()
 	if selfBin != "" {
@@ -719,13 +720,20 @@ func nativeCLIAttach(cli *sessionipc.Client, args []string, in io.Reader, out, e
 			rt := tmuxrt.New()
 			meta := sessmeta.New(rt.HomeDir)
 			meta.DataDir = rt.DataDir
-			row, ok := meta.Get(sessionQuery)
-			if !ok || row.Status != "dead" || row.DiedReason != "host-restart" || rt.HasSession(sessionQuery) {
+			if legacy, _ := rt.ResolveStrict(sessionQuery); legacy.Name != "" {
 				return false, 0
+			}
+			row, lookupErr := meta.ResolveDormant(sessionQuery)
+			if errors.Is(lookupErr, sql.ErrNoRows) {
+				return false, 0
+			}
+			if lookupErr != nil {
+				fmt.Fprintln(errOut, lookupErr)
+				return true, 1
 			}
 			restoreCtx, stopRestore := context.WithTimeout(context.Background(), 20*time.Second)
 			rt.Context = restoreCtx
-			res, restoreErr := revive.ReviveDormantWithBackend(rt, meta, sessionQuery, cli)
+			res, restoreErr := revive.ReviveDormantWithBackend(rt, meta, row.Session, cli)
 			stopRestore()
 			if restoreErr != nil {
 				fmt.Fprintln(errOut, restoreErr)
@@ -1380,19 +1388,22 @@ func nativeCLISend(cli *sessionipc.Client, args []string, out io.Writer, errOut 
 		if source == "" {
 			return false, 0 // The legacy sender validates its own tmux pane.
 		}
+		rt := tmuxrt.New()
+		rt.Context = ctx
+		store := sessionreview.Open(rt)
 		state, err := cli.Observe(ctx, source)
-		if err != nil || state.Status != sessionbackend.StatusAlive || state.ActivePaneID != sourcePane {
+		endpoint, bindErr := store.Endpoint(rt, source)
+		root := endpoint.NativeRoot(state)
+		if err != nil || bindErr != nil || endpoint.Pane != sourcePane || root <= 1 {
 			fmt.Fprintln(errOut, "cannot verify the source review pane")
 			return true, 1
 		}
-		rt := tmuxrt.New()
-		rt.Context = ctx
 		target := strings.TrimSpace(args[0])
 		if nativeTarget, err := resolveNativeSessionID(ctx, cli, target); err == nil {
 			target = nativeTarget
 		}
 		identity := "native:" + state.HostInstanceID + ":" + state.SessionID
-		_, err = sessionreview.Open(rt).QueueCLINative(ctx, rt, source, sourcePane, identity, state.PID, target, payload)
+		_, err = store.QueueCLINative(ctx, rt, source, sourcePane, identity, root, target, payload)
 		if err != nil {
 			ui.Err(errOut, "%s", err)
 			return true, 1

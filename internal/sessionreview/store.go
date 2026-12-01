@@ -18,10 +18,12 @@ const MaxRounds = 3
 var ErrReviewNotAtLimit = errors.New("the review round limit is no longer current")
 
 type Endpoint struct {
-	Session  string `json:"session"`
-	Identity string `json:"identity"`
-	Pane     string `json:"pane"`
-	Agent    string `json:"agent"`
+	Session   string `json:"session"`
+	Identity  string `json:"identity"`
+	Pane      string `json:"pane"`
+	Agent     string `json:"agent"`
+	RootPID   int    `json:"rootPid,omitempty"`
+	ProcessID string `json:"processIdentity,omitempty"`
 }
 
 type Pair struct {

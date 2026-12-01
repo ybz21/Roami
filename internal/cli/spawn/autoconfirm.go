@@ -78,12 +78,15 @@ func RunNativeAutoconfirm(rt runtime.Runtime, sessionID, hostID, paneID string) 
 		case <-tick.C:
 		}
 		state, err := host.Observe(ctx, sessionID)
-		if err != nil || state.Status != sessionbackend.StatusAlive || state.HostInstanceID != hostID || state.ActivePaneID != paneID {
+		if err != nil {
+			continue
+		}
+		if state.Status != sessionbackend.StatusAlive || state.HostInstanceID != hostID || !state.HasPane(paneID) {
 			return
 		}
 		screen, err := host.Capture(ctx, target, sessionbackend.CaptureOpts{})
 		if err != nil {
-			return
+			continue
 		}
 		req := sessionbackend.SubmitReq{SubmitEnter: true}
 		switch {

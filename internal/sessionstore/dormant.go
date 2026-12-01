@@ -3,8 +3,10 @@ package sessmeta
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/ybz21/Roami/internal/agent"
@@ -61,6 +63,35 @@ func (s *Store) Dormant() []DormantSession {
 		}
 	}
 	return sessions
+}
+
+// ResolveDormant accepts a stable ID or a unique recoverable display label.
+func (s *Store) ResolveDormant(query string) (Row, error) {
+	query = strings.TrimSpace(query)
+	exact, err := s.Lookup(query)
+	if err == nil {
+		if exact.Status == "dead" && exact.DiedReason == "host-restart" {
+			return exact, nil
+		}
+		return Row{}, sql.ErrNoRows
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return Row{}, err
+	}
+	var found Row
+	for _, row := range s.Dormant() {
+		if row.DisplayLabel() != query {
+			continue
+		}
+		if found.Session != "" {
+			return Row{}, fmt.Errorf("SESSION_TARGET_AMBIGUOUS")
+		}
+		found = row.Row
+	}
+	if found.Session == "" {
+		return Row{}, sql.ErrNoRows
+	}
+	return found, nil
 }
 
 // DormantLedger reads unrestored restart records across all epochs.

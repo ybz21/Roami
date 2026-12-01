@@ -380,6 +380,7 @@ func (h *Host) Observe(_ context.Context, sessionID string) (sessionbackend.Sess
 		}
 		if alive {
 			anyAlive = true
+			state.PaneProcesses = append(state.PaneProcesses, sessionbackend.PaneProcess{PaneID: p.id, PID: p.term.PID(), ProcessID: p.processID})
 		} else {
 			ex := exit
 			lastExit = &ex

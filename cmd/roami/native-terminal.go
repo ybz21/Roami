@@ -19,8 +19,7 @@ func connectNativeTerminal(roamiBin, instanceRoot string) (sessionbackend.Sessio
 	router, err := mgr.Router(ctx)
 	if err != nil {
 		log.Printf("原生终端宿主未就绪: %v", err)
-		mgr.Close()
-		return nil, func() {}
+		return sessionbackend.NewDeferredRouter(mgr.Router), mgr.Close
 	}
 	log.Printf("原生终端已启用（roami-term=%s）", termBin)
 	return router, mgr.Close

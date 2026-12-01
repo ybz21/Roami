@@ -149,8 +149,9 @@ func reconcileStale(env Env, store *Store) {
 	if err != nil {
 		return
 	}
+	exited := env.exitedSessions(rows, "")
 	for _, r := range rows {
-		if alive, err := env.sessionAlive(r.Session); alive || err != nil {
+		if !exited[r.Session] {
 			continue
 		}
 		_ = store.UpdateSessionStatus(r.Session, "exited")
@@ -206,8 +207,9 @@ func watchOnce(env Env, store *Store) {
 	if err != nil {
 		return
 	}
+	exited := env.exitedSessions(rows, "")
 	for _, r := range rows {
-		if alive, err := env.sessionAlive(r.Session); alive || err != nil {
+		if !exited[r.Session] {
 			continue
 		}
 		_ = store.UpdateSessionStatus(r.Session, "exited")
@@ -285,6 +287,12 @@ func EnsureDaemon(env Env) error {
 	name := env.HostSession(DaemonSession)
 	if pingSock(env.SockPath()) {
 		return nil
+	}
+	// A daemon from an older installation may be inside the instance's legacy session.
+	if env.RT.HasSession(name) {
+		if err := env.RT.Tmux("kill-session", "-t", "="+name); err != nil && env.RT.HasSession(name) {
+			return err
+		}
 	}
 	_ = os.Remove(env.SockPath())
 	if err := env.startHostSession(DaemonSession, true, "plugin", "daemon", "--foreground"); err != nil {

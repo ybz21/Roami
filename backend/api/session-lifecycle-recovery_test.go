@@ -15,6 +15,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/ybz21/Roami/backend/ttmux"
 	"github.com/ybz21/Roami/internal/gitcontext"
+	"github.com/ybz21/Roami/internal/id"
 	"github.com/ybz21/Roami/internal/sessionbackend"
 	"github.com/ybz21/Roami/internal/sessionhost"
 	life "github.com/ybz21/Roami/internal/sessionlifecycle"
@@ -90,6 +91,70 @@ func TestCancelledWorkspacePreparationCanBeDeleted(t *testing.T) {
 				t.Fatalf("cancellation replayed workspace creation: %v", err)
 			}
 		})
+	}
+}
+
+func TestCancelUnacknowledgedNativeCreation(t *testing.T) {
+	if isolatedSessionLifecycleFixture(t) {
+		return
+	}
+	rt := runtime.New()
+	a := New(ttmux.New("roami"), "", rt.DataDir, "")
+	host := sessionhost.NewHost(sessionhost.Config{})
+	a.NativeBackend = host
+	t.Cleanup(func() { host.Shutdown(context.Background()) })
+	repo := t.TempDir()
+	for _, args := range [][]string{{"init", "-b", "main"}, {"-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--allow-empty", "-m", "base"}} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir, cmd.Env = repo, gitcontext.ForDirectory(os.Environ())
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	o, err := a.Lifecycle.Accept(lifecycleID(), id.New(), "cancel-native-fixture", "create", life.Intent{Dir: repo, Worktree: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker := life.Worker{Store: a.Lifecycle, Steps: func(o life.Operation) []life.Step {
+		steps := a.lifecycleSteps(o)
+		steps[1].Run = func(_ context.Context, op life.Operation) (any, error) {
+			_, err := a.lifecycleCheckpoint(op, "session-intent", sessionbackend.BackendNative)
+			if err != nil {
+				return nil, err
+			}
+			return nil, &life.Failure{Code: "LIFECYCLE_UNAVAILABLE"}
+		}
+		return steps
+	}}
+	if err := worker.RunOne(context.Background(), o.ID); err != nil {
+		t.Fatal(err)
+	}
+	o, err = a.Lifecycle.Get(o.ID)
+	if err != nil || !o.Has("session-intent") || o.Has("session") {
+		t.Fatalf("fixture lacks an unacknowledged intent: %+v %v", o, err)
+	}
+	workspace, err := life.Result[lifecycleWorkspace](o, "workspace")
+	if err != nil {
+		t.Fatal(err)
+	}
+	o, err = a.Lifecycle.Mutate(o.ID, o.Revision, func(op *life.Operation) error {
+		op.CancelRequested = true
+		op.State = "queued"
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker.Steps = a.lifecycleSteps
+	if err := worker.RunOne(context.Background(), o.ID); err != nil {
+		t.Fatal(err)
+	}
+	o, err = a.Lifecycle.Get(o.ID)
+	if err != nil || o.State != "cancelled" {
+		t.Fatalf("creation cancellation remained in %s at %s: %v", o.State, o.Stage, err)
+	}
+	if _, err := os.Stat(workspace.Path); !os.IsNotExist(err) {
+		t.Fatalf("worktree survived confirmed absent native session: %v", err)
 	}
 }
 
