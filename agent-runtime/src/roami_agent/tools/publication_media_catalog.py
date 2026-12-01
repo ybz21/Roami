@@ -30,7 +30,7 @@ def register_publication_media_tools(
     registry.add(
         Tool(
             "swarm_publication_media",
-            "Inspect a frozen original-team video/audio version using installed FFmpeg/FFprobe and the node's saved speech service. operation=inspect takes the frozen video/audio artifactId and returns sampled contact sheets, a source report and complete final-track transcription receipts; a missing dependency or uncertain request is an explicit error, never an automatic retry. Fully read returned report/transcript artifacts and call operation=image with each returned contact-sheet artifactId. If the response contains nativeReadPath, use your native image Read tool on that file in this turn to load the pixels. Sampling is not continuous playback. This does not approve, authorize or publish anything.",
+            "Inspect a frozen original-team video/audio version using installed FFmpeg/FFprobe and the node's saved speech service. operation=inspect takes the frozen video/audio artifactId and returns sampled contact sheets, a source report and complete final-track transcription receipts; a missing dependency or uncertain request is an explicit error, never an automatic retry. Fully read returned report/transcript artifacts and call operation=image with each returned contact-sheet artifactId. Native Main can also use operation=image with a still-image artifactId selected by the frozen version, such as a cover or post image. Read the returned nativeReadPath with the native image Read tool in this turn to load the pixels. Sampling is not continuous playback. This does not approve, authorize or publish anything.",
             object_schema(
                 {
                     "swarmId": string,

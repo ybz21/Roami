@@ -22,30 +22,39 @@ class PublicationMedia:
         self.transcriber = transcriber
 
     async def image(self, binding, version_id, artifact_id, *, native_artifact_view=None):
-        await self.db.call(lambda db: current_version(db, binding, version_id))
-        artifact = await self.db.call(
-            lambda db: media_tool_artifact(
-                db, binding["owner"], binding["conversation"], binding["turnId"], artifact_id
+        _, manifest = await self.db.call(lambda db: current_version(db, binding, version_id))
+        view = native_artifact_view if binding.get("nativeCapabilityCall") else None
+        if view is not None and artifact_id in manifest["content"].get("images", ()):
+            digest = next(
+                item["sha256"] for item in manifest["artifacts"] if item["id"] == artifact_id
             )
-        )
-        if not artifact or artifact["mime_type"] != "image/png":
-            raise DomainError("PUBLICATION_MEDIA_IMAGE_UNAVAILABLE", 409)
-        source = json.loads(artifact["metadata_json"])["mediaSource"]
-        if source["versionId"] != version_id:
-            raise DomainError("PUBLICATION_MEDIA_IMAGE_UNAVAILABLE", 409)
+            source_id, source_digest = artifact_id, digest
+        else:
+            artifact = await self.db.call(
+                lambda db: media_tool_artifact(
+                    db, binding["owner"], binding["conversation"], binding["turnId"], artifact_id
+                )
+            )
+            if not artifact or artifact["mime_type"] != "image/png":
+                raise DomainError("PUBLICATION_MEDIA_IMAGE_UNAVAILABLE", 409)
+            source = json.loads(artifact["metadata_json"])["mediaSource"]
+            if source["versionId"] != version_id:
+                raise DomainError("PUBLICATION_MEDIA_IMAGE_UNAVAILABLE", 409)
+            digest = artifact["sha256"]
+            source_id, source_digest = source["artifactId"], source["sha256"]
         native_path = None
-        if native_artifact_view is not None and binding.get("nativeCapabilityCall"):
-            native_path = await native_artifact_view(binding, artifact_id)
+        if view is not None:
+            native_path = await view(binding, artifact_id)
         else:
             await self.artifacts.verified_path(binding["owner"], artifact_id)
         await self.db.call(lambda db: current_version(db, binding, version_id))
         return {
             "mediaImage": {
                 "artifactId": artifact_id,
-                "sha256": artifact["sha256"],
+                "sha256": digest,
                 "versionId": version_id,
-                "sourceArtifactId": source["artifactId"],
-                "sourceSha256": source["sha256"],
+                "sourceArtifactId": source_id,
+                "sourceSha256": source_digest,
             },
             **({"nativeReadPath": native_path} if native_path else {}),
             "publicationAuthorized": False,

@@ -1,18 +1,24 @@
 import base64
 import io
 import json
+from pathlib import Path
 
 import pytest
 from PIL import Image
 from test_publication_media_inspection import Decoder
 from test_publication_media_scope import media_fixture
 from test_publication_media_speech import AudioDecoder, Speech
+from test_publication_versions import prepared
 from test_swarm_coordination import coordination as coordination_fixture
 from test_swarm_delegations import delegated_team as delegated_team_fixture
 
 from roami_agent.dispatch.publication_media import PublicationMedia
+from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import identity
 from roami_agent.storage.database import row
+from roami_agent.storage.native_artifact_views import NativeArtifactViews
+from roami_agent.storage.publication_image_evidence import reviewed_images
+from roami_agent.storage.publication_versions import freeze_version
 from roami_agent.storage.transcript_repository import message
 from roami_agent.tools.publication_media_catalog import register_publication_media_tools
 
@@ -164,6 +170,68 @@ async def test_native_media_path_uses_only_the_current_verified_sheet(coordinati
     assert result["nativeReadPath"] == "/private/confirmed.png"
     assert result["mediaImage"] == plain["mediaImage"]
     assert result["publicationAuthorized"] is False
+
+
+async def test_native_main_reads_current_frozen_still_without_approving(coordination, tmp_path):
+    runtime, binding, author, item, artifacts = await prepared(coordination)
+    pixels = io.BytesIO()
+    Image.new("RGB", (2, 2), (23, 61, 139)).save(pixels, format="PNG")
+    selected = await runtime.artifacts.put(
+        "alice",
+        pixels.getvalue(),
+        name="cover.png",
+        mime_type="image/png",
+        task_id=author["taskId"],
+        metadata={"kind": "deliverable", "runId": author["runId"], "provisional": False},
+    )
+    unrelated = await runtime.artifacts.put(
+        "alice", pixels.getvalue(), name="other.png", mime_type="image/png"
+    )
+
+    def freeze(db):
+        attempt = row(db, "SELECT result_json FROM task_attempts WHERE id=?", (author["runId"],))
+        retained = json.loads(attempt["result_json"])
+        retained["artifactRefs"].append(selected)
+        db.execute(
+            "UPDATE task_attempts SET result_json=? WHERE id=?",
+            (json.dumps(retained), author["runId"]),
+        )
+        return freeze_version(
+            db,
+            binding,
+            item["id"],
+            author,
+            [*artifacts, selected],
+            {"body": artifacts[0]["id"], "images": [selected["id"]]},
+        )
+
+    version = (await runtime.db.call(freeze, write=True))["versionId"]
+    native = {**binding, "nativeCapabilityCall": {"name": "swarm_publication_media"}}
+    views = NativeArtifactViews(tmp_path)
+    media = PublicationMedia(runtime.db, runtime.artifacts, None)
+
+    async def scoped_view(active, artifact_id):
+        reference, blob = await runtime.artifacts.verified_path(active["owner"], artifact_id)
+        return views.issue(active["turnId"], active["leaseEpoch"], reference, blob)
+
+    try:
+        result = await media.image(
+            native, version, selected["id"], native_artifact_view=scoped_view
+        )
+        assert result["mediaImage"]["artifactId"] == selected["id"]
+        assert result["mediaImage"]["sha256"] == selected["sha256"]
+        assert result["publicationAuthorized"] is False
+        with Image.open(Path(result["nativeReadPath"])) as visible:
+            assert visible.getpixel((0, 0)) == (23, 61, 139)
+        for actor, artifact in ((native, unrelated), (binding, selected)):
+            with pytest.raises(DomainError, match="PUBLICATION_MEDIA_IMAGE_UNAVAILABLE"):
+                await media.image(actor, version, artifact["id"], native_artifact_view=scoped_view)
+        with pytest.raises(DomainError, match="PUBLICATION_IMAGE_NOT_REVIEWED"):
+            await runtime.db.call(
+                lambda db: reviewed_images(db, binding, [selected], native_input={"images": []})
+            )
+    finally:
+        views.close()
 
 
 @pytest.mark.parametrize(
