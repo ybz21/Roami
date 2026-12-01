@@ -100,6 +100,7 @@ func TestProjectLaunchUsesFreshGoWorkspaceAndNeverRepreparesOnRetry(t *testing.T
 		t.Fatal(err)
 	}
 	t.Setenv("TMUX_BIN", wrapper)
+	t.Setenv("ROAMI_ISOLATED_TMUX", socket) // ScopedCommand only honors TMUX_BIN inside the isolated launcher
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Cleanup(func() { _ = exec.Command(wrapper, "kill-server").Run() })
 	s := Service{Runtime: runtime.New(), Executable: binary}

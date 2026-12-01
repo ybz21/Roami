@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"time"
 
@@ -9,6 +10,35 @@ import (
 	"github.com/ybz21/Roami/internal/agent"
 	"github.com/ybz21/Roami/internal/agentinventory"
 )
+
+// A claude-code platform tarball is ~94 MB; on slow mirrors 5 minutes never finishes.
+const professionalMaintenanceTimeout = 15 * time.Minute
+
+// agentMaintenanceResponse maps maintenance codes to HTTP status and passes the
+// captured npm line through so the UI can say why an install or upgrade failed.
+func agentMaintenanceResponse(err error) (int, gin.H) {
+	code, detail := "AGENT_OPERATION_FAILED", ""
+	var maint *agentinventory.MaintenanceError
+	if errors.As(err, &maint) {
+		code, detail = maint.Code, maint.Detail
+	} else if err != nil {
+		code = err.Error()
+	}
+	status := http.StatusInternalServerError
+	switch code {
+	case "INVALID_AGENT_KIND":
+		status = http.StatusBadRequest
+	case "AGENT_NOT_INSTALLED", "AGENT_UPGRADE_UNSUPPORTED", "AGENT_MAINTENANCE_BUSY":
+		status = http.StatusConflict
+	case "AGENT_INSTALL_TIMEOUT", "AGENT_UPGRADE_TIMEOUT":
+		status = http.StatusGatewayTimeout
+	}
+	body := gin.H{"code": code}
+	if detail != "" {
+		body["message"] = detail
+	}
+	return status, gin.H{"error": body}
+}
 
 func (a *API) ProfessionalAgents(c *gin.Context) {
 	rows := agentinventory.DiscoverProfessionalAgents(c.Request.Context())
@@ -37,10 +67,11 @@ func (a *API) InstallProfessionalAgent(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "INVALID_AGENT_KIND"}})
 		return
 	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Minute)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), professionalMaintenanceTimeout)
 	defer cancel()
 	if err := agentinventory.InstallProfessionalAgent(ctx, registered.Kind()); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "AGENT_INSTALL_FAILED"}})
+		status, body := agentMaintenanceResponse(err)
+		c.JSON(status, body)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"installed": true})
@@ -59,18 +90,12 @@ func (a *API) CheckProfessionalAgent(c *gin.Context) {
 }
 
 func (a *API) UpgradeProfessionalAgent(c *gin.Context) {
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Minute)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), professionalMaintenanceTimeout)
 	defer cancel()
 	row, err := agentinventory.UpgradeProfessionalAgent(ctx, c.Param("kind"))
 	if err != nil {
-		status := http.StatusInternalServerError
-		switch err.Error() {
-		case "INVALID_AGENT_KIND":
-			status = http.StatusBadRequest
-		case "AGENT_NOT_INSTALLED", "AGENT_UPGRADE_UNSUPPORTED", "AGENT_MAINTENANCE_BUSY":
-			status = http.StatusConflict
-		}
-		c.JSON(status, gin.H{"error": gin.H{"code": err.Error()}})
+		status, body := agentMaintenanceResponse(err)
+		c.JSON(status, body)
 		return
 	}
 	rows := []agentinventory.ProfessionalAgent{row}

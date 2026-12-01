@@ -18,6 +18,7 @@ func localClient(t *testing.T, program string) *Client {
 		}
 	}
 	t.Setenv("ROAMI_HOME", root)
+	t.Setenv("ROAMI_ISOLATED_TMUX", "1") // ScopedCommand only honors TMUX_BIN inside the isolated launcher
 	binary := filepath.Join(root, "tmux")
 	if e := os.WriteFile(binary, []byte("#!/bin/sh\n"+program), 0700); e != nil {
 		t.Fatal(e)

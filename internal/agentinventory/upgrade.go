@@ -84,15 +84,17 @@ func UpgradeProfessionalAgent(ctx context.Context, kind string) (ProfessionalAge
 	case professionalMaintenance <- struct{}{}:
 		defer func() { <-professionalMaintenance }()
 	default:
-		return ProfessionalAgent{}, fmt.Errorf("AGENT_MAINTENANCE_BUSY")
+		return ProfessionalAgent{}, &MaintenanceError{Code: "AGENT_MAINTENANCE_BUSY"}
 	}
 	plan, err := ProfessionalUpgradePlan(kind)
 	if err != nil {
 		return ProfessionalAgent{}, err
 	}
-	command := exec.CommandContext(ctx, plan.Program, plan.Args...)
-	if err = command.Run(); err != nil {
-		return ProfessionalAgent{}, fmt.Errorf("AGENT_UPGRADE_FAILED")
+	output, err := runMaintenanceCommand(ctx, func() *exec.Cmd {
+		return exec.CommandContext(ctx, plan.Program, plan.Args...)
+	})
+	if err != nil {
+		return ProfessionalAgent{}, maintenanceFailure(ctx, "AGENT_UPGRADE_FAILED", output, err)
 	}
 	professionalVersions.Lock()
 	delete(professionalVersions.entries, kind)

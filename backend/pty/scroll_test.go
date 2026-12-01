@@ -17,9 +17,16 @@ import (
 
 func requireTmux(t *testing.T) {
 	t.Helper()
-	if _, err := exec.LookPath("tmux"); err != nil {
+	tmux, err := exec.LookPath("tmux")
+	if err != nil {
 		t.Skip("无 tmux，跳过")
 	}
+	// tmuxScroll goes through ScopedCommand: TMUX_BIN only counts inside the
+	// isolated launcher, and TMUX_TMPDIR keeps a private server off the live one.
+	t.Setenv("TMUX_TMPDIR", t.TempDir())
+	t.Setenv("TMUX_BIN", tmux)
+	t.Setenv("ROAMI_ISOLATED_TMUX", t.TempDir()+"/fixture.sock")
+	t.Cleanup(func() { _ = exec.Command("tmux", "kill-server").Run() })
 }
 
 // newSession 起一个跑 cmdline 的临时 tmux 会话，测试结束自动清理。
