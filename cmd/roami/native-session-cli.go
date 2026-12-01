@@ -1361,7 +1361,7 @@ func nativeCLISend(cli *sessionipc.Client, args []string, out io.Writer, errOut 
 		RequestID:      uuid.NewString(),
 		Payload:        payload,
 		SubmitEnter:    true,
-		BracketedPaste: false,
+		BracketedPaste: true,
 	}); err != nil {
 		fmt.Fprintln(errOut, err)
 		return true, 1
