@@ -4,8 +4,15 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
+	"fmt"
+	"log"
+	"regexp"
 	"strings"
 	"time"
+
+	"github.com/ybz21/Roami/internal/procctl"
+	"github.com/ybz21/Roami/internal/sessionlifecycle"
 )
 
 // PreparedBase is opaque outside this package; callers can share a freshly fetched
@@ -76,11 +83,10 @@ func (s *Service) freshBase(ctx context.Context, repo Repo, base, remote string)
 		return PreparedBase{}, errf("BAD_BASE", "invalid remote")
 	}
 	if base == "" {
-		headCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
-		defer cancel()
-		out, e := git(headCtx, repo.Root, "ls-remote", "--symref", "--", remote, "HEAD")
+		out, e := gitRemote(ctx, repo.Root, remote+"/HEAD", [2]time.Duration{10 * time.Second, 10 * time.Second},
+			"ls-remote", "--symref", "--", remote, "HEAD")
 		if e != nil {
-			return PreparedBase{}, errf("FETCH_FAILED", "cannot resolve remote HEAD: %s", out)
+			return PreparedBase{}, errf("FETCH_FAILED", "cannot resolve %s/HEAD: %v", remote, e)
 		}
 		for _, line := range strings.Split(out, "\n") {
 			if strings.HasPrefix(line, "ref: refs/heads/") {
@@ -107,10 +113,10 @@ func (s *Service) freshBase(ctx context.Context, repo Repo, base, remote string)
 		defer cancel()
 		_, _ = git(cleanup, repo.Root, "update-ref", "-d", ref)
 	}()
-	fctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-	if out, e := git(fctx, repo.Root, "fetch", "--no-tags", "--no-write-fetch-head", "--", remote, "+refs/heads/"+base+":"+ref); e != nil {
-		return PreparedBase{}, errf("FETCH_FAILED", "cannot refresh %s/%s: %s", remote, base, out)
+	_, e := gitRemote(ctx, repo.Root, remote+"/"+base, [2]time.Duration{75 * time.Second, 75 * time.Second},
+		"fetch", "--progress", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--no-auto-maintenance", "--", remote, "+refs/heads/"+base+":"+ref)
+	if e != nil {
+		return PreparedBase{}, errf("FETCH_FAILED", "cannot refresh %s/%s: %v", remote, base, e)
 	}
 	oid, e := git(ctx, repo.Root, "rev-parse", "--verify", "--end-of-options", ref+"^{commit}")
 	if e != nil {
@@ -121,4 +127,78 @@ func (s *Service) freshBase(ctx context.Context, repo Repo, base, remote string)
 		return PreparedBase{}, errf("GIT_ERROR", "update tracking ref: %s", out)
 	}
 	return PreparedBase{repo: repo.Root, base: label, remote: remote, remoteBranch: base, oid: oid}, nil
+}
+
+func gitRemote(ctx context.Context, dir, target string, timeouts [2]time.Duration, args ...string) (string, error) {
+	var failures []error
+	for i, timeout := range timeouts {
+		attempt := fmt.Sprintf("worktree git %s operation=%q repo=%q ref=%q attempt=%d",
+			args[0], sessionlifecycle.OperationID(ctx), dir, target, i+1)
+		log.Printf("%s result=running timeout=%s", attempt, timeout)
+		started := time.Now()
+		out, err := runGitRemote(ctx, dir, timeout, args...)
+		elapsed := time.Since(started).Round(time.Millisecond)
+		if err == nil {
+			log.Printf("%s result=ok duration=%s", attempt, elapsed)
+			return out, nil
+		}
+		detail := gitRemoteDetail(out, err)
+		retry := i+1 < len(timeouts) && ctx.Err() == nil && transientGitRemoteError(detail, err)
+		log.Printf("%s duration=%s retry=%t error=%q", attempt, elapsed, retry, detail)
+		failures = append(failures, fmt.Errorf("attempt %d (%s): %s", i+1, elapsed, detail))
+		if !retry {
+			break
+		}
+	}
+	return "", errors.Join(failures...)
+}
+
+func runGitRemote(ctx context.Context, dir string, timeout time.Duration, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	cmd := gitCommand(ctx, dir, args...)
+	// Git transports and index-pack can outlive git and keep its output pipes open.
+	procctl.SetProcessGroup(cmd)
+	cmd.Cancel = func() error {
+		procctl.SignalGroup(cmd.Process.Pid, true)
+		return nil
+	}
+	cmd.WaitDelay = time.Second
+	out, err := cmd.CombinedOutput()
+	if err != nil && ctx.Err() != nil {
+		err = ctx.Err()
+	}
+	return string(out), err
+}
+
+var gitRemoteURL = regexp.MustCompile(`[[:alpha:]][[:alnum:].+-]*://[^[:space:]'"<>]+`)
+
+func gitRemoteDetail(output string, err error) string {
+	detail := strings.TrimSpace(gitRemoteURL.ReplaceAllString(strings.ReplaceAll(output, "\r", "\n"), "<remote URL>"))
+	if len(detail) > 2048 {
+		detail = "… " + strings.ToValidUTF8(detail[len(detail)-2048:], "")
+	}
+	if detail == "" {
+		return err.Error()
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return err.Error() + "\n" + detail
+	}
+	return detail
+}
+
+func transientGitRemoteError(detail string, err error) bool {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	detail = strings.ToLower(detail)
+	for _, reason := range []string{"early eof", "unexpected disconnect", "remote end hung up unexpectedly",
+		"connection reset", "connection timed out", "operation timed out", "temporary failure in name resolution",
+		"connection closed by", "broken pipe", "curl 18", "curl 28", "curl 56", "curl 92", "returned error: 502",
+		"returned error: 503", "returned error: 504"} {
+		if strings.Contains(detail, reason) {
+			return true
+		}
+	}
+	return false
 }

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"sync"
@@ -64,8 +65,9 @@ func (f *Failure) Error() string {
 }
 
 type Step struct {
-	Name string
-	Run  func(context.Context, Operation) (any, error)
+	Name    string
+	Timeout time.Duration
+	Run     func(context.Context, Operation) (any, error)
 }
 type Worker struct {
 	Store   *Store
@@ -137,7 +139,11 @@ func (w *Worker) RunOne(ctx context.Context, id string) error {
 		}
 		started := time.Now()
 		cancelling := o.CancelRequested
-		stepContext, stop := context.WithTimeout(ctx, 2*time.Minute)
+		timeout := step.Timeout
+		if timeout == 0 {
+			timeout = 2 * time.Minute
+		}
+		stepContext, stop := context.WithTimeout(ctx, timeout)
 		result, e := step.Run(stepContext, o)
 		stop()
 		latest, readErr := w.Store.Get(id)
@@ -159,6 +165,8 @@ func (w *Worker) RunOne(ctx context.Context, id string) error {
 			if errors.As(e, &failure) {
 				code = failure.Code
 			}
+			log.Printf("session lifecycle operation=%q session=%q kind=%s stage=%s epoch=%d duration=%s error_code=%s",
+				o.ID, o.ResourceID, o.Kind, step.Name, o.Epoch, time.Since(started).Round(time.Millisecond), code)
 			_, err = w.checkpoint(o, func(o *Operation) error {
 				o.State = "attention"
 				o.ErrorCode = code
@@ -227,7 +235,13 @@ func (w *Worker) lane(ctx context.Context, kind string) {
 				select {
 				case active <- struct{}{}:
 					workers.Add(1)
-					go func(id string) { defer workers.Done(); defer func() { <-active }(); _ = w.RunOne(ctx, id) }(id)
+					go func(id string) {
+						defer workers.Done()
+						defer func() { <-active }()
+						if err := w.RunOne(ctx, id); err != nil && !errors.Is(err, filelock.ErrWouldBlock) && ctx.Err() == nil {
+							log.Printf("session lifecycle worker operation=%q kind=%s error=%q", id, kind, err)
+						}
+					}(id)
 				default:
 				}
 			}

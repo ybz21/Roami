@@ -3,10 +3,12 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/ybz21/Roami/backend/worktree"
 	"github.com/ybz21/Roami/internal/agent"
@@ -36,7 +38,8 @@ func (a *API) lifecycleSteps(o life.Operation) []life.Step {
 		return a.lifecycleCloseSteps()
 	}
 	steps := []life.Step{
-		{Name: "workspace", Run: a.lifecyclePrepareWorkspace},
+		// Remote resolution and two fetch attempts share the stage with checkout.
+		{Name: "workspace", Timeout: 3 * time.Minute, Run: a.lifecyclePrepareWorkspace},
 		{Name: "session", Run: a.lifecyclePrepareSession},
 		{Name: "track", Run: a.lifecycleTrack},
 	}
@@ -92,6 +95,10 @@ func (a *API) lifecyclePrepareWorkspace(ctx context.Context, o life.Operation) (
 		}
 		prepared.CreateResp, err = a.WT.Create(ctx, worktree.CreateReq{Dir: o.Intent.Dir, Branch: branch, Base: o.Intent.Base, Remote: o.Intent.Remote, Dirname: o.ResourceID, Existing: o.Intent.Existing, OperationID: o.ID, ExpectedPath: planned.Path})
 		if err != nil {
+			var gitErr *worktree.Err
+			if errors.As(err, &gitErr) && gitErr.Code == "FETCH_FAILED" {
+				return nil, &life.Failure{Code: life.WorkspaceFetchFailed, Err: err}
+			}
 			return nil, lifecycleFailure(err)
 		}
 		prepared.Owned = true

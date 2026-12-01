@@ -2,11 +2,14 @@ package worktree
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestExplicitBaseFetchesNewRemoteCommit(t *testing.T) {
@@ -65,4 +68,99 @@ func TestFetchFailureDoesNotCreateStaleWorktree(t *testing.T) {
 	if cmd.Run() == nil {
 		t.Fatal("failed fetch created a branch")
 	}
+}
+
+func TestTransientFetchRetriesBeforeCreatingWorktree(t *testing.T) {
+	repo := mkRepo(t)
+	ctx := context.Background()
+	remote := filepath.Join(t.TempDir(), "remote.git")
+	if out, err := git(ctx, repo, "clone", "--bare", repo, remote); err != nil {
+		t.Fatalf("clone: %v %s", err, out)
+	}
+	if out, err := git(ctx, repo, "remote", "set-url", "origin", remote); err != nil {
+		t.Fatalf("set remote: %v %s", err, out)
+	}
+	base, _ := git(ctx, repo, "rev-parse", "HEAD")
+	commitFile(t, repo, "latest", "new", "advance remote")
+	latest, _ := git(ctx, repo, "rev-parse", "HEAD")
+	if out, err := git(ctx, repo, "push", "origin", "main"); err != nil {
+		t.Fatalf("push: %v %s", err, out)
+	}
+	if out, err := git(ctx, repo, "reset", "--hard", base); err != nil {
+		t.Fatalf("reset: %v %s", err, out)
+	}
+	if out, err := git(ctx, repo, "update-ref", "refs/remotes/origin/main", base); err != nil {
+		t.Fatalf("set stale tracking ref: %v %s", err, out)
+	}
+	attempts := filepath.Join(t.TempDir(), "attempts")
+	t.Setenv("ROAMI_TEST_FETCH_ATTEMPTS", attempts)
+	fakeRemoteGit(t, `
+if [ "$5" = fetch ]; then
+  printf '%s\n' fetch >> "$ROAMI_TEST_FETCH_ATTEMPTS"
+  if [ "$(wc -l < "$ROAMI_TEST_FETCH_ATTEMPTS")" -eq 1 ]; then
+    printf '%s\n' 'fatal: early EOF' >&2
+    exit 128
+  fi
+fi
+exec "$ROAMI_TEST_REAL_GIT" "$@"
+`)
+	s := New("", nil)
+	wt, err := s.Create(ctx, CreateReq{Dir: repo, Branch: "retry-task", Base: "main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := git(ctx, wt.Path, "rev-parse", "HEAD"); err != nil || got != latest {
+		t.Fatalf("worktree HEAD=%s want=%s: %v", got, latest, err)
+	}
+	if got, err := os.ReadFile(attempts); err != nil || string(got) != "fetch\nfetch\n" {
+		t.Fatalf("attempts=%q: %v", got, err)
+	}
+}
+
+func TestGitRemoteReportsAttemptsAndRedactsCredentials(t *testing.T) {
+	fakeRemoteGit(t, `
+case "$6" in
+  origin) reason='early EOF' ;;
+  *) reason='Authentication failed' ;;
+esac
+printf "fatal: %s for 'https://user:private-pass@example.invalid/repo?credential=private-value'\n" "$reason" >&2
+exit 128
+`)
+	ctx := context.Background()
+	timeouts := [2]time.Duration{time.Second, time.Second}
+	for _, remote := range []string{"origin", "denied"} {
+		_, err := gitRemote(ctx, ".", remote+"/main", timeouts, "fetch", remote)
+		if err == nil || !strings.Contains(err.Error(), "attempt 1") || strings.Contains(err.Error(), "private-") {
+			t.Fatalf("expected redacted first attempt, got %v", err)
+		}
+		if got := strings.Contains(err.Error(), "attempt 2"); got != (remote == "origin") {
+			t.Fatalf("%s retry=%t: %v", remote, got, err)
+		}
+	}
+}
+
+func TestGitRemoteTimeoutStopsTransportChildren(t *testing.T) {
+	fakeRemoteGit(t, "sleep 10 &\nwait\n")
+	started := time.Now()
+	_, err := runGitRemote(context.Background(), ".", 50*time.Millisecond, "fetch")
+	if !errors.Is(err, context.DeadlineExceeded) || time.Since(started) > 900*time.Millisecond {
+		t.Fatalf("remote command elapsed=%s err=%v", time.Since(started), err)
+	}
+}
+
+func fakeRemoteGit(t *testing.T, script string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("Git transport fixture requires a POSIX shell")
+	}
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "git"), []byte("#!/bin/sh\n"+script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ROAMI_TEST_REAL_GIT", git)
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 }

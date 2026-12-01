@@ -100,10 +100,15 @@ func scrubGitEnv() []string {
 	return gitcontext.ForDirectory(os.Environ())
 }
 
-func git(ctx context.Context, dir string, args ...string) (string, error) {
+func gitCommand(ctx context.Context, dir string, args ...string) *exec.Cmd {
 	full := append([]string{"-C", dir, "-c", "core.quotepath=false"}, args...)
 	cmd := exec.CommandContext(ctx, "git", full...)
 	cmd.Env = append(scrubGitEnv(), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
+	return cmd
+}
+
+func git(ctx context.Context, dir string, args ...string) (string, error) {
+	cmd := gitCommand(ctx, dir, args...)
 	out, err := cmd.CombinedOutput()
 	return strings.TrimRight(string(out), "\n"), err
 }

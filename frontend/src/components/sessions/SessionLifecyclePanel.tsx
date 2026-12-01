@@ -51,11 +51,17 @@ export function LifecycleOperationView({ op, onOpen }: { op: LifecycleOperation;
     catch { message.error(t('session.lifecycle.sendFailed')) } finally { setBusy(false) }
   }
   const stageKey = 'session.lifecycle.stage.' + op.stage
-  const errorKey = 'session.lifecycle.error.' + op.errorCode
+  const legacyFetchFailure = op.stage === 'workspace' && op.errorCode === 'LIFECYCLE_STEP_FAILED' && op.errorDetail?.startsWith('FETCH_FAILED:')
+  const errorKey = 'session.lifecycle.error.' + (legacyFetchFailure ? 'LIFECYCLE_WORKSPACE_FETCH_FAILED' : op.errorCode)
   const reviewSession = op.stage === 'review' && !op.cancelRequested ? op.receipts['review-endpoint-intent']?.session : undefined
   const openReview = reviewSession && onOpen && <Button onClick={() => onOpen(reviewSession)}>{t('session.review.openReviewer')}</Button>
   const preparing = op.kind === 'create' && !lifecycleEnded(op) && op.state !== 'attention'
   const failedCreation = op.kind === 'create' && op.state === 'attention'
+  const records = <details><summary>{t(failedCreation ? 'session.lifecycle.startupLogs' : 'session.lifecycle.records')}</summary><dl>
+    <dt>{t('session.lifecycle.operation')}</dt><dd>{op.operationId}</dd>
+    {Object.entries(op.receipts).filter(([stage]) => !stage.endsWith('-intent')).map(([stage, receipt]) => <div key={stage}><dt>{t('session.lifecycle.stage.' + stage)}</dt><dd>{new Intl.NumberFormat(locale).format(receipt.durationMs)} ms</dd></div>)}
+    {op.errorDetail && <><dt>{t('session.lifecycle.errorDetail')}</dt><dd className="tt-lifecycle-error-detail">{op.errorDetail}</dd></>}
+  </dl></details>
   if (preparing) return <div className="tt-lifecycle-wait">
     <div className="tt-lifecycle-wait-content">
       <div className="tt-lifecycle-wait-status" role="status" aria-live="polite">
@@ -97,6 +103,7 @@ export function LifecycleOperationView({ op, onOpen }: { op: LifecycleOperation;
       {op.kind === 'close' && op.state === 'attention' && <Button danger loading={busy} onClick={() => void act('dismiss')}>{t('session.lifecycle.dismiss')}</Button>}
       {ready && onOpen && <Button onClick={() => onOpen(op.resourceId)}>{t('session.lifecycle.open')}</Button>}
     </div>
+    {failedCreation && records}
     {failedCreation && <Modal
       open={confirmDelete}
       title={t('session.lifecycle.deleteConfirm', { name: op.intent.name || op.resourceId })}
@@ -117,11 +124,7 @@ export function LifecycleOperationView({ op, onOpen }: { op: LifecycleOperation;
       <span>{t(ready ? 'session.lifecycle.draftReady' : 'session.lifecycle.draftHint')}</span>
       {ready && <Button type="primary" disabled={!draft.trim()} loading={busy} onClick={() => void send()}>{t('session.lifecycle.sendDraft')}</Button>}
     </div>}
-    <details><summary>{t('session.lifecycle.records')}</summary><dl>
-      <dt>{t('session.lifecycle.operation')}</dt><dd>{op.operationId}</dd>
-      {Object.entries(op.receipts).filter(([stage]) => !stage.endsWith('-intent')).map(([stage, receipt]) => <div key={stage}><dt>{t('session.lifecycle.stage.' + stage)}</dt><dd>{new Intl.NumberFormat(locale).format(receipt.durationMs)} ms</dd></div>)}
-      {op.errorDetail && <><dt>{t('session.lifecycle.errorDetail')}</dt><dd>{op.errorDetail}</dd></>}
-    </dl></details>
+    {!failedCreation && records}
   </div>
 }
 

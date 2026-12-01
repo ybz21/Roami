@@ -6,6 +6,7 @@
 .tt-lifecycle-summary > span { color:var(--text-dim); font-size:var(--fs-sm); }
 .tt-lifecycle-summary > .tt-lifecycle-error { color:var(--danger); }
 .tt-lifecycle-path,.tt-lifecycle-detail dd { overflow-wrap:anywhere; margin:0; }
+.tt-lifecycle-error-detail { white-space:pre-wrap; }
 .tt-lifecycle-task { white-space:pre-wrap; }
 .tt-lifecycle-draft { display:flex; flex-direction:column; align-items:stretch; gap:var(--sp-2); }
 .tt-lifecycle-draft > span { color:var(--text-dim); font-size:var(--fs-sm); }
@@ -22,6 +23,7 @@
 :where(html[data-pointer="fine"]) .tt-lifecycle-row:hover { background:var(--bg-hover); }
 .tt-lifecycle-guard { position:absolute; inset:0; overflow:auto; background:var(--bg-base); z-index:2; }
 .tt-lifecycle-detail summary { cursor:pointer; padding-block:var(--sp-3); }
+:where(html[data-pointer="coarse"]) .tt-lifecycle-detail summary { min-height:var(--tap); box-sizing:border-box; }
 
 .tt-lifecycle-draft-notice { position:absolute; right:var(--sp-3); bottom:var(--sp-3); z-index:2; }
 
