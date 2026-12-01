@@ -13,8 +13,7 @@ import (
 	"github.com/ybz21/Roami/internal/tmuxruntime"
 )
 
-// DaemonSession is the tmux session hosting plugind(项目习惯:长驻负载进
-// tmux,可 attach 看日志;见 04-architecture 4.2)。
+// DaemonSession identifies the attachable plugind terminal.
 const DaemonSession = "_ttmux-plugind"
 
 // IMListenerSession hosts the im-bridge long-connection listener
@@ -75,7 +74,7 @@ var lastIMStart time.Time
 // the plugin is enabled and provider credentials are configured. `plugin run`
 // 的 invoke 上限 24h,监听会话日级回收后由这里重拉,天然自愈。
 func ensureIMListener(env Env, store *Store) {
-	if env.RT.HasSession(env.HostSession(IMListenerSession)) {
+	if env.hostSessionAlive(IMListenerSession) {
 		return
 	}
 	if time.Since(lastIMStart) < time.Minute {
@@ -99,7 +98,7 @@ func ensureIMListener(env Env, store *Store) {
 		return
 	}
 	lastIMStart = time.Now()
-	if err := env.startHostSession(IMListenerSession, "plugin", "run", "im-bridge.listen"); err != nil {
+	if err := env.startHostSession(IMListenerSession, false, "plugin", "run", "im-bridge.listen"); err != nil {
 		fmt.Fprintf(os.Stderr, "[plugind] im listener start failed: %v\n", err)
 		return
 	}
@@ -114,7 +113,7 @@ func ensureIMListener(env Env, store *Store) {
 // 读这一个键,不去解析守护表——插件的数据结构是插件的家事。守护表空了循环会
 // 自己退出(见 plugins/keepalive/watch.go 的 serve),这里也就不会再拉。
 func ensureKeepaliveLoop(env Env, store *Store) {
-	if env.RT.HasSession(env.HostSession(KeepaliveSession)) {
+	if env.hostSessionAlive(KeepaliveSession) {
 		return
 	}
 	if time.Since(lastKeepaliveStart) < keepaliveCooldown {
@@ -128,7 +127,7 @@ func ensureKeepaliveLoop(env Env, store *Store) {
 		return
 	}
 	lastKeepaliveStart = time.Now()
-	if err := env.startHostSession(KeepaliveSession, "plugin", "run", "keepalive.serve"); err != nil {
+	if err := env.startHostSession(KeepaliveSession, false, "plugin", "run", "keepalive.serve"); err != nil {
 		fmt.Fprintf(os.Stderr, "[plugind] keepalive loop start failed: %v\n", err)
 		return
 	}
@@ -150,8 +149,9 @@ func reconcileStale(env Env, store *Store) {
 	if err != nil {
 		return
 	}
+	exited := env.exitedSessions(rows, "")
 	for _, r := range rows {
-		if env.RT.HasSession(r.Session) {
+		if !exited[r.Session] {
 			continue
 		}
 		_ = store.UpdateSessionStatus(r.Session, "exited")
@@ -207,8 +207,9 @@ func watchOnce(env Env, store *Store) {
 	if err != nil {
 		return
 	}
+	exited := env.exitedSessions(rows, "")
 	for _, r := range rows {
-		if env.RT.HasSession(r.Session) {
+		if !exited[r.Session] {
 			continue
 		}
 		_ = store.UpdateSessionStatus(r.Session, "exited")
@@ -267,10 +268,7 @@ func DaemonStatus(env Env) map[string]any {
 	return out
 }
 
-// EnsureDaemon starts plugind inside its tmux session when not reachable.
-// 健康判定顺序:connect+ping → tmux 会话校验 → stale 清理 → 拉起
-// (docs/design/plugin/04 4.2;文件锁在 tmux has-session/new-session 的原子性
-// 下由 tmux 代劳)。
+// EnsureDaemon starts plugind when its control socket is unreachable.
 func EnsureDaemon(env Env) error {
 	dir := filepath.Join(env.RT.DataDir, "locks")
 	if err := os.MkdirAll(dir, 0700); err != nil {
@@ -290,13 +288,14 @@ func EnsureDaemon(env Env) error {
 	if pingSock(env.SockPath()) {
 		return nil
 	}
-	rt := env.RT
-	if rt.HasSession(name) {
-		// 会话在但 ping 不通:视为 stale,杀掉重拉
-		_ = rt.Tmux("kill-session", "-t", "="+name)
+	// A daemon from an older installation may be inside the instance's legacy session.
+	if env.RT.HasSession(name) {
+		if err := env.RT.Tmux("kill-session", "-t", "="+name); err != nil && env.RT.HasSession(name) {
+			return err
+		}
 	}
 	_ = os.Remove(env.SockPath())
-	if err := env.startHostSession(DaemonSession, "plugin", "daemon", "--foreground"); err != nil {
+	if err := env.startHostSession(DaemonSession, true, "plugin", "daemon", "--foreground"); err != nil {
 		return err
 	}
 	for i := 0; i < 20; i++ {

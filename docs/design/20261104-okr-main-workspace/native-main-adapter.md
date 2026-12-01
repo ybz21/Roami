@@ -263,3 +263,9 @@ Main 按 taskId 查看待验收的 Swarm 工作时，task_status 补充 reviewEv
 审批入口改为使用现有原生记录归属校验，流式读取受已打开文件长度限制的 JSONL
 快照，对单条记录保持 64 MiB 上限。原生命周期、进程与当前请求证明保持校验，
 解析后重新核对文件身份。隔离回归覆盖大历史中的实际当前输入及已结束回合拒绝。
+
+## 冻结静态图片读取
+
+原生 Main 可对当前冻结版本的封面或发帖附图调用
+`swarm_publication_media operation=image`，并用原生 `Read` 打开回执的 `nativeReadPath`。
+路径限当前回合使用，图像仍须以相同 SHA-256 进入本轮模型输入才能作为审核证据。

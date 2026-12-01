@@ -2,7 +2,6 @@ package session
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -13,7 +12,6 @@ import (
 	"time"
 
 	"github.com/ybz21/Roami/internal/gitcontext"
-	"github.com/ybz21/Roami/internal/revive"
 	"github.com/ybz21/Roami/internal/sessionreview"
 	"github.com/ybz21/Roami/internal/sessionstore"
 	"github.com/ybz21/Roami/internal/terminalui"
@@ -98,62 +96,6 @@ func PickSession(rt runtime.Runtime, exclude map[string]bool, prompt string, w i
 	return rt.Resolve(choice), nil
 }
 
-// New 处理 `roami session new [<展示名>] [--dir <path>] [--size <W>x<H>] [--detach] [--json]
-// [tmux 参数…]`。
-//
-// 参数里的名字是**展示名**：会话本身叫 id（CreateSession 生成），名字只写进
-// @roam_name。--detach/--json 供编排方（Web 后端、脚本）用：不 attach，输出
-// {"session":"<id>","label":"<展示名>"}。
-func New(rt runtime.Runtime, args []string, w io.Writer) error {
-	opt := runtime.CreateOpts{}
-	detach, asJSON, reuse := false, false, true
-	var pos []string
-	for i := 0; i < len(args); i++ {
-		switch args[i] {
-		case "--dir", "-c":
-			if i+1 < len(args) {
-				opt.Dir = args[i+1]
-				i++
-			}
-		case "--size":
-			if i+1 < len(args) {
-				opt.Width, opt.Height, _ = strings.Cut(args[i+1], "x")
-				i++
-			}
-		case "--detach", "-d":
-			detach = true
-		case "--json":
-			asJSON, detach = true, true
-		case "--no-reuse": // 允许重名：不复用同展示名的既有会话，一律新建
-			reuse = false
-		default:
-			if strings.HasPrefix(args[i], "-") {
-				return fmt.Errorf("unknown new-session option %q", args[i])
-			}
-			pos = append(pos, args[i])
-		}
-	}
-	if len(pos) > 1 {
-		return fmt.Errorf("usage: roami session new [label] [--dir path] [--size WxH] [--detach] [--json]")
-	}
-	if len(pos) > 0 {
-		opt.Label = pos[0]
-	}
-	result, err := Create(rt, opt, reuse)
-	if err != nil {
-		return err
-	}
-	if asJSON {
-		return json.NewEncoder(w).Encode(result)
-	}
-	ui.Info(w, "会话 %s", ui.Bold(Display(rt, result.Session)))
-	if detach {
-		return nil
-	}
-	return rt.Tmux("attach-session", "-t", "="+result.Session)
-
-}
-
 type CreateResult struct {
 	Session string `json:"session"`
 	Label   string `json:"label"`
@@ -162,7 +104,6 @@ type CreateResult struct {
 
 // Create is the structured entry shared by the CLI and HTTP adapters.
 func Create(rt runtime.Runtime, opt runtime.CreateOpts, reuse bool) (CreateResult, error) {
-	rt.SetGlobalEnv()
 	if opt.Label != "" && reuse {
 		if target := rt.Resolve(opt.Label); rt.HasSession(target) {
 			return CreateResult{Session: target, Label: rt.SessionLabel(target), Reused: "1"}, nil
@@ -251,19 +192,7 @@ func Attach(rt runtime.Runtime, meta *sessmeta.Store, exclude map[string]bool, a
 		target = t
 	}
 	if !rt.HasSession(target) {
-		// tmux 里没有，但台账可能还认得它：机器重启带走的会话在这里当场重开，
-		// 然后照常 attach 下去。与 Web 端点开一个休眠会话走的是同一段代码
-		// （backend/pty 那边也调 roami session db revive），命令行不该是另一套行为。
-		res, err := revive.ReviveDormant(rt, meta, target)
-		if err != nil {
-			ui.Err(w, "会话 %s 不存在", ui.Bold(target))
-			return fmt.Errorf("session not found: %s", target)
-		}
-		ui.Ok(w, "已恢复 %s → %s", ui.Bold(target), ui.Bold(res.Session))
-		if res.Resumed != "" {
-			ui.Info(w, "已接回原对话 %s", ui.Dim(res.Resumed))
-		}
-		target = res.Session
+		return fmt.Errorf("session not found: %s", target)
 	}
 	ui.Info(w, "附加到 %s", ui.Bold(Display(rt, target)))
 	return rt.Tmux("attach-session", "-t", "="+target)

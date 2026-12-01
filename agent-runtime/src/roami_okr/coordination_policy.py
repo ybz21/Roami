@@ -90,7 +90,8 @@ class SwarmCoordinationPolicy:
             raise DomainError("TASK_REVISION_CHANGED", 409)
         return {**args, "revision": task["revision"], "requestComplete": False}
 
-    def context(self, db, binding):
+    @staticmethod
+    def context(db, binding):
         if not binding.get("turnId"):
             return None
         turn = row(

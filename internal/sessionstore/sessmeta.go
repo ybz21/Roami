@@ -213,8 +213,8 @@ func (s *Store) Put(r Row) error {
 		epoch = s.epoch()
 	}
 	_, err = db.Exec(`INSERT INTO sessions
-		(id,parent_id,created_by,created_at,initial_cwd,status,died_at,died_reason,tmux_id,tmux_epoch,backend,host_instance_id,boot_id,project_id)
-		VALUES(?,?,?,?,?,'live',NULL,NULL,NULLIF(?,''),NULLIF(?,''),?,NULLIF(?,''),NULLIF(?,''),NULLIF(?,''))
+		(id,parent_id,created_by,created_at,initial_cwd,status,died_at,died_reason,tmux_id,tmux_epoch,backend,host_instance_id,boot_id,project_id,label)
+		VALUES(?,?,?,?,?,'live',NULL,NULL,NULLIF(?,''),NULLIF(?,''),?,NULLIF(?,''),NULLIF(?,''),NULLIF(?,''),NULLIF(?,''))
 		ON CONFLICT(id) DO UPDATE SET
 			parent_id=excluded.parent_id,
 			created_by=excluded.created_by,
@@ -223,9 +223,10 @@ func (s *Store) Put(r Row) error {
 			status='live', died_at=NULL, died_reason=NULL,
 			tmux_id=excluded.tmux_id, tmux_epoch=excluded.tmux_epoch,
 			backend=excluded.backend, host_instance_id=excluded.host_instance_id, boot_id=excluded.boot_id,
-			project_id=COALESCE(NULLIF(excluded.project_id,''), project_id)`,
+			project_id=COALESCE(NULLIF(excluded.project_id,''), project_id),
+			label=COALESCE(NULLIF(label,''),excluded.label)`,
 		r.Session, nullable(r.Parent), r.CreatedBy, r.CreatedAt, r.InitialCwd,
-		tmuxID, epoch, backend, r.HostInstanceID, r.BootID, r.ProjectID)
+		tmuxID, epoch, backend, r.HostInstanceID, r.BootID, r.ProjectID, r.Label)
 	return err
 }
 

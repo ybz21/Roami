@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/ybz21/Roami/internal/sessionbackend"
 	"github.com/ybz21/Roami/internal/sessionlifecycle"
 	metadb "github.com/ybz21/Roami/internal/storage"
 )
@@ -135,6 +136,21 @@ func (r Runtime) WorkspaceLease(directory string) (func(), error) {
 		return nil, err
 	}
 	return unlock, nil
+}
+
+// CreateNativeSession keeps creation inside the workspace fence and passes node settings to the new pane.
+func (r Runtime) CreateNativeSession(ctx context.Context, backend sessionbackend.SessionBackend, spec sessionbackend.CreateSpec) (sessionbackend.SessionRef, error) {
+	if backend == nil || backend.Kind() != sessionbackend.BackendNative {
+		return sessionbackend.SessionRef{}, fmt.Errorf("LIFECYCLE_UNAVAILABLE")
+	}
+	r.Context = ctx
+	release, err := r.WorkspaceLease(spec.Dir)
+	if err != nil {
+		return sessionbackend.SessionRef{}, err
+	}
+	defer release()
+	spec.Env = append(r.EnvPairs(), spec.Env...)
+	return backend.Create(ctx, spec)
 }
 
 // The server process identity prevents an old cleanup from targeting a recreated session.

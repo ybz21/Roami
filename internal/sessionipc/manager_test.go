@@ -28,7 +28,7 @@ func TestManagerOnDemandSpawnAndRouter(t *testing.T) {
 	mgr := NewManager(root, bin, "")
 	defer mgr.Close()
 
-	router, err := mgr.Router(ctx, nil)
+	router, err := mgr.Router(ctx)
 	if err != nil {
 		t.Fatalf("Manager.Router on-demand spawn failed: %v", err)
 	}

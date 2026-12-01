@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/ybz21/Roami/internal/session"
 	"github.com/ybz21/Roami/internal/sessionbackend"
 	"github.com/ybz21/Roami/internal/sessionstore"
 )
@@ -49,23 +51,30 @@ func (a *API) forkNativeSession(ctx context.Context, parent, label, dir string) 
 	if a.NativeBackend == nil {
 		return "", fmt.Errorf("native terminal backend unavailable")
 	}
+	rt := lifecycleRuntime(ctx)
+	release, err := rt.InputLease("=" + parent)
+	if err != nil {
+		return "", err
+	}
+	defer release()
+	identity, err := a.resolveSessionIdentity(ctx, parent)
+	if err != nil || identity == "" {
+		return "", fmt.Errorf("LIFECYCLE_PARENT_UNAVAILABLE")
+	}
 	dir = strings.TrimSpace(dir)
 	if dir == "" {
-		if st, ok := a.nativeSession(ctx, parent); ok && strings.TrimSpace(st.Cwd) != "" {
-			dir = strings.TrimSpace(st.Cwd)
-		} else if home := a.WT.SessionHome(parent); home != "" {
-			dir = home
+		if isNativeIdentity(identity) {
+			if st, ok := a.nativeSession(ctx, parent); ok {
+				dir = strings.TrimSpace(st.Cwd)
+			}
+		} else {
+			dir = session.PaneCwd(rt, parent)
+		}
+		if dir == "" {
+			dir = a.WT.SessionHome(parent)
 		}
 	}
-	rt := lifecycleRuntime(ctx)
-	createCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
-	defer cancel()
-	ref, err := a.NativeBackend.Create(createCtx, sessionbackend.CreateSpec{
-		Label:      strings.TrimSpace(label),
-		Dir:        dir,
-		Env:        rt.EnvPairs(),
-		LoginShell: true,
-	})
+	ref, err := a.createNativeSessionRef(ctx, label, dir)
 	if err != nil {
 		return "", err
 	}
@@ -224,63 +233,39 @@ func mergeNativeSessionRows(raw []byte, nativeRows []sessionbackend.SessionSumma
 }
 
 func (a *API) createNativeSession(ctx context.Context, label, dir string) (string, error) {
-	if a.NativeBackend == nil {
-		return "", fmt.Errorf("native terminal backend unavailable")
-	}
-	createCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
-	defer cancel()
-	ref, err := a.NativeBackend.Create(createCtx, sessionbackend.CreateSpec{
-		Label:      strings.TrimSpace(label),
-		Dir:        strings.TrimSpace(dir),
-		Env:        lifecycleRuntime(ctx).EnvPairs(),
-		LoginShell: true,
-	})
+	ref, err := a.createNativeSessionRef(ctx, label, dir)
 	if err != nil {
 		return "", err
+	}
+	rt := lifecycleRuntime(ctx)
+	meta := sessmeta.New(rt.HomeDir)
+	meta.DataDir = rt.DataDir
+	if err := meta.Put(sessmeta.Row{
+		Session: ref.SessionID, Label: ref.Label, InitialCwd: strings.TrimSpace(dir), CreatedBy: "new",
+		Backend: string(ref.Backend), HostInstanceID: ref.HostInstanceID,
+	}); err != nil {
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		defer cancel()
+		return "", errors.Join(err, a.NativeBackend.Close(cleanup, ref.SessionID))
 	}
 	return ref.SessionID, nil
 }
 
-func nativeKeyBytes(key string) ([]byte, bool) {
-	switch key {
-	case "Enter", "C-m":
-		return []byte("\r"), true
-	case "Escape":
-		return []byte("\x1b"), true
-	case "Tab":
-		return []byte("\t"), true
-	case "BTab":
-		return []byte("\x1b[Z"), true
-	case "BSpace":
-		return []byte{0x7f}, true
-	case "Space":
-		return []byte(" "), true
-	case "Up":
-		return []byte("\x1b[A"), true
-	case "Down":
-		return []byte("\x1b[B"), true
-	case "Right":
-		return []byte("\x1b[C"), true
-	case "Left":
-		return []byte("\x1b[D"), true
-	case "C-c":
-		return []byte{0x03}, true
-	case "C-d":
-		return []byte{0x04}, true
-	case "C-u":
-		return []byte{0x15}, true
-	default:
-		if len(key) == 1 {
-			return []byte(key), true
-		}
-		return nil, false
-	}
+func (a *API) createNativeSessionRef(ctx context.Context, label, dir string) (sessionbackend.SessionRef, error) {
+	createCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+	rt := lifecycleRuntime(createCtx)
+	return rt.CreateNativeSession(createCtx, a.NativeBackend, sessionbackend.CreateSpec{
+		Label:      strings.TrimSpace(label),
+		Dir:        strings.TrimSpace(dir),
+		LoginShell: true,
+	})
 }
 
 func (a *API) writeNativeKeys(c *gin.Context, name string, keys []string) {
 	var buf []byte
 	for _, k := range keys {
-		b, ok := nativeKeyBytes(k)
+		b, ok := sessionbackend.KeyBytes(k)
 		if !ok {
 			c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_KEY", "message": k}})
 			return

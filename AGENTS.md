@@ -250,10 +250,13 @@ Serving over LAN also means a secure context: `start.sh` turns on self-signed HT
 because microphone and clipboard access need it. Don't add a feature that silently degrades on
 plain HTTP without saying so.
 
-## tmux Is the Substrate
+## Session Terminal Ownership
 
-Sessions are real tmux sessions, and tmux has sharp edges the Go CLI already works around — match
-the existing helpers instead of shelling out fresh:
+New interactive terminals and peer-review pairs use the native `roami-term` host. Keep environment
+settings scoped to the new pane. Resume an existing runtime by its recorded identity and surface
+an unavailable native host as an error.
+
+The tmux compatibility paths use the existing Go CLI helpers:
 
 - **Target names are prefix-matched.** Always pass `-t "=" + name`. Without the `=`, a session
   named `dev-review` keeps `dev` looking alive forever.

@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -137,17 +138,24 @@ func (m *Manager) ConnectActive(ctx context.Context) (*Client, sessioncoord.Host
 }
 
 // Router builds a multi-host SessionBackend router containing the active host and any live draining hosts.
-func (m *Manager) Router(ctx context.Context, fallbackTmux sessionbackend.SessionBackend) (*sessionbackend.Router, error) {
+func (m *Manager) Router(ctx context.Context) (*sessionbackend.Router, error) {
 	active, ptr, err := m.ConnectActive(ctx)
 	if err != nil {
 		return nil, err
 	}
-	backends := map[string]sessionbackend.SessionBackend{
-		ptr.CurrentHost: active,
+	return m.router(ctx, active, ptr), nil
+}
+
+func (m *Manager) ExistingRouter(ctx context.Context) (*sessionbackend.Router, error) {
+	active, ptr, err := m.ConnectExisting(ctx)
+	if err != nil {
+		return nil, err
 	}
-	if fallbackTmux != nil {
-		backends["tmux"] = fallbackTmux
-	}
+	return m.router(ctx, active, ptr), nil
+}
+
+func (m *Manager) router(ctx context.Context, active *Client, ptr sessioncoord.HostPointer) *sessionbackend.Router {
+	backends := map[string]sessionbackend.SessionBackend{ptr.CurrentHost: active}
 	if coord, err := sessioncoord.Open(filepath.Join(m.instanceRoot, "session-host.db")); err == nil {
 		defer coord.Close()
 		if hosts, err := coord.ListHosts(); err == nil {
@@ -161,7 +169,7 @@ func (m *Manager) Router(ctx context.Context, fallbackTmux sessionbackend.Sessio
 			}
 		}
 	}
-	return sessionbackend.NewRouter(ptr.CurrentHost, backends), nil
+	return sessionbackend.NewRouter(ptr.CurrentHost, backends)
 }
 
 func (m *Manager) dialHost(ctx context.Context, coord *sessioncoord.DB, hostID string) (*Client, error) {
@@ -207,4 +215,27 @@ func (m *Manager) Close() {
 		_ = cli.CloseConn()
 		delete(m.clients, id)
 	}
+}
+
+// ResolveTerminalBinary finds the bundled host or the configured installation.
+func ResolveTerminalBinary(roamiBin string) string {
+	for _, key := range []string{"ROAMI_TERM_BIN", "ROAMI_SESSIOND_BIN"} {
+		if explicit := strings.TrimSpace(os.Getenv(key)); explicit != "" {
+			return explicit
+		}
+	}
+	binName := "roami-term"
+	if runtime.GOOS == "windows" {
+		binName = "roami-term.exe"
+	}
+	if roamiBin != "" {
+		sibling := filepath.Join(filepath.Dir(roamiBin), binName)
+		if _, err := os.Stat(sibling); err == nil {
+			return sibling
+		}
+	}
+	if found, err := exec.LookPath(binName); err == nil {
+		return found
+	}
+	return ""
 }

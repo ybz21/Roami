@@ -89,7 +89,7 @@ func (a *API) RaceCreate(c *gin.Context) {
 			r.Contestants = append(r.Contestants, ct)
 		}
 		// 选手会话叫 id，`<竞赛>-<字母>` 只是展示名
-		sess, err := a.newSession(ct.Label, b.Dir)
+		sess, err := a.createNativeSession(ctx, ct.Label, b.Dir)
 		if err != nil {
 			fail("session: " + err.Error())
 			continue

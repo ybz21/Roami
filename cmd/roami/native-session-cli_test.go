@@ -28,9 +28,7 @@ func TestNativeSessionCLIEndToEnd(t *testing.T) {
 		t.Fatalf("build roami-term: %v\n%s", err, out)
 	}
 
-	// Verify native PTY is the default on Unix without setting ROAMI_NATIVE_TERMINAL,
-	// while --backend tmux and ROAMI_NATIVE_TERMINAL=0 still fall back cleanly to tmux.
-	t.Setenv("ROAMI_NATIVE_TERMINAL", "")
+	t.Setenv("ROAMI_NATIVE_TERMINAL", "0") // The retired opt-out must have no effect.
 	t.Setenv("ROAMI_TERM_BIN", termBin)
 	home, data := filepath.Join(tmp, "home"), filepath.Join(tmp, "data")
 	t.Setenv("ROAMI_HOME", home)
@@ -59,19 +57,12 @@ func TestNativeSessionCLIEndToEnd(t *testing.T) {
 		return strings.TrimSpace(out.String()), strings.TrimSpace(errOut.String()), handled, code
 	}
 
-	// Explicit --backend tmux always stays on tmux (handled=false).
-	if _, _, handled, _ := run("new", "--backend", "tmux", "plain-tmux"); handled {
-		t.Fatalf("new --backend tmux should stay on tmux")
+	for _, command := range []string{"new", "fork"} {
+		if _, errOut, handled, code := run(command, "--backend", "tmux", "legacy"); !handled || code != 2 || !strings.Contains(errOut, "roami-term") {
+			t.Fatalf("%s --backend tmux did not fail: %v, %d, %s", command, handled, code, errOut)
+		}
 	}
 
-	// ROAMI_NATIVE_TERMINAL=0 opts out to tmux on Unix.
-	t.Setenv("ROAMI_NATIVE_TERMINAL", "0")
-	if _, _, handled, _ := run("new", "optout-tmux"); handled {
-		t.Fatalf("new with ROAMI_NATIVE_TERMINAL=0 should stay on tmux")
-	}
-	t.Setenv("ROAMI_NATIVE_TERMINAL", "")
-
-	// Default `new` (without --backend or env var) creates on roami-term.
 	out, errOut, handled, code := run("new", "--size", "100x30", "--detach", "cli-e2e", "--", "/bin/sh")
 	if !handled || code != 0 || out != "cli-e2e" {
 		t.Fatalf("default new failed: handled=%v code=%d out=%q err=%q", handled, code, out, errOut)
@@ -138,6 +129,49 @@ func TestNativeSessionCLIEndToEnd(t *testing.T) {
 	if !strings.Contains(captured, "CLI_NATIVE_OK") {
 		t.Fatalf("capture by label missing CLI_NATIVE_OK: %q", captured)
 	}
+
+	t.Run("send bracketed paste then enter", func(t *testing.T) {
+		const payload = "first line\nsecond line"
+		const fixture = `
+stty raw -echo min 0 time 20 || exit 1
+printf '\033[?2004hPASTE_READY\r\n'
+expected=$(printf '\033[200~%s\033[201~\r' "$1")
+received=$(dd bs=1 count="${#expected}" 2>/dev/null)
+if [ "$received" = "$expected" ]; then
+	printf 'PASTE_SUBMITTED\r\n'
+else
+	printf 'PASTE_MISMATCH\r\n'
+fi
+stty min 1 time 0
+IFS= read -r ignored
+`
+		const target = "cli-paste"
+		if _, errOut, handled, code := run("new", "--detach", target, "--", "/bin/sh", "-c", fixture, "fixture", payload); !handled || code != 0 {
+			t.Fatalf("new paste fixture failed: handled=%v code=%d err=%q", handled, code, errOut)
+		}
+		t.Cleanup(func() { _, _, _, _ = run("kill", target) })
+
+		waitForCapture := func(marker string) string {
+			t.Helper()
+			deadline := time.Now().Add(4 * time.Second)
+			for {
+				captured, _, _, _ := run("capture", target, "--lines", "20")
+				if strings.Contains(captured, marker) || strings.Contains(captured, "PASTE_MISMATCH") || time.Now().After(deadline) {
+					return captured
+				}
+				time.Sleep(50 * time.Millisecond)
+			}
+		}
+		if got := waitForCapture("PASTE_READY"); !strings.Contains(got, "PASTE_READY") {
+			t.Fatalf("paste fixture failed to start: %q", got)
+		}
+		if _, errOut, handled, code := run("send", target, payload); !handled || code != 0 {
+			t.Fatalf("send paste failed: handled=%v code=%d err=%q", handled, code, errOut)
+		}
+		if got := waitForCapture("PASTE_SUBMITTED"); !strings.Contains(got, "PASTE_SUBMITTED") {
+			t.Fatalf("expected a bracketed paste followed by Enter: %q", got)
+		}
+	})
 
 	// Window & pane subcommands: create named window `logs`, list, select, split with --right, pane ls, then close.
 	winID, errOut, handled, code := run("window", "new", "cli-e2e", "logs")
@@ -324,29 +358,7 @@ func checkNativeCLILogCap(t *testing.T, data, session string) {
 	t.Fatal("latest persisted output was not observed")
 }
 
-func TestNativeTerminalEnabledDefaultAndOptOut(t *testing.T) {
-	t.Setenv("ROAMI_NATIVE_TERMINAL", "")
-	if !nativeTerminalEnabled() {
-		t.Fatal("nativeTerminalEnabled() should default to true")
-	}
-	for _, off := range []string{"0", "false", "OFF", " False "} {
-		t.Setenv("ROAMI_NATIVE_TERMINAL", off)
-		if nativeTerminalEnabled() {
-			t.Fatalf("nativeTerminalEnabled() should be false for %q", off)
-		}
-	}
-	for _, on := range []string{"1", "true", "on"} {
-		t.Setenv("ROAMI_NATIVE_TERMINAL", on)
-		if !nativeTerminalEnabled() {
-			t.Fatalf("nativeTerminalEnabled() should be true for %q", on)
-		}
-	}
-}
-
-func TestDefaultNewFallsBackToTmuxWhenTermBinMissingOnUnix(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("unix fallback test")
-	}
+func TestNewFailsWhenNativeHostIsUnavailable(t *testing.T) {
 	tmp := t.TempDir()
 	t.Setenv("ROAMI_NATIVE_TERMINAL", "")
 	t.Setenv("ROAMI_TERM_BIN", "")
@@ -354,11 +366,13 @@ func TestDefaultNewFallsBackToTmuxWhenTermBinMissingOnUnix(t *testing.T) {
 	t.Setenv("PATH", tmp)
 	t.Setenv("ROAMI_HOME", filepath.Join(tmp, "home"))
 	t.Setenv("ROAMI_DATA", filepath.Join(tmp, "data"))
+	t.Setenv("ROAMI_DATABASE_DIR", filepath.Join(tmp, "database"))
+	t.Setenv("ROAMI_BACKUP_DIR", filepath.Join(tmp, "backups"))
 
 	var out, errOut bytes.Buffer
 	handled, code := dispatchNativeSessionCLI("new", []string{"--detach", "fallback-demo"}, bytes.NewReader(nil), &out, &errOut)
-	if handled || code != 0 {
-		t.Fatalf("implicit default new without roami-term should fall back to tmux: handled=%v code=%d out=%q err=%q", handled, code, out.String(), errOut.String())
+	if !handled || code == 0 || !strings.Contains(errOut.String(), "native terminal host unavailable") {
+		t.Fatalf("default new without roami-term should fail: handled=%v code=%d out=%q err=%q", handled, code, out.String(), errOut.String())
 	}
 
 	out.Reset()

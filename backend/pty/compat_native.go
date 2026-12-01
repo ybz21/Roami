@@ -147,14 +147,25 @@ func HandlerWithNative(nativeBackend sessionbackend.SessionBackend) gin.HandlerF
 	}
 	return func(c *gin.Context) {
 		name := SanitizeSessionName(c.Param("name"))
-		obsCtx, cancel := context.WithTimeout(c.Request.Context(), 3*time.Second)
-		st, err := nativeBackend.Observe(obsCtx, name)
-		cancel()
-		if err != nil || st.Backend != sessionbackend.BackendNative {
-			Handler(c)
+		observe := func(id string) (sessionbackend.SessionState, error) {
+			ctx, cancel := context.WithTimeout(c.Request.Context(), 3*time.Second)
+			defer cancel()
+			return nativeBackend.Observe(ctx, id)
+		}
+		st, err := observe(name)
+		if err == nil && st.Backend == sessionbackend.BackendNative && st.Status == sessionbackend.StatusAlive {
+			serveNativeCompatWS(c, nativeBackend, name, st, "")
 			return
 		}
-		serveNativeCompatWS(c, nativeBackend, name, st)
+		if c.Query("restore") != "0" && c.Query("pane") == "" && !sessionExists(name) {
+			if revived, ok := reviveDormant(c.Request.Context(), name, nativeBackend); ok {
+				if st, err := observe(revived); err == nil && st.Backend == sessionbackend.BackendNative {
+					serveNativeCompatWS(c, nativeBackend, revived, st, name)
+					return
+				}
+			}
+		}
+		Handler(c)
 	}
 }
 
@@ -174,7 +185,7 @@ func (w *wsBinaryWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func serveNativeCompatWS(c *gin.Context, backend sessionbackend.SessionBackend, name string, initial sessionbackend.SessionState) {
+func serveNativeCompatWS(c *gin.Context, backend sessionbackend.SessionBackend, name string, initial sessionbackend.SessionState, revivedFrom string) {
 	authorization, ok := antigravityAuthorization(c, name)
 	if !ok {
 		return
@@ -184,6 +195,12 @@ func serveNativeCompatWS(c *gin.Context, backend sessionbackend.SessionBackend, 
 		return
 	}
 	defer conn.Close()
+	if revivedFrom != "" {
+		notice, _ := json.Marshal(map[string]string{"type": "revived", "from": revivedFrom, "to": name})
+		if err := conn.WriteMessage(websocket.TextMessage, notice); err != nil {
+			return
+		}
+	}
 
 	ctx, cancel := context.WithCancel(c.Request.Context())
 	defer cancel()

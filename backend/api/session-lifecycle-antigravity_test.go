@@ -32,7 +32,7 @@ func TestAntigravityLifecycleIsolated(t *testing.T) {
 	if _, err := exec.LookPath("tmux"); err != nil {
 		t.Skip("isolated Roami launcher requires tmux")
 	}
-	for _, native := range []bool{false, true} {
+	for _, native := range []bool{true} {
 		t.Run(fmt.Sprintf("native=%t", native), func(t *testing.T) {
 			root := os.Getenv("ROAMI_DATA")
 			a := New(ttmux.New("roami"), "", root, "")

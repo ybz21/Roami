@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -19,7 +18,8 @@ import (
 	"github.com/ybz21/Roami/backend/ttmux"
 	"github.com/ybz21/Roami/internal/gitcontext"
 	"github.com/ybz21/Roami/internal/id"
-	"github.com/ybz21/Roami/internal/session"
+	"github.com/ybz21/Roami/internal/sessionbackend"
+	"github.com/ybz21/Roami/internal/sessionipc"
 	life "github.com/ybz21/Roami/internal/sessionlifecycle"
 	"github.com/ybz21/Roami/internal/sessionreview"
 	"github.com/ybz21/Roami/internal/sessionstore"
@@ -54,12 +54,6 @@ func TestSessionReviewHarness(t *testing.T) {
 		args = args[1:]
 	}
 	args = args[1:]
-	if mode == "send" {
-		if err := session.Send(runtime.New(), nil, args, io.Discard); err != nil {
-			t.Fatal(err)
-		}
-		return
-	}
 	file := args[0]
 	if err := os.WriteFile(file+".prompt", []byte(args[1]), 0600); err != nil {
 		t.Fatal(err)
@@ -88,9 +82,7 @@ func TestSessionReviewHarness(t *testing.T) {
 			continue
 		}
 		_ = os.Remove(file + ".send")
-		exe, _ := os.Executable()
-		cmd := exec.Command(exe, append([]string{"-test.run=^TestSessionReviewHarness$", "--"}, send...)...)
-		cmd.Env = append(os.Environ(), "ROAMI_REVIEW_FIXTURE_MODE=send")
+		cmd := exec.Command(os.Getenv("ROAMI_REVIEW_FIXTURE_BIN"), append([]string{"session", "send"}, send...)...)
 		out, err := cmd.CombinedOutput()
 		result := "sent"
 		if err != nil {
@@ -117,19 +109,34 @@ func TestSessionReviewIsolatedE2E(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, launcher, instance, "env", "ROAMI_REVIEW_TEST_CHILD=1", os.Args[0], "-test.run=^TestSessionReviewIsolatedE2E$", "-test.v")
-		if out, err := cmd.CombinedOutput(); err != nil {
+		out, err := cmd.CombinedOutput()
+		if err != nil {
 			t.Fatalf("review fixture: %v\n%s", err, out)
 		}
+		t.Log(string(out))
 		return
+	}
+	rt := runtime.New()
+	fixture, repo := t.TempDir(), t.TempDir()
+	build := exec.Command("go", "build", "-buildvcs=false", "-o", fixture+string(os.PathSeparator), "./cmd/roami", "./cmd/roami-term")
+	build.Dir = "../.."
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build review fixture: %v\n%s", err, out)
+	}
+	bin := filepath.Join(fixture, "roami")
+	if err := os.WriteFile(rt.EnvFile, []byte("ROAMI_REVIEW_FIXTURE_BIN="+bin+"\n"), 0600); err != nil {
+		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 65*time.Second)
 	defer cancel()
-	rt := runtime.New()
-	if err := os.WriteFile(rt.EnvFile, []byte("ROAMI_REVIEW_FIXTURE_ENV=enabled\n"), 0600); err != nil {
+	manager := sessionipc.NewManager(rt.DataDir, filepath.Join(fixture, "roami-term"), os.Getenv("ROAMI_CONFIG"))
+	defer manager.Close()
+	host, err := manager.Router(ctx)
+	if err != nil {
 		t.Fatal(err)
 	}
 	handler := New(ttmux.New("roami"), "", rt.DataDir, "")
-	fixture, repo := t.TempDir(), t.TempDir()
+	handler.NativeBackend = host
 	git := func(args ...string) {
 		t.Helper()
 		cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
@@ -171,6 +178,12 @@ func TestSessionReviewIsolatedE2E(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	for _, endpoint := range []sessionreview.Endpoint{pair.Author, pair.Reviewer} {
+		if !isNativeIdentity(endpoint.Identity) || rt.HasSession(endpoint.Session) {
+			t.Fatalf("review endpoint is not native: %+v", endpoint)
+		}
+	}
+	t.Log("Both review panes were created on roami-term")
 	meta := sessmeta.New(rt.HomeDir)
 	meta.DataDir = rt.DataDir
 	if row, ok := meta.Get(pair.Reviewer.Session); !ok || row.Parent != pair.Author.Session || row.CreatedBy != "review" || row.Home != pair.Directory {
@@ -195,6 +208,23 @@ func TestSessionReviewIsolatedE2E(t *testing.T) {
 	}
 	await(reviewerFile+".prompt", "roami session send "+pair.Author.Session)
 
+	for _, ep := range []sessionreview.Endpoint{pair.Author, pair.Reviewer} {
+		window, err := host.NewWindow(ctx, ep.Session, sessionbackend.WindowSpec{Dir: pair.Directory, Exe: "/bin/sh"})
+		if err != nil || window.ActivePaneID == ep.Pane {
+			t.Fatalf("switch review window: %+v %v", window, err)
+		}
+		if err := host.SelectWindow(ctx, ep.Session, window.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var plan reviewPlan
+	if err := operation.Receipt("review-intent", &plan); err != nil {
+		t.Fatal(err)
+	}
+	recovered, _, err := handler.prepareReviewChild(ctx, rt, operation, plan, pair.Directory, pair.Reviewer.Agent, pair.Author.Identity)
+	if err != nil || recovered != pair.Reviewer {
+		t.Fatalf("recover review with an inactive bound pane: %+v %v", recovered, err)
+	}
 	sessions := map[string]string{pair.Author.Session: "author", pair.Reviewer.Session: "review"}
 	authors := map[string]bool{pair.Author.Session: true}
 	probes := map[string]idleReviewProbe{}
@@ -303,4 +333,5 @@ func TestSessionReviewIsolatedE2E(t *testing.T) {
 	resumed := drive("reviewing")
 	queue(reviewerFile, pair.Author.Session, fmt.Sprintf("[review.approved] r5 rev=%s Resumed version verified", resumed.Rounds[4].Version))
 	status(drive("approved"), time.Now(), "approved")
+	t.Log("Review request, findings, continuation and approval delivered through native panes")
 }

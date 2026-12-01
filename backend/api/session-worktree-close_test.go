@@ -294,6 +294,10 @@ type fakeNativeReviewBackend struct {
 	closed   []string
 }
 
+func (f *fakeNativeReviewBackend) Kind() sessionbackend.BackendKind {
+	return sessionbackend.BackendNative
+}
+
 func (f *fakeNativeReviewBackend) Create(_ context.Context, spec sessionbackend.CreateSpec) (sessionbackend.SessionRef, error) {
 	if f.sessions == nil {
 		f.sessions = map[string]sessionbackend.SessionState{}
@@ -406,7 +410,7 @@ func TestLifecycleNativeReviewEndpointAndCancelCleanup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reviewerEp, o, err := a.prepareReviewChild(ctx, rt, o, plan, ws.Path, "claude", true)
+	reviewerEp, o, err := a.prepareReviewChild(ctx, rt, o, plan, ws.Path, "claude", sess.Identity)
 	if err != nil {
 		t.Fatalf("prepareReviewChild failed: %v", err)
 	}

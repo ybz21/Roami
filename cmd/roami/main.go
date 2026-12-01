@@ -197,7 +197,7 @@ func main() {
 			}
 		}
 		cfg.NodeClient = cl
-		nativeBackend, stopNative := maybeConnectNativeTerminal(bin, dataDir())
+		nativeBackend, stopNative := connectNativeTerminal(bin, dataDir())
 		cfg.NativeSessionBackend = nativeBackend
 		defer stopNative()
 		stopAgent, err = startAgentSupervisor()

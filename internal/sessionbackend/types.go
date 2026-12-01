@@ -76,7 +76,7 @@ type SessionRef struct {
 type PaneProcess struct {
 	PaneID    string `json:"paneId"`
 	PID       int    `json:"pid"`
-	ProcessID string `json:"processIdentity"`
+	ProcessID string `json:"processIdentity,omitempty"`
 }
 
 // SessionState distinguishes confirmed liveness, confirmed exit, and uncertain observation.

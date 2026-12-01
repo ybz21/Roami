@@ -124,56 +124,49 @@ wait "$publisher"
 [[ "$(query "SELECT COUNT(*) FROM sessions WHERE id='old-stale'")" == 1 ]]
 echo "PASS: receipt publication and ledger apply excluded each other"
 
-export DORMANT_TMUX_BIN="$TMUX_BIN" DORMANT_ROAMI_BIN="$binary"
-mkdir "$root/adopted-home"
+export DORMANT_TMUX_BIN="$TMUX_BIN"
 printf 'storage:\n  terminal_log_max_file_mib: 1\n' >"$root/config.yaml"
-cat > "$root/delayed-tmux" <<'TMUX'
-#!/usr/bin/env bash
-set -euo pipefail
-if [[ "$1" == new-session ]]; then
-    touch "$ROAMI_DORMANT_TEST_ROOT/reviving"
-    for ((attempt=0; attempt<200; attempt++)); do
-        [[ ! -f "$ROAMI_DORMANT_TEST_ROOT/release" ]] || break
-        sleep 0.05
-    done
-    [[ -f "$ROAMI_DORMANT_TEST_ROOT/release" ]]
-    created="$("$DORMANT_TMUX_BIN" "$@")"
-    tmux_id="${created%%$'\t'*}"
-    name="$("$DORMANT_TMUX_BIN" display-message -t "$tmux_id:" -p '#{session_name}')"
-    "$DORMANT_ROAMI_BIN" session db set-home "$name" "$ROAMI_DORMANT_TEST_ROOT/adopted-home"
-    "$DORMANT_ROAMI_BIN" session ls --backend tmux --json >/dev/null
-    printf '%s\n' "$created"
-    exit
-fi
-exec "$DORMANT_TMUX_BIN" "$@"
-TMUX
-chmod +x "$root/delayed-tmux"
-TMUX_BIN="$root/delayed-tmux" "$binary" session db revive old-keep --json >"$root/first.json" &
+locks="$db.lifecycle-locks"
+mkdir -p "$locks"
+workspace_lock="$(printf 'workspace:%s' "$root/old-home" | sha256sum | cut -d ' ' -f 1)"
+maintenance_lock="$(printf '%s' dormant-maintenance | sha256sum | cut -d ' ' -f 1)"
+exec {workspace_fd}>"$locks/$workspace_lock"
+flock -x "$workspace_fd"
+(
+    exec {workspace_fd}>&-
+    "$binary" session db revive old-keep --json >"$root/first.json"
+) &
 first=$!
-for ((attempt=0; attempt<100; attempt++)); do
-    [[ ! -f "$root/reviving" ]] || break
+for ((attempt=0; attempt<200; attempt++)); do
+    if ! flock -x -n "$locks/$maintenance_lock" true; then break; fi
     sleep 0.05
 done
-[[ -f "$root/reviving" ]]
+if flock -x -n "$locks/$maintenance_lock" true; then
+    echo 'FAIL: revival did not acquire its maintenance lock' >&2
+    exit 1
+fi
 if prune --apply "$confirmation" >"$root/blocked.log" 2>&1; then
     echo 'FAIL: prune succeeded during revival' >&2
     exit 1
 fi
 rg -q '无法锁定休眠台账' "$root/blocked.log"
-"$binary" session db revive old-keep --json >"$root/second.json" &
+(
+    exec {workspace_fd}>&-
+    "$binary" session db revive old-keep --json >"$root/second.json"
+) &
 second=$!
-touch "$root/release"
+flock -u "$workspace_fd"
+exec {workspace_fd}>&-
 wait "$first" "$second"
 first_id="$(jget 'd["session"]' <"$root/first.json")"
 [[ "$(jget 'd["session"]' <"$root/second.json")" == "$first_id" ]]
 [[ "$(jget 'd["reused"]' <"$root/second.json")" == True ]]
-[[ "$(query "SELECT COUNT(*) FROM sessions WHERE restored_from='old-keep' AND created_by='revive' AND tmux_id<>''")" == 1 ]]
-[[ "$(query "SELECT home_dir FROM sessions WHERE restored_from='old-keep'")" == "$root/adopted-home" ]]
+[[ "$(query "SELECT COUNT(*) FROM sessions WHERE restored_from='old-keep' AND created_by='revive' AND backend='native' AND host_instance_id<>'' AND COALESCE(tmux_id,'')=''")" == 1 ]]
+[[ "$(query "SELECT home_dir FROM sessions WHERE restored_from='old-keep'")" == "$root/old-home" ]]
 [[ "$(query "SELECT initial_cwd FROM sessions WHERE restored_from='old-keep'")" == "$root/old-home" ]]
-echo "PASS: revival kept the home pinned by the concurrent writer"
+echo "PASS: prune blocked during recovery; concurrent recovery reused one native session"
 rmdir "$root/old-home"
 [[ "$("$binary" session db revive old-keep --json | jget 'd["session"]')" == "$first_id" ]]
-echo "PASS: prune blocked during recovery; concurrent and repeated recovery reused one session"
 
 log="$root/logs/$first_id.log"
 "$binary" session send "$first_id" 'head -c 1179648 /dev/zero | tr "\000" x; printf "\n%s%s\n" ROAMI_REVIVED _LOG_BOUND' >/dev/null
