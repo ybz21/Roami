@@ -24,19 +24,19 @@ var (
 )
 
 // nativeScrollBytes 把一条滚动消息翻成该写给应用的输入。
-// 原生会话没有 tmux copy-mode，备用屏应用只能靠自己的按键/鼠标处理滚动：
+// 备用屏应用用按键或鼠标处理滚动。
 //   - 开了鼠标上报（Claude、vim 等）：合成滚轮序列，一格一条；
 //   - 没开（Codex、agy、less 等）：滚轮字节会被当普通输入吃掉，改发翻页键。
 //
 // 「回到底部」同理：有鼠标喂一串向下滚轮，没鼠标连发翻页键。
-// 普通屏由前端滚本地 xterm 缓冲，不会走到这里。翻页键按 tmux 那条路的节奏限流：
+// 普通屏由前端滚本地 xterm 缓冲。备用屏的翻页键按方向限流。
 // 一次滑动会连发几十条消息，不限流会一划飞出去几十屏。
 func nativeScrollBytes(m sessionbackend.TerminalMode, dir string, lines int, page *wheelState) ([]byte, bool) {
 	if !m.AltScreen {
 		return nil, false
 	}
 	if dir == "bottom" {
-		// 回到底部：开了鼠标上报就多喂些向下滚轮（同 tmux 的 200 格）；
+		// 回到底部：开了鼠标上报就多喂些向下滚轮；
 		// 没开鼠标只能翻页，翻一段够用的距离（应用没有统一的「跳到末尾」键）。
 		if !m.MouseOn {
 			return bytes.Repeat([]byte("\x1b[6~"), 10), true
@@ -138,15 +138,14 @@ func NotifyNativeLayout(sessionID, activePaneID string) {
 	}
 }
 
-// HandlerWithNative serves /api/term/:name, transparently bridging native roami-term
-// sessions using the legacy xterm.js wire protocol (raw binary VT bytes + JSON control frames)
-// while delegating tmux sessions to the existing Handler unchanged.
+// HandlerWithNative serves native terminal streams over the browser's terminal protocol.
 func HandlerWithNative(nativeBackend sessionbackend.SessionBackend) gin.HandlerFunc {
-	if nativeBackend == nil {
-		return Handler
-	}
 	return func(c *gin.Context) {
 		name := SanitizeSessionName(c.Param("name"))
+		if nativeBackend == nil {
+			closeTerminalAttach(c, name, websocket.CloseTryAgainLater)
+			return
+		}
 		observe := func(id string) (sessionbackend.SessionState, error) {
 			ctx, cancel := context.WithTimeout(c.Request.Context(), 3*time.Second)
 			defer cancel()
@@ -157,16 +156,41 @@ func HandlerWithNative(nativeBackend sessionbackend.SessionBackend) gin.HandlerF
 			serveNativeCompatWS(c, nativeBackend, name, st, "")
 			return
 		}
-		if c.Query("restore") != "0" && c.Query("pane") == "" && !sessionExists(name) {
+		if (err != nil && !errors.Is(err, sessionbackend.ErrSessionNotFound)) ||
+			(err == nil && st.Status == sessionbackend.StatusUnknown) {
+			closeTerminalAttach(c, name, websocket.CloseTryAgainLater)
+			return
+		}
+		if c.Query("restore") != "0" && c.Query("pane") == "" {
 			if revived, ok := reviveDormant(c.Request.Context(), name, nativeBackend); ok {
-				if st, err := observe(revived); err == nil && st.Backend == sessionbackend.BackendNative {
+				st, err := observe(revived)
+				if err == nil && st.Backend == sessionbackend.BackendNative && st.Status == sessionbackend.StatusAlive {
 					serveNativeCompatWS(c, nativeBackend, revived, st, name)
 					return
 				}
+				closeTerminalAttach(c, name, websocket.CloseTryAgainLater)
+				return
 			}
 		}
-		Handler(c)
+		closeTerminalAttach(c, name, closeSessionGone)
 	}
+}
+
+func closeTerminalAttach(c *gin.Context, name string, code int) {
+	if _, ok := antigravityAuthorization(c, name); !ok {
+		return
+	}
+	conn, err := upgrader.Upgrade(c.Writer, c.Request, nil)
+	if err != nil {
+		return
+	}
+	defer conn.Close()
+	reason := "terminal host unavailable"
+	if code == closeSessionGone {
+		reason = "session gone"
+		_ = conn.WriteMessage(websocket.TextMessage, []byte("\r\n[会话已不存在: "+name+"]\r\n"))
+	}
+	_ = conn.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(code, reason))
 }
 
 type wsBinaryWriter struct {
