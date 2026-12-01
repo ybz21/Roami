@@ -1,7 +1,7 @@
 # Web UI 验收清单（Chrome CLI / 手机 ADB）
 
 前端改动**不能只靠肉眼和 typecheck 收工**——Roami 的坑大多在真实浏览器里才现形：层叠上下文、
-触摸事件命中、软键盘、tmux attach 尺寸。本清单给出一套可复现的跑法：桌面走 `chrome` CLI 或
+触摸事件命中、软键盘和原生终端尺寸。本清单给出一套可复现的跑法：桌面走 `chrome` CLI 或
 CDP，手机走 adb + 手机 Chrome 的 DevTools（同一套 CDP 脚本两端复用）。
 
 > 已经踩过的真事：xterm 的透明画布层（`.xterm-link-layer`）带正 z-index，会「逃」出 `position:
@@ -64,16 +64,15 @@ chrome goto https://127.0.0.1:13579/ && chrome eval "document.title"
 ## 1.5 「花屏」先分类，再动手
 
 终端花屏有两类，长得一样但修法相反。**别靠截图猜**，用 `__roamTermDiag(true)` 把 xterm 的可视区
-缓冲 dump 出来，跟 `tmux capture-pane -p -t <会话>` 一比：
+缓冲导出来，跟 `roami session capture <会话稳定 ID> --lines 80` 的结果比较：
 
-| 缓冲 vs tmux | 说明 | 修法 |
+| 缓冲与宿主捕获结果 | 说明 | 修法 |
 |---|---|---|
 | **一致**，但屏幕看着不对 | 本地画错了：WebGL 纹理图集/画布坏了（切后台被回收 GPU、dpr 变化） | 重建渲染器（`rebuildRenderer`）；实在不行整机重建（工具条「重连」） |
-| **不一致** | 内容本身就是坏的：socket 半死、tmux 没重画、TUI 重排留垃圾 | 整链路重同步：关 socket 重连（新 tmux 客户端＝整屏重画）+ 抖尺寸双 SIGWINCH（工具条「重绘」） |
+| **不一致** | 浏览器落后于宿主输出，或 TUI 重排后留下旧内容 | 用工具条重连并重绘，重新读取原生终端的屏幕状态 |
 
-对应的自愈已内置在 `Terminal.tsx`：回前台离开 >1.5s 重建渲染器，>10s 再叠一层关 socket 重连 +
-强制抖动。验证方法：记下 `pgrep -f 'tmux attach -t <会话>'` 的 PID，切后台 30s 再回来，PID 变了
-就说明重新 attach 过。
+检查自动恢复时，记录当前会话稳定 ID。切到后台 30 秒后返回，确认 WebSocket 重新连接，并检查
+浏览器屏幕和同一会话的宿主捕获结果是否一致。
 
 ## 2. 清单
 
@@ -144,11 +143,13 @@ console.assert(b1.top < b0.top, '聊天区滑不动')
 ## 4. 造测试数据（别拿用户的会话做实验）
 
 ```bash
-# 独立会话 + 真实转录：起一个 claude（不发消息=不花钱），再把一份历史 jsonl 拷进它的 project 目录
-tmux new-session -d -s roami-uitest -x 200 -y 45 -c /tmp/uitest 'claude'
-cp <某个较小的>.jsonl ~/.claude/projects/-tmp-uitest/aaaa1111-....jsonl
+instance=$(mktemp -d)
+mkdir -p "$instance/work" "$instance/claude"
+ROAMI_TEST_NATIVE_ONLY=1 CLAUDE_CONFIG_DIR="$instance/claude" \
+  scripts/dev/isolated-roami.sh "$instance" \
+  roami session new --label roami-uitest --dir "$instance/work" --size 200x45 --json -- claude
 ```
 
-- 转录别拿几十 MB 的大文件，前端一次性拉全量会把手机拖死（那是测试数据问题，不是 bug）。
+- 同一隔离目录下启动测试 Web 服务，并使用建立在该测试目录中的小型转录夹具。
 - 要真选择框：在测试会话里发 `/model`，那就是一个标准的 Claude Code 选择框。
-- 收尾：`tmux kill-session -t roami-uitest`，删掉拷进去的 jsonl。
+- 收尾用 `scripts/dev/isolated-roami.sh "$instance" --stop`。
