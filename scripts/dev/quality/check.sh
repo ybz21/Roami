@@ -42,6 +42,10 @@ bash scripts/dev/selftest/retired-session-entries.sh
 bash scripts/dev/selftest/python-check-scope.sh
 node --test scripts/dev/selftest/python-check-plan.test.mjs
 
+section "Architecture boundary audit"
+python3 scripts/dev/quality/arch-boundary-audit.py
+python3 scripts/dev/quality/arch-boundary-audit-test.py
+
 section "Shell syntax"
 shell_files="$(git ls-files '*.sh' 'scripts/*.sh')"
 if [ -n "$shell_files" ]; then
@@ -106,6 +110,9 @@ fi
 (cd frontend && npm run typecheck)
 
 if [ "$MODE" != quick ]; then
+  section "Frontend tests"
+  (cd frontend && npx vitest run)
+
   section "Frontend build"
   (cd frontend && npm run build)
 fi
