@@ -81,6 +81,13 @@ it.each(['', 'stream-b'])('clears and revalidates when pagination returns file %
   expect(api.mock.calls[2][1]).toContain('offset=0')
 })
 
+it('shows a permissions hint when the transcript cannot be read', async () => {
+  api.mockReset().mockRejectedValue(new Error('ANTIGRAVITY_TRANSCRIPT_PERMISSIONS'))
+  render(<AntigravityChat name="agy-sess" identity="linux:42:99" active />, { wrapper: Wrapper })
+  expect(await screen.findByText(/请检查节点上 ~\/.gemini/)).toBeTruthy()
+  expect(screen.queryByText('暂无对话记录。')).toBeNull()
+})
+
 it('renders interactive AntigravityChat with paired tool calls, model status, and composer send', async () => {
   const onSend = vi.fn().mockResolvedValue(undefined)
   api.mockReset().mockResolvedValue({

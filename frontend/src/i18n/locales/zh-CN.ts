@@ -2454,6 +2454,7 @@ const zhCN = {
   'chat.switchToTerminal': '切换到原生终端',
   'chat.switchToRendered': '切换到 {name} 对话',
   'chat.antigravityHistoryUnavailable': '暂时无法读取对话历史。可切回终端继续。',
+  'chat.antigravityHistoryPermissions': '无法读取对话历史。请检查节点上 ~/.gemini 及其对话目录的所有者和写入权限。',
   'chat.antigravityTerminalOnly': 'Antigravity 仅支持终端视图。',
   'chat.switchToClaude': '切换到 Claude Code 对话界面',
   'chat.switchToCodex': '切换到 Codex 对话界面',

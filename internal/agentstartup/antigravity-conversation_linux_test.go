@@ -3,6 +3,8 @@
 package agentstartup
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -42,6 +44,19 @@ func TestOpenAntigravityTranscriptRejectsUnsafePaths(t *testing.T) {
 	}
 	transcript := filepath.Join(logs, "transcript.jsonl")
 	if err := os.WriteFile(transcript, []byte("{}\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	gemini := filepath.Join(binding.Home, ".gemini")
+	if err := os.Chmod(gemini, 0775); err != nil {
+		t.Fatal(err)
+	}
+	if file, err := OpenAntigravityTranscript(binding); !errors.Is(err, fs.ErrPermission) {
+		if file != nil {
+			_ = file.Close()
+		}
+		t.Fatalf("group-writable .gemini: got %v, want permission error", err)
+	}
+	if err := os.Chmod(gemini, 0755); err != nil {
 		t.Fatal(err)
 	}
 	file, err := OpenAntigravityTranscript(binding)
