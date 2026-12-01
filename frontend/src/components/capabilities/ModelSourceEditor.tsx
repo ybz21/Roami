@@ -38,7 +38,8 @@ const sourceKeyPattern = /^[A-Za-z0-9-]{1,160}$/
 const maxSourceHeaders = 16
 const normalizeURL = (value: string) => value.trim().replace(/\/+$/, '')
 const sourceName = (source: ModelSource) => {
-  if (source.name.trim()) return source.name.trim()
+  const name = source.name.trim() || source.sourceKey
+  if (name) return name
   try { return new URL(source.baseUrl).host } catch { return source.baseUrl }
 }
 function parseSourceURL(value: string) {
@@ -67,6 +68,7 @@ export default function ModelSourceEditor({ draft, onChange, catalog, busy, erro
   const key = connectionKey(source, draft.headerRows)
   const normalizedURL = normalizeURL(source.baseUrl)
   const sourceKey = source.sourceKey ?? (existing ? existing.sourceKey ?? existing.id : '')
+  const name = source.name.trim() || sourceKey
   const sourceKeyError = !sourceKey ? 'hub.sourceKey.required' : !sourceKeyPattern.test(sourceKey) ? 'hub.sourceKey.invalid' : catalog.sources.some(row => row.id !== source.id && (row.sourceKey || row.id) === sourceKey) ? 'hub.sourceKey.inUse' : ''
   const url = parseSourceURL(normalizedURL)
   const urlError = !!normalizedURL && !url
@@ -95,6 +97,10 @@ export default function ModelSourceEditor({ draft, onChange, catalog, busy, erro
     if (!connectionOnly && connectionKey(updated, draft.headerRows) !== key) { request.current?.abort(); patch({ source: updated, directory: null, selected: [], fetchRequested: false }) }
     else patch({ source: updated })
   }
+  const updateSourceKey = (value: string) => {
+    const followsKey = !source.name.trim() || source.name === sourceKey
+    updateSource({ sourceKey: value, name: followsKey ? value : source.name })
+  }
   const updateHeaders = (headerRows: HeaderRow[]) => {
     if (connectionOnly) patch({ headerRows })
     else patch({ headerRows, directory: null, selected: [], fetchRequested: false })
@@ -114,7 +120,7 @@ export default function ModelSourceEditor({ draft, onChange, catalog, busy, erro
   const removed = new Set((draft.removed || []).filter(value => added.has(value) && !manual.includes(value)))
   const removedCount = attached.filter(model => removed.has(model.candidates[0].model)).length
   const sourceConflict = !!existing && (connectionKey(existing) !== connectionKey(draft.original) || existing.name !== draft.original.name || existing.sourceKey !== draft.original.sourceKey)
-  const changedConnection = !!existing && (connectionKey({ ...existing, apiKey: '' }) !== key || source.name.trim() !== existing.name || sourceKey !== (existing.sourceKey || existing.id))
+  const changedConnection = !!existing && (connectionKey({ ...existing, apiKey: '' }) !== key || name !== existing.name || sourceKey !== (existing.sourceKey || existing.id))
   const overLimit = catalog.models.length - removedCount + additions.length > 1000
   const managing = !existing || !!draft.managing
   const removesModels = !connectionOnly && removedCount > 0
@@ -148,7 +154,7 @@ export default function ModelSourceEditor({ draft, onChange, catalog, busy, erro
     const abort = new AbortController(); request.current = abort
     setLoading(true); setReadError(''); if (existing) patch({ managing: true })
     try {
-      const { data } = await api('POST', '/agent/model-gateway/catalog/discover', { revision: catalog.revision, source: { ...source, sourceKey, baseUrl: normalizedURL, headers: draft.headerRows === undefined ? undefined : pendingHeaders } }, { signal: abort.signal })
+      const { data } = await api('POST', '/agent/model-gateway/catalog/discover', { revision: catalog.revision, source: { ...source, sourceKey, name, baseUrl: normalizedURL, headers: draft.headerRows === undefined ? undefined : pendingHeaders } }, { signal: abort.signal })
       if (!abort.signal.aborted) {
         const directoryNames = Object.fromEntries((data.details || []).map((row: { id: string; name?: string }) => [row.id, row.name || '']))
         onChange({ ...current.current, directory: data.models, directoryNames, managing: true, editing: false, fetchRequested: false, selected: current.current.selected.filter(value => data.models.includes(value)) })
@@ -162,7 +168,7 @@ export default function ModelSourceEditor({ draft, onChange, catalog, busy, erro
   }, [draft.fetchRequested, canRead, busy])
   const save = async () => {
     if (!canSave) return
-    const nextSource = existing && !connectionOnly ? {...existing,apiKey:''} : { ...source, sourceKey, name: sourceName(source), baseUrl: normalizedURL, headers: draft.headerRows === undefined ? undefined : pendingHeaders }
+    const nextSource = existing && !connectionOnly ? {...existing,apiKey:''} : { ...source, sourceKey, name, baseUrl: normalizedURL, headers: draft.headerRows === undefined ? undefined : pendingHeaders }
     const nextModels = connectionOnly ? catalog.models.map(model => !model.aggregate && model.candidates[0].sourceId === source.id ? {...model,protocol:source.protocol} : model) : catalog.models.filter(model => model.aggregate || model.candidates[0].sourceId !== source.id || !removed.has(model.candidates[0].model)).map(model => !model.aggregate && model.candidates[0].sourceId === source.id ? { ...model, protocol: source.protocol } : model)
     for (const model of connectionOnly ? [] : additions) nextModels.push({ id: globalThis.crypto?.randomUUID?.() || 'model-' + Math.random().toString(36).slice(2), name: model, protocol: source.protocol, strategy: 'fixed', candidates: [{ sourceId: source.id, model }] })
     if (await onSave({ ...catalog, sources: existing ? catalog.sources.map(row => row.id === source.id ? nextSource : row) : [...catalog.sources, nextSource], models: nextModels })) { message.success(t('agent.models.saved')); if (!existing) onBack() }
@@ -180,14 +186,14 @@ export default function ModelSourceEditor({ draft, onChange, catalog, busy, erro
       {error && <Alert type="error" role="alert" message={t(error)} action={<Button onClick={retry}>{t('capabilities.models.reread')}</Button>} />}
       <section className="tt-model-source-connection" aria-label={t('hub.source')}>
         {draft.editing && <label className="agent-settings-field">
-          {t('hub.directory.sourceName')}
-          <Input aria-label={t('hub.name')} value={source.name} maxLength={100} placeholder={source.pluginSourceId ? undefined : t('hub.directory.autoName')} onChange={event => updateSource({ name: event.target.value })} />
-        </label>}
-        {draft.editing && <label className="agent-settings-field">
           {t('hub.sourceKey.label')}
-          <Input aria-label={t('hub.sourceKey.label')} required disabled={loading || busy} value={sourceKey} maxLength={160} autoCapitalize="none" spellCheck={false} aria-describedby={sourceKeyError ? sourceKeyHintId + ' ' + sourceKeyErrorId : sourceKeyHintId} status={sourceKeyError ? 'error' : undefined} onChange={event => updateSource({ sourceKey: event.target.value })} />
+          <Input aria-label={t('hub.sourceKey.label')} required disabled={loading || busy} value={sourceKey} maxLength={160} autoCapitalize="none" spellCheck={false} aria-describedby={sourceKeyError ? sourceKeyHintId + ' ' + sourceKeyErrorId : sourceKeyHintId} status={sourceKeyError ? 'error' : undefined} onChange={event => updateSourceKey(event.target.value)} />
           <span className="agent-settings-hint" id={sourceKeyHintId}>{t('hub.sourceKey.hint')}</span>
           {sourceKeyError && <span className="tt-model-source-warning" id={sourceKeyErrorId} role="alert">{t(sourceKeyError)}</span>}
+        </label>}
+        {draft.editing && <label className="agent-settings-field">
+          {t('hub.directory.sourceName')}
+          <Input aria-label={t('hub.name')} value={source.name} maxLength={160} placeholder={t('hub.directory.autoName')} onChange={event => updateSource({ name: event.target.value })} />
         </label>}
         {draft.editing && !source.pluginSourceId && <>
           {canChangeConnector && <label className="agent-settings-field">{t('modelInteraction.sourceType')}<Select virtual={false} aria-label={t('modelInteraction.sourceType')} value={source.connector || 'api'} options={[{ value: 'api', label: t('modelInteraction.sourceType.api') }, { value: 'openrouter-free', label: t('hub.openRouter.name') }]} onChange={value => updateSource(value === 'openrouter-free' ? openRouterConnection : { connector: undefined })} /></label>}

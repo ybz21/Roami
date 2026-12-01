@@ -77,6 +77,10 @@ export default function AgentModelPicker({ models, disabled, node, openRequest =
     const row = models.modelDetails?.[id]
     return row ? directoryModelId(row) : id.replace(/^gateway:/, '')
   }
+  const visibleCallId = (id: string) => {
+    const value = callId(id)
+    return models.modelKinds?.[id] === 'aggregate' || displayName(id) === value ? '' : value
+  }
   const kindLabel = (id: string) => t('agent.models.kind.' + (models.modelKinds?.[id] || 'unknown'))
   const names = [...new Set([selectedModel, ...models.models].filter(Boolean))].filter(name => [name, displayName(name), callId(name), models.modelDetails?.[name]?.name, models.modelDetails?.[name]?.sourceName].some(value => value?.toLowerCase().includes(query.trim().toLowerCase()))).sort((a, b) => Number(models.modelKinds?.[b] === 'aggregate') - Number(models.modelKinds?.[a] === 'aggregate'))
   const title = t(open === 'reasoning' ? 'agent.reasoning.title' : 'agent.composer.model')
@@ -103,10 +107,10 @@ export default function AgentModelPicker({ models, disabled, node, openRequest =
     {open === 'model' && models.loading && <div className="agent-model-picker-loading" role="status" aria-label={t('common.loading')}><Spin size="small" /></div>}
     <div ref={choices} className="agent-model-picker-list" role={open === 'model' ? 'listbox' : 'menu'} aria-label={title} onKeyDown={move}>
       {open === 'model' ? <>
-        {names.map(name => <button type="button" role="option" aria-selected={name === selectedModel} aria-label={displayName(name)} aria-describedby={optionPrefix + encodeURIComponent(name) + '-facts ' + optionPrefix + encodeURIComponent(name) + '-kind'} aria-description={displayName(name) !== callId(name) ? [kindLabel(name), t('modelIdentity.callId', { model: callId(name) })].join(', ') : kindLabel(name)} key={name} disabled={models.busy || !role} onClick={() => chooseModel(name)}>
+        {names.map(name => <button type="button" role="option" aria-selected={name === selectedModel} aria-label={displayName(name)} aria-describedby={optionPrefix + encodeURIComponent(name) + '-facts ' + optionPrefix + encodeURIComponent(name) + '-kind'} aria-description={visibleCallId(name) ? [kindLabel(name), t('modelIdentity.callId', { model: visibleCallId(name) })].join(', ') : kindLabel(name)} key={name} disabled={models.busy || !role} onClick={() => chooseModel(name)}>
           <span className="agent-model-identity">
             <span>{displayName(name)}</span>
-            {models.modelDetails?.[name] && <small className="tt-model-option-facts">{[callId(name) !== displayName(name) && callId(name), models.modelDetails[name].sourceName].filter(Boolean).join(' · ')}</small>}
+            {models.modelDetails?.[name] && <small className="tt-model-option-facts">{[visibleCallId(name), models.modelDetails[name].sourceName].filter(Boolean).join(' · ')}</small>}
             <span id={optionPrefix + encodeURIComponent(name) + '-facts'}><ModelCapabilities model={models.modelDetails?.[name]} /></span>
           </span>
           <small id={optionPrefix + encodeURIComponent(name) + '-kind'} className="agent-model-kind">{kindLabel(name)}</small>

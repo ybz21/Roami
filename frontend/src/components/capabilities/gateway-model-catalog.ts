@@ -28,7 +28,7 @@ export const isSelectableGatewayModel = (row: ModelDirectoryEntry) =>
 export const directoryModelId = (row: ModelDirectoryEntry) => gatewayRequestModelId(row, row.gatewayModelId)
 
 export function directoryModelTitle(row: ModelDirectoryEntry): string {
-  if (row.kind === 'aggregate') return directoryModelId(row)
+  if (row.kind === 'aggregate') return row.name || directoryModelId(row)
   const [candidate] = row.candidates || []
   if (row.candidates?.length !== 1) return row.gatewayAlias || row.name || directoryModelId(row)
   if (row.qualifiedModelId) return row.qualifiedModelId

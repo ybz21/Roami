@@ -183,12 +183,18 @@ it('requires a unique source key made of letters, numbers and hyphens', async ()
   expect(screen.getByText('hub.sourceKey.inUse')).toBeTruthy()
   expect(save.disabled).toBe(true)
   fireEvent.change(sourceKey, { target: { value: 'Blade-01' } })
+  const name = screen.getByLabelText<HTMLInputElement>('hub.name')
+  expect(name.required).toBe(false)
+  expect(name.value).toBe('Blade-01')
+  fireEvent.change(name, { target: { value: 'Blade team' } })
+  fireEvent.change(sourceKey, { target: { value: 'Blade-02' } })
+  expect(name.value).toBe('Blade team')
   expect(sourceKey.getAttribute('aria-describedby')).toBe(hint.id)
   expect(screen.getByText('hub.sourceKey.hint')).toBe(hint)
   expect(save.disabled).toBe(false)
   fireEvent.click(save)
   await waitFor(() => expect(api).toHaveBeenCalledWith('PUT', '/agent/model-gateway/catalog', expect.objectContaining({
-    sources: expect.arrayContaining([expect.objectContaining({ sourceKey: 'Blade-01' })]),
+    sources: expect.arrayContaining([expect.objectContaining({ sourceKey: 'Blade-02', name: 'Blade team' })]),
   })))
 })
 
@@ -196,9 +202,10 @@ it('saves a connection before any models are enabled', async () => {
   mount('catalog/source/new')
   fireEvent.change(await screen.findByLabelText('hub.sourceKey.label'), { target: { value: 'new-source' } })
   fireEvent.change(await screen.findByLabelText('agent.models.baseUrl'), { target: { value: 'https://separate-source.example.test/v1' } })
+  fireEvent.change(screen.getByLabelText('hub.name'), { target: { value: '' } })
   fireEvent.click(screen.getByRole('button', { name: 'agent.models.save' }))
   await waitFor(() => expect(api).toHaveBeenCalledWith('PUT', '/agent/model-gateway/catalog', expect.objectContaining({
-    sources: expect.arrayContaining([expect.objectContaining({ baseUrl: 'https://separate-source.example.test/v1' })]),
+    sources: expect.arrayContaining([expect.objectContaining({ name: 'new-source', baseUrl: 'https://separate-source.example.test/v1' })]),
     models: catalog.models,
   })))
   expect(vi.mocked(api).mock.calls.some(([, path]) => path.endsWith('/discover'))).toBe(false)
@@ -208,14 +215,14 @@ it('saves a LAN HTTP source and manual models without fetching the directory', a
   mount('catalog/source/new')
   fireEvent.change(await screen.findByLabelText('hub.sourceKey.label'), { target: { value: 'new-source' } })
   fireEvent.change(await screen.findByLabelText('agent.models.baseUrl'), { target: { value: 'http://192.168.120.56:3425/v1' } })
-  expect(screen.getByRole('region', { name: 'hub.source' }).querySelector('input')).toBe(screen.getByLabelText('hub.name'))
+  expect(screen.getByRole('region', { name: 'hub.source' }).querySelector('input')).toBe(screen.getByLabelText('hub.sourceKey.label'))
   expect(screen.getByRole('combobox', { name: 'capabilities.models.protocol' }).closest('details')).toBeNull()
   fireEvent.change(screen.getByLabelText('modelIdentity.providerKey'), { target: { value: 'test-key' } })
   fireEvent.click(screen.getByRole('button', { name: 'hub.directory.manual' }))
   fireEvent.change(screen.getByLabelText('hub.directory.manual'), { target: { value: 'first-model\nsecond-model\nfirst-model\n' } })
   fireEvent.click(screen.getByRole('button', { name: 'hub.directory.saveModels' }))
   await waitFor(() => expect(api).toHaveBeenCalledWith('PUT', '/agent/model-gateway/catalog', expect.objectContaining({
-    sources: expect.arrayContaining([expect.objectContaining({ name: '192.168.120.56:3425', baseUrl: 'http://192.168.120.56:3425/v1', apiKey: 'test-key' })]),
+    sources: expect.arrayContaining([expect.objectContaining({ name: 'new-source', baseUrl: 'http://192.168.120.56:3425/v1', apiKey: 'test-key' })]),
     models: expect.arrayContaining([expect.objectContaining({ name: 'first-model' }), expect.objectContaining({ name: 'second-model' })]),
   })))
   expect(screen.queryByRole('dialog')).toBeNull()
@@ -500,7 +507,7 @@ it('updates an existing source without fetching models and retains its stored ke
   page.rerender(<App><ModelHub sub="catalog/source/upstream" onNav={navigate} /></App>)
   fireEvent.click(await screen.findByRole('button', { name: 'hub.directory.changeConnection' }))
   const name = await screen.findByLabelText('hub.name')
-  expect(screen.getByRole('region', { name: 'hub.source' }).querySelector('input')).toBe(name)
+  expect(screen.getByRole('region', { name: 'hub.source' }).querySelector('input')).toBe(screen.getByLabelText('hub.sourceKey.label'))
   fireEvent.change(name, { target: { value: 'Renamed source' } })
   fireEvent.change(screen.getByLabelText('hub.sourceKey.label'), { target: { value: 'bladeai' } })
   fireEvent.click(screen.getByRole('button', { name: 'agent.models.save' }))
@@ -763,13 +770,16 @@ it('removes only the configured model from its source list', async () => {
 
 it('offers published pools in the shared model picker without upstream discovery', async () => {
   const original = vi.mocked(api).getMockImplementation()!
-  vi.mocked(api).mockImplementation(async (method, path, body, options) => path === '/agent/model-gateway/catalog' ? { data: { ...catalog, models: [...catalog.models, { id: 'free-pool', name: 'Free pool', aggregate: true, enabled: true, freeOnly: true, strategy: 'smart', protocol: 'openai-completions', candidates: [{ sourceId: 'upstream', model: 'priced-model' }] }] } } : original(method, path, body, options))
+  const publishedId = 'roami.gateway/local/test/gateway/pool/free-pool'
+  const pool = { id: 'free-pool', name: 'Free pool', aggregate: true, enabled: true, freeOnly: true, strategy: 'smart', protocol: 'openai-completions', candidates: [{ sourceId: 'upstream', model: 'priced-model' }] }
+  vi.mocked(api).mockImplementation(async (method, path, body, options) => path === '/agent/model-gateway/catalog' ? { data: { ...catalog, publishedModelIds: { 'free-pool': publishedId }, models: [...catalog.models, pool] } } : original(method, path, body, options))
   render(<App><GatewayModelBinding kind="codex" view={{ current: {}, profiles: [], revision: 'cli-r1', canRestore: false, changed: false, configPaths: [] }} onChanged={async () => {}} /></App>)
   fireEvent.click(screen.getByRole('radio', { name: 'hub.mode.custom' }))
   const input = screen.getByRole('combobox', { name: 'modelUsage.model' })
   await waitFor(() => expect(input).not.toHaveProperty('disabled', true))
   fireEvent.mouseDown(input)
-  expect(await screen.findByTitle('free-pool')).toBeTruthy()
+  expect(await screen.findByText('Free pool', { selector: 'strong' })).toBeTruthy()
+  expect(screen.queryByText(publishedId)).toBeNull()
   expect(vi.mocked(api).mock.calls.filter(([, path]) => path.endsWith('/source-models'))).toHaveLength(0)
 })
 

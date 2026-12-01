@@ -126,7 +126,7 @@ func TestClaudeLabelsDistinguishRoutesSharingTheSameUpstream(t *testing.T) {
 	if a, b := names[model.ID], names[duplicate.ID]; a == b || !strings.HasPrefix(a, "work/fixture · ") || !strings.HasPrefix(b, "work/fixture · ") {
 		t.Fatalf("routes sharing the upstream do not have distinct source-qualified labels: %q, %q", a, b)
 	}
-	if names[pool.ID] != "coding-pool" || names[failover.ID] != "coding-backup" {
+	if names[pool.ID] != "Coding Pool" || names[failover.ID] != "coding-backup" {
 		t.Fatalf("route labels do not reflect their configured aliases: %v", names)
 	}
 }
