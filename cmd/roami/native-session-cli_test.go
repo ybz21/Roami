@@ -130,6 +130,41 @@ func TestNativeSessionCLIEndToEnd(t *testing.T) {
 		t.Fatalf("capture by label missing CLI_NATIVE_OK: %q", captured)
 	}
 
+	coord, err := sessioncoord.Open(filepath.Join(data, "session-host.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer coord.Close()
+	previous, err := coord.Pointer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const nextHost = "cli-rolling-upgrade"
+	next := exec.Command(termBin, "--instance-root", data, "--host-id", nextHost, "--activate=false")
+	if err := next.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = next.Process.Kill()
+		_ = next.Wait()
+	})
+	hostDeadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, err := coord.Host(nextHost); err == nil {
+			break
+		}
+		if time.Now().After(hostDeadline) {
+			t.Fatal("second terminal host did not register")
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if _, err := coord.SwitchHost(nextHost, previous.CurrentHost, previous.Generation, sessioncoord.DefaultMaxDrainingHosts); err != nil {
+		t.Fatal(err)
+	}
+	if output, diagnostic, handled, code := run("capture", "friendly-cli"); !handled || code != 0 || !strings.Contains(output, "CLI_NATIVE_OK") {
+		t.Fatalf("capture on draining terminal host: handled=%v code=%d out=%q err=%q", handled, code, output, diagnostic)
+	}
+
 	t.Run("send bracketed paste then enter", func(t *testing.T) {
 		const payload = "first line\nsecond line"
 		const fixture = `
