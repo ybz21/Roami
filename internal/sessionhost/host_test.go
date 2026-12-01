@@ -349,3 +349,194 @@ func TestHostSessionLifecycleReconnectAndSplits(t *testing.T) {
 		t.Fatalf("expected 0 active panes after Close, got %d", h.ActivePaneCount())
 	}
 }
+
+func TestEmulatorSnapshotPreservesDECAWMAndDelayedWrap(t *testing.T) {
+	t.Run("autowrap disabled matches continuous output", func(t *testing.T) {
+		host := NewEmulator(5, 3, 20)
+		host.Feed([]byte("\x1b[?7l"))
+		snap := host.SnapshotANSI()
+
+		replay := NewEmulator(5, 3, 20)
+		replay.Feed(snap)
+
+		host.Feed([]byte("abcdef"))
+		replay.Feed([]byte("abcdef"))
+
+		if got, want := replay.CaptureText(0, true), host.CaptureText(0, true); got != want || want != "abcdf" {
+			t.Fatalf("replay=%q host=%q, want both %q", got, want, "abcdf")
+		}
+	})
+
+	t.Run("autowrap enabled with delayed wrap matches continuous output", func(t *testing.T) {
+		host := NewEmulator(5, 3, 20)
+		host.Feed([]byte("abcde"))
+		snap := host.SnapshotANSI()
+
+		replay := NewEmulator(5, 3, 20)
+		replay.Feed(snap)
+
+		host.Feed([]byte("f"))
+		replay.Feed([]byte("f"))
+
+		if got, want := replay.CaptureText(0, true), host.CaptureText(0, true); got != want || want != "abcde\nf" {
+			t.Fatalf("replay=%q host=%q, want both %q", got, want, "abcde\nf")
+		}
+	})
+
+	t.Run("autowrap enabled without delayed wrap at last col matches continuous output", func(t *testing.T) {
+		host := NewEmulator(5, 3, 20)
+		host.Feed([]byte("abcde\x1b[1;5H"))
+		snap := host.SnapshotANSI()
+
+		replay := NewEmulator(5, 3, 20)
+		replay.Feed(snap)
+
+		host.Feed([]byte("f"))
+		replay.Feed([]byte("f"))
+
+		if got, want := replay.CaptureText(0, true), host.CaptureText(0, true); got != want || want != "abcdf" {
+			t.Fatalf("replay=%q host=%q, want both %q", got, want, "abcdf")
+		}
+	})
+}
+
+func TestEmulatorResizeRoundTripPreservesScrollbackContent(t *testing.T) {
+	em := NewEmulator(12, 2, 50)
+	em.Feed([]byte("long-history\r\nrow-1\r\nrow-2"))
+
+	// Narrow width while growing rows pulls scrollback; widening back must keep full line intact.
+	em.Resize(5, 3)
+	em.Resize(12, 3)
+	if got, want := em.CaptureText(0, true), "long-history\nrow-1\nrow-2"; got != want {
+		t.Fatalf("after 12x2 -> 5x3 -> 12x3: got %q, want %q", got, want)
+	}
+
+	// Repeat shrink+grow cycle back to original 12x2 height.
+	em.Resize(5, 2)
+	em.Resize(12, 2)
+	if got, want := em.CaptureText(0, true), "long-history\nrow-1\nrow-2"; got != want {
+		t.Fatalf("after 12x3 -> 5x2 -> 12x2: got %q, want %q", got, want)
+	}
+}
+
+func TestEmulatorDCHAndECHClampHugeCountsWithoutPanic(t *testing.T) {
+	em := NewEmulator(10, 2, 20)
+	em.Feed([]byte("abcdefghij\x1b[1;3H\x1b[9223372036854775807P"))
+	if got := em.CaptureText(0, false); got != "ab" {
+		t.Fatalf("after huge DCH at col 3: got %q, want %q", got, "ab")
+	}
+
+	em.Feed([]byte("\x1b[2J\x1b[Habcdefghij\x1b[1;4H\x1b[9223372036854775807X"))
+	if got := em.CaptureText(0, false); got != "abc" {
+		t.Fatalf("after huge ECH at col 4: got %q, want %q", got, "abc")
+	}
+
+	// Huge cursor movement and scroll counts must also clamp safely.
+	em.Feed([]byte("\x1b[9223372036854775807C\x1b[9223372036854775807B\x1b[9223372036854775807S"))
+}
+
+func TestEmulatorResizeWindowFollowsCursorAndPreservesStyledRows(t *testing.T) {
+	t.Run("cursor on top row stays on row0 when shrinking height", func(t *testing.T) {
+		em := NewEmulator(12, 5, 20)
+		em.Feed([]byte("row0\r\nrow1\r\nrow2\r\nrow3\r\nrow4\x1b[1;1H"))
+		em.Resize(12, 4)
+		em.Feed([]byte("X"))
+		if got, want := em.CaptureText(0, false), "Xow0\nrow1\nrow2\nrow3"; got != want {
+			t.Fatalf("got %q, want %q", got, want)
+		}
+	})
+
+	t.Run("cursor on bottom row stays pinned to bottom when shrinking height", func(t *testing.T) {
+		em := NewEmulator(12, 5, 20)
+		em.Feed([]byte("row0\r\nrow1\r\nrow2\r\nrow3\r\nrow4"))
+		em.Resize(12, 4)
+		if got, want := em.CaptureText(0, false), "row1\nrow2\nrow3\nrow4"; got != want {
+			t.Fatalf("visible = %q, want %q", got, want)
+		}
+		if em.Mode().CursorY != 3 {
+			t.Fatalf("cursorY = %d, want 3", em.Mode().CursorY)
+		}
+	})
+
+	t.Run("explicit space before wide char survives reflow while synthetic wrap pad is stripped", func(t *testing.T) {
+		withSpace := NewEmulator(5, 3, 20)
+		withSpace.Feed([]byte("abcd 你"))
+		withSpace.Resize(10, 3)
+		if got, want := withSpace.CaptureText(0, true), "abcd 你"; got != want {
+			t.Fatalf("explicit space lost: got %q, want %q", got, want)
+		}
+
+		noSpace := NewEmulator(5, 3, 20)
+		noSpace.Feed([]byte("abcd你"))
+		noSpace.Resize(10, 3)
+		if got, want := noSpace.CaptureText(0, true), "abcd你"; got != want {
+			t.Fatalf("synthetic wrap pad kept: got %q, want %q", got, want)
+		}
+	})
+
+	t.Run("styled blank row below cursor survives height growth", func(t *testing.T) {
+		em := NewEmulator(6, 4, 20)
+		em.Feed([]byte("\x1b[3;1H\x1b[41m      \x1b[0m\x1b[1;1H"))
+		em.Resize(6, 5)
+		for x := 0; x < 6; x++ {
+			if got := em.normal.grid[2][x].bg; got != "41" {
+				t.Fatalf("row 2 col %d bg = %q, want 41", x, got)
+			}
+		}
+		if !strings.Contains(string(em.SnapshotANSI()), "41m") {
+			t.Fatalf("SnapshotANSI lost styled blank row background")
+		}
+	})
+}
+
+func TestEmulatorDCHAndECHCleanWideCharBoundaries(t *testing.T) {
+	replayText := func(em *Emulator) string {
+		r := NewEmulator(uint16(em.cur.cols), uint16(em.cur.rows), 20)
+		r.Feed(em.SnapshotANSI())
+		return r.CaptureText(0, false)
+	}
+
+	t.Run("DCH on wide char lead replaces orphaned trail with space", func(t *testing.T) {
+		em := NewEmulator(10, 2, 20)
+		em.Feed([]byte("你ab\x1b[1;1H\x1b[1P"))
+		if got, want := em.CaptureText(0, false), " ab"; got != want {
+			t.Fatalf("host = %q, want %q", got, want)
+		}
+		if got, want := replayText(em), " ab"; got != want {
+			t.Fatalf("replay = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("DCH on wide char trail clears lead and shifts remaining", func(t *testing.T) {
+		em := NewEmulator(10, 2, 20)
+		em.Feed([]byte("你ab\x1b[1;2H\x1b[1P"))
+		if got, want := em.CaptureText(0, false), " ab"; got != want {
+			t.Fatalf("host = %q, want %q", got, want)
+		}
+		if got, want := replayText(em), " ab"; got != want {
+			t.Fatalf("replay = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("ECH on wide char trail clears both halves", func(t *testing.T) {
+		em := NewEmulator(10, 2, 20)
+		em.Feed([]byte("你ab\x1b[1;2H\x1b[1X"))
+		if got, want := em.CaptureText(0, false), "  ab"; got != want {
+			t.Fatalf("host = %q, want %q", got, want)
+		}
+		if got, want := replayText(em), "  ab"; got != want {
+			t.Fatalf("replay = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("ECH on wide char lead clears both halves", func(t *testing.T) {
+		em := NewEmulator(10, 2, 20)
+		em.Feed([]byte("你ab\x1b[1;1H\x1b[1X"))
+		if got, want := em.CaptureText(0, false), "  ab"; got != want {
+			t.Fatalf("host = %q, want %q", got, want)
+		}
+		if got, want := replayText(em), "  ab"; got != want {
+			t.Fatalf("replay = %q, want %q", got, want)
+		}
+	})
+}

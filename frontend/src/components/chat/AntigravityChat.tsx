@@ -23,7 +23,7 @@ export default memo(function AntigravityChat({ name, identity, sessionIdentity, 
   const { msgs, err, status: raw, hasEarlier, loadEarlier, refresh, resolvedFile, serverPending } = useTranscript(name, undefined, 'antigravity-transcript', { identity, active })
   const { results, view } = useMemo(() => pairToolResults(msgs), [msgs])
   const tasks = useMemo(() => buildTaskIndex(view, results), [view, results])
-  const derived = useMemo(() => deriveFromMessages(view), [view])
+  const derived = useMemo(() => deriveFromMessages(view, results), [view, results])
   const status = useMemo(() => ({ ...toAgentStatus(raw, tasks), errors: derived.errors, elapsed: derived.elapsed }), [raw, tasks, derived])
 
   return (

@@ -96,3 +96,78 @@ func TestAntigravityTranscriptPageDropsIncompleteTail(t *testing.T) {
 		t.Fatalf("cursor %d", got)
 	}
 }
+
+func TestAntigravityPaginationPairsToolsAcrossRawWindow(t *testing.T) {
+	traverse := func(t *testing.T, raw string) []cMsg {
+		t.Helper()
+		source := strings.NewReader(raw)
+		var all []cMsg
+		before := int64(0)
+		for pages := 0; pages < 10; pages++ {
+			msgs, _, _, earlier, _, err := antigravityPageMessages(source.ReadAt, source.Size(), before, defaultTranscriptTail)
+			if err != nil {
+				t.Fatalf("page %d (before=%d): %v", pages, before, err)
+			}
+			all = append(msgs, all...)
+			if earlier == 0 {
+				return all
+			}
+			if before > 0 && earlier >= before {
+				t.Fatalf("pagination did not advance: before=%d earlier=%d", before, earlier)
+			}
+			before = earlier
+		}
+		t.Fatalf("did not reach beginning of transcript: remaining before=%d", before)
+		return nil
+	}
+
+	t.Run("single call separated by 210 raw lines", func(t *testing.T) {
+		var b strings.Builder
+		b.WriteString(`{"step_index":0,"type":"PLANNER_RESPONSE","status":"DONE","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"echo hi\""}}]}` + "\n")
+		for i := 1; i <= 210; i++ {
+			b.WriteString(`{"step_index":` + jsonInt(i) + `,"type":"RUN_COMMAND","status":"RUNNING","content":"noise"}` + "\n")
+		}
+		b.WriteString(`{"step_index":211,"type":"GENERIC","status":"DONE","content":"hi"}` + "\n")
+		b.WriteString(`{"step_index":212,"type":"PLANNER_RESPONSE","status":"DONE","content":"Finished."}` + "\n")
+
+		all := traverse(t, b.String())
+		if len(all) != 3 || all[0].Role != "assistant" || all[1].Role != "tool" || all[2].Role != "assistant" {
+			t.Fatalf("unexpected messages: %+v", all)
+		}
+		if all[1].Blocks[0].ToolUseID != all[0].Blocks[0].ID {
+			t.Fatalf("tool_result ID = %q, want %q", all[1].Blocks[0].ToolUseID, all[0].Blocks[0].ID)
+		}
+	})
+
+	t.Run("multi call split across raw window", func(t *testing.T) {
+		var b strings.Builder
+		b.WriteString(`{"step_index":0,"type":"PLANNER_RESPONSE","status":"DONE","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"echo hi\""}},{"name":"read_file","args":{"Path":"\"/repo/x.go\""}}]}` + "\n")
+		b.WriteString(`{"step_index":1,"type":"GENERIC","status":"DONE","content":"hi"}` + "\n")
+		for i := 2; i < 215; i++ {
+			b.WriteString(`{"step_index":` + jsonInt(i) + `,"type":"RUN_COMMAND","status":"RUNNING","content":"noise"}` + "\n")
+		}
+		b.WriteString(`{"step_index":215,"type":"GENERIC","status":"DONE","content":"package main"}` + "\n")
+		b.WriteString(`{"step_index":216,"type":"PLANNER_RESPONSE","status":"DONE","content":"Finished."}` + "\n")
+
+		all := traverse(t, b.String())
+		roles := make([]string, len(all))
+		for i, m := range all {
+			roles[i] = m.Role
+		}
+		wantRoles := []string{"assistant", "tool", "tool", "assistant"}
+		if strings.Join(roles, ",") != strings.Join(wantRoles, ",") {
+			t.Fatalf("roles = %v, want %v", roles, wantRoles)
+		}
+		if all[1].Blocks[0].ToolUseID != all[0].Blocks[0].ID {
+			t.Fatalf("first tool_result ID = %q, want %q", all[1].Blocks[0].ToolUseID, all[0].Blocks[0].ID)
+		}
+		if all[2].Blocks[0].ToolUseID != all[0].Blocks[1].ID {
+			t.Fatalf("second tool_result ID = %q, want %q", all[2].Blocks[0].ToolUseID, all[0].Blocks[1].ID)
+		}
+	})
+}
+
+func jsonInt(n int) string {
+	b, _ := json.Marshal(n)
+	return string(b)
+}

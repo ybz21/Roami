@@ -235,6 +235,101 @@ func stripAntigravityUserRequest(content string) string {
 	return content
 }
 
+func antigravityToolCallIDs(at int64, calls []antigravityToolCall) []string {
+	var ids []string
+	for i, call := range calls {
+		if call.Name == "" {
+			continue
+		}
+		ids = append(ids, fmt.Sprintf("agy-%d-%d", at, i))
+	}
+	return ids
+}
+
+func antigravityNeedsLeadingPending(lines []transcriptLine) bool {
+	for _, line := range lines {
+		var step antigravityStep
+		if json.Unmarshal(line.Text, &step) != nil {
+			continue
+		}
+		switch step.Type {
+		case "USER_INPUT":
+			if step.Status == "DONE" && strings.TrimSpace(stripAntigravityUserRequest(step.Content)) != "" {
+				return false
+			}
+		case "PLANNER_RESPONSE":
+			if step.Status == "DONE" {
+				return false
+			}
+		case "GENERIC":
+			if step.Status == "DONE" || step.Status == "ERROR" || step.Status == "FAILED" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// antigravityPendingBefore scans backward from endOffset to recover unpaired tool_use IDs
+// from the preceding PLANNER_RESPONSE when a pagination window starts mid-turn.
+func antigravityPendingBefore(readAt func([]byte, int64) (int, error), endOffset int64) ([]string, error) {
+	const maxScanBytes = 64 << 20
+	pos := endOffset
+	chunk := int64(tailChunkSize)
+	scanned := int64(0)
+	consumed := 0
+
+	for pos > 0 && scanned < maxScanBytes {
+		start := max(int64(0), pos-chunk)
+		buf := make([]byte, pos-start)
+		if _, err := readAt(buf, start); err != nil {
+			return nil, err
+		}
+		data, base := buf, start
+		if start > 0 {
+			first := bytes.IndexByte(data, '\n')
+			if first == -1 || start+int64(first)+1 >= pos {
+				if chunk >= pos || chunk >= maxScanBytes {
+					return nil, nil
+				}
+				chunk *= 2
+				continue
+			}
+			data, base = data[first+1:], start+int64(first)+1
+		}
+		lines := splitLines(data, base)
+		for i := len(lines) - 1; i >= 0; i-- {
+			var step antigravityStep
+			if json.Unmarshal(lines[i].Text, &step) != nil {
+				continue
+			}
+			switch step.Type {
+			case "GENERIC":
+				if step.Status == "DONE" || step.Status == "ERROR" || step.Status == "FAILED" {
+					consumed++
+				}
+			case "USER_INPUT":
+				if step.Status == "DONE" && strings.TrimSpace(stripAntigravityUserRequest(step.Content)) != "" {
+					return nil, nil
+				}
+			case "PLANNER_RESPONSE":
+				if step.Status != "DONE" {
+					continue
+				}
+				ids := antigravityToolCallIDs(lines[i].At, step.ToolCalls)
+				if consumed < len(ids) {
+					return ids[consumed:], nil
+				}
+				return nil, nil
+			}
+		}
+		scanned += pos - base
+		pos = base
+		chunk = tailChunkSize
+	}
+	return nil, nil
+}
+
 func antigravityMessage(line transcriptLine) (cMsg, bool) {
 	msgs, _, _, _ := parseAntigravityLines([]transcriptLine{line}, 10)
 	if len(msgs) == 0 {
@@ -244,9 +339,13 @@ func antigravityMessage(line transcriptLine) (cMsg, bool) {
 }
 
 func parseAntigravityLines(lines []transcriptLine, limit int) ([]cMsg, cStatus, bool, bool) {
+	return parseAntigravityLinesWithPending(lines, limit, nil)
+}
+
+func parseAntigravityLinesWithPending(lines []transcriptLine, limit int, initialPending []string) ([]cMsg, cStatus, bool, bool) {
 	window := newTranscriptWindow(limit)
 	status := cStatus{}
-	var pendingCalls []string
+	pendingCalls := append([]string(nil), initialPending...)
 	lastRunning := false
 
 	for _, line := range lines {
@@ -401,17 +500,11 @@ func (a *API) AntigravityTranscript(c *gin.Context) {
 		next = offset
 	} else {
 		limit := tailLimit(c, 0)
-		lines, more, err := antigravityPage(f.ReadAt, info.Size(), before, limit)
+		var err error
+		messages, status, next, earlier, pending, err = antigravityPageMessages(f.ReadAt, info.Size(), before, limit)
 		if err != nil {
 			empty()
 			return
-		}
-		var truncated bool
-		messages, status, truncated, pending = parseAntigravityLines(lines, limit)
-		truncated = truncated || more
-		next = lastComplete(lines, 0)
-		if truncated {
-			earlier = transcriptBefore(messages, lines)
 		}
 		parsed = true
 	}
@@ -444,6 +537,54 @@ func (a *API) AntigravityTranscript(c *gin.Context) {
 		data["before"] = earlier
 	}
 	c.JSON(http.StatusOK, gin.H{"data": data})
+}
+
+func antigravityPageMessages(readAt func([]byte, int64) (int, error), size, before int64, limit int) ([]cMsg, cStatus, int64, int64, bool, error) {
+	const maxEmptyPageSteps = 16
+	curBefore := before
+	var next int64
+	var tailStatus cStatus
+	tailPending := false
+
+	for step := 0; step < maxEmptyPageSteps; step++ {
+		lines, more, err := antigravityPage(readAt, size, curBefore, limit)
+		if err != nil {
+			return nil, cStatus{}, 0, 0, false, err
+		}
+		if step == 0 {
+			next = lastComplete(lines, 0)
+		}
+		var initialPending []string
+		if more && len(lines) > 0 && lines[0].At > 0 && antigravityNeedsLeadingPending(lines) {
+			initialPending, err = antigravityPendingBefore(readAt, lines[0].At)
+			if err != nil {
+				return nil, cStatus{}, 0, 0, false, err
+			}
+		}
+		messages, status, truncated, pending := parseAntigravityLinesWithPending(lines, limit, initialPending)
+		if step == 0 {
+			tailStatus = status
+			tailPending = pending
+		} else {
+			if tailStatus.Model != "" {
+				status.Model = tailStatus.Model
+			}
+			if tailStatus.Used > 0 {
+				status.Used, status.Window = tailStatus.Used, tailStatus.Window
+			}
+			pending = pending || tailPending
+		}
+		truncated = truncated || more
+		earlier := int64(0)
+		if truncated {
+			earlier = transcriptBefore(messages, lines)
+		}
+		if len(messages) > 0 || !truncated || earlier <= 0 || (curBefore > 0 && earlier >= curBefore) {
+			return messages, status, next, earlier, pending, nil
+		}
+		curBefore = earlier
+	}
+	return []cMsg{}, tailStatus, next, curBefore, tailPending, nil
 }
 
 func antigravityPage(readAt func([]byte, int64) (int, error), size, before int64, limit int) ([]transcriptLine, bool, error) {
