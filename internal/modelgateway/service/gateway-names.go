@@ -156,9 +156,11 @@ func (n gatewayNames) modelLabels(c ModelCatalog, hidden map[ModelCandidate]bool
 		route := n.published[model.ID]
 		name := model.GatewayAlias
 		switch {
+		case model.Aggregate:
+			name = strings.TrimSpace(model.Name)
 		case route.Upstream != "":
 			name = route.Source + "/" + route.Upstream
-		case !model.Aggregate && name == "":
+		case name == "":
 			name = strings.TrimSpace(route.displayName(model))
 		}
 		if name == "" || strings.IndexFunc(name, unicode.IsControl) >= 0 || strings.Contains(name, "`") || strings.Contains(name, "{env:") || strings.Contains(name, "{file:") {

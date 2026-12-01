@@ -5358,7 +5358,7 @@ const zhCN = {
   'hub.directory.sourceChanged': "此来源已在其他页面修改，请载入最新连接后重新拉取。",
   'hub.directory.useLatest': "载入最新连接",
   'hub.directory.sourceName': "来源名称（选填）",
-  'hub.directory.autoName': "默认使用服务域名",
+  'hub.directory.autoName': "默认使用模型源 Key",
   'hub.directory.changeConnection': "修改连接",
   'hub.gateway.keys': '网关访问密钥（API Key）',
   'hub.gateway.keyName': '密钥备注',

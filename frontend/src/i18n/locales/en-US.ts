@@ -5349,7 +5349,7 @@ const enUS = {
   'hub.directory.sourceChanged': "This source changed elsewhere. Load its latest connection and fetch models again.",
   'hub.directory.useLatest': "Load latest connection",
   'hub.directory.sourceName': "Source name (optional)",
-  'hub.directory.autoName': "Uses the service domain by default",
+  'hub.directory.autoName': "Defaults to the source key",
   'hub.directory.changeConnection': "Edit connection",
   'hub.gateway.keys': 'Gateway access keys (API Key)',
   'hub.gateway.keyName': 'Key label',
