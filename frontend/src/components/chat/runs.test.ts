@@ -112,4 +112,21 @@ describe('runSummary', () => {
     const sum = runSummary(runs(groupRuns(msgs, { ...ok('a'), ...ok('b') }))[0])
     expect(sum.last).toContain('cat > /tmp/x')
   })
+
+  it('Antigravity 工具归入对应运行组并统计新增行', () => {
+    const cmdMsgs = [
+      asst(use('a', 'run_command', { command: 'git status' })),
+      asst(use('b', 'run_command', { command: 'go test ./...' })),
+    ]
+    const cmdRun = runs(groupRuns(cmdMsgs, { ...ok('a'), ...ok('b') }))
+    expect(cmdRun).toHaveLength(1)
+    expect(cmdRun[0].family).toBe('term')
+
+    const editMsgs = [
+      asst(use('c', 'write_file', { file_path: '/p/a.ts', content: 'one\ntwo' })),
+      asst(use('d', 'edit_file', { file_path: '/p/b.ts', old_string: 'old', new_string: 'new\nline' })),
+    ]
+    const sum = runSummary(runs(groupRuns(editMsgs, { ...ok('c'), ...ok('d') }))[0])
+    expect(sum).toMatchObject({ files: 2, plus: 4, minus: 1 })
+  })
 })

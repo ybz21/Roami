@@ -166,7 +166,7 @@ export type EditParts = { path: string; oldText: string; newText: string; isNew:
 export function editParts(name: string, o: any): EditParts | null {
   if (!o) return null
   const path = s(o.file_path ?? o.path ?? o.notebook_path)
-  const isNew = name === 'Write' || name === 'write' || name === 'create_file'
+  const isNew = name === 'Write' || name === 'write' || name === 'create_file' || name === 'write_file'
   const oldText = isNew ? '' : s(o.old_string ?? o.oldString ?? o.old_str ?? o.oldText)
   const newText = isNew ? s(o.content) : s(o.new_string ?? o.newString ?? o.new_str ?? o.new_source ?? o.newText)
   if (!path && !oldText && !newText) return null
@@ -397,6 +397,15 @@ const TOOLS: Record<string, Renderer> = {
   execute: command,
   webfetch: web,
   subagent,
+
+  // Antigravity CLI
+  run_command: command,
+  edit_file: edit,
+  write_file: edit,
+  search_web: web,
+  invoke_subagent: subagent,
+  ask_question: ask,
+  update_steps: todo,
 }
 
 // ── 路由 ────────────────────────────────────────────────────────────────

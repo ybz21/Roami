@@ -110,4 +110,6 @@ describe('shortPath', () => {
 
 it('reads native file replacements with the same diff fields', () => {
   expect(editParts('Edit', { path: '/work/plan.md', oldText: 'draft', newText: 'ready' })).toEqual({ path: '/work/plan.md', oldText: 'draft', newText: 'ready', isNew: false })
+  expect(editParts('write_file', { file_path: '/work/new.md', content: 'hello' })).toEqual({ path: '/work/new.md', oldText: '', newText: 'hello', isNew: true })
+  expect(editParts('edit_file', { file_path: '/work/a.ts', old_string: 'x', new_string: 'y' })).toEqual({ path: '/work/a.ts', oldText: 'x', newText: 'y', isNew: false })
 })
