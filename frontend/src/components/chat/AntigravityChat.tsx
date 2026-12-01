@@ -25,6 +25,9 @@ export default memo(function AntigravityChat({ name, identity, sessionIdentity, 
   const tasks = useMemo(() => buildTaskIndex(view, results), [view, results])
   const derived = useMemo(() => deriveFromMessages(view, results), [view, results])
   const status = useMemo(() => ({ ...toAgentStatus(raw, tasks), errors: derived.errors, elapsed: derived.elapsed }), [raw, tasks, derived])
+  const unavailable = err === 'ANTIGRAVITY_TRANSCRIPT_PERMISSIONS'
+    ? t('chat.antigravityHistoryPermissions')
+    : err ? t('chat.antigravityHistoryUnavailable') : undefined
 
   return (
     <ChatShell
@@ -35,14 +38,13 @@ export default memo(function AntigravityChat({ name, identity, sessionIdentity, 
       placeholder={t('chat.sendTo', { name: label })}
       messages={view}
       results={results}
-      error={err ? t('chat.antigravityHistoryUnavailable') : undefined}
       onOpenFile={onOpenFile}
       onOpenGit={onOpenGit}
       tasks={tasks}
       status={status}
       lastErrorId={derived.lastErrorId}
       active={active}
-      emptyHint={resolvedFile !== undefined && !msgs.length ? t('chat.noTranscriptYet') : undefined}
+      emptyHint={unavailable ?? (resolvedFile !== undefined ? t('chat.noTranscriptYet') : undefined)}
       hasEarlier={hasEarlier}
       onLoadEarlier={loadEarlier}
       onTranscriptRefresh={refresh}

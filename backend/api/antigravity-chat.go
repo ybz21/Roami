@@ -5,7 +5,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"strconv"
 	"strings"
@@ -472,7 +474,14 @@ func (a *API) AntigravityTranscript(c *gin.Context) {
 	}
 	f, err := agentstartup.OpenAntigravityTranscript(binding)
 	if err != nil {
-		empty()
+		switch {
+		case errors.Is(err, fs.ErrPermission):
+			c.JSON(http.StatusForbidden, gin.H{"error": gin.H{"code": "ANTIGRAVITY_TRANSCRIPT_PERMISSIONS"}})
+		case errors.Is(err, fs.ErrNotExist):
+			empty()
+		default:
+			c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "ANTIGRAVITY_TRANSCRIPT_UNAVAILABLE"}})
+		}
 		return
 	}
 	defer f.Close()
