@@ -4,6 +4,7 @@
 
 | 主题 | 设计入口 | 本次迁入记录 |
 | --- | --- | --- |
+| 仓库代码结构梳理与整改 | [20261201-repo-structure-audit](20261201-repo-structure-audit/README.md) | 全仓目录与依赖审计报告（Go/Python/前端/CI 门禁）及 3 阶段 16 PR 整改方案 |
 | 网关模型系统 | [统一入口](gateway-model-system/README.md) | 产品工作台、OpenRouter 兼容发现、来源命名、Agent 选模、能力调度与原型 |
 | 产品层独立窗格分屏 | [20261126-workspace-pane-split](20261126-workspace-pane-split/README.md) | 独立 Terminal 个体、产品界面层 DOM 递归分屏（SplitTree）、原生跨行复制/全选/滚动与手机折叠原型 |
 | 三平台原生终端 | [20261120-native-pty](20261120-native-pty/README.md) | 跨平台 PTY 选型、Unix 宿主升级、tmux 能力迁移及 Windows 整包移植 |
