@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/ybz21/Roami/internal/plugin/rpc"
+	"github.com/ybz21/Roami/pkg/plugin/rpc"
 )
 
 // InitContext is what the host injects into a plugin at initialize
