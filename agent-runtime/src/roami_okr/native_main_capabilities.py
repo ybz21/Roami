@@ -18,11 +18,12 @@ from roami_agent.storage.transcript_repository import message
 from roami_agent.tools.professional_capabilities import ProfessionalCapabilities
 
 COORDINATION_STARTER_TOOLS = (
+    "swarm_project_context",
+    "swarm_publication_release",
     "task_status",
     "swarm_inbox_read",
     "swarm_verify",
     "swarm_post",
-    "swarm_project_context",
     "task_steer",
     "swarm_goal_checkpoint",
     "swarm_goal_wait",

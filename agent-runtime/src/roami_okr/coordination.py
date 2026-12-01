@@ -7,6 +7,12 @@ def daily_guidance(value):
     return (
         "Start with swarm_project_context view=guidance for the current revision and file index. "
         "Use the scoped read tool for the workflow, the declared daily Skill and the current phase prompt. "
+        "For a phase that publishes, check its reviewedPublications references and known platform receipts "
+        "before taking unrelated historical work. Use swarm_publication_release for a reviewed version "
+        "when the project workflow and stored authority allow it. The references alone grant no permission. "
+        "A native member using the same workspace can start only after this Main turn ends. "
+        "Once that member's next step is queued, return promptly with the dispatch receipt so the host "
+        "can admit the worker and continue when its result arrives. "
         "Use view=full only when a decision needs the complete workspace. "
         "The standard bundle uses .roami/okr/skills/daily-operations/SKILL.md, "
         "with .roami/okr/skills/daily-operations/prompts/kickoff.md for kickoff and "

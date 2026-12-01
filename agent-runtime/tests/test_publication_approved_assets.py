@@ -3,6 +3,7 @@ import json
 import pytest
 from test_publication_review import review_fixture
 from test_swarm_coordination import coordination as coordination_fixture
+from test_swarm_coordination_policy import invoke
 from test_swarm_delegations import delegated_team as delegated_team_fixture
 
 from roami_agent.dispatch.publication_review import PublicationReview
@@ -62,6 +63,63 @@ async def test_approved_snapshot_does_not_require_producer_to_remain_on_old_revi
     )
     assert before == after and after["publicationAuthorized"] is False
     assert after["manifest"]["author"]["revision"] == 1
+
+
+@pytest.mark.parametrize("fault", [None, "deleted_review", "new_version"])
+async def test_bound_guidance_exposes_only_current_reviewed_publications(
+    coordination, monkeypatch, fault
+):
+    runtime, binding, scope, frozen, review = await prepared(coordination)
+    manifest = await runtime.db.call(
+        lambda db: row(
+            db,
+            "SELECT item_id, manifest_json FROM swarm_publication_versions WHERE id=?",
+            (frozen["versionId"],),
+        )
+    )
+
+    async def project_context(_swarms, owner, swarm):
+        assert owner == binding["owner"] and swarm == scope["swarmId"]
+        return {"projectId": scope["projectId"], "revision": 7, "projectFiles": {}}
+
+    monkeypatch.setattr("roami_okr.swarm_memory.project_context", project_context)
+    if fault == "deleted_review":
+        await runtime.db.call(
+            lambda db: db.execute(
+                "UPDATE messages SET deleted_ms=1 WHERE id=?", (binding["assistantMessageId"],)
+            ),
+            write=True,
+        )
+    elif fault == "new_version":
+        files = json.loads(manifest["manifest_json"])
+        await runtime.db.call(
+            lambda db: freeze_version(
+                db,
+                binding,
+                manifest["item_id"],
+                scope,
+                files["artifacts"],
+                files["content"],
+                account_identity="67890",
+            ),
+            write=True,
+        )
+    args = {"swarmId": scope["swarmId"], "view": "guidance"}
+    result = await invoke(runtime, binding, "swarm_project_context", args)
+    if fault:
+        assert "reviewedPublications" not in result
+    else:
+        (candidate,) = result["reviewedPublications"]
+        assert candidate["versionId"] == frozen["versionId"]
+        assert candidate["reviewId"] == review["reviewId"]
+        assert candidate["taskId"] == scope["taskId"]
+        assert candidate["accountId"] == "12345"
+        assert candidate["reviewEvidence"] == {
+            "nativeFrozenImageInputs": 0,
+            "hasVideoOrAudioReview": False,
+        }
+        assert candidate["publicationAuthorized"] is False
+        assert "manifest" not in candidate
 
 
 @pytest.mark.parametrize(
