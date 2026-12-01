@@ -1,7 +1,9 @@
+import json
+
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import identity, now_ms
 from roami_agent.protocol.serialization import encoded
-from roami_agent.storage.database import row, rows
+from roami_agent.storage.database import event, row, rows
 
 
 def owned(db, owner: str, conversation_id: str):
@@ -56,3 +58,41 @@ def history(db, branch_id, *, through=None, depth=0):
         (branch_id, branch["head_seq"] if through is None else through),
     )
     return prefix + suffix
+
+
+def create_conversation(db, owner, title):
+    cid, bid = identity(), identity()
+    db.execute("INSERT OR IGNORE INTO owner_versions(owner_id) VALUES(?)", (owner,))
+    db.execute(
+        "INSERT INTO conversations(id,owner_id,title,created_ms,updated_ms) VALUES(?,?,?,?,?)",
+        (cid, owner, title[:200], now_ms(), now_ms()),
+    )
+    db.execute(
+        "INSERT INTO branches(id,conversation_id,created_ms) VALUES(?,?,?)",
+        (bid, cid, now_ms()),
+    )
+    db.execute("UPDATE conversations SET active_branch_id=? WHERE id=?", (bid, cid))
+    db.execute(
+        "INSERT INTO channel_bindings(id,conversation_id,channel_kind,route_json,created_ms) VALUES(?,?,'im',?,?)",
+        ("agent.app:" + cid, cid, encoded({"kind": "app"}), now_ms()),
+    )
+    event(db, cid, "conversation.created", {"conversationId": cid, "branchId": bid})
+    return owned(db, owner, cid)
+
+
+def assert_main_idle(db, conversation, *, ignore_turn_id=None, allow_queued=False):
+    branch = conversation["active_branch_id"]
+    if row(
+        db,
+        "SELECT id FROM turns WHERE branch_id=? AND (state='running' OR (NOT ? AND state='queued')) "
+        "AND (? IS NULL OR id!=?) LIMIT 1",
+        (branch, allow_queued, ignore_turn_id, ignore_turn_id),
+    ):
+        raise DomainError("MAIN_BUSY", 409)
+    messages = history(db, branch)
+    if (
+        messages
+        and messages[-1]["role"] == "assistant"
+        and json.loads(messages[-1]["content_json"]).get("question")
+    ):
+        raise DomainError("MAIN_WAITING_USER", 409)

@@ -9,7 +9,10 @@ from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import now_ms
 from roami_agent.protocol.serialization import encoded
 from roami_agent.storage.database import row
+from roami_agent.storage.swarm_members import provider_summary as _provider_summary
 from roami_agent.storage.swarm_repository import receipt
+
+provider_summary = _provider_summary
 
 
 class PreparationRequired(Exception):
@@ -119,19 +122,6 @@ def bind_prepared_member(db, value, member, generation, proof, *, check_reserved
             now_ms(),
         ),
     )
-
-
-def provider_summary(db, member):
-    provider = row(
-        db,
-        "SELECT generation,session_id AS sessionId,executor,model,launch_key AS launchKey FROM swarm_member_provider_generations WHERE member_id=? AND generation=?",
-        (member["id"], member["execution_generation"]),
-    )
-    if provider and (
-        provider["executor"] != member["executor"] or provider["model"] != member["model"]
-    ):
-        raise DomainError("SWARM_PROVIDER_BINDING_CONFLICT", 409)
-    return provider
 
 
 def provider_for_work(db, work_id):

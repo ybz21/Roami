@@ -2,9 +2,10 @@ import pytest
 from test_swarm_coordination import coordination as coordination_fixture
 from test_swarm_coordination import delegated_team as delegated_team_fixture
 
+from roami_agent.dispatch.swarm_member_yield import advance
 from roami_agent.protocol.errors import DomainError
 from roami_agent.storage.database import row
-from roami_agent.storage.swarm_member_yield import advance, current_yield_request
+from roami_agent.storage.swarm_member_yield import current_yield_request
 
 coordination = coordination_fixture
 delegated_team = delegated_team_fixture

@@ -2,7 +2,6 @@
 
 import json
 
-from roami_agent.dispatch.task_cancellation import request_task_cancellation
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import identity, now_ms
 from roami_agent.protocol.serialization import encoded
@@ -87,7 +86,7 @@ def request(db, team, binding, spec, post_id, *, command_key):
     return {"operationId": job["id"], "acceptedOnly": True, "yieldState": "requested"}
 
 
-def advance(db, job_id):
+def advance(db, job_id, *, cancel_task):
     job = row(db, "SELECT * FROM jobs WHERE id=? AND kind=?", (job_id, KIND))
     if not job or job["state"] not in {"queued", "running", "done"}:
         raise DomainError("SWARM_MEMBER_YIELD_NOT_CURRENT", 409)
@@ -116,7 +115,7 @@ def advance(db, job_id):
     receipt = json.loads(command["receipt_json"]) if command else {}
     if receipt.get("id") != payload["postId"] or receipt.get("operationId") != job_id:
         raise DomainError("SWARM_MEMBER_YIELD_RECEIPT_UNAVAILABLE", 409)
-    request_task_cancellation(db, payload["owner"], task["id"])
+    cancel_task(db, payload["owner"], task["id"])
     cancellation = row(
         db,
         "SELECT id FROM events WHERE task_id=? AND kind='task.cancelling' ORDER BY id DESC LIMIT 1",

@@ -11,9 +11,10 @@ from test_swarm_delegations import delegated_team as delegated_team_fixture
 from test_swarm_delegations import finish
 from test_swarm_result_observations import build, status
 
+from roami_agent.dispatch.swarm_completion_bridge import route
 from roami_agent.protocol.identity import identity
 from roami_agent.storage.database import row, rows
-from roami_agent.storage.swarm_completion_bridge import KIND, advance, route
+from roami_agent.storage.swarm_completion_bridge import KIND, advance
 
 coordination = coordination_fixture
 delegated_team = delegated_team_fixture

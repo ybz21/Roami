@@ -2,7 +2,7 @@
 
 import json
 
-from roami_agent.conversation.activity_payloads import preview
+from roami_agent.protocol.activity_preview import preview
 
 
 def native_content(content, role, tool_state=None):

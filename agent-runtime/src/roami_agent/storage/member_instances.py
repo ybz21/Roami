@@ -3,7 +3,7 @@
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import identity, now_ms
 from roami_agent.storage.database import row
-from roami_agent.storage.transcript_repository import message, owned
+from roami_agent.storage.transcript_repository import create_conversation, message, owned
 
 
 def ensure_native_instance(db, member):
@@ -32,9 +32,7 @@ def ensure_native_instance(db, member):
             ("task:" + group["owner_id"] + ":swarm.work:" + work["id"],),
         ):
             raise DomainError("MEMBER_INSTANCE_RECONCILIATION_REQUIRED", 409)
-        from roami_agent.conversation.transcript import Conversations
-
-        conversation = Conversations._new(db, group["owner_id"], member["name"])
+        conversation = create_conversation(db, group["owner_id"], member["name"])
         cid, bid = conversation["id"], conversation["active_branch_id"]
         message(
             db,

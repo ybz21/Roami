@@ -2,7 +2,6 @@
 
 import json
 
-from roami_agent.conversation.activity_events import activity_event as event
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import identity, now_ms
 from roami_agent.protocol.serialization import encoded
@@ -83,7 +82,7 @@ def _original_authority(db, task, authorization):
     return value
 
 
-def route(db, task, run, completion, completion_key):
+def route(db, task, run, completion, completion_key, *, emit_event):
     receipt = completion.get("executionReceipt")
     if not receipt:
         return False
@@ -114,7 +113,7 @@ def route(db, task, run, completion, completion_key):
         (identity(), KIND, task["id"], key, encoded(payload), now_ms()),
     ).rowcount
     if inserted:
-        event(
+        emit_event(
             db,
             task["origin_conversation_id"],
             "task." + completion["state"],

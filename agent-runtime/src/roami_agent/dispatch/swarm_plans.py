@@ -5,6 +5,7 @@ import hashlib
 import json
 import sqlite3
 
+from roami_agent.dispatch.swarm_work_control import work_pause_view
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.executor_kind import is_executor
 from roami_agent.protocol.identity import identity, now_ms
@@ -212,7 +213,7 @@ class SwarmPlans:
             )
             result = []
             for item in ids:
-                value = snapshot(db, owner, item["id"])
+                value = snapshot(db, owner, item["id"], work_pause_view=work_pause_view)
                 value["sessionIds"] = self.navigation_sessions(db, owner, value)
                 result.append(value)
             return result
@@ -269,7 +270,9 @@ class SwarmPlans:
         return sorted(sessions)
 
     async def snapshot(self, owner, sid, *, include_memory=True, include_roster=False):
-        value = await self.db.call(lambda db: snapshot(db, owner, sid))
+        value = await self.db.call(
+            lambda db: snapshot(db, owner, sid, work_pause_view=work_pause_view)
+        )
         if include_roster and (scope := self.roster_scope(value)):
             self.apply_scope_roster(value, await self.read_scope_roster(scope))
         if include_memory:
@@ -358,7 +361,7 @@ class SwarmPlans:
             raise DomainError("INVALID_SWARM_MEMBER_PAGE")
 
         def read(db):
-            info = snapshot(db, owner, sid)
+            info = snapshot(db, owner, sid, work_pause_view=work_pause_view)
             member = next(
                 (
                     item
@@ -1145,7 +1148,9 @@ class SwarmPlans:
     async def send(self, owner, sid, spec):
         from roami_agent.storage.swarm_mentions import recipient
 
-        info = await self.db.call(lambda db: snapshot(db, owner, sid))
+        info = await self.db.call(
+            lambda db: snapshot(db, owner, sid, work_pause_view=work_pause_view)
+        )
         spec = recipient(spec, info)
         posted = await self.post(owner, sid, spec)
         post_id = posted["id"]

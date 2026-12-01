@@ -3,8 +3,8 @@
 import hashlib
 import json
 
-from roami_agent.conversation.message_content import message_content
 from roami_agent.protocol.errors import DomainError
+from roami_agent.protocol.message_content import message_content
 from roami_agent.protocol.serialization import encoded
 from roami_agent.storage.database import row
 from roami_agent.storage.request_quotes import source_quote

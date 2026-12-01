@@ -1,32 +1,18 @@
 """Freeze public execution facts with the event, before a fast tool can finish."""
 
 from roami_agent.conversation.activity import conversation_activity
+from roami_agent.protocol.activity_events import (
+    PROJECTED_ACTIVITY_KINDS,
+    activity_event_id,
+    activity_event_payload,
+)
 from roami_agent.storage.database import event, row
 from roami_agent.storage.transcript_repository import history
 
 
 def activity_event(db, cid, kind, payload, *, key=None, cascade=True, **refs):
-    lifecycle = {
-        "tool.started",
-        "tool.completed",
-        "task.activity",
-        "task.accepted",
-        "task.preparing",
-        "task.started",
-        "task.result",
-        "task.succeeded",
-        "task.failed",
-        "task.cancelled",
-        "task.interrupted",
-        "task.waiting_user",
-        "task.cancelling",
-        "task.observation_unknown",
-        "task.observation_recovered",
-        "task.steered",
-        "task.steer_cancelled",
-    }
     # Workspace receipts are compared byte-for-byte by the existing idempotency guard.
-    if kind not in lifecycle:
+    if kind not in PROJECTED_ACTIVITY_KINDS:
         return event(db, cid, kind, payload, key=key, **refs)
     task_id = refs.get("task_id") or payload.get("taskId")
     task = row(db, "SELECT * FROM tasks WHERE id=?", (task_id,)) if task_id else None
@@ -42,20 +28,11 @@ def activity_event(db, cid, kind, payload, *, key=None, cascade=True, **refs):
         if turn and turn["conversation_id"] == cid
         else None
     )
-    ident = payload.get("activityId") or (
-        "tool:" + payload["toolCallId"]
-        if payload.get("toolCallId")
-        else "task:" + payload["taskId"]
-        if payload.get("taskId")
-        else None
-    )
+    ident = activity_event_id(payload)
     if branch and ident:
-        activity = next(
-            (a for a in conversation_activity(db, cid, history(db, branch)) if a["id"] == ident),
-            None,
+        payload = activity_event_payload(
+            payload, ident, conversation_activity(db, cid, history(db, branch))
         )
-        if activity:
-            payload = {**payload, "activity": activity}
     event_id = event(db, cid, kind, payload, key=key, **refs)
     # Child lifecycle transitions belong in the originating Main Agent feed too.
     if (

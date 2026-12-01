@@ -3,13 +3,13 @@
 import json
 from pathlib import Path
 
-from roami_agent.dispatch.task_sessions import assert_session_open
 from roami_agent.protocol.errors import DomainError, ToolPreflightError
 from roami_agent.storage.context_admission import assert_context_admitted
 from roami_agent.storage.database import row
 from roami_agent.storage.swarm_coordination import admitted_batch
 from roami_agent.storage.swarm_coordination_admission import for_turn
 from roami_agent.storage.swarm_delegations import current_delegation
+from roami_agent.storage.task_session_closures import assert_session_open
 
 
 def request_context(db, owner, turn_id, lease_epoch):
