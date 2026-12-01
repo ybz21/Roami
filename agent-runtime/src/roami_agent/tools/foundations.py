@@ -189,6 +189,8 @@ class ToolDirectory:
                 normalize(item["name"]),
                 normalize(item["description"] + " " + " ".join(item.get("searchTerms", []))),
             )
+            if allowed is not None and words and item["id"] == "cli:roami":
+                description += " " + normalize(" ".join(c["description"] for c in item["commands"]))
             name_score = sum(
                 term in (name + " " + normalize(" ".join(item.get("searchTerms", [])))).split()
                 for term in terms

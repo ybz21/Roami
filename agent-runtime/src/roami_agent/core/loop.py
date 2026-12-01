@@ -139,6 +139,8 @@ class AgentLoop:
         phase = "context"
         try:
             model = select_model()
+            if getattr(model, "native_cli", False):
+                turn = {**turn, "nativeCli": True}
             review_model = None
             if role == "main" and self.review_route is not None and self.reply_reviewer is not None:
                 source = self.reply_reviewer.model()
