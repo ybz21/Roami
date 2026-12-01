@@ -15,7 +15,7 @@ func TestProfessionalInstallArgs(t *testing.T) {
 	for kind, want := range map[string][]string{
 		"codex":    {"install", "-g", "@openai/codex"},
 		"claude":   {"install", "-g", "@anthropic-ai/claude-code"},
-		"opencode": {"install", "-g", "opencode-ai"},
+		"opencode": {"install", "-g", "@opencode/cli"},
 		"pi":       {"install", "-g", "--ignore-scripts", "@earendil-works/pi-coding-agent"},
 	} {
 		got, err := ProfessionalInstallArgs(kind)

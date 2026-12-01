@@ -8,8 +8,11 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/ybz21/Roami/internal/agentproviders"
 )
 
 func TestNativeAgentDefaultsAndCompleteModelCatalogs(t *testing.T) {
@@ -78,11 +81,21 @@ func TestNativeAgentDefaultsAndCompleteModelCatalogs(t *testing.T) {
 			}
 			w = requestWithKey(h, s.credential(kind), catalogPath, "")
 			var list struct {
-				Models []struct{ Slug string }
-				Data   []struct{ ID string }
+				Models []struct {
+					Slug        string
+					DisplayName string `json:"display_name"`
+				}
+				Data []struct{ ID, Name string }
 			}
 			if json.Unmarshal(w.Body.Bytes(), &list) != nil || w.Code != 200 || len(list.Models)+len(list.Data) != 3 {
 				t.Fatalf("incomplete discovery: %d %s", w.Code, w.Body)
+			}
+			if kind == "codex" {
+				if list.Models[0].Slug != view.Current.Model || list.Models[1].DisplayName != "work/fixture" {
+					t.Fatalf("Codex catalog differs from the default or gateway labels: %+v", list.Models)
+				}
+			} else if list.Data[0].ID != view.Current.Model || list.Data[1].Name != "work/fixture" {
+				t.Fatalf("%s catalog differs from the default or gateway labels: %+v", kind, list.Data)
 			}
 			if w = keyAction(t, h, kind, "rotate"); w.Code != 200 {
 				t.Fatalf("key rotation failed: %d %s", w.Code, w.Body)
@@ -111,6 +124,44 @@ func TestNativeAgentDefaultsAndCompleteModelCatalogs(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestNativeGatewayInventoriesFollowCatalogChanges(t *testing.T) {
+	ctx := context.Background()
+	h := catalogHandler(t, "https://upstream.example/v1", "openai-completions")
+	s := h.Catalog
+	for _, kind := range []string{"pi", "opencode"} {
+		view, err := s.agents.View(ctx, kind)
+		if err != nil {
+			t.Fatal(err)
+		}
+		input, _ := json.Marshal(map[string]string{"kind": kind, "model": "coding-main", "revision": view.Revision, "catalogRevision": s.value.Revision})
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("POST", "/v1/model-gateway/catalog/apply", strings.NewReader(string(input))))
+		if w.Code != 200 {
+			t.Fatalf("%s apply: %d %s", kind, w.Code, w.Body)
+		}
+	}
+	original := s.snapshot()
+	next := s.snapshot()
+	next.Models = append(next.Models, CatalogModel{ID: "new-route", Name: "New route", Protocol: "openai-completions", Strategy: "fixed", Candidates: []ModelCandidate{{"work", "new"}}})
+	check := func(catalog ModelCatalog, want []agentproviders.ModelOption) {
+		t.Helper()
+		catalog.Revision = s.value.Revision
+		if err := s.update(ctx, catalog); err != nil {
+			t.Fatal(err)
+		}
+		for _, kind := range []string{"pi", "opencode"} {
+			view, err := s.agents.View(ctx, kind)
+			if err != nil || len(view.Profiles) != 1 || !view.Profiles[0].Applied || view.Current.Model != want[0].ID || !slices.Equal(view.Profiles[0].Models, want) {
+				t.Fatalf("%s default or inventory mismatch: %+v, %v", kind, view, err)
+			}
+		}
+	}
+	prefix := s.value.identity.Prefix + "/source/work/"
+	first := agentproviders.ModelOption{ID: prefix + "fixture", Name: "work/fixture"}
+	check(next, []agentproviders.ModelOption{first, {ID: prefix + "new", Name: "work/new"}})
+	check(original, []agentproviders.ModelOption{first})
 }
 
 func TestGatewayDefaultAndNativeCatalogRespectAggregateState(t *testing.T) {

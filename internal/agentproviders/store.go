@@ -92,9 +92,13 @@ func makeView(kind string, state *kindState, config nativeConfig) (View, error) 
 	}
 	view.Changed = (state.ActiveID != "" || state.Mode == "official") && !active
 	for _, p := range state.Profiles {
+		applied := active && state.ActiveID == p.ID && digest(p) == state.ProfileDigest
+		if kind == "claude" && p.Name == "Roami Gateway" && claudeGatewayAllowlist(state.AppliedFields) == nil {
+			applied = false
+		}
 		view.Profiles = append(view.Profiles, ProfileSummary{ID: p.ID, Name: p.Name, BaseURL: p.BaseURL, Model: p.Model, ModelName: p.ModelName, Protocol: p.Protocol,
 			AuthMode: p.AuthMode, KeyEnv: p.KeyEnv, ReasoningEffort: p.ReasoningEffort, HasKey: p.APIKey != "",
-			Applied: active && state.ActiveID == p.ID && digest(p) == state.ProfileDigest, Models: p.Models})
+			Applied: applied, Models: p.Models})
 		if view.Current.Provider == providerID(p) || (kind == "claude" && active && p.ID == state.ActiveID) {
 			view.Current.Provider = p.Name
 		}

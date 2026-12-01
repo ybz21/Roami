@@ -21,3 +21,37 @@ func NativeModelID(kind, model string, view View) string {
 	}
 	return model
 }
+
+func claudeGatewayAllowlist(fields []field) *field {
+	for i := range fields {
+		if fields[i].Document == "settings" && len(fields[i].Path) == 1 && fields[i].Path[0] == "availableModels" {
+			return &fields[i]
+		}
+	}
+	return nil
+}
+
+func claudeGatewaySettings(state *kindState, config nativeConfig, fields []field) ([]field, error) {
+	original := claudeGatewayAllowlist(state.Original)
+	if next := claudeGatewayAllowlist(fields); next != nil {
+		if original == nil {
+			captured, err := config.capture([]field{*next})
+			if err != nil {
+				return nil, err
+			}
+			state.Original = append(state.Original, captured...)
+		}
+		return fields, nil
+	}
+	if previous := claudeGatewayAllowlist(state.AppliedFields); previous != nil && original != nil {
+		actual, err := config.capture([]field{*previous})
+		if err != nil {
+			return nil, err
+		}
+		if digest(actual[0].Value) == digest(previous.Value) {
+			// Restore only a setting Roami still owns when leaving gateway mode.
+			fields = append(fields, *original)
+		}
+	}
+	return fields, nil
+}

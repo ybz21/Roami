@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 
 	modelcatalog "github.com/ybz21/Roami/internal/modelgateway/catalog"
 )
@@ -141,6 +142,36 @@ func (c ModelCatalog) gatewayNames() gatewayNames {
 		}
 		names.owners[route.ID] = i
 		names.published[model.ID] = route
+	}
+	return names
+}
+
+func (n gatewayNames) modelLabels(c ModelCatalog, hidden map[ModelCandidate]bool) map[string]string {
+	names := make(map[string]string, len(c.Models))
+	counts := make(map[string]int, len(c.Models))
+	for _, model := range c.Models {
+		if !model.IsEnabled() || model.HiddenAtGateway(hidden) {
+			continue
+		}
+		route := n.published[model.ID]
+		name := model.GatewayAlias
+		switch {
+		case route.Upstream != "":
+			name = route.Source + "/" + route.Upstream
+		case !model.Aggregate && name == "":
+			name = strings.TrimSpace(route.displayName(model))
+		}
+		if name == "" || strings.IndexFunc(name, unicode.IsControl) >= 0 || strings.Contains(name, "`") || strings.Contains(name, "{env:") || strings.Contains(name, "{file:") {
+			name = strings.TrimPrefix(route.ID, c.identity.Prefix+"/")
+		}
+		names[model.ID] = name
+		counts[name]++
+	}
+	for id, name := range names {
+		if counts[name] > 1 {
+			// The picker identifies a row by its label, including when routes share an upstream.
+			names[id] = name + " · " + gatewayDiscriminator(id)
+		}
 	}
 	return names
 }
