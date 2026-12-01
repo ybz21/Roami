@@ -28,7 +28,8 @@ type lifecycleWorkspace struct {
 	Owned    bool   `json:"owned"`
 }
 type lifecycleSession struct {
-	Identity string `json:"identity"`
+	Identity string                      `json:"identity"`
+	Pane     *sessionbackend.PaneProcess `json:"pane,omitempty"`
 }
 
 type lifecycleWorkspaceIntent struct {
@@ -272,7 +273,10 @@ func (a *API) lifecyclePrepareNativeSession(ctx context.Context, o life.Operatio
 		_ = meta.SetProject(o.ResourceID, projectID)
 	}
 	a.WT.BindSessionHome(o.ResourceID, prepared.Path)
-	return lifecycleSession{Identity: identity}, nil
+	return lifecycleSession{
+		Identity: identity,
+		Pane:     &sessionbackend.PaneProcess{PaneID: ref.PaneID, PID: ref.PID, ProcessID: ref.ProcessID},
+	}, nil
 }
 
 func (a *API) lifecycleTrack(ctx context.Context, o life.Operation) (any, error) {
@@ -323,6 +327,21 @@ func (a *API) lifecycleLaunch(ctx context.Context, o life.Operation) (any, error
 		}
 		return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_RESULT_UNKNOWN"))
 	}
+	var pane string
+	if session.Pane != nil {
+		pane = session.Pane.PaneID
+	}
+	if nativeSess && o.Intent.Review != nil {
+		pair, err := sessionreview.Open(rt).Load(o.ResourceID)
+		if err != nil || pair.Author.Session != o.ResourceID || pair.Author.Identity != session.Identity ||
+			pair.Author.Agent != launch.Agent || (pane != "" && pair.Author.Pane != pane) {
+			return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_REVIEW_NOT_READY"))
+		}
+		pane = pair.Author.Pane
+		if !a.boundReviewPaneExists(ctx, rt, pair.Author) {
+			return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_REVIEW_NOT_READY"))
+		}
+	}
 	command := launch.Command
 	var bin string
 	var args []string
@@ -368,21 +387,21 @@ func (a *API) lifecycleLaunch(ctx context.Context, o life.Operation) (any, error
 		args = append(args, prompt)
 	}
 	if bin != "" {
-		return a.lifecycleLaunchAntigravity(ctx, o, nativeSess, bin, args)
+		return a.lifecycleLaunchAntigravity(ctx, o, nativeSess, pane, bin, args)
 	}
 	_, err = a.Lifecycle.Mutate(o.ID, o.Revision, func(o *life.Operation) error { o.Receipts["launch-intent"] = json.RawMessage(`true`); return nil })
 	if err != nil {
 		return nil, err
 	}
-	if err := a.submitLifecycleLaunch(ctx, o.ResourceID, o.ID, nativeSess, command); err != nil {
+	if err := a.submitLifecycleLaunch(ctx, o.ResourceID, pane, o.ID, nativeSess, command); err != nil {
 		return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_RESULT_UNKNOWN: %w", err))
 	}
 	return true, nil
 }
 
-func (a *API) submitLifecycleLaunch(ctx context.Context, resource, request string, native bool, command string) error {
+func (a *API) submitLifecycleLaunch(ctx context.Context, resource, pane, request string, native bool, command string) error {
 	if native {
-		_, err := a.NativeBackend.Submit(ctx, sessionbackend.Target{SessionID: resource}, sessionbackend.SubmitReq{
+		_, err := a.NativeBackend.Submit(ctx, sessionbackend.Target{SessionID: resource, PaneID: pane}, sessionbackend.SubmitReq{
 			RequestID:      request,
 			Payload:        command,
 			SubmitEnter:    true,

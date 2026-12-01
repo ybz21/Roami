@@ -4,6 +4,7 @@
 package sessioncoord
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -111,6 +112,11 @@ CREATE INDEX IF NOT EXISTS idx_host_operations_host_state ON host_operations(hos
 `
 
 func Open(path string) (*DB, error) {
+	return OpenContext(context.Background(), path)
+}
+
+// OpenContext bounds schema initialization by the caller’s context.
+func OpenContext(ctx context.Context, path string) (*DB, error) {
 	path, err := filepath.Abs(path)
 	if err != nil {
 		return nil, err
@@ -130,7 +136,7 @@ func Open(path string) (*DB, error) {
 	}
 	db.SetMaxOpenConns(4)
 	db.SetMaxIdleConns(4)
-	if _, err := db.Exec(coordSchema); err != nil {
+	if _, err := db.ExecContext(ctx, coordSchema); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("sessioncoord: init schema: %w", err)
 	}

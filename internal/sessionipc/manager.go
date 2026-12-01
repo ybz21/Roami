@@ -2,6 +2,7 @@ package sessionipc
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -12,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ybz21/Roami/internal/filelock"
 	"github.com/ybz21/Roami/internal/sessionbackend"
 	"github.com/ybz21/Roami/internal/sessioncoord"
 )
@@ -81,7 +83,7 @@ func (m *Manager) ConnectExisting(ctx context.Context) (*Client, sessioncoord.Ho
 // ConnectActive returns a live IPC client to the current active host, spawning one on demand
 // when termBin is configured and no active host is reachable.
 func (m *Manager) ConnectActive(ctx context.Context) (*Client, sessioncoord.HostPointer, error) {
-	coord, err := sessioncoord.Open(filepath.Join(m.instanceRoot, "session-host.db"))
+	coord, err := sessioncoord.OpenContext(ctx, filepath.Join(m.instanceRoot, "session-host.db"))
 	if err != nil {
 		return nil, sessioncoord.HostPointer{}, err
 	}
@@ -100,41 +102,116 @@ func (m *Manager) ConnectActive(ctx context.Context) (*Client, sessioncoord.Host
 		return nil, ptr, fmt.Errorf("sessionipc: no active roami-term for %s", m.instanceRoot)
 	}
 
-	hostID := fmt.Sprintf("host-%d-%d", os.Getpid(), time.Now().UnixMilli())
+	release, err := m.startupLease()
+	if err != nil {
+		return nil, ptr, err
+	}
+	defer release()
+	ptr, err = coord.Pointer()
+	if err != nil {
+		return nil, ptr, err
+	}
+	if ptr.CurrentHost != "" {
+		if cli, err := m.dialHost(ctx, coord, ptr.CurrentHost); err == nil {
+			return cli, ptr, nil
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, ptr, err
+	}
+	return m.startHost(ctx, coord, ptr)
+}
+
+var ErrTerminalStarting = errors.New("sessionipc: terminal host startup in progress")
+
+func (m *Manager) startupLease() (func(), error) {
+	path := filepath.Join(m.instanceRoot, "locks", "terminal-start.lock")
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return nil, err
+	}
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return nil, err
+	}
+	unlock, err := filelock.Lock(file, false, true)
+	if err != nil {
+		_ = file.Close()
+		if errors.Is(err, filelock.ErrWouldBlock) {
+			return nil, ErrTerminalStarting
+		}
+		return nil, err
+	}
+	return func() { _ = unlock(); _ = file.Close() }, nil
+}
+
+func (m *Manager) startHost(ctx context.Context, coord *sessioncoord.DB, ptr sessioncoord.HostPointer) (*Client, sessioncoord.HostPointer, error) {
+	hostID := fmt.Sprintf("host-%d-%d", os.Getpid(), time.Now().UnixNano())
 	cmd := exec.Command(m.termBin, "--instance-root", m.instanceRoot, "--host-id", hostID, "--activate=false")
 	cmd.Env = m.hostEnv
 	if m.configPath != "" {
 		cmd.Env = append(cmd.Environ(), "ROAMI_CONFIG="+m.configPath)
 	}
-	if _, err := spawnDetached(cmd); err != nil {
+	if err := startDetached(cmd); err != nil {
 		return nil, ptr, err
 	}
-	descPath := filepath.Join(m.instanceRoot, "hosts", hostID+".json")
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		if _, err := ReadEndpointDescriptor(descPath); err == nil {
+	exited := make(chan error, 1)
+	go func() { exited <- cmd.Wait() }()
+	activated := false
+	defer func() {
+		if !activated {
+			_ = cmd.Process.Kill()
+			m.mu.Lock()
+			if client := m.clients[hostID]; client != nil {
+				delete(m.clients, hostID)
+				_ = client.CloseConn()
+			}
+			m.mu.Unlock()
+		}
+	}()
+	ready, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	tick := time.NewTicker(30 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		record, err := coord.Host(hostID)
+		if err == nil && record.PID == cmd.Process.Pid {
 			break
 		}
 		select {
-		case <-ctx.Done():
-			return nil, ptr, ctx.Err()
-		case <-time.After(30 * time.Millisecond):
+		case err := <-exited:
+			return nil, ptr, fmt.Errorf("sessionipc: terminal host exited before registration: %v", err)
+		case <-ready.Done():
+			return nil, ptr, fmt.Errorf("sessionipc: terminal host startup: %w", ready.Err())
+		case <-tick.C:
 		}
 	}
-	ptr, err = coord.Pointer()
+	cli, err := m.dialHost(ready, coord, hostID)
 	if err != nil {
 		return nil, ptr, err
 	}
-	nextPtr, err := coord.SwitchHost(hostID, ptr.CurrentHost, ptr.Generation, sessioncoord.DefaultMaxDrainingHosts)
-	if err != nil {
-		// Another caller may have raced and switched first; re-read pointer and connect.
-		nextPtr, err = coord.Pointer()
-		if err != nil || nextPtr.CurrentHost == "" {
-			return nil, nextPtr, fmt.Errorf("sessionipc: failed to activate spawned host: %w", err)
-		}
+	if err := ready.Err(); err != nil {
+		return nil, ptr, err
 	}
-	cli, err := m.dialHost(ctx, coord, nextPtr.CurrentHost)
-	return cli, nextPtr, err
+	nextPtr, err := coord.SwitchHost(hostID, ptr.CurrentHost, ptr.Generation, sessioncoord.DefaultMaxDrainingHosts)
+	if err == nil {
+		activated = true
+		return cli, nextPtr, nil
+	}
+	nextPtr, pointerErr := coord.Pointer()
+	if pointerErr != nil {
+		// If activation was reported ambiguously, let the registry remain authoritative.
+		activated = true
+		return nil, ptr, errors.Join(err, pointerErr)
+	}
+	if nextPtr.CurrentHost == hostID {
+		activated = true
+		return cli, nextPtr, nil
+	}
+	if nextPtr.CurrentHost == "" || nextPtr == ptr {
+		return nil, nextPtr, fmt.Errorf("sessionipc: activate terminal host: %w", err)
+	}
+	current, err := m.dialHost(ctx, coord, nextPtr.CurrentHost)
+	return current, nextPtr, err
 }
 
 // Router builds a multi-host SessionBackend router containing the active host and any live draining hosts.
