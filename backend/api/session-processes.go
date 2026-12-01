@@ -7,9 +7,21 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/ybz21/Roami/internal/session"
 )
 
 func (a *API) SessionProcesses(c *gin.Context) {
+	ctx := c.Request.Context()
+	if state, ok := a.nativeSession(ctx, c.Param("name")); ok {
+		c.Header("Cache-Control", "no-store")
+		result, err := session.InspectNativeProcesses(ctx, state)
+		if err != nil {
+			sessionProcessError(c, err.Error())
+			return
+		}
+		c.JSON(http.StatusOK, result)
+		return
+	}
 	a.sessionProcessCommand(c, "processes", []string{c.Param("name"), "--json"})
 }
 
@@ -23,6 +35,20 @@ func (a *API) SessionProcessStop(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "SESSION_PROCESS_STALE"}})
 		return
 	}
+	if state, ok := a.nativeSession(c.Request.Context(), c.Param("name")); ok {
+		c.Header("Cache-Control", "no-store")
+		release, err := lifecycleRuntime(c.Request.Context()).InputLease("=" + state.SessionID)
+		if err == nil {
+			defer release()
+			err = session.StopNativeProcess(state, pid, req.Start, req.Force)
+		}
+		if err != nil {
+			sessionProcessError(c, err.Error())
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"signalled": true})
+		return
+	}
 	args := []string{c.Param("name"), strconv.Itoa(pid), req.Start, "--json"}
 	if req.Force {
 		args = append(args, "--force")
@@ -34,14 +60,7 @@ func (a *API) sessionProcessCommand(c *gin.Context, command string, args []strin
 	c.Header("Cache-Control", "no-store")
 	out, err := a.TT.RunCtx(c.Request.Context(), append([]string{command}, args...)...)
 	if err != nil {
-		code := "SESSION_PROCESS_UNAVAILABLE"
-		for _, known := range []string{"SESSION_PROCESS_STALE", "SESSION_PROCESS_PROTECTED", "SESSION_PROCESS_SHARED_PANE", "SESSION_PROCESS_STOP_FAILED"} {
-			if strings.Contains(out+err.Error(), known) {
-				code = known
-				break
-			}
-		}
-		c.JSON(http.StatusConflict, gin.H{"error": gin.H{"code": code}})
+		sessionProcessError(c, out+err.Error())
 		return
 	}
 	var result any
@@ -50,4 +69,15 @@ func (a *API) sessionProcessCommand(c *gin.Context, command string, args []strin
 		return
 	}
 	c.JSON(http.StatusOK, result)
+}
+
+func sessionProcessError(c *gin.Context, detail string) {
+	code := "SESSION_PROCESS_UNAVAILABLE"
+	for _, known := range []string{"SESSION_PROCESS_STALE", "SESSION_PROCESS_PROTECTED", "SESSION_PROCESS_SHARED_PANE", "SESSION_PROCESS_STOP_FAILED"} {
+		if strings.Contains(detail, known) {
+			code = known
+			break
+		}
+	}
+	c.JSON(http.StatusConflict, gin.H{"error": gin.H{"code": code}})
 }
