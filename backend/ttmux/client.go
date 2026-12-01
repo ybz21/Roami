@@ -148,11 +148,6 @@ func slicesContain(args []string, word string) bool {
 	return false
 }
 
-func (c *Client) CreateSession(ctx context.Context, label, dir string) (string, error) {
-	result, err := app.New().WithContext(ctx).Sessions().Create(ctx, runtime.CreateOpts{Label: label, Dir: dir}, false)
-	return result.Session, err
-}
-
 func operationError(args []string) error {
 	if len(args) > 0 {
 		switch args[0] {

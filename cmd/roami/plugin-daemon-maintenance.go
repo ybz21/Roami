@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// The web process owns plugind liveness; the CLI command is idempotent and repairs stale tmux sessions.
+// The web process owns plugind liveness; the CLI command is idempotent and restarts an unresponsive daemon.
 func maintainPluginDaemon(ctx context.Context, bin string, interval time.Duration) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()

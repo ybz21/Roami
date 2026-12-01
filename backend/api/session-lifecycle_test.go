@@ -17,7 +17,8 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/ybz21/Roami/backend/ttmux"
 	"github.com/ybz21/Roami/internal/gitcontext"
-	"github.com/ybz21/Roami/internal/memguard"
+	"github.com/ybz21/Roami/internal/sessionbackend"
+	"github.com/ybz21/Roami/internal/sessionhost"
 	life "github.com/ybz21/Roami/internal/sessionlifecycle"
 	"github.com/ybz21/Roami/internal/tmuxruntime"
 )
@@ -43,18 +44,15 @@ func TestSessionLifecycleIsolatedE2E(t *testing.T) {
 		if err != nil {
 			t.Fatalf("isolated fixture: %v\n%s", err, out)
 		}
-		if strings.Contains(string(out), "--- SKIP: TestSessionLifecycleIsolatedE2E") {
-			t.Skip("dedicated tmux pane scopes unavailable in isolated fixture")
-		}
 		t.Log(string(out))
 		return
 	}
 	ctx := context.Background()
 	rt := runtime.New()
-	if _, err := memguard.CapturePaneStopProof(rt.PanePIDs("_roami-test")); err != nil {
-		t.Skip("dedicated tmux pane scopes unavailable")
-	}
 	h := New(ttmux.New("roami"), "", rt.DataDir, "")
+	host := sessionhost.NewHost(sessionhost.Config{LogsDir: t.TempDir()})
+	t.Cleanup(func() { host.Shutdown(context.Background()) })
+	h.NativeBackend = host
 	router := gin.New()
 	router.POST("/operations", h.LifecycleAccept)
 	router.GET("/operations", h.LifecycleList)
@@ -111,7 +109,7 @@ func TestSessionLifecycleIsolatedE2E(t *testing.T) {
 	if err := json.Unmarshal(pending.Body.Bytes(), &pendingStatus); err != nil || pendingStatus.Data.Creation.OperationID != o.ID || pendingStatus.Data.Creation.Revision != o.Revision {
 		t.Fatalf("close preflight must point to pending creation: %s", pending.Body.String())
 	}
-	if identity, err := rt.SessionIdentity(o.ResourceID); err != nil || identity != "" {
+	if identity, err := h.resolveSessionIdentity(ctx, o.ResourceID); err != nil || identity != "" {
 		t.Fatal("acceptance executed resource work synchronously")
 	}
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
@@ -151,8 +149,8 @@ func TestSessionLifecycleIsolatedE2E(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if label := rt.SessionLabel(o.ResourceID); label != o.ResourceID || prepared.Branch != o.ResourceID {
-		t.Fatalf("default label=%q and branch=%q must use session ID %s", label, prepared.Branch, o.ResourceID)
+	if session, ok := h.nativeSession(ctx, o.ResourceID); !ok || session.Label != o.ResourceID || prepared.Branch != o.ResourceID {
+		t.Fatalf("default label=%q and branch=%q must use session ID %s", session.Label, prepared.Branch, o.ResourceID)
 	}
 	if !strings.Contains(string(data), intent.Launch.Task) || !strings.Contains(string(data), prepared.Path) || !strings.Contains(string(data), o.ResourceID) {
 		t.Fatalf("lost original input or actual identity: %s", data)
@@ -180,9 +178,6 @@ func TestSessionLifecycleIsolatedE2E(t *testing.T) {
 	if st.Data.Snapshot == "" || st.Data.SessionIdentity == "" {
 		t.Fatalf("no confirmation identity: %s", status.Body.String())
 	}
-	if err = rt.SetPaused(o.ResourceID, true, "manual"); err != nil {
-		t.Fatal(err)
-	}
 	closeRequest := map[string]any{"kind": "close", "requestKey": "close-e2e-unique", "resourceId": o.ResourceID, "intent": life.Intent{Mode: "discard", Path: prepared.Path, Snapshot: st.Data.Snapshot, SessionIdentity: st.Data.SessionIdentity}}
 	closing := call("POST", "/operations", closeRequest)
 	if closing.Code != http.StatusAccepted {
@@ -192,7 +187,7 @@ func TestSessionLifecycleIsolatedE2E(t *testing.T) {
 	if err = rt.SendShellCommand("="+o.ResourceID, "echo should-not-run"); err == nil {
 		t.Fatal("closing session accepted new input")
 	}
-	if _, err = rt.CreateSession(runtime.CreateOpts{Label: "late occupant", Dir: prepared.Path}); err == nil {
+	if _, err = rt.CreateNativeSession(ctx, host, sessionbackend.CreateSpec{Label: "late occupant", Dir: prepared.Path}); err == nil {
 		t.Fatal("closing workspace accepted a new occupant")
 	}
 	if err = worker.RunOne(ctx, response.Data.ID); err != nil {
@@ -202,7 +197,7 @@ func TestSessionLifecycleIsolatedE2E(t *testing.T) {
 	if err != nil || closed.State != "succeeded" || !closed.Has("stop") || !closed.Has("remove") {
 		t.Fatalf("close: %+v %v", closed, err)
 	}
-	if current, err := rt.SessionIdentity(o.ResourceID); err != nil || current != "" {
+	if current, err := h.resolveSessionIdentity(ctx, o.ResourceID); err != nil || current != "" {
 		t.Fatal("session survived confirmed stop")
 	}
 	if _, err = os.Stat(prepared.Path); !os.IsNotExist(err) {
@@ -236,7 +231,7 @@ func TestSessionLifecycleIsolatedE2E(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		identity, e := rt.SessionIdentity(created.ResourceID)
+		identity, e := h.resolveSessionIdentity(ctx, created.ResourceID)
 		if e != nil {
 			t.Fatal(e)
 		}

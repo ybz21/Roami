@@ -30,9 +30,9 @@ func CurrentSession(rt runtime.Runtime) string {
 	return strings.TrimSpace(out)
 }
 
-// paneCwd 返回会话活动 pane 的 cwd。
+// PaneCwd 返回会话活动 pane 的 cwd。
 // 注意 display-message 对 "=name" 精确目标会静默输出空串，须走 list-panes。
-func paneCwd(rt runtime.Runtime, sess string) string {
+func PaneCwd(rt runtime.Runtime, sess string) string {
 	out, err := rt.TmuxOutput("list-panes", "-t", "="+sess, "-F", "#{pane_active}\t#{pane_current_path}")
 	if err != nil {
 		return ""
@@ -51,73 +51,6 @@ func paneCwd(rt runtime.Runtime, sess string) string {
 		}
 	}
 	return first
-}
-
-// Fork 处理 `roami session fork [<父>] <子> [--dir <path>] [--detach] [--json]`。
-// 子继承父的 cwd（可被 --dir 覆盖）与全局 env；meta 记 parent。
-func Fork(rt runtime.Runtime, meta *sessmeta.Store, args []string, w io.Writer) error {
-	var pos []string
-	dir, detach, asJSON := "", false, false
-	for i := 0; i < len(args); i++ {
-		switch args[i] {
-		case "--dir", "-c":
-			if i+1 < len(args) {
-				dir = args[i+1]
-				i++
-			}
-		case "--detach", "-d":
-			detach = true
-		case "--json":
-			asJSON = true
-		default:
-			pos = append(pos, args[i])
-		}
-	}
-	// child 是**展示名**：子会话本身叫 id，名字只写进 @roam_name（可与别人重名）。
-	var parent, childLabel string
-	switch len(pos) {
-	case 1:
-		parent, childLabel = CurrentSession(rt), pos[0]
-		if parent == "" {
-			return fmt.Errorf("not inside tmux: specify parent explicitly (roami session fork <parent> <child>)")
-		}
-	case 2:
-		parent, childLabel = rt.Resolve(pos[0]), pos[1]
-	default:
-		return fmt.Errorf("usage: roami session fork [<parent>] <child> [--dir <path>] [--detach] [--json]")
-	}
-	if !rt.HasSession(parent) {
-		return fmt.Errorf("parent session not found: %s", parent)
-	}
-	release, leaseErr := rt.InputLease("=" + parent)
-	if leaseErr != nil {
-		return leaseErr
-	}
-	defer release()
-	if err := rt.CheckLifecycle(parent, dir); err != nil {
-		return err
-	}
-	if dir == "" {
-		dir = paneCwd(rt, parent)
-	}
-	rt.SetGlobalEnv()
-	child, err := rt.CreateSession(runtime.CreateOpts{Label: childLabel, Dir: dir})
-	if err != nil {
-		return err
-	}
-	rt.InjectEnv(child)
-	if err := meta.Put(sessmeta.Row{Session: child, Parent: parent, CreatedBy: "fork", InitialCwd: dir}); err != nil {
-		// meta 失败不回滚会话（会话可用只是没了 parent 关系），但要让调用方知道
-		ui.Warn(w, "会话已创建但写入 parent 元数据失败: %v", err)
-	}
-	if asJSON {
-		return json.NewEncoder(w).Encode(map[string]string{"session": child, "label": runtime.SanitizeLabel(childLabel), "parent": parent, "cwd": dir})
-	}
-	ui.Ok(w, "fork %s → %s (cwd %s)", ui.Bold(Display(rt, parent)), ui.Bold(Display(rt, child)), dir)
-	if !detach && IsTerminal() {
-		return rt.Tmux("attach-session", "-t", "="+child)
-	}
-	return nil
 }
 
 // Children 输出直接子会话（--json 为数组）。

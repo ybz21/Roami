@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"github.com/ybz21/Roami/internal/agent"
 	"github.com/ybz21/Roami/internal/memguard"
 	"github.com/ybz21/Roami/internal/sessionbackend"
+	"github.com/ybz21/Roami/internal/sessioncoord"
 	life "github.com/ybz21/Roami/internal/sessionlifecycle"
 	"github.com/ybz21/Roami/internal/sessionreview"
 	"github.com/ybz21/Roami/internal/sessionstore"
@@ -112,34 +114,42 @@ func (a *API) lifecyclePrepareWorkspace(ctx context.Context, o life.Operation) (
 
 func (a *API) lifecyclePrepareSession(ctx context.Context, o life.Operation) (any, error) {
 	var backend sessionbackend.BackendKind
-	_ = o.Receipt("session-intent", &backend) // Older operations recorded just a boolean.
+	_ = o.Receipt("session-intent", &backend)
 	rt := lifecycleRuntime(ctx)
-	if o.CancelRequested {
-		if !o.Has("session-intent") {
-			return lifecycleSession{}, nil
-		}
-		if backend != sessionbackend.BackendTmux {
-			if a.NativeBackend != nil {
-				st, ok := a.nativeSession(ctx, o.ResourceID)
-				if !ok {
-					return lifecycleSession{}, nil
-				}
-				if prev, err := life.Result[lifecycleSession](o, "session"); err == nil && prev.Identity == nativeSessionIdentity(st.HostInstanceID, st.SessionID) {
-					return prev, nil
-				}
-			}
-			return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_RESULT_UNKNOWN"))
-		}
+	if o.CancelRequested && !o.Has("session-intent") {
+		return lifecycleSession{}, nil
+	}
+
+	// A pre-upgrade intent can only recover a tmux session already owned by this operation.
+	if o.Has("session-intent") && backend != sessionbackend.BackendNative {
 		identity, err := rt.SessionIdentity(o.ResourceID)
 		if err != nil {
 			return nil, err
 		}
-		if identity != "" {
-			if err = verifyLifecycleSessionOwner(rt, o.ResourceID, o.ID); err != nil {
-				return nil, err
+		if identity == "" {
+			if o.CancelRequested {
+				return lifecycleSession{}, nil
 			}
+			return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_RESULT_UNKNOWN"))
 		}
-		return lifecycleSession{Identity: identity}, nil
+		if err = verifyLifecycleSessionOwner(rt, o.ResourceID, o.ID); err != nil {
+			return nil, err
+		}
+		if o.CancelRequested {
+			return lifecycleSession{Identity: identity}, nil
+		}
+		prepared, err := life.Result[lifecycleWorkspace](o, "workspace")
+		if err != nil {
+			return nil, err
+		}
+		return a.recordLegacyLifecycleSession(ctx, o, rt, prepared, identity)
+	}
+
+	if o.CancelRequested {
+		return a.resolveCancelledNativeCreate(ctx, rt, o)
+	}
+	if a.NativeBackend == nil {
+		return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_UNAVAILABLE"))
 	}
 	prepared, err := life.Result[lifecycleWorkspace](o, "workspace")
 	if err != nil {
@@ -158,52 +168,57 @@ func (a *API) lifecyclePrepareSession(ctx context.Context, o life.Operation) (an
 			return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_PARENT_UNAVAILABLE"))
 		}
 	}
-	// Peer review binds both endpoints to tmux pane identities.
-	if backend == sessionbackend.BackendNative || (backend == "" && a.NativeBackend != nil && (o.OriginalIntent.Review == nil || o.Has("session-intent"))) {
-		if a.NativeBackend == nil {
-			return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_UNAVAILABLE"))
-		}
-		return a.lifecyclePrepareNativeSession(ctx, o, rt, prepared)
+	return a.lifecyclePrepareNativeSession(ctx, o, rt, prepared)
+}
+
+func (a *API) resolveCancelledNativeCreate(ctx context.Context, rt runtime.Runtime, o life.Operation) (lifecycleSession, error) {
+	if previous, err := life.Result[lifecycleSession](o, "session"); err == nil && isNativeIdentity(previous.Identity) {
+		return previous, nil
 	}
-	identity, err := rt.SessionIdentity(o.ResourceID)
-	if err != nil {
-		return nil, err
-	}
-	if identity != "" {
-		if err = verifyLifecycleSessionOwner(rt, o.ResourceID, o.ID); err != nil {
-			return nil, err
-		}
-	} else {
-		if !o.Has("session-intent") {
-			o, err = a.lifecycleCheckpoint(o, "session-intent", sessionbackend.BackendTmux)
-			if err != nil {
-				return nil, err
-			}
-		}
-		rt.SetGlobalEnv()
-		_, err = rt.CreateSession(runtime.CreateOpts{ReservedName: o.ResourceID, OperationID: o.ID, Label: o.Intent.Name, Dir: prepared.Path})
-		if err != nil {
-			return nil, lifecycleFailure(err)
-		}
-		identity, err = rt.SessionIdentity(o.ResourceID)
-		if err != nil || identity == "" {
-			return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_RESULT_UNKNOWN"))
+	var state sessionbackend.SessionState
+	var observeErr error
+	if a.NativeBackend != nil {
+		state, observeErr = a.NativeBackend.Observe(ctx, o.ResourceID)
+		if errors.Is(observeErr, sessionbackend.ErrSessionNotFound) {
+			return lifecycleSession{}, nil
 		}
 	}
-	rt.InjectEnv(o.ResourceID)
+	coordPath := filepath.Join(rt.DataDir, "session-host.db")
+	if _, err := os.Stat(coordPath); os.IsNotExist(err) && (observeErr != nil || a.NativeBackend == nil) {
+		return lifecycleSession{}, nil
+	}
+	coord, err := sessioncoord.Open(coordPath)
+	if err == nil {
+		defer coord.Close()
+		record, err := coord.Operation(o.ID)
+		if errors.Is(err, sql.ErrNoRows) && observeErr != nil {
+			return lifecycleSession{}, nil
+		}
+		if err == nil && record.State == sessioncoord.OpStateFailed && state.SessionID == "" {
+			return lifecycleSession{}, nil
+		}
+		if err == nil && observeErr == nil && record.State == sessioncoord.OpStateSucceeded &&
+			record.SessionID == o.ResourceID && state.SessionID == record.SessionID && record.HostID == state.HostInstanceID {
+			return lifecycleSession{Identity: nativeSessionIdentity(state.HostInstanceID, state.SessionID)}, nil
+		}
+	}
+	return lifecycleSession{}, lifecycleFailure(fmt.Errorf("LIFECYCLE_RESULT_UNKNOWN"))
+}
+
+func (a *API) recordLegacyLifecycleSession(ctx context.Context, o life.Operation, rt runtime.Runtime, prepared lifecycleWorkspace, identity string) (lifecycleSession, error) {
 	cwd, err := rt.TmuxOutput("list-panes", "-t", "="+o.ResourceID, "-F", "#{pane_current_path}")
 	if err != nil || filepath.Clean(strings.Split(strings.TrimSpace(cwd), "\n")[0]) != filepath.Clean(prepared.Path) {
-		return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_WORKSPACE_NOT_READY"))
+		return lifecycleSession{}, lifecycleFailure(fmt.Errorf("LIFECYCLE_WORKSPACE_NOT_READY"))
 	}
 	meta := sessmeta.New(rt.HomeDir)
 	meta.DataDir = rt.DataDir
 	repo, _ := a.WT.ResolveRepo(ctx, prepared.Path)
 	projectID := a.resolveSessionProjectID(o.Intent.ProjectID, prepared.Path, repo.Root)
 	if err = meta.Put(sessmeta.Row{Session: o.ResourceID, Parent: o.Intent.Parent, CreatedBy: "lifecycle", InitialCwd: prepared.Path, ProjectID: projectID}); err != nil {
-		return nil, err
+		return lifecycleSession{}, err
 	}
 	if err = meta.SetHome(o.ResourceID, prepared.Path, repo.Root); err != nil {
-		return nil, err
+		return lifecycleSession{}, err
 	}
 	if projectID != "" {
 		_ = meta.SetProject(o.ResourceID, projectID)
@@ -220,16 +235,18 @@ func (a *API) lifecyclePrepareNativeSession(ctx context.Context, o life.Operatio
 			return lifecycleSession{}, err
 		}
 	}
-	ref, err := a.NativeBackend.Create(ctx, sessionbackend.CreateSpec{
+	ref, err := rt.CreateNativeSession(ctx, a.NativeBackend, sessionbackend.CreateSpec{
 		SessionID:   o.ResourceID,
 		OperationID: o.ID,
 		Label:       o.Intent.Name,
 		Dir:         prepared.Path,
-		Env:         rt.EnvPairs(),
 		LoginShell:  true,
 	})
 	if err != nil {
 		return lifecycleSession{}, lifecycleFailure(err)
+	}
+	if ref.Backend != sessionbackend.BackendNative || ref.SessionID != o.ResourceID || ref.HostInstanceID == "" {
+		return lifecycleSession{}, lifecycleFailure(fmt.Errorf("LIFECYCLE_IDENTITY_CHANGED"))
 	}
 	identity := nativeSessionIdentity(ref.HostInstanceID, ref.SessionID)
 	meta := sessmeta.New(rt.HomeDir)
@@ -394,9 +411,17 @@ func (a *API) lifecycleCompensate(ctx context.Context, o life.Operation) (any, e
 	if !o.Has("session-intent") {
 		return a.lifecycleCompensateWorkspace(ctx, o)
 	}
-	if session, e := life.Result[lifecycleSession](o, "session"); e == nil && isNativeIdentity(session.Identity) {
-		if err := a.lifecycleStopNative(ctx, o.ResourceID, session.Identity); err != nil {
+	var backend sessionbackend.BackendKind
+	_ = o.Receipt("session-intent", &backend)
+	if backend == sessionbackend.BackendNative {
+		session, err := life.Result[lifecycleSession](o, "session")
+		if err != nil {
 			return nil, err
+		}
+		if session.Identity != "" {
+			if err := a.lifecycleStopNative(ctx, o.ResourceID, session.Identity); err != nil {
+				return nil, err
+			}
 		}
 		return a.lifecycleCompensateWorkspace(ctx, o)
 	}

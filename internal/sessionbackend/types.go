@@ -73,6 +73,12 @@ type SessionRef struct {
 	Reused         bool        `json:"reused,omitempty"`
 }
 
+type PaneProcess struct {
+	PaneID    string `json:"paneId"`
+	PID       int    `json:"pid"`
+	ProcessID string `json:"processIdentity,omitempty"`
+}
+
 // SessionState distinguishes confirmed liveness, confirmed exit, and uncertain observation.
 type SessionState struct {
 	SessionID      string          `json:"sessionId"`
@@ -85,6 +91,7 @@ type SessionState struct {
 	Reason         string          `json:"reason,omitempty"`
 	ActiveWindowID string          `json:"activeWindowId,omitempty"`
 	ActivePaneID   string          `json:"activePaneId,omitempty"`
+	PaneProcesses  []PaneProcess   `json:"paneProcesses,omitempty"`
 	Windows        []Window        `json:"windows,omitempty"`
 	PID            int             `json:"pid,omitempty"`
 	ProcessID      string          `json:"processIdentity,omitempty"`

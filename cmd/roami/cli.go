@@ -9,6 +9,7 @@ import (
 	clihelp "github.com/ybz21/Roami/internal/cli/help"
 	swarmcommand "github.com/ybz21/Roami/internal/cli/swarm"
 	"github.com/ybz21/Roami/internal/plugin"
+	ui "github.com/ybz21/Roami/internal/terminalui"
 	"github.com/ybz21/Roami/internal/tmuxruntime"
 	"os"
 	"os/exec"
@@ -98,6 +99,10 @@ func discoverPlugins() ([]pluginInfo, error) {
 }
 
 func runSession(args []string) int {
+	for len(args) > 0 && (args[0] == "-q" || args[0] == "--quiet" || args[0] == "--agent") {
+		ui.SetAgentMode(true)
+		args = args[1:]
+	}
 	if nativeSessionNewRequested(args) {
 		return runNativeSessionNew(args[1:])
 	}
@@ -167,7 +172,13 @@ func runSessionEngine(args []string) int {
 		defer release()
 	}
 
-	if err := app.New().Run(args); err != nil {
+	engine := app.New().WithSessionRunner(func(args []string) error {
+		if code := runSession(args); code != 0 {
+			return fmt.Errorf("session command exited with status %d", code)
+		}
+		return nil
+	})
+	if err := engine.Run(args); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}

@@ -4,16 +4,17 @@
 
 ```bash
 go build -o /tmp/roami ./cmd/roami
+go build -o /tmp/roami-term ./cmd/roami-term
 /tmp/roami session help
 /tmp/roami session ls --json
 go test ./...
 ```
 
-`internal/cli` 保留参数解析和终端输出，`internal/application` 提供结构化会话用例；新增能力先实现共享业务接口，再接 CLI/HTTP 适配。交互式 attach 保留直接 tmux 终端行为。
+`internal/cli` 保留参数解析和终端输出，`internal/application` 提供结构化会话用例；新增能力先实现共享业务接口，再接 CLI/HTTP 适配。普通会话、派生、互审及历史会话重开通过 `roami-term` 使用原生 PTY。原生宿主不可用时，新建命令会返回错误。
 
 公共入口统一为 `roami session`。`ttmux` 可执行名与 `roami ttmux` 已退役；安装器把旧链接、旧 Bash 备份和旧辅助脚本移入配置备份根下的 `cli-entry-migration/`，不在 PATH 中保留第二套实现。会话 ID、数据库、旧路径读取和协议标识不随 CLI 改名而重写。
 
-未知命令直接报错，不再转发原生 tmux。`roami session keys <会话> <按键...>` 仅接受具名方向键、回车、中断及单个字母数字，与 HTTP 按键接口复用校验。公共入口不提供全局关闭或加载原生配置命令；必要的窗格查询、按键注入由后端内部适配器调用。原生 tmux 仍是运行底座。需要系统级隔离时，智能体须使用独立用户或容器并经受控服务访问；同一用户的任意 shell 不能仅靠 CLI 改名获得权限隔离。
+未知命令直接报错，不再转发原生 tmux。`roami session keys <会话> <按键...>` 仅接受具名方向键、回车、中断及单个字母数字，与 HTTP 按键接口复用校验。公共入口不提供全局关闭或加载原生配置命令；必要的窗格查询、按键注入由后端内部适配器调用。存量 tmux 终端与旧版 Agent 执行命令沿用 tmux 适配器。需要系统级隔离时，智能体须使用独立用户或容器并经受控服务访问；同一用户的任意 shell 不能仅靠 CLI 改名获得权限隔离。
 
 ## 隔离验证
 

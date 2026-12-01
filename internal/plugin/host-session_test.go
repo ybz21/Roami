@@ -23,17 +23,19 @@ func TestHostSessionsAreScopedToInstance(t *testing.T) {
 	}
 }
 
-func TestHostCommandPinsPathsAndQuotesShellArguments(t *testing.T) {
+func TestHostTerminalPinsPathsForItsArguments(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "developer's instance")
 	for _, key := range []string{"HOME", "DATA", "CONFIG", "DATABASE_DIR", "BACKUP_DIR"} {
 		t.Setenv("ROAMI_"+key, "/another-instance")
 	}
 	env := NewEnv(runtime.Runtime{HomeDir: root, DataDir: root})
-	command, err := env.hostCommand("/bin/sh", "-c", `printf '%s\n' "$ROAMI_HOME" "$ROAMI_DATA" "$ROAMI_DATABASE_DIR" "$ROAMI_BACKUP_DIR" "$ROAMI_CONFIG"`)
+	_, vars, err := env.terminalManager()
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := exec.Command("/bin/sh", "-c", command).CombinedOutput()
+	cmd := exec.Command("/bin/sh", "-c", `printf '%s\n' "$ROAMI_HOME" "$ROAMI_DATA" "$ROAMI_DATABASE_DIR" "$ROAMI_BACKUP_DIR" "$ROAMI_CONFIG"`)
+	cmd.Env = vars
+	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("%s: %v", out, err)
 	}

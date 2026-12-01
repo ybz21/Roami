@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -19,7 +21,10 @@ import (
 	"github.com/ybz21/Roami/backend/config"
 	app "github.com/ybz21/Roami/internal/cli"
 	"github.com/ybz21/Roami/internal/cli/nativeattach"
+	"github.com/ybz21/Roami/internal/id"
 	"github.com/ybz21/Roami/internal/memguard"
+	"github.com/ybz21/Roami/internal/revive"
+	"github.com/ybz21/Roami/internal/session"
 	"github.com/ybz21/Roami/internal/sessionbackend"
 	"github.com/ybz21/Roami/internal/sessionipc"
 	"github.com/ybz21/Roami/internal/sessionreview"
@@ -31,7 +36,7 @@ import (
 )
 
 // maybeRunNativeSessionCLI integrates native roami-term sessions into `roami session`:
-//   - `new`: routes to native by default on all platforms unless `--backend tmux` or `ROAMI_NATIVE_TERMINAL=0`.
+//   - `new` and `fork`: create on roami-term on all platforms.
 //   - `ls`: merges live native sessions alongside legacy tmux sessions (plain and --json).
 //   - target commands (`a/attach/sp/kp/nw/lw/kw/capture/send/rename/kill`): auto-route by ID
 //     or unique friendly label to an already-running native host without needing any env var.
@@ -41,7 +46,7 @@ func maybeRunNativeSessionCLI(args []string) (bool, int) {
 	}
 	cmd, rest := args[0], args[1:]
 	switch cmd {
-	case "new", "fork", "resolve", "ls", "a", "attach", "window", "pane", "sp", "split", "kp", "nw", "lw", "kw", "capture", "send", "rename", "kill":
+	case "new", "fork", "resolve", "ls", "a", "attach", "window", "pane", "sp", "split", "kp", "nw", "lw", "kw", "capture", "send", "keys", "rename", "kill":
 	default:
 		return false, 0
 	}
@@ -100,33 +105,45 @@ func extractBackendFlag(args []string) (backend string, filtered []string, err e
 	return backend, filtered, nil
 }
 
-func defaultNativeBackend() bool {
-	return nativeTerminalEnabled() || runtime.GOOS == "windows"
-}
-
 func dispatchNativeSessionCLI(cmd string, args []string, in io.Reader, out, errOut io.Writer) (bool, int) {
 	backendFlag, rest, err := extractBackendFlag(args)
 	if err != nil {
 		fmt.Fprintln(errOut, err)
 		return true, 2
 	}
+	creates := cmd == "new" || cmd == "fork"
 	if backendFlag == "tmux" {
+		if creates {
+			fmt.Fprintln(errOut, "new sessions require the native terminal host (roami-term)")
+			return true, 2
+		}
 		return false, 0
 	}
-
-	wantNativeCreate := cmd == "new" && (backendFlag == "native" || defaultNativeBackend())
 	explicitNative := backendFlag == "native" || runtime.GOOS == "windows"
-	if cmd == "new" && !wantNativeCreate {
-		return false, 0
+
+	if creates {
+		release, err := instanceLease()
+		if err != nil {
+			fmt.Fprintln(errOut, err)
+			return true, 1
+		}
+		defer release()
 	}
 
 	paths, err := metadb.ResolvePaths("", "")
 	if err != nil {
-		if wantNativeCreate || explicitNative {
+		if creates || explicitNative {
 			fmt.Fprintln(errOut, err)
 			return true, 1
 		}
 		return false, 0
+	}
+	var dormant bool
+	if (cmd == "a" || cmd == "attach") && len(rest) > 0 {
+		meta := sessmeta.New(paths.Home)
+		meta.DataDir = paths.Data
+		_, err := meta.ResolveDormant(strings.SplitN(rest[0], ":", 2)[0])
+		dormant = !errors.Is(err, sql.ErrNoRows)
 	}
 	selfBin, _ := os.Executable()
 	if selfBin != "" {
@@ -134,13 +151,13 @@ func dispatchNativeSessionCLI(cmd string, args []string, in io.Reader, out, errO
 			selfBin = resolved
 		}
 	}
-	termBin := resolveTermBin(selfBin)
+	termBin := sessionipc.ResolveTerminalBinary(selfBin)
 	mgr := sessionipc.NewManager(paths.Data, termBin, config.ResolvePath(), memguard.EnvMax, memguard.EnvHigh, memguard.EnvSwap)
 	defer mgr.Close()
 
 	connCtx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 	var cli *sessionipc.Client
-	if wantNativeCreate || explicitNative {
+	if creates || explicitNative || dormant {
 		cli, _, err = mgr.ConnectActive(connCtx)
 	} else {
 		// Never spawn roami-term just to list or probe whether an existing target lives in native.
@@ -148,12 +165,7 @@ func dispatchNativeSessionCLI(cmd string, args []string, in io.Reader, out, errO
 	}
 	cancel()
 	if err != nil {
-		// On Unix, an implicit default `new` gracefully falls back to tmux when roami-term
-		// is not installed (matching roami server); explicit --backend native and Windows fail fast.
-		if wantNativeCreate && !explicitNative && termBin == "" {
-			return false, 0
-		}
-		if wantNativeCreate || explicitNative {
+		if creates || explicitNative || dormant {
 			fmt.Fprintf(errOut, "native terminal host unavailable: %v\n", err)
 			return true, 1
 		}
@@ -189,6 +201,8 @@ func dispatchNativeSessionCLI(cmd string, args []string, in io.Reader, out, errO
 		return nativeCLICapture(cli, rest, out, errOut)
 	case "send":
 		return nativeCLISend(cli, rest, out, errOut)
+	case "keys":
+		return nativeCLIKeys(cli, rest, errOut)
 	case "rename":
 		return nativeCLIRename(cli, rest, out, errOut)
 	case "kill":
@@ -207,7 +221,7 @@ func isReaderTTY(r io.Reader) bool {
 
 // resolveNativeSessionID resolves a session query by exact ID first, then unique friendly label.
 // Returns ErrSessionNotFound when no native session matches so callers can fall back to tmux.
-func resolveNativeSessionID(ctx context.Context, cli *sessionipc.Client, query string) (string, error) {
+func resolveNativeSessionID(ctx context.Context, cli sessionbackend.SessionBackend, query string) (string, error) {
 	if query == "" {
 		return "", sessionbackend.ErrSessionNotFound
 	}
@@ -340,13 +354,28 @@ func nativeCLICreate(cli *sessionipc.Client, args []string, in io.Reader, out, e
 		}
 	}
 	if !reused {
+		if !reuse && spec.SessionID != "" {
+			if spec.Label == "" {
+				spec.Label = spec.SessionID
+			}
+			spec.SessionID = id.New()
+		}
 		var err error
-		spec.Env = tmuxrt.New().EnvPairs()
-		ref, err = cli.Create(ctx, spec)
+		rt := tmuxrt.New()
+		ref, err = rt.CreateNativeSession(ctx, cli, spec)
 		if err != nil {
 			fmt.Fprintln(errOut, err)
 			return 1
 		}
+		meta := sessmeta.New(rt.HomeDir)
+		meta.DataDir = rt.DataDir
+		if err := meta.Put(sessmeta.Row{
+			Session: ref.SessionID, Label: ref.Label, InitialCwd: spec.Dir, CreatedBy: "new",
+			Backend: string(ref.Backend), HostInstanceID: ref.HostInstanceID,
+		}); err != nil {
+			fmt.Fprintln(errOut, err)
+		}
+
 	}
 
 	if asJSON {
@@ -493,9 +522,12 @@ func nativeCLIList(cli *sessionipc.Client, paths metadb.Paths, args []string, na
 		}
 		return false, 0
 	}
-	if !nativeOnly && len(list) == 0 && !nativeTerminalEnabled() {
-		return false, 0
+	if !nativeOnly {
+		list = slices.DeleteFunc(list, func(row sessionbackend.SessionSummary) bool {
+			return strings.HasPrefix(row.ID, "_ttmux-")
+		})
 	}
+
 	if asJSON {
 		if nativeOnly {
 			if list == nil {
@@ -685,7 +717,30 @@ func nativeCLIAttach(cli *sessionipc.Client, args []string, in io.Reader, out, e
 		id, err := resolveNativeSessionID(ctx, cli, sessionQuery)
 		cancel()
 		if errors.Is(err, sessionbackend.ErrSessionNotFound) {
-			return false, 0
+			rt := tmuxrt.New()
+			meta := sessmeta.New(rt.HomeDir)
+			meta.DataDir = rt.DataDir
+			if legacy, _ := rt.ResolveStrict(sessionQuery); legacy.Name != "" {
+				return false, 0
+			}
+			row, lookupErr := meta.ResolveDormant(sessionQuery)
+			if errors.Is(lookupErr, sql.ErrNoRows) {
+				return false, 0
+			}
+			if lookupErr != nil {
+				fmt.Fprintln(errOut, lookupErr)
+				return true, 1
+			}
+			restoreCtx, stopRestore := context.WithTimeout(context.Background(), 20*time.Second)
+			rt.Context = restoreCtx
+			res, restoreErr := revive.ReviveDormantWithBackend(rt, meta, row.Session, cli)
+			stopRestore()
+			if restoreErr != nil {
+				fmt.Fprintln(errOut, restoreErr)
+				return true, 1
+			}
+			id, err = res.Session, nil
+			ui.Info(out, "已恢复 %s → %s", ui.Bold(res.From), ui.Bold(res.Session))
 		}
 		if err != nil {
 			fmt.Fprintln(errOut, err)
@@ -1327,6 +1382,35 @@ func nativeCLISend(cli *sessionipc.Client, args []string, out io.Writer, errOut 
 	payload := strings.Join(args[1:], " ")
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	if strings.HasPrefix(payload, "[review.") {
+		source := strings.TrimSpace(os.Getenv("ROAMI_SESSION"))
+		sourcePane := strings.TrimSpace(os.Getenv("ROAMI_PANE"))
+		if source == "" {
+			return false, 0 // The legacy sender validates its own tmux pane.
+		}
+		rt := tmuxrt.New()
+		rt.Context = ctx
+		store := sessionreview.Open(rt)
+		state, err := cli.Observe(ctx, source)
+		endpoint, bindErr := store.Endpoint(rt, source)
+		root := endpoint.NativeRoot(state)
+		if err != nil || bindErr != nil || endpoint.Pane != sourcePane || root <= 1 {
+			fmt.Fprintln(errOut, "cannot verify the source review pane")
+			return true, 1
+		}
+		target := strings.TrimSpace(args[0])
+		if nativeTarget, err := resolveNativeSessionID(ctx, cli, target); err == nil {
+			target = nativeTarget
+		}
+		identity := "native:" + state.HostInstanceID + ":" + state.SessionID
+		_, err = store.QueueCLINative(ctx, rt, source, sourcePane, identity, root, target, payload)
+		if err != nil {
+			ui.Err(errOut, "%s", err)
+			return true, 1
+		}
+		ui.Ok(out, "互审消息已排队发送到 %s", ui.Bold(target))
+		return true, 0
+	}
 	sessionID, err := resolveNativeSessionID(ctx, cli, args[0])
 	if errors.Is(err, sessionbackend.ErrSessionNotFound) {
 		return false, 0
@@ -1335,34 +1419,52 @@ func nativeCLISend(cli *sessionipc.Client, args []string, out io.Writer, errOut 
 		fmt.Fprintln(errOut, err)
 		return true, 1
 	}
-	if strings.HasPrefix(payload, "[review.") {
-		rt := tmuxrt.New()
-		rt.Context = ctx
-		source := strings.TrimSpace(os.Getenv("ROAMI_SESSION"))
-		sourcePane := strings.TrimSpace(os.Getenv("ROAMI_PANE"))
-		identity := ""
-		rootPID := 0
-		if source != "" {
-			if st, oerr := cli.Observe(ctx, source); oerr == nil && st.Backend == sessionbackend.BackendNative && st.Status == sessionbackend.StatusAlive {
-				identity = "native:" + st.HostInstanceID + ":" + st.SessionID
-				rootPID = st.PID
-			}
-		}
-		if handled, qerr := sessionreview.Open(rt).QueueCLINative(ctx, rt, source, sourcePane, identity, rootPID, sessionID, payload); handled {
-			if qerr != nil {
-				ui.Err(errOut, "%s", qerr)
-				return true, 1
-			}
-			ui.Ok(out, "互审消息已排队发送到 %s", ui.Bold(sessionID))
-			return true, 0
-		}
-	}
 	if _, err := cli.Submit(ctx, sessionbackend.Target{SessionID: sessionID}, sessionbackend.SubmitReq{
 		RequestID:      uuid.NewString(),
 		Payload:        payload,
 		SubmitEnter:    true,
 		BracketedPaste: true,
 	}); err != nil {
+		fmt.Fprintln(errOut, err)
+		return true, 1
+	}
+	return true, 0
+}
+
+func nativeCLIKeys(backend sessionbackend.SessionBackend, args []string, errOut io.Writer) (bool, int) {
+	if len(args) < 2 {
+		fmt.Fprintln(errOut, "usage: roami session keys <session> <key...>")
+		return true, 2
+	}
+	var input []byte
+	for _, key := range args[1:] {
+		if !session.ValidKey(key) {
+			fmt.Fprintf(errOut, "unsupported session key %q\n", key)
+			return true, 2
+		}
+		data, _ := sessionbackend.KeyBytes(key)
+		input = append(input, data...)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	id, err := resolveNativeSessionID(ctx, backend, args[0])
+	if errors.Is(err, sessionbackend.ErrSessionNotFound) {
+		return false, 0
+	}
+	if err != nil {
+		fmt.Fprintln(errOut, err)
+		return true, 1
+	}
+	target := sessionbackend.Target{SessionID: id}
+	lease, err := backend.ClaimControl(ctx, target, "cli-keys-"+uuid.NewString())
+	if err != nil {
+		fmt.Fprintln(errOut, err)
+		return true, 1
+	}
+	defer func() {
+		_ = backend.ReleaseControl(ctx, target, lease.Controller, lease.ControlGen)
+	}()
+	if err := backend.WriteInput(ctx, target, lease.ControlGen, input); err != nil {
 		fmt.Fprintln(errOut, err)
 		return true, 1
 	}
@@ -1507,43 +1609,64 @@ func nativeCLIFork(cli *sessionipc.Client, paths metadb.Paths, args []string, in
 			pos = append(pos, args[i])
 		}
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	defer cancel()
+	rt := tmuxrt.New()
+	rt.Context = ctx
 	var parentQuery, childLabel string
 	switch len(pos) {
 	case 1:
 		parentQuery = strings.TrimSpace(os.Getenv("ROAMI_SESSION"))
 		if parentQuery == "" {
-			return false, 0
+			parentQuery = session.CurrentSession(rt)
 		}
 		childLabel = pos[0]
 	case 2:
 		parentQuery, childLabel = pos[0], pos[1]
 	default:
-		return false, 0
+		fmt.Fprintln(errOut, "usage: roami session fork [parent] child [--dir path] [--detach] [--json]")
+		return true, 2
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
-	defer cancel()
+	if parentQuery == "" {
+		fmt.Fprintln(errOut, "specify a parent session")
+		return true, 2
+	}
 	parentID, err := resolveNativeSessionID(ctx, cli, parentQuery)
+	var parentCwd string
 	if errors.Is(err, sessionbackend.ErrSessionNotFound) {
-		return false, 0
+		row, resolveErr := rt.ResolveStrict(parentQuery)
+		err, parentID = resolveErr, row.Name
+		if err == nil {
+			parentCwd = session.PaneCwd(rt, parentID)
+		}
+	} else if err == nil {
+		var state sessionbackend.SessionState
+		state, err = cli.Observe(ctx, parentID)
+		parentCwd = state.Cwd
 	}
 	if err != nil {
 		fmt.Fprintln(errOut, err)
 		return true, 1
 	}
-	if dir == "" {
-		if st, oerr := cli.Observe(ctx, parentID); oerr == nil && strings.TrimSpace(st.Cwd) != "" {
-			dir = strings.TrimSpace(st.Cwd)
+	releaseParent, err := rt.InputLease("=" + parentID)
+	if err != nil {
+		fmt.Fprintln(errOut, err)
+		return true, 1
+	}
+	defer func() {
+		if releaseParent != nil {
+			releaseParent()
 		}
+	}()
+	if dir == "" {
+		dir = strings.TrimSpace(parentCwd)
 	}
 	if dir == "" {
-		if cwd, cerr := os.Getwd(); cerr == nil {
-			dir = cwd
-		}
+		dir, _ = os.Getwd()
 	}
-	ref, err := cli.Create(ctx, sessionbackend.CreateSpec{
+	ref, err := rt.CreateNativeSession(ctx, cli, sessionbackend.CreateSpec{
 		Label:      strings.TrimSpace(childLabel),
 		Dir:        dir,
-		Env:        tmuxrt.New().EnvPairs(),
 		LoginShell: true,
 	})
 	if err != nil {
@@ -1564,6 +1687,8 @@ func nativeCLIFork(cli *sessionipc.Client, paths metadb.Paths, args []string, in
 	if dir != "" {
 		_ = meta.SetHome(ref.SessionID, dir, "")
 	}
+	releaseParent()
+	releaseParent = nil
 	if asJSON {
 		_ = json.NewEncoder(out).Encode(map[string]any{
 			"session": ref.SessionID,

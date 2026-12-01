@@ -1,12 +1,10 @@
-// 组合 WorktreeSession API 的端到端测试：真 git 仓库 + 隔离 tmux socket + 真 ttmux CLI。
-// 覆盖 建worktree+会话 / fork子会话 / 关闭三选一(merge/discard) 的编排与补偿语义。
+// Worktree lifecycle tests use real repositories and native terminals.
 package api
 
 import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -20,6 +18,8 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/ybz21/Roami/backend/ttmux"
 	"github.com/ybz21/Roami/backend/worktree"
+	"github.com/ybz21/Roami/internal/sessionbackend"
+	"github.com/ybz21/Roami/internal/sessionhost"
 )
 
 // scrubGitEnv 同 worktree 包：剥掉钩子注入的 GIT_*，避免子进程 git 被劫持。
@@ -38,41 +38,14 @@ func scrubGitEnv() []string {
 	return out
 }
 
-func e2eSetup(t *testing.T) (*gin.Engine, string, func(...string) string) {
+func e2eSetup(t *testing.T) (*gin.Engine, string, *sessionhost.Host) {
 	t.Helper()
-	if _, err := exec.LookPath("tmux"); err != nil {
-		t.Skip("tmux not available")
-	}
-	if _, err := exec.LookPath("go"); err != nil {
-		t.Skip("go not available to build CLI")
-	}
 	tmp := t.TempDir()
-
-	// 隔离 tmux socket
-	sock := fmt.Sprintf("roam-e2e-%d", os.Getpid())
-	wrapper := filepath.Join(tmp, "tmux-wrapper")
-	if err := os.WriteFile(wrapper, []byte("#!/bin/sh\nexec tmux -L "+sock+" \"$@\"\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("TMUX_BIN", wrapper)
-	t.Setenv("ROAMI_NATIVE_TERMINAL", "0") // 本测试通过隔离 tmux socket 校验 worktree 会话编排
-	isolateTestStorage(t, tmp)
-	t.Setenv("TMUX", "") // 测试进程可能跑在 tmux 里，避免 CLI 误判
-	t.Cleanup(func() { _ = exec.Command("tmux", "-L", sock, "kill-server").Run() })
-
-	// 构建被测 CLI
-	bin := filepath.Join(tmp, "roami-e2e")
-	root, _ := filepath.Abs("../..")
-	// -buildvcs=false：从 git 钩子里跑测试时会继承 GIT_DIR，go 的 VCS 标记
-	// 会因此认错仓库直接失败；这里只是造个临时二进制，版本戳没意义。
-	build := exec.Command("go", "build", "-buildvcs=false", "-o", bin, "./cmd/roami")
-	build.Dir = root
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build cli: %v\n%s", err, out)
-	}
-
 	gin.SetMode(gin.TestMode)
-	h := New(ttmux.New(bin), "", tmp, "")
+	h := New(ttmux.New("roami"), "", os.Getenv("ROAMI_DATA"), "")
+	host := sessionhost.NewHost(sessionhost.Config{LogsDir: t.TempDir()})
+	t.Cleanup(func() { host.Shutdown(context.Background()) })
+	h.NativeBackend = host
 	r := gin.New()
 	r.POST("/worktree-sessions", h.WorktreeSessionCreate)
 	r.GET("/sessions", h.Sessions)
@@ -85,11 +58,7 @@ func e2eSetup(t *testing.T) (*gin.Engine, string, func(...string) string) {
 	r.POST("/races/:id/crown", h.RaceCrown)
 	r.POST("/races/:id/cleanup", h.RaceCleanup)
 
-	tmuxOut := func(args ...string) string {
-		out, _ := exec.Command("tmux", append([]string{"-L", sock}, args...)...).CombinedOutput()
-		return strings.TrimSpace(string(out))
-	}
-	return r, tmp, tmuxOut
+	return r, tmp, host
 }
 
 func e2eRepo(t *testing.T, tmp string) string {
@@ -130,7 +99,11 @@ func post(t *testing.T, r *gin.Engine, path string, body any) (int, map[string]a
 }
 
 func TestWorktreeSessionLifecycle(t *testing.T) {
-	r, tmp, tmuxOut := e2eSetup(t)
+	if isolatedSessionLifecycleFixture(t) {
+		return
+	}
+	r, tmp, host := e2eSetup(t)
+	ctx := context.Background()
 	repo := e2eRepo(t, tmp)
 
 	// ① 缺省分支使用会话 ID，即使展示名与已有分支前缀冲突。
@@ -151,24 +124,19 @@ func TestWorktreeSessionLifecycle(t *testing.T) {
 	if data["branch"] != data["session"] || !strings.Contains(wtPath, ".worktrees") {
 		t.Fatalf("bad data: %v", data)
 	}
-	// 会话名是不可变的会话 id，用户起的名字是展示名（tmux 用户选项 @roam_name）：
-	// 断言「叫什么名字的会话在不在」一律看展示名，定位会话一律用返回的 session。
-	labels := func() string { return tmuxOut("list-sessions", "-F", "#{@roam_name}") }
 	mainSess := data["session"].(string)
-	if !strings.Contains(labels(), label) {
-		t.Fatal("session not created")
+	if st, err := host.Observe(ctx, mainSess); err != nil || st.Label != label || st.Status != sessionbackend.StatusAlive {
+		t.Fatalf("native session not created: %+v %v", st, err)
 	}
-	// cd 是注入 shell 的异步键入，轮询等 pane cwd 落进 worktree
 	waitCwd := func(sess, want string) {
 		t.Helper()
 		for i := 0; i < 50; i++ {
-			if tmuxOut("list-panes", "-t", "="+sess, "-F", "#{pane_current_path}") == want {
+			if st, err := host.Observe(ctx, sess); err == nil && st.Cwd == want {
 				return
 			}
 			time.Sleep(100 * time.Millisecond)
 		}
-		t.Fatalf("session %s cwd never reached %q (now %q)", sess, want,
-			tmuxOut("list-panes", "-t", "="+sess, "-F", "#{pane_current_path}"))
+		t.Fatalf("session %s cwd never reached %q", sess, want)
 	}
 	waitCwd(mainSess, wtPath)
 
@@ -226,7 +194,9 @@ func TestWorktreeSessionLifecycle(t *testing.T) {
 		}
 	}
 	// 收尾：清掉 flat 子会话，别影响后面 merge close 的占用语义
-	tmuxOut("kill-session", "-t", "="+flatSess)
+	if err := host.Close(ctx, flatSess); err != nil {
+		t.Fatal(err)
+	}
 
 	// ③ discard 关闭子会话：会话/worktree/分支全清
 	code, resp = post(t, r, "/sessions/e2e-kid/close-with-worktree", map[string]any{
@@ -235,7 +205,7 @@ func TestWorktreeSessionLifecycle(t *testing.T) {
 	if code != 200 {
 		t.Fatalf("discard close: %d %v", code, resp)
 	}
-	if strings.Contains(labels(), "e2e-kid") {
+	if st, _ := host.Observe(ctx, kidSess); st.Status == sessionbackend.StatusAlive {
 		t.Fatal("kid session survived discard")
 	}
 	if _, err := os.Stat(kidPath); err == nil {
@@ -263,14 +233,18 @@ func TestWorktreeSessionLifecycle(t *testing.T) {
 	if _, err := os.Stat(wtPath); err == nil {
 		t.Fatal("worktree survived merge close")
 	}
-	if strings.Contains(labels(), label) {
+	if st, _ := host.Observe(ctx, mainSess); st.Status == sessionbackend.StatusAlive {
 		t.Fatal("session survived merge close")
 	}
 }
 
 // Race Service：开赛（先会话后 worktree × N）→ 赢家做出改动 → crown（wip→squash→清理输家）。
 func TestRaceLifecycle(t *testing.T) {
-	r, tmp, tmuxOut := e2eSetup(t)
+	if isolatedSessionLifecycleFixture(t) {
+		return
+	}
+	r, tmp, host := e2eSetup(t)
+	ctx := context.Background()
 	repo := e2eRepo(t, tmp)
 
 	// ① 开赛：2 选手（cmd 留空 = 纯 shell 会话，不真起 agent）
@@ -292,10 +266,10 @@ func TestRaceLifecycle(t *testing.T) {
 	if a["branch"] != "race-x-a" || loser["branch"] != "race-x-b" {
 		t.Fatalf("bad lane branches: %v / %v", a["branch"], loser["branch"])
 	}
-	// 选手会话也叫 id，`race-x-a/b` 是展示名
-	labels := func() string { return tmuxOut("list-sessions", "-F", "#{@roam_name}") }
-	if l := labels(); !strings.Contains(l, "race-x-a") || !strings.Contains(l, "race-x-b") {
-		t.Fatalf("contestant sessions missing: %s", l)
+	for _, contestant := range []map[string]any{a, loser} {
+		if st, err := host.Observe(ctx, contestant["session"].(string)); err != nil || st.Status != sessionbackend.StatusAlive || st.Label != contestant["label"] {
+			t.Fatalf("contestant session missing: %+v %v", st, err)
+		}
 	}
 
 	// ② 赢家 worktree 里留未提交改动（crown 应先 wip-commit 再合并）
@@ -320,11 +294,11 @@ func TestRaceLifecycle(t *testing.T) {
 	if _, err := os.Stat(loser["path"].(string)); err == nil {
 		t.Fatal("loser worktree survived cleanup")
 	}
-	if strings.Contains(labels(), "race-x-b") {
+	if st, _ := host.Observe(ctx, loser["session"].(string)); st.Status == sessionbackend.StatusAlive {
 		t.Fatal("loser session survived cleanup")
 	}
 	// 赢家会话/worktree 保留（收尾走 W7/W4）
-	if !strings.Contains(labels(), "race-x-a") {
+	if st, _ := host.Observe(ctx, a["session"].(string)); st.Status != sessionbackend.StatusAlive {
 		t.Fatal("winner session should survive crown")
 	}
 

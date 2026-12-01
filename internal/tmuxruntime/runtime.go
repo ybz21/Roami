@@ -234,18 +234,6 @@ func (r Runtime) EnvPairs() []string {
 	return lines
 }
 
-// SetGlobalEnv pushes the env file into tmux's global environment so new
-// sessions inherit it (mirrors _set_global_env).
-func (r Runtime) SetGlobalEnv() {
-	for _, line := range r.EnvPairs() {
-		key, val, ok := strings.Cut(line, "=")
-		if !ok {
-			continue
-		}
-		_ = r.Tmux("set-environment", "-g", key, val)
-	}
-}
-
 // InjectEnv injects the env file into a live session (mirrors _inject_env).
 func (r Runtime) InjectEnv(sess string) error {
 	target := "=" + strings.TrimPrefix(sess, "=")

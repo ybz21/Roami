@@ -26,8 +26,9 @@ import (
 const version = runtime.Version
 
 type App struct {
-	rt  runtime.Runtime
-	out io.Writer
+	rt         runtime.Runtime
+	out        io.Writer
+	runSession interactive.Runner
 }
 
 func New() App {
@@ -40,6 +41,19 @@ func (a App) WithOutput(out io.Writer) App {
 	return a
 }
 
+func (a App) WithSessionRunner(run interactive.Runner) App {
+	a.runSession = run
+	return a
+}
+
+func (a App) interactive() error {
+	run := a.runSession
+	if run == nil {
+		run = a.Run
+	}
+	return interactive.Run(a.rt, version, run)
+}
+
 func (a App) Run(args []string) error {
 	args = stripQuiet(args)
 	if ShowHelp(args, a.out) {
@@ -50,7 +64,7 @@ func (a App) Run(args []string) error {
 	}
 	a.migrateSessionsToID()
 	if len(args) == 0 {
-		return interactive.Run(a.rt, version, a.Run)
+		return a.interactive()
 	}
 	cmd := args[0]
 	rest := args[1:]
@@ -58,8 +72,11 @@ func (a App) Run(args []string) error {
 	switch cmd {
 	// ── hidden helpers ──
 	case "__autoconfirm":
-		if len(rest) == 1 {
+		switch len(rest) {
+		case 1:
 			spawn.RunAutoconfirm(a.rt, rest[0])
+		case 3:
+			spawn.RunNativeAutoconfirm(a.rt, rest[0], rest[1], rest[2])
 		}
 		return nil
 	case "_plugin-host": // 插件子进程入口(stdio JSON-RPC,勿直接调用)
@@ -70,7 +87,7 @@ func (a App) Run(args []string) error {
 		return nil
 
 	case "-i", "--interactive":
-		return interactive.Run(a.rt, version, a.Run)
+		return a.interactive()
 	case "completion":
 		return completion.Install(out)
 
@@ -96,11 +113,8 @@ func (a App) Run(args []string) error {
 			return session.ListJSON(a.rt, a.meta(), a.infrastructureSessions(), out)
 		}
 		return session.List(a.rt, a.meta(), a.infrastructureSessions(), out)
-	case "new":
-		return session.New(a.rt, rest, out)
-	// ── subSession（fork/树/parent，设计 07 §2.1）──
-	case "fork":
-		return session.Fork(a.rt, a.meta(), rest, out)
+	case "new", "fork":
+		return fmt.Errorf("new sessions require the native terminal host (roami-term)")
 	case "children":
 		return session.Children(a.rt, a.meta(), rest, out)
 	case "parent":
