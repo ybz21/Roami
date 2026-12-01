@@ -42,7 +42,11 @@ it('enables a LAN address, switches the sample to Anthropic and opens model conf
   const networkPath = '/agent/model-gateway/network'
   let enabled = false
   vi.mocked(api).mockImplementation(async (method, path, body, options) => {
-    if (path === '/agent/model-gateway/catalog') return { data: { ...catalog, qualifiedModelIds: { coding: 'bladeai/priced-model' } } }
+    if (path === '/agent/model-gateway/catalog') return { data: {
+      ...catalog,
+      models: [{ ...catalog.models[0], gatewayAlias: 'team-code' }],
+      qualifiedModelIds: { coding: 'bladeai/priced-model' },
+    } }
     if (path !== networkPath) return fallback(method, path, body, options)
     if (method === 'PUT') enabled = body.enabled
     return { data: { enabled, urls: enabled ? ['http://192.168.1.4:19000'] : [] } }
@@ -60,7 +64,7 @@ it('enables a LAN address, switches the sample to Anthropic and opens model conf
   expect(screen.getByText('http://192.168.1.4:19000')).toBeTruthy()
   const example = screen.getByRole('region', { name: 'gatewayWorkspace.sample' }).querySelector('pre')?.textContent
   expect(example).toContain('/v1/messages')
-  expect(example).toContain('"model": "bladeai/priced-model"')
+  expect(example).toContain('"model": "team-code"')
   fireEvent.click(screen.getByRole('button', { name: 'gatewayWorkspace.configureModel' }))
   expect(navigate).toHaveBeenCalledWith('capabilities/models/catalog/model/coding')
 })
@@ -118,13 +122,19 @@ it('saves an added model directly and makes it selectable by agents without publ
     models: [...catalog.models, expect.objectContaining({ id: expect.any(String), name: 'New coding model', protocol: 'openai-responses', candidates: [{ sourceId: 'upstream', model: 'provider/model-v2' }] })], drafts: [],
   })))
   expect(navigate).toHaveBeenCalledWith('capabilities/models/catalog')
+  const update = vi.mocked(api).mock.calls.find(([method, path]) => method === 'PUT' && path === '/agent/model-gateway/catalog')?.[2]
+  const saved = update.models.find((model: { name: string }) => model.name === 'New coding model')
+  const fallback = vi.mocked(api).getMockImplementation()!
+  vi.mocked(api).mockImplementation(async (method, path, body, options) => path.startsWith('/agent/model-gateway/models?')
+    ? { data: { revision: 'revision-2', models: [{ ...saved, configured: true, sourceKey: 'legacy-source.f00d' }] } }
+    : fallback(method, path, body, options))
   page.unmount()
   render(<App><GatewayModelBinding kind="codex" view={{ current: {}, profiles: [], revision: 'cli-r1', canRestore: false, changed: false, configPaths: [] }} onChanged={async () => {}} /></App>)
   fireEvent.click(screen.getByRole('radio', { name: 'hub.mode.custom' }))
   const input = screen.getByRole('combobox', { name: 'modelUsage.model' })
   await waitFor(() => expect(input).not.toHaveProperty('disabled', true))
   fireEvent.mouseDown(input)
-  expect(await screen.findByText('Saved source/provider/model-v2', { selector: 'strong' })).toBeTruthy()
+  expect(await screen.findByText('legacy-source.f00d/provider/model-v2', { selector: 'strong' })).toBeTruthy()
 })
 it('uses the upstream model ID as the name when the optional display name is blank', async () => {
   mount('catalog/model/new')
@@ -759,7 +769,7 @@ it('offers published pools in the shared model picker without upstream discovery
   const input = screen.getByRole('combobox', { name: 'modelUsage.model' })
   await waitFor(() => expect(input).not.toHaveProperty('disabled', true))
   fireEvent.mouseDown(input)
-  expect(await screen.findByTitle('Free pool')).toBeTruthy()
+  expect(await screen.findByTitle('free-pool')).toBeTruthy()
   expect(vi.mocked(api).mock.calls.filter(([, path]) => path.endsWith('/source-models'))).toHaveLength(0)
 })
 

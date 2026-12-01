@@ -1,7 +1,7 @@
 import { usePageEffect } from '../../page-activity'
 import { useAgentData } from '../agent/useAgentData'
 import { loadAgentData } from '../agent/agent-data-cache'
-import { MODEL_CATALOG_CHANGED, modelProtocols, type CatalogModel, type ModelCatalog, type ModelDirectoryEntry } from './model-hub-api'
+import { MODEL_CATALOG_CHANGED, gatewayRequestModelId, modelProtocols, type ModelCatalog, type ModelDirectoryEntry } from './model-hub-api'
 
 export type GatewayModel = ModelDirectoryEntry
 export type GatewayModelCatalog = { revision?: string; models: GatewayModel[]; refreshFailures?: string[] }
@@ -25,17 +25,18 @@ export const freeGatewayModel = (row: ModelDirectoryEntry) => row.freeOnly || ro
 export const isSelectableGatewayModel = (row: ModelDirectoryEntry) =>
   row.configured && row.enabled && !row.gatewayHidden && modelProtocols.includes(row.protocol)
 
-export const localGatewayModelId = (model: Pick<CatalogModel, 'id' | 'gatewayAlias'>, catalog?: ModelCatalog | null) =>
-  catalog?.qualifiedModelIds?.[model.id] || model.gatewayAlias || catalog?.publishedModelIds?.[model.id] || model.id
-
-export const directoryModelId = (row: ModelDirectoryEntry) => row.localModelId || row.gatewayAlias || row.gatewayModelId || row.id
+export const directoryModelId = (row: ModelDirectoryEntry) => gatewayRequestModelId(row, row.gatewayModelId)
 
 export function directoryModelTitle(row: ModelDirectoryEntry): string {
-  if (row.kind === 'aggregate') return row.gatewayAlias || row.name || row.id
-  const candidate = row.candidates?.[0]
-  const source = row.sourceKey?.trim() || row.sourceName?.trim() || candidate?.sourceId
-  return row.qualifiedModelId || (source && candidate ? source + '/' + candidate.model : row.name || row.id)
+  if (row.kind === 'aggregate') return directoryModelId(row)
+  const [candidate] = row.candidates || []
+  if (row.candidates?.length !== 1) return row.gatewayAlias || row.name || directoryModelId(row)
+  if (row.qualifiedModelId) return row.qualifiedModelId
+  if (row.sourceKey && candidate) return row.sourceKey + '/' + candidate.model
+  return directoryModelId(row)
 }
+
+const publishedSourceKey = (id?: string) => id?.match(/^roami\.gateway\/[^/]+\/[^/]+\/[^/]+\/source\/([^/]+)\//)?.[1]
 
 export function configuredGatewayModels(catalog?: ModelCatalog | null, directory?: GatewayModelCatalog): ModelDirectoryEntry[] {
   const metadata = new Map((directory?.revision === catalog?.revision ? directory?.models || [] : [])
@@ -45,15 +46,15 @@ export function configuredGatewayModels(catalog?: ModelCatalog | null, directory
     const detail = metadata.get(model.id)
     const candidates = model.candidates || []
     const source = !model.aggregate && candidates[0] ? sources.get(candidates[0].sourceId) : undefined
+    const publishedID = detail?.gatewayModelId || catalog?.publishedModelIds?.[model.id]
     return {
       ...detail,
       id: model.id,
       name: model.name,
-      localModelId: localGatewayModelId(model, catalog),
-      gatewayModelId: detail?.gatewayModelId || catalog?.publishedModelIds?.[model.id],
+      gatewayModelId: publishedID,
       gatewayAlias: model.gatewayAlias,
       qualifiedModelId: catalog?.qualifiedModelIds?.[model.id],
-      sourceKey: source?.sourceKey || (source?.name ? undefined : detail?.sourceKey),
+      sourceKey: detail?.sourceKey || source?.sourceKey || publishedSourceKey(publishedID),
       sourceName: source?.name,
       kind: model.aggregate ? 'aggregate' : 'single',
       protocol: model.protocol,

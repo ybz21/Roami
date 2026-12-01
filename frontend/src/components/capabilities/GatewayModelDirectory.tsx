@@ -94,7 +94,7 @@ export default function GatewayModelDirectory({ active = true, catalog, onSource
   const allRows: Entry[] = prioritizeGatewayModels([...configured, ...metadata.filter(row => !row.configured && !row.gatewayHidden)]).map(row => {
     const candidate = row.kind === 'aggregate' ? undefined : row.candidates?.[0]
     const upstream = candidate && sources.get(candidate.sourceId)
-    return { ...row, gatewayName: directoryModelId(row), sourceKey: upstream?.sourceKey || row.sourceKey, sourceId: candidate?.sourceId, unavailable: upstream?.pluginDesktopUnavailable, sourceName: candidate ? row.sourceName || upstream?.name || t('gatewayModelPicker.sourceUnknown') : t('gatewayWorkspace.kind.pool') }
+    return { ...row, gatewayName: directoryModelId(row), sourceKey: row.sourceKey || upstream?.sourceKey, sourceId: candidate?.sourceId, unavailable: upstream?.pluginDesktopUnavailable, sourceName: candidate ? row.sourceName || upstream?.name || t('gatewayModelPicker.sourceUnknown') : t('gatewayWorkspace.kind.pool') }
   })
   const rows = allRows.filter(row => (kind === 'configured' ? row.configured : kindOf(row) === kind) && (!source || row.candidates?.some(candidate => candidate.sourceId === source)) && (!query.trim() || [row.name, row.id, row.gatewayName, row.sourceName, directoryModelTitle(row), ...(row.candidates || []).map(candidate => candidate.model)].some(value => value.toLowerCase().includes(query.trim().toLowerCase()))) && (!capability || row.capabilities?.[capability]?.support === 'supported') && (!price || (price === 'free' ? freeGatewayModel(row) : row.pricing === price)))
   const selected = allRows.find(row => rowKey(row) === selectedKey), gateway = catalog.models.find(model => selected?.configured && model.id === selected.id)

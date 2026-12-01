@@ -9,7 +9,7 @@ vi.mock('../../i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 vi.mock('antd', () => ({
   Alert: ({ message }: { message: string }) => <p role="alert">{message}</p>, Spin: () => null,
   Checkbox: ({ children, checked, onChange }: any) => <label><input type="checkbox" checked={checked} onChange={onChange} />{children}</label>,
-  Select: ({ options, onChange, ...props }: any) => <select aria-label={props['aria-label']} value={props.value} onChange={event => onChange(event.target.value)}>{options.map((option: any) => <option key={option.value} value={option.value} data-model-id={option.model?.localModelId} data-source-name={option.model?.sourceName}>{option.label}</option>)}</select>,
+  Select: ({ options, onChange, ...props }: any) => <select aria-label={props['aria-label']} value={props.value} onChange={event => onChange(event.target.value)}>{options.map((option: any) => <option key={option.value} value={option.value} data-source-name={option.model?.sourceName}>{option.label}</option>)}</select>,
 }))
 afterEach(() => { cleanup(); vi.clearAllMocks() })
 beforeEach(() => {
@@ -33,7 +33,6 @@ it('offers only configured enabled compatible models and preserves a chosen rout
  function Form() { const [value, setValue] = useState<ModelChoice>({ model: 'auto', freeOnly: false }); return <><ModelSelectionFields value={value} onChange={setValue} /><output>{JSON.stringify(value)}</output></> }
  render(<Form />)
  const vision = await screen.findByRole('option', { name: 'work/vision' })
- expect(vision.dataset.modelId).toBe('work/vision')
  expect(vision.dataset.sourceName).toBe('Work source')
  const options = screen.getByLabelText('agent.composer.model').querySelectorAll('option')
  expect([...options].map(option => option.value)).toEqual(['auto', 'free-pool', 'vision', 'free-vision'])

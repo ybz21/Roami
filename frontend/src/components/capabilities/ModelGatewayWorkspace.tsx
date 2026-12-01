@@ -5,8 +5,8 @@ import { CopyIcon, LinkIcon, ChevronDown, ChevronRight } from '../../icons'
 import { api } from '../../api'
 import { useI18n } from '../../i18n'
 import { useLayout } from '../../layout'
-import type { ModelCatalog } from './model-hub-api'
-import { configuredGatewayModels, directoryModelTitle, localGatewayModelId } from './gateway-model-catalog'
+import { gatewayRequestModelId, type ModelCatalog } from './model-hub-api'
+import { configuredGatewayModels, directoryModelTitle } from './gateway-model-catalog'
 import { gatewayBaseURL, gatewayCallableModels, gatewayCallExample, type GatewayProtocol } from './gateway-call-example'
 import GatewayAccessKeys from './GatewayAccessKeys'
 import GatewayModelDirectory from './GatewayModelDirectory'
@@ -47,7 +47,7 @@ export default function ModelGatewayWorkspace({ active, catalog, onChanged, onSo
   const host = hosts.includes(selectedHost) ? selectedHost : network?.urls[0] || localHost
   const endpoint = gatewayBaseURL(host, protocol)
   const models = gatewayCallableModels(catalog), selected = models.find(model => model.id === modelId) || models[0]
-  const code = selected && endpoint ? gatewayCallExample(endpoint, localGatewayModelId(selected, catalog), language, protocol) : ''
+  const code = selected && endpoint ? gatewayCallExample(endpoint, gatewayRequestModelId(selected, catalog.publishedModelIds?.[selected.id]), language, protocol) : ''
   const modelNames = new Map(configuredGatewayModels(catalog).map(model => [model.id, directoryModelTitle(model)]))
   const modelOptions = models.map(model => ({ value: model.id, label: modelNames.get(model.id) || model.name }))
   const copy = async (value: string) => { try { await navigator.clipboard.writeText(value); message.success(t('common.copied')) } catch { message.error(t('gatewayWorkspace.copyFailed')) } }

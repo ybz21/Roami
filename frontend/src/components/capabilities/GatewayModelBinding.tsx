@@ -6,7 +6,7 @@ import type { AgentModelView } from '../../agent-registry'
 import { useI18n } from '../../i18n'
 import { useLayout } from '../../layout'
 import { configuredGatewayModels, directoryModelTitle, isSelectableGatewayModel, useGatewayModelCatalog } from './gateway-model-catalog'
-import { catalogFailure, gatewayModelName, useModelCatalog } from './model-hub-api'
+import { catalogFailure, useModelCatalog } from './model-hub-api'
 import { getHashParams } from '../../route-hash'
 import GatewayModelPicker from './GatewayModelPicker'
 import './model-hub.css'
@@ -45,7 +45,7 @@ export default function GatewayModelBinding({ kind, view, onChanged, onModelLabe
   const selected = (choice === gatewayDefault && hasDefault || available.some(row => row.id === choice)) ? choice : undefined
   const currentLabel = usesDefault ? t('hub.gatewayDefault') : currentName || view.current.model || t('agent.models.notConfigured')
   const gatewayApplied = throughGateway && !!profile?.applied && !view.changed
-  const expectedModels = [...(catalog.value?.defaultModel ? [{ id: gatewayDefault, name: 'Roami Default' }] : []), ...models.filter(model => model.enabled !== false && !model.gatewayHidden).map(model => ({ id: catalog.value?.publishedModelIds?.[model.id] || gatewayModelName(model, catalog.value), name: catalog.value?.publishedModelNames?.[model.id] || model.name }))]
+  const expectedModels = [...(catalog.value?.defaultModel ? [{ id: gatewayDefault, name: 'Roami Default' }] : []), ...models.filter(model => model.enabled !== false && !model.gatewayHidden).map(model => ({ id: catalog.value?.publishedModelIds?.[model.id] || model.gatewayAlias || catalog.value?.qualifiedModelIds?.[model.id] || model.id, name: catalog.value?.publishedModelNames?.[model.id] || model.name }))]
   const catalogCurrent = kind !== 'pi' && kind !== 'opencode' || !!profile?.models && JSON.stringify(profile.models) === JSON.stringify(expectedModels)
   const applied = !view.changed && selectedMode === currentMode && (selectedMode === 'official' || gatewayApplied && catalogCurrent && !!selected && selected === currentSelection)
   const valid = installed && (selectedMode === 'official' || !!selected && !!catalog.value && !catalog.error)

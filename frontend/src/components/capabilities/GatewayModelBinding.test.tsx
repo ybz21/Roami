@@ -94,7 +94,7 @@ it('lists models across sources and aggregates while excluding unavailable route
   expect(screen.queryByRole('combobox', { name: 'hub.upstreamSource' })).toBeNull()
   fireEvent.mouseDown(screen.getByRole('combobox', { name: 'modelUsage.model' }))
   const list = await screen.findByRole('listbox')
-  expect(within(list).getAllByRole('option').map(option => option.querySelector('strong')?.textContent)).toEqual(['Routing group', 'a/upstream-a', 'b/upstream-b'])
+  expect(within(list).getAllByRole('option').map(option => option.querySelector('strong')?.textContent)).toEqual(['group', 'a/upstream-a', 'b/upstream-b'])
   expect(api).not.toHaveBeenCalledWith('POST', expect.stringContaining('/source-models'), expect.anything(), expect.anything())
 })
 
@@ -183,7 +183,7 @@ it.each(['pi', 'opencode'] as const)('excludes disabled groups when checking the
   const profile = { ...view.profiles[0], models: [{ id: 'roami-default', name: 'Roami Default' }, ...active.map(({ id, name }) => ({ id, name }))] }
   vi.mocked(api).mockResolvedValue({ data: { revision: 'catalog-r1', sources, models: [...active, disabled], baseUrl: profile.baseUrl, defaultModel: group.id } })
   render(<App><GatewayModelBinding kind={kind} view={{ ...view, profiles: [profile], current: { model: group.id } }} onChanged={async () => {}} /></App>)
-  await screen.findByText('Free pool', { selector: '.tt-gateway-model-picker-selected strong' })
+  await screen.findByText('free-pool', { selector: '.tt-gateway-model-picker-selected strong' })
   expect((screen.getByRole('button', { name: 'capabilities.models.applied' }) as HTMLButtonElement).disabled).toBe(true)
   expect(screen.queryByText('hub.gatewayCatalogChanged')).toBeNull()
 })

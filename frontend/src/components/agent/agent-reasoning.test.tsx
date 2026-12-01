@@ -281,7 +281,7 @@ it.each([false, true])('finds and selects WorkBuddy from a direct provider on mo
       return { data: {} }
     }
     if (path === '/agent/model-gateway/catalog') return { data: { revision: 'catalog-revision', baseUrl: gatewayUrl,
-      sources: [{ id: 'direct', baseUrl }], models: [
+      sources: [{ id: 'direct', sourceKey: 'direct', baseUrl }, { id: 'workbuddy', sourceKey: 'workbuddy' }], models: [
         { id: 'direct-glm', name: role.model, strategy: 'fixed', protocol: 'openai-completions', candidates: [{ sourceId: 'direct', model: role.model }] },
         { id: 'workbuddy-hy4', name: 'WorkBuddy Hy4', strategy: 'fixed', protocol: 'openai-completions', candidates: [{ sourceId: 'workbuddy', model: 'hy4-preview-f' }] },
       ] } }
@@ -358,7 +358,7 @@ it('reads a model changed on another client when reopening the list', async () =
 it('finds equal display names by their gateway call IDs and saves the selected route', async () => {
  let selected = { ...role, model: 'route-one', baseUrl: 'http://127.0.0.1:19999/v1' }
  vi.mocked(api).mockImplementation(async (method, path, data) => {
-  if (path === '/agent/model-gateway/catalog') return { data: { baseUrl: 'http://127.0.0.1:19999', qualifiedModelIds: { 'route-one': 'source-a/office', 'route-two': 'source-b/office' }, models: ['route-one', 'route-two'].map(id => ({id, name:'Office model', protocol: 'openai-completions'})) } }
+  if (path === '/agent/model-gateway/catalog') return { data: { baseUrl: 'http://127.0.0.1:19999', qualifiedModelIds: { 'route-one': 'source-a/office', 'route-two': 'source-b/office' }, models: ['route-one', 'route-two'].map(id => ({id, name:'Office model', protocol: 'openai-completions', candidates: [{ sourceId: id, model: 'office' }]})) } }
   if (path === '/agent/models') return {data:{models:['route-one','route-two']}}
   if (method === 'PUT') selected = { ...selected, model: data.main.model }
   return {data:{main:selected,worker:role}}
@@ -377,7 +377,7 @@ it('finds equal display names by their gateway call IDs and saves the selected r
 it.each(['native', 'roami-default'])('prioritizes gateway aggregates and resolves current route %s without changing it', async currentModel => {
  const models = [
   {id:'native',name:'Native',kind:'single',protocol:'openai-completions',configured:true,enabled:true,pricing:'metered',capabilities:{tools:{support:'supported'}},inputModalities:['text','image'],outputModalities:['text'],candidates:[]},
-  {id:'pool',name:'Auto pool',kind:'aggregate',aggregate:true,protocol:'openai-completions',configured:true,enabled:true,freeOnly:true,capabilities:{},candidates:[]},
+  {id:'pool',name:'Auto pool',gatewayAlias:'auto-pool',kind:'aggregate',aggregate:true,protocol:'openai-completions',configured:true,enabled:true,freeOnly:true,capabilities:{},candidates:[]},
   {id:'disabled',name:'Disabled',kind:'single',configured:true,enabled:false,capabilities:{},candidates:[]},
  ]
  vi.mocked(api).mockImplementation(async (_method,path) => {
@@ -389,7 +389,7 @@ it.each(['native', 'roami-default'])('prioritizes gateway aggregates and resolve
  await screen.findByText('Native')
  fireEvent.click(screen.getByRole('button',{name:'agent.models.trigger'}))
  await waitFor(()=>expect(screen.getByText('gatewayOptions.price.metered')).toBeTruthy())
- expect(screen.getAllByRole('option').map(row=>row.getAttribute('aria-label'))).toEqual(['Auto pool','Native'])
+ expect(screen.getAllByRole('option').map(row=>row.getAttribute('aria-label'))).toEqual(['auto-pool','Native'])
  expect(screen.getByText(/directory.inputs.*directory.modality.text.*directory.modality.image/)).toBeTruthy()
  expect(screen.getByText('modelSelection.capability.tools')).toBeTruthy()
  expect(vi.mocked(api).mock.calls.some(([,path])=>path==='/agent/models')).toBe(false)
@@ -401,9 +401,9 @@ it.each(['native', 'roami-default'])('prioritizes gateway aggregates and resolve
 it('puts aggregates first and uses gateway input/output evidence without changing the selection', async () => {
   const baseUrl = 'http://127.0.0.1:19999'
   const fixed = { id: 'vision', name: 'Vision', aggregate: false, protocol: 'openai-completions', candidates: [{ sourceId: 'source', model: 'upstream-vision' }] }
-  const pool = { id: 'pool', name: 'Auto', aggregate: true, protocol: 'openai-completions', candidates: [{ sourceId: '@group', model: 'vision' }] }
+  const pool = { id: 'pool', name: 'Auto', gatewayAlias: 'auto-pool', aggregate: true, protocol: 'openai-completions', candidates: [{ sourceId: '@group', model: 'vision' }] }
   vi.mocked(api).mockImplementation(async (_method, path) => {
-    if (path === '/agent/model-gateway/catalog') return { data: { revision: 'live', baseUrl, models: [fixed, pool] } }
+    if (path === '/agent/model-gateway/catalog') return { data: { revision: 'live', baseUrl, sources: [{ id: 'source', sourceKey: 'source' }], models: [fixed, pool] } }
     if (path.startsWith('/agent/model-gateway/models?')) return { data: { revision: 'live', refreshFailures: [], models: [
       { ...pool, configured: true, enabled: true, kind: 'aggregate', capabilities: {} },
       { ...fixed, configured: true, enabled: true, kind: 'single', inputModalities: ['text', 'image'], outputModalities: ['text'], capabilities: { tools: { support: 'supported', evidence: 'advertised' } } },
@@ -415,8 +415,8 @@ it('puts aggregates first and uses gateway input/output evidence without changin
   await screen.findByText('source/upstream-vision')
   fireEvent.click(screen.getByRole('button', { name: 'agent.models.trigger' }))
   await waitFor(() => expect(screen.getByRole('option', { name: 'source/upstream-vision' }).textContent).toContain('directory.modality.image'))
-  expect(screen.getAllByRole('option').map(row => row.getAttribute('aria-label'))).toEqual(['Auto', 'source/upstream-vision'])
-  expect(screen.getByRole('option', { name: 'Auto' }).textContent).toContain('gatewayOptions.byMember')
+  expect(screen.getAllByRole('option').map(row => row.getAttribute('aria-label'))).toEqual(['auto-pool', 'source/upstream-vision'])
+  expect(screen.getByRole('option', { name: 'auto-pool' }).textContent).toContain('gatewayOptions.byMember')
   expect(screen.getByRole('option', { name: 'source/upstream-vision' }).getAttribute('aria-selected')).toBe('true')
   expect(vi.mocked(api).mock.calls.every(([method]) => method === 'GET')).toBe(true)
 })

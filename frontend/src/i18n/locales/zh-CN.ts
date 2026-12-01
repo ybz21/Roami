@@ -6452,7 +6452,6 @@ const zhCN = {
   'modelSelection.capability.reasoning': '推理',
   'modelSelection.capability.structuredOutput': '结构化输出',
   'modelSelection.capability.streaming': '流式输出',
-  'gatewayModelPicker.aggregate': '聚合路由',
   'gatewayModelPicker.sourceUnknown': '来源未知',
   'terminal.splitResize': '调整分屏比例',
   'terminal.paneSwitcher': '切换窗格',
