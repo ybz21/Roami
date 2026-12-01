@@ -16,6 +16,8 @@ import (
 var ErrConflict = errors.New("LIFECYCLE_REVISION_CHANGED")
 var ErrRequestKey = errors.New("LIFECYCLE_REQUEST_KEY_REUSED")
 
+const WorkspaceFetchFailed = "LIFECYCLE_WORKSPACE_FETCH_FAILED"
+
 type OperationRevision struct {
 	OperationID string `json:"operationId"`
 	Revision    int64  `json:"revision"`
@@ -157,8 +159,12 @@ func (s *Store) List() ([]Operation, error) {
 }
 
 func event(tx *sql.Tx, o Operation) error {
-	summary, _ := json.Marshal(map[string]any{"mode": o.Intent.Mode, "errorCode": o.ErrorCode, "epoch": o.Epoch, "stopped": o.Has("stop"), "removed": o.Has("remove"), "keepBranch": o.Intent.KeepBranch})
-	_, err := tx.Exec(`INSERT INTO session_lifecycle_events(operation_id,revision,state,stage,at,summary) VALUES(?,?,?,?,?,?)`, o.ID, o.Revision, o.State, o.Stage, o.UpdatedAt, string(summary))
+	summary := map[string]any{"mode": o.Intent.Mode, "errorCode": o.ErrorCode, "epoch": o.Epoch, "stopped": o.Has("stop"), "removed": o.Has("remove"), "keepBranch": o.Intent.KeepBranch}
+	if o.State == "attention" && o.ErrorCode == WorkspaceFetchFailed {
+		summary["errorDetail"] = o.ErrorDetail
+	}
+	encoded, _ := json.Marshal(summary)
+	_, err := tx.Exec(`INSERT INTO session_lifecycle_events(operation_id,revision,state,stage,at,summary) VALUES(?,?,?,?,?,?)`, o.ID, o.Revision, o.State, o.Stage, o.UpdatedAt, string(encoded))
 	return err
 }
 
@@ -268,6 +274,12 @@ type operationContextKey struct{}
 func WithOperation(ctx context.Context, id string) context.Context {
 	return context.WithValue(ctx, operationContextKey{}, id)
 }
+
+func OperationID(ctx context.Context) string {
+	id, _ := ctx.Value(operationContextKey{}).(string)
+	return id
+}
+
 func (s *Store) Check(ctx context.Context, resource, directory string) error {
 	if directory != "" {
 		directory = CanonicalPath(directory)
@@ -277,7 +289,7 @@ func (s *Store) Check(ctx context.Context, resource, directory string) error {
 		return err
 	}
 	defer rows.Close()
-	owner, _ := ctx.Value(operationContextKey{}).(string)
+	owner := OperationID(ctx)
 	for rows.Next() {
 		var id, res, kind, raw, state, rawReceipts string
 		if err = rows.Scan(&id, &res, &kind, &raw, &state, &rawReceipts); err != nil {
