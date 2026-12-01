@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -24,7 +25,13 @@ import (
 // 会话集合来自 Collect —— 与 `ls --json` / `ls --tree` 同一个出处，所以
 // **休眠会话（机器重启带走的）在命令行这边也看得见**，attach 一下就回来。
 func List(rt runtime.Runtime, meta *sessmeta.Store, exclude map[string]bool, w io.Writer) error {
-	sessions := Collect(rt, meta, exclude)
+	return WriteSessionList(Collect(rt, meta, exclude), false, w)
+}
+
+func WriteSessionList(sessions []Session, asJSON bool, w io.Writer) error {
+	if asJSON {
+		return json.NewEncoder(w).Encode(sessions)
+	}
 	p := ui.P()
 	fmt.Fprintln(w)
 	live, dormant := 0, 0
@@ -48,11 +55,19 @@ func List(rt runtime.Runtime, meta *sessmeta.Store, exclude map[string]bool, w i
 			continue
 		}
 		att := ui.Dim("[空闲]")
-		if s.Attached > 0 {
+		if s.State == "exited" {
+			att = ui.Dim("[已退出]")
+		} else if s.State == "unknown" {
+			att = ui.Dim("[未知]")
+		} else if s.Attached > 0 {
 			att = p.Green + "[已连接]" + p.Reset
 		}
-		fmt.Fprintf(w, "   %s %s  %s%d 个窗口  %s%s  %s\n",
-			ui.IconSession, label, p.Dim, s.Windows, ts, p.Reset, att)
+		tag := ""
+		if s.Backend == "native" {
+			tag = "  " + ui.Dim("[native]")
+		}
+		fmt.Fprintf(w, "   %s %s  %s%d 个窗口  %s%s  %s%s\n",
+			ui.IconSession, label, p.Dim, s.Windows, ts, p.Reset, att, tag)
 		live++
 	}
 	if live == 0 && dormant == 0 {

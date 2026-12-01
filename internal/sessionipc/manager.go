@@ -2,6 +2,7 @@ package sessionipc
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -15,6 +16,8 @@ import (
 	"github.com/ybz21/Roami/internal/sessionbackend"
 	"github.com/ybz21/Roami/internal/sessioncoord"
 )
+
+var ErrNoActiveHost = errors.New("sessionipc: no active host recorded")
 
 // Manager connects to the active and draining roami-term hosts for an instance root,
 // optionally spawning a detached host on demand when none is running.
@@ -58,7 +61,9 @@ func NewManager(instanceRoot, termBin, configPath string, omitHostEnv ...string)
 // session-host.db or spawning a new roami-term process.
 func (m *Manager) ConnectExisting(ctx context.Context) (*Client, sessioncoord.HostPointer, error) {
 	dbPath := filepath.Join(m.instanceRoot, "session-host.db")
-	if _, err := os.Stat(dbPath); err != nil {
+	if _, err := os.Stat(dbPath); errors.Is(err, os.ErrNotExist) {
+		return nil, sessioncoord.HostPointer{}, ErrNoActiveHost
+	} else if err != nil {
 		return nil, sessioncoord.HostPointer{}, err
 	}
 	coord, err := sessioncoord.Open(dbPath)
@@ -72,7 +77,7 @@ func (m *Manager) ConnectExisting(ctx context.Context) (*Client, sessioncoord.Ho
 		return nil, sessioncoord.HostPointer{}, err
 	}
 	if ptr.CurrentHost == "" {
-		return nil, ptr, fmt.Errorf("sessionipc: no active host recorded")
+		return nil, ptr, ErrNoActiveHost
 	}
 	cli, err := m.dialHost(ctx, coord, ptr.CurrentHost)
 	return cli, ptr, err

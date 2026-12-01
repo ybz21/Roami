@@ -1,6 +1,7 @@
 package pty
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -8,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	tmuxrt "github.com/ybz21/Roami/internal/tmuxruntime"
 )
 
 // 这组测试跑真 tmux：验证「什么时候允许给应用合成鼠标滚轮」。
@@ -17,27 +20,20 @@ import (
 
 func requireTmux(t *testing.T) {
 	t.Helper()
-	tmux, err := exec.LookPath("tmux")
-	if err != nil {
-		t.Skip("无 tmux，跳过")
+	if os.Getenv("ROAMI_ISOLATED_TMUX") == "" || os.Getenv("TMUX_BIN") == "" {
+		t.Skip("requires scripts/dev/isolated-roami.sh")
 	}
-	// tmuxScroll goes through ScopedCommand: TMUX_BIN only counts inside the
-	// isolated launcher, and TMUX_TMPDIR keeps a private server off the live one.
-	t.Setenv("TMUX_TMPDIR", t.TempDir())
-	t.Setenv("TMUX_BIN", tmux)
-	t.Setenv("ROAMI_ISOLATED_TMUX", t.TempDir()+"/fixture.sock")
-	t.Cleanup(func() { _ = exec.Command("tmux", "kill-server").Run() })
 }
 
 // newSession 起一个跑 cmdline 的临时 tmux 会话，测试结束自动清理。
 func newSession(t *testing.T, name, cmdline string) string {
 	t.Helper()
 	name = name + "-" + strconv.Itoa(os.Getpid())
-	_ = exec.Command("tmux", "kill-session", "-t", "="+name).Run()
-	if err := exec.Command("tmux", "new-session", "-d", "-s", name, "-x", "80", "-y", "24", cmdline).Run(); err != nil {
+	_ = tmuxrt.ScopedCommand(context.Background(), "kill-session", "-t", "="+name).Run()
+	if err := tmuxrt.ScopedCommand(context.Background(), "new-session", "-d", "-s", name, "-x", "80", "-y", "24", cmdline).Run(); err != nil {
 		t.Skipf("起 tmux 会话失败(无可用 tmux server?): %v", err)
 	}
-	t.Cleanup(func() { _ = exec.Command("tmux", "kill-session", "-t", "="+name).Run() })
+	t.Cleanup(func() { _ = tmuxrt.ScopedCommand(context.Background(), "kill-session", "-t", "="+name).Run() })
 	time.Sleep(600 * time.Millisecond) // 等应用进备用屏、开鼠标模式
 	return name
 }
@@ -45,7 +41,7 @@ func newSession(t *testing.T, name, cmdline string) string {
 // tmuxProp 问 tmux 要某个 pane 变量的真值（断言「真的滚了」用，不看被吞掉的返回码）。
 func tmuxProp(t *testing.T, name, format string) string {
 	t.Helper()
-	out, err := exec.Command("tmux", "display-message", "-p", "-t", "="+name+":", format).Output()
+	out, err := tmuxrt.ScopedCommand(context.Background(), "display-message", "-p", "-t", "="+name+":", format).Output()
 	if err != nil {
 		t.Fatalf("display-message %s: %v", format, err)
 	}
@@ -54,7 +50,7 @@ func tmuxProp(t *testing.T, name, format string) string {
 
 func capture(t *testing.T, name string) string {
 	t.Helper()
-	out, err := exec.Command("tmux", "capture-pane", "-t", "="+name+":", "-p").Output()
+	out, err := tmuxrt.ScopedCommand(context.Background(), "capture-pane", "-t", "="+name+":", "-p").Output()
 	if err != nil {
 		t.Fatalf("capture-pane: %v", err)
 	}
@@ -126,7 +122,7 @@ func TestScrollNormalScreenUsesCopyModeNotWheel(t *testing.T) {
 	requireTmux(t)
 	name := newSession(t, "ptytest-shell", "bash --norc --noprofile")
 	// 先产生一屏以上的历史，copy-mode 才有东西可滚
-	_ = exec.Command("tmux", "send-keys", "-t", "="+name+":", "for i in $(seq 1 200); do echo history-line-$i; done", "C-m").Run()
+	_ = tmuxrt.ScopedCommand(context.Background(), "send-keys", "-t", "="+name+":", "for i in $(seq 1 200); do echo history-line-$i; done", "C-m").Run()
 	time.Sleep(800 * time.Millisecond)
 
 	if alt, mouseOn, _, _, _ := paneState(name); alt || mouseOn {

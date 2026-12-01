@@ -1,4 +1,4 @@
-"""Exercise curl-to-bash installation and real daemons without a system Python on PATH."""
+"""Exercise curl-to-bash installation and real daemons without system runtime dependencies on PATH."""
 
 import hashlib
 import http.cookiejar
@@ -49,7 +49,6 @@ for name in (
     "date",
     "tr",
     "sort",
-    "tmux",
     "ln",
     "cksum",
     "readlink",
@@ -68,7 +67,7 @@ for name in (
     if binary:
         (tools / name).symlink_to(binary)
 assert not any(
-    (tools / name).exists() for name in ("python", "python3", "uv", "go", "node", "npm")
+    (tools / name).exists() for name in ("python", "python3", "uv", "go", "node", "npm", "tmux")
 )
 password = secrets.token_urlsafe(30)
 with socket.socket() as listener:
@@ -174,6 +173,7 @@ env = {
 env.update(
     HOME=str(root / "user-home"),
     ROAMI_INSTALL_TEST_ROOT=str(root),
+    ROAMI_TEST_NATIVE_ONLY="1",
     ROAMI_BIN_DIR=str(root / "bin"),
     ROAMI_INSTALL_ROOT=str(root / "versions with spaces"),
     ROAMI_VERSION=os.environ.get("ROAMI_TEST_VERSION", "dev"),
@@ -212,7 +212,7 @@ def install(name, success=True):
 
 def cli(*args):
     return subprocess.run(
-        [*launcher, str(root / "bin/roami"), *args],
+        [*launcher, "env", "PATH=" + str(tools), str(root / "bin/roami"), *args],
         env=env,
         check=False,
         text=True,
@@ -240,6 +240,15 @@ try:
     assert (root / "bin/roami-term").exists(), "roami-term symlink missing after install"
     first = wait_status()
     assert first["managed"]
+    created = cli("session", "new", "--json", "--", str(tools / "sh"), "-c", "sleep 60")
+    assert created.returncode == 0, created.stderr
+    session = json.loads(created.stdout)
+    assert session["backend"] == "native"
+    listed = cli("session", "ls", "--live", "--json")
+    assert listed.returncode == 0, listed.stderr
+    assert any(row["id"] == session["session"] for row in json.loads(listed.stdout))
+    closed = cli("session", "kill", session["session"], "--yes")
+    assert closed.returncode == 0, closed.stderr
     browser = urllib.request.build_opener(
         urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar())
     )
@@ -320,7 +329,7 @@ try:
     assert wait_status()["pid"] == restarted["pid"]
     assert (root / "config.yaml").read_bytes() == saved_config
     print(
-        "PASS: curl | bash, no Python/uv/Go/Node on PATH, settings load, repeated install, preserved data, version activation, startup rollback, child crash recovery, checksum failure preserves running version"
+        "PASS: curl | bash, no Python/uv/Go/Node/tmux on PATH, native session create/list, settings load, repeated install, preserved data, version activation, startup rollback, child crash recovery, checksum failure preserves running version"
     )
     print("Evidence:", root)
 finally:

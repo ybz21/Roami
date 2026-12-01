@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"io"
 	"os"
 	"os/exec"
@@ -63,6 +64,16 @@ func TestNativeSessionCLIEndToEnd(t *testing.T) {
 		}
 	}
 
+	for _, args := range [][]string{{"--json"}, {"--live", "--json"}, {"--tree", "--json"}} {
+		out, errOut, handled, code := run("ls", args...)
+		if !handled || code != 0 || out != "[]" {
+			t.Fatalf("fresh ls %v: handled=%v code=%d out=%q err=%q", args, handled, code, out, errOut)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(data, "session-host.db")); !os.IsNotExist(err) {
+		t.Fatalf("listing created a host registry: %v", err)
+	}
+
 	out, errOut, handled, code := run("new", "--size", "100x30", "--detach", "cli-e2e", "--", "/bin/sh")
 	if !handled || code != 0 || out != "cli-e2e" {
 		t.Fatalf("default new failed: handled=%v code=%d out=%q err=%q", handled, code, out, errOut)
@@ -98,6 +109,38 @@ func TestNativeSessionCLIEndToEnd(t *testing.T) {
 	if !handled || code != 0 || !strings.Contains(forkOut, `"parent":"cli-e2e"`) || !strings.Contains(forkOut, `"backend":"native"`) {
 		t.Fatalf("fork failed: handled=%v code=%d out=%q err=%q", handled, code, forkOut, errOut)
 	}
+	var forked struct {
+		Session string `json:"session"`
+	}
+	if err := json.Unmarshal([]byte(forkOut), &forked); err != nil || forked.Session == "" {
+		t.Fatalf("missing forked session ID: %q (%v)", forkOut, err)
+	}
+	out, errOut, handled, code = run("ls", "--live", "--json")
+	var live []struct {
+		ID      string `json:"id"`
+		Backend string `json:"backend"`
+		State   string `json:"state"`
+	}
+	if !handled || code != 0 || json.Unmarshal([]byte(out), &live) != nil ||
+		len(live) != 2 || live[0].ID != forked.Session || live[1].ID != "cli-e2e" ||
+		live[0].Backend != "native" || live[1].State != "live" {
+		t.Fatalf("live native roster: handled=%v code=%d out=%q err=%q", handled, code, out, errOut)
+	}
+	out, errOut, handled, code = run("ls", "--tree", "--json")
+	var roots []struct {
+		ID       string `json:"id"`
+		Children []struct {
+			ID string `json:"id"`
+		} `json:"children"`
+	}
+	if !handled || code != 0 || json.Unmarshal([]byte(out), &roots) != nil ||
+		len(roots) != 1 || roots[0].ID != "cli-e2e" || len(roots[0].Children) != 1 ||
+		roots[0].Children[0].ID != forked.Session {
+		t.Fatalf("native lineage tree: handled=%v code=%d out=%q err=%q", handled, code, out, errOut)
+	}
+	if _, _, handled, code := run("ls", "--tree", "--live", "--json"); !handled || code != 2 {
+		t.Fatalf("invalid flags: handled=%v code=%d", handled, code)
+	}
 	if _, errOut, handled, code = run("kill", "forked-child"); !handled || code != 0 {
 		t.Fatalf("kill forked child failed: handled=%v code=%d err=%q", handled, code, errOut)
 	}
@@ -109,7 +152,7 @@ func TestNativeSessionCLIEndToEnd(t *testing.T) {
 	}
 	out, errOut, handled, code = run("ls", "--json")
 	if !handled || code != 0 || !strings.Contains(out, `"cli-e2e"`) || !strings.Contains(out, `"native"`) {
-		t.Fatalf("merged ls --json failed: handled=%v code=%d out=%q err=%q", handled, code, out, errOut)
+		t.Fatalf("native ls --json failed: handled=%v code=%d out=%q err=%q", handled, code, out, errOut)
 	}
 
 	// Send command and capture output using friendly label (zero env var or flags).
