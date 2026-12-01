@@ -7,9 +7,10 @@ import { useLayout } from '../../layout'
 import MobileSubPage from '../MobileSubPage'
 import { AgentSettingsForm } from '../settings/agent-settings'
 import { useSettingsDraft } from '../settings/settings-draft'
-import { selectableGatewayModels } from './gateway-model-catalog'
+import { configuredGatewayModels } from './gateway-model-catalog'
 import { catalogFailure, useModelCatalog } from './model-hub-api'
 import { modelCapabilities, type ModelDirectoryEntry } from './ModelSelectionFields'
+import GatewayModelPicker from './GatewayModelPicker'
 import './model-hub.css'
 
 export default function RoamiAgentModels({ onBack, onMemory, inline = false, onSelectionChange }: { onBack: () => void; onMemory?: () => void; inline?: boolean; onSelectionChange?: (applied: boolean) => void }) {
@@ -20,7 +21,8 @@ export default function RoamiAgentModels({ onBack, onMemory, inline = false, onS
   useEffect(() => { const abort = new AbortController(); void api('GET', '/agent/model-gateway/models', undefined, { signal: abort.signal }).then(({ data }) => { if (!abort.signal.aborted) setDirectory(data.models || []) }).catch(() => {}); return () => abort.abort() }, [catalog.value?.revision])
   const live = useRef(true)
   useEffect(() => { live.current = true; return () => { live.current = false } }, [])
-  const options = selectableGatewayModels(catalog.value).map(model => ({ value: model.id, label: model.name }))
+  const models = configuredGatewayModels(catalog.value, { revision: catalog.value?.revision, models: directory })
+  const options = models.filter(model => model.enabled).map(model => ({ value: model.id, label: model.name }))
   const chosen = (role: string, draft: string) => {
     const saved = catalog.value?.roamiModels?.[role]
     return draft || (catalog.value?.models.some(model => model.id === saved) ? saved : options[0]?.value)
@@ -49,10 +51,10 @@ export default function RoamiAgentModels({ onBack, onMemory, inline = false, onS
       <Checkbox checked={freeOnly} onChange={event => setFreeOnly(event.target.checked)}>{t('modelSelection.freePoolsOnly')}</Checkbox>
       {(['main', 'worker'] as const).map(role => {
         const value = chosen(role, role === 'main' ? main : worker)
-        return <label className="agent-settings-field" key={role}>{t('agent.models.role.' + role)}<Select virtual={false} classNames={{ popup: { root: 'tt-capability-select-popup' } }}
-          aria-label={t('agent.models.role.' + role)} value={value}
-          labelRender={({ label, value }) => label ?? catalog.value?.models.find(model => model.id === value)?.name ?? value}
-          options={options.filter(option => { const row = directory.find(row => row.id === option.value); return option.value === value || (!freeOnly || row?.freeOnly) && (!capability || row?.capabilities[capability]?.support === 'supported') })}
+        const filtered = directory.filter(row => (!freeOnly || row.freeOnly) && (!capability || row.capabilities[capability]?.support === 'supported'))
+        const visibleModels = models.filter(model => directory.length === 0 || filtered.some(row => row.id === model.id) || model.id === value)
+        return <label className="agent-settings-field" key={role}>{t('agent.models.role.' + role)}<GatewayModelPicker
+          ariaLabel={t('agent.models.role.' + role)} value={value} models={visibleModels} sources={catalog.value?.sources}
           onChange={role === 'main' ? setMain : setWorker} disabled={busy || !options.length} /></label>
       })}
       {options.length > 0 && [chosen('main', main), chosen('worker', worker)].some(value => !!value && !usable(value)) && <p className="agent-settings-hint">{t('modelSelection.disabled')}</p>}

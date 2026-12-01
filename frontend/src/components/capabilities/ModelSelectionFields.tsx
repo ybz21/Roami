@@ -4,7 +4,7 @@ import { api } from '../../api'
 import { useCurrentNodeId } from '../cluster/node-url'
 import { useI18n } from '../../i18n'
 import { freeGatewayModel, prioritizeGatewayModels } from './gateway-model-catalog'
-import ModelCapabilities from './ModelCapabilities'
+import GatewayModelPicker from './GatewayModelPicker'
 import { MODEL_CATALOG_CHANGED, type ModelDirectoryEntry } from './model-hub-api'
 export type { ModelDirectoryEntry } from './model-hub-api'
 
@@ -34,9 +34,8 @@ export default function ModelSelectionFields({ value, onChange, disabled = false
   const compatible = prioritizeGatewayModels(models.filter(model => model.configured && model.enabled && ['openai-completions', 'openai-responses', 'anthropic-messages'].includes(model.protocol)))
   const visible = compatible.filter(model => (!kind || model.kind === kind) && (!value.freeOnly || freeGatewayModel(model)) && (!capability || model.capabilities[capability]?.support === 'supported'))
   const selected = models.find(model => model.id === value.model)
-  const options = [{ value: 'auto', label: t('modelSelection.auto') }, ...visible.map(model => ({ value: model.id, label: model.name + (model.freeOnly ? ' · ' + t('modelSelection.freePool') : '') }))]
   // A filter never silently replaces an already chosen route.
-  if (value.model !== 'auto' && !visible.some(model => model.id === value.model)) options.push({ value: value.model, label: selected?.name || value.model })
+  const pickerModels = value.model !== 'auto' && selected && !visible.some(model => model.id === value.model) ? [...visible, selected] : visible
   let issue = ''
   if (!loading && !failed && value.model !== 'auto') {
     if (!selected?.configured) issue = 'modelSelection.notConfigured'
@@ -47,11 +46,7 @@ export default function ModelSelectionFields({ value, onChange, disabled = false
     {failed && <Alert type="error" message={t('modelSelection.failed')} action={<button type="button" className="tt-act" onClick={() => setVersion(current => current + 1)}>{t('agent.retry')}</button>} />}
     <label className="agent-settings-field">{t('modelSelection.kind')}<Select aria-label={t('modelSelection.kind')} value={kind} disabled={disabled} onChange={setKind} options={['', 'single', 'aggregate'].map(value => ({ value, label: t('modelSelection.kind.' + (value || 'all')) }))} /></label>
     <label className="agent-settings-field">{t('modelSelection.capability')}<Select aria-label={t('modelSelection.capability')} value={capability} disabled={disabled} onChange={setCapability} options={[{ value: '', label: t('modelSelection.allCapabilities') }, ...modelCapabilities.map(name => ({ value: name, label: t('modelSelection.capability.' + name) }))]} /></label>
-    <label className="agent-settings-field">{t('agent.composer.model')}<Select virtual={false} showSearch
-      filterOption={(query, option) => [option?.value, option?.label].some(text => text?.toLowerCase().includes(query.toLowerCase()))}
-      aria-label={t('agent.composer.model')} value={value.model} loading={loading} disabled={disabled || loading || failed}
-      options={options} onChange={model => onChange({ ...value, model })} /></label>
-    {selected && <ModelCapabilities model={selected} />}
+    <label className="agent-settings-field">{t('agent.composer.model')}<GatewayModelPicker ariaLabel={t('agent.composer.model')} value={value.model} models={pickerModels} allowAuto loading={loading} disabled={disabled || failed} onChange={model => onChange({ ...value, model })} /></label>
     {issue && <Alert type="warning" message={t(issue)} />}
     <Checkbox checked={value.freeOnly} disabled={disabled} onChange={event => onChange({ ...value, freeOnly: event.target.checked })}>{t('modelSelection.freeOnly')}</Checkbox>
     {loading ? <Spin size="small" /> : <p className="agent-settings-hint">{t(value.freeOnly ? 'modelSelection.freeHint' : scope === 'task' ? 'modelSelection.taskScope' : 'modelSelection.scope')}</p>}
