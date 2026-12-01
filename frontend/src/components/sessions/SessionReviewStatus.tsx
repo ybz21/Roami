@@ -18,7 +18,8 @@ export default function SessionReviewStatus({ name, open }: { name: string; open
   const [continuing, setContinuing] = useState(false)
   const [continueFailed, setContinueFailed] = useState(false)
   if (!review) return null
-  const showPeer = open && value.some(item => item.name === review.peer)
+  const hasPeer = value.some(item => item.name === review.peer)
+  const canContinue = review.phase === 'limit' && hasPeer
   const showRound = review.round > 0 && !['stale', 'checking', 'clean'].includes(review.phase)
   const path = `/sessions/${encodeURIComponent(name)}/review`
   const loadHistory = async () => {
@@ -56,15 +57,15 @@ export default function SessionReviewStatus({ name, open }: { name: string; open
   )
   return <div className="tt-session-review">
     <span role="status">
-      {t(`session.review.phase.${review.phase}`)}
-      {showRound && <span className="tt-review-round">{t('session.review.round', { round: review.round })}</span>}
+      {canContinue ? t('session.review.continuePrompt', { round: review.round }) : t(`session.review.phase.${review.phase}`)}
+      {showRound && !canContinue && <span className="tt-review-round">{t('session.review.round', { round: review.round })}</span>}
       {review.newVersion && <span className="tt-review-round">{t('session.review.newVersion')}</span>}
     </span>
-    {showPeer && <button type="button" className="tt-act" onClick={() => open?.(review.peer)}>
+    {canContinue && <button type="button" className="tt-act" disabled={continuing} onClick={() => void continueReview()}>{t('session.review.resume')}</button>}
+    {open && hasPeer && <button type="button" className="tt-act" onClick={() => open(review.peer)}>
       {t(review.role === 'author' ? 'session.review.openReviewer' : 'session.review.openAuthor')}
     </button>}
     {review.round > 0 && <button type="button" className="tt-act" onClick={() => void loadHistory()}>{historyTitle}</button>}
-    {review.phase === 'limit' && showPeer && <button type="button" className="tt-act" disabled={continuing} onClick={() => void continueReview()}>{t('session.review.resume')}</button>}
     {continueFailed && review.phase === 'limit' && <span role="alert">{t('session.review.resumeFailed')}</span>}
     {historyContent && (phone ?
       <MobileSubPage title={historyTitle} dialogLabel={historyTitle} onBack={dismissHistory} layer="session" search={false}>{historyContent}</MobileSubPage> :

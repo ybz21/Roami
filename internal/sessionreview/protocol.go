@@ -171,6 +171,7 @@ func (s *Store) Deliver(ctx context.Context, author string, ready func(Endpoint)
 		}
 		current, err := WorkspaceVersion(ctx, *p)
 		observed(current, err)
+		atLimit := m.Kind == "changes_requested" && m.Round-p.BatchStart >= MaxRounds
 		if m.Kind == "request" {
 			if err != nil {
 				return false, err
@@ -192,8 +193,8 @@ func (s *Store) Deliver(ctx context.Context, author string, ready func(Endpoint)
 			if err != nil || current != m.Version {
 				body += "\n\nThis verdict covers the requested snapshot. The current workspace has not been verified against it."
 			}
-			if m.Kind == "changes_requested" && m.Round-p.BatchStart == MaxRounds {
-				body += "\n\nThis batch has reached its round limit. Preserve the findings and wait for the user to continue review."
+			if atLimit {
+				body += "\n\nReview is paused at the batch limit. You can prepare fixes now. Roami will submit the next stable version after the user selects Continue review."
 			}
 		}
 		if err := send(recipient, body); err != nil {
@@ -209,7 +210,7 @@ func (s *Store) Deliver(ctx context.Context, author string, ready func(Endpoint)
 			p.Phase = "changes"
 			if m.Kind == "approved" {
 				p.Phase = "approved"
-			} else if m.Round-p.BatchStart == MaxRounds {
+			} else if atLimit {
 				p.Phase = "limit"
 			}
 		}
