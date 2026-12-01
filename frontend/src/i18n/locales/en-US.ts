@@ -5475,7 +5475,7 @@ const enUS = {
   'pool.hideMembers': "Hide source models",
   'pool.hideMembersHint': "Source models are removed from the gateway directory and can be called through pools.",
   'hub.sourceKey.label': "Source key (required)",
-  'hub.sourceKey.hint': "Use English letters, numbers, and hyphens (-). For example, with the key bladeai, model xxx appears as bladeai/xxx.",
+  'hub.sourceKey.hint': "Use English letters, numbers, and hyphens (-). For example, with the key roami-plan, model xxx appears as roami-plan/xxx.",
   'hub.sourceKey.model': "Source model",
   'hub.sourceKey.required': "Enter a source key.",
   'hub.sourceKey.invalid': "Use only English letters, numbers, and hyphens (-).",

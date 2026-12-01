@@ -5484,7 +5484,7 @@ const zhCN = {
   'pool.hideMembers': "隐藏来源模型",
   'pool.hideMembersHint': "来源模型将从网关目录移除，只能通过聚合调用。",
   'hub.sourceKey.label': "模型源 Key（必填）",
-  'hub.sourceKey.hint': "只允许英文字母、数字和连字符（-）。例如填 bladeai，模型 xxx 会显示为 bladeai/xxx。",
+  'hub.sourceKey.hint': "只允许英文字母、数字和连字符（-）。例如填 roami-plan，模型 xxx 会显示为 roami-plan/xxx。",
   'hub.sourceKey.model': "来源模型",
   'hub.sourceKey.required': "填写模型源 Key。",
   'hub.sourceKey.invalid': "只允许英文字母、数字和连字符（-）。",
