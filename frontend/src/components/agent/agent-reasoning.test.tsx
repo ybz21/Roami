@@ -228,7 +228,7 @@ it.each([false, true])('shows and searches gateway names while saving stable mod
   let selected = { ...role, model: current, baseUrl: 'http://127.0.0.1:19999/v1' }
   let nextName = 'k3.1-pro-highspeed'
   vi.mocked(api).mockImplementation(async (method, path, data) => {
-    if (path === '/agent/model-gateway/catalog') return { data: { baseUrl: 'http://127.0.0.1:19999', models: [{ id: current, name: 'k3.1-pro' }, { id: next, name: nextName }] } }
+    if (path === '/agent/model-gateway/catalog') return { data: { baseUrl: 'http://127.0.0.1:19999', models: [{ id: current, name: 'k3.1-pro', protocol: 'openai-completions' }, { id: next, name: nextName, protocol: 'openai-completions' }] } }
     if (path === '/agent/models') return { data: { models: [current, next] } }
     if (method === 'PUT') selected = { ...selected, model: data.main.model }
     return { data: { main: selected, worker: role } }
@@ -281,9 +281,9 @@ it.each([false, true])('finds and selects WorkBuddy from a direct provider on mo
       return { data: {} }
     }
     if (path === '/agent/model-gateway/catalog') return { data: { revision: 'catalog-revision', baseUrl: gatewayUrl,
-      sources: [{ id: 'direct', baseUrl }], models: [
-        { id: 'direct-glm', name: role.model, strategy: 'fixed', candidates: [{ sourceId: 'direct', model: role.model }] },
-        { id: 'workbuddy-hy4', name: 'WorkBuddy Hy4', strategy: 'fixed', candidates: [{ sourceId: 'workbuddy', model: 'hy4-preview-f' }] },
+      sources: [{ id: 'direct', sourceKey: 'direct', baseUrl }, { id: 'workbuddy', sourceKey: 'workbuddy' }], models: [
+        { id: 'direct-glm', name: role.model, strategy: 'fixed', protocol: 'openai-completions', candidates: [{ sourceId: 'direct', model: role.model }] },
+        { id: 'workbuddy-hy4', name: 'WorkBuddy Hy4', strategy: 'fixed', protocol: 'openai-completions', candidates: [{ sourceId: 'workbuddy', model: 'hy4-preview-f' }] },
       ] } }
     if (path === '/agent/models') return { data: { models: [role.model] } }
     return { data: { main: selected, worker: role } }
@@ -291,18 +291,18 @@ it.each([false, true])('finds and selects WorkBuddy from a direct provider on mo
   render(<Composer />)
   await screen.findByText('agent.reasoning.low')
   fireEvent.click(screen.getByRole('button', { name: 'agent.models.trigger' }))
-  await screen.findByRole('option', { name: 'WorkBuddy Hy4' })
-  await waitFor(() => expect(screen.getAllByRole('option', { name: role.model })).toHaveLength(1))
+  await screen.findByRole('option', { name: 'workbuddy/hy4-preview-f' })
+  await waitFor(() => expect(screen.getAllByRole('option', { name: 'direct/' + role.model })).toHaveLength(1))
   fireEvent.change(screen.getByRole('textbox', { name: 'agent.models.search' }), { target: { value: 'hy' } })
-  fireEvent.click(screen.getByRole('option', { name: 'WorkBuddy Hy4' }))
+  fireEvent.click(screen.getByRole('option', { name: 'workbuddy/hy4-preview-f' }))
   await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull())
   expect(api).toHaveBeenCalledWith('POST', '/agent/model-gateway/catalog/roles', { role: 'main', model: 'workbuddy-hy4', revision: 'catalog-revision' })
   expect(vi.mocked(api).mock.calls.some(([method]) => method === 'PUT')).toBe(false)
-  expect(screen.getByRole('button', { name: 'agent.models.trigger' }).textContent).toContain('WorkBuddy Hy4')
+  expect(screen.getByRole('button', { name: 'agent.models.trigger' }).textContent).toContain('workbuddy/hy4-preview-f')
 })
 
 it('keeps the old selection after a failed gateway binding and retries the worker role', async () => {
-  const catalog = { revision: 'revision', baseUrl: 'http://127.0.0.1:19999', models: [{ id: 'hy', name: 'WorkBuddy Hy4' }] }
+  const catalog = { revision: 'revision', baseUrl: 'http://127.0.0.1:19999', models: [{ id: 'hy', name: 'WorkBuddy Hy4', protocol: 'openai-completions' }] }
   let fail = true
   vi.mocked(api).mockImplementation(async (method, path) => {
     if (path === '/agent/model-gateway/catalog') return { data: catalog }
@@ -355,29 +355,29 @@ it('reads a model changed on another client when reopening the list', async () =
   expect(vi.mocked(api).mock.calls.every(([method]) => method === 'GET')).toBe(true)
 })
 
-it('finds equal display names by hidden call ID and saves the selected route', async () => {
+it('finds equal display names by their gateway call IDs and saves the selected route', async () => {
  let selected = { ...role, model: 'route-one', baseUrl: 'http://127.0.0.1:19999/v1' }
  vi.mocked(api).mockImplementation(async (method, path, data) => {
-  if (path === '/agent/model-gateway/catalog') return { data: { baseUrl: 'http://127.0.0.1:19999', models: ['route-one', 'route-two'].map(id => ({id, name:'Office model'})) } }
+  if (path === '/agent/model-gateway/catalog') return { data: { baseUrl: 'http://127.0.0.1:19999', qualifiedModelIds: { 'route-one': 'source-a/office', 'route-two': 'source-b/office' }, models: ['route-one', 'route-two'].map(id => ({id, name:'Office model', protocol: 'openai-completions', candidates: [{ sourceId: id, model: 'office' }]})) } }
   if (path === '/agent/models') return {data:{models:['route-one','route-two']}}
   if (method === 'PUT') selected = { ...selected, model: data.main.model }
   return {data:{main:selected,worker:role}}
  })
  render(<Composer />)
- await screen.findByText('Office model')
+ await screen.findByText('source-a/office')
  fireEvent.click(screen.getByRole('button', {name:'agent.models.trigger'}))
- const options = await screen.findAllByRole('option', {name:'Office model'})
+ const options = await screen.findAllByRole('option', {name: /source-[ab]\/office/})
  expect(options).toHaveLength(2)
- expect(options.every(option => !option.textContent?.includes('Model ID:'))).toBe(true)
- fireEvent.change(screen.getByRole('textbox', { name: 'agent.models.search' }), { target: { value: 'route-two' } })
- fireEvent.click(screen.getByRole('option', { name: 'Office model' }))
+ expect(options.map(option => option.getAttribute('aria-label'))).toEqual(['source-a/office', 'source-b/office'])
+ fireEvent.change(screen.getByRole('textbox', { name: 'agent.models.search' }), { target: { value: 'source-b/office' } })
+ fireEvent.click(screen.getByRole('option', { name: 'source-b/office' }))
  await waitFor(() => expect(api).toHaveBeenCalledWith('PUT','/agent/model-settings',{main:{model:'route-two',reasoningEffort:null}}))
 })
 
 it.each(['native', 'roami-default'])('prioritizes gateway aggregates and resolves current route %s without changing it', async currentModel => {
  const models = [
   {id:'native',name:'Native',kind:'single',protocol:'openai-completions',configured:true,enabled:true,pricing:'metered',capabilities:{tools:{support:'supported'}},inputModalities:['text','image'],outputModalities:['text'],candidates:[]},
-  {id:'pool',name:'Auto pool',kind:'aggregate',aggregate:true,protocol:'openai-completions',configured:true,enabled:true,freeOnly:true,capabilities:{},candidates:[]},
+  {id:'pool',name:'Auto pool',gatewayAlias:'auto-pool',kind:'aggregate',aggregate:true,protocol:'openai-completions',configured:true,enabled:true,freeOnly:true,capabilities:{},candidates:[]},
   {id:'disabled',name:'Disabled',kind:'single',configured:true,enabled:false,capabilities:{},candidates:[]},
  ]
  vi.mocked(api).mockImplementation(async (_method,path) => {
@@ -389,7 +389,7 @@ it.each(['native', 'roami-default'])('prioritizes gateway aggregates and resolve
  await screen.findByText('Native')
  fireEvent.click(screen.getByRole('button',{name:'agent.models.trigger'}))
  await waitFor(()=>expect(screen.getByText('gatewayOptions.price.metered')).toBeTruthy())
- expect(screen.getAllByRole('option').map(row=>row.getAttribute('aria-label'))).toEqual(['Auto pool','Native'])
+ expect(screen.getAllByRole('option').map(row=>row.getAttribute('aria-label'))).toEqual(['auto-pool','Native'])
  expect(screen.getByText(/directory.inputs.*directory.modality.text.*directory.modality.image/)).toBeTruthy()
  expect(screen.getByText('modelSelection.capability.tools')).toBeTruthy()
  expect(vi.mocked(api).mock.calls.some(([,path])=>path==='/agent/models')).toBe(false)
@@ -400,10 +400,10 @@ it.each(['native', 'roami-default'])('prioritizes gateway aggregates and resolve
 
 it('puts aggregates first and uses gateway input/output evidence without changing the selection', async () => {
   const baseUrl = 'http://127.0.0.1:19999'
-  const fixed = { id: 'vision', name: 'Vision', aggregate: false, candidates: [{ sourceId: 'source', model: 'upstream-vision' }] }
-  const pool = { id: 'pool', name: 'Auto', aggregate: true, candidates: [{ sourceId: '@group', model: 'vision' }] }
+  const fixed = { id: 'vision', name: 'Vision', aggregate: false, protocol: 'openai-completions', candidates: [{ sourceId: 'source', model: 'upstream-vision' }] }
+  const pool = { id: 'pool', name: 'Auto', gatewayAlias: 'auto-pool', aggregate: true, protocol: 'openai-completions', candidates: [{ sourceId: '@group', model: 'vision' }] }
   vi.mocked(api).mockImplementation(async (_method, path) => {
-    if (path === '/agent/model-gateway/catalog') return { data: { revision: 'live', baseUrl, models: [fixed, pool] } }
+    if (path === '/agent/model-gateway/catalog') return { data: { revision: 'live', baseUrl, sources: [{ id: 'source', sourceKey: 'source' }], models: [fixed, pool] } }
     if (path.startsWith('/agent/model-gateway/models?')) return { data: { revision: 'live', refreshFailures: [], models: [
       { ...pool, configured: true, enabled: true, kind: 'aggregate', capabilities: {} },
       { ...fixed, configured: true, enabled: true, kind: 'single', inputModalities: ['text', 'image'], outputModalities: ['text'], capabilities: { tools: { support: 'supported', evidence: 'advertised' } } },
@@ -412,11 +412,11 @@ it('puts aggregates first and uses gateway input/output evidence without changin
     return { data: { main: { ...role, model: 'vision', baseUrl: baseUrl + '/v1' }, worker: role } }
   })
   render(<Composer />)
-  await screen.findByText('Vision')
+  await screen.findByText('source/upstream-vision')
   fireEvent.click(screen.getByRole('button', { name: 'agent.models.trigger' }))
-  await waitFor(() => expect(screen.getByRole('option', { name: 'Vision' }).textContent).toContain('directory.modality.image'))
-  expect(screen.getAllByRole('option').map(row => row.getAttribute('aria-label'))).toEqual(['Auto', 'Vision'])
-  expect(screen.getByRole('option', { name: 'Auto' }).textContent).toContain('gatewayOptions.byMember')
-  expect(screen.getByRole('option', { name: 'Vision' }).getAttribute('aria-selected')).toBe('true')
+  await waitFor(() => expect(screen.getByRole('option', { name: 'source/upstream-vision' }).textContent).toContain('directory.modality.image'))
+  expect(screen.getAllByRole('option').map(row => row.getAttribute('aria-label'))).toEqual(['auto-pool', 'source/upstream-vision'])
+  expect(screen.getByRole('option', { name: 'auto-pool' }).textContent).toContain('gatewayOptions.byMember')
+  expect(screen.getByRole('option', { name: 'source/upstream-vision' }).getAttribute('aria-selected')).toBe('true')
   expect(vi.mocked(api).mock.calls.every(([method]) => method === 'GET')).toBe(true)
 })

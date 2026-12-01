@@ -6451,6 +6451,7 @@ const enUS = {
   'modelSelection.capability.reasoning': 'Reasoning',
   'modelSelection.capability.structuredOutput': 'Structured output',
   'modelSelection.capability.streaming': 'Streaming',
+  'gatewayModelPicker.sourceUnknown': 'Unknown source',
   'terminal.splitResize': 'Resize split pane',
   'terminal.paneSwitcher': 'Switch pane',
   'terminal.paneNumber': 'Pane {index}',

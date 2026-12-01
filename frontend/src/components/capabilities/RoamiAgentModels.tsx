@@ -7,25 +7,27 @@ import { useLayout } from '../../layout'
 import MobileSubPage from '../MobileSubPage'
 import { AgentSettingsForm } from '../settings/agent-settings'
 import { useSettingsDraft } from '../settings/settings-draft'
-import { selectableGatewayModels } from './gateway-model-catalog'
+import { configuredGatewayModels, isSelectableGatewayModel, useGatewayModelCatalog } from './gateway-model-catalog'
 import { catalogFailure, useModelCatalog } from './model-hub-api'
-import { modelCapabilities, type ModelDirectoryEntry } from './ModelSelectionFields'
+import { modelCapabilities } from './ModelSelectionFields'
+import GatewayModelPicker from './GatewayModelPicker'
 import './model-hub.css'
 
 export default function RoamiAgentModels({ onBack, onMemory, inline = false, onSelectionChange }: { onBack: () => void; onMemory?: () => void; inline?: boolean; onSelectionChange?: (applied: boolean) => void }) {
   const { t } = useI18n(), { phone } = useLayout()
   const { modal, message } = App.useApp(), catalog = useModelCatalog()
   const [main, setMain] = useState(''), [worker, setWorker] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState(''), [advanced, setAdvanced] = useState(false)
-  const [capability, setCapability] = useState(''), [freeOnly, setFreeOnly] = useState(false), [directory, setDirectory] = useState<ModelDirectoryEntry[]>([])
-  useEffect(() => { const abort = new AbortController(); void api('GET', '/agent/model-gateway/models', undefined, { signal: abort.signal }).then(({ data }) => { if (!abort.signal.aborted) setDirectory(data.models || []) }).catch(() => {}); return () => abort.abort() }, [catalog.value?.revision])
+  const [capability, setCapability] = useState(''), [freeOnly, setFreeOnly] = useState(false)
+  const directory = useGatewayModelCatalog(catalog.value?.revision, true, false)
   const live = useRef(true)
   useEffect(() => { live.current = true; return () => { live.current = false } }, [])
-  const options = selectableGatewayModels(catalog.value).map(model => ({ value: model.id, label: model.name }))
+  const models = configuredGatewayModels(catalog.value, directory.value)
+  const options = models.filter(isSelectableGatewayModel)
   const chosen = (role: string, draft: string) => {
     const saved = catalog.value?.roamiModels?.[role]
-    return draft || (catalog.value?.models.some(model => model.id === saved) ? saved : options[0]?.value)
+    return draft || (catalog.value?.models.some(model => model.id === saved) ? saved : options[0]?.id)
   }
-  const usable = (value?: string) => !!value && options.some(option => option.value === value)
+  const usable = (value?: string) => !!value && options.some(option => option.id === value)
   const draftNotice = useSettingsDraft('onboarding-role-binding', { main: chosen('main', main) || '', worker: chosen('worker', worker) || '' }, { main: catalog.value?.roamiModels?.main || '', worker: catalog.value?.roamiModels?.worker || '' }, draft => { setMain(draft.main); setWorker(draft.worker) }, inline && !!catalog.value)
   const selectionApplied = options.length > 0 && !!catalog.value && ['main', 'worker'].every(role => usable(chosen(role, role === 'main' ? main : worker)) && chosen(role, role === 'main' ? main : worker) === catalog.value?.roamiModels?.[role])
   useEffect(() => { onSelectionChange?.(selectionApplied && !busy) }, [selectionApplied, busy, onSelectionChange])
@@ -33,9 +35,9 @@ export default function RoamiAgentModels({ onBack, onMemory, inline = false, onS
     if (!catalog.value || busy) return
     setBusy(true); setError('')
     try {
-      await api('POST', '/agent/model-gateway/catalog/roles', { main: chosen('main', main) || '', worker: chosen('worker', worker) || '', revision: catalog.value.revision, restore })
+      const { data } = await api('POST', '/agent/model-gateway/catalog/roles', { main: chosen('main', main) || '', worker: chosen('worker', worker) || '', revision: catalog.value.revision, restore })
       if (!live.current) return
-      setAdvanced(false); catalog.retry(); message.success(t(restore ? 'capabilities.models.restored' : 'agent.models.saved'))
+      setAdvanced(false); catalog.accept(data); message.success(t(restore ? 'capabilities.models.restored' : 'agent.models.saved'))
       window.dispatchEvent(new Event('roami:agent-model-settings-changed'))
     } catch (cause) { setError(catalogFailure(cause)) } finally { setBusy(false) }
   }
@@ -49,10 +51,10 @@ export default function RoamiAgentModels({ onBack, onMemory, inline = false, onS
       <Checkbox checked={freeOnly} onChange={event => setFreeOnly(event.target.checked)}>{t('modelSelection.freePoolsOnly')}</Checkbox>
       {(['main', 'worker'] as const).map(role => {
         const value = chosen(role, role === 'main' ? main : worker)
-        return <label className="agent-settings-field" key={role}>{t('agent.models.role.' + role)}<Select virtual={false} classNames={{ popup: { root: 'tt-capability-select-popup' } }}
-          aria-label={t('agent.models.role.' + role)} value={value}
-          labelRender={({ label, value }) => label ?? catalog.value?.models.find(model => model.id === value)?.name ?? value}
-          options={options.filter(option => { const row = directory.find(row => row.id === option.value); return option.value === value || (!freeOnly || row?.freeOnly) && (!capability || row?.capabilities[capability]?.support === 'supported') })}
+        const visibleModels = models.filter(model => model.id === value || isSelectableGatewayModel(model)
+          && (!freeOnly || model.freeOnly) && (!capability || model.capabilities[capability]?.support === 'supported'))
+        return <label className="agent-settings-field" key={role}>{t('agent.models.role.' + role)}<GatewayModelPicker
+          ariaLabel={t('agent.models.role.' + role)} value={value} models={visibleModels}
           onChange={role === 'main' ? setMain : setWorker} disabled={busy || !options.length} /></label>
       })}
       {options.length > 0 && [chosen('main', main), chosen('worker', worker)].some(value => !!value && !usable(value)) && <p className="agent-settings-hint">{t('modelSelection.disabled')}</p>}

@@ -1,0 +1,18 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>技术方案 — 网关模型选择</title><style>
+:root{color-scheme:dark;--bg:#0d1117;--surface:#161b22;--line:#30363d;--muted:#8b949e;--text:#e6edf3;--accent:#58a6ff}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:16px/1.65 Inter,system-ui,sans-serif}main{max-width:920px;margin:auto;padding:48px 28px 80px}nav{display:flex;gap:24px;padding-bottom:20px;border-bottom:1px solid var(--line)}a{color:var(--accent)}h1{font-size:40px;line-height:1.15;letter-spacing:-.03em;margin:48px 0 12px}h2{font-size:22px;margin:40px 0 8px}p,li{color:var(--muted);max-width:74ch}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--surface);padding:20px;border:1px solid var(--line);border-radius:12px;color:var(--text)}table{width:100%;border-collapse:collapse}td,th{text-align:left;vertical-align:top;padding:12px;border-bottom:1px solid var(--line)}th{color:var(--text)}td{color:var(--muted)}</style><main><nav><a href="index.html">总览</a><a href="product.html">产品与交互</a><a href="prototype.html">原型</a></nav><h1>稳定身份与可验证能力目录</h1><h2>命名契约</h2><table><tr><th>路由类型</th><th>用户与 Agent 选择 ID</th><th>规则</th></tr><tr><td>单一上游来源</td><td><code>sourceKey/upstreamModel</code></td><td>稳定来源键来自网关源配置；禁止 UUID 作为公开选择名。</td></tr><tr><td>聚合/池</td><td>显式 gatewayAlias</td><td>聚合是策略路由，不能伪装成某个成员的来源/模型。</td></tr><tr><td>默认</td><td><code>roami-default</code></td><td>仅作为角色默认路由解析符号，不作为上游模型名。</td></tr></table><p>本机 Web 界面从当前目录统一生成本机调用名。直连路由的标题固定为 <code>sourceKey/upstreamModel</code>，旧来源从网关目录或发布 ID 读取来源键。多候选故障转移使用别名或路由名。聚合使用别名，无别名时使用发布 ID。若两条保存路由使用相同的上游模型，列表保留同样的来源与模型标题，详情展示各自可调用的 ID。</p>
+<p>管理 API 的 <code>id</code> 仍用于保存绑定。<code>gatewayModelId</code> 对应公开 <code>/v1/models</code> 的命名空间，供原生协议配置与发现使用。旧别名和已保存的 ID 由网关兼容解析。复制与调用示例统一选择别名、发布 ID 或内部路由 ID，按此顺序回退。这些 ID 均可在 OKR 审核模型配置中解析。详见<a href="../discovery/tech.html">网关目录技术契约</a>。</p><h2>目录行与能力证据</h2><pre>{
+  "id": "deepseek-flash-route",
+  "gatewayModelId": "roami.gateway/local/node/gateway/source/deepseek-cn/deepseek-v4.1-flash",
+  "name": "DeepSeek V4 Flash",
+  "sourceKey": "deepseek-cn",
+  "kind": "single",
+  "protocol": "openai-completions",
+  "capabilities": {
+    "tools": {"support":"supported","evidence":"advertised","delivery":"unknown"},
+    "image": {"support":"unsupported","evidence":"advertised","delivery":"unknown"}
+  },
+  "contextWindow": 131072,
+  "pricing": "unknown"
+}</pre><p>能力的 support/evidence/delivery 三字段不可合并：声明支持不等于本地网关已验证交付。调度只把满足所需能力证据门槛的行纳入候选；能力未知时不做正向保证。候选排序先剔除禁用、未配置和协议不兼容项，再按角色策略与任务能力约束排序。</p><h2>网关列表与选模共用目录</h2>
+<p>网关「已配置」列表与专业 Agent 绑定、Roami 角色绑定、任务和会话选模共用当前节点的配置。名称、来源、本机调用 ID 和能力证据使用同一目录数据。选模只提供启用且可见的已配置路由；管理页仍保留停用行和上游发现列表。默认与 Auto 作为各入口的快捷项，解析到已配置路由。</p>
+<h2>组件与缓存</h2><ul><li>前端共用 GatewayModelPicker；目录读取继续复用现有模型目录 API、修订号与更新事件。</li><li>选项标题使用 sourceKey/上游模型，原展示名、支持能力、价格确认状态和上下文窗口放在辅助行。能力详情仍复用 ModelCapabilities。</li><li>目录缓存受 revision 约束。配置修改触发目录失效；在线动态发现失败保留上次值并标注陈旧状态。</li><li>选择器过滤只影响可见集合，不改写已选 ID。保存前后端都验证 ID 对应启用且可调用的路由。</li></ul><h2>客户端动态发现</h2><table><tr><th>客户端</th><th>接入方式</th><th>一致性要求</th></tr><tr><td>Claude Code</td><td>网关兼容目录 URL/发现开关</td><td>原生模型选择与发布目录 ID 一致；应用默认模型也写同一 ID。</td></tr><tr><td>Codex</td><td>model_catalog_url</td><td>菜单动态刷新，配置保存的 model 与目录 id 相同。</td></tr><tr><td>Pi</td><td>本机 provider adapter 的 refreshModels</td><td>打开 /model 时请求本机目录；适配层只转换字段，不另造 ID。</td></tr><tr><td>OpenCode</td><td>provider plugin 监听目录修订并 reload</td><td>保持 provider/model 选择兼容；网关 ID 作为模型标识。</td></tr></table><h2>403 与健康状态</h2><p>模型“已发现”“已配置”“当前可调用”是不同状态。目录端点不能用成功响应推导上游健康。转发错误保留 request ID、上游状态码和脱敏错误摘要；不返回密钥或敏感头。默认路由被拒绝时显示失败来源和重试/配置入口。</p><p><a href="index.html">返回设计总览</a></p></main></html>

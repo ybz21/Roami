@@ -8,6 +8,7 @@ import MobileSubPage from '../MobileSubPage'
 import { useBackDismiss } from '../shell/useBackDismiss'
 import { modelFailure } from './agent-models'
 import { reasoningChoices, reasoningCustom, reasoningKnown, reasoningLabel, reasoningValue } from './agent-reasoning'
+import { directoryModelId } from '../capabilities/gateway-model-catalog'
 import ModelCapabilities from '../capabilities/ModelCapabilities'
 import type { useAgentModels } from './useAgentModels'
 import './agent-model-picker.css'
@@ -72,9 +73,12 @@ export default function AgentModelPicker({ models, disabled, node, openRequest =
   const chooseModel = (name: string) => { if (name === selectedModel) { close(); return }; void choose({ model: name, effort: name === model ? effort : 'default' }) }
   const settings = () => { if (!phone) close(); location.hash = '#/capabilities/models/gateway' }
   const displayName = (id: string) => models.modelNames?.[id] || id
-  const callId = (id: string) => id.replace(/^gateway:/, '')
+  const callId = (id: string) => {
+    const row = models.modelDetails?.[id]
+    return row ? directoryModelId(row) : id.replace(/^gateway:/, '')
+  }
   const kindLabel = (id: string) => t('agent.models.kind.' + (models.modelKinds?.[id] || 'unknown'))
-  const names = [...new Set([selectedModel, ...models.models].filter(Boolean))].filter(name => [name, displayName(name)].some(value => value.toLowerCase().includes(query.trim().toLowerCase()))).sort((a, b) => Number(models.modelKinds?.[b] === 'aggregate') - Number(models.modelKinds?.[a] === 'aggregate'))
+  const names = [...new Set([selectedModel, ...models.models].filter(Boolean))].filter(name => [name, displayName(name), callId(name), models.modelDetails?.[name]?.name, models.modelDetails?.[name]?.sourceName].some(value => value?.toLowerCase().includes(query.trim().toLowerCase()))).sort((a, b) => Number(models.modelKinds?.[b] === 'aggregate') - Number(models.modelKinds?.[a] === 'aggregate'))
   const title = t(open === 'reasoning' ? 'agent.reasoning.title' : 'agent.composer.model')
   const move = (event: KeyboardEvent<HTMLElement>) => {
     if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
@@ -102,6 +106,7 @@ export default function AgentModelPicker({ models, disabled, node, openRequest =
         {names.map(name => <button type="button" role="option" aria-selected={name === selectedModel} aria-label={displayName(name)} aria-describedby={optionPrefix + encodeURIComponent(name) + '-facts ' + optionPrefix + encodeURIComponent(name) + '-kind'} aria-description={displayName(name) !== callId(name) ? [kindLabel(name), t('modelIdentity.callId', { model: callId(name) })].join(', ') : kindLabel(name)} key={name} disabled={models.busy || !role} onClick={() => chooseModel(name)}>
           <span className="agent-model-identity">
             <span>{displayName(name)}</span>
+            {models.modelDetails?.[name] && <small className="tt-model-option-facts">{[callId(name) !== displayName(name) && callId(name), models.modelDetails[name].sourceName].filter(Boolean).join(' · ')}</small>}
             <span id={optionPrefix + encodeURIComponent(name) + '-facts'}><ModelCapabilities model={models.modelDetails?.[name]} /></span>
           </span>
           <small id={optionPrefix + encodeURIComponent(name) + '-kind'} className="agent-model-kind">{kindLabel(name)}</small>
