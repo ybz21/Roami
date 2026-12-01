@@ -78,7 +78,7 @@ export default function AgentModelPicker({ models, disabled, node, openRequest =
     return row ? directoryModelId(row) : id.replace(/^gateway:/, '')
   }
   const kindLabel = (id: string) => t('agent.models.kind.' + (models.modelKinds?.[id] || 'unknown'))
-  const names = [...new Set([selectedModel, ...models.models].filter(Boolean))].filter(name => [name, displayName(name), callId(name), models.modelDetails?.[name]?.sourceName].some(value => value?.toLowerCase().includes(query.trim().toLowerCase()))).sort((a, b) => Number(models.modelKinds?.[b] === 'aggregate') - Number(models.modelKinds?.[a] === 'aggregate'))
+  const names = [...new Set([selectedModel, ...models.models].filter(Boolean))].filter(name => [name, displayName(name), callId(name), models.modelDetails?.[name]?.name, models.modelDetails?.[name]?.sourceName].some(value => value?.toLowerCase().includes(query.trim().toLowerCase()))).sort((a, b) => Number(models.modelKinds?.[b] === 'aggregate') - Number(models.modelKinds?.[a] === 'aggregate'))
   const title = t(open === 'reasoning' ? 'agent.reasoning.title' : 'agent.composer.model')
   const move = (event: KeyboardEvent<HTMLElement>) => {
     if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return

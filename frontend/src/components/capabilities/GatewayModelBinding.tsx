@@ -5,7 +5,7 @@ import { type AgentKind } from '../../agent-kind'
 import type { AgentModelView } from '../../agent-registry'
 import { useI18n } from '../../i18n'
 import { useLayout } from '../../layout'
-import { configuredGatewayModels, isSelectableGatewayModel, useGatewayModelCatalog } from './gateway-model-catalog'
+import { configuredGatewayModels, directoryModelTitle, isSelectableGatewayModel, useGatewayModelCatalog } from './gateway-model-catalog'
 import { catalogFailure, gatewayModelName, useModelCatalog } from './model-hub-api'
 import { getHashParams } from '../../route-hash'
 import GatewayModelPicker from './GatewayModelPicker'
@@ -35,18 +35,21 @@ export default function GatewayModelBinding({ kind, view, onChanged, onModelLabe
   const currentMode = view.mode || (profile || view.current.provider && view.current.provider !== 'openai' ? 'custom' : 'official')
   const selectedMode = mode || currentMode
   const directory = useGatewayModelCatalog(catalog.value?.revision, selectedMode === 'custom', false)
-  const available = configuredGatewayModels(catalog.value, directory.value).filter(isSelectableGatewayModel)
+  const configured = configuredGatewayModels(catalog.value, directory.value)
+  const available = configured.filter(isSelectableGatewayModel)
+  const currentRow = configured.find(row => row.id === currentModel?.id)
+  const currentName = currentRow ? directoryModelTitle(currentRow) : currentModel?.name
   const hasDefault = available.some(model => model.id === catalog.value?.defaultModel)
   const currentSelection = usesDefault ? gatewayDefault : currentModel?.id
   const choice = model || currentSelection || (!throughGateway && hasDefault ? gatewayDefault : undefined)
   const selected = (choice === gatewayDefault && hasDefault || available.some(row => row.id === choice)) ? choice : undefined
-  const currentLabel = usesDefault ? t('hub.gatewayDefault') : currentModel?.name || view.current.model || t('agent.models.notConfigured')
+  const currentLabel = usesDefault ? t('hub.gatewayDefault') : currentName || view.current.model || t('agent.models.notConfigured')
   const gatewayApplied = throughGateway && !!profile?.applied && !view.changed
   const expectedModels = [...(catalog.value?.defaultModel ? [{ id: gatewayDefault, name: 'Roami Default' }] : []), ...models.filter(model => model.enabled !== false && !model.gatewayHidden).map(model => ({ id: catalog.value?.publishedModelIds?.[model.id] || gatewayModelName(model, catalog.value), name: catalog.value?.publishedModelNames?.[model.id] || model.name }))]
   const catalogCurrent = kind !== 'pi' && kind !== 'opencode' || !!profile?.models && JSON.stringify(profile.models) === JSON.stringify(expectedModels)
   const applied = !view.changed && selectedMode === currentMode && (selectedMode === 'official' || gatewayApplied && catalogCurrent && !!selected && selected === currentSelection)
   const valid = installed && (selectedMode === 'official' || !!selected && !!catalog.value && !catalog.error)
-  useEffect(() => { onModelLabel?.(usesDefault ? t('hub.gatewayDefault') : currentModel?.name || '') }, [usesDefault, currentModel?.name, onModelLabel, t])
+  useEffect(() => { onModelLabel?.(usesDefault ? t('hub.gatewayDefault') : currentName || '') }, [usesDefault, currentName, onModelLabel, t])
   const apply = async () => {
     if (!valid || busy || applied) return
     setBusy(true); setError('')

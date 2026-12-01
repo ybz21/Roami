@@ -124,7 +124,7 @@ it('saves an added model directly and makes it selectable by agents without publ
   const input = screen.getByRole('combobox', { name: 'modelUsage.model' })
   await waitFor(() => expect(input).not.toHaveProperty('disabled', true))
   fireEvent.mouseDown(input)
-  expect(await screen.findByText('New coding model')).toBeTruthy()
+  expect(await screen.findByText('Saved source/provider/model-v2', { selector: 'strong' })).toBeTruthy()
 })
 it('uses the upstream model ID as the name when the optional display name is blank', async () => {
   mount('catalog/model/new')

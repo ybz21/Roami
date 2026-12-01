@@ -30,13 +30,21 @@ export const localGatewayModelId = (model: Pick<CatalogModel, 'id' | 'gatewayAli
 
 export const directoryModelId = (row: ModelDirectoryEntry) => row.localModelId || row.gatewayAlias || row.gatewayModelId || row.id
 
+export function directoryModelTitle(row: ModelDirectoryEntry): string {
+  if (row.kind === 'aggregate') return row.gatewayAlias || row.name || row.id
+  const candidate = row.candidates?.[0]
+  const source = row.sourceKey?.trim() || row.sourceName?.trim() || candidate?.sourceId
+  return row.qualifiedModelId || (source && candidate ? source + '/' + candidate.model : row.name || row.id)
+}
+
 export function configuredGatewayModels(catalog?: ModelCatalog | null, directory?: GatewayModelCatalog): ModelDirectoryEntry[] {
   const metadata = new Map((directory?.revision === catalog?.revision ? directory?.models || [] : [])
     .filter(row => row.configured).map(row => [row.id, row]))
-  const sources = new Map(catalog?.sources?.map(source => [source.id, source.name]))
+  const sources = new Map(catalog?.sources?.map(source => [source.id, source]))
   return prioritizeGatewayModels((catalog?.models || []).filter(model => !model.gatewayHidden).map(model => {
     const detail = metadata.get(model.id)
     const candidates = model.candidates || []
+    const source = !model.aggregate && candidates[0] ? sources.get(candidates[0].sourceId) : undefined
     return {
       ...detail,
       id: model.id,
@@ -44,7 +52,9 @@ export function configuredGatewayModels(catalog?: ModelCatalog | null, directory
       localModelId: localGatewayModelId(model, catalog),
       gatewayModelId: detail?.gatewayModelId || catalog?.publishedModelIds?.[model.id],
       gatewayAlias: model.gatewayAlias,
-      sourceName: !model.aggregate && candidates[0] ? sources.get(candidates[0].sourceId) : undefined,
+      qualifiedModelId: catalog?.qualifiedModelIds?.[model.id],
+      sourceKey: source?.sourceKey || (source?.name ? undefined : detail?.sourceKey),
+      sourceName: source?.name,
       kind: model.aggregate ? 'aggregate' : 'single',
       protocol: model.protocol,
       configured: true,

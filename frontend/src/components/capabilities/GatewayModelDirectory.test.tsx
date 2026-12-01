@@ -22,7 +22,7 @@ it('defaults to configured routes with aggregates first and shows per-route user
  await waitFor(() => expect(api).toHaveBeenCalled())
  expect(document.querySelector('.tt-directory-model-name strong')?.textContent).toBe('Team pool')
  expect(screen.queryByText('paid-upstream')).toBeNull()
- expect(screen.getByText('bladeai/vendor/model')).toBeTruthy()
+ expect(screen.getByText('bladeai/vendor/model', { selector: '.tt-directory-model-name strong' })).toBeTruthy()
  fireEvent.change(screen.getByLabelText('directory.search'), { target: { value: 'bladeai/vendor/model' } })
  fireEvent.click(screen.getByRole('button', {name:/Team alias/}))
  const inspector=await screen.findByLabelText('gatewayWorkspace.modelDetails', {selector:'aside'})

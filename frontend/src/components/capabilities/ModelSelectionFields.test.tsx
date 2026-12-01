@@ -32,7 +32,7 @@ beforeEach(() => {
 it('offers only configured enabled compatible models and preserves a chosen route when filtering', async () => {
  function Form() { const [value, setValue] = useState<ModelChoice>({ model: 'auto', freeOnly: false }); return <><ModelSelectionFields value={value} onChange={setValue} /><output>{JSON.stringify(value)}</output></> }
  render(<Form />)
- const vision = await screen.findByRole('option', { name: 'Vision' })
+ const vision = await screen.findByRole('option', { name: 'work/vision' })
  expect(vision.dataset.modelId).toBe('work/vision')
  expect(vision.dataset.sourceName).toBe('Work source')
  const options = screen.getByLabelText('agent.composer.model').querySelectorAll('option')
@@ -42,7 +42,7 @@ it('offers only configured enabled compatible models and preserves a chosen rout
  expect(screen.queryByRole('option', { name: 'Responses only' })).toBeNull()
  fireEvent.change(screen.getByLabelText('agent.composer.model'), { target: { value: 'vision' } })
  fireEvent.click(screen.getByLabelText('modelSelection.freeOnly'))
- expect(screen.getByRole('option', { name: 'Vision' })).toBeTruthy()
+ expect(screen.getByRole('option', { name: 'work/vision' })).toBeTruthy()
  expect(screen.getByRole('option', { name: 'Free vision' })).toBeTruthy()
  expect(screen.getByRole('alert').textContent).toBe('modelSelection.freeUnconfirmed')
  expect(screen.getByRole('status').textContent).toContain('"freeOnly":true')

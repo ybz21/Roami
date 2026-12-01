@@ -2,7 +2,7 @@ import { usePageEffect } from '../../page-activity'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../../api'
 import { MODEL_CATALOG_CHANGED, type ModelCatalog, type ModelDirectoryEntry } from '../capabilities/model-hub-api'
-import { configuredGatewayModels, gatewayDirectoryPath, isSelectableGatewayModel, loadGatewayModels } from '../capabilities/gateway-model-catalog'
+import { configuredGatewayModels, directoryModelTitle, gatewayDirectoryPath, isSelectableGatewayModel, loadGatewayModels } from '../capabilities/gateway-model-catalog'
 import { agentDataKey, invalidateAgentData } from './agent-data-cache'
 import { useAgentData } from './useAgentData'
 import { MODEL_SETTINGS_CHANGED, saveAgentModels, type AgentModelSettings } from './agent-models'
@@ -31,7 +31,6 @@ export function useAgentModels(node: string | null, role: 'main' | 'worker' = 'm
   const throughGateway = !!catalog.value?.baseUrl && endpoint?.replace(/\/$/, '') === catalog.value.baseUrl.replace(/\/$/, '') + '/v1'
   const gatewayModels = catalog.value?.models || []
   const additionalModels = throughGateway ? [] : gatewayModels
-  const modelNames = Object.fromEntries((throughGateway ? gatewayModels : additionalModels).map(model => [throughGateway ? model.id : gatewayChoice + model.id, model.name]))
   const refresh = useCallback(() => setVersion(v => v + 1), [])
   usePageEffect(() => { window.addEventListener(MODEL_SETTINGS_CHANGED, refresh); return () => window.removeEventListener(MODEL_SETTINGS_CHANGED, refresh) }, [refresh])
   useEffect(() => {
@@ -86,6 +85,7 @@ export function useAgentModels(node: string | null, role: 'main' | 'worker' = 'm
   const currentRoute = gatewayModels.find(model => throughGateway ? !!currentRouteId && [model.id, model.gatewayAlias, catalog.value?.qualifiedModelIds?.[model.id], catalog.value?.publishedModelIds?.[model.id], ...(model.aliases || [])].includes(currentRouteId) : !model.aggregate && model.candidates?.length === 1 && model.candidates[0].model === currentModel && catalog.value?.sources?.find(source => source.id === model.candidates[0].sourceId)?.baseUrl?.replace(/\/+$/, '') === endpoint?.replace(/\/+$/, ''))
   const selectedOption = currentRoute ? throughGateway ? currentRoute.id : gatewayChoice + currentRoute.id : currentModel
   const configured = configuredGatewayModels(catalog.value, directory)
+  const modelNames = Object.fromEntries(configured.map(model => [throughGateway ? model.id : gatewayChoice + model.id, directoryModelTitle(model)]))
   const choices = catalogAvailable ? configured.filter(isSelectableGatewayModel).map(model => throughGateway ? model.id : gatewayChoice + model.id) : models
   const modelDetails: Record<string, ModelDirectoryEntry> = Object.fromEntries(configured.map(row => [throughGateway ? row.id : gatewayChoice + row.id, row]))
   const modelKinds: Record<string, 'native' | 'aggregate'> = Object.fromEntries(catalog.value ? models.map(id => [id, 'native']) : [])

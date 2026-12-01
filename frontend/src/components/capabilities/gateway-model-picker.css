@@ -5,8 +5,8 @@
 .tt-gateway-model-picker-selected > span { color:var(--text-dim); font-size:var(--fs-meta); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .tt-gateway-model-picker-option { display:flex; flex-direction:column; gap:var(--sp-1); min-width:0; padding-block:var(--sp-1); white-space:normal; }
 .tt-gateway-model-picker-option-head { display:flex; align-items:baseline; justify-content:space-between; gap:var(--sp-3); min-width:0; }
-.tt-gateway-model-picker-option-head strong { color:var(--text-bright); font-size:var(--fs-body); overflow:hidden; text-overflow:ellipsis; }
-.tt-gateway-model-picker-option-head > span { flex-shrink:0; color:var(--text-dim); font-size:var(--fs-meta); }
+.tt-gateway-model-picker-option-head strong { min-width:0; color:var(--text-bright); font-size:var(--fs-body); overflow-wrap:anywhere; }
+.tt-gateway-model-picker-option-head > span { flex-shrink:0; max-inline-size:40%; color:var(--text-dim); font-size:var(--fs-meta); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .tt-gateway-model-picker-id { color:var(--text-dim); font-size:var(--fs-meta); overflow-wrap:anywhere; }
 .tt-gateway-model-picker-popup .ant-select-item-option { height:auto; min-height:var(--tap); }
 html[data-pointer="coarse"] .tt-gateway-model-picker-popup .ant-select-item-option { min-height:var(--tap); }

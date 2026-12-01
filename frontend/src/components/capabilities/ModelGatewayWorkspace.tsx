@@ -6,7 +6,7 @@ import { api } from '../../api'
 import { useI18n } from '../../i18n'
 import { useLayout } from '../../layout'
 import type { ModelCatalog } from './model-hub-api'
-import { localGatewayModelId } from './gateway-model-catalog'
+import { configuredGatewayModels, directoryModelTitle, localGatewayModelId } from './gateway-model-catalog'
 import { gatewayBaseURL, gatewayCallableModels, gatewayCallExample, type GatewayProtocol } from './gateway-call-example'
 import GatewayAccessKeys from './GatewayAccessKeys'
 import GatewayModelDirectory from './GatewayModelDirectory'
@@ -48,10 +48,8 @@ export default function ModelGatewayWorkspace({ active, catalog, onChanged, onSo
   const endpoint = gatewayBaseURL(host, protocol)
   const models = gatewayCallableModels(catalog), selected = models.find(model => model.id === modelId) || models[0]
   const code = selected && endpoint ? gatewayCallExample(endpoint, localGatewayModelId(selected, catalog), language, protocol) : ''
-  const modelOptions = models.map(model => {
-    const name = localGatewayModelId(model, catalog)
-    return { value: model.id, label: model.name === name ? name : model.name + ' · ' + name }
-  })
+  const modelNames = new Map(configuredGatewayModels(catalog).map(model => [model.id, directoryModelTitle(model)]))
+  const modelOptions = models.map(model => ({ value: model.id, label: modelNames.get(model.id) || model.name }))
   const copy = async (value: string) => { try { await navigator.clipboard.writeText(value); message.success(t('common.copied')) } catch { message.error(t('gatewayWorkspace.copyFailed')) } }
   const selectTab = (value: string) => {
     setTab(value)

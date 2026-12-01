@@ -1,7 +1,7 @@
 import { Select, Spin } from 'antd'
 import { useI18n } from '../../i18n'
 import ModelCapabilities from './ModelCapabilities'
-import { directoryModelId } from './gateway-model-catalog'
+import { directoryModelId, directoryModelTitle } from './gateway-model-catalog'
 import type { ModelDirectoryEntry } from './model-hub-api'
 import './gateway-model-picker.css'
 
@@ -27,7 +27,7 @@ export default function GatewayModelPicker({ value, models, onChange, loading = 
     : model.sourceName || model.sourceKey || t('gatewayModelPicker.sourceUnknown')
   const options: Option[] = [
     ...(defaultOption ? [defaultOption] : []),
-    ...models.map(model => ({ value: model.id, label: model.name, disabled: !model.enabled, model })),
+    ...models.map(model => ({ value: model.id, label: directoryModelTitle(model), disabled: !model.enabled, model })),
   ]
   const selected = models.find(model => model.id === value)
   return <div className="tt-gateway-model-picker">
@@ -46,21 +46,24 @@ export default function GatewayModelPicker({ value, models, onChange, loading = 
       filterOption={(query, option) => {
         const row = option?.model
         const terms = [option?.label, option?.value, row?.gatewayAlias, row?.gatewayModelId]
-        if (row) terms.push(sourceName(row), directoryModelId(row))
+        if (row) terms.push(row.name, sourceName(row), directoryModelId(row))
         return terms.some(term => term?.toLowerCase().includes(query.trim().toLowerCase()))
       }}
       optionRender={({ data, label }) => {
         const model = data.model
         if (!model) return <span>{label}</span>
+        const title = directoryModelTitle(model)
+        const callId = directoryModelId(model)
+        const details = [...new Set([model.name, callId === model.id ? '' : callId])].filter(text => text && text !== title)
         return <span className="tt-gateway-model-picker-option">
-          <span className="tt-gateway-model-picker-option-head"><strong>{model.name}</strong><span>{sourceName(model)}</span></span>
-          <span className="tt-gateway-model-picker-id">{directoryModelId(model)}</span>
+          <span className="tt-gateway-model-picker-option-head"><strong>{title}</strong><span>{sourceName(model)}</span></span>
+          {!!details.length && <span className="tt-gateway-model-picker-id">{details.join(' · ')}</span>}
           <ModelCapabilities model={model} />
         </span>
       }}
       labelRender={({ label, value: selectedValue }) => {
         const model = models.find(row => row.id === selectedValue)
-        return <span className="tt-gateway-model-picker-selected">{model ? <><strong>{model.name}</strong><span>{sourceName(model)}</span></> : label || selectedValue}</span>
+        return <span className="tt-gateway-model-picker-selected">{model ? <><strong>{directoryModelTitle(model)}</strong><span>{sourceName(model)}</span></> : label || selectedValue}</span>
       }}
       onChange={onChange}
       notFoundContent={loading ? <Spin size="small" /> : t(models.length ? 'directory.noMatches' : 'gatewayWorkspace.noCallable')}
