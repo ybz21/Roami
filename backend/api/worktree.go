@@ -7,7 +7,6 @@ package api
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"path/filepath"
@@ -16,7 +15,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/ybz21/Roami/backend/project"
-	"github.com/ybz21/Roami/backend/ttmux"
 	"github.com/ybz21/Roami/backend/worktree"
 	"github.com/ybz21/Roami/internal/sessionbackend"
 	"github.com/ybz21/Roami/internal/sessionlifecycle"
@@ -472,32 +470,11 @@ func (a *API) SessionFork(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_REQUEST"}})
 		return
 	}
-	// child 是展示名：子会话本身叫 id，由 CLI 或原生宿主生成后回传。
 	label := strings.TrimSpace(b.Child)
-	if a.NativeBackend != nil {
-		child, err := a.forkNativeSession(c.Request.Context(), parent, label, b.Dir)
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "FORK_FAILED", "message": err.Error()}})
-			return
-		}
-		c.JSON(http.StatusOK, gin.H{"data": gin.H{"session": child, "label": label, "parent": parent}, "name": child})
-		return
-	}
-	args := []string{"fork", parent, label, "--detach", "--json"}
-	if d := strings.TrimSpace(b.Dir); d != "" {
-		args = append(args, "--dir", d)
-	}
-	out, err := a.TT.Run(args...)
+	child, err := a.forkNativeSession(c.Request.Context(), parent, label, b.Dir)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "FORK_FAILED", "message": ttmux.StripANSI(out)}})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "FORK_FAILED", "message": err.Error()}})
 		return
-	}
-	child := forkedSession(out, label)
-	// 子会话继承父的归属（fork 缺省就是继承父 cwd）：显式 dir 优先，否则跟父同项目。
-	if d := strings.TrimSpace(b.Dir); d != "" {
-		a.WT.BindSessionHome(child, d)
-	} else if home := a.WT.SessionHome(parent); home != "" {
-		a.WT.BindSessionHome(child, home)
 	}
 	c.JSON(http.StatusOK, gin.H{"data": gin.H{"session": child, "label": label, "parent": parent}, "name": child})
 }
@@ -523,16 +500,6 @@ func (a *API) SessionForkWorktree(c *gin.Context) {
 		b.Dir = a.WT.SessionHome(parent)
 	}
 	a.waitWorktreeCreate(c, parent, b.Child, b.Dir, b.Branch, b.Base, b.Remote, b.Existing)
-}
-
-func forkedSession(out, fallback string) string {
-	var res struct {
-		Session string `json:"session"`
-	}
-	if json.Unmarshal([]byte(out), &res) == nil && res.Session != "" {
-		return res.Session
-	}
-	return fallback
 }
 
 // SessionCloseWithWorktree POST /sessions/:name/close-with-worktree

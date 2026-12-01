@@ -39,7 +39,7 @@ func sessionCommandPage(command string) (Page, bool) {
 		}, []Entry{{"roami session ls", ""}, {"roami session ls --tree", ""}, {"roami session ls --backend native", ""}}, nil},
 
 		"new": {"新建独立会话", "[NAME] [选项]", []Entry{
-			{"--backend native|tmux", "选择终端引擎（native 为原生 PTY，全平台默认启用；Unix 可用 --backend tmux 或 ROAMI_NATIVE_TERMINAL=0 回退 tmux）"},
+			{"--backend native", "使用原生 PTY（roami-term）"},
 			{"--dir PATH, -c PATH", "工作目录"},
 			{"--size WIDTHxHEIGHT", "终端初始尺寸"},
 			{"--detach, -d", "后台创建，不进入终端"},
@@ -52,7 +52,7 @@ func sessionCommandPage(command string) (Page, bool) {
 		}, []Entry{
 			{"roami session new dev", "新建并进入会话 dev"},
 			{"roami session new build --dir . --detach", "后台创建会话"},
-			{"roami session new --backend native dev", "显式使用原生 PTY 引擎创建"},
+			{"roami session new --backend native dev", "指定原生 PTY 引擎"},
 		}, nil},
 
 		"fork": {"从父会话派生子会话", "[PARENT] NAME [选项]", []Entry{

@@ -93,7 +93,7 @@ func TestCancelledWorkspacePreparationCanBeDeleted(t *testing.T) {
 	}
 }
 
-func TestPeerReviewCreatesTmuxPairWithNativeBackendEnabled(t *testing.T) {
+func TestPeerReviewCreatesNativePair(t *testing.T) {
 	if _, err := os.Stat("/proc/self/stat"); err != nil {
 		t.Skip("peer review process verification requires procfs")
 	}
@@ -142,11 +142,14 @@ func TestPeerReviewCreatesTmuxPairWithNativeBackendEnabled(t *testing.T) {
 		t.Fatalf("review pair was not bound: %+v %v", pair, err)
 	}
 	for _, endpoint := range []sessionreview.Endpoint{pair.Author, pair.Reviewer} {
-		if identity, err := rt.SessionIdentity(endpoint.Session); err != nil || identity == "" || identity != endpoint.Identity {
-			t.Fatalf("mismatched tmux review endpoint: %+v %q %v", endpoint, identity, err)
+		if identity, err := a.resolveSessionIdentity(ctx, endpoint.Session); err != nil || !isNativeIdentity(identity) || identity != endpoint.Identity {
+			t.Fatalf("mismatched native review endpoint: %+v %q %v", endpoint, identity, err)
+		}
+		if rt.HasSession(endpoint.Session) {
+			t.Fatalf("created tmux session %s", endpoint.Session)
 		}
 	}
-	if rows, err := host.List(ctx); err != nil || len(rows) != 0 || host.Kind() != sessionbackend.BackendNative {
+	if rows, err := host.List(ctx); err != nil || len(rows) != 2 || host.Kind() != sessionbackend.BackendNative {
 		t.Fatalf("unexpected native sessions: %v %v", rows, err)
 	}
 }

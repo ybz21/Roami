@@ -1,27 +1,26 @@
 package spawn
 
 import (
+	"context"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/ybz21/Roami/internal/procctl"
+	"github.com/ybz21/Roami/internal/sessionbackend"
+	"github.com/ybz21/Roami/internal/sessionipc"
 	"github.com/ybz21/Roami/internal/tmuxruntime"
 )
 
-// LaunchAutoconfirm detaches a background poller that clicks through claude's
-// first-run dialogs (trust folder / bypass permissions), mirroring the
-// `setsid bash -c _spawn_autoconfirm` trick in lib/spawn.sh. It re-execs this
-// binary's hidden `__autoconfirm` subcommand in a new session so it survives
-// the parent command returning.(插件 agent.spawn 的交互会话也用它,否则
-// 首次打开的目录会卡在 trust 确认上)
-func LaunchAutoconfirm(rt runtime.Runtime, sess string) {
+// LaunchNativeAutoconfirm keeps first-run startup handling alive after the plugin invocation exits.
+func LaunchNativeAutoconfirm(ref sessionbackend.SessionRef) {
 	self, err := os.Executable()
 	if err != nil {
 		return
 	}
-	cmd := exec.Command(self, "__autoconfirm", sess)
+	cmd := exec.Command(self, "__autoconfirm", ref.SessionID, ref.HostInstanceID, ref.PaneID)
 	cmd.Stdin = nil
 	cmd.Stdout = nil
 	cmd.Stderr = nil
@@ -54,6 +53,50 @@ func RunAutoconfirm(rt runtime.Runtime, sess string) {
 		}
 		if trusted && bypassed {
 			break
+		}
+	}
+}
+
+// RunNativeAutoconfirm applies the same startup responses within the recorded native pane.
+func RunNativeAutoconfirm(rt runtime.Runtime, sessionID, hostID, paneID string) {
+	manager := sessionipc.NewManager(rt.DataDir, "", filepath.Join(rt.HomeDir, "config.yaml"))
+	defer manager.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	host, err := manager.ExistingRouter(ctx)
+	if err != nil {
+		return
+	}
+	target := sessionbackend.Target{SessionID: sessionID, PaneID: paneID}
+	tick := time.NewTicker(time.Second)
+	defer tick.Stop()
+	trusted, bypassed := false, false
+	for !trusted || !bypassed {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+		state, err := host.Observe(ctx, sessionID)
+		if err != nil || state.Status != sessionbackend.StatusAlive || state.HostInstanceID != hostID || state.ActivePaneID != paneID {
+			return
+		}
+		screen, err := host.Capture(ctx, target, sessionbackend.CaptureOpts{})
+		if err != nil {
+			return
+		}
+		req := sessionbackend.SubmitReq{SubmitEnter: true}
+		switch {
+		case !trusted && strings.Contains(screen.Text, "trust this folder"):
+			trusted = true
+		case !bypassed && strings.Contains(screen.Text, "Bypass Permissions mode"):
+			req.Payload = "\x1b[B"
+			bypassed = true
+		default:
+			continue
+		}
+		if _, err := host.Submit(ctx, target, req); err != nil {
+			return
 		}
 	}
 }

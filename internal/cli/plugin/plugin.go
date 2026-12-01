@@ -3,6 +3,7 @@
 package plugincmd
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/ybz21/Roami/internal/plugin"
 	"github.com/ybz21/Roami/internal/plugin/builtin"
+	"github.com/ybz21/Roami/internal/sessionbackend"
 	"github.com/ybz21/Roami/internal/sessionstore"
 	"github.com/ybz21/Roami/internal/terminalui"
 	"github.com/ybz21/Roami/internal/tmuxruntime"
@@ -62,7 +64,7 @@ func Run(rt runtime.Runtime, args []string, out io.Writer) error {
 		if err := plugin.EnsureDaemon(env); err != nil {
 			return err
 		}
-		ui.Ok(out, "plugind 已运行(tmux 会话 %s,查看: roami session a %s)", env.HostSession(plugin.DaemonSession), env.HostSession(plugin.DaemonSession))
+		ui.Ok(out, "plugind 已运行(会话 %s,查看: roami session a %s)", env.HostSession(plugin.DaemonSession), env.HostSession(plugin.DaemonSession))
 		return nil
 	case "help", "-h", "--help":
 		help(out)
@@ -166,8 +168,8 @@ func setEnabled(env plugin.Env, enabled bool, args []string, out io.Writer) erro
 	} else {
 		// 禁用即停掉该插件的常驻监听会话:ensureIMListener 只在启用时拉起,
 		// 不停的话现存监听会一直挂到 24h invoke 上限才退。
-		if p.Manifest.ID == "roam.im-bridge" && env.RT.HasSession(plugin.IMListenerSession) {
-			_ = env.RT.Tmux("kill-session", "-t", "="+plugin.IMListenerSession)
+		if p.Manifest.ID == "roam.im-bridge" {
+			_ = env.StopSession(env.HostSession(plugin.IMListenerSession))
 		}
 	}
 	ui.Ok(out, "插件 %s %s", ui.Bold(p.Manifest.ID), verb)
@@ -507,18 +509,14 @@ func restore(env plugin.Env, args []string, out io.Writer) error {
 	return nil
 }
 
-// stopPluginSessions kills any live tmux sessions the plugin owns. 用 =name
-// 精确匹配,避免前缀误伤(见 tmux -t 前缀匹配坑)。
+// stopPluginSessions stops the terminals owned by the selected plugin.
 func stopPluginSessions(env plugin.Env, store *plugin.Store, id string) {
 	rows, _ := store.Sessions(id, "")
-	for _, r := range rows {
-		if env.RT.HasSession(r.Session) {
-			_ = env.RT.Tmux("kill-session", "-t", "="+r.Session)
-		}
+	for _, row := range rows {
+		_ = env.StopSession(row.Session)
 	}
-	// im-bridge 的入站监听会话由 plugind 直接拉起,不登记在 plugin_sessions,单独收
-	if id == "roam.im-bridge" && env.RT.HasSession(plugin.IMListenerSession) {
-		_ = env.RT.Tmux("kill-session", "-t", "="+plugin.IMListenerSession)
+	if id == "roam.im-bridge" {
+		_ = env.StopSession(env.HostSession(plugin.IMListenerSession))
 	}
 }
 
@@ -591,29 +589,33 @@ func track(env plugin.Env, args []string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		watchSess := session + "-review" // 命名约定:<做事的会话>-review
-		if !env.RT.HasSession(watchSess) {
-			cmd := fmt.Sprintf("%s plugin run review-mesh.watch --session %s --workdir %s",
-				shellQuote(self), shellQuote(session), shellQuote(labels["workdir"]))
-			if err := env.RT.Tmux("new-session", "-d", "-s", watchSess, cmd); err != nil {
-				ui.Warn(out, "监控会话拉起失败: %v", err)
-			} else {
-				// meta 记 parent=被陪跑会话:Web 父子树把陪跑会话归到同一组,
-				// 而不是游离的顶层会话(被陪跑会话本身是 fork 出来的时尤其明显)
-				if err := sessmeta.New(env.RT.HomeDir).Put(sessmeta.Row{
-					Session: watchSess, Parent: session, CreatedBy: "review-watch", InitialCwd: labels["workdir"],
-				}); err != nil {
-					ui.Warn(out, "监控会话 parent 元数据写入失败: %v", err)
-				}
-				ui.Ok(out, "监控会话 %s 已陪跑(围观: roami session a %s)", ui.Bold(watchSess), watchSess)
+		watchSess := session + "-review"
+		if env.RT.HasSession(watchSess) {
+			return nil
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+		defer cancel()
+		ref, err := env.StartTerminal(ctx, sessionbackend.CreateSpec{
+			SessionID: watchSess,
+			Dir:       labels["workdir"],
+			Exe:       self,
+			Args:      []string{"plugin", "run", "review-mesh.watch", "--session", session, "--workdir", labels["workdir"]},
+		}, false)
+		if err != nil {
+			ui.Warn(out, "监控会话拉起失败: %v", err)
+		} else if !ref.Reused {
+			meta := sessmeta.New(env.RT.HomeDir)
+			meta.DataDir = env.RT.DataDir
+			if err := meta.Put(sessmeta.Row{
+				Session: watchSess, Parent: session, CreatedBy: "review-watch", InitialCwd: labels["workdir"],
+				Backend: string(ref.Backend), HostInstanceID: ref.HostInstanceID,
+			}); err != nil {
+				ui.Warn(out, "监控会话 parent 元数据写入失败: %v", err)
 			}
+			ui.Ok(out, "监控会话 %s 已陪跑(围观: roami session a %s)", ui.Bold(watchSess), watchSess)
 		}
 	}
 	return nil
-}
-
-func shellQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 func help(out io.Writer) {

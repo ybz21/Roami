@@ -11,6 +11,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -46,6 +48,9 @@ func (b UnixBackend) Start(ctx context.Context, spec LaunchSpec) (Terminal, erro
 		}
 	}
 	env := ensureUTF8Locale(mergeEnv(os.Environ(), spec.Env))
+	env = slices.DeleteFunc(env, func(entry string) bool {
+		return strings.HasPrefix(entry, "TMUX=") || strings.HasPrefix(entry, "TMUX_PANE=")
+	})
 	newCommand := func() *exec.Cmd {
 		cmd := exec.Command(exe, args...)
 		cmd.Dir = spec.Cwd

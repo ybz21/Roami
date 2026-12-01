@@ -19,6 +19,7 @@ import (
 	"github.com/ybz21/Roami/internal/gitcontext"
 	"github.com/ybz21/Roami/internal/id"
 	"github.com/ybz21/Roami/internal/revive"
+	"github.com/ybz21/Roami/internal/sessionhost"
 	life "github.com/ybz21/Roami/internal/sessionlifecycle"
 	"github.com/ybz21/Roami/internal/sessionstore"
 	"github.com/ybz21/Roami/internal/tmuxruntime"
@@ -101,7 +102,10 @@ func TestDormantSessionClose(t *testing.T) {
 				}
 				meta.ReconcileHostGone("tmux", "", "close-test-boot")
 			case "restored":
-				if _, err := revive.ReviveDormant(rt, meta, name); err != nil {
+				host := sessionhost.NewHost(sessionhost.Config{LogsDir: t.TempDir()})
+				t.Cleanup(func() { host.Shutdown(context.Background()) })
+				h.NativeBackend = host
+				if _, err := revive.ReviveDormantWithBackend(rt, meta, name, host); err != nil {
 					t.Fatal(err)
 				}
 			}

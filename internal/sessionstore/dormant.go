@@ -97,10 +97,6 @@ func DormantLedger(ctx context.Context, db *sql.DB) ([]Row, error) {
 
 // RecordRevival publishes the new row and absorbs a concurrent SetHome placeholder.
 func (s *Store) RecordRevival(source Row, session, dir, label string, started time.Time) error {
-	db, err := s.db()
-	if err != nil {
-		return err
-	}
 	ids := s.IDs
 	if ids == nil {
 		ids = tmuxNameToID
@@ -108,6 +104,21 @@ func (s *Store) RecordRevival(source Row, session, dir, label string, started ti
 	tmuxID, epoch := ids()[session], s.epoch()
 	if tmuxID == "" || epoch == "" {
 		return fmt.Errorf("无法确认恢复会话 %s 的 tmux 标识", session)
+	}
+	return s.recordRevival(source, session, dir, label, started, "tmux", "", tmuxID, epoch)
+}
+
+func (s *Store) RecordNativeRevival(source Row, session, dir, label string, started time.Time, host string) error {
+	if host == "" {
+		return fmt.Errorf("无法确认恢复会话 %s 的原生宿主", session)
+	}
+	return s.recordRevival(source, session, dir, label, started, "native", host, "", "")
+}
+
+func (s *Store) recordRevival(source Row, session, dir, label string, started time.Time, backend, host, tmuxID, epoch string) error {
+	db, err := s.db()
+	if err != nil {
+		return err
 	}
 	createdAt := started.Format(time.RFC3339)
 	now := s.Now().Format(time.RFC3339)
@@ -121,8 +132,8 @@ func (s *Store) RecordRevival(source Row, session, dir, label string, started ti
 	}
 	result, err := db.Exec(`INSERT INTO sessions
 		(id,parent_id,created_by,created_at,last_seen,initial_cwd,home_dir,repo_root,project_id,label,
-		 agent_kind,restored_from,backend,tmux_id,tmux_epoch)
-		VALUES(?,NULLIF(?,''),'revive',?,?,?,?,?,NULLIF(?,''),?,?,?,'tmux',?,?)
+		 agent_kind,restored_from,backend,host_instance_id,tmux_id,tmux_epoch)
+		VALUES(?,NULLIF(?,''),'revive',?,?,?,?,?,NULLIF(?,''),?,?,?,?,NULLIF(?,''),NULLIF(?,''),NULLIF(?,''))
 		ON CONFLICT(id) DO UPDATE SET
 			parent_id=COALESCE(NULLIF(sessions.parent_id,''),excluded.parent_id),
 			created_by=excluded.created_by,
@@ -136,11 +147,13 @@ func (s *Store) RecordRevival(source Row, session, dir, label string, started ti
 			agent_kind=COALESCE(NULLIF(sessions.agent_kind,''),excluded.agent_kind),
 			restored_from=excluded.restored_from,
 			backend=excluded.backend,
+			host_instance_id=excluded.host_instance_id,
 			tmux_id=excluded.tmux_id,
 			tmux_epoch=excluded.tmux_epoch
 		WHERE sessions.created_by='adopt' AND sessions.status='live'
-			AND COALESCE(NULLIF(sessions.backend,''),'tmux')='tmux'
-			AND COALESCE(sessions.host_instance_id,'')=''
+			AND (COALESCE(NULLIF(sessions.backend,''),'tmux')=excluded.backend
+			     OR (excluded.backend='native' AND COALESCE(sessions.tmux_id,'')=''))
+			AND (COALESCE(sessions.host_instance_id,'')='' OR sessions.host_instance_id=excluded.host_instance_id)
 			AND COALESCE(sessions.initial_cwd,'')=''
 			AND COALESCE(sessions.parent_id,'')=''
 			AND COALESCE(sessions.restored_from,'')=''
@@ -148,7 +161,7 @@ func (s *Store) RecordRevival(source Row, session, dir, label string, started ti
 			AND (COALESCE(sessions.tmux_id,'')='' OR
 				(sessions.tmux_id=excluded.tmux_id AND sessions.tmux_epoch=excluded.tmux_epoch))`,
 		session, parent, createdAt, now, dir, dir, source.RepoRoot, source.ProjectID, label, source.AgentKind,
-		source.Session, tmuxID, epoch)
+		source.Session, backend, host, tmuxID, epoch)
 	if err != nil {
 		return err
 	}

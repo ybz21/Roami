@@ -6,7 +6,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"github.com/ybz21/Roami/internal/session"
 	"net/http"
 	"os"
@@ -284,11 +283,9 @@ func (a *API) NewSession(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_REQUEST"}})
 		return
 	}
-	// name 是**展示名**：会话本身叫 id（由 CLI 生成，那里是唯一的 id 出处），
-	// 名字只写进 tmux 的 @roam_name。重名、空格、中文都随便。
-	sess, err := a.newSession(b.Name, b.Dir)
+	sess, err := a.createNativeSession(c.Request.Context(), b.Name, b.Dir)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "TTMUX_ERROR", "message": err.Error()}})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "LIFECYCLE_UNAVAILABLE", "message": err.Error()}})
 		return
 	}
 	// 在哪个目录建的，就永远属于那个项目——之后终端里 cd 去哪都不改归属。
@@ -297,33 +294,6 @@ func (a *API) NewSession(c *gin.Context) {
 	a.WT.BindSessionHome(sess, dir)
 	a.recordSessionProject(sess, a.resolveSessionProjectID(b.ProjectID, dir, ""))
 	c.JSON(http.StatusOK, gin.H{"data": sess, "name": sess, "label": strings.TrimSpace(b.Name)})
-}
-
-// newSession 建一个 detached 会话，返回会话名(= 会话 id)。
-// 走 CLI 的 `roami session new --json` 而不是自己拼 tmux new-session：会话 id 的生成、
-// @roam_name 的落地只有一份实现（CLI 侧），后端不再复制一遍。
-func (a *API) newSession(label, dir string) (string, error) {
-	if a.NativeBackend != nil {
-		return a.createNativeSession(context.Background(), label, dir)
-	}
-	if a.TT.Local() {
-		return a.TT.CreateSession(context.Background(), label, strings.TrimSpace(dir))
-	}
-	args := []string{"new", "--json", "--no-reuse", label}
-	if d := strings.TrimSpace(dir); d != "" {
-		args = append(args, "--dir", d)
-	}
-	out, err := a.TT.Run(args...)
-	if err != nil {
-		return "", errors.New(ttmux.StripANSI(out))
-	}
-	var res struct {
-		Session string `json:"session"`
-	}
-	if json.Unmarshal([]byte(out), &res) != nil || res.Session == "" {
-		return "", errors.New(ttmux.StripANSI(out))
-	}
-	return res.Session, nil
 }
 
 // SessionHistory GET /sessions/history —— 已结束的会话。

@@ -2,18 +2,23 @@ package plugin
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/ybz21/Roami/internal/agent"
 	"github.com/ybz21/Roami/internal/cli/spawn"
+	"github.com/ybz21/Roami/internal/id"
 	"github.com/ybz21/Roami/internal/plugin/rpc"
 	"github.com/ybz21/Roami/internal/procctl"
+	"github.com/ybz21/Roami/internal/sessionbackend"
 	"github.com/ybz21/Roami/internal/sessionstore"
 	"github.com/ybz21/Roami/internal/tmuxruntime"
 )
@@ -184,7 +189,9 @@ func (h *HostAPI) agentSpawn(params json.RawMessage) (any, error) {
 	rt := h.Env.RT
 	// req.SessionName 现在是**展示名**：会话本身叫 id，名字写进 @roam_name。
 	// 同名判定因此按展示名来（插件的幂等约定不变）。
-	if target := rt.Resolve(req.SessionName); rt.HasSession(target) {
+	if alive, err := h.Env.sessionAlive(req.SessionName); err != nil {
+		return nil, err
+	} else if alive {
 		return nil, fmt.Errorf("session already exists: %s", req.SessionName)
 	}
 	if err := rt.EnsureDirs(); err != nil {
@@ -204,40 +211,46 @@ func (h *HostAPI) agentSpawn(params json.RawMessage) (any, error) {
 		h.audit("agent.lifecycle", req.SessionName, "unavailable", preparationError.Error())
 	}
 	ac = prepared
-	sess, err := rt.CreateSession(runtime.CreateOpts{Label: req.SessionName, Width: "220", Height: "50"})
-	if err != nil {
-		return nil, err
-	}
-	// prompt(含整段 diff)落盘走 stdin —— 内联进 send-keys 会超 tmux 命令
-	// 长度上限("command too long"),而且失败后半途的会话就地泄漏
-	promptFile := filepath.Join(h.Env.RT.LogsDir, sess+".prompt")
+	sess := id.New()
+	promptFile := filepath.Join(rt.LogsDir, sess+".prompt")
 	if err := os.WriteFile(promptFile, []byte(req.Prompt), 0o600); err != nil {
-		_ = rt.Tmux("kill-session", "-t", "="+sess)
 		return nil, err
 	}
-	rt.InjectEnv(sess)
-	spawn.RecordAgentSession(rt, sess, ac)
-	_ = rt.StartTerminalLog(sess)
-	_ = rt.WriteTaskMeta(sess, "agent", "plugin:"+h.Plugin.Manifest.ID, workdir, req.SessionName)
-	// `; exit` 与命令同行提交:Agent 进程退出(一次性跑完 / 交互 TUI 被 /exit)
-	// 后 shell 立即退出,会话消亡就是完成信号(WaitSession 与 plugind watcher
-	// 都以此判定;单独排队一个 exit 按键会被置 raw 模式的程序冲掉,不可靠)。
 	launch := ac.CommandFromPromptFile(promptFile)
 	if req.Interactive {
 		launch = ac.InteractiveFromPromptFile(promptFile)
-		// 交互 TUI 首启会卡 trust-folder / bypass 确认,后台点掉
-		if ac.Kind == "claude" {
-			spawn.LaunchAutoconfirm(rt, sess)
-		}
 	}
-	if err := rt.SendShellCommand("="+sess, launch+"; exit"); err != nil {
-		// 半成品会话必须就地回收,否则留下一个永不退出的空 shell 会话
-		_ = rt.Tmux("kill-session", "-t", "="+sess)
-		rt.CleanTaskMeta(sess)
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	defer cancel()
+	ref, err := h.Env.StartTerminal(ctx, sessionbackend.CreateSpec{
+		SessionID: sess, Label: runtime.SanitizeLabel(req.SessionName), Dir: workdir,
+		Cols: 220, Rows: 50, Exe: "/bin/sh", Args: []string{"-c", launch},
+	}, false)
+	if err != nil {
 		_ = os.Remove(promptFile)
 		return nil, err
 	}
-	_ = h.Store.AddSession(SessionRow{Session: sess, Plugin: h.Plugin.Manifest.ID, Job: req.Job, Labels: req.Labels})
+	meta := sessmeta.New(rt.HomeDir)
+	meta.DataDir = rt.DataDir
+	if err := meta.Put(sessmeta.Row{
+		Session: sess, Label: ref.Label, InitialCwd: workdir, CreatedBy: "plugin",
+		Backend: string(ref.Backend), HostInstanceID: ref.HostInstanceID,
+	}); err != nil {
+		_ = h.Env.StopSession(sess)
+		_ = os.Remove(promptFile)
+		return nil, err
+	}
+	spawn.RecordAgentSession(rt, sess, ac)
+	_ = rt.WriteTaskMeta(sess, "agent", "plugin:"+h.Plugin.Manifest.ID, workdir, req.SessionName)
+	if err := h.Store.AddSession(SessionRow{Session: sess, Plugin: h.Plugin.Manifest.ID, Job: req.Job, Labels: req.Labels}); err != nil {
+		_ = h.Env.StopSession(sess)
+		_ = meta.OnKill(sess)
+		_ = os.Remove(promptFile)
+		return nil, err
+	}
+	if req.Interactive && ac.Kind == "claude" {
+		spawn.LaunchNativeAutoconfirm(ref)
+	}
 	h.audit("agent.spawn", sess, "allowed", "provider="+ac.Kind)
 	return map[string]string{"session": sess, "label": runtime.SanitizeLabel(req.SessionName), "provider": ac.Kind}, nil
 }
@@ -318,8 +331,32 @@ func (h *HostAPI) sessionWait(params json.RawMessage) (any, error) {
 		timeout = 1800
 	}
 	// 插件给的可能是展示名（agent.spawn 时它自己起的那个），换算成会话名(=id)
-	name := h.Env.RT.ResolveAlive(req.Name)
-	done := h.Env.RT.WaitSession(name, timeout)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(timeout)*time.Second)
+	defer cancel()
+	backend, name, closeHost, err := h.Env.sessionTarget(ctx, req.Name)
+	defer closeHost()
+	if err != nil {
+		return nil, err
+	}
+	done := false
+	if backend.Kind() == sessionbackend.BackendTmux {
+		done = h.Env.RT.WaitSession(name, timeout)
+	} else {
+		for ctx.Err() == nil {
+			state, err := backend.Observe(ctx, name)
+			if state.Status == sessionbackend.StatusExited || errors.Is(err, sessionbackend.ErrSessionNotFound) {
+				done = true
+				break
+			}
+			if err != nil {
+				return nil, err
+			}
+			select {
+			case <-ctx.Done():
+			case <-time.After(500 * time.Millisecond):
+			}
+		}
+	}
 	if done {
 		_ = h.Store.UpdateSessionStatus(name, "exited")
 	}
@@ -337,7 +374,8 @@ func (h *HostAPI) sessionAlive(params json.RawMessage) (any, error) {
 	if err := h.requirePerm("sessions:read", "session.alive", req.Name); err != nil {
 		return nil, err
 	}
-	return map[string]bool{"alive": h.Env.RT.HasSession(h.Env.RT.ResolveAlive(req.Name))}, nil
+	alive, err := h.Env.sessionAlive(req.Name)
+	return map[string]bool{"alive": alive}, err
 }
 
 // sessionKill 终止一个会话。只允许杀本插件登记过的会话(spawn/track 的产物)
@@ -354,7 +392,13 @@ func (h *HostAPI) sessionKill(params json.RawMessage) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	name := h.Env.RT.ResolveAlive(req.Name)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	backend, name, closeHost, err := h.Env.sessionTarget(ctx, req.Name)
+	defer closeHost()
+	if err != nil {
+		return nil, err
+	}
 	owned := false
 	for _, r := range rows {
 		if r.Session == name {
@@ -366,7 +410,7 @@ func (h *HostAPI) sessionKill(params json.RawMessage) (any, error) {
 		h.audit("session.kill", name, "denied", "not owned by plugin")
 		return nil, fmt.Errorf("session.kill: %s is not owned by plugin %s", req.Name, h.Plugin.Manifest.ID)
 	}
-	if err := h.Env.RT.Tmux("kill-session", "-t", "="+name); err != nil {
+	if err := backend.Close(ctx, name); err != nil {
 		return nil, err
 	}
 	h.audit("session.kill", name, "allowed", "")
@@ -381,11 +425,24 @@ func (h *HostAPI) sessionCapture(params json.RawMessage) (any, error) {
 	if err := h.requirePerm("sessions:read", "session.capture", req.Name); err != nil {
 		return nil, err
 	}
-	lines := "200"
-	if req.TailLines > 0 {
-		lines = fmt.Sprintf("%d", req.TailLines)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	backend, name, closeHost, err := h.Env.sessionTarget(ctx, req.Name)
+	defer closeHost()
+	if err != nil {
+		return nil, err
 	}
-	out, err := h.Env.RT.ReadCapture(h.Env.RT.ResolveAlive(req.Name), lines)
+	lines := req.TailLines
+	if lines <= 0 {
+		lines = 200
+	}
+	var out string
+	if backend.Kind() == sessionbackend.BackendNative {
+		result, captureErr := backend.Capture(ctx, sessionbackend.Target{SessionID: name}, sessionbackend.CaptureOpts{Lines: lines, IncludeHistory: true})
+		out, err = result.Text, captureErr
+	} else {
+		out, err = h.Env.RT.ReadCapture(name, strconv.Itoa(lines))
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -401,7 +458,11 @@ func (h *HostAPI) sessionLog(params json.RawMessage) (any, error) {
 	if err := h.requirePerm("sessions:read", "session.log", req.Name); err != nil {
 		return nil, err
 	}
-	b, err := os.ReadFile(h.Env.RT.LogFile(h.Env.RT.ResolveAlive(req.Name)))
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	_, name, closeHost, _ := h.Env.sessionTarget(ctx, req.Name)
+	closeHost()
+	b, err := os.ReadFile(h.Env.RT.LogFile(name))
 	if err != nil {
 		return nil, err
 	}
@@ -428,7 +489,7 @@ func (h *HostAPI) sessionList(params json.RawMessage) (any, error) {
 		if req.Job != "" && r.Job != req.Job {
 			continue
 		}
-		if r.Status == "running" && !h.Env.RT.HasSession(r.Session) {
+		if alive, err := h.Env.sessionAlive(r.Session); r.Status == "running" && err == nil && !alive {
 			r.Status = "exited"
 			_ = h.Store.UpdateSessionStatus(r.Session, "exited")
 		}
@@ -489,6 +550,29 @@ func (h *HostAPI) sessionListAll(params json.RawMessage) (any, error) {
 		}
 		out = append(out, row)
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if host, closeHost, err := h.Env.nativeSessions(ctx); err == nil {
+		defer closeHost()
+		if rows, err := host.List(ctx); err == nil {
+			for _, st := range rows {
+				if st.Status != sessionbackend.StatusAlive || strings.HasPrefix(st.ID, "_ttmux-") {
+					continue
+				}
+				row := AllSessionRow{
+					Session: st.ID, Label: st.Label, Dir: st.Dir, Attached: st.Attached > 0,
+					Activity: st.LastActivityAt.Unix(), Created: st.CreatedAt.Unix(),
+				}
+				if r, ok := meta.Get(st.ID); ok {
+					row.Agent = r.AgentKind
+				}
+				if row.Activity > 0 && now > row.Activity {
+					row.IdleSec = now - row.Activity
+				}
+				out = append(out, row)
+			}
+		}
+	}
 	h.audit("session.listAll", "", "allowed", fmt.Sprintf("%d sessions", len(out)))
 	return out, nil
 }
@@ -532,26 +616,19 @@ func (h *HostAPI) sessionSend(params json.RawMessage) (any, error) {
 	if err := h.requirePerm("sessions:write", "session.send", req.Name); err != nil {
 		return nil, err
 	}
-	name := h.Env.RT.ResolveAlive(req.Name)
-	if !h.Env.RT.HasSession(name) {
-		return nil, fmt.Errorf("session not found: %s", req.Name)
-	}
-	// 单行化:交互 TUI 中换行即提交,多行文本会被拆成多次输入
-	text := strings.ReplaceAll(strings.ReplaceAll(req.Text, "\r", " "), "\n", " ")
-	// swarm 同款提交手法(sendPromptSubmit):paste-buffer 落文本再回车;
-	// Claude/Codex TUI 把快速字符流当粘贴,紧跟的回车偶尔被吞,50ms 后补一发
-	// (消息已提交时第二个回车是空操作,shell 里则是空命令,均无害)
-	if h.Env.RT.Tmux("set-buffer", "-b", "roam-send", text) != nil ||
-		h.Env.RT.Tmux("paste-buffer", "-d", "-b", "roam-send", "-t", name) != nil {
-		if err := h.Env.RT.Tmux("send-keys", "-t", name, "-l", text); err != nil {
-			return nil, err
-		}
-	}
-	if err := h.Env.RT.Tmux("send-keys", "-t", name, "Enter"); err != nil {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	backend, name, closeHost, err := h.Env.sessionTarget(ctx, req.Name)
+	defer closeHost()
+	if err != nil {
 		return nil, err
 	}
-	time.Sleep(50 * time.Millisecond)
-	_ = h.Env.RT.Tmux("send-keys", "-t", name, "Enter")
+	text := strings.ReplaceAll(strings.ReplaceAll(req.Text, "\r", " "), "\n", " ")
+	if _, err := backend.Submit(ctx, sessionbackend.Target{SessionID: name}, sessionbackend.SubmitReq{
+		Payload: text, SubmitEnter: true, BracketedPaste: true,
+	}); err != nil {
+		return nil, err
+	}
 	h.audit("session.send", name, "allowed", fmt.Sprintf("%d chars", len(text)))
 	return map[string]bool{"sent": true}, nil
 }

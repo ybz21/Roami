@@ -1,12 +1,4 @@
-// Package revive 把「休眠」会话变回活会话。
-//
-// 机器重启带走 tmux server，但带不走台账：目录、展示名、agent 对话 id 一直都在。
-// 所以会话的「在」和「活」是两件事——「在」由台账说了算，「活」由 tmux 说了算。
-// 恢复不需要一个时机（开机自启、批量任务、一个要人点的按钮），只需要在
-// **用户真的要用它的那一刻**把壳建出来：点开哪个，哪个才起来。
-//
-// 于是开机的内存成本是 0，而 17 个会话看起来一个都没少。
-// 见 docs/design/reliability/session-restore.html。
+// Package revive recreates a historical shell from its durable session record.
 package revive
 
 import (
@@ -14,10 +6,15 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/ybz21/Roami/internal/agent"
 	"github.com/ybz21/Roami/internal/cli/spawn"
+	"github.com/ybz21/Roami/internal/id"
+	"github.com/ybz21/Roami/internal/sessionbackend"
+	"github.com/ybz21/Roami/internal/sessionipc"
 	"github.com/ybz21/Roami/internal/sessionstore"
 	"github.com/ybz21/Roami/internal/tmuxruntime"
 )
@@ -44,7 +41,35 @@ func Revive(rt runtime.Runtime, meta *sessmeta.Store, name string) (Result, erro
 	return revive(rt, meta, name, false)
 }
 
+func ReviveDormantWithBackend(rt runtime.Runtime, meta *sessmeta.Store, name string, backend sessionbackend.SessionBackend) (Result, error) {
+	return reviveWithBackend(rt, meta, name, true, backend)
+}
+
 func revive(rt runtime.Runtime, meta *sessmeta.Store, name string, automatic bool) (Result, error) {
+	ctx := rt.Context
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	self, _ := os.Executable()
+	cfg := os.Getenv("ROAMI_CONFIG")
+	if cfg == "" {
+		cfg = os.Getenv("ROAM_CONFIG")
+	}
+	if cfg == "" {
+		cfg = filepath.Join(rt.HomeDir, "config.yaml")
+	}
+	manager := sessionipc.NewManager(rt.DataDir, sessionipc.ResolveTerminalBinary(self), cfg)
+	defer manager.Close()
+	appCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+	backend, err := manager.Router(appCtx)
+	if err != nil {
+		return Result{}, err
+	}
+	return reviveWithBackend(rt, meta, name, automatic, backend)
+}
+
+func reviveWithBackend(rt runtime.Runtime, meta *sessmeta.Store, name string, automatic bool, backend sessionbackend.SessionBackend) (Result, error) {
 	ctx := rt.Context
 	if ctx == nil {
 		ctx = context.Background()
@@ -78,18 +103,20 @@ func revive(rt runtime.Runtime, meta *sessmeta.Store, name string, automatic boo
 		return Result{}, err
 	}
 	if successor != "" {
-		rows, err := rt.ObserveSessionRows()
+		r, err := meta.Lookup(successor)
 		if err != nil {
 			return Result{}, err
 		}
-		for _, live := range rows {
-			if live.Name == successor {
-				r, err := meta.Lookup(successor)
-				if err != nil {
-					return Result{}, err
-				}
-				return Result{Session: successor, Label: r.DisplayLabel(), Dir: r.Dir(), From: name, Reused: true}, nil
-			}
+		owner := backend
+		if r.Backend != string(sessionbackend.BackendNative) {
+			owner = rt.Backend()
+		}
+		live, err := owner.Observe(ctx, successor)
+		if err != nil && !errors.Is(err, sessionbackend.ErrSessionNotFound) {
+			return Result{}, err
+		}
+		if live.Status == sessionbackend.StatusAlive && live.HostInstanceID == r.HostInstanceID {
+			return Result{Session: successor, Label: r.DisplayLabel(), Dir: r.Dir(), From: name, Reused: true}, nil
 		}
 		if automatic {
 			return Result{}, fmt.Errorf("会话 %s 已恢复为 %s，请打开恢复后的会话", name, successor)
@@ -108,17 +135,18 @@ func revive(rt runtime.Runtime, meta *sessmeta.Store, name string, automatic boo
 	// DisplayLabel 的兜底结果也写进新台账。
 	label := row.DisplayLabel()
 	started := rt.Now()
-	sess, err := rt.CreateSession(runtime.CreateOpts{Label: label, Dir: dir, FreshName: true})
+	ref, err := rt.CreateNativeSession(ctx, backend, sessionbackend.CreateSpec{
+		SessionID: id.New(), Label: label, Dir: dir, LoginShell: true,
+	})
 	if err != nil {
 		return Result{}, err
 	}
-	if err := meta.RecordRevival(row, sess, dir, label, started); err != nil {
+	sess := ref.SessionID
+	if err := meta.RecordNativeRevival(row, sess, dir, label, started, ref.HostInstanceID); err != nil {
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 		defer cancel()
-		rt.Context = cleanup
-		return Result{}, errors.Join(err, rt.Tmux("kill-session", "-t", "="+sess))
+		return Result{}, errors.Join(err, backend.Close(cleanup, sess))
 	}
-	_ = rt.StartTerminalLog(sess)
 
 	res := Result{Session: sess, Label: label, Dir: dir, From: name}
 	if cmd, uuid := resumeCommand(row); cmd != "" {
@@ -138,7 +166,7 @@ func revive(rt runtime.Runtime, meta *sessmeta.Store, name string, automatic boo
 				cmd = prepared.ResumeInteractive(uuid)
 			}
 		}
-		if err := rt.PasteInput("="+sess+":", cmd); err != nil {
+		if _, err := backend.Submit(ctx, sessionbackend.Target{SessionID: sess, PaneID: ref.PaneID}, sessionbackend.SubmitReq{Payload: cmd, BracketedPaste: true}); err != nil {
 			return res, err
 		}
 		res.Resumed = uuid

@@ -286,6 +286,11 @@ func (r Runtime) CreateSession(opt CreateOpts) (string, error) {
 	if opt.Height != "" {
 		args = append(args, "-y", opt.Height)
 	}
+	for _, env := range r.EnvPairs() {
+		if key, _, ok := strings.Cut(env, "="); ok && key != "" {
+			args = append(args, "-e", env)
+		}
+	}
 	args = append(args, opt.Extra...)
 	out, err := r.TmuxOutput(args...)
 	if err != nil {
