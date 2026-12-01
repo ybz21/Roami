@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 )
@@ -19,19 +18,29 @@ type Process struct {
 	Swap      int64  `json:"swap"`
 	Start     string `json:"start"`
 	Protected bool   `json:"protected"`
+	ReadOnly  bool   `json:"readOnly,omitempty"`
+	cpuTicks  uint64
 }
 
 func processStat(data string) (int, string, string, error) {
-	end := strings.LastIndex(data, ")")
-	if end < 0 {
-		return 0, "", "", fmt.Errorf("invalid process stat")
-	}
-	fields := strings.Fields(data[end+1:])
-	if len(fields) < 20 {
-		return 0, "", "", fmt.Errorf("incomplete process stat")
+	fields, err := processStatFields(data)
+	if err != nil {
+		return 0, "", "", err
 	}
 	parent, err := strconv.Atoi(fields[1])
 	return parent, fields[0], fields[19], err
+}
+
+func processStatFields(data string) ([]string, error) {
+	end := strings.LastIndex(data, ")")
+	if end < 0 {
+		return nil, fmt.Errorf("invalid process stat")
+	}
+	fields := strings.Fields(data[end+1:])
+	if len(fields) < 20 {
+		return nil, fmt.Errorf("incomplete process stat")
+	}
+	return fields, nil
 }
 
 func readProcess(pid int) (Process, error) {
@@ -40,7 +49,11 @@ func readProcess(pid int) (Process, error) {
 	if err != nil {
 		return Process{}, err
 	}
-	parent, state, start, err := processStat(string(stat))
+	fields, err := processStatFields(string(stat))
+	if err != nil {
+		return Process{}, err
+	}
+	parent, err := strconv.Atoi(fields[1])
 	if err != nil {
 		return Process{}, err
 	}
@@ -48,7 +61,9 @@ func readProcess(pid int) (Process, error) {
 	if err != nil {
 		return Process{}, err
 	}
-	p := Process{PID: pid, PPID: parent, State: state, Start: start}
+	user, _ := strconv.ParseUint(fields[11], 10, 64)
+	system, _ := strconv.ParseUint(fields[12], 10, 64)
+	p := Process{PID: pid, PPID: parent, State: fields[0], Start: fields[19], cpuTicks: user + system}
 	for _, line := range strings.Split(string(status), "\n") {
 		key, value, ok := strings.Cut(line, ":")
 		if !ok {
@@ -100,53 +115,6 @@ func inProcessScopes(pid int, scopes map[string]bool) bool {
 		}
 	}
 	return false
-}
-
-// Scope membership retains detached build daemons after their original parent exits.
-func Processes(panes []int) ([]Process, error) {
-	scopes, err := processScopes(panes)
-	if err != nil {
-		return nil, err
-	}
-	protected := map[int]bool{os.Getpid(): true}
-	for _, pid := range panes {
-		protected[pid] = true
-	}
-	result := []Process{}
-	seen := map[int]bool{}
-	for root := range scopes {
-		err := filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
-			if walkErr != nil {
-				return walkErr
-			}
-			if entry.Name() != "cgroup.procs" {
-				return nil
-			}
-			b, err := os.ReadFile(path)
-			if err != nil {
-				return err
-			}
-			for _, value := range strings.Fields(string(b)) {
-				pid, _ := strconv.Atoi(value)
-				if seen[pid] || !inProcessScopes(pid, scopes) {
-					continue
-				}
-				p, err := readProcess(pid)
-				if err != nil {
-					continue
-				}
-				p.Protected = protected[pid]
-				seen[pid] = true
-				result = append(result, p)
-			}
-			return nil
-		})
-		if err != nil {
-			return nil, fmt.Errorf("SESSION_PROCESS_UNAVAILABLE: %w", err)
-		}
-	}
-	sort.Slice(result, func(i, j int) bool { return result[i].PID < result[j].PID })
-	return result, nil
 }
 
 func StopProcess(panes []int, pid int, start string, force bool) error {

@@ -18,7 +18,7 @@ func Processes(rt runtime.Runtime, args []string, stop bool, w io.Writer) error 
 		if err != nil {
 			return err
 		}
-		return json.NewEncoder(w).Encode(map[string]any{"processes": processes})
+		return json.NewEncoder(w).Encode(processes)
 	}
 	if len(args) < 3 {
 		return fmt.Errorf("usage: roami session process-stop <session> <pid> <start> [--force]")

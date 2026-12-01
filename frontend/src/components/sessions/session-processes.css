@@ -1,4 +1,8 @@
 .tt-session-processes { flex: 1; min-height: 0; overflow: auto; background: var(--bg-base); font-size: var(--fs-body); }
+.tt-process-summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--sp-3) var(--sp-4); margin: 0; padding: var(--sp-4); }
+.tt-process-summary dt { color: var(--text-dim); font-size: var(--fs-meta); }
+.tt-process-summary dd { margin: var(--sp-1) 0 0; color: var(--text-bright); font-size: var(--fs-body); font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+html[data-size="compact"] .tt-process-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .tt-process-note, .tt-process-error { padding: var(--sp-4); margin: 0; color: var(--text-dim); }
 .tt-process-error { color: var(--danger); }
 .tt-process-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: var(--sp-2) var(--sp-4); padding: var(--sp-3) var(--sp-4); border-top: 1px solid var(--border-subtle); border-inline-start: 1px solid var(--border-subtle); }
