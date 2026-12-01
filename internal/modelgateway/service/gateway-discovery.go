@@ -172,11 +172,12 @@ func (s *CatalogStore) writeGatewayDiscovery(w http.ResponseWriter, catalog Mode
 	hidden := modelcatalog.HiddenGatewayMembers(catalog.Models)
 	names := catalog.gatewayNames()
 	if kind == "claude" {
+		labels := names.claudeModelNames(catalog, hidden)
 		data := []map[string]string{}
 		for _, model := range catalog.Models {
-			if model.IsEnabled() && !model.HiddenAtGateway(hidden) {
+			if label := labels[model.ID]; label != "" {
 				entry := names.published[model.ID]
-				data = append(data, map[string]string{"id": claudeModelPrefix + entry.ID, "type": "model", "display_name": entry.displayName(model)})
+				data = append(data, map[string]string{"id": claudeModelPrefix + entry.ID, "type": "model", "display_name": label})
 			}
 		}
 		httpapi.WriteJSON(w, 200, map[string]any{"data": data, "has_more": false})

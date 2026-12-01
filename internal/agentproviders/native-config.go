@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/ybz21/Roami/internal/agentinventory"
+	modelcatalog "github.com/ybz21/Roami/internal/modelgateway/catalog"
 )
 
 const maxFileSize = 1 << 20
@@ -399,8 +400,20 @@ func profileFields(kind string, profile Profile, major int) ([]field, error) {
 	}
 	switch kind {
 	case "claude":
-		add("settings", profile.Model, "model")
-		if profile.Name == "Roami Gateway" {
+		gateway := profile.Name == "Roami Gateway"
+		published := gateway && (profile.Model == modelcatalog.DefaultModelID || ClaudeGatewayModelID(profile.Model) == profile.Model)
+		var model, familyModel any = profile.Model, profile.Model
+		if published {
+			// Claude matches model prefixes at hyphens. This admits published IDs and
+			// roami-default, so new discoveries can appear without a settings rewrite.
+			add("settings", []string{"roami"}, "availableModels")
+			familyModel = nil
+			if profile.Model == modelcatalog.DefaultModelID {
+				model = nil
+			}
+		}
+		add("settings", model, "model")
+		if gateway {
 			// Leave /model's saved selection authoritative on the next launch.
 			add("settings", nil, "env", "ANTHROPIC_MODEL")
 			add("settings", profile.Model, "env", "ANTHROPIC_DEFAULT_MODEL")
@@ -408,7 +421,7 @@ func profileFields(kind string, profile Profile, major int) ([]field, error) {
 			add("settings", profile.Model, "env", "ANTHROPIC_MODEL")
 		}
 		for _, name := range []string{"ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_DEFAULT_FABLE_MODEL"} {
-			add("settings", profile.Model, "env", name)
+			add("settings", familyModel, "env", name)
 		}
 		add("settings", nil, "apiKeyHelper")
 		add("settings", nil, "modelPicker")

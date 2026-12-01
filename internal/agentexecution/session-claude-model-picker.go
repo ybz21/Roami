@@ -59,7 +59,11 @@ func claudePickerModels(gateway claudeGatewayCatalog) map[string]claudePickerMod
 		if !model.IsEnabled() || model.HiddenAtGateway(hidden) {
 			continue
 		}
-		visibleLabels[model.Name]++
+		label := gateway.ClaudeModelNames[model.ID]
+		if label == "" {
+			label = model.Name
+		}
+		visibleLabels[label]++
 		wire := gateway.PublishedModelIDs[model.ID]
 		if wire == "" {
 			wire = model.GatewayAlias
@@ -70,7 +74,7 @@ func claudePickerModels(gateway claudeGatewayCatalog) map[string]claudePickerMod
 				wire = model.ID
 			}
 		}
-		models[model.ID] = claudePickerModel{Display: model.Name, NativeID: agentproviders.ClaudeGatewayModelID(wire)}
+		models[model.ID] = claudePickerModel{Display: label, NativeID: agentproviders.ClaudeGatewayModelID(wire)}
 	}
 	for id, model := range models {
 		if model.Display == "" || visibleLabels[model.Display] != 1 || strings.ContainsAny(model.Display+model.NativeID, "\r\n\t`") {

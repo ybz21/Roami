@@ -46,6 +46,7 @@ type ModelCatalog struct {
 	QualifiedModelIDs   map[string]string        `json:"qualifiedModelIds,omitempty"`
 	PublishedModelIDs   map[string]string        `json:"publishedModelIds,omitempty"`
 	PublishedModelNames map[string]string        `json:"publishedModelNames,omitempty"`
+	ClaudeModelNames    map[string]string        `json:"claudeModelNames,omitempty"`
 }
 type catalogDisk struct {
 	Catalog     ModelCatalog             `json:"catalog"`
@@ -148,6 +149,7 @@ func (s *CatalogStore) view(ctx context.Context) ModelCatalog {
 	hidden := modelcatalog.HiddenGatewayMembers(v.Models)
 	names := v.gatewayNames()
 	v.QualifiedModelIDs = names.qualified
+	v.ClaudeModelNames = names.claudeModelNames(v, hidden)
 	modelsByID := make(map[string]CatalogModel, len(v.Models))
 	for i, model := range v.Models {
 		v.Models[i].GatewayHidden = model.HiddenAtGateway(hidden)

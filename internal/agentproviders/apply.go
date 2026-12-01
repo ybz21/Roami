@@ -109,7 +109,14 @@ func (s *Store) apply(ctx context.Context, kind, profileID, revision string, res
 				}
 			}
 		}
-		after, err := config.render(fields)
+		renderFields := fields
+		if kind == "claude" && !restore {
+			renderFields, err = claudeGatewaySettings(current, config, fields)
+			if err != nil {
+				return err
+			}
+		}
+		after, err := config.render(renderFields)
 		if err != nil {
 			return err
 		}

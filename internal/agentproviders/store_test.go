@@ -346,7 +346,7 @@ func TestClaudeGatewayKeepsPickerSelectionAcrossLaunchesAndRestoresDefaults(t *t
 	store, home := isolatedProviderStore(t)
 	ctx := context.Background()
 	path := filepath.Join(home, ".claude", "settings.json")
-	original := []byte(`{"env":{"ANTHROPIC_MODEL":"old","ANTHROPIC_DEFAULT_MODEL":"old-default","ANTHROPIC_DEFAULT_FABLE_MODEL":"old-fable"}}`)
+	original := []byte(`{"availableModels":["sonnet"],"env":{"ANTHROPIC_MODEL":"old","ANTHROPIC_DEFAULT_MODEL":"old-default","ANTHROPIC_DEFAULT_FABLE_MODEL":"old-fable"}}`)
 	if err := writePrivate(path, original); err != nil {
 		t.Fatal(err)
 	}
@@ -357,14 +357,28 @@ func TestClaudeGatewayKeepsPickerSelectionAcrossLaunchesAndRestoresDefaults(t *t
 		t.Fatal(err)
 	}
 	before, _ := store.View(ctx, "claude")
-	applied, err := store.Apply(ctx, "claude", profile.ID, before.Revision)
+	legacy, err := store.Apply(ctx, "claude", profile.ID, before.Revision)
+	if err != nil || legacy.ActiveID != profile.ID || legacy.Profiles[0].Applied {
+		t.Fatalf("legacy gateway setup must be eligible for reapply: %+v, %v", legacy, err)
+	}
+	input.Model = "roami-claude/roami.gateway/local/work/gateway/source/work/fixture"
+	if _, err := store.Save(ctx, "claude", profile.ID, input); err != nil {
+		t.Fatal(err)
+	}
+	applied, err := store.Apply(ctx, "claude", profile.ID, legacy.Revision)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !applied.Profiles[0].Applied {
+		t.Fatal("the updated gateway setup is not marked applied")
 	}
 	config, _ := loadNative(ctx, "claude")
 	values, _ := config.Documents[0].values()
 	if textAt(values, "env", "ANTHROPIC_MODEL") != "" || textAt(values, "env", "ANTHROPIC_DEFAULT_MODEL") != input.Model {
 		t.Fatal("gateway overrides the model chosen in Claude's picker")
+	}
+	if string(valueAt(values, []string{"availableModels"})) != `["roami"]` || textAt(values, "env", "ANTHROPIC_DEFAULT_FABLE_MODEL") != "" {
+		t.Fatal("gateway should show the discovered routes without family duplicates")
 	}
 	updated, err := config.render([]field{{Document: "settings", Path: []string{"model"}, Value: jsonValue("roami-claude/another")}})
 	if err != nil {
@@ -373,7 +387,16 @@ func TestClaudeGatewayKeepsPickerSelectionAcrossLaunchesAndRestoresDefaults(t *t
 	if updated.current("claude").Model != "roami-claude/another" {
 		t.Fatal("next launch ignores Claude's saved selection")
 	}
-	if _, err := store.Restore(ctx, "claude", applied.Revision); err != nil {
+	official, err := store.UseOfficial(ctx, "claude", applied.Revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config, _ = loadNative(ctx, "claude")
+	values, _ = config.Documents[0].values()
+	if string(valueAt(values, []string{"availableModels"})) != `["sonnet"]` {
+		t.Fatal("switching away from the gateway did not restore the original allowlist")
+	}
+	if _, err := store.Restore(ctx, "claude", official.Revision); err != nil {
 		t.Fatal(err)
 	}
 	restored, _ := loadNative(ctx, "claude")
