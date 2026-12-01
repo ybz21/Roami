@@ -382,9 +382,16 @@ func nativeCLICreate(cli nativeTerminalBackend, args []string, in io.Reader, out
 			Session: ref.SessionID, Label: ref.Label, InitialCwd: spec.Dir, CreatedBy: "new",
 			Backend: string(ref.Backend), HostInstanceID: ref.HostInstanceID,
 		}); err != nil {
-			fmt.Fprintln(errOut, err)
+			fmt.Fprintf(errOut, "record session %s: %v\n", ref.SessionID, err)
+			if !ref.Reused {
+				cleanup, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+				defer stop()
+				if closeErr := cli.Close(cleanup, ref.SessionID); closeErr != nil {
+					fmt.Fprintf(errOut, "close unrecorded session %s: %v\n", ref.SessionID, closeErr)
+				}
+			}
+			return 1
 		}
-
 	}
 
 	if asJSON {

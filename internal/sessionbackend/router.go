@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sort"
 	"sync"
+	"time"
 )
 
 // Router dispatches new sessions to the configured default backend while routing existing
@@ -15,8 +16,10 @@ type Router struct {
 	defaultBackend string
 	backends       map[string]SessionBackend
 	owners         map[string]string // sessionID -> backendKey
-	connectMu      sync.Mutex
 	connect        func(context.Context) (*Router, error)
+	connecting     chan struct{}
+	connectErr     error
+	retryConnectAt time.Time
 }
 
 var (
@@ -43,27 +46,53 @@ func NewDeferredRouter(connect func(context.Context) (*Router, error)) *Router {
 	return r
 }
 
+const deferredReconnectDelay = time.Second
+
 func (r *Router) ensureConnected(ctx context.Context) error {
-	r.mu.RLock()
-	needed := r.connect != nil
-	r.mu.RUnlock()
-	if !needed {
-		return nil
-	}
-	r.connectMu.Lock()
-	defer r.connectMu.Unlock()
-	if r.connect == nil {
-		return nil
-	}
-	connected, err := r.connect(ctx)
-	if err != nil {
+	for {
+		r.mu.Lock()
+		if r.connect == nil {
+			r.mu.Unlock()
+			return nil
+		}
+		if err := ctx.Err(); err != nil {
+			r.mu.Unlock()
+			return err
+		}
+		if r.connectErr != nil && time.Now().Before(r.retryConnectAt) {
+			err := r.connectErr
+			r.mu.Unlock()
+			return err
+		}
+		if done := r.connecting; done != nil {
+			r.mu.Unlock()
+			select {
+			case <-done:
+				continue
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		connect := r.connect
+		done := make(chan struct{})
+		r.connecting = done
+		r.mu.Unlock()
+
+		connected, err := connect(ctx)
+
+		r.mu.Lock()
+		r.connectErr = err
+		if err == nil {
+			r.defaultBackend, r.backends = connected.defaultBackend, connected.backends
+			r.connect = nil
+		} else {
+			r.retryConnectAt = time.Now().Add(deferredReconnectDelay)
+		}
+		r.connecting = nil
+		close(done)
+		r.mu.Unlock()
 		return err
 	}
-	r.mu.Lock()
-	r.defaultBackend, r.backends = connected.defaultBackend, connected.backends
-	r.connect = nil
-	r.mu.Unlock()
-	return nil
 }
 
 func (r *Router) Register(key string, backend SessionBackend) {

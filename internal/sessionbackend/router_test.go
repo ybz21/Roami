@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 )
 
 type stubBackend struct {
@@ -110,5 +111,59 @@ func TestRouterDualBackendAndPartialHostFailure(t *testing.T) {
 	capLegacy, err := router.Capture(ctx, Target{SessionID: "legacy-1"}, CaptureOpts{})
 	if err != nil || capLegacy.Text != "tmux:legacy-1" {
 		t.Fatalf("Capture(legacy-1) = %q err=%v", capLegacy.Text, err)
+	}
+}
+
+func TestDeferredConnectionBackoffAndCancelableWait(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	unavailable := errors.New("terminal not ready")
+	attempts := 0
+	r := NewDeferredRouter(func(context.Context) (*Router, error) {
+		attempts++
+		if attempts == 1 {
+			close(started)
+			<-release
+			return nil, unavailable
+		}
+		return NewRouter("native", map[string]SessionBackend{"native": &stubBackend{kind: BackendNative}}), nil
+	})
+	first := make(chan error, 1)
+	go func() {
+		_, err := r.List(context.Background())
+		first <- err
+	}()
+	<-started
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel()
+	waiter := make(chan error, 1)
+	go func() {
+		_, err := r.List(ctx)
+		waiter <- err
+	}()
+	select {
+	case err := <-waiter:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("queued request: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Error("queued request waited for host startup after cancellation")
+	}
+	close(release)
+	if err := <-first; !errors.Is(err, unavailable) {
+		t.Fatalf("startup result: %v", err)
+	}
+	for i := 0; i < 3; i++ {
+		if _, err := r.List(context.Background()); !errors.Is(err, unavailable) {
+			t.Fatalf("cached connection failure: %v", err)
+		}
+	}
+	if attempts != 1 {
+		t.Fatalf("attempted %d connections during cooldown", attempts)
+	}
+	r.mu.Lock()
+	r.retryConnectAt = time.Time{}
+	r.mu.Unlock()
+	if _, err := r.List(context.Background()); err != nil || attempts != 2 {
+		t.Fatalf("retry after cooldown: attempts=%d err=%v", attempts, err)
 	}
 }

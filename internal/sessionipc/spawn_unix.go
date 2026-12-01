@@ -9,18 +9,18 @@ import (
 
 // SpawnDetached launches roami-term in its own session so parent exit never kills PTYs.
 func SpawnDetached(binary string, args ...string) (int, error) {
-	return spawnDetached(exec.Command(binary, args...))
+	cmd := exec.Command(binary, args...)
+	if err := startDetached(cmd); err != nil {
+		return 0, err
+	}
+	go func() { _ = cmd.Wait() }()
+	return cmd.Process.Pid, nil
 }
 
-func spawnDetached(cmd *exec.Cmd) (int, error) {
+func startDetached(cmd *exec.Cmd) error {
 	cmd.Stdin = nil
 	cmd.Stdout = nil
 	cmd.Stderr = nil
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if err := cmd.Start(); err != nil {
-		return 0, err
-	}
-	pid := cmd.Process.Pid
-	_ = cmd.Process.Release()
-	return pid, nil
+	return cmd.Start()
 }

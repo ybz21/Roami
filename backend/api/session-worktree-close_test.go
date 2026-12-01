@@ -289,9 +289,10 @@ func TestLifecycleDismissAttentionOperation(t *testing.T) {
 
 type fakeNativeReviewBackend struct {
 	sessionbackend.SessionBackend
-	hostID   string
-	sessions map[string]sessionbackend.SessionState
-	closed   []string
+	hostID    string
+	sessions  map[string]sessionbackend.SessionState
+	closed    []string
+	submitted sessionbackend.Target
 }
 
 func (f *fakeNativeReviewBackend) Kind() sessionbackend.BackendKind {
@@ -333,6 +334,11 @@ func (f *fakeNativeReviewBackend) Observe(_ context.Context, sessionID string) (
 	return st, nil
 }
 
+func (f *fakeNativeReviewBackend) Submit(_ context.Context, target sessionbackend.Target, req sessionbackend.SubmitReq) (sessionbackend.SubmitReceipt, error) {
+	f.submitted = target
+	return sessionbackend.SubmitReceipt{RequestID: req.RequestID, Accepted: true}, nil
+}
+
 func (f *fakeNativeReviewBackend) Close(_ context.Context, sessionID string) error {
 	delete(f.sessions, sessionID)
 	f.closed = append(f.closed, sessionID)
@@ -355,7 +361,7 @@ func TestLifecycleNativeReviewEndpointAndCancelCleanup(t *testing.T) {
 		Name:     "native review",
 		Dir:      repo,
 		Worktree: true,
-		Launch:   &life.Launch{Agent: "codex", Command: "codex", Task: "implement feature"},
+		Launch:   &life.Launch{Agent: "codex", Command: "/bin/true", Task: "implement feature"},
 		Review:   &life.Review{Agent: "claude", Command: "claude", Trigger: "submit"},
 	})
 	if err != nil {
@@ -398,9 +404,23 @@ func TestLifecycleNativeReviewEndpointAndCancelCleanup(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Verify author endpoint resolution works for native identity.
-	authorEp, err := a.reviewEndpoint(ctx, rt, o.ResourceID, sess.Identity, "codex")
-	if err != nil || authorEp.Session != authorID || authorEp.Identity != sess.Identity || authorEp.Pane == "" {
+	if sess.Pane == nil || sess.Pane.PaneID == "" {
+		t.Fatalf("creation did not record author pane: %+v", sess)
+	}
+	authorState := fake.sessions[authorID]
+	authorState.ActivePaneID = "p-other"
+	authorState.Windows = []sessionbackend.Window{{Layout: &sessionbackend.LayoutNode{
+		Kind:   sessionbackend.NodeSplit,
+		First:  &sessionbackend.LayoutNode{Kind: sessionbackend.NodePane, PaneID: sess.Pane.PaneID},
+		Second: &sessionbackend.LayoutNode{Kind: sessionbackend.NodePane, PaneID: "p-other"},
+	}}}
+	authorState.PaneProcesses = []sessionbackend.PaneProcess{*sess.Pane, {PaneID: "p-other", PID: os.Getpid()}}
+	fake.sessions[authorID] = authorState
+	if _, err := a.reviewEndpoint(ctx, rt, o.ResourceID, sess.Identity, "codex", nil); err == nil {
+		t.Fatal("older unbound receipt guessed the author pane from focus")
+	}
+	authorEp, err := a.reviewEndpoint(ctx, rt, o.ResourceID, sess.Identity, "codex", sess.Pane)
+	if err != nil || authorEp.Session != authorID || authorEp.Identity != sess.Identity || authorEp.Pane != sess.Pane.PaneID {
 		t.Fatalf("native reviewEndpoint failed: %+v err=%v", authorEp, err)
 	}
 
@@ -419,6 +439,37 @@ func TestLifecycleNativeReviewEndpointAndCancelCleanup(t *testing.T) {
 	}
 	if pairErr := sessionreview.Open(rt).Bind(ctx, sessionreview.Pair{Author: authorEp, Reviewer: reviewerEp, Directory: ws.Path, Base: plan.Base, Trigger: "submit"}); pairErr != nil {
 		t.Fatalf("bind pair failed: %v", pairErr)
+	}
+
+	reviewRaw, _ := json.Marshal(struct {
+		Result sessionreview.Endpoint `json:"result"`
+	}{reviewerEp})
+	o, err = a.Lifecycle.Mutate(o.ID, o.Revision, func(op *life.Operation) error { op.Receipts["review"] = reviewRaw; return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.lifecycleLaunch(ctx, o); err != nil {
+		t.Fatalf("launch review author: %v", err)
+	}
+	if fake.submitted.SessionID != authorID || fake.submitted.PaneID != sess.Pane.PaneID {
+		t.Fatalf("launch followed active pane: %+v", fake.submitted)
+	}
+	o, err = a.Lifecycle.Get(o.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reviewerState := fake.sessions[reviewerID]
+	reviewerState.ActivePaneID = "p-survivor"
+	reviewerState.Windows = []sessionbackend.Window{{Layout: &sessionbackend.LayoutNode{
+		Kind:   sessionbackend.NodeSplit,
+		First:  &sessionbackend.LayoutNode{Kind: sessionbackend.NodePane, PaneID: reviewerEp.Pane},
+		Second: &sessionbackend.LayoutNode{Kind: sessionbackend.NodePane, PaneID: "p-survivor"},
+	}}}
+	reviewerState.PaneProcesses = []sessionbackend.PaneProcess{{PaneID: "p-survivor", PID: os.Getpid()}}
+	fake.sessions[reviewerID] = reviewerState
+	if _, _, err := a.prepareReviewChild(ctx, rt, o, plan, ws.Path, "claude", sess.Identity); err == nil ||
+		!strings.Contains(err.Error(), "LIFECYCLE_IDENTITY_CHANGED") {
+		t.Fatalf("resumed review accepted dead bound pane: %v", err)
 	}
 
 	// Cancel and compensate must stop native reviewer, stop native author, AND clean up owned worktree.

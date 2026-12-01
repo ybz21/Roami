@@ -4,8 +4,11 @@ package sessionipc
 
 import (
 	"context"
+	"errors"
+	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -66,4 +69,61 @@ func TestManagerOnDemandSpawnAndRouter(t *testing.T) {
 		t.Fatalf("expected AUTO_ok in capture, got %q", capRes.Text)
 	}
 	_ = cli.Close(ctx, ref.SessionID)
+}
+
+func TestManagerDeduplicatesAndStopsUnregisteredHost(t *testing.T) {
+	root := t.TempDir()
+	binary := filepath.Join(root, "stalled-host")
+	receipt := filepath.Join(root, "spawned")
+	t.Setenv("ROAMI_FIXTURE_HOST_PID", receipt)
+	const script = `#!/bin/sh
+printf '%s\n' "$$" >> "$ROAMI_FIXTURE_HOST_PID"
+exec sleep 60
+`
+	if err := os.WriteFile(binary, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	first, second := NewManager(root, binary, ""), NewManager(root, binary, "")
+	defer first.Close()
+	defer second.Close()
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := first.ConnectActive(ctx)
+		done <- err
+	}()
+	var raw []byte
+	for len(raw) == 0 {
+		select {
+		case err := <-done:
+			t.Fatalf("startup exited before spawning: %v", err)
+		case <-ctx.Done():
+			t.Fatal("did not spawn the fixture host")
+		case <-time.After(10 * time.Millisecond):
+			raw, _ = os.ReadFile(receipt)
+		}
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil || pid <= 1 {
+		t.Fatalf("invalid fixture process receipt %q: %v", raw, err)
+	}
+	if _, _, err := second.ConnectActive(ctx); !errors.Is(err, ErrTerminalStarting) {
+		t.Fatalf("second manager did not see startup in progress: %v", err)
+	}
+	cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled startup: %v", err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for syscall.Kill(pid, 0) == nil && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := syscall.Kill(pid, 0); !errors.Is(err, syscall.ESRCH) {
+		t.Fatalf("stalled fixture host was not reaped: %v", err)
+	}
+	final, err := os.ReadFile(receipt)
+	if err != nil || string(final) != string(raw) {
+		t.Fatalf("startup spawned more than once: %q %v", final, err)
+	}
 }
