@@ -20,7 +20,7 @@ import (
 	"github.com/ybz21/Roami/backend/cluster/node"
 	"github.com/ybz21/Roami/backend/config"
 	"github.com/ybz21/Roami/backend/server"
-	"github.com/ybz21/Roami/backend/ttmux"
+	"github.com/ybz21/Roami/internal/sessionbackend"
 	metadb "github.com/ybz21/Roami/internal/storage"
 	tmuxrt "github.com/ybz21/Roami/internal/tmuxruntime"
 	"github.com/ybz21/Roami/internal/webui"
@@ -193,7 +193,6 @@ func main() {
 				Insecure: conf.Cluster.Insecure,
 				Version:  version,
 				CredPath: filepath.Join(dataDir(), "cluster", "node.json"),
-				Stats:    nodeStats(bin),
 			}
 		}
 		cfg.NodeClient = cl
@@ -215,6 +214,7 @@ func main() {
 		go maintainPluginDaemon(context.Background(), bin, 15*time.Second)
 		if cl != nil {
 			cl.Handler = r // 业务 Handler 不变，隧道请求经内部主体放行本地鉴权
+			cl.Stats = nodeStats(nativeBackend)
 			go cl.Run(context.Background())
 			log.Printf("这台机器：出站接入中心 %s（局域网直连口 %s 照常可用）", conf.Cluster.Hub, bind)
 		}
@@ -376,15 +376,16 @@ func frontendDir() string {
 	return ""
 }
 
-// nodeStats 给心跳提供「这台机器上有几个会话、负载多少」。会话数走 tmux，负载读
-// /proc/loadavg（非 Linux 读不到就报 0，不值得为它引一个跨平台依赖）。
-func nodeStats(bin string) func() (int, float64) {
-	tt := ttmux.New(bin)
+// nodeStats reports live native sessions and Linux load for cluster heartbeats.
+func nodeStats(backend sessionbackend.SessionBackend) func() (int, float64) {
 	return func() (int, float64) {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		rows, err := backend.List(ctx)
+		cancel()
 		n := 0
-		if out, err := tt.Run("list-sessions", "-F", "#{session_name}"); err == nil {
-			for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
-				if strings.TrimSpace(line) != "" {
+		if err == nil {
+			for _, row := range rows {
+				if row.Status == sessionbackend.StatusAlive {
 					n++
 				}
 			}

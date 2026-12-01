@@ -37,7 +37,6 @@ import { VoiceInput } from '../chat/VoiceInput'
 import { copyText } from '../chat/blocks'
 import RenameSessionModal from '../sessions/RenameSessionModal'
 import { type ClaudeInfo } from './claude-info'
-import { KEYS } from './tmux-keys'
 import { buildTerminalContextMenu, buildTerminalLayoutMenu, parseTerminalLayoutMenuKey, type SessionWindowsState, type TerminalLayoutAction } from './terminal-layout-menu'
 import { codexReconnectFailed, codexResumeCommand } from './codex-recovery'
 import { useI18n } from '../../i18n'
@@ -59,6 +58,11 @@ import { Button, Dropdown, Input, Modal, Spin, Tooltip, App as AntApp } from 'an
 import { AgentLogo, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CopyIcon, PlusIcon, StopIcon, TabsIcon, TerminalIcon, PanelRightIcon } from '../../icons'
 import { useRegisteredAgents } from '../../agent-registry'
 import { agentName, type AgentKind } from '../../agent-kind'
+
+const TERMINAL_KEYS: [string, string][] = [
+  ['Esc', '\x1b'], ['Tab', '\t'], ['↑', '\x1b[A'], ['↓', '\x1b[B'], ['←', '\x1b[D'], ['→', '\x1b[C'],
+  ['^C', '\x03'], ['^D', '\x04'], ['Space', ' '], ['y', 'y'], ['n', 'n'], ['/', '/'], ['q', 'q'],
+]
 // ── 终端面板（多标签 + 工具栏 + 快捷键栏），桌面右栏与手机覆盖层共用 ──
 export default function TerminalPane(props: {
   terms: string[]; active: string | null; setActive: (n: string) => void; closeTerm: (n: string) => void
@@ -1302,7 +1306,7 @@ export default function TerminalPane(props: {
           {(prefsData.quickCommands || []).map((cmd) => (
             <Button key={cmd} onMouseDown={noBlur} onClick={() => sendRaw(cmd)} style={{ flex: '0 0 auto' }}>{cmd}</Button>
           ))}
-          {KEYS.map(([label, seq]) => (
+          {TERMINAL_KEYS.map(([label, seq]) => (
             <Button key={label} onMouseDown={noBlur} onClick={() => tapKey(seq)} style={{ flex: '0 0 auto' }}>{label}</Button>
           ))}
           <Button onMouseDown={noBlur} style={{ flex: '0 0 auto', borderStyle: 'dashed' }} onClick={() => {

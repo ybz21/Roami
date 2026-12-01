@@ -45,7 +45,7 @@ Agent、仓库与进程始终在你自己的 Linux 或 macOS 开发机上运行�
 
 ### 1. 安装到开发机
 
-发布包支持 **Linux / macOS，x86-64 / ARM64**。先在宿主机安装 `tmux`，然后执行：
+发布包支持 **Linux / macOS，x86-64 / ARM64**，内置原生终端宿主 `roami-term`。执行以下命令安装：
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/ybz21/Roami/main/install.sh | bash
@@ -57,7 +57,6 @@ curl -fsSL https://raw.githubusercontent.com/ybz21/Roami/main/install.sh | bash
 
 | 功能 | 开发机上的依赖 |
 |---|---|
-| 持久终端与 Agent 会话 | `tmux` |
 | 专业编程 Agent | 对应 CLI、登录状态与模型服务访问权限 |
 | 浏览器镜像与自动化 | Chrome 与 Node |
 | Android 设备镜像 | ADB 与已连接、已授权的 Android 设备 |
@@ -109,7 +108,7 @@ Roami 不会自动替你建立这条网络连接；外网接入可参考 [HTTPS 
 ![当前项目页面](docs/screenshots/current/projects.zh.webp)
 
 复杂任务还可以交给蜂群：成员、依赖、共享看板和消息流共同组织协作。
-底层仍是开发机上的真实 tmux 会话。
+这些会话由开发机上的原生终端宿主管理。
 
 ### 能力：管理 Agent，也管理它们需要的工具
 

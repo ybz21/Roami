@@ -19,13 +19,12 @@ Reconcile 把整表当死行硬删——历史会话一条不剩，而 logs/、m
     groups/*.group           任务组成员
     logs/<id>.log            存在性 + 最后活动时刻（唯一覆盖全量的源）
 
-schema 归 ttmux CLI 所有：本脚本只 INSERT，绝不建表也绝不改结构。
+schema 由 Roami 维护。本脚本只补写历史记录。
 库还没建起来时先跑一次 `roami db migrate`。
 """
 import argparse
 import fcntl
 import json
-import os
 import re
 import sqlite3
 import subprocess
@@ -150,17 +149,18 @@ def collect(home: Path, db_path: Path) -> Salvage:
     return s
 
 
-def live_sessions() -> set[str]:
-    """当前活着的会话名。问不出 tmux 返回空集（宁可少补，不覆盖活行）。"""
-    try:
-        out = subprocess.run([os.environ.get("TMUX_BIN", "tmux"), "list-sessions",
-                              "-F", "#{session_name}"],
-                             capture_output=True, text=True, timeout=10)
-    except (OSError, subprocess.SubprocessError):
-        return set()
-    if out.returncode != 0:
-        return set()
-    return {n.strip() for n in out.stdout.splitlines() if n.strip()}
+def live_sessions(command: list[str]) -> set[str]:
+    result = subprocess.run(
+        [*command, "session", "ls", "--backend", "native", "--live", "--json"],
+        check=True, capture_output=True, text=True, timeout=10,
+    )
+    rows = json.loads(result.stdout)
+    if not isinstance(rows, list) or any(
+        not isinstance(row, dict) or not isinstance(row.get("id"), str) or not row["id"]
+        for row in rows
+    ):
+        raise ValueError("会话列表未返回有效 ID")
+    return {row["id"] for row in rows}
 
 
 def main() -> int:
@@ -173,8 +173,9 @@ def main() -> int:
     command = ["roami"]
     if args.home:
         command += ["--home", str(args.home.resolve())]
-    command += ["db", "status", "--json"]
-    status = subprocess.run(command, check=True, capture_output=True, text=True)
+    status = subprocess.run(
+        [*command, "db", "status", "--json"], check=True, capture_output=True, text=True,
+    )
     state = json.loads(status.stdout)
     if state.get("mode") != "sqlite":
         print("先完成 roami db migrate；不会回退旧数据库路径", file=sys.stderr)
@@ -189,13 +190,18 @@ def main() -> int:
     conn = sqlite3.connect(db_path)
     cols = {r[1] for r in conn.execute("PRAGMA table_info(sessions)")}
     if "status" not in cols:
-        print("sessions 还是老表结构：先用新版 ttmux 跑一次 `roami session ls --tree` 完成迁移",
+        print("sessions 还是老表结构：先用新版 Roami 跑一次 `roami session ls --tree` 完成迁移",
               file=sys.stderr)
         return 1
 
     salvage = collect(home, db_path)
     existing = {r[0] for r in conn.execute("select id from sessions")}
-    alive = live_sessions()
+    try:
+        alive = live_sessions(command)
+    except (OSError, subprocess.SubprocessError, ValueError) as err:
+        detail = getattr(err, "stderr", None) or str(err)
+        print(f"无法核对存活会话，历史恢复已中止：{detail.strip()}", file=sys.stderr)
+        return 1
 
     todo = [r for name, r in sorted(salvage.rows.items())
             if name not in existing and name not in alive]
