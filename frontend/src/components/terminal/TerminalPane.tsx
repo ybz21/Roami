@@ -267,25 +267,38 @@ export default function TerminalPane(props: {
     return statusMap[name] === 'connecting' ? 'var(--warn)' : 'var(--danger)'
   }
   const dot = active ? dotOf(active) : 'var(--danger)'
-  // 当前标签是否在 Claude/Codex 对话视图：此时聊天 UI 自带输入框。
   const { coarse: isTouch, phone: isPhone } = useLayout()
   const visibleSession = sessionVisible && !curFile && active && !preparingSession(active) ? active : null
   const activeIdentity = active ? activityMap?.[active]?.identity : undefined
   const recoveryScreenSnapshot = useSessionScreen(isPhone ? visibleSession : null, { identity: activeIdentity })
   const reconnectFailure = !!visibleSession && codexReconnectFailed(recoveryScreenSnapshot.raw)
-  const showClaudeChat = (name: string) => (claudeView[name] === true || (isPhone && claudeView[name] !== false)) &&
-    (claudeMap[name]?.running || (isPhone && !claudeMap[name] && agentKinds[name] === 'claude'))
-  const showCodexChat = (name: string) => (codexView[name] === true || (isPhone && codexView[name] !== false)) &&
-    (codexMap[name]?.running || (isPhone && !codexMap[name] && agentKinds[name] === 'codex'))
-  const showOpenCodeChat = (name: string) => (openCodeView[name] === true || (isPhone && openCodeView[name] !== false)) &&
-    (openCodeMap[name]?.running || (isPhone && !openCodeMap[name] && agentKinds[name] === 'opencode'))
   const [piView, setPiView] = useState<Record<string, boolean>>({})
-  const showPiChat = (name: string) => agentKinds[name] === 'pi' && (piView[name] === true || (isPhone && piView[name] !== false))
   const [antigravityView, setAntigravityView] = useState<Record<string, boolean>>({})
   const canShowAntigravity = (name: string) => agentKinds[name] === 'antigravity' && !!antigravityChat?.[name] && !preparingSession(name)
-  const showAntigravity = (name: string) => canShowAntigravity(name) && (antigravityView[name] ?? isPhone)
-  const toggleAntigravity = (name: string) => setAntigravityView(v => ({ ...v, [name]: !showAntigravity(name) }))
-  const inChat = !!active && !!(nativeSessionId(active) || showClaudeChat(active) || showCodexChat(active) || showOpenCodeChat(active) || showPiChat(active) || showAntigravity(active))
+  const chatProbes = { claude: claudeMap, codex: codexMap, opencode: openCodeMap }
+  const chatViews = {
+    claude: [claudeView, setClaudeView],
+    codex: [codexView, setCodexView],
+    opencode: [openCodeView, setOpenCodeView],
+    pi: [piView, setPiView],
+    antigravity: [antigravityView, setAntigravityView],
+  } as const
+  type ChatAgent = keyof typeof chatViews
+  const chatAgents = Object.keys(chatViews) as ChatAgent[]
+  const canShowChat = (name: string, agent: ChatAgent) => {
+    if (agent === 'antigravity') return canShowAntigravity(name)
+    if (agent === 'pi') return agentKinds[name] === 'pi'
+    return chatProbes[agent][name]?.running ?? (isPhone && agentKinds[name] === agent)
+  }
+  const showChat = (name: string, agent: ChatAgent) => canShowChat(name, agent) && (chatViews[agent][0][name] ?? isPhone)
+  const inChat = !!active && !!(nativeSessionId(active) || chatAgents.some(agent => showChat(active, agent)))
+  const activeChatViews = active && !nativeSessionId(active) && !preparingSession(active)
+    ? chatAgents.filter(agent => canShowChat(active, agent)).map(agent => {
+      const chat = showChat(active, agent)
+      const [, setView] = chatViews[agent]
+      return { agent, chat, toggle: () => setView(views => ({ ...views, [active]: !chat })) }
+    })
+    : []
   const sendRaw = (s: string) => { if (active) termRefs.current[active]?.send(s, true) } // keepFocus：不抢 xterm 焦点 → 软键盘不收起
   // 滚上去看历史会让 tmux 进 copy-mode，此时输入被它截走（要先按「底」才生效）。
   // 发送前先回到底部退出 copy-mode，省去手动按「底」。
@@ -1004,25 +1017,15 @@ export default function TerminalPane(props: {
         onAll={() => { onCollapse?.(); location.hash = '#/sessions' }} />
       <MobileSheet open={moreSheet} title={t('common.more')} onClose={() => setMoreSheet(false)}>
         <SheetSection>{t('mobile.groupSession')}</SheetSection>
-        {active && claudeMap[active]?.running && <SheetRow icon={<AgentLogo kind="claude" size={20} />} title="Claude"
-          desc={t(claudeView[active] ? 'common.on' : 'common.off')}
-          onClick={() => { setMoreSheet(false); setClaudeView((v) => ({ ...v, [active]: !v[active] })) }} />}
-        {active && codexMap[active]?.running && <SheetRow icon={<AgentLogo kind="codex" size={20} />} title="Codex"
-          desc={t(codexView[active] ? 'common.on' : 'common.off')}
-          onClick={() => { setMoreSheet(false); setCodexView((v) => ({ ...v, [active]: !v[active] })) }} />}
-        {active && openCodeMap[active]?.running && <SheetRow icon={<AgentLogo kind="opencode" size={20} />} title={t('chat.agentOpenCode')}
-          desc={t(openCodeView[active] ? 'common.on' : 'common.off')}
-          onClick={() => { setMoreSheet(false); setOpenCodeView((v) => ({ ...v, [active]: !v[active] })) }} />}
-        {active && agentKinds[active] === 'pi' && <SheetRow icon={<AgentLogo kind="pi" size={20} />} title={agentName('pi')}
-          desc={t(showPiChat(active) ? 'chat.switchToTerminal' : 'chat.switchToRendered', { name: 'Pi' })}
-          onClick={() => { setMoreSheet(false); setPiView(v => ({ ...v, [active]: !showPiChat(active) })) }} />}
+        {activeChatViews.map(({ agent, chat, toggle }) => (
+          <SheetRow key={agent} icon={<AgentLogo kind={agent} size={20} />} title={agentName(agent)}
+            desc={t(chat ? 'chat.switchToTerminal' : 'chat.switchToRendered', { name: agentName(agent) })}
+            onClick={() => { setMoreSheet(false); toggle() }} />
+        ))}
         {active && !nativeSessionId(active) && <SheetRow icon={TI.tmux} title={t('session.process.title')} onClick={() => { setMoreSheet(false); setProcessSession(active) }} />}
         <SheetRow icon={TI.rename} title={t('session.rename')} onClick={() => { setMoreSheet(false); active && setRenameSession(active) }} />
         <SheetRow icon={TI.newTab} title={t('terminal.newTab')}
           onClick={() => { setMoreSheet(false); active && window.open(`/#/term/${encodeURIComponent(active)}`, '_blank') }} />
-        {active && canShowAntigravity(active) && <SheetRow icon={<AgentLogo kind="antigravity" size={20} />} title={agentName('antigravity')}
-          desc={t(showAntigravity(active) ? 'chat.switchToTerminal' : 'chat.switchToRendered', { name: agentName('antigravity') })}
-          onClick={() => { setMoreSheet(false); toggleAntigravity(active) }} />}
         {active && (agentKinds[active] === 'codex' || codexMap[active]?.running || reconnectFailure) &&
           <SheetRow icon={TI.reconnect} title={t('terminal.recoveryTitle')}
             desc={t('terminal.recoveryEntry')} onClick={() => { void openRecovery() }} />}
@@ -1078,15 +1081,10 @@ export default function TerminalPane(props: {
 
   // 工具条分三段：左=会话身份与动作，中=面板开关，右（分段组）=只读的画面控制
   const connLabel = activeNeedsInput ? t('session.waiting') : st === 'connected' ? t('terminal.status.connected') : st === 'connecting' ? t('terminal.status.connecting') : t('terminal.status.disconnected')
-  // 连接状态 + Claude/Codex 视图开关：工具条左侧，终端视图和对话视图一样
   const sessionLead = (
     <>
       <span className="tt-status">{statusDot(dot, 7)}{connLabel}</span>
-      {active && claudeMap[active]?.running && <AgentViewToggle agent="claude" chat={!!showClaudeChat(active)} onToggle={() => setClaudeView(v => ({ ...v, [active]: !showClaudeChat(active) }))} />}
-      {active && codexMap[active]?.running && <AgentViewToggle agent="codex" chat={!!showCodexChat(active)} onToggle={() => setCodexView(v => ({ ...v, [active]: !showCodexChat(active) }))} />}
-      {active && openCodeMap[active]?.running && <AgentViewToggle agent="opencode" chat={!!showOpenCodeChat(active)} onToggle={() => setOpenCodeView(v => ({ ...v, [active]: !showOpenCodeChat(active) }))} />}
-      {active && canShowAntigravity(active) && <AgentViewToggle agent="antigravity" chat={showAntigravity(active)} onToggle={() => toggleAntigravity(active)} />}
-      {active && agentKinds[active] === 'pi' && <AgentViewToggle agent="pi" chat={showPiChat(active)} onToggle={() => setPiView(v => ({ ...v, [active]: !showPiChat(active) }))} />}
+      {activeChatViews.map(({ agent, chat, toggle }) => <AgentViewToggle key={agent} agent={agent} chat={chat} onToggle={toggle} />)}
     </>
   )
   const sessionToolbar = active && (nativeSessionId(active) || preparingSession(active)) ? null : (
@@ -1236,29 +1234,29 @@ export default function TerminalPane(props: {
               onPaste={() => { setActive(termName); pasteClipboard(termName) }}
               onImagePaste={(files) => { setActive(termName); pasteImage(termName, files) }} />}
             {!preparingSession(termName) && <SessionLifecycleDraftNotice name={termName} />}
-            {!preparingSession(termName) && showClaudeChat(termName) && (
+            {!preparingSession(termName) && showChat(termName, 'claude') && (
               <div style={{ position: 'absolute', inset: 0 }}>
                 <ClaudeChat key={JSON.stringify([node, activityMap?.[termName]?.identity])} name={termName} sessionIdentity={activityMap?.[termName]?.identity} file={claudeMap[termName]?.file} onOpenFile={openFileFromChat} onOpenGit={openGitFromChat} active={termName === visibleSession} />
               </div>
             )}
-            {!preparingSession(termName) && showCodexChat(termName) && (
+            {!preparingSession(termName) && showChat(termName, 'codex') && (
               <div style={{ position: 'absolute', inset: 0 }}>
                 <CodexChat key={JSON.stringify([node, activityMap?.[termName]?.identity])} name={termName} sessionIdentity={activityMap?.[termName]?.identity} file={codexMap[termName]?.file} onOpenFile={openFileFromChat} onOpenGit={openGitFromChat} active={termName === visibleSession} />
               </div>
             )}
-            {!preparingSession(termName) && showOpenCodeChat(termName) && (
+            {!preparingSession(termName) && showChat(termName, 'opencode') && (
               <div style={{ position: 'absolute', inset: 0 }}>
                 <OpenCodeChat key={JSON.stringify([node, activityMap?.[termName]?.identity])} name={termName} sessionIdentity={activityMap?.[termName]?.identity} file={openCodeMap[termName]?.file} onOpenFile={openFileFromChat} onOpenGit={openGitFromChat} active={termName === visibleSession} />
               </div>
             )}
-            {showPiChat(termName) && <div style={{ position: 'absolute', inset: 0 }}>
+            {showChat(termName, 'pi') && <div style={{ position: 'absolute', inset: 0 }}>
               <PiChat key={JSON.stringify([node, activityMap?.[termName]?.identity])} name={termName} sessionIdentity={activityMap?.[termName]?.identity} onOpenFile={openFileFromChat} onOpenGit={openGitFromChat} active={termName === visibleSession} />
             </div>}
-            {showAntigravity(termName) && termName === visibleSession && <div style={{ position: 'absolute', inset: 0 }}>
+            {showChat(termName, 'antigravity') && termName === visibleSession && <div style={{ position: 'absolute', inset: 0 }}>
               <AntigravityChat key={JSON.stringify([node, antigravityChat![termName]])} name={termName} identity={antigravityChat![termName]} sessionIdentity={activityMap?.[termName]?.identity} onOpenFile={openFileFromChat} onOpenGit={openGitFromChat} active />
             </div>}
             {/* 悬浮话筒只留给手机：桌面的在工具条上（重命名旁边） */}
-            {!prompt && !nativeSessionId(termName) && showVoice && isPhone && !claudeView[termName] && !codexView[termName] && !openCodeView[termName] && !showPiChat(termName) && !showAntigravity(termName) && (
+            {!prompt && !nativeSessionId(termName) && showVoice && isPhone && !claudeView[termName] && !codexView[termName] && !openCodeView[termName] && !showChat(termName, 'pi') && !showChat(termName, 'antigravity') && (
               <VoiceInput accent="var(--accent)" onResult={(text) => { api('POST', `/sessions/${encodeURIComponent(termName)}/type`, { text }).catch((e: any) => message.error(e.message)) }} />
             )}
           </div>

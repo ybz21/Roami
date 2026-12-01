@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { App as AntApp } from 'antd'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { I18nProvider } from '../../i18n'
 import { WorkspaceStateProvider } from '../../view-state'
@@ -9,12 +9,16 @@ import { setSessionProjects } from '../sessions/session-project'
 import { resetInspector } from '../shell/inspector'
 import SoloTerminal from './SoloTerminal'
 
+const session = '2026-1123-1751-2r6z'
 const mocks = vi.hoisted(() => ({
   api: vi.fn(),
   layout: { size: 'large' as 'large' | 'expanded' | 'compact', phone: false, desktop: true, coarse: false, orient: 'landscape' as const, keyboard: 0 },
   inspectorCollapsed: false,
   setInspectorCollapsed: vi.fn(),
   openPalette: vi.fn(),
+  agent: 'antigravity',
+  antigravityChat: '',
+  probed: false,
 }))
 
 vi.mock('../../api', () => ({
@@ -25,30 +29,35 @@ vi.mock('../../api', () => ({
 }))
 vi.mock('../../layout', () => ({ useLayout: () => mocks.layout }))
 vi.mock('../../agent-kind', () => ({
-  useAgentKindInventory: () => ({ value: { kinds: { '2026-1123-1751-2r6z': 'antigravity' }, alternatives: {} }, loaded: true, failed: false }),
-  agentName: (kind: string) => kind,
+  useAgentKindInventory: () => ({
+    value: { kinds: { [session]: mocks.agent }, alternatives: {}, antigravityChat: { [session]: mocks.antigravityChat } },
+    loaded: true, failed: false,
+  }),
+  agentName: (kind: string) => ({ claude: 'Claude', codex: 'Codex', opencode: 'OpenCode', pi: 'Pi', antigravity: 'Antigravity CLI' })[kind] || kind,
 }))
 vi.mock('../../agent-registry', () => ({ useRegisteredAgents: () => [] }))
-vi.mock('../../app/useTerminalRuntime', () => ({
-  useTerminalRuntime: () => ({
-    fontSize: 13,
-    setFontSize: vi.fn(),
-    statusMap: { '2026-1123-1751-2r6z': 'connected' },
-    setStatus: vi.fn(),
-    activityMap: {},
-    termRefs: { current: {} },
-    claudeMap: {},
-    claudeView: {},
-    setClaudeView: vi.fn(),
-    codexMap: {},
-    codexView: {},
-    setCodexView: vi.fn(),
-    openCodeMap: {},
-    openCodeView: {},
-    setOpenCodeView: vi.fn(),
-    rename: vi.fn(),
-  }),
-}))
+vi.mock('../../app/useTerminalRuntime', async () => {
+  const { useState } = await import('react')
+  const probe = (kind: string) => mocks.probed && mocks.agent === kind ? { [session]: { running: true } } : {}
+  function useTerminalRuntime() {
+    const [claudeView, setClaudeView] = useState({})
+    const [codexView, setCodexView] = useState({})
+    const [openCodeView, setOpenCodeView] = useState({})
+    return {
+      fontSize: 13,
+      setFontSize: vi.fn(),
+      statusMap: { [session]: 'connected' },
+      setStatus: vi.fn(),
+      activityMap: {},
+      termRefs: { current: {} },
+      claudeMap: probe('claude'), claudeView, setClaudeView,
+      codexMap: probe('codex'), codexView, setCodexView,
+      openCodeMap: probe('opencode'), openCodeView, setOpenCodeView,
+      rename: vi.fn(),
+    }
+  }
+  return { useTerminalRuntime }
+})
 vi.mock('../../app/useBrowserEnvironment', () => ({
   useBrowserEnvironment: () => ({ online: true, offline: false, roamVersion: '1.0.0', isFs: false, fsSupported: true, toggleFs: vi.fn() }),
 }))
@@ -121,6 +130,11 @@ vi.mock('../files/fileview', () => ({
   FileView: ({ path }: { path: string }) => <div data-testid="solo-file-view">{path}</div>,
 }))
 vi.mock('../chat/VoiceInput', () => ({ VoiceInput: () => null }))
+vi.mock('../chat/ClaudeChat', () => ({ default: () => <div data-testid="rendered-chat" /> }))
+vi.mock('../chat/CodexChat', () => ({ default: () => <div data-testid="rendered-chat" /> }))
+vi.mock('../chat/OpenCodeChat', () => ({ default: () => <div data-testid="rendered-chat" /> }))
+vi.mock('../chat/PiChat', () => ({ default: () => <div data-testid="rendered-chat" /> }))
+vi.mock('../chat/AntigravityChat', () => ({ default: () => <div data-testid="rendered-chat" /> }))
 vi.mock('../prompt', () => ({ PromptDialog: () => null }))
 vi.mock('../cluster/node-url', () => ({
   currentNodeId: () => '',
@@ -133,16 +147,27 @@ vi.mock('../../preferences', () => ({
   saveWorkspace: vi.fn(),
 }))
 
-function renderSolo(name = '2026-1123-1751-2r6z') {
-  return render(
+function solo(name = session) {
+  return (
     <I18nProvider>
       <AntApp>
         <WorkspaceStateProvider>
           <SoloTerminal name={name} />
         </WorkspaceStateProvider>
       </AntApp>
-    </I18nProvider>,
+    </I18nProvider>
   )
+}
+
+function renderSolo(name = session) {
+  return render(solo(name))
+}
+
+function setPhoneLayout() {
+  mocks.layout.size = 'compact'
+  mocks.layout.phone = true
+  mocks.layout.desktop = false
+  mocks.layout.coarse = true
 }
 
 beforeEach(() => {
@@ -153,6 +178,9 @@ beforeEach(() => {
   setSessionProjects({})
   resetInspector()
   mocks.inspectorCollapsed = false
+  mocks.agent = 'antigravity'
+  mocks.antigravityChat = ''
+  mocks.probed = false
   mocks.layout.size = 'large'
   mocks.layout.phone = false
   mocks.layout.desktop = true
@@ -229,10 +257,7 @@ describe('SoloTerminal', () => {
   })
 
   it('uses the mobile session header without desktop inspector on phones', async () => {
-    mocks.layout.size = 'compact'
-    mocks.layout.phone = true
-    mocks.layout.desktop = false
-    mocks.layout.coarse = true
+    setPhoneLayout()
 
     const { container } = renderSolo()
 
@@ -243,9 +268,42 @@ describe('SoloTerminal', () => {
     expect(container.querySelector('.tt-solo-brand')).toBeNull()
     expect(container.querySelector('.tt-statusbar')).toBeNull()
     expect(screen.getByText('Antigravity 仅支持终端视图。')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '更多' }))
+    const menu = within(screen.getByRole('dialog', { name: '更多' }))
+    expect(menu.queryByRole('button', { name: /切换到/ })).toBeNull()
+    fireEvent.click(menu.getByRole('button', { name: '关闭' }))
 
     fireEvent.click(screen.getByRole('button', { name: '收起' }))
     expect(location.hash).toBe('#/home')
+  })
+
+  it.each([
+    ['claude', 'Claude'], ['codex', 'Codex'], ['opencode', 'OpenCode'], ['pi', 'Pi'], ['antigravity', 'Antigravity CLI'],
+  ])('puts %s in the same phone menu position and toggles the displayed view on the first tap', async (kind, name) => {
+    setPhoneLayout()
+    mocks.agent = kind
+    mocks.antigravityChat = kind === 'antigravity' ? 'fixture-chat' : ''
+    const { rerender } = renderSolo()
+
+    const openMenu = () => {
+      fireEvent.click(screen.getByRole('button', { name: '更多' }))
+      return within(screen.getByRole('dialog', { name: '更多' }))
+    }
+    expect(await screen.findByTestId('rendered-chat')).toBeTruthy()
+    const menu = openMenu()
+    const toTerminal = menu.getByRole('button', { name: `${name} 切换到原生终端` })
+    expect(menu.getAllByRole('button')[1]).toBe(toTerminal)
+    expect(menu.queryByRole('button', { name: /^恢复 Codex 会话/ }) !== null).toBe(kind === 'codex')
+
+    fireEvent.click(toTerminal)
+    expect(screen.queryByRole('dialog', { name: '更多' })).toBeNull()
+    expect(screen.queryByTestId('rendered-chat')).toBeNull()
+    mocks.probed = true
+    rerender(solo())
+    expect(screen.queryByTestId('rendered-chat')).toBeNull()
+
+    fireEvent.click(openMenu().getByRole('button', { name: `${name} 切换到 ${name} 对话` }))
+    expect(screen.getByTestId('rendered-chat')).toBeTruthy()
   })
 
   it('omits the Antigravity notice for a different terminal', async () => {
