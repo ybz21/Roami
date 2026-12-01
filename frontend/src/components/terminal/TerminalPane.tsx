@@ -1194,11 +1194,12 @@ export default function TerminalPane(props: {
         )}
         {(isPhone ? terms.filter(name => name === active) : terms).map((termName) => {
           const prompt = startupPrompt(termName)
+          const padding = nativeSessionId(termName) || sessionLayouts[termName]?.backend === 'native' ? 0 : 6
           // 非当前终端不能用 display:none：xterm 会暂停渲染且容器尺寸归零，切换或关闭当前标签时
           // 下一张 WebGL 画布要经过“重新量尺寸 → 清画布 → 重画”，中间会露出 1~2 帧黑屏。
           // visibility:hidden 保留真实尺寸并让后台画布保持就绪；pointerEvents/zIndex 隔离交互与层叠。
           return <div key={termName} style={{
-            position: 'absolute', inset: 0, padding: nativeSessionId(termName) || sessionLayouts[termName]?.backend === 'native' ? 0 : 6,
+            position: 'absolute', inset: 0, paddingTop: padding, paddingInline: padding,
             visibility: termName === active && !curFile ? 'visible' : 'hidden',
             pointerEvents: termName === active && !curFile ? 'auto' : 'none',
             zIndex: termName === active && !curFile ? 1 : 0,

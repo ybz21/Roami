@@ -1,0 +1,10 @@
+.tt-terminal-host > .xterm {
+  height: 100%;
+}
+
+/* Fit uses whole rows. Keep the leftover space above the grid. */
+.tt-terminal-host > .xterm,
+.tt-terminal-host .xterm-accessibility {
+  display: grid;
+  align-content: safe end;
+}
