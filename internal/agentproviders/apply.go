@@ -109,40 +109,16 @@ func (s *Store) apply(ctx context.Context, kind, profileID, revision string, res
 				}
 			}
 		}
-		after, err := config.render(fields)
-		if err != nil {
-			return err
-		}
-		if ctx.Err() != nil {
-			return fmt.Errorf("MODEL_STORE_WRITE_FAILED")
-		}
-		operation, err := newID()
-		if err != nil {
-			return fmt.Errorf("MODEL_STORE_WRITE_FAILED")
-		}
-		journal := applyJournal{ID: operation, Before: config.Documents, After: after.Documents}
-		encoded := jsonValue(journal)
-		backup := filepath.Join(s.root, "backups", operation+".json")
-		if writePrivate(backup, encoded) != nil || writePrivate(filepath.Join(s.root, "pending-apply.json"), encoded) != nil {
-			return fmt.Errorf("MODEL_STORE_WRITE_FAILED")
-		}
-		rollback := func(cause string) error {
-			if err := s.recoverPending(state); err != nil {
+		renderFields := fields
+		if kind == "claude" && !restore {
+			renderFields, err = claudeGatewaySettings(current, config, fields)
+			if err != nil {
 				return err
 			}
-			return fmt.Errorf("%s", cause)
 		}
-		for i, doc := range after.Documents {
-			if digest(doc) == digest(config.Documents[i]) {
-				continue
-			}
-			before, readErr := readDocument(config.Documents[i])
-			if readErr != nil || digest(before) != digest(config.Documents[i]) {
-				return rollback("AGENT_CONFIG_CHANGED")
-			}
-			if writePrivate(doc.Path, doc.Data) != nil {
-				return rollback("AGENT_CONFIG_WRITE_FAILED")
-			}
+		after, err := config.render(renderFields)
+		if err != nil {
+			return err
 		}
 		if restore {
 			current.ActiveID, current.ProfileDigest, current.NativeDigest = "", "", ""
@@ -157,22 +133,60 @@ func (s *Store) apply(ctx context.Context, kind, profileID, revision string, res
 			current.AppliedFields = fields
 			captured, captureErr := after.capture(fields)
 			if captureErr != nil {
-				return rollback("AGENT_CONFIG_INVALID")
+				return captureErr
 			}
 			current.NativeDigest = digest(captured)
 		}
-		previousOperation := state.LastOperation
-		state.LastOperation = operation
-		if err := s.save(state); err != nil {
-			state.LastOperation = previousOperation
-			return rollback("MODEL_STORE_WRITE_FAILED")
+		if err := s.commitNative(ctx, state, config, after); err != nil {
+			return err
 		}
-		_ = os.Remove(filepath.Join(s.root, "pending-apply.json"))
-		s.trimBackups()
 		result, err = makeView(kind, current, after)
 		return err
 	})
 	return result, err
+}
+
+func (s *Store) commitNative(ctx context.Context, state *catalog, before, after nativeConfig) error {
+	if ctx.Err() != nil {
+		return fmt.Errorf("MODEL_STORE_WRITE_FAILED")
+	}
+	operation, err := newID()
+	if err != nil {
+		return fmt.Errorf("MODEL_STORE_WRITE_FAILED")
+	}
+	journal := applyJournal{ID: operation, Before: before.Documents, After: after.Documents}
+	encoded := jsonValue(journal)
+	backup := filepath.Join(s.root, "backups", operation+".json")
+	if writePrivate(backup, encoded) != nil || writePrivate(filepath.Join(s.root, "pending-apply.json"), encoded) != nil {
+		return fmt.Errorf("MODEL_STORE_WRITE_FAILED")
+	}
+	rollback := func(cause string) error {
+		if err := s.recoverPending(state); err != nil {
+			return err
+		}
+		return fmt.Errorf("%s", cause)
+	}
+	for i, doc := range after.Documents {
+		if digest(doc) == digest(before.Documents[i]) {
+			continue
+		}
+		existing, readErr := readDocument(before.Documents[i])
+		if readErr != nil || digest(existing) != digest(before.Documents[i]) {
+			return rollback("AGENT_CONFIG_CHANGED")
+		}
+		if writePrivate(doc.Path, doc.Data) != nil {
+			return rollback("AGENT_CONFIG_WRITE_FAILED")
+		}
+	}
+	previousOperation := state.LastOperation
+	state.LastOperation = operation
+	if err := s.save(state); err != nil {
+		state.LastOperation = previousOperation
+		return rollback("MODEL_STORE_WRITE_FAILED")
+	}
+	_ = os.Remove(filepath.Join(s.root, "pending-apply.json"))
+	s.trimBackups()
+	return nil
 }
 
 func (s *Store) recoverPending(state *catalog) error {

@@ -162,21 +162,18 @@ func (s *CatalogStore) listedModelPrice(config accounting.Configuration, model C
 
 func (s *CatalogStore) writeGatewayDiscovery(w http.ResponseWriter, catalog ModelCatalog, kind string, codex bool, requested string) {
 	if codex {
-		options := s.modelOptions(catalog)
-		if len(options) > 0 && options[0].ID == gatewayDefaultModel {
-			options[0].ID = catalog.identity.defaultName()
-		}
-		httpapi.WriteJSON(w, 200, codexModelCatalog(options))
+		httpapi.WriteJSON(w, 200, codexModelCatalog(s.modelOptions(catalog)))
 		return
 	}
 	hidden := modelcatalog.HiddenGatewayMembers(catalog.Models)
 	names := catalog.gatewayNames()
+	labels := names.modelLabels(catalog, hidden)
 	if kind == "claude" {
 		data := []map[string]string{}
 		for _, model := range catalog.Models {
-			if model.IsEnabled() && !model.HiddenAtGateway(hidden) {
+			if label := labels[model.ID]; label != "" {
 				entry := names.published[model.ID]
-				data = append(data, map[string]string{"id": claudeModelPrefix + entry.ID, "type": "model", "display_name": entry.displayName(model)})
+				data = append(data, map[string]string{"id": claudeModelPrefix + entry.ID, "type": "model", "display_name": label})
 			}
 		}
 		httpapi.WriteJSON(w, 200, map[string]any{"data": data, "has_more": false})
@@ -195,8 +192,12 @@ func (s *CatalogStore) writeGatewayDiscovery(w http.ResponseWriter, catalog Mode
 		sources[source.ID] = source
 	}
 	data := make([]openRouterModel, 0, len(catalog.Models)+1)
-	if (requested == "" || requested == catalog.identity.defaultName()) && catalogProtocol(kind, "openai-completions") && s.defaultModel(catalog) != nil {
-		data = append(data, openRouterModelRecord(catalog.identity.defaultName(), "Roami Default", agentproviders.SourceModelDetail{}, dynamicOpenRouterPrice, endpoints))
+	defaultID := catalog.identity.defaultName()
+	if kind == "codex" || kind == "pi" || kind == "opencode" {
+		defaultID = gatewayDefaultModel
+	}
+	if (requested == "" || requested == defaultID || requested == catalog.identity.defaultName()) && catalogProtocol(kind, "openai-completions") && s.defaultModel(catalog) != nil {
+		data = append(data, openRouterModelRecord(defaultID, "Roami Default", agentproviders.SourceModelDetail{}, dynamicOpenRouterPrice, endpoints))
 	}
 	for _, model := range catalog.Models {
 		if !model.IsEnabled() || model.HiddenAtGateway(hidden) {
@@ -211,7 +212,7 @@ func (s *CatalogStore) writeGatewayDiscovery(w http.ResponseWriter, catalog Mode
 			detail = details[model.Candidates[0]]
 		}
 		price := s.listedModelPrice(config, model, facts[model.ID], sources)
-		data = append(data, openRouterModelRecord(entry.ID, entry.displayName(model), detail, price, endpoints))
+		data = append(data, openRouterModelRecord(entry.ID, labels[model.ID], detail, price, endpoints))
 	}
 	if requested != "" {
 		if len(data) != 1 {

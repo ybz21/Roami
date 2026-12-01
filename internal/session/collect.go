@@ -303,13 +303,15 @@ func appendDormant(sessions []sessionInfo, meta *sessmeta.Store, exclude map[str
 			continue
 		}
 		sessions = append(sessions, sessionInfo{
-			Name:         r.Session,
-			Label:        r.DisplayLabel(),
-			ID:           r.Session,
-			Created:      r.CreatedAt,
-			LastActivity: r.DiedAt,
-			State:        "dormant",
-			Agent:        r.AgentKind,
+			Name:           r.Session,
+			Label:          r.DisplayLabel(),
+			ID:             r.Session,
+			Backend:        r.Backend,
+			HostInstanceID: r.HostInstanceID,
+			Created:        r.CreatedAt,
+			LastActivity:   r.DiedAt,
+			State:          "dormant",
+			Agent:          r.AgentKind,
 			// 能不能接回对话，由那一型自己说了算——别在这里硬判 kind。
 			Resumable: agent.ResumeCommandFor(r.AgentKind, r.AgentUUID) != "",
 			Dir:       r.RecoveryPath,

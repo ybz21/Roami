@@ -1,17 +1,11 @@
 # 安装与部署
 
-ttmux 有 **两种使用模式**，按需取用，也可叠加：
+Roami 可以通过本地 CLI 或 Web 控制台使用。两个入口共享同一组原生 PTY 会话，发布包自带终端宿主 `roami-term` 和内置 Agent 的 Python 运行时。
 
-| 模式 | 场景 | 装什么 | 必需依赖 |
-|------|------|--------|----------|
-| **① 本地 CLI** | 在终端 / 服务器上直接编排并行任务、Agent、蜂群 | `ttmux` 单文件二进制 | `tmux`（Claude Code 按需） |
-| **② 远程控制台** | **远程办公**：手机 / 平板 / 笔记本随地查看·操控（实时终端 + 浏览器镜像） | `roami` 预构建单文件二进制（内嵌前端 + 统一会话核心）+ frp 内网穿透 | 目标机零依赖（`go`、`node`+`npm` 仅从源码构建时才需要；远程暴露用 frp） |
-
-> 模式 ② 跑在你的开发机 / 长期常驻的机器上，模式 ① 是它的底座——**远程控制台本质是 CLI 的网页封装**，
-> 读 = 代理 `ttmux <cmd> --json`，写 = 调对应子命令，行为与 CLI 永远一致。`roami` 二进制已把
-> 前端和 `ttmux` CLI 一并内嵌，目标机无需 go/node/npm（仅从源码构建时才需要）。
->
-> 只在终端用 → 只装 [① CLI](#一本地-cli)。要随地远程控制 → 再加 [② 远程控制台](#二远程控制台) + [frp 远程办公](#四远程办公--frp-内网穿透)。
+| 模式 | 场景 | 安装 |
+|------|------|------|
+| 本地 CLI | 在开发机或服务器上管理会话、项目与 Agent | Roami 发布包，可跳过注册后台服务 |
+| Web 控制台 | 在手机、平板或电脑上操作终端、文件和浏览器 | 同一个 Roami 发布包，可选配 frp |
 
 - [一、本地 CLI](#一本地-cli)
 - [二、远程控制台](#二远程控制台)
@@ -30,7 +24,6 @@ ttmux 有 **两种使用模式**，按需取用，也可叠加：
 
 | 依赖 | 用途 | 没有它会怎样 | 安装 |
 |------|------|--------------|------|
-| `tmux` | CLI / 会话的运行基座 | 会话无法工作（`roami` 集成会话核心，但仍需宿主机装 `tmux`） | `apt install tmux` / `brew install tmux` |
 | Claude Code | `spawn --agent` / 蜂群成员 | 仅 Agent 类任务不可用 | 见 [claude.ai/code](https://claude.ai/code) |
 | `go` ≥ 1.21 | **仅源码构建**：编译 CLI + Web 后端 | 只影响 `start.sh --dev`；预构建二进制无需 | [go.dev/dl](https://go.dev/dl/) |
 | `node` ≥ 18 + `npm` | **仅源码构建**：构建前端 + `chrome` 自动化 | 只影响 `start.sh --dev` / `chrome`；预构建二进制无需 | [nodejs.org](https://nodejs.org/) |
@@ -40,7 +33,7 @@ ttmux 有 **两种使用模式**，按需取用，也可叠加：
 
 ## 一、本地 CLI
 
-安装后的正式 CLI 为 `roami`，会话、浏览器、项目与数据库都从这里访问。安装器为旧 `ttmux`、`chrome`、`roam` 命令保留兼容入口；它们指向同一应用，不再解压第二份会话二进制。
+安装后的 CLI 为 `roami`，会话、浏览器、项目与数据库都从这里访问。
 
 ```bash
 roami session help
@@ -49,12 +42,12 @@ roami project help
 roami db status --json
 ```
 
-源码构建在仓库根目录执行：
+源码构建在仓库根目录执行。将 CLI 和原生终端宿主放在同一目录。
 
 ```bash
+mkdir -p ~/.local/bin
 CGO_ENABLED=0 go build -o ~/.local/bin/roami ./cmd/roami
-ln -sf roami ~/.local/bin/ttmux
-ln -sf roami ~/.local/bin/chrome
+CGO_ENABLED=0 go build -o ~/.local/bin/roami-term ./cmd/roami-term
 mkdir -p ~/.local/share/bash-completion/completions
 roami completion > ~/.local/share/bash-completion/completions/roami
 export PATH="$HOME/.local/bin:$PATH"
@@ -170,7 +163,7 @@ cd Roami
 ./start.sh --dev                   # 从源码构建 CLI/chrome/skills + 前后端，再启动
 ```
 
-`./start.sh --dev` 在 clone 内从源码构建 ttmux CLI + chrome CLI + skills + 前端 + 后端，再运行；`start.sh` 不再调用 `install.sh`。**已构建过产物**后，直接 `./start.sh`（不带 `--dev`）即可跑现有产物。
+`./start.sh --dev` 在 clone 内从源码构建 Roami、原生终端宿主和前端，再运行；`start.sh` 不再调用 `install.sh`。**已构建过产物**后，直接 `./start.sh`（不带 `--dev`）即可跑现有产物。
 
 无论哪种方式，启动后都会打印访问地址：
 
@@ -206,8 +199,8 @@ cd frontend && npm install && npx vite build && cd ..
 
 # 后端编译并运行（flag 覆盖配置；口令来自 config.yaml / 首次运行界面设置）
 go build -o backend/ttmux-web ./cmd/roami
-TTMUX_BIN=../ttmux \
-  ./ttmux-web -addr 127.0.0.1:13579 -web ../frontend/dist
+go build -o backend/roami-term ./cmd/roami-term
+backend/ttmux-web -addr 127.0.0.1:13579 -web frontend/dist
 ```
 
 ### 开发模式（前后端分离热更新）
@@ -233,7 +226,6 @@ cd frontend && npm run dev                        # 前端 :5173（代理 /api �
 | `web.bind` / `ROAMI_WEB_BIND`（旧：`TTMUX_WEB_BIND`） | `0.0.0.0:13579` | 监听地址。`0.0.0.0` = 局域网可达；`127.0.0.1` = 仅本机。 |
 | `web.tls` | `true` | 是否启用自签 HTTPS（手机经局域网用麦克风/剪贴板需安全上下文）。 |
 | `web.tls_san` | `[]` | 自签证书追加的 SAN 列表。 |
-| `TTMUX_BIN` | `start.sh` 设为仓库内 `./ttmux` | 后端调用的 ttmux 路径。 |
 | `web.two_fa` / `ROAMI_WEB_2FA`（旧：`TTMUX_WEB_2FA`） | 关闭 | 设为 `off/0/false/no` 让初始 TOTP 种子失效；两步验证也可在控制台「系统配置」里开关。 |
 | `web.totp_secret` / `ROAMI_WEB_TOTP_SECRET`（旧：`TTMUX_WEB_TOTP_SECRET`） | 空 | 两步验证密钥初始种子（base32）；启用后状态以 `totp.json` 为准。 |
 | `web.lock_after` / `ROAMI_WEB_LOCK_AFTER`（旧：`TTMUX_WEB_LOCK_AFTER`） | `10` | 连续登录失败多少次后锁定。 |
@@ -376,7 +368,7 @@ bindPort = 13579        # 映射到本机
 
 ### 浏览器自动化 —— `chrome`（独立 CLI）
 
-`chrome` 是 ttmux 家族里**独立的浏览器自动化 CLI**（不是 `ttmux` 子命令），引擎是 **Playwright over CDP**。它 `connectOverCDP` 接的就是上面那台全局 Chrome（`TTMUX_CHROME_CDP`），所以**自动化能在 Web「浏览器」标签里实时围观**；没起 web 后端时，本命令也会按同一套 flag 自己拉起 Chrome。
+`roami chrome` 的浏览器自动化引擎是 **Playwright over CDP**。它 `connectOverCDP` 接的就是上面那台全局 Chrome（`TTMUX_CHROME_CDP`），所以**自动化能在 Web「浏览器」标签里实时围观**；没起 web 后端时，本命令也会按同一套 flag 自己拉起 Chrome。
 
 依赖 `node` + `npm`，`install.sh` 会随 `chrome` 一起 `npm i playwright-core`（`connectOverCDP` 复用已开的 Chrome，**不下载 Playwright 自带浏览器**，很轻）。手动或重装：
 
@@ -410,7 +402,7 @@ roami chrome help                         # 全部动词与选项
 ```bash
 systemctl --user disable --now roami           # 停并停用服务（系统级用 sudo systemctl …）
 rm -f ~/.config/systemd/user/roami.service     # 移除服务单元
-rm -f ~/.local/bin/roami ~/.local/bin/ttmux    # 二进制（roami + 若单独装过的 ttmux）
+rm -f ~/.local/bin/roami ~/.local/bin/roami-term # Roami 的命令入口
 rm -rf ~/.roami                                # 配置 + 数据 + 蜂群 meta.db（现全在一个目录下）
 ```
 
@@ -422,11 +414,9 @@ rm -rf ~/.roami                                # 配置 + 数据 + 蜂群 meta.d
 
 | 现象 | 排查 |
 |------|------|
-| `command not found: ttmux` | `~/.local/bin` 不在 `PATH`，按[一、本地 CLI](#一本地-cli) 追加；或把 `~/.local/bin/roami` 软链出来。 |
 | `command not found: roami` | `~/.local/bin` 不在 `PATH`，追加 `export PATH="$HOME/.local/bin:$PATH"`。 |
+| 原生终端宿主不可用 | 检查 `roami` 旁边是否有可执行的 `roami-term`。发布包缺文件时重新运行安装器。 |
 | 装 `roami` 报缺 go/node | 预构建二进制**无需**任何运行时依赖；只有从源码构建（`./start.sh --dev` / `ROAMI_FROM_SOURCE=1`）才需要 go+node，直接用一键脚本下载二进制即可。 |
-| 启动报「需要先安装 tmux」 | 装 `tmux`（`roami` 集成会话核心，但会话仍需宿主机的 `tmux`）。 |
-| 后端日志「找不到 ttmux」 | `TTMUX_BIN` 没指对，或 ttmux 不在 PATH。新版本会话能力已编入 Roami；重新运行安装器刷新兼容入口，源码开发在根目录构建 `./cmd/roami`。 |
 | 端口被占用 / 想换端口 | 改 `~/.roami/config.yaml` 的 `web.bind`，或停掉旧进程（`systemctl --user restart roami` / `./start.sh stop`）。 |
 | 前端是「内嵌回退页」很简陋 | 源码运行时说明没构建 React，跑 `./start.sh --dev`；预构建 `roami` 已内嵌前端，不会出现。 |
 | 浏览器标签连不上 | 确认装了 `google-chrome`；检查 `TTMUX_CHROME_CDP` 指向的端口。 |

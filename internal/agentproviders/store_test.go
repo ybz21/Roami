@@ -346,7 +346,7 @@ func TestClaudeGatewayKeepsPickerSelectionAcrossLaunchesAndRestoresDefaults(t *t
 	store, home := isolatedProviderStore(t)
 	ctx := context.Background()
 	path := filepath.Join(home, ".claude", "settings.json")
-	original := []byte(`{"env":{"ANTHROPIC_MODEL":"old","ANTHROPIC_DEFAULT_MODEL":"old-default","ANTHROPIC_DEFAULT_FABLE_MODEL":"old-fable"}}`)
+	original := []byte(`{"availableModels":["sonnet"],"env":{"ANTHROPIC_MODEL":"old","ANTHROPIC_DEFAULT_MODEL":"old-default","ANTHROPIC_DEFAULT_FABLE_MODEL":"old-fable"}}`)
 	if err := writePrivate(path, original); err != nil {
 		t.Fatal(err)
 	}
@@ -357,14 +357,28 @@ func TestClaudeGatewayKeepsPickerSelectionAcrossLaunchesAndRestoresDefaults(t *t
 		t.Fatal(err)
 	}
 	before, _ := store.View(ctx, "claude")
-	applied, err := store.Apply(ctx, "claude", profile.ID, before.Revision)
+	legacy, err := store.Apply(ctx, "claude", profile.ID, before.Revision)
+	if err != nil || legacy.ActiveID != profile.ID || legacy.Profiles[0].Applied {
+		t.Fatalf("legacy gateway setup must be eligible for reapply: %+v, %v", legacy, err)
+	}
+	input.Model = "roami-claude/roami.gateway/local/work/gateway/source/work/fixture"
+	if _, err := store.Save(ctx, "claude", profile.ID, input); err != nil {
+		t.Fatal(err)
+	}
+	applied, err := store.Apply(ctx, "claude", profile.ID, legacy.Revision)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !applied.Profiles[0].Applied {
+		t.Fatal("the updated gateway setup is not marked applied")
 	}
 	config, _ := loadNative(ctx, "claude")
 	values, _ := config.Documents[0].values()
 	if textAt(values, "env", "ANTHROPIC_MODEL") != "" || textAt(values, "env", "ANTHROPIC_DEFAULT_MODEL") != input.Model {
 		t.Fatal("gateway overrides the model chosen in Claude's picker")
+	}
+	if string(valueAt(values, []string{"availableModels"})) != `["roami"]` || textAt(values, "env", "ANTHROPIC_DEFAULT_FABLE_MODEL") != "" {
+		t.Fatal("gateway should show the discovered routes without family duplicates")
 	}
 	updated, err := config.render([]field{{Document: "settings", Path: []string{"model"}, Value: jsonValue("roami-claude/another")}})
 	if err != nil {
@@ -373,7 +387,16 @@ func TestClaudeGatewayKeepsPickerSelectionAcrossLaunchesAndRestoresDefaults(t *t
 	if updated.current("claude").Model != "roami-claude/another" {
 		t.Fatal("next launch ignores Claude's saved selection")
 	}
-	if _, err := store.Restore(ctx, "claude", applied.Revision); err != nil {
+	official, err := store.UseOfficial(ctx, "claude", applied.Revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config, _ = loadNative(ctx, "claude")
+	values, _ = config.Documents[0].values()
+	if string(valueAt(values, []string{"availableModels"})) != `["sonnet"]` {
+		t.Fatal("switching away from the gateway did not restore the original allowlist")
+	}
+	if _, err := store.Restore(ctx, "claude", official.Revision); err != nil {
 		t.Fatal(err)
 	}
 	restored, _ := loadNative(ctx, "claude")
@@ -414,6 +437,54 @@ func TestCodexGatewayUsesRemoteCatalogAndRestoresLocalCatalog(t *testing.T) {
 	values, _ = config.Documents[0].values()
 	if textAt(values, "model_catalog_json") != "/original/models.json" {
 		t.Fatal("original local catalog was not restored")
+	}
+}
+
+func TestGatewayModelRefreshPreservesNativeSelectionAndProviderEdits(t *testing.T) {
+	ctx := context.Background()
+	store, home := isolatedProviderStore(t)
+	input := modelInput("pi")
+	input.Name = "Roami Gateway"
+	input.Models = []ModelOption{{ID: input.Model, Name: "work/main"}, {ID: "chosen", Name: "work/chosen"}}
+	profile, err := store.Save(ctx, "pi", "", input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, _ := store.View(ctx, "pi")
+	if _, err := store.Apply(ctx, "pi", profile.ID, before.Revision); err != nil {
+		t.Fatal(err)
+	}
+	config, _ := loadNative(ctx, "pi")
+	update, err := config.render([]field{{Document: "settings", Path: []string{"defaultModel"}, Value: jsonValue("chosen")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writePrivate(update.Documents[0].Path, update.Documents[0].Data); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := append(input.Models, ModelOption{ID: "new", Name: "work/new"})
+	if err := store.RefreshGatewayModels(ctx, input.BaseURL, snapshot); err != nil {
+		t.Fatal(err)
+	}
+	view, _ := store.View(ctx, "pi")
+	if view.Current.Model != "chosen" || !view.Changed || len(view.Profiles[0].Models) != 3 {
+		t.Fatalf("refresh did not preserve the changed native default: %+v", view)
+	}
+	config, _ = loadNative(ctx, "pi")
+	update, err = config.render([]field{{Document: "models", Path: []string{"providers", providerID(Profile{ID: profile.ID}), "name"}, Value: jsonValue("Edited by user")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(home, ".pi", "agent", "models.json")
+	if err := writePrivate(path, update.Documents[1].Data); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RefreshGatewayModels(ctx, input.BaseURL, input.Models); err != nil {
+		t.Fatal(err)
+	}
+	native, _ := os.ReadFile(path)
+	if !bytes.Equal(native, update.Documents[1].Data) {
+		t.Fatal("refresh overwrote an edited provider")
 	}
 }
 

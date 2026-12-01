@@ -17,12 +17,13 @@ func (s *CatalogStore) modelOptions(catalog ModelCatalog) []agentproviders.Model
 	}
 	hidden := modelcatalog.HiddenGatewayMembers(catalog.Models)
 	names := catalog.gatewayNames()
+	labels := names.modelLabels(catalog, hidden)
 	for _, model := range catalog.Models {
 		if !model.IsEnabled() || model.HiddenAtGateway(hidden) {
 			continue
 		}
 		entry := names.published[model.ID]
-		models = append(models, agentproviders.ModelOption{ID: entry.ID, Name: entry.displayName(model)})
+		models = append(models, agentproviders.ModelOption{ID: entry.ID, Name: labels[model.ID]})
 	}
 	return models
 }

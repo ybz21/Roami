@@ -36,7 +36,7 @@ func (opencode) ResumeCommand(string) string        { return "" }
 func (opencode) DetectConversationID(string) string { return "" }
 func (opencode) ConversationDir(string) string      { return "" }
 
-func (opencode) InstallPackage() Package { return Package{Name: "opencode-ai"} }
+func (opencode) InstallPackage() Package { return Package{Name: "@opencode/cli"} }
 func (opencode) ModelConfiguration()     {}
 
 func (opencode) PromptFlag() string { return "--prompt" }

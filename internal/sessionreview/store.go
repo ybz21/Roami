@@ -13,7 +13,7 @@ import (
 	"github.com/ybz21/Roami/internal/tmuxruntime"
 )
 
-const MaxRounds = 3
+const MaxRounds = 10
 
 var ErrReviewNotAtLimit = errors.New("the review round limit is no longer current")
 

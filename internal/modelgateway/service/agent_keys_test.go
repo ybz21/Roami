@@ -79,7 +79,7 @@ func TestAgentKeyRotationNativeConfigAndImmutableBilling(t *testing.T) {
 		t.Fatal("display name changed the routed model ID")
 	}
 	models := nativeConfig["providers"].(map[string]any)[provider].(map[string]any)["models"].(map[string]any)
-	if models[modelID].(map[string]any)["name"] != "Coding" {
+	if models[modelID].(map[string]any)["name"] != "work/fixture" {
 		t.Fatal("gateway display name lost during apply or key rotation")
 	}
 	if !strings.Contains(string(native), key) || strings.Contains(string(native), "upstream-secret") {

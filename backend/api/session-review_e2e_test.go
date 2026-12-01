@@ -231,7 +231,7 @@ func TestSessionReviewIsolatedE2E(t *testing.T) {
 	for _, endpoint := range []sessionreview.Endpoint{pair.Author, pair.Reviewer} {
 		handler.Live.set(endpoint.Session, liveSnap{Agent: endpoint.Agent, At: time.Now()})
 	}
-	queue := func(file, to, prompt string) {
+	send := func(file, to, prompt, want string) {
 		t.Helper()
 		_ = os.Remove(file + ".result")
 		content, _ := json.Marshal([]string{to, prompt})
@@ -241,7 +241,11 @@ func TestSessionReviewIsolatedE2E(t *testing.T) {
 		if err := os.Rename(file+".send.tmp", file+".send"); err != nil {
 			t.Fatal(err)
 		}
-		await(file+".result", "sent")
+		await(file+".result", want)
+	}
+	queue := func(file, to, prompt string) {
+		t.Helper()
+		send(file, to, prompt, "sent")
 	}
 	drive := func(phase string) sessionreview.Pair {
 		t.Helper()
@@ -290,48 +294,69 @@ func TestSessionReviewIsolatedE2E(t *testing.T) {
 	for _, elapsed := range []time.Duration{reviewIdleWindow, reviewIdleWindow + time.Second} {
 		handler.driveSessionReviews(sessions, authors, nil, probes, now.Add(elapsed))
 	}
-	for round := 2; round <= 1+sessionreview.MaxRounds; round++ {
-		summary := fmt.Sprintf("workspace content %d", round)
-		if round > 2 {
-			if err := os.WriteFile(path, []byte(summary), 0600); err != nil {
-				t.Fatal(err)
-			}
-			queue(authorFile, pair.Reviewer.Session, "[review.request] "+summary)
-		}
-		request := drive("reviewing")
-		version := request.Rounds[round-1].Version
-		await(reviewerFile+".received", fmt.Sprintf("[review.request] r%d rev=%s", round, version))
-		await(store.SnapshotPath(pair.Author.Session, round), summary)
-		queue(reviewerFile, pair.Author.Session, fmt.Sprintf("[review.changes_requested] r%d rev=%s Finding %d", round, version, round))
-		want := "changes"
-		if round == 1+sessionreview.MaxRounds {
-			want = "limit"
-		}
-		drive(want)
-		await(authorFile+".received", fmt.Sprintf("Finding %d", round))
-	}
 	engine := gin.New()
 	engine.GET("/sessions/:name/review/history", handler.SessionReviewHistory)
 	engine.POST("/sessions/:name/review/continue", handler.ContinueSessionReview)
-	history := httptest.NewRecorder()
-	engine.ServeHTTP(history, httptest.NewRequest(http.MethodGet, "/sessions/"+pair.Reviewer.Session+"/review/history", nil))
-	if history.Code != http.StatusOK || !strings.Contains(history.Body.String(), "Analysis verified") || !strings.Contains(history.Body.String(), "Finding 4") {
-		t.Fatalf("review history: %d %s", history.Code, history.Body)
-	}
-	for _, want := range []int{http.StatusNoContent, http.StatusConflict} {
-		body := strings.NewReader(`{"round":4}`)
+	continueReview := func(session string, round, want int) {
+		t.Helper()
+		body := strings.NewReader(fmt.Sprintf(`{"round":%d}`, round))
 		response := httptest.NewRecorder()
-		engine.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/sessions/"+pair.Author.Session+"/review/continue", body))
+		engine.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/sessions/"+session+"/review/continue", body))
 		if response.Code != want {
-			t.Fatalf("continue review: %d %s", response.Code, response.Body)
+			t.Fatalf("continue review from round %d: want %d, got %d %s", round, want, response.Code, response.Body)
 		}
 	}
-	if err := os.WriteFile(path, []byte("resumed version"), 0600); err != nil {
-		t.Fatal(err)
+	const batchSize = 10
+	for batch, session := range []string{pair.Author.Session, pair.Reviewer.Session} {
+		batchStart := 1 + batch*batchSize
+		lastRound := batchStart + batchSize
+		for round := batchStart + 1; round <= lastRound; round++ {
+			summary := fmt.Sprintf("workspace content %d", round)
+			if round > 2 {
+				if err := os.WriteFile(path, []byte(summary), 0600); err != nil {
+					t.Fatal(err)
+				}
+				queue(authorFile, pair.Reviewer.Session, "[review.request] "+summary)
+			}
+			request := drive("reviewing")
+			version := request.Rounds[round-1].Version
+			await(reviewerFile+".received", fmt.Sprintf("[review.request] r%d rev=%s", round, version))
+			await(store.SnapshotPath(pair.Author.Session, round), summary)
+			queue(reviewerFile, pair.Author.Session, fmt.Sprintf("[review.changes_requested] r%d rev=%s Finding %d", round, version, round))
+			want := "changes"
+			if round == lastRound {
+				want = "limit"
+			}
+			drive(want)
+			await(authorFile+".received", fmt.Sprintf("Finding %d", round))
+		}
+		await(authorFile+".received", fmt.Sprintf("Finding %d\n\nReview is paused", lastRound))
+		if err := os.WriteFile(path, []byte(fmt.Sprintf("unsubmitted workspace content %d", lastRound+1)), 0600); err != nil {
+			t.Fatal(err)
+		}
+		send(authorFile, pair.Reviewer.Session, "[review.request] Review beyond the limit", "this review is not accepting a new revision")
+		paused := drive("limit")
+		if paused.AutoQueue() || paused.Pending != nil || len(paused.Rounds) != lastRound {
+			t.Fatalf("paused review accepted another round: %+v", paused)
+		}
+		continueReview(session, batchStart, http.StatusConflict)
+		continueReview(session, lastRound, http.StatusNoContent)
+		continueReview(session, lastRound, http.StatusConflict)
+		t.Logf("Paused after round %d and continued only after user confirmation", lastRound)
 	}
-	queue(authorFile, pair.Reviewer.Session, "[review.request] Resumed review")
+	history := httptest.NewRecorder()
+	engine.ServeHTTP(history, httptest.NewRequest(http.MethodGet, "/sessions/"+pair.Reviewer.Session+"/review/history", nil))
+	lastRound := 1 + 2*batchSize
+	if history.Code != http.StatusOK || !strings.Contains(history.Body.String(), "Analysis verified") || !strings.Contains(history.Body.String(), fmt.Sprintf("Finding %d", lastRound)) {
+		t.Fatalf("review history: %d %s", history.Code, history.Body)
+	}
+	now = time.Now().Add(reviewProbeInterval)
+	for _, elapsed := range []time.Duration{0, reviewIdleWindow, reviewIdleWindow + time.Second} {
+		handler.driveSessionReviews(sessions, authors, nil, probes, now.Add(elapsed))
+	}
 	resumed := drive("reviewing")
-	queue(reviewerFile, pair.Author.Session, fmt.Sprintf("[review.approved] r5 rev=%s Resumed version verified", resumed.Rounds[4].Version))
+	await(reviewerFile+".received", fmt.Sprintf("[review.request] r%d rev=%s", lastRound+1, resumed.Rounds[lastRound].Version))
+	queue(reviewerFile, pair.Author.Session, fmt.Sprintf("[review.approved] r%d rev=%s Resumed version verified", lastRound+1, resumed.Rounds[lastRound].Version))
 	status(drive("approved"), time.Now(), "approved")
 	t.Log("Review request, findings, continuation and approval delivered through native panes")
 }

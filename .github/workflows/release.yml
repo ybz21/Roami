@@ -59,11 +59,6 @@ jobs:
           test "$(go env GOOS)-$(go env GOARCH)" = '${{ matrix.target }}'
           bash scripts/build/build-roami.sh
           bash scripts/build/build-agent-bundle.sh
-      - name: Install session substrate
-        run: |
-          if ! command -v tmux >/dev/null; then
-            if command -v brew >/dev/null; then brew install tmux; else sudo apt-get update && sudo apt-get install -y tmux; fi
-          fi
       - name: Install and exercise the published package
         env:
           ROAMI_TEST_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || github.sha }}

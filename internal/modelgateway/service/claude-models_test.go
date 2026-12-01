@@ -26,6 +26,8 @@ func TestClaudeDiscoveryAndDefaultFollowSavedMainAcrossSources(t *testing.T) {
 	s := h.Catalog
 	second := s.value.Sources[0]
 	second.ID, second.Name = "other", "Other"
+	otherKey := "other"
+	second.SourceKey = &otherKey
 	s.value.Sources = append(s.value.Sources, second)
 	s.value.Models = append(s.value.Models, CatalogModel{ID: "another-model", Name: "Another", Protocol: second.Protocol, Strategy: "fixed", Candidates: []ModelCandidate{{second.ID, "second"}}})
 	main := func(id string) {
@@ -41,12 +43,18 @@ func TestClaudeDiscoveryAndDefaultFollowSavedMainAcrossSources(t *testing.T) {
 	}
 	raw, _ := os.ReadFile(filepath.Join(os.Getenv("CLAUDE_CONFIG_DIR"), "settings.json"))
 	var settings struct {
-		Model string
-		Env   map[string]string
+		Model           string
+		Env             map[string]string
+		AvailableModels []string
 	}
 	_ = json.Unmarshal(raw, &settings)
-	if settings.Model != gatewayDefaultModel || settings.Env["ANTHROPIC_DEFAULT_MODEL"] != gatewayDefaultModel || settings.Env["ANTHROPIC_MODEL"] != "" || settings.Env["ANTHROPIC_DEFAULT_FABLE_MODEL"] != gatewayDefaultModel {
-		t.Fatal("default selection is pinned or aliases escape the gateway")
+	if settings.Model != "" || settings.Env["ANTHROPIC_DEFAULT_MODEL"] != gatewayDefaultModel || settings.Env["ANTHROPIC_MODEL"] != "" || !slices.Equal(settings.AvailableModels, []string{"roami"}) {
+		t.Fatal("Claude's Default option does not follow the gateway")
+	}
+	for _, family := range []string{"OPUS", "SONNET", "FABLE", "HAIKU"} {
+		if settings.Env["ANTHROPIC_DEFAULT_"+family+"_MODEL"] != "" {
+			t.Fatalf("duplicate %s row remains configured", family)
+		}
 	}
 	request := func(kind, method, path, body string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
@@ -56,26 +64,33 @@ func TestClaudeDiscoveryAndDefaultFollowSavedMainAcrossSources(t *testing.T) {
 		return w
 	}
 	listed := request("claude", "GET", "/v1/models?limit=1000", "")
-	var list struct{ Data []struct{ ID string } }
+	var list struct {
+		Data []struct {
+			ID          string
+			DisplayName string `json:"display_name"`
+		}
+	}
 	_ = json.Unmarshal(listed.Body.Bytes(), &list)
 	if listed.Code != 200 || len(list.Data) != 2 {
 		t.Fatalf("missing gateway models: %s", listed.Body)
 	}
-	for _, row := range list.Data {
-		if !strings.HasPrefix(row.ID, claudeModelPrefix) {
-			t.Fatalf("Claude filters %s from discovery", row.ID)
+	catalog := s.view(context.Background())
+	for index, route := range []string{"coding-main", "another-model"} {
+		row := list.Data[index]
+		wantName := []string{"work/fixture", "other/second"}[index]
+		if row.DisplayName != wantName || row.DisplayName != catalog.PublishedModelNames[route] || row.ID != claudeModelPrefix+catalog.PublishedModelIDs[route] {
+			t.Fatalf("Claude discovery and catalog differ for %s: %+v", route, row)
 		}
 	}
 	payload := func(id string) string {
 		return `{"model":"` + id + `","max_tokens":16,"messages":[{"role":"user","content":"hi"}]}`
 	}
-	for _, id := range []string{gatewayDefaultModel, gatewayDefaultModel + "[1m]", claudeModelPrefix + "another-model", claudeModelPrefix + "another-model[1m]", "coding-main"} {
+	for id, want := range map[string]string{
+		gatewayDefaultModel: "fixture", gatewayDefaultModel + "[1m]": "fixture", "coding-main": "fixture",
+		list.Data[1].ID: "second", list.Data[1].ID + "[1m]": "second", claudeModelPrefix + "another-model": "second",
+	} {
 		got = ""
 		w := request("claude", "POST", "/v1/messages", payload(id))
-		want := "fixture"
-		if strings.Contains(id, "another-model") {
-			want = "second"
-		}
 		if w.Code != 200 || got != want || !strings.Contains(w.Body.String(), `"model":"`+id+`"`) {
 			t.Fatalf("route %s: %d %s upstream=%s", id, w.Code, w.Body, got)
 		}
@@ -94,6 +109,25 @@ func TestClaudeDiscoveryAndDefaultFollowSavedMainAcrossSources(t *testing.T) {
 	}
 	if w := request("codex", "GET", "/v1/models", ""); strings.Contains(w.Body.String(), claudeModelPrefix) {
 		t.Fatal("Claude discovery aliases leaked into other clients")
+	}
+}
+
+func TestClaudeLabelsDistinguishRoutesSharingTheSameUpstream(t *testing.T) {
+	h := catalogHandler(t, "https://upstream.example/v1", "openai-completions")
+	c := h.Catalog.snapshot()
+	source := c.Sources[0]
+	model := c.Models[0]
+	duplicate := model
+	duplicate.ID = "another-route"
+	pool := CatalogModel{ID: "pool", Name: "Coding Pool", GatewayAlias: "coding-pool", Aggregate: true, Strategy: "order", Protocol: source.Protocol, Candidates: model.Candidates}
+	failover := CatalogModel{ID: "backup", Name: "Backups", GatewayAlias: "coding-backup", Strategy: "failover", Protocol: source.Protocol, Candidates: []ModelCandidate{{source.ID, "fixture"}, {source.ID, "backup"}}}
+	c.Models = append(c.Models, duplicate, pool, failover)
+	names := c.gatewayNames().modelLabels(c, nil)
+	if a, b := names[model.ID], names[duplicate.ID]; a == b || !strings.HasPrefix(a, "work/fixture · ") || !strings.HasPrefix(b, "work/fixture · ") {
+		t.Fatalf("routes sharing the upstream do not have distinct source-qualified labels: %q, %q", a, b)
+	}
+	if names[pool.ID] != "coding-pool" || names[failover.ID] != "coding-backup" {
+		t.Fatalf("route labels do not reflect their configured aliases: %v", names)
 	}
 }
 

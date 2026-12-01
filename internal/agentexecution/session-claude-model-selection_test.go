@@ -216,15 +216,16 @@ func TestClaudeSessionModelProofOnlyAcceptsBoundLocalSelection(t *testing.T) {
 
 func TestClaudePickerRequiresAnExactGatewayLabelAndSessionOnlyAction(t *testing.T) {
 	gateway := claudeGatewayCatalog{
-		Models:            []catalog.CatalogModel{{ID: "route", Name: "openrouter/free"}, {ID: "other", Name: "openrouter/free-plus"}},
-		QualifiedModelIDs: map[string]string{"route": "source/openrouter/free"},
-		PublishedModelIDs: map[string]string{"route": "roami.gateway/rack-a/node-a/inference/source/openrouter/free"},
+		Models:              []catalog.CatalogModel{{ID: "route", Name: "Free"}, {ID: "other", Name: "Free"}},
+		QualifiedModelIDs:   map[string]string{"route": "source/openrouter/free"},
+		PublishedModelIDs:   map[string]string{"route": "roami.gateway/rack-a/node-a/inference/source/openrouter/free"},
+		PublishedModelNames: map[string]string{"route": "openrouter/free", "other": "openrouter/free-plus"},
 	}
 	want := claudePickerModel{Display: "openrouter/free", NativeID: "roami-claude/roami.gateway/rack-a/node-a/inference/source/openrouter/free"}
 	if got := claudePickerModels(gateway)["route"]; got != want {
 		t.Fatalf("target = %v", got)
 	}
-	gateway.Models[1].Name = want.Display
+	gateway.PublishedModelNames = nil
 	if _, exists := claudePickerModels(gateway)["route"]; exists {
 		t.Fatal("ambiguous display label accepted")
 	}

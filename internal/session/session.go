@@ -24,11 +24,13 @@ type sessionInfo struct {
 	// 由 session_created + session_id 现算派生，与 TmuxID 一一对应。
 	ID string `json:"id,omitempty"`
 	// TmuxID 原始 #{session_id}（$142）：内部键（meta.db 主键、session-homes 的键）。
-	TmuxID       string `json:"tmux_id,omitempty"`
-	Windows      int    `json:"windows"`
-	Created      string `json:"created"`
-	Attached     int    `json:"attached"`
-	LastActivity string `json:"last_activity"`
+	TmuxID         string `json:"tmux_id,omitempty"`
+	Backend        string `json:"backend,omitempty"`
+	HostInstanceID string `json:"hostInstanceId,omitempty"`
+	Windows        int    `json:"windows"`
+	Created        string `json:"created"`
+	Attached       int    `json:"attached"`
+	LastActivity   string `json:"last_activity"`
 	// State 是会话的「在」与「活」：live = tmux 里真的有；dormant = 台账里还认得它，
 	// 机器重启带走了 tmux 那一半，点开即恢复。前端据此渲染，也据此决定标签留不留。
 	State string `json:"state,omitempty"`

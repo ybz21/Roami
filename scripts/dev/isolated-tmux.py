@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bind development commands to a recorded, private tmux server."""
+"""Bind development commands to a private Roami instance."""
 
 import fcntl
 import hashlib
@@ -166,6 +166,27 @@ def main():
     )
     with (root / "tmux-instance.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        native_marker = root / "native-instance"
+        if os.environ.get("ROAMI_TEST_NATIVE_ONLY") == "1" or native_marker.exists():
+            if manifest.exists() or socket.exists():
+                raise ValueError("A legacy test instance already owns this directory")
+            if native_marker.exists():
+                if native_marker.read_text() != str(root):
+                    raise ValueError("Native instance marker does not match this directory")
+            elif stopping or verifying:
+                raise ValueError("No recorded native test instance")
+            else:
+                native_marker.write_text(str(root))
+                native_marker.chmod(0o600)
+            if stopping:
+                stop_term_hosts(root)
+                print("Stopped recorded native test instance: " + str(root))
+                return
+            if verifying:
+                print("Verified recorded native test instance: " + str(root))
+                return
+            fcntl.flock(lock, fcntl.LOCK_UN)
+            os.execvpe(sys.argv[2], sys.argv[2:], env)
         if manifest.exists():
             state = json.loads(manifest.read_text())
             if state["root"] != str(root) or state["socket"] != str(socket):

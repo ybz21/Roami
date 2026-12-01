@@ -148,18 +148,13 @@ func (s *CatalogStore) view(ctx context.Context) ModelCatalog {
 	hidden := modelcatalog.HiddenGatewayMembers(v.Models)
 	names := v.gatewayNames()
 	v.QualifiedModelIDs = names.qualified
-	modelsByID := make(map[string]CatalogModel, len(v.Models))
 	for i, model := range v.Models {
 		v.Models[i].GatewayHidden = model.HiddenAtGateway(hidden)
-		modelsByID[model.ID] = v.Models[i]
 	}
 	v.PublishedModelIDs = make(map[string]string, len(names.published))
-	v.PublishedModelNames = make(map[string]string, len(names.published))
+	v.PublishedModelNames = names.modelLabels(v, hidden)
 	for id, route := range names.published {
 		v.PublishedModelIDs[id] = route.ID
-		if model, ok := modelsByID[id]; ok {
-			v.PublishedModelNames[id] = route.displayName(model)
-		}
 	}
 	v.CanRestoreRoami = s.value.RolesBackup != nil
 	v.RoamiModels = map[string]string{}

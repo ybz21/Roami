@@ -167,7 +167,9 @@ func (h *Handler) catalogManagement(w http.ResponseWriter, r *http.Request) bool
 		if input.Kind == "claude" {
 			authMode = "bearer"
 		}
-		published := s.value.gatewayNames().published[model.ID]
+		names := s.value.gatewayNames()
+		published := names.published[model.ID]
+		label := names.modelLabels(s.value, modelcatalog.HiddenGatewayMembers(s.value.Models))[model.ID]
 		selectedModel := published.ID
 		if input.Kind == "claude" {
 			selectedModel = claudeModelPrefix + selectedModel
@@ -179,7 +181,7 @@ func (h *Handler) catalogManagement(w http.ResponseWriter, r *http.Request) bool
 		if input.Kind == "pi" || input.Kind == "opencode" {
 			options = s.modelOptions(s.value)
 		}
-		profile, e := s.agents.Save(r.Context(), input.Kind, profileID, agentproviders.ProfileInput{Name: "Roami Gateway", BaseURL: base, Model: selectedModel, ModelName: published.displayName(*model), Protocol: protocol, AuthMode: authMode, APIKey: &key, Models: options})
+		profile, e := s.agents.Save(r.Context(), input.Kind, profileID, agentproviders.ProfileInput{Name: "Roami Gateway", BaseURL: base, Model: selectedModel, ModelName: label, Protocol: protocol, AuthMode: authMode, APIKey: &key, Models: options})
 		if e != nil {
 			err = e
 			break

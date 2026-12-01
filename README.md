@@ -57,8 +57,8 @@ your own Linux or macOS machines.
 
 ### 1. Install on your development machine
 
-Supported release bundles: **Linux and macOS, x86-64 and ARM64**. Install `tmux`
-on the host first, then run:
+Release bundles support **Linux and macOS, x86-64 and ARM64**. They include the
+native terminal host `roami-term`. Install Roami with the following command.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/ybz21/Roami/main/install.sh | bash
@@ -72,7 +72,6 @@ assistant. Optional features have their own requirements:
 
 | Feature | On the development machine |
 |---|---|
-| Persistent terminals and agent sessions | `tmux` |
 | Professional coding agents | The relevant CLI, its login, and provider access |
 | Browser mirror and automation | Chrome and Node |
 | Android device mirror | ADB and a connected, authorized Android device |
@@ -133,7 +132,8 @@ original terminal available when you need the CLI's full interface.
 ![Current Projects page](docs/screenshots/current/projects.en.webp)
 
 For larger jobs, swarms provide members, dependencies, a shared board, and a
-message feed. The underlying sessions remain real tmux sessions on the host.
+message feed. The native terminal host keeps those sessions alive independently
+of the web server.
 
 ### Capabilities: agents, tools, and a market
 

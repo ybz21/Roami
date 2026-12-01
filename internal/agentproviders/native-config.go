@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/ybz21/Roami/internal/agentinventory"
+	modelcatalog "github.com/ybz21/Roami/internal/modelgateway/catalog"
 )
 
 const maxFileSize = 1 << 20
@@ -393,14 +394,22 @@ func profileFields(kind string, profile Profile, major int) ([]field, error) {
 		fields = append(fields, field{Document: doc, Path: path, Value: raw})
 	}
 	provider := providerID(profile)
-	modelName := profile.ModelName
-	if modelName == "" {
-		modelName = profile.Model
-	}
 	switch kind {
 	case "claude":
-		add("settings", profile.Model, "model")
-		if profile.Name == "Roami Gateway" {
+		gateway := profile.Name == "Roami Gateway"
+		published := gateway && (profile.Model == modelcatalog.DefaultModelID || ClaudeGatewayModelID(profile.Model) == profile.Model)
+		var model, familyModel any = profile.Model, profile.Model
+		if published {
+			// Claude matches model prefixes at hyphens. This admits published IDs and
+			// roami-default, so new discoveries can appear without a settings rewrite.
+			add("settings", []string{"roami"}, "availableModels")
+			familyModel = nil
+			if profile.Model == modelcatalog.DefaultModelID {
+				model = nil
+			}
+		}
+		add("settings", model, "model")
+		if gateway {
 			// Leave /model's saved selection authoritative on the next launch.
 			add("settings", nil, "env", "ANTHROPIC_MODEL")
 			add("settings", profile.Model, "env", "ANTHROPIC_DEFAULT_MODEL")
@@ -408,7 +417,7 @@ func profileFields(kind string, profile Profile, major int) ([]field, error) {
 			add("settings", profile.Model, "env", "ANTHROPIC_MODEL")
 		}
 		for _, name := range []string{"ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_DEFAULT_FABLE_MODEL"} {
-			add("settings", profile.Model, "env", name)
+			add("settings", familyModel, "env", name)
 		}
 		add("settings", nil, "apiKeyHelper")
 		add("settings", nil, "modelPicker")
@@ -448,29 +457,18 @@ func profileFields(kind string, profile Profile, major int) ([]field, error) {
 			return nil, fmt.Errorf("OPENCODE_CONFIG_VERSION_UNKNOWN")
 		}
 		add("config", provider+"/"+profile.Model, "model")
-		models := map[string]any{profile.Model: map[string]any{"name": modelName}}
-		for _, model := range profile.Models {
-			models[model.ID] = map[string]any{"name": model.Name}
-		}
 		settings := map[string]any{"baseURL": profile.BaseURL, "apiKey": key}
 		packages := map[string]string{"openai-responses": "@opencode/ai/providers/openai-compatible/responses", "openai-completions": "@opencode/ai/providers/openai-compatible", "anthropic-messages": "@opencode/ai/providers/anthropic-compatible"}
 		if major == 2 {
-			add("config", map[string]any{"name": profile.Name, "package": packages[profile.Protocol], "settings": settings, "models": models}, "providers", provider)
+			add("config", map[string]any{"name": profile.Name, "package": packages[profile.Protocol], "settings": settings, "models": nativeGatewayModels(kind, profile)}, "providers", provider)
 		} else {
 			packages = map[string]string{"openai-responses": "@ai-sdk/openai", "openai-completions": "@ai-sdk/openai-compatible", "anthropic-messages": "@ai-sdk/anthropic"}
-			add("config", map[string]any{"name": profile.Name, "npm": packages[profile.Protocol], "options": settings, "models": models}, "provider", provider)
+			add("config", map[string]any{"name": profile.Name, "npm": packages[profile.Protocol], "options": settings, "models": nativeGatewayModels(kind, profile)}, "provider", provider)
 		}
 	case "pi":
 		add("settings", provider, "defaultProvider")
 		add("settings", profile.Model, "defaultModel")
-		models := []any{map[string]any{"id": profile.Model, "name": modelName}}
-		if len(profile.Models) > 0 {
-			models = nil
-			for _, model := range profile.Models {
-				models = append(models, map[string]any{"id": model.ID, "name": model.Name})
-			}
-		}
-		add("models", map[string]any{"name": profile.Name, "baseUrl": profile.BaseURL, "apiKey": key, "api": profile.Protocol, "models": models}, "providers", provider)
+		add("models", map[string]any{"name": profile.Name, "baseUrl": profile.BaseURL, "apiKey": key, "api": profile.Protocol, "models": nativeGatewayModels(kind, profile)}, "providers", provider)
 	}
 	return fields, nil
 }
