@@ -456,6 +456,11 @@ func parseAntigravityLinesWithPending(lines []transcriptLine, limit int, initial
 	return messages, status, truncated, pending
 }
 
+func antigravityConversationIdentity(binding agentstartup.AntigravityConversation, device, inode uint64, firstLine []byte) string {
+	return fmt.Sprintf("%x", sha256.Sum256(fmt.Appendf(nil, "%s:%d:%s:%d:%d:%x",
+		binding.Process, binding.Generation, binding.ID, device, inode, sha256.Sum256(firstLine))))
+}
+
 func (a *API) AntigravityTranscript(c *gin.Context) {
 	ctx := c.Request.Context()
 	name := a.sessionTarget(c)
@@ -490,6 +495,15 @@ func (a *API) AntigravityTranscript(c *gin.Context) {
 	// that projection and one active-stream generation.
 	file := fmt.Sprintf("%x", sha256.Sum256(fmt.Appendf(nil, "%s:%d:%s:%d:%d:%d:%d",
 		binding.Process, binding.Generation, binding.ID, f.Device, f.Inode, info.ModTime().UnixNano(), info.Size())))
+	// conversation 是稳定对话身份：不含 mtime/size，append 追加不变；换绑/新对话/换文件才变。
+	// 首行指纹兜住原地重写——重写改动首行则身份变，前端整窗替换而非按偏移合并已加载历史。
+	head := make([]byte, 4096)
+	hn, _ := f.ReadAt(head, 0)
+	firstLine := head[:hn]
+	if i := bytes.IndexByte(firstLine, '\n'); i >= 0 {
+		firstLine = firstLine[:i]
+	}
+	conversation := antigravityConversationIdentity(binding, f.Device, f.Inode, firstLine)
 	offset, _ := strconv.ParseInt(c.Query("offset"), 10, 64)
 	before, _ := strconv.ParseInt(c.Query("before"), 10, 64)
 	if before > 0 && (before > info.Size() || c.Query("file") != file) {
@@ -528,10 +542,12 @@ func (a *API) AntigravityTranscript(c *gin.Context) {
 	_ = latest.Close()
 	if statErr != nil || latest.Device != f.Device || latest.Inode != f.Inode ||
 		latestInfo.Size() != info.Size() || latestInfo.ModTime() != info.ModTime() {
-		empty()
+		// 绑定仍有效，仅读取期间投影版本变动（正在写入/换版本）：可重试标记，前端保留快照与游标，
+		// 下一轮重校验。区别于绑定失效/权限错误的 empty()（那些才清空）。
+		c.JSON(http.StatusOK, gin.H{"data": gin.H{"retry": true}})
 		return
 	}
-	data := gin.H{"messages": messages, "nextOffset": next, "file": file}
+	data := gin.H{"messages": messages, "nextOffset": next, "file": file, "conversation": conversation}
 	if parsed {
 		data["status"] = status
 		data["pending"] = pending
