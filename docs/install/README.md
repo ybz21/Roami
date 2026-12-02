@@ -210,7 +210,7 @@ backend/roami server -addr 127.0.0.1:13579 -web frontend/dist
 cd frontend && npm run dev                        # 前端 :5173（代理 /api 含 WS）
 ```
 
-后端分层与 API 见 [`../../backend/README.md`](../../backend/README.md)，完整设计见 [`../design/web/`](../design/web/)。
+后端分层与 API 见 [`../../internal/server/README.md`](../../internal/server/README.md)，完整设计见 [`../design/web/`](../design/web/)。
 
 ---
 

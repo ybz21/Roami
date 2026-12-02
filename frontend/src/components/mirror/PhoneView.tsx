@@ -1,7 +1,7 @@
 import { useViewState } from '../../view-state'
 import { usePageEffect } from '../../page-activity'
 // 手机镜像页：把后端手机（Linux→Android adb）的画面实时渲染到 <img>，并转发点按/滑动/输入。
-// 协议见 backend/phone/screencast.go：
+// 协议见 internal/remote/phone/screencast.go：
 //   收 二进制帧 [w:u16][h:u16][seq:u16][jpeg...] | {type:'pong'|'error'|'level'}
 //   发 {type:'ack',n} | {type:'ping',t} | {type:'tap'|'swipe'|'text'|'key'}
 import { useEffect, useRef, useState } from 'react'

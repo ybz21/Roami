@@ -8,7 +8,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/ybz21/Roami/backend/config"
+	"github.com/ybz21/Roami/internal/server/config"
 	"github.com/ybz21/Roami/internal/session/backend"
 	sessmeta "github.com/ybz21/Roami/internal/session/store"
 	metadb "github.com/ybz21/Roami/internal/storage"

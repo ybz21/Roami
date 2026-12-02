@@ -21,8 +21,9 @@ ttmux-web
 roami-term
 /backend/roam
 /backend/roami
-/backend/internal/webui/site/*
-!/backend/internal/webui/site/.gitkeep
+/backend/roami-web.next
+/backend/roami-term.next
+/backend/ttmux-web.next
 
 # 本机噪声：工具缓存、运行态、手工备份。都不入库，但一直挂在 git status 里当噪声，
 # 让人以为「还有东西没提交」。
@@ -45,4 +46,4 @@ agent-runtime/**/__pycache__/
 agent-runtime/dist/
 
 # Browser automation dependencies
-/backend/browser/automation/node_modules/
+/internal/remote/browser/automation/node_modules/

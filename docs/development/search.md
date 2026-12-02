@@ -16,7 +16,7 @@
 
 ## 加一类可搜的东西
 
-**只改一个文件**：`backend/api/search_sources.go`。
+**只改一个文件**：`internal/api/search_sources.go`。
 
 ```go
 func (a *API) cronJobSource() search.Source {
@@ -34,7 +34,7 @@ func (a *API) cronJobSource() search.Source {
 
 然后把它加进 `Search` handler 的 `all` 列表。前端**一行都不用改**：
 
-- 打分、排序、每类条数上限在引擎里（`backend/search/engine.go`）；
+- 打分、排序、每类条数上限在引擎里（`internal/search/engine.go`）；
 - 「点开做什么」由 `Action` 表达，只有三种：`route`（换 hash 路由）、`session`
   （打开终端）、`file`（打开文件），前端只认这三种；
 - 类别顺序与图标在 `frontend/src/shell/palette/`，没登记的新类别会排在最后、
@@ -45,7 +45,7 @@ func (a *API) cronJobSource() search.Source {
 
 ## 打分
 
-`backend/search/score.go` 与 `frontend/src/search/score.ts` 是**同一套算法的两份实现**
+`internal/search/score.go` 与 `frontend/src/search/score.ts` 是**同一套算法的两份实现**
 （本地条目和后端结果必须同尺度，否则合并后的排序自相矛盾）。改一处就要改另一处，
 两边的用例分别钉在 `score_test.go` 与 `score.test.ts`。
 
@@ -61,7 +61,7 @@ func (a *API) cronJobSource() search.Source {
 
 ## 文件索引
 
-`backend/search/index.go`：一个项目根一份相对路径清单，TTL 120s。
+`internal/search/index.go`：一个项目根一份相对路径清单，TTL 120s。
 
 - **遍历永远在后台**，请求绝不等它。第一版同步走树，八个项目里有几棵大的，第一次
   按键卡了半分钟；现在 `Files()` 立刻交出手上那份（第一次是空的），同时后台重建，

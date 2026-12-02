@@ -92,7 +92,7 @@ Sources: [memory interface](../frontend/src/components/agent/memory/AgentMemory.
 - Open terminals, conversations, files, and Git from the project.
 - Remove project registration independently of session and directory lifecycles.
 
-Sources: [projects](../frontend/src/components/projects/Projects.tsx), [project API](../backend/api/project.go).
+Sources: [projects](../frontend/src/components/projects/Projects.tsx), [project API](../internal/api/project.go).
 
 ## 7. Git, worktrees, and agent races
 
@@ -105,7 +105,7 @@ Sources: [projects](../frontend/src/components/projects/Projects.tsx), [project 
 - Read branch-associated PR information through an installed, authenticated GitHub CLI.
 - Run competing agent attempts in independent worktrees, select a result, merge, and clean up.
 
-Sources: [Git API](../backend/api/git.go), [worktree API](../backend/api/worktree.go), [races](../backend/api/race.go).
+Sources: [Git API](../internal/api/git.go), [worktree API](../internal/api/worktree.go), [races](../internal/api/race.go).
 
 ## 8. Persistent sessions and terminals
 
@@ -158,7 +158,7 @@ Sources: [capability interface](../frontend/src/components/capabilities/), [pers
 - Relative assets/links in HTML and authenticated file-access links.
 - Drag or reference files into terminals, agent input, and conversations.
 
-Sources: [file workspace](../frontend/src/components/files/), [file API](../backend/api/files.go).
+Sources: [file workspace](../frontend/src/components/files/), [file API](../internal/api/files.go).
 
 ## 12. Browser mirror and automation
 
@@ -171,7 +171,7 @@ Sources: [file workspace](../frontend/src/components/files/), [file API](../back
 - Task-owned browser resources, observations/actions, navigation, and human takeover.
 - Host browser start page, bookmarks, and opening externally.
 
-Sources: [browser interface](../frontend/src/components/mirror/BrowserView.tsx), [automation](../backend/browser/automation/).
+Sources: [browser interface](../frontend/src/components/mirror/BrowserView.tsx), [automation](../internal/remote/browser/automation/).
 
 ## 13. Android device and emulator mirror
 
@@ -183,7 +183,7 @@ Sources: [browser interface](../frontend/src/components/mirror/BrowserView.tsx),
 - Unauthorized/offline USB recovery guidance and wireless-debugging switching.
 - Host requirements such as KVM; device operations require corresponding ADB authorization.
 
-Sources: [device backend](../backend/phone/), [phone mirror](../frontend/src/components/mirror/PhoneView.tsx).
+Sources: [device backend](../internal/remote/phone/), [phone mirror](../frontend/src/components/mirror/PhoneView.tsx).
 
 ## 14. Native Android app and home-screen web app
 
@@ -254,7 +254,7 @@ Sources: [cluster interface](../frontend/src/components/cluster/), [connectivity
 - Aggregate available session, conversation, task, tool, and model-usage records.
 - Linked Git activity, projects, historical archives, execution, and delivery records.
 
-Sources: [activity interface](../frontend/src/components/mobile/MobileHome.tsx), [activity API](../backend/api/daily-activity.go).
+Sources: [activity interface](../frontend/src/components/mobile/MobileHome.tsx), [activity API](../internal/api/daily-activity.go).
 
 ## 19. Settings, security, and operation
 
@@ -293,14 +293,14 @@ Sources: [unified CLI](../cmd/roami/cli.go), [session commands](../internal/cli/
 - **iOS device/simulator mirror adapter:** macOS simctl/idb backend code exists; source explicitly retains real-Mac/device integration validation. Listed as experimental.
 - **Image input, browser/desktop observations, P2P, and device operations:** enabled according to provider capabilities, configuration, and host environment; actual availability is reported.
 
-Sources: [Computer Use](../agent-runtime/README.md), [iOS adapter](../backend/phone/ios.go).
+Sources: [Computer Use](../agent-runtime/README.md), [iOS adapter](../internal/remote/phone/ios.go).
 
 ## 22. Ancillary interfaces
 
 - Host browser start-page and site-bookmark reading/saving.
 - Basic player, team, lineup, and transfer-record data APIs, accessed through the API.
 
-Source: [server routes](../backend/server/server.go).
+Source: [server routes](../internal/server/server.go).
 
 ## 23. Next stage
 

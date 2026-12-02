@@ -283,7 +283,7 @@ boundary.
 - [Installation and deployment reference](docs/install/README.md)
 - [Built-in agent runtime](agent-runtime/README.md)
 - [Plugin development](docs/design/plugin/README.md)
-- [Backend](backend/README.md)
+- [Backend](internal/server/README.md)
 
 ## License
 

@@ -1,6 +1,6 @@
 # Android 后端（本机模拟器 / AVD）—— ttmux「手机」标签
 
-为控制台「手机」标签提供一台 Android 设备。`backend/phone` 经 `adb` 镜像它的画面、转发点按/输入。
+为控制台「手机」标签提供一台 Android 设备。`internal/remote/phone` 经 `adb` 镜像它的画面、转发点按/输入。
 
 **正常路径是在设置页里点，不用碰命令行**：设置 › 手机 › Android，来源选「本机模拟器」，
 列表里会把本机所有 AVD 都摆出来（没运行的也在，灰着，行尾一个「启动」），
@@ -43,7 +43,7 @@ TV 镜像没有触摸屏，交互靠遥控器焦点。新建时用途选「电�
 （`binder` 要 `sudo modprobe`，内核没有 `ashmem` 就封顶 Android 15），
 却拿不出 TV/Wear/Google Play 镜像，也只能在 Linux 上跑。
 
-旧配置会自动迁移（见 `backend/phone/config.go` 的 `sanitizeAndroid`）：
+旧配置会自动迁移（见 `internal/remote/phone/config.go` 的 `sanitizeAndroid`）：
 「本地 redroid」→ 本机模拟器；「远程 redroid」→ 远程设备，地址原样保留，照样连得上。
 **遗留的容器与数据不会被删**——想清理自己来：
 

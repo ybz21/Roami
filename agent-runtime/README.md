@@ -90,7 +90,7 @@ The implementation follows the approved [code layers](../docs/design/20261017-ag
 | `storage/` | Single SQLite writer, transcript/turn repositories, content-addressed artifacts, locks and transactional migrations |
 | `observability/` | Persisted prompt manifests, model/catalog fingerprints and usage trace |
 | `migrations/` | Versioned initial DDL and ordered upgrades, also included in installed wheels |
-| `backend/agentproxy/` | Go authenticated public proxy with immediate SSE flushing |
+| `internal/server/agentproxy/` | Go authenticated public proxy with immediate SSE flushing |
 
 `internal/agentruntime` keeps CLI/private transport and unified path/catalog registration. Python owns the Agent business DDL; Go does not write its business tables. Architecture tests enforce the core/contract/HTTP dependency boundaries. Existing lifecycle, restart, coding delegation, memory, compression and SSE tests exercise the refactored services.
 

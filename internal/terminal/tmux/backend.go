@@ -133,7 +133,7 @@ func (b *TmuxBackend) Rename(ctx context.Context, sessionID, label string) error
 }
 
 func (b *TmuxBackend) Attach(_ context.Context, _ sessionbackend.Target, _ sessionbackend.AttachOpts) (sessionbackend.PaneStream, error) {
-	// Legacy tmux attach continues via backend/pty's tmux attach handler until drained.
+	// Legacy tmux attach continues via internal/terminal/pty's tmux attach handler until drained.
 	return nil, sessionbackend.ErrUnsupported
 }
 

@@ -235,7 +235,7 @@ Roami 能操控终端、文件、浏览器和 Agent，权限接近远程登录�
 - [安装部署参考](docs/install/README.md)
 - [内置助手运行时](agent-runtime/README.md)
 - [插件开发](docs/design/plugin/README.md)
-- [后端](backend/README.md)
+- [后端](internal/server/README.md)
 
 ## 许可证
 

@@ -20,11 +20,11 @@ isolated_test() {
 run_guard() {
   isolated_test env ROAMI_NATIVE_MEMORY_SCOPE_TEST=1 go test -count=1 -v ./cmd/roami-term -run '^TestNativePaneMemoryIsolation$'
   isolated_test env ROAMI_NATIVE_MEMORY_SCOPE_TEST=1 go test -count=1 -v ./cmd/roami -run '^TestNativeCLIMemoryOverrideIsPerInvocation$'
-  isolated_test go test -count=1 -v ./backend/api -run '^TestNativeSessionProcessesIncludesBackgroundWindows$'
+  isolated_test go test -count=1 -v ./internal/api -run '^TestNativeSessionProcessesIncludesBackgroundWindows$'
 }
 
 run_revive() {
-  isolated_test go test -count=1 -v ./backend/api ./backend/pty -run '^TestDormant(SessionClose|LegacySessionRevivesOnNativeHost)$'
+  isolated_test go test -count=1 -v ./internal/api ./internal/terminal/pty -run '^TestDormant(SessionClose|LegacySessionRevivesOnNativeHost)$'
   local binary_dir
   binary_dir=$(mktemp -d /tmp/roami-reliability-bin.XXXXXX)
   go build -o "$binary_dir/" ./cmd/roami ./cmd/roami-term
