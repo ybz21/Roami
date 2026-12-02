@@ -1,6 +1,6 @@
 import { useRegisteredAgents } from '../../agent-registry'
 // 项目下按会话的派生关系组织导航，目录归属只用于打开目标。
-import { useEffect, useReducer, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useReducer, useState, type ReactNode } from 'react'
 import { Dropdown, Tooltip } from 'antd'
 import { useI18n } from '../../i18n'
 import type { AgentKind } from '../../agent-kind'
@@ -120,12 +120,20 @@ export function ProjectTree({ tree, activeTask, activeSession, projectSwarms, ma
     </Dropdown>
   )
 
-  const branchRows = (branch: SessionBranch, depth = 0): ReactNode => (
-    <div key={branch.session.name} className="tt-tree-session-branch">
-      {sessionRow(branch.task?.key || taskKeyOf(branch.session.name), branch.session)}
-      {branch.children.length > 0 && <div className="tt-tree-children" role="group" aria-label={t('session.fork.childOf', { parent: branch.session.label })}>{branch.children.map(child => branchRows(child, depth + 1))}</div>}
-    </div>
-  )
+  // 派生关系按整份会话名单解析，蜂群成员只在渲染时隐去行本身：
+  // 早先是先过滤再分组，父会话一旦被 managedSwarmSessions 摘掉，它的子会话就找不到父、
+  // 塌成平铺——同一行缩进一会儿有一会儿没有。改成子会话提到父那一层，缩进就稳了。
+  const branchRows = (branch: SessionBranch): ReactNode => {
+    if (managedSwarmSessions?.has(branch.session.name)) {
+      return <Fragment key={branch.session.name}>{branch.children.map(branchRows)}</Fragment>
+    }
+    return (
+      <div key={branch.session.name} className="tt-tree-session-branch">
+        {sessionRow(branch.task?.key || taskKeyOf(branch.session.name), branch.session)}
+        {branch.children.length > 0 && <div className="tt-tree-children" role="group" aria-label={t('session.fork.childOf', { parent: branch.session.label })}>{branch.children.map(branchRows)}</div>}
+      </div>
+    )
+  }
 
   return (
     <div className="tt-tree">
@@ -141,7 +149,7 @@ export function ProjectTree({ tree, activeTask, activeSession, projectSwarms, ma
       {tree.projects.map((p) => {
         const open = !closed.has(p.key)
         const swarm = projectSwarms?.find(team => team.projectId === p.key)
-        const branches = sessionBranches(p.tasks.flatMap(task => task.sessions.filter(session => !managedSwarmSessions?.has(session.name)).map(session => ({ session, task }))))
+        const branches = sessionBranches(p.tasks.flatMap(task => task.sessions.map(session => ({ session, task }))))
         return (
           <div key={p.key} className="tt-tree-proj">
             {/* 项目展开状态本地保留；项目主页从菜单进入。 */}
@@ -177,7 +185,7 @@ export function ProjectTree({ tree, activeTask, activeSession, projectSwarms, ma
       {tree.loose.some(session => !managedSwarmSessions?.has(session.name)) && (
         <div className="tt-tree-proj loose">
           <div className="gl">{t('tree.loose')}</div>
-          <div className="tt-tree-sessions tt-tree-roots">{sessionBranches(tree.loose.filter(session => !managedSwarmSessions?.has(session.name)).map(session => ({ session, task: null }))).map(branch => branchRows(branch))}</div>
+          <div className="tt-tree-sessions tt-tree-roots">{sessionBranches(tree.loose.map(session => ({ session, task: null }))).map(branch => branchRows(branch))}</div>
         </div>
       )}
 
