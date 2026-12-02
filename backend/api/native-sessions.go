@@ -26,19 +26,41 @@ func isNativeIdentity(identity string) bool {
 }
 
 func (a *API) resolveSessionIdentity(ctx context.Context, name string) (string, error) {
-	if st, ok := a.nativeSession(ctx, name); ok {
-		return nativeSessionIdentity(st.HostInstanceID, st.SessionID), nil
+	if a.NativeBackend == nil {
+		return "", fmt.Errorf("LIFECYCLE_UNAVAILABLE")
 	}
-	return lifecycleRuntime(ctx).SessionIdentity(name)
+	observeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	st, err := a.NativeBackend.Observe(observeCtx, name)
+	if errors.Is(err, sessionbackend.ErrSessionNotFound) && st.Status == sessionbackend.StatusExited {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	switch st.Status {
+	case sessionbackend.StatusExited:
+		return "", nil
+	case sessionbackend.StatusAlive:
+		if st.Backend == sessionbackend.BackendNative && st.HostInstanceID != "" && st.SessionID == name {
+			return nativeSessionIdentity(st.HostInstanceID, st.SessionID), nil
+		}
+	}
+	return "", fmt.Errorf("LIFECYCLE_UNAVAILABLE")
 }
 
 func (a *API) submitNativeText(ctx context.Context, name, payload string, enter bool) error {
 	if a.NativeBackend == nil {
 		return fmt.Errorf("native terminal backend unavailable")
 	}
+	unlock, err := lifecycleRuntime(ctx).InputLease("=" + name)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	subCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	_, err := a.NativeBackend.Submit(subCtx, sessionbackend.Target{SessionID: name}, sessionbackend.SubmitReq{
+	_, err = a.NativeBackend.Submit(subCtx, sessionbackend.Target{SessionID: name}, sessionbackend.SubmitReq{
 		RequestID:      "api-" + uuid.NewString(),
 		Payload:        payload,
 		SubmitEnter:    enter,
@@ -63,18 +85,14 @@ func (a *API) forkNativeSession(ctx context.Context, parent, label, dir string) 
 	}
 	dir = strings.TrimSpace(dir)
 	if dir == "" {
-		if isNativeIdentity(identity) {
-			if st, ok := a.nativeSession(ctx, parent); ok {
-				dir = strings.TrimSpace(st.Cwd)
-			}
-		} else {
-			dir = session.PaneCwd(rt, parent)
+		if st, ok := a.nativeSession(ctx, parent); ok {
+			dir = strings.TrimSpace(st.Cwd)
 		}
 		if dir == "" {
 			dir = a.WT.SessionHome(parent)
 		}
 	}
-	ref, err := a.createNativeSessionRef(ctx, label, dir)
+	ref, err := a.createNativeSessionRef(ctx, "", label, dir)
 	if err != nil {
 		return "", err
 	}
@@ -149,26 +167,26 @@ func (a *API) observeNativeSummaries(ctx context.Context) ([]sessionbackend.Sess
 func (a *API) nativeAgentPanes(ctx context.Context, rows []sessionbackend.SessionSummary) []sessionPane {
 	var panes []sessionPane
 	for _, row := range rows {
-		if row.Status != sessionbackend.StatusAlive {
+		if row.Status != sessionbackend.StatusAlive || row.HostInstanceID == "" {
 			continue
 		}
-		pid := row.PID
+		pid, dir, pane := row.PID, row.Dir, row.ID
 		if pid == 0 {
 			// Older hosts report the active pane PID through Observe.
 			st, ok := a.nativeSession(ctx, row.ID)
 			if !ok || st.HostInstanceID != row.HostInstanceID || st.Status != sessionbackend.StatusAlive {
 				continue
 			}
-			pid = st.PID
+			pid, dir, pane = st.PID, st.Cwd, st.ActivePaneID
 		}
-		panes = append(panes, sessionPane{session: row.ID, identity: nativeSessionIdentity(row.HostInstanceID, row.ID), pid: pid, active: true})
+		panes = append(panes, sessionPane{session: row.ID, dir: dir, id: pane, identity: nativeSessionIdentity(row.HostInstanceID, row.ID), pid: pid, active: true})
 	}
 	return panes
 }
 
 func (a *API) captureAgentScreen(ctx context.Context, name string, lines int, native bool) string {
-	if !native {
-		return sessionCapture(name, lines)
+	if !native || a.NativeBackend == nil {
+		return ""
 	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
@@ -232,8 +250,8 @@ func mergeNativeSessionRows(raw []byte, nativeRows []sessionbackend.SessionSumma
 	return out
 }
 
-func (a *API) createNativeSession(ctx context.Context, label, dir string) (string, error) {
-	ref, err := a.createNativeSessionRef(ctx, label, dir)
+func (a *API) createNativeSession(ctx context.Context, sessionID, label, dir string) (string, error) {
+	ref, err := a.createNativeSessionRef(ctx, sessionID, label, dir)
 	if err != nil {
 		return "", err
 	}
@@ -251,11 +269,12 @@ func (a *API) createNativeSession(ctx context.Context, label, dir string) (strin
 	return ref.SessionID, nil
 }
 
-func (a *API) createNativeSessionRef(ctx context.Context, label, dir string) (sessionbackend.SessionRef, error) {
+func (a *API) createNativeSessionRef(ctx context.Context, sessionID, label, dir string) (sessionbackend.SessionRef, error) {
 	createCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
 	rt := lifecycleRuntime(createCtx)
 	return rt.CreateNativeSession(createCtx, a.NativeBackend, sessionbackend.CreateSpec{
+		SessionID:  sessionID,
 		Label:      strings.TrimSpace(label),
 		Dir:        strings.TrimSpace(dir),
 		LoginShell: true,
@@ -265,11 +284,11 @@ func (a *API) createNativeSessionRef(ctx context.Context, label, dir string) (se
 func (a *API) writeNativeKeys(c *gin.Context, name string, keys []string) {
 	var buf []byte
 	for _, k := range keys {
-		b, ok := sessionbackend.KeyBytes(k)
-		if !ok {
+		if !session.ValidKey(k) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_KEY", "message": k}})
 			return
 		}
+		b, _ := sessionbackend.KeyBytes(k)
 		buf = append(buf, b...)
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)

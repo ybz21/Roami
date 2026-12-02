@@ -82,7 +82,7 @@ func projectSource(roots []projRoot) search.Source {
 func (a *API) sessionSource(roots []projRoot) search.Source {
 	return search.FuncSource{KindName: "session", Max: 8, List: func(ctx context.Context) []search.Doc {
 		var list []sessListItem
-		if out, err := a.TT.Run("ls", "--json"); err == nil {
+		if out, err := a.CLI.Run("ls", "--json"); err == nil {
 			_ = json.Unmarshal([]byte(out), &list)
 		}
 		if len(list) == 0 {
@@ -282,7 +282,7 @@ func (a *API) cliJSON(key string, args ...string) (string, error) {
 	}
 	cliCacheMu.Unlock()
 
-	out, err := a.TT.Run(args...)
+	out, err := a.CLI.Run(args...)
 	cliCacheMu.Lock()
 	cliCache[key] = struct {
 		at  time.Time

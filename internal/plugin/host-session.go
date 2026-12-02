@@ -3,6 +3,7 @@ package plugin
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -98,43 +99,35 @@ func (e Env) hostSessionAlive(base string) bool {
 	return alive
 }
 
-// sessionTarget resolves the native owner before checking an existing legacy session.
-func (e Env) sessionTarget(ctx context.Context, name string) (sessionbackend.SessionBackend, string, func(), error) {
+func (e Env) sessionTarget(ctx context.Context, name string) (*sessionbackend.Router, string, func(), error) {
 	name = strings.TrimSpace(name)
 	host, closeHost, err := e.nativeSessions(ctx)
-	if err == nil {
-		if st, err := host.Observe(ctx, name); err == nil {
-			return host, st.SessionID, closeHost, nil
-		}
-		rows, listErr := host.List(ctx)
-		if listErr == nil {
-			var match string
-			for _, row := range rows {
-				if row.ID == name {
-					return host, row.ID, closeHost, nil
-				}
-				if row.Label == name && row.Status == sessionbackend.StatusAlive {
-					if match != "" {
-						closeHost()
-						return nil, name, func() {}, fmt.Errorf("ambiguous session %q", name)
-					}
-					match = row.ID
-				}
-			}
-			if match != "" {
-				return host, match, closeHost, nil
-			}
-		}
-	}
-	closeHost()
-	meta := sessmeta.New(e.RT.HomeDir)
-	meta.DataDir = e.RT.DataDir
 	if err != nil {
-		if row, ok := meta.Get(name); ok && row.Backend == string(sessionbackend.BackendNative) {
-			return nil, name, func() {}, err
-		}
+		return nil, name, closeHost, err
 	}
-	return e.RT.Backend(), e.RT.ResolveAlive(name), func() {}, nil
+	if state, err := host.Observe(ctx, name); err == nil {
+		return host, state.SessionID, closeHost, nil
+	} else if !errors.Is(err, sessionbackend.ErrSessionNotFound) {
+		return nil, name, closeHost, err
+	}
+	rows, err := host.ListByKind(ctx, sessionbackend.BackendNative)
+	if err != nil {
+		return nil, name, closeHost, err
+	}
+	var match string
+	for _, row := range rows {
+		if row.Label != name || row.Status != sessionbackend.StatusAlive {
+			continue
+		}
+		if match != "" {
+			return nil, name, closeHost, fmt.Errorf("ambiguous session %q", name)
+		}
+		match = row.ID
+	}
+	if match == "" {
+		return nil, name, closeHost, sessionbackend.ErrSessionNotFound
+	}
+	return host, match, closeHost, nil
 }
 
 func (e Env) sessionAlive(name string) (bool, error) {
@@ -142,11 +135,11 @@ func (e Env) sessionAlive(name string) (bool, error) {
 	defer cancel()
 	backend, name, closeHost, err := e.sessionTarget(ctx, name)
 	defer closeHost()
+	if errors.Is(err, sessionbackend.ErrSessionNotFound) || errors.Is(err, sessionipc.ErrNoActiveHost) {
+		return false, nil
+	}
 	if err != nil {
 		return false, err
-	}
-	if backend.Kind() == sessionbackend.BackendTmux {
-		return e.RT.HasSession(name), nil
 	}
 	state, err := backend.Observe(ctx, name)
 	return state.Status == sessionbackend.StatusAlive, err
@@ -188,15 +181,8 @@ func (e Env) exitedSessions(rows []SessionRow, job string) map[string]bool {
 			native[row.ID] = row.Status
 		}
 	}
-	rt := e.RT
-	rt.Context = ctx
-	legacyRows, legacyErr := rt.ObserveSessionRows()
-	legacy := make(map[string]bool, len(legacyRows))
-	for _, row := range legacyRows {
-		legacy[row.Name] = true
-	}
-	meta := sessmeta.New(rt.HomeDir)
-	meta.DataDir = rt.DataDir
+	meta := sessmeta.New(e.RT.HomeDir)
+	meta.DataDir = e.RT.DataDir
 	for _, name := range pending {
 		if status, ok := native[name]; ok {
 			exited[name] = status == sessionbackend.StatusExited
@@ -206,7 +192,6 @@ func (e Env) exitedSessions(rows []SessionRow, job string) map[string]bool {
 			exited[name] = nativeComplete && row.Status == "dead"
 			continue
 		}
-		exited[name] = legacyErr == nil && !legacy[name]
 	}
 	return exited
 }

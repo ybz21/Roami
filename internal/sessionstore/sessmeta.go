@@ -24,16 +24,13 @@
 package sessmeta
 
 import (
-	"context"
 	"database/sql"
 	"fmt"
 	"path/filepath"
 	"sort"
-	"strings"
 	"time"
 
 	"github.com/ybz21/Roami/internal/storage"
-	"github.com/ybz21/Roami/internal/tmuxruntime"
 )
 
 type Store struct {
@@ -42,10 +39,9 @@ type Store struct {
 	// 只在首次接管老库时用得上：metadb 的收编那一步要靠它找到 projects.json 等。
 	DataDir string
 	Now     func() time.Time
-	// IDs 返回 {会话名 → tmux session_id}；nil 时用默认实现（直接问 tmux）。
-	// 注入点主要给测试用：真实运行里默认实现就够，任何构造 Store 的地方都能正确工作。
+	// IDs provides a historical observation for reconciliation. Nil preserves old rows.
 	IDs func() map[string]string
-	// Epoch 返回当前 tmux server 代次；nil 时问 tmux 要 server pid。同样是测试注入点。
+	// Epoch identifies the historical observation when supplied.
 	Epoch func() string
 	// MemStat 给一个会话名，返回它的峰值内存（字节）与 cgroup OOM 次数。
 	// 由调用方注入（Collect 用 runtime.PanePIDs + memguard 实现）——
@@ -113,7 +109,7 @@ func (r Row) Dir() string {
 
 func New(homeDir string) *Store { return &Store{HomeDir: homeDir, Now: time.Now} }
 
-// WithIDs 注入会话名→$N 解析器（测试用；生产用默认的 tmux 实现）。
+// WithIDs 注入会话名→$N 解析器（历史观察夹具）。
 func (s *Store) WithIDs(f func() map[string]string) *Store {
 	s.IDs, s.names = f, nil
 	return s
@@ -121,39 +117,12 @@ func (s *Store) WithIDs(f func() map[string]string) *Store {
 
 func (s *Store) path() string { p, _ := metadb.ResolvePaths(s.HomeDir, s.DataDir); return p.MainPath() }
 
-// tmuxNameToID 问 tmux 要 {会话名 → session_id}。tmux 没起/出错返回 nil——
-// 调用方据此进入「盲态」：不收敛、不改任何行的 status。
-func tmuxNameToID() map[string]string {
-	out, err := runtime.ScopedCommand(context.Background(), "list-sessions", "-F", "#{session_name}\t#{session_id}").Output()
-	if err != nil {
-		return nil
-	}
-	m := map[string]string{}
-	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		name, id, ok := strings.Cut(strings.TrimSpace(line), "\t")
-		if ok && name != "" && id != "" {
-			m[name] = id
-		}
-	}
-	return m
-}
-
-// epoch 标识「这一代 tmux server」。用 server pid：它随 server 起落而变，
-// 于是能把「你手动 kill 了会话」和「机器重启把整个 server 带走了」分开记。
-// pid 理论上会跨重启撞车，撞了也只是 died_reason 记成 killed，不影响任何判定。
+// With no historical observer, old rows remain untouched.
 func (s *Store) epoch() string {
 	if s.Epoch != nil {
 		return s.Epoch()
 	}
-	return tmuxServerEpoch()
-}
-
-func tmuxServerEpoch() string {
-	out, err := runtime.ScopedCommand(context.Background(), "display-message", "-p", "#{pid}").Output()
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(out))
+	return ""
 }
 
 // nameToID 取（并在本进程内缓存）会话名→$N 映射。
@@ -161,11 +130,9 @@ func (s *Store) nameToID() map[string]string {
 	if s.names != nil {
 		return s.names
 	}
-	f := s.IDs
-	if f == nil {
-		f = tmuxNameToID
+	if s.IDs != nil {
+		s.names = s.IDs()
 	}
-	s.names = f()
 	return s.names
 }
 

@@ -154,12 +154,12 @@ func (a *API) resolveOKRSwarm(ctx context.Context, projectID, key string) (strin
 	if key == "" {
 		return "", nil
 	}
-	if a.TT == nil {
+	if a.CLI == nil {
 		return "", okr.ErrInvalid
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	out, err := a.TT.RunCtx(ctx, "swarm", "ls", "--json")
+	out, err := a.CLI.RunCtx(ctx, "swarm", "ls", "--json")
 	if err != nil {
 		return "", err
 	}

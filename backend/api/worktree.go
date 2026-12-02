@@ -402,42 +402,6 @@ func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-// cdInto 往会话 shell 排队一条 cd——先建会话再建 worktree 的收尾步：
-// 键入先于前端随后发送的 agent 启动指令，shell 按序执行，且 cd 留在回滚里可见。
-// pane 目标必须写 =name:（精确会话+缺省窗口）：tmux 3.4 send-keys 对裸 =name 报 can't find pane。
-func (a *API) cdInto(session, path string) error {
-	// 编排层把会话挪进某目录 = 它以后属于那儿（建 worktree 会话/竞赛/派生都走这里）。
-	// 归属钉死后不再随用户在终端里的 cd 漂移。
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if _, ok := a.nativeSession(ctx, session); ok {
-		if err := a.submitNativeText(ctx, session, "cd "+shellQuote(path), true); err != nil {
-			return err
-		}
-		a.WT.BindSessionHome(session, path)
-		return nil
-	}
-	if _, err := a.TT.RunCtx(ctx, "send-keys", "-t", "="+session+":", "-l", "cd "+shellQuote(path)); err != nil {
-		return err
-	}
-	if _, err := a.TT.RunCtx(ctx, "send-keys", "-t", "="+session+":", "Enter"); err != nil {
-		return err
-	}
-	for {
-		actual, err := a.TT.RunCtx(ctx, "display-message", "-t", "="+session+":", "-p", "#{pane_current_path}")
-		if err == nil && filepath.Clean(strings.TrimSpace(actual)) == filepath.Clean(path) {
-			a.WT.BindSessionHome(session, path)
-			return nil
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(30 * time.Millisecond):
-		}
-	}
-
-}
-
 // WorktreeSessionCreate POST /worktree-sessions {name, dir, branch?, base?, remote?, existing?}
 // 编排（先会话后 worktree）：ttmux 建会话（cwd=所选目录）→ Worktree Service 建 worktree
 // （分支缺省自动占位；existing=true 则 branch 是已有分支，检出它不新建）→ 会话内注入 cd；
@@ -663,10 +627,12 @@ func otherSessions(w worktree.Worktree, name string) []string {
 func (a *API) rollbackPreparedSession(name string, wt worktree.CreateResp, newBranch bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if _, ok := a.nativeSession(ctx, name); ok {
-		_ = a.NativeBackend.Close(ctx, name)
-	} else {
-		_, _ = a.TT.Run("kill", name, "--yes")
+	identity, err := a.resolveSessionIdentity(ctx, name)
+	if err != nil {
+		return
+	}
+	if identity != "" && a.lifecycleStopNative(ctx, name, identity) != nil {
+		return
 	}
 	_ = a.WT.Remove(ctx, worktree.RemoveReq{Path: wt.Path, ForceWorktree: true, DeleteBranch: newBranch, ForceDeleteBranch: newBranch, IgnoreSessions: true})
 }

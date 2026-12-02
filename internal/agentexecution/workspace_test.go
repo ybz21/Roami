@@ -2,7 +2,6 @@ package agentexecution
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ybz21/Roami/backend/project"
+	"github.com/ybz21/Roami/internal/sessionipc"
 	runtime "github.com/ybz21/Roami/internal/tmuxruntime"
 )
 
@@ -28,10 +28,6 @@ func TestProjectLaunchUsesFreshGoWorkspaceAndNeverRepreparesOnRetry(t *testing.T
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 
-	tmux, err := exec.LookPath("tmux")
-	if err != nil {
-		t.Skip("tmux required for project execution integration")
-	}
 	root := t.TempDir()
 	t.Setenv("ROAMI_HOME", filepath.Join(root, "instance"))
 	t.Setenv("ROAMI_DATA", filepath.Join(root, "instance"))
@@ -58,7 +54,7 @@ func TestProjectLaunchUsesFreshGoWorkspaceAndNeverRepreparesOnRetry(t *testing.T
 	}
 	repo := filepath.Join(root, "project with spaces")
 	command(root, "git", "init", "-b", "main", repo)
-	if err = os.WriteFile(filepath.Join(repo, "base.txt"), []byte("base"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(repo, "base.txt"), []byte("base"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	git(repo, "add", "base.txt")
@@ -69,7 +65,7 @@ func TestProjectLaunchUsesFreshGoWorkspaceAndNeverRepreparesOnRetry(t *testing.T
 	git(repo, "remote", "add", "origin", remote)
 	source := filepath.Join(root, "source")
 	git(repo, "clone", remote, source)
-	if err = os.WriteFile(filepath.Join(source, "remote.txt"), []byte("remote advance"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(source, "remote.txt"), []byte("remote advance"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	git(source, "add", "remote.txt")
@@ -81,29 +77,28 @@ func TestProjectLaunchUsesFreshGoWorkspaceAndNeverRepreparesOnRetry(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	command(repository, "go", "build", "-o", binary, "./cmd/roami")
+	command(repository, "go", "build", "-o", root+string(os.PathSeparator), "./cmd/roami", "./cmd/roami-term")
 	binDir := filepath.Join(root, "bin")
-	if err = os.MkdirAll(binDir, 0700); err != nil {
+	if err := os.MkdirAll(binDir, 0700); err != nil {
 		t.Fatal(err)
 	}
 	calls := filepath.Join(root, "agent-calls")
 	fake := "#!/bin/sh\ncat >/dev/null\nprintf 'called\\n' >> " + quote(calls) + "\npwd\ngit rev-parse HEAD\nprintf 'execution' > execution-proof.txt\n"
-	if err = os.WriteFile(filepath.Join(binDir, "codex"), []byte(fake), 0700); err != nil {
+	if err := os.WriteFile(filepath.Join(binDir, "codex"), []byte(fake), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err = os.WriteFile(filepath.Join(binDir, "ttmux"), []byte("#!/bin/sh\necho 'legacy ttmux must not be invoked' >&2\nexit 99\n"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	socket := fmt.Sprintf("roami-project-%d-%d", os.Getpid(), time.Now().UnixNano())
-	wrapper := filepath.Join(binDir, "tmux")
-	if err = os.WriteFile(wrapper, []byte("#!/bin/sh\nexec "+quote(tmux)+" -L "+quote(socket)+" \"$@\"\n"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("TMUX_BIN", wrapper)
-	t.Setenv("ROAMI_ISOLATED_TMUX", socket) // ScopedCommand only honors TMUX_BIN inside the isolated launcher
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Cleanup(func() { _ = exec.Command(wrapper, "kill-server").Run() })
-	s := Service{Runtime: runtime.New(), Executable: binary}
+	instance := runtime.New()
+	launcher := filepath.Join(repository, "scripts/dev/isolated-roami.sh")
+	command(repository, launcher, instance.DataDir, "true")
+	t.Cleanup(func() {
+		if out, err := exec.Command(launcher, instance.DataDir, "--stop").CombinedOutput(); err != nil {
+			t.Errorf("stop isolated terminal fixture: %v %s", err, out)
+		}
+	})
+	manager := sessionipc.NewManager(instance.DataDir, filepath.Join(root, "roami-term"), os.Getenv("ROAMI_CONFIG"))
+	defer manager.Close()
+	s := Service{Runtime: instance, Executable: binary, Terminal: manager}
 	db, err := s.platform(context.Background())
 	if err != nil {
 		t.Fatal(err)

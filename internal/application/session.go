@@ -46,14 +46,7 @@ func (s SessionService) List(ctx context.Context) ([]session.Session, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return session.Collect(s.rt, s.meta, s.exclude), nil
-}
-
-func (s SessionService) Create(ctx context.Context, opt runtime.CreateOpts, reuse bool) (session.CreateResult, error) {
-	if err := ctx.Err(); err != nil {
-		return session.CreateResult{}, err
-	}
-	return session.Create(s.rt, opt, reuse)
+	return session.Collect(s.meta, s.exclude), nil
 }
 
 func (s SessionService) CreateWithSpec(ctx context.Context, spec sessionbackend.CreateSpec) (sessionbackend.SessionRef, error) {

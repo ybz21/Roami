@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/ybz21/Roami/backend/project"
-	"github.com/ybz21/Roami/backend/ttmux"
 	"github.com/ybz21/Roami/backend/worktree"
 	"github.com/ybz21/Roami/internal/sessionbackend"
 	life "github.com/ybz21/Roami/internal/sessionlifecycle"
@@ -75,7 +74,7 @@ func TestProjectsCatalogAndSessionProjectEnrichment(t *testing.T) {
 	if err := os.WriteFile(bin, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
-	a.TT = ttmux.New(bin)
+	a.CLI = commandFixture{bin: bin}
 	a.WT = worktree.New(t.TempDir(), a.Meta)
 	router.GET("/sessions", a.Sessions)
 	sw := httptest.NewRecorder()
@@ -175,7 +174,7 @@ func TestNativeDerivedSessionsRetainParentAndProjectInSessionsAndOverview(t *tes
 	if err := os.WriteFile(bin, []byte("#!/bin/sh\nprintf '[]\\n'\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	a.TT = ttmux.New(bin)
+	a.CLI = commandFixture{bin: bin}
 	a.WT = worktree.New(t.TempDir(), a.Meta)
 	a.NativeBackend = projectSessionObserver{list: func(ctx context.Context) ([]sessionbackend.SessionSummary, error) {
 		return []sessionbackend.SessionSummary{

@@ -19,7 +19,7 @@ func TestNativeCLIMemoryOverrideIsPerInvocation(t *testing.T) {
 		t.Skip("requires an isolated instance and Linux memory delegation")
 	}
 	root := os.Getenv("ROAMI_HOME")
-	if root == "" || os.Getenv("TMUX_BIN") != filepath.Join(root, "tmux") {
+	if root == "" {
 		t.Fatal("requires isolated-roami.sh")
 	}
 	launcher := func(action string) {

@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	"github.com/ybz21/Roami/backend/ttmux"
 	"github.com/ybz21/Roami/internal/tmuxruntime"
 )
 
@@ -19,7 +18,7 @@ func TestCloseAcceptsLegacySessionName(t *testing.T) {
 		return
 	}
 	rt := runtime.New()
-	h := New(ttmux.New("roami"), "", rt.DataDir, "")
+	h := New("", rt.DataDir)
 	router := gin.New()
 	router.POST("/operations", h.LifecycleAccept)
 

@@ -23,12 +23,12 @@ func (a *API) validateOKRRoleBindings(ctx context.Context, projectID string, con
 	if !bound {
 		return nil
 	}
-	if a.TT == nil || config.Swarm == "" {
+	if a.CLI == nil || config.Swarm == "" {
 		return okr.ErrInvalid
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	out, err := a.TT.RunCtx(ctx, "swarm", "status", config.Swarm, "--json")
+	out, err := a.CLI.RunCtx(ctx, "swarm", "status", config.Swarm, "--json")
 	if err != nil {
 		return err
 	}

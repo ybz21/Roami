@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/ybz21/Roami/backend/ttmux"
 	"github.com/ybz21/Roami/internal/memguard"
 	"github.com/ybz21/Roami/internal/sessionbackend"
 	"github.com/ybz21/Roami/internal/sessionhost"
@@ -39,7 +38,7 @@ func TestNativeSessionProcessesIncludesBackgroundWindows(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	a := New(ttmux.New("roami"), "", root, "")
+	a := New("", root)
 	a.NativeBackend = host
 	router := gin.New()
 	router.GET("/sessions/:name/processes", a.SessionProcesses)

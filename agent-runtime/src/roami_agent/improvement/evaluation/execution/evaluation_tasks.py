@@ -106,7 +106,7 @@ def bind_evaluation_tasks(runtime, workspace):
             "RSI_TASK_WORKSPACE_REQUIRED",
         )
         try:
-            # The outer Docker lifetime owns this directory; no Go/tmux lease is created.
+            # The outer Docker lifetime owns this directory; no terminal lease is created.
             yield {"workspaceId": "rsi-" + task["id"], "directory": str(root), "projectId": None}
         finally:
             if stopped is not None:

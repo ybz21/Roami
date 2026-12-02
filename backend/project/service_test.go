@@ -1,8 +1,6 @@
 package project
 
 import (
-	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -12,9 +10,9 @@ import (
 
 	_ "modernc.org/sqlite"
 
-	"github.com/ybz21/Roami/backend/ttmux"
 	"github.com/ybz21/Roami/internal/id"
 	"github.com/ybz21/Roami/internal/metadb"
+	storage "github.com/ybz21/Roami/internal/storage"
 )
 
 func TestStorePersistAndConverge(t *testing.T) {
@@ -245,33 +243,15 @@ func TestReadTraceFallsBackToRotated(t *testing.T) {
 
 // ── 直连模式下的留痕 ─────────────────────────────────────────────────────
 
-// dbStore 造一个直连模式的 Store：真 sqlite 文件 + 真握手路径（假 CLI 只负责报路径）。
-// 走 metadb.Open 而不是自己拼一个 DB，是为了让「库路径只能来自握手」那条约束在这里也成立。
 func dbStore(t *testing.T) *Store {
 	t.Helper()
 	dir := t.TempDir()
-	path := filepath.Join(dir, "meta.db")
-	raw, err := sql.Open("sqlite", "file:"+path)
+	t.Setenv("ROAMI_DATABASE_DIR", filepath.Join(dir, "database"))
+	db, err := storage.Open(dir, storage.Options{HomeDir: dir, DataDir: dir})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := raw.Exec(metadb.TestSchema); err != nil {
-		t.Fatal(err)
-	}
-	raw.Close()
-
-	bin := filepath.Join(dir, "ttmux")
-	script := "#!/bin/sh\nif [ \"$1\" = db ]; then printf '%s' '" +
-		`{"path":"` + path + `","schemaVersion":6,"minCompatible":1,"journalMode":"wal"}` + "'; fi\n"
-	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	db := metadb.Open(context.Background(), ttmux.New(bin), "")
-	if !db.OK() {
-		t.Fatalf("应当直连成功: %s", db.Why())
-	}
-	t.Cleanup(func() { db.Close() })
-	return NewStore(dir, db)
+	return NewStore(dir, metadb.NewLocal(db))
 }
 
 // 直连模式下留痕必须真的落库。

@@ -70,22 +70,17 @@ func startTerminalLogCleanup(policy terminallog.Policy, native sessionbackend.Se
 }
 
 func pruneTerminalLogs(ctx context.Context, rt tmuxrt.Runtime, db *metadb.DB, native sessionbackend.SessionBackend, cutoff time.Time) (int, error) {
-	rt.Context = ctx
-	rows, err := rt.ObserveSessionRows()
+	if native == nil {
+		return 0, fmt.Errorf("native terminal host unavailable")
+	}
+	rows, err := native.List(ctx)
 	if err != nil {
 		return 0, err
 	}
-	active := make(map[string]bool)
+	active := make(map[string]bool, len(rows))
 	for _, row := range rows {
-		active[row.Name], active[row.ID()] = true, true
-	}
-	if native != nil {
-		// The file lease still protects draining writers, including on hosts the router cannot reach.
-		rows, _ := native.List(ctx)
-		for _, row := range rows {
-			if row.Status != sessionbackend.StatusExited {
-				active[row.ID] = true
-			}
+		if row.Status != sessionbackend.StatusExited {
+			active[row.ID] = true
 		}
 	}
 	return terminallog.Prune(ctx, rt.LogsDir, cutoff, func(ctx context.Context, session string) (terminallog.Lifetime, error) {

@@ -6,6 +6,8 @@ package stream
 
 import (
 	"bufio"
+	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"os"
@@ -16,16 +18,14 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
-	"github.com/ybz21/Roami/backend/ttmux"
 	"github.com/ybz21/Roami/internal/terminallog"
 )
 
 type Hub struct {
-	tt      *ttmux.Client
 	logsDir string
 }
 
-func New(tt *ttmux.Client, logsDir string) *Hub { return &Hub{tt: tt, logsDir: logsDir} }
+func New(logsDir string) *Hub { return &Hub{logsDir: logsDir} }
 
 var upgrader = websocket.Upgrader{
 	CheckOrigin: func(r *http.Request) bool {
@@ -49,34 +49,44 @@ func writeSSE(c *gin.Context, event, data string) {
 	io.WriteString(c.Writer, "\n")
 }
 
-// Status SSE：每 2s 推送 {"tasks":[...],"sessions":[...]}
-func (h *Hub) Status(c *gin.Context) {
-	c.Header("Content-Type", "text/event-stream")
-	c.Header("Cache-Control", "no-cache")
-	c.Header("Connection", "keep-alive")
-	flusher, ok := c.Writer.(http.Flusher)
-	if !ok {
-		c.Status(http.StatusInternalServerError)
-		return
-	}
-
-	send := func() {
-		groups, _ := h.tt.Run("group", "ls", "--json")
-		sess, _ := h.tt.Run("ls", "--json")
-		payload := `{"tasks":` + strings.TrimSpace(groups) + `,"sessions":` + strings.TrimSpace(sess) + `}`
-		writeSSE(c, "status", payload)
-		flusher.Flush()
-	}
-
-	send()
-	ticker := time.NewTicker(2 * time.Second)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-c.Request.Context().Done():
+func Status(listSessions func(context.Context) ([]byte, error)) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Header("Content-Type", "text/event-stream")
+		c.Header("Cache-Control", "no-cache")
+		c.Header("Connection", "keep-alive")
+		flusher, ok := c.Writer.(http.Flusher)
+		if !ok {
+			c.Status(http.StatusInternalServerError)
 			return
-		case <-ticker.C:
-			send()
+		}
+
+		ctx := c.Request.Context()
+		send := func() {
+			sessions, err := listSessions(ctx)
+			if err != nil {
+				return
+			}
+			payload, err := json.Marshal(map[string]any{
+				"tasks":    []struct{}{},
+				"sessions": json.RawMessage(sessions),
+			})
+			if err != nil {
+				return
+			}
+			writeSSE(c, "status", string(payload))
+			flusher.Flush()
+		}
+
+		send()
+		ticker := time.NewTicker(2 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				send()
+			}
 		}
 	}
 }

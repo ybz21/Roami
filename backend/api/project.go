@@ -240,7 +240,7 @@ func (a *API) ProjectsList(c *gin.Context) {
 func (a *API) readProjects(ctx context.Context, sessionProject string, generation uint64) (int, gin.H, bool) {
 	var sessions []sessListItem
 	nativeRows, nativeErr := a.observeNativeSummaries(ctx)
-	out, sessionErr := a.TT.RunCtx(ctx, "ls", "--json")
+	out, sessionErr := a.CLI.RunCtx(ctx, "ls", "--json")
 	if sessionErr == nil {
 		sessionErr = json.Unmarshal(mergeNativeSessionRows([]byte(out), nativeRows), &sessions)
 	}
@@ -296,12 +296,12 @@ func (a *API) readProjects(ctx context.Context, sessionProject string, generatio
 		}
 	}
 
-	agentRunning := runningAgentSessions() // 一次进程树扫描，定位需要抓屏的 Agent 会话
+	agentRunning, _ := agentProcsByPane(a.nativeAgentPanes(ctx, nativeRows), false, nil)
 
 	addSession := func(p *projectSummary, top *[]projectSession, name, label string, attached bool, last int64, branch string, linked, dormant bool) {
 		claimed[name] = true
 		p.Sessions++
-		ps := projectSession{Name: name, Label: label, Attached: attached, Agent: agentRunning[name], LastActivity: last, Linked: linked, Branch: branch}
+		ps := projectSession{Name: name, Label: label, Attached: attached, Agent: agentRunning[name].Kind, LastActivity: last, Linked: linked, Branch: branch}
 		ps.Mem = noteworthyMem(sessMemOf[name])
 		if dormant {
 			// 休眠会话没有进程：绿点/待输入一律不适用，更不该去 capture-pane 一个不存在的 pane。
@@ -309,7 +309,7 @@ func (a *API) readProjects(ctx context.Context, sessionProject string, generatio
 			p.Dormant++
 		}
 		if ps.Agent != "" {
-			screen := sessionCapture(name, 50)
+			screen := a.captureAgentScreen(ctx, name, 50, true)
 			ps.Waiting = sessionWaiting(screen)
 			ps.Running = a.sessionRunning(name, ps.Agent, screen, ps.Waiting)
 			if ps.Waiting {
@@ -518,13 +518,13 @@ preload:
 
 	for _, s := range sessions {
 		if !claimed[s.Name] {
-			ls := projectSession{Name: s.Name, Label: s.Label, Attached: rawInt(s.Attached) > 0, Agent: agentRunning[s.Name], LastActivity: a.Live.sessionActivity(s), Mem: noteworthyMem(s.Mem)}
+			ls := projectSession{Name: s.Name, Label: s.Label, Attached: rawInt(s.Attached) > 0, Agent: agentRunning[s.Name].Kind, LastActivity: a.Live.sessionActivity(s), Mem: noteworthyMem(s.Mem)}
 			if s.dormant() {
 				// 休眠会话不跑进程，绿点/待输入一律不适用，也不该去 capture-pane。
 				ls = projectSession{Name: s.Name, Label: s.Label, LastActivity: a.Live.sessionActivity(s), State: "dormant"}
 			}
 			if ls.Agent != "" {
-				screen := sessionCapture(s.Name, 50)
+				screen := a.captureAgentScreen(ctx, s.Name, 50, true)
 				ls.Waiting = sessionWaiting(screen)
 				ls.Running = a.sessionRunning(s.Name, ls.Agent, screen, ls.Waiting)
 				if ls.Waiting {

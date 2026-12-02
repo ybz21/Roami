@@ -38,14 +38,11 @@ def roami_binary(tmp_path_factory):
 
 
 @pytest.fixture
-def terminal_instance(tmp_path, monkeypatch):
+def terminal_instance(tmp_path):
     launcher = Path(__file__).resolve().parents[2] / "scripts/dev/isolated-roami.sh"
     directory = tmp_path / "home"
     raw = subprocess.check_output([str(launcher), str(directory), "env", "-0"])
     env = dict(os.fsdecode(entry).split("=", 1) for entry in raw.split(b"\0") if entry)
-    for key in ("ROAMI_ISOLATED_TMUX", "TMUX", "TMUX_BIN", "TMUX_PANE"):
-        env.pop(key, None)
-        monkeypatch.delenv(key, raising=False)
     try:
         yield env
     finally:

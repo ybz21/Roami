@@ -2,8 +2,8 @@ package sessmeta
 
 import "database/sql"
 
-const unrestoredTmuxSession = `id=? AND status='dead'
-	AND COALESCE(NULLIF(backend,''),'tmux')='tmux'
+const unrestoredSession = `id=? AND status='dead'
+	AND COALESCE(NULLIF(backend,''),'tmux') IN ('native','tmux')
 	AND NOT EXISTS (SELECT 1 FROM sessions r WHERE r.restored_from=sessions.id)`
 
 func (s *Store) DormantCloseStamp(session string) (string, error) {
@@ -13,7 +13,7 @@ func (s *Store) DormantCloseStamp(session string) (string, error) {
 	}
 	var stamp string
 	err = db.QueryRow(`SELECT IFNULL(died_at,'')
-		FROM sessions WHERE `+unrestoredTmuxSession+` AND died_reason='host-restart'`, session).
+		FROM sessions WHERE `+unrestoredSession+` AND died_reason='host-restart'`, session).
 		Scan(&stamp)
 	return stamp, err
 }
@@ -25,7 +25,7 @@ func (s *Store) CloseDormant(session, diedAt string) error {
 		return err
 	}
 	result, err := db.Exec(`UPDATE sessions SET died_reason='killed'
-		WHERE `+unrestoredTmuxSession+` AND died_reason IN ('host-restart','killed') AND IFNULL(died_at,'')=?`,
+		WHERE `+unrestoredSession+` AND died_reason IN ('host-restart','killed') AND IFNULL(died_at,'')=?`,
 		session, diedAt)
 	if err != nil {
 		return err

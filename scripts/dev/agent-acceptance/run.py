@@ -9,7 +9,6 @@ import http.cookiejar
 import http.server
 import json
 import secrets
-import shlex
 import sqlite3
 import subprocess
 import threading
@@ -126,7 +125,7 @@ def render():
         if not item.get("auditOnly") or item.get("recoveredFromDatabase")
     }
     rechecks = sum(bool(item.get("auditOnly")) for item in results["runs"])
-    page = """<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Roami 对话验收 · 20261019</title><link rel="stylesheet" href="../../technical/tech.css"></head><body><div class="shell"><header class="top"><span class="brand">Roami / Agent Acceptance</span><nav class="topnav"><a href="../../technical/index.html">技术设计</a><a href="cases.json">用例数据</a><a href="results.json">完整结果</a></nav></header><main class="scroll"><div class="wrap"><header class="tt-pagehead"><div class="eyebrow">2026-10-19 · AGENT WORKFLOW EVALUATION</div><h1>智能体执行链验收</h1><p>主验收关注工具执行、按需组合Skill、自动记忆和跨任务产物交付；常识问答仅作模型基线，不计入智能体通过率。</p></header><section><h2>执行口径</h2><p>隔离数据库、独立 tmux socket、测试项目。使用当前真实主模型和后台模型、真实 Roami CLI 与浏览器。已有会话是专用终端接收器，只验证可靠投递；新建 Codex / Claude 任务使用真实专业智能体。没有触碰用户生产会话。每轮保留结果，不覆盖失败历史。</p><p>主验收以工具回执、Skill版本和凭证、消息来源、记忆写入与召回清单、产物读回及实际下载为证据，答案文字匹配只作辅助。单个用例通过不代表整体体验达标。压缩入队与压缩成功分开；模型调用失败不算通过。依据：<a href="https://arxiv.org/abs/2311.12983">GAIA 官方论文</a>、<a href="https://huggingface.co/datasets/gaia-benchmark/GAIA">官方数据集</a>。</p><p>RESULT_COUNT</p></section><section><h2>逐项预期与实际结果</h2><div class="tablewrap"><table><thead><tr><th>编号</th><th>类别</th><th>用户问题</th><th>预期与验收</th><th>最新状态</th><th>秒</th><th>实际结果 / 失败原因</th></tr></thead><tbody>ROWS</tbody></table></div></section></div></main></div></body></html>"""
+    page = """<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Roami 对话验收 · 20261019</title><link rel="stylesheet" href="../../technical/tech.css"></head><body><div class="shell"><header class="top"><span class="brand">Roami / Agent Acceptance</span><nav class="topnav"><a href="../../technical/index.html">技术设计</a><a href="cases.json">用例数据</a><a href="results.json">完整结果</a></nav></header><main class="scroll"><div class="wrap"><header class="tt-pagehead"><div class="eyebrow">2026-10-19 · AGENT WORKFLOW EVALUATION</div><h1>智能体执行链验收</h1><p>主验收关注工具执行、按需组合Skill、自动记忆和跨任务产物交付；常识问答仅作模型基线，不计入智能体通过率。</p></header><section><h2>执行口径</h2><p>隔离数据库、原生终端宿主、测试项目。使用当前真实主模型和后台模型、真实 Roami CLI 与浏览器。已有会话是专用终端接收器，只验证可靠投递；新建 Codex / Claude 任务使用真实专业智能体。没有触碰用户生产会话。每轮保留结果，不覆盖失败历史。</p><p>主验收以工具回执、Skill版本和凭证、消息来源、记忆写入与召回清单、产物读回及实际下载为证据，答案文字匹配只作辅助。单个用例通过不代表整体体验达标。压缩入队与压缩成功分开；模型调用失败不算通过。依据：<a href="https://arxiv.org/abs/2311.12983">GAIA 官方论文</a>、<a href="https://huggingface.co/datasets/gaia-benchmark/GAIA">官方数据集</a>。</p><p>RESULT_COUNT</p></section><section><h2>逐项预期与实际结果</h2><div class="tablewrap"><table><thead><tr><th>编号</th><th>类别</th><th>用户问题</th><th>预期与验收</th><th>最新状态</th><th>秒</th><th>实际结果 / 失败原因</th></tr></thead><tbody>ROWS</tbody></table></div></section></div></main></div></body></html>"""
     findings = "".join(
         "<li><b>"
         + html.escape(item["status"] + "：" + item["title"])
@@ -138,7 +137,7 @@ def render():
     replay = """<section><h2>问题、修复与验收边界</h2><details><summary>展开问题与边界</summary><ul>FINDINGS</ul></details></section><section><h2>复跑方式</h2><details><summary>展开复跑命令</summary><p>先构建本仓库CLI并准备可连接的测试Chrome CDP。配置来自节点私有配置文件，不把Key写进用例或版本库。使用Python环境：uv run --project agent-runtime python。</p><pre>python scripts/dev/agent-acceptance/instance.py --state /tmp/agent-acceptance-state.json --cli backend/dist/roami-linux-amd64 --cdp http://127.0.0.1:9222 --document-skills
 python scripts/dev/agent-acceptance/run.py --state /tmp/agent-acceptance-state.json
 python scripts/dev/agent-acceptance/run.py --state /tmp/agent-acceptance-state.json --only G12,D03,C03
-python scripts/dev/agent-acceptance/instance.py --state /tmp/agent-acceptance-state.json --stop</pre><p>只停止该私有实例的进程组和独立tmux socket，保留数据库、日志和报告用于溯源。文档链路的两个外部Skill为隔离测试夹具，不安装到生产。每个实例生成独立凭证，用于证明实际读取及跨流程传递。只选M02复跑时，先确保M01已经在该实例执行；R08依赖同实例先执行R07。</p></details></section>""".replace(
+python scripts/dev/agent-acceptance/instance.py --state /tmp/agent-acceptance-state.json --stop</pre><p>只停止该私有实例的进程组和原生终端宿主，保留数据库、日志和报告用于溯源。文档链路的两个外部Skill为隔离测试夹具，不安装到生产。每个实例生成独立凭证，用于证明实际读取及跨流程传递。只选M02复跑时，先确保M01已经在该实例执行；R08依赖同实例先执行R07。</p></details></section>""".replace(
         "FINDINGS", findings
     )
     page = page.replace(
@@ -252,37 +251,21 @@ class Instance:
             output = self.root / f"received-{index}.jsonl"
             if output.exists():
                 continue
-            exists = subprocess.run(
-                [str(self.root / "tmux"), "has-session", "-t", "=" + name],
-                env=self.env,
-                capture_output=True,
-                check=False,
-            )
-            if exists.returncode == 0:
-                continue
             subprocess.run(
                 [
-                    str(self.root / "tmux"),
-                    "new-session",
-                    "-d",
-                    "-s",
+                    str(self.root / "bin/roami"),
+                    "session",
+                    "new",
                     name,
-                    "-c",
-                    self.state["projectDir"],
-                    shlex.join(["python3", str(receiver), str(output)]),
-                ],
-                env=self.env,
-                check=True,
-                capture_output=True,
-            )
-            subprocess.run(
-                [
-                    str(self.root / "tmux"),
-                    "set-option",
-                    "-t",
-                    "=" + name + ":",
-                    "@roam_name",
+                    "--label",
                     label,
+                    "--dir",
+                    self.state["projectDir"],
+                    "--json",
+                    "--",
+                    "python3",
+                    str(receiver),
+                    str(output),
                 ],
                 env=self.env,
                 check=True,

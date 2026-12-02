@@ -28,7 +28,7 @@ if [ "${1:-}" = "remove" ]; then
 fi
 
 command -v systemctl >/dev/null || { echo "✘ 无 systemd，装不了自启" >&2; exit 1; }
-[ -x "${REPO}/backend/ttmux-web" ] || { echo "✘ 未找到 backend/ttmux-web，先跑一次 bash start.sh --dev" >&2; exit 1; }
+[ -x "${REPO}/backend/roami-web" ] || { echo "✘ 未找到 backend/roami-web，先跑一次 bash start.sh --dev" >&2; exit 1; }
 
 mkdir -p "$UNIT_DIR"
 cat > "${UNIT_DIR}/${UNIT}" <<UNITFILE
@@ -42,7 +42,7 @@ Type=simple
 WorkingDirectory=${REPO}
 # start.sh fg 前台 exec 后端，参数与手工启动完全一致（含 -web frontend/dist）。
 ExecStart=/bin/bash ${REPO}/start.sh fg
-# tmux server is spawned from the web process; keep its panes alive across web restarts.
+# Keep the independent terminal host alive across web restarts.
 KillMode=process
 Restart=always
 RestartSec=3
@@ -57,7 +57,7 @@ UNITFILE
 systemctl --user daemon-reload
 
 # 手工起的那个进程不归 systemd 管，不先停掉就是两个进程抢同一个端口。
-if [ -f /tmp/ttmux-web.pid ] || pgrep -f 'backend/ttmux-web' >/dev/null 2>&1; then
+if [ -f /tmp/roami-web.pid ] || pgrep -f 'backend/(roami|ttmux)-web' >/dev/null 2>&1; then
   echo "==> 停掉手工启动的实例…"
   bash "${REPO}/start.sh" stop >/dev/null 2>&1 || true
 fi

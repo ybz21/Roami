@@ -1,14 +1,18 @@
 package db
 
 import (
+	"context"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"sort"
 	"time"
 
+	"github.com/ybz21/Roami/internal/sessionbackend"
+	"github.com/ybz21/Roami/internal/sessionipc"
 	"github.com/ybz21/Roami/internal/sessionstore"
 	"github.com/ybz21/Roami/internal/tmuxruntime"
 )
@@ -49,6 +53,8 @@ func PruneDormant(rt runtime.Runtime, args []string, owner DormantReceiptOwner, 
 		}
 		defer release()
 	}
+	host := sessionipc.NewManager(rt.DataDir, "", "")
+	defer host.Close()
 	meta := sessmeta.New(rt.HomeDir)
 	meta.DataDir = rt.DataDir
 	plan, err := meta.PruneDormant(cutoff, *apply, func() (sessmeta.DormantObservations, error) {
@@ -56,15 +62,25 @@ func PruneDormant(rt runtime.Runtime, args []string, owner DormantReceiptOwner, 
 		if err != nil {
 			return sessmeta.DormantObservations{}, fmt.Errorf("无法核对受管会话归属: %w", err)
 		}
-		rows, err := rt.ObserveSessionRows()
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		observed := sessmeta.DormantObservations{Managed: managed}
+		router, err := host.ExistingRouter(ctx)
+		if errors.Is(err, sessionipc.ErrNoActiveHost) {
+			return observed, nil
+		}
 		if err != nil {
-			return sessmeta.DormantObservations{}, err
+			return observed, err
 		}
-		live := make(map[string]bool, len(rows))
+		rows, err := router.ListByKind(ctx, sessionbackend.BackendNative)
+		if err != nil {
+			return observed, err
+		}
+		observed.Live = make(map[string]bool, len(rows))
 		for _, row := range rows {
-			live[row.Name] = true
+			observed.Live[row.ID] = row.Status != sessionbackend.StatusExited
 		}
-		return sessmeta.DormantObservations{Live: live, Managed: managed}, nil
+		return observed, nil
 	})
 	if err != nil {
 		return err

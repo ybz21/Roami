@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ybz21/Roami/backend/ttmux"
 	"github.com/ybz21/Roami/backend/worktree"
 )
 
@@ -22,7 +21,7 @@ func TestOverviewRetainsAncestryActivityAndDirectoryWithoutWorktree(t *testing.T
 	}
 	t.Setenv("TMUX_BIN", bin)
 	t.Setenv("TMUX", "")
-	a.TT = ttmux.New(bin)
+	a.CLI = commandFixture{bin: bin}
 	a.WT = worktree.New(t.TempDir(), a.Meta)
 	router.GET("/sessions/overview", a.SessionsOverview)
 	response := httptest.NewRecorder()

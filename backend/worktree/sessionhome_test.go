@@ -3,12 +3,12 @@ package worktree
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/ybz21/Roami/internal/metadb"
+	"github.com/ybz21/Roami/internal/sessionbackend"
 	storage "github.com/ybz21/Roami/internal/storage"
 )
 
@@ -24,25 +24,23 @@ func TestRegisteredNonGitProjectRepairsIncidentalLauncherHome(t *testing.T) {
 		args  []any
 	}{
 		{`INSERT INTO projects(id,dir) VALUES('promotion',?)`, []any{project}},
-		{`INSERT INTO sessions(id,status,tmux_id,home_dir) VALUES('data','live','$1',?)`, []any{project}},
-		{`INSERT INTO sessions(id,status,tmux_id,home_dir) VALUES('wrong-incarnation','live','$99',?)`, []any{project}},
+		{`INSERT INTO sessions(id,status,backend,host_instance_id,home_dir) VALUES('data','live','native','host',?)`, []any{project}},
+		{`INSERT INTO sessions(id,status,backend,host_instance_id,home_dir) VALUES('wrong-incarnation','live','native','prior-host',?)`, []any{project}},
 	} {
 		if _, err := db.Exec(statement.query, statement.args...); err != nil {
 			t.Fatal(err)
 		}
 	}
-	panes := fakeTmux(t)
 	s := New(root, metadb.NewLocal(db))
-	s.homes.bind("$1", "data", launcher)
-	setPanes(t, panes, "$1\tdata\t1\t"+launcher+"\n$2\twrong-incarnation\t1\t"+launcher+"\n")
+	rows := observedNativeHomes(s, observedSession("data", launcher), observedSession("wrong-incarnation", launcher))
 	ann := s.Annotations(context.Background())
 	if ann["data"].Home != project || ann["data"].Primary != nil {
 		t.Fatalf("promotion member inherited source repository: %+v", ann["data"])
 	}
 	if ann["wrong-incarnation"].Home != launcher {
-		t.Fatalf("stale tmux identity overrode current session: %+v", ann["wrong-incarnation"])
+		t.Fatalf("stale host identity overrode current session: %+v", ann["wrong-incarnation"])
 	}
-	setPanes(t, panes, "$1\tdata\t1\t"+t.TempDir()+"\n")
+	*rows = []sessionbackend.SessionSummary{observedSession("data", t.TempDir())}
 	if got := s.Annotations(context.Background())["data"].Home; got != project {
 		t.Fatalf("member moved with pane cwd: %s", got)
 	}
@@ -63,9 +61,9 @@ func TestAnnotationsKeepDormantSessionsAcrossEpochs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	panes := fakeTmux(t)
-	setPanes(t, panes, "$1\tlatest\t1\t"+liveHome+"\n")
-	annotations := New(root, metadb.NewLocal(db)).Annotations(context.Background())
+	s := New(root, metadb.NewLocal(db))
+	observedNativeHomes(s, observedSession("latest", liveHome))
+	annotations := s.Annotations(context.Background())
 	if got := annotations["older"]; got == nil || !got.Dormant || got.Home != canonical(dormantHome) {
 		t.Fatalf("older restart lost project attribution: %+v", got)
 	}
@@ -77,36 +75,16 @@ func TestAnnotationsKeepDormantSessionsAcrossEpochs(t *testing.T) {
 	}
 }
 
-// fakeTmux 装一个假 tmux：list-panes 的输出从 panesFile 读，测试中途改文件即可
-// 模拟「用户在会话里 cd 走了」/「会话没了」。display-message 也走同一份数据，
-// 让 resolveSessionID 能按名字查到 id。返回 panesFile 路径。
-func fakeTmux(t *testing.T) string {
-	t.Helper()
-	dir := t.TempDir()
-	panesFile := filepath.Join(dir, "panes.txt")
-	bin := filepath.Join(dir, "tmux")
-	// $1=list-panes|display-message；display-message -t =<name>: -p '#{session_id}'
-	script := fmt.Sprintf(`#!/bin/sh
-case "$1" in
-  list-panes) cat %q ;;
-  display-message)
-    want=$(printf '%%s' "$3" | sed 's/^=//; s/:$//')
-    awk -F'\t' -v n="$want" '$2==n {print $1; exit}' %q ;;
-esac
-`, panesFile, panesFile)
-	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
+func observedSession(id, home string) sessionbackend.SessionSummary {
+	return sessionbackend.SessionSummary{
+		ID: id, Backend: sessionbackend.BackendNative, HostInstanceID: "host",
+		Status: sessionbackend.StatusAlive, HomeDir: home, Dir: home,
 	}
-	t.Setenv("TMUX_BIN", bin)
-	t.Setenv("ROAMI_ISOLATED_TMUX", "1") // ScopedCommand only honors TMUX_BIN inside the isolated launcher
-	return panesFile
 }
 
-func setPanes(t *testing.T, panesFile, content string) {
-	t.Helper()
-	if err := os.WriteFile(panesFile, []byte(content), 0o644); err != nil {
-		t.Fatal(err)
-	}
+func observedNativeHomes(s *Service, initial ...sessionbackend.SessionSummary) *[]sessionbackend.SessionSummary {
+	s.SetNativeSessionSource(func(context.Context) []sessionbackend.SessionSummary { return initial })
+	return &initial
 }
 
 // 归属钉死的核心语义：第一次见到就定下来，之后 cwd 怎么变都不改（用户在终端里
@@ -231,67 +209,36 @@ func TestHomePanes(t *testing.T) {
 func TestAnnotationsStickToHomeAfterCd(t *testing.T) {
 	ctx := context.Background()
 	repo := mkRepo(t)
-	panesFile := fakeTmux(t)
 	s := New(t.TempDir(), nil)
-
-	setPanes(t, panesFile, "$1\twork\t1\t"+repo+"\n")
+	rows := observedNativeHomes(s, observedSession("work", repo))
 	ann := s.Annotations(ctx)["work"]
-	if ann == nil || ann.Primary == nil || ann.Primary.Repo != canonical(repo) {
-		t.Fatalf("建会话时归属应为 %s，实得 %+v", repo, ann)
+	if ann == nil || ann.Primary == nil || ann.Primary.Repo != canonical(repo) || ann.SessionID != "work" {
+		t.Fatalf("missing attributed session: %+v", ann)
 	}
-	if ann.SessionID != "$1" {
-		t.Fatalf("annotation 应带 sessionId，got %q", ann.SessionID)
-	}
-
-	// 用户 cd 到仓库外（连 git 仓库都不是）——归属不许跟着走
-	away := t.TempDir()
-	setPanes(t, panesFile, "$1\twork\t1\t"+away+"\n")
-	ann = s.Annotations(ctx)["work"]
-	if ann == nil || ann.Primary == nil || ann.Primary.Repo != canonical(repo) {
-		t.Fatalf("cd 走之后归属漂了: %+v", ann)
-	}
-	if ann.Home != canonical(repo) {
-		t.Fatalf("home = %q, want %q", ann.Home, canonical(repo))
+	(*rows)[0].Dir = t.TempDir()
+	if ann = s.Annotations(ctx)["work"]; ann == nil || ann.Home != canonical(repo) {
+		t.Fatalf("pane cwd moved the workspace: %+v", ann)
 	}
 	if cwds := s.SessionCwds(ctx)["work"]; len(cwds) != 1 || cwds[0] != canonical(repo) {
 		t.Fatalf("SessionCwds = %v, want [%s]", cwds, canonical(repo))
 	}
-
-	// `$1` 上换了会话名 = tmux 换代后把 `$1` 发给了另一个会话：按它自己的 cwd 重钉，
-	// 不继承上一代的归属
-	setPanes(t, panesFile, "$1\twork2\t1\t"+away+"\n")
-	if ann = s.Annotations(ctx)["work2"]; ann == nil || ann.Home != canonical(away) {
-		t.Fatalf("换代复用 $1 应重钉到自己的 cwd: %+v", ann)
-	}
-
-	// 会话没了 → 下一轮采样即收敛，不留残行（不靠 kill 时手动清）
-	setPanes(t, panesFile, "$9\tother\t1\t"+away+"\n")
-	_ = s.Annotations(ctx)
-	if h := s.SessionHome("work2"); h != "" {
-		t.Fatalf("死会话残行未清: %q", h)
-	}
-	// 同名新会话（新 id）不继承旧归属
-	setPanes(t, panesFile, "$9\twork2\t1\t"+away+"\n")
-	if ann := s.Annotations(ctx)["work2"]; ann == nil || ann.Home != canonical(away) {
-		t.Fatalf("同名新会话应按自己的 cwd 钉: %+v", ann)
+	*rows = []sessionbackend.SessionSummary{observedSession("other", t.TempDir())}
+	if s.Annotations(ctx)["work"] != nil || s.SessionNameByID("work") != "" {
+		t.Fatal("exited session remained in the live view")
 	}
 }
 
-// 建会话即绑定：BindSessionHome 只拿到名字，靠 tmux 解析 session_id。
-func TestBindSessionHomeResolvesID(t *testing.T) {
+func TestBindSessionHomeBeforeObservation(t *testing.T) {
 	ctx := context.Background()
 	repo := mkRepo(t)
-	panesFile := fakeTmux(t)
 	s := New(t.TempDir(), nil)
-	// 会话刚建好（cwd 还在家目录），编排层立刻把它钉到 repo 上
-	home := t.TempDir()
-	setPanes(t, panesFile, "$4\tfresh\t1\t"+home+"\n")
 	s.BindSessionHome("fresh", repo)
+	observedNativeHomes(s, observedSession("fresh", t.TempDir()))
 	if got := s.SessionHome("fresh"); got != canonical(repo) {
 		t.Fatalf("SessionHome = %q, want %q", got, canonical(repo))
 	}
 	if ann := s.Annotations(ctx)["fresh"]; ann == nil || ann.Home != canonical(repo) {
-		t.Fatalf("采样不该覆盖显式绑定: %+v", ann)
+		t.Fatalf("observation overrode explicit binding: %+v", ann)
 	}
 }
 

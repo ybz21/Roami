@@ -128,11 +128,7 @@ func DormantLedger(ctx context.Context, db *sql.DB) ([]Row, error) {
 
 // RecordRevival publishes the new row and absorbs a concurrent SetHome placeholder.
 func (s *Store) RecordRevival(source Row, session, dir, label string, started time.Time) error {
-	ids := s.IDs
-	if ids == nil {
-		ids = tmuxNameToID
-	}
-	tmuxID, epoch := ids()[session], s.epoch()
+	tmuxID, epoch := s.nameToID()[session], s.epoch()
 	if tmuxID == "" || epoch == "" {
 		return fmt.Errorf("无法确认恢复会话 %s 的 tmux 标识", session)
 	}

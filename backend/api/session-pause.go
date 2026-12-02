@@ -15,7 +15,7 @@ func (a *API) setSessionPaused(c *gin.Context, paused bool) {
 	if paused {
 		command = "pause"
 	}
-	_, err := a.TT.RunCtx(c.Request.Context(), command, c.Param("name"), "--json")
+	_, err := a.CLI.RunCtx(c.Request.Context(), command, c.Param("name"), "--json")
 	if err != nil {
 		code := "SESSION_PAUSE_FAILED"
 		for _, known := range []string{"SESSION_PAUSE_UNAVAILABLE", "SESSION_PAUSE_SHARED_PANE", "SESSION_TARGET_NOT_FOUND", "SESSION_TARGET_AMBIGUOUS"} {

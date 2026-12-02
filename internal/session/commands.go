@@ -6,13 +6,11 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/ybz21/Roami/internal/gitcontext"
 	"github.com/ybz21/Roami/internal/sessionreview"
 	"github.com/ybz21/Roami/internal/sessionstore"
 	"github.com/ybz21/Roami/internal/terminalui"
@@ -25,7 +23,7 @@ import (
 // 会话集合来自 Collect —— 与 `ls --json` / `ls --tree` 同一个出处，所以
 // **休眠会话（机器重启带走的）在命令行这边也看得见**，attach 一下就回来。
 func List(rt runtime.Runtime, meta *sessmeta.Store, exclude map[string]bool, w io.Writer) error {
-	return WriteSessionList(Collect(rt, meta, exclude), false, w)
+	return WriteSessionList(Collect(meta, exclude), false, w)
 }
 
 func WriteSessionList(sessions []Session, asJSON bool, w io.Writer) error {
@@ -109,89 +107,6 @@ func PickSession(rt runtime.Runtime, exclude map[string]bool, prompt string, w i
 		return rows[n-1].Name, nil
 	}
 	return rt.Resolve(choice), nil
-}
-
-type CreateResult struct {
-	Session string `json:"session"`
-	Label   string `json:"label"`
-	Reused  string `json:"reused,omitempty"`
-}
-
-// Create is the structured entry shared by the CLI and HTTP adapters.
-func Create(rt runtime.Runtime, opt runtime.CreateOpts, reuse bool) (CreateResult, error) {
-	if opt.Label != "" && reuse {
-		if target := rt.Resolve(opt.Label); rt.HasSession(target) {
-			return CreateResult{Session: target, Label: rt.SessionLabel(target), Reused: "1"}, nil
-		}
-	}
-	sess, err := rt.CreateSession(opt)
-	if err != nil {
-		return CreateResult{}, err
-	}
-	recordNewSession(rt, sess, opt.Dir)
-	return CreateResult{Session: sess, Label: rt.SessionLabel(sess)}, nil
-}
-
-// recordNewSession 给新建的会话留下**盘上的痕迹**：一行会话元数据 + 输出日志。
-//
-// 以前只有任务会话（spawn）、蜂群成员和插件会话做这件事，`roami session new` 和 Web
-// 「新建会话」建出来的普通会话在 Roami 主目录里一个字节都不留。于是机器一重启，
-// 这些会话连「存在过」都无从证明——logs/ 里没有它们的日志，meta.db 里没有它们的
-// 行，用户看到的就是「项目全空了，而且查不到任何线索」。
-//
-// 两件事都不该让建会话失败：记不下就算了，会话本身是好的。
-func recordNewSession(rt runtime.Runtime, sess, dir string) {
-	if sess == "" {
-		return
-	}
-	if dir == "" { // 没显式指定就问 tmux 要 pane 的当前目录
-		// 目标必须写 `=<会话>:`——pane_current_path 是 **pane 级**属性，
-		// 裸 `=<会话>` 时 tmux 静默返回空串（不报错、退出码 0），于是 dir 恒空、
-		// SetHome 存了个空目录，这个会话就再也算不出项目归属了。同 #214。
-		out, err := rt.TmuxOutput("display-message", "-t", "="+sess+":", "-p", "#{pane_current_path}")
-		if err == nil {
-			dir = strings.TrimSpace(out)
-		}
-	}
-	meta := sessmeta.New(rt.HomeDir)
-	meta.DataDir = rt.DataDir
-	_ = meta.Put(sessmeta.Row{Session: sess, CreatedBy: "new", InitialCwd: dir})
-	// 归属目录与仓库根现在就记下来：worktree 事后会被删掉，那时再从目录反推
-	// 就永远推不出来了，而「这个会话属于哪个项目」正是靠仓库根认的。
-	_ = meta.SetHome(sess, dir, repoRootOf(dir))
-	// 名字要**有意义**且**落库**。
-	//
-	// 从前这里落的是 rt.SessionLabel()，而它在没设 @roam_name 时退回会话名——
-	// 于是台账里存进一个「名字就是 id」的假名字，列表上是一排 2026-0812-1811-000f。
-	// 没起名就用归属目录名认人，并且 tmux 那边也设上：@roam_name 随会话生死，
-	// 台账 label 是会话死后唯一还认得出它的东西，两边得是同一个名字。
-	if label := rt.SessionLabel(sess); label == "" || label == sess {
-		if dir != "" {
-			auto := filepath.Base(dir)
-			_ = rt.SetSessionLabel(sess, auto)
-			_ = meta.SetLabel(sess, auto)
-		}
-	} else {
-		_ = meta.SetLabel(sess, label)
-	}
-	_ = rt.StartTerminalLog(sess)
-}
-
-// repoRootOf 求目录所属的 git 主仓库根（worktree 会归位到主仓库，不是它自己）。
-// 不是 git 目录、或者 git 不在，就返回空——这一列本来就是 best-effort。
-func repoRootOf(dir string) string {
-	if dir == "" {
-		return ""
-	}
-	cmd := exec.Command("git", "-C", dir, "rev-parse",
-		"--path-format=absolute", "--git-common-dir")
-	cmd.Env = gitcontext.ForDirectory(os.Environ())
-	out, err := cmd.Output()
-	if err != nil {
-		return ""
-	}
-	gitDir := strings.TrimSpace(string(out))
-	return strings.TrimSuffix(strings.TrimSuffix(gitDir, "/"), "/.git")
 }
 
 // Attach attaches to a session (mirrors the `a`/attach case).

@@ -416,10 +416,10 @@ func TestLifecycleNativeReviewEndpointAndCancelCleanup(t *testing.T) {
 	}}}
 	authorState.PaneProcesses = []sessionbackend.PaneProcess{*sess.Pane, {PaneID: "p-other", PID: os.Getpid()}}
 	fake.sessions[authorID] = authorState
-	if _, err := a.reviewEndpoint(ctx, rt, o.ResourceID, sess.Identity, "codex", nil); err == nil {
+	if _, err := a.reviewEndpoint(ctx, o.ResourceID, sess.Identity, "codex", nil); err == nil {
 		t.Fatal("older unbound receipt guessed the author pane from focus")
 	}
-	authorEp, err := a.reviewEndpoint(ctx, rt, o.ResourceID, sess.Identity, "codex", sess.Pane)
+	authorEp, err := a.reviewEndpoint(ctx, o.ResourceID, sess.Identity, "codex", sess.Pane)
 	if err != nil || authorEp.Session != authorID || authorEp.Identity != sess.Identity || authorEp.Pane != sess.Pane.PaneID {
 		t.Fatalf("native reviewEndpoint failed: %+v err=%v", authorEp, err)
 	}
@@ -430,7 +430,7 @@ func TestLifecycleNativeReviewEndpointAndCancelCleanup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reviewerEp, o, err := a.prepareReviewChild(ctx, rt, o, plan, ws.Path, "claude", sess.Identity)
+	reviewerEp, o, err := a.prepareReviewChild(ctx, rt, o, plan, ws.Path, "claude")
 	if err != nil {
 		t.Fatalf("prepareReviewChild failed: %v", err)
 	}
@@ -467,7 +467,7 @@ func TestLifecycleNativeReviewEndpointAndCancelCleanup(t *testing.T) {
 	}}}
 	reviewerState.PaneProcesses = []sessionbackend.PaneProcess{{PaneID: "p-survivor", PID: os.Getpid()}}
 	fake.sessions[reviewerID] = reviewerState
-	if _, _, err := a.prepareReviewChild(ctx, rt, o, plan, ws.Path, "claude", sess.Identity); err == nil ||
+	if _, _, err := a.prepareReviewChild(ctx, rt, o, plan, ws.Path, "claude"); err == nil ||
 		!strings.Contains(err.Error(), "LIFECYCLE_IDENTITY_CHANGED") {
 		t.Fatalf("resumed review accepted dead bound pane: %v", err)
 	}

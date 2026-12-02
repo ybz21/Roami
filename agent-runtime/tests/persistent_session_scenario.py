@@ -1,4 +1,4 @@
-"""Exercise real tmux, Go receipts and Python revisions without a model service."""
+"""Exercise native sessions, Go receipts and Python revisions without a model service."""
 
 import asyncio
 import json
@@ -15,7 +15,9 @@ from roami_agent.storage.database import Database, row
 
 
 async def main():
-    binary, root = sys.argv[1], Path(sys.argv[2])
+    binary, directory, scope_mode = sys.argv[1:]
+    assert scope_mode in {"verified", "unavailable"}
+    root = Path(directory)
     bins = root / "bin"
     bins.mkdir()
     fixture = Path(__file__).with_name("persistent_provider.py")
@@ -51,6 +53,18 @@ async def main():
             while not predicate():
                 await asyncio.sleep(0.1)
 
+    async def execution_result(launch_id):
+        status = {}
+        try:
+            async with asyncio.timeout(30):
+                while True:
+                    status = await asyncio.to_thread(cli, "status", "--key", launch_id)
+                    if status.get("result") is not None:
+                        return status
+                    await asyncio.sleep(0.1)
+        except TimeoutError as exc:
+            raise AssertionError(f"Timed out waiting for execution result: {status}") from exc
+
     try:
         for provider in ["codex", "claude"]:
             work = root / provider
@@ -77,10 +91,18 @@ async def main():
                 write=True,
             )
             await executor.run(task, run)
-            await wait(
-                lambda run=run: cli("status", "--key", run["launch_id"])["state"] == "succeeded"
-            )
-            status = cli("status", "--key", run["launch_id"])
+            status = await execution_result(run["launch_id"])
+            if scope_mode == "unavailable":
+                result = status["result"]
+                assert status["state"] == "failed", status
+                assert result["summary"] == "SESSION_PROCESS_OBSERVATION_UNAVAILABLE", result
+                assert result["executionStarted"] is False
+                assert result["inputStopped"] and result["outcomeKnown"]
+                assert not list((transcripts / provider).rglob("*.jsonl"))
+                assert not (work / "provider-context.json").exists()
+                results.append({"provider": provider, "unverifiedScopeRejected": True})
+                continue
+            assert status["state"] == "succeeded", status
             sid, provider_id = status["session"], status["sessionBinding"]["providerConversationId"]
             assert status["result"]["summary"] == f"{provider}: retained context turn 1"
             # Bind the final observation before a user starts editing again.
@@ -139,12 +161,8 @@ async def main():
             )
             assert json.loads(revised["intent_json"])["target"]["sessionId"] == sid
             await executor.run(revised, next_run)
-            await wait(
-                lambda next_run=next_run: (
-                    cli("status", "--key", next_run["launch_id"])["state"] == "succeeded"
-                )
-            )
-            continued = cli("status", "--key", next_run["launch_id"])
+            continued = await execution_result(next_run["launch_id"])
+            assert continued["state"] == "succeeded", continued
             assert (
                 continued["session"] == sid
                 and continued["sessionBinding"]["providerConversationId"] == provider_id
@@ -165,13 +183,14 @@ async def main():
             assert closed["state"] == "closed" and closed["session"] == sid
             assert cli("close", "--key", next_run["launch_id"])["state"] == "closed"
             assert (work / "turn-count.txt").read_text() == "3"
-            sentinel = await asyncio.to_thread(
-                subprocess.run,
-                [os.environ["TMUX_BIN"], "has-session", "-t", "=_roami-test"],
-                capture_output=True,
-                check=False,
+            sessions = json.loads(
+                await asyncio.to_thread(
+                    subprocess.check_output,
+                    [binary, "session", "ls", "--backend", "native", "--live", "--json"],
+                    text=True,
+                )
             )
-            assert sentinel.returncode == 0
+            assert all(session["id"] != sid for session in sessions)
             results.append(
                 {
                     "provider": provider,

@@ -18,6 +18,7 @@ import (
 	"github.com/ybz21/Roami/internal/id"
 	"github.com/ybz21/Roami/internal/procctl"
 	"github.com/ybz21/Roami/internal/sessionbackend"
+	"github.com/ybz21/Roami/internal/sessionipc"
 	"github.com/ybz21/Roami/internal/sessionstore"
 	"github.com/ybz21/Roami/internal/tmuxruntime"
 	"github.com/ybz21/Roami/pkg/plugin/rpc"
@@ -335,26 +336,22 @@ func (h *HostAPI) sessionWait(params json.RawMessage) (any, error) {
 	defer cancel()
 	backend, name, closeHost, err := h.Env.sessionTarget(ctx, req.Name)
 	defer closeHost()
-	if err != nil {
+	done := errors.Is(err, sessionbackend.ErrSessionNotFound)
+	if err != nil && !done {
 		return nil, err
 	}
-	done := false
-	if backend.Kind() == sessionbackend.BackendTmux {
-		done = h.Env.RT.WaitSession(name, timeout)
-	} else {
-		for ctx.Err() == nil {
-			state, err := backend.Observe(ctx, name)
-			if state.Status == sessionbackend.StatusExited || errors.Is(err, sessionbackend.ErrSessionNotFound) {
-				done = true
-				break
-			}
-			if err != nil {
-				return nil, err
-			}
-			select {
-			case <-ctx.Done():
-			case <-time.After(500 * time.Millisecond):
-			}
+	for !done && ctx.Err() == nil {
+		state, err := backend.Observe(ctx, name)
+		if state.Status == sessionbackend.StatusExited || errors.Is(err, sessionbackend.ErrSessionNotFound) {
+			done = true
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(500 * time.Millisecond):
 		}
 	}
 	if done {
@@ -507,7 +504,7 @@ func (h *HostAPI) sessionList(params json.RawMessage) (any, error) {
 // 名放行,少的只是「有哪些名字」这一条——逼得插件去猜名字或自己敲 tmux,
 // 反而绕开了审计。
 type AllSessionRow struct {
-	Session  string `json:"session"`  // 会话 id(= tmux 会话名,改名不变)
+	Session  string `json:"session"`  // Stable session ID.
 	Label    string `json:"label"`    // 展示名
 	Agent    string `json:"agent"`    // claude | codex | opencode | pi | ""(认不出)
 	Dir      string `json:"dir"`      // 归属目录
@@ -524,84 +521,42 @@ func (h *HostAPI) sessionListAll(params json.RawMessage) (any, error) {
 	if err := h.requirePerm("sessions:read", "session.listAll", ""); err != nil {
 		return nil, err
 	}
-	states := h.Env.RT.SessionStates()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	host, closeHost, err := h.Env.nativeSessions(ctx)
+	defer closeHost()
+	out := []AllSessionRow{}
+	if errors.Is(err, sessionipc.ErrNoActiveHost) {
+		return out, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	rows, err := host.ListByKind(ctx, sessionbackend.BackendNative)
+	if err != nil {
+		return nil, err
+	}
 	meta := sessmeta.New(h.Env.RT.HomeDir)
-	panes := h.paneCommands()
+	meta.DataDir = h.Env.RT.DataDir
 	now := time.Now().Unix()
-	out := make([]AllSessionRow, 0, len(states))
-	for _, st := range states {
-		if strings.HasPrefix(st.Name, "_ttmux-") {
+	for _, st := range rows {
+		if st.Status != sessionbackend.StatusAlive || strings.HasPrefix(st.ID, "_ttmux-") {
 			continue
 		}
 		row := AllSessionRow{
-			Session: st.Name, Label: st.DisplayLabel(), Attached: st.Attached,
-			Activity: st.Activity, Created: st.Created,
+			Session: st.ID, Label: st.Label, Dir: st.Dir, Attached: st.Attached > 0,
+			Activity: st.LastActivityAt.Unix(), Created: st.CreatedAt.Unix(),
 		}
-		if st.Activity > 0 && now > st.Activity {
-			row.IdleSec = now - st.Activity
+		if r, ok := meta.Get(st.ID); ok {
+			row.Agent = r.AgentKind
 		}
-		if r, ok := meta.Get(st.Name); ok {
-			row.Agent, row.Dir = r.AgentKind, r.Dir()
-		}
-		// 台账只认得 Roami 自己拉起的 agent 会话;人手敲 `claude` 起来的那些
-		// 靠 pane 里在跑什么兜一层(只认可执行名,不扫整条命令行——prompt 就在
-		// argv 里,见 backend/api/agent_kind_test.go 那桩真机误判)。
-		if row.Agent == "" {
-			row.Agent = panes[st.Name]
+		if row.Activity > 0 && now > row.Activity {
+			row.IdleSec = now - row.Activity
 		}
 		out = append(out, row)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	if host, closeHost, err := h.Env.nativeSessions(ctx); err == nil {
-		defer closeHost()
-		if rows, err := host.List(ctx); err == nil {
-			for _, st := range rows {
-				if st.Status != sessionbackend.StatusAlive || strings.HasPrefix(st.ID, "_ttmux-") {
-					continue
-				}
-				row := AllSessionRow{
-					Session: st.ID, Label: st.Label, Dir: st.Dir, Attached: st.Attached > 0,
-					Activity: st.LastActivityAt.Unix(), Created: st.CreatedAt.Unix(),
-				}
-				if r, ok := meta.Get(st.ID); ok {
-					row.Agent = r.AgentKind
-				}
-				if row.Activity > 0 && now > row.Activity {
-					row.IdleSec = now - row.Activity
-				}
-				out = append(out, row)
-			}
-		}
-	}
 	h.audit("session.listAll", "", "allowed", fmt.Sprintf("%d sessions", len(out)))
 	return out, nil
-}
-
-// paneCommands 一次问齐所有 pane 在跑什么,认出 agent 会话(会话名 → kind)。
-func (h *HostAPI) paneCommands() map[string]string {
-	out := map[string]string{}
-	raw, err := h.Env.RT.TmuxOutput("list-panes", "-a", "-F", "#{session_name}\t#{pane_current_command}")
-	if err != nil {
-		return out
-	}
-	for _, line := range strings.Split(strings.TrimRight(raw, "\n"), "\n") {
-		sess, cmd, ok := strings.Cut(strings.TrimSpace(line), "\t")
-		if !ok || out[sess] != "" {
-			continue
-		}
-		switch strings.TrimSpace(cmd) {
-		case "claude":
-			out[sess] = "claude"
-		case "codex":
-			out[sess] = "codex"
-		case "opencode":
-			out[sess] = "opencode"
-		case "pi":
-			out[sess] = "pi"
-		}
-	}
-	return out
 }
 
 // sessionSend types text + Enter into a session(高危:sessions:write;

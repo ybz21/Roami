@@ -102,6 +102,43 @@ func TestCoordDBAtomicSwitchIdempotencyAndDrainCap(t *testing.T) {
 	}
 }
 
+func TestPanePublishesModeBeforeOutput(t *testing.T) {
+	pane := &managedPane{
+		id:        "pane",
+		paneGen:   1,
+		vt:        NewEmulator(80, 24, DefaultScrollback),
+		maxReplay: defaultReplayBytes,
+		subs:      make(map[*paneSub]struct{}),
+	}
+	stream := pane.attach(sessionbackend.AttachOpts{ClientID: "test", ReadOnly: true})
+	defer stream.Close()
+	wantEvent := func(kind sessionbackend.StreamEventKind) sessionbackend.StreamEvent {
+		t.Helper()
+		select {
+		case event := <-stream.Events():
+			if event.Kind != kind {
+				t.Fatalf("event kind = %s, want %s", event.Kind, kind)
+			}
+			return event
+		default:
+			t.Fatalf("missing %s event", kind)
+			return sessionbackend.StreamEvent{}
+		}
+	}
+	wantEvent(sessionbackend.EventSnapshot)
+
+	output := "\x1b[?1049h\x1b[?1000h\x1b[?1006hready"
+	pane.handleOutput([]byte(output))
+	mode := wantEvent(sessionbackend.EventMode)
+	if mode.Mode == nil || !mode.Mode.AltScreen || !mode.Mode.MouseOn || !mode.Mode.MouseSGR {
+		t.Fatalf("mode = %+v, want alternate screen with SGR mouse tracking", mode.Mode)
+	}
+	data := wantEvent(sessionbackend.EventOutput)
+	if string(data.Data) != output || data.Seq != mode.Seq+1 {
+		t.Fatalf("output = %q at sequence %d, want %q at sequence %d", data.Data, data.Seq, output, mode.Seq+1)
+	}
+}
+
 func TestEmulatorQueriesScrollbackAndLastRealCol(t *testing.T) {
 	em := NewEmulator(40, 4, 100)
 	// Overflow 4-row screen into scrollback.

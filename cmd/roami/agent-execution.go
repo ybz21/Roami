@@ -88,7 +88,10 @@ func runAgentExecution(args []string) int {
 	key := fs.String("key", "", "stable launch key")
 	executor := fs.String("executor", "", "lifecycle callback provider")
 	chain := fs.String("chain", "", "private original notifier argv")
-	tmuxBin := fs.String("tmux-bin", "", "callback tmux executable")
+	if sub == "notify" {
+		// Persisted callbacks may still pass this argument.
+		fs.String("tmux-bin", "", "retired callback option")
+	}
 	notification := fs.String("notification", "", "provider completion JSON argument")
 	var capability, request string
 	if sub == "capability-input" {
@@ -124,13 +127,10 @@ func runAgentExecution(args []string) int {
 	}
 	service, closeHost := agentExecutionService(exe)
 	defer closeHost()
-	if *tmuxBin != "" && service.Runtime.TmuxBin != "" {
-		service.Runtime.TmuxBin = *tmuxBin
-	}
 	var status agentexecution.Status
 	switch sub {
 	case "capability-input":
-		if *key == "" || capability == "" || request == "" || *file != "" || *tmuxBin != "" {
+		if *key == "" || capability == "" || request == "" || *file != "" {
 			return fail(fmt.Errorf("capability-input requires --key, --capability and --request"))
 		}
 		proof, err := service.ClaudeCapabilityInput(*key, capability, request)

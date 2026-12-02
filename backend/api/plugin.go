@@ -1,4 +1,4 @@
-// 插件资源的 HTTP handler —— 全部通过 ttmux.Client 转发到 CLI(v1 backend 不直连
+// 插件资源的 HTTP handler —— 全部通过 进程内 Roami CLI 转发到 CLI(v1 backend 不直连
 // plugind,见 docs/design/plugin/04 通路⑥)。读 = roami plugin ... --json;
 // 写 = 对应子命令。所有参数独立 argv 传入,杜绝命令注入。
 package api
@@ -136,12 +136,12 @@ func (a *API) PluginConfigSet(c *gin.Context) {
 		var out string
 		var err error
 		if strings.TrimSpace(v) == "" {
-			out, err = a.TT.Run("plugin", "config", id, "unset", k)
+			out, err = a.CLI.Run("plugin", "config", id, "unset", k)
 		} else {
-			out, err = a.TT.Run("plugin", "config", id, "set", k, v)
+			out, err = a.CLI.Run("plugin", "config", id, "set", k, v)
 		}
 		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "TTMUX_ERROR", "message": out}})
+			c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "COMMAND_FAILED", "message": out}})
 			return
 		}
 	}

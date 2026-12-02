@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/ybz21/Roami/backend/ttmux"
+	"github.com/ybz21/Roami/internal/metadb"
 	"github.com/ybz21/Roami/internal/sessionbackend"
 )
 
@@ -38,7 +38,7 @@ func projectListFixture(t *testing.T) (*API, *gin.Engine, string, string) {
 	}
 	// The launcher's sentinel session must not become a second project in this fixture.
 	t.Setenv("TMUX_BIN", cli)
-	a := New(ttmux.New(cli), "", root, "")
+	a := newAPI(commandFixture{bin: cli}, metadb.NewLocal(nil), "", root)
 	key, _ := a.Projects.Add(repo, "Fixture")
 	gin.SetMode(gin.TestMode)
 	router := gin.New()

@@ -28,3 +28,14 @@ func TestUnsupportedCommandsNeverReachTmux(t *testing.T) {
 		})
 	}
 }
+
+func TestSessionClientRejectsRawTerminalCommands(t *testing.T) {
+	for _, command := range []string{
+		"kill-server", "killall", "kill-session", "source-file", "run-shell",
+		"list-sessions", "list-panes", "display-message", "send-keys",
+	} {
+		if _, err := (SessionClient{}).Run(command); err == nil {
+			t.Errorf("accepted unsupported command %q", command)
+		}
+	}
+}

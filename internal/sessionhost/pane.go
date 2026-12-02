@@ -182,6 +182,18 @@ func (p *managedPane) handleOutput(chunk []byte) {
 	p.mu.Lock()
 	replies, modeChanged := p.vt.Feed(chunk)
 	p.lastOutputAt = time.Now()
+	// Clients can send input as soon as they see this output.
+	if modeChanged {
+		mode := p.vt.Mode()
+		p.seq++
+		p.broadcastLocked(sessionbackend.StreamEvent{
+			Seq:     p.seq,
+			PaneID:  p.id,
+			PaneGen: p.paneGen,
+			Kind:    sessionbackend.EventMode,
+			Mode:    &mode,
+		})
+	}
 	p.seq++
 	seq := p.seq
 	p.appendReplayLocked(seq, chunk)
@@ -197,17 +209,6 @@ func (p *managedPane) handleOutput(chunk []byte) {
 		Kind:    sessionbackend.EventOutput,
 		Data:    chunk,
 	})
-	if modeChanged {
-		mode := p.vt.Mode()
-		p.seq++
-		p.broadcastLocked(sessionbackend.StreamEvent{
-			Seq:     p.seq,
-			PaneID:  p.id,
-			PaneGen: p.paneGen,
-			Kind:    sessionbackend.EventMode,
-			Mode:    &mode,
-		})
-	}
 	p.mu.Unlock()
 
 	// Answer DA/DSR queries directly from the server-side VT (required for ConPTY ESC[6n).

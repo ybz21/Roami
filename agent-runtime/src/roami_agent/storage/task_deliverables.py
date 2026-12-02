@@ -1,4 +1,4 @@
-"""Retain explicitly reported workspace outputs independently of tmux lifetime."""
+"""Retain explicitly reported workspace outputs independently of terminal lifetime."""
 
 import hashlib
 import json

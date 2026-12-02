@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -24,7 +25,7 @@ func (s Service) runPersistent(ctx context.Context, dir string, spec Spec) error
 	}
 	binding, err := s.paneBinding(receipt.Session, false)
 	if err != nil {
-		return err
+		return s.failPersistent(dir, err)
 	}
 	ac := spawn.DefaultAgentConfig(receipt.Workspace.Directory)
 	ac.Kind, ac.Interactive, ac.Model, ac.Permission = spec.Executor, true, spec.Model, spec.Permission
@@ -79,16 +80,20 @@ func (s Service) runPersistent(ctx context.Context, dir string, spec Spec) error
 		return s.failWorkspaceClaim(dir, err)
 	}
 	defer lease()
+	snapshot, scope, processes, err := paneProcessSnapshot(binding.PID)
+	if err != nil {
+		return s.failPersistent(dir, err)
+	}
+	parent := snapshot[binding.PID].Parent
+	// An inherited scope also contains the terminal host, so it cannot prove pane isolation.
+	if processes[binding.PID] == "" || binding.NativeProcess != "" &&
+		(parent <= 1 || processes[parent] != "" || !strings.HasPrefix(filepath.Base(scope), "roami-native-pane-")) {
+		return s.failPersistent(dir, fmt.Errorf("SESSION_PROCESS_OBSERVATION_UNAVAILABLE"))
+	}
+	binding.Scope, binding.Processes = scope, processes
 	path, err := s.lifecycleFile(binding)
 	if err != nil {
 		return err
-	}
-	if spec.Executor == "codex" || spec.ResumeFrom != "" {
-		_, scope, processes, observeErr := paneProcessSnapshot(binding.PID)
-		if observeErr != nil {
-			return observeErr
-		}
-		binding.Scope, binding.Processes = scope, processes
 	}
 	state := sessionLifecycle{Binding: binding, Executor: spec.Executor, Model: ac.Model, ClassifierModel: spec.ClassifierModel, Permission: ac.Permission, Workspace: receipt.Workspace, State: "submitting", LaunchKey: spec.Key, InitialLaunch: true, Tools: map[string]bool{}, UpdatedMS: time.Now().UnixMilli()}
 	state.Resuming = spec.ResumeFrom != ""

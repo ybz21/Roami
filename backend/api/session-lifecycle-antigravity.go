@@ -28,7 +28,7 @@ func (a *API) antigravityNodeCommand(launch *life.Launch) string {
 // returned and released its tty. Retrying can then submit to that same shell.
 const antigravityLaunchScript = `receipt=$1; shift; "$@"; status=$?; if [ "$status" -ne 0 ]; then umask 077; printf '%s' "$status" > "$receipt.pending" && mv -f "$receipt.pending" "$receipt"; fi`
 
-func (a *API) lifecycleLaunchAntigravity(ctx context.Context, o life.Operation, native bool, pane, bin string, args []string) (any, error) {
+func (a *API) lifecycleLaunchAntigravity(ctx context.Context, o life.Operation, pane, bin string, args []string) (any, error) {
 	executable, err := os.Executable()
 	if err != nil {
 		return nil, err
@@ -62,7 +62,7 @@ func (a *API) lifecycleLaunchAntigravity(ctx context.Context, o life.Operation, 
 	for i, word := range words {
 		words[i] = shellQuote(word)
 	}
-	if err = a.submitLifecycleLaunch(ctx, o.ResourceID, pane, attempt.ID, native, strings.Join(words, " ")); err != nil {
+	if err = a.submitLifecycleLaunch(ctx, o.ResourceID, pane, attempt.ID, strings.Join(words, " ")); err != nil {
 		return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_RESULT_UNKNOWN"))
 	}
 	return a.waitAntigravityLaunch(ctx, o)

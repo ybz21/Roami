@@ -48,19 +48,6 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, e)
 		os.Exit(1)
 	}
-	if _, err := exec.LookPath("tmux"); err != nil {
-		for _, prefix := range []string{"ROAMI", "ROAM", "TTMUX"} {
-			for _, suffix := range []string{"HOME", "DATA", "CONFIG", "DATABASE_DIR", "BACKUP_DIR"} {
-				_ = os.Unsetenv(prefix + "_" + suffix)
-			}
-		}
-		for key, value := range map[string]string{"ROAMI_HOME": root, "ROAMI_DATA": root, "ROAMI_DATABASE_DIR": filepath.Join(root, "database"), "ROAMI_BACKUP_DIR": filepath.Join(root, "backups"), "ROAMI_CONFIG": filepath.Join(root, "config.yaml"), "TMUX": "", "TMUX_BIN": filepath.Join(root, "no-tmux")} {
-			_ = os.Setenv(key, value)
-		}
-		code := m.Run()
-		_ = os.RemoveAll(root)
-		os.Exit(code)
-	}
 	launcher, _ := filepath.Abs("../../scripts/dev/isolated-roami.sh")
 	args := append([]string{root, "env", "ROAMI_API_TEST_ISOLATED=1", os.Args[0]}, os.Args[1:]...)
 	cmd := exec.Command(launcher, args...)

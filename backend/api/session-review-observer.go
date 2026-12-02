@@ -107,7 +107,7 @@ func (a *API) driveSessionReviews(sessions map[string]string, authors, paused ma
 			return ok && snap.Agent == endpoint.Agent && !snap.Busy && !snap.Waiting && !paused[endpoint.Session]
 		}
 		ready := func(endpoint sessionreview.Endpoint) bool {
-			return observedIdle(endpoint) && a.reviewPaneReady(ctx, rt, endpoint)
+			return observedIdle(endpoint) && a.reviewPaneReady(ctx, endpoint)
 		}
 		probe := probes[author]
 		defer func() { probes[author] = probe }()
@@ -150,23 +150,17 @@ func (a *API) driveSessionReviews(sessions map[string]string, authors, paused ma
 				return
 			}
 			if err := store.Deliver(ctx, author, ready, func(endpoint sessionreview.Endpoint, body string) error {
-				if isNativeIdentity(endpoint.Identity) {
-					identity, err := a.resolveSessionIdentity(ctx, endpoint.Session)
-					if err != nil || identity != endpoint.Identity || !ready(endpoint) {
-						return errors.New("native review endpoint not ready")
-					}
-					_, err = a.NativeBackend.Submit(ctx, sessionbackend.Target{SessionID: endpoint.Session, PaneID: endpoint.Pane}, sessionbackend.SubmitReq{
-						RequestID:      "review-" + uuid.NewString(),
-						Payload:        body,
-						SubmitEnter:    true,
-						BracketedPaste: true,
-					})
-					return err
+				identity, err := a.resolveSessionIdentity(ctx, endpoint.Session)
+				if err != nil || identity != endpoint.Identity || !ready(endpoint) {
+					return errors.New("native review endpoint not ready")
 				}
-				return rt.SendReviewPrompt(endpoint.Session, endpoint.Pane, body, func() bool {
-					identity, err := rt.SessionIdentity(endpoint.Session)
-					return err == nil && identity == endpoint.Identity && ready(endpoint)
+				_, err = a.NativeBackend.Submit(ctx, sessionbackend.Target{SessionID: endpoint.Session, PaneID: endpoint.Pane}, sessionbackend.SubmitReq{
+					RequestID:      "review-" + uuid.NewString(),
+					Payload:        body,
+					SubmitEnter:    true,
+					BracketedPaste: true,
 				})
+				return err
 			}, observe); err != nil {
 				probe.retryDelivery = now.Add(reviewFreshness)
 				log.Printf("session review %s: %v", author, err)

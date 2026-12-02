@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/ybz21/Roami/backend/ttmux"
 	"github.com/ybz21/Roami/internal/gitcontext"
 	"github.com/ybz21/Roami/internal/id"
 	"github.com/ybz21/Roami/internal/sessionbackend"
@@ -28,7 +27,7 @@ func TestCancelledWorkspacePreparationCanBeDeleted(t *testing.T) {
 		return
 	}
 	rt := runtime.New()
-	a := New(ttmux.New("roami"), "", rt.DataDir, "")
+	a := New("", rt.DataDir)
 	router := gin.New()
 	router.POST("/operations/:operation/:action", a.LifecycleAction)
 	for _, tc := range []struct {
@@ -99,7 +98,7 @@ func TestCancelUnacknowledgedNativeCreation(t *testing.T) {
 		return
 	}
 	rt := runtime.New()
-	a := New(ttmux.New("roami"), "", rt.DataDir, "")
+	a := New("", rt.DataDir)
 	host := sessionhost.NewHost(sessionhost.Config{})
 	a.NativeBackend = host
 	t.Cleanup(func() { host.Shutdown(context.Background()) })
@@ -166,7 +165,7 @@ func TestPeerReviewCreatesNativePair(t *testing.T) {
 		return
 	}
 	rt := runtime.New()
-	a := New(ttmux.New("roami"), "", rt.DataDir, "")
+	a := New("", rt.DataDir)
 	host := sessionhost.NewHost(sessionhost.Config{LogsDir: t.TempDir()})
 	a.NativeBackend = host
 	t.Cleanup(func() { host.Shutdown(context.Background()) })

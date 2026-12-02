@@ -13,7 +13,6 @@ import (
 
 	"github.com/ybz21/Roami/backend/worktree"
 	"github.com/ybz21/Roami/internal/agent"
-	"github.com/ybz21/Roami/internal/memguard"
 	"github.com/ybz21/Roami/internal/sessionbackend"
 	"github.com/ybz21/Roami/internal/sessioncoord"
 	life "github.com/ybz21/Roami/internal/sessionlifecycle"
@@ -121,29 +120,9 @@ func (a *API) lifecyclePrepareSession(ctx context.Context, o life.Operation) (an
 		return lifecycleSession{}, nil
 	}
 
-	// A pre-upgrade intent can only recover a tmux session already owned by this operation.
+	// Older receipts cannot attest that a native host owns this operation.
 	if o.Has("session-intent") && backend != sessionbackend.BackendNative {
-		identity, err := rt.SessionIdentity(o.ResourceID)
-		if err != nil {
-			return nil, err
-		}
-		if identity == "" {
-			if o.CancelRequested {
-				return lifecycleSession{}, nil
-			}
-			return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_RESULT_UNKNOWN"))
-		}
-		if err = verifyLifecycleSessionOwner(rt, o.ResourceID, o.ID); err != nil {
-			return nil, err
-		}
-		if o.CancelRequested {
-			return lifecycleSession{Identity: identity}, nil
-		}
-		prepared, err := life.Result[lifecycleWorkspace](o, "workspace")
-		if err != nil {
-			return nil, err
-		}
-		return a.recordLegacyLifecycleSession(ctx, o, rt, prepared, identity)
+		return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_RESULT_UNKNOWN"))
 	}
 
 	if o.CancelRequested {
@@ -206,28 +185,6 @@ func (a *API) resolveCancelledNativeCreate(ctx context.Context, rt runtime.Runti
 	return lifecycleSession{}, lifecycleFailure(fmt.Errorf("LIFECYCLE_RESULT_UNKNOWN"))
 }
 
-func (a *API) recordLegacyLifecycleSession(ctx context.Context, o life.Operation, rt runtime.Runtime, prepared lifecycleWorkspace, identity string) (lifecycleSession, error) {
-	cwd, err := rt.TmuxOutput("list-panes", "-t", "="+o.ResourceID, "-F", "#{pane_current_path}")
-	if err != nil || filepath.Clean(strings.Split(strings.TrimSpace(cwd), "\n")[0]) != filepath.Clean(prepared.Path) {
-		return lifecycleSession{}, lifecycleFailure(fmt.Errorf("LIFECYCLE_WORKSPACE_NOT_READY"))
-	}
-	meta := sessmeta.New(rt.HomeDir)
-	meta.DataDir = rt.DataDir
-	repo, _ := a.WT.ResolveRepo(ctx, prepared.Path)
-	projectID := a.resolveSessionProjectID(o.Intent.ProjectID, prepared.Path, repo.Root)
-	if err = meta.Put(sessmeta.Row{Session: o.ResourceID, Parent: o.Intent.Parent, CreatedBy: "lifecycle", InitialCwd: prepared.Path, ProjectID: projectID}); err != nil {
-		return lifecycleSession{}, err
-	}
-	if err = meta.SetHome(o.ResourceID, prepared.Path, repo.Root); err != nil {
-		return lifecycleSession{}, err
-	}
-	if projectID != "" {
-		_ = meta.SetProject(o.ResourceID, projectID)
-	}
-	a.WT.BindSessionHome(o.ResourceID, prepared.Path)
-	return lifecycleSession{Identity: identity}, nil
-}
-
 func (a *API) lifecyclePrepareNativeSession(ctx context.Context, o life.Operation, rt runtime.Runtime, prepared lifecycleWorkspace) (lifecycleSession, error) {
 	if !o.Has("session-intent") {
 		var err error
@@ -287,7 +244,7 @@ func (a *API) lifecycleTrack(ctx context.Context, o life.Operation) (any, error)
 	if err != nil {
 		return nil, err
 	}
-	out, err := a.TT.RunCtx(ctx, "plugin", "track", o.ResourceID, "--label", "review:auto=true", "--label", "role=author", "--label", "workdir="+prepared.Path)
+	out, err := a.CLI.RunCtx(ctx, "plugin", "track", o.ResourceID, "--label", "review:auto=true", "--label", "role=author", "--label", "workdir="+prepared.Path)
 	if err != nil {
 		return nil, fmt.Errorf("track: %s: %w", out, err)
 	}
@@ -308,17 +265,9 @@ func (a *API) lifecycleLaunch(ctx context.Context, o life.Operation) (any, error
 		return nil, err
 	}
 	rt := lifecycleRuntime(ctx)
-	nativeSess := isNativeIdentity(session.Identity)
-	if nativeSess {
-		st, ok := a.nativeSession(ctx, o.ResourceID)
-		if !ok || nativeSessionIdentity(st.HostInstanceID, st.SessionID) != session.Identity {
-			return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_IDENTITY_CHANGED"))
-		}
-	} else {
-		actual, err := rt.SessionIdentity(o.ResourceID)
-		if err != nil || actual != session.Identity {
-			return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_IDENTITY_CHANGED"))
-		}
+	st, ok := a.nativeSession(ctx, o.ResourceID)
+	if !ok || nativeSessionIdentity(st.HostInstanceID, st.SessionID) != session.Identity {
+		return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_IDENTITY_CHANGED"))
 	}
 	launch := o.Intent.Launch
 	if o.Has("launch-intent") {
@@ -331,14 +280,14 @@ func (a *API) lifecycleLaunch(ctx context.Context, o life.Operation) (any, error
 	if session.Pane != nil {
 		pane = session.Pane.PaneID
 	}
-	if nativeSess && o.Intent.Review != nil {
+	if o.Intent.Review != nil {
 		pair, err := sessionreview.Open(rt).Load(o.ResourceID)
 		if err != nil || pair.Author.Session != o.ResourceID || pair.Author.Identity != session.Identity ||
 			pair.Author.Agent != launch.Agent || (pane != "" && pair.Author.Pane != pane) {
 			return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_REVIEW_NOT_READY"))
 		}
 		pane = pair.Author.Pane
-		if !a.boundReviewPaneExists(ctx, rt, pair.Author) {
+		if !a.boundReviewPaneExists(ctx, pair.Author) {
 			return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_REVIEW_NOT_READY"))
 		}
 	}
@@ -387,29 +336,28 @@ func (a *API) lifecycleLaunch(ctx context.Context, o life.Operation) (any, error
 		args = append(args, prompt)
 	}
 	if bin != "" {
-		return a.lifecycleLaunchAntigravity(ctx, o, nativeSess, pane, bin, args)
+		return a.lifecycleLaunchAntigravity(ctx, o, pane, bin, args)
 	}
 	_, err = a.Lifecycle.Mutate(o.ID, o.Revision, func(o *life.Operation) error { o.Receipts["launch-intent"] = json.RawMessage(`true`); return nil })
 	if err != nil {
 		return nil, err
 	}
-	if err := a.submitLifecycleLaunch(ctx, o.ResourceID, pane, o.ID, nativeSess, command); err != nil {
+	if err := a.submitLifecycleLaunch(ctx, o.ResourceID, pane, o.ID, command); err != nil {
 		return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_RESULT_UNKNOWN: %w", err))
 	}
 	return true, nil
 }
 
-func (a *API) submitLifecycleLaunch(ctx context.Context, resource, pane, request string, native bool, command string) error {
-	if native {
-		_, err := a.NativeBackend.Submit(ctx, sessionbackend.Target{SessionID: resource, PaneID: pane}, sessionbackend.SubmitReq{
-			RequestID:      request,
-			Payload:        command,
-			SubmitEnter:    true,
-			BracketedPaste: false,
-		})
-		return err
+func (a *API) submitLifecycleLaunch(ctx context.Context, resource, pane, request, command string) error {
+	if a.NativeBackend == nil {
+		return fmt.Errorf("LIFECYCLE_UNAVAILABLE")
 	}
-	return lifecycleRuntime(ctx).SendShellCommand("="+resource+":", command)
+	_, err := a.NativeBackend.Submit(ctx, sessionbackend.Target{SessionID: resource, PaneID: pane}, sessionbackend.SubmitReq{
+		RequestID:   request,
+		Payload:     command,
+		SubmitEnter: true,
+	})
+	return err
 }
 
 func (a *API) lifecycleCompensate(ctx context.Context, o life.Operation) (any, error) {
@@ -426,77 +374,22 @@ func (a *API) lifecycleCompensate(ctx context.Context, o life.Operation) (any, e
 		}
 		o = latest
 	}
-	rt := lifecycleRuntime(ctx)
 	if !o.Has("session-intent") {
 		return a.lifecycleCompensateWorkspace(ctx, o)
 	}
 	var backend sessionbackend.BackendKind
 	_ = o.Receipt("session-intent", &backend)
-	if backend == sessionbackend.BackendNative {
-		session, err := life.Result[lifecycleSession](o, "session")
-		if err != nil {
-			return nil, err
-		}
-		if session.Identity != "" {
-			if err := a.lifecycleStopNative(ctx, o.ResourceID, session.Identity); err != nil {
-				return nil, err
-			}
-		}
-		return a.lifecycleCompensateWorkspace(ctx, o)
+	if backend != sessionbackend.BackendNative {
+		return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_STOP_UNCONFIRMED"))
 	}
-	identity, err := rt.SessionIdentity(o.ResourceID)
+	session, err := life.Result[lifecycleSession](o, "session")
 	if err != nil {
 		return nil, err
 	}
-	var proof memguard.PaneStopProof
-	if o.Has("cancel-stop-intent") {
-		if err = o.Receipt("cancel-stop-intent", &proof); err != nil {
+	if session.Identity != "" {
+		if err := a.lifecycleStopNative(ctx, o.ResourceID, session.Identity); err != nil {
 			return nil, err
 		}
-	}
-	if identity == "" && len(proof.Scopes) == 0 {
-		if session, e := life.Result[lifecycleSession](o, "session"); e == nil && session.Identity != "" {
-			return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_STOP_UNCONFIRMED"))
-		}
-	}
-	if identity != "" {
-		session, e := life.Result[lifecycleSession](o, "session")
-		if e != nil || identity != session.Identity {
-			return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_IDENTITY_CHANGED"))
-		}
-		if len(proof.Scopes) == 0 {
-			proof, e = memguard.CapturePaneStopProof(rt.PanePIDs(o.ResourceID))
-			if e != nil {
-				return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_STOP_UNCONFIRMED: %w", e))
-			}
-			encoded, _ := json.Marshal(proof)
-			o, e = a.Lifecycle.Mutate(o.ID, o.Revision, func(o *life.Operation) error { o.Receipts["cancel-stop-intent"] = encoded; return nil })
-			if e != nil {
-				return nil, e
-			}
-		}
-	}
-	if len(proof.Scopes) > 0 {
-		if err = memguard.StopPaneScopes(ctx, proof); err != nil {
-			return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_STOP_UNCONFIRMED: %w", err))
-		}
-	}
-	if current, e := rt.SessionIdentity(o.ResourceID); e == nil && current != "" {
-		session, readErr := life.Result[lifecycleSession](o, "session")
-		if readErr != nil || current != session.Identity {
-			return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_IDENTITY_CHANGED"))
-		}
-		if err = rt.Tmux("kill-session", "-t", "="+o.ResourceID); err != nil {
-			return nil, err
-		}
-	}
-	if current, e := rt.SessionIdentity(o.ResourceID); e != nil || current != "" {
-		return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_STOP_UNCONFIRMED"))
-	}
-	meta := sessmeta.New(rt.HomeDir)
-	meta.DataDir = rt.DataDir
-	if err = meta.OnKill(o.ResourceID); err != nil {
-		return nil, err
 	}
 	return a.lifecycleCompensateWorkspace(ctx, o)
 }

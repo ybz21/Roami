@@ -1,6 +1,7 @@
 package stream
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -14,6 +15,22 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/ybz21/Roami/internal/terminallog"
 )
+
+func TestStatusPublishesSessionRoster(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	router := gin.New()
+	router.GET("/status", Status(func(context.Context) ([]byte, error) {
+		cancel()
+		return []byte(`[{"name":"fixture","backend":"native"}]`), nil
+	}))
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/status", nil).WithContext(ctx))
+	const want = "event: status\ndata: {\"sessions\":[{\"name\":\"fixture\",\"backend\":\"native\"}],\"tasks\":[]}\n\n"
+	if response.Code != http.StatusOK || response.Body.String() != want {
+		t.Fatalf("status = %d, body = %q", response.Code, response.Body.String())
+	}
+}
 
 func TestLogReadersFollowRotation(t *testing.T) {
 	dir := t.TempDir()
@@ -30,7 +47,7 @@ func TestLogReadersFollowRotation(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	hub := New(nil, dir)
+	hub := New(dir)
 	r := gin.New()
 	r.GET("/sessions/:name/logs", hub.LogTail)
 	r.GET("/logs/:name", hub.Logs)

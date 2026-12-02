@@ -21,7 +21,6 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/ybz21/Roami/internal/agent"
 	"github.com/ybz21/Roami/internal/sessionbackend"
-	"github.com/ybz21/Roami/internal/tmuxruntime"
 )
 
 // 工作目录 → ~/.claude/projects 下的目录名（非字母数字一律换成 -，与 Claude Code 一致）
@@ -206,49 +205,14 @@ func (a *API) paneToolProc(ctx context.Context, name string, match, exclude func
 		}
 		return "", 0, true
 	}
-	out, err := a.TT.RunCtx(ctx, "list-panes", "-t", "="+name+":", "-F", "#{pane_pid}\t#{pane_current_path}")
-	if err != nil {
-		return "", 0, false
-	}
-	children := procChildren()
-	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		parts := strings.SplitN(line, "\t", 2)
-		if len(parts) != 2 {
-			continue
-		}
-		pid, err := strconv.Atoi(parts[0])
-		if err != nil {
-			continue
-		}
-		if exclude != nil && treeMatch(pid, children, 0, exclude) {
-			continue
-		}
-		if got := treeFind(pid, children, 0, match); got != 0 {
-			return parts[1], got, false
-		}
-	}
 	return "", 0, false
-}
-
-// runningAgentSessions 一次性扫全部 pane 的进程树，返回会话名 → 在跑的 agent 种类。
-// 供项目列表批量判「活跃」——绿点语义（设计 W2）：agent 进程在跑才算活跃。避免前端
-// 逐会话打 /claude+/codex（N×2 请求），也纠正原先拿 session_attached（有没有人 attach）
-// 当活跃代理的误判：后台干活没人看=灰、开着终端却 idle=绿 的反相。
-// 返回具体是哪个 agent 而不只是 bool：列表要画品牌标，压成 bool 前端就只能再问一遍。
-func runningAgentSessions() map[string]string {
-	out := map[string]string{}
-	for sess, p := range runningAgentProcs() {
-		out[sess] = p.Kind
-	}
-	return out
 }
 
 // SessionAgents GET /sessions/agents —— 全部正在运行的交互式代理及其种类。
 func (a *API) SessionAgents(c *gin.Context) {
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 6*time.Second)
 	defer cancel()
-	panes := scanSessionPanes(lifecycleRuntime(ctx))
-	panes = append(panes, a.nativeAgentPanes(ctx, a.listNativeSummaries(ctx))...)
+	panes := a.nativeAgentPanes(ctx, a.listNativeSummaries(ctx))
 	procs, alternatives := agentProcsByPane(panes, true, nil)
 	kinds := make(map[string]string, len(procs))
 	antigravityChat := map[string]string{}
@@ -274,16 +238,6 @@ func (a *API) SessionAgents(c *gin.Context) {
 		}
 	}
 	c.JSON(http.StatusOK, gin.H{"data": kinds, "alternatives": alternatives, "antigravityChat": antigravityChat})
-}
-
-// runningAgentProcs keeps the first Agent for consumers that need one process per session.
-func runningAgentProcs() map[string]agentProc {
-	running, _ := scanAgentPanes(false)
-	return running
-}
-
-func scanAgentPanes(includeAlternatives bool) (map[string]agentProc, map[string][]string) {
-	return agentProcsByPane(scanSessionPanes(runtime.New()), includeAlternatives, nil)
 }
 
 func agentProcsByPane(panes []sessionPane, includeAlternatives bool, agentPanes map[string]agentProc) (map[string]agentProc, map[string][]string) {
@@ -327,7 +281,8 @@ func newestJSONL(dir string) string { return newestJSONLSince(dir, time.Time{}) 
 // ClaudeStatus GET /sessions/:name/claude —— 检测会话是否在跑 claude，并定位其 JSONL。
 func (a *API) ClaudeStatus(c *gin.Context) {
 	name := a.sessionTarget(c)
-	dir, pid, native := a.paneToolProc(c.Request.Context(), name, cmdlineHasClaude, nil)
+	ctx := c.Request.Context()
+	dir, pid, _ := a.paneToolProc(ctx, name, cmdlineHasClaude, nil)
 	if dir == "" {
 		c.JSON(http.StatusOK, gin.H{"data": gin.H{"running": false}})
 		return
@@ -336,10 +291,8 @@ func (a *API) ClaudeStatus(c *gin.Context) {
 	pdir := filepath.Join(home, ".claude", "projects", encodeProject(dir))
 	// 按这个进程自己的命令行和启动时刻挑文件：新开的 claude 不认上一段的旧文件（claude-transcript-pick.go）
 	file := pickTranscript(pdir, processArgv(pid), processStart(pid))
-	if !native {
-		if bound, managed := managedTranscript(name, "claude"); managed {
-			file = bound
-		}
+	if bound, managed := a.terminalTranscriptBinding(ctx, name, "claude"); managed {
+		file = bound
 	}
 	c.JSON(http.StatusOK, gin.H{"data": gin.H{"running": true, "dir": dir, "file": file}})
 }

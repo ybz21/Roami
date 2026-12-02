@@ -28,8 +28,16 @@ type codexInitialCompletion struct {
 	Result     *Result
 }
 
-func initialCodexCompletion(binding SessionBinding, promptHash string) *codexInitialCompletion {
+func initialSessionCreatedUnix(binding SessionBinding) (int64, error) {
 	created, err := strconv.ParseInt(binding.Created, 10, 64)
+	if binding.NativeProcess != "" {
+		created /= int64(time.Second)
+	}
+	return created, err
+}
+
+func initialCodexCompletion(binding SessionBinding, promptHash string) *codexInitialCompletion {
+	created, err := initialSessionCreatedUnix(binding)
 	if err != nil {
 		return nil
 	}

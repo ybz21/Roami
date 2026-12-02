@@ -26,7 +26,7 @@ fi
 [[ ! -e "$db" ]]
 "$binary" db migrate >/dev/null
 [[ "$("$binary" db status --json | jget 'd["path"]')" == "$db" ]]
-"$binary" session ls --backend tmux --json >/dev/null
+"$binary" session ls --json >/dev/null
 mkdir "$root/old-home" "$root/current-home"
 query "
 INSERT INTO sessions(id,status,died_reason,died_at,tmux_epoch,home_dir)
@@ -34,7 +34,7 @@ VALUES ('old-keep','dead','host-restart','2026-07-01T00:00:00Z','epoch-01','$roo
        ('old-stale','dead','host-restart','2026-07-01T00:00:00Z','epoch-01','$root/deleted-home'),
        ('recent','dead','host-restart','2026-07-15T00:00:00Z','epoch-02','$root/current-home');
 "
-dormant=$("$binary" session ls --backend tmux --json | jget 'sorted(r["name"] for r in d if r.get("state") == "dormant")')
+dormant=$("$binary" session ls --json | jget 'sorted(r["name"] for r in d if r.get("state") == "dormant")')
 [[ "$dormant" == "['old-keep', 'recent']" ]]
 [[ "$(query "SELECT COUNT(*) FROM sessions WHERE died_reason='host-restart'")" == 3 ]]
 echo "PASS: old and current epoch discoverable; listing preserves all 3 rows"
@@ -124,7 +124,6 @@ wait "$publisher"
 [[ "$(query "SELECT COUNT(*) FROM sessions WHERE id='old-stale'")" == 1 ]]
 echo "PASS: receipt publication and ledger apply excluded each other"
 
-export DORMANT_TMUX_BIN="$TMUX_BIN"
 printf 'storage:\n  terminal_log_max_file_mib: 1\n' >"$root/config.yaml"
 locks="$db.lifecycle-locks"
 mkdir -p "$locks"
@@ -185,22 +184,7 @@ if prune --apply "$confirmation" >"$root/stale.log" 2>&1; then
 fi
 rg -q '请重新预览' "$root/stale.log"
 confirmation="$(prune --json | jget 'd["token"]')"
-cat > "$root/probe-tmux" <<'TMUX'
-#!/usr/bin/env bash
-set -euo pipefail
-if [[ "$1" == list-sessions ]]; then
-    if flock -s -n "$ROAMI_DORMANT_TEST_ROOT/locks/execution-receipts.lock" true; then
-        echo 'FAIL: a publisher could enter between ownership scan and delete' >&2
-        exit 1
-    fi
-    printf '%s\n' fenced >>"$ROAMI_DORMANT_TEST_ROOT/publisher-fenced.log"
-fi
-exec "$DORMANT_TMUX_BIN" "$@"
-TMUX
-chmod +x "$root/probe-tmux"
-receipt="$(TMUX_BIN="$root/probe-tmux" prune --apply "$confirmation" --json)"
-[[ "$(wc -l <"$root/publisher-fenced.log")" == 2 ]]
-echo "PASS: receipt publication stayed fenced during both tmux observations"
+receipt="$(prune --apply "$confirmation" --json)"
 backup="$(jget 'd["backup"]' <<<"$receipt")"
 [[ "$(jget 'd["removed"]' <<<"$receipt")" == 1 ]]
 [[ "$backup" == "$db".bak-* && -f "$backup" ]]

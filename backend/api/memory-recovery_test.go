@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	"github.com/ybz21/Roami/backend/ttmux"
 )
 
 func TestMemoryActionsPreserveDeferredAndUnsupportedErrors(t *testing.T) {
@@ -19,7 +18,7 @@ func TestMemoryActionsPreserveDeferredAndUnsupportedErrors(t *testing.T) {
 			if err := os.WriteFile(path, []byte("#!/bin/sh\necho "+code+" >&2\nexit 1\n"), 0700); err != nil {
 				t.Fatal(err)
 			}
-			a := &API{TT: ttmux.New(path)}
+			a := &API{CLI: commandFixture{bin: path}}
 			r := gin.New()
 			r.POST("/sessions/:name/compact", a.SessionCompact)
 			w := httptest.NewRecorder()

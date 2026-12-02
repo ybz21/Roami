@@ -12,7 +12,6 @@ import (
 
 	"github.com/ybz21/Roami/backend/project"
 	"github.com/ybz21/Roami/backend/worktree"
-	"github.com/ybz21/Roami/internal/memguard"
 	"github.com/ybz21/Roami/internal/sessionbackend"
 	life "github.com/ybz21/Roami/internal/sessionlifecycle"
 	"github.com/ybz21/Roami/internal/sessionreview"
@@ -20,9 +19,8 @@ import (
 )
 
 type lifecycleClosePlan struct {
-	Proof     memguard.PaneStopProof `json:"proof"`
-	Workspace worktree.Worktree      `json:"workspace"`
-	Repo      string                 `json:"repo"`
+	Workspace worktree.Worktree `json:"workspace"`
+	Repo      string            `json:"repo"`
 }
 type lifecycleSeal struct {
 	FilesHash     string `json:"filesHash"`
@@ -66,7 +64,6 @@ func (a *API) lifecycleCloseSteps() []life.Step {
 
 func (a *API) lifecycleInspectClose(ctx context.Context, o life.Operation) (any, error) {
 	rt := lifecycleRuntime(ctx)
-	var proof memguard.PaneStopProof
 	stamp, dormant := strings.CutPrefix(o.Intent.SessionIdentity, dormantClosePrefix(o.ResourceID))
 	switch {
 	case dormant:
@@ -101,19 +98,9 @@ func (a *API) lifecycleInspectClose(ctx context.Context, o life.Operation) (any,
 			return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_IDENTITY_CHANGED"))
 		}
 	default:
-		actual, err := rt.SessionIdentity(o.ResourceID)
-		if err != nil {
-			return nil, err
-		}
-		if actual == "" || actual != o.Intent.SessionIdentity {
-			return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_IDENTITY_CHANGED"))
-		}
-		proof, err = memguard.CapturePaneStopProof(rt.PanePIDs(o.ResourceID))
-		if err != nil {
-			return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_STOP_UNCONFIRMED: %w", err))
-		}
+		return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_IDENTITY_CHANGED"))
 	}
-	plan := lifecycleClosePlan{Proof: proof}
+	plan := lifecycleClosePlan{}
 	if o.Intent.Mode != "keep" {
 		meta := sessmeta.New(rt.HomeDir)
 		meta.DataDir = rt.DataDir
@@ -163,8 +150,7 @@ func (a *API) verifyDormantSessionAbsent(ctx context.Context, name string) error
 }
 
 func (a *API) lifecycleStop(ctx context.Context, o life.Operation) (any, error) {
-	plan, err := life.Result[lifecycleClosePlan](o, "inspect")
-	if err != nil {
+	if _, err := life.Result[lifecycleClosePlan](o, "inspect"); err != nil {
 		return nil, err
 	}
 	rt := lifecycleRuntime(ctx)
@@ -183,28 +169,7 @@ func (a *API) lifecycleStop(ctx context.Context, o life.Operation) (any, error) 
 	if isNativeIdentity(o.Intent.SessionIdentity) {
 		return true, a.lifecycleStopNative(ctx, o.ResourceID, o.Intent.SessionIdentity)
 	}
-	actual, err := rt.SessionIdentity(o.ResourceID)
-	if err != nil {
-		return nil, err
-	}
-	if actual != "" && actual != o.Intent.SessionIdentity {
-		return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_IDENTITY_CHANGED"))
-	}
-	if err = memguard.StopPaneScopes(ctx, plan.Proof); err != nil {
-		return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_STOP_UNCONFIRMED: %w", err))
-	}
-	if actual != "" {
-		_, _ = a.TT.RunCtx(ctx, "kill", o.ResourceID, "--yes")
-	}
-	if actual, err = rt.SessionIdentity(o.ResourceID); err != nil || actual != "" {
-		return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_STOP_UNCONFIRMED"))
-	}
-	meta := sessmeta.New(rt.HomeDir)
-	meta.DataDir = rt.DataDir
-	if err = meta.OnKill(o.ResourceID); err != nil {
-		return nil, err
-	}
-	return true, nil
+	return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_STOP_UNCONFIRMED"))
 }
 
 func (a *API) lifecycleStopNative(ctx context.Context, name, identity string) error {

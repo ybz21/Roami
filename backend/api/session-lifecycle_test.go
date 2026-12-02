@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/ybz21/Roami/backend/ttmux"
 	"github.com/ybz21/Roami/internal/gitcontext"
 	"github.com/ybz21/Roami/internal/sessionbackend"
 	"github.com/ybz21/Roami/internal/sessionhost"
@@ -25,9 +24,6 @@ import (
 
 func TestSessionLifecycleIsolatedE2E(t *testing.T) {
 	if os.Getenv("ROAMI_LIFECYCLE_TEST_CHILD") != "1" {
-		if _, err := exec.LookPath("tmux"); err != nil {
-			t.Skip("tmux is unavailable")
-		}
 		root, _ := filepath.Abs("../..")
 		directory := t.TempDir()
 		launcher := filepath.Join(root, "scripts/dev/isolated-roami.sh")
@@ -49,7 +45,7 @@ func TestSessionLifecycleIsolatedE2E(t *testing.T) {
 	}
 	ctx := context.Background()
 	rt := runtime.New()
-	h := New(ttmux.New("roami"), "", rt.DataDir, "")
+	h := New("", rt.DataDir)
 	host := sessionhost.NewHost(sessionhost.Config{LogsDir: t.TempDir()})
 	t.Cleanup(func() { host.Shutdown(context.Background()) })
 	h.NativeBackend = host
@@ -184,7 +180,7 @@ func TestSessionLifecycleIsolatedE2E(t *testing.T) {
 		t.Fatal(closing.Body.String())
 	}
 	_ = json.Unmarshal(closing.Body.Bytes(), &response)
-	if err = rt.SendShellCommand("="+o.ResourceID, "echo should-not-run"); err == nil {
+	if _, err = rt.InputLease("=" + o.ResourceID); err == nil {
 		t.Fatal("closing session accepted new input")
 	}
 	if _, err = rt.CreateNativeSession(ctx, host, sessionbackend.CreateSpec{Label: "late occupant", Dir: prepared.Path}); err == nil {

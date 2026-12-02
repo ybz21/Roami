@@ -9,8 +9,11 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ybz21/Roami/internal/memguard"
+	"github.com/ybz21/Roami/internal/sessionbackend"
+	"github.com/ybz21/Roami/internal/sessionipc"
 )
 
 func sessionFixture(t *testing.T) (Service, SessionBinding) {
@@ -19,7 +22,7 @@ func sessionFixture(t *testing.T) (Service, SessionBinding) {
 		t.Skip("process proof requires procfs")
 	}
 	if _, _, err := memguard.ScopeProcesses(os.Getpid()); err != nil {
-		t.Skip("completion proof requires a dedicated tmux pane scope")
+		t.Skip("completion proof requires a dedicated process scope")
 	}
 	s := testService(t)
 	directory := t.TempDir()
@@ -259,22 +262,61 @@ func TestSessionContinuationThroughRealPythonAndGoCLI(t *testing.T) {
 		t.Fatal(err)
 	}
 	recordRuntimeSources(t, repository, "session_continuation_scenario.py")
-	binary := filepath.Join(t.TempDir(), "roami")
-	build := exec.Command("go", "build", "-o", binary, "./cmd/roami")
+	binDir := t.TempDir()
+	binary := filepath.Join(binDir, "roami")
+	build := exec.Command("go", "build", "-o", binDir+string(os.PathSeparator), "./cmd/roami", "./cmd/roami-term")
 	build.Dir = repository
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build: %v %s", err, output)
 	}
 	for _, provider := range []string{"codex", "claude"} {
 		t.Run(provider, func(t *testing.T) {
-			s, binding := sessionFixture(t)
-			if provider == "codex" {
-				seedSession(t, s, binding)
-			} else {
-				seedClaudeSession(t, s, binding)
+			root := t.TempDir()
+			launcher := filepath.Join(repository, "scripts/dev/isolated-roami.sh")
+			if out, err := exec.Command(launcher, root, "true").CombinedOutput(); err != nil {
+				t.Fatalf("initialize isolated fixture: %v %s", err, out)
 			}
-			command := exec.Command("uv", "run", "--frozen", "--directory", filepath.Join(repository, "agent-runtime"), "python", "tests/session_continuation_scenario.py", binary, s.Runtime.DataDir, binding.ID, provider)
-			command.Env = append(os.Environ(), "ROAMI_HOME="+s.Runtime.HomeDir, "ROAMI_DATA="+s.Runtime.DataDir, "ROAMI_DATABASE_DIR="+filepath.Join(s.Runtime.DataDir, "database"), "ROAMI_BACKUP_DIR="+filepath.Join(s.Runtime.DataDir, "backups"), "ROAMI_CONFIG="+filepath.Join(s.Runtime.HomeDir, "config.yaml"), "TMUX_BIN="+s.Runtime.TmuxBin)
+			t.Cleanup(func() {
+				if out, err := exec.Command(launcher, root, "--stop").CombinedOutput(); err != nil {
+					t.Errorf("clean up isolated fixture: %v %s", err, out)
+				}
+			})
+			python, err := exec.LookPath("python3")
+			if err != nil {
+				t.Fatal(err)
+			}
+			scenario := filepath.Join(repository, "agent-runtime", "tests", "session_continuation_scenario.py")
+			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+			defer cancel()
+			manager := sessionipc.NewManager(root, filepath.Join(binDir, "roami-term"), "")
+			defer manager.Close()
+			router, err := manager.Router(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !router.Capabilities().MemoryLimit {
+				t.Skip("native completion requires a delegated process scope")
+			}
+			ref, err := router.Create(ctx, sessionbackend.CreateSpec{
+				Dir: root, Exe: python, Args: []string{scenario, "--terminal-fixture", binary, root},
+				Env: []string{"ROAMI_HOME=" + root, "ROAMI_DATA=" + root, "ROAMI_DATABASE_DIR=" + filepath.Join(root, "database"),
+					"ROAMI_CONFIG=" + filepath.Join(root, "config.yaml")},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for deadline := time.Now().Add(5 * time.Second); ; {
+				if _, err := os.Stat(filepath.Join(root, "ready")); err == nil {
+					break
+				}
+				if time.Now().After(deadline) {
+					log, _ := os.ReadFile(filepath.Join(root, "logs", ref.SessionID+".log"))
+					t.Fatalf("native terminal fixture did not start: %s", log)
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
+			command := exec.CommandContext(ctx, launcher, root, "uv", "run", "--frozen", "--directory", filepath.Join(repository, "agent-runtime"),
+				"python", scenario, binary, root, ref.SessionID, provider)
 			output, err := command.CombinedOutput()
 			if err != nil || !strings.Contains(string(output), "session continuation scenario passed") {
 				t.Fatalf("continuation integration: %v\n%s", err, output)

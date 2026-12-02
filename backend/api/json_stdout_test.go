@@ -10,13 +10,12 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	"github.com/ybz21/Roami/backend/ttmux"
 )
 
 // 返回 JSON 的端点只认 stdout。
 //
 // 插件 SDK 的 Logf 写的是 stderr（`[roam.cron] 已添加定时任务 …`），而底层的
-// ttmux.Run 把两股合在一起——于是「新增定时任务」明明保存成功了，界面上弹的却是
+// 命令运行器 把两股合在一起——于是「新增定时任务」明明保存成功了，界面上弹的却是
 // 「Unexpected token 'r', "[roam.cron]"… is not valid JSON」，真正的那行日志反倒
 // 把结果盖掉了。
 func fakeTT(t *testing.T, script string) *gin.Engine {
@@ -27,7 +26,7 @@ func fakeTT(t *testing.T, script string) *gin.Engine {
 	}
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
-	r.POST("/plugins/:id/run", (&API{TT: ttmux.New(bin)}).PluginRun)
+	r.POST("/plugins/:id/run", (&API{CLI: commandFixture{bin: bin}}).PluginRun)
 	return r
 }
 

@@ -49,10 +49,8 @@ type sessionInfo struct {
 	// Mem 这个会话此刻吃了多少（字节）。休眠会话没有进程，恒为 nil。
 	Mem *memInfo `json:"mem,omitempty"`
 	// 平铺与树形列表共用父子关系，供客户端按真实来历组织会话。
-	Parent      string `json:"parent,omitempty"`
-	CreatedBy   string `json:"created_by,omitempty"`
-	pauseReason string
-	resumeUntil int64
+	Parent    string `json:"parent,omitempty"`
+	CreatedBy string `json:"created_by,omitempty"`
 }
 
 // memInfo 会话内存画像。Limit=0 表示没设上限（护栏关掉或装不上）。
@@ -76,7 +74,7 @@ type infoJSON struct {
 }
 
 func ListJSON(rt runtime.Runtime, meta *sessmeta.Store, exclude map[string]bool, w io.Writer) error {
-	return json.NewEncoder(w).Encode(Collect(rt, meta, exclude))
+	return json.NewEncoder(w).Encode(Collect(meta, exclude))
 }
 
 // ListLiveJSON is a short identity query, without reconciliation or terminal capture.

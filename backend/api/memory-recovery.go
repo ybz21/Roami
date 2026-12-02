@@ -21,7 +21,7 @@ func (a *API) SessionReclaim(c *gin.Context) { a.recoverSessionMemory(c, "reclai
 func (a *API) SessionCompact(c *gin.Context) { a.recoverSessionMemory(c, "compact") }
 
 func (a *API) recoverSessionMemory(c *gin.Context, command string) {
-	out, err := a.TT.RunCtx(c.Request.Context(), command, c.Param("name"), "--json")
+	out, err := a.CLI.RunCtx(c.Request.Context(), command, c.Param("name"), "--json")
 	if err != nil {
 		code := "MEMORY_RECOVERY_FAILED"
 		diagnostic := out + "\n" + err.Error()

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# start.sh — 启动 ttmux-web（后台守护，关终端/Ctrl-C 不影响）
+# start.sh — 启动 roami-web（后台守护，关终端/Ctrl-C 不影响）
 #
 #   bash start.sh            直接启动已构建的产物（不重新编译，最快）
 #   bash start.sh --dev      开发模式：从源码构建 CLI/chrome/skills + 增量编译前端+后端再启动
@@ -34,15 +34,15 @@ if [ -f .env ]; then
   done < .env
 fi
 
-BIND="${TTMUX_WEB_BIND:-0.0.0.0:13579}"
+BIND="${ROAMI_WEB_BIND:-${TTMUX_WEB_BIND:-0.0.0.0:13579}}"
 PORT="${BIND##*:}"
 # 登录口令在子命令(stop/status/logs)处理之后再解析，避免这些操作也触发生成/写 .env。
 # 自签 HTTPS：默认开启。手机经局域网用麦克风(语音)/剪贴板(一键粘贴)需「安全上下文」，
-# 纯 http 会被浏览器禁用这些能力。设 TTMUX_WEB_TLS=0 可退回 http。证书由后端就地生成。
-export TTMUX_WEB_TLS="${TTMUX_WEB_TLS:-1}"
-case "$(echo "${TTMUX_WEB_TLS}" | tr 'A-Z' 'a-z')" in
-  0|off|false|no) export TTMUX_WEB_TLS=0; SCHEME=http ;;
-  *)              export TTMUX_WEB_TLS=1; SCHEME=https ;;
+# 纯 http 会被浏览器禁用这些能力。设 ROAMI_WEB_TLS=0 可退回 http。证书由后端就地生成。
+export ROAMI_WEB_TLS="${ROAMI_WEB_TLS:-${TTMUX_WEB_TLS:-1}}"
+case "$(echo "${ROAMI_WEB_TLS}" | tr 'A-Z' 'a-z')" in
+  0|off|false|no) export ROAMI_WEB_TLS=0; SCHEME=http ;;
+  *)              export ROAMI_WEB_TLS=1; SCHEME=https ;;
 esac
 OS="$(uname -s 2>/dev/null || echo unknown)"
 
@@ -66,8 +66,8 @@ daemon_start() {
 }
 
 LAN=$(lan_ip)
-LOG="${TTMUX_WEB_LOG:-/tmp/ttmux-web.log}"
-PIDFILE="${TTMUX_WEB_PID:-/tmp/ttmux-web.pid}"
+LOG="${ROAMI_WEB_LOG:-${TTMUX_WEB_LOG:-/tmp/roami-web.log}}"
+PIDFILE="${ROAMI_WEB_PID:-${TTMUX_WEB_PID:-/tmp/roami-web.pid}}"
 
 # 找当前监听 PORT 的进程
 port_pids() {
@@ -84,15 +84,15 @@ case "${1:-}" in
     pids="$(port_pids)"
     [ -f "$PIDFILE" ] && pids="$pids $(cat "$PIDFILE" 2>/dev/null || true)"
     pids="$(echo $pids | tr ' ' '\n' | sort -u | tr '\n' ' ')"
-    if [ -z "${pids// /}" ]; then echo "ttmux-web 未在运行"; else
-      echo "==> 停止 ttmux-web ($pids)"
+    if [ -z "${pids// /}" ]; then echo "roami-web 未在运行"; else
+      echo "==> 停止 roami-web ($pids)"
       kill $pids 2>/dev/null || true; sleep 1; kill -9 $pids 2>/dev/null || true
     fi
     rm -f "$PIDFILE"
     exit 0 ;;
   status)
     pids="$(port_pids)"
-    if [ -n "${pids// /}" ]; then echo "ttmux-web 运行中 :$PORT (pid $pids)"; else echo "ttmux-web 未运行"; fi
+    if [ -n "${pids// /}" ]; then echo "roami-web 运行中 :$PORT (pid $pids)"; else echo "roami-web 未运行"; fi
     exit 0 ;;
   logs)
     exec tail -n 100 -f "$LOG" ;;
@@ -101,13 +101,13 @@ esac
 # ── 登录口令：由后端从 ~/.roami/config.yaml 管理。留空则首次打开网页时在界面上设置；
 #    也可编辑 config.yaml 的 web.password，或用「设置 → 修改登录口令」。
 #    这里不再生成/写回口令，避免用环境变量覆盖掉「首次设置」流程。
-BIN=backend/ttmux-web
+BIN=backend/roami-web
 TERM_BIN=backend/roami-term
 
-# ── dev：从源码刷新 ttmux CLI + chrome + skills ─────────────────────
+# ── dev：从源码刷新 Roami CLI + chrome + skills ─────────────────────
 # 原 install.sh 的源码构建编排已并入这里（后端/前端由本脚本下面自行增量编译）。
 if [ "$DEV" = 1 ] && [ -d scripts/install ]; then
-  echo "==> [dev] 从源码刷新 ttmux CLI + chrome + skills..."
+  echo "==> [dev] 从源码刷新 Roami CLI + chrome + skills..."
   SRC="$(pwd)"
   export SCRIPT_DIR="$SRC"
   export GO_SRC="$SRC"
@@ -171,11 +171,11 @@ build_backend() {
   version="$(git describe --tags --always --dirty 2>/dev/null || echo dev)"
   build_channel=release
   if [ "$DEV" = 1 ]; then build_channel=development; fi
-  go build -ldflags "-X main.version=${version} -X main.buildChannel=${build_channel}" -o backend/ttmux-web.next ./cmd/roami || {
-    rm -f backend/ttmux-web.next
+  go build -ldflags "-X main.version=${version} -X main.buildChannel=${build_channel}" -o backend/roami-web.next ./cmd/roami || {
+    rm -f backend/roami-web.next
     return 1
   }
-  mv -f backend/ttmux-web.next "$BIN"
+  mv -f backend/roami-web.next "$BIN"
   go build -o backend/roami-term.next ./cmd/roami-term || {
     rm -f backend/roami-term.next
     return 1
@@ -230,7 +230,7 @@ kvm_step
 echo "==> 启动 Roami  $SCHEME://$BIND"
 echo "    登录口令：首次打开网页时在界面上设置；或编辑 ~/.roami/config.yaml 的 web.password。"
 [ -n "$LAN" ] && echo "==> 手机/平板（同 WiFi）: $SCHEME://$LAN:$PORT"
-[ "$SCHEME" = https ] && echo "    （自签证书：手机首次访问点「高级 → 继续前往」即可，之后语音/剪贴板可用；如需 http 设 TTMUX_WEB_TLS=0）"
+[ "$SCHEME" = https ] && echo "    （自签证书：手机首次访问点「高级 → 继续前往」即可，之后语音/剪贴板可用；如需 http 设 ROAMI_WEB_TLS=0）"
 
 # ── 装了开机自启就交给 systemd ───────────────────────────────────
 #

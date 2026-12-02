@@ -891,7 +891,7 @@ def register_main_tools(
     registry.add(
         Tool(
             "task_steer",
-            "Continue a known tracked task with additional user requirements at its actual revision. Preserves its executor and source; waits for stop proof. This cannot switch executors or use a tmux sessionId. For managed swarm members, text is Main’s bounded assignment, kept separate from the original user authorization and recorded in the group/member thread. Assign only this member’s work; Main retains coordination and independent verification. An explicit sourceQuote is forwarded verbatim instead. Reuse this member for later rounds. Queue acceptance is not completion.",
+            "Continue a known tracked task with additional user requirements at its actual revision. Preserves its executor and source; waits for stop proof. This cannot switch executors or use a terminal session ID. For managed swarm members, text is Main’s bounded assignment, kept separate from the original user authorization and recorded in the group/member thread. Assign only this member’s work; Main retains coordination and independent verification. An explicit sourceQuote is forwarded verbatim instead. Reuse this member for later rounds. Queue acceptance is not completion.",
             object_schema(
                 {
                     "taskId": {"type": "string", "minLength": 1, "maxLength": 200},

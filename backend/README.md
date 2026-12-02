@@ -1,7 +1,7 @@
 # Roami Web 服务端
 
 Web 服务、会话核心和 CLI 共用仓库根目录的一个 Go module：`github.com/ybz21/Roami`。
-服务端通过进程内 application/session 核心管理会话；终端桥接仍调用原生 tmux。
+服务端通过进程内 Roami CLI 管理会话，终端由 roami-term 托管。
 CLI 的正式入口为 `roami session`、`roami chrome`、`roami project`、`roami auth`、`roami db`。
 
 从仓库根目录运行：
@@ -28,8 +28,7 @@ go build -o /tmp/roami ./cmd/roami
 | `internal/storage/`（仓库根） | 数据库 schema、布局、清单、锁、备份与恢复 |
 | `backend/server/` | HTTP 路由、中间件、回退页 |
 | `backend/api/` | API handlers |
-| `backend/ttmux/` | 进程内核心适配与旧外部 CLI 兼容 |
-| `backend/pty/` | 原生 tmux 与 WebSocket 终端桥接 |
+| `backend/pty/` | roami-term 与 WebSocket 终端桥接 |
 | `backend/auth/` | 认证与访问控制 |
 | `backend/browser/automation/` | `roami chrome` 内嵌驱动 |
 
