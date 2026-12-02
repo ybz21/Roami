@@ -856,7 +856,7 @@ class Tasks:
                 "waiting_user",
                 "succeeded",
             }:
-                from roami_agent.storage.swarm_completion_bridge import route
+                from roami_agent.dispatch.swarm_completion_bridge import route
                 from roami_agent.storage.task_result_receipts import receipt_for_run
 
                 receipt = receipt_for_run(db, task_id, run_id)

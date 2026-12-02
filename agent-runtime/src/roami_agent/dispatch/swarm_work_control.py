@@ -3,18 +3,33 @@
 import json
 
 from roami_agent.dispatch.task_cancellation import request_task_cancellation
+from roami_agent.dispatch.task_revisions import TaskRevisions
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import identity, now_ms
 from roami_agent.protocol.serialization import encoded
 from roami_agent.storage.database import row
 from roami_agent.storage.swarm_repository import changed, enqueue, group, receipt
-from roami_agent.storage.swarm_work_pause import active_pause, assert_stopped, pause_targets
+from roami_agent.storage.swarm_work_pause import (
+    active_pause,
+    assert_stopped,
+    pause_targets,
+    pause_view,
+)
 
 RESUME_TEXT = (
     "Resume the team work paused by the user. Inspect existing task state and deliverables first; "
     "continue the original assignment, preserve completed work, and never replay an external "
     "action whose outcome is unknown. Keep the original members and executor sessions."
 )
+
+
+def check_paused_attempt(db, task, run):
+    if error := TaskRevisions._blocked(db, task, run, {"messageId": task["origin_message_id"]}):
+        raise DomainError(error, 409)
+
+
+def work_pause_view(db, sid):
+    return pause_view(db, sid, check_attempt=check_paused_attempt)
 
 
 async def control_work(plans, owner, sid, spec):
@@ -55,7 +70,7 @@ async def control_work(plans, owner, sid, spec):
                 else:
                     if not pause:
                         raise DomainError("SWARM_WORK_NOT_PAUSED", 409)
-                    assert_stopped(db, pause)
+                    assert_stopped(db, pause, check_attempt=check_paused_attempt)
                     pid = pause["id"]
                 return {
                     "id": sid,
@@ -86,7 +101,9 @@ async def control_work(plans, owner, sid, spec):
                     pause_id=pause["id"],
                 )
         else:
-            await plans.db.call(lambda db: assert_stopped(db, pause))
+            await plans.db.call(
+                lambda db: assert_stopped(db, pause, check_attempt=check_paused_attempt)
+            )
             for target in payload["targets"]:
 
                 def needs_resume(db, target=target):

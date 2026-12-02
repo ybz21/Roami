@@ -43,7 +43,7 @@ def task_paused(db, task):
     )
 
 
-def assert_stopped(db, pause):
+def assert_stopped(db, pause, *, check_attempt):
     payload = json.loads(pause["payload_json"])
     for target in payload["targets"]:
         task = row(db, "SELECT * FROM tasks WHERE id=?", (target["taskId"],))
@@ -57,12 +57,7 @@ def assert_stopped(db, pause):
             (task["id"], task["revision"]),
         )
         if run:
-            from roami_agent.dispatch.task_revisions import TaskRevisions
-
-            if error := TaskRevisions._blocked(
-                db, task, run, {"messageId": task["origin_message_id"]}
-            ):
-                raise DomainError(error, 409)
+            check_attempt(db, task, run)
     if payload.get("mainTurnId"):
         turn = row(db, "SELECT state FROM turns WHERE id=?", (payload["mainTurnId"],))
         if turn and turn["state"] in {"running", "queued"}:
@@ -76,12 +71,12 @@ def assert_stopped(db, pause):
     return payload
 
 
-def pause_view(db, sid):
+def pause_view(db, sid, *, check_attempt):
     pause = active_pause(db, sid)
     if not pause:
         return None
     try:
-        assert_stopped(db, pause)
+        assert_stopped(db, pause, check_attempt=check_attempt)
         return {"state": "paused"}
     except DomainError as exc:
         return {

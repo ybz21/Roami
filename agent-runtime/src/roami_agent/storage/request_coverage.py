@@ -2,9 +2,9 @@
 
 import json
 
-from roami_agent.conversation.message_content import message_content
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import identity
+from roami_agent.protocol.message_content import message_content
 from roami_agent.protocol.tools import object_schema
 from roami_agent.storage.database import event, row
 from roami_agent.storage.request_quotes import MAX_QUOTE_LENGTH, source_quote

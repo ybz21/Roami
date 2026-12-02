@@ -3,6 +3,7 @@
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.executor_kind import is_executor
 from roami_agent.protocol.identity import identity, now_ms
+from roami_agent.protocol.swarm_provider import provider_summary as public_provider_summary
 from roami_agent.storage.database import row, rows
 
 MEMBER_MODEL_JOB = "swarm.member.select_model"
@@ -73,6 +74,15 @@ def record_round(db, task_id, revision, source_message_id, text):
         )
 
 
+def provider_summary(db, member):
+    provider = row(
+        db,
+        "SELECT generation,session_id AS sessionId,executor,model,launch_key AS launchKey FROM swarm_member_provider_generations WHERE member_id=? AND generation=?",
+        (member["id"], member["execution_generation"]),
+    )
+    return public_provider_summary(provider, member)
+
+
 def member_list(db, sid, work):
     from roami_agent.storage.member_instances import instance_summaries
 
@@ -86,8 +96,6 @@ def member_list(db, sid, work):
     )
     for member in members:
         item = by_id.get(member["workId"])
-        from roami_agent.dispatch.swarm_provider_generations import provider_summary
-
         member.update(
             taskId=item["task_id"] if item else None,
             taskRevision=item["revision"] if item else None,

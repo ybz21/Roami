@@ -56,6 +56,7 @@ from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.improvement import policy_binding
 from roami_agent.providers.factory import configured_provider
 from roami_agent.providers.live_model import LiveModel
+from roami_agent.replies.completion_delivery import render_completion_delivery
 from roami_agent.replies.delivery_outbox import DeliveryOutbox
 from roami_agent.replies.notification_policy import NotificationPolicy
 from roami_agent.replies.notifications import Notifications
@@ -348,7 +349,7 @@ class Runtime:
         self.context.request_context = main_context
 
         self.mailbox = TurnMailbox(database, hold_turn=pending_model_selection)
-        self.journal = TurnJournal(database)
+        self.journal = TurnJournal(database, render_delivery=render_completion_delivery)
         self.gateway = ToolGateway(database, self.tools, self.wakeup)
         self.cli_commands = CLICommands(database, self.tools, self.journal)
         self.manifests = PromptManifests(database)

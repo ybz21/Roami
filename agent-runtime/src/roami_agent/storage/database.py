@@ -10,9 +10,9 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import TypeVar
 
-from roami_agent.conversation.message_content import LITERAL_CONTENT
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import identity, now_ms
+from roami_agent.protocol.message_content import LITERAL_CONTENT
 from roami_agent.protocol.serialization import encoded
 from roami_agent.storage.conversation_events import ConversationEvents
 from roami_agent.storage.migrations import SCHEMA_VERSION, initial_schema, upgrade_schema
