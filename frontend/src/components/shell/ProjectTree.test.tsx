@@ -116,3 +116,19 @@ it('ages session labels when the session directory is unchanged', () => {
     vi.useRealTimers()
   }
 })
+
+it('keeps a child indented when its parent is hidden as a managed swarm session', () => {
+  const root = task('/repo', '仓库梳理', [
+    { name: 'leader', label: '仓库代码结构梳理报告' },
+    { name: 'pr10', label: 'PR-10', parent: 'leader' },
+    { name: 'rev10', label: 'review', parent: 'pr10' },
+  ])
+  // pr10 is a swarm member: its own row is hidden, but rev10 must stay grouped under the
+  // family instead of collapsing to a flat root (the "sometimes indented, sometimes not" bug).
+  render(<I18nProvider><ProjectTree tree={{ projects: [{ key: 'p', name: 'Roami', dir: '/repo', needs: 0, tasks: [root] }], loose: [] }}
+    activeTask={null} activeSession={null} managedSwarmSessions={new Set(['pr10'])} onProject={vi.fn()} onSession={vi.fn()} /></I18nProvider>)
+  expect(screen.queryByText('PR-10')).toBeNull()
+  const leader = screen.getByText('仓库代码结构梳理报告').closest('.tt-tree-session-branch')!
+  const rev = screen.getByText('review').closest('.tt-tree-session-branch')!
+  expect(leader.querySelector('.tt-tree-children')?.contains(rev)).toBe(true)
+})
