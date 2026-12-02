@@ -1,4 +1,4 @@
-import type { AgentMessage } from '../../agent/agent-protocol'
+import type { AgentMessage } from '../../agent/workspace/agent-protocol'
 import { configurationOf, type Configuration, type Workspace } from './okr-workspace'
 
 export const okrContextMarker = '\n\n<roami-okr-context>\n'

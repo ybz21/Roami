@@ -6,7 +6,7 @@ import { closeSession, renameSession, sendSessionPrompt, stopSession } from './s
 const node = vi.hoisted(() => ({ id: 'one' }))
 vi.mock('../../api', () => ({ api: vi.fn() }))
 vi.mock('../cluster/node-url', () => ({ nodeApi: (path: string) => node.id + path }))
-vi.mock('../agent/agent-task-events', () => ({ refreshTask: vi.fn() }))
+vi.mock('../agent/tasks/agent-task-events', () => ({ refreshTask: vi.fn() }))
 afterEach(() => { vi.resetAllMocks(); node.id = 'one' })
 
 const detail = (revision = 3, id = 'native-one') => ({ task: { id: 'task-one', revision, nativeSession: { id } }, attempts: [{ id: 'run-' + revision }] })

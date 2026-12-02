@@ -12,11 +12,11 @@ vi.mock('../../../layout', () => ({ useLayout: () => ({ phone: false, size: 'lar
 vi.mock('../../../i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 vi.mock('../../../session-overview', () => ({ useSessionOverview: () => ({ value: state.sessions, loaded: true, failed: state.failed }) }))
 vi.mock('../../cluster/node-url', () => ({ useCurrentNodeId: () => null, currentNodeId: () => null, nodeApi: (path: string) => '/api' + path }))
-vi.mock('../../agent/useAgentThread', () => ({ useAgentThread: (cid: string) => ({
+vi.mock('../../agent/chat/useAgentThread', () => ({ useAgentThread: (cid: string) => ({
   failed: state.threadFailed,
   view: cid && state.turnState ? { turns: [{ id: 'current-turn', state: state.turnState }], messages: [{ turn_id: 'current-turn', role: 'assistant', created_ms: 123 }] } : null,
 }) }))
-vi.mock('../../agent/AgentConversation', () => ({ default: ({ cid, focusMessage, project }: any) => <p>legacy:{cid}:{focusMessage}:{project.nativeModel || ''}:{String(project.modelControlsDisabled)}</p> }))
+vi.mock('../../agent/chat/AgentConversation', () => ({ default: ({ cid, focusMessage, project }: any) => <p>legacy:{cid}:{focusMessage}:{project.nativeModel || ''}:{String(project.modelControlsDisabled)}</p> }))
 vi.mock('../../chat/ExecutorSessionChat', () => ({ default: ({ executor, sessionId, mainTurn, onSend, onCommand }: any) => <><output>{mainTurn ? mainTurn.id + ":" + mainTurn.startedMs : "no running turn"}</output><button onClick={() => { void onSend('Continue the original team').catch(() => {}) }}>native:{executor}:{sessionId}</button><button onClick={() => { void onCommand('/model').catch(() => {}) }}>model command</button></> }))
 
 const configuration = () => ({ conversationId: 'original-main', projectId: 'project', generation: 1, executor: 'claude', model: 'free', sessionId: 'original-provider' })

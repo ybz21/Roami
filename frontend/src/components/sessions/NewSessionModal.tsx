@@ -1,7 +1,7 @@
 // ── 新建会话（prompt-first 派活）/ 派生子会话 ──
 // parent 非空 = 派生模式：同一张表单（目录默认父 cwd 可改、三选一、命名约定 prompt 全同款），
 // 仅提交路由不同（fork / fork-worktree，meta 记父子关系）。两处不再各维护一份表单。
-import ModelSelectionFields, { defaultModelChoice, type ModelChoice } from '../capabilities/ModelSelectionFields'
+import ModelSelectionFields, { defaultModelChoice, type ModelChoice } from '../capabilities/models/ModelSelectionFields'
 import { useLayout } from '../../layout'
 import MobileSubPage from '../MobileSubPage'
 import './new-session-modal.css'

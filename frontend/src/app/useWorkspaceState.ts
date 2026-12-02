@@ -7,7 +7,7 @@ import { loadTabs, forgetTabs } from '../components/terminal/term-tabs-store'
 import { useI18n } from '../i18n'
 import { getHashParams, readTermTokens, setHashParams } from '../route-hash'
 import { pollWhileVisible } from '../visible-poll'
-import { createWorkspaceState } from './workspace-state'
+import { createWorkspaceState } from './workspace-tabs-state'
 import type { SessionDirectory } from './useSessionDirectory'
 
 export function useWorkspaceState(nodeId: string | null, directory: SessionDirectory) {

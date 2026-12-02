@@ -1,5 +1,5 @@
-import type { GatewayRequest, RequestTotals } from '../../../../frontend/src/components/capabilities/gateway-request-api'
-import type { MonitorEvent } from '../../../../frontend/src/components/capabilities/model-monitor-api'
+import type { GatewayRequest, RequestTotals } from '../../../../../frontend/src/components/capabilities/gateway/gateway-request-api'
+import type { MonitorEvent } from '../../../../../frontend/src/components/capabilities/models/model-monitor-api'
 
 const minute = 60_000
 const hour = minute * 60

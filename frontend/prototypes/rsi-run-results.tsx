@@ -1,5 +1,5 @@
 import { useMemo } from 'react'
-import RsiRunResults from '../src/components/agent/RsiRunResults'
+import RsiRunResults from '../src/components/agent/rsi/RsiRunResults'
 import { cases, issues, scenarioRuns } from './rsi-run-history'
 import type { ComponentProps } from 'react'
 type Props = Omit<ComponentProps<typeof RsiRunResults>, 'runs' | 'cases' | 'issues' | 'demo'> & { mode: string; demoRun: boolean }

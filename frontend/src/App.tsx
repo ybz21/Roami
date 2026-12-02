@@ -7,9 +7,9 @@ import { useAppBootstrap } from './app/useAppBootstrap'
 import { useAppRoute } from './app/useAppRoute'
 import { WorkspaceStateProvider } from './view-state'
 import { lazyRetry } from './components/lazy-retry'
-import { readArtifactPreviewRoute } from './components/agent/artifact-preview-route'
+import { readArtifactPreviewRoute } from './components/agent/tasks/artifact-preview-route'
 
-const ArtifactPreviewPage = lazyRetry(() => import('./components/agent/ArtifactPreviewPage'))
+const ArtifactPreviewPage = lazyRetry(() => import('./components/agent/tasks/ArtifactPreviewPage'))
 
 export default function App() {
   const { authed, onLogin, logout } = useAppBootstrap()

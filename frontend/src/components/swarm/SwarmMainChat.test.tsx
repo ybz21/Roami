@@ -9,8 +9,8 @@ vi.mock('../../api', () => ({ api: state.api }))
 vi.mock('../../i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 vi.mock('../../layout', () => ({ useLayout: () => ({ phone: state.phone }) }))
 vi.mock('../cluster/node-url', () => ({ useCurrentNodeId: () => state.node, nodeApi: (path: string) => (state.node || 'local') + path }))
-vi.mock('../agent/useAgentThread', () => ({ useAgentThread: () => ({ view: null, refresh: state.refresh }) }))
-vi.mock('../agent/NativeConversation', () => ({ default: ({ answer }: { answer: (value: string) => Promise<boolean> }) => <button onClick={() => void answer('An answer')}>Answer</button> }))
+vi.mock('../agent/chat/useAgentThread', () => ({ useAgentThread: () => ({ view: null, refresh: state.refresh }) }))
+vi.mock('../agent/native/NativeConversation', () => ({ default: ({ answer }: { answer: (value: string) => Promise<boolean> }) => <button onClick={() => void answer('An answer')}>Answer</button> }))
 vi.mock('antd', () => ({
   Input: { TextArea: ({ autoSize: _autoSize, variant: _variant, ...props }: TextareaHTMLAttributes<HTMLTextAreaElement> & { autoSize?: unknown; variant?: unknown }) => <textarea {...props} /> },
   Spin: () => <span>Pending</span>,

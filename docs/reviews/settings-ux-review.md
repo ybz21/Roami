@@ -52,7 +52,7 @@
 | 终端工具栏 | 弹框提醒快捷切换；快捷命令和语音入口是对应设置的使用位置 | 现有说明有提到工具栏入口；不将使用按钮重复计成设置字段 |
 | JSON | 展示当前 `getPreferences()` 的只读 JSON | 桌面页头、手机分类末尾入口；不是导入/导出/恢复，也不包含所有独立配置表单 |
 
-通知实现见 [通知弹窗](../../frontend/src/components/agent/AgentNotifications.tsx)、[通知设置](../../frontend/src/components/agent/AgentNotificationSettings.tsx)、[策略默认值](../../agent-runtime/src/roami_agent/replies/notification_policy.py)。安装路由与通知入口见 [App.tsx](../../frontend/src/App.tsx)；Android 容器见 [WebActivity.kt](../../mobile/android/app/src/main/java/com/roami/app/WebActivity.kt)。
+通知实现见 [通知弹窗](../../frontend/src/components/agent/workspace/AgentNotifications.tsx)、[通知设置](../../frontend/src/components/agent/workspace/AgentNotificationSettings.tsx)、[策略默认值](../../agent-runtime/src/roami_agent/replies/notification_policy.py)。安装路由与通知入口见 [App.tsx](../../frontend/src/App.tsx)；Android 容器见 [WebActivity.kt](../../mobile/android/app/src/main/java/com/roami/app/WebActivity.kt)。
 
 当前没有在此清单中发现“恢复全部默认设置”“删除账户”的统一入口，不将其假定为已有功能或必需补齐的功能。已存在的重置主要是快捷键单项重置和 STUN 恢复跟随服务端。
 
@@ -89,7 +89,7 @@
 
 **建议：** 增加“通知”设置入口，复用现有策略组件或直达弹窗 Tab，同时收纳设备订阅和弹框偏好。标明“通知发送策略”与“这台浏览器的接收权限”，避免将不同开关误认为重复。
 
-**涉及：** [registry.tsx](../../frontend/src/components/settings/registry.tsx) 的 `agent.new`；[push-settings.tsx](../../frontend/src/components/settings/push-settings.tsx)；[AgentNotifications.tsx](../../frontend/src/components/agent/AgentNotifications.tsx)；[AgentNotificationSettings.tsx](../../frontend/src/components/agent/AgentNotificationSettings.tsx)。
+**涉及：** [registry.tsx](../../frontend/src/components/settings/registry.tsx) 的 `agent.new`；[push-settings.tsx](../../frontend/src/components/settings/push-settings.tsx)；[AgentNotifications.tsx](../../frontend/src/components/agent/workspace/AgentNotifications.tsx)；[AgentNotificationSettings.tsx](../../frontend/src/components/agent/workspace/AgentNotificationSettings.tsx)。
 
 #### SET-13 · P2 · 会话内存护栏未列入导航
 
@@ -189,7 +189,7 @@
 
 **建议：** 统一标记需要保存的表单；有脏数据时在路由离开、关闭弹窗和切 Tab 处提供“保存 / 放弃 / 留在此页”，或持久化可恢复草稿。保留即时设置与表单保存两种模式，但清楚标明边界。
 
-**涉及：** [SettingsPage.tsx](../../frontend/src/components/settings/SettingsPage.tsx) 的 `go`；[agent-settings.tsx](../../frontend/src/components/settings/agent-settings.tsx)、[speech-settings.tsx](../../frontend/src/components/settings/speech-settings.tsx)、[ClusterSettings.tsx](../../frontend/src/components/cluster/ClusterSettings.tsx)、[AgentNotifications.tsx](../../frontend/src/components/agent/AgentNotifications.tsx)、[AgentNotificationSettings.tsx](../../frontend/src/components/agent/AgentNotificationSettings.tsx)。
+**涉及：** [SettingsPage.tsx](../../frontend/src/components/settings/SettingsPage.tsx) 的 `go`；[agent-settings.tsx](../../frontend/src/components/settings/agent-settings.tsx)、[speech-settings.tsx](../../frontend/src/components/settings/speech-settings.tsx)、[ClusterSettings.tsx](../../frontend/src/components/cluster/ClusterSettings.tsx)、[AgentNotifications.tsx](../../frontend/src/components/agent/workspace/AgentNotifications.tsx)、[AgentNotificationSettings.tsx](../../frontend/src/components/agent/workspace/AgentNotificationSettings.tsx)。
 
 #### SET-06 · P1 · Chrome 配置保存与重启没有等待关系
 
@@ -245,7 +245,7 @@
 
 **建议：** 普通删除增加轻量确认或短时撤销，明确“删除此条记忆，保留来源”；彻底忘记继续使用强确认并说明范围。菜单危险操作使用一致的危险样式。
 
-**涉及：** [AgentMemoryCard.tsx](../../frontend/src/components/agent/AgentMemoryCard.tsx) 的 actions 与 Dropdown；[AgentMemory.tsx](../../frontend/src/components/agent/AgentMemory.tsx) 83 行。
+**涉及：** [AgentMemoryCard.tsx](../../frontend/src/components/agent/AgentMemoryCard.tsx) 的 actions 与 Dropdown；[AgentMemory.tsx](../../frontend/src/components/agent/memory/AgentMemory.tsx) 83 行。
 
 ## 三、改进落地顺序与检查点
 

@@ -9,7 +9,7 @@ const test = vi.hoisted(() => ({ api: vi.fn(), refresh: vi.fn() }))
 vi.mock('../../i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 vi.mock('../../api', () => ({ api: test.api }))
 vi.mock('../cluster/node-url', () => ({ currentNodeId: () => null, useCurrentNodeId: () => null }))
-vi.mock('../agent/useAgentData', () => ({ useAgentData: (path: string) => ({
+vi.mock('../agent/workspace/useAgentData', () => ({ useAgentData: (path: string) => ({
   value: path.endsWith('/execution')
     ? { projectId: 'project', conversationId: 'main', model: 'free', executor: 'claude', generation: 7 }
     : { models: ['free', 'vision'].map(id => ({ id, name: id, configured: true, enabled: true, pricing: 'confirmed-free' })) },

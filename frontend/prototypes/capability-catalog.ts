@@ -1,8 +1,8 @@
 import roamiGuide from '../../agent-runtime/src/roami_agent/skills/roami/SKILL.md?raw'
 import browserGuide from '../../agent-runtime/src/roami_agent/skills/browser_use/SKILL.md?raw'
 import type { RegisteredAgent } from '../src/agent-registry'
-import type { Catalog } from '../src/components/capabilities/CapabilityCatalog'
-import type { ManagedEntry, ManagedKind } from '../src/components/capabilities/capability-format'
+import type { Catalog } from '../src/components/capabilities/market/CapabilityCatalog'
+import type { ManagedEntry, ManagedKind } from '../src/components/capabilities/market/capability-format'
 
 const initial = {
   skills: {

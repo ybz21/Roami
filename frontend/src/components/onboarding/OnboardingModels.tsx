@@ -1,5 +1,5 @@
 import { useI18n } from '../../i18n'
-import ModelHub from '../capabilities/ModelHub'
+import ModelHub from '../capabilities/models/ModelHub'
 import { useOnboardingFieldFocus } from './onboarding-field-focus'
 
 export default function OnboardingModels({ sub, onNav }: { sub: string; onNav: (route: string) => void }) {

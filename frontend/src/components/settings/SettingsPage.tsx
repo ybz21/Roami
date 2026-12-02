@@ -13,7 +13,7 @@ import MobilePageSearch from '../mobile/MobilePageSearch'
 import { SettingRow } from './SettingRow'
 import { useEnvPush } from './env-vars'
 import { buildSettings, itemText, type SettingsPageDef } from './registry'
-import { useAgentData } from '../agent/useAgentData'
+import { useAgentData } from '../agent/workspace/useAgentData'
 
 const DEFAULT_PAGE = 'ui.look'
 

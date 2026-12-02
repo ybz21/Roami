@@ -5,7 +5,7 @@ import { createRequire } from 'node:module'
 import { gzipSync } from 'node:zlib'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
-const frontend = path.resolve(here, '../../../../frontend')
+const frontend = path.resolve(here, '../../../../../frontend')
 const require = createRequire(path.join(frontend, 'package.json'))
 const { build } = require('esbuild')
 const { outputFiles } = await build({

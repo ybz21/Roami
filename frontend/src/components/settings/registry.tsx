@@ -14,7 +14,7 @@ import { AboutSettings } from './about-settings'
 import { ClusterSettings } from '../cluster/ClusterSettings'
 import { AgentMessageSettings } from './agent-message-settings'
 import { FullscreenAction, LogoutAction, fullscreenSupported } from './account-actions'
-import AgentImprovement from '../agent/AgentImprovement'
+import AgentImprovement from '../agent/rsi/AgentImprovement'
 
 export const MAX_ROWS = 6
 

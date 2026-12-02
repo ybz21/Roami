@@ -1,7 +1,7 @@
 import { usePageEffect } from '../../page-activity'
 import { useCallback, useRef, useState } from 'react'
 import { api, openEventStream } from '../../api'
-import { agentEvents } from '../agent/agent-protocol'
+import { agentEvents } from '../agent/workspace/agent-protocol'
 import { nodeApi } from '../cluster/node-url'
 import type { SwarmSnapshot } from './swarm-protocol'
 

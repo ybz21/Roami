@@ -1,7 +1,7 @@
 import { useRef } from 'react'
 import { api } from '../../api'
 import type { useI18n } from '../../i18n'
-import { modelChoiceRequest, type ModelChoice } from '../capabilities/ModelSelectionFields'
+import { modelChoiceRequest, type ModelChoice } from '../capabilities/models/ModelSelectionFields'
 import { nodeApi } from '../cluster/node-url'
 import { refreshSessionLists } from './native-session-list'
 import { lifecycleRequestError } from './session-lifecycle'

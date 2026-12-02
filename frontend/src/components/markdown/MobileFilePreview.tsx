@@ -5,8 +5,8 @@ import { lazyRetry } from '../lazy-retry'
 import { useI18n } from '../../i18n'
 import type { FileLink } from './file-link'
 import { DownloadIcon } from '../files/file-icons'
-import type { TaskArtifact } from '../agent/agent-task-protocol'
-import { canPreviewArtifact, TaskArtifactPreview } from '../agent/TaskOutput'
+import type { TaskArtifact } from '../agent/tasks/agent-task-protocol'
+import { canPreviewArtifact, TaskArtifactPreview } from '../agent/tasks/TaskOutput'
 import DocumentPreview, { isPdfDocument, isPptxDocument } from '../documents/DocumentPreview'
 
 const FileView = lazyRetry(() => import('../files/fileview/FileView').then((m) => ({ default: m.FileView })))

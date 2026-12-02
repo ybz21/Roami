@@ -1,7 +1,7 @@
 import { Spin } from 'antd'
 import { Suspense, useEffect, useMemo, useRef } from 'react'
 import { type AgentKind } from '../agent-kind'
-import { useAgentInbox } from '../components/agent/useAgentInbox'
+import { useAgentInbox } from '../components/agent/workspace/useAgentInbox'
 import { lazyRetry } from '../components/lazy-retry'
 import MobileSubPage from '../components/MobileSubPage'
 import Projects from '../components/projects/Projects'
@@ -20,7 +20,7 @@ const OnboardingHome = lazyRetry(() => import('../components/onboarding/Onboardi
 const FilesPage = lazyRetry(() => import('../components/files/FilesPage'))
 const Sessions = lazyRetry(() => import('../components/sessions/Sessions'))
 const SettingsPage = lazyRetry(() => import('../components/settings/SettingsPage'))
-const CapabilitiesPage = lazyRetry(() => import('../components/capabilities/CapabilitiesPage'))
+const CapabilitiesPage = lazyRetry(() => import('../components/capabilities/market/CapabilitiesPage'))
 const MobileSessions = lazyRetry(() => import('../components/mobile/MobileSessions'))
 const MobileHome = lazyRetry(() => import('../components/mobile/MobileHome'))
 const InstallPage = lazyRetry(() => import('../components/install/InstallPage'))
@@ -31,8 +31,8 @@ const ProjectOkr = lazyRetry(() => import('../components/projects/okr/ProjectOkr
 const OkrProjects = lazyRetry(() => import('../components/projects/okr/OkrProjects'))
 const Swarm = lazyRetry(() => import('../components/swarm/Swarm'))
 const HubPage = lazyRetry(() => import('../components/cluster/HubPage'))
-const AgentHomePage = lazyRetry(() => import('../components/agent/AgentHomePage'))
-const AgentChat = lazyRetry(() => import('../components/agent/AgentChat'))
+const AgentHomePage = lazyRetry(() => import('../components/agent/workspace/AgentHomePage'))
+const AgentChat = lazyRetry(() => import('../components/agent/chat/AgentChat'))
 
 
 type RouteActions = {

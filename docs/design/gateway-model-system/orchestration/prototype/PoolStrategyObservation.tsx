@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import { useI18n } from '../../../../frontend/src/i18n'
-import { ChevronRight } from '../../../../frontend/src/icons'
-import { candidateIdentity, previewRounds } from '../../../../frontend/src/components/capabilities/routing-preview'
+import { useI18n } from '../../../../../frontend/src/i18n'
+import { ChevronRight } from '../../../../../frontend/src/icons'
+import { candidateIdentity, previewRounds } from '../../../../../frontend/src/components/capabilities/aggregation/routing-preview'
 import { poolMemberMetrics } from './activity-fixture'
 import type { readWorkbench } from './fixture'
 

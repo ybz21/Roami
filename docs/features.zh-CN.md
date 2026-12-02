@@ -37,7 +37,7 @@
 - 对话阅读支持消息、代码、Markdown、diff、工具过程折叠、复制与文件引用。
 - 保留原始 TUI；具体登录、额度和对话解析随 CLI 版本、服务商与已取得的证据显示。
 
-实现入口：[Agent 目录](../frontend/src/components/capabilities/AgentCatalog.tsx)、[安装与版本](../internal/agentinventory/)、[对话组件](../frontend/src/components/chat/)。
+实现入口：[Agent 目录](../frontend/src/components/capabilities/market/AgentCatalog.tsx)、[安装与版本](../internal/agentinventory/)、[对话组件](../frontend/src/components/chat/)。
 
 ## 3. 首页内置助手与对话
 
@@ -66,7 +66,7 @@
 - 中断与重启恢复、幂等提交、执行状态核对和不确定结果记录。
 - 工具、任务和模型调用的执行记录、耗时、用量与关联链路查询。
 
-实现入口：[任务界面](../frontend/src/components/agent/AgentTasks.tsx)、[运行时](../agent-runtime/README.md)、[执行 CLI](../cmd/roami/agent-execution.go)。
+实现入口：[任务界面](../frontend/src/components/agent/tasks/AgentTasks.tsx)、[运行时](../agent-runtime/README.md)、[执行 CLI](../cmd/roami/agent-execution.go)。
 
 ## 5. 记忆与工作经验
 
@@ -79,7 +79,7 @@
 - 处理重复偏好和来源有效性，检索时保留范围与来源约束。
 - 在设置与首页工作台中管理记忆，手机使用完整二级页。
 
-实现入口：[记忆页面](../frontend/src/components/agent/AgentMemory.tsx)、[记忆服务](../agent-runtime/src/roami_agent/memory/)。
+实现入口：[记忆页面](../frontend/src/components/agent/memory/AgentMemory.tsx)、[记忆服务](../agent-runtime/src/roami_agent/memory/)。
 
 ## 6. 项目与工作组织
 
