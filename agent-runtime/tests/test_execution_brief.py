@@ -18,8 +18,10 @@ from roami_agent.server.swarm_routes import MemberPost
 
 
 def test_shared_execution_guide_contains_artifact_and_delivery_requirements():
-    source = Path(__file__).resolve().parents[2] / "backend/api/prompts/task-execution.md"
-    assert execution_guide() == source.read_text().strip().replace("{{FILE_BASE}}", "/api/file")
+    source = Path(__file__).resolve().parents[2] / "prompts/task-execution.md"
+    assert execution_guide() == source.read_text(encoding="utf-8").strip().replace(
+        "{{FILE_BASE}}", "/api/file"
+    )
     assert "## 产物交付" in execution_guide() and "## 完成回报" in execution_guide()
     assert "[报告（Markdown）](/api/file/tmp/report.md)" in execution_guide()
     assert "![截图](/api/file/tmp/screenshot.png)" in execution_guide()
@@ -100,9 +102,13 @@ def test_managed_setup_renames_only_new_task_resources(target, rename_branch, re
 
 def test_container_source_tree_uses_copied_canonical_prompts(tmp_path, monkeypatch):
     expected = execution_guide()
+    (tmp_path / "prompts").mkdir()
+    (tmp_path / "prompts/task-execution.md").write_text(
+        "Unrelated parent prompt.", encoding="utf-8"
+    )
     project = tmp_path / "container-runtime"
     (project / "prompts").mkdir(parents=True)
-    (project / "prompts/task-execution.md").write_text(expected)
+    (project / "prompts/task-execution.md").write_text(expected, encoding="utf-8")
     monkeypatch.setattr(
         execution_brief, "__file__", str(project / "src/roami_agent/context/execution_brief.py")
     )

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/ybz21/Roami/prompts"
 )
 
 func TestAgentCapabilitiesCreatesEditableGuide(t *testing.T) {
@@ -50,7 +51,10 @@ func TestAgentCapabilitiesCreatesEditableGuide(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
 		t.Fatal(err)
 	}
-	guide, _ := defaultAgentCapabilities.ReadFile("prompts/task-execution.md")
+	guide, err := prompts.Files.ReadFile("task-execution.md")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if response.Data.Content != "我的自定义能力" || !strings.Contains(response.Data.ExecutionGuide, strings.TrimSpace(string(guide))) || !strings.Contains(response.Data.ExecutionGuide, "本次是用户直接打开的工作会话") {
 		t.Fatal("canonical execution and artifact guide must survive custom capabilities")
 	}
@@ -63,7 +67,7 @@ func TestAgentCapabilitiesCreatesEditableGuide(t *testing.T) {
 }
 
 func TestAgentCapabilitiesUpgradesShippedGuides(t *testing.T) {
-	want, err := defaultAgentCapabilities.ReadFile("prompts/" + agentCapabilitiesFile)
+	want, err := prompts.Files.ReadFile(agentCapabilitiesFile)
 	if err != nil {
 		t.Fatal(err)
 	}
