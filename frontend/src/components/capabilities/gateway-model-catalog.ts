@@ -1,3 +1,4 @@
+import { useMemo } from 'react'
 import { usePageEffect } from '../../page-activity'
 import { useAgentData } from '../agent/useAgentData'
 import { loadAgentData } from '../agent/agent-data-cache'
@@ -36,7 +37,33 @@ export function directoryModelTitle(row: ModelDirectoryEntry): string {
   return directoryModelId(row)
 }
 
-const publishedSourceKey = (id?: string) => id?.match(/^roami\.gateway\/[^/]+\/[^/]+\/[^/]+\/source\/([^/]+)\//)?.[1]
+const publicationPath = (id?: string) => id?.match(/^roami\.gateway\/[^/]+\/[^/]+\/[^/]+\/(.+)$/)?.[1]
+const publishedSourceKey = (id?: string) => publicationPath(id)?.match(/^source\/([^/]+)\//)?.[1]
+const claudeGatewayPrefix = /^roami-claude\//
+
+export function useGatewaySessionModelTitle(model: string | undefined, active: boolean): string | undefined {
+  const unwrapped = model?.replace(claudeGatewayPrefix, '')
+  const id = unwrapped?.replace(/\[1m\]$/i, '')
+  const gatewayPath = publicationPath(id)
+  const followsDefault = id === 'roami-default' || gatewayPath === 'default'
+  const gateway = !!gatewayPath || followsDefault || unwrapped !== model
+  const { value: catalog, refresh } = useAgentData<ModelCatalog>(gateway ? '/agent/model-gateway/catalog' : null, 30_000, 0, 'GET', active)
+  usePageEffect(() => {
+    if (!gateway || !active) return
+    window.addEventListener(MODEL_CATALOG_CHANGED, refresh)
+    return () => window.removeEventListener(MODEL_CATALOG_CHANGED, refresh)
+  }, [gateway, active, refresh])
+
+  return useMemo(() => {
+    if (!gateway || !id || !unwrapped) return model
+    const route = followsDefault ? catalog?.defaultModel : catalog?.models?.find(row =>
+      [row.id, row.gatewayAlias, catalog.publishedModelIds?.[row.id], catalog.qualifiedModelIds?.[row.id], ...(row.aliases || [])].includes(id),
+    )?.id
+    const row = route && configuredGatewayModels(catalog).find(entry => entry.id === route)
+    const shortName = gatewayPath?.startsWith('source/') ? gatewayPath.slice('source/'.length) : gatewayPath?.split('/')[1]
+    return (row ? directoryModelTitle(row) : shortName || (followsDefault ? 'roami-default' : id)) + unwrapped.slice(id.length)
+  }, [catalog, followsDefault, gateway, gatewayPath, id, model, unwrapped])
+}
 
 export function configuredGatewayModels(catalog?: ModelCatalog | null, directory?: GatewayModelCatalog): ModelDirectoryEntry[] {
   const metadata = new Map((directory?.revision === catalog?.revision ? directory?.models || [] : [])
