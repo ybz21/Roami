@@ -198,9 +198,9 @@ journalctl --user -u roami -f       # 跟随日志
 cd frontend && npm install && npx vite build && cd ..
 
 # 后端编译并运行（flag 覆盖配置；口令来自 config.yaml / 首次运行界面设置）
-go build -o backend/ttmux-web ./cmd/roami
+go build -o backend/roami ./cmd/roami
 go build -o backend/roami-term ./cmd/roami-term
-backend/ttmux-web -addr 127.0.0.1:13579 -web frontend/dist
+backend/roami server -addr 127.0.0.1:13579 -web frontend/dist
 ```
 
 ### 开发模式（前后端分离热更新）
@@ -233,8 +233,8 @@ cd frontend && npm run dev                        # 前端 :5173（代理 /api �
 | `ROAMI_DATA`（旧：`TTMUX_DATA`） | `~/.roami` | 数据目录（日志、`totp.json` 等）；旧的 `~/.ttmux`、`~/.local/share/ttmux` 首次运行会自动迁移过来。 |
 | `TTMUX_CHROME_CDP` | `http://127.0.0.1:9222` | 浏览器镜像对接的 Chrome 调试端口。 |
 | `TTMUX_CHROME_SCALE` | `2` | 浏览器镜像渲染像素密度（越大越清晰、越吃带宽）。 |
-| `TTMUX_WEB_LOG` | `/tmp/ttmux-web.log` | 守护进程日志路径（仅 `start.sh`）。 |
-| `TTMUX_WEB_PID` | `/tmp/ttmux-web.pid` | 守护进程 PID 文件（仅 `start.sh`）。 |
+| `ROAMI_WEB_LOG` | `/tmp/roami-web.log` | 守护进程日志路径（仅 `start.sh`）。 |
+| `ROAMI_WEB_PID` | `/tmp/roami-web.pid` | 守护进程 PID 文件（仅 `start.sh`）。 |
 
 `~/.roami/config.yaml` 示例：
 
@@ -288,7 +288,7 @@ serverPort = 7000
 auth.token = "<TOKEN>"   # 与 frps 相同
 
 [[proxies]]
-name = "ttmux-web"
+name = "roami-web"
 type = "tcp"
 localIP = "127.0.0.1"
 localPort = 13579        # 对应 web.bind
@@ -314,7 +314,7 @@ serverPort = 7000
 auth.token = "<TOKEN>"   # 与 frps 相同
 
 [[proxies]]
-name = "ttmux-web"
+name = "roami-web"
 type = "stcp"
 secretKey = "再换一串强随机密钥"   # 访客端要一致
 localIP = "127.0.0.1"
@@ -329,9 +329,9 @@ serverPort = 7000
 auth.token = "<TOKEN>"   # 与 frps 相同
 
 [[visitors]]
-name = "ttmux-web-visitor"
+name = "roami-web-visitor"
 type = "stcp"
-serverName = "ttmux-web"
+serverName = "roami-web"
 secretKey = "同上面的 secretKey"
 bindAddr = "127.0.0.1"
 bindPort = 13579        # 映射到本机
@@ -421,7 +421,7 @@ rm -rf ~/.roami                                # 配置 + 数据 + 蜂群 meta.d
 | 前端是「内嵌回退页」很简陋 | 源码运行时说明没构建 React，跑 `./start.sh --dev`；预构建 `roami` 已内嵌前端，不会出现。 |
 | 浏览器标签连不上 | 确认装了 `google-chrome`；检查 `TTMUX_CHROME_CDP` 指向的端口。 |
 | 忘了口令 | 在控制台 **设置 → 修改密码** 里改；或编辑 `~/.roami/config.yaml` 的 `web.password` 后 `./start.sh stop && ./start.sh`。 |
-| 看后端日志 | `./start.sh logs`（默认 `/tmp/ttmux-web.log`）。 |
+| 看后端日志 | `./start.sh logs`（默认 `/tmp/roami-web.log`）。 |
 
 ### 独立 MCP 后台服务（Linux 用户级 systemd）
 

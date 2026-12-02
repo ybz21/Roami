@@ -58,7 +58,7 @@ func (a *API) SessionProcessStop(c *gin.Context) {
 
 func (a *API) sessionProcessCommand(c *gin.Context, command string, args []string) {
 	c.Header("Cache-Control", "no-store")
-	out, err := a.TT.RunCtx(c.Request.Context(), append([]string{command}, args...)...)
+	out, err := a.CLI.RunCtx(c.Request.Context(), append([]string{command}, args...)...)
 	if err != nil {
 		sessionProcessError(c, out+err.Error())
 		return

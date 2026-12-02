@@ -16,9 +16,9 @@ import (
 	"github.com/ybz21/Roami/backend/project"
 	"github.com/ybz21/Roami/backend/race"
 	"github.com/ybz21/Roami/backend/search"
-	"github.com/ybz21/Roami/backend/ttmux"
 	"github.com/ybz21/Roami/backend/worktree"
 	"github.com/ybz21/Roami/internal/agentproviders"
+	"github.com/ybz21/Roami/internal/cli"
 	"github.com/ybz21/Roami/internal/id"
 	"github.com/ybz21/Roami/internal/metadb"
 	"github.com/ybz21/Roami/internal/sessionbackend"
@@ -34,7 +34,7 @@ type API struct {
 	AgentProviders    *agentproviders.Store
 	GitFootprints     *GitFootprintStore
 	Footprints        *AIFootprintStore
-	TT                *ttmux.Client
+	CLI               commandRunner
 	WT                *worktree.Service // Worktree 领域服务（独占 git worktree 操作）
 	BrowserHome       string            // 浏览器导航起始页地址（供前端设为默认主页）
 	Football          *FootballStore
@@ -56,11 +56,11 @@ type API struct {
 	NativeBackend     sessionbackend.SessionBackend
 }
 
-// New 组装 API。台账库的握手在这里做一次：库的位置由 ttmux 报，不是后端自己拼
-// （ROAM_DATA 与 ROAM_HOME 可以指到不同地方，自己拼会开出一个空库）。
-// 握手失败不阻断启动——终端、文件、浏览器这些和台账无关的功能不该被连坐。
-func New(tt *ttmux.Client, browserHome, dataDir, fallbackBin string) *API {
-	meta := metadb.Open(context.Background(), tt, fallbackBin)
+func New(browserHome, dataDir string) *API {
+	return newAPI(app.SessionClient{}, metadb.Open(), browserHome, dataDir)
+}
+
+func newAPI(cli commandRunner, meta *metadb.DB, browserHome, dataDir string) *API {
 	// 三个 store 都从库里读到数据之后，才把旧 JSON 退休——顺序反了会让后端
 	// 下一次 save() 原地复活一个新 JSON，跟库分叉。
 	defer func() {
@@ -73,7 +73,7 @@ func New(tt *ttmux.Client, browserHome, dataDir, fallbackBin string) *API {
 	if meta.OK() {
 		lifecycle = sessionlifecycle.New(meta, meta.Info().Path)
 	}
-	a := &API{GitFootprints: NewGitFootprintStore(dataDir), Footprints: NewAIFootprintStore(dataDir), TT: tt, WT: worktree.New(dataDir, meta), BrowserHome: browserHome,
+	a := &API{GitFootprints: NewGitFootprintStore(dataDir), Footprints: NewAIFootprintStore(dataDir), CLI: cli, WT: worktree.New(dataDir, meta), BrowserHome: browserHome,
 		Football: NewFootballStore(), Speech: NewSpeechStore(dataDir), AgentProviders: agentproviders.NewStore(dataDir),
 		AgentVerification: NewAgentVerificationStore(dataDir), Prefs: NewPreferencesStore(dataDir), Workspace: NewWorkspaceStore(dataDir), Races: race.NewStore(dataDir, meta),
 		Push: NewPushStore(dataDir), Inbox: NewInboxStore(dataDir, func() *sql.DB {
@@ -89,7 +89,7 @@ func New(tt *ttmux.Client, browserHome, dataDir, fallbackBin string) *API {
 	return a
 }
 
-// json 透传 ttmux 的 --json 输出
+// json 透传 Roami 的 --json 输出
 func (a *API) json(c *gin.Context, args ...string) {
 	a.writeCLIJSON(c, nil, args...)
 }
@@ -98,20 +98,20 @@ func (a *API) writeCLIJSON(c *gin.Context, transform func([]byte) []byte, args .
 	// 只认 stdout。日志走 stderr（插件 SDK 的 Logf 就是这么写的），混进来会让整份
 	// 响应不再是 JSON，浏览器那边只剩一句「Unexpected token 'r'」——定时任务保存
 	// 明明成功了，界面上却是一条报错，就是这么来的。
-	out, errOut, err := a.TT.RunJSON(args...)
+	out, errOut, err := a.CLI.RunJSON(args...)
 	if err != nil {
-		msg := strings.TrimSpace(ttmux.StripANSI(errOut))
+		msg := strings.TrimSpace(stripANSI(errOut))
 		if msg == "" {
-			msg = ttmux.StripANSI(out)
+			msg = stripANSI(out)
 		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "TTMUX_ERROR", "message": msg}})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "COMMAND_FAILED", "message": msg}})
 		return
 	}
-	body := strings.TrimSpace(ttmux.StripANSI(out))
+	body := strings.TrimSpace(stripANSI(out))
 	if !json.Valid([]byte(body)) {
 		// 命令说自己成功了，吐的却不是 JSON。把 stderr 原样报出去：那里通常写着原因，
 		// 而前端拿到半截 JSON 只会抛解析错，把真正的话盖掉。
-		msg := strings.TrimSpace(ttmux.StripANSI(errOut))
+		msg := strings.TrimSpace(stripANSI(errOut))
 		if msg == "" {
 			msg = firstLine(body)
 		}
@@ -135,12 +135,12 @@ func firstLine(s string) string {
 
 // text 返回写操作的纯文本结果（去 ANSI）
 func (a *API) text(c *gin.Context, args ...string) {
-	out, err := a.TT.Run(args...)
+	out, err := a.CLI.Run(args...)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "TTMUX_ERROR", "message": ttmux.StripANSI(out)}})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "COMMAND_FAILED", "message": stripANSI(out)}})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"data": ttmux.StripANSI(out)})
+	c.JSON(http.StatusOK, gin.H{"data": stripANSI(out)})
 }
 
 func (a *API) Me(c *gin.Context) {
@@ -151,9 +151,9 @@ func (a *API) Me(c *gin.Context) {
 // **只增字段不改既有字段**，前端不用动；降级时用户能在界面上看见原因，
 // 而不是「项目卡为什么没有历史」查不出所以然。
 func (a *API) Info(c *gin.Context) {
-	out, err := a.TT.Run("info", "--json")
+	out, err := a.CLI.Run("info", "--json")
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "TTMUX_ERROR", "message": ttmux.StripANSI(out)}})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "COMMAND_FAILED", "message": stripANSI(out)}})
 		return
 	}
 	var payload map[string]any
@@ -237,8 +237,7 @@ func (a *API) resolveSession(token string) string {
 // 节点带 parent/children，供 W2 父子分组）；缺省平铺（兼容旧调用方）。
 func (a *API) Sessions(c *gin.Context) {
 	transform := func(raw []byte) []byte {
-		merged := a.mergeNativeSessionsJSON(c.Request.Context(), raw)
-		return a.enrichSessionLedgerJSON(a.Live.projectSessionActivity(merged))
+		return a.projectSessionRoster(c.Request.Context(), raw)
 	}
 	if c.Query("tree") == "1" {
 		a.writeCLIJSON(c, transform, "ls", "--tree", "--json")
@@ -246,6 +245,19 @@ func (a *API) Sessions(c *gin.Context) {
 	}
 	a.writeCLIJSON(c, transform, "ls", "--json")
 }
+func (a *API) SessionRoster(ctx context.Context) ([]byte, error) {
+	out, err := a.CLI.RunCtx(ctx, "ls", "--json")
+	if err != nil {
+		return nil, err
+	}
+	return a.projectSessionRoster(ctx, []byte(out)), nil
+}
+
+func (a *API) projectSessionRoster(ctx context.Context, raw []byte) []byte {
+	merged := a.mergeNativeSessionsJSON(ctx, raw)
+	return a.enrichSessionLedgerJSON(a.Live.projectSessionActivity(merged))
+}
+
 func (a *API) NewSession(c *gin.Context) {
 	var b struct {
 		Name      string `json:"name"`
@@ -286,16 +298,16 @@ func (a *API) SessionHistory(c *gin.Context) {
 // 重开的是**壳**不是现场：pane 里的进程死了就是死了。同目录、同展示名，
 // 有 agent 对话 id 就顺带接回原对话；旧行保持 dead，新会话是新 id。
 func (a *API) SessionRestore(c *gin.Context) {
-	out, err := a.TT.Run("db", "restore", c.Param("name"), "--json")
+	out, err := a.CLI.Run("db", "restore", c.Param("name"), "--json")
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{
-			"code": "RESTORE_FAILED", "message": ttmux.StripANSI(out)}})
+			"code": "RESTORE_FAILED", "message": stripANSI(out)}})
 		return
 	}
 	var res map[string]string
 	if json.Unmarshal([]byte(out), &res) != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{
-			"code": "RESTORE_FAILED", "message": ttmux.StripANSI(out)}})
+			"code": "RESTORE_FAILED", "message": stripANSI(out)}})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"data": res})
@@ -326,9 +338,9 @@ func (a *API) RenameSession(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"data": gin.H{"name": sess, "label": label}})
 		return
 	}
-	out, err := a.TT.Run("rename", sess, label)
+	out, err := a.CLI.Run("rename", sess, label)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "TTMUX_ERROR", "message": ttmux.StripANSI(out)}})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "COMMAND_FAILED", "message": stripANSI(out)}})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"data": gin.H{"name": sess, "label": label}})

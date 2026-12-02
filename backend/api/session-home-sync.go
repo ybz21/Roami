@@ -13,7 +13,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ybz21/Roami/backend/ttmux"
 	"github.com/ybz21/Roami/backend/worktree"
 )
 
@@ -49,8 +48,8 @@ func (a *API) syncSessionHomes(ann map[string]*worktree.Annotation) {
 			continue
 		}
 		a.WT.BindSessionHome(name, dir)
-		if out, err := a.TT.Run("db", "set-home", name, dir); err != nil {
-			log.Printf("同步会话归属失败 %s → %s: %s", name, dir, ttmux.StripANSI(out))
+		if out, err := a.CLI.Run("db", "set-home", name, dir); err != nil {
+			log.Printf("同步会话归属失败 %s → %s: %s", name, dir, stripANSI(out))
 		}
 	}
 }

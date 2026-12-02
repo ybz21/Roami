@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/ybz21/Roami/backend/ttmux"
 	"github.com/ybz21/Roami/internal/gitcontext"
 	"github.com/ybz21/Roami/internal/sessionbackend"
 	"github.com/ybz21/Roami/internal/sessionhost"
@@ -46,7 +45,7 @@ func TestSessionLifecycleIsolatedE2E(t *testing.T) {
 	}
 	ctx := context.Background()
 	rt := runtime.New()
-	h := New(ttmux.New("roami"), "", rt.DataDir, "")
+	h := New("", rt.DataDir)
 	host := sessionhost.NewHost(sessionhost.Config{LogsDir: t.TempDir()})
 	t.Cleanup(func() { host.Shutdown(context.Background()) })
 	h.NativeBackend = host

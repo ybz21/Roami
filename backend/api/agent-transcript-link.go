@@ -16,8 +16,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-
-	"github.com/ybz21/Roami/backend/ttmux"
 )
 
 // agentProc 一个正在跑 agent 的会话：哪种 agent、进程 cwd、进程 pid。
@@ -98,7 +96,7 @@ func (l *agentLinker) reconcile(procs map[string]agentProc, link func(sess, uuid
 // linkAgentSession 把关联落进台账。sessions 表归 CLI 写（单写者），所以走子命令。
 // 记不上不是错误：空着顶多重开时给个空壳。
 func (a *API) linkAgentSession(sess, uuid, kind string) {
-	if out, err := a.TT.Run("db", "link-agent", sess, uuid, kind); err != nil {
-		log.Printf("关联会话对话失败 %s → %s (%s): %s", sess, uuid, kind, ttmux.StripANSI(out))
+	if out, err := a.CLI.Run("db", "link-agent", sess, uuid, kind); err != nil {
+		log.Printf("关联会话对话失败 %s → %s (%s): %s", sess, uuid, kind, stripANSI(out))
 	}
 }

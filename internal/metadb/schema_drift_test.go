@@ -1,22 +1,15 @@
 package metadb
 
 import (
-	"context"
 	"database/sql"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"sort"
 	"testing"
-
-	"github.com/ybz21/Roami/backend/ttmux"
 )
 
-// schema 归 CLI 所有，而后端在 schema_testdata.go 里留了一份骨架副本——
-// 两个 Go module 不能互相 import，只能各留一份。这条测试用**真 CLI** 建一次库，
-// 逐列比对，把「两份定义悄悄漂开」变成一次失败的测试。
-//
-// 体例照 api/plugin_e2e_test.go：go build 真 CLI + 隔离 ROAM_HOME。
+// 逐列比对 Roami 迁移后的 schema 与测试骨架。
 func TestSchemaMatchesRealCLI(t *testing.T) {
 	if testing.Short() {
 		t.Skip("要编译 CLI，-short 下跳过")
@@ -27,10 +20,10 @@ func TestSchemaMatchesRealCLI(t *testing.T) {
 	}
 	tmp := t.TempDir()
 	bin := filepath.Join(tmp, "roami")
-	build := exec.Command("go", "build", "-o", bin, "./cmd/roami")
+	build := exec.Command("go", "build", "-buildvcs=false", "-o", bin, "./cmd/roami")
 	build.Dir = src
 	if out, err := build.CombinedOutput(); err != nil {
-		t.Skipf("编译 CLI 失败（环境问题，跳过）: %s", out)
+		t.Fatalf("编译 CLI 失败: %v\n%s", err, out)
 	}
 
 	home := filepath.Join(tmp, "roami-home")
@@ -47,16 +40,13 @@ func TestSchemaMatchesRealCLI(t *testing.T) {
 	real := exec.Command(bin, "session", "db", "migrate", "--json")
 	real.Env = os.Environ()
 	if out, err := real.CombinedOutput(); err != nil {
-		t.Fatalf("roami db status 失败: %s", out)
+		t.Fatalf("roami db migrate 失败: %v\n%s", err, out)
 	}
 
-	d := Open(context.Background(), ttmux.New(bin), "")
-	// Open 会自己再握手一次；这里只要拿到路径
+	d := Open()
 	if !d.OK() {
-		// 环境里没有 tmux 之类的原因不该让这条测试红——它只关心 schema
-		t.Skipf("直连不上，跳过对拍: %s", d.Why())
+		t.Fatalf("Web 打开台账失败: %s", d.Why())
 	}
-	defer d.Close()
 
 	mine := filepath.Join(tmp, "mine.db")
 	makeSchema(t, mine)
@@ -110,4 +100,16 @@ func contains(xs []string, s string) bool {
 		}
 	}
 	return false
+}
+
+func makeSchema(t *testing.T, path string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(TestSchema); err != nil {
+		t.Fatal(err)
+	}
 }

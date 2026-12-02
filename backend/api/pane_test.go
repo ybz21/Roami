@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/ybz21/Roami/backend/ttmux"
+	"github.com/ybz21/Roami/internal/metadb"
 	"github.com/ybz21/Roami/internal/sessionbackend"
 	"github.com/ybz21/Roami/internal/sessionhost"
 )
@@ -208,7 +208,7 @@ func TestNativeSendForkAndIdentityResolution(t *testing.T) {
 	}
 
 	gin.SetMode(gin.TestMode)
-	h := New(ttmux.New(filepath.Join(tmp, "roami-absent")), "", tmp, "")
+	h := newAPI(commandFixture{bin: filepath.Join(tmp, "roami-absent")}, metadb.NewLocal(nil), "", tmp)
 	h.NativeBackend = host
 	r := gin.New()
 	r.POST("/tasks/_/send", h.Send)

@@ -244,7 +244,7 @@ func (a *API) lifecycleTrack(ctx context.Context, o life.Operation) (any, error)
 	if err != nil {
 		return nil, err
 	}
-	out, err := a.TT.RunCtx(ctx, "plugin", "track", o.ResourceID, "--label", "review:auto=true", "--label", "role=author", "--label", "workdir="+prepared.Path)
+	out, err := a.CLI.RunCtx(ctx, "plugin", "track", o.ResourceID, "--label", "review:auto=true", "--label", "role=author", "--label", "workdir="+prepared.Path)
 	if err != nil {
 		return nil, fmt.Errorf("track: %s: %w", out, err)
 	}

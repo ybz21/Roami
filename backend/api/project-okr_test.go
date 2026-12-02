@@ -13,7 +13,6 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/ybz21/Roami/backend/okr"
 	"github.com/ybz21/Roami/backend/project"
-	"github.com/ybz21/Roami/backend/ttmux"
 	"github.com/ybz21/Roami/internal/metadb"
 	storage "github.com/ybz21/Roami/internal/storage"
 )
@@ -242,7 +241,7 @@ func TestProjectOKRAPIBindsManagedSwarmByStableID(t *testing.T) {
 			if err := os.WriteFile(bin, []byte(script), 0700); err != nil {
 				t.Fatal(err)
 			}
-			a.TT = ttmux.New(bin)
+			a.CLI = commandFixture{bin: bin}
 			body := strings.Replace(projectOKRConfigJSON(), `"swarm":""`, `"swarm":"`+tc.key+`"`, 1)
 			response := projectOKRRequest(t, router, "PUT", "/projects/"+projectID+"/okr", body, tc.status)
 			if tc.status == 200 && decodeProjectOKR(t, response).Swarm != id {

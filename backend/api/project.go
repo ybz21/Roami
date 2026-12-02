@@ -240,7 +240,7 @@ func (a *API) ProjectsList(c *gin.Context) {
 func (a *API) readProjects(ctx context.Context, sessionProject string, generation uint64) (int, gin.H, bool) {
 	var sessions []sessListItem
 	nativeRows, nativeErr := a.observeNativeSummaries(ctx)
-	out, sessionErr := a.TT.RunCtx(ctx, "ls", "--json")
+	out, sessionErr := a.CLI.RunCtx(ctx, "ls", "--json")
 	if sessionErr == nil {
 		sessionErr = json.Unmarshal(mergeNativeSessionRows([]byte(out), nativeRows), &sessions)
 	}

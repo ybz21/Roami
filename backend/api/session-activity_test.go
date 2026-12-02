@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/ybz21/Roami/backend/ttmux"
 	"github.com/ybz21/Roami/internal/sessionbackend"
 	"github.com/ybz21/Roami/internal/sessionhost"
 	"github.com/ybz21/Roami/internal/tmuxruntime"
@@ -160,8 +159,7 @@ func TestSessionActivityIsolatedE2E(t *testing.T) {
 	}
 
 	rt := runtime.New()
-	tt := ttmux.New("roami")
-	a := New(tt, "", rt.DataDir, "")
+	a := New("", rt.DataDir)
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	router.GET("/sessions", a.Sessions)

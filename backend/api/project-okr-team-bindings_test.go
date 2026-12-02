@@ -8,7 +8,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/ybz21/Roami/backend/okr"
-	"github.com/ybz21/Roami/backend/ttmux"
 )
 
 const bindingSwarm = "sw-0123456789abcdef0123456789abcdef"
@@ -33,7 +32,7 @@ func roleBindingFixture(t *testing.T) (*API, *gin.Engine, string, okr.Config, ma
 	if err := os.WriteFile(bin+".ls", []byte(`{"data":[{"id":"`+bindingSwarm+`","name":"Team","target":{"kind":"project","projectId":"`+projectID+`"}}]}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	a.TT = ttmux.New(bin)
+	a.CLI = commandFixture{bin: bin}
 	return a, router, projectID, config, snapshot, bin + ".status"
 }
 

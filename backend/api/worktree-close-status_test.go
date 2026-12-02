@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/ybz21/Roami/backend/ttmux"
 	"github.com/ybz21/Roami/backend/worktree"
 	"github.com/ybz21/Roami/internal/gitcontext"
 	"github.com/ybz21/Roami/internal/sessionhost"
@@ -44,7 +43,7 @@ func TestWorktreeCloseStatusSync(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			ctx := context.Background()
 			rt := runtime.New()
-			h := New(ttmux.New("roami"), "", rt.DataDir, "")
+			h := New("", rt.DataDir)
 			host := sessionhost.NewHost(sessionhost.Config{LogsDir: t.TempDir()})
 			t.Cleanup(func() { host.Shutdown(context.Background()) })
 			h.NativeBackend = host

@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/ybz21/Roami/backend/ttmux"
 	"github.com/ybz21/Roami/backend/worktree"
 	"github.com/ybz21/Roami/internal/sessionbackend"
 	"github.com/ybz21/Roami/internal/sessionhost"
@@ -42,7 +41,7 @@ func e2eSetup(t *testing.T) (*gin.Engine, string, *sessionhost.Host) {
 	t.Helper()
 	tmp := t.TempDir()
 	gin.SetMode(gin.TestMode)
-	h := New(ttmux.New("roami"), "", os.Getenv("ROAMI_DATA"), "")
+	h := New("", os.Getenv("ROAMI_DATA"))
 	host := sessionhost.NewHost(sessionhost.Config{LogsDir: t.TempDir()})
 	t.Cleanup(func() { host.Shutdown(context.Background()) })
 	h.NativeBackend = host
@@ -316,7 +315,7 @@ func TestRaceLifecycle(t *testing.T) {
 // 建 worktree 应从 origin/main 最新处开分叉（自动 fetch），而非本地旧 main。
 func TestWorktreeCreateAutoBaseFollowsRemote(t *testing.T) {
 	tmp := t.TempDir()
-	h := New(ttmux.New(filepath.Join(tmp, "ttmux-absent")), "", tmp, "")
+	h := New("", tmp)
 	repo := e2eRepo(t, tmp)
 	gitIn := func(dir string, args ...string) string {
 		t.Helper()
@@ -371,7 +370,7 @@ func TestWorktreeCreateAutoBaseFollowsRemote(t *testing.T) {
 func TestWorktreeSyncRoute(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	tmp := t.TempDir()
-	h := New(ttmux.New(filepath.Join(tmp, "ttmux-absent")), "", tmp, "")
+	h := New("", tmp)
 	r := gin.New()
 	r.POST("/git/worktree/sync", h.WorktreeSync)
 	r.GET("/git/worktrees", h.WorktreeList)

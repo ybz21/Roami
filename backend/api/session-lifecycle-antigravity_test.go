@@ -18,7 +18,6 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
 	"github.com/ybz21/Roami/backend/pty"
-	"github.com/ybz21/Roami/backend/ttmux"
 	"github.com/ybz21/Roami/internal/agentstartup"
 	"github.com/ybz21/Roami/internal/sessionhost"
 	life "github.com/ybz21/Roami/internal/sessionlifecycle"
@@ -31,7 +30,7 @@ func TestAntigravityLifecycleIsolated(t *testing.T) {
 	for _, native := range []bool{true} {
 		t.Run(fmt.Sprintf("native=%t", native), func(t *testing.T) {
 			root := os.Getenv("ROAMI_DATA")
-			a := New(ttmux.New("roami"), "", root, "")
+			a := New("", root)
 			if native {
 				host := sessionhost.NewHost(sessionhost.Config{LogsDir: t.TempDir()})
 				a.NativeBackend = host

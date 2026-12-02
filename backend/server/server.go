@@ -31,7 +31,6 @@ import (
 	"github.com/ybz21/Roami/backend/phone"
 	"github.com/ybz21/Roami/backend/pty"
 	"github.com/ybz21/Roami/backend/stream"
-	"github.com/ybz21/Roami/backend/ttmux"
 	"github.com/ybz21/Roami/internal/sessionbackend"
 )
 
@@ -40,11 +39,7 @@ var fallbackHTML []byte
 
 type Config struct {
 	// Lifecycle cancels background OKR collection; nil requires Close when the engine ends.
-	Lifecycle  context.Context
-	SessionCLI string
-	// EmbeddedBin 是内嵌的那份 ttmux（release 构建才有真货）。台账握手失败时用它
-	// 重试一次——救「PATH 上残留一个老 ttmux，而 roam 二进制是新的」这种情况。
-	EmbeddedBin  string
+	Lifecycle    context.Context
 	LogsDir      string
 	FrontendDir  string // frontend/dist 的路径；为空或不存在时用内嵌回退页
 	BrowserHome  string // 浏览器导航起始页地址（供 Chrome 当默认主页）
@@ -84,9 +79,8 @@ func New(cfg Config) *gin.Engine {
 	r.UseRawPath = true
 	r.Use(gin.Recovery())
 
-	tt := ttmux.New(cfg.SessionCLI)
 	a := auth.New(cfg.Password, cfg.TOTPSecret, cfg.TOTPState, cfg.LockAfter, cfg.LockSecs, cfg.SavePassword)
-	h := api.New(tt, cfg.BrowserHome, cfg.DataDir, cfg.EmbeddedBin)
+	h := api.New(cfg.BrowserHome, cfg.DataDir)
 	h.NativeBackend = cfg.NativeSessionBackend
 	startProjectOKRCollector(r, h, cfg.Lifecycle)
 	go h.SyncLoop()                 // 后台兜底远端同步（10 §3 第三档），失败静默
@@ -94,7 +88,7 @@ func New(cfg Config) *gin.Engine {
 	go h.SessionEventLoop()         // 「会话在等你」→ 收件箱 + Web Push（api/session-events.go）
 	browser.InitConfig(cfg.DataDir) // Chrome 启动配置持久化到 dataDir
 	phone.InitConfig(cfg.DataDir)   // 手机后端配置（本机模拟器/远程设备/真机）持久化到 dataDir
-	hub := stream.New(tt, cfg.LogsDir)
+	hub := stream.New(cfg.LogsDir)
 
 	// 公开端点（登录 / 首次设置 / 版本 / 证书 / 导航页）——与中心 共用
 	mountPublic(r, a, cfg)
@@ -419,7 +413,7 @@ func New(cfg Config) *gin.Engine {
 		g.POST("/phone/device/reconnect", phone.DeviceReconnect) // USB 真机：救回未授权/离线
 		g.POST("/phone/device/wireless", phone.DeviceWireless)   // USB 真机：转无线调试，之后可拔线
 
-		g.GET("/stream/status", hub.Status)
+		g.GET("/stream/status", stream.Status(h.SessionRoster))
 		g.GET("/logs/:name", hub.Logs)
 	}
 

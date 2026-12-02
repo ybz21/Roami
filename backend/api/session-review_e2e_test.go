@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/ybz21/Roami/backend/ttmux"
 	"github.com/ybz21/Roami/internal/gitcontext"
 	"github.com/ybz21/Roami/internal/id"
 	"github.com/ybz21/Roami/internal/sessionbackend"
@@ -132,7 +131,7 @@ func TestSessionReviewIsolatedE2E(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	handler := New(ttmux.New("roami"), "", rt.DataDir, "")
+	handler := New("", rt.DataDir)
 	handler.NativeBackend = host
 	git := func(args ...string) {
 		t.Helper()

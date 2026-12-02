@@ -137,8 +137,6 @@ func main() {
 	homeURL := scheme + "://127.0.0.1:" + port + "/home"
 
 	cfg := server.Config{
-		SessionCLI:  bin,
-		EmbeddedBin: embeddedBin(),
 		LogsDir:     logsDir(),
 		FrontendDir: fdir,
 		BrowserHome: homeURL,

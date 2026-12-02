@@ -15,7 +15,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/ybz21/Roami/backend/race"
-	"github.com/ybz21/Roami/backend/ttmux"
 	"github.com/ybz21/Roami/backend/worktree"
 	"github.com/ybz21/Roami/internal/sessionbackend"
 )
@@ -26,7 +25,7 @@ func TestProjectMembershipIncludesSessionsBeyondTopThree(t *testing.T) {
 	}
 	_, tmp, host := e2eSetup(t)
 	repo := e2eRepo(t, tmp)
-	h := New(ttmux.New("roami"), "", os.Getenv("ROAMI_DATA"), "")
+	h := New("", os.Getenv("ROAMI_DATA"))
 	h.NativeBackend = host
 	id := h.Projects.Touch(repo)
 	for i := 0; i < 6; i++ {
@@ -106,7 +105,7 @@ func TestNativeTerminalTaskMembershipAndRenderedChat(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("TMUX_BIN", bin)
-	a.TT = ttmux.New(bin)
+	a.CLI = commandFixture{bin: bin}
 	a.WT = worktree.New(tmp, a.Meta)
 	a.WT.SetNativeSessionSource(a.listNativeSummaries)
 	a.Races = race.NewStore(tmp, a.Meta)

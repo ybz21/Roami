@@ -1,4 +1,4 @@
-// PluginRun API 的端到端测试:真 ttmux CLI + 隔离 ROAM_HOME。
+// PluginRun API 的端到端测试:真实 Roami CLI + 隔离 ROAM_HOME。
 // 覆盖 host-monitor 内置插件的 stats 采样,以及「命令必须属于路由里的
 // 插件」的短名前缀校验(命令 ID 前缀是插件短名而非全 id,防回归)。
 package api
@@ -14,7 +14,7 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	"github.com/ybz21/Roami/backend/ttmux"
+	"github.com/ybz21/Roami/internal/metadb"
 )
 
 func TestPluginRunE2E(t *testing.T) {
@@ -38,7 +38,7 @@ func TestPluginRunE2E(t *testing.T) {
 	}
 
 	gin.SetMode(gin.TestMode)
-	h := New(ttmux.New(bin), "", tmp, "")
+	h := newAPI(commandFixture{bin: bin, prefix: []string{"session"}}, metadb.Open(), "", tmp)
 	r := gin.New()
 	r.POST("/plugins/:id/run", h.PluginRun)
 

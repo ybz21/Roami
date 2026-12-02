@@ -95,7 +95,7 @@ type overviewItem struct {
 }
 
 func (a *API) SessionsOverview(c *gin.Context) {
-	out, err := a.TT.Run("ls", "--json")
+	out, err := a.CLI.Run("ls", "--json")
 	if err != nil {
 		c.JSON(http.StatusBadGateway, gin.H{"error": gin.H{"code": "TTMUX", "message": err.Error()}})
 		return
