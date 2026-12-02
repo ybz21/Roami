@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { expect, it, vi } from 'vitest'
 import { forwardAuthorizationPaste, isTerminalPasteShortcut } from './terminal-paste'
 

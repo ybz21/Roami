@@ -111,7 +111,7 @@ it('waits for stored preferences before hydrating a command and preserves edits 
   await screen.findByText('settings.preference.failed')
   expect(field.value).toBe('/custom/codex --model chosen')
   expect(state.save).toHaveBeenCalledWith({ agentCommands: { codex: '/custom/codex --model chosen' }, codexCommand: '/custom/codex --model chosen' })
-  fireEvent.click(screen.getByRole('button', { name: 'capabilities.saveChanges' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'capabilities.saveChanges' }))
   await screen.findByText('capabilities.agents.saved')
 })
 

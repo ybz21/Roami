@@ -6,5 +6,8 @@ export default defineConfig({
   test: {
     environment: 'node',
     include: ['src/**/*.test.{ts,tsx}'],
+    // Too many parallel jsdom workers can exhaust the per-test timeout on busy hosts.
+    minWorkers: 1,
+    maxWorkers: 4,
   },
 })
