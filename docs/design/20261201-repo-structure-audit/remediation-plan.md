@@ -1,7 +1,7 @@
 # Roami（ttmux）仓库代码结构整改方案
 
 > **配套诊断报告**：[`report.md`](./report.md)｜[目录入口](./README.md)  
-> **基准分支**：`docs/code-structure-review`（基于 `main` 快照）｜**制定日期**：2026-12-01  
+> **制定日期**：2026-12-01｜**最新进度同步**：2026-12-02（Phase 1 + PR-07 已合入 `main`）  
 > **目标**：在不中断线上部署、不破坏单二进制自包含构建、不引入大规模重写风险的前提下，分 **3 个阶段 / 16 个原子 PR** 系统收敛仓库目录结构、模块边界与质量门禁。
 
 ---
@@ -19,24 +19,24 @@
 
 ## 2. 整改总览与 PR 排期看板
 
-| 阶段 | PR 编号 | 整改主题 | 对应诊断项 | 优先级 | 影响规模（实测） | 前置依赖 | 预估工时 |
-| :---: | :---: | :--- | :---: | :---: | :--- | :---: | :---: |
-| **Phase 1**<br>止血立规 | **PR-01** | 接入 282 个前端 Vitest 测试至 `check.sh` 与 CI | P0-4 | **P0** | 2 个脚本/工作流文件 | 无 | 0.5 天 |
-| | **PR-02** | 清除生产残留 `/football/*` 示例 API | P1-2 | **P1** | 3 个 Go 文件（13 条路由） | 无 | 0.5 天 |
-| | **PR-03** | 修复 `pkg/plugin/sdk` 与 `plugins/hostmonitor` 越界依赖 `internal/` | P0-1 | **P0** | 6 个 Go 文件 | 无 | 0.5 天 |
-| | **PR-04** | 消除 `workspace-state.ts` 同名冲突 + 清理 3 个禁名文件 + 修订 `AGENTS.md` | P1-3 / P2 | **P1** | ~15 个文件 | 无 | 0.5 天 |
-| | **PR-05** | 落地 Go/Python 架构边界静态守卫脚本（接入 `check.sh`） | P0-1 / P0-3 | **P0** | 新增 1–2 个检查脚本 | PR-03 | 1 天 |
-| **Phase 2**<br>边界收口 | **PR-06** | 切断 Go `internal -> backend` 反向依赖（迁出 `project`/`worktree`/`ttmux`） | P0-1 | **P0** | ~45–60 个 Go import 更新 | PR-05 | 2 天 |
-| | **PR-07** | 消除 Python `storage/` 12 个文件的 13 处向上导入 | P0-3 | **P0** | 12 个 storage 文件 + 调用方 | PR-05 | 2–3 天 |
-| | **PR-08** | 抽离跨语言共享 Prompt 资产（解除 `agent-runtime` 穿透 `backend/api/prompts`） | P0-2 | **P0** | 6 处跨语言构建/代码引用 | 无 | 1 天 |
-| | **PR-09** | 拆分前端超大扁平目录 `components/agent/`(157f) 与 `components/capabilities/`(112f) | P1-3 | **P1** | 269 文件目录归组 + import 更新 | PR-01 | 2 天 |
-| | **PR-10** | 拆分 `frontend/src/index.css`(3.5kL) 与 `i18n/locales/*.ts`(6.5kL) | P1-3 | **P1** | 样式与多语言模块化拆分 | PR-01 | 1.5 天 |
-| | **PR-11** | 收敛前端 UI 技术栈（清理仅 3 处使用的 Radix/Tailwind 依赖）与优化构建内存 | P1-3 | **P1** | ~10 个文件 + `package.json` | PR-01 | 1.5 天 |
-| **Phase 3**<br>深度演进 | **PR-12** | Go `internal/` 前缀包层级归组（`agent*`/`session*`/`mem*`/`terminal*`） | P1-1 / P2 | **P1** | 批量包路径重构 | PR-06 | 3–4 天 |
-| | **PR-13** | 拆分 Go 上帝包（`backend/api`、`internal/agentexecution`、`cmd/roami`）并收拢 `backend/` | P0-1 / P1-1 | **P1** | 分批多子 PR 推进 | PR-06, PR-12 | 5+ 天 |
-| | **PR-14** | Python RSI（`improvement/` 20kL）独立成包 + 根 `cases/` 迁入 `eval/cases/` | P0-3 / P1-4 | **P1** | `agent-runtime` + `cases/` + CI | PR-07, PR-08 | 3–4 天 |
-| | **PR-15** | 梳理 `skills/` 分类与收拢 6 处分散测试脚本入口 | P1-4 | **P2** | `skills/` + `tests/` + `scripts/` | PR-08 | 2 天 |
-| | **PR-16** | `docs/` 24.8MB 瘦身与原型归口 + 历史品牌名（`ttmux`/`roam`）清理 | P1-2 / P1-4 | **P2** | `docs/` + `frontend/` + `.gitignore` | 无 | 2 天 |
+| 阶段 | PR 编号 | 整改主题 | 对应诊断项 | 优先级 | 状态（2026-12-02） | 追踪 Issue / 落地 PR |
+| :---: | :---: | :--- | :---: | :---: | :---: | :--- |
+| **Phase 1**<br>止血立规 | **PR-01** | 接入 282 个前端 Vitest 测试至 `check.sh` 与 CI | P0-4 | **P0** | **已完成** | #1240（已关）· PR #1246 (`3abcff4b`) |
+| | **PR-02** | 清除生产残留 `/football/*` 示例 API | P1-2 | **P1** | **已完成** | #1241 · PR #1247 (`ee61ac86`) |
+| | **PR-03** | 修复 `pkg/plugin/sdk` 与 `plugins/hostmonitor` 越界依赖 `internal/` | P0-1 | **P0** | **已完成** | #1241 · PR #1247 (`ee61ac86`) |
+| | **PR-04** | 清理 3 个禁名文件与过期 `AGENTS.md`（前端 `workspace-state` 同名随 PR-09 合并处理） | P1-3 / P2 | **P1** | **部分完成** | 禁名/文档/基线清零随本轮收尾完成；`app/workspace-state.ts` 归入 #1243 |
+| | **PR-05** | 落地 Go/Python 架构边界静态守卫脚本（接入 `check.sh`）并清零已修复基线 | P0-1 / P0-3 | **P0** | **已完成** | #1240（已关）· PR #1246 (`3abcff4b`) + 本轮基线清零 |
+| **Phase 2**<br>边界收口 | **PR-06** | 切断 Go `internal -> backend` 反向依赖（迁出 `project`/`worktree`/`ttmux`） | P0-1 | **P0** | **进行中（Codex+Claude）** | #1250（#1241） |
+| | **PR-07** | 消除 Python `storage/` 12 个文件的 13 处向上导入 | P0-3 | **P0** | **已完成** | #1242 · PR #1249 (`7a51229c`) |
+| | **PR-08** | 抽离跨语言共享 Prompt 资产（解除 `agent-runtime` 穿透 `backend/api/prompts`） | P0-2 | **P0** | **进行中（Codex+Claude）** | #1251（#1242） |
+| | **PR-09** | 拆分前端超大扁平目录 `components/agent/`(157f) 与 `components/capabilities/`(112f)（含 `workspace-state` 重命名） | P1-3 | **P1** | **进行中（Codex+Claude）** | #1252（#1243） |
+| | **PR-10** | 拆分 `frontend/src/index.css`(3.5kL) 与 `i18n/locales/*.ts`(6.5kL) | P1-3 | **P1** | 待排期 | #1243 |
+| | **PR-11** | 收敛前端 UI 技术栈（清理仅 3 处使用的 Radix/Tailwind 依赖）与优化构建内存 | P1-3 | **P1** | 待排期 | #1243 |
+| **Phase 3**<br>深度演进 | **PR-12** | Go `internal/` 前缀包层级归组（`agent*`/`session*`/`mem*`/`terminal*`） | P1-1 / P2 | **P1** | 待排期 | #1241 |
+| | **PR-13** | 拆分 Go 上帝包（`backend/api`、`internal/agentexecution`、`cmd/roami`）并收拢 `backend/` | P0-1 / P1-1 | **P1** | 待排期 | #1241 |
+| | **PR-14** | Python RSI（`improvement/` 20kL）独立成包 + 根 `cases/` 迁入 `eval/cases/` | P0-3 / P1-4 | **P1** | 待排期 | #1242 |
+| | **PR-15** | 梳理 `skills/` 分类与收拢 6 处分散测试脚本入口 | P1-4 | **P2** | 待排期 | #1244 |
+| | **PR-16** | `docs/` 24.8MB 瘦身与原型归口 + 历史品牌名（`ttmux`/`roam`）清理 | P1-2 / P1-4 | **P2** | 待排期 | #1244 |
 
 ---
 

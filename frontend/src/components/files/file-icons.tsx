@@ -2,7 +2,7 @@
 // 纯展示，无业务逻辑；文件类型图标按扩展名映射，避免字母块图标。
 import { type ReactNode } from 'react'
 import { Button, Tooltip } from 'antd'
-import { extOf } from './file-utils'
+import { extOf } from './file-format'
 
 // ── 文件类型图标（目录/文件分类 SVG）──
 const FolderIcon = () => (

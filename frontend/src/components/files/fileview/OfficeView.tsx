@@ -4,7 +4,7 @@ import {Suspense, useEffect, useState } from 'react'
 import { Button, Spin } from 'antd'
 import { PreviewShell } from './PreviewShell'
 import { useI18n } from '../../../i18n'
-import { type FileKind } from '../file-utils'
+import { type FileKind } from '../file-format'
 import { lazyRetry } from '../../lazy-retry'
 
 const OfficePreviewers = () => import('../OfficePreviewers')

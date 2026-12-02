@@ -15,9 +15,10 @@ designing or changing a screen: it defines dark/light colors, layout, dimensions
 classes, desktop workspace behavior, and phone navigation and input rules. Use the
 tokens it defines (`--fs-*` type, `--r-*` radius, `--sp-*` spacing, `--accent*` / `--ok*` accents)
 and the existing antd/component patterns in `frontend/src/`. Don't invent a new color value, font
-size, radius, or spacing step when a documented one already covers the role. Frontend structure
-follows [`docs/design/web/04-frontend.md`](docs/design/web/04-frontend.md) unless a newer pattern
-already exists in code.
+size, radius, or spacing step when a documented one already covers the role. Frontend structure follows
+[`docs/design/20261020-前端应用拆分/README.md`](docs/design/20261020-前端应用拆分/README.md) and
+[`docs/design/20261113-文件工作区状态/architecture.md`](docs/design/20261113-文件工作区状态/architecture.md)
+unless a newer pattern already exists in code.
 
 ## Keep UI Minimal
 

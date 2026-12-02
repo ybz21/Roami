@@ -10,7 +10,7 @@ import { useI18n } from '../../i18n'
 import { CloseIcon, CodeIcon, DiffIcon } from '../../icons'
 import BackButton from '../BackButton'
 import { PreviewIcon } from './file-icons'
-import { extOf, MD_EXT } from './file-utils'
+import { extOf, MD_EXT } from './file-format'
 import DiffView from './DiffView'
 
 export type FileTabMode = 'source' | 'preview' | 'changes'

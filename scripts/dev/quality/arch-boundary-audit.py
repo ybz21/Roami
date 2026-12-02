@@ -28,33 +28,14 @@ SOURCE_EXTENSIONS = {
 GENERIC_NAMES = {"helpers", "utils", "common", "misc", "shared"}
 
 # Remove entries as the corresponding dependencies or names are cleaned up.
-GO_PUBLIC_BASELINE = {
-    ("pkg/plugin/sdk/sdk.go", "internal/plugin/rpc"),
-    ("plugins/hostmonitor/swap.go", "internal/procctl"),
-}
+GO_PUBLIC_BASELINE = set()
 GO_INTERNAL_BASELINE = {
     ("internal/agentexecution", "backend/project"),
     ("internal/agentexecution", "backend/worktree"),
     ("internal/metadb", "backend/ttmux"),
 }
-STORAGE_BASELINE = (
-    ("database.py", "conversation.message_content"),
-    ("member_instances.py", "conversation.transcript"),
-    ("native_transcript.py", "conversation.activity_payloads"),
-    ("request_coverage.py", "conversation.message_content"),
-    ("swarm_completion_bridge.py", "conversation.activity_events"),
-    ("swarm_coordination.py", "conversation.idle"),
-    ("swarm_coordination_tasks.py", "dispatch.task_sessions"),
-    ("swarm_delegations.py", "conversation.message_content"),
-    ("swarm_member_yield.py", "dispatch.task_cancellation"),
-    ("swarm_members.py", "dispatch.swarm_provider_generations"),
-    ("swarm_work_pause.py", "dispatch.task_revisions"),
-    ("turn_journal.py", "context.task_evidence"),
-    ("turn_journal.py", "replies.artifact_links"),
-)
+STORAGE_BASELINE = ()
 NAME_BASELINE = {
-    "agent-runtime/src/roami_agent/executors/shared_cron_runner.py",
-    "frontend/src/components/files/file-utils.ts",
     "scripts/install/lib/common.sh",
 }
 GO_NAME_BASELINE = {
