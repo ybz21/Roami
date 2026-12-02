@@ -12,7 +12,7 @@ import { LooseResult, ToolView } from './tool-render'
 import { CheckIcon, CopyIcon, TerminalIcon } from '../../icons'
 import { splitAtPaths } from '../../agent-paths'
 import { noticePrefixOf } from '../shell/session-drop'
-import { IMG_EXT } from '../files/file-utils'
+import { IMG_EXT } from '../files/file-format'
 import { MentionedImage } from './MentionedImage'
 import './conversation.css'
 

@@ -8,7 +8,7 @@ import shutil
 import time
 from pathlib import Path
 
-from roami_agent.executors.shared_cron_runner import observe_shared_runner
+from roami_agent.executors.minute_cron_runner import observe_shared_runner
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.serialization import encoded
 from roami_agent.tools.process import execute

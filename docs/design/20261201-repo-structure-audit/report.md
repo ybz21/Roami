@@ -1,8 +1,16 @@
 # Roami（ttmux）仓库代码合理性与目录结构梳理报告
 
-> **评估基准**：分支 `docs/code-structure-review`（基于 `main` 快照）｜**评估日期**：2026-12-01  
-> **配套整改方案**：[`remediation-plan.md`](./remediation-plan.md)｜[目录入口](./README.md)  
-> **评估范围**：全仓目录布局、Go 服务端与 CLI、Python `agent-runtime`、TypeScript/React 前端、插件体系、Skills、测试与质量门禁、文档与资产治理。
+> **评估基准**：2026-12-01 `main` 快照｜**最新进度同步**：2026-12-02（Phase 1 及 PR-07 已合入）  
+> **配套整改方案**：[`remediation-plan.md`](./remediation-plan.md)｜[目录入口与最新进度](./README.md)  
+> **评估范围**：全仓目录布局、Go 服务端与 CLI、Python `agent-runtime`、TypeScript/React 前端、插件体系、Skills、质量门禁与文档资产。
+
+> [!NOTE]
+> **整改状态更新（2026-12-02）**：本文档主体保留 2026-12-01 初次审计时的基线量化数据以便前后对照。截至 2026-12-02，以下核心 P0/P1 问题已通过 PR 解决并合入 `main`：
+> - **已解决 P0-4**：PR #1246（`3abcff4b`）已将 282 个前端 Vitest 测试（2,096 用例）纳入 `check.sh` 与 CI，并落地 Go/Python 架构边界静态守卫（#1240 已关闭）。
+> - **已解决 P0-1（插件/SDK 部分）& P1-2（足球示例路由）**：PR #1247（`ee61ac86`）已清除 13 条 `/football/*` 路由，迁移 `internal/plugin/rpc` 至 `pkg/plugin/rpc` 并解耦 `plugins/hostmonitor`（`pkg/`、`plugins/` 对 `internal/` 依赖归零，已部署至 `roami.service` `local-ee61ac86`）。
+> - **已解决 P0-3（Python `storage/` 反向导入）**：PR #1249（`7a51229c`）已清零 `roami_agent/storage/` 12 个文件 13 处向上导入，5,374 项 pytest 全绿。
+> - **已解决 P2（3 个违规泛化命名 + 过期 `AGENTS.md` 引用）& 基线清零**：已将 `file-utils.ts`、`shared_cron_runner.py` 规范重命名（`scripts/install/lib/common.sh` 留归 #1244），更新 `AGENTS.md:19`，并清零 `arch-boundary-audit.py` 中的 `GO_PUBLIC_BASELINE`、`STORAGE_BASELINE`（`NAME_BASELINE` 仅余 `scripts/install/lib/common.sh`）。
+> - 其余待推进项（PR-06、PR-08、PR-09~16）详见 [整改方案](./remediation-plan.md) 与追踪 Issue #1241–#1244。
 
 ---
 

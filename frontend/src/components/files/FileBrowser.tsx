@@ -14,7 +14,7 @@ import { P2PTransferStatus, type TransferView } from '../../p2p/P2PTransferStatu
 import { recentDirs } from '../sessions/DirPicker'
 import { usePreferences } from '../../preferences'
 import type { AgentKind } from '../../agent-kind'
-import { dirname, fileNameOf, fmtSize, joinPath, normalizePath } from './file-utils'
+import { dirname, fileNameOf, fmtSize, joinPath, normalizePath } from './file-format'
 import { loadExpandedDirs, saveExpandedDirs } from './tree-expansion-memory'
 import { copyText } from '../chat/blocks'
 import {

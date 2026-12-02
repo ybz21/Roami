@@ -36,9 +36,9 @@ class ArchitectureBoundaryTest(unittest.TestCase):
     def test_allows_existing_edges_and_ignores_comments_strings_and_ignored_files(self):
         self.write(".gitignore", "ignored_utils.py\n")
         self.write("ignored_utils.py")
-        self.write("frontend/src/components/files/file-utils.ts")
+        self.write("frontend/src/components/files/file-format.ts")
         self.write(
-            "pkg/plugin/sdk/sdk.go", f'package sdk\nimport rpc "{GO_MODULE}/internal/plugin/rpc"\n'
+            "pkg/plugin/sdk/sdk.go", f'package sdk\nimport rpc "{GO_MODULE}/pkg/plugin/rpc"\n'
         )
         self.write(
             "internal/agentexecution/new.go",
@@ -50,7 +50,7 @@ var note = `import "{GO_MODULE}/backend/other"`
         )
         self.write(f"{AGENT}/app.py", "from roami_okr import project\n")
         self.write(
-            f"{AGENT}/storage/database.py", "from ..conversation.message_content import content\n"
+            f"{AGENT}/storage/database.py", "from ..protocol.message_content import content\n"
         )
         self.write(
             f"{AGENT}/protocol/models.py",
@@ -64,13 +64,13 @@ from . import errors
 
     def test_blocks_new_go_edges_in_grouped_and_single_imports(self):
         self.write(
-            "pkg/plugin/sdk/new.go", f'package sdk\nimport _ "{GO_MODULE}/internal/plugin/rpc"\n'
+            "pkg/plugin/sdk/sdk.go", f'package sdk\nimport _ "{GO_MODULE}/internal/plugin/rpc"\n'
         )
         self.write(
-            "plugins/example/platform_linux.go",
+            "plugins/hostmonitor/swap.go",
             f"""//go:build windows
 
-package example
+package hostmonitor
 
 import (
     . `{GO_MODULE}/internal/procctl`
@@ -87,8 +87,8 @@ import (
             result.stderr.splitlines(),
             [
                 f"internal/agentexecution/new_test.go:2: new internal/ -> backend/ dependency on {GO_MODULE}/backend/api",
-                f"pkg/plugin/sdk/new.go:2: pkg/ cannot import {GO_MODULE}/internal/plugin/rpc",
-                f"plugins/example/platform_linux.go:6: plugins/ cannot import {GO_MODULE}/internal/procctl",
+                f"pkg/plugin/sdk/sdk.go:2: pkg/ cannot import {GO_MODULE}/internal/plugin/rpc",
+                f"plugins/hostmonitor/swap.go:6: plugins/ cannot import {GO_MODULE}/internal/procctl",
             ],
         )
 
@@ -105,7 +105,6 @@ import (
         self.write(
             f"{AGENT}/storage/database.py",
             """from roami_agent.conversation.message_content import content
-from ..conversation.message_content import content as duplicate
 from roami_agent import dispatch
 """,
         )
@@ -117,14 +116,14 @@ from roami_agent import dispatch
             [
                 f"{AGENT}/protocol/models.py:3: roami_agent.protocol cannot import roami_agent.storage",
                 f"{AGENT}/protocol/models.py:5: only roami_agent/app.py may import roami_okr.project",
-                f"{AGENT}/storage/database.py:2: new roami_agent.storage upward import of roami_agent.conversation.message_content",
-                f"{AGENT}/storage/database.py:3: new roami_agent.storage upward import of roami_agent.dispatch",
+                f"{AGENT}/storage/database.py:1: new roami_agent.storage upward import of roami_agent.conversation.message_content",
+                f"{AGENT}/storage/database.py:2: new roami_agent.storage upward import of roami_agent.dispatch",
                 f"{AGENT}/storage/other.py:1: new roami_agent.storage upward import of roami_agent.conversation.message_content",
             ],
         )
 
     def test_blocks_generic_names_and_mixed_go_stems(self):
-        self.write("frontend/src/file-utils.ts")
+        self.write("frontend/src/components/files/file-utils.ts")
         self.write("scripts/shared/install.sh")
         self.write("backend/host/memory-swap_state_test.go")
         self.write("backend/host/memory-swap_linux_amd64_test.go")
@@ -134,7 +133,7 @@ from roami_agent import dispatch
             result.stderr.splitlines(),
             [
                 "backend/host/memory-swap_state_test.go: Go source name mixes hyphens and underscores",
-                "frontend/src/file-utils.ts: use a domain-specific source name instead of helpers/utils/common/misc/shared",
+                "frontend/src/components/files/file-utils.ts: use a domain-specific source name instead of helpers/utils/common/misc/shared",
                 "scripts/shared/install.sh: use a domain-specific source name instead of helpers/utils/common/misc/shared",
             ],
         )
