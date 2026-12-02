@@ -1,6 +1,6 @@
 import { isAgentKind, type AgentKind } from '../../agent-kind'
 import type { OverviewItem } from '../../session-overview'
-import { taskExecutor, type TaskDetail } from '../agent/agent-task-protocol'
+import { taskExecutor, type TaskDetail } from '../agent/tasks/agent-task-protocol'
 import type { SwarmTeamMember } from './swarm-members'
 import type { SwarmSnapshot } from './swarm-protocol'
 

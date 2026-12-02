@@ -3,8 +3,8 @@ import { App } from 'antd'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../../api'
-import { clearAgentDataCache } from '../agent/agent-data-cache'
-import { MODEL_CATALOG_CHANGED } from '../capabilities/model-hub-api'
+import { clearAgentDataCache } from '../agent/workspace/agent-data-cache'
+import { MODEL_CATALOG_CHANGED } from '../capabilities/models/model-hub-api'
 import { ChatShell } from './ChatShell'
 
 vi.mock('../../api', () => ({ api: vi.fn() }))

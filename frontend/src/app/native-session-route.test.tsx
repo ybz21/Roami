@@ -9,8 +9,8 @@ vi.mock('../i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 vi.mock('../components/files/FilesPage', () => ({ default: () => null }))
 vi.mock('../components/sessions/Sessions', () => ({ default: () => null }))
 vi.mock('../components/settings/SettingsPage', () => ({ default: () => null }))
-vi.mock('../components/agent/AgentChat', () => ({ default: ({ inactive, nativeSession }: any) => <div data-testid="main-chat" hidden={inactive} data-native-session={nativeSession} /> }))
-vi.mock('../components/agent/AgentHomePage', () => ({ default: () => <div data-testid="session-page" /> }))
+vi.mock('../components/agent/chat/AgentChat', () => ({ default: ({ inactive, nativeSession }: any) => <div data-testid="main-chat" hidden={inactive} data-native-session={nativeSession} /> }))
+vi.mock('../components/agent/workspace/AgentHomePage', () => ({ default: () => <div data-testid="session-page" /> }))
 afterEach(cleanup)
 
 it.each(['large', 'expanded', 'compact'])('keeps a native session visible at %s size', async size => {

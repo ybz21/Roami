@@ -1,5 +1,5 @@
-import { assessIssues as assess, type CaseDefinition, type CaseStatus, type IssueAssessment, type IssueDefinition, type RunRecord } from '../src/components/agent/rsi-history'
-export * from '../src/components/agent/rsi-history'
+import { assessIssues as assess, type CaseDefinition, type CaseStatus, type IssueAssessment, type IssueDefinition, type RunRecord } from '../src/components/agent/rsi/rsi-history'
+export * from '../src/components/agent/rsi/rsi-history'
 export const cases: CaseDefinition[] = [
   { id: 'CODE-SUMMARY', title: 'case.summary', group: 'authored' },
   { id: 'QUANT-03', title: 'case.backtest', group: 'authored' },

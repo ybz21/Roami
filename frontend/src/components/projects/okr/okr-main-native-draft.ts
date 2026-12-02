@@ -1,5 +1,5 @@
 import { sessionDraftKey } from '../../chat/session-draft'
-import type { AgentMessage } from '../../agent/agent-protocol'
+import type { AgentMessage } from '../../agent/workspace/agent-protocol'
 
 export type NativeMainRequest = { cid: string; text: string; key: string; okrContext?: AgentMessage['content']['okrContext'] }
 

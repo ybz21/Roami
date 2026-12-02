@@ -1,9 +1,9 @@
-import { taskSessionError } from '../agent/task-session-error'
-import { refreshTask } from '../agent/agent-task-events'
+import { taskSessionError } from '../agent/tasks/task-session-error'
+import { refreshTask } from '../agent/tasks/agent-task-events'
 import { api } from '../../api'
 import { submitLifecycle, lifecycleAction, lifecycleRequestError } from './session-lifecycle'
 import { nodeApi } from '../cluster/node-url'
-import type { TaskDetail } from '../agent/agent-task-protocol'
+import type { TaskDetail } from '../agent/tasks/agent-task-protocol'
 import { nativeSessionId } from './session-record'
 import { refreshSessionLists } from './native-session-list'
 

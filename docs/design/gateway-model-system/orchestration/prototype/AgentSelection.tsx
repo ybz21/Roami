@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Alert, Button, Radio } from 'antd'
-import ModelSelectionFields, { type ModelChoice } from '../../../../frontend/src/components/capabilities/ModelSelectionFields'
+import ModelSelectionFields, { type ModelChoice } from '../../../../../frontend/src/components/capabilities/models/ModelSelectionFields'
 import { previewSelection } from './fixture'
 
 type Mode = 'session' | 'delegate'

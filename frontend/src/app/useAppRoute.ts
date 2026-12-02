@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { readAgentPage } from '../components/agent/agent-page-route'
+import { readAgentPage } from '../components/agent/workspace/agent-page-route'
 import { getHashParams, normalizeRoute } from '../route-hash'
 
 export function useAppRoute() {

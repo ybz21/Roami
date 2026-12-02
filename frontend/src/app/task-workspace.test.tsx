@@ -3,7 +3,7 @@ import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useSessionDirectory } from './useSessionDirectory'
 import { useTaskWorkspace } from './useTaskWorkspace'
-import { applyWorkspaceChange, type WorkspaceState } from './workspace-state'
+import { applyWorkspaceChange, type WorkspaceState } from './workspace-tabs-state'
 
 vi.mock('../components/shell/useWorkspaceLayout', () => ({ useWorkspaceLayout: () => ({ mode: 'focus', setDockOpen: vi.fn(), setFocus: vi.fn() }) }))
 const projectState = vi.hoisted(() => ({ table: {} as Record<string, { worktree: string }> }))

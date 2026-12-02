@@ -1,4 +1,4 @@
-import type { SourcePricing } from '../capabilities/model-routing-api'
+import type { SourcePricing } from '../capabilities/aggregation/model-routing-api'
 import type { ModelProxyDraft, PriceDraft, ProxyUsage } from './model-proxy-settings'
 import type { ModelCharge } from './model-charges'
 import type { UsageTotals, UsageStatistics, UsagePoint } from './model-usage-statistics'

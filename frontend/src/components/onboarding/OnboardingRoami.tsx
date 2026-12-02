@@ -3,7 +3,7 @@ import { Alert, Button } from 'antd'
 import { api } from '../../api'
 import { useI18n } from '../../i18n'
 import { useOnboardingFieldFocus } from './onboarding-field-focus'
-import RoamiAgentModels from '../capabilities/RoamiAgentModels'
+import RoamiAgentModels from '../capabilities/models/RoamiAgentModels'
 import { onboardingChanged, useOnboardingState } from './onboarding-state'
 
 export default function OnboardingRoami({ onNav, onReadyChange }: { onNav: (route: string) => void; onReadyChange: (ready: boolean) => void }) {

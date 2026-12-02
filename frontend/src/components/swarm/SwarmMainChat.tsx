@@ -2,9 +2,9 @@ import { useEffect, useRef, useState } from 'react'
 import { api } from '../../api'
 import { useI18n } from '../../i18n'
 import { useCurrentNodeId, nodeApi } from '../cluster/node-url'
-import { useAgentThread } from '../agent/useAgentThread'
-import { useAgentDraft } from '../agent/useAgentDraft'
-import NativeConversation from '../agent/NativeConversation'
+import { useAgentThread } from '../agent/chat/useAgentThread'
+import { useAgentDraft } from '../agent/chat/useAgentDraft'
+import NativeConversation from '../agent/native/NativeConversation'
 import ConversationComposer from '../chat/ConversationComposer'
 
 type PendingMessage = { text: string; key: string }

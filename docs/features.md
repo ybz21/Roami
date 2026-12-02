@@ -38,7 +38,7 @@ Sources: [routing](../frontend/src/app/AppRoutes.tsx), [navigation](../frontend/
 - Conversation rendering with messages, code, Markdown, diffs, collapsible tool activity, copying, and file references.
 - Original agent TUIs remain available. Login, quota, and conversation support depend on CLI versions, providers, and observed evidence.
 
-Sources: [agent catalog](../frontend/src/components/capabilities/AgentCatalog.tsx), [installation/version discovery](../internal/agentinventory/), [conversation components](../frontend/src/components/chat/).
+Sources: [agent catalog](../frontend/src/components/capabilities/market/AgentCatalog.tsx), [installation/version discovery](../internal/agentinventory/), [conversation components](../frontend/src/components/chat/).
 
 ## 3. Built-in assistant and conversations
 
@@ -67,7 +67,7 @@ Sources: [assistant interface](../frontend/src/components/agent/), [runtime](../
 - Recovery after interruption/restart, idempotent submission, execution reconciliation, and uncertain-result records.
 - Linked tool, task, and model traces with timing and usage.
 
-Sources: [task interface](../frontend/src/components/agent/AgentTasks.tsx), [runtime](../agent-runtime/README.md), [execution CLI](../cmd/roami/agent-execution.go).
+Sources: [task interface](../frontend/src/components/agent/tasks/AgentTasks.tsx), [runtime](../agent-runtime/README.md), [execution CLI](../cmd/roami/agent-execution.go).
 
 ## 5. Memory and working experience
 
@@ -80,7 +80,7 @@ Sources: [task interface](../frontend/src/components/agent/AgentTasks.tsx), [run
 - Duplicate-preference handling and source validity; retrieval retains scope and provenance constraints.
 - Memory management in Settings and the Home workspace; full secondary pages on phones.
 
-Sources: [memory interface](../frontend/src/components/agent/AgentMemory.tsx), [memory service](../agent-runtime/src/roami_agent/memory/).
+Sources: [memory interface](../frontend/src/components/agent/memory/AgentMemory.tsx), [memory service](../agent-runtime/src/roami_agent/memory/).
 
 ## 6. Projects and organization
 

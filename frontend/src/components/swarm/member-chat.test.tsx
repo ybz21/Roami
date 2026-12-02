@@ -21,7 +21,7 @@ vi.mock('../chat/OpenCodeChat', () => ({ default: ({ name }: any) => <p>opencode
 vi.mock('../chat/PiChat', () => ({ default: ({ name }: any) => <p>pi:{name}</p> }))
 vi.mock('../terminal/AgentViewToggle', () => ({ default: ({ agent, chat, onToggle }: any) => <button aria-pressed={chat} onClick={onToggle}>{agent}-view</button> }))
 vi.mock('../terminal/Terminal', () => ({ default: ({ name, active, restore }: any) => <p data-testid="terminal" data-active={active} data-restore={String(restore)}>terminal:{name}</p> }))
-vi.mock('../agent/NativeSession', () => ({ default: ({ id, expectedTask }: any) => <p>native:{id}:{expectedTask.id}</p> }))
+vi.mock('../agent/native/NativeSession', () => ({ default: ({ id, expectedTask }: any) => <p>native:{id}:{expectedTask.id}</p> }))
 function snapshot(executor = 'codex'): SwarmSnapshot {
   return { id: 'swarm', name: 'Team', goal: '', mainConversationId: 'main', revision: 1, sequence: 1, paused: false, archived: false, state: 'running', target: { projectId: 'project' }, memberProtocol: 1, posts: [], mainMessages: [], work: [{ id: 'work', memberId: 'member', member_name: 'Member', executor, title: 'Work', goal: '', acceptance: '', integration: 0, dependencies: [], dispatch_error: null, task_id: 'task', revision: 2, state: 'running', attempt: { runId: 'run', state: 'running', sessionId: 'original' } }], members: [{ id: 'member', swarm_id: 'swarm', name: 'Member', executor, dutyPreview: '', workId: 'work', taskId: 'task', taskRevision: 2, state: 'running', memoryPath: '', roundCount: 2, instance: { id: 'instance', taskId: 'task', conversationId: 'worker', branchId: 'branch', nativeSessionId: executor === 'native' ? 'native-original' : null, state: 'assigned' } }] }
 }
