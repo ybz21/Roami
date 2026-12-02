@@ -1,0 +1,249 @@
+package agentexecution
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/ybz21/Roami/internal/memguard"
+	"github.com/ybz21/Roami/internal/session/backend"
+	sessmeta "github.com/ybz21/Roami/internal/session/store"
+)
+
+const executionSessionPrefix = "exec-"
+
+func nativeExecutionSession(dir string) string {
+	return executionSessionPrefix + filepath.Base(dir)[:24]
+}
+
+func (s Service) nativeTerminal() (*sessionbackend.Router, context.Context, context.CancelFunc, error) {
+	ctx := s.Runtime.Context
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	if s.Terminal == nil {
+		return nil, ctx, cancel, fmt.Errorf("NATIVE_TERMINAL_UNAVAILABLE")
+	}
+	router, err := s.Terminal.ExistingRouter(ctx)
+	return router, ctx, cancel, err
+}
+
+func (s Service) startNativeExecution(ctx context.Context, dir string, spec Spec, receipt Receipt) (Status, error) {
+	workspace := *receipt.Workspace
+	rt := s.Runtime
+	rt.Context = ctx
+	release, err := rt.WorkspaceLease(workspace.Directory)
+	if err != nil {
+		return Status{}, err
+	}
+	defer release()
+	receipt.Session = nativeExecutionSession(dir)
+	if err := s.writeExecutionReceipt(dir, receipt); err != nil {
+		return Status{}, err
+	}
+	router, err := s.Terminal.Router(ctx)
+	if err != nil {
+		return Status{}, err
+	}
+	env := append([]string{}, s.Runtime.EnvPairs()...)
+	env = append(env, "ROAMI_HOME="+s.Runtime.HomeDir, "ROAMI_DATA="+s.Runtime.DataDir,
+		"PATH="+os.Getenv("PATH"), "ROAMI_AGENT_LAUNCH="+filepath.Base(dir))
+	ref, err := router.Create(ctx, sessionbackend.CreateSpec{
+		SessionID: receipt.Session, OperationID: "agent-execution:" + filepath.Base(dir),
+		Label: executionTitle(spec), Dir: workspace.Directory, Exe: s.Executable,
+		Args: []string{"agent", "execution", "run", "--key", spec.Key}, Env: env,
+	})
+	if err != nil {
+		return Status{}, fmt.Errorf("EXECUTION_LAUNCH_UNCERTAIN: %w", err)
+	}
+	meta := sessmeta.New(s.Runtime.HomeDir)
+	meta.DataDir = s.Runtime.DataDir
+	if err := meta.Put(sessmeta.Row{Session: ref.SessionID, Label: executionTitle(spec), InitialCwd: workspace.Directory, Home: workspace.Directory,
+		CreatedBy: "agent-execution", ProjectID: workspace.ProjectID, Backend: "native", HostInstanceID: ref.HostInstanceID}); err != nil {
+		_ = router.Close(ctx, ref.SessionID)
+		return Status{}, err
+	}
+	if err := meta.SetAgentKind(ref.SessionID, spec.Executor); err != nil {
+		_ = router.Close(ctx, ref.SessionID)
+		return Status{}, err
+	}
+	if spec.ResumeFrom != "" {
+		_ = meta.SetRestoredFrom(ref.SessionID, spec.SessionID)
+	}
+	if workspace.ProjectID != "" {
+		s.bindWorkspace(ctx, ref.SessionID, workspace)
+	}
+	receipt.State = "launched"
+	if err := s.writeExecutionReceipt(dir, receipt); err != nil {
+		return Status{}, err
+	}
+	return s.Status(spec.Key)
+}
+
+func (s Service) nativePaneBinding(session, pane string) (SessionBinding, error) {
+	router, ctx, cancel, err := s.nativeTerminal()
+	defer cancel()
+	if err != nil {
+		return SessionBinding{}, fmt.Errorf("SESSION_OBSERVATION_FAILED: %w", err)
+	}
+	state, err := router.Observe(ctx, session)
+	if errors.Is(err, sessionbackend.ErrSessionNotFound) || err == nil && state.Status == sessionbackend.StatusExited {
+		return SessionBinding{}, fmt.Errorf("SESSION_TARGET_NOT_FOUND")
+	}
+	if err != nil || state.Status != sessionbackend.StatusAlive || state.HostInstanceID == "" {
+		return SessionBinding{}, fmt.Errorf("SESSION_OBSERVATION_FAILED")
+	}
+	if pane == "" {
+		if len(state.PaneProcesses) > 1 {
+			return SessionBinding{}, fmt.Errorf("SESSION_PANE_AMBIGUOUS")
+		}
+		pane = state.ActivePaneID
+	}
+	proc, ok := state.ProcessForPane(pane)
+	if !ok || pane != state.ActivePaneID || proc.PID < 1 || proc.ProcessID == "" || !filepath.IsAbs(state.Cwd) {
+		return SessionBinding{}, fmt.Errorf("SESSION_OBSERVATION_FAILED")
+	}
+	directory, err := canonicalWorkspace(state.Cwd)
+	if err != nil {
+		return SessionBinding{}, err
+	}
+	return SessionBinding{Name: session, ID: session, NativeProcess: proc.ProcessID,
+		Created: strconv.FormatInt(state.CreatedAt.UnixNano(), 10), Server: state.HostInstanceID, Pane: pane,
+		PID: proc.PID, Directory: directory, HostProof: sessionHostProof(), DirectoryProof: sessionDirectoryProof(directory)}, nil
+}
+
+func CurrentPane() string {
+	return os.Getenv("ROAMI_PANE")
+}
+
+func (s Service) closeNativeExecution(ctx context.Context, binding SessionBinding) error {
+	router, err := s.Terminal.ExistingRouter(ctx)
+	if err != nil {
+		return err
+	}
+	state, err := router.Observe(ctx, binding.ID)
+	if err != nil {
+		return err
+	}
+	proc, found := state.ProcessForPane(binding.Pane)
+	if !found || proc.ProcessID != binding.NativeProcess || state.HostInstanceID != binding.Server {
+		return fmt.Errorf("SESSION_BINDING_CONFLICT")
+	}
+	if err := router.Close(ctx, binding.ID); err != nil {
+		return err
+	}
+	meta := sessmeta.New(s.Runtime.HomeDir)
+	meta.DataDir = s.Runtime.DataDir
+	return meta.OnKill(binding.ID)
+}
+
+func (s Service) executionAttached(binding SessionBinding) (bool, error) {
+	if binding.NativeProcess != "" {
+		router, ctx, cancel, err := s.nativeTerminal()
+		defer cancel()
+		if err != nil {
+			return false, err
+		}
+		state, err := router.Observe(ctx, binding.ID)
+		return state.Attached > 0, err
+	}
+	attached, err := s.Runtime.TmuxOutput("display-message", "-p", "-t", binding.Pane, "#{session_attached}")
+	return strings.TrimSpace(attached) != "0", err
+}
+
+func (s Service) resolveExecutionSession(id string) error {
+	if s.Terminal != nil {
+		_, err := s.nativePaneBinding(id, "")
+		return err
+	}
+	_, err := s.Runtime.ResolveStrict(id)
+	return err
+}
+
+func (s Service) captureExecutionPane(binding SessionBinding, styled, join bool) (string, error) {
+	if binding.NativeProcess != "" {
+		router, ctx, cancel, err := s.nativeTerminal()
+		defer cancel()
+		if err != nil {
+			return "", err
+		}
+		capture, err := router.Capture(ctx, sessionbackend.Target{SessionID: binding.ID, PaneID: binding.Pane},
+			sessionbackend.CaptureOpts{IncludeStyles: styled})
+		return capture.Text, err
+	}
+	args := []string{"capture-pane", "-p", "-t", binding.Pane}
+	if styled {
+		args = append(args, "-e")
+	}
+	if join {
+		args = append(args, "-J")
+	}
+	return s.Runtime.TmuxOutput(args...)
+}
+
+func (s Service) submitExecutionPane(binding SessionBinding, text string, enter bool) error {
+	if binding.NativeProcess != "" {
+		router, ctx, cancel, err := s.nativeTerminal()
+		defer cancel()
+		if err != nil {
+			return err
+		}
+		_, err = router.Submit(ctx, sessionbackend.Target{SessionID: binding.ID, PaneID: binding.Pane},
+			sessionbackend.SubmitReq{RequestID: uuid.NewString(), Payload: text, BracketedPaste: true, SubmitEnter: enter})
+		return err
+	}
+	if enter {
+		return s.Runtime.SendPromptSubmit(binding.Pane, text)
+	}
+	return s.Runtime.PasteInput(binding.Pane, text)
+}
+
+func (s Service) sendExecutionKeys(binding SessionBinding, keys ...string) error {
+	if binding.NativeProcess != "" {
+		router, ctx, cancel, err := s.nativeTerminal()
+		defer cancel()
+		if err != nil {
+			return err
+		}
+		var input []byte
+		for _, key := range keys {
+			part, ok := sessionbackend.KeyBytes(key)
+			if !ok {
+				return fmt.Errorf("unsupported session key %q", key)
+			}
+			input = append(input, part...)
+		}
+		target := sessionbackend.Target{SessionID: binding.ID, PaneID: binding.Pane}
+		lease, err := router.ClaimControl(ctx, target, "execution-"+uuid.NewString())
+		if err != nil {
+			return err
+		}
+		defer router.ReleaseControl(ctx, target, lease.Controller, lease.ControlGen)
+		return router.WriteInput(ctx, target, lease.ControlGen, input)
+	}
+	return s.Runtime.Tmux(append([]string{"send-keys", "-t", binding.Pane}, keys...)...)
+}
+
+func nativeExecutionCaller(binding SessionBinding) bool {
+	return binding.NativeProcess != "" && memguard.ProcessDescendsFrom(os.Getpid(), binding.PID)
+}
+
+func executionLaunchMarker(binding SessionBinding, hash string) bool {
+	env, err := os.ReadFile("/proc/" + strconv.Itoa(binding.PID) + "/environ")
+	if err != nil {
+		return false
+	}
+	marker, pane := false, false
+	for _, entry := range strings.Split(string(env), "\x00") {
+		marker = marker || entry == "ROAMI_AGENT_LAUNCH="+hash
+		pane = pane || entry == "ROAMI_PANE="+binding.Pane
+	}
+	return marker && pane
+}

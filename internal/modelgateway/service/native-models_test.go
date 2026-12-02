@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ybz21/Roami/internal/agentproviders"
+	"github.com/ybz21/Roami/internal/agent/providers"
 )
 
 func TestNativeAgentDefaultsAndCompleteModelCatalogs(t *testing.T) {

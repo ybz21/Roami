@@ -30,8 +30,8 @@ import (
 	"github.com/ybz21/Roami/internal/filelock"
 	"github.com/ybz21/Roami/internal/gitcontext"
 	"github.com/ybz21/Roami/internal/metadb"
-	"github.com/ybz21/Roami/internal/sessionbackend"
-	"github.com/ybz21/Roami/internal/sessionlifecycle"
+	"github.com/ybz21/Roami/internal/session/backend"
+	"github.com/ybz21/Roami/internal/session/lifecycle"
 	"golang.org/x/sync/errgroup"
 )
 

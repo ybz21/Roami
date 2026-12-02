@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/ybz21/Roami/internal/agentruntime"
+	"github.com/ybz21/Roami/internal/agent/runtime"
 )
 
 func TestAgentRuntimeDevelopmentChannel(t *testing.T) {

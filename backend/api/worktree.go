@@ -15,8 +15,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/ybz21/Roami/internal/project"
-	"github.com/ybz21/Roami/internal/sessionbackend"
-	"github.com/ybz21/Roami/internal/sessionlifecycle"
+	"github.com/ybz21/Roami/internal/session/backend"
+	"github.com/ybz21/Roami/internal/session/lifecycle"
 	"github.com/ybz21/Roami/internal/worktree"
 )
 

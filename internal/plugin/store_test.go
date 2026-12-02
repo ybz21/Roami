@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ybz21/Roami/internal/tmuxruntime"
+	"github.com/ybz21/Roami/internal/terminal/tmux"
 )
 
 func testStore(t *testing.T) *Store {

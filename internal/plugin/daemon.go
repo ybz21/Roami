@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/ybz21/Roami/internal/filelock"
-	"github.com/ybz21/Roami/internal/tmuxruntime"
+	"github.com/ybz21/Roami/internal/terminal/tmux"
 	"github.com/ybz21/Roami/pkg/plugin/rpc"
 )
 

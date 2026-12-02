@@ -10,7 +10,7 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/ybz21/Roami/internal/agentruntime"
+	"github.com/ybz21/Roami/internal/agent/runtime"
 	"github.com/ybz21/Roami/internal/modelgateway"
 )
 

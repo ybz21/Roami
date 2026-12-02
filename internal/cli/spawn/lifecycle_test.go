@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	runtime "github.com/ybz21/Roami/internal/tmuxruntime"
+	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
 )
 
 func lifecycleBinary(t *testing.T) string {

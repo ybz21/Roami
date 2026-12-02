@@ -6,7 +6,7 @@
     "scripts/dev/isolated-roami.sh"
   ],
   "go_packages": [
-    "./internal/agentexecution",
+    "./internal/agent/execution",
     "./cmd/roami"
   ],
   "go_test_pattern": "TestLargePostToolUse|TestSessionHookMetadata|TestSessionEventDecoder|TestSessionEventInput|TestClaudeReport",

@@ -10,8 +10,8 @@ import (
 	"testing"
 
 	"github.com/ybz21/Roami/internal/project"
-	"github.com/ybz21/Roami/internal/sessionbackend"
-	life "github.com/ybz21/Roami/internal/sessionlifecycle"
+	"github.com/ybz21/Roami/internal/session/backend"
+	life "github.com/ybz21/Roami/internal/session/lifecycle"
 	"github.com/ybz21/Roami/internal/storage"
 	"github.com/ybz21/Roami/internal/worktree"
 )

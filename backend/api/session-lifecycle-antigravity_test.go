@@ -18,9 +18,9 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
 	"github.com/ybz21/Roami/backend/pty"
-	"github.com/ybz21/Roami/internal/agentstartup"
-	"github.com/ybz21/Roami/internal/sessionhost"
-	life "github.com/ybz21/Roami/internal/sessionlifecycle"
+	"github.com/ybz21/Roami/internal/agent/startup"
+	"github.com/ybz21/Roami/internal/session/host"
+	life "github.com/ybz21/Roami/internal/session/lifecycle"
 )
 
 func TestAntigravityLifecycleIsolated(t *testing.T) {

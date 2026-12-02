@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ybz21/Roami/internal/agentstartup"
-	life "github.com/ybz21/Roami/internal/sessionlifecycle"
+	"github.com/ybz21/Roami/internal/agent/startup"
+	life "github.com/ybz21/Roami/internal/session/lifecycle"
 )
 
 func (a *API) antigravityNodeCommand(launch *life.Launch) string {

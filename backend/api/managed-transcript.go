@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/ybz21/Roami/internal/agentlifecycle"
-	runtime "github.com/ybz21/Roami/internal/tmuxruntime"
+	"github.com/ybz21/Roami/internal/agent/lifecycle"
+	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
 )
 
 func (a *API) terminalTranscriptBinding(ctx context.Context, name, executor string) (string, bool) {

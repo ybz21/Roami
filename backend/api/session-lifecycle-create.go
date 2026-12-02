@@ -12,12 +12,12 @@ import (
 	"time"
 
 	"github.com/ybz21/Roami/internal/agent"
-	"github.com/ybz21/Roami/internal/sessionbackend"
-	"github.com/ybz21/Roami/internal/sessioncoord"
-	life "github.com/ybz21/Roami/internal/sessionlifecycle"
-	"github.com/ybz21/Roami/internal/sessionreview"
-	"github.com/ybz21/Roami/internal/sessionstore"
-	"github.com/ybz21/Roami/internal/tmuxruntime"
+	"github.com/ybz21/Roami/internal/session/backend"
+	"github.com/ybz21/Roami/internal/session/coord"
+	life "github.com/ybz21/Roami/internal/session/lifecycle"
+	"github.com/ybz21/Roami/internal/session/review"
+	"github.com/ybz21/Roami/internal/session/store"
+	"github.com/ybz21/Roami/internal/terminal/tmux"
 	"github.com/ybz21/Roami/internal/worktree"
 )
 

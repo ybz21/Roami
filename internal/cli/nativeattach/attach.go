@@ -11,8 +11,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/ybz21/Roami/internal/sessionbackend"
-	"github.com/ybz21/Roami/internal/ttyraw"
+	"github.com/ybz21/Roami/internal/session/backend"
+	"github.com/ybz21/Roami/internal/terminal/ttyraw"
 )
 
 const DefaultPrefix byte = 0x02 // Ctrl+b, matching tmux muscle memory.

@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/ybz21/Roami/internal/tmuxruntime"
+	"github.com/ybz21/Roami/internal/terminal/tmux"
 )
 
 func TestUnsupportedCommandsNeverReachTmux(t *testing.T) {

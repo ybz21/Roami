@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ybz21/Roami/internal/agentruntime"
+	"github.com/ybz21/Roami/internal/agent/runtime"
 	"github.com/ybz21/Roami/internal/modelgateway"
 	metadb "github.com/ybz21/Roami/internal/storage"
 )

@@ -12,11 +12,11 @@ import (
 	"syscall"
 
 	"github.com/ybz21/Roami/backend/config"
-	"github.com/ybz21/Roami/internal/agentexecution"
-	"github.com/ybz21/Roami/internal/agentlifecycle"
+	"github.com/ybz21/Roami/internal/agent/execution"
+	"github.com/ybz21/Roami/internal/agent/lifecycle"
 	"github.com/ybz21/Roami/internal/memguard"
-	"github.com/ybz21/Roami/internal/sessionipc"
-	runtime "github.com/ybz21/Roami/internal/tmuxruntime"
+	"github.com/ybz21/Roami/internal/session/ipc"
+	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
 )
 
 func agentExecutionService(executable string) (agentexecution.Service, func()) {

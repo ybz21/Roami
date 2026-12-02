@@ -3,7 +3,7 @@ package worktree
 import (
 	"context"
 
-	"github.com/ybz21/Roami/internal/sessionbackend"
+	"github.com/ybz21/Roami/internal/session/backend"
 )
 
 type nativeSessionsKey struct{}

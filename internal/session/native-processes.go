@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"github.com/ybz21/Roami/internal/memguard"
-	"github.com/ybz21/Roami/internal/sessionbackend"
+	"github.com/ybz21/Roami/internal/session/backend"
 )
 
 func InspectNativeProcesses(ctx context.Context, state sessionbackend.SessionState) (memguard.ProcessSnapshot, error) {

@@ -12,7 +12,7 @@ import (
 
 	"github.com/ybz21/Roami/backend/api"
 	"github.com/ybz21/Roami/backend/config"
-	"github.com/ybz21/Roami/internal/agentruntime"
+	"github.com/ybz21/Roami/internal/agent/runtime"
 )
 
 func agentDeliveryLoop(ctx context.Context, cfg Config, handler *api.API) {

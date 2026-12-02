@@ -9,7 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/ybz21/Roami/internal/agentruntime"
+	"github.com/ybz21/Roami/internal/agent/runtime"
 	"github.com/ybz21/Roami/internal/modelgateway"
 	"github.com/ybz21/Roami/internal/modelgateway/httpapi"
 )

@@ -9,8 +9,8 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/ybz21/Roami/internal/terminalui"
-	"github.com/ybz21/Roami/internal/tmuxruntime"
+	"github.com/ybz21/Roami/internal/terminal/tmux"
+	"github.com/ybz21/Roami/internal/terminal/ui"
 )
 
 func Run(rt runtime.Runtime, args []string, w io.Writer) error {

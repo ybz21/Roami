@@ -5,8 +5,8 @@ import (
 	"io"
 	"strings"
 
-	ui "github.com/ybz21/Roami/internal/terminalui"
-	runtime "github.com/ybz21/Roami/internal/tmuxruntime"
+	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
+	ui "github.com/ybz21/Roami/internal/terminal/ui"
 )
 
 // WindowCmd dispatches `roami session window <new|ls|select|kill> ...` for tmux sessions.

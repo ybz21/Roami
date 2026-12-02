@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ybz21/Roami/internal/agentruntime"
+	"github.com/ybz21/Roami/internal/agent/runtime"
 	core "github.com/ybz21/Roami/internal/storage"
 )
 

@@ -9,11 +9,11 @@ import (
 	"time"
 
 	"github.com/ybz21/Roami/backend/config"
-	"github.com/ybz21/Roami/internal/sessionbackend"
-	sessmeta "github.com/ybz21/Roami/internal/sessionstore"
+	"github.com/ybz21/Roami/internal/session/backend"
+	sessmeta "github.com/ybz21/Roami/internal/session/store"
 	metadb "github.com/ybz21/Roami/internal/storage"
-	"github.com/ybz21/Roami/internal/terminallog"
-	tmuxrt "github.com/ybz21/Roami/internal/tmuxruntime"
+	"github.com/ybz21/Roami/internal/terminal/log"
+	tmuxrt "github.com/ybz21/Roami/internal/terminal/tmux"
 )
 
 func runTerminalLog(args []string) int {

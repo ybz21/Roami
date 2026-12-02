@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ybz21/Roami/internal/sessionbackend"
+	"github.com/ybz21/Roami/internal/session/backend"
 	metadb "github.com/ybz21/Roami/internal/storage"
-	tmuxrt "github.com/ybz21/Roami/internal/tmuxruntime"
+	tmuxrt "github.com/ybz21/Roami/internal/terminal/tmux"
 )
 
 func TestPruneTerminalLogsKeepsProtectedSessions(t *testing.T) {

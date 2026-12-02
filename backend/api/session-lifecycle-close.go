@@ -11,10 +11,10 @@ import (
 	"strings"
 
 	"github.com/ybz21/Roami/internal/project"
-	"github.com/ybz21/Roami/internal/sessionbackend"
-	life "github.com/ybz21/Roami/internal/sessionlifecycle"
-	"github.com/ybz21/Roami/internal/sessionreview"
-	"github.com/ybz21/Roami/internal/sessionstore"
+	"github.com/ybz21/Roami/internal/session/backend"
+	life "github.com/ybz21/Roami/internal/session/lifecycle"
+	"github.com/ybz21/Roami/internal/session/review"
+	"github.com/ybz21/Roami/internal/session/store"
 	"github.com/ybz21/Roami/internal/worktree"
 )
 

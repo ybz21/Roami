@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/ybz21/Roami/internal/agentproviders"
+	"github.com/ybz21/Roami/internal/agent/providers"
 	"github.com/ybz21/Roami/internal/modelgateway/accounting"
 	"github.com/ybz21/Roami/internal/modelgateway/catalog"
 	"github.com/ybz21/Roami/internal/modelplugins"

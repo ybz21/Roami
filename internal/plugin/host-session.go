@@ -10,9 +10,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ybz21/Roami/internal/sessionbackend"
-	"github.com/ybz21/Roami/internal/sessionipc"
-	"github.com/ybz21/Roami/internal/sessionstore"
+	"github.com/ybz21/Roami/internal/session/backend"
+	"github.com/ybz21/Roami/internal/session/ipc"
+	"github.com/ybz21/Roami/internal/session/store"
 	metadb "github.com/ybz21/Roami/internal/storage"
 )
 

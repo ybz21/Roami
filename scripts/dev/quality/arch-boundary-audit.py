@@ -34,10 +34,7 @@ STORAGE_BASELINE = ()
 NAME_BASELINE = {
     "scripts/install/lib/common.sh",
 }
-GO_NAME_BASELINE = {
-    "backend/api/session-review_e2e_test.go",
-    "internal/worktree/lifecycle-snapshot_benchmark_test.go",
-}
+GO_NAME_BASELINE = set()
 GO_FILE_SUFFIXES = re.compile(
     r"(?:_(?:aix|android|darwin|dragonfly|freebsd|illumos|ios|js|linux|netbsd|openbsd|"
     r"plan9|solaris|wasip1|windows|other|386|amd64|arm|arm64|loong64|mips|mipsle|mips64|"
@@ -87,7 +84,7 @@ def go_violations(files):
         if layer == "internal" and target_layer == "backend":
             # This integration test uses the real API to drive the execution service.
             if (file, local_target) == (
-                "internal/agentexecution/native-workspace_test.go",
+                "internal/agent/execution/native-workspace_test.go",
                 "backend/api",
             ):
                 continue

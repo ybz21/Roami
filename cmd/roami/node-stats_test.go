@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/ybz21/Roami/internal/sessionbackend"
+	"github.com/ybz21/Roami/internal/session/backend"
 )
 
 type nodeStatsBackend struct {

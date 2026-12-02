@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ybz21/Roami/internal/sessionbackend"
-	"github.com/ybz21/Roami/internal/sessionhost"
+	"github.com/ybz21/Roami/internal/session/backend"
+	"github.com/ybz21/Roami/internal/session/host"
 )
 
 func TestPrefixFilterChords(t *testing.T) {

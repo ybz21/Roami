@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/ybz21/Roami/internal/terminalui"
+	"github.com/ybz21/Roami/internal/terminal/ui"
 )
 
 func (m *menu) swarmMenu() {

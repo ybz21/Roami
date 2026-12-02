@@ -13,7 +13,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/ybz21/Roami/internal/terminallog"
+	"github.com/ybz21/Roami/internal/terminal/log"
 	"gopkg.in/yaml.v3"
 )
 

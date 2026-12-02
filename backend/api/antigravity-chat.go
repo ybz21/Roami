@@ -13,8 +13,8 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
-	"github.com/ybz21/Roami/internal/agentstartup"
-	"github.com/ybz21/Roami/internal/sessionbackend"
+	"github.com/ybz21/Roami/internal/agent/startup"
+	"github.com/ybz21/Roami/internal/session/backend"
 )
 
 type antigravityPane struct {

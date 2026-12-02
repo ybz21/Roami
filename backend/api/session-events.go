@@ -16,8 +16,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ybz21/Roami/internal/sessionbackend"
-	"github.com/ybz21/Roami/internal/sessionstore"
+	"github.com/ybz21/Roami/internal/session/backend"
+	"github.com/ybz21/Roami/internal/session/store"
 )
 
 type sessionEventState struct {

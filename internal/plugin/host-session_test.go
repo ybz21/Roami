@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ybz21/Roami/internal/tmuxruntime"
+	"github.com/ybz21/Roami/internal/terminal/tmux"
 )
 
 func TestHostSessionsAreScopedToInstance(t *testing.T) {

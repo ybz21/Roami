@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ybz21/Roami/internal/agentruntime"
+	"github.com/ybz21/Roami/internal/agent/runtime"
 )
 
 func mcpSocketPath(paths agentruntime.Paths) string {

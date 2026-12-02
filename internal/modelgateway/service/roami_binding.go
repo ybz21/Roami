@@ -7,7 +7,7 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/ybz21/Roami/internal/agentruntime"
+	"github.com/ybz21/Roami/internal/agent/runtime"
 	modelcatalog "github.com/ybz21/Roami/internal/modelgateway/catalog"
 	"github.com/ybz21/Roami/internal/modelgateway/hostroute"
 	"github.com/ybz21/Roami/internal/modelgateway/httpapi"

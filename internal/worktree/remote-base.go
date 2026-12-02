@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/ybz21/Roami/internal/procctl"
-	"github.com/ybz21/Roami/internal/sessionlifecycle"
+	"github.com/ybz21/Roami/internal/session/lifecycle"
 )
 
 // PreparedBase is opaque outside this package; callers can share a freshly fetched

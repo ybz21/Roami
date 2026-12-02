@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ybz21/Roami/internal/terminalui"
-	"github.com/ybz21/Roami/internal/tmuxruntime"
+	"github.com/ybz21/Roami/internal/terminal/tmux"
+	"github.com/ybz21/Roami/internal/terminal/ui"
 )
 
 // List renders the human-readable task-group table (mirrors _group_list),

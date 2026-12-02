@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ybz21/Roami/internal/agentstartup"
+	"github.com/ybz21/Roami/internal/agent/startup"
 	metadb "github.com/ybz21/Roami/internal/storage"
 )
 

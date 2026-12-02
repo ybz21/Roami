@@ -6,8 +6,8 @@ import (
 	"time"
 
 	"github.com/ybz21/Roami/backend/config"
-	"github.com/ybz21/Roami/internal/sessionbackend"
-	"github.com/ybz21/Roami/internal/sessionipc"
+	"github.com/ybz21/Roami/internal/session/backend"
+	"github.com/ybz21/Roami/internal/session/ipc"
 )
 
 // connectNativeTerminal connects new sessions to roami-term.

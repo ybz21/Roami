@@ -6,7 +6,7 @@ fixture="$(mktemp -d /tmp/roami-install-antigravity.XXXXXX)"
 trap 'rm -rf "$fixture"' EXIT
 mkdir -p "$fixture/tools" "$fixture/slot/install"
 sed '/^# ── 主流程/,$d' "$repo/install.sh" > "$fixture/installer-functions.sh"
-cp "$repo/internal/agentinventory/install-antigravity-cli.sh" "$fixture/slot/install/"
+cp "$repo/internal/agent/inventory/install-antigravity-cli.sh" "$fixture/slot/install/"
 for program in bash cat chmod env grep id mkdir mktemp rm; do
   ln -s "$(command -v "$program")" "$fixture/tools/$program"
 done

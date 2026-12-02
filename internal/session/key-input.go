@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/ybz21/Roami/internal/tmuxruntime"
+	"github.com/ybz21/Roami/internal/terminal/tmux"
 )
 
 // ValidKey is the shared CLI/HTTP contract for focused TUI interaction.

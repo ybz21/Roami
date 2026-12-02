@@ -14,11 +14,11 @@ import (
 	"time"
 
 	"github.com/ybz21/Roami/backend/config"
-	"github.com/ybz21/Roami/internal/sessionhost"
-	"github.com/ybz21/Roami/internal/sessionipc"
+	"github.com/ybz21/Roami/internal/session/host"
+	"github.com/ybz21/Roami/internal/session/ipc"
 	"github.com/ybz21/Roami/internal/terminal"
-	"github.com/ybz21/Roami/internal/terminallog"
-	"github.com/ybz21/Roami/internal/tmuxruntime"
+	"github.com/ybz21/Roami/internal/terminal/log"
+	"github.com/ybz21/Roami/internal/terminal/tmux"
 )
 
 var version = "dev"

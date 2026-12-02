@@ -157,7 +157,7 @@ def main():
                     "test",
                     "-json",
                     "-count=1",
-                    "./internal/agentexecution",
+                    "./internal/agent/execution",
                     "-run",
                     "^(" + "|".join(map(re.escape, roots)) + ")$",
                 ]

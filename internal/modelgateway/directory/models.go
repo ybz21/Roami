@@ -4,7 +4,7 @@ import (
 	"slices"
 	"sort"
 
-	"github.com/ybz21/Roami/internal/agentproviders"
+	"github.com/ybz21/Roami/internal/agent/providers"
 	"github.com/ybz21/Roami/internal/modelgateway/accounting"
 	"github.com/ybz21/Roami/internal/modelgateway/catalog"
 )

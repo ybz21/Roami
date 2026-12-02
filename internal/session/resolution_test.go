@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"testing"
 
-	runtime "github.com/ybz21/Roami/internal/tmuxruntime"
+	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
 )
 
 func resolutionRuntime(t *testing.T, output string, exit int) runtime.Runtime {

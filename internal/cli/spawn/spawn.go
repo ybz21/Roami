@@ -5,8 +5,8 @@ import (
 	"strings"
 
 	"github.com/ybz21/Roami/internal/agent"
-	"github.com/ybz21/Roami/internal/sessionstore"
-	"github.com/ybz21/Roami/internal/tmuxruntime"
+	"github.com/ybz21/Roami/internal/session/store"
+	"github.com/ybz21/Roami/internal/terminal/tmux"
 )
 
 // RecordAgentSession 把这次启动的归属目录、仓库根与 agent 对话 id 落进台账。
