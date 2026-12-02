@@ -2,7 +2,6 @@ package api
 
 import (
 	"crypto/sha256"
-	"embed"
 	"errors"
 	"fmt"
 	"net/http"
@@ -13,10 +12,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/ybz21/Roami/backend/config"
+	"github.com/ybz21/Roami/prompts"
 )
-
-//go:embed prompts/agent-capabilities.md prompts/task-execution.md prompts/task-report-session.md
-var defaultAgentCapabilities embed.FS
 
 const agentCapabilitiesFile = "agent-capabilities.md"
 
@@ -35,7 +32,7 @@ func readAgentCapabilities() (string, error) {
 		if err = os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 			return "", err
 		}
-		data, err = defaultAgentCapabilities.ReadFile("prompts/" + agentCapabilitiesFile)
+		data, err = prompts.Files.ReadFile(agentCapabilitiesFile)
 		if err != nil {
 			return "", err
 		}
@@ -52,7 +49,7 @@ func readAgentCapabilities() (string, error) {
 		}
 	}
 	if err == nil && isShippedAgentCapabilities(data) {
-		data, err = defaultAgentCapabilities.ReadFile("prompts/" + agentCapabilitiesFile)
+		data, err = prompts.Files.ReadFile(agentCapabilitiesFile)
 		if err == nil {
 			err = replaceAgentCapabilities(path, data)
 		}
@@ -94,8 +91,8 @@ func replaceAgentCapabilities(path string, data []byte) error {
 }
 
 func readSessionExecutionGuide() (string, error) {
-	guide, guideErr := defaultAgentCapabilities.ReadFile("prompts/task-execution.md")
-	channel, channelErr := defaultAgentCapabilities.ReadFile("prompts/task-report-session.md")
+	guide, guideErr := prompts.Files.ReadFile("task-execution.md")
+	channel, channelErr := prompts.Files.ReadFile("task-report-session.md")
 	if guideErr != nil || channelErr != nil {
 		return "", errors.Join(guideErr, channelErr)
 	}

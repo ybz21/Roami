@@ -2,13 +2,13 @@
 
 桌面和手机的新建任务弹窗、项目任务输入框，以及文件页的“用 Agent 打开”都会在创建会话前读取 `GET /api/agent/capabilities`，在用户任务和工作区简报之后追加能力说明。新任务保留已有工作区简报；文件入口保留原文件任务。用户任务以独立一级标题 `# 任务：`（英文为 `# Task:`）开始，标题前后留空行，与能力说明分开。未选择 Agent 或未填写任务时不注入。
 
-说明保存在 `~/.roami/agent-capabilities.md`；配置了 `ROAMI_HOME` 时随该目录迁移，兼容 `ROAM_HOME` / `TTMUX_HOME`。首次读取时从 `backend/api/prompts/agent-capabilities.md` 创建，权限为 `0600`。读取时自动升级内容完全匹配的已知历史内置模板，保留用户编辑过的文件。每次创建任务都会重新读取，因此编辑后无需重启。留空文件可关闭能力说明注入；删除文件后下次读取会重新生成默认内容。
+说明保存在 `~/.roami/agent-capabilities.md`；配置了 `ROAMI_HOME` 时随该目录迁移，兼容 `ROAM_HOME` / `TTMUX_HOME`。首次读取时从 `prompts/agent-capabilities.md` 创建，权限为 `0600`。读取时自动升级内容完全匹配的已知历史内置模板，保留用户编辑过的文件。每次创建任务都会重新读取，因此编辑后无需重启。留空文件可关闭能力说明注入；删除文件后下次读取会重新生成默认内容。
 
 专业 Agent 启动命令统一补充自动权限参数：Claude Code 使用 `--dangerously-skip-permissions`，Codex 使用 `--dangerously-bypass-approvals-and-sandbox`，OpenCode 使用 `--auto`，Pi 无需额外权限参数。用户自定义命令中的明确权限参数保持有效。
 
 默认内容按职责分节：每组先一句话概括用途，再给少量基本命令。帮助只在开头统一说明：`roami --help` 看总览，命令组/子命令加 `--help`；不再逐组重复帮助或完整使用教程。
 
-新建任务和受管专业执行器共用 `backend/api/prompts/agent-capabilities.md` 这一能力索引。受管执行器只额外携带本次 CLI 路径、私有能力上下文及必要调用参数。回调、产物保留和文件链接分别由任务回报通道模板说明，不混入能力索引。
+新建任务和受管专业执行器共用 `prompts/agent-capabilities.md` 这一能力索引。受管执行器只额外携带本次 CLI 路径、私有能力上下文及必要调用参数。回调、产物保留和文件链接分别由任务回报通道模板说明，不混入能力索引。
 
 具体协作流程按需读本机 `roami-session`、`cc-swarm` 或 `dev-roles` skill；具体浏览器、手机和项目操作查看对应命令的帮助。安装器仍按既有机制分发技能。
 
@@ -56,7 +56,7 @@ Main 派生的专业 Agent 任务使用 Markdown 简报，依次包含 `# 任务
 
 ## 共用的执行与交付约定
 
-`backend/api/prompts/task-execution.md` 是新建任务、派生专业任务及原生子智能体共用的开工、过程回报、产物与完成回报约定。`GET /api/agent/capabilities` 在原 `content` 之外返回 `executionGuide`，前端在准备事项之后合并；可编辑能力文件留空只关闭能力说明，不关闭执行和交付要求。
+`prompts/task-execution.md` 是新建任务、派生专业任务及原生子智能体共用的开工、过程回报、产物与完成回报约定。`GET /api/agent/capabilities` 在原 `content` 之外返回 `executionGuide`，前端在准备事项之后合并；可编辑能力文件留空只关闭能力说明，不关闭执行和交付要求。
 
 受管、普通会话、旧会话返回通道与蜂群消息分别由 `task-report-*.md` 补充。受管任务的最终答复由宿主采集、保留产物并形成原 Main 的完成回调，执行器不自行调用内部 report 接口。旧会话返回通道仍需明确的 `roami agent reply`，不冒充自动归档。详细架构、产物数据流和验收见 [统一开工、回报与产物约定](../design/20261111-derived-task-prompts/unification.md)。
 

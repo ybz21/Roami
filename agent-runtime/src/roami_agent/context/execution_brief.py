@@ -9,7 +9,7 @@ from pathlib import Path
 def execution_prompt(name):
     module = Path(__file__).resolve()
     if module.parents[2].name == "src":
-        for directory in (module.parents[4] / "backend/api/prompts", module.parents[3] / "prompts"):
+        for directory in (module.parents[3] / "prompts", module.parents[4] / "prompts"):
             source = directory / name
             if source.is_file():
                 return source.read_text(encoding="utf-8").strip()

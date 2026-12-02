@@ -57,6 +57,7 @@ function select(path) {
     if (!prose) { plan.runtime = true; plan.go = true }
     return
   }
+  if (path.startsWith('prompts/')) { plan.runtime = true; plan.go = true; return }
   if (/^(?:backend|internal|cmd|pkg|plugins)\//.test(path) || /(^|\/)go\.(?:mod|sum)$/.test(path)) { plan.go = true; return }
   if (/\.pyi?$/.test(path)) { all(); return }
   if (/^(?:frontend|docs)\//.test(path) || /\.(?:md|rst|txt)$/.test(path) || ['LICENSE', '.github/workflows/frontend-i18n.yml'].includes(path)) return

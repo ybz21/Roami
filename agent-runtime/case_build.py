@@ -11,7 +11,7 @@ class CaseBuildHook(BuildHookInterface):
         root = Path(self.root)
         prompts = root / "prompts"
         if not prompts.is_dir():
-            prompts = root.parent / "backend/api/prompts"
+            prompts = root.parent / "prompts"
         for name in (
             "agent-capabilities.md",
             "task-execution.md",
