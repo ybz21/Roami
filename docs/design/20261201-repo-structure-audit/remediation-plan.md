@@ -1,7 +1,7 @@
 # Roami（ttmux）仓库代码结构整改方案
 
 > **配套诊断报告**：[`report.md`](./report.md)｜[目录入口](./README.md)  
-> **制定日期**：2026-12-01｜**最新进度同步**：2026-12-02（Phase 1 + PR-07 已合入 `main`）  
+> **制定日期**：2026-12-01｜**最新进度同步**：2026-12-02（Phase 1 + Phase 2 核心 PR-06/07/08/09 已合入 `main` 并部署 `local-26c4c113`）  
 > **目标**：在不中断线上部署、不破坏单二进制自包含构建、不引入大规模重写风险的前提下，分 **3 个阶段 / 16 个原子 PR** 系统收敛仓库目录结构、模块边界与质量门禁。
 
 ---
@@ -24,17 +24,17 @@
 | **Phase 1**<br>止血立规 | **PR-01** | 接入 282 个前端 Vitest 测试至 `check.sh` 与 CI | P0-4 | **P0** | **已完成** | #1240（已关）· PR #1246 (`3abcff4b`) |
 | | **PR-02** | 清除生产残留 `/football/*` 示例 API | P1-2 | **P1** | **已完成** | #1241 · PR #1247 (`ee61ac86`) |
 | | **PR-03** | 修复 `pkg/plugin/sdk` 与 `plugins/hostmonitor` 越界依赖 `internal/` | P0-1 | **P0** | **已完成** | #1241 · PR #1247 (`ee61ac86`) |
-| | **PR-04** | 清理 3 个禁名文件与过期 `AGENTS.md`（前端 `workspace-state` 同名随 PR-09 合并处理） | P1-3 / P2 | **P1** | **部分完成** | 禁名/文档/基线清零随本轮收尾完成；`app/workspace-state.ts` 归入 #1243 |
-| | **PR-05** | 落地 Go/Python 架构边界静态守卫脚本（接入 `check.sh`）并清零已修复基线 | P0-1 / P0-3 | **P0** | **已完成** | #1240（已关）· PR #1246 (`3abcff4b`) + 本轮基线清零 |
-| **Phase 2**<br>边界收口 | **PR-06** | 切断 Go `internal -> backend` 反向依赖（迁出 `project`/`worktree`/`ttmux`） | P0-1 | **P0** | **进行中（Codex+Claude）** | #1250（#1241） |
+| | **PR-04** | 清理禁名文件、`workspace-state` 同名与过期 `AGENTS.md` | P1-3 / P2 | **P1** | **基本完成** | PR #1254 (`7a60dd50`) + PR #1255 (`26c4c113`)；仅余 `scripts/install/lib/common.sh` 留归 #1244 |
+| | **PR-05** | 落地 Go/Python 架构边界静态守卫脚本（接入 `check.sh`）并清零已修复基线 | P0-1 / P0-3 | **P0** | **已完成** | #1240（已关）· PR #1246 (`3abcff4b`) + PR #1254 (`7a60dd50`) + PR #1256 (`e6c2db0d`) |
+| **Phase 2**<br>边界收口 | **PR-06** | 切断 Go `internal -> backend` 反向依赖（迁出 `project`/`worktree`/`ttmux`） | P0-1 | **P0** | **已完成** | #1250（已关，#1241）· PR #1256 (`e6c2db0d`) |
 | | **PR-07** | 消除 Python `storage/` 12 个文件的 13 处向上导入 | P0-3 | **P0** | **已完成** | #1242 · PR #1249 (`7a51229c`) |
-| | **PR-08** | 抽离跨语言共享 Prompt 资产（解除 `agent-runtime` 穿透 `backend/api/prompts`） | P0-2 | **P0** | **进行中（Codex+Claude）** | #1251（#1242） |
-| | **PR-09** | 拆分前端超大扁平目录 `components/agent/`(157f) 与 `components/capabilities/`(112f)（含 `workspace-state` 重命名） | P1-3 | **P1** | **进行中（Codex+Claude）** | #1252（#1243） |
-| | **PR-10** | 拆分 `frontend/src/index.css`(3.5kL) 与 `i18n/locales/*.ts`(6.5kL) | P1-3 | **P1** | 待排期 | #1243 |
-| | **PR-11** | 收敛前端 UI 技术栈（清理仅 3 处使用的 Radix/Tailwind 依赖）与优化构建内存 | P1-3 | **P1** | 待排期 | #1243 |
-| **Phase 3**<br>深度演进 | **PR-12** | Go `internal/` 前缀包层级归组（`agent*`/`session*`/`mem*`/`terminal*`） | P1-1 / P2 | **P1** | 待排期 | #1241 |
-| | **PR-13** | 拆分 Go 上帝包（`backend/api`、`internal/agentexecution`、`cmd/roami`）并收拢 `backend/` | P0-1 / P1-1 | **P1** | 待排期 | #1241 |
-| | **PR-14** | Python RSI（`improvement/` 20kL）独立成包 + 根 `cases/` 迁入 `eval/cases/` | P0-3 / P1-4 | **P1** | 待排期 | #1242 |
+| | **PR-08** | 抽离跨语言共享 Prompt 资产（解除 `agent-runtime` 穿透 `backend/api/prompts`） | P0-2 | **P0** | **已完成** | #1251（已关，#1242）· PR #1257 (`17d221eb`) |
+| | **PR-09** | 拆分前端超大扁平目录 `components/agent/`(157f) 与 `components/capabilities/`(112f)（含 `workspace-state` 重命名） | P1-3 | **P1** | **已完成** | #1252（已关，#1243）· PR #1255 (`26c4c113`) |
+| | **PR-10** | 拆分 `frontend/src/index.css`(3.5kL) 与 `i18n/locales/*.ts`(6.5kL) | P1-3 | **P1** | **进行中（Codex+Claude）** | #1258（#1243） |
+| | **PR-11** | 收敛前端 UI 技术栈（清理仅 3 处使用的 Radix/Tailwind 依赖）与优化构建内存 | P1-3 | **P1** | 待排期（接 #1258） | #1243 |
+| **Phase 3**<br>深度演进 | **PR-12** | Go `internal/` 前缀包层级归组（`agent*`/`session*`/`mem*`/`terminal*`） | P1-1 / P2 | **P1** | **进行中（Codex+Claude）** | #1259（#1241） |
+| | **PR-13** | 拆分 Go 上帝包（`backend/api`、`internal/agent/execution`、`cmd/roami`）并收拢 `backend/` | P0-1 / P1-1 | **P1** | 待排期（接 #1259） | #1241 |
+| | **PR-14** | Python RSI（`improvement/` 20kL）独立成包 + `roami_okr` 门面（PR-14a）+ 根 `cases/` 迁入 `eval/cases/`（PR-14b） | P0-3 / P1-4 | **P1** | **PR-14a 进行中（Codex+Claude）** | #1260（#1242） |
 | | **PR-15** | 梳理 `skills/` 分类与收拢 6 处分散测试脚本入口 | P1-4 | **P2** | 待排期 | #1244 |
 | | **PR-16** | `docs/` 24.8MB 瘦身与原型归口 + 历史品牌名（`ttmux`/`roam`）清理 | P1-2 / P1-4 | **P2** | 待排期 | #1244 |
 
@@ -251,7 +251,7 @@
      - `shell-layout.css`（桌面骨架、侧边栏、终端 Dock）
      - `mobile-material.css`（从 `src/` 移入 `src/styles/`）
      - 保留 `src/index.css` 仅作为顺序 `@import` 入口，保证样式级联顺序 100% 不变。
-  2. **i18n 拆分**：在 `frontend/src/i18n/locales/zh-CN/` 与 `en-US/` 下按一级页面/域拆分为 `common.ts`、`shell.ts`、`sessions.ts`、`terminal.ts`、`files.ts`、`projects.ts`、`agent.ts`、`capabilities.ts`、`settings.ts`、`plugins.ts`，原 `zh-CN.ts`/`en-US.ts` 汇总展开导出；同步核对 `frontend/scripts/i18n-audit.mjs` 是否兼容多文件读取（必要时一并适配）。
+  2. **i18n 拆分**：在 `frontend/src/i18n/locales/zh-CN/` 与 `en-US/` 下按一级页面/域拆分为具名领域文件（如 `core.ts`、`shell.ts`、`sessions.ts`、`terminal.ts`、`files.ts`、`projects.ts`、`agent.ts`、`capabilities.ts`、`settings.ts`、`plugins.ts`，遵守 `AGENTS.md` 避免 `common`/`shared`/`utils`），原 `zh-CN.ts`/`en-US.ts` 汇总展开导出；同步核对 `frontend/scripts/i18n-audit.mjs` 是否兼容多文件读取（必要时一并适配）。
 - **验收标准**：
   - `npm run i18n:check`、`npm run hover:check`、`npm run typecheck`、`npx vitest run`、`npm run build` 全绿；
   - 导出对象键集合与拆分前完全一致（可写一次性对比脚本校验 `Object.keys` 零增删）。
