@@ -1,0 +1,56 @@
+/* ── 页头（14 §5.1 / §6.1）：一级页面共用一套——眉标 + 标题 + 一句话说明 ──
+   概览先做出来的这套，项目页照它对齐；再有新页面也照抄这三行，不要各写各的标题行。 */
+/* 页头：现在只剩概览在用——它的 h2 是内容（「早上好，今天有 N 件事需要你」）不是页名。
+   项目/会话的页名已并进各自的工具条（见下面的 .tt-pagename 与 pagehead.html）。 */
+.tt-pagehead { display: flex; align-items: flex-start; gap: var(--sp-4); flex-wrap: wrap; }
+.tt-pagehead .ttl { min-width: 0; flex: 1 1 320px; }
+.tt-pagehead .kicker {
+  font-size: var(--fs-micro); font-weight: 700; letter-spacing: .12em;
+  color: var(--text-dimmer); text-transform: uppercase;
+}
+.tt-pagehead h2 {
+  margin: var(--sp-1) 0 0; font-size: var(--fs-title); line-height: 1.2;
+  letter-spacing: -.02em; color: var(--text-bright);
+}
+.tt-pagehead p { margin: var(--sp-2) 0 0; font-size: var(--fs-sm); color: var(--text-dim); }
+/* 手机：眉标和一句话说明去掉，标题降一档。
+   这两行在 766 高的屏上要 39px，而底栏已经高亮着当前页——「工作区 / 项目 / 从仓库进入
+   任务、文件、Git、Worktree 与蜂群」三行连着说的是同一件事。概览页的标题是「今天有 N
+   件事需要你」，那是内容不是标题，所以只砍眉标和说明、保留 h2。 */
+html[data-size="compact"] .tt-pagehead .kicker,
+html[data-size="compact"] .tt-pagehead p { display: none; }
+html[data-size="compact"] .tt-pagehead h2 { margin: 0; font-size: var(--fs-lg); }
+/* 工作台的标题是「今天有 N 件事需要你」——那是内容不是页名，手机上降到 20 自然折行，不砍 */
+html[data-size="compact"] .prj-head h2 { font-size: 20px; line-height: 1.3; }
+html[data-size="compact"] .tt-pagehead { gap: var(--sp-2); }
+.tt-pagehead .acts { margin-left: auto; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+/* 页名并进工具条（图纸 14-desktop-workspace/pagehead.html）。
+   项目页原来是眉标「工作区」+ 大标题「项目」+ 一句功能清单三层 91px，第一张卡片要到
+   y=203 才出现（900 高的屏 = 16% 首屏）；而左边侧栏此刻正高亮着「工作区 › 项目」——
+   这三件事它一次全说完了。
+   页名保留、只降到 19px 并入工具条：工具条是 sticky 的，滚下去之后屏幕上总得有个字
+   说明这是哪一页（项目卡与会话卡在余光里长得很像）。说明句进 title，鼠标停上去还在。
+   概览页不适用——它的 h2 是内容（「晚上好，今天有 N 件事需要你」），不是页名。 */
+/* Git 面板：面板内的「列表 ｜ diff」（图纸 14-desktop-workspace/panels-desktop.html §二）。
+   分栏这件事交给 <InspectorLayers>（与文件抽屉的「文件树 ｜ 预览」同一份实现）：改动列表
+   钉在抽屉右缘，详情从它左边长出来，抽屉外缘跟着两层之和向左让位。
+   这里只剩两层各自的皮肤——布局（并排 / 盖住、宽度、分界条）都在那个组件里。
+   原先这一段是一条 `@container inspector (min-width:720px)`：抽屉默认 420~550 宽，
+   到不了阈值，diff 只能盖住列表；侥幸够宽时又切成「列表在左、diff 在右」，
+   一点开文件你正看的那一列就跑到左半边——同一个抽屉里两套展开方式。 */
+.tt-git-root {
+  position: relative; display: flex; flex-direction: column;
+  flex: 1; height: 100%; min-height: 0; width: 100%; overflow: hidden;
+  background: var(--bg-base);
+}
+.tt-git-main { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
+.tt-git-detail {
+  flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column;
+  background: var(--bg-base);
+}
+
+.tt-pagename { flex: 0 0 auto; font-size: 19px; font-weight: 700; letter-spacing: -.01em; color: var(--text-bright); }
+.tt-pagedivider { flex: 0 0 auto; width: 1px; height: 18px; background: var(--border); }
+html[data-size="compact"] .tt-pagename,
+html[data-size="compact"] .tt-pagedivider { display: none; }

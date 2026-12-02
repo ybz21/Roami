@@ -1,0 +1,146 @@
+/* ── 机器切换器的下拉行（侧栏底座那枚按钮弹出来的列表）─────────────────
+   方章原来走 antd 的 icon 槽，间距归 antd 管，实测贴着名字（「JE|Jetson」）；
+   而「当前是哪台」只靠方章一圈蓝边示意，行本身毫无表达——两台机器摆在一起时
+   得眯着眼找。现在整行自己排：当前那台给 --accent-soft 底 + 亮字，
+   延迟走 mono 右对齐，状态点收尾。 */
+.tt-nodemenu {
+  display: flex; align-items: center; gap: var(--sp-2);
+  min-width: 208px; margin: 0 -4px; padding: 2px 4px; border-radius: var(--r-xs);
+}
+.tt-nodemenu .nm {
+  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--text-dim);
+}
+.tt-nodemenu.on { background: var(--sel-bg); }
+.tt-nodemenu.on .nm { color: var(--text-bright); font-weight: 500; }
+.tt-nodemenu .lat {
+  flex: 0 0 auto; font-family: var(--mono); font-size: var(--fs-micro); color: var(--text-dimmer);
+  font-variant-numeric: tabular-nums;
+}
+.tt-nodemenu .dot { flex: 0 0 auto; width: 7px; height: 7px; border-radius: 50%; }
+/* 手指档：这一列是「点错就换了台机器」的地方，命中区必须到 44 */
+@media (pointer: coarse) {
+  .ant-dropdown-menu-item:has(.tt-nodemenu) { min-height: var(--tap); }
+}
+
+/* ── 中心页（#/hub，见 components/cluster/HubPage.tsx）───────────────────────
+   中心是所有流量的必经之路，它手上有一堆别处看不到的东西：自己的内存/goroutine 曲线、
+   经它转发的流量、每台机器的版本与能力、最近发生了什么。2026-08-11 它卡死十几个小时
+   无人发现，就是因为这些在界面上一样都没有。 */
+/* 内容封顶 1400：这一页在 3840 的屏上会被拉成四个 470px 的卡片，
+   「25MB」三个字孤零零挂在左上角，曲线也拉平成一条直线——数字和曲线都要有密度才读得动。 */
+.tt-hub { display: flex; flex-direction: column; gap: var(--sp-4); width: 100%; max-width: 1400px; }
+.tt-hub-head { display: flex; align-items: center; gap: var(--sp-2); }
+.tt-hub-head .sub { font-size: var(--fs-meta); color: var(--text-dimmer); }
+.tt-hub-head .grow { flex: 1; }
+.tt-hub-empty { padding: 48px 12px; color: var(--text-dimmer); font-size: var(--fs-sm); text-align: center; }
+.tt-hub-empty.small { padding: 20px 12px; text-align: left; }
+
+/* 中心页是**列表**不是一堆卡片：没有卡片框，只有分隔线与留白，层次靠字号和颜色。
+   之前七个盒子全是同一个灰、同一个圆角、同一个字号——信息都在，但没有一处是主角。 */
+.tt-hub-status {
+  display: flex; align-items: center; gap: var(--sp-2);
+  padding: 11px 2px; font-size: var(--fs-sm);
+  border-top: 1px solid var(--border-subtle); border-bottom: 1px solid var(--border-subtle);
+}
+.tt-hub-status .d { flex: 0 0 8px; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
+.tt-hub-status b { flex: 0 0 auto; font-weight: 600; color: var(--text-bright); }
+.tt-hub-status .nums { min-width: 0; color: var(--text-dimmer); font-size: var(--fs-meta); }
+.tt-hub-status .grow { flex: 1; }
+.tt-hub-status.bad {
+  background: var(--danger-soft); border-color: var(--danger-border);
+  margin: 0 calc(-1 * var(--sp-3)); padding-left: var(--sp-3); padding-right: var(--sp-3);
+  border-radius: var(--r-sm);
+}
+.tt-hub-status.bad .d { background: var(--danger); }
+.tt-hub-status.bad b { color: var(--danger); }
+.tt-hub-status.bad .nums { color: var(--text-bright); }
+
+.tt-hub-sec {
+  display: flex; align-items: baseline; gap: var(--sp-2);
+  padding: 18px 2px 6px; font-size: var(--fs-sm); font-weight: 600; color: var(--text-bright);
+}
+.tt-hub-sec .grow { flex: 1; }
+.tt-hub-sec .dim { font-weight: 400; font-size: var(--fs-micro); color: var(--text-dimmer); }
+
+/* 一台机器两行：主行是名字，次行是主机名与短版本号 */
+.tt-hub-node {
+  display: flex; align-items: center; gap: var(--sp-3);
+  padding: 9px 2px; border-top: 1px solid var(--border-subtle);
+}
+:where(html[data-pointer="fine"]) .tt-hub-node:hover { background: var(--list-hover); }
+.tt-hub-node .who { flex: 1 1 auto; min-width: 0; }
+.tt-hub-node .l1 { display: flex; align-items: baseline; gap: var(--sp-2); min-width: 0; }
+.tt-hub-node .nm { font-size: var(--fs-body); font-weight: 600; color: var(--text-bright); }
+.tt-hub-node .l1 .dim, .tt-hub-node .l2 { font-size: var(--fs-micro); color: var(--text-dimmer); }
+.tt-hub-node .l2 { display: block; margin-top: 1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tt-hub-node .metrics {
+  flex: 0 0 auto; display: flex; gap: var(--sp-4);
+  font: var(--fs-micro)/1.6 var(--mono); color: var(--text-dim); font-variant-numeric: tabular-nums;
+}
+.tt-hub-node .metrics .hot { color: var(--warn); }
+.tt-hub-node .dot { flex: 0 0 7px; width: 7px; height: 7px; border-radius: 50%; }
+.tt-hub-node .acts { flex: 0 0 auto; display: flex; align-items: center; gap: 6px; }
+.tt-hub-node.off .nm { color: var(--text-dim); }
+@media (max-width: 760px) {
+  /* 窄屏把指标掉到第二行，别把名字挤没 */
+  .tt-hub-node { flex-wrap: wrap; }
+  .tt-hub-node .who { flex: 1 1 100%; order: 1; }
+  .tt-hub-node .metrics { order: 2; gap: var(--sp-3); }
+}
+
+.tt-hub-ev { display: flex; align-items: baseline; gap: var(--sp-2); padding: 5px 2px; font-size: var(--fs-meta); }
+.tt-hub-ev .t { flex: 0 0 66px; font: var(--fs-micro)/1.6 var(--mono); color: var(--text-dimmer); }
+.tt-hub-ev .i { flex: 0 0 6px; height: 6px; border-radius: 50%; }
+.tt-hub-ev .x { flex: 1; min-width: 0; color: var(--text-dim); }
+
+/* 折叠行：次要的东西默认只占一行 */
+.tt-hub-fold {
+  display: flex; align-items: center; gap: var(--sp-2);
+  padding: 10px 2px; margin-top: 6px; border-top: 1px solid var(--border-subtle); font-size: var(--fs-meta);
+}
+.tt-hub-fold .k { font-size: var(--fs-sm); font-weight: 600; color: var(--text-bright); }
+.tt-hub-fold .v { color: var(--text-dimmer); }
+.tt-hub-fold .grow { flex: 1; }
+.tt-hub-foldbody { padding: 4px 2px 12px; }
+.tt-hub-foldbody.diag { display: flex; flex-direction: column; gap: var(--sp-2); }
+.tt-hub-foldbody.diag .row { display: flex; align-items: center; gap: var(--sp-3); }
+.tt-hub-foldbody.diag .hint { flex: 1; min-width: 0; font-size: var(--fs-micro); color: var(--text-dimmer); cursor: help; }
+.tt-hub-cmd {
+  font: var(--fs-micro)/1.7 var(--mono); background: var(--bg-base); border: 1px solid var(--border-subtle);
+  border-radius: var(--r-xs); padding: 8px 10px; color: var(--text-dim); overflow-x: auto; white-space: nowrap;
+}
+.tt-hub-chip {
+  font-size: var(--fs-micro); border-radius: var(--r-pill); padding: 1px 7px;
+  border: 1px solid var(--border-subtle); color: var(--text-dimmer);
+}
+.tt-hub-chip.warn { color: var(--warn); border-color: var(--warn-border); background: var(--warn-soft); }
+.tt-hub-empty { padding: 32px 2px; color: var(--text-dimmer); font-size: var(--fs-sm); }
+.tt-hub-empty.small { padding: 14px 2px; }
+
+/* 中心不健康：切换器那枚常驻按钮上的红点会呼吸——静止的点在余光里等于不存在 */
+.tt-nav-node.alarm .nd { animation: tt-nd-pulse 1.8s ease-in-out infinite; }
+@keyframes tt-nd-pulse { 0%, 100% { opacity: 1 } 50% { opacity: .3 } }
+@media (prefers-reduced-motion: reduce) { .tt-nav-node.alarm .nd { animation: none; } }
+.tt-hub-banner {
+  display: flex; align-items: center; gap: var(--sp-2); padding: 10px 14px;
+  border-radius: var(--r-card); border: 1px solid var(--warn-border);
+  background: var(--warn-soft); color: var(--text-bright); font-size: var(--fs-sm);
+}
+.tt-hub-banner .grow { flex: 1; }
+.tt-hub-banner.bad { border-color: var(--danger-border); background: var(--danger-soft); }
+.tt-hub-banner.bad > svg { color: var(--danger); }
+/* 切换器下拉里的「中心」那一行：给一个与机器方章同尺寸的方框，三行文字才落在同一条竖线上。
+   中心不是第 N 台机器，所以方框是虚边 + 云图标，不用方章那种实心身份记号。 */
+.tt-nodemenu .mk {
+  flex: 0 0 16px; width: 16px; height: 16px; border-radius: 5px;
+  display: grid; place-items: center; color: var(--text-dimmer);
+  border: 1px dashed var(--border);
+}
+.tt-nodemenu.hub .nm { color: var(--text-dim); }
+.tt-nodemenu.hub.alarm .mk { color: var(--danger); border-color: var(--danger-border); border-style: solid; }
+.tt-nodemenu.hub.alarm .nm { color: var(--text-bright); }
+.tt-nodemenu.hub.alarm .lat { color: var(--danger); }
+/* 节点的宿主概况：只给两个数（CPU/内存），完整曲线在那台机器的插件面板里 */
+.tt-hub-host { display: inline-flex; gap: var(--sp-2); font-family: var(--mono); }
+.tt-hub-host .hot { color: var(--warn); }

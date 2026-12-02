@@ -1,0 +1,95 @@
+/* 文件行下载按钮：hover 行时浮现 */
+.cc-dl { opacity: 0; transition: opacity .15s ease; }
+:where(html[data-pointer="fine"]) .cc-filerow:hover .cc-dl, .cc-dl:focus { opacity: 1; }
+@media (pointer: coarse) { .cc-dl { opacity: .6; } }
+.cc-filerow { border-radius: 6px; margin: 1px 4px; }
+:where(html[data-pointer="fine"]) .cc-filerow:hover { background: rgba(88, 166, 255, .08); }
+.cc-filerow.tt-file-drop-target { background: var(--accent-soft) !important; outline: 1px solid var(--accent-border); }
+/* 右键菜单打开期间保持目标行高亮；状态留在菜单组件内，避免重渲染整棵文件列表。 */
+.tt-file-context-open > .cc-filerow { background: var(--sel-bg); }
+/* 手动控制的右键菜单不要被整行触发器拉伸到文件抽屉宽度。 */
+.tt-file-context-menu { width: max-content !important; min-width: 130px !important; }
+.tt-file-upload-trigger { width: var(--sp-5); min-width: var(--sp-5); height: var(--sp-5); padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+html[data-pointer="coarse"] .tt-file-upload-trigger { width: var(--tap) !important; min-width: var(--tap) !important; height: var(--tap) !important; }
+html[data-pointer="coarse"] .tt-file-upload-menu .ant-dropdown-menu-item { min-height: var(--tap); }
+/* Git 分组标题上的操作按钮：平时半透明，hover 分组时变实 */
+.cc-git-section-act .cc-dl { opacity: .5; }
+:where(html[data-pointer="fine"]) .cc-git-section:hover .cc-git-section-act .cc-dl,
+.cc-git-section-act .cc-dl:focus-visible { opacity: 1; }
+/* 手指档没有 hover（13 §7） */
+html[data-pointer="coarse"] .cc-git-section-act .cc-dl { opacity: 1; }
+:where(html[data-pointer="fine"]) .cc-dl:hover { background: rgba(255, 255, 255, .08); color: var(--text-bright) !important; }
+.cc-filerow .ant-btn { color: var(--text-dim); }
+:where(html[data-pointer="fine"]) .cc-filerow .ant-btn:hover { color: var(--text-bright) !important; background: rgba(255, 255, 255, .06) !important; }
+
+/* 编辑器文件 tab 的关闭键：干净常显 ×；脏文件平时显橙点、hover tab 时变 × 可关（VSCode 行为）。会话 tab 无此键 → 不可关。 */
+.cc-tabx { margin-left: 2px; padding: 0 3px; line-height: 1; border-radius: 4px; display: inline-flex; align-items: center; }
+/* 未保存点：以前是个 ● 字符，字号/基线跟着字体走。改成画出来的圆点，和关闭图标同槽 */
+.cc-tabx .dot { display: none; width: 8px; height: 8px; border-radius: 50%; background: #d29922; }
+.cc-tabx .x { display: inline-flex; width: 8px; height: 8px; align-items: center; justify-content: center; color: var(--text-dim); }
+:where(html[data-pointer="fine"]) .cc-filetab:hover .cc-tabx .x { color: var(--text-bright); }
+:where(html[data-pointer="fine"]) .cc-tabx:hover { background: rgba(255, 255, 255, .1); }
+.cc-filetab.dirty .cc-tabx .dot { display: block; }
+.cc-filetab.dirty .cc-tabx .x { display: none; }
+:where(html[data-pointer="fine"]) .cc-filetab.dirty:hover .cc-tabx .dot { display: none; }
+:where(html[data-pointer="fine"]) .cc-filetab.dirty:hover .cc-tabx .x { display: inline-flex; }
+
+.tt-file-detail {
+  transform: translateZ(0);
+  contain: layout paint;
+}
+/* 悬浮抽屉旁的文件/差异预览面板：吃满抽屉左侧剩余宽度（大屏封顶 1440），窄弹窗看代码太挤 */
+.tt-file-detail {
+  width: min(1440px, calc(100vw - min(420px, 92vw)));
+  min-width: 360px;
+}
+.tt-file-drawer .ant-btn,
+.tt-file-detail .ant-btn {
+  transform: none !important;
+}
+.tt-file-close {
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  display: inline-grid;
+  place-items: center;
+  color: var(--text-dim);
+  background: transparent;
+  cursor: pointer;
+  transition: none !important;
+  transform: none !important;
+}
+:where(html[data-pointer="fine"]) .tt-file-close:hover {
+  color: var(--text-bright);
+  background: var(--list-hover);
+}
+@media (max-width: 760px) {
+  .tt-file-detail {
+    right: 0 !important;
+    z-index: 1201 !important;
+    width: min(420px, 92vw);
+    min-width: 0;
+  }
+}
+
+/* ── 图片预览：适应窗口起步，放大后自己滚 ──
+   画布必须是 overflow:auto 的普通块，图的显示尺寸由 JS 写在 style 上（见 ImageView）。
+   不要回到 place-items:center：居中的栅格/弹性行不会低于 min-content，长截图会把行撑成
+   原始高度，maxHeight:100% 于是永远不生效，图被外层裁掉又滚不动。 */
+.tt-imgview { height: 100%; min-height: 0; display: flex; flex-direction: column;
+  background: var(--bg-base); border: 1px solid var(--border-subtle); border-radius: var(--r-sm); overflow: hidden; }
+.tt-imgview-canvas { flex: 1; min-height: 0; overflow: auto; display: flex;
+  /* 捏合自己处理（要锚在两指中点上），平移交给原生滚动 */
+  touch-action: pan-x pan-y; outline: none; }
+/* margin:auto 而不是居中对齐：子项比容器大时，居中会把起始那一边挪到滚动区外，再也滚不回去 */
+.tt-imgview-canvas > img { margin: auto; display: block; }
+.tt-imgview-canvas:focus-visible { outline: 1px solid var(--accent-border); outline-offset: -1px; }
+.tt-imgview-canvas.pan { cursor: grab; }
+.tt-imgview-canvas.pan:active { cursor: grabbing; }
+.tt-imgview-bar { flex: 0 0 auto; display: flex; align-items: center; gap: var(--sp-1);
+  padding: var(--sp-1) var(--sp-2); border-top: 1px solid var(--border-subtle); }
+.tt-imgview-bar .dim { margin-left: auto; color: var(--text-dimmer);
+  font: var(--fs-micro)/1 ui-monospace, monospace; }

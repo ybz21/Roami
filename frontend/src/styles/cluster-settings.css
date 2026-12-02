@@ -1,0 +1,70 @@
+/* ── 设置 › 多机：模式二选一 + 接入状态 + 两条入口 ───────────────── */
+/* 表单里的小标题 / 灰色说明 / 日志块：设置页多处手写同一套内联样式，收在这里。 */
+.tt-lbl { font-size: var(--fs-meta); color: var(--text-dim); margin-bottom: 6px; }
+.tt-hint { font-size: var(--fs-meta); color: var(--text-dimmer); margin-top: 6px; }
+.tt-log {
+  max-height: 200px; overflow: auto; margin: 8px 0 0; padding: var(--sp-2);
+  font-size: var(--fs-micro); line-height: 1.6; white-space: pre-wrap; word-break: break-all;
+  background: var(--bg-base); border: 1px solid var(--border-subtle); border-radius: var(--r-sm);
+  color: var(--text-dim);
+}
+/* 设备卡右上角的起停/删除。不能塞进 .tt-mode 里——那本身就是个 <button>，按钮套按钮
+   在 HTML 里非法，浏览器会把内层拆出去，于是点哪儿都变成「选中这台」。 */
+/* 设备清单排成一列：每行右端还挂着起停/删除，两列一挤，名字和状态就断成
+   「已连 / 接」这种样子。设置页那一栏本来就窄，横着塞两张没有好处。 */
+.tt-modes.tt-devices { grid-template-columns: 1fr; gap: var(--sp-2); }
+.tt-devrow { position: relative; }
+.tt-devrow > .tt-mode { width: 100%; }
+/* 动作单独占卡片底部一行，不在右侧挖走一块。设置页那一栏本来就窄：右侧留够两颗
+   按钮（重连 + 转无线）之后，剩给名字的宽度会把「Redmi Note 8」断成两行。 */
+.tt-devrow.acts > .tt-mode { padding-right: 16px; padding-bottom: 46px; }
+/* 中文默认可在任意字之间断行，窄栏里就断出「本 / 机模拟器」这种。keep-all 让整段
+   词组一起走，宁可换整行也不从词中间劈开。 */
+.tt-devrow .tt-mode .d { word-break: keep-all; }
+.tt-devacts { position: absolute; right: 12px; bottom: 10px; display: flex; gap: var(--sp-1); }
+/* 手指档按钮更高（36px），底部留白跟着加 */
+html[data-pointer="coarse"] .tt-devrow.acts > .tt-mode { padding-bottom: 58px; }
+.tt-modes { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-3); }
+@media (max-width: 720px) { .tt-modes { grid-template-columns: 1fr; } }
+.tt-mode {
+  position: relative; text-align: left; border: 1px solid var(--border); border-radius: var(--r-card);
+  background: var(--bg-elevated); padding: 14px 16px 14px 44px; color: var(--text-dim);
+}
+.tt-mode .radio {
+  position: absolute; left: 16px; top: 17px; width: 16px; height: 16px; border-radius: 50%;
+  border: 1.6px solid var(--border);
+}
+.tt-mode.on { border-color: var(--accent-border); background: var(--accent-soft); }
+.tt-mode.on .radio { border-color: var(--accent); box-shadow: inset 0 0 0 3.5px var(--bg-base), inset 0 0 0 9px var(--accent); }
+.tt-mode .t {
+  display: flex; align-items: center; gap: 8px; margin-bottom: 5px;
+  font-size: var(--fs-body); font-weight: 600; color: var(--text-bright);
+}
+.tt-mode .d { display: block; font-size: var(--fs-meta); line-height: 1.8; }
+/* 卡片本身就是命中区，粗指针下天然够 44 */
+:where(html[data-pointer="fine"]) .tt-mode:hover { border-color: var(--accent-border); }
+
+.tt-cstate {
+  display: flex; align-items: center; gap: 9px; flex-wrap: wrap;
+  padding: 10px 12px; border-radius: var(--r-sm);
+  border: 1px solid var(--border); background: var(--list-hover);
+  font-size: var(--fs-meta); color: var(--text-dim);
+}
+.tt-cstate .d { width: 8px; height: 8px; border-radius: 50%; background: var(--text-dimmer); flex: 0 0 auto; }
+.tt-cstate.ok { border-color: var(--ok-border); background: var(--ok-soft); color: var(--text-bright); }
+.tt-cstate.ok .d { background: var(--ok); }
+.tt-cstate.warn { border-color: var(--warn-border); background: var(--warn-soft); }
+.tt-cstate.warn .d { background: var(--warn); }
+.tt-cstate .err { width: 100%; font-family: var(--mono); font-size: var(--fs-micro); color: var(--warn); line-height: 1.7; }
+
+.tt-crow { display: flex; gap: var(--sp-3); flex-wrap: wrap; }
+.tt-cf { display: flex; flex-direction: column; gap: 5px; flex: 1 1 240px; min-width: 200px; }
+.tt-cf > span { font-size: var(--fs-meta); color: var(--text-dim); display: flex; align-items: center; gap: 6px; }
+.tt-cf > em { font-style: normal; font-size: var(--fs-micro); color: var(--text-dimmer); line-height: 1.7; }
+
+.tt-ways { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-3); }
+@media (max-width: 720px) { .tt-ways { grid-template-columns: 1fr; } }
+.tt-way { border: 1px solid var(--border); border-radius: var(--r-sm); padding: 11px 13px; background: var(--bg-base); }
+.tt-way .h { display: flex; align-items: center; gap: 7px; margin-bottom: 5px; font-size: var(--fs-meta); font-weight: 600; color: var(--text-bright); }
+.tt-way .u { font: var(--fs-micro)/1.7 var(--mono); color: var(--accent); word-break: break-all; }
+.tt-way .n { margin-top: 5px; font-size: var(--fs-micro); color: var(--text-dimmer); line-height: 1.7; }

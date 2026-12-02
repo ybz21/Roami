@@ -1,15 +1,10 @@
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
+import ts from 'typescript'
 
 const root = new URL('..', import.meta.url).pathname
 const srcDir = join(root, 'src')
-const zhPath = join(srcDir, 'i18n/locales/zh-CN.ts')
-const enPath = join(srcDir, 'i18n/locales/en-US.ts')
-
-const allowFiles = new Set([
-  'src/i18n/locales/zh-CN.ts',
-  'src/i18n/locales/en-US.ts',
-])
+const localesDir = join(srcDir, 'i18n/locales')
 
 const attrNames = [
   'placeholder',
@@ -37,9 +32,27 @@ function walk(dir, out = []) {
   return out
 }
 
-function localeKeys(path) {
-  const text = readFileSync(path, 'utf8')
-  return new Set([...text.matchAll(/^\s*'([^']+)'\s*:/gm)].map((m) => m[1]))
+function localeKeys(locale, program, issues) {
+  const source = program.getSourceFile(join(localesDir, `${locale}.ts`))
+  const checker = program.getTypeChecker()
+  const module = source && checker.getSymbolAtLocation(source)
+  const dictionary = module && checker.getExportsOfModule(module).find((symbol) => symbol.name === 'default')
+  const keys = new Set(dictionary
+    ? checker.getTypeOfSymbolAtLocation(dictionary, source).getProperties().map((symbol) => symbol.name)
+    : [])
+  if (!keys.size) issues.push(`locale: ${locale} default export has no keys`)
+
+  // Object spreads can silently overwrite duplicate keys or leave a domain out of both exports.
+  const declared = new Set()
+  for (const path of walk(join(localesDir, locale))) {
+    const text = readFileSync(path, 'utf8')
+    for (const [, key] of text.matchAll(/^\s*'([^']+)'\s*:/gm)) {
+      if (declared.has(key)) issues.push(`locale: duplicate ${locale} key "${key}" in ${relative(root, path)}`)
+      if (!keys.has(key)) issues.push(`locale: ${locale} key "${key}" is missing from the default export`)
+      declared.add(key)
+    }
+  }
+  return keys
 }
 
 function stripLineComment(line) {
@@ -53,15 +66,20 @@ function report(issues, file, lineNo, reason, line) {
 
 const issues = []
 
-const zh = localeKeys(zhPath)
-const en = localeKeys(enPath)
+const localeProgram = ts.createProgram(['zh-CN', 'en-US'].map((locale) => join(localesDir, `${locale}.ts`)), {
+  module: ts.ModuleKind.ESNext,
+  moduleResolution: ts.ModuleResolutionKind.Bundler,
+  noLib: true,
+  types: [],
+})
+const zh = localeKeys('zh-CN', localeProgram, issues)
+const en = localeKeys('en-US', localeProgram, issues)
 for (const key of zh) if (!en.has(key)) issues.push(`locale: missing en-US key "${key}"`)
 for (const key of en) if (!zh.has(key)) issues.push(`locale: missing zh-CN key "${key}"`)
 
 const files = walk(srcDir)
 for (const abs of files) {
   const file = relative(root, abs)
-  if (allowFiles.has(file)) continue
   if (file.includes('src/i18n/')) continue
 
   const lines = readFileSync(abs, 'utf8').split(/\r?\n/)

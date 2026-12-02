@@ -1,0 +1,77 @@
+.tt-page > * {
+  width: 100%;
+  min-width: 0;
+}
+.tt-page-files,
+.tt-page-phone,
+.tt-page-browser,
+/* 能力页和设置页各自管理内部滚动。 */
+.tt-page-capabilities,
+/* 设置页自己管滚动：搜索框与分类树必须钉住，只有内容区可以动 */
+.tt-page-settings {
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+/* 镜像页（手机 / 浏览器）满幅：这两页的主角是一块画面，四周留白只是把它按比例缩小一圈，
+   什么也没多说明。工具条自带底边框，不靠外边距跟画布分开——留白反而让工具行比左栏的
+   品牌行矮一截、错开 16px，顶上那道横线接不上。
+   底部例外——手机上要给底栏/会话坞让位，否则画面被压在它们下面。 */
+.tt-page-phone,
+.tt-page-browser,
+.tt-page-files,
+.tt-page-capabilities,
+/* 项目页与设置页同样满幅：五页外框这才真的是一套。留白不再由页面容器给，
+   而是各自的内容段自己带（.prj-head/.prj-tabs/.prj-layout、.tt-set-head/.tt-set-pane）——
+   这样 sticky 头和分割线能一路铺到边，跟文件/插件页的那条竖线是同一种做法。 */
+.tt-page-projects,
+.tt-page-settings { padding: 0; }
+.tt-page-phone.tt-page-mobile,
+.tt-page-browser.tt-page-mobile,
+.tt-page-files.tt-page-mobile { padding-bottom: calc(76px + env(safe-area-inset-bottom)); }
+.tt-page-phone.tt-page-mobile.has-dock,
+.tt-page-browser.tt-page-mobile.has-dock,
+.tt-page-files.tt-page-mobile.has-dock { padding-bottom: calc(126px + env(safe-area-inset-bottom)); }
+.tt-page-files > *,
+.tt-page-phone > *,
+.tt-page-browser > *,
+.tt-page-capabilities > *,
+.tt-page-settings > * {
+  height: 100%;
+  min-height: 0;
+}
+.tt-page .ant-space-vertical {
+  align-items: stretch;
+}
+
+/* 手机档收紧容器内边距（13 §3.3 / §6）：antd Card 默认 body padding 18，叠上页面
+   12 就是 30，392 的屏上左右一共吃掉 60px（15%），卡片里的内容被挤成一条。
+   留白是给眼睛的、命中区是给手指的——收留白不影响后者。 */
+html[data-size="compact"] .ant-card { border-radius: var(--r-card); }
+html[data-size="compact"] .ant-card-body { padding: 13px; }
+html[data-size="compact"] .ant-card-head { min-height: 44px; padding-inline: 13px; }
+html[data-size="compact"] .ant-list-item { padding-inline: 0; }
+/* 卡片之间用 --gap，不各写各的 margin */
+html[data-size="compact"] .ant-card + .ant-card { margin-top: var(--gap); }
+
+/* ── 逐页塌陷（13 §6）：几处写死的多栏/固定宽在 compact 下必然溢出 ──
+   这些都是行内 style 写死的，所以只能用 !important 盖；改动集中在这里，
+   页面本身不必各加一个 isPhone 分支。 */
+/* 蜂群：Swarm.tsx 写死两列，360 屏上每列 170，拓扑与成员卡都不可读 */
+html[data-size="compact"] .tt-2col { grid-template-columns: minmax(0, 1fr) !important; }
+/* 并行竞赛：三栏对比 flex 1 1 220px，compact 下改单栏纵向比 */
+html[data-size="compact"] .tt-racecol { flex: 1 1 100% !important; max-width: none !important; }
+
+/* 设置 / Env：Form label 左对齐 + 输入框固定宽 120–220，手机上标签和输入挤成一行。
+   一条覆盖收掉，不逐个表单改（13 §6）。 */
+html[data-size="compact"] .ant-form-item-row { flex-direction: column; align-items: stretch; }
+html[data-size="compact"] .ant-form-item-label {
+  padding: 0 0 4px; text-align: left; flex: 0 0 auto; max-width: 100%;
+}
+html[data-size="compact"] .ant-form-item-label > label { height: auto; }
+html[data-size="compact"] .ant-form-item-control { flex: 1 1 auto; max-width: 100%; }
+html[data-size="compact"] .ant-form-item-control-input-content > .ant-input,
+html[data-size="compact"] .ant-form-item-control-input-content > .ant-input-affix-wrapper,
+html[data-size="compact"] .ant-form-item-control-input-content > .ant-input-number,
+html[data-size="compact"] .ant-form-item-control-input-content > .ant-select,
+html[data-size="compact"] .ant-form-item-control-input-content > .ant-picker { width: 100% !important; }

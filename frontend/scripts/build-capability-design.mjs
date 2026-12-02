@@ -23,7 +23,7 @@ const section = agents.slice(agents.indexOf('<section id="capabilities-hub-desig
 const product = section.slice(section.indexOf('<h2 id="capability-product-design"'), section.indexOf('<h2 id="capability-user-stories"')).replace(/<div id="capability-prototype-embed">[\s\S]*?<\/div>/, '')
 const stories = section.slice(section.indexOf('<h2 id="capability-user-stories"'), section.indexOf('<h2 id="capability-technical-design"'))
 const technical = section.slice(section.indexOf('<h2 id="capability-technical-design"'), section.lastIndexOf('</section>'))
-const baseCss = await readFile(path.join(frontend, 'src/index.css'), 'utf8')
+const baseCss = await readFile(path.join(frontend, 'src/styles/tokens.css'), 'utf8')
 const tokenStart = baseCss.indexOf(':root {')
 const tokens = baseCss.slice(tokenStart, baseCss.indexOf('\n}', tokenStart) + 2)
 const serialized = JSON.stringify(prototype).replace(/</g, '\\u003c')

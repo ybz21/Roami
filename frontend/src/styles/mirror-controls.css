@@ -1,0 +1,235 @@
+/* ── 镜像两页的页头（浏览器 / 手机，见 mirror.tsx，设计 17）────────────────
+   这两页在做同一件事，页头就只该有一套语法：
+     主行  = [图标钮…] [主角 omnibox/devbox] [图标钮…]
+     芯片条 = 状态（只读一眼，点开才是面板），可横滑，**永不换行**
+   整页只有两档圆角：胶囊（omnibox / chip）与 --r-sm（图标钮 / 卡片 / 菜单）。
+   高度只有一档 --ctl-h：从前这一行并排着六七种 antd 控件，各有各的「small」，
+   排下来高低错半档，比单个控件丑得多。 */
+.mc {
+  flex: 0 0 auto;
+  background: var(--bg-base);
+  border-bottom: 1px solid var(--border);
+  --ctl-h: 32px;
+}
+html[data-pointer="coarse"] .mc { --ctl-h: 36px; }
+/* 高度锁在 --topbar-h：镜像页是满幅的，它这条工具行就是页面最上面那道横线，
+   得和左栏顶上的品牌行（同样 --topbar-h）连成一条直线。从前是 6px 内边距 + 32 控件
+   自然长成 44，比品牌行高 4px——两栏挨着看，那道线是断的。 */
+.mc-row { display: flex; align-items: center; gap: var(--sp-1); height: var(--topbar-h); padding: 0 var(--sp-2); min-width: 0; }
+
+/* 图标钮：正方形、无边框，hover 才有底。全站这一行只有它一种按钮长相。 */
+.mc-ib {
+  position: relative;
+  flex: 0 0 auto;
+  display: inline-flex; align-items: center; justify-content: center;
+  width: var(--ctl-h); height: var(--ctl-h);
+  border: 0; border-radius: var(--r-sm); background: transparent;
+  color: var(--text-dim); cursor: pointer;
+  transition: background .12s, color .12s;
+}
+:where(html[data-pointer="fine"]) .mc-ib:hover { background: var(--list-hover); color: var(--text-bright); }
+.mc-ib:focus-visible { outline: 1px solid var(--accent-border); outline-offset: -1px; }
+.mc-ib.is-dim { color: var(--text-dimmer); }
+.mc-ib.is-on { color: var(--accent); }
+.mc-ib-badge {
+  position: absolute; inset: 0; display: grid; place-items: center;
+  font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums; pointer-events: none;
+}
+
+/* 主角：胶囊，撑满剩余宽度。这一页唯一被强调的东西。 */
+.mc-omni {
+  flex: 1 1 auto; min-width: 140px;
+  display: flex; align-items: center; gap: var(--sp-2);
+  height: var(--ctl-h); padding: 0 var(--sp-1) 0 var(--sp-2);
+  border-radius: var(--r-pill); background: var(--bg-base);
+  box-shadow: inset 0 0 0 1px var(--border-subtle);
+  transition: box-shadow .12s, background .12s;
+}
+:where(html[data-pointer="fine"]) .mc-omni:hover { box-shadow: inset 0 0 0 1px var(--border); }
+.mc-omni.is-focus { background: var(--bg-elevated); box-shadow: inset 0 0 0 2px var(--accent-border); }
+.mc-omni.is-readonly { cursor: default; }
+/* 失焦态：域名亮、其余灰——不聚焦时人只需要认出「这是哪个站」，协议和路径是噪音 */
+.mc-omni-txt {
+  flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  border: 0; background: transparent; padding: 0; text-align: left; cursor: text;
+  font-size: var(--fs-sm); color: var(--text-bright);
+}
+.mc-omni-txt .path { color: var(--text-dimmer); }
+.mc-omni-txt .ph { color: var(--text-dimmer); }
+.mc-omni-sub, .mc-omni-num {
+  flex: 0 0 auto; color: var(--text-dimmer); font-size: var(--fs-micro);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-variant-numeric: tabular-nums; white-space: nowrap; padding-right: 6px;
+}
+/* 岛内的设备身份：名字 + 它是什么 + 一个下拉角标，整条可点（点开换一台）。
+   类型是名字的注脚，所以压暗、贴着名字走，不另起一枚胶囊——那样等于把同一台机器说两遍。 */
+.mc-omni-id {
+  display: inline-flex; align-items: center; gap: 7px; cursor: pointer;
+  color: var(--text-dimmer);
+}
+.mc-omni-id .host { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-bright); }
+.mc-omni-id .kind {
+  flex: 0 0 auto; display: inline-flex; align-items: center; gap: 4px;
+  font-size: var(--fs-micro); color: var(--text-dim); white-space: nowrap;
+}
+:where(html[data-pointer="fine"]) .mc-omni-id:hover .kind { color: var(--text-bright); }
+.mc-omni-input {
+  flex: 1 1 auto; min-width: 0; border: 0; outline: none; background: transparent;
+  color: var(--text-bright); font-size: var(--fs-sm);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+.mc-omni-x {
+  flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center;
+  width: 24px; height: 24px; border: 0; border-radius: 50%; background: transparent;
+  color: var(--text-dimmer); cursor: pointer;
+}
+:where(html[data-pointer="fine"]) .mc-omni-x:hover { background: var(--list-hover); color: var(--text-bright); }
+.mc-omni-go {
+  flex: 0 0 auto; border: 0; background: transparent; cursor: pointer;
+  padding: 0 var(--sp-2); color: var(--accent); font-size: var(--fs-sm); font-weight: 600;
+}
+/* 左徽标：真浏览器的锁图标就在这个位置——它天然是「这条连接怎么样」的位置 */
+.mc-lead {
+  flex: 0 0 auto; display: inline-flex; align-items: center; gap: 5px;
+  height: calc(var(--ctl-h) - 8px); padding: 0 7px 0 6px;
+  border: 0; border-radius: var(--r-pill); background: var(--list-hover);
+  color: var(--text-dim); font-size: var(--fs-micro); cursor: pointer; white-space: nowrap;
+}
+:where(html[data-pointer="fine"]) .mc-lead:hover { color: var(--text-bright); }
+.mc-lead b { color: var(--text-bright); font-weight: 600; }
+/* 状态点是画出来的圆，不是 ● 字符 */
+.mc-dot {
+  flex: 0 0 auto; width: 7px; height: 7px; border-radius: 50%; display: block;
+  background: var(--danger); box-shadow: 0 0 0 3px var(--danger-soft);
+}
+.mc-dot.is-on { background: var(--ok); box-shadow: 0 0 0 3px var(--ok-soft); }
+
+/* 状态芯片条：可横滑，永不换行——换行正是这一页从前丑的起点 */
+.mc-chips {
+  display: flex; align-items: center; gap: 6px; min-width: 0;
+  padding: 0 var(--sp-2) 7px; overflow-x: auto; scrollbar-width: none;
+}
+.mc-chips::-webkit-scrollbar { display: none; }
+.mc-chip {
+  flex: 0 0 auto; display: inline-flex; align-items: center; gap: 5px;
+  height: 26px; padding: 0 9px; border: 0; border-radius: var(--r-pill);
+  background: var(--bg-base); box-shadow: inset 0 0 0 1px var(--border-subtle);
+  color: var(--text-dim); font-size: var(--fs-micro); white-space: nowrap;
+}
+.mc-chip b { color: var(--text-bright); font-weight: 600; }
+.mc-chip.is-btn { cursor: pointer; }
+:where(html[data-pointer="fine"]) .mc-chip.is-btn:hover { color: var(--text-bright); box-shadow: inset 0 0 0 1px var(--border); }
+.mc-chip.is-on { background: var(--accent-soft); color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent-border); }
+.mc-chip.is-on b { color: var(--accent); }
+@media (pointer: coarse) { .mc-chip { min-height: 36px; } }
+
+/* 画质面板（omnibox 徽标 / 状态芯片 点开的都是它） */
+.mc-pop { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 236px; }
+.mc-pop-h { display: flex; align-items: center; gap: 6px; font-size: var(--fs-meta); color: var(--text-dim); }
+.mc-pop-h.is-on { color: var(--text-bright); }
+.mc-pop-h .sp { flex: 1; }
+.mc-pop-h .num {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: var(--fs-micro); color: var(--text-dimmer); font-variant-numeric: tabular-nums;
+}
+.mc-seg { width: 100%; }
+.mc-seg .ant-segmented-item { flex: 1; }
+
+/* 桌面标签条：激活那枚底色提到 --bg-container，与下面的工具行连成一片 */
+/* 标签条也锁在 --topbar-h（含那 1px 底边，box-sizing 已是 border-box）：浏览器页最上面
+   那道横线要和左栏品牌行的底边连成一条。原来 6+32+1=39，差 1px——差 1px 的两条线，
+   看起来就是一条断线。 */
+.mc-tabs {
+  flex: 0 0 auto; display: flex; align-items: flex-end; gap: var(--sp-2);
+  box-sizing: border-box; height: var(--topbar-h);
+  padding: 0 var(--sp-2); background: var(--bg-base);
+  border-bottom: 1px solid var(--border);
+}
+.mc-tabs-strip { display: flex; align-items: flex-end; gap: 2px; flex: 1 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.mc-tabs-strip::-webkit-scrollbar { display: none; }
+.mc-tabs-end { flex: 0 0 auto; display: flex; align-items: center; gap: var(--sp-1); align-self: stretch; }
+.mc-tab {
+  display: flex; align-items: center; gap: 7px;
+  flex: 0 1 190px; min-width: 110px; height: 32px; padding: 0 10px;
+  border-radius: var(--r-xs) var(--r-xs) 0 0;
+  color: var(--text-dim); font-size: var(--fs-meta); cursor: pointer; user-select: none;
+}
+:where(html[data-pointer="fine"]) .mc-tab:hover { background: var(--list-hover); color: var(--text-bright); }
+.mc-tab.is-on { background: var(--bg-container); color: var(--text-bright); }
+.mc-tab.pinned { flex: 0 0 var(--tap); min-width: var(--tap); justify-content: center; padding: 0; }
+.mc-tab.pinned .mc-tab-t, .mc-tab.pinned .mc-tab-x { display: none; }
+.mc-tab-fav { flex: 0 0 auto; width: 14px; height: 14px; border-radius: 4px; background: var(--bg-elevated); }
+.mc-tab.is-on .mc-tab-fav { background: var(--ok); box-shadow: 0 0 0 3px var(--ok-soft); border-radius: 50%; width: 7px; height: 7px; margin: 0 3px; }
+.mc-tab.pinned .mc-tab-fav, .mc-tab.pinned.is-on .mc-tab-fav {
+  display: grid; place-items: center; width: var(--sp-4); height: var(--sp-4); margin: 0;
+  background: transparent; box-shadow: none; color: var(--text-dim);
+}
+.mc-tab-t { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 关闭钮只在悬停/激活时出现：一排 ✕ 常驻会抢注意力 */
+.mc-tab-x {
+  flex: 0 0 auto; display: grid; place-items: center; width: 18px; height: 18px;
+  border-radius: var(--r-xs); color: var(--text-dimmer); opacity: 0;
+}
+:where(html[data-pointer="fine"]) .mc-tab:hover .mc-tab-x, .mc-tab.is-on .mc-tab-x { opacity: 1; }
+:where(html[data-pointer="fine"]) .mc-tab-x:hover { background: var(--danger-soft); color: var(--danger); }
+.mc-tab-add { width: 28px; height: 28px; margin-bottom: 3px; }
+@media (pointer: coarse) { .mc-tab-x { opacity: 1; } }
+
+/* 窄档标签抽屉里的卡片 */
+.mc-tabcard {
+  display: flex; align-items: center; gap: var(--sp-2);
+  padding: var(--sp-2) 0; min-height: var(--tap);
+  border-bottom: 1px solid var(--border-subtle); background: var(--bg-base);
+}
+.mc-tabcard.is-on { background: var(--sel-bg); }
+.mc-tabcard-fav {
+  flex: 0 0 auto; width: var(--sp-5); height: var(--sp-5); border-radius: var(--r-xs); display: grid; place-items: center;
+  background: var(--bg-elevated); color: var(--text-dimmer); font-size: var(--fs-micro); font-weight: 700;
+}
+.mc-tabcard-meta { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
+.mc-tabcard-meta .t { font-size: var(--fs-sm); color: var(--text-bright); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mc-tabcard-meta .u {
+  font-size: var(--fs-meta); color: var(--text-dimmer); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+.mc-newtab {
+  display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%;
+  min-height: 44px; margin-top: 2px; border: 1px dashed var(--border); border-radius: var(--r-sm);
+  background: transparent; color: var(--text-dim); font-size: var(--fs-sm); cursor: pointer;
+}
+:where(html[data-pointer="fine"]) .mc-newtab:hover { color: var(--text-bright); border-color: var(--accent-border); }
+
+/* 应用启动器（手机镜像页）：搜索 + 列表，替掉那个 160px 的 Select */
+.mc-menu {
+  border-radius: var(--r-sm); background: var(--bg-elevated);
+  box-shadow: 0 12px 32px rgba(1, 4, 9, .5), inset 0 0 0 1px var(--border); padding: 8px;
+}
+.mc-applauncher { width: 258px; display: flex; flex-direction: column; gap: 6px; }
+.mc-applist { max-height: 300px; overflow-y: auto; display: flex; flex-direction: column; }
+.mc-appitem {
+  display: flex; align-items: center; gap: var(--sp-2); min-height: 40px; padding: 0 6px;
+  border: 0; border-radius: var(--r-xs); background: transparent; color: var(--text-bright);
+  font-size: var(--fs-sm); cursor: pointer; text-align: left;
+}
+:where(html[data-pointer="fine"]) .mc-appitem:hover { background: var(--list-hover); }
+.mc-appitem .ic {
+  flex: 0 0 auto; width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center;
+  background: var(--bg-base); color: var(--text-dimmer); font-size: var(--fs-micro); font-weight: 700;
+}
+.mc-appitem .nm { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mc-appcount { padding: 4px 6px 0; color: var(--text-dimmer); font-size: var(--fs-micro); }
+
+/* 设备按键：手机贴底成实条；桌面浮在画面底部——竖屏画面两侧本来就是大片黑边，
+   按键条不该再占一整条。浮层容器不吃事件，否则画面底部会多出一条点不到的死区。 */
+.mc-keys {
+  flex: 0 0 auto; display: flex; align-items: center; justify-content: center; gap: var(--sp-3);
+  padding: 6px 0; border-top: 1px solid var(--border-subtle); background: var(--bg-container);
+}
+.mc-keys.is-float {
+  position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%);
+  gap: var(--sp-2); padding: 5px; border: 0; border-radius: var(--r-pill);
+  background: color-mix(in srgb, var(--bg-base) 72%, transparent);
+  box-shadow: inset 0 0 0 1px var(--border), 0 10px 28px rgba(1, 4, 9, .45);
+  backdrop-filter: blur(14px);
+}
+.mc-keys.is-float .mc-ib { border-radius: var(--r-pill); }

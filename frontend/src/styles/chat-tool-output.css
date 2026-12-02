@@ -1,0 +1,357 @@
+/* 代码框复制按钮：默认淡出，hover 代码框时浮现 */
+.cc-copy { opacity: 0; transition: opacity .15s ease; }
+:where(html[data-pointer="fine"]) .cc-codebox:hover .cc-copy, .cc-copy:focus { opacity: 1; }
+@media (pointer: coarse) { .cc-copy { opacity: .6; } }
+
+/* 对话气泡复制：靠近时间显示，桌面 hover 浮现，触屏常显。 */
+.cc-msg-copy {
+  opacity: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-dimmer);
+  padding: 0;
+  font: inherit;
+  cursor: pointer;
+}
+:where(html[data-pointer="fine"]) .cc-msg:hover .cc-msg-copy, .cc-msg-copy:focus { opacity: 1; color: var(--text-dim); }
+@media (pointer: coarse) { .cc-msg-copy { opacity: 1; } }
+
+/* ── 工具调用渲染（chat/tool-parts.tsx）────────────────────────────────────
+   一屏对话里工具调用占了大半，密度是第一位的：一行式不描框只留一条 2px 色条，
+   值得展开的才用卡片。字号统一 --fs-meta，行高压到 1.5，连着十几次调用也不散。 */
+.cc-toolrow {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  padding: 2px 0 2px var(--sp-2);
+  margin: 1px 0;
+  font-size: var(--fs-meta);
+  line-height: 1.6;
+}
+.cc-toolval {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-bright);
+}
+.cc-toolcopy {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  border: 0;
+  background: transparent;
+  color: var(--text-dimmer);
+  padding: 2px;
+  border-radius: var(--r-xs);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity .15s ease, color .15s ease;
+}
+:where(html[data-pointer="fine"]) .cc-toolrow:hover .cc-toolcopy,
+:where(html[data-pointer="fine"]) .cc-cmd:hover .cc-toolcopy,
+:where(html[data-pointer="fine"]) .cc-diff:hover .cc-toolcopy,
+:where(html[data-pointer="fine"]) .cc-err:hover .cc-toolcopy,
+.cc-toolcopy:focus-visible { opacity: 1; }
+:where(html[data-pointer="fine"]) .cc-toolcopy:hover { color: var(--text-bright); background: var(--list-hover); }
+@media (pointer: coarse) { .cc-toolcopy { opacity: .55; } }
+
+/* 跑着的工具：转圈，不是一枚静态徽标——静态徽标看不出还在动 */
+.cc-spin {
+  flex: 0 0 auto;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  border: 1.5px solid var(--border);
+  border-top-color: var(--accent);
+  animation: cc-spin 700ms linear infinite;
+}
+@keyframes cc-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .cc-spin { animation-duration: 2.4s; } }
+
+/* 命令行：一屏里最该一眼认出来的东西。
+   给它一条绿色左脊 + 终端色内底，跟一行式（细色条、无底）和卡片（有折叠头）
+   三者远看就分得开——密度做完之后，剩下的问题是「这三档长得太像」。 */
+.cc-cmd {
+  position: relative;
+  margin: var(--sp-2) 0;
+  border: 1px solid var(--border);
+  border-left: 2px solid var(--ok);
+  border-radius: var(--r-xs);
+  background: var(--bg-term);
+  overflow: hidden;
+  transition: border-color .15s ease, box-shadow .15s ease;
+}
+:where(html[data-pointer="fine"]) .cc-cmd:hover { border-color: color-mix(in srgb, var(--ok) 45%, var(--border)); }
+.cc-cmd.is-open { box-shadow: 0 1px 0 rgba(0, 0, 0, .18); }
+.cc-cmd-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  padding: 5px var(--sp-2) 5px 7px;
+  font-size: var(--fs-meta);
+  outline: none;
+}
+.cc-cmd-head.is-clickable { cursor: pointer; }
+:where(html[data-pointer="fine"]) .cc-cmd-head.is-clickable:hover { background: var(--list-hover); }
+.cc-cmd-head:focus-visible { box-shadow: inset 0 0 0 1px var(--accent-border); }
+/* 出错的那条：左脊转红，整块底色也带一点，不用再靠人去读文字 */
+.cc-cmd.is-err { border-left-color: var(--danger); background: color-mix(in srgb, var(--bg-term) 92%, var(--danger)); }
+:where(html[data-pointer="fine"]) .cc-cmd.is-err:hover { border-color: var(--danger-border); }
+.cc-cmd-chev {
+  flex: 0 0 auto;
+  display: inline-flex;
+  color: var(--text-dimmer);
+  transition: transform .15s ease;
+}
+.cc-cmd-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--text-bright);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cc-cmd-text.is-open { white-space: pre-wrap; overflow-wrap: anywhere; }
+/* 行数/「+N 行」这类量感：做成淡底小胶囊，跟命令正文（等宽亮色）拉开层次，
+   否则一串灰字挤在行尾会被读成命令的一部分 */
+.cc-cmd-lines {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: var(--r-pill);
+  background: var(--list-hover);
+  color: var(--text-dimmer);
+  font-size: var(--fs-micro);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.cc-cmd-desc {
+  padding: 0 var(--sp-2) 5px 29px;
+  color: var(--text-dimmer);
+  font-size: var(--fs-micro);
+  line-height: 1.5;
+}
+.cc-cmd-out {
+  margin: 0;
+  padding: var(--sp-2) var(--sp-2) var(--sp-2) 29px;
+  border-top: 1px solid var(--border-subtle);
+  background: color-mix(in srgb, var(--bg-base) 60%, transparent);
+  max-height: 320px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: var(--fs-meta);
+  line-height: 1.55;
+  color: var(--text-dim);
+}
+/* 输出与命令对齐到同一条竖线上（29 = chev 12 + gap 8 + $ 约 9），
+   读起来是「这条命令 → 它的输出」，不是两块并排的东西 */
+
+/* 可折叠卡片 */
+.cc-toolcard { margin: 1px 0; padding-left: var(--sp-2); }
+.cc-toolcard-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  padding: 2px 0;
+  font-size: var(--fs-meta);
+  line-height: 1.6;
+  cursor: pointer;
+  outline: none;
+}
+:where(html[data-pointer="fine"]) .cc-toolcard-head:hover { background: var(--list-hover); }
+/* 标题变成文件链接之后，展开/收起收在左半边这颗（箭头 + 图标 + 工具名）。
+   它不是 linked 时禁用并让出 tab 焦点——那时整行本身就是按钮。 */
+.cc-toolcard-toggle {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  padding: 0;
+  cursor: pointer;
+}
+.cc-toolcard-toggle:disabled { cursor: inherit; }
+.cc-toolcard-toggle:focus-visible { outline: 1px solid var(--accent-border); outline-offset: 2px; border-radius: var(--r-xs); }
+.cc-toolcard-head:focus-visible { box-shadow: inset 0 0 0 1px var(--accent-border); }
+.cc-toolcard-body { padding: var(--sp-1) 0 var(--sp-2) 20px; }
+.cc-toolraw {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  color: var(--text-dim);
+  font-size: var(--fs-micro);
+  cursor: pointer;
+}
+.cc-toolraw-body {
+  margin: var(--sp-1) 0 0;
+  padding: var(--sp-2);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-xs);
+  background: var(--bg-base);
+  max-height: 260px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: var(--fs-meta);
+  color: var(--text-dim);
+}
+
+/* 行对齐 diff */
+.cc-diff { border: 1px solid var(--border); border-radius: var(--r-xs); overflow: hidden; background: var(--bg-base); }
+.cc-diff-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  padding: var(--sp-1) var(--sp-2);
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-container);
+  font-size: var(--fs-micro);
+}
+.cc-diff-path {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: var(--text-dim);
+}
+.cc-diff-stat { flex: 0 0 auto; font-variant-numeric: tabular-nums; }
+.cc-diff-badge { flex: 0 0 auto; padding: 1px 6px; border-radius: var(--r-pill); }
+.cc-diff-body {
+  max-height: 360px;
+  overflow: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: var(--fs-meta);
+  line-height: 1.55;
+}
+.cc-diff-line { display: flex; min-width: 0; }
+.cc-diff-num {
+  flex: 0 0 auto;
+  width: 40px;
+  padding-right: var(--sp-1);
+  text-align: right;
+  user-select: none;
+  color: var(--text-dimmer);
+  font-variant-numeric: tabular-nums;
+}
+.cc-diff-sign { flex: 0 0 auto; width: 14px; text-align: center; user-select: none; }
+.cc-diff-text { flex: 1 1 auto; min-width: 0; padding-right: var(--sp-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* 搜索结果文件列表 */
+.cc-filelist {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-xs);
+  background: var(--bg-base);
+  max-height: 260px;
+  overflow: auto;
+}
+.cc-filelist-row {
+  padding: 2px var(--sp-2);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: var(--fs-meta);
+  color: var(--text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cc-filelist-row.is-link { display: block; width: 100%; text-align: left; border: 0; background: transparent; cursor: pointer; }
+:where(html[data-pointer="fine"]) .cc-filelist-row:hover { background: var(--list-hover); color: var(--text-bright); }
+:where(html[data-pointer="fine"]) .cc-filelist-row.is-link:hover { color: var(--accent); }
+
+/* 可点路径：文件面板接得住才画成链接（接不住时 PathLink 渲染成普通文字） */
+.cc-pathlink { border: 0; background: transparent; padding: 0; text-align: left; color: var(--accent); cursor: pointer; }
+:where(html[data-pointer="fine"]) .cc-pathlink:hover { text-decoration: underline; }
+.cc-pathlink:focus-visible { outline: 1px solid var(--accent-border); outline-offset: 1px; border-radius: 2px; }
+
+/* ── 运行组（chat/ToolRun.tsx，设计 16）───────────────────────────────────
+   连着五条 Bash 曾经是五张独立描边卡：每张 8px 外边距 + 1px 描边 + 终端底 + 一行描述，
+   手机上 86px 一条，五条就是一整屏。收成一组之后外壳只剩一层：
+   一条左脊 + 一个组头，组内每条只是一行——**密度不靠改每个工具，靠这里统一收敛**。 */
+.cc-run {
+  margin: var(--sp-2) 0;
+  border-left: 2px solid var(--border);
+  border-radius: 0 var(--r-xs) var(--r-xs) 0;
+  background: color-mix(in srgb, var(--bg-container) 55%, transparent);
+}
+.cc-run-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  padding: 4px var(--sp-2) 4px 7px;
+  font-size: var(--fs-meta);
+  cursor: pointer;
+  outline: none;
+}
+:where(html[data-pointer="fine"]) .cc-run-head:hover { background: var(--list-hover); }
+.cc-run-head:focus-visible { box-shadow: inset 0 0 0 1px var(--accent-border); }
+.cc-run-ico { flex: 0 0 auto; display: flex; }
+.cc-run-name { flex: 0 0 auto; color: var(--text-dim); }
+.cc-run-cnt {
+  flex: 0 0 auto;
+  padding: 0 6px;
+  border-radius: var(--r-pill);
+  background: var(--list-hover);
+  color: var(--text-dim);
+  font-size: var(--fs-micro);
+  font-variant-numeric: tabular-nums;
+}
+/* 让位顺序：desc 先走，其次组头这条「最后一条」，命令本身永远不让（设计 16 §9） */
+.cc-run-last {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-dimmer);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+.cc-run-slot {
+  flex: 0 0 auto;
+  color: var(--text-dimmer);
+  font-size: var(--fs-micro);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.cc-run-body { border-top: 1px solid var(--border-subtle); }
+.cc-run-hunk { color: var(--text-dimmer); font-size: var(--fs-micro); padding: 2px 0; }
+
+/* 组内的密度收敛：每条不再自带外壳，行与行之间只留一条极淡的分隔线 */
+.cc-run-body .cc-cmd.is-dense {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.cc-run-body .cc-cmd.is-dense.is-err { background: var(--danger-soft); box-shadow: inset 2px 0 0 var(--danger); }
+.cc-run-body > * + * .cc-cmd.is-dense,
+.cc-run-body > * + * > .cc-toolcard,
+.cc-run-body > * + * > .cc-toolrow { border-top: 1px solid color-mix(in srgb, var(--border-subtle) 55%, transparent); }
+/* 输出块自己带终端底：底色属于**输出**，不属于命令 */
+.cc-run-body .cc-cmd-out { background: var(--bg-term); }
+.cc-cmd-desc-inline {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 34%;
+  color: var(--text-dimmer);
+  font-size: var(--fs-micro);
+}
+/* 手机档：行尾描述让位给命令本身（设计 16 §9 的适配表） */
+html[data-size="compact"] .cc-cmd-desc-inline { display: none; }
+html[data-size="compact"] .cc-run-slot { width: auto; }
+@media (min-width: 900px) { .cc-run-slot { min-width: 46px; } }

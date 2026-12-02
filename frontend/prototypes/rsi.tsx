@@ -9,7 +9,7 @@ import RsiRunResults from './rsi-run-results'
 import { initialResultsView } from './rsi-run-history'
 import type { WorkflowArtifact, WorkflowStage } from './rsi-workflow'
 import '../src/index.css'
-import '../src/mobile-material.css'
+import '../src/styles/mobile-material.css'
 import './rsi.css'
 
 // Preference writes stay inside the isolated prototype.

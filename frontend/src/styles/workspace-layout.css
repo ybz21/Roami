@@ -1,0 +1,357 @@
+/* ── 机器徽记（多机）───────────────────────────────────────────────
+   机器身份看形状（方章里的字），状态看颜色（点）。机器**不发色**：色板已经排到
+   第五支（蜂群紫），再给每台机器一支，一枚标签上就会同时挂机器色/状态色/蜂群色。
+   单个汉字撑得起整格，两个拉丁字母才要缩——所以字号跟着内容走。 */
+.tt-nodemark {
+  display: inline-grid; place-items: center; flex: 0 0 auto;
+  width: 20px; height: 20px; border-radius: var(--r-xs);
+  border: 1px solid var(--border); background: var(--bg-elevated);
+  font: 600 9px/1 var(--mono); color: var(--text-dim); letter-spacing: .02em;
+  white-space: nowrap; overflow: hidden;
+}
+.tt-nodemark[data-cjk] { font: 600 12px/1 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; }
+.tt-nodemark.sm { width: 16px; height: 16px; border-radius: 5px; font-size: 8px; }
+.tt-nodemark.sm[data-cjk] { font-size: 10px; }
+.tt-nodemark.lg { width: 28px; height: 28px; font-size: 12px; }
+.tt-nodemark.lg[data-cjk] { font-size: 17px; }
+.tt-nodemark.cur { color: var(--accent); border-color: var(--accent-border); background: var(--accent-soft); }
+.tt-nodemark.off { color: var(--text-dimmer); border-style: dashed; background: transparent; }
+/* 机器切换器：摆在底部这一组的第一位。底下几样都是「上下文与账户」，
+   而它是其中作用域最大的一个——切它，上面整列页面看的都换一台机器。 */
+/* 切机器这一枚是**导航行**，不是一张卡片：它上面是项目树、下面是「设置 / 收起」，
+   一色扁平的行里夹一枚带底、比别人矮 4px、左右缩进也不一样的方框，看着就是没对齐。
+   现在跟 .tt-nav-item 同高（38）、同缩进（10）、同图标槽（11px gap）、同 hover 底。 */
+.tt-nav-node {
+  position: relative; display: flex; align-items: center; gap: 11px; width: 100%;
+  min-height: 38px; padding: 0 10px; margin-bottom: 4px;
+  border: 0; border-radius: var(--r-sm); background: none; color: var(--text-dim);
+  font-size: var(--fs-body); text-align: left;
+}
+.tt-nav-node .av { flex: 0 0 auto; display: grid; place-items: center; }
+.tt-nav-node .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-bright); }
+.tt-nav-node .nd { flex: 0 0 auto; width: 7px; height: 7px; border-radius: 50%; }
+.tt-nav-node .dots { flex: 0 0 auto; display: grid; place-items: center; color: var(--text-dimmer); }
+:where(html[data-pointer="fine"]) .tt-nav-node:hover { background: var(--list-hover); color: var(--text-bright); }
+/* 轨态：只剩方章，状态点叠在右下角（外描底色免得糊在方章边上） */
+.tt-nav.rail .tt-nav-node { width: 36px; justify-content: center; padding: 0; margin: 0 auto 4px; }
+.tt-nav.rail .tt-nav-node .nd { position: absolute; right: 1px; bottom: 1px; box-shadow: 0 0 0 2px var(--bg-base); }
+/* 它和下面的设置/账户是一组，但作用域不同：给一条分隔线把它单独拎出来 */
+.tt-nav-node { margin-bottom: 6px; padding-bottom: 6px; }
+.tt-nav-foot .tt-nav-node { border-bottom: 1px solid var(--border-subtle); border-radius: var(--r-sm); }
+
+/* 选中态：3px 左强调线 + 中性淡底。整块高亮会把注意力从内容上夺走（14 §4.4）；
+   底色也不该带色相——深底上 14% 的蓝糊成一块脏 navy，而「就是这一条」那条线已经说清了。 */
+.tt-nav-item.on { background: var(--sel-bg); color: var(--text-bright); }
+.tt-nav-item.on::before {
+  content: ""; position: absolute; left: 0; top: 50%; transform: translateY(-50%);
+  width: 3px; height: 20px; border-radius: 0 3px 3px 0; background: var(--accent);
+}
+/* 终端是开关不是页面：给底色，但不给「当前在哪一页」的那条强调线 */
+.tt-nav-item.toggle.on::before { display: none; }
+/* 轨态不给底色：一块淡蓝垫在裸图标下面不读作「选中」，读作图标下压了张灰卡片。
+   选中于是只剩两件事——图标点亮成 accent、栏最左边一条 accent 线。 */
+.tt-nav.rail .tt-nav-item.on { background: none; color: var(--accent); }
+.tt-nav.rail .tt-nav-item.on::before { height: 18px; }
+/* 普通计数用蓝色，避免待收尾数量被读成警告。 */
+.tt-nav-item .bd {
+  margin-left: auto; flex: 0 0 auto; min-width: 20px; height: 20px; padding: 0 6px;
+  display: grid; place-items: center; border-radius: var(--r-pill);
+  background: var(--accent-soft); color: var(--accent);
+  font: 600 var(--fs-micro)/1 ui-monospace, monospace;
+}
+.tt-nav-item .bd.blue { background: var(--accent-soft); color: var(--accent); }
+/* 轨态 badge 缩成右上角一枚点大小的角标，不挤图标 */
+.tt-nav.rail .tt-nav-item .bd {
+  position: absolute; top: 3px; right: 6px; margin: 0; min-width: 15px; height: 15px;
+  padding: 0 3px; font-size: 9.5px;
+}
+
+/* 粗指针：视觉仍是 36 高，命中区用伪元素补到 44——直接把行画高会把这一列拉长一截 */
+html[data-pointer="coarse"] .tt-nav-item::after {
+  content: ""; position: absolute; left: 0; right: 0; top: 50%;
+  transform: translateY(-50%); height: 44px;
+}
+
+.tt-nav-foot { display: flex; flex-direction: column; gap: 4px; padding-top: 8px; border-top: 1px solid var(--border-subtle); }
+
+/* ── 侧栏搜索行（22 设计 §3.5）：顶栏 Command Center 撤了，⌘K 的可见入口回到品牌下面 ──
+   实底 + 32 高的假输入框：与底同色只描一圈边的话没人看得出这里能搜（有人用了半年不知道有 ⌘K） */
+/* 搜索这一行是**导航行**，不是输入框：它下面紧跟着「项目 / 文件 / 浏览器…」一列扁平的行，
+   中间夹一枚带边框、带填充底的方框，读起来像另一个控件掉进了导航里（实测第一眼就是它最扎眼）。
+   现在跟 .tt-nav-item 同一副长相：同高、同图标槽、同 hover 底，只有右端多一枚 ⌘K 标。 */
+.tt-nav-search {
+  display: flex; align-items: center; gap: 11px; width: 100%; min-height: 38px;
+  margin: 0 0 var(--sp-1); padding: 0 10px;
+  border: 0; border-radius: var(--r-sm);
+  background: none; color: var(--text-dim); font-size: var(--fs-body);
+  text-align: left; cursor: pointer; transition: background .14s, color .14s;
+}
+:where(html[data-pointer="fine"]) .tt-nav-search:hover { background: var(--list-hover); color: var(--text-bright); }
+.tt-nav-search .ph { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tt-nav-search kbd {
+  flex: 0 0 auto; padding: 1px 5px; border: 1px solid var(--border); border-radius: 5px;
+  background: var(--bg-base); color: var(--text-dim); font-size: var(--fs-micro); font-family: var(--mono);
+}
+.tt-nav.rail .tt-nav-search { justify-content: center; width: 36px; margin: 0 auto var(--sp-2); padding: 0; border-radius: var(--r-xs); }
+
+.tt-filebrowser-title { display: flex; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-2); }
+
+/* ── 右栏三面板（22 设计 §3.4）：活动条 + 作用域头 + 文件 / Git / Worktree ── */
+.tt-ins { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
+.tt-ins-acts { display: flex; align-items: center; gap: 2px; height: 40px; padding: 0 8px; border-bottom: 1px solid var(--border-subtle); flex: 0 0 auto; }
+.tt-ins-act {
+  position: relative; width: 32px; height: 32px; display: grid; place-items: center;
+  border: 0; border-radius: var(--r-xs); background: none; color: var(--text-dim); cursor: pointer;
+}
+:where(html[data-pointer="fine"]) .tt-ins-act:hover { background: var(--list-hover); color: var(--text-bright); }
+.tt-ins-act.on { color: var(--text-bright); }
+.tt-ins-act.on::after { content: ""; position: absolute; left: 8px; right: 8px; bottom: -4px; height: 2px; border-radius: 2px; background: var(--accent); }
+html[data-pointer="coarse"] .tt-ins-act { width: 44px; height: 40px; }
+.tt-ins-scope { display: flex; flex-direction: column; gap: var(--sp-1); padding: var(--sp-2) var(--sp-3); flex: 0 0 auto; font-size: var(--fs-sm); font-weight: 600; color: var(--text-bright); min-width: 0; }
+.tt-ins-scope .nm { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tt-ins-branch-row { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; color: var(--accent); }
+.tt-ins-branch { flex: 1; min-width: 0; }
+.tt-ins-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-dimmer); font-size: var(--fs-meta); font-weight: 400; }
+html[data-pointer="coarse"] .tt-ins-branch, html[data-pointer="coarse"] .tt-ins-branch .ant-select-selector { min-height: 44px; }
+.tt-ins-body { flex: 1; min-height: 0; min-width: 0; flex-direction: column; }
+/* 内容搜索：输入框 + 按文件分组的命中行 */
+.tt-csearch { display: flex; flex-direction: column; flex: 1; min-height: 0; padding: 0 10px 10px; }
+.tt-csearch-note { padding: 6px 4px; color: var(--text-dimmer); font-size: var(--fs-meta); }
+.tt-csearch-file { margin-bottom: 6px; }
+.tt-csearch-fname {
+  display: flex; align-items: center; gap: 6px; width: 100%; height: 26px; padding: 0 4px;
+  border: 0; border-radius: var(--r-xs); background: none; color: var(--text-bright); font-size: var(--fs-sm); text-align: left; cursor: pointer;
+}
+.tt-csearch-fname .fi { display: inline-flex; transform: scale(.72); margin: -2px; }
+.tt-csearch-fname .nm { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tt-csearch-fname .dir { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-dimmer); font-size: var(--fs-micro); }
+.tt-csearch-fname .cnt { flex: 0 0 auto; color: var(--text-dimmer); font: var(--fs-micro) var(--mono); }
+.tt-csearch-line {
+  display: flex; align-items: center; gap: var(--sp-2); width: 100%; height: 24px; padding: 0 4px 0 24px;
+  border: 0; border-radius: 4px; background: none; color: var(--text-dim); font: var(--fs-meta)/1 var(--mono); text-align: left; cursor: pointer; overflow: hidden; white-space: nowrap;
+}
+.tt-csearch-line .no { flex: 0 0 auto; width: 32px; text-align: right; color: var(--text-dimmer); }
+.tt-csearch-line .tx { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+:where(html[data-pointer="fine"]) .tt-csearch-fname:hover, :where(html[data-pointer="fine"]) .tt-csearch-line:hover { background: var(--list-hover); color: var(--text-bright); }
+html[data-pointer="coarse"] .tt-csearch-line, html[data-pointer="coarse"] .tt-csearch-fname { height: 44px; }
+
+/* ── 项目树（22 设计 §3.2）：项目 → 任务 → 会话，塞在导航组下面原来空着的那段 ──
+   树里每一行就是侧栏那枚 .tt-nav-item：高、图标槽、hover、选中态、计数徽标全是它的；
+   这里只加缩进和图标槽里放的东西。不另起一套长相。 */
+.tt-nav-list.has-tree { flex: 0 0 auto; overflow: visible; }
+.tt-nav-tree {
+  flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden;
+  margin: 10px -8px 0; padding: 10px 8px 8px; border-top: 1px solid var(--border-subtle);
+}
+.tt-tree-head { display: flex; align-items: center; gap: var(--sp-1); padding: 0 2px 8px 2px; }
+/* 搜索：实底 + 32 高的假输入框，点了开 ⌘K 面板。与底同色只描一圈边的话没人看得出这里能搜 */
+.tt-tree-head .gl { flex: 1; padding-left: 10px; color: var(--text-dimmer); font-size: var(--fs-micro); font-weight: 700; letter-spacing: .1em; }
+.tt-tree-head .tt-act { color: var(--text-dimmer); }
+/* 项目标保持中性，让颜色只承担状态含义。 */
+.tt-tree-row .av { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font: 700 var(--fs-micro)/1 var(--mono); color: var(--text-dim); background: var(--sel-bg); }
+.tt-tree-proj + .tt-tree-proj { margin-top: 4px; }
+.tt-tree-proj.loose { margin-top: 10px; }
+.tt-tree-proj .gl { padding: 0 10px; margin-bottom: var(--sp-1); color: var(--text-dimmer); font-size: var(--fs-micro); font-weight: 700; letter-spacing: .1em; }
+/* 箭头钉右端：没有计数徽标时也不能跟在名字后面 */
+.tt-tree-row .chev { flex: 0 0 auto; margin-left: auto; display: grid; place-items: center; color: var(--text-dimmer); transition: transform .15s; }
+.tt-tree-row .bd + .chev { margin-left: 0; }
+.tt-tree-row.closed .chev { transform: rotate(-90deg); }
+/* 会话行尾显示各自状态。 */
+.tt-tree .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--text-dimmer); }
+.tt-tree .dot.run { background: var(--ok); box-shadow: 0 0 0 3px var(--ok-soft); }
+.tt-tree .dot.wait { background: var(--warn); box-shadow: 0 0 0 3px var(--warn-soft); }
+.tt-tree .dot.sleep { background: var(--text-dim); box-shadow: 0 0 0 3px var(--sel-bg); }
+/* 项目下只画会话；层级只来自派生关系。 */
+.tt-tree-roots { margin: var(--sp-1) var(--sp-2) var(--sp-1) var(--sp-3); }
+.tt-tree .tt-tree-row.on { background: var(--sel-bg); color: var(--text-bright); }
+/* 项目行右端的 […] [+]：一直看得见（淡），悬停亮 */
+.tt-tree-row.proj .act { flex: 0 0 auto; width: 20px; height: 20px; display: grid; place-items: center; border-radius: var(--r-xs); color: var(--text-dimmer); }
+.tt-tree-row.proj .nm + .act, .tt-tree-row.proj .bd + .act { margin-left: auto; }
+.tt-tree-row.proj .act ~ .act, .tt-tree-row.proj .act ~ .chev { margin-left: 0; }
+:where(html[data-pointer="fine"]) .tt-tree-row.proj .act:hover { background: var(--accent-soft); color: var(--accent); }
+/* 树的滚动条：细一档，只在鼠标进树时露出来 */
+.tt-nav-tree { scrollbar-gutter: stable; scrollbar-color: transparent transparent; }
+.tt-nav-tree::-webkit-scrollbar { width: 6px; }
+.tt-nav-tree::-webkit-scrollbar-thumb { background: transparent; border: 0; }
+:where(html[data-pointer="fine"]) .tt-nav-tree:hover { scrollbar-color: var(--scroll-thumb) transparent; }
+:where(html[data-pointer="fine"]) .tt-nav-tree:hover::-webkit-scrollbar-thumb { background: var(--scroll-thumb); }
+.tt-tree-children { margin-left: var(--sp-3); padding-left: var(--sp-2); border-left: 1px solid var(--border-subtle); }
+html[data-pointer="coarse"] .tt-tree .tt-tree-row { min-height: var(--tap); }
+/* 头行右端的分支状态图标（Orca 卡片右上角那枚）：颜色说状态，悬停看分支和数字 */
+.wtst { flex: 0 0 auto; width: 18px; height: 18px; display: inline-grid; place-items: center; border-radius: var(--r-xs); color: var(--text-dimmer); }
+.tt-tree-row .wtst { margin-left: auto; width: 20px; height: 20px; }
+.tt-tree-row .bd + .wtst { margin-left: 0; }
+.wtst.ok { color: var(--ok); } .wtst.warn { color: var(--warn); } .wtst.accent { color: var(--accent); }
+.wtst.btn { cursor: pointer; }
+:where(html[data-pointer="fine"]) .wtst.btn:hover { background: var(--list-hover); }
+/* 分支的 PR 卡（Orca 那张）：编号 + 去远端 / 标题 / 状态与检查两枚 pill / 分支与数字 */
+.tt-pr-pop .ant-popover-inner { padding: 0; }
+.tt-pr-card { width: 320px; padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 8px; }
+.tt-pr-card .hd { display: flex; align-items: center; gap: 6px; }
+.tt-pr-card .hd .ic { display: inline-flex; color: var(--text-dim); }
+.tt-pr-card .hd b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: var(--fs-sm); }
+.tt-pr-card .ttl { font-size: var(--fs-sm); font-weight: 600; color: var(--text-bright); line-height: 1.45; }
+.tt-pr-card .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.tt-pr-card .dim { color: var(--text-dimmer); font-size: var(--fs-meta); display: flex; align-items: center; gap: 6px; }
+.tt-pr-card .dim.mono { font-family: var(--mono); font-size: var(--fs-micro); }
+.tt-pill.sm { height: 22px; padding: 0 8px; font-size: var(--fs-micro); }
+.tt-pill.sm.ok { color: var(--ok); border-color: var(--ok-border); background: var(--ok-soft); }
+.tt-pill.sm.accent { color: var(--accent); border-color: var(--accent-border); background: var(--accent-soft); }
+.tt-pill.sm.danger { color: var(--danger); border-color: var(--danger-border); background: var(--danger-soft); }
+.tt-pill.sm.warn { color: var(--warn); border-color: var(--warn-border); background: var(--warn-soft); }
+.tt-pill.sm.dim { color: var(--text-dim); }
+/* 父子会话使用相同的信息层级。 */
+.tt-tree-sessions .tt-tree-row { padding-left: var(--sp-3); padding-right: var(--sp-2); min-height: var(--row-compact); border-radius: var(--r-xs); margin: 0; width: 100%; gap: var(--sp-2); }
+.tt-tree-sessions .tt-tree-row .nm { flex: 1 1 auto; }
+.tt-tree-sessions .tt-tree-row .nm { color: var(--text-dim); font-size: var(--fs-sm); font-weight: 400; }
+.tt-tree-swarm .ic { color: var(--swarm); }
+/* 休眠会话（重启带走、点开即在原目录重开）：整行淡一档 */
+.tt-tree-row.dormant .ic, .tt-tree-row.dormant .nm { opacity: .55; }
+.tt-tree-sessions .tt-tree-row.on .nm { color: var(--text-bright); }
+:where(html[data-pointer="fine"]) .tt-tree-sessions .tt-tree-row:hover .nm { color: var(--text-bright); }
+/* 行尾时间在会话行和单会话任务卡头行都出现：不许收缩、不许折行——名字一长「刚刚」会被挤成竖排两个字 */
+.tt-tree-row .tm { flex: 0 0 auto; white-space: nowrap; margin-left: 0; color: var(--text-dimmer); font: 400 var(--fs-meta)/1 var(--mono); }
+.tt-tree-sessions .tt-tree-row .nm + .dot { margin-left: 0; }
+/* 会话行末尾的状态点（只在运行 / 等你时有） */
+.tt-tree-row .nm + .dot { flex: 0 0 auto; margin-left: auto; }
+.tt-tree-empty { padding: 4px 12px 8px; color: var(--text-dimmer); font-size: var(--fs-meta); }
+
+/* ── 文件标签与路径条（22 设计 §3.3）── */
+.tt-tab-file .tt-tab-fi { display: inline-flex; transform: scale(.72); margin: -2px; }
+.tt-tab-file .tt-tab-nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tt-tab-file.prev .tt-tab-nm { font-style: italic; }
+.tt-tab-dirty { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--text-bright); }
+.tt-pathbar .crumbs { display: flex; align-items: center; gap: 2px; min-width: 0; overflow: hidden; white-space: nowrap; font-family: var(--mono); font-size: var(--fs-meta); color: var(--text-dim); padding-left: 6px; }
+.tt-pathbar .crumbs > span { display: inline-flex; align-items: center; }
+.tt-pathbar .crumbs .sep { color: var(--text-dimmer); margin: 0 4px; }
+.tt-pathbar .crumbs .leaf { color: var(--text-bright); }
+.tt-pathbar-empty { height: 100%; display: grid; place-items: center; color: var(--text-dimmer); font-size: var(--fs-sm); padding: var(--sp-4); text-align: center; }
+
+/* ── 标签条右端「新建 ▾」与任务空态（22 设计 §3.3）── */
+.tt-tabs-end { display: flex; align-items: center; gap: var(--sp-1); flex: 0 0 auto; padding: 0 6px; border-left: 1px solid var(--border-subtle); }
+.tt-solo-shell {
+  position: fixed; inset: 0; display: flex; flex-direction: column;
+  overflow: hidden; background: var(--bg-base);
+}
+.tt-solo-workspace {
+  position: relative; flex: 1; min-height: 0; min-width: 0;
+  display: flex; overflow: clip; background: var(--bg-base);
+}
+.tt-solo-main {
+  flex: 1 1 auto; min-width: 0; min-height: 0;
+  display: flex; flex-direction: column; background: var(--bg-term);
+}
+.tt-solo-brand {
+  position: relative; flex: 0 0 auto;
+  display: inline-flex; align-items: center; gap: var(--sp-2);
+  height: 100%; padding: 0 var(--sp-3);
+  border-right: 1px solid var(--border-subtle);
+  color: var(--text-bright); text-decoration: none;
+  transition: background .12s;
+}
+.tt-solo-brand img { flex: 0 0 auto; }
+.tt-solo-brand .wd {
+  font-size: var(--fs-body); font-weight: 800; letter-spacing: .5px; line-height: 1.15;
+  background: var(--brand-grad); -webkit-background-clip: text; background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+:where(html[data-pointer="fine"]) .tt-solo-brand:hover { background: var(--list-hover); }
+.tt-solo-brand:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+html[data-pointer="coarse"] .tt-solo-brand::after {
+  content: ''; position: absolute; inset: calc((var(--tap) - var(--topbar-h)) / -2) 0;
+}
+.tt-tabs-empty {
+  position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: var(--sp-1); color: var(--text-dim); font-size: var(--fs-body);
+}
+.tt-tabs-empty small { color: var(--text-dimmer); font-size: var(--fs-meta); }
+
+/* antd 菜单项里的图标：我们传的是 24×24 的线性 SVG，antd 只有在用它自家 Icon 组件时
+   才套 .ant-dropdown-menu-item-icon 那个带 margin 的槽——我们的 svg 是裸的，于是图标
+   紧贴着字（「⊘切换权限模式」）。给菜单项一个 gap，图标和文案都不用各自改。 */
+.ant-dropdown-menu-item, .ant-dropdown-menu-submenu-title { gap: 8px; }
+
+/* ── ⌘K 搜索面板（shell/CommandPalette.tsx）── */
+.tt-palette {
+  position: fixed; left: 50%; top: 88px; transform: translateX(-50%); z-index: var(--z-sheet);
+  width: min(620px, calc(100vw - 32px)); max-height: 66vh;
+  display: flex; flex-direction: column; overflow: hidden;
+  border: 1px solid var(--border); border-radius: var(--r-card);
+  background: var(--bg-elevated); box-shadow: var(--elevated-shadow);
+}
+/* 窄屏：顶到接近满屏——手机上 88px 的上边距会把本就不多的可见行数再砍掉两行 */
+html[data-size="compact"] .tt-palette {
+  top: var(--sp-3); width: calc(100vw - 2 * var(--sp-3)); max-height: 78vh;
+}
+.tt-palette-head {
+  display: flex; align-items: center; gap: var(--sp-3);
+  height: 52px; padding: 0 var(--sp-4);
+  border-bottom: 1px solid var(--border-subtle); color: var(--text-dim);
+}
+.tt-palette-head input {
+  flex: 1; min-width: 0; border: 0; outline: 0; background: transparent;
+  color: var(--text-bright); font-size: var(--fs-body);
+}
+.tt-palette-head kbd { color: var(--text-dimmer); font-size: var(--fs-micro); }
+.tt-palette-spin {
+  flex: 0 0 auto; width: 12px; height: 12px; border-radius: 50%;
+  border: 2px solid var(--border); border-top-color: var(--accent);
+  animation: tt-palette-spin .7s linear infinite;
+}
+@keyframes tt-palette-spin { to { transform: rotate(360deg); } }
+.tt-palette-list { flex: 1; min-height: 0; overflow-y: auto; padding: var(--sp-2); }
+.tt-palette-empty { padding: 18px 10px; color: var(--text-dim); font-size: var(--fs-sm); }
+.tt-palette-note { padding: var(--sp-2) 10px; color: var(--text-dimmer); font-size: var(--fs-micro); }
+.tt-palette-group {
+  padding: 10px var(--sp-2) var(--sp-1);
+  color: var(--text-dimmer); font-size: var(--fs-micro); font-weight: 700; letter-spacing: .1em;
+}
+.tt-palette-row {
+  width: 100%; min-height: 40px; padding: 6px 9px;
+  display: flex; align-items: center; gap: 10px; text-align: left;
+  border: 0; border-radius: var(--r-sm); background: transparent;
+  color: var(--text-bright); cursor: pointer;
+}
+.tt-palette-row.on { background: var(--sel-bg); }
+.tt-palette-row .ic { flex: 0 0 18px; display: grid; place-items: center; color: var(--text-dim); }
+.tt-palette-row.on .ic { color: var(--accent); }
+.tt-palette-row .tx { min-width: 0; flex: 1; }
+.tt-palette-row .t1 {
+  display: block; font-size: var(--fs-sm);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+/* 命中的字符加粗上色：结果里不标出「为什么它匹配」，用户只能靠猜 */
+.tt-palette-row .t1 b { color: var(--accent); font-weight: 700; }
+.tt-palette-row .t2 {
+  display: block; margin-top: 1px; color: var(--text-dim); font-size: var(--fs-micro);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.tt-palette-row .tag {
+  flex: 0 0 auto; padding: 1px 7px; border-radius: var(--r-pill);
+  background: var(--accent-soft); color: var(--accent); font-size: var(--fs-micro);
+}
+.tt-palette-row .go { flex: 0 0 auto; display: flex; color: var(--text-dimmer); }
+.tt-palette-foot {
+  display: flex; align-items: center; gap: var(--sp-3);
+  padding: var(--sp-2) var(--sp-3);
+  border-top: 1px solid var(--border-subtle); background: var(--bg-container);
+}
+.tt-palette-foot button {
+  display: inline-flex; align-items: center; gap: var(--sp-2);
+  min-height: 26px; padding: 3px 9px;
+  border: 1px solid var(--border); border-radius: var(--r-xs);
+  background: var(--bg-elevated); color: var(--text-dim);
+  font-size: var(--fs-micro); cursor: pointer;
+  max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+:where(html[data-pointer="fine"]) .tt-palette-foot button:hover:not(:disabled) { border-color: var(--accent-border); color: var(--accent); }
+.tt-palette-foot button:disabled { opacity: .5; cursor: default; }
+.tt-palette-foot kbd { color: var(--text-dimmer); }
+.tt-palette-foot .hint { margin-left: auto; color: var(--text-dimmer); font-size: var(--fs-micro); }
+
+/* ── Canvas 容器查询（14 §5.3 / §5.4）──
+   概览的列数、活动侧轨要跟「Canvas 实际有多宽」走，不跟 viewport 走：终端开合只
+   改 Canvas，1920 开着 768 的 Dock 时可用宽只有 920，此时还按 viewport 排三列必挤。
+   只给声明要用的页面开（data-cq="on"）：container-type 会让元素成为 fixed 后代的
+   包含块，全局打开会把 Git 面板 / 浮动文件抽屉这些「视口级」浮层挪进 Canvas 里。 */
+.tt-canvas[data-cq='on'] { container: canvas / inline-size; }

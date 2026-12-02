@@ -25,7 +25,7 @@ const section = agents.slice(sectionStart, agents.indexOf('</section>', sectionS
 const product = section.slice(section.indexOf('<h2 id="memory-browsing-product"'), section.indexOf('<h2 id="memory-browsing-stories"')).replace(/<div id="memory-browsing-prototype">[\s\S]*?<\/div>/, '')
 const stories = section.slice(section.indexOf('<h2 id="memory-browsing-stories"'), section.indexOf('<h2 id="memory-browsing-technical"'))
 const technical = section.slice(section.indexOf('<h2 id="memory-browsing-technical"'), section.lastIndexOf('</section>'))
-const baseCss = await readFile(path.join(frontend, 'src/index.css'), 'utf8')
+const baseCss = await readFile(path.join(frontend, 'src/styles/tokens.css'), 'utf8')
 const tokenStart = baseCss.indexOf(':root {')
 const tokens = baseCss.slice(tokenStart, baseCss.indexOf('\n}', tokenStart) + 2)
 const serialized = JSON.stringify(prototype).replace(/</g, '\\u003c')
