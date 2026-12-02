@@ -14,13 +14,13 @@ from pptx.chart.data import CategoryChartData
 from pptx.enum.chart import XL_CHART_TYPE
 from pptx.util import Inches
 
-from roami_agent.improvement.evaluation.benchmarks.stock_tasks import (
+from roami_agent.server.configuration import Settings
+from roami_rsi.evaluation.benchmarks.stock_tasks import (
     PRESENTATION_CHECK,
     grade_stock,
 )
-from roami_agent.improvement.evaluation.execution.containers import ContainerExecutor
-from roami_agent.improvement.evaluation.execution.stock_environment import OUTPUTS
-from roami_agent.server.configuration import Settings
+from roami_rsi.evaluation.execution.containers import ContainerExecutor
+from roami_rsi.evaluation.execution.stock_environment import OUTPUTS
 
 
 def picture():

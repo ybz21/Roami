@@ -28,7 +28,7 @@ def register_swarm_project_tools(registry, swarms, *, main, status):
         info = await main(binding, args["swarmId"])
         if info["archived"]:
             raise DomainError("SWARM_ARCHIVED", 409)
-        from roami_agent.storage.swarm_repository import changed, group
+        from roami_agent.storage.okr_facade import changed, group
 
         workspace = await swarm_memory.project_context(swarms, binding["owner"], args["swarmId"])
         if (

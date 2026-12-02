@@ -9,12 +9,12 @@ from test_improvement_workflow import setup
 from test_model_proxy import EVENTS, consume, proxy_for
 
 from roami_agent.app import configured_provider
-from roami_agent.improvement.integrations.codex_proxy import CodexProxy
-from roami_agent.improvement.integrations.measurements import EpisodeBudget
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.model_routes import settings_with_route
 from roami_agent.providers.model_proxy import model_accounting
 from roami_agent.server.configuration import Settings
+from roami_rsi.integrations.codex_proxy import CodexProxy
+from roami_rsi.integrations.measurements import EpisodeBudget
 
 
 @pytest.fixture
@@ -177,7 +177,7 @@ async def test_overview_reuses_a_stable_daily_summary_until_usage_changes(store)
 
 @pytest.mark.parametrize("code", ["MODEL_PROXY_DAILY_LIMIT", "MODEL_PROXY_USAGE_UNKNOWN"])
 async def test_error_text_alone_cannot_claim_an_unsent_free_request(code):
-    from roami_agent.improvement.integrations.measurements import MeteredModel
+    from roami_rsi.integrations.measurements import MeteredModel
 
     class Uncertain:
         model = "uncertain-fixture"
@@ -195,7 +195,7 @@ async def test_error_text_alone_cannot_claim_an_unsent_free_request(code):
 async def test_retry_admission_rejection_preserves_the_first_unknown_request(store):
     from test_model_proxy import provider
 
-    from roami_agent.improvement.integrations.measurements import MeteredModel
+    from roami_rsi.integrations.measurements import MeteredModel
 
     proxy, _ = proxy_for(store, limit=1)
     calls = []
@@ -226,7 +226,7 @@ async def test_retry_admission_rejection_preserves_the_first_unknown_request(sto
 
 @pytest.mark.parametrize("prices", [False, True])
 async def test_shared_daily_admission_allows_known_zero_cost_without_token_usage(store, prices):
-    from roami_agent.improvement.integrations.measurements import MeteredModel
+    from roami_rsi.integrations.measurements import MeteredModel
 
     proxy, _ = proxy_for(store, limit=1, prices=prices)
     calls = []

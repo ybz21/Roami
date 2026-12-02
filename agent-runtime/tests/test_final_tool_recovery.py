@@ -145,9 +145,9 @@ async def test_ordinary_main_and_worker_requests_do_not_inherit_selection(store)
 
 
 async def test_required_selection_survives_real_private_bridge_without_route_changes(tmp_path):
-    from roami_agent.improvement.integrations.model_gateway import ModelGateway
     from roami_agent.protocol.model_tool_selection import select_final_reply
     from roami_agent.providers.model_bridge_transport import PrivateModelBridgeTransport
+    from roami_rsi.integrations.model_gateway import ModelGateway
 
     requests = []
 
@@ -179,7 +179,7 @@ async def test_required_selection_survives_real_private_bridge_without_route_cha
 
 
 async def test_bridge_rejects_unavailable_or_non_main_forced_tools_before_model_call(tmp_path):
-    from roami_agent.improvement.integrations.model_gateway import ModelGateway
+    from roami_rsi.integrations.model_gateway import ModelGateway
 
     class NeverCalled:
         async def stream(self, messages, tools):
@@ -269,9 +269,9 @@ async def test_unavailable_required_reply_is_rejected_without_http():
 async def test_old_actor_cannot_claim_final_submission_recovery(monkeypatch):
     import pytest
 
-    from roami_agent.improvement.evaluation.execution import containers
     from roami_agent.protocol.errors import DomainError
     from roami_agent.server.configuration import Settings
+    from roami_rsi.evaluation.execution import containers
 
     label = "1"
 

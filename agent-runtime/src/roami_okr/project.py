@@ -4,8 +4,7 @@ import json
 
 from roami_agent.protocol.errors import DomainError, public_error_code
 from roami_agent.protocol.serialization import encoded
-from roami_agent.storage.database import row
-from roami_agent.storage.transcript_repository import owned
+from roami_agent.storage.okr_facade import owned, row
 from roami_agent.tools.process import execute
 
 PROJECT_CONTEXT_VIEW = {"type": "string", "enum": ["full", "revision"]}

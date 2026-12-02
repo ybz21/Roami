@@ -5,8 +5,7 @@ from pydantic import Field
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.http import Payload
 from roami_agent.server.http import Owner
-from roami_agent.storage.swarm_daily_goal import date_slot, queue
-from roami_agent.storage.swarm_delegations import current_delegation
+from roami_agent.storage.okr_facade import current_delegation, date_slot, queue
 
 
 class DailyGoalWake(Payload):

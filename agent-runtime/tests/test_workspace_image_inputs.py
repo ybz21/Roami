@@ -14,7 +14,6 @@ from test_resource_leases import controller
 
 from roami_agent.app import Runtime
 from roami_agent.context.vision_inputs import VisionInputs
-from roami_agent.improvement.evaluation.execution.executors import ProtocolFixtureModel
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import identity, now_ms
 from roami_agent.protocol.models import ModelEvent
@@ -22,6 +21,7 @@ from roami_agent.server.configuration import Settings
 from roami_agent.storage.context_admission import assert_context_admitted
 from roami_agent.storage.database import row
 from roami_agent.storage.transcript_repository import message
+from roami_rsi.evaluation.execution.executors import ProtocolFixtureModel
 
 
 @pytest.fixture

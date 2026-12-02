@@ -9,11 +9,11 @@ from test_native_main import fixture_binding, stopped
 from test_runtime import until
 from test_swarm_provider_generations import prepared
 
+from roami_agent.app import create_app
 from roami_agent.executors.targets import TargetDirectory
 from roami_agent.protocol.errors import DomainError
 from roami_agent.storage.database import row
 from roami_agent.storage.migrations import schema_file
-from roami_okr.http import create_app
 from roami_okr.intake import wake_project
 from roami_okr.main import open_main
 from roami_okr.main_execution import main_binding

@@ -7,11 +7,11 @@ import pytest
 from test_improvement_artifact_daily_policy import configured_settings
 from test_improvement_artifact_review import pack, profile, rating
 
-from roami_agent.improvement.domain.contracts import DIMENSIONS, digest
-from roami_agent.improvement.evaluation.artifact_review import calibrate_artifacts
-from roami_agent.improvement.evaluation.execution.executors import ProtocolFixtureModel
 from roami_agent.protocol.errors import DomainError
 from roami_agent.server.configuration import Settings
+from roami_rsi.domain.contracts import DIMENSIONS, digest
+from roami_rsi.evaluation.artifact_review import calibrate_artifacts
+from roami_rsi.evaluation.execution.executors import ProtocolFixtureModel
 
 
 def references(tmp_path):

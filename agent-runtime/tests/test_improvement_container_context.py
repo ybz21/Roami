@@ -7,14 +7,14 @@ import pytest
 
 from roami_agent.app import Runtime
 from roami_agent.context.token_estimate import request_context
-from roami_agent.improvement.evaluation.execution import containers
-from roami_agent.improvement.evaluation.execution.container_agent import container_settings
-from roami_agent.improvement.evaluation.execution.executors import NativeFilesExecutor
-from roami_agent.improvement.evaluation.protocol_suite import protocol_suite
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.models import ModelEvent
 from roami_agent.server.configuration import Settings
 from roami_agent.storage.database import row
+from roami_rsi.evaluation.execution import containers
+from roami_rsi.evaluation.execution.container_agent import container_settings
+from roami_rsi.evaluation.execution.executors import NativeFilesExecutor
+from roami_rsi.evaluation.protocol_suite import protocol_suite
 
 
 def configured():
@@ -91,8 +91,8 @@ async def test_configured_role_windows_reach_the_container_without_connection_ma
 def test_context_policy_changes_cannot_reuse_the_old_model_fingerprint(field, value):
     host = configured()
     assert (
-        NativeFilesExecutor(host).model_hash
-        != NativeFilesExecutor(replace(host, **{field: value})).model_hash
+        NativeFilesExecutor(host, runtime_factory=Runtime).model_hash
+        != NativeFilesExecutor(replace(host, **{field: value}), runtime_factory=Runtime).model_hash
     )
     assert (
         containers.ContainerExecutor(host, shared_daily_limit=True).model_hash
@@ -173,7 +173,7 @@ async def test_saved_container_capacity_queues_compaction_after_real_turn_usage(
     ],
 )
 def test_shared_context_metadata_is_required_and_bounded(raw):
-    from roami_agent.improvement.evaluation.execution.container_context import model_context
+    from roami_rsi.evaluation.execution.container_context import model_context
 
     raw = {**model_context(configured()), **raw} if raw else raw
     with pytest.raises(DomainError, match="RSI_CONTAINER_MODEL_CONTEXT_INVALID"):

@@ -5,12 +5,11 @@ import pytest
 from test_improvement_control import suite_file
 from test_improvement_workflow import make_suite
 
-from roami_agent.app import Runtime
-from roami_agent.improvement.presentation.experiment_preview import preview
-from roami_agent.improvement.service import ImprovementStatus
+from roami_agent.app import Runtime, create_app
 from roami_agent.protocol.errors import DomainError
 from roami_agent.server.configuration import Settings
-from roami_agent.server.http import create_app
+from roami_rsi.presentation.experiment_preview import preview
+from roami_rsi.service import ImprovementStatus
 
 
 def test_preview_checks_setup_without_requiring_an_independent_token_budget(tmp_path):

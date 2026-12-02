@@ -6,9 +6,9 @@ from pathlib import Path
 
 import pytest
 
-from roami_agent.improvement.workflows.candidate_checks import CodePairExecutor
 from roami_agent.protocol.errors import DomainError
 from roami_agent.server.configuration import Settings
+from roami_rsi.workflows.candidate_checks import CodePairExecutor
 
 
 @pytest.mark.parametrize(

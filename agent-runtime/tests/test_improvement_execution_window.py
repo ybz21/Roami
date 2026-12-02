@@ -6,11 +6,12 @@ from pathlib import Path
 
 import pytest
 
+from roami_agent.app import Runtime
 from roami_agent.context.execution_timing import execution_timing
-from roami_agent.improvement.evaluation.execution.executors import NativeFilesExecutor
-from roami_agent.improvement.evaluation.protocol_suite import protocol_suite
 from roami_agent.protocol.models import ModelEvent
 from roami_agent.server.configuration import Settings
+from roami_rsi.evaluation.execution.executors import NativeFilesExecutor
+from roami_rsi.evaluation.protocol_suite import protocol_suite
 
 
 async def test_original_evaluator_window_reaches_model_without_changing_saved_routes(tmp_path):
@@ -33,7 +34,9 @@ async def test_original_evaluator_window_reaches_model_without_changing_saved_ro
     case = protocol_suite()["cases"][0]
     case["limits"]["seconds"] = 37
     original_case = json.loads(json.dumps(case))
-    await NativeFilesExecutor(settings, provider_factory=factory).run(case, {}, tmp_path)
+    await NativeFilesExecutor(settings, provider_factory=factory, runtime_factory=Runtime).run(
+        case, {}, tmp_path
+    )
     timing_messages = [
         m["content"]
         for messages in messages_seen

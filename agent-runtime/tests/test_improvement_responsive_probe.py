@@ -5,9 +5,9 @@ import os
 
 import pytest
 
-from roami_agent.improvement.evaluation.authored_grading import RESPONSIVE_PROBE
-from roami_agent.improvement.evaluation.execution.containers import ContainerExecutor
 from roami_agent.server.configuration import Settings
+from roami_rsi.evaluation.authored_grading import RESPONSIVE_PROBE
+from roami_rsi.evaluation.execution.containers import ContainerExecutor
 
 
 @pytest.mark.asyncio

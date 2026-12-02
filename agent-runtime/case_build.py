@@ -43,5 +43,5 @@ class CaseBuildHook(BuildHookInterface):
             cases = root.parent / "cases"
         if not cases.is_dir():
             raise FileNotFoundError("Canonical cases/ directory is required for runtime packaging")
-        destination = "roami_agent/improvement/cases" if self.target_name == "wheel" else "cases"
+        destination = "roami_rsi/cases" if self.target_name == "wheel" else "cases"
         build_data["force_include"][str(cases)] = destination

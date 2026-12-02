@@ -7,20 +7,20 @@ from pathlib import Path
 import pytest
 from test_improvement_artifact_review import certificate, fixture_settings, pack, profile, rating
 
-from roami_agent.improvement.domain.contracts import DIMENSIONS
-from roami_agent.improvement.domain.reference_authority import (
+from roami_agent.protocol.errors import DomainError
+from roami_rsi.domain.contracts import DIMENSIONS
+from roami_rsi.domain.reference_authority import (
     AUTHORIZED_AI,
     HUMAN_ONLY,
     reference_kind,
 )
-from roami_agent.improvement.evaluation.artifact_review import (
+from roami_rsi.evaluation.artifact_review import (
     ArtifactReviewer,
     calibrate_artifacts,
     validate_calibration,
 )
-from roami_agent.improvement.evaluation.artifact_review_receipts import review_summary
-from roami_agent.improvement.evaluation.execution.executors import ProtocolFixtureModel
-from roami_agent.protocol.errors import DomainError
+from roami_rsi.evaluation.artifact_review_receipts import review_summary
+from roami_rsi.evaluation.execution.executors import ProtocolFixtureModel
 
 DATA = json.loads(
     Path(__file__).with_name("fixtures").joinpath("reference-authority.json").read_text()

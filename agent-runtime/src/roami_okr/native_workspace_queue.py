@@ -1,6 +1,6 @@
 """Resolve persisted project Main directories for the scheduler's directory guards."""
 
-from roami_agent.storage.database import row, rows
+from roami_agent.storage.okr_facade import row, rows
 
 
 def native_turn_binding(db, turn_id):

@@ -3,12 +3,12 @@
 import pytest
 from test_local_go_gateway import gateway_fixture
 
-from roami_agent.improvement.integrations.measurements import EpisodeBudget, MeteredModel
-from roami_agent.improvement.integrations.request_model import RequestBudgetModel
 from roami_agent.protocol.errors import ModelAdmissionRejected
 from roami_agent.protocol.models import ModelEvent
 from roami_agent.providers.factory import configured_provider
 from roami_agent.server.configuration import Settings
+from roami_rsi.integrations.measurements import EpisodeBudget, MeteredModel
+from roami_rsi.integrations.request_model import RequestBudgetModel
 
 
 @pytest.mark.parametrize("shared", [False, True])

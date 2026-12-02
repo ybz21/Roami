@@ -9,13 +9,13 @@ import pytest
 from test_improvement_codex_roles import codex_events
 from test_improvement_workflow import setup
 
-from roami_agent.improvement.domain.codex_result import completed_result
-from roami_agent.improvement.workflows.behavior_observer import observe_cycle, prefetch_reviews
-from roami_agent.improvement.workflows.research_worker import ResearchWorker
-from roami_agent.improvement.workflows.review_report import build_review_report, compose_issue
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.models import ModelEvent
 from roami_agent.server.configuration import Settings
+from roami_rsi.domain.codex_result import completed_result
+from roami_rsi.workflows.behavior_observer import observe_cycle, prefetch_reviews
+from roami_rsi.workflows.research_worker import ResearchWorker
+from roami_rsi.workflows.review_report import build_review_report, compose_issue
 
 FIXTURE = json.loads((Path(__file__).parent / "fixtures/model-result-shapes.json").read_text())
 VALUES = FIXTURE["invalid_objects"]
@@ -25,7 +25,7 @@ def paid_json(monkeypatch, value):
     async def respond(*args, **kwargs):
         return {"text": json.dumps(value)}
 
-    monkeypatch.setattr("roami_agent.improvement.workflows.behavior_observer.model_json", respond)
+    monkeypatch.setattr("roami_rsi.workflows.behavior_observer.model_json", respond)
 
 
 @pytest.mark.parametrize("value", VALUES)
@@ -50,7 +50,7 @@ async def test_batch_review_rejects_nonobject_paid_response(monkeypatch, value):
 async def test_issue_plan_rejects_nonobject_paid_response(monkeypatch, tmp_path, value):
     paid_json(monkeypatch, value)
     monkeypatch.setattr(
-        "roami_agent.improvement.integrations.github_client.publication_profile",
+        "roami_rsi.integrations.github_client.publication_profile",
         lambda *args: {"repository": "fixture/repository"},
     )
     workflow = SimpleNamespace(

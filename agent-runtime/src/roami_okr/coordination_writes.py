@@ -7,7 +7,7 @@ from copy import deepcopy
 
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.serialization import encoded
-from roami_agent.storage.database import rows
+from roami_agent.storage.okr_facade import rows
 from roami_okr.connector_batch_receipts import CONNECTOR_BATCH_REVISION_CONFLICT
 
 

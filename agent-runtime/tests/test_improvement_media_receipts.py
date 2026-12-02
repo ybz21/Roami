@@ -9,13 +9,13 @@ import sys
 import pytest
 from test_improvement_media import wav
 
-from roami_agent.improvement.domain.contracts import digest
-from roami_agent.improvement.evaluation.benchmarks.media_tasks import PROGRAM, grade_media
-from roami_agent.improvement.evaluation.native_judgment import native_judgment
-from roami_agent.improvement.evaluation.trial_evidence import trial_summary
-from roami_agent.improvement.integrations.artifact_files import materialize
-from roami_agent.improvement.presentation.run_results import results_view
-from roami_agent.improvement.workflows.pipeline_reports import store_evaluation_summary
+from roami_rsi.domain.contracts import digest
+from roami_rsi.evaluation.benchmarks.media_tasks import PROGRAM, grade_media
+from roami_rsi.evaluation.native_judgment import native_judgment
+from roami_rsi.evaluation.trial_evidence import trial_summary
+from roami_rsi.integrations.artifact_files import materialize
+from roami_rsi.presentation.run_results import results_view
+from roami_rsi.workflows.pipeline_reports import store_evaluation_summary
 
 
 def payload(body, *, status=0):

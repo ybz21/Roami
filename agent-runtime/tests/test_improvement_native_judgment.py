@@ -5,15 +5,15 @@ import json
 import pytest
 from test_improvement_pipeline import setup_run
 
-from roami_agent.improvement.evaluation.native_judgment import native_judgment, report_judgments
-from roami_agent.improvement.evaluation.trial_evidence import trial_summary
-from roami_agent.improvement.presentation.run_results import results_view
-from roami_agent.improvement.workflows.pipeline_reports import (
+from roami_agent.protocol.errors import DomainError
+from roami_rsi.evaluation.native_judgment import native_judgment, report_judgments
+from roami_rsi.evaluation.trial_evidence import trial_summary
+from roami_rsi.presentation.run_results import results_view
+from roami_rsi.workflows.pipeline_reports import (
     PipelineReportWorker,
     public_issue_body,
     store_evaluation_summary,
 )
-from roami_agent.protocol.errors import DomainError
 
 
 def grade(**extra):
@@ -84,7 +84,7 @@ async def test_codex_review_receives_native_values_instead_of_only_failed_boolea
             response = {"priorities": [{"id": i["id"], "priority": "P2"} for i in value]}
         return {"text": json.dumps(response), "metrics": {"tokens": 1}}
 
-    monkeypatch.setattr("roami_agent.improvement.workflows.pipeline_reports.codex_json", codex)
+    monkeypatch.setattr("roami_rsi.workflows.pipeline_reports.codex_json", codex)
     await PipelineReportWorker(service).execute(records.claim_report())
     assert calls == ["review", "issue"]
     assert records.get("local", run_id)["state"] == "completed"

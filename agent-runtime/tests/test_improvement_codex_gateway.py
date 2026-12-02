@@ -8,18 +8,18 @@ from dataclasses import replace
 import httpx
 import pytest
 
-from roami_agent.improvement.domain.codex_result import completed_result
-from roami_agent.improvement.integrations.codex_cli import run_codex
-from roami_agent.improvement.integrations.codex_gateway import (
+from roami_agent.protocol.errors import DomainError
+from roami_agent.protocol.models import ModelEvent
+from roami_agent.server.configuration import Settings
+from roami_rsi.domain.codex_result import completed_result
+from roami_rsi.integrations.codex_cli import run_codex
+from roami_rsi.integrations.codex_gateway import (
     CodexGatewayPlan,
     CodexTextGateway,
     gateway_plan,
     gateway_route,
 )
-from roami_agent.improvement.integrations.codex_responses import text_messages
-from roami_agent.protocol.errors import DomainError
-from roami_agent.protocol.models import ModelEvent
-from roami_agent.server.configuration import Settings
+from roami_rsi.integrations.codex_responses import text_messages
 
 
 def settings():

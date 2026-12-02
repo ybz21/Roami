@@ -4,12 +4,12 @@ import json
 
 import pytest
 
-from roami_agent.improvement.evaluation.behavior_review import review_cycle, review_trial
-from roami_agent.improvement.evaluation.contracts import freeze_suite
-from roami_agent.improvement.integrations.artifact_files import private_json
-from roami_agent.improvement.persistence.ledger import Ledger
-from roami_agent.improvement.workflows.cycle import run_cycle
 from roami_agent.protocol.errors import DomainError
+from roami_rsi.evaluation.behavior_review import review_cycle, review_trial
+from roami_rsi.evaluation.contracts import freeze_suite
+from roami_rsi.integrations.artifact_files import private_json
+from roami_rsi.persistence.ledger import Ledger
+from roami_rsi.workflows.cycle import run_cycle
 
 
 class RegressionExecutor:
@@ -221,7 +221,7 @@ def test_review_includes_failure_costs_unknown_usage_and_paired_regressions(tmp_
 async def test_external_worker_log_limit_preserves_bounded_output_and_does_not_hang(tmp_path):
     import sys
 
-    from roami_agent.improvement.evaluation.execution.executors import ExternalExecutor
+    from roami_rsi.evaluation.execution.executors import ExternalExecutor
 
     program = tmp_path / "noisy.py"
     program.write_text("import sys\nsys.stdout.write('x' * 5000000)\nsys.stdout.flush()\n")

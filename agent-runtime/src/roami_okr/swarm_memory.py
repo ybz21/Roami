@@ -5,9 +5,7 @@ import re
 
 from roami_agent.protocol.errors import DomainError, public_error_code
 from roami_agent.protocol.serialization import encoded
-from roami_agent.storage.swarm_memory import digest
-from roami_agent.storage.swarm_repository import changed, group
-from roami_agent.storage.swarm_scopes import require_scope
+from roami_agent.storage.okr_facade import changed, digest, group, require_scope
 from roami_agent.tools.process import execute
 
 

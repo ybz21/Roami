@@ -381,8 +381,8 @@ async def test_cancellation_retains_known_usage_and_releases_preemption_marker(s
 
 @pytest.mark.parametrize("label", [None, "", "0", "1", "2", "3", "4", "5", "6"])
 async def test_container_requires_actual_review_support_before_model_execution(monkeypatch, label):
-    from roami_agent.improvement.evaluation.execution import containers
     from roami_agent.server.configuration import Settings
+    from roami_rsi.evaluation.execution import containers
 
     async def docker(*args, **kwargs):
         assert args[:2] == ("image", "inspect")

@@ -11,14 +11,14 @@ import httpx
 import pytest
 from PIL import Image
 
-from roami_agent.improvement.evaluation.case_catalog import case_resource
-from roami_agent.improvement.evaluation.execution import containers
-from roami_agent.improvement.evaluation.protocol_suite import protocol_suite
-from roami_agent.improvement.evaluation.trial_evidence import trial_summary
-from roami_agent.improvement.integrations.model_gateway import ModelGateway
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.models import ModelEvent
 from roami_agent.server.configuration import Settings
+from roami_rsi.evaluation.case_catalog import case_resource
+from roami_rsi.evaluation.execution import containers
+from roami_rsi.evaluation.protocol_suite import protocol_suite
+from roami_rsi.evaluation.trial_evidence import trial_summary
+from roami_rsi.integrations.model_gateway import ModelGateway
 
 
 async def test_supported_image_reaches_provider_without_changing_messages(tmp_path):

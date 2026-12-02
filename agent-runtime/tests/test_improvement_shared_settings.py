@@ -6,9 +6,8 @@ import httpx
 import pytest
 from test_improvement_control import suite_file
 
-from roami_agent.app import Runtime
-from roami_agent.improvement.service import ImprovementStatus
-from roami_agent.server.http import create_app
+from roami_agent.app import Runtime, create_app
+from roami_rsi.service import ImprovementStatus
 
 
 class Model:

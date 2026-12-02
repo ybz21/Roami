@@ -6,13 +6,14 @@ from pathlib import Path
 
 import pytest
 
-from roami_agent.improvement.evaluation.execution.executors import (
-    NativeFilesExecutor,
-    ProtocolFixtureModel,
-)
+from roami_agent.app import Runtime
 from roami_agent.protocol.models import ModelEvent
 from roami_agent.server.configuration import Settings
 from roami_agent.tools.command_families import COMMANDS
+from roami_rsi.evaluation.execution.executors import (
+    NativeFilesExecutor,
+    ProtocolFixtureModel,
+)
 
 CONTROLS = json.loads(
     (
@@ -33,7 +34,9 @@ def test_execution_permissions_have_distinct_cache_identities(container_construc
     settings = Settings()
     profiles = [(p["allow_shell"], p["allow_tasks"]) for p in CONTROLS["profiles"]]
     hashes = [
-        NativeFilesExecutor(settings, allow_shell=shell, allow_tasks=tasks).model_hash
+        NativeFilesExecutor(
+            settings, allow_shell=shell, allow_tasks=tasks, runtime_factory=Runtime
+        ).model_hash
         for shell, tasks in profiles
     ]
     assert len(set(hashes)) == len(profiles)
@@ -195,6 +198,7 @@ async def test_native_user_followup_reuses_the_task_and_workspace(tmp_path, cont
         provider_factory=lambda settings, role: (
             main if role == "main" else worker if role == "worker" else ProtocolFixtureModel()
         ),
+        runtime_factory=Runtime,
     )
     root = tmp_path / "run"
     root.mkdir()

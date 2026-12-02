@@ -236,9 +236,9 @@ async def test_actual_runtime_persists_transport_failure_evidence(store):
 
 @pytest.mark.parametrize("code", ["MODEL_TRANSPORT_FAILED", "MODEL_RETRY_DEADLINE"])
 async def test_private_relay_keeps_safe_failure_facts_and_terminal_code(tmp_path, code):
-    from roami_agent.improvement.integrations.model_gateway import ModelGateway
     from roami_agent.protocol.models import ModelEvent
     from roami_agent.providers.model_bridge_transport import PrivateModelBridgeTransport
+    from roami_rsi.integrations.model_gateway import ModelGateway
 
     class Provider:
         async def stream(self, messages, tools):
@@ -336,10 +336,10 @@ async def test_actual_runtime_keeps_upstream_failure_through_private_relay(store
     from test_runtime import until
 
     from roami_agent.app import Runtime
-    from roami_agent.improvement.integrations.model_gateway import ModelGateway
     from roami_agent.providers.model_bridge_transport import PrivateModelBridgeTransport
     from roami_agent.server.configuration import Settings
     from roami_agent.storage.database import row
+    from roami_rsi.integrations.model_gateway import ModelGateway
 
     class Broken(httpx.AsyncByteStream):
         async def __aiter__(self):

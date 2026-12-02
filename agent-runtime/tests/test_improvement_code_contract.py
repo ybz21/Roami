@@ -4,13 +4,14 @@ import json
 
 import pytest
 
-from roami_agent.improvement.entrypoints.cli import execute
-from roami_agent.improvement.evaluation.code_contract import grade_code_contract
-from roami_agent.improvement.evaluation.contracts import agent_view, freeze_suite
-from roami_agent.improvement.evaluation.grading import judge_case
-from roami_agent.improvement.persistence.control import ImprovementControl
-from roami_agent.improvement.persistence.ledger import Ledger
+from roami_agent.app import Runtime
 from roami_agent.protocol.errors import DomainError
+from roami_rsi.entrypoints.cli import execute
+from roami_rsi.evaluation.code_contract import grade_code_contract
+from roami_rsi.evaluation.contracts import agent_view, freeze_suite
+from roami_rsi.evaluation.grading import judge_case
+from roami_rsi.persistence.control import ImprovementControl
+from roami_rsi.persistence.ledger import Ledger
 
 
 def private_case():
@@ -76,14 +77,16 @@ async def test_local_suite_registration_and_settings_cli(tmp_path):
     path.write_text(json.dumps(freeze_suite("private", [private_case()])))
     ledger = tmp_path / "ledger.sqlite3"
     summary = await execute(
-        SimpleNamespace(command="register-suite", ledger=ledger, owner="owner", source=path)
+        SimpleNamespace(command="register-suite", ledger=ledger, owner="owner", source=path),
+        runtime_factory=Runtime,
     )
     assert summary["count"] == 1 and summary["splits"] == {"holdout": 1}
     control = ImprovementControl(Ledger(ledger))
     settings = tmp_path / "settings.json"
     settings.write_text(json.dumps(control.preferences("owner")))
     result = await execute(
-        SimpleNamespace(command="evaluation-config", ledger=ledger, owner="owner", config=settings)
+        SimpleNamespace(command="evaluation-config", ledger=ledger, owner="owner", config=settings),
+        runtime_factory=Runtime,
     )
     assert not result["enabled"]
     assert control.catalog("other")["suites"] == []
@@ -92,7 +95,7 @@ async def test_local_suite_registration_and_settings_cli(tmp_path):
 async def test_native_only_evaluation_keeps_complex_routing_without_cli_discovery(store):
     from test_routing_policy import request, setup
 
-    from roami_agent.improvement.evaluation.execution.evaluation_tasks import NATIVE_TASK_REQUEST
+    from roami_rsi.evaluation.execution.evaluation_tasks import NATIVE_TASK_REQUEST
 
     runtime, targets, router, _, binding = await setup(store, user=NATIVE_TASK_REQUEST)
     try:

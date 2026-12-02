@@ -9,13 +9,13 @@ import pytest
 from test_improvement import case
 from test_improvement_media import wav
 
-from roami_agent.improvement.domain.contracts import digest
-from roami_agent.improvement.evaluation.execution import containers
-from roami_agent.improvement.evaluation.native_judgment import native_judgment, report_judgments
-from roami_agent.improvement.evaluation.trial_evidence import trial_summary
-from roami_agent.improvement.integrations.artifact_files import materialize
 from roami_agent.protocol.errors import DomainError
 from roami_agent.server.configuration import Settings
+from roami_rsi.domain.contracts import digest
+from roami_rsi.evaluation.execution import containers
+from roami_rsi.evaluation.native_judgment import native_judgment, report_judgments
+from roami_rsi.evaluation.trial_evidence import trial_summary
+from roami_rsi.integrations.artifact_files import materialize
 
 
 def stopped_executor(tmp_path, monkeypatch, *, failure=None, cleanup_failure=False):
@@ -39,7 +39,7 @@ def stopped_executor(tmp_path, monkeypatch, *, failure=None, cleanup_failure=Fal
 
     monkeypatch.setattr(containers, "docker_command", docker)
     monkeypatch.setattr(
-        "roami_agent.improvement.evaluation.benchmarks.slide_tasks.prepare_slides",
+        "roami_rsi.evaluation.benchmarks.slide_tasks.prepare_slides",
         lambda *args: None,
     )
     executor = containers.ContainerExecutor(Settings(), provider_factory=forbidden)

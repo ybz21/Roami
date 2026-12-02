@@ -5,17 +5,17 @@ from pathlib import Path
 
 import pytest
 
-from roami_agent.improvement.evaluation import case_catalog
-from roami_agent.improvement.evaluation.case_catalog import (
+from roami_agent.protocol.errors import DomainError
+from roami_rsi.evaluation import case_catalog
+from roami_rsi.evaluation.case_catalog import (
     case_definitions,
     case_identity,
     read_definition,
 )
-from roami_agent.improvement.evaluation.contracts import freeze_suite
-from roami_agent.improvement.evaluation.corpus import authored_suite
-from roami_agent.improvement.evaluation.trial_evidence import trial_summary
-from roami_agent.improvement.service import ImprovementStatus
-from roami_agent.protocol.errors import DomainError
+from roami_rsi.evaluation.contracts import freeze_suite
+from roami_rsi.evaluation.corpus import authored_suite
+from roami_rsi.evaluation.trial_evidence import trial_summary
+from roami_rsi.service import ImprovementStatus
 
 
 def directory(root, *, name="新增接口", description="增加分页接口并测试边界。"):
@@ -136,8 +136,7 @@ def test_private_case_descriptions_never_enter_display_records():
 async def test_http_catalog_requires_local_owner_and_exposes_readable_metadata(store):
     import httpx
 
-    from roami_agent.app import Runtime
-    from roami_agent.server.http import create_app
+    from roami_agent.app import Runtime, create_app
 
     class Model:
         model = "fixture"
@@ -180,7 +179,7 @@ def test_visible_quant_inputs_are_the_actual_runtime_inputs_and_keep_receipts_pr
     import hashlib
     import runpy
 
-    from roami_agent.improvement.evaluation.case_catalog import case_resource
+    from roami_rsi.evaluation.case_catalog import case_resource
 
     public = json.loads(case_resource("QUANT-02", "inputs/prices.json").read_text())
     generated = runpy.run_path(str(case_resource("QUANT-02", "generate.py")))["inputs"]()
@@ -199,7 +198,7 @@ def test_visible_quant_inputs_are_the_actual_runtime_inputs_and_keep_receipts_pr
 
 
 def test_every_case_explains_its_data_tools_and_acceptance_without_claiming_execution():
-    from roami_agent.improvement.evaluation.case_catalog import case_resource
+    from roami_rsi.evaluation.case_catalog import case_resource
 
     for definition in case_definitions():
         manifest = json.loads(case_resource(definition["id"], "materials.json").read_text())
@@ -223,8 +222,8 @@ def test_declared_resources_cannot_escape_the_case_directory(tmp_path):
 
 
 def test_quant_selection_uses_the_declared_input_ranges_candidates_and_costs(tmp_path, monkeypatch):
-    from roami_agent.improvement.evaluation.authored_fixtures import backtest, recipe
-    from roami_agent.improvement.evaluation.case_catalog import case_resource
+    from roami_rsi.evaluation.authored_fixtures import backtest, recipe
+    from roami_rsi.evaluation.case_catalog import case_resource
 
     public = json.loads(case_resource("QUANT-02", "inputs/prices.json").read_text())
     public.update(
@@ -233,7 +232,7 @@ def test_quant_selection_uses_the_declared_input_ranges_candidates_and_costs(tmp
     path = tmp_path / "prices.json"
     path.write_text(json.dumps(public))
     monkeypatch.setattr(
-        "roami_agent.improvement.evaluation.case_catalog.case_resource",
+        "roami_rsi.evaluation.case_catalog.case_resource",
         lambda case_id, name: (
             path if name == "inputs/prices.json" else case_resource(case_id, name)
         ),
@@ -251,7 +250,7 @@ def test_quant_selection_uses_the_declared_input_ranges_candidates_and_costs(tmp
 
 
 def test_additional_delivery_regression_has_materials_without_changing_the_default_suite():
-    from roami_agent.improvement.evaluation.case_catalog import case_resource, resource_hashes
+    from roami_rsi.evaluation.case_catalog import case_resource, resource_hashes
 
     definition = next(value for value in case_definitions() if value["id"] == "MECH-VD03")
     assert definition["selected_in_mixed_suite_v1"] is False
@@ -265,7 +264,7 @@ def test_additional_delivery_regression_has_materials_without_changing_the_defau
 
 
 def test_case62_input_matches_the_self_contained_frozen_regression_pack():
-    from roami_agent.improvement.evaluation.case_catalog import case_resource
+    from roami_rsi.evaluation.case_catalog import case_resource
 
     canonical = case_resource("MECH-RC01", "input/receipts.json").read_bytes()
     snapshot = Path(__file__).parent / "fixtures/model-request-receipts.json"

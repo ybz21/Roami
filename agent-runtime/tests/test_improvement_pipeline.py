@@ -4,13 +4,13 @@ from types import SimpleNamespace
 import pytest
 from test_improvement_control import suite_file
 
-from roami_agent.improvement.evaluation.trial_evidence import trial_summary
-from roami_agent.improvement.integrations.github_client import configure_publication
-from roami_agent.improvement.persistence.run_costs import RunCosts
-from roami_agent.improvement.service import ImprovementStatus
-from roami_agent.improvement.workflows.pipeline_reports import publish_run_issue
-from roami_agent.improvement.workflows.pipeline_runner import enqueue_diagnostic
 from roami_agent.protocol.errors import DomainError
+from roami_rsi.evaluation.trial_evidence import trial_summary
+from roami_rsi.integrations.github_client import configure_publication
+from roami_rsi.persistence.run_costs import RunCosts
+from roami_rsi.service import ImprovementStatus
+from roami_rsi.workflows.pipeline_reports import publish_run_issue
+from roami_rsi.workflows.pipeline_runner import enqueue_diagnostic
 
 
 def setup_run(tmp_path, key="one", case_ids=None):
@@ -168,8 +168,7 @@ def test_cancelled_evaluation_never_queues_paid_report(tmp_path):
 async def test_pipeline_http_is_owner_scoped_and_publication_requires_target(store):
     import httpx
 
-    from roami_agent.app import Runtime
-    from roami_agent.server.http import create_app
+    from roami_agent.app import Runtime, create_app
 
     runtime = Runtime(store, SimpleNamespace(model="fixture"), development_rsi=True)
     records = runtime.improvement.runs
@@ -243,8 +242,8 @@ def test_daily_artifact_admission_has_no_reservation_and_unknown_operations_do_n
 ):
     from types import SimpleNamespace
 
-    from roami_agent.improvement.evaluation.contracts import freeze_suite, load_suite
     from roami_agent.server.configuration import Settings
+    from roami_rsi.evaluation.contracts import freeze_suite, load_suite
 
     service = ImprovementStatus(tmp_path)
     service.ledger.shared_daily_limit = True
@@ -259,7 +258,7 @@ def test_daily_artifact_admission_has_no_reservation_and_unknown_operations_do_n
     prefs = service.control.preferences("local")
     service.control.save("local", {**prefs, "suite_id": "rated", "machine_ids": ["a"]})
     monkeypatch.setattr(
-        "roami_agent.improvement.evaluation.artifact_review.ArtifactReviewer.load",
+        "roami_rsi.evaluation.artifact_review.ArtifactReviewer.load",
         lambda *args, **kwargs: SimpleNamespace(
             content_hash="qualified-rater", profile={"max_tokens": 50000}
         ),
@@ -322,9 +321,9 @@ def test_unrelated_unknown_calibration_does_not_own_go_admission(tmp_path):
 async def test_unknown_artifact_usage_preserves_measurement_without_local_quota(
     tmp_path, monkeypatch
 ):
-    from roami_agent.improvement.evaluation.contracts import freeze_suite, load_suite
-    from roami_agent.improvement.workflows.pipeline_runner import execute_diagnostic
     from roami_agent.server.configuration import Settings
+    from roami_rsi.evaluation.contracts import freeze_suite, load_suite
+    from roami_rsi.workflows.pipeline_runner import execute_diagnostic
 
     service = ImprovementStatus(tmp_path)
     service.control.register_machine(
@@ -357,9 +356,7 @@ async def test_unknown_artifact_usage_preserves_measurement_without_local_quota(
                 "metrics": {"tokens": None, "artifact_review_tokens": None},
             }
 
-    monkeypatch.setattr(
-        "roami_agent.improvement.evaluation.execution.containers.ContainerExecutor", Executor
-    )
+    monkeypatch.setattr("roami_rsi.evaluation.execution.containers.ContainerExecutor", Executor)
     await execute_diagnostic(
         SimpleNamespace(settings=SimpleNamespace(current=Settings())),
         service,
@@ -391,14 +388,14 @@ async def test_unknown_generation_keeps_one_cause_and_a_free_summary(
 ):
     from functools import partial
 
-    from roami_agent.improvement.evaluation.contracts import freeze_suite, load_suite
-    from roami_agent.improvement.evaluation.execution.containers import ContainerExecutor
-    from roami_agent.improvement.workflows.codex_roles import codex_json
-    from roami_agent.improvement.workflows.pipeline_reports import PipelineReportWorker
-    from roami_agent.improvement.workflows.pipeline_runner import execute_diagnostic
     from roami_agent.protocol.errors import ModelAdmissionRejected
     from roami_agent.protocol.models import ModelEvent
     from roami_agent.server.configuration import Settings
+    from roami_rsi.evaluation.contracts import freeze_suite, load_suite
+    from roami_rsi.evaluation.execution.containers import ContainerExecutor
+    from roami_rsi.workflows.codex_roles import codex_json
+    from roami_rsi.workflows.pipeline_reports import PipelineReportWorker
+    from roami_rsi.workflows.pipeline_runner import execute_diagnostic
 
     service = ImprovementStatus(tmp_path)
     service.ledger.shared_daily_limit = rejection is not None
@@ -451,9 +448,7 @@ async def test_unknown_generation_keeps_one_cause_and_a_free_summary(
                 "metrics": self.shared_budget.metrics(),
             }
 
-    monkeypatch.setattr(
-        "roami_agent.improvement.evaluation.execution.containers.ContainerExecutor", Executor
-    )
+    monkeypatch.setattr("roami_rsi.evaluation.execution.containers.ContainerExecutor", Executor)
     receipt = enqueue_diagnostic(
         service, "local", {"request_key": "causal", "case_ids": [c["id"] for c in cases]}
     )
@@ -494,11 +489,11 @@ async def test_unknown_generation_keeps_one_cause_and_a_free_summary(
         pytest.fail("Unknown generation usage must block paid Codex before starting it")
 
     monkeypatch.setattr(
-        "roami_agent.improvement.workflows.codex_roles.codex_configuration",
+        "roami_rsi.workflows.codex_roles.codex_configuration",
         lambda: ({"model": "fixture"}, {}),
     )
     monkeypatch.setattr(
-        "roami_agent.improvement.workflows.pipeline_reports.codex_json",
+        "roami_rsi.workflows.pipeline_reports.codex_json",
         partial(codex_json, runner=forbidden),
     )
     if rejection:
@@ -536,7 +531,7 @@ def test_cascade_block_is_not_a_reproduction_of_an_older_issue(tmp_path):
 
 
 def test_quarantine_keeps_full_cost_unknown_and_cannot_replay(tmp_path):
-    from roami_agent.improvement.persistence.operation_accounting import quarantine_operation
+    from roami_rsi.persistence.operation_accounting import quarantine_operation
 
     service = ImprovementStatus(tmp_path)
     evidence = tmp_path / "receipt.json"
@@ -684,11 +679,11 @@ async def test_diagnostic_admission_evidence_matches_policy_and_keeps_model_outp
 ):
     from dataclasses import replace
 
-    from roami_agent.improvement.evaluation.execution.containers import ContainerExecutor
-    from roami_agent.improvement.workflows.pipeline_runner import execute_diagnostic
     from roami_agent.protocol.model_routes import settings_with_route
     from roami_agent.protocol.models import ModelEvent
     from roami_agent.server.configuration import Settings
+    from roami_rsi.evaluation.execution.containers import ContainerExecutor
+    from roami_rsi.workflows.pipeline_runner import execute_diagnostic
 
     service = ImprovementStatus(tmp_path)
     service.ledger.shared_daily_limit = shared
@@ -739,9 +734,7 @@ async def test_diagnostic_admission_evidence_matches_policy_and_keeps_model_outp
                 "metrics": self.shared_budget.metrics(),
             }
 
-    monkeypatch.setattr(
-        "roami_agent.improvement.evaluation.execution.containers.ContainerExecutor", Executor
-    )
+    monkeypatch.setattr("roami_rsi.evaluation.execution.containers.ContainerExecutor", Executor)
     run = enqueue_diagnostic(service, "local", {"request_key": "optional-cap", "case_ids": ["a"]})
     await execute_diagnostic(
         SimpleNamespace(settings=SimpleNamespace(current=settings)),
@@ -781,8 +774,8 @@ async def test_diagnostic_admission_evidence_matches_policy_and_keeps_model_outp
 async def test_diagnostic_archives_nested_unicode_and_long_output_names(
     tmp_path, monkeypatch, paths
 ):
-    from roami_agent.improvement.workflows.pipeline_runner import execute_diagnostic
     from roami_agent.server.configuration import Settings
+    from roami_rsi.workflows.pipeline_runner import execute_diagnostic
 
     service = ImprovementStatus(tmp_path)
     service.ledger.shared_daily_limit = True
@@ -811,9 +804,7 @@ async def test_diagnostic_archives_nested_unicode_and_long_output_names(
                 path.write_text(content)
             return {"grade": {"passed": True}, "metrics": {"tokens": 0}}
 
-    monkeypatch.setattr(
-        "roami_agent.improvement.evaluation.execution.containers.ContainerExecutor", Executor
-    )
+    monkeypatch.setattr("roami_rsi.evaluation.execution.containers.ContainerExecutor", Executor)
     run = enqueue_diagnostic(service, "local", {"request_key": "archive", "case_ids": ["a"]})
     await execute_diagnostic(
         SimpleNamespace(settings=SimpleNamespace(current=Settings())),

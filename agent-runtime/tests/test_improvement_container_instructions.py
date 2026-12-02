@@ -8,10 +8,10 @@ from test_improvement_container_context import captured_request, configured
 from test_runtime import ConversationModel
 
 from roami_agent.app import Runtime
-from roami_agent.improvement.evaluation.execution import containers
-from roami_agent.improvement.evaluation.execution.container_agent import container_settings
 from roami_agent.protocol.errors import DomainError
 from roami_agent.server.configuration import Settings
+from roami_rsi.evaluation.execution import containers
+from roami_rsi.evaluation.execution.container_agent import container_settings
 
 
 @pytest.mark.parametrize(

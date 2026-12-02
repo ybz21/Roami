@@ -6,21 +6,21 @@ import zipfile
 
 import pytest
 
-from roami_agent.improvement.domain.contracts import digest
-from roami_agent.improvement.evaluation.benchmarks.slide_tasks import (
+from roami_agent.protocol.errors import DomainError
+from roami_rsi.domain.contracts import digest
+from roami_rsi.evaluation.benchmarks.slide_tasks import (
     content_digest,
     grade_slides,
     package_parts,
     reference_delta,
 )
-from roami_agent.improvement.evaluation.contracts import freeze_suite, load_suite
-from roami_agent.improvement.evaluation.protocol_suite import protocol_suite
-from roami_agent.improvement.evaluation.trial_evidence import trial_summary
-from roami_agent.improvement.integrations.artifact_files import private_json
-from roami_agent.improvement.integrations.json_documents import load_json
-from roami_agent.improvement.persistence.control import ImprovementControl
-from roami_agent.improvement.persistence.ledger import Ledger
-from roami_agent.protocol.errors import DomainError
+from roami_rsi.evaluation.contracts import freeze_suite, load_suite
+from roami_rsi.evaluation.protocol_suite import protocol_suite
+from roami_rsi.evaluation.trial_evidence import trial_summary
+from roami_rsi.integrations.artifact_files import private_json
+from roami_rsi.integrations.json_documents import load_json
+from roami_rsi.persistence.control import ImprovementControl
+from roami_rsi.persistence.ledger import Ledger
 
 
 def package(parts):

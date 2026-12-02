@@ -6,12 +6,12 @@ from test_project_main_execution import setup_main
 from test_runtime import until
 from test_source_reply_review import ReviewModel
 
+from roami_agent.app import create_app
 from roami_agent.protocol.errors import DomainError
 from roami_agent.providers.gateway_model_directory import require_gateway_model
 from roami_agent.providers.live_model import LiveModel
 from roami_agent.replies.source_review import SourceReplyReview
 from roami_agent.storage.database import row
-from roami_okr.http import create_app
 from roami_okr.main_review_model import configure_review_model
 
 pytest_plugins = ["test_project_main_wakeup"]

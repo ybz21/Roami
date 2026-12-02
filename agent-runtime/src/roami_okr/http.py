@@ -4,13 +4,21 @@ from pydantic import Field
 
 from roami_agent.protocol.http import CreateConversation, Payload, SendMessage
 from roami_agent.server.http import Owner
-from roami_agent.server.http import create_app as create_agent_app
 from roami_okr.daily_routes import mount_daily_routes
 from roami_okr.execution_routes import mount_main_execution_routes
 from roami_okr.intake import submit, wake_project
 from roami_okr.main import open_main
-from roami_okr.message_content import OKR_MESSAGE_CONTENT
 from roami_okr.project import operation, registered_project
+
+PROJECT_STATUS_CAPABILITIES = {
+    "projectOkr": True,
+    "projectOkrMain": True,
+    "projectMainExecution": True,
+    "projectMainModelSelection": True,
+    "okrMessageContext": True,
+    "projectMainWake": True,
+    "projectGoalDailyWake": True,
+}
 
 
 class CreateProjectConversation(CreateConversation):
@@ -73,21 +81,3 @@ def mount_project_conversations(app, runtime):
                 runtime.chat, owner, cid, body.projectId, body.requestKey, body.text
             )
         }
-
-
-def create_app(runtime, *, manage_lifecycle=True):
-    runtime.db.message_content = OKR_MESSAGE_CONTENT
-    return create_agent_app(
-        runtime,
-        manage_lifecycle=manage_lifecycle,
-        mount_conversation_intake=mount_project_conversations,
-        status_capabilities={
-            "projectOkr": True,
-            "projectOkrMain": True,
-            "projectMainExecution": True,
-            "projectMainModelSelection": True,
-            "okrMessageContext": True,
-            "projectMainWake": True,
-            "projectGoalDailyWake": True,
-        },
-    )
