@@ -1,5 +1,6 @@
 .tt-terminal-host > .xterm {
   height: 100%;
+  background: var(--xterm-bg);
 }
 
 /* Fit uses whole rows. Keep the leftover space above the grid. */
@@ -7,4 +8,9 @@
 .tt-terminal-host .xterm-accessibility {
   display: grid;
   align-content: safe end;
+}
+
+/* Keep the viewport on the screen's grid track so keyboard transitions cannot clamp scrollback before xterm fits. */
+.tt-terminal-host > .xterm > .xterm-viewport {
+  grid-area: 1 / 1 / 2 / 2;
 }
