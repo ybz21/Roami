@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/ybz21/Roami/backend/worktree"
 	"github.com/ybz21/Roami/internal/sessionbackend"
+	"github.com/ybz21/Roami/internal/worktree"
 )
 
 func TestWorktreeMutationsRequireNativeSessionObservation(t *testing.T) {

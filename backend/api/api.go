@@ -13,16 +13,16 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/ybz21/Roami/backend/okr"
-	"github.com/ybz21/Roami/backend/project"
 	"github.com/ybz21/Roami/backend/race"
 	"github.com/ybz21/Roami/backend/search"
-	"github.com/ybz21/Roami/backend/worktree"
 	"github.com/ybz21/Roami/internal/agentproviders"
 	"github.com/ybz21/Roami/internal/cli"
 	"github.com/ybz21/Roami/internal/id"
 	"github.com/ybz21/Roami/internal/metadb"
+	"github.com/ybz21/Roami/internal/project"
 	"github.com/ybz21/Roami/internal/sessionbackend"
 	"github.com/ybz21/Roami/internal/sessionlifecycle"
+	"github.com/ybz21/Roami/internal/worktree"
 	"strconv"
 )
 

@@ -27,7 +27,7 @@ scripts/dev/isolated-roami.sh /tmp/roami-check --stop
 
 2026-11-29 性能测试绕过隔离入口清理，误停主 tmux server。见[事故记录和复核方法](../design/20261021-会话CLI隔离/20261129-cleanup-incident.md)。
 
-新任务 worktree 每次成功 fetch 后固定远端 OID；失败返回错误，既有任务分支不自动 reset/rebase。Go 回归在 `backend/worktree/remote-base_test.go`。
+新任务 worktree 每次成功 fetch 后固定远端 OID；失败返回错误，既有任务分支不自动 reset/rebase。Go 回归在 `internal/worktree/remote-base_test.go`。
 
 端到端验收：`ROAMI_BIN=/tmp/roami bash tests/test-session-cli.sh`，覆盖创建、派生、改名、输入提交、读取及明确目标关闭；拒绝全局停止和原生命令后，已有测试会话仍然可访问。旧入口迁移的回归为 `scripts/dev/selftest/retired-session-entries.sh`。
 

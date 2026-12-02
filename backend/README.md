@@ -25,6 +25,7 @@ go build -o /tmp/roami ./cmd/roami
 | --- | --- |
 | `cmd/roami/`（仓库根） | 统一命令入口、参数与服务启动 |
 | `internal/application/`（仓库根） | 会话应用服务 |
+| `internal/project/`、`internal/worktree/`（仓库根） | 项目台账与工作树生命周期 |
 | `internal/storage/`（仓库根） | 数据库 schema、布局、清单、锁、备份与恢复 |
 | `backend/server/` | HTTP 路由、中间件、回退页 |
 | `backend/api/` | API handlers |

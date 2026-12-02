@@ -11,8 +11,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/ybz21/Roami/backend/worktree"
 	"github.com/ybz21/Roami/internal/filelock"
+	"github.com/ybz21/Roami/internal/worktree"
 )
 
 type ProvisionReceipt struct {

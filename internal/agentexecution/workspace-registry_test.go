@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ybz21/Roami/backend/project"
 	"github.com/ybz21/Roami/internal/gitcontext"
+	"github.com/ybz21/Roami/internal/project"
 )
 
 func TestWorkspaceReuseAfterTaskBranchCreationAndRenamePreservesProgress(t *testing.T) {

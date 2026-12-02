@@ -5,8 +5,8 @@ import (
 	"database/sql"
 	"time"
 
-	"github.com/ybz21/Roami/backend/worktree"
 	metadb "github.com/ybz21/Roami/internal/storage"
+	"github.com/ybz21/Roami/internal/worktree"
 )
 
 // GitFootprintStore owns a separate archive; meta.db schema remains CLI-owned.

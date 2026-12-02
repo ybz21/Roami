@@ -10,8 +10,8 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	"github.com/ybz21/Roami/backend/project"
-	"github.com/ybz21/Roami/backend/worktree"
+	"github.com/ybz21/Roami/internal/project"
+	"github.com/ybz21/Roami/internal/worktree"
 )
 
 func TestDailyActivityDeduplicatesClonesAndReportsMissingProjects(t *testing.T) {

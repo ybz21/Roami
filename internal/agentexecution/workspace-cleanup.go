@@ -6,7 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/ybz21/Roami/backend/worktree"
+	"github.com/ybz21/Roami/internal/worktree"
 )
 
 // CleanupWorkspace removes only a worktree created by this launch, after stop proof.

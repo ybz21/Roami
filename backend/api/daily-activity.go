@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/ybz21/Roami/backend/worktree"
+	"github.com/ybz21/Roami/internal/worktree"
 )
 
 func (a *API) DailyActivity(c *gin.Context) {

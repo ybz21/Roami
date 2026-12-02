@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ybz21/Roami/backend/project"
 	"github.com/ybz21/Roami/internal/gitcontext"
+	"github.com/ybz21/Roami/internal/project"
 )
 
 func TestWorkspaceCleanupPreservesUncommittedChangesAndRetries(t *testing.T) {

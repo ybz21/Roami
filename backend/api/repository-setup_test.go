@@ -2,7 +2,7 @@ package api
 
 import (
 	"github.com/gin-gonic/gin"
-	"github.com/ybz21/Roami/backend/worktree"
+	"github.com/ybz21/Roami/internal/worktree"
 	"net/http"
 	"testing"
 )

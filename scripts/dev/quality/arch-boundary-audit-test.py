@@ -43,7 +43,7 @@ class ArchitectureBoundaryTest(unittest.TestCase):
         self.write(
             "internal/agentexecution/new.go",
             f'''package agentexecution
-import "{GO_MODULE}/backend/project"
+import "{GO_MODULE}/internal/project"
 // import "{GO_MODULE}/backend/other"
 var note = `import "{GO_MODULE}/backend/other"`
 ''',
@@ -61,6 +61,30 @@ from . import errors
         )
         result = self.audit()
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_blocks_former_go_internal_baseline_edges(self):
+        self.write(
+            "internal/agentexecution/workspace.go",
+            f'''package agentexecution
+import (
+    "{GO_MODULE}/backend/project"
+    "{GO_MODULE}/backend/worktree"
+)
+''',
+        )
+        self.write(
+            "internal/metadb/metadb.go", f'package metadb\nimport "{GO_MODULE}/backend/ttmux"\n'
+        )
+        result = self.audit()
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(
+            result.stderr.splitlines(),
+            [
+                f"internal/agentexecution/workspace.go:3: new internal/ -> backend/ dependency on {GO_MODULE}/backend/project",
+                f"internal/agentexecution/workspace.go:4: new internal/ -> backend/ dependency on {GO_MODULE}/backend/worktree",
+                f"internal/metadb/metadb.go:2: new internal/ -> backend/ dependency on {GO_MODULE}/backend/ttmux",
+            ],
+        )
 
     def test_blocks_new_go_edges_in_grouped_and_single_imports(self):
         self.write(

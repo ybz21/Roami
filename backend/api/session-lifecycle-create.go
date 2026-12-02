@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ybz21/Roami/backend/worktree"
 	"github.com/ybz21/Roami/internal/agent"
 	"github.com/ybz21/Roami/internal/sessionbackend"
 	"github.com/ybz21/Roami/internal/sessioncoord"
@@ -19,6 +18,7 @@ import (
 	"github.com/ybz21/Roami/internal/sessionreview"
 	"github.com/ybz21/Roami/internal/sessionstore"
 	"github.com/ybz21/Roami/internal/tmuxruntime"
+	"github.com/ybz21/Roami/internal/worktree"
 )
 
 type lifecycleWorkspace struct {
