@@ -10,11 +10,11 @@ from pathlib import Path
 
 from roami_agent.app import Runtime
 from roami_agent.conversation.history_read import read_history
-from roami_rsi.entrypoints.node_models import node_model_settings
 from roami_agent.protocol.identity import now_ms
 from roami_agent.providers.factory import configured_provider
 from roami_agent.storage.database import Database, row, rows
 from roami_agent.storage.transcript_repository import message
+from roami_rsi.entrypoints.node_models import node_model_settings
 
 
 async def run(args):
