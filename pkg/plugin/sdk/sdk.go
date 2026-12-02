@@ -9,7 +9,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/ybz21/Roami/internal/plugin/rpc"
+	"github.com/ybz21/Roami/pkg/plugin/rpc"
 )
 
 // CommandHandler serves one contributed command; args are the parsed CLI

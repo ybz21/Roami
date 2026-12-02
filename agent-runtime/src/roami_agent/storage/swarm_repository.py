@@ -224,7 +224,7 @@ def unavailable_current_work(value):
     value.update(state="unknown", currentMemberIds=None, currentWorkIds=None)
 
 
-def snapshot(db, owner, swarm_id):
+def snapshot(db, owner, swarm_id, *, work_pause_view):
     value = group(db, owner, swarm_id)
     work = rows(db, "SELECT * FROM swarm_work_items WHERE swarm_id=? ORDER BY rowid", (swarm_id,))
     dependency_cache = {}
@@ -399,8 +399,6 @@ def snapshot(db, owner, swarm_id):
         and not value["archived"]
         else None
     )
-    from roami_agent.storage.swarm_work_pause import pause_view
-
     return {
         "id": swarm_id,
         "name": value["name"],
@@ -418,7 +416,7 @@ def snapshot(db, owner, swarm_id):
         "target": json.loads(value["target_json"]),
         "revision": value["revision"],
         "paused": bool(value["paused"]),
-        "workPause": pause_view(db, swarm_id),
+        "workPause": work_pause_view(db, swarm_id),
         "archived": bool(value["archived"]),
         "state": state,
         "sequence": sequence,

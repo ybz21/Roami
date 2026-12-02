@@ -16,12 +16,12 @@ import (
 	"github.com/ybz21/Roami/internal/agent"
 	"github.com/ybz21/Roami/internal/cli/spawn"
 	"github.com/ybz21/Roami/internal/id"
-	"github.com/ybz21/Roami/internal/plugin/rpc"
 	"github.com/ybz21/Roami/internal/procctl"
 	"github.com/ybz21/Roami/internal/sessionbackend"
 	"github.com/ybz21/Roami/internal/sessionipc"
 	"github.com/ybz21/Roami/internal/sessionstore"
 	"github.com/ybz21/Roami/internal/tmuxruntime"
+	"github.com/ybz21/Roami/pkg/plugin/rpc"
 )
 
 // HostAPI serves roam/* platform calls for one hosted plugin. 它是"平台 API →

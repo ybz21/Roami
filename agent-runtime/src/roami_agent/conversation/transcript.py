@@ -18,7 +18,7 @@ from roami_agent.storage.reply_previews import (
     public_preview_message,
 )
 from roami_agent.storage.task_request import task_user_request
-from roami_agent.storage.transcript_repository import history, message, owned
+from roami_agent.storage.transcript_repository import create_conversation, history, message, owned
 
 
 class Conversations:
@@ -27,25 +27,7 @@ class Conversations:
         self.identify = identify
         self.home_exclusions = home_exclusions
 
-    @staticmethod
-    def _new(db, owner, title):
-        cid, bid = identity(), identity()
-        db.execute("INSERT OR IGNORE INTO owner_versions(owner_id) VALUES(?)", (owner,))
-        db.execute(
-            "INSERT INTO conversations(id,owner_id,title,created_ms,updated_ms) VALUES(?,?,?,?,?)",
-            (cid, owner, title[:200], now_ms(), now_ms()),
-        )
-        db.execute(
-            "INSERT INTO branches(id,conversation_id,created_ms) VALUES(?,?,?)",
-            (bid, cid, now_ms()),
-        )
-        db.execute("UPDATE conversations SET active_branch_id=? WHERE id=?", (bid, cid))
-        db.execute(
-            "INSERT INTO channel_bindings(id,conversation_id,channel_kind,route_json,created_ms) VALUES(?,?,'im',?,?)",
-            ("agent.app:" + cid, cid, encoded({"kind": "app"}), now_ms()),
-        )
-        event(db, cid, "conversation.created", {"conversationId": cid, "branchId": bid})
-        return owned(db, owner, cid)
+    _new = staticmethod(create_conversation)
 
     async def main(self, owner):
         def write(db):

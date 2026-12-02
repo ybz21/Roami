@@ -2,11 +2,9 @@
 
 import json
 
-from roami_agent.context.task_evidence import completion_for_reply
 from roami_agent.protocol.errors import DomainError, public_error_code
 from roami_agent.protocol.identity import identity, now_ms
 from roami_agent.protocol.serialization import encoded
-from roami_agent.replies.artifact_links import deliverable_links
 from roami_agent.storage.context_admission import assert_context_admitted
 from roami_agent.storage.database import event, row, rows
 from roami_agent.storage.reply_previews import assert_preview_current, clear_reply_previews
@@ -16,30 +14,21 @@ from roami_agent.storage.swarm_model_wait import defer_native_route
 from roami_agent.storage.transcript_repository import message
 
 
-def completion_artifacts(db, turn, completion):
-    references = completion_for_reply(completion or {}).get("result", {}).get("artifactRefs", [])
-    if not isinstance(references, list):
-        return []
-    identifiers = [
-        item["id"]
-        for item in references[:4]
-        if isinstance(item, dict) and isinstance(item.get("id"), str)
-    ]
-    if not identifiers:
-        return []
+def completion_artifacts(db, owner, task_id, identifiers):
     retained = rows(
         db,
         "SELECT id,name FROM artifacts WHERE owner_id=? AND task_id=? "
         "AND deleted_ms IS NULL AND id IN (" + ",".join("?" for _ in identifiers) + ")",
-        (turn["owner_id"], completion["taskId"], *identifiers),
+        (owner, task_id, *identifiers),
     )
     by_id = {item["id"]: item for item in retained}
     return [by_id[aid] for aid in dict.fromkeys(identifiers) if aid in by_id]
 
 
 class TurnJournal:
-    def __init__(self, database):
+    def __init__(self, database, *, render_delivery):
         self.db = database
+        self.render_delivery = render_delivery
 
     async def attempt_offset(self, turn):
         return await self.db.call(
@@ -246,7 +235,7 @@ class TurnJournal:
             delivery = text
             if final:
                 validate_final_checkpoint(db, turn)
-                delivery = deliverable_links(text, completion_artifacts(db, turn, completion))
+                delivery = self.render_delivery(db, turn, completion, text)
             previous = row(db, "SELECT content_json FROM messages WHERE id=?", (mid,))
             preview = json.loads(previous["content_json"]).get("replyPreview") if previous else None
             recorded = rows(
@@ -411,9 +400,8 @@ class TurnJournal:
                 "errorCode": public_error_code(completion.get("result", {}).get("summary")),
             }
             content = {"source": "task", "taskStatus": fact}
-            artifacts = completion_artifacts(db, turn, completion)
-            if artifacts:
-                content["text"] = deliverable_links("", artifacts).lstrip("\n")
+            if delivery := self.render_delivery(db, turn, completion, ""):
+                content["text"] = delivery.lstrip("\n")
             mid = message(
                 db,
                 turn["conversation_id"],

@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/ybz21/Roami/internal/filelock"
-	"github.com/ybz21/Roami/internal/plugin/rpc"
 	"github.com/ybz21/Roami/internal/tmuxruntime"
+	"github.com/ybz21/Roami/pkg/plugin/rpc"
 )
 
 // DaemonSession identifies the attachable plugind terminal.

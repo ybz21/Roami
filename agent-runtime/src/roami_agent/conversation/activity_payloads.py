@@ -3,8 +3,8 @@
 import json
 
 from roami_agent.conversation.activity import conversation_activity
-from roami_agent.conversation.activity_preview import preview
 from roami_agent.conversation.professional_activity import professional_payload
+from roami_agent.protocol.activity_preview import preview
 from roami_agent.protocol.delivery_receipts import delivery_output
 from roami_agent.protocol.errors import DomainError
 from roami_agent.storage.database import row

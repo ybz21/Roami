@@ -192,7 +192,7 @@ class Scheduler:
             return
         try:
             if job["kind"] == "task.yield":
-                from roami_agent.storage.swarm_member_yield import advance
+                from roami_agent.dispatch.swarm_member_yield import advance
 
                 await self.db.call(lambda db: advance(db, job["id"]), write=True)
                 return

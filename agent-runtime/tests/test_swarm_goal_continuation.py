@@ -10,9 +10,10 @@ from test_swarm_delegations import finish
 from test_swarm_goal_continuity import Reviewer
 from test_swarm_goal_continuity import delivery as delivery_fixture
 
+from roami_agent.dispatch.swarm_completion_bridge import route
 from roami_agent.protocol.errors import DomainError
 from roami_agent.storage.database import row
-from roami_agent.storage.swarm_completion_bridge import advance, route
+from roami_agent.storage.swarm_completion_bridge import advance
 from roami_agent.storage.swarm_coordination import admitted_batch
 from roami_agent.storage.swarm_coordination_results import freeze, pending
 from roami_agent.storage.swarm_delegations import current_delegation

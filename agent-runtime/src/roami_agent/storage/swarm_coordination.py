@@ -2,7 +2,6 @@
 
 import json
 
-from roami_agent.conversation.idle import assert_main_idle
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import identity, now_ms
 from roami_agent.protocol.serialization import encoded
@@ -12,6 +11,7 @@ from roami_agent.storage.swarm_coordination_admission import batch_context, for_
 from roami_agent.storage.swarm_coordination_results import freeze, frozen, pending
 from roami_agent.storage.swarm_delegations import current_delegation
 from roami_agent.storage.swarm_repository import changed, group
+from roami_agent.storage.transcript_repository import assert_main_idle
 
 
 def enqueue(db, owner, swarm_id, *, limit=20, initial_goal_id=None, daily_slot=None):
