@@ -27,12 +27,12 @@
   `/api/browser/config` 都返回**合法 JSON**并能取到关键字段。
 - **插件**：`host-monitor.stats` 出得来 CPU 数、`cron.list` 出得来任务数。这两条顺带守住
   「插件日志混进 JSON」那条回归（`[roam.cron] …` 曾把整份响应弄成非 JSON）。
-- **tmux 底座**：tmux server 活着、`_ttmux-plugind` 在（它不在，插件的定时/常驻全停摆）、
-  `roami session ls --json` 读得出台账。
+- **原生终端**：`roami session ls --backend native --json` 能读取会话，
+  `roami plugin status --json` 能返回守护进程状态。
 - **前端产物**：首页 HTML 引得到 `/assets/*.js` 且该文件 200（dist 没构建 / `-web` 指错目录
   会在这里露馅）。
 - **定时任务巡检**：`roami-cron-tick.timer` 在跑（或有人常驻 `cron.serve`）。插件宿主**没有**
-  内置调度器，到点触发全靠外面每分钟叫一次 `ttmux plugin run cron.tick`；这条断了，
+  内置调度器，到点触发全靠外面每分钟叫一次 `roami plugin run cron.tick`；这条断了，
   所有定时任务只是躺在库里——包括这份自检本身。装法：
 
   ```bash
