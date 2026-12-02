@@ -80,7 +80,11 @@ function createFeed(scope: ViewStateScope, node: string | null, name: string, pa
     const cursor = snapshot.offset
     const requestedFile = validate && !liveBinding ? file : snapshot.resolvedFile || file
     const query = new URLSearchParams({ offset: String(cursor), boff: '1' })
-    if (cursor === 0 || path === 'pi-transcript' || liveBinding) query.set('tail', String(snapshot.tail))
+    // liveBinding 重校验：file 哈希一变后端就 replace 整窗。tail 必须盖住已加载的窗口（含 before
+    // 翻来的更早页），否则后台生成期间切回，重校验把历史覆盖回 tail-50、锚点失配落顶。换绑由
+    // identity 进 scope key 隔离、从空起步，不走这里。
+    const tail = liveBinding ? Math.max(snapshot.tail, snapshot.msgs.length) : snapshot.tail
+    if (cursor === 0 || path === 'pi-transcript' || liveBinding) query.set('tail', String(tail))
     if (requestedFile) query.set('file', requestedFile)
     if (liveBinding && identity) query.set('binding', identity)
     const abort = () => {

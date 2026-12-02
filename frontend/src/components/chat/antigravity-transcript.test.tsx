@@ -94,6 +94,33 @@ it('keeps the conversation visible across a tab switch instead of flashing empty
   expect(screen.queryByText('加载对话记录…')).toBeNull()
 })
 
+it('keeps loaded earlier history when a background rewrite revalidates on switch-back', async () => {
+  const gen = (n: number, p: string) => Array.from({ length: n }, (_, i) => ({ id: `${p}${i}`, role: 'assistant', blocks: [{ kind: 'text', text: `${p}${i}` }] }))
+  let appended = false
+  api.mockReset().mockImplementation((_m: string, url: string) => {
+    const q = new URLSearchParams(url.split('?')[1])
+    const before = q.get('before'), offset = Number(q.get('offset')), tail = Number(q.get('tail')), reqFile = q.get('file')
+    if (before) return Promise.resolve({ data: { file: 'hashA', before: 0, truncated: false, messages: gen(50, 'e') } })
+    if (offset === 0) return Promise.resolve({ data: { file: 'hashA', nextOffset: 1000, replace: true, truncated: true, before: 500, messages: gen(50, 'm') } })
+    // 切走期间后台追加 → 哈希变 hashB：按请求的 tail 返回整窗（tail 盖不住已加载历史就会丢页落顶）
+    if (appended && reqFile !== 'hashB') return Promise.resolve({ data: { file: 'hashB', nextOffset: 2000, replace: true, truncated: true, before: 600, messages: gen(tail, 'r') } })
+    return Promise.resolve({ data: { file: appended ? 'hashB' : 'hashA', nextOffset: offset, messages: [] } })
+  })
+  const hook = renderHook(({ active }) => useTranscript('roami-session', undefined, 'antigravity-transcript', { identity: 'launch', active, interval: 30 }),
+    { wrapper: Wrapper, initialProps: { active: true } })
+  await waitFor(() => expect(hook.result.current.msgs.length).toBe(50))
+  await act(async () => { await hook.result.current.loadEarlier() })
+  expect(hook.result.current.msgs.length).toBe(100)
+  appended = true
+  hook.rerender({ active: false })
+  hook.rerender({ active: true })
+  // 首帧仍显示缓存的 100 条（不闪屏）
+  expect(hook.result.current.msgs.length).toBe(100)
+  // 等重校验完成：tail 盖住整窗，历史不被覆盖回 50
+  await waitFor(() => expect(hook.result.current.resolvedFile).toBe('hashB'))
+  expect(hook.result.current.msgs.length).toBe(100)
+})
+
 it('shows a permissions hint when the transcript cannot be read', async () => {
   api.mockReset().mockRejectedValue(new Error('ANTIGRAVITY_TRANSCRIPT_PERMISSIONS'))
   render(<AntigravityChat name="agy-sess" identity="linux:42:99" active />, { wrapper: Wrapper })
