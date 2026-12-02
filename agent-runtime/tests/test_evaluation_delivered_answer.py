@@ -7,15 +7,15 @@ import pytest
 from test_runtime import until
 
 from roami_agent.app import Runtime
-from roami_agent.improvement.evaluation.execution.evaluation_tasks import (
-    bind_evaluation_tasks,
-    delivered_evaluation_answer,
-)
-from roami_agent.improvement.evaluation.execution.executors import NativeFilesExecutor
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.models import ModelEvent
 from roami_agent.server.configuration import Settings
 from roami_agent.storage.database import row
+from roami_rsi.evaluation.execution.evaluation_tasks import (
+    bind_evaluation_tasks,
+    delivered_evaluation_answer,
+)
+from roami_rsi.evaluation.execution.executors import NativeFilesExecutor
 
 
 class Memory:

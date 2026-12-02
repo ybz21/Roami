@@ -9,9 +9,10 @@ from test_improvement_artifact_review import profile
 from test_local_go_gateway import gateway_fixture
 from test_model_proxy import consume
 
-from roami_agent.improvement.entrypoints import cli
-from roami_agent.improvement.evaluation.contracts import freeze_suite
+from roami_agent.app import Runtime
 from roami_agent.protocol.errors import DomainError, ModelAdmissionRejected
+from roami_rsi.entrypoints import cli
+from roami_rsi.evaluation.contracts import freeze_suite
 
 
 def node(tmp_path, monkeypatch):
@@ -45,7 +46,7 @@ def node(tmp_path, monkeypatch):
             "stderr": "",
         }
 
-    monkeypatch.setattr("roami_agent.improvement.entrypoints.node_models.execute", binding)
+    monkeypatch.setattr("roami_rsi.entrypoints.node_models.execute", binding)
 
     return root, config, saved
 
@@ -86,10 +87,10 @@ async def test_calibration_cli_inherits_saved_routes_and_ignores_legacy_token_li
         assert callable(options["provider_factory"])
         return {"checked": True}
 
-    monkeypatch.setattr(
-        "roami_agent.improvement.evaluation.artifact_review.calibrate_artifacts", calibrate
-    )
-    assert await cli.execute(calibration_args(tmp_path, root, config)) == {"checked": True}
+    monkeypatch.setattr("roami_rsi.evaluation.artifact_review.calibrate_artifacts", calibrate)
+    assert await cli.execute(calibration_args(tmp_path, root, config), runtime_factory=Runtime) == {
+        "checked": True
+    }
     assert saved.read_bytes() == before and not (tmp_path / "ratings").exists()
 
 
@@ -111,7 +112,7 @@ async def test_cli_without_daily_gateway_stops_before_model_or_case_execution(
     monkeypatch.setattr("roami_agent.providers.factory.configured_provider", forbidden)
     monkeypatch.setattr(cli, "NativeFilesExecutor", forbidden)
     with pytest.raises(DomainError, match="RSI_SHARED_MODEL_GATEWAY_REQUIRED"):
-        await cli.execute(args)
+        await cli.execute(args, runtime_factory=Runtime)
     assert not (tmp_path / "ratings").exists()
 
 
@@ -128,13 +129,13 @@ async def test_cli_calibration_private_quota(tmp_path, monkeypatch):
             await provider.close()
         return {"quotaBlocked": True}
 
-    monkeypatch.setattr(
-        "roami_agent.improvement.evaluation.artifact_review.calibrate_artifacts", calibrate
-    )
+    monkeypatch.setattr("roami_rsi.evaluation.artifact_review.calibrate_artifacts", calibrate)
     async with gateway_fixture(
         str(tmp_path / "model.sock"), seen, status=402, code="MODEL_PROXY_DAILY_LIMIT"
     ):
-        result = await cli.execute(calibration_args(tmp_path, root, config))
+        result = await cli.execute(
+            calibration_args(tmp_path, root, config), runtime_factory=Runtime
+        )
     assert result["quotaBlocked"] and len(seen) == 1
     _, headers, body = seen[0]
     assert "x-roami-model-upstream" not in headers and "authorization" not in headers
@@ -184,7 +185,12 @@ async def test_native_cycle_uses_node_settings_and_needs_no_rsi_budget(tmp_path,
             assert (
                 settings.model == "saved-main" and settings.route("worker").name == "saved-worker"
             )
-            assert options == {"fixture": False, "shared_daily_limit": True, "review_replies": True}
+            assert options == {
+                "fixture": False,
+                "shared_daily_limit": True,
+                "review_replies": True,
+                "runtime_factory": Runtime,
+            }
 
     async def run(**options):
         assert options["ledger"].shared_daily_limit is True
@@ -193,7 +199,9 @@ async def test_native_cycle_uses_node_settings_and_needs_no_rsi_budget(tmp_path,
 
     monkeypatch.setattr(cli, "NativeFilesExecutor", Executor)
     monkeypatch.setattr(cli, "run_cycle", run)
-    assert await cli.execute(cycle_args(tmp_path, root, config)) == {"dailyPolicy": True}
+    assert await cli.execute(cycle_args(tmp_path, root, config), runtime_factory=Runtime) == {
+        "dailyPolicy": True
+    }
     assert saved.read_bytes() == before
 
 
@@ -215,9 +223,9 @@ async def test_protocol_fixture_cycle_stays_offline_without_node_binding(tmp_pat
 
     monkeypatch.setattr(cli, "NativeFilesExecutor", Executor)
     monkeypatch.setattr(cli, "run_cycle", run)
-    assert await cli.execute(cycle_args(tmp_path, root, config, "protocol_fixture")) == {
-        "fixture": True
-    }
+    assert await cli.execute(
+        cycle_args(tmp_path, root, config, "protocol_fixture"), runtime_factory=Runtime
+    ) == {"fixture": True}
 
 
 @pytest.mark.parametrize("fault", ["permission", "malformed"])
@@ -231,19 +239,17 @@ async def test_invalid_saved_settings_fail_before_calibration(tmp_path, monkeypa
     async def forbidden(*args, **kwargs):
         pytest.fail("Invalid saved settings must not enter calibration")
 
-    monkeypatch.setattr(
-        "roami_agent.improvement.evaluation.artifact_review.calibrate_artifacts", forbidden
-    )
+    monkeypatch.setattr("roami_rsi.evaluation.artifact_review.calibrate_artifacts", forbidden)
     with pytest.raises(DomainError, match="MODEL_SETTINGS_"):
-        await cli.execute(calibration_args(tmp_path, root, config))
+        await cli.execute(calibration_args(tmp_path, root, config), runtime_factory=Runtime)
     assert not (tmp_path / "ratings").exists()
 
 
 async def test_cli_native_runtime_retains_provider_parameters_past_old_case_budget(
     tmp_path, monkeypatch
 ):
-    from roami_agent.improvement.evaluation.execution.executors import ProtocolFixtureModel
-    from roami_agent.improvement.persistence.ledger import Ledger
+    from roami_rsi.evaluation.execution.executors import ProtocolFixtureModel
+    from roami_rsi.persistence.ledger import Ledger
 
     root, config, _ = node(tmp_path, monkeypatch)
     observed = []
@@ -265,11 +271,9 @@ async def test_cli_native_runtime_retains_provider_parameters_past_old_case_budg
             ]
         )
 
-    monkeypatch.setattr(
-        "roami_agent.improvement.evaluation.execution.executors.configured_provider", provider
-    )
+    monkeypatch.setattr("roami_rsi.evaluation.execution.executors.configured_provider", provider)
     args = cycle_args(tmp_path, root, config)
-    result = await cli.execute(args)
+    result = await cli.execute(args, runtime_factory=Runtime)
     assert result["admitted"] and result["counts"]["baseline"]["passed"] == 1
     assert {role for role, _ in observed} == {"main", "worker"}
     assert all(
@@ -300,10 +304,10 @@ async def test_cli_automatic_capacity_uses_saved_model_catalog(tmp_path, monkeyp
         return {"resolved": True}
 
     monkeypatch.setattr("roami_agent.server.model_settings.fetch_catalog", catalog)
-    monkeypatch.setattr(
-        "roami_agent.improvement.evaluation.artifact_review.calibrate_artifacts", calibrate
-    )
-    assert await cli.execute(calibration_args(tmp_path, root, config)) == {"resolved": True}
+    monkeypatch.setattr("roami_rsi.evaluation.artifact_review.calibrate_artifacts", calibrate)
+    assert await cli.execute(calibration_args(tmp_path, root, config), runtime_factory=Runtime) == {
+        "resolved": True
+    }
     assert seen
     assert json.loads(saved.read_text())["main"]["contextWindow"] is None
 
@@ -326,4 +330,4 @@ async def test_cli_external_worker_cannot_bypass_node_routes_or_quota(
 
     monkeypatch.setattr("asyncio.create_subprocess_exec", forbidden)
     with pytest.raises(DomainError, match="RSI_SHARED_MODEL_GATEWAY_REQUIRED"):
-        await cli.execute(args)
+        await cli.execute(args, runtime_factory=Runtime)

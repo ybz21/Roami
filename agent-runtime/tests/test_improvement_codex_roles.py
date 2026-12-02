@@ -13,20 +13,20 @@ from test_improvement_workflow import (
     setup,
 )
 
-from roami_agent.improvement.domain.contracts import digest
-from roami_agent.improvement.integrations.github_client import configure_publication
-from roami_agent.improvement.persistence.control import ImprovementControl
-from roami_agent.improvement.workflows.behavior_observer import observe_cycle
-from roami_agent.improvement.workflows.codex_roles import (
+from roami_agent.protocol.errors import DomainError
+from roami_agent.server.configuration import Settings
+from roami_rsi.domain.contracts import digest
+from roami_rsi.integrations.github_client import configure_publication
+from roami_rsi.persistence.control import ImprovementControl
+from roami_rsi.workflows.behavior_observer import observe_cycle
+from roami_rsi.workflows.codex_roles import (
     codex_configuration,
     codex_json,
     completed_result,
 )
-from roami_agent.improvement.workflows.cycle import run_cycle
-from roami_agent.improvement.workflows.github_issues import publish_issue, sync_issue
-from roami_agent.improvement.workflows.review_report import compose_issue, finding_id
-from roami_agent.protocol.errors import DomainError
-from roami_agent.server.configuration import Settings
+from roami_rsi.workflows.cycle import run_cycle
+from roami_rsi.workflows.github_issues import publish_issue, sync_issue
+from roami_rsi.workflows.review_report import compose_issue, finding_id
 
 
 def codex_events(*, text='{"ok":true}', tokens=100, extra=None):
@@ -57,7 +57,7 @@ async def test_codex_roles_use_native_cli_without_tools_and_reuse_paid_receipt(
     async def resolve(*args, **kwargs):
         return plan([])
 
-    monkeypatch.setattr("roami_agent.improvement.workflows.codex_roles.gateway_plan", resolve)
+    monkeypatch.setattr("roami_rsi.workflows.codex_roles.gateway_plan", resolve)
     calls = []
 
     async def runner(argv, **kwargs):
@@ -115,7 +115,7 @@ async def test_unknown_codex_call_never_replays_but_other_operations_reach_go(
     async def resolve(*args, **kwargs):
         return plan([])
 
-    monkeypatch.setattr("roami_agent.improvement.workflows.codex_roles.gateway_plan", resolve)
+    monkeypatch.setattr("roami_rsi.workflows.codex_roles.gateway_plan", resolve)
     calls = []
 
     async def interrupted(*args, **kwargs):
@@ -364,7 +364,7 @@ async def test_production_review_batches_cover_all_sixty_and_resume_without_extr
         cached[key] = {"text": json.dumps(value)}
         return cached[key]
 
-    monkeypatch.setattr("roami_agent.improvement.workflows.behavior_observer.model_json", paid)
+    monkeypatch.setattr("roami_rsi.workflows.behavior_observer.model_json", paid)
     await observe_cycle(w, action, Settings(), cfg)
     assert len(batches) == 15 and len(cached) == 16
     assert len(set.union(*batches)) == 60
@@ -390,7 +390,7 @@ async def test_daily_schedule_is_idempotent_expires_old_jobs_and_respects_stop(
         def now(cls, tz=None):
             return cls(2026, 10, 24, 3, 0, tzinfo=tz)
 
-    monkeypatch.setattr("roami_agent.improvement.persistence.control.datetime", DailyClock)
+    monkeypatch.setattr("roami_rsi.persistence.control.datetime", DailyClock)
     w, _, _, _, _ = await setup(tmp_path, paired=False)
     control = ImprovementControl(w.ledger)
     control.save("owner", {**control.preferences("owner"), "enabled": True})
@@ -419,11 +419,11 @@ async def test_shared_daily_policy_records_actual_codex_usage_above_legacy_reser
 
     import httpx
 
-    from roami_agent.improvement.integrations.codex_gateway import CodexGatewayPlan
     from roami_agent.protocol.models import ModelEvent
+    from roami_rsi.integrations.codex_gateway import CodexGatewayPlan
 
     monkeypatch.setattr(
-        "roami_agent.improvement.workflows.codex_roles.codex_configuration",
+        "roami_rsi.workflows.codex_roles.codex_configuration",
         lambda **kwargs: ({"model": "gpt-6.1-sol"}, {}),
     )
 
@@ -447,7 +447,7 @@ async def test_shared_daily_policy_records_actual_codex_usage_above_legacy_reser
             settings, settings.route("main"), "gpt-6.1-sol", lambda *_: Provider()
         )
 
-    monkeypatch.setattr("roami_agent.improvement.workflows.codex_roles.gateway_plan", resolve)
+    monkeypatch.setattr("roami_rsi.workflows.codex_roles.gateway_plan", resolve)
 
     async def runner(argv, **kwargs):
         base = next(

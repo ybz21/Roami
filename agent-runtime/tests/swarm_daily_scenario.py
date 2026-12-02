@@ -11,10 +11,9 @@ from zoneinfo import ZoneInfo
 import uvicorn
 from test_runtime import ConversationModel, until
 
-from roami_agent.app import Runtime
+from roami_agent.app import Runtime, create_app
 from roami_agent.dispatch.swarm_delegations import SwarmDelegations
 from roami_agent.storage.database import Database, row
-from roami_okr.http import create_app
 from roami_okr.main import open_main
 
 

@@ -2,7 +2,7 @@
 
 from roami_agent.conversation.conversation_identity import conversation_identity
 from roami_agent.protocol.errors import DomainError
-from roami_agent.storage.database import row, rows
+from roami_agent.storage.okr_facade import row, rows
 
 
 def project_conversation_identity(db, owner, cid):

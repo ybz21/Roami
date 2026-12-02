@@ -5,8 +5,8 @@ import json
 
 from test_improvement import trial
 
-from roami_agent.improvement.domain.comparison import compare
-from roami_agent.improvement.integrations.tool_process import (
+from roami_rsi.domain.comparison import compare
+from roami_rsi.integrations.tool_process import (
     logged_tool_process,
     tool_process_metrics,
 )

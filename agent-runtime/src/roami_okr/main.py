@@ -3,8 +3,7 @@
 import json
 
 from roami_agent.protocol.errors import DomainError
-from roami_agent.storage.database import row, rows
-from roami_agent.storage.transcript_repository import owned
+from roami_agent.storage.okr_facade import owned, row, rows
 
 
 def project_team(db, owner, project_id, swarm_id):
@@ -72,7 +71,7 @@ def project_main(db, owner, project_id, title, create, *, swarm_id=None):
     db.execute(
         "INSERT OR IGNORE INTO project_okr_mains VALUES(?,?,?)", (owner, project_id, candidate)
     )
-    from roami_agent.storage.swarm_scopes import bind_project_scope
+    from roami_agent.storage.okr_facade import bind_project_scope
 
     bind_project_scope(db, owner, project_id, candidate)
     return conversation

@@ -27,10 +27,10 @@ COPY agent-runtime/migrations ./migrations
 COPY prompts/*.md ./prompts/
 # Evaluation cases stay on the host, outside the agent image build context.
 RUN ROAMI_RSI_CONTAINER_BUILD=1 uv sync --frozen --no-dev --inexact
-RUN rm -f src/roami_agent/improvement/evaluation/authored_fixtures.py \
-    src/roami_agent/improvement/evaluation/corpus.py \
-    src/roami_agent/improvement/evaluation/authored_grading.py
+RUN rm -f src/roami_rsi/evaluation/authored_fixtures.py \
+    src/roami_rsi/evaluation/corpus.py \
+    src/roami_rsi/evaluation/authored_grading.py
 RUN apt-get update && apt-get install -y --no-install-recommends poppler-utils && rm -rf /var/lib/apt/lists/*
 ENV PATH="/opt/roami-agent/.venv/bin:${PATH}" PYTHONUNBUFFERED=1
 COPY agent-runtime/scripts/container-runtime-path.sh /etc/profile.d/roami-runtime.sh
-ENTRYPOINT ["python", "-m", "roami_agent.improvement.container_agent"]
+ENTRYPOINT ["python", "-c", "from roami_agent.app import evaluation_container; evaluation_container()"]

@@ -45,8 +45,6 @@ from roami_agent.executors.native import NativeExecutor
 from roami_agent.executors.native_reconciliation import NativeWorkspaceReconciliation
 from roami_agent.executors.roami_cli import CodingExecutor
 from roami_agent.executors.targets import TargetDirectory
-from roami_agent.improvement.domain.policy import BOUNDS
-from roami_agent.improvement.service import ImprovementStatus
 from roami_agent.memory.jobs import MemoryJobs
 from roami_agent.memory.records import Memories
 from roami_agent.observability.execution_debug import ExecutionDebug
@@ -66,6 +64,7 @@ from roami_agent.server.capability_imports import CapabilityImports
 from roami_agent.server.capability_markets import CapabilityMarkets
 from roami_agent.server.capability_settings import CapabilitySettings
 from roami_agent.server.configuration import Settings
+from roami_agent.server.http import create_app as create_agent_app
 from roami_agent.server.model_settings import ModelSettings, RuntimeSettings, load_model_settings
 from roami_agent.storage.artifact_retention import ArtifactRetention
 from roami_agent.storage.artifact_store import ArtifactStore
@@ -103,6 +102,7 @@ from roami_okr.coordination_catalog import operation as coordination_operation
 from roami_okr.coordination_policy import SwarmCoordinationPolicy
 from roami_okr.file_scope import ProjectFileScope
 from roami_okr.goal_schedule import ProjectGoalSchedule
+from roami_okr.http import PROJECT_STATUS_CAPABILITIES, mount_project_conversations
 from roami_okr.identity import home_exclusions, project_conversation_identity
 from roami_okr.main import swarm_leader
 from roami_okr.main_execution import (
@@ -112,12 +112,16 @@ from roami_okr.main_execution import (
     require_project_provider_available,
 )
 from roami_okr.main_model_selection import JOB_KIND, MainModelSelections, pending_model_selection
+from roami_okr.message_content import OKR_MESSAGE_CONTENT
 from roami_okr.native_main_capabilities import NativeMainCapabilities
 from roami_okr.native_workspace_queue import native_turn_binding, running_native_mains
 from roami_okr.project import confirmed_swarm_roster
 from roami_okr.swarm_memory import ProjectSwarmMemory
 from roami_okr.swarm_tools import register_swarm_project_tools
 from roami_okr.tools import register_project_okr_tools
+from roami_rsi.domain.policy import BOUNDS
+from roami_rsi.entrypoints.http import mount_routes as mount_rsi_routes
+from roami_rsi.service import ImprovementStatus
 
 log = logging.getLogger(__name__)
 
@@ -538,15 +542,17 @@ class Runtime:
             self.proactive_monitor = asyncio.create_task(self._monitor_proactive())
         self.wakeup.set()
         if self.db.managed and self.improvement is not None:
-            from roami_agent.improvement.workflows.worker import EvaluationWorker
+            from roami_rsi.workflows.worker import EvaluationWorker
 
-            self.improvement.worker = EvaluationWorker(self, self.improvement)
+            self.improvement.worker = EvaluationWorker(
+                self, self.improvement, runtime_factory=Runtime
+            )
             await self.improvement.worker.start()
-            from roami_agent.improvement.workflows.research_worker import ResearchWorker
+            from roami_rsi.workflows.research_worker import ResearchWorker
 
             self.improvement.research_worker = ResearchWorker(self, self.improvement)
             await self.improvement.research_worker.start()
-            from roami_agent.improvement.workflows.pipeline_reports import PipelineReportWorker
+            from roami_rsi.workflows.pipeline_reports import PipelineReportWorker
 
             self.improvement.report_worker = PipelineReportWorker(
                 self.improvement, settings=lambda: self.settings.current
@@ -719,9 +725,49 @@ class Runtime:
         await self.model_settings.close()
 
 
-async def serve(args):
-    from roami_okr.http import create_app
+def create_app(runtime: Runtime, *, manage_lifecycle=True):
+    runtime.db.message_content = OKR_MESSAGE_CONTENT
+    service = runtime.improvement
 
+    app = create_agent_app(
+        runtime,
+        manage_lifecycle=manage_lifecycle,
+        mount_conversation_intake=mount_project_conversations,
+        status_capabilities={**PROJECT_STATUS_CAPABILITIES, "developmentRsi": service is not None},
+    )
+    if service is not None:
+        mount_rsi_routes(app, service, current_settings=lambda: runtime.settings.current)
+    return app
+
+
+def evaluation_cli():
+    from roami_rsi.entrypoints.cli import main
+
+    main(runtime_factory=Runtime)
+
+
+def evaluation_container():
+    from roami_rsi.evaluation.execution.container_agent import run
+
+    run(runtime_factory=Runtime)
+
+
+async def run_conversation_scenario(
+    scenario, root, *, settings=None, provider=None, review_replies=False
+):
+    from roami_rsi.evaluation.conversation_scenarios import run_conversation
+
+    return await run_conversation(
+        scenario,
+        root,
+        runtime_factory=Runtime,
+        settings=settings,
+        provider=provider,
+        review_replies=review_replies,
+    )
+
+
+async def serve(args):
     settings = load_model_settings(Settings.load(args.config), args.data_root)
     validate_servers(settings.mcp_servers)
     database = Database(args.database, args.data_root)

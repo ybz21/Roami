@@ -4,9 +4,9 @@ import json
 
 import pytest
 
-from roami_agent.improvement.evaluation.trial_evidence import trial_summary
-from roami_agent.improvement.persistence.verification_receipts import for_run
-from roami_agent.improvement.service import ImprovementStatus
+from roami_rsi.evaluation.trial_evidence import trial_summary
+from roami_rsi.persistence.verification_receipts import for_run
+from roami_rsi.service import ImprovementStatus
 
 CONTEXT = {
     key: str(index) * 64

@@ -7,10 +7,10 @@ from functools import partial
 import pytest
 from test_improvement_pipeline import setup_run
 
-from roami_agent.improvement.integrations.codex_cli import run_codex
-from roami_agent.improvement.workflows.codex_roles import codex_json
-from roami_agent.improvement.workflows.pipeline_reports import PipelineReportWorker
 from roami_agent.protocol.errors import DomainError
+from roami_rsi.integrations.codex_cli import run_codex
+from roami_rsi.workflows.codex_roles import codex_json
+from roami_rsi.workflows.pipeline_reports import PipelineReportWorker
 
 
 async def test_real_process_timeout_keeps_private_journal_and_specific_code(tmp_path):
@@ -47,7 +47,7 @@ async def test_report_timeout_keeps_summary_unknown_cost_and_no_paid_replay(tmp_
         )
 
     monkeypatch.setattr(
-        "roami_agent.improvement.workflows.pipeline_reports.codex_json",
+        "roami_rsi.workflows.pipeline_reports.codex_json",
         partial(codex_json, runner=timeout),
     )
     from test_improvement_codex_gateway import plan
@@ -57,7 +57,7 @@ async def test_report_timeout_keeps_summary_unknown_cost_and_no_paid_replay(tmp_
     async def resolve(*args, **kwargs):
         return plan([])
 
-    monkeypatch.setattr("roami_agent.improvement.workflows.codex_roles.gateway_plan", resolve)
+    monkeypatch.setattr("roami_rsi.workflows.codex_roles.gateway_plan", resolve)
     worker = PipelineReportWorker(service, settings=Settings())
     await worker.execute(records.claim_report())
     blocked = records.get("local", run_id)

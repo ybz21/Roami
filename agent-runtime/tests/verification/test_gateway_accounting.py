@@ -4,13 +4,13 @@ from types import SimpleNamespace
 
 import pytest
 
-from roami_agent.improvement.persistence.ledger import Ledger
-from roami_agent.improvement.persistence.research_costs import ResearchCosts
-from roami_agent.improvement.persistence.run_costs import RunCosts
-from roami_agent.improvement.workflows.model_calls import model_json
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.models import ModelEvent
 from roami_agent.server.configuration import Settings
+from roami_rsi.persistence.ledger import Ledger
+from roami_rsi.persistence.research_costs import ResearchCosts
+from roami_rsi.persistence.run_costs import RunCosts
+from roami_rsi.workflows.model_calls import model_json
 
 
 def test_research_accounting_does_not_freeze_or_spend_a_python_budget(tmp_path):
@@ -107,7 +107,7 @@ async def test_semantic_model_preserves_node_parameters_and_reuses_completed_ope
 def test_case_quota_fields_are_optional_and_never_reach_the_actor(tmp_path, limits):
     from test_improvement import case
 
-    from roami_agent.improvement.evaluation.contracts import agent_view, freeze_suite
+    from roami_rsi.evaluation.contracts import agent_view, freeze_suite
 
     original = case(limits=limits)
     frozen = freeze_suite("no-python-quota", [original])

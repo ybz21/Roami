@@ -8,12 +8,13 @@ from pathlib import Path
 import pytest
 from test_improvement_artifact_review import certificate, pack, profile, rating
 
-from roami_agent.improvement.domain.contracts import DIMENSIONS, digest
-from roami_agent.improvement.evaluation.artifact_review import ArtifactReviewer, calibrate_artifacts
+from roami_agent.app import Runtime
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.model_routes import ModelRoute
 from roami_agent.protocol.models import ModelEvent
 from roami_agent.server.configuration import Settings
+from roami_rsi.domain.contracts import DIMENSIONS, digest
+from roami_rsi.evaluation.artifact_review import ArtifactReviewer, calibrate_artifacts
 
 
 def configured_settings(parameters=None):
@@ -212,7 +213,7 @@ async def test_configure_command_installs_the_exact_calibrated_policy(
 ):
     from types import SimpleNamespace
 
-    from roami_agent.improvement.entrypoints.cli import execute
+    from roami_rsi.entrypoints.cli import execute
 
     parameters = {} if cap is None else {"max_tokens": cap}
     settings = configured_settings(parameters)
@@ -241,7 +242,7 @@ async def test_configure_command_installs_the_exact_calibrated_policy(
         ledger=tmp_path / "ledger" / "ledger.sqlite3",
         owner="alice",
     )
-    result = await execute(args)
+    result = await execute(args, runtime_factory=Runtime)
     loaded = ArtifactReviewer.load(settings, args.ledger.parent, "alice", shared_daily_limit=shared)
     assert result["configured"] and loaded.content_hash == result["profile_hash"]
     assert loaded.route_hashes == draft.route_hashes
@@ -252,11 +253,11 @@ async def test_configure_command_installs_the_exact_calibrated_policy(
 async def test_profile_without_token_fields_previews_and_queues_on_daily_policy(tmp_path):
     from test_improvement_control import suite_file
 
-    from roami_agent.improvement.evaluation.contracts import freeze_suite, load_suite
-    from roami_agent.improvement.evaluation.execution.containers import ContainerExecutor
-    from roami_agent.improvement.presentation.experiment_preview import preview
-    from roami_agent.improvement.service import ImprovementStatus
-    from roami_agent.improvement.workflows.pipeline_runner import enqueue_diagnostic
+    from roami_rsi.evaluation.contracts import freeze_suite, load_suite
+    from roami_rsi.evaluation.execution.containers import ContainerExecutor
+    from roami_rsi.presentation.experiment_preview import preview
+    from roami_rsi.service import ImprovementStatus
+    from roami_rsi.workflows.pipeline_runner import enqueue_diagnostic
 
     service = ImprovementStatus(tmp_path)
     service.ledger.shared_daily_limit = True
@@ -301,7 +302,7 @@ async def test_configure_command_rejects_invalid_daily_certificate_snapshot_befo
 ):
     from types import SimpleNamespace
 
-    from roami_agent.improvement.entrypoints.cli import execute
+    from roami_rsi.entrypoints.cli import execute
 
     cert = {"spending_policy": "shared_model_daily", "model_page_output_tokens": None}
     cert["spending_policy" if fault == "policy" else "model_page_output_tokens"] = "invalid"
@@ -317,7 +318,7 @@ async def test_configure_command_rejects_invalid_daily_certificate_snapshot_befo
         owner="alice",
     )
     with pytest.raises(DomainError):
-        await execute(args)
+        await execute(args, runtime_factory=Runtime)
     assert not args.ledger.parent.exists()
 
 
@@ -405,7 +406,7 @@ async def test_calibration_factory_routes_raters_to_distinct_saved_roles_over_go
 
 
 def test_certificate_before_rater_role_fix_cannot_be_reused():
-    from roami_agent.improvement.evaluation.artifact_review import INSTRUCTIONS, PROGRAM
+    from roami_rsi.evaluation.artifact_review import INSTRUCTIONS, PROGRAM
 
     draft = ArtifactReviewer(configured_settings(), profile(), calibrated=False)
     old = certificate(draft.route_hashes)

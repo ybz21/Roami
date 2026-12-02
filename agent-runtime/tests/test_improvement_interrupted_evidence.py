@@ -11,13 +11,13 @@ import sys
 
 import pytest
 
-from roami_agent.improvement.evaluation.behavior_review import review_trial
-from roami_agent.improvement.evaluation.execution import containers
-from roami_agent.improvement.evaluation.execution.interrupted_evidence import snapshot_program
-from roami_agent.improvement.evaluation.protocol_suite import protocol_suite
-from roami_agent.improvement.evaluation.trial_evidence import trial_summary
 from roami_agent.protocol.errors import DomainError
 from roami_agent.server.configuration import Settings
+from roami_rsi.evaluation.behavior_review import review_trial
+from roami_rsi.evaluation.execution import containers
+from roami_rsi.evaluation.execution.interrupted_evidence import snapshot_program
+from roami_rsi.evaluation.protocol_suite import protocol_suite
+from roami_rsi.evaluation.trial_evidence import trial_summary
 
 
 def runtime_database(path, *, count=3, long=False):

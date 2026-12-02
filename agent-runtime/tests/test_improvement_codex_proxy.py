@@ -6,8 +6,8 @@ import httpx
 import pytest
 from test_model_proxy import EVENTS, Chunks, consume, provider, proxy_for
 
-from roami_agent.improvement.integrations.codex_proxy import CodexProxy, codex_route
 from roami_agent.providers.model_billing import usage_counts
+from roami_rsi.integrations.codex_proxy import CodexProxy, codex_route
 
 
 def events(*, complete=True, charged=True):

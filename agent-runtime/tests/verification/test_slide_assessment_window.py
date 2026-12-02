@@ -11,10 +11,10 @@ from test_improvement import case
 from test_improvement_slide_receipts import fixture
 from test_improvement_timeout_assessment import media_case, stopped_executor
 
-from roami_agent.improvement.evaluation.execution import containers
-from roami_agent.improvement.evaluation.trial_evidence import trial_summary
 from roami_agent.protocol.errors import DomainError
 from roami_agent.server.configuration import Settings
+from roami_rsi.evaluation.execution import containers
+from roami_rsi.evaluation.trial_evidence import trial_summary
 
 
 class VerifierClock:

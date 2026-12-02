@@ -6,10 +6,10 @@ import pytest
 from test_swarm_member_model_selection import member_with_review
 from test_swarm_provider_generations import prepared
 
+from roami_agent.app import create_app
 from roami_agent.dispatch.swarm_provider_generations import bind_prepared_member
 from roami_agent.executors.roami_cli import CodingExecutor
 from roami_agent.storage.database import row
-from roami_okr.http import create_app
 
 pytest_plugins = ["test_swarm_delegations"]
 

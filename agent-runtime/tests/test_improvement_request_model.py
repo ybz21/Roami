@@ -3,13 +3,13 @@ from dataclasses import replace
 
 import pytest
 
-from roami_agent.improvement.integrations.measurements import (
+from roami_agent.protocol.models import ModelEvent
+from roami_agent.server.configuration import Settings
+from roami_rsi.integrations.measurements import (
     EpisodeBudget,
     MeteredModel,
 )
-from roami_agent.improvement.integrations.request_model import RequestBudgetModel
-from roami_agent.protocol.models import ModelEvent
-from roami_agent.server.configuration import Settings
+from roami_rsi.integrations.request_model import RequestBudgetModel
 
 
 async def prefix_model():

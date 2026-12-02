@@ -7,10 +7,10 @@ import pytest
 from pptx import Presentation
 from pptx.util import Inches
 
-from roami_agent.improvement.evaluation.artifact_evidence import collect_artifact_evidence
-from roami_agent.improvement.evaluation.execution.containers import ContainerExecutor
 from roami_agent.protocol.errors import DomainError
 from roami_agent.server.configuration import Settings
+from roami_rsi.evaluation.artifact_evidence import collect_artifact_evidence
+from roami_rsi.evaluation.execution.containers import ContainerExecutor
 
 
 @pytest.mark.parametrize("source_pages,updated_pages", [(1, 9), (9, 1), (8, 8), (8, 9)])

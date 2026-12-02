@@ -7,9 +7,10 @@ from pathlib import Path
 
 import pytest
 
-from roami_agent.improvement.evaluation import conversation_scenarios
+from roami_agent.app import Runtime
 from roami_agent.protocol.errors import ModelAdmissionRejected
 from roami_agent.protocol.models import ModelEvent
+from roami_rsi.evaluation import conversation_scenarios
 
 REPOSITORY = Path(__file__).parents[3]
 CONTROLS = json.loads((REPOSITORY / "cases/case-100-mech-cg01/input/controls.json").read_text())
@@ -55,7 +56,10 @@ async def test_admission_rejection_is_unscored_and_reaches_top_summary(tmp_path,
 
     monkeypatch.setattr(conversation_scenarios, "grade_checkpoint", forbidden)
     result = await conversation_scenarios.run_conversation(
-        scenario(), tmp_path / "blocked", provider=Transport([ModelAdmissionRejected(code)])
+        scenario(),
+        tmp_path / "blocked",
+        provider=Transport([ModelAdmissionRejected(code)]),
+        runtime_factory=Runtime,
     )
     assert result["state"] == "blocked" and result["failure"] == code
     assert not result["passed"] and not result["live_model_semantics_tested"]
@@ -134,6 +138,7 @@ async def test_second_turn_block_keeps_first_semantic_result(tmp_path):
         source,
         tmp_path / "partial",
         provider=Transport([answer, ModelAdmissionRejected("MODEL_PROXY_USAGE_UNKNOWN")]),
+        runtime_factory=Runtime,
     )
     assert [c["state"] for c in result["checkpoints"]] == ["passed", "blocked"]
     assert result["metrics"]["request_attempts"] == 1
@@ -151,7 +156,7 @@ async def test_second_turn_block_keeps_first_semantic_result(tmp_path):
 )
 async def test_completed_wrong_content_remains_a_semantic_failure(tmp_path, answer, failures):
     result = await conversation_scenarios.run_conversation(
-        scenario(), tmp_path / "wrong", provider=Transport([answer])
+        scenario(), tmp_path / "wrong", provider=Transport([answer]), runtime_factory=Runtime
     )
     assert result["state"] == "failed" and result["failure"] is None
     assert result["checkpoints"][0]["failures"] == failures
@@ -162,7 +167,10 @@ async def test_completed_wrong_content_remains_a_semantic_failure(tmp_path, answ
 
 async def test_transport_failure_with_unknown_usage_stops_without_semantic_score(tmp_path):
     result = await conversation_scenarios.run_conversation(
-        scenario(), tmp_path / "transport", provider=Transport([RuntimeError("network failed")])
+        scenario(),
+        tmp_path / "transport",
+        provider=Transport([RuntimeError("network failed")]),
+        runtime_factory=Runtime,
     )
     assert result["failure"] == "RuntimeError"
     assert result["state"] == "failed"

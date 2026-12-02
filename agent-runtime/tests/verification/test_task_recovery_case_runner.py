@@ -71,8 +71,8 @@ def test_missing_or_malformed_receipts_are_never_treated_as_empty_success(tmp_pa
 
 
 def test_recovery_cases_publish_frozen_selection_and_preserve_historical_suite():
-    from roami_agent.improvement.evaluation.case_catalog import case_definitions, case_resource
-    from roami_agent.improvement.evaluation.corpus import authored_suite
+    from roami_rsi.evaluation.case_catalog import case_definitions, case_resource
+    from roami_rsi.evaluation.corpus import authored_suite
 
     definitions = {case["id"]: case for case in case_definitions()}
     all_ids = []

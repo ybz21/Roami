@@ -9,10 +9,10 @@ from pathlib import Path
 import pytest
 from test_improvement_artifact_review import rating, reviewer
 
-from roami_agent.improvement.evaluation import artifact_evidence
-from roami_agent.improvement.evaluation.artifact_evidence import collect_artifact_evidence
-from roami_agent.improvement.evaluation.execution.executors import ProtocolFixtureModel
 from roami_agent.protocol.errors import DomainError
+from roami_rsi.evaluation import artifact_evidence
+from roami_rsi.evaluation.artifact_evidence import collect_artifact_evidence
+from roami_rsi.evaluation.execution.executors import ProtocolFixtureModel
 
 FIXTURE = Path(__file__).resolve().parent / "fixtures/artifact-sources.json"
 

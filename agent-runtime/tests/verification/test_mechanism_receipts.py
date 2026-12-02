@@ -10,9 +10,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from roami_agent.improvement.evaluation import mechanisms
-from roami_agent.improvement.evaluation.case_catalog import case_definitions
 from roami_agent.protocol.errors import DomainError
+from roami_rsi.evaluation import mechanisms
+from roami_rsi.evaluation.case_catalog import case_definitions
 
 
 def test_all_mechanism_selectors_resolve_and_match_case_materials():
@@ -29,7 +29,7 @@ def test_all_mechanism_selectors_resolve_and_match_case_materials():
                 if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
             }
             assert function in names, (ident, selector)
-        from roami_agent.improvement.evaluation.case_catalog import case_resource
+        from roami_rsi.evaluation.case_catalog import case_resource
 
         materials = json.loads(Path(case_resource(ident, "materials.json")).read_text())
         assert definitions[ident]["kind"] == "mechanism_regression"
@@ -38,7 +38,7 @@ def test_all_mechanism_selectors_resolve_and_match_case_materials():
 
 
 async def test_missing_test_function_rejects_before_creating_a_container(tmp_path, monkeypatch):
-    from roami_agent.improvement.evaluation.execution import containers
+    from roami_rsi.evaluation.execution import containers
 
     selectors = mechanisms.nodes("MECH-MB02")
     for selector in selectors:

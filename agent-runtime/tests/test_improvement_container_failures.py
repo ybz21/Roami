@@ -8,20 +8,20 @@ from types import SimpleNamespace
 import pytest
 from test_improvement_control import suite_file
 
-from roami_agent.improvement.evaluation.execution import containers
-from roami_agent.improvement.evaluation.trial_evidence import trial_summary
-from roami_agent.improvement.integrations.container_failure_evidence import (
+from roami_agent.protocol.errors import DomainError
+from roami_agent.server.configuration import Settings
+from roami_rsi.evaluation.execution import containers
+from roami_rsi.evaluation.trial_evidence import trial_summary
+from roami_rsi.integrations.container_failure_evidence import (
     MAX_FAILURES,
     STDERR_BYTES,
     ContainerCommandFailure,
     capture_failures,
     failure_fields,
 )
-from roami_agent.improvement.service import ImprovementStatus
-from roami_agent.improvement.workflows.pipeline_reports import public_issue_body
-from roami_agent.improvement.workflows.pipeline_runner import enqueue_diagnostic, execute_diagnostic
-from roami_agent.protocol.errors import DomainError
-from roami_agent.server.configuration import Settings
+from roami_rsi.service import ImprovementStatus
+from roami_rsi.workflows.pipeline_reports import public_issue_body
+from roami_rsi.workflows.pipeline_runner import enqueue_diagnostic, execute_diagnostic
 
 FIXTURE = json.loads((Path(__file__).parent / "fixtures/container-failures.json").read_text())
 

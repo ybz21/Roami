@@ -8,12 +8,12 @@ from pathlib import Path
 import pytest
 from test_improvement_artifact_review import pack, reviewer
 
-from roami_agent.improvement.evaluation import artifact_review
-from roami_agent.improvement.evaluation.artifact_review_receipts import recorded_review
-from roami_agent.improvement.evaluation.execution.executors import ProtocolFixtureModel
-from roami_agent.improvement.evaluation.trial_evidence import trial_summary
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.models import ModelEvent
+from roami_rsi.evaluation import artifact_review
+from roami_rsi.evaluation.artifact_review_receipts import recorded_review
+from roami_rsi.evaluation.execution.executors import ProtocolFixtureModel
+from roami_rsi.evaluation.trial_evidence import trial_summary
 
 DATA = json.loads((Path(__file__).parent / "fixtures/partial-artifact-ratings.json").read_text())
 

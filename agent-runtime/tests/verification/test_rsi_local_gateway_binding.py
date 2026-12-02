@@ -8,9 +8,9 @@ from test_improvement_cli_node_models import node
 from test_local_go_gateway import gateway_fixture
 from test_model_proxy import consume
 
-from roami_agent.improvement.entrypoints.node_models import node_model_settings
 from roami_agent.protocol.errors import DomainError, ModelAdmissionRejected
 from roami_agent.providers.factory import configured_provider
+from roami_rsi.entrypoints.node_models import node_model_settings
 
 
 @pytest.mark.parametrize("status,code", [(200, None), (402, "MODEL_PROXY_DAILY_LIMIT")])
@@ -28,7 +28,7 @@ async def test_cli_discovers_go_binding_and_preserves_saved_model_parameters(
         assert "ROAMI_AGENT_API_KEY" in options["excluded_env"]
         return {"exitCode": 0, "stdout": json.dumps({"data": {"socket": socket}}), "stderr": ""}
 
-    monkeypatch.setattr("roami_agent.improvement.entrypoints.node_models.execute", binding)
+    monkeypatch.setattr("roami_rsi.entrypoints.node_models.execute", binding)
     seen = []
     async with gateway_fixture(socket, seen, status=status, code=code):
         settings = await node_model_settings(config, root)
@@ -66,7 +66,7 @@ async def test_unavailable_local_binding_stops_before_provider_construction(
     async def binding(*args, **options):
         return response
 
-    monkeypatch.setattr("roami_agent.improvement.entrypoints.node_models.execute", binding)
+    monkeypatch.setattr("roami_rsi.entrypoints.node_models.execute", binding)
     with pytest.raises(DomainError, match="RSI_SHARED_MODEL_GATEWAY_REQUIRED"):
         await node_model_settings(config, root)
 
@@ -87,7 +87,7 @@ async def test_concurrent_nodes_do_not_share_or_mutate_process_gateway_binding(
             "stderr": "",
         }
 
-    monkeypatch.setattr("roami_agent.improvement.entrypoints.node_models.execute", binding)
+    monkeypatch.setattr("roami_rsi.entrypoints.node_models.execute", binding)
     first, second = await asyncio.gather(node_model_settings(c1, one), node_model_settings(c2, two))
     assert first.model_gateway_socket == sockets[str(one)]
     assert second.model_gateway_socket == sockets[str(two)]

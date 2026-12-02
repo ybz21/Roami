@@ -9,13 +9,14 @@ from types import SimpleNamespace
 
 import pytest
 
-from roami_agent.improvement.evaluation.conversation_actor import ScriptedConversationActor
-from roami_agent.improvement.evaluation.conversation_oracle import grade_checkpoint
-from roami_agent.improvement.evaluation.conversation_scenarios import run_conversation
-from roami_agent.improvement.integrations.tool_process import logged_tool_process
+from roami_agent.app import Runtime
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.models import ModelEvent
 from roami_agent.tools.command_families import COMMANDS
+from roami_rsi.evaluation.conversation_actor import ScriptedConversationActor
+from roami_rsi.evaluation.conversation_oracle import grade_checkpoint
+from roami_rsi.evaluation.conversation_scenarios import run_conversation
+from roami_rsi.integrations.tool_process import logged_tool_process
 
 REPOSITORY = Path(__file__).parents[3]
 SCENARIOS = [
@@ -27,7 +28,7 @@ SCENARIOS = [
 
 @pytest.mark.parametrize("scenario", SCENARIOS, ids=lambda scenario: scenario["id"])
 async def test_complete_conversation_checks_each_real_runtime_turn(tmp_path, scenario):
-    result = await run_conversation(scenario, tmp_path / "episode")
+    result = await run_conversation(scenario, tmp_path / "episode", runtime_factory=Runtime)
     assert result["passed"], result
     assert len(result["checkpoints"]) == len(scenario["turns"])
     assert result["mode"] == "protocol_fixture"
@@ -136,7 +137,9 @@ async def test_live_actor_does_not_receive_fixture_or_expected_answer(tmp_path):
                 },
             )
 
-    result = await run_conversation(scenario, tmp_path / "independent", provider=Actor())
+    result = await run_conversation(
+        scenario, tmp_path / "independent", provider=Actor(), runtime_factory=Runtime
+    )
     assert not result["passed"]
     assert result["checkpoints"][0]["failures"] == ["CHAT_CONSTRAINTS_MISMATCH"]
 
@@ -164,7 +167,9 @@ async def test_failed_or_unknown_usage_stops_before_next_user_turn(tmp_path):
                 },
             )
 
-    result = await run_conversation(scenario, tmp_path / "unknown", provider=UnknownUsage())
+    result = await run_conversation(
+        scenario, tmp_path / "unknown", provider=UnknownUsage(), runtime_factory=Runtime
+    )
     assert not result["passed"] and result["failure"] == "RSI_USAGE_UNKNOWN"
     assert calls == len(result["checkpoints"]) == 1
 
@@ -309,7 +314,9 @@ async def test_live_profile_cannot_execute_a_host_shell_command(tmp_path):
                 },
             )
 
-    result = await run_conversation(scenario, tmp_path / "contained", provider=Actor())
+    result = await run_conversation(
+        scenario, tmp_path / "contained", provider=Actor(), runtime_factory=Runtime
+    )
     assert result["passed"] and not outside.exists()
     metrics = result["metrics"]
     assert metrics["tool_calls"] == 2 and metrics["tool_errors"] == 1
@@ -322,7 +329,7 @@ async def test_live_profile_cannot_execute_a_host_shell_command(tmp_path):
 async def test_scenario_uses_current_main_schemas_and_executes_compact_registered_commands(
     tmp_path, monkeypatch
 ):
-    from roami_agent.improvement.evaluation import conversation_scenarios
+    from roami_rsi.evaluation import conversation_scenarios
 
     scenario = next(s for s in SCENARIOS if s["id"] == "ambiguous-followup-needs-target-choice")
 
@@ -364,7 +371,7 @@ async def test_scenario_uses_current_main_schemas_and_executes_compact_registere
 
     actor = CompactActor()
     monkeypatch.setattr(conversation_scenarios, "ScriptedConversationActor", lambda: actor)
-    result = await run_conversation(scenario, tmp_path / "compact")
+    result = await run_conversation(scenario, tmp_path / "compact", runtime_factory=Runtime)
     assert result["passed"], result
     assert {"delegate", "ask_user", "task_status", "task_steer"} <= actor.seen
     assert result["metrics"]["tool_calls"] == 5

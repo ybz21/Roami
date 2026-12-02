@@ -3,9 +3,9 @@
 import ast
 from pathlib import Path
 
-from roami_agent.improvement.evaluation.comparison_context import grading_hash, grading_sources
+from roami_rsi.evaluation.comparison_context import grading_hash, grading_sources
 
-ROOT = Path(__file__).parents[1] / "src/roami_agent/improvement"
+ROOT = Path(__file__).parents[1] / "src/roami_rsi"
 LAYERS = {
     "domain": 0,
     "integrations": 1,
@@ -15,8 +15,6 @@ LAYERS = {
     "presentation": 5,
     "service.py": 6,
     "entrypoints": 7,
-    "cli.py": 7,
-    "container_agent.py": 7,
     "import_diagnostic.py": 7,
     "__init__.py": 7,
 }
@@ -36,9 +34,11 @@ def test_dependencies_do_not_point_up_into_workflows_views_or_composition():
                 else []
             )
             for name in names:
-                if not name.startswith("roami_agent.improvement."):
+                if name == "roami_agent.app" or name.startswith("roami_agent.improvement"):
+                    violations.append((str(path.relative_to(ROOT)), node.lineno, name))
+                if not name.startswith("roami_rsi."):
                     continue
-                target = name.split(".")[2]
+                target = name.split(".")[1]
                 target = "service.py" if target == "service" else target
                 if LAYERS[target] > LAYERS[layer]:
                     violations.append((str(path.relative_to(ROOT)), node.lineno, name))
@@ -94,7 +94,7 @@ def test_grading_identity_includes_extracted_scoring_and_benchmark_rules(monkeyp
     suite = {"cases": [{"id": "fixture", "judge": {"kind": "numeric", "expected": 1}}]}
     before = grading_hash(suite, object())
     monkeypatch.setattr(
-        "roami_agent.improvement.evaluation.comparison_context.grading_sources",
+        "roami_rsi.evaluation.comparison_context.grading_sources",
         lambda: {**sources, "domain/scoring.py": "changed-scoring"},
     )
     assert grading_hash(suite, object()) != before
@@ -109,10 +109,10 @@ def test_api_views_do_not_start_work_or_update_research_projections():
 
 
 def test_container_recipe_excludes_the_relocated_host_fixture_and_answer_modules():
-    dockerfile = (ROOT.parents[2] / "improvement.Dockerfile").read_text()
+    dockerfile = (ROOT.parents[1] / "improvement.Dockerfile").read_text()
     removal = dockerfile.split("RUN rm -f ", 1)[1].split("\nRUN ", 1)[0]
     for name in ("authored_fixtures", "corpus", "authored_grading"):
-        path = f"src/roami_agent/improvement/evaluation/{name}.py"
+        path = f"src/roami_rsi/evaluation/{name}.py"
         assert path in removal
         assert (ROOT / "evaluation" / f"{name}.py").is_file()
     assert "ROAMI_RSI_CONTAINER_BUILD=1" in dockerfile

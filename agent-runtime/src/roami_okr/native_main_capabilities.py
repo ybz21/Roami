@@ -11,10 +11,13 @@ from roami_agent.context.native_prompt import PAGE_BYTES, READ_CAPABILITY
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import now_ms
 from roami_agent.protocol.serialization import encoded
-from roami_agent.storage.context_admission import assert_context_admitted
-from roami_agent.storage.database import event, row
-from roami_agent.storage.native_artifact_views import NativeArtifactViews
-from roami_agent.storage.transcript_repository import message
+from roami_agent.storage.okr_facade import (
+    NativeArtifactViews,
+    assert_context_admitted,
+    event,
+    message,
+    row,
+)
 from roami_agent.tools.professional_capabilities import ProfessionalCapabilities
 
 COORDINATION_STARTER_TOOLS = (

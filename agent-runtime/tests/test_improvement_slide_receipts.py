@@ -8,15 +8,15 @@ import sys
 import pytest
 from test_improvement_slide_tasks import package
 
-from roami_agent.improvement.domain.contracts import digest
-from roami_agent.improvement.evaluation.benchmarks.slide_tasks import (
+from roami_agent.protocol.errors import DomainError
+from roami_rsi.domain.contracts import digest
+from roami_rsi.evaluation.benchmarks.slide_tasks import (
     PROGRAM,
     grade_slides,
     reference_delta,
 )
-from roami_agent.improvement.evaluation.native_judgment import native_judgment, report_judgments
-from roami_agent.improvement.evaluation.trial_evidence import trial_summary
-from roami_agent.protocol.errors import DomainError
+from roami_rsi.evaluation.native_judgment import native_judgment, report_judgments
+from roami_rsi.evaluation.trial_evidence import trial_summary
 
 
 def fixture(tmp_path):
@@ -174,8 +174,8 @@ def test_legacy_unrun_or_exception_zero_is_not_observed():
 async def test_partial_comparison_round_trips_owner_details_and_free_summary(tmp_path):
     from test_improvement_pipeline import setup_run
 
-    from roami_agent.improvement.presentation.run_results import results_view
-    from roami_agent.improvement.workflows.pipeline_reports import store_evaluation_summary
+    from roami_rsi.presentation.run_results import results_view
+    from roami_rsi.workflows.pipeline_reports import store_evaluation_summary
 
     case = fixture(tmp_path)
 

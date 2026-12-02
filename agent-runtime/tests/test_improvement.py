@@ -6,32 +6,31 @@ from concurrent.futures import ThreadPoolExecutor
 import httpx
 import pytest
 
-from roami_agent.app import Runtime
-from roami_agent.improvement.domain.comparison import compare
-from roami_agent.improvement.domain.contracts import digest
-from roami_agent.improvement.domain.policy import (
+from roami_agent.app import Runtime, create_app
+from roami_agent.protocol.errors import DomainError
+from roami_agent.protocol.models import ModelEvent
+from roami_agent.server.configuration import Settings
+from roami_rsi.domain.comparison import compare
+from roami_rsi.domain.contracts import digest
+from roami_rsi.domain.policy import (
     apply_policy,
     next_candidate,
     policy_id,
     propose,
     validate_policy,
 )
-from roami_agent.improvement.domain.scoring import quality
-from roami_agent.improvement.evaluation.contracts import agent_view, freeze_suite, validate_suite
-from roami_agent.improvement.evaluation.execution.containers import ContainerExecutor
-from roami_agent.improvement.evaluation.execution.executors import (
+from roami_rsi.domain.scoring import quality
+from roami_rsi.evaluation.contracts import agent_view, freeze_suite, validate_suite
+from roami_rsi.evaluation.execution.containers import ContainerExecutor
+from roami_rsi.evaluation.execution.executors import (
     ExternalExecutor,
     NativeFilesExecutor,
 )
-from roami_agent.improvement.evaluation.grading import calibrated_grade, judge_case
-from roami_agent.improvement.evaluation.sampling import import_finqa
-from roami_agent.improvement.integrations.measurements import EpisodeBudget, MeteredModel
-from roami_agent.improvement.persistence.ledger import Ledger
-from roami_agent.improvement.workflows.cycle import daily_selection, run_cycle
-from roami_agent.protocol.errors import DomainError
-from roami_agent.protocol.models import ModelEvent
-from roami_agent.server.configuration import Settings
-from roami_agent.server.http import create_app
+from roami_rsi.evaluation.grading import calibrated_grade, judge_case
+from roami_rsi.evaluation.sampling import import_finqa
+from roami_rsi.integrations.measurements import EpisodeBudget, MeteredModel
+from roami_rsi.persistence.ledger import Ledger
+from roami_rsi.workflows.cycle import daily_selection, run_cycle
 
 
 def case(identifier="test-1", **overrides):
@@ -373,7 +372,7 @@ async def test_real_runtime_file_tools_are_graded_and_ledger_repeated_cycle_is_i
         "day": "2026-10-23",
         "suite": suite,
         "machine": {"id": "local", "cache_mode": "cold", "environment_hash": "a" * 64},
-        "executor": NativeFilesExecutor(Settings(), fixture=True),
+        "executor": NativeFilesExecutor(Settings(), fixture=True, runtime_factory=Runtime),
         "baseline": {},
         "candidate": {"memory_recall_limit": 4},
         "output_root": tmp_path / "runs",

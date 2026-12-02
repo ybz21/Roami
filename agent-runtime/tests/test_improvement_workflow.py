@@ -9,35 +9,35 @@ from types import SimpleNamespace
 
 import pytest
 
-from roami_agent.improvement.domain.contracts import digest
-from roami_agent.improvement.evaluation.contracts import freeze_suite
-from roami_agent.improvement.evaluation.daily_suite import (
+from roami_agent.protocol.errors import DomainError
+from roami_agent.protocol.models import ModelEvent
+from roami_agent.server.configuration import Settings
+from roami_rsi.domain.contracts import digest
+from roami_rsi.evaluation.contracts import freeze_suite
+from roami_rsi.evaluation.daily_suite import (
     AUTHORED_IDS,
     MECHANISM_IDS,
     PUBLIC_QUOTAS,
 )
-from roami_agent.improvement.integrations.artifact_files import private_json
-from roami_agent.improvement.integrations.source_workspace import git, source_hash
-from roami_agent.improvement.persistence.control import ImprovementControl
-from roami_agent.improvement.persistence.ledger import Ledger
-from roami_agent.improvement.persistence.research_repository import ResearchRepository
-from roami_agent.improvement.workflows.behavior_observer import (
+from roami_rsi.integrations.artifact_files import private_json
+from roami_rsi.integrations.source_workspace import git, source_hash
+from roami_rsi.persistence.control import ImprovementControl
+from roami_rsi.persistence.ledger import Ledger
+from roami_rsi.persistence.research_repository import ResearchRepository
+from roami_rsi.workflows.behavior_observer import (
     model_json,
     observe_cycle,
     record_excerpt,
 )
-from roami_agent.improvement.workflows.candidate_checks import checked_evidence, verify_candidate
-from roami_agent.improvement.workflows.cycle import run_cycle
-from roami_agent.improvement.workflows.release_observation import (
+from roami_rsi.workflows.candidate_checks import checked_evidence, verify_candidate
+from roami_rsi.workflows.cycle import run_cycle
+from roami_rsi.workflows.release_observation import (
     activate_code,
     active_code,
     observe_code,
 )
-from roami_agent.improvement.workflows.research_worker import ResearchWorker
-from roami_agent.improvement.workflows.source_revision import SourceRevisions
-from roami_agent.protocol.errors import DomainError
-from roami_agent.protocol.models import ModelEvent
-from roami_agent.server.configuration import Settings
+from roami_rsi.workflows.research_worker import ResearchWorker
+from roami_rsi.workflows.source_revision import SourceRevisions
 
 SOURCE = "agent-runtime/src/roami_agent/context/example.py"
 PATCH = f"""diff --git a/{SOURCE} b/{SOURCE}
@@ -617,7 +617,7 @@ async def test_executor_success_cannot_close_issue_and_transactions_rollback(tmp
 
 
 async def test_source_mounts_keep_evaluation_oracles_outside_candidate_runtime(tmp_path):
-    from roami_agent.improvement.evaluation.execution.containers import ContainerExecutor
+    from roami_rsi.evaluation.execution.containers import ContainerExecutor
 
     root = tmp_path / "version"
     package = root / "agent-runtime/src/roami_agent"

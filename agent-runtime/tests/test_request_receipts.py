@@ -9,8 +9,6 @@ import httpx
 import pytest
 from test_model_error_telemetry import PrivateBody
 
-from roami_agent.improvement.integrations.measurements import EpisodeBudget, MeteredModel
-from roami_agent.improvement.integrations.model_gateway import ModelGateway
 from roami_agent.protocol.errors import DomainError, ModelAdmissionRejected
 from roami_agent.protocol.models import ModelEvent
 from roami_agent.providers.chat_completions import ChatCompletions
@@ -22,6 +20,8 @@ from roami_agent.providers.request_receipts import (
     relayed_receipt,
     response_receipt,
 )
+from roami_rsi.integrations.measurements import EpisodeBudget, MeteredModel
+from roami_rsi.integrations.model_gateway import ModelGateway
 
 INPUT = json.loads((Path(__file__).parent / "fixtures/model-request-receipts.json").read_text())
 CALL = INPUT["retry_scenario"][0]["call_id"]

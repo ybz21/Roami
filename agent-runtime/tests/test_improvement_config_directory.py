@@ -7,10 +7,10 @@ import os
 import pytest
 from pptx import Presentation
 
-from roami_agent.improvement.domain.contracts import digest
-from roami_agent.improvement.evaluation.execution import containers
-from roami_agent.improvement.evaluation.protocol_suite import protocol_suite
 from roami_agent.server.configuration import Settings
+from roami_rsi.domain.contracts import digest
+from roami_rsi.evaluation.execution import containers
+from roami_rsi.evaluation.protocol_suite import protocol_suite
 
 
 @pytest.mark.parametrize("runtime", [False, True])

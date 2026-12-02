@@ -4,11 +4,11 @@ import json
 import pytest
 from test_improvement import case, trial
 
-from roami_agent.improvement.domain.comparison import compare
-from roami_agent.improvement.evaluation.contracts import freeze_suite
-from roami_agent.improvement.persistence.ledger import Ledger
-from roami_agent.improvement.service import ImprovementStatus
-from roami_agent.improvement.workflows.cycle import run_cycle
+from roami_rsi.domain.comparison import compare
+from roami_rsi.evaluation.contracts import freeze_suite
+from roami_rsi.persistence.ledger import Ledger
+from roami_rsi.service import ImprovementStatus
+from roami_rsi.workflows.cycle import run_cycle
 
 
 class RefusingExecutor:
@@ -245,7 +245,7 @@ async def test_formal_usage_gaps_follow_gateway_admission_not_token_quota(tmp_pa
     ],
 )
 def test_formal_usage_never_turns_missing_measurement_into_free_tokens(metrics, expected):
-    from roami_agent.improvement.evaluation.trial_evidence import cycle_usage
+    from roami_rsi.evaluation.trial_evidence import cycle_usage
 
     actual = cycle_usage([{"metrics": m} for m in metrics])
     assert (
@@ -272,14 +272,14 @@ async def test_diagnostic_usage_gaps_defer_to_gateway_http_admission(
     import httpx
     from test_model_proxy import consume
 
-    from roami_agent.improvement.evaluation.execution.containers import ContainerExecutor
-    from roami_agent.improvement.persistence.run_costs import RunCosts
-    from roami_agent.improvement.workflows.pipeline_runner import (
+    from roami_agent.providers.chat_completions import ChatCompletions
+    from roami_agent.server.configuration import Settings
+    from roami_rsi.evaluation.execution.containers import ContainerExecutor
+    from roami_rsi.persistence.run_costs import RunCosts
+    from roami_rsi.workflows.pipeline_runner import (
         enqueue_diagnostic,
         execute_diagnostic,
     )
-    from roami_agent.providers.chat_completions import ChatCompletions
-    from roami_agent.server.configuration import Settings
 
     await store.call(
         lambda db: db.execute(
@@ -333,9 +333,7 @@ async def test_diagnostic_usage_gaps_defer_to_gateway_http_admission(
                 await model.close()
             return {"grade": {"passed": True}, "metrics": self.shared_budget.metrics()}
 
-    monkeypatch.setattr(
-        "roami_agent.improvement.evaluation.execution.containers.ContainerExecutor", Executor
-    )
+    monkeypatch.setattr("roami_rsi.evaluation.execution.containers.ContainerExecutor", Executor)
     queued = enqueue_diagnostic(
         service, "local", {"request_key": "gateway-fees", "case_ids": ["a", "b", "c"]}
     )
@@ -366,7 +364,7 @@ async def test_diagnostic_usage_gaps_defer_to_gateway_http_admission(
 
 @pytest.mark.parametrize("shared", [False, True])
 def test_unknown_token_count_does_not_block_gateway_managed_review(tmp_path, shared):
-    from roami_agent.improvement.persistence.run_costs import RunCosts
+    from roami_rsi.persistence.run_costs import RunCosts
 
     service = ImprovementStatus(tmp_path)
     service.ledger.shared_daily_limit = shared

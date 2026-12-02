@@ -3,10 +3,10 @@ import zipfile
 
 import pytest
 
-from roami_agent.improvement.evaluation.benchmarks.data_analysis import import_data_analysis
-from roami_agent.improvement.evaluation.contracts import agent_view
-from roami_agent.improvement.evaluation.grading import judge_case
 from roami_agent.protocol.errors import DomainError
+from roami_rsi.evaluation.benchmarks.data_analysis import import_data_analysis
+from roami_rsi.evaluation.contracts import agent_view
+from roami_rsi.evaluation.grading import judge_case
 
 
 def source_pack(tmp_path, *, extra=None):

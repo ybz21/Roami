@@ -5,13 +5,13 @@ import json
 
 import pytest
 
-from roami_agent.improvement.evaluation.benchmarks.terminal_tasks import (
+from roami_agent.protocol.errors import DomainError
+from roami_rsi.evaluation.benchmarks.terminal_tasks import (
     grade_terminal,
     import_terminal,
 )
-from roami_agent.improvement.evaluation.contracts import agent_view
-from roami_agent.improvement.evaluation.grading import judge_case
-from roami_agent.protocol.errors import DomainError
+from roami_rsi.evaluation.contracts import agent_view
+from roami_rsi.evaluation.grading import judge_case
 
 
 def terminal_case(tmp_path):

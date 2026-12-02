@@ -12,10 +12,10 @@ import pytest
 from test_improvement_media import wav
 from test_improvement_media_receipts import payload
 
-from roami_agent.improvement.domain.contracts import digest
-from roami_agent.improvement.evaluation.benchmarks.media_tasks import PROGRAM, grade_media
-from roami_agent.improvement.evaluation.native_judgment import native_judgment
-from roami_agent.improvement.integrations.artifact_files import materialize
+from roami_rsi.domain.contracts import digest
+from roami_rsi.evaluation.benchmarks.media_tasks import PROGRAM, grade_media
+from roami_rsi.evaluation.native_judgment import native_judgment
+from roami_rsi.integrations.artifact_files import materialize
 
 
 @pytest.mark.parametrize("score", [0, 0.8, 1])

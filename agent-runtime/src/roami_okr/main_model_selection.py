@@ -14,8 +14,7 @@ from roami_agent.dispatch.native_model_selection import (
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import identity, now_ms
 from roami_agent.protocol.serialization import encoded
-from roami_agent.storage.database import event, row
-from roami_agent.storage.transcript_repository import owned
+from roami_agent.storage.okr_facade import event, owned, row
 from roami_okr.intake import assert_project_main
 
 log = logging.getLogger(__name__)

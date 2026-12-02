@@ -10,11 +10,11 @@ from test_improvement_codex_gateway import Provider, plan, settings
 from test_improvement_codex_roles import codex_events
 from test_improvement_pipeline import setup_run
 
-from roami_agent.improvement.integrations.codex_gateway import CodexTextGateway
-from roami_agent.improvement.persistence.run_costs import RunCosts
-from roami_agent.improvement.workflows.codex_roles import codex_json
 from roami_agent.protocol.errors import DomainError, ModelAdmissionRejected
 from roami_agent.protocol.models import ModelEvent
+from roami_rsi.integrations.codex_gateway import CodexTextGateway
+from roami_rsi.persistence.run_costs import RunCosts
+from roami_rsi.workflows.codex_roles import codex_json
 
 
 async def invoke_local_gateway(argv, *, env, **kwargs):
@@ -41,7 +41,7 @@ def bind(monkeypatch, tmp_path):
     service, run = setup_run(tmp_path)
     service.ledger.shared_daily_limit = True
     monkeypatch.setattr(
-        "roami_agent.improvement.workflows.codex_roles.codex_configuration",
+        "roami_rsi.workflows.codex_roles.codex_configuration",
         lambda **kwargs: ({"model": "gpt-6.1-sol"}, {}),
     )
     return service, RunCosts(service.runs, "local", run)
@@ -57,7 +57,7 @@ async def test_completed_receipt_uses_host_usage_and_reuses_without_catalog_or_s
         resolved.append(True)
         return plan(calls)
 
-    monkeypatch.setattr("roami_agent.improvement.workflows.codex_roles.gateway_plan", resolve)
+    monkeypatch.setattr("roami_rsi.workflows.codex_roles.gateway_plan", resolve)
     action = {"id": "host-usage", "kind": "review", "owner": "local"}
     args = (workflow, action, {"model_tokens": 1, "model_seconds": 30}, "report", [])
     first = await codex_json(*args, settings=settings(), runner=invoke_local_gateway)
@@ -92,7 +92,7 @@ async def test_trusted_admission_rejection_is_archived_without_replaying_paid_wo
         value.factory = lambda *_: Rejected() if not calls else Provider(calls)
         return value
 
-    monkeypatch.setattr("roami_agent.improvement.workflows.codex_roles.gateway_plan", resolve)
+    monkeypatch.setattr("roami_rsi.workflows.codex_roles.gateway_plan", resolve)
     action = {"id": "quota", "kind": "review", "owner": "local"}
     args = (workflow, action, {"model_tokens": 1, "model_seconds": 30}, "report", [])
     with pytest.raises(DomainError, match="MODEL_HTTP_402"):
@@ -116,7 +116,7 @@ async def test_unknown_provider_usage_never_replays(tmp_path, monkeypatch):
     async def resolve(*args, **kwargs):
         return plan(calls, unknown=True)
 
-    monkeypatch.setattr("roami_agent.improvement.workflows.codex_roles.gateway_plan", resolve)
+    monkeypatch.setattr("roami_rsi.workflows.codex_roles.gateway_plan", resolve)
     action = {"id": "unknown", "kind": "review", "owner": "local"}
     args = (workflow, action, {"model_tokens": 1, "model_seconds": 30}, "report", [])
     with pytest.raises(DomainError, match="RSI_USAGE_UNKNOWN"):
@@ -145,7 +145,7 @@ async def test_bare_http_402_does_not_certify_unspent_usage(tmp_path, monkeypatc
         value.factory = lambda *_: Uncertain()
         return value
 
-    monkeypatch.setattr("roami_agent.improvement.workflows.codex_roles.gateway_plan", resolve)
+    monkeypatch.setattr("roami_rsi.workflows.codex_roles.gateway_plan", resolve)
     action = {"id": "uncertain-402", "kind": "review", "owner": "local"}
     args = (workflow, action, {"model_tokens": 1, "model_seconds": 30}, "report", [])
     with pytest.raises(DomainError, match="MODEL_HTTP_402"):

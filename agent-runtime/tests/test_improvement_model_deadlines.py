@@ -4,11 +4,12 @@ from dataclasses import replace
 
 import pytest
 
-from roami_agent.improvement.evaluation.execution.executors import NativeFilesExecutor
-from roami_agent.improvement.evaluation.protocol_suite import protocol_suite
+from roami_agent.app import Runtime
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.models import ModelEvent
 from roami_agent.server.configuration import Settings
+from roami_rsi.evaluation.execution.executors import NativeFilesExecutor
+from roami_rsi.evaluation.protocol_suite import protocol_suite
 
 
 @pytest.mark.parametrize(
@@ -44,12 +45,14 @@ async def test_executor_keeps_explicit_deadlines_and_case_upper_bound(
     )
     case = protocol_suite()["cases"][0]
     case["limits"]["seconds"] = seconds
-    result = await NativeFilesExecutor(settings, provider_factory=factory).run(case, {}, tmp_path)
+    result = await NativeFilesExecutor(
+        settings, provider_factory=factory, runtime_factory=Runtime
+    ).run(case, {}, tmp_path)
     assert observed == {"main": expected_main, "worker": expected_worker, "memory": expected_worker}
     assert not result["verified_delivery"]
 
 
 def test_request_deadline_is_bound_to_the_execution_contract():
-    unlimited = NativeFilesExecutor(Settings())
-    bounded = NativeFilesExecutor(Settings(timeout_seconds=30))
+    unlimited = NativeFilesExecutor(Settings(), runtime_factory=Runtime)
+    bounded = NativeFilesExecutor(Settings(timeout_seconds=30), runtime_factory=Runtime)
     assert unlimited.model_hash != bounded.model_hash

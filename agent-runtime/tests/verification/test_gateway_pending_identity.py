@@ -8,11 +8,12 @@ import pytest
 from test_local_go_gateway import gateway_fixture
 from test_model_proxy import consume
 
-from roami_agent.improvement.evaluation.conversation_scenarios import run_conversation
-from roami_agent.improvement.integrations.measurements import EpisodeBudget, MeteredModel
+from roami_agent.app import Runtime
 from roami_agent.protocol.errors import ModelAdmissionRejected
 from roami_agent.providers.factory import configured_provider
 from roami_agent.server.configuration import Settings
+from roami_rsi.evaluation.conversation_scenarios import run_conversation
+from roami_rsi.integrations.measurements import EpisodeBudget, MeteredModel
 
 REPOSITORY = Path(__file__).parents[3]
 CONTROLS = json.loads((REPOSITORY / "cases/case-101-mech-gp01/input/decisions.json").read_text())
@@ -34,7 +35,11 @@ async def test_trusted_admission_code_survives_runtime_and_summary(tmp_path, cod
     try:
         async with gateway_fixture(socket, seen, status=409, code=code):
             result = await run_conversation(
-                scenario, tmp_path / "episode", settings=settings, provider=provider
+                scenario,
+                tmp_path / "episode",
+                settings=settings,
+                provider=provider,
+                runtime_factory=Runtime,
             )
     finally:
         await provider.close()

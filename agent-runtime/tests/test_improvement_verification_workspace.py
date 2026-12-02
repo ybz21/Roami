@@ -6,11 +6,11 @@ import os
 
 import pytest
 
-from roami_agent.improvement.evaluation.authored_grading import RERUN_ANALYSIS
-from roami_agent.improvement.evaluation.execution.containers import ContainerExecutor
-from roami_agent.improvement.evaluation.execution.executors import committed_answer
-from roami_agent.improvement.evaluation.grading import judge_case
 from roami_agent.server.configuration import Settings
+from roami_rsi.evaluation.authored_grading import RERUN_ANALYSIS
+from roami_rsi.evaluation.execution.containers import ContainerExecutor
+from roami_rsi.evaluation.execution.executors import committed_answer
+from roami_rsi.evaluation.grading import judge_case
 
 
 def assistant(text, *, turn_id="current", **content):
@@ -126,7 +126,7 @@ async def test_analysis_replay_preserves_workspace_contract_and_original(tmp_pat
 
 
 async def test_replay_mounts_keep_source_readonly(tmp_path, monkeypatch):
-    from roami_agent.improvement.evaluation.execution import containers
+    from roami_rsi.evaluation.execution import containers
 
     commands = []
 

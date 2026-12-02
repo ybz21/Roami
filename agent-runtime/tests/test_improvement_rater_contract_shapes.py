@@ -13,12 +13,12 @@ from test_improvement_artifact_review import (
     reviewer,
 )
 
-from roami_agent.improvement.domain.scoring import quality
-from roami_agent.improvement.evaluation import artifact_review
-from roami_agent.improvement.evaluation.artifact_review_receipts import recorded_review
-from roami_agent.improvement.evaluation.grading import calibrated_grade
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.models import ModelEvent
+from roami_rsi.domain.scoring import quality
+from roami_rsi.evaluation import artifact_review
+from roami_rsi.evaluation.artifact_review_receipts import recorded_review
+from roami_rsi.evaluation.grading import calibrated_grade
 
 DATA = json.loads((Path(__file__).parent / "fixtures/rater-contract-shapes.json").read_text())
 

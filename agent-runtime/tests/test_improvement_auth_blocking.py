@@ -9,20 +9,20 @@ import pytest
 from test_improvement import case, trial
 from test_improvement_admission_cycle import RefusingExecutor, arguments
 
-from roami_agent.improvement.domain.comparison import compare
-from roami_agent.improvement.evaluation.contracts import freeze_suite
-from roami_agent.improvement.evaluation.execution.containers import ContainerExecutor
-from roami_agent.improvement.evaluation.trial_evidence import trial_summary
-from roami_agent.improvement.integrations.model_gateway import ModelGateway
-from roami_agent.improvement.persistence.ledger import Ledger
-from roami_agent.improvement.presentation.run_results import results_view
-from roami_agent.improvement.service import ImprovementStatus
-from roami_agent.improvement.workflows.cycle import run_cycle
-from roami_agent.improvement.workflows.pipeline_reports import PipelineReportWorker
-from roami_agent.improvement.workflows.pipeline_runner import enqueue_diagnostic, execute_diagnostic
 from roami_agent.protocol.errors import DomainError, ModelAdmissionRejected
 from roami_agent.providers.chat_completions import ChatCompletions
 from roami_agent.server.configuration import Settings
+from roami_rsi.domain.comparison import compare
+from roami_rsi.evaluation.contracts import freeze_suite
+from roami_rsi.evaluation.execution.containers import ContainerExecutor
+from roami_rsi.evaluation.trial_evidence import trial_summary
+from roami_rsi.integrations.model_gateway import ModelGateway
+from roami_rsi.persistence.ledger import Ledger
+from roami_rsi.presentation.run_results import results_view
+from roami_rsi.service import ImprovementStatus
+from roami_rsi.workflows.cycle import run_cycle
+from roami_rsi.workflows.pipeline_reports import PipelineReportWorker
+from roami_rsi.workflows.pipeline_runner import enqueue_diagnostic, execute_diagnostic
 
 
 @pytest.mark.parametrize("code", ["MODEL_HTTP_401", "MODEL_HTTP_403"])
@@ -119,9 +119,7 @@ async def test_diagnostic_auth_failure_keeps_usage_and_one_root_issue(
                 "metrics": self.shared_budget.metrics(),
             }
 
-    monkeypatch.setattr(
-        "roami_agent.improvement.evaluation.execution.containers.ContainerExecutor", Executor
-    )
+    monkeypatch.setattr("roami_rsi.evaluation.execution.containers.ContainerExecutor", Executor)
     path = tmp_path / "suite.json"
     cases = [
         case("root"),
@@ -163,7 +161,7 @@ async def test_diagnostic_auth_failure_keeps_usage_and_one_root_issue(
     async def forbidden(*args, **kwargs):
         pytest.fail("Authentication blocker must prevent paid reports")
 
-    monkeypatch.setattr("roami_agent.improvement.workflows.pipeline_reports.codex_json", forbidden)
+    monkeypatch.setattr("roami_rsi.workflows.pipeline_reports.codex_json", forbidden)
     await PipelineReportWorker(service).execute(service.runs.claim_report())
     stopped = service.runs.get("local", value["id"])
     assert stopped["state"] == "blocked"

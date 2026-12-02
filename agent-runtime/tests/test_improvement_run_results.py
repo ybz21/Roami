@@ -4,10 +4,10 @@ import json
 
 import pytest
 
-from roami_agent.improvement.evaluation.trial_evidence import trial_summary
-from roami_agent.improvement.presentation.run_results import results_view
-from roami_agent.improvement.service import ImprovementStatus
 from roami_agent.protocol.errors import DomainError
+from roami_rsi.evaluation.trial_evidence import trial_summary
+from roami_rsi.presentation.run_results import results_view
+from roami_rsi.service import ImprovementStatus
 
 
 @pytest.mark.parametrize(

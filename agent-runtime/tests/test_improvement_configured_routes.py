@@ -11,16 +11,16 @@ from test_improvement_artifact_review import certificate, pack, profile, rating
 from test_improvement_codex_gateway import payload
 
 from roami_agent.app import Runtime
-from roami_agent.improvement.evaluation.artifact_review import ArtifactReviewer
-from roami_agent.improvement.evaluation.execution.containers import ContainerExecutor
-from roami_agent.improvement.evaluation.execution.executors import (
+from roami_agent.protocol.errors import DomainError
+from roami_agent.providers.factory import configured_provider
+from roami_rsi.evaluation.artifact_review import ArtifactReviewer
+from roami_rsi.evaluation.execution.containers import ContainerExecutor
+from roami_rsi.evaluation.execution.executors import (
     NativeFilesExecutor,
     ProtocolFixtureModel,
 )
-from roami_agent.improvement.evaluation.protocol_suite import protocol_suite
-from roami_agent.improvement.integrations.codex_gateway import CodexTextGateway, gateway_plan
-from roami_agent.protocol.errors import DomainError
-from roami_agent.providers.factory import configured_provider
+from roami_rsi.evaluation.protocol_suite import protocol_suite
+from roami_rsi.integrations.codex_gateway import CodexTextGateway, gateway_plan
 
 
 @pytest.mark.parametrize("cap", [None, 7000])
@@ -189,9 +189,9 @@ async def test_daily_native_execution_keeps_saved_timeouts_and_retries(tmp_path)
         return ProtocolFixtureModel([{"text": "configured fixture"}])
 
     case = protocol_suite()["cases"][0]
-    await NativeFilesExecutor(settings, provider_factory=factory, shared_daily_limit=True).run(
-        case, {}, tmp_path
-    )
+    await NativeFilesExecutor(
+        settings, provider_factory=factory, shared_daily_limit=True, runtime_factory=Runtime
+    ).run(case, {}, tmp_path)
     assert seen == {
         "main": settings.route("main"),
         "worker": settings.route("worker"),
@@ -225,9 +225,9 @@ async def test_native_only_diagnostic_does_not_load_an_unused_rater_profile(
 ):
     from test_improvement_control import suite_file
 
-    from roami_agent.improvement.domain.contracts import digest
-    from roami_agent.improvement.service import ImprovementStatus
-    from roami_agent.improvement.workflows.pipeline_runner import (
+    from roami_rsi.domain.contracts import digest
+    from roami_rsi.service import ImprovementStatus
+    from roami_rsi.workflows.pipeline_runner import (
         enqueue_diagnostic,
         execute_diagnostic,
     )
@@ -266,9 +266,7 @@ async def test_native_only_diagnostic_does_not_load_an_unused_rater_profile(
                 "metrics": {"tokens": 0, "model_calls": 0, "requests": [], "request_attempts": 0},
             }
 
-    monkeypatch.setattr(
-        "roami_agent.improvement.evaluation.execution.containers.ContainerExecutor", Executor
-    )
+    monkeypatch.setattr("roami_rsi.evaluation.execution.containers.ContainerExecutor", Executor)
     settings = configured_settings()
     run = enqueue_diagnostic(
         service,

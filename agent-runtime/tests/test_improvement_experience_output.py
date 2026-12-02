@@ -6,9 +6,9 @@ import sys
 
 import pytest
 
-from roami_agent.improvement.evaluation.authored_grading import grade_authored
-from roami_agent.improvement.evaluation.corpus import authored_suite
-from roami_agent.improvement.integrations.artifact_files import materialize
+from roami_rsi.evaluation.authored_grading import grade_authored
+from roami_rsi.evaluation.corpus import authored_suite
+from roami_rsi.integrations.artifact_files import materialize
 
 
 @pytest.mark.parametrize(

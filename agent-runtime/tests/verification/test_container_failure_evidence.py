@@ -4,10 +4,10 @@ import os
 
 import pytest
 
-from roami_agent.improvement.evaluation.execution.containers import ContainerExecutor
-from roami_agent.improvement.integrations.container_failure_evidence import capture_failures
 from roami_agent.protocol.errors import DomainError
 from roami_agent.server.configuration import Settings
+from roami_rsi.evaluation.execution.containers import ContainerExecutor
+from roami_rsi.integrations.container_failure_evidence import capture_failures
 
 
 async def test_actual_readonly_sandbox_retains_failure_and_removes_container(tmp_path):

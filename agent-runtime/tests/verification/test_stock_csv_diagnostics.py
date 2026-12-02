@@ -8,14 +8,14 @@ import os
 import pytest
 from test_improvement_stock_presentation import deck
 
-from roami_agent.improvement.evaluation.benchmarks.stock_tasks import grade_stock
-from roami_agent.improvement.evaluation.execution.containers import ContainerExecutor
-from roami_agent.improvement.evaluation.execution.stock_environment import OUTPUTS
-from roami_agent.improvement.evaluation.native_judgment import native_judgment, report_judgments
-from roami_agent.improvement.evaluation.trial_evidence import trial_summary
-from roami_agent.improvement.presentation.run_results import results_view
-from roami_agent.improvement.workflows.pipeline_reports import store_evaluation_summary
 from roami_agent.server.configuration import Settings
+from roami_rsi.evaluation.benchmarks.stock_tasks import grade_stock
+from roami_rsi.evaluation.execution.containers import ContainerExecutor
+from roami_rsi.evaluation.execution.stock_environment import OUTPUTS
+from roami_rsi.evaluation.native_judgment import native_judgment, report_judgments
+from roami_rsi.evaluation.trial_evidence import trial_summary
+from roami_rsi.presentation.run_results import results_view
+from roami_rsi.workflows.pipeline_reports import store_evaluation_summary
 
 
 @pytest.mark.parametrize(

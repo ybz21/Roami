@@ -9,10 +9,10 @@ import pytest
 from test_local_go_gateway import gateway_fixture
 from test_model_proxy import consume
 
-from roami_agent.improvement.integrations.measurements import EpisodeBudget, MeteredModel
 from roami_agent.protocol.errors import DomainError, ModelAdmissionRejected
 from roami_agent.providers.factory import configured_provider
 from roami_agent.server.configuration import Settings
+from roami_rsi.integrations.measurements import EpisodeBudget, MeteredModel
 
 CONTROLS = json.loads(
     (

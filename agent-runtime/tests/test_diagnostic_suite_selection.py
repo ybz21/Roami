@@ -4,10 +4,10 @@ import json
 
 import pytest
 
-from roami_agent.improvement.evaluation.contracts import freeze_suite
-from roami_agent.improvement.service import ImprovementStatus
-from roami_agent.improvement.workflows.pipeline_runner import enqueue_diagnostic
 from roami_agent.protocol.errors import DomainError
+from roami_rsi.evaluation.contracts import freeze_suite
+from roami_rsi.service import ImprovementStatus
+from roami_rsi.workflows.pipeline_runner import enqueue_diagnostic
 
 LIGHT_CASE_IDS = (
     "CODE-01",

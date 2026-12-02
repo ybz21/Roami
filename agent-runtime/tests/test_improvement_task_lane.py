@@ -7,17 +7,17 @@ from types import SimpleNamespace
 import pytest
 
 from roami_agent.app import Runtime
-from roami_agent.improvement.evaluation.execution.evaluation_tasks import (
-    bind_evaluation_tasks,
-    settle_evaluation_tasks,
-    verify_native_execution,
-)
-from roami_agent.improvement.evaluation.execution.executors import NativeFilesExecutor
-from roami_agent.improvement.evaluation.protocol_suite import protocol_suite
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.models import ModelEvent
 from roami_agent.server.configuration import Settings
 from roami_agent.storage.database import row
+from roami_rsi.evaluation.execution.evaluation_tasks import (
+    bind_evaluation_tasks,
+    settle_evaluation_tasks,
+    verify_native_execution,
+)
+from roami_rsi.evaluation.execution.executors import NativeFilesExecutor
+from roami_rsi.evaluation.protocol_suite import protocol_suite
 
 
 async def test_main_handoff_waits_for_worker_artifact_and_completion(store, tmp_path):
@@ -245,9 +245,9 @@ async def test_runtime_failure_is_exported_even_when_output_preexists(tmp_path):
 
     case = protocol_suite()["cases"][0]
     case["files"]["output.json"] = '{"sum":40}'
-    result = await NativeFilesExecutor(Settings(), provider_factory=lambda *_: Rejected()).run(
-        case, {}, tmp_path
-    )
+    result = await NativeFilesExecutor(
+        Settings(), provider_factory=lambda *_: Rejected(), runtime_factory=Runtime
+    ).run(case, {}, tmp_path)
     assert not result["verified_delivery"]
     assert result["grade"]["reason"] in result["release_blockers"]
 
@@ -266,7 +266,7 @@ async def test_runtime_failure_is_exported_even_when_output_preexists(tmp_path):
 async def test_container_failure_zeroes_score_despite_correct_artifact(
     tmp_path, monkeypatch, blocker, reason
 ):
-    from roami_agent.improvement.evaluation.execution import containers
+    from roami_rsi.evaluation.execution import containers
 
     class Unused:
         model = "unused-fixture"
@@ -343,7 +343,7 @@ async def test_native_failure_preserves_only_current_attempt_budget_codes(
     ],
 )
 async def test_main_failure_preserves_only_budget_codes(tmp_path, code, expected):
-    from roami_agent.improvement.integrations.measurements import BudgetAdmissionRejected
+    from roami_rsi.integrations.measurements import BudgetAdmissionRejected
 
     class Rejected:
         model = "fixture-admission"
@@ -354,19 +354,19 @@ async def test_main_failure_preserves_only_budget_codes(tmp_path, code, expected
 
     case = protocol_suite()["cases"][0]
     case["files"]["output.json"] = '{"sum":40}'
-    result = await NativeFilesExecutor(Settings(), provider_factory=lambda *_: Rejected()).run(
-        case, {}, tmp_path
-    )
+    result = await NativeFilesExecutor(
+        Settings(), provider_factory=lambda *_: Rejected(), runtime_factory=Runtime
+    ).run(case, {}, tmp_path)
     assert result["grade"]["reason"] == expected
     assert expected in result["release_blockers"]
     assert not result["verified_delivery"] and not result["grade"]["passed"]
 
 
 async def test_turn_failure_ignores_other_turns_conversations_and_event_kinds(store):
-    from roami_agent.improvement.evaluation.execution.evaluation_tasks import (
+    from roami_agent.storage.database import event
+    from roami_rsi.evaluation.execution.evaluation_tasks import (
         evaluation_turn_failure,
     )
-    from roami_agent.storage.database import event
 
     runtime = Runtime(store, SimpleNamespace(model="unused"))
     first = await runtime.conversations.create("owner")
@@ -392,7 +392,7 @@ async def test_turn_failure_ignores_other_turns_conversations_and_event_kinds(st
 
 @pytest.mark.parametrize("shared", [False, True])
 async def test_container_request_preserves_the_shared_daily_policy(tmp_path, monkeypatch, shared):
-    from roami_agent.improvement.evaluation.execution import containers
+    from roami_rsi.evaluation.execution import containers
 
     class Unused:
         model = "unused-fixture"
@@ -425,7 +425,7 @@ async def test_container_request_preserves_the_shared_daily_policy(tmp_path, mon
 async def test_container_entry_uses_the_host_spending_policy(tmp_path, monkeypatch, shared):
     from pathlib import Path
 
-    from roami_agent.improvement.evaluation.execution import container_agent
+    from roami_rsi.evaluation.execution import container_agent
 
     state = tmp_path / "state"
     state.mkdir()
@@ -433,7 +433,7 @@ async def test_container_entry_uses_the_host_spending_policy(tmp_path, monkeypat
     if shared is not None:
         request["shared_daily_limit"] = shared
     if shared is True:
-        from roami_agent.improvement.evaluation.execution.container_context import model_context
+        from roami_rsi.evaluation.execution.container_context import model_context
 
         request["model_context"] = model_context(Settings())
     (state / "request.json").write_text(json.dumps(request))
@@ -458,7 +458,7 @@ async def test_container_entry_uses_the_host_spending_policy(tmp_path, monkeypat
 
     monkeypatch.setattr(container_agent, "Path", path)
     monkeypatch.setattr(container_agent, "NativeFilesExecutor", Executor)
-    await container_agent.main()
+    await container_agent.main(runtime_factory=Runtime)
     assert captured.get("shared_daily_limit", False) is (shared is True)
     assert (state / "response.json").is_file()
 
@@ -481,7 +481,7 @@ async def test_native_evaluation_profile_exposes_delivery_writes_only_to_workers
 async def test_shared_daily_preflight_rejects_legacy_images_before_execution(
     tmp_path, monkeypatch, shared, version
 ):
-    from roami_agent.improvement.evaluation.execution import containers
+    from roami_rsi.evaluation.execution import containers
 
     async def docker(*args, **kwargs):
         assert args[:2] == ("image", "inspect")
@@ -512,7 +512,7 @@ async def test_shared_daily_preflight_rejects_legacy_images_before_execution(
 async def test_shared_container_usage_gap_is_not_an_execution_failure(
     tmp_path, monkeypatch, host_unknown, runtime_failure
 ):
-    from roami_agent.improvement.evaluation.execution import containers
+    from roami_rsi.evaluation.execution import containers
 
     class Unused:
         model = "unused-fixture"

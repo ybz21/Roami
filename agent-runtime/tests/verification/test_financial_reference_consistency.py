@@ -4,9 +4,9 @@ import json
 
 import pytest
 
-from roami_agent.improvement.evaluation.contracts import agent_view
-from roami_agent.improvement.evaluation.sampling import import_finqa
 from roami_agent.protocol.errors import DomainError
+from roami_rsi.evaluation.contracts import agent_view
+from roami_rsi.evaluation.sampling import import_finqa
 
 
 def financial_record(identifier, answer, execution_answer):
