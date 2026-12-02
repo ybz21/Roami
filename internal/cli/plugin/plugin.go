@@ -15,10 +15,10 @@ import (
 
 	"github.com/ybz21/Roami/internal/plugin"
 	"github.com/ybz21/Roami/internal/plugin/builtin"
-	"github.com/ybz21/Roami/internal/sessionbackend"
-	"github.com/ybz21/Roami/internal/sessionstore"
-	"github.com/ybz21/Roami/internal/terminalui"
-	"github.com/ybz21/Roami/internal/tmuxruntime"
+	"github.com/ybz21/Roami/internal/session/backend"
+	"github.com/ybz21/Roami/internal/session/store"
+	"github.com/ybz21/Roami/internal/terminal/tmux"
+	"github.com/ybz21/Roami/internal/terminal/ui"
 	"github.com/ybz21/Roami/pkg/plugin/sdk"
 )
 

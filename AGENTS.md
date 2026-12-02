@@ -198,6 +198,8 @@ after what it actually contains — the concrete domain concept (`session-identi
 `terminal-orphan-cleanup.ts`) over the generic role (`session-helpers.ts`, `term-utils.ts`). If
 `helpers` feels right, the file probably has more than one responsibility.
 
+Name new Go source files using `snake_case.go` and never mix hyphens with underscores.
+
 ## Design Documentation
 
 Keep design proposals in `docs/design/YYYYMMDD-topic/`, with a `README.md` entry point and HTML

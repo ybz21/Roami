@@ -13,9 +13,9 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/ybz21/Roami/internal/sessionbackend"
-	"github.com/ybz21/Roami/internal/sessionhost"
-	"github.com/ybz21/Roami/internal/tmuxruntime"
+	"github.com/ybz21/Roami/internal/session/backend"
+	"github.com/ybz21/Roami/internal/session/host"
+	"github.com/ybz21/Roami/internal/terminal/tmux"
 )
 
 func TestSessionActivitySkipsQuietBackgroundAndKeepsKnownValueOnFailedCapture(t *testing.T) {

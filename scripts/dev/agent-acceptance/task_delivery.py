@@ -18,7 +18,7 @@ def main():
     args.output.parent.mkdir(parents=True, exist_ok=True)
     commands = [
         ("runtime", REPO / "agent-runtime", ["uv", "run", "--frozen", "pytest", "-q", "tests/test_task_delivery_benchmark.py", "tests/test_unlimited_execution.py", "tests/test_routing_policy.py", "tests/test_coding_executor.py", "tests/test_task_revisions.py"]),
-        ("cli", REPO, ["go", "test", "./internal/agentexecution", "-run", "TestDeadlineRetainsPartialOutputForInspection|TestUnlimitedExecutionContextRemainsCancellable", "-count=1"]),
+        ("cli", REPO, ["go", "test", "./internal/agent/execution", "-run", "TestDeadlineRetainsPartialOutputForInspection|TestUnlimitedExecutionContextRemainsCancellable", "-count=1"]),
         ("ui", REPO / "frontend", ["npx", "vitest", "run", "src/components/agent/tasks/agent-tasks.test.tsx", "src/components/agent/workspace/agent-inbox.test.tsx", "src/components/agent/workspace/agent-workspace.test.tsx"]),
     ]
     result = {"startedAt": datetime.now(timezone.utc).isoformat(), "method": "deterministic fault injection; no live model score", "runs": []}

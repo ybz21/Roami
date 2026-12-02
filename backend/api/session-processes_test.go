@@ -13,8 +13,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/ybz21/Roami/internal/memguard"
-	"github.com/ybz21/Roami/internal/sessionbackend"
-	"github.com/ybz21/Roami/internal/sessionhost"
+	"github.com/ybz21/Roami/internal/session/backend"
+	"github.com/ybz21/Roami/internal/session/host"
 )
 
 func TestNativeSessionProcessesIncludesBackgroundWindows(t *testing.T) {

@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/ybz21/Roami/internal/agentruntime"
+	"github.com/ybz21/Roami/internal/agent/runtime"
 )
 
 func runAgentMCP(args []string) int {

@@ -13,9 +13,9 @@ import (
 	"strings"
 
 	"github.com/ybz21/Roami/internal/memguard"
-	"github.com/ybz21/Roami/internal/sessionstore"
-	"github.com/ybz21/Roami/internal/terminalui"
-	"github.com/ybz21/Roami/internal/tmuxruntime"
+	"github.com/ybz21/Roami/internal/session/store"
+	"github.com/ybz21/Roami/internal/terminal/tmux"
+	"github.com/ybz21/Roami/internal/terminal/ui"
 )
 
 // CurrentSession 返回当前所处 tmux 会话名（不在 tmux 里返回空）。

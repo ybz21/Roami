@@ -10,7 +10,7 @@ import (
 	"sync"
 
 	"github.com/ybz21/Roami/internal/agent"
-	"github.com/ybz21/Roami/internal/agentproviders"
+	"github.com/ybz21/Roami/internal/agent/providers"
 	modelcatalog "github.com/ybz21/Roami/internal/modelgateway/catalog"
 	"github.com/ybz21/Roami/internal/modelgateway/hostroute"
 	"github.com/ybz21/Roami/internal/modelgateway/routing"

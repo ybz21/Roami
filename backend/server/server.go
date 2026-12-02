@@ -31,7 +31,7 @@ import (
 	"github.com/ybz21/Roami/backend/phone"
 	"github.com/ybz21/Roami/backend/pty"
 	"github.com/ybz21/Roami/backend/stream"
-	"github.com/ybz21/Roami/internal/sessionbackend"
+	"github.com/ybz21/Roami/internal/session/backend"
 )
 
 //go:embed fallback.html

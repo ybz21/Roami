@@ -8,7 +8,7 @@ import (
 	"os"
 
 	core "github.com/ybz21/Roami/internal/storage"
-	"github.com/ybz21/Roami/internal/tmuxruntime"
+	"github.com/ybz21/Roami/internal/terminal/tmux"
 )
 
 // Mode 是后端此刻的台账形态。

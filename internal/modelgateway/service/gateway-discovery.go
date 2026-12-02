@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/ybz21/Roami/internal/agentproviders"
+	"github.com/ybz21/Roami/internal/agent/providers"
 	"github.com/ybz21/Roami/internal/modelgateway/accounting"
 	modelcatalog "github.com/ybz21/Roami/internal/modelgateway/catalog"
 	"github.com/ybz21/Roami/internal/modelgateway/directory"

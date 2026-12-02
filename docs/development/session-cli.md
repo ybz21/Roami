@@ -1,6 +1,6 @@
 # 会话 CLI 开发
 
-应用由根 Go module 构建，正式入口为 `roami session`。会话 CLI 和 Web 共用 `internal/application`、`internal/session`、`internal/tmuxruntime` 与 `internal/storage`，不再发布另一套会话业务引擎。
+应用由根 Go module 构建，正式入口为 `roami session`。会话 CLI 和 Web 共用 `internal/application`、`internal/session`、`internal/terminal/tmux` 与 `internal/storage`，不再发布另一套会话业务引擎。
 
 ```bash
 go build -o /tmp/roami ./cmd/roami

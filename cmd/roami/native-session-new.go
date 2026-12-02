@@ -9,7 +9,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
-	"github.com/ybz21/Roami/internal/agentruntime"
+	"github.com/ybz21/Roami/internal/agent/runtime"
 )
 
 type nativeSessionOptions struct {

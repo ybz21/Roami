@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/ybz21/Roami/backend/config"
-	"github.com/ybz21/Roami/internal/agentruntime"
+	"github.com/ybz21/Roami/internal/agent/runtime"
 )
 
 func agentInstalledStatus() error {

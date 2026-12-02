@@ -2,7 +2,7 @@ package session
 
 import (
 	"github.com/ybz21/Roami/internal/agent"
-	"github.com/ybz21/Roami/internal/sessionstore"
+	"github.com/ybz21/Roami/internal/session/store"
 )
 
 // Collect projects the dormant ledger for callers that merge host observations separately.

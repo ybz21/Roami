@@ -14,9 +14,9 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
-	"github.com/ybz21/Roami/internal/sessionbackend"
-	"github.com/ybz21/Roami/internal/sessionhost"
-	"github.com/ybz21/Roami/internal/sessionipc"
+	"github.com/ybz21/Roami/internal/session/backend"
+	"github.com/ybz21/Roami/internal/session/host"
+	"github.com/ybz21/Roami/internal/session/ipc"
 )
 
 func TestNativeWebSocketBridgeEndToEnd(t *testing.T) {

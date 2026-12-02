@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/ybz21/Roami/internal/session"
-	"github.com/ybz21/Roami/internal/sessionbackend"
-	tmuxrt "github.com/ybz21/Roami/internal/tmuxruntime"
+	"github.com/ybz21/Roami/internal/session/backend"
+	tmuxrt "github.com/ybz21/Roami/internal/terminal/tmux"
 )
 
 func nativeCLIProcesses(cli sessionbackend.SessionBackend, args []string, stop bool, out, errOut io.Writer) (bool, int) {

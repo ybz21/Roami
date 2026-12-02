@@ -37,7 +37,7 @@
 - 对话阅读支持消息、代码、Markdown、diff、工具过程折叠、复制与文件引用。
 - 保留原始 TUI；具体登录、额度和对话解析随 CLI 版本、服务商与已取得的证据显示。
 
-实现入口：[Agent 目录](../frontend/src/components/capabilities/market/AgentCatalog.tsx)、[安装与版本](../internal/agentinventory/)、[对话组件](../frontend/src/components/chat/)。
+实现入口：[Agent 目录](../frontend/src/components/capabilities/market/AgentCatalog.tsx)、[安装与版本](../internal/agent/inventory/)、[对话组件](../frontend/src/components/chat/)。
 
 ## 3. 首页内置助手与对话
 

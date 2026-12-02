@@ -14,8 +14,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/ybz21/Roami/internal/gitcontext"
-	"github.com/ybz21/Roami/internal/sessionhost"
-	"github.com/ybz21/Roami/internal/tmuxruntime"
+	"github.com/ybz21/Roami/internal/session/host"
+	"github.com/ybz21/Roami/internal/terminal/tmux"
 	"github.com/ybz21/Roami/internal/worktree"
 )
 

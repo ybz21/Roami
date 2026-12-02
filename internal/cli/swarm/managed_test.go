@@ -11,9 +11,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ybz21/Roami/internal/agentruntime"
+	"github.com/ybz21/Roami/internal/agent/runtime"
 	metadb "github.com/ybz21/Roami/internal/storage"
-	"github.com/ybz21/Roami/internal/tmuxruntime"
+	"github.com/ybz21/Roami/internal/terminal/tmux"
 )
 
 func TestManagedCommandsRejectLegacyCompletion(t *testing.T) {

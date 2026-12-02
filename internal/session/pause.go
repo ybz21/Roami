@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/ybz21/Roami/internal/tmuxruntime"
+	"github.com/ybz21/Roami/internal/terminal/tmux"
 )
 
 func Pause(rt runtime.Runtime, args []string, pause bool, w io.Writer) error {

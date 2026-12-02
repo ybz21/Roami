@@ -13,10 +13,10 @@ import (
 	"github.com/ybz21/Roami/internal/agent"
 	"github.com/ybz21/Roami/internal/cli/spawn"
 	"github.com/ybz21/Roami/internal/id"
-	"github.com/ybz21/Roami/internal/sessionbackend"
-	"github.com/ybz21/Roami/internal/sessionipc"
-	"github.com/ybz21/Roami/internal/sessionstore"
-	"github.com/ybz21/Roami/internal/tmuxruntime"
+	"github.com/ybz21/Roami/internal/session/backend"
+	"github.com/ybz21/Roami/internal/session/ipc"
+	"github.com/ybz21/Roami/internal/session/store"
+	"github.com/ybz21/Roami/internal/terminal/tmux"
 )
 
 // Result 一次恢复的结果。Session 是**新**会话名（新 id），From 是它重开自哪一行。

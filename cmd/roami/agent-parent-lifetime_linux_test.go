@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ybz21/Roami/internal/agentruntime"
+	"github.com/ybz21/Roami/internal/agent/runtime"
 	metadb "github.com/ybz21/Roami/internal/storage"
 	"golang.org/x/sys/unix"
 )

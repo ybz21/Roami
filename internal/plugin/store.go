@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/ybz21/Roami/internal/storage"
-	"github.com/ybz21/Roami/internal/tmuxruntime"
+	"github.com/ybz21/Roami/internal/terminal/tmux"
 
 	_ "modernc.org/sqlite"
 )

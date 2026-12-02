@@ -12,7 +12,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/ybz21/Roami/internal/agentproviders"
+	"github.com/ybz21/Roami/internal/agent/providers"
 	"github.com/ybz21/Roami/internal/modelgateway/httpapi"
 	"github.com/ybz21/Roami/internal/modelgateway/lan"
 )

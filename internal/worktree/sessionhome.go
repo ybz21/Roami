@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/ybz21/Roami/internal/metadb"
-	"github.com/ybz21/Roami/internal/sessionstore"
+	"github.com/ybz21/Roami/internal/session/store"
 )
 
 // homeRow 一个会话的归属。Name 只是名字快照（排障 + v1 文件认领），不参与判定。

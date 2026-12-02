@@ -8,10 +8,10 @@ import (
 	"strings"
 
 	"github.com/ybz21/Roami/internal/agent"
-	"github.com/ybz21/Roami/internal/agentlifecycle"
+	"github.com/ybz21/Roami/internal/agent/lifecycle"
 	"github.com/ybz21/Roami/internal/id"
 	metadb "github.com/ybz21/Roami/internal/storage"
-	runtime "github.com/ybz21/Roami/internal/tmuxruntime"
+	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
 )
 
 // AgentConfig captures the knobs lib/agent.sh exposed via AGENT_* env vars.

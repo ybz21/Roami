@@ -7,7 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/ybz21/Roami/internal/id"
-	life "github.com/ybz21/Roami/internal/sessionlifecycle"
+	life "github.com/ybz21/Roami/internal/session/lifecycle"
 )
 
 // Older clients wait for the same journal; only the new operation endpoint acknowledges immediately.

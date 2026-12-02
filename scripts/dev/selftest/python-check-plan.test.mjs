@@ -91,7 +91,7 @@ test('release runs every suite even on a clean tree', t => {
   const f = fixture(t); expect(f.plan('full'), []); expect(f.plan('release'), suites)
 })
 test('Go-only changes retain Python-backed Go regressions without the runtime pytest suite', t => {
-  const f = fixture(t); f.write('internal/agentexecution/service.go'); f.git('add', '.')
+  const f = fixture(t); f.write('internal/agent/execution/service.go'); f.git('add', '.')
   expect(f.plan('quick'), [], true); expect(f.plan('full'), [], true)
 })
 test('GitHub outputs use the same plan as local checks', t => {

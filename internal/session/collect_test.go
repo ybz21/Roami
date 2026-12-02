@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	sessmeta "github.com/ybz21/Roami/internal/sessionstore"
+	sessmeta "github.com/ybz21/Roami/internal/session/store"
 )
 
 func TestFlatSessionListKeepsRecordedLineage(t *testing.T) {

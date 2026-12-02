@@ -23,7 +23,7 @@ import (
 	"fmt"
 
 	"github.com/gin-gonic/gin"
-	"github.com/ybz21/Roami/internal/memrelief"
+	"github.com/ybz21/Roami/internal/memguard/relief"
 	"github.com/ybz21/Roami/internal/project"
 	"github.com/ybz21/Roami/internal/worktree"
 )

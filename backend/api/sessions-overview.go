@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/ybz21/Roami/internal/sessionreview"
+	"github.com/ybz21/Roami/internal/session/review"
 )
 
 // liveSnap 探测循环每轮写一份：会话此刻在干什么

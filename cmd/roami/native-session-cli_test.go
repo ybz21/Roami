@@ -14,7 +14,7 @@ import (
 
 	"github.com/ybz21/Roami/internal/cli/nativeattach"
 	"github.com/ybz21/Roami/internal/procctl"
-	"github.com/ybz21/Roami/internal/sessioncoord"
+	"github.com/ybz21/Roami/internal/session/coord"
 )
 
 func TestNativeSessionCLIEndToEnd(t *testing.T) {

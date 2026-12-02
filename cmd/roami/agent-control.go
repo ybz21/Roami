@@ -6,7 +6,7 @@ import (
 	"net/url"
 	"os"
 
-	"github.com/ybz21/Roami/internal/agentruntime"
+	"github.com/ybz21/Roami/internal/agent/runtime"
 )
 
 func runAgentControl(args []string) int {

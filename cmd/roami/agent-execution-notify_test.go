@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ybz21/Roami/internal/sessionbackend"
-	"github.com/ybz21/Roami/internal/sessionipc"
+	"github.com/ybz21/Roami/internal/session/backend"
+	"github.com/ybz21/Roami/internal/session/ipc"
 )
 
 func TestOriginalNotifierAndLifecycleFailIndependently(t *testing.T) {

@@ -9,9 +9,9 @@ import (
 	"time"
 
 	"github.com/ybz21/Roami/internal/procctl"
-	"github.com/ybz21/Roami/internal/sessionbackend"
-	"github.com/ybz21/Roami/internal/sessionipc"
-	"github.com/ybz21/Roami/internal/tmuxruntime"
+	"github.com/ybz21/Roami/internal/session/backend"
+	"github.com/ybz21/Roami/internal/session/ipc"
+	"github.com/ybz21/Roami/internal/terminal/tmux"
 )
 
 // LaunchNativeAutoconfirm keeps first-run startup handling alive after the plugin invocation exits.

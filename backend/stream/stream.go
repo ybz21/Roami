@@ -18,7 +18,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
-	"github.com/ybz21/Roami/internal/terminallog"
+	"github.com/ybz21/Roami/internal/terminal/log"
 )
 
 type Hub struct {

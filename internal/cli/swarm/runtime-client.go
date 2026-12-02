@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ybz21/Roami/internal/agentruntime"
-	"github.com/ybz21/Roami/internal/tmuxruntime"
+	"github.com/ybz21/Roami/internal/agent/runtime"
+	"github.com/ybz21/Roami/internal/terminal/tmux"
 )
 
 const responseLimit = 8 << 20

@@ -7,7 +7,7 @@ import (
 	"net/url"
 	"os"
 
-	"github.com/ybz21/Roami/internal/agentruntime"
+	"github.com/ybz21/Roami/internal/agent/runtime"
 )
 
 func runAgentReminder(args []string) int {

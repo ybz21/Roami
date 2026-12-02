@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ybz21/Roami/internal/agentexecution"
+	"github.com/ybz21/Roami/internal/agent/execution"
 )
 
 func TestExecutionInputPreservesLongConversationWithoutChangingOrdinaryInput(t *testing.T) {

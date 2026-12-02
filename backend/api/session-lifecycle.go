@@ -15,10 +15,10 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/ybz21/Roami/internal/agent"
-	"github.com/ybz21/Roami/internal/agentstartup"
+	"github.com/ybz21/Roami/internal/agent/startup"
 	"github.com/ybz21/Roami/internal/id"
-	life "github.com/ybz21/Roami/internal/sessionlifecycle"
-	"github.com/ybz21/Roami/internal/tmuxruntime"
+	life "github.com/ybz21/Roami/internal/session/lifecycle"
+	"github.com/ybz21/Roami/internal/terminal/tmux"
 )
 
 func lifecycleID() string { var b [16]byte; _, _ = rand.Read(b[:]); return hex.EncodeToString(b[:]) }

@@ -38,7 +38,7 @@ Sources: [routing](../frontend/src/app/AppRoutes.tsx), [navigation](../frontend/
 - Conversation rendering with messages, code, Markdown, diffs, collapsible tool activity, copying, and file references.
 - Original agent TUIs remain available. Login, quota, and conversation support depend on CLI versions, providers, and observed evidence.
 
-Sources: [agent catalog](../frontend/src/components/capabilities/market/AgentCatalog.tsx), [installation/version discovery](../internal/agentinventory/), [conversation components](../frontend/src/components/chat/).
+Sources: [agent catalog](../frontend/src/components/capabilities/market/AgentCatalog.tsx), [installation/version discovery](../internal/agent/inventory/), [conversation components](../frontend/src/components/chat/).
 
 ## 3. Built-in assistant and conversations
 

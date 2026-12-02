@@ -8,8 +8,8 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	"github.com/ybz21/Roami/internal/agentinventory"
-	"github.com/ybz21/Roami/internal/agentproviders"
+	"github.com/ybz21/Roami/internal/agent/inventory"
+	"github.com/ybz21/Roami/internal/agent/providers"
 )
 
 func TestAgentVerificationRequiresSuccessfulReplyAndInvalidatesChangedBinary(t *testing.T) {

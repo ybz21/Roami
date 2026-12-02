@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ybz21/Roami/internal/sessionbackend"
+	"github.com/ybz21/Roami/internal/session/backend"
 )
 
 type startupTerminal struct {

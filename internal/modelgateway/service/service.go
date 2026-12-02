@@ -13,7 +13,7 @@ import (
 	"github.com/ybz21/Roami/internal/modelgateway/monitor"
 	"github.com/ybz21/Roami/internal/modelplugins"
 	metadb "github.com/ybz21/Roami/internal/storage"
-	runtime "github.com/ybz21/Roami/internal/tmuxruntime"
+	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
 )
 
 func Start(paths metadb.Paths, socket string) (func(), error) {

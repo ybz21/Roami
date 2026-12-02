@@ -5,9 +5,9 @@ import (
 	"regexp"
 
 	"github.com/gin-gonic/gin"
-	"github.com/ybz21/Roami/internal/agentstartup"
+	"github.com/ybz21/Roami/internal/agent/startup"
 	"github.com/ybz21/Roami/internal/cli/nativeattach"
-	"github.com/ybz21/Roami/internal/tmuxruntime"
+	"github.com/ybz21/Roami/internal/terminal/tmux"
 )
 
 var authorizationColorReply = regexp.MustCompile(`\x1b\](?:4;[0-9]+|1[0-9]);rgb:[a-fA-F0-9/]+(?:\x07|\x1b\\)`)

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	runtime "github.com/ybz21/Roami/internal/tmuxruntime"
+	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
 )
 
 func TestPushPreviewAndReceipt(t *testing.T) {

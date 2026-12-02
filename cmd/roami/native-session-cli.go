@@ -22,14 +22,14 @@ import (
 	"github.com/ybz21/Roami/internal/memguard"
 	"github.com/ybz21/Roami/internal/revive"
 	"github.com/ybz21/Roami/internal/session"
-	"github.com/ybz21/Roami/internal/sessionbackend"
-	"github.com/ybz21/Roami/internal/sessionipc"
-	"github.com/ybz21/Roami/internal/sessionreview"
-	"github.com/ybz21/Roami/internal/sessionstore"
+	"github.com/ybz21/Roami/internal/session/backend"
+	"github.com/ybz21/Roami/internal/session/ipc"
+	"github.com/ybz21/Roami/internal/session/review"
+	"github.com/ybz21/Roami/internal/session/store"
 	metadb "github.com/ybz21/Roami/internal/storage"
-	ui "github.com/ybz21/Roami/internal/terminalui"
-	tmuxrt "github.com/ybz21/Roami/internal/tmuxruntime"
-	"github.com/ybz21/Roami/internal/ttyraw"
+	tmuxrt "github.com/ybz21/Roami/internal/terminal/tmux"
+	"github.com/ybz21/Roami/internal/terminal/ttyraw"
+	ui "github.com/ybz21/Roami/internal/terminal/ui"
 )
 
 // maybeRunNativeSessionCLI integrates native roami-term sessions into `roami session`:

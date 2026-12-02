@@ -41,7 +41,7 @@ class ArchitectureBoundaryTest(unittest.TestCase):
             "pkg/plugin/sdk/sdk.go", f'package sdk\nimport rpc "{GO_MODULE}/pkg/plugin/rpc"\n'
         )
         self.write(
-            "internal/agentexecution/new.go",
+            "internal/agent/execution/new.go",
             f'''package agentexecution
 import "{GO_MODULE}/internal/project"
 // import "{GO_MODULE}/backend/other"
@@ -64,7 +64,7 @@ from . import errors
 
     def test_blocks_former_go_internal_baseline_edges(self):
         self.write(
-            "internal/agentexecution/workspace.go",
+            "internal/agent/execution/workspace.go",
             f'''package agentexecution
 import (
     "{GO_MODULE}/backend/project"
@@ -80,8 +80,8 @@ import (
         self.assertEqual(
             result.stderr.splitlines(),
             [
-                f"internal/agentexecution/workspace.go:3: new internal/ -> backend/ dependency on {GO_MODULE}/backend/project",
-                f"internal/agentexecution/workspace.go:4: new internal/ -> backend/ dependency on {GO_MODULE}/backend/worktree",
+                f"internal/agent/execution/workspace.go:3: new internal/ -> backend/ dependency on {GO_MODULE}/backend/project",
+                f"internal/agent/execution/workspace.go:4: new internal/ -> backend/ dependency on {GO_MODULE}/backend/worktree",
                 f"internal/metadb/metadb.go:2: new internal/ -> backend/ dependency on {GO_MODULE}/backend/ttmux",
             ],
         )
@@ -102,7 +102,7 @@ import (
 """,
         )
         self.write(
-            "internal/agentexecution/new_test.go",
+            "internal/agent/execution/new_test.go",
             f'package agentexecution\nimport "{GO_MODULE}/backend/api"\n',
         )
         result = self.audit()
@@ -110,7 +110,7 @@ import (
         self.assertEqual(
             result.stderr.splitlines(),
             [
-                f"internal/agentexecution/new_test.go:2: new internal/ -> backend/ dependency on {GO_MODULE}/backend/api",
+                f"internal/agent/execution/new_test.go:2: new internal/ -> backend/ dependency on {GO_MODULE}/backend/api",
                 f"pkg/plugin/sdk/sdk.go:2: pkg/ cannot import {GO_MODULE}/internal/plugin/rpc",
                 f"plugins/hostmonitor/swap.go:6: plugins/ cannot import {GO_MODULE}/internal/procctl",
             ],

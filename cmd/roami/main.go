@@ -20,9 +20,9 @@ import (
 	"github.com/ybz21/Roami/backend/cluster/node"
 	"github.com/ybz21/Roami/backend/config"
 	"github.com/ybz21/Roami/backend/server"
-	"github.com/ybz21/Roami/internal/sessionbackend"
+	"github.com/ybz21/Roami/internal/session/backend"
 	metadb "github.com/ybz21/Roami/internal/storage"
-	tmuxrt "github.com/ybz21/Roami/internal/tmuxruntime"
+	tmuxrt "github.com/ybz21/Roami/internal/terminal/tmux"
 	"github.com/ybz21/Roami/internal/webui"
 )
 

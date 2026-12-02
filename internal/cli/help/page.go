@@ -8,7 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	ui "github.com/ybz21/Roami/internal/terminalui"
+	ui "github.com/ybz21/Roami/internal/terminal/ui"
 	"golang.org/x/term"
 )
 

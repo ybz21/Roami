@@ -6,7 +6,7 @@ import (
 	"io"
 	"strconv"
 
-	"github.com/ybz21/Roami/internal/tmuxruntime"
+	"github.com/ybz21/Roami/internal/terminal/tmux"
 )
 
 func Processes(rt runtime.Runtime, args []string, stop bool, w io.Writer) error {

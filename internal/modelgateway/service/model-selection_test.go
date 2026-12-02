@@ -9,7 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/ybz21/Roami/internal/agentproviders"
+	"github.com/ybz21/Roami/internal/agent/providers"
 	"github.com/ybz21/Roami/internal/modelgateway/directory"
 	"github.com/ybz21/Roami/internal/modelgateway/hostroute"
 	"github.com/ybz21/Roami/internal/modelgateway/httpapi"
