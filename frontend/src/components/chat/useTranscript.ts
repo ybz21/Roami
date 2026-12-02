@@ -41,7 +41,9 @@ function feedsFor(store: WorkspaceStateStore) {
 
 function createFeed(scope: ViewStateScope, node: string | null, name: string, path: string, file?: string, identity?: string) {
   const liveBinding = path === 'antigravity-transcript'
-  let current = liveBinding ? empty : scope.get<Snapshot>('snapshot') || empty
+  // 快照留到切回时即时显示（stale-while-revalidate）。绑定换了 identity 就换了 scope key，天然隔离；
+  // 同绑定的转录重写由 load() 的 file 哈希重校验兜住。先清空再异步重载正是切标签闪屏/落顶的根因。
+  let current = scope.get<Snapshot>('snapshot') || empty
   let revision = 0, quiet = 0
   let validate = true
   let source: string | undefined
@@ -140,7 +142,6 @@ function createFeed(scope: ViewStateScope, node: string | null, name: string, pa
   const visibility = () => {
     if (!document.hidden) return
     validate = true; quiet = 0; earlier?.abort()
-    if (liveBinding) invalidate()
   }
   const attach = (reader: Reader, onEmpty: () => void) => {
     readers.add(reader)
@@ -157,7 +158,6 @@ function createFeed(scope: ViewStateScope, node: string | null, name: string, pa
       document.removeEventListener('visibilitychange', visibility)
       poll?.stop()
       earlier?.abort()
-      if (liveBinding) scope.delete('snapshot')
       onEmpty()
     }
   }

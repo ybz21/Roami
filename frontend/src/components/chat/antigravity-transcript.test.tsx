@@ -41,8 +41,10 @@ it('replaces the active conversation and revalidates when reopened', async () =>
   api.mockResolvedValue(result('', ''))
   hook.rerender({ active: false })
   hook.rerender({ active: true })
-  expect(hook.result.current.msgs).toEqual([])
+  // 切回先显示缓存（不闪屏/不落顶），重校验到达后再清掉失效绑定
+  expect(hook.result.current.msgs.map(m => m.id)).toEqual(['second'])
   await waitFor(() => expect(hook.result.current.resolvedFile).toBe(''))
+  expect(hook.result.current.msgs).toEqual([])
 })
 
 it('clears a visible snapshot when the next poll times out', async () => {
@@ -79,6 +81,17 @@ it.each(['', 'stream-b'])('clears and revalidates when pagination returns file %
   expect(hook.result.current.hasEarlier).toBe(false)
   expect(api.mock.calls[1][1]).toContain('before=20')
   expect(api.mock.calls[2][1]).toContain('offset=0')
+})
+
+it('keeps the conversation visible across a tab switch instead of flashing empty', async () => {
+  api.mockReset().mockResolvedValue(result('stream-a', 'hello'))
+  const view = render(<AntigravityChat name="agy-sess" identity="linux:42:99" active />, { wrapper: Wrapper })
+  expect(await screen.findByText('hello')).toBeTruthy()
+  // 切到别的标签（active=false）再切回：缓存快照即时复现，不闪「加载对话记录…」
+  view.rerender(<AntigravityChat name="agy-sess" identity="linux:42:99" active={false} />)
+  view.rerender(<AntigravityChat name="agy-sess" identity="linux:42:99" active />)
+  expect(screen.getByText('hello')).toBeTruthy()
+  expect(screen.queryByText('加载对话记录…')).toBeNull()
 })
 
 it('shows a permissions hint when the transcript cannot be read', async () => {

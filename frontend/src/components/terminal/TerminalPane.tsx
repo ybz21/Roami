@@ -1252,8 +1252,8 @@ export default function TerminalPane(props: {
             {showChat(termName, 'pi') && <div style={{ position: 'absolute', inset: 0 }}>
               <PiChat key={JSON.stringify([node, activityMap?.[termName]?.identity])} name={termName} sessionIdentity={activityMap?.[termName]?.identity} onOpenFile={openFileFromChat} onOpenGit={openGitFromChat} active={termName === visibleSession} />
             </div>}
-            {showChat(termName, 'antigravity') && termName === visibleSession && <div style={{ position: 'absolute', inset: 0 }}>
-              <AntigravityChat key={JSON.stringify([node, antigravityChat![termName]])} name={termName} identity={antigravityChat![termName]} sessionIdentity={activityMap?.[termName]?.identity} onOpenFile={openFileFromChat} onOpenGit={openGitFromChat} active />
+            {showChat(termName, 'antigravity') && <div style={{ position: 'absolute', inset: 0 }}>
+              <AntigravityChat key={JSON.stringify([node, antigravityChat![termName]])} name={termName} identity={antigravityChat![termName]} sessionIdentity={activityMap?.[termName]?.identity} onOpenFile={openFileFromChat} onOpenGit={openGitFromChat} active={termName === visibleSession} />
             </div>}
             {/* 悬浮话筒只留给手机：桌面的在工具条上（重命名旁边） */}
             {!prompt && !nativeSessionId(termName) && showVoice && isPhone && !claudeView[termName] && !codexView[termName] && !openCodeView[termName] && !showChat(termName, 'pi') && !showChat(termName, 'antigravity') && (
