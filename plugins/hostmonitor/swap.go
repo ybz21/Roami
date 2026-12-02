@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ybz21/Roami/internal/procctl"
 	"github.com/ybz21/Roami/pkg/plugin/sdk"
 )
 
@@ -107,11 +106,6 @@ func writeJob(ctx *sdk.Ctx, j swapJob) error {
 	return os.WriteFile(jobPath(ctx), b, 0o644)
 }
 
-// alive 判进程还在不在。
-func alive(pid int) bool {
-	return procctl.ProcessAlive(pid)
-}
-
 func swapStatus(ctx *sdk.Ctx) (SwapStatus, error) {
 	mem, err := currentMem()
 	if err != nil {
@@ -125,7 +119,7 @@ func swapStatus(ctx *sdk.Ctx) (SwapStatus, error) {
 	switch {
 	case j.PID == 0:
 		return st, nil
-	case !j.Finished && alive(j.PID):
+	case !j.Finished && swapProcessAlive(j.PID):
 		st.State = "running"
 	case j.Err != "":
 		st.State = "failed"
@@ -165,7 +159,7 @@ func swapClear(ctx *sdk.Ctx, args map[string]string) (any, error) {
 	if !plan.OK {
 		return plan, fmt.Errorf("swap-clear refused: %s", plan.Reason)
 	}
-	if j := readJob(ctx); !j.Finished && alive(j.PID) {
+	if j := readJob(ctx); !j.Finished && swapProcessAlive(j.PID) {
 		return swapStatus(ctx) // 已经在跑了,别起第二个:两个 swapoff 抢同一块内存
 	}
 	pid, err := startSwapCycle()
@@ -186,7 +180,7 @@ func startSwapCycle() (int, error) {
 		return 0, err
 	}
 	cmd := exec.Command(self, "plugin", "run", "host-monitor.swap-cycle")
-	procctl.SetDetached(cmd)
+	detachSwapProcess(cmd)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, nil, nil
 	if err := cmd.Start(); err != nil {
 		return 0, err

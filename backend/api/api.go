@@ -45,7 +45,6 @@ type API struct {
 	TT                *ttmux.Client
 	WT                *worktree.Service // Worktree 领域服务（独占 git worktree 操作）
 	BrowserHome       string            // 浏览器导航起始页地址（供前端设为默认主页）
-	Football          *FootballStore
 	Speech            *SpeechStore      // 语音识别(ASR)配置 + 转录
 	Prefs             *PreferencesStore // 用户偏好（主题/语言/Agent 命令等）
 	Workspace         *WorkspaceStore
@@ -82,7 +81,7 @@ func New(tt *ttmux.Client, browserHome, dataDir, fallbackBin string) *API {
 		lifecycle = sessionlifecycle.New(meta, meta.Info().Path)
 	}
 	a := &API{GitFootprints: NewGitFootprintStore(dataDir), Footprints: NewAIFootprintStore(dataDir), TT: tt, WT: worktree.New(dataDir, meta), BrowserHome: browserHome,
-		Football: NewFootballStore(), Speech: NewSpeechStore(dataDir), AgentProviders: agentproviders.NewStore(dataDir),
+		Speech: NewSpeechStore(dataDir), AgentProviders: agentproviders.NewStore(dataDir),
 		AgentVerification: NewAgentVerificationStore(dataDir), Prefs: NewPreferencesStore(dataDir), Workspace: NewWorkspaceStore(dataDir), Races: race.NewStore(dataDir, meta),
 		Push: NewPushStore(dataDir), Inbox: NewInboxStore(dataDir, func() *sql.DB {
 			if meta.OK() {
