@@ -1,0 +1,11 @@
+.tt-page-swarm { height:100%; min-height:0; padding:0; overflow:auto; }
+.tt-page-swarm > .swarm-managed { flex:1; }
+
+.tt-session-location { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); min-width: 0; color: var(--text-dim); font-size: var(--fs-meta); font-weight: 400; line-height: 1.5; }
+.tt-session-location > span { display: flex; align-items: center; gap: var(--sp-1); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tt-session-location svg { flex: 0 0 auto; }
+.tt-session-lineage { min-width: 0; }
+.tt-session-lineage.child { border-inline-start: 1px solid var(--border-subtle); padding-inline-start: var(--sp-1); }
+.tt-session-parent { display: block; padding: var(--sp-1) var(--sp-3); color: var(--text-dim); font-size: var(--fs-meta); }
+.tt-tree-children .tt-tree-children .tt-tree-children .tt-tree-children { margin-left: 0; }
+.tt-msess-row em { font-size: var(--fs-meta); }

@@ -20,7 +20,7 @@ await writeFile(prototypePath, prototype)
 const agents = await readFile(path.join(root, 'AGENTS.md'), 'utf8')
 const section = agents.slice(agents.indexOf('<section id="rsi-simple-design-20261027"'), agents.indexOf('</section>', agents.indexOf('<section id="rsi-simple-design-20261027"')) + 10).replaceAll('href="docs/design/20261022-roami-agent-rsi/prototypes/', 'href="')
 if (!section.includes('产品设计') || !section.includes('技术设计')) throw new Error('RSI design section missing')
-const baseCss = await readFile(path.join(root, 'frontend/src/index.css'), 'utf8')
+const baseCss = await readFile(path.join(root, 'frontend/src/styles/tokens.css'), 'utf8')
 const tokens = [...baseCss.matchAll(/:root \{[\s\S]*?\n\}/g)].slice(0, 2).map(match => match[0]).join('\n')
 const serialized = JSON.stringify(prototype).replace(/</g, '\\u003c')
 const html = `<!doctype html><html lang="zh-CN" data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>RSI · 运行结果与修复追踪</title><style>

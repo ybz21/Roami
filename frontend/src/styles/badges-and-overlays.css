@@ -1,0 +1,44 @@
+/* 分支名片：以前是 antd 的青色 Tag（#39c5cf，全站唯一一支青，还不在令牌里）。
+   分支是**标识**不是状态，给它一支专属色的结果是：一行里青(分支) + 蓝(选中/推送) +
+   绿(已合入) + 黄(有改动) + 紫(蜂群) + 橙(Claude 标) 六种色平起平坐，谁也不突出。
+   收成中性 mono 小片：颜色只留给真正有含义的东西。 */
+.tt-branch { display: inline-flex; align-items: center; gap: 4px; flex: 0 0 auto;
+  max-width: 240px; height: 18px; padding: 0 6px;
+  border: 1px solid var(--border-subtle); border-radius: var(--r-xs); background: var(--bg-elevated);
+  font-family: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace;
+  font-size: var(--fs-micro); line-height: 1; color: var(--text-dim);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tt-branch > svg { color: var(--text-dimmer); flex: 0 0 auto; }
+.tt-branch.act { cursor: pointer; transition: color .15s, border-color .15s; }
+:where(html[data-pointer="fine"]) .tt-branch.act:hover { color: var(--text-bright); border-color: var(--border); }
+
+/* Agent 品牌标不套标签框：logo 本身就够认，外面再描一圈边框纯属噪声，
+   一行里跟 worktree/等待这些真·标签挤在一起还会打架。裸标 + 可选文字。 */
+.tt-agentmark { display: inline-flex; align-items: center; gap: 4px; flex: 0 0 auto;
+  font-size: var(--fs-meta); color: var(--text-dim); white-space: nowrap; }
+.tt-opencode-logo { display: inline-flex; flex: 0 0 auto; }
+.tt-opencode-logo .light { display: none; }
+html[data-theme="light"] .tt-opencode-logo .dark { display: none; }
+html[data-theme="light"] .tt-opencode-logo .light { display: block; }
+
+/* ── 链接：默认偏中性，hover 才上主色 ── */
+.ant-typography a, a.ant-typography { color: var(--accent); }
+
+/* 等宽数字（统计/指标对齐不跳动） */
+.ant-statistic-content-value, .tnum { font-variant-numeric: tabular-nums; }
+
+/* 弹层：与页面拉开一点层次（配合 colorBgElevated） */
+.ant-modal-content, .ant-dropdown-menu, .ant-popover-inner, .ant-select-dropdown {
+  box-shadow: var(--elevated-shadow) !important;
+}
+
+/* ── Claude 对话「正在生成」省略号 ── */
+.cc-dots { display: inline-flex; gap: 3px; }
+.cc-dots i {
+  width: 5px; height: 5px; border-radius: 50%; background: var(--cc-dot, #d2a8ff);
+  animation: cc-blink 1.2s infinite both;
+}
+.cc-dots i:nth-child(2) { animation-delay: .2s; }
+.cc-dots i:nth-child(3) { animation-delay: .4s; }
+@keyframes cc-blink { 0%, 80%, 100% { opacity: .25; } 40% { opacity: 1; } }
+.cc-pulse { animation: cc-blink 1.2s infinite both; }

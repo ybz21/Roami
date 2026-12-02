@@ -1,0 +1,94 @@
+/* 选区色：主色低透明，克制 */
+::selection { background: rgba(88, 166, 255, 0.26); }
+
+/* ── 统一过渡：交互更顺滑（120~150ms，克制不张扬） ── */
+.ant-btn, .ant-tag, .ant-card, .ant-list-item, .ant-input, .ant-input-affix-wrapper,
+.ant-input-number, .ant-select-selector, .ant-segmented-item, .ant-menu-item, a {
+  transition: background-color .15s ease, border-color .15s ease, color .15s ease,
+    box-shadow .15s ease, transform .15s ease !important;
+}
+
+/* ── 卡片：细边框 + 克制悬浮（边框微亮 + 极轻阴影，不位移） ── */
+.ant-card { border-color: var(--border-subtle); }
+.ant-card-bordered { border-color: var(--border-subtle); }
+:where(html[data-pointer="fine"]) .ant-card-hoverable:hover {
+  border-color: var(--border);
+  box-shadow: var(--card-hover-shadow);
+  transform: translateY(-1px);
+}
+.ant-card-head { border-block-end-color: var(--border-subtle); min-height: 46px; padding-inline: 18px; }
+.ant-card-head-title { font-weight: 600; letter-spacing: .2px; }
+.ant-card-body { padding: 18px; }
+.tt-page > .ant-card:first-child,
+.tt-page > .ant-space:first-child,
+.tt-page > div:first-child {
+  margin-top: 0;
+}
+
+/* ── 列表：行距舒展、分隔线更淡、hover 轻微提亮并圆角 ── */
+.ant-list-split .ant-list-item { border-block-end-color: var(--border-subtle); }
+.ant-list-item { border-radius: 8px; padding-inline: 8px; }
+:where(html[data-pointer="fine"]) .ant-list-item:hover { background: var(--list-hover); }
+
+/* ── Tooltip 在手指档整体不出现 ──
+   悬浮提示本来就是鼠标的东西：触屏上它由「按住」触发，弹出来又没有 mouseleave 收回，
+   于是一层 pointer-events:auto 的浮层就停在按钮上方，把接下来的点全吃了（表现为「点了没反应」）。
+   Tooltip 只承载补充说明，藏掉不丢功能；Popover / Popconfirm 是点开的，不在此列。 */
+html[data-pointer="coarse"] .ant-tooltip { display: none; }
+
+/* ── 输入框：聚焦细发光，克制 ── */
+.ant-input:focus, .ant-input-focused,
+.ant-input-affix-wrapper:focus, .ant-input-affix-wrapper-focused {
+  box-shadow: 0 0 0 2px rgba(88, 166, 255, .14);
+}
+
+/* ── 标签：圆角更柔、字距收紧 ── */
+.ant-tag { border-radius: 6px; letter-spacing: .2px; }
+/* antd 的 icon 间距只认 .anticon（`.anticon + span`），我们传的是裸 <svg>（自家图标模块），
+   不补这一条图标就跟文字贴死。图标独占一枚标签时（无 span）不该有间距，所以只加在 span 上。 */
+.ant-tag > svg { vertical-align: -.15em; }
+.ant-tag > svg + span { margin-inline-start: 4px; }
+
+/* 行尾动作按钮：原来是一排裸文字链接（`进入 派生 关闭`），三个毛病——
+   看不出可点（跟旁边的时间、阶段文字长得一样）、没有命中区、`<a>` 没有 href
+   键盘根本聚不上焦。换成安静的幽灵按钮：静态只有一道细边，hover 才提亮，
+   破坏性动作 hover 才转红。用 <button>，聚焦和键盘激活都是白送的。 */
+.tt-act { display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  height: 26px; padding: 0 10px; border: 1px solid var(--border-subtle); border-radius: var(--r-xs);
+  background: transparent; color: var(--text-dim);
+  font: inherit; font-size: var(--fs-meta); line-height: 1; white-space: nowrap; cursor: pointer;
+  transition: color .15s, border-color .15s, background .15s; }
+/* 手指档只留 :active 的按下反馈（hover 约定见文件头） */
+:where(html[data-pointer="fine"]) .tt-act:hover { color: var(--text-bright); border-color: var(--border); background: var(--list-hover); }
+:where(html[data-pointer="fine"]) .tt-act.danger:hover { color: var(--danger); border-color: var(--danger-border); background: var(--danger-soft); }
+:where(html[data-pointer="fine"]) .tt-act.ok:hover { color: var(--ok); border-color: var(--ok-border); background: var(--ok-soft); }
+.tt-act:active { background: var(--list-hover); }
+
+/* 层级返回只显示同一支左箭头，名称留给辅助技术。 */
+.tt-back { display:inline-flex; align-items:center; justify-content:center; flex-shrink:0; width:var(--ctl-h); height:var(--ctl-h); padding:0; border:0; border-radius:var(--r-xs); background:transparent; color:var(--text-dim); cursor:pointer; text-decoration:none; }
+:where(html[data-pointer="fine"]) .tt-back:hover:not(:disabled) { color:var(--text-bright); background:var(--list-hover); }
+.tt-back:focus-visible { outline:2px solid var(--accent); outline-offset:var(--sp-1); }
+.tt-back:disabled { cursor:default; opacity:.5; }
+html[data-pointer="coarse"] .tt-back { min-width:var(--tap); min-height:var(--tap); }
+
+/* 对话正文里被 @ 引用的图片卡片。整张卡是按钮，hover 只给一点亮度反馈——
+   它嵌在句子中间，描重了就成了一颗按钮夹在文字里。 */
+.tt-atimg { transition: background .12s, border-color .12s; }
+:where(html[data-pointer="fine"]) .tt-atimg:hover { background: var(--list-hover); border-color: var(--border); }
+:where(html[data-pointer="fine"]) .tt-atimg:hover img { filter: brightness(1.06); }
+.tt-atimg:active { transform: scale(.99); }
+
+.tt-act.danger:active { background: var(--danger-soft); color: var(--danger); }
+.tt-act.ok:active { background: var(--ok-soft); color: var(--ok); }
+.tt-act:focus-visible { outline: 1px solid var(--accent-border); outline-offset: 1px; }
+/* 图标钮：一行四五个动作写成汉字太吵，收成方钮，动作名走 Tooltip + aria-label
+   （图标不写进文案，见图标硬规则——文案只写字，图标在调用处给） */
+.tt-act.ico { width: 26px; padding: 0; }
+/* 粗指针：视觉 36，命中区靠伪元素撑到 44（不撑视觉尺寸）。
+   左右各外扩半个 gap（.acts 的 gap 是 6）：不桥接的话两枚钮之间就留着 6px 死区，
+   而 .acts 上挂着 stopPropagation——点进缝里按钮没触发、行也没打开，彻底没反应。
+   上下只补到 44 为止，且相邻两行的命中区不许叠（见 .acts 的 row-gap）。 */
+html[data-pointer="coarse"] .tt-act { height: 36px; padding: 0 14px; position: relative; }
+html[data-pointer="coarse"] .tt-act.ico { width: 36px; padding: 0; }
+html[data-pointer="coarse"] .tt-act::after { content: ''; position: absolute; left: -4px; right: -4px;
+  top: 50%; height: var(--tap); transform: translateY(-50%); }

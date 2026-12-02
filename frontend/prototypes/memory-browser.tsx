@@ -8,7 +8,7 @@ import { AppsIcon, BellIcon, CheckIcon, ChevronLeft, ChevronRight, ClockIcon, Fo
 import MobileSubPage from '../src/components/MobileSubPage'
 import { examples, activityExamples, type MemoryExample } from './memory-browser-data'
 import '../src/index.css'
-import '../src/mobile-material.css'
+import '../src/styles/mobile-material.css'
 import './memory-browser.css'
 
 type View = 'saved' | 'review' | 'activity'

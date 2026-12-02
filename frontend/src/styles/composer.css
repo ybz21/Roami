@@ -1,0 +1,96 @@
+/* ── 输入卡（composer）──
+   项目页「下任务」和对话页「发消息」是同一件事的两处长相：一张卡，上面文本框，
+   下面一条控制条——左边是「怎么干」的选项，右边贴着动作。两页各写一套的结果是
+   同一个圆角、同一道聚焦环、同一颗发送键在两处差半级，所以词汇收在这里，谁用谁取。
+
+   卡片不投影：深色底上打黑投影只会在卡底糊出一圈脏边，看着像没渲染完。深色界面的
+   「浮起」靠底色亮一档 + 一道细边说，聚焦时才上强调色描边。 */
+.tt-composer { background: var(--bg-elevated); border: 1px solid var(--border-subtle);
+  border-radius: var(--r-card); padding: 4px 4px 10px;
+  transition: border-color .2s, box-shadow .2s; }
+:where(html[data-pointer="fine"]) .tt-composer:hover { border-color: var(--border); }
+.tt-composer:focus-within { border-color: var(--accent-border); box-shadow: 0 0 0 3px var(--accent-soft); }
+.tt-composer textarea { font-size: var(--fs-body) !important; line-height: 1.75 !important;
+  padding: 10px 12px 4px !important; }
+/* 卡片自己已经用 :focus-within 表示"焦点在这儿"了，里面那个框不许再画一道：
+   两道圆角环套在一起，浅色主题下就是输入区里凭空多出一条边（深色底下也糊着一层）。 */
+.tt-composer .ant-input, .tt-composer textarea {
+  background: transparent; border: none; box-shadow: none !important; }
+
+/* 控制条：组内 6、组间 16，分组只靠间距不画线——换行之后竖分隔线会孤零零吊在行尾。
+   一条工具条只有一种控件长相：全是 26 高的 pill，下拉也做成 pill 形。 */
+.tt-cbar { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; padding: 8px 10px 0; }
+.tt-cgrp { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
+.tt-cend { margin-left: auto; display: inline-flex; align-items: center; gap: 8px; }
+
+.tt-pill { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 11px;
+  border-radius: var(--r-pill); border: 1px solid var(--border); background: rgba(177, 186, 196, .03);
+  font: inherit; font-size: var(--fs-meta); line-height: 1; color: var(--text-dim);
+  white-space: nowrap; user-select: none; cursor: pointer;
+  transition: color .15s, border-color .15s, background .15s; }
+:where(html[data-pointer="fine"]) .tt-pill:hover { color: var(--text-bright); border-color: var(--text-dim); }
+.tt-pill:focus-visible { outline: 1px solid var(--accent-border); outline-offset: 1px; }
+.tt-pill.on { color: var(--accent); border-color: var(--accent-border); background: var(--accent-soft); }
+.tt-pill.on.ok { color: var(--ok); border-color: var(--ok-border); background: var(--ok-soft); }
+.tt-pill.danger { color: var(--danger); border-color: var(--danger-border); }
+.tt-pill:disabled, .tt-pill.dis { opacity: .4; cursor: not-allowed; }
+/* 图标钮：动作名走 aria-label，不写进文案（图标硬规则） */
+.tt-pill.ico { width: 26px; padding: 0; justify-content: center; }
+.tt-pill.sel { padding-right: 8px; }
+.tt-pill.sel b { color: var(--text-bright); font-weight: 600; max-width: 150px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tt-pill.on b { color: inherit; }
+
+/* 「已有」选择器的面板：上半是已有工作区，下半是还没有工作区的分支（选中即为它开一个）。
+   一栏到底、组标题只是一行小字——两组东西的差别不值得再做一个模式按钮。 */
+.tt-pickpanel { width: 300px; display: flex; flex-direction: column; gap: 6px; }
+.tt-picklist { max-height: 320px; overflow-y: auto; display: flex; flex-direction: column; }
+.tt-pickgrp { display: flex; align-items: baseline; gap: var(--sp-2); padding: 8px 6px 4px;
+  color: var(--text-dim); font-size: var(--fs-micro); }
+.tt-pickgrp i { font-style: normal; color: var(--text-dimmer); }
+.tt-pickitem { display: flex; align-items: center; gap: var(--sp-2); min-height: 32px; padding: 0 6px;
+  border: 0; border-radius: var(--r-xs); background: transparent; color: var(--text-bright);
+  font: inherit; font-size: var(--fs-meta); cursor: pointer; text-align: left; }
+.tt-pickitem > svg { flex: 0 0 auto; color: var(--text-dimmer); }
+.tt-pickitem .nm { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-family: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace; }
+.tt-pickitem .ex { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 6px;
+  color: var(--text-dimmer); font-size: var(--fs-micro); }
+.tt-pickitem .ex em { font-style: normal; }
+.tt-pickitem .ex em.ok { color: var(--ok); }
+.tt-pickitem .ex em.warn { color: var(--warn); }
+.tt-pickitem.on { color: var(--accent); background: var(--accent-soft); }
+.tt-pickitem.on > svg { color: inherit; }
+.tt-pickitem:disabled { opacity: .45; cursor: not-allowed; }
+:where(html[data-pointer="fine"]) .tt-pickitem:not(:disabled):hover { background: var(--list-hover); }
+.tt-pickempty { padding: 10px 6px; color: var(--text-dimmer); font-size: var(--fs-micro); }
+/* 触摸档：行高直接撑到 44——列表行的可视尺寸本来就该跟着手指走 */
+html[data-pointer="coarse"] .tt-pickitem { min-height: var(--tap); }
+/* pill 上的补充说明（「建工作区」）：比分支名弱一档，不抢名字 */
+.tt-pillnote { color: var(--text-dimmer); font-size: var(--fs-micro); }
+.tt-pill.on .tt-pillnote { color: inherit; opacity: .8; }
+
+/* 发送：一枚实心圆钮，控制条上唯一的实心块——「这是主动作」不用再写字说。 */
+.tt-send { width: 30px; height: 30px; border-radius: 50%; border: none; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: var(--accent-solid); color: #fff; transition: opacity .15s, transform .12s; }
+.tt-send:disabled { opacity: .35; cursor: default; }
+:where(html[data-pointer="fine"]) .tt-send:not(:disabled):hover { transform: scale(1.06); }
+.tt-send:focus-visible { outline: 2px solid var(--accent-border); outline-offset: 2px; }
+/* 「停止」的第二档：Esc 没停住，下一下发的是 Ctrl+C。红色是给这一下的分量做的记号——
+   前一下只是打断回合，这一下是真往 pty 里打中断。 */
+.tt-send.force { background: var(--danger); }
+.tt-send.force:focus-visible { outline-color: var(--danger-border); }
+
+/* 按住说话：静息就是控制条上一枚安静的 pill，按住时才亮成强调色。
+   `touch-action:none` 由组件给——长按说话要吃掉滚动手势。 */
+.tt-mic.rec { color: #fff; background: var(--accent-solid); border-color: var(--accent-solid); }
+
+/* 粗指针：视觉尺寸只到 36/40，命中区靠伪元素撑到 44（同 .tt-act 的做法）。
+   左右各外扩 4px 把相邻两枚之间的死区桥掉——3px 在 dpr 2.75 上还是点得空。 */
+html[data-pointer="coarse"] .tt-pill { height: 36px; padding: 0 14px; position: relative; }
+html[data-pointer="coarse"] .tt-pill.ico { width: 36px; padding: 0; }
+html[data-pointer="coarse"] .tt-send { width: 40px; height: 40px; position: relative; }
+html[data-pointer="coarse"] .tt-pill::after,
+html[data-pointer="coarse"] .tt-send::after { content: ''; position: absolute; left: -4px; right: -4px;
+  top: 50%; height: var(--tap); transform: translateY(-50%); }

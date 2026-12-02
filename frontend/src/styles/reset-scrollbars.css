@@ -1,0 +1,17 @@
+/* antd 自带的几处不在刻度上：List 行 8、内联 code 3 且字号 .85em。一条收掉，
+   不必逐个组件传 style（设计系统文档 §1）。 */
+.ant-list-item.ant-list-item { border-radius: var(--r-sm); }
+.ant-typography code, code.ant-typography {
+  border-radius: var(--r-xs); font-size: var(--fs-meta);
+}
+
+/* ── 细滚动条：更窄，hover 才稍亮 ── */
+* { scrollbar-width: thin; scrollbar-color: var(--scroll-thumb) transparent; }
+*::-webkit-scrollbar { width: 9px; height: 9px; }
+*::-webkit-scrollbar-track { background: transparent; }
+*::-webkit-scrollbar-thumb {
+  background: var(--scroll-thumb); border-radius: 8px;
+  border: 2px solid transparent; background-clip: content-box;
+}
+:where(html[data-pointer="fine"]) *::-webkit-scrollbar-thumb:hover { background: var(--scroll-thumb-hover); background-clip: content-box; }
+*::-webkit-scrollbar-corner { background: transparent; }

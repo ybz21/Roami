@@ -1,0 +1,31 @@
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+html, body, #root { height: 100%; margin: 0; }
+/* 原生 overscroll 会拖动整个固定外壳；手机页面由 MobilePullRefresh 提供明确的下拉刷新。 */
+html, body { overscroll-behavior: none; }
+/* 文档本身**不滚动**：这是个定高外壳，每一页的滚动都在内部容器里（实测五条路由
+   scrollHeight == clientHeight）。不写这条，任何一处溢出 1px 都会冒出 10px 宽的文档
+   滚动条，整条工作区连着右侧终端面板横跳 10px：150% 缩放的屏上小数高度来回舍入，
+   于是终端每吐一段输出就抖一次，按钮在按下和抬起之间跑掉，点击落到别处。 */
+html, body { overflow: hidden; }
+body {
+  background: var(--bg-base);
+  /* 精修字体栈：优先界面无衬线 + 中文黑体；数字等宽对齐更整齐 */
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC',
+    'Hiragino Sans GB', 'Microsoft YaHei', Roboto, Helvetica, Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  transition: background-color .2s ease;
+}
+
+/* 底部 sheet 入场（prefers-reduced-motion 下由上面那条全局规则压成 0） */
+@keyframes tt-sheet-up { from { transform: translateY(100%); } }
+@keyframes tt-sheet-fade { from { opacity: 0; } }

@@ -1,0 +1,196 @@
+/* ── 分栏把手（14 设计 §4.3）──
+   只做一件事——拖。开合走 Command Center 的按钮或 ⌘J，不在这条上叠语义。
+   **8px 是留给指针的占位，不是线宽**（同「命中区用伪元素撑、不撑视觉尺寸」那条）：
+   底色透明，视觉只有居中那条 1px 细线；把整条 8px 涂成 --border-subtle 会在页面上
+   拉出一道比任何分隔线都粗的亮带——文件页曾经就是这么难看的。
+   悬停/聚焦时线加粗到 2px 并转强调色，代替原来那枚握把。 */
+.tt-split-rail {
+  position: relative;
+  flex: 0 0 var(--split-rail);
+  width: var(--split-rail);
+  background: transparent;
+  cursor: col-resize;
+  touch-action: none;
+}
+.tt-split-rail::before {
+  content: "";
+  position: absolute;
+  inset: 0 calc((var(--split-hit) - var(--split-rail)) / -2);
+}
+.tt-split-rail::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  transform: translateX(-50%);
+  background: var(--border-subtle);
+  transition: width .15s, background .15s;
+}
+:where(html[data-pointer="fine"]) .tt-split-rail:hover::after,
+.tt-split-rail:active::after,
+.tt-split-rail:focus-visible::after { width: 2px; background: var(--accent); }
+.tt-split-rail:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+/* 收起状态下这条只剩「把旁边那栏叫回来」一个用途，不再是 col-resize */
+.tt-split-rail.collapsed { cursor: default; }
+
+/* 把手上那簇按钮（RailControls：‹ 收起/展开 ›）——拖之外的第二条路。
+   鼠标档默认隐身：常驻三枚亮块在每条分隔线上，页面就被钉满了小按钮；
+   指针进到把手的 20px 命中区（::before）里才浮出来。手指没有 hover，只能常显。 */
+.tt-rail-ctl {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  z-index: 1; display: flex; flex-direction: column;
+  border: 1px solid var(--border); border-radius: var(--r-pill);
+  background: var(--bg-elevated); overflow: hidden;
+  opacity: 0; transition: opacity .12s;
+}
+.tt-rail-btn {
+  width: 16px; height: 22px; padding: 0; border: 0;
+  display: grid; place-items: center;
+  background: none; color: var(--text-dimmer); cursor: pointer;
+  transition: color .12s, background .12s;
+}
+.tt-rail-btn.main { height: 26px; color: var(--text-dim); }
+.tt-rail-btn + .tt-rail-btn { border-top: 1px solid var(--border-subtle); }
+:where(html[data-pointer="fine"]) .tt-rail-btn:hover { color: var(--accent); background: var(--list-hover); }
+.tt-rail-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+:where(html[data-pointer="fine"]) .tt-split-rail:hover .tt-rail-ctl,
+.tt-split-rail:focus-within .tt-rail-ctl { opacity: 1; }
+/* 收起后这簇是唯一的回程入口，必须一直看得见 */
+.tt-split-rail.collapsed .tt-rail-ctl { opacity: 1; }
+/* 手指档：常显，每枚按钮吃满 44 高；宽度不动，命中区靠伪元素往两边放 */
+html[data-pointer="coarse"] .tt-rail-ctl { opacity: 1; }
+html[data-pointer="coarse"] .tt-rail-btn { height: 40px; position: relative; }
+html[data-pointer="coarse"] .tt-rail-btn.main { height: 44px; }
+html[data-pointer="coarse"] .tt-rail-btn::after {
+  content: ""; position: absolute; inset: 0 -8px;
+}
+
+/* 拖拽引导线。越过 splitMax（Canvas 会不足 560）时换成琥珀色：松手的后果从
+   "再宽一点"变成"整页藏起来"，颜色先说一声。 */
+.tt-dock-guide { background: var(--accent); box-shadow: 0 0 0 1px rgba(88, 166, 255, .18); }
+
+/* ── expanded 档（905–1279）的覆盖式终端面板（13 §13.1）──
+   这一档并排最多只能挤出 561–735 的 Canvas，正是要消灭的「页面被压成预览条」。
+   所以终端改成从右侧覆盖：Canvas 布局在开合前后完全不变，概览不会跳列。
+   遮罩只盖工作区（导航轨和顶栏留着）——「上下文不消失」在覆盖态同样成立。 */
+.tt-dock-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: calc(var(--z-sheet) - 1);
+  background: rgba(1, 4, 9, .5);
+  animation: ttScrimIn .18s ease;
+}
+@keyframes ttScrimIn { from { opacity: 0; } }
+@keyframes ttDockIn { from { transform: translateX(24px); opacity: .4; } }
+
+/* 会话胶囊：面板收起后右下角的入口，等价于手机上的会话坞。50 高是设计定的，
+   刚好一行「项目 · 会话」，比 FAB 多一个"当前在哪个会话"的信息量。 */
+.tt-session-capsule {
+  position: absolute;
+  right: 16px;
+  bottom: calc(16px + var(--safe-b));
+  z-index: var(--z-fab);
+  height: 50px;
+  max-width: min(320px, 60%);
+  padding: 0 14px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 25px;
+  background: var(--bg-container);
+  color: var(--text-bright);
+  font-size: var(--fs-meta);
+  box-shadow: 0 6px 20px rgba(1, 4, 9, .45);
+  cursor: pointer;
+  transition: border-color .15s, transform .15s;
+}
+:where(html[data-pointer="fine"]) .tt-session-capsule:hover { border-color: var(--accent-border); transform: translateY(-1px); }
+.tt-session-capsule .d { width: 7px; height: 7px; flex: 0 0 auto; border-radius: 50%; background: var(--ok); }
+.tt-session-capsule .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tt-session-capsule .n {
+  flex: 0 0 auto; min-width: 18px; height: 18px; padding: 0 5px;
+  display: grid; place-items: center; border-radius: 9px;
+  background: var(--accent-solid); color: #fff; font-size: 10.5px;
+}
+
+/* ── 侧边导航 / Activity Bar（14 §4.4）──
+   两态一套样式：展开 224、轨 48。轨态只是把文字和分组标题去掉，间距结构不变，
+   所以图标在两态之间不会左右跳。 */
+.tt-nav { display: flex; flex-direction: column; height: 100%; padding: 0 8px 8px; }
+/* 轨态 48：容器不留横向留白，每一项自己铺满整轨——选中的那条 accent 线要贴在栏的
+   最左边，而 .tt-nav-list 是 overflow-y:auto（横向随之被裁），负偏移的线会被剪掉。 */
+.tt-nav.rail { padding: 0 0 8px; }
+/* 品牌块与顶栏同高同分割线：两条横线接成一条，标才像壳的一部分，而不是浮在侧栏顶上的一张图。
+   高度由 --topbar-h 定，标随之收到 26——34 在 40 的行里贴着上下边。
+   容器留白在 .tt-nav 上，这里用负 margin 把分割线还原成整栏宽。 */
+.tt-nav-brand {
+  display: flex; align-items: center; gap: var(--sp-2);
+  box-sizing: border-box;
+  height: var(--topbar-h); flex: 0 0 var(--topbar-h);
+  margin: 0 -8px var(--sp-2); padding: 0 var(--sp-3);
+  border-bottom: 1px solid var(--border-subtle);
+}
+.tt-nav.rail .tt-nav-brand { justify-content: center; margin: 0 0 var(--sp-2); padding: 0; }
+/* 标是透明底的，别再给它圆角和投影——那是当年方形底板留下的两笔 */
+.tt-nav-brand img { flex: 0 0 auto; }
+.tt-nav-brand-actions { display: flex; align-items: center; gap: var(--sp-2); margin-left: auto; }
+.tt-nav-icon {
+  position: relative; flex: 0 0 auto;
+  display: grid; place-items: center; width: var(--ctl-h); height: var(--ctl-h); padding: 0;
+  border: 0; border-radius: var(--r-xs); background: transparent; color: var(--text-dim); cursor: pointer;
+}
+:where(html[data-pointer="fine"]) .tt-nav-icon:hover { background: var(--list-hover); color: var(--text-bright); }
+.tt-nav-icon:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.tt-nav-fullscreen:focus-visible { outline: none; box-shadow: inset 0 -2px currentColor; }
+.tt-nav.rail .tt-nav-brand img { display: none; }
+.tt-nav.rail .tt-nav-brand-actions { margin: 0; }
+html[data-pointer="coarse"] .tt-nav-icon::after {
+  content: ""; position: absolute; width: max(var(--tap), calc(100% + var(--sp-2))); height: var(--tap);
+  left: 50%; top: 50%; transform: translate(-50%, -50%);
+}
+/* 只有标 + 名，没有标语。
+   标语（ANYWHERE · ANYTIME）是 10px——比 --fs-micro 还小一档，掉在字号阶梯外面；
+   它也不承载信息：这一栏是导航，用户已经在应用里了，不需要再被介绍一遍产品。
+   名字用 --fs-lg：块高被顶栏定死在 40，22 的标题在这一行里会顶到上下边。 */
+.tt-nav-brand .wd {
+  min-width: 0; line-height: 1.15;
+  font-size: var(--fs-lg); font-weight: 800; letter-spacing: .5px;
+  background: var(--brand-grad); -webkit-background-clip: text; background-clip: text;
+  -webkit-text-fill-color: transparent;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+
+.tt-nav-list { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; }
+.tt-nav-group + .tt-nav-group { margin-top: 14px; }
+.tt-nav.rail .tt-nav-group + .tt-nav-group {
+  margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border-subtle);
+}
+.tt-nav-group .gl {
+  padding: 0 10px; margin-bottom: var(--sp-1);
+  color: var(--text-dimmer); font-size: var(--fs-micro); font-weight: 700; letter-spacing: .1em;
+}
+
+.tt-nav-item {
+  position: relative; display: flex; align-items: center; gap: 11px; width: 100%;
+  min-height: 38px; padding: 0 10px; border: 0; border-radius: var(--r-sm);
+  background: none; color: var(--text-dim); font-size: var(--fs-body); text-align: left;
+  cursor: pointer; transition: background .14s, color .14s;
+}
+/* 轨态每项 36 高、铺满整轨、不带圆角：一条 48 宽的轨里再切圆角，悬停块两边各剩 6px
+   黑边，读起来像一排小卡片而不是一列导航 */
+.tt-nav.rail .tt-nav-item {
+  justify-content: center; min-height: 36px; padding: 0; border-radius: 0;
+}
+:where(html[data-pointer="fine"]) .tt-nav-item:hover { background: var(--list-hover); color: var(--text-bright); }
+/* 图标槽：导航项 / 终端开关 / 账户 / 收起 用同一个 20px 方槽，图标才在一条竖线上。
+   账户那枚以前是「蓝底圆角块」，在一列裸图标里自成一格——同一列里不要两种图标语言。 */
+.tt-nav-item .ic {
+  flex: 0 0 auto; width: 20px; height: 20px; display: grid; place-items: center;
+}
+.tt-nav-item .nm {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}

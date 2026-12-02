@@ -1,0 +1,161 @@
+/* 手机会话顶栏与一级页等高；会话切换在居中的胶囊里。 */
+.tt-sesshead {
+  position: relative; flex: 0 0 var(--mobile-topbar-h, calc(var(--tap) + var(--sp-4)));
+  height: var(--mobile-topbar-h, calc(var(--tap) + var(--sp-4))); padding: 0 var(--sp-2);
+  display: flex; align-items: center; gap: var(--sp-2);
+  background: var(--bg-base); border-bottom: 1px solid var(--border-subtle);
+}
+.tt-sesshead .actions { margin-left: auto; display: flex; align-items: center; }
+.tt-sesshead .ic {
+  flex: 0 0 var(--tap); width: var(--tap); height: var(--tap); display: grid; place-items: center;
+  border: 0; border-radius: var(--r-sm); background: transparent; color: var(--text-dim); cursor: pointer;
+}
+.tt-sesshead .ic.on { color: var(--accent); background: var(--accent-soft); }
+.tt-sesshead .pill {
+  position: absolute; left: 50%; transform: translateX(-50%);
+  width: calc(100% - 2 * (var(--tap) + var(--sp-4)));
+  min-width: 0; height: var(--tap); padding: 0 var(--sp-2);
+  display: flex; align-items: center; gap: var(--sp-2);
+  border: 1px solid var(--border-subtle); border-radius: var(--r-pill);
+  background: var(--bg-container); color: var(--text-bright); font-size: var(--fs-sm); cursor: pointer;
+}
+.tt-sesshead .pill .tt-island-label {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  min-width: 0; max-width: calc(100% - 2 * (var(--sp-5) + var(--sp-2)));
+  pointer-events: none;
+}
+.tt-sesshead .pill .title-row,
+.tt-sesshead .pill .project-row { display: flex; align-items: center; justify-content: center; gap: var(--sp-1); max-width: 100%; min-width: 0; }
+.tt-sesshead .pill .island-title {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-weight: 600;
+}
+.tt-sesshead .pill .project-name {
+  max-width: 100%; overflow: hidden; color: var(--text-dim); font-size: var(--fs-micro);
+  line-height: 1.2; text-overflow: ellipsis; white-space: nowrap;
+}
+.tt-sesshead .pill .ri { margin-left: auto; display: inline-flex; align-items: center; gap: var(--sp-1); flex: 0 0 auto; }
+.tt-sesshead .pill .ca { flex: 0 0 auto; display: inline-flex; opacity: .55; }
+.tt-sesshead .pill .d { width: var(--sp-1); height: var(--sp-1); flex: 0 0 var(--sp-1); border-radius: 50%; }
+.tt-sesshead .pill .island-status { flex: 0 0 auto; color: var(--warn); font-size: var(--fs-micro); font-weight: 600; white-space: nowrap; }
+.tt-sesshead .pill .n {
+  flex: 0 0 auto; min-width: 18px; height: 18px; padding: 0 5px;
+  display: grid; place-items: center; border-radius: 9px;
+  background: var(--accent-solid); color: #fff; font: 600 var(--fs-micro)/1 ui-monospace, monospace;
+}
+.tt-terminal-only { color: var(--text-dim); font-size: var(--fs-sm); }
+.tt-terminal-only-bar {
+  flex: 0 0 auto; padding: var(--sp-1) var(--sp-3);
+  border-bottom: 1px solid var(--border-subtle);
+}
+.tt-recovery-alert {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2);
+  min-height: var(--tap); padding: var(--sp-2) var(--sp-3);
+  border: 0; border-bottom: 1px solid var(--warn-border);
+  background: var(--warn-soft); color: var(--text-bright);
+  font-size: var(--fs-sm); text-align: left; cursor: pointer;
+}
+.tt-recovery-alert strong { color: var(--warn); white-space: nowrap; }
+.tt-recovery-help { margin: 0; padding: var(--sp-2) var(--sp-3); color: var(--text-dim); font-size: var(--fs-sm); }
+.tt-recovery-text { margin: var(--sp-2) 0; }
+/* 溢出 sheet 里的「画面」一行四格图标 */
+.tt-sheet-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; padding: 4px 2px 8px; }
+.tt-sheet-grid button {
+  min-height: 48px; display: grid; place-items: center;
+  border: 1px solid var(--border-subtle); border-radius: 10px;
+  background: var(--bg-container); color: var(--text-dim); font-size: 14px; cursor: pointer;
+}
+.tt-sheet-grid button:active { background: var(--list-hover); }
+
+/* 方向簇在场时，同角的悬浮按钮（语音）整体上移，避开 148 高的十字 + 间距 */
+.tt-has-dpad { --fab-bottom: 214px; }
+
+/* ── 方向键簇（13 §5.3）：右下角十字，键 48×48 ──
+   贴在终端画布之上而不是占一条工具栏：它要常驻，又不该再吃走终端的高度。 */
+.tt-dpad {
+  position: absolute;
+  bottom: calc(12px + var(--safe-b));
+  z-index: var(--z-fab);
+  display: grid;
+  grid-template-columns: repeat(3, 48px);
+  grid-template-rows: repeat(3, 48px);
+  gap: 2px;
+  touch-action: none;
+}
+.tt-dpad[data-side='right'] { right: 10px; }
+.tt-dpad[data-side='left'] { left: 10px; }
+.tt-dpad .k {
+  display: grid; place-items: center;
+  border: 1px solid var(--border-subtle); border-radius: 12px;
+  /* 半透明：簇压在终端上，全不透明会挡住一整块输出 */
+  background: color-mix(in srgb, var(--bg-container) 82%, transparent);
+  color: var(--text-dim); font-size: 17px; line-height: 1;
+  -webkit-tap-highlight-color: transparent; user-select: none; cursor: pointer;
+  backdrop-filter: blur(6px);
+}
+.tt-dpad .k:active { background: var(--accent-soft); color: var(--accent); border-color: var(--accent-border); }
+.tt-dpad .u { grid-area: 1 / 2; }
+.tt-dpad .l { grid-area: 2 / 1; }
+.tt-dpad .c { grid-area: 2 / 2; font-size: 15px; color: var(--text-bright); }
+.tt-dpad .r { grid-area: 2 / 3; }
+.tt-dpad .d { grid-area: 3 / 2; }
+
+/* 终端快捷键条：15 个按钮宽 913，窄栏里只露得出 600 出头。原来既没有渐隐也没有
+   滚动条提示，右边缘正好把某个键切成一半——看着就是"没显示全"。
+   与标签条同一套：隐藏滚动条 + 两侧 mask 渐隐 + 竖滚轮横移。 */
+.tt-keyrow { scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+.tt-keyrow::-webkit-scrollbar { height: 0; }
+.tt-keyrow > * { flex: 0 0 auto; }
+.tt-keyrow[data-l][data-r] { mask-image: linear-gradient(90deg, transparent 0, #000 24px, #000 calc(100% - 24px), transparent 100%); }
+.tt-keyrow[data-l]:not([data-r]) { mask-image: linear-gradient(90deg, transparent 0, #000 24px); }
+.tt-keyrow[data-r]:not([data-l]) { mask-image: linear-gradient(90deg, #000 calc(100% - 24px), transparent 100%); }
+
+/* 方向簇的一次性说明：压在簇上方，点「知道了」后再不出现 */
+.tt-dpad-hint {
+  position: absolute; left: 12px; right: 12px; bottom: calc(178px + var(--safe-b));
+  z-index: var(--z-fab);
+  display: flex; align-items: center; gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--border-subtle); border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--bg-container) 92%, transparent);
+  backdrop-filter: blur(6px);
+  color: var(--text-dim); font-size: var(--fs-meta); line-height: 1.5;
+}
+.tt-dpad-hint .tx { min-width: 0; flex: 1 1 auto; }
+.tt-dpad-hint b { display: block; color: var(--text-bright); font-weight: 600; }
+.tt-dpad-hint button {
+  flex: 0 0 auto; min-height: 44px; padding: 0 var(--sp-2);
+  border: 0; background: none; color: var(--accent); font: inherit; cursor: pointer;
+}
+
+/* ── 会话坞（13 §4.2）：底栏之上一条 50px 常驻条 ──
+   手机上会话此前只有「全屏」和「看不见」两态，退回项目页就不知道还有几个在跑。 */
+.tt-sessdock {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 50px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  color: var(--text-bright);
+  font-size: var(--fs-meta);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.tt-sessdock .d { width: 8px; height: 8px; flex: 0 0 auto; border-radius: 50%; }
+/* `项目 · 会话`：项目名先被压缩，会话名不省略——会话名才是你要找的那个 */
+.tt-sessdock .ttl, .tt-sessdock-sheet .ttl { display: flex; align-items: baseline; gap: 4px; min-width: 0; }
+.tt-sessdock .ttl .pj, .ttl .pj { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; color: var(--text-dimmer); }
+.tt-sessdock .ttl .nm, .ttl .nm { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.tt-sessdock .wait { flex: 0 0 auto; margin-left: auto; padding: 4px 10px; border: 1px solid var(--warn-border); border-radius: var(--r-pill); background: var(--warn-soft); color: var(--warn); font: inherit; font-size: var(--fs-meta); font-weight: 600; line-height: 1.2; cursor: pointer; }
+.tt-sessdock .wait ~ .up { margin-left: 0; }
+.tt-sessdock .up { flex: 0 0 auto; margin-left: auto; color: var(--text-dimmer); }
+.tt-sessdock-x {
+  width: 32px; height: 32px; display: grid; place-items: center;
+  border: 0; border-radius: 8px; background: transparent; color: var(--text-dimmer);
+  font-size: 13px; cursor: pointer;
+}
+:where(html[data-pointer="fine"]) .tt-sessdock-x:hover { background: var(--danger-soft); color: var(--danger); }

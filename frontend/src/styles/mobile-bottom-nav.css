@@ -1,0 +1,23 @@
+/* 手机底栏的一格（App.tsx）。六格并排时每格只有 60px：图标 + 一行 11px 标签，
+   标签单行截断——`min-width:0` 是必须的，flex 子项默认 min-width:auto，中文标签
+   会把格子撑开，六格挤成横向滚动。 */
+.tt-bottomnav-btn {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: var(--tap);
+  border: 0;
+  background: none;
+  padding: 8px 2px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  font-size: var(--fs-micro);
+  cursor: pointer;
+}
+.tt-bottomnav-btn > span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

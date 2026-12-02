@@ -1,0 +1,175 @@
+/* 会话工具栏：单行横向滑动（手机上原本换行占 3 行）；子项不收缩、隐藏滚动条 */
+.tt-session-toolbar > * { flex: 0 0 auto; }
+.tt-session-toolbar { scrollbar-width: none; }
+.tt-session-toolbar::-webkit-scrollbar { height: 0; width: 0; }
+
+/* ── 会话导航栏（标签条 + 工具条）──
+   目标：两行都是"应用外壳"而非一堆按钮。统一线性图标（无 emoji）、统一 27~28px 控件高度、
+   分组之间用 1px 竖线断句、右侧工具收进浅色分段组。强调色由行内 style 传（会话蓝 / Codex 绿），
+   这里只管布局与 hover，主题黑白都靠 CSS 变量。 */
+.tt-tabs,
+.tt-tbar {
+  display: flex; align-items: center; overflow-x: auto; overflow-y: hidden;
+  scrollbar-width: none; -webkit-overflow-scrolling: touch;
+}
+.tt-tabs::-webkit-scrollbar, .tt-tbar::-webkit-scrollbar { height: 0; width: 0; }
+.tt-tabs > *, .tt-tbar > * { flex: 0 0 auto; }
+.tt-tabs { gap: 0; padding: 0; background: var(--bg-base); border-bottom: 1px solid var(--border-subtle); }
+.tt-tbar { gap: 3px; padding: 5px 8px; background: var(--bg-base); border-bottom: 1px solid var(--border-subtle); }
+
+/* 竖线断句：把「状态 / 会话动作 / 面板开关」隔开 */
+.tt-sep { width: 1px; height: 16px; background: var(--border-subtle); margin: 0 5px; }
+.tt-spacer { flex: 1 1 auto; min-width: 8px; }
+
+/* 标签条外壳：左侧「收起」固定，标签区独立横滚，两侧溢出给渐隐（14 §7.1） */
+.tt-tabs-wrap {
+  position: relative; display: flex; align-items: center; min-width: 0;
+  box-sizing: border-box; height: var(--topbar-h); flex: 0 0 var(--topbar-h);
+  background: var(--bg-base); border-bottom: 1px solid var(--border-subtle);
+}
+.tt-tabs-wrap > .tt-tabs { flex: 1 1 auto; min-width: 0; height: 100%; border-bottom: 0; }
+.tt-tabs-lead { flex: 0 0 auto; display: flex; align-items: center; padding: 0 0 0 8px; }
+/* 两端的翻页钮 + 右端的「全部标签」清单：只在溢出时出现（fadeL/fadeR 决定挂不挂）。
+   渐隐只是暗示「这边还有」，没有横向滚轮的鼠标照样够不着——这几枚是能点的那一版。
+   它们在流内占位，不浮在标签上：浮着就压住最边上那枚标签的关闭钮。 */
+.tt-tabs-nav {
+  position: relative; flex: 0 0 auto;
+  display: inline-flex; align-items: center; justify-content: center; gap: 3px;
+  width: 26px; height: 34px; padding: 0;
+  border: 0; background: transparent; color: var(--text-dim); cursor: pointer;
+}
+.tt-tabs-nav.wide { width: auto; padding: 0 7px; border-left: 1px solid var(--border-subtle); }
+.tt-tabs-nav b { font-size: var(--fs-micro); font-weight: 600; color: var(--text-dimmer); }
+:where(html[data-pointer="fine"]) .tt-tabs-nav:hover { background: var(--list-hover); color: var(--text-bright); }
+:where(html[data-pointer="fine"]) .tt-tabs-nav:hover b { color: var(--text-bright); }
+/* 手指档热区撑到 44：视觉尺寸不动，用伪元素长出去（标签条本身只有 34 高） */
+html[data-pointer="coarse"] .tt-tabs-nav::after { content: ''; position: absolute; inset: -5px -9px; }
+
+/* 渐隐用 mask 而不是叠一层渐变色块：底色是变量，叠色块在浅色主题下会露出接缝 */
+.tt-tabs[data-l][data-r] { mask-image: linear-gradient(90deg, transparent 0, #000 22px, #000 calc(100% - 22px), transparent 100%); }
+.tt-tabs[data-l]:not([data-r]) { mask-image: linear-gradient(90deg, transparent 0, #000 22px); }
+.tt-tabs[data-r]:not([data-l]) { mask-image: linear-gradient(90deg, #000 calc(100% - 22px), transparent 100%); }
+
+/* 固定宽度范围避免切换长短标题时标签跳动。 */
+.tt-tab {
+  position: relative;
+  display: inline-flex; align-items: center; gap: 7px; min-width: 132px; max-width: 220px;
+  height: 100%; padding: 0 6px 0 10px;
+  border: 0; border-right: 1px solid var(--border-subtle); border-radius: 0; background: transparent;
+  color: var(--text-dim); font-size: var(--fs-meta); line-height: 1; white-space: nowrap; cursor: pointer;
+  transition: background .12s, color .12s;
+}
+:where(html[data-pointer="fine"]) .tt-tab:hover { background: var(--list-hover); color: var(--text-bright); }
+/* 底线贴近内容区；标题与中性底色共同标识当前页，不挪动标签和操作按钮。 */
+.tt-tab.on { background: var(--sel-bg); color: var(--text-bright); font-weight: 600; }
+.tt-tab.on::after {
+  content: ''; position: absolute; inset: auto 0 0; height: var(--sp-1);
+  background: var(--accent); pointer-events: none;
+}
+.tt-tab.on .tt-name .pj, .tt-tab.on .tt-x { color: var(--text-dim); }
+.tt-tab.pinned { min-width: var(--tap); max-width: var(--tap); justify-content: center; padding: 0; }
+.tt-tab.pinned .tt-tab-nm, .tt-tab.pinned .tt-name, .tt-tab.pinned .tt-x, .tt-tab.pinned .tt-wait { display: none; }
+.tt-tab-page { padding: 0 var(--sp-1) 0 0; gap: 0; }
+.tt-tab-page-open {
+  display: inline-flex; flex: 1; align-items: center; gap: var(--sp-2); min-width: 0;
+  height: 100%; padding: 0 var(--sp-2); border: 0; background: transparent;
+  color: inherit; font: inherit; cursor: pointer;
+}
+.tt-tab-page-icon { display: inline-flex; flex: 0 0 auto; }
+.tt-tab-page-icon svg { width: 16px; height: 16px; }
+.tt-tab-page .tt-tab-nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tt-tab-page .tt-x { flex: 0 0 auto; padding: 0; border: 0; background: transparent; cursor: pointer; }
+html[data-pointer="coarse"] .tt-tab-page .tt-x::after { content: ''; position: absolute; inset: -13px -4px; }
+.tt-tab .tt-wait { flex: 0 0 auto; color: var(--warn); font-weight: 600; }
+/* 会话拖到标签上（21 设计）：落点亮成实心强调边。跟标签重排那条 .dropL
+   （一条竖插入线）区分开——一个是「插到这儿」，一个是「说给这个会话听」。 */
+.tt-tab.dropPeer { background: var(--accent-soft); color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent-border); }
+/* 名字中间省略：头段收缩 + 尾段不收缩，省略号自然落在中间（见 session-label.tsx TabName） */
+/* 这几条对 .tt-name 通用——标签条和手机会话页胶囊共用同一个 TabName。
+   之前只挂在 .tt-tab 下，胶囊里的标题就换行了，把 50px 的顶栏撑成两行。 */
+/* 行盒要给足：line-height:1 时行盒正好等于字号（12/12），而 12px 中文的实际墨迹要 13px，
+   于是 overflow:hidden 把 CJK 的下缘和 g/p/y 的降部削掉一截（真机上「config-split」缺半截）。
+   标签高度写死 34，行盒长高不会把标签条撑高。 */
+.tt-name, .tt-name .h, .tt-name .tl, .tt-name .pj { line-height: 1.45; }
+.tt-name { display: flex; min-width: 0; overflow: hidden; white-space: nowrap; }
+.tt-name .h { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tt-name .tl { flex: 0 0 auto; }
+/* 项目前缀弱化并优先被压缩：窄处「哪个会话」比「哪个项目」更要紧 */
+/* 头尾之间**不留 gap**：它俩是同一个名字被中间省略切开的两半，留空隙就读成了两个词
+   （真机上「桌面版… 一版优化设计」看着像两个会话名）。间距只加在项目前缀之后。 */
+.tt-name .pj {
+  /* shrink 因子给到 100：空间不足时项目名几乎吸收全部压缩，会话名尽量留全
+     （13 §4.2「先截项目名，会话名不省略」）。默认的 1 会让两边等比例挨截，
+     真机上就成了「ro… 桌面版…」——两个都没说清。 */
+  flex: 0 100 auto; min-width: 0; margin-right: 5px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--text-dimmer); font-weight: 400;
+}
+.tt-tab.dragging { opacity: .45; }
+/* 插入位提示线：拖到哪个标签左边，线就画在哪 */
+.tt-tab.dropL::before {
+  content: ""; position: absolute; left: 0; top: 0; bottom: 0;
+  width: 2px; background: var(--accent);
+}
+.tt-tab-tail { flex: 1 0 24px; align-self: stretch; }
+.tt-tab .tt-x {
+  display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px;
+  padding: 0; border: 0; border-radius: var(--r-xs); background: transparent; cursor: pointer;
+  color: var(--text-dimmer); opacity: 0; transition: opacity .12s ease;
+}
+:where(html[data-pointer="fine"]) .tt-tab:hover .tt-x, .tt-tab.on .tt-x { opacity: 1; }
+:where(html[data-pointer="fine"]) .tt-tab .tt-x:hover { background: var(--danger-soft); color: var(--danger); }
+/* 触屏没有 hover，关闭按钮常显 */
+@media (pointer: coarse) { .tt-tab .tt-x { opacity: 1; } }
+/* 清单行尾可直接关闭标签。 */
+.tt-tabmenu-row { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; }
+.tt-tabmenu-row .nm { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tt-tabmenu-row .tt-x {
+  position: relative; flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center;
+  width: var(--sp-5); height: var(--sp-5); border: 0; padding: 0; background: transparent;
+  border-radius: var(--r-xs); color: var(--text-dimmer); opacity: .45; cursor: pointer;
+}
+:where(html[data-pointer="fine"]) .ant-dropdown-menu-item:hover .tt-tabmenu-row .tt-x { opacity: 1; }
+:where(html[data-pointer="fine"]) .tt-tabmenu-row .tt-x:hover { background: var(--danger-soft); color: var(--danger); }
+html[data-pointer="coarse"] .tt-tabmenu-row .tt-x { opacity: 1; }
+html[data-pointer="coarse"] .tt-tabmenu-row .tt-x::after { content: ''; position: absolute; inset: calc((var(--tap) - var(--sp-5)) / -2) 0; }
+
+/* 工具条按钮：默认无框、hover 才浮起 */
+.tt-tbtn {
+  display: inline-flex; align-items: center; gap: 6px; height: 27px; padding: 0 9px;
+  border: 0; border-radius: 7px; background: transparent;
+  color: var(--text-dim); font-size: var(--fs-meta); font-family: inherit; line-height: 1;
+  cursor: pointer; white-space: nowrap; -webkit-tap-highlight-color: transparent;
+  transition: background .14s ease, color .14s ease, box-shadow .14s ease;
+}
+.tt-tbtn.tt-ico { padding: 0 6px; }
+:where(html[data-pointer="fine"]) .tt-tbtn:hover { background: var(--list-hover); color: var(--text-bright); }
+.tt-tbtn:active { background: var(--list-hover); transform: translateY(.5px); }
+.tt-tbtn:focus-visible { outline: 2px solid var(--accent-border); outline-offset: 1px; }
+
+/* 开启态：软色底 + 主色字，**不描边**。原来是满强度的蓝色描边圈（行内拼色拼坏了，见
+   App.tsx 的 TBtn），一排安静的扁平按钮里突然吊着一个圈，重得很。
+   静态只留一层底色说「这个面板开着」；指到它时才浮出一道同色细内环当反馈——
+   环只在 hover 出现、不常驻，一排按钮就不会被边框切碎。 */
+.tt-tbtn.ico { width: 28px; padding: 0; justify-content: center; }
+.tt-tbtn.on { background: var(--accent-soft); color: var(--accent); }
+.tt-tbtn.on.ok { background: var(--ok-soft); color: var(--ok); }
+:where(html[data-pointer="fine"]) .tt-tbtn.on:hover { background: var(--accent-soft); color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent-border); }
+:where(html[data-pointer="fine"]) .tt-tbtn.on.ok:hover { background: var(--ok-soft); color: var(--ok);
+  box-shadow: inset 0 0 0 1px var(--ok-border); }
+
+/* 右侧只读工具（翻页 / 字号 / 重绘重连）收进分段组，视觉上跟左侧动作区分开 */
+.tt-tgroup {
+  display: inline-flex; align-items: center; gap: 2px; padding: 2px;
+  background: var(--bg-container); border: 1px solid var(--border-subtle); border-radius: 9px;
+}
+.tt-tgroup .tt-tbtn { height: 23px; border-radius: 6px; }
+
+/* 连接状态：小圆点带一圈光晕，文字保持克制的次级灰 */
+.tt-status {
+  display: inline-flex; align-items: center; gap: 7px; height: 27px; padding: 0 10px 0 8px;
+  color: var(--text-dim); font-size: var(--fs-meta); line-height: 1; white-space: nowrap;
+}
+.tt-status i { width: 7px; height: 7px; border-radius: 50%; flex: 0 0 7px; }

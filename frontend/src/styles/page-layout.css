@@ -1,0 +1,23 @@
+/* 页面是平面工作区；圆角与容器色只属于独立内容卡和控件。 */
+.tt-page {
+  min-height: 100%;
+  width: 100%;
+  margin: 0;
+  padding: var(--pad-page);
+  border: 0;
+  border-radius: 0;
+  background: var(--bg-base);
+  box-shadow: none;
+  box-sizing: border-box;
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-start;
+}
+.tt-page-mobile {
+  padding-bottom: calc(76px + env(safe-area-inset-bottom));
+}
+.tt-global-tabs { flex: 0 0 auto; min-width: 0; }
+/* 有会话坞时底部再让出 50——否则页面最后一行永远压在坞底下 */
+.tt-page-mobile.has-dock {
+  padding-bottom: calc(126px + env(safe-area-inset-bottom));
+}

@@ -1,0 +1,31 @@
+/* ── 收件箱（24 稿 §5）：三段时间线，一行 = 图标 · 会话名 + 摘要 · 时间 ───────── */
+.tt-inbox { padding: var(--pad-page, 16px); max-width: 760px; }
+.tt-inbox-sec { margin-top: var(--sp-4); }
+.tt-inbox-sec h3 { margin: 0 0 var(--sp-2); font-size: var(--fs-meta); color: var(--text-dimmer); font-weight: 600; letter-spacing: .04em; }
+.tt-inbox-sec h3 span { color: var(--text-dimmer); font-weight: 400; margin-left: 4px; }
+.tt-inbox-row {
+  display: flex; align-items: center; gap: var(--sp-3); width: 100%; text-align: left;
+  padding: 10px 12px; margin-bottom: 6px; border: 1px solid var(--border-subtle); border-radius: var(--r-sm);
+  background: var(--bg-container); color: inherit; font: inherit; cursor: pointer; min-height: 44px;
+}
+:where(html[data-pointer="fine"]) .tt-inbox-row:hover { background: var(--list-hover); }
+.tt-inbox-row .ic { flex: 0 0 auto; width: var(--sp-5); height: var(--sp-5); border-radius: var(--r-xs); display: grid; place-items: center; font-size: var(--fs-meta); font-weight: 700; color: #fff; background: var(--text-dimmer); }
+.tt-inbox-row.waiting .ic { background: var(--warn); }
+.tt-inbox-row.done .ic { background: var(--ok-solid); }
+.tt-inbox-row.error .ic { background: var(--danger); }
+.tt-inbox-row.waiting.unread { border-color: var(--warn-border); background: var(--warn-soft); }
+.tt-inbox-row .t { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.tt-inbox-row .t b { font-size: var(--fs-sm); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tt-inbox-row .t span { font-size: var(--fs-meta); color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tt-inbox-row.unread .t b { color: var(--text-bright); }
+.tt-inbox-row em { flex: 0 0 auto; font-style: normal; color: var(--text-dimmer); font: 400 var(--fs-micro)/1 var(--mono); }
+.tt-inbox-entry { margin-bottom: var(--sp-2); }
+.tt-inbox-entry .tt-inbox-row { margin-bottom: 0; }
+.tt-inbox-acts { display: flex; justify-content: flex-end; gap: var(--sp-2); margin-top: var(--sp-1); }
+html[data-pointer="coarse"] .tt-inbox-acts .tt-act { min-height: var(--tap); }
+.tt-inbox-empty-icon { display: inline-flex; color: var(--text-dimmer); }
+.tt-inbox-empty-icon svg { width: var(--sp-5); height: var(--sp-5); }
+.tt-inbox-empty { display: flex; align-items: center; justify-content: center; gap: var(--sp-3); margin-top: var(--sp-5); padding: var(--sp-5); color: var(--text-dim); font-size: var(--fs-sm); }
+.tt-inbox-empty p { margin: 0; }
+.tt-data-error { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); margin-bottom: var(--sp-3); padding: var(--sp-2) var(--sp-3); border: 1px solid var(--danger-border); border-radius: var(--r-sm); background: var(--danger-soft); color: var(--text-bright); font-size: var(--fs-sm); }
+.tt-data-error .tt-act { flex: 0 0 auto; }

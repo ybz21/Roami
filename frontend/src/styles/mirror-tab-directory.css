@@ -1,0 +1,25 @@
+.mc-tab-groups { flex: 0 0 auto; padding: var(--sp-1); }
+.mc-tab-sleep { color: var(--text-dim); font-size: var(--fs-meta); margin-inline-start: var(--sp-2); }
+:where(html[data-pointer="coarse"]) .mc-tab-groups .ant-segmented-item-label { min-height: var(--tap); display: flex; align-items: center; }
+
+.mc-tab-list { flex: 1; min-height: 0; overflow: auto; padding: var(--sp-3); }
+.mc-tab-select, .mc-tabcard-select { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--sp-2); padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+.mc-tabcard-select { min-height: var(--tap); }
+button.mc-tab-x { padding: 0; border: 0; background: transparent; cursor: pointer; }
+
+.mc-tab.pinned .mc-tab-select { justify-content: center; }
+
+.mc-tab-directory-trigger { display: flex; align-items: center; gap: var(--sp-2); min-height: var(--ctl-h); padding: 0 var(--sp-2); border: 1px solid var(--border-subtle); border-radius: var(--r-xs); background: transparent; color: var(--text-dim); font-size: var(--fs-meta); white-space: nowrap; cursor: pointer; }
+:where(html[data-pointer="fine"]) .mc-tab-directory-trigger:hover { color: var(--text-bright); background: var(--list-hover); }
+.mc-tab-directory { position: absolute; top: var(--topbar-h); right: 0; bottom: 0; width: min(100%, calc(var(--content-form) / 2)); display: flex; flex-direction: column; background: var(--bg-base); border-left: 1px solid var(--border-subtle); z-index: var(--z-panel); }
+.mc-tab-directory-content { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.mc-tab-directory-head { display: flex; justify-content: space-between; align-items: center; padding: var(--sp-2) var(--sp-3); border-bottom: 1px solid var(--border-subtle); }
+.mc-tab-directory-head strong { font-size: var(--fs-body); }
+.mc-tab-directory-controls { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-3); border-bottom: 1px solid var(--border-subtle); }
+.mc-tab-directory-controls .mc-tab-groups { padding: 0; }
+.mc-tab-group-title { margin: 0; padding: var(--sp-2) 0; font-size: var(--fs-sm); font-weight: 600; color: var(--text-dim); }
+.mc-tab-empty, .mc-tab-empty-inline { padding: var(--sp-3); font-size: var(--fs-sm); color: var(--text-dim); }
+:where(html[data-pointer="coarse"]) .mc-tabs { height: max(var(--topbar-h), calc(var(--tap) + var(--sp-2))); }
+:where(html[data-pointer="coarse"]) .mc-tab-directory-trigger { min-height: var(--tap); }
+
+:where(html[data-pointer="coarse"]) .mc-tab-directory { top: max(var(--topbar-h), calc(var(--tap) + var(--sp-2))); }

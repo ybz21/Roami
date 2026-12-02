@@ -9,7 +9,7 @@ import CapabilitiesPage from '../src/components/capabilities/market/Capabilities
 import { loadPreferences } from '../src/preferences'
 import { installPrototypeApi } from './capability-catalog'
 import '../src/index.css'
-import '../src/mobile-material.css'
+import '../src/styles/mobile-material.css'
 import './capabilities.css'
 
 installPrototypeApi()

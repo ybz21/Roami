@@ -1,0 +1,281 @@
+/* 实时回显（chat/LiveTail.tsx）：跟运行组同一套外壳，只是脊是强调色、身子铺终端底。
+   它是「当下正在发生」的那块，所以底色比历史区重一档——但外壳不能是第三种长相。 */
+.cc-live {
+  margin: var(--sp-2) 0;
+  border-left: 2px solid var(--accent);
+  border-radius: 0 var(--r-xs) var(--r-xs) 0;
+  background: color-mix(in srgb, var(--bg-container) 55%, transparent);
+  overflow: hidden;
+}
+.cc-live-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  padding: 4px var(--sp-2) 4px 7px;
+  font-size: var(--fs-meta);
+  color: var(--text-dim);
+  cursor: pointer;
+  outline: none;
+}
+:where(html[data-pointer="fine"]) .cc-live-head:hover { background: var(--list-hover); }
+.cc-live-head:focus-visible { box-shadow: inset 0 0 0 1px var(--accent-border); }
+.cc-live-body {
+  border-top: 1px solid var(--border-subtle);
+  background: var(--bg-term);
+  padding: var(--sp-2) var(--sp-2) var(--sp-2) 7px;
+  max-height: 200px;
+  overflow: auto;
+}
+.cc-live-line { display: flex; align-items: flex-start; gap: 6px; min-width: 0; }
+.cc-live-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: var(--fs-meta);
+  line-height: 1.55;
+  color: var(--text-dim);
+}
+.cc-live-line.is-cmd .cc-live-text { color: var(--text-bright); }
+.cc-live-line.is-action .cc-live-text { color: var(--text-dimmer); }
+@media (pointer: coarse) { .cc-live-head { min-height: 44px; } }
+
+/* 粗指针命中区（设计系统 §「粗指针下命中区 ≥44」）。
+   这里**不能**用「伪元素往外撑、不撑视觉尺寸」那套：工具行是连排的，行距只有 1~2px，
+   44 的伪元素会往上下各溢出 10px 压到邻行，而后面的兄弟节点画在上层——
+   于是点某一行的下缘会命中下一行，比命中区不够更糟（点了别的工具）。
+   所以这里让行本身长到 44：行距一撑开，行内那些小钮的伪元素才不会跨行打架。 */
+@media (pointer: coarse) {
+  .cc-cmd-head.is-clickable,
+  .cc-toolcard-head,
+  .cc-run-head,
+  .cc-toolrow { min-height: 44px; }
+  /* 组里**没有可点目标**的行（纯信息的一行式、没输出的命令）不是按钮，不受 44 约束——
+     密度就是这么省下来的：五个命中区收成一个组头。
+     带文件链接的行仍然是 44：那是真要用手指点的东西，省不得。 */
+  .cc-run-body .cc-toolrow { min-height: 0; }
+  .cc-run-body .cc-toolrow:has(.cc-pathlink) { min-height: 44px; }
+  .cc-run-body .cc-cmd-head:not(.is-clickable) { min-height: 0; }
+  /* 小钮的命中区靠伪元素补足——此时它已经被关在 44 高的行里，不会溢出到邻行 */
+  .cc-toolcopy, .cc-toolraw { position: relative; }
+  .cc-toolcopy::after, .cc-toolraw::after {
+    content: '';
+    position: absolute;
+    left: -8px; right: -8px; top: 50%;
+    height: 40px;
+    transform: translateY(-50%);
+  }
+}
+
+/* 错误行 */
+.cc-err {
+  margin: var(--sp-1) 0;
+  border: 1px solid var(--danger-border);
+  border-radius: var(--r-xs);
+  background: var(--danger-soft);
+  overflow: hidden;
+}
+.cc-err-peek {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--danger);
+  opacity: .8;
+}
+
+/* ── 会话状态条（chat/StatusBar.tsx，15 设计 §11）──────────────────────────
+   输入框正上方一行：模型 · 上下文占用 · 任务进度 · 未读回底。
+   手机视觉控件收至 28px，行与可点项的命中区仍为 44px。 */
+.cc-statusbar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  padding: var(--sp-1) var(--sp-3);
+  font-size: var(--fs-micro);
+  color: var(--text-dim);
+  border-top: 1px solid var(--border-subtle);
+}
+/* chip 条带：手机上七八个一行放不下 → 横滑。
+   两侧渐隐沿用快捷键条那套 data-l/data-r（见 .tt-keyrow），不另发明一套。
+   overscroll-behavior-x:contain 是必须的：不然横滑会冒泡成浏览器的「返回」手势，
+   在手机上表现为「想看后面几个 chip，结果整页退出去了」。 */
+.cc-st-scroll {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  touch-action: pan-x;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.cc-st-scroll::-webkit-scrollbar { height: 0; }
+.cc-st-scroll > * { flex: 0 0 auto; }
+.cc-st-scroll[data-l][data-r] { mask-image: linear-gradient(90deg, transparent 0, #000 20px, #000 calc(100% - 20px), transparent 100%); }
+.cc-st-scroll[data-l]:not([data-r]) { mask-image: linear-gradient(90deg, transparent 0, #000 20px); }
+.cc-st-scroll[data-r]:not([data-l]) { mask-image: linear-gradient(90deg, #000 calc(100% - 20px), transparent 100%); }
+.cc-st-pill {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-pill);
+  background: var(--bg-container);
+  padding: 2px 9px;
+  font: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+:where(html[data-pointer="fine"]) .cc-st-pill:hover { border-color: var(--accent-border); }
+.cc-st-pill i { width: 6px; height: 6px; border-radius: 50%; display: block; }
+.cc-st-item {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  padding: 2px 4px;
+  border-radius: var(--r-xs);
+}
+.cc-st-item.is-btn { cursor: pointer; }
+:where(html[data-pointer="fine"]) .cc-st-item.is-btn:hover { background: var(--list-hover); }
+.cc-st-chev { display: inline-flex; color: var(--text-dimmer); transition: transform .15s ease; }
+.cc-st-ellip { max-width: 12ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cc-st-item:disabled { cursor: default; }
+.cc-st-pill.is-btn { cursor: pointer; }
+.cc-st-pill:disabled { cursor: default; }
+.cc-st-act {
+  margin-top: var(--sp-1);
+  border: 1px solid var(--warn-border);
+  border-radius: var(--r-xs);
+  background: var(--warn-soft);
+  color: var(--warn);
+  padding: 4px 10px;
+  font: inherit;
+  cursor: pointer;
+}
+:where(html[data-pointer="fine"]) .cc-st-act:hover { background: color-mix(in srgb, var(--warn) 22%, transparent); }
+/* 跳到某条消息后闪一下：一屏里可能有好几条红，得指明是「这一条」 */
+.cc-flash { animation: cc-flash 1.2s ease-out; border-radius: var(--r-sm); }
+@keyframes cc-flash {
+  0%, 40% { background: var(--warn-soft); }
+  100% { background: transparent; }
+}
+@media (prefers-reduced-motion: reduce) { .cc-flash { animation: none; outline: 2px solid var(--warn-border); } }
+.cc-st-jump {
+  position: relative;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 0;
+  border-radius: var(--r-pill);
+  color: #fff;
+  padding: 3px 10px 3px 8px;
+  font: inherit;
+  cursor: pointer;
+}
+.cc-st-jump b { font-variant-numeric: tabular-nums; }
+/* 展开层：任务清单 / 会话详情共用这一层浮层，浮在状态条之上 */
+.cc-st-panel {
+  position: absolute;
+  left: var(--sp-3);
+  bottom: calc(100% + var(--sp-1));
+  z-index: var(--z-fab);
+  min-width: 200px;
+  max-width: min(320px, calc(100vw - var(--sp-5)));
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--bg-elevated);
+  box-shadow: var(--elevated-shadow);
+  font-size: var(--fs-meta);
+}
+.cc-st-panel { max-height: 40vh; overflow: auto; }
+.cc-st-panel.is-info > div { display: flex; align-items: baseline; gap: var(--sp-2); min-width: 0; }
+.cc-st-panel.is-info > div > span { flex: 0 0 auto; color: var(--text-dimmer); }
+.cc-st-panel.is-info > div > b {
+  flex: 1 1 auto; min-width: 0; text-align: right;
+  color: var(--text-bright); font-weight: 500;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+@media (pointer: coarse) {
+  /* 命中区 ≥44：这条只有一行，撑到 44 只还一次 16px，
+     比工具行那种连排划算得多（那儿撑 44 的代价是每行都还）。 */
+  .cc-statusbar { min-height: 44px; }
+  .cc-st-pill, .cc-st-jump, .cc-st-item.is-btn { min-height: 36px; }
+  .cc-st-scroll { min-height: 36px; }
+}
+html[data-size="compact"] .cc-statusbar { padding-block: 0; font-size: var(--fs-meta); }
+html[data-size="compact"] .cc-st-scroll { height: var(--tap); min-height: var(--tap); }
+html[data-size="compact"] .cc-st-pill,
+html[data-size="compact"] .cc-st-item,
+html[data-size="compact"] .cc-st-jump { box-sizing: border-box; position: relative; height: calc(var(--tap) - var(--sp-4)); min-height: 0; padding-block: 0; }
+html[data-size="compact"] .cc-st-pill.is-btn::after,
+html[data-size="compact"] .cc-st-item.is-btn::after,
+html[data-size="compact"] .cc-st-jump::after { content: ''; position: absolute; inset: 50% calc(-1 * var(--sp-1)) auto; height: var(--tap); transform: translateY(-50%); }
+
+/* ── 输入行的「+」面板（ComposerPlus）──
+   一张小卡片，不是一列菜单项：每行右端是**当前值**（权限模式 / 模型 / 上下文占用），
+   面板一打开先回答「现在什么样」。分组之间只用一条细线断开，不叠第二层卡。 */
+.cc-plus {
+  width: 272px; padding: var(--sp-1); border-radius: var(--r-sm);
+  background: var(--bg-elevated);
+  box-shadow: var(--elevated-shadow), inset 0 0 0 1px var(--border);
+  /* 展开档位后手机上会长过一屏：自己滚，别顶出视口 */
+  max-height: min(70vh, 560px); overflow-y: auto;
+}
+.cc-plus-grp + .cc-plus-grp { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--border-subtle); }
+.cc-plus-head { padding: 4px 8px 2px; color: var(--text-dimmer); font-size: var(--fs-micro); }
+.cc-plus-row {
+  display: flex; align-items: center; gap: var(--sp-2); width: 100%; min-height: 32px; padding: 0 8px;
+  border: 0; border-radius: var(--r-xs); background: transparent; color: var(--text-bright);
+  font: inherit; font-size: var(--fs-sm); text-align: left; cursor: pointer;
+}
+.cc-plus-row .ic { flex: 0 0 auto; display: inline-flex; color: var(--text-dim); }
+.cc-plus-row .nm { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 值：右对齐、弱一档。模型名可以很长（claude-opus-5-20260101），截断而不是撑宽面板 */
+.cc-plus-row .val {
+  flex: 0 1 auto; display: inline-flex; align-items: center; gap: 5px; max-width: 118px;
+  color: var(--text-dim); font-size: var(--fs-meta);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+/* 模式点：含义靠颜色说（计划蓝 / 自动接受绿 / 越权黄），和状态条上那颗同一支色 */
+.cc-plus-row .val i { flex: 0 0 auto; width: 6px; height: 6px; border-radius: 50%; }
+.cc-plus-row kbd {
+  flex: 0 0 auto; padding: 1px 5px; border: 1px solid var(--border); border-radius: var(--r-xs);
+  color: var(--text-dimmer); font: 500 var(--fs-micro)/1.6 var(--mono);
+}
+:where(html[data-pointer="fine"]) .cc-plus-row:not(:disabled):hover { background: var(--list-hover); }
+.cc-plus-row:focus-visible { outline: 1px solid var(--accent-border); outline-offset: -1px; }
+.cc-plus-row:disabled { opacity: .45; cursor: default; }
+/* 点了 Shift+Tab、新模式还没回来：值淡下去，别让人以为没生效又点一次 */
+.cc-plus-row.is-pending .val { opacity: .5; }
+.cc-plus-row .chev { flex: 0 0 auto; display: inline-flex; color: var(--text-dimmer); transition: transform .15s; }
+/* 档位直选：缩进挂在「权限模式」下面，勾在图标位上——它是那一行的展开，不是并列的另一组 */
+.cc-plus-sub { display: flex; flex-direction: column; }
+.cc-plus-row.is-sub { color: var(--text-dim); font-size: var(--fs-meta); padding-left: 16px; }
+.cc-plus-row.is-sub[aria-checked="true"] { color: var(--text-bright); }
+.cc-plus-row.is-sub .ic { width: 13px; color: var(--accent); }
+@media (pointer: coarse) {
+  .cc-plus { width: 292px; }
+  .cc-plus-row { min-height: var(--tap); }
+}
