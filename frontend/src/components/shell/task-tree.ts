@@ -115,10 +115,9 @@ export function buildTaskTree(o: {
   // dormant 都在里面：CLI 的 ls 收尾会 appendDormant），所以它一回来，就以它为准把已经
   // 没了的名字滤掉。
   //
-  // **休眠会话一律不滤**：两边的 dormant 都读同一张 sessions 表、同一套条件（见
-  // backend/worktree/sessionhome.go 的 dormantSQL 注释），照理不会打架；但两次查询之间
-  // 隔着 60s，真要错开一次，代价是「点开即恢复」的唯一入口从树上没了——这一格的保险
-  // 比那点整洁值钱。已经关掉的会话在快照里本来就是活的、不带这个标，照滤不误。
+  // **休眠会话一律不滤**：两边共享 `internal/sessionstore/dormant.go` 的台账查询，
+  // 但两次查询之间隔着 60s，错开时会丢掉树上「点开即恢复」的唯一入口。
+  // 已经关掉的会话在快照里本来就是活的、不带这个标，照滤不误。
   const live = o.sessionsLoaded ? new Set(o.sessions.map((s) => s.name)) : null
   const alive = (n: string, dormant?: boolean) => !live || dormant || live.has(n)
   const sessionProjectKey = new Map<string, string>()

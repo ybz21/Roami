@@ -13,11 +13,11 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	"github.com/ybz21/Roami/backend/worktree"
 	"github.com/ybz21/Roami/internal/sessionbackend"
 	life "github.com/ybz21/Roami/internal/sessionlifecycle"
 	"github.com/ybz21/Roami/internal/sessionreview"
 	metadb "github.com/ybz21/Roami/internal/storage"
+	"github.com/ybz21/Roami/internal/worktree"
 )
 
 func lifecycleAPI(t *testing.T) (*API, *gin.Engine) {

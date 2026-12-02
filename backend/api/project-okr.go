@@ -13,7 +13,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/ybz21/Roami/backend/okr"
-	"github.com/ybz21/Roami/backend/project"
+	"github.com/ybz21/Roami/internal/project"
 	storage "github.com/ybz21/Roami/internal/storage"
 )
 

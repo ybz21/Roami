@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/ybz21/Roami/backend/worktree"
 	"github.com/ybz21/Roami/internal/agent"
 	"github.com/ybz21/Roami/internal/gitcontext"
 	"github.com/ybz21/Roami/internal/id"
@@ -23,6 +22,7 @@ import (
 	life "github.com/ybz21/Roami/internal/sessionlifecycle"
 	"github.com/ybz21/Roami/internal/sessionstore"
 	"github.com/ybz21/Roami/internal/tmuxruntime"
+	"github.com/ybz21/Roami/internal/worktree"
 )
 
 func TestDormantSessionClose(t *testing.T) {

@@ -12,9 +12,9 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/ybz21/Roami/backend/race"
-	"github.com/ybz21/Roami/backend/worktree"
 	"github.com/ybz21/Roami/internal/agent"
 	"github.com/ybz21/Roami/internal/id"
+	"github.com/ybz21/Roami/internal/worktree"
 )
 
 func (a *API) killContestant(ct *race.Contestant) {

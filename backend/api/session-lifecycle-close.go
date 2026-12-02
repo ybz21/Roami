@@ -10,12 +10,12 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/ybz21/Roami/backend/project"
-	"github.com/ybz21/Roami/backend/worktree"
+	"github.com/ybz21/Roami/internal/project"
 	"github.com/ybz21/Roami/internal/sessionbackend"
 	life "github.com/ybz21/Roami/internal/sessionlifecycle"
 	"github.com/ybz21/Roami/internal/sessionreview"
 	"github.com/ybz21/Roami/internal/sessionstore"
+	"github.com/ybz21/Roami/internal/worktree"
 )
 
 type lifecycleClosePlan struct {

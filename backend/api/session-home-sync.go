@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ybz21/Roami/backend/worktree"
+	"github.com/ybz21/Roami/internal/worktree"
 )
 
 // AgentLinkLoop 后台每 15s 扫一次进程树：对「会话 ↔ claude 对话 id」的账、把跑进 worktree 的会话

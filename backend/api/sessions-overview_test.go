@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ybz21/Roami/backend/worktree"
+	"github.com/ybz21/Roami/internal/worktree"
 )
 
 func TestOverviewRetainsAncestryActivityAndDirectoryWithoutWorktree(t *testing.T) {

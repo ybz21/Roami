@@ -6,10 +6,10 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/ybz21/Roami/backend/project"
-	"github.com/ybz21/Roami/backend/worktree"
 	"github.com/ybz21/Roami/internal/metadb"
+	"github.com/ybz21/Roami/internal/project"
 	core "github.com/ybz21/Roami/internal/storage"
+	"github.com/ybz21/Roami/internal/worktree"
 )
 
 type Workspace struct {

@@ -4,7 +4,7 @@
 //	                           退场也在读时收敛——目录不存在，或 无 roam worktree ∧ 无会话 ∧ 未置顶）
 //	PATCH /projects/:key/prefs UI 偏好（置顶/显示名/默认 agent/默认 base）
 //
-// 台账与偏好在 backend/project（弱数据）；git/session/race 真相源全部现有，零写入。
+// 台账与偏好在 internal/project（弱数据）；git/session/race 真相源全部现有，零写入。
 package api
 
 import (
@@ -23,9 +23,9 @@ import (
 	"fmt"
 
 	"github.com/gin-gonic/gin"
-	"github.com/ybz21/Roami/backend/project"
-	"github.com/ybz21/Roami/backend/worktree"
 	"github.com/ybz21/Roami/internal/memrelief"
+	"github.com/ybz21/Roami/internal/project"
+	"github.com/ybz21/Roami/internal/worktree"
 )
 
 type projectSession struct {

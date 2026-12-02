@@ -3,7 +3,7 @@ package api
 import (
 	"encoding/json"
 	"github.com/gin-gonic/gin"
-	"github.com/ybz21/Roami/backend/project"
+	"github.com/ybz21/Roami/internal/project"
 	"net/http/httptest"
 	"testing"
 )

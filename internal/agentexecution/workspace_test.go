@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ybz21/Roami/backend/project"
+	"github.com/ybz21/Roami/internal/project"
 	"github.com/ybz21/Roami/internal/sessionipc"
 	runtime "github.com/ybz21/Roami/internal/tmuxruntime"
 )

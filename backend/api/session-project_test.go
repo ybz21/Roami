@@ -9,11 +9,11 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/ybz21/Roami/backend/project"
-	"github.com/ybz21/Roami/backend/worktree"
+	"github.com/ybz21/Roami/internal/project"
 	"github.com/ybz21/Roami/internal/sessionbackend"
 	life "github.com/ybz21/Roami/internal/sessionlifecycle"
 	"github.com/ybz21/Roami/internal/storage"
+	"github.com/ybz21/Roami/internal/worktree"
 )
 
 func TestProjectsCatalogAndSessionProjectEnrichment(t *testing.T) {

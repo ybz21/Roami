@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/ybz21/Roami/backend/worktree"
 	"github.com/ybz21/Roami/internal/filelock"
+	"github.com/ybz21/Roami/internal/worktree"
 )
 
 // WorkspaceClaimFailure describes the blocked new execution, not the prior writer's outcome.

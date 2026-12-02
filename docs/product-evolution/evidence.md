@@ -160,7 +160,7 @@
 |---|---|---|---|
 | 会话与终端 | 05-27 并行任务原语 | 06 月 Go 重写；07 月子会话与稳定 ID；08 月懒恢复；09 月统一工作区；11 月持久后台创建／收尾 | [会话 CLI](../../internal/cli/)、[终端前端](../../frontend/src/components/terminal/)、[终端 UI](../../internal/terminalui/) |
 | 蜂群与长期团队 | 05-27 多 Agent；06-15 Web 蜂群 | 07 月进入项目；11 月统一 Main、长期成员、执行轮次、消息回执和暂停恢复 | [Swarm CLI](../../internal/cli/swarm/)、[Swarm 前端](../../frontend/src/components/swarm/) |
-| 文件、Git 与项目 | 06 月文件与上传下载；07-01 Monaco | 07 月 worktree、竞赛、项目主入口、Git 图；09 月任务工作区 | [项目前端](../../frontend/src/components/projects/)、[Worktree 后端](../../backend/worktree/)、[Git API](../../backend/api/git.go) |
+| 文件、Git 与项目 | 06 月文件与上传下载；07-01 Monaco | 07 月 worktree、竞赛、项目主入口、Git 图；09 月任务工作区 | [项目前端](../../frontend/src/components/projects/)、[Worktree 后端](https://github.com/ybz21/Roami/tree/eb1f9df15270eea61992e77dfaef4ab54964b471/backend/worktree)、[Git API](../../backend/api/git.go) |
 | 浏览器与手机工具 | 06-16 Chrome 镜像；06-27 手机镜像 | 08 月 AVD 与多设备；10 月能力接入 ADB；11 月文件夹上传 | [浏览器后端](../../backend/browser/)、[手机后端](../../backend/phone/) |
 | 移动客户端 | 06 月 PWA 与软键盘适配 | 08 月响应式；10 月 Android App、通知和小组件；后续持续完善二级页与恢复 | [Android](../../mobile/android/)、[手机部署](../deploy/mobile.md) |
 | 插件与主动工作 | 07-07 插件系统 | 07 月主机监控、Cron、飞书管家；09 月 Cron 结果、自检和 Keepalive | [插件目录](../../plugins/)、[插件开发](../design/plugin/README.md) |
