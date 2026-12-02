@@ -18,6 +18,7 @@ import { SESSION_MIME, buildIntro, canDrop, readDrag, type SessionDrag } from '.
 import { sessionDraftKey } from './session-draft'
 import { reachEarlierTop } from './earlier-autoload'
 import { useAgentDraft } from '../agent/useAgentDraft'
+import { useGatewaySessionModelTitle } from '../capabilities/gateway-model-catalog'
 import { currentNodeId } from '../cluster/node-url'
 import { useWorkspaceStateStore } from '../../view-state'
 import { sessionDisplay } from '../sessions/session-label'
@@ -74,6 +75,7 @@ export function ChatShell({ name, sessionIdentity, accent, placeholder, messages
   active?: boolean
 }) {
   const live = active !== false
+  const modelTitle = useGatewaySessionModelTitle(status?.model, live)
   const store = useWorkspaceStateStore(), node = currentNodeId()
   const page = onSend ? location.hash.split('?')[0] : 'terminal'
   const readingScope = useMemo(() => store.node(node).child('page', page, 'conversation', name, sessionIdentity || '', agent || ''),
@@ -517,7 +519,7 @@ export function ChatShell({ name, sessionIdentity, accent, placeholder, messages
             send={{ label: t('common.send'), disabled: sending || !input.trim(), pending: sending, onClick: send }}
             stop={busy ? { label: t(forceStop ? 'chat.forceStop' : 'chat.stop'), disabled: stopCooling, force: forceStop, onClick: stop } : undefined}
             leading={<ComposerPlus name={name} agent={agent} status={status} uploading={uploading} onMouseDown={noBlur} onFiles={() => fileRef.current?.click()} onCycleMode={cycleMode} onCommand={sendCommand} onOpenGit={onOpenGit} />}
-            settings={agent && <><button type="button" className="tt-pill conversation-model" aria-label={t('chat.modelPick')} onClick={() => sendCommand('/model')}><span>{status?.model || t('chat.model')}</span><ChevronDown size={14} /></button>{(agent === 'codex' || agent === 'claude' || status?.effort) && <button type="button" className="tt-pill conversation-thinking" aria-label={t('agent.reasoning.picker', { effort: effortText })} onClick={() => sendCommand(agent === 'claude' ? '/effort' : '/model')}><span>{effortText}</span></button>}</>}
+            settings={agent && <><button type="button" className="tt-pill conversation-model" aria-label={t('chat.modelPick')} onClick={() => sendCommand('/model')}><span>{modelTitle || t('chat.model')}</span><ChevronDown size={14} /></button>{(agent === 'codex' || agent === 'claude' || status?.effort) && <button type="button" className="tt-pill conversation-thinking" aria-label={t('agent.reasoning.picker', { effort: effortText })} onClick={() => sendCommand(agent === 'claude' ? '/effort' : '/model')}><span>{effortText}</span></button>}</>}
             voice={<VoiceInput inline scope={name + ':' + currentNodeId()} hotkey={live} disabled={!live} accent={accent} onResult={appendText} />} />
         </div>}
       </div>
