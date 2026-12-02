@@ -6,6 +6,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/ybz21/Roami/internal/memguard"
+	"github.com/ybz21/Roami/internal/terminal"
 )
 
 func TestPersistentSessionsRetainContextUntilExplicitClosure(t *testing.T) {
@@ -27,16 +30,31 @@ func TestPersistentSessionsRetainContextUntilExplicitClosure(t *testing.T) {
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build: %v %s", err, output)
 	}
-	instance := filepath.Join(root, "instance")
 	launcher := filepath.Join(repository, "scripts/dev/isolated-roami.sh")
-	t.Cleanup(func() {
-		if output, err := exec.Command(launcher, instance, "--stop").CombinedOutput(); err != nil {
-			t.Logf("isolated cleanup: %v %s", err, output)
+	run := func(t *testing.T, scopeMode string, env ...string) {
+		instance := filepath.Join(root, scopeMode)
+		t.Cleanup(func() {
+			if output, err := exec.Command(launcher, instance, "--stop").CombinedOutput(); err != nil {
+				t.Errorf("isolated cleanup: %v %s", err, output)
+			}
+		})
+		command := exec.Command(launcher, instance, "uv", "run", "--frozen", "--directory", filepath.Join(repository, "agent-runtime"), "python", "tests/persistent_session_scenario.py", binary, instance, scopeMode)
+		command.Dir = repository
+		command.Env = append(os.Environ(), "ROAMI_TERM_BIN="+filepath.Join(root, "roami-term"))
+		command.Env = append(command.Env, env...)
+		output, err := command.CombinedOutput()
+		if err != nil || !strings.Contains(string(output), "persistent session scenario passed") {
+			t.Fatalf("persistent context: %v\n%s", err, output)
 		}
-	})
-	command := exec.Command(launcher, instance, "uv", "run", "--frozen", "--directory", filepath.Join(repository, "agent-runtime"), "python", "tests/persistent_session_scenario.py", binary, instance)
-	command.Dir = repository
-	if output, err := command.CombinedOutput(); err != nil || !strings.Contains(string(output), "persistent session scenario passed") {
-		t.Fatalf("persistent context: %v\n%s", err, output)
+		t.Log(strings.TrimSpace(string(output)))
 	}
+	t.Run("unavailable-scope", func(t *testing.T) {
+		run(t, "unavailable", memguard.EnvMax+"=off")
+	})
+	t.Run("verified-scope", func(t *testing.T) {
+		if !terminal.NewBackendWithMemoryGuard(os.Getenv).Capabilities().MemoryLimit {
+			t.Skip("native pane scopes are unavailable on this runner")
+		}
+		run(t, "verified")
+	})
 }
