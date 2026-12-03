@@ -366,7 +366,7 @@ scripts/dev/pr-shot.sh 253 menu-after.png      # 推图，并打印可直接粘�
 ```
 
 ```markdown
-![改后：合成行的右键菜单](https://raw.githubusercontent.com/ybz21/Roam/pr-shots/pr-253/menu-after.png)
+![改后：合成行的右键菜单](https://raw.githubusercontent.com/ybz21/Roami/pr-shots/pr-253/menu-after.png)
 ```
 
 脚本用 git plumbing 写（独立索引 + `commit-tree`），不切分支、不碰工作区——截图不该逼你

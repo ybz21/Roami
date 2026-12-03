@@ -1,7 +1,7 @@
 # Roami（ttmux）仓库代码结构整改方案
 
 > **配套诊断报告**：[`report.md`](./report.md)｜[目录入口](./README.md)  
-> **制定日期**：2026-12-01｜**最新进度同步**：2026-12-03（PR-01~PR-10、PR-12、PR-13a、PR-14a 已全部合入 `main`，`backend/` 源码已清零收拢至 `internal/`）  
+> **制定日期**：2026-12-01｜**最新进度同步**：2026-12-03（第四批已合入 `main`，第五批 #1279 与 #1280 进行中）
 > **目标**：在不中断线上部署、不破坏单二进制自包含构建、不引入大规模重写风险的前提下，分 **3 个阶段 / 16 个原子 PR** 系统收敛仓库目录结构、模块边界与质量门禁。
 
 ---
@@ -31,13 +31,18 @@
 | | **PR-08** | 抽离跨语言共享 Prompt 资产（解除 `agent-runtime` 穿透 `backend/api/prompts`） | P0-2 | **P0** | **已完成** | #1251（已关，#1242）· PR #1257 (`17d221eb`) |
 | | **PR-09** | 拆分前端超大扁平目录 `components/agent/`(157f) 与 `components/capabilities/`(112f)（含 `workspace-state` 重命名） | P1-3 | **P1** | **已完成** | #1252（已关，#1243）· PR #1255 (`26c4c113`) |
 | | **PR-10** | 拆分 `frontend/src/index.css`(3.5kL) 与 `i18n/locales/*.ts`(6.5kL) | P1-3 | **P1** | **已完成** | #1258（已关，#1243）· PR #1262 (`dbda9b99`) |
-| | **PR-11** | 收敛前端 UI 技术栈（清理仅 3 处使用的 Radix/Tailwind 依赖）与优化构建内存 | P1-3 | **P1** | **进行中（Codex+Claude）** | #1270（#1243） |
+| | **PR-11** | 收敛前端 UI 技术栈与优化构建内存 | P1-3 | **P1** | **已完成** | #1270、父 Issue #1243（均已关闭）· PR #1275 (`58e03985`) |
 | **Phase 3**<br>深度演进 | **PR-12** | Go `internal/` 前缀包层级归组（`agent*`/`session*`/`mem*`/`terminal*`）并清零 `GO_NAME_BASELINE` | P1-1 / P2 | **P1** | **已完成** | #1259（已关，#1241）· PR #1265 (`ecaad4aa`) |
 | | **PR-13a** | 按领域归组 `backend/` 剩余 15 个包并统一收拢至 `internal/` | P0-1 / P1-1 | **P1** | **已完成** | #1267（已关，#1241）· PR #1268 (`f3dc4af0`) |
-| | **PR-13b** | 拆分 Go 三大上帝包（`cmd/roami`、`internal/api`、`internal/agent/execution`） | P1-1 | **P1** | **PR-13b-1/2 进行中（Codex+Claude）** | #1271 / #1272（#1241） |
-| | **PR-14** | Python RSI 独立成包 + `roami_okr` 门面（PR-14a）+ 根 `cases/` 迁入 `eval/cases/`（PR-14b） | P0-3 / P1-4 | **P1** | **PR-14a 已完成** / PR-14b 待排期 | #1260（已关，#1242）· PR #1263 (`7a55aa5b`) |
-| | **PR-15** | 梳理 `skills/` 分类与收拢 6 处分散测试脚本入口 | P1-4 | **P2** | 待排期 | #1244 |
-| | **PR-16** | `docs/` 24.8MB 瘦身与原型归口 + 历史品牌名（`ttmux`/`roam`）清理 | P1-2 / P1-4 | **P2** | 待排期 | #1244 |
+| | **PR-13b-1** | 将 `cmd/roami/` 业务子命令下沉至 `internal/cli/` | P1-1 | **P1** | **已完成** | #1271（已关闭，#1241）· PR #1274 (`665c877d`) |
+| | **PR-13b-2** | 按业务路由域拆分 `internal/api/` | P1-1 | **P1** | **已完成** | #1272（已关闭，#1241）· PR #1276 (`275a1391`) |
+| | **PR-13b-3** | 按 Provider 拆分 `internal/agent/execution/` | P1-1 | **P1** | **第五批进行中** | [#1279](https://github.com/ybz21/Roami/issues/1279)（#1241） |
+| | **PR-14a** | Python RSI 独立成包与 `roami_okr` 门面 | P0-3 / P1-4 | **P1** | **已完成** | #1260（已关闭，#1242）· PR #1263 (`7a55aa5b`) |
+| | **PR-14b** | 根目录 `cases/` 迁入 `eval/cases/` | P1-4 | **P1** | 待本机 `soffice` 可用 | #1242 |
+| | **PR-15** | 梳理 `skills/` 分类、归并 `tests/` 入口与清理 `scripts/install/lib/common.sh` | P1-4 | **P2** | 待本机 `soffice` 可用 | #1244 |
+| | **PR-16a** | 规范文档索引、明确原型构建边界与清理安全的历史品牌引用 | P1-2 / P1-4 | **P2** | **第五批进行中** | [#1280](https://github.com/ybz21/Roami/issues/1280)（#1244） |
+
+PR-14b 与 PR-15 待本机安装 LibreOffice 并能运行 `soffice` 后完成 `market` 套件验收。
 
 ---
 
@@ -321,18 +326,10 @@
 
 ---
 
-### PR-16：`chore(docs): 治理 24.8MB 文档资产与收尾历史品牌命名`
+### PR-16：文档资产治理与历史品牌命名
 
-- **目标**：
-  1. **文档体积与目录规范治理**：
-     - 统一 `docs/design/` 索引，区分“现行架构文档（`docs/architecture/`）”与“历史设计提案（`docs/design/YYYYMMDD-*`）”；
-     - 对不再演进的历史大体积 HTML 原型（如 8,983 行单文件）与旧版截图（5.43 MB），评估采用与 `pr-shots` 类似的归档分支或外部托管策略，控制主干克隆体积；
-     - 将 `frontend/prototypes/`（13 文件）明确收口至 `docs/design/` 或通过独立脚本按需构建，不再混在生产前端项目根目录；
-     - 合并极度稀疏的单文件根目录：`assets/logo-mobius.svg` 归入 `docs/assets/` 或 `frontend/public/`。
-  2. **历史品牌命名收尾**：
-     - `frontend/package.json`：`name` 从 `ttmux-web-ui` 改为 `roami-web-ui`；
-     - 清理 `.gitignore` 中已退役的历史规则（`/cli/ttmux-cli-go`、`ttmux-web`、`/backend/roam`）；
-     - 统一 `plugins/examples/hello-py/roam-plugin.json`、`AGENTS.md:367` 中 `ybz21/Roam` 等残留引用。
+- **PR-16a（#1280）** 从 [文档索引](../../README.md)进入现行架构与开发规范，从[设计归档](../README.md)查找按日期组织的提案和验收。补齐[独立原型构建说明](../../../frontend/prototypes/README.md)，同步前端包名及锁文件元数据，修复 PR 截图示例中的仓库名。
+- 原方案另包含大体积历史原型和旧截图归档、根级资源归位与旧 `.gitignore` 规则清理。这些治理项超出 PR-16a 的范围。
 
 ---
 

@@ -4,7 +4,7 @@
 > 让你能远程 **查看**（sessions / groups / agents / 日志 / 终端）并 **操控**
 > （spawn、send、kill、env、批准 agent）。
 >
-> 状态：设计草案 v0.3 — 未实现。
+> 历史设计草案 v0.3。当前代码入口见下方的实现状态。
 
 ## 文档导航
 
@@ -41,18 +41,18 @@
 
 已落地并可运行（前后端分离）：
 - 前端 [`../../../frontend/`](../../../frontend/) — React + Vite + Antd 三端响应式 SPA，含 xterm.js 终端。
-- 后端 [`../../../internal/`](../../../internal/server/README.md) — Go + Gin，按包分层（cmd/server/api/terminal/stream/auth）。
+- 后端使用 Go 和 Gin。[`cmd/roami/`](../../../cmd/roami/) 是统一 CLI 与服务启动入口，[`internal/cli/`](../../../internal/cli/) 实现 CLI 子命令，[`internal/server/`](../../../internal/server/README.md) 管理 HTTP 路由和中间件，[`internal/api/`](../../../internal/api/) 按业务域实现 API。[`internal/terminal/pty/`](../../../internal/terminal/pty/) 桥接终端与 WebSocket。
 - 仓库根 `./start.sh --dev` 一键：构建前端 → 编译后端 → 启动（后端从磁盘代理 `frontend/dist`）。
 
 详见 [06-roadmap](./06-roadmap.md)。
 
-## 一句话方案
+## 原始方案
 
 Web 后端做成 **ttmux CLI 的薄封装**：读 = 调 `ttmux <cmd> --json` 解析，写 = 调对应子命令。
 不重写任何编排逻辑，保证 Web 与 CLI 行为永远一致。前端是 **一套响应式 SPA**，
 靠单个 `AppShell` 组件按断点切换三端布局，而非做三个独立 App。
 
-## 核心原则
+### 原始设计原则
 
 - **薄封装**：后端不重实现编排逻辑，全部转发给 ttmux CLI。
 - **一套代码三端适配**：移动优先 + 渐进增强，宽屏把"详情页"从覆盖层升级为并排栏。
