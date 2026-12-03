@@ -169,7 +169,11 @@ function TeamModelRow({ label, model, models, includeMetered, enabled, readOnly,
   const pendingRef = useRef(pending); pendingRef.current = pending
   const lastPending = useRef(pending)
   useEffect(() => {
-    if (lastPending.current && !pending && !sent) { setFailed(false); setFailure(''); setPaused(false) }
+    if (lastPending.current && !pending) {
+      // Host no longer holds the switch: resume the check so a retained sent can settle.
+      setPaused(false)
+      if (!sent) { setFailed(false); setFailure('') }
+    }
     lastPending.current = pending
   }, [pending, sent])
   const awaiting = Boolean(pending || sent)
