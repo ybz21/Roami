@@ -307,6 +307,9 @@ export function ChatShell({ name, sessionIdentity, accent, placeholder, messages
   useLayoutEffect(() => {
     const el = boxRef.current
     if (!live) { wasLive.current = false; return }
+    // agy 是实时输出视图：重新进入/切回看最新（贴底），而非恢复可能停在顶部的旧阅读位置。
+    // 会话内上滚（wasLive 已真）仍保留位置；仅重激活这一刻重置。
+    if (!wasLive.current && agent === 'antigravity') atBottom.current = true
     if (!el || !visible.length) return
     const firstId = visible[0]?.id || ''
     if (atBottom.current) {

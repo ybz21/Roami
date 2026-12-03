@@ -148,3 +148,25 @@ it('does not consume the reveal on an intermediate recovery commit before the ma
   await act(async () => { setMsgs((m: any[]) => [...earlierPage, ...m]); resolveEarlier() })
   expect(transcript.querySelector('[data-mid="e0"]')).toBeTruthy()
 })
+it('agy live view shows latest on re-entry instead of restoring a stale top position', () => {
+  const agyShell = (msgs: any[], active: boolean) => (
+    <I18nProvider><AntApp>
+      <ChatShell name="agy-enter" agent="antigravity" accent="var(--accent)" placeholder="说点什么" messages={msgs} active={active}
+        renderMessage={(m) => <div data-mid={m.id}>{m.id}</div>} />
+    </AntApp></I18nProvider>
+  )
+  const view = render(agyShell(mk(200), true))
+  const transcript = view.container.querySelector('.conversation-transcript') as HTMLDivElement
+  const box = transcript.parentElement as HTMLDivElement
+  Object.defineProperty(box, 'clientHeight', { configurable: true, value: 500 })
+  Object.defineProperty(box, 'scrollHeight', {
+    configurable: true,
+    get: () => [...transcript.querySelectorAll('[data-mid]')].reduce((s, el) => s + heightOf(el.getAttribute('data-mid')!), 0),
+  })
+  box.scrollTop = box.scrollHeight; fireEvent.scroll(box)
+  box.scrollTop = 0; fireEvent.scroll(box) // 停在顶部（离底）
+  expect(box.scrollTop).toBe(0)
+  view.rerender(agyShell(mk(200), false)) // 切走
+  view.rerender(agyShell(mk(200), true)) // 切回：实时视图看最新
+  expect(box.scrollTop).toBe(box.scrollHeight)
+})
