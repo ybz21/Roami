@@ -27,3 +27,13 @@ func renameInDir(directory *os.Root, oldName, newName string) error {
 	base := directory.Name()
 	return os.Rename(filepath.Join(base, oldName), filepath.Join(base, newName))
 }
+
+func linkInDir(directory *os.Root, oldName, newName string) error {
+	if strings.ContainsAny(oldName, `/\`) || strings.ContainsAny(newName, `/\`) {
+		return ErrInvalid
+	}
+	base := directory.Name()
+	return os.Link(filepath.Join(base, oldName), filepath.Join(base, newName))
+}
+
+func syncProjectDirectory(*os.Root, string) error { return nil }

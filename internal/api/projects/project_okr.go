@@ -49,6 +49,10 @@ func okrError(c *gin.Context, err error) {
 		status, code = http.StatusBadRequest, "OKR_INVALID"
 	case errors.Is(err, okr.ErrPending):
 		status, code = http.StatusConflict, "OKR_FILES_PENDING"
+	case errors.Is(err, okr.ErrOperationExpired):
+		status, code = http.StatusConflict, "OKR_OPERATION_EXPIRED"
+	case errors.Is(err, okr.ErrOperationReconcile):
+		status, code = http.StatusConflict, "OKR_OPERATION_RECONCILE"
 	case errors.Is(err, okr.ErrConflict):
 		status, code = http.StatusConflict, "OKR_CONFLICT"
 	case errors.Is(err, okr.ErrNotFound):

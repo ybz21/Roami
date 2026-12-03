@@ -28,7 +28,7 @@ func (s *Store) ReviewOnce(projectID, key string, revision int64, summary, actio
 		return nil, err
 	}
 	if op != nil && op.Receipt != nil {
-		return s.operationWorkspace(projectID, op.Receipt)
+		return s.operationWorkspace(root, projectID, op.Receipt)
 	}
 	if op == nil {
 		if snapshot.Workspace.Revision != revision {
@@ -45,13 +45,16 @@ func (s *Store) ReviewOnce(projectID, key string, revision int64, summary, actio
 	for _, actual := range snapshot.Workspace.Reviews {
 		if actual.ID == op.Intent.Review.ID {
 			if actual != *op.Intent.Review {
-				return nil, ErrConflict
+				return nil, ErrOperationReconcile
 			}
-			return s.finishOperation(projectID, op)
+			return s.finishOperation(root, projectID, op)
 		}
 	}
-	if snapshot.Workspace.Revision != op.Intent.Revision {
-		return nil, ErrConflict
+	if snapshot.Workspace.Revision > op.Intent.Revision {
+		return nil, s.expireOperation(projectID, op)
+	}
+	if snapshot.Workspace.Revision < op.Intent.Revision {
+		return nil, ErrOperationReconcile
 	}
 	_, err = s.mutateFilesLocked(root, projectID, op.Intent.Revision, false, func(w *Workspace) error {
 		w.Reviews = append(w.Reviews, *op.Intent.Review)
@@ -60,7 +63,7 @@ func (s *Store) ReviewOnce(projectID, key string, revision int64, summary, actio
 	if err != nil {
 		return nil, err
 	}
-	return s.finishOperation(projectID, op)
+	return s.finishOperation(root, projectID, op)
 }
 
 func (s *Store) ObserveOnce(projectID, key string, revision int64, metricID, date string, value float64, note string) (*Workspace, error) {
@@ -89,7 +92,7 @@ func (s *Store) ObserveOnce(projectID, key string, revision int64, metricID, dat
 		return nil, err
 	}
 	if op != nil && op.Receipt != nil {
-		return s.operationWorkspace(projectID, op.Receipt)
+		return s.operationWorkspace(root, projectID, op.Receipt)
 	}
 	if op == nil {
 		w := &snapshot.Workspace
@@ -120,13 +123,16 @@ func (s *Store) ObserveOnce(projectID, key string, revision int64, metricID, dat
 	for _, actual := range snapshot.Workspace.Observations {
 		if actual.ID == op.Intent.Observation.ID {
 			if actual != *op.Intent.Observation {
-				return nil, ErrConflict
+				return nil, ErrOperationReconcile
 			}
-			return s.finishOperation(projectID, op)
+			return s.finishOperation(root, projectID, op)
 		}
 	}
-	if snapshot.Workspace.Revision != op.Intent.Revision {
-		return nil, ErrConflict
+	if snapshot.Workspace.Revision > op.Intent.Revision {
+		return nil, s.expireOperation(projectID, op)
+	}
+	if snapshot.Workspace.Revision < op.Intent.Revision {
+		return nil, ErrOperationReconcile
 	}
 	_, err = s.mutateFilesLocked(root, projectID, op.Intent.Revision, false, func(w *Workspace) error {
 		w.Observations = append(w.Observations, *op.Intent.Observation)
@@ -135,5 +141,5 @@ func (s *Store) ObserveOnce(projectID, key string, revision int64, metricID, dat
 	if err != nil {
 		return nil, err
 	}
-	return s.finishOperation(projectID, op)
+	return s.finishOperation(root, projectID, op)
 }

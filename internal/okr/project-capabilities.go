@@ -18,26 +18,8 @@ type projectMainDefinition struct {
 	Skills           []string `json:"skills,omitempty"`
 }
 
-func seedGuidance(root *os.Root, name, content string) error {
-	if err := mkdir(root, path.Dir(name)); err != nil {
-		return err
-	}
-	f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	if errors.Is(err, fs.ErrExist) {
-		return safeFile(root, name)
-	}
-	if err != nil {
-		return err
-	}
-	_, err = f.WriteString(content)
-	if err == nil {
-		err = f.Sync()
-	}
-	closeErr := f.Close()
-	if err != nil {
-		return err
-	}
-	return closeErr
+func seedGuidance(root *os.Root, name string, content []byte) error {
+	return publishFile(root, name, content, false)
 }
 
 func (s *Store) seedWorkflow(root *os.Root, projectID string) error {
@@ -45,7 +27,7 @@ func (s *Store) seedWorkflow(root *os.Root, projectID string) error {
 	if err != nil {
 		return err
 	}
-	if err := seedGuidance(root, "AGENTS.md", string(workflow)); err != nil {
+	if err := seedGuidance(root, "AGENTS.md", workflow); err != nil {
 		return err
 	}
 	project, err := os.OpenRoot(s.projects()[projectID])
@@ -57,7 +39,7 @@ func (s *Store) seedWorkflow(root *os.Root, projectID string) error {
 	if err != nil {
 		return err
 	}
-	return seedGuidance(project, "AGENTS.md", string(entry))
+	return seedGuidance(project, "AGENTS.md", entry)
 }
 
 func (s *Store) seedProjectWorkspaceLayout(projectID string) error {
@@ -84,7 +66,7 @@ func (s *Store) seedProjectWorkspaceLayout(projectID string) error {
 		if err != nil {
 			return err
 		}
-		if err := seedGuidance(project, name, string(body)); err != nil {
+		if err := seedGuidance(project, name, body); err != nil {
 			return err
 		}
 	}
@@ -105,7 +87,7 @@ func seedProjectCapabilities(root *os.Root) error {
 		if err != nil {
 			return err
 		}
-		return seedGuidance(root, relative, string(body))
+		return seedGuidance(root, relative, body)
 	})
 }
 

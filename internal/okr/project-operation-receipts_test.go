@@ -160,7 +160,7 @@ func TestAppliedFileEffectReconcilesAfterReceiptFailureAndStoreRestart(t *testin
 	}
 }
 
-func TestMemoryPreparedEffectUsesHistoryAfterLaterAppend(t *testing.T) {
+func TestMemoryPreparedEffectUsesWriteProofAfterLaterAppend(t *testing.T) {
 	s, _ := fileStore(t)
 	w, err := s.Save("project", testConfig())
 	if err != nil {
@@ -223,8 +223,18 @@ func TestPreparedReviewCannotUseANewRevisionToRepeatOrOverwrite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.ReviewOnce("project", "review:pending", current.Revision, "Not yet committed", "Follow up"); !errors.Is(err, ErrConflict) {
+	if _, err = s.ReviewOnce("project", "review:pending", current.Revision, "Not yet committed", "Follow up"); !errors.Is(err, ErrOperationExpired) {
 		t.Fatal(err)
+	}
+	var state string
+	if err := s.db.QueryRow(`SELECT state FROM project_operations WHERE operation_key='review:pending'`).Scan(&state); err != nil || state != "expired" {
+		t.Fatal(state, err)
+	}
+	if _, err = s.ReviewOnce("project", "review:pending", current.Revision, "Not yet committed", "Follow up"); !errors.Is(err, ErrOperationExpired) {
+		t.Fatal("expired key was reusable", err)
+	}
+	if _, err = s.ReviewOnce("project", "review:new", current.Revision, "Not yet committed", "Follow up"); err != nil {
+		t.Fatal("fresh key should succeed for the latest revision", err)
 	}
 }
 

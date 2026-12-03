@@ -314,7 +314,7 @@ func TestProjectFilesBuiltinReferenceUpgrade(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	root, err := s.openBundle("project", false)
+	root, err := s.openBundle("project")
 	if err != nil {
 		t.Fatal(err)
 	}

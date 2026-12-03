@@ -31,3 +31,24 @@ func renameInDir(directory *os.Root, oldName, newName string) error {
 	}
 	return dir.Sync()
 }
+
+func linkInDir(directory *os.Root, oldName, newName string) error {
+	dir, err := directory.Open(".")
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	if err := unix.Linkat(int(dir.Fd()), oldName, int(dir.Fd()), newName, 0); err != nil {
+		return err
+	}
+	return dir.Sync()
+}
+
+func syncProjectDirectory(root *os.Root, name string) error {
+	dir, err := root.Open(name)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return dir.Sync()
+}

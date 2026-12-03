@@ -21,6 +21,7 @@ import (
 
 const bundleRoot = ".roami/okr"
 const maxMemory = 64 << 10
+const maxProjectJSON = 32 << 20
 
 //go:embed github.go collector.go store.go
 var builtinSources embed.FS
@@ -29,20 +30,7 @@ var builtinSources embed.FS
 // Configure once before serving requests. The callback returns registered IDs and directories.
 func (s *Store) SetProjects(projects func() map[string]string) { s.projects = projects }
 
-type confirmedPointer struct {
-	SchemaVersion int    `json:"schemaVersion"`
-	Revision      int64  `json:"revision"`
-	Snapshot      string `json:"snapshot"`
-}
-
-type confirmedSnapshot struct {
-	DashboardBundle  string               `json:"dashboardBundle,omitempty"`
-	Workspace        Workspace            `json:"workspace"`
-	Evidence         map[string]Workspace `json:"evidence"`
-	ReferenceSources map[string]string    `json:"referenceSources,omitempty"`
-}
-
-func (s *Store) workspaces() ([]Workspace, error) {
+func (s *Store) workspaces() ([]Workspace, []error, error) {
 	result := []Workspace{}
 	if s.projects != nil {
 		projects := s.projects()
@@ -51,34 +39,38 @@ func (s *Store) workspaces() ([]Workspace, error) {
 			ids = append(ids, id)
 		}
 		sort.Strings(ids)
+		var failures []error
 		for _, id := range ids {
-			w, err := s.Get(id)
+			w, err := s.readWorkspace(id, false)
 			if err != nil {
-				return nil, err
+				failures = append(failures, fmt.Errorf("project %s: %w", id, err))
+				continue
 			}
 			if w != nil {
 				result = append(result, *w)
 			}
 		}
-		return result, nil
+		return result, failures, nil
 	}
-	rows, err := s.db.Query(`SELECT body FROM workspaces ORDER BY project_id`)
+	rows, err := s.db.Query(`SELECT project_id,body FROM workspaces ORDER BY project_id`)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer rows.Close()
+	var failures []error
 	for rows.Next() {
-		var body string
-		if err := rows.Scan(&body); err != nil {
-			return nil, err
+		var projectID, body string
+		if err := rows.Scan(&projectID, &body); err != nil {
+			return nil, nil, err
 		}
 		var w Workspace
 		if err := json.Unmarshal([]byte(body), &w); err != nil {
-			return nil, err
+			failures = append(failures, fmt.Errorf("project %s: %w", projectID, err))
+			continue
 		}
 		result = append(result, w)
 	}
-	return result, rows.Err()
+	return result, failures, rows.Err()
 }
 
 func mkdir(root *os.Root, name string) error {
@@ -87,7 +79,11 @@ func mkdir(root *os.Root, name string) error {
 		p := strings.Join(parts[:i+1], "/")
 		info, err := root.Lstat(p)
 		if errors.Is(err, fs.ErrNotExist) {
-			if err = root.Mkdir(p, 0700); err != nil && !errors.Is(err, fs.ErrExist) {
+			if err = root.Mkdir(p, 0700); err == nil {
+				if err := syncProjectDirectory(root, path.Dir(p)); err != nil {
+					return err
+				}
+			} else if !errors.Is(err, fs.ErrExist) {
 				return err
 			}
 			info, err = root.Lstat(p)
@@ -119,20 +115,33 @@ func safeFile(root *os.Root, name string) error {
 	return nil
 }
 
-func readFile(root *os.Root, name string, limit int64) ([]byte, error) {
+func openProjectFile(root *os.Root, name string) (*os.File, fs.FileInfo, error) {
 	if err := safeFile(root, name); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	f, err := openNoFollowRead(root, name)
+	if err != nil {
+		return nil, nil, err
+	}
+	info, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, nil, err
+	}
+	if !info.Mode().IsRegular() {
+		f.Close()
+		return nil, nil, ErrInvalid
+	}
+	return f, info, nil
+}
+
+func readFile(root *os.Root, name string, limit int64) ([]byte, error) {
+	f, info, err := openProjectFile(root, name)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	info, err := f.Stat()
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() {
+	if info.Size() > limit {
 		return nil, ErrInvalid
 	}
 	b, err := io.ReadAll(io.LimitReader(f, limit+1))
@@ -147,6 +156,14 @@ func readFile(root *os.Root, name string, limit int64) ([]byte, error) {
 
 // Root-relative rename keeps publication inside the opened directory during path changes.
 func atomicFile(root *os.Root, name string, body []byte) error {
+	return publishFile(root, name, body, true)
+}
+
+func publishFile(root *os.Root, name string, body []byte, replace bool) error {
+	return publishFileFrom(root, name, bytes.NewReader(body), replace)
+}
+
+func publishFileFrom(root *os.Root, name string, content io.Reader, replace bool) error {
 	parent := path.Dir(name)
 	if err := mkdir(root, parent); err != nil {
 		return err
@@ -158,7 +175,7 @@ func atomicFile(root *os.Root, name string, body []byte) error {
 	defer directory.Close()
 	leaf := path.Base(name)
 	if _, err := directory.Lstat(leaf); err == nil {
-		if err := safeFile(directory, leaf); err != nil {
+		if err := safeFile(directory, leaf); err != nil || !replace {
 			return err
 		}
 	} else if !errors.Is(err, fs.ErrNotExist) {
@@ -170,7 +187,7 @@ func atomicFile(root *os.Root, name string, body []byte) error {
 		return err
 	}
 	defer directory.Remove(tmp)
-	if _, err = f.Write(body); err == nil {
+	if _, err = io.Copy(f, content); err == nil {
 		err = f.Sync()
 	}
 	closeErr := f.Close()
@@ -180,7 +197,14 @@ func atomicFile(root *os.Root, name string, body []byte) error {
 	if closeErr != nil {
 		return closeErr
 	}
-	return renameInDir(directory, tmp, leaf)
+	if replace {
+		return renameInDir(directory, tmp, leaf)
+	}
+	if err := linkInDir(directory, tmp, leaf); errors.Is(err, fs.ErrExist) {
+		return safeFile(directory, leaf)
+	} else {
+		return err
+	}
 }
 
 func writeReference(root *os.Root, name string, body []byte, previousDigest string) error {
@@ -224,10 +248,14 @@ func writeJSON(root *os.Root, name string, value any) error {
 }
 
 func decodeFile(root *os.Root, name string, target any) error {
-	b, err := readFile(root, name, 32<<20)
+	b, err := readFile(root, name, maxProjectJSON)
 	if err != nil {
 		return err
 	}
+	return decodeProjectJSON(b, name, target)
+}
+
+func decodeProjectJSON(b []byte, name string, target any) error {
 	d := json.NewDecoder(bytes.NewReader(b))
 	d.DisallowUnknownFields()
 	if err := d.Decode(target); err != nil {
@@ -245,7 +273,7 @@ func (s *Store) marked(projectID string) (bool, error) {
 	return count > 0, err
 }
 
-func (s *Store) openBundle(projectID string, create bool) (*os.Root, error) {
+func (s *Store) openBundle(projectID string) (*os.Root, error) {
 	dir, ok := s.projects()[projectID]
 	if !ok {
 		return nil, ErrNotFound
@@ -255,11 +283,6 @@ func (s *Store) openBundle(projectID string, create bool) (*os.Root, error) {
 		return nil, err
 	}
 	defer project.Close()
-	if create {
-		if err := mkdir(project, bundleRoot); err != nil {
-			return nil, err
-		}
-	}
 	for _, p := range []string{".roami", bundleRoot} {
 		info, err := project.Lstat(p)
 		if err != nil {
@@ -273,14 +296,26 @@ func (s *Store) openBundle(projectID string, create bool) (*os.Root, error) {
 }
 
 func lockBundle(root *os.Root) (func(), error) {
-	if _, err := root.Lstat(".lock"); err == nil {
-		if err := safeFile(root, ".lock"); err != nil {
+	unlock, err := lockProjectFile(root, ".lock")
+	if err != nil {
+		return nil, err
+	}
+	if _, err := recoverPublication(root); err != nil {
+		unlock()
+		return nil, err
+	}
+	return unlock, nil
+}
+
+func lockProjectFile(root *os.Root, name string) (func(), error) {
+	if _, err := root.Lstat(name); err == nil {
+		if err := safeFile(root, name); err != nil {
 			return nil, err
 		}
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
-	f, err := openNoFollowLock(root, ".lock")
+	f, err := openNoFollowLock(root, name)
 	if err != nil {
 		return nil, err
 	}
@@ -292,164 +327,144 @@ func lockBundle(root *os.Root) (func(), error) {
 	return func() { _ = unlock(); _ = f.Close() }, nil
 }
 
-func loadSnapshot(root *os.Root) (*confirmedSnapshot, error) {
-	var pointer confirmedPointer
-	if err := decodeFile(root, "state/current.json", &pointer); err != nil {
-		return nil, err
-	}
-	if pointer.SchemaVersion != 1 || pointer.Revision < 1 || !fs.ValidPath(pointer.Snapshot) || path.Dir(pointer.Snapshot) != "state/confirmed-revisions" {
-		return nil, ErrInvalid
-	}
-	var snapshot confirmedSnapshot
-	if err := decodeFile(root, pointer.Snapshot, &snapshot); err != nil {
-		return nil, err
-	}
-	if snapshot.Workspace.Revision != pointer.Revision || snapshot.Evidence == nil {
-		return nil, ErrInvalid
-	}
-	seenReviews := map[string]bool{}
-	for _, review := range snapshot.Workspace.Reviews {
-		evidence, ok := snapshot.Evidence[review.ID]
-		if review.ID == "" || seenReviews[review.ID] || !ok || evidence.Revision != review.EvidenceRevision {
-			return nil, ErrInvalid
-		}
-		seenReviews[review.ID] = true
-	}
-	c := snapshot.Workspace.Config
-	if err := validate(&c); err != nil {
-		return nil, err
-	}
-	snapshot.Workspace.Config = c
-	return &snapshot, nil
-}
-
 func (s *Store) getFiles(projectID string, decorate bool) (*Workspace, error) {
-	marked, err := s.marked(projectID)
-	if err != nil {
-		return nil, err
-	}
-	root, err := s.openBundle(projectID, false)
-	if err != nil {
-		if marked || !errors.Is(err, fs.ErrNotExist) {
-			return nil, err
-		}
-		legacy, err := read(s.db, projectID)
-		if err != nil || legacy == nil || !decorate {
-			return legacy, err
-		}
-		return s.migrateFiles(projectID)
-	}
-	defer root.Close()
-	snapshot, err := loadSnapshot(root)
-	if err != nil {
-		if _, pointerErr := root.Lstat("state/current.json"); pointerErr == nil {
-			return nil, err
-		}
-		if marked || !errors.Is(err, fs.ErrNotExist) {
-			return nil, err
-		}
-		legacy, e := read(s.db, projectID)
-		if e != nil || !decorate {
-			return legacy, e
-		}
-		if legacy != nil {
-			return s.migrateFiles(projectID)
-		}
-		return nil, nil
-	}
-	w := &snapshot.Workspace
-	w.ProjectID = projectID
-	if !decorate {
-		return w, nil
-	}
-	if !marked {
-		if _, err := s.db.Exec(`INSERT OR IGNORE INTO file_workspaces(project_id) VALUES(?)`, projectID); err != nil {
-			return nil, err
-		}
-	}
-	if err := s.decorateConfirmed(root, w, snapshot.DashboardBundle); err != nil {
-		return nil, err
-	}
-	return w, nil
-}
-
-func (s *Store) migrateFiles(projectID string) (*Workspace, error) {
-	root, err := s.openBundle(projectID, true)
-	if err != nil {
-		return nil, err
-	}
-	defer root.Close()
-	unlock, err := lockBundle(root)
-	if err != nil {
-		return nil, err
-	}
-	defer unlock()
-	snapshot, err := loadSnapshot(root)
-	if err == nil {
-		w := &snapshot.Workspace
-		w.ProjectID = projectID
-		if err := s.decorateConfirmed(root, w, snapshot.DashboardBundle); err != nil {
-			return nil, err
-		}
-		return w, nil
-	}
+	w, err := s.readConfirmedFiles(projectID, decorate)
 	if !errors.Is(err, fs.ErrNotExist) {
-		return nil, err
+		return w, err
 	}
 	marked, err := s.marked(projectID)
 	if err != nil {
 		return nil, err
 	}
 	if marked {
-		return nil, fmt.Errorf("missing confirmed OKR revision")
+		return nil, fmt.Errorf("missing confirmed OKR revision: %s", projectID)
 	}
 	legacy, err := read(s.db, projectID)
-	if err != nil || legacy == nil {
+	if err != nil || legacy == nil || !decorate {
 		return legacy, err
 	}
-	if legacy.Dashboard == nil {
-		legacy.Dashboard = defaultDashboard()
+	return s.migrateFiles(projectID)
+}
+
+func (s *Store) readConfirmedFiles(projectID string, decorate bool) (*Workspace, error) {
+	root, err := s.openBundle(projectID)
+	if err != nil {
+		return nil, err
 	}
+	defer root.Close()
+	if decorate {
+		unlock, err := lockBundle(root)
+		if err != nil {
+			return nil, err
+		}
+		defer unlock()
+	}
+	snapshot, err := loadSnapshot(root)
+	if err != nil {
+		return nil, err
+	}
+	if decorate {
+		w, err := s.decorateWorkspace(root, projectID, snapshot)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, fmt.Errorf("incomplete confirmed OKR workspace: %v", err)
+		}
+		return w, err
+	}
+	snapshot.Workspace.ProjectID = projectID
+	return &snapshot.Workspace, nil
+}
+
+func (s *Store) markFileWorkspace(projectID string) error {
+	marked, err := s.marked(projectID)
+	if err != nil || marked {
+		return err
+	}
+	_, err = s.db.Exec(`INSERT OR IGNORE INTO file_workspaces(project_id) VALUES(?)`, projectID)
+	return err
+}
+
+func (s *Store) confirmedWorkspace(root *os.Root, projectID string) (*Workspace, error) {
+	snapshot, err := loadSnapshot(root)
+	if err != nil {
+		return nil, err
+	}
+	return s.decorateWorkspace(root, projectID, snapshot)
+}
+
+func (s *Store) decorateWorkspace(root *os.Root, projectID string, snapshot *confirmedSnapshot) (*Workspace, error) {
+	w := &snapshot.Workspace
+	w.ProjectID = projectID
+	if err := s.seedWorkflow(root, projectID); err != nil {
+		return nil, err
+	}
+	if err := s.decorateConfirmed(root, w, snapshot); err != nil {
+		return nil, err
+	}
+	if err := s.markFileWorkspace(projectID); err != nil {
+		return nil, err
+	}
+	return w, nil
+}
+
+func (s *Store) migrateFiles(projectID string) (*Workspace, error) {
+	return s.writeBundle(projectID, true, func(root *os.Root) (*Workspace, error) {
+		snapshot, err := loadSnapshot(root)
+		if err == nil {
+			return s.decorateWorkspace(root, projectID, snapshot)
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
+		marked, err := s.marked(projectID)
+		if err != nil {
+			return nil, err
+		}
+		if marked {
+			return nil, ErrInvalid
+		}
+		legacy, err := read(s.db, projectID)
+		if err != nil || legacy == nil {
+			return legacy, err
+		}
+		evidence, err := s.legacyReviewEvidence(projectID)
+		if err != nil {
+			return nil, err
+		}
+		snapshot = &confirmedSnapshot{Workspace: *legacy}
+		if err := s.publish(root, snapshot, evidence, true); err != nil {
+			return nil, err
+		}
+		if err := s.decorateConfirmed(root, &snapshot.Workspace, snapshot); err != nil {
+			return nil, err
+		}
+		return &snapshot.Workspace, nil
+	})
+}
+
+func (s *Store) legacyReviewEvidence(projectID string) (map[string]Workspace, error) {
 	evidence := map[string]Workspace{}
 	rows, err := s.db.Query(`SELECT review_id,body FROM review_evidence WHERE project_id=?`, projectID)
 	if err != nil {
 		return nil, err
 	}
+	defer rows.Close()
 	for rows.Next() {
 		var key, body string
-		if err = rows.Scan(&key, &body); err != nil {
-			break
+		if err := rows.Scan(&key, &body); err != nil {
+			return nil, err
 		}
 		var w Workspace
-		if err = json.Unmarshal([]byte(body), &w); err != nil {
-			break
+		if err := json.Unmarshal([]byte(body), &w); err != nil {
+			return nil, err
 		}
 		evidence[key] = w
 	}
-	rowsErr := rows.Err()
-	rows.Close()
-	if err != nil {
-		return nil, err
-	}
-	if rowsErr != nil {
-		return nil, rowsErr
-	}
-	snapshot = &confirmedSnapshot{Workspace: *legacy, Evidence: evidence}
-	if err := publish(root, snapshot, true); err != nil {
-		return nil, err
-	}
-	if _, err := s.db.Exec(`INSERT OR IGNORE INTO file_workspaces(project_id) VALUES(?)`, projectID); err != nil {
-		return nil, err
-	}
-	if err := s.decorateConfirmed(root, legacy, snapshot.DashboardBundle); err != nil {
-		return nil, err
-	}
-	return legacy, nil
+	return evidence, rows.Err()
 }
 
 func hashText(b []byte) string { sum := sha256.Sum256(b); return hex.EncodeToString(sum[:]) }
 
-func workingConfig(root *os.Root) (Config, error) {
+func workingConfig(root *os.Root, snapshot *confirmedSnapshot) (Config, error) {
 	var c Config
 	if err := decodeFile(root, "okr.json", &c); err != nil {
 		return c, err
@@ -470,11 +485,7 @@ func workingConfig(root *os.Root) (Config, error) {
 		c.Team = &team
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return c, err
-	} else if snapshot, err := loadSnapshot(root); err != nil {
-		if !errors.Is(err, fs.ErrNotExist) {
-			return c, err
-		}
-	} else if snapshot.Workspace.Team != nil {
+	} else if snapshot != nil && snapshot.Workspace.Team != nil {
 		return c, ErrInvalid
 	}
 	if err := validate(&c); err != nil {
@@ -500,12 +511,9 @@ func workingConfig(root *os.Root) (Config, error) {
 	if swarm.SchemaVersion != 1 || c.Swarm != swarm.SwarmID {
 		return c, ErrInvalid
 	}
-	referenceSources := map[string]string{}
-	snapshot, err := loadSnapshot(root)
-	if err == nil {
+	var referenceSources map[string]string
+	if snapshot != nil {
 		referenceSources = snapshot.ReferenceSources
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return c, err
 	}
 	if err := workingConnectorSkills(root, &c); err != nil {
 		return c, err
@@ -518,13 +526,8 @@ func workingConfig(root *os.Root) (Config, error) {
 		if err := decodeFile(root, "connectors/"+metric.ID+"/connector.json", &connector); err != nil {
 			return c, err
 		}
-		sources := []string{"store.go"}
-		implementation := "store.go"
-		if metric.Source == "github" {
-			sources = []string{"github.go", "collector.go"}
-			implementation = "github.go"
-		}
-		if connector.Implementation != implementation {
+		sources := builtinReferenceNames(metric)
+		if connector.Implementation != sources[0] {
 			return c, ErrInvalid
 		}
 		for _, source := range sources {
@@ -552,21 +555,14 @@ func workingConfig(root *os.Root) (Config, error) {
 }
 
 func (s *Store) decorate(root *os.Root, w *Workspace) error {
-	digest := ""
-	if w.Dashboard != nil && w.Dashboard.HTML != nil {
-		snapshot, err := loadSnapshot(root)
-		if err != nil {
-			return err
-		}
-		digest = snapshot.DashboardBundle
-	}
-	return s.decorateConfirmed(root, w, digest)
-}
-
-func (s *Store) decorateConfirmed(root *os.Root, w *Workspace, dashboardDigest string) error {
-	if err := s.seedWorkflow(root, w.ProjectID); err != nil {
+	snapshot, err := loadSnapshot(root)
+	if err != nil {
 		return err
 	}
+	return s.decorateConfirmed(root, w, snapshot)
+}
+
+func (s *Store) decorateConfirmed(root *os.Root, w *Workspace, snapshot *confirmedSnapshot) error {
 	metadata := &ProjectFiles{OperationReceiptsSupported: true, MemoryEditsSupported: true, ConnectorBatchProtocol: connectorBatchProtocol, ConnectorSkillBatches: true, TeamRoleBindings: true, Root: bundleRoot, SchemaVersion: 1, Revision: w.Revision, MainInstructionsFile: "agents/main.md", TeamMemoryFile: "memory/team.md"}
 	workflow, err := readFile(root, "AGENTS.md", maxMemory)
 	if err != nil {
@@ -586,7 +582,7 @@ func (s *Store) decorateConfirmed(root *os.Root, w *Workspace, dashboardDigest s
 			metadata.TeamMemorySha256 = hashText(b)
 		}
 	}
-	c, err := workingConfig(root)
+	c, err := workingConfig(root, snapshot)
 	if err != nil {
 		metadata.PendingChanges = true
 	} else {
@@ -607,9 +603,9 @@ func (s *Store) decorateConfirmed(root *os.Root, w *Workspace, dashboardDigest s
 	}
 	metadata.HTMLDashboardSupported = true
 	if w.Dashboard != nil && w.Dashboard.HTML != nil {
-		metadata.DashboardDigest = dashboardDigest
+		metadata.DashboardDigest = snapshot.DashboardBundle
 		bundle, err := captureDashboard(root, w.Dashboard)
-		if err != nil || bundle == nil || bundle.Digest != dashboardDigest {
+		if err != nil || bundle == nil || bundle.Digest != snapshot.DashboardBundle {
 			metadata.PendingChanges = true
 		}
 	}
@@ -643,7 +639,14 @@ type connectorDefinition struct {
 	Implementation string `json:"implementation"`
 }
 
-func definitions(root *os.Root, w *Workspace, referenceSources map[string]string) error {
+func builtinReferenceNames(metric Metric) []string {
+	if metric.Source == "github" {
+		return []string{"github.go", "collector.go"}
+	}
+	return []string{"store.go"}
+}
+
+func definitions(root *os.Root, w *Workspace, references map[string][]byte, previousDigests map[string]string) error {
 	config := w.Config
 	config.Dashboard = nil
 	config.Team = nil
@@ -668,23 +671,7 @@ func definitions(root *os.Root, w *Workspace, referenceSources map[string]string
 			continue
 		}
 		file := "connectors/" + metric.ID + "/"
-		connector := connectorDefinition{SchemaVersion: 1, MetricID: metric.ID, Execution: "builtin", Builtin: metric.Source, Repo: metric.Repo, Field: metric.Field, Implementation: "README.md"}
-		sources := []string{"store.go"}
-		connector.Implementation = "store.go"
-		if metric.Source == "github" {
-			sources = []string{"github.go", "collector.go"}
-			connector.Implementation = "github.go"
-		}
-		for _, source := range sources {
-			body, err := builtinSources.ReadFile(source)
-			if err != nil {
-				return err
-			}
-			if err := writeReference(root, file+source, body, referenceSources[file+source]); err != nil {
-				return err
-			}
-			referenceSources[file+source] = hashText(body)
-		}
+		connector := connectorDefinition{SchemaVersion: 1, MetricID: metric.ID, Execution: "builtin", Builtin: metric.Source, Repo: metric.Repo, Field: metric.Field, Implementation: builtinReferenceNames(metric)[0]}
 		if err := writeJSON(root, file+"connector.json", connector); err != nil {
 			return err
 		}
@@ -693,6 +680,11 @@ func definitions(root *os.Root, w *Workspace, referenceSources map[string]string
 			explanation = "Execution: builtin. The Go GitHub collector calls GET https://api.github.com/repos/{repo}, accepts public repository identity, stars and forks only, refuses redirects, and records source keys github:{repositoryID}:{field}. Editing local code does not change builtin execution.\n"
 		}
 		if err := atomicFile(root, file+"README.md", []byte(explanation)); err != nil {
+			return err
+		}
+	}
+	for name, content := range references {
+		if err := writeReference(root, name, content, previousDigests[name]); err != nil {
 			return err
 		}
 	}
@@ -718,88 +710,16 @@ func definitions(root *os.Root, w *Workspace, referenceSources map[string]string
 
 func jsonLines[T any](values []T) ([]byte, error) {
 	var b bytes.Buffer
+	encoder := json.NewEncoder(&b)
 	for _, value := range values {
-		if err := json.NewEncoder(&b).Encode(value); err != nil {
+		if err := encoder.Encode(value); err != nil {
 			return nil, err
+		}
+		if b.Len() > maxProjectJSON {
+			return nil, ErrInvalid
 		}
 	}
 	return b.Bytes(), nil
-}
-
-func publish(root *os.Root, snapshot *confirmedSnapshot, writeDefinitions bool) error {
-	w := &snapshot.Workspace
-	w.ProjectFiles = nil
-	if w.Dashboard == nil {
-		w.Dashboard = defaultDashboard()
-	}
-	if snapshot.ReferenceSources == nil {
-		snapshot.ReferenceSources = map[string]string{}
-	}
-	if writeDefinitions {
-		bundle, err := captureDashboard(root, w.Dashboard)
-		if err != nil {
-			return err
-		}
-		snapshot.DashboardBundle = ""
-		if bundle != nil {
-			if err := persistDashboard(root, bundle); err != nil {
-				return err
-			}
-			snapshot.DashboardBundle = bundle.Digest
-		}
-		if err := definitions(root, w, snapshot.ReferenceSources); err != nil {
-			return err
-		}
-	}
-	observations, err := jsonLines(w.Observations)
-	if err != nil {
-		return err
-	}
-	batches, err := jsonLines(w.ConnectorBatches)
-	if err != nil {
-		return err
-	}
-	reviews, err := jsonLines(w.Reviews)
-	if err != nil {
-		return err
-	}
-	for _, item := range []struct {
-		name string
-		body []byte
-	}{{"data/observations.jsonl", observations}, {"data/reviews.jsonl", reviews}, {"data/connector-batches.jsonl", batches}} {
-		if err := atomicFile(root, item.name, item.body); err != nil {
-			return err
-		}
-	}
-	for key, evidence := range snapshot.Evidence {
-		name := "evidence/" + key + ".json"
-		if !fs.ValidPath(name) || path.Dir(name) != "evidence" {
-			return ErrInvalid
-		}
-		if _, err := root.Lstat(name); err == nil {
-			if err := safeFile(root, name); err != nil {
-				return err
-			}
-			continue
-		} else if !errors.Is(err, fs.ErrNotExist) {
-			return err
-		}
-		if err := writeJSON(root, name, evidence); err != nil {
-			return err
-		}
-	}
-	body, err := json.MarshalIndent(snapshot, "", "  ")
-	if err != nil {
-		return err
-	}
-	if len(body) >= 32<<20 {
-		return ErrInvalid
-	}
-	name := fmt.Sprintf("state/confirmed-revisions/%d-%s.json", w.Revision, id.New())
-	if err := atomicFile(root, name, append(body, '\n')); err != nil {
-		return err
-	}
-	return writeJSON(root, "state/current.json", confirmedPointer{SchemaVersion: 1, Revision: w.Revision, Snapshot: name})
 }
 
 func (s *Store) mutateFiles(projectID string, revision int64, create bool, change func(*Workspace) error, writeDefinitions bool) (*Workspace, error) {
@@ -814,17 +734,9 @@ func (s *Store) mutateFiles(projectID string, revision int64, create bool, chang
 	if existing == nil && revision != 0 {
 		return nil, ErrConflict
 	}
-	root, err := s.openBundle(projectID, true)
-	if err != nil {
-		return nil, err
-	}
-	defer root.Close()
-	unlock, err := lockBundle(root)
-	if err != nil {
-		return nil, err
-	}
-	defer unlock()
-	return s.mutateFilesLocked(root, projectID, revision, create, change, writeDefinitions)
+	return s.writeBundle(projectID, create, func(root *os.Root) (*Workspace, error) {
+		return s.mutateFilesLocked(root, projectID, revision, create, change, writeDefinitions)
+	})
 }
 
 func (s *Store) mutateFilesLocked(root *os.Root, projectID string, revision int64, create bool, change func(*Workspace) error, writeDefinitions bool) (*Workspace, error) {
@@ -840,18 +752,14 @@ func (s *Store) mutateFilesLocked(root *os.Root, projectID string, revision int6
 		if marked {
 			return nil, fmt.Errorf("missing confirmed OKR revision")
 		}
-		snapshot = &confirmedSnapshot{Workspace: Workspace{ProjectID: projectID, Observations: []Observation{}, Reviews: []Review{}}, Evidence: map[string]Workspace{}}
+		snapshot = &confirmedSnapshot{Workspace: Workspace{ProjectID: projectID, Observations: []Observation{}, Reviews: []Review{}}}
 	}
 	w := &snapshot.Workspace
 	w.ProjectID = projectID
 	if w.Revision != revision {
 		return nil, ErrConflict
 	}
-	beforeBytes, _ := json.Marshal(w)
-	var before Workspace
-	if err := json.Unmarshal(beforeBytes, &before); err != nil {
-		return nil, err
-	}
+	before := *w
 	reviews := len(w.Reviews)
 	if err := change(w); err != nil {
 		return nil, err
@@ -861,30 +769,39 @@ func (s *Store) mutateFilesLocked(root *os.Root, projectID string, revision int6
 			return nil, err
 		}
 	}
+	evidence := map[string]Workspace{}
 	for _, review := range w.Reviews[reviews:] {
-		snapshot.Evidence[review.ID] = before
+		evidence[review.ID] = before
 	}
 	w.Revision++
 	w.UpdatedAt = timestamp(s.now())
-	if err := publish(root, snapshot, writeDefinitions); err != nil {
+	if err := s.publish(root, snapshot, evidence, writeDefinitions); err != nil {
 		return nil, err
 	}
-	if _, err := s.db.Exec(`INSERT OR IGNORE INTO file_workspaces(project_id) VALUES(?)`, projectID); err != nil {
-		return nil, err
-	}
-	if err := s.decorateConfirmed(root, w, snapshot.DashboardBundle); err != nil {
+	if err := s.decorateConfirmed(root, w, snapshot); err != nil {
 		return nil, err
 	}
 	return w, nil
 }
 
 func (s *Store) fileEvidence(projectID, reviewID string) (*Workspace, error) {
-	if workspace, err := s.Get(projectID); err != nil {
+	evidence, err := s.readFileEvidence(projectID, reviewID)
+	if !errors.Is(err, fs.ErrNotExist) {
+		return evidence, err
+	}
+	// A legacy SQLite workspace has no evidence files until it migrates.
+	w, err := s.Get(projectID)
+	if err != nil {
 		return nil, err
-	} else if workspace == nil {
+	}
+	if w == nil {
 		return nil, ErrNotFound
 	}
-	root, err := s.openBundle(projectID, false)
+	return s.readFileEvidence(projectID, reviewID)
+}
+
+func (s *Store) readFileEvidence(projectID, reviewID string) (*Workspace, error) {
+	root, err := s.openBundle(projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -893,12 +810,17 @@ func (s *Store) fileEvidence(projectID, reviewID string) (*Workspace, error) {
 	if err != nil {
 		return nil, err
 	}
-	w, ok := snapshot.Evidence[reviewID]
-	if !ok {
-		return nil, ErrNotFound
+	for _, review := range snapshot.Workspace.Reviews {
+		if review.ID == reviewID {
+			w, err := snapshot.reviewEvidence(root, review)
+			if err != nil {
+				return nil, err
+			}
+			w.ProjectID = projectID
+			return w, nil
+		}
 	}
-	w.ProjectID = projectID
-	return &w, nil
+	return nil, ErrNotFound
 }
 
 // Sync confirms editable definitions without accepting replacement observation or review ledgers.
@@ -911,12 +833,16 @@ func (s *Store) SyncValidated(projectID string, revision int64, validateConfig f
 		return nil, ErrInvalid
 	}
 	return s.mutateFiles(projectID, revision, true, func(w *Workspace) error {
-		root, err := s.openBundle(projectID, false)
+		root, err := s.openBundle(projectID)
 		if err != nil {
 			return err
 		}
 		defer root.Close()
-		config, err := workingConfig(root)
+		snapshot, err := loadSnapshot(root)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		config, err := workingConfig(root, snapshot)
 		if err != nil {
 			return err
 		}
@@ -943,51 +869,35 @@ func (s *Store) updateMemory(projectID, content, expectedSha256 string, appendCo
 	if s.projects == nil || len(content) > maxMemory || len(expectedSha256) != 64 {
 		return nil, ErrInvalid
 	}
-	w, err := s.Get(projectID)
+	root, close, err := s.operationRoot(projectID)
 	if err != nil {
 		return nil, err
 	}
-	if w == nil {
-		return nil, ErrNotFound
-	}
-	root, err := s.openBundle(projectID, false)
+	defer close()
+	current, err := readFile(root, "memory/team.md", maxMemory)
 	if err != nil {
 		return nil, err
 	}
-	defer root.Close()
-	unlock, err := lockBundle(root)
-	if err != nil {
+	if hashText(current) != expectedSha256 {
+		return nil, ErrConflict
+	}
+	if err := settleMemoryWrite(root, expectedSha256); err != nil {
 		return nil, err
 	}
-	b, err := readFile(root, "memory/team.md", maxMemory)
-	if err == nil && hashText(b) != expectedSha256 {
-		err = ErrConflict
+	result := []byte(content)
+	if appendContent {
+		result = appendedMemory(current, content)
 	}
-	if err == nil {
-		if appendContent && len(b) > 0 && content != "" {
-			separator := "\n\n"
-			if bytes.HasSuffix(b, []byte("\n\n")) {
-				separator = ""
-			} else if bytes.HasSuffix(b, []byte("\n")) {
-				separator = "\n"
-			}
-			content = string(b) + separator + content
-		} else if appendContent && content == "" {
-			content = string(b)
+	if len(result) > maxMemory {
+		return nil, memoryCapacity(len(current), len(result))
+	}
+	if !bytes.Equal(current, result) {
+		if err := atomicFile(root, "memory/history/"+expectedSha256+".md", current); err != nil {
+			return nil, err
 		}
-		if len(content) > maxMemory {
-			err = memoryCapacity(len(b), len(content))
-		} else if !bytes.Equal(b, []byte(content)) {
-			// Retain the exact prior bytes before replacing the current memory.
-			err = atomicFile(root, "memory/history/"+hashText(b)+".md", b)
-			if err == nil {
-				err = atomicFile(root, "memory/team.md", []byte(content))
-			}
+		if err := atomicFile(root, "memory/team.md", result); err != nil {
+			return nil, err
 		}
 	}
-	unlock()
-	if err != nil {
-		return nil, err
-	}
-	return s.Get(projectID)
+	return s.confirmedWorkspace(root, projectID)
 }

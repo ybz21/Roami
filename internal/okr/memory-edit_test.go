@@ -137,7 +137,7 @@ func TestMemoryEditPreparedRecoveryDoesNotRollBackLaterAppend(t *testing.T) {
 	edits := []MemoryEdit{{"old rule", "new rule"}}
 	digest, _ := operationDigest("recover-edit", "memory_edit", struct{ Edits []MemoryEdit }{edits})
 	intent := &memoryEditIntent{Result: "new rule", PreviousSHA256: w.ProjectFiles.TeamMemorySha256, ResultSHA256: hashText([]byte("new rule"))}
-	op := &projectOperation{Key: "recover-edit", Kind: "memory_edit", RequestSHA256: digest, Intent: projectOperationIntent{MemoryEdit: intent}}
+	op := &projectOperation{Key: "recover-edit", Kind: "memory_edit", RequestSHA256: digest, Intent: projectOperationIntent{MemoryProtocol: 1, MemoryEdit: intent}}
 	if err := s.prepareOperation("project", op); err != nil {
 		t.Fatal(err)
 	}
@@ -147,6 +147,9 @@ func TestMemoryEditPreparedRecoveryDoesNotRollBackLaterAppend(t *testing.T) {
 	}
 	defer root.Close()
 	if err := atomicFile(root, "memory/history/"+intent.PreviousSHA256+".md", []byte("old rule")); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeJSON(root, pendingMemoryWrite, memoryWrite{op.Key, op.RequestSHA256, intent.PreviousSHA256, intent.ResultSHA256}); err != nil {
 		t.Fatal(err)
 	}
 	if err := atomicFile(root, "memory/team.md", []byte(intent.Result)); err != nil {

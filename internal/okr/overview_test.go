@@ -28,3 +28,28 @@ func TestOverviewKeepsSourceDatesAndFirstBaseline(t *testing.T) {
 		t.Fatal("first-day baseline became daily zero")
 	}
 }
+
+func TestOverviewOrdersDailyCorrectionsByCaptureTimeAndID(t *testing.T) {
+	w := Workspace{Config: Config{StartDate: "2026-11-01",
+		Metrics:    []Metric{{ID: "users", Source: "manual"}},
+		KeyResults: []KeyResult{{ID: "reach", MetricID: "users", DueDate: "2026-11-03"}},
+	}}
+	for _, o := range []Observation{
+		{ID: "z", Date: "2026-11-03", CapturedAt: "2026-11-03T01:00:00Z", Value: 17},
+		{ID: "a", Date: "2026-11-01", CapturedAt: "2026-11-04T01:00:00Z", Value: 15},
+		{ID: "b", Date: "2026-11-02", CapturedAt: "2026-11-02T23:00:00Z", Value: 12},
+		{ID: "a", Date: "2026-11-03", CapturedAt: "2026-11-03T09:00:00+08:00", Value: 16},
+		{ID: "b", Date: "2026-11-01", CapturedAt: "2026-11-01T01:00:00Z", Value: 10},
+		{ID: "a", Date: "2026-11-02", CapturedAt: "2026-11-02T01:00:00Z", Value: 11},
+	} {
+		o.MetricID, o.Source, o.SourceKey = "users", "manual", "manual:users"
+		w.Observations = append(w.Observations, o)
+	}
+	for i, j := 0, len(w.Observations)-1; i < j; i, j = i+1, j-1 {
+		w.Observations[i], w.Observations[j] = w.Observations[j], w.Observations[i]
+		r := overview(w).KeyResults[0]
+		if r.Baseline.Value != 10 || r.Latest.Value != 17 || r.Delta == nil || *r.Delta != 5 {
+			t.Fatal(r)
+		}
+	}
+}
