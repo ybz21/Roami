@@ -224,7 +224,7 @@ export default {
   'okr.errorDetails': "错误详情",
   'okr.invalidConfiguration': "请填写目标、至少一个指标和关键结果，检查来源、日期范围及目标值。",
   'okr.period': "{start} 至 {end}",
-  'okr.autoEnabled': "自动采集：每日一次，仅限已确认的 GitHub 来源，按北京时间记录。",
+  'okr.autoEnabled': "自动采集：每日一次，仅限已确认的 GitHub 来源，按本地时间记录。",
   'okr.autoDisabled': "自动采集未开启；可手动采集 GitHub 或填报指标。",
   'okr.openSwarm': "打开团队任务与群聊",
   'okr.krTarget': "{horizon} · {mode} {target} {unit} · {date}",

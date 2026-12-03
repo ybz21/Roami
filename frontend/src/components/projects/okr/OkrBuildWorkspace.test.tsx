@@ -12,6 +12,11 @@ vi.mock('./OkrDashboard', () => ({ default: () => <div>Dashboard</div> }))
 vi.mock('./OkrProjectFiles', () => ({ default: () => <div>Files</div> }))
 afterEach(() => { cleanup(); layout.phone = false })
 const props = { projectId: 'original-project', projectDir: '/project', draft: emptyConfiguration(), workspace: null, onSession: vi.fn(), onUpdated: vi.fn(), onClose: vi.fn() }
+it('does not add a second back bar inside the builder', () => {
+  render(<OkrBuildWorkspace {...props} />)
+  expect(screen.queryByRole('button', { name: 'okr.builder.back' })).toBeNull()
+  expect(screen.getByLabelText('okr.builder.title')).toBeTruthy()
+})
 it('opens the original project Main without dispatching tasks, preserves chat when preview closes and updates the saved plan', () => {
   window.matchMedia = vi.fn().mockReturnValue({ matches: false, addListener() {}, removeListener() {} })
   const updated = vi.fn()

@@ -22,7 +22,7 @@ export function MobileTopBar({ tab, route = tab, go, unread, notifications, newT
   const { t } = useI18n()
   const navRoot = mobileNavRoot(tab, route)
   const mobilePrimary = MOBILE_NAV_KEYS.includes(tab) || tab === 'sessions'
-  const mobileBack = tab === 'onboarding' ? onboardingBack(route) : tab === 'activity' ? 'home' : tab === 'okr' ? 'projects' : tab === 'install' || tab === 'about' ? 'settings' : 'tools'
+  const mobileBack = tab === 'onboarding' ? onboardingBack(route) : tab === 'activity' ? 'home' : tab === 'okr' || tab === 'swarm' ? 'projects' : tab === 'install' || tab === 'about' ? 'settings' : 'tools'
   const mobileTitle = tab === 'onboarding' ? t(onboardingTitle(route)) : tab === 'install' ? t('install.pageTitle')
     : tab === 'about' ? t('nav.about')
       : tab === 'sessions' || tab === 'w' ? t('nav.projects')

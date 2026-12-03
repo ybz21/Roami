@@ -1,14 +1,16 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { useI18n } from '../../i18n'
+import { usePersistedViewState } from '../../view-state'
 import { PointerResizeShield, usePointerResize } from '../mirror/PointerResize'
 
 export function useSwarmWorkspaceWidth(host: RefObject<HTMLDivElement>, scope: string, active: boolean) {
   const storageKey = scope + ':width'
-  const [choices, setChoices] = useState<Record<string, number>>({})
+  const [fraction, setFraction] = usePersistedViewState('swarm.workspace.width:' + scope, storageKey, .4, {
+    policy: 'view',
+    parse: raw => { const value = Number(raw); return value > 0 && value < 1 ? value : .4 },
+    serialize: value => String(value),
+  })
   const [measured, setMeasured] = useState({ scope, available: 0, minimum: 0 })
-  let saved = .4
-  try { const value = Number(localStorage.getItem(storageKey)); if (value > 0 && value < 1) saved = value } catch {}
-  const fraction = choices[storageKey] ?? saved
   useLayoutEffect(() => {
     const element = host.current
     if (!active || !element) return
@@ -32,7 +34,7 @@ export function useSwarmWorkspaceWidth(host: RefObject<HTMLDivElement>, scope: s
     resize: (width: number) => {
       if (!available) return
       const next = clamp(width) / available
-      localStorage.setItem(storageKey, String(next)); setChoices(previous => ({ ...previous, [storageKey]: next }))
+      setFraction(next)
     },
   }
 }

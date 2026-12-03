@@ -2,6 +2,7 @@ import core from './zh-CN/core'
 import shell from './zh-CN/shell'
 import auth from './zh-CN/auth'
 import sessions from './zh-CN/sessions'
+import race from './zh-CN/race'
 import terminal from './zh-CN/terminal'
 import files from './zh-CN/files'
 import git from './zh-CN/git'
@@ -26,6 +27,7 @@ const zhCN = {
   ...shell,
   ...auth,
   ...sessions,
+  ...race,
   ...terminal,
   ...files,
   ...git,

@@ -22,6 +22,7 @@ from roami_agent.storage.swarm_repository import (
     dependency_ready,
     enqueue,
     group,
+    post_page,
     receipt,
     snapshot,
     unavailable_current_work,
@@ -279,6 +280,16 @@ class SwarmPlans:
         if include_memory:
             value["teamMemory"] = await self.memory_read(owner, sid)
         return value
+
+    async def posts(self, owner, sid, *, before=None, limit=50):
+        if (
+            type(limit) is not int
+            or not 1 <= limit <= 100
+            or before is not None
+            and (type(before) is not int or before < 1)
+        ):
+            raise DomainError("INVALID_SWARM_POST_PAGE")
+        return await self.db.call(lambda db: post_page(db, owner, sid, before=before, limit=limit))
 
     async def register_members(self, owner, sid, spec):
         items = spec.get("members")

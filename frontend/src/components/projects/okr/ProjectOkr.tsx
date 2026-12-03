@@ -1,6 +1,6 @@
 import { usePageEffect } from '../../../page-activity'
 import BackButton from '../../BackButton'
-import { Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Button, Spin, Tabs } from 'antd'
 import { api } from '../../../api'
 import { useI18n } from '../../../i18n'
@@ -10,12 +10,12 @@ import { BotIcon, PencilIcon } from '../../../icons'
 import MobileSubPage from '../../MobileSubPage'
 import { clearOkrMessageReference, readOkrMessageReference } from './okr-agent-plugins'
 import { getHashParams } from '../../../route-hash'
+import { useViewScope, useViewState } from '../../../view-state'
 import { loadSwarmDirectory } from '../../swarm/swarm-directory'
 import OkrConfiguration, { type SwarmOption } from './OkrConfiguration'
-import { configurationOf, emptyConfiguration, projectPath, shanghaiDate, workspaceUpdated, type Configuration, type Workspace } from './okr-workspace'
+import { configurationOf, emptyConfiguration, projectPath, workspaceUpdated, type Configuration, type Workspace } from './okr-workspace'
 import OkrDashboard from './OkrDashboard'
 import OkrGoalMap from './OkrGoalMap'
-import { useOkrView } from './okr-view'
 import { lazyRetry } from '../../lazy-retry'
 import './project-okr.css'
 import './okr-dashboard.css'
@@ -32,17 +32,25 @@ function navigate(path: string) {
 export default function ProjectOkr({ projectId, projectName, projectDir, fromOverview = false, openSwarm = false, onSession = () => {} }: { projectId: string; projectName?: string; projectDir?: string; fromOverview?: boolean; openSwarm?: boolean; onSession?: (id: string) => void }) {
   const { t, locale } = useI18n()
   const { phone, size } = useLayout()
+  const [mainPanel, setMainPanel] = useViewState('okr.mainPanel:' + projectId, openSwarm ? 'activities' : 'okr', { policy: 'view' })
+  const [draft, setDraft] = useViewState<Configuration>('okr.draft:' + projectId, emptyConfiguration, { policy: 'draft' })
+  const [editing, setEditing] = useViewState('okr.editing:' + projectId, false, { policy: 'draft' })
+  const viewScope = useViewScope()
+  // A saved or closed editor is no longer a protected draft, so it must not arm the reload warning.
+  useEffect(() => {
+    if (editing) return
+    viewScope.set('okr.draft:' + projectId, draft, 'view')
+    viewScope.set('okr.editing:' + projectId, false, 'view')
+  }, [draft, editing, projectId, viewScope])
   const [workspace, setWorkspace] = useState<Workspace | null>(null)
   const [loaded, setLoaded] = useState(false)
-  const [draft, setDraft] = useState<Configuration>(emptyConfiguration)
-  const [editing, setEditing] = useState(false)
   const [building, setBuilding] = useState(false)
   const [manual, setManual] = useState(false)
-  const { mainPanel, setMainPanel } = useOkrView(projectId, openSwarm ? 'activities' : undefined)
   const [fileRequest, setFileRequest] = useState<{ path: string; nonce: number }>()
   const reference = readOkrMessageReference()
   const [chatting, setChatting] = useState(!!reference)
   const [teamMainRequest, setTeamMainRequest] = useState('')
+  useEffect(() => { if (openSwarm) setMainPanel('activities') }, [openSwarm, setMainPanel])
   useEffect(() => { if (reference) { if (mainPanel === 'activities') { setChatting(false); setTeamMainRequest(crypto.randomUUID()) } else setChatting(true) } }, [reference?.conversationId, reference?.messageId, mainPanel])
   const [incoming, setIncoming] = useState<Workspace | null>(null)
   const [busy, setBusy] = useState(false)
@@ -55,6 +63,7 @@ export default function ProjectOkr({ projectId, projectName, projectDir, fromOve
   const [swarmError, setSwarmError] = useState(false)
   const rootPath = '/projects/' + encodeURIComponent(projectId) + '/okr'
   const hasDraft = editing
+  const editorDraft = useMemo(() => editing ? draft : workspace ? configurationOf(workspace) : draft, [editing, draft, workspace])
   const live = useRef({ loaded, blocked: hasDraft || busy || conflict, workspace, emptyBuilder: false })
   live.current = { loaded, blocked: hasDraft || busy || conflict, workspace, emptyBuilder: !workspace && editing && builderSeed.current === JSON.stringify(configurationOf(draft)) }
   const workspaceRead = useRef<{ controller: AbortController; promise: Promise<{ data: Workspace | null }> } | null>(null)
@@ -90,8 +99,8 @@ export default function ProjectOkr({ projectId, projectName, projectDir, fromOve
     readWorkspace(controller.signal).then(response => {
       if (controller.signal.aborted) return
       setWorkspace(response.data)
-      const initialDraft = response.data ? configurationOf(response.data) : emptyConfiguration(); builderSeed.current = JSON.stringify(initialDraft); setDraft(initialDraft)
-      setEditing(!response.data)
+      const initialDraft = response.data ? configurationOf(response.data) : emptyConfiguration(); builderSeed.current = JSON.stringify(initialDraft)
+      if (!editing && !response.data) { setDraft(initialDraft); setEditing(true) }
       initialPollSkipped.current = !document.hidden
       setLoaded(true)
     }).catch(e => { if (!controller.signal.aborted) { setError('okr.loadFailed'); setErrorDetail(e.message) } })
@@ -119,7 +128,7 @@ export default function ProjectOkr({ projectId, projectName, projectDir, fromOve
     try {
       const response = await readWorkspace()
       setWorkspace(response.data)
-      if (!loaded) { const initialDraft = response.data ? configurationOf(response.data) : emptyConfiguration(); builderSeed.current = JSON.stringify(initialDraft); setDraft(initialDraft); setEditing(!response.data) }
+      if (!loaded) { const initialDraft = response.data ? configurationOf(response.data) : emptyConfiguration(); builderSeed.current = JSON.stringify(initialDraft); if (!editing && !response.data) { setDraft(initialDraft); setEditing(true) } }
       setLoaded(true); setConflict(false); setError(''); setErrorDetail('')
     } catch (e) { setError('okr.loadFailed'); setErrorDetail((e as Error).message) }
     finally { setBusy(false) }
@@ -142,17 +151,20 @@ export default function ProjectOkr({ projectId, projectName, projectDir, fromOve
       setErrorDetail(err.message)
     } finally { writing.current = false; setBusy(false) }
   }
-  const day = (date: string) => new Intl.DateTimeFormat(locale, { timeZone: 'Asia/Shanghai', dateStyle: 'medium' }).format(new Date(date + 'T00:00:00+08:00'))
+  const day = (date: string) => new Intl.DateTimeFormat(locale, { dateStyle: 'medium' }).format(new Date(date + 'T00:00:00'))
   const save = () => {
     if (!draft.objective.trim() || !draft.metrics.length || !draft.keyResults.length || draft.startDate > draft.endDate || draft.metrics.some(m => !m.name.trim() || (m.source === 'github' && (!/^[\w.-]+\/[\w.-]+$/.test(m.repo || '') || !m.field))) || draft.keyResults.some(k => !k.title.trim() || !Number.isFinite(k.target) || !draft.metrics.some(m => m.id === k.metricId) || k.dueDate < draft.startDate || k.dueDate > draft.endDate) || (draft.initiatives || []).some(item => !item.title.trim() || !item.channel.trim() || item.keyResultIds.some(id => !draft.keyResults.some(kr => kr.id === id)))) {
       setError('okr.invalidConfiguration'); return
     }
     void mutate('PUT', '', configurationOf(draft), () => setEditing(false))
   }
-  const back = () => navigate(fromOverview ? 'okr' : projectPath(workspace?.projectId || projectId))
+  const back = () => {
+    if (building) { setBuilding(false); return }
+    navigate(fromOverview ? 'okr' : projectPath(workspace?.projectId || projectId))
+  }
   const title = projectName ? t('okr.projectTitle', { name: projectName }) : t('okr.title')
   const applyDiscussion = (next: Workspace) => {
-    setWorkspace(next); setDraft(configurationOf(next)); setEditing(false); setIncoming(null); setConflict(false)
+    setWorkspace(next); if (editing) setDraft(configurationOf(next)); setEditing(false); setIncoming(null); setConflict(false)
   }
   const refreshDiscussion = async () => {
     try {
@@ -189,7 +201,7 @@ export default function ProjectOkr({ projectId, projectName, projectDir, fromOve
     </div>}
     {!loaded && !error && <Spin />}
     {incoming && <div className="okr-update" role="status"><span>{t('okr.discussionUpdated')}</span><Button onClick={() => { void readWorkspace().then(response => { if (response.data) applyDiscussion(response.data) }).catch(() => setError('okr.loadFailed')) }}>{t('okr.adoptUpdate')}</Button></div>}
-    {loaded && building && <Suspense fallback={<Spin />}><OkrBuildWorkspace projectId={projectId} projectDir={projectDir} workspace={workspace} draft={draft} onSession={onSession} onUpdated={() => { void refreshDiscussion() }} onClose={() => setBuilding(false)} /></Suspense>}
+    {loaded && building && <Suspense fallback={<Spin />}><OkrBuildWorkspace projectId={projectId} projectDir={projectDir} workspace={workspace} draft={editorDraft} onSession={onSession} onUpdated={() => { void refreshDiscussion() }} onClose={() => setBuilding(false)} /></Suspense>}
     {loaded && !building && <>
       <div className="okr-build-entry"><Button type={workspace ? 'default' : 'primary'} onClick={() => { setChatting(false); setBuilding(true) }}>{t(workspace ? 'okr.builder.adjust' : 'okr.builder.create')}</Button>{!workspace && <Button onClick={() => setManual(value => !value)}>{t('okr.edit')}</Button>}</div>
       <Tabs className="okr-work-tabs" tabBarExtraContent={workspace?.swarm ? undefined : { right: <Button type="primary" icon={<BotIcon />} aria-label={t('okr.chatOpen')} onClick={openMain}>{!phone && t('okr.chatOpen')}</Button> }} activeKey={mainPanel} onChange={selectPanel} items={[
@@ -198,13 +210,13 @@ export default function ProjectOkr({ projectId, projectName, projectDir, fromOve
           <OkrGoalMap workspace={workspace} />
         </> },
         { key: 'data', label: t('okr.tab.dashboard'), children: workspace ? <OkrDashboard workspace={workspace} active={mainPanel === 'data' && (!chatting || (!phone && size === 'large'))} onRefresh={() => { void refreshDiscussion() }} /> : <p className="okr-muted">{t('okr.confirmBeforeData')}</p> },
-        { key: 'activities', label: t('okr.tab.activities'), children: mainPanel === 'activities' ? workspace?.swarm ? <div className="okr-activities"><Suspense fallback={<Spin />}><Swarm key={workspace.swarm} roles={workspace.team?.roles} embedded initialSwarm={workspace.swarm} openTerm={onSession} mainRequest={teamMainRequest} onRecipientChange={recipient => { if (recipient !== 'main' && reference) clearOkrMessageReference() }} renderMain={cid => <Suspense fallback={<Spin />}><OkrMainChat onSession={onSession} embedded expectedConversationId={cid} reference={reference} onClearReference={clearOkrMessageReference} projectId={projectId} projectDir={projectDir} workspace={workspace} draft={draft} onUpdated={() => { void refreshDiscussion() }} onClose={() => {}} /></Suspense>} onNav={() => setMainPanel('okr')} legacyPath={rootPath + '/legacy-swarm'} identityKind="project_main" {...{ projectId: workspace.projectId, onManage: configureTeam }} /></Suspense></div> : <div className="okr-empty"><p>{t('okr.noSwarm')}</p><Button onClick={configureTeam}>{t('okr.edit')}</Button></div> : null },
+        { key: 'activities', label: t('okr.tab.activities'), children: mainPanel === 'activities' ? workspace?.swarm ? <div className="okr-activities"><Suspense fallback={<Spin />}><Swarm key={workspace.swarm} roles={workspace.team?.roles} embedded initialSwarm={workspace.swarm} openTerm={onSession} mainRequest={teamMainRequest} onRecipientChange={recipient => { if (recipient !== 'main' && reference) clearOkrMessageReference() }} renderMain={cid => <Suspense fallback={<Spin />}><OkrMainChat onSession={onSession} embedded expectedConversationId={cid} reference={reference} onClearReference={clearOkrMessageReference} projectId={projectId} projectDir={projectDir} workspace={workspace} draft={editorDraft} onUpdated={() => { void refreshDiscussion() }} onClose={() => {}} /></Suspense>} onNav={() => setMainPanel('okr')} legacyPath={rootPath + '/legacy-swarm'} identityKind="project_main" {...{ projectId: workspace.projectId, onManage: configureTeam }} /></Suspense></div> : <div className="okr-empty"><p>{t('okr.noSwarm')}</p><Button onClick={configureTeam}>{t('okr.edit')}</Button></div> : null },
         { key: 'memory', label: t('okr.teamMemory'), children: <Suspense fallback={<Spin />}><OkrProjectFiles key={projectDir + ':memory'} dir={projectDir ? projectDir.replace(/\/$/, '') + '/' + (workspace?.projectFiles?.root || '.roami/okr') + '/memory' : undefined} active={mainPanel === 'memory'} /></Suspense> },
         { key: 'files', label: t('okr.tab.files'), children: <Suspense fallback={<Spin />}><OkrProjectFiles key={projectDir} dir={projectDir} active={mainPanel === 'files'} openRequest={fileRequest} /></Suspense> },
       ]} />
     </>}
   </div>
-    {chatting && loaded && <Suspense fallback={<Spin />}><OkrMainChat onSession={onSession} reference={reference} onClearReference={clearOkrMessageReference} projectId={projectId} projectDir={projectDir} workspace={workspace} draft={draft} onUpdated={() => { void refreshDiscussion() }} onClose={() => { setChatting(false); clearOkrMessageReference(); void refreshDiscussion() }} /></Suspense>}
+    {chatting && loaded && <Suspense fallback={<Spin />}><OkrMainChat onSession={onSession} reference={reference} onClearReference={clearOkrMessageReference} projectId={projectId} projectDir={projectDir} workspace={workspace} draft={editorDraft} onUpdated={() => { void refreshDiscussion() }} onClose={() => { setChatting(false); clearOkrMessageReference(); void refreshDiscussion() }} /></Suspense>}
   </div>
   return phone ? <MobileSubPage title={title} onBack={back} manageHistory={false} keepBottomNav>{content}</MobileSubPage> : content
 }

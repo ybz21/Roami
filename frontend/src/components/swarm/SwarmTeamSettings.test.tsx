@@ -132,3 +132,72 @@ it('keeps a host-pending switch locked with a reason and reconciles manually', a
   expect(screen.queryByRole('alert')).toBeNull()
   vi.useRealTimers()
 })
+
+it('adds a member with the current team revision', async () => {
+  test.api.mockResolvedValueOnce({ data: {} })
+  render(<SwarmTeamSettings data={swarm} members={[]} refresh={test.refresh} />)
+  fireEvent.change(screen.getByLabelText('swarm.settings.memberName'), { target: { value: 'ui' } })
+  fireEvent.change(screen.getByLabelText('swarm.settings.memberDuty'), { target: { value: 'Build the interface' } })
+  fireEvent.click(screen.getByRole('button', { name: 'swarm.settings.addMember' }))
+  await waitFor(() => expect(test.api).toHaveBeenCalledWith('POST', '/agent/swarms/team/members', {
+    commandKey: expect.any(String), expectedRevision: 1,
+    members: [{ name: 'ui', executor: 'claude', duty: 'Build the interface' }],
+  }))
+})
+
+it('configures a NULL-model member through execution migration while paused', async () => {
+  test.api.mockResolvedValueOnce({ data: {} })
+  const member = {
+    id: 'null-model', name: 'no-model', executor: 'claude' as const, duty: 'Work', state: 'unassigned',
+    registered: { id: 'null-model', swarm_id: 'team', name: 'no-model', executor: 'claude', dutyPreview: 'Work', workId: null, taskId: null, taskRevision: null, state: 'unassigned', memoryPath: '', roundCount: 0, model: null },
+  }
+  render(<SwarmTeamSettings data={{ ...swarm, paused: true, mainState: 'idle' }} members={[member]} refresh={test.refresh} />)
+  const picker = screen.getByRole<HTMLSelectElement>('combobox', { name: 'no-model' })
+  expect(picker.disabled).toBe(false)
+  fireEvent.change(picker, { target: { value: 'vision' } })
+  fireEvent.click(screen.getAllByRole('button', { name: 'swarm.settings.apply' }).slice(-1)[0]!)
+  await waitFor(() => expect(test.api).toHaveBeenCalledWith('POST', '/agent/swarms/team/execution-migrations', {
+    expectedRevision: 1, members: [{ memberId: 'null-model', executor: 'claude', model: 'vision' }], commandKey: expect.any(String),
+  }))
+})
+
+it('requires a pause before configuring a NULL-model member', () => {
+  const member = {
+    id: 'null-model', name: 'no-model', executor: 'claude' as const, duty: 'Work', state: 'unassigned',
+    registered: { id: 'null-model', swarm_id: 'team', name: 'no-model', executor: 'claude', dutyPreview: 'Work', workId: null, taskId: null, taskRevision: null, state: 'unassigned', memoryPath: '', roundCount: 0, model: null },
+  }
+  render(<SwarmTeamSettings data={swarm} members={[member]} refresh={test.refresh} />)
+  expect(screen.getByRole<HTMLSelectElement>('combobox', { name: 'no-model' }).disabled).toBe(true)
+  expect(screen.getByText('swarm.settings.pauseRequired')).toBeTruthy()
+})
+
+it('shows the backend failure reason for a rejected model migration', async () => {
+  test.api.mockRejectedValueOnce({ status: 409, apiError: { code: 'SWARM_MIGRATION_REQUIRES_PAUSE' } })
+  const member = {
+    id: 'null-model', name: 'no-model', executor: 'claude' as const, duty: 'Work', state: 'unassigned',
+    registered: { id: 'null-model', swarm_id: 'team', name: 'no-model', executor: 'claude', dutyPreview: 'Work', workId: null, taskId: null, taskRevision: null, state: 'unassigned', memoryPath: '', roundCount: 0, model: null },
+  }
+  render(<SwarmTeamSettings data={{ ...swarm, paused: true, mainState: 'idle' }} members={[member]} refresh={test.refresh} />)
+  fireEvent.change(screen.getByRole<HTMLSelectElement>('combobox', { name: 'no-model' }), { target: { value: 'vision' } })
+  fireEvent.click(screen.getAllByRole('button', { name: 'swarm.settings.apply' }).slice(-1)[0]!)
+  expect(await screen.findByText(/SWARM_MIGRATION_REQUIRES_PAUSE/)).toBeTruthy()
+})
+
+it('allows NULL-model migration while paused after an interrupted Main turn', () => {
+  const member = {
+    id: 'null-model', name: 'no-model', executor: 'claude' as const, duty: 'Work', state: 'unassigned',
+    registered: { id: 'null-model', swarm_id: 'team', name: 'no-model', executor: 'claude', dutyPreview: 'Work', workId: null, taskId: null, taskRevision: null, state: 'unassigned', memoryPath: '', roundCount: 0, model: null },
+  }
+  render(<SwarmTeamSettings data={{ ...swarm, paused: true, mainState: 'interrupted' }} members={[member]} refresh={test.refresh} />)
+  expect(screen.getByRole<HTMLSelectElement>('combobox', { name: 'no-model' }).disabled).toBe(false)
+})
+
+it('explains why NULL-model migration waits for a running Main turn', () => {
+  const member = {
+    id: 'null-model', name: 'no-model', executor: 'claude' as const, duty: 'Work', state: 'unassigned',
+    registered: { id: 'null-model', swarm_id: 'team', name: 'no-model', executor: 'claude', dutyPreview: 'Work', workId: null, taskId: null, taskRevision: null, state: 'unassigned', memoryPath: '', roundCount: 0, model: null },
+  }
+  render(<SwarmTeamSettings data={{ ...swarm, paused: true, mainState: 'running' }} members={[member]} refresh={test.refresh} />)
+  expect(screen.getByRole<HTMLSelectElement>('combobox', { name: 'no-model' }).disabled).toBe(true)
+  expect(screen.getByText('swarm.settings.mainBusy')).toBeTruthy()
+})
