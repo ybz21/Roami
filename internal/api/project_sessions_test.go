@@ -1,6 +1,9 @@
 package api
 
 import (
+	"github.com/ybz21/Roami/internal/api/conversations"
+	"github.com/ybz21/Roami/internal/api/internal/apitest"
+
 	"context"
 	"encoding/json"
 	"fmt"
@@ -15,16 +18,20 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/ybz21/Roami/internal/api/race"
-	"github.com/ybz21/Roami/internal/session/backend"
+	sessionhost "github.com/ybz21/Roami/internal/session/host"
+
+	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
 	"github.com/ybz21/Roami/internal/worktree"
 )
 
 func TestProjectMembershipIncludesSessionsBeyondTopThree(t *testing.T) {
-	if isolatedSessionLifecycleFixture(t) {
+	if apitest.RunInLifecycleInstance(t) {
 		return
 	}
-	_, tmp, host := e2eSetup(t)
-	repo := e2eRepo(t, tmp)
+	tmp := t.TempDir()
+	host := sessionhost.NewHost(sessionhost.Config{LogsDir: t.TempDir()})
+	t.Cleanup(func() { host.Shutdown(context.Background()) })
+	repo := apitest.InitGitRepo(t, tmp)
 	h := New("", os.Getenv("ROAMI_DATA"))
 	h.NativeBackend = host
 	id := h.Projects.Touch(repo)
@@ -43,7 +50,7 @@ func TestProjectMembershipIncludesSessionsBeyondTopThree(t *testing.T) {
 	}
 	var result struct {
 		Data struct {
-			Sessions []projectSession `json:"sessions"`
+			Sessions []observedSession `json:"sessions"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
@@ -98,18 +105,20 @@ func TestNativeTerminalTaskMembershipAndRenderedChat(t *testing.T) {
 	}
 	ctx := context.Background()
 	tmp := t.TempDir()
-	isolateTestStorage(t, tmp)
-	a, router, _ := projectOKRFixture(t)
+	apitest.IsolateStorage(t, tmp)
+	a, router, _ := projectFacadeFixture(t)
 	bin := filepath.Join(tmp, "session-list")
 	if err := os.WriteFile(bin, []byte("#!/bin/sh\n[ \"$*\" = 'ls --json' ] && printf '[]\\n'\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("TMUX_BIN", bin)
-	a.CLI = commandFixture{bin: bin}
+	a.CLI = apitest.Command{Bin: bin}
 	a.WT = worktree.New(tmp, a.Meta)
-	a.WT.SetNativeSessionSource(a.listNativeSummaries)
+	a.WT.SetNativeSessionSource(func(ctx context.Context) []sessionbackend.SessionSummary {
+		return a.sessionsRoutes().ListNativeSummaries(ctx)
+	})
 	a.Races = race.NewStore(tmp, a.Meta)
-	repo := e2eRepo(t, tmp)
+	repo := apitest.InitGitRepo(t, tmp)
 	project := a.Projects.Touch(repo)
 	wt, err := a.WT.Create(ctx, worktree.CreateReq{Dir: repo, Base: "main", Branch: "rendered-task"})
 	if err != nil {
@@ -127,9 +136,13 @@ func TestNativeTerminalTaskMembershipAndRenderedChat(t *testing.T) {
 		_ = process.Wait()
 	})
 	deadline := time.Now().Add(3 * time.Second)
-	for !cmdlineHasCodex(process.Process.Pid) {
+	for {
+		kind, _ := conversations.FindRunningAgent(process.Process.Pid)
+		if kind == "codex" {
+			break
+		}
 		if time.Now().After(deadline) {
-			t.Fatalf("child process %d does not identify as Codex, argv=%q", process.Process.Pid, processArgv(process.Process.Pid))
+			t.Fatalf("child process %d identifies as %q, want Codex", process.Process.Pid, kind)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
