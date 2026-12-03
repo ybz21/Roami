@@ -456,9 +456,9 @@ func parseAntigravityLinesWithPending(lines []transcriptLine, limit int, initial
 	return messages, status, truncated, pending
 }
 
-func antigravityConversationIdentity(binding agentstartup.AntigravityConversation, device, inode uint64, firstLine []byte) string {
-	return fmt.Sprintf("%x", sha256.Sum256(fmt.Appendf(nil, "%s:%d:%s:%d:%d:%x",
-		binding.Process, binding.Generation, binding.ID, device, inode, sha256.Sum256(firstLine))))
+func antigravityConversationIdentity(binding agentstartup.AntigravityConversation) string {
+	return fmt.Sprintf("%x", sha256.Sum256(fmt.Appendf(nil, "%s:%d:%s",
+		binding.Process, binding.Generation, binding.ID)))
 }
 
 func (a *API) AntigravityTranscript(c *gin.Context) {
@@ -495,15 +495,10 @@ func (a *API) AntigravityTranscript(c *gin.Context) {
 	// that projection and one active-stream generation.
 	file := fmt.Sprintf("%x", sha256.Sum256(fmt.Appendf(nil, "%s:%d:%s:%d:%d:%d:%d",
 		binding.Process, binding.Generation, binding.ID, f.Device, f.Inode, info.ModTime().UnixNano(), info.Size())))
-	// conversation 是稳定对话身份：不含 mtime/size，append 追加不变；换绑/新对话/换文件才变。
-	// 首行指纹兜住原地重写——重写改动首行则身份变，前端整窗替换而非按偏移合并已加载历史。
-	head := make([]byte, 4096)
-	hn, _ := f.ReadAt(head, 0)
-	firstLine := head[:hn]
-	if i := bytes.IndexByte(firstLine, '\n'); i >= 0 {
-		firstLine = firstLine[:i]
-	}
-	conversation := antigravityConversationIdentity(binding, f.Device, f.Inode, firstLine)
+	// conversation 是稳定绑定身份（Process:Generation:ID）：append、原地重写、原子替换（inode 变）
+	// 都不变；仅换绑/新对话才变。inode/device/mtime/size/内容指纹留给上面的 file 版本校验——版本变化
+	// 前端按同一对话向新版本补页恢复锚点，而非当成新对话清空。
+	conversation := antigravityConversationIdentity(binding)
 	offset, _ := strconv.ParseInt(c.Query("offset"), 10, 64)
 	before, _ := strconv.ParseInt(c.Query("before"), 10, 64)
 	if before > 0 && (before > info.Size() || c.Query("file") != file) {
@@ -515,6 +510,7 @@ func (a *API) AntigravityTranscript(c *gin.Context) {
 	pending := false
 	next, earlier := int64(0), int64(0)
 	parsed := false
+	readFailed := false
 	if before == 0 && offset > 0 && offset <= info.Size() && c.Query("file") == file {
 		next = offset
 	} else {
@@ -522,10 +518,12 @@ func (a *API) AntigravityTranscript(c *gin.Context) {
 		var err error
 		messages, status, next, earlier, pending, err = antigravityPageMessages(f.ReadAt, info.Size(), before, limit)
 		if err != nil {
-			empty()
-			return
+			// 短读（如 Stat 后文件被原地截短致 ReadAt 提前 EOF）不立即 empty：落到下方绑定/版本复核，
+			// 绑定有效且版本变化走 retry，真实解绑/权限/IO 错误才清理。
+			readFailed = true
+		} else {
+			parsed = true
 		}
-		parsed = true
 	}
 	currentPane := a.currentAntigravityPane(ctx, name)
 	current, live := a.paneAntigravityConversation(currentPane)
@@ -542,9 +540,14 @@ func (a *API) AntigravityTranscript(c *gin.Context) {
 	_ = latest.Close()
 	if statErr != nil || latest.Device != f.Device || latest.Inode != f.Inode ||
 		latestInfo.Size() != info.Size() || latestInfo.ModTime() != info.ModTime() {
-		// 绑定仍有效，仅读取期间投影版本变动（正在写入/换版本）：可重试标记，前端保留快照与游标，
-		// 下一轮重校验。区别于绑定失效/权限错误的 empty()（那些才清空）。
+		// 绑定仍有效，仅读取期间投影版本变动（正在写入/换版本/Stat 后被截短）：可重试标记，前端保留
+		// 快照与游标，下一轮重校验。区别于绑定失效/权限错误的 empty()（那些才清空）。
 		c.JSON(http.StatusOK, gin.H{"data": gin.H{"retry": true}})
+		return
+	}
+	if readFailed {
+		// 版本未变但读取失败：真实 IO 错误（非版本变动），按原清理。
+		empty()
 		return
 	}
 	data := gin.H{"messages": messages, "nextOffset": next, "file": file, "conversation": conversation}
