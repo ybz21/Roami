@@ -1,9 +1,11 @@
 package projects
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -13,6 +15,12 @@ import (
 
 const bindingSwarm = "sw-0123456789abcdef0123456789abcdef"
 const bindingMember = "0123456789abcdef0123456789abcdef"
+
+type okrCommand func(context.Context, ...string) (string, error)
+
+func (f okrCommand) RunCtx(ctx context.Context, args ...string) (string, error) {
+	return f(ctx, args...)
+}
 
 func roleBindingFixture(t *testing.T) (*OKRHandler, *gin.Engine, string, okr.Config, map[string]any, string) {
 	t.Helper()
@@ -24,17 +32,81 @@ func roleBindingFixture(t *testing.T) (*OKRHandler, *gin.Engine, string, okr.Con
 	config.Swarm = bindingSwarm
 	memberID := bindingMember
 	config.Team = &okr.TeamDefinition{SchemaVersion: 1, Roles: []okr.TeamRole{{ID: "writer", Name: "Content", Executor: "codex", Duty: "Write verified content", MemberID: &memberID}}}
-	snapshot := map[string]any{"id": bindingSwarm, "archived": false, "memberProtocol": 1, "target": map[string]any{"kind": "project", "projectId": projectID}, "members": []any{map[string]any{"id": bindingMember, "swarm_id": bindingSwarm, "executor": "codex"}}}
+	snapshot := map[string]any{"id": bindingSwarm, "archived": false, "memberProtocol": 1, "mainConversationId": "original-main", "target": map[string]any{"kind": "project", "projectId": projectID}, "members": []any{map[string]any{"id": bindingMember, "swarm_id": bindingSwarm, "executor": "codex"}}}
 	bin := filepath.Join(t.TempDir(), "binding-cli")
-	script := "#!/bin/sh\nset -eu\ncase \"$*\" in\n'swarm ls --json') cat \"$0.ls\";;\n'swarm status " + bindingSwarm + " --json') cat \"$0.status\";;\n*) exit 9;;\nesac\n"
+	script := "#!/bin/sh\nset -eu\n[ \"$*\" = 'swarm status " + bindingSwarm + " --json' ] || exit 9\ncat \"$0.status\"\n"
 	if err := os.WriteFile(bin, []byte(script), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(bin+".ls", []byte(`{"data":[{"id":"`+bindingSwarm+`","name":"Team","mainConversationId":"original-main","target":{"kind":"project","projectId":"`+projectID+`"}}]}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	a.CLI = apitest.Command{Bin: bin}
 	return a, router, projectID, config, snapshot, bin + ".status"
+}
+
+func TestProjectOKRBindingLookupCanReenterProjectRead(t *testing.T) {
+	a, router, id, config, snapshot, file := roleBindingFixture(t)
+	writeBindingSnapshot(t, file, snapshot)
+	endpoint := "/projects/" + id + "/okr"
+	w := decodeProjectOKR(t, projectOKRRequest(t, router, "PUT", endpoint, projectOKRConfigJSON(), 200))
+	lookups := 0
+	a.CLI = okrCommand(func(ctx context.Context, args ...string) (string, error) {
+		lookups++
+		if !slices.Equal(args, []string{"swarm", "status", bindingSwarm, "--json"}) {
+			t.Fatalf("unexpected team query: %v", args)
+		}
+		done := make(chan error, 1)
+		go func() {
+			_, err := a.ProjectOKR.Get(id)
+			done <- err
+		}()
+		select {
+		case err := <-done:
+			if err != nil {
+				return "", err
+			}
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+		body, err := os.ReadFile(file)
+		return string(body), err
+	})
+	config.Revision = w.Revision
+	w = decodeProjectOKR(t, projectOKRRequest(t, router, "PUT", endpoint, bindingConfigBody(t, config), 200))
+	if w.Revision != 2 {
+		t.Fatal(w.Revision)
+	}
+	projectOKRRequest(t, router, "POST", endpoint+"/sync", `{"revision":2,"conversationId":"original-main"}`, 200)
+	if lookups != 2 {
+		t.Fatal(lookups)
+	}
+}
+
+func TestProjectOKRSyncRejectsRoleEditDuringTeamLookup(t *testing.T) {
+	a, router, id, config, snapshot, file := roleBindingFixture(t)
+	writeBindingSnapshot(t, file, snapshot)
+	endpoint := "/projects/" + id + "/okr"
+	projectOKRRequest(t, router, "PUT", endpoint, bindingConfigBody(t, config), 200)
+	entry, _ := a.Projects.Entry(id)
+	changed := "1123456789abcdef0123456789abcdef"
+	config.Team.Roles[0].MemberID = &changed
+	raw, err := json.Marshal(config.Team)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.CLI = okrCommand(func(_ context.Context, args ...string) (string, error) {
+		if !slices.Equal(args, []string{"swarm", "status", bindingSwarm, "--json"}) {
+			t.Fatalf("unexpected team query: %v", args)
+		}
+		if err := os.WriteFile(filepath.Join(entry.Dir, ".roami/okr/agents/team.json"), raw, 0600); err != nil {
+			return "", err
+		}
+		body, err := os.ReadFile(file)
+		return string(body), err
+	})
+	projectOKRRequest(t, router, "POST", endpoint+"/sync", `{"revision":1}`, 409)
+	w := decodeProjectOKR(t, projectOKRRequest(t, router, "GET", endpoint, "", 200))
+	if w.Revision != 1 || *w.Team.Roles[0].MemberID != bindingMember || !w.ProjectFiles.PendingChanges {
+		t.Fatal(w)
+	}
 }
 
 func writeBindingSnapshot(t *testing.T, file string, snapshot map[string]any) {

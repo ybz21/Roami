@@ -6,7 +6,7 @@ from test_swarm_result_observations import report
 
 from roami_agent.protocol.errors import DomainError
 from roami_agent.storage.swarm_memory import digest
-from roami_okr.swarm_memory import from_project
+from roami_okr.swarm_memory import PROJECT_GUIDANCE_LIMIT_BYTES, from_project
 
 coordination = coordination_fixture
 delegated_team = delegated_team_fixture
@@ -87,5 +87,54 @@ async def test_native_coordination_references_project_guidance_and_keeps_authori
 def test_unverified_or_foreign_skill_does_not_reach_execution_context(field, value):
     files = project_files()
     files["skills"][0][field] = value
+    with pytest.raises(DomainError, match="SWARM_PROJECT_MEMORY_UNAVAILABLE"):
+        from_project({"projectFiles": files})
+
+
+def test_project_and_connector_skill_budget_is_shared_in_utf8_bytes():
+    files = project_files()
+    project = files["skills"][0]
+    connector_text = "---\n" + "例" * 20
+    connector = {
+        "id": "connector-source",
+        "path": "connectors/source/SKILL.md",
+        "content": connector_text,
+        "sha256": digest(connector_text),
+    }
+    text = "x" * (PROJECT_GUIDANCE_LIMIT_BYTES - len(connector_text.encode()))
+    project.update(content=text, sha256=digest(text))
+    files["skills"].append(connector)
+    files["operationReceiptsSupported"] = True
+    assert from_project({"projectFiles": files})["operationReceiptsSupported"]
+    project.update(content=text + "x", sha256=digest(text + "x"))
+    with pytest.raises(DomainError, match="SWARM_PROJECT_MEMORY_UNAVAILABLE"):
+        from_project({"projectFiles": files})
+    project.update(
+        id="Connector-source",
+        path="skills/Connector-source/SKILL.md",
+        content="duplicate",
+        sha256=digest("duplicate"),
+    )
+    with pytest.raises(DomainError, match="SWARM_PROJECT_MEMORY_UNAVAILABLE"):
+        from_project({"projectFiles": files})
+    project.update(id="other", path="skills/other/SKILL.md", content="\ud800")
+    with pytest.raises(DomainError, match="SWARM_PROJECT_MEMORY_UNAVAILABLE"):
+        from_project({"projectFiles": files})
+
+
+@pytest.mark.parametrize(("kind", "count"), [("project", 16), ("connector", 32)])
+def test_project_guidance_checks_each_skill_count(kind, count):
+    files = project_files()
+    skills = []
+    for index in range(count + 1):
+        name = f"source-{index}"
+        if kind == "project":
+            skill_id, path, content = name, f"skills/{name}/SKILL.md", "Instructions"
+        else:
+            skill_id, path, content = f"connector-{name}", f"connectors/{name}/SKILL.md", "---\n"
+        skills.append({"id": skill_id, "path": path, "content": content, "sha256": digest(content)})
+    files["skills"] = skills[:-1]
+    assert len(from_project({"projectFiles": files})["projectGuidance"]["skills"]) == count
+    files["skills"].append(skills[-1])
     with pytest.raises(DomainError, match="SWARM_PROJECT_MEMORY_UNAVAILABLE"):
         from_project({"projectFiles": files})

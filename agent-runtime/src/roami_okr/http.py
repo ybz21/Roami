@@ -7,7 +7,7 @@ from roami_agent.server.http import Owner
 from roami_okr.daily_routes import mount_daily_routes
 from roami_okr.execution_routes import mount_main_execution_routes
 from roami_okr.intake import submit, wake_project
-from roami_okr.main import open_main
+from roami_okr.main import ProjectMainUnbound, open_main
 from roami_okr.project import operation, registered_project
 
 PROJECT_STATUS_CAPABILITIES = {
@@ -52,7 +52,19 @@ def mount_project_conversations(app, runtime):
                 "data": await conversations.create(owner, body.title, request_key=body.requestKey)
             }
         project_id = await registered_project(runtime.settings, body.projectId)
-        workspace = await operation(runtime.settings, project_id, "show")
+        try:
+            return {
+                "data": await open_main(
+                    conversations,
+                    owner,
+                    project_id,
+                    body.title,
+                    request_key=body.requestKey,
+                    existing_only=True,
+                )
+            }
+        except ProjectMainUnbound:
+            workspace = await operation(runtime.settings, project_id, "show")
         await conversations.main(owner)
         return {
             "data": await open_main(

@@ -5,6 +5,7 @@ import re
 
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.serialization import encoded
+from roami_agent.protocol.swarm_memory import MEMORY_LIMIT_BYTES
 from roami_agent.protocol.tools import Tool, object_schema
 from roami_okr.project import bound_project, operation
 
@@ -18,8 +19,8 @@ def memory_edit_fields():
             "maxItems": 16,
             "items": object_schema(
                 {
-                    "oldText": {"type": "string", "minLength": 1, "maxLength": 65536},
-                    "newText": {"type": "string", "maxLength": 65536},
+                    "oldText": {"type": "string", "minLength": 1, "maxLength": MEMORY_LIMIT_BYTES},
+                    "newText": {"type": "string", "maxLength": MEMORY_LIMIT_BYTES},
                 },
                 ["oldText", "newText"],
             ),
@@ -36,7 +37,7 @@ def memory_edit_payload(args, binding):
         digest = hashlib.sha256(encoded(edits).encode()).hexdigest()
     except UnicodeError:
         raise DomainError("INVALID_MEMORY_EDIT") from None
-    if size > 65536:
+    if size > MEMORY_LIMIT_BYTES:
         raise DomainError("INVALID_MEMORY_EDIT")
     key = binding.get("coordinationMemoryEditKey")
     if key is None:

@@ -18,8 +18,8 @@ func appendedMemory(previous []byte, content string) []byte {
 	return []byte(string(previous) + separator + content)
 }
 
-func (s *Store) AppendMemoryOnce(projectID, key, content, expectedSHA256 string) (*Workspace, error) {
-	if len(content) > maxMemory || !validDigest(expectedSHA256) {
+func (s *Store) AppendMemoryOnce(projectID, key, content, expectedSHA256 string, revision ...int64) (*Workspace, error) {
+	if !validMemoryInput(content) || !validDigest(expectedSHA256) {
 		return nil, ErrInvalid
 	}
 	digest, err := operationDigest(key, "memory_append", struct{ Content string }{content})
@@ -38,7 +38,12 @@ func (s *Store) AppendMemoryOnce(projectID, key, content, expectedSHA256 string)
 	if op != nil && op.Receipt != nil {
 		return s.operationWorkspace(root, projectID, op.Receipt)
 	}
-	current, err := readFile(root, "memory/team.md", maxMemory)
+	if op == nil {
+		if err := checkMemoryRevision(root, revision); err != nil {
+			return nil, err
+		}
+	}
+	current, err := readTextFile(root, "memory/team.md", maxMemory)
 	if err != nil {
 		return nil, err
 	}
@@ -64,7 +69,7 @@ func (s *Store) AppendMemoryOnce(projectID, key, content, expectedSHA256 string)
 		}
 	}
 	intent := op.Intent.Memory
-	if intent == nil || !validDigest(intent.PreviousSHA256) || !validDigest(intent.ResultSHA256) {
+	if intent == nil || !validMemoryInput(intent.Content) || !validDigest(intent.PreviousSHA256) || !validDigest(intent.ResultSHA256) {
 		return nil, ErrInvalid
 	}
 	result := appendedMemory(current, intent.Content)

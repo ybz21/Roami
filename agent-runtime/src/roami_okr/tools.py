@@ -1,6 +1,7 @@
 """Project-scoped OKR tools for the goal's persistent coordinator."""
 
 from roami_agent.protocol.errors import DomainError
+from roami_agent.protocol.swarm_memory import MEMORY_LIMIT_BYTES
 from roami_agent.protocol.tools import Tool, object_schema
 from roami_okr.main import project_team
 from roami_okr.project import (
@@ -47,6 +48,12 @@ def register_project_okr_tools(registry, database, settings):
         turn = binding.get("turnId")
         if not isinstance(turn, str) or not turn or len(turn) > 100:
             raise DomainError("PROJECT_MEMORY_TURN_REQUIRED", 403)
+        try:
+            size = len(args["content"].encode())
+        except UnicodeError:
+            raise DomainError("INVALID_SWARM_MEMORY") from None
+        if size > MEMORY_LIMIT_BYTES:
+            raise DomainError("INVALID_SWARM_MEMORY")
         return await operation(
             settings,
             pid,
@@ -65,7 +72,7 @@ def register_project_okr_tools(registry, database, settings):
             "Append verified lasting knowledge to this project's team memory, preserving existing text. Read project_okr_context first and use projectFiles.teamMemorySha256 as expectedSha256. Supply only the new knowledge as content. Conflicts require rereading; never probe live writes with placeholder/test content. The host retains prior bytes in memory/history for recovery.",
             object_schema(
                 {
-                    "content": {"type": "string", "minLength": 1, "maxLength": 65536},
+                    "content": {"type": "string", "minLength": 1, "maxLength": MEMORY_LIMIT_BYTES},
                     "expectedSha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
                 },
                 ["content", "expectedSha256"],

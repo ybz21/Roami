@@ -3,6 +3,7 @@ package okr
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -69,6 +70,98 @@ func TestProjectSkillReferencesRemainBoundToProjectFiles(t *testing.T) {
 	w, err = s.Get("project")
 	if err != nil || w.ProjectFiles.PendingChanges || len(w.ProjectFiles.Skills) != 0 {
 		t.Fatal("legacy two-field agent configuration rejected", err)
+	}
+}
+
+func TestProjectAndConnectorSkillsShareBudgetAndIDs(t *testing.T) {
+	s, project, w, _ := connectorFixture(t, false)
+	root := filepath.Join(project, bundleRoot)
+	connectorPath := filepath.Join(root, "connectors/source/SKILL.md")
+	connector, err := os.ReadFile(connectorPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	main := filepath.Join(root, "agents/main.json")
+	writeSkill := func(id, body string) {
+		t.Helper()
+		name := filepath.Join(root, "skills", id, "SKILL.md")
+		if err := os.MkdirAll(filepath.Dir(name), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(name, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		editJSON(t, main, func(v map[string]any) { v["skills"] = []string{"skills/" + id + "/SKILL.md"} })
+	}
+	budget := maxProjectGuidanceBytes - len(connector)
+	atLimit := strings.Repeat("例", budget/3) + strings.Repeat("x", budget%3)
+	writeSkill("budget", atLimit)
+	w, err = s.Sync("project", w.Revision)
+	if err != nil || w.ProjectFiles.PendingChanges || len(w.ProjectFiles.Skills) != 2 {
+		t.Fatal(w, err)
+	}
+	for _, tc := range []struct{ name, id, body string }{
+		{"over budget", "budget", atLimit + "x"},
+		{"duplicate ID", "Connector-source", "Duplicate"},
+		{"invalid UTF-8", "budget", string([]byte{0xff})},
+		{"empty", "budget", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			writeSkill(tc.id, tc.body)
+			if _, err := s.Sync("project", w.Revision); !errors.Is(err, ErrInvalid) {
+				t.Fatal(err)
+			}
+			current, err := s.Get("project")
+			if err != nil || current.Revision != w.Revision || !current.ProjectFiles.PendingChanges ||
+				len(current.ProjectFiles.Skills) != 0 || !current.ProjectFiles.OperationReceiptsSupported {
+				t.Fatal(current, err)
+			}
+			wire, err := json.Marshal(current)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var payload struct {
+				ProjectFiles struct {
+					Skills                     json.RawMessage `json:"skills"`
+					OperationReceiptsSupported bool            `json:"operationReceiptsSupported"`
+				} `json:"projectFiles"`
+			}
+			if err := json.Unmarshal(wire, &payload); err != nil {
+				t.Fatal(err)
+			}
+			if string(payload.ProjectFiles.Skills) != "[]" || !payload.ProjectFiles.OperationReceiptsSupported {
+				t.Fatalf("invalid guidance wire format: %+v", payload.ProjectFiles)
+			}
+		})
+	}
+	current, err := s.AppendMemoryOnce("project", "still-writable", "Verified fact", w.ProjectFiles.TeamMemorySha256)
+	if err != nil || current.ProjectFiles.OperationReceipt == nil {
+		t.Fatal(current, err)
+	}
+}
+
+func TestSaveRejectsCombinedSkillOverflowBeforeConfirmingConnector(t *testing.T) {
+	s, project, w, _ := connectorFixture(t, false)
+	config := w.Config
+	connectors := config.Connectors
+	config.Connectors = []SkillConnector{}
+	w, err := s.Save("project", config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := "---\n" + strings.Repeat("x", maxProjectGuidanceBytes-4)
+	if err := os.WriteFile(filepath.Join(project, bundleRoot, "connectors/source/SKILL.md"), []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
+	connectors[0].PackageSHA256 = ""
+	config = w.Config
+	config.Connectors = connectors
+	if _, err := s.Save("project", config); !errors.Is(err, ErrInvalid) {
+		t.Fatal(err)
+	}
+	current, err := s.Get("project")
+	if err != nil || current.Revision != w.Revision || len(current.Connectors) != 0 || current.ProjectFiles.PendingChanges {
+		t.Fatal(current, err)
 	}
 }
 

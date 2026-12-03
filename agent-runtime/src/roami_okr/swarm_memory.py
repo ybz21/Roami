@@ -1,12 +1,17 @@
 """Project team memory and verified project guidance over an existing Swarm."""
 
+import hashlib
 import json
 import re
 
 from roami_agent.protocol.errors import DomainError, public_error_code
 from roami_agent.protocol.serialization import encoded
+from roami_agent.protocol.swarm_memory import MEMORY_LIMIT_BYTES
 from roami_agent.storage.okr_facade import changed, digest, group, require_scope
 from roami_agent.tools.process import execute
+
+PROJECT_GUIDANCE_LIMIT_BYTES = 64 * 1024
+SKILL_COUNTS = {"project": 16, "connector": 32}
 
 
 async def project_context(swarms, owner, sid, *, memory=None, operation=None, payload=None):
@@ -49,9 +54,11 @@ async def project_context(swarms, owner, sid, *, memory=None, operation=None, pa
         excluded_env=swarms.settings.provider_key_environments(),
         timeout=15,
         max_bytes=2_000_000,
+        raw_output=True,
     )
     try:
-        payload = json.loads(result["stdout"])
+        stdout = result["stdout"]
+        payload = json.loads(stdout.decode("utf-8") if isinstance(stdout, bytes) else stdout)
         if not isinstance(payload, dict):
             raise TypeError("invalid project envelope")
         if result["exitCode"]:
@@ -94,17 +101,30 @@ def project_guidance_index(workspace):
     }
 
 
+def text_bytes(value, limit):
+    if isinstance(value, str):
+        try:
+            body = value.encode()
+        except UnicodeError:
+            pass
+        else:
+            if len(body) <= limit:
+                return body
+    raise DomainError("SWARM_PROJECT_MEMORY_UNAVAILABLE", 503)
+
+
 def from_project(workspace):
     files = workspace["projectFiles"]
     content, sha = files.get("teamMemory", ""), files.get("teamMemorySha256")
-    if not isinstance(content, str) or not isinstance(sha, str) or digest(content) != sha:
+    body = text_bytes(content, MEMORY_LIMIT_BYTES)
+    if hashlib.sha256(body).hexdigest() != sha:
         raise DomainError("SWARM_PROJECT_MEMORY_UNAVAILABLE", 503)
     result = {
         "content": content,
         "sha256": sha,
         "source": ".roami/okr/memory/team.md",
-        "sizeBytes": len(content.encode()),
-        "limitBytes": 65536,
+        "sizeBytes": len(body),
+        "limitBytes": MEMORY_LIMIT_BYTES,
         "available": True,
     }
     if files.get("operationReceiptsSupported") is True:
@@ -128,36 +148,28 @@ def from_project(workspace):
     instructions = files.get("mainInstructions", "")
     workflow = files.get("workflow", "")
     skills = files.get("skills", [])
-    if (
-        not isinstance(instructions, str)
-        or len(instructions.encode()) > 65536
-        or not isinstance(workflow, str)
-        or len(workflow.encode()) > 65536
-        or not isinstance(skills, list)
-        or len(skills) > 48
-    ):
+    text_bytes(instructions, PROJECT_GUIDANCE_LIMIT_BYTES)
+    text_bytes(workflow, PROJECT_GUIDANCE_LIMIT_BYTES)
+    if not isinstance(skills, list) or len(skills) > sum(SKILL_COUNTS.values()):
         raise DomainError("SWARM_PROJECT_MEMORY_UNAVAILABLE", 503)
     total, seen = 0, set()
-    counts = {"project": 0, "connector": 0}
+    counts = dict.fromkeys(SKILL_COUNTS, 0)
     for skill in skills:
         if not isinstance(skill, dict):
             raise DomainError("SWARM_PROJECT_MEMORY_UNAVAILABLE", 503)
         name, content = skill.get("id"), skill.get("content")
         kind = guidance_skill_kind(name, skill.get("path"))
-        if (
-            kind is None
-            or name in seen
-            or not isinstance(content, str)
-            or not content
-            or digest(content) != skill.get("sha256")
-        ):
+        if kind is None or name.lower() in seen:
+            raise DomainError("SWARM_PROJECT_MEMORY_UNAVAILABLE", 503)
+        body = text_bytes(content, PROJECT_GUIDANCE_LIMIT_BYTES)
+        if not body or hashlib.sha256(body).hexdigest() != skill.get("sha256"):
             raise DomainError("SWARM_PROJECT_MEMORY_UNAVAILABLE", 503)
         counts[kind] += 1
-        if counts[kind] > (16 if kind == "project" else 32):
+        if counts[kind] > SKILL_COUNTS[kind]:
             raise DomainError("SWARM_PROJECT_MEMORY_UNAVAILABLE", 503)
-        seen.add(name)
-        total += len(content.encode())
-    if total > 65536:
+        seen.add(name.lower())
+        total += len(body)
+    if total > PROJECT_GUIDANCE_LIMIT_BYTES:
         raise DomainError("SWARM_PROJECT_MEMORY_UNAVAILABLE", 503)
     if instructions or skills or workflow:
         result["projectGuidance"] = {

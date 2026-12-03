@@ -6,6 +6,10 @@ from roami_agent.protocol.errors import DomainError
 from roami_agent.storage.okr_facade import owned, row, rows
 
 
+class ProjectMainUnbound(Exception):
+    pass
+
+
 def project_team(db, owner, project_id, swarm_id):
     if not isinstance(swarm_id, str) or not swarm_id.startswith("sw-"):
         raise DomainError("PROJECT_OKR_TEAM_UNAVAILABLE", 409)
@@ -18,20 +22,13 @@ def project_team(db, owner, project_id, swarm_id):
     return swarm
 
 
-def project_main(db, owner, project_id, title, create, *, swarm_id=None):
+def project_main(db, owner, project_id, title, create, *, swarm_id=None, existing_only=False):
     current = row(
         db,
         "SELECT conversation_id FROM project_mains WHERE owner_id=? AND project_id=?",
         (owner, project_id),
     )
-    candidate = None
-    if swarm_id and swarm_id.startswith("sw-"):
-        swarm = project_team(db, owner, project_id, swarm_id)
-        candidate = swarm["conversation_id"]
-    if current:
-        if candidate and candidate != current["conversation_id"]:
-            raise DomainError("PROJECT_OKR_MAIN_CONFLICT", 409)
-        candidate = current["conversation_id"]
+    candidate = current["conversation_id"] if current else None
     if not candidate:
         previous = rows(
             db,
@@ -42,6 +39,11 @@ def project_main(db, owner, project_id, title, create, *, swarm_id=None):
         if len(previous) > 1:
             raise DomainError("PROJECT_OKR_MAIN_CONFLICT", 409)
         candidate = previous[0]["conversation_id"] if previous else None
+    if not candidate:
+        if existing_only:
+            raise ProjectMainUnbound
+        if swarm_id:
+            candidate = project_team(db, owner, project_id, swarm_id)["conversation_id"]
     if candidate:
         conversation = owned(db, owner, candidate)
         if row(
@@ -76,10 +78,19 @@ def project_main(db, owner, project_id, title, create, *, swarm_id=None):
 
 
 async def open_main(
-    conversations, owner, project_id, title="New conversation", *, request_key=None, swarm_id=None
+    conversations,
+    owner,
+    project_id,
+    title="New conversation",
+    *,
+    request_key=None,
+    swarm_id=None,
+    existing_only=False,
 ):
     def resolve(db, create, expected_id):
-        conversation = project_main(db, owner, project_id, title, create, swarm_id=swarm_id)
+        conversation = project_main(
+            db, owner, project_id, title, create, swarm_id=swarm_id, existing_only=existing_only
+        )
         if expected_id is not None and conversation["id"] != expected_id:
             raise DomainError("PROJECT_OKR_MAIN_CONFLICT", 409)
         return conversation

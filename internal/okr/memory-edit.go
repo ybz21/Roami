@@ -67,7 +67,7 @@ func editedMemory(current []byte, edits []MemoryEdit) ([]byte, []memoryRange, er
 	return []byte(result.String()), protected, nil
 }
 
-func (s *Store) EditMemoryOnce(projectID, key, expectedSHA256 string, edits []MemoryEdit) (*Workspace, error) {
+func (s *Store) EditMemoryOnce(projectID, key, expectedSHA256 string, edits []MemoryEdit, revision ...int64) (*Workspace, error) {
 	if !validDigest(expectedSHA256) || !validMemoryEdits(edits) {
 		return nil, ErrInvalid
 	}
@@ -87,7 +87,12 @@ func (s *Store) EditMemoryOnce(projectID, key, expectedSHA256 string, edits []Me
 	if op != nil && op.Receipt != nil {
 		return s.operationWorkspace(root, projectID, op.Receipt)
 	}
-	current, err := readFile(root, "memory/team.md", maxMemory)
+	if op == nil {
+		if err := checkMemoryRevision(root, revision); err != nil {
+			return nil, err
+		}
+	}
+	current, err := readTextFile(root, "memory/team.md", maxMemory)
 	if err != nil {
 		return nil, err
 	}

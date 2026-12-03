@@ -2,6 +2,7 @@
 
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.executor_kind import EXECUTOR_PATTERN
+from roami_agent.protocol.swarm_memory import MEMORY_LIMIT_BYTES
 from roami_agent.protocol.tools import Tool, object_schema
 
 
@@ -278,7 +279,7 @@ def register_swarm_tools(
             object_schema(
                 {
                     "swarmId": string,
-                    "content": {"type": "string", "maxLength": 64000},
+                    "content": {"type": "string", "maxLength": MEMORY_LIMIT_BYTES},
                     "expectedSha256": string,
                 },
                 ["swarmId", "content", "expectedSha256"],

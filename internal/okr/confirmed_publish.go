@@ -253,6 +253,14 @@ func (s *Store) publish(root *os.Root, snapshot *confirmedSnapshot, evidence map
 	var dashboard *DashboardBundle
 	var references map[string][]byte
 	if writeDefinitions {
+		if _, err := projectGuidanceSkills(root, w.Connectors, true); err != nil {
+			return err
+		}
+		for _, name := range []string{"AGENTS.md", "agents/main.md", "memory/team.md"} {
+			if _, err := readTextFile(root, name, maxMemory); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return err
+			}
+		}
 		snapshot.ReferenceSources = map[string]string{}
 		maps.Copy(snapshot.ReferenceSources, previousDigests)
 		var err error

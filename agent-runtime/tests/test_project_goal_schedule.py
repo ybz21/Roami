@@ -3,6 +3,7 @@
 import hashlib
 import json
 import shlex
+import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -73,22 +74,25 @@ async def scheduled_project(tmp_path):
     due = now.replace(hour=9, minute=0, second=0, microsecond=0)
     if due <= now:
         due += timedelta(days=1)
-    command = f"PATH={cli.parent} /usr/bin/python3 {shlex.quote(str(driver))} " + " ".join(
-        shlex.quote(x)
-        for x in [
-            "--project",
-            "project-a",
-            "--conversation",
-            "main-a",
-            "--swarm",
-            "swarm-a",
-            "--delegation",
-            "goal-a",
-            "--timezone",
-            "Asia/Shanghai",
-            "--slot",
-            "morning",
-        ]
+    command = (
+        f"PATH={cli.parent} {shlex.quote(sys.executable)} {shlex.quote(str(driver))} "
+        + " ".join(
+            shlex.quote(x)
+            for x in [
+                "--project",
+                "project-a",
+                "--conversation",
+                "main-a",
+                "--swarm",
+                "swarm-a",
+                "--delegation",
+                "goal-a",
+                "--timezone",
+                "Asia/Shanghai",
+                "--slot",
+                "morning",
+            ]
+        )
     )
     job = {
         "name": config["schedulerJob"],
@@ -148,6 +152,22 @@ async def test_existing_daily_job_is_read_only_and_returns_no_commands(scheduled
     assert "command" not in proof and "directory" not in proof
     assert (f.plan.read_bytes(), f.driver.read_bytes()) == before
     assert f.calls == [("plugin", "ls", "--json"), ("plugin", "run", "roam.cron:list")]
+
+
+async def test_wakeup_resolves_python_from_the_scheduled_path(scheduled_project, tmp_path):
+    f = scheduled_project
+    bin_dir = tmp_path / "venv/bin"
+    bin_dir.mkdir(parents=True)
+    interpreter = bin_dir / "python3"
+    interpreter.symlink_to(sys.executable)
+    path, _, *arguments = shlex.split(f.job["command"])
+    f.job["command"] = f"{path}:{bin_dir} " + shlex.join(["python3", *arguments])
+    assert (await f.source.read(f.scope))["slot"] == "morning"
+    interpreter.unlink()
+    interpreter.write_text("untrusted interpreter")
+    interpreter.chmod(0o700)
+    with pytest.raises(DomainError, match="GOAL_SCHEDULE_CONFIGURATION_CONFLICT"):
+        await f.source.read(f.scope)
 
 
 @pytest.mark.parametrize(

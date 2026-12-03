@@ -2,9 +2,11 @@
 
 import hashlib
 import json
+import os
 import re
 import shlex
 import shutil
+import sys
 import time
 from datetime import datetime
 from pathlib import Path
@@ -123,10 +125,19 @@ class ProjectGoalSchedule:
         argv = argv[1:]
         if command.strip() != "PATH=" + search_path + " " + shlex.join(argv):
             raise DomainError("GOAL_SCHEDULE_CONFIGURATION_CONFLICT", 409)
+        if len(argv) != 14:
+            raise DomainError("GOAL_SCHEDULE_CONFIGURATION_CONFLICT", 409)
+        interpreter = shutil.which(argv[0], path=search_path)
+        trusted_paths = (
+            sys.executable,
+            shutil.which("python3"),
+            shutil.which("python3", path=os.defpath),
+        )
+        trusted_python = {Path(p).resolve() for p in trusted_paths if p}
         if (
-            len(argv) != 14
-            or not shutil.which(argv[0])
-            or Path(shutil.which(argv[0])).resolve() != Path("/usr/bin/python3").resolve()
+            (argv[0] != "python3" and not Path(argv[0]).is_absolute())
+            or not interpreter
+            or Path(interpreter).resolve() not in trusted_python
             or argv[1] != str(root / ".roami/okr/skills/daily-operations/scripts/wake_main.py")
         ):
             raise DomainError("GOAL_SCHEDULE_CONFIGURATION_CONFLICT", 409)
