@@ -10,6 +10,11 @@ from pathlib import Path
 
 GO_MODULE = "github.com/ybz21/Roami/"
 AGENT_SOURCE = Path("agent-runtime/src/roami_agent")
+SHARED_UI_ROOTS = (
+    Path("frontend/src/components/swarm"),
+    Path("frontend/src/components/agent"),
+)
+OKR_TOKEN = re.compile(r"okr", re.IGNORECASE)
 SOURCE_EXTENSIONS = {
     ".go",
     ".py",
@@ -142,9 +147,17 @@ def name_violations(files):
                 yield f"{file}: Go source name mixes hyphens and underscores"
 
 
+def frontend_zero_okr_violations(files):
+    for file in files:
+        if not any(root in file.parents for root in SHARED_UI_ROOTS):
+            continue
+        if OKR_TOKEN.search(file.read_text(encoding="utf-8", errors="replace")):
+            yield f"{file}: shared swarm/agent UI must not reference OKR identifiers, routes, error codes, classes or i18n keys"
+
+
 def main():
     files = source_files()
-    violations = [*go_violations(files), *python_violations(files), *name_violations(files)]
+    violations = [*go_violations(files), *python_violations(files), *name_violations(files), *frontend_zero_okr_violations(files)]
     if violations:
         print("\n".join(violations), file=sys.stderr)
         return 1

@@ -15,7 +15,7 @@ import { swarmStateToken, type SwarmSnapshot } from './swarm-protocol'
 import './swarm.css'
 export { NewSwarmModal } from './NewSwarmModal'
 
-export default function Swarm({ openTerm, initialSwarm, onNav, embedded = false, projectId, onManage, renderMain, mainRequest, onRecipientChange, roles }: { openTerm: (id: string) => void; initialSwarm?: string; onNav?: (id: string | null) => void; embedded?: boolean; projectId?: string; onManage?: () => void; renderMain?: (id: string) => ReactNode; mainRequest?: string; onRecipientChange?: (recipient: string) => void; roles?: SwarmRoleBinding[] }) {
+export default function Swarm({ openTerm, initialSwarm, onNav, embedded = false, projectId, legacyPath, identityKind, onManage, renderMain, mainRequest, onRecipientChange, roles }: { openTerm: (id: string) => void; initialSwarm?: string; onNav?: (id: string | null) => void; embedded?: boolean; projectId?: string; legacyPath?: string; identityKind?: string; onManage?: () => void; renderMain?: (id: string) => ReactNode; mainRequest?: string; onRecipientChange?: (recipient: string) => void; roles?: SwarmRoleBinding[] }) {
   const { t } = useI18n(), { phone } = useLayout()
   const scope = nodeApi('/agent/swarms')
   const [directory, setDirectory] = useState<{ scope: string; list: SwarmSnapshot[] | null }>(() => ({ scope, list: null }))
@@ -31,8 +31,8 @@ export default function Swarm({ openTerm, initialSwarm, onNav, embedded = false,
     }, 10000).stop
   }, [initialSwarm, scope])
   const list = directory.scope === scope ? directory.list : null
-  if (initialSwarm && projectId && !/^sw-[a-f0-9]{32}$/.test(initialSwarm)) return <LegacySwarmHistory projectId={projectId} onManage={onManage || (() => onNav?.(null))} />
-  if (initialSwarm) return <ManagedSwarm key={scope + initialSwarm} id={initialSwarm} onBack={() => onNav?.(null)} openTerm={openTerm} embedded={embedded} projectId={projectId} onManage={onManage} renderMain={renderMain} mainRequest={mainRequest} onRecipientChange={onRecipientChange} roles={roles} />
+  if (initialSwarm && projectId && legacyPath && !/^sw-[a-f0-9]{32}$/.test(initialSwarm)) return <LegacySwarmHistory historyPath={legacyPath} onManage={onManage || (() => onNav?.(null))} />
+  if (initialSwarm) return <ManagedSwarm key={scope + initialSwarm} id={initialSwarm} onBack={() => onNav?.(null)} openTerm={openTerm} embedded={embedded} projectId={projectId} legacyPath={legacyPath} identityKind={identityKind} onManage={onManage} renderMain={renderMain} mainRequest={mainRequest} onRecipientChange={onRecipientChange} roles={roles} />
   const shown = list && standaloneSwarms(list, archived)
   return <div className="swarm-directory">
     <header className="tt-pagehead">{!phone && <h2>{t('nav.swarm')}</h2>}<div className="acts"><Select aria-label={t('swarm.managed.filter')} value={archived ? 'archived' : 'active'} onChange={value => setArchived(value === 'archived')} options={[{ value: 'active', label: t('swarm.active') }, { value: 'archived', label: t('swarm.status.archived') }]} /><Button type="primary" icon={<PlusIcon />} onClick={() => setCreating(true)}>{t('swarm.new')}</Button></div></header>

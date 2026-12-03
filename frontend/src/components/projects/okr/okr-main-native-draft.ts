@@ -1,7 +1,7 @@
 import { sessionDraftKey } from '../../chat/session-draft'
-import type { AgentMessage } from '../../agent/workspace/agent-protocol'
 
-export type NativeMainRequest = { cid: string; text: string; key: string; okrContext?: AgentMessage['content']['okrContext'] }
+type OkrContext = { version: 1; revision: number; draft?: Record<string, unknown> }
+export type NativeMainRequest = { cid: string; text: string; key: string; okrContext?: OkrContext }
 
 export function transferMainDraft(key: string, sessionId: string) {
   try {
@@ -12,7 +12,7 @@ export function transferMainDraft(key: string, sessionId: string) {
   } catch { /* Keep the original draft when storage is unavailable. */ }
 }
 
-export function nativeMainRequest(key: string, cid: string, text: string, context?: AgentMessage['content']['okrContext']): NativeMainRequest {
+export function nativeMainRequest(key: string, cid: string, text: string, context?: OkrContext): NativeMainRequest {
   try {
     for (const suffix of [':native-pending', ':pending']) {
       const saved = JSON.parse(localStorage.getItem(key + suffix) || 'null')

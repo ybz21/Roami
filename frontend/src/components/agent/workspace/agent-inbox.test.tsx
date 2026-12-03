@@ -80,12 +80,12 @@ it('scopes a conversation workspace on the server and acknowledges only that con
   expect(vi.mocked(api).mock.calls.some(([method, path]) => method === 'POST' && path === '/agent/notifications/read')).toBe(false)
 })
 
-it('limits the Home entry to its own instance even if a response includes OKR messages', async () => {
-  vi.mocked(api).mockImplementation(async (_method, path) => ({ data: path.includes('/summary') ? { conversationId: 'main', unread: 1, cursor: 4 } : { items: [...notices, { ...notices[0], id: 900, conversation_id: 'okr-main', title: 'OKR delivery' }], nextCursor: null } }))
+it('limits the Home entry to its own instance even if a response includes another delivery', async () => {
+  vi.mocked(api).mockImplementation(async (_method, path) => ({ data: path.includes('/summary') ? { conversationId: 'main', unread: 1, cursor: 4 } : { items: [...notices, { ...notices[0], id: 900, conversation_id: 'project-main', title: 'Project delivery' }], nextCursor: null } }))
   const state = { ...inbox(), unread: 99, cursor: 900 }, select = vi.fn()
   render(<AgentInbox inbox={state} select={select} />)
   await screen.findByText('New report')
-  expect(screen.queryByText('OKR delivery')).toBeNull()
+  expect(screen.queryByText('Project delivery')).toBeNull()
   expect(screen.getByText('Future reminder').getAttribute('data-conversation')).toBe('main')
   expect(vi.mocked(api).mock.calls.every(([, path]) => path.includes('conversationId=main'))).toBe(true)
   fireEvent.click(screen.getByRole('button', { name: 'agent.notification.readAll' }))

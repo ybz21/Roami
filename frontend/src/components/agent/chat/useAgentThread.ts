@@ -5,7 +5,8 @@ import { agentCacheEpoch, agentDataKey, invalidateAgentData, loadAgentData, peek
 import { MODEL_SETTINGS_CHANGED } from './agent-models'
 import { publishMemoryEvent } from '../memory/agent-memory-events'
 import { publishTaskEvent } from '../tasks/agent-task-events'
-import { agentEvents, projectAgentEvent, type AgentSnapshot, type AgentMessage } from '../workspace/agent-protocol'
+import { agentEvents, projectAgentEvent, type AgentSnapshot } from '../workspace/agent-protocol'
+import type { AgentRequestFields } from './agent-request-fields'
 
 export function useAgentThread(cid: string, branch = '', node: string | null = null, focus = '') {
   const path = `/agent/conversations/${encodeURIComponent(cid)}`
@@ -18,7 +19,7 @@ export function useAgentThread(cid: string, branch = '', node: string | null = n
   const refreshRef = useRef<() => void>(() => {})
   const removeRef = useRef<(messageId: string) => void>(() => {})
   const olderRef = useRef<() => Promise<void>>(async () => {})
-  const acceptedRef = useRef<(receipt: any, text: string, context?: AgentMessage['content']['okrContext']) => void>(() => {})
+  const acceptedRef = useRef<(receipt: any, text: string, fields?: AgentRequestFields) => void>(() => {})
   usePageEffect(() => {
     if (scope !== agentDataKey(messages)) return
     const previous = retained.current.scope === scope ? retained.current.view : cached()
@@ -94,7 +95,7 @@ export function useAgentThread(cid: string, branch = '', node: string | null = n
       storeAgentData(scope, view, owner)
       publish()
     }
-    acceptedRef.current = (receipt, text, context) => {
+    acceptedRef.current = (receipt, text, fields) => {
       if (receipt.kind === 'compaction' && receipt.operationId) {
         if (!view) { schedule(); return }
         // Completion can arrive over SSE before the command receipt.
@@ -109,7 +110,7 @@ export function useAgentThread(cid: string, branch = '', node: string | null = n
       const index = first < 0 ? view.messages.length : first
       const seq = view.messages[index]?.seq ?? Math.max(0, ...view.messages.map(message => message.seq)) + 1
       const started = view.messages[index]?.created_ms ?? view.activities?.find(activity => activity.id === 'turn:' + receipt.turnId)?.startedMs
-      const accepted = { id: receipt.messageId, branch_id: view.branchId, role: 'user', status: 'completed', seq, created_ms: started ?? Date.now(), turn_id: receipt.turnId, content: { text, ...(context ? { okrContext: { version: context.version, revision: context.revision } } : {}) } }
+      const accepted = { id: receipt.messageId, branch_id: view.branchId, role: 'user', status: 'completed', seq, created_ms: started ?? Date.now(), turn_id: receipt.turnId, content: { text, ...(fields || {}) } }
       // SSE can settle this turn before the POST receipt reaches the client.
       view = { ...view,
         messages: [...view.messages.slice(0, index), accepted, ...view.messages.slice(index).map(message => ({ ...message, seq: message.seq + 1 }))],
@@ -193,5 +194,5 @@ export function useAgentThread(cid: string, branch = '', node: string | null = n
     void connect()
     return () => { olderRef.current = async () => {}; if (view) storeAgentData(scope, view, owner); stopped = true; abort.abort(); olderAbort?.abort(); document.removeEventListener('visibilitychange', visibility); window.removeEventListener('pageshow', visibility); clearTimeout(timer); clearTimeout(retryTimer) }
   }, [cid, branch, node, scope, focus])
-  return { ...(state.scope === scope ? state : { view: cached(), loading: !!cid && !cached(), connected: false, failed: false, loadingOlder: false, olderFailed: false }), loadOlder: useCallback(() => olderRef.current(), []), refresh: useCallback(() => refreshRef.current(), []), remove: useCallback((messageId: string) => removeRef.current(messageId), []), accepted: useCallback((receipt: any, text: string, context?: AgentMessage['content']['okrContext']) => acceptedRef.current(receipt, text, context), []) }
+  return { ...(state.scope === scope ? state : { view: cached(), loading: !!cid && !cached(), connected: false, failed: false, loadingOlder: false, olderFailed: false }), loadOlder: useCallback(() => olderRef.current(), []), refresh: useCallback(() => refreshRef.current(), []), remove: useCallback((messageId: string) => removeRef.current(messageId), []), accepted: useCallback((receipt: any, text: string, fields?: AgentRequestFields) => acceptedRef.current(receipt, text, fields), []) }
 }

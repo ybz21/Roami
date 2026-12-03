@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import type { AgentMessage } from './agent-protocol'
 import type { AgentAttachment } from '../chat/useAgentAttachments'
 import { publishOutboxDebug } from './agent-outbox-debug'
+import type { AgentPreparedMessage, AgentRequestFields } from '../chat/agent-request-fields'
 
-export type OutboxMessage = { id: string; text: string; payload?: string; okrContext?: AgentMessage['content']['okrContext']; attachments: AgentAttachment[]; state: 'waiting' | 'sending' | 'unconfirmed' | 'failed' }
+export type OutboxMessage = { id: string; text: string; payload?: string; fields?: AgentRequestFields; receiptFields?: AgentRequestFields; attachments: AgentAttachment[]; state: 'waiting' | 'sending' | 'unconfirmed' | 'failed' }
 type OutboxState = { items: OutboxMessage[]; paused: boolean }
 const prefix = 'roami.agent.outbox.'
 function read(scope: string): OutboxState {
@@ -14,7 +14,7 @@ function read(scope: string): OutboxState {
   return { items: [], paused: false }
 }
 
-export function useAgentOutbox(scope: string, ready: boolean, idle: boolean, send: (item: OutboxMessage) => Promise<void>, prepare?: (text: string) => string | { payload: string; okrContext?: AgentMessage['content']['okrContext'] }) {
+export function useAgentOutbox(scope: string, ready: boolean, idle: boolean, send: (item: OutboxMessage) => Promise<void>, prepare?: (text: string) => AgentPreparedMessage) {
   const snapshots = useRef<Record<string, OutboxState>>({})
   const [version, setVersion] = useState(0), [storageFailed, setStorageFailed] = useState(false), [forced, setForced] = useState('')
   const active = useRef(scope); active.current = scope

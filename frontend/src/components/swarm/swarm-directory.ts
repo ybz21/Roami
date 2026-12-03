@@ -2,6 +2,8 @@ import { api } from '../../api'
 import { nodeApi } from '../cluster/node-url'
 import type { SwarmSnapshot } from './swarm-protocol'
 
+export const SWARM_PROFILE_CHANGED = 'roami:swarm-profile-changed'
+
 const pending = new Map<string, Promise<SwarmSnapshot[]>>()
 export function standaloneSwarms(swarms: SwarmSnapshot[], archived = false) {
   return swarms.filter(swarm => !swarm.target.projectId && swarm.archived === archived)

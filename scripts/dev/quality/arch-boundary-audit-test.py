@@ -144,6 +144,22 @@ from roami_agent import dispatch
             f"{AGENT}/app.py:2: roami_agent cannot import roami_publication",
         ])
 
+    def test_blocks_okr_references_in_shared_swarm_and_agent_ui(self):
+        self.write("frontend/src/components/files/file-okr.ts", "export const route = '/projects/p/okr'\n")
+        self.write("frontend/src/components/swarm/SwarmPanel.tsx", "const label = t('swarm.OkrRole')\n")
+        self.write("frontend/src/components/agent/chat/request.ts", "throw new Error('OKR_MESSAGE_CONTEXT_TOO_LARGE')\n")
+        self.write("frontend/src/components/agent/workspace/routes.ts", ".okr-chip { color: red }\n")
+        result = self.audit()
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(
+            result.stderr.splitlines(),
+            [
+                "frontend/src/components/agent/chat/request.ts: shared swarm/agent UI must not reference OKR identifiers, routes, error codes, classes or i18n keys",
+                "frontend/src/components/agent/workspace/routes.ts: shared swarm/agent UI must not reference OKR identifiers, routes, error codes, classes or i18n keys",
+                "frontend/src/components/swarm/SwarmPanel.tsx: shared swarm/agent UI must not reference OKR identifiers, routes, error codes, classes or i18n keys",
+            ],
+        )
+
     def test_blocks_generic_names_and_mixed_go_stems(self):
         retired_install_log = Path("scripts/install/lib") / "common.sh"
         self.write(retired_install_log)

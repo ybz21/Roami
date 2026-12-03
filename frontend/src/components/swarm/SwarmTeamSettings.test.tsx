@@ -34,6 +34,20 @@ const mainPicker = () => screen.getByRole<HTMLSelectElement>('combobox', { name:
 const reviewPicker = () => screen.getByRole<HTMLSelectElement>('combobox', { name: 'swarm.settings.review' })
 afterEach(() => { cleanup(); vi.clearAllMocks(); test.pending = null })
 
+it('offers Main and Review model selection to an independent team', async () => {
+  test.api.mockResolvedValueOnce({ data: { state: 'applied' } })
+  const standalone = { ...swarm, scope: { kind: 'general' as const }, target: {} }
+  render(<SwarmTeamSettings data={{ ...standalone, mainState: 'queued', mainModelWait: waiting }} members={[]} refresh={test.refresh} />)
+  expect(mainPicker().disabled).toBe(false)
+  expect(reviewPicker().disabled).toBe(false)
+  fireEvent.change(mainPicker(), { target: { value: 'vision' } })
+  fireEvent.click(screen.getAllByRole('button', { name: 'swarm.settings.apply' })[0]!)
+  await waitFor(() => expect(test.api).toHaveBeenCalledWith('POST', '/agent/conversations/main/execution/model', {
+    projectId: 'project', model: 'vision', expectedModel: 'free', expectedGeneration: 7,
+    allowMetered: false, commandKey: expect.any(String),
+  }))
+})
+
 it('changes the original Main model during a confirmed route wait', async () => {
   test.api.mockResolvedValueOnce({ data: { state: 'applied' } })
   render(<SwarmTeamSettings data={{ ...swarm, mainState: 'queued', mainModelWait: waiting }} members={[]} refresh={test.refresh} />)

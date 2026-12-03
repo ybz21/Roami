@@ -15,7 +15,7 @@ function pendingMessage(key: string): PendingMessage | null {
   } catch { return null }
 }
 
-export default function SwarmMainChat({ conversationId, projectId, onSent }: { conversationId: string; projectId?: string; onSent: () => Promise<void> }) {
+export default function SwarmMainChat({ conversationId, projectId, identityKind, onSent }: { conversationId: string; projectId?: string; identityKind?: string; onSent: () => Promise<void> }) {
   const { t } = useI18n(), node = useCurrentNodeId()
   const scope = nodeApi('/agent/conversations/' + encodeURIComponent(conversationId))
   const thread = useAgentThread(conversationId, '', node)
@@ -42,7 +42,7 @@ export default function SwarmMainChat({ conversationId, projectId, onSent }: { c
       if (projectId) {
         const response = await api('GET', '/agent/conversations/' + encodeURIComponent(conversationId) + '/identity')
         const identity = response.data
-        if (identity?.kind !== 'project_main' || identity.projectId !== projectId || identity.conversationId !== conversationId) throw new Error('Project Main changed')
+        if (identityKind && identity?.kind !== identityKind || identity?.projectId !== projectId || identity?.conversationId !== conversationId) throw new Error('Main conversation changed')
       }
       if (!current()) return false
       await api('POST', '/agent/conversations/' + encodeURIComponent(conversationId) + '/messages', { requestKey: request.key, text: request.text, attachmentIds: [] })
@@ -59,7 +59,7 @@ export default function SwarmMainChat({ conversationId, projectId, onSent }: { c
   return <section className="swarm-chat swarm-main-conversation">
     <div className="swarm-chat-log" ref={scroll} onScroll={event => { const pane = event.currentTarget; followLatest.current = pane.scrollHeight - pane.scrollTop - pane.clientHeight < pane.clientHeight * 0.1 }}>
       <div className="swarm-conversation-messages">
-      {thread.view?.page?.hasMore && <button type="button" className="tt-act" disabled={thread.loadingOlder} onClick={() => void thread.loadOlder()}>{t('okr.earlierMessages')}</button>}
+      {thread.view?.page?.hasMore && <button type="button" className="tt-act" disabled={thread.loadingOlder} onClick={() => void thread.loadOlder()}>{t('swarm.conversation.earlierMessages')}</button>}
       <NativeConversation messages={messages} active={running} node={node} canAnswer={!sending} answer={text => send(text, false)} />
       {!messages.length && !thread.loading && <p className="swarm-note">{t('swarm.conversation.mainEmpty')}</p>}
       {(failed || thread.failed) && <p role="alert">{t('agent.requestFailed')}</p>}

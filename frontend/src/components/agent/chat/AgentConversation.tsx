@@ -28,6 +28,8 @@ import { useAgentMessageFocus } from './useAgentMessageFocus'
 import { useVisibleAgentReads } from './useVisibleAgentReads'
 import type { AgentInboxState } from '../workspace/useAgentInbox'
 import type { AgentMessage } from '../workspace/agent-protocol'
+import type { AgentPreparedMessage, AgentRequestFields } from './agent-request-fields'
+import { queuedRequestFields } from './agent-request-fields'
 import AgentComposerPlus from './AgentComposerPlus'
 import AgentDraftFiles from './AgentDraftFiles'
 import ConversationComposer from '../../chat/ConversationComposer'
@@ -56,7 +58,8 @@ export type HomeConversationProps = {
 export type ProjectConversationBinding = {
   nativeModel?: string; modelControlsDisabled?: boolean
   draftKey: string; ensureConversation: () => Promise<string>; isCurrent: () => boolean
-  prepareContext: (text: string) => AgentMessage['content']['okrContext']; displayText: (text: string, content?: AgentMessage['content']) => string
+  prepareContext: (text: string) => AgentPreparedMessage; displayText: (text: string, content?: AgentMessage['content']) => string
+  revivePending?: (saved: Record<string, unknown>) => { fields?: AgentRequestFields; receiptFields?: AgentRequestFields } | undefined
   onUpdated?: () => void; onCurrentBranch?: () => void
   inputLabel: string; placeholder: string; sendLabel: string
 }
@@ -102,7 +105,7 @@ export default function AgentConversation({ cid, branch = '', focusMessage = '',
   const [modelRequest, setModelRequest] = useState(0)
   const scroll = useRef<HTMLDivElement>(null), stick = useRef(true), sendingRef = useRef(false)
   const activeCID = useRef(cid); activeCID.current = cid
-  const pending = useRef<{ text: string; payload?: string; okrContext?: AgentMessage['content']['okrContext']; target: string; executor: string; modelChoice?: ModelChoice; cid: string; key: string; attachmentIds: string[]; scope: string } | null>(null)
+  const pending = useRef<{ text: string; payload?: string; fields?: AgentRequestFields; receiptFields?: AgentRequestFields; target: string; executor: string; modelChoice?: ModelChoice; cid: string; key: string; attachmentIds: string[]; scope: string } | null>(null)
   const pendingOwner = useRef('')
   const createKey = useMemo(newKey, [cid, node])
   const draftKey = project?.draftKey || `roami.agent.draft.${node || 'local'}.${cid || 'new'}`
@@ -112,7 +115,11 @@ export default function AgentConversation({ cid, branch = '', focusMessage = '',
     if (project) {
       try {
         const saved = JSON.parse(localStorage.getItem(draftKey + ':pending') || 'null')
-        if (saved && typeof saved.text === 'string' && typeof saved.payload === 'string' && typeof saved.key === 'string') pending.current = { ...saved, text: saved.text.trim(), target: 'direct', executor: 'codex', cid: saved.conversationId || saved.cid || '', attachmentIds: saved.attachmentIds || [], scope: draftKey }
+        if (saved && typeof saved.text === 'string' && typeof saved.payload === 'string' && typeof saved.key === 'string') {
+          const revived = project?.revivePending?.(saved)
+          pending.current = { ...saved, text: saved.text.trim(), target: 'direct', executor: 'codex', cid: saved.conversationId || saved.cid || '', attachmentIds: saved.attachmentIds || [], scope: draftKey,
+            fields: saved.fields || revived?.fields, receiptFields: saved.receiptFields || revived?.receiptFields }
+        }
       } catch { /* Preserve malformed receipts for explicit recovery. */ }
     }
   }
@@ -137,11 +144,14 @@ export default function AgentConversation({ cid, branch = '', focusMessage = '',
   const outbox = useAgentOutbox(project ? draftKey + ':' + cid : draftKey, outboxReady, !running, async item => {
     if (project && !project.isCurrent()) throw new Error('Conversation changed')
     const owner = draftKey, origin = cid
-    const { data } = await api('POST', `/agent/conversations/${encodeURIComponent(origin)}/messages`, { requestKey: item.id, text: item.payload ?? item.text, attachmentIds: item.attachments.map(file => file.id), ...(item.okrContext ? { okrContext: item.okrContext } : {}) })
+    const queued = item as unknown as Record<string, unknown>
+    const queuedFields = queuedRequestFields(queued)
+    const receiptFields = item.receiptFields || (Object.keys(queuedFields).length ? queuedFields : undefined)
+    const { data } = await api('POST', `/agent/conversations/${encodeURIComponent(origin)}/messages`, { requestKey: item.id, text: item.payload ?? item.text, attachmentIds: item.attachments.map(file => file.id), ...queuedFields })
     if (activeScope.current !== owner || project && !project.isCurrent()) return
-    if (data.kind === 'message') thread.accepted(data, item.text, item.okrContext)
+    if (data.kind === 'message') thread.accepted(data, item.text, receiptFields)
     thread.refresh(); inbox?.refresh()
-  }, project ? text => ({ payload: text, okrContext: project.prepareContext(text) }) : undefined)
+  }, project ? text => project.prepareContext(text) : undefined)
   const bodies = useMemo(() => (thread.view?.messages || []).filter(m => m.role === 'user' || m.role === 'assistant').map(m => project && m.role === 'user' && m.content.text ? { ...m, content: { ...m.content, text: project.displayText(m.content.text, m.content) } } : m), [thread.view?.messages, project?.displayText])
   const settledDispatches = useMemo(() => new Set(bodies.filter(m => ['completed', 'failed'].includes(m.content.sessionReply?.status || '')).map(m => m.content.sessionReply!.dispatchId)), [bodies])
   const timeline = useMemo(() => groupAgentTimeline(agentTimeline(bodies, mainTaskActivities(thread.view?.activities || []))), [bodies, thread.view?.activities])
@@ -205,7 +215,9 @@ export default function AgentConversation({ cid, branch = '', focusMessage = '',
       const origin = await ensureConversation()
       const modelChanged = request?.modelChoice?.model !== modelChoice?.model || request?.modelChoice?.freeOnly !== modelChoice?.freeOnly
       if (!request || request.text !== value || request.target !== destination || request.executor !== executor || modelChanged || JSON.stringify(request.attachmentIds) !== JSON.stringify(attachmentIds) || (cid && !project && request.cid !== cid)) {
-        request = { text: value, payload: value, okrContext: project?.prepareContext(value), target: destination, executor, modelChoice, cid, key: newKey(), attachmentIds, scope: draftKey }
+        const prepared = project?.prepareContext(value)
+        const extension = typeof prepared === 'string' ? undefined : prepared
+        request = { text: value, payload: extension?.payload ?? (typeof prepared === 'string' ? prepared : value), fields: extension?.fields, receiptFields: extension?.receiptFields, target: destination, executor, modelChoice, cid, key: newKey(), attachmentIds, scope: draftKey }
         pending.current = request
       }
       if (project && request.cid && request.cid !== origin) throw new Error('Project Main changed')
@@ -220,7 +232,7 @@ export default function AgentConversation({ cid, branch = '', focusMessage = '',
         invalidateAgentData(agentDataKey('/agent/tasks?conversationId=' + encodeURIComponent(origin)))
         if (current()) { setTarget('direct'); setTaskModel(defaultModelChoice); setTaskModelOpen(false); showPanel('tasks') }
       } else {
-        const { data } = await api('POST', `/agent/conversations/${encodeURIComponent(origin)}/messages`, { requestKey: request.key, text: request.payload ?? value, attachmentIds: request.attachmentIds, ...(request.okrContext ? { okrContext: request.okrContext } : {}) })
+        const { data } = await api('POST', `/agent/conversations/${encodeURIComponent(origin)}/messages`, { requestKey: request.key, text: request.payload ?? value, attachmentIds: request.attachmentIds, ...(request.fields || {}) })
         if (request.attachmentIds.length) attachments.clear(request.scope)
         if (!current()) { inbox?.refresh(); return }
         if (data.kind === 'ui_action' && data.action === 'model') {
@@ -232,7 +244,7 @@ export default function AgentConversation({ cid, branch = '', focusMessage = '',
         else if (data.kind === 'commands') showPanel('context')
         else if (data.kind === 'compaction') { thread.accepted(data, ''); setPanel(null) }
         else if (data.kind === 'status') showPanel('context')
-        else if (data.kind === 'message' && origin === cid) thread.accepted(data, value, request.okrContext)
+        else if (data.kind === 'message' && origin === cid) thread.accepted(data, value, request.receiptFields)
       }
       if (!current()) { inbox?.refresh(); return }
       if (pending.current === request) { pending.current = null; if (project) localStorage.removeItem(request.scope + ':pending') }

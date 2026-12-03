@@ -215,9 +215,9 @@ html:is([data-size="compact"],[data-size="medium"]) .swarm-relations-members { g
 .swarm-conversation-head > div:first-of-type { min-width:0; flex:1; }
 .swarm-conversation-head strong { display:block; font-size:var(--fs-body); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .swarm-conversation-head small { display:block; color:var(--text-dim); font-size:var(--fs-meta); }
-.swarm-conversation-pane > :is(.swarm-chat,.okr-main-chat) { flex:1; width:100%; height:auto; min-height:0; border:0; padding:0; }
-.swarm-conversation-pane .okr-chat-messages { padding:var(--sp-4); }
-.swarm-conversation-pane :is(.okr-chat-transcript,.swarm-conversation-messages) { width:100%; max-width:calc(var(--sp-5) * 32); margin-inline:auto; }
+.swarm-conversation-pane > :is(.swarm-chat,.agent-chat-shell) { flex:1; width:100%; height:auto; min-height:0; border:0; padding:0; }
+.swarm-conversation-pane .agent-chat-log { padding:var(--sp-4); }
+.swarm-conversation-pane :is(.conversation-transcript,.swarm-conversation-messages) { width:100%; max-width:calc(var(--sp-5) * 32); margin-inline:auto; }
 .swarm-conversation-pane :is(.conversation-composer,.swarm-chat-composer) { flex-shrink:0; width:calc(100% - var(--sp-4) * 2); max-width:calc(var(--sp-5) * 34); margin:var(--sp-3) auto; }
 .swarm-conversation-pane .swarm-member-detail { flex:1; height:auto; }
 .swarm-managed > .swarm-main-area { flex:1; height:auto; }
