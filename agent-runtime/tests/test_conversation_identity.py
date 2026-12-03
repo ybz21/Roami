@@ -80,7 +80,7 @@ async def test_identity_fails_closed_on_conflicting_main_bindings(store, corrupt
         elif corruption == "project_binding":
             await store.call(
                 lambda db: db.execute(
-                    "UPDATE project_okr_conversations SET project_id='other' WHERE conversation_id=?",
+                    "UPDATE project_conversations SET project_id='other' WHERE conversation_id=?",
                     (project["id"],),
                 ),
                 write=True,
@@ -132,5 +132,26 @@ async def test_http_identity_is_owned_and_advertised_without_creating_a_conversa
                     f"/v1/conversations/{project['id']}/identity", headers={"X-Roami-Owner": "bob"}
                 )
             ).status_code == 404
+    finally:
+        await runtime.close()
+
+
+async def test_standalone_runtime_preserves_reserved_project_work_for_its_adapter(store):
+    runtime = Runtime(store, ConversationModel())
+    try:
+        project = await open_main(runtime.conversations, "alice", "project")
+        assert (await runtime.conversations.main("alice"))["id"] != project["id"]
+        accepted = await runtime.conversations.accept(
+            "alice", project["id"], "project-message", "Keep the original project request"
+        )
+        job = await store.call(
+            lambda db: row(db, "SELECT * FROM jobs WHERE aggregate_id=?", (accepted["turnId"],))
+        )
+        assert await runtime.mailbox.claim(job) is None
+        assert await store.call(
+            lambda db: row(db, "SELECT state FROM turns WHERE id=?", (accepted["turnId"],))
+        ) == {"state": "queued"}
+        assert "okr-development" not in runtime.tools.skills
+        assert "project_okr_update" not in runtime.tools.registry
     finally:
         await runtime.close()

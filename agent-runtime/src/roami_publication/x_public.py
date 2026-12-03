@@ -11,7 +11,7 @@ import httpx
 from PIL import Image, ImageChops, ImageStat
 
 from roami_agent.protocol.errors import DomainError
-from roami_agent.publication.x_channel import numeric
+from roami_publication.x_channel import numeric
 
 
 class XPublic:

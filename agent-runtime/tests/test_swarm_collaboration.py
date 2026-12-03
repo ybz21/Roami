@@ -3,6 +3,7 @@ import json
 
 import pytest
 
+from roami_agent.conversation.project_identity import home_exclusions
 from roami_agent.conversation.transcript import Conversations
 from roami_agent.dispatch.runner import TaskDispatcher
 from roami_agent.dispatch.swarm_plans import SwarmPlans
@@ -12,7 +13,6 @@ from roami_agent.storage.artifact_store import ArtifactStore
 from roami_agent.storage.database import event, row, rows
 from roami_agent.storage.swarm_repository import dependency_ready
 from roami_agent.storage.transcript_repository import message
-from roami_okr.identity import home_exclusions
 from roami_okr.main import swarm_leader
 from roami_okr.swarm_memory import ProjectSwarmMemory
 

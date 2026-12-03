@@ -4,11 +4,11 @@ import (
 	"slices"
 	"testing"
 
-	agentcommands "github.com/ybz21/Roami/agent-runtime"
+	"github.com/ybz21/Roami/internal/cli/command/paths"
 )
 
 func TestNamedOperationsUseAdmittedLegacyTransport(t *testing.T) {
-	for name, path := range agentcommands.Paths() {
+	for name, path := range paths.Managed() {
 		got, input, matched := boundCommand(append(slices.Clone(path), "--input", `{"query":"fixture"}`))
 		if !matched || got != name || input != `{"query":"fixture"}` {
 			t.Fatalf("%s: %s %s %v", name, got, input, matched)

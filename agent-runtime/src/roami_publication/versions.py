@@ -1,7 +1,6 @@
 """Immutable original-team candidates; freezing content grants no channel access."""
 
 import hashlib
-import json
 import re
 
 from roami_agent.protocol.errors import DomainError
@@ -9,22 +8,8 @@ from roami_agent.protocol.identity import identity, now_ms
 from roami_agent.protocol.serialization import encoded
 from roami_agent.storage.database import row
 from roami_agent.storage.publication_author_scope import candidate_artifacts
-from roami_agent.storage.publication_review_context import review_turn
-from roami_agent.storage.swarm_delegations import current_delegation
+from roami_agent.storage.publication_review_context import current_goal
 from roami_agent.storage.swarm_repository import receipt
-
-
-def current_goal(db, binding, scope):
-    review_turn(db, binding)
-    goal = current_delegation(db, binding["owner"], scope["swarmId"], scope["delegationId"])
-    if (
-        goal["projectId"] != scope["projectId"]
-        or goal["mainConversationId"] != binding["conversation"]
-    ):
-        raise DomainError("PUBLICATION_PROJECT_SCOPE_CONFLICT", 403)
-    if scope["memberId"] not in json.loads(goal["member_ids_json"]):
-        raise DomainError("PUBLICATION_AUTHOR_NOT_SELECTED", 403)
-    return goal
 
 
 def create_item(db, binding, scope, business_key, channel):

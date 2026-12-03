@@ -21,7 +21,7 @@ def project_team(db, owner, project_id, swarm_id):
 def project_main(db, owner, project_id, title, create, *, swarm_id=None):
     current = row(
         db,
-        "SELECT conversation_id FROM project_okr_mains WHERE owner_id=? AND project_id=?",
+        "SELECT conversation_id FROM project_mains WHERE owner_id=? AND project_id=?",
         (owner, project_id),
     )
     candidate = None
@@ -35,7 +35,7 @@ def project_main(db, owner, project_id, title, create, *, swarm_id=None):
     if not candidate:
         previous = rows(
             db,
-            "SELECT p.conversation_id FROM project_okr_conversations p JOIN conversations c ON c.id=p.conversation_id "
+            "SELECT p.conversation_id FROM project_conversations p JOIN conversations c ON c.id=p.conversation_id "
             "WHERE p.owner_id=? AND p.project_id=? AND c.deleted_ms IS NULL LIMIT 2",
             (owner, project_id),
         )
@@ -49,7 +49,7 @@ def project_main(db, owner, project_id, title, create, *, swarm_id=None):
             "SELECT 1 FROM main_conversations WHERE conversation_id=? UNION ALL "
             "SELECT 1 FROM native_sessions WHERE conversation_id=? UNION ALL "
             "SELECT 1 FROM swarm_member_instances WHERE conversation_id=? UNION ALL "
-            "SELECT 1 FROM project_okr_conversations WHERE conversation_id=? AND (owner_id!=? OR project_id!=?)",
+            "SELECT 1 FROM project_conversations WHERE conversation_id=? AND (owner_id!=? OR project_id!=?)",
             (candidate, candidate, candidate, candidate, owner, project_id),
         ):
             raise DomainError("PROJECT_OKR_MAIN_CONFLICT", 409)
@@ -65,12 +65,10 @@ def project_main(db, owner, project_id, title, create, *, swarm_id=None):
         conversation = create(db, owner, title)
         candidate = conversation["id"]
     db.execute(
-        "INSERT OR IGNORE INTO project_okr_conversations VALUES(?,?,?)",
+        "INSERT OR IGNORE INTO project_conversations VALUES(?,?,?)",
         (candidate, owner, project_id),
     )
-    db.execute(
-        "INSERT OR IGNORE INTO project_okr_mains VALUES(?,?,?)", (owner, project_id, candidate)
-    )
+    db.execute("INSERT OR IGNORE INTO project_mains VALUES(?,?,?)", (owner, project_id, candidate))
     from roami_agent.storage.okr_facade import bind_project_scope
 
     bind_project_scope(db, owner, project_id, candidate)

@@ -14,8 +14,8 @@ from test_publication_releases import (
 )
 
 from roami_agent.protocol.errors import DomainError
-from roami_agent.publication.native_submission import NativeSubmission
-from roami_agent.publication.post_journal import PostJournal
+from roami_publication.native_submission import NativeSubmission
+from roami_publication.post_journal import PostJournal
 
 automatic_goal = automatic_goal_fixture
 coordination = coordination_fixture

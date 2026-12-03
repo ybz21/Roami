@@ -1,13 +1,13 @@
 """Main-only frozen content and independent review; no network publishing capability."""
 
-from roami_agent.dispatch.publication_manifest import PublicationManifest
-from roami_agent.dispatch.publication_review import PublicationReview
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.tools import Tool, object_schema
-from roami_agent.publication.releases import PublicationReleases
 from roami_agent.storage.publication_reviews import current_version
-from roami_agent.storage.publication_versions import create_item, freeze_version
-from roami_agent.tools.publication_media_catalog import register_publication_media_tools
+from roami_publication.manifest import PublicationManifest
+from roami_publication.media_catalog import register_publication_media_tools
+from roami_publication.releases import PublicationReleases
+from roami_publication.review import PublicationReview
+from roami_publication.versions import create_item, freeze_version
 
 
 def register_publication_tools(

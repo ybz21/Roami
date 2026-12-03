@@ -6,14 +6,14 @@ from test_publication_versions import prepared
 from test_swarm_coordination import coordination as coordination_fixture
 from test_swarm_delegations import delegated_team as delegated_team_fixture
 
-from roami_agent.dispatch.publication_review import PublicationReview
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import identity
 from roami_agent.protocol.serialization import encoded
 from roami_agent.replies.source_review import SourceReplyReview
 from roami_agent.storage.database import event, row
-from roami_agent.storage.publication_versions import freeze_version
 from roami_agent.storage.transcript_repository import message
+from roami_publication.review import PublicationReview
+from roami_publication.versions import freeze_version
 
 coordination = coordination_fixture
 delegated_team = delegated_team_fixture

@@ -2,10 +2,10 @@
 
 import shutil
 
-from roami_agent.dispatch.publication_media import PublicationMedia
 from roami_agent.protocol.errors import DomainError
-from roami_agent.publication.media_decode import MediaDecoder
-from roami_agent.publication.media_transcription import MediaTranscription
+from roami_publication.media import PublicationMedia
+from roami_publication.media_decode import MediaDecoder
+from roami_publication.media_transcription import MediaTranscription
 
 
 def media_runtime(database, artifacts):

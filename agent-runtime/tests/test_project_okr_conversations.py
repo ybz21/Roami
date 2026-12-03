@@ -6,7 +6,6 @@ import httpx
 import pytest
 from test_runtime import ConversationModel
 
-from roami_agent.app import Runtime, create_app
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import identity, now_ms
 from roami_agent.protocol.serialization import encoded
@@ -15,6 +14,7 @@ from roami_agent.server.http import create_app as create_agent_app
 from roami_agent.storage.database import row
 from roami_okr.main import open_main
 from roami_okr.project import registered_project
+from roami_okr.runtime import Runtime, create_app
 
 
 @pytest.fixture
@@ -77,9 +77,7 @@ async def test_goal_discussion_binds_registered_project_independently_and_idempo
     cid = result.json()["data"]["id"]
     assert cid != (await runtime.conversations.main("alice"))["id"]
     binding = await store.call(
-        lambda db: row(
-            db, "SELECT * FROM project_okr_conversations WHERE conversation_id=?", (cid,)
-        )
+        lambda db: row(db, "SELECT * FROM project_conversations WHERE conversation_id=?", (cid,))
     )
     assert binding["project_id"] == "registered" and binding["owner_id"] == "alice"
     assert (await create_goal(runtime)).json()["data"]["id"] == cid
@@ -228,9 +226,7 @@ async def test_reopening_and_concurrent_windows_share_one_project_main(project_r
     assert len(ids) == 1
     assert (await create_goal(runtime, key="reopened")).json()["data"]["id"] in ids
     assert (
-        await store.call(
-            lambda db: db.execute("SELECT count(*) FROM project_okr_mains").fetchone()[0]
-        )
+        await store.call(lambda db: db.execute("SELECT count(*) FROM project_mains").fetchone()[0])
         == 1
     )
     assert await store.call(lambda db: db.execute("SELECT count(*) FROM turns").fetchone()[0]) == 0
@@ -315,7 +311,7 @@ async def test_project_swarm_defaults_to_persistent_coordinator_and_cannot_cross
     )
     assert first["mainConversationId"] == (await create_goal(runtime)).json()["data"]["id"]
     assert first["mainConversationId"] != (await runtime.conversations.main("alice"))["id"]
-    with pytest.raises(DomainError, match="PROJECT_OKR_TEAM_CONFLICT"):
+    with pytest.raises(DomainError, match="SWARM_PROJECT_SCOPE_CONFLICT"):
         await runtime.swarms.create(
             "alice",
             {

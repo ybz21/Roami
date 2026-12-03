@@ -7,11 +7,11 @@ import sqlite3
 
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.serialization import encoded
-from roami_agent.publication.media_inspection import inspect_media
-from roami_agent.publication.media_transcription import transcript_receipt
 from roami_agent.storage.publication_media_reads import media_tool_artifact
 from roami_agent.storage.publication_media_speech import admit_media_speech, finish_media_speech
 from roami_agent.storage.publication_reviews import current_version
+from roami_publication.media_inspection import inspect_media
+from roami_publication.media_transcription import transcript_receipt
 
 logger = logging.getLogger(__name__)
 

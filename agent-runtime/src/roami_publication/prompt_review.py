@@ -1,8 +1,8 @@
 """Require frozen text in the original Main's actual current model input."""
 
-from roami_agent.dispatch.publication_text_review import PublicationTextReview
 from roami_agent.protocol.errors import DomainError
 from roami_agent.storage.publication_text_evidence import reviewed_text
+from roami_publication.text_review import PublicationTextReview
 
 
 class PublicationPromptReview:

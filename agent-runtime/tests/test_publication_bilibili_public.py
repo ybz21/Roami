@@ -5,7 +5,7 @@ import httpx
 import pytest
 
 from roami_agent.protocol.errors import DomainError
-from roami_agent.publication.bilibili_public import BilibiliPublic
+from roami_publication.bilibili_public import BilibiliPublic
 
 
 @pytest.mark.parametrize(

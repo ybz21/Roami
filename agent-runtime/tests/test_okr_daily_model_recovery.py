@@ -10,11 +10,11 @@ from test_swarm_settled_route_recovery import coordination as coordination_fixtu
 from test_swarm_settled_route_recovery import failed_route as failed_route_fixture
 from test_swarm_settled_route_recovery import query_job
 
-from roami_agent.app import create_app
 from roami_agent.storage.database import event, row
 from roami_agent.storage.swarm_coordination import admitted_batch
 from roami_agent.storage.swarm_daily_goal import date_slot
 from roami_okr.main_model_selection import pending_model_selection
+from roami_okr.runtime import create_app
 
 coordination = coordination_fixture
 failed_route = failed_route_fixture

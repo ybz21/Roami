@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import hmac
 import json
+import logging
 import re
 import shlex
 
@@ -19,6 +20,8 @@ from roami_agent.storage.okr_facade import (
     row,
 )
 from roami_agent.tools.professional_capabilities import ProfessionalCapabilities
+
+log = logging.getLogger(__name__)
 
 COORDINATION_STARTER_TOOLS = (
     "swarm_project_context",
@@ -42,6 +45,13 @@ class NativeMainCapabilities(ProfessionalCapabilities):
         self.artifact_views = NativeArtifactViews(self.db.data_root)
         self.prepared_prompts = {}
 
+    async def close(self):
+        await super().close()
+        try:
+            self.artifact_views.close()
+        except OSError:
+            log.exception("Native artifact view cleanup failed")
+
     def release_prompt(self, turn):
         self.prepared_prompts.pop((turn["lease_epoch"], turn["native_launch_key"]), None)
 
@@ -50,12 +60,12 @@ class NativeMainCapabilities(ProfessionalCapabilities):
         turn = row(
             db,
             "SELECT t.*,c.owner_id FROM turns t JOIN conversations c ON c.id=t.conversation_id "
-            "JOIN project_okr_mains m ON m.conversation_id=c.id AND m.owner_id=c.owner_id "
-            "JOIN project_okr_main_providers p ON p.conversation_id=c.id AND p.owner_id=c.owner_id "
+            "JOIN project_mains m ON m.conversation_id=c.id AND m.owner_id=c.owner_id "
+            "JOIN project_main_providers p ON p.conversation_id=c.id AND p.owner_id=c.owner_id "
             "AND p.project_id=m.project_id WHERE t.id=? AND c.owner_id=? AND c.deleted_ms IS NULL "
             "AND t.state='running' AND t.lease_epoch=? AND c.id=? AND p.project_id=? "
             "AND p.generation=? AND p.provider_id=? "
-            "AND NOT EXISTS(SELECT 1 FROM project_okr_main_providers newer "
+            "AND NOT EXISTS(SELECT 1 FROM project_main_providers newer "
             "WHERE newer.owner_id=p.owner_id AND newer.project_id=p.project_id "
             "AND newer.generation>p.generation)",
             (

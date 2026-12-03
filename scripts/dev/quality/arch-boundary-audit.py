@@ -110,8 +110,8 @@ def python_violations(files):
         layer = relative.parts[0]
         for line, target in python_imports(file):
             location = f"{file}:{line}"
-            if target.split(".")[0] == "roami_okr" and relative != Path("app.py"):
-                yield f"{location}: only roami_agent/app.py may import {target}"
+            if target.split(".")[0] in {"roami_okr", "roami_publication"}:
+                yield f"{location}: roami_agent cannot import {target}"
             if not target.startswith("roami_agent."):
                 continue
             local_target = target.removeprefix("roami_agent.")

@@ -130,16 +130,6 @@ class SwarmPlans:
                     (cid, cid),
                 ):
                     raise DomainError("SWARM_MAIN_REQUIRED", 409)
-                project = row(
-                    db,
-                    "SELECT project_id FROM project_okr_conversations WHERE conversation_id=? AND owner_id=?",
-                    (cid, owner),
-                )
-                if project and (
-                    target.get("kind") != "project"
-                    or target.get("projectId") != project["project_id"]
-                ):
-                    raise DomainError("PROJECT_OKR_TEAM_CONFLICT", 409)
                 sid = "sw-" + identity()
                 db.execute(
                     "INSERT INTO swarm_groups(id,owner_id,name,conversation_id,goal,target_json,created_ms,updated_ms,scope_project_id,origin_message_id) VALUES(?,?,?,?,?,?,?,?,?,?)",

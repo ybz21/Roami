@@ -11,13 +11,13 @@ from test_project_okr_conversations import (
     project_runtime as _project_runtime,
 )
 
-from roami_agent.app import create_app
 from roami_agent.context.projection import model_messages
 from roami_agent.protocol.errors import DomainError
 from roami_agent.storage.database import row
 from roami_agent.storage.request_quotes import source_quote
 from roami_okr.intake import draft_admission, submit, validate_context
 from roami_okr.message_content import MARKER, OKR_MESSAGE_CONTENT, human_text
+from roami_okr.runtime import create_app
 
 project_runtime = _project_runtime
 

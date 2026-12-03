@@ -5,12 +5,12 @@ import json
 
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.serialization import encoded
-from roami_agent.publication.approved_assets import approved_assets
-from roami_agent.publication.automatic_mode import AutomaticModeReview, current_mode_proof
-from roami_agent.publication.publisher_identity import publisher_identity
 from roami_agent.storage.database import row
-from roami_agent.storage.publication_versions import current_goal
+from roami_agent.storage.publication_review_context import current_goal
 from roami_agent.storage.swarm_repository import receipt
+from roami_publication.approved_assets import approved_assets
+from roami_publication.automatic_mode import AutomaticModeReview, current_mode_proof
+from roami_publication.publisher_identity import publisher_identity
 
 
 class PublicationReleases:

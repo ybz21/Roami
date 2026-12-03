@@ -401,7 +401,10 @@ func agentInput(file, text string) ([]byte, error) {
 }
 
 func agentRuntimeArgs(p agentruntime.Paths, initialize bool, channel string) []string {
-	args := []string{"-m", "roami_agent.app", "--data-root", p.Storage.Data, "--database", p.Database, "--config", p.Config}
+	args := []string{
+		"-m", "roami_agent.app", "--application", "roami_okr.runtime",
+		"--data-root", p.Storage.Data, "--database", p.Database, "--config", p.Config,
+	}
 	if channel == "development" {
 		args = append(args, "--development-rsi")
 	}

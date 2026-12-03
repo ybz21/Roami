@@ -4,8 +4,8 @@ from test_publication_media_scope import media_fixture
 from test_swarm_coordination import coordination as coordination_fixture
 from test_swarm_delegations import delegated_team as delegated_team_fixture
 
-from roami_agent.dispatch.publication_media import PublicationMedia
 from roami_agent.protocol.errors import DomainError
+from roami_publication.media import PublicationMedia
 
 coordination = coordination_fixture
 delegated_team = delegated_team_fixture

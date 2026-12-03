@@ -23,7 +23,7 @@ chmod +x "$WORK/package/bin/roami" "$WORK/package/bin/roami-term"
 PYTHON_STORE="${UV_PYTHON_INSTALL_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/roami-build/python}"
 uv python install "$PYTHON_VERSION" --install-dir "$PYTHON_STORE" --no-bin
 PYTHON_EXE="$(UV_PYTHON_INSTALL_DIR="$PYTHON_STORE" uv python find --managed-python --no-python-downloads "$PYTHON_VERSION")"
-uv build --wheel --out-dir "$WORK/package/runtime/wheels" agent-runtime
+ROAMI_AGENT_PRODUCT_BUNDLE=1 uv build --wheel --out-dir "$WORK/package/runtime/wheels" agent-runtime
 uv export --project agent-runtime --frozen --no-dev --no-emit-project --format requirements.txt --output-file "$WORK/package/runtime/requirements.lock.txt" >/dev/null
 formats=(--only-binary=:all:)
 if [ "$TARGET" = darwin-amd64 ]; then

@@ -50,7 +50,6 @@ import "{GO_MODULE}/internal/api"
 var note = `import "{GO_MODULE}/backend/other"`
 ''',
         )
-        self.write(f"{AGENT}/app.py", "from roami_okr import project\n")
         self.write(
             f"{AGENT}/storage/database.py", "from ..protocol.message_content import content\n"
         )
@@ -130,12 +129,20 @@ from roami_agent import dispatch
             result.stderr.splitlines(),
             [
                 f"{AGENT}/protocol/models.py:3: roami_agent.protocol cannot import roami_agent.storage",
-                f"{AGENT}/protocol/models.py:5: only roami_agent/app.py may import roami_okr.project",
+                f"{AGENT}/protocol/models.py:5: roami_agent cannot import roami_okr.project",
                 f"{AGENT}/storage/database.py:1: new roami_agent.storage upward import of roami_agent.conversation.message_content",
                 f"{AGENT}/storage/database.py:2: new roami_agent.storage upward import of roami_agent.dispatch",
                 f"{AGENT}/storage/other.py:1: new roami_agent.storage upward import of roami_agent.conversation.message_content",
             ],
         )
+
+    def test_blocks_product_import_in_agent_entrypoint(self):
+        self.write(f"{AGENT}/app.py", "from roami_okr import project\nimport roami_publication\n")
+        result = self.audit()
+        self.assertEqual(result.stderr.splitlines(), [
+            f"{AGENT}/app.py:1: roami_agent cannot import roami_okr",
+            f"{AGENT}/app.py:2: roami_agent cannot import roami_publication",
+        ])
 
     def test_blocks_generic_names_and_mixed_go_stems(self):
         retired_install_log = Path("scripts/install/lib") / "common.sh"

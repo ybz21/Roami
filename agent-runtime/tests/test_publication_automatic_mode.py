@@ -8,10 +8,10 @@ from test_swarm_delegations import delegated_team as delegated_team_fixture
 
 from roami_agent.protocol.errors import DomainError, ModelAdmissionRejected
 from roami_agent.protocol.models import ModelEvent
-from roami_agent.publication import automatic_mode
-from roami_agent.publication.automatic_mode import AutomaticModeReview
 from roami_agent.replies.source_review import SourceReplyReview
 from roami_agent.storage.database import row
+from roami_publication import automatic_mode
+from roami_publication.automatic_mode import AutomaticModeReview
 
 coordination = coordination_fixture
 delegated_team = delegated_team_fixture
@@ -208,7 +208,7 @@ async def test_persisted_mode_survives_main_completion_but_new_human_restriction
 ):
     from test_swarm_delegations import finish
 
-    from roami_agent.publication.automatic_mode import current_mode_proof
+    from roami_publication.automatic_mode import current_mode_proof
 
     runtime, binding, scope, reviewer, _ = await prepared(coordination, True, goal_text)
     proof = await AutomaticModeReview(runtime.db, reviewer).inspect(binding, scope, "x", "12345")
@@ -234,7 +234,7 @@ async def test_persisted_mode_survives_main_completion_but_new_human_restriction
 async def test_another_conversations_human_message_cannot_change_this_projects_mode(
     coordination, goal_text
 ):
-    from roami_agent.publication.automatic_mode import current_mode_proof
+    from roami_publication.automatic_mode import current_mode_proof
 
     runtime, binding, scope, reviewer, _ = await prepared(coordination, True, goal_text)
     proof = await AutomaticModeReview(runtime.db, reviewer).inspect(binding, scope, "x", "12345")

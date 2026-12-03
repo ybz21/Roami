@@ -7,10 +7,10 @@ from test_publication_releases import delegated_team as delegated_team_fixture
 from test_publication_releases import resource_proof, running_release
 
 from roami_agent.protocol.errors import DomainError
-from roami_agent.publication.bilibili_public import BilibiliPublic
-from roami_agent.publication.native_reconciliation import NativeReconciliation
-from roami_agent.publication.native_submission import NativeSubmission
-from roami_agent.publication.post_journal import PostJournal
+from roami_publication.bilibili_public import BilibiliPublic
+from roami_publication.native_reconciliation import NativeReconciliation
+from roami_publication.native_submission import NativeSubmission
+from roami_publication.post_journal import PostJournal
 
 automatic_goal = automatic_goal_fixture
 coordination = coordination_fixture

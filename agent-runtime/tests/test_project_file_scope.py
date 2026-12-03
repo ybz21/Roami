@@ -105,7 +105,7 @@ async def test_scope_changed_during_read_withholds_old_bytes(projects, change):
         elif change == "unbind":
             await runtime.db.call(
                 lambda db: db.execute(
-                    "DELETE FROM project_okr_conversations WHERE conversation_id=?",
+                    "DELETE FROM project_conversations WHERE conversation_id=?",
                     (binding["conversation"],),
                 ),
                 write=True,
@@ -113,7 +113,7 @@ async def test_scope_changed_during_read_withholds_old_bytes(projects, change):
         else:
             await runtime.db.call(
                 lambda db: db.execute(
-                    "UPDATE project_okr_conversations SET project_id='b' WHERE conversation_id=?",
+                    "UPDATE project_conversations SET project_id='b' WHERE conversation_id=?",
                     (binding["conversation"],),
                 ),
                 write=True,
@@ -137,7 +137,7 @@ async def test_binding_change_during_project_lookup_rejected_before_read(project
     async def query(*argv):
         await runtime.db.call(
             lambda db: db.execute(
-                "UPDATE project_okr_conversations SET project_id='b' WHERE conversation_id=?",
+                "UPDATE project_conversations SET project_id='b' WHERE conversation_id=?",
                 (bindings["a"]["conversation"],),
             ),
             write=True,
