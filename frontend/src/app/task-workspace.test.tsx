@@ -284,3 +284,30 @@ it('cleans owned files when a session disappears through another close entry poi
   expect(server.files).toEqual([])
   expect(result.current.workspace.overlay).toBe(false)
 })
+
+it.each([false, true])('keeps a newly opened terminal selected while the roster is stale (phone: %s)', async mobile => {
+  const [year, month, day, hour, minute] = new Date().toISOString().match(/\d+/g)!
+  const [previous, created, other] = [1, 2, 3].map(index => {
+    const id = `${year}-${month}${day}-${hour}${minute}-${String(index).padStart(4, '0')}`
+    return { id, name: id }
+  })
+  let sessions = [previous]
+  const base = mock.api.getMockImplementation()!
+  mock.api.mockImplementation((method, path, body) => path === '/sessions' ? Promise.resolve(sessions) : base(method, path, body))
+  server = { ...server, terms: [previous.id], active: previous.id }
+  const { result } = renderHook(() => useWorkspace(mobile))
+  await waitFor(() => expect(result.current.workspace.active).toBe(previous.id))
+
+  sessions = [...sessions, other]
+  await act(async () => result.current.workspace.openTerm(created.id))
+  await waitFor(() => expect(result.current.directory.sessIds?.byId[other.id]).toBe(other.id))
+  expect(result.current.workspace.active).toBe(created.id)
+  await waitFor(() => expect(server.active).toBe(created.id))
+
+  sessions = [...sessions, created]
+  await act(async () => result.current.directory.refresh())
+  await waitFor(() => expect(result.current.directory.sessIds?.byId[created.id]).toBe(created.id))
+  sessions = [previous, other]
+  await act(async () => result.current.directory.refresh())
+  await waitFor(() => expect(server.active).toBe(previous.id))
+})

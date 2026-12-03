@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -19,8 +20,77 @@ import (
 	"github.com/ybz21/Roami/internal/session/backend"
 	"github.com/ybz21/Roami/internal/session/host"
 	life "github.com/ybz21/Roami/internal/session/lifecycle"
+	"github.com/ybz21/Roami/internal/session/store"
 	"github.com/ybz21/Roami/internal/terminal/tmux"
 )
+
+func TestExitedNativeSessionClose(t *testing.T) {
+	if isolatedSessionLifecycleFixture(t) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	rt := runtime.New()
+	h := New("", rt.DataDir)
+	host := sessionhost.NewHost(sessionhost.Config{HostID: "test-host", LogsDir: t.TempDir()})
+	t.Cleanup(func() { host.Shutdown(context.Background()) })
+	// The close preflight can be the first request after a web server restart.
+	h.NativeBackend = sessionbackend.NewRouter(host.HostID(), map[string]sessionbackend.SessionBackend{host.HostID(): host})
+	ref, err := host.Create(ctx, sessionbackend.CreateSpec{Dir: t.TempDir(), Exe: "/bin/sh", Args: []string{"-c", "exit 0"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for {
+		state, err := host.Observe(ctx, ref.SessionID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if state.Status == sessionbackend.StatusExited {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("session did not exit: %+v", state)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	meta := sessmeta.New(rt.HomeDir)
+	meta.DataDir = rt.DataDir
+	if err := meta.Put(sessmeta.Row{Session: ref.SessionID, Backend: string(ref.Backend), HostInstanceID: ref.HostInstanceID}); err != nil {
+		t.Fatal(err)
+	}
+	router := gin.New()
+	router.GET("/sessions/:name/worktree-status", h.SessionWorktreeStatus)
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, httptest.NewRequest("GET", "/sessions/"+ref.SessionID+"/worktree-status", nil))
+	var status struct {
+		Data struct{ SessionIdentity string } `json:"data"`
+	}
+	identity := nativeSessionIdentity(ref.HostInstanceID, ref.SessionID)
+	if err := json.Unmarshal(response.Body.Bytes(), &status); err != nil || response.Code != http.StatusOK || status.Data.SessionIdentity != identity {
+		t.Fatalf("close preflight: HTTP %d %s", response.Code, response.Body.String())
+	}
+	if live, err := h.resolveSessionIdentity(ctx, ref.SessionID); err != nil || live != "" {
+		t.Fatalf("exited session resolved as live: %q, %v", live, err)
+	}
+	op, err := h.Lifecycle.Accept(lifecycleID(), ref.SessionID, "close-exited-native", "close", life.Intent{Mode: "keep", SessionIdentity: identity})
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker := life.Worker{Store: h.Lifecycle, Steps: h.lifecycleSteps}
+	if err := worker.RunOne(ctx, op.ID); err != nil {
+		t.Fatal(err)
+	}
+	if result, err := h.Lifecycle.Get(op.ID); err != nil || result.State != "succeeded" {
+		t.Fatalf("close operation: %+v, %v", result, err)
+	}
+	if _, err := host.Observe(ctx, ref.SessionID); !errors.Is(err, sessionbackend.ErrSessionNotFound) {
+		t.Fatalf("host retained closed session: %v", err)
+	}
+	if row, ok := meta.Get(ref.SessionID); !ok || row.DiedReason != "killed" {
+		t.Fatalf("close history: %+v", row)
+	}
+}
 
 func TestSessionLifecycleIsolatedE2E(t *testing.T) {
 	if os.Getenv("ROAMI_LIFECYCLE_TEST_CHILD") != "1" {

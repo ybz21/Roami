@@ -161,6 +161,7 @@ func (r *Router) resolve(ctx context.Context, sessionID string) (string, Session
 	r.mu.RUnlock()
 
 	var observeErr error
+	var retainedKey string
 	for _, k := range keys {
 		st, err := backends[k].Observe(ctx, sessionID)
 		if err != nil && !errors.Is(err, ErrSessionNotFound) {
@@ -170,9 +171,16 @@ func (r *Router) resolve(ctx context.Context, sessionID string) (string, Session
 			r.BindSession(sessionID, k)
 			return k, backends[k], nil
 		}
+		if err == nil && st.SessionID == sessionID && st.Backend == BackendNative && st.HostInstanceID != "" {
+			retainedKey = k
+		}
 	}
 	if observeErr != nil {
 		return "", nil, observeErr
+	}
+	if retainedKey != "" {
+		r.BindSession(sessionID, retainedKey)
+		return retainedKey, backends[retainedKey], nil
 	}
 	return "", nil, ErrSessionNotFound
 }

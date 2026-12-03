@@ -85,6 +85,6 @@ export function useSessionDirectory() {
     const { [oldName]: _drop, ...rest } = m.byName
     return { byId: { ...m.byId, [id]: newName }, byName: { ...rest, [newName]: id } }
   })
-  return { sessIds, sessList, nativeSessionsLoaded: native.loaded, sessListLoaded, rename, refresh: () => sessReload.current?.() }
+  return { sessIds, sessList, cliIds, closingNames: overview.closingNames, nativeSessionsLoaded: native.loaded, sessListLoaded, rename, refresh: () => sessReload.current?.() }
 }
 export type SessionDirectory = ReturnType<typeof useSessionDirectory>

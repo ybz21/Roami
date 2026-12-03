@@ -35,7 +35,7 @@ func dormantClosePrefix(name string) string {
 }
 
 func (a *API) resolveCloseSessionIdentity(ctx context.Context, name string) (string, error) {
-	identity, err := a.resolveSessionIdentity(ctx, name)
+	identity, err := a.observeSessionIdentity(ctx, name, true)
 	if err != nil || identity != "" {
 		return identity, err
 	}
@@ -93,8 +93,11 @@ func (a *API) lifecycleInspectClose(ctx context.Context, o life.Operation) (any,
 			}
 		}
 	case isNativeIdentity(o.Intent.SessionIdentity):
-		st, ok := a.nativeSession(ctx, o.ResourceID)
-		if !ok || nativeSessionIdentity(st.HostInstanceID, st.SessionID) != o.Intent.SessionIdentity {
+		identity, err := a.observeSessionIdentity(ctx, o.ResourceID, true)
+		if err != nil {
+			return nil, err
+		}
+		if identity != o.Intent.SessionIdentity {
 			return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_IDENTITY_CHANGED"))
 		}
 	default:
@@ -139,7 +142,7 @@ func (a *API) lifecycleInspectClose(ctx context.Context, o life.Operation) (any,
 }
 
 func (a *API) verifyDormantSessionAbsent(ctx context.Context, name string) error {
-	identity, err := a.resolveSessionIdentity(ctx, name)
+	identity, err := a.observeSessionIdentity(ctx, name, true)
 	if err != nil {
 		return err
 	}
@@ -178,7 +181,8 @@ func (a *API) lifecycleStopNative(ctx context.Context, name, identity string) er
 	}
 	st, err := a.NativeBackend.Observe(ctx, name)
 	if err == nil {
-		if nativeSessionIdentity(st.HostInstanceID, st.SessionID) != identity {
+		if nativeSessionIdentity(st.HostInstanceID, st.SessionID) != identity ||
+			(st.Status != sessionbackend.StatusAlive && st.Status != sessionbackend.StatusExited) {
 			return lifecycleFailure(fmt.Errorf("LIFECYCLE_IDENTITY_CHANGED"))
 		}
 		err = a.NativeBackend.Close(ctx, name)
