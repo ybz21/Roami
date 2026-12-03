@@ -13,7 +13,7 @@ vi.mock('../../../i18n', () => ({ useI18n: () => ({ locale: 'en-US', t: (key: st
 vi.mock('../../cluster/node-url', () => ({ nodeApi: (path: string) => state.node + '/api' + path }))
 class Channel {
  static all: Channel[] = []
- port1 = { close: vi.fn(), start: vi.fn(), postMessage: vi.fn((_value: { datasets: Record<string, unknown>; context: { locale: string; revision: number } }) => {}), onmessage: null as null | ((event: { data: object }) => void) }
+ port1 = { close: vi.fn(), start: vi.fn(), postMessage: vi.fn((_value: { datasets: Record<string, unknown>; context: { locale: string; revision: number; tokens: Record<string, string> } }) => {}), onmessage: null as null | ((event: { data: object }) => void) }
  port2 = { close: vi.fn() }
  constructor() { Channel.all.push(this) }
 }
@@ -43,7 +43,9 @@ it('uses an opaque frame and transfers only declared snapshots without adding da
  const first = channel.port1.postMessage.mock.calls[0][0]
  expect(Object.keys(first.datasets)).toEqual(['users'])
  expect(first.context.locale).toBe('en-US')
+ expect(first.context.tokens).toBeTypeOf('object')
  act(() => channel.port1.onmessage!({ data: { type: 'okr:ready', digest } }))
+ expect(channel.port1.postMessage).toHaveBeenCalledOnce()
  view.rerender(<OkrHtmlDashboard workspace={{ ...workspace, revision: 10 }} active />)
  await waitFor(() => expect(channel.port1.postMessage.mock.calls.slice(-1)[0]?.[0].context.revision).toBe(10))
  expect(state.api).toHaveBeenCalledOnce()
@@ -59,13 +61,17 @@ it('closes the channel when its document navigates again', async () => {
  expect(screen.getByRole('alert')).toBeTruthy()
  expect(screen.queryByTitle('okr.tab.dashboard')).toBeNull()
 })
-it('unmounts hidden documents and releases their channel', async () => {
+it('keeps the frame and its channel while the browser tab is hidden', async () => {
  render(<OkrHtmlDashboard workspace={workspace} active />)
  await open(); const channel = Channel.all[0]
  Object.defineProperty(document, 'hidden', { configurable: true, value: true })
  act(() => document.dispatchEvent(new Event('visibilitychange')))
- expect(channel.port1.close).toHaveBeenCalled()
- expect(screen.queryByTitle('okr.tab.dashboard')).toBeNull()
+ expect(channel.port1.close).not.toHaveBeenCalled()
+ expect(screen.getByTitle('okr.tab.dashboard')).toBeTruthy()
+ Object.defineProperty(document, 'hidden', { configurable: true, value: false })
+ act(() => document.dispatchEvent(new Event('visibilitychange')))
+ expect(screen.getByTitle('okr.tab.dashboard')).toBeTruthy()
+ expect(state.api).toHaveBeenCalledOnce()
 })
 it('ignores late metadata after the node or project changes', async () => {
  let finish!: (value: unknown) => void
@@ -91,12 +97,13 @@ it('fails closed when metadata belongs to a different configuration and keeps re
  await screen.findByTitle('okr.tab.dashboard')
 })
 
-it('releases its frame when the owning page hides even if its dashboard tab stays selected', async () => {
+it('keeps the frame alive when the owning page is deactivated and does not refetch on return', async () => {
  const view = (active: boolean) => <PageActivityProvider active={active}><OkrHtmlDashboard workspace={workspace} active /></PageActivityProvider>
  const rendered = render(view(true)); await open(); const channel = Channel.all[0]
  rendered.rerender(view(false))
- expect(screen.queryByTitle('okr.tab.dashboard')).toBeNull()
- expect(channel.port1.close).toHaveBeenCalled()
- rendered.rerender(view(true)); await open()
- expect(state.api).toHaveBeenCalledTimes(2)
+ expect(screen.getByTitle('okr.tab.dashboard')).toBeTruthy()
+ expect(channel.port1.close).not.toHaveBeenCalled()
+ rendered.rerender(view(true))
+ expect(screen.getByTitle('okr.tab.dashboard')).toBeTruthy()
+ expect(state.api).toHaveBeenCalledOnce()
 })

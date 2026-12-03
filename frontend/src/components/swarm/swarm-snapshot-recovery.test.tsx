@@ -3,11 +3,11 @@ import { act, cleanup, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { useSwarmSnapshot } from './useSwarmSnapshot'
 
-const test = vi.hoisted(() => ({ api: vi.fn(), stream: vi.fn() }))
-vi.mock('../../api', () => ({ api: (...args: unknown[]) => test.api(...args), openEventStream: (...args: unknown[]) => test.stream(...args), agentEvents: vi.fn() }))
+const test = vi.hoisted(() => ({ api: vi.fn(), stream: vi.fn(), events: vi.fn() }))
+vi.mock('../../api', () => ({ api: (...args: unknown[]) => test.api(...args), openEventStream: (...args: unknown[]) => test.stream(...args), agentEvents: (...args: unknown[]) => test.events(...args) }))
 vi.mock('../cluster/node-url', () => ({ nodeApi: (path: string) => path }))
 const id = 'sw-' + 'a'.repeat(32)
-beforeEach(() => { test.api.mockReset(); test.stream.mockReset(); Object.defineProperty(document, 'hidden', { configurable: true, value: false }); vi.useFakeTimers() })
+beforeEach(() => { test.api.mockReset(); test.stream.mockReset(); test.events.mockReset(); test.events.mockImplementation(async function* () {}); Object.defineProperty(document, 'hidden', { configurable: true, value: false }); vi.useFakeTimers() })
 afterEach(() => { cleanup(); vi.useRealTimers() })
 it('does not query or reconnect a legacy team name', async () => {
   const { result } = renderHook(() => useSwarmSnapshot('old-team-name'))
@@ -48,9 +48,48 @@ it('clears a previously loaded team when foreground reconnect finds it removed',
   await act(async () => { await vi.advanceTimersByTimeAsync(0) })
   expect(result.current.data?.id).toBe(id)
   await act(async () => { Object.defineProperty(document, 'hidden', { configurable: true, value: true }); document.dispatchEvent(new Event('visibilitychange')) })
-  test.api.mockRejectedValueOnce(Object.assign(new Error('SWARM_NOT_FOUND'), { status: 404 }))
-  await act(async () => { Object.defineProperty(document, 'hidden', { configurable: true, value: false }); document.dispatchEvent(new Event('visibilitychange')); await vi.advanceTimersByTimeAsync(60000) })
+  test.stream.mockRejectedValueOnce(Object.assign(new Error('SWARM_NOT_FOUND'), { status: 404 }))
+  await act(async () => { Object.defineProperty(document, 'hidden', { configurable: true, value: false }); document.dispatchEvent(new Event('visibilitychange')); await vi.advanceTimersByTimeAsync(0) })
   expect(result.current.missing).toBe(true)
   expect(result.current.data).toBeNull()
-  expect(test.api).toHaveBeenCalledTimes(2)
+  expect(test.api).toHaveBeenCalledTimes(1)
+})
+
+it('keeps the loaded team across tab switches and resumes from its sequence', async () => {
+  test.api.mockResolvedValueOnce({ data: { id, sequence: 5, name: 'Retained team' } })
+  const streams: string[] = []
+  test.stream.mockImplementation(async (path: string) => {
+    streams.push(path)
+    return new Promise(() => {})
+  })
+  const { result } = renderHook(() => useSwarmSnapshot(id))
+  await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+  expect(result.current.data?.name).toBe('Retained team')
+  await act(async () => { Object.defineProperty(document, 'hidden', { configurable: true, value: true }); document.dispatchEvent(new Event('visibilitychange')) })
+  await act(async () => { Object.defineProperty(document, 'hidden', { configurable: true, value: false }); document.dispatchEvent(new Event('visibilitychange')); await vi.advanceTimersByTimeAsync(0) })
+  expect(result.current.data?.name).toBe('Retained team')
+  expect(test.api).toHaveBeenCalledTimes(1)
+  expect(streams[1]).toContain('after=5')
+})
+
+it('reconnects a quiet idle stream without reporting an error', async () => {
+  test.api.mockResolvedValueOnce({ data: { id, sequence: 1, name: 'Idle team' } })
+  test.stream.mockResolvedValue(new Response(new ReadableStream({ start(controller) { controller.close() } })))
+  const { result } = renderHook(() => useSwarmSnapshot(id))
+  await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+  expect(result.current.error).toBe(false)
+  expect(test.stream).toHaveBeenCalledTimes(1)
+  await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+  expect(test.stream).toHaveBeenCalledTimes(2)
+  expect(result.current.error).toBe(false)
+})
+
+it('stops retrying an unauthorized stream', async () => {
+  test.api.mockResolvedValueOnce({ data: { id, sequence: 1, name: 'Auth team' } })
+  test.stream.mockRejectedValueOnce(Object.assign(new Error('UNAUTHORIZED'), { status: 401 }))
+  const { result } = renderHook(() => useSwarmSnapshot(id))
+  await act(async () => { await vi.advanceTimersByTimeAsync(60000) })
+  expect(test.stream).toHaveBeenCalledTimes(1)
+  expect(result.current.error).toBe(false)
+  expect(result.current.data?.name).toBe('Auth team')
 })

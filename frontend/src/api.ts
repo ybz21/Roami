@@ -29,7 +29,7 @@ export async function api(method: string, path: string, body?: any, opts?: { sig
 async function readApiResponse(r: Response): Promise<any> {
   if (r.status === 401) {
     onUnauth()
-    throw new Error('UNAUTHORIZED')
+    throw Object.assign(new Error('UNAUTHORIZED'), { status: 401 })
   }
   const ct = r.headers.get('content-type') || ''
   const data = ct.includes('json') ? await r.json() : await r.text()
@@ -136,11 +136,12 @@ export async function transcribe(audio: Blob): Promise<string> {
 
 export async function openEventStream(path: string, signal: AbortSignal): Promise<Response> {
   const response = await fetch(nodeApi(path), { signal, cache: 'no-store', headers: { Accept: 'text/event-stream' } })
-  if (response.status === 401) { onUnauth(); throw new Error('UNAUTHORIZED') }
+  if (response.status === 401) { onUnauth(); throw Object.assign(new Error('UNAUTHORIZED'), { status: 401 }) }
   if (!response.ok) {
     const body = await response.json().catch(() => null)
-    const error = new Error(body?.error?.code || 'HTTP ' + response.status) as Error & { apiError?: Record<string, unknown> }
+    const error = new Error(body?.error?.code || 'HTTP ' + response.status) as Error & { apiError?: Record<string, unknown>; status?: number }
     error.apiError = body?.error
+    error.status = response.status
     throw error
   }
   return response

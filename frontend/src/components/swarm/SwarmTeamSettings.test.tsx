@@ -1,17 +1,17 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { ButtonHTMLAttributes, InputHTMLAttributes } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import SwarmTeamSettings from './SwarmTeamSettings'
 import type { SwarmSnapshot } from './swarm-protocol'
 
-const test = vi.hoisted(() => ({ api: vi.fn(), refresh: vi.fn() }))
+const test = vi.hoisted(() => ({ api: vi.fn(), refresh: vi.fn(), pending: null as { state: string; model: string } | null }))
 vi.mock('../../i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 vi.mock('../../api', () => ({ api: test.api }))
 vi.mock('../cluster/node-url', () => ({ currentNodeId: () => null, useCurrentNodeId: () => null }))
 vi.mock('../agent/workspace/useAgentData', () => ({ useAgentData: (path: string) => ({
   value: path.endsWith('/execution')
-    ? { projectId: 'project', conversationId: 'main', model: 'free', executor: 'claude', generation: 7 }
+    ? { projectId: 'project', conversationId: 'main', model: 'free', executor: 'claude', generation: 7, modelSelection: test.pending }
     : { models: ['free', 'vision'].map(id => ({ id, name: id, configured: true, enabled: true, pricing: 'confirmed-free' })) },
   refresh: test.refresh,
 }) }))
@@ -32,7 +32,7 @@ const swarm: SwarmSnapshot = {
 const waiting = { retryAtMs: 1796003092000 }
 const mainPicker = () => screen.getByRole<HTMLSelectElement>('combobox', { name: 'swarm.conversation.main' })
 const reviewPicker = () => screen.getByRole<HTMLSelectElement>('combobox', { name: 'swarm.settings.review' })
-afterEach(() => { cleanup(); vi.clearAllMocks() })
+afterEach(() => { cleanup(); vi.clearAllMocks(); test.pending = null })
 
 it('changes the original Main model during a confirmed route wait', async () => {
   test.api.mockResolvedValueOnce({ data: { state: 'applied' } })
@@ -75,4 +75,46 @@ it.each([
     expect(button.disabled).toBe(true)
   }
   expect(test.api).not.toHaveBeenCalled()
+})
+
+it('re-enables a pending switch, shows the failure reason and stops reposting', async () => {
+  vi.useFakeTimers()
+  test.api.mockResolvedValueOnce({ data: { state: 'pending' } })
+  test.api.mockRejectedValueOnce(Object.assign(new Error('Conflict'), { status: 409, apiError: { message: 'Session moved' } }))
+  render(<SwarmTeamSettings data={{ ...swarm, mainState: 'queued', mainModelWait: waiting }} members={[]} refresh={test.refresh} />)
+  fireEvent.change(mainPicker(), { target: { value: 'vision' } })
+  fireEvent.click(screen.getAllByRole('button', { name: 'swarm.settings.apply' })[0]!)
+  await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+  expect(mainPicker().disabled).toBe(false)
+  expect(screen.getByRole('alert').textContent).toContain('Session moved')
+  await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
+  expect(test.api).toHaveBeenCalledTimes(2)
+  vi.useRealTimers()
+})
+
+it('keeps a host-pending switch locked with a reason and reconciles manually', async () => {
+  vi.useFakeTimers()
+  let rejectCheck!: (error: unknown) => void
+  test.api.mockResolvedValueOnce({ data: { state: 'pending' } })
+  test.api.mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectCheck = reject }))
+  const view = render(<SwarmTeamSettings data={{ ...swarm, mainState: 'queued', mainModelWait: waiting }} members={[]} refresh={test.refresh} />)
+  fireEvent.change(mainPicker(), { target: { value: 'vision' } })
+  fireEvent.click(screen.getAllByRole('button', { name: 'swarm.settings.apply' })[0]!)
+  await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+  test.pending = { state: 'pending', model: 'vision' }
+  view.rerender(<SwarmTeamSettings data={{ ...swarm, mainState: 'queued', mainModelWait: waiting }} members={[]} refresh={test.refresh} />)
+  await act(async () => { rejectCheck(Object.assign(new Error('Conflict'), { status: 409, apiError: { message: 'Session moved' } })); await Promise.resolve() })
+  expect(mainPicker().disabled).toBe(true)
+  expect(screen.getByRole('alert').textContent).toContain('Session moved')
+  expect(screen.getByRole('button', { name: 'agent.retry' })).toBeTruthy()
+  await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
+  expect(test.api).toHaveBeenCalledTimes(2)
+  test.pending = null
+  test.api.mockResolvedValueOnce({ data: { state: 'applied' } })
+  view.rerender(<SwarmTeamSettings data={{ ...swarm, mainState: 'queued', mainModelWait: waiting }} members={[]} refresh={test.refresh} />)
+  await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+  expect(test.api).toHaveBeenCalledTimes(3)
+  expect(mainPicker().disabled).toBe(false)
+  expect(screen.queryByRole('alert')).toBeNull()
+  vi.useRealTimers()
 })

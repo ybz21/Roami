@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { App, Button, Checkbox, Input, Select } from 'antd'
 import { api } from '../../api'
 import { AgentLogo } from '../../icons'
@@ -30,6 +30,10 @@ const logoOptions: SwarmLogo[] = ['initial', 'broadcast', 'target', 'swarm']
 type ModelSelection = { state?: string }
 type CheckModel = () => Promise<ModelSelection | undefined>
 type ApplyModel = (model: string, allowMetered: boolean) => Promise<CheckModel | undefined>
+const failureReason = (cause: unknown) => {
+  const error = cause as Error & { status?: number; apiError?: { message?: string; code?: string } }
+  return error.apiError?.message || error.apiError?.code || (error.status ? 'HTTP ' + error.status : error.message)
+}
 
 export default function SwarmTeamSettings({ data, members, refresh }: {
   data: SwarmSnapshot
@@ -158,18 +162,52 @@ function TeamModelRow({ label, model, models, includeMetered, enabled, readOnly,
   const [sent, setSent] = useState<{ model: string; check: CheckModel }>()
   const [saving, setSaving] = useState(false)
   const [failed, setFailed] = useState(false)
+  const [failure, setFailure] = useState('')
+  const [paused, setPaused] = useState(false)
+  const [checking, setChecking] = useState(false)
   const selected = models.find(entry => entry.id === choice)
+  const pendingRef = useRef(pending); pendingRef.current = pending
+  const lastPending = useRef(pending)
+  useEffect(() => {
+    if (lastPending.current && !pending) {
+      // Host no longer holds the switch: resume the check so a retained sent can settle.
+      setPaused(false)
+      if (!sent) { setFailed(false); setFailure('') }
+    }
+    lastPending.current = pending
+  }, [pending, sent])
   const awaiting = Boolean(pending || sent)
   usePageEffect(() => {
-    if (!sent) return
+    if (!sent || paused) return
     const check = pollWhileVisible(async signal => {
-      const result = await sent.check()
-      if (signal.aborted || result?.state === 'pending') return
-      setSent(undefined)
-      setFailed(result?.state !== 'applied')
+      try {
+        const result = await sent.check()
+        if (signal.aborted || result?.state === 'pending') return
+        setSent(undefined)
+        setFailed(result?.state !== 'applied')
+        setFailure(result?.state === 'applied' ? '' : result?.state || 'MODEL_SELECTION_REJECTED')
+      } catch (cause) {
+        if (signal.aborted) return
+        setFailed(true)
+        setFailure(failureReason(cause))
+        // Keep the row locked only while the host may still hold this pending switch.
+        if (pendingRef.current) setPaused(true); else setSent(undefined)
+      }
     }, 2000)
     return check.stop
-  }, [sent])
+  }, [sent, paused])
+  const retry = async () => {
+    if (!sent || checking) return
+    setChecking(true); setFailed(false); setFailure('')
+    try {
+      const result = await sent.check()
+      if (result?.state === 'pending') { setPaused(false); return }
+      setSent(undefined); setPaused(false)
+      setFailed(result?.state !== 'applied')
+      setFailure(result?.state === 'applied' ? '' : result?.state || 'MODEL_SELECTION_REJECTED')
+    } catch (cause) { setFailed(true); setFailure(failureReason(cause)) }
+    finally { setChecking(false) }
+  }
   const options = models.filter(entry => includeMetered || freeGatewayModel(entry) || entry.id === model)
     .map(entry => ({ value: entry.id, label: entry.name, disabled: !includeMetered && !freeGatewayModel(entry) }))
   if (model && !options.some(entry => entry.value === model)) options.unshift({ value: model, label: model, disabled: true })
@@ -177,11 +215,12 @@ function TeamModelRow({ label, model, models, includeMetered, enabled, readOnly,
     if (!choice) return
     setSaving(true)
     setFailed(false)
+    setFailure('')
     try {
       const check = await onApply(choice, allowMetered)
       if (check) setSent({ model: choice, check })
       setChoice(undefined)
-    } catch { setFailed(true) }
+    } catch (cause) { setFailed(true); setFailure(failureReason(cause)) }
     finally { setSaving(false) }
   }
   const commit = () => {
@@ -200,6 +239,8 @@ function TeamModelRow({ label, model, models, includeMetered, enabled, readOnly,
     </label>
     <Button onClick={commit} loading={saving}
       disabled={!enabled || awaiting || !selected || choice === model || (!includeMetered && !freeGatewayModel(selected))}>{t('swarm.settings.apply')}</Button>
-    {(awaiting || failed) && <small role={failed ? 'alert' : 'status'}>{t(failed ? 'swarm.settings.modelFailed' : 'swarm.settings.modelPending')}</small>}
+    {(awaiting || failed) && <small role={failed ? 'alert' : 'status'}>{failed
+      ? <>{t('swarm.settings.modelFailed')}{failure ? ` · ${failure}` : ''}{sent && <button type="button" className="tt-act" disabled={checking} onClick={() => void retry()}>{t('agent.retry')}</button>}</>
+      : t('swarm.settings.modelPending')}</small>}
   </div>
 }

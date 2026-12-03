@@ -97,14 +97,9 @@ function AppRouteContent({ foreground, routing, isMobile, hasDock, active, proje
     const query = getHashParams().toString()
     location.replace('#/' + projectSwarmPath(linkedProject) + (query ? '?' + query : ''))
   }, [foreground, linkedProject])
-  let swarmPage = <Swarm openTerm={openTerm} initialSwarm={swarmSub || undefined} onNav={(n) => {
+  const swarmPage = <Swarm openTerm={openTerm} initialSwarm={swarmSub || undefined} onNav={(n) => {
     location.hash = n ? '#/swarm/' + encodeURIComponent(n) : '#/swarm'
   }} />
-  if (swarmSub && (projectSwarms === null || linkedProject)) {
-    swarmPage = projectDirectory?.projectSwarmsError
-      ? <div className="tt-data-error" role="alert">{t('okr.swarmLoadFailed')} <button type="button" className="tt-act" onClick={projectDirectory.retry}>{t('agent.retry')}</button></div>
-      : <Spin />
-  }
   const mobileSessions = (
     <MobileSessions initialProjectKey={projectSub || undefined} projectSwarms={projectSwarms} managedSwarmSessions={managedSwarmSessions} onOpen={(n) => openTerm(n)} openProject={mobileProject} searchNonce={mobileSearchNonce}
       onNewTask={actions.newTask}

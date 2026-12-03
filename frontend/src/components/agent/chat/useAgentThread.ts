@@ -30,9 +30,18 @@ export function useAgentThread(cid: string, branch = '', node: string | null = n
     let timer: ReturnType<typeof setTimeout> | undefined, retryTimer: ReturnType<typeof setTimeout> | undefined
     let loading = false, again = false, loadingOlder = false, olderFailed = false
     let olderAbort: AbortController | undefined, streamAbort: AbortController | undefined
+    let connecting = false, failures = 0, streamEpoch = 0, reconnectAfterSnapshot = false, foregroundRefresh = false
     const visibility = () => {
-      if (document.hidden) { olderAbort?.abort(); return }
-      invalidateAgentData(scope); schedule()
+      if (document.hidden) {
+        reconnectAfterSnapshot = false
+        foregroundRefresh = false
+        clearTimeout(retryTimer); retryTimer = undefined
+        olderAbort?.abort(); streamAbort?.abort()
+        return
+      }
+      foregroundRefresh = true
+      invalidateAgentData(scope); schedule(true)
+      clearTimeout(retryTimer); retryTimer = undefined
       streamAbort?.abort()
     }
     document.addEventListener('visibilitychange', visibility)
@@ -65,9 +74,14 @@ export function useAgentThread(cid: string, branch = '', node: string | null = n
         if (again && !stopped) { again = false; schedule() }
       }
     }
-    const schedule = () => {
+    const schedule = (thenConnect = false) => {
+      if (thenConnect) reconnectAfterSnapshot = true
       if (timer) return
-      timer = setTimeout(() => { timer = undefined; void snapshot().catch(() => {}) }, 60)
+      timer = setTimeout(async () => {
+        timer = undefined
+        await snapshot().catch(() => {})
+        if (reconnectAfterSnapshot && !stopped && !document.hidden) { reconnectAfterSnapshot = false; void connect(true) }
+      }, 60)
     }
     refreshRef.current = () => { invalidateAgentData(scope); schedule() }
     removeRef.current = (messageId: string) => {
@@ -122,16 +136,25 @@ export function useAgentThread(cid: string, branch = '', node: string | null = n
       } catch { if (!stopped && !abort.signal.aborted && !document.hidden) olderFailed = true }
       finally { clearTimeout(timeout); abort.signal.removeEventListener('abort', cancel); if (olderAbort === controller) olderAbort = undefined; loadingOlder = false; if (!stopped) publish() }
     }
-    const connect = async () => {
+    const connect = async (force = false) => {
+      if (stopped || document.hidden || (connecting && !force)) return
+      clearTimeout(retryTimer); retryTimer = undefined
+      // A forced foreground reconnect replaces the current stream; never leave its controller alive.
+      streamAbort?.abort()
+      foregroundRefresh = false
+      const epoch = ++streamEpoch
+      connecting = true
       const controller = new AbortController()
       streamAbort = controller
       const cancel = () => controller.abort()
       abort.signal.addEventListener('abort', cancel, { once: true })
+      let failed = false, fatal = false
       try {
         if (!view) await snapshot(5000)
-        if (stopped || !view) return
+        if (stopped || document.hidden || !view) return
         const response = await openEventStream(path + '/events?after=' + view.snapshotCursor + '&summaries=true', controller.signal)
-        connected = true; publish()
+        if (stopped || controller.signal.aborted) return
+        connected = true; failures = 0; publish()
         void snapshot(5000).catch(() => {})
         for await (const event of agentEvents(response)) {
           if (stopped || !view) break
@@ -146,15 +169,24 @@ export function useAgentThread(cid: string, branch = '', node: string | null = n
           }
           if (projected.reload) schedule()
         }
-      } catch {
-        if (!stopped) setState({ scope, view, loading: false, connected: false, failed: true })
+      } catch (cause) {
+        if (epoch !== streamEpoch) return
+        const status = (cause as { status?: number }).status
+        fatal = status === 401 || status === 404 || (cause as Error)?.message === 'UNAUTHORIZED'
+        failed = !fatal && !stopped && !document.hidden && !controller.signal.aborted
+        if (!stopped && fatal) setState({ scope, view, loading: false, connected: false, failed: true })
       } finally {
         abort.signal.removeEventListener('abort', cancel)
         if (streamAbort === controller) streamAbort = undefined
+        if (epoch !== streamEpoch) return
+        connecting = false
         connected = false
-        if (!stopped) {
-          setState({ scope, view, loading: false, connected: false, failed: true })
-          retryTimer = setTimeout(() => { void connect() }, 2000)
+        if (!stopped && !document.hidden && !fatal && !foregroundRefresh) {
+          failures = failed ? failures + 1 : 0
+          if (failed) setState({ scope, view, loading: false, connected: false, failed: true })
+          else publish()
+          // A quiet EOF is an idle server, not an error: reconnect without turning the thread red.
+          retryTimer = setTimeout(() => { retryTimer = undefined; void connect() }, failed ? Math.min(30000, 1000 * 2 ** (failures - 1)) : 1000)
         }
       }
     }
