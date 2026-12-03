@@ -11,7 +11,7 @@ export function useSessionDirectory() {
   const [cliIds, setSessIds] = useState<{ byId: Record<string, string>; byName: Record<string, string> } | null>(null)
   const native = useNativeSessionList()
   const overview = useSessionOverview()
-  const [cliSessions, setSessList] = useState<{ name: string; label?: string; lastActivity?: number; agent?: AgentKind; parent?: string; projectKey?: string; cwd?: string }[]>([])
+  const [cliSessions, setSessList] = useState<{ name: string; label?: string; lastActivity?: number; agent?: AgentKind; parent?: string; projectKey?: string; cwd?: string; state?: string }[]>([])
   const [sessListLoaded, setSessListLoaded] = useState(false)
   const sessReload = useRef<(() => void) | null>(null)
   useEffect(() => {
@@ -28,20 +28,20 @@ export function useSessionDirectory() {
         if (stop) return
         const byId: Record<string, string> = {}
         const byName: Record<string, string> = {}
-        const names: { name: string; label?: string; lastActivity?: number; agent?: AgentKind; parent?: string; projectKey?: string; cwd?: string }[] = []
+        const names: typeof cliSessions = []
         for (const s of Array.isArray(list) ? list : []) {
           if (s?.name && isInfraSession(s.name)) continue
           if (s?.id && s?.name) { byId[s.id] = s.name; byName[s.name] = s.id }
           if (s?.name) names.push({
             name: s.name, label: s.label || undefined, lastActivity: Number(s.last_activity) || undefined,
             agent: isAgentKind(s.agent) ? s.agent : undefined, parent: s.parent || undefined,
-            projectKey: s.project_id || undefined, cwd: s.dir || undefined,
+            projectKey: s.project_id || undefined, cwd: s.dir || undefined, state: s.state || undefined,
           })
         }
         const ids = Object.keys(byId)
         setSessIds(current => current && ids.length === Object.keys(current.byId).length && ids.every(id => current.byId[id] === byId[id]) ? current : { byId, byName })
         setSessListLoaded(true)
-        setSessList((cur) => (cur.length === names.length && cur.every((x, i) => x.name === names[i].name && x.label === names[i].label && x.lastActivity === names[i].lastActivity && x.agent === names[i].agent && x.parent === names[i].parent && x.projectKey === names[i].projectKey && x.cwd === names[i].cwd) ? cur : names))
+        setSessList((cur) => (cur.length === names.length && cur.every((x, i) => x.name === names[i].name && x.label === names[i].label && x.lastActivity === names[i].lastActivity && x.agent === names[i].agent && x.parent === names[i].parent && x.projectKey === names[i].projectKey && x.cwd === names[i].cwd && x.state === names[i].state) ? cur : names))
       }).catch(() => { if (!stop) setSessIds((m) => m || { byId: {}, byName: {} }) }) // 拉不到也要放行还原，别把标签卡在空白
         .finally(() => {
           inFlight = null
