@@ -211,6 +211,10 @@ class ProjectSwarmMemory:
 
     @staticmethod
     async def write(swarms, owner, sid, spec):
+        spec = dict(spec)
+        turn = spec.pop("toolTurnId", None)
+        if turn and not spec.get("operationKey"):
+            spec.update(mode="append", operationKey="memory:" + turn)
         workspace = await project_context(swarms, owner, sid, memory=spec)
         if workspace is not None:
             result = from_project(workspace)

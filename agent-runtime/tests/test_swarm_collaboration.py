@@ -1043,7 +1043,7 @@ async def test_memory_tools_are_bound_to_main_or_own_member(collaboration):
 
     register_swarm_tools(Registry(), swarms)
     args = {"swarmId": created["id"]}
-    own = {"owner": "alice", "conversation": created["mainConversationId"]}
+    own = {"owner": "alice", "conversation": created["mainConversationId"], "turnId": "main-turn"}
     memory = await tools["swarm_memory_read"].handler(args, own)
     with pytest.raises(DomainError, match="SWARM_MAIN_REQUIRED"):
         await tools["swarm_memory_write"].handler(

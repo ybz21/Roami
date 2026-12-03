@@ -186,7 +186,7 @@ class SwarmCoordinationPolicy:
                 db, value, args.get("id")
             ):
                 raise DomainError("SWARM_COORDINATION_SCOPE_CONFLICT", 403)
-        if name == "swarm_project_update" and args.get("operation") not in {"record", "review"}:
+        if name == "swarm_project_update" and args.get("operation") != "record":
             raise DomainError("SWARM_COORDINATION_OPERATION_UNAVAILABLE", 403)
         if name == "swarm_post":
             kind = args.get("kind") or "progress"

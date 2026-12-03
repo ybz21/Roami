@@ -3,6 +3,7 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+from swarm_socket_fixtures import host_transport
 from test_swarm_provider_generations import prepared, setup_generation
 
 from roami_agent.app import create_app
@@ -148,7 +149,7 @@ async def test_original_member_and_task_survive_a_model_change(
     )
     path = f"/v1/swarms/{group['id']}/members/{member['id']}/model"
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=create_app(runtime)),
+        transport=host_transport(create_app, runtime),
         base_url="http://agent",
         headers={"X-Roami-Owner": "alice"},
     ) as client:

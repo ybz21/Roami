@@ -57,7 +57,7 @@ func TestProxyIdentityStreamingAndPath(t *testing.T) {
 	released := make(chan struct{})
 	finished := make(chan struct{})
 	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/conversations/c1/events" || r.Header.Get("X-Roami-Owner") != "local" || r.Header.Get("Cookie") != "" || r.Header.Get("Authorization") != "" {
+		if r.URL.Path != "/v1/conversations/c1/events" || r.Header.Get("X-Roami-Owner") != "local" || r.Header.Get("Cookie") != "" || r.Header.Get("Authorization") != "" || r.Header.Get("X-Roami-Member-Credential") != "" {
 			t.Errorf("invalid forwarded request: %s owner=%s", r.URL.Path, r.Header.Get("X-Roami-Owner"))
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -91,6 +91,7 @@ func TestProxyIdentityStreamingAndPath(t *testing.T) {
 	req.Header.Set("X-Roami-Owner", "spoofed")
 	req.Header.Set("Cookie", "private-cookie")
 	req.Header.Set("Authorization", "private-auth")
+	req.Header.Set("X-Roami-Member-Credential", "browser-supplied")
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)

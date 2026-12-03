@@ -65,7 +65,7 @@ async def test_directory_and_help_show_only_scoped_commands_and_argument_choices
         and "capability_install" not in body
     )
     for name, field, expected in [
-        ("swarm_project_update", "operation", ["record", "review"]),
+        ("swarm_project_update", "operation", ["record"]),
         ("swarm_post", "kind", ["progress", "question", "reply"]),
     ]:
         value = await runtime.tools.invoke(call("tool_list", {"query": name}), "main", binding)

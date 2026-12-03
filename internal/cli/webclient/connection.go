@@ -30,6 +30,14 @@ type savedCookie struct {
 }
 
 func Connect(server string) (*Connection, error) {
+	return connect(server, true)
+}
+
+func ConnectFresh(server string) (*Connection, error) {
+	return connect(server, false)
+}
+
+func connect(server string, loadSavedLogin bool) (*Connection, error) {
 	if server == "" {
 		server = os.Getenv("ROAMI_SERVER")
 	}
@@ -73,9 +81,11 @@ func Connect(server string) (*Connection, error) {
 	client := &http.Client{Timeout: 30 * time.Second, Jar: jar, Transport: transport, CheckRedirect: StopAtRedirect}
 	path := filepath.Join(config.Home(), "credentials", url.QueryEscape(origin)+".json")
 	var saved savedCookie
-	if b, e := os.ReadFile(path); e == nil {
-		if json.Unmarshal(b, &saved) == nil && saved.Origin == origin {
-			jar.SetCookies(u, saved.Cookies)
+	if loadSavedLogin {
+		if b, e := os.ReadFile(path); e == nil {
+			if json.Unmarshal(b, &saved) == nil && saved.Origin == origin {
+				jar.SetCookies(u, saved.Cookies)
+			}
 		}
 	}
 	return &Connection{Client: client, Origin: origin, credentials: path}, nil

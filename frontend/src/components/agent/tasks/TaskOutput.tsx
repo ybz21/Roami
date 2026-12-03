@@ -11,12 +11,9 @@ export function taskOutputArtifact(href: string, artifacts: TaskArtifact[], runI
   return artifacts.find(item => (!runId || !item.metadata?.runId || item.metadata.runId === runId) && (item.metadata?.sourcePath === href || item.metadata?.reportedAliases?.includes(href)))
 }
 
-export function taskOutputHref(href: string, artifacts: TaskArtifact[], runId?: string): string {
+export function taskOutputHref(href: string, artifacts: TaskArtifact[], runId?: string): string | undefined {
   const output = taskOutputArtifact(href, artifacts, runId)
   if (output) return nodeApi('/agent/artifacts/' + encodeURIComponent(output.id) + '/content')
-  if (href.startsWith('/api/')) return nodeApi(href.slice(4))
-  if (href.startsWith('/') && !href.startsWith('//')) return nodeApi('/file/raw?path=' + encodeURIComponent(href))
-  return href
 }
 
 function TaskResultBody({ attempt, artifacts, onPreview }: { attempt: TaskAttempt; artifacts: TaskArtifact[]; onPreview?: (id: string) => void }) {
@@ -32,7 +29,7 @@ function TaskResultBody({ attempt, artifacts, onPreview }: { attempt: TaskAttemp
     {attempt.startedMs && <small className="agent-muted">{t('agent.task.startedAt', { time: new Date(attempt.startedMs).toLocaleString(locale) })}</small>}
     {attempt.finishedMs && <small className="agent-muted">{t('agent.task.finishedAt', { time: new Date(attempt.finishedMs).toLocaleString(locale) })}</small>}
     {attempt.result?.outcomeKnown === false && <p className="agent-task-note" role="status">{t('agent.task.outcomeUnknown')}</p>}
-    {code && <div className="agent-task-report"><Markdown resolveHref={href => taskOutputHref(href, artifacts, attempt.id)} onLinkClick={(href, event) => {
+    {code && <div className="agent-task-report"><Markdown restricted resolveArtifact={href => taskOutputHref(href, artifacts, attempt.id)} onLinkClick={(href, event) => {
       const artifact = taskOutputArtifact(href, artifacts, attempt.id)
       if (artifact && onPreview && canPreviewArtifact(artifact)) { event.preventDefault(); onPreview(artifact.id) }
     }}>{code}</Markdown></div>}
@@ -67,7 +64,7 @@ export function TaskArtifactPreview({ artifact, contentUrl, fullHeight = false }
   if (image) return <img className="agent-task-preview" src={url} alt={artifact.name} onError={() => setFailed(true)} />
   if (text === null) return <div className="task-artifact-preview-state" role="status">{t('common.loading')}</div>
   if (artifact.mimeType === 'text/html') return <iframe className="agent-task-frame" sandbox="" title={artifact.name} srcDoc={'<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src data:; base-uri \'none\'; form-action \'none\'">' + text} />
-  return <div className="agent-task-document">{artifact.name.toLowerCase().endsWith('.md') ? <Markdown resolveHref={(href, kind) => kind === 'link' && /^https?:\/\//i.test(href) ? href : '#'}>{text}</Markdown> : <pre>{text}</pre>}</div>
+  return <div className="agent-task-document">{artifact.name.toLowerCase().endsWith('.md') ? <Markdown restricted>{text}</Markdown> : <pre>{text}</pre>}</div>
 }
 
 export const canPreviewArtifact = (artifact: TaskArtifact) => {

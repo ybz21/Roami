@@ -100,7 +100,7 @@ func TestAgentRoutesUseExistingAuthAndDoNotExposeLocalCallbacks(t *testing.T) {
 	if recorder.Code != http.StatusNotFound {
 		t.Errorf("private route mounted publicly: %d", recorder.Code)
 	}
-	for _, path := range []string{"member-posts", "member-inbox"} {
+	for _, path := range []string{"member-posts", "member-inbox", "member-credential"} {
 		recorder = httptest.NewRecorder()
 		router.ServeHTTP(recorder, httptest.NewRequest("POST", "/api/agent/swarms/probe/"+path, nil))
 		if recorder.Code != http.StatusNotFound {

@@ -8,6 +8,7 @@ from roami_agent.storage.okr_facade import owned, row
 from roami_agent.tools.process import execute
 
 PROJECT_CONTEXT_VIEW = {"type": "string", "enum": ["full", "revision"]}
+PROJECT_UPDATE_OPERATIONS = ("save", "collect", "record", "sync")
 
 
 def workspace_revision(workspace, project):
@@ -77,7 +78,7 @@ async def confirmed_swarm_roster(settings, pid):
     return roster
 
 
-async def bound_project(database, binding):
+async def bound_project(database, binding, *, require_coordinator=False):
     if binding.get("taskId") or binding.get("executionRunId") or binding.get("role") == "worker":
         raise DomainError("PROJECT_OKR_MAIN_REQUIRED", 403)
 
@@ -90,6 +91,14 @@ async def bound_project(database, binding):
         )
         if not value:
             raise DomainError("PROJECT_OKR_CONTEXT_REQUIRED", 403)
+        if require_coordinator:
+            canonical = row(
+                db,
+                "SELECT conversation_id FROM project_mains WHERE owner_id=? AND project_id=?",
+                (binding["owner"], value["project_id"]),
+            )
+            if canonical is None or canonical["conversation_id"] != binding["conversation"]:
+                raise DomainError("PROJECT_OKR_MAIN_CONFLICT", 403)
         expected = binding.get("coordinationProjectId")
         if expected is not None and value["project_id"] != expected:
             raise DomainError("SWARM_COORDINATION_SCOPE_CONFLICT", 403)

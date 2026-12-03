@@ -160,7 +160,7 @@ func followSnapshots(ctx context.Context, client *runtimeClient, path string, in
 		if cursor > before {
 			delay = time.Second
 		}
-		fmt.Fprintf(os.Stderr, "蜂群事件连接中断，%s 后重连；Ctrl-C 退出。\n", delay)
+		fmt.Fprintf(os.Stderr, "团队事件连接中断，%s 后重连；Ctrl-C 退出。\n", delay)
 		timer := time.NewTimer(delay)
 		select {
 		case <-ctx.Done():

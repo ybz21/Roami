@@ -10,6 +10,7 @@ import { useI18n } from '../../i18n'
 import { CloseIcon, GearIcon, MoreIcon, PanelRightIcon, PauseIcon, PlayIcon, UserIcon } from '../../icons'
 import MobileSubPage from '../MobileSubPage'
 import Markdown from '../markdown/Markdown'
+import { RestrictedMarkdown } from '../markdown/markdown-resource-policy'
 import { taskExecutor, type TaskDetail } from '../agent/tasks/agent-task-protocol'
 import { openAgentPage } from '../agent/workspace/agent-page-route'
 import { useSwarmSnapshot } from './useSwarmSnapshot'
@@ -126,7 +127,7 @@ export default function ManagedSwarm({ id, onBack, openTerm, embedded = false, p
   </div>
   const settingsTitle = t('swarm.settings.title')
   const settings = settingsOpen && <SwarmTeamSettings data={data} members={currentMembers} refresh={refresh} />
-  return <div className="swarm-managed" data-embedded={embedded} data-team-open={teamOpen}>
+  return <RestrictedMarkdown.Provider value={true}><div className="swarm-managed" data-embedded={embedded} data-team-open={teamOpen}>
     <header className={embedded ? 'swarm-team-head' : 'tt-pagehead'}>
       <div className="swarm-page-identity">
         {!embedded && !phone && <BackButton onClick={onBack} />}
@@ -170,7 +171,7 @@ export default function ManagedSwarm({ id, onBack, openTerm, embedded = false, p
     {phone && teamOpen && <MobileSubPage title={t('swarm.conversation.list')} onBack={() => setTeamOpen(false)}>{directory}</MobileSubPage>}
     {phone && inspectedMember && <MobileSubPage title={inspectedMember.name} onBack={() => setMemberDetail(null)}>{memberView}</MobileSubPage>}
     {phone && work && <MobileSubPage title={work.title} onBack={() => setDetail(null)}>{view}</MobileSubPage>}
-  </div>
+  </div></RestrictedMarkdown.Provider>
 }
 
 function SwarmChat({ data, members, currentMembers, recipient, selected, onSelect, onWork, onSession, onSent }: { data: SwarmSnapshot; members: SwarmTeamMember[]; currentMembers: SwarmTeamMember[]; recipient: string; selected: string; onSelect: (id: string) => void; onWork: (item: SwarmWork) => void; onSession: (id: string) => void; onSent: () => Promise<void> }) {

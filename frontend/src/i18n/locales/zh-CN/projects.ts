@@ -157,7 +157,7 @@ export default {
   'project.start': '开始',
   'project.shell': '命令行',
   'project.newSwarm': '新建团队…',
-  'project.swarm.board': '团队台',
+  'project.swarm.board': '团队工作台',
   'project.swarm.members': '成员 {mine}/{total} 在本项目',
   'project.finish.title': '收尾任务',
   'project.finish.kept': '会话已关，worktree 留存于 {path}',

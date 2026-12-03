@@ -54,6 +54,14 @@ async def project_transport(coordinated_tools, monkeypatch):
                 "requestSha256": "a" * 64,
                 "recordedAt": "2026-11-07T00:00:00Z",
             }
+        if payload and "summary" in payload:
+            workspace["reviews"] = [
+                {
+                    "id": "actual-project-fact",
+                    "summary": payload["summary"],
+                    "actions": payload["actions"],
+                }
+            ]
         if payload and "batch" in payload:
             workspace["connectorBatches"] = [
                 {
@@ -73,20 +81,21 @@ async def project_transport(coordinated_tools, monkeypatch):
     return runtime, team, binding, batch["id"], calls
 
 
-@pytest.mark.parametrize("alias", ["swarm_project_update", "bash"])
+@pytest.mark.parametrize("alias", ["swarm_project_review", "bash"])
 async def test_review_key_ignores_new_call_and_fresh_revision(project_transport, alias):
     runtime, team, binding, batch_id, calls = project_transport
     args = {
         "swarmId": team["id"],
-        "operation": "review",
-        "payload": {"revision": 1, "summary": "Actual evidence", "actions": "Next original round"},
+        "revision": 1,
+        "summary": "Actual evidence",
+        "actions": "Next original round",
     }
 
     def wire(value):
         return (
             value
             if alias != "bash"
-            else {"argv": ["roami", "swarm", "project", "update", "--input", json.dumps(value)]}
+            else {"argv": ["roami", "swarm", "project", "review", "--input", json.dumps(value)]}
         )
 
     result = await invoke(runtime, binding, alias, wire(args))
@@ -96,13 +105,13 @@ async def test_review_key_ignores_new_call_and_fresh_revision(project_transport,
         runtime,
         {**binding, "toolCallId": "fresh-call"},
         alias,
-        wire({**args, "payload": {**args["payload"], "revision": 2}}),
+        wire({**args, "revision": 2}),
     )
     assert [body["operationKey"] for _, body in calls] == [
         "coordination:" + batch_id + ":review"
     ] * 2
     assert [body["revision"] for _, body in calls] == [1, 2]
-    assert "operationKey" not in args["payload"]
+    assert "operationKey" not in args
 
 
 async def test_manual_record_identity_is_metric_date_not_value_or_revision(project_transport):
@@ -144,15 +153,14 @@ async def test_connector_retains_its_original_batch_without_an_extra_key(project
     assert "outputExternalized" not in result
 
 
-@pytest.mark.parametrize("operation", ["record", "review"])
-async def test_model_cannot_choose_its_own_project_operation_identity(project_transport, operation):
+async def test_model_cannot_choose_its_own_project_operation_identity(project_transport):
     runtime, team, binding, _, calls = project_transport
     with pytest.raises(DomainError, match="SWARM_COORDINATION_OPERATION_KEY_RESERVED"):
         await invoke(
             runtime,
             binding,
             "swarm_project_update",
-            {"swarmId": team["id"], "operation": operation, "payload": {"operationKey": "bypass"}},
+            {"swarmId": team["id"], "operation": "record", "payload": {"operationKey": "bypass"}},
         )
     assert not calls
 
@@ -188,7 +196,7 @@ async def test_old_lease_does_not_reach_project_write_transport(project_transpor
     assert not calls
 
 
-async def test_plain_main_memory_keeps_original_replace_body(delegated_team, monkeypatch):
+async def test_plain_main_memory_uses_a_host_keyed_append(delegated_team, monkeypatch):
     runtime, _, team, _, turn, _, _ = delegated_team
     calls = []
 
@@ -200,6 +208,20 @@ async def test_plain_main_memory_keeps_original_replace_body(delegated_team, mon
         )
         if kwargs.get("input_data"):
             calls.append(body)
+        receipt = (
+            {
+                "operationReceipt": {
+                    "key": body["operationKey"],
+                    "kind": "memory_append",
+                    "requestSha256": "a" * 64,
+                    "previousSha256": "b" * 64,
+                    "resultSha256": "c" * 64,
+                    "recordedAt": "2026-11-07T00:00:00Z",
+                }
+            }
+            if kwargs.get("input_data")
+            else {}
+        )
         return {
             "exitCode": 0,
             "stdout": json.dumps(
@@ -208,6 +230,7 @@ async def test_plain_main_memory_keeps_original_replace_body(delegated_team, mon
                         "projectFiles": {
                             "teamMemory": body["content"],
                             "teamMemorySha256": digest(body["content"]),
+                            **receipt,
                         }
                     }
                 }
@@ -215,7 +238,7 @@ async def test_plain_main_memory_keeps_original_replace_body(delegated_team, mon
         }
 
     monkeypatch.setattr("roami_okr.swarm_memory.execute", execute)
-    args = {"swarmId": team["id"], "content": "Full authorized content", "expectedSha256": "a" * 64}
+    args = {"swarmId": team["id"], "content": "Verified knowledge", "expectedSha256": "a" * 64}
     await invoke(
         runtime,
         {
@@ -228,7 +251,14 @@ async def test_plain_main_memory_keeps_original_replace_body(delegated_team, mon
         "swarm_memory_write",
         args,
     )
-    assert calls == [{"content": args["content"], "expectedSha256": args["expectedSha256"]}]
+    assert calls == [
+        {
+            "content": args["content"],
+            "expectedSha256": args["expectedSha256"],
+            "mode": "append",
+            "operationKey": "memory:" + turn["id"],
+        }
+    ]
 
 
 async def test_actual_large_project_response_is_readable_only_after_its_host_receipt(
@@ -360,11 +390,11 @@ async def test_gateway_records_the_same_host_write_identity_it_executes(project_
     mid = await runtime.journal.start(turn)
     args = {
         "swarmId": team["id"],
-        "operation": "review",
-        "payload": {"revision": 1, "summary": "Actual evidence"},
+        "operation": "record",
+        "payload": {"revision": 1, "metricId": "users", "date": "2026-11-07", "value": 2},
     }
     call = {
-        "id": "review-current",
+        "id": "observation-current",
         "function": {
             "name": "bash",
             "arguments": json.dumps(
@@ -373,7 +403,7 @@ async def test_gateway_records_the_same_host_write_identity_it_executes(project_
         },
     }
     result = await runtime.gateway.invoke(turn, mid, call, "main", binding)
-    assert result["operationReceipt"]["key"] == "coordination:" + batch_id + ":review"
+    assert result["operationReceipt"]["key"].startswith("coordination:" + batch_id + ":record:")
     stored = await runtime.db.call(
         lambda db: row(
             db,
@@ -541,7 +571,7 @@ async def test_connector_recovers_verified_stale_revision_without_changing_batch
     assert writes == [{"revision": revision, "batch": batch} for revision in (1, 2, 2)]
 
 
-@pytest.mark.parametrize("name", ["swarm_memory_write", "swarm_project_update"])
+@pytest.mark.parametrize("name", ["swarm_memory_write", "swarm_project_review"])
 async def test_old_project_host_is_rejected_before_any_keyed_write(
     project_transport, monkeypatch, name
 ):
@@ -566,10 +596,13 @@ async def test_old_project_host_is_rejected_before_any_keyed_write(
         if name == "swarm_memory_write"
         else {
             "swarmId": team["id"],
-            "operation": "review",
-            "payload": {"revision": 1, "summary": "Actual evidence", "actions": "Continue"},
+            "revision": 1,
+            "summary": "Actual evidence",
+            "actions": "Continue",
         }
     )
-    with pytest.raises(DomainError, match="SWARM_PROJECT_WRITE_RECEIPTS_UNAVAILABLE"):
+    with pytest.raises(
+        DomainError, match="(?:SWARM_PROJECT_WRITE|PROJECT_REVIEW)_RECEIPTS_UNAVAILABLE"
+    ):
         await invoke(runtime, binding, name, args)
     assert calls == []

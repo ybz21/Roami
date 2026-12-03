@@ -20,7 +20,7 @@ func isMutation(command string) bool {
 	}
 	return false
 }
-func createSwarm(ctx context.Context, rt runtime.Runtime, o commandOptions, w io.Writer, jsonOutput bool) error {
+func createSwarm(ctx context.Context, o commandOptions, w io.Writer, jsonOutput bool) error {
 	if err := o.arguments(1, 1); err != nil {
 		return err
 	}
@@ -36,12 +36,7 @@ func createSwarm(ctx context.Context, rt runtime.Runtime, o commandOptions, w io
 	if dir := o.value("dir"); dir != "" {
 		body["target"] = map[string]any{"kind": "new_session", "directory": dir}
 	}
-	client, err := newRuntimeClient(rt)
-	if err != nil {
-		return err
-	}
-	defer client.close()
-	raw, err := client.request(ctx, "POST", "/v1/swarms", body)
+	raw, err := requestHuman(ctx, "/v1/swarms", body)
 	if err != nil {
 		return err
 	}
@@ -269,7 +264,12 @@ func mutateSwarm(ctx context.Context, rt runtime.Runtime, command, path string, 
 		}
 		body["workId"] = work.ID
 	}
-	raw, err := client.request(ctx, "POST", path+"/"+suffix, body)
+	var raw json.RawMessage
+	if command == "post" {
+		raw, err = client.requestMember(ctx, path, "/"+suffix, body)
+	} else {
+		raw, err = requestHuman(ctx, path+"/"+suffix, body)
+	}
 	if err != nil {
 		return err
 	}

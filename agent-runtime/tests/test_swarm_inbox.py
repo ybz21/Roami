@@ -7,6 +7,8 @@ from types import SimpleNamespace
 import httpx
 import pytest
 from fastapi import FastAPI
+from fastapi.responses import JSONResponse
+from swarm_socket_fixtures import peer_transport
 from test_runtime import ConversationModel
 from test_swarm_collaboration import advance, item, plan
 from test_swarm_collaboration import collaboration as collaboration_fixture
@@ -16,9 +18,10 @@ from test_swarm_project_scopes import scoped_swarms as scoped_swarms_fixture
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import identity
 from roami_agent.server.swarm_routes import mount_swarm_routes
+from roami_agent.server.swarm_socket_auth import MEMBER_CREDENTIAL_HEADER, SwarmSocketAuth
 from roami_agent.storage.database import row
 from roami_okr.main import open_main
-from roami_okr.runtime import Runtime
+from roami_okr.runtime import Runtime, create_app
 
 collaboration = collaboration_fixture
 scoped_swarms = scoped_swarms_fixture
@@ -417,17 +420,54 @@ async def test_stale_run_cannot_post_or_retrieve_another_round(inbox_team, chang
     assert await totals(swarms) == before
 
 
-async def test_private_cli_post_preserves_protocol_and_user_preview_does_not_ack(inbox_team):
+@pytest.fixture
+def socket_team(inbox_team, monkeypatch):
     swarms, team, actors, _ = inbox_team
     app = FastAPI()
-    mount_swarm_routes(app, SimpleNamespace(swarms=swarms))
+    authority = SwarmSocketAuth(parent_pid=456)
+    settings = SimpleNamespace(cli_bin="roami", provider_key_environments=lambda: ())
+
+    async def attest(argv, *, input_data, **_):
+        assert argv == ["roami", "agent", "execution", "check-peer"]
+        binding = json.loads(input_data)
+        launch = await swarms.db.call(
+            lambda db: row(
+                db, "SELECT launch_id FROM task_attempts WHERE id=?", (actors[0]["runId"],)
+            )
+        )
+        return {
+            "exitCode": int(binding != {"pid": 123, "pane": "a", "launchKey": launch["launch_id"]})
+        }
+
+    monkeypatch.setattr("roami_agent.server.swarm_socket_auth.execute", attest)
+
+    @app.exception_handler(DomainError)
+    async def denied(_, exc):
+        return JSONResponse({"error": {"code": exc.code}}, status_code=exc.status)
+
+    mount_swarm_routes(
+        app, SimpleNamespace(swarms=swarms, settings=settings), socket_auth=authority
+    )
+    return app, "/v1/swarms/" + team["id"]
+
+
+async def test_private_cli_post_preserves_protocol_and_user_preview_does_not_ack(
+    inbox_team, socket_team
+):
+    swarms, team, actors, _ = inbox_team
+    app, endpoint = socket_team
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app),
+        transport=peer_transport(app),
         base_url="http://fixture",
         headers={"X-Roami-Owner": "alice"},
     ) as client:
+        credential = await client.post(
+            endpoint + "/member-credential", json={**actors[0], "pane": "a"}
+        )
+        assert credential.status_code == 200
+        client.headers[MEMBER_CREDENTIAL_HEADER] = credential.json()["data"]["credential"]
         response = await client.post(
-            "/v1/swarms/" + team["id"] + "/member-posts",
+            endpoint + "/member-posts",
             json={
                 **actors[0],
                 "commandKey": "cli",
@@ -447,6 +487,146 @@ async def test_private_cli_post_preserves_protocol_and_user_preview_does_not_ack
         post = next(post for post in snapshot["posts"] if post["id"] == post_id)
         assert post["author"] == "data" and post["kind"] == "question"
         assert post["inbox"][0]["mainConversationId"] == team["mainConversationId"]
+        assert (await client.post(endpoint + "/member-inbox", json=actors[0])).status_code == 200
+
+
+async def test_socket_post_control_and_yield_require_current_identity(
+    inbox_team, socket_team, monkeypatch
+):
+    swarms, _, actors, _ = inbox_team
+    app, endpoint = socket_team
+    before = await totals(swarms)
+    async with httpx.AsyncClient(
+        transport=peer_transport(app), base_url="http://fixture", headers={"X-Roami-Owner": "alice"}
+    ) as member:
+        post = {"commandKey": "member", "text": "Question", "kind": "question", **actors[0]}
+        human = {"commandKey": "human", "text": "Continue"}
+        control = {"commandKey": "control", "expectedRevision": 2, "action": "pause"}
+        assert (await member.post(endpoint + "/member-posts", json=post)).status_code == 403
+        assert (
+            await member.post(endpoint + "/member-credential", json={**actors[1], "pane": "a"})
+        ).status_code == 403
+        credential = await member.post(
+            endpoint + "/member-credential", json={**actors[0], "pane": "a"}
+        )
+        token = credential.json()["data"]["credential"]
+        member.headers[MEMBER_CREDENTIAL_HEADER] = token
+        assert (await member.post(endpoint + "/messages", json=human)).status_code == 403
+        assert (await member.post(endpoint + "/control", json=control)).status_code == 403
+        assert (
+            await member.post(
+                endpoint + "/member-posts", json={**post, **actors[1], "yieldToMain": True}
+            )
+        ).status_code == 403
+        assert (
+            await member.post(endpoint + "/member-inbox", json={**actors[0], "taskRevision": 999})
+        ).status_code == 403
+        assert (
+            await member.post(endpoint + "/member-inbox", json={**actors[0], "runId": "elsewhere"})
+        ).status_code == 403
+        assert (
+            await member.post(
+                endpoint + "/member-inbox", json=actors[0], headers={"X-Roami-Owner": "bob"}
+            )
+        ).status_code == 403
+        assert (
+            await member.post("/v1/swarms/sw-other/member-inbox", json=actors[0])
+        ).status_code == 403
+        for invalid in (
+            "garbage",
+            "0." + "0" * 64,
+            token[:-1] + ("0" if token[-1] != "0" else "1"),
+        ):
+            assert (
+                await member.post(
+                    endpoint + "/member-posts",
+                    json=post,
+                    headers={MEMBER_CREDENTIAL_HEADER: invalid},
+                )
+            ).status_code == 403
+        async with httpx.AsyncClient(
+            transport=peer_transport(app, connection="separate"),
+            base_url="http://fixture",
+            headers=member.headers,
+        ) as peer:
+            assert (await peer.post(endpoint + "/member-posts", json=post)).status_code == 403
+        with monkeypatch.context() as clock:
+            clock.setattr(
+                "roami_agent.server.swarm_socket_auth.monotonic",
+                lambda: int(token.split(".")[0]),
+            )
+            assert (await member.post(endpoint + "/member-posts", json=post)).status_code == 403
+        assert await totals(swarms) == before
+        assert (await member.post(endpoint + "/member-posts", json=post)).status_code == 200
+
+        await swarms.db.call(
+            lambda db: db.execute(
+                "UPDATE task_attempts SET finished_ms=1 WHERE id=?", (actors[0]["runId"],)
+            ),
+            write=True,
+        )
+        assert (await member.post(endpoint + "/member-posts", json=post)).status_code == 409
+        assert (await member.post(endpoint + "/member-inbox", json=actors[0])).status_code == 409
+        await swarms.db.call(
+            lambda db: db.execute(
+                "UPDATE tasks SET revision=revision+1 WHERE id=?", (actors[0]["taskId"],)
+            ),
+            write=True,
+        )
+        assert (await member.post(endpoint + "/member-posts", json=post)).status_code == 409
+        assert (await member.post(endpoint + "/member-inbox", json=actors[0])).status_code == 409
+    async with httpx.AsyncClient(
+        transport=peer_transport(app, pid=456),
+        base_url="http://fixture",
+        headers={"X-Roami-Owner": "alice"},
+    ) as host:
+
+        async def sent(owner, sid, spec):
+            return {"author": "human", "owner": owner, "text": spec["text"]}
+
+        monkeypatch.setattr(swarms, "send", sent)
+        accepted = await host.post(endpoint + "/messages", json=human)
+        assert accepted.json()["data"] == {"author": "human", "owner": "alice", "text": "Continue"}
+
+
+async def test_team_execution_report_requires_the_host_peer(inbox_team):
+    swarms, _, actors, _ = inbox_team
+    runtime = Runtime(swarms.db, ConversationModel())
+    app = create_app(runtime, manage_lifecycle=False, socket_auth=SwarmSocketAuth(parent_pid=456))
+    actor = actors[0]
+    report = {
+        "taskId": actor["taskId"],
+        "runId": actor["runId"],
+        "revision": actor["taskRevision"],
+        "result": {"state": "succeeded", "summary": "Fixture execution result"},
+    }
+    try:
+        async with httpx.AsyncClient(
+            transport=peer_transport(app, pid=123),
+            base_url="http://fixture",
+            headers={"X-Roami-Owner": "alice"},
+        ) as client:
+            response = await client.post("/internal/report", json=report)
+            assert response.status_code == 403
+            assert response.json()["error"]["code"] == "SWARM_HOST_CREDENTIAL_REQUIRED"
+        assert await swarms.db.call(
+            lambda db: (
+                row(db, "SELECT result_json FROM task_attempts WHERE id=?", (actor["runId"],))[
+                    "result_json"
+                ]
+                is None
+            )
+        )
+        async with httpx.AsyncClient(
+            transport=peer_transport(app, pid=456),
+            base_url="http://fixture",
+            headers={"X-Roami-Owner": "alice"},
+        ) as host:
+            response = await host.post("/internal/report", json=report)
+            assert response.status_code == 200
+            assert response.json()["data"]["state"] == "verifying"
+    finally:
+        await runtime.close()
 
 
 async def test_main_inbox_read_is_registered_with_real_bound_cli_identity(inbox_team):

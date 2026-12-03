@@ -110,12 +110,19 @@ def register_swarm_tools(
 
     async def memory_write(args, binding):
         info = await main(binding, args["swarmId"])
+        turn_id = binding.get("turnId")
+        if not isinstance(turn_id, str) or not turn_id or len(turn_id) > 100:
+            raise DomainError("SWARM_MAIN_TURN_REQUIRED", 403)
         if (
             binding.get("coordinationMemoryKey")
             and (info.get("teamMemory") or {}).get("operationReceiptsSupported") is not True
         ):
             raise DomainError("SWARM_PROJECT_WRITE_RECEIPTS_UNAVAILABLE", 503)
-        spec = {"content": args["content"], "expectedSha256": args["expectedSha256"]}
+        spec = {
+            "content": args["content"],
+            "expectedSha256": args["expectedSha256"],
+            "toolTurnId": turn_id,
+        }
         if binding.get("coordinationMemoryKey"):
             spec.update(mode="append", operationKey=binding["coordinationMemoryKey"])
         result = await swarms.memory_write(binding["owner"], args["swarmId"], spec)

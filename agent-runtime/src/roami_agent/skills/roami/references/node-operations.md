@@ -7,7 +7,7 @@
 | 命令族 | 用途 | 帮助 |
 | --- | --- | --- |
 | project | 项目与完整会话归属 | `roami project help` |
-| session | tmux 会话 / 窗格 / 蜂群 | `roami session help` |
+| session | tmux 会话 / 窗格 / 团队 | `roami session help` |
 | chrome | 浏览器、截图、录屏 | `roami chrome help` |
 | agent | Main、任务、提醒、回报、资源 | `roami agent help`，子命令 help |
 | auth | 当前节点 Web 登录 | `roami auth help` |

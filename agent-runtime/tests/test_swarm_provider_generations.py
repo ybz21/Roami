@@ -5,6 +5,7 @@ import json
 from types import SimpleNamespace
 
 import pytest
+from swarm_socket_fixtures import host_transport
 from test_swarm_execution_migration import pause
 
 from roami_agent.dispatch.swarm_provider_generations import validate_prepared_member
@@ -318,7 +319,7 @@ async def test_http_migration_accepts_only_host_verified_preparation(delegated_t
 
     runtime, group, _, spec, calls = await setup_generation(delegated_team, monkeypatch)
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(create_app(runtime, manage_lifecycle=False)),
+        transport=host_transport(create_app, runtime, manage_lifecycle=False),
         base_url="http://agent",
         headers={"X-Roami-Owner": "alice"},
     ) as client:

@@ -30,7 +30,7 @@ func roleBindingFixture(t *testing.T) (*OKRHandler, *gin.Engine, string, okr.Con
 	if err := os.WriteFile(bin, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(bin+".ls", []byte(`{"data":[{"id":"`+bindingSwarm+`","name":"Team","target":{"kind":"project","projectId":"`+projectID+`"}}]}`), 0600); err != nil {
+	if err := os.WriteFile(bin+".ls", []byte(`{"data":[{"id":"`+bindingSwarm+`","name":"Team","mainConversationId":"original-main","target":{"kind":"project","projectId":"`+projectID+`"}}]}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	a.CLI = apitest.Command{Bin: bin}
@@ -175,7 +175,12 @@ func TestProjectOKRSyncValidatesPreservedBindingAndRollsBack(t *testing.T) {
 	}
 	snapshot["members"] = []any{map[string]any{"id": bindingMember, "swarm_id": bindingSwarm, "executor": "codex"}}
 	writeBindingSnapshot(t, file, snapshot)
-	current = decodeProjectOKR(t, projectOKRRequest(t, router, "POST", endpoint+"/sync", `{"revision":1}`, 200))
+	projectOKRRequest(t, router, "POST", endpoint+"/sync", `{"revision":1,"conversationId":"foreign-main"}`, 400)
+	current = decodeProjectOKR(t, projectOKRRequest(t, router, "GET", endpoint, "", 200))
+	if current.Revision != 1 || !current.ProjectFiles.PendingChanges {
+		t.Fatal("foreign conversation confirmed staged edits", current)
+	}
+	current = decodeProjectOKR(t, projectOKRRequest(t, router, "POST", endpoint+"/sync", `{"revision":1,"conversationId":"original-main"}`, 200))
 	if current.Revision != 2 || *current.Team.Roles[0].MemberID != bindingMember || current.Team.Roles[0].Duty != "Updated duty" {
 		t.Fatal(current)
 	}

@@ -7,14 +7,17 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
 	"github.com/ybz21/Roami/internal/agent/runtime"
+	"github.com/ybz21/Roami/internal/cli/webclient"
 	"github.com/ybz21/Roami/internal/terminal/tmux"
 )
 
 const responseLimit = 8 << 20
+const memberCredentialHeader = "X-Roami-Member-Credential"
 
 type runtimeClient struct {
 	http      *http.Client
@@ -49,6 +52,10 @@ func newRuntimeClient(rt runtime.Runtime) (*runtimeClient, error) {
 }
 func (c *runtimeClient) close() { c.transport.CloseIdleConnections() }
 func (c *runtimeClient) open(ctx context.Context, method, path string, body any) (*http.Response, error) {
+	return openRequest(ctx, c.http, method, "http://roami-agent"+path, body, true, "")
+}
+
+func openRequest(ctx context.Context, client *http.Client, method, endpoint string, body any, local bool, credential string) (*http.Response, error) {
 	var raw []byte
 	var err error
 	if body != nil {
@@ -57,16 +64,21 @@ func (c *runtimeClient) open(ctx context.Context, method, path string, body any)
 			return nil, err
 		}
 	}
-	request, err := http.NewRequestWithContext(ctx, method, "http://roami-agent"+path, bytes.NewReader(raw))
+	request, err := http.NewRequestWithContext(ctx, method, endpoint, bytes.NewReader(raw))
 	if err != nil {
 		return nil, err
 	}
-	request.Header.Set("X-Roami-Owner", "local")
+	if local {
+		request.Header.Set("X-Roami-Owner", "local")
+	}
+	if credential != "" {
+		request.Header.Set(memberCredentialHeader, credential)
+	}
 	request.Header.Set("Content-Type", "application/json")
-	if strings.Contains(path, "/events?") {
+	if strings.Contains(endpoint, "/events?") {
 		request.Header.Set("Accept", "text/event-stream")
 	}
-	response, err := c.http.Do(request)
+	response, err := client.Do(request)
 	if err != nil {
 		return nil, fmt.Errorf("AGENT_RUNTIME_UNAVAILABLE: %w", err)
 	}
@@ -89,7 +101,48 @@ func (c *runtimeClient) open(ctx context.Context, method, path string, body any)
 func (c *runtimeClient) request(ctx context.Context, method, path string, body any) (json.RawMessage, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	response, err := c.open(ctx, method, path, body)
+	return readResponse(c.open(ctx, method, path, body))
+}
+
+func (c *runtimeClient) requestMember(ctx context.Context, team, route string, body map[string]any) (json.RawMessage, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	pane := os.Getenv("ROAMI_PANE")
+	if pane == "" {
+		return nil, fmt.Errorf("SWARM_MEMBER_CREDENTIAL_REQUIRED: run this command from the current managed execution")
+	}
+	identity := map[string]any{"taskId": body["taskId"], "runId": body["runId"], "taskRevision": body["taskRevision"], "pane": pane}
+	raw, err := readResponse(c.open(ctx, "POST", team+"/member-credential", identity))
+	if err != nil {
+		return nil, err
+	}
+	var proof struct {
+		Credential string `json:"credential"`
+	}
+	if err := responseData(raw, &proof); err != nil || proof.Credential == "" {
+		return nil, fmt.Errorf("INVALID_SWARM_MEMBER_CREDENTIAL")
+	}
+	return readResponse(openRequest(ctx, c.http, "POST", "http://roami-agent"+team+route, body, true, proof.Credential))
+}
+
+func requestHuman(ctx context.Context, path string, body any) (json.RawMessage, error) {
+	web, err := webclient.ConnectFresh("")
+	if err != nil {
+		return nil, err
+	}
+	defer web.Client.CloseIdleConnections()
+	endpoint := web.Origin + "/api/agent" + strings.TrimPrefix(path, "/v1")
+	raw, err := readResponse(openRequest(ctx, web.Client, "POST", endpoint, body, false, ""))
+	if rejected, ok := err.(*runtimeError); ok && rejected.status == http.StatusUnauthorized {
+		if err = web.LoginInteractive(); err != nil {
+			return nil, err
+		}
+		return readResponse(openRequest(ctx, web.Client, "POST", endpoint, body, false, ""))
+	}
+	return raw, err
+}
+
+func readResponse(response *http.Response, err error) (json.RawMessage, error) {
 	if err != nil {
 		return nil, err
 	}

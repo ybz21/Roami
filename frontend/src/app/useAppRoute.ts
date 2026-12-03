@@ -10,7 +10,7 @@ export function useAppRoute() {
   const agentBranch = agentParts[0] === 'home' && agentParts[2] ? decodeURIComponent(agentParts[2]) : ''
   const agentMessage = agentParts[0] === 'home' && agentParts[3] ? decodeURIComponent(agentParts[3]) : ''
   const tab = route.split('/')[0]                                  // 基础页（swarm/leave → swarm）
-  const swarmSub = tab === 'swarm' && route.includes('/') ? decodeURIComponent(route.slice(route.indexOf('/') + 1)) : '' // 深链选中的蜂群
+  const swarmSub = tab === 'swarm' && route.includes('/') ? decodeURIComponent(route.slice(route.indexOf('/') + 1)) : '' // 深链选中的团队
   const projectSub = tab === 'projects' && route.includes('/') ? decodeURIComponent(route.split('/')[1]) : '' // 深链选中的项目
   const projectView = tab === 'projects' ? route.split('/')[2] || '' : ''
   const projectSwarm = projectView === 'okr' && route.split('/')[3] === 'swarm'

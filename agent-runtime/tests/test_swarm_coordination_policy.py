@@ -53,7 +53,7 @@ async def test_swarm_directory_names_the_admitted_publication_capabilities(coord
         assert command["description"]
         assert command["inputSchema"]["additionalProperties"] is False
     update = commands["swarm_project_update"]
-    assert update["inputSchema"]["properties"]["operation"]["enum"] == ["record", "review"]
+    assert update["inputSchema"]["properties"]["operation"]["enum"] == ["record"]
     assert "Publication uses separate registered operations" in update["description"]
     assert "swarm_members_register" not in commands
 

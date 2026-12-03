@@ -111,7 +111,7 @@ func runCommand(ctx context.Context, rt runtime.Runtime, args []string, w io.Wri
 	}
 	jsonOutput := options.switches["json"] || ui.AgentMode()
 	if command == "new" || command == "create" {
-		return createSwarm(ctx, rt, options, w, jsonOutput)
+		return createSwarm(ctx, options, w, jsonOutput)
 	}
 	if command == "ls" || command == "list" {
 		if err = options.arguments(0, 0); err != nil {

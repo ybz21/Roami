@@ -5,11 +5,12 @@ import ReactMarkdown, { defaultUrlTransform } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import rehypeHighlight from 'rehype-highlight'
 import type { CSSProperties, MouseEvent } from 'react'
-import { Suspense, useState } from 'react'
+import { Suspense, useContext, useState } from 'react'
 import { useLayout } from '../../layout'
 import { nodeApi, useCurrentNodeId } from '../cluster/node-url'
 import { agentResourceUrl } from '../agent/chat/agent-resource-url'
 import { localFileUrlPath } from './local-file-url'
+import { RestrictedMarkdown, restrictedMarkdownLink } from './markdown-resource-policy'
 import { fileLink, type FileLink } from './file-link'
 import { CodeBox } from '../chat/blocks'
 import { useI18n } from '../../i18n'
@@ -41,6 +42,8 @@ export default function Markdown({
   onLinkClick,
   fill,
   allowImages = true,
+  restricted = false,
+  resolveArtifact,
 }: {
   children: string
   accent?: string
@@ -48,17 +51,21 @@ export default function Markdown({
   onLinkClick?: (href: string, event: MouseEvent<HTMLAnchorElement>) => void
   fill?: boolean // 整块代码/JSON 预览：让唯一的代码块撑满父容器高度
   allowImages?: boolean
+  restricted?: boolean
+  resolveArtifact?: (href: string) => string | undefined
 }) {
   const { t } = useI18n()
   const { phone } = useLayout()
   const node = useCurrentNodeId()
+  const restrictedContext = useContext(RestrictedMarkdown)
+  const restrictResources = restricted || restrictedContext
   const resolveResource = (href: string, kind: 'link' | 'image') => resolveHref ? (resolveHref(href, kind) || href) : agentResourceUrl(href, node)
   const [preview, setPreview] = useState<FileLink | null>(null)
   return (
     <div style={{ fontSize: 13.5, lineHeight: 1.55, wordBreak: 'break-word', height: fill ? '100%' : undefined }}>
       <ReactMarkdown
-        urlTransform={url => defaultUrlTransform(localFileUrlPath(url) ?? url)}
-        disallowedElements={allowImages ? undefined : ['img']}
+        urlTransform={url => defaultUrlTransform(restrictResources && !resolveArtifact ? url : localFileUrlPath(url) ?? url)}
+        disallowedElements={allowImages && !restrictResources ? undefined : ['img']}
         remarkPlugins={[remarkGfm]}
         rehypePlugins={[[rehypeHighlight, { detect: true, ignoreMissing: true }]]}
         components={{
@@ -72,7 +79,10 @@ export default function Markdown({
           h3: ({ children }) => <h3 style={{ fontSize: 14.5, margin: '6px 0 4px', fontWeight: 600 }}>{children}</h3>,
           h4: ({ children }) => <h4 style={{ fontSize: 13.5, margin: '6px 0 4px', fontWeight: 600 }}>{children}</h4>,
           a: ({ children, href }) => {
-            const resolved = href ? resolveResource(href, 'link') : undefined
+            const resolved = href && (restrictResources
+              ? resolveArtifact?.(href) || (restrictedMarkdownLink(href) ? agentResourceUrl(href, node) : undefined)
+              : resolveResource(href, 'link'))
+            if (restrictResources && !resolved) return <>{children}</>
             return <a href={resolved} target="_blank" rel="noreferrer" onClick={(e) => {
               if (href) onLinkClick?.(href, e)
               if (e.defaultPrevented || !phone || !resolved || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
@@ -91,7 +101,7 @@ export default function Markdown({
             if (block) {
               const raw = (node ? nodeText(node) : String(children)).replace(/\n$/, '')
               // ```mermaid → 渲染成可视化图（懒加载 mermaid），渲染失败回退源码
-              if (/language-mermaid/.test(cls)) return <Suspense fallback={<div style={{ padding: 12, color: 'var(--text-dim)', fontSize: 12 }}>{t('mermaid.loading')}</div>}><Mermaid code={raw} /></Suspense>
+              if (!restrictResources && /language-mermaid/.test(cls)) return <Suspense fallback={<div style={{ padding: 12, color: 'var(--text-dim)', fontSize: 12 }}>{t('mermaid.loading')}</div>}><Mermaid code={raw} /></Suspense>
               return <CodeBox text={raw} max={420} fill={fill} className={`hljs ${cls}`}>{children}</CodeBox>
             }
             return <code style={inlineCode}>{children}</code>

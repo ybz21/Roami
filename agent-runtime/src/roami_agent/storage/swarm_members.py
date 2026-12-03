@@ -109,6 +109,22 @@ def member_list(db, sid, work):
     return members
 
 
+def managed_team_task(db, task_id):
+    return (
+        row(
+            db,
+            "WITH RECURSIVE parents(id,parent_task_id) AS ("
+            "SELECT id,parent_task_id FROM tasks WHERE id=? UNION "
+            "SELECT t.id,t.parent_task_id FROM tasks t JOIN parents p ON t.id=p.parent_task_id) "
+            "SELECT 1 FROM parents p WHERE EXISTS "
+            "(SELECT 1 FROM swarm_work_items w WHERE w.task_id=p.id) OR EXISTS "
+            "(SELECT 1 FROM swarm_member_rounds r WHERE r.task_id=p.id) LIMIT 1",
+            (task_id,),
+        )
+        is not None
+    )
+
+
 def assert_member_active(db, task_id):
     if row(
         db,

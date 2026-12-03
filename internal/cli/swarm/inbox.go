@@ -2,6 +2,7 @@ package swarm
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/url"
@@ -24,7 +25,7 @@ func readInbox(ctx context.Context, client *runtimeClient, path string, options 
 		query.Set(name, fmt.Sprint(number))
 		body[name] = number
 	}
-	method, endpoint := "GET", path+"/inbox"
+	endpoint := path + "/inbox"
 	if options.value("task") != "" || options.value("run") != "" || options.value("task-revision") != "" {
 		if options.value("member") != "" {
 			return fmt.Errorf("--member cannot override a bound task recipient")
@@ -41,7 +42,6 @@ func readInbox(ctx context.Context, client *runtimeClient, path string, options 
 			return err
 		}
 		body["taskRevision"] = revision
-		method, endpoint = "POST", path+"/member-inbox"
 	} else {
 		if id := options.value("member"); id != "" {
 			if !memberID.MatchString(id) {
@@ -54,7 +54,13 @@ func readInbox(ctx context.Context, client *runtimeClient, path string, options 
 		}
 		body = nil
 	}
-	raw, err := client.request(ctx, method, endpoint, body)
+	var raw json.RawMessage
+	var err error
+	if body != nil {
+		raw, err = client.requestMember(ctx, path, "/member-inbox", body)
+	} else {
+		raw, err = client.request(ctx, "GET", endpoint, nil)
+	}
 	if err != nil {
 		return err
 	}

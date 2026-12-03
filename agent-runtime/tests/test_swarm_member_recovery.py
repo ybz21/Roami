@@ -3,6 +3,7 @@ import json
 
 import httpx
 import pytest
+from swarm_socket_fixtures import host_transport
 from test_swarm_member_model_selection import member_with_review
 from test_swarm_provider_generations import prepared
 
@@ -105,7 +106,7 @@ async def test_original_member_recovery_preserves_a_stopped_run_and_continues_it
     monkeypatch.setattr(CodingExecutor, "command", command)
     path = f"/v1/swarms/{team['id']}/members/{member['id']}/execution"
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=create_app(runtime)),
+        transport=host_transport(create_app, runtime),
         base_url="http://agent",
         headers={"X-Roami-Owner": "alice"},
     ) as client:

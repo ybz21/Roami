@@ -3,14 +3,20 @@
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.tools import Tool, object_schema
 from roami_okr.main import project_team
-from roami_okr.project import PROJECT_CONTEXT_VIEW, bound_project, operation, workspace_revision
+from roami_okr.project import (
+    PROJECT_CONTEXT_VIEW,
+    PROJECT_UPDATE_OPERATIONS,
+    bound_project,
+    operation,
+    workspace_revision,
+)
 
 
 def register_project_okr_tools(registry, database, settings):
     from roami_okr.memory_edit import register_project_memory_edit
 
     register_project_memory_edit(registry, database, settings)
-    from roami_okr.review import checked_review, register_project_review
+    from roami_okr.review import register_project_review
 
     register_project_review(registry, database, settings)
 
@@ -22,25 +28,32 @@ def register_project_okr_tools(registry, database, settings):
         return {**(workspace or {}), "projectId": pid, "saved": workspace is not None}
 
     async def update(args, binding):
-        pid = await bound_project(database, binding)
-        if args["operation"] == "review":
-            args = {**args, "payload": checked_review(args["payload"])}
-        if args["operation"] == "save" and args["payload"].get("swarm"):
+        action, payload = args["operation"], args["payload"]
+        if action not in PROJECT_UPDATE_OPERATIONS:
+            raise DomainError("INVALID_OKR_OPERATION", 403)
+        pid = await bound_project(database, binding, require_coordinator=action == "sync")
+        if action == "save" and payload.get("swarm"):
             team = await database.call(
-                lambda db: project_team(db, binding["owner"], pid, args["payload"]["swarm"])
+                lambda db: project_team(db, binding["owner"], pid, payload["swarm"])
             )
             if team["conversation_id"] != binding["conversation"]:
                 raise DomainError("PROJECT_OKR_TEAM_CONFLICT", 409)
-        return await operation(settings, pid, args["operation"], args["payload"])
+        if action == "sync":
+            payload = {**payload, "conversationId": binding["conversation"]}
+        return await operation(settings, pid, action, payload)
 
     async def append_memory(args, binding):
         pid = await bound_project(database, binding)
+        turn = binding.get("turnId")
+        if not isinstance(turn, str) or not turn or len(turn) > 100:
+            raise DomainError("PROJECT_MEMORY_TURN_REQUIRED", 403)
         return await operation(
             settings,
             pid,
             "memory",
             {
                 "mode": "append",
+                "operationKey": "memory:" + turn,
                 "content": args["content"],
                 "expectedSha256": args["expectedSha256"],
             },
@@ -76,12 +89,12 @@ def register_project_okr_tools(registry, database, settings):
     registry.add(
         Tool(
             "project_okr_update",
-            "Apply a user-confirmed OKR change only to this goal conversation's bound project. First read project_okr_context; use its revision and the existing validated project operation JSON. Save objective, dashboard, Connector bindings and desired team roles (team.schemaVersion=1, roles with id/name/executor/duty); saving roles does not register or dispatch members. Collect registered sources, record real observations, review or sync staged definitions. For new team knowledge use project_okr_memory_append; memory replacement requires the full intended document and its current expectedSha256. Never discover schemas by probing live writes. For whole-project creation discover okr-development. Conflicts require rereading. No shell, paths, credentials, model settings or public posting.",
+            "Apply a user-confirmed OKR change only to this goal conversation's bound project. First read project_okr_context; use its revision and the existing validated project operation JSON. Save objective, dashboard, Connector bindings and desired team roles (team.schemaVersion=1, roles with id/name/executor/duty); saving roles does not register or dispatch members. Collect registered sources, record real observations or sync staged definitions. Use project_okr_review for reviews and project_okr_memory_append or project_okr_memory_edit for team memory. Never discover schemas by probing live writes. For whole-project creation discover okr-development. Conflicts require rereading.",
             object_schema(
                 {
                     "operation": {
                         "type": "string",
-                        "enum": ["save", "collect", "record", "review", "sync", "memory"],
+                        "enum": list(PROJECT_UPDATE_OPERATIONS),
                     },
                     "payload": {"type": "object"},
                 },
