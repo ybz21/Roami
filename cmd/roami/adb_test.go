@@ -19,7 +19,7 @@ func TestADBChildProcess(t *testing.T) {
 	if err := json.Unmarshal([]byte(encoded), &args); err != nil {
 		t.Fatal(err)
 	}
-	handled, code := runCLI(args, "")
+	handled, code := commandLine.Run(args)
 	if !handled {
 		t.Fatal("ADB command was not handled")
 	}
