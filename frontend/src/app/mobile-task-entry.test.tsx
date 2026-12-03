@@ -6,7 +6,7 @@ import { MobileTopBar } from './MobileNavigation'
 
 vi.mock('../components/sessions/SessionLifecyclePanel', () => ({ SessionLifecycleInbox: ({ compact, onOpen }: any) => <button type="button" aria-label="收尾" data-compact={compact} onClick={() => onOpen('pending-session')}>Lifecycle</button> }))
 afterEach(cleanup)
-it('labels the global swarm route as Swarm on phones', () => {
+it('labels the global team route on phones', () => {
  localStorage.setItem('ttmux-locale', 'zh-CN')
  render(<I18nProvider><MobileTopBar tab="swarm" go={() => {}} unread={0} notifications={() => {}} newTask={() => {}} search={() => {}} actionsHost={() => {}} /></I18nProvider>)
  expect(screen.getByText('团队').closest('.tt-mobile-topbar')).toBeTruthy()

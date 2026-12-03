@@ -4,6 +4,7 @@ import json
 
 import httpx
 import pytest
+from swarm_socket_fixtures import host_transport
 from test_runtime import ConversationModel
 
 from roami_agent.app import Runtime
@@ -293,9 +294,8 @@ async def test_registration_and_plan_cannot_rebind_role_executor_or_foreign_iden
 
 async def test_http_and_discovered_cli_read_owned_member_rounds(team):
     runtime, group = team
-    app = create_app(runtime, manage_lifecycle=False)
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app),
+        transport=host_transport(create_app, runtime, manage_lifecycle=False),
         base_url="http://agent",
         headers={"X-Roami-Owner": "alice"},
     ) as client:
@@ -615,7 +615,7 @@ async def test_legacy_http_plan_receipt_replays_without_a_new_null_field(team):
         item.pop("memberId", None)
     original = await runtime.swarms.plan("alice", group["id"], previous_payload)
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(create_app(runtime, manage_lifecycle=False)),
+        transport=host_transport(create_app, runtime, manage_lifecycle=False),
         base_url="http://agent",
         headers={"X-Roami-Owner": "alice"},
     ) as client:

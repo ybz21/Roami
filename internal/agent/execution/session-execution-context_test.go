@@ -20,6 +20,15 @@ func TestNativeContextObservesOriginalRunWithoutWritingOrGrantingPermission(t *t
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := s.CheckExecutionPeer(binding.Pane, os.Getpid(), spec.Key); err != nil {
+		t.Fatalf("current launch rejected: %v", err)
+	}
+	if err := s.CheckExecutionPeer(binding.Pane, os.Getpid(), "other-launch"); err == nil {
+		t.Fatal("current peer attested a different launch")
+	}
+	if err := s.CheckExecutionPeer(binding.Pane, os.Getppid(), spec.Key); err == nil {
+		t.Fatal("unrelated peer attested the current launch")
+	}
 	dir, _ := s.directory(spec.Key)
 	before := map[string][]byte{}
 	for _, path := range []string{statePath, filepath.Join(dir, "spec.json"), filepath.Join(dir, "receipt.json")} {
@@ -56,6 +65,9 @@ func TestNativeContextObservesOriginalRunWithoutWritingOrGrantingPermission(t *t
 	}
 	if _, err = s.CurrentNativeContext(binding.Pane, os.Getpid()); err == nil {
 		t.Fatal("completed launch still appeared current")
+	}
+	if err = s.CheckExecutionPeer(binding.Pane, os.Getpid(), spec.Key); err == nil {
+		t.Fatal("completed launch could still obtain a member credential")
 	}
 }
 

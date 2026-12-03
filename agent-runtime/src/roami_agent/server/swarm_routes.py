@@ -3,12 +3,13 @@
 import asyncio
 from typing import Annotated, Literal
 
-from fastapi import Header, Query, Request
+from fastapi import Depends, Header, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import Field, StrictBool
 
 from roami_agent.protocol.http import Payload
 from roami_agent.protocol.serialization import encoded
+from roami_agent.server.swarm_socket_auth import SwarmSocketAuth
 
 Owner = Annotated[str, Header(alias="X-Roami-Owner", min_length=1, max_length=200)]
 
@@ -149,28 +150,41 @@ class PostSwarm(Payload):
     recipientMemberId: str | None = Field(default=None, min_length=1, max_length=200)
 
 
-class MemberPost(PostSwarm):
+class MemberIdentity(Payload):
     taskId: str = Field(min_length=1, max_length=200)
     runId: str = Field(min_length=1, max_length=200)
-    taskRevision: int = Field(ge=1)
+    taskRevision: int = Field(ge=1, strict=True)
+
+
+class MemberCredential(MemberIdentity):
+    pane: str = Field(min_length=1, max_length=200)
+
+
+class MemberPost(PostSwarm, MemberIdentity):
+    taskRevision: int = Field(ge=1, strict=True)
     yieldToMain: bool = Field(default=False, strict=True, exclude_if=lambda value: value is False)
 
 
-class MemberInbox(Payload):
-    taskId: str = Field(min_length=1, max_length=200)
-    runId: str = Field(min_length=1, max_length=200)
-    taskRevision: int = Field(ge=1)
+class MemberInbox(MemberIdentity):
     before: int | None = Field(default=None, ge=1)
     limit: int = Field(default=20, ge=1, le=100)
 
 
-def mount_swarm_routes(app, runtime):
+def mount_swarm_routes(app, runtime, *, socket_auth=None):
+    authority = socket_auth if socket_auth is not None else SwarmSocketAuth()
+
+    async def host_owner(request: Request, owner: Owner):
+        authority.require_host(request)
+        return owner
+
+    HostOwner = Annotated[str, Depends(host_owner)]
+
     @app.get("/v1/swarms")
     async def list_swarms(owner: Owner):
         return {"data": await runtime.swarms.list(owner)}
 
     @app.post("/v1/swarms")
-    async def create_swarm(body: CreateSwarm, owner: Owner):
+    async def create_swarm(body: CreateSwarm, owner: HostOwner):
         return {"data": await runtime.swarms.create(owner, body.model_dump(exclude_none=True))}
 
     @app.get("/v1/swarms/{sid}")
@@ -197,20 +211,20 @@ def mount_swarm_routes(app, runtime):
         }
 
     @app.post("/v1/swarms/{sid}/members")
-    async def register_members(sid: str, body: RegisterMembers, owner: Owner):
+    async def register_members(sid: str, body: RegisterMembers, owner: HostOwner):
         return {"data": await runtime.swarms.register_members(owner, sid, body.model_dump())}
 
     @app.post("/v1/swarms/{sid}/members/lifecycle")
-    async def change_members(sid: str, body: ChangeMembers, owner: Owner):
+    async def change_members(sid: str, body: ChangeMembers, owner: HostOwner):
         return {"data": await runtime.swarms.change_members(owner, sid, body.model_dump())}
 
     @app.post("/v1/swarms/{sid}/execution-migrations")
-    async def migrate_execution(sid: str, body: MigrateExecution, owner: Owner):
+    async def migrate_execution(sid: str, body: MigrateExecution, owner: HostOwner):
         return {"data": await runtime.swarms.migrate_execution(owner, sid, body.model_dump())}
 
     @app.post("/v1/swarms/{sid}/members/{member_id}/model", status_code=202)
     async def select_member_model(
-        sid: str, member_id: str, body: MemberModelSelection, owner: Owner
+        sid: str, member_id: str, body: MemberModelSelection, owner: HostOwner
     ):
         return {
             "data": await runtime.member_model_selections.request(
@@ -220,7 +234,7 @@ def mount_swarm_routes(app, runtime):
 
     @app.put("/v1/swarms/{sid}/members/{member_id}/execution")
     async def recover_member_execution(
-        sid: str, member_id: str, body: MemberExecutionRecovery, owner: Owner
+        sid: str, member_id: str, body: MemberExecutionRecovery, owner: HostOwner
     ):
         from roami_agent.dispatch.swarm_member_recovery import recover_member
 
@@ -241,11 +255,11 @@ def mount_swarm_routes(app, runtime):
         }
 
     @app.post("/v1/swarms/{sid}/plan")
-    async def swarm_plan(sid: str, body: PlanSwarm, owner: Owner):
+    async def swarm_plan(sid: str, body: PlanSwarm, owner: HostOwner):
         return {"data": await runtime.swarms.plan(owner, sid, body.model_dump())}
 
     @app.post("/v1/swarms/{sid}/dependencies")
-    async def dependencies_swarm(sid: str, body: DependenciesSwarm, owner: Owner):
+    async def dependencies_swarm(sid: str, body: DependenciesSwarm, owner: HostOwner):
         return {
             "data": await runtime.swarms.dependencies(
                 owner, sid, body.model_dump(exclude_none=True)
@@ -253,15 +267,15 @@ def mount_swarm_routes(app, runtime):
         }
 
     @app.post("/v1/swarms/{sid}/control")
-    async def swarm_control(sid: str, body: ControlSwarm, owner: Owner):
+    async def swarm_control(sid: str, body: ControlSwarm, owner: HostOwner):
         return {"data": await runtime.swarms.control(owner, sid, body.model_dump())}
 
     @app.put("/v1/swarms/{sid}/memory")
-    async def swarm_memory(sid: str, body: MemorySwarm, owner: Owner):
+    async def swarm_memory(sid: str, body: MemorySwarm, owner: HostOwner):
         return {"data": await runtime.swarms.memory_write(owner, sid, body.model_dump())}
 
     @app.put("/v1/swarms/{sid}/profile")
-    async def swarm_profile(sid: str, body: SwarmProfile, owner: Owner):
+    async def swarm_profile(sid: str, body: SwarmProfile, owner: HostOwner):
         return {
             "data": await runtime.swarms.update_profile(
                 owner, sid, body.model_dump(exclude_unset=True)
@@ -269,27 +283,30 @@ def mount_swarm_routes(app, runtime):
         }
 
     @app.post("/v1/swarms/{sid}/messages")
-    async def swarm_message(sid: str, body: PostSwarm, owner: Owner):
+    async def swarm_message(sid: str, body: PostSwarm, owner: HostOwner):
         return {"data": await runtime.swarms.send(owner, sid, body.model_dump(exclude_none=True))}
 
-    # Private Unix-socket CLI return channel, not mounted by the public Go proxy.
+    @app.post("/v1/swarms/{sid}/member-credential")
+    async def member_credential(sid: str, body: MemberCredential, request: Request, owner: Owner):
+        token = await authority.credential(runtime, request, owner, sid, body)
+        return {"data": {"credential": token}}
+
     @app.post("/v1/swarms/{sid}/member-inbox")
-    async def member_inbox(sid: str, body: MemberInbox, owner: Owner):
+    async def member_inbox(sid: str, body: MemberInbox, request: Request, owner: Owner):
+        binding = authority.member_binding(request, owner, sid, body)
         return {
             "data": await runtime.swarms.inbox(
                 owner,
                 sid,
                 {"before": body.before, "limit": body.limit},
-                binding={
-                    "taskId": body.taskId,
-                    "runId": body.runId,
-                    "taskRevision": body.taskRevision,
-                },
+                binding=binding,
+                require_current=True,
             )
         }
 
     @app.post("/v1/swarms/{sid}/member-posts")
-    async def member_post(sid: str, body: MemberPost, owner: Owner):
+    async def member_post(sid: str, body: MemberPost, request: Request, owner: Owner):
+        binding = authority.member_binding(request, owner, sid, body)
         return {
             "data": await runtime.swarms.post(
                 owner,
@@ -297,11 +314,8 @@ def mount_swarm_routes(app, runtime):
                 body.model_dump(
                     exclude={"taskId", "runId", "taskRevision", "workId"}, exclude_none=True
                 ),
-                binding={
-                    "taskId": body.taskId,
-                    "runId": body.runId,
-                    "taskRevision": body.taskRevision,
-                },
+                binding=binding,
+                require_current=True,
             )
         }
 

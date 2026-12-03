@@ -154,7 +154,7 @@ func (a *OKRHandler) ProjectOKROverview(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"data": visible})
 }
 
-func (a *OKRHandler) resolveOKRSwarm(ctx context.Context, projectID, key string) (string, error) {
+func (a *OKRHandler) resolveOKRSwarm(ctx context.Context, projectID, key, conversationID string) (string, error) {
 	if key == "" {
 		return "", nil
 	}
@@ -169,10 +169,11 @@ func (a *OKRHandler) resolveOKRSwarm(ctx context.Context, projectID, key string)
 	}
 	var response struct {
 		Data []struct {
-			ID       string `json:"id"`
-			Name     string `json:"name"`
-			Archived bool   `json:"archived"`
-			Target   struct {
+			ID                 string `json:"id"`
+			Name               string `json:"name"`
+			Archived           bool   `json:"archived"`
+			MainConversationID string `json:"mainConversationId"`
+			Target             struct {
 				Kind      string `json:"kind"`
 				ProjectID string `json:"projectId"`
 			} `json:"target"`
@@ -185,6 +186,7 @@ func (a *OKRHandler) resolveOKRSwarm(ctx context.Context, projectID, key string)
 	ambiguous := false
 	for _, s := range response.Data {
 		eligible := s.Target.Kind == "project" && s.Target.ProjectID == projectID && !s.Archived
+		eligible = eligible && (conversationID == "" || s.MainConversationID == conversationID)
 		if key == s.ID {
 			if eligible {
 				return s.ID, nil
@@ -211,7 +213,7 @@ func (a *OKRHandler) ProjectOKRSave(c *gin.Context) {
 	if !decodeOKR(c, &config) {
 		return
 	}
-	swarmName, err := a.resolveOKRSwarm(c.Request.Context(), projectID, config.Swarm)
+	swarmName, err := a.resolveOKRSwarm(c.Request.Context(), projectID, config.Swarm, "")
 	if err != nil {
 		okrError(c, err)
 		return
@@ -351,14 +353,15 @@ func (a *OKRHandler) ProjectOKRSync(c *gin.Context) {
 		return
 	}
 	var body struct {
-		Revision int64 `json:"revision"`
+		Revision       int64  `json:"revision"`
+		ConversationID string `json:"conversationId,omitempty"`
 	}
 	if !decodeOKR(c, &body) {
 		return
 	}
 	// Validate the stable managed swarm reference before confirming edited definitions.
 	w, err := a.ProjectOKR.SyncValidated(projectID, body.Revision, func(config *okr.Config) error {
-		swarm, err := a.resolveOKRSwarm(c.Request.Context(), projectID, config.Swarm)
+		swarm, err := a.resolveOKRSwarm(c.Request.Context(), projectID, config.Swarm, body.ConversationID)
 		if err != nil {
 			return err
 		}

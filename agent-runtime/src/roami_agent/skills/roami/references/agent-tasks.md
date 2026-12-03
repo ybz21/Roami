@@ -44,6 +44,8 @@ roami agent notify --conversation CONVERSATION_ID --source SOURCE --key DEDUPE_K
 
 send 是用户意图输入；report 是受跟踪执行结果；notify 是主动消息，三者不互相替代。notify 要稳定 key 去重，不能用它伪造 task 成功。report 的 result JSON 使用运行时分配的协议；大段内容用文件，不在 Shell 中拼多行或密钥。steer 必须有显式当前 revision，过期时重新读状态，不偷偷更新覆盖用户的新要求。
 
+团队任务的执行结果由宿主记录。受管成员使用 `roami swarm post` 回报进度，交付仍走独立验收。
+
 `agent setup/init/serve --runtime-dir PATH` 是节点安装 / 初始化 / 私有 socket 服务命令，不用于日常派活。`agent new --title ...` 是兼容接口，产品 Main 使用唯一绑定，不因转交任务而调用它。
 
 ## 专业执行器生命周期

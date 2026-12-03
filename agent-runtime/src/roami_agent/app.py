@@ -655,6 +655,7 @@ def create_app(
     manage_lifecycle=True,
     mount_conversation_intake=None,
     status_capabilities=None,
+    socket_auth=None,
 ):
     service = runtime.improvement
 
@@ -663,6 +664,7 @@ def create_app(
         manage_lifecycle=manage_lifecycle,
         mount_conversation_intake=mount_conversation_intake,
         status_capabilities={**(status_capabilities or {}), "developmentRsi": service is not None},
+        socket_auth=socket_auth,
     )
     if service is not None:
         mount_rsi_routes(app, service, current_settings=lambda: runtime.settings.current)
@@ -697,6 +699,12 @@ async def run_conversation_scenario(
 
 
 async def serve(args, *, runtime_factory, create_app):
+    from roami_agent.server.swarm_socket_auth import (
+        SwarmSocketAuth,
+        UnixPeerHTTP,
+        protect_signing_process,
+    )
+
     settings = load_model_settings(Settings.load(args.config), args.data_root)
     validate_servers(settings.mcp_servers)
     database = Database(args.database, args.data_root)
@@ -718,6 +726,8 @@ async def serve(args, *, runtime_factory, create_app):
         require_final_tool=True,
     )
     runtime.managed_parent = getattr(args, "parent_fd", None) is not None
+    protect_signing_process()
+    socket_auth = SwarmSocketAuth(os.getppid() if runtime.managed_parent else None)
     try:
         args.socket.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         os.chmod(args.socket.parent, 0o700)
@@ -740,8 +750,10 @@ async def serve(args, *, runtime_factory, create_app):
             bound.setblocking(False)
             server = uvicorn.Server(
                 uvicorn.Config(
-                    create_app(runtime),
+                    create_app(runtime, socket_auth=socket_auth),
                     uds=str(args.socket),
+                    http=UnixPeerHTTP,
+                    proxy_headers=False,
                     log_level="info",
                     timeout_graceful_shutdown=3,
                 )

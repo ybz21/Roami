@@ -256,7 +256,7 @@ nextDue、job、路径或本地 receipt。等待回执不创建计划、任务�
 
 ## 保存复盘与失败恢复
 
-先读取当前项目状态。工具目录提供 `project_okr_review` 时，项目 Main 使用该入口；协调回合使用 `swarm_project_review`。尚未提供时沿用 `project_okr_update` 或协调回合的 `swarm_project_update`，选择 `operation: "review"`，payload 使用真实整数 `revision`、非空 `summary` 和可选文本 `actions`。项目与团队身份保持宿主绑定，不能切到首页或其他项目。
+先读取当前项目状态。项目 Main 使用 `project_okr_review`，协调回合使用 `swarm_project_review`，提交当前整数 `revision`、非空 `summary` 和可选文本 `actions`。宿主绑定项目、团队身份和复盘操作键。
 
 summary 写本轮实际结果、证据、未完成事项；actions 写下一步。不要用占位复盘探测字段。字段错误先读返回的公开契约，不能把一次成功写入当作参数测试。同一请求重试沿用原业务键；改稿或刷新修订不应制造第二条复盘。若已误写，保留历史并用真实后续复盘明确更正，不算有效成果。
 

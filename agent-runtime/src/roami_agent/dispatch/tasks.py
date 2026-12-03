@@ -21,6 +21,7 @@ from roami_agent.storage.native_interaction import native_interaction_code
 from roami_agent.storage.native_session_registry import register as register_native_session
 from roami_agent.storage.native_tool_observations import tool_diagnostic
 from roami_agent.storage.request_quotes import source_quote
+from roami_agent.storage.swarm_members import managed_team_task
 from roami_agent.storage.task_context import model_task_projection
 from roami_agent.storage.task_continuation import (
     continuation_candidates,
@@ -759,7 +760,7 @@ class Tasks:
 
         return await self.db.call(read)
 
-    async def report(self, owner, task_id, run_id, revision, result):
+    async def report(self, owner, task_id, run_id, revision, result, *, authenticated_host=True):
         if result.get("state") not in {"succeeded", "failed", "cancelled"}:
             raise DomainError("INVALID_TASK_RESULT")
         unconfirmed = result.get("outcomeKnown") is False or result.get("inputStopped") is False
@@ -773,6 +774,8 @@ class Tasks:
             )
             if not task or not run:
                 raise DomainError("TASK_RUN_NOT_FOUND", 404)
+            if not authenticated_host and managed_team_task(db, task_id):
+                raise DomainError("SWARM_HOST_CREDENTIAL_REQUIRED", 403)
             from roami_agent.storage.swarm_member_yield import yield_stop_request
 
             yielding = (

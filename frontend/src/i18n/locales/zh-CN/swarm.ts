@@ -299,7 +299,7 @@ export default {
   'swarm.conversation.chat': '对话',
   'swarm.conversation.list': '切换对话',
   'swarm.conversation.members': '成员',
-  'swarm.conversation.mainRole': '本 OKR 的负责人',
+  'swarm.conversation.mainRole': '团队负责人',
   'swarm.conversation.groupRole': '团队共享讨论',
   'swarm.conversation.mainEmpty': '直接告诉 Main 你想做什么',
   'swarm.conversation.mainPlaceholder': '与 Main 对话，由它协调团队',

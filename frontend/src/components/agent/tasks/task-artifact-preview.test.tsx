@@ -44,5 +44,6 @@ it('resolves report-relative file links within the matching execution only', asy
   const current = { ...old, id: 'current', metadata: { ...old.metadata, sourcePath: '/workspace/research/index.html', runId: 'current-run' } }
   expect(taskOutputHref('index.html', [old, current], 'current-run')).toBe('/api/agent/artifacts/current/content')
   expect(taskOutputHref('index.html', [old, current], 'old-run')).toBe('/api/agent/artifacts/old/content')
-  expect(taskOutputHref('index.html', [old], 'current-run')).toBe('index.html')
+  expect(taskOutputHref('index.html', [old], 'current-run')).toBeUndefined()
+  expect(taskOutputHref('/home/worker/private.md', [old], 'current-run')).toBeUndefined()
 })

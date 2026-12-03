@@ -180,6 +180,73 @@ async def test_bound_goal_tools_read_empty_goal_and_save_only_its_project(projec
         update.validate({"operation": "save", "payload": body, "projectId": "another"})
 
 
+@pytest.mark.parametrize("name", ["project_okr_update", "swarm_project_update"])
+@pytest.mark.parametrize("action", ["memory", "review"])
+async def test_generic_project_tools_reject_memory_and_review_before_io(
+    project_runtime, name, action
+):
+    runtime, calls, _ = project_runtime
+    tool = runtime.tools.registry[name]
+    request = {"operation": action, "payload": {}}
+    if name == "swarm_project_update":
+        request["swarmId"] = "sw-team"
+    with pytest.raises(ToolArgumentsError):
+        tool.validate(request)
+    with pytest.raises(DomainError, match="INVALID_OKR_OPERATION"):
+        await tool.handler(request, {})
+    assert not calls
+
+
+async def test_project_sync_sends_only_the_host_conversation(project_runtime):
+    runtime, calls, _ = project_runtime
+    cid = (await create_goal(runtime)).json()["data"]["id"]
+    tool = runtime.tools.registry["project_okr_update"]
+    await tool.handler(
+        {"operation": "sync", "payload": {"revision": 0, "conversationId": "another"}},
+        {"owner": "alice", "conversation": cid, "role": "main"},
+    )
+    assert calls[-1][0][3] == "sync"
+    assert json.loads(calls[-1][1]["input_data"]) == {"revision": 0, "conversationId": cid}
+    other = await runtime.conversations.create("alice", "Other coordinator")
+    await runtime.db.call(
+        lambda db: db.execute(
+            "INSERT INTO project_conversations VALUES(?, 'alice', 'registered')",
+            (other["id"],),
+        ),
+        write=True,
+    )
+    before = len(calls)
+    with pytest.raises(DomainError, match="PROJECT_OKR_MAIN_CONFLICT"):
+        await tool.handler(
+            {"operation": "sync", "payload": {"revision": 1, "conversationId": cid}},
+            {"owner": "alice", "conversation": other["id"], "role": "main"},
+        )
+    assert len(calls) == before
+
+
+async def test_team_save_rejects_a_reference_to_a_different_main(project_runtime, monkeypatch):
+    runtime, _, _ = project_runtime
+    cid = (await create_goal(runtime)).json()["data"]["id"]
+    teammate = await runtime.conversations.create("alice", "Different coordinator")
+    another_team = await legacy_team(runtime, teammate, "registered")
+    team = await legacy_team(runtime, {"id": cid}, "registered", "Current team")
+
+    async def snapshot(*_):
+        return {"mainConversationId": cid, "archived": False, "scope": {"projectId": "registered"}}
+
+    async def reject_write(*_, **__):
+        pytest.fail("foreign team reference reached project write")
+
+    monkeypatch.setattr(runtime.swarms, "snapshot", snapshot)
+    monkeypatch.setattr("roami_okr.swarm_memory.project_context", reject_write)
+    tool = runtime.tools.registry["swarm_project_update"]
+    with pytest.raises(DomainError, match="PROJECT_OKR_TEAM_CONFLICT"):
+        await tool.handler(
+            {"swarmId": team["id"], "operation": "save", "payload": {"swarm": another_team["id"]}},
+            {"owner": "alice", "conversation": cid, "role": "main"},
+        )
+
+
 async def test_goal_tools_reject_home_workers_and_other_owners_before_execution(project_runtime):
     runtime, calls, _ = project_runtime
     cid = (await create_goal(runtime)).json()["data"]["id"]
@@ -412,8 +479,15 @@ async def test_memory_append_has_concrete_contract_and_preserves_project_scope(
     tool = runtime.tools.registry["project_okr_memory_append"]
     args = {"content": "Verified dated knowledge", "expectedSha256": "a" * 64}
     tool.validate(args)
-    await tool.handler(args, {"owner": "alice", "conversation": cid, "role": "main"})
-    assert calls == [("registered", "memory", {"mode": "append", **args})]
+    binding = {"owner": "alice", "conversation": cid, "role": "main", "turnId": "turn"}
+    with pytest.raises(DomainError, match="PROJECT_MEMORY_TURN_REQUIRED"):
+        await tool.handler(args, {**binding, "turnId": ""})
+    for _ in range(2):
+        await tool.handler(args, binding)
+    assert (
+        calls
+        == [("registered", "memory", {"mode": "append", "operationKey": "memory:turn", **args})] * 2
+    )
     with pytest.raises(ToolArgumentsError):
         tool.validate({**args, "projectId": "foreign"})
     with pytest.raises(ToolArgumentsError):
@@ -427,4 +501,4 @@ async def test_memory_append_has_concrete_contract_and_preserves_project_scope(
             binding["conversation"] = binding["conversation"]["id"]
         with pytest.raises(DomainError):
             await tool.handler(args, binding)
-    assert len(calls) == 1
+    assert len(calls) == 2

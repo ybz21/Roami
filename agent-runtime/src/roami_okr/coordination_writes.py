@@ -12,20 +12,12 @@ from roami_okr.connector_batch_receipts import CONNECTOR_BATCH_REVISION_CONFLICT
 
 
 def project_write(db, value, name, args, binding):
-    if name == "swarm_project_review":
-        _, scoped = project_write(
-            db,
-            value,
-            "swarm_project_update",
-            {
-                "swarmId": args["swarmId"],
-                "operation": "review",
-                "payload": {"revision": args["revision"]},
-            },
-            binding,
-        )
-        return args, scoped
     prefix = "coordination:" + value["id"] + ":"
+    if name == "swarm_project_review":
+        return args, {
+            **binding,
+            "coordinationProjectWrite": {"kind": "review", "key": prefix + "review"},
+        }
     if name == "swarm_memory_write":
         return args, {**binding, "coordinationMemoryKey": prefix + "memory"}
     if name == "swarm_memory_edit":
@@ -45,18 +37,13 @@ def project_write(db, value, name, args, binding):
                 "id": payload["batch"].get("id") if isinstance(payload["batch"], dict) else None,
             },
         }
-    suffix = "review"
-    if args["operation"] == "record":
-        metric, date = payload.get("metricId"), payload.get("date")
-        if not isinstance(metric, str) or not metric or not isinstance(date, str) or not date:
-            raise DomainError("INVALID_TOOL_ARGUMENTS")
-        suffix = "record:" + hashlib.sha256(encoded([metric, date]).encode()).hexdigest()
-    return {**args, "payload": {**payload, "operationKey": prefix + suffix}}, {
+    metric, date = payload.get("metricId"), payload.get("date")
+    if not isinstance(metric, str) or not metric or not isinstance(date, str) or not date:
+        raise DomainError("INVALID_TOOL_ARGUMENTS")
+    key = prefix + "record:" + hashlib.sha256(encoded([metric, date]).encode()).hexdigest()
+    return {**args, "payload": {**payload, "operationKey": key}}, {
         **binding,
-        "coordinationProjectWrite": {
-            "kind": "review" if args["operation"] == "review" else "observation",
-            "key": prefix + suffix,
-        },
+        "coordinationProjectWrite": {"kind": "observation", "key": key},
     }
 
 

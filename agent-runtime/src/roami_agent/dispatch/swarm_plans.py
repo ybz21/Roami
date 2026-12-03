@@ -725,7 +725,7 @@ class SwarmPlans:
         self.wakeup.set()
         return result
 
-    async def post(self, owner, sid, spec, *, binding=None):
+    async def post(self, owner, sid, spec, *, binding=None, require_current=False):
         if binding is not None and (not isinstance(binding, dict) or not binding):
             raise DomainError("SWARM_MAIN_REQUIRED", 403)
         text = spec.get("text", "").strip()
@@ -750,20 +750,27 @@ class SwarmPlans:
         )
 
         def write(db):
+            from roami_agent.dispatch.swarm_message_binding import bound_member
             from roami_agent.storage.swarm_inbox import member_post_command_key, record_post
 
+            current_actor = (
+                bound_member(db, group(db, owner, sid), binding, active_run=True)
+                if require_current
+                else None
+            )
             command_key = member_post_command_key(
                 db, owner, sid, spec["commandKey"], identity_binding
             )
 
             def apply():
-                from roami_agent.dispatch.swarm_message_binding import bound_member
                 from roami_agent.storage.swarm_members import assert_member_active
 
                 value = group(db, owner, sid)
                 if value["archived"]:
                     raise DomainError("SWARM_ARCHIVED", 409)
-                actor = bound_member(db, value, binding) if binding is not None else None
+                actor = current_actor
+                if binding is not None and not require_current:
+                    actor = bound_member(db, value, binding)
                 author = "human"
                 task_id = None
                 if spec.get("workId"):
@@ -818,7 +825,7 @@ class SwarmPlans:
 
         return await self.db.call(write, write=True)
 
-    async def inbox(self, owner, sid, spec, *, binding=None):
+    async def inbox(self, owner, sid, spec, *, binding=None, require_current=False):
         from roami_agent.dispatch.swarm_message_binding import bound_member
         from roami_agent.storage.swarm_inbox import inbox
 
@@ -826,7 +833,7 @@ class SwarmPlans:
             value = group(db, owner, sid)
             member_id = spec.get("memberId")
             if binding is not None:
-                actor = bound_member(db, value, binding)
+                actor = bound_member(db, value, binding, active_run=require_current)
                 member_id = actor["id"] if actor else None
                 if spec.get("memberId") not in (None, member_id):
                     raise DomainError("SWARM_MEMBER_REQUIRED", 403)

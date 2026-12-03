@@ -75,7 +75,7 @@ func sessionAllPage() Page {
 		Section{"兼容短名与顶层入口", []Entry{
 			{"nw / lw / kw", "window new / ls / kill 的兼容短名"},
 			{"sp / split / kp", "pane split / kill 的兼容短名（sp -h 为左右分屏）"},
-			{"swarm", "蜂群协作（推荐直接用 roami swarm）"},
+			{"swarm", "团队协作（推荐直接用 roami swarm）"},
 			{"completion", "安装 Shell 补全（推荐直接用 roami completion）"},
 		}},
 	)

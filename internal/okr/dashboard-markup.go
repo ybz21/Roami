@@ -7,12 +7,32 @@ import (
 	"encoding/json"
 	"net/url"
 	"path"
+	"regexp"
+	"strconv"
 	"strings"
 
 	"golang.org/x/net/html"
 )
 
 func encodeDashboardAsset(body []byte) string { return base64.StdEncoding.EncodeToString(body) }
+
+var (
+	dashboardCSSComment = regexp.MustCompile(`(?s)/\*.*?(\*/|$)`)
+	dashboardCSSEscape  = regexp.MustCompile(`\\(?:[0-9a-fA-F]{1,6}(?:\r\n|[\t\n\r\f ])?|\r\n|(?s:.))`)
+	dashboardCSSFetch   = regexp.MustCompile(`(?i)@\s*import\b|\b(?:url|(?:-webkit-)?image-set)\s*\(`)
+)
+
+func dashboardCSSAllowed(css string) bool {
+	css = dashboardCSSComment.ReplaceAllString(css, "")
+	css = dashboardCSSEscape.ReplaceAllStringFunc(css, func(escape string) string {
+		value := strings.TrimRight(escape[1:], " \t\r\n\f")
+		if code, err := strconv.ParseUint(value, 16, 32); err == nil && code <= 0x10ffff {
+			return string(rune(code))
+		}
+		return value
+	})
+	return !dashboardCSSFetch.MatchString(css)
+}
 
 func dashboardReference(bundle *DashboardBundle, entry, reference, kind string) (string, error) {
 	target, err := url.Parse(reference)
@@ -28,6 +48,11 @@ func dashboardReference(bundle *DashboardBundle, entry, reference, kind string) 
 }
 
 func dashboardMarkup(bundle *DashboardBundle) (string, error) {
+	for _, asset := range bundle.Assets {
+		if asset.MIMEType == "text/css" && !dashboardCSSAllowed(string(asset.Body)) {
+			return "", ErrInvalid
+		}
+	}
 	entry, ok := bundle.Assets[bundle.Entry]
 	if !ok {
 		return "", ErrInvalid
@@ -42,6 +67,12 @@ func dashboardMarkup(bundle *DashboardBundle) (string, error) {
 			switch node.Data {
 			case "base", "iframe", "frame", "object", "embed", "form":
 				return ErrInvalid
+			case "style":
+				for child := node.FirstChild; child != nil; child = child.NextSibling {
+					if child.Type != html.TextNode || !dashboardCSSAllowed(child.Data) {
+						return ErrInvalid
+					}
+				}
 			}
 			if node.Data == "meta" {
 				for _, a := range node.Attr {
@@ -57,14 +88,22 @@ func dashboardMarkup(bundle *DashboardBundle) (string, error) {
 				}
 			}
 			for i, a := range node.Attr {
-				if a.Key == "srcset" || a.Key == "srcdoc" || a.Key == "action" || a.Key == "formaction" {
+				key := strings.ToLower(a.Key)
+				switch key {
+				case "srcset", "srcdoc", "action", "formaction", "poster", "ping":
 					return ErrInvalid
 				}
-				if a.Key != "src" && a.Key != "href" {
+				if (key == "style" || node.Namespace == "svg") && !dashboardCSSAllowed(a.Val) {
+					return ErrInvalid
+				}
+				if key != "src" && key != "href" && key != "xlink:href" {
 					continue
 				}
-				if strings.HasPrefix(a.Val, "#") {
+				if key != "src" && strings.HasPrefix(a.Val, "#") {
 					continue
+				}
+				if a.Namespace != "" || key == "xlink:href" {
+					return ErrInvalid
 				}
 				var value string
 				switch {

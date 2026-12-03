@@ -4,6 +4,7 @@ import { api } from '../../api'
 import { useI18n } from '../../i18n'
 import { nodeApi } from '../cluster/node-url'
 import Markdown from '../markdown/Markdown'
+import { RestrictedMarkdown } from '../markdown/markdown-resource-policy'
 import SwarmStudio from './SwarmStudio'
 import './swarm.css'
 
@@ -31,7 +32,7 @@ export default function LegacySwarmHistory({ projectId, onManage }: { projectId:
   }, [scope, retry])
   const nodes = (data?.members || []).map((member, index) => ({ id: 'legacy-' + index, name: member.name, executor: member.kind || '', state: 'idle' }))
   if (loading) return <div className="swarm-loading"><Spin /></div>
-  return <section className="swarm-legacy" aria-label={t('swarm.legacy.title')}>
+  return <RestrictedMarkdown.Provider value={true}><section className="swarm-legacy" aria-label={t('swarm.legacy.title')}>
     <header className="swarm-panel-head"><strong>{data?.name || t('swarm.legacy.title')}</strong><Button onClick={onManage}>{t('swarm.legacy.connect')}</Button></header>
     {data && <><p role="status" className="swarm-note">{t('swarm.legacy.hint')}</p><nav className="swarm-tabs" aria-label={t('swarm.managed.workspace')}>{['studio', 'chat', 'board'].map(key => <button type="button" key={key} aria-pressed={tab === key} onClick={() => setTab(key)}>{t(`swarm.managed.tab.${key}`)}</button>)}</nav></>}
     {Boolean(data?.unavailableSources?.length) && <p role="status" className="swarm-note">{t('swarm.legacy.partial')}</p>}
@@ -44,5 +45,5 @@ export default function LegacySwarmHistory({ projectId, onManage }: { projectId:
         {Object.values(data.truncated).some(Boolean) && <p className="swarm-note">{t('swarm.legacy.truncated')}</p>}
       </>}
     </div>
-  </section>
+  </section></RestrictedMarkdown.Provider>
 }

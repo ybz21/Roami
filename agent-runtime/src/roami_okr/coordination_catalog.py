@@ -47,11 +47,11 @@ def operation(tool):
     fields = schema.get("properties", {})
     description = tool.description
     if tool.name == "swarm_project_update":
-        fields["operation"]["enum"] = ["record", "review"]
+        fields["operation"]["enum"] = ["record"]
         description = (
-            "Record a dated observation or review evidence in this batch's bound project, using "
+            "Record a dated observation in this batch's bound project, using "
             "its current revision and validated payload. Read swarm_project_context with view=revision when only the current revision is needed. "
-            "The host keeps one review or one manual observation per metric/date in this batch; "
+            "The host keeps one manual observation per metric/date in this batch; "
             "retries return the original receipt and changed content conflicts. Connector retries "
             "keep the complete original request including note, source/window, batch ID and revision. "
             "Read swarm_connector_batch first: confirmed is already committed even after revision advances. "

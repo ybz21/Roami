@@ -28,6 +28,9 @@ func agentExecutionService(executable string) (agentexecution.Service, func()) {
 }
 
 func runAgentExecution(args []string) int {
+	if len(args) == 1 && args[0] == "check-peer" {
+		return checkExecutionPeer(os.Stdin)
+	}
 	if len(args) > 0 && args[0] == "context" {
 		flags := clihelp.NewCommandFlags("agent execution context")
 		flags.Bool("json", false, "return the read-only native execution observation")
@@ -316,6 +319,24 @@ func runAgentExecution(args []string) int {
 	}
 	if err = json.NewEncoder(os.Stdout).Encode(status); err != nil {
 		return fail(err)
+	}
+	return 0
+}
+
+func checkExecutionPeer(input io.Reader) int {
+	var peer struct {
+		PID       int    `json:"pid"`
+		Pane      string `json:"pane"`
+		LaunchKey string `json:"launchKey"`
+	}
+	if err := json.NewDecoder(io.LimitReader(input, 4096)).Decode(&peer); err != nil || peer.PID < 2 || peer.Pane == "" || peer.LaunchKey == "" {
+		return 2
+	}
+	exe, _ := os.Executable()
+	service, closeHost := agentExecutionService(exe)
+	defer closeHost()
+	if err := service.CheckExecutionPeer(peer.Pane, peer.PID, peer.LaunchKey); err != nil {
+		return 1
 	}
 	return 0
 }

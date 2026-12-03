@@ -12,6 +12,7 @@ import (
 	"time"
 
 	agentruntime "github.com/ybz21/Roami/internal/agent/runtime"
+	"github.com/ybz21/Roami/internal/cli/webclient"
 )
 
 func HasToolContext() bool {
@@ -59,7 +60,27 @@ func Request(socket, method, path string, body any) ([]byte, error) {
 		return nil, fmt.Errorf("AGENT_RESPONSE_TOO_LARGE: response exceeds 4 MiB; for history, use --limit with page.olderCursor as --before")
 	}
 	if response.StatusCode >= 400 {
+		if response.StatusCode == http.StatusForbidden && method == "POST" && strings.HasPrefix(path, "/v1/") {
+			var denied struct {
+				Error struct{ Code string }
+			}
+			if json.Unmarshal(raw, &denied) == nil && denied.Error.Code == "SWARM_HOST_CREDENTIAL_REQUIRED" {
+				return requestTeamMutation(method, path, body)
+			}
+		}
 		return raw, fmt.Errorf("agent HTTP %d", response.StatusCode)
 	}
 	return raw, nil
+}
+
+func requestTeamMutation(method, path string, body any) ([]byte, error) {
+	web, err := webclient.ConnectFresh("")
+	if err != nil {
+		return nil, err
+	}
+	defer web.Client.CloseIdleConnections()
+	if err = web.LoginInteractive(); err != nil {
+		return nil, err
+	}
+	return web.Request(method, "/api/agent"+strings.TrimPrefix(path, "/v1"), body)
 }

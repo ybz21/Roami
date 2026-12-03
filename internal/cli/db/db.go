@@ -139,7 +139,7 @@ func migrate(rt runtime.Runtime, asJSON bool, w io.Writer) error {
 		ui.Info(w, "收编：%s", rep)
 	}
 	for _, sid := range rep.SkippedSwarms {
-		ui.Warn(w, "跳过孤儿蜂群目录 %s（swarms 表里没有登记）", sid)
+		ui.Warn(w, "跳过孤儿团队目录 %s（swarms 表里没有登记）", sid)
 	}
 	return nil
 }

@@ -73,7 +73,7 @@ var commandGuides = map[string]commandGuide{
 	"agent trace":                        {"查看执行追踪", "(--turn ID | --task ID) [--format json|chrome]", "roami agent trace --task TASK_ID --format json", "turn task format", nil},
 	"speech transcribe":                  {"识别 WAV 音频", "--file AUDIO.wav --file-root ROOT --expected-file-sha256 SHA [--server URL] [--json]", "roami speech transcribe --file /tmp/audio.wav --file-root /tmp --expected-file-sha256 SHA --json", "file file-root expected-file-sha256 server json", []string{"沿用节点登录与语音配置；只上传一次，不自动重试。回执含原始响应与音频摘要；识别结果不表示内容已获批准。"}},
 	"project okr show":                   {"查看目标工作区", "PROJECT_ID [--server URL] [--json]", "roami project okr show PROJECT_ID --json", "server file json", nil},
-	"project okr roster":                 {"查看已确认的蜂群成员绑定", "PROJECT_ID [--server URL] [--json]", "roami project okr roster PROJECT_ID --json", "server json", nil},
+	"project okr roster":                 {"查看已确认的团队成员绑定", "PROJECT_ID [--server URL] [--json]", "roami project okr roster PROJECT_ID --json", "server json", nil},
 	"project okr save":                   {"保存目标工作区", "PROJECT_ID --file JSON|- [--server URL] [--json]", "roami project okr save PROJECT_ID --file request.json --json", "server file json", []string{"写入需当前修订；冲突时重新读取，未知结果先核对，不自动重试。"}},
 	"project okr sync":                   {"同步目标文件", "PROJECT_ID --file JSON|- [--server URL] [--json]", "roami project okr sync PROJECT_ID --file request.json --json", "server file json", []string{"写入需当前修订；冲突时重新读取，未知结果先核对，不自动重试。"}},
 	"project okr memory":                 {"修改项目记忆", "PROJECT_ID --file JSON|- [--server URL] [--json]", "roami project okr memory PROJECT_ID --file request.json --json", "server file json", []string{"写入需当前修订；冲突时重新读取，未知结果先核对，不自动重试。"}},

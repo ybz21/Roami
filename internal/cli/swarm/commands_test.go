@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -54,10 +55,29 @@ func fixtureRuntime(t *testing.T, handler http.HandlerFunc) runtime.Runtime {
 		if r.Header.Get("X-Roami-Owner") != "local" {
 			t.Error("missing owner binding")
 		}
+		if strings.HasSuffix(r.URL.Path, "/member-credential") {
+			apiReply(w, map[string]any{"credential": "fixture-credential"})
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/member-posts") || strings.HasSuffix(r.URL.Path, "/member-inbox") {
+			if r.Header.Get(memberCredentialHeader) != "fixture-credential" {
+				t.Error("missing member credential")
+			}
+		}
 		handler(w, r)
 	})}
 	go server.Serve(listener)
 	t.Cleanup(func() { server.Close() })
+	web := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Roami-Owner") != "" || !strings.HasPrefix(r.URL.Path, "/api/agent/swarms") {
+			t.Errorf("invalid public request: %s", r.URL.Path)
+		}
+		r.URL.Path = "/v1" + strings.TrimPrefix(r.URL.Path, "/api/agent")
+		handler(w, r)
+	}))
+	t.Cleanup(web.Close)
+	t.Setenv("ROAMI_SERVER", web.URL)
+	t.Setenv("ROAMI_PANE", "fixture-pane")
 	return runtime.Runtime{HomeDir: root, DataDir: root}
 }
 func apiReply(w http.ResponseWriter, data any) {

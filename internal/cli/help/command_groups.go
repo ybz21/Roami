@@ -41,7 +41,7 @@ func GroupPage(name string) Page {
 		}
 	}
 	if name == "" {
-		rows = append(rows, Entry{Name: "session", Description: "管理会话、终端与环境"}, Entry{Name: "swarm", Description: "蜂群协作、群聊与看板"}, Entry{Name: "adb", Description: "Android 设备操作（透传系统 ADB）"}, Entry{Name: "server", Description: "启动 Web 服务"}, Entry{Name: "help", Description: "查看命令帮助"})
+		rows = append(rows, Entry{Name: "session", Description: "管理会话、终端与环境"}, Entry{Name: "swarm", Description: "团队协作、群聊与看板"}, Entry{Name: "adb", Description: "Android 设备操作（透传系统 ADB）"}, Entry{Name: "server", Description: "启动 Web 服务"}, Entry{Name: "help", Description: "查看命令帮助"})
 		p.Sections = append(p.Sections, Section{Title: "全局路径选项（放在命令之前）", Entries: []Entry{{Name: "--home PATH", Description: "实例目录"}, {Name: "--data-dir PATH", Description: "数据目录"}, {Name: "--database-dir PATH", Description: "数据库目录"}, {Name: "--backup-dir PATH", Description: "备份目录"}, {Name: "--config PATH", Description: "配置文件"}}})
 		p.Examples = []Entry{{Name: "roami project ls"}, {Name: "roami session ls --tree"}, {Name: "roami session fork -h"}}
 	} else {

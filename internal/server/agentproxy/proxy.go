@@ -39,7 +39,7 @@ func Proxy(socket string) http.Handler {
 			r.SetURL(target)
 			r.Out.URL.Path = "/v1" + strings.TrimPrefix(r.In.URL.Path, "/api/agent")
 			r.Out.URL.RawPath = ""
-			for _, name := range []string{"X-Roami-Owner", "Authorization", "Cookie", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto"} {
+			for _, name := range []string{"X-Roami-Owner", "X-Roami-Member-Credential", "Authorization", "Cookie", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto"} {
 				r.Out.Header.Del(name)
 			}
 			// Roami's current login is single-user; never accept identity from browser headers.

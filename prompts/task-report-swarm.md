@@ -1,6 +1,6 @@
-## 蜂群过程回报
+## 团队进度回报
 
-群 `{{SWARM}}`，成员 `{{MEMBER}}`。在工作区写 MESSAGE.json：
+团队 `{{SWARM}}`，成员 `{{MEMBER}}`。在工作区写 MESSAGE.json：
 
 ```json
 {{MESSAGE}}

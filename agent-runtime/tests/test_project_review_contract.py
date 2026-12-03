@@ -13,6 +13,7 @@ from test_swarm_coordination_policy import invoke
 
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import identity
+from roami_agent.protocol.tool_arguments import ToolArgumentsError
 from roami_agent.storage.database import row
 from roami_agent.storage.swarm_memory import digest
 from roami_okr.review import ProjectReviewInputError, checked_review, review_payload, review_receipt
@@ -125,8 +126,7 @@ async def test_actual_gateway_returns_public_contract_and_corrected_alias_writes
     result = await call(
         "bash", {"argv": ["roami", "project", "okr", "update", "--input", json.dumps(bad)]}
     )
-    assert result["error"] == "OKR_REVIEW_INPUT_INVALID" and result["executionStarted"] is False
-    assert result["expectedInputSchema"]["required"] == ["revision", "summary"]
+    assert result["error"] == "INVALID_TOOL_ARGUMENTS"
     assert "never-leak-this" not in json.dumps(result) and not writes
     result = await call(
         "bash",
@@ -280,7 +280,7 @@ async def test_legacy_swarm_review_guesses_are_rejected_before_node_write(
         }
 
     monkeypatch.setattr("roami_okr.swarm_memory.execute", execute)
-    with pytest.raises(ProjectReviewInputError):
+    with pytest.raises(ToolArgumentsError):
         await invoke(
             runtime,
             binding,

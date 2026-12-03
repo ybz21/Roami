@@ -40,12 +40,13 @@ __all__ = ["Runtime", "create_app"]
 log = logging.getLogger(__name__)
 
 
-def create_app(runtime, *, manage_lifecycle=True):
+def create_app(runtime, *, manage_lifecycle=True, socket_auth=None):
     return create_agent_app(
         runtime,
         manage_lifecycle=manage_lifecycle,
         mount_conversation_intake=mount_project_conversations,
         status_capabilities=PROJECT_STATUS_CAPABILITIES,
+        socket_auth=socket_auth,
     )
 
 

@@ -8,14 +8,14 @@ from roami_okr.connector_batch_receipts import (
     connector_batch_receipt,
 )
 from roami_okr.coordination_policy import SwarmCoordinationPolicy
+from roami_okr.main import project_team
 from roami_okr.memory_edit import (
     memory_edit_fields,
     memory_edit_payload,
     memory_edit_receipt,
 )
-from roami_okr.project import PROJECT_CONTEXT_VIEW, workspace_revision
+from roami_okr.project import PROJECT_CONTEXT_VIEW, PROJECT_UPDATE_OPERATIONS, workspace_revision
 from roami_okr.review import (
-    checked_review,
     review_fields,
     review_payload,
     review_receipt,
@@ -81,11 +81,21 @@ def register_swarm_project_tools(registry, swarms, *, main, status):
         }
 
     async def project_update(args, binding):
+        action, payload = args["operation"], args["payload"]
+        if action not in PROJECT_UPDATE_OPERATIONS:
+            raise DomainError("INVALID_OKR_OPERATION", 403)
         info = await main(binding, args["swarmId"])
         if info["archived"]:
             raise DomainError("SWARM_ARCHIVED", 409)
-        if args["operation"] == "review":
-            args = {**args, "payload": checked_review(args["payload"])}
+        if action == "save" and payload.get("swarm"):
+            project = (info.get("scope") or {}).get("projectId")
+            team = await swarms.db.call(
+                lambda db: project_team(db, binding["owner"], project, payload["swarm"])
+            )
+            if team["conversation_id"] != binding["conversation"]:
+                raise DomainError("PROJECT_OKR_TEAM_CONFLICT", 409)
+        if action == "sync":
+            payload = {**payload, "conversationId": binding["conversation"]}
         expected = binding.get("coordinationProjectWrite")
         if (
             expected
@@ -99,8 +109,8 @@ def register_swarm_project_tools(registry, swarms, *, main, status):
                 swarms,
                 binding["owner"],
                 args["swarmId"],
-                operation=args["operation"],
-                payload=args["payload"],
+                operation=action,
+                payload=payload,
             )
         except DomainError as error:
             batch = args["payload"].get("batch")
@@ -233,7 +243,7 @@ def register_swarm_project_tools(registry, swarms, *, main, status):
                     "swarmId": string,
                     "operation": {
                         "type": "string",
-                        "enum": ["save", "collect", "record", "review", "sync"],
+                        "enum": list(PROJECT_UPDATE_OPERATIONS),
                     },
                     "payload": {"type": "object"},
                 },

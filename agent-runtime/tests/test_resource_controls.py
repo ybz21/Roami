@@ -2,12 +2,14 @@
 
 import httpx
 import pytest
+from swarm_socket_fixtures import peer_transport
 from test_browser_driver import BrowserModel
 from test_resource_leases import begin, setup
 
 from roami_agent.app import Runtime
 from roami_agent.protocol.errors import DomainError
 from roami_agent.server.http import create_app
+from roami_agent.server.swarm_socket_auth import SwarmSocketAuth
 
 
 async def test_pause_releases_only_confirmed_controls_and_resume_requires_a_fresh_lease(store):
@@ -50,11 +52,24 @@ async def test_http_controls_are_owner_scoped_and_exclude_typed_input_from_actio
             "succeeded",
             {"inputStopped": True, "outcomeKnown": True, "output": "private typed input"},
         )
+        app = create_app(
+            runtime, manage_lifecycle=False, socket_auth=SwarmSocketAuth(parent_pid=456)
+        )
+        target = "/v1/resources/" + lease["id"]
+        owner = {"X-Roami-Owner": "alice"}
         async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=create_app(runtime, manage_lifecycle=False)),
+            transport=peer_transport(app), base_url="http://agent", headers=owner
+        ) as unauthenticated:
+            for action_name in ("pause", "resume"):
+                rejected = await unauthenticated.post(target + "/" + action_name)
+                assert rejected.status_code == 403
+                assert rejected.json()["error"]["code"] == "SWARM_HOST_CREDENTIAL_REQUIRED"
+            view = await unauthenticated.get(target)
+            assert view.json()["data"]["state"] == "held"
+        async with httpx.AsyncClient(
+            transport=peer_transport(app, pid=456),
             base_url="http://agent",
         ) as client:
-            owner = {"X-Roami-Owner": "alice"}
             response = await client.get("/v1/tasks/" + task + "/resources", headers=owner)
             assert response.status_code == 200
             data = response.json()["data"]

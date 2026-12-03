@@ -47,7 +47,12 @@ EVENT_HEARTBEAT_SECONDS = 10
 
 
 def create_app(
-    runtime, *, manage_lifecycle=True, mount_conversation_intake=None, status_capabilities=None
+    runtime,
+    *,
+    manage_lifecycle=True,
+    mount_conversation_intake=None,
+    status_capabilities=None,
+    socket_auth=None,
 ):
     extension_capabilities = dict(status_capabilities or {})
 
@@ -63,7 +68,7 @@ def create_app(
         title="Roami Agent", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None
     )
 
-    mount_swarm_routes(app, runtime)
+    mount_swarm_routes(app, runtime, socket_auth=socket_auth)
     installation = Installation(runtime)
 
     @app.middleware("http")
@@ -74,6 +79,11 @@ def create_app(
             and request.url.path != "/internal/installation/quiesce"
         ):
             return JSONResponse({"error": {"code": "AGENT_UPGRADE_IN_PROGRESS"}}, status_code=503)
+        if socket_auth is not None:
+            try:
+                await socket_auth.protect_team_resource(request, runtime.db)
+            except DomainError as exc:
+                return JSONResponse({"error": {"code": exc.code}}, status_code=exc.status)
         return await call_next(request)
 
     @app.post("/internal/installation/quiesce")
@@ -1051,9 +1061,14 @@ def create_app(
         return {"data": result}
 
     @app.post("/internal/report")
-    async def report(body: Report, owner: Owner):
+    async def report(body: Report, owner: Owner, request: Request):
         result = await runtime.tasks.report(
-            owner, body.taskId, body.runId, body.revision, body.result
+            owner,
+            body.taskId,
+            body.runId,
+            body.revision,
+            body.result,
+            authenticated_host=socket_auth is not None and socket_auth.is_host(request),
         )
         runtime.wakeup.set()
         return {"data": result}
