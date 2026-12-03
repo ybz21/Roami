@@ -84,7 +84,12 @@ def register_swarm_goal_tools(registry, database, wakeup):
             args["swarmId"],
             {
                 **args,
-                "commandKey": "goal-enable:" + args["swarmId"] + ":" + binding["turnId"],
+                "commandKey": "goal-enable:"
+                + args["swarmId"]
+                + ":"
+                + binding["turnId"]
+                + ":"
+                + str(args["expectedDelegationRevision"]),
             },
             binding=binding,
             bootstrap=True,
@@ -101,7 +106,12 @@ def register_swarm_goal_tools(registry, database, wakeup):
             args["swarmId"],
             {
                 **args,
-                "commandKey": "goal-revoke:" + args["swarmId"] + ":" + binding["turnId"],
+                "commandKey": "goal-revoke:"
+                + args["swarmId"]
+                + ":"
+                + binding["turnId"]
+                + ":"
+                + str(args["expectedDelegationRevision"]),
             },
             binding=binding,
         )
@@ -119,7 +129,7 @@ def register_swarm_goal_tools(registry, database, wakeup):
                 "Record a concrete blocker in this original Main's current ongoing-goal batch. "
                 "First prefer bounded continuation of a selected original task or actual running work. "
                 "failedToolCallId is the real current-turn tool call ID with a capability, login, resource "
-                "or unknown-outcome failure. For a current member's confirmed model unavailability, "
+                "or unknown-outcome failure. For a current member's confirmed execution failure, "
                 "use failedMemberAttempt with memberId, taskId, revision and runId from the latest task "
                 "status and execution receipt. Supply exactly one form of evidence. Preserve that error "
                 "and explain the needed recovery briefly. "

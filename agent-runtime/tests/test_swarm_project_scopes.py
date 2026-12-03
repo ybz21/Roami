@@ -31,8 +31,11 @@ async def scoped_swarms(store):
     )
 
     class Intake:
-        async def submit(self, owner, cid, key, text):
-            return {"kind": "message", **await conversations.accept(owner, cid, key, text)}
+        async def submit(self, owner, cid, key, text, *, commit_message=None):
+            return {
+                "kind": "message",
+                **await conversations.accept(owner, cid, key, text, commit_message=commit_message),
+            }
 
     swarms.chat = Intake()
     return swarms
@@ -268,36 +271,24 @@ async def test_members_keep_independent_instances_and_replay_original_registrati
     )
 
 
-async def test_new_message_lost_delivery_receipt_recovers_original_turn(scoped_swarms):
+async def test_legacy_split_delivery_receipt_recovers_original_turn(scoped_swarms):
     swarms = scoped_swarms
     created = await create_project(swarms, "project-a")
-    accepted = []
-
-    class LostReceipt:
-        async def submit(self, owner, cid, key, text):
-            accepted.append(await swarms.conversations.accept(owner, cid, key, text))
-            raise ConnectionError("receipt lost after acceptance")
-
-    swarms.chat = LostReceipt()
     spec = {"commandKey": "retry-message", "text": "Read original evidence"}
-    with pytest.raises(ConnectionError):
-        await swarms.send("alice", created["id"], spec)
+    await swarms.post("alice", created["id"], spec)
     stored = await swarms.db.call(
         lambda db: row(
             db, "SELECT delivery_key,delivery_json FROM swarm_posts WHERE text=?", (spec["text"],)
         )
     )
     assert stored["delivery_key"] and stored["delivery_json"] is None
+    accepted = await swarms.conversations.accept(
+        "alice", created["mainConversationId"], stored["delivery_key"], spec["text"]
+    )
     recovered = SwarmPlans(swarms.db, swarms.tasks, swarms.conversations, asyncio.Event())
-
-    class Retry:
-        async def submit(self, owner, cid, key, text):
-            assert key == stored["delivery_key"]
-            return {"kind": "message", **await swarms.conversations.accept(owner, cid, key, text)}
-
-    recovered.chat = Retry()
+    recovered.chat = swarms.chat
     receipt = await recovered.send("alice", created["id"], spec)
-    assert receipt["turnId"] == accepted[0]["turnId"] and receipt["reused"] is True
+    assert receipt["turnId"] == accepted["turnId"] and receipt["reused"] is True
     assert await recovered.send("alice", created["id"], spec) == receipt
     assert (
         await swarms.db.call(

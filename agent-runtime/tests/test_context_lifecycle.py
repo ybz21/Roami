@@ -721,3 +721,45 @@ async def test_an_interrupted_attempt_inside_a_completed_round_does_not_block_ha
         )
     finally:
         await runtime.close()
+
+
+async def test_late_messages_in_an_old_turn_archive_the_frozen_batch(store):
+    runtime, c, model, ids = await home_fixture(store, count=6)
+    model.gate = asyncio.Event()
+    try:
+        await drain_index(store)
+        await runtime.context.maintenance.scan(force=True)
+        job = (await queued(store))[0]
+        running = asyncio.create_task(runtime.context.maintenance.run(job["id"]))
+        await model.started.wait()
+
+        def add_late_evidence(db):
+            old = row(db, "SELECT turn_id FROM messages WHERE id=?", (ids[0][0],))
+            return message(
+                db,
+                c["id"],
+                c["active_branch_id"],
+                "assistant",
+                {"text": "Late receipt survives the summary"},
+                turn_id=old["turn_id"],
+            )
+
+        late = await store.call(add_late_evidence, write=True)
+        model.gate.set()
+        await running
+        settled = await store.call(
+            lambda db: row(db, "SELECT * FROM jobs WHERE id=?", (job["id"],))
+        )
+        assert settled["state"] == "done" and json.loads(settled["payload_json"])["archiveOnly"]
+        parts = await store.call(lambda db: rows(db, "SELECT sources_json FROM period_summaries"))
+        archived = {
+            source["messageId"] for part in parts for source in json.loads(part["sources_json"])
+        }
+        assert ids[0][0] in archived and late not in archived
+        plan = await runtime.context.project("alice", c["id"])
+        assert any(
+            "Late receipt survives the summary" in entry["content"] for entry in plan["messages"]
+        )
+    finally:
+        model.gate.set()
+        await runtime.close()

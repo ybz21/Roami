@@ -272,6 +272,7 @@ async def test_blocker_needs_a_real_allowed_current_turn_failure(idle_delivery):
     [
         "confirmed",
         "checkpointed_callback",
+        "build_failed",
         "wrong_member",
         "stale",
         "foreign_run",
@@ -291,6 +292,9 @@ async def test_member_model_blocker_preserves_the_failure_and_goal(idle_delivery
         "outcomeKnown": variant != "unknown",
         "stopEvidenceSha256": "a" * 64,
     }
+
+    if variant == "build_failed":
+        result.update(errorCode="BUILD_FAILED", summary="Integration build failed")
 
     def fail_task(db):
         db.execute("UPDATE tasks SET state='failed' WHERE id=?", (actor["taskId"],))
@@ -323,7 +327,7 @@ async def test_member_model_blocker_preserves_the_failure_and_goal(idle_delivery
     }
     if variant == "both":
         args["failedToolCallId"] = "other"
-    if variant not in {"confirmed", "checkpointed_callback"}:
+    if variant not in {"confirmed", "checkpointed_callback", "build_failed"}:
         with pytest.raises(DomainError, match="SWARM_GOAL_BLOCKER_EVIDENCE_REQUIRED"):
             await invoke(runtime, binding, "swarm_goal_checkpoint", args)
         return

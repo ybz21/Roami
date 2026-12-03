@@ -84,7 +84,7 @@ func runAgentExecution(args []string) int {
 		return 0
 	}
 	sub := args[0]
-	if sub != "prepared" && sub != "select-model" && sub != "capability-input" && sub != "send-message" && sub != "launch" && sub != "status" && sub != "cancel" && sub != "close" && sub != "cleanup" && sub != "run" && sub != "hold" && sub != "event" && sub != "hook-config" && sub != "notify" && sub != "reconcile-native" && sub != "reconcile-session" {
+	if sub != "prepared" && sub != "select-model" && sub != "observe-model" && sub != "capability-input" && sub != "send-message" && sub != "launch" && sub != "status" && sub != "cancel" && sub != "close" && sub != "cleanup" && sub != "run" && sub != "hold" && sub != "event" && sub != "hook-config" && sub != "notify" && sub != "reconcile-native" && sub != "reconcile-session" {
 		fmt.Fprintln(os.Stderr, "unknown execution command")
 		return 2
 	}
@@ -259,9 +259,9 @@ func runAgentExecution(args []string) int {
 		if err != nil {
 			return fail(err)
 		}
-	case "select-model":
+	case "select-model", "observe-model":
 		if *file == "" || *key != "" {
-			return fail(fmt.Errorf("select-model requires --file only"))
+			return fail(fmt.Errorf("%s requires --file only", sub))
 		}
 		content, err := agentInput(*file, "")
 		if err != nil {
@@ -273,7 +273,11 @@ func runAgentExecution(args []string) int {
 		}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 		defer stop()
-		result, err := service.SelectClaudeModel(ctx, spec)
+		selectModel := service.SelectClaudeModel
+		if sub == "observe-model" {
+			selectModel = service.ObserveClaudeModel
+		}
+		result, err := selectModel(ctx, spec)
 		if err != nil {
 			return fail(err)
 		}

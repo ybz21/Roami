@@ -389,3 +389,21 @@ async def test_resume_retries_second_target_without_reissuing_the_first(collabor
         lambda db: rows(db, "SELECT aggregate_id FROM jobs WHERE kind='task.steer' ORDER BY rowid")
     ) == [{"aggregate_id": task_id} for task_id in ids]
     assert not await store.call(lambda db: active_pause(db, team["id"]))
+
+
+async def test_pause_with_missing_chat_keeps_the_active_turn_fenced(collaboration, store):
+    swarms, team = collaboration
+    swarms.chat = None
+
+    def start(db):
+        db.execute(
+            "UPDATE turns SET state='running' WHERE conversation_id=?",
+            (team["mainConversationId"],),
+        )
+
+    await store.call(start, write=True)
+    with pytest.raises(DomainError, match="AGENT_RUNTIME_UNAVAILABLE"):
+        await command(swarms, team, "pause_work")
+    view = await swarms.snapshot("alice", team["id"])
+    assert view["workPause"] == {"state": "stopping", "errorCode": "SWARM_WORK_STOPPING"}
+    assert await store.call(lambda db: conversation_paused(db, team["mainConversationId"]))

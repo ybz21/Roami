@@ -12,6 +12,11 @@ from roami_agent.storage.database import event, row
 from roami_agent.storage.transcript_repository import owned
 
 
+def is_slash_command(text):
+    stripped = text.strip()
+    return stripped.startswith("/") and "\n" not in stripped
+
+
 class ConversationService:
     def __init__(
         self,
@@ -42,7 +47,17 @@ class ConversationService:
             return None
         return await self.db.call(lambda db: self.model_binding(db, owner, cid))
 
-    async def submit(self, owner, cid, request_key, text, attachment_ids=None, *, admission=None):
+    async def submit(
+        self,
+        owner,
+        cid,
+        request_key,
+        text,
+        attachment_ids=None,
+        *,
+        admission=None,
+        commit_message=None,
+    ):
         native = await self.db.call(
             lambda db: row(
                 db,
@@ -55,7 +70,7 @@ class ConversationService:
         provider = await self._provider(owner, cid)
         parts = text.strip().split(maxsplit=1)
         command, arguments = (parts[0], parts[1] if len(parts) > 1 else "") if parts else ("", "")
-        if text.strip().startswith("/") and "\n" not in text.strip():
+        if is_slash_command(text):
             if attachment_ids:
                 raise DomainError("ATTACHMENTS_WITH_COMMAND")
             if admission is not None:
@@ -97,10 +112,29 @@ class ConversationService:
             return {"kind": "ui_action", "action": name, "conversationId": cid}
         if not self.model.model and not provider:
             raise DomainError("MODEL_NOT_CONFIGURED", 503)
+        accepted_new = False
+
+        def persist(db, accept):
+            def write(db, key):
+                nonlocal accepted_new
+                result = accept(db, key)
+                accepted_new = not result.get("reused")
+                return result
+
+            return commit_message(db, write)
+
         result = await self.conversations.accept(
-            owner, cid, request_key, text, attachment_ids, admission=admission
+            owner,
+            cid,
+            request_key,
+            text,
+            attachment_ids,
+            admission=admission,
+            commit_message=persist if commit_message is not None else None,
         )
-        if self.preempt and not result.get("reused"):
+        if self.preempt and (
+            accepted_new if commit_message is not None else not result.get("reused")
+        ):
             running = await self.db.call(
                 lambda db: row(
                     db,

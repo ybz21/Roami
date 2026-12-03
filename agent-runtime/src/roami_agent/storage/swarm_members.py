@@ -1,5 +1,7 @@
 """Persistent role identities and immutable requests for each execution revision."""
 
+import json
+
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.executor_kind import is_executor
 from roami_agent.protocol.identity import identity, now_ms
@@ -9,10 +11,26 @@ from roami_agent.storage.database import row, rows
 MEMBER_MODEL_JOB = "swarm.member.select_model"
 
 
+def selection_status(job):
+    value = json.loads(job["payload_json"])
+    spec = value["request"]
+    return {
+        "commandKey": spec["commandKey"],
+        "memberId": value["memberId"],
+        "taskId": spec["taskId"],
+        "model": spec["model"],
+        "state": "unconfirmed"
+        if value.get("reconciliationRequired")
+        else {"queued": "pending", "done": "applied", "failed": "rejected"}[job["state"]],
+        **({"reason": value["reason"]} if value.get("reason") else {}),
+    }
+
+
 def pending_member_model_selection(db, task_id):
     return row(
         db,
-        "SELECT id FROM jobs WHERE kind=? AND aggregate_id=? AND state='queued'",
+        "SELECT id FROM jobs WHERE kind=? AND aggregate_id=? AND "
+        "(state='queued' OR (state='failed' AND json_extract(payload_json,'$.reconciliationRequired')=1))",
         (MEMBER_MODEL_JOB, task_id),
     )
 
@@ -105,6 +123,16 @@ def member_list(db, sid, work):
             provider=provider_summary(db, member),
         )
         if item:
+            selection = row(
+                db,
+                "SELECT * FROM jobs WHERE kind=? AND aggregate_id=? "
+                "AND json_extract(payload_json,'$.memberId')=? "
+                "ORDER BY (state='queued' OR json_extract(payload_json,'$.reconciliationRequired')=1) DESC,"
+                "rowid DESC LIMIT 1",
+                (MEMBER_MODEL_JOB, item["task_id"], member["id"]),
+            )
+            if selection:
+                member["modelSelection"] = selection_status(selection)
             item["memberId"] = member["id"]
     return members
 

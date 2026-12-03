@@ -181,6 +181,7 @@ def recover_route_wait(db, turn_id, model, proof):
     conversation = row(db, "SELECT * FROM conversations WHERE id=?", (turn["conversation_id"],))
     assert_main_idle(db, conversation)
     assert_context_admitted(db, {"id": turn_id, "owner_id": turn["owner_id"]})
-    queue_route_retry(db, turn, job["id"], generation, code, digest)
+    if not queue_route_retry(db, turn, job["id"], generation, code, digest):
+        return False
     batch_context(db, turn["owner_id"], turn_id, allow_paused=True)
     return True

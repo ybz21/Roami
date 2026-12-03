@@ -86,6 +86,7 @@ class Tasks:
         independent_project_outcome=False,
         bind_task=None,
         member_instance_id=None,
+        resolve_member_instance=None,
     ):
         if not key or len(key) > 200 or not goal.strip() or not is_executor(executor):
             raise DomainError("INVALID_TASK")
@@ -186,6 +187,10 @@ class Tasks:
             return task
 
         def write(db):
+            instance_id = (
+                resolve_member_instance(db) if resolve_member_instance else member_instance_id
+            )
+            task_spec = {**spec, **({"memberInstanceId": instance_id} if instance_id else {})}
             c = owned(db, owner, cid)
             if source_turn_id or source_assistant_message_id:
                 if not row(
@@ -209,7 +214,7 @@ class Tasks:
                 stored_spec = json.loads(task["intent_json"])
                 stored_spec = dict(stored_spec.get("initialIntent", stored_spec))
                 stored_spec.pop("parentTaskRevision", None)
-                if stored_spec != spec or task["origin_conversation_id"] != cid:
+                if stored_spec != task_spec or task["origin_conversation_id"] != cid:
                     raise DomainError("TASK_KEY_CONFLICT", 409)
                 return admitted(db, task)
             if (
@@ -432,7 +437,7 @@ class Tasks:
                     c["active_branch_id"],
                     origin["id"],
                     parent_task_id,
-                    encoded(spec),
+                    encoded(task_spec),
                     encoded(
                         {
                             "depth": depth,
@@ -449,10 +454,10 @@ class Tasks:
             )
             branch_id = None
             if executor == "native":
-                if member_instance_id:
+                if instance_id:
                     from roami_agent.storage.member_instances import native_task_instance
 
-                    instance = native_task_instance(db, owner, cid, member_instance_id, key)
+                    instance = native_task_instance(db, owner, cid, instance_id, key)
                     if instance["task_id"] is not None:
                         raise DomainError("MEMBER_INSTANCE_BINDING_CONFLICT", 409)
                     child, branch_id = instance["conversation_id"], instance["branch_id"]
@@ -505,10 +510,10 @@ class Tasks:
                 "state,native_branch_id,lease_epoch) VALUES(?,?,1,1,?,?,'accepted',?,1)",
                 (rid, tid, "native" if executor == "native" else "cli", launch_id, branch_id),
             )
-            if member_instance_id:
+            if instance_id:
                 changed = db.execute(
                     "UPDATE swarm_member_instances SET task_id=? WHERE id=? AND task_id IS NULL",
-                    (tid, member_instance_id),
+                    (tid, instance_id),
                 )
                 if changed.rowcount != 1:
                     raise DomainError("MEMBER_INSTANCE_BINDING_CONFLICT", 409)
@@ -886,38 +891,44 @@ class Tasks:
         return result_task
 
     async def cancel(self, owner, task_id, *, expected_revision=None):
-        def write(db):
-            if expected_revision is not None:
-                current = row(
-                    db, "SELECT revision FROM tasks WHERE id=? AND owner_id=?", (task_id, owner)
-                )
-                if not current or current["revision"] != expected_revision:
-                    raise DomainError("TASK_REVISION_CHANGED", 409)
-            result = request_task_cancellation(db, owner, task_id)
-            pending = rows(
-                db,
-                "WITH RECURSIVE tree(id) AS (SELECT ? UNION SELECT t.id FROM tasks t JOIN tree ON t.parent_task_id=tree.id) SELECT * FROM jobs WHERE kind='task.steer' AND aggregate_id IN (SELECT id FROM tree) AND state='queued'",
-                (task_id,),
-            )
-            for job in pending:
-                payload = json.loads(job["payload_json"])
-                payload["status"] = "cancelled"
-                db.execute(
-                    "UPDATE jobs SET state='done',payload_json=? WHERE id=?",
-                    (encoded(payload), job["id"]),
-                )
-                task = row(
-                    db,
-                    "SELECT origin_conversation_id FROM tasks WHERE id=?",
-                    (job["aggregate_id"],),
-                )
-                event(
-                    db,
-                    task["origin_conversation_id"],
-                    "task.steer_cancelled",
-                    {"taskId": job["aggregate_id"], "operationId": job["id"]},
-                    task_id=job["aggregate_id"],
-                )
-            return result
+        return await self.db.call(
+            lambda db: self.cancel_in_transaction(
+                db, owner, task_id, expected_revision=expected_revision
+            ),
+            write=True,
+        )
 
-        return await self.db.call(write, write=True)
+    @staticmethod
+    def cancel_in_transaction(db, owner, task_id, *, expected_revision=None):
+        if expected_revision is not None:
+            current = row(
+                db, "SELECT revision FROM tasks WHERE id=? AND owner_id=?", (task_id, owner)
+            )
+            if not current or current["revision"] != expected_revision:
+                raise DomainError("TASK_REVISION_CHANGED", 409)
+        result = request_task_cancellation(db, owner, task_id)
+        pending = rows(
+            db,
+            "WITH RECURSIVE tree(id) AS (SELECT ? UNION SELECT t.id FROM tasks t JOIN tree ON t.parent_task_id=tree.id) SELECT * FROM jobs WHERE kind='task.steer' AND aggregate_id IN (SELECT id FROM tree) AND state='queued'",
+            (task_id,),
+        )
+        for job in pending:
+            payload = json.loads(job["payload_json"])
+            payload["status"] = "cancelled"
+            db.execute(
+                "UPDATE jobs SET state='done',payload_json=? WHERE id=?",
+                (encoded(payload), job["id"]),
+            )
+            task = row(
+                db,
+                "SELECT origin_conversation_id FROM tasks WHERE id=?",
+                (job["aggregate_id"],),
+            )
+            event(
+                db,
+                task["origin_conversation_id"],
+                "task.steer_cancelled",
+                {"taskId": job["aggregate_id"], "operationId": job["id"]},
+                task_id=job["aggregate_id"],
+            )
+        return result

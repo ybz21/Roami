@@ -223,9 +223,18 @@ async def test_schema22_upgrade_keeps_all_facts_and_old_unknown_message_receipt(
         assert await swarms.create("alice", groups[1]["spec"]) == groups[1]["receipt"]
 
         class Intake:
-            async def submit(self, owner, cid, key, text):
-                assert key == "swarm.message:message"
-                return {"kind": "message", **await conv.accept(owner, cid, key, text)}
+            async def submit(self, owner, cid, key, text, *, commit_message):
+                def check(db, write):
+                    def accept(db, delivery_key):
+                        assert delivery_key == "swarm.message:message"
+                        return write(db, delivery_key)
+
+                    return commit_message(db, accept)
+
+                return {
+                    "kind": "message",
+                    **await conv.accept(owner, cid, key, text, commit_message=check),
+                }
 
         swarms.chat = Intake()
         before_messages = await upgraded.call(

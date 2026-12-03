@@ -416,3 +416,41 @@ async def test_roster_retirement_cannot_silently_change_scheduled_scope(delegate
             binding=binding,
         )
     assert json.loads((await service.current("alice", sid))["member_ids_json"]) == remaining
+
+
+async def test_goal_enable_and_revoke_can_target_later_revisions_in_same_turn(delegated_team):
+    runtime, _, team, _, turn, binding, spec = delegated_team
+    sid = team["id"]
+    members = (await runtime.swarms.snapshot("alice", sid, include_memory=False))["members"]
+    await runtime.swarms.plan(
+        "alice",
+        sid,
+        {
+            "commandKey": "original-tasks",
+            "expectedRevision": 2,
+            "items": [
+                {
+                    "memberId": m["id"],
+                    "member": m["name"],
+                    "executor": m["executor"],
+                    "title": "Record results",
+                    "goal": "Record results",
+                    "acceptance": "Verify recorded results",
+                }
+                for m in members
+            ],
+        },
+    )
+    await runtime.swarms.advance({"id": "test-assignment", "aggregate_id": sid})
+    bound = {**binding, "owner": "alice", "role": "main", "leaseEpoch": turn["lease_epoch"]}
+    enable = runtime.tools.registry["swarm_goal_enable"].handler
+    revoke = runtime.tools.registry["swarm_goal_revoke"].handler
+    args = {"swarmId": sid, "sourceQuote": spec["sourceQuote"], "memberIds": spec["memberIds"]}
+    for revision in (0, 1):
+        enabled = await enable({**args, "expectedDelegationRevision": revision}, bound)
+        assert enabled["revision"] == revision + 1
+        assert await enable({**args, "expectedDelegationRevision": revision}, bound) == enabled
+        revocation = {"swarmId": sid, "expectedDelegationRevision": revision + 1}
+        revoked = await revoke(revocation, bound)
+        assert revoked["delegationId"] == enabled["delegationId"]
+        assert revoked["revoked"] is True and await revoke(revocation, bound) == revoked

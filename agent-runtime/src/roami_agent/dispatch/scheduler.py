@@ -15,6 +15,7 @@ from roami_agent.storage.database import rows
 log = logging.getLogger(__name__)
 LEASE_MS = 30_000
 RETRYABLE_RUNNING = {
+    "swarm.advance",
     "task.verify",
     "context.compact",
     "context.maintain",
@@ -159,6 +160,11 @@ class Scheduler:
             memory_job = job["kind"].startswith("memory.") or job["kind"] == "context.maintain"
             if memory_job and any(item.get("memory") for item in self.active.values()):
                 continue
+            if job["kind"] == "swarm.advance" and any(
+                item["kind"] == "swarm.advance" and item["aggregate"] == job["aggregate_id"]
+                for item in self.active.values()
+            ):
+                continue
             group = (
                 job["kind"]
                 if job["kind"] in self.control_jobs
@@ -214,6 +220,7 @@ class Scheduler:
                 "branch": branch,
                 "task": job["aggregate_id"] if job["kind"] in {"task.run", "task.verify"} else None,
                 "kind": job["kind"],
+                "aggregate": job["aggregate_id"],
                 "memory": memory_job,
                 "directory": directory,
                 "native_main": native_main,

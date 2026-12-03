@@ -638,26 +638,38 @@ class TaskDispatcher:
         )
 
     async def complete(
-        self, task, run, result, state, *, job_id=None, unknown=False, confirmation=False
+        self,
+        task,
+        run,
+        result,
+        state,
+        *,
+        job_id=None,
+        unknown=False,
+        confirmation=False,
+        prepare_confirmation=None,
     ):
         def write(db, result=result, state=state):
             current = row(db, "SELECT * FROM tasks WHERE id=?", (task["id"],))
-            if confirmation and (
-                current["revision"] != run["task_revision"]
-                or current["state"] != "waiting_user"
-                or row(
-                    db,
-                    "SELECT id FROM jobs WHERE kind='task.steer' AND aggregate_id=? AND state='queued'",
-                    (task["id"],),
-                )
-                or row(
+            if confirmation:
+                latest = row(
                     db,
                     "SELECT id FROM task_attempts WHERE task_id=? AND task_revision=? ORDER BY attempt_no DESC LIMIT 1",
-                    (task["id"], current["revision"]),
-                )["id"]
-                != run["id"]
-            ):
-                raise DomainError("TASK_RESULT_SUPERSEDED", 409)
+                    (task["id"], run["task_revision"]),
+                )
+                if (
+                    not current
+                    or current["revision"] != run["task_revision"]
+                    or current["state"] != "waiting_user"
+                    or not latest
+                    or latest["id"] != run["id"]
+                    or row(
+                        db,
+                        "SELECT id FROM jobs WHERE kind='task.steer' AND aggregate_id=? AND state='queued'",
+                        (task["id"],),
+                    )
+                ):
+                    raise DomainError("TASK_RESULT_SUPERSEDED", 409)
             if current["revision"] != run["task_revision"] or current["state"] in {
                 "cancelled",
                 "interrupted",
@@ -810,9 +822,25 @@ class TaskDispatcher:
             if job_id:
                 db.execute("UPDATE jobs SET state='done' WHERE id=?", (job_id,))
 
-        await self.db.call(write, write=True)
+        def commit(db):
+            record = prepare_confirmation(db) if prepare_confirmation else None
+            write(db)
+            if record:
+                record(db)
 
-    async def confirm(self, owner, task_id, accepted, *, revision=None, run_id=None, evidence=None):
+        await self.db.call(commit if prepare_confirmation else write, write=True)
+
+    async def confirm(
+        self,
+        owner,
+        task_id,
+        accepted,
+        *,
+        revision=None,
+        run_id=None,
+        evidence=None,
+        prepare_confirmation=None,
+    ):
         task = await self.db.call(
             lambda db: row(db, "SELECT * FROM tasks WHERE id=? AND owner_id=?", (task_id, owner))
         )
@@ -873,6 +901,7 @@ class TaskDispatcher:
             result,
             "succeeded" if accepted else "failed",
             confirmation=True,
+            prepare_confirmation=prepare_confirmation,
         )
         self.wakeup.set()
         return {"taskId": task_id, "state": "succeeded" if accepted else "failed"}

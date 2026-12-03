@@ -139,10 +139,12 @@ class CodingExecutor:
         )
         if response["exitCode"]:
             # CLI diagnostics may contain paths or account details; keep them out of model context.
-            if sub == "select-model" and response["stderr"].strip() in {
+            if sub in {"select-model", "observe-model"} and response["stderr"].strip() in {
                 "SESSION_MODEL_SELECTION_TARGET_UNCONFIRMED",
                 "SESSION_MODEL_PICKER_NOT_OPENED",
                 "SESSION_MODEL_SELECTION_ORIGIN_UNCONFIRMED",
+                "SESSION_MODEL_SELECTION_KEY_CONFLICT",
+                "INVALID_SESSION_MODEL_SELECTION",
                 "SESSION_MODEL_SELECTION_UNCONFIRMED",
                 "SESSION_MODEL_SELECTION_PENDING",
                 "SESSION_BINDING_UNAVAILABLE",

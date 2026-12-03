@@ -2,7 +2,7 @@
 
 from typing import Annotated, Literal
 
-from fastapi import Header
+from fastapi import Header, Query
 from pydantic import Field, StrictBool
 
 from roami_agent.protocol.http import Payload
@@ -68,6 +68,28 @@ def mount_main_execution_routes(app, runtime):
             "data": await runtime.main_model_selections.request(
                 owner, cid, body.model_dump(exclude_defaults=True)
             )
+        }
+
+    @app.delete("/v1/conversations/{cid}/execution/model")
+    async def cancel_model(
+        cid: str,
+        owner: Owner,
+        projectId: str = Query(min_length=1, max_length=200),
+        commandKey: str = Query(min_length=1, max_length=200),
+    ):
+        return {
+            "data": await runtime.main_model_selections.cancel(owner, cid, projectId, commandKey)
+        }
+
+    @app.post("/v1/conversations/{cid}/execution/model/reconcile")
+    async def reconcile_model(
+        cid: str,
+        owner: Owner,
+        projectId: str = Query(min_length=1, max_length=200),
+        commandKey: str = Query(min_length=1, max_length=200),
+    ):
+        return {
+            "data": await runtime.main_model_selections.reconcile(owner, cid, projectId, commandKey)
         }
 
     @app.post("/v1/conversations/{cid}/execution/retry-daily", status_code=202)

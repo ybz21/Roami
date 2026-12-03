@@ -6,10 +6,15 @@ import logging
 
 from roami_agent.conversation.idle import assert_main_idle
 from roami_agent.dispatch.native_model_selection import (
-    BEFORE_INPUT,
+    MAX_MODEL_SELECTION_ATTEMPTS,
+    cancel_unclaimed_selection,
     claim_model_selection,
+    model_selection_job,
     model_selection_still_claimed,
+    save_selection_observation,
     select_bound_model,
+    selection_outcome,
+    selection_request,
 )
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import identity, now_ms
@@ -23,7 +28,10 @@ JOB_KIND = "project.main.select_model"
 
 def pending_model_selection(db, cid):
     return row(
-        db, "SELECT * FROM jobs WHERE kind=? AND aggregate_id=? AND state='queued'", (JOB_KIND, cid)
+        db,
+        "SELECT * FROM jobs WHERE kind=? AND aggregate_id=? AND "
+        "(state='queued' OR (state='failed' AND json_extract(payload_json,'$.reconciliationRequired')=1))",
+        (JOB_KIND, cid),
     )
 
 
@@ -32,7 +40,9 @@ def main_model_selection_status(job):
     result = {
         "commandKey": value["request"]["commandKey"],
         "model": value["request"]["model"],
-        "state": {"queued": "pending", "done": "applied", "failed": "rejected"}[job["state"]],
+        "state": "unconfirmed"
+        if value.get("reconciliationRequired")
+        else {"queued": "pending", "done": "applied", "failed": "rejected"}[job["state"]],
     }
     if value["request"].get("allowMetered"):
         result["allowMetered"] = True
@@ -75,18 +85,20 @@ class MainModelSelections:
         self.executions = executions
         self.db, self.wakeup = executions.db, wakeup
 
+    @staticmethod
+    def native_key(owner, cid, project, command_key):
+        return (
+            "model-selection:"
+            + hashlib.sha256(encoded([owner, project, cid, command_key]).encode()).hexdigest()
+        )
+
     async def request(self, owner, cid, spec):
         from roami_okr.main_execution import main_binding
 
         if not spec["commandKey"].strip():
             raise DomainError("INVALID_REQUEST_KEY")
         project = spec["projectId"]
-        native_key = (
-            "model-selection:"
-            + hashlib.sha256(
-                encoded([owner, project, cid, spec["commandKey"]]).encode()
-            ).hexdigest()
-        )
+        native_key = self.native_key(owner, cid, project, spec["commandKey"])
 
         def write(db):
             assert_project_main(db, owner, cid, project)
@@ -120,39 +132,77 @@ class MainModelSelections:
         self.wakeup.set()
         return result
 
+    async def cancel(self, owner, cid, project, command_key):
+        native_key = self.native_key(owner, cid, project, command_key)
+
+        def write(db):
+            assert_project_main(db, owner, cid, project)
+            job = model_selection_job(db, native_key)
+            return main_model_selection_status(cancel_unclaimed_selection(db, job))
+
+        result = await self.db.call(write, write=True)
+        self.wakeup.set()
+        return result
+
+    async def reconcile(self, owner, cid, project, command_key):
+        key = self.native_key(owner, cid, project, command_key)
+
+        def read(db):
+            assert_project_main(db, owner, cid, project)
+            return model_selection_job(db, key)
+
+        operation = await self.db.call(read)
+        if main_model_selection_status(operation)["state"] == "unconfirmed":
+            await self.run_selection(operation, observe=True)
+            operation = await self.db.call(read)
+        return main_model_selection_status(operation)
+
     async def advance(self, job):
         operation = await self.db.call(
             lambda db: claim_model_selection(db, job["id"], JOB_KIND), write=True
         )
-        if not operation:
-            return
+        if operation:
+            await self.run_selection(operation, observe=operation["attempts"] > 1)
+
+    async def run_selection(self, operation, *, observe):
         value = json.loads(operation["payload_json"])
-        spec = value["request"]
-        request = {
-            "key": operation["dedupe_key"],
-            "preparedFrom": value["launchKey"],
-            "expectedModel": spec["expectedModel"],
-            "model": spec["model"],
-        }
-        if spec.get("allowMetered"):
-            request["allowMetered"] = True
+        request = selection_request(operation, value)
+        if operation["state"] == "queued" and operation["attempts"] > MAX_MODEL_SELECTION_ATTEMPTS:
+            await self.db.call(
+                lambda db: save_selection_observation(
+                    db,
+                    operation,
+                    value,
+                    value.get("reason") or "MODEL_SELECTION_RETRY_EXHAUSTED",
+                    "unconfirmed",
+                ),
+                write=True,
+            )
+            self.wakeup.set()
+            return
+        before_input = True
         try:
             previous = await self.db.call(lambda db: self.binding(db, operation, value))
+            before_input = False
             selected = await select_bound_model(
                 self.executions.executor.command,
                 previous,
                 request,
                 "PROJECT_MAIN_MODEL_SELECTION_UNCONFIRMED",
+                observe=observe,
             )
             await self.db.call(
                 lambda db: self.finish(db, operation, value, previous, selected), write=True
             )
-            self.wakeup.set()
         except (DomainError, OSError, TimeoutError) as error:
             code = getattr(error, "code", "CODING_EXECUTOR_UNAVAILABLE")
             log.debug("Project Main model selection is unsettled: %s", code)
-            await self.db.call(lambda db: self.observation(db, operation, value, code), write=True)
-            self.wakeup.set()
+            outcome = selection_outcome(operation, code, before_input=before_input)
+            await self.db.call(
+                lambda db: save_selection_observation(db, operation, value, code, outcome),
+                write=True,
+            )
+        self.wakeup.set()
 
     @staticmethod
     def binding(db, operation, value):
@@ -183,6 +233,7 @@ class MainModelSelections:
         )
         expedite_route_retry(db, current)
         value.pop("reason", None)
+        value.pop("reconciliationRequired", None)
         db.execute(
             "UPDATE jobs SET state='done',payload_json=? WHERE id=?",
             (encoded(value), operation["id"]),
@@ -199,13 +250,4 @@ class MainModelSelections:
                 "commandKey": value["request"]["commandKey"],
                 "proofSha256": selected["proof"]["sourceSha256"],
             },
-        )
-
-    def observation(self, db, operation, value, code):
-        if not model_selection_still_claimed(db, operation):
-            return
-        value["reason"] = code
-        db.execute(
-            "UPDATE jobs SET state=?,payload_json=? WHERE id=?",
-            ("failed" if code in BEFORE_INPUT else "queued", encoded(value), operation["id"]),
         )

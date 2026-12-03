@@ -255,3 +255,48 @@ func TestClaudePickerRequiresAnExactGatewayLabelAndSessionOnlyAction(t *testing.
 		t.Fatal("confirmation was not bound to exactly the selected target")
 	}
 }
+
+type modelSelectionJournalHost struct {
+	Host
+	dir string
+}
+
+func (h modelSelectionJournalHost) Directory(key string) (string, error) {
+	if key != "model-selection:original-command" {
+		return "", errors.New("observation should only read the exact selection journal")
+	}
+	return h.dir, nil
+}
+
+func TestObserveClaudeModelUsesOnlyTheOriginalJournal(t *testing.T) {
+	spec := execrecord.ModelSelectionSpec{
+		Key: "original-command", PreparedFrom: "prepared-launch", ExpectedModel: "free", Model: "alternate",
+	}
+	dir := t.TempDir()
+	s := Session{Host: modelSelectionJournalHost{dir: dir}}
+	if err := journal.Write(filepath.Join(dir, "unsubmitted.json"), spec); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ObserveClaudeModel(context.Background(), spec); !errors.Is(err, claudePickerTargetUnconfirmed) {
+		t.Fatalf("observation skipped its original unchanged receipt: %v", err)
+	}
+	if _, err := s.SelectClaudeModel(context.Background(), spec); !errors.Is(err, claudePickerTargetUnconfirmed) {
+		t.Fatalf("late input bypassed the unchanged receipt: %v", err)
+	}
+	if err := os.Remove(filepath.Join(dir, "unsubmitted.json")); err != nil {
+		t.Fatal(err)
+	}
+
+	receipt := execrecord.ClaudeModelSelection{ModelSelectionSpec: spec, SessionID: "original-session"}
+	if err := journal.Write(filepath.Join(dir, "receipt.json"), receipt); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.ObserveClaudeModel(context.Background(), spec)
+	if err != nil || got != receipt {
+		t.Fatalf("observation did not reuse the applied receipt: %+v %v", got, err)
+	}
+	spec.Model = "other"
+	if _, err := s.ObserveClaudeModel(context.Background(), spec); err == nil || err.Error() != "SESSION_MODEL_SELECTION_KEY_CONFLICT" {
+		t.Fatalf("observation accepted a different selection: %v", err)
+	}
+}
