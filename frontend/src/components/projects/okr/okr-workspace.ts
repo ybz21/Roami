@@ -1,4 +1,4 @@
-export type Metric = { id: string; name: string; unit: string; source: 'manual' | 'github'; repo?: string; field?: 'stars' | 'forks'; sourceKey?: string; lastError?: string | null }
+export type Metric = { id: string; name: string; unit: string; source: 'manual' | 'github'; repo?: string; field?: 'stars' | 'forks'; sourceKey?: string }
 export type KeyResult = { id: string; title: string; horizon: 'long' | 'short'; metricId: string; target: number; mode: 'increase' | 'atLeast' | 'atMost'; dueDate: string }
 export type Initiative = { id: string; title: string; channel: string; keyResultIds: string[]; description: string; acceptance: string }
 export type DashboardWidget = { id: string; type: 'keyResults' | 'metricTrend' | 'nextAction'; keyResultIds?: string[]; metricIds?: string[]; title?: string }

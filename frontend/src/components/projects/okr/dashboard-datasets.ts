@@ -5,7 +5,7 @@ export type DashboardDataset = {
   latest: { value: number | null; date: string | null; capturedAt: string | null }
   points: { date: string; value: number }[]
   source: { kind: string; identity: string; resource?: string }
-  asOf: string | null; quality: 'observed' | 'unknown'; lastError: string | null
+  asOf: string | null; quality: 'observed' | 'unknown'; lastError: null
 }
 
 export function dashboardDatasets(workspace: Workspace, ids: string[]): Record<string, DashboardDataset> {
@@ -21,7 +21,8 @@ export function dashboardDatasets(workspace: Workspace, ids: string[]): Record<s
       latest: { value: latest?.value ?? null, date: latest?.date ?? null, capturedAt: latest?.capturedAt ?? null },
       points: rows.reverse().map(row => ({ date: row.date, value: row.latest.value })),
       source: { kind: metric.source, identity: metric.sourceKey || (metric.source === 'manual' ? 'manual:' + metric.id : ''), ...(metric.repo ? { resource: metric.repo } : {}) },
-      asOf: latest?.date ?? null, quality: latest ? 'observed' : 'unknown', lastError: metric.lastError ?? null,
+      // Workspace has no persistent collection-failure state, so a real error cannot be projected yet.
+      asOf: latest?.date ?? null, quality: latest ? 'observed' : 'unknown', lastError: null,
     } satisfies DashboardDataset]]
   }))
 }

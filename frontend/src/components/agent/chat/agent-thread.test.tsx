@@ -163,6 +163,33 @@ it('backs off stream retries instead of reconnecting every two seconds', async (
   vi.useRealTimers()
 })
 
+it('does not leave a retry stream alive while a slow foreground snapshot resolves', async () => {
+  vi.useFakeTimers()
+  vi.mocked(api).mockResolvedValue({ data: snapshot('slow') })
+  const signals: AbortSignal[] = []
+  vi.mocked(openEventStream).mockImplementation(async (_path, signal) => {
+    signals.push(signal)
+    return new Response(new ReadableStream({ start(controller) { signal.addEventListener('abort', () => controller.close(), { once: true }) } }))
+  })
+  const hook = renderHook(() => useAgentThread('slow'))
+  await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+  expect(signals).toHaveLength(1)
+  let finishSnapshot!: (value: { data: unknown }) => void
+  vi.mocked(api).mockImplementationOnce(() => new Promise(resolve => { finishSnapshot = resolve }))
+  act(() => document.dispatchEvent(new Event('visibilitychange')))
+  await act(async () => { await vi.advanceTimersByTimeAsync(60) })
+  expect(signals).toHaveLength(1)
+  await act(async () => { await vi.advanceTimersByTimeAsync(1200) })
+  expect(signals).toHaveLength(1)
+  const completed = { ...snapshot('slow'), snapshotCursor: 4, messages: [{ id: 'answer', branch_id: 'slow', role: 'assistant', status: 'completed', seq: 1, content: { text: 'Completed while slow' } }] }
+  await act(async () => { finishSnapshot({ data: completed }); await vi.advanceTimersByTimeAsync(0) })
+  expect(signals).toHaveLength(2)
+  expect(signals.filter(signal => !signal.aborted)).toHaveLength(1)
+  expect(openEventStream).toHaveBeenLastCalledWith('/agent/conversations/slow/events?after=4&summaries=true', expect.anything())
+  hook.unmount()
+  vi.useRealTimers()
+})
+
 it('stops reconnecting an unauthorized stream', async () => {
   vi.useFakeTimers()
   vi.mocked(api).mockResolvedValue({ data: snapshot('unauthorized') })

@@ -30,14 +30,16 @@ export function useAgentThread(cid: string, branch = '', node: string | null = n
     let timer: ReturnType<typeof setTimeout> | undefined, retryTimer: ReturnType<typeof setTimeout> | undefined
     let loading = false, again = false, loadingOlder = false, olderFailed = false
     let olderAbort: AbortController | undefined, streamAbort: AbortController | undefined
-    let connecting = false, failures = 0, streamEpoch = 0, reconnectAfterSnapshot = false
+    let connecting = false, failures = 0, streamEpoch = 0, reconnectAfterSnapshot = false, foregroundRefresh = false
     const visibility = () => {
       if (document.hidden) {
         reconnectAfterSnapshot = false
+        foregroundRefresh = false
         clearTimeout(retryTimer); retryTimer = undefined
         olderAbort?.abort(); streamAbort?.abort()
         return
       }
+      foregroundRefresh = true
       invalidateAgentData(scope); schedule(true)
       clearTimeout(retryTimer); retryTimer = undefined
       streamAbort?.abort()
@@ -137,6 +139,9 @@ export function useAgentThread(cid: string, branch = '', node: string | null = n
     const connect = async (force = false) => {
       if (stopped || document.hidden || (connecting && !force)) return
       clearTimeout(retryTimer); retryTimer = undefined
+      // A forced foreground reconnect replaces the current stream; never leave its controller alive.
+      streamAbort?.abort()
+      foregroundRefresh = false
       const epoch = ++streamEpoch
       connecting = true
       const controller = new AbortController()
@@ -176,7 +181,7 @@ export function useAgentThread(cid: string, branch = '', node: string | null = n
         if (epoch !== streamEpoch) return
         connecting = false
         connected = false
-        if (!stopped && !document.hidden && !fatal) {
+        if (!stopped && !document.hidden && !fatal && !foregroundRefresh) {
           failures = failed ? failures + 1 : 0
           if (failed) setState({ scope, view, loading: false, connected: false, failed: true })
           else publish()
