@@ -37,15 +37,18 @@ async def prepared_members(database, settings, value, spec):
     if settings is None:
         raise DomainError("SWARM_PREPARATION_UNAVAILABLE", 409)
     target = json.loads(value["target_json"])
-    if target.get("kind") != "project":
-        raise DomainError("SWARM_PREPARATION_REQUIRES_PROJECT", 409)
-    workspace = await TargetDirectory(settings).project_workspace(target["projectId"])
+    workspace = (
+        await TargetDirectory(settings).project_workspace(target["projectId"])
+        if target.get("kind") == "project"
+        else None
+    )
     observer = CodingExecutor(database, settings)
     proofs = {}
     sessions = set()
     for item in requested:
         proof = await observer.command("prepared", "--key", item["preparedLaunchKey"])
-        validate_prepared_member(item, proof, workspace["directory"])
+        directory = (workspace or proof.get("workspace") or {}).get("directory")
+        validate_prepared_member(item, proof, directory)
         if proof["sessionId"] in sessions:
             raise DomainError("SWARM_PROVIDER_ALREADY_BOUND", 409)
         sessions.add(proof["sessionId"])
@@ -75,7 +78,9 @@ def validate_prepared_member(item, proof, directory):
         or not binding.get("directoryProof")
         or workspace.get("directory") != directory
         or binding.get("directory") != directory
+        or not isinstance(directory, str)
         or not Path(directory).is_absolute()
+        or Path(directory) == Path("/")
     ):
         raise DomainError("SWARM_PREPARATION_UNCONFIRMED", 409)
 

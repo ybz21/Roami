@@ -47,6 +47,10 @@ function select(path) {
     if (mode !== 'quick') all()
     return
   }
+  if (['skills/sync-skills.sh', 'scripts/dev/selftest/retired-session-entries.sh'].includes(path)) return
+  if (path.startsWith('skills/okr-development/') && !/\.(?:pyc|pyo)$/.test(path)) {
+    plan.runtime = true; plan.go = true; return
+  }
   // All four skill suites use the runtime environment and canonical case fixtures.
   if (/^cases\/|^skills\/|^scripts\/build\/|^scripts\/install\/|^\.githooks\/|^\.github\/actions\//.test(path)
     || /(^|\/)(?:pyproject\.toml|uv\.lock|uv\.toml|\.uv\.toml|pytest\.ini|tox\.ini|ruff\.toml|\.ruff\.toml|\.python-version|requirements[^/]*\.txt)$/.test(path)) {

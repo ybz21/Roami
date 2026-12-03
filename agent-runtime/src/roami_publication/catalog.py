@@ -2,9 +2,9 @@
 
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.tools import Tool, object_schema
-from roami_agent.storage.publication_reviews import current_version
 from roami_publication.manifest import PublicationManifest
 from roami_publication.media_catalog import register_publication_media_tools
+from roami_publication.publication_reviews import current_version
 from roami_publication.releases import PublicationReleases
 from roami_publication.review import PublicationReview
 from roami_publication.versions import create_item, freeze_version

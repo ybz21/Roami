@@ -67,8 +67,6 @@ def source_messages(db, turn, source):
 def current_delegation(db, owner, swarm_id, delegation_id=None, *, allow_paused=False):
     team = group(db, owner, swarm_id)
     require_scope(team)
-    if team["scope_project_id"] is None:
-        raise DomainError("SWARM_PROJECT_REQUIRED", 409)
     if team["archived"] or (team["paused"] and not allow_paused):
         raise DomainError("SWARM_COORDINATION_PAUSED", 409)
     value = row(
@@ -104,7 +102,8 @@ def current_delegation(db, owner, swarm_id, delegation_id=None, *, allow_paused=
             raise DomainError("SWARM_DELEGATION_SOURCE_FORGOTTEN", 409)
     return {
         **value,
-        "projectId": team["scope_project_id"],
+        "projectId": team["scope_id"] if team["scope_kind"] == "project" else None,
+        "scope": (team["scope_kind"] or "", team["scope_id"] or ""),
         "mainConversationId": team["conversation_id"],
         "source": source,
     }

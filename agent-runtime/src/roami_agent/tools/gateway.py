@@ -37,7 +37,8 @@ from roami_agent.tools.workspace_images import WorkspaceImageReadError
 
 
 class ToolGateway:
-    def __init__(self, database, tools, wakeup):
+    def __init__(self, database, tools, wakeup, *, error_recovery=None):
+        self.error_recovery = error_recovery
         self.db, self.tools, self.wakeup = database, tools, wakeup
 
     async def reply_error(self, turn, text):
@@ -237,7 +238,10 @@ class ToolGateway:
             )
         except (DomainError, TimeoutError, OSError, httpx.HTTPError) as exc:
             value = {"error": exc.code if isinstance(exc, DomainError) else "TOOL_FAILED"}
-            if recovery := review_input_recovery(value["error"]):
+            recovery = review_input_recovery(value["error"])
+            if recovery is None and self.error_recovery:
+                recovery = self.error_recovery(value["error"])
+            if recovery:
                 value["recovery"] = recovery
             if isinstance(exc, ArtifactReviewRequired):
                 value["unreviewedArtifacts"] = exc.artifacts
@@ -245,13 +249,13 @@ class ToolGateway:
                 value["recovery"] = (
                     "The original ongoing goal still needs a next step. In this SAME Main turn, "
                     "read the latest selected original task status and use task_steer for bounded "
-                    "remaining work, or wait for real admitted original work. When today's work is settled, "
-                    "use registered swarm_goal_wait to verify the existing project schedule and runner; "
+                    "remaining work, or wait for real admitted original work. When current work is settled, "
+                    "use registered swarm_goal_wait to verify the existing schedule and runner; "
                     "do not create housekeeping tasks just to keep busy. For a genuine capability "
                     "blocker, call swarm_goal_checkpoint with the failed current-turn tool ID or "
                     "a selected member's confirmed model failure and a concrete reason. "
                     "Do not ask the user to say continue, invent permission "
-                    "problems, repeat published content, create replacements or claim the goal finished."
+                    "problems, repeat external actions, create replacements or claim the goal finished."
                 )
             if isinstance(exc, GoalWorkUnsettled):
                 value["unsettledWork"] = exc.work
@@ -259,7 +263,7 @@ class ToolGateway:
                     "Start with unsettledWork. Read task_status for the named original task or swarm_inbox "
                     "for the named post. Verify the current attempt before choosing verification, "
                     "reconciliation, task_steer or waiting for admitted work. If a member task is unavailable, "
-                    "read the current swarm roster. Use the registered schedule only after today's work is settled."
+                    "read the current swarm roster. Use the registered schedule only after current work is settled."
                 )
                 if exc.work.get("canRecoverReply"):
                     value["recovery"] = (
@@ -274,7 +278,7 @@ class ToolGateway:
                 "GOAL_SCHEDULE_RUNNER_UNAVAILABLE",
             }:
                 value["recovery"] = (
-                    "The host could not verify the existing project schedule or live runner. "
+                    "The host could not verify the existing schedule or live runner. "
                     "Keep the original plan and report this actual dependency failure; use "
                     "swarm_goal_checkpoint with this current-turn failed tool ID if no bounded "
                     "work can proceed. Do not invent a due time, create a second timer, replace "
@@ -476,7 +480,7 @@ class ToolGateway:
                     "This repeated request made no new decision and did not overwrite the original. "
                     "Use recordedVerification; do not report an earlier acceptance as missing or rejected, "
                     "repeat the review, or steer another check merely because this call was refused. "
-                    "Task verification does not approve new material or prove platform publication.",
+                    "Task verification does not approve new material or prove an external action.",
                 )
             if isinstance(exc, ToolInputError):
                 value.update(

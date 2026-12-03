@@ -47,10 +47,10 @@ def project(plan, prompt, value, *, guidance=""):
                 else ""
             )
             + (
-                "This is a dated goal wakeup, not new authorization or proof of a completed schedule. "
+                "This is a scheduled goal wakeup, not new authorization or proof of a completed schedule. "
                 "Check already completed and active work before choosing the next authorized step; "
                 "reconcile any earlier external action with its original recorded identity. "
-                if value.get("dailySlot")
+                if value.get("scheduleTrigger")
                 else ""
             )
             + (

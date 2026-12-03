@@ -52,10 +52,10 @@ async def test_schema26_history_is_retained_by_current_upgrade(tmp_path, monkeyp
         )
         assert await reopened.call(lambda c: c.execute("PRAGMA foreign_key_check").fetchall()) == []
         for table in [
-            "swarm_publication_items",
-            "swarm_publication_versions",
-            "swarm_publication_reviews",
-            "swarm_publication_source_files",
+            "action_intents",
+            "action_versions",
+            "action_reviews",
+            "artifact_source_files",
         ]:
             assert (
                 await reopened.call(

@@ -111,6 +111,7 @@ class TaskSessions:
                 payload["revision"],
                 payload["runId"],
                 pending=True,
+                job_id=job["id"],
             )
         except (DomainError, OSError, TimeoutError) as exc:
             code = exc.code if isinstance(exc, DomainError) else "TASK_SESSION_CLOSE_UNKNOWN"
@@ -149,17 +150,18 @@ class TaskSessions:
                 write=True,
             )
             return
-        await self.db.call(
-            lambda db: db.execute("UPDATE jobs SET state='done' WHERE id=?", (job["id"],)),
-            write=True,
-        )
 
-    async def close(self, owner, task_id, revision, run_id, *, pending=False):
+    async def close(self, owner, task_id, revision, run_id, *, pending=False, job_id=None):
+        def complete_job(db):
+            if job_id is not None:
+                db.execute("UPDATE jobs SET state='done' WHERE id=?", (job_id,))
+
         def finish(db, task, run):
             db.execute(
                 "UPDATE task_session_closures SET state='closed',updated_ms=? WHERE task_id=?",
                 (now_ms(), task_id),
             )
+            complete_job(db)
             event(
                 db,
                 task["origin_conversation_id"],
@@ -183,6 +185,7 @@ class TaskSessions:
                 raise DomainError("TASK_REVISION_CHANGED", 409)
             prior = session_closure(db, task_id)
             if prior and prior["state"] == "closed":
+                complete_job(db)
                 return task, run, True
             if (
                 prior

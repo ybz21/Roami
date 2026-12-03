@@ -1,10 +1,10 @@
 """An independent Main decision requires the frozen content in its real model input."""
 
 from roami_agent.protocol.errors import DomainError
-from roami_agent.storage.publication_reviews import current_version, save_review, version_text
 from roami_publication.image_review import PublicationImageReview
 from roami_publication.media_review import PublicationMediaReview
 from roami_publication.prompt_review import PublicationPromptReview
+from roami_publication.publication_reviews import current_version, save_review, version_text
 
 
 class PublicationReview:

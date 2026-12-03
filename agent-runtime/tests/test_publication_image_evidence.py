@@ -2,8 +2,8 @@ import pytest
 from test_main_file_image_inputs import main_read as main_read_fixture
 
 from roami_agent.protocol.errors import DomainError
-from roami_agent.storage.publication_image_evidence import reviewed_images
 from roami_agent.storage.transcript_repository import message
+from roami_publication.publication_image_evidence import reviewed_images
 
 main_read = main_read_fixture
 

@@ -37,3 +37,9 @@ Swarm 把「推进」押在 **LLM 自觉调用工具 + 单进程调度器轮询*
 | | **W-13** | [#1300](https://github.com/ybz21/Roami/issues/1300) | **P1** | 彻底移出 `agent-runtime/src/roami_publication` 下沉为项目 Skill/Connector，并完成「Roami宣传」自动运转端到端验收 | Open |
 | **Phase 4**<br>P2 收口 | **W-10** | [#1297](https://github.com/ybz21/Roami/issues/1297) | **P2** | 群聊协议渲染、成员管理/退休恢复、NULL 模型配置、`view-state` 与 `Race.tsx` 治理 | Open |
 | | **W-11** | [#1298](https://github.com/ybz21/Roami/issues/1298) | **P2** | 统一轮次/回执/交接状态机、收编 `meta.db` 旧群、旧设计废弃与 Prompt 模板化 | Open |
+
+## W-08 后端验收
+
+- `bash scripts/dev/quality/agent-wheel-check.sh` 分别安装标准与产品 wheel，检查包边界并初始化 Schema v41。标准 wheel 回归覆盖独立团队的持续委派、原生 Main、Main 和 Review 模型配置及重启后的连续唤醒。
+- `agent-runtime/tests/test_scoped_coordination_upgrade.py` 覆盖从 v22、v36、v37、v38、v39 升级，核对原作用域、不可变版本、独立评审及未知结果回执。旧回执重试沿用原执行标识。
+- `scripts/dev/quality/check.sh quick` 运行 Go 和 Python 回归。架构审计拦截核心路径中的业务标识及产品包对框架内部模块和 SQL 的直接访问。

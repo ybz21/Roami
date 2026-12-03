@@ -10,8 +10,8 @@ from test_swarm_delegations import finish
 from roami_agent.protocol.errors import DomainError
 from roami_agent.storage.database import row
 from roami_agent.storage.swarm_coordination import admitted_batch, evidence, record_retrieval
-from roami_agent.storage.swarm_daily_goal import advance, queue
-from roami_okr.coordination_policy import SwarmCoordinationPolicy
+from roami_agent.storage.swarm_schedule_trigger import advance, queue
+from roami_okr.date_trigger import check_trigger, date_slot, trigger
 
 delegated_team = delegated_team_fixture
 DAY = None
@@ -36,7 +36,7 @@ async def test_daily_guidance_names_only_tools_in_the_real_batch_catalog(delegat
     )
     turn = await runtime.mailbox.claim(job)
     plan, prompt = await runtime.loop.context.build(turn, "Review the actual day.", [], None)
-    assert plan["coordinationEvidence"]["dailySlot"]["slot"] == "review"
+    assert plan["coordinationEvidence"]["scheduleTrigger"]["slot"] == "review"
     coordination = [
         m["content"]
         for m in prompt
@@ -58,7 +58,7 @@ async def test_daily_guidance_names_only_tools_in_the_real_batch_catalog(delegat
         and re.search(r"(?<![A-Za-z0-9_])" + re.escape(name) + r"(?![A-Za-z0-9_])", instructions)
     }
     assert named
-    admitted = await SwarmCoordinationPolicy(runtime.db, None).tool_names(turn, "main")
+    admitted = await runtime.tools.turn_scope(turn, "main")
     assert named <= admitted | {"read", "bash"}
 
 
@@ -69,9 +69,9 @@ async def tick(runtime, team, goal, *, slot="morning", timezone="Asia/Shanghai",
             "alice",
             team["id"],
             goal["delegationId"],
-            slot=slot,
-            timezone=timezone,
-            clock=clock or DAY,
+            trigger(
+                date_slot(goal["delegationId"], slot=slot, timezone=timezone, clock=clock or DAY)
+            ),
         ),
         write=True,
     )
@@ -79,7 +79,9 @@ async def tick(runtime, team, goal, *, slot="morning", timezone="Asia/Shanghai",
 
 async def step(runtime, job):
     return await runtime.db.call(
-        lambda db: advance(db, job["jobId"], clock=DAY),
+        lambda db: advance(
+            db, job["jobId"], check_trigger=lambda marker: check_trigger(marker, clock=DAY)
+        ),
         write=True,
     )
 
@@ -96,8 +98,8 @@ async def test_daily_slot_keeps_original_main_user_source_and_replays_one_batch(
     batch = await runtime.db.call(lambda db: admitted_batch(db, "alice", result["turnId"]))
     assert batch["conversation_id"] == team["mainConversationId"]
     assert batch["delegation"]["source_message_id"] == source["messageId"]
-    assert batch["dailySlot"] == first["dailySlot"]
-    assert evidence(batch)["dailySlot"] == first["dailySlot"]
+    assert batch["scheduleTrigger"] == first["scheduleTrigger"]
+    assert evidence(batch)["scheduleTrigger"] == first["scheduleTrigger"]
     assert not batch.get("initialGoal")
     assert not await runtime.db.call(
         lambda db: row(
@@ -214,7 +216,7 @@ async def test_invalid_date_slot_does_not_create_notification(delegated_team, kw
     with pytest.raises(DomainError):
         await tick(runtime, team, goal, **kwargs)
     assert not await runtime.db.call(
-        lambda db: row(db, "SELECT id FROM jobs WHERE kind='swarm.goal.daily'")
+        lambda db: row(db, "SELECT id FROM jobs WHERE kind='swarm.goal.wake'")
     )
 
 
@@ -253,7 +255,11 @@ async def test_deferred_slot_does_not_backfill_previous_date(delegated_team):
     queued = await tick(runtime, team, goal)
     await finish(runtime, turn)
     result = await runtime.db.call(
-        lambda db: advance(db, queued["jobId"], clock=DAY + timedelta(days=1)),
+        lambda db: advance(
+            db,
+            queued["jobId"],
+            check_trigger=lambda marker: check_trigger(marker, clock=DAY + timedelta(days=1)),
+        ),
         write=True,
     )
     assert result["skipped"] == "date_slot_expired"
@@ -276,7 +282,7 @@ async def test_batch_write_failure_rolls_back_before_same_notification_retry(
         raise RuntimeError("TEST_ROLLBACK")
 
     with monkeypatch.context() as patch:
-        patch.setattr("roami_agent.storage.swarm_daily_goal.enqueue", fail)
+        patch.setattr("roami_agent.storage.swarm_schedule_trigger.enqueue", fail)
         with pytest.raises(RuntimeError, match="TEST_ROLLBACK"):
             await step(runtime, queued)
     assert not await runtime.db.call(
@@ -302,7 +308,7 @@ async def test_queued_main_turn_cannot_start_after_its_local_date(delegated_team
         def now(cls, tz=None):
             return (DAY + timedelta(days=1)).astimezone(tz)
 
-    monkeypatch.setattr("roami_agent.storage.swarm_coordination_admission.datetime", Tomorrow)
+    monkeypatch.setattr("roami_okr.date_trigger.datetime", Tomorrow)
     assert await runtime.mailbox.claim(job) is None
     actual = await runtime.db.call(
         lambda db: row(db, "SELECT * FROM turns WHERE id=?", (result["turnId"],))
@@ -323,7 +329,7 @@ async def test_started_daily_turn_retries_after_midnight_then_runs_new_slot(
         def now(cls, tz=None):
             return today.astimezone(tz)
 
-    monkeypatch.setattr("roami_agent.storage.swarm_coordination_admission.datetime", LocalClock)
+    monkeypatch.setattr("roami_okr.date_trigger.datetime", LocalClock)
 
     async def job(turn_id):
         return await runtime.db.call(
@@ -347,7 +353,12 @@ async def test_started_daily_turn_retries_after_midnight_then_runs_new_slot(
     next_tick = await tick(runtime, team, goal, clock=tomorrow)
     assert (
         await runtime.db.call(
-            lambda db: advance(db, next_tick["jobId"], clock=tomorrow), write=True
+            lambda db: advance(
+                db,
+                next_tick["jobId"],
+                check_trigger=lambda marker: check_trigger(marker, clock=tomorrow),
+            ),
+            write=True,
         )
     )["waiting"] == "MAIN_BUSY"
 
@@ -361,12 +372,17 @@ async def test_started_daily_turn_retries_after_midnight_then_runs_new_slot(
         lambda db: admitted_batch(db, "alice", resumed["id"], lease_epoch=resumed["lease_epoch"])
     )
     assert recovered["id"] == first_batch["batchId"]
-    assert recovered["dailySlot"] == first_tick["dailySlot"]
+    assert recovered["scheduleTrigger"] == first_tick["scheduleTrigger"]
     assert resumed["native_route_retry"] == 1
     await finish(runtime, resumed)
 
     next_batch = await runtime.db.call(
-        lambda db: advance(db, next_tick["jobId"], clock=tomorrow), write=True
+        lambda db: advance(
+            db,
+            next_tick["jobId"],
+            check_trigger=lambda marker: check_trigger(marker, clock=tomorrow),
+        ),
+        write=True,
     )
     assert next_batch["batchId"] != first_batch["batchId"]
     next_turn = await runtime.mailbox.claim(await job(next_batch["turnId"]))

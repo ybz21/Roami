@@ -7,14 +7,23 @@ from fastapi import Depends, Header, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import Field, StrictBool
 
+from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.http import Payload
 from roami_agent.protocol.swarm_memory import MEMORY_LIMIT_BYTES
 from roami_agent.server.swarm_socket_auth import SwarmSocketAuth
 from roami_agent.server.swarm_stream import SwarmStreams
+from roami_agent.spi import ScheduleTrigger, current_delegation, queue_schedule_trigger
 
 Owner = Annotated[str, Header(alias="X-Roami-Owner", min_length=1, max_length=200)]
 
 from roami_agent.protocol.executor_kind import EXECUTOR_PATTERN
+
+
+class GoalWake(Payload):
+    delegationId: str = Field(min_length=1, max_length=200)
+    key: str = Field(min_length=1, max_length=200)
+    context: dict | None = None
+    dryRun: bool = False
 
 
 class CreateSwarm(Payload):
@@ -172,6 +181,34 @@ class MemberInbox(MemberIdentity):
 
 
 def mount_swarm_routes(app, runtime, *, socket_auth=None):
+    @app.post("/v1/swarms/{sid}/goal/wake")
+    async def goal_wake(sid: str, body: GoalWake, owner: Owner):
+        def submit(db):
+            goal = current_delegation(db, owner, sid, body.delegationId, allow_paused=True)
+            if body.context is None:
+                trigger, receipt_fields = ScheduleTrigger(body.delegationId, {"key": body.key}), {}
+            elif runtime.plugin.schedule_context:
+                trigger, receipt_fields = runtime.plugin.schedule_context(goal, body.context)
+            else:
+                raise DomainError("SWARM_WAKE_CONTEXT_UNAVAILABLE", 409)
+            if body.dryRun:
+                return {
+                    "state": "prepared",
+                    "delivered": False,
+                    "swarmId": sid,
+                    "scheduleTrigger": trigger.marker(),
+                    **receipt_fields,
+                }
+            queued = queue_schedule_trigger(db, owner, sid, body.delegationId, trigger)
+            if runtime.plugin.on_schedule and body.context is not None:
+                runtime.plugin.on_schedule(db, queued["jobId"])
+            return {"state": "accepted", "delivered": True, **queued, **receipt_fields}
+
+        result = await runtime.db.call(submit, write=not body.dryRun)
+        if not body.dryRun:
+            runtime.wakeup.set()
+        return {"data": result}
+
     authority = socket_auth if socket_auth is not None else SwarmSocketAuth()
     streams = SwarmStreams(runtime)
 

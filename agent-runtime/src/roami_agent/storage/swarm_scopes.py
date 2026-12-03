@@ -36,7 +36,7 @@ def project_scope(db, owner, cid, target):
 
 
 def require_scope(value):
-    if json.loads(value["target_json"]).get("kind") == "project" and not value["scope_project_id"]:
+    if json.loads(value["target_json"]).get("kind") == "project" and not value["scope_id"]:
         raise DomainError("SWARM_PROJECT_SCOPE_REQUIRED", 409)
 
 
@@ -54,29 +54,29 @@ def bind_project_scope(db, owner, pid, cid):
     adopted = rows(
         db,
         "SELECT * FROM swarm_groups WHERE owner_id=? AND conversation_id=? "
-        "AND scope_project_id IS NULL AND json_extract(target_json,'$.kind')='project' "
+        "AND scope_kind IS NULL AND json_extract(target_json,'$.kind')='project' "
         "AND json_extract(target_json,'$.projectId')=?",
         (owner, cid, pid),
     )
     if any(
         row(
             db,
-            "SELECT id FROM swarm_groups WHERE owner_id=? AND scope_project_id=? AND name=?",
+            "SELECT id FROM swarm_groups WHERE owner_id=? AND scope_kind='project' AND scope_id=? AND name=?",
             (owner, pid, value["name"]),
         )
         for value in adopted
     ):
         raise DomainError("SWARM_PROJECT_SCOPE_CONFLICT", 409)
     db.execute(
-        "UPDATE swarm_groups SET scope_project_id=? WHERE owner_id=? AND conversation_id=? "
-        "AND scope_project_id IS NULL AND json_extract(target_json,'$.kind')='project' "
+        "UPDATE swarm_groups SET scope_kind='project', scope_id=? WHERE owner_id=? AND conversation_id=? "
+        "AND scope_kind IS NULL AND json_extract(target_json,'$.kind')='project' "
         "AND json_extract(target_json,'$.projectId')=?",
         (pid, owner, cid, pid),
     )
     try:
         db.execute(
-            "UPDATE swarm_commands SET scope_project_id=? WHERE owner_id=? AND scope_project_id='' "
-            "AND EXISTS(SELECT 1 FROM swarm_groups g WHERE g.owner_id=? AND g.scope_project_id=? "
+            "UPDATE swarm_commands SET scope_kind='project', scope_id=? WHERE owner_id=? AND scope_kind='' AND scope_id='' "
+            "AND EXISTS(SELECT 1 FROM swarm_groups g WHERE g.owner_id=? AND g.scope_kind='project' AND g.scope_id=? "
             "AND g.id=COALESCE(json_extract(CASE WHEN json_valid(receipt_json) THEN receipt_json ELSE '{}' END,'$.swarmId'),"
             "json_extract(CASE WHEN json_valid(receipt_json) THEN receipt_json ELSE '{}' END,'$.id')))",
             (pid, owner, owner, pid),

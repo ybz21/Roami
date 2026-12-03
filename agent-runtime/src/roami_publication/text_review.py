@@ -1,7 +1,7 @@
 """Verify frozen text bytes around current independent-Main read evidence."""
 
 from roami_agent.protocol.errors import DomainError
-from roami_agent.storage.publication_text_evidence import reviewed_text
+from roami_publication.publication_text_evidence import reviewed_text
 
 
 class PublicationTextReview:

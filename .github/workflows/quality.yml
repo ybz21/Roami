@@ -45,6 +45,10 @@ jobs:
         if: steps.python.outputs.python == 'true'
         run: python -m pip install uv==0.11.2
 
+      - name: Verify installed Agent wheels
+        if: steps.python.outputs.runtime == 'true'
+        run: bash scripts/dev/quality/agent-wheel-check.sh
+
       - name: Install report dependencies
         if: steps.python.outputs.market == 'true'
         run: |

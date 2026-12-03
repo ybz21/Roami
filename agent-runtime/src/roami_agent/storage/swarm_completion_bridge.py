@@ -21,7 +21,7 @@ def _delegation(db, task, run):
         "SELECT m.swarm_id,m.id AS member_id FROM swarm_members m "
         "JOIN swarm_work_items w ON w.id=m.current_work_id AND w.task_id=? "
         "JOIN swarm_groups g ON g.id=m.swarm_id AND g.owner_id=? "
-        "WHERE g.conversation_id=? AND g.scope_project_id IS NOT NULL "
+        "WHERE g.conversation_id=? "
         "AND EXISTS(SELECT 1 FROM swarm_goal_delegations d WHERE d.swarm_id=g.id AND d.revoked_ms IS NULL)",
         (task["id"], task["owner_id"], task["origin_conversation_id"]),
     )
@@ -69,7 +69,7 @@ def _delegation(db, task, run):
 def _original_authority(db, task, authorization):
     value = row(
         db,
-        "SELECT d.*,g.scope_project_id,g.conversation_id FROM swarm_goal_delegations d "
+        "SELECT d.*,CASE WHEN g.scope_kind='project' THEN g.scope_id END AS project_id,g.conversation_id FROM swarm_goal_delegations d "
         "JOIN swarm_groups g ON g.id=d.swarm_id AND g.owner_id=? WHERE d.id=? AND d.swarm_id=?",
         (task["owner_id"], authorization.get("delegationId"), authorization.get("swarmId")),
     )
@@ -85,7 +85,7 @@ def _original_authority(db, task, authorization):
         or any(
             (
                 value["conversation_id"] != task["origin_conversation_id"],
-                value["scope_project_id"] != authorization.get("projectId"),
+                value["project_id"] != authorization.get("projectId"),
                 task["id"] != authorization.get("taskId"),
                 value["source_message_id"] != authorization.get("sourceMessageId"),
                 value["source_sha256"] != authorization.get("sourceSha256"),

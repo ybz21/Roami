@@ -1,7 +1,7 @@
 from importlib.resources import files
 from pathlib import Path
 
-SCHEMA_VERSION = 40
+SCHEMA_VERSION = 41
 UPGRADES = {
     2: "0002_artifact_metadata.sql",
     3: "0003_resource_controls.sql",
@@ -42,6 +42,7 @@ UPGRADES = {
     38: "0038_project_bindings.sql",
     39: "0039_background_health.sql",
     40: "0040_swarm_longevity.sql",
+    41: "0041_scoped_coordination.sql",
 }
 
 
@@ -58,8 +59,8 @@ def schema_file(name):
 
 def upgrade_schema(connection, version):
     for target in range(version + 1, SCHEMA_VERSION + 1):
-        if target == 23:
-            rebuild_swarm_scopes(connection)
+        if target in {23, 41}:
+            rebuild_swarm_scopes(connection, target)
             continue
         try:
             connection.executescript(
@@ -74,28 +75,47 @@ def upgrade_schema(connection, version):
             raise
 
 
-def rebuild_swarm_scopes(connection):
+def rebuild_swarm_scopes(connection, version):
     if connection.in_transaction:
         raise RuntimeError("AGENT_SCHEMA_TRANSACTION_ACTIVE")
     foreign_keys = connection.execute("PRAGMA foreign_keys").fetchone()[0]
     objects = connection.execute(
-        "SELECT type,name,sql FROM sqlite_master WHERE sql IS NOT NULL AND "
-        "(type IN ('trigger','view') OR (type='index' AND tbl_name='swarm_groups')) ORDER BY rowid"
+        "SELECT type,name,tbl_name,sql FROM sqlite_master WHERE sql IS NOT NULL AND "
+        "(type IN ('trigger','view') OR (type='index' AND tbl_name IN ('swarm_groups','swarm_commands'))) "
+        "ORDER BY rowid"
     ).fetchall()
-    drops = "\n".join(
-        f'DROP {kind.upper()} "{name.replace(chr(34), chr(34) * 2)}";' for kind, name, _ in objects
+    replaced = (
+        {
+            "swarm_groups_scope_name",
+            "swarm_project_scope_insert",
+            "swarm_project_scope_update",
+            "swarm_goal_delegation_source",
+            "swarm_provider_scope",
+            "project_main_provider_owner_insert",
+            "project_main_provider_owner_update",
+        }
+        if version == 41
+        else set()
     )
-    restores = "\n".join(sql + ";" for _, _, sql in objects)
+    drops = "\n".join(
+        f'DROP {kind.upper()} "{name.replace(chr(34), chr(34) * 2)}";'
+        for kind, name, _, _ in objects
+    )
+    restores = "\n".join(
+        sql + ";"
+        for _, name, table, sql in objects
+        if name not in replaced and not (version == 41 and table.startswith("swarm_publication_"))
+    )
     try:
         connection.execute("PRAGMA foreign_keys=OFF")
         connection.executescript(
             "BEGIN IMMEDIATE;\n"
             + drops
             + "\n"
-            + schema_file(UPGRADES[23])
+            + schema_file(UPGRADES[version])
             + "\n"
             + restores
-            + "\nINSERT INTO schema_meta(version,applied_ms) VALUES(23,CAST(strftime('%s','now') AS INTEGER)*1000);"
+            + f"\nINSERT INTO schema_meta(version,applied_ms) VALUES({version},CAST(strftime('%s','now') AS INTEGER)*1000);"
         )
         if connection.execute("PRAGMA foreign_key_check").fetchone():
             raise RuntimeError("AGENT_SCHEMA_FOREIGN_KEY_CONFLICT")

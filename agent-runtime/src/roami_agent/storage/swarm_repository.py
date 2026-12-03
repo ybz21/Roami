@@ -17,32 +17,44 @@ def group(db, owner, swarm_id):
     if not value:
         raise DomainError("SWARM_NOT_FOUND", 404)
     owned(db, owner, value["conversation_id"])
-    if value["scope_project_id"] is not None and (
+    if value["scope_kind"] == "project" and (
         project_scope(db, owner, value["conversation_id"], json.loads(value["target_json"]))
-        != value["scope_project_id"]
+        != value["scope_id"]
     ):
         raise DomainError("SWARM_PROJECT_SCOPE_CONFLICT", 409)
     return value
 
 
-def receipt(db, owner, key, payload, write, *, swarm_id=None, scope_project_id=None):
+def scope_view(team):
+    kind, ident = team["scope_kind"], team["scope_id"]
+    if kind == "project":
+        return {"kind": kind, "projectId": ident}
+    if kind:
+        return {"kind": kind, "id": ident}
+    return {
+        "kind": "unbound" if json.loads(team["target_json"]).get("kind") == "project" else "general"
+    }
+
+
+def receipt(db, owner, key, payload, write, *, swarm_id=None, scope=None):
     if not isinstance(key, str) or not key.strip() or len(key) > 200:
         raise DomainError("INVALID_REQUEST_KEY")
     digest = hashlib.sha256(encoded(payload).encode()).hexdigest()
     value = group(db, owner, swarm_id) if swarm_id else None
-    scope = (value["scope_project_id"] if value else scope_project_id) or ""
+    kind, ident = (value["scope_kind"], value["scope_id"]) if value else (scope or (None, None))
+    kind, ident = kind or "", ident or ""
     prior = row(
         db,
-        "SELECT * FROM swarm_commands WHERE owner_id=? AND scope_project_id=? AND command_key=?",
-        (owner, scope, key),
+        "SELECT * FROM swarm_commands WHERE owner_id=? AND scope_kind=? AND scope_id=? AND command_key=?",
+        (owner, kind, ident, key),
     )
-    if scope:
+    if kind == "project":
         legacy = row(
             db,
-            "SELECT * FROM swarm_commands WHERE owner_id=? AND scope_project_id='' AND command_key=?",
+            "SELECT * FROM swarm_commands WHERE owner_id=? AND scope_kind='' AND scope_id='' AND command_key=?",
             (owner, key),
         )
-        if legacy and legacy_receipt_in_scope(db, owner, scope, legacy):
+        if legacy and legacy_receipt_in_scope(db, owner, ident, legacy):
             if prior and (prior["digest"], prior["receipt_json"]) != (
                 legacy["digest"],
                 legacy["receipt_json"],
@@ -57,8 +69,8 @@ def receipt(db, owner, key, payload, write, *, swarm_id=None, scope_project_id=N
         require_scope(value)
     result = write()
     db.execute(
-        "INSERT INTO swarm_commands(owner_id,command_key,digest,receipt_json,scope_project_id) VALUES(?,?,?,?,?)",
-        (owner, key, digest, encoded(result), scope),
+        "INSERT INTO swarm_commands(owner_id,command_key,digest,receipt_json,scope_kind,scope_id) VALUES(?,?,?,?,?,?)",
+        (owner, key, digest, encoded(result), kind, ident),
     )
     return result
 
@@ -368,7 +380,7 @@ def snapshot(db, owner, swarm_id, *, work_pause_view):
         "ORDER BY CASE state WHEN 'running' THEN 0 WHEN 'queued' THEN 1 ELSE 2 END,created_ms DESC,rowid DESC LIMIT 1",
         (value["conversation_id"],),
     )
-    if value["scope_project_id"] is not None and main_turn and main_turn["state"] == "running":
+    if main_turn and main_turn["state"] == "running":
         submission = row(
             db,
             "SELECT json_extract(e.payload_json,'$.state') AS state,e.created_ms AS observedAtMs "
@@ -404,13 +416,7 @@ def snapshot(db, owner, swarm_id, *, work_pause_view):
         "id": swarm_id,
         "name": value["name"],
         "logo": value["logo"],
-        "scope": {"kind": "project", "projectId": value["scope_project_id"]}
-        if value["scope_project_id"]
-        else {
-            "kind": "unbound"
-            if json.loads(value["target_json"]).get("kind") == "project"
-            else "general"
-        },
+        "scope": scope_view(value),
         "goal": value["goal"],
         "engine": "roami_v2",
         "mainConversationId": value["conversation_id"],

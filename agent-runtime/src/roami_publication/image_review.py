@@ -1,7 +1,7 @@
 """Verify immutable image bytes around the Main input-evidence lookup."""
 
 from roami_agent.protocol.errors import DomainError
-from roami_agent.storage.publication_image_evidence import reviewed_images
+from roami_publication.publication_image_evidence import reviewed_images
 
 
 class PublicationImageReview:

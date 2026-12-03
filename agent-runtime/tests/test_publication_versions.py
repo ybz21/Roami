@@ -44,14 +44,12 @@ async def test_original_business_item_and_exact_version_survive_retry(coordinati
     )
     assert first == second and first["publicationAuthorized"] is False
     saved = await runtime.db.call(
-        lambda db: row(
-            db, "SELECT * FROM swarm_publication_versions WHERE id=?", (first["versionId"],)
-        )
+        lambda db: row(db, "SELECT * FROM action_versions WHERE id=?", (first["versionId"],))
     )
     assert json.loads(saved["manifest_json"])["author"]["runId"] == scope["runId"]
     for table, ident in [
-        ("swarm_publication_items", item["id"]),
-        ("swarm_publication_versions", first["versionId"]),
+        ("action_intents", item["id"]),
+        ("action_versions", first["versionId"]),
     ]:
         with pytest.raises(sqlite3.IntegrityError, match="IMMUTABLE"):
             await runtime.db.call(

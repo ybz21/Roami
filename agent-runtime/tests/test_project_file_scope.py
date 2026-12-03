@@ -29,7 +29,7 @@ async def projects(project_runtime, tmp_path, monkeypatch):
         project = argv[2]
         return {"data": {"key": project, "name": project, "dir": str(roots[project])}}
 
-    monkeypatch.setattr(runtime.tools.admission.__self__.targets, "_query", query)
+    monkeypatch.setattr(runtime.targets, "_query", query)
     return runtime, roots, bindings
 
 
@@ -145,7 +145,7 @@ async def test_binding_change_during_project_lookup_rejected_before_read(project
         return {"data": {"key": "a", "name": "a", "dir": str(roots["a"])}}
 
     runtime.tools.registry["file_read"] = replace(original, handler=read)
-    monkeypatch.setattr(runtime.tools.admission.__self__.targets, "_query", query)
+    monkeypatch.setattr(runtime.targets, "_query", query)
     with pytest.raises(DomainError, match="PROJECT_FILE_SCOPE_CHANGED"):
         await invoke(runtime, bindings["a"], path="AGENTS.md")
     assert reads == []

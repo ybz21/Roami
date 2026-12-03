@@ -6,8 +6,7 @@ import json
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import identity
 from roami_agent.protocol.serialization import encoded
-from roami_agent.storage.database import row
-from roami_agent.storage.swarm_repository import receipt
+from roami_agent.spi import ActionApprovalLedger
 
 
 class PostJournal:
@@ -27,7 +26,7 @@ class PostJournal:
             context = self.authority(db, binding, release_id)
             business = {k: context[k] for k in ("projectId", "channel", "accountId", "businessKey")}
             digest = hashlib.sha256(encoded(business).encode()).hexdigest()
-            root = receipt(
+            root = ActionApprovalLedger.record_receipt(
                 db,
                 binding["owner"],
                 "publication-root:" + digest,
@@ -36,7 +35,7 @@ class PostJournal:
                 swarm_id=context["swarmId"],
             )
             context = {**context, "rootId": root["rootId"]}
-            attempt = receipt(
+            attempt = ActionApprovalLedger.record_receipt(
                 db,
                 binding["owner"],
                 "publication-attempt:" + root["rootId"],
@@ -54,11 +53,7 @@ class PostJournal:
 
     @staticmethod
     def fact(db, owner, project_id, key):
-        found = row(
-            db,
-            "SELECT receipt_json FROM swarm_commands WHERE owner_id=? AND scope_project_id=? AND command_key=?",
-            (owner, project_id, key),
-        )
+        found = ActionApprovalLedger.command_record(db, owner, ("project", project_id), key)
         return json.loads(found["receipt_json"]) if found else None
 
     async def record(self, binding, attempt, event):
@@ -99,7 +94,7 @@ class PostJournal:
                     submitted["event"].get(k) != event.get(k) for k in ("requestSha256", "media")
                 ):
                     raise DomainError("PUBLICATION_SUBMISSION_RECEIPT_REQUIRED", 409)
-            return receipt(
+            return ActionApprovalLedger.record_receipt(
                 db,
                 binding["owner"],
                 key,
@@ -109,7 +104,7 @@ class PostJournal:
                     "attemptId": attempt["attemptId"],
                     "event": event,
                 },
-                scope_project_id=expected["projectId"],
+                scope=("project", expected["projectId"]),
             )
 
         return await self.db.call(write, write=True)

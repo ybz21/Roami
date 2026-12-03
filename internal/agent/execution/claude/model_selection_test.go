@@ -93,8 +93,8 @@ func TestClaudePickerCanSettleAnUnchangedModel(t *testing.T) {
 	}
 	annotations := `{"type":"last-prompt","sessionId":"` + binding.ProviderID + `","leafUuid":"` + resultID + `"}` + "\n" +
 		`{"type":"cost-state","sessionId":"` + binding.ProviderID + `"}` + "\n"
-	const display = "OKR 本机 Qwen 4B"
-	const nativeID = "roami-claude/okrqwenlocal/roami-okr-local-qwen"
+	const display = "团队本机 Qwen 4B"
+	const nativeID = "roami-claude/teamqwenlocal/roami-team-local-qwen"
 	for _, label := range []string{display, nativeID} {
 		transcript := strings.Replace(data, "`free`", "`"+label+"`", 1) + annotations
 		if id, ok := claudeUnchangedModelProof([]byte(transcript), binding, "free", display, nativeID); id != commandID || !ok {

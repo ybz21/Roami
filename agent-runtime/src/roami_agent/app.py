@@ -30,6 +30,21 @@ from roami_agent.conversation.project_identity import (
 from roami_agent.conversation.service import ConversationService
 from roami_agent.conversation.session_dispatches import SessionDispatches
 from roami_agent.conversation.transcript import Conversations
+from roami_agent.coordinator.coordination_policy import SwarmCoordinationPolicy
+from roami_agent.coordinator.file_scope import FileScope
+from roami_agent.coordinator.main_execution import (
+    MainExecutions,
+    conversation_model_binding,
+    project_main_session_ids,
+    require_project_provider_available,
+)
+from roami_agent.coordinator.main_model_selection import (
+    JOB_KIND,
+    MainModelSelections,
+    pending_model_selection,
+)
+from roami_agent.coordinator.native_main_capabilities import NativeMainCapabilities
+from roami_agent.coordinator.native_workspace_queue import native_turn_binding, running_native_mains
 from roami_agent.core.loop import AgentLoop
 from roami_agent.dispatch.daily_briefs import DailyBriefs
 from roami_agent.dispatch.reminders import Reminders
@@ -41,6 +56,7 @@ from roami_agent.dispatch.scheduled_health import scheduled_turn_outcome
 from roami_agent.dispatch.scheduler import Scheduler
 from roami_agent.dispatch.supervision import failure_delay
 from roami_agent.dispatch.swarm_goal_continuation import GoalContinuation
+from roami_agent.dispatch.swarm_goal_schedule import GoalSchedule
 from roami_agent.dispatch.swarm_member_model_selection import MemberModelSelections
 from roami_agent.dispatch.swarm_plans import SwarmPlans
 from roami_agent.dispatch.task_sessions import TaskSessions
@@ -56,6 +72,7 @@ from roami_agent.memory.records import Memories
 from roami_agent.observability.execution_debug import ExecutionDebug
 from roami_agent.observability.execution_traces import ExecutionTraces, origin_turn
 from roami_agent.observability.prompt_manifests import PromptManifests
+from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.improvement import policy_binding
 from roami_agent.providers.factory import configured_provider
 from roami_agent.providers.live_model import LiveModel
@@ -71,6 +88,7 @@ from roami_agent.server.capability_settings import CapabilitySettings
 from roami_agent.server.configuration import Settings
 from roami_agent.server.http import create_app as create_agent_app
 from roami_agent.server.model_settings import ModelSettings, RuntimeSettings, load_model_settings
+from roami_agent.spi import RuntimePlugin
 from roami_agent.storage.artifact_retention import ArtifactRetention
 from roami_agent.storage.artifact_store import ArtifactStore
 from roami_agent.storage.database import Database
@@ -94,7 +112,7 @@ from roami_agent.tools.professional_capabilities import ProfessionalCapabilities
 from roami_agent.tools.registry import Tools
 from roami_agent.tools.reminders import register_reminder_tools
 from roami_agent.tools.swarm_catalog import register_swarm_tools
-from roami_agent.tools.swarm_goal_catalog import register_swarm_goal_tools
+from roami_agent.tools.swarm_goal_catalog import register_schedule_wait, register_swarm_goal_tools
 from roami_agent.tools.web_research import register_research_tools
 from roami_agent.tools.worker_catalog import add_worker_tools
 from roami_agent.tools.workspace_images import WorkspaceImageReads
@@ -122,7 +140,12 @@ class Runtime:
         execution_deadline: Callable[[], int | None] | None = None,
         builtin_skills=(),
         register_swarm_extensions=None,
+        plugin: RuntimePlugin | None = None,
     ):
+        self.plugin = plugin = plugin or RuntimePlugin()
+        if plugin.message_context is not None:
+            database.message_content = plugin.message_context
+        database.check_schedule_trigger = plugin.check_schedule_trigger
         original_model = model
         model = LiveModel(model)
         self.db, self.model = database, model
@@ -228,13 +251,24 @@ class Runtime:
             database, self.settings, artifacts=self.artifacts
         )
         targets = self.targets = TargetDirectory(self.settings, self.session_dispatches)
+        self.scope_provider = scopes = (
+            plugin.scope_provider(database, self.settings, targets, self.conversations)
+            if plugin.scope_provider
+            else None
+        )
         self.goal_continuation = GoalContinuation(
             database, lambda: self.reply_review, self.settings.memory_timezone
         )
+        goal_schedule = None
+        if plugin.schedule_source:
+            source = plugin.schedule_source(self.settings, targets, self.files, self.tools)
+            goal_schedule = GoalSchedule(database, source)
+            self.goal_continuation.schedule = goal_schedule
         self.tasks.revisions.project_workspace = targets.project_workspace
         if isinstance(self.executor, CodingExecutor):
             self.executor.project_workspace = targets.project_workspace
             self.executor.catalog = targets.executors
+            self.executor.check_reserved_provider = require_project_provider_available
         register_main_tools(
             self.tools,
             self.tasks,
@@ -251,7 +285,12 @@ class Runtime:
             self.notification_policy,
             self.briefs,
         )
-        add_worker_tools(self.tools, self.settings, self.artifacts, builtin_skills=builtin_skills)
+        add_worker_tools(
+            self.tools,
+            self.settings,
+            self.artifacts,
+            builtin_skills=(*builtin_skills, *plugin.builtin_skills),
+        )
         register_file_tools(
             self.tools, self.files, images=WorkspaceImageReads(self.files, self.artifacts)
         )
@@ -278,17 +317,31 @@ class Runtime:
             self.conversations,
             self.wakeup,
             settings=self.settings,
+            scope_provider=scopes,
+            memory_backend=plugin.memory_backend,
+            check_reserved_provider=require_project_provider_available,
+            coordinator_sessions=project_main_session_ids,
         )
         register_swarm_tools(
             self.tools,
             self.swarms,
             confirm=lambda *args, **kwargs: self.dispatch.confirm(*args, **kwargs),
             artifacts=self.artifacts,
-            register_extensions=register_swarm_extensions,
+            register_extensions=plugin.register_swarm_tools or register_swarm_extensions,
         )
         register_swarm_goal_tools(self.tools, database, self.wakeup)
         register_research_tools(self.tools, self.tasks)
+        if goal_schedule:
+            register_schedule_wait(self.tools, goal_schedule)
         register_foundations(self.tools, self.settings)
+        coordination = SwarmCoordinationPolicy(database, scopes, plugin.tools)
+        self.tools.admission = FileScope(scopes, coordination).admit
+        self.tools.turn_scope = coordination.tool_names
+        self.tools.scoped_operation = coordination.operation
+        self.tools.scoped_catalog = coordination.model_catalog
+        if plugin.tools:
+            self.tools.directory.command_paths.update(plugin.tools.command_paths)
+            self.tools.coordination_starter_tools = plugin.tools.starter_tools
 
         def main_context():
             configuration = request_context(
@@ -309,13 +362,22 @@ class Runtime:
         self.context.request_context = main_context
 
         # A project adapter must install its policy before claiming reserved turns.
-        self.mailbox = TurnMailbox(database, hold_turn=project_conversation_reserved)
+        self.mailbox = TurnMailbox(
+            database,
+            hold_turn=pending_model_selection
+            if scopes
+            else lambda db, cid: (
+                pending_model_selection(db, cid) or project_conversation_reserved(db, cid)
+            ),
+        )
         self.journal = TurnJournal(
             database,
             render_delivery=render_completion_delivery,
             scheduled_outcome=scheduled_turn_outcome,
         )
-        self.gateway = ToolGateway(database, self.tools, self.wakeup)
+        self.gateway = ToolGateway(
+            database, self.tools, self.wakeup, error_recovery=plugin.error_recovery
+        )
         self.cli_commands = CLICommands(database, self.tools, self.journal)
         self.manifests = PromptManifests(database)
         self.traces = ExecutionTraces(database)
@@ -353,7 +415,10 @@ class Runtime:
                 workflow_reads=self.tools.loaded_workflow_metadata,
                 execution_deadline=execution_deadline,
                 swarms=self.swarms,
-                chat_images=ChatImages(database, self.artifacts, self.settings),
+                coordination_guidance=plugin.coordination_guidance,
+                chat_images=ChatImages(
+                    database, self.artifacts, self.settings, tool_images=plugin.turn_images
+                ),
                 vision=VisionInputs(database, self.artifacts, self.settings)
                 if self.settings.route("worker").capabilities.get("images") is True
                 else None,
@@ -380,6 +445,9 @@ class Runtime:
             self.memory_jobs,
             task_sessions=self.task_sessions,
             swarms=self.swarms,
+            native_turn_binding=native_turn_binding,
+            running_native_turns=running_native_mains,
+            check_schedule_trigger=plugin.check_schedule_trigger,
         )
         self.chat = ConversationService(
             database,
@@ -394,6 +462,7 @@ class Runtime:
         self.swarms.chat = self.chat
         self.model_settings = ModelSettings(self, configured_provider)
         self.chat.model_settings = self.model_settings
+        self.chat.model_binding = conversation_model_binding
         if self.improvement is not None:
             self.improvement.ledger.shared_daily_limit = True
             self.improvement.provider_factory = self.improvement_provider
@@ -403,7 +472,22 @@ class Runtime:
         self.capability_markets = CapabilityMarkets(self)
         register_market_commands(self.tools, self.capability_markets)
         self.professional_capabilities = ProfessionalCapabilities(self)
-        self.execution_capabilities = {}
+        self.main_capabilities = NativeMainCapabilities(self)
+        self.execution_capabilities = {"project_main": self.main_capabilities}
+        self.main_executions = MainExecutions(
+            database,
+            self.settings,
+            self.executor,
+            capabilities=self.main_capabilities,
+            scope_provider=scopes,
+        )
+        self.main_model_selections = MainModelSelections(self.main_executions, self.wakeup)
+        self.scheduler.control_jobs[JOB_KIND] = self.main_model_selections.advance
+        self.settled_route_recovery = None
+        if plugin.register_tools:
+            plugin.register_tools(self)
+        if plugin.control_jobs:
+            self.scheduler.control_jobs.update(plugin.control_jobs(self))
         self.member_model_selections = MemberModelSelections(database, self.executor, self.wakeup)
         self.scheduler.control_jobs[MEMBER_MODEL_JOB] = self.member_model_selections.advance
         if isinstance(self.executor, CodingExecutor):
@@ -414,7 +498,21 @@ class Runtime:
         return configured_provider(settings, actual)
 
     async def run_turn(self, turn, *args, **kwargs):
-        return await self.run_loop(self.loop, turn, *args, **kwargs)
+        try:
+            loop = self.loop
+            if not turn.get("executionRunId"):
+                loop = await self.main_executions.loop_for(loop, turn)
+            if (
+                getattr(loop.model, "native_cli", False)
+                and turn.get("trigger_kind") == "continuation"
+            ):
+                turn = {**turn, "native_team_main": True}
+            return await self.run_loop(loop, turn, *args, **kwargs)
+        finally:
+            try:
+                self.main_capabilities.artifact_views.release(turn["id"], turn.get("lease_epoch"))
+            except OSError:
+                log.exception("Native artifact view cleanup failed")
 
     async def run_loop(self, loop, turn, *args, **kwargs):
         if self.improvement is None or not self.improvement.ledger.path.exists():
@@ -445,6 +543,10 @@ class Runtime:
             policy_binding.reset(token)
 
     async def start(self):
+        try:
+            self.main_capabilities.artifact_views.recover()
+        except (DomainError, OSError):
+            log.exception("Native artifact view recovery failed")
         self.mcp.start()
         await self.mcp.refresh()
         await self.professional_capabilities.recover()
@@ -463,6 +565,9 @@ class Runtime:
         self.supervisor = asyncio.create_task(self.scheduler.run(), name="roami-agent-supervisor")
         if self.executor and getattr(self.executor, "can_reconcile", False):
             self.external_monitor = asyncio.create_task(self._monitor_external())
+            self.settled_route_recovery = asyncio.create_task(
+                self.main_executions.recover_settled_route_waits()
+            )
         self.swarm_recovery_monitor = asyncio.create_task(self._monitor_swarm_recovery())
         self.runtime_history_monitor = asyncio.create_task(self._monitor_runtime_history())
         self.browser_monitor = asyncio.create_task(self._monitor_browser())
@@ -619,6 +724,9 @@ class Runtime:
         if self.supervisor:
             self.supervisor.cancel()
             await asyncio.gather(self.supervisor, return_exceptions=True)
+        if self.settled_route_recovery:
+            self.settled_route_recovery.cancel()
+            await asyncio.gather(self.settled_route_recovery, return_exceptions=True)
         if self.external_monitor:
             self.external_monitor.cancel()
             await asyncio.gather(self.external_monitor, return_exceptions=True)
@@ -683,8 +791,13 @@ def create_app(
     app = create_agent_app(
         runtime,
         manage_lifecycle=manage_lifecycle,
-        mount_conversation_intake=mount_conversation_intake,
-        status_capabilities={**(status_capabilities or {}), "developmentRsi": service is not None},
+        mount_conversation_intake=mount_conversation_intake or runtime.plugin.mount_intake,
+        status_capabilities={
+            **runtime.plugin.status_capabilities,
+            **(status_capabilities or {}),
+            "teamMainExecution": True,
+            "developmentRsi": service is not None,
+        },
         socket_auth=socket_auth,
     )
     if service is not None:

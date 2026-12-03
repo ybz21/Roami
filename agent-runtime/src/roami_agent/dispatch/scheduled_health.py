@@ -13,7 +13,7 @@ def scheduled_turn_outcome(db, turn, error):
         return
     job = row(
         db,
-        "SELECT json_extract(payload_json,'$.dailySlot') AS slot FROM jobs "
+        "SELECT json_extract(payload_json,'$.scheduleTrigger') AS slot FROM jobs "
         "WHERE kind='turn.run' AND aggregate_id=? AND state='running'",
         (turn["id"],),
     )
@@ -43,7 +43,7 @@ def scheduled_admission_failed(db, job_id, payload, error):
             payload["ownerId"],
             team["conversation_id"],
             "scheduled_wakeup",
-            payload["dailySlot"]["delegationId"],
+            payload["scheduleTrigger"]["delegationId"],
             job_id,
             error,
             message=NOTICE,

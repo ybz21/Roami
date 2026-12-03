@@ -141,9 +141,10 @@ def cached_policy(db, binding, payload):
     digest = hashlib.sha256(encoded(payload).encode()).hexdigest()
     stored = row(
         db,
-        "SELECT digest,receipt_json FROM swarm_commands WHERE owner_id=? AND scope_project_id=? "
-        "AND command_key=?",
-        (binding["owner"], payload["projectId"], "goal-continuity:" + digest),
+        "SELECT s.digest,s.receipt_json FROM swarm_commands s JOIN swarm_groups g ON g.owner_id=s.owner_id "
+        "WHERE g.id=? AND s.owner_id=? AND s.scope_kind=COALESCE(g.scope_kind,'') "
+        "AND s.scope_id=COALESCE(g.scope_id,'') AND s.command_key=?",
+        (payload["swarmId"], binding["owner"], "goal-continuity:" + digest),
     )
     if not stored:
         return None

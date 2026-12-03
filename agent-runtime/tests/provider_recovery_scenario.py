@@ -13,6 +13,8 @@ from types import SimpleNamespace
 from test_runtime import ConversationModel, until
 
 from roami_agent.conversation.transcript import Conversations
+from roami_agent.coordinator.main import open_main
+from roami_agent.coordinator.main_execution import main_binding
 from roami_agent.dispatch.runner import TaskDispatcher
 from roami_agent.dispatch.swarm_delegations import SwarmDelegations
 from roami_agent.dispatch.swarm_provider_generations import bind_prepared_member
@@ -21,9 +23,8 @@ from roami_agent.executors.roami_cli import CodingExecutor
 from roami_agent.protocol.serialization import encoded
 from roami_agent.server.configuration import Settings
 from roami_agent.storage.database import Database, row, rows
-from roami_agent.storage.swarm_daily_goal import queue
-from roami_okr.main import open_main
-from roami_okr.main_execution import main_binding
+from roami_agent.storage.swarm_schedule_trigger import queue
+from roami_okr.date_trigger import date_slot, trigger
 from roami_okr.runtime import Runtime
 
 
@@ -317,10 +318,9 @@ async def restore_scheduled_team(database, executor, root):
         def bind_initial(db):
             proof = main_proof["sessionBinding"]
             db.execute(
-                "INSERT INTO project_main_providers VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO coordinator_providers VALUES(?,?,?,?,?,?,?,?,?,?)",
                 (
                     owner,
-                    "team-project",
                     cid,
                     1,
                     "codex",
@@ -353,7 +353,11 @@ async def restore_scheduled_team(database, executor, root):
         async def wake(slot, expected):
             job = await database.call(
                 lambda db: queue(
-                    db, owner, team["id"], goal["delegationId"], timezone="UTC", slot=slot
+                    db,
+                    owner,
+                    team["id"],
+                    goal["delegationId"],
+                    trigger(date_slot(goal["delegationId"], timezone="UTC", slot=slot)),
                 ),
                 write=True,
             )

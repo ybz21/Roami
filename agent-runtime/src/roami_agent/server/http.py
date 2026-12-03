@@ -557,6 +557,10 @@ def create_app(
     async def main_conversation(owner: Owner):
         return {"data": await runtime.conversations.main(owner)}
 
+    from roami_agent.server.execution_routes import mount_main_execution_routes
+
+    mount_main_execution_routes(app, runtime)
+
     if mount_conversation_intake is not None:
         mount_conversation_intake(app, runtime)
     else:

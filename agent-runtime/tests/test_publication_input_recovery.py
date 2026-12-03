@@ -96,7 +96,7 @@ async def test_rejected_main_input_explains_correction_without_freezing_or_dupli
     assert rejected["error"] == error and instruction in rejected["recovery"]
     assert (
         await runtime.db.call(
-            lambda db: db.execute("SELECT count(*) FROM swarm_publication_versions").fetchone()[0]
+            lambda db: db.execute("SELECT count(*) FROM action_versions").fetchone()[0]
         )
         == 0
     )
@@ -104,14 +104,12 @@ async def test_rejected_main_input_explains_correction_without_freezing_or_dupli
     assert corrected["state"] == "frozen" and corrected["publicationAuthorized"] is False
     if fault == "account_handle":
         account = await runtime.db.call(
-            lambda db: db.execute(
-                "SELECT account_identity FROM swarm_publication_versions"
-            ).fetchone()[0]
+            lambda db: db.execute("SELECT account_identity FROM action_versions").fetchone()[0]
         )
         assert account == "123456789"
     assert (
         await runtime.db.call(
-            lambda db: db.execute("SELECT count(*) FROM swarm_publication_items").fetchone()[0]
+            lambda db: db.execute("SELECT count(*) FROM action_intents").fetchone()[0]
         )
         == 1
     )

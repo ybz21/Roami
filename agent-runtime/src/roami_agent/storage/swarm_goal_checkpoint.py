@@ -147,11 +147,11 @@ def action_batch(value):
 def stored_checkpoint(db, binding, value, prefix):
     found = row(
         db,
-        "SELECT receipt_json FROM swarm_commands WHERE owner_id=? AND scope_project_id=? "
+        "SELECT receipt_json FROM swarm_commands WHERE owner_id=? AND scope_kind=? AND scope_id=? "
         "AND command_key=?",
         (
             binding["owner"],
-            value["delegation"]["projectId"],
+            *value["delegation"]["scope"],
             prefix + value["id"] + ":" + str(value["lease_epoch"]),
         ),
     )

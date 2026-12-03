@@ -7,7 +7,6 @@ from urllib.parse import urlsplit
 
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.serialization import encoded
-from roami_agent.storage.database import row
 
 HOSTS = {
     "x": {"x.com", "www.x.com", "twitter.com", "www.twitter.com"},
@@ -37,11 +36,7 @@ class BrowserPublicationAdmission:
             raise DomainError("PUBLICATION_RESOURCE_SCOPE_CONFLICT", 403)
         if self.leases.pending_scope(db, resource):
             raise DomainError("RESOURCE_ACTION_PENDING", 409)
-        observed = row(
-            db,
-            "SELECT * FROM resource_observations WHERE resource_id=? ORDER BY rowid DESC LIMIT 1",
-            (resource["id"],),
-        )
+        observed = self.leases.latest_resource_observation(db, resource["id"])
         if not observed or any(
             observed[key] != expected
             for key, expected in {

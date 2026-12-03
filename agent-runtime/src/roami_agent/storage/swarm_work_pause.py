@@ -36,8 +36,8 @@ def task_paused(db, task):
             "SELECT 1 FROM jobs j JOIN swarm_groups g ON g.id=j.aggregate_id "
             "WHERE j.kind='swarm.work.pause' AND j.state='queued' AND "
             "(EXISTS(SELECT 1 FROM swarm_work_items w JOIN ancestors a ON a.id=w.task_id WHERE w.swarm_id=g.id) "
-            "OR (g.scope_project_id IS NOT NULL AND g.conversation_id=? "
-            "AND json_extract(?, '$.projectId')=g.scope_project_id))",
+            "OR (g.scope_kind='project' AND g.conversation_id=? "
+            "AND json_extract(?, '$.projectId')=g.scope_id))",
             (task["id"], task["origin_conversation_id"], task["target_json"] or "{}"),
         )
         is not None
@@ -114,8 +114,8 @@ def pause_targets(db, team):
         (
             team["owner_id"],
             team["id"],
-            team["scope_project_id"],
+            team["scope_id"] if team["scope_kind"] == "project" else None,
             team["conversation_id"],
-            team["scope_project_id"],
+            team["scope_id"] if team["scope_kind"] == "project" else None,
         ),
     )

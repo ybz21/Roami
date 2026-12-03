@@ -8,9 +8,9 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from roami_agent.coordinator.native_workspace_queue import native_turn_binding, running_native_mains
 from roami_agent.dispatch.scheduler import Scheduler
 from roami_agent.dispatch.workspace_queue import directory_key
-from roami_okr.native_workspace_queue import native_turn_binding, running_native_mains
 
 
 class QueueDatabase:
@@ -26,7 +26,7 @@ class QueueDatabase:
             "CREATE TABLE tasks(id,revision,state,target_json,intent_json);"
             "CREATE TABLE task_attempts(id,task_id,task_revision,executor_kind,native_branch_id);"
             "CREATE TABLE project_mains(owner_id,project_id,conversation_id);"
-            "CREATE TABLE project_main_providers(owner_id,project_id,conversation_id,generation,binding_json);"
+            "CREATE TABLE coordinator_providers(owner_id,conversation_id,generation,binding_json);"
             "CREATE TABLE swarm_members(id,current_work_id,execution_generation);"
             "CREATE TABLE swarm_member_work(member_id,work_id);"
             "CREATE TABLE swarm_work_items(id,task_id,execution_generation,executor,model);"
@@ -43,8 +43,8 @@ class QueueDatabase:
         if native:
             self.connection.execute("INSERT INTO project_mains VALUES('alice',?,?)", (name, cid))
             self.connection.execute(
-                "INSERT INTO project_main_providers VALUES('alice',?,?,1,?)",
-                (name, cid, json.dumps({"directory": str(directory)})),
+                "INSERT INTO coordinator_providers VALUES('alice',?,1,?)",
+                (cid, json.dumps({"directory": str(directory)})),
             )
         if state == "queued":
             self.connection.execute(

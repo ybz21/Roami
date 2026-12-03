@@ -8,13 +8,13 @@ import pytest
 from swarm_socket_fixtures import host_transport
 from test_swarm_execution_migration import pause
 
+from roami_agent.coordinator.main import open_main
+from roami_agent.coordinator.main_execution import main_configuration
 from roami_agent.dispatch.swarm_provider_generations import validate_prepared_member
 from roami_agent.executors.roami_cli import CodingExecutor
 from roami_agent.executors.targets import TargetDirectory
 from roami_agent.protocol.errors import DomainError
 from roami_agent.storage.database import row
-from roami_okr.main import open_main
-from roami_okr.main_execution import main_configuration
 
 pytest_plugins = ["test_swarm_delegations"]
 

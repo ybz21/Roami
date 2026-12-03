@@ -37,7 +37,7 @@ async def idle_delivery(delivery, tmp_path, monkeypatch):
         return {"projectId": project, "directory": str(folder)}
 
     runtime.tasks.revisions.project_workspace = workspace
-    targets = runtime.tools.admission.__self__.targets
+    targets = runtime.targets
 
     async def query(*args):
         return {"data": {"key": "project-a", "name": "Project", "dir": str(folder)}}

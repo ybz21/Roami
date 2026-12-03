@@ -10,10 +10,10 @@ from test_swarm_settled_route_recovery import coordination as coordination_fixtu
 from test_swarm_settled_route_recovery import failed_route as failed_route_fixture
 from test_swarm_settled_route_recovery import query_job
 
+from roami_agent.coordinator.main_model_selection import pending_model_selection
 from roami_agent.storage.database import event, row
 from roami_agent.storage.swarm_coordination import admitted_batch
-from roami_agent.storage.swarm_daily_goal import date_slot
-from roami_okr.main_model_selection import pending_model_selection
+from roami_okr.date_trigger import date_slot
 from roami_okr.runtime import create_app
 
 coordination = coordination_fixture
@@ -59,7 +59,7 @@ async def changed_model(failed_route):
         batch = row(db, "SELECT * FROM swarm_coordination_batches WHERE id=?", (daily["batchId"],))
         marker = date_slot(batch["delegation_id"], timezone="Asia/Shanghai", slot="morning")
         db.execute(
-            "UPDATE jobs SET payload_json=json_set(payload_json,'$.dailySlot',json(?)) "
+            "UPDATE jobs SET payload_json=json_set(payload_json,'$.scheduleTrigger',json(?)) "
             "WHERE kind='turn.run' AND aggregate_id=?",
             (json.dumps(marker), daily["turnId"]),
         )
@@ -110,7 +110,7 @@ async def test_retry_reuses_the_scheduled_slot_after_a_later_failed_turn(
     changed_model, monkeypatch
 ):
     runtime, cid, daily, marker, statuses, calls = changed_model
-    path = f"/v1/conversations/{cid}/execution/retry-daily"
+    path = f"/v1/conversations/{cid}/execution/retry"
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=create_app(runtime)),
         base_url="http://agent",
@@ -122,7 +122,7 @@ async def test_retry_reuses_the_scheduled_slot_after_a_later_failed_turn(
         response = await client.post(path, json=request(daily))
         assert response.status_code == 202, response.text
         result = response.json()["data"]
-        assert result == {**daily, "dailySlot": marker, "model": "alternate", "state": "queued"}
+        assert result == {**daily, "model": "alternate", "state": "queued"}
         assert (await client.post(path, json=request(daily))).json() == response.json()
         assert calls.count("status") == len(statuses) == 2
     job = await query_job(runtime, daily)
@@ -131,7 +131,7 @@ async def test_retry_reuses_the_scheduled_slot_after_a_later_failed_turn(
     assert active["id"] == daily["turnId"] and active["native_route_retry"] == 1
     batch = await runtime.db.call(lambda db: admitted_batch(db, "alice", active["id"]))
     assert batch["id"] == daily["batchId"]
-    assert batch["dailySlot"] == marker
+    assert batch["scheduleTrigger"] == marker
     _, prompt = await runtime.loop.context.build(active, "Recover the original slot.", [], None)
     assert any("Recheck the original work" in str(message.get("content", "")) for message in prompt)
     assert await runtime.run_turn(active, "main") == "Actual native answer"
@@ -166,7 +166,7 @@ async def test_retry_fails_closed_if_the_original_batch_is_no_longer_safe(change
         base_url="http://agent",
         headers={"X-Roami-Owner": "alice"},
     ) as client:
-        response = await client.post(f"/v1/conversations/{cid}/execution/retry-daily", json=body)
+        response = await client.post(f"/v1/conversations/{cid}/execution/retry", json=body)
         assert response.status_code == 409
     assert (await query_job(runtime, daily))["state"] == "failed"
 
@@ -181,7 +181,7 @@ async def test_new_message_after_retry_admission_invalidates_its_frozen_context(
         headers={"X-Roami-Owner": "alice"},
     ) as client:
         recovery = await client.post(
-            f"/v1/conversations/{cid}/execution/retry-daily", json=request(daily)
+            f"/v1/conversations/{cid}/execution/retry", json=request(daily)
         )
         assert recovery.status_code == 202, recovery.text
     await runtime.conversations.accept("alice", cid, "new-directive", "Keep publication paused")

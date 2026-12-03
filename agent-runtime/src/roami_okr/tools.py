@@ -3,11 +3,11 @@
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.swarm_memory import MEMORY_LIMIT_BYTES
 from roami_agent.protocol.tools import Tool, object_schema
-from roami_okr.main import project_team
 from roami_okr.project import (
     PROJECT_CONTEXT_VIEW,
     PROJECT_UPDATE_OPERATIONS,
     bound_project,
+    bound_project_team,
     operation,
     workspace_revision,
 )
@@ -35,7 +35,7 @@ def register_project_okr_tools(registry, database, settings):
         pid = await bound_project(database, binding, require_coordinator=action == "sync")
         if action == "save" and payload.get("swarm"):
             team = await database.call(
-                lambda db: project_team(db, binding["owner"], pid, payload["swarm"])
+                lambda db: bound_project_team(db, binding["owner"], pid, payload["swarm"])
             )
             if team["conversation_id"] != binding["conversation"]:
                 raise DomainError("PROJECT_OKR_TEAM_CONFLICT", 409)

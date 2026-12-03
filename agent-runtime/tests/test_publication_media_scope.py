@@ -65,7 +65,7 @@ async def test_original_version_decodes_without_issuing_an_approval(coordination
     assert decoded.report["publicationAuthorized"] is False
     assert (
         await runtime.db.call(
-            lambda db: db.execute("SELECT count(*) FROM swarm_publication_reviews").fetchone()[0]
+            lambda db: db.execute("SELECT count(*) FROM action_reviews").fetchone()[0]
         )
         == 0
     )

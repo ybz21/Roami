@@ -336,7 +336,7 @@ async def test_file_read_uses_host_project_root_and_ignores_supplied_workspace(
     other.mkdir()
     (folder / "AGENTS.md").write_text("ACTUAL_PROJECT_RULES")
     (other / "private.txt").write_text("FOREIGN_PROJECT_PRIVATE")
-    targets = runtime.tools.admission.__self__.targets
+    targets = runtime.targets
 
     async def query(*args):
         assert args == ("project", "show", "project-a", "--identity", "--json")
@@ -371,7 +371,7 @@ async def test_host_directory_change_during_read_withholds_old_root_bytes(
             }
         }
 
-    monkeypatch.setattr(runtime.tools.admission.__self__.targets, "_query", query)
+    monkeypatch.setattr(runtime.targets, "_query", query)
     with pytest.raises(DomainError, match="SWARM_COORDINATION_WORKSPACE_CHANGED"):
         await invoke(runtime, binding, "read", {"path": "AGENTS.md"})
 

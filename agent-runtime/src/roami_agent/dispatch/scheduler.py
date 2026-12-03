@@ -19,7 +19,7 @@ CONTROL_KINDS = {
     "task.yield",
     "swarm.coordinate",
     "swarm.goal.start",
-    "swarm.goal.daily",
+    "swarm.goal.wake",
     "swarm.inbox.wakeup",
 }
 WORKER_KINDS = {
@@ -62,6 +62,7 @@ class Scheduler:
         native_turn_binding=None,
         running_native_turns=None,
         control_jobs=None,
+        check_schedule_trigger=None,
     ):
         self.db, self.settings, self.context, self.dispatch = database, settings, context, dispatch
         self.mailbox, self.run_turn, self.wakeup, self.active = mailbox, run_turn, wakeup, active
@@ -73,6 +74,7 @@ class Scheduler:
         self.native_turn_binding = native_turn_binding
         self.running_native_turns = running_native_turns
         self.control_jobs = control_jobs or {}
+        self.check_schedule_trigger = check_schedule_trigger
         self.lease_owner = identity()
         self.leased_jobs = {}
         self.failed_job_retries = {}
@@ -233,7 +235,7 @@ class Scheduler:
                 "AND j.available_ms<=? AND (j.lease_owner IS NULL OR j.lease_until_ms<=?)), "
                 "ranked AS (SELECT *,CASE kind WHEN 'task.verify' THEN 0 WHEN 'task.close_session' THEN 1 "
                 "WHEN 'task.yield' THEN 1 WHEN 'swarm.coordinate' THEN 2 WHEN 'swarm.goal.start' THEN 2 "
-                "WHEN 'swarm.goal.daily' THEN 2 WHEN 'swarm.inbox.wakeup' THEN 2 "
+                "WHEN 'swarm.goal.wake' THEN 2 WHEN 'swarm.inbox.wakeup' THEN 2 "
                 "WHEN 'turn.run' THEN 2+background_turn WHEN 'task.run' THEN 3 "
                 "WHEN 'context.compact' THEN 4 WHEN 'memory.daily' THEN 5 ELSE 6 END AS priority FROM ready) "
                 "SELECT * FROM ranked WHERE (priority,background_turn,position)>(?,?,?) "
@@ -413,12 +415,17 @@ class Scheduler:
 
             await self.db.call(lambda db: advance(db, job["id"]), write=True)
             return
-        if job["kind"] == "swarm.goal.daily":
+        if job["kind"] == "swarm.goal.wake":
             from roami_agent.dispatch.scheduled_health import scheduled_admission_failed
-            from roami_agent.storage.swarm_daily_goal import advance
+            from roami_agent.storage.swarm_schedule_trigger import advance
 
             await self.db.call(
-                lambda db: advance(db, job["id"], on_failure=scheduled_admission_failed),
+                lambda db: advance(
+                    db,
+                    job["id"],
+                    check_trigger=self.check_schedule_trigger,
+                    on_failure=scheduled_admission_failed,
+                ),
                 write=True,
             )
             return

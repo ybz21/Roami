@@ -4,7 +4,7 @@ import hashlib
 
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.serialization import encoded
-from roami_agent.storage.swarm_repository import receipt
+from roami_agent.spi import ActionApprovalLedger
 from roami_publication.post_journal import PostJournal
 
 
@@ -62,13 +62,13 @@ class PostReconciliation:
         def save(db):
             if read(db) != (attempt, submitted, created):
                 raise DomainError("PUBLICATION_SUBMISSION_SCOPE_CONFLICT", 409)
-            return receipt(
+            return ActionApprovalLedger.record_receipt(
                 db,
                 owner,
                 "publication-public:" + attempt["attemptId"],
                 fact,
                 lambda: fact,
-                scope_project_id=project_id,
+                scope=("project", project_id),
             )
 
         return await self.db.call(save, write=True)

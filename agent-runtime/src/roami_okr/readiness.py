@@ -6,23 +6,16 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from roami_agent.protocol.errors import DomainError
-from roami_agent.protocol.identity import identity, now_ms
 from roami_agent.providers.native_conversation import NativeConversation
-from roami_agent.server.model_verification import verified_routes
-from roami_agent.storage.okr_facade import current_delegation, owned, row, rows
+from roami_agent.spi import ScopeAccess, verified_routes
 from roami_okr.goal_schedule import SCHEDULE, digest
 from roami_okr.intake import assert_project_main
-from roami_okr.main_execution import main_binding
 
 JOB_KIND = "project.schedule.verify"
 
 
 def queue_verification(db, wake_job):
-    db.execute(
-        "INSERT OR IGNORE INTO jobs(id,kind,aggregate_id,dedupe_key,payload_json,state,available_ms) "
-        "VALUES(?,?,?,?,?,'queued',?)",
-        (identity(), JOB_KIND, wake_job, f"{JOB_KIND}:{wake_job}", "{}", now_ms() + 5000),
-    )
+    ScopeAccess.enqueue_check(db, JOB_KIND, wake_job, delay_ms=5000)
 
 
 class ProjectReadiness:
@@ -31,37 +24,16 @@ class ProjectReadiness:
 
     @staticmethod
     def scope(db, owner, cid):
-        owned(db, owner, cid)
-        team = row(
-            db,
-            "SELECT g.id,g.scope_project_id,d.id AS delegation_id,d.member_ids_json "
-            "FROM swarm_groups g JOIN swarm_goal_delegations d ON d.swarm_id=g.id AND d.revoked_ms IS NULL "
-            "WHERE g.owner_id=? AND g.conversation_id=? AND g.archived=0",
-            (owner, cid),
-        )
-        if not team:
-            raise DomainError("SWARM_DELEGATION_REQUIRED", 409)
-        assert_project_main(db, owner, cid, team["scope_project_id"])
-        goal = current_delegation(db, owner, team["id"], team["delegation_id"], allow_paused=True)
+        goal, team = ScopeAccess.delegation(db, owner, cid)
+        if not goal.get("projectId"):
+            raise DomainError("SWARM_PROJECT_REQUIRED", 409)
+        assert_project_main(db, owner, cid, goal["projectId"])
         return {
             "projectId": goal["projectId"],
             "mainConversationId": cid,
             "swarmId": team["id"],
             "delegationId": goal["id"],
         }, team
-
-    @staticmethod
-    def member_bindings(db, owner, team):
-        return rows(
-            db,
-            "SELECT m.id AS member_id,m.executor,p.* FROM swarm_members m "
-            "LEFT JOIN swarm_member_provider_generations p ON p.member_id=m.id "
-            "AND p.generation=m.execution_generation AND p.executor=m.executor "
-            "AND p.model=m.model AND p.owner_id=? AND p.swarm_id=m.swarm_id "
-            "WHERE m.swarm_id=? AND m.retired_ms IS NULL "
-            "AND m.id IN (SELECT value FROM json_each(?)) ORDER BY m.id",
-            (owner, team["id"], team["member_ids_json"]),
-        )
 
     async def session(self, binding):
         if not binding or not binding.get("launch_key") or not self.runtime.executor:
@@ -81,7 +53,7 @@ class ProjectReadiness:
     async def verify(self, owner, cid):
         def read(db):
             scope, team = self.scope(db, owner, cid)
-            return scope, main_binding(db, owner, cid), self.member_bindings(db, owner, team), team
+            return scope, *ScopeAccess.execution_bindings(db, owner, cid, team), team
 
         scope, main, members, team = await self.db.call(read)
         main_state, schedule, *members_state = await asyncio.gather(
@@ -199,32 +171,21 @@ class ProjectReadiness:
     def match_wake(db, owner, scope, job_id, marker, at):
         if ProjectReadiness.scope(db, owner, scope["mainConversationId"])[0] != scope:
             return False
-        wake = row(
-            db,
-            "SELECT payload_json FROM jobs WHERE id=? AND kind='swarm.goal.daily' AND aggregate_id=?",
-            (job_id, scope["swarmId"]),
-        )
-        if not wake:
+        wake = ScopeAccess.schedule_receipt(db, job_id)
+        if not wake or wake["swarm_id"] != scope["swarmId"]:
             return False
-        payload = json.loads(wake["payload_json"])
+        payload = wake["payload"]
         return (
             payload["ownerId"] == owner
-            and payload["dailySlot"] == marker
+            and payload["scheduleTrigger"] == marker
             and abs(payload.get("acceptedMs", 0) - at * 1000) < 180_000
         )
 
     async def advance(self, job):
-        wake = await self.db.call(
-            lambda db: row(
-                db,
-                "SELECT j.payload_json,g.conversation_id FROM jobs j "
-                "JOIN swarm_groups g ON g.id=j.aggregate_id WHERE j.id=? AND j.kind='swarm.goal.daily'",
-                (job["aggregate_id"],),
-            )
-        )
+        wake = await self.db.call(lambda db: ScopeAccess.schedule_receipt(db, job["aggregate_id"]))
         verified = False
         if wake:
-            payload = json.loads(wake["payload_json"])
+            payload = wake["payload"]
             try:
                 scope, _ = await self.db.call(
                     lambda db: self.scope(db, payload["ownerId"], wake["conversation_id"])
@@ -232,14 +193,13 @@ class ProjectReadiness:
             except DomainError:
                 pass
             else:
-                if scope["delegationId"] == payload["dailySlot"]["delegationId"]:
+                if scope["delegationId"] == payload["scheduleTrigger"]["delegationId"]:
                     result = await self.schedule_state(payload["ownerId"], scope)
                     verified = result["verifiedScheduledTrigger"]
         retry = not verified and job["attempts"] < 2
         await self.db.call(
-            lambda db: db.execute(
-                "UPDATE jobs SET state=?,attempts=attempts+1,available_ms=? WHERE id=? AND state='queued'",
-                ("queued" if retry else "done", now_ms() + 20000, job["id"]),
+            lambda db: ScopeAccess.finish_check(
+                db, job["id"], retry_after_ms=20000 if retry else None
             ),
             write=True,
         )

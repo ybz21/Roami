@@ -22,6 +22,7 @@ class Tools:
         self.turn_scope = None
         self.scoped_catalog = None
         self.scoped_operation = None
+        self.coordination_starter_tools = ()
 
     async def binding_scope(self, binding):
         if not self.turn_scope or not binding.get("turnId"):

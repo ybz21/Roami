@@ -8,13 +8,13 @@ import pytest
 
 from roami_agent.conversation.project_identity import home_exclusions
 from roami_agent.conversation.transcript import Conversations
+from roami_agent.coordinator.main import open_main, swarm_leader
 from roami_agent.dispatch.swarm_plans import SwarmPlans
 from roami_agent.dispatch.tasks import Tasks
 from roami_agent.protocol.serialization import encoded
 from roami_agent.storage import database as database_module
 from roami_agent.storage import migrations
 from roami_agent.storage.database import row, rows
-from roami_okr.main import open_main, swarm_leader
 
 
 def command(db, owner, key, payload, receipt):
@@ -264,10 +264,8 @@ async def test_schema22_upgrade_keeps_all_facts_and_old_unknown_message_receipt(
             == before_messages
         )
         assert await upgraded.call(
-            lambda db: row(
-                db, "SELECT scope_project_id FROM swarm_groups WHERE id=?", (groups[1]["id"],)
-            )
-        ) == {"scope_project_id": "project-b"}
+            lambda db: row(db, "SELECT scope_id FROM swarm_groups WHERE id=?", (groups[1]["id"],))
+        ) == {"scope_id": "project-b"}
     finally:
         await upgraded.close()
 
@@ -357,10 +355,8 @@ async def test_unmapped_old_create_key_cannot_create_a_replacement_team(tmp_path
             == 2
         )
         assert await store.call(
-            lambda db: row(
-                db, "SELECT scope_project_id FROM swarm_groups WHERE id=?", (groups[1]["id"],)
-            )
-        ) == {"scope_project_id": None}
+            lambda db: row(db, "SELECT scope_id FROM swarm_groups WHERE id=?", (groups[1]["id"],))
+        ) == {"scope_id": None}
     finally:
         await store.close()
 
@@ -442,17 +438,15 @@ async def test_upgrade_preserves_project_main_provider_and_review_bindings(
         assert await upgraded.call(
             lambda db: row(
                 db,
-                "SELECT conversation_id,scope_project_id FROM swarm_groups WHERE id='sw-original'",
+                "SELECT conversation_id,scope_kind,scope_id FROM swarm_groups WHERE id='sw-original'",
             )
-        ) == {"conversation_id": cid, "scope_project_id": "project"}
+        ) == {"conversation_id": cid, "scope_kind": "project", "scope_id": "project"}
         assert await upgraded.call(
-            lambda db: row(
-                db, "SELECT conversation_id,session_id,model FROM project_main_providers"
-            )
+            lambda db: row(db, "SELECT conversation_id,session_id,model FROM coordinator_providers")
         ) == {"conversation_id": cid, "session_id": "session", "model": "saved-model"}
         assert await upgraded.call(
             lambda db: row(
-                db, "SELECT conversation_id,model,revision FROM project_main_review_models"
+                db, "SELECT conversation_id,model,revision FROM coordinator_review_models"
             )
         ) == {"conversation_id": cid, "model": "review", "revision": 3}
         assert not await upgraded.call(lambda db: db.execute("PRAGMA foreign_key_check").fetchall())
@@ -461,10 +455,10 @@ async def test_upgrade_preserves_project_main_provider_and_review_bindings(
                 "SELECT name FROM sqlite_schema WHERE instr(lower(sql), 'project_okr') > 0"
             ).fetchall()
         )
-        with pytest.raises(sqlite3.IntegrityError, match="SWARM_PROJECT_SCOPE_CONFLICT"):
+        with pytest.raises(sqlite3.IntegrityError, match="SWARM_SCOPE_CONFLICT"):
             await upgraded.call(
                 lambda db: db.execute(
-                    "UPDATE swarm_groups SET scope_project_id=NULL WHERE id='sw-original'"
+                    "UPDATE swarm_groups SET scope_kind=NULL,scope_id=NULL WHERE id='sw-original'"
                 ),
                 write=True,
             )

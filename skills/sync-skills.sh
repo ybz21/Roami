@@ -64,10 +64,6 @@ for d in "${TARGETS[@]}"; do
         cp "${SRC}/babysit-pr/wait-codex-review.sh" "${d}/babysit-pr/wait-codex-review.sh"
         chmod +x "${d}/babysit-pr/wait-codex-review.sh"
     fi
-    # One source serves the runtime and native development agents.
-    okr_skill="${SRC}/okr-development"
-    mkdir -p "${d}/okr-development"
-    cp -R "${okr_skill}/." "${d}/okr-development/"
-    echo "✔ skills 已同步到 ${d} (roami-session, cc-swarm, dev-roles, babysit-pr, okr-development)"
+    echo "✔ skills 已同步到 ${d} (roami-session, cc-swarm, dev-roles, babysit-pr)"
 done
 rm -f "$tmp_cc" "$tmp_dr"

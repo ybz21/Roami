@@ -34,7 +34,7 @@ def member_post_command_key(db, owner, swarm_id, key, binding):
         "JOIN swarm_groups g ON g.id=p.swarm_id AND g.owner_id=c.owner_id "
         "WHERE c.owner_id=? AND c.command_key=? AND p.swarm_id=? AND p.task_id=? "
         "AND r.author_kind='member' AND r.source_run_id=? "
-        "AND c.scope_project_id IN ('',COALESCE(g.scope_project_id,''))",
+        "AND ((c.scope_kind='' AND c.scope_id='') OR (c.scope_kind=COALESCE(g.scope_kind,'') AND c.scope_id=COALESCE(g.scope_id,'')))",
         (owner, key, swarm_id, task_id, run),
     )
     if legacy:

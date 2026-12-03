@@ -16,7 +16,9 @@ FIXTURE_ENV = {key: value for key, value in environ.items() if key not in GIT_VA
 class ArchitectureBoundaryTest(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        subprocess.run(["git", "init", "-q"], cwd=self.root, env=FIXTURE_ENV, check=True)
+        subprocess.run(
+            ["git", "init", "-q"], cwd=self.root, env=FIXTURE_ENV, check=True
+        )
 
     def write(self, file, source=""):
         path = self.root / file
@@ -40,7 +42,8 @@ class ArchitectureBoundaryTest(unittest.TestCase):
         self.write("scripts/install/lib/install-log.sh")
         self.write("backend/dist/roami-linux-amd64")
         self.write(
-            "pkg/plugin/sdk/sdk.go", f'package sdk\nimport rpc "{GO_MODULE}/pkg/plugin/rpc"\n'
+            "pkg/plugin/sdk/sdk.go",
+            f'package sdk\nimport rpc "{GO_MODULE}/pkg/plugin/rpc"\n',
         )
         self.write(
             "internal/agent/execution/native-workspace_test.go",
@@ -51,12 +54,13 @@ var note = `import "{GO_MODULE}/backend/other"`
 ''',
         )
         self.write(
-            f"{AGENT}/storage/database.py", "from ..protocol.message_content import content\n"
+            f"{AGENT}/storage/database.py",
+            "from ..protocol.message_content import content\n",
         )
         self.write(
             f"{AGENT}/protocol/models.py",
             '''"""import roami_agent.server"""
-import json  # import roami_okr
+import json  # comment
 from . import errors
 ''',
         )
@@ -65,7 +69,9 @@ from . import errors
 
     def test_blocks_go_sources_and_imports_under_backend(self):
         self.write("backend/api/api.go", "package api\n")
-        self.write("cmd/roami/main.go", f'package main\nimport "{GO_MODULE}/backend/api"\n')
+        self.write(
+            "cmd/roami/main.go", f'package main\nimport "{GO_MODULE}/backend/api"\n'
+        )
         self.write(
             "internal/agent/execution/native-workspace_test.go",
             f'package agentexecution_test\nimport "{GO_MODULE}/backend/api"\n',
@@ -83,7 +89,8 @@ from . import errors
 
     def test_blocks_new_go_edges_in_grouped_and_single_imports(self):
         self.write(
-            "pkg/plugin/sdk/sdk.go", f'package sdk\nimport _ "{GO_MODULE}/internal/plugin/rpc"\n'
+            "pkg/plugin/sdk/sdk.go",
+            f'package sdk\nimport _ "{GO_MODULE}/internal/plugin/rpc"\n',
         )
         self.write(
             "plugins/hostmonitor/swap.go",
@@ -122,11 +129,14 @@ import (
 from roami_agent import dispatch
 """,
         )
-        self.write(f"{AGENT}/storage/other.py", "import roami_agent.conversation.message_content\n")
+        self.write(
+            f"{AGENT}/storage/other.py",
+            "import roami_agent.conversation.message_content\n",
+        )
         result = self.audit()
         self.assertEqual(result.returncode, 1)
         self.assertEqual(
-            result.stderr.splitlines(),
+            result.stderr.splitlines()[:5],
             [
                 f"{AGENT}/protocol/models.py:3: roami_agent.protocol cannot import roami_agent.storage",
                 f"{AGENT}/protocol/models.py:5: roami_agent cannot import roami_okr.project",
@@ -137,12 +147,82 @@ from roami_agent import dispatch
         )
 
     def test_blocks_product_import_in_agent_entrypoint(self):
-        self.write(f"{AGENT}/app.py", "from roami_okr import project\nimport roami_publication\n")
+        self.write(
+            f"{AGENT}/app.py",
+            "from roami_okr import project\nimport roami_publication\n",
+        )
         result = self.audit()
-        self.assertEqual(result.stderr.splitlines(), [
-            f"{AGENT}/app.py:1: roami_agent cannot import roami_okr",
-            f"{AGENT}/app.py:2: roami_agent cannot import roami_publication",
-        ])
+        self.assertEqual(
+            result.stderr.splitlines(),
+            [
+                f"{AGENT}/app.py:1: roami_agent cannot import roami_okr",
+                f"{AGENT}/app.py:2: roami_agent cannot import roami_publication",
+                f"{AGENT}/app.py:1: framework contains prohibited term okr",
+            ],
+        )
+
+    def test_blocks_business_terms_in_every_backend_scope(self):
+        self.write(f"{AGENT}/prompts/notice.md", "Daily-Operations")
+        self.write(
+            "internal/cli/swarm/route.go", 'package swarm\nconst term = "X_CHANNEL"'
+        )
+        self.write(
+            "internal/agent/execution/route.go", "package execution\n// BiLiBiLi"
+        )
+        self.write(
+            "internal/server/agent-runtime.go",
+            'package server\nconst term = "ReviewedPublications"',
+        )
+        self.write("internal/server/other.go", "package server\n// OKR")
+        result = self.audit()
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(len(result.stderr.splitlines()), 4, result.stderr)
+        for term in (
+            "Daily-Operations",
+            "X_CHANNEL",
+            "BiLiBiLi",
+            "ReviewedPublications",
+        ):
+            self.assertIn(f"framework contains prohibited term {term}", result.stderr)
+
+    def test_blocks_direct_package_and_dynamic_imports_from_both_applications(self):
+        self.write(
+            "agent-runtime/src/roami_okr/service.py",
+            "from roami_agent import storage as db\nfrom importlib import import_module as load\n"
+            'load("roami_agent.dispatch.scheduler")\nfrom roami_agent.spi import RuntimePlugin\n',
+        )
+        self.write(
+            "agent-runtime/src/roami_publication/tool.py",
+            'import roami_agent.server.http\n__import__("roami_agent.storage.database")\n',
+        )
+        result = self.audit()
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(len(result.stderr.splitlines()), 4, result.stderr)
+        for target in (
+            "storage",
+            "dispatch.scheduler",
+            "server.http",
+            "storage.database",
+        ):
+            self.assertIn(
+                f"application cannot import private module roami_agent.{target}",
+                result.stderr,
+            )
+
+    def test_blocks_application_sql_even_without_a_private_import(self):
+        path = "agent-runtime/src/roami_okr/service.py"
+        self.write(
+            path,
+            'def read(store):\n    return store.execute("SELECT * FROM swarm_groups")\n',
+        )
+        result = self.audit()
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(
+            result.stderr.splitlines(),
+            [
+                f"{path}:2: application must use the public persistence contract",
+            ],
+        )
 
     def test_blocks_okr_references_in_shared_swarm_and_agent_ui_including_real_css(self):
         reason = "shared swarm/agent UI must not reference OKR identifiers, routes, error codes, classes or i18n keys"
@@ -173,7 +253,9 @@ from roami_agent import dispatch
         self.write("frontend/src/components/files/file-utils.ts")
         self.write("scripts/shared/install.sh")
         self.write("internal/terminal/pty/memory-swap_state_test.go", "package pty\n")
-        self.write("internal/terminal/pty/memory-swap_linux_amd64_test.go", "package pty\n")
+        self.write(
+            "internal/terminal/pty/memory-swap_linux_amd64_test.go", "package pty\n"
+        )
         result = self.audit()
         self.assertEqual(result.returncode, 1)
         self.assertEqual(

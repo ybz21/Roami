@@ -119,20 +119,17 @@ def wake(
         }
     arguments = [
         "swarm",
-        "daily",
+        "wake",
         swarm,
         "--delegation",
         delegation,
-        "--project",
-        project,
-        "--main-conversation",
-        conversation,
-        "--timezone",
-        timezone,
-        "--date",
-        local_date,
-        "--slot",
-        slot,
+        "--key",
+        f"{local_date}:{slot}",
+        "--context",
+        json.dumps({
+            "projectId": project, "conversationId": conversation, "timezone": timezone,
+            "date": local_date, "slot": slot,
+        }, ensure_ascii=False),
         "--json",
     ]
     if dry_run:

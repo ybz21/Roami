@@ -1,4 +1,4 @@
-"""Current-user entry points for an original project's ongoing Main goal."""
+"""Current-user entry points for a team's ongoing goal."""
 
 from roami_agent.dispatch.swarm_delegations import SwarmDelegations
 from roami_agent.protocol.errors import DomainError
@@ -47,8 +47,6 @@ def register_swarm_goal_tools(registry, database, wakeup):
                 or binding["conversation"] != team["conversation_id"]
             ):
                 raise DomainError("SWARM_MAIN_REQUIRED", 403)
-            if team["scope_project_id"] is None:
-                raise DomainError("SWARM_PROJECT_REQUIRED", 409)
             latest = row(
                 db,
                 "SELECT id,revision,revoked_ms FROM swarm_goal_delegations WHERE swarm_id=? "
@@ -168,7 +166,7 @@ def register_swarm_goal_tools(registry, database, wakeup):
         (
             "swarm_goal_enable",
             (
-                "Enable a bounded ongoing goal from the current real user turn in this project's original Main. "
+                "Enable a bounded ongoing goal from the current real user turn in this team's original Main. "
                 "Quote the user's literal goal and select existing member IDs with current tasks from swarm_status. "
                 "The host saves a durable initial Main wakeup with the goal, then waits for this user turn to finish. "
                 "Reuse the original members/tasks. No schedule, new authority "
