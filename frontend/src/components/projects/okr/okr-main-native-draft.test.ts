@@ -17,7 +17,13 @@ it('reuses a legacy top-level context when the pending record predates the field
   expect(nativeMainRequest(savedKey, 'main', 'Continue', fresh)).toEqual({ cid: 'main', text: 'Continue', key: 'legacy-key', okrContext: frozen })
 })
 
-it('uses the fresh context when a reused key has no saved context', () => {
-  localStorage.setItem(savedKey + ':native-pending', JSON.stringify({ cid: 'main', text: 'Continue', key: 'bare-key' }))
-  expect(nativeMainRequest(savedKey, 'main', 'Continue', fresh)).toEqual({ cid: 'main', text: 'Continue', key: 'bare-key', okrContext: fresh })
+it.each([':pending', ':native-pending'])('keeps a reused key without context unchanged (%s)', suffix => {
+  localStorage.setItem(savedKey + suffix, JSON.stringify({ cid: 'main', text: 'Continue', key: 'bare-key' }))
+  expect(nativeMainRequest(savedKey, 'main', 'Continue', fresh)).toEqual({ cid: 'main', text: 'Continue', key: 'bare-key' })
+})
+
+it('uses the fresh context only for a brand new request key', () => {
+  const request = nativeMainRequest(savedKey, 'main', 'Continue', fresh)
+  expect(request).toEqual({ cid: 'main', text: 'Continue', key: expect.any(String), okrContext: fresh })
+  expect(request.key).not.toBe('bare-key')
 })

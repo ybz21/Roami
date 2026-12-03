@@ -22,7 +22,7 @@ export function nativeMainRequest(key: string, cid: string, text: string, contex
     for (const suffix of [':native-pending', ':pending']) {
       const saved = JSON.parse(localStorage.getItem(key + suffix) || 'null')
       if (saved?.cid === cid && saved.text === text && typeof saved.key === 'string' && saved.key) {
-        const frozen = savedContext(saved) || context
+        const frozen = savedContext(saved)
         return { cid, text, key: saved.key as string, ...(frozen ? { okrContext: frozen } : {}) }
       }
     }
