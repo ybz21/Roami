@@ -380,9 +380,43 @@ async def restore_scheduled_team(database, executor, root):
                 raise AssertionError((turn, trace))
             return turn["id"]
 
+        (main_dir / "deny-restore.txt").touch()
+        await wake("preinput-failure", "failed")
+        original_provider = main_proof["sessionBinding"]["providerConversationId"]
+        first_key = (
+            "native-restore:"
+            + hashlib.sha256(
+                encoded(["main-original", main_proof["sessionId"], original_provider]).encode()
+            ).hexdigest()
+        )
+        refused = await executor.command("status", "--key", first_key)
+        assert refused["state"] == "failed"
+        result = refused["result"]
+        assert result["executionStarted"] is False
+        assert result["inputStopped"] is True and result["outcomeKnown"] is True
+        assert result["exitCodeSource"] == "not_started"
+        assert not refused.get("sessionBinding")
+        assert (main_dir / "turn-count.txt").read_text() == "1"
+        (main_dir / "deny-restore.txt").unlink()
+
+        async with asyncio.timeout(10):
+            while True:
+                live = await asyncio.to_thread(
+                    subprocess.run,
+                    [executor.settings.cli_bin, "session", "ls", "--live", "--json"],
+                    check=True,
+                    capture_output=True,
+                )
+                if not any(
+                    session["id"] == refused["session"] for session in json.loads(live.stdout)
+                ):
+                    break
+                await asyncio.sleep(0.1)
+
         done = await wake("morning", "completed")
         recovered = await database.call(lambda db: main_binding(db, owner, cid))
         assert recovered["generation"] == 2
+        assert recovered["launch_key"] != first_key
         assert recovered["provider_id"] == main_proof["sessionBinding"]["providerConversationId"]
         assert recovered["session_id"] != main_proof["sessionId"]
         assert (main_dir / "turn-count.txt").read_text() == "3"
@@ -452,6 +486,14 @@ async def restore_scheduled_team(database, executor, root):
 
         await database.call(external_fence, write=True)
         await wake("afternoon", "failed")
+        assert not await database.call(
+            lambda db: row(
+                db,
+                "SELECT 1 FROM events WHERE conversation_id=? "
+                "AND json_extract(payload_json,'$.source')='background_health'",
+                (cid,),
+            )
+        )
         await wake("evening", "failed")
         assert await database.call(lambda db: main_binding(db, owner, cid)) == recovered
         assert (main_dir / "turn-count.txt").read_text() == "3"
@@ -467,9 +509,10 @@ async def restore_scheduled_team(database, executor, root):
         assert failures == [
             {"source": "background_health", "priority": "attention"},
             {"source": "native_session_recovery", "priority": "attention"},
+            {"source": "native_session_recovery", "priority": "attention"},
         ], failures
         print(
-            "scheduled Main and member recovered in native roami-term; unresolved external action stayed fenced",
+            "scheduled Main retried a proven preinput failure and retained context; member revived in roami-term; unresolved external action stayed fenced",
             flush=True,
         )
     finally:

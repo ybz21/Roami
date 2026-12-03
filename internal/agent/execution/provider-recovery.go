@@ -148,21 +148,65 @@ func recoveryRoutes(spec Spec, source providerRecoverySource) Spec {
 	return spec
 }
 
-func (s Service) availableRecoveryClaim(path string, spec Spec) (*Spec, error) {
-	var prior Spec
-	if err := journal.Read(path, &prior); errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	} else if err != nil || prior.Key == spec.Key || prior.ResumeFrom != spec.ResumeFrom || prior.ResumeProvider != spec.ResumeProvider || prior.SessionID != spec.SessionID || prior.Executor != spec.Executor {
-		return nil, fmt.Errorf("SESSION_RECOVERY_ALREADY_CLAIMED")
+// The saved claim is the current automatic attempt, even across scheduler restarts.
+func (s Service) automaticRecoverySpec(spec Spec) (Spec, error) {
+	dir, err := s.directory(spec.ResumeFrom)
+	if err != nil {
+		return Spec{}, err
 	}
+	var receipt Receipt
+	if journal.Read(filepath.Join(dir, "receipt.json"), &receipt) != nil || receipt.Binding == nil ||
+		receipt.Session != spec.SessionID || receipt.Binding.ProviderID != spec.ResumeProvider {
+		return Spec{}, fmt.Errorf("SESSION_RECOVERY_BINDING_CONFLICT")
+	}
+	lifecycle, err := s.lifecycleFile(*receipt.Binding)
+	if err != nil {
+		return Spec{}, err
+	}
+	var prior Spec
+	err = journal.Read(filepath.Join(filepath.Dir(lifecycle), "recovery-claim.json"), &prior)
+	if errors.Is(err, os.ErrNotExist) {
+		return spec, nil
+	}
+	if err != nil {
+		return Spec{}, err
+	}
+	current := spec
+	current.Key, current.AllowMetered = prior.Key, prior.AllowMetered
+	if current != prior || prior.Key == "" {
+		return Spec{}, fmt.Errorf("SESSION_RECOVERY_ALREADY_CLAIMED")
+	}
+	spec.Key = prior.Key
+	if s.recoveryAttemptNotStarted(prior) {
+		spec.Key = "native-restore:" + record.Hash(prior.Key)
+	}
+	return spec, nil
+}
+
+func (s Service) recoveryAttemptNotStarted(prior Spec) bool {
 	dir, err := s.directory(prior.Key)
 	var stored Spec
 	var receipt Receipt
 	var result Result
-	if err != nil || journal.Read(filepath.Join(dir, "spec.json"), &stored) != nil || stored != prior || journal.Read(filepath.Join(dir, "receipt.json"), &receipt) != nil || receipt.Binding != nil || journal.Read(filepath.Join(dir, "result.json"), &result) != nil || result.State != "failed" || result.ExecutionStarted == nil || *result.ExecutionStarted || result.ExitCodeSource != "not_started" || result.InputStopped == nil || !*result.InputStopped || result.OutcomeKnown == nil || !*result.OutcomeKnown {
-		return nil, fmt.Errorf("SESSION_RECOVERY_ALREADY_CLAIMED")
+	if err != nil || journal.Read(filepath.Join(dir, "spec.json"), &stored) != nil ||
+		stored != prior || journal.Read(filepath.Join(dir, "receipt.json"), &receipt) != nil ||
+		receipt.Session == "" || receipt.Binding != nil ||
+		journal.Read(filepath.Join(dir, "result.json"), &result) != nil || result.State != "failed" ||
+		result.ExecutionStarted == nil || *result.ExecutionStarted || result.ExitCodeSource != "not_started" ||
+		result.InputStopped == nil || !*result.InputStopped || result.OutcomeKnown == nil || !*result.OutcomeKnown {
+		return false
 	}
-	if err := s.resolveExecutionSession(receipt.Session); receipt.Session == "" || err == nil || err.Error() != "SESSION_TARGET_NOT_FOUND" {
+	err = s.resolveExecutionSession(receipt.Session)
+	return err != nil && err.Error() == "SESSION_TARGET_NOT_FOUND"
+}
+
+func (s Service) availableRecoveryClaim(path string, spec Spec) (*Spec, error) {
+	var prior Spec
+	if err := journal.Read(path, &prior); errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	} else if err != nil || prior.Key == spec.Key || prior.ResumeFrom != spec.ResumeFrom ||
+		prior.ResumeProvider != spec.ResumeProvider || prior.SessionID != spec.SessionID ||
+		prior.Executor != spec.Executor || !s.recoveryAttemptNotStarted(prior) {
 		return nil, fmt.Errorf("SESSION_RECOVERY_ALREADY_CLAIMED")
 	}
 	return &prior, nil

@@ -60,6 +60,7 @@ type Status struct {
 	ReportedToolError    *ReportedToolError  `json:"reportedToolError,omitempty"`
 	NativeToolActivity   *NativeToolActivity `json:"nativeToolActivity,omitempty"`
 	NativeInteraction    *NativeInteraction  `json:"nativeInteraction,omitempty"`
+	RecoveryLaunchKey    string              `json:"recoveryLaunchKey,omitempty"`
 	ObservationErrorCode string              `json:"observationErrorCode,omitempty"`
 }
 

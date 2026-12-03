@@ -55,7 +55,19 @@ func (s Service) Launch(ctx context.Context, spec Spec) (Status, error) {
 		return Status{}, fmt.Errorf("INVALID_EXECUTION_SPEC")
 	}
 	if spec.SessionID != "" {
-		return s.continueSession(ctx, spec)
+		if !spec.RestoreBinding {
+			return s.continueSession(ctx, spec)
+		}
+		if spec.ResumeFrom == "" || spec.ResumeProvider == "" || spec.Model == "" || spec.AllowMetered || spec.PreparedFrom != "" {
+			return Status{}, fmt.Errorf("INVALID_SESSION_EXECUTION_SPEC")
+		}
+		current, err := s.automaticRecoverySpec(spec)
+		if err != nil {
+			return Status{}, err
+		}
+		status, err := s.continueSession(ctx, current)
+		status.RecoveryLaunchKey = current.Key
+		return status, err
 	}
 	if spec.ResumeFrom != "" || spec.ResumeProvider != "" || spec.PreparedFrom != "" || spec.RestoreBinding {
 		return Status{}, fmt.Errorf("INVALID_SESSION_EXECUTION_SPEC")

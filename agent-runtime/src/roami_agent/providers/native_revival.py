@@ -92,6 +92,9 @@ async def prepare_revival(command, binding):
     try:
         async with asyncio.timeout(65):
             status = await command("launch", "--file", "-", spec=spec)
+            key = status.get("recoveryLaunchKey", key)
+            if not isinstance(key, str) or not key.startswith("native-restore:"):
+                raise DomainError("SESSION_RECOVERY_BINDING_CONFLICT", 409)
             while not status.get("result"):
                 await asyncio.sleep(0.5)
                 status = await command("status", "--key", key)

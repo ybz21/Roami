@@ -342,8 +342,7 @@ func (s Service) continueSession(ctx context.Context, spec Spec) (Status, error)
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return Status{}, err
 	}
-	if (spec.PreparedFrom != "" && (spec.ResumeFrom != "" || spec.ResumeProvider != "")) ||
-		(spec.RestoreBinding && (spec.ResumeFrom == "" || spec.ResumeProvider == "" || spec.Model == "" || spec.AllowMetered)) {
+	if spec.PreparedFrom != "" && (spec.ResumeFrom != "" || spec.ResumeProvider != "") {
 		return Status{}, fmt.Errorf("INVALID_SESSION_EXECUTION_SPEC")
 	}
 	if spec.ResumeFrom != "" || spec.ResumeProvider != "" {
