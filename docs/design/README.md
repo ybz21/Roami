@@ -8,6 +8,7 @@
 
 | 主题 | 设计入口 | 内容 |
 | --- | --- | --- |
+| 网络与传输当前链路 | [20261203-网络与传输状态](20261203-网络与传输状态/README.md) | 设置页显示本次 STUN、实时上下行与带宽口径；含可交互原型与技术方案 |
 | 仓库代码结构梳理与整改 | [20261201-repo-structure-audit](20261201-repo-structure-audit/README.md) | 全仓目录与依赖审计报告（Go/Python/前端/CI 门禁）及 3 阶段 16 PR 整改方案 |
 | 产品层独立窗格分屏 | [20261126-workspace-pane-split](20261126-workspace-pane-split/README.md) | 独立 Terminal 个体、产品界面层 DOM 递归分屏（SplitTree）、原生跨行复制/全选/滚动与手机折叠原型 |
 | Gemini CLI | [20261123-gemini-cli-agent](20261123-gemini-cli-agent/README.md) | Gemini CLI 的原始接入与验收，后续由 Antigravity CLI 接替 |

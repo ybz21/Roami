@@ -1,0 +1,719 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark" data-pointer="fine">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>网络与传输 · 交互原型</title>
+<style>
+  :root{
+    --bg-base:#0d1117; --bg-container:#161b22; --bg-elevated:#1b222b; --bg-term:#0b0f14;
+    --border:#30363d; --border-subtle:#21262d;
+    --text-bright:#e6edf3; --text-dim:#8b949e; --text-dimmer:#6e7681;
+    --accent:#58a6ff; --accent-solid:#1f6feb; --accent-soft:rgba(31,111,235,.14); --accent-border:rgba(88,166,255,.45);
+    --ok:#3fb950; --ok-solid:#238636; --ok-soft:rgba(63,185,80,.14); --ok-border:rgba(63,185,80,.42);
+    --warn:#d29922; --warn-soft:rgba(210,153,34,.12); --warn-border:rgba(210,153,34,.40);
+    --danger:#f85149; --danger-soft:rgba(248,81,73,.16); --danger-border:rgba(248,81,73,.45);
+    --sel-bg:rgba(255,255,255,.065); --list-hover:rgba(255,255,255,.025);
+    --fs-micro:11px; --fs-meta:12px; --fs-sm:13px; --fs-body:14px; --fs-lg:16px; --fs-title:22px;
+    --r-xs:6px; --r-sm:10px; --r-card:14px; --r-pill:999px;
+    --sp-1:4px; --sp-2:8px; --sp-3:12px; --sp-4:16px; --sp-5:24px;
+    --tap:44px; --pad-page:16px;
+    --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
+  }
+  html[data-theme="light"]{
+    --bg-base:#f6f8fa; --bg-container:#ffffff; --bg-elevated:#ffffff; --bg-term:#ffffff;
+    --border:#d0d7de; --border-subtle:#e6e9ec;
+    --text-bright:#1f2328; --text-dim:#57606a; --text-dimmer:#8c959f;
+    --accent:#0969da; --accent-solid:#1f6feb; --accent-soft:rgba(31,111,235,.10); --accent-border:rgba(31,111,235,.40);
+    --ok:#1a7f37; --ok-solid:#1f883d; --ok-soft:rgba(31,136,61,.10); --ok-border:rgba(31,136,61,.40);
+    --warn:#9a6700; --warn-soft:rgba(154,103,0,.10); --warn-border:rgba(154,103,0,.35);
+    --danger:#cf222e; --danger-soft:rgba(207,34,46,.10); --danger-border:rgba(207,34,46,.35);
+    --sel-bg:rgba(27,31,36,.055); --list-hover:rgba(27,31,36,.04);
+  }
+  *{box-sizing:border-box}
+  html{background:#07090d}
+  html[data-theme="light"]{background:#eef1f5}
+  body{margin:0;background:var(--bg-base);color:var(--text-bright);font:var(--fs-body)/1.55 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased}
+  button,input,select{font:inherit;color:inherit}
+  button{cursor:pointer}
+  a{color:var(--accent);text-decoration:none}
+  a:hover{text-decoration:underline}
+  code,.mono{font-family:var(--mono)}
+
+  /* ── 原型工具条（不属于产品界面） ── */
+  .proto-bar{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:var(--sp-3);flex-wrap:wrap;padding:10px clamp(12px,2vw,24px);background:color-mix(in srgb,var(--bg-base) 88%,transparent);border-bottom:1px solid var(--border-subtle);backdrop-filter:blur(16px)}
+  .proto-bar .title{font-size:var(--fs-sm);font-weight:600}
+  .proto-bar .sub{color:var(--text-dim);font-size:var(--fs-meta)}
+  .proto-bar .sp{flex:1}
+  .proto-bar label{display:inline-flex;align-items:center;gap:6px;color:var(--text-dim);font-size:var(--fs-meta)}
+  .proto-bar select{border:1px solid var(--border);background:var(--bg-container);color:var(--text-bright);border-radius:var(--r-xs);padding:5px 8px;min-height:32px}
+  .proto-bar .btn{min-height:32px}
+  .stage{min-height:calc(100vh - 58px);display:flex;align-items:flex-start;justify-content:center;padding:24px clamp(12px,2vw,24px) 80px;background:radial-gradient(1200px 420px at 50% 0%,rgba(88,166,255,.06),transparent 70%)}
+
+  /* ── 应用壳 ── */
+  .app{display:flex;width:min(1180px,100%);height:min(1080px,calc(100vh - 150px));min-height:620px;background:var(--bg-base);border:1px solid var(--border);border-radius:18px;overflow:hidden;box-shadow:0 24px 80px rgba(1,4,9,.45)}
+  .app[data-view="phone"]{width:390px;height:844px;min-height:0;border-radius:32px;border-width:6px;border-color:#1e242c}
+  html[data-theme="light"] .app[data-view="phone"]{border-color:#d8dee4}
+
+  /* 侧栏 */
+  .settings-nav{width:280px;flex:0 0 280px;border-right:1px solid var(--border-subtle);padding:var(--sp-4) var(--sp-3);overflow:auto;background:var(--bg-base)}
+  .nav-brand{display:flex;align-items:center;gap:var(--sp-2);padding:0 var(--sp-2) var(--sp-3);border-bottom:1px solid var(--border-subtle);margin-bottom:var(--sp-3)}
+  .nav-brand .mark{width:24px;height:24px;border-radius:var(--r-xs);background:linear-gradient(180deg,#f5f7fa,#9aa1ab);flex:0 0 auto}
+  html[data-theme="light"] .nav-brand .mark{background:linear-gradient(180deg,#2c333b,#1f2328)}
+  .nav-brand b{font-size:var(--fs-body)}
+  .nav-group{margin:0 0 var(--sp-3)}
+  .nav-group .cap{display:block;color:var(--text-dimmer);font-size:var(--fs-micro);letter-spacing:.06em;padding:var(--sp-2) var(--sp-2) var(--sp-1)}
+  .nav-item{display:flex;align-items:center;gap:var(--sp-2);min-height:38px;padding:0 var(--sp-3);border-radius:var(--r-sm);color:var(--text-dim);font-size:var(--fs-sm);position:relative;text-decoration:none}
+  .nav-item[aria-current="page"]{background:var(--sel-bg);color:var(--text-bright);font-weight:600}
+  .nav-item[aria-current="page"]::before{content:"";position:absolute;left:0;top:9px;bottom:9px;width:3px;border-radius:2px;background:var(--accent)}
+  :where(html[data-pointer="fine"]) .nav-item:hover{background:var(--list-hover);color:var(--text-bright);text-decoration:none}
+
+  /* 主区 */
+  .settings-main{flex:1;min-width:0;display:flex;flex-direction:column;background:var(--bg-base)}
+  .settings-head{display:flex;align-items:center;gap:var(--sp-3);padding:18px 28px 14px;border-bottom:1px solid var(--border-subtle);flex-wrap:wrap}
+  .settings-head h1{margin:0;font-size:var(--fs-title);font-weight:600;letter-spacing:-.01em}
+  .settings-head .guide{color:var(--text-dim);font-size:var(--fs-sm)}
+  .settings-head .sp{flex:1}
+  .search{display:flex;align-items:center;gap:8px;min-width:min(420px,100%);border:1px solid var(--border);border-radius:var(--r-xs);background:var(--bg-container);padding:0 10px;height:36px;color:var(--text-dim)}
+  .search input{border:0;outline:0;background:transparent;color:var(--text-bright);width:100%;font-size:var(--fs-sm)}
+  .search input::placeholder{color:var(--text-dimmer)}
+  .settings-body{flex:1;min-height:0;overflow:auto;padding:22px 28px 70px}
+  .settings-inner{max-width:920px}
+  .pane-title{display:flex;align-items:center;gap:var(--sp-3);margin:0 0 var(--sp-4);flex-wrap:wrap}
+  .pane-title h2{margin:0;font-size:var(--fs-lg);font-weight:600}
+  .pane-title .scope{color:var(--text-dim);font-size:var(--fs-meta)}
+  .pane-title .sp{flex:1}
+
+  /* 开关行 */
+  .switch-row{display:flex;align-items:flex-start;gap:var(--sp-3);flex-wrap:wrap;margin:0 0 var(--sp-4)}
+  .switch{width:44px;height:24px;border:0;border-radius:var(--r-pill);background:var(--border);position:relative;flex:0 0 auto;padding:0;transition:background .15s}
+  .switch[aria-checked="true"]{background:var(--accent-solid)}
+  .switch::after{content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:#fff;transition:transform .15s;box-shadow:0 1px 2px rgba(0,0,0,.25)}
+  .switch[aria-checked="true"]::after{transform:translateX(20px)}
+  .tag{display:inline-flex;align-items:center;gap:4px;font-size:var(--fs-micro);line-height:1.4;padding:1px 8px;border-radius:var(--r-pill);border:1px solid var(--border);color:var(--text-dim);white-space:nowrap;vertical-align:1px}
+  .tag.exp{border-color:var(--warn-border);color:var(--warn);background:var(--warn-soft)}
+  .tag.ok{border-color:var(--ok-border);color:var(--ok);background:var(--ok-soft)}
+  .tag.accent{border-color:var(--accent-border);color:var(--accent);background:var(--accent-soft)}
+  .tag.bad{border-color:var(--danger-border);color:var(--danger);background:var(--danger-soft)}
+  .hint{color:var(--text-dimmer);font-size:var(--fs-micro);line-height:1.6}
+  .help{color:var(--text-dim);font-size:var(--fs-meta);line-height:1.6;flex:1;min-width:260px}
+
+  /* 当前链路面板 */
+  .link-panel{border:1px solid var(--border-subtle);background:var(--bg-container);border-radius:var(--r-card);padding:var(--sp-4) var(--sp-4) var(--sp-3);margin:0 0 var(--sp-5);max-width:820px}
+  .link-head{display:flex;align-items:center;gap:var(--sp-2);flex-wrap:wrap}
+  .dot{width:8px;height:8px;border-radius:50%;background:var(--text-dimmer);flex:0 0 auto}
+  .dot.ok{background:var(--ok);box-shadow:0 0 0 3px var(--ok-soft)}
+  .dot.warn{background:var(--warn);box-shadow:0 0 0 3px var(--warn-soft)}
+  .dot.bad{background:var(--danger);box-shadow:0 0 0 3px var(--danger-soft)}
+  .link-head .state{font-size:var(--fs-body);font-weight:600}
+  .link-head .rtt{margin-left:auto;color:var(--text-dim);font-size:var(--fs-meta);font-family:var(--mono)}
+  .link-head .speedtest{margin-left:8px}
+  .metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--sp-2);margin:var(--sp-3) 0 var(--sp-2)}
+  .metric{border-top:1px solid var(--border-subtle);padding-top:var(--sp-2);min-width:0}
+  .metric .k{display:block;color:var(--text-dimmer);font-size:var(--fs-micro);white-space:nowrap}
+  .metric .v{display:block;color:var(--text-bright);font-size:var(--fs-sm);font-family:var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .metric .v.dim{color:var(--text-dimmer)}
+  .link-stun{display:flex;align-items:center;gap:var(--sp-2);flex-wrap:wrap;font-size:var(--fs-meta);color:var(--text-dim);padding:var(--sp-2) 0;border-top:1px solid var(--border-subtle)}
+  .link-stun .url{color:var(--text-bright);font-family:var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+  .link-stun .tag{margin-left:auto}
+  .link-sub{display:flex;gap:var(--sp-3);flex-wrap:wrap;font-size:var(--fs-micro);color:var(--text-dim);padding-top:var(--sp-2);border-top:1px solid var(--border-subtle)}
+  .link-sub .item{display:inline-flex;align-items:center;gap:5px}
+  .link-note{color:var(--text-dimmer);font-size:var(--fs-micro);margin-top:var(--sp-2)}
+  .speed-result{color:var(--ok);font-size:var(--fs-meta);font-family:var(--mono);margin-top:var(--sp-2)}
+  .speed-result[hidden],.link-stun[hidden],.metrics[hidden]{display:none}
+
+  /* 按钮 */
+  .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:32px;padding:0 12px;border:1px solid var(--border);border-radius:var(--r-xs);background:transparent;color:var(--text-bright);font-size:var(--fs-sm);white-space:nowrap}
+  .btn:disabled{opacity:.45;cursor:not-allowed}
+  :where(html[data-pointer="fine"]) .btn:hover:not(:disabled){background:var(--list-hover);border-color:var(--text-dimmer)}
+  .btn.primary{border-color:var(--accent-border);color:var(--accent);background:var(--accent-soft)}
+  .btn.ok{border-color:var(--ok-border);color:var(--ok);background:var(--ok-soft)}
+  .btn.danger{color:var(--danger)}
+  .btn.icon{width:32px;min-width:32px;padding:0}
+  .btn svg{display:block}
+
+  /* STUN 区 */
+  .section-head{display:flex;align-items:center;gap:var(--sp-2);flex-wrap:wrap;margin:0 0 var(--sp-2)}
+  .section-head .label{color:var(--text-dim);font-size:var(--fs-meta)}
+  .section-head .sp{flex:1}
+  .table-wrap{border:1px solid var(--border-subtle);border-radius:var(--r-sm);overflow:hidden;max-width:640px;background:var(--bg-base)}
+  table.stun{width:100%;border-collapse:collapse;font-size:var(--fs-sm)}
+  table.stun th{text-align:left;color:var(--text-dim);font-size:var(--fs-micro);font-weight:500;letter-spacing:.04em;padding:7px 10px;background:var(--bg-container);border-bottom:1px solid var(--border-subtle);white-space:nowrap}
+  table.stun th.right,table.stun td.right{text-align:right}
+  table.stun td{padding:7px 10px;border-bottom:1px solid var(--border-subtle);vertical-align:middle}
+  table.stun tr:last-child td{border-bottom:0}
+  table.stun tr.is-current{background:var(--sel-bg);box-shadow:inset 3px 0 0 var(--accent)}
+  :where(html[data-pointer="fine"]) table.stun tbody tr:hover{background:var(--list-hover)}
+  .url-cell{font-family:var(--mono);font-size:var(--fs-meta);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .brand{color:var(--text-dimmer);font-size:var(--fs-micro);margin-left:6px}
+  .quality{font-family:var(--mono);font-size:var(--fs-meta);white-space:nowrap}
+  .quality.bad{color:var(--danger)}
+  .quality.ref{color:var(--text-dimmer)}
+  .status{white-space:nowrap}
+  .stun-add{display:flex;align-items:center;gap:var(--sp-2);flex-wrap:wrap;margin-top:var(--sp-2)}
+  .stun-add input{min-width:260px;flex:0 1 360px;height:32px;border:1px solid var(--border);border-radius:var(--r-xs);background:var(--bg-container);padding:0 10px;color:var(--text-bright);font-size:var(--fs-sm)}
+  .stun-add input::placeholder{color:var(--text-dimmer)}
+  .stun-actions{display:flex;align-items:center;gap:var(--sp-2);flex-wrap:wrap;margin-top:var(--sp-2)}
+  .stun-notes{display:flex;flex-direction:column;gap:2px;margin-top:var(--sp-2);max-width:640px}
+  .stale-note{color:var(--warn);font-size:var(--fs-micro);margin-top:var(--sp-2);max-width:640px}
+
+  /* 参数 */
+  .params{margin-top:var(--sp-5);display:flex;flex-direction:column;gap:var(--sp-4);max-width:640px}
+  .param .k{display:block;color:var(--text-dim);font-size:var(--fs-meta);margin-bottom:6px}
+  .param .row{display:flex;align-items:center;gap:var(--sp-2);flex-wrap:wrap}
+  .param input[type=number]{width:130px;height:32px;border:1px solid var(--border);border-radius:var(--r-xs);background:var(--bg-container);padding:0 10px;color:var(--text-bright);font-family:var(--mono);font-size:var(--fs-sm)}
+  .param .unit{color:var(--text-dim);font-size:var(--fs-sm)}
+  .param .help{min-width:0;flex:1;color:var(--text-dimmer);font-size:var(--fs-micro);line-height:1.6}
+
+  /* 手机档 */
+  .app[data-view="phone"] .settings-nav{display:none}
+  .app[data-view="phone"] .settings-head{display:none}
+  .app[data-view="phone"] .mobile-bar{display:flex}
+  .mobile-bar{display:none;align-items:center;gap:var(--sp-2);min-height:56px;padding:0 var(--sp-3);border-bottom:1px solid var(--border-subtle);flex:0 0 auto}
+  .mobile-bar .back{display:inline-flex;align-items:center;justify-content:center;width:var(--tap);height:var(--tap);border:0;background:transparent;color:var(--text-bright);margin-left:-8px}
+  .mobile-bar .title{font-size:var(--fs-body);font-weight:600}
+  .mobile-bar .sp{flex:1}
+  .app[data-view="phone"] .settings-body{padding:var(--pad-page) var(--pad-page) 80px}
+  .app[data-view="phone"] .settings-inner{max-width:none}
+  .app[data-view="phone"] .link-panel{max-width:none;padding:var(--sp-3)}
+  .app[data-view="phone"] .metrics{grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--sp-2) var(--sp-3)}
+  .app[data-view="phone"] .link-head .rtt{margin-left:0;flex-basis:100%}
+  .app[data-view="phone"] .link-stun .url{white-space:normal;overflow-wrap:anywhere}
+  .app[data-view="phone"] .table-wrap{max-width:none;border:0;background:transparent;overflow:visible}
+  .app[data-view="phone"] table.stun thead{display:none}
+  .app[data-view="phone"] table.stun,.app[data-view="phone"] table.stun tbody,.app[data-view="phone"] table.stun tr,.app[data-view="phone"] table.stun td{display:block;width:100%}
+  .app[data-view="phone"] table.stun tr{border-bottom:1px solid var(--border-subtle);padding:var(--sp-2) var(--sp-3);position:relative;background:var(--bg-base)}
+  .app[data-view="phone"] table.stun tr.is-current{background:var(--sel-bg);box-shadow:inset 3px 0 0 var(--accent)}
+  .app[data-view="phone"] table.stun td{border:0;padding:2px 0}
+  .app[data-view="phone"] table.stun td.url-cell{white-space:normal;overflow-wrap:anywhere;padding-right:40px}
+  .app[data-view="phone"] table.stun td.right{text-align:left}
+  .app[data-view="phone"] table.stun td.del{position:absolute;right:8px;top:8px;width:auto}
+  .app[data-view="phone"] table.stun td.quality,.app[data-view="phone"] table.stun td.status{display:inline-block;width:auto;margin-right:var(--sp-3);font-size:var(--fs-meta)}
+  .app[data-view="phone"] .stun-add input{flex:1 1 100%;min-width:0}
+  .app[data-view="phone"] .param input[type=number]{width:110px}
+  .app[data-view="phone"] .help{min-width:0}
+
+  /* 粗指针：命中区 ≥44px（视觉尺寸不放大） */
+  @media (pointer:coarse){
+    .btn{position:relative;min-height:var(--tap)}
+    .btn::after{content:"";position:absolute;inset:calc((var(--tap) - 32px) / -2) -4px}
+    .switch{width:48px;height:28px}
+    .switch::after{width:22px;height:22px}
+    .switch[aria-checked="true"]::after{transform:translateX(20px)}
+    .stun-add input,.param input[type=number],.search{min-height:var(--tap)}
+    .nav-item{min-height:var(--tap)}
+  }
+</style>
+</head>
+<body>
+<div class="proto-bar">
+  <div>
+    <div class="title">设置 › 网络与传输 · 交互原型</div>
+    <div class="sub">示例数据，不连接真实 P2P 链路 · <a href="tech.html">技术设计</a> · <a href="product.html">产品设计</a></div>
+  </div>
+  <span class="sp"></span>
+  <label>场景
+    <select id="scenario" aria-label="场景">
+      <option value="direct">直连 · STUN</option>
+      <option value="lan">直连 · 局域网</option>
+      <option value="ipv6">直连 · IPv6</option>
+      <option value="relay">中转（frp）</option>
+      <option value="connecting">连接中</option>
+      <option value="off">P2P 关闭</option>
+    </select>
+  </label>
+  <label>视口
+    <select id="viewport" aria-label="视口">
+      <option value="desktop">桌面</option>
+      <option value="phone">手机</option>
+    </select>
+  </label>
+  <button type="button" class="btn" id="themeBtn">浅色主题</button>
+</div>
+
+<div class="stage">
+  <div class="app" id="app" data-view="desktop">
+    <aside class="settings-nav" aria-label="设置分类">
+      <div class="nav-brand"><span class="mark" aria-hidden="true"></span><b>设置</b></div>
+      <div class="nav-group">
+        <span class="cap">使用偏好</span>
+        <a class="nav-item" href="#">外观与语言</a>
+        <a class="nav-item" href="#">工作区布局</a>
+        <a class="nav-item" href="#">快捷键</a>
+        <a class="nav-item" href="#">会话与交互</a>
+        <a class="nav-item" href="#">智能体</a>
+        <a class="nav-item" href="#">自我改进</a>
+        <a class="nav-item" href="#">通知与输入</a>
+        <a class="nav-item" href="#">通知与推送</a>
+      </div>
+      <div class="nav-group">
+        <span class="cap">设备与连接</span>
+        <a class="nav-item" href="#">浏览器</a>
+        <a class="nav-item" href="#">手机设备</a>
+        <a class="nav-item" href="#" aria-current="page">网络与传输</a>
+        <a class="nav-item" href="#">多机连接</a>
+      </div>
+      <div class="nav-group">
+        <span class="cap">系统与账户</span>
+        <a class="nav-item" href="#">环境变量</a>
+        <a class="nav-item" href="#">安全与登录</a>
+        <a class="nav-item" href="#">关于与安装</a>
+      </div>
+    </aside>
+
+    <main class="settings-main">
+      <div class="mobile-bar">
+        <button type="button" class="back" aria-label="返回设置">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
+        </button>
+        <span class="title">设置</span>
+        <span class="sp"></span>
+      </div>
+      <header class="settings-head">
+        <h1>设置</h1>
+        <a class="guide" href="#">使用引导</a>
+        <span class="sp"></span>
+        <label class="search">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.2-3.2"/></svg>
+          <input type="search" placeholder="搜索设置" aria-label="搜索设置">
+        </label>
+      </header>
+
+      <div class="settings-body">
+        <div class="settings-inner">
+          <div class="pane-title">
+            <h2>网络与传输</h2>
+            <span class="scope">使用偏好</span>
+            <span class="sp"></span>
+          </div>
+
+          <div class="switch-row">
+            <button type="button" class="switch" id="p2pSwitch" role="switch" aria-checked="true" aria-label="P2P 直连"></button>
+            <span class="tag exp">实验性</span>
+            <span class="help">开启后，终端、镜像、下载，以及图片/视频/PDF 预览都尽量在浏览器与这台机器之间直连，绕开中转那条路；打不通就自动退回中转，不会因此传不了。实验性功能，网络抖动或异常时可以关掉。</span>
+          </div>
+
+          <section class="link-panel" aria-labelledby="linkTitle">
+            <div class="link-head">
+              <span class="dot ok" id="stateDot" aria-hidden="true"></span>
+              <span class="state" id="linkTitle">直连 · STUN 打洞</span>
+              <span class="rtt" id="rtt">往返 34ms</span>
+              <button type="button" class="btn speedtest" id="speedTest">测速</button>
+            </div>
+
+            <div class="metrics" id="metrics">
+              <div class="metric"><span class="k">下行</span><span class="v" id="down">8.2 MB/s</span></div>
+              <div class="metric"><span class="k">上行</span><span class="v" id="up">240 KB/s</span></div>
+              <div class="metric"><span class="k">合计</span><span class="v" id="total">8.4 MB/s</span></div>
+            </div>
+
+            <div class="link-stun" id="stunLine">
+              <span>本次 STUN</span>
+              <span class="url" id="stunUrl">stun:stun.miwifi.com:3478</span>
+              <span class="tag accent" id="stunCurrentTag">当前</span>
+            </div>
+
+            <div class="link-sub" id="subLinks">
+              <span class="item"><span class="dot ok" aria-hidden="true"></span>主连接 直连 · STUN</span>
+              <span class="item"><span class="dot ok" aria-hidden="true"></span>镜像 直连 · 局域网</span>
+              <span class="item"><span class="dot" aria-hidden="true"></span>文件 空闲</span>
+            </div>
+
+            <div class="link-note" id="linkNote">带宽与速度是实时吞吐，不是链路容量；链路容量请点「测速」。</div>
+            <div class="speed-result" id="speedResult" hidden></div>
+          </section>
+
+          <section aria-labelledby="stunHeading">
+            <div class="section-head">
+              <span class="label" id="stunHeading">STUN 服务器</span>
+              <span class="sp"></span>
+              <button type="button" class="btn" id="detectBtn">检测</button>
+              <button type="button" class="btn ok" id="pickBtn">优选</button>
+              <button type="button" class="btn" id="followBtn">跟随服务端</button>
+            </div>
+
+            <div class="table-wrap">
+              <table class="stun">
+                <thead>
+                  <tr>
+                    <th>地址</th>
+                    <th class="right" style="width:96px">质量</th>
+                    <th style="width:82px">状态</th>
+                    <th class="right" style="width:48px"><span class="sr-only"></span></th>
+                  </tr>
+                </thead>
+                <tbody id="stunRows"></tbody>
+              </table>
+            </div>
+
+            <div class="stun-add">
+              <input type="text" id="stunInput" placeholder="stun:主机:端口 —— 或直接点添加选一台常用" aria-label="添加 STUN 地址">
+              <button type="button" class="btn" id="addBtn">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+                添加
+              </button>
+            </div>
+
+            <div class="stun-notes">
+              <span class="hint" id="followHint">本浏览器自定义 4 台（服务端那份不受影响）</span>
+              <span class="hint" id="lastTest">今天 12:31 测过 · 4/4 台可用</span>
+              <span class="hint">浏览器会同时向所有生效 STUN 查询，谁先回用谁；「当前」是这次连接实际命中的那台。检测只量你这台浏览器到各 STUN 的时延。</span>
+            </div>
+            <div class="stale-note" id="staleNote" hidden></div>
+          </section>
+
+          <div class="params">
+            <div class="param">
+              <span class="k">连接超时</span>
+              <div class="row">
+                <input type="number" value="30" min="5" max="120" aria-label="连接超时（秒）">
+                <span class="unit">秒</span>
+                <span class="help">打洞建链超过此时间未连上即回退 frp（默认 30；跨网建议 ≥20）。</span>
+              </div>
+            </div>
+            <div class="param">
+              <span class="k">候选收集上限</span>
+              <div class="row">
+                <input type="number" value="30" min="3" max="300" aria-label="候选收集上限（秒）">
+                <span class="unit">秒</span>
+                <span class="help">等 STUN 反射地址最多这么久再发起连接。手机蜂窝 srflx 慢，太小会丢 srflx 导致跨网只能中转，可调大（默认 30）。</span>
+              </div>
+            </div>
+            <div class="param">
+              <span class="k">P2P 最低速率</span>
+              <div class="row">
+                <input type="number" value="200" min="0" max="100000" aria-label="P2P 最低速率（KB/s）">
+                <span class="unit">KB/s</span>
+                <span class="help">部分运营商对跨网 P2P UDP 大流量限速，直连反比 frp 中转慢。若直连平均速率连续几秒低于此值，自动回退中转（同网直连不受影响）。0 = 不回退。</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+</div>
+
+<script>
+(() => {
+  const MiB = 1024 * 1024, KiB = 1024;
+  const PRESETS = [
+    { url:'stun:stun.miwifi.com:3478', brand:'Xiaomi', refMs:32 },
+    { url:'stun:stun.chat.bilibili.com:3478', brand:'Bilibili', refMs:50 },
+    { url:'stun:global.stun.twilio.com:3478', brand:'Twilio', refMs:77 },
+    { url:'stun:stun.relay.metered.ca:80', brand:'Metered', refMs:102 },
+    { url:'stun:stun.nextcloud.com:3478', brand:'Nextcloud', refMs:162 },
+    { url:'stun:stun.hot-chilli.net:3478', brand:'Hot-Chilli', refMs:165 },
+    { url:'stun:stun.l.google.com:19302', brand:'Google', refMs:169 },
+    { url:'stun:stun1.l.google.com:19302', brand:'Google', refMs:175 },
+    { url:'stun:stun.cloudflare.com:3478', brand:'Cloudflare', refMs:202 },
+  ];
+  const CUSTOM = [
+    { url:'stun:stun.miwifi.com:3478', brand:'Xiaomi', refMs:32, ms:32, ok:true },
+    { url:'stun:stun.chat.bilibili.com:3478', brand:'Bilibili', refMs:50, ms:50, ok:true },
+    { url:'stun:global.stun.twilio.com:3478', brand:'Twilio', refMs:77, ms:77, ok:true },
+    { url:'stun:stun.nextcloud.com:3478', brand:'Nextcloud', refMs:162, ms:null, ok:null },
+  ];
+  const SERVER = [
+    { url:'stun:stun.miwifi.com:3478', brand:'Xiaomi', refMs:32, ms:32, ok:true },
+    { url:'stun:stun.chat.bilibili.com:3478', brand:'Bilibili', refMs:50, ms:50, ok:true },
+    { url:'stun:stun.l.google.com:19302', brand:'Google', refMs:169, ms:null, ok:null },
+    { url:'stun:stun1.l.google.com:19302', brand:'Google', refMs:175, ms:null, ok:null },
+    { url:'stun:global.stun.twilio.com:3478', brand:'Twilio', refMs:77, ms:77, ok:true },
+  ];
+  const SCENARIOS = {
+    direct: { state:'connected', path:'stun', pathLabel:'STUN 打洞', stunUrl:'stun:stun.miwifi.com:3478', rtt:34, down:8.2*MiB, up:240*KiB, media:'connected', mediaPath:'局域网', file:'disabled' },
+    lan:    { state:'connected', path:'lan', pathLabel:'局域网', stunUrl:null, rtt:12, down:3.1*MiB, up:80*KiB, media:'connected', mediaPath:'局域网', file:'disabled' },
+    ipv6:   { state:'connected', path:'ipv6-direct', pathLabel:'IPv6', stunUrl:null, rtt:18, down:5.4*MiB, up:120*KiB, media:'disabled', mediaPath:'', file:'disabled' },
+    relay:  { state:'relay', path:'frp', pathLabel:'中转（frp）', stunUrl:null, rtt:null, down:0, up:0, media:'relay', mediaPath:'', file:'disabled' },
+    connecting: { state:'connecting', path:null, pathLabel:'', stunUrl:null, rtt:null, down:0, up:0, media:'connecting', mediaPath:'', file:'disabled' },
+    off:    { state:'disabled', path:null, pathLabel:'', stunUrl:null, rtt:null, down:0, up:0, media:'disabled', mediaPath:'', file:'disabled' },
+  };
+  const els = {
+    app: document.getElementById('app'),
+    scenario: document.getElementById('scenario'),
+    viewport: document.getElementById('viewport'),
+    themeBtn: document.getElementById('themeBtn'),
+    p2pSwitch: document.getElementById('p2pSwitch'),
+    stateDot: document.getElementById('stateDot'),
+    linkTitle: document.getElementById('linkTitle'),
+    rtt: document.getElementById('rtt'),
+    metrics: document.getElementById('metrics'),
+    down: document.getElementById('down'),
+    up: document.getElementById('up'),
+    total: document.getElementById('total'),
+    stunLine: document.getElementById('stunLine'),
+    stunUrl: document.getElementById('stunUrl'),
+    stunCurrentTag: document.getElementById('stunCurrentTag'),
+    subLinks: document.getElementById('subLinks'),
+    linkNote: document.getElementById('linkNote'),
+    speedTest: document.getElementById('speedTest'),
+    speedResult: document.getElementById('speedResult'),
+    rows: document.getElementById('stunRows'),
+    followBtn: document.getElementById('followBtn'),
+    followHint: document.getElementById('followHint'),
+    lastTest: document.getElementById('lastTest'),
+    staleNote: document.getElementById('staleNote'),
+    stunInput: document.getElementById('stunInput'),
+    addBtn: document.getElementById('addBtn'),
+    detectBtn: document.getElementById('detectBtn'),
+    pickBtn: document.getElementById('pickBtn'),
+  };
+  let scenarioKey = 'direct';
+  let rows = CUSTOM.map(r => ({ ...r }));
+  let following = false;
+  let measuring = false;
+  let speedTesting = false;
+  let speedResult = '';
+  let lastTest = '今天 12:31 测过 · 4/4 台可用';
+
+  const fmtRate = (bps) => {
+    if (!bps) return '0 B/s';
+    const units = ['B/s','KB/s','MB/s','GB/s'];
+    let v = bps, i = 0;
+    while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
+    return `${v >= 100 ? Math.round(v) : v.toFixed(1)} ${units[i]}`;
+  };
+  const esc = (s) => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const dot = (cls='') => `<span class="dot ${cls}" aria-hidden="true"></span>`;
+
+  function currentScenario() { return SCENARIOS[scenarioKey]; }
+
+  function renderPanel() {
+    const s = currentScenario();
+    const connected = s.state === 'connected';
+    const dotCls = s.state === 'connected' ? 'ok' : s.state === 'relay' ? 'warn' : s.state === 'connecting' ? '' : '';
+    els.stateDot.className = `dot ${dotCls}`.trim();
+
+    let title = 'P2P 已关闭';
+    if (s.state === 'connecting') title = '正在建立直连…';
+    else if (s.state === 'relay') title = '中转（frp）';
+    else if (s.state === 'connected') title = `直连 · ${s.pathLabel}`;
+    els.linkTitle.textContent = title;
+
+    els.rtt.textContent = connected && s.rtt != null ? `往返 ${s.rtt}ms` : '';
+    els.metrics.hidden = !connected;
+    els.down.textContent = connected ? fmtRate(s.down) : '—';
+    els.up.textContent = connected ? fmtRate(s.up) : '—';
+    els.total.textContent = connected ? fmtRate(s.down + s.up) : '—';
+
+    if (connected && s.path === 'stun') {
+      els.stunLine.hidden = false;
+      els.stunUrl.textContent = s.stunUrl || '浏览器未提供来源';
+      els.stunCurrentTag.hidden = !s.stunUrl;
+    } else if (connected) {
+      els.stunLine.hidden = false;
+      els.stunUrl.textContent = `本次未用 STUN（${s.pathLabel}）`;
+      els.stunCurrentTag.hidden = true;
+    } else if (s.state === 'relay' || s.state === 'connecting') {
+      els.stunLine.hidden = false;
+      els.stunUrl.textContent = '本次未用 STUN';
+      els.stunCurrentTag.hidden = true;
+    } else {
+      els.stunLine.hidden = true;
+    }
+
+    const subs = [];
+    if (connected) {
+      subs.push(`<span class="item">${dot('ok')}主连接 直连 · ${esc(s.pathLabel)}</span>`);
+      if (s.media === 'connected') subs.push(`<span class="item">${dot('ok')}镜像 直连 · ${esc(s.mediaPath || s.pathLabel)}</span>`);
+      else if (s.media === 'relay') subs.push(`<span class="item">${dot('warn')}镜像 中转</span>`);
+    } else if (s.state === 'relay') {
+      subs.push(`<span class="item">${dot('warn')}主连接 中转</span>`);
+      if (s.media === 'relay') subs.push(`<span class="item">${dot('warn')}镜像 中转</span>`);
+    } else if (s.state === 'connecting') {
+      subs.push(`<span class="item">${dot()}主连接 连接中</span>`);
+    }
+    if (s.file === 'disabled') subs.push(`<span class="item">${dot()}文件 空闲</span>`);
+    els.subLinks.innerHTML = subs.join('');
+    els.subLinks.hidden = subs.length === 0;
+
+    if (s.state === 'relay') els.linkNote.textContent = '直连未建立，速度受中转限制；这里不显示 P2P 速率。';
+    else if (s.state === 'connecting') els.linkNote.textContent = '正在探测可用路径；连上后显示实际路径、STUN 与速率。';
+    else if (s.state === 'disabled') els.linkNote.textContent = 'P2P 已关闭，全部流量走中转。';
+    else els.linkNote.textContent = '带宽与速度是实时吞吐，不是链路容量；链路容量请点「测速」。';
+
+    els.speedTest.disabled = !connected || speedTesting;
+    els.speedTest.textContent = speedTesting ? '测速中…' : (speedResult ? '重新测速' : '测速');
+    els.speedResult.hidden = !speedResult;
+    els.speedResult.textContent = speedResult;
+
+    els.p2pSwitch.setAttribute('aria-checked', String(s.state !== 'disabled'));
+  }
+
+  function statusOf(r, currentUrl) {
+    if (currentUrl && r.url === currentUrl) return { cls:'accent', text:'当前' };
+    if (r.ok === false) return { cls:'bad', text:'不通' };
+    if (r.ms != null) return { cls:'', text:'备用' };
+    return { cls:'', text:'未测' };
+  }
+
+  function renderRows() {
+    const s = currentScenario();
+    const currentUrl = s.state === 'connected' && s.path === 'stun' ? s.stunUrl : null;
+    els.rows.innerHTML = rows.map(r => {
+      const st = statusOf(r, currentUrl);
+      const q = r.ok === false ? '不通' : r.ms != null ? `${r.ms}ms` : `参考 ${r.refMs}ms`;
+      const qCls = r.ok === false ? 'bad' : r.ms == null ? 'ref' : '';
+      const cur = currentUrl && r.url === currentUrl;
+      return `<tr class="${cur ? 'is-current' : ''}" ${cur ? 'aria-current="true"' : ''}>
+        <td class="url-cell" title="${esc(r.url)}">${esc(r.url)}<span class="brand">${esc(r.brand || '')}</span></td>
+        <td class="right"><span class="quality ${qCls}">${q}</span></td>
+        <td class="status"><span class="tag ${st.cls}">${st.text}</span></td>
+        <td class="right del"><button type="button" class="btn icon danger" data-remove="${esc(r.url)}" aria-label="删掉 ${esc(r.url)}">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6.5h16"/><path d="M9.5 6.5V4.8A1.3 1.3 0 0 1 10.8 3.5h2.4a1.3 1.3 0 0 1 1.3 1.3v1.7"/><path d="M6.5 6.5 7.4 19a1.6 1.6 0 0 0 1.6 1.5h6a1.6 1.6 0 0 0 1.6-1.5l.9-12.5"/></svg>
+        </button></td>
+      </tr>`;
+    }).join('');
+
+    const inList = currentUrl && rows.some(r => r.url === currentUrl);
+    els.staleNote.hidden = !(currentUrl && !inList);
+    if (currentUrl && !inList) {
+      els.staleNote.textContent = `当前连接仍使用 ${currentUrl}；改动会在下次重连后生效。`;
+    }
+
+    els.followBtn.hidden = following;
+    els.followHint.textContent = following
+      ? '这份是服务端配的；在这儿加一台或删一台，就变成只属于这个浏览器的自定义。'
+      : `本浏览器自定义 ${rows.length} 台（服务端那份不受影响）`;
+    els.lastTest.textContent = lastTest;
+  }
+
+  function render() {
+    renderPanel();
+    renderRows();
+  }
+
+  els.scenario.addEventListener('change', () => {
+    scenarioKey = els.scenario.value;
+    speedResult = '';
+    speedTesting = false;
+    render();
+  });
+
+  els.viewport.addEventListener('change', () => {
+    els.app.dataset.view = els.viewport.value;
+  });
+
+  els.themeBtn.addEventListener('click', () => {
+    const light = document.documentElement.dataset.theme === 'light';
+    document.documentElement.dataset.theme = light ? 'dark' : 'light';
+    els.themeBtn.textContent = light ? '浅色主题' : '深色主题';
+  });
+
+  els.p2pSwitch.addEventListener('click', () => {
+    if (scenarioKey === 'off') {
+      scenarioKey = 'direct';
+      els.scenario.value = 'direct';
+    } else {
+      scenarioKey = 'off';
+      els.scenario.value = 'off';
+    }
+    render();
+  });
+
+  els.detectBtn.addEventListener('click', () => {
+    if (measuring) return;
+    measuring = true;
+    els.detectBtn.disabled = true;
+    const old = els.detectBtn.textContent;
+    els.detectBtn.textContent = '检测中…';
+    setTimeout(() => {
+      rows = rows.map(r => ({ ...r, ms: r.ok === false ? null : Math.max(1, r.refMs + Math.round((Math.random() - .5) * 8)), ok: r.ok === false ? false : true }));
+      const ok = rows.filter(r => r.ok).length;
+      lastTest = `今天 ${new Date().toLocaleTimeString('zh-CN', {hour:'2-digit', minute:'2-digit'})} 测过 · ${ok}/${rows.length} 台可用`;
+      measuring = false;
+      els.detectBtn.disabled = false;
+      els.detectBtn.textContent = old;
+      render();
+    }, 900);
+  });
+
+  els.pickBtn.addEventListener('click', () => {
+    if (measuring) return;
+    measuring = true;
+    els.pickBtn.disabled = true;
+    const old = els.pickBtn.textContent;
+    els.pickBtn.textContent = '优选中…';
+    setTimeout(() => {
+      const okRows = rows.filter(r => r.ok !== false).sort((a, b) => (a.ms ?? a.refMs) - (b.ms ?? b.refMs));
+      const best = okRows.slice(0, 4);
+      if (best.length) {
+        rows = best.map(r => ({ ...r }));
+        following = false;
+        lastTest = `今天 ${new Date().toLocaleTimeString('zh-CN', {hour:'2-digit', minute:'2-digit'})} 已优选 · 保留最快 ${best.length} 台`;
+      }
+      measuring = false;
+      els.pickBtn.disabled = false;
+      els.pickBtn.textContent = old;
+      render();
+    }, 900);
+  });
+
+  els.followBtn.addEventListener('click', () => {
+    rows = SERVER.map(r => ({ ...r }));
+    following = true;
+    render();
+  });
+
+  els.addBtn.addEventListener('click', () => {
+    let raw = els.stunInput.value.trim();
+    if (!raw) {
+      const missing = PRESETS.find(p => !rows.some(r => r.url === p.url));
+      if (!missing) return;
+      raw = missing.url;
+    }
+    const url = /^(stuns?|turns?):/i.test(raw) ? raw : `stun:${raw}`;
+    if (rows.some(r => r.url === url)) { els.stunInput.value = ''; return; }
+    const preset = PRESETS.find(p => p.url === url);
+    rows = [...rows, { url, brand: preset?.brand || '', refMs: preset?.refMs ?? 150, ms: null, ok: null }];
+    following = false;
+    els.stunInput.value = '';
+    render();
+  });
+
+  els.rows.addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-remove]');
+    if (!btn) return;
+    const url = btn.getAttribute('data-remove');
+    rows = rows.filter(r => r.url !== url);
+    following = false;
+    render();
+  });
+
+  els.speedTest.addEventListener('click', () => {
+    const s = currentScenario();
+    if (s.state !== 'connected' || speedTesting) return;
+    speedTesting = true;
+    speedResult = '';
+    render();
+    setTimeout(() => {
+      const mbps = s.path === 'stun' ? 338 : s.path === 'lan' ? 512 : 420;
+      const rate = s.path === 'stun' ? 42.3 : s.path === 'lan' ? 64.0 : 52.5;
+      const time = new Date().toLocaleTimeString('zh-CN', {hour:'2-digit', minute:'2-digit'});
+      speedResult = `实测 ${rate.toFixed(1)} MB/s（约 ${mbps} Mbps）· ${time}`;
+      speedTesting = false;
+      render();
+    }, 1400);
+  });
+
+  // 便于截图/分享：?view=phone&scenario=lan&theme=light
+  const params = new URLSearchParams(location.search);
+  if (params.get('view') === 'phone') {
+    els.app.dataset.view = 'phone';
+    els.viewport.value = 'phone';
+  }
+  if (params.get('scenario') && SCENARIOS[params.get('scenario')]) {
+    scenarioKey = params.get('scenario');
+    els.scenario.value = scenarioKey;
+  }
+  if (params.get('theme') === 'light') {
+    document.documentElement.dataset.theme = 'light';
+    els.themeBtn.textContent = '深色主题';
+  }
+
+  render();
+})();
+</script>
+</body>
+</html>

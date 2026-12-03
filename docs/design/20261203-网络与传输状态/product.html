@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>网络与传输 · 产品设计</title>
+<style>
+  :root{
+    --bg-base:#0d1117; --bg-container:#161b22; --bg-elevated:#1b222b; --bg-term:#0b0f14;
+    --border:#30363d; --border-subtle:#21262d;
+    --text-bright:#e6edf3; --text-dim:#8b949e; --text-dimmer:#6e7681;
+    --accent:#58a6ff; --accent-solid:#1f6feb; --accent-soft:rgba(31,111,235,.14); --accent-border:rgba(88,166,255,.45);
+    --ok:#3fb950; --ok-soft:rgba(63,185,80,.14); --ok-border:rgba(63,185,80,.42);
+    --warn:#d29922; --warn-soft:rgba(210,153,34,.12); --warn-border:rgba(210,153,34,.40);
+    --danger:#f85149; --danger-soft:rgba(248,81,73,.16); --danger-border:rgba(248,81,73,.45);
+    --sel-bg:rgba(255,255,255,.065); --list-hover:rgba(255,255,255,.025);
+    --fs-micro:11px; --fs-meta:12px; --fs-sm:13px; --fs-body:14px; --fs-lg:16px; --fs-title:22px;
+    --r-xs:6px; --r-sm:10px; --r-card:14px; --r-pill:999px;
+    --sp-1:4px; --sp-2:8px; --sp-3:12px; --sp-4:16px; --sp-5:24px;
+    --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
+  }
+  *{box-sizing:border-box}
+  html{background:#07090d}
+  body{margin:0;background:var(--bg-base);color:var(--text-bright);font:var(--fs-body)/1.7 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased}
+  a{color:var(--accent);text-decoration:none}
+  a:hover{text-decoration:underline}
+  code{font-family:var(--mono);font-size:.92em;background:var(--bg-elevated);border:1px solid var(--border-subtle);border-radius:var(--r-xs);padding:1px 5px}
+  pre{margin:var(--sp-3) 0;padding:var(--sp-4);overflow:auto;background:var(--bg-term);border:1px solid var(--border-subtle);border-radius:var(--r-sm);font-family:var(--mono);font-size:var(--fs-meta);line-height:1.65}
+  pre code{background:none;border:0;padding:0}
+  .top{position:sticky;top:0;z-index:10;display:flex;align-items:center;gap:var(--sp-3);padding:10px clamp(16px,3vw,40px);background:color-mix(in srgb,var(--bg-base) 86%,transparent);border-bottom:1px solid var(--border-subtle);backdrop-filter:blur(16px)}
+  .top .kicker{font-size:var(--fs-micro);letter-spacing:.12em;text-transform:uppercase;color:var(--text-dimmer)}
+  .top h1{margin:0;font-size:var(--fs-sm);font-weight:600}
+  .top .sp{flex:1}
+  .top nav{display:flex;gap:var(--sp-2);flex-wrap:wrap}
+  .top nav a{font-size:var(--fs-meta);color:var(--text-dim);border:1px solid var(--border);border-radius:var(--r-pill);padding:4px 12px}
+  .top nav a[aria-current=page]{color:var(--accent);border-color:var(--accent-border);background:var(--accent-soft)}
+  .wrap{max-width:1120px;margin:0 auto;padding:36px clamp(16px,3vw,40px) 100px}
+  .lead{color:var(--text-dim);font-size:var(--fs-lg);line-height:1.7;margin:0 0 var(--sp-5)}
+  h2{margin:52px 0 10px;padding-top:24px;font-size:var(--fs-lg);font-weight:600;border-top:1px solid var(--border-subtle)}
+  h2:first-of-type{margin-top:8px;border-top:0;padding-top:0}
+  h2 .n{color:var(--text-dimmer);font-family:var(--mono);font-size:var(--fs-meta);margin-right:var(--sp-2)}
+  h3{margin:26px 0 8px;font-size:var(--fs-body);font-weight:600}
+  p{margin:10px 0}
+  ul,ol{margin:10px 0;padding-left:22px}
+  li{margin:5px 0}
+  table{width:100%;border-collapse:collapse;margin:var(--sp-3) 0;font-size:var(--fs-sm)}
+  th,td{text-align:left;padding:9px 12px;border-bottom:1px solid var(--border-subtle);vertical-align:top}
+  th{color:var(--text-dim);font-weight:600;font-size:var(--fs-meta);letter-spacing:.03em;text-transform:uppercase}
+  td.mono,.mono{font-family:var(--mono)}
+  .tag{display:inline-block;font-size:var(--fs-micro);letter-spacing:.05em;padding:2px 9px;border-radius:var(--r-pill);border:1px solid var(--border);color:var(--text-dim);vertical-align:2px;white-space:nowrap}
+  .tag.new{border-color:var(--accent-border);color:var(--accent);background:var(--accent-soft)}
+  .tag.ok{border-color:var(--ok-border);color:var(--ok);background:var(--ok-soft)}
+  .tag.warn{border-color:var(--warn-border);color:var(--warn);background:var(--warn-soft)}
+  .tag.bad{border-color:var(--danger-border);color:var(--danger);background:var(--danger-soft)}
+  .shot{border:1px solid var(--border);border-radius:var(--r-card);overflow:hidden;background:var(--bg-base)}
+  .shot img{display:block;width:100%;height:auto}
+  .fig{margin:var(--sp-4) 0 var(--sp-5)}
+  .fig .cap{font-size:var(--fs-meta);color:var(--text-dimmer);margin:6px 2px 0}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:var(--sp-3);margin:var(--sp-4) 0}
+  @media(max-width:820px){.grid2{grid-template-columns:1fr}}
+  .card{background:var(--bg-container);border:1px solid var(--border-subtle);border-radius:var(--r-card);padding:var(--sp-4) var(--sp-5)}
+  .card h3{margin:0 0 var(--sp-2);font-size:var(--fs-sm)}
+  .card p,.card li{color:var(--text-dim);font-size:var(--fs-sm)}
+  .note{border-left:3px solid var(--accent-border);background:var(--accent-soft);padding:var(--sp-3) var(--sp-4);border-radius:0 var(--r-sm) var(--r-sm) 0;margin:var(--sp-4) 0;font-size:var(--fs-sm);color:var(--text-dim)}
+  .note b{color:var(--text-bright)}
+  .wire{border:1px dashed var(--border);border-radius:var(--r-sm);padding:var(--sp-4);margin:var(--sp-3) 0;background:var(--bg-term);font-family:var(--mono);font-size:var(--fs-meta);line-height:1.65;white-space:pre-wrap;color:var(--text-dim)}
+  .wire b{color:var(--text-bright)}
+  .wire .ok{color:var(--ok)} .wire .warn{color:var(--warn)} .wire .acc{color:var(--accent)}
+  footer{margin-top:64px;padding-top:20px;border-top:1px solid var(--border-subtle);color:var(--text-dimmer);font-size:var(--fs-meta)}
+</style>
+</head>
+<body>
+<header class="top">
+  <span class="kicker">Design · 2026-12-03</span>
+  <h1>网络与传输 · 产品设计</h1>
+  <span class="sp"></span>
+  <nav aria-label="设计文档">
+    <a href="index.html">设计总览</a>
+    <a href="product.html" aria-current="page">产品设计</a>
+    <a href="prototype.html">交互原型</a>
+    <a href="tech.html">技术设计</a>
+  </nav>
+</header>
+
+<main class="wrap">
+  <p class="lead">把「这次连接怎么走的、用的哪台 STUN、跑多快」放在 P2P 设置页顶部。用户不需要懂 ICE，也能一眼判断直连有没有生效、自定义 STUN 有没有被用上、当前速度是否低于回退阈值。</p>
+
+  <h2><span class="n">01</span>目标与非目标</h2>
+  <div class="grid2">
+    <div class="card">
+      <h3>目标</h3>
+      <ul>
+        <li>打开页面 1 秒内看出：直连/中转/连接中/关闭。</li>
+        <li>直连时显示本次实际命中的 STUN（能精确到 URL）。</li>
+        <li>显示实时下行、上行与合计吞吐，以及 RTT。</li>
+        <li>明确区分「实时吞吐」与「链路带宽」，不伪造后者。</li>
+        <li>手机档与桌面档信息一致，触控可达。</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>非目标</h3>
+      <ul>
+        <li>不做常驻速度测试；M2 才加显式「测速」。</li>
+        <li>不在页面里展示候选地址、公网 IP 等诊断细节。</li>
+        <li>不替代底部状态条；状态条继续做全局概览，设置页做诊断。</li>
+        <li>不改变 P2P/STUN 的配置语义，只增加可观察性。</li>
+      </ul>
+    </div>
+  </div>
+
+  <h2><span class="n">02</span>页面结构</h2>
+  <div class="wire"><b>设置 › 网络与传输</b>
+────────────────────────────────────────────
+[开关]  实验性  开启后……（现有帮助文案）
+────────────────────────────────────────────
+<b>当前链路</b>                                   [测速]（M2）
+┌──────────────────────────────────────────────┐
+│ <span class="ok">●</span> 直连 · STUN 打洞                 往返 34ms   │
+│ 下行 8.2 MB/s   上行 240 KB/s   合计 8.4 MB/s   │
+│ 本次 STUN  stun:stun.miwifi.com:3478   <span class="acc">[当前]</span> │
+│ 主连接 直连 · STUN  镜像 直连 · 局域网  文件 空闲 │
+└──────────────────────────────────────────────┘
+────────────────────────────────────────────
+STUN 服务器                        [检测] [优选] [跟随服务端]
+┌────────────────────────────┬────────┬────────┬────┐
+│ 地址                        │ 质量    │ 状态    │    │
+│ stun:stun.miwifi.com:3478   │ 32ms   │ <span class="acc">当前</span>    │ 删 │
+│ stun:stun.chat.bilibili…    │ 50ms   │ 备用    │ 删 │
+│ stun:global.stun.twilio…    │ 77ms   │ 备用    │ 删 │
+│ stun:stun.nextcloud…        │ 参考162ms│ 未测   │ 删 │
+└────────────────────────────┴────────┴────────┴────┘
+[添加 STUN]  …提示…
+────────────────────────────────────────────
+连接超时        30 秒
+候选收集上限    30 秒
+P2P 最低速率    200 KB/s</div>
+
+  <div class="fig">
+    <div class="shot"><img src="assets/before-settings.png" alt="改前：网络与传输设置页只有开关、STUN 列表和参数"></div>
+    <div class="cap">改前：只有配置，看不出当前走哪条路、命中哪台 STUN、跑多快。</div>
+  </div>
+
+  <h2><span class="n">03</span>当前链路面板</h2>
+  <h3>3.1 结构</h3>
+  <table>
+    <thead><tr><th>位置</th><th>内容</th><th>数据/规则</th></tr></thead>
+    <tbody>
+      <tr><td>第一行</td><td>状态点 + 状态短语</td><td>直连（绿）/ 中转（黄）/ 连接中（暗）/ 已关闭（暗）。文字必须独立成立，不能只靠颜色。</td></tr>
+      <tr><td>第一行右侧</td><td>往返时延</td><td>连接中/关闭时不显示；直连显示 <code>{ms}ms</code>，<code>0</code> 显示「&lt;1ms」。</td></tr>
+      <tr><td>第二行</td><td>下行 / 上行 / 合计</td><td>选中候选对字节增量，每 1.5s 更新；合计 = 下行 + 上行。低于 16 KB/s 仍显示真实值，不隐藏（这是诊断页，不是状态条）。</td></tr>
+      <tr><td>第三行</td><td>本次 STUN</td><td>直连且 <code>path=stun</code> 时显示实际 URL + 「当前」标签；局域网/IPv6/UPnP 显示「本次未用 STUN（路径）」；拿不到来源时写「浏览器未提供来源」。</td></tr>
+      <tr><td>第四行</td><td>子链路</td><td>主连接 / 镜像 / 文件；只显示非空闲项，路径标签复用现有 <code>pathLabelKey</code>。</td></tr>
+      <tr><td>右侧动作</td><td>测速（M2）</td><td>只在直连时可用；点击后显示进度，完成后显示「实测 42.3 MB/s（约 338 Mbps）· 12:31」。</td></tr>
+    </tbody>
+  </table>
+
+  <h3>3.2 状态矩阵</h3>
+  <table>
+    <thead><tr><th>场景</th><th>状态短语</th><th>指标</th><th>STUN 行</th><th>说明</th></tr></thead>
+    <tbody>
+      <tr><td>直连 · STUN</td><td><span class="tag ok">直连 · STUN 打洞</span></td><td>RTT + 下行 + 上行 + 合计</td><td>命中行标「当前」</td><td>最完整的状态；用户最想知道的信息都在这。</td></tr>
+      <tr><td>直连 · 局域网</td><td><span class="tag ok">直连 · 局域网</span></td><td>RTT + 上下行</td><td>无「当前」；写「本次未用 STUN」</td><td>同网直连不需要 STUN，不能让人误以为 STUN 没生效。</td></tr>
+      <tr><td>直连 · IPv6 / UPnP</td><td><span class="tag ok">直连 · IPv6</span></td><td>同上</td><td>无「当前」；写「本次未用 STUN（IPv6）」</td><td>路径标签直接复用现有枚举。</td></tr>
+      <tr><td>中转（frp）</td><td><span class="tag warn">中转（frp）</span></td><td>不显示 P2P 速率；可显示「直连未建立」</td><td>无「当前」</td><td>M1 不追踪 frp 吞吐；不要拿 0 冒充速度。</td></tr>
+      <tr><td>连接中</td><td><span class="tag">正在建立直连…</span></td><td>全部「—」</td><td>无「当前」</td><td>已经断开时不要残留上一轮数字。</td></tr>
+      <tr><td>P2P 关闭</td><td><span class="tag">P2P 已关闭</span></td><td>不显示</td><td>无「当前」</td><td>一句话说明「全部走中转」，不展示假的 0。</td></tr>
+      <tr><td>浏览器不提供来源</td><td>同直连状态</td><td>正常</td><td>标「实测最快」而非「当前」</td><td>Firefox/Safari 或 <code>prflx</code> 时降级；见技术设计。</td></tr>
+    </tbody>
+  </table>
+
+  <h3>3.3 「带宽」和「网速」怎么说话</h3>
+  <table>
+    <thead><tr><th>页面用词</th><th>含义</th><th>来源</th><th>注意</th></tr></thead>
+    <tbody>
+      <tr><td><b>下行 / 上行</b></td><td>当前实时吞吐</td><td>选中候选对的 <code>bytesReceived/bytesSent</code> 增量</td><td>这是用户真正感知的「网速」，每秒刷新。</td></tr>
+      <tr><td><b>合计</b></td><td>下行 + 上行的瞬时吞吐</td><td>同上</td><td>可以叫「当前带宽占用」，但不要叫「带宽上限」。</td></tr>
+      <tr><td><b>链路带宽</b></td><td>这条直连能达到的最大吞吐</td><td>M2 测速（真实字节）</td><td>浏览器 <code>getStats()</code> 对 DataChannel 不提供；不要用 <code>navigator.connection.downlink</code> 冒充。</td></tr>
+      <tr><td><b>系统估计</b></td><td>设备网络类型的粗估</td><td><code>navigator.connection.downlink</code></td><td>只在详情/次要位置出现，明确「系统估计，不代表直连」。</td></tr>
+      <tr><td><b>往返</b></td><td>选中候选对的 RTT</td><td><code>currentRoundTripTime</code></td><td>现有 <code>LinkStatus.rttMs</code> 已经提供。</td></tr>
+    </tbody>
+  </table>
+  <div class="note"><b>为什么不直接写「带宽 43 Mbps」：</b>WebRTC 的 <code>availableOutgoingBitrate</code> 是给 RTP 拥塞控制用的；DataChannel 走 SCTP，实测传了 19 MB 也拿不到这个字段。写一个系统级 <code>downlink</code> 会误导用户——它可能显示 1.6 Mbps，而直连实际跑 800 Mbps。</div>
+
+  <h2><span class="n">04</span>STUN 表格</h2>
+  <h3>4.1 新增状态列</h3>
+  <table>
+    <thead><tr><th>状态</th><th>条件</th><th>样式</th></tr></thead>
+    <tbody>
+      <tr><td><span class="tag ok">当前</span></td><td><code>link.path === 'stun'</code> 且 <code>link.stunUrl === row.url</code></td><td>强调色标签 + 行左侧 3px 强调线 + 中性选中底</td></tr>
+      <tr><td><span class="tag">备用</span></td><td>探测通过、未被本次连接命中</td><td>次要文字</td></tr>
+      <tr><td><span class="tag bad">不通</span></td><td>探测超时/无 srflx</td><td>危险色文字；保留行，方便删除</td></tr>
+      <tr><td><span class="tag">未测</span></td><td>没有本次探测数据</td><td>最弱文字；质量列显示「参考 xxms」</td></tr>
+    </tbody>
+  </table>
+
+  <h3>4.2 配置已改、连接还在用旧列表</h3>
+  <p>用户可以在连接保持时增删 STUN。此时当前连接仍然使用建链时那份列表，不能因为表格里删了行就假装它没被用。表格下方显示一行提示：</p>
+  <div class="wire">当前连接仍使用 <span class="acc">stun:stun.miwifi.com:3478</span>；改动会在下次重连后生效。</div>
+  <p>如果被删掉的那台正是当前命中的，就在表格上方补一条只读的「当前连接」行，或保留该行并标「当前（已从列表移除）」。首选后者：不新增临时行，避免表格在重连前后跳动。</p>
+
+  <h3>4.3 探测与优选保持现有交互</h3>
+  <ul>
+    <li>「检测」仍然逐台量浏览器口径的首个 srflx 时延，结果落 <code>localStorage['roam.stunProbe']</code>。</li>
+    <li>「优选」仍然取通的里面最快 4 台；不改成只留 1 台。</li>
+    <li>「跟随服务端」只在自定义时出现；语义不变。</li>
+    <li>新增的「当前」标记不改变探测结果，也不触发额外请求。</li>
+  </ul>
+
+  <h2><span class="n">05</span>文案</h2>
+  <table>
+    <thead><tr><th>键</th><th>中文</th><th>English</th></tr></thead>
+    <tbody>
+      <tr><td><code>settings.p2pCurrentLink</code></td><td>当前链路</td><td>Current link</td></tr>
+      <tr><td><code>settings.p2pStateDirect</code></td><td>直连 · {path}</td><td>Direct · {path}</td></tr>
+      <tr><td><code>settings.p2pStateRelay</code></td><td>中转（frp）</td><td>Relay (frp)</td></tr>
+      <tr><td><code>settings.p2pStateConnecting</code></td><td>正在建立直连…</td><td>Establishing direct link…</td></tr>
+      <tr><td><code>settings.p2pStateOff</code></td><td>P2P 已关闭</td><td>P2P is off</td></tr>
+      <tr><td><code>settings.p2pRtt</code></td><td>往返 {ms}ms</td><td>RTT {ms}ms</td></tr>
+      <tr><td><code>settings.p2pDown</code></td><td>下行 {rate}/s</td><td>Down {rate}/s</td></tr>
+      <tr><td><code>settings.p2pUp</code></td><td>上行 {rate}/s</td><td>Up {rate}/s</td></tr>
+      <tr><td><code>settings.p2pTotal</code></td><td>合计 {rate}/s</td><td>Total {rate}/s</td></tr>
+      <tr><td><code>settings.p2pStunInUse</code></td><td>本次 STUN {url}</td><td>STUN in use {url}</td></tr>
+      <tr><td><code>settings.p2pStunNotUsed</code></td><td>本次未用 STUN（{path}）</td><td>STUN not used ({path})</td></tr>
+      <tr><td><code>settings.p2pStunNoSource</code></td><td>浏览器未提供 STUN 来源</td><td>Browser did not report the STUN source</td></tr>
+      <tr><td><code>settings.p2pStunCurrent</code></td><td>当前</td><td>In use</td></tr>
+      <tr><td><code>settings.p2pStunBackup</code></td><td>备用</td><td>Backup</td></tr>
+      <tr><td><code>settings.p2pStunDead</code></td><td>不通</td><td>Unreachable</td></tr>
+      <tr><td><code>settings.p2pStunUnmeasured</code></td><td>未测</td><td>Not tested</td></tr>
+      <tr><td><code>settings.p2pStunStale</code></td><td>当前连接仍使用 {url}；改动下次重连生效。</td><td>Current link still uses {url}; changes apply on the next reconnect.</td></tr>
+      <tr><td><code>settings.p2pSpeedTest</code></td><td>测速</td><td>Speed test</td></tr>
+      <tr><td><code>settings.p2pSpeedTesting</code></td><td>测速中…</td><td>Testing…</td></tr>
+      <tr><td><code>settings.p2pSpeedResult</code></td><td>实测 {rate}/s（约 {mbps} Mbps）· {time}</td><td>Measured {rate}/s (~{mbps} Mbps) · {time}</td></tr>
+    </tbody>
+  </table>
+  <p>路径标签复用 <code>p2p.path.stun / lan / ipv6Direct / upnp / frp</code>，不在本页另造一套。</p>
+
+  <h2><span class="n">06</span>手机档</h2>
+  <div class="grid2">
+    <div class="card">
+      <h3>布局</h3>
+      <ul>
+        <li>设置分类在手机档由现有导航承载；内容满宽，`--pad-page` 16px。</li>
+        <li>面板块在顶部，指标 2×2 网格：往返 / 合计；下行 / 上行。</li>
+        <li>STUN 行第三行可能在窄屏截断：URL 单行省略，完整值放 `title` 与可访问名称；「当前」标签单独占位，不跟着省略。</li>
+        <li>子链路一行横向滚动或换行，不隐藏关键状态。</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>触控</h3>
+      <ul>
+        <li>测速、检测、优选、添加、删除的命中区 ≥ 44px；视觉尺寸可以更小。</li>
+        <li>不加 tooltip-only 说明；粗指针下 `.ant-tooltip` 全站隐藏。</li>
+        <li>表格的删除按钮保持 <code>.tt-act danger</code>，图标名在 <code>aria-label</code>。</li>
+      </ul>
+    </div>
+  </div>
+  <div class="fig">
+    <div class="shot"><img src="assets/prototype-phone.png" alt="手机档当前链路与 STUN 表格原型"></div>
+    <div class="cap">手机档：指标 2×2，STUN 行省略，标签不被挤掉。</div>
+  </div>
+
+  <h2><span class="n">07</span>可访问性与交互</h2>
+  <ul>
+    <li>状态点旁始终有文字；颜色不是唯一信息。</li>
+    <li>指标值写成「下行 8.2 MB/s」而不是只写数字，读屏能听懂。</li>
+    <li>「当前」标签是文字，不是只染色的行；行也有 <code>aria-current="true"</code> 或等价语义。</li>
+    <li>自动更新不抢焦点；测速进行中禁用重复点击并给出进度文案。</li>
+    <li>断开/切节点时清空速率，不保留上一轮的假读数。</li>
+    <li>不新增常驻刷新按钮；页面数据随链路 store 自动更新。</li>
+  </ul>
+
+  <h2><span class="n">08</span>验收清单</h2>
+  <ul>
+    <li>桌面 1280 / 1920 / 2560 / 3440：面板不溢出，STUN 表格不挤压参数区。</li>
+    <li>手机真机：面板可读，触控目标 ≥44px，表格删除/添加可点。</li>
+    <li>直连 STUN：STUN 表命中行标「当前」，面板 URL 与后端/浏览器一致。</li>
+    <li>局域网：面板写「本次未用 STUN」，表格无「当前」。</li>
+    <li>中转：状态黄、无假速率；连接中/关闭：指标显示「—」。</li>
+    <li>浏览器不支持 <code>url</code>：不出现「当前」错误的行，改为「实测最快」或「未提供来源」。</li>
+    <li>连接建立后增删 STUN：出现「下次重连生效」提示。</li>
+    <li>页面隐藏/切节点/断链：速率清零，不残留。</li>
+  </ul>
+
+  <div class="fig">
+    <div class="shot"><img src="assets/prototype-desktop.png" alt="桌面档当前链路与 STUN 表格原型"></div>
+    <div class="cap">桌面档：当前链路面板 + STUN 表 + 原有参数区。</div>
+  </div>
+
+  <footer>产品设计 · 2026-12-03 · 交互原型见 <a href="prototype.html">prototype.html</a>。原型数据为示例。</footer>
+</main>
+</body>
+</html>

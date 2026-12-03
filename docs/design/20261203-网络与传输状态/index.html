@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>网络与传输 · 当前链路设计总览</title>
+<style>
+  :root{
+    --bg-base:#0d1117; --bg-container:#161b22; --bg-elevated:#1b222b; --bg-term:#0b0f14;
+    --border:#30363d; --border-subtle:#21262d;
+    --text-bright:#e6edf3; --text-dim:#8b949e; --text-dimmer:#6e7681;
+    --accent:#58a6ff; --accent-solid:#1f6feb; --accent-soft:rgba(31,111,235,.14); --accent-border:rgba(88,166,255,.45);
+    --ok:#3fb950; --ok-soft:rgba(63,185,80,.14); --ok-border:rgba(63,185,80,.42);
+    --warn:#d29922; --warn-soft:rgba(210,153,34,.12); --warn-border:rgba(210,153,34,.40);
+    --danger:#f85149; --danger-soft:rgba(248,81,73,.16); --danger-border:rgba(248,81,73,.45);
+    --sel-bg:rgba(255,255,255,.065); --list-hover:rgba(255,255,255,.025);
+    --fs-micro:11px; --fs-meta:12px; --fs-sm:13px; --fs-body:14px; --fs-lg:16px; --fs-title:22px;
+    --r-xs:6px; --r-sm:10px; --r-card:14px; --r-pill:999px;
+    --sp-1:4px; --sp-2:8px; --sp-3:12px; --sp-4:16px; --sp-5:24px;
+    --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
+  }
+  *{box-sizing:border-box}
+  html{background:#07090d}
+  body{margin:0;background:var(--bg-base);color:var(--text-bright);font:var(--fs-body)/1.7 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased}
+  a{color:var(--accent);text-decoration:none}
+  a:hover{text-decoration:underline}
+  code{font-family:var(--mono);font-size:.92em;background:var(--bg-elevated);border:1px solid var(--border-subtle);border-radius:var(--r-xs);padding:1px 5px}
+  pre{margin:var(--sp-3) 0;padding:var(--sp-4);overflow:auto;background:var(--bg-term);border:1px solid var(--border-subtle);border-radius:var(--r-sm);font-family:var(--mono);font-size:var(--fs-meta);line-height:1.65}
+  pre code{background:none;border:0;padding:0}
+  .top{position:sticky;top:0;z-index:10;display:flex;align-items:center;gap:var(--sp-3);padding:10px clamp(16px,3vw,40px);background:color-mix(in srgb,var(--bg-base) 86%,transparent);border-bottom:1px solid var(--border-subtle);backdrop-filter:blur(16px)}
+  .top .kicker{font-size:var(--fs-micro);letter-spacing:.12em;text-transform:uppercase;color:var(--text-dimmer)}
+  .top h1{margin:0;font-size:var(--fs-sm);font-weight:600}
+  .top .sp{flex:1}
+  .top nav{display:flex;gap:var(--sp-2);flex-wrap:wrap}
+  .top nav a{font-size:var(--fs-meta);color:var(--text-dim);border:1px solid var(--border);border-radius:var(--r-pill);padding:4px 12px}
+  .top nav a[aria-current=page]{color:var(--accent);border-color:var(--accent-border);background:var(--accent-soft)}
+  .wrap{max-width:1120px;margin:0 auto;padding:36px clamp(16px,3vw,40px) 100px}
+  .lead{color:var(--text-dim);font-size:var(--fs-lg);line-height:1.7;margin:0 0 var(--sp-5)}
+  h2{margin:52px 0 10px;padding-top:24px;font-size:var(--fs-lg);font-weight:600;border-top:1px solid var(--border-subtle)}
+  h2:first-of-type{margin-top:8px;border-top:0;padding-top:0}
+  h2 .n{color:var(--text-dimmer);font-family:var(--mono);font-size:var(--fs-meta);margin-right:var(--sp-2)}
+  h3{margin:26px 0 8px;font-size:var(--fs-body);font-weight:600}
+  p{margin:10px 0}
+  ul,ol{margin:10px 0;padding-left:22px}
+  li{margin:5px 0}
+  .cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:var(--sp-3);margin:var(--sp-4) 0}
+  .card{background:var(--bg-container);border:1px solid var(--border-subtle);border-radius:var(--r-card);padding:var(--sp-4) var(--sp-5)}
+  .card > :first-child{margin-top:0}
+  .card > :last-child{margin-bottom:0}
+  .card h3{margin:0 0 var(--sp-2);font-size:var(--fs-sm)}
+  .card p{color:var(--text-dim);font-size:var(--fs-sm)}
+  .tag{display:inline-block;font-size:var(--fs-micro);letter-spacing:.05em;padding:2px 9px;border-radius:var(--r-pill);border:1px solid var(--border);color:var(--text-dim);vertical-align:2px;white-space:nowrap}
+  .tag.new{border-color:var(--accent-border);color:var(--accent);background:var(--accent-soft)}
+  .tag.ok{border-color:var(--ok-border);color:var(--ok);background:var(--ok-soft)}
+  .tag.warn{border-color:var(--warn-border);color:var(--warn);background:var(--warn-soft)}
+  .tag.bad{border-color:var(--danger-border);color:var(--danger);background:var(--danger-soft)}
+  table{width:100%;border-collapse:collapse;margin:var(--sp-3) 0;font-size:var(--fs-sm)}
+  th,td{text-align:left;padding:9px 12px;border-bottom:1px solid var(--border-subtle);vertical-align:top}
+  th{color:var(--text-dim);font-weight:600;font-size:var(--fs-meta);letter-spacing:.03em;text-transform:uppercase}
+  td.mono,.mono{font-family:var(--mono)}
+  .ok-t{color:var(--ok)} .warn-t{color:var(--warn)} .bad-t{color:var(--danger)} .dim-t{color:var(--text-dimmer)}
+  .fig{margin:var(--sp-4) 0 var(--sp-5)}
+  .fig .cap{font-size:var(--fs-meta);color:var(--text-dimmer);margin:6px 2px 0}
+  .shot{border:1px solid var(--border);border-radius:var(--r-card);overflow:hidden;background:var(--bg-base)}
+  .shot img{display:block;width:100%;height:auto}
+  .compare{display:grid;grid-template-columns:1fr 1fr;gap:var(--sp-3);margin:var(--sp-4) 0}
+  @media(max-width:820px){.compare{grid-template-columns:1fr}}
+  .mock{border:1px solid var(--border-subtle);border-radius:var(--r-sm);background:var(--bg-base);padding:var(--sp-4);min-height:230px}
+  .mock .h{display:flex;align-items:center;justify-content:space-between;gap:var(--sp-2);margin-bottom:var(--sp-3)}
+  .mock .h b{font-size:var(--fs-sm)}
+  .mock .row{display:flex;align-items:center;gap:var(--sp-2);font-size:var(--fs-meta);color:var(--text-dim);padding:var(--sp-2) 0;border-bottom:1px solid var(--border-subtle)}
+  .mock .row:last-child{border-bottom:0}
+  .mock .row .val{margin-left:auto;color:var(--text-bright);font-family:var(--mono)}
+  .mock .panel{border:1px solid var(--border-subtle);border-radius:var(--r-sm);background:var(--bg-container);padding:var(--sp-3);margin-bottom:var(--sp-3)}
+  .mock .panel .line{display:flex;align-items:center;gap:var(--sp-2);flex-wrap:wrap;font-size:var(--fs-meta)}
+  .mock .panel .line .m{margin-left:auto;color:var(--text-bright);font-family:var(--mono)}
+  .dot{width:7px;height:7px;border-radius:50%;background:var(--text-dimmer);display:inline-block;flex:0 0 auto}
+  .dot.ok{background:var(--ok)} .dot.warn{background:var(--warn)} .dot.bad{background:var(--danger)}
+  .note{border-left:3px solid var(--accent-border);background:var(--accent-soft);padding:var(--sp-3) var(--sp-4);border-radius:0 var(--r-sm) var(--r-sm) 0;margin:var(--sp-4) 0;font-size:var(--fs-sm);color:var(--text-dim)}
+  .note b{color:var(--text-bright)}
+  .links{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:var(--sp-3);margin:var(--sp-4) 0}
+  .links a{display:block;border:1px solid var(--border);border-radius:var(--r-sm);padding:var(--sp-4);background:var(--bg-container);color:var(--text-bright)}
+  .links a:hover{border-color:var(--accent-border);text-decoration:none}
+  .links a span{display:block;color:var(--text-dim);font-size:var(--fs-meta);margin-top:var(--sp-1)}
+  footer{margin-top:64px;padding-top:20px;border-top:1px solid var(--border-subtle);color:var(--text-dimmer);font-size:var(--fs-meta)}
+</style>
+</head>
+<body>
+<header class="top">
+  <span class="kicker">Design · 2026-12-03</span>
+  <h1>网络与传输 · 当前链路</h1>
+  <span class="sp"></span>
+  <nav aria-label="设计文档">
+    <a href="index.html" aria-current="page">设计总览</a>
+    <a href="product.html">产品设计</a>
+    <a href="prototype.html">交互原型</a>
+    <a href="tech.html">技术设计</a>
+  </nav>
+</header>
+
+<main class="wrap">
+  <p class="lead">设置 › 网络与传输（P2P）页目前只有开关、STUN 列表和三个参数。用户看不出这次连接实际走的是直连还是中转、命中的是哪台 STUN，也看不到当前跑多快。本设计在页面顶部加一块「当前链路」，并把「实时吞吐」和「链路带宽」拆成两个诚实的口径。</p>
+
+  <div class="note"><b>一句话结论：</b>STUN 来源可以精确到具体服务器——Chrome 在 srflx 候选和 <code>getStats().local-candidate</code> 上都带 <code>url</code>；但 DataChannel 没有 RTP，浏览器不提供 <code>availableOutgoingBitrate</code>，所以「带宽上限」不能白拿，页面只承诺实时上下行吞吐，链路容量走显式「测速」。</div>
+
+  <h2><span class="n">01</span>页面要回答的四件事</h2>
+  <table>
+    <thead><tr><th>用户问题</th><th>页面答案</th><th>数据来源</th></tr></thead>
+    <tbody>
+      <tr><td>这次连接怎么走的？</td><td>直连 · STUN / 局域网 / IPv6 / UPnP，或中转（frp）、连接中、已关闭</td><td>后端 <code>link</code> 消息的 <code>path</code> + 前端状态 store</td></tr>
+      <tr><td>用的是哪台 STUN？</td><td>本次实际命中的 URL，并在 STUN 表里标「当前」；局域网/中转时明确写「本次未用 STUN」</td><td>浏览器 <code>srflx</code> 候选 / <code>local-candidate.url</code></td></tr>
+      <tr><td>现在跑多快？</td><td>下行、上行、当前合计（实时吞吐）</td><td>选中候选对的 <code>bytesReceived/bytesSent</code> 增量，复用 1.5s 采样</td></tr>
+      <tr><td>链路带宽多少？</td><td>不伪造数字：显示实时吞吐；需要容量时点「测速」跑一段真实流量</td><td>M1 无；M2 新增 speedtest 服务</td></tr>
+    </tbody>
+  </table>
+
+  <h2><span class="n">02</span>改前 / 改后</h2>
+  <div class="compare">
+    <div class="mock" aria-label="改前">
+      <div class="h"><b>改前</b><span class="tag">只有配置</span></div>
+      <div class="row"><span>P2P 直连</span><span class="val">开</span></div>
+      <div class="row"><span>STUN 服务器</span><span class="val">4 台</span></div>
+      <div class="row"><span>连接超时</span><span class="val">30 秒</span></div>
+      <div class="row"><span>候选收集上限</span><span class="val">30 秒</span></div>
+      <div class="row"><span>P2P 最低速率</span><span class="val">200 KB/s</span></div>
+      <p class="cap" style="margin:10px 2px 0">看不出当前走哪条路、命中哪台 STUN、跑多快。</p>
+    </div>
+    <div class="mock" aria-label="改后">
+      <div class="h"><b>改后</b><span class="tag new">当前链路</span></div>
+      <div class="panel">
+        <div class="line"><span class="dot ok"></span><b>直连 · STUN 打洞</b><span class="m">往返 34ms</span></div>
+        <div class="line" style="margin-top:6px;color:var(--text-dim)">下行 8.2 MB/s · 上行 240 KB/s<span class="m">合计 8.4 MB/s</span></div>
+        <div class="line" style="margin-top:6px;color:var(--text-dim)">本次 STUN <span class="mono" style="color:var(--text-bright)">stun:stun.miwifi.com:3478</span><span class="tag ok" style="margin-left:auto">当前</span></div>
+      </div>
+      <div class="row"><span>STUN 表</span><span class="val">32ms · 当前</span></div>
+      <div class="row"><span>三个参数</span><span class="val">保持不变</span></div>
+    </div>
+  </div>
+
+  <h2><span class="n">03</span>已核实的浏览器事实</h2>
+  <p>以下都是 2026-12-03 在本机真 Chrome 146 上实测的，不是推测：</p>
+  <table>
+    <thead><tr><th>结论</th><th>实测</th><th>对设计的影响</th></tr></thead>
+    <tbody>
+      <tr>
+        <td><b>STUN 来源可精确获取</b></td>
+        <td>配置小米 + Google 两台，只产生一条 <code>srflx</code>；候选事件 <code>e.candidate.url = "stun:stun.miwifi.com:3478"</code>，<code>getStats()</code> 的 <code>local-candidate</code> 也带同样的 <code>url</code>。</td>
+        <td>面板可以写「本次 STUN」，表格可以标「当前」；不需要猜「最快的那台」。</td>
+      </tr>
+      <tr>
+        <td><b>DataChannel 没有带宽估计</b></td>
+        <td>双 PeerConnection 回环，发送 19 MB 后 <code>candidate-pair.availableOutgoingBitrate</code> 仍是 <code>undefined</code>；<code>transport</code> 只有字节计数。</td>
+        <td>「带宽上限」不能用 getStats 白拿；只显示实时吞吐，容量走测速或明确标注系统估计。</td>
+      </tr>
+      <tr>
+        <td><b>系统网络估计存在但口径不同</b></td>
+        <td><code>navigator.connection.downlink</code> 有值（本机 1.6 Mbps、<code>effectiveType=4g</code>），是设备级、按 HTTP 流量估的，Chrome 还会封顶。</td>
+        <td>最多作为「系统估计」的次要信息，不能当直连带宽展示。</td>
+      </tr>
+      <tr>
+        <td><b>Pion 侧拿不到同一信息</b></td>
+        <td><code>ICECandidateStats.URL</code> 字段存在，但 <code>agent_stats.go</code> 里是注释掉的；候选本身也不记录来源服务器。</td>
+        <td>M1 后端零改动；不要为了「STUN 来源」新增一个假的 link 字段。</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2><span class="n">04</span>设计取舍</h2>
+  <div class="cols">
+    <div class="card">
+      <h3>精确，不猜</h3>
+      <p>能拿到 <code>url</code> 就写「当前」；拿不到（Firefox/Safari、prflx）就写「浏览器未提供来源」，或用 STUN 探测结果标「实测最快」，绝不把推测写成「正在使用」。</p>
+    </div>
+    <div class="card">
+      <h3>实时，不轮询</h3>
+      <p>复用已有的 1.5s 链路采样，设置页只订阅同一个 store，不新增定时器；STUN 检测仍然是手动动作，结果落 localStorage。</p>
+    </div>
+    <div class="card">
+      <h3>带宽，说清楚</h3>
+      <p>「当前带宽」= 当前实时吞吐（下行 + 上行），不是链路容量；容量用「测速」得到，避免把 <code>navigator.connection.downlink</code> 这种系统估计误当成直连能力。</p>
+    </div>
+    <div class="card">
+      <h3>后端，先不动</h3>
+      <p>M1 前端即可完成：<code>path</code> 来自后端 <code>link</code> 消息，STUN 来源与吞吐来自浏览器 <code>getStats()</code>。M2 的测速才需要后端新增一个只发内存字节的 handler。</p>
+    </div>
+  </div>
+
+  <h2><span class="n">05</span>分期</h2>
+  <table>
+    <thead><tr><th>阶段</th><th>范围</th><th>验收</th></tr></thead>
+    <tbody>
+      <tr>
+        <td><b>M1 · 当前链路（前端）</b></td>
+        <td><code>LinkStatus</code> 增加 <code>stunUrl/localType/remoteType/family</code>；设置页顶部面板；STUN 表「当前 / 备用 / 不通 / 未测」；复用 1.5s 采样。</td>
+        <td>真实跨网直连时显示实际 STUN；局域网显示「本次未用 STUN」；中转/连接中/关闭各有明确状态；桌面与手机截图。</td>
+      </tr>
+      <tr>
+        <td><b>M2 · 测速（后端小改）</b></td>
+        <td>新增 <code>speedtest</code> DataChannel handler：从内存发固定字节，前端计量并缓存结果；限大小、限频、只对已鉴权会话。</td>
+        <td>直连下测出 MB/s 与约合 Mbps；中转时禁用或标注不可测；结果带时间戳，不冒充实时值。</td>
+      </tr>
+      <tr>
+        <td><b>M3 · 中转侧指标（可选）</b></td>
+        <td>如果希望中转时也显示速率，给 frp/WS 路径加计数；否则面板在中转时只说明「速度见传输条」。</td>
+        <td>中转与直连的读数不混用；掉线后不残留假速率。</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2><span class="n">06</span>相关文档</h2>
+  <ul>
+    <li><a href="../p2p/stun-servers.md">默认 STUN 列表怎么挑的</a>：多台并行、谁先回用谁、命令行与浏览器两把尺子。</li>
+    <li><a href="../p2p/general-transport-plan.md">通用传输实施计划</a>：control/media/file 三类 PC 与左边栏全局状态。</li>
+    <li><a href="../p2p/p2p-direct-transfer-tech.md">P2P 直连技术拆解</a>：<code>classifyPath</code>、goodput、RTT 诊断的既有口径。</li>
+    <li><a href="../web/20-status-bar/index.html">底部状态条</a>：机器格已经在显示直连路径、RTT 和聚合速率。</li>
+  </ul>
+
+  <div class="links">
+    <a href="product.html">产品设计<span>信息架构、状态矩阵、文案与手机档</span></a>
+    <a href="prototype.html">交互原型<span>可切换场景、视口与主题</span></a>
+    <a href="tech.html">技术设计<span>LinkStatus 字段、getStats 提取、后端边界与测试</span></a>
+  </div>
+
+  <footer>Roami 设计文档 · 2026-12-03 · 设计稿，未实现。原型中的数据为示例，不代表真实链路。</footer>
+</main>
+</body>
+</html>
