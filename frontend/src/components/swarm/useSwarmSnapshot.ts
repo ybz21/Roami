@@ -8,6 +8,28 @@ import type { SwarmSnapshot } from './swarm-protocol'
 type SwarmSnapshotState = { scope: string; data: SwarmSnapshot | null; error: boolean; missing: boolean }
 const emptySnapshot = (scope: string): SwarmSnapshotState => ({ scope, data: null, error: false, missing: false })
 
+type SnapshotDelta = {
+  fields: Partial<SwarmSnapshot>
+  items: Record<string, Record<string, unknown>>
+  removed?: string[]
+}
+function applyDelta(snapshot: SwarmSnapshot, delta: SnapshotDelta): SwarmSnapshot {
+  const fields: Record<string, unknown> = { ...snapshot, ...delta.fields }
+  for (const key of delta.removed ?? []) delete fields[key]
+  for (const [key, updates] of Object.entries(delta.items)) {
+    const existing = fields[key]
+    if (!Array.isArray(existing)) throw new Error('SWARM_EVENT_ITEM_MISMATCH')
+    const items = [...existing]
+    for (const [position, item] of Object.entries(updates)) {
+      const index = Number(position)
+      if (!Number.isInteger(index) || index < 0 || index >= items.length) throw new Error('SWARM_EVENT_ITEM_MISMATCH')
+      items[index] = item
+    }
+    fields[key] = items
+  }
+  return fields as SwarmSnapshot
+}
+
 const inflight = new Map<string, Promise<SwarmSnapshot>>()
 function load(path: string) {
   const key = nodeApi(path)
@@ -44,26 +66,56 @@ export function useSwarmSnapshot(id: string) {
       clearTimeout(timer)
       abort?.abort()
       const currentAbort = new AbortController(); abort = currentAbort
+      const current = () => !stopped && !document.hidden && !currentAbort.signal.aborted && currentScope.current === scope
       try {
         // A retained snapshot resumes from its sequence instead of refetching and flashing the studio.
         let after = dataRef.current?.sequence
         if (after === undefined) {
           const next = await load(path)
-          if (stopped || document.hidden || currentAbort.signal.aborted || currentScope.current !== scope) return
+          if (!current()) return
           update({ data: next, error: false, missing: false }); dataRef.current = next; failures = 0
           after = next.sequence
         }
-        const response = await openEventStream(`${path}/events?after=${after}`, currentAbort.signal)
-        if (stopped || currentAbort.signal.aborted) return
+        const response = await openEventStream(`${path}/events?after=${after}&format=delta`, currentAbort.signal)
+        if (!current()) return
+        let streamed: SwarmSnapshot | null = null
+        let pages: { id: number; base: number | null; chunks: string[] } | null = null
         for await (const event of agentEvents(response)) {
-          if (stopped || currentAbort.signal.aborted) return
-          const snapshot = event.payload as SwarmSnapshot
-          if (snapshot.id !== id || snapshot.sequence <= (dataRef.current?.sequence ?? 0)) continue
+          if (!current()) return
+          let base: number | null = null
+          let payload: unknown
+          if (event.kind === 'swarm.snapshot.page') {
+            const { page, chunk, final } = event.payload
+            base = event.payload.base
+            if (page === 0) pages = { id: event.id, base, chunks: [] }
+            if (!pages || pages.id !== event.id || pages.base !== base || page !== pages.chunks.length) throw new Error('SWARM_EVENT_PAGE_MISMATCH')
+            pages.chunks.push(chunk)
+            if (!final) continue
+            payload = JSON.parse(pages.chunks.join(''))
+            pages = null
+          } else if (event.kind === 'swarm.delta') {
+            base = event.payload.base
+            payload = event.payload.patch
+          } else if (event.kind === 'swarm.snapshot') {
+            payload = event.payload
+          } else {
+            continue
+          }
+          let snapshot: SwarmSnapshot
+          if (base === null) {
+            snapshot = payload as SwarmSnapshot
+          } else {
+            if (!streamed || streamed.sequence !== base) throw new Error('SWARM_EVENT_BASE_MISMATCH')
+            snapshot = applyDelta(streamed, payload as SnapshotDelta)
+          }
+          if (snapshot.id !== id || snapshot.sequence !== event.id) throw new Error('SWARM_EVENT_ID_MISMATCH')
+          streamed = snapshot
+          if (snapshot.sequence <= (dataRef.current?.sequence ?? 0)) continue
           update({ data: snapshot, error: false, missing: false }); dataRef.current = snapshot; failures = 0
         }
         throw new Error('STREAM_ENDED')
       } catch (cause) {
-        if (stopped || currentAbort.signal.aborted || document.hidden) return
+        if (!current()) return
         const status = (cause as { status?: number }).status
         if (status === 401) return
         if (status === 404) { update({ data: null, missing: true, error: false }); dataRef.current = null; return }

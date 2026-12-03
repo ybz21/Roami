@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -15,16 +16,23 @@ import (
 )
 
 func claudeRejectedSubmit(binding execrecord.SessionBinding, turn, hash string, since int64) bool {
-	path, info := claudeTranscriptPath(binding)
-	if info == nil || info.Size() > 64<<20 {
+	path, info := ownedClaudeTranscriptPath(binding)
+	if info == nil {
 		return false
 	}
-	data, err := os.ReadFile(path)
-	if err != nil || len(data) > 64<<20 {
+	file, err := os.Open(path)
+	if err != nil {
 		return false
 	}
+	defer file.Close()
+	opened, err := file.Stat()
+	if err != nil || !sameClaudeInputFile(info, opened) {
+		return false
+	}
+	lines := transcriptLines(io.NewSectionReader(file, 0, info.Size()))
 	root := ""
-	for _, line := range bytes.Split(data, []byte("\n")) {
+	for lines.Scan() {
+		line := bytes.TrimSpace(lines.Bytes())
 		if len(line) == 0 {
 			continue
 		}
@@ -41,7 +49,7 @@ func claudeRejectedSubmit(binding execrecord.SessionBinding, turn, hash string, 
 		if json.Unmarshal(line, &record) != nil || record.Sidechain {
 			return false
 		}
-		if record.Type == "user" && record.PromptID == turn && !record.Meta && !record.Compact && ClaudeInputHash(claudeReportText(record.Message.Content), hash) == hash {
+		if record.Type == "user" && record.PromptID == turn && record.SessionID == binding.ProviderID && record.Cwd == binding.Directory && !record.Meta && !record.Compact && ClaudeInputHash(claudeReportText(record.Message.Content), hash) == hash {
 			root = record.UUID
 		}
 		failure := record.Attachment
@@ -49,7 +57,7 @@ func claudeRejectedSubmit(binding execrecord.SessionBinding, turn, hash string, 
 			continue
 		}
 		stamp, err := time.Parse(time.RFC3339Nano, record.Timestamp)
-		return err == nil && stamp.UnixMilli() >= since && !stamp.After(time.Now().Add(time.Second))
+		return err == nil && stamp.UnixMilli() >= since && !stamp.After(time.Now().Add(time.Second)) && stableClaudeTranscript(path, file, info)
 	}
 	return false
 }

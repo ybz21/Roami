@@ -348,7 +348,7 @@ async def test_heartbeat_does_not_rescue_an_orphan_lease_after_release_failure(s
 
         def expire(db):
             db.execute("DROP TRIGGER busy_release")
-            db.execute("UPDATE jobs SET lease_until_ms=0")
+            db.execute("UPDATE jobs SET lease_until_ms=0,available_ms=0")
             return row(db, "SELECT lease_owner FROM jobs WHERE id='orphan'")
 
         assert (await store.call(expire, write=True))["lease_owner"] == scheduler.lease_owner
@@ -364,6 +364,35 @@ async def test_heartbeat_does_not_rescue_an_orphan_lease_after_release_failure(s
         assert orphan_epochs == [1, 2]
     finally:
         release_live.set()
+        await runtime.close()
+
+
+async def test_scheduler_skips_duplicate_team_advances_across_candidate_pages(store, monkeypatch):
+    runtime = Runtime(store, ConversationModel(), settings=Settings(workers=3))
+    scheduler = runtime.scheduler
+    monkeypatch.setattr(scheduler, "_execute_job", blocked)
+
+    def seed(db):
+        db.executemany(
+            "INSERT INTO jobs(id,kind,aggregate_id,dedupe_key,payload_json,state,available_ms) "
+            "VALUES(?,'swarm.advance',?,?,'{}','queued',0)",
+            [(f"advance-{index}", "first-team", f"advance-{index}") for index in range(101)]
+            + [("other-team", "other-team", "other-team")],
+        )
+        db.execute(
+            "INSERT INTO jobs(id,kind,aggregate_id,dedupe_key,payload_json,state,available_ms) "
+            "VALUES('control','swarm.inbox.wakeup','first-team','control','{}','queued',0)"
+        )
+
+    try:
+        await store.call(seed, write=True)
+        await scheduler._scan()
+        assert {key: job["group"] for key, job in scheduler.active.items()} == {
+            "advance-0": "worker",
+            "other-team": "worker",
+            "control": "swarm.inbox.wakeup",
+        }
+    finally:
         await runtime.close()
 
 

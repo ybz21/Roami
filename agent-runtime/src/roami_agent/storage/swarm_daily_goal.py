@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import identity, now_ms
 from roami_agent.protocol.serialization import encoded
+from roami_agent.storage.control_retry import defer_control
 from roami_agent.storage.database import row
 from roami_agent.storage.swarm_coordination import enqueue
 from roami_agent.storage.swarm_delegations import current_delegation
@@ -102,8 +103,6 @@ def advance(db, job_id, *, clock=None, on_failure=None):
             if on_failure:
                 on_failure(db, job_id, payload, exc.code)
             return finish(skipped=exc.code)
-        db.execute(
-            "UPDATE jobs SET state='queued',available_ms=? WHERE id=?", (now_ms() + 1000, job_id)
-        )
+        defer_control(db, job)
         return {**payload, "waiting": exc.code}
     return finish(**batch)

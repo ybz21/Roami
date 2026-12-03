@@ -97,7 +97,7 @@ func (s Service) Launch(ctx context.Context, spec Spec) (Status, error) {
 	if err = os.MkdirAll(dir, 0700); err != nil {
 		return Status{}, err
 	}
-	unlock, err := journal.Lock(filepath.Join(dir, "launch.lock"))
+	unlock, err := journal.LockContext(ctx, filepath.Join(dir, "launch.lock"))
 	if err != nil {
 		return Status{}, err
 	}

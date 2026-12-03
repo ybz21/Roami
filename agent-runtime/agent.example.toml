@@ -43,6 +43,7 @@ max_retries = 2 # only transient failures before any event; 0 disables retries
 [runtime]
 main_concurrency = 2
 workers = 3
+# launch_timeout_seconds = 120 # Go launch command budget, 1–600 seconds
 max_steps = 0 # legacy, not an execution ceiling
 max_depth = 0 # unlimited nesting
 input_budget = 24000

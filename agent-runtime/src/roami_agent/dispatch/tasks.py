@@ -43,9 +43,11 @@ class Tasks:
         *,
         max_depth=0,
         max_children=0,
+        wakeup=None,
     ):
         self.db, self.conversations = database, conversations
         self.max_depth, self.max_children = max_depth, max_children
+        self.wakeup = wakeup
         self.revisions = TaskRevisions(database)
         self.deliverables = None
 
@@ -797,7 +799,7 @@ class Tasks:
             if run["result_json"]:
                 previous = json.loads(run["result_json"])
                 if previous == result:
-                    return task
+                    return task, False
                 if (
                     run["state"] != "unknown"
                     or not (
@@ -883,9 +885,11 @@ class Tasks:
                         },
                         "task.completion:" + run_id + ":" + current["state"],
                     )
-            return current
+            return current, True
 
-        result_task = await self.db.call(write, write=True)
+        result_task, changed = await self.db.call(write, write=True)
+        if changed and self.wakeup is not None:
+            self.wakeup.set()
         if self.deliverables:
             await self.get(owner, task_id)
         return result_task

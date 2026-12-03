@@ -14,6 +14,26 @@ from roami_agent.storage.database import rows
 
 log = logging.getLogger(__name__)
 LEASE_MS = 30_000
+CONTROL_KINDS = {
+    "task.close_session",
+    "task.yield",
+    "swarm.coordinate",
+    "swarm.goal.start",
+    "swarm.goal.daily",
+    "swarm.inbox.wakeup",
+}
+WORKER_KINDS = {
+    "context.compact",
+    "context.maintain",
+    "task.run",
+    "task.verify",
+    "swarm.advance",
+    "memory.daily",
+    "memory.extract",
+}
+PAGE_SIZE = 100
+PAGES_PER_SCAN = 4
+FIRST_CANDIDATE = (-1, -1, 0)
 RETRYABLE_RUNNING = {
     "swarm.advance",
     "task.verify",
@@ -55,6 +75,8 @@ class Scheduler:
         self.control_jobs = control_jobs or {}
         self.lease_owner = identity()
         self.leased_jobs = {}
+        self.failed_job_retries = {}
+        self.candidate_position = FIRST_CANDIDATE
         self.renew_after_ms = 0
 
     async def recover_leases(self):
@@ -105,26 +127,6 @@ class Scheduler:
 
     async def _scan(self):
         await self.dispatch.tasks.revisions.advance()
-        queued = await self.db.call(
-            lambda db: rows(
-                db,
-                "SELECT j.*,t.branch_id,b.id AS native_branch_id,a.executor_kind,k.target_json,k.intent_json,"
-                "CASE WHEN j.kind='turn.run' AND t.trigger_kind='user' AND COALESCE(json_extract(j.payload_json,'$.deferred'),0)=0 "
-                "THEN 0 ELSE 1 END AS background_turn FROM jobs j "
-                "LEFT JOIN turns t ON j.kind='turn.run' AND t.id=j.aggregate_id "
-                "LEFT JOIN task_attempts a ON j.kind='task.run' AND a.id=json_extract(j.payload_json,'$.runId') "
-                "LEFT JOIN tasks k ON k.id=a.task_id "
-                "LEFT JOIN branches b ON b.id=a.native_branch_id "
-                "WHERE j.state='queued' AND (j.kind IN ('turn.run','context.compact','context.maintain','task.run','task.verify','task.close_session','task.yield','swarm.advance','swarm.coordinate','swarm.goal.start','swarm.goal.daily','swarm.inbox.wakeup','memory.daily','memory.extract') "
-                "OR j.kind IN (SELECT value FROM json_each(?))) "
-                "AND j.available_ms<=? AND (j.lease_owner IS NULL OR j.lease_until_ms<=?) ORDER BY CASE j.kind WHEN 'task.verify' THEN 0 WHEN 'task.close_session' THEN 1 WHEN 'task.yield' THEN 1 "
-                "WHEN 'swarm.coordinate' THEN 2 WHEN 'swarm.goal.start' THEN 2 WHEN 'swarm.goal.daily' THEN 2 WHEN 'swarm.inbox.wakeup' THEN 2 "
-                # Background turns share the task queue order when a workspace becomes free.
-                "WHEN 'turn.run' THEN 2+background_turn WHEN 'task.run' THEN 3 WHEN 'context.compact' THEN 4 WHEN 'memory.daily' THEN 5 ELSE 6 END,"
-                "background_turn,j.rowid LIMIT 100",
-                (json.dumps(list(self.control_jobs)), now_ms(), now_ms()),
-            )
-        )
         running = await self.db.call(
             lambda db: rows(
                 db,
@@ -135,14 +137,6 @@ class Scheduler:
         )
 
         def native_directories(db):
-            for job in queued:
-                binding = None
-                if job["kind"] == "task.run":
-                    binding = native_member_binding(db, job["aggregate_id"])
-                elif job["kind"] == "turn.run" and self.native_turn_binding is not None:
-                    binding = self.native_turn_binding(db, job["aggregate_id"])
-                if binding is not None:
-                    job["native_binding_json"] = binding
             for task in running:
                 binding = native_member_binding(db, task["id"])
                 if binding is not None:
@@ -152,7 +146,7 @@ class Scheduler:
         native_mains = await self.db.call(native_directories)
         external_running = sum(task["executor_kind"] == "cli" for task in running)
         occupied, preparing = occupied_directories([*running, *native_mains], self.active)
-        for job in queued:
+        async for job in self._candidates():
             if getattr(self.settings, "updating", False):
                 return
             if job["id"] in self.active:
@@ -165,30 +159,8 @@ class Scheduler:
                 for item in self.active.values()
             ):
                 continue
-            group = (
-                job["kind"]
-                if job["kind"] in self.control_jobs
-                else "control"
-                if job["kind"]
-                in {
-                    "task.close_session",
-                    "task.yield",
-                    "swarm.coordinate",
-                    "swarm.goal.start",
-                    "swarm.goal.daily",
-                    "swarm.inbox.wakeup",
-                }
-                else "main"
-                if job["kind"] == "turn.run"
-                else "worker"
-            )
-            capacity = (
-                1
-                if group == "control" or group in self.control_jobs
-                else self.settings.main_concurrency
-                if group == "main"
-                else self.settings.workers
-            )
+            group = self._group(job["kind"])
+            capacity = self._capacity(group)
             if sum(v["group"] == group for v in self.active.values()) >= capacity:
                 continue
             task_run = job["kind"] == "task.run"
@@ -226,6 +198,88 @@ class Scheduler:
                 "native_main": native_main,
             }
             handle.add_done_callback(lambda _, key=job["id"]: self._finished(key))
+
+    def _group(self, kind):
+        if kind in CONTROL_KINDS or kind in self.control_jobs:
+            return kind
+        return "main" if kind == "turn.run" else "worker"
+
+    def _capacity(self, group):
+        if group == "main":
+            return self.settings.main_concurrency
+        return self.settings.workers if group == "worker" else 1
+
+    async def _candidates(self):
+        last = self.candidate_position
+        stamp = now_ms()
+        kinds = CONTROL_KINDS | WORKER_KINDS | self.control_jobs.keys() | {"turn.run"}
+        for key, due in list(self.failed_job_retries.items()):
+            if due <= stamp:
+                del self.failed_job_retries[key]
+
+        def page(db, eligible, after):
+            queued = rows(
+                db,
+                "WITH ready AS (SELECT j.*,j.rowid AS position,t.branch_id,b.id AS native_branch_id,"
+                "a.executor_kind,k.target_json,k.intent_json,"
+                "CASE WHEN j.kind='turn.run' AND t.trigger_kind='user' "
+                "AND COALESCE(json_extract(j.payload_json,'$.deferred'),0)=0 "
+                "THEN 0 ELSE 1 END AS background_turn FROM jobs j "
+                "LEFT JOIN turns t ON j.kind='turn.run' AND t.id=j.aggregate_id "
+                "LEFT JOIN task_attempts a ON j.kind='task.run' AND a.id=json_extract(j.payload_json,'$.runId') "
+                "LEFT JOIN tasks k ON k.id=a.task_id LEFT JOIN branches b ON b.id=a.native_branch_id "
+                "WHERE j.state='queued' AND j.kind IN (SELECT value FROM json_each(?)) "
+                "AND j.id NOT IN (SELECT value FROM json_each(?)) "
+                "AND j.available_ms<=? AND (j.lease_owner IS NULL OR j.lease_until_ms<=?)), "
+                "ranked AS (SELECT *,CASE kind WHEN 'task.verify' THEN 0 WHEN 'task.close_session' THEN 1 "
+                "WHEN 'task.yield' THEN 1 WHEN 'swarm.coordinate' THEN 2 WHEN 'swarm.goal.start' THEN 2 "
+                "WHEN 'swarm.goal.daily' THEN 2 WHEN 'swarm.inbox.wakeup' THEN 2 "
+                "WHEN 'turn.run' THEN 2+background_turn WHEN 'task.run' THEN 3 "
+                "WHEN 'context.compact' THEN 4 WHEN 'memory.daily' THEN 5 ELSE 6 END AS priority FROM ready) "
+                "SELECT * FROM ranked WHERE (priority,background_turn,position)>(?,?,?) "
+                "ORDER BY priority,background_turn,position LIMIT ?",
+                (
+                    json.dumps(eligible),
+                    json.dumps(list(self.failed_job_retries)),
+                    stamp,
+                    stamp,
+                    *after,
+                    PAGE_SIZE,
+                ),
+            )
+            for job in queued:
+                binding = None
+                if job["kind"] == "task.run":
+                    binding = native_member_binding(db, job["aggregate_id"])
+                elif job["kind"] == "turn.run" and self.native_turn_binding is not None:
+                    binding = self.native_turn_binding(db, job["aggregate_id"])
+                if binding is not None:
+                    job["native_binding_json"] = binding
+            return queued
+
+        for _ in range(PAGES_PER_SCAN):
+            occupied = {}
+            for item in self.active.values():
+                group = item["group"]
+                occupied[group] = occupied.get(group, 0) + 1
+            eligible = [
+                kind
+                for kind in kinds
+                if occupied.get(group := self._group(kind), 0) < self._capacity(group)
+            ]
+            if not eligible:
+                self.candidate_position = FIRST_CANDIDATE
+                return
+            queued = await self.db.call(
+                lambda db, eligible=eligible, last=last: page(db, eligible, last)
+            )
+            for job in queued:
+                yield job
+            if len(queued) < PAGE_SIZE:
+                self.candidate_position = FIRST_CANDIDATE
+                return
+            last = tuple(queued[-1][key] for key in ("priority", "background_turn", "position"))
+        self.candidate_position = last
 
     def _finished(self, key):
         item = self.active.pop(key, None)
@@ -283,6 +337,7 @@ class Scheduler:
                     )
                 except Exception:
                     log.exception("Could not persist agent job failure: %s", key)
+                    self.failed_job_retries[key] = now_ms() + self._retry_delay(epoch)
         finally:
             if claimed:
                 if self.leased_jobs.get(key) == epoch:
@@ -314,16 +369,39 @@ class Scheduler:
             (
                 retry_queued,
                 retry_running,
-                now_ms() + 1000 * 2 ** min(epoch - 1, 6),
+                now_ms() + self._retry_delay(epoch),
                 key,
                 self.lease_owner,
                 epoch,
             ),
         )
 
+    @staticmethod
+    def _retry_delay(epoch):
+        return 1000 * 2 ** min(epoch - 1, 6)
+
     async def _execute_job(self, job):
         if handler := self.control_jobs.get(job["kind"]):
             await handler(job)
+
+            # A handler may decline admission and leave the job immediately runnable.
+            def still_due(db):
+                return (
+                    db.execute(
+                        "SELECT 1 FROM jobs WHERE id=? AND state='queued' AND available_ms<=?",
+                        (job["id"], now_ms()),
+                    ).fetchone()
+                    is not None
+                )
+
+            if await self.db.call(still_due):
+                await self.db.call(
+                    lambda db: db.execute(
+                        "UPDATE jobs SET available_ms=? WHERE id=? AND state='queued' AND available_ms<=?",
+                        (now_ms() + self._retry_delay(job["lease_epoch"] + 1), job["id"], now_ms()),
+                    ),
+                    write=True,
+                )
             return
         if job["kind"] == "task.yield":
             from roami_agent.dispatch.swarm_member_yield import advance

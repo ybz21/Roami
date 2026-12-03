@@ -106,14 +106,15 @@ export async function* agentEvents(response: Response): AsyncGenerator<AgentEven
     while (true) {
       const { value, done } = await reader.read()
       buffer += decoder.decode(value, { stream: !done })
-      if (buffer.length > 1_000_000) throw new Error('EVENT_FRAME_TOO_LARGE')
       let match: RegExpExecArray | null
       while ((match = /\r?\n\r?\n/.exec(buffer))) {
+        if (match.index > 1_000_000) throw new Error('EVENT_FRAME_TOO_LARGE')
         const frame = buffer.slice(0, match.index)
         buffer = buffer.slice(match.index + match[0].length)
         const data = frame.split(/\r?\n/).filter((line) => line.startsWith('data:')).map((line) => line.slice(5).replace(/^ /, '')).join('\n')
         if (data) yield JSON.parse(data) as AgentEvent
       }
+      if (buffer.length > 1_000_000) throw new Error('EVENT_FRAME_TOO_LARGE')
       if (done) return
     }
   } finally { await reader.cancel().catch(() => {}); reader.releaseLock() }

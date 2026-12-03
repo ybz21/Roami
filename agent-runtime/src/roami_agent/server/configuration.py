@@ -219,6 +219,7 @@ class Settings:
     browser: dict = field(default_factory=dict)
     computer: dict = field(default_factory=dict)
     cli_bin: str = "roami"
+    launch_timeout_seconds: int = 120
     professional_executor: str = ""
     coding_directory: Path | None = None
     memory_timezone: str = "UTC"
@@ -277,6 +278,7 @@ class Settings:
             proactive_timeout_seconds=raw.get("proactive", {}).get("timeout_seconds", 0),
             brief_timeout_seconds=raw.get("briefs", {}).get("timeout_seconds", 0),
             cli_bin=runtime.get("cli_bin", os.environ.get("ROAMI_AGENT_CLI", "roami")),
+            launch_timeout_seconds=runtime.get("launch_timeout_seconds", 120),
             professional_executor=runtime.get("professional_executor", ""),
             coding_directory=(
                 Path(runtime["coding_directory"]).expanduser().resolve()
@@ -284,6 +286,11 @@ class Settings:
                 else None
             ),
         )
+        if (
+            type(result.launch_timeout_seconds) is not int
+            or not 1 <= result.launch_timeout_seconds <= 600
+        ):
+            raise DomainError("INVALID_RUNTIME_CONFIG")
         for value in [
             result.main_concurrency,
             result.workers,

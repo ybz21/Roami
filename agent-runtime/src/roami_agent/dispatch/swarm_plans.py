@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import json
 import sqlite3
+from weakref import WeakValueDictionary
 
 from roami_agent.conversation.service import is_slash_command
 from roami_agent.dispatch.swarm_work_control import work_pause_view
@@ -57,7 +58,7 @@ class SwarmPlans:
         self.coordinator_sessions = coordinator_sessions
         self.scope_roster = scope_roster
         self.chat = None
-        self.locks = {}
+        self.locks = WeakValueDictionary()
 
     def lock(self, swarm_id):
         return self.locks.setdefault(swarm_id, asyncio.Lock())
@@ -257,6 +258,17 @@ class SwarmPlans:
         if self.coordinator_sessions:
             sessions.update(self.coordinator_sessions(db, owner, value))
         return sorted(sessions)
+
+    async def identity(self, owner, sid):
+        def read(db):
+            team = group(db, owner, sid)
+            return {
+                "mainConversationId": team["conversation_id"],
+                "archived": bool(team["archived"]),
+                "scope": {"projectId": team["scope_project_id"]},
+            }
+
+        return await self.db.call(read)
 
     async def snapshot(self, owner, sid, *, include_memory=True, include_roster=False):
         value = await self.db.call(
