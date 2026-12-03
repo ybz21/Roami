@@ -26,6 +26,10 @@ func isNativeIdentity(identity string) bool {
 }
 
 func (a *API) resolveSessionIdentity(ctx context.Context, name string) (string, error) {
+	return a.observeSessionIdentity(ctx, name, false)
+}
+
+func (a *API) observeSessionIdentity(ctx context.Context, name string, includeExited bool) (string, error) {
 	if a.NativeBackend == nil {
 		return "", fmt.Errorf("LIFECYCLE_UNAVAILABLE")
 	}
@@ -38,13 +42,12 @@ func (a *API) resolveSessionIdentity(ctx context.Context, name string) (string, 
 	if err != nil {
 		return "", err
 	}
-	switch st.Status {
-	case sessionbackend.StatusExited:
+	if st.Status == sessionbackend.StatusExited && !includeExited {
 		return "", nil
-	case sessionbackend.StatusAlive:
-		if st.Backend == sessionbackend.BackendNative && st.HostInstanceID != "" && st.SessionID == name {
-			return nativeSessionIdentity(st.HostInstanceID, st.SessionID), nil
-		}
+	}
+	if (st.Status == sessionbackend.StatusAlive || st.Status == sessionbackend.StatusExited) &&
+		st.Backend == sessionbackend.BackendNative && st.HostInstanceID != "" && st.SessionID == name {
+		return nativeSessionIdentity(st.HostInstanceID, st.SessionID), nil
 	}
 	return "", fmt.Errorf("LIFECYCLE_UNAVAILABLE")
 }

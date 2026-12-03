@@ -56,3 +56,11 @@ it('creates an independent session when the directory has no usable parent', asy
   await act(() => result.current.newTerminalAt('shell', '/fresh'))
   expect(mock.api).toHaveBeenCalledWith('POST', '/session-lifecycle/operations', expect.objectContaining({ intent: expect.objectContaining({ dir: '/fresh', parent: undefined }) }))
 })
+
+it.each(['newTerminalAt', 'newTerminalInTask'] as const)('skips exited sessions when choosing a parent for %s', async action => {
+  const config = options()
+  config.data.sessList = config.data.sessList.map(session => ({ ...session, state: 'exited' }))
+  const { result } = renderHook(() => useProjectActions(config))
+  await act(() => action === 'newTerminalAt' ? result.current.newTerminalAt('shell', '/work') : result.current.newTerminalInTask('shell'))
+  expect(mock.api).toHaveBeenCalledWith('POST', '/session-lifecycle/operations', expect.objectContaining({ intent: expect.objectContaining({ dir: '/work', parent: undefined }) }))
+})

@@ -70,6 +70,6 @@ const ID_RE = /^\d{4}-\d{4}-\d{4}-[a-z0-9]{4}$/
  * 不像 id 的 token 是老链接里存的会话名（那时 URL 写的是名字），照旧放行：
  * 名字查不到可能只是列表还没刷到。
  */
-export function dropDeadTokens(tokens: string[], knownIds: Record<string, string>): string[] {
-  return tokens.filter((tok) => !ID_RE.test(tok) || !!knownIds[tok])
+export function dropDeadTokens(tokens: string[], knownIds: Record<string, string>, opening: ReadonlySet<string>): string[] {
+  return tokens.filter((tok) => !ID_RE.test(tok) || !!knownIds[tok] || opening.has(tok))
 }

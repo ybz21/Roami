@@ -114,16 +114,20 @@ export function useProjectActions({ data, directory, workspace, runtime, isMobil
     ? (isLooseTask(activeTask) ? sessionLabel(looseSessionOf(activeTask)) : tree.projects.flatMap((p) => p.tasks).find((x) => x.key === activeTask)?.name || activeTask.split('/').pop() || '')
     : ''
   const onTreeProject = (key: string) => go('projects/' + encodeURIComponent(key))
+  const canDerive = (name: string) => !nativeSessionId(name) && !sessList.some(session => session.name === name && 'state' in session &&
+    (session.state === 'exited' || session.state === 'dormant' || session.state === 'unknown'))
+  const firstParent = (task?: TreeTask) => task?.sessions.find(session => !session.dormant && canDerive(session.name))?.name
   async function newTerminalInTask(kind: 'shell' | AgentKind = 'shell', keyArg?: TaskKey, parentArg?: string) {
     const key = keyArg ?? activeTaskRef.current
     const dir = key ? (taskPathOf(tree, key) || sessionProject(looseSessionOf(key))?.dir || '') : ''
-    const available = tree.projects.flatMap(project => project.tasks).find(task => task.key === key)?.sessions.find(session => !session.dormant)?.name
-    const parent = parentArg || (active && keyOf(active) === key ? active : available || (key && isLooseTask(key) ? looseSessionOf(key) : null))
+    const available = firstParent(tree.projects.flatMap(project => project.tasks).find(task => task.key === key))
+    const loose = key && isLooseTask(key) ? looseSessionOf(key) : null
+    const parent = parentArg || (active && keyOf(active) === key && canDerive(active) ? active : available || (loose && canDerive(loose) ? loose : null))
     await newTerminalAt(kind, dir, key || undefined, parent || undefined)
   }
   const newTerminalAt = async (kind: 'shell' | AgentKind, dir: string, key?: TaskKey, parentArg?: string) => {
     try {
-      const candidate = parentArg || tree.projects.flatMap(project => project.tasks).find(task => task.path === dir)?.sessions.find(session => !session.dormant)?.name
+      const candidate = parentArg || firstParent(tree.projects.flatMap(project => project.tasks).find(task => task.path === dir))
       const parent = candidate && !nativeSessionId(candidate) ? candidate : undefined
       const projectId = projectIdForDir(treeSrcRef.current.projects, dir) || (parent ? sessionProject(parent)?.key : undefined)
       const op = await submitLifecycle('create', {
