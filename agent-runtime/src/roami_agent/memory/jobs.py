@@ -76,23 +76,31 @@ class MemoryJobs:
         await self.db.call(write, write=True)
 
     async def scan(self):
-        def write(db):
+        eligible = (*DAILY_KINDS, "message.completed")
+        kinds = ",".join("?" for _ in eligible)
+
+        def candidates(db):
             pending = db.execute(
                 "SELECT COUNT(*) FROM jobs WHERE kind IN ('memory.extract','memory.daily') AND state IN ('queued','running')"
             ).fetchone()[0]
             capacity = min(16, (512 - pending) // 3)
             if capacity <= 0:
-                return
+                return None, []
             checkpoint = row(db, "SELECT * FROM jobs WHERE dedupe_key=?", (self.cursor_key,))
             cursor = json.loads(checkpoint["payload_json"])["cursor"] if checkpoint else 0
-            eligible = (*DAILY_KINDS, "message.completed")
             events = rows(
                 db,
                 "SELECT e.*,c.owner_id,t.origin_message_id FROM events e JOIN conversations c ON c.id=e.conversation_id LEFT JOIN tasks t ON t.id=e.task_id WHERE e.id>? AND c.deleted_ms IS NULL AND e.kind IN ("
-                + ",".join("?" for _ in eligible)
+                + kinds
                 + ") ORDER BY e.id LIMIT ?",
                 (cursor, *eligible, capacity),
             )
+            return checkpoint, events
+
+        def write(db):
+            checkpoint, events = candidates(db)
+            if not events:
+                return
             for event in events:
                 payload = {"eventId": event["id"], "owner": event["owner_id"]}
                 days = {event_day(event["created_ms"], self.daily.timezone)}
@@ -125,8 +133,6 @@ class MemoryJobs:
                 ):
                     self._enqueue(db, "memory.extract", payload, "extract:v1:" + str(event["id"]))
                 cursor = event["id"]
-            if not events:
-                cursor = db.execute("SELECT COALESCE(MAX(id),0) FROM events").fetchone()[0]
             if checkpoint:
                 db.execute(
                     "UPDATE jobs SET payload_json=? WHERE id=?",
@@ -138,7 +144,9 @@ class MemoryJobs:
                     (identity(), self.cursor_key, encoded({"cursor": cursor}), now_ms()),
                 )
 
-        await self.db.call(write, write=True)
+        _, events = await self.db.call(candidates)
+        if events:
+            await self.db.call(write, write=True)
 
     @staticmethod
     def _enqueue(db, kind, payload, key):

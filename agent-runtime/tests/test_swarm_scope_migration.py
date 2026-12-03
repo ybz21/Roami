@@ -111,12 +111,14 @@ async def legacy_database(tmp_path, monkeypatch):
         )
 
     await database.call(history, write=True)
-    await database.call(
-        lambda db: db.executescript(
-            "CREATE VIEW legacy_team_messages AS SELECT g.id,p.text FROM swarm_groups g JOIN swarm_posts p ON p.swarm_id=g.id;"
-            "CREATE INDEX legacy_team_goal ON swarm_groups(goal);"
+
+    def legacy_schema(db):
+        db.execute(
+            "CREATE VIEW legacy_team_messages AS SELECT g.id,p.text FROM swarm_groups g JOIN swarm_posts p ON p.swarm_id=g.id"
         )
-    )
+        db.execute("CREATE INDEX legacy_team_goal ON swarm_groups(goal)")
+
+    await database.call(legacy_schema, write=True)
     await database.close()
     return root, path, groups, {"kind": "message", **sent, "reused": True}
 
@@ -211,8 +213,11 @@ async def test_schema22_upgrade_keeps_all_facts_and_old_unknown_message_receipt(
             == "legacy_team_goal"
         )
         # Historical facts are checked at v28; current services require the latest schema.
+        await upgraded.close()
         monkeypatch.setattr(migrations, "SCHEMA_VERSION", current_schema)
-        await upgraded.call(lambda db: migrations.upgrade_schema(db, 28))
+        monkeypatch.setattr(database_module, "SCHEMA_VERSION", current_schema)
+        upgraded = database_module.Database(path, root, managed=False)
+        await upgraded.open()
         conv = Conversations(upgraded, home_exclusions=home_exclusions)
         swarms = SwarmPlans(
             upgraded, Tasks(upgraded, conv), conv, asyncio.Event(), open_leader=swarm_leader(conv)
@@ -360,8 +365,8 @@ async def test_unmapped_old_create_key_cannot_create_a_replacement_team(tmp_path
         await store.close()
 
 
-@pytest.mark.parametrize("old_version", [36, 37])
-async def test_schema38_preserves_project_main_provider_and_review_bindings(
+@pytest.mark.parametrize("old_version", [36, 37, 38, 39])
+async def test_upgrade_preserves_project_main_provider_and_review_bindings(
     tmp_path, monkeypatch, old_version
 ):
     path = tmp_path / "runtime.db"
@@ -373,15 +378,16 @@ async def test_schema38_preserves_project_main_provider_and_review_bindings(
 
     def seed(db):
         cid = Conversations._new(db, "alice", "Original project Main")["id"]
-        db.execute("INSERT INTO project_okr_conversations VALUES(?,'alice','project')", (cid,))
-        db.execute("INSERT INTO project_okr_mains VALUES('alice','project',?)", (cid,))
+        prefix = "project" if old_version >= 38 else "project_okr"
+        db.execute(f"INSERT INTO {prefix}_conversations VALUES(?,'alice','project')", (cid,))
+        db.execute(f"INSERT INTO {prefix}_mains VALUES('alice','project',?)", (cid,))
         db.execute(
-            "INSERT INTO project_okr_main_providers VALUES('alice','project',?,"
+            f"INSERT INTO {prefix}_main_providers VALUES('alice','project',?,"
             "1,'codex','saved-model','launch','session','provider','{}',10)",
             (cid,),
         )
         db.execute(
-            "INSERT INTO project_okr_main_review_models VALUES('alice','project',?,'review',1,3)",
+            f"INSERT INTO {prefix}_main_review_models VALUES('alice','project',?,'review',1,3)",
             (cid,),
         )
         db.execute(
@@ -390,6 +396,11 @@ async def test_schema38_preserves_project_main_provider_and_review_bindings(
             "'Goal',?,1,1,'project')",
             (cid, encoded({"kind": "project", "projectId": "project"})),
         )
+        if old_version >= 39:
+            db.execute(
+                "INSERT INTO background_health(owner_id,kind,scope_id,failures) "
+                "VALUES('alice','goal','sw-original',3)"
+            )
         return cid
 
     try:
@@ -403,9 +414,9 @@ async def test_schema38_preserves_project_main_provider_and_review_bindings(
         assert await upgraded.call(
             lambda db: rows(
                 db,
-                "SELECT version FROM schema_meta WHERE version BETWEEN 37 AND 39 ORDER BY version",
+                "SELECT version FROM schema_meta WHERE version BETWEEN 37 AND 40 ORDER BY version",
             )
-        ) == [{"version": 37}, {"version": 38}, {"version": 39}]
+        ) == [{"version": 37}, {"version": 38}, {"version": 39}, {"version": 40}]
         assert await upgraded.call(
             lambda db: row(
                 db,
@@ -420,6 +431,14 @@ async def test_schema38_preserves_project_main_provider_and_review_bindings(
                 "WHERE name='system_event_cursor'",
             )
         ) == {"name": "system_event_cursor"}
+        assert await upgraded.call(
+            lambda db: rows(db, "SELECT failures FROM background_health WHERE owner_id='alice'")
+        ) == ([{"failures": 3}] if old_version >= 39 else [])
+        assert await upgraded.call(
+            lambda db: row(
+                db, "SELECT name FROM sqlite_schema WHERE type='index' AND name='events_task'"
+            )
+        ) == {"name": "events_task"}
         assert await upgraded.call(
             lambda db: row(
                 db,

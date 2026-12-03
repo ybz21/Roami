@@ -9,10 +9,12 @@ from roami_agent.protocol.tools import Tool, object_schema
 def register_swarm_tools(
     registry, swarms, *, confirm=None, artifacts=None, register_extensions=None
 ):
-    async def main(binding, sid):
-        info = await swarms.snapshot(binding["owner"], sid)
+    async def main(binding, sid, *, include_memory=False):
+        info = await swarms.identity(binding["owner"], sid)
         if binding.get("taskId") or info["mainConversationId"] != binding["conversation"]:
             raise DomainError("SWARM_MAIN_REQUIRED", 403)
+        if include_memory:
+            info["teamMemory"] = await swarms.memory_read(binding["owner"], sid)
         return info
 
     async def create(args, binding):
@@ -116,7 +118,9 @@ def register_swarm_tools(
         )
 
     async def memory_write(args, binding):
-        info = await main(binding, args["swarmId"])
+        info = await main(
+            binding, args["swarmId"], include_memory=bool(binding.get("coordinationMemoryKey"))
+        )
         turn_id = binding.get("turnId")
         if not isinstance(turn_id, str) or not turn_id or len(turn_id) > 100:
             raise DomainError("SWARM_MAIN_TURN_REQUIRED", 403)

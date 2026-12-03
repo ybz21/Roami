@@ -12,13 +12,19 @@ import (
 
 // A human conversation may settle without a managed launch key.
 func claudeNativeIdleEvidence(data []byte, state record.Lifecycle) bool {
+	return readClaudeNativeIdle(bytes.NewReader(data), state)
+}
+
+func readClaudeNativeIdle(input io.Reader, state record.Lifecycle) bool {
+	lines := transcriptLines(input)
 	stop := state.ClaudeStop
-	if state.Executor != "claude" || state.State != "idle" || state.LaunchKey != "" || state.CompletedKey != "" || state.UnknownReason != "" || state.ProviderConflict != nil || state.EndedIdle || len(state.Tools) != 0 || stop == nil || !stop.Idle || stop.PromptID == "" || stop.PromptID != state.TurnID || stop.PromptHash == "" || stop.PromptHash != state.PromptHash || stop.Summary == "" || len(data) == 0 || data[len(data)-1] != '\n' {
+	if state.Executor != "claude" || state.State != "idle" || state.LaunchKey != "" || state.CompletedKey != "" || state.UnknownReason != "" || state.ProviderConflict != nil || state.EndedIdle || len(state.Tools) != 0 || stop == nil || !stop.Idle || stop.PromptID == "" || stop.PromptID != state.TurnID || stop.PromptHash == "" || stop.PromptHash != state.PromptHash || stop.Summary == "" {
 		return false
 	}
 	matched, final := false, false
-	for _, line := range bytes.Split(data, []byte("\n")) {
-		if len(line) == 0 {
+	for lines.Scan() {
+		line := lines.Bytes()
+		if len(bytes.TrimSpace(line)) == 0 {
 			continue
 		}
 		var r struct {
@@ -75,11 +81,11 @@ func claudeNativeIdleEvidence(data []byte, state record.Lifecycle) bool {
 			return false
 		}
 	}
-	return matched && final
+	return lines.Err() == nil && matched && final
 }
 
 func ProvenClaudeNativeIdle(state record.Lifecycle) bool {
-	path, info := claudeTranscriptPath(state.Binding)
+	path, info := ownedClaudeTranscriptPath(state.Binding)
 	if info == nil {
 		return false
 	}
@@ -89,13 +95,9 @@ func ProvenClaudeNativeIdle(state record.Lifecycle) bool {
 	}
 	defer f.Close()
 	opened, err := f.Stat()
-	if err != nil || !os.SameFile(info, opened) || opened.Size() > 64<<20 {
+	if err != nil || !sameClaudeInputFile(info, opened) {
 		return false
 	}
-	data, err := io.ReadAll(io.LimitReader(f, (64<<20)+1))
-	if err != nil || !claudeNativeIdleEvidence(data, state) {
-		return false
-	}
-	latest, err := os.Stat(path)
-	return err == nil && os.SameFile(opened, latest) && opened.Size() == latest.Size() && opened.ModTime() == latest.ModTime()
+	return readClaudeNativeIdle(io.NewSectionReader(f, 0, info.Size()), state) &&
+		stableClaudeTranscript(path, f, info)
 }

@@ -312,3 +312,19 @@ async def test_native_main_and_pinned_member_resolve_the_same_physical_directory
         assert queue.started == ["main"]
     finally:
         await queue.close()
+
+
+async def test_waiting_workspace_prefix_cannot_starve_a_different_directory(tmp_path):
+    queue = Admission()
+    try:
+        occupied = tmp_path / "occupied"
+        queue.db.add("active", occupied, state="running")
+        for index in range(405):
+            queue.db.add(f"blocked-{index}", occupied)
+        queue.db.add("eligible", tmp_path / "free")
+        await queue.scan()
+        assert queue.started == []
+        await queue.scan()
+        assert queue.started == ["eligible"]
+    finally:
+        await queue.close()

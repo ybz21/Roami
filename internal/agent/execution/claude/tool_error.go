@@ -9,12 +9,12 @@ import (
 )
 
 type claudeToolErrorState struct {
-	discarded        bool
-	tools            map[string]string
-	report           *execrecord.ReportedToolError
-	activity         execrecord.NativeToolActivity
-	classifierErrors map[string]int
-	incomplete       bool
+	Discarded        bool
+	Tools            map[string]string
+	Report           *execrecord.ReportedToolError
+	Activity         execrecord.NativeToolActivity
+	ClassifierErrors map[string]int
+	Incomplete       bool
 }
 
 func classifierUnavailable(text, tool string) bool {
@@ -28,7 +28,7 @@ func classifierUnavailable(text, tool string) bool {
 }
 
 func (s *claudeToolErrorState) observe(binding execrecord.SessionBinding, turn string, record claudeReportRecord) {
-	if s.discarded {
+	if s.Discarded {
 		return
 	}
 	var blocks []struct {
@@ -46,52 +46,52 @@ func (s *claudeToolErrorState) observe(binding execrecord.SessionBinding, turn s
 	if !ok {
 		for _, block := range blocks {
 			if block.Type == "tool_use" || block.Type == "tool_result" {
-				s.incomplete = true
+				s.Incomplete = true
 			}
 		}
 		return
 	}
 	for _, block := range blocks {
 		if record.Type == "assistant" && block.Type == "tool_use" && block.ID != "" && len(block.ID) <= 256 && block.Name != "" && len(block.Name) <= 256 {
-			if s.tools[block.ID] != "" {
-				s.incomplete = true
+			if s.Tools[block.ID] != "" {
+				s.Incomplete = true
 			}
-			s.tools[block.ID] = block.Name
+			s.Tools[block.ID] = block.Name
 			continue
 		}
 		if record.Type != "user" || block.Type != "tool_result" {
 			continue
 		}
-		tool := s.tools[block.ToolUseID]
-		delete(s.tools, block.ToolUseID)
+		tool := s.Tools[block.ToolUseID]
+		delete(s.Tools, block.ToolUseID)
 		if tool == "" {
-			s.incomplete = true
+			s.Incomplete = true
 			continue
 		}
 		stamp, err := time.Parse(time.RFC3339Nano, record.Timestamp)
 		if err != nil || stamp.UnixMilli() <= 0 || stamp.After(time.Now().Add(time.Second)) {
-			s.incomplete = true
+			s.Incomplete = true
 			continue
 		}
-		if stamp.UnixMilli() < s.activity.LastToolResultMS {
-			s.incomplete = true
+		if stamp.UnixMilli() < s.Activity.LastToolResultMS {
+			s.Incomplete = true
 		}
-		s.activity.LastToolResultMS = stamp.UnixMilli()
+		s.Activity.LastToolResultMS = stamp.UnixMilli()
 		if !block.IsError {
-			s.activity.LastSuccessfulToolResultMS = stamp.UnixMilli()
+			s.Activity.LastSuccessfulToolResultMS = stamp.UnixMilli()
 		}
 		var text string
 		if !block.IsError || json.Unmarshal(block.Content, &text) != nil || !classifierUnavailable(text, tool) {
-			delete(s.classifierErrors, tool)
+			delete(s.ClassifierErrors, tool)
 			continue
 		}
-		s.classifierErrors[tool]++
+		s.ClassifierErrors[tool]++
 		report := &execrecord.ReportedToolError{Source: "provider_transcript", Code: "CLAUDE_AUTO_CLASSIFIER_UNAVAILABLE", Tool: tool, ToolUseID: block.ToolUseID, Directory: directory, ProviderID: binding.ProviderID, PromptID: turn, ObservedMS: stamp.UnixMilli()}
 		proof, _ := json.Marshal(struct {
 			Report        *execrecord.ReportedToolError
 			ContentSHA256 string
 		}{report, execrecord.Hash(text)})
 		report.SourceDigest = execrecord.Hash(string(proof))
-		s.report = report
+		s.Report = report
 	}
 }

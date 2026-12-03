@@ -8,9 +8,9 @@ from fastapi.responses import StreamingResponse
 from pydantic import Field, StrictBool
 
 from roami_agent.protocol.http import Payload
-from roami_agent.protocol.serialization import encoded
 from roami_agent.protocol.swarm_memory import MEMORY_LIMIT_BYTES
 from roami_agent.server.swarm_socket_auth import SwarmSocketAuth
+from roami_agent.server.swarm_stream import SwarmStreams
 
 Owner = Annotated[str, Header(alias="X-Roami-Owner", min_length=1, max_length=200)]
 
@@ -173,6 +173,7 @@ class MemberInbox(MemberIdentity):
 
 def mount_swarm_routes(app, runtime, *, socket_auth=None):
     authority = socket_auth if socket_auth is not None else SwarmSocketAuth()
+    streams = SwarmStreams(runtime)
 
     async def host_owner(request: Request, owner: Owner):
         authority.require_host(request)
@@ -346,33 +347,30 @@ def mount_swarm_routes(app, runtime, *, socket_auth=None):
 
     @app.get("/v1/swarms/{sid}/events")
     async def swarm_events(
-        sid: str, request: Request, owner: Owner, after: int = Query(default=0, ge=0)
+        sid: str,
+        request: Request,
+        owner: Owner,
+        after: int = Query(default=0, ge=0),
+        format: Literal["snapshot", "delta"] = "snapshot",
     ):
-        initial = await runtime.swarms.snapshot(owner, sid, include_memory=False)
+        team = await runtime.swarms.identity(owner, sid)
 
         async def stream():
             cursor = after
-            with runtime.db.conversation_events.subscribe(initial["mainConversationId"]) as changed:
-                value = initial
-                needs_snapshot = True
+            has_base = False
+            async with streams.subscribe(owner, sid, team["mainConversationId"]) as (shared, wake):
                 while not await request.is_disconnected():
-                    if needs_snapshot:
-                        changed.clear()
-                        value = await runtime.swarms.snapshot(owner, sid, include_roster=True)
-                    needs_snapshot = False
-                    if value["sequence"] > cursor:
-                        cursor = value["sequence"]
-                        yield (
-                            "id: "
-                            + str(cursor)
-                            + "\ndata: "
-                            + encoded({"id": cursor, "kind": "swarm.snapshot", "payload": value})
-                            + "\n\n"
-                        )
+                    wake.clear()
+                    cursor, frames = shared.update(
+                        cursor, incremental=format == "delta", has_base=has_base
+                    )
+                    if frames:
+                        for frame in frames:
+                            yield frame
+                        has_base = True
+                        continue
                     try:
-                        await asyncio.wait_for(changed.wait(), timeout=10)
-                        await asyncio.sleep(0.25)
-                        needs_snapshot = True
+                        await asyncio.wait_for(wake.wait(), timeout=10)
                     except TimeoutError:
                         yield ": heartbeat\n\n"
 

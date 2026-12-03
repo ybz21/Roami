@@ -139,8 +139,8 @@ func (s Session) ProvenClaudeModelIdle(state record.Lifecycle) (record.Lifecycle
 		}
 		return state, "", false
 	}
-	path, info := claudeTranscriptPath(state.Binding)
-	if info == nil || info.Size() > 64<<20 {
+	path, info := ownedClaudeTranscriptPath(state.Binding)
+	if info == nil {
 		return state, "", false
 	}
 	file, err := os.Open(path)
@@ -152,17 +152,14 @@ func (s Session) ProvenClaudeModelIdle(state record.Lifecycle) (record.Lifecycle
 	if err != nil || !os.SameFile(opened, info) {
 		return state, "", false
 	}
-	data, err := io.ReadAll(io.LimitReader(file, (64<<20)+1))
-	if err != nil || len(data) > 64<<20 || !claudeModelIdleTranscript(data, state, result) {
+	digest := sha256.New()
+	input := io.TeeReader(io.NewSectionReader(file, 0, info.Size()), digest)
+	if !readClaudeLocalDiagnostics(input, state.Binding, result.StopEvidence) ||
+		!stableClaudeTranscript(path, file, info) || !process.Stopped(state.Binding) {
 		return state, "", false
 	}
-	after, err := os.Stat(path)
-	if err != nil || !os.SameFile(opened, after) || opened.Size() != after.Size() || !opened.ModTime().Equal(after.ModTime()) || int64(len(data)) != after.Size() || !process.Stopped(state.Binding) {
-		return state, "", false
-	}
-	digest := sha256.Sum256(data)
 	state.State = "idle"
-	return state, hex.EncodeToString(digest[:]), true
+	return state, hex.EncodeToString(digest.Sum(nil)), true
 }
 
 func ClaudeModelIdleResult(result record.Result) bool {

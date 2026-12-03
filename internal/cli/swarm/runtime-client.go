@@ -16,7 +16,6 @@ import (
 	"github.com/ybz21/Roami/internal/terminal/tmux"
 )
 
-const responseLimit = 8 << 20
 const memberCredentialHeader = "X-Roami-Member-Credential"
 
 type runtimeClient struct {
@@ -147,17 +146,15 @@ func readResponse(response *http.Response, err error) (json.RawMessage, error) {
 		return nil, err
 	}
 	defer response.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(response.Body, responseLimit+1))
-	if err != nil {
-		return nil, err
+	decoder := json.NewDecoder(response.Body)
+	var raw json.RawMessage
+	if err := decoder.Decode(&raw); err != nil {
+		return nil, fmt.Errorf("INVALID_SWARM_RESPONSE: %w", err)
 	}
-	if len(raw) > responseLimit {
-		return nil, fmt.Errorf("SWARM_RESPONSE_TOO_LARGE")
-	}
-	if !json.Valid(raw) {
+	if err := decoder.Decode(new(json.RawMessage)); err != io.EOF {
 		return nil, fmt.Errorf("INVALID_SWARM_RESPONSE")
 	}
-	return json.RawMessage(raw), nil
+	return raw, nil
 }
 func responseData(raw json.RawMessage, target any) error {
 	var envelope struct {

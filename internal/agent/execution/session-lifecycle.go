@@ -325,7 +325,7 @@ func (s Service) continueSession(ctx context.Context, spec Spec) (Status, error)
 	if err = os.MkdirAll(dir, 0700); err != nil {
 		return Status{}, err
 	}
-	unlock, err := journal.Lock(filepath.Join(dir, "launch.lock"))
+	unlock, err := journal.LockContext(ctx, filepath.Join(dir, "launch.lock"))
 	if err != nil {
 		return Status{}, err
 	}
@@ -356,7 +356,7 @@ func (s Service) continueSession(ctx context.Context, spec Spec) (Status, error)
 	if err != nil {
 		return Status{}, err
 	}
-	stateUnlock, err := journal.Lock(filepath.Join(filepath.Dir(path), "state.lock"))
+	stateUnlock, err := journal.LockContext(ctx, filepath.Join(filepath.Dir(path), "state.lock"))
 	if err != nil {
 		return Status{}, err
 	}

@@ -5,6 +5,7 @@ import json
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import identity, now_ms
 from roami_agent.protocol.serialization import encoded
+from roami_agent.storage.control_retry import defer_control
 from roami_agent.storage.database import row
 from roami_agent.storage.swarm_coordination import enqueue
 from roami_agent.storage.swarm_delegations import current_delegation
@@ -116,7 +117,5 @@ def advance(db, job_id):
         if included:
             return finish(**batch, handled=False)
         waiting = "bounded_backlog"
-    db.execute(
-        "UPDATE jobs SET state='queued',available_ms=? WHERE id=?", (now_ms() + 1000, job_id)
-    )
+    defer_control(db, job)
     return {**payload, "waiting": waiting}

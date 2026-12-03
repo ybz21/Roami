@@ -6,6 +6,7 @@ import logging
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import identity, now_ms
 from roami_agent.protocol.serialization import encoded
+from roami_agent.storage.control_retry import defer_control
 from roami_agent.storage.database import row, rows
 from roami_agent.storage.swarm_delegations import current_delegation
 from roami_agent.storage.task_result_receipts import receipt_for_run
@@ -148,18 +149,11 @@ def _finish(db, job, payload, **receipt):
 
 
 def _defer(db, job, payload, code, *, blocked=False):
-    delay = 1000
-    if blocked:
-        previous = payload.get("retryCount", 0) if payload.get("lastError") == code else 0
-        payload = {**payload, "lastError": code, "retryCount": min(previous + 1, 8)}
-        delay = 1000 * 2 ** payload["retryCount"]
+    delay = defer_control(db, job)
+    if blocked and job["attempts"] in {0, 3, 6}:
         log.warning(
             "Team result delivery %s blocked by %s; retrying in %gs", job["id"], code, delay / 1000
         )
-    db.execute(
-        "UPDATE jobs SET state='queued',available_ms=?,payload_json=? WHERE id=?",
-        (now_ms() + delay, encoded(payload), job["id"]),
-    )
     return {**payload, "waiting": code}
 
 

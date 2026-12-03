@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"strings"
 
 	execrecord "github.com/ybz21/Roami/internal/agent/execution/record"
@@ -25,15 +26,18 @@ func claudeLocalCommand(text, name string) (string, bool) {
 
 // Only complete local diagnostics may follow a settled, unchanged managed refusal.
 func claudeLocalDiagnosticsAfterRefusal(data []byte, binding execrecord.SessionBinding, stopDigest string) bool {
-	if len(data) == 0 || data[len(data)-1] != '\n' || binding.ProviderID == "" || binding.Directory == "" {
+	return readClaudeLocalDiagnostics(bytes.NewReader(data), binding, stopDigest)
+}
+
+func readClaudeLocalDiagnostics(input io.Reader, binding execrecord.SessionBinding, stopDigest string) bool {
+	lines := transcriptLines(input)
+	if binding.ProviderID == "" || binding.Directory == "" {
 		return false
 	}
 	digest := sha256.New()
 	found := false
-	for len(data) != 0 {
-		end := bytes.IndexByte(data, '\n') + 1
-		digest.Write(data[:end])
-		data = data[end:]
+	for lines.Scan() {
+		digest.Write(lines.Bytes())
 		if hex.EncodeToString(digest.Sum(nil)) == stopDigest {
 			found = true
 			break
@@ -51,18 +55,16 @@ func claudeLocalDiagnosticsAfterRefusal(data []byte, binding execrecord.SessionB
 	)
 	phase := idle
 	parent, prompt := "", ""
-	for len(data) != 0 {
-		end := bytes.IndexByte(data, '\n') + 1
+	for lines.Scan() {
 		var record struct {
 			claudeInterruptedRecord
 			Content string `json:"content"`
 		}
-		if json.Unmarshal(data[:end], &record) != nil || record.Sidechain || record.Compact || record.VisibleOnly ||
+		if json.Unmarshal(lines.Bytes(), &record) != nil || record.Sidechain || record.Compact || record.VisibleOnly ||
 			record.SessionID != "" && record.SessionID != binding.ProviderID ||
 			record.Cwd != "" && record.Cwd != binding.Directory {
 			return false
 		}
-		data = data[end:]
 		switch record.Type {
 		case "file-history-snapshot", "last-prompt", "mode", "permission-mode", "atis-latch", "cost-state":
 			continue
@@ -107,5 +109,5 @@ func claudeLocalDiagnosticsAfterRefusal(data []byte, binding execrecord.SessionB
 			phase = idle
 		}
 	}
-	return phase == idle
+	return lines.Err() == nil && phase == idle
 }

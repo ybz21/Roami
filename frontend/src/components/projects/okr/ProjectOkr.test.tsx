@@ -306,24 +306,38 @@ it('keeps the inner navigation during editing and saves initiatives with KR bind
 
 it('keeps a configuration draft on pending-file conflicts and offers file confirmation instead of a reload loop', async () => {
   let pending = true
+  let finishConfirmation!: () => void
+  const confirmation = new Promise<void>(resolve => { finishConfirmation = resolve })
   state.api.mockImplementation(async (method, path, body) => {
     if (path === '/agent/swarms') return { data: [] }
     if (method === 'PUT' && pending) throw Object.assign(new Error('OKR_FILES_PENDING'), { status: 409 })
-    if (path.endsWith('/sync')) pending = false
+    if (method === 'POST' && path.endsWith('/sync')) {
+      await confirmation
+      pending = false
+    }
     return { data: { ...initial, ...(method === 'PUT' ? body : {}), revision: pending ? 3 : 4 } }
   })
   render(<ProjectOkr projectId="stable-project" />)
   fireEvent.click(await screen.findByRole('button', { name: 'okr.edit' }))
-  fireEvent.change(screen.getByLabelText('okr.objective'), { target: { value: 'Preserved GUI draft' } })
+  const objective = screen.getByLabelText<HTMLTextAreaElement>('okr.objective')
+  fireEvent.change(objective, { target: { value: 'Preserved GUI draft' } })
   fireEvent.click(screen.getByRole('button', { name: 'okr.save' }))
   expect((await screen.findByRole('alert')).textContent).toContain('okr.filesPendingConflict')
   expect(screen.queryByRole('button', { name: 'okr.loadLatest' })).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'okr.confirmFiles' }))
-  await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
-  expect((screen.getByLabelText('okr.objective') as HTMLTextAreaElement).value).toBe('Preserved GUI draft')
-  fireEvent.click(screen.getByRole('button', { name: 'okr.save' }))
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(objective.matches(':disabled')).toBe(true)
+  await act(async () => { finishConfirmation() })
+  const save = await waitFor(() => {
+    const button = screen.queryByRole('button', { name: 'okr.save' })
+    expect(button?.matches(':enabled')).toBe(true)
+    return button
+  })
+  expect(screen.getByLabelText<HTMLTextAreaElement>('okr.objective').value).toBe('Preserved GUI draft')
+  fireEvent.click(save)
   await waitFor(() => expect(state.api.mock.calls.filter(call => call[0] === 'PUT')).toHaveLength(2))
   expect(state.api.mock.calls.filter(call => call[0] === 'PUT')[1][2]).toMatchObject({ revision: 4, objective: 'Preserved GUI draft' })
+  expect(state.api.mock.calls.filter(([method, path]) => method === 'GET' && path === '/projects/stable-project/okr')).toHaveLength(1)
 })
 
 it('opens the project root and exposes memory separately without configuration or review pages', async () => {

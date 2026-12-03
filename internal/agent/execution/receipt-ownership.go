@@ -1,6 +1,7 @@
 package agentexecution
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -46,7 +47,12 @@ func (s Service) lockExecutionReceipts(exclusive bool) (func(), error) {
 		f.Close()
 		return nil, fmt.Errorf("无法核实执行回执锁：%s", path)
 	}
-	unlock, err := filelock.Lock(f, !exclusive, exclusive)
+	var unlock func() error
+	if exclusive {
+		unlock, err = filelock.Lock(f, false, true)
+	} else {
+		unlock, err = journal.LockFile(context.Background(), f, true)
+	}
 	if err != nil {
 		f.Close()
 		return nil, err

@@ -1,6 +1,7 @@
 package claude
 
 import (
+	"bytes"
 	"encoding/json"
 	"io"
 	"os"
@@ -13,7 +14,7 @@ func ClaudeTaskNotification(state execrecord.Lifecycle, event execrecord.Session
 	if state.Executor != "claude" || state.State != "busy" || state.LaunchKey == "" || state.ProviderConflict != nil || state.TurnID == "" || state.PromptHash == "" || event.ProviderID != state.Binding.ProviderID || event.TurnID != state.TurnID || event.Prompt == "" || execrecord.Hash(event.Prompt) == state.PromptHash {
 		return false
 	}
-	path, info := claudeTranscriptPath(state.Binding)
+	path, info := ownedClaudeTranscriptPath(state.Binding)
 	if info == nil {
 		return false
 	}
@@ -26,9 +27,12 @@ func ClaudeTaskNotification(state execrecord.Lifecycle, event execrecord.Session
 	if err != nil || !os.SameFile(info, opened) {
 		return false
 	}
-	decoder := json.NewDecoder(io.LimitReader(file, (64<<20)+1))
+	lines := transcriptLines(io.NewSectionReader(file, 0, info.Size()))
 	matched, notification := false, false
-	for {
+	for lines.Scan() {
+		if len(bytes.TrimSpace(lines.Bytes())) == 0 {
+			continue
+		}
 		var record struct {
 			claudeReportRecord
 			Attachment struct {
@@ -42,9 +46,7 @@ func ClaudeTaskNotification(state execrecord.Lifecycle, event execrecord.Session
 				} `json:"origin"`
 			} `json:"attachment"`
 		}
-		if err = decoder.Decode(&record); err == io.EOF {
-			break
-		} else if err != nil {
+		if err := json.Unmarshal(lines.Bytes(), &record); err != nil {
 			return false
 		}
 		if record.Sidechain {
@@ -73,7 +75,5 @@ func ClaudeTaskNotification(state execrecord.Lifecycle, event execrecord.Session
 			notification = notification || attachment.Prompt == event.Prompt
 		}
 	}
-	after, err := file.Stat()
-	current, pathErr := os.Lstat(path)
-	return notification && err == nil && pathErr == nil && os.SameFile(info, after) && os.SameFile(info, current) && after.Size() == info.Size() && after.ModTime().Equal(info.ModTime()) && current.Mode().Perm()&0022 == 0
+	return notification && lines.Err() == nil && stableClaudeTranscript(path, file, info)
 }

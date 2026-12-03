@@ -134,10 +134,12 @@ class Runtime:
         self.conversations = Conversations(
             database, identify=project_conversation_identity, home_exclusions=home_exclusions
         )
+        self.wakeup = asyncio.Event()
         self.tasks = Tasks(
             database,
             self.conversations,
             max_depth=self.settings.max_depth,
+            wakeup=self.wakeup,
         )
         self.artifacts = ArtifactStore(database, max_bytes=self.settings.artifact_max_bytes)
         self.tasks.deliverables = TaskDeliverables(self.artifacts)
@@ -204,7 +206,6 @@ class Runtime:
         )
         self.active = {}
         self.turn_tasks = {}
-        self.wakeup = asyncio.Event()
         self.stopping = False
         self.supervisor = None
         self.external_monitor = None
@@ -218,6 +219,7 @@ class Runtime:
         self.native_reconciliation_monitor = None
         self.native_session_monitor = None
         self.swarm_recovery_monitor = None
+        self.runtime_history_monitor = None
         self.native_sessions = NativeSessions(database)
         self.native_reconciliation = NativeWorkspaceReconciliation(
             database, self.settings, resources=self.resources
@@ -462,6 +464,7 @@ class Runtime:
         if self.executor and getattr(self.executor, "can_reconcile", False):
             self.external_monitor = asyncio.create_task(self._monitor_external())
         self.swarm_recovery_monitor = asyncio.create_task(self._monitor_swarm_recovery())
+        self.runtime_history_monitor = asyncio.create_task(self._monitor_runtime_history())
         self.browser_monitor = asyncio.create_task(self._monitor_browser())
         self.desktop_monitor = asyncio.create_task(self._monitor_desktop())
         self.control_monitor = asyncio.create_task(self._monitor_controls())
@@ -555,6 +558,16 @@ class Runtime:
     async def _monitor_controls(self):
         await self._monitor("Resource takeover observation", 0.2, self.controls.release_ready)
 
+    async def _monitor_runtime_history(self):
+        from roami_agent.storage.runtime_retention import collect_runtime_history
+
+        await self._monitor(
+            "Runtime history retention",
+            300,
+            lambda: collect_runtime_history(self.db),
+            initial_delay=True,
+        )
+
     async def _monitor_swarm_recovery(self):
         from roami_agent.dispatch.swarm_work_control import advance_pauses
         from roami_agent.storage.swarm_recovery_watchdog import scan
@@ -588,7 +601,8 @@ class Runtime:
                     "interrupted",
                     unknown=True,
                 )
-            self.wakeup.set()
+            if expired:
+                self.wakeup.set()
 
         await self._monitor("External executor observation", 1, tick)
 
@@ -632,9 +646,10 @@ class Runtime:
         if self.control_monitor:
             self.control_monitor.cancel()
             await asyncio.gather(self.control_monitor, return_exceptions=True)
-        if self.swarm_recovery_monitor:
-            self.swarm_recovery_monitor.cancel()
-            await asyncio.gather(self.swarm_recovery_monitor, return_exceptions=True)
+        for monitor in (self.swarm_recovery_monitor, self.runtime_history_monitor):
+            if monitor:
+                monitor.cancel()
+                await asyncio.gather(monitor, return_exceptions=True)
         if self.native_session_monitor:
             self.native_session_monitor.cancel()
             await asyncio.gather(self.native_session_monitor, return_exceptions=True)
