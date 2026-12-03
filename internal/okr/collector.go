@@ -154,18 +154,14 @@ func (s *Store) Collect(ctx context.Context, github GitHub, projectID string, re
 
 // CollectDue uses persisted successful observations as its day-level deduplication ledger.
 func (s *Store) CollectDue(ctx context.Context, github GitHub, projectExists func(string) bool) error {
-	workspaces, err := s.workspaces()
+	workspaces, failures, err := s.workspaces()
 	if err != nil {
 		return err
 	}
-	due := []Workspace{}
 	for _, w := range workspaces {
-		if w.AutoCollect {
-			due = append(due, w)
+		if !w.AutoCollect {
+			continue
 		}
-	}
-	var failures []error
-	for _, w := range due {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -173,7 +169,7 @@ func (s *Store) CollectDue(ctx context.Context, github GitHub, projectExists fun
 			continue
 		}
 		if _, err := s.Collect(ctx, github, w.ProjectID, w.Revision, true); err != nil && !errors.Is(err, ErrConflict) {
-			failures = append(failures, err)
+			failures = append(failures, fmt.Errorf("project %s: %w", w.ProjectID, err))
 		}
 	}
 	return errors.Join(failures...)

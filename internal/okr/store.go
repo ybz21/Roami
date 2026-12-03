@@ -47,7 +47,7 @@ END;
 CREATE TRIGGER project_operation_applied BEFORE UPDATE ON project_operations WHEN OLD.state='applied' BEGIN
  SELECT RAISE(ABORT,'PROJECT_OPERATION_IMMUTABLE');
 END;
-`}, {Version: 4, Name: "project memory edits", SQL: memoryEditSchema}}, storage.Options{})
+`}, {Version: 4, Name: "project memory edits", SQL: memoryEditSchema}, {Version: 5, Name: "expired project operations", SQL: expiredOperationSchema}}, storage.Options{})
 	if err != nil {
 		return nil, err
 	}
@@ -189,7 +189,7 @@ func (s *Store) SaveValidated(projectID string, c Config, validateConfig func(*C
 	}
 	return s.mutate(projectID, c.Revision, true, func(w *Workspace) error {
 		if s.projects != nil && w.Revision > 0 {
-			root, err := s.openBundle(projectID, false)
+			root, err := s.openBundle(projectID)
 			if err != nil {
 				return err
 			}
@@ -207,7 +207,7 @@ func (s *Store) SaveValidated(projectID string, c Config, validateConfig func(*C
 			return err
 		}
 		if len(w.Connectors) > 0 {
-			root, err := s.openBundle(projectID, false)
+			root, err := s.openBundle(projectID)
 			if err != nil {
 				return err
 			}

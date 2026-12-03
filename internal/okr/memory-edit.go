@@ -79,10 +79,13 @@ func (s *Store) EditMemoryOnce(projectID, key, expectedSHA256 string, edits []Me
 		return nil, err
 	}
 	if op != nil && op.Receipt != nil {
-		return s.operationWorkspace(projectID, op.Receipt)
+		return s.operationWorkspace(root, projectID, op.Receipt)
 	}
 	current, err := readFile(root, "memory/team.md", maxMemory)
 	if err != nil {
+		return nil, err
+	}
+	if err := settleMemoryWrite(root, hashText(current)); err != nil {
 		return nil, err
 	}
 	if op == nil {
@@ -93,7 +96,7 @@ func (s *Store) EditMemoryOnce(projectID, key, expectedSHA256 string, edits []Me
 		if err != nil {
 			return nil, err
 		}
-		op = &projectOperation{Key: key, Kind: "memory_edit", RequestSHA256: digest, Intent: projectOperationIntent{MemoryEdit: &memoryEditIntent{Result: string(result), PreviousSHA256: expectedSHA256, ResultSHA256: hashText(result)}}}
+		op = &projectOperation{Key: key, Kind: "memory_edit", RequestSHA256: digest, Intent: projectOperationIntent{MemoryProtocol: 1, MemoryEdit: &memoryEditIntent{Result: string(result), PreviousSHA256: expectedSHA256, ResultSHA256: hashText(result)}}}
 		if err := s.prepareOperation(projectID, op); err != nil {
 			return nil, err
 		}
@@ -102,21 +105,5 @@ func (s *Store) EditMemoryOnce(projectID, key, expectedSHA256 string, edits []Me
 	if intent == nil || !validDigest(intent.PreviousSHA256) || !validDigest(intent.ResultSHA256) || len(intent.Result) > maxMemory || !utf8.ValidString(intent.Result) || hashText([]byte(intent.Result)) != intent.ResultSHA256 {
 		return nil, ErrInvalid
 	}
-	applied, err := memoryVersionApplied(root, current, intent.ResultSHA256)
-	if err != nil {
-		return nil, err
-	}
-	if applied {
-		return s.finishOperation(projectID, op)
-	}
-	if hashText(current) != intent.PreviousSHA256 {
-		return nil, ErrConflict
-	}
-	if err := atomicFile(root, "memory/history/"+intent.PreviousSHA256+".md", current); err != nil {
-		return nil, err
-	}
-	if err := atomicFile(root, "memory/team.md", []byte(intent.Result)); err != nil {
-		return nil, err
-	}
-	return s.finishOperation(projectID, op)
+	return s.applyMemoryOperation(root, projectID, op, current, intent.PreviousSHA256, intent.ResultSHA256, []byte(intent.Result))
 }

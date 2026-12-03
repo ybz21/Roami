@@ -1,6 +1,9 @@
 package okr
 
 import (
+	"log"
+	"slices"
+	"strings"
 	"time"
 )
 
@@ -29,6 +32,24 @@ type Overview struct {
 }
 
 func overview(w Workspace) Overview {
+	type capturedObservation struct {
+		Observation
+		captured time.Time
+	}
+	observations := make([]capturedObservation, 0, len(w.Observations))
+	for _, observation := range w.Observations {
+		captured, _ := time.Parse(time.RFC3339Nano, observation.CapturedAt)
+		observations = append(observations, capturedObservation{observation, captured})
+	}
+	slices.SortStableFunc(observations, func(a, b capturedObservation) int {
+		if byDate := strings.Compare(a.Date, b.Date); byDate != 0 {
+			return byDate
+		}
+		if byCapture := a.captured.Compare(b.captured); byCapture != 0 {
+			return byCapture
+		}
+		return strings.Compare(a.ID, b.ID)
+	})
 	result := Overview{ProjectID: w.ProjectID, Swarm: w.Swarm, Objective: w.Objective, StartDate: w.StartDate, EndDate: w.EndDate, UpdatedAt: w.UpdatedAt, Revision: w.Revision, KeyResults: []ResultOverview{}}
 	for _, kr := range w.KeyResults {
 		r := ResultOverview{KeyResult: kr}
@@ -42,16 +63,14 @@ func overview(w Workspace) Overview {
 				key = "manual:" + m.ID
 			}
 			days := map[string]float64{}
-			for _, o := range w.Observations {
+			for _, o := range observations {
 				if key == "" || o.MetricID != m.ID || o.Source != m.Source || o.SourceKey != key || o.Date < w.StartDate || o.Date > kr.DueDate || !finite(o.Value) {
 					continue
 				}
-				if r.Baseline == nil || o.Date < r.Baseline.Date {
+				if r.Baseline == nil {
 					r.Baseline = &EvidencePoint{Date: o.Date, Value: o.Value}
 				}
-				if r.Latest == nil || o.Date >= r.Latest.Date {
-					r.Latest = &EvidencePoint{Date: o.Date, Value: o.Value}
-				}
+				r.Latest = &EvidencePoint{Date: o.Date, Value: o.Value}
 				days[o.Date] = o.Value
 			}
 			if r.Latest != nil {
@@ -69,9 +88,12 @@ func overview(w Workspace) Overview {
 
 // Overviews reads only saved objectives; browsing projects never creates a workspace.
 func (s *Store) Overviews() ([]Overview, error) {
-	workspaces, err := s.workspaces()
+	workspaces, failures, err := s.workspaces()
 	if err != nil {
 		return nil, err
+	}
+	for _, failure := range failures {
+		log.Printf("project OKR overview: %v", failure)
 	}
 	result := []Overview{}
 	for _, w := range workspaces {

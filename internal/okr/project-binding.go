@@ -18,7 +18,7 @@ func (s *Store) ConfigReadOnly(projectID string) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	root, err := s.openBundle(projectID, false)
+	root, err := s.openBundle(projectID)
 	if err == nil {
 		defer root.Close()
 		snapshot, snapshotErr := loadSnapshot(root)
