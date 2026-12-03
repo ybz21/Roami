@@ -1,3 +1,4 @@
+import json
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -112,3 +113,29 @@ async def test_replayed_old_date_or_future_date_cannot_become_today(delegated_te
     assert not await runtime.db.call(
         lambda db: row(db, "SELECT id FROM jobs WHERE kind='swarm.goal.daily'")
     )
+
+
+async def test_schedule_verification_requires_matching_durable_wake(delegated_team):
+    from roami_okr.readiness import ProjectReadiness
+
+    runtime, service, team, _, _, binding, spec = delegated_team
+    goal = await service.enable("alice", team["id"], spec, binding=binding)
+    body = payload(team, goal)
+    first = (await request(runtime, team, body)).json()["data"]
+    cid = body["conversationId"]
+
+    def check(db):
+        scope, _ = ProjectReadiness.scope(db, "alice", cid)
+        wake = row(db, "SELECT payload_json FROM jobs WHERE id=?", (first["jobId"],))
+        accepted_at = json.loads(wake["payload_json"])["acceptedMs"] // 1000
+        assert ProjectReadiness.match_wake(
+            db, "alice", scope, first["jobId"], first["dailySlot"], accepted_at
+        )
+        assert not ProjectReadiness.match_wake(
+            db, "alice", scope, first["jobId"], first["dailySlot"], accepted_at - 86400
+        )
+        assert not ProjectReadiness.match_wake(
+            db, "alice", scope, "missing-job", first["dailySlot"], accepted_at
+        )
+
+    await runtime.db.call(check)

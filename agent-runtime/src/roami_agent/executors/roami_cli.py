@@ -53,6 +53,13 @@ SESSION_REJECTIONS = {
     "SESSION_RECOVERY_ALREADY_CLAIMED",
     "SESSION_RECOVERY_TARGET_OBSERVATION_FAILED",
     "SESSION_RECOVERY_HOOKS_UNAVAILABLE",
+    "SESSION_RECOVERY_UNCONFIRMED",
+    "SESSION_RECOVERY_UNAVAILABLE",
+    "SESSION_RECOVERY_CLASSIFIER_REQUIRED",
+    "SESSION_RECOVERY_GATEWAY_PROFILE_REQUIRED",
+    "SESSION_RECOVERY_GATEWAY_UNAVAILABLE",
+    "SESSION_RECOVERY_MODEL_NOT_AVAILABLE",
+    "SESSION_MODEL_SELECTION_PENDING",
     "TASK_SESSION_CLOSED",
     "TASK_SESSION_CLOSING",
 } | NATIVE_ADMISSION_DEFERRED
@@ -78,6 +85,7 @@ class CodingExecutor:
         self.capabilities = None
         self.catalog = None
         self.project_workspace = None
+        self.check_reserved_provider = None
         self._reconciliation_retries = {}
         self._reconciliation_budget = 0
 
@@ -146,6 +154,14 @@ class CodingExecutor:
                 "SESSION_MODEL_SELECTION_UNCONFIRMED",
                 "SESSION_MODEL_SELECTION_PENDING",
                 "SESSION_BINDING_UNAVAILABLE",
+            }:
+                raise DomainError(response["stderr"].strip(), 409)
+            if sub == "prepared" and response["stderr"].strip() in {
+                "SESSION_PREPARATION_UNCONFIRMED",
+                "SESSION_BINDING_UNAVAILABLE",
+                "SESSION_LIFECYCLE_UNAVAILABLE",
+                "SESSION_MODEL_SELECTION_PENDING",
+                "SESSION_NOT_IDLE",
             }:
                 raise DomainError(response["stderr"].strip(), 409)
             if sub in {"launch", "close", "cleanup"} and response[
@@ -306,6 +322,12 @@ class CodingExecutor:
         except DomainError as exc:
             if exc.code != "SESSION_TARGET_NOT_FOUND" or not launch.get("sessionId"):
                 raise
+            if launch.get("preparedFrom"):
+                from roami_agent.dispatch.swarm_member_revival import revive_member
+
+                rebound = await revive_member(self, task, run, launch)
+                await prepared_authority(self.db, task, run, self.project_workspace)
+                return await self.command("launch", "--file", "-", spec=rebound)
             source = await self.recovery_source(task, run, launch["sessionId"])
             if not source:
                 raise

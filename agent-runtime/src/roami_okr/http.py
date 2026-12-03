@@ -18,6 +18,7 @@ PROJECT_STATUS_CAPABILITIES = {
     "okrMessageContext": True,
     "projectMainWake": True,
     "projectGoalDailyWake": True,
+    "projectReadinessPreflight": True,
 }
 
 
@@ -38,6 +39,10 @@ class WakeProject(Payload):
 def mount_project_conversations(app, runtime):
     mount_main_execution_routes(app, runtime)
     mount_daily_routes(app, runtime)
+
+    @app.post("/v1/conversations/{cid}/preflight")
+    async def preflight(cid: str, owner: Owner):
+        return {"data": await runtime.project_readiness.verify(owner, cid)}
 
     @app.post("/v1/conversations", status_code=201)
     async def create_conversation(body: CreateProjectConversation, owner: Owner):

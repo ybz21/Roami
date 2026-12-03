@@ -33,11 +33,13 @@ func (s Service) runPersistent(ctx context.Context, dir string, spec Spec) error
 	ac := spawn.DefaultAgentConfig(receipt.Workspace.Directory)
 	ac.Kind, ac.Interactive, ac.Model, ac.Permission = spec.Executor, true, spec.Model, spec.Permission
 	var recoveryModel string
+	routeSpec := spec
 	if spec.ResumeFrom != "" {
 		source, problem := s.recheckProviderRecovery(ctx, dir, spec)
 		if problem != nil {
 			return s.failPersistent(dir, problem)
 		}
+		routeSpec = recoveryRoutes(spec, source)
 		ac.Model, ac.Permission = source.Lifecycle.Model, source.Lifecycle.Permission
 		ac.SessionUUID = spec.ResumeProvider
 		binding.ProviderID = spec.ResumeProvider
@@ -47,7 +49,7 @@ func (s Service) runPersistent(ctx context.Context, dir string, spec Spec) error
 		if err := restoreProviderHome(spec.Executor, binding); err != nil {
 			return s.failPersistent(dir, err)
 		}
-		if spec.Model != "" && spec.ClassifierModel == "" {
+		if spec.Executor == "claude" && routeSpec.Model != "" && routeSpec.ClassifierModel == "" {
 			routes, err := s.claude().RecoveryModel(ctx, spec.Model, binding)
 			if err != nil {
 				return s.failPersistent(dir, err)
@@ -62,7 +64,7 @@ func (s Service) runPersistent(ctx context.Context, dir string, spec Spec) error
 		if spec.ResumeFrom == "" {
 			profile.ProviderHome = providerHome("claude")
 		}
-		routes, err := s.claude().LaunchRoutes(ctx, spec, profile)
+		routes, err := s.claude().LaunchRoutes(ctx, routeSpec, profile)
 		if err != nil {
 			return s.failPersistent(dir, err)
 		}

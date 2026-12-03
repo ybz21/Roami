@@ -37,6 +37,7 @@ from roami_agent.dispatch.resource_controls import ResourceControls
 from roami_agent.dispatch.resource_leases import ResourceLeases
 from roami_agent.dispatch.routing import TaskRouter
 from roami_agent.dispatch.runner import TaskDispatcher
+from roami_agent.dispatch.scheduled_health import scheduled_turn_outcome
 from roami_agent.dispatch.scheduler import Scheduler
 from roami_agent.dispatch.supervision import failure_delay
 from roami_agent.dispatch.swarm_goal_continuation import GoalContinuation
@@ -163,6 +164,7 @@ class Runtime:
             self.memory.daily,
             artifacts=self.artifacts,
             timeout_seconds=lambda: self.settings.route("worker").timeout_seconds,
+            fallback_models=lambda: (self.worker_model, self.model),
         )
         self.notifications = Notifications(database)
         self.notification_policy = NotificationPolicy(
@@ -306,7 +308,11 @@ class Runtime:
 
         # A project adapter must install its policy before claiming reserved turns.
         self.mailbox = TurnMailbox(database, hold_turn=project_conversation_reserved)
-        self.journal = TurnJournal(database, render_delivery=render_completion_delivery)
+        self.journal = TurnJournal(
+            database,
+            render_delivery=render_completion_delivery,
+            scheduled_outcome=scheduled_turn_outcome,
+        )
         self.gateway = ToolGateway(database, self.tools, self.wakeup)
         self.cli_commands = CLICommands(database, self.tools, self.journal)
         self.manifests = PromptManifests(database)

@@ -63,7 +63,7 @@ func mountAgentRuntime(g *gin.RouterGroup, cfg Config) {
 		{"GET", "/agent/improvement/pipeline/runs/:run_id/artifacts/:artifact_id"},
 		{"POST", "/agent/improvement/pipeline/runs/:run_id/resume"}, {"POST", "/agent/improvement/pipeline/runs/:run_id/publish"},
 		{"POST", "/agent/improvement/research/:action_id/resume"},
-		{"GET", "/agent/conversations/:cid/identity"}, {"GET", "/agent/conversations/:cid/debug"}, {"GET", "/agent/conversations/:cid/debug/trace"},
+		{"GET", "/agent/conversations/:cid/identity"}, {"POST", "/agent/conversations/:cid/preflight"}, {"GET", "/agent/conversations/:cid/debug"}, {"GET", "/agent/conversations/:cid/debug/trace"},
 		{"GET", "/agent/conversations/:cid/execution"}, {"PUT", "/agent/conversations/:cid/execution"},
 		{"POST", "/agent/conversations/:cid/execution/model"}, {"PUT", "/agent/conversations/:cid/execution/review-model"}, {"POST", "/agent/conversations/:cid/execution/retry-daily"},
 		{"DELETE", "/agent/attachments/:attachment"},

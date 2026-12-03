@@ -26,15 +26,17 @@ type ProjectOperationReceipt struct {
 }
 
 type memoryAppendIntent struct {
+	ArchiveMonth   string `json:"archiveMonth,omitempty"`
 	Content        string `json:"content"`
 	PreviousSHA256 string `json:"previousSha256"`
 	ResultSHA256   string `json:"resultSha256"`
 }
 
 type memoryEditIntent struct {
-	Result         string `json:"result"`
-	PreviousSHA256 string `json:"previousSha256"`
-	ResultSHA256   string `json:"resultSha256"`
+	Archive        *memoryRoll `json:"archive,omitempty"`
+	Result         string      `json:"result"`
+	PreviousSHA256 string      `json:"previousSha256"`
+	ResultSHA256   string      `json:"resultSha256"`
 }
 
 type projectOperationIntent struct {

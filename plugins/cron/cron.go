@@ -10,6 +10,7 @@
 package cron
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -395,6 +396,7 @@ func fireJob(ctx *sdk.Ctx, j *Job, trigger string) (any, error) {
 	case "agent":
 		res, err = fireAgent(ctx, j)
 	case "exec":
+		rec.CommandSHA256 = fmt.Sprintf("%x", sha256.Sum256([]byte(j.Command)))
 		res, err = fireExec(ctx, j)
 	default:
 		err = fmt.Errorf("未知动作 %q", j.Action)

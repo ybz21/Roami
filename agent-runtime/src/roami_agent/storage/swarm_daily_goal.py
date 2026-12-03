@@ -42,18 +42,21 @@ def queue(db, owner, swarm_id, delegation_id, *, timezone, slot, clock=None, exp
     key = KIND + ":" + hashlib.sha256(encoded(marker).encode()).hexdigest()
     existing = row(db, "SELECT id,payload_json FROM jobs WHERE dedupe_key=?", (key,))
     if existing:
-        return {"jobId": existing["id"], **json.loads(existing["payload_json"])}
+        saved = json.loads(existing["payload_json"])
+        saved.pop("acceptedMs", None)
+        return {"jobId": existing["id"], **saved}
     payload = {"swarmId": swarm_id, "ownerId": owner, "dailySlot": marker}
     job_id = identity()
+    stamp = now_ms()
     db.execute(
         "INSERT INTO jobs(id,kind,aggregate_id,dedupe_key,payload_json,state,available_ms) "
         "VALUES(?,?,?,?,?,'queued',?)",
-        (job_id, KIND, swarm_id, key, encoded(payload), now_ms()),
+        (job_id, KIND, swarm_id, key, encoded(payload | {"acceptedMs": stamp}), stamp),
     )
     return {"jobId": job_id, **payload}
 
 
-def advance(db, job_id, *, clock=None):
+def advance(db, job_id, *, clock=None, on_failure=None):
     job = row(db, "SELECT * FROM jobs WHERE id=? AND kind=?", (job_id, KIND))
     if not job or job["state"] not in {"queued", "running", "done"}:
         raise DomainError("SWARM_DAILY_NOT_CURRENT", 409)
@@ -96,6 +99,8 @@ def advance(db, job_id, *, clock=None):
         batch = enqueue(db, payload["ownerId"], payload["swarmId"], daily_slot=marker)
     except DomainError as exc:
         if exc.code not in {"MAIN_BUSY", "MAIN_WAITING_USER", "SWARM_COORDINATION_PAUSED"}:
+            if on_failure:
+                on_failure(db, job_id, payload, exc.code)
             return finish(skipped=exc.code)
         db.execute(
             "UPDATE jobs SET state='queued',available_ms=? WHERE id=?", (now_ms() + 1000, job_id)

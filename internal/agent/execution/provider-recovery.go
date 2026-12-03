@@ -83,12 +83,16 @@ func (s Service) restoreProviderSession(ctx context.Context, dir string, spec Sp
 	if err != nil {
 		return Status{}, err
 	}
-	if spec.ClassifierModel != "" {
-		if _, err = s.claude().LaunchRoutes(ctx, spec, *source.Receipt.Binding); err != nil {
+	if spec.RestoreBinding {
+		spec.AllowMetered = source.Spec.AllowMetered
+	}
+	routes := recoveryRoutes(spec, source)
+	if routes.ClassifierModel != "" {
+		if _, err = s.claude().LaunchRoutes(ctx, routes, *source.Receipt.Binding); err != nil {
 			return Status{}, err
 		}
-	} else if spec.Model != "" {
-		if _, err = s.claude().RecoveryGateway(ctx, spec.Model); err != nil {
+	} else if routes.Executor == "claude" && routes.Model != "" {
+		if _, err = s.claude().RecoveryGateway(ctx, routes.Model); err != nil {
 			return Status{}, err
 		}
 	}
@@ -133,6 +137,15 @@ func (s Service) restoreProviderSession(ctx context.Context, dir string, spec Sp
 		return Status{}, err
 	}
 	return s.startExecutionSession(ctx, dir, spec, receipt)
+}
+
+func recoveryRoutes(spec Spec, source providerRecoverySource) Spec {
+	if spec.RestoreBinding {
+		if spec.ClassifierModel == "" && spec.Model == source.Lifecycle.Model {
+			spec.Model = ""
+		}
+	}
+	return spec
 }
 
 func (s Service) availableRecoveryClaim(path string, spec Spec) (*Spec, error) {
@@ -201,8 +214,8 @@ func (s Service) providerRecoveryTerminalSource(source providerRecoverySource) (
 		return source, nil
 	}
 	changed := fmt.Errorf("SESSION_RECOVERY_SOURCE_CHANGED")
-	if source.Spec.Executor != "claude" || source.Receipt.Binding == nil || source.Receipt.Workspace == nil ||
-		!record.PreparedModelOrigin(source.Spec, source.Receipt) || state.CompletedKey == "" || state.ProviderConflict != nil {
+	if source.Receipt.Binding == nil || source.Receipt.Workspace == nil ||
+		!record.PreparedModelOrigin(source.Spec, source.Receipt) || state.CompletedKey == "" {
 		return providerRecoverySource{}, changed
 	}
 	dir, err := s.directory(source.Spec.Key)
@@ -234,8 +247,12 @@ func (s Service) providerRecoveryTerminalSource(source providerRecoverySource) (
 // The caller holds the original lifecycle lock until it records the recovery claim.
 func (s Service) providerRecovery(ctx context.Context, spec Spec, source providerRecoverySource) (Workspace, error) {
 	prior, receipt, state := source.Spec, source.Receipt, source.Lifecycle
-	if spec.ClassifierModel != "" && state.ModelSelection != nil {
+	if state.ModelSelection != nil {
 		return Workspace{}, fmt.Errorf("SESSION_MODEL_SELECTION_PENDING")
+	}
+	if spec.RestoreBinding && (spec.Model != state.ConfiguredModel() || spec.ClassifierModel != state.ClassifierModel) ||
+		spec.Executor == "codex" && spec.Model != "" && spec.Model != state.ConfiguredModel() {
+		return Workspace{}, fmt.Errorf("SESSION_RECOVERY_BINDING_CONFLICT")
 	}
 	if state.ClassifierModel != "" && spec.ClassifierModel == "" {
 		return Workspace{}, fmt.Errorf("SESSION_RECOVERY_CLASSIFIER_REQUIRED")
@@ -249,7 +266,7 @@ func (s Service) providerRecovery(ctx context.Context, spec Spec, source provide
 	}
 	prior, receipt = terminal.Spec, terminal.Receipt
 	binding := *receipt.Binding
-	if !reflect.DeepEqual(state.Binding, binding) || state.Workspace == nil || *state.Workspace != *receipt.Workspace || state.Executor != spec.Executor || state.InitialLaunch || state.Structured || state.LaunchKey != "" || state.TurnID == "" || len(state.Tools) != 0 || (state.State != "idle" && !(state.State == "unknown" && state.EndedIdle && state.UnknownReason == "SESSION_INTERRUPTED")) {
+	if !reflect.DeepEqual(state.Binding, binding) || state.Workspace == nil || *state.Workspace != *receipt.Workspace || state.Executor != spec.Executor || state.InitialLaunch || state.Structured || state.ProviderConflict != nil || state.LaunchKey != "" || state.TurnID == "" || len(state.Tools) != 0 || !(state.State == "idle" && state.UnknownReason == "" || state.State == "unknown" && state.EndedIdle && state.UnknownReason == "SESSION_INTERRUPTED") {
 		return Workspace{}, fmt.Errorf("SESSION_RECOVERY_SOURCE_CHANGED")
 	}
 	dir, err := s.directory(prior.Key)

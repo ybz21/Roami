@@ -57,7 +57,7 @@ func (s Service) Launch(ctx context.Context, spec Spec) (Status, error) {
 	if spec.SessionID != "" {
 		return s.continueSession(ctx, spec)
 	}
-	if spec.ResumeFrom != "" || spec.ResumeProvider != "" || spec.PreparedFrom != "" {
+	if spec.ResumeFrom != "" || spec.ResumeProvider != "" || spec.PreparedFrom != "" || spec.RestoreBinding {
 		return Status{}, fmt.Errorf("INVALID_SESSION_EXECUTION_SPEC")
 	}
 	dir, err := s.directory(spec.Key)

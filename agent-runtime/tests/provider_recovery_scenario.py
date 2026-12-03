@@ -8,13 +8,23 @@ import sqlite3
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
+
+from test_runtime import ConversationModel, until
 
 from roami_agent.conversation.transcript import Conversations
 from roami_agent.dispatch.runner import TaskDispatcher
+from roami_agent.dispatch.swarm_delegations import SwarmDelegations
+from roami_agent.dispatch.swarm_provider_generations import bind_prepared_member
 from roami_agent.dispatch.tasks import Tasks
 from roami_agent.executors.roami_cli import CodingExecutor
+from roami_agent.protocol.serialization import encoded
 from roami_agent.server.configuration import Settings
-from roami_agent.storage.database import Database, row
+from roami_agent.storage.database import Database, row, rows
+from roami_agent.storage.swarm_daily_goal import queue
+from roami_okr.main import open_main
+from roami_okr.main_execution import main_binding
+from roami_okr.runtime import Runtime
 
 
 async def main():
@@ -201,10 +211,269 @@ async def main():
                     "replayDidNotExecute": True,
                 }
             )
+        await restore_scheduled_team(database, executor, root)
         print(json.dumps(results), flush=True)
         print("provider recovery scenario passed", flush=True)
     finally:
         await database.close()
+
+
+async def restore_scheduled_team(database, executor, root):
+    runtime = Runtime(database, ConversationModel(), executor=executor)
+    runtime.settings.workers = 0
+    runtime.memory_jobs.model = SimpleNamespace(model="")
+    runtime.memory_jobs.fallback_models = tuple
+    owner = "team-owner"
+
+    async def prepare(role, kind):
+        workdir = root / f"team-{role}"
+        workdir.mkdir()
+        await executor.command(
+            "launch",
+            "--file",
+            "-",
+            spec={
+                "key": role,
+                "executor": kind,
+                "directory": str(workdir),
+                "persistent": True,
+                "model": "fixture-model",
+                "permission": "auto",
+                "prompt": "Prepare fixture",
+            },
+        )
+        async with asyncio.timeout(20):
+            while not (await executor.command("status", "--key", role)).get("result"):
+                await asyncio.sleep(0.1)
+        proof = await executor.command("prepared", "--key", role)
+        return workdir, proof
+
+    async def kill(session):
+        await asyncio.to_thread(
+            subprocess.run,
+            [executor.settings.cli_bin, "session", "kill", session, "--yes"],
+            check=True,
+            capture_output=True,
+        )
+
+    try:
+        main_dir, main_proof = await prepare("main-original", "codex")
+        member_dir, member_proof = await prepare("member-original", "claude")
+        main = await open_main(runtime.conversations, owner, "team-project")
+        cid = main["id"]
+        literal = "Continue the established work each day and retain the team's original state."
+        accepted = await runtime.conversations.accept(owner, cid, "team-goal-source", literal)
+        source_job = await database.call(
+            lambda db: row(
+                db,
+                "SELECT * FROM jobs WHERE kind='turn.run' AND aggregate_id=?",
+                (accepted["turnId"],),
+            )
+        )
+        source_turn = await runtime.mailbox.claim(source_job)
+        binding = {"conversation": cid, "turnId": source_turn["id"]}
+        team = await runtime.swarms.create(
+            owner,
+            {
+                "name": "Provider recovery team",
+                "goal": literal,
+                "mainConversationId": cid,
+                "target": {"kind": "project", "projectId": "team-project"},
+                "commandKey": "create",
+            },
+            binding=binding,
+        )
+        await runtime.swarms.register_members(
+            owner,
+            team["id"],
+            {
+                "commandKey": "register",
+                "expectedRevision": 1,
+                "members": [
+                    {
+                        "name": "Research",
+                        "executor": "claude",
+                        "model": "fixture-model",
+                        "duty": "Research facts",
+                    }
+                ],
+            },
+        )
+        member = (await runtime.swarms.snapshot(owner, team["id"], include_memory=False))[
+            "members"
+        ][0]
+        goal = await SwarmDelegations(database).enable(
+            owner,
+            team["id"],
+            {
+                "commandKey": "goal",
+                "expectedDelegationRevision": 0,
+                "sourceQuote": literal,
+                "memberIds": [member["id"]],
+            },
+            binding=binding,
+        )
+
+        def bind_initial(db):
+            proof = main_proof["sessionBinding"]
+            db.execute(
+                "INSERT INTO project_okr_main_providers VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    owner,
+                    "team-project",
+                    cid,
+                    1,
+                    "codex",
+                    "fixture-model",
+                    "main-original",
+                    main_proof["sessionId"],
+                    proof["providerConversationId"],
+                    encoded(proof),
+                    1,
+                ),
+            )
+            team_row = row(db, "SELECT * FROM swarm_groups WHERE id=?", (team["id"],))
+            db.execute(
+                "UPDATE swarm_members SET model=? WHERE id=?", ("fixture-model", member["id"])
+            )
+            bind_prepared_member(db, team_row, member, 1, member_proof)
+
+        await database.call(bind_initial, write=True)
+        started = await runtime.journal.start(source_turn)
+        await runtime.journal.finish(
+            source_turn, started, "Goal recorded", [], None, 1, final=True, completion=None
+        )
+        await database.call(
+            lambda db: db.execute("UPDATE jobs SET state='done' WHERE id=?", (source_job["id"],)),
+            write=True,
+        )
+        await kill(main_proof["sessionId"])
+        await runtime.start()
+
+        async def wake(slot, expected):
+            job = await database.call(
+                lambda db: queue(
+                    db, owner, team["id"], goal["delegationId"], timezone="UTC", slot=slot
+                ),
+                write=True,
+            )
+            runtime.wakeup.set()
+
+            def finished(db):
+                return row(
+                    db,
+                    "SELECT t.id,t.state FROM jobs j JOIN turns t ON t.id=json_extract(j.payload_json,'$.turnId') "
+                    "WHERE j.id=? AND t.state IN ('completed','failed','interrupted')",
+                    (job["jobId"],),
+                )
+
+            await until(database, finished, timeout=35)
+            turn = await database.call(finished)
+            if turn["state"] != expected:
+                trace = await database.call(
+                    lambda db: rows(
+                        db,
+                        "SELECT kind,payload_json FROM events WHERE turn_id=? ORDER BY id",
+                        (turn["id"],),
+                    )
+                )
+                raise AssertionError((turn, trace))
+            return turn["id"]
+
+        done = await wake("morning", "completed")
+        recovered = await database.call(lambda db: main_binding(db, owner, cid))
+        assert recovered["generation"] == 2
+        assert recovered["provider_id"] == main_proof["sessionBinding"]["providerConversationId"]
+        assert recovered["session_id"] != main_proof["sessionId"]
+        assert (main_dir / "turn-count.txt").read_text() == "3"
+        assert (await runtime.conversations.messages(owner, cid))["messages"][-1]["content"][
+            "text"
+        ].endswith("turn 3")
+
+        async def memory(*args):
+            return {"content": "Source memory"}
+
+        runtime.swarms.memory_read = memory
+        revision = (await runtime.swarms.snapshot(owner, team["id"], include_memory=False))[
+            "revision"
+        ]
+        await runtime.swarms.plan(
+            owner,
+            team["id"],
+            {
+                "commandKey": "member-work",
+                "expectedRevision": revision,
+                "items": [
+                    {
+                        "memberId": member["id"],
+                        "member": "Research",
+                        "executor": "claude",
+                        "title": "Review evidence",
+                        "goal": "Read the original facts",
+                        "acceptance": "Report evidence",
+                    }
+                ],
+            },
+        )
+        await kill(member_proof["sessionId"])
+        runtime.settings.workers = 1
+        runtime.wakeup.set()
+
+        def member_turn(db):
+            return row(
+                db,
+                "SELECT a.*,p.generation,p.provider_id AS bound_provider FROM task_attempts a "
+                "JOIN swarm_work_items w ON w.task_id=a.task_id "
+                "JOIN swarm_member_provider_generations p ON p.session_id=a.session_id WHERE w.swarm_id=?",
+                (team["id"],),
+            )
+
+        await until(database, member_turn, timeout=30)
+        member_run = await database.call(member_turn)
+        assert member_run["generation"] == 2
+        assert (
+            member_run["bound_provider"] == member_proof["sessionBinding"]["providerConversationId"]
+        )
+        async with asyncio.timeout(20):
+            while (member_dir / "last-completed.txt").read_text() != "3":
+                await asyncio.sleep(0.1)
+        runtime.settings.workers = 0
+        await kill(recovered["session_id"])
+
+        def external_fence(db):
+            message = row(
+                db, "SELECT id FROM messages WHERE turn_id=? AND role='assistant'", (done,)
+            )
+            db.execute(
+                "INSERT INTO tool_calls(id,turn_id,assistant_message_id,tool_name,arguments_json,effect,state,idempotency_key,created_ms,updated_ms) "
+                "VALUES('unresolved-external',?,?,'external_action','{}','write','unknown','unresolved-external',1,1)",
+                (done, message["id"]),
+            )
+
+        await database.call(external_fence, write=True)
+        await wake("afternoon", "failed")
+        await wake("evening", "failed")
+        assert await database.call(lambda db: main_binding(db, owner, cid)) == recovered
+        assert (main_dir / "turn-count.txt").read_text() == "3"
+        failures = await database.call(
+            lambda db: rows(
+                db,
+                "SELECT source,priority FROM (SELECT json_extract(payload_json,'$.source') AS source,"
+                "json_extract(payload_json,'$.priority') AS priority FROM events WHERE conversation_id=?) "
+                "WHERE source IN ('native_session_recovery','background_health') ORDER BY source",
+                (cid,),
+            )
+        )
+        assert failures == [
+            {"source": "background_health", "priority": "attention"},
+            {"source": "native_session_recovery", "priority": "attention"},
+        ], failures
+        print(
+            "scheduled Main and member recovered in native roami-term; unresolved external action stayed fenced",
+            flush=True,
+        )
+    finally:
+        await runtime.close()
 
 
 if __name__ == "__main__":

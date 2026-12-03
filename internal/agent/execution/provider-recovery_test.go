@@ -154,9 +154,11 @@ func TestProviderRecoveryThroughRealPythonAndGoCLI(t *testing.T) {
 	})
 	command := exec.Command(launcher, instance, "uv", "run", "--frozen", "--directory", filepath.Join(repository, "agent-runtime"), "python", "tests/provider_recovery_scenario.py", binary, instance)
 	command.Dir = repository
-	if output, err := command.CombinedOutput(); err != nil || !strings.Contains(string(output), "provider recovery scenario passed") {
+	output, err := command.CombinedOutput()
+	if err != nil || !strings.Contains(string(output), "provider recovery scenario passed") {
 		t.Fatalf("recovery: %v\n%s", err, output)
 	}
+	t.Log("provider recovery scenario passed, including scheduled Main and member revival and the external execution fence")
 }
 
 func TestResumedCodexCannotAdoptAnotherProviderFromInitialInput(t *testing.T) {

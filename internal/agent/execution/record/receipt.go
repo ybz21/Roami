@@ -11,6 +11,7 @@ type Spec struct {
 	SessionID           string `json:"sessionId,omitempty"`
 	PreparedFrom        string `json:"preparedFrom,omitempty"`
 	ResumeFrom          string `json:"resumeFrom,omitempty"`
+	RestoreBinding      bool   `json:"restoreBinding,omitempty"`
 	ResumeProvider      string `json:"resumeProviderId,omitempty"`
 	Base                string `json:"base,omitempty"`
 	Remote              string `json:"remote,omitempty"`

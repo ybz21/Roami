@@ -544,3 +544,54 @@ async def test_startup_reconciles_only_equivalent_legacy_promotions(store, diffe
         assert (await runtime.memory.catalog.list("alice", kind="preference"))["total"] == 1
         await runtime.memory.delete("alice", local["id"])
         assert not await runtime.memory.search("alice", "codex")
+
+
+class RejectedMemoryRoute:
+    model = "existing-main"
+
+    async def stream(self, messages, tools):
+        if messages:
+            raise DomainError("MODEL_HTTP_403", 502)
+        yield
+
+
+async def test_memory_extraction_uses_current_worker_after_stale_route_and_alerts_once(store):
+    runtime = Runtime(
+        store,
+        ConversationModel(),
+        worker_model=DirectPreferenceModel(),
+        memory_model=RejectedMemoryRoute(),
+    )
+    await runtime.start()
+    try:
+        conversation = await runtime.conversations.create("alice")
+        for index in range(2):
+            turn = await runtime.chat.submit(
+                "alice", conversation["id"], f"route-fallback-{index}", "以后优先用 Codex 创建任务"
+            )
+
+            def extraction(db, turn_id=turn["turnId"]):
+                return row(
+                    db,
+                    "SELECT j.payload_json FROM jobs j JOIN events e ON e.id=j.aggregate_id "
+                    "WHERE j.kind='memory.extract' AND j.state='done' AND e.turn_id=?",
+                    (turn_id,),
+                )
+
+            await until(store, extraction)
+            result = json.loads((await store.call(extraction))["payload_json"])
+            assert result["model"] == DirectPreferenceModel.model
+            assert result["fallbackFromError"] == "MODEL_HTTP_403"
+
+        notices = await store.call(
+            lambda db: rows(
+                db,
+                "SELECT payload_json FROM events WHERE conversation_id=? "
+                "AND json_extract(payload_json,'$.source')='background_health'",
+                (conversation["id"],),
+            )
+        )
+        assert len(notices) == 1
+        assert json.loads(notices[0]["payload_json"])["priority"] == "attention"
+    finally:
+        await runtime.close()

@@ -7,6 +7,7 @@ from functools import partial
 from roami_agent.app import Runtime as AgentRuntime
 from roami_agent.app import create_app as create_agent_app
 from roami_agent.dispatch.swarm_goal_schedule import GoalSchedule
+from roami_agent.executors.roami_cli import CodingExecutor
 from roami_agent.protocol.errors import DomainError
 from roami_agent.tools.swarm_goal_catalog import register_schedule_wait
 from roami_okr.authoring_skill import authoring_skill
@@ -30,6 +31,8 @@ from roami_okr.message_content import OKR_MESSAGE_CONTENT
 from roami_okr.native_main_capabilities import NativeMainCapabilities
 from roami_okr.native_workspace_queue import native_turn_binding, running_native_mains
 from roami_okr.project import confirmed_swarm_roster
+from roami_okr.readiness import JOB_KIND as PROJECT_READINESS_JOB
+from roami_okr.readiness import ProjectReadiness
 from roami_okr.swarm_memory import ProjectSwarmMemory
 from roami_okr.swarm_tools import register_swarm_project_tools
 from roami_okr.tools import register_project_okr_tools
@@ -65,9 +68,12 @@ class Runtime(AgentRuntime):
         self.swarms.check_reserved_provider = require_project_provider_available
         self.swarms.coordinator_sessions = project_main_session_ids
         self.swarms.scope_roster = partial(confirmed_swarm_roster, self.settings)
-        goal_schedule = GoalSchedule(
-            database, ProjectGoalSchedule(self.settings, self.targets, self.files, self.tools)
-        )
+        if isinstance(self.executor, CodingExecutor):
+            self.executor.check_reserved_provider = require_project_provider_available
+        project_schedule = ProjectGoalSchedule(self.settings, self.targets, self.files, self.tools)
+        goal_schedule = GoalSchedule(database, project_schedule)
+        self.project_readiness = ProjectReadiness(self, project_schedule)
+        self.scheduler.control_jobs[PROJECT_READINESS_JOB] = self.project_readiness.advance
         self.goal_continuation.schedule = goal_schedule
         register_schedule_wait(self.tools, goal_schedule)
         coordination = SwarmCoordinationPolicy(database, self.targets)

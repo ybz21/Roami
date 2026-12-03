@@ -13,6 +13,7 @@ from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import identity, now_ms
 from roami_agent.protocol.memory import MemoryProposals
 from roami_agent.protocol.serialization import encoded
+from roami_agent.replies.background_health import background_outcome
 from roami_agent.storage.database import event as record_event
 from roami_agent.storage.database import row, rows
 
@@ -37,10 +38,31 @@ EXTRACTION_PROMPT = (
 )
 
 
+REJECTED_ROUTES = {
+    "MODEL_HTTP_401",
+    "MODEL_HTTP_403",
+    "MODEL_HTTP_404",
+    "MODEL_HTTP_410",
+    "MODEL_GATEWAY_ROUTE_CHANGED",
+    "MODEL_ROUTE_NO_AVAILABLE_MEMBER",
+}
+
+
 class MemoryJobs:
-    def __init__(self, database, model, memory, daily, *, artifacts=None, timeout_seconds=20):
+    def __init__(
+        self,
+        database,
+        model,
+        memory,
+        daily,
+        *,
+        artifacts=None,
+        timeout_seconds=20,
+        fallback_models=lambda: (),
+    ):
         self.db, self.model, self.memory, self.daily = database, model, memory, daily
         self.artifacts = artifacts
+        self.fallback_models = fallback_models
         self.timeout_seconds = timeout_seconds
         self.cursor_key = "memory.scan:v1:" + daily.timezone
 
@@ -95,7 +117,12 @@ class MemoryJobs:
                             available,
                         ),
                     )
-                if event["kind"] in {"message.completed", "task.succeeded"} and self.model.model:
+                if (
+                    event["kind"] in {"message.completed", "task.succeeded"}
+                    and json.loads(event["payload_json"]).get("source")
+                    not in {"background_health", "native_session_recovery"}
+                    and any(model.model for model in (self.model, *self.fallback_models()))
+                ):
                     self._enqueue(db, "memory.extract", payload, "extract:v1:" + str(event["id"]))
                 cursor = event["id"]
             if not events:
@@ -201,6 +228,43 @@ class MemoryJobs:
         }
         return sources, scope
 
+    async def extract(self, evidence, observation):
+        messages = [
+            {"role": "system", "content": EXTRACTION_PROMPT},
+            {"role": "user", "content": encoded(evidence)},
+        ]
+        providers, failed = set(), None
+        for model in (self.model, *self.fallback_models()):
+            current = getattr(model, "current", model)
+            key = id(current)
+            if not current.model or key in providers:
+                continue
+            providers.add(key)
+            observation.update(model=current.model, usage=None)
+            try:
+                text = ""
+                timeout = (
+                    self.timeout_seconds()
+                    if callable(self.timeout_seconds)
+                    else self.timeout_seconds
+                )
+                async with asyncio.timeout(timeout or None):
+                    async for event in model.stream(messages, []):
+                        if event.kind == "text":
+                            text += event.value
+                            if len(text.encode()) > 24_000:
+                                raise DomainError("MEMORY_EXTRACTION_OUTPUT_LIMIT")
+                        elif event.kind == "usage":
+                            observation["usage"] = event.value
+                        elif event.kind == "tool":
+                            raise DomainError("MEMORY_EXTRACTION_INVALID")
+                return MemoryProposals.model_validate_json(text).memories, failed
+            except DomainError as exc:
+                if exc.code not in REJECTED_ROUTES:
+                    raise
+                failed = failed or exc
+        raise failed or DomainError("MEMORY_EXTRACTION_ROUTE_UNAVAILABLE")
+
     async def run(self, queued):
         def claim(db):
             job = row(db, "SELECT * FROM jobs WHERE id=? AND state='queued'", (queued["id"],))
@@ -216,7 +280,8 @@ class MemoryJobs:
         if not job:
             return
         payload = json.loads(job["payload_json"])
-        usage = None
+        route_error, scope = None, None
+        observation = {"model": self.model.model, "usage": None}
         try:
             if job["kind"] == "memory.daily":
                 await self.daily.refresh(payload["owner"], payload["dayKey"], payload["timezone"])
@@ -268,36 +333,14 @@ class MemoryJobs:
                 expected = {item["id"]: expected[item["id"]] for item in evidence}
                 if not evidence:
                     candidates = []
-                    usage = {
+                    observation["usage"] = {
                         "inputTokens": 0,
                         "outputTokens": 0,
                         "requestAttempts": 0,
                         "retryUsageKnown": True,
                     }
                 else:
-                    text = ""
-                    timeout = (
-                        self.timeout_seconds()
-                        if callable(self.timeout_seconds)
-                        else self.timeout_seconds
-                    )
-                    async with asyncio.timeout(timeout or None):
-                        async for event in self.model.stream(
-                            [
-                                {"role": "system", "content": EXTRACTION_PROMPT},
-                                {"role": "user", "content": encoded(evidence)},
-                            ],
-                            [],
-                        ):
-                            if event.kind == "text":
-                                text += event.value
-                                if len(text.encode()) > 24_000:
-                                    raise DomainError("MEMORY_EXTRACTION_OUTPUT_LIMIT")
-                            elif event.kind == "usage":
-                                usage = event.value
-                            elif event.kind == "tool":
-                                raise DomainError("MEMORY_EXTRACTION_INVALID")
-                    candidates = MemoryProposals.model_validate_json(text).memories
+                    candidates, route_error = await self.extract(evidence, observation)
                 if any(
                     any(source not in expected for source in candidate.sourceIds)
                     for candidate in candidates
@@ -341,15 +384,39 @@ class MemoryJobs:
                     (
                         encoded(
                             payload
+                            | observation
                             | {
-                                "model": self.model.model,
-                                "usage": usage,
+                                **({"fallbackFromError": route_error.code} if route_error else {}),
                                 "proposalCount": len(candidates) if candidates is not None else 0,
                             }
                         ),
                         job["id"],
                     ),
                 )
+                if scope is not None and evidence:
+                    background_outcome(
+                        db,
+                        payload["owner"],
+                        scope["conversation_id"],
+                        "memory.extract",
+                        "node",
+                        job["id"],
+                        None,
+                        message="",
+                    )
+                    background_outcome(
+                        db,
+                        payload["owner"],
+                        scope["conversation_id"],
+                        "memory.extract.route",
+                        "node",
+                        job["id"],
+                        route_error.code if route_error else None,
+                        threshold=1,
+                        message="记忆提取已切换到当前可用的模型路由（{code}）。请检查原路由配置。",
+                    )
+                elif job["kind"] == "memory.daily":
+                    self.daily_outcome(db, job, payload, None)
 
             await self.db.call(finish, write=True)
         except asyncio.CancelledError:
@@ -360,7 +427,7 @@ class MemoryJobs:
                 write=True,
             )
             raise
-        except (DomainError, ValueError, ValidationError, httpx.HTTPError, TimeoutError) as exc:
+        except (DomainError, ValueError, ValidationError, httpx.HTTPError, OSError) as exc:
             code = exc.code if isinstance(exc, DomainError) else "MEMORY_EXTRACTION_FAILED"
             terminal = (
                 code
@@ -377,18 +444,61 @@ class MemoryJobs:
                 or isinstance(exc, (ValueError, ValidationError))
                 or job["attempts"] >= 3
             )
-            await self.db.call(
-                lambda db: db.execute(
-                    "UPDATE jobs SET state=?,available_ms=?,payload_json=? WHERE id=? AND attempts=?",
+
+            def failed(db):
+                current = row(
+                    db,
+                    "SELECT payload_json,attempts FROM jobs WHERE id=? AND state='running'",
+                    (job["id"],),
+                )
+                if not current or current["attempts"] != job["attempts"]:
+                    return
+                if json.loads(current["payload_json"])["eventId"] != payload["eventId"]:
+                    db.execute("UPDATE jobs SET state='queued' WHERE id=?", (job["id"],))
+                    return
+                db.execute(
+                    "UPDATE jobs SET state=?,available_ms=?,payload_json=? WHERE id=?",
                     (
                         "failed" if terminal else "queued",
                         now_ms() + 1000 * 2 ** job["attempts"],
-                        encoded(
-                            payload | {"lastError": code, "model": self.model.model, "usage": usage}
-                        ),
+                        encoded(payload | observation | {"lastError": code}),
                         job["id"],
-                        job["attempts"],
                     ),
-                ),
-                write=True,
+                )
+                if terminal and code not in {"MEMORY_FORGOTTEN", "MEMORY_SOURCE_NOT_FOUND"}:
+                    if job["kind"] == "memory.daily":
+                        self.daily_outcome(db, job, payload, code)
+                    else:
+                        self.extraction_failed(db, job, payload, code)
+
+            await self.db.call(failed, write=True)
+
+    @staticmethod
+    def extraction_failed(db, job, payload, code):
+        trigger = row(db, "SELECT conversation_id FROM events WHERE id=?", (payload["eventId"],))
+        if trigger:
+            background_outcome(
+                db,
+                payload["owner"],
+                trigger["conversation_id"],
+                job["kind"],
+                "node",
+                job["id"],
+                code,
+                message="后台记忆提取连续失败两次（{code}）。请检查模型路由与最近一次运行记录。",
+            )
+
+    @staticmethod
+    def daily_outcome(db, job, payload, code):
+        trigger = row(db, "SELECT conversation_id FROM events WHERE id=?", (payload["eventId"],))
+        if trigger:
+            background_outcome(
+                db,
+                payload["owner"],
+                trigger["conversation_id"],
+                job["kind"],
+                payload["timezone"],
+                job["id"],
+                code,
+                message="后台记忆整理连续失败两次（{code}）。请检查最近一次运行记录。",
             )
