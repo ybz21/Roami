@@ -12,8 +12,8 @@
 ## 执行契约
 
 - [Agent 注册](../../../internal/agent/gemini.go)提供 npm 包、启动参数和完整 UUID 恢复命令。经 Roami 启动器创建的交互会话分配 UUID，传入 `--session-id`。直接从 Web 终端启动时，可用 Gemini 自带的 `/resume` 查看历史。
-- [受管执行](../../../internal/agentexecution/structured-process.go)通过标准输入传任务，通过 `stream-json` 读取 Gemini 的结果。首轮从 `init` 获取 UUID，后续只用绑定的 UUID 调用 `--resume`。只有收到成功结束事件、工具调用已收尾、模型有最终答复且进程成功退出，才记录成功。
-- [连接测试](../../../backend/api/agent-verification.go)在临时空目录中运行，账户和模型仍使用 Gemini CLI 的本机配置。
+- [受管执行](../../../internal/agent/execution/structured-process.go)通过标准输入传任务，通过 `stream-json` 读取 Gemini 的结果。首轮从 `init` 获取 UUID，后续只用绑定的 UUID 调用 `--resume`。只有收到成功结束事件、工具调用已收尾、模型有最终答复且进程成功退出，才记录成功。
+- [连接测试](../../../internal/api/agent-verification.go)在临时空目录中运行，账户和模型仍使用 Gemini CLI 的本机配置。
 
 ## 验收
 
