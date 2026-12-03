@@ -1,7 +1,6 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { Button, Spin } from 'antd'
-import { renderAsync } from 'docx-preview'
-import * as XLSX from 'xlsx-js-style'
+import type { CellObject } from 'xlsx-js-style'
 import { useI18n } from '../../i18n'
 
 interface CommonProps {
@@ -26,9 +25,13 @@ export function DocxFilePreview({ src, name, downloadUrl }: CommonProps) {
 
     async function load() {
       try {
-        const res = await fetch(src)
-        if (!res.ok) throw new Error(`HTTP ${res.status}`)
-        const blob = await res.blob()
+        const [{ renderAsync }, blob] = await Promise.all([
+          import('docx-preview'),
+          fetch(src).then(response => {
+            if (!response.ok) throw new Error(`HTTP ${response.status}`)
+            return response.blob()
+          }),
+        ])
         if (cancelled || !hostRef.current) return
         hostRef.current.innerHTML = ''
         await renderAsync(blob, hostRef.current, undefined, {
@@ -101,7 +104,8 @@ interface SheetData {
 const DEFAULT_COLUMN_WIDTH_PX = 8.43 * 7
 const CELL_DEFAULT_BORDER = '1px solid #d0d7de'
 
-function parseExcelFile(arrayBuffer: ArrayBuffer): SheetData[] {
+async function parseExcelFile(arrayBuffer: ArrayBuffer): Promise<SheetData[]> {
+  const XLSX = await import('xlsx-js-style')
   const workbook = XLSX.read(arrayBuffer, { type: 'array', cellStyles: true })
   const sheetsData: SheetData[] = []
 
@@ -142,7 +146,7 @@ function parseExcelFile(arrayBuffer: ArrayBuffer): SheetData[] {
           row.push({ value: '', rowSpan: 1, colSpan: 1, style: {}, hidden: true })
           continue
         }
-        const cell = worksheet[XLSX.utils.encode_cell({ r, c })] as XLSX.CellObject | undefined
+        const cell = worksheet[XLSX.utils.encode_cell({ r, c })] as CellObject | undefined
         const style = ((cell as any)?.s || {}) as any
         const backgroundColor = style.fgColor?.rgb ? `#${style.fgColor.rgb}` : style.bgColor?.rgb ? `#${style.bgColor.rgb}` : style.fill?.fgColor?.rgb ? `#${style.fill.fgColor.rgb}` : undefined
         const border = (b: any) => b?.style ? `${b.style === 'thick' ? 3 : b.style === 'medium' ? 2 : 1}px ${b.style === 'dotted' ? 'dotted' : b.style === 'dashed' ? 'dashed' : 'solid'} ${b.color?.rgb ? `#${b.color.rgb}` : '#000'}` : undefined
@@ -188,9 +192,11 @@ export function ExcelFilePreview({ src, name, downloadUrl }: CommonProps) {
         if (!r.ok) throw new Error(`HTTP ${r.status}`)
         return r.arrayBuffer()
       })
-      .then((buf) => {
+      .then(async (buf) => {
         if (cancelled) return
-        setSheets(parseExcelFile(buf))
+        const parsed = await parseExcelFile(buf)
+        if (cancelled) return
+        setSheets(parsed)
         setActive(0)
       })
       .catch((e) => !cancelled && setError(e?.message || t('office.excelFailed')))

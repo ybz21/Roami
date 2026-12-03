@@ -18,7 +18,7 @@ func TestSwarmCLIChild(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw), &args); err != nil {
 		t.Fatal(err)
 	}
-	handled, code := runCLI(args, "")
+	handled, code := commandLine.Run(args)
 	if !handled {
 		t.Fatal("swarm entry not handled")
 	}

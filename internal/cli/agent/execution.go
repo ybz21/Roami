@@ -1,0 +1,336 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+
+	agentexecution "github.com/ybz21/Roami/internal/agent/execution"
+	agentlifecycle "github.com/ybz21/Roami/internal/agent/lifecycle"
+	clihelp "github.com/ybz21/Roami/internal/cli/help"
+	"github.com/ybz21/Roami/internal/cli/instance"
+	"github.com/ybz21/Roami/internal/memguard"
+	"github.com/ybz21/Roami/internal/server/config"
+	sessionipc "github.com/ybz21/Roami/internal/session/ipc"
+	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
+)
+
+func agentExecutionService(executable string) (agentexecution.Service, func()) {
+	rt := runtime.New()
+	host := sessionipc.NewManager(rt.DataDir, sessionipc.ResolveTerminalBinary(executable), config.ResolvePath(), memguard.EnvMax, memguard.EnvHigh, memguard.EnvSwap)
+	return agentexecution.Service{Runtime: rt, Executable: executable, Terminal: host}, host.Close
+}
+
+func runAgentExecution(args []string) int {
+	if len(args) > 0 && args[0] == "context" {
+		flags := clihelp.NewCommandFlags("agent execution context")
+		flags.Bool("json", false, "return the read-only native execution observation")
+		if err := flags.Parse(args[1:]); err != nil {
+			if err == flag.ErrHelp {
+				return 0
+			}
+			return 2
+		}
+		if flags.NArg() != 0 {
+			fmt.Fprintln(os.Stderr, "execution context accepts no identity arguments")
+			return 2
+		}
+		exe, _ := os.Executable()
+		service, closeHost := agentExecutionService(exe)
+		defer closeHost()
+		value, err := service.CurrentNativeContext(agentexecution.CurrentPane(), os.Getppid())
+		if err == nil {
+			err = json.NewEncoder(os.Stdout).Encode(value)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		return 0
+	}
+	if len(args) > 0 && args[0] == "catalog" {
+		flags := clihelp.NewCommandFlags("agent execution catalog")
+		commands := flags.String("commands", "", "comma-separated executable names to observe without running")
+		if err := flags.Parse(args[1:]); err != nil || flags.NArg() != 0 {
+			if err == flag.ErrHelp {
+				return 0
+			}
+			return 2
+		}
+		catalog := agentexecution.DiscoverExecutors()
+		if *commands != "" {
+			if err := catalog.ProbeCommands(strings.Split(*commands, ",")); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				return 2
+			}
+		}
+		if err := json.NewEncoder(os.Stdout).Encode(catalog); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		return 0
+	}
+	if len(args) == 0 || args[0] == "help" || args[0] == "--help" || args[0] == "-h" {
+		_ = clihelp.GroupPage("agent execution").Render(os.Stdout)
+		return 0
+	}
+	sub := args[0]
+	if sub != "prepared" && sub != "select-model" && sub != "capability-input" && sub != "send-message" && sub != "launch" && sub != "status" && sub != "cancel" && sub != "close" && sub != "cleanup" && sub != "run" && sub != "hold" && sub != "event" && sub != "hook-config" && sub != "notify" && sub != "reconcile-native" && sub != "reconcile-session" {
+		fmt.Fprintln(os.Stderr, "unknown execution command")
+		return 2
+	}
+	fs := clihelp.NewCommandFlags("agent execution " + sub)
+	file := fs.String("file", "", "execution spec, or - for stdin")
+	key := fs.String("key", "", "stable launch key")
+	executor := fs.String("executor", "", "lifecycle callback provider")
+	chain := fs.String("chain", "", "private original notifier argv")
+	if sub == "notify" {
+		// Persisted callbacks may still pass this argument.
+		fs.String("tmux-bin", "", "retired callback option")
+	}
+	notification := fs.String("notification", "", "provider completion JSON argument")
+	var capability, request string
+	if sub == "capability-input" {
+		fs.StringVar(&capability, "capability", "", "registered capability name")
+		fs.StringVar(&request, "request", "", "signed capability request ID")
+	}
+	if err := fs.Parse(args[1:]); err != nil {
+		if err == flag.ErrHelp {
+			return 0
+		}
+		return 2
+	}
+	if fs.NArg() != 0 {
+		fmt.Fprintln(os.Stderr, "unexpected positional arguments")
+		return 2
+	}
+	fail := func(err error) int { fmt.Fprintln(os.Stderr, err); return 1 }
+	var forwardError error
+	if sub == "notify" {
+		if *file != "" || *chain == "" || *notification == "" || *executor != "codex" {
+			return fail(fmt.Errorf("notify requires --executor codex, --chain and --notification"))
+		}
+		forwardError = agentlifecycle.ForwardNotification(context.Background(), runtime.New().DataDir, *chain, *notification, os.Stdout, os.Stderr)
+	}
+	release, err := instance.Lease()
+	if err != nil {
+		return fail(err)
+	}
+	defer release()
+	exe, err := os.Executable()
+	if err != nil {
+		return fail(err)
+	}
+	service, closeHost := agentExecutionService(exe)
+	defer closeHost()
+	var status agentexecution.Status
+	switch sub {
+	case "capability-input":
+		if *key == "" || capability == "" || request == "" || *file != "" {
+			return fail(fmt.Errorf("capability-input requires --key, --capability and --request"))
+		}
+		proof, err := service.ClaudeCapabilityInput(*key, capability, request)
+		if err == nil {
+			err = json.NewEncoder(os.Stdout).Encode(proof)
+		}
+		if err != nil {
+			return fail(err)
+		}
+		return 0
+	case "send-message":
+		if *file == "" {
+			return fail(fmt.Errorf("--file is required"))
+		}
+		content, e := agentInput(*file, "")
+		if e != nil {
+			return fail(e)
+		}
+		var spec agentexecution.MessageSpec
+		if e = json.Unmarshal(content, &spec); e != nil {
+			return fail(e)
+		}
+		receipt, e := service.SendMessage(spec)
+		if e != nil {
+			return fail(e)
+		}
+		if e = json.NewEncoder(os.Stdout).Encode(receipt); e != nil {
+			return fail(e)
+		}
+		return 0
+	case "hook-config":
+		config, err := agentexecution.HookConfiguration(exe, *executor)
+		if err != nil {
+			return fail(err)
+		}
+		if err = json.NewEncoder(os.Stdout).Encode(config); err != nil {
+			return fail(err)
+		}
+		return 0
+	case "event", "notify":
+		if (*file == "") == (*notification == "") {
+			return fail(fmt.Errorf("event requires either --file or --notification"))
+		}
+		event, err := sessionEventInput(*file, *notification)
+		if err != nil {
+			return fail(err)
+		}
+		if err = service.ObserveSessionEvent(context.Background(), *executor, agentexecution.CurrentPane(), event); err != nil {
+			if err.Error() == "SESSION_TASK_CANCEL_REQUESTED" {
+				_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"hookSpecificOutput": map[string]string{"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "The Roami task was cancelled; finish without starting another tool."}})
+				return 0
+			}
+			return fail(err)
+		}
+		if forwardError != nil {
+			return fail(forwardError)
+		}
+		// Hooks consume this output; never inject receipt JSON as developer context.
+		fmt.Println("{}")
+		return 0
+	case "reconcile-session":
+		if *key == "" || *file != "" {
+			return fail(fmt.Errorf("reconcile-session requires --key only"))
+		}
+		result, err := service.ReconcileSession(context.Background(), *key)
+		if err != nil {
+			return fail(err)
+		}
+		if err = json.NewEncoder(os.Stdout).Encode(result); err != nil {
+			return fail(err)
+		}
+		return 0
+	case "reconcile-native":
+		if *file == "" || *key == "" {
+			return fail(fmt.Errorf("reconcile-native requires --key and --file"))
+		}
+		content, err := agentInput(*file, "")
+		if err != nil {
+			return fail(err)
+		}
+		var proof agentexecution.NativeStopConfirmation
+		if err = json.Unmarshal(content, &proof); err != nil {
+			return fail(err)
+		}
+		result, err := service.ReconcileNative(context.Background(), *key, proof)
+		if err != nil {
+			return fail(err)
+		}
+		if err = json.NewEncoder(os.Stdout).Encode(result); err != nil {
+			return fail(err)
+		}
+		return 0
+	case "hold":
+		if *file != "-" {
+			return fail(fmt.Errorf("hold requires --file - and newline-delimited JSON"))
+		}
+		decoder := json.NewDecoder(io.LimitReader(os.Stdin, 200000))
+		var spec agentexecution.Spec
+		if err = decoder.Decode(&spec); err != nil {
+			return fail(err)
+		}
+		runCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+		defer stop()
+		if err = service.HoldNative(runCtx, spec, decoder, os.Stdout); err != nil {
+			return fail(err)
+		}
+		return 0
+	case "launch":
+		if *file == "" {
+			return fail(fmt.Errorf("--file is required"))
+		}
+		content, err := executionSpecInput(*file)
+		if err != nil {
+			return fail(err)
+		}
+		var spec agentexecution.Spec
+		if err = json.Unmarshal(content, &spec); err != nil {
+			return fail(err)
+		}
+		status, err = service.Launch(context.Background(), spec)
+		if err != nil {
+			return fail(err)
+		}
+	case "select-model":
+		if *file == "" || *key != "" {
+			return fail(fmt.Errorf("select-model requires --file only"))
+		}
+		content, err := agentInput(*file, "")
+		if err != nil {
+			return fail(err)
+		}
+		var spec agentexecution.ModelSelectionSpec
+		if err = json.Unmarshal(content, &spec); err != nil {
+			return fail(err)
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+		defer stop()
+		result, err := service.SelectClaudeModel(ctx, spec)
+		if err != nil {
+			return fail(err)
+		}
+		if err := json.NewEncoder(os.Stdout).Encode(result); err != nil {
+			return fail(err)
+		}
+		return 0
+	case "prepared":
+		result, err := service.PreparedSession(*key)
+		if err != nil {
+			return fail(err)
+		}
+		if err = json.NewEncoder(os.Stdout).Encode(result); err != nil {
+			return fail(err)
+		}
+		return 0
+	case "status":
+		status, err = service.Status(*key)
+	case "cancel":
+		status, err = service.Cancel(*key)
+	case "close":
+		status, err = service.CloseSession(context.Background(), *key)
+	case "cleanup":
+		result, err := service.CleanupWorkspace(context.Background(), *key)
+		if err != nil {
+			return fail(err)
+		}
+		if err = json.NewEncoder(os.Stdout).Encode(result); err != nil {
+			return fail(err)
+		}
+		return 0
+	case "run":
+		runCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+		defer stop()
+		returnCode := service.Run(runCtx, *key, os.Stdout, os.Stderr)
+		if returnCode != nil {
+			return fail(returnCode)
+		}
+		return 0
+	}
+	if err != nil {
+		return fail(err)
+	}
+	if err = json.NewEncoder(os.Stdout).Encode(status); err != nil {
+		return fail(err)
+	}
+	return 0
+}
+
+func sessionEventInput(file, notification string) (agentexecution.SessionEvent, error) {
+	if file == "-" {
+		return agentexecution.ReadSessionEvent(os.Stdin)
+	}
+	if file == "" {
+		return agentexecution.ReadSessionEvent(strings.NewReader(notification))
+	}
+	input, err := os.Open(file)
+	if err != nil {
+		return agentexecution.SessionEvent{}, err
+	}
+	defer input.Close()
+	return agentexecution.ReadSessionEvent(input)
+}

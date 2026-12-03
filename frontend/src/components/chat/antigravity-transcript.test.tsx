@@ -452,6 +452,41 @@ it('does not prepend a superseded manual request that succeeds late', async () =
   expect(ids).toEqual(offsets(10, 1100).map(String)) // 无重复
 })
 
+it('recovers the anchor after an atomic file replace (inode change) keeps the same conversation', async () => {
+  // 同一绑定转录被原子替换：inode 变但 conversation（Process:Generation:ID）不变。
+  // 前端须按同一对话向新版本补页恢复锚点 510，而非当成新对话从 610 起清空。
+  const A: Version = { file: 'hashA', conv: 'convA', offs: offsets(510, 1500) }
+  const B: Version = { file: 'hashB', conv: 'convA', offs: offsets(510, 1600) }
+  let version = A
+  const slice = (offs: number[]) => offs.map(o => ({ id: String(o), role: 'assistant', blocks: [{ kind: 'text', text: String(o) }] }))
+  const beforePage = (v: Version, before: number, tail: number) => {
+    const cand = v.offs.filter(o => o < before), page = cand.slice(-tail)
+    return { file: v.file, conversation: v.conv, messages: slice(page), before: page.length ? page[0] : 0, truncated: cand.length > page.length }
+  }
+  const tailWindow = (v: Version, tail: number) => {
+    const page = v.offs.slice(-tail)
+    return { file: v.file, conversation: v.conv, nextOffset: v.offs[v.offs.length - 1] + 10, replace: true, truncated: v.offs.length > page.length, before: page.length ? page[0] : 0, messages: slice(page) }
+  }
+  api.mockReset().mockImplementation((_m: string, url: string) => {
+    const q = new URLSearchParams(url.split('?')[1])
+    const before = Number(q.get('before')), offset = Number(q.get('offset')), tail = Number(q.get('tail')) || 50, reqFile = q.get('file')
+    if (before > 0) return Promise.resolve({ data: beforePage(version, before, tail) })
+    if (offset > 0 && reqFile === version.file) return Promise.resolve({ data: { file: version.file, conversation: version.conv, nextOffset: offset, messages: [] } })
+    return Promise.resolve({ data: tailWindow(version, tail) })
+  })
+  const hook = renderHook(({ active }) => useTranscript('roami-session', undefined, 'antigravity-transcript', { identity: 'launch', active, interval: 30 }),
+    { wrapper: Wrapper, initialProps: { active: true } })
+  await waitFor(() => expect(hook.result.current.msgs.length).toBe(50))
+  await act(async () => { await hook.result.current.loadEarlier() })
+  expect(hook.result.current.msgs[0].id).toBe('510') // 100 条 [510..1500]，锚点 510
+  version = B // 原子替换 + 追加，conversation 不变
+  hook.rerender({ active: false })
+  hook.rerender({ active: true })
+  await waitFor(() => expect(hook.result.current.resolvedFile).toBe('hashB'))
+  expect(hook.result.current.msgs[0].id).toBe('510')
+  expect(hook.result.current.msgs.map((m: any) => m.id)).toEqual(offsets(510, 1600).map(String))
+})
+
 it('resets the window when the conversation identity changes on revalidation', async () => {
   const mk = (ids: number[]) => ids.map(id => ({ id: String(id), role: 'assistant', blocks: [{ kind: 'text', text: String(id) }] }))
   let switched = false

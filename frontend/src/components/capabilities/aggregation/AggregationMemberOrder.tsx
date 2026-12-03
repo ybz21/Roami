@@ -1,7 +1,6 @@
 import { useId, useRef, useState } from 'react'
 import { Button, Dropdown, InputNumber } from '../models/model-controls'
 import { PushIcon, ChevronDown, CloseIcon, DragHandleIcon } from '../../../icons'
-import { Badge } from '../../ui/badge'
 import type { MemberFact } from './model-member-facts'
 import { useI18n } from '../../../i18n'
 import type { CatalogModel, ModelCandidate, ModelSource } from '../models/model-hub-api'
@@ -34,8 +33,8 @@ export default function AggregationMemberOrder({ model, sources, pools, disabled
   }
   const from = model.candidates.findIndex(row => candidateIdentity(row) === drag?.key), to = model.candidates.findIndex(row => candidateIdentity(row) === drag?.target)
   return <section className="tt-member-order" aria-label={t('pool.memberOrder')}>
-    <div className="tt-member-order-head"><strong>{t('pool.memberOrder')}</strong><span>{t('pool.strategy.' + model.strategy)}</span><Dropdown disabled={disabled || model.candidates.length < 2} trigger={['click']} menu={{ items: ['source', 'model'].map(key => ({ key, label: t('pool.organize.' + key) })), onClick: ({ key }) => organize(key) }}><Button disabled={disabled || model.candidates.length < 2}>{t('pool.organize')}<ChevronDown /></Button></Dropdown></div>
-    <p className="agent-settings-hint">{t('pool.orderEffect.' + model.strategy)}</p><p className="mdl:sr-only" id={hint}>{t('pool.dragHint')}</p>
+    <div className="tt-member-order-head"><strong>{t('pool.memberOrder')}</strong><span>{t('pool.strategy.' + model.strategy)}</span><Dropdown disabled={disabled || model.candidates.length < 2} menu={{ items: ['source', 'model'].map(key => ({ key, label: t('pool.organize.' + key) })), onClick: ({ key }) => organize(key) }}><Button disabled={disabled || model.candidates.length < 2}>{t('pool.organize')}<ChevronDown /></Button></Dropdown></div>
+    <p className="agent-settings-hint">{t('pool.orderEffect.' + model.strategy)}</p><p className="tt-member-drag-hint" id={hint}>{t('pool.dragHint')}</p>
     <ol className="tt-routing-members" ref={list}>{model.candidates.map((candidate, index) => {
       const key = candidateIdentity(candidate), fact = facts[key] || {}
       const ready = fact.configured !== false && !fact.block && fact.ready === true
@@ -48,7 +47,7 @@ export default function AggregationMemberOrder({ model, sources, pools, disabled
           if (drag) return
           const next = event.key === 'ArrowUp' ? index - 1 : event.key === 'ArrowDown' ? index + 1 : event.key === 'Home' ? 0 : event.key === 'End' ? model.candidates.length - 1 : null
           if (next !== null) { event.preventDefault(); step(index, next) }
-        }}><DragHandleIcon size={20} /></button><Badge className="tt-strategy-member-index">{index + 1}</Badge><div className="tt-member-identity"><strong>{name(candidate)}</strong><small className="tt-member-source">{sourceName(candidate)}</small><div className="tt-member-meta"><span className="tt-member-status"><i className={ready ? 'is-ready' : ''} />{t(status)}</span><Badge>{fact.context ? t('orchestration.context', { value: new Intl.NumberFormat(locale, { notation: 'compact', maximumFractionDigits: 1 }).format(fact.context) }) : t('orchestration.contextUnknown')}</Badge><Badge>{fact.sourceLatencyMs !== undefined ? t('orchestration.sourceLatency', { value: new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(fact.sourceLatencyMs) }) : t('orchestration.latencyUnknown')}</Badge></div></div>
+        }}><DragHandleIcon size={20} /></button><span className="tt-member-badge tt-strategy-member-index">{index + 1}</span><div className="tt-member-identity"><strong>{name(candidate)}</strong><small className="tt-member-source">{sourceName(candidate)}</small><div className="tt-member-meta"><span className="tt-member-status"><i className={ready ? 'is-ready' : ''} />{t(status)}</span><span className="tt-member-badge">{fact.context ? t('orchestration.context', { value: new Intl.NumberFormat(locale, { notation: 'compact', maximumFractionDigits: 1 }).format(fact.context) }) : t('orchestration.contextUnknown')}</span><span className="tt-member-badge">{fact.sourceLatencyMs !== undefined ? t('orchestration.sourceLatency', { value: new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(fact.sourceLatencyMs) }) : t('orchestration.latencyUnknown')}</span></div></div>
         <div className="tt-member-controls">{skipped === key ? <small>{t('pool.simulatedRest')}</small> : counts && <small>{new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 0 }).format((counts[key] || 0) / total)}</small>}{model.strategy === 'weight' && <label className="agent-settings-field tt-member-weight">{t('pool.weight')}<InputNumber aria-label={t('pool.weight') + ' ' + candidate.model} disabled={disabled} min={1} max={1000} precision={0} value={Number.isNaN(model.weights?.[key]) ? null : model.weights?.[key] ?? 1} onChange={value => onChange({ weights: { ...model.weights, [key]: value ?? NaN } })} /></label>}
           <span className="tt-member-quick-actions"><button type="button" className="tt-act" aria-label={t('orchestration.moveTop', { model: name(candidate) })} disabled={disabled || index === 0} onClick={() => step(index, 0)}><PushIcon /></button><button type="button" className="tt-act" aria-label={t('pool.remove') + ' ' + candidate.model} disabled={disabled} onClick={() => { const weights = { ...model.weights }; delete weights[key]; onChange({ candidates: model.candidates.filter((_, row) => row !== index), weights }) }}><CloseIcon /></button></span>
         </div>

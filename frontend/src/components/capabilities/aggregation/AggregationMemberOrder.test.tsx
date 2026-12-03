@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import { installRadixTestEvents } from '../../ui/radix-test-events'
 import { useState } from 'react'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -13,7 +12,7 @@ function Harness({ onChange = vi.fn(), disabled = false }: { onChange?: (patch: 
  return <div className="tt-routing-editor"><AggregationMemberOrder model={model} sources={sources} pools={[]} disabled={disabled} onChange={patch => { onChange(patch); setModel(previous => ({ ...previous, ...patch })) }} /><output data-testid="weights">{JSON.stringify(model.weights)}</output></div>
 }
 const names = () => [...document.querySelectorAll('.tt-member-identity>strong')].map(node => node.textContent)
-beforeEach(() => { installRadixTestEvents();
+beforeEach(() => {
  window.matchMedia = vi.fn().mockImplementation(() => ({ matches: false, addListener: vi.fn(), removeListener: vi.fn(), addEventListener: vi.fn(), removeEventListener: vi.fn() }))
  class Pointer extends MouseEvent { pointerId: number; isPrimary: boolean; constructor(type: string, init: PointerEventInit) { super(type, init); this.pointerId = init.pointerId || 1; this.isPrimary = init.isPrimary ?? true } }
  vi.stubGlobal('PointerEvent', Pointer)
