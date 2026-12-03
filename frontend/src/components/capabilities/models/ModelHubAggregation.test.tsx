@@ -6,7 +6,6 @@ import { api } from '../../../api'
 import { useLayout } from '../../../layout'
 import { WorkspaceStateStore } from '../../../workspace-state'
 import { WorkspaceStateProvider } from '../../../view-state'
-import { installRadixTestEvents } from '../../ui/radix-test-events'
 import ModelHub from './ModelHub'
 import type { CatalogModel, ModelCatalog } from './model-hub-api'
 
@@ -34,7 +33,6 @@ const monitorCalls = () => vi.mocked(api).mock.calls.filter(([, path]) => path.i
 const tab = (section: string) => screen.getByRole('tab', { name: 'pool.section.' + section })
 
 beforeEach(() => {
-  installRadixTestEvents()
   store = new WorkspaceStateStore()
   vi.mocked(useLayout).mockReturnValue({ phone: false, keyboard: 0 } as ReturnType<typeof useLayout>)
   window.matchMedia = vi.fn().mockImplementation(() => ({ matches: false, addListener: vi.fn(), removeListener: vi.fn(), addEventListener: vi.fn(), removeEventListener: vi.fn() }))
@@ -80,18 +78,18 @@ it('deep-links to monitoring, queries the saved pool ID and keeps both editing d
   expect(within(chart).queryByText('gatewayTrace.recent')).toBeNull()
   expect(monitorCalls()[0][1]).toBe('/agent/model-gateway/monitor?view=request-summary&hours=6&routeId=pool-a')
 
-  fireEvent.mouseDown(tab('members'))
+  fireEvent.click(tab('members'))
   expect(navigate).toHaveBeenLastCalledWith('capabilities/models/aggregate/pool-a/members')
   view.rerender(page('aggregate/pool-a/members', navigate))
   fireEvent.change(screen.getByLabelText('pool.name'), { target: { value: 'Draft name' } })
   fireEvent.change(screen.getByLabelText('pool.modelId'), { target: { value: 'draft-id' } })
-  fireEvent.mouseDown(tab('routing'))
+  fireEvent.click(tab('routing'))
   expect(navigate).toHaveBeenLastCalledWith('capabilities/models/aggregate/pool-a/routing')
   view.rerender(page('aggregate/pool-a/routing', navigate))
   fireEvent.keyDown(screen.getByRole('combobox', { name: 'pool.strategy' }), { key: 'Enter' })
   fireEvent.click(await screen.findByRole('option', { name: 'pool.strategy.order' }))
 
-  fireEvent.mouseDown(tab('monitor'))
+  fireEvent.click(tab('monitor'))
   expect(navigate).toHaveBeenLastCalledWith('capabilities/models/aggregate/pool-a/monitor')
   view.rerender(page('aggregate/pool-a/monitor', navigate))
   fireEvent.keyDown(screen.getByRole('combobox', { name: 'monitor.range' }), { key: 'Enter' })
@@ -104,7 +102,7 @@ it('deep-links to monitoring, queries the saved pool ID and keeps both editing d
   expect((screen.getByLabelText('pool.modelId') as HTMLInputElement).value).toBe('draft-id')
   view.rerender(page('aggregate/pool-a', navigate))
   expect(tab('routing').getAttribute('aria-selected')).toBe('true')
-  expect(screen.getByRole('combobox', { name: 'pool.strategy' }).textContent).toBe('pool.strategy.order')
+  expect(screen.getByRole('combobox', { name: 'pool.strategy' }).closest('.ant-select')?.textContent).toBe('pool.strategy.order')
   expect(monitorCalls()).toHaveLength(count)
   fireEvent.click(document.querySelector('.tt-aggregate-detail .tt-back')!)
   expect(navigate).toHaveBeenLastCalledWith('capabilities/models/aggregate')
@@ -165,7 +163,7 @@ it('hands off the monitoring range to the scoped switch list and returns from a 
   expect(navigate).toHaveBeenLastCalledWith('capabilities/models/aggregate/pool-a/requests')
   view.rerender(page('aggregate/pool-a/requests', navigate))
   expect(document.activeElement).toBe(row)
-  expect(screen.getByRole('combobox', { name: 'modelUsage.state' }).textContent).toBe('pool.trace.switched')
+  expect(screen.getByRole('combobox', { name: 'modelUsage.state' }).closest('.ant-select')?.textContent).toBe('pool.trace.switched')
   fireEvent.keyDown(screen.getByRole('combobox', { name: 'modelUsage.state' }), { key: 'Enter' })
   fireEvent.click(await screen.findByRole('option', { name: 'pool.trace.switchFailed' }))
   await screen.findByText('hub.directory.noMatches')

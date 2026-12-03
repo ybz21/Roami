@@ -80,7 +80,7 @@
 .tt-request-panel:first-child { padding-inline-end:var(--sp-5); }
 .tt-request-panel + .tt-request-panel { border-inline-start:1px solid var(--border-subtle); padding-inline-start:var(--sp-5); }
 .tt-request-panel h3 { margin:0 0 var(--sp-2); font-size:var(--fs-body); }
-.tt-request-panel .ui-button { margin-block-start:var(--sp-2); }
+.tt-request-panel .tt-model-button { margin-block-start:var(--sp-2); }
 .tt-request-metric-table { width:100%; border-collapse:collapse; font-size:var(--fs-sm); font-variant-numeric:tabular-nums; }
 .tt-request-metric-table :is(th,td) { padding:var(--sp-2); text-align:end; }
 .tt-request-metric-table th { font-weight:500; }

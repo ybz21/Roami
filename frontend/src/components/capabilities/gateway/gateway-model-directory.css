@@ -1,8 +1,8 @@
 .tt-gateway-directory{min-width:0}
 .tt-directory-filters{display:grid;grid-template-columns:minmax(0,2fr) repeat(4,minmax(0,1fr));gap:var(--sp-3);margin-bottom:var(--sp-4)}
 .tt-directory-filters>*{min-width:0}
-.tt-gateway-directory>.ui-alert{margin-block-end:var(--sp-3)}
-.tt-gateway-directory>.ui-alert>button{flex-shrink:0;white-space:nowrap}
+.tt-gateway-directory>.tt-model-alert{margin-block-end:var(--sp-3)}
+.tt-gateway-directory>.tt-model-alert>button{flex-shrink:0;white-space:nowrap}
 .tt-gateway-directory-source,.tt-directory-groups{margin-bottom:var(--sp-5)}
 .tt-directory-source-head{display:flex;align-items:center;flex-wrap:wrap;gap:var(--sp-3);margin-bottom:var(--sp-2)}
 .tt-directory-source-head h3{font-size:var(--fs-sm);margin:0}
@@ -19,7 +19,7 @@
 .tt-directory-model-source,.tt-directory-model-context{color:var(--text-dim);overflow-wrap:anywhere;font-size:var(--fs-sm)}
 .tt-directory-capabilities{display:flex;align-items:center;flex-wrap:wrap;gap:var(--sp-2)}
 .tt-directory-capabilities>small{color:var(--text-dim);font-size:var(--fs-meta)}
-.tt-gateway-directory-source>.ui-pagination{margin-top:var(--sp-4)}
+.tt-gateway-directory-source>.tt-model-pagination{margin-top:var(--sp-4)}
 .tt-gateway-model-title{font-size:var(--fs-lg);margin:0;overflow-wrap:anywhere}
 .tt-gateway-model-facts{margin:0;font-size:var(--fs-sm)}
 .tt-gateway-model-facts>div{display:flex;flex-direction:column;gap:var(--sp-1);padding:var(--sp-3) 0;border-bottom:1px solid var(--border-subtle)}
@@ -31,7 +31,7 @@
 :where(html[data-pointer="fine"]) .tt-gateway-model:hover{background:var(--list-hover)}
 :where(html[data-pointer="fine"]) .tt-directory-model-name:hover strong{color:var(--accent)}
 html:is([data-size="compact"],[data-size="medium"]) .tt-directory-filters{grid-template-columns:repeat(2,minmax(0,1fr))}
-html:is([data-size="compact"],[data-size="medium"]) .tt-directory-filters>.ui-input-wrap{grid-column:1/-1}
+html:is([data-size="compact"],[data-size="medium"]) .tt-directory-filters>.tt-model-input-wrap{grid-column:1/-1}
 html:is([data-size="compact"],[data-size="medium"]) .tt-gateway-model{grid-template-columns:minmax(0,1fr) auto;gap:var(--sp-2);padding:var(--sp-4) 0}
 html:is([data-size="compact"],[data-size="medium"]) .tt-directory-model-source{grid-column:1;grid-row:2}
 html:is([data-size="compact"],[data-size="medium"]) .tt-gateway-model>.tt-model-option-facts{grid-column:1;grid-row:3}

@@ -9,7 +9,6 @@ import { api, transcribe } from '../../api'
 import { useI18n } from '../../i18n'
 import { MicrophoneIcon } from '../../icons'
 import { isHotkeyKeyUp, matchHotkey, useKeybindings } from '../shell/keybindings'
-import { Button } from '../ui/button'
 
 type Phase = 'idle' | 'requesting' | 'recording' | 'transcribing'
 
@@ -240,7 +239,7 @@ export function VoiceInput({ accent, onResult, inline = false, toolbar = false, 
   if (test) {
     const label = t(phase === 'transcribing' ? 'composer.transcribing' : active ? 'voice.stopDictation' : 'voice.dictation')
     return <>
-      <Button disabled={disabled || !micUsable || !configured || phase === 'transcribing'} onClick={() => phase === 'idle' ? void begin(0) : end()}><MicrophoneIcon size={16} />{label}</Button>
+      <button type="button" className="tt-act tt-speech-test-button" disabled={disabled || !micUsable || !configured || phase === 'transcribing'} onClick={() => phase === 'idle' ? void begin(0) : end()}><MicrophoneIcon size={16} />{label}</button>
       <span role="status">{!micUsable ? micHint : active ? `${mm}:${ss}` : ''}</span>
     </>
   }

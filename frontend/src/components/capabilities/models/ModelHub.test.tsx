@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import { installRadixTestEvents } from '../../ui/radix-test-events'
 import { WorkspaceStateProvider } from '../../../view-state'
 import { WorkspaceStateStore } from '../../../workspace-state'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -18,7 +17,7 @@ const catalog = { revision: 'revision-1', sources: [{ id: 'upstream', name: 'Sav
 const settings = { currency: 'CNY', timezone: 'Asia/Shanghai', dailyLimit: 3, pricing: { default: { input_per_million: 1, output_per_million: 2, cache_read_per_million: 0.5 }, models: { 'priced-model': { input_per_million: 4, output_per_million: 8, cache_read_per_million: 2 } } } }
 let workspaceState: WorkspaceStateStore
 const wrapper = ({ children }: { children: React.ReactNode }) => <WorkspaceStateProvider store={workspaceState}>{children}</WorkspaceStateProvider>
-beforeEach(() => { installRadixTestEvents();
+beforeEach(() => {
   workspaceState = new WorkspaceStateStore()
   window.matchMedia = vi.fn().mockImplementation(() => ({ matches: false, addListener: vi.fn(), removeListener: vi.fn(), addEventListener: vi.fn(), removeEventListener: vi.fn() }))
   let saved = structuredClone(catalog) as ModelCatalog
@@ -59,8 +58,8 @@ it('enables a LAN address, switches the sample to Anthropic and opens model conf
   fireEvent.click(lan)
   await waitFor(() => expect(api).toHaveBeenCalledWith('PUT', networkPath, { enabled: true }))
   await screen.findByText('http://192.168.1.4:19000/v1')
-  fireEvent.keyDown(screen.getByRole('combobox', { name: 'gatewayWorkspace.protocol' }), { key: 'ArrowDown' })
-  fireEvent.keyDown(await screen.findByRole('option', { name: 'Anthropic' }), { key: 'Enter' })
+  fireEvent.keyDown(screen.getByRole('combobox', { name: 'gatewayWorkspace.protocol' }), { key: 'Enter' })
+  fireEvent.click(await screen.findByRole('option', { name: 'Anthropic' }))
   expect(screen.getByText('http://192.168.1.4:19000')).toBeTruthy()
   const example = screen.getByRole('region', { name: 'gatewayWorkspace.sample' }).querySelector('pre')?.textContent
   expect(example).toContain('/v1/messages')
@@ -268,10 +267,10 @@ it('sends the selected HTTPS certificate policy on discovery and save, and reset
   fireEvent.change(endpoint, { target: { value: 'https://first.example/v1' } })
   fireEvent.click(screen.getByText('hub.connectionOptions'))
   const skip = screen.getByRole('checkbox', { name: 'hub.directory.skipTlsVerification' })
-  expect(skip.getAttribute('aria-checked')).toBe('false')
+  expect((skip as HTMLInputElement).checked).toBe(false)
   fireEvent.click(skip)
   fireEvent.change(endpoint, { target: { value: 'https://second.example/v1' } })
-  expect(skip.getAttribute('aria-checked')).toBe('false')
+  expect((skip as HTMLInputElement).checked).toBe(false)
 
   const fetchModels = screen.getByRole('button', { name: 'hub.directory.fetch' })
   fireEvent.click(fetchModels)
@@ -327,7 +326,7 @@ it('fetches an unsaved source, selects all matches and keeps selection across se
   fireEvent.change(screen.getByLabelText('hub.directory.search'), { target: { value: 'alpha' } })
   fireEvent.click(screen.getByRole('checkbox', { name: 'hub.directory.selectMatches' }))
   fireEvent.change(screen.getByLabelText('hub.directory.search'), { target: { value: '' } })
-  expect(screen.getByRole('checkbox', { name: 'beta' }).getAttribute('aria-checked')).toBe('true')
+  expect((screen.getByRole('checkbox', { name: 'beta' }) as HTMLInputElement).checked).toBe(true)
   fireEvent.click(screen.getByRole('button', { name: 'hub.directory.saveModels' }))
   await waitFor(() => expect(api).toHaveBeenCalledWith('PUT', '/agent/model-gateway/catalog', expect.objectContaining({ models: expect.arrayContaining([expect.objectContaining({ name: 'alpha' }), expect.objectContaining({ name: 'beta' })]) })))
 })
@@ -367,7 +366,7 @@ it('edits an added model and returns to the source with its selection and draft 
     models: [expect.objectContaining({ id: 'coding', name: 'Renamed model', candidates: [{ sourceId: 'upstream', model: 'repaired-model' }] })],
   }))
   page.rerender(<App><ModelHub sub="catalog/source/upstream" onNav={navigate} /></App>)
-  expect(screen.getByRole('checkbox', { name: 'new-model' }).getAttribute('aria-checked')).toBe('true')
+  expect((screen.getByRole('checkbox', { name: 'new-model' }) as HTMLInputElement).checked).toBe(true)
   expect((screen.getByLabelText('hub.directory.manual') as HTMLTextAreaElement).value).toBe('draft-model')
   expect(vi.mocked(api).mock.calls.filter(([, path]) => path.endsWith('/discover'))).toHaveLength(1)
 })
@@ -415,7 +414,7 @@ it('keeps selected models after save fails and retries without a new discovery r
   fireEvent.click(await screen.findByRole('checkbox', { name: 'recoverable-model' }))
   fireEvent.click(screen.getByRole('button', { name: 'hub.directory.applyModels' }))
   await waitFor(() => expect(screen.getAllByText('hub.error.failed').length).toBeGreaterThan(0))
-  expect(screen.getByRole('checkbox', { name: 'recoverable-model' }).getAttribute('aria-checked')).toBe('true')
+  expect((screen.getByRole('checkbox', { name: 'recoverable-model' }) as HTMLInputElement).checked).toBe(true)
   fireEvent.click(screen.getByRole('button', { name: 'hub.directory.applyModels' }))
   await waitFor(() => expect(attempts).toBe(2))
   expect(vi.mocked(api).mock.calls.filter(([, path]) => path.endsWith('/discover'))).toHaveLength(1)
@@ -511,7 +510,7 @@ it('updates an existing source without fetching models and retains its stored ke
   fireEvent.change(name, { target: { value: 'Renamed source' } })
   fireEvent.change(screen.getByLabelText('hub.sourceKey.label'), { target: { value: 'bladeai' } })
   fireEvent.click(screen.getByRole('button', { name: 'agent.models.save' }))
-  const dialog = await screen.findByRole('alertdialog')
+  const dialog = await screen.findByRole('dialog')
   fireEvent.click(within(dialog).getByRole('button', { name: 'agent.models.save' }))
   await waitFor(() => expect(api).toHaveBeenCalledWith('PUT', '/agent/model-gateway/catalog', expect.objectContaining({
     sources: [expect.objectContaining({ id: 'upstream', name: 'Renamed source', apiKey: '', sourceKey: 'bladeai' })], models: catalog.models,
@@ -533,7 +532,7 @@ it('saves source headers with a masked existing value and removes saved headers 
   const edit = async () => fireEvent.click(await screen.findByRole('button', { name: 'hub.directory.changeConnection' }))
   const save = async () => {
     fireEvent.click(screen.getByRole('button', { name: 'agent.models.save' }))
-    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'agent.models.save' }))
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'agent.models.save' }))
   }
   await edit()
   expect(screen.getByPlaceholderText('hub.headers.kept')).toHaveProperty('value', '')
@@ -569,15 +568,15 @@ it('opens connection editing after fetching an existing source and keeps model c
   edit()
   changeAddress()
   fireEvent.click(screen.getByRole('button', { name: 'common.cancel' }))
-  expect(screen.getByRole('checkbox', { name: 'new-model' }).getAttribute('aria-checked')).toBe('true')
-  expect(screen.getByRole('checkbox', { name: 'priced-model' }).getAttribute('aria-checked')).toBe('false')
+  expect((screen.getByRole('checkbox', { name: 'new-model' }) as HTMLInputElement).checked).toBe(true)
+  expect((screen.getByRole('checkbox', { name: 'priced-model' }) as HTMLInputElement).checked).toBe(false)
 
   edit()
   expect((screen.getByLabelText('agent.models.baseUrl') as HTMLInputElement).value).toBe(catalog.sources[0].baseUrl)
   changeAddress()
   fireEvent.change(screen.getByLabelText('modelIdentity.providerKey'), { target: { value: 'fixture-replacement' } })
   fireEvent.click(screen.getByRole('button', { name: 'agent.models.save' }))
-  fireEvent.click(within(await screen.findByRole('alertdialog', { name: 'hub.sourceApply' })).getByRole('button', { name: 'agent.models.save' }))
+  fireEvent.click(within(await screen.findByRole('dialog', { name: 'hub.sourceApply' })).getByRole('button', { name: 'agent.models.save' }))
   await waitFor(() => expect(api).toHaveBeenCalledWith('PUT', '/agent/model-gateway/catalog', expect.objectContaining({
     sources: [expect.objectContaining({ id: 'upstream', baseUrl: 'https://updated.example/v1', apiKey: 'fixture-replacement' })],
     models: catalog.models,
@@ -617,12 +616,12 @@ it('opens a saved source directory from its card and saves additions and removal
   page.rerender(<App><ModelHub sub="catalog/source/upstream" onNav={navigate} /></App>)
   fireEvent.click(await screen.findByRole('button', { name: 'modelInteraction.manageModels' }))
   const current = await screen.findByRole('checkbox', { name: 'priced-model' }) as HTMLInputElement
-  expect(current.getAttribute('aria-checked')).toBe('true')
+  expect((current as HTMLInputElement).checked).toBe(true)
   expect(current.disabled).toBe(false)
   fireEvent.click(current)
   fireEvent.click(screen.getByRole('checkbox', { name: 'new-model' }))
   fireEvent.click(screen.getByRole('button', { name: 'hub.directory.applyModels' }))
-  fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'agent.models.save' }))
+  fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'agent.models.save' }))
   await waitFor(() => expect(api).toHaveBeenCalledWith('PUT', '/agent/model-gateway/catalog', expect.objectContaining({
     sources: expect.arrayContaining([expect.objectContaining({ id: 'upstream', apiKey: '' }), other]),
     models: [unrelated, expect.objectContaining({ name: 'new-model' })],
@@ -684,7 +683,7 @@ it('keeps connection editing in detail and falls back for single-credential rout
   fireEvent.click(screen.getByRole('button', { name: 'hub.directory.changeConnection' }))
   expect(screen.getByLabelText('hub.name')).toBeTruthy()
   expect(screen.getByRole('button', { name: 'hub.deleteSource' })).toBeTruthy()
-  fireEvent.mouseDown(screen.getByRole('tab', { name: 'pricing.section.prices' }))
+  fireEvent.click(screen.getByRole('tab', { name: 'pricing.section.prices' }))
   expect(navigate).toHaveBeenLastCalledWith('capabilities/models/catalog/source/upstream/prices')
   expect(screen.queryByRole('tab', { name: 'pricing.section.routing' })).toBeNull()
   page.rerender(<App><ModelHub sub="catalog/source/upstream/routing" onNav={navigate} /></App>)
@@ -705,17 +704,17 @@ it('keeps the account routing tab and stored strategy for a multi-credential sou
     return original(method, url, body, options)
   })
   const navigate = vi.fn(), page = mount('catalog/source/upstream', navigate)
-  fireEvent.mouseDown(await screen.findByRole('tab', { name: 'pricing.section.routing' }))
+  fireEvent.click(await screen.findByRole('tab', { name: 'pricing.section.routing' }))
   expect(navigate).toHaveBeenLastCalledWith('capabilities/models/catalog/source/upstream/routing')
   page.rerender(<App><ModelHub sub="catalog/source/upstream/routing" onNav={navigate} /></App>)
   const strategy = await screen.findByRole('combobox', { name: 'pricing.accountStrategy' })
-  expect(strategy.textContent).toContain('pool.strategy.rotate')
+  expect(strategy.closest('.ant-select')?.textContent).toContain('pool.strategy.rotate')
   expect(screen.getByRole('tab', { name: 'pricing.section.routing', selected: true })).toBeTruthy()
   expect(screen.getByText('pricing.routingHint')).toBeTruthy()
   const save = screen.getByRole('button', { name: 'pricing.saveRouting' }) as HTMLButtonElement
   expect(save.disabled).toBe(true)
-  fireEvent.keyDown(strategy, { key: 'ArrowDown' })
-  fireEvent.keyDown(await screen.findByRole('option', { name: 'pool.strategy.order' }), { key: 'Enter' })
+  fireEvent.keyDown(strategy, { key: 'Enter' })
+  fireEvent.click(await screen.findByRole('option', { name: 'pool.strategy.order' }))
   fireEvent.click(save)
   await waitFor(() => expect(api).toHaveBeenCalledWith('PUT', path + '?scope=account', { ...policy, accountStrategy: 'order' }))
 })
@@ -734,12 +733,12 @@ it('confirms deletion directly from the source card', async () => {
   mount('catalog', navigate)
   const card = await screen.findByRole('region', { name: 'Saved source' })
   fireEvent.click(within(card).getByRole('button', { name: 'modelDelete.action' }))
-  let dialog = await screen.findByRole('alertdialog')
+  let dialog = await screen.findByRole('dialog')
   expect(within(dialog).getByText('modelDelete.sourceImpact')).toBeTruthy()
   fireEvent.click(within(dialog).getByRole('button', { name: 'common.cancel' }))
   expect(api).not.toHaveBeenCalledWith('PUT', '/agent/model-gateway/catalog', expect.anything())
   fireEvent.click(within(card).getByRole('button', { name: 'modelDelete.action' }))
-  dialog = await screen.findByRole('alertdialog')
+  dialog = await screen.findByRole('dialog')
   fireEvent.click(within(dialog).getByRole('button', { name: 'capabilities.models.deleteAction' }))
   await waitFor(() => expect(screen.queryByRole('region', { name: 'Saved source' })).toBeNull())
   expect(api).toHaveBeenCalledWith('PUT', '/agent/model-gateway/catalog', expect.objectContaining({ sources: [], models: [] }))
@@ -756,14 +755,14 @@ it('shows the referencing aggregate and preserves the source until it is release
   mount('catalog/source/upstream')
   fireEvent.click(await screen.findByRole('button', { name: 'hub.deleteSource' }))
   expect(await screen.findByText('modelDelete.models')).toBeTruthy()
-  expect(screen.queryByRole('alertdialog')).toBeNull()
+  expect(screen.queryByRole('dialog', { name: 'modelDelete.title' })).toBeNull()
   expect(vi.mocked(api).mock.calls.some(([method]) => method === 'PUT')).toBe(false)
 })
 
 it('removes only the configured model from its source list', async () => {
   mount('catalog/source/upstream')
   fireEvent.click(await screen.findByRole('button', { name: 'modelDelete.action' }))
-  fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'capabilities.models.deleteAction' }))
+  fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'capabilities.models.deleteAction' }))
   await waitFor(() => expect(screen.queryByText('priced-model', { selector: '.tt-model-directory-name' })).toBeNull())
   expect(api).toHaveBeenCalledWith('PUT', '/agent/model-gateway/catalog', expect.objectContaining({ sources: catalog.sources, models: [] }))
 })
@@ -827,7 +826,7 @@ it('uses only source-owned models in its saved list and pricing, preserving aggr
  fireEvent.click(await screen.findByRole('button', { name:'modelInteraction.manageModels' }))
  fireEvent.click(await screen.findByRole('checkbox', { name: 'priced-model' }))
  fireEvent.click(screen.getByRole('button', { name: 'hub.directory.applyModels' }))
- fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'agent.models.save' }))
+ fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'agent.models.save' }))
  await waitFor(() => expect(api).toHaveBeenCalledWith('PUT', '/agent/model-gateway/catalog', expect.objectContaining({ models: [pool] })))
 })
 
@@ -843,7 +842,7 @@ it('renames a native gateway ID without changing its upstream identity or duplic
 
 it('preserves a key creation draft across top-level model tabs',async()=>{
  const page=mount('gateway')
- fireEvent.mouseDown(await screen.findByRole('tab',{name:'modelInteraction.gateway.access'}))
+ fireEvent.click(await screen.findByRole('tab',{name:'modelInteraction.gateway.access'}))
  fireEvent.click(await screen.findByRole('button',{name:'gatewayWorkspace.newKey'}))
  fireEvent.change(screen.getByLabelText('hub.gateway.keyName'),{target:{value:'My caller'}})
  page.rerender(<App><ModelHub sub="catalog" onNav={()=>{}}/></App>)

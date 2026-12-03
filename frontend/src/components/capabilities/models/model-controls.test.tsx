@@ -2,10 +2,8 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { Button, Dropdown, Popconfirm } from './model-controls'
-import { installRadixTestEvents } from '../../ui/radix-test-events'
 vi.mock('../../../i18n', () => ({ useI18n: () => ({ t: (key: string) => key, locale: 'en-US' }) }))
 beforeEach(() => {
- installRadixTestEvents()
  class Pointer extends MouseEvent { pointerType: string; constructor(type: string, init: PointerEventInit) { super(type, init); this.pointerType = init.pointerType || 'mouse' } }
  vi.stubGlobal('PointerEvent', Pointer)
 })
@@ -30,7 +28,7 @@ it('keeps failed confirmations visible with a usable recovery action', async () 
  fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
  fireEvent.click(await screen.findByRole('button', { name: 'common.confirm' }))
  expect(await screen.findByRole('alert')).toHaveProperty('textContent', 'orchestration.actionFailed')
- expect(screen.getByRole('alertdialog')).toBeTruthy()
+ expect(screen.getByRole('dialog')).toBeTruthy()
  fireEvent.click(screen.getByRole('button', { name: 'common.cancel' }))
- await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+ await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
 })
