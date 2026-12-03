@@ -986,3 +986,16 @@ it('does not arm the reload guard for an empty group chat', () => {
   fireEvent.change(screen.getByRole('textbox'), { target: { value: '' } })
   expect(store.hasDrafts()).toBe(false)
 })
+
+it('never silently drops history beyond one thousand loaded posts', async () => {
+  const older = Array.from({ length: 1001 }, (_, index) => ({ id: index + 1, author: 'human', text: 'Older ' + (index + 1), createdMs: index }))
+  const latest = (from: number) => Array.from({ length: 100 }, (_, index) => ({ id: from + index, author: 'human', text: 'Latest ' + (from + index), createdMs: from + index }))
+  test.data = { ...test.data!, posts: latest(1002) }
+  test.api.mockResolvedValueOnce({ data: { posts: older, hasMore: false } })
+  const view = render(<ManagedSwarm id="sw-one" embedded onBack={vi.fn()} openTerm={vi.fn()} />)
+  fireEvent.click(screen.getByRole('button', { name: 'swarm.chat.earlier' }))
+  await waitFor(() => expect(screen.getByText('Older 1')).toBeTruthy())
+  test.data = { ...test.data!, posts: latest(1003) }
+  view.rerender(<ManagedSwarm id="sw-one" embedded onBack={vi.fn()} openTerm={vi.fn()} />)
+  expect(screen.getByText('Older 1')).toBeTruthy()
+})

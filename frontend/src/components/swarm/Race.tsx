@@ -219,7 +219,8 @@ export function RaceComparePanel({ race, onClose, openTerm, onChanged }: {
   usePageEffect(() => {
     const r = raceRef.current
     if (!r) {
-      setLanes([]); setSel(''); setFile(''); setFileDiff(''); setLoadFailed(false)
+      fileRequest.current++
+      setLanes([]); setSel(''); setFile(''); setFileDiff(''); setFileLoading(false); setLoadFailed(false)
       laneRef.current = ''; fileRef.current = ''
       return
     }
@@ -266,7 +267,7 @@ export function RaceComparePanel({ race, onClose, openTerm, onChanged }: {
     }
     const poll = pollWhileVisible(load, 5000)
     pollRef.current = poll
-    return () => { poll.stop(); if (pollRef.current === poll) pollRef.current = null }
+    return () => { fileRequest.current++; poll.stop(); if (pollRef.current === poll) pollRef.current = null }
   }, [race?.id, race?.dir])
 
   const selLane = lanes.find((l) => l.ct.session === sel) || null
@@ -276,7 +277,8 @@ export function RaceComparePanel({ race, onClose, openTerm, onChanged }: {
     if (selLane) void loadFileDiff(selLane.ct.path, path)
   }
   const selectLane = (lane: Lane) => {
-    laneRef.current = lane.ct.session; setSel(lane.ct.session); fileRef.current = ''; setFile(''); setFileDiff('')
+    fileRequest.current++
+    laneRef.current = lane.ct.session; setSel(lane.ct.session); fileRef.current = ''; setFile(''); setFileDiff(''); setFileLoading(false)
     const first = laneFiles(lane.diff)[0]?.path || ''
     if (first) { fileRef.current = first; setFile(first); void loadFileDiff(lane.ct.path, first) }
   }

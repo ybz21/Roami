@@ -243,7 +243,7 @@ function SwarmChat({ data, members, currentMembers, recipient, selected, onSelec
     const dropped = previousPosts.current.filter(post => !ids.has(post.id) && post.id < oldest)
     if (dropped.length) setOlderPosts(prior => {
       const known = new Set(prior.map(post => post.id))
-      return [...prior, ...dropped.filter(post => !known.has(post.id))].sort((a, b) => a.id - b.id).slice(-1000)
+      return [...prior, ...dropped.filter(post => !known.has(post.id))].sort((a, b) => a.id - b.id)
     })
     previousPosts.current = current
   }, [data.posts])

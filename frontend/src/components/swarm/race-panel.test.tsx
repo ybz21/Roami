@@ -39,3 +39,25 @@ it('loads the selected file diff immediately and ignores the previous file conte
   expect(test.api.mock.calls.some(call => call[0] === 'GET' && String(call[1]).includes('file=b'))).toBe(true)
   expect(test.api.mock.calls.every(call => !String(call[1]).startsWith('/sessions'))).toBe(true)
 })
+
+it('invalidates an in-flight diff when switching to a lane without files', async () => {
+  let resolveA: (value: { data: { diff: string } }) => void = () => {}
+  const race2: Race = { ...race, contestants: [
+    { session: 's1', label: 's1', agent: 'claude', branch: 'b1', path: '/lane1', status: 'running' },
+    { session: 's2', label: 's2', agent: 'claude', branch: 'b2', path: '/lane2', status: 'running' },
+  ] }
+  test.api.mockReset().mockImplementation((method: string, path: string) => {
+    if (path.startsWith('/git/worktrees')) return Promise.resolve({ data: [{ path: '/lane1', dirty: 0, untracked: 0 }, { path: '/lane2', dirty: 0, untracked: 0 }] })
+    if (path.includes('lane1') && path.includes('file=a')) return new Promise(resolve => { resolveA = resolve })
+    if (path.startsWith('/git/worktree/diff') && path.includes('lane1')) return Promise.resolve({ data: { committed: { files: [{ path: 'a' }] }, workingTree: { files: [] } } })
+    if (path.startsWith('/git/worktree/diff') && path.includes('lane2')) return Promise.resolve({ data: { committed: { files: [] }, workingTree: { files: [] } } })
+    return Promise.resolve({ data: null })
+  })
+  render(<RaceComparePanel race={race2} onClose={vi.fn()} openTerm={vi.fn()} onChanged={vi.fn()} />)
+  const lanes = await screen.findAllByRole('button', { name: 'race.selectLane' })
+  await waitFor(() => expect(screen.getAllByRole('button', { name: 'race.selectFile' })).toHaveLength(1))
+  fireEvent.click(lanes[1])
+  resolveA({ data: { diff: 'OLD LANE1 CONTENT' } })
+  await waitFor(() => expect(screen.queryByText('OLD LANE1 CONTENT')).toBeNull())
+  expect(screen.queryByRole('button', { name: 'race.selectFile' })).toBeNull()
+})
