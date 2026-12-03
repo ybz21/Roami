@@ -92,7 +92,7 @@ The implementation follows the approved [code layers](../docs/design/20261017-ag
 | `migrations/` | Versioned initial DDL and ordered upgrades, also included in installed wheels |
 | `internal/server/agentproxy/` | Go authenticated public proxy with immediate SSE flushing |
 
-`internal/agentruntime` keeps CLI/private transport and unified path/catalog registration. Python owns the Agent business DDL; Go does not write its business tables. Architecture tests enforce the core/contract/HTTP dependency boundaries. Existing lifecycle, restart, coding delegation, memory, compression and SSE tests exercise the refactored services.
+[`internal/agent/runtime`](../internal/agent/runtime/) keeps CLI/private transport and unified path/catalog registration. Python owns the Agent business DDL; Go does not write its business tables. Architecture tests enforce the core/contract/HTTP dependency boundaries. Existing lifecycle, restart, coding delegation, memory, compression and SSE tests exercise the refactored services.
 
 The runtime schema started from the dated design's candidate schema, and additionally includes `conversation_reads`. Python owns the business DDL; Go registers the database and coordinates maintenance. Stop the runtime before unified database backup/layout migration. Unified database backup includes live Agent artifact bytes in a versioned recovery package.
 

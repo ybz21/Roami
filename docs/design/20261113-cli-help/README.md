@@ -21,10 +21,10 @@ ADB 保留系统命令的原生帮助与字节流透传。依赖当前 Agent 上
 
 - `internal/cli/help/page.go`：统一排版及命令边界识别，色彩取决于实际输出 writer 是否为终端。
 - `internal/cli/help/session-command.go`：会话及嵌套命令的专属用法，替代“不认识子命令帮助就返回总览”。
-- `cmd/roami/help-catalog.go`：原生命令用途、语法、示例；`newCommandFlags` 直接读取真实 flags 注册的参数说明与默认值，并按命令筛选，避免展示不相关参数。
-- `cmd/roami/help-groups.go`：分组发现与帮助路由，先于实例租约、配置读取或服务连接；未知帮助主题给出可恢复的提示。
-- `cmd/roami/help-terminal.go`：浏览器与插件的原生参数说明；ADB 继续透传。
-- `cmd/roami/agent-command-family.go`：复用既有能力注册路径，逐级展示需 Agent 上下文的命令；原生命令优先保留其位置参数形式。
+- [`internal/cli/help/command_catalog.go`](../../../internal/cli/help/command_catalog.go) 汇总原生命令的用途、语法和示例，按命令展示已注册的参数说明与默认值。
+- [`internal/cli/help/command_groups.go`](../../../internal/cli/help/command_groups.go) 按分组发现命令并路由帮助请求。帮助先于实例租约、配置读取或服务连接处理，未知主题会给出下一步提示。
+- [`internal/cli/help/terminal_command.go`](../../../internal/cli/help/terminal_command.go) 说明浏览器与插件的原生参数。ADB 继续透传。
+- [`internal/cli/agent/command_family.go`](../../../internal/cli/agent/command_family.go) 复用能力注册路径，逐级展示需 Agent 上下文的命令。原生命令优先保留其位置参数形式。
 - `internal/cli/swarm/help.go`：蜂群总览与具体操作分开；保留修订、幂等键、验收边界和文件输入说明。
 - flags 解析器收到 `flag.ErrHelp` 返回成功；真实参数错误仍返回失败。`server -h` 在配置与存储初始化前输出统一帮助。
 

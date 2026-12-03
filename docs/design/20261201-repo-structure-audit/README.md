@@ -26,15 +26,18 @@
 | **PR-14a** | 抽离 `roami_rsi` 独立包并收敛 `roami_okr` 存储耦合 | PR #1263 (`7a55aa5b`) | #1260（已关闭）· 隶属 #1242 | `roami_rsi` 独立成顶层包，`server/http.py` 反向导入归零，`roami_okr` 16 文件统一经 `okr_facade` 门面访问 |
 | **PR-12** | 按领域归组 Go `internal/` 前缀平铺包 | PR #1265 (`ecaad4aa`) | #1259（已关闭）· 隶属 #1241 | 4 组 21 个包迁入 `internal/{agent,session,memguard,terminal}/*`（一级目录 42 → 21），`GO_NAME_BASELINE` 清零；已部署至 `192.168.120.188`（`local-ecaad4aa`） |
 | **PR-13a** | 按领域归组 `backend/` 剩余 15 个包并收拢至 `internal/` | PR #1268 (`f3dc4af0`) | #1267（已关闭）· 隶属 #1241 | 原 `backend/` 15 个包全部迁入 `internal/{server,terminal/pty,remote,cluster,api,okr,search}`，`backend/` 跟踪源码清零，Go 代码统一为 `cmd/`→`internal/`→`pkg/`←`plugins/` 四层 |
+| **PR-11** | 收敛前端 UI 技术栈与优化构建 | [PR #1275](https://github.com/ybz21/Roami/pull/1275) (`58e03985`) | #1270、父 Issue #1243（均已关闭） | 移除 Radix/Tailwind 双栈与冗余依赖，调整 Vite 分包与构建内存 |
+| **PR-13b-1** | 下沉 CLI 业务子命令 | [PR #1274](https://github.com/ybz21/Roami/pull/1274) (`665c877d`) | #1271（已关闭）· 隶属 #1241 | 业务子命令迁入 `internal/cli/`，`cmd/roami/` 保留命令入口与服务启动 |
+| **PR-13b-2** | 按业务路由域拆分 `internal/api/` | [PR #1276](https://github.com/ybz21/Roami/pull/1276) (`275a1391`) | #1272（已关闭）· 隶属 #1241 | 领域子包持有各自的窄依赖，入口负责路由装配 |
 
-### 当前推进中（第四批 · Codex 开发 + Claude 评审）
+### 第五批进行中
 
-1. **#1270（隶属 #1243 · PR-11，P1）**：收敛仅 3–4 处使用的 Radix/Tailwind 双 UI 栈（删除 `components/ui/` 与 10 个冗余依赖）并优化 Vite 构建分包与内存（合入后 #1243 收官）。
-2. **#1271（隶属 #1241 · PR-13b-1，P1）**：下沉 `cmd/roami/` 业务子命令（`agent-*`、`native-session-*`、`adb`/`model`/`project-okr`/`speech`）至 `internal/cli/*`，瘦身主入口。
-3. **#1272（隶属 #1241 · PR-13b-2，P1）**：按业务路由域拆解 `internal/api/`（144 Go 文件）为持有窄接口的领域子包。
+- [#1279](https://github.com/ybz21/Roami/issues/1279)（隶属 #1241，PR-13b-3）按 Provider 拆分 `internal/agent/execution/`。
+- [#1280](https://github.com/ybz21/Roami/issues/1280)（隶属 #1244，PR-16a）清理安全的历史品牌引用、明确前端原型边界并规范文档索引。
 
-### 后续规划（第五批终章收尾）
+### 待本机具备 LibreOffice 后收官
 
-- **#1241 · PR-13b-3**：拆解 `internal/agent/execution/`（按 Provider 抽子包）及嵌入式 JS 治理。
-- **#1242 · PR-14b**：根 `cases/`（109 目录）与评测脚本迁入 `eval/`，并移除 PR-14a 兼容重导出垫片（合入后 #1242 收官）。
-- **#1244 · PR-15 / PR-16**：清理 `scripts/install/lib/common.sh`（清零 `NAME_BASELINE`）、厘清 `skills/` 分类、收拢 6 处分散测试脚本、`docs/` 历史原型瘦身与历史品牌名（`ttmux`/`roam`）清理（合入后 #1244 收官）。
+以下两项待本机安装 LibreOffice 并能运行 `soffice` 后完成 `market` 套件验收。
+
+- **#1242 · PR-14b** 将根目录 `cases/` 迁入 `eval/cases/`，归并评测脚本并清理兼容重导出。
+- **#1244 · PR-15** 厘清 `skills/` 分类、归并 `tests/` 测试入口并清理 `scripts/install/lib/common.sh`。
