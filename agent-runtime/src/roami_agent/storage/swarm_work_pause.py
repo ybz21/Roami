@@ -3,6 +3,7 @@
 import json
 
 from roami_agent.protocol.errors import DomainError
+from roami_agent.protocol.serialization import encoded
 from roami_agent.storage.database import row, rows
 
 
@@ -43,11 +44,21 @@ def task_paused(db, task):
     )
 
 
-def assert_stopped(db, pause, *, check_attempt):
+def set_phase(db, pause, payload, phase):
+    payload["phase"] = phase
+    db.execute(
+        "UPDATE jobs SET payload_json=?,state=? WHERE id=?",
+        (encoded(payload), "done" if phase == "done" else "queued", pause["id"]),
+    )
+
+
+def assert_stopped(db, pause, *, check_attempt, admitted=()):
     payload = json.loads(pause["payload_json"])
     for target in payload["targets"]:
+        if target["taskId"] in admitted:
+            continue
         task = row(db, "SELECT * FROM tasks WHERE id=?", (target["taskId"],))
-        if task["revision"] != target["revision"]:
+        if not task or task["revision"] != target["revision"]:
             raise DomainError("TASK_REVISION_CHANGED", 409)
         if task["state"] not in {"cancelled", "interrupted", "failed", "succeeded", "waiting_user"}:
             raise DomainError("SWARM_WORK_STOPPING", 409)
@@ -75,6 +86,9 @@ def pause_view(db, sid, *, check_attempt):
     pause = active_pause(db, sid)
     if not pause:
         return None
+    payload = json.loads(pause["payload_json"])
+    if payload.get("phase") in {"paused", "resuming"}:
+        return {"state": "paused"}
     try:
         assert_stopped(db, pause, check_attempt=check_attempt)
         return {"state": "paused"}
@@ -95,7 +109,8 @@ def pause_targets(db, team):
         "AND (a.state='unknown' OR json_extract(a.result_json,'$.inputStopped')=0 "
         "OR json_extract(a.result_json,'$.outcomeKnown')=0))) AND "
         "(EXISTS(SELECT 1 FROM swarm_work_items w WHERE w.swarm_id=? AND w.task_id=t.id) "
-        "OR (? IS NOT NULL AND t.origin_conversation_id=? AND json_extract(t.target_json,'$.projectId')=?))",
+        "OR (? IS NOT NULL AND t.origin_conversation_id=? AND json_extract(t.target_json,'$.projectId')=?)) "
+        "ORDER BY t.id",
         (
             team["owner_id"],
             team["id"],

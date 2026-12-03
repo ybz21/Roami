@@ -525,7 +525,8 @@ class Conversations:
                     (turn["id"],),
                 )
                 db.execute(
-                    "UPDATE jobs SET state='failed' WHERE kind='turn.run' AND aggregate_id=?",
+                    "UPDATE jobs SET state='failed' WHERE kind='turn.run' AND aggregate_id=? "
+                    "AND state='running'",
                     (turn["id"],),
                 )
                 event(
@@ -536,6 +537,11 @@ class Conversations:
                     turn_id=turn["id"],
                 )
             db.execute("UPDATE tool_calls SET state='unknown' WHERE state IN ('planned','running')")
+            db.execute(
+                "UPDATE jobs SET state='done' WHERE kind='turn.run' AND state='running' "
+                "AND EXISTS(SELECT 1 FROM turns WHERE id=jobs.aggregate_id "
+                "AND state IN ('completed','interrupted','failed'))"
+            )
             db.execute(
                 "UPDATE jobs SET state='queued' WHERE state='running' AND kind='context.compact'"
             )

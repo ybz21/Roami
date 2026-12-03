@@ -253,7 +253,8 @@ async def test_supervisor_cancels_blocked_verifier_without_waiting_for_deadline(
         await runtime.close()
 
 
-async def test_shutdown_during_verification_rechecks_evidence_after_restart(store):
+@pytest.mark.parametrize("legacy_failed", [False, True])
+async def test_shutdown_during_verification_rechecks_evidence_after_restart(store, legacy_failed):
     entered = asyncio.Event()
 
     async def blocked(task, result):
@@ -269,6 +270,12 @@ async def test_shutdown_during_verification_rechecks_evidence_after_restart(stor
     await runtime.close()
     assert await state(runtime, task) == "verifying"
     assert (await verification(runtime, task))["state"] == "queued"
+
+    if legacy_failed:
+        await store.call(
+            lambda db: db.execute("UPDATE jobs SET state='failed' WHERE kind='task.verify'"),
+            write=True,
+        )
 
     async def accepted(task, result):
         return True

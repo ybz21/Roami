@@ -8,13 +8,15 @@ from roami_agent.protocol.serialization import encoded
 from roami_agent.storage.context_admission import assert_context_admitted
 from roami_agent.storage.database import event, row, rows
 from roami_agent.storage.swarm_coordination_admission import batch_context, for_turn
-from roami_agent.storage.swarm_coordination_results import freeze, frozen, pending
+from roami_agent.storage.swarm_coordination_results import freeze, frozen, pending, recoverable
 from roami_agent.storage.swarm_delegations import current_delegation
 from roami_agent.storage.swarm_repository import changed, group
 from roami_agent.storage.transcript_repository import assert_main_idle
 
 
-def enqueue(db, owner, swarm_id, *, limit=20, initial_goal_id=None, daily_slot=None):
+def enqueue(
+    db, owner, swarm_id, *, limit=20, initial_goal_id=None, daily_slot=None, result_redelivery=False
+):
     if type(limit) is not int or not 1 <= limit <= 100:
         raise DomainError("INVALID_SWARM_COORDINATION")
     delegation = current_delegation(db, owner, swarm_id)
@@ -25,23 +27,31 @@ def enqueue(db, owner, swarm_id, *, limit=20, initial_goal_id=None, daily_slot=N
     )
     assert_main_idle(db, conversation)
     members = json.loads(delegation["member_ids_json"])
-    results = pending(db, delegation, limit=limit)
-    items = rows(
-        db,
-        "SELECT i.id AS inboxId,p.id AS postId,p.text,r.kind,r.author_member_id AS memberId,"
-        "p.task_id AS taskId,r.source_task_revision AS taskRevision,r.source_run_id AS runId "
-        "FROM swarm_inbox i JOIN swarm_post_routes r ON r.post_id=i.post_id "
-        "JOIN swarm_posts p ON p.id=i.post_id JOIN swarm_members m ON m.id=r.author_member_id "
-        "JOIN swarm_work_items w ON w.id=m.current_work_id AND w.task_id=p.task_id "
-        "JOIN tasks t ON t.id=p.task_id "
-        "WHERE i.main_conversation_id=? AND r.swarm_id=? AND i.handled_post_id IS NULL "
-        "AND r.author_kind='member' AND r.author_member_id IN (SELECT value FROM json_each(?)) "
-        "AND r.source_task_revision=t.revision "
-        "AND r.source_run_id=(SELECT a.id FROM task_attempts a WHERE a.task_id=t.id "
-        "AND a.task_revision=t.revision ORDER BY a.attempt_no DESC LIMIT 1) "
-        "AND NOT EXISTS(SELECT 1 FROM swarm_coordination_inputs v WHERE v.inbox_id=i.id) "
-        "ORDER BY i.id LIMIT ?",
-        (conversation["id"], swarm_id, encoded(members), limit - len(results)),
+    results = (
+        recoverable(db, delegation, limit=limit)
+        if result_redelivery
+        else pending(db, delegation, limit=limit)
+    )
+    items = (
+        []
+        if result_redelivery
+        else rows(
+            db,
+            "SELECT i.id AS inboxId,p.id AS postId,p.text,r.kind,r.author_member_id AS memberId,"
+            "p.task_id AS taskId,r.source_task_revision AS taskRevision,r.source_run_id AS runId "
+            "FROM swarm_inbox i JOIN swarm_post_routes r ON r.post_id=i.post_id "
+            "JOIN swarm_posts p ON p.id=i.post_id JOIN swarm_members m ON m.id=r.author_member_id "
+            "JOIN swarm_work_items w ON w.id=m.current_work_id AND w.task_id=p.task_id "
+            "JOIN tasks t ON t.id=p.task_id "
+            "WHERE i.main_conversation_id=? AND r.swarm_id=? AND i.handled_post_id IS NULL "
+            "AND r.author_kind='member' AND r.author_member_id IN (SELECT value FROM json_each(?)) "
+            "AND r.source_task_revision=t.revision "
+            "AND r.source_run_id=(SELECT a.id FROM task_attempts a WHERE a.task_id=t.id "
+            "AND a.task_revision=t.revision ORDER BY a.attempt_no DESC LIMIT 1) "
+            "AND NOT EXISTS(SELECT 1 FROM swarm_coordination_inputs v WHERE v.inbox_id=i.id) "
+            "ORDER BY i.id LIMIT ?",
+            (conversation["id"], swarm_id, encoded(members), limit - len(results)),
+        )
     )
     if not items and not results and initial_goal_id is None and daily_slot is None:
         return None
@@ -71,6 +81,7 @@ def enqueue(db, owner, swarm_id, *, limit=20, initial_goal_id=None, daily_slot=N
             encoded(
                 {
                     "coordinationBatchId": batch_id,
+                    **({"resultRedelivery": True} if result_redelivery else {}),
                     **({"initialGoalId": initial_goal_id} if initial_goal_id else {}),
                     **({"dailySlot": daily_slot} if daily_slot is not None else {}),
                 }
@@ -109,7 +120,8 @@ def admitted_batch(db, owner, turn_id, *, lease_epoch=None):
     )
     tick = row(
         db,
-        "SELECT json_extract(payload_json,'$.dailySlot') AS slot FROM jobs "
+        "SELECT json_extract(payload_json,'$.dailySlot') AS slot, "
+        "json_extract(payload_json,'$.resultRedelivery') AS redelivery FROM jobs "
         "WHERE kind='turn.run' AND aggregate_id=?",
         (turn_id,),
     )
@@ -118,6 +130,7 @@ def admitted_batch(db, owner, turn_id, *, lease_epoch=None):
         "delegation": value["delegation"],
         "inputs": [json.loads(i["payload_json"]) for i in items],
         "results": frozen(db, value["id"]),
+        **({"resultRedelivery": True} if tick and tick["redelivery"] else {}),
         **({"initialGoal": True} if start else {}),
         **({"dailySlot": json.loads(tick["slot"])} if tick and tick["slot"] else {}),
     }

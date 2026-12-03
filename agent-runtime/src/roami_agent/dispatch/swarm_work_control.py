@@ -7,13 +7,14 @@ from roami_agent.dispatch.task_revisions import TaskRevisions
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import identity, now_ms
 from roami_agent.protocol.serialization import encoded
-from roami_agent.storage.database import row
+from roami_agent.storage.database import row, rows
 from roami_agent.storage.swarm_repository import changed, enqueue, group, receipt
 from roami_agent.storage.swarm_work_pause import (
     active_pause,
     assert_stopped,
     pause_targets,
     pause_view,
+    set_phase,
 )
 
 RESUME_TEXT = (
@@ -32,6 +33,69 @@ def work_pause_view(db, sid):
     return pause_view(db, sid, check_attempt=check_paused_attempt)
 
 
+def _mark_paused(db, pause):
+    if json.loads(pause["payload_json"]).get("phase", "pausing") != "pausing":
+        return
+    try:
+        payload = assert_stopped(db, pause, check_attempt=check_paused_attempt)
+    except DomainError:
+        return
+    set_phase(db, pause, payload, "paused")
+
+
+def advance_pauses(db):
+    for pause in rows(
+        db,
+        "SELECT * FROM jobs WHERE kind='swarm.work.pause' AND state='queued' "
+        "AND COALESCE(json_extract(payload_json,'$.phase'),'pausing')='pausing'",
+    ):
+        _mark_paused(db, pause)
+
+
+def _resume_key(pause_id, task_id):
+    return "swarm.work.resume:" + pause_id + ":" + task_id
+
+
+def _begin_resume(db, owner, team, pause):
+    payload = json.loads(pause["payload_json"])
+    if payload.get("phase") == "resuming":
+        return payload["resumeRevision"]
+
+    admitted = {
+        target["taskId"]
+        for target in payload["targets"]
+        if row(
+            db,
+            "SELECT 1 FROM jobs WHERE kind='task.steer' AND dedupe_key=? AND aggregate_id=?",
+            (
+                "task.steer:" + owner + ":" + _resume_key(pause["id"], target["taskId"]),
+                target["taskId"],
+            ),
+        )
+    }
+    assert_stopped(db, pause, check_attempt=check_paused_attempt, admitted=admitted)
+    if payload.get("phase", "pausing") == "pausing":
+        set_phase(db, pause, payload, "paused")
+    payload["resumeTargets"] = [
+        target
+        for target in payload["targets"]
+        if target["taskId"] in admitted
+        or row(
+            db,
+            "SELECT 1 FROM tasks t WHERE t.id=? AND t.state IN ('cancelled','interrupted','failed') "
+            "AND NOT EXISTS(SELECT 1 FROM jobs j WHERE j.kind='task.steer' "
+            "AND j.aggregate_id=t.id AND j.state='queued')",
+            (target["taskId"],),
+        )
+    ]
+    payload["resumeRevision"] = team["revision"] + 1
+    db.execute("UPDATE swarm_groups SET revision=revision+1 WHERE id=?", (team["id"],))
+    team["revision"] += 1
+    set_phase(db, pause, payload, "resuming")
+    changed(db, team)
+    return payload["resumeRevision"]
+
+
 async def control_work(plans, owner, sid, spec):
     action = spec["action"]
     async with plans.lock(sid):
@@ -41,88 +105,84 @@ async def control_work(plans, owner, sid, spec):
                 team = group(db, owner, sid)
                 plans.mutable(team, spec)
                 pause = active_pause(db, sid)
-                if action == "pause_work":
-                    if pause:
-                        raise DomainError("SWARM_WORK_ALREADY_PAUSED", 409)
-                    targets = pause_targets(db, team)
-                    main = row(
-                        db,
-                        "SELECT id FROM turns WHERE conversation_id=? AND state='running'",
-                        (team["conversation_id"],),
-                    )
-                    pid = identity()
-                    payload = {
-                        "targets": targets,
-                        "mainTurnId": main["id"] if main else None,
-                        "conversationId": team["conversation_id"],
-                    }
-                    db.execute(
-                        "INSERT INTO jobs(id,kind,aggregate_id,dedupe_key,payload_json,state,available_ms) VALUES(?,'swarm.work.pause',?,?,?,'queued',?)",
-                        (pid, sid, "swarm.work.pause:" + pid, encoded(payload), now_ms()),
-                    )
-                    for target in targets:
-                        request_task_cancellation(db, owner, target["taskId"])
-                    db.execute(
-                        "UPDATE swarm_groups SET paused=1,revision=revision+1 WHERE id=?", (sid,)
-                    )
-                    team["revision"] += 1
-                    changed(db, team)
-                else:
+                if action == "resume_work":
                     if not pause:
                         raise DomainError("SWARM_WORK_NOT_PAUSED", 409)
-                    assert_stopped(db, pause, check_attempt=check_paused_attempt)
-                    pid = pause["id"]
-                return {
-                    "id": sid,
-                    "revision": team["revision"] + int(action == "resume_work"),
-                    "action": action,
-                    "pauseId": pid,
-                }
+                    revision = _begin_resume(db, owner, team, pause)
+                    return {
+                        "id": sid,
+                        "revision": revision,
+                        "action": action,
+                        "pauseId": pause["id"],
+                    }
 
-            return receipt(
+                if pause:
+                    raise DomainError("SWARM_WORK_ALREADY_PAUSED", 409)
+                targets = pause_targets(db, team)
+                main = row(
+                    db,
+                    "SELECT id FROM turns WHERE conversation_id=? AND state='running'",
+                    (team["conversation_id"],),
+                )
+                pid = identity()
+                payload = {
+                    "phase": "pausing",
+                    "targets": targets,
+                    "mainTurnId": main["id"] if main else None,
+                    "conversationId": team["conversation_id"],
+                }
+                db.execute(
+                    "INSERT INTO jobs(id,kind,aggregate_id,dedupe_key,payload_json,state,available_ms) "
+                    "VALUES(?,'swarm.work.pause',?,?,?,'queued',?)",
+                    (pid, sid, "swarm.work.pause:" + pid, encoded(payload), now_ms()),
+                )
+                for target in targets:
+                    request_task_cancellation(db, owner, target["taskId"])
+                db.execute(
+                    "UPDATE swarm_groups SET paused=1,revision=revision+1 WHERE id=?", (sid,)
+                )
+                team["revision"] += 1
+                changed(db, team)
+                return {"id": sid, "revision": team["revision"], "action": action, "pauseId": pid}
+
+            result = receipt(
                 db, owner, spec["commandKey"], {"swarmId": sid, **spec}, apply, swarm_id=sid
             )
+            pause = row(db, "SELECT * FROM jobs WHERE id=?", (result["pauseId"],))
+            if (
+                action == "resume_work"
+                and pause["state"] == "queued"
+                and (json.loads(pause["payload_json"]).get("phase") != "resuming")
+            ):
+                # Older runtimes wrote a resume receipt before recording progress.
+                _begin_resume(db, owner, group(db, owner, sid), pause)
+                pause = row(db, "SELECT * FROM jobs WHERE id=?", (pause["id"],))
+            return result, pause
 
-        result = await plans.db.call(prepare, write=True)
-        pause = await plans.db.call(
-            lambda db: row(db, "SELECT * FROM jobs WHERE id=?", (result["pauseId"],))
-        )
-        # Replaying a completed command must never stop a later generation.
-        if pause["state"] != "queued":
+        result, pause = await plans.db.call(prepare, write=True)
+        if pause["state"] == "done":
             return result
         payload = json.loads(pause["payload_json"])
+
         if action == "pause_work":
-            if payload["mainTurnId"]:
-                await plans.chat.interrupt(
-                    owner,
-                    payload["conversationId"],
-                    "swarm.work.stop:" + pause["id"],
-                    expected_turn_id=payload["mainTurnId"],
-                    pause_id=pause["id"],
-                )
-        else:
-            await plans.db.call(
-                lambda db: assert_stopped(db, pause, check_attempt=check_paused_attempt)
-            )
-            for target in payload["targets"]:
-
-                def needs_resume(db, target=target):
-                    task = row(db, "SELECT state FROM tasks WHERE id=?", (target["taskId"],))
-                    pending = row(
-                        db,
-                        "SELECT id FROM jobs WHERE kind='task.steer' AND aggregate_id=? AND state='queued'",
-                        (target["taskId"],),
+            if payload.get("phase", "pausing") == "pausing":
+                if payload["mainTurnId"]:
+                    await plans.chat.interrupt(
+                        owner,
+                        payload["conversationId"],
+                        "swarm.work.stop:" + pause["id"],
+                        expected_turn_id=payload["mainTurnId"],
+                        pause_id=pause["id"],
                     )
-                    return task["state"] in {"cancelled", "interrupted", "failed"} and not pending
-
-                if not await plans.db.call(needs_resume):
-                    continue
+                await plans.db.call(lambda db: _mark_paused(db, pause), write=True)
+        else:
+            for target in payload["resumeTargets"]:
                 await plans.tasks.revisions.request(
                     owner,
                     target["taskId"],
                     RESUME_TEXT,
                     target["revision"],
-                    "swarm.work.resume:" + pause["id"] + ":" + target["taskId"],
+                    _resume_key(pause["id"], target["taskId"]),
                 )
             main = await plans.db.call(
                 lambda db: row(db, "SELECT state FROM turns WHERE id=?", (payload["mainTurnId"],))
@@ -137,12 +197,8 @@ async def control_work(plans, owner, sid, spec):
 
             def finish(db):
                 team = group(db, owner, sid)
-                plans.mutable(team, spec)
-                db.execute("UPDATE jobs SET state='done' WHERE id=?", (pause["id"],))
-                db.execute(
-                    "UPDATE swarm_groups SET paused=0,revision=revision+1 WHERE id=?", (sid,)
-                )
-                team["revision"] += 1
+                set_phase(db, pause, payload, "done")
+                db.execute("UPDATE swarm_groups SET paused=0 WHERE id=?", (sid,))
                 changed(db, team)
                 enqueue(db, sid, identity())
 

@@ -545,3 +545,22 @@ async def test_mailbox_waits_for_user_answer_and_rechecks_revocation_before_clai
     )
     assert actual["state"] == "interrupted"
     assert len((await runtime.swarms.inbox("alice", team["id"], {}))["items"]) == 1
+
+
+async def test_interrupted_coordination_preserves_original_reply_identity(coordination):
+    from roami_agent.storage.swarm_inbox_recovery import recoverable_replies
+
+    runtime, _, team, enabled, post, _ = coordination
+    question = await post()
+    batch = await queue(runtime, team)
+    await claim(runtime, batch)
+    await runtime.conversations.recover()
+    replies = await runtime.db.call(
+        lambda db: recoverable_replies(
+            db, team["id"], team["mainConversationId"], enabled["delegationId"]
+        )
+    )
+    assert (
+        replies[question["id"]]["messageKey"]
+        == f"coordination:{batch['batchId']}:reply:{question['id']}"
+    )

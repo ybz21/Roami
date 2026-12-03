@@ -3,14 +3,24 @@
 import asyncio
 import json
 import logging
+import sqlite3
 
 from roami_agent.dispatch.native_workspace_queue import native_member_binding
+from roami_agent.dispatch.supervision import failure_delay
 from roami_agent.dispatch.workspace_queue import directory_key, occupied_directories
 from roami_agent.protocol.errors import DomainError
-from roami_agent.protocol.identity import now_ms
+from roami_agent.protocol.identity import identity, now_ms
 from roami_agent.storage.database import rows
 
 log = logging.getLogger(__name__)
+LEASE_MS = 30_000
+RETRYABLE_RUNNING = {
+    "task.verify",
+    "context.compact",
+    "context.maintain",
+    "memory.daily",
+    "memory.extract",
+}
 
 
 class Scheduler:
@@ -42,18 +52,46 @@ class Scheduler:
         self.native_turn_binding = native_turn_binding
         self.running_native_turns = running_native_turns
         self.control_jobs = control_jobs or {}
+        self.lease_owner = identity()
+        self.renew_after_ms = 0
+
+    async def recover_leases(self):
+        # Database.open holds the exclusive runtime lock for this database.
+        await self.db.call(
+            lambda db: db.execute(
+                "UPDATE jobs SET lease_owner=NULL,lease_until_ms=NULL WHERE lease_owner IS NOT NULL"
+            ),
+            write=True,
+        )
+
+    async def _renew_leases(self):
+        stamp = now_ms()
+        if self.active and stamp >= self.renew_after_ms:
+            await self.db.call(
+                lambda db: db.execute(
+                    "UPDATE jobs SET lease_until_ms=? WHERE lease_owner=?",
+                    (stamp + LEASE_MS, self.lease_owner),
+                ),
+                write=True,
+            )
+            self.renew_after_ms = stamp + LEASE_MS // 3
 
     async def run(self):
+        delay = 0
         while not self.stopping:
             self.wakeup.clear()
             try:
+                await self._renew_leases()
                 await self._scan()
                 await self.dispatch.cancel()
                 await self.memory_jobs.scan()
                 if getattr(self.context, "maintenance", None):
                     await self.context.maintenance.scan()
-            except (DomainError, OSError):
-                log.exception("Agent supervisor iteration failed")
+            except Exception:  # noqa: BLE001 — background supervision boundary
+                delay = failure_delay(log, "Agent supervisor iteration", delay, 0.1)
+                await asyncio.sleep(delay)
+                continue
+            delay = 0
             try:
                 await asyncio.wait_for(self.wakeup.wait(), timeout=0.1)
             except TimeoutError:
@@ -73,12 +111,12 @@ class Scheduler:
                 "LEFT JOIN branches b ON b.id=a.native_branch_id "
                 "WHERE j.state='queued' AND (j.kind IN ('turn.run','context.compact','context.maintain','task.run','task.verify','task.close_session','task.yield','swarm.advance','swarm.coordinate','swarm.goal.start','swarm.goal.daily','swarm.inbox.wakeup','memory.daily','memory.extract') "
                 "OR j.kind IN (SELECT value FROM json_each(?))) "
-                "AND j.available_ms<=? ORDER BY CASE j.kind WHEN 'task.verify' THEN 0 WHEN 'task.close_session' THEN 1 WHEN 'task.yield' THEN 1 "
+                "AND j.available_ms<=? AND (j.lease_owner IS NULL OR j.lease_until_ms<=?) ORDER BY CASE j.kind WHEN 'task.verify' THEN 0 WHEN 'task.close_session' THEN 1 WHEN 'task.yield' THEN 1 "
                 "WHEN 'swarm.coordinate' THEN 2 WHEN 'swarm.goal.start' THEN 2 WHEN 'swarm.goal.daily' THEN 2 WHEN 'swarm.inbox.wakeup' THEN 2 "
                 # Background turns share the task queue order when a workspace becomes free.
                 "WHEN 'turn.run' THEN 2+background_turn WHEN 'task.run' THEN 3 WHEN 'context.compact' THEN 4 WHEN 'memory.daily' THEN 5 ELSE 6 END,"
                 "background_turn,j.rowid LIMIT 100",
-                (json.dumps(list(self.control_jobs)), now_ms()),
+                (json.dumps(list(self.control_jobs)), now_ms(), now_ms()),
             )
         )
         running = await self.db.call(
@@ -184,81 +222,136 @@ class Scheduler:
         self.wakeup.set()
 
     async def _job(self, job):
-        if handler := self.control_jobs.get(job["kind"]):
-            try:
-                await handler(job)
-            except Exception:
-                log.exception("Registered control job could not be reconciled: %s", job["id"])
-            return
+        key = job["id"]
+        epoch = job["lease_epoch"] + 1
+
+        def claim(db):
+            stamp = now_ms()
+            return db.execute(
+                "UPDATE jobs SET lease_owner=?,lease_until_ms=?,lease_epoch=? "
+                "WHERE id=? AND state='queued' AND lease_epoch=? "
+                "AND (lease_owner IS NULL OR lease_until_ms<=?)",
+                (self.lease_owner, stamp + LEASE_MS, epoch, key, epoch - 1, stamp),
+            ).rowcount
+
+        claiming = asyncio.create_task(self.db.call(claim, write=True))
+        claimed = False
         try:
-            if job["kind"] == "task.yield":
-                from roami_agent.dispatch.swarm_member_yield import advance
-
-                await self.db.call(lambda db: advance(db, job["id"]), write=True)
-                return
-            if job["kind"] == "swarm.inbox.wakeup":
-                from roami_agent.storage.swarm_inbox_wakeup import advance
-
-                await self.db.call(lambda db: advance(db, job["id"]), write=True)
-                return
-            if job["kind"] == "swarm.goal.daily":
-                from roami_agent.storage.swarm_daily_goal import advance
-
-                await self.db.call(lambda db: advance(db, job["id"]), write=True)
-                return
-            if job["kind"] == "swarm.goal.start":
-                from roami_agent.storage.swarm_goal_start import advance
-
-                await self.db.call(lambda db: advance(db, job["id"]), write=True)
-                return
-            if job["kind"] == "swarm.coordinate":
-                from roami_agent.storage.swarm_completion_bridge import advance
-
-                await self.db.call(lambda db: advance(db, job["id"]), write=True)
-                return
-            if job["kind"] == "swarm.advance":
-                await self.swarms.advance(job)
-                return
-            if job["kind"] == "task.close_session":
-                await self.task_sessions.advance(job)
-                return
-            if job["kind"].startswith("memory."):
-                await self.memory_jobs.run(job)
-                return
-            if job["kind"] == "context.compact":
-                await self.context.run(job["id"])
-                return
-            if job["kind"] == "context.maintain":
-                await self.context.maintenance.run(job["id"])
-                return
-            if job["kind"] == "turn.run":
-                turn = await self.mailbox.claim(job)
-                if turn:
-                    await self.run_turn(
-                        turn, "main", completion=json.loads(job["payload_json"]).get("completion")
-                    )
-            elif job["kind"] == "task.run":
-                await self.dispatch.run(job)
-            elif job["kind"] == "task.verify":
-                await self.dispatch.verify(job)
-            await self.db.call(
-                lambda db: db.execute(
-                    "UPDATE jobs SET state='done' WHERE id=? AND state='running'", (job["id"],)
-                ),
-                write=True,
-            )
+            claimed = await asyncio.shield(claiming)
+            if claimed:
+                await self._execute_job(job)
         except asyncio.CancelledError:
-            await self.db.call(
-                lambda db: db.execute(
-                    "UPDATE jobs SET state='failed' WHERE id=? AND state='running'", (job["id"],)
-                ),
-                write=True,
-            )
+            # The writer can commit admission after its caller was cancelled.
+            try:
+                claimed = await asyncio.shield(claiming)
+            except Exception:
+                log.exception("Could not settle agent job admission: %s", key)
             raise
-        except Exception:
-            # Every admitted job must have a durable terminal outcome, including programming failures.
-            log.exception("Agent job failed: %s", job["id"])
-            await self.db.call(
-                lambda db: db.execute("UPDATE jobs SET state='failed' WHERE id=?", (job["id"],)),
-                write=True,
-            )
+        except Exception as exc:
+            log.exception("Agent job failed: %s (%s)", key, job["kind"])
+            if claimed:
+                try:
+                    await self.db.call(
+                        lambda db, error=exc: self._record_failure(
+                            db, key, epoch, job["kind"], error
+                        ),
+                        write=True,
+                    )
+                except Exception:
+                    log.exception("Could not persist agent job failure: %s", key)
+        finally:
+            if claimed:
+                try:
+                    await self.db.call(
+                        lambda db: db.execute(
+                            "UPDATE jobs SET lease_owner=NULL,lease_until_ms=NULL "
+                            "WHERE id=? AND lease_owner=? AND lease_epoch=?",
+                            (key, self.lease_owner, epoch),
+                        ),
+                        write=True,
+                    )
+                except Exception:
+                    log.exception("Could not release agent job lease: %s", key)
+
+    def _record_failure(self, db, key, epoch, kind, exc):
+        transient = isinstance(exc, sqlite3.OperationalError) or (
+            isinstance(exc, DomainError) and exc.status >= 500
+        )
+        retry_queued = (
+            transient or kind in self.control_jobs or kind in {"swarm.coordinate", "task.verify"}
+        )
+        retry_running = kind == "task.verify" or (transient and kind in RETRYABLE_RUNNING)
+        db.execute(
+            "UPDATE jobs SET state=CASE WHEN (state='queued' AND ?) OR (state='running' AND ?) "
+            "THEN 'queued' ELSE 'failed' END, available_ms=? "
+            "WHERE id=? AND lease_owner=? AND lease_epoch=? AND state IN ('queued','running')",
+            (
+                retry_queued,
+                retry_running,
+                now_ms() + 1000 * 2 ** min(epoch - 1, 6),
+                key,
+                self.lease_owner,
+                epoch,
+            ),
+        )
+
+    async def _execute_job(self, job):
+        if handler := self.control_jobs.get(job["kind"]):
+            await handler(job)
+            return
+        if job["kind"] == "task.yield":
+            from roami_agent.dispatch.swarm_member_yield import advance
+
+            await self.db.call(lambda db: advance(db, job["id"]), write=True)
+            return
+        if job["kind"] == "swarm.inbox.wakeup":
+            from roami_agent.storage.swarm_inbox_wakeup import advance
+
+            await self.db.call(lambda db: advance(db, job["id"]), write=True)
+            return
+        if job["kind"] == "swarm.goal.daily":
+            from roami_agent.storage.swarm_daily_goal import advance
+
+            await self.db.call(lambda db: advance(db, job["id"]), write=True)
+            return
+        if job["kind"] == "swarm.goal.start":
+            from roami_agent.storage.swarm_goal_start import advance
+
+            await self.db.call(lambda db: advance(db, job["id"]), write=True)
+            return
+        if job["kind"] == "swarm.coordinate":
+            from roami_agent.storage.swarm_completion_bridge import advance
+
+            await self.db.call(lambda db: advance(db, job["id"]), write=True)
+            return
+        if job["kind"] == "swarm.advance":
+            await self.swarms.advance(job)
+            return
+        if job["kind"] == "task.close_session":
+            await self.task_sessions.advance(job)
+            return
+        if job["kind"].startswith("memory."):
+            await self.memory_jobs.run(job)
+            return
+        if job["kind"] == "context.compact":
+            await self.context.run(job["id"])
+            return
+        if job["kind"] == "context.maintain":
+            await self.context.maintenance.run(job["id"])
+            return
+        if job["kind"] == "turn.run":
+            turn = await self.mailbox.claim(job)
+            if turn:
+                await self.run_turn(
+                    turn, "main", completion=json.loads(job["payload_json"]).get("completion")
+                )
+        elif job["kind"] == "task.run":
+            await self.dispatch.run(job)
+        elif job["kind"] == "task.verify":
+            await self.dispatch.verify(job)
+        await self.db.call(
+            lambda db: db.execute(
+                "UPDATE jobs SET state='done' WHERE id=? AND state='running'", (job["id"],)
+            ),
+            write=True,
+        )

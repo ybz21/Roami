@@ -35,13 +35,13 @@ class Worker:
 class Main:
     model = "delivery-main"
 
-    def __init__(self, directory, tasks=1):
-        self.calls, self.directory, self.tasks = 0, str(directory), tasks
+    def __init__(self, *directories):
+        self.calls, self.directories = 0, directories
 
     async def stream(self, messages, tools):
         self.calls += 1
         if self.calls == 1:
-            for index in range(self.tasks):
+            for index, directory in enumerate(self.directories):
                 yield ModelEvent(
                     "tool",
                     {
@@ -52,7 +52,7 @@ class Main:
                                 {
                                     "executor": "native",
                                     "goal": f"Compute requested ratio {index}",
-                                    "directory": self.directory,
+                                    "directory": str(directory),
                                 }
                             ),
                         },
@@ -160,14 +160,26 @@ async def test_final_delivery_requires_current_native_attempt_and_completion(sto
 async def test_multiple_handoffs_need_all_deliveries_and_use_last_without_answer_selection(
     store, tmp_path, mode
 ):
+    directories = [tmp_path / "first", tmp_path / "second"]
+    for directory in directories:
+        directory.mkdir()
     runtime = Runtime(
         store,
-        Main(tmp_path, tasks=2),
+        Main(*directories),
         worker_model=Worker(),
         memory_model=Memory(),
         settings=Settings(),
     )
-    bind_evaluation_tasks(runtime, tmp_path)
+    factories = {}
+    for directory in directories:
+        bind_evaluation_tasks(runtime, directory)
+        factories[str(directory)] = runtime.dispatch.native_executor.workspace_factory
+
+    def prepare(settings, task, *args, **kwargs):
+        directory = json.loads(task["intent_json"])["target"]["directory"]
+        return factories[directory](settings, task, *args, **kwargs)
+
+    runtime.dispatch.native_executor.workspace_factory = prepare
     await runtime.start()
     try:
         c = await runtime.conversations.create("alice")
