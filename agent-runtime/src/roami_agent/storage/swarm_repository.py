@@ -73,8 +73,9 @@ def changed(db, value, kind="swarm.changed"):
 def enqueue(db, swarm_id, key):
     db.execute(
         "INSERT OR IGNORE INTO jobs(id,kind,aggregate_id,dedupe_key,payload_json,state,available_ms) "
-        "VALUES(?,'swarm.advance',?,?,?,'queued',?)",
-        (identity(), swarm_id, "swarm:" + key, encoded({}), now_ms()),
+        "SELECT ?,'swarm.advance',?,?,?,'queued',? WHERE NOT EXISTS ("
+        "SELECT 1 FROM jobs WHERE kind='swarm.advance' AND aggregate_id=? AND state='queued')",
+        (identity(), swarm_id, "swarm:" + key, encoded({}), now_ms(), swarm_id),
     )
 
 

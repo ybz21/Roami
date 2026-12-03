@@ -154,21 +154,17 @@ async def verify(swarms, confirm, artifacts, args, binding):
         if args["accepted"]:
             available = await swarms.db.call(lambda db: evidence(db, task, run))
             selected = [item for item in available if item["id"] in args["artifactIds"]]
-            if (
-                not selected
-                or len(selected) != len(args["artifactIds"])
-                or any(
-                    not any(
-                        item["sizeBytes"] > 0
-                        and (
-                            not requirement.get("mimeType")
-                            or item["mimeType"] == requirement["mimeType"]
-                        )
-                        for item in selected
+            if len(selected) != len(args["artifactIds"]) or any(
+                not any(
+                    item["sizeBytes"] > 0
+                    and (
+                        not requirement.get("mimeType")
+                        or item["mimeType"] == requirement["mimeType"]
                     )
-                    for requirement in required
-                    if requirement["kind"] == "artifact"
+                    for item in selected
                 )
+                for requirement in required
+                if requirement["kind"] == "artifact"
             ):
                 raise DomainError("SWARM_DELIVERABLE_EVIDENCE_REQUIRED", 409)
             for item in selected:
@@ -177,28 +173,26 @@ async def verify(swarms, confirm, artifacts, args, binding):
                 except (DomainError, OSError):
                     raise DomainError("SWARM_DELIVERABLE_EVIDENCE_REQUIRED", 409) from None
 
-        def ready(db):
-            admission(db, args, binding)
+        def prepare_confirmation(db):
+            current, live_run, live_requirements = admission(db, args, binding)
+            if live_requirements != required:
+                raise DomainError("SWARM_DELIVERABLE_EVIDENCE_REQUIRED", 409)
+            if args["accepted"]:
+                current_items = [
+                    item
+                    for item in evidence(db, current, live_run)
+                    if item["id"] in args["artifactIds"]
+                ]
+                if current_items != selected:
+                    raise DomainError("SWARM_DELIVERABLE_EVIDENCE_REQUIRED", 409)
             missing = [
                 issue for item in selected if (issue := artifact_review_issue(db, item, binding))
             ]
             if missing:
                 raise ArtifactReviewRequired(missing)
-
-        await swarms.db.call(ready)
-        result = await confirm(
-            binding["owner"],
-            task["id"],
-            args["accepted"],
-            revision=args["revision"],
-            run_id=run["id"],
-        )
+            return record
 
         def record(db):
-            current = row(db, "SELECT revision,state FROM tasks WHERE id=?", (task["id"],))
-            expected = "succeeded" if args["accepted"] else "failed"
-            if current["revision"] != args["revision"] or current["state"] != expected:
-                raise DomainError("TASK_RESULT_SUPERSEDED", 409)
             event(
                 db,
                 binding["conversation"],
@@ -220,7 +214,14 @@ async def verify(swarms, confirm, artifacts, args, binding):
                 turn_id=binding["turnId"],
             )
 
-        await swarms.db.call(record, write=True)
+        result = await confirm(
+            binding["owner"],
+            task["id"],
+            args["accepted"],
+            revision=args["revision"],
+            run_id=run["id"],
+            prepare_confirmation=prepare_confirmation,
+        )
         return {
             **result,
             "revision": args["revision"],

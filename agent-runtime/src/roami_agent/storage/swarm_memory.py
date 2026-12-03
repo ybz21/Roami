@@ -15,6 +15,26 @@ def digest(content):
     return hashlib.sha256(content.encode()).hexdigest()
 
 
+def page_memory(memory, sid, *, offset=0, limit=8000):
+    if offset is None or not isinstance(memory.get("content"), str):
+        return memory
+    content = memory["content"]
+    if not 0 <= offset <= len(content) or not 1 <= limit <= 8000:
+        raise DomainError("INVALID_SWARM_MEMORY_PAGE")
+    end = offset + limit
+    return {
+        **memory,
+        "content": content[offset:end],
+        "offset": offset,
+        "truncated": end < len(content),
+        **(
+            {"nextRead": {"swarmId": sid, "offset": end, "expectedSha256": memory["sha256"]}}
+            if end < len(content)
+            else {}
+        ),
+    }
+
+
 async def read_memory(swarms, owner, sid):
     value = await swarms.db.call(lambda db: group(db, owner, sid))
     if swarms.memory_backend is None and json.loads(value["target_json"]).get("kind") == "project":

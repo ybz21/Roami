@@ -5,10 +5,16 @@ import json
 import logging
 
 from roami_agent.dispatch.native_model_selection import (
-    BEFORE_INPUT,
+    CANCELLED,
+    MAX_MODEL_SELECTION_ATTEMPTS,
+    cancel_unclaimed_selection,
     claim_model_selection,
+    model_selection_job,
     model_selection_still_claimed,
+    save_selection_observation,
     select_bound_model,
+    selection_outcome,
+    selection_request,
 )
 from roami_agent.dispatch.swarm_member_stop import require_stopped_member_task
 from roami_agent.dispatch.task_sessions import assert_session_open
@@ -16,37 +22,32 @@ from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import identity, now_ms
 from roami_agent.protocol.serialization import encoded
 from roami_agent.storage.database import row
-from roami_agent.storage.swarm_members import MEMBER_MODEL_JOB, pending_member_model_selection
+from roami_agent.storage.swarm_members import (
+    MEMBER_MODEL_JOB,
+    pending_member_model_selection,
+    selection_status,
+)
 from roami_agent.storage.swarm_repository import changed, group
 from roami_agent.storage.swarm_scopes import require_scope
 
 log = logging.getLogger(__name__)
 
 
-def selection_status(job):
-    value = json.loads(job["payload_json"])
-    spec = value["request"]
-    return {
-        "commandKey": spec["commandKey"],
-        "memberId": value["memberId"],
-        "taskId": spec["taskId"],
-        "model": spec["model"],
-        "state": {"queued": "pending", "done": "applied", "failed": "rejected"}[job["state"]],
-        **({"reason": value["reason"]} if value.get("reason") else {}),
-    }
-
-
 class MemberModelSelections:
     def __init__(self, database, executor, wakeup):
         self.db, self.executor, self.wakeup = database, executor, wakeup
+
+    @staticmethod
+    def native_key(owner, sid, member_id, command_key):
+        digest = hashlib.sha256(encoded([owner, sid, member_id, command_key]).encode())
+        return "member-model:" + digest.hexdigest()
 
     async def request(self, owner, sid, member_id, spec):
         if not spec["commandKey"].strip() or spec["expectedModel"] == spec["model"]:
             raise DomainError("INVALID_SESSION_MODEL_SELECTION")
         if not callable(getattr(self.executor, "command", None)):
             raise DomainError("SWARM_MEMBER_MODEL_SELECTION_UNAVAILABLE", 409)
-        digest = hashlib.sha256(encoded([owner, sid, member_id, spec["commandKey"]]).encode())
-        native_key = "member-model:" + digest.hexdigest()
+        native_key = self.native_key(owner, sid, member_id, spec["commandKey"])
 
         def write(db):
             team = group(db, owner, sid)
@@ -73,20 +74,43 @@ class MemberModelSelections:
                 "VALUES(?,?,?,?,?,'queued',?)",
                 (jid, MEMBER_MODEL_JOB, spec["taskId"], native_key, encoded(value), now_ms()),
             )
+            changed(db, team, "swarm.member_model_selection_updated")
             return selection_status(row(db, "SELECT * FROM jobs WHERE id=?", (jid,)))
 
         result = await self.db.call(write, write=True)
         self.wakeup.set()
         return result
 
+    async def cancel(self, owner, sid, member_id, command_key):
+        native_key = self.native_key(owner, sid, member_id, command_key)
+
+        def write(db):
+            team = group(db, owner, sid)
+            require_scope(team)
+            job = model_selection_job(db, native_key)
+            result = selection_status(cancel_unclaimed_selection(db, job))
+            if result.get("reason") == CANCELLED and job["state"] == "queued":
+                changed(db, team, "swarm.member_model_selection_updated")
+            return result
+
+        result = await self.db.call(write, write=True)
+        self.wakeup.set()
+        return result
+
     @staticmethod
-    def binding(db, owner, sid, member_id, spec, own_job=None, *, unsubmitted_run=None):
+    def binding(
+        db, owner, sid, member_id, spec, own_job=None, *, unsubmitted_run=None, allow_archived=False
+    ):
         team = group(db, owner, sid)
         require_scope(team)
         member = row(db, "SELECT * FROM swarm_members WHERE id=? AND swarm_id=?", (member_id, sid))
         if not member:
             raise DomainError("SWARM_MEMBER_NOT_FOUND", 404)
-        if member["executor"] != "claude" or member["retired_ms"] is not None or team["archived"]:
+        if (
+            member["executor"] != "claude"
+            or member["retired_ms"] is not None
+            or (team["archived"] and not allow_archived)
+        ):
             raise DomainError("SWARM_MEMBER_MODEL_SELECTION_UNAVAILABLE", 409)
         if (
             member["execution_generation"] != spec["expectedGeneration"]
@@ -150,7 +174,7 @@ class MemberModelSelections:
             raise DomainError("SWARM_MEMBER_MODEL_BINDING_CHANGED", 409)
         return team, work, provider
 
-    def current(self, db, operation, value):
+    def current(self, db, operation, value, *, allow_archived):
         team, work, provider = self.binding(
             db,
             value["owner"],
@@ -158,50 +182,78 @@ class MemberModelSelections:
             value["memberId"],
             value["request"],
             operation["id"],
+            allow_archived=allow_archived,
         )
         if provider["launch_key"] != value["launchKey"] or work["id"] != value["workId"]:
             raise DomainError("SWARM_MEMBER_MODEL_BINDING_CHANGED", 409)
         return team, provider
 
+    async def reconcile(self, owner, sid, member_id, command_key):
+        key = self.native_key(owner, sid, member_id, command_key)
+
+        def read(db):
+            require_scope(group(db, owner, sid))
+            return model_selection_job(db, key)
+
+        operation = await self.db.call(read)
+        if selection_status(operation)["state"] == "unconfirmed":
+            await self.run_selection(operation, observe=True)
+            operation = await self.db.call(read)
+        return selection_status(operation)
+
     async def advance(self, job):
         operation = await self.db.call(
             lambda db: claim_model_selection(db, job["id"], MEMBER_MODEL_JOB), write=True
         )
-        if not operation:
-            return
+        if operation:
+            await self.run_selection(operation, observe=operation["attempts"] > 1)
+
+    async def run_selection(self, operation, *, observe):
         value = json.loads(operation["payload_json"])
-        spec = value["request"]
-        request = {
-            "key": operation["dedupe_key"],
-            "preparedFrom": value["launchKey"],
-            "expectedModel": spec["expectedModel"],
-            "model": spec["model"],
-            **({"allowMetered": True} if spec.get("allowMetered") else {}),
-        }
+        request = selection_request(operation, value)
+        if operation["state"] == "queued" and operation["attempts"] > MAX_MODEL_SELECTION_ATTEMPTS:
+            await self.db.call(
+                lambda db: self.save_status(
+                    db,
+                    operation,
+                    value,
+                    value.get("reason") or "MODEL_SELECTION_RETRY_EXHAUSTED",
+                    "unconfirmed",
+                ),
+                write=True,
+            )
+            self.wakeup.set()
+            return
         before_input = True
         try:
-            _, previous = await self.db.call(lambda db: self.current(db, operation, value))
+            _, previous = await self.db.call(
+                lambda db: self.current(db, operation, value, allow_archived=observe)
+            )
             before_input = False
             selected = await select_bound_model(
-                self.executor.command, previous, request, "SWARM_MEMBER_MODEL_SELECTION_UNCONFIRMED"
+                self.executor.command,
+                previous,
+                request,
+                "SWARM_MEMBER_MODEL_SELECTION_UNCONFIRMED",
+                observe=observe,
             )
             await self.db.call(
                 lambda db: self.finish(db, operation, value, previous, selected), write=True
             )
-            self.wakeup.set()
         except (DomainError, OSError, TimeoutError) as error:
             code = getattr(error, "code", "CODING_EXECUTOR_UNAVAILABLE")
             log.debug("Swarm member model selection is unsettled: %s", code)
-            rejected = code in BEFORE_INPUT or before_input and operation["attempts"] == 0
+            outcome = selection_outcome(operation, code, before_input=before_input)
             await self.db.call(
-                lambda db: self.save_status(db, operation, value, code, rejected), write=True
+                lambda db: self.save_status(db, operation, value, code, outcome), write=True
             )
-            self.wakeup.set()
+        self.wakeup.set()
 
     def finish(self, db, operation, value, previous, selected):
         if not model_selection_still_claimed(db, operation):
             return
-        team, provider = self.current(db, operation, value)
+        # A verified in-flight selection can settle even if the team was archived meanwhile.
+        team, provider = self.current(db, operation, value, allow_archived=True)
         if provider != previous:
             raise DomainError("SWARM_MEMBER_MODEL_BINDING_CHANGED", 409)
         model = selected["model"]
@@ -212,6 +264,7 @@ class MemberModelSelections:
             (model, provider["launch_key"]),
         )
         value.pop("reason", None)
+        value.pop("reconciliationRequired", None)
         value["proofSha256"] = selected["proof"]["sourceSha256"]
         db.execute(
             "UPDATE jobs SET state='done',payload_json=? WHERE id=?",
@@ -221,10 +274,9 @@ class MemberModelSelections:
         team["revision"] += 1
         changed(db, team, "swarm.member_model_changed")
 
-    def save_status(self, db, operation, value, code, rejected):
-        if model_selection_still_claimed(db, operation):
-            value["reason"] = code
-            db.execute(
-                "UPDATE jobs SET state=?,payload_json=? WHERE id=?",
-                ("failed" if rejected else "queued", encoded(value), operation["id"]),
-            )
+    @staticmethod
+    def save_status(db, operation, value, code, outcome):
+        if save_selection_observation(db, operation, value, code, outcome):
+            team = row(db, "SELECT * FROM swarm_groups WHERE id=?", (value["swarmId"],))
+            if team:
+                changed(db, team, "swarm.member_model_selection_updated")

@@ -167,6 +167,8 @@ async def control_work(plans, owner, sid, spec):
         if action == "pause_work":
             if payload.get("phase", "pausing") == "pausing":
                 if payload["mainTurnId"]:
+                    if plans.chat is None:
+                        raise DomainError("AGENT_RUNTIME_UNAVAILABLE", 503)
                     await plans.chat.interrupt(
                         owner,
                         payload["conversationId"],
@@ -188,6 +190,8 @@ async def control_work(plans, owner, sid, spec):
                 lambda db: row(db, "SELECT state FROM turns WHERE id=?", (payload["mainTurnId"],))
             )
             if main and main["state"] == "interrupted":
+                if plans.chat is None:
+                    raise DomainError("AGENT_RUNTIME_UNAVAILABLE", 503)
                 await plans.chat.submit(
                     owner,
                     payload["conversationId"],

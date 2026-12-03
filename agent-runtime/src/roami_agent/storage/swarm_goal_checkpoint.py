@@ -3,7 +3,7 @@
 import json
 import re
 
-from roami_agent.protocol.errors import DomainError
+from roami_agent.protocol.errors import DomainError, public_error_code
 from roami_agent.protocol.serialization import encoded
 from roami_agent.storage.database import row, rows
 from roami_agent.storage.swarm_completion_bridge import KIND as COORDINATION_JOB
@@ -233,10 +233,16 @@ def failed_member_attempt(db, binding, value, attempt):
     if not isinstance(result, dict) or result.get("state") != "failed":
         raise DomainError("SWARM_GOAL_BLOCKER_EVIDENCE_REQUIRED", 409)
     code = result.get("errorCode")
-    error = result.get("summary") if code == "CLAUDE_MODEL_REQUEST_FAILED_AFTER_TOOLS" else code
+    error = (
+        public_error_code(result.get("summary"))
+        if code == "CLAUDE_MODEL_REQUEST_FAILED_AFTER_TOOLS"
+        else public_error_code(code)
+    )
+    if not error and type(result.get("exitCode")) is int and result["exitCode"] != 0:
+        error = "EXECUTION_FAILED"
     digest = result.get("stopEvidenceSha256")
     if (
-        error not in ("MODEL_ROUTE_NO_AVAILABLE_MEMBER", "MODEL_HTTP_429")
+        not error
         or result.get("inputStopped") is not True
         or result.get("outcomeKnown") is not True
         or not isinstance(digest, str)

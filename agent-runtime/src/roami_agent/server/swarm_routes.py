@@ -233,6 +233,30 @@ def mount_swarm_routes(app, runtime, *, socket_auth=None):
             )
         }
 
+    @app.delete("/v1/swarms/{sid}/members/{member_id}/model")
+    async def cancel_member_model(
+        sid: str,
+        member_id: str,
+        owner: HostOwner,
+        commandKey: str = Query(min_length=1, max_length=200),
+    ):
+        return {
+            "data": await runtime.member_model_selections.cancel(owner, sid, member_id, commandKey)
+        }
+
+    @app.post("/v1/swarms/{sid}/members/{member_id}/model/reconcile")
+    async def reconcile_member_model(
+        sid: str,
+        member_id: str,
+        owner: HostOwner,
+        commandKey: str = Query(min_length=1, max_length=200),
+    ):
+        return {
+            "data": await runtime.member_model_selections.reconcile(
+                owner, sid, member_id, commandKey
+            )
+        }
+
     @app.put("/v1/swarms/{sid}/members/{member_id}/execution")
     async def recover_member_execution(
         sid: str, member_id: str, body: MemberExecutionRecovery, owner: HostOwner

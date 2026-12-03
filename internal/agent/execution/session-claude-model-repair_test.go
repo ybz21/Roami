@@ -220,6 +220,9 @@ esac
 	if _, err = s.SelectClaudeModel(context.Background(), wrong); err == nil {
 		t.Fatal("repair accepted a different observed model")
 	}
+	if _, err = s.ObserveClaudeModel(context.Background(), spec); err == nil {
+		t.Fatal("observation invented a repair before the picker ran")
+	}
 	if _, err = os.Stat(filepath.Join(s.Runtime.DataDir, "repair-keys")); !os.IsNotExist(err) {
 		t.Fatalf("unproven repair touched the terminal: %v", err)
 	}
@@ -227,9 +230,19 @@ esac
 	if err != nil || got.SessionID != binding.ID || got.ProviderID != binding.ProviderID || got.Model != route {
 		t.Fatalf("repair did not preserve the original identity: %+v %v", got, err)
 	}
-	replayed, err := s.SelectClaudeModel(context.Background(), spec)
+	selectionDir, err := s.directory("model-selection:" + spec.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Remove(filepath.Join(selectionDir, "receipt.json")); err != nil {
+		t.Fatal(err)
+	}
+	replayed, err := s.ObserveClaudeModel(context.Background(), spec)
 	if err != nil || replayed != got {
-		t.Fatalf("replayed repair changed its receipt: %+v %v", replayed, err)
+		t.Fatalf("observation did not recover the lifecycle receipt: %+v %v", replayed, err)
+	}
+	if selected, err := s.SelectClaudeModel(context.Background(), spec); err != nil || selected != got {
+		t.Fatalf("replayed repair changed its receipt: %+v %v", selected, err)
 	}
 	keys, err := os.ReadFile(filepath.Join(s.Runtime.DataDir, "repair-keys"))
 	if err != nil || string(keys) != "Enter\ns\n" {
@@ -254,4 +267,16 @@ esac
 	if err != nil || verified.SessionID != binding.ID || verified.ConfiguredModel != route {
 		t.Fatalf("late idle notification lost the repaired binding: %+v %v", verified, err)
 	}
+	unsubmitted := ModelSelectionSpec{Key: "unsubmitted", PreparedFrom: original, ExpectedModel: route, Model: "never-selected"}
+	if _, err = s.ObserveClaudeModel(context.Background(), unsubmitted); err == nil || err.Error() != "SESSION_MODEL_SELECTION_TARGET_UNCONFIRMED" {
+		t.Fatalf("observation could not prove the unchanged binding: %v", err)
+	}
+	if _, err = s.SelectClaudeModel(context.Background(), unsubmitted); err == nil || err.Error() != "SESSION_MODEL_SELECTION_TARGET_UNCONFIRMED" {
+		t.Fatalf("the delayed selection bypassed its native observation receipt: %v", err)
+	}
+	lastKeys, err := os.ReadFile(filepath.Join(s.Runtime.DataDir, "repair-keys"))
+	if err != nil || !bytes.Equal(lastKeys, keys) {
+		t.Fatalf("observation replay operated the terminal: %q %v", lastKeys, err)
+	}
+
 }

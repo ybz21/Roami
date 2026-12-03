@@ -145,7 +145,7 @@ async def test_timeout_and_wrong_native_identity_keep_original_queued_scope(
     async def command(sub, *args, **kwargs):
         if sub == "prepared":
             return {**copy.deepcopy(proof), "configuredModel": REQUEST["model"]}
-        assert sub == "select-model"
+        assert sub == ("observe-model" if calls else "select-model")
         calls.append(kwargs["spec"])
         if len(calls) == 1:
             raise TimeoutError
@@ -196,3 +196,129 @@ async def test_confirmed_refusal_before_input_releases_existing_model(
     assert rejected["state"] == "rejected"
     assert rejected["reason"] == "SESSION_MODEL_SELECTION_TARGET_UNCONFIRMED"
     assert (await store.call(lambda db: main_binding(db, owner, cid)))["model"] == "free"
+
+
+@pytest.mark.parametrize("mode", ["exhausted", "permanent", "cancel"])
+async def test_main_selection_only_releases_queue_for_confirmed_rejection(
+    wake_runtime, store, monkeypatch, mode
+):
+    from roami_agent.dispatch.native_model_selection import MAX_MODEL_SELECTION_ATTEMPTS
+
+    runtime, main, initial, _, _ = await setup_main(wake_runtime, monkeypatch)
+    owner, cid = "alice", main["id"]
+    await runtime.main_executions.configure(owner, cid, initial)
+    selector = runtime.main_model_selections
+    await selector.request(owner, cid, REQUEST)
+    job = await store.call(lambda db: pending_model_selection(db, cid))
+    calls = []
+
+    async def command(sub, *args, **kwargs):
+        calls.append(sub)
+        if mode == "permanent":
+            raise DomainError("SESSION_MODEL_SELECTION_ORIGIN_UNCONFIRMED", 409)
+        raise TimeoutError
+
+    runtime.main_executions.executor = SimpleNamespace(command=command)
+    if mode == "cancel":
+        await selector.cancel(owner, cid, REQUEST["projectId"], REQUEST["commandKey"])
+    for _ in range(MAX_MODEL_SELECTION_ATTEMPTS + 1):
+        await selector.advance(job)
+        await store.call(
+            lambda db: db.execute("UPDATE jobs SET available_ms=0 WHERE id=?", (job["id"],)),
+            write=True,
+        )
+    if mode == "exhausted":
+        assert calls == ["select-model"] + ["observe-model"] * (MAX_MODEL_SELECTION_ATTEMPTS - 1)
+        assert (await selector.request(owner, cid, REQUEST))["state"] == "unconfirmed"
+        with pytest.raises(DomainError, match="PROJECT_MAIN_MODEL_SELECTION_PENDING"):
+            await selector.request(owner, cid, {**REQUEST, "commandKey": "next-selection"})
+    else:
+        assert calls == (["select-model"] if mode == "permanent" else [])
+        assert await store.call(lambda db: pending_model_selection(db, cid)) is None
+        assert (await selector.request(owner, cid, REQUEST))["state"] == "rejected"
+        assert (await selector.request(owner, cid, {**REQUEST, "commandKey": "next-selection"}))[
+            "state"
+        ] == "pending"
+
+
+@pytest.mark.parametrize("applied", [True, False])
+async def test_main_unconfirmed_model_keeps_queue_until_same_key_observation(
+    wake_runtime, store, monkeypatch, applied
+):
+    from roami_agent.dispatch.native_model_selection import MAX_MODEL_SELECTION_ATTEMPTS
+
+    runtime, main, initial, proof, _ = await setup_main(wake_runtime, monkeypatch)
+    owner, cid = "alice", main["id"]
+    await runtime.main_executions.configure(owner, cid, initial)
+    selector = runtime.main_model_selections
+    calls = []
+    observation_ready = False
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def command(sub, *args, spec=None):
+        calls.append(sub)
+        if sub == "prepared":
+            if not observation_ready:
+                raise TimeoutError
+            return {**copy.deepcopy(proof), "configuredModel": REQUEST["model"]}
+        if not applied:
+            if not observation_ready:
+                raise TimeoutError
+            assert sub == "observe-model"
+            if not entered.is_set():
+                entered.set()
+                await release.wait()
+                raise TimeoutError
+            raise DomainError("SESSION_MODEL_SELECTION_TARGET_UNCONFIRMED", 409)
+        return selected(spec)
+
+    runtime.main_executions.executor = SimpleNamespace(command=command)
+    await selector.request(owner, cid, REQUEST)
+    daily = await wake_project(
+        runtime.chat, owner, cid, "project", "observe", "Queued original work"
+    )
+    job = await store.call(lambda db: pending_model_selection(db, cid))
+    for _ in range(MAX_MODEL_SELECTION_ATTEMPTS):
+        await selector.advance(job)
+        await store.call(
+            lambda db: db.execute("UPDATE jobs SET available_ms=0 WHERE id=?", (job["id"],)),
+            write=True,
+        )
+    assert (await selector.request(owner, cid, REQUEST))["state"] == "unconfirmed"
+    turn_job = await store.call(
+        lambda db: row(db, "SELECT * FROM jobs WHERE aggregate_id=?", (daily["turnId"],))
+    )
+    assert await runtime.mailbox.claim(turn_job) is None
+    before = list(calls)
+    await selector.advance(job)
+    assert calls == before and calls.count("select-model") == 1
+
+    observation_ready = True
+    late_timeout = None
+    if not applied:
+        late_timeout = asyncio.create_task(
+            selector.reconcile(owner, cid, REQUEST["projectId"], REQUEST["commandKey"])
+        )
+        await entered.wait()
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=create_app(runtime)),
+        base_url="http://agent",
+        headers={"X-Roami-Owner": owner},
+    ) as client:
+        url = f"/v1/conversations/{cid}/execution/model/reconcile"
+        params = {"projectId": REQUEST["projectId"], "commandKey": REQUEST["commandKey"]}
+        assert (
+            await client.post(url, params=params, headers={"X-Roami-Owner": "bob"})
+        ).status_code == 404
+        response = await client.post(url, params=params)
+    assert response.status_code == 200
+    assert response.json()["data"]["state"] == ("applied" if applied else "rejected")
+    if late_timeout:
+        release.set()
+        assert await late_timeout == response.json()["data"]
+    assert calls[len(before) :] == ["observe-model", "prepared" if applied else "observe-model"]
+    assert await store.call(lambda db: pending_model_selection(db, cid)) is None
+    assert (await store.call(lambda db: main_binding(db, owner, cid)))["model"] == (
+        REQUEST["model"] if applied else REQUEST["expectedModel"]
+    )
+    assert await runtime.mailbox.claim(turn_job)

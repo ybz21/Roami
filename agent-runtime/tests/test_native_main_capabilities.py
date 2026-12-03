@@ -914,3 +914,30 @@ async def test_native_main_updates_its_existing_roster_through_signed_capabiliti
     snapshot = status["result"]
     assert snapshot["mainConversationId"] == main["id"] and not snapshot["members"]
     assert snapshot["retiredMembers"][0]["id"] == ident
+
+
+async def test_codex_native_main_can_page_the_frozen_prompt(native_main):
+    from roami_agent.context.native_prompt import NativePrompt
+
+    runtime, main, turn, original_context = native_main
+    binding = await runtime.db.call(lambda db: main_binding(db, "alice", main["id"]))
+    key = "project-main:" + turn["id"] + ":" + "c" * 24
+    prompt = NativePrompt([{"role": "system", "content": CURRENT_BATCH_PREFIX + "Frozen evidence"}])
+    turn = {**turn, "native_launch_key": key}
+    brief = await runtime.main_capabilities.brief(
+        {**binding, "executor": "codex"}, turn, prepared_context=prompt
+    )
+    assert READ_CAPABILITY in brief
+    context = next(
+        saved
+        for path in (runtime.db.data_root / "agents/capability-contexts").glob("*.json")
+        if (saved := json.loads(path.read_text())).get("promptLaunchKey") == key
+    )
+    assert "nativeLaunchKey" not in context
+    with pytest.raises(DomainError, match="NATIVE_PROMPT_CONTEXT_UNAVAILABLE"):
+        await runtime.main_capabilities.call(READ_CAPABILITY, request(original_context), "alice")
+    result = await runtime.main_capabilities.call(READ_CAPABILITY, request(context), "alice")
+    assert result["result"]["coordinationIndex"] == 0
+    runtime.main_capabilities.release_prompt(turn)
+    with pytest.raises(DomainError, match="NATIVE_PROMPT_CONTEXT_UNAVAILABLE"):
+        await runtime.main_capabilities.call(READ_CAPABILITY, request(context), "alice")

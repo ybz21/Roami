@@ -72,6 +72,7 @@ class TaskRevisions:
         source_quote=None,
         authorization_quote=None,
         source_lease_epoch=None,
+        commit_message=None,
     ):
         if (
             not isinstance(text, str)
@@ -103,7 +104,7 @@ class TaskRevisions:
                 raise DomainError("SWARM_COORDINATION_WORKSPACE_REQUIRED", 409)
             project_workspace = await self.project_workspace(coordinated["delegation"]["projectId"])
 
-        def write(db):
+        def write(db, request_key=key):
             coordinated = request_context(db, owner, source_turn_id, source_lease_epoch)
             if source_turn_id:
                 source = row(
@@ -123,7 +124,7 @@ class TaskRevisions:
             if source_conversation_id and task["origin_conversation_id"] != source_conversation_id:
                 raise DomainError("TASK_SOURCE_CONVERSATION_MISMATCH", 409)
             command_key = (
-                "coordination:" + coordinated["id"] + ":" + task_id if coordinated else key
+                "coordination:" + coordinated["id"] + ":" + task_id if coordinated else request_key
             )
             dedupe = "task.steer:" + owner + ":" + command_key
             previous = row(db, "SELECT * FROM jobs WHERE dedupe_key=?", (dedupe,))
@@ -324,7 +325,9 @@ class TaskRevisions:
                     request_task_cancellation(db, owner, child["id"])
             return self._receipt(row(db, "SELECT * FROM jobs WHERE id=?", (operation,)))
 
-        return await self.db.call(write, write=True)
+        return await self.db.call(
+            write if commit_message is None else lambda db: commit_message(db, write), write=True
+        )
 
     @staticmethod
     def _blocked(db, task, run, payload):

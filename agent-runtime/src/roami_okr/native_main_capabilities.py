@@ -24,6 +24,8 @@ from roami_agent.tools.professional_capabilities import ProfessionalCapabilities
 log = logging.getLogger(__name__)
 
 COORDINATION_STARTER_TOOLS = (
+    "conversation_history",
+    "swarm_memory_read",
     "swarm_project_context",
     "swarm_publication_release",
     "task_status",
@@ -126,6 +128,10 @@ class NativeMainCapabilities(ProfessionalCapabilities):
         launch_key = turn.get("native_launch_key")
         if launch_key and binding["executor"] == "claude":
             context["nativeLaunchKey"] = launch_key
+        elif prepared_context is not None:
+            if not launch_key:
+                raise DomainError("NATIVE_PROMPT_CONTEXT_UNAVAILABLE", 409)
+            context["promptLaunchKey"] = launch_key
 
         def admitted_team(db):
             live = self.admitted(db, context, context["owner"])
@@ -152,7 +158,7 @@ class NativeMainCapabilities(ProfessionalCapabilities):
             )
         context_read = ""
         if prepared_context is not None:
-            self.prepared_prompts[(context["leaseEpoch"], context["nativeLaunchKey"])] = (
+            self.prepared_prompts[(context["leaseEpoch"], launch_key)] = (
                 context["signature"],
                 prepared_context,
             )
@@ -321,7 +327,8 @@ class NativeMainCapabilities(ProfessionalCapabilities):
         }
         if (
             not isinstance(context, dict)
-            or set(context) - {"nativeLaunchKey"} != strings | {"leaseEpoch", "generation"}
+            or set(context) - {"nativeLaunchKey", "promptLaunchKey"}
+            != strings | {"leaseEpoch", "generation"}
             or any(not isinstance(context[k], str) or not context[k] for k in strings)
             or context["kind"] != "project_main"
             or context["owner"] != owner
@@ -336,14 +343,16 @@ class NativeMainCapabilities(ProfessionalCapabilities):
         ):
             raise DomainError("ACTIVE_MAIN_CONTEXT_REQUIRED", 409)
         launch_key = context.get("nativeLaunchKey")
-        if "nativeLaunchKey" in context and (
-            not isinstance(launch_key, str)
+        prompt_key = context.get("promptLaunchKey", launch_key)
+        if ({"nativeLaunchKey", "promptLaunchKey"} & context.keys()) and (
+            not isinstance(prompt_key, str)
             or not re.fullmatch(
                 r"project-main:"
                 + re.escape(context["turnId"])
                 + r":[a-f0-9]{24}(?::retry-[1-9][0-9]*)?",
-                launch_key,
+                prompt_key,
             )
+            or ("promptLaunchKey" in context and "nativeLaunchKey" in context)
         ):
             raise DomainError("ACTIVE_MAIN_CONTEXT_REQUIRED", 409)
         if name == "reply":
@@ -351,7 +360,7 @@ class NativeMainCapabilities(ProfessionalCapabilities):
         request_id = payload["requestId"]
         if name == READ_CAPABILITY:
             await self.db.call(lambda db: self.admitted(db, context, owner))
-            entry = self.prepared_prompts.get((context["leaseEpoch"], launch_key))
+            entry = self.prepared_prompts.get((context["leaseEpoch"], prompt_key))
             if entry is None or not hmac.compare_digest(entry[0], context["signature"]):
                 raise DomainError("NATIVE_PROMPT_CONTEXT_UNAVAILABLE", 409)
             return {

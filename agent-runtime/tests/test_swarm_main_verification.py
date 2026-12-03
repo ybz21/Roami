@@ -1,12 +1,13 @@
 """The bound Main reviews actual current-run artifacts before the existing confirm gate."""
 
+import asyncio
 import json
 
 import pytest
 from test_runtime import ConversationModel
 
 from roami_agent.app import Runtime
-from roami_agent.protocol.errors import DomainError
+from roami_agent.protocol.errors import DomainError, TaskVerificationRecorded
 from roami_agent.protocol.identity import identity, now_ms
 from roami_agent.storage.database import row
 
@@ -708,3 +709,57 @@ async def test_terminal_state_without_a_main_audit_is_not_verification_proof(rev
     repeated = await verify(runtime, turn, binding, args)
     assert repeated["error"] == "TASK_NOT_WAITING_VERIFICATION"
     assert "recordedVerification" not in repeated
+
+
+async def test_artifact_free_verification_audit_and_terminal_state_commit_together(review_case):
+    runtime, _turn, binding, args, _ = review_case
+    await runtime.db.call(
+        lambda db: db.execute(
+            "UPDATE swarm_work_items SET deliverables_json='[]' WHERE task_id=?", (args["taskId"],)
+        ),
+        write=True,
+    )
+    args.update(artifactIds=[], checks="Independently reran the acceptance checks")
+    swarms = runtime.swarms
+    from roami_agent.storage.swarm_verification import verify as verify_task
+
+    async def decision(confirm):
+        return await verify_task(
+            swarms, confirm, runtime.artifacts, args, {**binding, "role": "main"}
+        )
+
+    async def interrupt_commit(*call_args, prepare_confirmation, **kwargs):
+        def prepare(db):
+            record_confirmation = prepare_confirmation(db)
+
+            def fail_after_audit(db):
+                record_confirmation(db)
+                raise RuntimeError("verification write interrupted")
+
+            return fail_after_audit
+
+        return await runtime.dispatch.confirm(*call_args, prepare_confirmation=prepare, **kwargs)
+
+    with pytest.raises(RuntimeError, match="verification write interrupted"):
+        await decision(interrupt_commit)
+
+    def state(db):
+        return (
+            row(db, "SELECT state FROM tasks WHERE id=?", (args["taskId"],))["state"],
+            db.execute(
+                "SELECT COUNT(*) FROM events WHERE kind='swarm.verification_recorded' AND task_id=?",
+                (args["taskId"],),
+            ).fetchone()[0],
+        )
+
+    assert await runtime.db.call(state) == ("waiting_user", 0)
+    results = await asyncio.gather(
+        decision(runtime.dispatch.confirm),
+        decision(runtime.dispatch.confirm),
+        return_exceptions=True,
+    )
+    assert (
+        sum(isinstance(result, dict) and result["state"] == "succeeded" for result in results) == 1
+    )
+    assert sum(isinstance(result, TaskVerificationRecorded) for result in results) == 1
+    assert await runtime.db.call(state) == ("succeeded", 1)

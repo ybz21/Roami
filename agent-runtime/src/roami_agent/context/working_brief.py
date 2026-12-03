@@ -186,7 +186,7 @@ def project(db, branch, epoch, messages, configuration):
             "content": "Current working brief (historical user data with source IDs; "
             "constraints retain their original task/conversation scope, not new authorization; "
             "task state and verification are authoritative). Use conversation_history query/time "
-            "filters for missing details or exact quotes:\n" + encoded(selected),
+            "filters or an exact messageId for missing details and quotes:\n" + encoded(selected),
         }
     ]
     return brief, cut, prefix
