@@ -11,7 +11,7 @@ from roami_agent.protocol.identity import identity
 from roami_agent.protocol.serialization import encoded
 from roami_agent.replies.source_review import ReplyReviewUnavailable
 from roami_agent.storage.database import row, rows
-from roami_agent.storage.publication_versions import current_goal
+from roami_agent.storage.publication_review_context import current_goal
 from roami_agent.storage.swarm_delegations import (
     current_delegation,
     source_digest,

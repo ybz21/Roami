@@ -8,8 +8,8 @@ from test_swarm_coordination_tasks import finish_main, operation, request
 from test_swarm_delegations import delegated_team as delegated_team_fixture
 
 from roami_agent.protocol.errors import DomainError
-from roami_agent.publication.publisher_identity import publisher_identity
 from roami_agent.storage.database import row
+from roami_publication.publisher_identity import publisher_identity
 
 continuing_member = continuing_member_fixture
 coordinated_tools = coordinated_tools_fixture

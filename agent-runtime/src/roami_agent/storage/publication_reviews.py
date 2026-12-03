@@ -7,7 +7,7 @@ from roami_agent.protocol.identity import identity, now_ms
 from roami_agent.protocol.serialization import encoded
 from roami_agent.storage.database import row
 from roami_agent.storage.publication_author_scope import candidate_artifacts
-from roami_agent.storage.publication_versions import current_goal
+from roami_agent.storage.publication_review_context import current_goal
 
 
 def current_version(db, binding, version_id):

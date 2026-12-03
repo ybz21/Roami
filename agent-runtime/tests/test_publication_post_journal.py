@@ -6,7 +6,7 @@ from test_swarm_coordination import coordination as coordination_fixture
 from test_swarm_delegations import delegated_team as delegated_team_fixture
 
 from roami_agent.protocol.errors import DomainError
-from roami_agent.publication.post_journal import PostJournal
+from roami_publication.post_journal import PostJournal
 
 coordination = coordination_fixture
 delegated_team = delegated_team_fixture
@@ -108,7 +108,7 @@ async def test_new_identity_or_unbound_fact_cannot_escape_the_attempt(coordinati
 async def test_real_sqlite_journal_precedes_transport_and_retains_response_after_stop(coordination):
     import httpx
 
-    from roami_agent.publication.x_channel import XChannel
+    from roami_publication.x_channel import XChannel
 
     runtime, binding, journal, attempt, _event, active, _context = await prepared(coordination)
     sent = []

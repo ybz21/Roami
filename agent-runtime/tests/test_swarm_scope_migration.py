@@ -6,14 +6,14 @@ import sqlite3
 
 import pytest
 
+from roami_agent.conversation.project_identity import home_exclusions
 from roami_agent.conversation.transcript import Conversations
 from roami_agent.dispatch.swarm_plans import SwarmPlans
 from roami_agent.dispatch.tasks import Tasks
 from roami_agent.protocol.serialization import encoded
 from roami_agent.storage import database as database_module
 from roami_agent.storage import migrations
-from roami_agent.storage.database import row
-from roami_okr.identity import home_exclusions
+from roami_agent.storage.database import row, rows
 from roami_okr.main import open_main, swarm_leader
 
 
@@ -313,11 +313,11 @@ async def test_unmapped_old_create_key_cannot_create_a_replacement_team(tmp_path
         def replacement(db):
             main = Conversations._new(db, "alice", "Separate canonical Main")
             db.execute(
-                "INSERT INTO project_okr_conversations VALUES(?,?,?)",
+                "INSERT INTO project_conversations VALUES(?,?,?)",
                 (main["id"], "alice", "project-b"),
             )
             db.execute(
-                "INSERT INTO project_okr_mains VALUES(?,?,?)", ("alice", "project-b", main["id"])
+                "INSERT INTO project_mains VALUES(?,?,?)", ("alice", "project-b", main["id"])
             )
 
         await store.call(replacement, write=True)
@@ -349,3 +349,88 @@ async def test_unmapped_old_create_key_cannot_create_a_replacement_team(tmp_path
         ) == {"scope_project_id": None}
     finally:
         await store.close()
+
+
+@pytest.mark.parametrize("old_version", [36, 37])
+async def test_schema38_preserves_project_main_provider_and_review_bindings(
+    tmp_path, monkeypatch, old_version
+):
+    path = tmp_path / "runtime.db"
+    with monkeypatch.context() as old:
+        old.setattr(migrations, "SCHEMA_VERSION", old_version)
+        old.setattr(database_module, "SCHEMA_VERSION", old_version)
+        database = database_module.Database(path, tmp_path, managed=False)
+        await database.open()
+
+    def seed(db):
+        cid = Conversations._new(db, "alice", "Original project Main")["id"]
+        db.execute("INSERT INTO project_okr_conversations VALUES(?,'alice','project')", (cid,))
+        db.execute("INSERT INTO project_okr_mains VALUES('alice','project',?)", (cid,))
+        db.execute(
+            "INSERT INTO project_okr_main_providers VALUES('alice','project',?,"
+            "1,'codex','saved-model','launch','session','provider','{}',10)",
+            (cid,),
+        )
+        db.execute(
+            "INSERT INTO project_okr_main_review_models VALUES('alice','project',?,'review',1,3)",
+            (cid,),
+        )
+        db.execute(
+            "INSERT INTO swarm_groups(id,owner_id,name,conversation_id,goal,target_json,"
+            "created_ms,updated_ms,scope_project_id) VALUES('sw-original','alice','Original',?,"
+            "'Goal',?,1,1,'project')",
+            (cid, encoded({"kind": "project", "projectId": "project"})),
+        )
+        return cid
+
+    try:
+        cid = await database.call(seed, write=True)
+    finally:
+        await database.close()
+
+    upgraded = database_module.Database(path, tmp_path, managed=False)
+    await upgraded.open()
+    try:
+        assert await upgraded.call(
+            lambda db: rows(
+                db, "SELECT version FROM schema_meta WHERE version>=37 ORDER BY version"
+            )
+        ) == [{"version": 37}, {"version": 38}]
+        assert await upgraded.call(
+            lambda db: row(
+                db,
+                "SELECT name FROM pragma_table_info('swarm_work_items') "
+                "WHERE name='dispatch_error_since_ms'",
+            )
+        ) == {"name": "dispatch_error_since_ms"}
+        assert await upgraded.call(
+            lambda db: row(
+                db,
+                "SELECT conversation_id,scope_project_id FROM swarm_groups WHERE id='sw-original'",
+            )
+        ) == {"conversation_id": cid, "scope_project_id": "project"}
+        assert await upgraded.call(
+            lambda db: row(
+                db, "SELECT conversation_id,session_id,model FROM project_main_providers"
+            )
+        ) == {"conversation_id": cid, "session_id": "session", "model": "saved-model"}
+        assert await upgraded.call(
+            lambda db: row(
+                db, "SELECT conversation_id,model,revision FROM project_main_review_models"
+            )
+        ) == {"conversation_id": cid, "model": "review", "revision": 3}
+        assert not await upgraded.call(lambda db: db.execute("PRAGMA foreign_key_check").fetchall())
+        assert not await upgraded.call(
+            lambda db: db.execute(
+                "SELECT name FROM sqlite_schema WHERE instr(lower(sql), 'project_okr') > 0"
+            ).fetchall()
+        )
+        with pytest.raises(sqlite3.IntegrityError, match="SWARM_PROJECT_SCOPE_CONFLICT"):
+            await upgraded.call(
+                lambda db: db.execute(
+                    "UPDATE swarm_groups SET scope_project_id=NULL WHERE id='sw-original'"
+                ),
+                write=True,
+            )
+    finally:
+        await upgraded.close()

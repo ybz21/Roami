@@ -13,12 +13,12 @@ from test_swarm_collaboration import collaboration as collaboration_fixture
 from test_swarm_project_scopes import create_project
 from test_swarm_project_scopes import scoped_swarms as scoped_swarms_fixture
 
-from roami_agent.app import Runtime
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import identity
 from roami_agent.server.swarm_routes import mount_swarm_routes
 from roami_agent.storage.database import row
 from roami_okr.main import open_main
+from roami_okr.runtime import Runtime
 
 collaboration = collaboration_fixture
 scoped_swarms = scoped_swarms_fixture

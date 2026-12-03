@@ -43,7 +43,7 @@ class NeedMainPreparation(Exception):
 def main_binding(db, owner, cid):
     return row(
         db,
-        "SELECT p.* FROM project_okr_main_providers p JOIN project_okr_mains m "
+        "SELECT p.* FROM project_main_providers p JOIN project_mains m "
         "ON m.owner_id=p.owner_id AND m.project_id=p.project_id AND m.conversation_id=p.conversation_id "
         "WHERE p.owner_id=? AND p.conversation_id=? ORDER BY p.generation DESC LIMIT 1",
         (owner, cid),
@@ -55,7 +55,7 @@ def project_main_session_ids(db, owner, swarm):
         item["session_id"]
         for item in rows(
             db,
-            "SELECT p.session_id FROM project_okr_main_providers p JOIN project_okr_mains m "
+            "SELECT p.session_id FROM project_main_providers p JOIN project_mains m "
             "ON m.owner_id=p.owner_id AND m.project_id=p.project_id "
             "AND m.conversation_id=p.conversation_id "
             "WHERE m.owner_id=? AND m.project_id=? AND m.conversation_id=?",
@@ -67,7 +67,7 @@ def project_main_session_ids(db, owner, swarm):
 def require_project_provider_available(db, session_id, provider_id):
     if row(
         db,
-        "SELECT 1 FROM project_okr_main_providers WHERE session_id=? OR provider_id=?",
+        "SELECT 1 FROM project_main_providers WHERE session_id=? OR provider_id=?",
         (session_id, provider_id),
     ):
         raise DomainError("SWARM_PROVIDER_ALREADY_BOUND", 409)
@@ -96,7 +96,7 @@ def main_configuration(db, owner, cid):
     owned(db, owner, cid)
     if not row(
         db,
-        "SELECT project_id FROM project_okr_mains WHERE owner_id=? AND conversation_id=?",
+        "SELECT project_id FROM project_mains WHERE owner_id=? AND conversation_id=?",
         (owner, cid),
     ):
         raise DomainError("PROJECT_MAIN_IDENTITY_MISMATCH", 409)
@@ -218,7 +218,7 @@ class MainExecutions:
                 if provider_source:
                     if row(
                         db,
-                        "SELECT 1 FROM project_okr_main_providers WHERE session_id=? OR launch_key=?",
+                        "SELECT 1 FROM project_main_providers WHERE session_id=? OR launch_key=?",
                         (proof["sessionId"], proof["launchKey"]),
                     ):
                         raise DomainError("SWARM_PROVIDER_ALREADY_BOUND", 409)
@@ -227,7 +227,7 @@ class MainExecutions:
                         db, proof["sessionId"], binding["providerConversationId"]
                     )
                 db.execute(
-                    "INSERT INTO project_okr_main_providers VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                    "INSERT INTO project_main_providers VALUES(?,?,?,?,?,?,?,?,?,?,?)",
                     (
                         owner,
                         project,

@@ -34,7 +34,7 @@ def recovery_candidates(db):
         db,
         "SELECT t.id,t.conversation_id,c.owner_id "
         + _RECOVERABLE_NATIVE_TURNS
-        + "AND EXISTS(SELECT 1 FROM project_okr_main_providers p WHERE p.conversation_id=c.id "
+        + "AND EXISTS(SELECT 1 FROM project_main_providers p WHERE p.conversation_id=c.id "
         "AND p.owner_id=c.owner_id AND p.executor='claude')",
     )
 

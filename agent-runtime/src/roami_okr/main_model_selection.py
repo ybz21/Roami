@@ -178,7 +178,7 @@ class MainModelSelections:
         if current != previous:
             raise DomainError("PROJECT_MAIN_MODEL_SELECTION_UNCONFIRMED", 409)
         db.execute(
-            "UPDATE project_okr_main_providers SET model=? WHERE launch_key=?",
+            "UPDATE project_main_providers SET model=? WHERE launch_key=?",
             (selected["model"], current["launch_key"]),
         )
         expedite_route_retry(db, current)

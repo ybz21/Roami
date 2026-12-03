@@ -8,12 +8,12 @@ from test_native_main import stopped
 from test_project_main_execution import setup_main
 from test_runtime import until
 
-from roami_agent.app import create_app
 from roami_agent.protocol.errors import DomainError
 from roami_agent.storage.database import row
 from roami_okr.intake import wake_project
 from roami_okr.main_execution import main_binding
 from roami_okr.main_model_selection import pending_model_selection
+from roami_okr.runtime import create_app
 
 pytest_plugins = ["test_project_main_wakeup"]
 

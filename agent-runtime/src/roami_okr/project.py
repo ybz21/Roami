@@ -85,7 +85,7 @@ async def bound_project(database, binding):
         owned(db, binding["owner"], binding["conversation"])
         value = row(
             db,
-            "SELECT project_id FROM project_okr_conversations WHERE conversation_id=? AND owner_id=?",
+            "SELECT project_id FROM project_conversations WHERE conversation_id=? AND owner_id=?",
             (binding["conversation"], binding["owner"]),
         )
         if not value:

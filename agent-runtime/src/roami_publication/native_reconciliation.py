@@ -4,8 +4,8 @@ import hashlib
 
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.serialization import encoded
-from roami_agent.publication.post_journal import PostJournal
 from roami_agent.storage.swarm_repository import receipt
+from roami_publication.post_journal import PostJournal
 
 
 class NativeReconciliation:

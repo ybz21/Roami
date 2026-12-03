@@ -4,9 +4,9 @@ import pytest
 from test_runtime import ConversationModel
 
 import roami_agent.storage.database as database_module
-from roami_agent.app import Runtime
 from roami_agent.storage import migrations
 from roami_agent.storage.database import Database
+from roami_okr.runtime import Runtime
 
 
 async def test_schema26_history_is_retained_by_current_upgrade(tmp_path, monkeypatch):

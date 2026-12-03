@@ -151,6 +151,8 @@ async def test_native_flags_retain_disabled_capability_checks(store):
 
 
 async def test_project_command_paths_share_discovery_and_managed_resolution(store):
+    from roami_okr.runtime import Runtime
+
     runtime = Runtime(store, ConversationModel())
     try:
         directory = runtime.tools.directory

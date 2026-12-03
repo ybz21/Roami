@@ -1,7 +1,7 @@
 from importlib.resources import files
 from pathlib import Path
 
-SCHEMA_VERSION = 37
+SCHEMA_VERSION = 38
 UPGRADES = {
     2: "0002_artifact_metadata.sql",
     3: "0003_resource_controls.sql",
@@ -18,9 +18,9 @@ UPGRADES = {
     14: "0014_upstream_model_cost.sql",
     15: "0015_swarm_collaboration.sql",
     16: "0016_swarm_memory.sql",
-    17: "0017_project_okr_conversations.sql",
+    17: "0017_project_conversations.sql",
     18: "0018_swarm_dependency_lineage.sql",
-    19: "0019_project_okr_mains.sql",
+    19: "0019_project_mains.sql",
     20: "0020_swarm_members.sql",
     21: "0021_member_instances.sql",
     22: "0022_native_session_labels.sql",
@@ -39,6 +39,7 @@ UPGRADES = {
     35: "0035_project_review_model.sql",
     36: "0036_swarm_team_logo.sql",
     37: "0037_swarm_recovery.sql",
+    38: "0038_project_bindings.sql",
 }
 
 

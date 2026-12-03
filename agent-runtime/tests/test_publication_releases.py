@@ -8,9 +8,9 @@ from test_swarm_delegations import delegated_team as delegated_team_fixture
 
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.models import ModelEvent
-from roami_agent.publication.releases import PublicationReleases
 from roami_agent.replies.source_review import SourceReplyReview
 from roami_agent.storage.database import row
+from roami_publication.releases import PublicationReleases
 
 coordination = coordination_fixture
 delegated_team = delegated_team_fixture
@@ -235,7 +235,7 @@ def resource_proof(db, binding, release, execution):
 
 
 async def test_applied_original_run_can_reserve_only_one_submission(coordination, tmp_path):
-    from roami_agent.publication.post_journal import PostJournal
+    from roami_publication.post_journal import PostJournal
 
     runtime, service, release, actor = await running_release(coordination, tmp_path)
     journal = PostJournal(
@@ -293,7 +293,7 @@ async def test_release_admission_rechecks_execution_and_host_resource(
 
 
 async def browser_release(coordination, tmp_path):
-    from roami_agent.publication.browser_admission import BrowserPublicationAdmission
+    from roami_publication.browser_admission import BrowserPublicationAdmission
 
     runtime, service, release, actor = await running_release(coordination, tmp_path)
     resource = await runtime.resources.claim(

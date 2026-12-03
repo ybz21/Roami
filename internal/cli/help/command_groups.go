@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	agentcommands "github.com/ybz21/Roami/agent-runtime"
+	"github.com/ybz21/Roami/internal/cli/command/paths"
 )
 
 var helpGroups = map[string]string{
@@ -56,7 +56,7 @@ func GroupPage(name string) Page {
 	for _, row := range rows {
 		seen[row.Name] = true
 	}
-	for _, path := range agentcommands.Paths() {
+	for _, path := range paths.Managed() {
 		full := strings.Join(path, " ")
 		rest, ok := strings.CutPrefix(full, prefix)
 		if !ok || rest == "" {

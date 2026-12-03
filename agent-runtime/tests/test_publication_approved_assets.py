@@ -6,11 +6,11 @@ from test_swarm_coordination import coordination as coordination_fixture
 from test_swarm_coordination_policy import invoke
 from test_swarm_delegations import delegated_team as delegated_team_fixture
 
-from roami_agent.dispatch.publication_review import PublicationReview
 from roami_agent.protocol.errors import DomainError
-from roami_agent.publication.approved_assets import approved_assets
 from roami_agent.storage.database import row
-from roami_agent.storage.publication_versions import freeze_version
+from roami_publication.approved_assets import approved_assets
+from roami_publication.review import PublicationReview
+from roami_publication.versions import freeze_version
 
 coordination = coordination_fixture
 delegated_team = delegated_team_fixture

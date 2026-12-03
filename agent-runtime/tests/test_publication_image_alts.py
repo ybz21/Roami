@@ -9,8 +9,6 @@ from test_publication_manifest import bundle
 from test_swarm_coordination import coordination as coordination_fixture
 from test_swarm_delegations import delegated_team as delegated_team_fixture
 
-from roami_agent.app import Runtime
-from roami_agent.dispatch.publication_review import PublicationReview
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import identity
 from roami_agent.replies.source_review import SourceReplyReview
@@ -18,6 +16,8 @@ from roami_agent.server.configuration import Settings
 from roami_agent.storage.database import row
 from roami_agent.storage.publication_reviews import current_version
 from roami_agent.storage.transcript_repository import message
+from roami_okr.runtime import Runtime
+from roami_publication.review import PublicationReview
 
 coordination = coordination_fixture
 

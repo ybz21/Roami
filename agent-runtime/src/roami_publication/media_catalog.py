@@ -1,10 +1,10 @@
 """Main-only sampled media and final-track transcription, without publication rights."""
 
-from roami_agent.dispatch.publication_media import PublicationMedia
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.tools import Tool, object_schema
-from roami_agent.publication.media_runtime import media_runtime
 from roami_agent.storage.publication_reviews import current_version
+from roami_publication.media import PublicationMedia
+from roami_publication.media_runtime import media_runtime
 
 
 def register_publication_media_tools(

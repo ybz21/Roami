@@ -7,7 +7,7 @@ import pytest
 from PIL import Image
 
 from roami_agent.protocol.errors import DomainError
-from roami_agent.publication.x_public import XPublic
+from roami_publication.x_public import XPublic
 
 
 def picture(color, fmt):

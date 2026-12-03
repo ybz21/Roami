@@ -417,8 +417,8 @@ async def test_runtime_restart_redelivers_frozen_unobserved_result_to_original_m
 ):
     from test_runtime import ConversationModel, until
 
-    from roami_agent.app import Runtime
     from roami_agent.storage.database import Database
+    from roami_okr.runtime import Runtime
 
     runtime, _, team, _, _, actor = coordination
     _, _, _, job = await completed(runtime, actor)
@@ -437,7 +437,6 @@ async def test_runtime_restart_redelivers_frozen_unobserved_result_to_original_m
 
     await old_db.call(snapshot)
     await database.open()
-    database.message_content = old_db.message_content
     restarted = Runtime(database, ConversationModel())
     try:
         await restarted.start()

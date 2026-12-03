@@ -5,13 +5,13 @@ import json
 import pytest
 from test_runtime import ConversationModel
 
-from roami_agent.app import Runtime
 from roami_agent.dispatch.swarm_delegations import SwarmDelegations
 from roami_agent.protocol.errors import DomainError
 from roami_agent.storage.database import row
 from roami_okr.intake import scheduled_admission
 from roami_okr.main import open_main
 from roami_okr.message_content import OKR_MESSAGE_CONTENT
+from roami_okr.runtime import Runtime
 
 GOAL = "每天整理X和B站草稿、采集数据并复盘；发布仍需用户具体确认。"
 

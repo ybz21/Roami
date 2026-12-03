@@ -14,7 +14,7 @@ class ValidateReviewModel(Exception):
 def main_review_route(db, owner, cid):
     current = row(
         db,
-        "SELECT revision,model,free_only FROM project_okr_main_review_models WHERE owner_id=? AND conversation_id=?",
+        "SELECT revision,model,free_only FROM project_main_review_models WHERE owner_id=? AND conversation_id=?",
         (owner, cid),
     )
     if current:
@@ -71,7 +71,7 @@ async def configure_review_model(executions, owner, cid, spec):
                 raise DomainError("PROJECT_MAIN_REVIEW_MODEL_CHANGED", 409)
             value = {"revision": revision + 1, "model": model, "freeOnly": not opt_in}
             db.execute(
-                "INSERT INTO project_okr_main_review_models(owner_id,project_id,conversation_id,model,free_only,revision) "
+                "INSERT INTO project_main_review_models(owner_id,project_id,conversation_id,model,free_only,revision) "
                 "VALUES(?,?,?,?,?,?) ON CONFLICT(conversation_id) DO UPDATE SET "
                 "model=excluded.model,free_only=excluded.free_only,revision=excluded.revision",
                 (owner, project, cid, model, int(not opt_in), value["revision"]),

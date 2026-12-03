@@ -8,19 +8,19 @@ from roami_agent.storage.database import row, rows
 
 
 def project_scope(db, owner, cid, target):
-    if target.get("kind") != "project":
-        return None
-    pid = target.get("projectId")
+    pid = target.get("projectId") if target.get("kind") == "project" else None
     binding = row(
         db,
-        "SELECT project_id FROM project_okr_conversations WHERE owner_id=? AND conversation_id=?",
+        "SELECT project_id FROM project_conversations WHERE owner_id=? AND conversation_id=?",
         (owner, cid),
     )
     if binding and binding["project_id"] != pid:
-        raise DomainError("PROJECT_OKR_TEAM_CONFLICT", 409)
+        raise DomainError("SWARM_PROJECT_SCOPE_CONFLICT", 409)
+    if pid is None:
+        return None
     current = row(
         db,
-        "SELECT p.project_id FROM project_okr_mains p JOIN project_okr_conversations b "
+        "SELECT p.project_id FROM project_mains p JOIN project_conversations b "
         "ON b.conversation_id=p.conversation_id AND b.owner_id=p.owner_id AND b.project_id=p.project_id "
         "JOIN conversations c ON c.id=p.conversation_id AND c.owner_id=p.owner_id AND c.deleted_ms IS NULL "
         "WHERE p.owner_id=? AND p.project_id=? AND p.conversation_id=? "
@@ -31,7 +31,7 @@ def project_scope(db, owner, cid, target):
         (owner, pid, cid),
     )
     if not current:
-        raise DomainError("PROJECT_OKR_MAIN_CONFLICT", 409)
+        raise DomainError("SWARM_PROJECT_MAIN_REQUIRED", 409)
     return pid
 
 
@@ -66,7 +66,7 @@ def bind_project_scope(db, owner, pid, cid):
         )
         for value in adopted
     ):
-        raise DomainError("PROJECT_OKR_TEAM_CONFLICT", 409)
+        raise DomainError("SWARM_PROJECT_SCOPE_CONFLICT", 409)
     db.execute(
         "UPDATE swarm_groups SET scope_project_id=? WHERE owner_id=? AND conversation_id=? "
         "AND scope_project_id IS NULL AND json_extract(target_json,'$.kind')='project' "

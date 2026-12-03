@@ -11,29 +11,31 @@ from roami_agent.storage.swarm_repository import group
 from roami_agent.storage.swarm_scopes import require_scope
 
 
-def register_swarm_goal_tools(registry, database, wakeup, *, schedule=None):
-    goals = SwarmDelegations(database)
-    if schedule is not None:
-        registry.add(
-            Tool(
-                "swarm_goal_wait",
-                "Wait for this original Main goal's existing daily schedule in the current coordination batch. "
-                "All selected original tasks must be settled and current inbox questions/handoffs answered. "
-                "The host reads the bound project plan, real cron job, exact wakeup identity and live runner. "
-                "Supply only the current swarmId and a short reason; do not invent a time, job, path or receipt. "
-                "This records waiting only: no new schedule, task, instance, posting permission or completed goal.",
-                object_schema(
-                    {
-                        "swarmId": {"type": "string", "minLength": 1},
-                        "reason": {"type": "string", "minLength": 1, "maxLength": 1200},
-                    },
-                    ["swarmId", "reason"],
-                ),
-                schedule.wait,
-                main=True,
-                effect="write",
-            )
+def register_schedule_wait(registry, schedule):
+    registry.add(
+        Tool(
+            "swarm_goal_wait",
+            "Wait for this original Main goal's existing schedule in the current coordination batch. "
+            "All selected original tasks must be settled and current inbox questions/handoffs answered. "
+            "The host verifies the bound schedule, wakeup identity and runner. "
+            "Supply only the current swarmId and a short reason; do not invent a time, job, path or receipt. "
+            "This records waiting only: no new schedule, task, instance, new authority or completed goal.",
+            object_schema(
+                {
+                    "swarmId": {"type": "string", "minLength": 1},
+                    "reason": {"type": "string", "minLength": 1, "maxLength": 1200},
+                },
+                ["swarmId", "reason"],
+            ),
+            schedule.wait,
+            main=True,
+            effect="write",
         )
+    )
+
+
+def register_swarm_goal_tools(registry, database, wakeup):
+    goals = SwarmDelegations(database)
 
     async def status(args, binding):
         def read(db):
@@ -121,7 +123,7 @@ def register_swarm_goal_tools(registry, database, wakeup, *, schedule=None):
                 "use failedMemberAttempt with memberId, taskId, revision and runId from the latest task "
                 "status and execution receipt. Supply exactly one form of evidence. Preserve that error "
                 "and explain the needed recovery briefly. "
-                "This does not complete the goal, grant publication permissions or create another Main."
+                "This does not complete the goal, grant new authority or create another Main."
             ),
             object_schema(
                 {
@@ -147,7 +149,7 @@ def register_swarm_goal_tools(registry, database, wakeup, *, schedule=None):
             "swarm_goal_status",
             (
                 "Read this original Main's ongoing goal version and whether its source is currently usable. "
-                "Read before enabling or revoking. Active goal is not proof of tasks, a daily schedule or publication."
+                "Read before enabling or revoking. Active goal is not proof of tasks, a schedule or external action."
             ),
             object_schema({"swarmId": string}, ["swarmId"]),
             status,
@@ -159,7 +161,7 @@ def register_swarm_goal_tools(registry, database, wakeup, *, schedule=None):
                 "Enable a bounded ongoing goal from the current real user turn in this project's original Main. "
                 "Quote the user's literal goal and select existing member IDs with current tasks from swarm_status. "
                 "The host saves a durable initial Main wakeup with the goal, then waits for this user turn to finish. "
-                "Reuse the original members/tasks. No daily schedule, account connection, publication approval "
+                "Reuse the original members/tasks. No schedule, new authority "
                 "or completed work is implied. Generated context and member posts cannot authorize this operation."
             ),
             object_schema(

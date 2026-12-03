@@ -2,12 +2,12 @@ package swarm
 
 import (
 	"fmt"
-	agentcommands "github.com/ybz21/Roami/agent-runtime"
 	"io"
 	"slices"
 	"strings"
 
 	"github.com/ybz21/Roami/internal/agent"
+	"github.com/ybz21/Roami/internal/cli/command/paths"
 	clihelp "github.com/ybz21/Roami/internal/cli/help"
 )
 
@@ -110,7 +110,7 @@ func showHelp(w io.Writer, topics []string) error {
 			for _, row := range rows {
 				seen[row.Name] = true
 			}
-			for _, path := range agentcommands.Paths() {
+			for _, path := range paths.Managed() {
 				if len(path) > 1 && path[0] == "swarm" && !NativeHelpTopic(path[1:]) && !seen[path[1]] {
 					rows = append(rows, clihelp.Entry{Name: path[1], Description: "使用当前 Agent 上下文的已注册能力"})
 					seen[path[1]] = true

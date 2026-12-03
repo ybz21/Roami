@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi import FastAPI
 
+from roami_agent.conversation.project_identity import home_exclusions
 from roami_agent.conversation.transcript import Conversations
 from roami_agent.dispatch.swarm_plans import SwarmPlans
 from roami_agent.dispatch.tasks import Tasks
@@ -15,7 +16,6 @@ from roami_agent.protocol.errors import DomainError
 from roami_agent.server.swarm_routes import mount_swarm_routes
 from roami_agent.storage.database import row
 from roami_agent.storage.swarm_repository import apply_current_work
-from roami_okr.identity import home_exclusions
 from roami_okr.main import open_main, swarm_leader
 
 
@@ -215,7 +215,9 @@ async def test_project_team_cannot_bind_home_or_another_project_main(scoped_swar
     )
     with pytest.raises(
         DomainError,
-        match="PROJECT_OKR_MAIN_CONFLICT" if foreign == "home" else "PROJECT_OKR_TEAM_CONFLICT",
+        match="SWARM_PROJECT_MAIN_REQUIRED"
+        if foreign == "home"
+        else "SWARM_PROJECT_SCOPE_CONFLICT",
     ):
         await swarms.create(
             "alice",
@@ -338,7 +340,7 @@ async def test_unbound_legacy_project_waits_for_trusted_main_restore(scoped_swar
     def legacy(db):
         main = Conversations._new(db, "alice", "Original legacy Main")
         db.execute(
-            "INSERT INTO project_okr_conversations VALUES(?,?,?)",
+            "INSERT INTO project_conversations VALUES(?,?,?)",
             (main["id"], "alice", "legacy-project"),
         )
         db.execute(
@@ -402,7 +404,7 @@ async def test_ambiguous_legacy_mains_are_not_resolved_by_latest_message(scoped_
         for title in ["Original", "Newer unrelated history"]:
             main = Conversations._new(db, "alice", title)
             db.execute(
-                "INSERT INTO project_okr_conversations VALUES(?,?,?)",
+                "INSERT INTO project_conversations VALUES(?,?,?)",
                 (main["id"], "alice", "ambiguous"),
             )
 
@@ -417,7 +419,7 @@ async def test_ambiguous_legacy_mains_are_not_resolved_by_latest_message(scoped_
     )
     assert (
         await swarms.db.call(
-            lambda db: db.execute("SELECT count(*) FROM project_okr_mains").fetchone()[0]
+            lambda db: db.execute("SELECT count(*) FROM project_mains").fetchone()[0]
         )
         == 0
     )

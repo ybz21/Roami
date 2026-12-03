@@ -8,7 +8,7 @@ from test_swarm_delegations import delegated_team as delegated_team_fixture
 
 from roami_agent.protocol.errors import DomainError
 from roami_agent.storage.database import row
-from roami_agent.storage.publication_versions import create_item, freeze_version
+from roami_publication.versions import create_item, freeze_version
 
 coordination = coordination_fixture
 delegated_team = delegated_team_fixture

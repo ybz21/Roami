@@ -178,7 +178,7 @@ async def test_names_and_stale_or_missing_image_receipts_cannot_review_frozen_by
 
 
 async def test_review_rechecks_real_snapshot_bytes_without_changing_their_content(main_read):
-    from roami_agent.dispatch.publication_image_review import PublicationImageReview
+    from roami_publication.image_review import PublicationImageReview
 
     runtime, _, binding, required, _ = await frozen_fixture(main_read)
     before, body = await runtime.artifacts.read("local", required[0]["id"])
@@ -188,7 +188,7 @@ async def test_review_rechecks_real_snapshot_bytes_without_changing_their_conten
 
 
 async def test_matching_metadata_does_not_hide_corrupt_image_bytes(main_read):
-    from roami_agent.dispatch.publication_image_review import PublicationImageReview
+    from roami_publication.image_review import PublicationImageReview
 
     runtime, _, binding, required, _ = await frozen_fixture(main_read)
     _, path = await runtime.artifacts.verified_path("local", required[0]["id"])
@@ -245,7 +245,7 @@ async def test_worker_image_capability_never_supplies_main_review_proof(main_rea
 
 
 async def test_stop_during_file_integrity_check_invalidates_the_review(main_read, monkeypatch):
-    from roami_agent.dispatch.publication_image_review import PublicationImageReview
+    from roami_publication.image_review import PublicationImageReview
 
     runtime, turn, binding, required, _ = await frozen_fixture(main_read)
     verify = runtime.artifacts.verified_path

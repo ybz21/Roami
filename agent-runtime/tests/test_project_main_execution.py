@@ -9,7 +9,6 @@ from test_native_main import fixture_binding, stopped
 from test_runtime import until
 from test_swarm_provider_generations import prepared
 
-from roami_agent.app import create_app
 from roami_agent.executors.targets import TargetDirectory
 from roami_agent.protocol.errors import DomainError
 from roami_agent.storage.database import row
@@ -17,6 +16,7 @@ from roami_agent.storage.migrations import schema_file
 from roami_okr.intake import wake_project
 from roami_okr.main import open_main
 from roami_okr.main_execution import main_binding
+from roami_okr.runtime import create_app
 
 pytest_plugins = ["test_project_main_wakeup"]
 
@@ -330,7 +330,7 @@ async def test_project_main_recovers_only_its_proven_context_rejection(
         lambda db: [
             tuple(record)
             for record in db.execute(
-                "SELECT generation,session_id FROM project_okr_main_providers "
+                "SELECT generation,session_id FROM project_main_providers "
                 "WHERE conversation_id=? ORDER BY generation",
                 (cid,),
             )
@@ -497,7 +497,7 @@ async def test_main_adopts_same_provider_after_proven_recovery(
         lambda db: [
             tuple(item)
             for item in db.execute(
-                "SELECT generation,session_id,provider_id FROM project_okr_main_providers "
+                "SELECT generation,session_id,provider_id FROM project_main_providers "
                 "WHERE conversation_id=? ORDER BY generation",
                 (cid,),
             )

@@ -6,14 +6,14 @@ from test_publication_media_inputs import media_inputs
 from test_swarm_coordination import coordination as coordination_fixture
 from test_swarm_delegations import delegated_team as delegated_team_fixture
 
-from roami_agent.dispatch.publication_review import PublicationReview
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.serialization import encoded
-from roami_agent.publication.approved_assets import approved_assets
 from roami_agent.replies.source_review import SourceReplyReview
 from roami_agent.storage.database import event
 from roami_agent.storage.publication_media_evidence import reviewed_media_images
 from roami_agent.storage.transcript_repository import message
+from roami_publication.approved_assets import approved_assets
+from roami_publication.review import PublicationReview
 
 coordination = coordination_fixture
 delegated_team = delegated_team_fixture
@@ -283,7 +283,7 @@ async def test_audio_only_and_silent_video_follow_their_actual_evidence(
 async def test_final_transaction_rejects_evidence_removed_after_io(
     coordination, monkeypatch, fault
 ):
-    import roami_agent.dispatch.publication_review as module
+    import roami_publication.review as module
 
     runtime, binding, inspected = await reviewed(coordination)
     save = module.save_review

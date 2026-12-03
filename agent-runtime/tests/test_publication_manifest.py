@@ -7,9 +7,9 @@ from test_publication_author_scope import artifact_fixture
 from test_swarm_coordination import coordination as coordination_fixture
 from test_swarm_delegations import delegated_team as delegated_team_fixture
 
-from roami_agent.dispatch.publication_manifest import PublicationManifest, selected_files
 from roami_agent.protocol.errors import DomainError
 from roami_agent.storage.publication_author_scope import candidate_artifacts
+from roami_publication.manifest import PublicationManifest, selected_files
 
 coordination = coordination_fixture
 delegated_team = delegated_team_fixture

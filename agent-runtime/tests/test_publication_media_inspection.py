@@ -5,8 +5,8 @@ import pytest
 from PIL import Image
 
 from roami_agent.protocol.errors import DomainError
-from roami_agent.publication.media_decode import MediaStreams
-from roami_agent.publication.media_inspection import (
+from roami_publication.media_decode import MediaStreams
+from roami_publication.media_inspection import (
     contact_sheets,
     final_audio_duration,
     inspect_media,

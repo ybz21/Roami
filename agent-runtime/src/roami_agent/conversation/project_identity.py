@@ -2,20 +2,20 @@
 
 from roami_agent.conversation.conversation_identity import conversation_identity
 from roami_agent.protocol.errors import DomainError
-from roami_agent.storage.okr_facade import row, rows
+from roami_agent.storage.database import row, rows
 
 
 def project_conversation_identity(db, owner, cid):
     project = row(
         db,
-        "SELECT project_id FROM project_okr_mains WHERE owner_id=? AND conversation_id=?",
+        "SELECT project_id FROM project_mains WHERE owner_id=? AND conversation_id=?",
         (owner, cid),
     )
     result = conversation_identity(db, owner, cid, reserved=project is not None)
     if project:
         binding = row(
             db,
-            "SELECT project_id FROM project_okr_conversations WHERE owner_id=? AND conversation_id=?",
+            "SELECT project_id FROM project_conversations WHERE owner_id=? AND conversation_id=?",
             (owner, cid),
         )
         groups = rows(
@@ -38,8 +38,19 @@ def home_exclusions(db, owner):
         row["conversation_id"]
         for row in rows(
             db,
-            "SELECT p.conversation_id FROM project_okr_conversations p "
+            "SELECT p.conversation_id FROM project_conversations p "
             "JOIN conversations c ON c.id=p.conversation_id WHERE c.owner_id=?",
             (owner,),
         )
     ]
+
+
+def project_conversation_reserved(db, conversation_id):
+    return (
+        row(
+            db,
+            "SELECT 1 FROM project_conversations WHERE conversation_id=?",
+            (conversation_id,),
+        )
+        is not None
+    )

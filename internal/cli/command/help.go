@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	agentcommands "github.com/ybz21/Roami/agent-runtime"
+	"github.com/ybz21/Roami/internal/cli/command/paths"
 	clihelp "github.com/ybz21/Roami/internal/cli/help"
 	"github.com/ybz21/Roami/internal/cli/speech"
 	"github.com/ybz21/Roami/internal/cli/webapi"
@@ -62,7 +62,7 @@ func (d Dispatcher) ShowHelp(args []string) (bool, int) {
 		return true, 0
 	}
 	if !clihelp.HasGuide(name) {
-		for _, registered := range agentcommands.Paths() {
+		for _, registered := range paths.Managed() {
 			if len(path) <= len(registered) && slices.Equal(path, registered[:len(path)]) {
 				return false, 0
 			}

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	agentcommands "github.com/ybz21/Roami/agent-runtime"
+	"github.com/ybz21/Roami/internal/cli/command/paths"
 	clihelp "github.com/ybz21/Roami/internal/cli/help"
 )
 
@@ -47,7 +47,7 @@ func TestEveryCommandGuideHasLocalHelp(t *testing.T) {
 	}
 	names := []string{"session", "session fork", "swarm"}
 	names = append(names, clihelp.IndexedNames()...)
-	for _, path := range agentcommands.Paths() {
+	for _, path := range paths.Managed() {
 		names = append(names, strings.Join(path, " "))
 	}
 	for _, name := range names {

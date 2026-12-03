@@ -375,7 +375,7 @@ async def test_native_artifact_view_lives_only_for_the_admitted_turn(native_main
     async def finished(*args, **kwargs):
         return "done"
 
-    monkeypatch.setattr(runtime, "_run_turn", finished)
+    monkeypatch.setattr(runtime, "run_loop", finished)
     assert await runtime.run_turn({**turn, "lease_epoch": turn["lease_epoch"] + 1}) == "done"
     assert image.is_symlink()
     assert await runtime.run_turn(turn) == "done"

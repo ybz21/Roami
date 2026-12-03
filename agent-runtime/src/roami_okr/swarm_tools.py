@@ -2,7 +2,6 @@
 
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.tools import Tool, object_schema
-from roami_agent.publication.approved_assets import reviewed_candidates
 from roami_okr import swarm_memory
 from roami_okr.connector_batch_receipts import (
     CONNECTOR_BATCH_REVISION_CONFLICT,
@@ -21,6 +20,7 @@ from roami_okr.review import (
     review_payload,
     review_receipt,
 )
+from roami_publication.approved_assets import reviewed_candidates
 
 
 def register_swarm_project_tools(registry, swarms, *, main, status):
