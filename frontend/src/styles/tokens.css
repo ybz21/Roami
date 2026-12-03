@@ -129,9 +129,10 @@
   --kb: 0px;
 }
 
-/* 手机档：控件长高、留白收紧、正文反而放大（阅读距离更近但屏更小） */
+html:is([data-size="compact"], [data-pointer="coarse"]) { --ctl-h: 40px; }
+
+/* 手机档：留白收紧、正文放大（阅读距离更近但屏更小） */
 html[data-size="compact"] {
-  --ctl-h: 40px;
   --pad-page: 12px;
   --gap: 8px;
   /* 正文放大一档：手机阅读距离更近但屏更小。其余刻度不动——档位不该顺手改整套刻度 */
@@ -140,4 +141,3 @@ html[data-size="compact"] {
 
 /* 密度是用户偏好，与档位正交；粗指针下只收留白，不收命中区 */
 html[data-density="compact"] { --row-cozy: var(--row-compact); --gap: 8px; }
-html[data-pointer="coarse"] { --ctl-h: max(var(--ctl-h), 40px); }

@@ -2,7 +2,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../../../api'
-import { installRadixTestEvents } from '../../ui/radix-test-events'
 import GatewayRequestMonitor from './GatewayRequestMonitor'
 import type { RequestSummary, RequestTotals } from './gateway-request-api'
 
@@ -23,7 +22,6 @@ const totals = (requests: number, failed: number, recovered = 0, uncertain = 0):
 const latestQuery = () => new URL(String(vi.mocked(api).mock.lastCall?.[1]), 'https://example.test').searchParams
 
 beforeEach(() => {
-  installRadixTestEvents()
   vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
   vi.mocked(api).mockImplementation(async (_method, path) => {
     const query = new URL(path, 'https://example.test').searchParams
@@ -96,11 +94,11 @@ it('preserves model and caller filters while the monitor tab is hidden', async (
   const page = render(monitor(true))
   await screen.findByText('0.167 req/min')
   fireEvent.click(screen.getByRole('button', { name: 'Filters' }))
-  fireEvent.keyDown(screen.getByRole('combobox', { name: 'Monitoring model' }), { key: 'ArrowDown' })
+  fireEvent.keyDown(screen.getByRole('combobox', { name: 'Monitoring model' }), { key: 'Enter' })
   fireEvent.click(await screen.findByRole('option', { name: 'Code assistant' }))
   await waitFor(() => expect(latestQuery().get('routeId')).toBe('coding'))
 
-  fireEvent.keyDown(screen.getByRole('combobox', { name: 'Caller' }), { key: 'ArrowDown' })
+  fireEvent.keyDown(screen.getByRole('combobox', { name: 'Caller' }), { key: 'Enter' })
   fireEvent.click(await screen.findByRole('option', { name: 'Other clients' }))
   await waitFor(() => expect(latestQuery().get('caller')).toBe('external'))
   page.rerender(monitor(false))

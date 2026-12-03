@@ -213,7 +213,7 @@ export default function ModelHub({ sub = '', onNav, embedded = false }: { sub?: 
               <Input aria-label={t('modelInteraction.sourceSearch')} placeholder={t('modelInteraction.sourceSearch')} prefix={<SearchIcon />} value={sourceQuery} onChange={event => setSourceQuery(event.target.value)} />
               <Select<string> aria-label={t('modelInteraction.sourceType')} value={sourceType} options={['', 'openrouter-free', 'api', 'plugin'].map(value => ({ value, label: t('modelInteraction.sourceType.' + (value || 'all')) }))} onChange={setSourceType} />
             </div>
-            <Dropdown trigger={['click']} align="end" disabled={controller.busy} menu={{
+            <Dropdown align="end" disabled={controller.busy} menu={{
               items: sourceCreation.map(({ key, label, hint }) => ({
                 key,
                 label: <span className="tt-model-source-choice"><strong>{t(label)}</strong><small>{t(hint)}</small></span>,
