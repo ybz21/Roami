@@ -16,3 +16,9 @@ func TestAgentBuildDefaultsToRelease(t *testing.T) {
 		t.Fatal("unflagged builds must default to release")
 	}
 }
+
+func TestCLIRejectsUnknownHelpWithEmptyCommandWord(t *testing.T) {
+	if handled, code := commandLine.Run([]string{"help", "", "unknown"}); !handled || code != 2 {
+		t.Fatalf("unknown help topic: handled=%v, code=%d", handled, code)
+	}
+}

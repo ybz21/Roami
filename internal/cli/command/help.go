@@ -67,7 +67,7 @@ func (d Dispatcher) ShowHelp(args []string) (bool, int) {
 				return false, 0
 			}
 		}
-		if len(path) > 0 && path[0] != "" && clihelp.IsGroup(path[0]) {
+		if len(path) > 0 && clihelp.IsGroup(path[0]) {
 			fmt.Fprintf(os.Stderr, "未知命令 %q；使用 roami %s --help 查看命令\n", name, path[0])
 			return true, 2
 		}

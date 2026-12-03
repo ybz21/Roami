@@ -11,9 +11,6 @@ func Run(args []string) int {
 	if len(args) == 0 {
 		args = []string{"help"}
 	}
-	return runADB(args)
-}
-func runADB(args []string) int {
 	const bin = "adb"
 	cmd := exec.Command(bin, args...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
