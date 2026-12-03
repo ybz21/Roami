@@ -12,15 +12,6 @@ import (
 	"github.com/ybz21/Roami/internal/worktree"
 )
 
-type Workspace struct {
-	ID        string `json:"workspaceId,omitempty"`
-	ProjectID string `json:"projectId,omitempty"`
-	Directory string `json:"directory"`
-	Branch    string `json:"branch,omitempty"`
-	Base      string `json:"base,omitempty"`
-	StartOID  string `json:"startOid,omitempty"`
-}
-
 func (s Service) platform(ctx context.Context) (*metadb.DB, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err

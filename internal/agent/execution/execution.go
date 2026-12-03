@@ -2,11 +2,9 @@
 package agentexecution
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -15,78 +13,21 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/ybz21/Roami/internal/agent"
-	"github.com/ybz21/Roami/internal/filelock"
+	"github.com/ybz21/Roami/internal/agent/execution/claude"
+	"github.com/ybz21/Roami/internal/agent/execution/journal"
+	execoutput "github.com/ybz21/Roami/internal/agent/execution/output"
+	"github.com/ybz21/Roami/internal/agent/execution/process"
+	"github.com/ybz21/Roami/internal/agent/execution/record"
+	"github.com/ybz21/Roami/internal/agent/execution/structured"
 	"github.com/ybz21/Roami/internal/gitcontext"
 	"github.com/ybz21/Roami/internal/procctl"
-	"github.com/ybz21/Roami/internal/session/backend"
-	"github.com/ybz21/Roami/internal/session/ipc"
+	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
+	sessionipc "github.com/ybz21/Roami/internal/session/ipc"
 	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
 )
-
-type Spec struct {
-	Persistent          bool   `json:"persistent,omitempty"`
-	Key                 string `json:"key"`
-	Executor            string `json:"executor"`
-	Directory           string `json:"directory,omitempty"`
-	ProjectID           string `json:"projectId,omitempty"`
-	WorkspaceID         string `json:"workspaceId,omitempty"`
-	SessionID           string `json:"sessionId,omitempty"`
-	PreparedFrom        string `json:"preparedFrom,omitempty"`
-	ResumeFrom          string `json:"resumeFrom,omitempty"`
-	ResumeProvider      string `json:"resumeProviderId,omitempty"`
-	Base                string `json:"base,omitempty"`
-	Remote              string `json:"remote,omitempty"`
-	Prompt              string `json:"prompt"`
-	PromptFormat        string `json:"promptFormat,omitempty"`
-	ShortExecutionLabel bool   `json:"shortExecutionLabel,omitempty"`
-	Title               string `json:"title,omitempty"`
-	Model               string `json:"model,omitempty"`
-	ClassifierModel     string `json:"classifierModel,omitempty"`
-	AllowMetered        bool   `json:"allowMetered,omitempty"`
-	Permission          string `json:"permission,omitempty"`
-	TimeoutSeconds      int    `json:"timeoutSeconds"`
-}
-
-type Receipt struct {
-	Session         string          `json:"session,omitempty"`
-	State           string          `json:"state"`
-	Workspace       *Workspace      `json:"workspace,omitempty"`
-	DeadlineMS      int64           `json:"deadlineMs,omitempty"`
-	Binding         *SessionBinding `json:"sessionBinding,omitempty"`
-	ConfiguredModel string          `json:"configuredModel,omitempty"`
-	ClassifierModel string          `json:"classifierModel,omitempty"`
-	RecoveredFrom   string          `json:"recoveredFrom,omitempty"`
-}
-
-type Result struct {
-	ErrorCode        string                 `json:"errorCode,omitempty"`
-	ExecutionStarted *bool                  `json:"executionStarted,omitempty"`
-	ExitCodeSource   string                 `json:"exitCodeSource,omitempty"`
-	Failure          *WorkspaceClaimFailure `json:"failure,omitempty"`
-	InputStopped     *bool                  `json:"inputStopped,omitempty"`
-	OutcomeKnown     *bool                  `json:"outcomeKnown,omitempty"`
-	StopEvidence     string                 `json:"stopEvidenceSha256,omitempty"`
-	State            string                 `json:"state"`
-	Summary          string                 `json:"summary"`
-	ExitCode         int                    `json:"exitCode"`
-	Stderr           string                 `json:"stderr,omitempty"`
-	Output           string                 `json:"output,omitempty"`
-	FinishedMS       int64                  `json:"finishedMs"`
-}
-
-type Status struct {
-	Receipt
-	Result               *Result             `json:"result,omitempty"`
-	Progress             *ReportedProgress   `json:"progress,omitempty"`
-	ReportedToolError    *ReportedToolError  `json:"reportedToolError,omitempty"`
-	NativeToolActivity   *NativeToolActivity `json:"nativeToolActivity,omitempty"`
-	NativeInteraction    *NativeInteraction  `json:"nativeInteraction,omitempty"`
-	ObservationErrorCode string              `json:"observationErrorCode,omitempty"`
-}
 
 type Service struct {
 	Terminal   *sessionipc.Manager
@@ -102,64 +43,9 @@ func (s Service) directory(key string) (string, error) {
 	return filepath.Join(s.executionsRoot(), hex.EncodeToString(hash[:])), nil
 }
 
-func lock(path string) (func(), error) {
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
-	if err != nil {
-		return nil, err
-	}
-	unlock, err := filelock.Lock(f, false, false)
-	if err != nil {
-		f.Close()
-		return nil, err
-	}
-	return func() { _ = unlock(); _ = f.Close() }, nil
-}
-
-func writeJSON(path string, value any) error {
-	data, err := json.Marshal(value)
-	if err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(filepath.Dir(path), ".receipt-")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	if err = f.Chmod(0600); err == nil {
-		_, err = f.Write(data)
-	}
-	if err == nil {
-		err = f.Sync()
-	}
-	closeErr := f.Close()
-	if err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		return err
-	}
-	if err = os.Rename(f.Name(), path); err != nil {
-		return err
-	}
-	d, err := os.Open(filepath.Dir(path))
-	if err != nil {
-		return err
-	}
-	defer d.Close()
-	return d.Sync()
-}
-
-func readJSON(path string, value any) error {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return err
-	}
-	return json.Unmarshal(data, value)
-}
-
 // Launch journals intent before starting tmux. An uncertain launch is reconciled, never replayed.
 func (s Service) Launch(ctx context.Context, spec Spec) (Status, error) {
-	if err := validateClassifierLaunch(spec); err != nil {
+	if err := claude.ValidateClassifierLaunch(spec); err != nil {
 		return Status{}, err
 	}
 	if spec.PromptFormat != "" && spec.PromptFormat != "markdown" && spec.PromptFormat != "markdown-session" {
@@ -199,13 +85,13 @@ func (s Service) Launch(ctx context.Context, spec Spec) (Status, error) {
 	if err = os.MkdirAll(dir, 0700); err != nil {
 		return Status{}, err
 	}
-	unlock, err := lock(filepath.Join(dir, "launch.lock"))
+	unlock, err := journal.Lock(filepath.Join(dir, "launch.lock"))
 	if err != nil {
 		return Status{}, err
 	}
 	defer unlock()
 	var previous Spec
-	if err = readJSON(filepath.Join(dir, "spec.json"), &previous); err == nil {
+	if err = journal.Read(filepath.Join(dir, "spec.json"), &previous); err == nil {
 		if previous != spec {
 			return Status{}, fmt.Errorf("LAUNCH_KEY_CONFLICT")
 		}
@@ -219,7 +105,7 @@ func (s Service) Launch(ctx context.Context, spec Spec) (Status, error) {
 	if err = ctx.Err(); err != nil {
 		return Status{}, err
 	}
-	if err = writeJSON(filepath.Join(dir, "spec.json"), spec); err != nil {
+	if err = journal.Write(filepath.Join(dir, "spec.json"), spec); err != nil {
 		return Status{}, err
 	}
 	receipt := Receipt{State: "preparing", DeadlineMS: executionDeadline(spec.TimeoutSeconds)}
@@ -227,12 +113,12 @@ func (s Service) Launch(ctx context.Context, spec Spec) (Status, error) {
 		return Status{}, err
 	}
 	hash := filepath.Base(dir)
-	prepareCtx, cancel := executionContext(ctx, receipt.DeadlineMS)
+	prepareCtx, cancel := process.Context(ctx, receipt.DeadlineMS)
 	workspace, prepErr := s.prepareWorkspace(prepareCtx, spec, hash)
 	cancel()
 	if prepErr != nil {
 		result := Result{State: "failed", Summary: preparationCode(prepErr), ExitCode: -1, FinishedMS: time.Now().UnixMilli()}
-		if err = writeJSON(filepath.Join(dir, "result.json"), result); err != nil {
+		if err = journal.Write(filepath.Join(dir, "result.json"), result); err != nil {
 			return Status{}, err
 		}
 		return s.Status(spec.Key)
@@ -257,7 +143,7 @@ func executionTitle(spec Spec) string {
 	if title == "" {
 		title = strings.Join(strings.Fields(spec.Prompt), " ")
 	}
-	return truncate(title, 80)
+	return execoutput.Truncate(title, 80)
 }
 
 func (s Service) Status(key string) (status Status, err error) {
@@ -271,7 +157,7 @@ func (s Service) Status(key string) (status Status, err error) {
 	if err != nil {
 		return Status{}, err
 	}
-	if err = readJSON(filepath.Join(dir, "receipt.json"), &status.Receipt); err != nil {
+	if err = journal.Read(filepath.Join(dir, "receipt.json"), &status.Receipt); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			if _, specErr := os.Stat(filepath.Join(dir, "spec.json")); errors.Is(specErr, os.ErrNotExist) {
 				return Status{Receipt: Receipt{State: "not_started"}}, nil
@@ -281,7 +167,7 @@ func (s Service) Status(key string) (status Status, err error) {
 		return status, err
 	}
 	var result Result
-	if err = readJSON(filepath.Join(dir, "result.json"), &result); err == nil {
+	if err = journal.Read(filepath.Join(dir, "result.json"), &result); err == nil {
 		status.State = result.State
 		status.Result = &result
 		return status, nil
@@ -291,7 +177,7 @@ func (s Service) Status(key string) (status Status, err error) {
 	if status.Binding != nil {
 		return s.sessionExecutionStatus(key, status)
 	}
-	if recovered, ok, problem := s.reconcileInitialCodex(key, status); ok || problem != nil {
+	if recovered, ok, problem := s.codex().ReconcileInitial(key, status); ok || problem != nil {
 		return recovered, problem
 	}
 	if strings.HasPrefix(status.Session, executionSessionPrefix) {
@@ -306,7 +192,7 @@ func (s Service) Status(key string) (status Status, err error) {
 		}
 		if native.Status == sessionbackend.StatusAlive && executionLaunchMarker(SessionBinding{PID: native.PID, Pane: native.ActivePaneID}, filepath.Base(dir)) {
 			status.State = "running"
-		} else if readJSON(filepath.Join(dir, "result.json"), &result) == nil {
+		} else if journal.Read(filepath.Join(dir, "result.json"), &result) == nil {
 			status.State, status.Result = result.State, &result
 		} else {
 			status.State = "unknown"
@@ -321,7 +207,7 @@ func (s Service) Status(key string) (status Status, err error) {
 	out, err := s.Runtime.TmuxOutput("list-sessions", "-F", "#{session_name}\t#{ROAMI_AGENT_LAUNCH}")
 	if err != nil {
 		// The runner can persist its result and exit during observation.
-		if resultErr := readJSON(filepath.Join(dir, "result.json"), &result); resultErr == nil {
+		if resultErr := journal.Read(filepath.Join(dir, "result.json"), &result); resultErr == nil {
 			status.State, status.Result = result.State, &result
 			return status, nil
 		} else if !errors.Is(resultErr, os.ErrNotExist) {
@@ -355,11 +241,11 @@ func (s Service) Cancel(key string) (Status, error) {
 	if status.State != "running" {
 		return status, fmt.Errorf("EXECUTION_STATE_UNKNOWN")
 	}
-	if cancelled, ok, problem := s.cancelInitialCodex(key, status); ok || problem != nil {
+	if cancelled, ok, problem := s.codex().CancelInitial(key, status); ok || problem != nil {
 		return cancelled, problem
 	}
 	dir, _ := s.directory(key)
-	if err = writeJSON(filepath.Join(dir, "cancel.json"), map[string]bool{"cancel": true}); err != nil {
+	if err = journal.Write(filepath.Join(dir, "cancel.json"), map[string]bool{"cancel": true}); err != nil {
 		return status, err
 	}
 	status.State = "cancelling"
@@ -373,18 +259,18 @@ func (s Service) Run(ctx context.Context, key string, stdout, stderr io.Writer) 
 		return err
 	}
 	// Wait for the creator to finish the session identity and metadata receipt.
-	launchUnlock, err := lock(filepath.Join(dir, "launch.lock"))
+	launchUnlock, err := journal.Lock(filepath.Join(dir, "launch.lock"))
 	if err != nil {
 		return err
 	}
 	launchUnlock()
-	unlock, err := lock(filepath.Join(dir, "run.lock"))
+	unlock, err := journal.Lock(filepath.Join(dir, "run.lock"))
 	if err != nil {
 		return err
 	}
 	defer unlock()
 	var prior Result
-	if err = readJSON(filepath.Join(dir, "result.json"), &prior); err == nil {
+	if err = journal.Read(filepath.Join(dir, "result.json"), &prior); err == nil {
 		return nil
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
@@ -400,23 +286,23 @@ func (s Service) Run(ctx context.Context, key string, stdout, stderr io.Writer) 
 	}
 	marker.Close()
 	var spec Spec
-	if err = readJSON(filepath.Join(dir, "spec.json"), &spec); err != nil {
+	if err = journal.Read(filepath.Join(dir, "spec.json"), &spec); err != nil {
 		return err
 	}
 	if spec.SessionID != "" && spec.ResumeFrom == "" {
 		return fmt.Errorf("SESSION_RUNNER_UNSUPPORTED")
 	}
 	if spec.Persistent {
-		if structuredExecutor(spec.Executor) {
+		if structured.Supports(spec.Executor) {
 			return s.runStructuredSession(ctx, dir, spec, stdout, stderr)
 		}
 		return s.runPersistent(ctx, dir, spec)
 	}
-	if structuredExecutor(spec.Executor) {
+	if structured.Supports(spec.Executor) {
 		return s.runStructuredOnce(ctx, dir, spec, stdout, stderr)
 	}
 	if spec.PromptFormat == "markdown-session" {
-		spec.Prompt = sessionPrompt(dir, spec)
+		spec.Prompt = record.SessionPrompt(dir, spec)
 	}
 	a := agent.Get(spec.Executor)
 	if a == nil {
@@ -427,7 +313,7 @@ func (s Service) Run(ctx context.Context, key string, stdout, stderr io.Writer) 
 		args = append(args, spec.Prompt)
 	}
 	var receipt Receipt
-	if err = readJSON(filepath.Join(dir, "receipt.json"), &receipt); err != nil {
+	if err = journal.Read(filepath.Join(dir, "receipt.json"), &receipt); err != nil {
 		return err
 	}
 	directory := spec.Directory
@@ -439,14 +325,14 @@ func (s Service) Run(ctx context.Context, key string, stdout, stderr io.Writer) 
 	}
 	workspaceUnlock, err := s.claimWorkspace(ctx, directory, key)
 	if err != nil {
-		return writeJSON(filepath.Join(dir, "result.json"), workspaceClaimResult(err))
+		return journal.Write(filepath.Join(dir, "result.json"), workspaceClaimResult(err))
 	}
 	defer workspaceUnlock()
 	deadline := receipt.DeadlineMS
 	if deadline == 0 {
 		deadline = executionDeadline(spec.TimeoutSeconds)
 	}
-	runCtx, cancel := executionContext(ctx, deadline)
+	runCtx, cancel := process.Context(ctx, deadline)
 	defer cancel()
 	cmd := exec.CommandContext(runCtx, a.Bin(), args...)
 	cmd.Dir = directory
@@ -460,7 +346,7 @@ func (s Service) Run(ctx context.Context, key string, stdout, stderr io.Writer) 
 		return procctl.KillGroupErr(cmd.Process.Pid, true)
 	}
 	cmd.WaitDelay = 2 * time.Second
-	output, diagnostics := &tail{limit: 32000}, &tail{limit: 8000}
+	output, diagnostics := &execoutput.Tail{Limit: 32000}, &execoutput.Tail{Limit: 8000}
 	cmd.Stdout = io.MultiWriter(stdout, output)
 	cmd.Stderr = io.MultiWriter(stderr, diagnostics)
 	done := make(chan struct{})
@@ -501,50 +387,16 @@ func (s Service) Run(ctx context.Context, key string, stdout, stderr io.Writer) 
 	if runCtx.Err() != nil {
 		result.State = "failed"
 		result.Output = output.String()
-		result.Summary = executionInterruptionCode(runCtx)
+		result.Summary = process.InterruptionCode(runCtx)
 		if _, e := os.Stat(filepath.Join(dir, "cancel.json")); e == nil {
 			result.State = "cancelled"
 			result.Summary = "Execution cancelled"
 		}
 	}
-	return writeJSON(filepath.Join(dir, "result.json"), result)
+	return journal.Write(filepath.Join(dir, "result.json"), result)
 }
 
-type tail struct {
-	mu    sync.Mutex
-	data  []byte
-	limit int
-}
-
-func (b *tail) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.data = append(b.data, p...)
-	if len(b.data) > b.limit {
-		b.data = bytes.Clone(b.data[len(b.data)-b.limit:])
-	}
-	return len(p), nil
-}
-func (b *tail) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return strings.ToValidUTF8(string(b.data), "�")
-}
 func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
-func truncate(s string, n int) string {
-	r := []rune(s)
-	if len(r) > n {
-		return string(r[:n])
-	}
-	return s
-}
-
-func executionInterruptionCode(ctx context.Context) string {
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return "EXECUTION_DEADLINE"
-	}
-	return "EXECUTION_INTERRUPTED"
-}
 
 // Zero denotes no task-wide deadline; cancellation remains owned by the caller.
 func validExecutionTimeout(seconds int) bool {
@@ -556,10 +408,4 @@ func executionDeadline(seconds int) int64 {
 		return 0
 	}
 	return time.Now().Add(time.Duration(seconds) * time.Second).UnixMilli()
-}
-func executionContext(ctx context.Context, deadline int64) (context.Context, context.CancelFunc) {
-	if deadline == 0 {
-		return context.WithCancel(ctx)
-	}
-	return context.WithDeadline(ctx, time.UnixMilli(deadline))
 }

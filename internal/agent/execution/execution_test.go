@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ybz21/Roami/internal/agent/execution/journal"
+	"github.com/ybz21/Roami/internal/agent/execution/process"
 	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
 )
 
@@ -44,7 +46,7 @@ func TestUnknownLaunchNeverExecutesAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	spec := Spec{Key: "lost-receipt", Executor: "codex", Directory: dir, Prompt: "write", TimeoutSeconds: 10}
-	if err := writeJSON(filepath.Join(dir, "spec.json"), spec); err != nil {
+	if err := journal.Write(filepath.Join(dir, "spec.json"), spec); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "started"), nil, 0600); err != nil {
@@ -66,7 +68,7 @@ func TestMissingLaunchAndPartiallyWrittenLaunchAreDifferent(t *testing.T) {
 	if err = os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err = writeJSON(filepath.Join(dir, "spec.json"), Spec{Key: "partial"}); err != nil {
+	if err = journal.Write(filepath.Join(dir, "spec.json"), Spec{Key: "partial"}); err != nil {
 		t.Fatal(err)
 	}
 	status, err = s.Status("partial")
@@ -81,7 +83,7 @@ func TestObservationFailureDoesNotClaimAgentStopped(t *testing.T) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := writeJSON(filepath.Join(dir, "receipt.json"), Receipt{State: "launched", Session: "known"}); err != nil {
+	if err := journal.Write(filepath.Join(dir, "receipt.json"), Receipt{State: "launched", Session: "known"}); err != nil {
 		t.Fatal(err)
 	}
 	tmux := filepath.Join(dir, "tmux")
@@ -107,7 +109,7 @@ func TestStatusKeepsDurableCancellationWhenTmuxExitsDuringObservation(t *testing
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := writeJSON(filepath.Join(dir, "receipt.json"), Receipt{State: "launched", Session: "finishing"}); err != nil {
+	if err := journal.Write(filepath.Join(dir, "receipt.json"), Receipt{State: "launched", Session: "finishing"}); err != nil {
 		t.Fatal(err)
 	}
 	tmux := filepath.Join(dir, "tmux")
@@ -138,10 +140,10 @@ func TestRunnerBoundsOutputAndKeepsNonzeroExit(t *testing.T) {
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	spec := Spec{Key: "bounded", Executor: "codex", Directory: dir, Prompt: "test", TimeoutSeconds: 10}
-	if err := writeJSON(filepath.Join(dir, "spec.json"), spec); err != nil {
+	if err := journal.Write(filepath.Join(dir, "spec.json"), spec); err != nil {
 		t.Fatal(err)
 	}
-	if err := writeJSON(filepath.Join(dir, "receipt.json"), Receipt{State: "launched"}); err != nil {
+	if err := journal.Write(filepath.Join(dir, "receipt.json"), Receipt{State: "launched"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Run(context.Background(), spec.Key, io.Discard, io.Discard); err != nil {
@@ -179,10 +181,10 @@ func TestDeadlineRetainsPartialOutputForInspection(t *testing.T) {
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	spec := Spec{Key: "deadline-evidence", Executor: "codex", Directory: dir, Prompt: "work", TimeoutSeconds: 1}
-	if err := writeJSON(filepath.Join(dir, "spec.json"), spec); err != nil {
+	if err := journal.Write(filepath.Join(dir, "spec.json"), spec); err != nil {
 		t.Fatal(err)
 	}
-	if err := writeJSON(filepath.Join(dir, "receipt.json"), Receipt{State: "running"}); err != nil {
+	if err := journal.Write(filepath.Join(dir, "receipt.json"), Receipt{State: "running"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Run(context.Background(), spec.Key, io.Discard, io.Discard); err != nil {
@@ -202,7 +204,7 @@ func TestUnlimitedExecutionContextRemainsCancellable(t *testing.T) {
 		t.Fatal("zero must not become an immediate deadline")
 	}
 	parent, stop := context.WithCancel(context.Background())
-	ctx, cancel := executionContext(parent, 0)
+	ctx, cancel := process.Context(parent, 0)
 	defer cancel()
 	if _, ok := ctx.Deadline(); ok {
 		t.Fatal("unexpected task-wide deadline")
@@ -226,7 +228,7 @@ func TestExecutionTimeoutIsOptionalAndCanExceedOneDay(t *testing.T) {
 	if deadline <= time.Now().Add(71*time.Hour).UnixMilli() {
 		t.Fatal("explicit deadline was truncated")
 	}
-	ctx, cancel := executionContext(context.Background(), 0)
+	ctx, cancel := process.Context(context.Background(), 0)
 	defer cancel()
 	if _, bounded := ctx.Deadline(); bounded {
 		t.Fatal("default execution has no deadline")
@@ -246,10 +248,10 @@ func TestParentInterruptionRemainsDistinctFromDeadline(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	if err := writeJSON(filepath.Join(dir, "spec.json"), spec); err != nil {
+	if err := journal.Write(filepath.Join(dir, "spec.json"), spec); err != nil {
 		t.Fatal(err)
 	}
-	if err := writeJSON(filepath.Join(dir, "receipt.json"), Receipt{State: "running"}); err != nil {
+	if err := journal.Write(filepath.Join(dir, "receipt.json"), Receipt{State: "running"}); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -273,10 +275,37 @@ func TestParentInterruptionRemainsDistinctFromDeadline(t *testing.T) {
 		t.Fatal(err)
 	}
 	var result Result
-	if err := readJSON(filepath.Join(dir, "result.json"), &result); err != nil {
+	if err := journal.Read(filepath.Join(dir, "result.json"), &result); err != nil {
 		t.Fatal(err)
 	}
 	if result.State != "failed" || result.Summary != "EXECUTION_INTERRUPTED" || result.Output != "partial output" || result.Stderr != "diagnostic" {
 		t.Fatalf("unexpected result: %+v", result)
+	}
+}
+
+func TestUnconfirmedNativeIdentityIsNotPublishedAsASessionBinding(t *testing.T) {
+	s := testService(t)
+	dir, _ := s.directory("pending-provider")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	receipt := Receipt{State: "running", Session: "owned", Binding: &SessionBinding{ID: "owned"}}
+	if err := journal.Write(filepath.Join(dir, "receipt.json"), receipt); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.Write(filepath.Join(dir, "result.json"), Result{State: "failed", Summary: "before native session creation"}); err != nil {
+		t.Fatal(err)
+	}
+	status, err := s.Status("pending-provider")
+	if err != nil || status.Binding != nil || status.Session != "owned" || status.Result == nil {
+		t.Fatal(status, err)
+	}
+	receipt.Binding.ProviderID = "confirmed"
+	if err = journal.Write(filepath.Join(dir, "receipt.json"), receipt); err != nil {
+		t.Fatal(err)
+	}
+	status, err = s.Status("pending-provider")
+	if err != nil || status.Binding == nil || status.Binding.ProviderID != "confirmed" {
+		t.Fatal(status, err)
 	}
 }

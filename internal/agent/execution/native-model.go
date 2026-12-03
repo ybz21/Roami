@@ -3,7 +3,7 @@ package agentexecution
 import (
 	"context"
 
-	"github.com/ybz21/Roami/internal/agent/providers"
+	agentproviders "github.com/ybz21/Roami/internal/agent/providers"
 )
 
 func (s Service) nativeModelID(ctx context.Context, kind, model string) string {

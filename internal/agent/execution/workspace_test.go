@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/ybz21/Roami/internal/project"
-	"github.com/ybz21/Roami/internal/session/ipc"
+	sessionipc "github.com/ybz21/Roami/internal/session/ipc"
 	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
 )
 

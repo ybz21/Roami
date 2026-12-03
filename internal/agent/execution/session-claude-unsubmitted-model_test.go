@@ -8,29 +8,12 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
-)
 
-func claudeModelLocalSelection(binding SessionBinding, timestamp string) []map[string]any {
-	message := []string{
-		claudeLocalCommandCaveat,
-		"<command-name>/model</command-name>\n<command-message>model</command-message>\n<command-args></command-args>",
-		"<local-command-stdout>Set model to `gateway/model:free` and saved as your default for new sessions</local-command-stdout>",
-	}
-	ids := []string{"10000000-0000-4000-8000-000000000001", "10000000-0000-4000-8000-000000000002", "10000000-0000-4000-8000-000000000003"}
-	var records []map[string]any
-	for index, content := range message {
-		record := map[string]any{
-			"type": "user", "isMeta": index == 0, "uuid": ids[index], "promptId": "model-dialog",
-			"cwd": binding.Directory, "sessionId": binding.ProviderID, "timestamp": timestamp,
-			"message": map[string]any{"role": "user", "content": content},
-		}
-		if index > 0 {
-			record["parentUuid"] = ids[index-1]
-		}
-		records = append(records, record)
-	}
-	return records
-}
+	"github.com/ybz21/Roami/internal/agent/execution/claude"
+	"github.com/ybz21/Roami/internal/agent/execution/internal/fixture"
+	"github.com/ybz21/Roami/internal/agent/execution/journal"
+	"github.com/ybz21/Roami/internal/agent/execution/record"
+)
 
 func TestMissingClaudeUnsubmittedModelSelectionRequiresPriorStopAndLocalOnlySuffix(t *testing.T) {
 	for _, mode := range []string{"confirmed", "ended", "later model request", "stale selection", "foreign directory", "unverified prefix", "pending tool", "changed proof"} {
@@ -54,7 +37,7 @@ func TestMissingClaudeUnsubmittedModelSelectionRequiresPriorStopAndLocalOnlySuff
 				filepath.Join(priorDir, "spec.json"):    previous,
 				filepath.Join(priorDir, "receipt.json"): receipt,
 			} {
-				if err := writeJSON(path, value); err != nil {
+				if err := journal.Write(path, value); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -64,8 +47,8 @@ func TestMissingClaudeUnsubmittedModelSelectionRequiresPriorStopAndLocalOnlySuff
 			if err := os.Chtimes(filepath.Join(priorDir, "spec.json"), priorStamp, priorStamp); err != nil {
 				t.Fatal(err)
 			}
-			prompt := sessionPrompt(priorDir, previous)
-			records := claudeFailureRecords(binding, prompt, "previous-prompt")[:2]
+			prompt := record.SessionPrompt(priorDir, previous)
+			records := fixture.ClaudeFailureRecords(binding, prompt, "previous-prompt")[:2]
 			records[0]["uuid"] = "previous-user"
 			records[1]["parentUuid"] = "previous-user"
 			records[0]["timestamp"] = priorStamp.Add(time.Millisecond).UTC().Format(time.RFC3339Nano)
@@ -76,7 +59,7 @@ func TestMissingClaudeUnsubmittedModelSelectionRequiresPriorStopAndLocalOnlySuff
 			records[1]["message"].(map[string]any)["content"] = []any{map[string]any{
 				"type": "text", "text": `API Error: 503 {"error":{"code":"MODEL_ROUTE_NO_AVAILABLE_MEMBER"}}`,
 			}}
-			writeReportRecords(t, transcript, records)
+			fixture.WriteReportRecords(t, transcript, records)
 			prefix, err := os.ReadFile(transcript)
 			if err != nil {
 				t.Fatal(err)
@@ -88,14 +71,14 @@ func TestMissingClaudeUnsubmittedModelSelectionRequiresPriorStopAndLocalOnlySuff
 			known := true
 			stopped := Result{State: "failed", ErrorCode: "MODEL_ROUTE_NO_AVAILABLE_MEMBER", FinishedMS: finished.UnixMilli(),
 				InputStopped: &known, OutcomeKnown: &known, StopEvidence: stop}
-			if err := writeJSON(filepath.Join(priorDir, "result.json"), stopped); err != nil {
+			if err := journal.Write(filepath.Join(priorDir, "result.json"), stopped); err != nil {
 				t.Fatal(err)
 			}
 			localTime := now.Add(-5 * time.Second)
 			if mode == "stale selection" {
 				localTime = since.Add(-time.Millisecond)
 			}
-			local := claudeModelLocalSelection(binding, localTime.UTC().Format(time.RFC3339Nano))
+			local := fixture.ClaudeModelLocalSelection(binding, localTime.UTC().Format(time.RFC3339Nano))
 			if mode == "foreign directory" {
 				local[0]["cwd"] = t.TempDir()
 			}
@@ -104,11 +87,11 @@ func TestMissingClaudeUnsubmittedModelSelectionRequiresPriorStopAndLocalOnlySuff
 			if mode == "later model request" {
 				records = append(records, map[string]any{"type": "api-request"})
 			}
-			writeReportRecords(t, transcript, records)
+			fixture.WriteReportRecords(t, transcript, records)
 			statePath, _ := s.lifecycleFile(binding)
-			state := sessionLifecycle{
+			state := record.Lifecycle{
 				Binding: binding, Workspace: receipt.Workspace, Executor: "claude", State: "submitting",
-				LaunchKey: spec.Key, CompletedKey: previous.Key, TurnID: "previous-prompt", PromptHash: workspaceHash(prompt),
+				LaunchKey: spec.Key, CompletedKey: previous.Key, TurnID: "previous-prompt", PromptHash: record.Hash(prompt),
 			}
 			if mode == "ended" {
 				state.State, state.UnknownReason = "unknown", "SESSION_INTERRUPTED"
@@ -116,7 +99,7 @@ func TestMissingClaudeUnsubmittedModelSelectionRequiresPriorStopAndLocalOnlySuff
 			if mode == "pending tool" {
 				state.Tools = map[string]bool{"pending": true}
 			}
-			if err := writeJSON(statePath, state); err != nil {
+			if err := journal.Write(statePath, state); err != nil {
 				t.Fatal(err)
 			}
 			status, err := s.ReconcileSession(context.Background(), spec.Key)
@@ -128,12 +111,12 @@ func TestMissingClaudeUnsubmittedModelSelectionRequiresPriorStopAndLocalOnlySuff
 				}
 				return
 			}
-			if err != nil || status.Result == nil || status.Result.ErrorCode != claudeUnsubmittedModelCode ||
+			if err != nil || status.Result == nil || status.Result.ErrorCode != claude.ClaudeUnsubmittedModelCode ||
 				status.Result.ExecutionStarted == nil || *status.Result.ExecutionStarted || !*status.Result.InputStopped || !*status.Result.OutcomeKnown {
 				t.Fatalf("local only input was not recovered: %+v %v", status, err)
 			}
-			state = sessionLifecycle{}
-			if err := readJSON(statePath, &state); err != nil {
+			state = record.Lifecycle{}
+			if err := journal.Read(statePath, &state); err != nil {
 				t.Fatal(err)
 			}
 			next := Spec{Key: "same-provider", Executor: "claude", SessionID: binding.ID, Persistent: true,
@@ -141,7 +124,7 @@ func TestMissingClaudeUnsubmittedModelSelectionRequiresPriorStopAndLocalOnlySuff
 			source := providerRecoverySource{Spec: spec, Receipt: receipt, Lifecycle: state}
 			if mode == "changed proof" {
 				records = append(records, map[string]any{"type": "api-request"})
-				writeReportRecords(t, transcript, records)
+				fixture.WriteReportRecords(t, transcript, records)
 			}
 			got, err := s.providerRecovery(context.Background(), next, source)
 			if mode == "changed proof" {

@@ -10,6 +10,9 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+
+	"github.com/ybz21/Roami/internal/agent/execution/process"
+	"github.com/ybz21/Roami/internal/agent/execution/record"
 )
 
 // NativeExecutionContext is an observation, never a grant to publish or change a task.
@@ -26,7 +29,7 @@ type NativeExecutionContext struct {
 	PublicationAuthorized  bool   `json:"publicationAuthorized"`
 }
 
-func nativeCallerToken(snapshot map[int]paneProcess, binding SessionBinding, caller int) (string, error) {
+func nativeCallerToken(snapshot map[int]process.Identity, binding SessionBinding, caller int) (string, error) {
 	root, exists := snapshot[binding.PID]
 	if !exists || root.Token == "" || binding.Processes[binding.PID] != root.Token || snapshot[caller].Token == "" {
 		return "", fmt.Errorf("SESSION_PROCESS_IDENTITY_CHANGED")
@@ -55,9 +58,9 @@ func (s Service) CurrentNativeContext(pane string, caller int) (NativeExecutionC
 	if binding.Pane != pane {
 		return empty, fmt.Errorf("NATIVE_CALLER_SESSION_MISMATCH")
 	}
-	path := filepath.Join(s.Runtime.DataDir, "agents", "session-lifecycle", binding.resourceID(), "state.json")
+	path := filepath.Join(s.Runtime.DataDir, "agents", "session-lifecycle", binding.ResourceID(), "state.json")
 	raw, err := os.ReadFile(path)
-	var state sessionLifecycle
+	var state record.Lifecycle
 	if err != nil || json.Unmarshal(raw, &state) != nil {
 		return empty, fmt.Errorf("SESSION_LIFECYCLE_UNAVAILABLE")
 	}
@@ -67,10 +70,10 @@ func (s Service) CurrentNativeContext(pane string, caller int) (NativeExecutionC
 	if state.State != "busy" || state.EndedIdle || state.LaunchKey == "" || state.TurnID == "" || state.Binding.ProviderID == "" {
 		return empty, fmt.Errorf("NATIVE_EXECUTION_CONTEXT_REQUIRED")
 	}
-	if state.Binding.resourceID() != binding.resourceID() || state.Binding.PID != binding.PID || state.Binding.Directory != binding.Directory || state.Binding.HostProof != binding.HostProof || state.Binding.DirectoryProof != binding.DirectoryProof {
+	if state.Binding.ResourceID() != binding.ResourceID() || state.Binding.PID != binding.PID || state.Binding.Directory != binding.Directory || state.Binding.HostProof != binding.HostProof || state.Binding.DirectoryProof != binding.DirectoryProof {
 		return empty, fmt.Errorf("SESSION_PROVIDER_IDENTITY_CHANGED")
 	}
-	snapshot, scope, _, err := paneProcessSnapshot(binding.PID)
+	snapshot, scope, _, err := process.PaneSnapshot(binding.PID)
 	if err != nil || scope != state.Binding.Scope {
 		return empty, fmt.Errorf("SESSION_PROCESS_OBSERVATION_UNAVAILABLE")
 	}
@@ -90,7 +93,7 @@ func (s Service) CurrentNativeContext(pane string, caller int) (NativeExecutionC
 	}
 	receiptRaw, err := os.ReadFile(receiptPath)
 	var receipt Receipt
-	if err != nil || json.Unmarshal(receiptRaw, &receipt) != nil || receipt.Binding == nil || receipt.Workspace == nil || (receipt.State != "running" && receipt.State != "submitting") || spec.Key != state.LaunchKey || spec.Executor != state.Executor || receipt.Session != binding.ID || receipt.Binding.resourceID() != binding.resourceID() || receipt.Binding.PID != binding.PID || receipt.Binding.ProviderID != state.Binding.ProviderID || receipt.Workspace.Directory != binding.Directory || state.PromptHash != workspaceHash(sessionPrompt(dir, spec)) {
+	if err != nil || json.Unmarshal(receiptRaw, &receipt) != nil || receipt.Binding == nil || receipt.Workspace == nil || (receipt.State != "running" && receipt.State != "submitting") || spec.Key != state.LaunchKey || spec.Executor != state.Executor || receipt.Session != binding.ID || receipt.Binding.ResourceID() != binding.ResourceID() || receipt.Binding.PID != binding.PID || receipt.Binding.ProviderID != state.Binding.ProviderID || receipt.Workspace.Directory != binding.Directory || state.PromptHash != record.Hash(record.SessionPrompt(dir, spec)) {
 		return empty, fmt.Errorf("NATIVE_EXECUTION_CONTEXT_CHANGED")
 	}
 	if _, err := os.Stat(filepath.Join(dir, "result.json")); !errors.Is(err, os.ErrNotExist) {
@@ -100,7 +103,7 @@ func (s Service) CurrentNativeContext(pane string, caller int) (NativeExecutionC
 	if err != nil || !reflect.DeepEqual(again, binding) {
 		return empty, fmt.Errorf("SESSION_PROVIDER_IDENTITY_CHANGED")
 	}
-	latest, latestScope, _, err := paneProcessSnapshot(binding.PID)
+	latest, latestScope, _, err := process.PaneSnapshot(binding.PID)
 	if err != nil || latestScope != scope {
 		return empty, fmt.Errorf("SESSION_PROCESS_OBSERVATION_UNAVAILABLE")
 	}

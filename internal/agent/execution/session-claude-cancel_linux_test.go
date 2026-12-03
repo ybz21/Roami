@@ -8,6 +8,11 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/ybz21/Roami/internal/agent/execution/claude"
+	"github.com/ybz21/Roami/internal/agent/execution/internal/fixture"
+	execjournal "github.com/ybz21/Roami/internal/agent/execution/journal"
+	"github.com/ybz21/Roami/internal/agent/execution/record"
 )
 
 func claudeCancellationWorker(t *testing.T) (*exec.Cmd, <-chan error) {
@@ -39,16 +44,16 @@ func TestClaudeRejectedCancellationStopsOnlyNewOwnedProcesses(t *testing.T) {
 			baseline, _ := claudeCancellationWorker(t)
 			s, binding, spec, path, records := rejectedClaudeTask(t)
 			if changed {
-				event := claudeEvent("UserPromptSubmit", "followup")
-				event.ProviderID = reportProviderID
+				event := fixture.ClaudeEvent("UserPromptSubmit", "followup")
+				event.ProviderID = fixture.ReportProviderID
 				event.Prompt = "Continue"
 				if err := s.applySessionEvent("claude", binding, event); err != nil {
 					t.Fatal(err)
 				}
 				dir, _ := s.directory(spec.Key)
-				records = claudeChangedFailureRecords(binding, sessionPrompt(dir, spec), "prompt", true)
+				records = fixture.ClaudeChangedFailureRecords(binding, record.SessionPrompt(dir, spec), "prompt", true)
 			}
-			writeReportRecords(t, path, records)
+			fixture.WriteReportRecords(t, path, records)
 			worker, done := claudeCancellationWorker(t)
 			status, err := s.Cancel(spec.Key)
 			if err != nil || status.State != "cancelling" || status.Result != nil {
@@ -66,8 +71,8 @@ func TestClaudeRejectedCancellationStopsOnlyNewOwnedProcesses(t *testing.T) {
 				t.Fatal("baseline provider infrastructure was stopped")
 			}
 			dir, _ := s.directory(spec.Key)
-			var journal claudeRejectionInterrupt
-			if err := readJSON(filepath.Join(dir, "rejection-interrupt.json"), &journal); err != nil || !journal.Signalled || len(journal.Processes) != 1 || journal.Processes[worker.Process.Pid] == "" || len(journal.Evidence) != 64 {
+			var journal claude.ClaudeRejectionInterrupt
+			if err := execjournal.Read(filepath.Join(dir, "rejection-interrupt.json"), &journal); err != nil || !journal.Signalled || len(journal.Processes) != 1 || journal.Processes[worker.Process.Pid] == "" || len(journal.Evidence) != 64 {
 				t.Fatalf("incorrect scoped journal %+v %v", journal, err)
 			}
 			if _, exists := journal.Processes[binding.PID]; exists {
@@ -78,13 +83,13 @@ func TestClaudeRejectedCancellationStopsOnlyNewOwnedProcesses(t *testing.T) {
 			} else {
 				status, err = s.Status(spec.Key)
 			}
-			if err != nil || status.Result == nil || status.Result.InputStopped == nil || !*status.Result.InputStopped || status.Binding.ProviderID != reportProviderID {
+			if err != nil || status.Result == nil || status.Result.InputStopped == nil || !*status.Result.InputStopped || status.Binding.ProviderID != fixture.ReportProviderID {
 				t.Fatalf("actual stop not confirmed: %+v %v", status, err)
 			}
 			spec.Key = "after-rejected-cancel"
 			spec.Prompt = "Continue evidence collection"
 			next, err := s.Launch(t.Context(), spec)
-			if err != nil || next.Session != binding.ID || next.Binding.ProviderID != reportProviderID {
+			if err != nil || next.Session != binding.ID || next.Binding.ProviderID != fixture.ReportProviderID {
 				t.Fatalf("provider not retained: %+v %v", next, err)
 			}
 		})
@@ -102,33 +107,33 @@ func TestClaudeRejectedCancellationNeverSignalsUnprovedOrUncertainRequests(t *te
 				records[1]["apiErrorStatus"] = 500
 			case "pending tool":
 				file, _ := s.lifecycleFile(binding)
-				var state sessionLifecycle
-				if err := readJSON(file, &state); err != nil {
+				var state record.Lifecycle
+				if err := execjournal.Read(file, &state); err != nil {
 					t.Fatal(err)
 				}
 				state.Tools["pending"] = true
-				if err := writeJSON(file, state); err != nil {
+				if err := execjournal.Write(file, state); err != nil {
 					t.Fatal(err)
 				}
 			}
-			writeReportRecords(t, path, records)
+			fixture.WriteReportRecords(t, path, records)
 			worker, done := claudeCancellationWorker(t)
 			if mode == "uncertain signal" || mode == "different evidence" {
 				file, _ := s.lifecycleFile(binding)
-				var state sessionLifecycle
-				if err := readJSON(file, &state); err != nil {
+				var state record.Lifecycle
+				if err := execjournal.Read(file, &state); err != nil {
 					t.Fatal(err)
 				}
-				_, digest := claudeRejectedResponse(state.Binding, state.TurnID, state.PromptHash)
+				_, digest := claude.ClaudeRejectedResponse(state.Binding, state.TurnID, state.PromptHash)
 				if digest == "" {
 					t.Fatal("fixture proof missing")
 				}
 				if mode == "different evidence" {
 					digest = "different"
 				}
-				request := claudeRejectionInterrupt{ResourceID: binding.resourceID(), ProviderID: reportProviderID, TurnID: state.TurnID, PromptHash: state.PromptHash, Evidence: digest, Processes: map[int]string{worker.Process.Pid: "captured"}}
+				request := claude.ClaudeRejectionInterrupt{ResourceID: binding.ResourceID(), ProviderID: fixture.ReportProviderID, TurnID: state.TurnID, PromptHash: state.PromptHash, Evidence: digest, Processes: map[int]string{worker.Process.Pid: "captured"}}
 				dir, _ := s.directory(spec.Key)
-				if err := writeJSON(filepath.Join(dir, "rejection-interrupt.json"), request); err != nil {
+				if err := execjournal.Write(filepath.Join(dir, "rejection-interrupt.json"), request); err != nil {
 					t.Fatal(err)
 				}
 			}

@@ -6,6 +6,12 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/ybz21/Roami/internal/agent/execution/claude"
+	"github.com/ybz21/Roami/internal/agent/execution/internal/fixture"
+	"github.com/ybz21/Roami/internal/agent/execution/journal"
+	"github.com/ybz21/Roami/internal/agent/execution/process"
+	"github.com/ybz21/Roami/internal/agent/execution/record"
 )
 
 func TestMissingClaudeReadonlyExecutionReconciliation(t *testing.T) {
@@ -15,8 +21,8 @@ func TestMissingClaudeReadonlyExecutionReconciliation(t *testing.T) {
 			dir, _ := s.directory(spec.Key)
 			binding := *receipt.Binding
 			path, _ := s.lifecycleFile(binding)
-			var state sessionLifecycle
-			if err := readJSON(path, &state); err != nil {
+			var state record.Lifecycle
+			if err := journal.Read(path, &state); err != nil {
 				t.Fatal(err)
 			}
 			binary := filepath.Join(t.TempDir(), "roami")
@@ -26,23 +32,23 @@ func TestMissingClaudeReadonlyExecutionReconciliation(t *testing.T) {
 			toolContext := filepath.Join(s.Runtime.DataDir, "agents", "capability-contexts", "turn.json")
 			spec.PreparedFrom, spec.TimeoutSeconds = "prepared-main", 0
 			spec.Prompt = "Read the current context.\nROAMI_BIN=" + binary + "\nROAMI_MAIN_CONTEXT=" + toolContext
-			if err := writeJSON(filepath.Join(dir, "spec.json"), spec); err != nil {
+			if err := journal.Write(filepath.Join(dir, "spec.json"), spec); err != nil {
 				t.Fatal(err)
 			}
-			state.State, state.UnknownReason, state.PromptHash = "busy", "", workspaceHash(sessionPrompt(dir, spec))
+			state.State, state.UnknownReason, state.PromptHash = "busy", "", record.Hash(record.SessionPrompt(dir, spec))
 			state.Tools = map[string]bool{"host-lookup": true}
 			if mode == "unmatched hook" {
 				state.Tools["subagent:untracked"] = true
 			}
 			if mode == "live process" {
 				binding.PID = os.Getpid()
-				binding.Processes = map[int]string{binding.PID: observedProcessToken(binding.PID)}
+				binding.Processes = map[int]string{binding.PID: process.Token(binding.PID)}
 				receipt.Binding, state.Binding = &binding, binding
 			}
-			if err := writeJSON(path, state); err != nil {
+			if err := journal.Write(path, state); err != nil {
 				t.Fatal(err)
 			}
-			if err := writeJSON(filepath.Join(dir, "receipt.json"), receipt); err != nil {
+			if err := journal.Write(filepath.Join(dir, "receipt.json"), receipt); err != nil {
 				t.Fatal(err)
 			}
 			command := binary + " agent capability call tool_list --context " + toolContext + " --call list --input '{}'"
@@ -69,7 +75,7 @@ func TestMissingClaudeReadonlyExecutionReconciliation(t *testing.T) {
 				}
 			}
 			records := []map[string]any{
-				entry("user", "original", "", sessionPrompt(dir, spec)),
+				entry("user", "original", "", record.SessionPrompt(dir, spec)),
 				entry("assistant", "query", "original", []map[string]any{{"type": "tool_use", "id": "host-lookup", "name": "Bash", "input": input}}),
 			}
 			if mode != "missing result" {
@@ -78,7 +84,7 @@ func TestMissingClaudeReadonlyExecutionReconciliation(t *testing.T) {
 			if mode == "later input" {
 				records = append(records, entry("user", "next", "returned", "another request"))
 			}
-			writeReportRecords(t, transcript, records)
+			fixture.WriteReportRecords(t, transcript, records)
 			result, err := s.ReconcileSession(context.Background(), spec.Key)
 			if mode != "stopped" {
 				if err == nil {
@@ -89,17 +95,17 @@ func TestMissingClaudeReadonlyExecutionReconciliation(t *testing.T) {
 				}
 				return
 			}
-			if err != nil || result.State != "failed" || result.Result == nil || result.Result.ErrorCode != claudeReadonlyLossCode ||
+			if err != nil || result.State != "failed" || result.Result == nil || result.Result.ErrorCode != claude.ClaudeReadonlyLossCode ||
 				result.Result.InputStopped == nil || !*result.Result.InputStopped || result.Result.OutcomeKnown == nil || !*result.Result.OutcomeKnown {
 				t.Fatalf("proof failure: %+v %v", result, err)
 			}
-			if err := readJSON(path, &state); err != nil {
+			if err := journal.Read(path, &state); err != nil {
 				t.Fatal(err)
 			}
 			if state.State != "idle" || !state.EndedIdle || len(state.Tools) != 0 || state.CompletedKey != spec.Key {
 				t.Fatal("stopped original instance not recorded")
 			}
-			if !s.claudeReadonlyLossRecoveryProven(state, dir, spec, receipt, *result.Result) {
+			if !s.claude().ReadonlyLossRecoveryProven(state, dir, spec, receipt, *result.Result) {
 				t.Fatal("same provider cannot be restored from the settlement")
 			}
 			again, err := s.ReconcileSession(context.Background(), spec.Key)

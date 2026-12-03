@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"reflect"
 
+	"github.com/ybz21/Roami/internal/agent/execution/journal"
+	"github.com/ybz21/Roami/internal/agent/execution/process"
 	"github.com/ybz21/Roami/internal/memguard"
 )
 
@@ -21,7 +23,7 @@ func (s Service) sessionExecutionMissing(binding SessionBinding) bool {
 	if err != nil || len(pids) != 0 {
 		return false
 	}
-	processes, err := processSnapshot()
+	processes, err := process.ProcessSnapshot()
 	if err != nil {
 		return false
 	}
@@ -47,11 +49,11 @@ func (s Service) missingSessionStatus(key string, status Status, original Receip
 		return status, err
 	}
 	var latest Receipt
-	if readJSON(filepath.Join(dir, "receipt.json"), &latest) != nil || !reflect.DeepEqual(latest, original) {
+	if journal.Read(filepath.Join(dir, "receipt.json"), &latest) != nil || !reflect.DeepEqual(latest, original) {
 		return status, nil
 	}
 	var completed Result
-	if err := readJSON(filepath.Join(dir, "result.json"), &completed); err == nil {
+	if err := journal.Read(filepath.Join(dir, "result.json"), &completed); err == nil {
 		status.State, status.Result = completed.State, &completed
 		return status, nil
 	} else if !errors.Is(err, os.ErrNotExist) {

@@ -7,6 +7,10 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/ybz21/Roami/internal/agent/execution/internal/fixture"
+	"github.com/ybz21/Roami/internal/agent/execution/journal"
+	execrecord "github.com/ybz21/Roami/internal/agent/execution/record"
 )
 
 func TestClaudeRetriesMatchedIdleAfterChildExit(t *testing.T) {
@@ -14,16 +18,16 @@ func TestClaudeRetriesMatchedIdleAfterChildExit(t *testing.T) {
 		t.Run(map[bool]string{false: "automatic", true: "explicit legacy"}[legacy], func(t *testing.T) {
 			s, binding, spec, transcript, _ := rejectedClaudeTask(t)
 			dir, _ := s.directory(spec.Key)
-			records := reportRecords(binding, sessionPrompt(dir, spec))
+			records := fixture.ReportRecords(binding, execrecord.SessionPrompt(dir, spec))
 			records[1]["cwd"] = binding.Directory
-			writeReportRecords(t, transcript, records)
+			fixture.WriteReportRecords(t, transcript, records)
 			path, _ := s.lifecycleFile(binding)
-			var state sessionLifecycle
-			if err := readJSON(path, &state); err != nil {
+			var state execrecord.Lifecycle
+			if err := journal.Read(path, &state); err != nil {
 				t.Fatal(err)
 			}
 			state.State, state.UnknownReason = "busy", ""
-			if err := writeJSON(path, state); err != nil {
+			if err := journal.Write(path, state); err != nil {
 				t.Fatal(err)
 			}
 			child := exec.Command("sleep", "30")
@@ -32,8 +36,8 @@ func TestClaudeRetriesMatchedIdleAfterChildExit(t *testing.T) {
 			}
 			defer func() { _ = child.Process.Kill(); _ = child.Wait() }()
 			for _, hook := range []string{"Stop", "Notification"} {
-				event := claudeEvent(hook, "prompt")
-				event.ProviderID = reportProviderID
+				event := fixture.ClaudeEvent(hook, "prompt")
+				event.ProviderID = fixture.ReportProviderID
 				event.NotificationType = "idle_prompt"
 				event.StopAssistant = "Completed research"
 				if err := s.applySessionEvent("claude", binding, event); err != nil {
@@ -45,11 +49,11 @@ func TestClaudeRetriesMatchedIdleAfterChildExit(t *testing.T) {
 				t.Fatalf("live process settled: %+v %v", blocked, err)
 			}
 			if legacy {
-				if err := readJSON(path, &state); err != nil {
+				if err := journal.Read(path, &state); err != nil {
 					t.Fatal(err)
 				}
 				state.ClaudeStop = nil
-				if err := writeJSON(path, state); err != nil {
+				if err := journal.Write(path, state); err != nil {
 					t.Fatal(err)
 				}
 				if status, err := s.ReconcileSession(context.Background(), spec.Key); err == nil || status.Result != nil {
@@ -74,22 +78,11 @@ func TestClaudeRetriesMatchedIdleAfterChildExit(t *testing.T) {
 			if err != nil || again.Result.FinishedMS != status.Result.FinishedMS {
 				t.Fatal("recovery changed completion")
 			}
-			var final sessionLifecycle
-			if err := readJSON(filepath.Join(filepath.Dir(path), "state.json"), &final); err != nil || final.State != "idle" || final.LaunchKey != "" {
+			var final execrecord.Lifecycle
+			if err := journal.Read(filepath.Join(filepath.Dir(path), "state.json"), &final); err != nil || final.State != "idle" || final.LaunchKey != "" {
 				t.Fatal("lifecycle not settled", err)
 			}
 		})
-	}
-}
-
-func TestClaudeLaterActivityInvalidatesDeferredIdle(t *testing.T) {
-	for _, hook := range []string{"PreToolUse", "StopFailure", "UserPromptSubmit"} {
-		state := sessionLifecycle{State: "unknown", UnknownReason: "SESSION_STOP_UNCONFIRMED", TurnID: "prompt", ClaudeStop: &claudeStop{PromptID: "prompt", Idle: true}}
-		event := SessionEvent{Hook: hook, TurnID: "prompt"}
-		observeClaudeStop(&state, &event)
-		if state.UnknownReason == "SESSION_STOP_UNCONFIRMED" || state.ClaudeStop != nil {
-			t.Fatalf("%s kept stale idle proof", hook)
-		}
 	}
 }
 
@@ -98,7 +91,7 @@ func TestClaudeLegacyIdleUsesProviderActivityInsteadOfMetadataMtime(t *testing.T
 		t.Run(mode, func(t *testing.T) {
 			s, binding, spec, transcript, _ := rejectedClaudeTask(t)
 			dir, _ := s.directory(spec.Key)
-			records := reportRecords(binding, sessionPrompt(dir, spec))
+			records := fixture.ReportRecords(binding, execrecord.SessionPrompt(dir, spec))
 			before := time.Now().Add(-time.Minute)
 			for _, record := range records {
 				record["timestamp"] = before.Format(time.RFC3339Nano)
@@ -106,8 +99,8 @@ func TestClaudeLegacyIdleUsesProviderActivityInsteadOfMetadataMtime(t *testing.T
 			records[1]["cwd"] = binding.Directory
 			records = append(records[:1], append([]map[string]any{{"type": "api-request-blob"}}, records[1:]...)...)
 			path, _ := s.lifecycleFile(binding)
-			var state sessionLifecycle
-			if err := readJSON(path, &state); err != nil {
+			var state execrecord.Lifecycle
+			if err := journal.Read(path, &state); err != nil {
 				t.Fatal(err)
 			}
 			state.State, state.UnknownReason, state.ClaudeStop = "unknown", "SESSION_STOP_UNCONFIRMED", nil
@@ -127,11 +120,11 @@ func TestClaudeLegacyIdleUsesProviderActivityInsteadOfMetadataMtime(t *testing.T
 				tail["attachment"] = map[string]any{"type": "queued_command"}
 			}
 			records = append(records, tail)
-			writeReportRecords(t, transcript, records)
+			fixture.WriteReportRecords(t, transcript, records)
 			if err := os.Chtimes(transcript, later, later); err != nil {
 				t.Fatal(err)
 			}
-			if err := writeJSON(path, state); err != nil {
+			if err := journal.Write(path, state); err != nil {
 				t.Fatal(err)
 			}
 			status, err := s.ReconcileSession(context.Background(), spec.Key)

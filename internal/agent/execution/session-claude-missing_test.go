@@ -5,13 +5,18 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/ybz21/Roami/internal/agent/execution/internal/fixture"
+	"github.com/ybz21/Roami/internal/agent/execution/journal"
+	"github.com/ybz21/Roami/internal/agent/execution/process"
+	"github.com/ybz21/Roami/internal/agent/execution/record"
 )
 
 func missingClaudeRejection(t *testing.T) (Service, Spec, Receipt, string) {
 	t.Helper()
 	s, key, receipt := missingExecutionFixture(t)
 	binding := receipt.Binding
-	binding.ProviderID = reportProviderID
+	binding.ProviderID = fixture.ReportProviderID
 	binding.HostProof = sessionHostProof()
 	binding.DirectoryProof = sessionDirectoryProof(binding.Directory)
 	home := t.TempDir()
@@ -28,21 +33,21 @@ func missingClaudeRejection(t *testing.T) (Service, Spec, Receipt, string) {
 	receipt.Workspace = &workspace
 	spec := Spec{Key: key, Executor: "claude", SessionID: receipt.Session, Prompt: "Collect evidence", Persistent: true, TimeoutSeconds: 120}
 	dir, _ := s.directory(key)
-	if err := writeJSON(filepath.Join(dir, "spec.json"), spec); err != nil {
+	if err := journal.Write(filepath.Join(dir, "spec.json"), spec); err != nil {
 		t.Fatal(err)
 	}
-	if err := writeJSON(filepath.Join(dir, "receipt.json"), receipt); err != nil {
+	if err := journal.Write(filepath.Join(dir, "receipt.json"), receipt); err != nil {
 		t.Fatal(err)
 	}
-	state := sessionLifecycle{Binding: *binding, Workspace: &workspace, Executor: "claude", State: "unknown", UnknownReason: "SESSION_PROMPT_MISMATCH", TurnID: "prompt", PromptHash: workspaceHash(sessionPrompt(dir, spec)), LaunchKey: key, Tools: map[string]bool{}}
+	state := record.Lifecycle{Binding: *binding, Workspace: &workspace, Executor: "claude", State: "unknown", UnknownReason: "SESSION_PROMPT_MISMATCH", TurnID: "prompt", PromptHash: record.Hash(record.SessionPrompt(dir, spec)), LaunchKey: key, Tools: map[string]bool{}}
 	path, _ := s.lifecycleFile(*binding)
-	if err := writeJSON(path, state); err != nil {
+	if err := journal.Write(path, state); err != nil {
 		t.Fatal(err)
 	}
-	transcript := filepath.Join(project, reportProviderID+".jsonl")
-	records := claudeChangedFailureRecords(*binding, sessionPrompt(dir, spec), "prompt", true)
+	transcript := filepath.Join(project, fixture.ReportProviderID+".jsonl")
+	records := fixture.ClaudeChangedFailureRecords(*binding, record.SessionPrompt(dir, spec), "prompt", true)
 	records = append(records, map[string]any{"type": "cost-state"})
-	writeReportRecords(t, transcript, records)
+	fixture.WriteReportRecords(t, transcript, records)
 	release, err := s.claimWorkspace(context.Background(), binding.Directory, key)
 	if err != nil {
 		t.Fatal(err)
@@ -66,24 +71,24 @@ func TestMissingClaudeRequiresRejectedWindowAndPreservesProviderRecovery(t *test
 		t.Fatal("repeat changed proof")
 	}
 	path, _ := s.lifecycleFile(*receipt.Binding)
-	var state sessionLifecycle
-	if err := readJSON(path, &state); err != nil {
+	var state record.Lifecycle
+	if err := journal.Read(path, &state); err != nil {
 		t.Fatal(err)
 	}
-	if !state.EndedIdle || state.CompletedKey != spec.Key || state.Binding.ProviderID != reportProviderID {
+	if !state.EndedIdle || state.CompletedKey != spec.Key || state.Binding.ProviderID != fixture.ReportProviderID {
 		t.Fatal("original provider binding lost")
 	}
 	next := spec
 	next.Key = "recover-rejected-provider"
 	next.ResumeFrom = spec.Key
-	next.ResumeProvider = reportProviderID
+	next.ResumeProvider = fixture.ReportProviderID
 	source := providerRecoverySource{Spec: spec, Receipt: receipt, Lifecycle: state}
 	workspace, err := s.providerRecovery(context.Background(), next, source)
 	if err != nil || workspace.Directory != receipt.Workspace.Directory {
 		t.Fatalf("rejected provider cannot recover: %+v %v", workspace, err)
 	}
 	dir, _ := s.directory(spec.Key)
-	if err := writeJSON(filepath.Join(dir, "closed.json"), map[string]bool{"closed": true}); err != nil {
+	if err := journal.Write(filepath.Join(dir, "closed.json"), map[string]bool{"closed": true}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.providerRecovery(context.Background(), next, source); err == nil {
@@ -96,8 +101,8 @@ func TestMissingClaudeRejectionRejectsIncompleteOrForeignEvidence(t *testing.T) 
 		t.Run(mode, func(t *testing.T) {
 			s, spec, receipt, transcript := missingClaudeRejection(t)
 			statePath, _ := s.lifecycleFile(*receipt.Binding)
-			var state sessionLifecycle
-			if err := readJSON(statePath, &state); err != nil {
+			var state record.Lifecycle
+			if err := journal.Read(statePath, &state); err != nil {
 				t.Fatal(err)
 			}
 			switch mode {
@@ -111,7 +116,7 @@ func TestMissingClaudeRejectionRejectsIncompleteOrForeignEvidence(t *testing.T) 
 					t.Fatal(err)
 				}
 			case "live process":
-				receipt.Binding.Processes[os.Getpid()] = observedProcessToken(os.Getpid())
+				receipt.Binding.Processes[os.Getpid()] = process.Token(os.Getpid())
 				state.Binding = *receipt.Binding
 			case "foreign host":
 				receipt.Binding.HostProof = "foreign"
@@ -125,19 +130,19 @@ func TestMissingClaudeRejectionRejectsIncompleteOrForeignEvidence(t *testing.T) 
 				state.Binding = *receipt.Binding
 			case "normal reply", "pending input":
 				dir, _ := s.directory(spec.Key)
-				records := claudeChangedFailureRecords(*receipt.Binding, sessionPrompt(dir, spec), "prompt", true)
+				records := fixture.ClaudeChangedFailureRecords(*receipt.Binding, record.SessionPrompt(dir, spec), "prompt", true)
 				if mode == "normal reply" {
 					records[len(records)-2]["message"].(map[string]any)["model"] = "real-model"
 				} else {
 					records = records[:len(records)-1]
 				}
-				writeReportRecords(t, transcript, records)
+				fixture.WriteReportRecords(t, transcript, records)
 			}
 			dir, _ := s.directory(spec.Key)
-			if err := writeJSON(filepath.Join(dir, "receipt.json"), receipt); err != nil {
+			if err := journal.Write(filepath.Join(dir, "receipt.json"), receipt); err != nil {
 				t.Fatal(err)
 			}
-			if err := writeJSON(statePath, state); err != nil {
+			if err := journal.Write(statePath, state); err != nil {
 				t.Fatal(err)
 			}
 			if status, err := s.ReconcileSession(context.Background(), spec.Key); err == nil || status.Result != nil {

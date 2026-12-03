@@ -6,6 +6,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/ybz21/Roami/internal/agent/execution/journal"
+	"github.com/ybz21/Roami/internal/agent/execution/record"
 )
 
 func messageService(t *testing.T) Service {
@@ -28,6 +31,7 @@ esac
 	}
 	return s
 }
+
 func TestMessageDeliveryHasOneSubmissionAndDoesNotClaimExecutionCompletion(t *testing.T) {
 	s := messageService(t)
 	spec := MessageSpec{Key: "one", SessionID: "message-test", Text: "line one\nline two"}
@@ -57,6 +61,7 @@ func TestMessageDeliveryHasOneSubmissionAndDoesNotClaimExecutionCompletion(t *te
 		t.Fatalf("conflict=%v", e)
 	}
 }
+
 func TestPartialMessageDeliveryIsUnknownAndNeverReplayed(t *testing.T) {
 	s := messageService(t)
 	if e := os.WriteFile(filepath.Join(s.Runtime.DataDir, "fail"), nil, 0600); e != nil {
@@ -90,7 +95,7 @@ func TestManagedSessionMessagesRequireTaskContinuationBeforeAnyInput(t *testing.
 			if err != nil {
 				t.Fatal(err)
 			}
-			state := sessionLifecycle{Binding: binding, State: "idle", Executor: "codex"}
+			state := record.Lifecycle{Binding: binding, State: "idle", Executor: "codex"}
 			switch field {
 			case "launch":
 				state.LaunchKey, state.State = "managed-round", "submitting"
@@ -99,7 +104,7 @@ func TestManagedSessionMessagesRequireTaskContinuationBeforeAnyInput(t *testing.
 			case "initial":
 				state.InitialLaunch = true
 			}
-			if err = writeJSON(path, state); err != nil {
+			if err = journal.Write(path, state); err != nil {
 				t.Fatal(err)
 			}
 			spec := MessageSpec{Key: "blocked", SessionID: "message-test", Text: "Continue original member"}
@@ -140,7 +145,7 @@ func TestRecordedMessageReceiptSurvivesManagedBindingAndMissingSession(t *testin
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err = writeJSON(path, sessionLifecycle{Binding: binding, State: "busy", LaunchKey: "now-managed"}); err != nil {
+			if err = journal.Write(path, record.Lifecycle{Binding: binding, State: "busy", LaunchKey: "now-managed"}); err != nil {
 				t.Fatal(err)
 			}
 			if err = os.WriteFile(s.Runtime.TmuxBin, []byte("#!/bin/sh\nexit 1\n"), 0700); err != nil {

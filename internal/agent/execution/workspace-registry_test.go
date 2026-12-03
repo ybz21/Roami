@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ybz21/Roami/internal/agent/execution/journal"
 	"github.com/ybz21/Roami/internal/gitcontext"
 	"github.com/ybz21/Roami/internal/project"
 )
@@ -159,7 +160,7 @@ func TestWorkspaceWriterExclusionQuarantineAndConfirmedRelease(t *testing.T) {
 	if err = os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err = writeJSON(filepath.Join(dir, "result.json"), Result{State: "cancelled", FinishedMS: time.Now().UnixMilli()}); err != nil {
+	if err = journal.Write(filepath.Join(dir, "result.json"), Result{State: "cancelled", FinishedMS: time.Now().UnixMilli()}); err != nil {
 		t.Fatal(err)
 	}
 	release, err = s.claimWorkspace(context.Background(), directory, "after-confirmed-stop")
@@ -200,17 +201,17 @@ func TestBusyWorkspaceRecordsFailureBeforeCodingProcessStarts(t *testing.T) {
 		t.Fatal(err)
 	}
 	spec := Spec{Key: "rejected-writer", Executor: "codex", Directory: directory, Prompt: "must not run", TimeoutSeconds: 10}
-	if err = writeJSON(filepath.Join(dir, "spec.json"), spec); err != nil {
+	if err = journal.Write(filepath.Join(dir, "spec.json"), spec); err != nil {
 		t.Fatal(err)
 	}
-	if err = writeJSON(filepath.Join(dir, "receipt.json"), Receipt{State: "launched"}); err != nil {
+	if err = journal.Write(filepath.Join(dir, "receipt.json"), Receipt{State: "launched"}); err != nil {
 		t.Fatal(err)
 	}
 	if err = s.Run(context.Background(), spec.Key, io.Discard, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	var result Result
-	if err = readJSON(filepath.Join(dir, "result.json"), &result); err != nil {
+	if err = journal.Read(filepath.Join(dir, "result.json"), &result); err != nil {
 		t.Fatal(err)
 	}
 	if result.State != "failed" || result.Summary != "WORKSPACE_BUSY" {

@@ -9,18 +9,23 @@ import (
 	"reflect"
 
 	"github.com/ybz21/Roami/internal/agent"
+	"github.com/ybz21/Roami/internal/agent/execution/claude"
+	"github.com/ybz21/Roami/internal/agent/execution/codex"
+	"github.com/ybz21/Roami/internal/agent/execution/journal"
+	"github.com/ybz21/Roami/internal/agent/execution/process"
+	"github.com/ybz21/Roami/internal/agent/execution/record"
 	"github.com/ybz21/Roami/internal/memguard"
 )
 
 type providerRecoverySource struct {
 	Spec      Spec             `json:"spec"`
 	Receipt   Receipt          `json:"receipt"`
-	Lifecycle sessionLifecycle `json:"lifecycle"`
+	Lifecycle record.Lifecycle `json:"lifecycle"`
 }
 
 func (s Service) recheckProviderRecovery(ctx context.Context, dir string, spec Spec) (providerRecoverySource, error) {
 	var saved, current providerRecoverySource
-	if readJSON(filepath.Join(dir, "provider-restore-source.json"), &saved) != nil || saved.Receipt.Binding == nil {
+	if journal.Read(filepath.Join(dir, "provider-restore-source.json"), &saved) != nil || saved.Receipt.Binding == nil {
 		return saved, fmt.Errorf("SESSION_RECOVERY_BINDING_CONFLICT")
 	}
 	priorDir, err := s.directory(spec.ResumeFrom)
@@ -31,13 +36,13 @@ func (s Service) recheckProviderRecovery(ctx context.Context, dir string, spec S
 	if err != nil {
 		return saved, err
 	}
-	unlock, err := lock(filepath.Join(filepath.Dir(path), "state.lock"))
+	unlock, err := journal.Lock(filepath.Join(filepath.Dir(path), "state.lock"))
 	if err != nil {
 		return saved, err
 	}
 	defer unlock()
 	var claim Spec
-	if readJSON(filepath.Join(filepath.Dir(path), "recovery-claim.json"), &claim) != nil || claim != spec || readJSON(filepath.Join(priorDir, "spec.json"), &current.Spec) != nil || readJSON(filepath.Join(priorDir, "receipt.json"), &current.Receipt) != nil || readJSON(path, &current.Lifecycle) != nil || !reflect.DeepEqual(current, saved) {
+	if journal.Read(filepath.Join(filepath.Dir(path), "recovery-claim.json"), &claim) != nil || claim != spec || journal.Read(filepath.Join(priorDir, "spec.json"), &current.Spec) != nil || journal.Read(filepath.Join(priorDir, "receipt.json"), &current.Receipt) != nil || journal.Read(path, &current.Lifecycle) != nil || !reflect.DeepEqual(current, saved) {
 		return saved, fmt.Errorf("SESSION_RECOVERY_SOURCE_CHANGED")
 	}
 	if err := s.resolveExecutionSession(spec.SessionID); err == nil || err.Error() != "SESSION_TARGET_NOT_FOUND" {
@@ -59,19 +64,19 @@ func (s Service) restoreProviderSession(ctx context.Context, dir string, spec Sp
 		return Status{}, err
 	}
 	var source providerRecoverySource
-	if readJSON(filepath.Join(priorDir, "spec.json"), &source.Spec) != nil || readJSON(filepath.Join(priorDir, "receipt.json"), &source.Receipt) != nil || source.Receipt.Binding == nil {
+	if journal.Read(filepath.Join(priorDir, "spec.json"), &source.Spec) != nil || journal.Read(filepath.Join(priorDir, "receipt.json"), &source.Receipt) != nil || source.Receipt.Binding == nil {
 		return Status{}, fmt.Errorf("SESSION_RECOVERY_BINDING_CONFLICT")
 	}
 	path, err := s.lifecycleFile(*source.Receipt.Binding)
 	if err != nil {
 		return Status{}, err
 	}
-	unlock, err := lock(filepath.Join(filepath.Dir(path), "state.lock"))
+	unlock, err := journal.Lock(filepath.Join(filepath.Dir(path), "state.lock"))
 	if err != nil {
 		return Status{}, err
 	}
 	defer unlock()
-	if readJSON(path, &source.Lifecycle) != nil {
+	if journal.Read(path, &source.Lifecycle) != nil {
 		return Status{}, fmt.Errorf("SESSION_LIFECYCLE_UNAVAILABLE")
 	}
 	workspace, err := s.providerRecovery(ctx, spec, source)
@@ -79,11 +84,11 @@ func (s Service) restoreProviderSession(ctx context.Context, dir string, spec Sp
 		return Status{}, err
 	}
 	if spec.ClassifierModel != "" {
-		if _, err = s.claudeLaunchRoutes(ctx, spec, *source.Receipt.Binding); err != nil {
+		if _, err = s.claude().LaunchRoutes(ctx, spec, *source.Receipt.Binding); err != nil {
 			return Status{}, err
 		}
 	} else if spec.Model != "" {
-		if _, err = s.claudeRecoveryGateway(ctx, spec.Model); err != nil {
+		if _, err = s.claude().RecoveryGateway(ctx, spec.Model); err != nil {
 			return Status{}, err
 		}
 	}
@@ -106,18 +111,18 @@ func (s Service) restoreProviderSession(ctx context.Context, dir string, spec Sp
 	if err := ctx.Err(); err != nil {
 		return Status{}, err
 	}
-	if err := writeJSON(filepath.Join(dir, "spec.json"), spec); err != nil {
+	if err := journal.Write(filepath.Join(dir, "spec.json"), spec); err != nil {
 		return Status{}, err
 	}
-	if err := writeJSON(filepath.Join(dir, "provider-restore-source.json"), source); err != nil {
+	if err := journal.Write(filepath.Join(dir, "provider-restore-source.json"), source); err != nil {
 		return Status{}, err
 	}
 	if previous != nil {
-		if err := writeJSON(filepath.Join(dir, "provider-restore-prior-claim.json"), previous); err != nil {
+		if err := journal.Write(filepath.Join(dir, "provider-restore-prior-claim.json"), previous); err != nil {
 			return Status{}, err
 		}
 	}
-	if err := writeJSON(claim, spec); err != nil {
+	if err := journal.Write(claim, spec); err != nil {
 		return Status{}, err
 	}
 	receipt := Receipt{
@@ -132,7 +137,7 @@ func (s Service) restoreProviderSession(ctx context.Context, dir string, spec Sp
 
 func (s Service) availableRecoveryClaim(path string, spec Spec) (*Spec, error) {
 	var prior Spec
-	if err := readJSON(path, &prior); errors.Is(err, os.ErrNotExist) {
+	if err := journal.Read(path, &prior); errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	} else if err != nil || prior.Key == spec.Key || prior.ResumeFrom != spec.ResumeFrom || prior.ResumeProvider != spec.ResumeProvider || prior.SessionID != spec.SessionID || prior.Executor != spec.Executor {
 		return nil, fmt.Errorf("SESSION_RECOVERY_ALREADY_CLAIMED")
@@ -141,7 +146,7 @@ func (s Service) availableRecoveryClaim(path string, spec Spec) (*Spec, error) {
 	var stored Spec
 	var receipt Receipt
 	var result Result
-	if err != nil || readJSON(filepath.Join(dir, "spec.json"), &stored) != nil || stored != prior || readJSON(filepath.Join(dir, "receipt.json"), &receipt) != nil || receipt.Binding != nil || readJSON(filepath.Join(dir, "result.json"), &result) != nil || result.State != "failed" || result.ExecutionStarted == nil || *result.ExecutionStarted || result.ExitCodeSource != "not_started" || result.InputStopped == nil || !*result.InputStopped || result.OutcomeKnown == nil || !*result.OutcomeKnown {
+	if err != nil || journal.Read(filepath.Join(dir, "spec.json"), &stored) != nil || stored != prior || journal.Read(filepath.Join(dir, "receipt.json"), &receipt) != nil || receipt.Binding != nil || journal.Read(filepath.Join(dir, "result.json"), &result) != nil || result.State != "failed" || result.ExecutionStarted == nil || *result.ExecutionStarted || result.ExitCodeSource != "not_started" || result.InputStopped == nil || !*result.InputStopped || result.OutcomeKnown == nil || !*result.OutcomeKnown {
 		return nil, fmt.Errorf("SESSION_RECOVERY_ALREADY_CLAIMED")
 	}
 	if err := s.resolveExecutionSession(receipt.Session); receipt.Session == "" || err == nil || err.Error() != "SESSION_TARGET_NOT_FOUND" {
@@ -151,12 +156,12 @@ func (s Service) availableRecoveryClaim(path string, spec Spec) (*Spec, error) {
 }
 
 func (s Service) recoveryWorkspace(ctx context.Context, saved Workspace) (Workspace, error) {
-	directory, err := canonicalWorkspace(saved.Directory)
-	if err != nil || directory != saved.Directory || saved.ID != workspaceHash(saved.ProjectID+"\x00"+directory) {
+	directory, err := record.CanonicalDirectory(saved.Directory)
+	if err != nil || directory != saved.Directory || saved.ID != record.Hash(saved.ProjectID+"\x00"+directory) {
 		return Workspace{}, fmt.Errorf("SESSION_RECOVERY_WORKSPACE_CHANGED")
 	}
 	var registered Workspace
-	if readJSON(filepath.Join(s.Runtime.DataDir, "agents", "workspaces", saved.ID+".json"), &registered) != nil || registered != saved {
+	if journal.Read(filepath.Join(s.Runtime.DataDir, "agents", "workspaces", saved.ID+".json"), &registered) != nil || registered != saved {
 		return Workspace{}, fmt.Errorf("SESSION_RECOVERY_WORKSPACE_CHANGED")
 	}
 	if saved.ProjectID != "" {
@@ -165,7 +170,7 @@ func (s Service) recoveryWorkspace(ctx context.Context, saved Workspace) (Worksp
 	return saved, nil
 }
 
-func providerProcessesGone(binding SessionBinding, snapshot map[int]paneProcess, scoped []int) bool {
+func providerProcessesGone(binding SessionBinding, snapshot map[int]process.Identity, scoped []int) bool {
 	if binding.PID < 1 || binding.Processes[binding.PID] == "" || len(scoped) != 0 {
 		return false
 	}
@@ -185,7 +190,7 @@ func providerStopped(binding SessionBinding) bool {
 	if err != nil {
 		return false
 	}
-	snapshot, err := processSnapshot()
+	snapshot, err := process.ProcessSnapshot()
 	return err == nil && providerProcessesGone(binding, snapshot, scoped)
 }
 
@@ -197,7 +202,7 @@ func (s Service) providerRecoveryTerminalSource(source providerRecoverySource) (
 	}
 	changed := fmt.Errorf("SESSION_RECOVERY_SOURCE_CHANGED")
 	if source.Spec.Executor != "claude" || source.Receipt.Binding == nil || source.Receipt.Workspace == nil ||
-		!preparedModelOrigin(source.Spec, source.Receipt) || state.CompletedKey == "" || state.ProviderConflict != nil {
+		!record.PreparedModelOrigin(source.Spec, source.Receipt) || state.CompletedKey == "" || state.ProviderConflict != nil {
 		return providerRecoverySource{}, changed
 	}
 	dir, err := s.directory(source.Spec.Key)
@@ -213,13 +218,13 @@ func (s Service) providerRecoveryTerminalSource(source providerRecoverySource) (
 	}
 	var initial Result
 	var proof preparedTurnProof
-	if readJSON(filepath.Join(dir, "result.json"), &initial) != nil ||
-		readJSON(filepath.Join(latest, "spec.json"), &proof.Spec) != nil ||
-		readJSON(filepath.Join(latest, "receipt.json"), &proof.Receipt) != nil ||
-		readJSON(filepath.Join(latest, "result.json"), &proof.Result) != nil ||
+	if journal.Read(filepath.Join(dir, "result.json"), &initial) != nil ||
+		journal.Read(filepath.Join(latest, "spec.json"), &proof.Spec) != nil ||
+		journal.Read(filepath.Join(latest, "receipt.json"), &proof.Receipt) != nil ||
+		journal.Read(filepath.Join(latest, "result.json"), &proof.Result) != nil ||
 		proof.Spec.PreparedFrom != source.Spec.Key || !proof.Spec.Persistent || proof.Spec.ResumeFrom != "" ||
 		!preparedTurnMatches(state, proof) ||
-		!preparedOriginMatches(proof.Spec, state, source.Spec, source.Receipt, initial) ||
+		!record.PreparedOriginMatches(proof.Spec, state, source.Spec, source.Receipt, initial) ||
 		*proof.Receipt.Workspace != *source.Receipt.Workspace {
 		return providerRecoverySource{}, changed
 	}
@@ -235,7 +240,7 @@ func (s Service) providerRecovery(ctx context.Context, spec Spec, source provide
 	if state.ClassifierModel != "" && spec.ClassifierModel == "" {
 		return Workspace{}, fmt.Errorf("SESSION_RECOVERY_CLASSIFIER_REQUIRED")
 	}
-	if spec.ResumeFrom == "" || spec.ResumeFrom == spec.Key || prior.Key != spec.ResumeFrom || !spec.Persistent || !prior.Persistent || prior.Executor != spec.Executor || (spec.Executor != "codex" && spec.Executor != "claude") || receipt.Binding == nil || receipt.Workspace == nil || spec.SessionID != receipt.Session || receipt.Binding.ID != receipt.Session || !codexThreadID.MatchString(spec.ResumeProvider) || receipt.Binding.ProviderID != spec.ResumeProvider {
+	if spec.ResumeFrom == "" || spec.ResumeFrom == spec.Key || prior.Key != spec.ResumeFrom || !spec.Persistent || !prior.Persistent || prior.Executor != spec.Executor || (spec.Executor != "codex" && spec.Executor != "claude") || receipt.Binding == nil || receipt.Workspace == nil || spec.SessionID != receipt.Session || receipt.Binding.ID != receipt.Session || !record.ConversationID.MatchString(spec.ResumeProvider) || receipt.Binding.ProviderID != spec.ResumeProvider {
 		return Workspace{}, fmt.Errorf("SESSION_RECOVERY_BINDING_CONFLICT")
 	}
 	terminal, err := s.providerRecoveryTerminalSource(source)
@@ -252,12 +257,12 @@ func (s Service) providerRecovery(ctx context.Context, spec Spec, source provide
 		return Workspace{}, fmt.Errorf("SESSION_RECOVERY_SOURCE_CHANGED")
 	}
 	var result Result
-	resultErr := readJSON(filepath.Join(dir, "result.json"), &result)
-	localModelOnly := resultErr == nil && spec.Executor == "claude" && result.ErrorCode == claudeUnsubmittedModelCode
-	if !localModelOnly && state.PromptHash != workspaceHash(sessionPrompt(dir, prior)) {
+	resultErr := journal.Read(filepath.Join(dir, "result.json"), &result)
+	localModelOnly := resultErr == nil && spec.Executor == "claude" && result.ErrorCode == claude.ClaudeUnsubmittedModelCode
+	if !localModelOnly && state.PromptHash != record.Hash(record.SessionPrompt(dir, prior)) {
 		return Workspace{}, fmt.Errorf("SESSION_RECOVERY_SOURCE_CHANGED")
 	}
-	for _, path := range []string{filepath.Join(dir, "closed.json"), filepath.Join(s.Runtime.DataDir, "agents", "closed-sessions", binding.resourceID()+".json")} {
+	for _, path := range []string{filepath.Join(dir, "closed.json"), filepath.Join(s.Runtime.DataDir, "agents", "closed-sessions", binding.ResourceID()+".json")} {
 		if _, err := os.Stat(path); !os.IsNotExist(err) {
 			return Workspace{}, fmt.Errorf("SESSION_RECOVERY_EXPLICITLY_CLOSED")
 		}
@@ -272,35 +277,11 @@ func (s Service) providerRecovery(ctx context.Context, spec Spec, source provide
 		return Workspace{}, fmt.Errorf("SESSION_RECOVERY_TRANSCRIPT_UNAVAILABLE")
 	}
 	if spec.Executor == "codex" {
-		if result, _ := codexOutcome(binding, state.TurnID, state.PromptHash, result.State == "cancelled"); result == nil {
+		if result, _ := codex.CodexOutcome(binding, state.TurnID, state.PromptHash, result.State == "cancelled"); result == nil {
 			return Workspace{}, fmt.Errorf("SESSION_RECOVERY_TRANSCRIPT_UNAVAILABLE")
 		}
-	} else if localModelOnly {
-		var anchor claudeUnsubmittedModelSource
-		if !state.EndedIdle || spec.Model == "" || spec.AllowMetered || result.ExecutionStarted == nil || *result.ExecutionStarted ||
-			!nativeEvidenceDigest.MatchString(result.StopEvidence) ||
-			readJSON(filepath.Join(dir, claudeUnsubmittedModelSourceFile), &anchor) != nil ||
-			s.claudeUnsubmittedModelEvidence(dir, prior, receipt, state, anchor) != result.StopEvidence {
-			return Workspace{}, fmt.Errorf("SESSION_RECOVERY_TRANSCRIPT_UNAVAILABLE")
-		}
-	} else if result.ErrorCode == claudeReadonlyLossCode {
-		if !s.claudeReadonlyLossRecoveryProven(state, dir, prior, receipt, result) {
-			return Workspace{}, fmt.Errorf("SESSION_RECOVERY_TRANSCRIPT_UNAVAILABLE")
-		}
-	} else if result.ErrorCode == "CLAUDE_SESSION_INTERRUPTED" {
-		if !claudeInterruptedRecoveryProven(state, dir, result) {
-			return Workspace{}, fmt.Errorf("SESSION_RECOVERY_TRANSCRIPT_UNAVAILABLE")
-		}
-	} else if result.ErrorCode == "CLAUDE_MODEL_REQUEST_FAILED_AFTER_TOOLS" || result.ErrorCode == claudeToolPermissionDenied {
-		if !claudeToolFailureRecoveryProven(state, dir, prior, receipt, result) {
-			return Workspace{}, fmt.Errorf("SESSION_RECOVERY_TRANSCRIPT_UNAVAILABLE")
-		}
-	} else if progress, _, _ := claudeReportWithExit(binding, state.TurnID, state.PromptHash, dir, state.EndedIdle); progress == nil && !claudeSuccessfulRecoveryProven(state, dir, prior, receipt, result) &&
-		!claudeAdmissionRecoveryProven(state, dir, result) {
-		observed, digest := claudeExplicitRejectionEvidence(binding, state.TurnID, state.PromptHash)
-		if result.ErrorCode != "CLAUDE_API_REQUEST_FAILED" || observed == nil || !nativeEvidenceDigest.MatchString(result.StopEvidence) || result.StopEvidence != digest {
-			return Workspace{}, fmt.Errorf("SESSION_RECOVERY_TRANSCRIPT_UNAVAILABLE")
-		}
+	} else if !s.claude().RecoveryTranscriptValid(dir, spec, prior, receipt, state, result, localModelOnly) {
+		return Workspace{}, fmt.Errorf("SESSION_RECOVERY_TRANSCRIPT_UNAVAILABLE")
 	}
 	return s.recoveryWorkspace(ctx, *receipt.Workspace)
 }

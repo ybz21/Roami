@@ -3,16 +3,11 @@ package agentexecution
 import (
 	"encoding/json"
 	"testing"
-)
 
-func claudeCompactEvent(t *testing.T) SessionEvent {
-	t.Helper()
-	var event SessionEvent
-	if err := json.Unmarshal([]byte(`{"hook_event_name":"SessionStart","source":"compact","session_id":"provider-thread"}`), &event); err != nil {
-		t.Fatal(err)
-	}
-	return event
-}
+	"github.com/ybz21/Roami/internal/agent/execution/internal/fixture"
+	"github.com/ybz21/Roami/internal/agent/execution/journal"
+	"github.com/ybz21/Roami/internal/agent/execution/record"
+)
 
 func TestClaudeCompactionPreservesAuthenticatedTurn(t *testing.T) {
 	for _, scenario := range []string{"busy", "same-prompt", "pending-tool", "repeated", "idle"} {
@@ -21,24 +16,24 @@ func TestClaudeCompactionPreservesAuthenticatedTurn(t *testing.T) {
 			seedClaudeSession(t, s, binding)
 			spec := startClaudeTask(t, s, binding, "claude-compact")
 			path, _ := s.lifecycleFile(binding)
-			var before sessionLifecycle
-			if err := readJSON(path, &before); err != nil {
+			var before record.Lifecycle
+			if err := journal.Read(path, &before); err != nil {
 				t.Fatal(err)
 			}
-			compact := claudeCompactEvent(t)
+			compact := fixture.ClaudeCompactEvent(t)
 			if scenario == "same-prompt" {
 				compact.PromptID = "task-prompt"
 			}
-			tool := claudeEvent("PreToolUse", "task-prompt")
+			tool := fixture.ClaudeEvent("PreToolUse", "task-prompt")
 			tool.ToolID = "pending-command"
 			if scenario == "pending-tool" {
 				if err := s.applySessionEvent("claude", binding, tool); err != nil {
 					t.Fatal(err)
 				}
 			}
-			stop := claudeEvent("Stop", "task-prompt")
+			stop := fixture.ClaudeEvent("Stop", "task-prompt")
 			stop.StopAssistant = "Verified after compaction"
-			idle := claudeEvent("Notification", "task-prompt")
+			idle := fixture.ClaudeEvent("Notification", "task-prompt")
 			idle.NotificationType = "idle_prompt"
 			if scenario == "idle" {
 				for _, event := range []SessionEvent{stop, idle} {
@@ -46,8 +41,8 @@ func TestClaudeCompactionPreservesAuthenticatedTurn(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				before = sessionLifecycle{}
-				if err := readJSON(path, &before); err != nil {
+				before = record.Lifecycle{}
+				if err := journal.Read(path, &before); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -55,8 +50,8 @@ func TestClaudeCompactionPreservesAuthenticatedTurn(t *testing.T) {
 				if err := s.applySessionEvent("claude", binding, compact); err != nil {
 					t.Fatal(err)
 				}
-				var after sessionLifecycle
-				if err := readJSON(path, &after); err != nil {
+				var after record.Lifecycle
+				if err := journal.Read(path, &after); err != nil {
 					t.Fatal(err)
 				}
 				if after.State != before.State || after.TurnID != before.TurnID || after.PromptHash != before.PromptHash || after.LaunchKey != before.LaunchKey || after.Binding.ProviderID != before.Binding.ProviderID || after.CompletedKey != before.CompletedKey {
@@ -100,8 +95,8 @@ func TestClaudeCompactionCannotReplaceStopOrSessionIdentity(t *testing.T) {
 			s, binding := sessionFixture(t)
 			seedClaudeSession(t, s, binding)
 			spec := startClaudeTask(t, s, binding, "claude-compact-negative")
-			compact := claudeCompactEvent(t)
-			stop := claudeEvent("Stop", "task-prompt")
+			compact := fixture.ClaudeCompactEvent(t)
+			stop := fixture.ClaudeEvent("Stop", "task-prompt")
 			stop.StopAssistant = "Must not publish"
 			switch scenario {
 			case "startup", "resume", "clear", "fork", "missing-source":
@@ -118,11 +113,11 @@ func TestClaudeCompactionCannotReplaceStopOrSessionIdentity(t *testing.T) {
 			case "wrong-prompt":
 				compact.PromptID = "another-prompt"
 			case "interrupted":
-				if err := s.applySessionEvent("claude", binding, claudeEvent("Interrupt", "task-prompt")); err != nil {
+				if err := s.applySessionEvent("claude", binding, fixture.ClaudeEvent("Interrupt", "task-prompt")); err != nil {
 					t.Fatal(err)
 				}
 			case "pending-tool":
-				tool := claudeEvent("PreToolUse", "task-prompt")
+				tool := fixture.ClaudeEvent("PreToolUse", "task-prompt")
 				tool.ToolID = "still-running"
 				if err := s.applySessionEvent("claude", binding, tool); err != nil {
 					t.Fatal(err)
@@ -135,8 +130,8 @@ func TestClaudeCompactionCannotReplaceStopOrSessionIdentity(t *testing.T) {
 				stop.SessionCrons = []json.RawMessage{json.RawMessage(`{"id":"scheduled"}`)}
 			case "missing-authenticated-turn", "missing-authenticated-prompt", "submitting":
 				path, _ := s.lifecycleFile(binding)
-				var state sessionLifecycle
-				if err := readJSON(path, &state); err != nil {
+				var state record.Lifecycle
+				if err := journal.Read(path, &state); err != nil {
 					t.Fatal(err)
 				}
 				switch scenario {
@@ -147,7 +142,7 @@ func TestClaudeCompactionCannotReplaceStopOrSessionIdentity(t *testing.T) {
 				case "submitting":
 					state.State = "submitting"
 				}
-				if err := writeJSON(path, state); err != nil {
+				if err := journal.Write(path, state); err != nil {
 					t.Fatal(err)
 				}
 			case "stale-stop":
@@ -163,7 +158,7 @@ func TestClaudeCompactionCannotReplaceStopOrSessionIdentity(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			idle := claudeEvent("Notification", "task-prompt")
+			idle := fixture.ClaudeEvent("Notification", "task-prompt")
 			idle.NotificationType = "idle_prompt"
 			if err := s.applySessionEvent("claude", binding, idle); err != nil {
 				t.Fatal(err)

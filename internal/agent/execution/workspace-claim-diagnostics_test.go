@@ -9,6 +9,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/ybz21/Roami/internal/agent/execution/journal"
+	"github.com/ybz21/Roami/internal/agent/execution/record"
 )
 
 func TestNativeHoldPersistsPreStartWorkspaceClaimFailure(t *testing.T) {
@@ -49,11 +52,11 @@ func TestNativeHoldPersistsPreStartWorkspaceClaimFailure(t *testing.T) {
 			if _, err := os.Stat(filepath.Join(launch, "started")); !os.IsNotExist(err) {
 				t.Fatal("blocked native execution started")
 			}
-			lease := filepath.Join(s.Runtime.DataDir, "agents", "workspace-leases", workspaceHash(directory), "writer.json")
+			lease := filepath.Join(s.Runtime.DataDir, "agents", "workspace-leases", record.Hash(directory), "writer.json")
 			var writer struct {
 				Key string `json:"key"`
 			}
-			if readJSON(lease, &writer) != nil || writer.Key != "prior-writer" || strings.Contains(output.String(), "private") {
+			if journal.Read(lease, &writer) != nil || writer.Key != "prior-writer" || strings.Contains(output.String(), "private") {
 				t.Fatal("prior fence changed or raw diagnostics escaped")
 			}
 		})
@@ -71,7 +74,7 @@ func seedBlockedWriter(t *testing.T, s Service, directory string) string {
 	if err = os.MkdirAll(prior, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err = writeJSON(filepath.Join(prior, "receipt.json"), Receipt{Session: "prior-session", State: "running"}); err != nil {
+	if err = journal.Write(filepath.Join(prior, "receipt.json"), Receipt{Session: "prior-session", State: "running"}); err != nil {
 		t.Fatal(err)
 	}
 	return prior
@@ -113,7 +116,7 @@ func TestWorkspaceClaimFailureDistinguishesPriorEvidence(t *testing.T) {
 			var writer struct {
 				Key string `json:"key"`
 			}
-			if readJSON(filepath.Join(root, "writer.json"), &writer) != nil || writer.Key != "prior-writer" {
+			if journal.Read(filepath.Join(root, "writer.json"), &writer) != nil || writer.Key != "prior-writer" {
 				t.Fatal("rejection changed prior fence")
 			}
 		})
@@ -151,10 +154,10 @@ func TestWorkspaceClaimFailurePersistsBeforeExecutorInvocation(t *testing.T) {
 				}
 				s.Runtime.TmuxBin = tmux
 			}
-			if err := writeJSON(filepath.Join(dir, "spec.json"), spec); err != nil {
+			if err := journal.Write(filepath.Join(dir, "spec.json"), spec); err != nil {
 				t.Fatal(err)
 			}
-			if err := writeJSON(filepath.Join(dir, "receipt.json"), receipt); err != nil {
+			if err := journal.Write(filepath.Join(dir, "receipt.json"), receipt); err != nil {
 				t.Fatal(err)
 			}
 			err := s.Run(context.Background(), spec.Key, io.Discard, io.Discard)

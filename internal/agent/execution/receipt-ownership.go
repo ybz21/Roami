@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/ybz21/Roami/internal/agent/execution/journal"
 	"github.com/ybz21/Roami/internal/filelock"
 	"github.com/ybz21/Roami/internal/fsguard"
 )
@@ -65,7 +66,7 @@ func (s Service) writeExecutionReceipt(dir string, receipt any) error {
 		return err
 	}
 	defer release()
-	return writeJSON(filepath.Join(dir, "receipt.json"), receipt)
+	return journal.Write(filepath.Join(dir, "receipt.json"), receipt)
 }
 
 // OwnedSessionIDs reads persisted identities without reconciling executions or contacting a provider.

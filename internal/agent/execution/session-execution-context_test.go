@@ -6,6 +6,10 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/ybz21/Roami/internal/agent/execution/journal"
+	"github.com/ybz21/Roami/internal/agent/execution/process"
+	"github.com/ybz21/Roami/internal/agent/execution/record"
 )
 
 func TestNativeContextObservesOriginalRunWithoutWritingOrGrantingPermission(t *testing.T) {
@@ -63,8 +67,8 @@ func TestNativeContextRejectsConflictingLifecycleAndExecutionRecords(t *testing.
 			spec, _ := startSessionTask(t, s, binding, "context-conflict")
 			path, _ := s.lifecycleFile(binding)
 			dir, _ := s.directory(spec.Key)
-			var state sessionLifecycle
-			if err := readJSON(path, &state); err != nil {
+			var state record.Lifecycle
+			if err := journal.Read(path, &state); err != nil {
 				t.Fatal(err)
 			}
 			switch change {
@@ -80,7 +84,7 @@ func TestNativeContextRejectsConflictingLifecycleAndExecutionRecords(t *testing.
 				state.PromptHash = "different-input"
 			case "receipt", "receipt-ended":
 				var receipt Receipt
-				if err := readJSON(filepath.Join(dir, "receipt.json"), &receipt); err != nil {
+				if err := journal.Read(filepath.Join(dir, "receipt.json"), &receipt); err != nil {
 					t.Fatal(err)
 				}
 				if change == "receipt" {
@@ -88,15 +92,15 @@ func TestNativeContextRejectsConflictingLifecycleAndExecutionRecords(t *testing.
 				} else {
 					receipt.State = "succeeded"
 				}
-				if err := writeJSON(filepath.Join(dir, "receipt.json"), receipt); err != nil {
+				if err := journal.Write(filepath.Join(dir, "receipt.json"), receipt); err != nil {
 					t.Fatal(err)
 				}
 			case "ended":
-				if err := writeJSON(filepath.Join(dir, "result.json"), Result{State: "succeeded"}); err != nil {
+				if err := journal.Write(filepath.Join(dir, "result.json"), Result{State: "succeeded"}); err != nil {
 					t.Fatal(err)
 				}
 			}
-			if err := writeJSON(path, state); err != nil {
+			if err := journal.Write(path, state); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := s.CurrentNativeContext(binding.Pane, os.Getpid()); err == nil {
@@ -124,13 +128,13 @@ func TestNativeContextRejectsLifecycleAdvanceDuringFinalPaneObservation(t *testi
 	seedSession(t, s, binding)
 	startSessionTask(t, s, binding, "context-advance")
 	path, _ := s.lifecycleFile(binding)
-	var changed sessionLifecycle
-	if err := readJSON(path, &changed); err != nil {
+	var changed record.Lifecycle
+	if err := journal.Read(path, &changed); err != nil {
 		t.Fatal(err)
 	}
 	changed.LaunchKey = "next-launch"
 	changedPath := filepath.Join(s.Runtime.DataDir, "advanced-state.json")
-	if err := writeJSON(changedPath, changed); err != nil {
+	if err := journal.Write(changedPath, changed); err != nil {
 		t.Fatal(err)
 	}
 	counter := filepath.Join(s.Runtime.DataDir, "context-observations")
@@ -147,13 +151,13 @@ func TestNativeContextRejectsLifecycleAdvanceDuringFinalPaneObservation(t *testi
 
 func TestNativeCallerRequiresLiveSameSessionAncestry(t *testing.T) {
 	binding := SessionBinding{PID: 10, Processes: map[int]string{10: "root"}}
-	snapshot := map[int]paneProcess{10: {Parent: 1, Token: "root"}, 20: {Parent: 10, Token: "child"}, 30: {Parent: 20, Token: "caller"}, 40: {Parent: 1, Token: "sibling"}}
+	snapshot := map[int]process.Identity{10: {Parent: 1, Token: "root"}, 20: {Parent: 10, Token: "child"}, 30: {Parent: 20, Token: "caller"}, 40: {Parent: 1, Token: "sibling"}}
 	if token, err := nativeCallerToken(snapshot, binding, 30); err != nil || token != "caller" {
 		t.Fatalf("current descendant rejected: %q %v", token, err)
 	}
 	for _, change := range []string{"sibling", "foreign", "recycled", "cycle", "missing"} {
 		t.Run(change, func(t *testing.T) {
-			copy := map[int]paneProcess{}
+			copy := map[int]process.Identity{}
 			for k, v := range snapshot {
 				copy[k] = v
 			}
@@ -164,9 +168,9 @@ func TestNativeCallerRequiresLiveSameSessionAncestry(t *testing.T) {
 			case "foreign":
 				current.ForeignProcesses = map[int]string{20: "child"}
 			case "recycled":
-				copy[10] = paneProcess{Parent: 1, Token: "reused"}
+				copy[10] = process.Identity{Parent: 1, Token: "reused"}
 			case "cycle":
-				copy[20] = paneProcess{Parent: 30, Token: "child"}
+				copy[20] = process.Identity{Parent: 30, Token: "child"}
 			case "missing":
 				delete(copy, 20)
 			}

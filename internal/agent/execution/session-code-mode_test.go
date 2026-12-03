@@ -11,6 +11,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/ybz21/Roami/internal/agent/execution/process"
 )
 
 func TestCodeModeProcessFixture(t *testing.T) {
@@ -140,13 +142,13 @@ func TestCodeModeHostPreservesTaskProcessBoundaries(t *testing.T) {
 				}
 			})
 			waitCodeModeFile(t, stateFile+".ready")
-			initial, scope, baseline, err := paneProcessSnapshot(binding.PID)
+			initial, scope, baseline, err := process.PaneSnapshot(binding.PID)
 			if err != nil {
 				t.Fatal(err)
 			}
 			binding.Scope, binding.Processes = scope, baseline
 			binding.ForeignProcesses = map[int]string{}
-			owned := descendantProcesses(initial, binding.PID)
+			owned := process.Descendants(initial, binding.PID)
 			for pid, token := range baseline {
 				if owned[pid] == "" {
 					binding.ForeignProcesses[pid] = token
@@ -159,20 +161,20 @@ func TestCodeModeHostPreservesTaskProcessBoundaries(t *testing.T) {
 			if err = json.Unmarshal(waitCodeModeFile(t, stateFile), &pids); err != nil {
 				t.Fatal(err)
 			}
-			snapshot, err := processSnapshot()
+			snapshot, err := process.ProcessSnapshot()
 			if err != nil {
 				t.Fatal(err)
 			}
 			expected := mode == "bundled" || mode == "worker"
-			if got := codexCodeModeHost(binding, snapshot, pids["host"]); got != expected {
+			if got := process.CodexCodeModeHost(binding, snapshot, pids["host"]); got != expected {
 				t.Fatalf("host %s classification=%v", mode, got)
 			}
 			if expected {
-				current, _, scoped, err := paneProcessSnapshot(binding.PID)
+				current, _, scoped, err := process.PaneSnapshot(binding.PID)
 				if err != nil {
 					t.Fatal(err)
 				}
-				captured := capturedSessionTools(binding, current, scoped)
+				captured := process.CaptureTools(binding, current, scoped)
 				if captured[pids["host"]] != "" || captured[command.Process.Pid] != "" || captured[binding.PID] != "" {
 					t.Fatalf("resident process captured for interruption: %v", captured)
 				}
@@ -180,7 +182,7 @@ func TestCodeModeHostPreservesTaskProcessBoundaries(t *testing.T) {
 					t.Fatal("owned worker was not captured")
 				}
 			}
-			if got := sessionProcessesStopped(binding); got != (mode == "bundled") {
+			if got := process.Stopped(binding); got != (mode == "bundled") {
 				t.Fatalf("process proof %s=%v", mode, got)
 			}
 			if mode == "bundled" {
@@ -188,10 +190,10 @@ func TestCodeModeHostPreservesTaskProcessBoundaries(t *testing.T) {
 					changed := snapshot[pid]
 					changed.Token = "recycled-" + strconv.Itoa(pid)
 					snapshot[pid] = changed
-					if codexCodeModeHost(binding, snapshot, pids["host"]) {
+					if process.CodexCodeModeHost(binding, snapshot, pids["host"]) {
 						t.Fatal("changed process identity accepted")
 					}
-					snapshot, err = processSnapshot()
+					snapshot, err = process.ProcessSnapshot()
 					if err != nil {
 						t.Fatal(err)
 					}

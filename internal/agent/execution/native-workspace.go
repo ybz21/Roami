@@ -8,6 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/ybz21/Roami/internal/agent/execution/journal"
+	"github.com/ybz21/Roami/internal/agent/execution/process"
 )
 
 // HoldNative prepares through Go and keeps the shared writer lease until explicit stop confirmation.
@@ -22,7 +25,7 @@ func (s Service) HoldNative(ctx context.Context, spec Spec, input *json.Decoder,
 	if err = os.MkdirAll(dir, 0700); err != nil {
 		return err
 	}
-	unlock, err := lock(filepath.Join(dir, "launch.lock"))
+	unlock, err := journal.Lock(filepath.Join(dir, "launch.lock"))
 	if err != nil {
 		return err
 	}
@@ -30,11 +33,11 @@ func (s Service) HoldNative(ctx context.Context, spec Spec, input *json.Decoder,
 	if _, err = os.Stat(filepath.Join(dir, "spec.json")); !os.IsNotExist(err) {
 		return fmt.Errorf("NATIVE_WORKSPACE_ALREADY_USED")
 	}
-	if err = writeJSON(filepath.Join(dir, "spec.json"), spec); err != nil {
+	if err = journal.Write(filepath.Join(dir, "spec.json"), spec); err != nil {
 		return err
 	}
 	deadline := executionDeadline(spec.TimeoutSeconds)
-	ctx, cancel := executionContext(ctx, deadline)
+	ctx, cancel := process.Context(ctx, deadline)
 	defer cancel()
 	receipt := Receipt{State: "preparing", DeadlineMS: deadline}
 	if err = s.writeExecutionReceipt(dir, receipt); err != nil {
@@ -48,7 +51,7 @@ func (s Service) HoldNative(ctx context.Context, spec Spec, input *json.Decoder,
 	lease, err := s.claimWorkspace(ctx, workspace.Directory, spec.Key)
 	if err != nil {
 		result := workspaceClaimResult(err)
-		if problem := writeJSON(filepath.Join(dir, "result.json"), result); problem != nil {
+		if problem := journal.Write(filepath.Join(dir, "result.json"), result); problem != nil {
 			return problem
 		}
 		if problem := json.NewEncoder(output).Encode(result); problem != nil {
@@ -88,7 +91,7 @@ func (s Service) HoldNative(ctx context.Context, spec Spec, input *json.Decoder,
 			return fmt.Errorf("NATIVE_WORKSPACE_OUTCOME_UNKNOWN")
 		}
 		result := Result{State: value.frame.State, Summary: "NATIVE_TOOLS_STOPPED", FinishedMS: time.Now().UnixMilli()}
-		if err = writeJSON(filepath.Join(dir, "result.json"), result); err != nil {
+		if err = journal.Write(filepath.Join(dir, "result.json"), result); err != nil {
 			return err
 		}
 		return encoder.Encode(map[string]bool{"released": true})

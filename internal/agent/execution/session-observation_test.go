@@ -4,6 +4,9 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/ybz21/Roami/internal/agent/execution/journal"
+	"github.com/ybz21/Roami/internal/agent/execution/record"
 )
 
 func TestUnknownLifecycleStillHonorsCancellationFence(t *testing.T) {
@@ -40,8 +43,8 @@ func TestUnknownLifecycleStillHonorsCancellationFence(t *testing.T) {
 				t.Fatalf("unknown observation lost its cause: %+v", status)
 			}
 			path, _ := s.lifecycleFile(binding)
-			var state sessionLifecycle
-			if err = readJSON(path, &state); err != nil {
+			var state record.Lifecycle
+			if err = journal.Read(path, &state); err != nil {
 				t.Fatal(err)
 			}
 			if state.State != "unknown" || !state.Tools["in-flight"] || state.Tools["must-not-start"] {
@@ -51,7 +54,7 @@ func TestUnknownLifecycleStillHonorsCancellationFence(t *testing.T) {
 			if err = s.applySessionEvent(executor, binding, event); err != nil {
 				t.Fatalf("cancel fence leaked to another provider: %v", err)
 			}
-			if err = readJSON(path, &state); err != nil || state.UnknownReason != "SESSION_TOOL_EVENT_MISMATCH" {
+			if err = journal.Read(path, &state); err != nil || state.UnknownReason != "SESSION_TOOL_EVENT_MISMATCH" {
 				t.Fatalf("first unknown reason lost: %+v %v", state, err)
 			}
 		})
@@ -73,23 +76,23 @@ func TestSessionObservationDistinguishesUnknownReasons(t *testing.T) {
 				}
 				expected = "SESSION_LIFECYCLE_UNAVAILABLE"
 			case "launch-mismatch":
-				var state sessionLifecycle
-				if err := readJSON(path, &state); err != nil {
+				var state record.Lifecycle
+				if err := journal.Read(path, &state); err != nil {
 					t.Fatal(err)
 				}
 				state.LaunchKey = "other-launch"
-				if err := writeJSON(path, state); err != nil {
+				if err := journal.Write(path, state); err != nil {
 					t.Fatal(err)
 				}
 				expected = "SESSION_LAUNCH_MISMATCH"
 			case "deadline":
 				dir, _ := s.directory(spec.Key)
 				var receipt Receipt
-				if err := readJSON(filepath.Join(dir, "receipt.json"), &receipt); err != nil {
+				if err := journal.Read(filepath.Join(dir, "receipt.json"), &receipt); err != nil {
 					t.Fatal(err)
 				}
 				receipt.DeadlineMS = 1
-				if err := writeJSON(filepath.Join(dir, "receipt.json"), receipt); err != nil {
+				if err := journal.Write(filepath.Join(dir, "receipt.json"), receipt); err != nil {
 					t.Fatal(err)
 				}
 				expected = "EXECUTION_DEADLINE"
