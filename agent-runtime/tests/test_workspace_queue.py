@@ -18,7 +18,8 @@ class QueueDatabase:
         self.connection = sqlite3.connect(":memory:")
         self.connection.row_factory = sqlite3.Row
         self.connection.executescript(
-            "CREATE TABLE jobs(id,kind,aggregate_id,payload_json,state,available_ms);"
+            "CREATE TABLE jobs(id,kind,aggregate_id,payload_json,state,available_ms,"
+            "lease_owner,lease_until_ms,lease_epoch INTEGER NOT NULL DEFAULT 0);"
             "CREATE TABLE turns(id,branch_id,trigger_kind,owner_id,conversation_id,state);"
             "CREATE TABLE branches(id);"
             "CREATE TABLE conversations(id,owner_id);"
@@ -49,7 +50,7 @@ class QueueDatabase:
             )
         if state == "queued":
             self.connection.execute(
-                "INSERT INTO jobs VALUES(?,'turn.run',?,?,'queued',0)",
+                "INSERT INTO jobs(id,kind,aggregate_id,payload_json,state,available_ms) VALUES(?,'turn.run',?,?,'queued',0)",
                 (name, name, json.dumps({"deferred": True} if deferred else {})),
             )
 
@@ -85,7 +86,7 @@ class QueueDatabase:
         )
         if state == "queued":
             self.connection.execute(
-                "INSERT INTO jobs VALUES(?,'task.run',?,?,'queued',0)",
+                "INSERT INTO jobs(id,kind,aggregate_id,payload_json,state,available_ms) VALUES(?,'task.run',?,?,'queued',0)",
                 (name, name, json.dumps({"runId": name})),
             )
 

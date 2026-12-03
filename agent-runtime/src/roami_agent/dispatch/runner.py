@@ -74,6 +74,7 @@ class TaskDispatcher:
         self.db, self.tasks, self.executor, self.verifier = database, tasks, executor, verifier
         self.native_executor, self.wakeup, self.active = native_executor, wakeup, active
         self.verification_timeout = verification_timeout
+        self.stopping = False
         self.verifying = set()
 
     async def charge_budget(self, task_id):
@@ -225,7 +226,8 @@ class TaskDispatcher:
             else:
                 raise DomainError("EXTERNAL_EXECUTOR_NOT_CONFIGURED")
         except asyncio.CancelledError:
-            await self._settle(self._finish_cancellation(starting, task, run, turn))
+            if not self.stopping:
+                await self._settle(self._finish_cancellation(starting, task, run, turn))
             raise
         except (DomainError, OSError, ValueError, httpx.HTTPError, TimeoutError) as exc:
             if task is None:
@@ -473,7 +475,12 @@ class TaskDispatcher:
                 (json.loads(job["payload_json"])["runId"],),
             )
         )
-        if not task or task["revision"] != run["task_revision"]:
+        if (
+            not task
+            or not run
+            or task["revision"] != run["task_revision"]
+            or task["state"] not in {"verifying", "cancelling"}
+        ):
             await self.db.call(
                 lambda db: db.execute("UPDATE jobs SET state='done' WHERE id=?", (job["id"],)),
                 write=True,
@@ -535,6 +542,8 @@ class TaskDispatcher:
                         self.verifier(task, result), self.verification_timeout
                     )
                 except asyncio.CancelledError:
+                    if self.stopping:
+                        raise
                     current = await self.db.call(
                         lambda db: row(db, "SELECT state FROM tasks WHERE id=?", (task["id"],))
                     )
@@ -927,6 +936,36 @@ class TaskDispatcher:
 
     async def recover(self):
         def write(db):
+            for attempt in rows(
+                db,
+                "SELECT t.id AS task_id,a.id AS run_id FROM tasks t JOIN task_attempts a "
+                "ON a.id=(SELECT latest.id FROM task_attempts latest WHERE latest.task_id=t.id "
+                "AND latest.task_revision=t.revision ORDER BY latest.attempt_no DESC LIMIT 1) "
+                "WHERE t.state IN ('verifying','cancelling') AND a.result_json IS NOT NULL",
+            ):
+                job = row(
+                    db,
+                    "SELECT id,state FROM jobs WHERE kind='task.verify' AND aggregate_id=? "
+                    "AND json_extract(payload_json,'$.runId')=? ORDER BY rowid DESC LIMIT 1",
+                    (attempt["task_id"], attempt["run_id"]),
+                )
+                if not job:
+                    db.execute(
+                        "INSERT INTO jobs(id,kind,aggregate_id,dedupe_key,payload_json,state,available_ms) "
+                        "VALUES(?,'task.verify',?,?,?,'queued',?)",
+                        (
+                            identity(),
+                            attempt["task_id"],
+                            "verify:" + attempt["run_id"],
+                            encoded({"runId": attempt["run_id"]}),
+                            now_ms(),
+                        ),
+                    )
+                elif job["state"] != "queued":
+                    db.execute(
+                        "UPDATE jobs SET state='queued',available_ms=? WHERE id=?",
+                        (now_ms(), job["id"]),
+                    )
             for task in rows(db, "SELECT * FROM tasks WHERE state='cancelling'"):
                 run = row(
                     db,
@@ -946,7 +985,13 @@ class TaskDispatcher:
                     "AND json_extract(payload_json,'$.runId')=? AND state IN ('queued','running')",
                     (task["id"], run["id"]),
                 )
-            for task in rows(db, "SELECT * FROM tasks WHERE state IN ('preparing','running')"):
+            for task in rows(
+                db,
+                "SELECT * FROM tasks WHERE state IN ('preparing','running') OR "
+                "(state='cancelling' AND EXISTS(SELECT 1 FROM task_attempts a WHERE a.task_id=tasks.id "
+                "AND a.task_revision=tasks.revision AND a.state IN ('starting','running','unknown') "
+                "AND a.result_json IS NULL))",
+            ):
                 submission = row(
                     db,
                     "SELECT j.id,a.id AS run_id FROM jobs j JOIN task_attempts a "
@@ -957,7 +1002,7 @@ class TaskDispatcher:
                     "AND a.executor_kind='cli' AND a.task_revision=? AND a.result_json IS NULL",
                     (task["id"], task["revision"]),
                 )
-                if submission:
+                if submission and task["state"] != "cancelling":
                     # The same Go launch key reconciles an admission interrupted by restart.
                     db.execute("UPDATE tasks SET state='queued' WHERE id=?", (task["id"],))
                     db.execute(
@@ -976,17 +1021,20 @@ class TaskDispatcher:
                         "UPDATE task_attempts SET state='unknown' WHERE id=?", (external["id"],)
                     )
                     db.execute(
-                        "UPDATE jobs SET state='done' WHERE kind='task.run' AND aggregate_id=?",
-                        (task["id"],),
+                        "UPDATE jobs SET state='done' WHERE kind='task.run' AND aggregate_id=? "
+                        "AND json_extract(payload_json,'$.runId')=? AND state IN ('queued','running')",
+                        (task["id"], external["id"]),
                     )
                     continue
                 db.execute(
-                    "UPDATE task_attempts SET state='unknown' WHERE task_id=? AND state IN ('starting','running')",
-                    (task["id"],),
+                    "UPDATE task_attempts SET state='unknown' WHERE task_id=? AND task_revision=? "
+                    "AND state IN ('starting','running')",
+                    (task["id"], task["revision"]),
                 )
                 db.execute("UPDATE tasks SET state='interrupted' WHERE id=?", (task["id"],))
                 db.execute(
-                    "UPDATE jobs SET state='failed' WHERE kind='task.run' AND aggregate_id=?",
+                    "UPDATE jobs SET state='done' WHERE kind='task.run' AND aggregate_id=? "
+                    "AND state IN ('queued','running')",
                     (task["id"],),
                 )
                 event(
@@ -996,5 +1044,11 @@ class TaskDispatcher:
                     {"taskId": task["id"], "reason": "runtime_restart"},
                     task_id=task["id"],
                 )
+
+            db.execute(
+                "UPDATE jobs SET state='done' WHERE kind='task.run' AND state='running' "
+                "AND EXISTS(SELECT 1 FROM tasks WHERE id=jobs.aggregate_id "
+                "AND state IN ('verifying','waiting_user','succeeded','failed','cancelled','interrupted'))"
+            )
 
         await self.db.call(write, write=True)

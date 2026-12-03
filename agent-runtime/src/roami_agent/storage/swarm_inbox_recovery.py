@@ -24,7 +24,7 @@ def recoverable_replies(db, swarm_id, main_id, delegation_id, *, post_id=None):
             "WHERE i.main_conversation_id=? AND r.swarm_id=? AND d.id=? AND d.revoked_ms IS NULL "
             "AND r.author_kind='member' AND m.retired_ms IS NULL "
             "AND r.author_member_id IN (SELECT value FROM json_each(d.member_ids_json)) "
-            "AND previous.state IN ('completed','failed','cancelled') AND previous.finished_ms IS NOT NULL "
+            "AND previous.state IN ('completed','failed','cancelled','interrupted') AND previous.finished_ms IS NOT NULL "
             "AND c.deleted_ms IS NULL AND t.owner_id=c.owner_id AND t.origin_conversation_id=c.id "
             "AND r.source_task_revision=t.revision AND r.source_run_id=("
             "SELECT id FROM task_attempts WHERE task_id=t.id AND task_revision=t.revision "

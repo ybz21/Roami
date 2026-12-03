@@ -98,6 +98,48 @@ def pending(db, delegation, *, limit):
     return result
 
 
+# The latest delivery gates retries. The observation ledger is the consumption record.
+UNOBSERVED_DELIVERIES = (
+    " FROM swarm_coordination_results r JOIN swarm_coordination_batches b ON b.id=r.batch_id "
+    "JOIN turns t ON t.id=b.turn_id "
+    "WHERE NOT EXISTS(SELECT 1 FROM swarm_result_observations o WHERE o.delegation_id=r.delegation_id "
+    "AND o.receipt_id=r.receipt_id) "
+    "AND b.rowid=(SELECT max(latest.rowid) FROM swarm_coordination_results prior "
+    "JOIN swarm_coordination_batches latest ON latest.id=prior.batch_id "
+    "WHERE prior.delegation_id=r.delegation_id AND prior.receipt_id=r.receipt_id) "
+)
+
+
+def recoverable(db, delegation, *, limit):
+    from roami_agent.protocol.identity import now_ms
+
+    result = []
+    for delivery in rows(
+        db,
+        "SELECT r.payload_json"
+        + UNOBSERVED_DELIVERIES
+        + "AND r.delegation_id=? AND t.state IN ('completed','failed','cancelled','interrupted') "
+        "AND (NOT EXISTS(SELECT 1 FROM jobs j WHERE j.kind='turn.run' AND j.aggregate_id=t.id "
+        "AND json_extract(j.payload_json,'$.resultRedelivery')=1) OR t.finished_ms<=?) "
+        "AND NOT EXISTS(SELECT 1 FROM swarm_coordination_results prior "
+        "JOIN swarm_coordination_batches previous ON previous.id=prior.batch_id "
+        "JOIN tool_calls x ON x.turn_id=previous.turn_id "
+        "WHERE prior.delegation_id=r.delegation_id AND prior.receipt_id=r.receipt_id "
+        "AND x.effect='write' AND x.state IN ('planned','running','unknown')) "
+        "AND (SELECT count(*) FROM swarm_coordination_results prior "
+        "WHERE prior.delegation_id=r.delegation_id AND prior.receipt_id=r.receipt_id)<4 "
+        "ORDER BY r.receipt_id",
+        (delegation["id"], now_ms() - 60_000),
+    ):
+        item = json.loads(delivery["payload_json"])
+        task = row(db, "SELECT * FROM tasks WHERE id=?", (item["taskId"],))
+        if task and _source_available(db, task, item["originMessageId"]):
+            result.append(_validate_frozen(db, item))
+            if len(result) == limit:
+                break
+    return result
+
+
 def freeze(db, batch_id, delegation_id, results):
     db.executemany(
         "INSERT INTO swarm_coordination_results(batch_id,delegation_id,receipt_id,payload_json) VALUES(?,?,?,?)",
@@ -108,6 +150,18 @@ def freeze(db, batch_id, delegation_id, results):
     )
 
 
+def _validate_frozen(db, item):
+    receipt = item["executionReceipt"]
+    actual = row(db, "SELECT * FROM events WHERE id=? AND kind=?", (receipt["receiptId"], KIND))
+    if (
+        not actual
+        or receipt != {"receiptId": actual["id"], **json.loads(actual["payload_json"])}
+        or hashlib.sha256(encoded(item["result"]).encode()).hexdigest() != receipt["resultSha256"]
+    ):
+        raise DomainError("SWARM_COORDINATION_RESULT_CONFLICT", 409)
+    return item
+
+
 def frozen(db, batch_id):
     result = []
     for value in rows(
@@ -116,19 +170,10 @@ def frozen(db, batch_id):
         (batch_id,),
     ):
         item = json.loads(value["payload_json"])
-        receipt = item["executionReceipt"]
-        actual = row(db, "SELECT * FROM events WHERE id=? AND kind=?", (receipt["receiptId"], KIND))
-        if (
-            not actual
-            or receipt != {"receiptId": actual["id"], **json.loads(actual["payload_json"])}
-            or hashlib.sha256(encoded(item["result"]).encode()).hexdigest()
-            != receipt["resultSha256"]
-        ):
-            raise DomainError("SWARM_COORDINATION_RESULT_CONFLICT", 409)
         task = row(db, "SELECT * FROM tasks WHERE id=?", (item["taskId"],))
         if not task or not _source_available(db, task, item["originMessageId"]):
             raise DomainError("CONTEXT_SOURCE_FORGOTTEN", 409)
-        result.append(item)
+        result.append(_validate_frozen(db, item))
     return result
 
 

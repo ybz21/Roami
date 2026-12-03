@@ -33,6 +33,7 @@ from roami_agent.dispatch.resource_leases import ResourceLeases
 from roami_agent.dispatch.routing import TaskRouter
 from roami_agent.dispatch.runner import TaskDispatcher
 from roami_agent.dispatch.scheduler import Scheduler
+from roami_agent.dispatch.supervision import failure_delay
 from roami_agent.dispatch.swarm_goal_continuation import GoalContinuation
 from roami_agent.dispatch.swarm_goal_schedule import GoalSchedule
 from roami_agent.dispatch.swarm_member_model_selection import MemberModelSelections
@@ -236,6 +237,7 @@ class Runtime:
         self.artifact_monitor = None
         self.native_reconciliation_monitor = None
         self.native_session_monitor = None
+        self.swarm_recovery_monitor = None
         self.native_sessions = NativeSessions(database)
         self.native_reconciliation = NativeWorkspaceReconciliation(
             database, self.settings, resources=self.resources
@@ -511,6 +513,7 @@ class Runtime:
         except (DomainError, OSError):
             log.exception("Native artifact view recovery failed")
         await self.model_settings.refresh_capacity()
+        await self.scheduler.recover_leases()
         await self.conversations.recover()
         await self.memory_jobs.recover()
         await self.context.maintenance.recover()
@@ -527,6 +530,7 @@ class Runtime:
             self.settled_route_recovery = asyncio.create_task(
                 self.main_executions.recover_settled_route_waits()
             )
+        self.swarm_recovery_monitor = asyncio.create_task(self._monitor_swarm_recovery())
         self.browser_monitor = asyncio.create_task(self._monitor_browser())
         self.desktop_monitor = asyncio.create_task(self._monitor_desktop())
         self.control_monitor = asyncio.create_task(self._monitor_controls())
@@ -559,108 +563,107 @@ class Runtime:
             )
             await self.improvement.report_worker.start()
 
-    async def _monitor_native_sessions(self):
+    async def _monitor(self, label, interval, tick, *, initial_delay=False):
+        delay = interval if initial_delay else 0
+        failures = 0
         while not self.stopping:
-            try:
-                await self.native_sessions.maintain()
-            except (DomainError, OSError, ValueError):
-                log.exception("Native session projection failed")
-            await asyncio.sleep(5)
-
-    async def _monitor_native_reconciliation(self):
-        while not self.stopping:
-            try:
-                await self.native_reconciliation.tick()
-            except (DomainError, OSError, TimeoutError):
-                log.exception("Native workspace stop reconciliation failed")
-            await asyncio.sleep(2)
-
-    async def _monitor_artifacts(self):
-        while not self.stopping:
-            await asyncio.sleep(self.artifact_retention.interval_seconds)
+            if delay:
+                await asyncio.sleep(delay)
             if self.stopping:
                 return
             try:
-                summary = await self.artifact_retention.collect()
-                if summary["errors"]:
-                    log.warning("Artifact retention skipped unsafe or unavailable files")
-            except (DomainError, OSError):
-                log.exception("Artifact retention failed")
+                await tick()
+            except Exception:  # noqa: BLE001 — background supervision boundary
+                failures = failure_delay(log, label, failures, interval)
+                delay = failures
+            else:
+                failures = 0
+                delay = interval
+
+    async def _monitor_native_sessions(self):
+        await self._monitor("Native session projection", 5, self.native_sessions.maintain)
+
+    async def _monitor_native_reconciliation(self):
+        await self._monitor(
+            "Native workspace stop reconciliation", 2, self.native_reconciliation.tick
+        )
+
+    async def _monitor_artifacts(self):
+        async def tick():
+            summary = await self.artifact_retention.collect()
+            if summary["errors"]:
+                log.warning("Artifact retention skipped unsafe or unavailable files")
+
+        await self._monitor(
+            "Artifact retention", self.artifact_retention.interval_seconds, tick, initial_delay=True
+        )
 
     async def _monitor_reminders(self):
-        while not self.stopping:
-            try:
-                await self.reminders.tick()
-            except Exception:
-                log.exception("Reminder scheduling failed")
-            await asyncio.sleep(1)
+        await self._monitor("Reminder scheduling", 1, self.reminders.tick)
 
     async def _monitor_proactive(self):
-        while not self.stopping:
-            try:
-                if not self.reconfiguring:
-                    await self.proactive.tick()
-            except Exception:
-                log.exception("Proactive evaluation failed")
-            await asyncio.sleep(1)
+        async def tick():
+            if not self.reconfiguring:
+                await self.proactive.tick()
+
+        await self._monitor("Proactive evaluation", 1, tick)
 
     async def _monitor_briefs(self):
-        while not self.stopping:
-            try:
-                if not self.reconfiguring:
-                    await self.briefs.tick()
-            except Exception:
-                log.exception("Daily brief scheduling failed")
-            await asyncio.sleep(1)
+        async def tick():
+            if not self.reconfiguring:
+                await self.briefs.tick()
+
+        await self._monitor("Daily brief scheduling", 1, tick)
 
     async def _monitor_browser(self):
-        while not self.stopping:
-            try:
-                await self.browser.reconcile()
-            except (DomainError, OSError, TimeoutError):
-                log.exception("Browser operation observation failed")
-            await asyncio.sleep(1)
+        await self._monitor("Browser operation observation", 1, self.browser.reconcile)
 
     async def _monitor_desktop(self):
-        while not self.stopping:
-            try:
-                await self.desktop.reconcile()
-            except (DomainError, OSError, TimeoutError):
-                log.exception("Desktop operation observation failed")
-            await asyncio.sleep(1)
+        await self._monitor("Desktop operation observation", 1, self.desktop.reconcile)
 
     async def _monitor_controls(self):
-        while not self.stopping:
-            try:
-                await self.controls.release_ready()
-            except (DomainError, OSError):
-                log.exception("Resource takeover observation failed")
-            await asyncio.sleep(0.2)
+        await self._monitor("Resource takeover observation", 0.2, self.controls.release_ready)
+
+    async def _monitor_swarm_recovery(self):
+        from roami_agent.dispatch.swarm_work_control import advance_pauses
+        from roami_agent.storage.swarm_recovery_watchdog import scan
+
+        def reconcile(db):
+            advance_pauses(db)
+            return scan(db)
+
+        async def tick():
+            queued, alerts = await self.db.call(reconcile, write=True)
+            if queued:
+                self.wakeup.set()
+            for alert in alerts:
+                log.warning("Team recovery SLA exceeded: %s", alert)
+
+        await self._monitor("Team recovery watchdog", 30, tick)
 
     async def _monitor_external(self):
-        while not self.stopping:
-            try:
-                expired = await self.executor.poll(self.tasks)
-                for task, run in expired or ():
-                    await self.dispatch.complete(
-                        task,
-                        run,
-                        {
-                            "state": "failed",
-                            "summary": "EXECUTION_DEADLINE_STOP_UNCONFIRMED",
-                            "outcomeKnown": False,
-                            "retryable": False,
-                        },
-                        "interrupted",
-                        unknown=True,
-                    )
-                self.wakeup.set()
-            except (DomainError, OSError, TimeoutError):
-                log.exception("External executor observation failed")
-            await asyncio.sleep(1)
+        async def tick():
+            expired = await self.executor.poll(self.tasks)
+            for task, run in expired or ():
+                await self.dispatch.complete(
+                    task,
+                    run,
+                    {
+                        "state": "failed",
+                        "summary": "EXECUTION_DEADLINE_STOP_UNCONFIRMED",
+                        "outcomeKnown": False,
+                        "retryable": False,
+                    },
+                    "interrupted",
+                    unknown=True,
+                )
+            self.wakeup.set()
+
+        await self._monitor("External executor observation", 1, tick)
 
     async def close(self):
         self.stopping = True
+        self.scheduler.stopping = self.dispatch.stopping = True
         self.mcp.shutting_down = True
         if self.improvement is not None and self.improvement.report_worker:
             await self.improvement.report_worker.close()
@@ -668,10 +671,9 @@ class Runtime:
             await self.improvement.research_worker.close()
         if self.improvement is not None and self.improvement.worker:
             await self.improvement.worker.close()
-        self.scheduler.stopping = True
-        self.wakeup.set()
         if self.supervisor:
-            await self.supervisor
+            self.supervisor.cancel()
+            await asyncio.gather(self.supervisor, return_exceptions=True)
         if self.external_monitor:
             self.external_monitor.cancel()
             await asyncio.gather(self.external_monitor, return_exceptions=True)
@@ -702,6 +704,9 @@ class Runtime:
         if self.control_monitor:
             self.control_monitor.cancel()
             await asyncio.gather(self.control_monitor, return_exceptions=True)
+        if self.swarm_recovery_monitor:
+            self.swarm_recovery_monitor.cancel()
+            await asyncio.gather(self.swarm_recovery_monitor, return_exceptions=True)
         if self.native_session_monitor:
             self.native_session_monitor.cancel()
             await asyncio.gather(self.native_session_monitor, return_exceptions=True)
