@@ -53,6 +53,7 @@ class Scheduler:
         self.running_native_turns = running_native_turns
         self.control_jobs = control_jobs or {}
         self.lease_owner = identity()
+        self.leased_jobs = {}
         self.renew_after_ms = 0
 
     async def recover_leases(self):
@@ -66,11 +67,15 @@ class Scheduler:
 
     async def _renew_leases(self):
         stamp = now_ms()
-        if self.active and stamp >= self.renew_after_ms:
+        if self.leased_jobs and stamp >= self.renew_after_ms:
+            leases = [
+                (stamp + LEASE_MS, key, self.lease_owner, epoch)
+                for key, epoch in self.leased_jobs.items()
+            ]
             await self.db.call(
-                lambda db: db.execute(
-                    "UPDATE jobs SET lease_until_ms=? WHERE lease_owner=?",
-                    (stamp + LEASE_MS, self.lease_owner),
+                lambda db: db.executemany(
+                    "UPDATE jobs SET lease_until_ms=? WHERE id=? AND lease_owner=? AND lease_epoch=?",
+                    leases,
                 ),
                 write=True,
             )
@@ -234,18 +239,30 @@ class Scheduler:
                 (self.lease_owner, stamp + LEASE_MS, epoch, key, epoch - 1, stamp),
             ).rowcount
 
-        claiming = asyncio.create_task(self.db.call(claim, write=True))
+        claiming = None
         claimed = False
+        delay = 0
         try:
-            claimed = await asyncio.shield(claiming)
+            while not self.stopping:
+                claiming = asyncio.create_task(self.db.call(claim, write=True))
+                try:
+                    claimed = await asyncio.shield(claiming)
+                except Exception:  # noqa: BLE001 — admission supervision boundary
+                    claiming = None
+                    delay = failure_delay(log, f"Agent job lease admission {key}", delay, 0.1)
+                    await asyncio.sleep(delay)
+                else:
+                    break
             if claimed:
+                self.leased_jobs[key] = epoch
                 await self._execute_job(job)
         except asyncio.CancelledError:
-            # The writer can commit admission after its caller was cancelled.
-            try:
-                claimed = await asyncio.shield(claiming)
-            except Exception:
-                log.exception("Could not settle agent job admission: %s", key)
+            if claiming is not None and not claimed:
+                # The writer can commit admission after its caller was cancelled.
+                try:
+                    claimed = await asyncio.shield(claiming)
+                except Exception:
+                    log.exception("Could not settle agent job admission: %s", key)
             raise
         except Exception as exc:
             log.exception("Agent job failed: %s (%s)", key, job["kind"])
@@ -261,6 +278,8 @@ class Scheduler:
                     log.exception("Could not persist agent job failure: %s", key)
         finally:
             if claimed:
+                if self.leased_jobs.get(key) == epoch:
+                    del self.leased_jobs[key]
                 try:
                     await self.db.call(
                         lambda db: db.execute(
