@@ -1,6 +1,6 @@
 # 浏览器镜像：视口 / 传输 / 显示 三层设计
 
-浏览器镜像（`backend/browser/screencast.go` + `frontend/src/BrowserView.tsx`）把后端共享
+浏览器镜像（`internal/remote/browser/screencast.go` + `frontend/src/BrowserView.tsx`）把后端共享
 Chrome 的画面实时投到网页 `<img>` 上。历史上「画面抖动 / 忽大忽小 / 掉成手机布局」的问题全部
 源于三个本应独立的概念被耦合在一起。本文档固化分层模型与不变量，后续改动必须遵守。
 

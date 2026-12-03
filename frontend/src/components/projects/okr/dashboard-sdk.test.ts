@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import sdk from '../../../../../backend/okr/dashboard-sdk.js?raw'
+import sdk from '../../../../../internal/okr/dashboard-sdk.js?raw'
 import { afterEach, expect, it, vi } from 'vitest'
 
 // The same server-embedded SDK runs here, without a second client implementation.

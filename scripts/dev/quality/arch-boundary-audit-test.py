@@ -37,13 +37,14 @@ class ArchitectureBoundaryTest(unittest.TestCase):
         self.write(".gitignore", "ignored_utils.py\n")
         self.write("ignored_utils.py")
         self.write("frontend/src/components/files/file-format.ts")
+        self.write("backend/dist/roami-linux-amd64")
         self.write(
             "pkg/plugin/sdk/sdk.go", f'package sdk\nimport rpc "{GO_MODULE}/pkg/plugin/rpc"\n'
         )
         self.write(
-            "internal/agent/execution/new.go",
-            f'''package agentexecution
-import "{GO_MODULE}/internal/project"
+            "internal/agent/execution/native-workspace_test.go",
+            f'''package agentexecution_test
+import "{GO_MODULE}/internal/api"
 // import "{GO_MODULE}/backend/other"
 var note = `import "{GO_MODULE}/backend/other"`
 ''',
@@ -62,27 +63,21 @@ from . import errors
         result = self.audit()
         self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_blocks_former_go_internal_baseline_edges(self):
+    def test_blocks_go_sources_and_imports_under_backend(self):
+        self.write("backend/api/api.go", "package api\n")
+        self.write("cmd/roami/main.go", f'package main\nimport "{GO_MODULE}/backend/api"\n')
         self.write(
-            "internal/agent/execution/workspace.go",
-            f'''package agentexecution
-import (
-    "{GO_MODULE}/backend/project"
-    "{GO_MODULE}/backend/worktree"
-)
-''',
-        )
-        self.write(
-            "internal/metadb/metadb.go", f'package metadb\nimport "{GO_MODULE}/backend/ttmux"\n'
+            "internal/agent/execution/native-workspace_test.go",
+            f'package agentexecution_test\nimport "{GO_MODULE}/backend/api"\n',
         )
         result = self.audit()
         self.assertEqual(result.returncode, 1)
         self.assertEqual(
             result.stderr.splitlines(),
             [
-                f"internal/agent/execution/workspace.go:3: new internal/ -> backend/ dependency on {GO_MODULE}/backend/project",
-                f"internal/agent/execution/workspace.go:4: new internal/ -> backend/ dependency on {GO_MODULE}/backend/worktree",
-                f"internal/metadb/metadb.go:2: new internal/ -> backend/ dependency on {GO_MODULE}/backend/ttmux",
+                "backend/api/api.go: backend/ is reserved for build output",
+                f"cmd/roami/main.go:2: cmd/ cannot import {GO_MODULE}/backend/api",
+                f"internal/agent/execution/native-workspace_test.go:2: internal/ cannot import {GO_MODULE}/backend/api",
             ],
         )
 
@@ -101,16 +96,11 @@ import (
 )
 """,
         )
-        self.write(
-            "internal/agent/execution/new_test.go",
-            f'package agentexecution\nimport "{GO_MODULE}/backend/api"\n',
-        )
         result = self.audit()
         self.assertEqual(result.returncode, 1)
         self.assertEqual(
             result.stderr.splitlines(),
             [
-                f"internal/agent/execution/new_test.go:2: new internal/ -> backend/ dependency on {GO_MODULE}/backend/api",
                 f"pkg/plugin/sdk/sdk.go:2: pkg/ cannot import {GO_MODULE}/internal/plugin/rpc",
                 f"plugins/hostmonitor/swap.go:6: plugins/ cannot import {GO_MODULE}/internal/procctl",
             ],
@@ -149,15 +139,15 @@ from roami_agent import dispatch
     def test_blocks_generic_names_and_mixed_go_stems(self):
         self.write("frontend/src/components/files/file-utils.ts")
         self.write("scripts/shared/install.sh")
-        self.write("backend/host/memory-swap_state_test.go")
-        self.write("backend/host/memory-swap_linux_amd64_test.go")
+        self.write("internal/terminal/pty/memory-swap_state_test.go", "package pty\n")
+        self.write("internal/terminal/pty/memory-swap_linux_amd64_test.go", "package pty\n")
         result = self.audit()
         self.assertEqual(result.returncode, 1)
         self.assertEqual(
             result.stderr.splitlines(),
             [
-                "backend/host/memory-swap_state_test.go: Go source name mixes hyphens and underscores",
                 "frontend/src/components/files/file-utils.ts: use a domain-specific source name instead of helpers/utils/common/misc/shared",
+                "internal/terminal/pty/memory-swap_state_test.go: Go source name mixes hyphens and underscores",
                 "scripts/shared/install.sh: use a domain-specific source name instead of helpers/utils/common/misc/shared",
             ],
         )

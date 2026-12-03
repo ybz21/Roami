@@ -484,7 +484,7 @@ func (p *managedPane) submit(req sessionbackend.SubmitReq) (sessionbackend.Submi
 
 func (p *managedPane) resize(controlGen uint64, cols, rows uint16) error {
 	if cols < terminal.MinCols || rows < terminal.MinRows || cols > 1000 || rows > 500 {
-		return nil // Guard against tiny/collapsed layouts, matching backend/pty.
+		return nil // Guard against tiny/collapsed layouts, matching internal/terminal/pty.
 	}
 	p.mu.Lock()
 	if err := p.checkControlLocked(controlGen); err != nil {

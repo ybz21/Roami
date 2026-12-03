@@ -23,6 +23,7 @@ backend_build() {
     (cd "${SCRIPT_DIR}/frontend" && npx vite build)
     # 后端：go build → backend/roami-web + backend/roami-term
     step "构建后端 (go build) → backend/roami-web + backend/roami-term..."
+    mkdir -p "${SCRIPT_DIR}/backend" || return 1
     (cd "${SCRIPT_DIR}" && go build -o backend/roami-web.next ./cmd/roami && mv -f backend/roami-web.next backend/roami-web)
     (cd "${SCRIPT_DIR}" && go build -o backend/roami-term.next ./cmd/roami-term && mv -f backend/roami-term.next backend/roami-term)
 }
@@ -32,7 +33,7 @@ module_backend() {
     if [[ "${ROAMI_SKIP_BACKEND:-${TTMUX_SKIP_BACKEND:-0}}" == "1" ]]; then
         warn "ROAMI_SKIP_BACKEND=1，跳过后端构建（仅装 CLI/chrome）"; return 0
     fi
-    if [[ ! -d "${SCRIPT_DIR}/backend" || ! -d "${SCRIPT_DIR}/frontend" ]]; then
+    if [[ ! -d "${SCRIPT_DIR}/internal/api" || ! -d "${SCRIPT_DIR}/frontend" ]]; then
         warn "无后端/前端源码(非本地 checkout)，跳过。克隆仓库后运行: bash install.sh"; return 0
     fi
     if ! ensure_go; then

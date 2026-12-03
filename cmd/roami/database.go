@@ -7,10 +7,10 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/ybz21/Roami/backend/config"
 	"github.com/ybz21/Roami/internal/agent/execution"
 	dbcmd "github.com/ybz21/Roami/internal/cli/db"
 	clihelp "github.com/ybz21/Roami/internal/cli/help"
+	"github.com/ybz21/Roami/internal/server/config"
 	metadb "github.com/ybz21/Roami/internal/storage"
 	"github.com/ybz21/Roami/internal/terminal/tmux"
 )

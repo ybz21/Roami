@@ -2,13 +2,13 @@ package main
 
 import (
 	"fmt"
-	"github.com/ybz21/Roami/backend/browser/automation"
 	"github.com/ybz21/Roami/internal/agent/startup"
 	"github.com/ybz21/Roami/internal/cli"
 	"github.com/ybz21/Roami/internal/cli/completion"
 	clihelp "github.com/ybz21/Roami/internal/cli/help"
 	swarmcommand "github.com/ybz21/Roami/internal/cli/swarm"
 	"github.com/ybz21/Roami/internal/plugin"
+	"github.com/ybz21/Roami/internal/remote/browser/automation"
 	"github.com/ybz21/Roami/internal/terminal/tmux"
 	ui "github.com/ybz21/Roami/internal/terminal/ui"
 	"os"

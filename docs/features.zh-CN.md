@@ -91,7 +91,7 @@
 - 从项目进入终端、对话、文件和 Git 面板。
 - 从列表移除项目登记；会话和目录各有独立生命周期。
 
-实现入口：[项目页面](../frontend/src/components/projects/Projects.tsx)、[项目 API](../backend/api/project.go)。
+实现入口：[项目页面](../frontend/src/components/projects/Projects.tsx)、[项目 API](../internal/api/project.go)。
 
 ## 7. Git、Worktree 与竞赛
 
@@ -104,7 +104,7 @@
 - 通过已有 `gh` 环境读取分支对应的 PR 信息（需 GitHub CLI 与登录）。
 - 多个 Agent 在独立 worktree 竞赛同一任务，选择结果、合并与清理。
 
-实现入口：[Git API](../backend/api/git.go)、[Worktree API](../backend/api/worktree.go)、[竞赛](../backend/api/race.go)。
+实现入口：[Git API](../internal/api/git.go)、[Worktree API](../internal/api/worktree.go)、[竞赛](../internal/api/race.go)。
 
 ## 8. 持久会话与终端
 
@@ -157,7 +157,7 @@
 - HTML 同目录资源与相对链接预览，可分享受登录保护的文件访问入口。
 - 拖拽或引用文件到终端、Agent 输入与对话中。
 
-实现入口：[文件工作区](../frontend/src/components/files/)、[文件 API](../backend/api/files.go)。
+实现入口：[文件工作区](../frontend/src/components/files/)、[文件 API](../internal/api/files.go)。
 
 ## 12. 浏览器镜像与自动化
 
@@ -170,7 +170,7 @@
 - 任务独占的浏览器资源、观察与动作记录、任务浏览器跳转和人工接管。
 - 宿主机浏览器起始页、站点书签及外部浏览器打开入口。
 
-实现入口：[浏览器界面](../frontend/src/components/mirror/BrowserView.tsx)、[自动化](../backend/browser/automation/)。
+实现入口：[浏览器界面](../frontend/src/components/mirror/BrowserView.tsx)、[自动化](../internal/remote/browser/automation/)。
 
 ## 13. Android 设备与模拟器镜像
 
@@ -182,7 +182,7 @@
 - USB 未授权/离线恢复指引与无线调试切换。
 - KVM 等宿主环境条件检查；具体设备操作要求对应 ADB 授权。
 
-实现入口：[设备后端](../backend/phone/)、[手机镜像页面](../frontend/src/components/mirror/PhoneView.tsx)。
+实现入口：[设备后端](../internal/remote/phone/)、[手机镜像页面](../frontend/src/components/mirror/PhoneView.tsx)。
 
 ## 14. Android 原生 App 与主屏 Web App
 
@@ -252,7 +252,7 @@ P2P 属于按环境启用的能力，实际直连结果取决于网络条件。
 - 汇总可取得的会话、对话、任务、工具与模型用量信息。
 - 关联 Git 活动、项目与历史归档，查看实际记录到的执行和交付。
 
-实现入口：[活动页](../frontend/src/components/mobile/MobileHome.tsx)、[活动 API](../backend/api/daily-activity.go)。
+实现入口：[活动页](../frontend/src/components/mobile/MobileHome.tsx)、[活动 API](../internal/api/daily-activity.go)。
 
 ## 19. 设置、安全与运行管理
 
@@ -291,14 +291,14 @@ P2P 属于按环境启用的能力，实际直连结果取决于网络条件。
 - **iOS 设备/模拟器镜像适配**：已有 macOS `simctl`/`idb` 后端代码；源码明确保留真 Mac/设备联调要求，作为实验性能力列出。
 - **模型图片输入、浏览器/桌面观察、P2P 与设备操作**：按服务商能力、配置和宿主环境启用，界面显示实际可用状态。
 
-依据：[Computer Use](../agent-runtime/README.md)、[iOS 适配器](../backend/phone/ios.go)。
+依据：[Computer Use](../agent-runtime/README.md)、[iOS 适配器](../internal/remote/phone/ios.go)。
 
 ## 22. 现有附属接口
 
 - 宿主浏览器起始页及站点书签的读取与保存。
 - 球员、球队、阵容与转会记录的基础数据 API，以 API 方式访问。
 
-依据：[服务路由](../backend/server/server.go)。
+依据：[服务路由](../internal/server/server.go)。
 
 ## 23. 下一阶段
 

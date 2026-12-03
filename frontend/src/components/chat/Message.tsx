@@ -21,7 +21,7 @@ export const CODEX_ACCENT = 'var(--accent)'
 export type Side = 'claude' | 'codex' | 'opencode' | 'pi' | 'native' | 'antigravity'
 type ResolveHref = ComponentProps<typeof Markdown>['resolveHref']
 
-// 后端对 redacted_thinking 只能给个占位；文案在前端出，后端不写死中文（见 backend/api/claude.go）
+// 后端对 redacted_thinking 只能给个占位；文案在前端出，后端不写死中文（见 internal/api/claude.go）
 const REDACTED_THINKING = '[redacted_thinking]'
 
 const isToolBlock = (b: Block) => b.kind === 'tool_use' || b.kind === 'tool_result'

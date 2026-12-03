@@ -1,6 +1,6 @@
 # 手机 (Phone) 接入方案 — MVP
 
-状态：**Android 已实现并联调通过（本机模拟器 AVD / USB 真机）**；**iOS(macOS) 后端已实现(代码完成，Linux 下编译 + darwin 交叉编译均通过，未在真 Mac 上联调)**。后端 `backend/phone/`(`android.go`+`ios.go`，按 `runtime.GOOS` 路由) + 前端 `frontend/src/PhoneView.tsx` + 「手机」标签 + 设置页「手机」标签三选一。本文档既是设计依据，也记录已落地的结构。
+状态：**Android 已实现并联调通过（本机模拟器 AVD / USB 真机）**；**iOS(macOS) 后端已实现(代码完成，Linux 下编译 + darwin 交叉编译均通过，未在真 Mac 上联调)**。后端 `internal/remote/phone/`(`android.go`+`ios.go`，按 `runtime.GOOS` 路由) + 前端 `frontend/src/PhoneView.tsx` + 「手机」标签 + 设置页「手机」标签三选一。本文档既是设计依据，也记录已落地的结构。
 
 ## 0. 目标与设计原则
 
@@ -11,7 +11,7 @@
 - **Linux → Android**（`adb`，Android SDK 模拟器 / 真机）
 - **macOS → iOS**（`simctl` + `idb`，Xcode Simulator）
 
-完全复刻 `backend/browser/` 的三支柱（生命周期 / 画面镜像 / 远程操作），只把底层换成平台原生的手机工具链。平台选择在后端启动时按 `runtime.GOOS` 决定，前端无感知——前端只跟「一台手机」对话。
+完全复刻 `internal/remote/browser/` 的三支柱（生命周期 / 画面镜像 / 远程操作），只把底层换成平台原生的手机工具链。平台选择在后端启动时按 `runtime.GOOS` 决定，前端无感知——前端只跟「一台手机」对话。
 
 ```
         前端 PhoneView.tsx  +  phone CLI  +  /phone/* 路由   ← 平台无关
@@ -28,7 +28,7 @@
 
 **不进 MVP：** H.264 低延迟流、scrcpy/视频解码、多实例、装 APK/IPA、剪贴板、旋转传感器、自适应码率优化（先固定一档）。
 
-> 关键取舍：画面用 **screencap 轮询出 JPEG**（约 5-10fps），这样能**直接复用 `backend/browser/screencast.go` 的二进制帧格式 + 信用背压**，几乎不碰难点。视频流是 v2 的事。
+> 关键取舍：画面用 **screencap 轮询出 JPEG**（约 5-10fps），这样能**直接复用 `internal/remote/browser/screencast.go` 的二进制帧格式 + 信用背压**，几乎不碰难点。视频流是 v2 的事。
 
 ## 2. 平台对照
 
@@ -50,10 +50,10 @@
 
 ## 3. 后端结构
 
-照 `backend/browser/` 抄：
+照 `internal/remote/browser/` 抄：
 
 ```
-backend/phone/
+internal/remote/phone/
   phone.go        // Device 接口 + 平台工厂 + 通用生命周期(ensure/health/shutdown)
   android.go      // androidDevice: adb 封装
   ios.go          // iosDevice: simctl + idb 封装
@@ -102,7 +102,7 @@ func NewDevice() Device {       // 平台工厂
 
 ## 4. 路由
 
-`backend/server/server.go`，挂认证组：
+`internal/server/server.go`，挂认证组：
 
 ```
 GET    /phone/stream            // 画面镜像 WS(?quality= 先固定)
@@ -192,7 +192,7 @@ xcrun simctl io booted screenshot shot.png
 
 ## 6.5 后端目标配置（设置页「手机」标签，两级：平台 → 来源）
 
-后端目标由 `backend/phone/config.go` 持久化(`<dataDir>/phone-config.json`)。配置 `{platform, mode, address, resolution}`，
+后端目标由 `internal/remote/phone/config.go` 持久化(`<dataDir>/phone-config.json`)。配置 `{platform, mode, address, resolution}`，
 `Current()` 按 **platform** 选后端（android→adb / ios→simctl+idb），**与主机系统解耦**——Mac 上也能选 Android。
 
 **平台 Android**（mode 子档）：
@@ -213,7 +213,7 @@ mode 由地址形状决定，不是两个独立选择：`avd:<名>`/`emulator-xx
 旧配置在 `sanitizeAndroid` 里自动迁移：`local`→`avd`（丢掉 loopback 地址）、`remote`→`network`（地址原样留着）、
 `device`+`emulator-*`→`avd`。遗留容器与数据不自动删，设置页提示一句由用户自己清理。
 
-**新建模拟器**：`backend/phone/android_avd_create.go` + 设置页抽屉。`POST /phone/avd` 只发号，
+**新建模拟器**：`internal/remote/phone/android_avd_create.go` + 设置页抽屉。`POST /phone/avd` 只发号，
 下载系统镜像（1.5–2.5G）等真活在后台任务里跑，进度走 `GET /phone/avd/tasks/:id` 的 SSE——
 关抽屉/切页面都不影响它。删除走 `DELETE /phone/avd/:name`，运行中的拒绝，且从不 `--force` 覆盖同名。
 
@@ -229,7 +229,7 @@ mode 由地址形状决定，不是两个独立选择：`avd:<名>`/`emulator-xx
 
 ## 7. 生命周期细节
 
-抄 `ensureChrome`（`backend/browser/browser.go`）的健壮性：
+抄 `ensureChrome`（`internal/remote/browser/browser.go`）的健壮性：
 
 - **串行 + 冷却 + 收尸**：防并发拉起多实例（Android 容器/模拟器、iOS 模拟器都该单实例）。
 - **附着优先**：adb 已连 / Simulator 已 booted 就直接用，不重起。
@@ -240,7 +240,7 @@ mode 由地址形状决定，不是两个独立选择：`avd:<名>`/`emulator-xx
 
 本机模拟器（AVD）是 QEMU+KVM，开不了 `/dev/kvm` 就一定起不来，而 `emulator` 的原始
 报错埋在启动日志里，界面上只剩「启动超时」——白等三分钟。所以 `startAVD` 在拉起之前
-先自己开一次 `/dev/kvm`（`backend/phone/kvm.go`）。**必须真开一次而不是 `Stat`**：
+先自己开一次 `/dev/kvm`（`internal/remote/phone/kvm.go`）。**必须真开一次而不是 `Stat`**：
 文件常年在那儿，权限却是 logind 按会话动态挂的 ACL。
 
 三种处境要分开说，因为解法不同：
@@ -297,8 +297,8 @@ renderer` 然后停在那儿，UI 上只剩一句「启动超时」，白等三�
 
 每步都有明确**验收标准**，做完能独立验证再进下一步。先单平台（Linux/Android）打通整条链路，再补 iOS。
 
-> ✅ **步骤 1-4（Android）已完成。** 后端 `backend/phone/{phone,android,screencast,handlers}.go`，
-> 路由挂在 `backend/server/server.go` 的 `/phone/*`；前端 `PhoneView.tsx` + App.tsx「手机」标签 + `phone.*` i18n。
+> ✅ **步骤 1-4（Android）已完成。** 后端 `internal/remote/phone/{phone,android,screencast,handlers}.go`，
+> 路由挂在 `internal/server/server.go` 的 `/phone/*`；前端 `PhoneView.tsx` + App.tsx「手机」标签 + `phone.*` i18n。
 > 画面走「按需截屏」背压（截一帧需有信用），点按/滑动/输入经 WS，App 列表/启动/系统键/UI 结构走 REST。
 > 剩余：步骤 5（iOS）+ 真机联调（步骤 0 闸门）。
 
@@ -307,11 +307,11 @@ renderer` 然后停在那儿，UI 上只剩一句「启动超时」，白等三�
 - 验收：两台宿主各能手动截一张图 + 点一下。**这是最大不确定性，过不了就先解决宿主，不写代码。**
 
 **步骤 1 — Device 接口 + Android 实现（2 天）**
-- 做：`backend/phone/{phone.go,android.go}`。定义 `Device` 接口（见 §3），`androidDevice` 用 `adb` 实现 `Ensure/Health/Frames/Tap/Swipe/Text/Key/Apps/Launch`。`Frames` 走 `adb exec-out screencap` 轮询 → JPEG。
+- 做：`internal/remote/phone/{phone.go,android.go}`。定义 `Device` 接口（见 §3），`androidDevice` 用 `adb` 实现 `Ensure/Health/Frames/Tap/Swipe/Text/Key/Apps/Launch`。`Frames` 走 `adb exec-out screencap` 轮询 → JPEG。
 - 验收：写个临时 main 调 `Ensure()` + 存一帧 JPEG + `Tap()` 生效。
 
 **步骤 2 — screencast WS + 路由 + handlers（1.5 天）**
-- 做：`backend/phone/{screencast.go,handlers.go}`，把 `Frames` 源接到**复用** `browser/screencast.go` 的二进制帧格式 + 背压；注册 §4 路由到 `server.go`（认证组）。
+- 做：`internal/remote/phone/{screencast.go,handlers.go}`，把 `Frames` 源接到**复用** `browser/screencast.go` 的二进制帧格式 + 背压；注册 §4 路由到 `server.go`（认证组）。
 - 验收：浏览器开 `/phone/stream` 能看到实时画面；`curl POST /phone/tap` 设备有反应。
 
 **步骤 3 — 读屏幕结构（0.5 天）**
@@ -323,7 +323,7 @@ renderer` 然后停在那儿，UI 上只剩一句「启动超时」，白等三�
 - 验收：控制台「手机」标签能看画面、点得动、列/启 App；中英文都对。
 
 **步骤 5 — iOS 实现（2 天）**
-- 做：`backend/phone/ios.go`，用 `simctl`+`idb` 实现同一 `Device` 接口；`NewDevice()` 按 `runtime.GOOS` 路由。`/phone/ui` 走 `idb ui describe-all`。
+- 做：`internal/remote/phone/ios.go`，用 `simctl`+`idb` 实现同一 `Device` 接口；`NewDevice()` 按 `runtime.GOOS` 路由。`/phone/ui` 走 `idb ui describe-all`。
 - 验收：macOS 上同一前端无改动即可镜像并操作 iOS 模拟器；无 idb 时 `health` 明示降级。
 
 合计：单平台（步骤 0-4）约 1 周；补齐 iOS（步骤 5）再约 0.5 周。

@@ -13,7 +13,7 @@
 | **M2 — 实时** | SSE 状态推送（`/api/stream/status`）+ 日志 WS（`/api/logs/:name`）已就绪；前端接入替换 3s 轮询 | 🟡 后端完成，前端待接入 |
 | **M4 — 打磨** | 断线重连、审计日志、argon2、Tunnel 部署文档；（v2）TOTP/Passkey | ⬜ |
 
-> 可运行实现：前端 [`../../../frontend/`](../../../frontend/)，后端 [`../../../backend/`](../../../backend/README.md)。
+> 可运行实现：前端 [`../../../frontend/`](../../../frontend/)，后端 [`../../../internal/`](../../../internal/server/README.md)。
 > 前后端分离，后端从磁盘代理 `frontend/dist`；找不到时回退到后端内嵌的 `server/fallback.html`。
 
 ## 2. 前置依赖（已清零）
@@ -36,7 +36,7 @@ ttmux CLI 的 `--json` 覆盖（薄封装的前提）现已齐全：
 ## 4. 已定技术栈
 
 - **前端**：React + Vite + TypeScript + **Ant Design**，xterm.js 终端。
-- **后端**：**Go + Gin**（`backend/`，module `ttmux-web`），按包分层；从磁盘代理 `frontend/dist`。
+- **后端**：**Go + Gin**（`internal/`，module `github.com/ybz21/Roami`），按包分层；从磁盘代理 `frontend/dist`。
 - **实时**：SSE（状态）+ WebSocket（终端/日志）。
 - **认证**：argon2 哈希 + HttpOnly/Secure/SameSite Cookie + 签名 token。
 - **远程**：默认绑 127.0.0.1，走 Tailscale/Cloudflare Tunnel。

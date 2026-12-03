@@ -7,7 +7,7 @@
 #            换个座位会话就被重挂掉，也不过重启
 #   kvm 组   持久、重启后照样在，代价是附加组在进程创建时定死 —— 要新登录才带得上
 # ACL 管「现在」，组管「以后」。中间那段（加了组还没重新登录）由后端套 sg 兜住，
-# 见 backend/phone/kvm.go。
+# 见 internal/remote/phone/kvm.go。
 #
 # **提权按仓库既有的规矩**（lib/platform.sh 的 can_autoinstall）：root / 免密 sudo /
 # 交互式终端才动手，否则只打印命令。curl|bash 和 systemd 下 stdin 不是终端，
