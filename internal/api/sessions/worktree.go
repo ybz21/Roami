@@ -1,0 +1,609 @@
+package sessions
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"net/http"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/ybz21/Roami/internal/api/respond"
+	"github.com/ybz21/Roami/internal/project"
+
+	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
+
+	sessionlifecycle "github.com/ybz21/Roami/internal/session/lifecycle"
+	"github.com/ybz21/Roami/internal/worktree"
+)
+
+// WorktreeCreate POST /git/worktree {dir, branch?, base?, remote?}
+func (a *Handler) WorktreeCreate(c *gin.Context) {
+	var b worktree.CreateReq
+	if err := c.ShouldBindJSON(&b); err != nil || strings.TrimSpace(b.Dir) == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_REQUEST"}})
+		return
+	}
+	ctx, cancel := respond.WorktreeContext(c)
+	defer cancel()
+	resp, err := a.WT.Create(ctx, b)
+	if err != nil {
+		respond.WorktreeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": resp})
+}
+
+// WorktreeList GET /git/worktrees?dir=
+func (a *Handler) WorktreeList(c *gin.Context) {
+	dir := filepath.Clean(c.Query("dir"))
+	ctx, cancel := respond.WorktreeContext(c)
+	defer cancel()
+	list, err := a.WT.List(ctx, dir)
+	if err != nil {
+		respond.WorktreeError(c, err)
+		return
+	}
+	for _, session := range a.ListNativeSummaries(ctx) {
+		if session.Dir == "" {
+			continue
+		}
+		dir := resolveWorktreePath(session.Dir)
+		var owner *worktree.Worktree
+		for i := range list {
+			w := &list[i]
+			if withinWorktree(dir, w.Path) && (owner == nil || len(w.Path) > len(owner.Path)) {
+				owner = w
+			}
+		}
+		if owner != nil {
+			owner.Sessions = append(owner.Sessions, worktree.SessRef{Session: session.ID, Primary: true})
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{"data": list})
+}
+
+// WorktreeListAll GET /git/worktrees/all —— 跨仓库总览：当前全部会话触达的仓库 → worktree 清单。
+func (a *Handler) WorktreeListAll(c *gin.Context) {
+	ctx, cancel := respond.WorktreeContext(c)
+	defer cancel()
+	c.JSON(http.StatusOK, gin.H{"data": a.WT.ListAll(ctx)})
+}
+
+// WorktreeDiff GET /git/worktree/diff?path=[&file=] —— 无 file 返回统计，带 file 返回该文件 diff 文本。
+func (a *Handler) WorktreeDiff(c *gin.Context) {
+	ctx, cancel := respond.WorktreeContext(c)
+	defer cancel()
+	path := filepath.Clean(c.Query("path"))
+	if file := c.Query("file"); file != "" {
+		text, err := a.WT.DiffBaseFile(ctx, path, file)
+		if err != nil {
+			respond.WorktreeError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"data": gin.H{"diff": text}})
+		return
+	}
+	resp, err := a.WT.DiffBase(ctx, path)
+	if err != nil {
+		respond.WorktreeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": resp})
+}
+
+// WorktreeMerge POST /git/worktree/merge {path, strategy, expectedHead?}
+func (a *Handler) WorktreeMerge(c *gin.Context) {
+	var b worktree.MergeReq
+	if err := c.ShouldBindJSON(&b); err != nil || b.Path == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_REQUEST"}})
+		return
+	}
+	ctx, cancel := respond.WorktreeContext(c)
+	defer cancel()
+	resp, err := a.WT.Merge(ctx, b)
+	if err != nil {
+		respond.WorktreeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": resp})
+}
+
+// WorktreeRemove POST /git/worktree/remove {path, forceWorktree?, deleteBranch?, forceDeleteBranch?}
+func (a *Handler) WorktreeRemove(c *gin.Context) {
+	var b worktree.RemoveReq
+	if err := c.ShouldBindJSON(&b); err != nil || b.Path == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_REQUEST"}})
+		return
+	}
+	ctx, cancel := respond.WorktreeContext(c)
+	defer cancel()
+	// 留痕素材趁 worktree 还在时先取（连分支一起删才算收尾，纯摘 worktree 不留痕）
+	var gone *worktree.Worktree
+	if b.DeleteBranch {
+		if list, err := a.WT.List(ctx, b.Path); err == nil {
+			for i := range list {
+				if list[i].Path == b.Path {
+					gone = &list[i]
+				}
+			}
+		}
+	}
+	if err := a.checkWorktreeNativeSessions(ctx, b.Path); err != nil {
+		respond.WorktreeError(c, err)
+		return
+	}
+	if err := a.WT.Remove(ctx, b); err != nil {
+		respond.WorktreeError(c, err)
+		return
+	}
+	if gone != nil {
+		if repo, err := a.WT.ResolveRepo(ctx, filepath.Dir(b.Path)); err == nil {
+			action := "discarded"
+			if gone.MergedInto != "" {
+				action = "cleaned" // 已合入·清理（10 §5）：零损失，与丢弃区分
+			}
+			a.Projects.Trace(project.TraceEntry{
+				Repo: repo.Root, Branch: gone.Branch, HeadOid: gone.Head, Base: gone.Base,
+				Action: action, MergedInto: gone.MergedInto, MergedKind: gone.MergedKind,
+			})
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{"data": gin.H{"ok": true}})
+}
+
+// WorktreeCleanupMerged POST /git/worktree/cleanup-merged {path, branch, head}
+func (a *Handler) WorktreeCleanupMerged(c *gin.Context) {
+	var b struct {
+		Path   string `json:"path"`
+		Branch string `json:"branch"`
+		Head   string `json:"head"`
+	}
+	if err := c.ShouldBindJSON(&b); err != nil || !filepath.IsAbs(b.Path) || b.Head == "" {
+		respond.WorktreeError(c, &worktree.Err{Code: "BAD_REQUEST"})
+		return
+	}
+	ctx, cancel := respond.WorktreeContext(c)
+	defer cancel()
+	if err := a.checkWorktreeNativeSessions(ctx, b.Path); err != nil {
+		respond.WorktreeError(c, err)
+		return
+	}
+	gone, err := a.WT.RemoveMerged(ctx, b.Path, b.Branch, b.Head)
+	if err != nil {
+		respond.WorktreeError(c, err)
+		return
+	}
+	if repo, err := a.WT.ResolveRepo(ctx, filepath.Dir(gone.Path)); err == nil {
+		a.Projects.Trace(project.TraceEntry{
+			Repo: repo.Root, Branch: gone.Branch, HeadOid: gone.Head, Base: gone.Base,
+			Action: "cleaned", MergedInto: gone.MergedInto, MergedKind: gone.MergedKind,
+		})
+	}
+	c.JSON(http.StatusOK, gin.H{"data": gin.H{"ok": true}})
+}
+
+func (a *Handler) checkWorktreeNativeSessions(ctx context.Context, path string) error {
+	if a.NativeBackend == nil {
+		return nil
+	}
+	listCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	list := a.NativeBackend.List
+	if router, ok := a.NativeBackend.(*sessionbackend.Router); ok {
+		list = func(ctx context.Context) ([]sessionbackend.SessionSummary, error) {
+			return router.ListByKind(ctx, sessionbackend.BackendNative)
+		}
+	}
+	rows, err := list(listCtx)
+	if err != nil {
+		return &worktree.Err{Code: "WORKTREE_SESSIONS_UNKNOWN", Message: "cannot observe native sessions"}
+	}
+	root := resolveWorktreePath(path)
+	var sessions []string
+	for _, row := range rows {
+		if row.Backend == sessionbackend.BackendNative && row.Dir != "" && withinWorktree(resolveWorktreePath(row.Dir), root) {
+			sessions = append(sessions, row.ID)
+		}
+	}
+	if len(sessions) > 0 {
+		return &worktree.Err{Code: "SESSIONS_INSIDE", Message: "sessions are still using this worktree", Extra: map[string]any{"sessions": sessions}}
+	}
+	return nil
+}
+
+func resolveWorktreePath(path string) string {
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		return resolved
+	}
+	return filepath.Clean(path)
+}
+
+func withinWorktree(path, root string) bool {
+	return path == root || strings.HasPrefix(path, root+string(filepath.Separator))
+}
+
+// WorktreeSync POST /git/worktree/sync {dir} —— 远端轻量同步（10 设计 §3）：
+// ls-remote 观测 + fetch 合并目标分支，随后 List 的合入判定吃到新 origin/<base>。
+// 只更新 refs/remotes，绝不动工作区（与 GitOp 的 pull/push 语义区分）。失败静默退化。
+func (a *Handler) WorktreeSync(c *gin.Context) {
+	var b struct {
+		Dir string `json:"dir"`
+	}
+	if err := c.ShouldBindJSON(&b); err != nil || strings.TrimSpace(b.Dir) == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_REQUEST"}})
+		return
+	}
+	ctx, cancel := respond.WorktreeContext(c)
+	defer cancel()
+	res, err := a.WT.Sync(ctx, filepath.Clean(b.Dir))
+	if err != nil {
+		respond.WorktreeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": res})
+}
+
+// SyncLoop 后台兜底远端同步（10 设计 §3 第三档）：每 30 分钟对台账内项目做一次
+// 轻量 Sync。前台驻留与事件触发由前端调 /git/worktree/sync 承担；这里只兜
+// 「没人看着」的时段。非 git 项目 / 失败一律静默跳过。
+func (a *Handler) SyncLoop() {
+	t := time.NewTicker(30 * time.Minute)
+	defer t.Stop()
+	for range t.C {
+		for _, e := range a.Projects.Entries() {
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			_, _ = a.WT.Sync(ctx, e.Dir)
+			cancel()
+		}
+	}
+}
+
+// WorktreePrune POST /git/worktree/prune {dir}
+func (a *Handler) WorktreePrune(c *gin.Context) {
+	var b struct {
+		Dir string `json:"dir"`
+	}
+	if err := c.ShouldBindJSON(&b); err != nil || b.Dir == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_REQUEST"}})
+		return
+	}
+	ctx, cancel := respond.WorktreeContext(c)
+	defer cancel()
+	if err := a.WT.Prune(ctx, b.Dir); err != nil {
+		respond.WorktreeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": gin.H{"ok": true}})
+}
+
+// GitBranches GET /git/branches?dir= —— W1 start-from 选择器数据源。
+// branches 是对象数组 {name, at, worktree}：挑分支时要看它多久没动、有没有被工作区占着。
+func (a *Handler) GitBranches(c *gin.Context) {
+	ctx, cancel := respond.WorktreeContext(c)
+	defer cancel()
+	branches, def, remotes, err := a.WT.Branches(ctx, filepath.Clean(c.Query("dir")))
+	if err != nil {
+		respond.WorktreeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": gin.H{"branches": branches, "default": def, "remotes": remotes}})
+}
+
+// SessionAnnotations GET /sessions/annotations —— {session → {primary, matches[], ambiguous}}
+func (a *Handler) SessionAnnotations(c *gin.Context) {
+	ctx, cancel := respond.WorktreeContext(c)
+	defer cancel()
+	c.JSON(http.StatusOK, gin.H{"data": a.WT.Annotations(ctx)})
+}
+
+// SessionWorktreeStatus GET /sessions/:name/worktree-status —— W7 关闭前预检。
+func (a *Handler) SessionWorktreeStatus(c *gin.Context) {
+	name := a.SessionTarget(c)
+	if a.Lifecycle != nil {
+		pending, err := a.Lifecycle.PendingCreation(name)
+		if err == nil {
+			c.JSON(http.StatusOK, gin.H{"data": gin.H{"pendingCreation": pending}})
+			return
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			respond.LifecycleError(c, err)
+			return
+		}
+	}
+	ctx, cancel := respond.WorktreeContext(c)
+	defer cancel()
+	identity, identityErr := a.resolveCloseSessionIdentity(ctx, name)
+	if identityErr != nil {
+		respond.LifecycleError(c, identityErr)
+		return
+	}
+	annotations := a.WT.Annotations(ctx)
+	ann := annotations[name]
+	if ann == nil || ann.Primary == nil || !ann.Primary.Linked {
+		c.JSON(http.StatusOK, gin.H{"data": gin.H{"inWorktree": false, "sessionIdentity": identity}})
+		return
+	}
+	hit := ann.Primary
+	w, err := a.WT.ClosePreflight(ctx, hit.Worktree)
+	if err != nil {
+		respond.WorktreeError(c, err)
+		return
+	}
+	res := gin.H{"inWorktree": true, "path": hit.Worktree, "branch": w.Branch, "repo": hit.Repo,
+		"base": w.Base, "dirty": w.Dirty, "untracked": w.Untracked, "committedAhead": w.CommittedAhead,
+		"external": w.External, "pushed": w.Pushed, "mergedInto": w.MergedInto, "mergedKind": w.MergedKind}
+	res["sessionIdentity"] = identity
+	if snapshot, err := a.WT.Snapshot(ctx, hit.Worktree); err == nil {
+		res["snapshot"] = snapshot
+	}
+	others := 0
+	for other, ann := range annotations {
+		if other != name && ann.Primary != nil && ann.Primary.Worktree == hit.Worktree {
+			others++
+		}
+	}
+	res["others"] = others
+	c.JSON(http.StatusOK, gin.H{"data": res})
+}
+
+// autoBranch derives the shared branch stem for race participants.
+func autoBranch(session string) string {
+	s := strings.ToLower(session)
+	s = strings.Map(func(r rune) rune {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '.' || r == '_' || r == '-' {
+			return r
+		}
+		return '-'
+	}, s)
+	s = strings.Trim(s, "-.")
+	for strings.Contains(s, "--") {
+		s = strings.ReplaceAll(s, "--", "-")
+	}
+	if s == "" {
+		s = "task"
+	}
+	return s
+}
+
+// shellQuote POSIX 单引号包裹（路径注入会话 shell 时防空格/特殊字符）。
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// WorktreeSessionCreate POST /worktree-sessions {name, dir, branch?, base?, remote?, existing?}
+// 编排（先会话后 worktree）：ttmux 建会话（cwd=所选目录）→ Worktree Service 建 worktree
+// （分支缺省自动占位；existing=true 则 branch 是已有分支，检出它不新建）→ 会话内注入 cd；
+// worktree 失败反向补偿 kill 会话。
+func (a *Handler) WorktreeSessionCreate(c *gin.Context) {
+	var b struct {
+		Name     string `json:"name"`
+		Dir      string `json:"dir"`
+		Branch   string `json:"branch"`
+		Base     string `json:"base"`
+		Remote   string `json:"remote"`
+		Existing bool   `json:"existing"`
+	}
+	if c.ShouldBindJSON(&b) != nil || b.Name == "" || strings.TrimSpace(b.Dir) == "" || (b.Existing && b.Branch == "") {
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_REQUEST"}})
+		return
+	}
+	a.waitWorktreeCreate(c, "", b.Name, b.Dir, b.Branch, b.Base, b.Remote, b.Existing)
+}
+
+// SessionFork POST /sessions/:name/fork {child, dir?}
+// 纯 subSession 派生（无 worktree）：roami session fork（meta 记 parent，缺省继承父 cwd）。
+func (a *Handler) SessionFork(c *gin.Context) {
+	parent := a.SessionTarget(c)
+	var b struct {
+		Child string `json:"child"`
+		Dir   string `json:"dir"`
+	}
+	if err := c.ShouldBindJSON(&b); err != nil || b.Child == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_REQUEST"}})
+		return
+	}
+	label := strings.TrimSpace(b.Child)
+	child, err := a.forkNativeSession(c.Request.Context(), parent, label, b.Dir)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "FORK_FAILED", "message": err.Error()}})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": gin.H{"session": child, "label": label, "parent": parent}, "name": child})
+}
+
+// SessionForkWorktree POST /sessions/:name/fork-worktree {child, branch?, base?, remote?, dir?}
+// 编排（先 subSession 后 worktree）：roami session fork（cwd=父仓库目录，meta 记 parent）→
+// 建 worktree（分支缺省自动占位）→ 子会话内注入 cd；失败反向补偿 kill 子会话。
+func (a *Handler) SessionForkWorktree(c *gin.Context) {
+	var b struct {
+		Child    string `json:"child"`
+		Dir      string `json:"dir"`
+		Branch   string `json:"branch"`
+		Base     string `json:"base"`
+		Remote   string `json:"remote"`
+		Existing bool   `json:"existing"`
+	}
+	if c.ShouldBindJSON(&b) != nil || strings.TrimSpace(b.Child) == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_REQUEST"}})
+		return
+	}
+	parent := a.SessionTarget(c)
+	if b.Dir == "" {
+		b.Dir = a.WT.SessionHome(parent)
+	}
+	a.waitWorktreeCreate(c, parent, b.Child, b.Dir, b.Branch, b.Base, b.Remote, b.Existing)
+}
+
+// SessionCloseWithWorktree POST /sessions/:name/close-with-worktree
+// {mode: keep|merge|discard, path?, strategy?, expectedHead?}
+// W7 三选一状态机：每步失败即停、返回已完成阶段（可恢复）。
+func (a *Handler) SessionCloseWithWorktree(c *gin.Context) {
+	var b struct {
+		Mode         string `json:"mode"`
+		Path         string `json:"path"`
+		Strategy     string `json:"strategy"`
+		ExpectedHead string `json:"expectedHead"`
+	}
+	if c.ShouldBindJSON(&b) != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_REQUEST"}})
+		return
+	}
+	if b.Mode == "" {
+		b.Mode = "keep"
+	}
+	if b.Mode != "keep" && b.Mode != "merge" && b.Mode != "discard" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_MODE"}})
+		return
+	}
+	ctx, cancel := respond.WorktreeContext(c)
+	defer cancel()
+	name := a.SessionTarget(c)
+	identity, err := a.resolveCloseSessionIdentity(ctx, name)
+	if err != nil {
+		respond.LifecycleError(c, err)
+		return
+	}
+	intent := sessionlifecycle.Intent{Mode: b.Mode, Path: b.Path, Strategy: b.Strategy, SessionIdentity: identity}
+	if b.Mode != "keep" {
+		intent.Snapshot, err = a.WT.Snapshot(ctx, b.Path)
+		if err != nil {
+			respond.WorktreeError(c, err)
+			return
+		}
+		if b.ExpectedHead != "" {
+			head, e := a.WT.Head(ctx, b.Path)
+			if e != nil || head != b.ExpectedHead {
+				c.JSON(http.StatusConflict, gin.H{"error": gin.H{"code": "HEAD_MOVED"}})
+				return
+			}
+		}
+	}
+	if o, ok := a.waitSessionLifecycle(c, "close", name, intent); ok {
+		c.JSON(http.StatusOK, gin.H{"data": gin.H{"operationId": o.ID, "done": lifecycleDoneStages(o)}})
+	}
+}
+
+// WorktreeFinish POST /git/worktree/finish
+// {path, strategy?, expectedHead?, deleteBranch?, forceDeleteBranch?, committedOnly?}
+// P3 孤儿任务收尾（08 §5.4）：与 close-with-worktree 的 merge 档同一条链但没有
+// kill 步（会话已不在）。冻结校验 expectedHead（确认时的 source HEAD，校验后即
+// 作废）→ wip-commit → merge（不把旧 expectedHead 传给 Merge——wip 合法挪 HEAD，
+// 同 crown 语义）→ remove → 留痕。每步幂等，失败返回 {stage, done} 前端重试即可，
+// 不做 crownDone 式跨请求持久化。
+func (a *Handler) WorktreeFinish(c *gin.Context) {
+	var b struct {
+		Path              string `json:"path"`
+		Strategy          string `json:"strategy"`
+		ExpectedHead      string `json:"expectedHead"`
+		DeleteBranch      bool   `json:"deleteBranch"`
+		ForceDeleteBranch bool   `json:"forceDeleteBranch"`
+		CommittedOnly     bool   `json:"committedOnly"`
+	}
+	if err := c.ShouldBindJSON(&b); err != nil || strings.TrimSpace(b.Path) == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_REQUEST"}})
+		return
+	}
+	ctx, cancel := respond.WorktreeContext(c)
+	defer cancel()
+	stages := []string{}
+	fail := func(stage string, err error) {
+		if we, ok := err.(*worktree.Err); ok {
+			body := gin.H{"code": we.Code, "message": we.Message, "stage": stage, "done": stages}
+			for k, v := range we.Extra {
+				body[k] = v
+			}
+			c.JSON(http.StatusConflict, gin.H{"error": body})
+			return
+		}
+		c.JSON(http.StatusConflict, gin.H{"error": gin.H{"code": "STAGE_FAILED", "message": err.Error(), "stage": stage, "done": stages}})
+	}
+	// 留痕素材趁 worktree 还在时先取
+	branch := ""
+	base := ""
+	if list, err := a.WT.List(ctx, b.Path); err == nil {
+		for _, w := range list {
+			if w.Path == b.Path {
+				branch, base = w.Branch, w.Base
+			}
+		}
+	}
+	// freeze：确认后漂移即拒（此后该值作废，不再参与任何校验）
+	if b.ExpectedHead != "" {
+		cur, err := a.WT.Head(ctx, b.Path)
+		if err != nil {
+			fail("freeze", err)
+			return
+		}
+		if cur != b.ExpectedHead {
+			c.JSON(http.StatusConflict, gin.H{"error": gin.H{"code": "HEAD_MOVED", "message": "worktree HEAD moved since confirmation", "stage": "freeze", "done": stages}})
+			return
+		}
+	}
+	stages = append(stages, "freeze")
+	if err := a.checkWorktreeNativeSessions(ctx, b.Path); err != nil {
+		fail("freeze", err)
+		return
+	}
+	mergeHead := b.ExpectedHead
+	if !b.CommittedOnly {
+		if err := a.WT.CommitAll(ctx, b.Path, "wip: auto-commit before finish (roam)"); err != nil {
+			fail("wip-commit", err)
+			return
+		}
+		stages = append(stages, "wip-commit")
+		mergeHead = ""
+	}
+	strategy := b.Strategy
+	if strategy == "" {
+		strategy = "squash"
+	}
+	if _, err := a.WT.Merge(ctx, worktree.MergeReq{Path: b.Path, Strategy: strategy, ExpectedHead: mergeHead, RequireClean: b.CommittedOnly}); err != nil {
+		fail("merge", err)
+		return
+	}
+	stages = append(stages, "merge")
+	head, _ := a.WT.Head(ctx, b.Path)
+	if err := a.checkWorktreeNativeSessions(ctx, b.Path); err != nil {
+		fail("remove", err)
+		return
+	}
+	if err := a.WT.Remove(ctx, worktree.RemoveReq{
+		Path: b.Path, DeleteBranch: b.DeleteBranch,
+		ForceDeleteBranch: b.DeleteBranch && (b.ForceDeleteBranch || strategy == "squash"),
+	}); err != nil {
+		fail("remove", err)
+		return
+	}
+	stages = append(stages, "remove")
+	if repo, err := a.WT.ResolveRepo(ctx, filepath.Dir(b.Path)); err == nil {
+		a.Projects.Trace(project.TraceEntry{Repo: repo.Root, Branch: branch, HeadOid: head, Base: base, Action: "merged", Strategy: strategy})
+	}
+	c.JSON(http.StatusOK, gin.H{"data": gin.H{"done": stages, "branch": branch, "base": base}})
+}
+
+// otherSessions 这个 worktree 里除 name 之外的会话。
+func otherSessions(w worktree.Worktree, name string) []string {
+	var out []string
+	for _, s := range w.Sessions {
+		if s.Session != name {
+			out = append(out, s.Session)
+		}
+	}
+	return out
+}
+
+func (a *Handler) rollbackPreparedSession(name string, wt worktree.CreateResp, newBranch bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	identity, err := a.resolveSessionIdentity(ctx, name)
+	if err != nil {
+		return
+	}
+	if identity != "" && a.lifecycleStopNative(ctx, name, identity) != nil {
+		return
+	}
+	_ = a.WT.Remove(ctx, worktree.RemoveReq{Path: wt.Path, ForceWorktree: true, DeleteBranch: newBranch, ForceDeleteBranch: newBranch, IgnoreSessions: true})
+}

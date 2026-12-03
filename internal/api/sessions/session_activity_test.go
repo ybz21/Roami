@@ -1,0 +1,124 @@
+package sessions
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/ybz21/Roami/internal/api/conversations"
+)
+
+func TestSessionActivitySkipsQuietBackgroundAndKeepsKnownValueOnFailedCapture(t *testing.T) {
+	row := RosterItem{Name: "task", TmuxID: "$1", Created: "100"}
+	panes := []conversations.Pane{{ID: "%1", Activity: 110}, {ID: "%2", Activity: 115}}
+	screens := map[string]string{"%1": "  ready\n", "%2": "background"}
+	var captured []string
+	capture := func(id string) (string, bool) {
+		captured = append(captured, id)
+		screen, ok := screens[id]
+		return screen, ok
+	}
+	activity := (sessionActivity{}).observe(row, panes, 120, capture)
+	if activity.at != 100 {
+		t.Fatalf("initial activity = %d, want 100", activity.at)
+	}
+	captured = nil
+	panes[0].Activity = 120
+	screens["%1"] = "\nready      \n\n"
+	activity = activity.observe(row, panes, 130, capture)
+	if activity.at != 100 || strings.Join(captured, ",") != "%1" {
+		t.Fatalf("same-second redraw: activity = %d, captured %v", activity.at, captured)
+	}
+	panes[0].Activity = 140
+	delete(screens, "%1")
+	activity = activity.observe(row, panes, 141, capture)
+	if activity.at != 100 {
+		t.Fatalf("failed capture changed activity to %d", activity.at)
+	}
+	screens["%1"] = "new response"
+	activity = activity.observe(row, panes, 142, capture)
+	if activity.at != 140 {
+		t.Fatalf("capture after recovery: activity = %d, want 140", activity.at)
+	}
+	row.Created = "200"
+	panes = []conversations.Pane{{ID: "%1", Activity: 210}}
+	activity = activity.observe(row, panes, 220, capture)
+	if activity.identity != "$1:200" || activity.at != 200 {
+		t.Fatalf("recreated session reused prior observation: %+v", activity)
+	}
+}
+
+func TestSessionActivityIgnoresAgentChromeAndKeepsShellOutput(t *testing.T) {
+	before := "The response is ready.\n✻ Working for 1s\n⠋ Working"
+	after := "The response is ready.\n✻ Working for 2s\n⠙ Working"
+	if paneActivityHash(before, true) != paneActivityHash(after, true) {
+		t.Fatal("changing Agent chrome changed the activity fingerprint")
+	}
+	if paneActivityHash(before, false) == paneActivityHash(after, false) {
+		t.Fatal("shell output resembling Agent chrome was ignored")
+	}
+	if paneActivityHash(before, true) == paneActivityHash("A new response.\n✻ Working for 2s", true) {
+		t.Fatal("new response did not change the activity fingerprint")
+	}
+}
+
+func TestSessionActivityUsesTranscriptAcrossAgentRedraw(t *testing.T) {
+	row := RosterItem{Name: "task", TmuxID: "$1", Created: "100"}
+	pane := conversations.Pane{ID: "%1", Agent: conversations.AgentProcess{Kind: "codex"}, ConfirmedAt: 95, Activity: 190, Height: 24}
+	capture := func(string) (string, bool) {
+		t.Fatal("Agent activity attempted to use a screen capture")
+		return "", false
+	}
+	prior := (sessionActivity{}).observe(row, []conversations.Pane{pane}, 200, capture)
+	pane.Activity, pane.Height = 200, 32
+	redraw := prior.observe(row, []conversations.Pane{pane}, 201, capture)
+	if prior.at != 95 || redraw.at != 95 {
+		t.Fatalf("redraw advanced transcript activity: initial=%d, redraw=%d", prior.at, redraw.at)
+	}
+	pane.ConfirmedAt = 205
+	if observed := redraw.observe(row, []conversations.Pane{pane}, 210, capture); observed.at != 205 {
+		t.Fatalf("new transcript output activity = %d, want 205", observed.at)
+	}
+}
+
+func TestSessionActivityKeepsShellTimeOnGeometryChange(t *testing.T) {
+	row := RosterItem{Name: "shell", TmuxID: "$1", Created: "100"}
+	pane := conversations.Pane{ID: "%1", Activity: 115, Width: 100, Height: 24}
+	capture := func(string) (string, bool) { return "recent output", true }
+	activity := (sessionActivity{}).observe(row, []conversations.Pane{pane}, 120, capture)
+	pane.Activity, pane.Height = 125, 32
+	capture = func(string) (string, bool) { return "old scrollback\\nrecent output", true }
+	activity = activity.observe(row, []conversations.Pane{pane}, 130, capture)
+	if activity.at != 100 {
+		t.Fatalf("resize advanced shell activity to %d", activity.at)
+	}
+	pane.Activity = 140
+	capture = func(string) (string, bool) { return "old scrollback\\nrecent output\\nnew output", true }
+	activity = activity.observe(row, []conversations.Pane{pane}, 145, capture)
+	if activity.at != 140 {
+		t.Fatalf("new shell output activity = %d, want 140", activity.at)
+	}
+}
+
+func TestSessionActivityProjectionPreservesTreeFields(t *testing.T) {
+	var live LiveState
+	live.set("child", liveSnap{Activity: sessionActivity{identity: "$2:100", at: 125}})
+	const body = `[{"name":"parent","last_activity":99,"children":[
+		{"name":"child","tmux_id":"$2","created":"100","last_activity":"200","mem":{"paused":true}},
+		{"name":"child","tmux_id":"$2","created":"101","last_activity":210},
+		{"name":"child","tmux_id":"$2","created":"100","last_activity":220,"state":"dormant"}
+	]}]`
+	var rows []struct {
+		LastActivity int `json:"last_activity"`
+		Children     []map[string]json.RawMessage
+	}
+	if err := json.Unmarshal(live.projectSessionActivity([]byte(body)), &rows); err != nil {
+		t.Fatal(err)
+	}
+	children := rows[0].Children
+	if len(children) != 3 || string(children[0]["last_activity"]) != `"125"` ||
+		string(children[0]["mem"]) != `{"paused":true}` ||
+		string(children[1]["last_activity"]) != "101" || string(children[2]["last_activity"]) != "220" {
+		t.Fatalf("wrong projected tree: %s", live.projectSessionActivity([]byte(body)))
+	}
+}
