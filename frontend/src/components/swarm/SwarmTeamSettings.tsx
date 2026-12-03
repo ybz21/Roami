@@ -166,11 +166,13 @@ export default function SwarmTeamSettings({ data, members, refresh }: {
         const model = registered?.model || provider?.model
         if (!model && registered && member.executor !== 'native') {
           const stopped = !work || ['succeeded', 'failed', 'interrupted', 'waiting_user', 'cancelled', 'blocked'].includes(work.state)
-          const canMigrate = data.paused && mainIdle && stopped && !data.archived
+          const mainBusy = ['queued', 'running'].includes(data.mainState || '')
+          const canMigrate = data.paused && !mainBusy && stopped && !data.archived
+          const disabledReason = !data.paused ? 'swarm.settings.pauseRequired' : mainBusy ? 'swarm.settings.mainBusy' : !stopped ? 'swarm.settings.runtimeHint' : ''
           return <div className="swarm-settings-model" key={member.id}>
             <TeamModelRow label={member.name} models={models} includeMetered={includeMetered} enabled={canMigrate} readOnly={data.archived || !canMigrate} executor={member.executor}
               onApply={(next) => modelChange(swarmPath + '/execution-migrations', 'POST', { expectedRevision: data.revision, members: [{ memberId: member.id, executor: member.executor, model: next }] })} />
-            {!canMigrate && !data.paused && <small className="swarm-note">{t('swarm.settings.pauseRequired')}</small>}
+            {disabledReason && <small className="swarm-note">{t(disabledReason)}</small>}
           </div>
         }
         const mutable = !!(member.executor === 'claude' && work?.task_id && work.revision && work.attempt?.runId

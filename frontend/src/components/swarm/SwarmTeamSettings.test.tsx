@@ -182,3 +182,22 @@ it('shows the backend failure reason for a rejected model migration', async () =
   fireEvent.click(screen.getAllByRole('button', { name: 'swarm.settings.apply' }).slice(-1)[0]!)
   expect(await screen.findByText(/SWARM_MIGRATION_REQUIRES_PAUSE/)).toBeTruthy()
 })
+
+it('allows NULL-model migration while paused after an interrupted Main turn', () => {
+  const member = {
+    id: 'null-model', name: 'no-model', executor: 'claude' as const, duty: 'Work', state: 'unassigned',
+    registered: { id: 'null-model', swarm_id: 'team', name: 'no-model', executor: 'claude', dutyPreview: 'Work', workId: null, taskId: null, taskRevision: null, state: 'unassigned', memoryPath: '', roundCount: 0, model: null },
+  }
+  render(<SwarmTeamSettings data={{ ...swarm, paused: true, mainState: 'interrupted' }} members={[member]} refresh={test.refresh} />)
+  expect(screen.getByRole<HTMLSelectElement>('combobox', { name: 'no-model' }).disabled).toBe(false)
+})
+
+it('explains why NULL-model migration waits for a running Main turn', () => {
+  const member = {
+    id: 'null-model', name: 'no-model', executor: 'claude' as const, duty: 'Work', state: 'unassigned',
+    registered: { id: 'null-model', swarm_id: 'team', name: 'no-model', executor: 'claude', dutyPreview: 'Work', workId: null, taskId: null, taskRevision: null, state: 'unassigned', memoryPath: '', roundCount: 0, model: null },
+  }
+  render(<SwarmTeamSettings data={{ ...swarm, paused: true, mainState: 'running' }} members={[member]} refresh={test.refresh} />)
+  expect(screen.getByRole<HTMLSelectElement>('combobox', { name: 'no-model' }).disabled).toBe(true)
+  expect(screen.getByText('swarm.settings.mainBusy')).toBeTruthy()
+})

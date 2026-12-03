@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { WorkspaceStateProvider } from '../../view-state'
+import { WorkspaceStateStore } from '../../workspace-state'
 import { act, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { useSwarmConversationSelection } from './swarm-conversation-selection'
@@ -59,4 +61,25 @@ it('keeps the current conversation usable if preference storage is unavailable',
   expect(view.result.current[0]).toBe('group')
   act(() => view.result.current[1]('group'))
   expect(view.result.current[0]).toBe('group')
+})
+
+it('migrates the legacy Main default to the group once without overriding a later Main choice', () => {
+  localStorage.setItem('selection:legacy', 'main')
+  const first = renderHook(() => useSwarmConversationSelection('selection:legacy'))
+  expect(first.result.current[0]).toBe('group')
+  act(() => first.result.current[1]('main'))
+  first.unmount()
+  const next = renderHook(() => useSwarmConversationSelection('selection:legacy'))
+  expect(next.result.current[0]).toBe('main')
+})
+
+it('does not overwrite retained view state with storage after a remount', () => {
+  const store = new WorkspaceStateStore()
+  const wrapper = ({ children }: { children: React.ReactNode }) => <WorkspaceStateProvider store={store}>{children}</WorkspaceStateProvider>
+  const first = renderHook(() => useSwarmConversationSelection('selection:retained'), { wrapper })
+  act(() => first.result.current[1]('member'))
+  first.unmount()
+  vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('unavailable') })
+  const next = renderHook(() => useSwarmConversationSelection('selection:retained'), { wrapper })
+  expect(next.result.current[0]).toBe('member')
 })

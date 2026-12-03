@@ -1,17 +1,18 @@
 import { usePageEffect } from '../../page-activity'
 import { useRegisteredAgents } from '../../agent-registry'
 import { agentLaunch } from '../../agent-command'
-import { agentName } from '../../agent-kind'
+import { agentName, useAgentKinds } from '../../agent-kind'
 // 竞赛（设计 docs/design/web/07-worktree.md §3 W5/W6）：
 // W5 创建弹窗 = 一个 prompt 分发给 N 个选手，提交一次调 POST /races（后端逐选手编排）。
 // W6 对比台 = 全屏浮层，横排选手 lane + 下半屏 diff；「选为赢家」走 crown 状态机。
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { App as AntApp, AutoComplete, Button, Checkbox, Drawer, Dropdown, Empty, Input, Modal, Select, Tooltip } from 'antd'
+import { App as AntApp, AutoComplete, Button, Checkbox, Drawer, Dropdown, Empty, Input, Modal, Select, Spin, Tooltip } from 'antd'
 import { api } from '../../api'
 import { useI18n } from '../../i18n'
 import { useLayout } from '../../layout'
 import { usePreferences } from '../../preferences'
 import { pollWhileVisible } from '../../visible-poll'
+import { useSessionOverview } from '../../session-overview'
 import { recentDirs } from '../sessions/DirPicker'
 import DiffView from '../files/DiffView'
 import { CloseIcon, MinusIcon, PlusIcon, StarIcon, TrashIcon } from '../../icons'
@@ -188,6 +189,7 @@ export function RaceComparePanel({ race, onClose, openTerm, onChanged }: {
   const [sel, setSel] = useState('')
   const [file, setFile] = useState('')
   const [fileDiff, setFileDiff] = useState('')
+  const [fileLoading, setFileLoading] = useState(false)
   const [loadFailed, setLoadFailed] = useState(false)
   const [crowning, setCrowning] = useState<Lane | null>(null)
   const [strategy, setStrategy] = useState<'squash' | 'merge' | 'rebase'>('squash')
@@ -196,11 +198,23 @@ export function RaceComparePanel({ race, onClose, openTerm, onChanged }: {
   const { message, modal } = AntApp.useApp()
   const { t } = useI18n()
   const { phone } = useLayout()
+  const overview = useSessionOverview(Boolean(race)), sessionKinds = useAgentKinds(Boolean(race))
+  const latestSessions = useRef(overview); latestSessions.current = overview
   const raceRef = useRef(race)
   const laneRef = useRef('')
   const fileRef = useRef('')
   const pollRef = useRef<ReturnType<typeof pollWhileVisible> | null>(null)
+  const fileRequest = useRef(0)
   raceRef.current = race
+  const loadFileDiff = async (lanePath: string, path: string, signal?: AbortSignal) => {
+    const request = ++fileRequest.current
+    setFileLoading(true)
+    try {
+      const res = await api('GET', `/git/worktree/diff?path=${enc(lanePath)}&file=${enc(path)}`, undefined, signal ? { signal } : undefined)
+      if (request === fileRequest.current && !signal?.aborted) setFileDiff(res?.data?.diff || '')
+    } catch { if (request === fileRequest.current) setFileDiff('') }
+    finally { if (request === fileRequest.current) setFileLoading(false) }
+  }
 
   usePageEffect(() => {
     const r = raceRef.current
@@ -214,29 +228,20 @@ export function RaceComparePanel({ race, onClose, openTerm, onChanged }: {
       try {
         const currentRace = raceRef.current
         if (!currentRace) return
-        const [wtsR, sessR] = await Promise.all([
-          api('GET', `/git/worktrees?dir=${enc(dir)}`, undefined, { signal }),
-          api('GET', '/sessions', undefined, { signal }),
-        ])
+        const wtsR = await api('GET', `/git/worktrees?dir=${enc(dir)}`, undefined, { signal })
         if (signal.aborted) return
         if (!Array.isArray(wtsR?.data)) throw new Error('BAD_WORKTREE_RESPONSE')
         const wts: any[] = wtsR.data
-        const sessions = Array.isArray(sessR) ? sessR : Array.isArray(sessR?.data) ? sessR.data : []
-        const aliveSet = new Set((sessions as any[]).map((s: any) => s.name))
+        const sessions = latestSessions.current.failed ? [] : latestSessions.current.value
+        const sessionByName = new Map(sessions.map(session => [session.name, session]))
         const next = await Promise.all(currentRace.contestants.map(async (ct): Promise<Lane> => {
           const wt = wts.find((w) => w.path === ct.path) || null
           let diff: any = null
           if (wt) {
             try { diff = (await api('GET', `/git/worktree/diff?path=${enc(ct.path)}`, undefined, { signal }))?.data || null } catch {}
           }
-          let running = false
-          if (aliveSet.has(ct.session)) {
-            try {
-              const probe = await api('GET', `/sessions/${enc(ct.session)}/${ct.agent === 'codex' ? 'codex' : 'claude'}`, undefined, { signal })
-              running = !!probe?.data?.running
-            } catch {}
-          }
-          return { ct, wt, diff, alive: aliveSet.has(ct.session), running }
+          const session = sessionByName.get(ct.session)
+          return { ct, wt, diff, alive: Boolean(session), running: Boolean(session?.running) }
         }))
         if (signal.aborted) return
         setLanes(next)
@@ -251,8 +256,7 @@ export function RaceComparePanel({ race, onClose, openTerm, onChanged }: {
         if (nextFile !== fileRef.current) { fileRef.current = nextFile; setFile(nextFile) }
         if (nextFile) {
           const lane = next.find((l) => l.ct.session === nextLane)!
-          const res = await api('GET', `/git/worktree/diff?path=${enc(lane.ct.path)}&file=${enc(nextFile)}`, undefined, { signal })
-          if (!signal.aborted) setFileDiff(res?.data?.diff || '')
+          await loadFileDiff(lane.ct.path, nextFile, signal)
         } else if (!signal.aborted) setFileDiff('')
       } catch (error) {
         if (signal.aborted) return
@@ -267,6 +271,15 @@ export function RaceComparePanel({ race, onClose, openTerm, onChanged }: {
 
   const selLane = lanes.find((l) => l.ct.session === sel) || null
   const files = useMemo(() => laneFiles(selLane?.diff), [selLane?.diff])
+  const selectFile = (path: string) => {
+    fileRef.current = path; setFile(path); setFileDiff('')
+    if (selLane) void loadFileDiff(selLane.ct.path, path)
+  }
+  const selectLane = (lane: Lane) => {
+    laneRef.current = lane.ct.session; setSel(lane.ct.session); fileRef.current = ''; setFile(''); setFileDiff('')
+    const first = laneFiles(lane.diff)[0]?.path || ''
+    if (first) { fileRef.current = first; setFile(first); void loadFileDiff(lane.ct.path, first) }
+  }
   const agentLabel = (kind: string) => kind === 'claude' ? t('race.agent.claude') : kind === 'codex' ? t('race.agent.codex') : agentName(kind)
   const agentClass = (kind: string) => kind === 'codex' ? 'race-agent-codex' : kind === 'claude' ? 'race-agent-claude' : ''
   const laneStatus = (l: Lane) => {
@@ -338,13 +351,14 @@ export function RaceComparePanel({ race, onClose, openTerm, onChanged }: {
             const dels = (committed?.dels || 0) + (working?.dels || 0)
             const laneFileCount = new Set([...(committed?.files || []), ...(working?.files || [])].map((f: any) => f.path)).size
             const dirtyCount = (l.wt?.dirty || 0) + (l.wt?.untracked || 0)
+            const kind = sessionKinds[l.ct.session] || l.ct.agent
             return (
               <div className={`race-lane${isSel ? ' selected' : ''}`} key={l.ct.session}>
                 <button type="button" className="race-lane-main" aria-pressed={isSel}
                   aria-label={t('race.selectLane', { name: l.ct.label || l.ct.session })}
-                  onClick={() => { laneRef.current = l.ct.session; fileRef.current = ''; setSel(l.ct.session); setFile('') }}>
+                  onClick={() => selectLane(l)}>
                   <span className="race-lane-top">
-                    <span className={`race-agent ${agentClass(l.ct.agent)}`}>{agentLabel(l.ct.agent)}</span>
+                    <span className={`race-agent ${agentClass(kind)}`}>{agentLabel(kind)}</span>
                     <span className="race-lane-name">{l.ct.label || l.ct.session}</span>
                     <span className="race-lane-status">{laneStatus(l)}</span>
                   </span>
@@ -390,15 +404,17 @@ export function RaceComparePanel({ race, onClose, openTerm, onChanged }: {
             {files.map((f) => (
               <button type="button" key={f.path} className="race-filetab" aria-pressed={file === f.path}
                 aria-label={t('race.selectFile', { name: f.path })}
-                onClick={() => { fileRef.current = f.path; setFile(f.path) }}>
+                onClick={() => selectFile(f.path)}>
                 {f.path.split('/').pop()}
               </button>
             ))}
           </div>
           <div className="race-diffbody">
-            {fileDiff.trim()
-              ? <DiffView text={fileDiff} />
-              : <Empty className="race-empty" description={selLane ? t('race.noDiff') : t('race.pickLane')} />}
+            {fileLoading
+              ? <Spin />
+              : fileDiff.trim()
+                ? <DiffView text={fileDiff} />
+                : <Empty className="race-empty" description={selLane ? t('race.noDiff') : t('race.pickLane')} />}
           </div>
         </div>
       </div>}

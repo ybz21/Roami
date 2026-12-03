@@ -218,7 +218,7 @@ function SwarmChat({ data, members, currentMembers, recipient, selected, onSelec
   const node = useCurrentNodeId()
   const store = useWorkspaceStateStore()
   const threadScope = useMemo(() => store.node(node).child('page', nodeApi('/agent/swarms/' + data.id)).child('chat', recipient), [store, node, data.id, recipient])
-  const [threadState, setThreadState] = useViewState<{ draft: string; pending: SendKey }>('thread', () => loadThread(storageKey, legacyKey, recipient, members), { scope: threadScope, policy: 'draft' })
+  const [threadState, setThreadState] = useViewState<{ draft: string; pending: SendKey }>('thread', () => loadThread(storageKey, legacyKey, recipient, members), { scope: threadScope, policy: value => value.draft || value.pending.payload ? 'draft' : 'view' })
   const draft = threadState.draft
   const pendingRef = useRef(threadState.pending); pendingRef.current = threadState.pending
   const setPending = (next: SendKey) => setThreadState(current => ({ ...current, pending: next }))
@@ -227,17 +227,32 @@ function SwarmChat({ data, members, currentMembers, recipient, selected, onSelec
   const [opening, setOpening] = useState(false), [sending, setSending] = useState(false)
   const alive = useRef(true), openingRef = useRef(false), latestScope = useRef(scope); latestScope.current = scope
   useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
-  useLayoutEffect(() => { setThreadState(loadThread(storageKey, legacyKey, recipient, members)) }, [storageKey]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { writePersisted(storageKey, JSON.stringify({ draft, scope, pending: pendingRef.current })) }, [draft, scope, sending, storageKey])
   const chooseRecipient = (id: string) => onSelect(swarmMember(members, id)?.id || id)
 
   const [olderPosts, setOlderPosts] = useState<SwarmPost[]>([])
   const [hasEarlier, setHasEarlier] = useState(data.posts.length >= 100)
   const [earlierBusy, setEarlierBusy] = useState(false), [earlierFailed, setEarlierFailed] = useState(false)
-  useEffect(() => { setOlderPosts([]); setHasEarlier(data.posts.length >= 100); setEarlierFailed(false) }, [data.id])
-  const allPosts = useMemo(() => [...olderPosts, ...data.posts], [olderPosts, data.posts])
+  const previousPosts = useRef(data.posts), earlierExhausted = useRef(false)
+  useEffect(() => { setOlderPosts([]); setHasEarlier(data.posts.length >= 100); setEarlierFailed(false); previousPosts.current = []; earlierExhausted.current = false }, [data.id])
+  // A live snapshot only carries the latest 100 posts. Keep the posts that slide out so paging has no gap.
+  useEffect(() => {
+    if (!earlierExhausted.current && data.posts.length >= 100) setHasEarlier(true)
+    const current = data.posts, ids = new Set(current.map(post => post.id))
+    const oldest = current.reduce((min, post) => Math.min(min, post.id), Infinity)
+    const dropped = previousPosts.current.filter(post => !ids.has(post.id) && post.id < oldest)
+    if (dropped.length) setOlderPosts(prior => {
+      const known = new Set(prior.map(post => post.id))
+      return [...prior, ...dropped.filter(post => !known.has(post.id))].sort((a, b) => a.id - b.id).slice(-1000)
+    })
+    previousPosts.current = current
+  }, [data.posts])
+  const allPosts = useMemo(() => {
+    const merged = new Map<number, SwarmPost>()
+    for (const post of [...olderPosts, ...data.posts]) merged.set(post.id, post)
+    return [...merged.values()].sort((a, b) => a.id - b.id)
+  }, [olderPosts, data.posts])
   const latestTime = useMemo(() => allPosts.reduce((max, post) => Math.max(max, post.createdMs), 0), [allPosts])
-  const reportedRuns = useMemo(() => new Set(allPosts.map(post => post.sourceRunId).filter(Boolean)), [allPosts])
   const messages = useMemo(() => {
     const posts = allPosts.map(post => {
       const work = post.taskId ? data.work.find(item => item.task_id === post.taskId) : undefined
@@ -250,7 +265,7 @@ function SwarmChat({ data, members, currentMembers, recipient, selected, onSelec
       }
     })
     // The CLI streams a member's final report after its task finishes; the web group does the same.
-    const reports = data.work.filter(work => work.attempt?.summary && !reportedRuns.has(work.attempt.runId)).map(work => ({
+    const reports = data.work.filter(work => work.attempt?.summary).map(work => ({
       id: 'result:' + work.id + ':' + work.attempt!.runId, taskId: work.task_id, author: work.member_name, authorKind: 'member' as const,
       text: work.attempt!.summary!, time: work.attempt?.finishedMs || latestTime + 1, pending: false, mainTurn: undefined, work,
       kind: undefined, replyTo: undefined, recipientMemberId: undefined, sourceRevision: work.revision, sourceRunId: work.attempt!.runId, result: true, mainOnly: false,
@@ -262,7 +277,7 @@ function SwarmChat({ data, members, currentMembers, recipient, selected, onSelec
       kind: undefined, replyTo: undefined, recipientMemberId: undefined, sourceRevision: undefined, sourceRunId: undefined, result: false, mainOnly: true,
     }))
     return [...posts, ...reports, ...main].sort((a, b) => a.time - b.time)
-  }, [allPosts, data.work, data.mainConversationId, data.mainMessages, latestTime, reportedRuns])
+  }, [allPosts, data.work, data.mainConversationId, data.mainMessages, latestTime])
   const postsById = useMemo(() => new Map(allPosts.map(post => [post.id, post])), [allPosts])
   const currentMember = swarmMember(members, scope)
   const currentWork = currentMember?.work?.task_id ? currentMember.work : undefined
@@ -295,7 +310,7 @@ function SwarmChat({ data, members, currentMembers, recipient, selected, onSelec
       const response = await api('GET', `/agent/swarms/${encodeURIComponent(data.id)}/posts?before=${allPosts[0].id}&limit=50`)
       const page = (response.data || {}) as SwarmPostPage
       setOlderPosts(current => [...(page.posts || []), ...current])
-      setHasEarlier(Boolean(page.hasMore))
+      setHasEarlier(Boolean(page.hasMore)); earlierExhausted.current = !page.hasMore
       pendingScroll.current = offset
     } catch { setEarlierFailed(true) }
     finally { setEarlierBusy(false) }

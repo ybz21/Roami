@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { WorkspaceStateProvider } from '../../view-state'
+import { WorkspaceStateStore } from '../../workspace-state'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { useState, type ReactNode } from 'react'
@@ -932,4 +934,55 @@ it('confirms before archiving and sends the archive control on approval', async 
   expect(config.content).toBe('swarm.archiveConfirmContent')
   await config.onOk()
   expect(test.api).toHaveBeenCalledWith('POST', '/agent/swarms/sw-one/control', expect.objectContaining({ action: 'archive' }))
+})
+
+it('keeps the boundary post when a live snapshot advances past the loaded window', async () => {
+  const posts = (from: number) => Array.from({ length: 100 }, (_, index) => ({ id: from + index, author: 'human', text: 'Post ' + (from + index), createdMs: from + index }))
+  test.data = { ...test.data!, posts: posts(2) }
+  test.api.mockResolvedValueOnce({ data: { posts: [{ id: 1, author: 'human', text: 'Older post', createdMs: 0 }], hasMore: false } })
+  const view = render(<ManagedSwarm id="sw-one" embedded onBack={vi.fn()} openTerm={vi.fn()} />)
+  fireEvent.click(screen.getByRole('button', { name: 'swarm.chat.earlier' }))
+  await waitFor(() => expect(screen.getByText('Older post')).toBeTruthy())
+  test.data = { ...test.data!, posts: posts(3) }
+  view.rerender(<ManagedSwarm id="sw-one" embedded onBack={vi.fn()} openTerm={vi.fn()} />)
+  expect(screen.getByText('Post 2')).toBeTruthy()
+})
+
+it('keeps a member summary even when the same run also produced progress posts', () => {
+  test.data = { ...test.data!, posts: [{ id: 1, author: 'frontend', authorKind: 'member', kind: 'progress', text: 'Still running', sourceRunId: 'run', createdMs: 1 }] }
+  render(<ManagedSwarm id="sw-one" embedded onBack={vi.fn()} openTerm={vi.fn()} />)
+  expect(screen.getByText('Still running')).toBeTruthy()
+  expect(screen.getByText('Reported outcome')).toBeTruthy()
+})
+
+it('offers earlier paging when the live snapshot grows from 99 to 100 posts', () => {
+  const posts = (count: number) => Array.from({ length: count }, (_, index) => ({ id: index + 1, author: 'human', text: 'Post ' + (index + 1), createdMs: index }))
+  test.data = { ...test.data!, posts: posts(99) }
+  const view = render(<ManagedSwarm id="sw-one" embedded onBack={vi.fn()} openTerm={vi.fn()} />)
+  expect(screen.queryByRole('button', { name: 'swarm.chat.earlier' })).toBeNull()
+  test.data = { ...test.data!, posts: posts(100) }
+  view.rerender(<ManagedSwarm id="sw-one" embedded onBack={vi.fn()} openTerm={vi.fn()} />)
+  expect(screen.getByRole('button', { name: 'swarm.chat.earlier' })).toBeTruthy()
+})
+
+it('keeps an unsaved group draft in the workspace store when storage is unavailable', () => {
+  const store = new WorkspaceStateStore()
+  const wrapper = ({ children }: { children: React.ReactNode }) => <WorkspaceStateProvider store={store}>{children}</WorkspaceStateProvider>
+  const view = render(<ManagedSwarm id="sw-one" embedded onBack={vi.fn()} openTerm={vi.fn()} />, { wrapper })
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'draft survives memory' } })
+  vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('quota') })
+  view.unmount()
+  render(<ManagedSwarm id="sw-one" embedded onBack={vi.fn()} openTerm={vi.fn()} />, { wrapper })
+  expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('draft survives memory')
+})
+
+it('does not arm the reload guard for an empty group chat', () => {
+  const store = new WorkspaceStateStore()
+  const wrapper = ({ children }: { children: React.ReactNode }) => <WorkspaceStateProvider store={store}>{children}</WorkspaceStateProvider>
+  render(<ManagedSwarm id="sw-one" embedded onBack={vi.fn()} openTerm={vi.fn()} />, { wrapper })
+  expect(store.hasDrafts()).toBe(false)
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Protected draft' } })
+  expect(store.hasDrafts()).toBe(true)
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: '' } })
+  expect(store.hasDrafts()).toBe(false)
 })
