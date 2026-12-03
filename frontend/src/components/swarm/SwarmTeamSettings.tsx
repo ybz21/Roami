@@ -6,7 +6,7 @@ import { isAgentKind } from '../../agent-kind'
 import { useI18n } from '../../i18n'
 import { usePageEffect } from '../../page-activity'
 import { pollWhileVisible } from '../../visible-poll'
-import { SWARM_PROFILE_CHANGED } from '../projects/okr/okr-directory'
+import { SWARM_PROFILE_CHANGED } from './swarm-directory'
 import { useAgentData } from '../agent/workspace/useAgentData'
 import { currentNodeId, useCurrentNodeId } from '../cluster/node-url'
 import { freeGatewayModel, type GatewayModel, type GatewayModelCatalog } from '../capabilities/gateway/gateway-model-catalog'
@@ -17,7 +17,7 @@ import SwarmMark from './SwarmMark'
 
 type MainExecution = {
   conversationId: string
-  projectId: string
+  projectId?: string
   executor: string
   generation: number
   model: string
@@ -51,8 +51,8 @@ export default function SwarmTeamSettings({ data, members, refresh }: {
   const [savingProfile, setSavingProfile] = useState(false)
   const [profileError, setProfileError] = useState(false)
   const [includeMetered, setIncludeMetered] = useState(false)
-  const projectId = data.scope?.kind === 'project' ? data.scope.projectId : undefined
-  const executionPath = projectId && data.mainConversationId
+  const projectId = data.target?.projectId ?? (data.scope?.kind === 'project' ? data.scope.projectId : undefined)
+  const executionPath = data.mainConversationId
     ? '/agent/conversations/' + encodeURIComponent(data.mainConversationId) + '/execution'
     : null
   const execution = useAgentData<MainExecution>(executionPath, 0, 5000)
@@ -63,8 +63,9 @@ export default function SwarmTeamSettings({ data, members, refresh }: {
     return () => window.removeEventListener(MODEL_CATALOG_CHANGED, refreshCatalog)
   }, [refreshCatalog])
   const swarmPath = '/agent/swarms/' + encodeURIComponent(data.id)
-  const main = execution.value?.projectId === projectId && execution.value?.conversationId === data.mainConversationId
+  const main = execution.value?.conversationId === data.mainConversationId && (!projectId || execution.value?.projectId === projectId)
     ? execution.value : undefined
+  const requestProjectId = main?.projectId ?? projectId
   const mainIdle = ['completed', 'idle', 'failed'].includes(data.mainState || '')
   const mainCanChangeModel = mainIdle || (data.mainState === 'queued' && !!data.mainModelWait)
   const models = (catalog.value?.models || []).filter(model => model.configured && model.enabled && !model.gatewayHidden)
@@ -133,10 +134,10 @@ export default function SwarmTeamSettings({ data, members, refresh }: {
       {execution.failed && <p className="swarm-note" role="alert">{t('swarm.settings.loadFailed')} <button className="tt-act" type="button" onClick={execution.refresh}>{t('agent.retry')}</button></p>}
       {main && executionPath && <>
         {row('main', t('swarm.conversation.main'), main.model, main.executor === 'claude' && mainCanChangeModel, (model, allowMetered) =>
-          modelChange(executionPath + '/model', 'POST', { projectId, model, expectedModel: main.model, expectedGeneration: main.generation, allowMetered }), main.executor,
+          modelChange(executionPath + '/model', 'POST', { projectId: requestProjectId, model, expectedModel: main.model, expectedGeneration: main.generation, allowMetered }), main.executor,
           main.modelSelection?.state === 'pending' ? main.modelSelection.model : undefined)}
         {row('review', t('swarm.settings.review'), main.reviewRoute?.model || undefined, mainCanChangeModel, (model, allowMetered) =>
-          modelChange(executionPath + '/review-model', 'PUT', { projectId, model, expectedGeneration: main.generation, expectedReviewRevision: main.reviewRoute?.revision || 0, allowMetered }))}
+          modelChange(executionPath + '/review-model', 'PUT', { projectId: requestProjectId, model, expectedGeneration: main.generation, expectedReviewRevision: main.reviewRoute?.revision || 0, allowMetered }))}
       </>}
       {members.map(member => {
         const work = member.work, registered = member.registered, provider = registered?.provider

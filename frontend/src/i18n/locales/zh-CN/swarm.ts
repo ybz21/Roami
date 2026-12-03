@@ -301,6 +301,7 @@ export default {
   'swarm.conversation.members': '成员',
   'swarm.conversation.mainRole': '团队负责人',
   'swarm.conversation.groupRole': '团队共享讨论',
+  'swarm.conversation.earlierMessages': '更早的消息',
   'swarm.conversation.mainEmpty': '直接告诉 Main 你想做什么',
   'swarm.conversation.mainPlaceholder': '与 Main 对话，由它协调团队',
   'swarm.conversation.groupPlaceholder': '发到群聊，可 @ 成员',

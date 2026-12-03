@@ -2,11 +2,11 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { App } from 'antd'
-import AgentChat from './AgentChat'
-import OkrMainChat from '../../projects/okr/OkrMainChat'
-import { emptyConfiguration } from '../../projects/okr/okr-workspace'
-import { clearAgentDataCache } from '../workspace/agent-data-cache'
-import { projectAgentEvent, type AgentActivityItem, type AgentEvent, type AgentSnapshot } from '../workspace/agent-protocol'
+import AgentChat from '../../agent/chat/AgentChat'
+import OkrMainChat from './OkrMainChat'
+import { emptyConfiguration } from './okr-workspace'
+import { clearAgentDataCache } from '../../agent/workspace/agent-data-cache'
+import { projectAgentEvent, type AgentActivityItem, type AgentEvent, type AgentSnapshot } from '../../agent/workspace/agent-protocol'
 
 const state = vi.hoisted(() => ({ phone: false, api: vi.fn(), streams: new Map<string, ReadableStreamDefaultController<Uint8Array>>(), snapshots: new Map<string, any>() }))
 vi.mock('../../../api', () => ({ api: state.api, openEventStream: async (path: string, signal: AbortSignal) => {
@@ -16,7 +16,7 @@ vi.mock('../../../api', () => ({ api: state.api, openEventStream: async (path: s
 vi.mock('../../../layout', () => ({ useLayout: () => ({ phone: state.phone, size: state.phone ? 'compact' : 'expanded' }) }))
 vi.mock('../../../i18n', () => ({ useI18n: () => ({ t: (key: string) => key, locale: 'en-US' }) }))
 vi.mock('../../cluster/node-url', () => ({ useCurrentNodeId: () => null, currentNodeId: () => null, nodeApi: (path: string) => '/api' + path }))
-vi.mock('../tasks/AgentTasks', () => ({ default: ({ cid }: { cid: string }) => <div>Tasks for {cid}</div> }))
+vi.mock('../../agent/tasks/AgentTasks', () => ({ default: ({ cid }: { cid: string }) => <div>Tasks for {cid}</div> }))
 vi.mock('../../chat/VoiceInput', () => ({ default: () => null }))
 vi.mock('../../markdown/Markdown', () => ({ default: ({ children }: any) => <div>{children}</div> }))
 function snapshot(cid: string): AgentSnapshot { return { conversation: { id: cid, title: cid, active_branch_id: 'branch', updated_ms: 0 }, branchId: 'branch', turns: [], messages: [], snapshotCursor: 0 } }

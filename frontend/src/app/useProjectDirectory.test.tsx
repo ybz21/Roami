@@ -9,8 +9,8 @@ const mock = vi.hoisted(() => ({ api: vi.fn() }))
 vi.mock('../api', () => ({ api: mock.api }))
 vi.mock('../components/cluster/node-url', () => ({ useCurrentNodeId: () => null, currentNodeId: () => null }))
 vi.mock('../components/sessions/native-session-list', () => ({ useNativeSessionList: () => ({ value: [], loaded: true }) }))
-vi.mock('../components/projects/okr/okr-directory', () => ({ loadOkrDirectory: async () => [], projectSwarmDirectory: () => [], SWARM_PROFILE_CHANGED: 'roami:swarm-profile-changed' }))
-vi.mock('../components/swarm/swarm-directory', () => ({ loadSwarmDirectory: async () => [], standaloneSwarms: () => [] }))
+vi.mock('../components/projects/okr/okr-directory', () => ({ loadOkrDirectory: async () => [], projectSwarmDirectory: () => [] }))
+vi.mock('../components/swarm/swarm-directory', () => ({ loadSwarmDirectory: async () => [], standaloneSwarms: () => [], SWARM_PROFILE_CHANGED: 'roami:swarm-profile-changed' }))
 
 beforeEach(() => {
   localStorage.clear()

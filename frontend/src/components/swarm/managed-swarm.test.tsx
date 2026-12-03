@@ -144,7 +144,7 @@ it('does not silently redirect a member message containing a Main mention', asyn
 })
 
 it('offers leader mention completion and preserves a failed memory edit', async () => {
-  test.data = { ...test.data!, teamMemory: { available: true, content: 'Existing decision', sha256: 'a'.repeat(64), source: '.roami/okr/memory/team.md' } }
+  test.data = { ...test.data!, teamMemory: { available: true, content: 'Existing decision', sha256: 'a'.repeat(64), source: '.roami/team/memory/team.md' } }
   render(<ManagedSwarm id="sw-one" onBack={vi.fn()} openTerm={vi.fn()} />)
   chooseConversation('group')
   fireEvent.change(screen.getByRole('textbox'), { target: { value: '@lea' } })
@@ -184,13 +184,13 @@ it('requires a stored receipt and confirmed target before explicit external acce
   await waitFor(() => expect(test.api).toHaveBeenCalledWith('POST', '/agent/tasks/task/verify', { accepted: true, revision: 1, runId: 'run', evidence: { artifactId: 'receipt', target: 'https://example.test/published', state: 'confirmed' } }))
 })
 it('keeps a reopened memory draft tied to its original version until explicit merge', async () => {
-  test.data = { ...test.data!, teamMemory: { available: true, content: 'Original decision', sha256: 'a'.repeat(64), source: '.roami/okr/memory/team.md' } }
+  test.data = { ...test.data!, teamMemory: { available: true, content: 'Original decision', sha256: 'a'.repeat(64), source: '.roami/team/memory/team.md' } }
   const view = render(<ManagedSwarm id="sw-one" onBack={vi.fn()} openTerm={vi.fn()} />)
   fireEvent.click(screen.getByRole('button', { name: 'swarm.managed.memory' }))
   await waitFor(() => expect(screen.getByRole('textbox', { name: 'swarm.managed.memory' })).toBeTruthy())
   fireEvent.change(screen.getByRole('textbox', { name: 'swarm.managed.memory' }), { target: { value: 'My revised decision' } })
   fireEvent.click(screen.getByRole('button', { name: 'common.close' }))
-  test.data = { ...test.data!, teamMemory: { available: true, content: 'New remote decision', sha256: 'b'.repeat(64), source: '.roami/okr/memory/team.md' } }
+  test.data = { ...test.data!, teamMemory: { available: true, content: 'New remote decision', sha256: 'b'.repeat(64), source: '.roami/team/memory/team.md' } }
   view.rerender(<ManagedSwarm id="sw-one" onBack={vi.fn()} openTerm={vi.fn()} />)
   fireEvent.click(screen.getByRole('button', { name: 'swarm.managed.memory' }))
   await waitFor(() => expect(screen.getByRole('textbox', { name: 'swarm.managed.memory' })).toBeTruthy())
@@ -203,11 +203,11 @@ it('keeps a reopened memory draft tied to its original version until explicit me
   await waitFor(() => expect(test.api).toHaveBeenCalledWith('PUT', '/agent/swarms/sw-one/memory', { content: 'My revised decision', expectedSha256: 'b'.repeat(64) }))
 })
 it('hydrates memory after its source recovers without seeding an empty draft', async () => {
-  test.data = { ...test.data!, teamMemory: { available: false, source: '.roami/okr/memory/team.md' } }
+  test.data = { ...test.data!, teamMemory: { available: false, source: '.roami/team/memory/team.md' } }
   const view = render(<ManagedSwarm id="sw-one" onBack={vi.fn()} openTerm={vi.fn()} />)
   fireEvent.click(screen.getByRole('button', { name: 'swarm.managed.memory' }))
   await waitFor(() => expect(screen.getByText('swarm.managed.memoryUnavailable')).toBeTruthy())
-  test.data = { ...test.data!, teamMemory: { available: true, content: 'Recovered source', sha256: 'a'.repeat(64), source: '.roami/okr/memory/team.md' } }
+  test.data = { ...test.data!, teamMemory: { available: true, content: 'Recovered source', sha256: 'a'.repeat(64), source: '.roami/team/memory/team.md' } }
   view.rerender(<ManagedSwarm id="sw-one" onBack={vi.fn()} openTerm={vi.fn()} />)
   expect((screen.getByRole('textbox', { name: 'swarm.managed.memory' }) as HTMLTextAreaElement).value).toBe('Recovered source')
 })

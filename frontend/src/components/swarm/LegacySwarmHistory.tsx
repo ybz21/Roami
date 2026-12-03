@@ -16,14 +16,14 @@ type LegacyHistory = {
   truncated: { members: boolean; tasks: boolean; posts: boolean }; unavailableSources?: string[]
 }
 
-export default function LegacySwarmHistory({ projectId, onManage }: { projectId: string; onManage: () => void }) {
-  const { t } = useI18n(), path = `/projects/${encodeURIComponent(projectId)}/okr/legacy-swarm`, scope = nodeApi(path)
+export default function LegacySwarmHistory({ historyPath, onManage }: { historyPath: string; onManage: () => void }) {
+  const { t } = useI18n(), scope = nodeApi(historyPath)
   const [data, setData] = useState<LegacyHistory | null>(null), [loading, setLoading] = useState(true), [error, setError] = useState(false), [retry, setRetry] = useState(0)
   const [tab, setTab] = useState('studio'), [selected, setSelected] = useState('')
   useEffect(() => {
     const controller = new AbortController()
     setLoading(true); setError(false); setData(null)
-    void api('GET', path, undefined, { signal: controller.signal }).then(value => {
+    void api('GET', historyPath, undefined, { signal: controller.signal }).then(value => {
       const history = value.data
       if (history && (history.source !== 'legacy' || history.historical !== true || history.verified !== false || !Array.isArray(history.members) || !Array.isArray(history.tasks) || !Array.isArray(history.posts))) throw new Error('INVALID_LEGACY_HISTORY')
       if (!controller.signal.aborted) setData(history || null)
