@@ -27,12 +27,9 @@ SOURCE_EXTENSIONS = {
 }
 GENERIC_NAMES = {"helpers", "utils", "common", "misc", "shared"}
 
-# Remove entries as the corresponding dependencies or names are cleaned up.
 GO_PUBLIC_BASELINE = set()
 STORAGE_BASELINE = ()
-NAME_BASELINE = {
-    "scripts/install/lib/common.sh",
-}
+NAME_BASELINE = set()
 GO_NAME_BASELINE = set()
 GO_FILE_SUFFIXES = re.compile(
     r"(?:_(?:aix|android|darwin|dragonfly|freebsd|illumos|ios|js|linux|netbsd|openbsd|"

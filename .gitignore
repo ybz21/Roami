@@ -1,12 +1,8 @@
 .env
 /ScreenShot_*.png
 /tmp/
-/cli/ttmux-cli-go/ttmux-cli-go
-/cli/ttmux-cli-go/dist/
 
-# Generated CLI artifacts — built on install (cli/*/build.sh / go build),
-# never committed.
-/ttmux
+# 本地构建的浏览器 CLI 启动器
 /chrome
 
 # 本机运行态,含登录口令等敏感信息,不入库
@@ -14,16 +10,12 @@
 /.worktrees/
 
 # 后端构建产物 + 单一二进制内嵌素材（构建期生成，不入库；仓库只留占位）
-# 不加前导 /：曾经在 backend/ 里再编一次，产物落到 backend/backend/ttmux-web，
-# 锚定到根的规则盖不住它，34MB 的二进制就这么混进了一次提交。
+# 忽略从不同工作目录构建的二进制。
 roami-web
-ttmux-web
 roami-term
-/backend/roam
 /backend/roami
 /backend/roami-web.next
 /backend/roami-term.next
-/backend/ttmux-web.next
 
 # 本机噪声：工具缓存、运行态、手工备份。都不入库，但一直挂在 git status 里当噪声，
 # 让人以为「还有东西没提交」。
