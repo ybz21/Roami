@@ -117,7 +117,7 @@ if [ "$DEV" = 1 ] && [ -d scripts/install ]; then
   export REPO="ybz21/Roam" BRANCH="${TTMUX_INSTALL_BRANCH:-main}"
   mkdir -p "$INSTALL_DIR"
   # lib/platform.sh 在 source 时自检平台；模块用 lib 里的 step/info/… + 平台变量。
-  source scripts/install/lib/common.sh
+  source scripts/install/lib/install-log.sh
   source scripts/install/lib/platform.sh
   source scripts/install/lib/github.sh
   source scripts/install/install-roami.sh

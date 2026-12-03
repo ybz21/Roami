@@ -1,7 +1,7 @@
 # Roami（ttmux）仓库代码结构整改方案
 
 > **配套诊断报告**：[`report.md`](./report.md)｜[目录入口](./README.md)  
-> **制定日期**：2026-12-01｜**最新进度同步**：2026-12-03（第四批已合入 `main`，第五批 #1279 与 #1280 进行中）
+> **制定日期**：2026-12-01｜**最新进度同步**：2026-12-03（#1242 已完成关闭，#1285 为最后一项收官事项）
 > **目标**：在不中断线上部署、不破坏单二进制自包含构建、不引入大规模重写风险的前提下，分 **3 个阶段 / 16 个原子 PR** 系统收敛仓库目录结构、模块边界与质量门禁。
 
 ---
@@ -24,7 +24,7 @@
 | **Phase 1**<br>止血立规 | **PR-01** | 接入 282 个前端 Vitest 测试至 `check.sh` 与 CI | P0-4 | **P0** | **已完成** | #1240（已关）· PR #1246 (`3abcff4b`) |
 | | **PR-02** | 清除生产残留 `/football/*` 示例 API | P1-2 | **P1** | **已完成** | #1241 · PR #1247 (`ee61ac86`) |
 | | **PR-03** | 修复 `pkg/plugin/sdk` 与 `plugins/hostmonitor` 越界依赖 `internal/` | P0-1 | **P0** | **已完成** | #1241 · PR #1247 (`ee61ac86`) |
-| | **PR-04** | 清理禁名文件、`workspace-state` 同名与过期 `AGENTS.md` | P1-3 / P2 | **P1** | **基本完成** | PR #1254 (`7a60dd50`) + PR #1255 (`26c4c113`)；仅余 `scripts/install/lib/common.sh` 留归 #1244 |
+| | **PR-04** | 清理禁名文件、`workspace-state` 同名与过期 `AGENTS.md` | P1-3 / P2 | **P1** | **基本完成** | PR #1254 (`7a60dd50`) + PR #1255 (`26c4c113`)；最后一项命名由 #1285 收尾 |
 | | **PR-05** | 落地 Go/Python 架构边界静态守卫脚本（接入 `check.sh`）并清零已修复基线 | P0-1 / P0-3 | **P0** | **已完成** | #1240（已关）· PR #1246 (`3abcff4b`) + PR #1254 (`7a60dd50`) + PR #1256 (`e6c2db0d`) |
 | **Phase 2**<br>边界收口 | **PR-06** | 切断 Go `internal -> backend` 反向依赖（迁出 `project`/`worktree`/`ttmux`） | P0-1 | **P0** | **已完成** | #1250（已关，#1241）· PR #1256 (`e6c2db0d`) |
 | | **PR-07** | 消除 Python `storage/` 12 个文件的 13 处向上导入 | P0-3 | **P0** | **已完成** | #1242 · PR #1249 (`7a51229c`) |
@@ -36,13 +36,11 @@
 | | **PR-13a** | 按领域归组 `backend/` 剩余 15 个包并统一收拢至 `internal/` | P0-1 / P1-1 | **P1** | **已完成** | #1267（已关，#1241）· PR #1268 (`f3dc4af0`) |
 | | **PR-13b-1** | 将 `cmd/roami/` 业务子命令下沉至 `internal/cli/` | P1-1 | **P1** | **已完成** | #1271（已关闭，#1241）· PR #1274 (`665c877d`) |
 | | **PR-13b-2** | 按业务路由域拆分 `internal/api/` | P1-1 | **P1** | **已完成** | #1272（已关闭，#1241）· PR #1276 (`275a1391`) |
-| | **PR-13b-3** | 按 Provider 拆分 `internal/agent/execution/` | P1-1 | **P1** | **第五批进行中** | [#1279](https://github.com/ybz21/Roami/issues/1279)（#1241） |
+| | **PR-13b-3** | 按 Provider 拆分 `internal/agent/execution/` | P1-1 | **P1** | **已完成** | #1279、父 Issue #1241（均已关闭）· [PR #1282](https://github.com/ybz21/Roami/pull/1282) (`d0ec6068`) |
 | | **PR-14a** | Python RSI 独立成包与 `roami_okr` 门面 | P0-3 / P1-4 | **P1** | **已完成** | #1260（已关闭，#1242）· PR #1263 (`7a55aa5b`) |
-| | **PR-14b** | 根目录 `cases/` 迁入 `eval/cases/` | P1-4 | **P1** | 待本机 `soffice` 可用 | #1242 |
-| | **PR-15** | 梳理 `skills/` 分类、归并 `tests/` 入口与清理 `scripts/install/lib/common.sh` | P1-4 | **P2** | 待本机 `soffice` 可用 | #1244 |
-| | **PR-16a** | 规范文档索引、明确原型构建边界与清理安全的历史品牌引用 | P1-2 / P1-4 | **P2** | **第五批进行中** | [#1280](https://github.com/ybz21/Roami/issues/1280)（#1244） |
-
-PR-14b 与 PR-15 待本机安装 LibreOffice 并能运行 `soffice` 后完成 `market` 套件验收。
+| | **PR-14b** | 评测目录与脚本归口 | P1-4 | **P1** | **已取消（保留根级 `cases/`）** | [#1284](https://github.com/ybz21/Roami/issues/1284)（已取消） |
+| | **PR-16a** | 规范文档索引、明确原型构建边界与清理安全的历史品牌引用 | P1-2 / P1-4 | **P2** | **已完成** | #1280（已关闭，#1244）· [PR #1281](https://github.com/ybz21/Roami/pull/1281) (`091ad843`) |
+| | **PR-15 + PR-16b** | 明确 Skills 与测试边界，归位标志源文件，清理退役忽略规则和最后一项禁名豁免 | P1-4 / P2 | **P2** | 收官 | [#1285](https://github.com/ybz21/Roami/issues/1285)（#1244） |
 
 ---
 
@@ -124,7 +122,7 @@ PR-14b 与 PR-15 待本机安装 LibreOffice 并能运行 `soffice` 后完成 `m
   2. **清理 3 个违规泛化命名文件**：
      - `frontend/src/components/files/file-utils.ts` → 按实际职责重命名为 `file-format.ts`（或拆为 `file-path-format.ts`），更新全部 **8 个导入方**（`Message.tsx`、`FileBrowser.tsx`、`FilePathBar.tsx`、`file-icons.tsx`、`CsvView.tsx`、`FileView.tsx`、`OfficeView.tsx`、`P2PTransferStatus.tsx`）；
      - `agent-runtime/src/roami_agent/executors/shared_cron_runner.py` → `cron_runner_protocol.py`（或 `cron_runner_base.py`），同步重命名 `test_shared_cron_runner.py`，更新唯一源码导入方 `systemd_cron_runner.py`；
-     - `scripts/install/lib/common.sh` → `scripts/install/lib/install-env.sh`（按实际函数职责命名），更新唯一调用方 `scripts/install/preflight.sh` 及自身注释。
+     - 安装日志脚本由 #1285 更名为 `scripts/install/lib/install-log.sh`，同步更新 `start.sh` 的加载路径及 `scripts/install/preflight.sh` 的依赖说明。
   3. **修正过期文档指针**：
      - 更新 `AGENTS.md:19`，将前端结构指针改为实际生效的架构文档（`docs/design/20261020-前端应用拆分/README.md` 与 `docs/design/20261113-文件工作区状态/architecture.md`）。
 - **验收标准**：
@@ -307,29 +305,29 @@ PR-14b 与 PR-15 待本机安装 LibreOffice 并能运行 `soffice` 后完成 `m
 
 ---
 
-### PR-14：`refactor(eval): Python RSI（improvement/）独立成包与根级 cases/ 归位`
+### PR-14a：Python RSI 独立成包与 OKR 存储门面
 
-- **目标**：
-  1. 将 `roami_agent/improvement/`（136 文件、19.7k 行）拆分为 `agent-runtime/src/roami_rsi/`（或独立 pyproject workspace 包），通过 HTTP/CLI 契约或显式公开接口与 `roami_agent` 交互，彻底消除 `improvement <-> server/app` 双向依赖；
-  2. 为 `roami_okr/`（32 文件）定义窄化的 `AgentRuntimePort` / `StoragePort` 接口，将 46 处直连 `roami_agent.storage` 内部实现的耦合收敛到统一门面；
-  3. 将仓库根目录 109 个评测目录 `cases/` 迁至 `eval/cases/`，并将 `scripts/dev/agent-evaluation/` 与 `scripts/dev/agent-acceptance/` 归口至 `eval/`，同步更新 `agent-runtime/case_build.py` 与文档路径。
+- RSI 拆为 `agent-runtime/src/roami_rsi/`，消除 `roami_agent/server/http.py` 对 RSI 的反向导入。
+- `roami_okr/` 通过 `okr_facade` 访问 Agent runtime。PR-07、PR-08 和 PR-14a 已完成 Python 核心架构整改，父 Issue #1242 已关闭。[#1242](https://github.com/ybz21/Roami/issues/1242)
+
+### PR-14b：已取消（保留根级 `cases/`）
+
+- 评测数据集保留在根级 `cases/`，评测脚本和兼容入口继续使用现有路径。[#1284](https://github.com/ybz21/Roami/issues/1284)
 
 ---
 
-### PR-15：`chore(repo): 厘清 skills/ 分类与收拢分散的测试脚本入口`
+### PR-15：明确 Skills 与测试入口
 
-- **目标**：
-  1. 明确区分两类 Skill：
-     - 仓库自身研发流程 Skill（`babysit-pr`、`dev-roles`、`cc-swarm`）归入 `.agents/skills/` 或 `skills/repo/`；
-     - 产品随行分发 Skill（`roami-session`、`okr-development` 及垂直领域 Python Skill `market-series-report`/`presentation-edit`/`tabular-analysis`/`video-assembly`）归入 `skills/bundled/`（并与 `agent-runtime/src/roami_agent/skills/` 明确文档边界）；
-  2. 收拢分散的 6 处测试/验收脚本：将根 `tests/`（仅 6 文件）与 `scripts/dev/selftest/` 合并统一，明确“单测随模块走、系统级 E2E/自测统一放 `tests/`（按 `e2e/`、`selftest/`、`bench/` 分目录）”。
+- [Skills 说明](../../../skills/README.md)按用途区分仓库研发和产品随行 Skill，并记录 Python 运行时内置 Skill、原生同步和 Go 模板嵌入的职责。分发和嵌入路径沿用原布局。
+- [测试说明](../../../tests/README.md)约定模块单测随模块，系统级 E2E 放根 `tests/`，质量门禁与安装脚本自测放 `scripts/dev/selftest/`。
+- 安装日志脚本更名为 `install-log.sh`，清零 `NAME_BASELINE` 并用旧命名复现测试确认守卫会拒绝。加上已清零的 `GO_PUBLIC_BASELINE`、`GO_INTERNAL_BASELINE`、`STORAGE_BASELINE` 和 `GO_NAME_BASELINE`，五项守卫均无存量豁免。
 
 ---
 
 ### PR-16：文档资产治理与历史品牌命名
 
-- **PR-16a（#1280）** 从 [文档索引](../../README.md)进入现行架构与开发规范，从[设计归档](../README.md)查找按日期组织的提案和验收。补齐[独立原型构建说明](../../../frontend/prototypes/README.md)，同步前端包名及锁文件元数据，修复 PR 截图示例中的仓库名。
-- 原方案另包含大体积历史原型和旧截图归档、根级资源归位与旧 `.gitignore` 规则清理。这些治理项超出 PR-16a 的范围。
+- **PR-16a（#1280，已由 PR #1281 合入）** 从 [文档索引](../../README.md)进入现行架构与开发规范，从[设计归档](../README.md)查找按日期组织的提案和验收。补齐[独立原型构建说明](../../../frontend/prototypes/README.md)，同步前端包名及锁文件元数据，修复 PR 截图示例中的仓库名。
+- **PR-16b（与 PR-15 合并至 #1285）** 将根目录唯一的标志文件移入 [docs/assets](../../assets/logo-mobius.svg)，更新衍生 SVG 的来源注释，删除 `.gitignore` 的退役构建规则。发布和本地构建仍使用 `backend/dist/` 及现行的 Roami 产物规则。
 
 ---
 
@@ -350,7 +348,7 @@ PR-14b 与 PR-15 待本机安装 LibreOffice 并能运行 `soffice` 后完成 `m
 | 前端并存 UI 组件框架数 | 2 套（Antd + Radix/TW） | 2 套 | **1 套（统一 Antd）** | 1 套 |
 | 跨语言硬穿透 `../backend/api/prompts` | 6 处 | 6 处 | **0 处** | 0 处 |
 | Go `internal/` 一级子包数 | 40 个 | 40 个 | ~42 个（含迁入） | **≤ 18 个（按域归组）** |
-| 仓库根级评测数据集目录数（`cases/`） | 109 个目录直铺根下 | 109 个 | 109 个 | **0（归入 `eval/cases/`）** |
+| 仓库根级评测数据集（`cases/`） | 109 个评测目录 | 保留 | 保留 | 保留根级 `cases/` |
 
 ---
 

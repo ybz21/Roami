@@ -37,6 +37,7 @@ class ArchitectureBoundaryTest(unittest.TestCase):
         self.write(".gitignore", "ignored_utils.py\n")
         self.write("ignored_utils.py")
         self.write("frontend/src/components/files/file-format.ts")
+        self.write("scripts/install/lib/install-log.sh")
         self.write("backend/dist/roami-linux-amd64")
         self.write(
             "pkg/plugin/sdk/sdk.go", f'package sdk\nimport rpc "{GO_MODULE}/pkg/plugin/rpc"\n'
@@ -137,6 +138,8 @@ from roami_agent import dispatch
         )
 
     def test_blocks_generic_names_and_mixed_go_stems(self):
+        retired_install_log = Path("scripts/install/lib") / "common.sh"
+        self.write(retired_install_log)
         self.write("frontend/src/components/files/file-utils.ts")
         self.write("scripts/shared/install.sh")
         self.write("internal/terminal/pty/memory-swap_state_test.go", "package pty\n")
@@ -148,6 +151,7 @@ from roami_agent import dispatch
             [
                 "frontend/src/components/files/file-utils.ts: use a domain-specific source name instead of helpers/utils/common/misc/shared",
                 "internal/terminal/pty/memory-swap_state_test.go: Go source name mixes hyphens and underscores",
+                f"{retired_install_log}: use a domain-specific source name instead of helpers/utils/common/misc/shared",
                 "scripts/shared/install.sh: use a domain-specific source name instead of helpers/utils/common/misc/shared",
             ],
         )

@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Roam logo">
   <title>Roam</title>
   <!-- 背景透明：不带底板、不带描边、不带投影，落到哪儿由那一处自己给底。
-       丝带取自 assets/logo-mobius.svg，等比放进 64 见方（132x188 → 40.7x58）。 -->
+       丝带取自 docs/assets/logo-mobius.svg，等比放进 64 见方（132x188 → 40.7x58）。 -->
   <g transform="translate(11.65 3) scale(.3085)">
     <g fill="#1F6FEB">
       <path d="M66 0 66 56 42 72 0 44Z"/>

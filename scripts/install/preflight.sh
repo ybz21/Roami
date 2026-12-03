@@ -1,5 +1,5 @@
 # scripts/install/preflight.sh — 系统检查/前置：打印平台横幅、建目录。
-# 依赖 lib/common.sh + lib/platform.sh（已 source）。
+# 依赖 lib/install-log.sh 和 lib/platform.sh（已 source）。
 # shellcheck shell=bash
 
 preflight() {

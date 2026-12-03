@@ -9,7 +9,7 @@
 > - **已解决 P0-4**：PR #1246（`3abcff4b`）已将 282 个前端 Vitest 测试（2,096 用例）纳入 `check.sh` 与 CI，并落地 Go/Python 架构边界静态守卫（#1240 已关闭）。
 > - **已解决 P0-1（插件/SDK 部分）& P1-2（足球示例路由）**：PR #1247（`ee61ac86`）已清除 13 条 `/football/*` 路由，迁移 `internal/plugin/rpc` 至 `pkg/plugin/rpc` 并解耦 `plugins/hostmonitor`（`pkg/`、`plugins/` 对 `internal/` 依赖归零，已部署至 `roami.service` `local-ee61ac86`）。
 > - **已解决 P0-3（Python `storage/` 反向导入）**：PR #1249（`7a51229c`）已清零 `roami_agent/storage/` 12 个文件 13 处向上导入，5,374 项 pytest 全绿。
-> - **已解决 P2（3 个违规泛化命名 + 过期 `AGENTS.md` 引用）& 基线清零**：已将 `file-utils.ts`、`shared_cron_runner.py` 规范重命名（`scripts/install/lib/common.sh` 留归 #1244），更新 `AGENTS.md:19`，并清零 `arch-boundary-audit.py` 中的 `GO_PUBLIC_BASELINE`、`STORAGE_BASELINE`（`NAME_BASELINE` 仅余 `scripts/install/lib/common.sh`）。
+> - **P2 命名与文档整改**：已重命名 `file-utils.ts`、`shared_cron_runner.py`，更新 `AGENTS.md:19`，并清零 `GO_PUBLIC_BASELINE`、`STORAGE_BASELINE`。安装日志脚本的最后一项 `NAME_BASELINE` 豁免由 #1285 收尾。
 > - 其余待推进项（PR-06、PR-08、PR-09~16）详见 [整改方案](./remediation-plan.md) 与追踪 Issue #1241–#1244。
 
 ---
@@ -284,7 +284,7 @@ flowchart LR
 2. **少量文件违反 `AGENTS.md` 明文禁止的泛化命名**（禁止 `helpers`/`utils`/`common`/`misc`/`shared`）：
    - `frontend/src/components/files/file-utils.ts`
    - `agent-runtime/src/roami_agent/executors/shared_cron_runner.py`（及对应测试）
-   - `scripts/install/lib/common.sh`
+   - 安装日志脚本（现为 `scripts/install/lib/install-log.sh`）
    - （`roam-symbols-misc.woff2` 为字体资产可豁免，但代码文件应按领域命名，如 `file-path-format.ts`、`cron_runner.py`、`logging.sh`。）
 3. **跨模块特征交叉耦合（前端）**：
    - `components/terminal` → `components/sessions`（19 处）、`components/projects` → `components/sessions`（16 处）、`components/capabilities` → `components/settings`（16 处），反映出共享领域类型/Hook 尚未从具体页面组件中抽离。
