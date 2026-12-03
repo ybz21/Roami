@@ -3,7 +3,7 @@
 import json
 import re
 
-from roami_agent.conversation.activity_preview import preview
+from roami_agent.conversation.activity_preview import payload, redact_text, summary
 from roami_agent.conversation.professional_activity import professional_activity
 from roami_agent.dispatch.routing import public_routing
 from roami_agent.protocol.delivery_receipts import delivery_output
@@ -152,9 +152,14 @@ def conversation_activity(db, cid, transcript, *, task_id=None, main_only=False)
             )
         except (ValueError, TypeError, KeyError):
             pass
+        try:
+            arguments = json.loads(call["arguments_json"])
+        except (ValueError, TypeError):
+            arguments = None
+        gist = redact_text(summary(arguments) or "")
         output = delivery_output(call["tool_name"], call["state"], value)
         command_failed = (
-            call["tool_name"] == "shell"
+            call["tool_name"] in {"shell", "bash"}
             and call["state"] == "succeeded"
             and isinstance(value, dict)
             and isinstance(value.get("exitCode"), int)
@@ -176,17 +181,19 @@ def conversation_activity(db, cid, transcript, *, task_id=None, main_only=False)
                     else {}
                 ),
                 "name": call["tool_name"],
+                **({"summary": gist} if gist else {}),
                 **(
                     {"executionStarted": value["executionStarted"]}
                     if isinstance(value, dict) and isinstance(value.get("executionStarted"), bool)
                     else {}
                 ),
-                "preview": {
-                    "input": preview(json.loads(call["arguments_json"]), limit=2000),
-                    "output": preview(output, limit=4000)
-                    if call.get("result_json") and output is not None
-                    else None,
-                },
+                "preview": payload(
+                    call["tool_name"],
+                    arguments,
+                    output if call.get("result_json") else None,
+                    input_limit=2000,
+                    output_limit=4000,
+                ),
                 "anchorMessageId": anchor(task) if task else call["assistant_message_id"],
                 "taskId": task["id"] if task else None,
                 "parentTaskId": task["parent_task_id"] if task else None,

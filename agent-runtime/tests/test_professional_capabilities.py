@@ -149,9 +149,10 @@ async def test_professional_launch_reads_bundled_skill_and_executes_cli_in_bound
         ]
         assert [item["state"] for item in streamed] == ["running", "succeeded"]
         assert streamed[0]["preview"]["output"] is None
-        assert "stdout" in streamed[1]["preview"]["output"]["text"]
+        # The preview carries the command's own output, not the {"stdout": …} envelope.
+        assert str(store.data_root) in streamed[1]["preview"]["output"]["text"]
         detail = await runtime.tasks.activities("local", task["id"], activity["id"])
-        assert "stdout" in detail["output"]["text"]
+        assert str(store.data_root) in detail["output"]["text"]
         with pytest.raises(DomainError, match="TASK_NOT_FOUND"):
             await runtime.tasks.activities("other", task["id"], activity["id"])
     finally:

@@ -7,6 +7,7 @@ from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import now_ms
 from roami_agent.storage.database import event, row
 from roami_agent.storage.swarm_coordination import admitted_batch
+from roami_agent.storage.transcript_repository import pending_question
 
 
 class TurnMailbox:
@@ -90,6 +91,12 @@ class TurnMailbox:
                     (now_ms(), turn["id"]),
                 )
                 db.execute("UPDATE jobs SET state='done' WHERE id=?", (job["id"],))
+                return None
+            # An open question owns the conversation: no other turn may answer over it.
+            if pending_question(db, turn["branch_id"]):
+                db.execute(
+                    "UPDATE jobs SET available_ms=? WHERE id=?", (now_ms() + 1000, job["id"])
+                )
                 return None
             if row(
                 db,

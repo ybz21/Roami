@@ -53,11 +53,17 @@ it('retains an already loaded summary through an error and provides an explicit 
   expect(api).toHaveBeenCalledTimes(4)
 })
 
-it.each(['failed', 'cancelled', 'skipped', 'unknown'])('keeps %s distinct from successful compaction', state => {
+it.each(['failed', 'cancelled', 'unknown'])('keeps %s distinct from successful compaction', state => {
   const open = vi.fn()
   render(<AgentCompactionStatus value={{ operationId: 'compact', state }} onOpen={open} />)
   expect(screen.queryByText('agent.compaction.completed')).toBeNull()
   fireEvent.click(screen.getByRole('button'))
   expect(open).toHaveBeenCalledOnce()
   expect(screen.getByRole('status').textContent).toContain('agent.compaction.' + state)
+})
+
+it('stays silent when the conversation simply did not need compaction', () => {
+  render(<AgentCompactionStatus value={{ operationId: 'compact', state: 'skipped' }} onOpen={vi.fn()} />)
+  expect(screen.queryByRole('status')).toBeNull()
+  expect(screen.queryByRole('button')).toBeNull()
 })
