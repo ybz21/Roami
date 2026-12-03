@@ -4,7 +4,7 @@ import json
 
 from roami_agent.conversation.activity import conversation_activity
 from roami_agent.conversation.professional_activity import professional_payload
-from roami_agent.protocol.activity_preview import preview
+from roami_agent.protocol.activity_preview import payload
 from roami_agent.protocol.delivery_receipts import delivery_output
 from roami_agent.protocol.errors import DomainError
 from roami_agent.storage.database import row
@@ -28,6 +28,7 @@ def activity_payload(db, owner, cid, aid, branch_id=None, *, task_id=None):
         raise DomainError("ACTIVITY_NOT_FOUND", 404)
     kind, _, ident = aid.partition(":")
     output = None
+    tool = None
     if kind == "capability":
         arguments, output = professional_payload(db, aid)
     elif kind == "tool":
@@ -42,6 +43,7 @@ def activity_payload(db, owner, cid, aid, branch_id=None, *, task_id=None):
         if not call or call["output_deleted"] or call["output_status"] == "deleted":
             raise DomainError("ACTIVITY_DETAILS_UNAVAILABLE", 404)
         arguments = json.loads(call["arguments_json"])
+        tool = call["tool_name"]
         if call["output_json"]:
             content = json.loads(call["output_json"])
             try:
@@ -64,9 +66,9 @@ def activity_payload(db, owner, cid, aid, branch_id=None, *, task_id=None):
     else:
         arguments = {}
         output = {"errorCode": activity.get("errorCode"), "state": activity["state"]}
+    # The detail read is the "full preview" path, so it keeps the wider 16k bound.
     return {
         "id": aid,
         "state": activity["state"],
-        "input": preview(arguments),
-        "output": preview(output) if output is not None else None,
+        **payload(tool, arguments, output, input_limit=16000, output_limit=16000),
     }

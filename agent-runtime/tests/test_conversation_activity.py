@@ -438,7 +438,7 @@ async def test_payload_previews_stream_with_owner_scoped_full_details(store, mon
 
 
 def test_payload_preview_redacts_credentials_and_bounds_large_content():
-    from roami_agent.conversation.activity_payloads import preview
+    from roami_agent.protocol.activity_preview import preview
 
     result = preview(
         {
@@ -504,6 +504,77 @@ async def test_streamed_previews_redact_and_bound_both_inputs_and_results(store)
     assert len(preview["output"]["text"]) == 4000 and preview["output"]["truncated"]
     with pytest.raises(DomainError):
         await conversations.events("bob", c["id"])
+
+
+async def test_command_steps_read_as_commands_not_json(store):
+    """A help or shell burst should read as the command and its output text."""
+    from roami_agent.conversation.activity_events import activity_event
+    from roami_agent.conversation.transcript import Conversations
+    from roami_agent.storage.transcript_repository import message
+
+    conversations = Conversations(store)
+    c = await conversations.create("alice")
+    receipt = await conversations.accept("alice", c["id"], "bash", "Inspect help")
+
+    def record(db, call_id, arguments, result_body):
+        mid = message(
+            db, c["id"], c["active_branch_id"], "assistant", {"text": ""}, turn_id=receipt["turnId"]
+        )
+        result = message(
+            db,
+            c["id"],
+            c["active_branch_id"],
+            "tool",
+            {"text": json.dumps(result_body)},
+            turn_id=receipt["turnId"],
+        )
+        db.execute(
+            "INSERT INTO tool_calls(id,turn_id,assistant_message_id,tool_name,arguments_json,"
+            "effect,state,idempotency_key,result_message_id,created_ms,updated_ms) "
+            "VALUES(?,?,?,'bash',?,'read','succeeded',?,?,1,2)",
+            (call_id, receipt["turnId"], mid, json.dumps(arguments), call_id, result),
+        )
+        activity_event(
+            db, c["id"], "tool.completed", {"toolCallId": call_id}, turn_id=receipt["turnId"]
+        )
+
+    help_output = {
+        "command": "roami help",
+        "commands": [
+            {"command": "roami project create", "effect": "read", "inputSchema": {"path": {}}},
+            {"command": "roami session ls", "effect": "read", "inputSchema": {}},
+        ],
+    }
+
+    def write(db):
+        record(db, "help", {"argv": ["roami", "help"]}, help_output)
+        record(
+            db,
+            "fail",
+            {"command": "roami project ls -40"},
+            {"exitCode": 2, "stdout": "", "stderr": "flag provided but not defined: -40"},
+        )
+
+    await store.call(write, write=True)
+    snapshot = await conversations.messages("alice", c["id"])
+    activities = {item["id"].rsplit(":", 1)[1]: item for item in snapshot["activities"]}
+    assert activities["help"]["summary"] == "roami help"
+    assert activities["help"]["preview"]["input"]["text"] == "roami help"
+    assert activities["help"]["preview"]["output"]["text"] == (
+        "roami project create\nroami session ls"
+    )
+    assert activities["fail"]["preview"]["input"]["text"] == "roami project ls -40"
+    assert activities["fail"]["preview"]["output"]["text"] == "flag provided but not defined: -40"
+    # A non-zero exit is a fact the agent recovers from, not a turn failure.
+    assert activities["fail"]["state"] == "failed"
+    assert activities["fail"]["errorCode"] == "COMMAND_EXIT_NONZERO"
+    from roami_agent.conversation.activity_payloads import activity_payload
+
+    detail = await store.call(
+        lambda db: activity_payload(db, "alice", c["id"], "tool:help", branch_id=None)
+    )
+    assert detail["input"]["text"] == "roami help"
+    assert detail["output"]["text"] == "roami project create\nroami session ls"
 
 
 @pytest.mark.parametrize("legacy", [False, True])

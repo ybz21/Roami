@@ -8,6 +8,9 @@
 .agent-activity.is-failed .agent-activity-summary,.agent-activity-failure,.agent-activity-list .is-failed { color:var(--danger); }
 .agent-activity.is-running .agent-activity-summary { color:var(--accent); }
 .agent-activity-failure { margin:0 0 var(--sp-2); font-size:var(--fs-meta); overflow-wrap:anywhere; }
+/* 已被后续步骤修掉的失败是执行记录，不是待办：留在原位，但不抢视线。 */
+.agent-activity[data-severity="note"] { border-color:var(--border-subtle); }
+.agent-activity[data-severity="note"] .agent-activity-summary,.agent-activity[data-severity="note"] .agent-activity-failure { color:var(--text-dim); }
 .agent-activity-list { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:var(--sp-3); }
 .agent-activity-list > li { display:flex; align-items:flex-start; gap:var(--sp-2); padding:var(--sp-2) 0; border-top:1px solid var(--border-subtle); }
 .agent-activity-list > li > svg { flex:none; margin-top:var(--sp-1); }
@@ -24,7 +27,7 @@
 :where(html[data-pointer="fine"]) .agent-activity-toggle:hover { color:var(--text-bright); }
 .agent-activity > time { display:block; font-size:var(--fs-meta); color:var(--text-dimmer); margin-bottom:var(--sp-2); }
 .agent-activity-name { display:flex; flex-direction:column; min-width:0; overflow-wrap:anywhere; }
-.agent-activity-name small { font-size:var(--fs-meta); color:var(--text-dimmer); }
+.agent-activity-name small { font-size:var(--fs-meta); color:var(--text-dimmer); min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .agent-activity-details { padding:var(--sp-2) 0; border-top:1px solid var(--border-subtle); overflow-wrap:anywhere; }
 .agent-activity-details code,.agent-activity-details small { font-size:var(--fs-meta); }
 .agent-activity-summary { flex:none; }

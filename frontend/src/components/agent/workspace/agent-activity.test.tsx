@@ -93,6 +93,47 @@ it('keeps past tool failures factual inside records without presenting a current
   expect(screen.queryByText('agent.activity.needsAttention')).toBeNull()
 })
 
+it('keeps a failure the agent already moved past out of the attention count', () => {
+  const items: AgentActivityItem[] = [
+    { ...task('failed'), id: 'tool:retry', kind: 'tool', name: 'bash', errorCode: 'COMMAND_EXIT_NONZERO' },
+    { ...task('succeeded'), id: 'tool:fixed', kind: 'tool', name: 'bash' },
+  ]
+  render(<AgentActivity items={items} onSession={vi.fn()} conversationId="c" />)
+  expect(screen.queryByText('agent.activity.problems 1')).toBeNull()
+  expect(screen.queryByText('agent.activity.needsAttention')).toBeNull()
+  expect(screen.getByText('agent.activity.finished')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button'))
+  expect(document.querySelector('[data-activity-id="tool:retry"]')?.getAttribute('data-severity')).toBe('note')
+  expect(document.querySelector('[data-activity-id="tool:fixed"]')?.getAttribute('data-severity')).toBeNull()
+})
+
+it('keeps an unresolved failure alarming, and a tool rejection that never started quiet', () => {
+  const alert: AgentActivityItem = { ...task('failed'), id: 'tool:stop', kind: 'tool', name: 'browser_act', errorCode: 'REMOTE_REQUIRED' }
+  const view = render(<AgentActivity items={[alert, { ...task('succeeded'), id: 'tool:other', kind: 'task' }]} onSession={vi.fn()} />)
+  expect(screen.getByText('agent.activity.problems 1')).toBeTruthy()
+  view.rerender(<AgentActivity record items={[{ ...alert, executionStarted: false }]} onSession={vi.fn()} />)
+  expect(document.querySelector('[data-activity-id="tool:stop"]')?.getAttribute('data-severity')).toBe('note')
+})
+
+it('names the step in the collapsed row so the record reads without expanding it', () => {
+  render(<AgentActivity record items={[{ ...task('succeeded'), id: 'tool:help', kind: 'tool', name: 'bash', summary: 'roami help' }]} onSession={vi.fn()} />)
+  expect(screen.getByText('roami help')).toBeTruthy()
+})
+
+it('keeps a long output folded and opens a short one', async () => {
+  const { api } = await import('../../../api')
+  const item = { ...task('succeeded'), id: 'tool:one', kind: 'tool' as const, name: 'bash' }
+  const view = render(<AgentActivity items={[item]} onSession={vi.fn()} conversationId="c" />)
+  vi.mocked(api).mockResolvedValueOnce({ data: { id: 'tool:one', state: 'succeeded', input: { text: 'roami help', truncated: false }, output: { text: 'x'.repeat(600), truncated: true } } })
+  fireEvent.click(screen.getByRole('button'))
+  await screen.findByText('agent.activity.output')
+  expect(document.querySelector('.agent-activity-payloads details[open]')).toBeNull()
+  vi.mocked(api).mockResolvedValueOnce({ data: { id: 'tool:one', state: 'succeeded', input: { text: 'roami help', truncated: false }, output: { text: 'ok', truncated: false } } })
+  view.rerender(<AgentActivity items={[{ ...item, updatedMs: 4000 }]} onSession={vi.fn()} conversationId="c" />)
+  await screen.findByText('ok')
+  expect(document.querySelector('.agent-activity-payloads details[open]')).toBeTruthy()
+})
+
 it('uses streamed input and output previews immediately without a detail request', async () => {
   const { api } = await import('../../../api')
   const item: AgentActivityItem = { ...task('running'), id: 'tool:skill', kind: 'tool', name: 'skill_read', preview: { input: { text: '{"name":"browser_use"}', truncated: false }, output: null } }

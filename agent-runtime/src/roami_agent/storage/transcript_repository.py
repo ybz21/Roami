@@ -80,6 +80,27 @@ def create_conversation(db, owner, title):
     return owned(db, owner, cid)
 
 
+def pending_question(db, branch_id):
+    """True while the newest spoken turn in this branch is an unanswered question."""
+    seen = set()
+    while branch_id and branch_id not in seen:
+        seen.add(branch_id)
+        message = row(
+            db,
+            "SELECT role,content_json FROM messages WHERE branch_id=? AND deleted_ms IS NULL "
+            "AND status NOT IN ('deleted','failed') AND role IN ('user','assistant') "
+            "ORDER BY seq DESC LIMIT 1",
+            (branch_id,),
+        )
+        if message:
+            return message["role"] == "assistant" and bool(
+                json.loads(message["content_json"]).get("question")
+            )
+        parent = row(db, "SELECT parent_branch_id FROM branches WHERE id=?", (branch_id,))
+        branch_id = parent["parent_branch_id"] if parent else None
+    return False
+
+
 def assert_main_idle(db, conversation, *, ignore_turn_id=None, allow_queued=False):
     branch = conversation["active_branch_id"]
     if row(
@@ -89,10 +110,5 @@ def assert_main_idle(db, conversation, *, ignore_turn_id=None, allow_queued=Fals
         (branch, allow_queued, ignore_turn_id, ignore_turn_id),
     ):
         raise DomainError("MAIN_BUSY", 409)
-    messages = history(db, branch)
-    if (
-        messages
-        and messages[-1]["role"] == "assistant"
-        and json.loads(messages[-1]["content_json"]).get("question")
-    ):
+    if pending_question(db, branch):
         raise DomainError("MAIN_WAITING_USER", 409)
