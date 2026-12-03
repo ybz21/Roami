@@ -5,6 +5,13 @@ import json
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import identity, now_ms
 from roami_agent.protocol.serialization import encoded
+from roami_agent.replies.notification_pages import (
+    NOTICE_BRANCH,
+    NOTICE_CONTENT,
+    NOTICE_EVENT_FROM,
+    NOTICE_READ_CURSOR,
+    SYSTEM_NOTICE_EVENT,
+)
 from roami_agent.replies.notification_policy import notification_category
 from roami_agent.storage.context_admission import assert_context_admitted
 from roami_agent.storage.database import row, rows
@@ -21,11 +28,9 @@ class DeliveryOutbox:
         )["event_cursor"]
         events = rows(
             db,
-            "SELECT e.*,m.content_json,m.branch_id FROM events e JOIN conversations c ON c.id=e.conversation_id "
-            "JOIN messages m ON m.id=e.message_id WHERE c.owner_id=? AND c.deleted_ms IS NULL "
-            "AND m.deleted_ms IS NULL AND e.kind='message.completed' AND e.id>? "
-            "AND NOT EXISTS(SELECT 1 FROM task_attempts a JOIN branches b ON b.id=a.native_branch_id WHERE b.conversation_id=c.id) "
-            "ORDER BY e.id LIMIT 128",
+            f"SELECT e.id,e.conversation_id,e.payload_json,{NOTICE_CONTENT} AS content_json"
+            + NOTICE_EVENT_FROM
+            + "AND e.id>? ORDER BY e.id LIMIT 128",
             (owner, cursor),
         )
         for item in events:
@@ -91,10 +96,14 @@ class DeliveryOutbox:
             )
             items = rows(
                 db,
-                "SELECT d.*,e.conversation_id,e.message_id,e.turn_id,e.payload_json,m.content_json,m.branch_id,m.deleted_ms,c.title,c.deleted_ms AS conversation_deleted_ms,r.event_cursor AS read_cursor "
+                "SELECT d.*,e.kind,e.conversation_id,e.message_id,e.turn_id,e.payload_json,"
+                f"{NOTICE_CONTENT} AS content_json,{NOTICE_BRANCH} AS branch_id,"
+                f"m.deleted_ms,c.title,c.deleted_ms AS conversation_deleted_ms,{NOTICE_READ_CURSOR} AS read_cursor "
                 "FROM deliveries d JOIN channel_bindings b ON b.id=d.channel_id JOIN conversations c ON c.id=b.conversation_id "
-                "JOIN events e ON e.id=d.event_id JOIN messages m ON m.id=e.message_id LEFT JOIN conversation_reads r ON r.conversation_id=c.id AND r.owner_id=c.owner_id "
+                "JOIN events e ON e.id=d.event_id LEFT JOIN messages m ON m.id=e.message_id "
+                "LEFT JOIN conversation_reads r ON r.conversation_id=c.id AND r.owner_id=c.owner_id "
                 "WHERE c.owner_id=? AND b.enabled=1 AND json_extract(b.route_json,'$.kind')='app' AND d.state IN ('pending','failed') "
+                f"AND (m.id IS NOT NULL OR e.kind='{SYSTEM_NOTICE_EVENT}') "
                 "AND (d.state='pending' OR d.retry_ms IS NOT NULL) AND COALESCE(d.retry_ms,0)<=? ORDER BY d.event_id LIMIT 32",
                 (owner, at),
             )
@@ -181,6 +190,7 @@ class DeliveryOutbox:
                     "conversationId": item["conversation_id"],
                     "branchId": item["branch_id"],
                     "messageId": item["message_id"],
+                    "system": item["kind"] == SYSTEM_NOTICE_EVENT,
                     "hidePreview": eligibility["hidePreview"],
                     "title": "Roami" if eligibility["hidePreview"] else item["title"][:100],
                     "body": "" if eligibility["hidePreview"] else text[:300],
@@ -193,7 +203,7 @@ class DeliveryOutbox:
     @staticmethod
     def unread(db, owner):
         return db.execute(
-            "SELECT COUNT(*) FROM events e JOIN conversations c ON c.id=e.conversation_id JOIN messages m ON m.id=e.message_id LEFT JOIN conversation_reads r ON r.conversation_id=c.id AND r.owner_id=c.owner_id WHERE c.owner_id=? AND c.deleted_ms IS NULL AND m.deleted_ms IS NULL AND e.kind='message.completed' AND e.id>COALESCE(r.event_cursor,0) AND NOT EXISTS(SELECT 1 FROM task_attempts a JOIN branches b ON b.id=a.native_branch_id WHERE b.conversation_id=c.id)",
+            "SELECT COUNT(*)" + NOTICE_EVENT_FROM + f"AND e.id>{NOTICE_READ_CURSOR}",
             (owner,),
         ).fetchone()[0]
 

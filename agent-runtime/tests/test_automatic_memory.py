@@ -586,12 +586,56 @@ async def test_memory_extraction_uses_current_worker_after_stale_route_and_alert
         notices = await store.call(
             lambda db: rows(
                 db,
-                "SELECT payload_json FROM events WHERE conversation_id=? "
+                "SELECT kind,message_id,payload_json FROM events WHERE conversation_id=? "
                 "AND json_extract(payload_json,'$.source')='background_health'",
                 (conversation["id"],),
             )
         )
         assert len(notices) == 1
+        assert notices[0]["kind"] == "notification.system"
+        assert notices[0]["message_id"] is None
         assert json.loads(notices[0]["payload_json"])["priority"] == "attention"
+    finally:
+        await runtime.close()
+
+
+async def test_memory_failures_alert_in_inbox_without_changing_chat(store):
+    class MemoryModel:
+        model = "memory"
+        response = "invalid JSON"
+
+        async def stream(self, messages, tools):
+            yield ModelEvent("text", self.response)
+
+    model = MemoryModel()
+    runtime = Runtime(store, ConversationModel(), memory_model=model)
+    await runtime.start()
+    try:
+        cid = (await runtime.conversations.create("alice"))["id"]
+        for index, (outcome, notice_count) in enumerate(
+            [("failed", 0), ("failed", 1), ("failed", 1), ("done", 1), ("failed", 1), ("failed", 2)]
+        ):
+            model.response = '{"memories":[]}' if outcome == "done" else "invalid JSON"
+            prompt = f"Remember facts from note {index}"
+            turn = await runtime.chat.submit("alice", cid, f"health-{index}", prompt)
+            await until(
+                store,
+                lambda db, state=outcome, turn_id=turn["turnId"]: row(
+                    db,
+                    "SELECT j.id FROM jobs j JOIN events e ON e.id=j.aggregate_id "
+                    "WHERE j.kind='memory.extract' AND j.state=? AND e.turn_id=?",
+                    (state, turn_id),
+                ),
+            )
+            messages = (await runtime.conversations.messages("alice", cid))["messages"]
+            assert [item["role"] for item in messages] == ["user", "assistant"] * (index + 1)
+            assert messages[-1]["content"]["text"] == "Answer: " + prompt
+            notices = (await runtime.notifications.page("alice", conversation_id=cid))["items"]
+            alerts = [item for item in notices if item["priority"] == "attention"]
+            assert len(alerts) == notice_count
+            assert all(
+                alert["message_id"] is None and "MEMORY_EXTRACTION_FAILED" in alert["summary"]
+                for alert in alerts
+            )
     finally:
         await runtime.close()

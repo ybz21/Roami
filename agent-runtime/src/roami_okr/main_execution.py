@@ -378,7 +378,7 @@ class MainExecutions:
                 db, session, original["provider_id"], launch_key=proof["launchKey"]
             )
             db.execute(
-                "INSERT INTO project_okr_main_providers VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO project_main_providers VALUES(?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     owner,
                     original["project_id"],

@@ -4,13 +4,28 @@ from roami_agent.protocol.identity import now_ms
 from roami_agent.storage.database import rows
 from roami_agent.storage.transcript_repository import owned
 
-NOTICE_FROM = (
+SYSTEM_NOTICE_EVENT = "notification.system"
+NOTICE_BRANCH = "COALESCE(m.branch_id,c.active_branch_id)"
+NOTICE_READ_CURSOR = (
+    f"CASE WHEN e.kind='{SYSTEM_NOTICE_EVENT}' THEN COALESCE(r.system_event_cursor,0) "
+    "ELSE COALESCE(r.event_cursor,0) END"
+)
+NOTICE_CONTENT = (
+    f"CASE WHEN e.kind='{SYSTEM_NOTICE_EVENT}' THEN json_object("
+    "'text',json_extract(e.payload_json,'$.text'),"
+    "'source',json_extract(e.payload_json,'$.source'),'proactive',json('true')) "
+    "ELSE m.content_json END"
+)
+NOTICE_EVENT_FROM = (
     " FROM events e JOIN conversations c ON c.id=e.conversation_id "
-    "JOIN messages m ON m.id=e.message_id LEFT JOIN conversation_reads r "
+    "LEFT JOIN messages m ON m.id=e.message_id LEFT JOIN conversation_reads r "
     "ON r.conversation_id=c.id AND r.owner_id=c.owner_id WHERE c.owner_id=? "
-    "AND c.deleted_ms IS NULL AND m.deleted_ms IS NULL AND m.status!='deleted' "
-    "AND e.kind='message.completed' AND NOT EXISTS "
-    "(SELECT 1 FROM task_attempts a JOIN branches b ON b.id=a.native_branch_id WHERE b.conversation_id=c.id) "
+    f"AND c.deleted_ms IS NULL AND (e.kind='{SYSTEM_NOTICE_EVENT}' OR "
+    "(e.kind='message.completed' AND m.id IS NOT NULL AND m.deleted_ms IS NULL AND NOT EXISTS "
+    "(SELECT 1 FROM task_attempts a JOIN branches b ON b.id=a.native_branch_id WHERE b.conversation_id=c.id))) "
+)
+NOTICE_FROM = (
+    NOTICE_EVENT_FROM + "AND (m.id IS NULL OR m.status!='deleted') "
     "AND NOT EXISTS (SELECT 1 FROM context_omissions o WHERE o.owner_id=c.owner_id AND o.message_id=m.id) "
 )
 
@@ -20,7 +35,7 @@ def notification_summary(db, owner, conversation_id=None):
         owned(db, owner, conversation_id)
     result = dict(
         db.execute(
-            "SELECT COALESCE(SUM(e.id>COALESCE(r.event_cursor,0)),0) AS unread,COALESCE(MAX(e.id),0) AS cursor"
+            f"SELECT COALESCE(SUM(e.id>{NOTICE_READ_CURSOR}),0) AS unread,COALESCE(MAX(e.id),0) AS cursor"
             + NOTICE_FROM
             + " AND (? IS NULL OR e.conversation_id=?)",
             (owner, conversation_id, conversation_id),
@@ -35,16 +50,17 @@ def notification_page(db, owner, *, before=None, limit=20, unread_only=False, co
     if conversation_id:
         owned(db, owner, conversation_id)
     query = (
-        "SELECT e.id,e.conversation_id,e.message_id,m.branch_id,e.created_ms,substr(c.title,1,200) AS title,"
-        "substr(json_extract(native_content(m.content_json),'$.text'),1,180) AS summary,"
-        "(e.id<=COALESCE(r.event_cursor,0)) AS read" + NOTICE_FROM
+        f"SELECT e.id,e.conversation_id,e.message_id,{NOTICE_BRANCH} AS branch_id,e.created_ms,"
+        "substr(c.title,1,200) AS title,json_extract(e.payload_json,'$.priority') AS priority,"
+        f"substr(json_extract(native_content({NOTICE_CONTENT}),'$.text'),1,180) AS summary,"
+        f"(e.id<={NOTICE_READ_CURSOR}) AS read" + NOTICE_FROM
     )
     args = [owner]
     if conversation_id:
         query += " AND e.conversation_id=?"
         args.append(conversation_id)
     if unread_only:
-        query += " AND e.id>COALESCE(r.event_cursor,0)"
+        query += f" AND e.id>{NOTICE_READ_CURSOR}"
     if before is not None:
         query += " AND e.id<?"
         args.append(before)
@@ -53,14 +69,19 @@ def notification_page(db, owner, *, before=None, limit=20, unread_only=False, co
     return {"items": items, "nextCursor": str(items[-1]["id"]) if len(found) > limit else None}
 
 
-def mark_notifications_read(db, owner, cursor):
+def mark_notifications_read(db, owner, cursor, conversation_id=None):
+    if conversation_id:
+        owned(db, owner, conversation_id)
     db.execute(
-        "INSERT INTO conversation_reads(owner_id,conversation_id,event_cursor,updated_ms) "
-        "SELECT ?,e.conversation_id,MAX(e.id),?"
+        "INSERT INTO conversation_reads(owner_id,conversation_id,event_cursor,system_event_cursor,updated_ms) "
+        f"SELECT ?,e.conversation_id,MAX(CASE WHEN e.kind!='{SYSTEM_NOTICE_EVENT}' THEN e.id ELSE 0 END),"
+        f"MAX(CASE WHEN e.kind='{SYSTEM_NOTICE_EVENT}' THEN e.id ELSE 0 END),?"
         + NOTICE_FROM
-        + " AND e.id<=? GROUP BY e.conversation_id "
+        + " AND e.id<=? AND (? IS NULL OR e.conversation_id=?) GROUP BY e.conversation_id "
         "ON CONFLICT(owner_id,conversation_id) DO UPDATE SET "
-        "event_cursor=MAX(conversation_reads.event_cursor,excluded.event_cursor),updated_ms=excluded.updated_ms",
-        (owner, now_ms(), owner, cursor),
+        "event_cursor=MAX(conversation_reads.event_cursor,excluded.event_cursor),"
+        "system_event_cursor=MAX(conversation_reads.system_event_cursor,excluded.system_event_cursor),"
+        "updated_ms=excluded.updated_ms",
+        (owner, now_ms(), owner, cursor, conversation_id, conversation_id),
     )
-    return notification_summary(db, owner)
+    return notification_summary(db, owner, conversation_id)

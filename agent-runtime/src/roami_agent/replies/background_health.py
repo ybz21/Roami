@@ -34,7 +34,7 @@ def background_outcome(
     ):
         return
     code = public_error_code(error) or "BACKGROUND_EXECUTION_FAILED"
-    Notifications.publish_in_transaction(
+    Notifications.publish_system_in_transaction(
         db,
         owner,
         cid,

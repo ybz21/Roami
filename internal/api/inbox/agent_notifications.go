@@ -19,6 +19,7 @@ type AgentNotice struct {
 	ConversationID string `json:"conversationId"`
 	BranchID       string `json:"branchId"`
 	MessageID      string `json:"messageId"`
+	System         bool   `json:"system"`
 	HidePreview    bool   `json:"hidePreview"`
 	Title          string `json:"title"`
 	Body           string `json:"body"`
@@ -35,7 +36,11 @@ type AgentDeliveryOutcome struct {
 
 // Accepted means enqueued to an App connection or accepted by a push gateway, never device display.
 func (a *Handler) DeliverAgentNotice(ctx context.Context, notice AgentNotice) AgentDeliveryOutcome {
-	p := PushPayload{ID: notice.EventID, Type: "agent.message", Conversation: notice.ConversationID,
+	kind := "agent.message"
+	if notice.System {
+		kind = "agent.notification"
+	}
+	p := PushPayload{ID: notice.EventID, Type: kind, Conversation: notice.ConversationID,
 		Branch: notice.BranchID, Message: notice.MessageID, Title: notice.Title, Body: notice.Body,
 		HidePreview: notice.HidePreview, Badge: notice.Badge}
 	if p.Title == "" || p.Title == "New conversation" {
@@ -138,10 +143,13 @@ func ValidAgentNotice(n AgentNotice) bool {
 	if n.ID == "" || len(n.ID) > 200 || n.ClaimToken == "" || len(n.ClaimToken) > 200 || n.EventID < 1 || n.Badge < 0 || len(n.Title) > 1000 || len(n.Body) > 2000 {
 		return false
 	}
-	for _, id := range []string{n.ConversationID, n.BranchID, n.MessageID} {
+	if n.System != (n.MessageID == "") {
+		return false
+	}
+	for _, id := range []string{n.ConversationID, n.BranchID} {
 		if id == "" || len(id) > 200 || strings.ContainsAny(id, "/?#\\") {
 			return false
 		}
 	}
-	return true
+	return len(n.MessageID) <= 200 && !strings.ContainsAny(n.MessageID, "/?#\\")
 }

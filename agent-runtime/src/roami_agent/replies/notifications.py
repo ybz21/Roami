@@ -1,4 +1,4 @@
-"Proactive messages and monotonic read cursors share the canonical conversation log."
+"Publish proactive replies and system notices with durable delivery and read cursors."
 
 import hashlib
 import json
@@ -6,6 +6,13 @@ import json
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import now_ms
 from roami_agent.protocol.serialization import encoded
+from roami_agent.replies.notification_pages import (
+    NOTICE_BRANCH,
+    NOTICE_CONTENT,
+    NOTICE_EVENT_FROM,
+    NOTICE_READ_CURSOR,
+    SYSTEM_NOTICE_EVENT,
+)
 from roami_agent.replies.notification_policy import notification_category
 from roami_agent.storage.database import event, row, rows
 from roami_agent.storage.transcript_repository import message, owned
@@ -35,11 +42,7 @@ class Notifications:
     def publish_in_transaction(
         db, owner, cid, text, *, source, dedupe_key, priority="normal", branch_id=None
     ):
-        key = (
-            "notice:"
-            + hashlib.sha256(encoded([owner, cid, source, dedupe_key]).encode()).hexdigest()
-        )
-        digest = hashlib.sha256(encoded([text, priority]).encode()).hexdigest()
+        key, digest = _notice_identity("notice", owner, cid, source, dedupe_key, text, priority)
         conversation = owned(db, owner, cid)
         if branch_id and not row(
             db, "SELECT id FROM branches WHERE id=? AND conversation_id=?", (branch_id, cid)
@@ -77,24 +80,35 @@ class Notifications:
             key=key,
             message_id=mid,
         )
-        # Delivery outbox is committed with the message; adapters can fail independently.
-        for binding in rows(
-            db,
-            "SELECT id,json_extract(route_json,'$.kind') AS kind FROM channel_bindings WHERE conversation_id=? AND enabled=1",
-            (cid,),
-        ):
-            db.execute(
-                "INSERT INTO deliveries(id,event_id,channel_id,state,category) VALUES(?,?,?,'pending',?)",
-                (
-                    f"{cursor}:{binding['id']}",
-                    cursor,
-                    binding["id"],
-                    (notification_category(source, priority, proactive=True))
-                    if binding["kind"] == "app"
-                    else None,
-                ),
-            )
+        _enqueue_deliveries(db, cid, cursor, source, priority)
         return {"eventId": cursor, "messageId": mid, "reused": False}
+
+    @staticmethod
+    def publish_system_in_transaction(db, owner, cid, text, *, source, dedupe_key, priority):
+        owned(db, owner, cid)
+        key, digest = _notice_identity(
+            "system-notice", owner, cid, source, dedupe_key, text, priority
+        )
+        old = row(db, "SELECT id,payload_json FROM events WHERE event_key=?", (key,))
+        if old:
+            if json.loads(old["payload_json"])["digest"] != digest:
+                raise DomainError("NOTIFICATION_KEY_CONFLICT", 409)
+            return old["id"]
+        cursor = event(
+            db,
+            cid,
+            SYSTEM_NOTICE_EVENT,
+            {
+                "text": text,
+                "source": source,
+                "priority": priority,
+                "proactive": True,
+                "digest": digest,
+            },
+            key=key,
+        )
+        _enqueue_deliveries(db, cid, cursor, source, priority)
+        return cursor
 
     async def summary(self, owner, conversation_id=None):
         from roami_agent.replies.notification_pages import notification_summary
@@ -115,22 +129,22 @@ class Notifications:
             )
         )
 
-    async def mark_all_read(self, owner, cursor):
+    async def mark_all_read(self, owner, cursor, conversation_id=None):
         from roami_agent.replies.notification_pages import mark_notifications_read
 
-        return await self.db.call(lambda db: mark_notifications_read(db, owner, cursor), write=True)
+        return await self.db.call(
+            lambda db: mark_notifications_read(db, owner, cursor, conversation_id), write=True
+        )
 
     async def list(self, owner, *, include_read=False):
         def read(db):
             return rows(
                 db,
-                "SELECT e.id,e.conversation_id,e.message_id,m.branch_id,e.payload_json,e.created_ms,"
-                "c.title,m.content_json,(e.id<=COALESCE(r.event_cursor,0)) AS read FROM events e JOIN conversations c ON c.id=e.conversation_id "
-                "JOIN messages m ON m.id=e.message_id LEFT JOIN conversation_reads r "
-                "ON r.conversation_id=c.id AND r.owner_id=c.owner_id WHERE c.owner_id=? "
-                "AND c.deleted_ms IS NULL AND m.deleted_ms IS NULL AND e.kind='message.completed' "
-                "AND NOT EXISTS (SELECT 1 FROM task_attempts a JOIN branches b ON b.id=a.native_branch_id WHERE b.conversation_id=c.id) "
-                "AND (? OR e.id>COALESCE(r.event_cursor,0)) ORDER BY e.id DESC LIMIT 200",
+                f"SELECT e.id,e.conversation_id,e.message_id,{NOTICE_BRANCH} AS branch_id,e.payload_json,"
+                f"e.created_ms,c.title,{NOTICE_CONTENT} AS content_json,"
+                f"(e.id<={NOTICE_READ_CURSOR}) AS read"
+                + NOTICE_EVENT_FROM
+                + f"AND (? OR e.id>{NOTICE_READ_CURSOR}) ORDER BY e.id DESC LIMIT 200",
                 (owner, include_read),
             )
 
@@ -140,13 +154,7 @@ class Notifications:
         def read(db):
             result = row(
                 db,
-                "SELECT COUNT(*) AS count FROM events e "
-                "JOIN conversations c ON c.id=e.conversation_id "
-                "JOIN messages m ON m.id=e.message_id LEFT JOIN conversation_reads r "
-                "ON r.conversation_id=c.id AND r.owner_id=c.owner_id WHERE c.owner_id=? "
-                "AND c.deleted_ms IS NULL AND m.deleted_ms IS NULL AND e.kind='message.completed' "
-                "AND NOT EXISTS (SELECT 1 FROM task_attempts a JOIN branches b ON b.id=a.native_branch_id WHERE b.conversation_id=c.id) "
-                "AND e.id>COALESCE(r.event_cursor,0)",
+                "SELECT COUNT(*) AS count" + NOTICE_EVENT_FROM + f"AND e.id>{NOTICE_READ_CURSOR}",
                 (owner,),
             )
             return result["count"]
@@ -181,3 +189,31 @@ class Notifications:
             }
 
         return await self.db.call(write, write=True)
+
+
+def _notice_identity(prefix, owner, cid, source, dedupe_key, text, priority):
+    key = (
+        prefix
+        + ":"
+        + hashlib.sha256(encoded([owner, cid, source, dedupe_key]).encode()).hexdigest()
+    )
+    digest = hashlib.sha256(encoded([text, priority]).encode()).hexdigest()
+    return key, digest
+
+
+def _enqueue_deliveries(db, cid, event_id, source, priority):
+    app_category = notification_category(source, priority, proactive=True)
+    for binding in rows(
+        db,
+        "SELECT id,json_extract(route_json,'$.kind') AS kind FROM channel_bindings WHERE conversation_id=? AND enabled=1",
+        (cid,),
+    ):
+        db.execute(
+            "INSERT INTO deliveries(id,event_id,channel_id,state,category) VALUES(?,?,?,'pending',?)",
+            (
+                f"{event_id}:{binding['id']}",
+                event_id,
+                binding["id"],
+                app_category if binding["kind"] == "app" else None,
+            ),
+        )

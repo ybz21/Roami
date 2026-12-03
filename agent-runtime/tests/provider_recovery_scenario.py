@@ -317,7 +317,7 @@ async def restore_scheduled_team(database, executor, root):
         def bind_initial(db):
             proof = main_proof["sessionBinding"]
             db.execute(
-                "INSERT INTO project_okr_main_providers VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO project_main_providers VALUES(?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     owner,
                     "team-project",
@@ -501,7 +501,8 @@ async def restore_scheduled_team(database, executor, root):
             lambda db: rows(
                 db,
                 "SELECT source,priority FROM (SELECT json_extract(payload_json,'$.source') AS source,"
-                "json_extract(payload_json,'$.priority') AS priority FROM events WHERE conversation_id=?) "
+                "json_extract(payload_json,'$.priority') AS priority FROM events WHERE conversation_id=? "
+                "AND kind='notification.system' AND message_id IS NULL) "
                 "WHERE source IN ('native_session_recovery','background_health') ORDER BY source",
                 (cid,),
             )
