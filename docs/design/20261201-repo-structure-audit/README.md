@@ -1,6 +1,6 @@
 # 仓库代码结构梳理与分阶段整改
 
-> **创建日期**：2026-12-01｜**最新进展更新**：2026-12-02  
+> **创建日期**：2026-12-01｜**最新进展更新**：2026-12-03  
 > **范围**：全仓目录布局、Go 服务端/CLI、Python `agent-runtime`、前端 Web/Mobile、插件体系、Skills、质量门禁与文档资产。
 
 ## 文档索引
@@ -8,7 +8,7 @@
 - [仓库代码合理性与目录结构梳理报告（report.md）](./report.md) — 全仓量化盘点、架构亮点、按 P0/P1/P2 分级的结构性问题（附依赖图与实证路径）及目标目录蓝图。
 - [分阶段仓库代码结构整改方案（remediation-plan.md）](./remediation-plan.md) — 按 **3 个阶段 / 16 个原子 PR** 拆解的可执行落地手册，包含逐文件/符号级解耦清单、验收命令与阶段量化指标（已持续同步完成状态）。
 
-## 整改落地进展（截至 2026-12-02）
+## 整改落地进展（截至 2026-12-03）
 
 ### 已完成并合入 `main`
 
@@ -22,16 +22,19 @@
 | **PR-06** | 切断 Go `internal -> backend` 反向依赖 | PR #1256 (`e6c2db0d`) | #1250（已关闭）· 隶属 #1241 | `backend/{project,worktree,ttmux}` 迁入 `internal/`，`GO_INTERNAL_BASELINE` 清零升级为 0 容忍硬拦截 |
 | **PR-08** | 抽离 6 个跨语言核心执行 Prompt | PR #1257 (`17d221eb`) | #1251（已关闭）· 隶属 #1242 | 6 个规范 Prompt 迁至顶层 `prompts/`（含 `prompts/embed.go`），Go / Python / Docker 跨目录硬穿透清零 |
 | **PR-04 前端 + PR-09** | 重命名 `workspace-state` 并拆分前端超大扁平目录 | PR #1255 (`26c4c113`) | #1252（已关闭）· 隶属 #1243 | `app/workspace-state.ts`→`workspace-tabs-state.ts`；`components/agent/`（157f → 6 子域）与 `components/capabilities/`（112f → 5 子域）拆分完成，产物字节级一致；已部署至 `192.168.120.188`（`local-26c4c113`） |
+| **PR-10** | 模块化拆分 `index.css` 与 `i18n/locales/*.ts` | PR #1262 (`dbda9b99`) | #1258（已关闭）· 隶属 #1243 | `index.css` 拆入 `src/styles/*`，中英文 6,357 词条按域拆分且键值零差异，`i18n-audit.mjs` 升级为 type checker 检测 |
+| **PR-14a** | 抽离 `roami_rsi` 独立包并收敛 `roami_okr` 存储耦合 | PR #1263 (`7a55aa5b`) | #1260（已关闭）· 隶属 #1242 | `roami_rsi` 独立成顶层包，`server/http.py` 反向导入归零，`roami_okr` 16 文件统一经 `okr_facade` 门面访问 |
+| **PR-12** | 按领域归组 Go `internal/` 前缀平铺包 | PR #1265 (`ecaad4aa`) | #1259（已关闭）· 隶属 #1241 | 4 组 21 个包迁入 `internal/{agent,session,memguard,terminal}/*`（一级目录 42 → 21），`GO_NAME_BASELINE` 清零；已部署至 `192.168.120.188`（`local-ecaad4aa`） |
+| **PR-13a** | 按领域归组 `backend/` 剩余 15 个包并收拢至 `internal/` | PR #1268 (`f3dc4af0`) | #1267（已关闭）· 隶属 #1241 | 原 `backend/` 15 个包全部迁入 `internal/{server,terminal/pty,remote,cluster,api,okr,search}`，`backend/` 跟踪源码清零，Go 代码统一为 `cmd/`→`internal/`→`pkg/`←`plugins/` 四层 |
 
-### 当前推进中（第三批 · Codex 开发 + Claude 评审）
+### 当前推进中（第四批 · Codex 开发 + Claude 评审）
 
-1. **#1258（隶属 #1243 · PR-10，P1）**：模块化拆分 `frontend/src/index.css`（3.5k 行）至 `src/styles/` 并按域拆分 `i18n/locales/{zh-CN,en-US}.ts`（各 ~6.5k 行）。
-2. **#1259（隶属 #1241 · PR-12，P1）**：按领域归组 `internal/` 4 组前缀平铺包（`agent/*`、`session/*`、`memguard/*`、`terminal/*`），清零 `GO_NAME_BASELINE`。
-3. **#1260（隶属 #1242 · PR-14a，P1）**：将 `roami_agent/improvement/` 抽离为独立 `roami_rsi` 包、消除 `server/http.py` 双向依赖，并收敛 `roami_okr` 对 `roami_agent.storage` 内部的 46 处直连。
+1. **#1270（隶属 #1243 · PR-11，P1）**：收敛仅 3–4 处使用的 Radix/Tailwind 双 UI 栈（删除 `components/ui/` 与 10 个冗余依赖）并优化 Vite 构建分包与内存（合入后 #1243 收官）。
+2. **#1271（隶属 #1241 · PR-13b-1，P1）**：下沉 `cmd/roami/` 业务子命令（`agent-*`、`native-session-*`、`adb`/`model`/`project-okr`/`speech`）至 `internal/cli/*`，瘦身主入口。
+3. **#1272（隶属 #1241 · PR-13b-2，P1）**：按业务路由域拆解 `internal/api/`（144 Go 文件）为持有窄接口的领域子包。
 
-### 后续规划（第四批收尾）
+### 后续规划（第五批终章收尾）
 
-- **#1243 · PR-11**：收敛仅 3–4 处使用的 Radix/Tailwind 双 UI 栈并优化 Vite 构建内存与分包（待 #1258 合入后衔接）。
-- **#1241 · PR-13**：拆分 Go 四大上帝包（`backend/api`、`internal/agent/execution`、`cmd/roami`）并逐步收拢 `backend/*`（待 #1259 合入后衔接）。
-- **#1242 · PR-14b**：根 `cases/`（109 目录）与评测脚本迁入 `eval/`，并移除 PR-14a 兼容重导出垫片（待 #1260 合入后衔接）。
-- **#1244 · PR-15 / PR-16**：清理 `scripts/install/lib/common.sh`（清零 `NAME_BASELINE`）、厘清 `skills/` 分类、收拢 6 处分散测试脚本、`docs/` 历史原型瘦身与历史品牌名（`ttmux`/`roam`）清理。
+- **#1241 · PR-13b-3**：拆解 `internal/agent/execution/`（按 Provider 抽子包）及嵌入式 JS 治理。
+- **#1242 · PR-14b**：根 `cases/`（109 目录）与评测脚本迁入 `eval/`，并移除 PR-14a 兼容重导出垫片（合入后 #1242 收官）。
+- **#1244 · PR-15 / PR-16**：清理 `scripts/install/lib/common.sh`（清零 `NAME_BASELINE`）、厘清 `skills/` 分类、收拢 6 处分散测试脚本、`docs/` 历史原型瘦身与历史品牌名（`ttmux`/`roam`）清理（合入后 #1244 收官）。
