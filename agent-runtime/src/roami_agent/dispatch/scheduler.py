@@ -329,9 +329,13 @@ class Scheduler:
             await self.db.call(lambda db: advance(db, job["id"]), write=True)
             return
         if job["kind"] == "swarm.goal.daily":
+            from roami_agent.dispatch.scheduled_health import scheduled_admission_failed
             from roami_agent.storage.swarm_daily_goal import advance
 
-            await self.db.call(lambda db: advance(db, job["id"]), write=True)
+            await self.db.call(
+                lambda db: advance(db, job["id"], on_failure=scheduled_admission_failed),
+                write=True,
+            )
             return
         if job["kind"] == "swarm.goal.start":
             from roami_agent.storage.swarm_goal_start import advance

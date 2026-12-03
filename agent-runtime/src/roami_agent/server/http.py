@@ -702,8 +702,10 @@ def create_app(
         return {"data": await runtime.notifications.summary(owner, conversationId)}
 
     @app.post("/v1/notifications/read")
-    async def read_notices(owner: Owner, body: ReadCursor):
-        return {"data": await runtime.notifications.mark_all_read(owner, body.eventId)}
+    async def read_notices(owner: Owner, body: ReadCursor, conversationId: str | None = None):
+        return {
+            "data": await runtime.notifications.mark_all_read(owner, body.eventId, conversationId)
+        }
 
     @app.get("/v1/notification-list")
     async def notice_list(

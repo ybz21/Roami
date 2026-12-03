@@ -4,8 +4,15 @@ from roami_agent.protocol.errors import DomainError
 from roami_agent.storage.swarm_goal_schedule import check_wait, proposal, save_wait, wait_context
 
 
-def schedule_identity(proof):
-    return {key: value for key, value in proof.items() if key not in {"observedAtMs", "nextTickMs"}}
+def same_schedule(previous, actual):
+    ignored = {"observedAtMs", "nextTickMs", "scheduleConfigSha256"}
+    if previous.get("scheduleConfigSha256") and actual.get("scheduleConfigSha256"):
+        if previous["scheduleConfigSha256"] != actual["scheduleConfigSha256"]:
+            return False
+        ignored.add("scheduleSha256")
+    return {key: value for key, value in previous.items() if key not in ignored} == {
+        key: value for key, value in actual.items() if key not in ignored
+    }
 
 
 class GoalSchedule:
@@ -24,7 +31,7 @@ class GoalSchedule:
                 previous.get(k) != v for k, v in context.items()
             ):
                 raise DomainError("SWARM_GOAL_CHECKPOINT_CHANGED", 409)
-            if schedule_identity(previous["schedule"]) != schedule_identity(schedule):
+            if not same_schedule(previous["schedule"], schedule):
                 raise DomainError("GOAL_SCHEDULE_CHANGED", 409)
             schedule = previous["schedule"]
         return await self.db.call(
@@ -39,7 +46,7 @@ class GoalSchedule:
         if any(previous.get(k) != v for k, v in context.items()):
             raise DomainError("SWARM_GOAL_CHECKPOINT_CHANGED", 409)
         actual = await self.source.read(context["scope"])
-        if schedule_identity(previous["schedule"]) != schedule_identity(actual):
+        if not same_schedule(previous["schedule"], actual):
             raise DomainError("GOAL_SCHEDULE_CHANGED", 409)
         return previous
 

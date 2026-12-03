@@ -14,6 +14,7 @@ import (
 	"github.com/ybz21/Roami/internal/agent/execution/record"
 	"github.com/ybz21/Roami/internal/memguard"
 	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
+	"github.com/ybz21/Roami/internal/session/ipc"
 	sessmeta "github.com/ybz21/Roami/internal/session/store"
 )
 
@@ -91,6 +92,9 @@ func (s Service) startNativeExecution(ctx context.Context, dir string, spec Spec
 func (s Service) nativePaneBinding(session, pane string) (SessionBinding, error) {
 	router, ctx, cancel, err := s.nativeTerminal()
 	defer cancel()
+	if errors.Is(err, sessionipc.ErrNoActiveHost) {
+		return SessionBinding{}, fmt.Errorf("SESSION_TARGET_NOT_FOUND")
+	}
 	if err != nil {
 		return SessionBinding{}, fmt.Errorf("SESSION_OBSERVATION_FAILED: %w", err)
 	}
@@ -162,7 +166,9 @@ func (s Service) executionAttached(binding SessionBinding) (bool, error) {
 func (s Service) resolveExecutionSession(id string) error {
 	if s.Terminal != nil {
 		_, err := s.nativePaneBinding(id, "")
-		return err
+		if err == nil || err.Error() != "SESSION_TARGET_NOT_FOUND" || strings.HasPrefix(id, executionSessionPrefix) || s.Runtime.TmuxBin == "" {
+			return err
+		}
 	}
 	_, err := s.Runtime.ResolveStrict(id)
 	return err

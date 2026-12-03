@@ -25,40 +25,46 @@ func validMemoryEdits(edits []MemoryEdit) bool {
 	return true
 }
 
-func editedMemory(current []byte, edits []MemoryEdit) ([]byte, error) {
+func editedMemory(current []byte, edits []MemoryEdit) ([]byte, []memoryRange, error) {
 	if !validMemoryEdits(edits) || !utf8.Valid(current) {
-		return nil, ErrInvalid
+		return nil, nil, ErrInvalid
 	}
 	type replacement struct {
 		start, end int
 		text       string
 	}
-	resultSize := len(current)
 	original := string(current)
 	changes := make([]replacement, 0, len(edits))
 	for _, edit := range edits {
 		start := strings.Index(original, edit.OldText)
 		if start < 0 || start != strings.LastIndex(original, edit.OldText) {
-			return nil, ErrConflict
+			return nil, nil, ErrConflict
 		}
 		changes = append(changes, replacement{start, start + len(edit.OldText), edit.NewText})
-		resultSize += len(edit.NewText) - len(edit.OldText)
-	}
-	if resultSize > maxMemory {
-		return nil, memoryCapacity(len(current), resultSize)
 	}
 	sort.Slice(changes, func(i, j int) bool { return changes[i].start < changes[j].start })
 	for i := 1; i < len(changes); i++ {
 		if changes[i].start < changes[i-1].end {
-			return nil, ErrConflict
+			return nil, nil, ErrConflict
 		}
 	}
-	result := original
-	for i := len(changes) - 1; i >= 0; i-- {
-		change := changes[i]
-		result = result[:change.start] + change.text + result[change.end:]
+	var result strings.Builder
+	protected := make([]memoryRange, 0, len(changes))
+	end := 0
+	for _, change := range changes {
+		result.WriteString(original[end:change.start])
+		start := result.Len()
+		result.WriteString(change.text)
+		if change.text == "" {
+			// A deletion can join the paragraphs on either side of the edit.
+			protected = append(protected, memoryRange{start - 1, start + 1})
+		} else {
+			protected = append(protected, memoryRange{start, result.Len()})
+		}
+		end = change.end
 	}
-	return []byte(result), nil
+	result.WriteString(original[end:])
+	return []byte(result.String()), protected, nil
 }
 
 func (s *Store) EditMemoryOnce(projectID, key, expectedSHA256 string, edits []MemoryEdit) (*Workspace, error) {
@@ -92,11 +98,15 @@ func (s *Store) EditMemoryOnce(projectID, key, expectedSHA256 string, edits []Me
 		if hashText(current) != expectedSHA256 {
 			return nil, ErrConflict
 		}
-		result, err := editedMemory(current, edits)
+		result, protected, err := editedMemory(current, edits)
 		if err != nil {
 			return nil, err
 		}
-		op = &projectOperation{Key: key, Kind: "memory_edit", RequestSHA256: digest, Intent: projectOperationIntent{MemoryProtocol: 1, MemoryEdit: &memoryEditIntent{Result: string(result), PreviousSHA256: expectedSHA256, ResultSHA256: hashText(result)}}}
+		result, archive := rollMemory(result, len(result), currentArchiveMonth(), protected...)
+		if len(result) > maxMemory {
+			return nil, memoryCapacity(len(current), len(result))
+		}
+		op = &projectOperation{Key: key, Kind: "memory_edit", RequestSHA256: digest, Intent: projectOperationIntent{MemoryProtocol: 1, MemoryEdit: &memoryEditIntent{Archive: archive, Result: string(result), PreviousSHA256: expectedSHA256, ResultSHA256: hashText(result)}}}
 		if err := s.prepareOperation(projectID, op); err != nil {
 			return nil, err
 		}
@@ -105,5 +115,5 @@ func (s *Store) EditMemoryOnce(projectID, key, expectedSHA256 string, edits []Me
 	if intent == nil || !validDigest(intent.PreviousSHA256) || !validDigest(intent.ResultSHA256) || len(intent.Result) > maxMemory || !utf8.ValidString(intent.Result) || hashText([]byte(intent.Result)) != intent.ResultSHA256 {
 		return nil, ErrInvalid
 	}
-	return s.applyMemoryOperation(root, projectID, op, current, intent.PreviousSHA256, intent.ResultSHA256, []byte(intent.Result))
+	return s.applyMemoryOperation(root, projectID, op, current, intent.PreviousSHA256, intent.ResultSHA256, []byte(intent.Result), intent.Archive)
 }

@@ -15,6 +15,11 @@ from roami_agent.executors.targets import TargetDirectory
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import now_ms
 from roami_agent.protocol.serialization import encoded
+from roami_agent.providers.native_revival import (
+    assert_revival_safe,
+    prepare_revival,
+    revival_notice,
+)
 from roami_agent.storage.okr_facade import event, owned, receipt, row, rows
 from roami_okr.intake import assert_project_main
 from roami_okr.main_model_selection import (
@@ -48,6 +53,12 @@ def main_binding(db, owner, cid):
         "WHERE p.owner_id=? AND p.conversation_id=? ORDER BY p.generation DESC LIMIT 1",
         (owner, cid),
     )
+
+
+def native_binding(value):
+    binding = dict(value)
+    binding["binding"] = json.loads(binding.pop("binding_json"))
+    return binding
 
 
 def project_main_session_ids(db, owner, swarm):
@@ -344,6 +355,62 @@ class MainExecutions:
             raise DomainError("PROJECT_MAIN_CONTEXT_REJECTION_UNCONFIRMED", 409)
         return launch[1], refusal
 
+    async def revive(self, original, turn):
+        owner, cid = turn["owner_id"], turn["conversation_id"]
+
+        def check(db):
+            active = row(
+                db,
+                "SELECT 1 FROM turns t JOIN conversations c ON c.id=t.conversation_id "
+                "AND c.active_branch_id=t.branch_id WHERE t.id=? AND t.conversation_id=? "
+                "AND c.owner_id=? AND c.deleted_ms IS NULL AND t.state='running' AND t.lease_epoch=?",
+                (turn["id"], cid, owner, turn["lease_epoch"]),
+            )
+            current = main_binding(db, owner, cid)
+            if not active or current != original or pending_model_selection(db, cid):
+                raise DomainError("SESSION_RECOVERY_BINDING_CONFLICT", 409)
+            assert_revival_safe(db, cid, original["session_id"])
+
+        def bind(db):
+            check(db)
+            session, binding = proof["sessionId"], proof["sessionBinding"]
+            require_member_provider_available(
+                db, session, original["provider_id"], launch_key=proof["launchKey"]
+            )
+            db.execute(
+                "INSERT INTO project_main_providers VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    owner,
+                    original["project_id"],
+                    cid,
+                    original["generation"] + 1,
+                    original["executor"],
+                    original["model"],
+                    proof["launchKey"],
+                    session,
+                    original["provider_id"],
+                    encoded(binding),
+                    now_ms(),
+                ),
+            )
+            event(db, cid, "project.main.execution.changed", main_configuration(db, owner, cid))
+            return main_binding(db, owner, cid)
+
+        try:
+            await self.db.call(check)
+            proof = await prepare_revival(self.executor.command, original)
+            current = await self.db.call(bind, write=True)
+        except (DomainError, OSError, TimeoutError) as exc:
+            code = getattr(exc, "code", "SESSION_RECOVERY_UNAVAILABLE")
+
+            def notice(db):
+                if main_binding(db, owner, cid) == original:
+                    revival_notice(db, owner, cid, original, code)
+
+            await self.db.call(notice, write=True)
+            raise DomainError(code, 409) from exc
+        return current
+
     async def loop_for(self, loop, turn):
         owner, cid = turn["owner_id"], turn["conversation_id"]
         binding, review = await self.db.call(
@@ -351,10 +418,17 @@ class MainExecutions:
         )
         if binding is None:
             return loop
-        binding["binding"] = json.loads(binding.pop("binding_json"))
+        original = binding
+        binding = native_binding(binding)
         selected = copy(loop)
         if review and review["model"] is not None and selected.reply_reviewer is not None:
             selected.review_route = (review["model"], review["freeOnly"])
+
+        async def revive(_binding):
+            nonlocal binding, original
+            original = await self.revive(original, turn)
+            binding = native_binding(original)
+            return binding
 
         async def observe_delivery(launch_key, state):
             def write(db):
@@ -390,6 +464,7 @@ class MainExecutions:
             self.executor.command,
             capabilities=self.capabilities,
             delivery=observe_delivery,
+            revive=revive,
         )
         return selected
 
@@ -415,9 +490,7 @@ class MainExecutions:
             or not proof.get("routeRefusal")
         ):
             return
-        native = dict(binding)
-        native["binding"] = json.loads(native.pop("binding_json"))
-        model = NativeMain(native, turn, self.executor.command)
+        model = NativeMain(native_binding(binding), turn, self.executor.command)
         model.verify({"session": proof.get("sessionId"), "sessionBinding": proof["sessionBinding"]})
         await self.db.call(
             lambda db: (

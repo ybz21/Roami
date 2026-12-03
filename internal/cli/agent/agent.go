@@ -134,13 +134,13 @@ func (build Build) Run(args []string) int {
 		}
 		return 0
 	}
-	if sub != "status" && sub != "conversations" && sub != "new" && sub != "send" && sub != "history" && sub != "identity" && sub != "wake" && sub != "report" && sub != "reply" && sub != "notify" && sub != "steer" && sub != "steering" {
+	if sub != "status" && sub != "conversations" && sub != "new" && sub != "send" && sub != "history" && sub != "identity" && sub != "preflight" && sub != "wake" && sub != "report" && sub != "reply" && sub != "notify" && sub != "steer" && sub != "steering" {
 		fmt.Fprintf(os.Stderr, "unknown agent command %q\n", sub)
 		return 2
 	}
 	if daemon.HasToolContext() {
 		switch sub {
-		case "new", "send", "notify", "steer":
+		case "new", "send", "notify", "steer", "preflight":
 			return fail(fmt.Errorf("USE_REGISTERED_CLI_CAPABILITY"))
 		}
 	}
@@ -159,6 +159,11 @@ func (build Build) Run(args []string) int {
 			request["requestKey"] = *key
 		}
 		method, path, body = "POST", "/v1/conversations", request
+	case "preflight":
+		if *conversation == "" {
+			return fail(fmt.Errorf("--conversation is required"))
+		}
+		method, path = "POST", "/v1/conversations/"+url.PathEscape(*conversation)+"/preflight"
 	case "identity":
 		if *conversation == "" {
 			return fail(fmt.Errorf("--conversation is required"))

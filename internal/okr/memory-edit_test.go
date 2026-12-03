@@ -165,3 +165,45 @@ func TestMemoryEditPreparedRecoveryDoesNotRollBackLaterAppend(t *testing.T) {
 		t.Fatal("recovery lost subsequent knowledge", err)
 	}
 }
+
+func TestMemoryEditRollRetainsUpdatedCurrentRulesAndEditedHistoricalSection(t *testing.T) {
+	s, project := fileStore(t)
+	if _, err := s.Save("project", testConfig()); err != nil {
+		t.Fatal(err)
+	}
+	current := "# Team\n\nCurrent: old rule.\n\n"
+	historical := "## 2026-10-02 Execution log\n\n" + strings.Repeat("Archived evidence. ", 2700) + "\n\n"
+	corrected := "## 2026-10-03 Evidence caption\n\nPreviously attributed to Bob.\n\n"
+	recent := "## Latest decision\n\nContinue with the same provider."
+	previous := current + historical + corrected + recent
+	if err := os.WriteFile(filepath.Join(project, bundleRoot, "memory/team.md"), []byte(previous), 0600); err != nil {
+		t.Fatal(err)
+	}
+	before := hashText([]byte(previous))
+	newRule := "new rule. " + strings.Repeat("Retained requirement. ", 72)
+	if len(previous) >= memoryArchiveThreshold || len(previous)+len(newRule)-len("old rule") < memoryArchiveThreshold {
+		t.Fatal("fixture must cross the archive threshold through the edit")
+	}
+	edits := []MemoryEdit{{"old rule", newRule}, {"Previously attributed to Bob.", "Verified by Alice."}}
+	w, err := s.EditMemoryOnce("project", "correct-current-rule", before, edits)
+	expected := strings.Replace(current, "old rule", newRule, 1) +
+		strings.Replace(corrected, "Previously attributed to Bob.", "Verified by Alice.", 1) + recent
+	if err != nil || w.ProjectFiles.TeamMemory != expected {
+		t.Fatalf("edited paragraphs were lost on rotation: %v", err)
+	}
+	receipt := *w.ProjectFiles.OperationReceipt
+	w, err = s.AppendMemoryOnce("project", "append-later-decision", "Retain the confirmed outcome.", w.ProjectFiles.TeamMemorySha256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	later := w.ProjectFiles.TeamMemory
+	w, err = s.EditMemoryOnce("project", "correct-current-rule", before, edits)
+	if err != nil || w.ProjectFiles.TeamMemory != later || !reflect.DeepEqual(*w.ProjectFiles.OperationReceipt, receipt) {
+		t.Fatalf("retry changed the archive or a later decision: %v", err)
+	}
+	archive, err := os.ReadFile(filepath.Join(project, bundleRoot, "memory/archive", currentArchiveMonth()+".md"))
+	if err != nil || strings.Count(string(archive), historical) != 1 ||
+		strings.Contains(string(archive), "new rule") || strings.Contains(string(archive), "Verified by Alice.") {
+		t.Fatalf("wrong sections archived: %v", err)
+	}
+}

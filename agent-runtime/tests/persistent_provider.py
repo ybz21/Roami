@@ -189,6 +189,8 @@ def main():
             event("Notification", prompt_id=turn_id, notification_type="idle_prompt")
         Path("last-completed.txt").write_text(str(count))
         print(text, flush=True)
+        if provider == "claude":
+            print("────\r\n❯\r\n────", flush=True)
 
     event("SessionStart")
     turn(args[-1])

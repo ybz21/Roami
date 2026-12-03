@@ -393,9 +393,10 @@ async def test_schema38_preserves_project_main_provider_and_review_bindings(
     try:
         assert await upgraded.call(
             lambda db: rows(
-                db, "SELECT version FROM schema_meta WHERE version>=37 ORDER BY version"
+                db,
+                "SELECT version FROM schema_meta WHERE version BETWEEN 37 AND 39 ORDER BY version",
             )
-        ) == [{"version": 37}, {"version": 38}]
+        ) == [{"version": 37}, {"version": 38}, {"version": 39}]
         assert await upgraded.call(
             lambda db: row(
                 db,
@@ -403,6 +404,13 @@ async def test_schema38_preserves_project_main_provider_and_review_bindings(
                 "WHERE name='dispatch_error_since_ms'",
             )
         ) == {"name": "dispatch_error_since_ms"}
+        assert await upgraded.call(
+            lambda db: row(
+                db,
+                "SELECT name FROM pragma_table_info('conversation_reads') "
+                "WHERE name='system_event_cursor'",
+            )
+        ) == {"name": "system_event_cursor"}
         assert await upgraded.call(
             lambda db: row(
                 db,

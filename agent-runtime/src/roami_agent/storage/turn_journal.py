@@ -26,9 +26,10 @@ def completion_artifacts(db, owner, task_id, identifiers):
 
 
 class TurnJournal:
-    def __init__(self, database, *, render_delivery):
+    def __init__(self, database, *, render_delivery, scheduled_outcome=None):
         self.db = database
         self.render_delivery = render_delivery
+        self.scheduled_outcome = scheduled_outcome
 
     async def attempt_offset(self, turn):
         return await self.db.call(
@@ -313,6 +314,8 @@ class TurnJournal:
                     turn_id=turn["id"],
                     message_id=mid,
                 )
+                if self.scheduled_outcome:
+                    self.scheduled_outcome(db, turn, None)
                 for binding in rows(
                     db,
                     "SELECT id,json_extract(route_json,'$.kind') AS kind FROM channel_bindings WHERE conversation_id=? AND enabled=1",
@@ -348,9 +351,11 @@ class TurnJournal:
 
     async def fail(self, turn, state, code, *, completion=None):
         def write(db):
-            current = row(db, "SELECT lease_epoch FROM turns WHERE id=?", (turn["id"],))
-            if not current or current["lease_epoch"] != turn.get(
-                "lease_epoch", current["lease_epoch"]
+            current = row(db, "SELECT lease_epoch,state FROM turns WHERE id=?", (turn["id"],))
+            if (
+                not current
+                or current["state"] != "running"
+                or current["lease_epoch"] != turn.get("lease_epoch", current["lease_epoch"])
             ):
                 return
             clear_reply_previews(db, turn["id"])
@@ -369,6 +374,8 @@ class TurnJournal:
                 {"turnId": turn["id"], "error": code},
                 turn_id=turn["id"],
             )
+            if state == "failed" and self.scheduled_outcome:
+                self.scheduled_outcome(db, turn, code)
             if not completion or state == "interrupted":
                 return
             task = row(

@@ -36,8 +36,9 @@ type Run struct {
 	Session     string `json:"session,omitempty"`
 	Interactive bool   `json:"interactive,omitempty"`
 	// action=exec
-	Exit   *int   `json:"exit,omitempty"`
-	Output string `json:"output,omitempty"` // 只留末段(见 tailStr)
+	CommandSHA256 string `json:"commandSha256,omitempty"`
+	Exit          *int   `json:"exit,omitempty"`
+	Output        string `json:"output,omitempty"` // 只留末段(见 tailStr)
 
 	// 收尾（拉 Agent 的会话退出时补上，见 markDone）
 	DoneAt       int64  `json:"doneAt,omitempty"`
@@ -145,6 +146,9 @@ func runsCmd(ctx *sdk.Ctx, args map[string]string) (any, error) {
 		if r.Session != "" {
 			item["session"] = r.Session
 			item["interactive"] = r.Interactive
+		}
+		if r.CommandSHA256 != "" {
+			item["commandSha256"] = r.CommandSHA256
 		}
 		if r.Exit != nil {
 			item["exit"] = *r.Exit

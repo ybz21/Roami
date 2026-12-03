@@ -885,11 +885,17 @@ func (s *Store) updateMemory(projectID, content, expectedSha256 string, appendCo
 		return nil, err
 	}
 	result := []byte(content)
+	oldest := len(result)
 	if appendContent {
 		result = appendedMemory(current, content)
+		oldest = len(result) - len(content)
 	}
+	result, archive := rollMemory(result, oldest, currentArchiveMonth())
 	if len(result) > maxMemory {
 		return nil, memoryCapacity(len(current), len(result))
+	}
+	if err := writeMemoryArchive(root, expectedSha256, archive); err != nil {
+		return nil, err
 	}
 	if !bytes.Equal(current, result) {
 		if err := atomicFile(root, "memory/history/"+expectedSha256+".md", current); err != nil {

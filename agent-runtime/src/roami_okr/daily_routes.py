@@ -6,6 +6,7 @@ from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.http import Payload
 from roami_agent.server.http import Owner
 from roami_agent.storage.okr_facade import current_delegation, date_slot, queue
+from roami_okr.readiness import queue_verification
 
 
 class DailyGoalWake(Payload):
@@ -38,19 +39,17 @@ def mount_daily_routes(app, runtime):
                     "swarmId": sid,
                     "dailySlot": marker,
                 }
-            return {
-                "state": "accepted",
-                "delivered": True,
-                **queue(
-                    db,
-                    owner,
-                    sid,
-                    goal["id"],
-                    timezone=body.timezone,
-                    slot=body.slot,
-                    expected_date=body.date,
-                ),
-            }
+            queued = queue(
+                db,
+                owner,
+                sid,
+                goal["id"],
+                timezone=body.timezone,
+                slot=body.slot,
+                expected_date=body.date,
+            )
+            queue_verification(db, queued["jobId"])
+            return {"state": "accepted", "delivered": True, **queued}
 
         result = await runtime.db.call(submit, write=not body.dryRun)
         if not body.dryRun:
