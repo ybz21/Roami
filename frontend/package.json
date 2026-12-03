@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "npm run i18n:check && npm run hover:check && NODE_OPTIONS=--max-old-space-size=3072 vite build && node scripts/compress-dist.mjs",
+    "build": "npm run i18n:check && npm run hover:check && NODE_OPTIONS=--max-old-space-size=4096 vite build && node scripts/compress-dist.mjs",
     "i18n:check": "node scripts/i18n-audit.mjs",
     "hover:check": "node scripts/hover-scope-audit.mjs",
     "typecheck": "tsc --noEmit",

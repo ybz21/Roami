@@ -322,6 +322,6 @@ it('deletes the selected pool from its card without changing other models', asyn
   const save = vi.fn(async () => true)
   render(<App><ModelAggregationWorkspace {...requestNav} active catalog={{ ...catalog, models: [...catalog.models, target, other] }} busy={false} error="" save={save} retry={vi.fn()} onSource={vi.fn()} /></App>)
   fireEvent.click(within(screen.getByRole('region', { name: 'Alpha' })).getByRole('button', { name: 'modelDelete.action' }))
-  fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'capabilities.models.deleteAction' }))
+  fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'capabilities.models.deleteAction' }))
   await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({ models: [...catalog.models, other] })))
 })

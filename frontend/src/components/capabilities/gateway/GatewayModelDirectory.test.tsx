@@ -41,7 +41,7 @@ it('keeps paid upstream models out of the default directory and never infers fre
  vi.mocked(api).mockResolvedValue({ data: { revision:'r1', models:[row('paid-claude',{name:'Claude paid',pricing:'metered',inputModalities:['text','image'],outputModalities:['text']})] } })
  render(<App><GatewayModelDirectory catalog={{...catalog,sources:[{...catalog.sources[0],name:'openrouter-free'}]}} onSource={vi.fn()} /></App>)
  expect(screen.queryByRole('tab')).toBeNull()
- fireEvent.keyDown(screen.getByRole('combobox',{name:'gatewayWorkspace.kind'}),{key: 'Enter'})
+ fireEvent.keyDown(screen.getByRole('combobox', { name: 'gatewayWorkspace.kind' }), { key: 'ArrowDown', keyCode: 40, which: 40 })
  fireEvent.click(await screen.findByRole('option',{name:'gatewayWorkspace.kind.upstream'}))
  expect(await screen.findByText('Claude paid')).toBeTruthy()
  expect(screen.getByText('gatewayOptions.price.metered')).toBeTruthy()

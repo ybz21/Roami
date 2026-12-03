@@ -1,6 +1,6 @@
 import { cloneElement, forwardRef, useId, useRef, useState, type ButtonHTMLAttributes, type ComponentProps, type InputHTMLAttributes, type ReactElement, type ReactNode, type TextareaHTMLAttributes } from 'react'
 import { Checkbox as AntCheckbox, Dropdown as AntDropdown, Modal, Select as AntSelect, type SelectProps } from 'antd'
-import { CheckIcon, ChevronDown, CloseIcon } from '../../../icons'
+import { CheckIcon, ChevronDown } from '../../../icons'
 import { useI18n } from '../../../i18n'
 import './model-controls.css'
 
@@ -30,6 +30,7 @@ const TextArea = (props: TextareaHTMLAttributes<HTMLTextAreaElement>) => <textar
 const Password = ({ visibilityToggle: _visibilityToggle, ...props }: ComponentProps<typeof TextInput> & { visibilityToggle?: boolean }) => <TextInput {...props} type="password" />
 export const Input = Object.assign(TextInput, { TextArea, Password })
 export function InputNumber({ value, onChange, precision: _precision, ...props }: Omit<InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange'> & { value?: number | null; onChange?: (value: number | null) => void; precision?: number }) { return <TextInput {...props} type="number" value={value ?? ''} onChange={event => onChange?.(event.target.value === '' ? null : Number(event.target.value))} /> }
+// Render every option for assistive technology.
 export function Select<T extends string | number = string>({
   className = '', classNames, virtual = false, loading, ...props
 }: SelectProps<T>) {
@@ -121,6 +122,7 @@ export function Popconfirm({ children, title, description, onConfirm, okText, ca
   const [localOpen, setLocalOpen] = useState(false)
   const [failed, setFailed] = useState(false)
   const cancelRef = useRef<HTMLButtonElement>(null)
+  const descriptionId = useId()
   const open = controlledOpen ?? localOpen
   const setOpen = (next: boolean) => {
     if (!next) setFailed(false)
@@ -149,14 +151,21 @@ export function Popconfirm({ children, title, description, onConfirm, okText, ca
         if (!event.defaultPrevented) setOpen(true)
       },
     })}
-    <Modal open={open} title={title} centered destroyOnHidden closable={false} maskClosable={false}
+    <Modal open={open} title={title} width="min(calc(100% - var(--sp-5) * 2), calc(var(--sp-5) * 20))"
+      centered destroyOnHidden closable={false} maskClosable={false}
       keyboard={!busy} onCancel={() => setOpen(false)} className="tt-model-confirm"
+      panelRef={panel => {
+        if (!panel) return
+        panel.setAttribute('role', 'alertdialog')
+        if (description) panel.setAttribute('aria-describedby', descriptionId)
+        else panel.removeAttribute('aria-describedby')
+      }}
       afterOpenChange={visible => { if (visible) cancelRef.current?.focus() }}
       footer={() => <div className="tt-model-confirm-actions">
-        <Button ref={cancelRef} disabled={busy} onClick={() => setOpen(false)}>{cancelText ?? t('common.cancel')}</Button>
-        <Button type="primary" danger={danger} loading={busy} onClick={() => void confirm()}>{okText ?? t('common.confirm')}</Button>
+        <Button ref={cancelRef} disabled={busy} onClick={() => setOpen(false)}>{cancelText || t('common.cancel')}</Button>
+        <Button type="primary" danger={danger} loading={busy} onClick={() => void confirm()}>{okText || t('common.confirm')}</Button>
       </div>}>
-      {description}
+      {description && <div id={descriptionId} className="tt-model-confirm-description">{description}</div>}
       {failed && <p role="alert">{t('orchestration.actionFailed')}</p>}
     </Modal>
   </>

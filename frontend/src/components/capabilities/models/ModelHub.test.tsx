@@ -510,7 +510,7 @@ it('updates an existing source without fetching models and retains its stored ke
   fireEvent.change(name, { target: { value: 'Renamed source' } })
   fireEvent.change(screen.getByLabelText('hub.sourceKey.label'), { target: { value: 'bladeai' } })
   fireEvent.click(screen.getByRole('button', { name: 'agent.models.save' }))
-  const dialog = await screen.findByRole('dialog')
+  const dialog = await screen.findByRole('alertdialog')
   fireEvent.click(within(dialog).getByRole('button', { name: 'agent.models.save' }))
   await waitFor(() => expect(api).toHaveBeenCalledWith('PUT', '/agent/model-gateway/catalog', expect.objectContaining({
     sources: [expect.objectContaining({ id: 'upstream', name: 'Renamed source', apiKey: '', sourceKey: 'bladeai' })], models: catalog.models,
@@ -532,7 +532,7 @@ it('saves source headers with a masked existing value and removes saved headers 
   const edit = async () => fireEvent.click(await screen.findByRole('button', { name: 'hub.directory.changeConnection' }))
   const save = async () => {
     fireEvent.click(screen.getByRole('button', { name: 'agent.models.save' }))
-    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'agent.models.save' }))
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'agent.models.save' }))
   }
   await edit()
   expect(screen.getByPlaceholderText('hub.headers.kept')).toHaveProperty('value', '')
@@ -576,7 +576,7 @@ it('opens connection editing after fetching an existing source and keeps model c
   changeAddress()
   fireEvent.change(screen.getByLabelText('modelIdentity.providerKey'), { target: { value: 'fixture-replacement' } })
   fireEvent.click(screen.getByRole('button', { name: 'agent.models.save' }))
-  fireEvent.click(within(await screen.findByRole('dialog', { name: 'hub.sourceApply' })).getByRole('button', { name: 'agent.models.save' }))
+  fireEvent.click(within(await screen.findByRole('alertdialog', { name: 'hub.sourceApply' })).getByRole('button', { name: 'agent.models.save' }))
   await waitFor(() => expect(api).toHaveBeenCalledWith('PUT', '/agent/model-gateway/catalog', expect.objectContaining({
     sources: [expect.objectContaining({ id: 'upstream', baseUrl: 'https://updated.example/v1', apiKey: 'fixture-replacement' })],
     models: catalog.models,
@@ -621,7 +621,7 @@ it('opens a saved source directory from its card and saves additions and removal
   fireEvent.click(current)
   fireEvent.click(screen.getByRole('checkbox', { name: 'new-model' }))
   fireEvent.click(screen.getByRole('button', { name: 'hub.directory.applyModels' }))
-  fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'agent.models.save' }))
+  fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'agent.models.save' }))
   await waitFor(() => expect(api).toHaveBeenCalledWith('PUT', '/agent/model-gateway/catalog', expect.objectContaining({
     sources: expect.arrayContaining([expect.objectContaining({ id: 'upstream', apiKey: '' }), other]),
     models: [unrelated, expect.objectContaining({ name: 'new-model' })],
@@ -733,12 +733,12 @@ it('confirms deletion directly from the source card', async () => {
   mount('catalog', navigate)
   const card = await screen.findByRole('region', { name: 'Saved source' })
   fireEvent.click(within(card).getByRole('button', { name: 'modelDelete.action' }))
-  let dialog = await screen.findByRole('dialog')
+  let dialog = await screen.findByRole('alertdialog')
   expect(within(dialog).getByText('modelDelete.sourceImpact')).toBeTruthy()
   fireEvent.click(within(dialog).getByRole('button', { name: 'common.cancel' }))
   expect(api).not.toHaveBeenCalledWith('PUT', '/agent/model-gateway/catalog', expect.anything())
   fireEvent.click(within(card).getByRole('button', { name: 'modelDelete.action' }))
-  dialog = await screen.findByRole('dialog')
+  dialog = await screen.findByRole('alertdialog')
   fireEvent.click(within(dialog).getByRole('button', { name: 'capabilities.models.deleteAction' }))
   await waitFor(() => expect(screen.queryByRole('region', { name: 'Saved source' })).toBeNull())
   expect(api).toHaveBeenCalledWith('PUT', '/agent/model-gateway/catalog', expect.objectContaining({ sources: [], models: [] }))
@@ -755,14 +755,14 @@ it('shows the referencing aggregate and preserves the source until it is release
   mount('catalog/source/upstream')
   fireEvent.click(await screen.findByRole('button', { name: 'hub.deleteSource' }))
   expect(await screen.findByText('modelDelete.models')).toBeTruthy()
-  expect(screen.queryByRole('dialog', { name: 'modelDelete.title' })).toBeNull()
+  expect(screen.queryByRole('alertdialog')).toBeNull()
   expect(vi.mocked(api).mock.calls.some(([method]) => method === 'PUT')).toBe(false)
 })
 
 it('removes only the configured model from its source list', async () => {
   mount('catalog/source/upstream')
   fireEvent.click(await screen.findByRole('button', { name: 'modelDelete.action' }))
-  fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'capabilities.models.deleteAction' }))
+  fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'capabilities.models.deleteAction' }))
   await waitFor(() => expect(screen.queryByText('priced-model', { selector: '.tt-model-directory-name' })).toBeNull())
   expect(api).toHaveBeenCalledWith('PUT', '/agent/model-gateway/catalog', expect.objectContaining({ sources: catalog.sources, models: [] }))
 })
@@ -826,7 +826,7 @@ it('uses only source-owned models in its saved list and pricing, preserving aggr
  fireEvent.click(await screen.findByRole('button', { name:'modelInteraction.manageModels' }))
  fireEvent.click(await screen.findByRole('checkbox', { name: 'priced-model' }))
  fireEvent.click(screen.getByRole('button', { name: 'hub.directory.applyModels' }))
- fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'agent.models.save' }))
+ fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'agent.models.save' }))
  await waitFor(() => expect(api).toHaveBeenCalledWith('PUT', '/agent/model-gateway/catalog', expect.objectContaining({ models: [pool] })))
 })
 
