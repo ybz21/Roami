@@ -2,36 +2,60 @@ package api
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/ybz21/Roami/internal/agent/startup"
 )
 
+func TestAntigravityPageMessagesShortReadAfterTruncate(t *testing.T) {
+	// 真实临时文件：Stat 取旧 size 后原地截短，ReadAt 按旧 size 读提前 EOF。
+	//  handler 须把这种短读落到绑定/版本复核走 retry，而非直接 empty 清空快照。
+	line := `{"step_index":0,"type":"USER_INPUT","status":"DONE","content":"<USER_REQUEST>\nhi\n</USER_REQUEST>"}` + "\n"
+	path := filepath.Join(t.TempDir(), "transcript.jsonl")
+	if err := os.WriteFile(path, []byte(strings.Repeat(line, 40)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldSize := info.Size()
+	if _, _, _, _, _, err := antigravityPageMessages(f.ReadAt, oldSize, 0, 50); err != nil {
+		t.Fatalf("intact file read failed: %v", err)
+	}
+	if err := f.Truncate(oldSize / 2); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, _, _, err := antigravityPageMessages(f.ReadAt, oldSize, 0, 50); err == nil {
+		t.Fatal("expected short-read error after in-place truncate")
+	}
+}
+
 func TestAntigravityConversationIdentityStableAcrossAppend(t *testing.T) {
 	binding := agentstartup.AntigravityConversation{Process: "linux:42:99", Generation: 1, ID: "conv-uuid"}
-	first := []byte(`{"step_index":0,"type":"USER_INPUT","content":"hi"}`)
-	base := antigravityConversationIdentity(binding, 7, 11, first)
-	// append 只改 mtime/size（不进身份）：同 binding+同首行 → 身份不变
-	if again := antigravityConversationIdentity(binding, 7, 11, first); again != base {
-		t.Fatalf("append changed identity: %s != %s", again, base)
+	base := antigravityConversationIdentity(binding)
+	// 同一绑定：append、原地重写、原子替换（inode 变）都不改对话身份——那些留给 file 版本校验，
+	// 前端按同一对话向新版本补页恢复锚点。
+	if again := antigravityConversationIdentity(binding); again != base {
+		t.Fatalf("same binding changed identity: %s != %s", again, base)
 	}
-	// 原地重写改首行 → 身份变（前端整窗替换，不按偏移合并）
-	if rewritten := antigravityConversationIdentity(binding, 7, 11, []byte(`{"step_index":0,"type":"USER_INPUT","content":"rewritten"}`)); rewritten == base {
-		t.Fatal("rewrite of first line kept identity")
-	}
-	// 新对话（Generation/ID 变）或换绑（Process 变）或换文件（inode 变）→ 身份变
-	if g := antigravityConversationIdentity(agentstartup.AntigravityConversation{Process: binding.Process, Generation: 2, ID: binding.ID}, 7, 11, first); g == base {
+	// 新对话（Generation/ID 变）或换绑（Process 变）→ 身份变
+	if g := antigravityConversationIdentity(agentstartup.AntigravityConversation{Process: binding.Process, Generation: 2, ID: binding.ID}); g == base {
 		t.Fatal("generation bump kept identity")
 	}
-	if id := antigravityConversationIdentity(agentstartup.AntigravityConversation{Process: binding.Process, Generation: 1, ID: "other-uuid"}, 7, 11, first); id == base {
+	if id := antigravityConversationIdentity(agentstartup.AntigravityConversation{Process: binding.Process, Generation: 1, ID: "other-uuid"}); id == base {
 		t.Fatal("conversation id change kept identity")
 	}
-	if p := antigravityConversationIdentity(agentstartup.AntigravityConversation{Process: "linux:43:1", Generation: 1, ID: binding.ID}, 7, 11, first); p == base {
+	if p := antigravityConversationIdentity(agentstartup.AntigravityConversation{Process: "linux:43:1", Generation: 1, ID: binding.ID}); p == base {
 		t.Fatal("rebind kept identity")
-	}
-	if ino := antigravityConversationIdentity(binding, 7, 12, first); ino == base {
-		t.Fatal("inode change kept identity")
 	}
 }
 
