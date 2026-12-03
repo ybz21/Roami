@@ -103,6 +103,7 @@ export function ChatShell({ name, sessionIdentity, accent, placeholder, messages
   const transcriptRef = useRef<HTMLDivElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const atBottom = useRef(saved?.atBottom ?? true)
+  const anchor = useRef(saved?.position || firstPosition)
   const { message } = AntApp.useApp()
   const { t } = useI18n()
   // 手机窄屏：输入区换成「文本框独占一行 + 按钮行」竖排，避免挤成一坨
@@ -194,9 +195,13 @@ export function ChatShell({ name, sessionIdentity, accent, placeholder, messages
     return ''
   }, [messages])
 
-  const hidden = Math.max(0, messages.length - limit)
+  // 离底阅读时渲染窗必须盖住实际锚点：feed 追页补齐后若仍按 limit 截尾，锚点退出 DOM、scrollTop 落顶。
+  // 贴底则保持截尾——只看最近一屏，新增消息可见。
+  const anchorIdx = !atBottom.current && anchor.current.firstId ? messages.findIndex(m => m.id === anchor.current.firstId) : -1
+  const renderLimit = anchorIdx >= 0 ? Math.max(limit, messages.length - anchorIdx) : limit
+  const hidden = Math.max(0, messages.length - renderLimit)
   // 必须 memo：slice 每次都是新数组，下面的分组 useMemo 和 layout effect 全靠它的引用判「没变」
-  const visible = useMemo(() => (hidden > 0 ? messages.slice(-limit) : messages), [messages, limit, hidden])
+  const visible = useMemo(() => (hidden > 0 ? messages.slice(-renderLimit) : messages), [messages, renderLimit, hidden])
   // 连着的同族工具调用并成运行组（设计 16）。分组只能在这一层做：Claude 每次工具调用
   // 单独成一条消息，一串 5 条命令就是 5 条消息，消息内部的分段对它无能为力。
   const items = useMemo(() => (results ? groupRuns(visible, results) : null), [visible, results])
@@ -208,7 +213,6 @@ export function ChatShell({ name, sessionIdentity, accent, placeholder, messages
   // 所以顶部身份一变就按高度差回补 scrollTop，让眼皮底下那段纹丝不动。
   // 必须是 useLayoutEffect：它在 paint 之前跑完，补位是「本来就没动过」；
   // 放在 useEffect 里补，用户会先看见跳一下再跳回来。
-  const anchor = useRef(saved?.position || firstPosition)
   const wasLive = useRef(false)
   const saveReading = () => readingScope.set('scroll', {
     position: anchor.current, limit, atBottom: atBottom.current, seen: seenCount.current,
@@ -232,16 +236,30 @@ export function ChatShell({ name, sessionIdentity, accent, placeholder, messages
   // 首屏窗口里还有没渲染的（hidden>0）先放本地的，放完再去后端要更早的。
   const earlierArmed = useRef(true)
   const loadingEarlier = useRef(false)
+  const pendingReveal = useRef(false)
+  const wasFetchingEarlier = useRef(false)
   const [fetchingEarlier, setFetchingEarlier] = useState(false)
   const loadOlder = () => {
     if (loadingEarlier.current) return
-    if (hidden > 0) { setLimit((l) => l + 200); return }
+    // 从「实际已渲染窗口」扩展，而非基础 limit：离底时 renderLimit 可能已为盖锚点而远大于 limit。
+    if (hidden > 0) { setLimit(Math.max(limit, renderLimit) + 200); return }
     if (!onLoadEarlier) return
-    loadingEarlier.current = true; setFetchingEarlier(true)
+    loadingEarlier.current = true; setFetchingEarlier(true); pendingReveal.current = true
     // 同步抛错也要走收尾，否则在途标记永远挂着、按钮再也点不动
     try { void Promise.resolve(onLoadEarlier()).finally(() => { loadingEarlier.current = false; setFetchingEarlier(false) }) }
-    catch { loadingEarlier.current = false; setFetchingEarlier(false) }
+    catch { loadingEarlier.current = false; setFetchingEarlier(false); pendingReveal.current = false }
   }
+  // 显示新页关联「手动翻页真正完成」：onLoadEarlier 的 promise 跨版本撤销/重试延续到真正 prepend
+  // 或终态才 resolve，fetchingEarlier 随之由真转假。中间的恢复提交/尾部追加不消费请求；完成后
+  // 扩展渲染窗显示新前缀，阅读位置由下方高度差补偿保留。
+  useLayoutEffect(() => {
+    const done = wasFetchingEarlier.current && !fetchingEarlier
+    wasFetchingEarlier.current = fetchingEarlier
+    if (pendingReveal.current && done) {
+      pendingReveal.current = false
+      if (hidden > 0) setLimit(Math.max(limit, renderLimit) + 200)
+    }
+  }, [fetchingEarlier, messages, hidden, renderLimit, limit])
   const reachEarlier = (el: HTMLDivElement) => {
     if (!(hidden > 0 || hasEarlier)) return
     const next = reachEarlierTop(earlierArmed.current, el.scrollTop, el.scrollHeight - el.clientHeight)

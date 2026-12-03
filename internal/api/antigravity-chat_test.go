@@ -4,7 +4,36 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/ybz21/Roami/internal/agent/startup"
 )
+
+func TestAntigravityConversationIdentityStableAcrossAppend(t *testing.T) {
+	binding := agentstartup.AntigravityConversation{Process: "linux:42:99", Generation: 1, ID: "conv-uuid"}
+	first := []byte(`{"step_index":0,"type":"USER_INPUT","content":"hi"}`)
+	base := antigravityConversationIdentity(binding, 7, 11, first)
+	// append 只改 mtime/size（不进身份）：同 binding+同首行 → 身份不变
+	if again := antigravityConversationIdentity(binding, 7, 11, first); again != base {
+		t.Fatalf("append changed identity: %s != %s", again, base)
+	}
+	// 原地重写改首行 → 身份变（前端整窗替换，不按偏移合并）
+	if rewritten := antigravityConversationIdentity(binding, 7, 11, []byte(`{"step_index":0,"type":"USER_INPUT","content":"rewritten"}`)); rewritten == base {
+		t.Fatal("rewrite of first line kept identity")
+	}
+	// 新对话（Generation/ID 变）或换绑（Process 变）或换文件（inode 变）→ 身份变
+	if g := antigravityConversationIdentity(agentstartup.AntigravityConversation{Process: binding.Process, Generation: 2, ID: binding.ID}, 7, 11, first); g == base {
+		t.Fatal("generation bump kept identity")
+	}
+	if id := antigravityConversationIdentity(agentstartup.AntigravityConversation{Process: binding.Process, Generation: 1, ID: "other-uuid"}, 7, 11, first); id == base {
+		t.Fatal("conversation id change kept identity")
+	}
+	if p := antigravityConversationIdentity(agentstartup.AntigravityConversation{Process: "linux:43:1", Generation: 1, ID: binding.ID}, 7, 11, first); p == base {
+		t.Fatal("rebind kept identity")
+	}
+	if ino := antigravityConversationIdentity(binding, 7, 12, first); ino == base {
+		t.Fatal("inode change kept identity")
+	}
+}
 
 func TestAntigravitySelectsOnlyActivePane(t *testing.T) {
 	const active = "session-a\t$3:42\t%7\t31\t99\t1\t80\t40\t/tmp/synthetic"
