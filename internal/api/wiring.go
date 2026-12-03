@@ -52,6 +52,7 @@ func (a *API) searchRoutes() *projects.SearchHandler {
 	return &projects.SearchHandler{CLI: a.CLI, Projects: a.Projects, WT: a.WT, FileIndex: a.FileIndex}
 }
 
+// Install NativeBackend before starting the background loops, which retain this handler.
 func (a *API) sessionsRoutes() *sessions.Handler {
 	h := &sessions.Handler{State: &a.sessionState, CLI: a.CLI, Lifecycle: a.Lifecycle, Live: &a.Live,
 		Meta: a.Meta, NativeBackend: a.NativeBackend, Projects: a.Projects, WT: a.WT, Races: a.Races,

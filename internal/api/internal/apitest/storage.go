@@ -1,3 +1,4 @@
+// Package apitest provides isolated fixtures for API tests.
 package apitest
 
 import (

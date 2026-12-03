@@ -106,12 +106,12 @@ func (a *Handler) PluginFindings(c *gin.Context) { a.JSON(c, "plugin", "findings
 func (a *Handler) PluginNotifications(c *gin.Context) { a.JSON(c, "plugin", "notifications", "--json") }
 
 // POST /api/plugins/:id/enable | disable
-func (a *Handler) PluginSetEnabled(enable bool) gin.HandlerFunc {
+func (a *Handler) PluginSetEnabled(c *gin.Context, enable bool) {
 	verb := "disable"
 	if enable {
 		verb = "enable"
 	}
-	return func(c *gin.Context) { a.Text(c, "plugin", verb, c.Param("id")) }
+	a.Text(c, "plugin", verb, c.Param("id"))
 }
 
 // GET /api/plugins/:id/config —— 配置(secret 字段由 CLI 打码)

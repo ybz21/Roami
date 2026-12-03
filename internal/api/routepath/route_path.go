@@ -1,3 +1,4 @@
+// Package routepath encodes segments for links and download headers.
 package routepath
 
 import (

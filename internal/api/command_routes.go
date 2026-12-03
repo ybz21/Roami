@@ -19,7 +19,9 @@ func (a *API) PluginNotifications(c *gin.Context) { a.commandRoutes().PluginNoti
 func (a *API) PluginRestore(c *gin.Context)       { a.commandRoutes().PluginRestore(c) }
 func (a *API) PluginRun(c *gin.Context)           { a.commandRoutes().PluginRun(c) }
 func (a *API) PluginSetEnabled(enable bool) gin.HandlerFunc {
-	return a.commandRoutes().PluginSetEnabled(enable)
+	return func(c *gin.Context) {
+		a.commandRoutes().PluginSetEnabled(c, enable)
+	}
 }
 func (a *API) PluginStatus(c *gin.Context)    { a.commandRoutes().PluginStatus(c) }
 func (a *API) PluginTrack(c *gin.Context)     { a.commandRoutes().PluginTrack(c) }

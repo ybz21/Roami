@@ -1,3 +1,4 @@
+// Package respond maps lifecycle and worktree errors to HTTP responses.
 package respond
 
 import (

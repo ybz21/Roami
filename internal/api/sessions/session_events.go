@@ -259,7 +259,9 @@ func (a *Handler) SessionEventLoop() {
 			return claudeLastTurn(file)
 		}
 		for _, p := range ev.observe(observeInput{sessions: sessions, capture: capture, agents: agents, lastTurn: lastTurn}) {
-			a.PublishEvent(p)
+			if a.PublishEvent != nil {
+				a.PublishEvent(p)
+			}
 		}
 		now := time.Now()
 		for name := range sessions {
