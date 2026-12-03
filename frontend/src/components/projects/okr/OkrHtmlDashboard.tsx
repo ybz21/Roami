@@ -1,5 +1,5 @@
 import { usePageActive, usePageEffect } from '../../../page-activity'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Spin } from 'antd'
 import { api } from '../../../api'
 import { nodeApi } from '../../cluster/node-url'
@@ -23,35 +23,36 @@ const same = (a: string[], b: string[]) => JSON.stringify(a) === JSON.stringify(
 export default function OkrHtmlDashboard({ workspace, active, onRefresh }: { workspace: Workspace; active: boolean; onRefresh?: () => void }) {
   const pageActive = usePageActive()
   const [visible, setVisible] = useState(() => !document.hidden)
-  const running = active && pageActive && visible
   usePageEffect(() => {
     const update = () => setVisible(!document.hidden)
     update()
     document.addEventListener('visibilitychange', update)
     return () => document.removeEventListener('visibilitychange', update)
   }, [])
+  const running = active && pageActive && visible
   const { t, locale } = useI18n(), layout = useLayout(), theme = useThemeMode()
   const root = '/projects/' + encodeURIComponent(workspace.projectId) + '/okr/dashboard'
   const digest = workspace.projectFiles?.dashboardDigest || ''
   const scope = nodeApi(root) + ':' + digest
   const [loaded, setLoaded] = useState<LoadedDocument | null>(null), [error, setError] = useState(''), [ready, setReady] = useState(false), [retry, setRetry] = useState(0)
   const [css, setCSS] = useState<Record<string, string>>({})
+  const html = workspace.dashboard?.html
+  // The frame belongs to the document, not to tab visibility: leaving and returning keeps charts alive.
+  const mounted = active && !!html
   const iframe = useRef<HTMLIFrameElement>(null), channel = useRef<MessageChannel | null>(null), latestScope = useRef(scope), loads = useRef(0)
   latestScope.current = scope
   const latestWorkspace = useRef(workspace); latestWorkspace.current = workspace
   const refresh = useRef(onRefresh); refresh.current = onRefresh
-  const nonce = useMemo(() => crypto.randomUUID().replace(/-/g, ''), [scope, running, retry])
-  const html = workspace.dashboard?.html
+  const nonce = useMemo(() => crypto.randomUUID().replace(/-/g, ''), [scope, retry])
   const requestScope = useRef(scope); requestScope.current = scope
+  const sentSnapshot = useRef<string | null>(null)
+  // Tokens must land in the first snapshot; rAF can lose the race against iframe onLoad.
+  useLayoutEffect(() => {
+    const style = getComputedStyle(document.documentElement)
+    setCSS(Object.fromEntries(tokens.map(token => [token, style.getPropertyValue(token).trim()])))
+  }, [theme.mode, layout.size, layout.coarse])
   useEffect(() => {
-    const frame = requestAnimationFrame(() => {
-      const style = getComputedStyle(document.documentElement)
-      setCSS(Object.fromEntries(tokens.map(token => [token, style.getPropertyValue(token).trim()])))
-    })
-    return () => cancelAnimationFrame(frame)
-  }, [theme.mode, layout.size])
-  useEffect(() => {
-    if (!running || !html) { setLoaded(null); return }
+    if (!mounted) { setLoaded(null); return }
     let stopped = false
     const controller = new AbortController()
     setError(''); setReady(false)
@@ -64,17 +65,27 @@ export default function OkrHtmlDashboard({ workspace, active, onRefresh }: { wor
       if (!stopped && requestScope.current === scope) setLoaded({ scope, definition, libraries })
     }).catch(() => { if (!stopped && requestScope.current === scope) setError(scope) })
     return () => { stopped = true; controller.abort() }
-  }, [scope, root, digest, running, retry])
+  }, [scope, root, digest, mounted, retry])
   const loadedDocument = loaded?.scope === scope ? loaded : null
   const datasets = useMemo(() => dashboardDatasets(workspace, html?.metricIds || []), [workspace, html?.metricIds])
   const context = { locale, theme: theme.mode, size: layout.size, pointer: layout.coarse ? 'coarse' : 'fine', revision: workspace.revision, tokens: css }
   const snapshot = JSON.stringify({ type: 'okr:snapshot', digest, context, datasets })
   const latestSnapshot = useRef(snapshot); latestSnapshot.current = snapshot
   useEffect(() => {
-    setReady(false); loads.current = 0
+    setReady(false); loads.current = 0; sentSnapshot.current = null
     return () => { channel.current?.port1.close(); channel.current?.port2.close(); channel.current = null }
-  }, [scope, running, nonce])
-  useEffect(() => { if (running && ready) channel.current?.port1.postMessage(JSON.parse(snapshot)) }, [snapshot, running, ready])
+  }, [scope, nonce])
+  useEffect(() => {
+    if (mounted) return
+    setReady(false); loads.current = 0; sentSnapshot.current = null
+    channel.current?.port1.close(); channel.current?.port2.close(); channel.current = null
+  }, [mounted])
+  useEffect(() => {
+    if (running && ready && channel.current && sentSnapshot.current !== snapshot) {
+      channel.current.port1.postMessage(JSON.parse(snapshot))
+      sentSnapshot.current = snapshot
+    }
+  }, [snapshot, running, ready])
   useEffect(() => {
     if (!running || !loadedDocument || ready || error === scope) return
     const timer = setTimeout(() => { setError(scope); channel.current?.port1.close() }, 15000)
@@ -92,9 +103,11 @@ export default function OkrHtmlDashboard({ workspace, active, onRefresh }: { wor
     }
     connection.port1.start()
     iframe.current.contentWindow.postMessage({ type: 'okr:init', nonce, digest }, '*', [connection.port2])
-    connection.port1.postMessage({ ...JSON.parse(latestSnapshot.current), libraries: loadedDocument.libraries })
+    const initial = latestSnapshot.current
+    connection.port1.postMessage({ ...JSON.parse(initial), libraries: loadedDocument.libraries })
+    sentSnapshot.current = initial
   }
-  if (!running) return null
+  if (!mounted) return null
   const failed = error === scope
   return <section className="okr-html-dashboard" aria-label={t('okr.tab.dashboard')} data-ready={ready}>
     {failed ? <div className="okr-html-status" role="alert"><p>{t('okr.html.loadFailed')}</p><button type="button" className="tt-act" onClick={() => { refresh.current?.(); setError(''); setLoaded(null); setRetry(value => value + 1) }}>{t('agent.retry')}</button></div> : <>

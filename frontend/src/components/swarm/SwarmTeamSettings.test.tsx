@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { ButtonHTMLAttributes, InputHTMLAttributes } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import SwarmTeamSettings from './SwarmTeamSettings'
@@ -75,4 +75,19 @@ it.each([
     expect(button.disabled).toBe(true)
   }
   expect(test.api).not.toHaveBeenCalled()
+})
+
+it('re-enables a pending switch, shows the failure reason and stops reposting', async () => {
+  vi.useFakeTimers()
+  test.api.mockResolvedValueOnce({ data: { state: 'pending' } })
+  test.api.mockRejectedValueOnce(Object.assign(new Error('Conflict'), { status: 409, apiError: { message: 'Session moved' } }))
+  render(<SwarmTeamSettings data={{ ...swarm, mainState: 'queued', mainModelWait: waiting }} members={[]} refresh={test.refresh} />)
+  fireEvent.change(mainPicker(), { target: { value: 'vision' } })
+  fireEvent.click(screen.getAllByRole('button', { name: 'swarm.settings.apply' })[0]!)
+  await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+  expect(mainPicker().disabled).toBe(false)
+  expect(screen.getByRole('alert').textContent).toContain('Session moved')
+  await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
+  expect(test.api).toHaveBeenCalledTimes(2)
+  vi.useRealTimers()
 })

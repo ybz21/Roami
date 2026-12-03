@@ -1,5 +1,5 @@
 import { usePageEffect } from '../../page-activity'
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { Button, Select, Spin } from 'antd'
 import { loadSwarmDirectory, standaloneSwarms } from './swarm-directory'
 import { useI18n } from '../../i18n'
@@ -17,18 +17,20 @@ export { NewSwarmModal } from './NewSwarmModal'
 
 export default function Swarm({ openTerm, initialSwarm, onNav, embedded = false, projectId, onManage, renderMain, mainRequest, onRecipientChange, roles }: { openTerm: (id: string) => void; initialSwarm?: string; onNav?: (id: string | null) => void; embedded?: boolean; projectId?: string; onManage?: () => void; renderMain?: (id: string) => ReactNode; mainRequest?: string; onRecipientChange?: (recipient: string) => void; roles?: SwarmRoleBinding[] }) {
   const { t } = useI18n(), { phone } = useLayout()
-  const [list, setList] = useState<SwarmSnapshot[] | null>(null), [error, setError] = useState(false), [creating, setCreating] = useState(false), [archived, setArchived] = useState(false)
   const scope = nodeApi('/agent/swarms')
+  const [directory, setDirectory] = useState<{ scope: string; list: SwarmSnapshot[] | null }>(() => ({ scope, list: null }))
+  const [error, setError] = useState(false), [creating, setCreating] = useState(false), [archived, setArchived] = useState(false)
+  useEffect(() => { setDirectory(prior => prior.scope === scope ? prior : { scope, list: null }) }, [scope])
   usePageEffect(() => {
     if (initialSwarm) return
-    setList(null)
     return pollWhileVisible(async signal => {
       try {
         const value = await loadSwarmDirectory()
-        if (!signal.aborted) { setList(prior => JSON.stringify(prior) === JSON.stringify(value) ? prior : value); setError(false) }
+        if (!signal.aborted) { setDirectory(prior => prior.scope === scope && JSON.stringify(prior.list) === JSON.stringify(value) ? prior : { scope, list: value }); setError(false) }
       } catch (cause) { if (!signal.aborted) setError(true); throw cause }
     }, 10000).stop
   }, [initialSwarm, scope])
+  const list = directory.scope === scope ? directory.list : null
   if (initialSwarm && projectId && !/^sw-[a-f0-9]{32}$/.test(initialSwarm)) return <LegacySwarmHistory projectId={projectId} onManage={onManage || (() => onNav?.(null))} />
   if (initialSwarm) return <ManagedSwarm key={scope + initialSwarm} id={initialSwarm} onBack={() => onNav?.(null)} openTerm={openTerm} embedded={embedded} projectId={projectId} onManage={onManage} renderMain={renderMain} mainRequest={mainRequest} onRecipientChange={onRecipientChange} roles={roles} />
   const shown = list && standaloneSwarms(list, archived)

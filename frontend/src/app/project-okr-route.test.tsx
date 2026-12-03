@@ -59,31 +59,46 @@ it.each(['large', 'compact'])('opens the sidebar OKR destination and its project
   expect(screen.queryByTestId('okr-projects')).toBeNull()
 })
 
-it.each(['/okr', '/agent/swarms'])('keeps a project swarm out of the standalone view when %s fails on first load', async failingPath => {
+it('keeps a project-bound swarm bound when /okr fails on first load', async () => {
   const swarmId = 'sw-' + 'a'.repeat(32), projectId = 'promotion'
-  let fail = true
   api.mockImplementation(async (_method, path) => {
-    if (path === failingPath && fail) {
-      if (path === '/okr') throw new Error('HTTP 503')
-      return { data: null }
-    }
-    if (path === '/okr') return { data: [{ projectId, swarm: swarmId }] }
+    if (path === '/okr') throw new Error('HTTP 500')
     if (path === '/agent/swarms') return { data: [{ id: swarmId, target: { kind: 'project', projectId }, scope: { kind: 'project', projectId }, work: [], sessionIds: [], name: 'Promotion', state: 'blocked' }] }
     return { data: {} }
   })
-  layout.size = failingPath === '/okr' ? 'large' : 'compact'
   history.replaceState(null, '', '#/swarm/' + swarmId + '?node=remote')
   render(<ProjectDirectoryPage />)
-  expect(await screen.findByRole('alert')).toBeTruthy()
-  expect(screen.queryByTestId('standalone-swarm')).toBeNull()
-  expect(location.hash).toBe('#/swarm/' + swarmId + '?node=remote')
-
-  fail = false
-  fireEvent.click(screen.getByRole('button', { name: 'agent.retry' }))
   const project = await screen.findByTestId('okr')
   expect(project.getAttribute('data-open-swarm')).toBe('true')
   expect(project.getAttribute('data-project')).toBe(projectId)
   expect(location.hash).toBe('#/projects/promotion/okr/swarm?node=remote')
+  expect(screen.queryByRole('alert')).toBeNull()
+})
+
+it('opens an independent swarm even when /okr returns 500', async () => {
+  const swarmId = 'sw-' + 'c'.repeat(32)
+  api.mockImplementation(async (_method, path) => {
+    if (path === '/okr') throw new Error('HTTP 500')
+    return { data: path === '/agent/swarms' ? [{ id: swarmId, target: {} }] : {} }
+  })
+  history.replaceState(null, '', '#/swarm/' + swarmId + '?node=remote')
+  render(<ProjectDirectoryPage />)
+  expect((await screen.findByTestId('standalone-swarm')).getAttribute('data-swarm')).toBe(swarmId)
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(location.hash).toBe('#/swarm/' + swarmId + '?node=remote')
+})
+
+it('keeps the standalone route usable when the swarm directory fails', async () => {
+  const swarmId = 'sw-' + 'a'.repeat(32)
+  api.mockImplementation(async (_method, path) => {
+    if (path === '/agent/swarms') throw new Error('HTTP 503')
+    return { data: {} }
+  })
+  history.replaceState(null, '', '#/swarm/' + swarmId + '?node=remote')
+  render(<ProjectDirectoryPage />)
+  expect((await screen.findByTestId('standalone-swarm')).getAttribute('data-swarm')).toBe(swarmId)
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(location.hash).toBe('#/swarm/' + swarmId + '?node=remote')
 })
 
 it('opens a standalone swarm when both successful directories show no project binding', async () => {
@@ -109,5 +124,5 @@ it('keeps swarm sessions identified when the OKR directory cannot confirm a proj
   render(<ProjectDirectoryPage />)
   const project = await screen.findByTestId('project-home')
   await waitFor(() => expect(project.getAttribute('data-managed')).toBe('main,current,past'))
-  expect(project.hasAttribute('data-swarms')).toBe(false)
+  expect(project.getAttribute('data-swarms')).toBe('1')
 })

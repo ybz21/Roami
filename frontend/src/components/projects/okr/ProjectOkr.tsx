@@ -58,8 +58,9 @@ export default function ProjectOkr({ projectId, projectName, projectDir, fromOve
   const live = useRef({ loaded, blocked: hasDraft || busy || conflict, workspace, emptyBuilder: false })
   live.current = { loaded, blocked: hasDraft || busy || conflict, workspace, emptyBuilder: !workspace && editing && builderSeed.current === JSON.stringify(configurationOf(draft)) }
   const workspaceRead = useRef<{ controller: AbortController; promise: Promise<{ data: Workspace | null }> } | null>(null)
+  const initialPollSkipped = useRef(false)
   const readWorkspace = useCallback((signal?: AbortSignal) => {
-    if (workspaceRead.current && !workspaceRead.current.controller.signal.aborted) return workspaceRead.current.promise
+    if (signal && workspaceRead.current && !workspaceRead.current.controller.signal.aborted) return workspaceRead.current.promise
     const controller = new AbortController()
     const abort = () => controller.abort()
     signal?.addEventListener('abort', abort, { once: true })
@@ -72,7 +73,7 @@ export default function ProjectOkr({ projectId, projectName, projectDir, fromOve
       signal?.removeEventListener('abort', abort)
       if (workspaceRead.current === request) workspaceRead.current = null
     })
-    workspaceRead.current = request
+    if (signal) workspaceRead.current = request
     return request.promise
   }, [rootPath])
   useEffect(() => () => workspaceRead.current?.controller.abort(), [readWorkspace])
@@ -91,16 +92,18 @@ export default function ProjectOkr({ projectId, projectName, projectDir, fromOve
       setWorkspace(response.data)
       const initialDraft = response.data ? configurationOf(response.data) : emptyConfiguration(); builderSeed.current = JSON.stringify(initialDraft); setDraft(initialDraft)
       setEditing(!response.data)
+      initialPollSkipped.current = !document.hidden
       setLoaded(true)
     }).catch(e => { if (!controller.signal.aborted) { setError('okr.loadFailed'); setErrorDetail(e.message) } })
     return () => controller.abort()
   }, [readWorkspace])
   usePageEffect(() => {
     if (!loaded) return
-    let initialTick = !document.hidden
+    // The initial read already covered this tick; every later activation polls immediately.
+    let skip = initialPollSkipped.current
+    initialPollSkipped.current = false
     const poll = pollWhileVisible(async signal => {
-      // The initial read already populated this page; subsequent ticks use live draft guards.
-      if (initialTick) { initialTick = false; return }
+      if (skip) { skip = false; return }
       if (live.current.blocked || writing.current) return
       const response = await readWorkspace(signal)
       if (signal.aborted || live.current.blocked || writing.current) return

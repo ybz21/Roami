@@ -12,6 +12,7 @@ export default function OkrProjectFiles({ dir, active, openRequest }: { dir?: st
   const [visible, setVisible] = useState(() => !document.hidden)
   usePageEffect(() => {
     const update = () => setVisible(!document.hidden)
+    update()
     document.addEventListener('visibilitychange', update)
     return () => document.removeEventListener('visibilitychange', update)
   }, [])

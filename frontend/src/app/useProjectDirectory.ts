@@ -3,9 +3,10 @@ import { useNativeSessionList } from '../components/sessions/native-session-list
 import { api } from '../api'
 import { useCurrentNodeId } from '../components/cluster/node-url'
 import { loadOkrDirectory, projectSwarmDirectory, SWARM_PROFILE_CHANGED, type ProjectSwarm } from '../components/projects/okr/okr-directory'
+import { type OkrOverview } from '../components/projects/okr/okr-workspace'
 import { loadSwarmDirectory, standaloneSwarms } from '../components/swarm/swarm-directory'
 import { navigationSessionIds } from '../components/swarm/swarm-session-membership'
-import type { SwarmSnapshot } from '../components/swarm/swarm-protocol'
+import { matchesSwarmProject, type SwarmSnapshot } from '../components/swarm/swarm-protocol'
 import { buildSessionProjects, setSessionProjects, type SessionProject } from '../components/sessions/session-project'
 import { loadTreeSrc, saveTreeSrc, type TreeSrc } from '../components/shell/task-tree-snapshot'
 
@@ -135,10 +136,19 @@ export function useProjectDirectory(hasSider: boolean, gitDir: string, sessions:
         })
         void Promise.all([swP, loadOkrDirectory().catch(() => null)]).then(([sw, okrs]) => {
           if (stop) return
-          const linked = sw && okrs ? projectSwarmDirectory(okrs, sw) : null
+          if (!sw) {
+            setSwarmIndex(prior => prior?.node === node && prior.teams === 'failed' ? prior : { node, teams: 'failed' })
+            return
+          }
+          // OKR summaries are optional: a bound team still knows its project from its own snapshot.
+          const rows = okrs ?? sw.flatMap(team => {
+            const projectId = team.target.projectId
+            return !team.archived && projectId && matchesSwarmProject(team, projectId) ? [{ projectId, swarm: team.id } as OkrOverview] : []
+          })
+          const linked = projectSwarmDirectory(rows, sw)
           setSwarmIndex(prior => {
-            if (prior?.node === node && (!linked || JSON.stringify(prior.teams) === JSON.stringify(linked))) return prior
-            return { node, teams: linked ?? 'failed' }
+            if (prior?.node === node && JSON.stringify(prior.teams) === JSON.stringify(linked)) return prior
+            return { node, teams: linked }
           })
         })
         const [pr, an] = await Promise.all([prP, anP])

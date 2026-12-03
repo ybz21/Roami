@@ -229,6 +229,39 @@ it('discards a poll when editing starts in flight and preserves the configuratio
 })
 
 
+it('keeps a manual discussion refresh independent from the poll abort', async () => {
+  vi.useFakeTimers()
+  let hidden = false
+  Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden })
+  const base = { ...initial, swarm: '' }
+  let server = base, hold = false
+  let finishPoll!: (response: { data: Workspace }) => void
+  state.api.mockImplementation(async (_method, path) => {
+    if (path === '/agent/swarms') return { data: [] }
+    if (hold) { hold = false; return new Promise(resolve => { finishPoll = resolve }) }
+    return { data: server }
+  })
+  const reads = () => state.api.mock.calls.filter(call => call[0] === 'GET' && call[1] === '/projects/stable-project/okr')
+  render(<ProjectOkr projectId="stable-project" />)
+  await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+  screen.getByRole('button', { name: 'okr.edit' })
+  hold = true
+  await act(async () => { await vi.advanceTimersByTimeAsync(30_000) })
+  expect(reads()).toHaveLength(2)
+  fireEvent.click(screen.getByRole('button', { name: 'okr.chatOpen' }))
+  server = { ...base, revision: 4, objective: 'Manual refresh' }
+  await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+  fireEvent.click(screen.getByRole('button', { name: 'Complete discussion' }))
+  await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+  expect(reads()).toHaveLength(3)
+  hidden = true
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')); await vi.advanceTimersByTimeAsync(0) })
+  expect(screen.getByText('Manual refresh')).toBeTruthy()
+  expect(screen.queryByText('okr.loadFailed')).toBeNull()
+  await act(async () => { finishPoll({ data: { ...base, revision: 5, objective: 'Polled after abort' } }); await vi.advanceTimersByTimeAsync(0) })
+  expect(screen.queryByText('Polled after abort')).toBeNull()
+}, 15_000)
+
 it.each([false, true])('adopts a goal saved by the discussion without silently overwriting a dirty builder (%s)', async dirty => {
   let saved = false
   state.api.mockImplementation(async (_method, path) => path === '/agent/swarms' ? { data: [] } : { data: saved ? { ...initial, revision: 1 } : null })
