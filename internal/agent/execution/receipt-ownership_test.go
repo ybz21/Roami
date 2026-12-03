@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ybz21/Roami/internal/agent/execution/journal"
 	"github.com/ybz21/Roami/internal/fsguard"
 	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
 )
@@ -24,7 +25,7 @@ func TestOwnedSessionIDsReadsLegacyReceiptAndBinding(t *testing.T) {
 		if err := os.MkdirAll(dir, 0700); err != nil {
 			t.Fatal(err)
 		}
-		if err := writeJSON(filepath.Join(dir, "receipt.json"), receipt); err != nil {
+		if err := journal.Write(filepath.Join(dir, "receipt.json"), receipt); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -36,7 +37,7 @@ func TestOwnedSessionIDsReadsLegacyReceiptAndBinding(t *testing.T) {
 	if err := os.MkdirAll(selection, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := writeJSON(filepath.Join(selection, "receipt.json"), ClaudeModelSelection{SessionID: "selected-session"}); err != nil {
+	if err := journal.Write(filepath.Join(selection, "receipt.json"), ClaudeModelSelection{SessionID: "selected-session"}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -93,13 +94,13 @@ func TestOwnedSessionIDsFailsClosedForUnreadableOwnership(t *testing.T) {
 	if _, err := service.OwnedSessionIDs(); err != nil {
 		t.Fatalf("preflight directory has no durable execution: %v", err)
 	}
-	if err := writeJSON(filepath.Join(dir, "spec.json"), Spec{Key: "unfinished"}); err != nil {
+	if err := journal.Write(filepath.Join(dir, "spec.json"), Spec{Key: "unfinished"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := service.OwnedSessionIDs(); err == nil {
 		t.Fatal("journal without a receipt was treated as unowned")
 	}
-	if err := writeJSON(filepath.Join(dir, "receipt.json"), Receipt{State: "starting"}); err != nil {
+	if err := journal.Write(filepath.Join(dir, "receipt.json"), Receipt{State: "starting"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := service.OwnedSessionIDs(); err == nil {

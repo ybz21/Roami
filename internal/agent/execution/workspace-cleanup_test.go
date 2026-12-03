@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ybz21/Roami/internal/agent/execution/journal"
 	"github.com/ybz21/Roami/internal/gitcontext"
 	"github.com/ybz21/Roami/internal/project"
 )
@@ -43,14 +44,14 @@ func TestWorkspaceCleanupPreservesUncommittedChangesAndRetries(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, value := range map[string]any{"spec.json": spec, "receipt.json": Receipt{State: "native_running", Workspace: &workspace}} {
-		if err = writeJSON(filepath.Join(dir, name), value); err != nil {
+		if err = journal.Write(filepath.Join(dir, name), value); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if _, err = s.CleanupWorkspace(ctx, spec.Key); err == nil || err.Error() != "WORKSPACE_OUTCOME_UNKNOWN" {
 		t.Fatalf("missing stop proof: %v", err)
 	}
-	if err = writeJSON(filepath.Join(dir, "result.json"), Result{State: "succeeded", Summary: "NATIVE_TOOLS_STOPPED"}); err != nil {
+	if err = journal.Write(filepath.Join(dir, "result.json"), Result{State: "succeeded", Summary: "NATIVE_TOOLS_STOPPED"}); err != nil {
 		t.Fatal(err)
 	}
 	file := filepath.Join(workspace.Directory, "deliverable.txt")
@@ -91,7 +92,7 @@ func TestWorkspaceCleanupPreservesUncommittedChangesAndRetries(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, value := range map[string]any{"spec.json": spec, "receipt.json": Receipt{State: "native_running", Workspace: &unused}, "result.json": Result{State: "succeeded", Summary: "NATIVE_TOOLS_STOPPED"}} {
-		if err = writeJSON(filepath.Join(dir, name), value); err != nil {
+		if err = journal.Write(filepath.Join(dir, name), value); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -113,20 +114,20 @@ func TestWorkspaceCleanupPreservesUncommittedChangesAndRetries(t *testing.T) {
 	binding := SessionBinding{ID: "original-session", Name: "original-session", TmuxID: "$1", Created: "1", Server: "test-server", Pane: "%1", ProviderID: "original-provider"}
 	receipt := Receipt{Session: binding.ID, Workspace: &professional, Binding: &binding}
 	for name, value := range map[string]any{"spec.json": spec, "receipt.json": receipt} {
-		if err = writeJSON(filepath.Join(dir, name), value); err != nil {
+		if err = journal.Write(filepath.Join(dir, name), value); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if _, err = s.CleanupWorkspace(ctx, spec.Key); err == nil || err.Error() != "SESSION_NOT_IDLE" {
 		t.Fatalf("missing professional closure proof: %v", err)
 	}
-	proof := filepath.Join(s.Runtime.DataDir, "agents", "closed-sessions", binding.resourceID()+".json")
+	proof := filepath.Join(s.Runtime.DataDir, "agents", "closed-sessions", binding.ResourceID()+".json")
 	if err = os.MkdirAll(filepath.Dir(proof), 0700); err != nil {
 		t.Fatal(err)
 	}
 	closed := Status{Receipt: receipt}
 	closed.State = "closed"
-	if err = writeJSON(proof, closed); err != nil {
+	if err = journal.Write(proof, closed); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = s.CleanupWorkspace(ctx, spec.Key); err != nil {
@@ -145,7 +146,7 @@ func TestWorkspaceCleanupNeverRemovesAnExplicitDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, value := range map[string]any{"spec.json": spec, "receipt.json": Receipt{Workspace: &Workspace{Directory: spec.Directory}}} {
-		if err := writeJSON(filepath.Join(dir, name), value); err != nil {
+		if err := journal.Write(filepath.Join(dir, name), value); err != nil {
 			t.Fatal(err)
 		}
 	}

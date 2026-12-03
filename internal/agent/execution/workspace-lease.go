@@ -8,17 +8,12 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/ybz21/Roami/internal/agent/execution/journal"
+	"github.com/ybz21/Roami/internal/agent/execution/process"
+	"github.com/ybz21/Roami/internal/agent/execution/record"
 	"github.com/ybz21/Roami/internal/filelock"
 	"github.com/ybz21/Roami/internal/worktree"
 )
-
-// WorkspaceClaimFailure describes the blocked new execution, not the prior writer's outcome.
-type WorkspaceClaimFailure struct {
-	Phase               string `json:"phase"`
-	ReasonCode          string `json:"reasonCode"`
-	BlockingExecutionID string `json:"blockingExecutionId,omitempty"`
-	BlockingSessionID   string `json:"blockingSessionId,omitempty"`
-}
 
 type workspaceClaimError struct {
 	failure WorkspaceClaimFailure
@@ -32,7 +27,7 @@ func (s Service) blockedWorkspaceWriter(key, reason string) error {
 	if dir, err := s.directory(key); err == nil {
 		failure.BlockingExecutionID = filepath.Base(dir)
 		var receipt Receipt
-		if readJSON(filepath.Join(dir, "receipt.json"), &receipt) == nil {
+		if journal.Read(filepath.Join(dir, "receipt.json"), &receipt) == nil {
 			failure.BlockingSessionID = receipt.Session
 		}
 	}
@@ -53,14 +48,14 @@ func workspaceClaimResult(err error) Result {
 }
 
 func (s Service) failWorkspaceClaim(dir string, err error) error {
-	if problem := writeJSON(filepath.Join(dir, "result.json"), workspaceClaimResult(err)); problem != nil {
+	if problem := journal.Write(filepath.Join(dir, "result.json"), workspaceClaimResult(err)); problem != nil {
 		return problem
 	}
 	return err
 }
 
 func (s Service) workspaceWriterRoot(ctx context.Context, directory string) (string, error) {
-	canonical, err := canonicalWorkspace(directory)
+	canonical, err := record.CanonicalDirectory(directory)
 	if err != nil {
 		return "", err
 	}
@@ -76,7 +71,7 @@ func (s Service) workspaceWriterRoot(ctx context.Context, directory string) (str
 	} else if problem, ok := resolveErr.(*worktree.Err); !ok || problem.Code != "NOT_GIT_REPO" {
 		return "", resolveErr
 	}
-	return filepath.Join(s.Runtime.DataDir, "agents", "workspace-leases", workspaceHash(canonical)), nil
+	return filepath.Join(s.Runtime.DataDir, "agents", "workspace-leases", record.Hash(canonical)), nil
 }
 
 // A lost runner keeps its writer fence until stop is confirmed.
@@ -122,7 +117,7 @@ func (s Service) claimWorkspace(ctx context.Context, directory, launchKey string
 }
 
 func recordWorkspaceWriter(root, launchKey string) error {
-	return writeJSON(filepath.Join(root, "writer.json"), struct {
+	return journal.Write(filepath.Join(root, "writer.json"), struct {
 		Key string `json:"key"`
 	}{launchKey})
 }
@@ -139,8 +134,8 @@ func (s Service) workspaceSessionRunning(ctx context.Context, root string, claim
 	}
 	var spec Spec
 	var receipt Receipt
-	if readJSON(filepath.Join(dir, "spec.json"), &spec) != nil || spec.Key != blocked.key ||
-		readJSON(filepath.Join(dir, "receipt.json"), &receipt) != nil ||
+	if journal.Read(filepath.Join(dir, "spec.json"), &spec) != nil || spec.Key != blocked.key ||
+		journal.Read(filepath.Join(dir, "receipt.json"), &receipt) != nil ||
 		receipt.Binding == nil || receipt.Workspace == nil ||
 		(receipt.DeadlineMS != 0 && receipt.DeadlineMS <= time.Now().UnixMilli()) {
 		return false
@@ -157,11 +152,11 @@ func (s Service) workspaceSessionRunning(ctx context.Context, root string, claim
 	if err != nil {
 		return false
 	}
-	var state sessionLifecycle
-	if readJSON(path, &state) != nil || state.LaunchKey != blocked.key || state.Executor != spec.Executor ||
+	var state record.Lifecycle
+	if journal.Read(path, &state) != nil || state.LaunchKey != blocked.key || state.Executor != spec.Executor ||
 		state.State != "busy" || state.UnknownReason != "" || state.ProviderConflict != nil ||
 		state.EndedIdle || state.TurnID == "" || state.PromptHash == "" ||
-		!samePreparedProvider(binding, state.Binding) {
+		!record.SamePreparedProvider(binding, state.Binding) {
 		return false
 	}
 	if _, err := os.Stat(filepath.Join(dir, "cancel.json")); !errors.Is(err, os.ErrNotExist) {
@@ -169,24 +164,24 @@ func (s Service) workspaceSessionRunning(ctx context.Context, root string, claim
 	}
 	s.Runtime.Context = ctx
 	current, err := s.paneBinding(binding.ID, false)
-	return err == nil && current.resourceID() == binding.resourceID() && current.ID == binding.ID &&
+	return err == nil && current.ResourceID() == binding.ResourceID() && current.ID == binding.ID &&
 		current.PID == binding.PID && current.Directory == binding.Directory &&
 		current.HostProof != "" && current.HostProof == binding.HostProof &&
 		current.DirectoryProof != "" && current.DirectoryProof == binding.DirectoryProof &&
-		observedProcessToken(current.PID) == binding.Processes[binding.PID]
+		process.Token(current.PID) == binding.Processes[binding.PID]
 }
 
 func (s Service) workspaceWriterReady(root string) error {
 	var previous struct {
 		Key string `json:"key"`
 	}
-	if err := readJSON(filepath.Join(root, "writer.json"), &previous); err == nil {
+	if err := journal.Read(filepath.Join(root, "writer.json"), &previous); err == nil {
 		priorDir, e := s.directory(previous.Key)
 		var result Result
 		if e != nil {
 			return s.blockedWorkspaceWriter(previous.Key, "WORKSPACE_PRIOR_LAUNCH_INVALID")
 		}
-		if e = readJSON(filepath.Join(priorDir, "result.json"), &result); e != nil {
+		if e = journal.Read(filepath.Join(priorDir, "result.json"), &result); e != nil {
 			reason := "WORKSPACE_PRIOR_RESULT_UNREADABLE"
 			if errors.Is(e, os.ErrNotExist) {
 				reason = "WORKSPACE_PRIOR_RESULT_MISSING"

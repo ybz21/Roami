@@ -6,6 +6,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/ybz21/Roami/internal/agent/execution/internal/fixture"
+	"github.com/ybz21/Roami/internal/agent/execution/journal"
 )
 
 func TestLargePostToolUseResponseDoesNotLoseCompletionAndReportedFiles(t *testing.T) {
@@ -14,7 +17,7 @@ func TestLargePostToolUseResponseDoesNotLoseCompletionAndReportedFiles(t *testin
 			service, binding := sessionFixture(t)
 			seedClaudeSession(t, service, binding)
 			spec := startClaudeTask(t, service, binding, "large-hook")
-			event := claudeEvent("PreToolUse", "task-prompt")
+			event := fixture.ClaudeEvent("PreToolUse", "task-prompt")
 			event.ToolID = "read-page"
 			if err := service.applySessionEvent("claude", binding, event); err != nil {
 				t.Fatal(err)
@@ -27,7 +30,7 @@ func TestLargePostToolUseResponseDoesNotLoseCompletionAndReportedFiles(t *testin
 						Repeat int    `json:"repeat"`
 					} `json:"large_response_recipe"`
 				}
-				if err := readJSON(path, &recipe); err != nil {
+				if err := journal.Read(path, &recipe); err != nil {
 					t.Fatal(err)
 				}
 				unit, repeat = recipe.Response.Unit, recipe.Response.Repeat
@@ -50,12 +53,12 @@ func TestLargePostToolUseResponseDoesNotLoseCompletionAndReportedFiles(t *testin
 			if err = service.applySessionEvent("claude", binding, decoded); err != nil {
 				t.Fatal(err)
 			}
-			stop := claudeEvent("Stop", "task-prompt")
+			stop := fixture.ClaudeEvent("Stop", "task-prompt")
 			stop.StopAssistant = "Report: [page](report/index.html)"
 			if err = service.applySessionEvent("claude", binding, stop); err != nil {
 				t.Fatal(err)
 			}
-			idle := claudeEvent("Notification", "task-prompt")
+			idle := fixture.ClaudeEvent("Notification", "task-prompt")
 			idle.NotificationType = "idle_prompt"
 			if err = service.applySessionEvent("claude", binding, idle); err != nil {
 				t.Fatal(err)

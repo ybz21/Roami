@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/ybz21/Roami/internal/agent/execution/journal"
+	"github.com/ybz21/Roami/internal/agent/execution/process"
 	"github.com/ybz21/Roami/internal/memguard"
 )
 
@@ -29,7 +31,7 @@ func missingExecutionFixture(t *testing.T) (Service, string, Receipt) {
 	}
 	binding := &SessionBinding{Name: "2026-1017-0900-0001", ID: "2026-1017-0900-0001", TmuxID: "$1", Created: "1792200000", Server: "old-server", Pane: "%3", PID: 1 << 30, Processes: map[int]string{1 << 30: "old-start-token"}, Scope: scope, Directory: t.TempDir(), ProviderID: "old-provider"}
 	receipt := Receipt{Session: binding.ID, State: "running", Binding: binding}
-	if err := writeJSON(filepath.Join(dir, "receipt.json"), receipt); err != nil {
+	if err := journal.Write(filepath.Join(dir, "receipt.json"), receipt); err != nil {
 		t.Fatal(err)
 	}
 	return s, key, receipt
@@ -81,7 +83,7 @@ func TestMissingExecutionRequiresBothSessionAndProcessAbsence(t *testing.T) {
 					t.Fatal(err)
 				}
 			case "captured-process-alive":
-				receipt.Binding.Processes[os.Getpid()] = observedProcessToken(os.Getpid())
+				receipt.Binding.Processes[os.Getpid()] = process.Token(os.Getpid())
 			case "untracked-process":
 				receipt.Binding.Processes = nil
 			case "invalid-scope":
@@ -90,11 +92,11 @@ func TestMissingExecutionRequiresBothSessionAndProcessAbsence(t *testing.T) {
 				receipt.Binding.HostProof = "another-host"
 			case "known-result":
 				known := true
-				if err := writeJSON(filepath.Join(dir, "result.json"), Result{State: "succeeded", Summary: "Verified result", InputStopped: &known, OutcomeKnown: &known}); err != nil {
+				if err := journal.Write(filepath.Join(dir, "result.json"), Result{State: "succeeded", Summary: "Verified result", InputStopped: &known, OutcomeKnown: &known}); err != nil {
 					t.Fatal(err)
 				}
 			}
-			if err := writeJSON(filepath.Join(dir, "receipt.json"), receipt); err != nil {
+			if err := journal.Write(filepath.Join(dir, "receipt.json"), receipt); err != nil {
 				t.Fatal(err)
 			}
 			status, err := s.Status(key)

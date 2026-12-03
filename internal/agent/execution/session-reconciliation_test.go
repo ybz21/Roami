@@ -8,6 +8,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/ybz21/Roami/internal/agent/execution/internal/fixture"
+	"github.com/ybz21/Roami/internal/agent/execution/journal"
+	"github.com/ybz21/Roami/internal/agent/execution/record"
 )
 
 func changedInputFixture(t *testing.T) (Service, SessionBinding, Spec, []map[string]any) {
@@ -23,10 +27,10 @@ func changedInputFixture(t *testing.T) (Service, SessionBinding, Spec, []map[str
 	if err := os.WriteFile(filepath.Join(s.Runtime.DataDir, "identity"), []byte(identity), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.applySessionEvent("codex", binding, SessionEvent{Hook: "UserPromptSubmit", ProviderID: completionThread, TurnID: "seed", Prompt: "manual"}); err != nil {
+	if err := s.applySessionEvent("codex", binding, SessionEvent{Hook: "UserPromptSubmit", ProviderID: fixture.CompletionThread, TurnID: "seed", Prompt: "manual"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.applySessionEvent("codex", binding, SessionEvent{Type: "agent-turn-complete", ThreadID: completionThread, NotificationTurn: "seed", Inputs: []string{"manual"}, LastAssistant: "Ready"}); err != nil {
+	if err := s.applySessionEvent("codex", binding, SessionEvent{Type: "agent-turn-complete", ThreadID: fixture.CompletionThread, NotificationTurn: "seed", Inputs: []string{"manual"}, LastAssistant: "Ready"}); err != nil {
 		t.Fatal(err)
 	}
 	spec := Spec{Key: "changed-input", Executor: "codex", SessionID: binding.ID, Prompt: "Bound task"}
@@ -39,13 +43,13 @@ func changedInputFixture(t *testing.T) (Service, SessionBinding, Spec, []map[str
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = s.applySessionEvent("codex", binding, SessionEvent{Hook: "UserPromptSubmit", ProviderID: completionThread, TurnID: "turn-1", Prompt: string(prompt)}); err != nil {
+	if err = s.applySessionEvent("codex", binding, SessionEvent{Hook: "UserPromptSubmit", ProviderID: fixture.CompletionThread, TurnID: "turn-1", Prompt: string(prompt)}); err != nil {
 		t.Fatal(err)
 	}
-	if err = s.applySessionEvent("codex", binding, SessionEvent{Hook: "UserPromptSubmit", ProviderID: completionThread, TurnID: "turn-1", Prompt: "Extra manual input"}); err != nil {
+	if err = s.applySessionEvent("codex", binding, SessionEvent{Hook: "UserPromptSubmit", ProviderID: fixture.CompletionThread, TurnID: "turn-1", Prompt: "Extra manual input"}); err != nil {
 		t.Fatal(err)
 	}
-	records := completionRecords(binding, "turn-1", string(prompt))
+	records := fixture.CompletionRecords(binding, "turn-1", string(prompt))
 	extra := map[string]any{"type": "response_item", "payload": map[string]any{"type": "message", "role": "user", "content": []any{map[string]any{"type": "input_text", "text": "Extra manual input"}}}}
 	records = append(records[:5], append([]map[string]any{extra}, records[5:]...)...)
 	t.Setenv("CODEX_HOME", t.TempDir())
@@ -54,14 +58,14 @@ func changedInputFixture(t *testing.T) (Service, SessionBinding, Spec, []map[str
 
 func TestSessionChangedInputReconciliationKeepsFailureAndOriginalMember(t *testing.T) {
 	s, binding, spec, records := changedInputFixture(t)
-	saveCompletionRecords(t, os.Getenv("CODEX_HOME"), records)
+	fixture.SaveCompletionRecords(t, os.Getenv("CODEX_HOME"), records)
 	before, err := s.Status(spec.Key)
 	if err != nil || before.State != "unknown" || before.Result != nil {
 		t.Fatalf("ordinary status weakened: %+v %v", before, err)
 	}
 	path, _ := s.lifecycleFile(binding)
-	var interrupted sessionLifecycle
-	if err = readJSON(path, &interrupted); err != nil {
+	var interrupted record.Lifecycle
+	if err = journal.Read(path, &interrupted); err != nil {
 		t.Fatal(err)
 	}
 	submits, err := os.ReadFile(filepath.Join(s.Runtime.DataDir, "submits"))
@@ -83,7 +87,7 @@ func TestSessionChangedInputReconciliationKeepsFailureAndOriginalMember(t *testi
 	if err != nil || again.State != "failed" || again.Result.StopEvidence != settled.Result.StopEvidence {
 		t.Fatalf("replay: %+v %v", again, err)
 	}
-	if err = writeJSON(path, interrupted); err != nil {
+	if err = journal.Write(path, interrupted); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = s.ReconcileSession(context.Background(), spec.Key); err != nil {
@@ -100,8 +104,8 @@ func TestSessionChangedInputReconciliationKeepsFailureAndOriginalMember(t *testi
 	if err != nil || again.State != "failed" {
 		t.Fatalf("old receipt after continuation: %+v %v", again, err)
 	}
-	var state sessionLifecycle
-	if err = readJSON(path, &state); err != nil || state.LaunchKey != next.Key {
+	var state record.Lifecycle
+	if err = journal.Read(path, &state); err != nil || state.LaunchKey != next.Key {
 		t.Fatal("old reconciliation modified newer work", err)
 	}
 }
@@ -111,8 +115,8 @@ func TestSessionChangedInputReconciliationRejectsUnprovenStop(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			s, binding, spec, records := changedInputFixture(t)
 			path, _ := s.lifecycleFile(binding)
-			var state sessionLifecycle
-			if err := readJSON(path, &state); err != nil {
+			var state record.Lifecycle
+			if err := journal.Read(path, &state); err != nil {
 				t.Fatal(err)
 			}
 			switch mode {
@@ -131,7 +135,7 @@ func TestSessionChangedInputReconciliationRejectsUnprovenStop(t *testing.T) {
 			case "new-turn":
 				records = append(records, map[string]any{"type": "event_msg", "payload": map[string]any{"type": "task_started", "turn_id": "new-turn"}})
 			case "wrong-prompt":
-				state.PromptHash = workspaceHash("different")
+				state.PromptHash = record.Hash("different")
 			case "other-launch":
 				state.LaunchKey = "other"
 			case "other-reason":
@@ -147,21 +151,21 @@ func TestSessionChangedInputReconciliationRejectsUnprovenStop(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				err = writeJSON(filepath.Join(root, "writer.json"), map[string]string{"key": "other"})
+				err = journal.Write(filepath.Join(root, "writer.json"), map[string]string{"key": "other"})
 				release()
 				if err != nil {
 					t.Fatal(err)
 				}
 			case "result-conflict":
 				dir, _ := s.directory(spec.Key)
-				if err := writeJSON(filepath.Join(dir, "result.json"), Result{State: "succeeded", Summary: "another result"}); err != nil {
+				if err := journal.Write(filepath.Join(dir, "result.json"), Result{State: "succeeded", Summary: "another result"}); err != nil {
 					t.Fatal(err)
 				}
 			}
-			if err := writeJSON(path, state); err != nil {
+			if err := journal.Write(path, state); err != nil {
 				t.Fatal(err)
 			}
-			saveCompletionRecords(t, os.Getenv("CODEX_HOME"), records)
+			fixture.SaveCompletionRecords(t, os.Getenv("CODEX_HOME"), records)
 			before, _ := os.ReadFile(filepath.Join(s.Runtime.DataDir, "submits"))
 			if result, err := s.ReconcileSession(context.Background(), spec.Key); err == nil {
 				t.Fatalf("unproven stop accepted: %+v", result)
@@ -170,8 +174,8 @@ func TestSessionChangedInputReconciliationRejectsUnprovenStop(t *testing.T) {
 			if string(after) != string(before) {
 				t.Fatal("rejected reconciliation sent input")
 			}
-			var current sessionLifecycle
-			if err := readJSON(path, &current); err != nil || current.State != "unknown" {
+			var current record.Lifecycle
+			if err := journal.Read(path, &current); err != nil || current.State != "unknown" {
 				t.Fatal("unknown lifecycle cleared", err)
 			}
 		})
@@ -182,17 +186,17 @@ func TestSessionChangedInputReconciliationRequiresObservedCommandCompletion(t *t
 	s, binding, spec, records := changedInputFixture(t)
 	const command = "exec-00000000-0000-4000-8000-000000000002"
 	path, _ := s.lifecycleFile(binding)
-	var state sessionLifecycle
-	if err := readJSON(path, &state); err != nil {
+	var state record.Lifecycle
+	if err := journal.Read(path, &state); err != nil {
 		t.Fatal(err)
 	}
 	state.Tools = map[string]bool{command: true}
-	if err := writeJSON(path, state); err != nil {
+	if err := journal.Write(path, state); err != nil {
 		t.Fatal(err)
 	}
 	completed := map[string]any{"type": "event_msg", "payload": map[string]any{"type": "item_completed", "thread_id": binding.ProviderID, "turn_id": "turn-1", "started_at_ms": int64(1793013335000), "completed_at_ms": int64(1793013335600), "item": map[string]any{"type": "CommandExecution", "id": command, "process_id": "fixture", "status": "completed", "exit_code": 0}}}
 	records = append(records[:6], append([]map[string]any{completed}, records[6:]...)...)
-	saveCompletionRecords(t, os.Getenv("CODEX_HOME"), records)
+	fixture.SaveCompletionRecords(t, os.Getenv("CODEX_HOME"), records)
 	status, err := s.ReconcileSession(context.Background(), spec.Key)
 	if err != nil || status.Result == nil || status.State != "failed" || strings.Contains(status.Result.Summary, "Verified result") {
 		t.Fatalf("command stop proof: %+v %v", status, err)
@@ -210,14 +214,14 @@ func TestSessionChangedInputReconciliationDistinguishesForeignCodexCallbacks(t *
 			if err := s.applySessionEvent("codex", binding, event); err != nil {
 				t.Fatal(err)
 			}
-			saveCompletionRecords(t, os.Getenv("CODEX_HOME"), records)
+			fixture.SaveCompletionRecords(t, os.Getenv("CODEX_HOME"), records)
 			before, err := s.Status(spec.Key)
 			if err != nil || before.State != "unknown" || before.Result != nil {
 				t.Fatalf("ordinary status must remain strict: %+v %v", before, err)
 			}
 			path, _ := s.lifecycleFile(binding)
-			var old sessionLifecycle
-			if err = readJSON(path, &old); err != nil || old.ProviderConflict == nil {
+			var old record.Lifecycle
+			if err = journal.Read(path, &old); err != nil || old.ProviderConflict == nil {
 				t.Fatal("missing real callback diagnostic", err)
 			}
 			status, err := s.ReconcileSession(context.Background(), spec.Key)
@@ -225,8 +229,8 @@ func TestSessionChangedInputReconciliationDistinguishesForeignCodexCallbacks(t *
 				if err == nil {
 					t.Fatal("actual foreign activity accepted", status)
 				}
-				var after sessionLifecycle
-				if err = readJSON(path, &after); err != nil || after.State != "unknown" || after.Binding.ProviderID != binding.ProviderID {
+				var after record.Lifecycle
+				if err = journal.Read(path, &after); err != nil || after.State != "unknown" || after.Binding.ProviderID != binding.ProviderID {
 					t.Fatal("foreign activity changed binding", err)
 				}
 				return
@@ -234,8 +238,8 @@ func TestSessionChangedInputReconciliationDistinguishesForeignCodexCallbacks(t *
 			if err != nil || status.State != "failed" || status.Result == nil || status.Result.Summary != "SESSION_SCOPE_CHANGED_STOPPED" {
 				t.Fatalf("ignored child completion poisoned root stop: %+v %v", status, err)
 			}
-			var after sessionLifecycle
-			if err = readJSON(path, &after); err != nil || after.State != "idle" || after.Binding.ProviderID != binding.ProviderID || after.ProviderConflict == nil || *after.ProviderConflict != *old.ProviderConflict {
+			var after record.Lifecycle
+			if err = journal.Read(path, &after); err != nil || after.State != "idle" || after.Binding.ProviderID != binding.ProviderID || after.ProviderConflict == nil || *after.ProviderConflict != *old.ProviderConflict {
 				t.Fatal("lost original identity or diagnostic history", err)
 			}
 		})

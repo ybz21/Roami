@@ -11,8 +11,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/ybz21/Roami/internal/agent/execution/record"
 	"github.com/ybz21/Roami/internal/memguard"
-	"github.com/ybz21/Roami/internal/session/backend"
+	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
 	sessmeta "github.com/ybz21/Roami/internal/session/store"
 )
 
@@ -110,7 +111,7 @@ func (s Service) nativePaneBinding(session, pane string) (SessionBinding, error)
 	if !ok || pane != state.ActivePaneID || proc.PID < 1 || proc.ProcessID == "" || !filepath.IsAbs(state.Cwd) {
 		return SessionBinding{}, fmt.Errorf("SESSION_OBSERVATION_FAILED")
 	}
-	directory, err := canonicalWorkspace(state.Cwd)
+	directory, err := record.CanonicalDirectory(state.Cwd)
 	if err != nil {
 		return SessionBinding{}, err
 	}

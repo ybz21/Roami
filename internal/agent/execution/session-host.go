@@ -1,12 +1,15 @@
 package agentexecution
 
 import (
-	"github.com/ybz21/Roami/internal/agent/lifecycle"
 	"os"
 	"path/filepath"
+
+	"github.com/ybz21/Roami/internal/agent/execution/record"
+	agentlifecycle "github.com/ybz21/Roami/internal/agent/lifecycle"
 )
 
-func sessionHostProof() string                      { return agentlifecycle.HostProof() }
+func sessionHostProof() string { return agentlifecycle.HostProof() }
+
 func sessionDirectoryProof(directory string) string { return agentlifecycle.DirectoryProof(directory) }
 
 func providerHome(executor string) string {
@@ -22,7 +25,7 @@ func providerHome(executor string) string {
 		}
 		home = filepath.Join(user, fallback)
 	}
-	canonical, err := canonicalWorkspace(home)
+	canonical, err := record.CanonicalDirectory(home)
 	if err != nil {
 		return ""
 	}

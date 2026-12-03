@@ -7,13 +7,17 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/ybz21/Roami/internal/agent/execution/journal"
+	"github.com/ybz21/Roami/internal/agent/execution/process"
+	"github.com/ybz21/Roami/internal/agent/execution/record"
+	"github.com/ybz21/Roami/internal/agent/execution/structured"
 	sessmeta "github.com/ybz21/Roami/internal/session/store"
 )
 
 // A resident controller owns the pane; each native JSON turn resumes its exact provider session.
 func (s Service) runStructuredSession(ctx context.Context, dir string, initial Spec, stdout, stderr io.Writer) error {
 	var receipt Receipt
-	if err := readJSON(filepath.Join(dir, "receipt.json"), &receipt); err != nil {
+	if err := journal.Read(filepath.Join(dir, "receipt.json"), &receipt); err != nil {
 		return err
 	}
 	if receipt.Workspace == nil || receipt.Session == "" {
@@ -27,15 +31,15 @@ func (s Service) runStructuredSession(ctx context.Context, dir string, initial S
 	if err != nil {
 		return err
 	}
-	state := sessionLifecycle{Structured: true, Model: initial.Model, Permission: initial.Permission, Binding: binding, Executor: initial.Executor, State: "submitting", LaunchKey: initial.Key, Tools: map[string]bool{}, UpdatedMS: time.Now().UnixMilli()}
+	state := record.Lifecycle{Structured: true, Model: initial.Model, Permission: initial.Permission, Binding: binding, Executor: initial.Executor, State: "submitting", LaunchKey: initial.Key, Tools: map[string]bool{}, UpdatedMS: time.Now().UnixMilli()}
 	if err = s.bindInitialSession(dir, &state, binding, ""); err != nil {
 		return err
 	}
-	unlock, err := lock(filepath.Join(filepath.Dir(path), "state.lock"))
+	unlock, err := journal.Lock(filepath.Join(filepath.Dir(path), "state.lock"))
 	if err != nil {
 		return err
 	}
-	err = writeJSON(path, state)
+	err = journal.Write(path, state)
 	unlock()
 	if err != nil {
 		return err
@@ -56,8 +60,8 @@ func (s Service) runStructuredSession(ctx context.Context, dir string, initial S
 			return ctx.Err()
 		case <-ticker.C:
 		}
-		var next sessionLifecycle
-		if err = readJSON(path, &next); err != nil {
+		var next record.Lifecycle
+		if err = journal.Read(path, &next); err != nil {
 			return err
 		}
 		current = ""
@@ -72,14 +76,14 @@ func (s Service) structuredTurn(ctx context.Context, path, key string, initial b
 	if err != nil {
 		return err
 	}
-	unlock, err := lock(filepath.Join(filepath.Dir(path), "state.lock"))
+	unlock, err := journal.Lock(filepath.Join(filepath.Dir(path), "state.lock"))
 	if err != nil {
 		return err
 	}
-	var state sessionLifecycle
+	var state record.Lifecycle
 	var spec Spec
 	var receipt Receipt
-	if readJSON(path, &state) != nil || !state.Structured || state.State != "submitting" || state.LaunchKey != key || readJSON(filepath.Join(dir, "spec.json"), &spec) != nil || spec.Executor != state.Executor || readJSON(filepath.Join(dir, "receipt.json"), &receipt) != nil {
+	if journal.Read(path, &state) != nil || !state.Structured || state.State != "submitting" || state.LaunchKey != key || journal.Read(filepath.Join(dir, "spec.json"), &spec) != nil || spec.Executor != state.Executor || journal.Read(filepath.Join(dir, "receipt.json"), &receipt) != nil {
 		unlock()
 		return fmt.Errorf("SESSION_BINDING_CONFLICT")
 	}
@@ -91,7 +95,7 @@ func (s Service) structuredTurn(ctx context.Context, path, key string, initial b
 	}
 	state.State = "busy"
 	state.UpdatedMS = time.Now().UnixMilli()
-	err = writeJSON(path, state)
+	err = journal.Write(path, state)
 	unlock()
 	if err != nil {
 		return err
@@ -107,7 +111,7 @@ func (s Service) structuredTurn(ctx context.Context, path, key string, initial b
 			var writer struct {
 				Key string `json:"key"`
 			}
-			if readJSON(filepath.Join(root, "writer.json"), &writer) != nil || writer.Key != key {
+			if journal.Read(filepath.Join(root, "writer.json"), &writer) != nil || writer.Key != key {
 				lease()
 				return fmt.Errorf("WORKSPACE_OUTCOME_UNKNOWN")
 			}
@@ -118,29 +122,29 @@ func (s Service) structuredTurn(ctx context.Context, path, key string, initial b
 	}
 	defer lease()
 	spec.Model, spec.Permission = state.Model, state.Permission
-	result, provider := s.structuredProcess(ctx, dir, spec, receipt, state.Binding.ProviderID, stdout, stderr)
+	result, provider := structured.Run(ctx, dir, spec, receipt, state.Binding.ProviderID, stdout, stderr)
 	// Completion includes an exit and absence of writers outside the original pane baseline.
 	stopped := false
 	for i := 0; i < 20; i++ {
-		if sessionProcessesStopped(state.Binding) {
+		if process.Stopped(state.Binding) {
 			stopped = true
 			break
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	unlock, err = lock(filepath.Join(filepath.Dir(path), "state.lock"))
+	unlock, err = journal.Lock(filepath.Join(filepath.Dir(path), "state.lock"))
 	if err != nil {
 		return err
 	}
 	defer unlock()
-	var latest sessionLifecycle
-	if readJSON(path, &latest) != nil || latest.LaunchKey != key || latest.Binding.resourceID() != state.Binding.resourceID() || latest.Binding.ProviderID != state.Binding.ProviderID {
+	var latest record.Lifecycle
+	if journal.Read(path, &latest) != nil || latest.LaunchKey != key || latest.Binding.ResourceID() != state.Binding.ResourceID() || latest.Binding.ProviderID != state.Binding.ProviderID {
 		return fmt.Errorf("SESSION_BINDING_CONFLICT")
 	}
 	if !stopped {
 		latest.State = "unknown"
 		latest.UpdatedMS = time.Now().UnixMilli()
-		if err = writeJSON(path, latest); err != nil {
+		if err = journal.Write(path, latest); err != nil {
 			return err
 		}
 		return fmt.Errorf("SESSION_PROCESS_STOP_UNCONFIRMED")
@@ -153,12 +157,12 @@ func (s Service) structuredTurn(ctx context.Context, path, key string, initial b
 		return err
 	}
 	result.InputStopped = &stopped
-	if err = writeJSON(filepath.Join(dir, "result.json"), result); err != nil {
+	if err = journal.Write(filepath.Join(dir, "result.json"), result); err != nil {
 		return err
 	}
 	latest.State, latest.LaunchKey = "idle", ""
 	latest.UpdatedMS = time.Now().UnixMilli()
-	if err = writeJSON(path, latest); err != nil {
+	if err = journal.Write(path, latest); err != nil {
 		return err
 	}
 	meta := sessmeta.New(s.Runtime.HomeDir)

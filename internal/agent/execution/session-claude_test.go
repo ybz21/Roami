@@ -8,19 +8,17 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-)
 
-func claudeEvent(hook, prompt string) SessionEvent {
-	return SessionEvent{Hook: hook, ProviderID: "provider-thread", PromptID: prompt, BackgroundTasks: []json.RawMessage{}, SessionCrons: []json.RawMessage{}}
-}
+	"github.com/ybz21/Roami/internal/agent/execution/internal/fixture"
+)
 
 func seedClaudeSession(t *testing.T, s Service, binding SessionBinding) {
 	t.Helper()
-	prompt := claudeEvent("UserPromptSubmit", "seed-prompt")
+	prompt := fixture.ClaudeEvent("UserPromptSubmit", "seed-prompt")
 	prompt.Prompt = "manual question"
-	stop := claudeEvent("Stop", "seed-prompt")
+	stop := fixture.ClaudeEvent("Stop", "seed-prompt")
 	stop.StopAssistant = "Ready"
-	idle := claudeEvent("Notification", "seed-prompt")
+	idle := fixture.ClaudeEvent("Notification", "seed-prompt")
 	idle.NotificationType = "idle_prompt"
 	for _, event := range []SessionEvent{prompt, stop, idle} {
 		if err := s.applySessionEvent("claude", binding, event); err != nil {
@@ -36,7 +34,7 @@ func startClaudeTask(t *testing.T, s Service, binding SessionBinding, key string
 		t.Fatal(err)
 	}
 	prompt, _ := os.ReadFile(filepath.Join(s.Runtime.DataDir, "prompt"))
-	event := claudeEvent("UserPromptSubmit", "task-prompt")
+	event := fixture.ClaudeEvent("UserPromptSubmit", "task-prompt")
 	event.Prompt = string(prompt)
 	if err := s.applySessionEvent("claude", binding, event); err != nil {
 		t.Fatal(err)
@@ -67,7 +65,7 @@ func TestClaudeSubmissionAwaitingProviderKeepsExclusiveWriter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ack := claudeEvent("UserPromptSubmit", "long-current")
+	ack := fixture.ClaudeEvent("UserPromptSubmit", "long-current")
 	ack.Prompt = string(prompt)
 	if err := s.applySessionEvent("claude", binding, ack); err != nil {
 		t.Fatal(err)
@@ -82,7 +80,7 @@ func TestClaudeNeedsStopThenMatchingIdleAndRetainsOriginalSession(t *testing.T) 
 	s, binding := sessionFixture(t)
 	seedClaudeSession(t, s, binding)
 	spec := startClaudeTask(t, s, binding, "claude-completion")
-	stop := claudeEvent("Stop", "task-prompt")
+	stop := fixture.ClaudeEvent("Stop", "task-prompt")
 	stop.StopAssistant = "Checked result"
 	if err := s.applySessionEvent("claude", binding, stop); err != nil {
 		t.Fatal(err)
@@ -91,7 +89,7 @@ func TestClaudeNeedsStopThenMatchingIdleAndRetainsOriginalSession(t *testing.T) 
 	if err != nil || status.State != "running" || status.Result != nil {
 		t.Fatalf("Stop settled a turn: %+v %v", status, err)
 	}
-	idle := claudeEvent("Notification", "task-prompt")
+	idle := fixture.ClaudeEvent("Notification", "task-prompt")
 	idle.NotificationType = "idle_prompt"
 	if err := s.applySessionEvent("claude", binding, idle); err != nil {
 		t.Fatal(err)
@@ -116,9 +114,9 @@ func TestClaudeNeverSettlesWithoutCompleteQuiescenceEvidence(t *testing.T) {
 			s, binding := sessionFixture(t)
 			seedClaudeSession(t, s, binding)
 			spec := startClaudeTask(t, s, binding, "claude-uncertain")
-			stop := claudeEvent("Stop", "task-prompt")
+			stop := fixture.ClaudeEvent("Stop", "task-prompt")
 			stop.StopAssistant = "must not publish"
-			idle := claudeEvent("Notification", "task-prompt")
+			idle := fixture.ClaudeEvent("Notification", "task-prompt")
 			idle.NotificationType = "idle_prompt"
 			switch scenario {
 			case "missing-registry":
@@ -141,7 +139,7 @@ func TestClaudeNeverSettlesWithoutCompleteQuiescenceEvidence(t *testing.T) {
 			case "missing-prompt-id":
 				stop.PromptID = ""
 			}
-			tool := claudeEvent("PreToolUse", "task-prompt")
+			tool := fixture.ClaudeEvent("PreToolUse", "task-prompt")
 			tool.ToolID = "tool"
 			if scenario == "tool-in-flight" {
 				if err := s.applySessionEvent("claude", binding, tool); err != nil {
@@ -178,15 +176,15 @@ func TestClaudeStopBlockedByOtherHooksRequiresLaterFinalStop(t *testing.T) {
 	s, binding := sessionFixture(t)
 	seedClaudeSession(t, s, binding)
 	spec := startClaudeTask(t, s, binding, "claude-continued-stop")
-	first := claudeEvent("Stop", "task-prompt")
+	first := fixture.ClaudeEvent("Stop", "task-prompt")
 	first.StopAssistant = "old answer"
-	tool := claudeEvent("PreToolUse", "task-prompt")
+	tool := fixture.ClaudeEvent("PreToolUse", "task-prompt")
 	tool.ToolID = "continued-tool"
 	after := tool
 	after.Hook = "PostToolUseFailure"
-	final := claudeEvent("Stop", "task-prompt")
+	final := fixture.ClaudeEvent("Stop", "task-prompt")
 	final.StopAssistant = "updated answer"
-	idle := claudeEvent("Notification", "task-prompt")
+	idle := fixture.ClaudeEvent("Notification", "task-prompt")
 	idle.NotificationType = "idle_prompt"
 	for _, event := range []SessionEvent{first, tool, after, final, idle} {
 		if err := s.applySessionEvent("claude", binding, event); err != nil {
@@ -206,14 +204,14 @@ func TestClaudeCancellationStillNeedsIdleAndStopProof(t *testing.T) {
 	if _, err := s.Cancel(spec.Key); err != nil {
 		t.Fatal(err)
 	}
-	tool := claudeEvent("PreToolUse", "task-prompt")
+	tool := fixture.ClaudeEvent("PreToolUse", "task-prompt")
 	tool.ToolID = "denied-tool"
 	if err := s.applySessionEvent("claude", binding, tool); err == nil || err.Error() != "SESSION_TASK_CANCEL_REQUESTED" {
 		t.Fatalf("cancel admitted another tool: %v", err)
 	}
-	stop := claudeEvent("Stop", "task-prompt")
+	stop := fixture.ClaudeEvent("Stop", "task-prompt")
 	stop.StopAssistant = "Stopped"
-	idle := claudeEvent("Notification", "task-prompt")
+	idle := fixture.ClaudeEvent("Notification", "task-prompt")
 	idle.NotificationType = "idle_prompt"
 	for _, event := range []SessionEvent{stop, idle} {
 		if err := s.applySessionEvent("claude", binding, event); err != nil {
@@ -235,8 +233,8 @@ func TestClaudeIdleCannotSettleWhileTaskProcessSurvives(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = child.Process.Kill(); _ = child.Wait() }()
-	stop := claudeEvent("Stop", "task-prompt")
-	idle := claudeEvent("Notification", "task-prompt")
+	stop := fixture.ClaudeEvent("Stop", "task-prompt")
+	idle := fixture.ClaudeEvent("Notification", "task-prompt")
 	idle.NotificationType = "idle_prompt"
 	for _, event := range []SessionEvent{stop, idle} {
 		if err := s.applySessionEvent("claude", binding, event); err != nil {
@@ -253,11 +251,11 @@ func TestClaudeManualTakeoverFencesOldStopAndIdle(t *testing.T) {
 	s, binding := sessionFixture(t)
 	seedClaudeSession(t, s, binding)
 	spec := startClaudeTask(t, s, binding, "claude-manual-takeover")
-	stop := claudeEvent("Stop", "task-prompt")
+	stop := fixture.ClaudeEvent("Stop", "task-prompt")
 	stop.StopAssistant = "old task"
-	takeover := claudeEvent("UserPromptSubmit", "manual-prompt")
+	takeover := fixture.ClaudeEvent("UserPromptSubmit", "manual-prompt")
 	takeover.Prompt = "new manual request"
-	idle := claudeEvent("Notification", "task-prompt")
+	idle := fixture.ClaudeEvent("Notification", "task-prompt")
 	idle.NotificationType = "idle_prompt"
 	for _, event := range []SessionEvent{stop, takeover, idle} {
 		if err := s.applySessionEvent("claude", binding, event); err != nil {
@@ -274,16 +272,16 @@ func TestClaudeMalformedHookInvalidatesEarlierStopCandidate(t *testing.T) {
 	s, binding := sessionFixture(t)
 	seedClaudeSession(t, s, binding)
 	spec := startClaudeTask(t, s, binding, "claude-missing-hook-identity")
-	stop := claudeEvent("Stop", "task-prompt")
+	stop := fixture.ClaudeEvent("Stop", "task-prompt")
 	stop.StopAssistant = "stale answer"
 	if err := s.applySessionEvent("claude", binding, stop); err != nil {
 		t.Fatal(err)
 	}
-	failure := claudeEvent("StopFailure", "")
+	failure := fixture.ClaudeEvent("StopFailure", "")
 	if err := s.applySessionEvent("claude", binding, failure); err == nil {
 		t.Fatal("missing prompt identity accepted")
 	}
-	idle := claudeEvent("Notification", "task-prompt")
+	idle := fixture.ClaudeEvent("Notification", "task-prompt")
 	idle.NotificationType = "idle_prompt"
 	if err := s.applySessionEvent("claude", binding, idle); err != nil {
 		t.Fatal(err)

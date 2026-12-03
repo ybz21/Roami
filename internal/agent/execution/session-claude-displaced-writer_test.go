@@ -6,6 +6,11 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/ybz21/Roami/internal/agent/execution/claude"
+	"github.com/ybz21/Roami/internal/agent/execution/internal/fixture"
+	"github.com/ybz21/Roami/internal/agent/execution/journal"
+	execrecord "github.com/ybz21/Roami/internal/agent/execution/record"
 )
 
 func TestDisplacedClaudeWriterRequiresLaterRefusalAndRetainsUnknownOutcome(t *testing.T) {
@@ -15,15 +20,15 @@ func TestDisplacedClaudeWriterRequiresLaterRefusalAndRetainsUnknownOutcome(t *te
 			dir, _ := svc.directory(spec.Key)
 			path, _ := svc.lifecycleFile(binding)
 			var receipt Receipt
-			if err := readJSON(filepath.Join(dir, "receipt.json"), &receipt); err != nil {
+			if err := journal.Read(filepath.Join(dir, "receipt.json"), &receipt); err != nil {
 				t.Fatal(err)
 			}
-			var state sessionLifecycle
-			if err := readJSON(path, &state); err != nil {
+			var state execrecord.Lifecycle
+			if err := journal.Read(path, &state); err != nil {
 				t.Fatal(err)
 			}
 			state.Model, state.State, state.UnknownReason = "free", "unknown", "SESSION_PROMPT_MISMATCH"
-			state.TurnID, state.PromptHash = "prior", workspaceHash("an earlier settled turn")
+			state.TurnID, state.PromptHash = "prior", execrecord.Hash("an earlier settled turn")
 			spec.Persistent, spec.TimeoutSeconds, spec.PreparedFrom = true, 0, "prepared-main"
 			receipt.DeadlineMS = 0
 			initialDir, _ := svc.directory(spec.PreparedFrom)
@@ -36,7 +41,7 @@ func TestDisplacedClaudeWriterRequiresLaterRefusalAndRetainsUnknownOutcome(t *te
 				"receipt.json": receipt,
 				"result.json":  Result{State: "succeeded", InputStopped: &yes, OutcomeKnown: &yes},
 			} {
-				if err := writeJSON(filepath.Join(initialDir, file), value); err != nil {
+				if err := journal.Write(filepath.Join(initialDir, file), value); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -44,7 +49,7 @@ func TestDisplacedClaudeWriterRequiresLaterRefusalAndRetainsUnknownOutcome(t *te
 				if !filepath.IsAbs(file) {
 					file = filepath.Join(dir, file)
 				}
-				if err := writeJSON(file, value); err != nil {
+				if err := journal.Write(file, value); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -54,7 +59,7 @@ func TestDisplacedClaudeWriterRequiresLaterRefusalAndRetainsUnknownOutcome(t *te
 			}
 			if scenario != "without cancel" {
 				cancel := filepath.Join(dir, "cancel.json")
-				if err := writeJSON(cancel, map[string]bool{"cancel": true}); err != nil {
+				if err := journal.Write(cancel, map[string]bool{"cancel": true}); err != nil {
 					t.Fatal(err)
 				}
 				stamp := since.Add(10 * time.Millisecond)
@@ -86,7 +91,7 @@ func TestDisplacedClaudeWriterRequiresLaterRefusalAndRetainsUnknownOutcome(t *te
 			records := []map[string]any{direct, date, refusal}
 			switch scenario {
 			case "managed input":
-				direct["message"] = map[string]any{"content": sessionPrompt(dir, spec)}
+				direct["message"] = map[string]any{"content": execrecord.SessionPrompt(dir, spec)}
 			case "later input":
 				next := record("user", "next", "refusal", 240)
 				next["promptId"], next["message"] = "next", map[string]any{"content": "other activity"}
@@ -99,11 +104,11 @@ func TestDisplacedClaudeWriterRequiresLaterRefusalAndRetainsUnknownOutcome(t *te
 				refusal["parentUuid"] = "unrelated"
 			case "pending tool":
 				state.Tools = map[string]bool{"pending": true}
-				if err := writeJSON(path, state); err != nil {
+				if err := journal.Write(path, state); err != nil {
 					t.Fatal(err)
 				}
 			}
-			writeReportRecords(t, transcript, records)
+			fixture.WriteReportRecords(t, transcript, records)
 			status, err := svc.ReconcileSession(context.Background(), spec.Key)
 			if scenario != "stopped" {
 				if err == nil || status.Result != nil {
@@ -115,9 +120,9 @@ func TestDisplacedClaudeWriterRequiresLaterRefusalAndRetainsUnknownOutcome(t *te
 				return
 			}
 			result := status.Result
-			if err != nil || result == nil || result.State != "cancelled" || result.ErrorCode != claudeStoppedUnknown ||
+			if err != nil || result == nil || result.State != "cancelled" || result.ErrorCode != claude.ClaudeStoppedUnknown ||
 				result.InputStopped == nil || !*result.InputStopped || result.OutcomeKnown == nil || *result.OutcomeKnown ||
-				!nativeEvidenceDigest.MatchString(result.StopEvidence) {
+				!execrecord.EvidenceDigest.MatchString(result.StopEvidence) {
 				t.Fatalf("wrong settlement: %+v, %v", result, err)
 			}
 			release, err := svc.claimWorkspace(context.Background(), binding.Directory, "next-owner")

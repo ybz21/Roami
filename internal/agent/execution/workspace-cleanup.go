@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/ybz21/Roami/internal/agent/execution/journal"
 	"github.com/ybz21/Roami/internal/worktree"
 )
 
@@ -15,18 +16,18 @@ func (s Service) CleanupWorkspace(ctx context.Context, key string) (map[string]s
 	if err != nil {
 		return nil, err
 	}
-	unlock, err := lock(filepath.Join(dir, "cleanup.lock"))
+	unlock, err := journal.Lock(filepath.Join(dir, "cleanup.lock"))
 	if err != nil {
 		return nil, err
 	}
 	defer unlock()
 	var prior map[string]string
-	if readJSON(filepath.Join(dir, "cleaned.json"), &prior) == nil {
+	if journal.Read(filepath.Join(dir, "cleaned.json"), &prior) == nil {
 		return prior, nil
 	}
 	var spec Spec
 	var receipt Receipt
-	if readJSON(filepath.Join(dir, "spec.json"), &spec) != nil || spec.Key != key || readJSON(filepath.Join(dir, "receipt.json"), &receipt) != nil {
+	if journal.Read(filepath.Join(dir, "spec.json"), &spec) != nil || spec.Key != key || journal.Read(filepath.Join(dir, "receipt.json"), &receipt) != nil {
 		return nil, fmt.Errorf("WORKSPACE_CLEANUP_UNAVAILABLE")
 	}
 	result := map[string]string{"state": "cleaned"}
@@ -36,12 +37,12 @@ func (s Service) CleanupWorkspace(ctx context.Context, key string) (map[string]s
 	}
 	if spec.Executor == "native" {
 		var stopped Result
-		if readJSON(filepath.Join(dir, "result.json"), &stopped) != nil || stopped.Summary != "NATIVE_TOOLS_STOPPED" {
+		if journal.Read(filepath.Join(dir, "result.json"), &stopped) != nil || stopped.Summary != "NATIVE_TOOLS_STOPPED" {
 			return nil, fmt.Errorf("WORKSPACE_OUTCOME_UNKNOWN")
 		}
 	} else {
 		var closed Status
-		if receipt.Binding == nil || readJSON(filepath.Join(s.Runtime.DataDir, "agents", "closed-sessions", receipt.Binding.resourceID()+".json"), &closed) != nil || closed.State != "closed" || closed.Session != receipt.Session || closed.Binding == nil || closed.Binding.ProviderID != receipt.Binding.ProviderID {
+		if receipt.Binding == nil || journal.Read(filepath.Join(s.Runtime.DataDir, "agents", "closed-sessions", receipt.Binding.ResourceID()+".json"), &closed) != nil || closed.State != "closed" || closed.Session != receipt.Session || closed.Binding == nil || closed.Binding.ProviderID != receipt.Binding.ProviderID {
 			return nil, fmt.Errorf("SESSION_NOT_IDLE")
 		}
 	}
@@ -54,7 +55,7 @@ func (s Service) CleanupWorkspace(ctx context.Context, key string) (map[string]s
 		if err := os.Remove(filepath.Join(s.Runtime.DataDir, "agents", "workspaces", workspace.ID+".json")); err != nil && !os.IsNotExist(err) {
 			return nil, err
 		}
-		if err := writeJSON(filepath.Join(dir, "cleaned.json"), result); err != nil {
+		if err := journal.Write(filepath.Join(dir, "cleaned.json"), result); err != nil {
 			return nil, err
 		}
 		return result, nil

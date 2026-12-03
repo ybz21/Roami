@@ -13,85 +13,16 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ybz21/Roami/internal/agent/lifecycle"
-	"github.com/ybz21/Roami/internal/session/store"
+	"github.com/ybz21/Roami/internal/agent/execution/claude"
+	"github.com/ybz21/Roami/internal/agent/execution/journal"
+	execoutput "github.com/ybz21/Roami/internal/agent/execution/output"
+	"github.com/ybz21/Roami/internal/agent/execution/process"
+	"github.com/ybz21/Roami/internal/agent/execution/record"
+	"github.com/ybz21/Roami/internal/agent/execution/structured"
+	agentlifecycle "github.com/ybz21/Roami/internal/agent/lifecycle"
+	sessmeta "github.com/ybz21/Roami/internal/session/store"
 	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
 )
-
-type SessionBinding struct {
-	Name                 string         `json:"name"`
-	ID                   string         `json:"id"`
-	TmuxID               string         `json:"tmuxId,omitempty"`
-	NativeProcess        string         `json:"nativeProcessIdentity,omitempty"`
-	Created              string         `json:"created"`
-	Server               string         `json:"server"`
-	Pane                 string         `json:"pane"`
-	PID                  int            `json:"pid"`
-	Directory            string         `json:"directory"`
-	ProviderID           string         `json:"providerConversationId"`
-	HostProof            string         `json:"hostProof,omitempty"`
-	DirectoryProof       string         `json:"directoryProof,omitempty"`
-	ProviderHome         string         `json:"providerHome,omitempty"`
-	ProviderHomeProof    string         `json:"providerHomeProof,omitempty"`
-	ProviderHomeExplicit *bool          `json:"providerHomeExplicit,omitempty"`
-	Processes            map[int]string `json:"processes,omitempty"`
-	Scope                string         `json:"scope,omitempty"`
-	ForeignProcesses     map[int]string `json:"foreignProcesses,omitempty"`
-}
-
-type sessionLifecycle struct {
-	Structured       bool                     `json:"structured,omitempty"`
-	Model            string                   `json:"model,omitempty"`
-	ClassifierModel  string                   `json:"classifierModel,omitempty"`
-	ModelSelection   *claudeModelSelection    `json:"modelSelection,omitempty"`
-	SelectedModel    *ClaudeModelSelection    `json:"selectedModel,omitempty"`
-	Permission       string                   `json:"permission,omitempty"`
-	InitialLaunch    bool                     `json:"initialLaunch,omitempty"`
-	Binding          SessionBinding           `json:"binding"`
-	Executor         string                   `json:"executor"`
-	State            string                   `json:"state"`
-	UnknownReason    string                   `json:"unknownReason,omitempty"`
-	ProviderConflict *sessionProviderConflict `json:"providerConflict,omitempty"`
-	TurnID           string                   `json:"turnId"`
-	PromptHash       string                   `json:"promptHash"`
-	LaunchKey        string                   `json:"launchKey,omitempty"`
-	Tools            map[string]bool          `json:"tools"`
-	ClaudeStop       *claudeStop              `json:"claudeStop,omitempty"`
-	UpdatedMS        int64                    `json:"updatedMs"`
-	CompletedKey     string                   `json:"completedLaunchKey,omitempty"`
-	EndedIdle        bool                     `json:"endedIdle,omitempty"`
-	Workspace        *Workspace               `json:"workspace,omitempty"`
-	Resuming         bool                     `json:"resuming,omitempty"`
-}
-
-// Record identities only; hook input and tool output can contain private content.
-type sessionProviderConflict struct {
-	Executor   string `json:"executor"`
-	ProviderID string `json:"providerConversationId"`
-	TurnID     string `json:"turnId"`
-	Hook       string `json:"hook"`
-	Type       string `json:"type"`
-}
-
-type SessionEvent struct {
-	Source           string            `json:"source"`
-	PromptID         string            `json:"prompt_id"`
-	NotificationType string            `json:"notification_type"`
-	StopAssistant    string            `json:"last_assistant_message"`
-	BackgroundTasks  []json.RawMessage `json:"background_tasks"`
-	SessionCrons     []json.RawMessage `json:"session_crons"`
-	Type             string            `json:"type"`
-	ThreadID         string            `json:"thread-id"`
-	NotificationTurn string            `json:"turn-id"`
-	Inputs           []string          `json:"input-messages"`
-	LastAssistant    string            `json:"last-assistant-message"`
-	Hook             string            `json:"hook_event_name"`
-	ProviderID       string            `json:"session_id"`
-	TurnID           string            `json:"turn_id"`
-	Prompt           string            `json:"prompt"`
-	ToolID           string            `json:"tool_use_id"`
-	AgentID          string            `json:"agent_id"`
-}
 
 const paneIdentityFormat = "#{session_name}\t#{session_id}\t#{session_created}\t#{pid}\t#{pane_id}\t#{pane_pid}\t#{pane_current_path}"
 
@@ -134,7 +65,7 @@ func (s Service) paneBinding(target string, pane bool) (SessionBinding, error) {
 	if err != nil || pid < 1 || !strings.HasPrefix(fields[4], "%") || !filepath.IsAbs(fields[6]) {
 		return SessionBinding{}, fmt.Errorf("SESSION_OBSERVATION_FAILED")
 	}
-	directory, err := canonicalWorkspace(fields[6])
+	directory, err := record.CanonicalDirectory(fields[6])
 	if err != nil {
 		return SessionBinding{}, err
 	}
@@ -146,44 +77,12 @@ func (s Service) paneBinding(target string, pane bool) (SessionBinding, error) {
 	return SessionBinding{Name: fields[0], ID: row.ID(), TmuxID: fields[1], Created: fields[2], Server: fields[3], Pane: fields[4], PID: pid, Directory: directory, HostProof: sessionHostProof(), DirectoryProof: sessionDirectoryProof(directory)}, nil
 }
 
-func (binding SessionBinding) resourceID() string {
-	id := binding.TmuxID
-	if binding.NativeProcess != "" {
-		id = binding.NativeProcess
-	}
-	return agentlifecycle.SessionResourceID(binding.Name, id, binding.Created, binding.Server, binding.Pane)
-}
-
 func (s Service) lifecycleFile(binding SessionBinding) (string, error) {
-	dir := filepath.Join(s.Runtime.DataDir, "agents", "session-lifecycle", binding.resourceID())
+	dir := filepath.Join(s.Runtime.DataDir, "agents", "session-lifecycle", binding.ResourceID())
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return "", err
 	}
 	return filepath.Join(dir, "state.json"), nil
-}
-
-func sessionPrompt(dir string, spec Spec) string {
-	if spec.PromptFormat == "markdown-session" {
-		var receipt Receipt
-		context := ""
-		if readJSON(filepath.Join(dir, "receipt.json"), &receipt) == nil && receipt.Session != "" {
-			context = "当前会话（稳定 ID）：`" + receipt.Session + "`。会话操作使用此 ID；改名只改变展示名。\n\n"
-		}
-		label := "执行标识：`" + filepath.Base(dir) + "`。仅用于本次任务绑定，无需写入交付内容。"
-		if spec.ShortExecutionLabel {
-			id := filepath.Base(dir)
-			if len(id) > 8 {
-				id = id[:8]
-			}
-			label = "执行标识（短 ID）：`" + id + "`。仅供识别。"
-		}
-		return spec.Prompt + "\n\n# 执行上下文\n\n" + context + label
-	}
-	if spec.PromptFormat == "markdown" {
-		return spec.Prompt + "\n\n# 执行上下文\n\n执行标识：`" + filepath.Base(dir) + "`。仅用于本次任务绑定，无需写入交付内容。"
-	}
-	// Persisted launches must retain their original prompt hash for reconciliation.
-	return "Roami delegated task [" + filepath.Base(dir) + "]. Complete this task in the current session and preserve unrelated work. Report evidence and remaining blockers in your final answer.\n\n" + spec.Prompt
 }
 
 // ObserveSessionEvent consumes trusted local lifecycle callbacks, never screen text.
@@ -204,7 +103,7 @@ func (s Service) ObserveSessionEvent(ctx context.Context, executor, pane string,
 	return s.applySessionEvent(executor, binding, event)
 }
 
-func markSessionUnknown(state *sessionLifecycle, reason string) {
+func markSessionUnknown(state *record.Lifecycle, reason string) {
 	state.EndedIdle = false
 	if state.State != "unknown" || state.UnknownReason == "" {
 		state.UnknownReason = reason
@@ -233,13 +132,13 @@ func (s Service) applySessionEvent(executor string, binding SessionBinding, even
 	if err != nil {
 		return err
 	}
-	unlock, err := lock(filepath.Join(filepath.Dir(path), "state.lock"))
+	unlock, err := journal.Lock(filepath.Join(filepath.Dir(path), "state.lock"))
 	if err != nil {
 		return err
 	}
 	defer unlock()
-	state := sessionLifecycle{Binding: binding, Executor: executor, State: "unknown", Tools: map[string]bool{}}
-	if err = readJSON(path, &state); err != nil && !errors.Is(err, os.ErrNotExist) {
+	state := record.Lifecycle{Binding: binding, Executor: executor, State: "unknown", Tools: map[string]bool{}}
+	if err = journal.Read(path, &state); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	if state.Tools == nil {
@@ -253,7 +152,7 @@ func (s Service) applySessionEvent(executor string, binding SessionBinding, even
 		dir, _ := s.directory(state.LaunchKey)
 		var spec Spec
 		var receipt Receipt
-		if readJSON(filepath.Join(dir, "spec.json"), &spec) != nil || spec.Executor != "codex" || !spec.Persistent || (spec.SessionID != "" && spec.ResumeFrom == "") || spec.Key != state.LaunchKey || readJSON(filepath.Join(dir, "receipt.json"), &receipt) != nil || receipt.Binding != nil || workspaceHash(event.Prompt) != workspaceHash(sessionPrompt(dir, spec)) || event.TurnID == "" {
+		if journal.Read(filepath.Join(dir, "spec.json"), &spec) != nil || spec.Executor != "codex" || !spec.Persistent || (spec.SessionID != "" && spec.ResumeFrom == "") || spec.Key != state.LaunchKey || journal.Read(filepath.Join(dir, "receipt.json"), &receipt) != nil || receipt.Binding != nil || record.Hash(event.Prompt) != record.Hash(record.SessionPrompt(dir, spec)) || event.TurnID == "" {
 			return nil
 		}
 		if state.Resuming {
@@ -265,11 +164,11 @@ func (s Service) applySessionEvent(executor string, binding SessionBinding, even
 		}
 	}
 	if event.Hook == "UserPromptSubmit" {
-		if executor == "claude" && claudeTaskNotification(state, event) {
+		if executor == "claude" && claude.ClaudeTaskNotification(state, event) {
 			if state.ClaudeStop != nil {
 				state.ClaudeStop = nil
 				state.UpdatedMS = time.Now().UnixMilli()
-				return writeJSON(path, state)
+				return journal.Write(path, state)
 			}
 			return nil
 		}
@@ -277,20 +176,20 @@ func (s Service) applySessionEvent(executor string, binding SessionBinding, even
 	}
 	if state.Binding.ProviderID != "" && (state.Binding.ProviderID != event.ProviderID || state.Executor != executor) {
 		if state.ProviderConflict == nil {
-			state.ProviderConflict = &sessionProviderConflict{Executor: executor, ProviderID: event.ProviderID, TurnID: truncate(event.TurnID, 300), Hook: truncate(event.Hook, 100), Type: truncate(event.Type, 100)}
+			state.ProviderConflict = &record.ProviderConflict{Executor: executor, ProviderID: event.ProviderID, TurnID: execoutput.Truncate(event.TurnID, 300), Hook: execoutput.Truncate(event.Hook, 100), Type: execoutput.Truncate(event.Type, 100)}
 		}
 		// Internal Codex threads inherit notify; their completion says nothing about this turn.
 		if !completed || state.Executor != executor {
 			markSessionUnknown(&state, "SESSION_PROVIDER_CHANGED")
 		}
 		state.UpdatedMS = time.Now().UnixMilli()
-		return writeJSON(path, state)
+		return journal.Write(path, state)
 	}
 	if (event.TurnID == "" && event.Hook != "SessionStart" && event.Hook != "SessionEnd") || len(event.TurnID) > 300 {
 		markSessionUnknown(&state, "SESSION_EVENT_INVALID_TURN")
 		state.ClaudeStop = nil
 		state.UpdatedMS = time.Now().UnixMilli()
-		if err := writeJSON(path, state); err != nil {
+		if err := journal.Write(path, state); err != nil {
 			return err
 		}
 		return fmt.Errorf("INVALID_SESSION_EVENT")
@@ -299,7 +198,7 @@ func (s Service) applySessionEvent(executor string, binding SessionBinding, even
 	state.UpdatedMS = time.Now().UnixMilli()
 	claudeHandled, claudeCompleted := false, false
 	if executor == "claude" {
-		claudeHandled, claudeCompleted = observeClaudeStop(&state, &event)
+		claudeHandled, claudeCompleted = claude.ObserveClaudeStop(&state, &event)
 		completed = claudeCompleted
 	}
 	switch {
@@ -315,9 +214,9 @@ func (s Service) applySessionEvent(executor string, binding SessionBinding, even
 			markSessionUnknown(&state, "SESSION_START_UNTRACKED")
 		}
 	case event.Hook == "UserPromptSubmit":
-		promptHash := workspaceHash(event.Prompt)
+		promptHash := record.Hash(event.Prompt)
 		if executor == "claude" {
-			promptHash = claudeInputHash(event.Prompt, state.PromptHash)
+			promptHash = claude.ClaudeInputHash(event.Prompt, state.PromptHash)
 		}
 		if state.State == "busy" && state.TurnID == event.TurnID && state.PromptHash == promptHash {
 			return nil
@@ -325,14 +224,14 @@ func (s Service) applySessionEvent(executor string, binding SessionBinding, even
 		if state.LaunchKey != "" {
 			dir, _ := s.directory(state.LaunchKey)
 			var spec Spec
-			specError := readJSON(filepath.Join(dir, "spec.json"), &spec)
-			expected := workspaceHash(sessionPrompt(dir, spec))
+			specError := journal.Read(filepath.Join(dir, "spec.json"), &spec)
+			expected := record.Hash(record.SessionPrompt(dir, spec))
 			if executor == "claude" {
-				promptHash = claudeInputHash(event.Prompt, expected)
+				promptHash = claude.ClaudeInputHash(event.Prompt, expected)
 			}
 			if specError != nil || promptHash != expected || state.State != "submitting" {
 				markSessionUnknown(&state, "SESSION_PROMPT_MISMATCH")
-				return writeJSON(path, state)
+				return journal.Write(path, state)
 			}
 			if state.InitialLaunch {
 				if err := s.bindInitialSession(dir, &state, binding, event.ProviderID); err != nil {
@@ -369,7 +268,7 @@ func (s Service) applySessionEvent(executor string, binding SessionBinding, even
 	case completed:
 		inputMatches := claudeCompleted
 		for _, input := range event.Inputs {
-			inputMatches = inputMatches || workspaceHash(input) == state.PromptHash
+			inputMatches = inputMatches || record.Hash(input) == state.PromptHash
 		}
 		if state.TurnID != event.TurnID || !inputMatches || len(state.Tools) != 0 || state.State != "busy" {
 			if state.State == "idle" && state.TurnID == event.TurnID {
@@ -379,15 +278,15 @@ func (s Service) applySessionEvent(executor string, binding SessionBinding, even
 		} else if state.LaunchKey != "" {
 			dir, _ := s.directory(state.LaunchKey)
 			var receipt Receipt
-			if readJSON(filepath.Join(dir, "receipt.json"), &receipt) != nil || receipt.Binding == nil || !sessionProcessesStopped(*receipt.Binding) {
+			if journal.Read(filepath.Join(dir, "receipt.json"), &receipt) != nil || receipt.Binding == nil || !process.Stopped(*receipt.Binding) {
 				markSessionUnknown(&state, "SESSION_STOP_UNCONFIRMED")
 			} else {
 				stopped := true
-				result := Result{State: "succeeded", Summary: truncate(event.LastAssistant, 32000), FinishedMS: time.Now().UnixMilli(), InputStopped: &stopped, OutcomeKnown: &stopped}
+				result := Result{State: "succeeded", Summary: execoutput.Truncate(event.LastAssistant, 32000), FinishedMS: time.Now().UnixMilli(), InputStopped: &stopped, OutcomeKnown: &stopped}
 				if _, cancelErr := os.Stat(filepath.Join(dir, "cancel.json")); cancelErr == nil {
 					result.State, result.Summary = "cancelled", "Session task stopped after cancellation request"
 				}
-				if err = writeJSON(filepath.Join(dir, "result.json"), result); err != nil {
+				if err = journal.Write(filepath.Join(dir, "result.json"), result); err != nil {
 					return err
 				}
 				state.CompletedKey = state.LaunchKey
@@ -401,7 +300,7 @@ func (s Service) applySessionEvent(executor string, binding SessionBinding, even
 	if state.State != "unknown" {
 		state.UnknownReason = ""
 	}
-	if err := writeJSON(path, state); err != nil {
+	if err := journal.Write(path, state); err != nil {
 		return err
 	}
 	if executor == "codex" || executor == "claude" {
@@ -416,7 +315,7 @@ func (s Service) applySessionEvent(executor string, binding SessionBinding, even
 
 func (s Service) continueSession(ctx context.Context, spec Spec) (Status, error) {
 	modelOverride := spec.Model != "" && (spec.Executor != "claude" || spec.ResumeFrom == "" || spec.ResumeProvider == "")
-	if (spec.Executor != "codex" && spec.Executor != "claude" && !structuredExecutor(spec.Executor)) || spec.Directory != "" || spec.ProjectID != "" || spec.WorkspaceID != "" || spec.Base != "" || spec.Remote != "" || modelOverride || spec.Permission != "" || strings.TrimSpace(spec.Prompt) == "" || !validExecutionTimeout(spec.TimeoutSeconds) {
+	if (spec.Executor != "codex" && spec.Executor != "claude" && !structured.Supports(spec.Executor)) || spec.Directory != "" || spec.ProjectID != "" || spec.WorkspaceID != "" || spec.Base != "" || spec.Remote != "" || modelOverride || spec.Permission != "" || strings.TrimSpace(spec.Prompt) == "" || !validExecutionTimeout(spec.TimeoutSeconds) {
 		return Status{}, fmt.Errorf("INVALID_SESSION_EXECUTION_SPEC")
 	}
 	dir, err := s.directory(spec.Key)
@@ -426,13 +325,13 @@ func (s Service) continueSession(ctx context.Context, spec Spec) (Status, error)
 	if err = os.MkdirAll(dir, 0700); err != nil {
 		return Status{}, err
 	}
-	unlock, err := lock(filepath.Join(dir, "launch.lock"))
+	unlock, err := journal.Lock(filepath.Join(dir, "launch.lock"))
 	if err != nil {
 		return Status{}, err
 	}
 	defer unlock()
 	var previous Spec
-	if err = readJSON(filepath.Join(dir, "spec.json"), &previous); err == nil {
+	if err = journal.Read(filepath.Join(dir, "spec.json"), &previous); err == nil {
 		if previous != spec {
 			return Status{}, fmt.Errorf("LAUNCH_KEY_CONFLICT")
 		}
@@ -454,36 +353,36 @@ func (s Service) continueSession(ctx context.Context, spec Spec) (Status, error)
 	if err != nil {
 		return Status{}, err
 	}
-	stateUnlock, err := lock(filepath.Join(filepath.Dir(path), "state.lock"))
+	stateUnlock, err := journal.Lock(filepath.Join(filepath.Dir(path), "state.lock"))
 	if err != nil {
 		return Status{}, err
 	}
 	defer func() { stateUnlock() }()
-	var state sessionLifecycle
-	if readJSON(path, &state) != nil || state.Executor != spec.Executor || state.Binding.ProviderID == "" {
+	var state record.Lifecycle
+	if journal.Read(path, &state) != nil || state.Executor != spec.Executor || state.Binding.ProviderID == "" {
 		return Status{}, fmt.Errorf("SESSION_LIFECYCLE_UNAVAILABLE")
 	}
 	if state.ModelSelection != nil {
 		return Status{}, fmt.Errorf("SESSION_MODEL_SELECTION_PENDING")
 	}
 	if spec.PreparedFrom != "" {
-		if normalized, _, ok := s.provenClaudeModelIdle(state); ok {
+		if normalized, _, ok := s.claude().ProvenClaudeModelIdle(state); ok {
 			state = normalized
 		}
 		if err = s.preparedContinuation(spec, state); err != nil {
 			return Status{}, err
 		}
-		if _, err = reconcileDirectClaudeCompletion(ctx, binding, &state, path); err != nil {
+		if _, err = claude.ReconcileDirectClaudeCompletion(ctx, binding, &state, path); err != nil {
 			return Status{}, err
 		}
-		if !sessionProcessesStopped(state.Binding) {
+		if !process.Stopped(state.Binding) {
 			return Status{}, fmt.Errorf("SESSION_NOT_IDLE")
 		}
 	}
-	if structuredExecutor(spec.Executor) && (!state.Structured || !sessionProcessesStopped(state.Binding)) {
+	if structured.Supports(spec.Executor) && (!state.Structured || !process.Stopped(state.Binding)) {
 		return Status{}, fmt.Errorf("SESSION_NOT_IDLE")
 	}
-	if err = s.reconcileDirectCodexCompletion(binding, &state, path); err != nil {
+	if err = s.codex().ReconcileDirectCompletion(binding, &state, path); err != nil {
 		return Status{}, err
 	}
 	if state.State != "idle" || state.LaunchKey != "" || len(state.Tools) != 0 {
@@ -492,13 +391,13 @@ func (s Service) continueSession(ctx context.Context, spec Spec) (Status, error)
 	if state.Binding.Directory != binding.Directory {
 		return Status{}, fmt.Errorf("SESSION_DIRECTORY_CHANGED")
 	}
-	snapshot, scope, scoped, err := paneProcessSnapshot(binding.PID)
+	snapshot, scope, scoped, err := process.PaneSnapshot(binding.PID)
 	if err != nil {
 		return Status{}, err
 	}
 	binding.Scope, binding.Processes = scope, scoped
 	binding.ForeignProcesses = map[int]string{}
-	descendants := descendantProcesses(snapshot, binding.PID)
+	descendants := process.Descendants(snapshot, binding.PID)
 	for pid, token := range scoped {
 		if descendants[pid] == "" {
 			binding.ForeignProcesses[pid] = token
@@ -544,11 +443,11 @@ func (s Service) continueSession(ctx context.Context, spec Spec) (Status, error)
 		defer releaseInput()
 		s.Runtime = rt
 		screen, err := s.captureExecutionPane(binding, true, false)
-		if err != nil || !claudeContinuationInputReady(screen) {
+		if err != nil || !claude.ClaudeContinuationInputReady(screen) {
 			return Status{}, fmt.Errorf("SESSION_NOT_IDLE")
 		}
 	}
-	if err = writeJSON(filepath.Join(dir, "spec.json"), spec); err != nil {
+	if err = journal.Write(filepath.Join(dir, "spec.json"), spec); err != nil {
 		return Status{}, err
 	}
 	receipt := Receipt{State: "submitting", Session: binding.ID, Workspace: &workspace, Binding: &binding, DeadlineMS: executionDeadline(spec.TimeoutSeconds)}
@@ -559,13 +458,13 @@ func (s Service) continueSession(ctx context.Context, spec Spec) (Status, error)
 		claimErr = recordWorkspaceWriter(root, spec.Key)
 	}
 	if claimErr != nil {
-		if writeErr := writeJSON(filepath.Join(dir, "result.json"), workspaceClaimResult(claimErr)); writeErr != nil {
+		if writeErr := journal.Write(filepath.Join(dir, "result.json"), workspaceClaimResult(claimErr)); writeErr != nil {
 			return Status{}, writeErr
 		}
 		return s.Status(spec.Key)
 	}
 	state.Binding, state.LaunchKey, state.State, state.Workspace = binding, spec.Key, "submitting", &workspace
-	if err = writeJSON(path, state); err != nil {
+	if err = journal.Write(path, state); err != nil {
 		return Status{}, err
 	}
 	if state.Structured {
@@ -576,7 +475,7 @@ func (s Service) continueSession(ctx context.Context, spec Spec) (Status, error)
 		return s.Status(spec.Key)
 	}
 	s.Runtime = rt
-	if err = s.submitExecutionPane(binding, sessionPrompt(dir, spec), true); err != nil {
+	if err = s.submitExecutionPane(binding, record.SessionPrompt(dir, spec), true); err != nil {
 		return Status{}, fmt.Errorf("SESSION_SUBMISSION_UNKNOWN")
 	}
 	// A hook can now advance the durable state; never overwrite it after sending.
@@ -587,7 +486,7 @@ func (s Service) continueSession(ctx context.Context, spec Spec) (Status, error)
 
 func (s Service) sessionExecutionStatus(key string, status Status) (Status, error) {
 	binding, err := s.paneBinding(status.Binding.Name, false)
-	if err != nil || binding.resourceID() != status.Binding.resourceID() {
+	if err != nil || binding.ResourceID() != status.Binding.ResourceID() {
 		original := status.Receipt
 		status.State, status.ObservationErrorCode = "unknown", "SESSION_BINDING_UNAVAILABLE"
 		return s.missingSessionStatus(key, status, original)
@@ -596,35 +495,35 @@ func (s Service) sessionExecutionStatus(key string, status Status) (Status, erro
 	if err != nil {
 		return status, err
 	}
-	unlock, err := lock(filepath.Join(filepath.Dir(path), "state.lock"))
+	unlock, err := journal.Lock(filepath.Join(filepath.Dir(path), "state.lock"))
 	if err != nil {
 		return status, err
 	}
 	defer unlock()
 	dir, _ := s.directory(key)
 	var completed Result
-	if resultErr := readJSON(filepath.Join(dir, "result.json"), &completed); resultErr == nil {
+	if resultErr := journal.Read(filepath.Join(dir, "result.json"), &completed); resultErr == nil {
 		status.State, status.Result = completed.State, &completed
 		return status, nil
 	} else if !errors.Is(resultErr, os.ErrNotExist) {
 		return status, resultErr
 	}
-	var state sessionLifecycle
-	if readJSON(path, &state) != nil {
+	var state record.Lifecycle
+	if journal.Read(path, &state) != nil {
 		status.State, status.ObservationErrorCode = "unknown", "SESSION_LIFECYCLE_UNAVAILABLE"
 		return status, nil
 	}
-	if recovered, ok, problem := s.reconcileCodexCompletion(key, status, &state, path); ok || problem != nil {
+	if recovered, ok, problem := s.codex().ReconcileCompletion(key, status, &state, path); ok || problem != nil {
 		return recovered, problem
 	}
-	if recovered, ok, problem := s.reconcileClaudeRejection(key, status, &state, path); ok || problem != nil {
+	if recovered, ok, problem := s.claude().ReconcileClaudeRejection(key, status, &state, path); ok || problem != nil {
 		return recovered, problem
 	}
-	if recovered, ok, problem := s.reconcileClaudeCompletion(key, status, &state, path, false); ok || problem != nil {
+	if recovered, ok, problem := s.claude().ReconcileClaudeCompletion(key, status, &state, path, false); ok || problem != nil {
 		return recovered, problem
 	}
-	if state.LaunchKey == key && state.Executor == "claude" && state.Binding.ProviderID == status.Binding.ProviderID && state.Binding.resourceID() == binding.resourceID() {
-		status.Progress, status.ReportedToolError, status.NativeToolActivity = claudeReport(state.Binding, state.TurnID, state.PromptHash, dir)
+	if state.LaunchKey == key && state.Executor == "claude" && state.Binding.ProviderID == status.Binding.ProviderID && state.Binding.ResourceID() == binding.ResourceID() {
+		status.Progress, status.ReportedToolError, status.NativeToolActivity = claude.ClaudeReport(state.Binding, state.TurnID, state.PromptHash, dir)
 	}
 	if state.LaunchKey != key || (state.State != "busy" && !(state.Structured && state.State == "submitting")) {
 		status.State, status.ObservationErrorCode = "unknown", state.UnknownReason
@@ -632,7 +531,7 @@ func (s Service) sessionExecutionStatus(key string, status Status) (Status, erro
 			if state.Executor == "claude" && state.State == "submitting" && !state.Structured && !state.InitialLaunch &&
 				state.Binding.ProviderID != "" &&
 				state.Binding.ProviderID == status.Binding.ProviderID && state.Binding.PID == binding.PID &&
-				state.Binding.resourceID() == binding.resourceID() && state.Binding.Directory == binding.Directory {
+				state.Binding.ResourceID() == binding.ResourceID() && state.Binding.Directory == binding.Directory {
 				status.ObservationErrorCode = "SESSION_SUBMISSION_UNCONFIRMED"
 			} else {
 				status.ObservationErrorCode = "SESSION_LIFECYCLE_UNKNOWN"
@@ -652,7 +551,7 @@ func (s Service) sessionExecutionStatus(key string, status Status) (Status, erro
 		status.State, status.ObservationErrorCode = "unknown", "EXECUTION_DEADLINE"
 	}
 	if status.State == "running" {
-		status.NativeInteraction = s.claudeNativeInteraction(state, binding, *status.Binding, now)
+		status.NativeInteraction = s.claude().NativeInteractionFor(state, binding, *status.Binding, now)
 	}
 	return status, nil
 }

@@ -9,6 +9,9 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/ybz21/Roami/internal/agent/execution/journal"
+	"github.com/ybz21/Roami/internal/agent/execution/record"
 )
 
 type MessageSpec struct {
@@ -16,6 +19,7 @@ type MessageSpec struct {
 	SessionID string `json:"sessionId"`
 	Text      string `json:"text"`
 }
+
 type MessageReceipt struct {
 	Key              string `json:"key"`
 	Session          string `json:"session"`
@@ -24,6 +28,7 @@ type MessageReceipt struct {
 	ExecutionTracked bool   `json:"executionTracked"`
 	SentMS           int64  `json:"sentMs,omitempty"`
 }
+
 type savedMessage struct {
 	Digest  string         `json:"digest"`
 	Receipt MessageReceipt `json:"receipt"`
@@ -41,7 +46,7 @@ func (s Service) SendMessage(spec MessageSpec) (MessageReceipt, error) {
 	if err = os.MkdirAll(dir, 0700); err != nil {
 		return MessageReceipt{}, err
 	}
-	unlock, err := lock(filepath.Join(dir, "message.lock"))
+	unlock, err := journal.Lock(filepath.Join(dir, "message.lock"))
 	if err != nil {
 		return MessageReceipt{}, err
 	}
@@ -50,7 +55,7 @@ func (s Service) SendMessage(spec MessageSpec) (MessageReceipt, error) {
 	hash := hex.EncodeToString(digest[:])
 	path := filepath.Join(dir, "message.json")
 	var prior savedMessage
-	if err = readJSON(path, &prior); err == nil {
+	if err = journal.Read(path, &prior); err == nil {
 		if prior.Digest != hash {
 			return MessageReceipt{}, fmt.Errorf("MESSAGE_KEY_CONFLICT")
 		}
@@ -66,13 +71,13 @@ func (s Service) SendMessage(spec MessageSpec) (MessageReceipt, error) {
 	if err != nil {
 		return MessageReceipt{}, err
 	}
-	stateUnlock, err := lock(filepath.Join(filepath.Dir(lifecycle), "state.lock"))
+	stateUnlock, err := journal.Lock(filepath.Join(filepath.Dir(lifecycle), "state.lock"))
 	if err != nil {
 		return MessageReceipt{}, err
 	}
 	defer stateUnlock()
-	var state sessionLifecycle
-	if err = readJSON(lifecycle, &state); err == nil {
+	var state record.Lifecycle
+	if err = journal.Read(lifecycle, &state); err == nil {
 		// Also fence the interval before the Python attempt records this session.
 		if state.LaunchKey != "" || state.CompletedKey != "" || state.InitialLaunch || state.ModelSelection != nil {
 			return MessageReceipt{}, fmt.Errorf("TASK_SESSION_BINDING_REQUIRED")
@@ -81,7 +86,7 @@ func (s Service) SendMessage(spec MessageSpec) (MessageReceipt, error) {
 		return MessageReceipt{}, err
 	}
 	receipt := MessageReceipt{Key: spec.Key, Session: binding.ID, State: "unknown"}
-	if err = writeJSON(path, savedMessage{Digest: hash, Receipt: receipt}); err != nil {
+	if err = journal.Write(path, savedMessage{Digest: hash, Receipt: receipt}); err != nil {
 		return MessageReceipt{}, err
 	}
 	// Persist uncertainty before input: a crash or partial paste must never trigger an automatic replay.
@@ -91,7 +96,7 @@ func (s Service) SendMessage(spec MessageSpec) (MessageReceipt, error) {
 	receipt.State = "delivered"
 	receipt.OutcomeKnown = true
 	receipt.SentMS = time.Now().UnixMilli()
-	if err = writeJSON(path, savedMessage{Digest: hash, Receipt: receipt}); err != nil {
+	if err = journal.Write(path, savedMessage{Digest: hash, Receipt: receipt}); err != nil {
 		return MessageReceipt{}, err
 	}
 	return receipt, nil

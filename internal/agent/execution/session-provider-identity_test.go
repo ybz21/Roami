@@ -1,20 +1,23 @@
 package agentexecution
 
 import (
-	"github.com/ybz21/Roami/internal/agent/lifecycle"
 	"os"
 	"path/filepath"
 	"strconv"
 	"testing"
 	"time"
 
-	"github.com/ybz21/Roami/internal/session/backend"
+	"github.com/ybz21/Roami/internal/agent/execution/journal"
+	execprocess "github.com/ybz21/Roami/internal/agent/execution/process"
+	"github.com/ybz21/Roami/internal/agent/execution/record"
+	agentlifecycle "github.com/ybz21/Roami/internal/agent/lifecycle"
+	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
 )
 
 func TestSessionProviderReadsExactLiveBindingWithoutCreatingState(t *testing.T) {
 	dir := t.TempDir()
 	pid := os.Getpid()
-	token := observedProcessToken(pid)
+	token := execprocess.Token(pid)
 	if token == "" {
 		t.Skip("requires Linux process identity")
 	}
@@ -30,7 +33,7 @@ func TestSessionProviderReadsExactLiveBindingWithoutCreatingState(t *testing.T) 
 		ActivePaneID: binding.Pane, Status: sessionbackend.StatusAlive,
 		PaneProcesses: []sessionbackend.PaneProcess{{PaneID: binding.Pane, PID: pid, ProcessID: process}},
 	}
-	path := filepath.Join(dir, "agents", "session-lifecycle", binding.resourceID(), "state.json")
+	path := filepath.Join(dir, "agents", "session-lifecycle", binding.ResourceID(), "state.json")
 	if id, managed, err := agentlifecycle.SessionProvider(dir, observed, "codex"); err != nil || managed || id != "" {
 		t.Fatalf("unmanaged: %q %v %v", id, managed, err)
 	}
@@ -43,10 +46,10 @@ func TestSessionProviderReadsExactLiveBindingWithoutCreatingState(t *testing.T) 
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		t.Fatal(err)
 	}
-	binding.Processes = map[int]string{binding.PID: observedProcessToken(binding.PID)}
+	binding.Processes = map[int]string{binding.PID: execprocess.Token(binding.PID)}
 	binding.ProviderID = "11111111-1111-4111-8111-111111111111"
-	state := sessionLifecycle{Binding: binding, Executor: "codex", State: "idle"}
-	if err := writeJSON(path, state); err != nil {
+	state := record.Lifecycle{Binding: binding, Executor: "codex", State: "idle"}
+	if err := journal.Write(path, state); err != nil {
 		t.Fatal(err)
 	}
 	before, _ := os.ReadFile(path)
@@ -76,7 +79,7 @@ func TestSessionProviderReadsExactLiveBindingWithoutCreatingState(t *testing.T) 
 			case "unknown":
 				changed.State = "unknown"
 			}
-			if err := writeJSON(path, changed); err != nil {
+			if err := journal.Write(path, changed); err != nil {
 				t.Fatal(err)
 			}
 			if id, managed, err := agentlifecycle.SessionProvider(dir, observed, "codex"); err == nil || !managed || id != "" {

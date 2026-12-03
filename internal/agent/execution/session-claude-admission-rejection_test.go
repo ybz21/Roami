@@ -2,13 +2,16 @@ package agentexecution
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ybz21/Roami/internal/agent/execution/internal/fixture"
+	"github.com/ybz21/Roami/internal/agent/execution/journal"
+	"github.com/ybz21/Roami/internal/agent/execution/record"
 )
 
 func TestPreparedClaudeQuotaRefusalRequiresOwnedZeroWorkEvidence(t *testing.T) {
@@ -26,12 +29,12 @@ func TestPreparedClaudeQuotaRefusalRequiresOwnedZeroWorkEvidence(t *testing.T) {
 			s, binding, spec, transcript, _ := rejectedClaudeTask(t)
 			dir, _ := s.directory(spec.Key)
 			var receipt Receipt
-			if err := readJSON(filepath.Join(dir, "receipt.json"), &receipt); err != nil {
+			if err := journal.Read(filepath.Join(dir, "receipt.json"), &receipt); err != nil {
 				t.Fatal(err)
 			}
 			path, _ := s.lifecycleFile(binding)
-			var state sessionLifecycle
-			if err := readJSON(path, &state); err != nil {
+			var state record.Lifecycle
+			if err := journal.Read(path, &state); err != nil {
 				t.Fatal(err)
 			}
 			state.Model = "free"
@@ -46,7 +49,7 @@ func TestPreparedClaudeQuotaRefusalRequiresOwnedZeroWorkEvidence(t *testing.T) {
 			}
 			yes := true
 			for name, value := range map[string]any{"spec.json": Spec{Key: spec.PreparedFrom, Executor: "claude", Model: "free", Persistent: true}, "receipt.json": receipt, "result.json": Result{State: "succeeded", InputStopped: &yes, OutcomeKnown: &yes}} {
-				if err := writeJSON(filepath.Join(initialDir, name), value); err != nil {
+				if err := journal.Write(filepath.Join(initialDir, name), value); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -56,10 +59,10 @@ func TestPreparedClaudeQuotaRefusalRequiresOwnedZeroWorkEvidence(t *testing.T) {
 			if scenario == "nonpersistent" {
 				spec.Persistent = false
 			}
-			if err := writeJSON(filepath.Join(dir, "spec.json"), spec); err != nil {
+			if err := journal.Write(filepath.Join(dir, "spec.json"), spec); err != nil {
 				t.Fatal(err)
 			}
-			if err := writeJSON(filepath.Join(dir, "receipt.json"), receipt); err != nil {
+			if err := journal.Write(filepath.Join(dir, "receipt.json"), receipt); err != nil {
 				t.Fatal(err)
 			}
 			since := time.Now().Add(-time.Second)
@@ -67,9 +70,9 @@ func TestPreparedClaudeQuotaRefusalRequiresOwnedZeroWorkEvidence(t *testing.T) {
 				t.Fatal(err)
 			}
 			state.State, state.UnknownReason, state.LaunchKey = "unknown", "", spec.Key
-			state.TurnID, state.PromptHash = "prompt", workspaceHash(sessionPrompt(dir, spec))
+			state.TurnID, state.PromptHash = "prompt", record.Hash(record.SessionPrompt(dir, spec))
 			state.Tools = map[string]bool{}
-			records := claudeFailureRecords(binding, sessionPrompt(dir, spec), "prompt")[:2]
+			records := fixture.ClaudeFailureRecords(binding, record.SessionPrompt(dir, spec), "prompt")[:2]
 			records[0]["uuid"] = "quota-user"
 			records[0]["timestamp"] = since.Add(time.Millisecond).UTC().Format(time.RFC3339Nano)
 			records[1]["parentUuid"] = "quota-user"
@@ -139,13 +142,13 @@ func TestPreparedClaudeQuotaRefusalRequiresOwnedZeroWorkEvidence(t *testing.T) {
 					r["cwd"] = child
 				}
 			case "cancelled":
-				if err := writeJSON(filepath.Join(dir, "cancel.json"), map[string]bool{"requested": true}); err != nil {
+				if err := journal.Write(filepath.Join(dir, "cancel.json"), map[string]bool{"requested": true}); err != nil {
 					t.Fatal(err)
 				}
 			case "changed model":
 				state.Model = "different"
 			case "wrong hash":
-				state.PromptHash = workspaceHash("foreign input")
+				state.PromptHash = record.Hash("foreign input")
 			case "wrong parent":
 				records[1]["parentUuid"] = "foreign"
 			case "wrong provider":
@@ -185,14 +188,14 @@ func TestPreparedClaudeQuotaRefusalRequiresOwnedZeroWorkEvidence(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				err = writeJSON(filepath.Join(root, "writer.json"), map[string]string{"key": "other"})
+				err = journal.Write(filepath.Join(root, "writer.json"), map[string]string{"key": "other"})
 				release()
 				if err != nil {
 					t.Fatal(err)
 				}
 			}
-			writeReportRecords(t, transcript, records)
-			if err := writeJSON(path, state); err != nil {
+			fixture.WriteReportRecords(t, transcript, records)
+			if err := journal.Write(path, state); err != nil {
 				t.Fatal(err)
 			}
 			if scenario == "live process" {
@@ -234,38 +237,9 @@ func TestPreparedClaudeQuotaRefusalRequiresOwnedZeroWorkEvidence(t *testing.T) {
 			if err != nil || result.Result == nil || result.State != want || result.Result.ErrorCode != code || result.Result.InputStopped == nil || !*result.Result.InputStopped || result.Result.OutcomeKnown == nil || !*result.Result.OutcomeKnown || len(result.Result.StopEvidence) != 64 {
 				t.Fatalf("rejection not preserved as known failure: %+v %v", result, err)
 			}
-			var after sessionLifecycle
-			if err := readJSON(path, &after); err != nil || after.State != "idle" || after.Binding.ProviderID != binding.ProviderID {
+			var after record.Lifecycle
+			if err := journal.Read(path, &after); err != nil || after.State != "idle" || after.Binding.ProviderID != binding.ProviderID {
 				t.Fatal("original provider not retained")
-			}
-		})
-	}
-}
-
-func TestClaudeCompactionRefusalRequiresTypedTerminalError(t *testing.T) {
-	for _, scenario := range []string{"complete", "wrong code", "wrong status", "ordinary text", "wrong failure", "extra block", "invalid JSON"} {
-		t.Run(scenario, func(t *testing.T) {
-			r := claudeFailureRecord{Failure: "invalid_request"}
-			text := `Prompt is too long · automatic compaction failed: API Error: 503 {"error":{"code":"MODEL_ROUTE_NO_AVAILABLE_MEMBER"}}. This is a server-side issue.`
-			switch scenario {
-			case "wrong code":
-				text = strings.ReplaceAll(text, "MODEL_ROUTE_NO_AVAILABLE_MEMBER", "OTHER")
-			case "wrong status":
-				r.APIStatus = 503
-			case "ordinary text":
-				text = "API Error: 503 MODEL_ROUTE_NO_AVAILABLE_MEMBER"
-			case "wrong failure":
-				r.Failure = "other"
-			case "invalid JSON":
-				text = strings.ReplaceAll(text, `{"error":`, `{broken:`)
-			}
-			blocks := []map[string]string{{"type": "text", "text": text}}
-			if scenario == "extra block" {
-				blocks = append(blocks, map[string]string{"type": "tool_use"})
-			}
-			r.Message.Content, _ = json.Marshal(blocks)
-			if claudeCompactionRefusal(r) != (scenario == "complete") {
-				t.Fatal("unexpected refusal evidence", scenario)
 			}
 		})
 	}

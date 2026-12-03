@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"github.com/ybz21/Roami/internal/memguard"
-	"github.com/ybz21/Roami/internal/session/backend"
-	"github.com/ybz21/Roami/internal/session/ipc"
+	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
+	sessionipc "github.com/ybz21/Roami/internal/session/ipc"
 )
 
 func sessionFixture(t *testing.T) (Service, SessionBinding) {

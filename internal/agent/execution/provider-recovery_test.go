@@ -8,21 +8,26 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/ybz21/Roami/internal/agent/execution/internal/fixture"
+	"github.com/ybz21/Roami/internal/agent/execution/journal"
+	"github.com/ybz21/Roami/internal/agent/execution/process"
+	"github.com/ybz21/Roami/internal/agent/execution/record"
 )
 
 func TestProviderProcessesGoneRejectsSurvivingAndUnknownWriters(t *testing.T) {
 	binding := SessionBinding{PID: 100, Processes: map[int]string{100: "root", 101: "worker"}}
 	for _, sample := range []struct {
 		name      string
-		processes map[int]paneProcess
+		processes map[int]process.Identity
 		scope     []int
 		want      bool
 	}{
-		{"gone", map[int]paneProcess{}, nil, true},
-		{"recycled root", map[int]paneProcess{100: {Token: "new"}}, nil, true},
-		{"root alive", map[int]paneProcess{100: {Token: "root"}}, nil, false},
-		{"orphan alive", map[int]paneProcess{101: {Token: "worker"}}, nil, false},
-		{"unknown scoped process", map[int]paneProcess{}, []int{500}, false},
+		{"gone", map[int]process.Identity{}, nil, true},
+		{"recycled root", map[int]process.Identity{100: {Token: "new"}}, nil, true},
+		{"root alive", map[int]process.Identity{100: {Token: "root"}}, nil, false},
+		{"orphan alive", map[int]process.Identity{101: {Token: "worker"}}, nil, false},
+		{"unknown scoped process", map[int]process.Identity{}, []int{500}, false},
 	} {
 		t.Run(sample.name, func(t *testing.T) {
 			if got := providerProcessesGone(binding, sample.processes, sample.scope); got != sample.want {
@@ -31,7 +36,7 @@ func TestProviderProcessesGoneRejectsSurvivingAndUnknownWriters(t *testing.T) {
 		})
 	}
 	binding.Processes = nil
-	if providerProcessesGone(binding, map[int]paneProcess{}, nil) {
+	if providerProcessesGone(binding, map[int]process.Identity{}, nil) {
 		t.Fatal("missing root proof was accepted")
 	}
 }
@@ -43,15 +48,15 @@ func TestProviderRecoveryRejectsGuessedOrChangedSourceBeforeObservingProcesses(t
 	if err != nil {
 		t.Fatal(err)
 	}
-	binding := SessionBinding{ID: "old", Name: "old", ProviderID: completionThread, Directory: directory, HostProof: sessionHostProof(), DirectoryProof: sessionDirectoryProof(directory)}
+	binding := SessionBinding{ID: "old", Name: "old", ProviderID: fixture.CompletionThread, Directory: directory, HostProof: sessionHostProof(), DirectoryProof: sessionDirectoryProof(directory)}
 	prior := Spec{Key: "original", Executor: "codex", Persistent: true, Directory: directory, Prompt: "original input"}
 	dir, _ := s.directory(prior.Key)
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	state := sessionLifecycle{Binding: binding, Workspace: &workspace, Executor: "codex", State: "idle", CompletedKey: prior.Key, TurnID: "turn-1", PromptHash: workspaceHash(sessionPrompt(dir, prior)), Tools: map[string]bool{}}
+	state := record.Lifecycle{Binding: binding, Workspace: &workspace, Executor: "codex", State: "idle", CompletedKey: prior.Key, TurnID: "turn-1", PromptHash: record.Hash(record.SessionPrompt(dir, prior)), Tools: map[string]bool{}}
 	base := providerRecoverySource{Spec: prior, Receipt: Receipt{Session: binding.ID, Workspace: &workspace, Binding: &binding}, Lifecycle: state}
-	spec := Spec{Key: "next", Executor: "codex", Persistent: true, SessionID: binding.ID, ResumeFrom: prior.Key, ResumeProvider: completionThread, Prompt: "next"}
+	spec := Spec{Key: "next", Executor: "codex", Persistent: true, SessionID: binding.ID, ResumeFrom: prior.Key, ResumeProvider: fixture.CompletionThread, Prompt: "next"}
 	for _, sample := range []struct {
 		name   string
 		change func(*providerRecoverySource, *Spec)
@@ -77,14 +82,14 @@ func TestProviderRecoveryRejectsGuessedOrChangedSourceBeforeObservingProcesses(t
 		})
 	}
 	for _, result := range []Result{{State: "unknown"}, {State: "succeeded"}, {State: "succeeded", InputStopped: boolPointer(true), OutcomeKnown: boolPointer(false)}} {
-		if err := writeJSON(filepath.Join(dir, "result.json"), result); err != nil {
+		if err := journal.Write(filepath.Join(dir, "result.json"), result); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := s.providerRecovery(context.Background(), spec, base); err == nil || err.Error() != "SESSION_RECOVERY_OUTCOME_UNRESOLVED" {
 			t.Fatalf("unknown result accepted: %v", err)
 		}
 	}
-	if err := writeJSON(filepath.Join(dir, "closed.json"), Status{}); err != nil {
+	if err := journal.Write(filepath.Join(dir, "closed.json"), Status{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.providerRecovery(context.Background(), spec, base); err == nil || err.Error() != "SESSION_RECOVERY_EXPLICITLY_CLOSED" {
@@ -156,39 +161,39 @@ func TestProviderRecoveryThroughRealPythonAndGoCLI(t *testing.T) {
 
 func TestResumedCodexCannotAdoptAnotherProviderFromInitialInput(t *testing.T) {
 	s, binding := sessionFixture(t)
-	binding.ProviderID = completionThread
-	state := sessionLifecycle{Binding: binding, Executor: "codex", State: "submitting", LaunchKey: "restore", InitialLaunch: true, Resuming: true, Tools: map[string]bool{}}
+	binding.ProviderID = fixture.CompletionThread
+	state := record.Lifecycle{Binding: binding, Executor: "codex", State: "submitting", LaunchKey: "restore", InitialLaunch: true, Resuming: true, Tools: map[string]bool{}}
 	path, err := s.lifecycleFile(binding)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := writeJSON(path, state); err != nil {
+	if err := journal.Write(path, state); err != nil {
 		t.Fatal(err)
 	}
 	dir, _ := s.directory("restore")
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	spec := Spec{Key: "restore", Executor: "codex", Persistent: true, SessionID: "original", ResumeFrom: "previous", ResumeProvider: completionThread, Prompt: "continue"}
-	if err := writeJSON(filepath.Join(dir, "spec.json"), spec); err != nil {
+	spec := Spec{Key: "restore", Executor: "codex", Persistent: true, SessionID: "original", ResumeFrom: "previous", ResumeProvider: fixture.CompletionThread, Prompt: "continue"}
+	if err := journal.Write(filepath.Join(dir, "spec.json"), spec); err != nil {
 		t.Fatal(err)
 	}
-	if err := writeJSON(filepath.Join(dir, "receipt.json"), Receipt{Session: binding.ID, Workspace: &Workspace{Directory: binding.Directory}}); err != nil {
+	if err := journal.Write(filepath.Join(dir, "receipt.json"), Receipt{Session: binding.ID, Workspace: &Workspace{Directory: binding.Directory}}); err != nil {
 		t.Fatal(err)
 	}
-	event := SessionEvent{Hook: "UserPromptSubmit", ProviderID: "00000000-0000-4000-8000-000000000002", TurnID: "wrong-turn", Prompt: sessionPrompt(dir, spec)}
+	event := SessionEvent{Hook: "UserPromptSubmit", ProviderID: "00000000-0000-4000-8000-000000000002", TurnID: "wrong-turn", Prompt: record.SessionPrompt(dir, spec)}
 	if err := s.applySessionEvent("codex", binding, event); err != nil {
 		t.Fatal(err)
 	}
-	if err := readJSON(path, &state); err != nil || state.State != "unknown" || state.Binding.ProviderID != completionThread {
+	if err := journal.Read(path, &state); err != nil || state.State != "unknown" || state.Binding.ProviderID != fixture.CompletionThread {
 		t.Fatalf("changed provider accepted: %+v %v", state, err)
 	}
-	event.ProviderID = completionThread
+	event.ProviderID = fixture.CompletionThread
 	if err := s.applySessionEvent("codex", binding, event); err != nil {
 		t.Fatal(err)
 	}
 	var receipt Receipt
-	if err := readJSON(filepath.Join(dir, "receipt.json"), &receipt); err != nil || receipt.Binding != nil {
+	if err := journal.Read(filepath.Join(dir, "receipt.json"), &receipt); err != nil || receipt.Binding != nil {
 		t.Fatalf("unknown resumed session was rebound: %+v %v", receipt, err)
 	}
 }
@@ -200,7 +205,7 @@ func TestRecoveryClaimCanOnlyAdvanceAfterProvenNoInputAndVanishedTerminal(t *tes
 		t.Fatal(err)
 	}
 	s.Runtime.TmuxBin = bin
-	prior := Spec{Key: "failed-restore", Executor: "codex", Persistent: true, SessionID: "original-session", ResumeFrom: "original", ResumeProvider: completionThread, Prompt: "prior"}
+	prior := Spec{Key: "failed-restore", Executor: "codex", Persistent: true, SessionID: "original-session", ResumeFrom: "original", ResumeProvider: fixture.CompletionThread, Prompt: "prior"}
 	next := prior
 	next.Key, next.Prompt = "next-restore", "next"
 	root := t.TempDir()
@@ -208,17 +213,17 @@ func TestRecoveryClaimCanOnlyAdvanceAfterProvenNoInputAndVanishedTerminal(t *tes
 	if got, err := s.availableRecoveryClaim(claim, next); err != nil || got != nil {
 		t.Fatalf("empty claim=%+v %v", got, err)
 	}
-	if err := writeJSON(claim, prior); err != nil {
+	if err := journal.Write(claim, prior); err != nil {
 		t.Fatal(err)
 	}
 	dir, _ := s.directory(prior.Key)
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := writeJSON(filepath.Join(dir, "spec.json"), prior); err != nil {
+	if err := journal.Write(filepath.Join(dir, "spec.json"), prior); err != nil {
 		t.Fatal(err)
 	}
-	if err := writeJSON(filepath.Join(dir, "receipt.json"), Receipt{Session: "failed-unconfirmed-session"}); err != nil {
+	if err := journal.Write(filepath.Join(dir, "receipt.json"), Receipt{Session: "failed-unconfirmed-session"}); err != nil {
 		t.Fatal(err)
 	}
 	for _, result := range []Result{
@@ -227,7 +232,7 @@ func TestRecoveryClaimCanOnlyAdvanceAfterProvenNoInputAndVanishedTerminal(t *tes
 		{State: "failed", ExecutionStarted: boolPointer(true), ExitCodeSource: "not_started", InputStopped: boolPointer(true), OutcomeKnown: boolPointer(true)},
 		{State: "failed", ExecutionStarted: boolPointer(false), ExitCodeSource: "not_started", InputStopped: boolPointer(true), OutcomeKnown: boolPointer(false)},
 	} {
-		if err := writeJSON(filepath.Join(dir, "result.json"), result); err != nil {
+		if err := journal.Write(filepath.Join(dir, "result.json"), result); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := s.availableRecoveryClaim(claim, next); err == nil {
@@ -235,7 +240,7 @@ func TestRecoveryClaimCanOnlyAdvanceAfterProvenNoInputAndVanishedTerminal(t *tes
 		}
 	}
 	known := Result{State: "failed", ExecutionStarted: boolPointer(false), ExitCodeSource: "not_started", InputStopped: boolPointer(true), OutcomeKnown: boolPointer(true)}
-	if err := writeJSON(filepath.Join(dir, "result.json"), known); err != nil {
+	if err := journal.Write(filepath.Join(dir, "result.json"), known); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := s.availableRecoveryClaim(claim, next); err != nil || got == nil || *got != prior {
@@ -257,7 +262,7 @@ func TestRecoverySourceRequiresSameHostProfileAndCompleteOriginalTranscript(t *t
 		t.Fatal(err)
 	}
 	home := t.TempDir()
-	binding := SessionBinding{ID: "old", Name: "old", PID: 1073741824, ProviderID: completionThread, Directory: workspace.Directory, HostProof: sessionHostProof(), DirectoryProof: sessionDirectoryProof(workspace.Directory), ProviderHome: home, ProviderHomeProof: sessionDirectoryProof(home), Scope: "/sys/fs/cgroup/roami-disposable-proof/tmux-spawn-00000000-0000-4000-8000-000000000001.scope", Processes: map[int]string{1073741824: "fixture-token"}}
+	binding := SessionBinding{ID: "old", Name: "old", PID: 1073741824, ProviderID: fixture.CompletionThread, Directory: workspace.Directory, HostProof: sessionHostProof(), DirectoryProof: sessionDirectoryProof(workspace.Directory), ProviderHome: home, ProviderHomeProof: sessionDirectoryProof(home), Scope: "/sys/fs/cgroup/roami-disposable-proof/tmux-spawn-00000000-0000-4000-8000-000000000001.scope", Processes: map[int]string{1073741824: "fixture-token"}}
 	if !providerStopped(binding) {
 		t.Skip("saved scope/proc proof unavailable")
 	}
@@ -267,13 +272,13 @@ func TestRecoverySourceRequiresSameHostProfileAndCompleteOriginalTranscript(t *t
 		t.Fatal(err)
 	}
 	result := Result{State: "succeeded", InputStopped: boolPointer(true), OutcomeKnown: boolPointer(true)}
-	if err := writeJSON(filepath.Join(dir, "result.json"), result); err != nil {
+	if err := journal.Write(filepath.Join(dir, "result.json"), result); err != nil {
 		t.Fatal(err)
 	}
-	state := sessionLifecycle{Binding: binding, Executor: "codex", Workspace: &workspace, State: "idle", CompletedKey: prior.Key, TurnID: "original-turn", PromptHash: workspaceHash(sessionPrompt(dir, prior)), Tools: map[string]bool{}}
+	state := record.Lifecycle{Binding: binding, Executor: "codex", Workspace: &workspace, State: "idle", CompletedKey: prior.Key, TurnID: "original-turn", PromptHash: record.Hash(record.SessionPrompt(dir, prior)), Tools: map[string]bool{}}
 	source := providerRecoverySource{Spec: prior, Receipt: Receipt{Session: binding.ID, Workspace: &workspace, Binding: &binding}, Lifecycle: state}
-	spec := Spec{Key: "new", Executor: "codex", Persistent: true, SessionID: binding.ID, ResumeFrom: prior.Key, ResumeProvider: completionThread, Prompt: "next"}
-	transcript := saveCompletionRecords(t, home, completionRecords(binding, state.TurnID, sessionPrompt(dir, prior)))
+	spec := Spec{Key: "new", Executor: "codex", Persistent: true, SessionID: binding.ID, ResumeFrom: prior.Key, ResumeProvider: fixture.CompletionThread, Prompt: "next"}
+	transcript := fixture.SaveCompletionRecords(t, home, fixture.CompletionRecords(binding, state.TurnID, record.SessionPrompt(dir, prior)))
 	if got, err := s.providerRecovery(context.Background(), spec, source); err != nil || got != workspace {
 		t.Fatalf("owned source: %+v %v", got, err)
 	}
@@ -304,7 +309,7 @@ func TestProviderRecoveryUsesBoundPreparedContinuation(t *testing.T) {
 	for _, name := range []string{"valid continuation", "unrelated continuation", "pending stop", "changed provider", "changed workspace", "closed origin"} {
 		t.Run(name, func(t *testing.T) {
 			s := testService(t)
-			bound := SessionBinding{ID: "session", ProviderID: completionThread, PID: 7, Processes: map[int]string{7: "owner"}, Directory: t.TempDir()}
+			bound := SessionBinding{ID: "session", ProviderID: fixture.CompletionThread, PID: 7, Processes: map[int]string{7: "owner"}, Directory: t.TempDir()}
 			prior := Spec{Key: "prepared", Executor: "claude", Persistent: true, Model: "original", ClassifierModel: "classifier"}
 			workspace := Workspace{ID: "workspace", Directory: bound.Directory}
 			initialReceipt := Receipt{Session: bound.ID, Workspace: &workspace, Binding: &bound, ClassifierModel: prior.ClassifierModel}
@@ -312,7 +317,7 @@ func TestProviderRecoveryUsesBoundPreparedContinuation(t *testing.T) {
 			continued.Processes = map[int]string{7: "owner", 8: "child"}
 			later := Spec{Key: "continuation", PreparedFrom: prior.Key, Executor: "claude", Persistent: true, SessionID: bound.ID}
 			laterReceipt := Receipt{Session: bound.ID, Workspace: &workspace, Binding: &continued}
-			state := sessionLifecycle{
+			state := record.Lifecycle{
 				Binding: continued, Executor: "claude", State: "idle", CompletedKey: later.Key,
 				Workspace: &workspace, Model: prior.Model, ClassifierModel: prior.ClassifierModel,
 			}
@@ -335,7 +340,7 @@ func TestProviderRecoveryUsesBoundPreparedContinuation(t *testing.T) {
 				if err := os.MkdirAll(dir, 0700); err != nil {
 					t.Fatal(err)
 				}
-				if err := writeJSON(filepath.Join(dir, name), data); err != nil {
+				if err := journal.Write(filepath.Join(dir, name), data); err != nil {
 					t.Fatal(err)
 				}
 			}

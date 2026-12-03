@@ -11,14 +11,19 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ybz21/Roami/internal/agent/runtime"
+	"github.com/ybz21/Roami/internal/agent/execution/claude"
+	"github.com/ybz21/Roami/internal/agent/execution/internal/fixture"
+	"github.com/ybz21/Roami/internal/agent/execution/journal"
+	"github.com/ybz21/Roami/internal/agent/execution/process"
+	execrecord "github.com/ybz21/Roami/internal/agent/execution/record"
+	agentruntime "github.com/ybz21/Roami/internal/agent/runtime"
 	"github.com/ybz21/Roami/internal/modelgateway/httpapi"
 )
 
 func TestClaudeObservedModelCheckpointKeepsLargeBoundHistory(t *testing.T) {
 	_, binding, _, transcript, _ := rejectedClaudeTask(t)
 	binding.ProviderHome = filepath.Dir(filepath.Dir(filepath.Dir(transcript)))
-	state := sessionLifecycle{Binding: binding, TurnID: "original", PromptHash: workspaceHash("original request")}
+	state := execrecord.Lifecycle{Binding: binding, TurnID: "original", PromptHash: execrecord.Hash("original request")}
 	result := Result{Summary: "Ready", FinishedMS: time.Date(2026, 11, 30, 12, 0, 1, 0, time.UTC).UnixMilli()}
 	line := func(recordType, turn, text string, meta bool) map[string]any {
 		return map[string]any{"type": recordType, "sessionId": binding.ProviderID, "cwd": binding.Directory,
@@ -29,7 +34,7 @@ func TestClaudeObservedModelCheckpointKeepsLargeBoundHistory(t *testing.T) {
 	const picker = "picker"
 	receipt := line("user", picker, "<local-command-stdout>Set model to `workbuddy` and saved as your default for new sessions</local-command-stdout>", false)
 	records := []map[string]any{
-		original, assistant, line("user", picker, claudeLocalCommandCaveat, true),
+		original, assistant, line("user", picker, claude.ClaudeLocalCommandCaveat, true),
 		line("user", picker, "<command-name>/model</command-name>\n <command-message>model</command-message>\n <command-args></command-args>", false), receipt,
 	}
 	var payload bytes.Buffer
@@ -38,10 +43,10 @@ func TestClaudeObservedModelCheckpointKeepsLargeBoundHistory(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if suffix, found := claudeBoundModelSuffix(payload.Bytes(), state, result, "workbuddy"); !found || len(suffix) != payload.Len() {
+	if suffix, found := claude.ClaudeBoundModelSuffix(payload.Bytes(), state, result, "workbuddy"); !found || len(suffix) != payload.Len() {
 		t.Fatal("bound model receipt was rejected")
 	}
-	if suffix, found := claudeBoundModelSuffix(payload.Bytes(), state, result, "free"); !found || suffix != nil {
+	if suffix, found := claude.ClaudeBoundModelSuffix(payload.Bytes(), state, result, "free"); !found || suffix != nil {
 		t.Fatal("a different model was treated as the recorded model")
 	}
 	file, err := os.OpenFile(transcript, os.O_CREATE|os.O_RDWR, 0600)
@@ -57,11 +62,11 @@ func TestClaudeObservedModelCheckpointKeepsLargeBoundHistory(t *testing.T) {
 	if err = file.Close(); err != nil {
 		t.Fatal(err)
 	}
-	anchor, digest, ok := claudeObservedModelCheckpoint(state, result, "workbuddy")
+	anchor, digest, ok := claude.ClaudeObservedModelCheckpoint(state, result, "workbuddy")
 	if !ok || len(digest) != 64 || anchor.Offset <= 64<<20 {
 		t.Fatalf("large transcript did not retain the original model proof: %v", ok)
 	}
-	if current, ok := claudeModelCheckpoint(binding); !ok || current != anchor {
+	if current, ok := claude.ClaudeModelCheckpoint(binding); !ok || current != anchor {
 		t.Fatal("the picker discarded the append anchor for a large history")
 	}
 	later, err := json.Marshal(line("user", "next", "actual later input", false))
@@ -78,10 +83,10 @@ func TestClaudeObservedModelCheckpointKeepsLargeBoundHistory(t *testing.T) {
 	if err = file.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if data := claudeModelAppend(binding, anchor); !bytes.Equal(data, append(later, '\n')) {
+	if data := claude.ClaudeModelAppend(binding, anchor); !bytes.Equal(data, append(later, '\n')) {
 		t.Fatal("large transcript checkpoint did not isolate the newly appended record")
 	}
-	if _, _, ok = claudeObservedModelCheckpoint(state, result, "workbuddy"); ok {
+	if _, _, ok = claude.ClaudeObservedModelCheckpoint(state, result, "workbuddy"); ok {
 		t.Fatal("model repair accepted later conversation work")
 	}
 }
@@ -102,7 +107,7 @@ func TestSelectClaudeModelRepairsDriftWithinOriginalSession(t *testing.T) {
 	result := Result{State: "succeeded", InputStopped: &stopped, OutcomeKnown: &stopped, Summary: "Ready", FinishedMS: time.Now().UnixMilli()}
 	receipt := Receipt{Session: binding.ID, Binding: &binding, Workspace: &Workspace{Directory: binding.Directory}}
 	for name, value := range map[string]any{"spec.json": initial, "receipt.json": receipt, "result.json": result} {
-		if err := writeJSON(filepath.Join(origin, name), value); err != nil {
+		if err := journal.Write(filepath.Join(origin, name), value); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -110,9 +115,9 @@ func TestSelectClaudeModelRepairsDriftWithinOriginalSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	state := sessionLifecycle{Executor: "claude", Binding: binding, Model: route, State: "unknown",
-		TurnID: "original-prompt", CompletedKey: original, PromptHash: workspaceHash(sessionPrompt(origin, initial))}
-	if err = writeJSON(statePath, state); err != nil {
+	state := execrecord.Lifecycle{Executor: "claude", Binding: binding, Model: route, State: "unknown",
+		TurnID: "original-prompt", CompletedKey: original, PromptHash: execrecord.Hash(execrecord.SessionPrompt(origin, initial))}
+	if err = journal.Write(statePath, state); err != nil {
 		t.Fatal(err)
 	}
 	record := func(kind, prompt, content string, meta bool) map[string]any {
@@ -121,15 +126,15 @@ func TestSelectClaudeModelRepairsDriftWithinOriginalSession(t *testing.T) {
 			"isMeta":    meta, "message": map[string]string{"content": content}}
 	}
 	picker := func(id, output string) []map[string]any {
-		return []map[string]any{record("user", id, claudeLocalCommandCaveat, true),
+		return []map[string]any{record("user", id, claude.ClaudeLocalCommandCaveat, true),
 			record("user", id, "<command-name>/model</command-name>\n <command-message>model</command-message>\n <command-args></command-args>", false),
 			record("user", id, output, false)}
 	}
-	records := []map[string]any{record("user", state.TurnID, sessionPrompt(origin, initial), false), record("assistant", state.TurnID, result.Summary, false)}
+	records := []map[string]any{record("user", state.TurnID, execrecord.SessionPrompt(origin, initial), false), record("assistant", state.TurnID, result.Summary, false)}
 	records = append(records, picker("external", "<local-command-stdout>Set model to `workbuddy` and saved as your default for new sessions</local-command-stdout>")...)
-	writeReportRecords(t, trace, records)
+	fixture.WriteReportRecords(t, trace, records)
 	appendPath := filepath.Join(s.Runtime.DataDir, "session-only-proof")
-	writeReportRecords(t, appendPath, picker("repair", "<local-command-stdout>Set model to `Free project route` for this session only</local-command-stdout>"))
+	fixture.WriteReportRecords(t, appendPath, picker("repair", "<local-command-stdout>Set model to `Free project route` for this session only</local-command-stdout>"))
 
 	profile := filepath.Join(binding.ProviderHome, "settings.json")
 	settings := []byte(`{"env":{"ANTHROPIC_BASE_URL":"` + gateway + `"}}`)
@@ -196,15 +201,15 @@ esac
 	}
 	spec := ModelSelectionSpec{Key: "repair-same-route", PreparedFrom: original, ExpectedModel: route, Model: route, ObservedNativeModel: "workbuddy"}
 	pane, err := s.paneBinding(binding.ID, false)
-	if err != nil || !claudeModelSelectionReady(pane, state, spec) {
+	if err != nil || !claude.ClaudeModelSelectionReady(pane, state, spec) {
 		t.Fatalf("fixture does not attest an idle pane: %v, directory match=%t host match=%t provider home=%t process=%t stopped=%t",
 			err, pane.DirectoryProof == binding.DirectoryProof, pane.HostProof == binding.HostProof, binding.ProviderHomeProof != "",
-			claudeCapabilityProcess(binding), sessionProcessesStopped(binding))
+			claude.ClaudeCapabilityProcess(binding), process.Stopped(binding))
 	}
 	if err = s.preparedContinuation(Spec{SessionID: binding.ID, PreparedFrom: original, Executor: "claude"}, state); err != nil {
 		t.Fatalf("fixture does not attest the original execution: %v", err)
 	}
-	if _, ok := s.claudeCompletedModelRun(state); !ok {
+	if _, ok := s.claude().ClaudeCompletedModelRun(state); !ok {
 		t.Fatal("fixture does not attest the last managed stop")
 	}
 	if _, err = s.PreparedSession(original); err == nil {
@@ -238,11 +243,11 @@ esac
 	if err != nil || !bytes.Equal(settings, current) {
 		t.Fatal("repair changed the saved model settings")
 	}
-	if err = readJSON(statePath, &state); err != nil {
+	if err = journal.Read(statePath, &state); err != nil {
 		t.Fatal(err)
 	}
 	state.State = "unknown"
-	if err = writeJSON(statePath, state); err != nil {
+	if err = journal.Write(statePath, state); err != nil {
 		t.Fatal(err)
 	}
 	verified, err := s.PreparedSession(original)

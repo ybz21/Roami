@@ -13,10 +13,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ybz21/Roami/internal/agent/execution/codex"
+	"github.com/ybz21/Roami/internal/agent/execution/internal/fixture"
+	"github.com/ybz21/Roami/internal/agent/execution/journal"
+	"github.com/ybz21/Roami/internal/agent/execution/process"
+	execrecord "github.com/ybz21/Roami/internal/agent/execution/record"
 	"github.com/ybz21/Roami/internal/id"
 	"github.com/ybz21/Roami/internal/memguard"
-	"github.com/ybz21/Roami/internal/session/backend"
-	"github.com/ybz21/Roami/internal/session/ipc"
+	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
+	sessionipc "github.com/ybz21/Roami/internal/session/ipc"
 	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
 )
 
@@ -28,17 +33,17 @@ func initialController(t *testing.T, s Service, binding SessionBinding) (Spec, s
 		t.Fatal(err)
 	}
 	for name, value := range map[string]any{"spec.json": spec, "receipt.json": Receipt{Session: binding.ID, State: "launched", Workspace: &Workspace{Directory: binding.Directory}}} {
-		if err := writeJSON(filepath.Join(dir, name), value); err != nil {
+		if err := journal.Write(filepath.Join(dir, name), value); err != nil {
 			t.Fatal(err)
 		}
 	}
-	prompt := sessionPrompt(dir, spec)
+	prompt := execrecord.SessionPrompt(dir, spec)
 	if err := os.WriteFile(filepath.Join(dir, "prompt.txt"), []byte(prompt), 0600); err != nil {
 		t.Fatal(err)
 	}
-	state := sessionLifecycle{InitialLaunch: true, Binding: binding, Executor: "codex", State: "submitting", LaunchKey: spec.Key, Tools: map[string]bool{}}
+	state := execrecord.Lifecycle{InitialLaunch: true, Binding: binding, Executor: "codex", State: "submitting", LaunchKey: spec.Key, Tools: map[string]bool{}}
 	path, _ := s.lifecycleFile(binding)
-	if err := writeJSON(path, state); err != nil {
+	if err := journal.Write(path, state); err != nil {
 		t.Fatal(err)
 	}
 	return spec, prompt
@@ -175,16 +180,16 @@ func initialRealFixture(t *testing.T, mode, term string) (Service, Spec, Session
 		t.Fatal(err)
 	}
 	waitCodeModeFile(t, ready)
-	state := sessionLifecycle{InitialLaunch: true, Binding: binding, Executor: "codex", State: "unknown", UnknownReason: "SESSION_COMPLETION_MISMATCH", LaunchKey: spec.Key, Tools: map[string]bool{}, ProviderConflict: &sessionProviderConflict{Executor: "codex", ProviderID: completionThread, TurnID: "initial-turn", Hook: "PostToolUse"}}
+	state := execrecord.Lifecycle{InitialLaunch: true, Binding: binding, Executor: "codex", State: "unknown", UnknownReason: "SESSION_COMPLETION_MISMATCH", LaunchKey: spec.Key, Tools: map[string]bool{}, ProviderConflict: &execrecord.ProviderConflict{Executor: "codex", ProviderID: fixture.CompletionThread, TurnID: "initial-turn", Hook: "PostToolUse"}}
 	state.Binding.ProviderID = "unverified-startup"
 	path, _ := s.lifecycleFile(binding)
-	if err := writeJSON(path, state); err != nil {
+	if err := journal.Write(path, state); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("CODEX_HOME", t.TempDir())
 	receiptBinding := binding
-	receiptBinding.ProviderID = completionThread
-	records := completionRecords(receiptBinding, "initial-turn", prompt)
+	receiptBinding.ProviderID = fixture.CompletionThread
+	records := fixture.CompletionRecords(receiptBinding, "initial-turn", prompt)
 	stamp := time.Now().UTC().Format(time.RFC3339Nano)
 	for _, record := range records {
 		record["timestamp"] = stamp
@@ -206,8 +211,8 @@ func TestInitialCodexRecoveryUsesOnlyAuthenticatedRootAndIdleResidents(t *testin
 			s, spec, binding, records := initialRealFixture(t, processMode, term)
 			dir, _ := s.directory(spec.Key)
 			path, _ := s.lifecycleFile(binding)
-			var state sessionLifecycle
-			if err := readJSON(path, &state); err != nil {
+			var state execrecord.Lifecycle
+			if err := journal.Read(path, &state); err != nil {
 				t.Fatal(err)
 			}
 			switch mode {
@@ -229,7 +234,7 @@ func TestInitialCodexRecoveryUsesOnlyAuthenticatedRootAndIdleResidents(t *testin
 					t.Fatal(err)
 				}
 			case "future-baseline":
-				snapshot, scope, _, err := paneProcessSnapshot(binding.PID)
+				snapshot, scope, _, err := process.PaneSnapshot(binding.PID)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -246,11 +251,11 @@ func TestInitialCodexRecoveryUsesOnlyAuthenticatedRootAndIdleResidents(t *testin
 			case "ordinary-unknown":
 				state.InitialLaunch = false
 				state.TurnID = "initial-turn"
-				state.PromptHash = workspaceHash(sessionPrompt(dir, spec))
+				state.PromptHash = execrecord.Hash(execrecord.SessionPrompt(dir, spec))
 			case "claude":
 				spec.Executor = "claude"
 				state.Executor = "claude"
-				if err := writeJSON(filepath.Join(dir, "spec.json"), spec); err != nil {
+				if err := journal.Write(filepath.Join(dir, "spec.json"), spec); err != nil {
 					t.Fatal(err)
 				}
 			case "missing-process-token":
@@ -259,18 +264,18 @@ func TestInitialCodexRecoveryUsesOnlyAuthenticatedRootAndIdleResidents(t *testin
 				state.Binding.Processes = map[int]string{binding.PID: "stale"}
 			case "bound-receipt":
 				var receipt Receipt
-				if err := readJSON(filepath.Join(dir, "receipt.json"), &receipt); err != nil {
+				if err := journal.Read(filepath.Join(dir, "receipt.json"), &receipt); err != nil {
 					t.Fatal(err)
 				}
 				receipt.Binding = &state.Binding
-				if err := writeJSON(filepath.Join(dir, "receipt.json"), receipt); err != nil {
+				if err := journal.Write(filepath.Join(dir, "receipt.json"), receipt); err != nil {
 					t.Fatal(err)
 				}
 			}
-			if err := writeJSON(path, state); err != nil {
+			if err := journal.Write(path, state); err != nil {
 				t.Fatal(err)
 			}
-			saveCompletionRecords(t, os.Getenv("CODEX_HOME"), records)
+			fixture.SaveCompletionRecords(t, os.Getenv("CODEX_HOME"), records)
 			if mode == "unrelated-large" {
 				other := map[string]any{"type": "session_meta", "timestamp": time.Now().UTC().Format(time.RFC3339Nano), "payload": map[string]any{"id": "00000000-0000-4000-8000-000000000002", "source": "cli", "originator": "codex-tui", "cwd": t.TempDir()}}
 				raw, _ := json.Marshal(other)
@@ -293,11 +298,11 @@ func TestInitialCodexRecoveryUsesOnlyAuthenticatedRootAndIdleResidents(t *testin
 			status, err := s.Status(spec.Key)
 			valid := mode == "valid" || mode == "future-baseline" || mode == "unrelated-large"
 			if valid {
-				if err != nil || status.Result == nil || status.State != "succeeded" || status.ObservationErrorCode != "" || status.Binding == nil || status.Binding.ProviderID != completionThread || status.Result.InputStopped == nil || !*status.Result.InputStopped {
+				if err != nil || status.Result == nil || status.State != "succeeded" || status.ObservationErrorCode != "" || status.Binding == nil || status.Binding.ProviderID != fixture.CompletionThread || status.Result.InputStopped == nil || !*status.Result.InputStopped {
 					t.Fatalf("root not recovered: %+v %v", status, err)
 				}
-				var audit codexInitialObservation
-				if err := readJSON(filepath.Join(dir, "initial-recovery.json"), &audit); err != nil || audit.ObservedAtRecovery == 0 || audit.Original.Binding.ProviderID != "unverified-startup" || audit.Original.UnknownReason != "SESSION_COMPLETION_MISMATCH" || audit.Binding.ProviderID != completionThread {
+				var audit codex.CodexInitialObservation
+				if err := journal.Read(filepath.Join(dir, "initial-recovery.json"), &audit); err != nil || audit.ObservedAtRecovery == 0 || audit.Original.Binding.ProviderID != "unverified-startup" || audit.Original.UnknownReason != "SESSION_COMPLETION_MISMATCH" || audit.Binding.ProviderID != fixture.CompletionThread {
 					t.Fatalf("lost recovery provenance: %+v %v", audit, err)
 				}
 				again, err := s.Status(spec.Key)
@@ -321,22 +326,22 @@ func TestInitialCodexSessionStartCannotPinAnUnverifiedProvider(t *testing.T) {
 		t.Fatal(err)
 	}
 	path, _ := s.lifecycleFile(binding)
-	var state sessionLifecycle
-	if err := readJSON(path, &state); err != nil || state.Binding.ProviderID != "" || state.TurnID != "" || state.PromptHash != "" {
+	var state execrecord.Lifecycle
+	if err := journal.Read(path, &state); err != nil || state.Binding.ProviderID != "" || state.TurnID != "" || state.PromptHash != "" {
 		t.Fatalf("unverified startup pinned identity: %+v %v", state, err)
 	}
 	if err := s.applySessionEvent("codex", binding, SessionEvent{Hook: "UserPromptSubmit", ProviderID: "actual-root", TurnID: "root-turn", Prompt: prompt}); err != nil {
 		t.Fatal(err)
 	}
-	state = sessionLifecycle{}
-	if err := readJSON(path, &state); err != nil || state.InitialLaunch || state.Binding.ProviderID != "actual-root" || state.TurnID != "root-turn" || state.PromptHash != workspaceHash(prompt) || state.LaunchKey != spec.Key || state.State != "busy" {
+	state = execrecord.Lifecycle{}
+	if err := journal.Read(path, &state); err != nil || state.InitialLaunch || state.Binding.ProviderID != "actual-root" || state.TurnID != "root-turn" || state.PromptHash != execrecord.Hash(prompt) || state.LaunchKey != spec.Key || state.State != "busy" {
 		t.Fatalf("root input lost behind startup candidate: %+v %v", state, err)
 	}
 	if err := s.applySessionEvent("codex", binding, SessionEvent{Hook: "PostToolUse", ProviderID: "other-thread", TurnID: "other-turn", ToolID: "other-tool"}); err != nil {
 		t.Fatal(err)
 	}
-	state = sessionLifecycle{}
-	if err := readJSON(path, &state); err != nil || state.State != "unknown" || state.UnknownReason != "SESSION_PROVIDER_CHANGED" || state.Binding.ProviderID != "actual-root" {
+	state = execrecord.Lifecycle{}
+	if err := journal.Read(path, &state); err != nil || state.State != "unknown" || state.UnknownReason != "SESSION_PROVIDER_CHANGED" || state.Binding.ProviderID != "actual-root" {
 		t.Fatalf("bound provider guard relaxed: %+v %v", state, err)
 	}
 }
@@ -345,12 +350,12 @@ func TestInitialCodexInputRequiresOriginalControllerStartToken(t *testing.T) {
 	s, binding := sessionFixture(t)
 	spec, prompt := initialController(t, s, binding)
 	path, _ := s.lifecycleFile(binding)
-	var state sessionLifecycle
-	if err := readJSON(path, &state); err != nil {
+	var state execrecord.Lifecycle
+	if err := journal.Read(path, &state); err != nil {
 		t.Fatal(err)
 	}
 	state.Binding.Processes = map[int]string{binding.PID: "stale"}
-	if err := writeJSON(path, state); err != nil {
+	if err := journal.Write(path, state); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.applySessionEvent("codex", binding, SessionEvent{Hook: "UserPromptSubmit", ProviderID: "actual-root", TurnID: "root-turn", Prompt: prompt}); err == nil || err.Error() != "SESSION_BINDING_CONFLICT" {
@@ -358,7 +363,7 @@ func TestInitialCodexInputRequiresOriginalControllerStartToken(t *testing.T) {
 	}
 	dir, _ := s.directory(spec.Key)
 	var receipt Receipt
-	if err := readJSON(filepath.Join(dir, "receipt.json"), &receipt); err != nil || receipt.Binding != nil {
+	if err := journal.Read(filepath.Join(dir, "receipt.json"), &receipt); err != nil || receipt.Binding != nil {
 		t.Fatal("stale process binding written", err)
 	}
 }
@@ -370,17 +375,17 @@ func TestInitialCodexControlSerializesCancelAndTerminalRecovery(t *testing.T) {
 			s, spec, _, records := initialRealFixture(t, "clean", term)
 			dir, _ := s.directory(spec.Key)
 			var receipt Receipt
-			if err := readJSON(filepath.Join(dir, "receipt.json"), &receipt); err != nil {
+			if err := journal.Read(filepath.Join(dir, "receipt.json"), &receipt); err != nil {
 				t.Fatal(err)
 			}
-			saveCompletionRecords(t, os.Getenv("CODEX_HOME"), records)
+			fixture.SaveCompletionRecords(t, os.Getenv("CODEX_HOME"), records)
 			if first == "completion" {
 				finished, err := s.Status(spec.Key)
 				if err != nil || finished.Result == nil {
 					t.Fatalf("completion: %+v %v", finished, err)
 				}
 			}
-			cancelled, handled, err := s.cancelInitialCodex(spec.Key, Status{Receipt: receipt})
+			cancelled, handled, err := s.codex().CancelInitial(spec.Key, Status{Receipt: receipt})
 			if err != nil || !handled {
 				t.Fatal("cancel admission", err)
 			}
@@ -409,10 +414,10 @@ func TestInitialCodexCancelWaitsForControlLock(t *testing.T) {
 	spec, _ := initialController(t, s, binding)
 	dir, _ := s.directory(spec.Key)
 	var receipt Receipt
-	if err := readJSON(filepath.Join(dir, "receipt.json"), &receipt); err != nil {
+	if err := journal.Read(filepath.Join(dir, "receipt.json"), &receipt); err != nil {
 		t.Fatal(err)
 	}
-	unlock, err := lock(filepath.Join(dir, "initial-control.lock"))
+	unlock, err := journal.Lock(filepath.Join(dir, "initial-control.lock"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -422,7 +427,7 @@ func TestInitialCodexCancelWaitsForControlLock(t *testing.T) {
 		}
 	}()
 	done := make(chan error, 1)
-	go func() { _, _, err := s.cancelInitialCodex(spec.Key, Status{Receipt: receipt}); done <- err }()
+	go func() { _, _, err := s.codex().CancelInitial(spec.Key, Status{Receipt: receipt}); done <- err }()
 	select {
 	case err := <-done:
 		t.Fatal("control lock bypassed", err)

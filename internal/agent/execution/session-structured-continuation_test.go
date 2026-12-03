@@ -7,13 +7,17 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/ybz21/Roami/internal/agent/execution/journal"
+	"github.com/ybz21/Roami/internal/agent/execution/process"
+	"github.com/ybz21/Roami/internal/agent/execution/record"
 )
 
 func TestStructuredFollowupsRetainContextAfterSuccessFailureAndCancellation(t *testing.T) {
 	for _, provider := range []string{"antigravity", "opencode", "pi"} {
 		t.Run(provider, func(t *testing.T) {
 			s, binding := sessionFixture(t)
-			snapshot, scope, scoped, err := paneProcessSnapshot(binding.PID)
+			snapshot, scope, scoped, err := process.PaneSnapshot(binding.PID)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -22,7 +26,7 @@ func TestStructuredFollowupsRetainContextAfterSuccessFailureAndCancellation(t *t
 				binding.ProviderID = "a1b2c3d4-1234-5678-9abc-0123456789ab"
 			}
 			binding.ForeignProcesses = map[int]string{}
-			descendants := descendantProcesses(snapshot, binding.PID)
+			descendants := process.Descendants(snapshot, binding.PID)
 			for pid, token := range scoped {
 				if descendants[pid] == "" {
 					binding.ForeignProcesses[pid] = token
@@ -32,8 +36,8 @@ func TestStructuredFollowupsRetainContextAfterSuccessFailureAndCancellation(t *t
 			if err != nil {
 				t.Fatal(err)
 			}
-			state := sessionLifecycle{Structured: true, Model: "fixture/model", Permission: "auto", Binding: binding, Executor: provider, State: "busy", Tools: map[string]bool{}}
-			if err = writeJSON(path, state); err != nil {
+			state := record.Lifecycle{Structured: true, Model: "fixture/model", Permission: "auto", Binding: binding, Executor: provider, State: "busy", Tools: map[string]bool{}}
+			if err = journal.Write(path, state); err != nil {
 				t.Fatal(err)
 			}
 			bin := filepath.Join(t.TempDir(), provider)
@@ -97,7 +101,7 @@ sys.exit(7 if failed else 0)
 			busy := Spec{Key: "busy", Executor: provider, SessionID: binding.ID, Prompt: "must wait"}
 			for _, waiting := range []string{"busy", "unknown"} {
 				state.State = waiting
-				if err = writeJSON(path, state); err != nil {
+				if err = journal.Write(path, state); err != nil {
 					t.Fatal(err)
 				}
 				if _, err = s.Launch(context.Background(), busy); err == nil || err.Error() != "SESSION_NOT_IDLE" {
@@ -109,7 +113,7 @@ sys.exit(7 if failed else 0)
 				}
 			}
 			state.State = "idle"
-			if err = writeJSON(path, state); err != nil {
+			if err = journal.Write(path, state); err != nil {
 				t.Fatal(err)
 			}
 			for _, phase := range []string{"success", "failure", "cancelled", "resumed"} {

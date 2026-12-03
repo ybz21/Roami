@@ -7,6 +7,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/ybz21/Roami/internal/agent/execution/journal"
+	"github.com/ybz21/Roami/internal/agent/execution/record"
 )
 
 func cancellationKeyLog(t *testing.T, s Service, fail bool) string {
@@ -62,9 +65,9 @@ func TestSessionCancelInterruptsOnlyOnceAndStillNeedsStopEvidence(t *testing.T) 
 			if err != nil || status.State != "cancelling" || status.Result != nil {
 				t.Fatalf("delivery invented stop evidence: %+v %v", status, err)
 			}
-			var request sessionInterrupt
+			var request record.Interrupt
 			dir, _ := s.directory(spec.Key)
-			if err = readJSON(filepath.Join(dir, "interrupt-request.json"), &request); err != nil || !request.Delivered || request.TurnID == "" || request.ProviderID != "provider-thread" {
+			if err = journal.Read(filepath.Join(dir, "interrupt-request.json"), &request); err != nil || !request.Delivered || request.TurnID == "" || request.ProviderID != "provider-thread" {
 				t.Fatalf("missing bound interrupt receipt: %+v %v", request, err)
 			}
 		})
@@ -79,8 +82,8 @@ func TestSessionCancelNeverInterruptsAnUncertainOrReusedTurn(t *testing.T) {
 			spec, _ := startSessionTask(t, s, binding, "stale-cancel")
 			keys := cancellationKeyLog(t, s, false)
 			path, _ := s.lifecycleFile(binding)
-			var state sessionLifecycle
-			if err := readJSON(path, &state); err != nil {
+			var state record.Lifecycle
+			if err := journal.Read(path, &state); err != nil {
 				t.Fatal(err)
 			}
 			switch mode {
@@ -93,7 +96,7 @@ func TestSessionCancelNeverInterruptsAnUncertainOrReusedTurn(t *testing.T) {
 			case "other-provider":
 				state.Binding.ProviderID = "another-provider"
 			case "other-prompt":
-				state.PromptHash = workspaceHash("another prompt")
+				state.PromptHash = record.Hash("another prompt")
 			case "other-process":
 				state.Binding.Processes[binding.PID] = "recycled-pid"
 			case "other-pane", "other-directory":
@@ -113,7 +116,7 @@ func TestSessionCancelNeverInterruptsAnUncertainOrReusedTurn(t *testing.T) {
 				state.Structured = true
 			}
 			if mode != "new-input" {
-				if err := writeJSON(path, state); err != nil {
+				if err := journal.Write(path, state); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -190,11 +193,11 @@ func TestSessionCancelAfterDeadlineStillInterruptsBoundTurn(t *testing.T) {
 			}
 			dir, _ := s.directory(spec.Key)
 			var receipt Receipt
-			if err := readJSON(filepath.Join(dir, "receipt.json"), &receipt); err != nil {
+			if err := journal.Read(filepath.Join(dir, "receipt.json"), &receipt); err != nil {
 				t.Fatal(err)
 			}
 			receipt.DeadlineMS = 1
-			if err := writeJSON(filepath.Join(dir, "receipt.json"), receipt); err != nil {
+			if err := journal.Write(filepath.Join(dir, "receipt.json"), receipt); err != nil {
 				t.Fatal(err)
 			}
 			before, err := s.Status(spec.Key)
@@ -230,8 +233,8 @@ func TestSessionProviderConflictPreservesBoundIdentityAndCannotInterrupt(t *test
 		t.Fatal(err)
 	}
 	path, _ := s.lifecycleFile(binding)
-	var state sessionLifecycle
-	if err := readJSON(path, &state); err != nil {
+	var state record.Lifecycle
+	if err := journal.Read(path, &state); err != nil {
 		t.Fatal(err)
 	}
 	if state.UnknownReason != "SESSION_PROVIDER_CHANGED" || state.Binding.ProviderID != "provider-thread" || state.ProviderConflict == nil || state.ProviderConflict.ProviderID != "foreign-thread" || state.ProviderConflict.TurnID != "foreign-turn" || state.ProviderConflict.Hook != "PostToolUse" {
@@ -263,8 +266,8 @@ func TestForeignCodexNotificationCannotFinishOrPoisonBoundTurn(t *testing.T) {
 		t.Fatalf("foreign notify altered the bound turn: %+v %v", status, err)
 	}
 	path, _ := s.lifecycleFile(binding)
-	var state sessionLifecycle
-	if err := readJSON(path, &state); err != nil || state.TurnID != "task-turn" || state.LaunchKey != spec.Key || state.ProviderConflict == nil || state.ProviderConflict.ProviderID != "internal-thread" {
+	var state record.Lifecycle
+	if err := journal.Read(path, &state); err != nil || state.TurnID != "task-turn" || state.LaunchKey != spec.Key || state.ProviderConflict == nil || state.ProviderConflict.ProviderID != "internal-thread" {
 		t.Fatalf("lost bound identity or rejected notification evidence: %+v %v", state, err)
 	}
 	event.ThreadID, event.NotificationTurn, event.Inputs = "provider-thread", "task-turn", []string{prompt}

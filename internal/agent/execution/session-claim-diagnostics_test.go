@@ -7,6 +7,10 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/ybz21/Roami/internal/agent/execution/journal"
+	"github.com/ybz21/Roami/internal/agent/execution/process"
+	"github.com/ybz21/Roami/internal/agent/execution/record"
 )
 
 func TestOriginalSessionClaimRetainsPreStartDiagnostics(t *testing.T) {
@@ -27,13 +31,13 @@ func TestOriginalSessionClaimRetainsPreStartDiagnostics(t *testing.T) {
 			if err := os.MkdirAll(prior, 0700); err != nil {
 				t.Fatal(err)
 			}
-			if err := writeJSON(filepath.Join(prior, "receipt.json"), Receipt{Session: "prior-session", State: "running"}); err != nil {
+			if err := journal.Write(filepath.Join(prior, "receipt.json"), Receipt{Session: "prior-session", State: "running"}); err != nil {
 				t.Fatal(err)
 			}
 			if !busy {
 				lease()
 			}
-			fence := filepath.Join(s.Runtime.DataDir, "agents", "workspace-leases", workspaceHash(binding.Directory), "writer.json")
+			fence := filepath.Join(s.Runtime.DataDir, "agents", "workspace-leases", record.Hash(binding.Directory), "writer.json")
 			before, err := os.ReadFile(fence)
 			if err != nil {
 				t.Fatal(err)
@@ -120,7 +124,7 @@ esac
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, scope, scoped, err := paneProcessSnapshot(target.PID)
+			_, scope, scoped, err := process.PaneSnapshot(target.PID)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -135,12 +139,12 @@ esac
 			targetPath, _ := s.lifecycleFile(target)
 			known := true
 			for path, value := range map[string]any{
-				targetPath:                               sessionLifecycle{Binding: target, Executor: origin.Executor, Model: origin.Model, State: "idle"},
+				targetPath:                               record.Lifecycle{Binding: target, Executor: origin.Executor, Model: origin.Model, State: "idle"},
 				filepath.Join(originDir, "spec.json"):    origin,
 				filepath.Join(originDir, "receipt.json"): Receipt{Session: target.ID, Binding: &target, Workspace: &Workspace{Directory: target.Directory}},
 				filepath.Join(originDir, "result.json"):  Result{State: "succeeded", InputStopped: &known, OutcomeKnown: &known},
 			} {
-				if err := writeJSON(path, value); err != nil {
+				if err := journal.Write(path, value); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -150,16 +154,16 @@ esac
 			case "lost-pane":
 				err = os.WriteFile(filepath.Join(root, "writer-gone"), nil, 0600)
 			case "unknown-input":
-				var state sessionLifecycle
-				if err := readJSON(writerPath, &state); err != nil {
+				var state record.Lifecycle
+				if err := journal.Read(writerPath, &state); err != nil {
 					t.Fatal(err)
 				}
 				state.State = "unknown"
-				err = writeJSON(writerPath, state)
+				err = journal.Write(writerPath, state)
 			case "deadline", "different-workspace", "running-no-deadline":
 				receiptPath := filepath.Join(writerDir, "receipt.json")
 				var receipt Receipt
-				if err := readJSON(receiptPath, &receipt); err != nil {
+				if err := journal.Read(receiptPath, &receipt); err != nil {
 					t.Fatal(err)
 				}
 				switch prior {
@@ -171,7 +175,7 @@ esac
 				case "different-workspace":
 					receipt.Workspace.Directory = t.TempDir()
 				}
-				err = writeJSON(receiptPath, receipt)
+				err = journal.Write(receiptPath, receipt)
 			}
 			if err != nil {
 				t.Fatal(err)

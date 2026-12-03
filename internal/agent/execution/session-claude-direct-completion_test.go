@@ -7,6 +7,11 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ybz21/Roami/internal/agent/execution/claude"
+	"github.com/ybz21/Roami/internal/agent/execution/internal/fixture"
+	"github.com/ybz21/Roami/internal/agent/execution/journal"
+	execrecord "github.com/ybz21/Roami/internal/agent/execution/record"
 )
 
 func TestPreparedClaudeReconcilesOnlyTheCompletedDirectInput(t *testing.T) {
@@ -29,14 +34,14 @@ func TestPreparedClaudeReconcilesOnlyTheCompletedDirectInput(t *testing.T) {
 				"receipt.json": Receipt{Session: binding.ID, Binding: &origin, Workspace: &Workspace{Directory: binding.Directory}},
 				"result.json":  Result{State: "succeeded", InputStopped: &known, OutcomeKnown: &known},
 			} {
-				if err := writeJSON(filepath.Join(initialDir, name), value); err != nil {
+				if err := journal.Write(filepath.Join(initialDir, name), value); err != nil {
 					t.Fatal(err)
 				}
 			}
 			path, _ := s.lifecycleFile(binding)
-			state := sessionLifecycle{Executor: "claude", Binding: binding, Model: "free", State: "unknown",
-				TurnID: "prompt", PromptHash: workspaceHash(directPrompt), Tools: map[string]bool{"denied-bash": true}}
-			records := claudeDeniedCompletionTrace(binding, directPrompt, time.Now().Add(-time.Second).UnixMilli())
+			state := execrecord.Lifecycle{Executor: "claude", Binding: binding, Model: "free", State: "unknown",
+				TurnID: "prompt", PromptHash: execrecord.Hash(directPrompt), Tools: map[string]bool{"denied-bash": true}}
+			records := fixture.ClaudeDeniedCompletionTrace(binding, directPrompt, time.Now().Add(-time.Second).UnixMilli())
 			for _, record := range records {
 				if record["type"] == "assistant" {
 					record["message"].(map[string]any)["model"] = "free"
@@ -48,7 +53,7 @@ func TestPreparedClaudeReconcilesOnlyTheCompletedDirectInput(t *testing.T) {
 			case "wrong model":
 				records[3]["message"].(map[string]any)["model"] = "other-model"
 			case "wrong prompt":
-				state.PromptHash = workspaceHash("other input")
+				state.PromptHash = execrecord.Hash("other input")
 			case "blocked stop":
 				records[4]["preventedContinuation"] = true
 			case "later input":
@@ -56,8 +61,8 @@ func TestPreparedClaudeReconcilesOnlyTheCompletedDirectInput(t *testing.T) {
 			case "managed input":
 				state.LaunchKey = "other-managed-execution"
 			}
-			writeReportRecords(t, transcript, records)
-			if err := writeJSON(path, state); err != nil {
+			fixture.WriteReportRecords(t, transcript, records)
+			if err := journal.Write(path, state); err != nil {
 				t.Fatal(err)
 			}
 			next := Spec{Key: "next", Executor: "claude", SessionID: binding.ID, PreparedFrom: prepared, Prompt: "Read the next result"}
@@ -85,14 +90,14 @@ func TestPreparedClaudeReconcilesOnlyTheCompletedDirectInput(t *testing.T) {
 				if _, err := s.Launch(context.Background(), next); err == nil {
 					t.Fatal("unconfirmed input allowed new execution")
 				}
-				if _, err := os.Stat(directClaudeCompletionPath(path, state.TurnID)); !os.IsNotExist(err) {
+				if _, err := os.Stat(claude.DirectClaudeCompletionPath(path, state.TurnID)); !os.IsNotExist(err) {
 					t.Fatal("unconfirmed input wrote completion proof")
 				}
 				return
 			}
 			// The helper fixture left a previous writer. Mark that unrelated fixture run settled.
 			old, _ := s.directory("claude-rejected")
-			if err := writeJSON(filepath.Join(old, "result.json"), Result{State: "failed", InputStopped: &known, OutcomeKnown: &known}); err != nil {
+			if err := journal.Write(filepath.Join(old, "result.json"), Result{State: "failed", InputStopped: &known, OutcomeKnown: &known}); err != nil {
 				t.Fatal(err)
 			}
 			screenFile := filepath.Join(s.Runtime.DataDir, "screen")
@@ -101,7 +106,7 @@ func TestPreparedClaudeReconcilesOnlyTheCompletedDirectInput(t *testing.T) {
 			case "model draft", "model picker", "typed suggestion text", "partly dim draft":
 				screen := "────\n❯ /model\n────\n"
 				if mode == "model picker" {
-					screen = "Select model\n❯ 1. free From gateway\n" + claudeModelSessionOnlyHint
+					screen = "Select model\n❯ 1. free From gateway\n" + claude.ClaudeModelSessionOnlyHint
 				}
 				if mode == "typed suggestion text" {
 					screen = "────\n❯ \"push it to main branch\"\n────\n"
@@ -146,8 +151,8 @@ func TestPreparedClaudeReconcilesOnlyTheCompletedDirectInput(t *testing.T) {
 					t.Fatalf("expected original delivery and one continuation: %q %v", submits, err)
 				}
 			}
-			var proof completionSource
-			if err := readJSON(directClaudeCompletionPath(path, state.TurnID), &proof); err != nil || proof.ProviderID != binding.ProviderID || len(proof.TranscriptSHA256) != 64 {
+			var proof execrecord.CompletionSource
+			if err := journal.Read(claude.DirectClaudeCompletionPath(path, state.TurnID), &proof); err != nil || proof.ProviderID != binding.ProviderID || len(proof.TranscriptSHA256) != 64 {
 				t.Fatalf("missing direct completion proof: %+v %v", proof, err)
 			}
 		})

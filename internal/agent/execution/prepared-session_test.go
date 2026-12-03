@@ -3,6 +3,8 @@ package agentexecution
 import (
 	"strings"
 	"testing"
+
+	"github.com/ybz21/Roami/internal/agent/execution/record"
 )
 
 func TestPreparedSessionExposesOnlySettledRouteRefusalFromSamePreparedMain(t *testing.T) {
@@ -15,7 +17,7 @@ func TestPreparedSessionExposesOnlySettledRouteRefusalFromSamePreparedMain(t *te
 	digest := strings.Repeat("c", 64)
 	for _, scenario := range []string{"compaction", "route", "retry", "context rejected", "unknown", "wrong prepared", "different launch", "invalid retry", "missing digest"} {
 		t.Run(scenario, func(t *testing.T) {
-			state := sessionLifecycle{Executor: "claude", Model: "free", Binding: binding, State: "idle", CompletedKey: key}
+			state := record.Lifecycle{Executor: "claude", Model: "free", Binding: binding, State: "idle", CompletedKey: key}
 			later := preparedTurnProof{
 				Spec:    Spec{Key: key, Executor: "claude", SessionID: binding.ID, PreparedFrom: initial.Key, Persistent: true},
 				Receipt: receipt,
@@ -76,7 +78,7 @@ func TestPreparedSelectionRequiresOriginalConfiguredModelAndKnownIdleStop(t *tes
 	binding := SessionBinding{ID: "original-session", Name: "original-session", ProviderID: "original-provider", Directory: "/project", PID: 10, Processes: map[int]string{10: "start"}}
 	spec := Spec{Key: "prepare-1", Executor: "claude", Model: "free", Persistent: true, Directory: "/project"}
 	receipt := Receipt{Session: binding.ID, Binding: &binding, Workspace: &Workspace{Directory: "/project"}}
-	state := sessionLifecycle{Executor: "claude", Model: "free", Binding: binding, State: "idle", CompletedKey: "prepare-1", Tools: map[string]bool{}}
+	state := record.Lifecycle{Executor: "claude", Model: "free", Binding: binding, State: "idle", CompletedKey: "prepare-1", Tools: map[string]bool{}}
 	result := Result{State: "succeeded", InputStopped: &yes, OutcomeKnown: &yes}
 	good, err := preparedSelection(spec.Key, spec, receipt, state, result)
 	if err != nil || good.ConfiguredModel != "free" || good.SessionID != binding.ID || !good.Ready {
@@ -84,20 +86,20 @@ func TestPreparedSelectionRequiresOriginalConfiguredModelAndKnownIdleStop(t *tes
 	}
 	for _, tc := range []struct {
 		name   string
-		change func(*Spec, *Receipt, *sessionLifecycle, *Result)
+		change func(*Spec, *Receipt, *record.Lifecycle, *Result)
 	}{
-		{"session changed", func(s *Spec, r *Receipt, l *sessionLifecycle, v *Result) { r.Session = "different" }},
-		{"model changed", func(s *Spec, r *Receipt, l *sessionLifecycle, v *Result) { l.Model = "paid" }},
-		{"provider changed", func(s *Spec, r *Receipt, l *sessionLifecycle, v *Result) { l.Binding.ProviderID = "different" }},
-		{"new turn", func(s *Spec, r *Receipt, l *sessionLifecycle, v *Result) { l.LaunchKey = "later" }},
-		{"stale key", func(s *Spec, r *Receipt, l *sessionLifecycle, v *Result) { l.CompletedKey = "later" }},
-		{"pending tool", func(s *Spec, r *Receipt, l *sessionLifecycle, v *Result) { l.Tools = map[string]bool{"tool": true} }},
-		{"busy", func(s *Spec, r *Receipt, l *sessionLifecycle, v *Result) { l.State = "busy" }},
-		{"unknown stop", func(s *Spec, r *Receipt, l *sessionLifecycle, v *Result) { v.InputStopped = nil }},
-		{"unknown outcome", func(s *Spec, r *Receipt, l *sessionLifecycle, v *Result) { v.OutcomeKnown = nil }},
-		{"failed", func(s *Spec, r *Receipt, l *sessionLifecycle, v *Result) { v.State = "failed" }},
-		{"not initial", func(s *Spec, r *Receipt, l *sessionLifecycle, v *Result) { s.SessionID = "old" }},
-		{"not persistent", func(s *Spec, r *Receipt, l *sessionLifecycle, v *Result) { s.Persistent = false }},
+		{"session changed", func(s *Spec, r *Receipt, l *record.Lifecycle, v *Result) { r.Session = "different" }},
+		{"model changed", func(s *Spec, r *Receipt, l *record.Lifecycle, v *Result) { l.Model = "paid" }},
+		{"provider changed", func(s *Spec, r *Receipt, l *record.Lifecycle, v *Result) { l.Binding.ProviderID = "different" }},
+		{"new turn", func(s *Spec, r *Receipt, l *record.Lifecycle, v *Result) { l.LaunchKey = "later" }},
+		{"stale key", func(s *Spec, r *Receipt, l *record.Lifecycle, v *Result) { l.CompletedKey = "later" }},
+		{"pending tool", func(s *Spec, r *Receipt, l *record.Lifecycle, v *Result) { l.Tools = map[string]bool{"tool": true} }},
+		{"busy", func(s *Spec, r *Receipt, l *record.Lifecycle, v *Result) { l.State = "busy" }},
+		{"unknown stop", func(s *Spec, r *Receipt, l *record.Lifecycle, v *Result) { v.InputStopped = nil }},
+		{"unknown outcome", func(s *Spec, r *Receipt, l *record.Lifecycle, v *Result) { v.OutcomeKnown = nil }},
+		{"failed", func(s *Spec, r *Receipt, l *record.Lifecycle, v *Result) { v.State = "failed" }},
+		{"not initial", func(s *Spec, r *Receipt, l *record.Lifecycle, v *Result) { s.SessionID = "old" }},
+		{"not persistent", func(s *Spec, r *Receipt, l *record.Lifecycle, v *Result) { s.Persistent = false }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a, b, c, d := spec, receipt, state, result
@@ -114,10 +116,10 @@ func TestPreparedContinuationPinsOriginalProviderAndModelAcrossRounds(t *testing
 	binding := SessionBinding{ID: "session", ProviderID: "provider", Directory: "/project", PID: 11, Processes: map[int]string{11: "root"}}
 	initial := Spec{Key: "prepared", Executor: "claude", Model: "free", Persistent: true}
 	current := Spec{Key: "work-round-2", Executor: "claude", SessionID: "session", PreparedFrom: "prepared"}
-	state := sessionLifecycle{Executor: "claude", Model: "free", Binding: binding, CompletedKey: "work-round-1"}
+	state := record.Lifecycle{Executor: "claude", Model: "free", Binding: binding, CompletedKey: "work-round-1"}
 	receipt := Receipt{Session: "session", Binding: &binding, Workspace: &Workspace{Directory: "/project"}}
 	result := Result{State: "succeeded", InputStopped: &yes, OutcomeKnown: &yes}
-	if !preparedOriginMatches(current, state, initial, receipt, result) {
+	if !record.PreparedOriginMatches(current, state, initial, receipt, result) {
 		t.Fatal("later round lost original provider")
 	}
 	for _, change := range []string{"model", "provider", "pid", "executor", "session", "unsettled"} {
@@ -137,7 +139,7 @@ func TestPreparedContinuationPinsOriginalProviderAndModelAcrossRounds(t *testing
 			case "unsettled":
 				e.OutcomeKnown = nil
 			}
-			if preparedOriginMatches(a, b, c, d, e) {
+			if record.PreparedOriginMatches(a, b, c, d, e) {
 				t.Fatal("changed binding accepted")
 			}
 		})
@@ -149,14 +151,14 @@ func TestPreparedRecoveryPinsSourceAndConfiguredModelAcrossRounds(t *testing.T) 
 	binding := SessionBinding{ID: "recovered", ProviderID: "provider", Directory: "/project", PID: 11, Processes: map[int]string{11: "root"}}
 	spec := Spec{Key: "recovery", Executor: "claude", Model: "gateway-vision", Persistent: true, SessionID: "old", ResumeFrom: "old-turn", ResumeProvider: binding.ProviderID}
 	receipt := Receipt{Session: binding.ID, Binding: &binding, Workspace: &Workspace{Directory: "/project"}, RecoveredFrom: spec.ResumeFrom, ConfiguredModel: spec.Model}
-	state := sessionLifecycle{Executor: "claude", Model: spec.Model, Binding: binding, State: "idle", CompletedKey: spec.Key}
+	state := record.Lifecycle{Executor: "claude", Model: spec.Model, Binding: binding, State: "idle", CompletedKey: spec.Key}
 	done := Result{State: "succeeded", InputStopped: &yes, OutcomeKnown: &yes}
 	current := Spec{Key: "following", Executor: spec.Executor, SessionID: binding.ID, PreparedFrom: spec.Key}
 	prepared, err := preparedSelection(spec.Key, spec, receipt, state, done)
 	if err != nil || prepared.RecoveredFrom != spec.ResumeFrom || prepared.ConfiguredModel != spec.Model || !prepared.Ready {
 		t.Fatalf("recovered readiness: %+v %v", prepared, err)
 	}
-	if !preparedOriginMatches(current, state, spec, receipt, done) {
+	if !record.PreparedOriginMatches(current, state, spec, receipt, done) {
 		t.Fatal("verified recovery could not continue")
 	}
 	for _, mutation := range []func(*Spec, *Receipt){
@@ -167,7 +169,7 @@ func TestPreparedRecoveryPinsSourceAndConfiguredModelAcrossRounds(t *testing.T) 
 	} {
 		candidate, proof := spec, receipt
 		mutation(&candidate, &proof)
-		if _, err := preparedSelection(spec.Key, candidate, proof, state, done); err == nil || preparedOriginMatches(current, state, candidate, proof, done) {
+		if _, err := preparedSelection(spec.Key, candidate, proof, state, done); err == nil || record.PreparedOriginMatches(current, state, candidate, proof, done) {
 			t.Fatal("changed recovery evidence accepted")
 		}
 	}
@@ -178,7 +180,7 @@ func TestPreparedSelectionAcceptsSettledHandoffWithoutReplacingOriginalInstance(
 	b := SessionBinding{ID: "session", ProviderID: "provider", Directory: "/project", PID: 11, Processes: map[int]string{11: "root"}}
 	initial := Spec{Key: "initial", Executor: "claude", Model: "free", Persistent: true}
 	receipt := Receipt{Session: "session", Binding: &b, Workspace: &Workspace{Directory: "/project"}}
-	state := sessionLifecycle{Executor: "claude", Model: "free", Binding: b, State: "idle", CompletedKey: "handoff"}
+	state := record.Lifecycle{Executor: "claude", Model: "free", Binding: b, State: "idle", CompletedKey: "handoff"}
 	done := Result{State: "succeeded", InputStopped: &yes, OutcomeKnown: &yes}
 	proof := preparedTurnProof{Spec: Spec{Key: "handoff", Executor: "claude", SessionID: "session"}, Receipt: receipt, Result: done}
 	state.Binding.Processes = map[int]string{11: "root", 12: "stdio-host"}

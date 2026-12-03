@@ -9,6 +9,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ybz21/Roami/internal/agent/execution/journal"
+	"github.com/ybz21/Roami/internal/agent/execution/process"
+	"github.com/ybz21/Roami/internal/agent/execution/record"
 	"github.com/ybz21/Roami/internal/application"
 	"github.com/ybz21/Roami/internal/cli/spawn"
 	"github.com/ybz21/Roami/internal/gitcontext"
@@ -17,7 +20,7 @@ import (
 
 func (s Service) runPersistent(ctx context.Context, dir string, spec Spec) error {
 	var receipt Receipt
-	if err := readJSON(filepath.Join(dir, "receipt.json"), &receipt); err != nil {
+	if err := journal.Read(filepath.Join(dir, "receipt.json"), &receipt); err != nil {
 		return err
 	}
 	if receipt.Workspace == nil || receipt.Session == "" {
@@ -45,12 +48,12 @@ func (s Service) runPersistent(ctx context.Context, dir string, spec Spec) error
 			return s.failPersistent(dir, err)
 		}
 		if spec.Model != "" && spec.ClassifierModel == "" {
-			routes, err := s.claudeRecoveryModel(ctx, spec.Model, binding)
+			routes, err := s.claude().RecoveryModel(ctx, spec.Model, binding)
 			if err != nil {
 				return s.failPersistent(dir, err)
 			}
-			recoveryModel, ac.ClaudeCompactWindows = routes.primary, routes.compactWindows
-			ac.ClaudeGatewayURL = routes.gatewayURL
+			recoveryModel, ac.ClaudeCompactWindows = routes.Primary, routes.CompactWindows
+			ac.ClaudeGatewayURL = routes.GatewayURL
 			ac.Model = spec.Model
 		}
 	}
@@ -59,13 +62,13 @@ func (s Service) runPersistent(ctx context.Context, dir string, spec Spec) error
 		if spec.ResumeFrom == "" {
 			profile.ProviderHome = providerHome("claude")
 		}
-		routes, err := s.claudeLaunchRoutes(ctx, spec, profile)
+		routes, err := s.claude().LaunchRoutes(ctx, spec, profile)
 		if err != nil {
 			return s.failPersistent(dir, err)
 		}
-		recoveryModel, ac.ClaudeClassifierModel = routes.primary, routes.classifier
-		ac.ClaudeCompactWindows = routes.compactWindows
-		ac.ClaudeGatewayURL = routes.gatewayURL
+		recoveryModel, ac.ClaudeClassifierModel = routes.Primary, routes.Classifier
+		ac.ClaudeCompactWindows = routes.CompactWindows
+		ac.ClaudeGatewayURL = routes.GatewayURL
 		ac.Model = spec.Model
 	}
 	ac, err = ac.PrepareInteractive(s.Runtime)
@@ -80,7 +83,7 @@ func (s Service) runPersistent(ctx context.Context, dir string, spec Spec) error
 		return s.failWorkspaceClaim(dir, err)
 	}
 	defer lease()
-	snapshot, scope, processes, err := paneProcessSnapshot(binding.PID)
+	snapshot, scope, processes, err := process.PaneSnapshot(binding.PID)
 	if err != nil {
 		return s.failPersistent(dir, err)
 	}
@@ -95,13 +98,13 @@ func (s Service) runPersistent(ctx context.Context, dir string, spec Spec) error
 	if err != nil {
 		return err
 	}
-	state := sessionLifecycle{Binding: binding, Executor: spec.Executor, Model: ac.Model, ClassifierModel: spec.ClassifierModel, Permission: ac.Permission, Workspace: receipt.Workspace, State: "submitting", LaunchKey: spec.Key, InitialLaunch: true, Tools: map[string]bool{}, UpdatedMS: time.Now().UnixMilli()}
+	state := record.Lifecycle{Binding: binding, Executor: spec.Executor, Model: ac.Model, ClassifierModel: spec.ClassifierModel, Permission: ac.Permission, Workspace: receipt.Workspace, State: "submitting", LaunchKey: spec.Key, InitialLaunch: true, Tools: map[string]bool{}, UpdatedMS: time.Now().UnixMilli()}
 	state.Resuming = spec.ResumeFrom != ""
-	if err = writeJSON(path, state); err != nil {
+	if err = journal.Write(path, state); err != nil {
 		return err
 	}
 	promptFile := filepath.Join(dir, "prompt.txt")
-	if err = os.WriteFile(promptFile, []byte(sessionPrompt(dir, spec)), 0600); err != nil {
+	if err = os.WriteFile(promptFile, []byte(record.SessionPrompt(dir, spec)), 0600); err != nil {
 		return err
 	}
 	spawn.RecordAgentSession(s.Runtime, receipt.Session, ac)
@@ -124,13 +127,13 @@ func (s Service) runPersistent(ctx context.Context, dir string, spec Spec) error
 
 func (s Service) failPersistent(dir string, err error) error {
 	started, stopped := false, true
-	if problem := writeJSON(filepath.Join(dir, "result.json"), Result{State: "failed", Summary: err.Error(), ExitCode: -1, ExecutionStarted: &started, ExitCodeSource: "not_started", InputStopped: &stopped, OutcomeKnown: &stopped, FinishedMS: time.Now().UnixMilli()}); problem != nil {
+	if problem := journal.Write(filepath.Join(dir, "result.json"), Result{State: "failed", Summary: err.Error(), ExitCode: -1, ExecutionStarted: &started, ExitCodeSource: "not_started", InputStopped: &stopped, OutcomeKnown: &stopped, FinishedMS: time.Now().UnixMilli()}); problem != nil {
 		return problem
 	}
 	return err
 }
 
-func (s Service) bindInitialSession(dir string, state *sessionLifecycle, binding SessionBinding, provider string) error {
+func (s Service) bindInitialSession(dir string, state *record.Lifecycle, binding SessionBinding, provider string) error {
 	if state.Resuming && (state.Binding.ProviderID == "" || provider != state.Binding.ProviderID) {
 		return fmt.Errorf("SESSION_BINDING_CONFLICT")
 	}
@@ -141,23 +144,23 @@ func (s Service) bindInitialSession(dir string, state *sessionLifecycle, binding
 	if state.Resuming && (binding.ProviderHome == "" || binding.ProviderHome != state.Binding.ProviderHome || binding.ProviderHomeProof != state.Binding.ProviderHomeProof) {
 		return fmt.Errorf("SESSION_BINDING_CONFLICT")
 	}
-	snapshot, scope, scoped, err := paneProcessSnapshot(binding.PID)
+	snapshot, scope, scoped, err := process.PaneSnapshot(binding.PID)
 	if err != nil {
 		return err
 	}
-	if (state.Executor == "codex" || state.Resuming) && (state.Binding.resourceID() != binding.resourceID() || state.Binding.PID != binding.PID || state.Binding.Directory != binding.Directory || state.Binding.Scope != "" && state.Binding.Scope != scope || state.Binding.Processes[binding.PID] != "" && state.Binding.Processes[binding.PID] != snapshot[binding.PID].Token) {
+	if (state.Executor == "codex" || state.Resuming) && (state.Binding.ResourceID() != binding.ResourceID() || state.Binding.PID != binding.PID || state.Binding.Directory != binding.Directory || state.Binding.Scope != "" && state.Binding.Scope != scope || state.Binding.Processes[binding.PID] != "" && state.Binding.Processes[binding.PID] != snapshot[binding.PID].Token) {
 		return fmt.Errorf("SESSION_BINDING_CONFLICT")
 	}
 	binding.Scope, binding.Processes, binding.ProviderID = scope, scoped, provider
 	binding.ForeignProcesses = map[int]string{}
-	descendants := descendantProcesses(snapshot, binding.PID)
+	descendants := process.Descendants(snapshot, binding.PID)
 	for pid, token := range scoped {
 		if descendants[pid] == "" {
 			binding.ForeignProcesses[pid] = token
 		}
 	}
 	var receipt Receipt
-	if err = readJSON(filepath.Join(dir, "receipt.json"), &receipt); err != nil {
+	if err = journal.Read(filepath.Join(dir, "receipt.json"), &receipt); err != nil {
 		return err
 	}
 	if receipt.Session != binding.ID || receipt.Workspace == nil || receipt.Workspace.Directory != binding.Directory {
@@ -182,11 +185,11 @@ func (s Service) CloseSession(ctx context.Context, key string) (Status, error) {
 		return Status{}, err
 	}
 	var receipt Receipt
-	if err = readJSON(filepath.Join(dir, "receipt.json"), &receipt); err != nil {
+	if err = journal.Read(filepath.Join(dir, "receipt.json"), &receipt); err != nil {
 		return Status{}, err
 	}
 	var closed Status
-	if readJSON(filepath.Join(dir, "closed.json"), &closed) == nil {
+	if journal.Read(filepath.Join(dir, "closed.json"), &closed) == nil {
 		return closed, nil
 	}
 	if receipt.Binding == nil {
@@ -196,26 +199,26 @@ func (s Service) CloseSession(ctx context.Context, key string) (Status, error) {
 	if err != nil {
 		return Status{}, fmt.Errorf("SESSION_TARGET_NOT_FOUND")
 	}
-	if binding.resourceID() != receipt.Binding.resourceID() || binding.Directory != receipt.Binding.Directory {
+	if binding.ResourceID() != receipt.Binding.ResourceID() || binding.Directory != receipt.Binding.Directory {
 		return Status{}, fmt.Errorf("SESSION_BINDING_CONFLICT")
 	}
 	path, err := s.lifecycleFile(binding)
 	if err != nil {
 		return Status{}, err
 	}
-	unlock, err := lock(filepath.Join(filepath.Dir(path), "state.lock"))
+	unlock, err := journal.Lock(filepath.Join(filepath.Dir(path), "state.lock"))
 	if err != nil {
 		return Status{}, err
 	}
 	defer unlock()
-	var state sessionLifecycle
-	if readJSON(path, &state) != nil || state.Binding.ProviderID != receipt.Binding.ProviderID {
+	var state record.Lifecycle
+	if journal.Read(path, &state) != nil || state.Binding.ProviderID != receipt.Binding.ProviderID {
 		return Status{}, fmt.Errorf("SESSION_BINDING_CONFLICT")
 	}
 	if state.State != "idle" || state.LaunchKey != "" || len(state.Tools) != 0 {
 		return Status{}, fmt.Errorf("SESSION_NOT_IDLE")
 	}
-	if !sessionProcessesStopped(*receipt.Binding) {
+	if !process.Stopped(*receipt.Binding) {
 		return Status{}, fmt.Errorf("SESSION_NOT_IDLE")
 	}
 	meta := sessmeta.New(s.Runtime.HomeDir)
@@ -233,10 +236,10 @@ func (s Service) CloseSession(ctx context.Context, key string) (Status, error) {
 	}
 	closed = Status{Receipt: receipt}
 	closed.State = "closed"
-	if err = writeJSON(filepath.Join(s.Runtime.DataDir, "agents", "closed-sessions", binding.resourceID()+".json"), closed); err != nil {
+	if err = journal.Write(filepath.Join(s.Runtime.DataDir, "agents", "closed-sessions", binding.ResourceID()+".json"), closed); err != nil {
 		return Status{}, err
 	}
-	if err = writeJSON(filepath.Join(dir, "closed.json"), closed); err != nil {
+	if err = journal.Write(filepath.Join(dir, "closed.json"), closed); err != nil {
 		return Status{}, err
 	}
 	return closed, nil

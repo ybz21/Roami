@@ -7,6 +7,10 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/ybz21/Roami/internal/agent/execution/journal"
+	"github.com/ybz21/Roami/internal/agent/execution/process"
+	"github.com/ybz21/Roami/internal/agent/execution/record"
 )
 
 func cancellationSleep(t *testing.T) *exec.Cmd {
@@ -41,8 +45,8 @@ func TestSessionCancelStopsCapturedToolsButPreservesBaselineAndLaterChildren(t *
 		t.Fatal("captured tool was not stopped")
 	}
 	dir, _ := s.directory(spec.Key)
-	var intent sessionInterrupt
-	if err := readJSON(filepath.Join(dir, "interrupt-request.json"), &intent); err != nil || intent.Tools[tool.Process.Pid] == "" || intent.Tools[baseline.Process.Pid] != "" || !intent.ToolSignalsDelivered {
+	var intent record.Interrupt
+	if err := journal.Read(filepath.Join(dir, "interrupt-request.json"), &intent); err != nil || intent.Tools[tool.Process.Pid] == "" || intent.Tools[baseline.Process.Pid] != "" || !intent.ToolSignalsDelivered {
 		t.Fatalf("missing bounded tool interrupt journal: %+v %v", intent, err)
 	}
 	future := cancellationSleep(t)
@@ -72,7 +76,7 @@ func TestCapturedToolSignalsRequireScopeAncestryAndStartToken(t *testing.T) {
 			}
 			owned := *status.Binding
 			child := cancellationSleep(t)
-			token := observedProcessToken(child.Process.Pid)
+			token := process.Token(child.Process.Pid)
 			switch mode {
 			case "reused-pid":
 				token = "stale"
@@ -88,9 +92,9 @@ func TestCapturedToolSignalsRequireScopeAncestryAndStartToken(t *testing.T) {
 			case "unrelated-parent":
 				otherPane := cancellationSleep(t)
 				owned.PID = otherPane.Process.Pid
-				owned.Processes = map[int]string{owned.PID: observedProcessToken(owned.PID)}
+				owned.Processes = map[int]string{owned.PID: process.Token(owned.PID)}
 			}
-			_ = signalCapturedSessionTools(owned, map[int]string{child.Process.Pid: token})
+			_ = process.SignalTools(owned, map[int]string{child.Process.Pid: token})
 			if err := child.Process.Signal(syscall.Signal(0)); err != nil {
 				t.Fatalf("unsafe %s signal: %v", mode, err)
 			}
@@ -126,12 +130,12 @@ func TestSessionCancelDoesNotReplayUncertainToolSignals(t *testing.T) {
 	child := cancellationSleep(t)
 	dir, _ := s.directory(spec.Key)
 	path, _ := s.lifecycleFile(binding)
-	var state sessionLifecycle
-	if err := readJSON(path, &state); err != nil {
+	var state record.Lifecycle
+	if err := journal.Read(path, &state); err != nil {
 		t.Fatal(err)
 	}
-	intent := sessionInterrupt{ResourceID: status.Binding.resourceID(), ProviderID: state.Binding.ProviderID, TurnID: state.TurnID, PromptHash: state.PromptHash, Delivered: true, Tools: map[int]string{child.Process.Pid: observedProcessToken(child.Process.Pid)}}
-	if err := writeJSON(filepath.Join(dir, "interrupt-request.json"), intent); err != nil {
+	intent := record.Interrupt{ResourceID: status.Binding.ResourceID(), ProviderID: state.Binding.ProviderID, TurnID: state.TurnID, PromptHash: state.PromptHash, Delivered: true, Tools: map[int]string{child.Process.Pid: process.Token(child.Process.Pid)}}
+	if err := journal.Write(filepath.Join(dir, "interrupt-request.json"), intent); err != nil {
 		t.Fatal(err)
 	}
 	keys := cancellationKeyLog(t, s, false)

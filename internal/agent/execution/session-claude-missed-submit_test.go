@@ -9,6 +9,10 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ybz21/Roami/internal/agent/execution/internal/fixture"
+	"github.com/ybz21/Roami/internal/agent/execution/journal"
+	"github.com/ybz21/Roami/internal/agent/execution/record"
 )
 
 func TestLongClaudeSubmitPreservesPromptAndBoundsOtherMetadata(t *testing.T) {
@@ -36,12 +40,12 @@ func TestMissedLongSubmitRequiresOwnedInputCompleteStopAndOriginalProvider(t *te
 			s, binding, spec, transcript, _ := rejectedClaudeTask(t)
 			dir, _ := s.directory(spec.Key)
 			var receipt Receipt
-			if err := readJSON(filepath.Join(dir, "receipt.json"), &receipt); err != nil {
+			if err := journal.Read(filepath.Join(dir, "receipt.json"), &receipt); err != nil {
 				t.Fatal(err)
 			}
 			path, _ := s.lifecycleFile(binding)
-			var state sessionLifecycle
-			if err := readJSON(path, &state); err != nil {
+			var state record.Lifecycle
+			if err := journal.Read(path, &state); err != nil {
 				t.Fatal(err)
 			}
 			state.Model = "free"
@@ -55,11 +59,11 @@ func TestMissedLongSubmitRequiresOwnedInputCompleteStopAndOriginalProvider(t *te
 			yes := true
 			initial := Spec{Key: spec.PreparedFrom, Executor: "claude", Model: state.Model, Persistent: true}
 			for name, value := range map[string]any{"spec.json": initial, "receipt.json": receipt, "result.json": Result{State: "succeeded", InputStopped: &yes, OutcomeKnown: &yes}} {
-				if err := writeJSON(filepath.Join(initialDir, name), value); err != nil {
+				if err := journal.Write(filepath.Join(initialDir, name), value); err != nil {
 					t.Fatal(err)
 				}
 			}
-			if err := writeJSON(filepath.Join(dir, "spec.json"), spec); err != nil {
+			if err := journal.Write(filepath.Join(dir, "spec.json"), spec); err != nil {
 				t.Fatal(err)
 			}
 			since := time.Now().Add(-time.Second).UnixMilli()
@@ -73,24 +77,24 @@ func TestMissedLongSubmitRequiresOwnedInputCompleteStopAndOriginalProvider(t *te
 				if scenario != "pasted invalid deadline" {
 					receipt.DeadlineMS = 0
 				}
-				if err := writeJSON(filepath.Join(dir, "receipt.json"), receipt); err != nil {
+				if err := journal.Write(filepath.Join(dir, "receipt.json"), receipt); err != nil {
 					t.Fatal(err)
 				}
 			}
-			state.TurnID, state.PromptHash = "previous-turn", workspaceHash("previous input")
+			state.TurnID, state.PromptHash = "previous-turn", record.Hash("previous input")
 			state.Tools = map[string]bool{}
-			records := claudeDeniedCompletionTrace(binding, sessionPrompt(dir, spec), since)
+			records := fixture.ClaudeDeniedCompletionTrace(binding, record.SessionPrompt(dir, spec), since)
 			failure := map[string]any{"type": "attachment", "uuid": "submit-error", "parentUuid": "owned-user", "sessionId": binding.ProviderID, "cwd": binding.Directory, "timestamp": time.UnixMilli(since + 1).UTC().Format(time.RFC3339Nano), "attachment": map[string]any{"type": "hook_non_blocking_error", "hookName": "UserPromptSubmit", "hookEvent": "UserPromptSubmit", "exitCode": 1, "stderr": "Failed with non-blocking status code: INVALID_SESSION_EVENT"}}
 			switch scenario {
 			case "pasted mismatch", "pasted old input", "pasted invalid deadline":
-				records[0]["message"] = map[string]any{"content": "\n\n<pasted_content id=\"transport\">\n" + sessionPrompt(dir, spec) + "\n</pasted_content id=\"transport\">\n"}
+				records[0]["message"] = map[string]any{"content": "\n\n<pasted_content id=\"transport\">\n" + record.SessionPrompt(dir, spec) + "\n</pasted_content id=\"transport\">\n"}
 				if scenario == "pasted old input" {
 					records[0]["timestamp"] = time.UnixMilli(since - 1).UTC().Format(time.RFC3339Nano)
 				}
 			case "wrapped trailing newline":
-				records[0]["message"] = map[string]any{"content": "\n\n<pasted_content id=\"transport\">\n" + strings.TrimSuffix(sessionPrompt(dir, spec), "\n") + "\n</pasted_content id=\"transport\">\n"}
+				records[0]["message"] = map[string]any{"content": "\n\n<pasted_content id=\"transport\">\n" + strings.TrimSuffix(record.SessionPrompt(dir, spec), "\n") + "\n</pasted_content id=\"transport\">\n"}
 			case "cancelled":
-				if err := writeJSON(filepath.Join(dir, "cancel.json"), map[string]bool{"requested": true}); err != nil {
+				if err := journal.Write(filepath.Join(dir, "cancel.json"), map[string]bool{"requested": true}); err != nil {
 					t.Fatal(err)
 				}
 			case "wrong hook parent":
@@ -120,7 +124,7 @@ func TestMissedLongSubmitRequiresOwnedInputCompleteStopAndOriginalProvider(t *te
 				if err != nil {
 					t.Fatal(err)
 				}
-				err = writeJSON(filepath.Join(root, "writer.json"), map[string]string{"key": "different"})
+				err = journal.Write(filepath.Join(root, "writer.json"), map[string]string{"key": "different"})
 				release()
 				if err != nil {
 					t.Fatal(err)
@@ -129,8 +133,8 @@ func TestMissedLongSubmitRequiresOwnedInputCompleteStopAndOriginalProvider(t *te
 			if scenario != "missing hook failure" && !strings.HasPrefix(scenario, "pasted ") {
 				records = append(records[:1], append([]map[string]any{failure}, records[1:]...)...)
 			}
-			writeReportRecords(t, transcript, records)
-			if err := writeJSON(path, state); err != nil {
+			fixture.WriteReportRecords(t, transcript, records)
+			if err := journal.Write(path, state); err != nil {
 				t.Fatal(err)
 			}
 			if scenario == "live process" {
@@ -145,8 +149,8 @@ func TestMissedLongSubmitRequiresOwnedInputCompleteStopAndOriginalProvider(t *te
 				if err == nil || result.Result != nil {
 					t.Fatalf("unconfirmed %s accepted: %+v %v", scenario, result, err)
 				}
-				var after sessionLifecycle
-				if readJSON(path, &after) != nil || after.State != "unknown" {
+				var after record.Lifecycle
+				if journal.Read(path, &after) != nil || after.State != "unknown" {
 					t.Fatal("uncertain state changed")
 				}
 				return
@@ -158,8 +162,8 @@ func TestMissedLongSubmitRequiresOwnedInputCompleteStopAndOriginalProvider(t *te
 			if err != nil || result.Result == nil || result.State != want || result.Result.InputStopped == nil || !*result.Result.InputStopped || result.Result.OutcomeKnown == nil || !*result.Result.OutcomeKnown || len(result.Result.StopEvidence) != 64 {
 				t.Fatalf("missing actual proof: %+v %v", result, err)
 			}
-			var after sessionLifecycle
-			if readJSON(path, &after) != nil || after.State != "idle" || after.Binding.ProviderID != binding.ProviderID || after.TurnID != "prompt" || after.PromptHash != workspaceHash(sessionPrompt(dir, spec)) {
+			var after record.Lifecycle
+			if journal.Read(path, &after) != nil || after.State != "idle" || after.Binding.ProviderID != binding.ProviderID || after.TurnID != "prompt" || after.PromptHash != record.Hash(record.SessionPrompt(dir, spec)) {
 				t.Fatal("original input/provider not retained")
 			}
 		})

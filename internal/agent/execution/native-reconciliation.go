@@ -6,9 +6,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"time"
 
+	"github.com/ybz21/Roami/internal/agent/execution/journal"
+	"github.com/ybz21/Roami/internal/agent/execution/record"
 	"github.com/ybz21/Roami/internal/filelock"
 )
 
@@ -26,12 +27,10 @@ type NativeReconciliation struct {
 	Reused         bool   `json:"reused"`
 }
 
-var nativeEvidenceDigest = regexp.MustCompile(`^[0-9a-f]{64}$`)
-
 // ReconcileNative uses the same trusted local stop boundary as HoldNative, without replaying work.
 func (s Service) ReconcileNative(ctx context.Context, key string, proof NativeStopConfirmation) (NativeReconciliation, error) {
 	empty := NativeReconciliation{}
-	if !proof.Stopped || !nativeEvidenceDigest.MatchString(proof.EvidenceSHA256) {
+	if !proof.Stopped || !record.EvidenceDigest.MatchString(proof.EvidenceSHA256) {
 		return empty, fmt.Errorf("INVALID_NATIVE_STOP_EVIDENCE")
 	}
 	if err := ctx.Err(); err != nil {
@@ -53,20 +52,20 @@ func (s Service) ReconcileNative(ctx context.Context, key string, proof NativeSt
 	defer func() { _ = unlock() }()
 	var spec Spec
 	var receipt Receipt
-	if readJSON(filepath.Join(dir, "spec.json"), &spec) != nil || spec.Key != key || spec.Executor != "native" || readJSON(filepath.Join(dir, "receipt.json"), &receipt) != nil || receipt.State != "native_running" || receipt.Workspace == nil || receipt.Workspace.ID == "" {
+	if journal.Read(filepath.Join(dir, "spec.json"), &spec) != nil || spec.Key != key || spec.Executor != "native" || journal.Read(filepath.Join(dir, "receipt.json"), &receipt) != nil || receipt.State != "native_running" || receipt.Workspace == nil || receipt.Workspace.ID == "" {
 		return empty, fmt.Errorf("NATIVE_RECONCILIATION_BINDING_MISSING")
 	}
 	ack := NativeReconciliation{Released: true, InputStopped: true, LaunchKey: key, WorkspaceID: receipt.Workspace.ID, EvidenceSHA256: proof.EvidenceSHA256}
 	var result Result
 	hasResult := false
-	if err = readJSON(filepath.Join(dir, "result.json"), &result); err == nil {
+	if err = journal.Read(filepath.Join(dir, "result.json"), &result); err == nil {
 		if result.Summary != "NATIVE_TOOLS_STOPPED" && result.Summary != "NATIVE_STOP_CONFIRMED_OUTCOME_UNKNOWN" {
 			return empty, fmt.Errorf("NATIVE_RECONCILIATION_RESULT_CONFLICT")
 		}
 		if result.State != "succeeded" && result.State != "failed" && result.State != "cancelled" {
 			return empty, fmt.Errorf("NATIVE_RECONCILIATION_RESULT_CONFLICT")
 		}
-		if result.Summary == "NATIVE_STOP_CONFIRMED_OUTCOME_UNKNOWN" && (result.InputStopped == nil || !*result.InputStopped || result.OutcomeKnown == nil || *result.OutcomeKnown || !nativeEvidenceDigest.MatchString(result.StopEvidence)) {
+		if result.Summary == "NATIVE_STOP_CONFIRMED_OUTCOME_UNKNOWN" && (result.InputStopped == nil || !*result.InputStopped || result.OutcomeKnown == nil || *result.OutcomeKnown || !record.EvidenceDigest.MatchString(result.StopEvidence)) {
 			return empty, fmt.Errorf("NATIVE_RECONCILIATION_RESULT_CONFLICT")
 		}
 		hasResult = true
@@ -79,7 +78,7 @@ func (s Service) ReconcileNative(ctx context.Context, key string, proof NativeSt
 			var writer struct {
 				Key string `json:"key"`
 			}
-			if readJSON(filepath.Join(root, "writer.json"), &writer) == nil && writer.Key != "" && writer.Key != key {
+			if journal.Read(filepath.Join(root, "writer.json"), &writer) == nil && writer.Key != "" && writer.Key != key {
 				ack.Reused = true
 				return ack, nil
 			}
@@ -94,7 +93,7 @@ func (s Service) ReconcileNative(ctx context.Context, key string, proof NativeSt
 	var writer struct {
 		Key string `json:"key"`
 	}
-	if readJSON(filepath.Join(root, "writer.json"), &writer) != nil || writer.Key != key {
+	if journal.Read(filepath.Join(root, "writer.json"), &writer) != nil || writer.Key != key {
 		return empty, fmt.Errorf("NATIVE_RECONCILIATION_WRITER_CHANGED")
 	}
 	if err := ctx.Err(); err != nil {
@@ -102,7 +101,7 @@ func (s Service) ReconcileNative(ctx context.Context, key string, proof NativeSt
 	}
 	stopped, known := true, false
 	result = Result{State: "failed", Summary: "NATIVE_STOP_CONFIRMED_OUTCOME_UNKNOWN", FinishedMS: time.Now().UnixMilli(), InputStopped: &stopped, OutcomeKnown: &known, StopEvidence: proof.EvidenceSHA256}
-	if err = writeJSON(filepath.Join(dir, "result.json"), result); err != nil {
+	if err = journal.Write(filepath.Join(dir, "result.json"), result); err != nil {
 		return empty, err
 	}
 	return ack, nil

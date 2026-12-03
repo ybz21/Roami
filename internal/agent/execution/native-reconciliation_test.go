@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/ybz21/Roami/internal/agent/execution/journal"
 )
 
 func nativeReconciliationFixture(t *testing.T) (Service, Spec, *Workspace) {
@@ -25,10 +27,10 @@ func nativeReconciliationFixture(t *testing.T) (Service, Spec, *Workspace) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = writeJSON(filepath.Join(dir, "spec.json"), spec); err != nil {
+	if err = journal.Write(filepath.Join(dir, "spec.json"), spec); err != nil {
 		t.Fatal(err)
 	}
-	if err = writeJSON(filepath.Join(dir, "receipt.json"), Receipt{State: "native_running", Workspace: &workspace}); err != nil {
+	if err = journal.Write(filepath.Join(dir, "receipt.json"), Receipt{State: "native_running", Workspace: &workspace}); err != nil {
 		t.Fatal(err)
 	}
 	return s, spec, &workspace
@@ -87,11 +89,11 @@ func TestNativeReconciliationRejectsMissingOrChangedBindings(t *testing.T) {
 				proof.Stopped = false
 			case "coding-executor":
 				spec.Executor = "codex"
-				if err = writeJSON(filepath.Join(dir, "spec.json"), spec); err != nil {
+				if err = journal.Write(filepath.Join(dir, "spec.json"), spec); err != nil {
 					t.Fatal(err)
 				}
 			case "preparing":
-				if err = writeJSON(filepath.Join(dir, "receipt.json"), Receipt{State: "preparing", Workspace: workspace}); err != nil {
+				if err = journal.Write(filepath.Join(dir, "receipt.json"), Receipt{State: "preparing", Workspace: workspace}); err != nil {
 					t.Fatal(err)
 				}
 			case "writer-changed":
@@ -99,7 +101,7 @@ func TestNativeReconciliationRejectsMissingOrChangedBindings(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				err = writeJSON(filepath.Join(root, "writer.json"), map[string]string{"key": "different-writer"})
+				err = journal.Write(filepath.Join(root, "writer.json"), map[string]string{"key": "different-writer"})
 				unlock()
 				if err != nil {
 					t.Fatal(err)
@@ -118,7 +120,7 @@ func TestNativeReconciliationRejectsMissingOrChangedBindings(t *testing.T) {
 func TestNativeReconciliationDoesNotWaitForLivePreparation(t *testing.T) {
 	s, spec, _ := nativeReconciliationFixture(t)
 	dir, _ := s.directory(spec.Key)
-	release, err := lock(filepath.Join(dir, "launch.lock"))
+	release, err := journal.Lock(filepath.Join(dir, "launch.lock"))
 	if err != nil {
 		t.Fatal(err)
 	}
