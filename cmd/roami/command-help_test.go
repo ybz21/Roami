@@ -3,12 +3,14 @@ package main
 import (
 	"bytes"
 	"encoding/json"
-	agentcommands "github.com/ybz21/Roami/agent-runtime"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	agentcommands "github.com/ybz21/Roami/agent-runtime"
+	clihelp "github.com/ybz21/Roami/internal/cli/help"
 )
 
 func TestIndexedSubcommandHelpDoesNotInitializeResources(t *testing.T) {
@@ -44,12 +46,7 @@ func TestEveryCommandGuideHasLocalHelp(t *testing.T) {
 		t.Fatal(err)
 	}
 	names := []string{"session", "session fork", "swarm"}
-	for name := range commandGuides {
-		names = append(names, name)
-	}
-	for name := range helpGroups {
-		names = append(names, name)
-	}
+	names = append(names, clihelp.IndexedNames()...)
 	for _, path := range agentcommands.Paths() {
 		names = append(names, strings.Join(path, " "))
 	}
