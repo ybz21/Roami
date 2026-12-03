@@ -224,7 +224,7 @@ export default {
   'okr.errorDetails': "Error details",
   'okr.invalidConfiguration': "Enter an objective, at least one metric and key result, and check sources, date ranges and targets.",
   'okr.period': "{start} to {end}",
-  'okr.autoEnabled': "Automatic collection: confirmed GitHub sources once daily, recorded in Asia/Shanghai.",
+  'okr.autoEnabled': "Automatic collection: confirmed GitHub sources once daily, recorded in your local time.",
   'okr.autoDisabled': "Automatic collection is off. Collect GitHub data or enter metrics manually.",
   'okr.openSwarm': "Open swarm tasks and chat",
   'okr.krTarget': "{horizon} · {mode} {target} {unit} · {date}",

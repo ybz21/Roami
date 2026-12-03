@@ -24,7 +24,7 @@ type Props = {
 }
 export default function OkrMainChat(props: Props) {
   const node = useCurrentNodeId()
-  return <OkrMainInstance key={`${node}:${props.projectId}:${props.workspace?.swarm || ''}:${props.reference?.conversationId || ''}:${props.expectedConversationId || ''}`} {...props} />
+  return <OkrMainInstance key={`${node}:${props.projectId}:${props.reference?.conversationId || ''}:${props.expectedConversationId || ''}`} {...props} />
 }
 function OkrMainInstance({ embedded = false, expectedConversationId, reference: sourceReference, onClearReference, projectId, draft, workspace, onClose, onUpdated, onSession }: Props) {
   const { t } = useI18n()

@@ -1,36 +1,32 @@
-import { useLayoutEffect, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef } from 'react'
+import { useViewState, useWorkspaceStateStore } from '../../view-state'
+import { readPersisted, writePersisted } from '../../workspace-state'
 
-type Selection = { key: string; recipient: string }
-const handledMainRequests = new Map<string, string>()
-
-function readSelection(key: string): Selection {
-  try {
-    const recipient = localStorage.getItem(key)
-    if (recipient) return { key, recipient }
-  } catch { /* Keep the conversation usable without persisted preferences. */ }
-  return { key, recipient: 'main' }
-}
-
-function rememberSelection(value: Selection) {
-  try { localStorage.setItem(value.key, value.recipient) } catch { /* Retain the visible selection. */ }
-}
+type Selection = { recipient: string; handledRequest?: string }
 
 export function useSwarmConversationSelection(key: string, mainRequest?: string) {
-  const [stored, setStored] = useState(() => readSelection(key))
-  const current = stored.key === key ? stored : readSelection(key)
-  const forceMain = Boolean(mainRequest && handledMainRequests.get(key) !== mainRequest)
-  const value = forceMain ? { key, recipient: 'main' } : current
-
+  const store = useWorkspaceStateStore()
+  const scope = useMemo(() => store.scope('swarm-conversation'), [store])
+  const [selection, setSelection] = useViewState<Selection>(key, { recipient: 'group' }, { scope, policy: 'view' })
+  const requestKey = key + ':main-request'
+  const loaded = useRef(new Set<string>())
   useLayoutEffect(() => {
-    if (mainRequest) handledMainRequests.set(key, mainRequest)
-    if (value !== stored) setStored(value)
-    rememberSelection(value)
-  }, [key, mainRequest, stored, value])
-
+    if (!loaded.current.has(key)) {
+      loaded.current.add(key)
+      const stored = { recipient: readPersisted(key) || 'group', handledRequest: readPersisted(requestKey) || undefined }
+      if (!mainRequest || stored.handledRequest === mainRequest) { setSelection(stored); return }
+      writePersisted(requestKey, mainRequest)
+      setSelection({ ...stored, recipient: 'main', handledRequest: mainRequest })
+      return
+    }
+    if (!mainRequest || selection.handledRequest === mainRequest) return
+    writePersisted(requestKey, mainRequest)
+    setSelection(current => ({ ...current, recipient: 'main', handledRequest: mainRequest }))
+  }, [key, requestKey, mainRequest, selection.handledRequest, setSelection])
+  const value = mainRequest && selection.handledRequest !== mainRequest ? 'main' : selection.recipient
   const select = (recipient: string) => {
-    const next = { key, recipient }
-    rememberSelection(next)
-    setStored(next)
+    writePersisted(key, recipient)
+    setSelection(current => ({ ...current, recipient }))
   }
-  return [value.recipient, select] as const
+  return [value, select] as const
 }

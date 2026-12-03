@@ -2,6 +2,15 @@ export type StatePolicy = 'view' | 'draft' | 'cache'
 type Entry = { path: readonly string[]; value: unknown; policy: StatePolicy; bytes: number }
 type Listener = () => void
 
+// Values that outlive a reload are mirrored here; storage failures never break the view.
+export function readPersisted(key: string): string | null {
+  try { return localStorage.getItem(key) } catch { return null }
+}
+
+export function writePersisted(key: string, value: string | null): void {
+  try { if (value === null) localStorage.removeItem(key); else localStorage.setItem(key, value) } catch { /* Keep the in-memory value. */ }
+}
+
 // Snapshots contain data only; runtime resources stay with their owning view.
 function dataBytes(value: unknown, seen = new Set<object>()): number {
   if (value == null) return 0

@@ -90,7 +90,7 @@ export default function OkrConfiguration({ value, onChange, onSave, onCancel, bu
         {dashboard.html ? <p className="okr-muted">{t('okr.html.editFiles')}</p> : <>{dashboard.widgets.map(item => <section className="okr-editor-row" key={item.id}>
           <div className="okr-grid">
             <OkrField label={t('okr.widgetTitle')}><Input value={item.title || ''} onChange={e => widget(item.id, { title: e.target.value })} /></OkrField>
-            <OkrField label={t('okr.widgetType')}><Select disabled={busy} aria-label={t('okr.widgetType')} value={item.type} options={['keyResults', 'metricTrend', 'nextAction'].map(type => ({ value: type, label: t('okr.widget.' + type) }))} onChange={type => widget(item.id, { type })} /></OkrField>
+            <OkrField label={t('okr.widgetType')}><Select disabled={busy} aria-label={t('okr.widgetType')} value={item.type} options={['keyResults', 'metricTrend'].map(type => ({ value: type, label: t('okr.widget.' + type) }))} onChange={type => widget(item.id, { type })} /></OkrField>
           </div>
           {item.type === 'keyResults' && <OkrField label={t('okr.widgetResults')}><Select mode="multiple" disabled={busy} aria-label={t('okr.widgetResults')} value={item.keyResultIds || []} options={value.keyResults.map(result => ({ value: result.id, label: result.title }))} onChange={keyResultIds => widget(item.id, { keyResultIds })} /></OkrField>}
           {item.type === 'metricTrend' && <OkrField label={t('okr.widgetMetrics')}><Select mode="multiple" disabled={busy} aria-label={t('okr.widgetMetrics')} value={item.metricIds || []} options={value.metrics.map(metric => ({ value: metric.id, label: metric.name }))} onChange={metricIds => widget(item.id, { metricIds })} /></OkrField>}

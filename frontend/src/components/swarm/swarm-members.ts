@@ -1,7 +1,7 @@
 import type { SwarmMember, SwarmSnapshot, SwarmWork } from './swarm-protocol'
 
 export type SwarmTeamMember = {
-  id: string; name: string; executor: string; duty: string; state: string; work?: SwarmWork; registered?: SwarmMember
+  id: string; name: string; executor: string; duty: string; state: string; work?: SwarmWork; roundCount?: number; registered?: SwarmMember
 }
 
 export function swarmMembers(data: SwarmSnapshot): SwarmTeamMember[] {
@@ -15,8 +15,20 @@ export function swarmMembers(data: SwarmSnapshot): SwarmTeamMember[] {
       && (!member.instance?.taskId || member.instance.taskId === candidate.task_id)
     const work = bound ? candidate : undefined
     const unavailable = Boolean(member.workId && !work)
-    return { id: member.id, name: member.name, executor: member.executor, duty: member.dutyPreview, state: unavailable ? 'unknown' : member.instance && ['closed', 'closing', 'unknown'].includes(member.instance.state) ? member.instance.state : member.state, work, registered: member }
+    return { id: member.id, name: member.name, executor: member.executor, duty: member.dutyPreview, state: unavailable ? 'unknown' : member.instance && ['closed', 'closing', 'unknown'].includes(member.instance.state) ? member.instance.state : member.state, work, roundCount: member.roundCount, registered: member }
   })
+}
+
+export function retiredSwarmMembers(data: SwarmSnapshot): SwarmTeamMember[] {
+  return (data.retiredMembers || []).map(member => ({
+    id: member.id, name: member.name, executor: member.executor,
+    duty: member.dutyPreview, state: 'retired', roundCount: member.roundCount, registered: member,
+  }))
+}
+
+export function swarmDuplicateIndex(members: SwarmTeamMember[], member: SwarmTeamMember) {
+  const sameName = members.filter(item => item.name === member.name)
+  return sameName.length > 1 ? sameName.findIndex(item => item.id === member.id) + 1 : 0
 }
 
 export function swarmMember(members: SwarmTeamMember[], selection: string) {

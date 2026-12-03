@@ -16,3 +16,8 @@ it('moves an exact legacy work draft once while preserving the original and an e
 it.each(['group','main','foreign-role','old-work'])('does not move a %s draft into this member', scope => {
   localStorage.setItem(oldKey,JSON.stringify({scope,draft:'Private message'}));transferMemberDraft('swarm',member,'original');expect(localStorage.getItem(target)).toBeNull()
 })
+it('keeps draft migration non-fatal when storage is unavailable', () => {
+  const get = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('denied') })
+  const set = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('denied') })
+  try { expect(() => transferMemberDraft('swarm',member,'original')).not.toThrow() } finally { get.mockRestore(); set.mockRestore() }
+})

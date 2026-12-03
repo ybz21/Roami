@@ -33,8 +33,9 @@ export function resultOverview(workspace: Workspace, kr: KeyResult): ResultOverv
   return { ...kr, unit: metric?.unit || '', baseline: baseline || null, latest: latest || null, delta: days[0]?.delta ?? null }
 }
 
-export function shanghaiDate(now = new Date()): string {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).format(now)
+export function localDayKey(now = new Date()): string {
+  // Observation dates are local day keys; formatting without a zone keeps them aligned with the browser.
+  return new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(now)
 }
 export function dateOffset(date: string, days: number): string {
   const value = new Date(date + 'T00:00:00Z')
@@ -42,7 +43,7 @@ export function dateOffset(date: string, days: number): string {
   return value.toISOString().slice(0, 10)
 }
 export function emptyConfiguration(): Configuration {
-  const startDate = shanghaiDate()
+  const startDate = localDayKey()
   return { objective: '', startDate, endDate: dateOffset(startDate, 30), metrics: [], keyResults: [], swarm: '', autoCollect: false }
 }
 // Explicit projection keeps server-owned history and derived source identities out of PUT.
@@ -58,7 +59,7 @@ export function configurationOf(value: Configuration): Configuration {
   }
 }
 export function dashboardOf(value: Configuration): Dashboard {
-  return value.dashboard || { schemaVersion: 1, widgets: [{ id: 'key-results', type: 'keyResults' }, { id: 'metric-trend', type: 'metricTrend' }, { id: 'next-action', type: 'nextAction' }] }
+  return value.dashboard || { schemaVersion: 1, widgets: [{ id: 'key-results', type: 'keyResults' }, { id: 'metric-trend', type: 'metricTrend' }] }
 }
 export function stableId(prefix: string): string {
   return prefix + Array.from(crypto.getRandomValues(new Uint32Array(2)), n => n.toString(16).padStart(8, '0')).join('')

@@ -3,8 +3,17 @@ import { swarmStateToken, type StudioNode } from '../swarm-protocol'
 
 type Rig = { node: StudioNode; group: T.Group; robot: T.Group; head: T.Group; hands: T.Object3D[]; bars: T.Mesh[]; status: T.MeshStandardMaterial; selected: T.Mesh; hit: T.Mesh; position: T.Vector3 }
 export function createStudio(host: HTMLDivElement, labels: HTMLDivElement, select: (id: string) => void, coarse: boolean, onLost: () => void) {
-  const css = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim()
+  const root = document.documentElement, tokens = new Map<string, string>()
+  const css = (name: string) => {
+    if (!tokens.has(name)) tokens.set(name, getComputedStyle(root).getPropertyValue(name).trim())
+    return tokens.get(name)!
+  }
   const color = (name: string) => new T.Color(css(name))
+  const stateColors = new Map<string, T.Color>()
+  const stateColor = (token: string) => {
+    if (!stateColors.has(token)) stateColors.set(token, color(token))
+    return stateColors.get(token)!
+  }
   const light = () => color('--text-bright').getHSL({ h: 0, s: 0, l: 0 }).l < .5
   const renderer = new T.WebGLRenderer({ antialias: true, alpha: true })
   renderer.setPixelRatio(Math.min(devicePixelRatio, coarse ? 1 : 1.5))
@@ -80,6 +89,11 @@ export function createStudio(host: HTMLDivElement, labels: HTMLDivElement, selec
   }
   function render() {
     if (disposed || lost || document.hidden || !host.clientWidth || !host.clientHeight) return
+    const labelsById = new Map<string, HTMLElement>()
+    for (const child of labels.children) {
+      const element = child as HTMLElement
+      if (element.dataset.studioId) labelsById.set(element.dataset.studioId, element)
+    }
     for (const rig of rigs) {
       const active = !historical && motion && !reduced && ['running', 'preparing'].includes(rig.node.state)
       // Historical teams breathe at rest; they never type or emit task traffic.
@@ -88,8 +102,8 @@ export function createStudio(host: HTMLDivElement, labels: HTMLDivElement, selec
       rig.robot.position.y = active ? Math.sin(elapsed * 2.2 + rig.position.z) * .016 : 0
       rig.hands.forEach((hand, i) => hand.position.y = .98 + (active ? Math.sin(elapsed * 11 + i * Math.PI) * .035 : 0))
       rig.bars.forEach((bar, i) => bar.scale.x = active ? .65 + Math.sin(elapsed * 2 + i) * .22 : 1)
-      rig.selected.visible = rig.node.id === selected; rig.status.color.copy(color(swarmStateToken(rig.node.state))); rig.status.emissive.copy(rig.status.color)
-      const label = labels.querySelector<HTMLElement>(`[data-studio-id="${rig.node.id}"]`)
+      rig.selected.visible = rig.node.id === selected; rig.status.color.copy(stateColor(swarmStateToken(rig.node.state))); rig.status.emissive.copy(rig.status.color)
+      const label = labelsById.get(rig.node.id)
       if (label) { const point = rig.position.clone().add(new T.Vector3(0, 2.4, 0)).project(camera); label.style.left = `${(point.x + 1) * host.clientWidth / 2}px`; label.style.top = `${(1 - point.y) * host.clientHeight / 2}px` }
     }
     for (const route of routes) route.particles.forEach((particle, i) => { particle.visible = !historical && motion && !reduced && performance.now() < eventUntil; const p = (elapsed * .8 + i / 3) % 1; particle.position.copy(route.curve.getPoint(route.reverse ? 1 - p : p)) })
@@ -111,6 +125,9 @@ export function createStudio(host: HTMLDivElement, labels: HTMLDivElement, selec
     camera.left = -half * aspect; camera.right = half * aspect; camera.top = half; camera.bottom = -half; camera.updateProjectionMatrix(); render(); schedule()
   }
   function theme() {
+    const style = getComputedStyle(root)
+    for (const name of tokens.keys()) tokens.set(name, style.getPropertyValue(name).trim())
+    for (const [token, value] of stateColors) value.set(css(token))
     bodyMat.userData.token = light() ? '--border' : '--text-bright'; darkMat.userData.token = light() ? '--text-bright' : '--bg-base'
     floorMat.userData.token = light() ? '--border-subtle' : '--bg-container'; deskMat.userData.token = light() ? '--text-dim' : '--border'
     for (const material of materials) if (material instanceof T.MeshStandardMaterial) { material.color.copy(color(material.userData.token)); if (material.emissiveIntensity) material.emissive.copy(material.color) }

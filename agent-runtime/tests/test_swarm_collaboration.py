@@ -343,6 +343,21 @@ async def test_group_chat_dedup_and_main_reply(collaboration, store):
         await swarms.send("alice", created["id"], {**payload, "text": "Changed"})
 
 
+async def test_group_posts_page_backwards_without_changing_snapshot_shape(collaboration):
+    swarms, created = collaboration
+    for index in range(3):
+        await swarms.send(
+            "alice", created["id"], {"commandKey": f"message-{index}", "text": f"Message {index}"}
+        )
+    latest = await swarms.posts("alice", created["id"], limit=2)
+    assert [post["text"] for post in latest["posts"]] == ["Message 1", "Message 2"]
+    assert latest["hasMore"] is True and latest["oldestId"] == latest["posts"][0]["id"]
+    older = await swarms.posts("alice", created["id"], before=latest["oldestId"], limit=2)
+    assert [post["text"] for post in older["posts"]] == ["Build and verify outputs", "Message 0"]
+    assert older["hasMore"] is False
+    assert all("kind" in post and "deliveryState" in post for post in older["posts"])
+
+
 async def test_group_post_exposes_only_its_bound_main_turn(collaboration, store):
     swarms, created = collaboration
     sent = await swarms.send(

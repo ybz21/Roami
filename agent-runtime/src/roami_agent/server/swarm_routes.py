@@ -197,6 +197,15 @@ def mount_swarm_routes(app, runtime, *, socket_auth=None):
         value = await runtime.swarms.snapshot(owner, sid, include_memory=False)
         return {"data": value["members"]}
 
+    @app.get("/v1/swarms/{sid}/posts")
+    async def swarm_posts(
+        sid: str,
+        owner: Owner,
+        before: int | None = Query(None, ge=1),
+        limit: int = Query(50, ge=1, le=100),
+    ):
+        return {"data": await runtime.swarms.posts(owner, sid, before=before, limit=limit)}
+
     @app.get("/v1/swarms/{sid}/inbox")
     async def swarm_inbox(
         sid: str,

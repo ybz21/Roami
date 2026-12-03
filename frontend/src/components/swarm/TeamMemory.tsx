@@ -1,7 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { App, Button, Input } from 'antd'
 import { api } from '../../api'
 import { useI18n } from '../../i18n'
+import { usePersistedViewState } from '../../view-state'
+import { writePersisted } from '../../workspace-state'
 import { nodeApi } from '../cluster/node-url'
 import Markdown from '../markdown/Markdown'
 import type { SwarmSnapshot } from './swarm-protocol'
@@ -18,28 +20,24 @@ export default function TeamMemory(props: Props) {
 function MemoryEditor({ data, content, sha256, onSaved, onReload }: Props & { content: string; sha256: string }) {
   const { t } = useI18n(), { message } = App.useApp()
   const key = 'roami.swarm.memory:' + nodeApi('/agent/swarms/' + data.id)
-  const [draft, setDraft] = useState<Draft>(() => {
-    const stored = localStorage.getItem(key)
-    if (stored !== null) {
+  const [draft, setDraft] = usePersistedViewState<Draft>('swarm.memory:' + data.id, key, { content, expectedSha256: sha256 }, {
+    policy: value => value.content === content && value.expectedSha256 === sha256 ? 'view' : 'draft',
+    parse: raw => {
       try {
-        const value = JSON.parse(stored)
+        const value = JSON.parse(raw)
         if (typeof value?.content === 'string' && (typeof value.expectedSha256 === 'string' || value.expectedSha256 === null)) return value
       } catch { /* Older drafts contain only text and need an explicit merge. */ }
-      return { content: stored, expectedSha256: null }
-    }
-    return { content, expectedSha256: sha256 }
+      return { content: raw, expectedSha256: null }
+    },
+    serialize: value => value.content === content && value.expectedSha256 === sha256 ? null : JSON.stringify(value),
   })
   const [saving, setSaving] = useState(false), changed = draft.expectedSha256 !== sha256
-  useEffect(() => {
-    if (draft.content === content && draft.expectedSha256 === sha256) localStorage.removeItem(key)
-    else localStorage.setItem(key, JSON.stringify(draft))
-  }, [key, draft])
   const save = async () => {
     if (changed || !draft.expectedSha256 || saving) return
     setSaving(true)
     try {
       await api('PUT', `/agent/swarms/${encodeURIComponent(data.id)}/memory`, draft)
-      localStorage.removeItem(key); await onSaved()
+      writePersisted(key, null); await onSaved()
     } catch (error) {
       if ((error as { status?: number }).status === 409) await onReload().catch(() => {})
       message.error(t('swarm.managed.memoryFailed'))

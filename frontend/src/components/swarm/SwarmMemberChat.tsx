@@ -2,6 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Spin } from 'antd'
 import { api } from '../../api'
 import { useI18n } from '../../i18n'
+import { usePersistedViewState } from '../../view-state'
+import { readPersisted, writePersisted } from '../../workspace-state'
 import { useSessionOverview } from '../../session-overview'
 import { nodeApi, useCurrentNodeId } from '../cluster/node-url'
 import { openAgentPage } from '../agent/workspace/agent-page-route'
@@ -13,6 +15,16 @@ import type { SwarmSnapshot } from './swarm-protocol'
 import { memberDraft, transferMemberDraft } from './swarm-member-draft'
 import { memberSession, memberSessionIdentity } from './swarm-member-session'
 
+type MemberPending = { text: string; revision: number; key: string; workId: string }
+function seedPending(data: SwarmSnapshot, member: SwarmTeamMember, key: string): MemberPending | null {
+  try {
+    const legacy = memberDraft(data.id, member)
+    const old = legacy && readPersisted(key + ':migration') !== legacy.raw ? legacy.saved?.pending : null
+    const saved = JSON.parse(readPersisted(key) || 'null') || (old?.body?.workId === member.work?.id ? { text: old.body.text, revision: old.body.taskRevision, key: old.key, workId: old.body.workId } : null)
+    return saved && typeof saved.text === 'string' && Number.isInteger(saved.revision) && typeof saved.key === 'string' && typeof saved.workId === 'string' ? saved : null
+  } catch { return null }
+}
+
 export default function SwarmMemberChat({ data, member, onMain, onSession, onChanged }: { data: SwarmSnapshot; member: SwarmTeamMember; onMain: () => void; onSession: (id: string) => void; onChanged: () => void }) {
   const { t } = useI18n(), node = useCurrentNodeId(), sessions = useSessionOverview(!data.archived)
   const identity = nodeApi('/agent/swarms/' + data.id) + ':' + memberSessionIdentity(data, member)
@@ -20,20 +32,21 @@ export default function SwarmMemberChat({ data, member, onMain, onSession, onCha
   const [retry, setRetry] = useState(0)
   const taskId = member.work?.task_id
   const pendingKey = 'roami.swarm.member.pending:' + nodeApi('/agent/swarms/' + data.id) + ':' + member.id
-  const pending = useRef<{ text: string; revision: number; key: string; workId: string } | null>((() => { try { const legacy = memberDraft(data.id, member); const old = legacy && localStorage.getItem(pendingKey + ':migration') !== legacy.raw ? legacy.saved?.pending : null; const saved = JSON.parse(localStorage.getItem(pendingKey) || 'null') || (old?.body?.workId === member.work?.id ? { text: old.body.text, revision: old.body.taskRevision, key: old.key, workId: old.body.workId } : null); return saved && typeof saved.text === 'string' && Number.isInteger(saved.revision) && typeof saved.key === 'string' && typeof saved.workId === 'string' ? saved : null } catch { return null } })())
+  const [pending, setPending] = usePersistedViewState<MemberPending | null>('swarm.member.pending:' + data.id + ':' + member.id, pendingKey, () => seedPending(data, member, pendingKey), { policy: value => value ? 'draft' : 'view' })
+  const pendingRef = useRef(pending); pendingRef.current = pending
   useEffect(() => {
-    const legacy = memberDraft(data.id, member)
-    if (legacy?.saved?.pending?.key !== pending.current?.key || !pending.current) return
-    try { localStorage.setItem(pendingKey, JSON.stringify(pending.current)); localStorage.setItem(pendingKey + ':migration', legacy.raw) } catch { /* Retain the original pending command. */ }
-  }, [pendingKey])
+    const legacy = memberDraft(data.id, member), current = pendingRef.current
+    if (!current || legacy?.saved?.pending?.key !== current.key) return
+    writePersisted(pendingKey, JSON.stringify(current)); writePersisted(pendingKey + ':migration', legacy.raw)
+  }, [pendingKey, pending, data.id, member.id])
   const send = async (text: string) => {
     if (!member.work?.task_id || !member.work.revision || !target || data.archived) throw new Error(t('swarm.member.sessionUnavailable'))
-    if (!pending.current || pending.current.text !== text || pending.current.workId !== member.work.id) pending.current = { text, revision: member.work.revision, workId: member.work.id, key: crypto.randomUUID() }
-    const request = pending.current
-    try { localStorage.setItem(pendingKey, JSON.stringify(request)) } catch { /* Keep the in-memory retry key. */ }
+    const previous = pendingRef.current
+    const request = previous && previous.text === text && previous.workId === member.work!.id ? previous : { text, revision: member.work!.revision, workId: member.work!.id, key: crypto.randomUUID() }
+    if (request !== previous) { pendingRef.current = request; setPending(request) }
+    writePersisted(pendingKey, JSON.stringify(request))
     await api('POST', '/agent/swarms/' + encodeURIComponent(data.id) + '/messages', { text: request.text, workId: request.workId, taskRevision: request.revision, commandKey: request.key })
-    pending.current = null
-    try { localStorage.removeItem(pendingKey) } catch { /* The successful command remains idempotent. */ }
+    pendingRef.current = null; setPending(null); writePersisted(pendingKey, null)
     onChanged()
   }
   useEffect(() => {

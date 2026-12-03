@@ -345,3 +345,23 @@ html[data-pointer="coarse"] .swarm-settings-trigger::after {
 }
 .swarm-settings-model small[role="alert"] { color:var(--danger); }
 .swarm-settings-modal .ant-modal-body { max-height:65vh; overflow:auto; }
+
+.swarm-chat-earlier { display:flex; align-items:center; justify-content:center; flex-wrap:wrap; gap:var(--sp-2); padding-bottom:var(--sp-3); }
+.swarm-chat-identity { display:flex; align-items:center; gap:var(--sp-2); min-width:0; }
+.swarm-chat-identity small { color:var(--text-dim); font-size:var(--fs-meta); }
+.swarm-chat-avatar { display:inline-grid; place-items:center; width:var(--sp-5); height:var(--sp-5); border-radius:var(--r-pill); background:var(--sel-bg); color:var(--text-bright); font-size:var(--fs-meta); }
+.swarm-chat-avatar[data-kind="main"] { background:var(--accent-soft); color:var(--accent); }
+.swarm-chat-avatar[data-kind="human"] { background:var(--ok-soft); color:var(--ok); }
+.swarm-chat-kind { padding:0 var(--sp-2); border:1px solid var(--border-subtle); border-radius:var(--r-pill); color:var(--text-dim); font-size:var(--fs-micro); }
+.swarm-chat-kind[data-kind="question"] { color:var(--accent); border-color:var(--accent-border); background:var(--accent-soft); }
+.swarm-chat-kind[data-kind="blocker"] { color:var(--danger); border-color:var(--danger-border); background:var(--danger-soft); }
+.swarm-chat-kind[data-kind="handoff"],.swarm-chat-kind[data-kind="reply"] { color:var(--warn); border-color:var(--warn-border); background:var(--warn-soft); }
+.swarm-chat-kind[data-kind="report"] { color:var(--ok); border-color:var(--ok-border); background:var(--ok-soft); }
+.swarm-chat-meta { display:block; margin-top:var(--sp-1); color:var(--text-dim); font-size:var(--fs-meta); }
+.swarm-chat-quote { margin:var(--sp-2) 0; padding:var(--sp-2) var(--sp-3); border-left:2px solid var(--border); color:var(--text-dim); font-size:var(--fs-sm); }
+.swarm-conversation-retired { margin-top:var(--sp-3); }
+.swarm-conversation-retired > summary { cursor:pointer; box-sizing:border-box; min-height:var(--tap); padding:var(--sp-3); color:var(--text-dim); font-size:var(--fs-meta); }
+.swarm-conversation-retired-row { display:flex; align-items:center; justify-content:space-between; gap:var(--sp-2); min-height:var(--tap); padding:0 var(--sp-3); color:var(--text-dim); font-size:var(--fs-sm); }
+.swarm-settings-members h3 { margin:var(--sp-4) 0 var(--sp-2); font-size:var(--fs-sm); font-weight:500; }
+.swarm-settings-member-form { display:flex; flex-wrap:wrap; align-items:center; gap:var(--sp-2); }
+.swarm-settings-member-form .ant-input,.swarm-settings-member-form .ant-select { min-width:calc(var(--sp-5) * 7); flex:1; }

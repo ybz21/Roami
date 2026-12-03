@@ -6,7 +6,7 @@ export default function OkrResult({ result, compact = false }: { result: ResultO
   const { t, locale } = useI18n()
   const { achieved, percent, met } = resultAttainment(result, result.baseline, result.latest)
   const number = (n: number) => new Intl.NumberFormat(locale, { maximumFractionDigits: 2 }).format(n)
-  const day = (s: string) => new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric', timeZone: 'Asia/Shanghai' }).format(new Date(s + 'T00:00:00+08:00'))
+  const day = (s: string) => new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric' }).format(new Date(s + 'T00:00:00'))
   const Heading = compact ? 'h3' : 'h4'
   return <article className={`okr-result${compact ? ' compact' : ''}`} data-met={met}>
     <div className="okr-result-top"><span>{t('okr.horizon.' + result.horizon)}</span><span className={met ? 'okr-met' : 'okr-muted'}>{met ? <><CheckIcon size={14} />{t('okr.met')}</> : t('okr.due', { date: day(result.dueDate) })}</span></div>

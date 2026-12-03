@@ -3,7 +3,7 @@ import { useI18n } from '../../../i18n'
 import { useLayout } from '../../../layout'
 import { useThemeMode } from '../../../theme'
 import type { EChartsType } from 'echarts/core'
-import { dailyHistory, dateOffset, shanghaiDate, sourceObservations, type Workspace } from './okr-workspace'
+import { dailyHistory, dateOffset, localDayKey, sourceObservations, type Workspace } from './okr-workspace'
 
 export default function OkrTrend({ workspace, title }: { workspace: Workspace; title?: string }) {
   const { t, locale } = useI18n()
@@ -14,9 +14,9 @@ export default function OkrTrend({ workspace, title }: { workspace: Workspace; t
   const rows = useMemo(() => metric ? dailyHistory(sourceObservations(workspace, metric)).filter(row => row.date >= workspace.startDate && row.date <= workspace.endDate) : [], [workspace, metric])
   const latest = rows[0]
   const number = (v: number) => new Intl.NumberFormat(locale, { maximumFractionDigits: 2 }).format(v)
-  const day = (v: string) => new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric', timeZone: 'Asia/Shanghai' }).format(new Date(v + 'T00:00:00+08:00'))
+  const day = (v: string) => new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric' }).format(new Date(v + 'T00:00:00'))
   const dates = useMemo(() => {
-    const end = workspace.endDate < shanghaiDate() ? workspace.endDate : shanghaiDate()
+    const end = workspace.endDate < localDayKey() ? workspace.endDate : localDayKey()
     const start = dateOffset(end, -13) < workspace.startDate ? workspace.startDate : dateOffset(end, -13)
     const result: string[] = []
     for (let date = start; date <= end; date = dateOffset(date, 1)) result.push(date)

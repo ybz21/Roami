@@ -224,6 +224,61 @@ def unavailable_current_work(value):
     value.update(state="unknown", currentMemberIds=None, currentWorkIds=None)
 
 
+def post_rows(db, conversation_id, swarm_id, *, before=None, limit=100):
+    before_clause = "AND p.id < ?" if before is not None else ""
+    params = [conversation_id, swarm_id]
+    if before is not None:
+        params.append(before)
+    params.append(limit)
+    posts = rows(
+        db,
+        "SELECT p.id,p.author,p.text,p.task_id AS taskId,p.created_ms AS createdMs,"
+        "CASE WHEN r.author_kind IN ('member','main') OR p.author!='human' OR p.turn_id IS NOT NULL OR p.delivery_json IS NOT NULL "
+        "THEN 'accepted' ELSE 'pending' END AS deliveryState,"
+        "t.id AS mainTurnId,t.state AS mainTurnState,r.kind,r.author_kind AS authorKind,r.reply_to_post_id AS replyTo,"
+        "r.recipient_member_id AS recipientMemberId,r.source_task_revision AS sourceRevision,r.source_run_id AS sourceRunId "
+        "FROM swarm_posts p LEFT JOIN swarm_post_routes r ON r.post_id=p.id "
+        "LEFT JOIN turns t ON t.id=p.turn_id AND t.conversation_id=? "
+        "AND p.author='human' AND p.task_id IS NULL "
+        "AND json_extract(CASE WHEN json_valid(p.delivery_json) THEN p.delivery_json ELSE '{}' END,'$.kind')='message' "
+        "WHERE p.swarm_id=? " + before_clause + " ORDER BY p.id DESC LIMIT ?",
+        params,
+    )[::-1]
+    deliveries = {}
+    for item in rows(
+        db,
+        "SELECT i.post_id AS postId,i.main_conversation_id AS mainConversationId,i.member_id AS memberId,"
+        "i.read_ms AS readMs,i.handled_post_id AS replyPostId FROM swarm_inbox i "
+        "WHERE i.post_id IN (SELECT id FROM swarm_posts WHERE swarm_id=? "
+        + ("AND id < ?" if before is not None else "")
+        + " ORDER BY id DESC LIMIT ?)",
+        [swarm_id] + ([before] if before is not None else []) + [limit],
+    ):
+        deliveries.setdefault(item.pop("postId"), []).append(item)
+    for post in posts:
+        post["kind"] = post["kind"] or "progress"
+        post["inbox"] = deliveries.get(post["id"], [])
+        turn_id = post.pop("mainTurnId")
+        turn_state = post.pop("mainTurnState")
+        if turn_id:
+            post["mainTurn"] = {
+                "id": turn_id,
+                "conversationId": conversation_id,
+                "state": turn_state,
+            }
+    return posts
+
+
+def post_page(db, owner, swarm_id, *, before=None, limit=50):
+    value = group(db, owner, swarm_id)
+    posts = post_rows(db, value["conversation_id"], swarm_id, before=before, limit=limit + 1)
+    has_more = len(posts) > limit
+    if has_more:
+        posts = posts[-limit:]
+    oldest = posts[0]["id"] if posts else None
+    return {"posts": posts, "hasMore": has_more, "oldestId": oldest}
+
+
 def snapshot(db, owner, swarm_id, *, work_pause_view):
     value = group(db, owner, swarm_id)
     work = rows(db, "SELECT * FROM swarm_work_items WHERE swarm_id=? ORDER BY rowid", (swarm_id,))
@@ -322,40 +377,7 @@ def snapshot(db, owner, swarm_id, *, work_pause_view):
         "SELECT COALESCE(MAX(id),0) FROM events WHERE conversation_id=?",
         (value["conversation_id"],),
     ).fetchone()[0]
-    posts = rows(
-        db,
-        "SELECT p.id,p.author,p.text,p.task_id AS taskId,p.created_ms AS createdMs,"
-        "CASE WHEN r.author_kind IN ('member','main') OR p.author!='human' OR p.turn_id IS NOT NULL OR p.delivery_json IS NOT NULL "
-        "THEN 'accepted' ELSE 'pending' END AS deliveryState,"
-        "t.id AS mainTurnId,t.state AS mainTurnState,r.kind,r.author_kind AS authorKind,r.reply_to_post_id AS replyTo,"
-        "r.recipient_member_id AS recipientMemberId,r.source_task_revision AS sourceRevision,r.source_run_id AS sourceRunId "
-        "FROM swarm_posts p LEFT JOIN swarm_post_routes r ON r.post_id=p.id "
-        "LEFT JOIN turns t ON t.id=p.turn_id AND t.conversation_id=? "
-        "AND p.author='human' AND p.task_id IS NULL "
-        "AND json_extract(CASE WHEN json_valid(p.delivery_json) THEN p.delivery_json ELSE '{}' END,'$.kind')='message' "
-        "WHERE p.swarm_id=? ORDER BY p.id DESC LIMIT 100",
-        (value["conversation_id"], swarm_id),
-    )[::-1]
-    deliveries = {}
-    for item in rows(
-        db,
-        "SELECT i.post_id AS postId,i.main_conversation_id AS mainConversationId,i.member_id AS memberId,"
-        "i.read_ms AS readMs,i.handled_post_id AS replyPostId FROM swarm_inbox i "
-        "WHERE i.post_id IN (SELECT id FROM swarm_posts WHERE swarm_id=? ORDER BY id DESC LIMIT 100)",
-        (swarm_id,),
-    ):
-        deliveries.setdefault(item.pop("postId"), []).append(item)
-    for post in posts:
-        post["kind"] = post["kind"] or "progress"
-        post["inbox"] = deliveries.get(post["id"], [])
-        turn_id = post.pop("mainTurnId")
-        turn_state = post.pop("mainTurnState")
-        if turn_id:
-            post["mainTurn"] = {
-                "id": turn_id,
-                "conversationId": value["conversation_id"],
-                "state": turn_state,
-            }
+    posts = post_rows(db, value["conversation_id"], swarm_id, limit=100)
     main_messages = rows(
         db,
         "SELECT id,role,substr(json_extract(native_content(content_json),'$.text'),1,16000) AS text,created_ms AS createdMs FROM messages WHERE turn_id IN (SELECT turn_id FROM swarm_posts WHERE swarm_id=? AND turn_id IS NOT NULL UNION SELECT j.aggregate_id FROM jobs j WHERE j.kind='turn.run' AND json_extract(j.payload_json,'$.completion.taskId') IN (SELECT task_id FROM swarm_work_items WHERE swarm_id=?)) AND role='assistant' AND deleted_ms IS NULL ORDER BY created_ms DESC LIMIT 50",
