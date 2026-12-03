@@ -1,4 +1,4 @@
-// 与 backend/search/score_test.go 同一批用例：两份实现只要有一份漂了，
+// 与 internal/search/score_test.go 同一批用例：两份实现只要有一份漂了，
 // 合并后的排序就会自相矛盾（同一个东西在两路里分数不同）。
 import { describe, expect, it } from 'vitest'
 import { fuzzyBest, fuzzyScore } from './score'
@@ -12,8 +12,8 @@ describe('fuzzyScore', () => {
   })
 
   it('词首命中压过散落在中间的巧合', () => {
-    const head = fuzzyScore('api', 'backend/api/api.go')!
-    const tail = fuzzyScore('api', 'backend/xapixzz/notes.md')!
+    const head = fuzzyScore('api', 'internal/api/api.go')!
+    const tail = fuzzyScore('api', 'internal/xapixzz/notes.md')!
     expect(head.score).toBeGreaterThan(tail.score)
   })
 
@@ -28,13 +28,13 @@ describe('fuzzyScore', () => {
   })
 
   it('多个词是 AND', () => {
-    expect(fuzzyScore('api search', 'backend/api/search.go')).not.toBeNull()
-    expect(fuzzyScore('api zzz', 'backend/api/search.go')).toBeNull()
+    expect(fuzzyScore('api search', 'internal/api/search.go')).not.toBeNull()
+    expect(fuzzyScore('api zzz', 'internal/api/search.go')).toBeNull()
   })
 
   it('命中位置严格递增且指向对的字符', () => {
-    const m = fuzzyScore('apgo', 'backend/api/api.go')!
-    const target = Array.from('backend/api/api.go')
+    const m = fuzzyScore('apgo', 'internal/api/api.go')!
+    const target = Array.from('internal/api/api.go')
     const want = Array.from('apgo')
     expect(m.positions).toHaveLength(4)
     m.positions.forEach((p, i) => {

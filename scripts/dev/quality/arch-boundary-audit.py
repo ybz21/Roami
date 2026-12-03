@@ -29,7 +29,6 @@ GENERIC_NAMES = {"helpers", "utils", "common", "misc", "shared"}
 
 # Remove entries as the corresponding dependencies or names are cleaned up.
 GO_PUBLIC_BASELINE = set()
-GO_INTERNAL_BASELINE = set()
 STORAGE_BASELINE = ()
 NAME_BASELINE = {
     "scripts/install/lib/common.sh",
@@ -54,10 +53,13 @@ def source_files():
 
 
 def go_violations(files):
+    for file in files:
+        if file.suffix == ".go" and file.parts[0] == "backend":
+            yield f"{file}: backend/ is reserved for build output"
     candidates = [
         file
         for file in files
-        if file.suffix == ".go" and file.parts[0] in {"internal", "pkg", "plugins"}
+        if file.suffix == ".go" and file.parts[0] in {"cmd", "internal", "pkg", "plugins"}
     ]
     if not candidates:
         return
@@ -81,15 +83,8 @@ def go_violations(files):
             and (file, local_target) not in GO_PUBLIC_BASELINE
         ):
             yield f"{location}: {layer}/ cannot import {target}"
-        if layer == "internal" and target_layer == "backend":
-            # This integration test uses the real API to drive the execution service.
-            if (file, local_target) == (
-                "internal/agent/execution/native-workspace_test.go",
-                "backend/api",
-            ):
-                continue
-            if (str(Path(file).parent), local_target) not in GO_INTERNAL_BASELINE:
-                yield f"{location}: new internal/ -> backend/ dependency on {target}"
+        if target_layer == "backend":
+            yield f"{location}: {layer}/ cannot import {target}"
 
 
 def python_imports(file):

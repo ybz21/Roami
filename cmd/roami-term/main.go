@@ -13,7 +13,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/ybz21/Roami/backend/config"
+	"github.com/ybz21/Roami/internal/server/config"
 	"github.com/ybz21/Roami/internal/session/host"
 	"github.com/ybz21/Roami/internal/session/ipc"
 	"github.com/ybz21/Roami/internal/terminal"

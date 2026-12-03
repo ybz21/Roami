@@ -956,7 +956,7 @@ func (e *Emulator) execOSC(raw string) {
 }
 
 // LastRealCol returns the last column on row containing a non-dim, non-gray, non-space rune,
-// matching backend/pty's Claude Code suggestion-guard semantics for move-cursor.
+// matching internal/terminal/pty's Claude Code suggestion-guard semantics for move-cursor.
 func (e *Emulator) LastRealCol(row int) int {
 	if row < 0 || row >= e.cur.rows {
 		return -1

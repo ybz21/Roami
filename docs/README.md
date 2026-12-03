@@ -41,4 +41,4 @@
 - 根 [README](../README.md) ｜ [README.zh-CN](../README.zh-CN.md)
 - [会话 CLI](./development/session-cli.md) — `roami session`
 - [统一命令入口](../cmd/roami/cli.go) — `roami`、`roami chrome`、`roami agent` 等
-- Web 后端说明 [`backend/README.md`](../backend/README.md)
+- Web 后端说明 [`internal/server/README.md`](../internal/server/README.md)

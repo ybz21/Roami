@@ -58,7 +58,9 @@ function select(path) {
     return
   }
   if (path.startsWith('prompts/')) { plan.runtime = true; plan.go = true; return }
-  if (/^(?:backend|internal|cmd|pkg|plugins)\//.test(path) || /(^|\/)go\.(?:mod|sum)$/.test(path)) { plan.go = true; return }
+  if (/^(?:internal|cmd|pkg|plugins)\//.test(path) || /(^|\/)go\.(?:mod|sum)$/.test(path)) { plan.go = true; return }
+  // Comparisons can still include deletions from the old Go source tree.
+  if (path.startsWith('backend/') && path.endsWith('.go')) { plan.go = true; return }
   if (/\.pyi?$/.test(path)) { all(); return }
   if (/^(?:frontend|docs)\//.test(path) || /\.(?:md|rst|txt)$/.test(path) || ['LICENSE', '.github/workflows/frontend-i18n.yml'].includes(path)) return
   all()

@@ -16,11 +16,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/ybz21/Roami/backend/config"
 	"github.com/ybz21/Roami/internal/cli/nativeattach"
 	"github.com/ybz21/Roami/internal/id"
 	"github.com/ybz21/Roami/internal/memguard"
 	"github.com/ybz21/Roami/internal/revive"
+	"github.com/ybz21/Roami/internal/server/config"
 	"github.com/ybz21/Roami/internal/session"
 	"github.com/ybz21/Roami/internal/session/backend"
 	"github.com/ybz21/Roami/internal/session/ipc"

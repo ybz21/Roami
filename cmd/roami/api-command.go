@@ -17,7 +17,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ybz21/Roami/backend/config"
+	"github.com/ybz21/Roami/internal/server/config"
 	"golang.org/x/term"
 )
 

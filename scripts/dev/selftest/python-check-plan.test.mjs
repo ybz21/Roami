@@ -94,6 +94,18 @@ test('Go-only changes retain Python-backed Go regressions without the runtime py
   const f = fixture(t); f.write('internal/agent/execution/service.go'); f.git('add', '.')
   expect(f.plan('quick'), [], true); expect(f.plan('full'), [], true)
 })
+test('deleting Go from the former backend tree still selects Go checks', t => {
+  const f = fixture(t); f.write('backend/api/api.go'); f.git('add', '.'); f.git('commit', '-qm', 'old backend')
+  const base = f.git('rev-parse', 'HEAD')
+  f.git('rm', 'backend/api/api.go')
+  expect(f.plan('quick'), [], true)
+  f.git('commit', '-qm', 'remove old backend')
+  expect(f.plan('full', { QUALITY_BASE_SHA: base }), [], true)
+})
+test('browser driver assets in internal select the Go tests that embed them', t => {
+  const f = fixture(t); f.write('internal/remote/browser/automation/driver.mjs'); f.git('add', '.')
+  expect(f.plan('quick'), [], true); expect(f.plan('full'), [], true)
+})
 test('GitHub outputs use the same plan as local checks', t => {
   const f = fixture(t); f.write('skills/video-assembly/scripts/main.py'); f.git('add', '.')
   const output = path.join(f.directory, 'github output.txt'); const value = f.invoke('full', { GITHUB_OUTPUT: output }, '--github-output')

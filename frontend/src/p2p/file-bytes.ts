@@ -1,4 +1,4 @@
-// 从直连那条路取「某个文件的某一段」。后端在 backend/p2p/bytes.go。
+// 从直连那条路取「某个文件的某一段」。后端在 internal/remote/p2p/bytes.go。
 //
 // 为什么要有这一层：图片、视频、PDF、Office 预览全都是 `<img src>` / `<video src>` /
 // iframe 直接打 /api/file/raw，那是经中心/frp 转发的普通 HTTP（实测 0.3–0.4 MB/s）。

@@ -5,7 +5,7 @@ import (
 	"log"
 	"time"
 
-	"github.com/ybz21/Roami/backend/config"
+	"github.com/ybz21/Roami/internal/server/config"
 	"github.com/ybz21/Roami/internal/session/backend"
 	"github.com/ybz21/Roami/internal/session/ipc"
 )

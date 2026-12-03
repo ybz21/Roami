@@ -11,10 +11,10 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/ybz21/Roami/backend/config"
 	"github.com/ybz21/Roami/internal/agent/execution"
 	"github.com/ybz21/Roami/internal/agent/lifecycle"
 	"github.com/ybz21/Roami/internal/memguard"
+	"github.com/ybz21/Roami/internal/server/config"
 	"github.com/ybz21/Roami/internal/session/ipc"
 	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
 )

@@ -205,7 +205,7 @@
 
 **建议：** 展示已有密钥、关闭或更换 TOTP 前要求当前口令或有效动态码，并在服务端校验；二维码可主动收起，敏感操作防重复提交。保留开启时的扫码验证流程。
 
-**涉及：** [security-settings.tsx](../../frontend/src/components/settings/security-settings.tsx) 的 `showCurrent/disable`；[auth.go](../../backend/auth/auth.go) 321–330、369–375 行；[server.go](../../backend/server/server.go) 的受保护路由组。
+**涉及：** [security-settings.tsx](../../frontend/src/components/settings/security-settings.tsx) 的 `showCurrent/disable`；[auth.go](https://github.com/ybz21/Roami/tree/a6aec03a636d0deed412384910bca17f0a7f2401/backend/auth/auth.go#L321-L330) 321–330、369–375 行；[server.go](https://github.com/ybz21/Roami/tree/a6aec03a636d0deed412384910bca17f0a7f2401/backend/server/server.go) 的受保护路由组。
 
 #### SET-08 · P1 · 中心自身配置未检查 HTTP 状态，重启失败也缺少可信反馈
 
@@ -221,7 +221,7 @@
 
 **建议：** 按钮命名“推送到全部活跃会话”，执行前显示会话数量与变量键名，确认影响范围；回执展示成功/失败/跳过数量，空目标明确“没有可推送的会话”。不要展示密钥值。
 
-**涉及：** [registry.tsx](../../frontend/src/components/settings/registry.tsx) 326–333 行；[SettingsPage.tsx](../../frontend/src/components/settings/SettingsPage.tsx) 116 行；[env.go](../../internal/cli/env/env.go) 139–155 行；[api.go](../../backend/api/api.go) 的 `EnvPush`。
+**涉及：** [registry.tsx](../../frontend/src/components/settings/registry.tsx) 326–333 行；[SettingsPage.tsx](../../frontend/src/components/settings/SettingsPage.tsx) 116 行；[env.go](../../internal/cli/env/env.go) 139–155 行；[api.go](https://github.com/ybz21/Roami/tree/a6aec03a636d0deed412384910bca17f0a7f2401/backend/api/api.go) 的 `EnvPush`。
 
 #### SET-17 · P1 · 不支持 iOS 的主机仍展示可执行的平台开关
 

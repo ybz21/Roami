@@ -681,7 +681,7 @@ function isMediaConnected(): boolean {
 // 不再在 download.ts 里另造一套。
 //
 // 线协议与迁移前逐字节一致：offer/ice/answer/connected 一律 class 留空（后端把空 class 路由到
-// 「每下载一个 file PC」的 startTransfer，见 backend/p2p/manager.go），offer 携带 transfer{path,op}，
+// 「每下载一个 file PC」的 startTransfer，见 internal/remote/p2p/manager.go），offer 携带 transfer{path,op}，
 // 业务 DataChannel 的 label 固定为 'file'（可靠·有序）。
 //
 // download.ts 只拿回：那条 'file' DataChannel 的 DuplexTransport + connected/fallback 事件 + pc（取 RTT）

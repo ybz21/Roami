@@ -76,7 +76,7 @@ export function extractCommand(o: any): string {
   return s(v)
 }
 
-// 后端把单块文本截到 6000 字（backend/api/claude.go 的 clip），heredoc 那类长命令
+// 后端把单块文本截到 6000 字（internal/api/claude.go 的 clip），heredoc 那类长命令
 // 一截 JSON 就废了 → JSON.parse 失败 → 整行渲染成裸 `{"command":"cat > …`。
 // 所以解析不出对象时再用正则从原文里把命令抠出来：截断的 JSON 也照样能读出前半截。
 const CMD_IN_RAW = /"(?:command|cmd)"\s*:\s*"((?:[^"\\]|\\.)*)/

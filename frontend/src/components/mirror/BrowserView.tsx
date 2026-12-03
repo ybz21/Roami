@@ -1,7 +1,7 @@
 import { useViewState, useViewRef, useViewRetention } from '../../view-state'
 import { usePageEffect } from '../../page-activity'
 // 浏览器镜像页：把后端全局 Chrome 的画面实时渲染到 <img>，可选「接管」转发输入。
-// 协议见 backend/browser/screencast.go：
+// 协议见 internal/remote/browser/screencast.go：
 //   收 {type:'frame', data, w, h} | {type:'pong', t} | {type:'error', msg}
 //   发 {type:'nav', url} | {type:'ping', t} | {type:'mouse'|'wheel'|'key', ...}（输入仅 control=1 生效）
 import { useEffect, useRef, useState } from 'react'
@@ -504,7 +504,7 @@ export default function BrowserView({ initialTarget = '', browserInstance = '' }
   }
 
   // 甩给宿主机真实浏览器打开当前地址：镜像 Chrome 终究是后端管的替身，
-  // WSL 下后端会转去唤起 Windows 侧浏览器（见 backend/browser/external.go）。
+  // WSL 下后端会转去唤起 Windows 侧浏览器（见 internal/remote/browser/external.go）。
   const openExternal = async () => {
     if (!url) { message.warning(t('browser.openExternalNoUrl')); return }
     try { await api('POST', '/browser/open-external', { url }) }

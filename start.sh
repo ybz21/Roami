@@ -171,6 +171,7 @@ build_backend() {
   version="$(git describe --tags --always --dirty 2>/dev/null || echo dev)"
   build_channel=release
   if [ "$DEV" = 1 ]; then build_channel=development; fi
+  mkdir -p backend || return 1
   go build -ldflags "-X main.version=${version} -X main.buildChannel=${build_channel}" -o backend/roami-web.next ./cmd/roami || {
     rm -f backend/roami-web.next
     return 1
@@ -188,7 +189,7 @@ if [ "$DEV" = 1 ]; then
   build_backend
 elif [ ! -x "$BIN" ]; then
   echo "✘ 未找到 $BIN —— 先构建：bash install.sh   或   bash start.sh --dev"; exit 1
-elif [ ! -x "$TERM_BIN" ] || { [ -d backend/api ] && [ "$(find backend cmd internal pkg plugins \( -name '*.go' -o -name '*.tmpl' -o -name '*.html' \) \( -newer "$BIN" -o -newer "$TERM_BIN" \) 2>/dev/null | head -1)" ]; }; then
+elif [ ! -x "$TERM_BIN" ] || { [ -d internal/api ] && [ "$(find cmd internal pkg plugins \( -name '*.go' -o -name '*.tmpl' -o -name '*.html' \) \( -newer "$BIN" -o -newer "$TERM_BIN" \) 2>/dev/null | head -1)" ]; }; then
   echo "==> 检测到后端源码变更，自动重新编译..."
   build_backend
 fi

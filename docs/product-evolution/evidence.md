@@ -160,13 +160,13 @@
 |---|---|---|---|
 | 会话与终端 | 05-27 并行任务原语 | 06 月 Go 重写；07 月子会话与稳定 ID；08 月懒恢复；09 月统一工作区；11 月持久后台创建／收尾 | [会话 CLI](../../internal/cli/)、[终端前端](../../frontend/src/components/terminal/)、[终端 UI](../../internal/terminal/ui/) |
 | 蜂群与长期团队 | 05-27 多 Agent；06-15 Web 蜂群 | 07 月进入项目；11 月统一 Main、长期成员、执行轮次、消息回执和暂停恢复 | [Swarm CLI](../../internal/cli/swarm/)、[Swarm 前端](../../frontend/src/components/swarm/) |
-| 文件、Git 与项目 | 06 月文件与上传下载；07-01 Monaco | 07 月 worktree、竞赛、项目主入口、Git 图；09 月任务工作区 | [项目前端](../../frontend/src/components/projects/)、[Worktree 后端](https://github.com/ybz21/Roami/tree/eb1f9df15270eea61992e77dfaef4ab54964b471/backend/worktree)、[Git API](../../backend/api/git.go) |
-| 浏览器与手机工具 | 06-16 Chrome 镜像；06-27 手机镜像 | 08 月 AVD 与多设备；10 月能力接入 ADB；11 月文件夹上传 | [浏览器后端](../../backend/browser/)、[手机后端](../../backend/phone/) |
+| 文件、Git 与项目 | 06 月文件与上传下载；07-01 Monaco | 07 月 worktree、竞赛、项目主入口、Git 图；09 月任务工作区 | [项目前端](../../frontend/src/components/projects/)、[Worktree 后端](https://github.com/ybz21/Roami/tree/eb1f9df15270eea61992e77dfaef4ab54964b471/backend/worktree)、[Git API](../../internal/api/git.go) |
+| 浏览器与手机工具 | 06-16 Chrome 镜像；06-27 手机镜像 | 08 月 AVD 与多设备；10 月能力接入 ADB；11 月文件夹上传 | [浏览器后端](../../internal/remote/browser/)、[手机后端](../../internal/remote/phone/) |
 | 移动客户端 | 06 月 PWA 与软键盘适配 | 08 月响应式；10 月 Android App、通知和小组件；后续持续完善二级页与恢复 | [Android](../../mobile/android/)、[手机部署](../deploy/mobile.md) |
 | 插件与主动工作 | 07-07 插件系统 | 07 月主机监控、Cron、飞书管家；09 月 Cron 结果、自检和 Keepalive | [插件目录](../../plugins/)、[插件开发](../design/plugin/README.md) |
 | 内置助手、任务与记忆 | 10-19 主智能体运行时 | 10 月任务／消息／记忆／产物工作台；11 月上下文检索、原生 Main 与可追溯执行 | [Agent 运行时](../../agent-runtime/src/roami_agent/)、[助手前端](../../frontend/src/components/agent/) |
 | 能力中心与模型 | 10-21 能力中心 | 10 月开放市场与本地模型代理；11 月模型源、聚合、路由、选模、用量和请求诊断 | [能力中心](../../frontend/src/components/capabilities/)、[模型网关](../../internal/modelgateway/)、[统一 CLI](../../cmd/roami/) |
-| 多机与传输 | 07-17 集群后端；07-20 P2P 后端 | 08 月多机前端与手机切换；09 月 P2P 优选与更多文件类型 | [集群后端](../../backend/cluster/)、[集群前端](../../frontend/src/components/cluster/) |
+| 多机与传输 | 07-17 集群后端；07-20 P2P 后端 | 08 月多机前端与手机切换；09 月 P2P 优选与更多文件类型 | [集群后端](../../internal/cluster/)、[集群前端](../../frontend/src/components/cluster/) |
 | 数据与可靠性 | 07 月稳定 ID；08-12 `meta.db` | 08 月内存护栏与懒恢复；09 月重启接回；11 月持久后台流程、回执和进程治理 | [统一 CLI 与存储](../../cmd/roami/)、[安装与恢复](../install/README.md) |
 | OKR 与 RSI | 10 月 RSI 实验；11-03 OKR 工作区 | 11 月项目文件、团队、回执与观测复盘连接；完整自动闭环仍在路线图 | [OKR 设计](../design/20261030-okr每日行动/)、[Agent 框架边界](../design/20261104-okr-studio-project-ownership/responsibility-boundary.md) |
 

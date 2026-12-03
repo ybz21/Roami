@@ -2,7 +2,7 @@
 //
 // offset 在这一层是**不透明游标**：只原样回传、只比大小（变小=文件被换过，重来）。
 // 后端 2026-08-30 把它从行号改成字节偏移，这里一行没动——行号逼着后端每次轮询
-// 从第 1 行重数一遍，一次请求就分配一整个文件（见 backend/api/transcript-read.go）。
+// 从第 1 行重数一遍，一次请求就分配一整个文件（见 internal/api/transcript-read.go）。
 // Claude 与 Codex 共用，只是 path 不同(transcript / codex-transcript)。
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react'
 import { api } from '../../api'

@@ -12,7 +12,7 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	"github.com/ybz21/Roami/backend/api"
+	"github.com/ybz21/Roami/internal/api"
 	"github.com/ybz21/Roami/internal/project"
 )
 

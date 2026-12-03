@@ -1,5 +1,5 @@
 // 搜索结果的公共类型。前后端同一套形状：后端 /search 直接返回这些字段
-// （见 backend/api/search.go 的 searchHit），本地条目在 rank.ts 里补成同一形状，
+// （见 internal/api/search.go 的 searchHit），本地条目在 rank.ts 里补成同一形状，
 // 面板拿到的就只有一种东西可渲染。
 // 已知类别。**这是开放集合**：后端加一个数据源（search_sources.go）就会多一种 kind，
 // 前端只要给它一枚图标和一个分组名即可，匹配、排序、打开都不用改。
