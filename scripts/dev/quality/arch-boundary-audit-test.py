@@ -144,21 +144,28 @@ from roami_agent import dispatch
             f"{AGENT}/app.py:2: roami_agent cannot import roami_publication",
         ])
 
-    def test_blocks_okr_references_in_shared_swarm_and_agent_ui(self):
-        self.write("frontend/src/components/files/file-okr.ts", "export const route = '/projects/p/okr'\n")
-        self.write("frontend/src/components/swarm/SwarmPanel.tsx", "const label = t('swarm.OkrRole')\n")
+    def test_blocks_okr_references_in_shared_swarm_and_agent_ui_including_real_css(self):
+        reason = "shared swarm/agent UI must not reference OKR identifiers, routes, error codes, classes or i18n keys"
+        self.write("frontend/src/components/files/file-okr.css", ".okr-file { color: red }\n")
         self.write("frontend/src/components/agent/chat/request.ts", "throw new Error('OKR_MESSAGE_CONTEXT_TOO_LARGE')\n")
-        self.write("frontend/src/components/agent/workspace/routes.ts", ".okr-chip { color: red }\n")
+        self.write("frontend/src/components/swarm/SwarmPanel.tsx", "const label = t('swarm.OkrRole')\n")
+        self.write("frontend/src/components/swarm/swarm.css", ".okr-main-chat { color: red }\n")
         result = self.audit()
         self.assertEqual(result.returncode, 1)
         self.assertEqual(
             result.stderr.splitlines(),
             [
-                "frontend/src/components/agent/chat/request.ts: shared swarm/agent UI must not reference OKR identifiers, routes, error codes, classes or i18n keys",
-                "frontend/src/components/agent/workspace/routes.ts: shared swarm/agent UI must not reference OKR identifiers, routes, error codes, classes or i18n keys",
-                "frontend/src/components/swarm/SwarmPanel.tsx: shared swarm/agent UI must not reference OKR identifiers, routes, error codes, classes or i18n keys",
+                f"frontend/src/components/agent/chat/request.ts: {reason}",
+                f"frontend/src/components/swarm/SwarmPanel.tsx: {reason}",
+                f"frontend/src/components/swarm/swarm.css: {reason}",
             ],
         )
+
+    def test_allows_out_of_scope_okr_css_and_neutral_shared_classes(self):
+        self.write("frontend/src/components/files/file-okr.css", ".okr-file { color: red }\n")
+        self.write("frontend/src/components/swarm/swarm.css", ".swarm-chat { color: red }\n")
+        result = self.audit()
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_blocks_generic_names_and_mixed_go_stems(self):
         retired_install_log = Path("scripts/install/lib") / "common.sh"

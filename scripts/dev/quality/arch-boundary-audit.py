@@ -16,6 +16,7 @@ SHARED_UI_ROOTS = (
 )
 OKR_TOKEN = re.compile(r"okr", re.IGNORECASE)
 SOURCE_EXTENSIONS = {
+    ".css",
     ".go",
     ".py",
     ".pyi",
