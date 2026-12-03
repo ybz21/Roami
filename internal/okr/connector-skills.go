@@ -56,7 +56,7 @@ func connectorMetric(c *Config, metricID string) (*SkillConnector, string) {
 }
 
 func validateConnectorSkills(c *Config) error {
-	if len(c.Connectors) > 32 {
+	if len(c.Connectors) > maxConnectorSkills {
 		return ErrInvalid
 	}
 	metrics := map[string]Metric{}
@@ -65,7 +65,7 @@ func validateConnectorSkills(c *Config) error {
 	}
 	ids, bound := map[string]bool{}, map[string]bool{}
 	for _, connector := range c.Connectors {
-		if !identifier.MatchString(connector.ID) || ids[strings.ToLower(connector.ID)] || metrics[connector.ID].ID != "" || strings.TrimSpace(connector.Name) == "" || utf8.RuneCountInString(connector.Name) > 80 || !identifier.MatchString(connector.Service) || strings.TrimSpace(connector.Identity) != connector.Identity || connector.Identity == "" || len(connector.Identity) > 512 || len(connector.Files) == 0 || len(connector.Files) > 32 || len(connector.Bindings) == 0 || len(connector.Bindings) > 64 || connector.PackageSHA256 != "" && !validDigest(connector.PackageSHA256) {
+		if !identifier.MatchString(connector.ID) || ids[strings.ToLower(connector.ID)] || strings.TrimSpace(connector.Name) == "" || utf8.RuneCountInString(connector.Name) > 80 || !identifier.MatchString(connector.Service) || strings.TrimSpace(connector.Identity) != connector.Identity || connector.Identity == "" || len(connector.Identity) > 512 || len(connector.Files) == 0 || len(connector.Files) > 32 || len(connector.Bindings) == 0 || len(connector.Bindings) > 64 || connector.PackageSHA256 != "" && !validDigest(connector.PackageSHA256) {
 			return ErrInvalid
 		}
 		if _, err := time.LoadLocation(connector.Timezone); err != nil || connector.Timezone == "" || connector.Timezone == "Local" {
@@ -80,11 +80,6 @@ func validateConnectorSkills(c *Config) error {
 			return ErrInvalid
 		}
 		if connector.Service == "github" {
-			for metricID := range metrics {
-				if strings.EqualFold(metricID, connector.ID) {
-					return ErrInvalid
-				}
-			}
 			if connector.Window != "snapshot" || connector.Timezone != "Asia/Shanghai" {
 				return ErrInvalid
 			}
@@ -142,7 +137,7 @@ func connectorPackage(root *os.Root, connector SkillConnector) (string, error) {
 			return "", err
 		}
 		total += len(body)
-		if total > 2<<20 || name == "SKILL.md" && (len(body) > maxMemory || !utf8.Valid(body) || !bytes.HasPrefix(body, []byte("---\n"))) {
+		if total > 2<<20 || name == "SKILL.md" && (len(body) > maxProjectGuidanceBytes || !utf8.Valid(body) || !bytes.HasPrefix(body, []byte("---\n"))) {
 			return "", ErrInvalid
 		}
 		digests[name] = hashText(body)

@@ -9,7 +9,6 @@ import (
 	"log"
 	"net/http"
 	"path/filepath"
-	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/ybz21/Roami/internal/okr"
@@ -18,6 +17,9 @@ import (
 )
 
 func OpenProjectOKR(dataDir string, projects *project.Store) *okr.Store {
+	if projects == nil {
+		return nil
+	}
 	paths, err := storage.ResolvePaths("", dataDir)
 	if err == nil {
 		var store *okr.Store
@@ -154,56 +156,6 @@ func (a *OKRHandler) ProjectOKROverview(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"data": visible})
 }
 
-func (a *OKRHandler) resolveOKRSwarm(ctx context.Context, projectID, key, conversationID string) (string, error) {
-	if key == "" {
-		return "", nil
-	}
-	if a.CLI == nil {
-		return "", okr.ErrInvalid
-	}
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	out, err := a.CLI.RunCtx(ctx, "swarm", "ls", "--json")
-	if err != nil {
-		return "", err
-	}
-	var response struct {
-		Data []struct {
-			ID                 string `json:"id"`
-			Name               string `json:"name"`
-			Archived           bool   `json:"archived"`
-			MainConversationID string `json:"mainConversationId"`
-			Target             struct {
-				Kind      string `json:"kind"`
-				ProjectID string `json:"projectId"`
-			} `json:"target"`
-		} `json:"data"`
-	}
-	if err := json.Unmarshal([]byte(out), &response); err != nil {
-		return "", err
-	}
-	resolved := ""
-	ambiguous := false
-	for _, s := range response.Data {
-		eligible := s.Target.Kind == "project" && s.Target.ProjectID == projectID && !s.Archived
-		eligible = eligible && (conversationID == "" || s.MainConversationID == conversationID)
-		if key == s.ID {
-			if eligible {
-				return s.ID, nil
-			}
-			return "", okr.ErrInvalid
-		}
-		if eligible && key == s.Name && s.ID != "" {
-			ambiguous = ambiguous || resolved != ""
-			resolved = s.ID
-		}
-	}
-	if resolved != "" && !ambiguous {
-		return resolved, nil
-	}
-	return "", okr.ErrInvalid
-}
-
 func (a *OKRHandler) ProjectOKRSave(c *gin.Context) {
 	projectID, ok := a.okrProject(c)
 	if !ok {
@@ -213,14 +165,8 @@ func (a *OKRHandler) ProjectOKRSave(c *gin.Context) {
 	if !decodeOKR(c, &config) {
 		return
 	}
-	swarmName, err := a.resolveOKRSwarm(c.Request.Context(), projectID, config.Swarm, "")
-	if err != nil {
-		okrError(c, err)
-		return
-	}
-	config.Swarm = swarmName
 	w, err := a.ProjectOKR.SaveValidated(projectID, config, func(effective *okr.Config) error {
-		return a.validateOKRRoleBindings(c.Request.Context(), projectID, effective)
+		return a.validateOKRTeamBinding(c.Request.Context(), projectID, "", effective)
 	})
 	if err != nil {
 		okrError(c, err)
@@ -338,7 +284,7 @@ func (a *OKRHandler) ProjectOKREvidence(c *gin.Context) {
 }
 
 func (a *OKRHandler) ProjectOKRCollector(ctx context.Context) {
-	if a.ProjectOKR == nil {
+	if a.ProjectOKR == nil || a.Projects == nil {
 		return
 	}
 	a.ProjectOKR.RunCollector(ctx, a.GitHub, func(projectID string) bool {
@@ -361,12 +307,7 @@ func (a *OKRHandler) ProjectOKRSync(c *gin.Context) {
 	}
 	// Validate the stable managed swarm reference before confirming edited definitions.
 	w, err := a.ProjectOKR.SyncValidated(projectID, body.Revision, func(config *okr.Config) error {
-		swarm, err := a.resolveOKRSwarm(c.Request.Context(), projectID, config.Swarm, body.ConversationID)
-		if err != nil {
-			return err
-		}
-		config.Swarm = swarm
-		return a.validateOKRRoleBindings(c.Request.Context(), projectID, config)
+		return a.validateOKRTeamBinding(c.Request.Context(), projectID, body.ConversationID, config)
 	})
 	if err != nil {
 		okrError(c, err)
@@ -388,34 +329,46 @@ func (a *OKRHandler) ProjectOKRMemory(c *gin.Context) {
 		Mode           string           `json:"mode,omitempty"`
 		Edits          []okr.MemoryEdit `json:"edits,omitempty"`
 	}
-	decoder := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, 1<<20))
+	raw, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, 1<<20))
+	if err != nil || !validMemoryJSONUnicode(raw) {
+		okrError(c, okr.ErrInvalid)
+		return
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	if decoder.Decode(&body) != nil || decoder.Decode(new(any)) != io.EOF {
 		okrError(c, okr.ErrInvalid)
 		return
 	}
 	var w *okr.Workspace
-	var err error
+	var revision []int64
+	if body.Revision != nil {
+		if *body.Revision < 0 {
+			okrError(c, okr.ErrInvalid)
+			return
+		}
+		revision = []int64{*body.Revision}
+	}
 	switch body.Mode {
 	case "", "replace":
 		if body.OperationKey != nil || body.Content == nil || body.Edits != nil {
 			err = okr.ErrInvalid
 		} else {
-			w, err = a.ProjectOKR.WriteMemory(projectID, *body.Content, body.ExpectedSha256)
+			w, err = a.ProjectOKR.WriteMemory(projectID, *body.Content, body.ExpectedSha256, revision...)
 		}
 	case "append":
 		if body.Content == nil || body.Edits != nil {
 			err = okr.ErrInvalid
 		} else if body.OperationKey != nil {
-			w, err = a.ProjectOKR.AppendMemoryOnce(projectID, *body.OperationKey, *body.Content, body.ExpectedSha256)
+			w, err = a.ProjectOKR.AppendMemoryOnce(projectID, *body.OperationKey, *body.Content, body.ExpectedSha256, revision...)
 		} else {
-			w, err = a.ProjectOKR.AppendMemory(projectID, *body.Content, body.ExpectedSha256)
+			w, err = a.ProjectOKR.AppendMemory(projectID, *body.Content, body.ExpectedSha256, revision...)
 		}
 	case "edit":
 		if body.OperationKey == nil || body.Content != nil || body.Edits == nil {
 			err = okr.ErrInvalid
 		} else {
-			w, err = a.ProjectOKR.EditMemoryOnce(projectID, *body.OperationKey, body.ExpectedSha256, body.Edits)
+			w, err = a.ProjectOKR.EditMemoryOnce(projectID, *body.OperationKey, body.ExpectedSha256, body.Edits, revision...)
 		}
 	default:
 		err = okr.ErrInvalid

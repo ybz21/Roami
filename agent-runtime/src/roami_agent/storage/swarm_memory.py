@@ -5,6 +5,7 @@ import json
 
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import now_ms
+from roami_agent.protocol.swarm_memory import MEMORY_LIMIT_BYTES
 from roami_agent.storage.database import row
 from roami_agent.storage.swarm_repository import changed, group
 from roami_agent.storage.swarm_scopes import require_scope
@@ -44,11 +45,13 @@ async def read_memory(swarms, owner, sid):
 
 async def write_memory(swarms, owner, sid, spec):
     content = spec.get("content")
-    if (
-        not isinstance(content, str)
-        or len(content.encode()) > 64000
-        or not isinstance(spec.get("expectedSha256"), str)
-    ):
+    if not isinstance(content, str) or not isinstance(spec.get("expectedSha256"), str):
+        raise DomainError("INVALID_SWARM_MEMORY")
+    try:
+        size = len(content.encode())
+    except UnicodeError:
+        raise DomainError("INVALID_SWARM_MEMORY") from None
+    if size > MEMORY_LIMIT_BYTES:
         raise DomainError("INVALID_SWARM_MEMORY")
     value = await swarms.db.call(lambda db: group(db, owner, sid))
     if value["archived"]:

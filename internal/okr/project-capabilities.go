@@ -1,6 +1,7 @@
 package okr
 
 import (
+	"bytes"
 	"errors"
 	"io/fs"
 	"os"
@@ -74,7 +75,7 @@ func (s *Store) seedProjectWorkspaceLayout(projectID string) error {
 }
 
 func seedProjectCapabilities(root *os.Root) error {
-	const prefix = "okr-development/assets/.roami/okr/"
+	const prefix = projectTemplate
 	return fs.WalkDir(okrtemplate.Files, strings.TrimSuffix(prefix, "/"), func(name string, item fs.DirEntry, err error) error {
 		if err != nil || item.IsDir() {
 			return err
@@ -91,27 +92,70 @@ func seedProjectCapabilities(root *os.Root) error {
 	})
 }
 
-func projectSkills(root *os.Root, main projectMainDefinition) ([]ProjectSkill, error) {
-	if main.SchemaVersion != 1 || main.Role != "main" || main.InstructionsFile != "" && main.InstructionsFile != "main.md" || len(main.Skills) > 16 {
+const maxProjectGuidanceBytes = 64 << 10
+const maxProjectSkills = 16
+const maxConnectorSkills = 32
+const projectTemplate = "okr-development/assets/.roami/okr/"
+
+func projectGuidanceSkills(root *os.Root, connectors []SkillConnector, seedMissing bool) ([]ProjectSkill, error) {
+	read := func(name string) ([]byte, error) {
+		body, err := readFile(root, name, maxProjectGuidanceBytes)
+		if seedMissing && errors.Is(err, fs.ErrNotExist) {
+			return okrtemplate.Files.ReadFile(projectTemplate + name)
+		}
+		return body, err
+	}
+	var main projectMainDefinition
+	body, err := read("agents/main.json")
+	if err != nil {
+		return nil, err
+	}
+	if err := decodeProjectJSON(body, "agents/main.json", &main); err != nil {
+		return nil, err
+	}
+	if main.SchemaVersion != 1 || main.Role != "main" || main.InstructionsFile != "" && main.InstructionsFile != "main.md" || len(main.Skills) > maxProjectSkills || len(connectors) > maxConnectorSkills {
 		return nil, ErrInvalid
 	}
-	result := make([]ProjectSkill, 0, len(main.Skills))
+	result := make([]ProjectSkill, 0, len(main.Skills)+len(connectors))
 	seen, total := map[string]bool{}, 0
+	add := func(id, name string, body []byte) error {
+		key := strings.ToLower(id)
+		total += len(body)
+		if seen[key] || len(body) == 0 || !utf8.Valid(body) || total > maxProjectGuidanceBytes {
+			return ErrInvalid
+		}
+		seen[key] = true
+		result = append(result, ProjectSkill{id, name, string(body), hashText(body)})
+		return nil
+	}
 	for _, name := range main.Skills {
 		parts := strings.Split(name, "/")
-		if len(parts) != 3 || parts[0] != "skills" || !identifier.MatchString(parts[1]) || parts[2] != "SKILL.md" || seen[name] {
+		if len(parts) != 3 || parts[0] != "skills" || !identifier.MatchString(parts[1]) || parts[2] != "SKILL.md" {
 			return nil, ErrInvalid
 		}
-		body, err := readFile(root, name, maxMemory)
+		body, err := read(name)
 		if err != nil {
 			return nil, err
 		}
-		total += len(body)
-		if len(body) == 0 || !utf8.Valid(body) || total > maxMemory {
+		if err := add(parts[1], name, body); err != nil {
+			return nil, err
+		}
+	}
+	for _, connector := range connectors {
+		if !identifier.MatchString(connector.ID) {
 			return nil, ErrInvalid
 		}
-		seen[name] = true
-		result = append(result, ProjectSkill{parts[1], name, string(body), hashText(body)})
+		name := path.Join("connectors", connector.ID, "SKILL.md")
+		body, err := readFile(root, name, maxProjectGuidanceBytes)
+		if err != nil {
+			return nil, err
+		}
+		if !bytes.HasPrefix(body, []byte("---\n")) {
+			return nil, ErrInvalid
+		}
+		if err := add("connector-"+connector.ID, name, body); err != nil {
+			return nil, err
+		}
 	}
 	return result, nil
 }

@@ -9,6 +9,7 @@ from pydantic import Field, StrictBool
 
 from roami_agent.protocol.http import Payload
 from roami_agent.protocol.serialization import encoded
+from roami_agent.protocol.swarm_memory import MEMORY_LIMIT_BYTES
 from roami_agent.server.swarm_socket_auth import SwarmSocketAuth
 
 Owner = Annotated[str, Header(alias="X-Roami-Owner", min_length=1, max_length=200)]
@@ -37,7 +38,7 @@ class DeliverableSpec(Payload):
 
 
 class MemorySwarm(Payload):
-    content: str = Field(max_length=64000)
+    content: str = Field(max_length=MEMORY_LIMIT_BYTES)
     expectedSha256: str = Field(pattern=r"^[a-f0-9]{64}$")
 
 

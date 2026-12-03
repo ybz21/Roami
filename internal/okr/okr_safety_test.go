@@ -289,6 +289,27 @@ func TestFailedFirstSaveLeavesNoOKRBundle(t *testing.T) {
 	}
 }
 
+func TestSaveRechecksRevisionAfterExternalValidation(t *testing.T) {
+	s, _ := fileStore(t)
+	w, err := s.Save("project", testConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := w.Config
+	config.Objective = "Save with team validation"
+	_, err = s.SaveValidated("project", config, func(*Config) error {
+		_, err := s.Review("project", w.Revision, "Review while team is queried", "")
+		return err
+	})
+	if !errors.Is(err, ErrConflict) {
+		t.Fatal(err)
+	}
+	current, err := s.Get("project")
+	if err != nil || current.Objective != w.Objective || len(current.Reviews) != 1 {
+		t.Fatal(current, err)
+	}
+}
+
 func TestReviewEvidenceDoesNotPushConfirmedSnapshotPastSizeLimit(t *testing.T) {
 	s, dir := fileStore(t)
 	w, err := s.Save("project", testConfig())

@@ -5,9 +5,32 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"unicode/utf8"
 )
 
 const pendingMemoryWrite = "memory/operations/pending.json"
+
+func validMemoryInput(content string) bool {
+	return len(content) <= maxMemory && utf8.ValidString(content)
+}
+
+// An admitted receipt can reconcile independently of later configuration revisions.
+func checkMemoryRevision(root *os.Root, revision []int64) error {
+	if len(revision) == 0 {
+		return nil
+	}
+	if len(revision) != 1 || revision[0] < 0 {
+		return ErrInvalid
+	}
+	snapshot, err := loadSnapshot(root)
+	if err != nil {
+		return err
+	}
+	if snapshot.Workspace.Revision != revision[0] {
+		return ErrConflict
+	}
+	return nil
+}
 
 type memoryWrite struct {
 	Key            string `json:"key"`
@@ -68,7 +91,7 @@ func (s *Store) applyMemoryOperation(root *os.Root, projectID string, op *projec
 		if hashText(current) != previousSHA256 {
 			return nil, s.expireOperation(projectID, op)
 		}
-		if len(result) > maxMemory || hashText(result) != resultSHA256 {
+		if len(result) > maxMemory || !utf8.Valid(result) || hashText(result) != resultSHA256 {
 			return nil, ErrOperationReconcile
 		}
 		if !bytes.Equal(current, result) {

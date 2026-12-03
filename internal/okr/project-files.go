@@ -14,6 +14,7 @@ import (
 	"path"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/ybz21/Roami/internal/filelock"
 	"github.com/ybz21/Roami/internal/id"
@@ -256,6 +257,9 @@ func decodeFile(root *os.Root, name string, target any) error {
 }
 
 func decodeProjectJSON(b []byte, name string, target any) error {
+	if !utf8.Valid(b) {
+		return ErrInvalid
+	}
 	d := json.NewDecoder(bytes.NewReader(b))
 	d.DisallowUnknownFields()
 	if err := d.Decode(target); err != nil {
@@ -491,14 +495,7 @@ func workingConfig(root *os.Root, snapshot *confirmedSnapshot) (Config, error) {
 	if err := validate(&c); err != nil {
 		return c, err
 	}
-	var main projectMainDefinition
-	if err := decodeFile(root, "agents/main.json", &main); err != nil {
-		return c, err
-	}
-	if main.SchemaVersion != 1 || main.Role != "main" {
-		return c, ErrInvalid
-	}
-	if _, err := projectSkills(root, main); err != nil {
+	if _, err := projectGuidanceSkills(root, c.Connectors, false); err != nil {
 		return c, err
 	}
 	var swarm struct {
@@ -564,7 +561,7 @@ func (s *Store) decorate(root *os.Root, w *Workspace) error {
 
 func (s *Store) decorateConfirmed(root *os.Root, w *Workspace, snapshot *confirmedSnapshot) error {
 	metadata := &ProjectFiles{OperationReceiptsSupported: true, MemoryEditsSupported: true, ConnectorBatchProtocol: connectorBatchProtocol, ConnectorSkillBatches: true, TeamRoleBindings: true, Root: bundleRoot, SchemaVersion: 1, Revision: w.Revision, MainInstructionsFile: "agents/main.md", TeamMemoryFile: "memory/team.md"}
-	workflow, err := readFile(root, "AGENTS.md", maxMemory)
+	workflow, err := readTextFile(root, "AGENTS.md", maxProjectGuidanceBytes)
 	if err != nil {
 		return err
 	}
@@ -572,8 +569,9 @@ func (s *Store) decorateConfirmed(root *os.Root, w *Workspace, snapshot *confirm
 	for _, item := range []struct {
 		name   string
 		target *string
-	}{{metadata.MainInstructionsFile, &metadata.MainInstructions}, {metadata.TeamMemoryFile, &metadata.TeamMemory}} {
-		b, err := readFile(root, item.name, maxMemory)
+		limit  int64
+	}{{metadata.MainInstructionsFile, &metadata.MainInstructions, maxProjectGuidanceBytes}, {metadata.TeamMemoryFile, &metadata.TeamMemory, maxMemory}} {
+		b, err := readTextFile(root, item.name, item.limit)
 		if err != nil {
 			return err
 		}
@@ -610,23 +608,20 @@ func (s *Store) decorateConfirmed(root *os.Root, w *Workspace, snapshot *confirm
 		}
 	}
 	w.ProjectFiles = metadata
-	var main projectMainDefinition
-	if err := decodeFile(root, "agents/main.json", &main); err == nil {
-		metadata.Skills, err = projectSkills(root, main)
-		if err != nil {
-			metadata.PendingChanges = true
-		}
-	}
-	for _, connector := range w.Connectors {
-		name := path.Join("connectors", connector.ID, "SKILL.md")
-		body, err := readFile(root, name, maxMemory)
-		if err != nil {
-			metadata.PendingChanges = true
-			continue
-		}
-		metadata.Skills = append(metadata.Skills, ProjectSkill{"connector-" + connector.ID, name, string(body), hashText(body)})
+	metadata.Skills, err = projectGuidanceSkills(root, w.Connectors, false)
+	if err != nil {
+		metadata.PendingChanges = true
+		metadata.Skills = []ProjectSkill{}
 	}
 	return nil
+}
+
+func readTextFile(root *os.Root, name string, limit int64) ([]byte, error) {
+	body, err := readFile(root, name, limit)
+	if err == nil && !utf8.Valid(body) {
+		return nil, ErrInvalid
+	}
+	return body, err
 }
 
 type connectorDefinition struct {
@@ -832,7 +827,7 @@ func (s *Store) SyncValidated(projectID string, revision int64, validateConfig f
 	if s.projects == nil {
 		return nil, ErrInvalid
 	}
-	return s.mutateFiles(projectID, revision, true, func(w *Workspace) error {
+	return s.mutateValidatedConfig(projectID, revision, func(w *Workspace) error {
 		root, err := s.openBundle(projectID)
 		if err != nil {
 			return err
@@ -848,25 +843,20 @@ func (s *Store) SyncValidated(projectID string, revision int64, validateConfig f
 		}
 		config.Revision = revision
 		applyConfig(w, config)
-		if validateConfig != nil {
-			if err := validateConfig(&w.Config); err != nil {
-				return err
-			}
-		}
 		return validate(&w.Config)
-	}, true)
+	}, validateConfig)
 }
 
-func (s *Store) WriteMemory(projectID, content, expectedSha256 string) (*Workspace, error) {
-	return s.updateMemory(projectID, content, expectedSha256, false)
+func (s *Store) WriteMemory(projectID, content, expectedSha256 string, revision ...int64) (*Workspace, error) {
+	return s.updateMemory(projectID, content, expectedSha256, false, revision)
 }
 
-func (s *Store) AppendMemory(projectID, content, expectedSha256 string) (*Workspace, error) {
-	return s.updateMemory(projectID, content, expectedSha256, true)
+func (s *Store) AppendMemory(projectID, content, expectedSha256 string, revision ...int64) (*Workspace, error) {
+	return s.updateMemory(projectID, content, expectedSha256, true, revision)
 }
 
-func (s *Store) updateMemory(projectID, content, expectedSha256 string, appendContent bool) (*Workspace, error) {
-	if s.projects == nil || len(content) > maxMemory || len(expectedSha256) != 64 {
+func (s *Store) updateMemory(projectID, content, expectedSha256 string, appendContent bool, revision []int64) (*Workspace, error) {
+	if s.projects == nil || !validMemoryInput(content) || !validDigest(expectedSha256) {
 		return nil, ErrInvalid
 	}
 	root, close, err := s.operationRoot(projectID)
@@ -874,7 +864,10 @@ func (s *Store) updateMemory(projectID, content, expectedSha256 string, appendCo
 		return nil, err
 	}
 	defer close()
-	current, err := readFile(root, "memory/team.md", maxMemory)
+	if err := checkMemoryRevision(root, revision); err != nil {
+		return nil, err
+	}
+	current, err := readTextFile(root, "memory/team.md", maxMemory)
 	if err != nil {
 		return nil, err
 	}

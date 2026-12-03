@@ -299,6 +299,43 @@ async def test_reopening_and_concurrent_windows_share_one_project_main(project_r
     assert await store.call(lambda db: db.execute("SELECT count(*) FROM turns").fetchone()[0]) == 0
 
 
+@pytest.mark.parametrize("legacy", [False, True])
+async def test_existing_project_main_opens_with_archived_team(project_runtime, store, legacy):
+    runtime, calls, state = project_runtime
+    first = await create_goal(runtime)
+    assert first.status_code == 201
+    cid = first.json()["data"]["id"]
+    team = await legacy_team(runtime, {"id": cid}, "registered")
+
+    def archive(db):
+        db.execute("UPDATE swarm_groups SET archived=1 WHERE id=?", (team["id"],))
+        if legacy:
+            db.execute("DELETE FROM project_mains WHERE conversation_id=?", (cid,))
+
+    await store.call(archive, write=True)
+    state["workspace"] = {"swarm": team["id"]}
+    calls.clear()
+    for key in ("goal", "after-archive"):
+        reopened = await create_goal(runtime, key=key)
+        assert reopened.status_code == 201, reopened.text
+        assert reopened.json()["data"]["id"] == cid
+    assert all(argv[1:3] == ["project", "show"] for argv, _ in calls)
+
+
+async def test_archived_team_cannot_supply_a_new_project_main(project_runtime, store):
+    runtime, _, state = project_runtime
+    leader = await runtime.conversations.create("alice", "Unbound leader")
+    team = await legacy_team(runtime, leader, "registered")
+    await store.call(
+        lambda db: db.execute("UPDATE swarm_groups SET archived=1 WHERE id=?", (team["id"],)),
+        write=True,
+    )
+    state["workspace"] = {"swarm": team["id"]}
+    result = await create_goal(runtime)
+    assert result.status_code == 409, result.text
+    assert "PROJECT_OKR_TEAM_UNAVAILABLE" in result.text
+
+
 async def test_project_main_isolated_from_home_other_projects_and_other_owners(project_runtime):
     runtime, _, _ = project_runtime
     first = (await create_goal(runtime)).json()["data"]["id"]
