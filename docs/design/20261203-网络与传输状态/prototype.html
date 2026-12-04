@@ -203,6 +203,52 @@
     .stun-add input,.param input[type=number],.search{min-height:var(--tap)}
     .nav-item{min-height:var(--tap)}
   }
+
+  /* 打洞原理（原型原生 HTML/CSS 版） */
+  .tt-p2p-principle { max-width:640px; margin-top:var(--sp-5); padding-top:var(--sp-4); border-top:1px solid var(--border-subtle); }
+  .tt-p2p-principle summary { display:flex; align-items:center; gap:var(--sp-2); min-height:var(--tap); cursor:pointer; list-style:none; color:var(--text-bright); font-size:var(--fs-sm); font-weight:600; }
+  .tt-p2p-principle summary::-webkit-details-marker { display:none; }
+  .tt-p2p-principle summary:focus-visible { outline:2px solid var(--accent); outline-offset:2px; border-radius:var(--r-xs); }
+  .tt-p2p-principle summary .chev { flex:0 0 auto; color:var(--text-dim); transition:transform .15s ease; }
+  .tt-p2p-principle[open] summary .chev { transform:rotate(180deg); }
+  .tt-p2p-principle-title { color:var(--text-bright); }
+  .tt-p2p-principle-hint { margin-left:auto; color:var(--text-dimmer); font-size:var(--fs-micro); font-weight:400; }
+  .tt-p2p-principle-body { display:flex; flex-direction:column; gap:var(--sp-4); padding-top:var(--sp-3); }
+  .tt-p2p-steps { display:flex; flex-direction:column; gap:var(--sp-4); list-style:none; margin:0; padding:0; }
+  .tt-p2p-step { display:grid; grid-template-columns:var(--sp-5) minmax(0,1fr); gap:var(--sp-2); }
+  .tt-p2p-step-n { display:inline-flex; align-items:center; justify-content:center; width:var(--sp-5); height:var(--sp-5); border:1px solid var(--accent-border); border-radius:var(--r-pill); background:var(--accent-soft); color:var(--accent); font-size:var(--fs-micro); font-weight:600; }
+  .tt-p2p-step-body { display:flex; flex-direction:column; gap:var(--sp-2); min-width:0; }
+  .tt-p2p-step-body h4 { margin:0; color:var(--text-bright); font-size:var(--fs-sm); font-weight:600; }
+  .tt-p2p-step-body p { margin:0; color:var(--text-dim); font-size:var(--fs-meta); line-height:1.6; }
+  .tt-p2p-flow { display:flex; align-items:center; flex-wrap:wrap; }
+  .tt-p2p-node { display:inline-flex; align-items:center; justify-content:center; min-height:calc(var(--sp-5) + var(--sp-1)); padding:0 var(--sp-2); border:1px solid var(--border); border-radius:var(--r-xs); background:var(--bg-container); color:var(--text-bright); font-size:var(--fs-meta); white-space:nowrap; }
+  .tt-p2p-node.acc { border-color:var(--accent-border); background:var(--accent-soft); color:var(--accent); }
+  .tt-p2p-arrow { position:relative; flex:0 0 auto; width:var(--sp-5); height:1px; background:var(--accent-border); }
+  .tt-p2p-arrow::after { content:""; position:absolute; top:-3px; right:0; border-top:3px solid transparent; border-bottom:3px solid transparent; border-left:6px solid var(--accent-border); }
+  .tt-p2p-chips { display:flex; flex-wrap:wrap; gap:var(--sp-2); }
+  .tt-p2p-chips code { padding:1px var(--sp-2); border:1px solid var(--border-subtle); border-radius:var(--r-xs); background:var(--bg-elevated); color:var(--text-bright); font-family:var(--mono); font-size:var(--fs-micro); }
+  .tt-p2p-pipe { display:flex; align-items:center; flex-wrap:nowrap; min-width:0; }
+  .tt-p2p-wall { flex:0 0 auto; width:var(--sp-1); height:var(--tap); border-radius:var(--r-xs); background:linear-gradient(to bottom, var(--border) 0 10px, transparent 10px 34px, var(--border) 34px); }
+  .tt-p2p-pipe-run { position:relative; flex:1; min-width:calc(var(--sp-5) * 3); height:calc(var(--sp-5) + var(--sp-1)); margin:0 calc(-1 * var(--sp-1)); display:flex; align-items:center; justify-content:center; }
+  .tt-p2p-pipe-run::before { content:""; position:absolute; left:0; right:0; top:50%; height:var(--sp-2); margin-top:calc(-1 * var(--sp-1)); border-radius:var(--r-pill); background:var(--ok); }
+  .tt-p2p-pipe-run > span { position:relative; padding:0 var(--sp-2); background:var(--bg-base); color:var(--ok); font-size:var(--fs-micro); white-space:nowrap; }
+  .tt-p2p-relay { padding-top:var(--sp-1); border-top:1px dashed var(--warn-border); color:var(--warn); font-size:var(--fs-micro); line-height:1.6; }
+  .tt-p2p-bandwidth { display:flex; flex-direction:column; gap:var(--sp-2); padding:var(--sp-3); border:1px solid var(--border-subtle); border-radius:var(--r-sm); background:var(--bg-container); }
+  .tt-p2p-bandwidth h4 { margin:0; color:var(--text-bright); font-size:var(--fs-sm); font-weight:600; }
+  .tt-p2p-bandwidth p { margin:0; color:var(--text-dim); font-size:var(--fs-meta); line-height:1.6; }
+  .tt-p2p-bar { position:relative; display:flex; align-items:center; min-height:calc(var(--sp-5) + var(--sp-1)); padding:0 var(--sp-2); border-radius:var(--r-xs); font-size:var(--fs-micro); }
+  .tt-p2p-bar::before { content:""; position:absolute; left:0; right:0; top:50%; height:var(--sp-1); margin-top:calc(-1 * var(--sp-1) / 2); border-radius:var(--r-pill); }
+  .tt-p2p-bar > span { position:relative; padding:0 var(--sp-1); background:var(--bg-container); }
+  .tt-p2p-bar.direct { color:var(--ok); }
+  .tt-p2p-bar.direct::before { background:var(--ok); }
+  .tt-p2p-bar.relay { color:var(--warn); }
+  .tt-p2p-bar.relay::before { background:repeating-linear-gradient(90deg, var(--warn) 0 6px, transparent 6px 10px); }
+  html[data-full="1"] .app { height:auto; min-height:0; }
+  html[data-full="1"] .settings-body { overflow:visible; }
+  html[data-full="1"] .app[data-view="phone"] { height:auto; }
+  .app[data-view="phone"] .tt-p2p-principle { max-width:none; }
+  .app[data-view="phone"] .tt-p2p-principle-hint { display:none; }
+
 </style>
 </head>
 <body>
@@ -387,6 +433,69 @@
                 <span class="help">部分运营商对跨网 P2P UDP 大流量限速，直连反比 frp 中转慢。若直连平均速率连续几秒低于此值，自动回退中转（同网直连不受影响）。0 = 不回退。</span>
               </div>
             </div>
+
+          <details class="tt-p2p-principle" open>
+            <summary>
+              <span class="tt-p2p-principle-title">打洞原理</span>
+              <span class="tt-p2p-principle-hint">STUN 不传数据；带宽看路径</span>
+              <svg class="chev" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            </summary>
+            <div class="tt-p2p-principle-body">
+              <ol class="tt-p2p-steps">
+                <li class="tt-p2p-step">
+                  <span class="tt-p2p-step-n" aria-hidden="true">1</span>
+                  <div class="tt-p2p-step-body">
+                    <h4>问 STUN：我在外面是谁？</h4>
+                    <div class="tt-p2p-flow">
+                      <span class="tt-p2p-node">浏览器 A</span>
+                      <span class="tt-p2p-arrow" aria-hidden="true"></span>
+                      <span class="tt-p2p-node acc">STUN</span>
+                      <span class="tt-p2p-arrow" aria-hidden="true"></span>
+                      <span class="tt-p2p-node">节点 B</span>
+                    </div>
+                    <div class="tt-p2p-chips"><code>1.2.3.4:6000</code><code>5.6.7.8:8000</code></div>
+                    <p>双方各自向 STUN 查询公网映射；STUN 只回答地址，不转发业务数据。</p>
+                  </div>
+                </li>
+                <li class="tt-p2p-step">
+                  <span class="tt-p2p-step-n" aria-hidden="true">2</span>
+                  <div class="tt-p2p-step-body">
+                    <h4>换地址：交换两张门牌号</h4>
+                    <div class="tt-p2p-flow">
+                      <span class="tt-p2p-node">浏览器 A</span>
+                      <span class="tt-p2p-arrow" aria-hidden="true"></span>
+                      <span class="tt-p2p-node acc">信令</span>
+                      <span class="tt-p2p-arrow" aria-hidden="true"></span>
+                      <span class="tt-p2p-node">节点 B</span>
+                    </div>
+                    <div class="tt-p2p-chips"><code>B′ 5.6.7.8:8000</code><code>A′ 1.2.3.4:6000</code></div>
+                    <p>信令把双方的公网地址互换；这一步只传几 KB 的控制消息。</p>
+                  </div>
+                </li>
+                <li class="tt-p2p-step">
+                  <span class="tt-p2p-step-n" aria-hidden="true">3</span>
+                  <div class="tt-p2p-step-body">
+                    <h4>同时发包：NAT 放行 → 直连</h4>
+                    <div class="tt-p2p-pipe">
+                      <span class="tt-p2p-node">浏览器 A</span>
+                      <span class="tt-p2p-wall" aria-hidden="true"></span>
+                      <span class="tt-p2p-pipe-run"><span>UDP 直连</span></span>
+                      <span class="tt-p2p-wall" aria-hidden="true"></span>
+                      <span class="tt-p2p-node">节点 B</span>
+                    </div>
+                    <div class="tt-p2p-relay">打洞失败才走 frp / TURN；带宽受中转限制</div>
+                    <p>双方同时向对端公网地址发包，NAT 因出站包建立反向放行规则；ICE 选中候选对后走 UDP 直连。</p>
+                  </div>
+                </li>
+              </ol>
+              <div class="tt-p2p-bandwidth">
+                <h4>带宽由路径决定</h4>
+                <div class="tt-p2p-bar direct"><span>直连 ≈ min(接入网、NAT/路由器、路径容量)</span></div>
+                <div class="tt-p2p-bar relay"><span>中转 ≈ min(直连路径、中转带宽、中转 CPU)</span></div>
+                <p>打洞成功 ≠ 一定更快：运营商限速 UDP 时，直连可能比中转慢。</p>
+              </div>
+            </div>
+          </details>
           </div>
         </div>
       </div>
@@ -707,6 +816,7 @@
     scenarioKey = params.get('scenario');
     els.scenario.value = scenarioKey;
   }
+  if (params.get('full') === '1') document.documentElement.dataset.full = '1';
   if (params.get('theme') === 'light') {
     document.documentElement.dataset.theme = 'light';
     els.themeBtn.textContent = '深色主题';

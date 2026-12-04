@@ -353,6 +353,7 @@ function StunServers({ on, serverStun, currentUrl }: {
       <tr><td><code>frontend/src/components/settings/stun-settings.tsx</code></td><td>新增状态列/当前行/stale 提示；探测与优选逻辑不变。</td><td>中。表格列宽与手机堆叠要验收。</td></tr>
       <tr><td><code>frontend/src/i18n/locales/{zh-CN,en-US}/settings.ts</code></td><td>新增面板与状态文案。</td><td>低。</td></tr>
       <tr><td><code>frontend/src/components/settings/*.test.tsx</code></td><td>新增/扩展组件测试。</td><td>低。</td></tr>
+      <tr><td><code>frontend/src/components/settings/p2p-principle.tsx</code><br><code>frontend/src/components/settings/p2p-principle.css</code></td><td><b>已实现</b>：设置页底部「打洞原理」折叠块；原生 HTML/CSS，不贴图片；文案走 i18n，颜色走令牌，手机档自然回流。</td><td>低。纯展示，不参与 P2P 逻辑。</td></tr>
       <tr><td><code>internal/remote/p2p/speedtest.go</code>（M2）</td><td>新增 <code>serveSpeedtest</code>；<code>manager.go</code> 的 op 分派加一支。</td><td>中。必须限大小/限频/不读盘；只在已鉴权信令上可用。</td></tr>
       <tr><td><code>frontend/src/p2p/transport.ts</code>（M2）</td><td>新增 <code>connectSpeedtest</code>，复用 file 类骨架；结果缓存。</td><td>中。测速期间不要挤占 control/media；结果要带时间戳。</td></tr>
     </tbody>
@@ -367,7 +368,7 @@ function StunServers({ on, serverStun, currentUrl }: {
     <li><b>表格当前行可能「已删除」</b>：连接保持期间配置可变。用 stale 提示而不是偷偷改表格，用户才知道改动何时生效。</li>
   </ul>
 
-  <footer>技术设计 · 2026-12-03 · 设计稿，未实现。实现时以 <a href="../p2p/stun-servers.md">STUN 列表</a> 与 <a href="../p2p/general-transport-plan.md">通用传输</a> 的既有口径为准。</footer>
+  <footer>技术设计 · 2026-12-03 · 当前链路面板为设计稿；打洞原理折叠块已实现。实现时以 <a href="../p2p/stun-servers.md">STUN 列表</a> 与 <a href="../p2p/general-transport-plan.md">通用传输</a> 的既有口径为准。</footer>
 </main>
 </body>
 </html>

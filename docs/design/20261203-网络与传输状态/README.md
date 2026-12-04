@@ -7,7 +7,7 @@
 - [交互原型（prototype.html）](prototype.html) — 可切换直连/局域网/中转/连接中/关闭、桌面/手机与深浅主题
 - [技术设计（tech.html）](tech.html) — `getStats()` 取 STUN 来源、`LinkStatus` 字段、后端改动边界与测试
 
-状态：设计稿，未实现。关联既有设计：
+状态：当前链路面板为设计稿；设置页底部的「打洞原理」折叠块已实现（原生 HTML/CSS）。关联既有设计：
 [STUN 列表怎么挑的](../p2p/stun-servers.md)、
 [通用传输与左边栏状态](../p2p/general-transport-plan.md)、
 [P2P 直连技术拆解](../p2p/p2p-direct-transfer-tech.md)、
