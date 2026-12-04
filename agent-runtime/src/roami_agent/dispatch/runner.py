@@ -19,7 +19,7 @@ from roami_agent.protocol.identity import identity, now_ms
 from roami_agent.protocol.serialization import encoded
 from roami_agent.storage.database import row, rows
 from roami_agent.storage.swarm_coordination_tasks import assert_dispatch_authorized
-from roami_agent.storage.task_result_receipts import receipt_for_run, record_execution_result
+from roami_agent.storage.swarm_state_machine import receipt_for_run, record_execution_result
 
 log = logging.getLogger(__name__)
 
@@ -760,7 +760,11 @@ class TaskDispatcher:
                 "result": result,
             }
             execution_receipt = receipt_for_run(
-                db, task["id"], run["id"], expected_result_json=run.get("result_json")
+                db,
+                task["id"],
+                run["id"],
+                expected_result_json=run.get("result_json"),
+                reconcile=True,
             )
             if execution_receipt:
                 completion["executionReceipt"] = execution_receipt

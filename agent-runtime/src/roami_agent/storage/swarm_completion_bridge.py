@@ -9,7 +9,11 @@ from roami_agent.protocol.serialization import encoded
 from roami_agent.storage.control_retry import defer_control
 from roami_agent.storage.database import row, rows
 from roami_agent.storage.swarm_delegations import current_delegation
-from roami_agent.storage.task_result_receipts import receipt_for_run
+from roami_agent.storage.swarm_state_machine import (
+    receipt_for_run,
+    reconcile_result_deliveries,
+    reconcile_result_observations,
+)
 
 KIND = "swarm.coordinate"
 log = logging.getLogger(__name__)
@@ -113,9 +117,11 @@ def route(db, task, run, completion, completion_key, *, emit_event):
     )
     if delegation is None:
         return False
-    actual = receipt_for_run(db, task["id"], run["id"])
-    if actual != receipt:
-        raise DomainError("TASK_RESULT_RECEIPT_CONFLICT", 409)
+    actual = receipt_for_run(db, task["id"], run["id"], reconcile=True)
+    if not actual or {**receipt, "receiptId": actual["receiptId"]} != actual:
+        return False
+    receipt = actual
+    completion = {**completion, "executionReceipt": actual}
     key = completion_key
     if existing and json.loads(existing["payload_json"])["executionReceipt"] != receipt:
         key += ":receipt:" + str(receipt["receiptId"])
@@ -182,8 +188,13 @@ def advance(db, job_id):
         or delegation["swarm_id"] != payload["swarmId"]
     ):
         return _finish(db, job, payload, skipped="source_or_scope_unavailable")
-    if receipt_for_run(db, task["id"], run["id"]) != receipt:
+    actual = receipt_for_run(db, task["id"], run["id"], reconcile=True)
+    if not actual or {**receipt, "receiptId": actual["receiptId"]} != actual:
         return _finish(db, job, payload, skipped="result_superseded")
+    receipt = actual
+    payload["executionReceipt"] = actual
+    reconcile_result_deliveries(db, delegation["id"])
+    reconcile_result_observations(db, delegation["id"])
     observed = row(
         db,
         "SELECT manifest_id FROM swarm_result_observations WHERE delegation_id=? AND receipt_id=?",

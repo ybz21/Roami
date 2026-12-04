@@ -15,10 +15,9 @@ from roami_agent.protocol.errors import DomainError
 from roami_agent.storage.database import row
 from roami_agent.storage.swarm_completion_bridge import advance
 from roami_agent.storage.swarm_coordination import admitted_batch
-from roami_agent.storage.swarm_coordination_results import freeze, pending
 from roami_agent.storage.swarm_delegations import current_delegation
 from roami_agent.storage.swarm_goal_checkpoint import validate_final_checkpoint
-from roami_agent.storage.task_result_receipts import record_execution_result
+from roami_agent.storage.swarm_state_machine import freeze, pending, record_execution_result
 
 coordination = coordination_fixture
 delegated_team = delegated_team_fixture
@@ -336,13 +335,18 @@ async def test_member_model_blocker_preserves_the_failure_and_goal(idle_delivery
     assert proposal["failure"]["receiptId"] == execution["receiptId"]
     assert proposal["failure"]["resultSha256"] == execution["resultSha256"]
     if variant == "checkpointed_callback":
-        # The scheduled turn observed the failure without receiving a result callback.
-        await runtime.db.call(
-            lambda db: db.execute(
+        # Model a scheduled turn with no admitted handoff.
+        def scheduled(db):
+            db.execute(
                 "DELETE FROM swarm_coordination_inputs WHERE batch_id=?", (proposal["batchId"],)
-            ),
-            write=True,
-        )
+            )
+            db.execute(
+                "UPDATE events SET payload_json=json_set(payload_json,'$.inboxIds',json('[]')) "
+                "WHERE turn_id=? AND kind='swarm.coordination.queued'",
+                (binding["turnId"],),
+            )
+
+        await runtime.db.call(scheduled, write=True)
     result = await invoke(
         runtime, binding, "reply", {"text": "本批遇到模型线路不可用，保留原任务和日程。"}
     )

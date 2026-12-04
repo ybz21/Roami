@@ -55,6 +55,7 @@ type DormantPrunePlan struct {
 type DormantObservations struct {
 	Live    map[string]bool
 	Managed map[string]bool
+	team    map[string]bool
 }
 
 func (s *Store) PruneDormant(before time.Time, token string, observe func() (DormantObservations, error)) (DormantPrunePlan, error) {
@@ -68,6 +69,11 @@ func (s *Store) PruneDormant(before time.Time, token string, observe func() (Dor
 		return DormantPrunePlan{}, err
 	}
 	observed, err := observe()
+	if err != nil {
+		reader.Close()
+		return DormantPrunePlan{}, err
+	}
+	observed.team, _, err = dormantTeamSessions(paths, false)
 	if err != nil {
 		reader.Close()
 		return DormantPrunePlan{}, err
@@ -105,18 +111,24 @@ func (s *Store) PruneDormant(before time.Time, token string, observe func() (Dor
 	if err != nil {
 		return plan, err
 	}
-	applied, err := applyDormantPrune(db, plan, backup, observe)
+	applied, err := applyDormantPrune(db, paths, plan, backup, observe)
 	if err != nil {
 		return plan, fmt.Errorf("清理未提交（备份 %s）: %w", backup, err)
 	}
 	return applied, nil
 }
 
-func applyDormantPrune(db *metadb.DB, plan DormantPrunePlan, backup string, observe func() (DormantObservations, error)) (DormantPrunePlan, error) {
+func applyDormantPrune(db *metadb.DB, paths metadb.Paths, plan DormantPrunePlan, backup string, observe func() (DormantObservations, error)) (DormantPrunePlan, error) {
 	observed, err := observe()
 	if err != nil {
 		return plan, err
 	}
+	team, release, err := dormantTeamSessions(paths, true)
+	if err != nil {
+		return plan, err
+	}
+	defer release()
+	observed.team = team
 	checkedDirs := make(map[string]string)
 	rechecked, err := dormantPrunePlan(db.DB, db.Path(), plan.Before, observed, func(dir string) string {
 		status, checked := checkedDirs[dir]
@@ -209,6 +221,8 @@ func dormantPrunePlan(db metadb.Queryer, path string, before time.Time, observed
 			reason = "live"
 		case observed.Managed[c.ID]:
 			reason = "managed"
+		case observed.team[c.ID]:
+			reason = "linked"
 		case linked:
 			reason = "linked"
 		case agent:

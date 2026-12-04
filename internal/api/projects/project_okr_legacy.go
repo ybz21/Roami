@@ -108,7 +108,7 @@ func (a *OKRHandler) ProjectOKRLegacySwarm(c *gin.Context) {
 	defer cancel()
 	var history legacySwarmHistory
 	var dir string
-	err = a.Meta.SQL().QueryRowContext(ctx, `SELECT id,IFNULL(name,''),IFNULL(goal,''),IFNULL(status,''),IFNULL(dir,'') FROM swarms WHERE id=? OR name=? LIMIT 1`, config.Swarm, config.Swarm).Scan(&history.ID, &history.Name, &history.Goal, &history.Status, &dir)
+	err = a.Meta.SQL().QueryRowContext(ctx, `SELECT id,IFNULL(name,''),IFNULL(goal,''),IFNULL(status,''),IFNULL(dir,'') FROM swarms WHERE id=? OR name=? ORDER BY (id=?) DESC,id LIMIT 1`, config.Swarm, config.Swarm, config.Swarm).Scan(&history.ID, &history.Name, &history.Goal, &history.Status, &dir)
 	if errors.Is(err, sql.ErrNoRows) {
 		c.JSON(http.StatusOK, gin.H{"data": nil})
 		return
@@ -137,23 +137,22 @@ func (a *OKRHandler) ProjectOKRLegacySwarm(c *gin.Context) {
 		return
 	}
 	// The migrated core ledger owns members/cards; legacy group databases retain posts.
-	group, closeGroup, err := openLegacyGroup(a.Meta.Info().Path, history.ID)
+	fallback, err := readLegacyGroup(ctx, a.Meta.Info().Path, history.ID)
 	if err != nil {
 		history.UnavailableSources = append(history.UnavailableSources, "posts")
 	} else {
-		defer closeGroup()
-		if len(history.Members) == 0 {
-			if err := readLegacyMembers(ctx, group, "members", "", &history); err != nil {
-				history.UnavailableSources = append(history.UnavailableSources, "members")
-			}
+		if len(history.Members) == 0 && fallback.Members != nil {
+			history.Members, history.Truncated["members"] = fallback.Members, fallback.Truncated["members"]
 		}
-		if len(history.Tasks) == 0 {
-			if err := readLegacyTasks(ctx, group, "cards", "", &history); err != nil {
-				history.UnavailableSources = append(history.UnavailableSources, "tasks")
-			}
+		if len(history.Tasks) == 0 && fallback.Tasks != nil {
+			history.Tasks, history.Truncated["tasks"] = fallback.Tasks, fallback.Truncated["tasks"]
 		}
-		if err := readLegacyPosts(ctx, group, &history); err != nil {
-			history.UnavailableSources = append(history.UnavailableSources, "posts")
+		history.Posts, history.Truncated["posts"] = fallback.Posts, fallback.Truncated["posts"]
+		for _, source := range fallback.UnavailableSources {
+			if source == "posts" || source == "members" && len(history.Members) == 0 ||
+				source == "tasks" && len(history.Tasks) == 0 {
+				history.UnavailableSources = append(history.UnavailableSources, source)
+			}
 		}
 	}
 	c.JSON(http.StatusOK, gin.H{"data": history})
@@ -326,95 +325,167 @@ func legacyRegular(root *os.Root, name string) (*os.File, error) {
 	return file, nil
 }
 
-// Read a bounded private copy, including WAL, so SQLite never opens or writes live sidecars.
-func openLegacyGroup(metaPath, swarmID string) (*sql.DB, func(), error) {
+const legacyGroupByteLimit int64 = 64 << 20
+
+type legacyGroupSource struct {
+	name string
+	file *os.File
+	info os.FileInfo
+}
+
+type legacyGroupCache struct {
+	path    string
+	stamp   []os.FileInfo
+	history *legacySwarmHistory
+}
+
+// One decoded archive is retained and one temporary copy can exist at a time.
+var legacyHistorySlot = make(chan struct{}, 1)
+var cachedLegacyGroup legacyGroupCache
+
+func readLegacyGroup(ctx context.Context, metaPath, swarmID string) (*legacySwarmHistory, error) {
 	if !filepath.IsAbs(metaPath) || !legacySwarmID.MatchString(swarmID) {
-		return nil, nil, errors.New("invalid legacy source")
+		return nil, errors.New("invalid legacy source")
 	}
+	select {
+	case legacyHistorySlot <- struct{}{}:
+		defer func() { <-legacyHistorySlot }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
 	root, err := os.OpenRoot(filepath.Dir(metaPath))
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	defer root.Close()
-	for _, name := range []string{"swarms", "swarms/" + swarmID} {
+	dir := "swarms/" + swarmID
+	directories := map[string]os.FileInfo{}
+	for _, name := range []string{"swarms", dir} {
 		info, err := root.Lstat(name)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
-		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-			return nil, nil, errors.New("unsafe legacy directory")
+		if !info.IsDir() {
+			return nil, errors.New("unsafe legacy directory")
 		}
+		directories[name] = info
 	}
-	group, err := root.OpenRoot("swarms/" + swarmID)
+	group, err := root.OpenRoot(dir)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	defer group.Close()
-	temp, err := os.MkdirTemp("", "roami-legacy-history-")
-	if err != nil {
-		return nil, nil, err
+	opened, err := group.Stat(".")
+	if err != nil || !os.SameFile(directories[dir], opened) {
+		return nil, errors.New("legacy directory changed while opening")
 	}
-	cleanup := func() { _ = os.RemoveAll(temp) }
-	type sourceFile struct {
-		name   string
-		file   *os.File
-		before os.FileInfo
-	}
-	sources := []sourceFile{}
+	path := filepath.Join(filepath.Dir(metaPath), dir)
+	var sources []legacyGroupSource
 	defer func() {
 		for _, source := range sources {
 			_ = source.file.Close()
 		}
 	}()
-	walMissing := false
+	remaining := legacyGroupByteLimit
+	var stamp []os.FileInfo
 	for _, name := range []string{"swarm.db", "swarm.db-wal"} {
 		source, err := legacyRegular(group, name)
-		if errors.Is(err, fs.ErrNotExist) && strings.HasSuffix(name, "-wal") {
-			walMissing = true
-			continue
+		if errors.Is(err, fs.ErrNotExist) && name == "swarm.db-wal" {
+			break
 		}
 		if err != nil {
-			cleanup()
-			return nil, nil, err
+			return nil, err
 		}
 		info, err := source.Stat()
 		if err != nil {
 			source.Close()
-			cleanup()
-			return nil, nil, err
+			return nil, err
 		}
-		if info.Size() > 64<<20 {
-			source.Close()
-			cleanup()
-			return nil, nil, errors.New("legacy source too large")
+		sources = append(sources, legacyGroupSource{name, source, info})
+		stamp = append(stamp, info)
+		remaining -= info.Size()
+		if remaining < 0 {
+			return nil, errors.New("legacy source too large")
 		}
-		sources = append(sources, sourceFile{name, source, info})
 	}
+	checkSource := func() error {
+		for name, before := range directories {
+			current, err := root.Lstat(name)
+			if err != nil || !current.IsDir() || !os.SameFile(before, current) {
+				return errors.New("legacy directory changed while reading")
+			}
+		}
+		for _, source := range sources {
+			current, err := root.Lstat(dir + "/" + source.name)
+			if err != nil || !sameLegacyFile(source.info, current) {
+				return errors.New("legacy source changed while reading")
+			}
+		}
+		if len(sources) == 1 {
+			if _, err := root.Lstat(dir + "/swarm.db-wal"); !errors.Is(err, fs.ErrNotExist) {
+				return errors.New("legacy WAL changed while reading")
+			}
+		}
+		return nil
+	}
+	if err := checkSource(); err != nil {
+		return nil, err
+	}
+	cached := cachedLegacyGroup
+	if path == cached.path && sameLegacyStamp(cached.stamp, stamp) {
+		return cached.history, nil
+	}
+
+	history, err := snapshotLegacyGroup(ctx, sources)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkSource(); err != nil {
+		return nil, err
+	}
+	cachedLegacyGroup = legacyGroupCache{path, stamp, history}
+	return history, nil
+}
+
+func sameLegacyFile(before, current os.FileInfo) bool {
+	return os.SameFile(before, current) && before.Size() == current.Size() && before.ModTime().Equal(current.ModTime())
+}
+
+func sameLegacyStamp(before, current []os.FileInfo) bool {
+	if len(before) != len(current) {
+		return false
+	}
+	for i := range before {
+		if !sameLegacyFile(before[i], current[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+// SQLite only opens the private snapshot, including the matching WAL.
+func snapshotLegacyGroup(ctx context.Context, sources []legacyGroupSource) (*legacySwarmHistory, error) {
+	temp, err := os.MkdirTemp("", "roami-legacy-history-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(temp)
 	for _, source := range sources {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		destination, err := os.OpenFile(filepath.Join(temp, source.name), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 		if err != nil {
-			cleanup()
-			return nil, nil, err
+			return nil, err
 		}
-		copied, copyErr := io.Copy(destination, io.LimitReader(source.file, (64<<20)+1))
+		copied, copyErr := io.Copy(destination, io.LimitReader(source.file, source.info.Size()))
 		closeErr := destination.Close()
-		if copyErr != nil || closeErr != nil || copied != source.before.Size() {
-			cleanup()
-			return nil, nil, errors.New("legacy snapshot copy failed")
-		}
-	}
-	for _, source := range sources {
-		after, statErr := source.file.Stat()
-		current, pathErr := group.Lstat(source.name)
-		if statErr != nil || pathErr != nil || !os.SameFile(source.before, current) || after.Size() != source.before.Size() || !after.ModTime().Equal(source.before.ModTime()) {
-			cleanup()
-			return nil, nil, errors.New("legacy source changed while reading")
-		}
-	}
-	if walMissing {
-		if _, err := group.Lstat("swarm.db-wal"); !errors.Is(err, fs.ErrNotExist) {
-			cleanup()
-			return nil, nil, errors.New("legacy WAL changed while reading")
+		if copyErr != nil || closeErr != nil || copied != source.info.Size() {
+			return nil, errors.New("legacy snapshot copy failed")
 		}
 	}
 	uri := url.URL{Scheme: "file", Path: filepath.Join(temp, "swarm.db")}
@@ -422,14 +493,31 @@ func openLegacyGroup(metaPath, swarmID string) (*sql.DB, func(), error) {
 	uri.RawQuery = query.Encode()
 	db, err := sql.Open("sqlite", uri.String())
 	if err != nil {
-		cleanup()
-		return nil, nil, err
+		return nil, err
 	}
+	defer db.Close()
 	db.SetMaxOpenConns(1)
-	if err := db.Ping(); err != nil {
-		db.Close()
-		cleanup()
-		return nil, nil, fmt.Errorf("legacy snapshot: %w", err)
+	if err := db.PingContext(ctx); err != nil {
+		return nil, fmt.Errorf("legacy snapshot: %w", err)
 	}
-	return db, func() { _ = db.Close(); cleanup() }, nil
+	history := &legacySwarmHistory{
+		Members: []legacySwarmMember{}, Tasks: []legacySwarmTask{}, Posts: []legacySwarmPost{},
+		Truncated: map[string]bool{},
+	}
+	if err := readLegacyMembers(ctx, db, "members", "", history); err != nil {
+		history.Members = nil
+		history.UnavailableSources = append(history.UnavailableSources, "members")
+	}
+	if err := readLegacyTasks(ctx, db, "cards", "", history); err != nil {
+		history.Tasks = nil
+		history.UnavailableSources = append(history.UnavailableSources, "tasks")
+	}
+	if err := readLegacyPosts(ctx, db, history); err != nil {
+		history.Posts = []legacySwarmPost{}
+		history.UnavailableSources = append(history.UnavailableSources, "posts")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return history, nil
 }

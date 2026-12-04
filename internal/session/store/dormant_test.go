@@ -413,3 +413,71 @@ func TestRecordRevivalPreservesParentLineage(t *testing.T) {
 		t.Fatalf("child2-new should follow restored parent-new, got %+v", got)
 	}
 }
+
+func TestDormantPruneProtectsRuntimeOnlyTeamSessions(t *testing.T) {
+	s, _ := newTestStore(t, nil)
+	meta, err := s.db()
+	if err != nil {
+		t.Fatal(err)
+	}
+	paths, err := metadb.ResolvePaths(s.HomeDir, s.DataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(paths.Database, "agents", "runtime.db")
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	runtime, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer runtime.Close()
+	if _, err := runtime.Exec(`CREATE TABLE schema_meta(version INTEGER);
+		INSERT INTO schema_meta VALUES(41);
+		CREATE TABLE swarm_member_instances(id TEXT,conversation_id TEXT);
+		CREATE TABLE native_sessions(id TEXT,conversation_id TEXT);
+		CREATE TABLE swarm_member_provider_generations(session_id TEXT);
+		INSERT INTO swarm_member_instances VALUES('member-instance','conversation');
+		INSERT INTO native_sessions VALUES('native-session','conversation');
+		INSERT INTO swarm_member_provider_generations VALUES('provider-session');`); err != nil {
+		t.Fatal(err)
+	}
+	if err := paths.Register(metadb.DatabaseDescriptor{
+		ID: "agent-runtime", Kind: "agent", Owner: "python-agent", Path: path, State: "ready",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"member-instance", "native-session", "provider-session", "later", "orphan"} {
+		if _, err := meta.Exec(`INSERT INTO sessions(id,status,died_reason,died_at,home_dir)
+			VALUES(?,'dead','host-restart','2026-01-01T00:00:00Z',?)`, id, filepath.Join(t.TempDir(), "missing")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cutoff := time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)
+	observe := func() (DormantObservations, error) { return DormantObservations{}, nil }
+	plan, err := s.PruneDormant(cutoff, "", observe)
+	if err != nil || len(plan.Candidates) != 2 || plan.Candidates[0].ID != "later" || plan.Candidates[1].ID != "orphan" {
+		t.Fatalf("runtime-only IDs were not protected: %+v (%v)", plan.Candidates, err)
+	}
+	probes := 0
+	_, err = s.PruneDormant(cutoff, plan.Token, func() (DormantObservations, error) {
+		probes++
+		if probes == 2 {
+			_, err := runtime.Exec("INSERT INTO swarm_member_provider_generations VALUES('later')")
+			return DormantObservations{}, err
+		}
+		return observe()
+	})
+	if err == nil {
+		t.Fatal("apply accepted a newly bound session against a stale preview")
+	}
+	plan, err = s.PruneDormant(cutoff, "", observe)
+	if err != nil || len(plan.Candidates) != 1 || plan.Candidates[0].ID != "orphan" {
+		t.Fatalf("rechecked candidates: %v (%v)", plan.Candidates, err)
+	}
+	applied, err := s.PruneDormant(cutoff, plan.Token, observe)
+	if err != nil || applied.Removed != 1 {
+		t.Fatalf("apply failed: %+v (%v)", applied, err)
+	}
+}

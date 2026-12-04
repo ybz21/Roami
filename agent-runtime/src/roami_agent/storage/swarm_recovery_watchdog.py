@@ -4,7 +4,7 @@ from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import now_ms
 from roami_agent.storage.database import event, row, rows
 from roami_agent.storage.swarm_coordination import enqueue
-from roami_agent.storage.swarm_coordination_results import UNOBSERVED_DELIVERIES
+from roami_agent.storage.swarm_state_machine import UNOBSERVED_DELIVERIES, result_recovery_teams
 
 WORK_SLA_MS = 60 * 60 * 1000
 RESULT_SLA_MS = 15 * 60 * 1000
@@ -37,14 +37,7 @@ def scan(db):
         "WHERE kind='swarm.coordinate' AND state='failed' AND lease_owner IS NULL",
         (stamp,),
     ).rowcount
-    for team in rows(
-        db,
-        "SELECT DISTINCT g.id,g.owner_id FROM swarm_groups g JOIN swarm_goal_delegations d "
-        "ON d.swarm_id=g.id AND d.revoked_ms IS NULL WHERE g.archived=0 AND g.paused=0 "
-        "AND EXISTS(SELECT 1"
-        + UNOBSERVED_DELIVERIES
-        + "AND b.delegation_id=d.id AND t.state IN ('completed','failed','cancelled','interrupted'))",
-    ):
+    for team in result_recovery_teams(db):
         queued += bool(_redeliver(db, team["owner_id"], team["id"]))
     for delivery in rows(
         db,

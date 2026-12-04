@@ -28,6 +28,9 @@ var mainSteps = []Step{
 	{Version: 13, Name: "session-restore-lineage", SQL: `CREATE INDEX IF NOT EXISTS sessions_restored_from
 		ON sessions(restored_from) WHERE restored_from IS NOT NULL`},
 	{Version: 14, Name: "session-project", Fn: addSessionProject},
+	{Version: 15, Name: "archive-legacy-swarms", SQL: `
+		ALTER TABLE swarms ADD COLUMN legacy_status TEXT;
+		UPDATE swarms SET legacy_status=status, status='archived' WHERE status IS NOT 'archived';`},
 }
 
 func addSessionProject(tx *sql.Tx, _ Options) error {

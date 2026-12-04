@@ -78,20 +78,6 @@ def member_for_plan(db, group, name, executor, duty, member_id=None):
     return member
 
 
-def record_round(db, task_id, revision, source_message_id, text):
-    binding = row(
-        db,
-        "SELECT m.id FROM swarm_members m JOIN swarm_member_work b ON b.member_id=m.id "
-        "JOIN swarm_work_items w ON w.id=b.work_id WHERE w.task_id=?",
-        (task_id,),
-    )
-    if binding:
-        db.execute(
-            "INSERT OR IGNORE INTO swarm_member_rounds(member_id,task_id,revision,source_message_id,request_text,created_ms) VALUES(?,?,?,?,?,?)",
-            (binding["id"], task_id, revision, source_message_id, text, now_ms()),
-        )
-
-
 def provider_summary(db, member):
     provider = row(
         db,
