@@ -248,6 +248,7 @@ const Term = forwardRef<TermHandle, {
   activeRef.current = active
   const showLatestRef = useRef(showLatest)
   showLatestRef.current = showLatest
+  const followLatest = useRef(false)
   const latestScrollFrame = useRef<number>()
   const focusedRef = useRef(isFocused)
   focusedRef.current = isFocused
@@ -354,6 +355,7 @@ const Term = forwardRef<TermHandle, {
   const sendScroll = (dir: string, lines: number) => {
     const t = termRef.current
     if (paneId && !mouseMode.current.on && t && t.buffer.active.type !== 'alternate') {
+      followLatest.current = !!showLatestRef.current && dir === 'bottom'
       if (dir === 'bottom') t.scrollToBottom()
       else t.scrollLines(dir === 'up' ? -lines : lines)
       return
@@ -362,10 +364,12 @@ const Term = forwardRef<TermHandle, {
     if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'scroll', dir, lines }))
   }
 
-  const scrollToLatestAfterRender = (term: Terminal) => {
-    cancelAnimationFrame(latestScrollFrame.current ?? 0)
+  const keepLatestVisible = (term: Terminal) => {
+    if (!showLatestRef.current || !followLatest.current || latestScrollFrame.current !== undefined) return
     latestScrollFrame.current = requestAnimationFrame(() => {
-      if (showLatestRef.current && termRef.current === term && term.buffer.active.type === 'normal') term.scrollToBottom()
+      latestScrollFrame.current = undefined
+      const buffer = term.buffer.active
+      if (showLatestRef.current && followLatest.current && termRef.current === term && buffer.type === 'normal' && buffer.viewportY !== buffer.baseY) term.scrollToBottom()
     })
   }
   // 应用的鼠标模式（从显示流里记的），全屏 TUI 的滚轮走这条：直接写鼠标序列
@@ -562,7 +566,6 @@ const Term = forwardRef<TermHandle, {
     const ws = new WebSocket(nodeWs(`/term/${encodeURIComponent(name)}${q}`))
     ws.binaryType = 'arraybuffer'
     wsRef.current = ws
-    let firstOutput = true
     ws.onopen = () => {
       if (t0) clearTerminalInputContext(t0)
       silentReconnect.current = false
@@ -618,14 +621,12 @@ const Term = forwardRef<TermHandle, {
       acknowledgeConnection()
       const firstFrame = !hasServerFrame.current
       hasServerFrame.current = true
-      const initialOutput = firstOutput
-      firstOutput = false
       const data = typeof e.data === 'string'
         ? stripMouseEnableStr(e.data, mouseMode.current)
         : stripMouseEnableBytes(new Uint8Array(e.data as ArrayBuffer), mouseMode.current)
       t.write(data, () => {
         if (firstFrame && paneId && t.buffer.active.type !== 'alternate') t.scrollToBottom()
-        if (initialOutput && paneId && showLatestRef.current) scrollToLatestAfterRender(t)
+        if (paneId) keepLatestVisible(t)
         releaseVisualHandoff()
       })
     }
@@ -735,6 +736,12 @@ const Term = forwardRef<TermHandle, {
     }))
     term.open(elRef.current!)
     termRef.current = term
+    const viewport = elRef.current!.querySelector('.xterm-viewport')
+    // Long redraws can move the DOM scrollbar after xterm has parsed the latest output.
+    const onViewportScroll = () => keepLatestVisible(term)
+    const onScrollbarPress = () => { followLatest.current = false }
+    viewport?.addEventListener('scroll', onViewportScroll)
+    viewport?.addEventListener('pointerdown', onScrollbarPress)
     fitRef.current = fit
     if (restoredFrame) {
       // 正常由首批 PTY 数据的 write callback 撤下；后端异常/会话已消失时也不能永久盖着旧图。
@@ -891,6 +898,7 @@ const Term = forwardRef<TermHandle, {
     }
     term.attachCustomKeyEventHandler((e) => {
       if (e.type !== 'keydown') return true
+      if (e.shiftKey && (e.key === 'PageUp' || e.key === 'PageDown')) followLatest.current = false
       // Shift+Enter → CSI u 序列 \x1b[13;2u：让 Claude Code / Codex 等 TUI 识别为换行而非提交。
       // 需配合后端 tmux set-option extended-keys always。
       if (e.key === 'Enter' && e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
@@ -1220,6 +1228,9 @@ const Term = forwardRef<TermHandle, {
       clearTimeout(handoffSafetyTimer.current)
       cancelAnimationFrame(handoffRaf.current || 0)
       cancelAnimationFrame(latestScrollFrame.current ?? 0)
+      latestScrollFrame.current = undefined
+      viewport?.removeEventListener('scroll', onViewportScroll)
+      viewport?.removeEventListener('pointerdown', onScrollbarPress)
       liveTerms.delete(diagEntry)
       try { wsRef.current?.close() } catch {}
       // 拆终端务必吞异常：这里是 React 的 effect cleanup，抛出去会顺着卸载流程把整棵树炸掉
@@ -1243,7 +1254,8 @@ const Term = forwardRef<TermHandle, {
 
   useEffect(() => {
     const term = termRef.current
-    if (showLatest && paneId && term) scrollToLatestAfterRender(term)
+    followLatest.current = !!showLatest && !!paneId
+    if (term) keepLatestVisible(term)
   }, [showLatest, paneId])
 
   // 隐藏标签保留布局与终端缓冲，切回时恢复 GPU 渲染并按 focused 决定是否抢键盘焦点。
