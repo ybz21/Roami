@@ -31,6 +31,26 @@ func TestAgentNoticeEnqueuesCanonicalUnreadAndHidesPreview(t *testing.T) {
 	}
 }
 
+func TestSystemAgentNoticeEnqueuesWithoutMessageAnchor(t *testing.T) {
+	notice := AgentNotice{ID: "delivery", ClaimToken: "claim", EventID: 42, ConversationID: "conversation", BranchID: "branch", System: true, Body: "Background job failed"}
+	if !ValidAgentNotice(notice) {
+		t.Fatal("system notice without a message anchor was rejected")
+	}
+	a := &Handler{Events: &EventHub{}}
+	ch := a.Events.subscribe()
+	defer a.Events.unsubscribe(ch)
+	if outcome := a.DeliverAgentNotice(context.Background(), notice); outcome.Accepted != 1 {
+		t.Fatalf("system notice not enqueued: %#v", outcome)
+	}
+	if payload := <-ch; payload.Type != "agent.notification" || payload.ID != 42 || payload.Message != "" || payload.Body != notice.Body {
+		t.Fatalf("invalid system notification payload: %#v", payload)
+	}
+	notice.System = false
+	if ValidAgentNotice(notice) {
+		t.Fatal("ordinary reply without a message anchor was accepted")
+	}
+}
+
 func TestAgentNoticeNoDevicesAndFullAppQueueAreNotDeliverySuccess(t *testing.T) {
 	a := &Handler{Events: &EventHub{}}
 	if outcome := a.DeliverAgentNotice(context.Background(), AgentNotice{}); outcome.Stage != "no_devices" || outcome.NoDevices != 1 {

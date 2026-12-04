@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { configurationOf, dailyHistory, keyResultEvidence, shanghaiDate, sourceObservations, workspaceUpdated, type Observation, type Workspace } from './okr-workspace'
+import { configurationOf, dailyHistory, keyResultEvidence, localDayKey, sourceObservations, workspaceUpdated, type Observation, type Workspace } from './okr-workspace'
 
 const observation = (id: string, date: string, value: number, capturedAt = date + 'T01:00:00Z', sourceKey = 'github:42:stars'): Observation => ({ id, metricId: 'stars', date, value, capturedAt, sourceKey, source: 'github', note: '' })
 const workspace: Workspace = {
@@ -38,8 +38,8 @@ describe('OKR evidence', () => {
     expect(body.metrics[0]).not.toHaveProperty('sourceKey')
     expect(workspace.observations).toHaveLength(5)
   })
-  it('uses the collection timezone across UTC midnight boundaries', () => {
-    expect(shanghaiDate(new Date('2026-11-02T16:00:00Z'))).toBe('2026-11-03')
+  it('uses the browser local day key for observations', () => {
+    expect(localDayKey(new Date(2026, 10, 3, 12))).toBe('2026-11-03')
   })
   it('preserves editable initiatives and dashboard definitions without sharing draft references or sending project metadata', () => {
     const configured: Workspace = { ...workspace,

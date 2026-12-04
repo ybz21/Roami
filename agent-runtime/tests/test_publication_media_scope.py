@@ -6,9 +6,9 @@ from test_publication_versions import prepared
 from test_swarm_coordination import coordination as coordination_fixture
 from test_swarm_delegations import delegated_team as delegated_team_fixture
 
-from roami_agent.dispatch.publication_media import PublicationMedia
 from roami_agent.protocol.errors import DomainError
-from roami_agent.storage.publication_versions import freeze_version
+from roami_publication.media import PublicationMedia
+from roami_publication.versions import freeze_version
 
 coordination = coordination_fixture
 delegated_team = delegated_team_fixture
@@ -65,7 +65,7 @@ async def test_original_version_decodes_without_issuing_an_approval(coordination
     assert decoded.report["publicationAuthorized"] is False
     assert (
         await runtime.db.call(
-            lambda db: db.execute("SELECT count(*) FROM swarm_publication_reviews").fetchone()[0]
+            lambda db: db.execute("SELECT count(*) FROM action_reviews").fetchone()[0]
         )
         == 0
     )

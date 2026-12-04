@@ -31,6 +31,10 @@ func (s Service) SelectClaudeModel(ctx context.Context, spec ModelSelectionSpec)
 	return s.claude().SelectClaudeModel(ctx, spec)
 }
 
+func (s Service) ObserveClaudeModel(ctx context.Context, spec ModelSelectionSpec) (ClaudeModelSelection, error) {
+	return s.claude().ObserveClaudeModel(ctx, spec)
+}
+
 func (s Service) ClaudeCapabilityInput(key, capability, request string) (*ClaudeModelInputEvidence, error) {
 	return s.claude().ClaudeCapabilityInput(key, capability, request)
 }

@@ -4,7 +4,7 @@ from pathlib import Path
 
 from test_runtime import ConversationModel
 
-from roami_agent.app import Runtime
+from roami_okr.runtime import Runtime
 
 
 async def test_okr_development_skill_is_available_before_any_project_exists(store):

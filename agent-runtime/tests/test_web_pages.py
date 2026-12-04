@@ -335,7 +335,36 @@ async def test_scoped_notifications_and_read_cursor_never_cross_conversations(st
                     f"/v1/conversations/{home['id']}/read", json={"eventId": own["eventId"]}
                 )
             ).status_code == 200
+            alert = await store.call(
+                lambda db: runtime.notifications.publish_system_in_transaction(
+                    db,
+                    "alice",
+                    home["id"],
+                    "Background health alert",
+                    source="background_health",
+                    dedupe_key="alert",
+                    priority="attention",
+                ),
+                write=True,
+            )
+            read = await client.post(
+                "/v1/notifications/read",
+                params={"conversationId": home["id"]},
+                json={"eventId": alert},
+            )
+            assert read.json()["data"] == {
+                "conversationId": home["id"],
+                "cursor": alert,
+                "unread": 0,
+            }
             assert (await runtime.notifications.summary("alice", project["id"]))["unread"] == 1
+            assert (
+                await client.post(
+                    "/v1/notifications/read",
+                    params={"conversationId": foreign["id"]},
+                    json={"eventId": alert},
+                )
+            ).status_code == 404
             for route in ["/v1/notification-list", "/v1/notifications/summary", "/v1/reminders"]:
                 assert (
                     await client.get(route, params={"conversationId": foreign["id"]})

@@ -22,6 +22,7 @@ from roami_agent.storage.swarm_coordination_tasks import (
 from roami_agent.storage.swarm_members import require_member_model_settled
 from roami_agent.storage.swarm_repository import group
 from roami_agent.storage.swarm_scopes import require_scope
+from roami_agent.storage.swarm_state_machine import reconcile_rounds
 from roami_agent.storage.task_request import member_authorization_context, task_user_request
 from roami_agent.storage.transcript_repository import message, owned
 
@@ -72,6 +73,7 @@ class TaskRevisions:
         source_quote=None,
         authorization_quote=None,
         source_lease_epoch=None,
+        commit_message=None,
     ):
         if (
             not isinstance(text, str)
@@ -103,7 +105,7 @@ class TaskRevisions:
                 raise DomainError("SWARM_COORDINATION_WORKSPACE_REQUIRED", 409)
             project_workspace = await self.project_workspace(coordinated["delegation"]["projectId"])
 
-        def write(db):
+        def write(db, request_key=key):
             coordinated = request_context(db, owner, source_turn_id, source_lease_epoch)
             if source_turn_id:
                 source = row(
@@ -123,7 +125,7 @@ class TaskRevisions:
             if source_conversation_id and task["origin_conversation_id"] != source_conversation_id:
                 raise DomainError("TASK_SOURCE_CONVERSATION_MISMATCH", 409)
             command_key = (
-                "coordination:" + coordinated["id"] + ":" + task_id if coordinated else key
+                "coordination:" + coordinated["id"] + ":" + task_id if coordinated else request_key
             )
             dedupe = "task.steer:" + owner + ":" + command_key
             previous = row(db, "SELECT * FROM jobs WHERE dedupe_key=?", (dedupe,))
@@ -324,7 +326,9 @@ class TaskRevisions:
                     request_task_cancellation(db, owner, child["id"])
             return self._receipt(row(db, "SELECT * FROM jobs WHERE id=?", (operation,)))
 
-        return await self.db.call(write, write=True)
+        return await self.db.call(
+            write if commit_message is None else lambda db: commit_message(db, write), write=True
+        )
 
     @staticmethod
     def _blocked(db, task, run, payload):
@@ -682,20 +686,12 @@ class TaskRevisions:
                     "INSERT INTO jobs(id,kind,aggregate_id,dedupe_key,payload_json,state,available_ms) VALUES(?,'task.run',?,?,?,'queued',?)",
                     (identity(), task["id"], "run:" + rid, encoded({"runId": rid}), now_ms()),
                 )
-                from roami_agent.storage.swarm_members import record_round
-
-                record_round(
-                    db,
-                    task["id"],
-                    revision,
-                    payload["messageId"],
-                    payload.get("executionText", payload["text"]),
-                )
                 payload.update(status="applied", appliedRevision=revision, runId=rid)
                 db.execute(
                     "UPDATE jobs SET state='done',payload_json=? WHERE id=?",
                     (encoded(payload), job["id"]),
                 )
+                reconcile_rounds(db, task_id=task["id"])
                 event(
                     db,
                     task["origin_conversation_id"],

@@ -1,4 +1,9 @@
 {
+  "swarm_goal_wait": ["swarm", "goal", "wait"],
+  "swarm_publication_prepare": ["swarm", "publication", "prepare"],
+  "swarm_publication_media": ["swarm", "publication", "media"],
+  "swarm_publication_review": ["swarm", "publication", "review"],
+  "swarm_publication_release": ["swarm", "publication", "release"],
   "swarm_memory_edit": [
     "swarm",
     "memory",

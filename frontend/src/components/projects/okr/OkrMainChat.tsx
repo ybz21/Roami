@@ -5,7 +5,7 @@ import { useI18n } from '../../../i18n'
 import { useLayout } from '../../../layout'
 import { CloseIcon } from '../../../icons'
 import { currentNodeId, useCurrentNodeId } from '../../cluster/node-url'
-import type { OkrMessageReference } from '../../agent/workspace/notification-destination'
+import { prepareOkrMessage, reviveOkrPending, type OkrMessageReference } from './okr-agent-plugins'
 import AgentConversation from '../../agent/chat/AgentConversation'
 import { useAgentThread } from '../../agent/chat/useAgentThread'
 import { agentFailure } from '../../agent/chat/agent-request-failure'
@@ -24,7 +24,7 @@ type Props = {
 }
 export default function OkrMainChat(props: Props) {
   const node = useCurrentNodeId()
-  return <OkrMainInstance key={`${node}:${props.projectId}:${props.workspace?.swarm || ''}:${props.reference?.conversationId || ''}:${props.expectedConversationId || ''}`} {...props} />
+  return <OkrMainInstance key={`${node}:${props.projectId}:${props.reference?.conversationId || ''}:${props.expectedConversationId || ''}`} {...props} />
 }
 function OkrMainInstance({ embedded = false, expectedConversationId, reference: sourceReference, onClearReference, projectId, draft, workspace, onClose, onUpdated, onSession }: Props) {
   const { t } = useI18n()
@@ -142,7 +142,7 @@ function OkrMainInstance({ embedded = false, expectedConversationId, reference: 
   const activeMessages = activeTurn && activeMain?.messages.filter(message => message.turn_id === activeTurn.id && message.role === 'assistant')
   const started = activeMessages ? activeMessages.find(message => message.status === 'streaming') || activeMessages[0] : undefined
   const mainTurn = activeTurn ? { id: activeTurn.id, startedMs: started?.created_ms } : activeMain ? null : undefined
-  const content = <aside className="okr-main-chat" data-embedded={embedded} data-conversation-id={cid}>
+  const content = <aside className="okr-main-chat agent-chat-shell" data-embedded={embedded} data-conversation-id={cid}>
     {!secondaryPage && !embedded && <header className="okr-chat-head"><strong>{t('okr.chatTitle')}</strong><button type="button" className="tt-act" aria-label={t('okr.endChat')} onClick={onClose}><CloseIcon /></button></header>}
     {restoring && <Spin />}
     {(failed || upgradeRequired) && <div className="okr-error" role="alert"><p>{t(upgradeRequired ? 'okr.agentUpgradeRequired' : 'agent.requestFailed')}</p><Button onClick={() => { setFailed(false); setUpgradeRequired(false); void acquire().catch(() => setFailed(true)) }}>{t('inbox.retry')}</Button></div>}
@@ -152,7 +152,7 @@ function OkrMainInstance({ embedded = false, expectedConversationId, reference: 
     }} onSession={onSession} /> : !sessions.loaded ? <Spin /> : <p role="status">{t('swarm.member.sessionUnavailable')}</p> : <AgentConversation cid={cid} branch={reference?.branchId || ''} focusMessage={reference?.messageId || ''} node={node} onSession={onSession} select={(conversationId, branchId = '', messageId = '') => { if (conversationId === cid) setLocalReference({ conversationId, branchId, messageId }) }} project={{
       nativeModel: execution?.model, modelControlsDisabled: execution === undefined,
       draftKey, ensureConversation: acquire, isCurrent: current,
-      prepareContext: text => prepareOkrContext(text, draft, workspace, contextSupported.current), displayText: displayOkrMessage,
+      prepareContext: text => prepareOkrMessage(text, draft, workspace, contextSupported.current), revivePending: reviveOkrPending, displayText: displayOkrMessage,
       onUpdated, onCurrentBranch: () => { setLocalReference(undefined); onClearReference?.() }, inputLabel: t('okr.chatInput'), sendLabel: t('okr.send'),
       placeholder: t('chat.sendTo', { name: t('swarm.conversation.main') }),
     }} />}

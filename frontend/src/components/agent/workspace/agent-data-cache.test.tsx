@@ -170,7 +170,7 @@ it('backs off failed visible record reads and retries immediately on an explicit
 
 it('waits for Home identity and rejects an unread summary from another instance', async () => {
   const main = deferred()
-  vi.mocked(api).mockImplementation(async (_method, path) => path === '/agent/main-conversation' ? main.promise : { data: { conversationId: 'okr-main', unread: 99, cursor: 900 } })
+  vi.mocked(api).mockImplementation(async (_method, path) => path === '/agent/main-conversation' ? main.promise : { data: { conversationId: 'project-main', unread: 99, cursor: 900 } })
   const hook = renderHook(() => useAgentInbox(true, 'one'))
   expect(vi.mocked(api).mock.calls.map(([, path]) => path)).toEqual(['/agent/main-conversation'])
   await act(async () => { main.resolve({ data: { id: 'main', active_branch_id: 'branch' } }); await main.promise })

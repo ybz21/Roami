@@ -1,17 +1,17 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { ButtonHTMLAttributes, InputHTMLAttributes } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import SwarmTeamSettings from './SwarmTeamSettings'
 import type { SwarmSnapshot } from './swarm-protocol'
 
-const test = vi.hoisted(() => ({ api: vi.fn(), refresh: vi.fn() }))
+const test = vi.hoisted(() => ({ api: vi.fn(), refresh: vi.fn(), pending: null as { state: string; model: string } | null }))
 vi.mock('../../i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 vi.mock('../../api', () => ({ api: test.api }))
 vi.mock('../cluster/node-url', () => ({ currentNodeId: () => null, useCurrentNodeId: () => null }))
 vi.mock('../agent/workspace/useAgentData', () => ({ useAgentData: (path: string) => ({
   value: path.endsWith('/execution')
-    ? { projectId: 'project', conversationId: 'main', model: 'free', executor: 'claude', generation: 7 }
+    ? { projectId: 'project', conversationId: 'main', model: 'free', executor: 'claude', generation: 7, modelSelection: test.pending }
     : { models: ['free', 'vision'].map(id => ({ id, name: id, configured: true, enabled: true, pricing: 'confirmed-free' })) },
   refresh: test.refresh,
 }) }))
@@ -32,7 +32,21 @@ const swarm: SwarmSnapshot = {
 const waiting = { retryAtMs: 1796003092000 }
 const mainPicker = () => screen.getByRole<HTMLSelectElement>('combobox', { name: 'swarm.conversation.main' })
 const reviewPicker = () => screen.getByRole<HTMLSelectElement>('combobox', { name: 'swarm.settings.review' })
-afterEach(() => { cleanup(); vi.clearAllMocks() })
+afterEach(() => { cleanup(); vi.clearAllMocks(); test.pending = null })
+
+it('offers Main and Review model selection to an independent team', async () => {
+  test.api.mockResolvedValueOnce({ data: { state: 'applied' } })
+  const standalone = { ...swarm, scope: { kind: 'general' as const }, target: {} }
+  render(<SwarmTeamSettings data={{ ...standalone, mainState: 'queued', mainModelWait: waiting }} members={[]} refresh={test.refresh} />)
+  expect(mainPicker().disabled).toBe(false)
+  expect(reviewPicker().disabled).toBe(false)
+  fireEvent.change(mainPicker(), { target: { value: 'vision' } })
+  fireEvent.click(screen.getAllByRole('button', { name: 'swarm.settings.apply' })[0]!)
+  await waitFor(() => expect(test.api).toHaveBeenCalledWith('POST', '/agent/conversations/main/execution/model', {
+    projectId: 'project', model: 'vision', expectedModel: 'free', expectedGeneration: 7,
+    allowMetered: false, commandKey: expect.any(String),
+  }))
+})
 
 it('changes the original Main model during a confirmed route wait', async () => {
   test.api.mockResolvedValueOnce({ data: { state: 'applied' } })
@@ -75,4 +89,115 @@ it.each([
     expect(button.disabled).toBe(true)
   }
   expect(test.api).not.toHaveBeenCalled()
+})
+
+it('re-enables a pending switch, shows the failure reason and stops reposting', async () => {
+  vi.useFakeTimers()
+  test.api.mockResolvedValueOnce({ data: { state: 'pending' } })
+  test.api.mockRejectedValueOnce(Object.assign(new Error('Conflict'), { status: 409, apiError: { message: 'Session moved' } }))
+  render(<SwarmTeamSettings data={{ ...swarm, mainState: 'queued', mainModelWait: waiting }} members={[]} refresh={test.refresh} />)
+  fireEvent.change(mainPicker(), { target: { value: 'vision' } })
+  fireEvent.click(screen.getAllByRole('button', { name: 'swarm.settings.apply' })[0]!)
+  await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+  expect(mainPicker().disabled).toBe(false)
+  expect(screen.getByRole('alert').textContent).toContain('Session moved')
+  await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
+  expect(test.api).toHaveBeenCalledTimes(2)
+  vi.useRealTimers()
+})
+
+it('keeps a host-pending switch locked with a reason and reconciles manually', async () => {
+  vi.useFakeTimers()
+  let rejectCheck!: (error: unknown) => void
+  test.api.mockResolvedValueOnce({ data: { state: 'pending' } })
+  test.api.mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectCheck = reject }))
+  const view = render(<SwarmTeamSettings data={{ ...swarm, mainState: 'queued', mainModelWait: waiting }} members={[]} refresh={test.refresh} />)
+  fireEvent.change(mainPicker(), { target: { value: 'vision' } })
+  fireEvent.click(screen.getAllByRole('button', { name: 'swarm.settings.apply' })[0]!)
+  await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+  test.pending = { state: 'pending', model: 'vision' }
+  view.rerender(<SwarmTeamSettings data={{ ...swarm, mainState: 'queued', mainModelWait: waiting }} members={[]} refresh={test.refresh} />)
+  await act(async () => { rejectCheck(Object.assign(new Error('Conflict'), { status: 409, apiError: { message: 'Session moved' } })); await Promise.resolve() })
+  expect(mainPicker().disabled).toBe(true)
+  expect(screen.getByRole('alert').textContent).toContain('Session moved')
+  expect(screen.getByRole('button', { name: 'agent.retry' })).toBeTruthy()
+  await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
+  expect(test.api).toHaveBeenCalledTimes(2)
+  test.pending = null
+  test.api.mockResolvedValueOnce({ data: { state: 'applied' } })
+  view.rerender(<SwarmTeamSettings data={{ ...swarm, mainState: 'queued', mainModelWait: waiting }} members={[]} refresh={test.refresh} />)
+  await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+  expect(test.api).toHaveBeenCalledTimes(3)
+  expect(mainPicker().disabled).toBe(false)
+  expect(screen.queryByRole('alert')).toBeNull()
+  vi.useRealTimers()
+})
+
+it('adds a member with the current team revision', async () => {
+  test.api.mockResolvedValueOnce({ data: {} })
+  render(<SwarmTeamSettings data={swarm} members={[]} refresh={test.refresh} />)
+  fireEvent.change(screen.getByLabelText('swarm.settings.memberName'), { target: { value: 'ui' } })
+  fireEvent.change(screen.getByLabelText('swarm.settings.memberDuty'), { target: { value: 'Build the interface' } })
+  fireEvent.click(screen.getByRole('button', { name: 'swarm.settings.addMember' }))
+  await waitFor(() => expect(test.api).toHaveBeenCalledWith('POST', '/agent/swarms/team/members', {
+    commandKey: expect.any(String), expectedRevision: 1,
+    members: [{ name: 'ui', executor: 'claude', duty: 'Build the interface' }],
+  }))
+})
+
+it('configures a NULL-model member through execution migration while paused', async () => {
+  test.api.mockResolvedValueOnce({ data: {} })
+  const member = {
+    id: 'null-model', name: 'no-model', executor: 'claude' as const, duty: 'Work', state: 'unassigned',
+    registered: { id: 'null-model', swarm_id: 'team', name: 'no-model', executor: 'claude', dutyPreview: 'Work', workId: null, taskId: null, taskRevision: null, state: 'unassigned', memoryPath: '', roundCount: 0, model: null },
+  }
+  render(<SwarmTeamSettings data={{ ...swarm, paused: true, mainState: 'idle' }} members={[member]} refresh={test.refresh} />)
+  const picker = screen.getByRole<HTMLSelectElement>('combobox', { name: 'no-model' })
+  expect(picker.disabled).toBe(false)
+  fireEvent.change(picker, { target: { value: 'vision' } })
+  fireEvent.click(screen.getAllByRole('button', { name: 'swarm.settings.apply' }).slice(-1)[0]!)
+  await waitFor(() => expect(test.api).toHaveBeenCalledWith('POST', '/agent/swarms/team/execution-migrations', {
+    expectedRevision: 1, members: [{ memberId: 'null-model', executor: 'claude', model: 'vision' }], commandKey: expect.any(String),
+  }))
+})
+
+it('requires a pause before configuring a NULL-model member', () => {
+  const member = {
+    id: 'null-model', name: 'no-model', executor: 'claude' as const, duty: 'Work', state: 'unassigned',
+    registered: { id: 'null-model', swarm_id: 'team', name: 'no-model', executor: 'claude', dutyPreview: 'Work', workId: null, taskId: null, taskRevision: null, state: 'unassigned', memoryPath: '', roundCount: 0, model: null },
+  }
+  render(<SwarmTeamSettings data={swarm} members={[member]} refresh={test.refresh} />)
+  expect(screen.getByRole<HTMLSelectElement>('combobox', { name: 'no-model' }).disabled).toBe(true)
+  expect(screen.getByText('swarm.settings.pauseRequired')).toBeTruthy()
+})
+
+it('shows the backend failure reason for a rejected model migration', async () => {
+  test.api.mockRejectedValueOnce({ status: 409, apiError: { code: 'SWARM_MIGRATION_REQUIRES_PAUSE' } })
+  const member = {
+    id: 'null-model', name: 'no-model', executor: 'claude' as const, duty: 'Work', state: 'unassigned',
+    registered: { id: 'null-model', swarm_id: 'team', name: 'no-model', executor: 'claude', dutyPreview: 'Work', workId: null, taskId: null, taskRevision: null, state: 'unassigned', memoryPath: '', roundCount: 0, model: null },
+  }
+  render(<SwarmTeamSettings data={{ ...swarm, paused: true, mainState: 'idle' }} members={[member]} refresh={test.refresh} />)
+  fireEvent.change(screen.getByRole<HTMLSelectElement>('combobox', { name: 'no-model' }), { target: { value: 'vision' } })
+  fireEvent.click(screen.getAllByRole('button', { name: 'swarm.settings.apply' }).slice(-1)[0]!)
+  expect(await screen.findByText(/SWARM_MIGRATION_REQUIRES_PAUSE/)).toBeTruthy()
+})
+
+it('allows NULL-model migration while paused after an interrupted Main turn', () => {
+  const member = {
+    id: 'null-model', name: 'no-model', executor: 'claude' as const, duty: 'Work', state: 'unassigned',
+    registered: { id: 'null-model', swarm_id: 'team', name: 'no-model', executor: 'claude', dutyPreview: 'Work', workId: null, taskId: null, taskRevision: null, state: 'unassigned', memoryPath: '', roundCount: 0, model: null },
+  }
+  render(<SwarmTeamSettings data={{ ...swarm, paused: true, mainState: 'interrupted' }} members={[member]} refresh={test.refresh} />)
+  expect(screen.getByRole<HTMLSelectElement>('combobox', { name: 'no-model' }).disabled).toBe(false)
+})
+
+it('explains why NULL-model migration waits for a running Main turn', () => {
+  const member = {
+    id: 'null-model', name: 'no-model', executor: 'claude' as const, duty: 'Work', state: 'unassigned',
+    registered: { id: 'null-model', swarm_id: 'team', name: 'no-model', executor: 'claude', dutyPreview: 'Work', workId: null, taskId: null, taskRevision: null, state: 'unassigned', memoryPath: '', roundCount: 0, model: null },
+  }
+  render(<SwarmTeamSettings data={{ ...swarm, paused: true, mainState: 'running' }} members={[member]} refresh={test.refresh} />)
+  expect(screen.getByRole<HTMLSelectElement>('combobox', { name: 'no-model' }).disabled).toBe(true)
+  expect(screen.getByText('swarm.settings.mainBusy')).toBeTruthy()
 })

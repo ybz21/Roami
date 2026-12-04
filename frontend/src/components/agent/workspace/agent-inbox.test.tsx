@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
+import AgentHomePage from './AgentHomePage'
 import AgentInbox from './AgentInbox'
 import { api } from '../../../api'
 import { clearAgentDataCache } from './agent-data-cache'
 vi.mock('../../../api', () => ({ api: vi.fn() }))
 vi.mock('../../../i18n', () => ({ useI18n: () => ({ t: (key: string) => key, locale: 'en-US' }) }))
+vi.mock('../../MobileSubPage', () => ({ default: ({ children }: { children: React.ReactNode }) => children }))
 vi.mock('./AgentReminders', () => ({ default: ({ conversationId }: { conversationId: string }) => <p data-conversation={conversationId}>Future reminder</p> }))
 afterEach(() => { cleanup(); clearAgentDataCache(); vi.resetAllMocks() })
 const notices = [
@@ -25,7 +27,7 @@ it.each([null, undefined, ''])('keeps notices without a summary readable and nav
   fireEvent.click(notice)
   await waitFor(() => expect(select).toHaveBeenCalledWith('main', 'branch', 'message'))
   fireEvent.click(screen.getByRole('button', { name: 'agent.notification.readAll' }))
-  await waitFor(() => expect(api).toHaveBeenCalledWith('POST', '/agent/conversations/main/read', { eventId: 5 }))
+  await waitFor(() => expect(api).toHaveBeenCalledWith('POST', '/agent/notifications/read?conversationId=main', { eventId: 5 }))
 })
 it('loads a short page only when opened and applies Unread on the server', async () => {
   vi.mocked(api).mockImplementation(async (_method, path) => ({ data: { items: path.includes('unreadOnly=true') ? notices.slice(0, 1) : notices, nextCursor: null } }))
@@ -50,7 +52,7 @@ it('marks all notices through the observed watermark without downloading every p
   await screen.findByText('New report')
   fireEvent.click(screen.getByRole('button', { name: 'agent.notification.readAll' }))
   await waitFor(() => expect(state.refresh).toHaveBeenCalled())
-  expect(api).toHaveBeenCalledWith('POST', '/agent/conversations/main/read', { eventId: 4 })
+  expect(api).toHaveBeenCalledWith('POST', '/agent/notifications/read?conversationId=main', { eventId: 4 })
   expect(vi.mocked(api).mock.calls.some(call => call[1].includes('before='))).toBe(false)
   expect(screen.getByText('Future reminder')).toBeTruthy()
 })
@@ -76,22 +78,33 @@ it('scopes a conversation workspace on the server and acknowledges only that con
   expect(screen.queryByText('Another project')).toBeNull()
   expect(api).toHaveBeenCalledWith('GET', expect.stringContaining('conversationId=main'), undefined, expect.anything())
   fireEvent.click(screen.getByRole('button', { name: 'agent.notification.readAll' }))
-  await waitFor(() => expect(api).toHaveBeenCalledWith('POST', '/agent/conversations/main/read', { eventId: 4 }))
+  await waitFor(() => expect(api).toHaveBeenCalledWith('POST', '/agent/notifications/read?conversationId=main', { eventId: 4 }))
   expect(vi.mocked(api).mock.calls.some(([method, path]) => method === 'POST' && path === '/agent/notifications/read')).toBe(false)
 })
 
-it('limits the Home entry to its own instance even if a response includes OKR messages', async () => {
-  vi.mocked(api).mockImplementation(async (_method, path) => ({ data: path.includes('/summary') ? { conversationId: 'main', unread: 1, cursor: 4 } : { items: [...notices, { ...notices[0], id: 900, conversation_id: 'okr-main', title: 'OKR delivery' }], nextCursor: null } }))
+it('limits the Home entry to its own instance even if a response includes another delivery', async () => {
+  vi.mocked(api).mockImplementation(async (_method, path) => ({ data: path.includes('/summary') ? { conversationId: 'main', unread: 1, cursor: 4 } : { items: [...notices, { ...notices[0], id: 900, conversation_id: 'project-main', title: 'Project delivery' }], nextCursor: null } }))
   const state = { ...inbox(), unread: 99, cursor: 900 }, select = vi.fn()
   render(<AgentInbox inbox={state} select={select} />)
   await screen.findByText('New report')
-  expect(screen.queryByText('OKR delivery')).toBeNull()
+  expect(screen.queryByText('Project delivery')).toBeNull()
   expect(screen.getByText('Future reminder').getAttribute('data-conversation')).toBe('main')
   expect(vi.mocked(api).mock.calls.every(([, path]) => path.includes('conversationId=main'))).toBe(true)
   fireEvent.click(screen.getByRole('button', { name: 'agent.notification.readAll' }))
-  await waitFor(() => expect(api).toHaveBeenCalledWith('POST', '/agent/conversations/main/read', { eventId: 4 }))
+  await waitFor(() => expect(api).toHaveBeenCalledWith('POST', '/agent/notifications/read?conversationId=main', { eventId: 4 }))
   fireEvent.click(screen.getByText('New report'))
   await waitFor(() => expect(select).toHaveBeenCalledWith('main', 'branch', 'message'))
+})
+
+it('loads the source project inbox when opened by a system notice', async () => {
+  const alert = { ...notices[0], conversation_id: 'project-main', message_id: null, summary: 'Background task failed' }
+  vi.mocked(api).mockImplementation(async (_method, path) => ({ data: path.includes('/summary')
+    ? { conversationId: 'project-main', unread: 1, cursor: alert.id }
+    : { items: [alert, ...notices], nextCursor: null } }))
+  render(<AgentHomePage node={null} page={{ view: 'notifications', origin: 'home/project-main', task: '' }} inbox={inbox()} projects={[]} select={vi.fn()} onSession={vi.fn()} onChanged={vi.fn()} />)
+  expect(await screen.findByText('Background task failed')).toBeTruthy()
+  expect(screen.queryByText('Report ready: 交付文件')).toBeNull()
+  expect(api).toHaveBeenCalledWith('GET', expect.stringContaining('conversationId=project-main'), undefined, expect.anything())
 })
 
 it('does not fetch an owner-wide inbox before the Home instance is known or after it fails', async () => {

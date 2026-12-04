@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { I18nProvider } from '../../i18n'
 import Markdown from './MarkdownImpl'
+import { RestrictedMarkdown } from './markdown-resource-policy'
 import { setCurrentNode } from '../cluster/node-url'
 import { resetStack, stackSize } from '../shell/useBackDismiss'
 
@@ -126,4 +127,33 @@ describe('local file deliveries', () => {
     show(href)
     expect(screen.getByText('demo').getAttribute('href')).toBeFalsy()
   })
+})
+
+it('keeps team Markdown from fetching images or resolving arbitrary host paths', () => {
+  const reference = (label: string, url: string) => `[${label}](${url})`
+  const content = [
+    '![remote](https://fixture.invalid/beacon.png)',
+    '![protocol relative](//fixture.invalid/beacon.png)',
+    '![reference][beacon]',
+    '![local](file:///home/worker/local.png)',
+    '![same origin](/api/file/home/worker/local.png)',
+    '<img src="https://fixture.invalid/raw.png">',
+    reference('file URI', 'file:///home/worker/log.md'),
+    reference('raw path', '/home/worker/log.md'),
+    reference('file API', '/api/file/raw?path=%2Fhome%2Fworker%2Flog.md'),
+    reference('artifact', '/api/agent/artifacts/current-run/content'),
+    reference('ordinary link', 'https://fixture.invalid/docs'),
+    ['```mermaid', 'graph TD; A --> B;', '```'].join('\n'),
+    '[beacon]: https://fixture.invalid/reference.png',
+  ].join('\n\n')
+  const resolveHref = vi.fn((href: string) => '/api/file' + href)
+  const { container } = render(<I18nProvider><RestrictedMarkdown.Provider value={true}>
+    <Markdown resolveHref={resolveHref}>{content}</Markdown>
+  </RestrictedMarkdown.Provider></I18nProvider>)
+  expect(container.querySelector('img, svg.mermaid, [src]')).toBeNull()
+  expect(resolveHref).not.toHaveBeenCalled()
+  for (const label of ['file URI', 'raw path', 'file API']) expect(screen.getByText(label).getAttribute('href')).toBeFalsy()
+  expect(screen.getByRole('link', { name: 'artifact' }).getAttribute('href')).toBe('/api/agent/artifacts/current-run/content')
+  expect(screen.getByRole('link', { name: 'ordinary link' }).getAttribute('href')).toBe('https://fixture.invalid/docs')
+  expect(screen.getByText('graph TD; A --> B;')).toBeTruthy()
 })

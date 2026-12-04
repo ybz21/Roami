@@ -11,12 +11,12 @@ from test_swarm_coordination import delegated_team as delegated_team_fixture
 from test_swarm_provider_generations import prepared
 from test_swarm_result_observations import build, observations, report
 
+from roami_agent.coordinator.main_model_selection import pending_model_selection
 from roami_agent.executors.targets import TargetDirectory
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import now_ms
 from roami_agent.storage.database import event, row
 from roami_agent.storage.swarm_coordination import admitted_batch
-from roami_okr.main_model_selection import pending_model_selection
 
 coordination = coordination_fixture
 delegated_team = delegated_team_fixture
@@ -142,7 +142,7 @@ async def test_confirmed_main_model_change_only_expedites_current_route_retry(
     }
     current_time = now_ms()
     assert retry["available_ms"] > current_time
-    monkeypatch.setattr("roami_okr.main_model_selection.now_ms", lambda: current_time)
+    monkeypatch.setattr("roami_agent.coordinator.main_model_selection.now_ms", lambda: current_time)
 
     async def command(sub, *args, spec=None):
         if sub == "select-model":
@@ -319,7 +319,7 @@ async def test_provider_recovery_preserves_current_wait_and_result(
         "recoverProviderFromLaunchKey": source,
     }
     current_time = now_ms()
-    monkeypatch.setattr("roami_okr.main_model_selection.now_ms", lambda: current_time)
+    monkeypatch.setattr("roami_agent.coordinator.main_model_selection.now_ms", lambda: current_time)
     if change:
         with pytest.raises(DomainError, match="PROJECT_MAIN_PROVIDER_RECOVERY_UNCONFIRMED"):
             await runtime.main_executions.configure("alice", cid, request)

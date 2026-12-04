@@ -2,6 +2,7 @@ import core from './en-US/core'
 import shell from './en-US/shell'
 import auth from './en-US/auth'
 import sessions from './en-US/sessions'
+import race from './en-US/race'
 import terminal from './en-US/terminal'
 import files from './en-US/files'
 import git from './en-US/git'
@@ -26,6 +27,7 @@ const enUS = {
   ...shell,
   ...auth,
   ...sessions,
+  ...race,
   ...terminal,
   ...files,
   ...git,

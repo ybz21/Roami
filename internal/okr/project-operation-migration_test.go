@@ -134,7 +134,7 @@ CREATE TABLE review_evidence(review_id TEXT PRIMARY KEY, project_id TEXT NOT NUL
 		}
 	}
 	var version, owned, operations int
-	if err = current.db.QueryRow(`SELECT max(version) FROM schema_meta`).Scan(&version); err != nil || version != 4 {
+	if err = current.db.QueryRow(`SELECT max(version) FROM schema_meta`).Scan(&version); err != nil || version != 5 {
 		t.Fatal(version, err)
 	}
 	if err = current.db.QueryRow(`SELECT count(*) FROM file_workspaces WHERE project_id='file-project'`).Scan(&owned); err != nil || owned != 1 {

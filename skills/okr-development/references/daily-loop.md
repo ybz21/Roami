@@ -135,7 +135,7 @@ Main 查看执行记录、产物和停止证明；保留草稿，不自动重发
 
 先查询本机插件/命令的实际能力。现有 cron 的 action=agent 每次会创建会话，不适合长期Main。
 action=exec 执行 daily-operations Skill 的有界脚本：先核对 projectGoalDailyWake、原项目 Main
-和仍有效的 delegationId，再通过 roami swarm daily 提交原目标的本地日期槽，不写新用户消息。
+和仍有效的 delegationId，再通过 roami swarm wake 提交原目标的本地日期槽，不写新用户消息。
 忙碌或等待用户回答时保留同一通知，不中断用户对话；日期槽和未开始的协调回合跨日后不补跑。
 Main 读取本日计划、当前任务并续派原成员；不要定时启动替代 Agent。普通 reminder
 只产生提醒，不证明模型已执行 Connector；autoCollect 也不是任意Skill的日更调度器。
@@ -256,7 +256,7 @@ nextDue、job、路径或本地 receipt。等待回执不创建计划、任务�
 
 ## 保存复盘与失败恢复
 
-先读取当前项目状态。工具目录提供 `project_okr_review` 时，项目 Main 使用该入口；协调回合使用 `swarm_project_review`。尚未提供时沿用 `project_okr_update` 或协调回合的 `swarm_project_update`，选择 `operation: "review"`，payload 使用真实整数 `revision`、非空 `summary` 和可选文本 `actions`。项目与团队身份保持宿主绑定，不能切到首页或其他项目。
+先读取当前项目状态。项目 Main 使用 `project_okr_review`，协调回合使用 `swarm_project_review`，提交当前整数 `revision`、非空 `summary` 和可选文本 `actions`。宿主绑定项目、团队身份和复盘操作键。
 
 summary 写本轮实际结果、证据、未完成事项；actions 写下一步。不要用占位复盘探测字段。字段错误先读返回的公开契约，不能把一次成功写入当作参数测试。同一请求重试沿用原业务键；改稿或刷新修订不应制造第二条复盘。若已误写，保留历史并用真实后续复盘明确更正，不算有效成果。
 

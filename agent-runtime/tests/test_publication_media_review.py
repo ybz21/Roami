@@ -6,14 +6,14 @@ from test_publication_media_inputs import media_inputs
 from test_swarm_coordination import coordination as coordination_fixture
 from test_swarm_delegations import delegated_team as delegated_team_fixture
 
-from roami_agent.dispatch.publication_review import PublicationReview
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.serialization import encoded
-from roami_agent.publication.approved_assets import approved_assets
 from roami_agent.replies.source_review import SourceReplyReview
 from roami_agent.storage.database import event
-from roami_agent.storage.publication_media_evidence import reviewed_media_images
 from roami_agent.storage.transcript_repository import message
+from roami_publication.approved_assets import approved_assets
+from roami_publication.publication_media_evidence import reviewed_media_images
+from roami_publication.review import PublicationReview
 
 coordination = coordination_fixture
 delegated_team = delegated_team_fixture
@@ -34,7 +34,7 @@ async def reviewed(
     manifest = await runtime.db.call(
         lambda db: json.loads(
             db.execute(
-                "SELECT manifest_json FROM swarm_publication_versions WHERE id=?",
+                "SELECT manifest_json FROM action_versions WHERE id=?",
                 (inspected["versionId"],),
             ).fetchone()[0]
         )
@@ -85,7 +85,7 @@ async def test_complete_main_media_inputs_can_be_approved_without_publishing(
     stored = await runtime.db.call(
         lambda db: json.loads(
             db.execute(
-                "SELECT proof_json FROM swarm_publication_reviews WHERE id=?", (value["reviewId"],)
+                "SELECT proof_json FROM action_reviews WHERE id=?", (value["reviewId"],)
             ).fetchone()[0]
         )
     )
@@ -102,7 +102,7 @@ async def test_missing_independent_media_evidence_never_records_approval(coordin
         )
     assert (
         await runtime.db.call(
-            lambda db: db.execute("SELECT count(*) FROM swarm_publication_reviews").fetchone()[0]
+            lambda db: db.execute("SELECT count(*) FROM action_reviews").fetchone()[0]
         )
         == 0
     )
@@ -205,7 +205,7 @@ async def test_native_media_approval_uses_complete_text_and_current_sample_pixel
     stored = await runtime.db.call(
         lambda db: json.loads(
             db.execute(
-                "SELECT proof_json FROM swarm_publication_reviews WHERE id=?",
+                "SELECT proof_json FROM action_reviews WHERE id=?",
                 (review["reviewId"],),
             ).fetchone()[0]
         )
@@ -228,7 +228,7 @@ async def test_publisher_round_keeps_approved_media_but_never_removed_review_sou
     scope = await runtime.db.call(
         lambda db: json.loads(
             db.execute(
-                "SELECT manifest_json FROM swarm_publication_versions WHERE id=?",
+                "SELECT manifest_json FROM action_versions WHERE id=?",
                 (inspected["versionId"],),
             ).fetchone()[0]
         )["author"]
@@ -283,7 +283,7 @@ async def test_audio_only_and_silent_video_follow_their_actual_evidence(
 async def test_final_transaction_rejects_evidence_removed_after_io(
     coordination, monkeypatch, fault
 ):
-    import roami_agent.dispatch.publication_review as module
+    import roami_publication.review as module
 
     runtime, binding, inspected = await reviewed(coordination)
     save = module.save_review
@@ -305,7 +305,7 @@ async def test_final_transaction_rejects_evidence_removed_after_io(
         )
     assert (
         await runtime.db.call(
-            lambda db: db.execute("SELECT count(*) FROM swarm_publication_reviews").fetchone()[0]
+            lambda db: db.execute("SELECT count(*) FROM action_reviews").fetchone()[0]
         )
         == 0
     )

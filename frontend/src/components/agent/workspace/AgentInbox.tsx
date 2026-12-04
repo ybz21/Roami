@@ -52,7 +52,7 @@ function ConversationInbox({ inbox, select, onNavigate, conversationId }: { conv
   const markAll = async () => {
     setBusy(true); setFailed(false)
     const cursor = Math.max(scopedSummary?.cursor || 0, ...notices.map(n => n.id))
-    try { await api('POST', '/agent/conversations/' + encodeURIComponent(conversationId) + '/read', { eventId: cursor }); setAcknowledged({ scope, cursor }); pages.refresh(); summary.refresh() }
+    try { await api('POST', '/agent/notifications/read?conversationId=' + encodeURIComponent(conversationId), { eventId: cursor }); setAcknowledged({ scope, cursor }); pages.refresh(); summary.refresh() }
     catch { setFailed(true) }
     finally { setBusy(false); inbox.refresh() }
   }

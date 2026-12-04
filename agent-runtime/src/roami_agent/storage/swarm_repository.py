@@ -17,32 +17,44 @@ def group(db, owner, swarm_id):
     if not value:
         raise DomainError("SWARM_NOT_FOUND", 404)
     owned(db, owner, value["conversation_id"])
-    if value["scope_project_id"] is not None and (
+    if value["scope_kind"] == "project" and (
         project_scope(db, owner, value["conversation_id"], json.loads(value["target_json"]))
-        != value["scope_project_id"]
+        != value["scope_id"]
     ):
         raise DomainError("SWARM_PROJECT_SCOPE_CONFLICT", 409)
     return value
 
 
-def receipt(db, owner, key, payload, write, *, swarm_id=None, scope_project_id=None):
+def scope_view(team):
+    kind, ident = team["scope_kind"], team["scope_id"]
+    if kind == "project":
+        return {"kind": kind, "projectId": ident}
+    if kind:
+        return {"kind": kind, "id": ident}
+    return {
+        "kind": "unbound" if json.loads(team["target_json"]).get("kind") == "project" else "general"
+    }
+
+
+def receipt(db, owner, key, payload, write, *, swarm_id=None, scope=None):
     if not isinstance(key, str) or not key.strip() or len(key) > 200:
         raise DomainError("INVALID_REQUEST_KEY")
     digest = hashlib.sha256(encoded(payload).encode()).hexdigest()
     value = group(db, owner, swarm_id) if swarm_id else None
-    scope = (value["scope_project_id"] if value else scope_project_id) or ""
+    kind, ident = (value["scope_kind"], value["scope_id"]) if value else (scope or (None, None))
+    kind, ident = kind or "", ident or ""
     prior = row(
         db,
-        "SELECT * FROM swarm_commands WHERE owner_id=? AND scope_project_id=? AND command_key=?",
-        (owner, scope, key),
+        "SELECT * FROM swarm_commands WHERE owner_id=? AND scope_kind=? AND scope_id=? AND command_key=?",
+        (owner, kind, ident, key),
     )
-    if scope:
+    if kind == "project":
         legacy = row(
             db,
-            "SELECT * FROM swarm_commands WHERE owner_id=? AND scope_project_id='' AND command_key=?",
+            "SELECT * FROM swarm_commands WHERE owner_id=? AND scope_kind='' AND scope_id='' AND command_key=?",
             (owner, key),
         )
-        if legacy and legacy_receipt_in_scope(db, owner, scope, legacy):
+        if legacy and legacy_receipt_in_scope(db, owner, ident, legacy):
             if prior and (prior["digest"], prior["receipt_json"]) != (
                 legacy["digest"],
                 legacy["receipt_json"],
@@ -57,8 +69,8 @@ def receipt(db, owner, key, payload, write, *, swarm_id=None, scope_project_id=N
         require_scope(value)
     result = write()
     db.execute(
-        "INSERT INTO swarm_commands(owner_id,command_key,digest,receipt_json,scope_project_id) VALUES(?,?,?,?,?)",
-        (owner, key, digest, encoded(result), scope),
+        "INSERT INTO swarm_commands(owner_id,command_key,digest,receipt_json,scope_kind,scope_id) VALUES(?,?,?,?,?,?)",
+        (owner, key, digest, encoded(result), kind, ident),
     )
     return result
 
@@ -73,8 +85,9 @@ def changed(db, value, kind="swarm.changed"):
 def enqueue(db, swarm_id, key):
     db.execute(
         "INSERT OR IGNORE INTO jobs(id,kind,aggregate_id,dedupe_key,payload_json,state,available_ms) "
-        "VALUES(?,'swarm.advance',?,?,?,'queued',?)",
-        (identity(), swarm_id, "swarm:" + key, encoded({}), now_ms()),
+        "SELECT ?,'swarm.advance',?,?,?,'queued',? WHERE NOT EXISTS ("
+        "SELECT 1 FROM jobs WHERE kind='swarm.advance' AND aggregate_id=? AND state='queued')",
+        (identity(), swarm_id, "swarm:" + key, encoded({}), now_ms(), swarm_id),
     )
 
 
@@ -224,6 +237,61 @@ def unavailable_current_work(value):
     value.update(state="unknown", currentMemberIds=None, currentWorkIds=None)
 
 
+def post_rows(db, conversation_id, swarm_id, *, before=None, limit=100):
+    before_clause = "AND p.id < ?" if before is not None else ""
+    params = [conversation_id, swarm_id]
+    if before is not None:
+        params.append(before)
+    params.append(limit)
+    posts = rows(
+        db,
+        "SELECT p.id,p.author,p.text,p.task_id AS taskId,p.created_ms AS createdMs,"
+        "CASE WHEN r.author_kind IN ('member','main') OR p.author!='human' OR p.turn_id IS NOT NULL OR p.delivery_json IS NOT NULL "
+        "THEN 'accepted' ELSE 'pending' END AS deliveryState,"
+        "t.id AS mainTurnId,t.state AS mainTurnState,r.kind,r.author_kind AS authorKind,r.reply_to_post_id AS replyTo,"
+        "r.recipient_member_id AS recipientMemberId,r.source_task_revision AS sourceRevision,r.source_run_id AS sourceRunId "
+        "FROM swarm_posts p LEFT JOIN swarm_post_routes r ON r.post_id=p.id "
+        "LEFT JOIN turns t ON t.id=p.turn_id AND t.conversation_id=? "
+        "AND p.author='human' AND p.task_id IS NULL "
+        "AND json_extract(CASE WHEN json_valid(p.delivery_json) THEN p.delivery_json ELSE '{}' END,'$.kind')='message' "
+        "WHERE p.swarm_id=? " + before_clause + " ORDER BY p.id DESC LIMIT ?",
+        params,
+    )[::-1]
+    deliveries = {}
+    for item in rows(
+        db,
+        "SELECT i.post_id AS postId,i.main_conversation_id AS mainConversationId,i.member_id AS memberId,"
+        "i.read_ms AS readMs,i.handled_post_id AS replyPostId FROM swarm_inbox i "
+        "WHERE i.post_id IN (SELECT id FROM swarm_posts WHERE swarm_id=? "
+        + ("AND id < ?" if before is not None else "")
+        + " ORDER BY id DESC LIMIT ?)",
+        [swarm_id] + ([before] if before is not None else []) + [limit],
+    ):
+        deliveries.setdefault(item.pop("postId"), []).append(item)
+    for post in posts:
+        post["kind"] = post["kind"] or "progress"
+        post["inbox"] = deliveries.get(post["id"], [])
+        turn_id = post.pop("mainTurnId")
+        turn_state = post.pop("mainTurnState")
+        if turn_id:
+            post["mainTurn"] = {
+                "id": turn_id,
+                "conversationId": conversation_id,
+                "state": turn_state,
+            }
+    return posts
+
+
+def post_page(db, owner, swarm_id, *, before=None, limit=50):
+    value = group(db, owner, swarm_id)
+    posts = post_rows(db, value["conversation_id"], swarm_id, before=before, limit=limit + 1)
+    has_more = len(posts) > limit
+    if has_more:
+        posts = posts[-limit:]
+    oldest = posts[0]["id"] if posts else None
+    return {"posts": posts, "hasMore": has_more, "oldestId": oldest}
+
+
 def snapshot(db, owner, swarm_id, *, work_pause_view):
     value = group(db, owner, swarm_id)
     work = rows(db, "SELECT * FROM swarm_work_items WHERE swarm_id=? ORDER BY rowid", (swarm_id,))
@@ -322,40 +390,7 @@ def snapshot(db, owner, swarm_id, *, work_pause_view):
         "SELECT COALESCE(MAX(id),0) FROM events WHERE conversation_id=?",
         (value["conversation_id"],),
     ).fetchone()[0]
-    posts = rows(
-        db,
-        "SELECT p.id,p.author,p.text,p.task_id AS taskId,p.created_ms AS createdMs,"
-        "CASE WHEN r.author_kind IN ('member','main') OR p.author!='human' OR p.turn_id IS NOT NULL OR p.delivery_json IS NOT NULL "
-        "THEN 'accepted' ELSE 'pending' END AS deliveryState,"
-        "t.id AS mainTurnId,t.state AS mainTurnState,r.kind,r.author_kind AS authorKind,r.reply_to_post_id AS replyTo,"
-        "r.recipient_member_id AS recipientMemberId,r.source_task_revision AS sourceRevision,r.source_run_id AS sourceRunId "
-        "FROM swarm_posts p LEFT JOIN swarm_post_routes r ON r.post_id=p.id "
-        "LEFT JOIN turns t ON t.id=p.turn_id AND t.conversation_id=? "
-        "AND p.author='human' AND p.task_id IS NULL "
-        "AND json_extract(CASE WHEN json_valid(p.delivery_json) THEN p.delivery_json ELSE '{}' END,'$.kind')='message' "
-        "WHERE p.swarm_id=? ORDER BY p.id DESC LIMIT 100",
-        (value["conversation_id"], swarm_id),
-    )[::-1]
-    deliveries = {}
-    for item in rows(
-        db,
-        "SELECT i.post_id AS postId,i.main_conversation_id AS mainConversationId,i.member_id AS memberId,"
-        "i.read_ms AS readMs,i.handled_post_id AS replyPostId FROM swarm_inbox i "
-        "WHERE i.post_id IN (SELECT id FROM swarm_posts WHERE swarm_id=? ORDER BY id DESC LIMIT 100)",
-        (swarm_id,),
-    ):
-        deliveries.setdefault(item.pop("postId"), []).append(item)
-    for post in posts:
-        post["kind"] = post["kind"] or "progress"
-        post["inbox"] = deliveries.get(post["id"], [])
-        turn_id = post.pop("mainTurnId")
-        turn_state = post.pop("mainTurnState")
-        if turn_id:
-            post["mainTurn"] = {
-                "id": turn_id,
-                "conversationId": value["conversation_id"],
-                "state": turn_state,
-            }
+    posts = post_rows(db, value["conversation_id"], swarm_id, limit=100)
     main_messages = rows(
         db,
         "SELECT id,role,substr(json_extract(native_content(content_json),'$.text'),1,16000) AS text,created_ms AS createdMs FROM messages WHERE turn_id IN (SELECT turn_id FROM swarm_posts WHERE swarm_id=? AND turn_id IS NOT NULL UNION SELECT j.aggregate_id FROM jobs j WHERE j.kind='turn.run' AND json_extract(j.payload_json,'$.completion.taskId') IN (SELECT task_id FROM swarm_work_items WHERE swarm_id=?)) AND role='assistant' AND deleted_ms IS NULL ORDER BY created_ms DESC LIMIT 50",
@@ -367,7 +402,7 @@ def snapshot(db, owner, swarm_id, *, work_pause_view):
         "ORDER BY CASE state WHEN 'running' THEN 0 WHEN 'queued' THEN 1 ELSE 2 END,created_ms DESC,rowid DESC LIMIT 1",
         (value["conversation_id"],),
     )
-    if value["scope_project_id"] is not None and main_turn and main_turn["state"] == "running":
+    if main_turn and main_turn["state"] == "running":
         submission = row(
             db,
             "SELECT json_extract(e.payload_json,'$.state') AS state,e.created_ms AS observedAtMs "
@@ -403,13 +438,7 @@ def snapshot(db, owner, swarm_id, *, work_pause_view):
         "id": swarm_id,
         "name": value["name"],
         "logo": value["logo"],
-        "scope": {"kind": "project", "projectId": value["scope_project_id"]}
-        if value["scope_project_id"]
-        else {
-            "kind": "unbound"
-            if json.loads(value["target_json"]).get("kind") == "project"
-            else "general"
-        },
+        "scope": scope_view(value),
         "goal": value["goal"],
         "engine": "roami_v2",
         "mainConversationId": value["conversation_id"],

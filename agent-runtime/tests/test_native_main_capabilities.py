@@ -12,13 +12,13 @@ from test_project_main_execution import setup_main
 
 from roami_agent.context.native_prompt import INLINE_LIMIT, PAGE_BYTES, READ_CAPABILITY
 from roami_agent.context.swarm_coordination import CURRENT_BATCH_PREFIX
+from roami_agent.coordinator.main_execution import main_binding
+from roami_agent.coordinator.native_main import NativeMain
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.serialization import encoded
 from roami_agent.protocol.tools import Tool, object_schema
 from roami_agent.server.http import create_app
 from roami_agent.storage.database import row
-from roami_okr.main_execution import main_binding
-from roami_okr.native_main import NativeMain
 
 pytest_plugins = ["test_project_main_wakeup"]
 
@@ -375,7 +375,7 @@ async def test_native_artifact_view_lives_only_for_the_admitted_turn(native_main
     async def finished(*args, **kwargs):
         return "done"
 
-    monkeypatch.setattr(runtime, "_run_turn", finished)
+    monkeypatch.setattr(runtime, "run_loop", finished)
     assert await runtime.run_turn({**turn, "lease_epoch": turn["lease_epoch"] + 1}) == "done"
     assert image.is_symlink()
     assert await runtime.run_turn(turn) == "done"
@@ -914,3 +914,30 @@ async def test_native_main_updates_its_existing_roster_through_signed_capabiliti
     snapshot = status["result"]
     assert snapshot["mainConversationId"] == main["id"] and not snapshot["members"]
     assert snapshot["retiredMembers"][0]["id"] == ident
+
+
+async def test_codex_native_main_can_page_the_frozen_prompt(native_main):
+    from roami_agent.context.native_prompt import NativePrompt
+
+    runtime, main, turn, original_context = native_main
+    binding = await runtime.db.call(lambda db: main_binding(db, "alice", main["id"]))
+    key = "project-main:" + turn["id"] + ":" + "c" * 24
+    prompt = NativePrompt([{"role": "system", "content": CURRENT_BATCH_PREFIX + "Frozen evidence"}])
+    turn = {**turn, "native_launch_key": key}
+    brief = await runtime.main_capabilities.brief(
+        {**binding, "executor": "codex"}, turn, prepared_context=prompt
+    )
+    assert READ_CAPABILITY in brief
+    context = next(
+        saved
+        for path in (runtime.db.data_root / "agents/capability-contexts").glob("*.json")
+        if (saved := json.loads(path.read_text())).get("promptLaunchKey") == key
+    )
+    assert "nativeLaunchKey" not in context
+    with pytest.raises(DomainError, match="NATIVE_PROMPT_CONTEXT_UNAVAILABLE"):
+        await runtime.main_capabilities.call(READ_CAPABILITY, request(original_context), "alice")
+    result = await runtime.main_capabilities.call(READ_CAPABILITY, request(context), "alice")
+    assert result["result"]["coordinationIndex"] == 0
+    runtime.main_capabilities.release_prompt(turn)
+    with pytest.raises(DomainError, match="NATIVE_PROMPT_CONTEXT_UNAVAILABLE"):
+        await runtime.main_capabilities.call(READ_CAPABILITY, request(context), "alice")

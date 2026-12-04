@@ -3,10 +3,10 @@ import json
 import pytest
 from test_main_file_image_inputs import main_read as main_read_fixture
 
-from roami_agent.dispatch.publication_text_review import PublicationTextReview
 from roami_agent.protocol.errors import DomainError
-from roami_agent.storage.publication_text_evidence import reviewed_text
 from roami_agent.storage.transcript_repository import message
+from roami_publication.publication_text_evidence import reviewed_text
+from roami_publication.text_review import PublicationTextReview
 
 main_read = main_read_fixture
 

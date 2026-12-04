@@ -4,6 +4,7 @@ import { api } from '../../api'
 import { useI18n } from '../../i18n'
 import { nodeApi } from '../cluster/node-url'
 import Markdown from '../markdown/Markdown'
+import { RestrictedMarkdown } from '../markdown/markdown-resource-policy'
 import SwarmStudio from './SwarmStudio'
 import './swarm.css'
 
@@ -15,14 +16,14 @@ type LegacyHistory = {
   truncated: { members: boolean; tasks: boolean; posts: boolean }; unavailableSources?: string[]
 }
 
-export default function LegacySwarmHistory({ projectId, onManage }: { projectId: string; onManage: () => void }) {
-  const { t } = useI18n(), path = `/projects/${encodeURIComponent(projectId)}/okr/legacy-swarm`, scope = nodeApi(path)
+export default function LegacySwarmHistory({ historyPath, onManage }: { historyPath: string; onManage: () => void }) {
+  const { t } = useI18n(), scope = nodeApi(historyPath)
   const [data, setData] = useState<LegacyHistory | null>(null), [loading, setLoading] = useState(true), [error, setError] = useState(false), [retry, setRetry] = useState(0)
   const [tab, setTab] = useState('studio'), [selected, setSelected] = useState('')
   useEffect(() => {
     const controller = new AbortController()
     setLoading(true); setError(false); setData(null)
-    void api('GET', path, undefined, { signal: controller.signal }).then(value => {
+    void api('GET', historyPath, undefined, { signal: controller.signal }).then(value => {
       const history = value.data
       if (history && (history.source !== 'legacy' || history.historical !== true || history.verified !== false || !Array.isArray(history.members) || !Array.isArray(history.tasks) || !Array.isArray(history.posts))) throw new Error('INVALID_LEGACY_HISTORY')
       if (!controller.signal.aborted) setData(history || null)
@@ -31,7 +32,7 @@ export default function LegacySwarmHistory({ projectId, onManage }: { projectId:
   }, [scope, retry])
   const nodes = (data?.members || []).map((member, index) => ({ id: 'legacy-' + index, name: member.name, executor: member.kind || '', state: 'idle' }))
   if (loading) return <div className="swarm-loading"><Spin /></div>
-  return <section className="swarm-legacy" aria-label={t('swarm.legacy.title')}>
+  return <RestrictedMarkdown.Provider value={true}><section className="swarm-legacy" aria-label={t('swarm.legacy.title')}>
     <header className="swarm-panel-head"><strong>{data?.name || t('swarm.legacy.title')}</strong><Button onClick={onManage}>{t('swarm.legacy.connect')}</Button></header>
     {data && <><p role="status" className="swarm-note">{t('swarm.legacy.hint')}</p><nav className="swarm-tabs" aria-label={t('swarm.managed.workspace')}>{['studio', 'chat', 'board'].map(key => <button type="button" key={key} aria-pressed={tab === key} onClick={() => setTab(key)}>{t(`swarm.managed.tab.${key}`)}</button>)}</nav></>}
     {Boolean(data?.unavailableSources?.length) && <p role="status" className="swarm-note">{t('swarm.legacy.partial')}</p>}
@@ -44,5 +45,5 @@ export default function LegacySwarmHistory({ projectId, onManage }: { projectId:
         {Object.values(data.truncated).some(Boolean) && <p className="swarm-note">{t('swarm.legacy.truncated')}</p>}
       </>}
     </div>
-  </section>
+  </section></RestrictedMarkdown.Provider>
 }

@@ -19,7 +19,7 @@ def native_interaction_code(db, task_id, run_id, revision):
     return latest["code"] if latest else None
 
 
-def retain_native_interaction(db, task, run, receipt):
+def retain_native_interaction(db, task, run, receipt, *, emit=event):
     observation = receipt.get("nativeInteraction")
     if (
         not isinstance(observation, dict)
@@ -53,7 +53,7 @@ def retain_native_interaction(db, task, run, receipt):
         or native_interaction_code(db, task["id"], run["id"], run["task_revision"]) == code
     ):
         return
-    event(
+    emit(
         db,
         task["origin_conversation_id"],
         "task.native_interaction",

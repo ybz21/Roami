@@ -29,6 +29,15 @@ var claudePickerTargetUnconfirmed = errors.New("SESSION_MODEL_SELECTION_TARGET_U
 
 // SelectClaudeModel sends a local control command once. A retry reconciles the saved evidence.
 func (s Session) SelectClaudeModel(ctx context.Context, spec record.ModelSelectionSpec) (record.ClaudeModelSelection, error) {
+	return s.selectClaudeModel(ctx, spec, false)
+}
+
+// ObserveClaudeModel reconciles the original journal without operating the picker.
+func (s Session) ObserveClaudeModel(ctx context.Context, spec record.ModelSelectionSpec) (record.ClaudeModelSelection, error) {
+	return s.selectClaudeModel(ctx, spec, true)
+}
+
+func (s Session) selectClaudeModel(ctx context.Context, spec record.ModelSelectionSpec, observe bool) (record.ClaudeModelSelection, error) {
 	if spec.Key == "" || len(spec.Key) > 200 || spec.PreparedFrom == "" || spec.ExpectedModel == "" || spec.Model == "" ||
 		(spec.ObservedNativeModel == "" && spec.ExpectedModel == spec.Model) ||
 		(spec.ObservedNativeModel != "" && (spec.Model != spec.ExpectedModel || spec.AllowMetered ||
@@ -54,6 +63,16 @@ func (s Session) SelectClaudeModel(ctx context.Context, spec record.ModelSelecti
 			return record.ClaudeModelSelection{}, fmt.Errorf("SESSION_MODEL_SELECTION_KEY_CONFLICT")
 		}
 		return prior, nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return record.ClaudeModelSelection{}, err
+	}
+	unsubmittedPath := filepath.Join(dir, "unsubmitted.json")
+	var unsubmitted record.ModelSelectionSpec
+	if err = journal.Read(unsubmittedPath, &unsubmitted); err == nil {
+		if unsubmitted != spec {
+			return record.ClaudeModelSelection{}, fmt.Errorf("SESSION_MODEL_SELECTION_KEY_CONFLICT")
+		}
+		return record.ClaudeModelSelection{}, claudePickerTargetUnconfirmed
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return record.ClaudeModelSelection{}, err
 	}
@@ -120,6 +139,19 @@ func (s Session) SelectClaudeModel(ctx context.Context, spec record.ModelSelecti
 		return *prior, s.Host.WriteExecutionReceipt(dir, prior)
 	}
 	start := state.ModelSelection == nil
+	if observe && start {
+		defer stateUnlock()
+		if spec.ObservedNativeModel == "" && prepareErr == nil && prepared.Executor == "claude" &&
+			prepared.ConfiguredModel == spec.ExpectedModel && state.ConfiguredModel() == spec.ExpectedModel &&
+			state.CompletedKey == prepared.CompletedKey && reflect.DeepEqual(prepared.Binding, state.Binding) {
+			// Fence a delayed original request before returning proof of no submission.
+			if err := journal.Write(unsubmittedPath, spec); err != nil {
+				return record.ClaudeModelSelection{}, err
+			}
+			return record.ClaudeModelSelection{}, claudePickerTargetUnconfirmed
+		}
+		return record.ClaudeModelSelection{}, fmt.Errorf("SESSION_MODEL_SELECTION_UNCONFIRMED")
+	}
 	if start {
 		var anchor record.ClaudeModelAnchor
 		var anchorOK bool
@@ -168,15 +200,18 @@ func (s Session) SelectClaudeModel(ctx context.Context, spec record.ModelSelecti
 	}
 	stateUnlock()
 
-	var resume *record.ClaudeModelAnchor
-	if !start {
-		resume = &intent.Anchor
-	}
-	actionErr := s.operateClaudePicker(ctx, knownBinding, intent.Target, resume, repairAnchor)
-	if !errors.Is(actionErr, claudePickerNotOpened) {
-		wait, cancel := context.WithTimeout(ctx, 2*time.Second)
-		waitForClaudeModelProof(wait, knownBinding, intent, previousModels)
-		cancel()
+	var actionErr error
+	if !observe {
+		var resume *record.ClaudeModelAnchor
+		if !start {
+			resume = &intent.Anchor
+		}
+		actionErr = s.operateClaudePicker(ctx, knownBinding, intent.Target, resume, repairAnchor)
+		if !errors.Is(actionErr, claudePickerNotOpened) {
+			wait, cancel := context.WithTimeout(ctx, 2*time.Second)
+			waitForClaudeModelProof(wait, knownBinding, intent, previousModels)
+			cancel()
+		}
 	}
 	stateUnlock, err = journal.Lock(stateLockPath)
 	if err != nil {
@@ -195,6 +230,9 @@ func (s Session) SelectClaudeModel(ctx context.Context, spec record.ModelSelecti
 			return record.ClaudeModelSelection{}, err
 		}
 		return record.ClaudeModelSelection{}, claudePickerNotOpened
+	}
+	if observe && !process.Stopped(actual) {
+		return record.ClaudeModelSelection{}, fmt.Errorf("SESSION_MODEL_SELECTION_UNCONFIRMED")
 	}
 	if settings := readClaudeModelSettings(state.Binding); settings == nil || claudeSettingsHash(settings) != intent.SettingsHash {
 		return record.ClaudeModelSelection{}, fmt.Errorf("SESSION_MODEL_SELECTION_UNCONFIRMED")

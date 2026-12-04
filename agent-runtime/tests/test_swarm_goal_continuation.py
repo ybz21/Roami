@@ -15,10 +15,9 @@ from roami_agent.protocol.errors import DomainError
 from roami_agent.storage.database import row
 from roami_agent.storage.swarm_completion_bridge import advance
 from roami_agent.storage.swarm_coordination import admitted_batch
-from roami_agent.storage.swarm_coordination_results import freeze, pending
 from roami_agent.storage.swarm_delegations import current_delegation
 from roami_agent.storage.swarm_goal_checkpoint import validate_final_checkpoint
-from roami_agent.storage.task_result_receipts import record_execution_result
+from roami_agent.storage.swarm_state_machine import freeze, pending, record_execution_result
 
 coordination = coordination_fixture
 delegated_team = delegated_team_fixture
@@ -37,7 +36,7 @@ async def idle_delivery(delivery, tmp_path, monkeypatch):
         return {"projectId": project, "directory": str(folder)}
 
     runtime.tasks.revisions.project_workspace = workspace
-    targets = runtime.tools.admission.__self__.targets
+    targets = runtime.targets
 
     async def query(*args):
         return {"data": {"key": "project-a", "name": "Project", "dir": str(folder)}}
@@ -272,6 +271,7 @@ async def test_blocker_needs_a_real_allowed_current_turn_failure(idle_delivery):
     [
         "confirmed",
         "checkpointed_callback",
+        "build_failed",
         "wrong_member",
         "stale",
         "foreign_run",
@@ -291,6 +291,9 @@ async def test_member_model_blocker_preserves_the_failure_and_goal(idle_delivery
         "outcomeKnown": variant != "unknown",
         "stopEvidenceSha256": "a" * 64,
     }
+
+    if variant == "build_failed":
+        result.update(errorCode="BUILD_FAILED", summary="Integration build failed")
 
     def fail_task(db):
         db.execute("UPDATE tasks SET state='failed' WHERE id=?", (actor["taskId"],))
@@ -323,7 +326,7 @@ async def test_member_model_blocker_preserves_the_failure_and_goal(idle_delivery
     }
     if variant == "both":
         args["failedToolCallId"] = "other"
-    if variant not in {"confirmed", "checkpointed_callback"}:
+    if variant not in {"confirmed", "checkpointed_callback", "build_failed"}:
         with pytest.raises(DomainError, match="SWARM_GOAL_BLOCKER_EVIDENCE_REQUIRED"):
             await invoke(runtime, binding, "swarm_goal_checkpoint", args)
         return
@@ -332,13 +335,18 @@ async def test_member_model_blocker_preserves_the_failure_and_goal(idle_delivery
     assert proposal["failure"]["receiptId"] == execution["receiptId"]
     assert proposal["failure"]["resultSha256"] == execution["resultSha256"]
     if variant == "checkpointed_callback":
-        # The scheduled turn observed the failure without receiving a result callback.
-        await runtime.db.call(
-            lambda db: db.execute(
+        # Model a scheduled turn with no admitted handoff.
+        def scheduled(db):
+            db.execute(
                 "DELETE FROM swarm_coordination_inputs WHERE batch_id=?", (proposal["batchId"],)
-            ),
-            write=True,
-        )
+            )
+            db.execute(
+                "UPDATE events SET payload_json=json_set(payload_json,'$.inboxIds',json('[]')) "
+                "WHERE turn_id=? AND kind='swarm.coordination.queued'",
+                (binding["turnId"],),
+            )
+
+        await runtime.db.call(scheduled, write=True)
     result = await invoke(
         runtime, binding, "reply", {"text": "本批遇到模型线路不可用，保留原任务和日程。"}
     )

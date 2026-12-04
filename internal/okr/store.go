@@ -1,9 +1,12 @@
 package okr
 
 import (
+	"bytes"
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -47,7 +50,7 @@ END;
 CREATE TRIGGER project_operation_applied BEFORE UPDATE ON project_operations WHEN OLD.state='applied' BEGIN
  SELECT RAISE(ABORT,'PROJECT_OPERATION_IMMUTABLE');
 END;
-`}, {Version: 4, Name: "project memory edits", SQL: memoryEditSchema}}, storage.Options{})
+`}, {Version: 4, Name: "project memory edits", SQL: memoryEditSchema}, {Version: 5, Name: "expired project operations", SQL: expiredOperationSchema}}, storage.Options{})
 	if err != nil {
 		return nil, err
 	}
@@ -187,16 +190,18 @@ func (s *Store) SaveValidated(projectID string, c Config, validateConfig func(*C
 	if err := validate(&c); err != nil {
 		return nil, err
 	}
-	return s.mutate(projectID, c.Revision, true, func(w *Workspace) error {
+	return s.mutateValidatedConfig(projectID, c.Revision, func(w *Workspace) error {
 		if s.projects != nil && w.Revision > 0 {
-			root, err := s.openBundle(projectID, false)
-			if err != nil {
-				return err
-			}
-			err = s.decorate(root, w)
-			root.Close()
-			if err != nil {
-				return err
+			if w.ProjectFiles == nil {
+				root, err := s.openBundle(projectID)
+				if err != nil {
+					return err
+				}
+				err = s.decorate(root, w)
+				root.Close()
+				if err != nil {
+					return err
+				}
 			}
 			if w.ProjectFiles.PendingChanges {
 				return ErrPending
@@ -207,7 +212,7 @@ func (s *Store) SaveValidated(projectID string, c Config, validateConfig func(*C
 			return err
 		}
 		if len(w.Connectors) > 0 {
-			root, err := s.openBundle(projectID, false)
+			root, err := s.openBundle(projectID)
 			if err != nil {
 				return err
 			}
@@ -216,10 +221,57 @@ func (s *Store) SaveValidated(projectID string, c Config, validateConfig func(*C
 				return err
 			}
 		}
-		if validateConfig != nil {
-			return validateConfig(&w.Config)
-		}
 		return nil
+	}, validateConfig)
+}
+
+func (s *Store) mutateValidatedConfig(projectID string, revision int64, prepare func(*Workspace) error, validateConfig func(*Config) error) (*Workspace, error) {
+	if validateConfig == nil {
+		return s.mutate(projectID, revision, true, prepare)
+	}
+	current, err := s.Get(projectID)
+	if err != nil && !(s.projects != nil && errors.Is(err, fs.ErrNotExist)) {
+		return nil, err
+	}
+	if current == nil {
+		current = &Workspace{ProjectID: projectID}
+	}
+	if current.Revision != revision {
+		return nil, ErrConflict
+	}
+	if err := prepare(current); err != nil {
+		return nil, err
+	}
+	expected, err := json.Marshal(current.Config)
+	if err != nil {
+		return nil, err
+	}
+	// The runtime can reenter the project API while resolving the team and its members.
+	if err := validateConfig(&current.Config); err != nil {
+		return nil, err
+	}
+	if err := validate(&current.Config); err != nil {
+		return nil, err
+	}
+	apply := func(w *Workspace) error {
+		if err := prepare(w); err != nil {
+			return err
+		}
+		actual, err := json.Marshal(w.Config)
+		if err != nil {
+			return err
+		}
+		if !bytes.Equal(expected, actual) {
+			return ErrConflict
+		}
+		w.Config = current.Config
+		return nil
+	}
+	if s.projects == nil {
+		return s.mutate(projectID, revision, true, apply)
+	}
+	return s.writeBundle(projectID, true, func(root *os.Root) (*Workspace, error) {
+		return s.mutateFilesLocked(root, projectID, revision, true, apply, true)
 	})
 }
 
@@ -232,6 +284,10 @@ func applyConfig(w *Workspace, c Config) {
 	}
 	if c.Team == nil {
 		c.Team = &TeamDefinition{SchemaVersion: 1, Roles: []TeamRole{}}
+	} else {
+		team := *c.Team
+		team.Roles = append(make([]TeamRole, 0, len(c.Team.Roles)), c.Team.Roles...)
+		c.Team = &team
 	}
 	if w.Team != nil {
 		for i := range c.Team.Roles {
@@ -247,6 +303,8 @@ func applyConfig(w *Workspace, c Config) {
 			}
 		}
 	}
+	c.Metrics = append([]Metric(nil), c.Metrics...)
+	c.Connectors = append([]SkillConnector(nil), c.Connectors...)
 	for i := range c.Metrics {
 		m := &c.Metrics[i]
 		m.SourceKey = ""

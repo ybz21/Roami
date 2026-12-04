@@ -1,5 +1,6 @@
 """A handoff, a host result, and an actual model read are distinct facts."""
 
+import asyncio
 import json
 import sqlite3
 
@@ -162,8 +163,9 @@ async def test_preview_does_not_observe_but_actual_manifest_records_result_ident
 
 
 @pytest.mark.parametrize("cli", [False, True])
+@pytest.mark.parametrize("reassigned", [False, True])
 async def test_late_result_read_in_real_task_status_only_counts_in_the_next_request(
-    coordination, cli
+    coordination, cli, reassigned
 ):
     runtime, _, team, _, post, actor = coordination
     await post()
@@ -183,6 +185,17 @@ async def test_late_result_read_in_real_task_status_only_counts_in_the_next_requ
     assert len(actual) == 1 and json.loads(actual[0]["source_json"])["kind"] == "task_status"
     await finish(runtime, turn)
     assert await queue(runtime, team) is None
+
+    def damage(db):
+        db.execute("DELETE FROM swarm_result_observations")
+        if reassigned:
+            db.execute(
+                "UPDATE swarm_work_items SET task_id=NULL WHERE task_id=?", (actor["taskId"],)
+            )
+
+    await runtime.db.call(damage, write=True)
+    assert await asyncio.gather(*(queue(runtime, team) for _ in range(6))) == [None] * 6
+    assert await observations(runtime) == actual
 
 
 @pytest.mark.parametrize("change", ["absent", "truncated", "failed", "invented_call", "forgotten"])
@@ -295,4 +308,136 @@ async def test_result_observation_cannot_bypass_current_context(coordination, ch
         )
     with pytest.raises(DomainError):
         await runtime.manifests.record(turn, 1, "fixture", "wire", plan, [], "main")
+    assert not await observations(runtime)
+
+
+@pytest.mark.parametrize("drift", ["lost_delivery", "damaged_delivery"])
+async def test_original_result_delivery_and_observation_repair(coordination, drift):
+    runtime, _, team, _, _, actor = coordination
+    await report(runtime, actor)
+    original = await queue(runtime, team)
+    expected = await runtime.db.call(lambda db: admitted_batch(db, "alice", original["turnId"]))
+
+    def damage(db):
+        if drift == "lost_delivery":
+            db.execute(
+                "DELETE FROM swarm_coordination_results WHERE batch_id=?", (original["batchId"],)
+            )
+        else:
+            db.execute("DROP TRIGGER swarm_coordination_result_immutable")
+            db.execute(
+                "UPDATE swarm_coordination_results SET payload_json='{}' WHERE batch_id=?",
+                (original["batchId"],),
+            )
+
+    await runtime.db.call(damage, write=True)
+    recovered = await runtime.db.call(lambda db: admitted_batch(db, "alice", original["turnId"]))
+    assert recovered["results"] == expected["results"]
+    turn = await claim(runtime, original)
+    await runtime.journal.start(turn)
+    plan, _ = await build(runtime, turn)
+    await runtime.db.call(
+        lambda db: admitted_batch(
+            db, "alice", original["turnId"], lease_epoch=turn["lease_epoch"], repair=True
+        ),
+        write=True,
+    )
+    await runtime.manifests.record(turn, 1, "fixture", "wire", plan, [], "main")
+    expected_observations = await observations(runtime)
+    await finish(runtime, turn)
+    await runtime.db.call(
+        lambda db: db.execute("DELETE FROM swarm_result_observations"), write=True
+    )
+    assert await queue(runtime, team, result_redelivery=True) is None
+    assert await observations(runtime) == expected_observations
+    assert await queue(runtime, team, result_redelivery=True) is None
+
+
+async def test_frozen_receipt_keeps_member_after_work_is_reassigned(coordination):
+    runtime, _, team, _, _, actor = coordination
+    await report(runtime, actor)
+    batch = await queue(runtime, team)
+    expected = await runtime.db.call(lambda db: admitted_batch(db, "alice", batch["turnId"]))
+    await runtime.db.call(
+        lambda db: db.execute(
+            "UPDATE swarm_work_items SET task_id=NULL WHERE task_id=?", (actor["taskId"],)
+        ),
+        write=True,
+    )
+    recovered = await runtime.db.call(lambda db: admitted_batch(db, "alice", batch["turnId"]))
+    assert recovered["results"] == expected["results"]
+
+
+@pytest.mark.parametrize("drift", ["lost", "damaged", "legacy_completion", "history_unavailable"])
+async def test_superseded_receipt_preserves_original_batch_evidence(coordination, drift):
+    runtime, _, team, _, _, actor = coordination
+    unknown = await report(runtime, actor, known=False)
+    original = await queue(runtime, team)
+    turn = await claim(runtime, original)
+    expected = await runtime.db.call(lambda db: admitted_batch(db, "alice", original["turnId"]))
+    assert expected["results"][0]["result"] == unknown
+    known = await report(runtime, actor)
+    assert known != unknown
+
+    def damage(db):
+        if drift == "damaged":
+            db.execute("DROP TRIGGER swarm_coordination_result_immutable")
+            db.execute(
+                "UPDATE swarm_coordination_results SET payload_json=json_set(payload_json,'$.result',json('{}')) "
+                "WHERE batch_id=?",
+                (original["batchId"],),
+            )
+        else:
+            db.execute(
+                "DELETE FROM swarm_coordination_results WHERE batch_id=?", (original["batchId"],)
+            )
+        if drift == "legacy_completion":
+            db.execute(
+                "UPDATE events SET payload_json=json_remove(payload_json,'$.previousResult') "
+                "WHERE task_id=? AND kind='task.execution_reconciled'",
+                (actor["taskId"],),
+            )
+        if drift == "history_unavailable":
+            db.execute(
+                "UPDATE events SET payload_json=json_remove(payload_json,'$.result','$.previousResult') "
+                "WHERE task_id=? AND kind IN ('task.interrupted','task.execution_reconciled')",
+                (actor["taskId"],),
+            )
+
+    await runtime.db.call(damage, write=True)
+    for repair in (False, True):
+
+        def read_original(db, *, repair=repair):
+            return admitted_batch(
+                db, "alice", original["turnId"], lease_epoch=turn["lease_epoch"], repair=repair
+            )
+
+        if drift == "history_unavailable":
+            with pytest.raises(DomainError, match="SWARM_COORDINATION_RESULT_EVIDENCE_UNAVAILABLE"):
+                await runtime.db.call(read_original, write=repair)
+        else:
+            restored = await runtime.db.call(read_original, write=repair)
+            assert restored["results"] == expected["results"]
+
+
+async def test_task_status_repair_requires_original_tool_result_digest(coordination):
+    runtime, _, team, _, post, actor = coordination
+    await post()
+    turn = await claim(runtime, await queue(runtime, team))
+    await report(runtime, actor)
+    await status(runtime, turn, actor)
+    plan, _ = await build(runtime, turn)
+    await runtime.manifests.record(turn, 1, "fixture", "wire", plan, [], "main")
+    await finish(runtime, turn)
+
+    def damage(db):
+        db.execute("DELETE FROM swarm_result_observations")
+        db.execute(
+            "UPDATE prompt_manifests SET parts_json=json_set(parts_json,'$.executionResultEvidence[0].sha256','wrong') "
+            "WHERE turn_id=?",
+            (turn["id"],),
+        )
+
+    await runtime.db.call(damage, write=True)
+    assert await queue(runtime, team)
     assert not await observations(runtime)

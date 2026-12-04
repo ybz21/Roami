@@ -12,9 +12,23 @@ export type SwarmMember = {
   id: string; swarm_id: string; name: string; executor: string; dutyPreview: string; workId: string | null
   taskId: string | null; taskRevision: number | null; state: string; memoryPath: string; roundCount: number
   model?: string | null
+  retiredAtMs?: number | null
   provider?: { generation: number; model: string | null; sessionId: string }
   instance?: { id: string; conversationId: string; branchId: string; taskId: string | null; nativeSessionId: string | null; state: 'idle' | 'assigned' | 'closing' | 'closed' | 'unknown' } | null
 }
+export type SwarmPostKind = 'progress' | 'question' | 'blocker' | 'handoff' | 'reply'
+export type SwarmPost = {
+  id: number; author: string; text: string; taskId?: string | null; createdMs: number
+  deliveryState?: 'accepted' | 'pending'
+  authorKind?: 'human' | 'main' | 'member'
+  kind?: SwarmPostKind
+  replyTo?: number | null
+  recipientMemberId?: string | null
+  sourceRevision?: number | null
+  sourceRunId?: string | null
+  mainTurn?: { id: string; conversationId: string; state: string }
+}
+export type SwarmPostPage = { posts: SwarmPost[]; hasMore: boolean }
 export type SwarmLogo = 'initial' | 'swarm' | 'broadcast' | 'target'
 
 export type SwarmSnapshot = {
@@ -28,8 +42,8 @@ export type SwarmSnapshot = {
   currentMemberIds?: string[] | null
   currentWorkIds?: string[] | null
   teamMemory?: { available: boolean; content?: string; sha256?: string; source: string; updatedMs?: number | null; author?: string | null; errorCode?: string }
-  memberProtocol?: number; members?: SwarmMember[]
-  work: SwarmWork[]; posts: { id: number; author: string; text: string; taskId?: string | null; createdMs: number; deliveryState?: 'accepted' | 'pending'; mainTurn?: { id: string; conversationId: string; state: string } }[]
+  memberProtocol?: number; members?: SwarmMember[]; retiredMembers?: SwarmMember[]
+  work: SwarmWork[]; posts: SwarmPost[]
   mainMessages: { id: string; role: string; text: string; createdMs: number }[]
 }
 export function matchesSwarmProject(group: SwarmSnapshot, projectId: string) {

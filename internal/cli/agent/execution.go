@@ -28,6 +28,9 @@ func agentExecutionService(executable string) (agentexecution.Service, func()) {
 }
 
 func runAgentExecution(args []string) int {
+	if len(args) == 1 && args[0] == "check-peer" {
+		return checkExecutionPeer(os.Stdin)
+	}
 	if len(args) > 0 && args[0] == "context" {
 		flags := clihelp.NewCommandFlags("agent execution context")
 		flags.Bool("json", false, "return the read-only native execution observation")
@@ -81,7 +84,7 @@ func runAgentExecution(args []string) int {
 		return 0
 	}
 	sub := args[0]
-	if sub != "prepared" && sub != "select-model" && sub != "capability-input" && sub != "send-message" && sub != "launch" && sub != "status" && sub != "cancel" && sub != "close" && sub != "cleanup" && sub != "run" && sub != "hold" && sub != "event" && sub != "hook-config" && sub != "notify" && sub != "reconcile-native" && sub != "reconcile-session" {
+	if sub != "prepared" && sub != "select-model" && sub != "observe-model" && sub != "capability-input" && sub != "send-message" && sub != "launch" && sub != "status" && sub != "cancel" && sub != "close" && sub != "cleanup" && sub != "run" && sub != "hold" && sub != "event" && sub != "hook-config" && sub != "notify" && sub != "reconcile-native" && sub != "reconcile-session" {
 		fmt.Fprintln(os.Stderr, "unknown execution command")
 		return 2
 	}
@@ -256,9 +259,9 @@ func runAgentExecution(args []string) int {
 		if err != nil {
 			return fail(err)
 		}
-	case "select-model":
+	case "select-model", "observe-model":
 		if *file == "" || *key != "" {
-			return fail(fmt.Errorf("select-model requires --file only"))
+			return fail(fmt.Errorf("%s requires --file only", sub))
 		}
 		content, err := agentInput(*file, "")
 		if err != nil {
@@ -270,7 +273,11 @@ func runAgentExecution(args []string) int {
 		}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 		defer stop()
-		result, err := service.SelectClaudeModel(ctx, spec)
+		selectModel := service.SelectClaudeModel
+		if sub == "observe-model" {
+			selectModel = service.ObserveClaudeModel
+		}
+		result, err := selectModel(ctx, spec)
 		if err != nil {
 			return fail(err)
 		}
@@ -316,6 +323,24 @@ func runAgentExecution(args []string) int {
 	}
 	if err = json.NewEncoder(os.Stdout).Encode(status); err != nil {
 		return fail(err)
+	}
+	return 0
+}
+
+func checkExecutionPeer(input io.Reader) int {
+	var peer struct {
+		PID       int    `json:"pid"`
+		Pane      string `json:"pane"`
+		LaunchKey string `json:"launchKey"`
+	}
+	if err := json.NewDecoder(io.LimitReader(input, 4096)).Decode(&peer); err != nil || peer.PID < 2 || peer.Pane == "" || peer.LaunchKey == "" {
+		return 2
+	}
+	exe, _ := os.Executable()
+	service, closeHost := agentExecutionService(exe)
+	defer closeHost()
+	if err := service.CheckExecutionPeer(peer.Pane, peer.PID, peer.LaunchKey); err != nil {
+		return 1
 	}
 	return 0
 }

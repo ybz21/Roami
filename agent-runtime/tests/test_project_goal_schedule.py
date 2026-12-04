@@ -3,6 +3,7 @@
 import hashlib
 import json
 import shlex
+import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -10,6 +11,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from roami_agent.dispatch.swarm_goal_schedule import same_schedule
 from roami_agent.protocol.errors import DomainError
 from roami_agent.storage.workspace_files import WorkspaceFiles
 from roami_okr.goal_schedule import DRIVER, ProjectGoalSchedule
@@ -72,22 +74,25 @@ async def scheduled_project(tmp_path):
     due = now.replace(hour=9, minute=0, second=0, microsecond=0)
     if due <= now:
         due += timedelta(days=1)
-    command = f"PATH={cli.parent} /usr/bin/python3 {shlex.quote(str(driver))} " + " ".join(
-        shlex.quote(x)
-        for x in [
-            "--project",
-            "project-a",
-            "--conversation",
-            "main-a",
-            "--swarm",
-            "swarm-a",
-            "--delegation",
-            "goal-a",
-            "--timezone",
-            "Asia/Shanghai",
-            "--slot",
-            "morning",
-        ]
+    command = (
+        f"PATH={cli.parent} {shlex.quote(sys.executable)} {shlex.quote(str(driver))} "
+        + " ".join(
+            shlex.quote(x)
+            for x in [
+                "--project",
+                "project-a",
+                "--conversation",
+                "main-a",
+                "--swarm",
+                "swarm-a",
+                "--delegation",
+                "goal-a",
+                "--timezone",
+                "Asia/Shanghai",
+                "--slot",
+                "morning",
+            ]
+        )
     )
     job = {
         "name": config["schedulerJob"],
@@ -147,6 +152,22 @@ async def test_existing_daily_job_is_read_only_and_returns_no_commands(scheduled
     assert "command" not in proof and "directory" not in proof
     assert (f.plan.read_bytes(), f.driver.read_bytes()) == before
     assert f.calls == [("plugin", "ls", "--json"), ("plugin", "run", "roam.cron:list")]
+
+
+async def test_wakeup_resolves_python_from_the_scheduled_path(scheduled_project, tmp_path):
+    f = scheduled_project
+    bin_dir = tmp_path / "venv/bin"
+    bin_dir.mkdir(parents=True)
+    interpreter = bin_dir / "python3"
+    interpreter.symlink_to(sys.executable)
+    path, _, *arguments = shlex.split(f.job["command"])
+    f.job["command"] = f"{path}:{bin_dir} " + shlex.join(["python3", *arguments])
+    assert (await f.source.read(f.scope))["slot"] == "morning"
+    interpreter.unlink()
+    interpreter.write_text("untrusted interpreter")
+    interpreter.chmod(0o700)
+    with pytest.raises(DomainError, match="GOAL_SCHEDULE_CONFIGURATION_CONFLICT"):
+        await f.source.read(f.scope)
 
 
 @pytest.mark.parametrize(
@@ -316,3 +337,64 @@ async def test_all_declared_slots_must_match_verified_jobs(project_with_two_slot
         f.jobs[0]["command"] = f.jobs[0]["command"].replace("--project project-a", "--project b")
     with pytest.raises(DomainError, match="GOAL_SCHEDULE_CONFIGURATION_CONFLICT"):
         await f.source.read(f.scope)
+
+
+async def test_preflight_marks_only_matching_scheduled_cron_receipt(scheduled_project, store):
+    from roami_okr.readiness import ProjectReadiness
+
+    f = scheduled_project
+    f.config["verifiedScheduledTrigger"] = False
+    f.plan.write_text(json.dumps(f.config))
+    now = datetime.now(ZoneInfo(f.config["timezone"]))
+    receipt = {
+        "projectId": f.scope["projectId"],
+        "conversationId": f.scope["mainConversationId"],
+        "swarmId": f.scope["swarmId"],
+        "jobId": "wake-id",
+        "state": "accepted",
+        "delivered": True,
+        "dailySlot": {
+            "delegationId": f.scope["delegationId"],
+            "timezone": f.config["timezone"],
+            "date": now.date().isoformat(),
+            "slot": "morning",
+        },
+    }
+    run = {
+        "name": f.job["name"],
+        "at": int(now.timestamp()),
+        "trigger": "manual",
+        "action": "exec",
+        "ok": True,
+        "exit": 0,
+        "commandSha256": hashlib.sha256(f.job["command"].encode()).hexdigest(),
+        "output": json.dumps(receipt),
+    }
+    query = f.source.query
+
+    async def with_runs(*args):
+        if args[:3] == ("plugin", "run", "roam.cron:runs"):
+            return {"runs": [dict(run)]}
+        return await query(*args)
+
+    f.source.query = with_runs
+    check = ProjectReadiness(SimpleNamespace(db=store), f.source)
+
+    def match_wake(db, owner, scope, job, marker, at):
+        return owner == "alice" and scope == f.scope and job == "wake-id" and at == run["at"]
+
+    check.match_wake = match_wake
+    proof = await check.schedule_state("alice", f.scope)
+    assert proof["verifiedScheduledTrigger"] is False
+    assert json.loads(f.plan.read_text())["verifiedScheduledTrigger"] is False
+
+    prior_registration = await f.source.read(f.scope)
+    run["trigger"] = "schedule"
+    proof = await check.schedule_state("bob", f.scope)
+    assert proof["verifiedScheduledTrigger"] is False
+    proof = await check.schedule_state("alice", f.scope)
+    assert proof["verifiedScheduledTrigger"] is True
+    assert proof["scheduledTriggerJobId"] == "wake-id"
+    assert json.loads(f.plan.read_text())["verifiedScheduledTrigger"] is True
+    assert proof["scheduleSha256"] == hashlib.sha256(f.plan.read_bytes()).hexdigest()
+    assert same_schedule(prior_registration, await f.source.read(f.scope))

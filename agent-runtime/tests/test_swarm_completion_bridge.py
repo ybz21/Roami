@@ -410,3 +410,132 @@ async def test_metadata_only_status_cannot_swallow_unread_result_notification(co
     assert (await counts(runtime))["swarm_result_observations"] == 0
     await finish(runtime, turn)
     assert (await consume(runtime, job))["batchId"] != old["batchId"]
+
+
+async def test_runtime_restart_redelivers_frozen_unobserved_result_to_original_main(
+    coordination, tmp_path
+):
+    from test_runtime import ConversationModel, until
+
+    from roami_agent.storage.database import Database
+    from roami_okr.runtime import Runtime
+
+    runtime, _, team, _, _, actor = coordination
+    _, _, _, job = await completed(runtime, actor)
+    old = await consume(runtime, job)
+    await claim(runtime, old)
+    assert not (await counts(runtime))["swarm_result_observations"]
+
+    old_db = runtime.db
+    root = tmp_path / "restarted"
+    root.mkdir()
+    database = Database(root / "runtime.db", root, managed=False)
+
+    def snapshot(db):
+        with sqlite3.connect(database.path) as copy:
+            db.backup(copy)
+
+    await old_db.call(snapshot)
+    await database.open()
+    restarted = Runtime(database, ConversationModel())
+    try:
+        await restarted.start()
+
+        def redelivered(db):
+            return row(
+                db,
+                "SELECT t.conversation_id,o.source_json,p.turn_id FROM swarm_result_observations o "
+                "JOIN prompt_manifests p ON p.id=o.manifest_id JOIN turns t ON t.id=p.turn_id",
+            )
+
+        await until(database, redelivered)
+        observed = await database.call(redelivered)
+        assert observed["conversation_id"] == team["mainConversationId"]
+        assert observed["turn_id"] != old["turnId"]
+        assert json.loads(observed["source_json"])["batchId"] != old["batchId"]
+        history = await database.call(
+            lambda db: rows(db, "SELECT * FROM swarm_coordination_results ORDER BY rowid")
+        )
+        assert len(history) == 2 and history[0]["batch_id"] == old["batchId"]
+        assert history[0]["payload_json"] == history[1]["payload_json"]
+        assert await database.call(
+            lambda db: row(db, "SELECT state FROM turns WHERE id=?", (old["turnId"],))
+        ) == {"state": "interrupted"}
+    finally:
+        await restarted.close()
+        await database.close()
+
+
+async def test_watchdog_alerts_without_replaying_an_unconfirmed_write(coordination):
+    from roami_agent.protocol.identity import now_ms
+    from roami_agent.storage.swarm_recovery_watchdog import RESULT_SLA_MS, WORK_SLA_MS, scan
+
+    runtime, _, _, _, _, actor = coordination
+    _, _, _, job = await completed(runtime, actor)
+    old = await consume(runtime, job)
+    turn = await claim(runtime, old)
+    mid = await runtime.journal.start(turn)
+
+    def simulate_interrupted_write(db):
+        db.execute(
+            "INSERT INTO tool_calls(id,turn_id,assistant_message_id,tool_name,arguments_json,"
+            "effect,state,idempotency_key,created_ms,updated_ms) VALUES(?,?,?,'write','{}','write','running',?,0,0)",
+            (identity(), turn["id"], mid, "previous-action"),
+        )
+        db.execute(
+            "UPDATE tasks SET updated_ms=? WHERE id=?",
+            (now_ms() - WORK_SLA_MS - 1, actor["taskId"]),
+        )
+        db.execute(
+            "UPDATE swarm_work_items SET dispatch_error='FIXTURE_FAILURE' WHERE task_id!=?",
+            (actor["taskId"],),
+        )
+        db.execute(
+            "UPDATE swarm_work_items SET dispatch_error_since_ms=0 WHERE dispatch_error IS NOT NULL"
+        )
+
+    await runtime.db.call(simulate_interrupted_write, write=True)
+    await runtime.conversations.recover()
+    await runtime.db.call(
+        lambda db: db.execute(
+            "UPDATE turns SET finished_ms=? WHERE id=?", (now_ms() - RESULT_SLA_MS - 1, turn["id"])
+        ),
+        write=True,
+    )
+    queued, alerts = await runtime.db.call(scan, write=True)
+    assert queued == 0
+    assert {alert["kind"] for alert in alerts} == {
+        "unobserved_result",
+        "waiting_user",
+        "dispatch_error",
+    }
+    assert await runtime.db.call(scan, write=True) == (0, [])
+    assert (await counts(runtime))["swarm_coordination_batches"] == 1
+    assert await runtime.db.call(
+        lambda db: row(db, "SELECT state FROM tool_calls WHERE idempotency_key='previous-action'")
+    ) == {"state": "unknown"}
+
+
+async def test_bridge_rolls_back_non_whitelisted_error_and_keeps_receipt_queued(
+    coordination, monkeypatch
+):
+    from roami_agent.protocol.errors import DomainError
+    from roami_agent.storage import swarm_coordination
+
+    runtime, _, _, _, _, actor = coordination
+    _, _, _, job = await completed(runtime, actor)
+    enqueue = swarm_coordination.enqueue
+
+    def flaky(db, *args, **kwargs):
+        enqueue(db, *args, **kwargs)
+        raise DomainError("WORKING_BRIEF_SOURCE_CHANGED", 409)
+
+    before = await counts(runtime)
+    monkeypatch.setattr(swarm_coordination, "enqueue", flaky)
+    assert (await consume(runtime, job))["waiting"] == "WORKING_BRIEF_SOURCE_CHANGED"
+    assert await counts(runtime) == before
+    assert await runtime.db.call(
+        lambda db: row(db, "SELECT state FROM jobs WHERE id=?", (job["id"],))
+    ) == {"state": "queued"}
+    monkeypatch.setattr(swarm_coordination, "enqueue", enqueue)
+    assert (await consume(runtime, job))["batchId"]

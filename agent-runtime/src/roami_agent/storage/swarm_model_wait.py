@@ -40,6 +40,8 @@ def defer_native_route(db, turn, code, stop_evidence):
     ):
         return False
     generation = json.loads(job["payload_json"]).get("nativeRouteRetry", 0)
+    if generation >= len(RETRY_DELAYS_MS):
+        return False
     db.execute(
         "UPDATE messages SET status='interrupted' WHERE turn_id=? AND status='streaming'",
         (turn["id"],),
@@ -50,7 +52,9 @@ def defer_native_route(db, turn, code, stop_evidence):
 
 
 def queue_route_retry(db, turn, job_id, generation, code, stop_evidence):
-    retry_at = now_ms() + RETRY_DELAYS_MS[min(generation, len(RETRY_DELAYS_MS) - 1)]
+    if generation >= len(RETRY_DELAYS_MS):
+        return False
+    retry_at = now_ms() + RETRY_DELAYS_MS[generation]
     db.execute("UPDATE turns SET state='queued',finished_ms=NULL WHERE id=?", (turn["id"],))
     db.execute(
         "UPDATE jobs SET state='queued',available_ms=?,"
@@ -74,3 +78,4 @@ def queue_route_retry(db, turn, job_id, generation, code, stop_evidence):
         },
         turn_id=turn["id"],
     )
+    return True

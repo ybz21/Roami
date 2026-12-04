@@ -10,8 +10,8 @@ from roami_agent.storage.swarm_goal_checkpoint import (
     checkpoint_context,
     stored_checkpoint,
 )
-from roami_agent.storage.swarm_inbox_recovery import recoverable_replies
 from roami_agent.storage.swarm_repository import receipt
+from roami_agent.storage.swarm_state_machine import recoverable_replies
 
 PREFIX = "goal-scheduled-wait:"
 

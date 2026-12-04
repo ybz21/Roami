@@ -8,7 +8,7 @@ from roami_agent.protocol.errors import DomainError
 from roami_agent.storage.database import event, row
 
 
-def retain_tool_diagnostic(db, task, run, receipt):
+def retain_tool_diagnostic(db, task, run, receipt, *, emit=event):
     report = receipt.get("reportedToolError")
     if report is None:
         return
@@ -79,7 +79,7 @@ def retain_tool_diagnostic(db, task, run, receipt):
         if json.loads(previous["payload_json"]) != payload:
             raise DomainError("EXECUTOR_TOOL_DIAGNOSTIC_CONFLICT", 409)
         return
-    event(
+    emit(
         db,
         task["origin_conversation_id"],
         "task.execution_tool_diagnostic",
@@ -104,7 +104,7 @@ def tool_diagnostic(db, task_id, run_id, revision):
     return {"eventId": latest["id"], "diagnosticOnly": True, "reported": payload["reported"]}
 
 
-def retain_tool_activity(db, task, run, receipt):
+def retain_tool_activity(db, task, run, receipt, *, emit=event):
     activity = receipt.get("nativeToolActivity")
     if (
         activity is None
@@ -164,7 +164,7 @@ def retain_tool_activity(db, task, run, receipt):
         if json.loads(previous["payload_json"]) != payload:
             raise DomainError("EXECUTOR_TOOL_ACTIVITY_CONFLICT", 409)
         return
-    event(
+    emit(
         db,
         task["origin_conversation_id"],
         "task.execution_tool_activity",

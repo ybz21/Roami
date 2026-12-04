@@ -346,3 +346,64 @@ async def test_pause_does_not_claim_unknown_execution_has_stopped(collaboration,
     assert await store.call(lambda db: active_pause(db, team["id"]))
     with pytest.raises(DomainError, match="SWARM_WORK_STOPPING|TASK_OUTCOME_UNRESOLVED"):
         await command(swarms, team, "resume_work")
+
+
+async def test_resume_retries_second_target_without_reissuing_the_first(collaboration, store):
+    swarms, team = collaboration
+    await plan(swarms, team, [item("a"), item("b")])
+    await advance(swarms, team)
+    ids = sorted(work["task_id"] for work in (await swarms.snapshot("alice", team["id"]))["work"])
+    await store.call(lambda db: db.execute("UPDATE tasks SET state='running'"), write=True)
+    paused = await command(swarms, team, "pause_work")
+    await store.call(lambda db: db.execute("UPDATE tasks SET state='cancelled'"), write=True)
+    request = swarms.tasks.revisions.request
+    fail_second = True
+
+    async def flaky(owner, task_id, *args):
+        if task_id == ids[1] and fail_second:
+            raise DomainError("WRITER_BUSY", 503)
+        return await request(owner, task_id, *args)
+
+    swarms.tasks.revisions.request = flaky
+    spec = {"action": "resume_work", "expectedRevision": paused["revision"], "commandKey": "resume"}
+    with pytest.raises(DomainError, match="WRITER_BUSY"):
+        await swarms.control("alice", team["id"], spec)
+    pause = await store.call(lambda db: active_pause(db, team["id"]))
+    assert json.loads(pause["payload_json"])["phase"] == "resuming"
+    assert await store.call(
+        lambda db: rows(db, "SELECT aggregate_id FROM jobs WHERE kind='task.steer'")
+    ) == [{"aggregate_id": ids[0]}]
+    await swarms.tasks.revisions.advance()
+    assert await store.call(lambda db: rows(db, "SELECT DISTINCT revision FROM tasks")) == [
+        {"revision": 1}
+    ]
+
+    fail_second = False
+    resumed = await swarms.control("alice", team["id"], spec)
+    assert await swarms.control("alice", team["id"], spec) == resumed
+    await swarms.tasks.revisions.advance()
+    assert await store.call(lambda db: rows(db, "SELECT DISTINCT revision FROM tasks")) == [
+        {"revision": 2}
+    ]
+    assert await store.call(
+        lambda db: rows(db, "SELECT aggregate_id FROM jobs WHERE kind='task.steer' ORDER BY rowid")
+    ) == [{"aggregate_id": task_id} for task_id in ids]
+    assert not await store.call(lambda db: active_pause(db, team["id"]))
+
+
+async def test_pause_with_missing_chat_keeps_the_active_turn_fenced(collaboration, store):
+    swarms, team = collaboration
+    swarms.chat = None
+
+    def start(db):
+        db.execute(
+            "UPDATE turns SET state='running' WHERE conversation_id=?",
+            (team["mainConversationId"],),
+        )
+
+    await store.call(start, write=True)
+    with pytest.raises(DomainError, match="AGENT_RUNTIME_UNAVAILABLE"):
+        await command(swarms, team, "pause_work")
+    view = await swarms.snapshot("alice", team["id"])
+    assert view["workPause"] == {"state": "stopping", "errorCode": "SWARM_WORK_STOPPING"}
+    assert await store.call(lambda db: conversation_paused(db, team["mainConversationId"]))

@@ -10,11 +10,11 @@ from test_swarm_coordination import claim, queue
 from test_swarm_coordination import coordination as coordination_fixture
 from test_swarm_coordination import delegated_team as delegated_team_fixture
 
-from roami_agent.app import Runtime
+from roami_agent.coordinator.native_main import NativeMain
 from roami_agent.protocol.errors import NATIVE_ADMISSION_DEFERRED, DomainError
 from roami_agent.storage.database import Database, row
 from roami_agent.storage.swarm_coordination import admitted_batch
-from roami_okr.native_main import NativeMain
+from roami_okr.runtime import Runtime
 
 coordination = coordination_fixture
 delegated_team = delegated_team_fixture
@@ -229,3 +229,34 @@ async def test_dispatch_pause_preserves_a_proven_retry_without_claiming_it(
     now += 1000
     resumed = await claim(runtime, batch)
     assert resumed["id"] == turn["id"] and resumed["native_route_retry"] == 1
+
+
+async def test_route_wait_limit_leaves_turn_to_finish(coordination):
+    from roami_agent.storage.swarm_model_wait import RETRY_DELAYS_MS
+
+    runtime, _, team, _, post, _ = coordination
+    await post()
+    batch = await queue(runtime, team)
+    code = "MODEL_ROUTE_NO_AVAILABLE_MEMBER"
+    for generation in range(len(RETRY_DELAYS_MS) + 1):
+        turn = await claim(runtime, batch)
+        assert turn["native_route_retry"] == generation
+        deferred = await runtime.journal.defer_native_route(turn, code, "a" * 64)
+        if generation == len(RETRY_DELAYS_MS):
+            assert not deferred
+            await runtime.journal.fail(turn, "failed", code)
+            break
+        assert deferred
+        await runtime.db.call(
+            lambda db, turn_id=turn["id"]: db.execute(
+                "UPDATE jobs SET available_ms=0 WHERE aggregate_id=?", (turn_id,)
+            ),
+            write=True,
+        )
+    snapshot = await runtime.swarms.snapshot("alice", team["id"], include_memory=False)
+    assert snapshot["mainModelWait"] is None
+    assert (
+        await runtime.db.call(
+            lambda db: row(db, "SELECT state FROM turns WHERE id=?", (turn["id"],))
+        )
+    )["state"] == "failed"

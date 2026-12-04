@@ -231,7 +231,7 @@ func setupBundledAgent(dir string) error {
 		{python, "-I", "-m", "venv", venv},
 		{envPython, "-I", "-m", "pip", "--isolated", "install", "--no-index", "--no-cache-dir", "--only-binary=:all:", "--require-hashes", "--find-links", filepath.Join(dir, "wheels"), "-r", filepath.Join(dir, "requirements.txt")},
 		{envPython, "-I", "-m", "pip", "--isolated", "check"},
-		{envPython, "-I", "-c", "from roami_agent.app import Runtime; from roami_agent.server.http import create_app; from roami_agent.storage.migrations import initial_schema; assert initial_schema()"},
+		{envPython, "-I", "-c", "from roami_okr.runtime import Runtime, create_app; from roami_agent.storage.migrations import initial_schema; assert initial_schema()"},
 	}
 	for _, argv := range commands {
 		cmd := exec.Command(argv[0], argv[1:]...)

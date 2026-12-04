@@ -1,11 +1,11 @@
 package claude
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -39,7 +39,7 @@ func displacedClaudeRefusal(r claudeFailureRecord) bool {
 }
 
 func displacedClaudeStopEvidence(binding record.SessionBinding, marker, expected string, since, cancelledAt int64) (*record.Result, string) {
-	path, info := claudeTranscriptPath(binding)
+	path, info := ownedClaudeTranscriptPath(binding)
 	if info == nil || since <= 0 || cancelledAt < since {
 		return nil, ""
 	}
@@ -53,7 +53,7 @@ func displacedClaudeStopEvidence(binding record.SessionBinding, marker, expected
 		return nil, ""
 	}
 	digest := sha256.New()
-	decoder := json.NewDecoder(io.TeeReader(io.LimitReader(file, (64<<20)+1), digest))
+	lines := transcriptLines(io.TeeReader(io.NewSectionReader(file, 0, info.Size()), digest))
 	const (
 		idle = iota
 		foreground
@@ -65,11 +65,12 @@ func displacedClaudeStopEvidence(binding record.SessionBinding, marker, expected
 	parent, promptID := "", ""
 	var promptMS, finishedMS int64
 	var seen, queued bool
-	for {
+	for lines.Scan() {
+		if len(bytes.TrimSpace(lines.Bytes())) == 0 {
+			continue
+		}
 		var r displacedClaudeRecord
-		if err := decoder.Decode(&r); errors.Is(err, io.EOF) {
-			break
-		} else if err != nil {
+		if err := json.Unmarshal(lines.Bytes(), &r); err != nil {
 			return nil, ""
 		}
 		stamp, err := time.Parse(time.RFC3339Nano, r.Timestamp)
@@ -147,11 +148,8 @@ func displacedClaudeStopEvidence(binding record.SessionBinding, marker, expected
 			return nil, ""
 		}
 	}
-	after, err := file.Stat()
-	current, pathErr := os.Lstat(path)
-	if phase != idle || queued || finishedMS <= cancelledAt || err != nil || pathErr != nil ||
-		!os.SameFile(info, after) || !os.SameFile(info, current) || after.Size() != info.Size() ||
-		!after.ModTime().Equal(info.ModTime()) || current.Mode().Perm()&0022 != 0 {
+	if phase != idle || queued || finishedMS <= cancelledAt || lines.Err() != nil ||
+		!stableClaudeTranscript(path, file, info) {
 		return nil, ""
 	}
 	unknown := false

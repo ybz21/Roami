@@ -141,7 +141,7 @@ async def test_project_binding_change_before_read_cannot_cross_the_goal(
     async def changed(args, supplied):
         await runtime.db.call(
             lambda db: db.execute(
-                "UPDATE project_okr_conversations SET project_id='project-b' WHERE conversation_id=?",
+                "UPDATE project_conversations SET project_id='project-b' WHERE conversation_id=?",
                 (binding["conversation"],),
             ),
             write=True,

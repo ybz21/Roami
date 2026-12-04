@@ -4,8 +4,14 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"strings"
+)
+
+var (
+	ErrOperationExpired   = fmt.Errorf("%w: prepared operation expired", ErrConflict)
+	ErrOperationReconcile = fmt.Errorf("%w: prepared operation requires reconciliation", ErrConflict)
 )
 
 type ProjectOperationReceipt struct {
@@ -20,23 +26,26 @@ type ProjectOperationReceipt struct {
 }
 
 type memoryAppendIntent struct {
+	ArchiveMonth   string `json:"archiveMonth,omitempty"`
 	Content        string `json:"content"`
 	PreviousSHA256 string `json:"previousSha256"`
 	ResultSHA256   string `json:"resultSha256"`
 }
 
 type memoryEditIntent struct {
-	Result         string `json:"result"`
-	PreviousSHA256 string `json:"previousSha256"`
-	ResultSHA256   string `json:"resultSha256"`
+	Archive        *memoryRoll `json:"archive,omitempty"`
+	Result         string      `json:"result"`
+	PreviousSHA256 string      `json:"previousSha256"`
+	ResultSHA256   string      `json:"resultSha256"`
 }
 
 type projectOperationIntent struct {
-	Revision    int64               `json:"revision"`
-	Review      *Review             `json:"review,omitempty"`
-	Observation *Observation        `json:"observation,omitempty"`
-	Memory      *memoryAppendIntent `json:"memory,omitempty"`
-	MemoryEdit  *memoryEditIntent   `json:"memoryEdit,omitempty"`
+	MemoryProtocol int                 `json:"memoryProtocol,omitempty"`
+	Revision       int64               `json:"revision"`
+	Review         *Review             `json:"review,omitempty"`
+	Observation    *Observation        `json:"observation,omitempty"`
+	Memory         *memoryAppendIntent `json:"memory,omitempty"`
+	MemoryEdit     *memoryEditIntent   `json:"memoryEdit,omitempty"`
 }
 
 type projectOperation struct {
@@ -69,7 +78,7 @@ func (s *Store) operationRoot(projectID string) (*os.Root, func(), error) {
 	if w == nil || w.ProjectFiles == nil {
 		return nil, nil, ErrNotFound
 	}
-	root, err := s.openBundle(projectID, false)
+	root, err := s.openBundle(projectID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -98,6 +107,9 @@ func (s *Store) readOperation(projectID, key, kind, digest string) (*projectOper
 	if json.Unmarshal([]byte(intent), &op.Intent) != nil {
 		return nil, ErrInvalid
 	}
+	if state == "expired" {
+		return nil, ErrOperationExpired
+	}
 	if state == "applied" {
 		op.Receipt = &ProjectOperationReceipt{}
 		if !receipt.Valid || json.Unmarshal([]byte(receipt.String), op.Receipt) != nil || op.Receipt.Key != key || op.Receipt.Kind != kind || op.Receipt.RequestSHA256 != digest {
@@ -116,7 +128,15 @@ func (s *Store) prepareOperation(projectID string, op *projectOperation) error {
 	return err
 }
 
-func (s *Store) finishOperation(projectID string, op *projectOperation) (*Workspace, error) {
+func (s *Store) expireOperation(projectID string, op *projectOperation) error {
+	_, err := s.db.Exec(`UPDATE project_operations SET state='expired' WHERE project_id=? AND operation_key=? AND state='prepared'`, projectID, op.Key)
+	if err != nil {
+		return err
+	}
+	return ErrOperationExpired
+}
+
+func (s *Store) finishOperation(root *os.Root, projectID string, op *projectOperation) (*Workspace, error) {
 	receipt := ProjectOperationReceipt{Key: op.Key, Kind: op.Kind, RequestSHA256: op.RequestSHA256, RecordedAt: timestamp(s.now())}
 	if op.Intent.Review != nil {
 		receipt.ReviewID = op.Intent.Review.ID
@@ -147,11 +167,11 @@ func (s *Store) finishOperation(projectID string, op *projectOperation) (*Worksp
 		}
 		return nil, ErrConflict
 	}
-	return s.operationWorkspace(projectID, &receipt)
+	return s.operationWorkspace(root, projectID, &receipt)
 }
 
-func (s *Store) operationWorkspace(projectID string, receipt *ProjectOperationReceipt) (*Workspace, error) {
-	w, err := s.Get(projectID)
+func (s *Store) operationWorkspace(root *os.Root, projectID string, receipt *ProjectOperationReceipt) (*Workspace, error) {
+	w, err := s.confirmedWorkspace(root, projectID)
 	if err != nil {
 		return nil, err
 	}

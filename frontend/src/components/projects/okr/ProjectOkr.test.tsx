@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import type { ReactElement, ReactNode } from 'react'
 import ProjectOkr from './ProjectOkr'
+import { ViewStateProvider, WorkspaceStateProvider } from '../../../view-state'
+import { WorkspaceStateStore, type ViewStateScope } from '../../../workspace-state'
 import { type Workspace } from './okr-workspace'
 
 vi.mock('./OkrMainChat', () => ({ default: ({ onUpdated }: { onUpdated: () => void }) => <button onClick={onUpdated}>Complete discussion</button> }))
@@ -15,6 +18,10 @@ function panel(key: string) {
 }
 
 const state = vi.hoisted(() => ({ phone: false, api: vi.fn() }))
+let store: WorkspaceStateStore
+let scope: ViewStateScope
+const wrapper = ({ children }: { children: ReactNode }) => <WorkspaceStateProvider store={store}><ViewStateProvider scope={scope}>{children}</ViewStateProvider></WorkspaceStateProvider>
+const mount = (element: ReactElement) => render(element, { wrapper })
 vi.mock('../../../api', () => ({ api: state.api }))
 vi.mock('../../../layout', () => ({ useLayout: () => ({ phone: state.phone }) }))
 vi.mock('../../../i18n', () => ({ useI18n: () => ({ locale: 'en-US', t: (key: string, vars?: object) => key + (vars ? JSON.stringify(vars) : '') }) }))
@@ -28,6 +35,8 @@ const initial: Workspace = {
 const projectSwarm = { id: initial.swarm, name: 'real-team', target: { kind: 'project', projectId: initial.projectId } }
 beforeEach(() => {
   localStorage.clear()
+  store = new WorkspaceStateStore()
+  scope = store.scope('page', 'okr')
   state.phone = false
   state.api.mockReset()
   state.api.mockImplementation(async (_method, path) => path === '/agent/swarms' ? { data: [projectSwarm] } : { data: initial })
@@ -42,7 +51,7 @@ it('offers only active swarms explicitly owned by the project in OKR settings', 
     { ...projectSwarm, id: 'standalone', name: 'Standalone team', target: { kind: 'new_session', directory: '/project' } },
     { ...projectSwarm, id: 'archived', name: 'Archived team', archived: true },
   ] } : { data: initial })
-  render(<ProjectOkr projectId={initial.projectId} projectDir="/project" />)
+  mount(<ProjectOkr projectId={initial.projectId} projectDir="/project" />)
   fireEvent.click(await screen.findByRole('button', { name: 'okr.edit' }))
   fireEvent.mouseDown(screen.getByRole('combobox', { name: 'okr.swarm' }))
   expect((await screen.findAllByRole('option')).map(option => option.getAttribute('aria-label'))).toEqual(['real-team'])
@@ -50,25 +59,25 @@ it('offers only active swarms explicitly owned by the project in OKR settings', 
 
 it.each([false, true])('restores the project view after leaving the workspace (phone=%s)', async phone => {
   state.phone = phone
-  const first = render(<ProjectOkr projectId="stable-project" />)
+  const first = mount(<ProjectOkr projectId="stable-project" />)
   await screen.findByRole('button', { name: 'okr.edit' })
   panel('data')
   fireEvent.click(screen.getByRole('tab', { name: 'okr.tab.files' }))
   await screen.findByTestId('project-files')
   first.unmount()
-  render(<ProjectOkr projectId="stable-project" />)
+  mount(<ProjectOkr projectId="stable-project" />)
   expect(await screen.findByTestId('project-files')).toBeTruthy()
   expect(screen.getByRole('tab', { name: 'okr.tab.files' }).getAttribute('aria-selected')).toBe('true')
   panel('data')
   expect(screen.getByRole('tab', { name: 'okr.tab.dashboard' }).getAttribute('aria-selected')).toBe('true')
   cleanup()
-  render(<ProjectOkr projectId="another-project" />)
+  mount(<ProjectOkr projectId="another-project" />)
   await screen.findByRole('button', { name: 'okr.edit' })
   expect(screen.getByRole('tab', { name: 'okr.tab.okr' }).getAttribute('aria-selected')).toBe('true')
 })
 
 it('keeps project navigation available and preserves a configuration draft across files', async () => {
-  render(<ProjectOkr projectId="stable-project" projectDir="/project" />)
+  mount(<ProjectOkr projectId="stable-project" projectDir="/project" />)
   fireEvent.click(await screen.findByRole('button', { name: 'okr.edit' }))
   fireEvent.change(screen.getByLabelText('okr.objective'), { target: { value: 'Unfinished goal edit' } })
   fireEvent.click(screen.getByRole('tab', { name: 'okr.tab.files' }))
@@ -79,6 +88,18 @@ it('keeps project navigation available and preserves a configuration draft acros
   expect(state.api.mock.calls.every(call => call[0] === 'GET')).toBe(true)
 })
 
+it('keeps an unsaved configuration across route changes and clears the protected draft after saving', async () => {
+  const first = mount(<ProjectOkr projectId="stable-project" />)
+  fireEvent.click(await screen.findByRole('button', { name: 'okr.edit' }))
+  fireEvent.change(screen.getByLabelText('okr.objective'), { target: { value: 'Route-safe draft' } })
+  expect(store.hasDrafts()).toBe(true)
+  first.unmount()
+  mount(<ProjectOkr projectId="stable-project" />)
+  expect(await screen.findByLabelText('okr.objective')).toHaveProperty('value', 'Route-safe draft')
+  fireEvent.click(screen.getByRole('button', { name: 'okr.save' }))
+  await waitFor(() => expect(store.hasDrafts()).toBe(false))
+})
+
 it('keeps an edited objective across 409, reloads revision and saves only configuration', async () => {
   let conflicted = false
   state.api.mockImplementation(async (method, path, body) => {
@@ -87,7 +108,7 @@ it('keeps an edited objective across 409, reloads revision and saves only config
     if (method === 'PUT') return { data: { ...initial, ...body, revision: 9 } }
     return { data: { ...initial, revision: conflicted ? 8 : 3 } }
   })
-  render(<ProjectOkr projectId="stable-project" />)
+  mount(<ProjectOkr projectId="stable-project" />)
   fireEvent.click(await screen.findByRole('button', { name: 'okr.edit' }))
   fireEvent.change(screen.getByLabelText('okr.objective'), { target: { value: 'My edited objective' } })
   fireEvent.click(screen.getByRole('button', { name: 'okr.save' }))
@@ -108,7 +129,7 @@ it('uses a URL-backed phone page without pushing overlay history and returns to 
   state.phone = true
   history.replaceState(null, '', '#/projects/stable-project/okr?node=remote')
   const push = vi.spyOn(history, 'pushState')
-  render(<ProjectOkr projectId="stable-project" />)
+  mount(<ProjectOkr projectId="stable-project" />)
   await screen.findByText('Launch')
   expect(push).not.toHaveBeenCalled()
   fireEvent.click(screen.getByRole('button', { name: 'common.back' }))
@@ -122,7 +143,7 @@ it('creates a workspace with an arbitrary manual metric and key result at revisi
     if (method === 'PUT') return { data: { ...body, projectId: 'new-project', revision: 1, observations: [], reviews: [], updatedAt: '2026-11-03T01:00:00Z' } }
     return { data: null }
   })
-  render(<ProjectOkr projectId="new-project" />)
+  mount(<ProjectOkr projectId="new-project" />)
   fireEvent.click(await screen.findByRole('button', { name: 'okr.edit' }))
   fireEvent.change(await screen.findByLabelText('okr.objective'), { target: { value: 'Meet the community' } })
   fireEvent.click(screen.getByRole('button', { name: 'okr.addMetric' }))
@@ -152,7 +173,7 @@ it('updates visible snapshots every 30 seconds without loops, backs off errors a
   })
   const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
   const reads = () => state.api.mock.calls.filter(call => call[1] === '/projects/stable-project/okr')
-  const view = render(<ProjectOkr projectId="stable-project" />)
+  const view = mount(<ProjectOkr projectId="stable-project" />)
   await advance(0)
   expect(reads()).toHaveLength(1)
   next = { ...initial, objective: 'Ignored unchanged revision' }
@@ -210,7 +231,7 @@ it('discards a poll when editing starts in flight and preserves the configuratio
   })
   const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
   const reads = () => state.api.mock.calls.filter(call => call[0] === 'GET' && call[1] === '/projects/stable-project/okr')
-  render(<ProjectOkr projectId="stable-project" />)
+  mount(<ProjectOkr projectId="stable-project" />)
   await advance(0)
   hold = true
   await advance(30_000)
@@ -229,10 +250,43 @@ it('discards a poll when editing starts in flight and preserves the configuratio
 })
 
 
+it('keeps a manual discussion refresh independent from the poll abort', async () => {
+  vi.useFakeTimers()
+  let hidden = false
+  Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden })
+  const base = { ...initial, swarm: '' }
+  let server = base, hold = false
+  let finishPoll!: (response: { data: Workspace }) => void
+  state.api.mockImplementation(async (_method, path) => {
+    if (path === '/agent/swarms') return { data: [] }
+    if (hold) { hold = false; return new Promise(resolve => { finishPoll = resolve }) }
+    return { data: server }
+  })
+  const reads = () => state.api.mock.calls.filter(call => call[0] === 'GET' && call[1] === '/projects/stable-project/okr')
+  mount(<ProjectOkr projectId="stable-project" />)
+  await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+  screen.getByRole('button', { name: 'okr.edit' })
+  hold = true
+  await act(async () => { await vi.advanceTimersByTimeAsync(30_000) })
+  expect(reads()).toHaveLength(2)
+  fireEvent.click(screen.getByRole('button', { name: 'okr.chatOpen' }))
+  server = { ...base, revision: 4, objective: 'Manual refresh' }
+  await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+  fireEvent.click(screen.getByRole('button', { name: 'Complete discussion' }))
+  await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+  expect(reads()).toHaveLength(3)
+  hidden = true
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')); await vi.advanceTimersByTimeAsync(0) })
+  expect(screen.getByText('Manual refresh')).toBeTruthy()
+  expect(screen.queryByText('okr.loadFailed')).toBeNull()
+  await act(async () => { finishPoll({ data: { ...base, revision: 5, objective: 'Polled after abort' } }); await vi.advanceTimersByTimeAsync(0) })
+  expect(screen.queryByText('Polled after abort')).toBeNull()
+}, 15_000)
+
 it.each([false, true])('adopts a goal saved by the discussion without silently overwriting a dirty builder (%s)', async dirty => {
   let saved = false
   state.api.mockImplementation(async (_method, path) => path === '/agent/swarms' ? { data: [] } : { data: saved ? { ...initial, revision: 1 } : null })
-  render(<ProjectOkr projectId="new-project" />)
+  mount(<ProjectOkr projectId="new-project" />)
   fireEvent.click(await screen.findByRole('button', { name: 'okr.edit' }))
   await screen.findByLabelText('okr.objective')
   if (dirty) fireEvent.change(screen.getByLabelText('okr.objective'), { target: { value: 'My unsaved goal' } })
@@ -256,7 +310,7 @@ it('keeps the inner navigation during editing and saves initiatives with KR bind
     dashboard: { schemaVersion: 1, widgets: [{ id: 'visits', type: 'metricTrend', metricIds: ['visits'], title: 'Observed visits' }] },
   }
   state.api.mockImplementation(async (method, path, body) => path === '/agent/swarms' ? { data: [] } : { data: method === 'PUT' ? { ...configured, ...body, revision: 4 } : configured })
-  render(<ProjectOkr projectId="stable-project" />)
+  mount(<ProjectOkr projectId="stable-project" />)
   fireEvent.click(await screen.findByRole('button', { name: 'okr.edit' }))
   fireEvent.change(screen.getByLabelText('okr.initiativeTitle'), { target: { value: 'Weekly X walkthroughs' } })
   panel('data')
@@ -273,29 +327,43 @@ it('keeps the inner navigation during editing and saves initiatives with KR bind
 
 it('keeps a configuration draft on pending-file conflicts and offers file confirmation instead of a reload loop', async () => {
   let pending = true
+  let finishConfirmation!: () => void
+  const confirmation = new Promise<void>(resolve => { finishConfirmation = resolve })
   state.api.mockImplementation(async (method, path, body) => {
     if (path === '/agent/swarms') return { data: [] }
     if (method === 'PUT' && pending) throw Object.assign(new Error('OKR_FILES_PENDING'), { status: 409 })
-    if (path.endsWith('/sync')) pending = false
+    if (method === 'POST' && path.endsWith('/sync')) {
+      await confirmation
+      pending = false
+    }
     return { data: { ...initial, ...(method === 'PUT' ? body : {}), revision: pending ? 3 : 4 } }
   })
-  render(<ProjectOkr projectId="stable-project" />)
+  mount(<ProjectOkr projectId="stable-project" />)
   fireEvent.click(await screen.findByRole('button', { name: 'okr.edit' }))
-  fireEvent.change(screen.getByLabelText('okr.objective'), { target: { value: 'Preserved GUI draft' } })
+  const objective = screen.getByLabelText<HTMLTextAreaElement>('okr.objective')
+  fireEvent.change(objective, { target: { value: 'Preserved GUI draft' } })
   fireEvent.click(screen.getByRole('button', { name: 'okr.save' }))
   expect((await screen.findByRole('alert')).textContent).toContain('okr.filesPendingConflict')
   expect(screen.queryByRole('button', { name: 'okr.loadLatest' })).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'okr.confirmFiles' }))
-  await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
-  expect((screen.getByLabelText('okr.objective') as HTMLTextAreaElement).value).toBe('Preserved GUI draft')
-  fireEvent.click(screen.getByRole('button', { name: 'okr.save' }))
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(objective.matches(':disabled')).toBe(true)
+  await act(async () => { finishConfirmation() })
+  const save = await waitFor(() => {
+    const button = screen.queryByRole('button', { name: 'okr.save' })
+    expect(button?.matches(':enabled')).toBe(true)
+    return button
+  })
+  expect(screen.getByLabelText<HTMLTextAreaElement>('okr.objective').value).toBe('Preserved GUI draft')
+  fireEvent.click(save)
   await waitFor(() => expect(state.api.mock.calls.filter(call => call[0] === 'PUT')).toHaveLength(2))
   expect(state.api.mock.calls.filter(call => call[0] === 'PUT')[1][2]).toMatchObject({ revision: 4, objective: 'Preserved GUI draft' })
+  expect(state.api.mock.calls.filter(([method, path]) => method === 'GET' && path === '/projects/stable-project/okr')).toHaveLength(1)
 })
 
 it('opens the project root and exposes memory separately without configuration or review pages', async () => {
   state.api.mockImplementation(async (_method, path) => path === '/agent/swarms' ? { data: [] } : { data: { ...initial, projectFiles: { root: '.roami/okr', schemaVersion: 1, revision: 3 } } })
-  render(<ProjectOkr projectId="stable-project" projectDir="/project" />)
+  mount(<ProjectOkr projectId="stable-project" projectDir="/project" />)
   await screen.findByText('Launch')
   fireEvent.click(screen.getByRole('tab', { name: 'okr.tab.files' }))
   expect((await screen.findByTestId('project-files')).textContent).toBe('/project')
@@ -308,7 +376,7 @@ it('opens the project root and exposes memory separately without configuration o
 
 
 it('keeps data as a read-only dashboard and leaves reflection in project files', async () => {
-  render(<ProjectOkr projectId="stable-project" projectDir="/project" />)
+  mount(<ProjectOkr projectId="stable-project" projectDir="/project" />)
   await screen.findByText('Launch')
   panel('data')
   expect(await screen.findAllByTestId('trend')).toHaveLength(2)
@@ -319,8 +387,8 @@ it('keeps data as a read-only dashboard and leaves reflection in project files',
 
 
 it('restores the former dashboard choice without restoring removed review navigation', async () => {
-  localStorage.setItem('roam.okr.view:' + JSON.stringify([null, 'stable-project']), JSON.stringify({ mainPanel: 'board', panel: 'data' }))
-  render(<ProjectOkr projectId="stable-project" />)
+  scope.set('okr.mainPanel:stable-project', 'data', 'view')
+  mount(<ProjectOkr projectId="stable-project" />)
   await screen.findByRole('tab', { name: 'okr.tab.dashboard', selected: true })
   expect(screen.getByRole('tab', { name: 'okr.tab.dashboard' }).getAttribute('aria-selected')).toBe('true')
   expect(screen.queryByRole('tab', { name: 'okr.tab.review' })).toBeNull()
@@ -329,7 +397,7 @@ it('restores the former dashboard choice without restoring removed review naviga
 
 it.each([false, true])('uses the team Main entry without a duplicate top button (phone=%s)', async phone => {
   state.phone = phone
-  render(<ProjectOkr projectId="stable-project" />)
+  mount(<ProjectOkr projectId="stable-project" />)
   await screen.findByRole('button', { name: 'okr.edit' })
   expect(screen.queryByRole('button', { name: 'okr.chatOpen' })).toBeNull()
   panel('activities')

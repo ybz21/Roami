@@ -6,15 +6,15 @@ import sqlite3
 
 import pytest
 
+from roami_agent.conversation.project_identity import home_exclusions
 from roami_agent.conversation.transcript import Conversations
+from roami_agent.coordinator.main import open_main, swarm_leader
 from roami_agent.dispatch.swarm_plans import SwarmPlans
 from roami_agent.dispatch.tasks import Tasks
 from roami_agent.protocol.serialization import encoded
 from roami_agent.storage import database as database_module
 from roami_agent.storage import migrations
-from roami_agent.storage.database import row
-from roami_okr.identity import home_exclusions
-from roami_okr.main import open_main, swarm_leader
+from roami_agent.storage.database import row, rows
 
 
 def command(db, owner, key, payload, receipt):
@@ -111,12 +111,14 @@ async def legacy_database(tmp_path, monkeypatch):
         )
 
     await database.call(history, write=True)
-    await database.call(
-        lambda db: db.executescript(
-            "CREATE VIEW legacy_team_messages AS SELECT g.id,p.text FROM swarm_groups g JOIN swarm_posts p ON p.swarm_id=g.id;"
-            "CREATE INDEX legacy_team_goal ON swarm_groups(goal);"
+
+    def legacy_schema(db):
+        db.execute(
+            "CREATE VIEW legacy_team_messages AS SELECT g.id,p.text FROM swarm_groups g JOIN swarm_posts p ON p.swarm_id=g.id"
         )
-    )
+        db.execute("CREATE INDEX legacy_team_goal ON swarm_groups(goal)")
+
+    await database.call(legacy_schema, write=True)
     await database.close()
     return root, path, groups, {"kind": "message", **sent, "reused": True}
 
@@ -211,8 +213,11 @@ async def test_schema22_upgrade_keeps_all_facts_and_old_unknown_message_receipt(
             == "legacy_team_goal"
         )
         # Historical facts are checked at v28; current services require the latest schema.
+        await upgraded.close()
         monkeypatch.setattr(migrations, "SCHEMA_VERSION", current_schema)
-        await upgraded.call(lambda db: migrations.upgrade_schema(db, 28))
+        monkeypatch.setattr(database_module, "SCHEMA_VERSION", current_schema)
+        upgraded = database_module.Database(path, root, managed=False)
+        await upgraded.open()
         conv = Conversations(upgraded, home_exclusions=home_exclusions)
         swarms = SwarmPlans(
             upgraded, Tasks(upgraded, conv), conv, asyncio.Event(), open_leader=swarm_leader(conv)
@@ -223,9 +228,18 @@ async def test_schema22_upgrade_keeps_all_facts_and_old_unknown_message_receipt(
         assert await swarms.create("alice", groups[1]["spec"]) == groups[1]["receipt"]
 
         class Intake:
-            async def submit(self, owner, cid, key, text):
-                assert key == "swarm.message:message"
-                return {"kind": "message", **await conv.accept(owner, cid, key, text)}
+            async def submit(self, owner, cid, key, text, *, commit_message):
+                def check(db, write):
+                    def accept(db, delivery_key):
+                        assert delivery_key == "swarm.message:message"
+                        return write(db, delivery_key)
+
+                    return commit_message(db, accept)
+
+                return {
+                    "kind": "message",
+                    **await conv.accept(owner, cid, key, text, commit_message=check),
+                }
 
         swarms.chat = Intake()
         before_messages = await upgraded.call(
@@ -250,10 +264,8 @@ async def test_schema22_upgrade_keeps_all_facts_and_old_unknown_message_receipt(
             == before_messages
         )
         assert await upgraded.call(
-            lambda db: row(
-                db, "SELECT scope_project_id FROM swarm_groups WHERE id=?", (groups[1]["id"],)
-            )
-        ) == {"scope_project_id": "project-b"}
+            lambda db: row(db, "SELECT scope_id FROM swarm_groups WHERE id=?", (groups[1]["id"],))
+        ) == {"scope_id": "project-b"}
     finally:
         await upgraded.close()
 
@@ -313,11 +325,11 @@ async def test_unmapped_old_create_key_cannot_create_a_replacement_team(tmp_path
         def replacement(db):
             main = Conversations._new(db, "alice", "Separate canonical Main")
             db.execute(
-                "INSERT INTO project_okr_conversations VALUES(?,?,?)",
+                "INSERT INTO project_conversations VALUES(?,?,?)",
                 (main["id"], "alice", "project-b"),
             )
             db.execute(
-                "INSERT INTO project_okr_mains VALUES(?,?,?)", ("alice", "project-b", main["id"])
+                "INSERT INTO project_mains VALUES(?,?,?)", ("alice", "project-b", main["id"])
             )
 
         await store.call(replacement, write=True)
@@ -343,9 +355,112 @@ async def test_unmapped_old_create_key_cannot_create_a_replacement_team(tmp_path
             == 2
         )
         assert await store.call(
-            lambda db: row(
-                db, "SELECT scope_project_id FROM swarm_groups WHERE id=?", (groups[1]["id"],)
-            )
-        ) == {"scope_project_id": None}
+            lambda db: row(db, "SELECT scope_id FROM swarm_groups WHERE id=?", (groups[1]["id"],))
+        ) == {"scope_id": None}
     finally:
         await store.close()
+
+
+@pytest.mark.parametrize("old_version", [36, 37, 38, 39])
+async def test_upgrade_preserves_project_main_provider_and_review_bindings(
+    tmp_path, monkeypatch, old_version
+):
+    path = tmp_path / "runtime.db"
+    with monkeypatch.context() as old:
+        old.setattr(migrations, "SCHEMA_VERSION", old_version)
+        old.setattr(database_module, "SCHEMA_VERSION", old_version)
+        database = database_module.Database(path, tmp_path, managed=False)
+        await database.open()
+
+    def seed(db):
+        cid = Conversations._new(db, "alice", "Original project Main")["id"]
+        prefix = "project" if old_version >= 38 else "project_okr"
+        db.execute(f"INSERT INTO {prefix}_conversations VALUES(?,'alice','project')", (cid,))
+        db.execute(f"INSERT INTO {prefix}_mains VALUES('alice','project',?)", (cid,))
+        db.execute(
+            f"INSERT INTO {prefix}_main_providers VALUES('alice','project',?,"
+            "1,'codex','saved-model','launch','session','provider','{}',10)",
+            (cid,),
+        )
+        db.execute(
+            f"INSERT INTO {prefix}_main_review_models VALUES('alice','project',?,'review',1,3)",
+            (cid,),
+        )
+        db.execute(
+            "INSERT INTO swarm_groups(id,owner_id,name,conversation_id,goal,target_json,"
+            "created_ms,updated_ms,scope_project_id) VALUES('sw-original','alice','Original',?,"
+            "'Goal',?,1,1,'project')",
+            (cid, encoded({"kind": "project", "projectId": "project"})),
+        )
+        if old_version >= 39:
+            db.execute(
+                "INSERT INTO background_health(owner_id,kind,scope_id,failures) "
+                "VALUES('alice','goal','sw-original',3)"
+            )
+        return cid
+
+    try:
+        cid = await database.call(seed, write=True)
+    finally:
+        await database.close()
+
+    upgraded = database_module.Database(path, tmp_path, managed=False)
+    await upgraded.open()
+    try:
+        assert await upgraded.call(
+            lambda db: rows(
+                db,
+                "SELECT version FROM schema_meta WHERE version BETWEEN 37 AND 40 ORDER BY version",
+            )
+        ) == [{"version": 37}, {"version": 38}, {"version": 39}, {"version": 40}]
+        assert await upgraded.call(
+            lambda db: row(
+                db,
+                "SELECT name FROM pragma_table_info('swarm_work_items') "
+                "WHERE name='dispatch_error_since_ms'",
+            )
+        ) == {"name": "dispatch_error_since_ms"}
+        assert await upgraded.call(
+            lambda db: row(
+                db,
+                "SELECT name FROM pragma_table_info('conversation_reads') "
+                "WHERE name='system_event_cursor'",
+            )
+        ) == {"name": "system_event_cursor"}
+        assert await upgraded.call(
+            lambda db: rows(db, "SELECT failures FROM background_health WHERE owner_id='alice'")
+        ) == ([{"failures": 3}] if old_version >= 39 else [])
+        assert await upgraded.call(
+            lambda db: row(
+                db, "SELECT name FROM sqlite_schema WHERE type='index' AND name='events_task'"
+            )
+        ) == {"name": "events_task"}
+        assert await upgraded.call(
+            lambda db: row(
+                db,
+                "SELECT conversation_id,scope_kind,scope_id FROM swarm_groups WHERE id='sw-original'",
+            )
+        ) == {"conversation_id": cid, "scope_kind": "project", "scope_id": "project"}
+        assert await upgraded.call(
+            lambda db: row(db, "SELECT conversation_id,session_id,model FROM coordinator_providers")
+        ) == {"conversation_id": cid, "session_id": "session", "model": "saved-model"}
+        assert await upgraded.call(
+            lambda db: row(
+                db, "SELECT conversation_id,model,revision FROM coordinator_review_models"
+            )
+        ) == {"conversation_id": cid, "model": "review", "revision": 3}
+        assert not await upgraded.call(lambda db: db.execute("PRAGMA foreign_key_check").fetchall())
+        assert not await upgraded.call(
+            lambda db: db.execute(
+                "SELECT name FROM sqlite_schema WHERE instr(lower(sql), 'project_okr') > 0"
+            ).fetchall()
+        )
+        with pytest.raises(sqlite3.IntegrityError, match="SWARM_SCOPE_CONFLICT"):
+            await upgraded.call(
+                lambda db: db.execute(
+                    "UPDATE swarm_groups SET scope_kind=NULL,scope_id=NULL WHERE id='sw-original'"
+                ),
+                write=True,
+            )
+    finally:
+        await upgraded.close()

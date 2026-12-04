@@ -6,7 +6,10 @@ from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import now_ms
 from roami_agent.protocol.serialization import encoded
 from roami_agent.storage.database import row, rows
-from roami_agent.storage.swarm_inbox_recovery import recoverable_replies
+from roami_agent.storage.swarm_state_machine import (
+    mark_handoffs_read,
+    recoverable_replies,
+)
 
 KINDS = {"progress", "question", "blocker", "handoff", "reply"}
 
@@ -34,7 +37,7 @@ def member_post_command_key(db, owner, swarm_id, key, binding):
         "JOIN swarm_groups g ON g.id=p.swarm_id AND g.owner_id=c.owner_id "
         "WHERE c.owner_id=? AND c.command_key=? AND p.swarm_id=? AND p.task_id=? "
         "AND r.author_kind='member' AND r.source_run_id=? "
-        "AND c.scope_project_id IN ('',COALESCE(g.scope_project_id,''))",
+        "AND ((c.scope_kind='' AND c.scope_id='') OR (c.scope_kind=COALESCE(g.scope_kind,'') AND c.scope_id=COALESCE(g.scope_id,'')))",
         (owner, key, swarm_id, task_id, run),
     )
     if legacy:
@@ -144,46 +147,6 @@ def record_post(db, group, spec, author, task_id, binding, delivery_key):
             reply_to,
         ),
     )
-    targets = set()
-    if kind in {"question", "blocker", "handoff"}:
-        if author_kind != "main":
-            targets.add((group["conversation_id"], None))
-        if recipient and (not source or recipient != source["id"]):
-            targets.add((None, recipient))
-    elif kind == "reply" and parent:
-        if recipient and (not source or recipient != source["id"]):
-            targets.add((None, recipient))
-        elif (
-            parent["author_member_id"]
-            and (not source or parent["author_member_id"] != source["id"])
-            and row(
-                db,
-                "SELECT 1 FROM swarm_members WHERE id=? AND retired_ms IS NULL",
-                (parent["author_member_id"],),
-            )
-        ):
-            targets.add((None, parent["author_member_id"]))
-        elif parent["author_kind"] == "main" and author_kind != "main":
-            targets.add((group["conversation_id"], None))
-        if source:
-            db.execute(
-                "UPDATE swarm_inbox SET handled_post_id=? WHERE post_id=? AND member_id=? AND handled_post_id IS NULL",
-                (post_id, reply_to, source["id"]),
-            )
-        elif author_kind == "main":
-            db.execute(
-                "UPDATE swarm_inbox SET handled_post_id=? WHERE post_id=? AND main_conversation_id=? AND handled_post_id IS NULL",
-                (post_id, reply_to, group["conversation_id"]),
-            )
-    for main_id, member_id in targets:
-        db.execute(
-            "INSERT INTO swarm_inbox(post_id,main_conversation_id,member_id,created_ms) VALUES(?,?,?,?)",
-            (post_id, main_id, member_id, now_ms()),
-        )
-    if author_kind == "member" and (group["conversation_id"], None) in targets:
-        from roami_agent.storage.swarm_inbox_wakeup import queue_post
-
-        queue_post(db, group, post_id)
     return {"id": post_id, "swarmId": group["id"]}, True
 
 
@@ -220,13 +183,10 @@ def inbox(db, group, *, member_id=None, limit=20, before=None, mark_read=False):
     )
     if mark_read:
         stamp = now_ms()
-        for item in items:
-            if item["readMs"] is None:
-                db.execute(
-                    "UPDATE swarm_inbox SET read_ms=? WHERE id=? AND read_ms IS NULL",
-                    (stamp, item["id"]),
-                )
-                item["readMs"] = stamp
+        unread = [item for item in items if item["readMs"] is None]
+        mark_handoffs_read(db, [item["id"] for item in unread], stamp)
+        for item in unread:
+            item["readMs"] = stamp
     for item in items:
         item["sourceCurrent"] = bool(item["sourceCurrent"])
     return {

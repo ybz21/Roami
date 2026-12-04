@@ -76,9 +76,50 @@ type snapshotEvent struct {
 	Payload json.RawMessage `json:"payload"`
 }
 
+func applySnapshotDelta(current map[string]json.RawMessage, raw json.RawMessage) error {
+	var patch struct {
+		Fields  map[string]json.RawMessage
+		Items   map[string]map[int]json.RawMessage
+		Removed []string
+	}
+	if err := json.Unmarshal(raw, &patch); err != nil {
+		return err
+	}
+	for key, field := range patch.Fields {
+		current[key] = field
+	}
+	for _, key := range patch.Removed {
+		delete(current, key)
+	}
+	for key, updates := range patch.Items {
+		var items []json.RawMessage
+		if err := json.Unmarshal(current[key], &items); err != nil {
+			return err
+		}
+		for index, item := range updates {
+			if index < 0 || index >= len(items) {
+				return fmt.Errorf("SWARM_EVENT_ITEM_MISMATCH")
+			}
+			items[index] = item
+		}
+		value, err := json.Marshal(items)
+		if err != nil {
+			return err
+		}
+		current[key] = value
+	}
+	return nil
+}
+
 func consumeSnapshots(reader io.Reader, cursor *int64, groupID string, consume func(snapshot, snapshotEvent) error) error {
-	scanner := bufio.NewScanner(reader)
-	scanner.Buffer(make([]byte, 65536), responseLimit)
+	lines := bufio.NewReader(reader)
+	var current map[string]json.RawMessage
+	var pending struct {
+		id     int64
+		page   int
+		base   *int64
+		chunks strings.Builder
+	}
 	data := []string{}
 	flush := func() error {
 		if len(data) == 0 {
@@ -93,14 +134,68 @@ func consumeSnapshots(reader io.Reader, cursor *int64, groupID string, consume f
 		if event.ID <= *cursor {
 			return nil
 		}
-		if event.Kind != "swarm.snapshot" {
+		var base *int64
+		incremental := event.Kind != "swarm.snapshot"
+		switch event.Kind {
+		case "swarm.delta":
+			var delta struct {
+				Base  int64
+				Patch json.RawMessage
+			}
+			if err := json.Unmarshal(event.Payload, &delta); err != nil {
+				return err
+			}
+			base, event.Payload = &delta.Base, delta.Patch
+		case "swarm.snapshot.page":
+			var page struct {
+				Base  *int64
+				Page  int
+				Chunk string
+				Final bool
+			}
+			if err := json.Unmarshal(event.Payload, &page); err != nil {
+				return err
+			}
+			if page.Page == 0 {
+				pending.id, pending.page, pending.base = event.ID, 0, page.Base
+				pending.chunks.Reset()
+			}
+			if pending.id != event.ID || pending.page != page.Page ||
+				(pending.base == nil) != (page.Base == nil) ||
+				page.Base != nil && *pending.base != *page.Base {
+				return fmt.Errorf("SWARM_EVENT_PAGE_MISMATCH")
+			}
+			pending.page++
+			pending.chunks.WriteString(page.Chunk)
+			if !page.Final {
+				return nil
+			}
+			base, event.Payload = pending.base, []byte(pending.chunks.String())
+			pending.chunks.Reset()
+		case "swarm.snapshot":
+		default:
 			return nil
 		}
+		if base != nil {
+			if *base != *cursor || current == nil {
+				return fmt.Errorf("SWARM_EVENT_BASE_MISMATCH")
+			}
+			if err := applySnapshotDelta(current, event.Payload); err != nil {
+				return err
+			}
+			event.Payload, _ = json.Marshal(current)
+		} else {
+			current = nil
+			if err := json.Unmarshal(event.Payload, &current); err != nil {
+				return err
+			}
+		}
+		event.Kind = "swarm.snapshot"
 		var value snapshot
 		if err := json.Unmarshal(event.Payload, &value); err != nil {
 			return err
 		}
-		if value.ID != groupID {
+		if value.ID != groupID || incremental && value.Sequence != event.ID {
 			return fmt.Errorf("SWARM_EVENT_ID_MISMATCH")
 		}
 		if err := consume(value, event); err != nil {
@@ -109,20 +204,22 @@ func consumeSnapshots(reader io.Reader, cursor *int64, groupID string, consume f
 		*cursor = event.ID
 		return nil
 	}
-	for scanner.Scan() {
-		line := strings.TrimSuffix(scanner.Text(), "\r")
+	for {
+		raw, err := lines.ReadString('\n')
+		line := strings.TrimRight(raw, "\r\n")
 		if line == "" {
-			if err := flush(); err != nil {
-				return err
+			if flushErr := flush(); flushErr != nil {
+				return flushErr
 			}
-			continue
-		}
-		if strings.HasPrefix(line, "data:") {
+		} else if strings.HasPrefix(line, "data:") {
 			data = append(data, strings.TrimPrefix(strings.TrimPrefix(line, "data:"), " "))
 		}
-	}
-	if err := scanner.Err(); err != nil {
-		return err
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return err
+		}
 	}
 	if err := flush(); err != nil {
 		return err
@@ -133,7 +230,7 @@ func followSnapshots(ctx context.Context, client *runtimeClient, path string, in
 	cursor := initial.Sequence
 	delay := time.Second
 	for {
-		response, err := client.open(ctx, "GET", path+"/events?after="+url.QueryEscape(strconv.FormatInt(cursor, 10)), nil)
+		response, err := client.open(ctx, "GET", path+"/events?format=delta&after="+url.QueryEscape(strconv.FormatInt(cursor, 10)), nil)
 		before := cursor
 		var renderError error
 		if err == nil {
@@ -160,7 +257,7 @@ func followSnapshots(ctx context.Context, client *runtimeClient, path string, in
 		if cursor > before {
 			delay = time.Second
 		}
-		fmt.Fprintf(os.Stderr, "蜂群事件连接中断，%s 后重连；Ctrl-C 退出。\n", delay)
+		fmt.Fprintf(os.Stderr, "团队事件连接中断，%s 后重连；Ctrl-C 退出。\n", delay)
 		timer := time.NewTimer(delay)
 		select {
 		case <-ctx.Done():

@@ -80,7 +80,7 @@ func TestMemoryHistoryFailureAndOversizedAppendPreserveCurrent(t *testing.T) {
 		t.Fatal(err)
 	}
 	hash := w.ProjectFiles.TeamMemorySha256
-	if _, err = s.AppendMemory("project", strings.Repeat("x", maxMemory), hash); !errors.Is(err, ErrInvalid) {
+	if _, err = s.AppendMemory("project", strings.Repeat("x", maxMemory+1), hash); !errors.Is(err, ErrInvalid) {
 		t.Fatal(err)
 	}
 	root := filepath.Join(dir, bundleRoot, "memory/history")

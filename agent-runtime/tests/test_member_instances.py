@@ -130,7 +130,7 @@ async def test_member_instance_database_cannot_become_home_or_project_main(team,
             (instance["conversationId"], "alice"),
         ),
         (
-            "INSERT INTO project_okr_conversations VALUES(?,?,?)",
+            "INSERT INTO project_conversations VALUES(?,?,?)",
             (instance["conversationId"], "alice", "other-project"),
         ),
         (

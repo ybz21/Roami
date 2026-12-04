@@ -149,8 +149,14 @@ async function fileBytes(event) {
 // 点通知本体后直接打开对应会话；无会话时进入项目页。
 function agentNotificationPath(data) {
   const valid = (id) => typeof id === 'string' && /^[A-Za-z0-9_-]{1,200}$/.test(id)
-  if (!valid(data.conversation) || !valid(data.branch) || !valid(data.message)) return '/#/home'
+  if (!valid(data.conversation)) return '/#/home'
+  if (data.type === 'agent.notification') return '/#/home/notifications/' + encodeURIComponent('home/' + data.conversation)
+  if (!valid(data.branch) || !valid(data.message)) return '/#/home'
   return '/#/home/' + data.conversation + '/' + data.branch + '/' + data.message
+}
+
+function isAgentNotice(type) {
+  return type === 'agent.message' || type === 'agent.notification'
 }
 
 function hiddenAgentMessage(locale) {
@@ -164,8 +170,9 @@ self.addEventListener('push', (event) => {
   const actions = (p.actions || []).map((a) => (a === 'allow' ? { action: 'allow', title: '允许' } : a === 'deny' ? { action: 'deny', title: '拒绝' } : null)).filter(Boolean)
   event.waitUntil((async () => {
     await self.registration.showNotification(p.title || p.label || 'Roami', {
-      body: p.type === 'agent.message' && p.hidePreview ? hiddenAgentMessage(p.locale) : p.body || '',
-      tag: p.type === 'agent.message' ? 'agent:' + p.conversation : p.session ? 'session:' + p.session : 'roami:' + (p.id || Date.now()), // 同一会话的新通知顶掉旧的
+      body: isAgentNotice(p.type) && p.hidePreview ? hiddenAgentMessage(p.locale) : p.body || '',
+      tag: p.type === 'agent.notification' ? 'agent:notification:' + p.conversation
+        : p.type === 'agent.message' ? 'agent:' + p.conversation : p.session ? 'session:' + p.session : 'roami:' + (p.id || Date.now()),
       renotify: true,
       icon: '/logo-mark-192.png',
       badge: '/logo-mark-192.png',
@@ -181,7 +188,7 @@ self.addEventListener('notificationclick', (event) => {
   const d = n.data || {}
   n.close()
   event.waitUntil((async () => {
-    if (d.type !== 'agent.message' && (event.action === 'allow' || event.action === 'deny') && d.session) {
+    if (!isAgentNotice(d.type) && (event.action === 'allow' || event.action === 'deny') && d.session) {
       // 允许 = Enter（选中项就是 Yes / 1）；拒绝 = Escape。白名单在后端，这里只发这两个
       const keys = event.action === 'allow' ? ['Enter'] : ['Escape']
       try {
@@ -195,7 +202,7 @@ self.addEventListener('notificationclick', (event) => {
       } catch {}
       // 发不出去（没登录 / 后端不通）：退回打开页面
     }
-    const url = d.type === 'agent.message' ? agentNotificationPath(d) : d.session ? '/#/inbox/' + encodeURIComponent(d.session) : '/#/projects'
+    const url = isAgentNotice(d.type) ? agentNotificationPath(d) : d.session ? '/#/inbox/' + encodeURIComponent(d.session) : '/#/projects'
     const all = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
     for (const c of all) {
       if ('focus' in c) { try { await c.navigate(url) } catch {} ; return c.focus() }

@@ -6,7 +6,6 @@ from roami_agent.conversation.transcript import Conversations
 from roami_agent.storage import database as database_module
 from roami_agent.storage import migrations
 from roami_agent.storage.database import Database, row
-from roami_okr.main import open_main
 
 
 async def test_schema30_provider_upgrade_preserves_existing_generation(tmp_path, monkeypatch):
@@ -16,12 +15,16 @@ async def test_schema30_provider_upgrade_preserves_existing_generation(tmp_path,
         old.setattr(database_module, "SCHEMA_VERSION", 30)
         database = Database(path, tmp_path, managed=False)
         await database.open()
-        main = await open_main(Conversations(database), "alice", "project-a")
 
         def seed(db):
+            cid = Conversations._new(db, "alice", "Original project")["id"]
+            db.execute(
+                "INSERT INTO project_okr_conversations VALUES(?,'alice','project-a')", (cid,)
+            )
+            db.execute("INSERT INTO project_okr_mains VALUES('alice','project-a',?)", (cid,))
             db.execute(
                 "INSERT INTO swarm_groups(id,owner_id,name,conversation_id,goal,target_json,scope_project_id,created_ms,updated_ms) VALUES('swarm','alice','Team',?,'Read',?,'project-a',1,1)",
-                (main["id"], json.dumps({"kind": "project", "projectId": "project-a"})),
+                (cid, json.dumps({"kind": "project", "projectId": "project-a"})),
             )
             for ident, generation in [("current", 2), ("history", 4)]:
                 db.execute(

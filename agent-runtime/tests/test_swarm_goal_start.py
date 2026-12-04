@@ -2,11 +2,11 @@ import pytest
 from test_swarm_delegations import delegated_team as delegated_team_fixture
 from test_swarm_delegations import finish
 
+from roami_agent.coordinator.main import open_main
 from roami_agent.protocol.errors import DomainError
 from roami_agent.storage.database import row
 from roami_agent.storage.swarm_coordination import admitted_batch, evidence
 from roami_agent.storage.swarm_goal_start import advance
-from roami_okr.main import open_main
 
 delegated_team = delegated_team_fixture
 

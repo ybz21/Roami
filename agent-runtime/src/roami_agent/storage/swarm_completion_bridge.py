@@ -1,15 +1,22 @@
 """Preserve result notification identity until the original Main consumes the fact."""
 
 import json
+import logging
 
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import identity, now_ms
 from roami_agent.protocol.serialization import encoded
+from roami_agent.storage.control_retry import defer_control
 from roami_agent.storage.database import row, rows
 from roami_agent.storage.swarm_delegations import current_delegation
-from roami_agent.storage.task_result_receipts import receipt_for_run
+from roami_agent.storage.swarm_state_machine import (
+    receipt_for_run,
+    reconcile_result_deliveries,
+    reconcile_result_observations,
+)
 
 KIND = "swarm.coordinate"
+log = logging.getLogger(__name__)
 
 
 def _delegation(db, task, run):
@@ -18,7 +25,7 @@ def _delegation(db, task, run):
         "SELECT m.swarm_id,m.id AS member_id FROM swarm_members m "
         "JOIN swarm_work_items w ON w.id=m.current_work_id AND w.task_id=? "
         "JOIN swarm_groups g ON g.id=m.swarm_id AND g.owner_id=? "
-        "WHERE g.conversation_id=? AND g.scope_project_id IS NOT NULL "
+        "WHERE g.conversation_id=? "
         "AND EXISTS(SELECT 1 FROM swarm_goal_delegations d WHERE d.swarm_id=g.id AND d.revoked_ms IS NULL)",
         (task["id"], task["owner_id"], task["origin_conversation_id"]),
     )
@@ -28,7 +35,20 @@ def _delegation(db, task, run):
             delegation = current_delegation(
                 db, task["owner_id"], candidate["swarm_id"], allow_paused=True
             )
-        except DomainError:
+        except DomainError as exc:
+            if exc.code not in {
+                "CONVERSATION_NOT_FOUND",
+                "SWARM_NOT_FOUND",
+                "SWARM_PROJECT_REQUIRED",
+                "SWARM_PROJECT_SCOPE_CONFLICT",
+                "SWARM_PROJECT_SCOPE_REQUIRED",
+                "SWARM_COORDINATION_PAUSED",
+                "SWARM_DELEGATION_REQUIRED",
+                "SWARM_DELEGATION_SOURCE_FORGOTTEN",
+                "SWARM_DELEGATION_SOURCE_REQUIRED",
+                "SWARM_DELEGATION_SOURCE_STOPPED",
+            }:
+                raise
             continue
         if candidate["member_id"] in json.loads(delegation["member_ids_json"]):
             valid.append(delegation)
@@ -53,7 +73,7 @@ def _delegation(db, task, run):
 def _original_authority(db, task, authorization):
     value = row(
         db,
-        "SELECT d.*,g.scope_project_id,g.conversation_id FROM swarm_goal_delegations d "
+        "SELECT d.*,CASE WHEN g.scope_kind='project' THEN g.scope_id END AS project_id,g.conversation_id FROM swarm_goal_delegations d "
         "JOIN swarm_groups g ON g.id=d.swarm_id AND g.owner_id=? WHERE d.id=? AND d.swarm_id=?",
         (task["owner_id"], authorization.get("delegationId"), authorization.get("swarmId")),
     )
@@ -69,7 +89,7 @@ def _original_authority(db, task, authorization):
         or any(
             (
                 value["conversation_id"] != task["origin_conversation_id"],
-                value["scope_project_id"] != authorization.get("projectId"),
+                value["project_id"] != authorization.get("projectId"),
                 task["id"] != authorization.get("taskId"),
                 value["source_message_id"] != authorization.get("sourceMessageId"),
                 value["source_sha256"] != authorization.get("sourceSha256"),
@@ -97,9 +117,11 @@ def route(db, task, run, completion, completion_key, *, emit_event):
     )
     if delegation is None:
         return False
-    actual = receipt_for_run(db, task["id"], run["id"])
-    if actual != receipt:
-        raise DomainError("TASK_RESULT_RECEIPT_CONFLICT", 409)
+    actual = receipt_for_run(db, task["id"], run["id"], reconcile=True)
+    if not actual or {**receipt, "receiptId": actual["receiptId"]} != actual:
+        return False
+    receipt = actual
+    completion = {**completion, "executionReceipt": actual}
     key = completion_key
     if existing and json.loads(existing["payload_json"])["executionReceipt"] != receipt:
         key += ":receipt:" + str(receipt["receiptId"])
@@ -132,6 +154,15 @@ def _finish(db, job, payload, **receipt):
     return result
 
 
+def _defer(db, job, payload, code, *, blocked=False):
+    delay = defer_control(db, job)
+    if blocked and job["attempts"] in {0, 3, 6}:
+        log.warning(
+            "Team result delivery %s blocked by %s; retrying in %gs", job["id"], code, delay / 1000
+        )
+    return {**payload, "waiting": code}
+
+
 def advance(db, job_id):
     job = row(db, "SELECT * FROM jobs WHERE id=? AND kind=?", (job_id, KIND))
     if not job:
@@ -157,8 +188,13 @@ def advance(db, job_id):
         or delegation["swarm_id"] != payload["swarmId"]
     ):
         return _finish(db, job, payload, skipped="source_or_scope_unavailable")
-    if receipt_for_run(db, task["id"], run["id"]) != receipt:
+    actual = receipt_for_run(db, task["id"], run["id"], reconcile=True)
+    if not actual or {**receipt, "receiptId": actual["receiptId"]} != actual:
         return _finish(db, job, payload, skipped="result_superseded")
+    receipt = actual
+    payload["executionReceipt"] = actual
+    reconcile_result_deliveries(db, delegation["id"])
+    reconcile_result_observations(db, delegation["id"])
     observed = row(
         db,
         "SELECT manifest_id FROM swarm_result_observations WHERE delegation_id=? AND receipt_id=?",
@@ -166,40 +202,56 @@ def advance(db, job_id):
     )
     if observed:
         return _finish(db, job, payload, observedManifestId=observed["manifest_id"])
-    frozen = row(
+    delivery = row(
         db,
-        "SELECT r.batch_id,b.turn_id FROM swarm_coordination_results r JOIN swarm_coordination_batches b ON b.id=r.batch_id "
-        "WHERE r.delegation_id=? AND r.receipt_id=?",
+        "SELECT r.batch_id,b.turn_id,t.state FROM swarm_coordination_results r "
+        "JOIN swarm_coordination_batches b ON b.id=r.batch_id JOIN turns t ON t.id=b.turn_id "
+        "WHERE r.delegation_id=? AND r.receipt_id=? ORDER BY b.rowid DESC LIMIT 1",
         (delegation["id"], receipt["receiptId"]),
     )
-    if frozen:
+    if delivery and delivery["state"] in {"queued", "running"}:
         return _finish(
-            db, job, payload, batchId=frozen["batch_id"], turnId=frozen["turn_id"], observed=False
+            db,
+            job,
+            payload,
+            batchId=delivery["batch_id"],
+            turnId=delivery["turn_id"],
+            observed=False,
         )
     from roami_agent.storage.swarm_coordination import enqueue
 
+    db.execute("SAVEPOINT result_enqueue")
     try:
-        batch = enqueue(db, task["owner_id"], payload["swarmId"])
+        batch = enqueue(db, task["owner_id"], payload["swarmId"], result_redelivery=bool(delivery))
     except DomainError as exc:
-        if exc.code not in {"MAIN_BUSY", "MAIN_WAITING_USER", "SWARM_COORDINATION_PAUSED"}:
-            raise
-        db.execute(
-            "UPDATE jobs SET state='queued',available_ms=? WHERE id=?", (now_ms() + 1000, job_id)
+        db.execute("ROLLBACK TO result_enqueue")
+        return _defer(
+            db,
+            job,
+            payload,
+            exc.code,
+            blocked=exc.code not in {"MAIN_BUSY", "MAIN_WAITING_USER", "SWARM_COORDINATION_PAUSED"},
         )
-        return {**payload, "waiting": exc.code}
+    finally:
+        db.execute("RELEASE result_enqueue")
     if batch is None:
+        if delivery:
+            return _finish(
+                db,
+                job,
+                payload,
+                batchId=delivery["batch_id"],
+                turnId=delivery["turn_id"],
+                observed=False,
+            )
         return _finish(db, job, payload, skipped="result_not_pending")
     included = row(
         db,
-        "SELECT batch_id FROM swarm_coordination_results WHERE delegation_id=? AND receipt_id=?",
-        (delegation["id"], receipt["receiptId"]),
+        "SELECT 1 FROM swarm_coordination_results WHERE batch_id=? AND receipt_id=?",
+        (batch["batchId"], receipt["receiptId"]),
     )
     if not included:
-        # An older bounded backlog may have filled this batch; keep this notification queued.
-        db.execute(
-            "UPDATE jobs SET state='queued',available_ms=? WHERE id=?", (now_ms() + 1000, job_id)
-        )
-        return {**payload, "waiting": "bounded_backlog"}
+        return _defer(db, job, payload, "bounded_backlog")
     return _finish(
         db, job, payload, batchId=batch["batchId"], turnId=batch["turnId"], observed=False
     )

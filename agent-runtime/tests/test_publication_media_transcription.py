@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from roami_agent.protocol.errors import DomainError
-from roami_agent.publication.media_transcription import MediaTranscription, transcript_receipt
+from roami_publication.media_transcription import MediaTranscription, transcript_receipt
 
 _wav = io.BytesIO()
 with wave.open(_wav, "wb") as _audio:

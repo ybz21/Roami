@@ -32,7 +32,7 @@ func (s Service) paneBinding(target string, pane bool) (SessionBinding, error) {
 	}
 	if !pane && s.Terminal != nil {
 		binding, err := s.nativePaneBinding(target, "")
-		if err == nil || strings.HasPrefix(target, executionSessionPrefix) || s.Runtime.TmuxBin == "" {
+		if err == nil || err.Error() != "SESSION_TARGET_NOT_FOUND" || strings.HasPrefix(target, executionSessionPrefix) || s.Runtime.TmuxBin == "" {
 			return binding, err
 		}
 	}
@@ -314,7 +314,7 @@ func (s Service) applySessionEvent(executor string, binding SessionBinding, even
 }
 
 func (s Service) continueSession(ctx context.Context, spec Spec) (Status, error) {
-	modelOverride := spec.Model != "" && (spec.Executor != "claude" || spec.ResumeFrom == "" || spec.ResumeProvider == "")
+	modelOverride := spec.Model != "" && ((spec.Executor != "claude" && !(spec.Executor == "codex" && spec.RestoreBinding)) || spec.ResumeFrom == "" || spec.ResumeProvider == "")
 	if (spec.Executor != "codex" && spec.Executor != "claude" && !structured.Supports(spec.Executor)) || spec.Directory != "" || spec.ProjectID != "" || spec.WorkspaceID != "" || spec.Base != "" || spec.Remote != "" || modelOverride || spec.Permission != "" || strings.TrimSpace(spec.Prompt) == "" || !validExecutionTimeout(spec.TimeoutSeconds) {
 		return Status{}, fmt.Errorf("INVALID_SESSION_EXECUTION_SPEC")
 	}
@@ -325,13 +325,16 @@ func (s Service) continueSession(ctx context.Context, spec Spec) (Status, error)
 	if err = os.MkdirAll(dir, 0700); err != nil {
 		return Status{}, err
 	}
-	unlock, err := journal.Lock(filepath.Join(dir, "launch.lock"))
+	unlock, err := journal.LockContext(ctx, filepath.Join(dir, "launch.lock"))
 	if err != nil {
 		return Status{}, err
 	}
 	defer unlock()
 	var previous Spec
 	if err = journal.Read(filepath.Join(dir, "spec.json"), &previous); err == nil {
+		if previous.RestoreBinding {
+			previous.AllowMetered = false
+		}
 		if previous != spec {
 			return Status{}, fmt.Errorf("LAUNCH_KEY_CONFLICT")
 		}
@@ -353,7 +356,7 @@ func (s Service) continueSession(ctx context.Context, spec Spec) (Status, error)
 	if err != nil {
 		return Status{}, err
 	}
-	stateUnlock, err := journal.Lock(filepath.Join(filepath.Dir(path), "state.lock"))
+	stateUnlock, err := journal.LockContext(ctx, filepath.Join(filepath.Dir(path), "state.lock"))
 	if err != nil {
 		return Status{}, err
 	}

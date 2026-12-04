@@ -57,10 +57,14 @@ func TestAgentRoutesUseExistingAuthAndDoNotExposeLocalCallbacks(t *testing.T) {
 		{"GET", "/api/agent/conversations/probe/execution"},
 		{"PUT", "/api/agent/conversations/probe/execution"},
 		{"POST", "/api/agent/conversations/probe/execution/model"},
+		{"DELETE", "/api/agent/conversations/probe/execution/model"},
+		{"POST", "/api/agent/conversations/probe/execution/model/reconcile"},
 		{"PUT", "/api/agent/conversations/probe/execution/review-model"},
-		{"POST", "/api/agent/conversations/probe/execution/retry-daily"},
+		{"POST", "/api/agent/conversations/probe/execution/retry"},
 		{"GET", "/api/agent/swarms/probe/members/member"},
 		{"POST", "/api/agent/swarms/probe/members/member/model"},
+		{"DELETE", "/api/agent/swarms/probe/members/member/model"},
+		{"POST", "/api/agent/swarms/probe/members/member/model/reconcile"},
 		{"POST", "/api/agent/swarms/probe/plan"},
 		{"POST", "/api/agent/swarms/probe/dependencies"},
 		{"POST", "/api/agent/swarms/probe/control"},
@@ -100,7 +104,7 @@ func TestAgentRoutesUseExistingAuthAndDoNotExposeLocalCallbacks(t *testing.T) {
 	if recorder.Code != http.StatusNotFound {
 		t.Errorf("private route mounted publicly: %d", recorder.Code)
 	}
-	for _, path := range []string{"member-posts", "member-inbox"} {
+	for _, path := range []string{"member-posts", "member-inbox", "member-credential"} {
 		recorder = httptest.NewRecorder()
 		router.ServeHTTP(recorder, httptest.NewRequest("POST", "/api/agent/swarms/probe/"+path, nil))
 		if recorder.Code != http.StatusNotFound {

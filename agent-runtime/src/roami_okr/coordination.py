@@ -2,7 +2,7 @@
 
 
 def daily_guidance(value):
-    if not value.get("dailySlot") or not value["delegation"].get("projectId"):
+    if not value.get("scheduleTrigger") or not value["delegation"].get("projectId"):
         return ""
     return (
         "Start with swarm_project_context view=guidance for the current revision and file index. "
@@ -21,7 +21,7 @@ def daily_guidance(value):
         "Customized projects use their declared paths. Resolve package-relative prompt paths "
         "from the directory containing SKILL.md, not from .roami/okr/. "
         "Never construct a file path from an arbitrary slot. "
-        "For reflection authorized by the stored goal, use swarm_project_update operation=review "
+        "For reflection authorized by the stored goal, use swarm_project_review "
         "at the current revision to save a truthful reflection. Append only new verified "
         "knowledge with swarm_memory_write, using the sha256 just read from swarm_memory_read, "
         "then reread its receipt. These batch wrappers preserve append and review identities; "

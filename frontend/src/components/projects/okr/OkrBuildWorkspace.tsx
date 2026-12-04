@@ -22,7 +22,6 @@ export default function OkrBuildWorkspace({ projectId, projectDir, workspace, dr
   const previewVisible = phone ? mobilePreview : preview
   return <section className="okr-builder" aria-label={t('okr.builder.title')}>
     <header className="okr-builder-head">
-      <Button onClick={onClose}>{t('okr.builder.back')}</Button>
       <span>{t('okr.builder.main')}</span>
       <Button onClick={() => phone ? setMobilePreview(value => !value) : setPreview(value => !value)}>
         {t(phone ? mobilePreview ? 'okr.builder.chat' : 'okr.builder.preview' : preview ? 'okr.builder.hidePreview' : 'okr.builder.showPreview')}

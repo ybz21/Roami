@@ -47,10 +47,17 @@ def project(plan, prompt, value, *, guidance=""):
                 else ""
             )
             + (
-                "This is a dated goal wakeup, not new authorization or proof of a completed schedule. "
-                "Check already completed and active work before choosing the next bounded experiment; "
+                "This is a scheduled goal wakeup, not new authorization or proof of a completed schedule. "
+                "Check already completed and active work before choosing the next authorized step; "
                 "reconcile any earlier external action with its original recorded identity. "
-                if value.get("dailySlot")
+                if value.get("scheduleTrigger")
+                else ""
+            )
+            + (
+                "This batch redelivers stored execution evidence from a previous coordination turn. "
+                "Check current state and recorded effects before taking any action. Never repeat an "
+                "external action with an unknown outcome. "
+                if value.get("resultRedelivery")
                 else ""
             )
             + guidance
@@ -67,7 +74,7 @@ def project(plan, prompt, value, *, guidance=""):
             "inspect actual current task/run and evidence before independent verification or bounded continuation. "
             "After a delivery or verification under an ongoing goal, retain a real next step before "
             "replying: continue a selected original task, wait for actual admitted original work, "
-            "or explicitly use swarm_goal_wait for the existing verified daily schedule once all original "
+            "or explicitly use swarm_goal_wait for the existing verified schedule once all original "
             "work and inbox items are settled. Never create housekeeping work just to stay busy. Otherwise "
             "record a real current-tool failure or confirmed member model failure with "
             "swarm_goal_checkpoint. Saying that you will "

@@ -2,6 +2,7 @@ import asyncio
 import fcntl
 import json
 import os
+import threading
 
 import pytest
 
@@ -79,6 +80,45 @@ async def test_commit_survives_cancelled_caller_and_atomic_rollback(store):
         await store.call(lambda db: db.execute("SELECT COUNT(*) FROM owner_versions").fetchone()[0])
         == 1
     )
+
+
+@pytest.mark.parametrize("rollback", [False, True])
+async def test_read_after_write_cancellation_waits_for_commit_or_rollback(store, rollback):
+    started, release = asyncio.Event(), threading.Event()
+    loop = asyncio.get_running_loop()
+
+    def write(db):
+        db.execute("INSERT INTO owner_versions(owner_id) VALUES('cancelled-caller')")
+        loop.call_soon_threadsafe(started.set)
+        assert release.wait(5)
+        if rollback:
+            raise RuntimeError("rollback")
+
+    def count(db):
+        return db.execute("SELECT COUNT(*) FROM owner_versions").fetchone()[0]
+
+    writer = asyncio.create_task(store.call(write, write=True))
+    try:
+        await asyncio.wait_for(started.wait(), 2)
+        assert await asyncio.wait_for(store.call(count), 2) == 0
+        writer.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(writer, 2)
+
+        cancelled_reader = asyncio.create_task(store.call(count))
+        reader = asyncio.create_task(store.call(count))
+        done, _ = await asyncio.wait((cancelled_reader, reader), timeout=0.05)
+        assert not done
+        cancelled_reader.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await cancelled_reader
+        assert store.pending == 1
+        assert store.read_pending == 1
+    finally:
+        release.set()
+
+    assert await asyncio.wait_for(reader, 2) == (0 if rollback else 1)
+    assert store.pending == store.read_pending == 0
 
 
 async def test_fork_completed_round_preserves_parent(store):

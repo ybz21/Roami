@@ -7,25 +7,16 @@ from copy import deepcopy
 
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.serialization import encoded
-from roami_agent.storage.okr_facade import rows
 from roami_okr.connector_batch_receipts import CONNECTOR_BATCH_REVISION_CONFLICT
 
 
-def project_write(db, value, name, args, binding):
-    if name == "swarm_project_review":
-        _, scoped = project_write(
-            db,
-            value,
-            "swarm_project_update",
-            {
-                "swarmId": args["swarmId"],
-                "operation": "review",
-                "payload": {"revision": args["revision"]},
-            },
-            binding,
-        )
-        return args, scoped
+def project_write(value, name, args, binding, evidence):
     prefix = "coordination:" + value["id"] + ":"
+    if name == "swarm_project_review":
+        return args, {
+            **binding,
+            "coordinationProjectWrite": {"kind": "review", "key": prefix + "review"},
+        }
     if name == "swarm_memory_write":
         return args, {**binding, "coordinationMemoryKey": prefix + "memory"}
     if name == "swarm_memory_edit":
@@ -37,7 +28,7 @@ def project_write(db, value, name, args, binding):
         raise DomainError("SWARM_COORDINATION_OPERATION_KEY_RESERVED", 409)
     if args["operation"] == "record" and "batch" in payload:
         # Connector batches already freeze their own source/window identity and request digest.
-        payload = original_connector_payload(db, value, payload)
+        payload = original_connector_payload(evidence, payload)
         return {**args, "payload": payload}, {
             **binding,
             "coordinationProjectWrite": {
@@ -45,18 +36,13 @@ def project_write(db, value, name, args, binding):
                 "id": payload["batch"].get("id") if isinstance(payload["batch"], dict) else None,
             },
         }
-    suffix = "review"
-    if args["operation"] == "record":
-        metric, date = payload.get("metricId"), payload.get("date")
-        if not isinstance(metric, str) or not metric or not isinstance(date, str) or not date:
-            raise DomainError("INVALID_TOOL_ARGUMENTS")
-        suffix = "record:" + hashlib.sha256(encoded([metric, date]).encode()).hexdigest()
-    return {**args, "payload": {**payload, "operationKey": prefix + suffix}}, {
+    metric, date = payload.get("metricId"), payload.get("date")
+    if not isinstance(metric, str) or not metric or not isinstance(date, str) or not date:
+        raise DomainError("INVALID_TOOL_ARGUMENTS")
+    key = prefix + "record:" + hashlib.sha256(encoded([metric, date]).encode()).hexdigest()
+    return {**args, "payload": {**payload, "operationKey": key}}, {
         **binding,
-        "coordinationProjectWrite": {
-            "kind": "review" if args["operation"] == "review" else "observation",
-            "key": prefix + suffix,
-        },
+        "coordinationProjectWrite": {"kind": "observation", "key": key},
     }
 
 
@@ -109,15 +95,11 @@ def connector_slot(payload):
     return tuple(batch[key] for key in fields)
 
 
-def original_connector_payload(db, value, payload):
+def original_connector_payload(evidence, payload):
     slot = connector_slot(payload)
     if slot is None:
         return payload
-    for call in rows(
-        db,
-        "SELECT x.arguments_json,x.state,native_content(m.content_json) AS result FROM tool_calls x LEFT JOIN messages m ON m.id=x.result_message_id WHERE x.turn_id=? AND x.tool_name='swarm_project_update' AND x.effect='write' ORDER BY x.rowid",
-        (value["turn_id"],),
-    ):
+    for call in evidence.write_attempts("swarm_project_update"):
         error = None
         if call["state"] == "failed" and call["result"]:
             try:

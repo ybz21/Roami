@@ -8,7 +8,7 @@ from roami_agent.protocol.errors import DomainError
 from roami_agent.storage.database import event, row
 
 
-def retain_reported_progress(db, task, run, receipt):
+def retain_reported_progress(db, task, run, receipt, *, emit=event):
     progress = receipt.get("progress")
     if progress is None:
         return
@@ -58,7 +58,7 @@ def retain_reported_progress(db, task, run, receipt):
     key = "reported-progress:" + run["id"] + ":" + progress["sourceDigest"]
     if row(db, "SELECT id FROM events WHERE event_key=?", (key,)):
         return
-    event(
+    emit(
         db,
         task["origin_conversation_id"],
         "task.execution_progress",

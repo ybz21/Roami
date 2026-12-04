@@ -5,7 +5,7 @@ from test_swarm_delegations import delegated_team as delegated_team_fixture
 
 from roami_agent.protocol.errors import DomainError
 from roami_agent.storage.database import row
-from roami_agent.storage.publication_author_scope import candidate_artifacts, candidate_author
+from roami_publication.publication_author_scope import candidate_artifacts, candidate_author
 
 coordination = coordination_fixture
 delegated_team = delegated_team_fixture

@@ -70,6 +70,7 @@ async def test_invalid_registered_json_does_not_abort_the_turn(store):
     from roami_agent.protocol.tool_batches import invalid_ending_batch
     from roami_agent.storage.database import row
     from roami_agent.storage.transcript_repository import message
+    from roami_okr.runtime import Runtime
 
     runtime = Runtime(store, ConversationModel())
     try:

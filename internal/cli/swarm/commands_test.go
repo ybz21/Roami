@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -54,10 +56,29 @@ func fixtureRuntime(t *testing.T, handler http.HandlerFunc) runtime.Runtime {
 		if r.Header.Get("X-Roami-Owner") != "local" {
 			t.Error("missing owner binding")
 		}
+		if strings.HasSuffix(r.URL.Path, "/member-credential") {
+			apiReply(w, map[string]any{"credential": "fixture-credential"})
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/member-posts") || strings.HasSuffix(r.URL.Path, "/member-inbox") {
+			if r.Header.Get(memberCredentialHeader) != "fixture-credential" {
+				t.Error("missing member credential")
+			}
+		}
 		handler(w, r)
 	})}
 	go server.Serve(listener)
 	t.Cleanup(func() { server.Close() })
+	web := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Roami-Owner") != "" || !strings.HasPrefix(r.URL.Path, "/api/agent/swarms") {
+			t.Errorf("invalid public request: %s", r.URL.Path)
+		}
+		r.URL.Path = "/v1" + strings.TrimPrefix(r.URL.Path, "/api/agent")
+		handler(w, r)
+	}))
+	t.Cleanup(web.Close)
+	t.Setenv("ROAMI_SERVER", web.URL)
+	t.Setenv("ROAMI_PANE", "fixture-pane")
 	return runtime.Runtime{HomeDir: root, DataDir: root}
 }
 func apiReply(w http.ResponseWriter, data any) {
@@ -415,5 +436,59 @@ func TestDependencyCannotSilentlyDropAnEmptyArtifactPin(t *testing.T) {
 	}
 	if _, err = dependencyFlags(options); err == nil {
 		t.Fatal("empty artifact binding was accepted")
+	}
+}
+
+func TestLargeStatusAndPagedFollow(t *testing.T) {
+	value := collaborationFixture()
+	value.Goal = strings.Repeat("x", 9<<20)
+	rt := fixtureRuntime(t, func(w http.ResponseWriter, _ *http.Request) {
+		apiReply(w, value)
+	})
+	out := commandResult(t, rt, "status", fixtureID, "--json")
+	if !strings.Contains(out, value.Goal) {
+		t.Fatal("status omitted large snapshot")
+	}
+	value.Sequence = 11
+	raw, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stream bytes.Buffer
+	frame := func(id int64, kind string, payload any) {
+		t.Helper()
+		content, err := json.Marshal(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		event, err := json.Marshal(snapshotEvent{ID: id, Kind: kind, Payload: content})
+		if err != nil {
+			t.Fatal(err)
+		}
+		fmt.Fprintf(&stream, "data: %s\n\n", event)
+	}
+	const pageSize = 64 << 10
+	for offset := 0; offset < len(raw); offset += pageSize {
+		end := min(offset+pageSize, len(raw))
+		frame(11, "swarm.snapshot.page", map[string]any{
+			"base": nil, "page": offset / pageSize, "chunk": string(raw[offset:end]), "final": end == len(raw),
+		})
+	}
+	frame(12, "swarm.delta", map[string]any{
+		"base": 11, "patch": map[string]any{
+			"fields": map[string]any{"sequence": 12}, "items": map[string]any{
+				"posts": map[int]post{0: {ID: value.Posts[0].ID, Text: "new message"}},
+			},
+		},
+	})
+	cursor := int64(10)
+	err = consumeSnapshots(&stream, &cursor, fixtureID, func(next snapshot, event snapshotEvent) error {
+		if len(next.Goal) != len(value.Goal) || (event.ID == 12 && next.Posts[0].Text != "new message") {
+			t.Fatal("paged snapshot or delta lost data")
+		}
+		return nil
+	})
+	if !errors.Is(err, io.EOF) || cursor != 12 {
+		t.Fatalf("cursor=%d err=%v", cursor, err)
 	}
 }

@@ -222,6 +222,7 @@ async def test_preparation_cancellation_or_forgotten_origin_never_reaches_worker
 ):
     import asyncio
     from contextlib import asynccontextmanager
+    from unittest.mock import AsyncMock
 
     from test_runtime import ConversationModel, until
 
@@ -239,6 +240,10 @@ async def test_preparation_cancellation_or_forgotten_origin_never_reaches_worker
         store, ConversationModel(), worker_model=NeverWorker(), memory_model=ConversationModel()
     )
     entered, release, cleaned = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    cleaning, finish_cleanup = asyncio.Event(), asyncio.Event()
+    cancel = runtime.dispatch.cancel
+    if action == "forget":
+        runtime.dispatch.cancel = AsyncMock()
 
     @asynccontextmanager
     async def prepare(settings, task, run, *, stopped):
@@ -247,6 +252,9 @@ async def test_preparation_cancellation_or_forgotten_origin_never_reaches_worker
             await release.wait()
             yield {"workspaceId": "fixture", "directory": str(tmp_path), "projectId": "project"}
         finally:
+            if action == "forget":
+                cleaning.set()
+                await finish_cleanup.wait()
             assert await stopped()
             cleaned.set()
 
@@ -271,13 +279,16 @@ async def test_preparation_cancellation_or_forgotten_origin_never_reaches_worker
             )
             await runtime.memory.forget("alice", memory["id"])
             release.set()
+            await asyncio.wait_for(cleaning.wait(), 3)
+            await cancel()
+            finish_cleanup.set()
         await until(
             store,
             lambda db: row(
                 db, "SELECT id FROM tasks WHERE id=? AND state='cancelled'", (task["id"],)
             ),
         )
-        assert cleaned.is_set()
+        await asyncio.wait_for(cleaned.wait(), 3)
         assert not await store.call(
             lambda db: row(
                 db,
@@ -286,6 +297,7 @@ async def test_preparation_cancellation_or_forgotten_origin_never_reaches_worker
             )
         )
     finally:
+        finish_cleanup.set()
         await runtime.close()
 
 

@@ -407,6 +407,8 @@ Continuation retains the last independently accepted revision. Unaccepted writes
 
 Main can use `session_send` to append a message to an exact existing session, including legacy Codex/Claude sessions. The unified boundary is `roami agent execution send-message --file -`, accepting `{key, sessionId, text}` on stdin. A `delivered` receipt confirms submission only; `executionTracked=false` does not prove execution or completion. The Go receipt is persisted before input and reused for the same key; an unknown outcome is never automatically pasted again.
 
+Set `[runtime].launch_timeout_seconds` in `agent.toml` to bound each native launcher call. The default is 120 seconds and the accepted range is 1–600 seconds. The Go launcher bounds journal lock waits to 5 seconds by default. Set `ROAMI_EXECUTION_LOCK_TIMEOUT` to a Go duration such as `2s`, up to `1m`. After a launcher timeout, the runtime observes the existing launch identity for a receipt.
+
 Tracked work uses `delegate` and requires lifecycle callbacks for existing sessions. Chat snapshots include a bounded `activities` projection of tools and tasks; SSE publishes starts, completions and Worker activity to the originating conversation. Task-result generation failures produce a structured status message that remains available to the next Main turn. See `docs/design/20261018-agent委派验收/README.md` for the dialogue acceptance matrix and limits.
 
 ## Token-based context admission

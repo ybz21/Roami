@@ -178,11 +178,7 @@ class ResourceLeases:
             item = self._guard(db, owner, resource_id, task_id, run_id, epoch)
             if self._pending(db, resource_id):
                 raise DomainError("RESOURCE_ACTION_PENDING", 409)
-            previous = row(
-                db,
-                "SELECT * FROM resource_observations WHERE resource_id=? ORDER BY rowid DESC LIMIT 1",
-                (resource_id,),
-            )
+            previous = self.latest_resource_observation(db, resource_id)
             scene = item["scene_epoch"] + int(not previous or previous["signature"] != signature)
             oid = identity()
             db.execute(
@@ -223,11 +219,7 @@ class ResourceLeases:
             item = self._guard(db, owner, resource_id, task_id, run_id, epoch)
             if self._pending(db, resource_id):
                 raise DomainError("RESOURCE_ACTION_PENDING", 409)
-            observed = row(
-                db,
-                "SELECT * FROM resource_observations WHERE resource_id=? ORDER BY rowid DESC LIMIT 1",
-                (resource_id,),
-            )
+            observed = self.latest_resource_observation(db, resource_id)
             if (
                 not observed
                 or (observed["id"], observed["lease_epoch"], observed["scene_epoch"])
@@ -427,6 +419,14 @@ class ResourceLeases:
                     (scope["owner"], scope["taskId"], scope["runId"]),
                 ).fetchall()
             ]
+        )
+
+    @staticmethod
+    def latest_resource_observation(db, resource_id):
+        return row(
+            db,
+            "SELECT * FROM resource_observations WHERE resource_id=? ORDER BY rowid DESC LIMIT 1",
+            (resource_id,),
         )
 
     async def observation(self, scope, observation_id):

@@ -34,14 +34,14 @@ MAIN_INSTRUCTIONS = (
     + COMPLETION_REPORT_INSTRUCTIONS
     + "Use task_queue_reply for whole-queue questions. For raw/debug fields use task_status includeResult=true; "
     "missing fields stay unknown, never infer proof from a success label. "
-    "For an explicitly ongoing goal in a bound project Swarm, discover the registered "
+    "For an explicitly ongoing goal in a team, discover the registered "
     "roami swarm goal status/enable/revoke commands before treating it as one-shot dispatch. "
     "Read the actual goal version and confirmed current role memberIds; reuse an active goal or "
     "enable it from this real user turn's literal goal for the original Main and members. "
     "Do not enable standing goals for bounded one-off work or from member/system continuations. "
     "Read original members' current task identities and actual workspaces before steering; "
     "serialize writers sharing a workspace rather than retrying failed claims or replacing members. "
-    "Goal/start receipts are not completed work, a daily schedule or publication approval. "
+    "Goal/start receipts prove admission only. Verify scheduled work and actual outcomes separately. "
     "Dispatch external work once goal and safe target are clear. Acknowledge in one sentence; "
     "the task card is the receipt. Batch independent parts; do not omit later parts. After acceptance, handle any other requested parts and end the turn without waiting or polling. "
     "Independent questions are independent intents; a new one does not cancel existing background work. "
@@ -219,6 +219,7 @@ class Settings:
     browser: dict = field(default_factory=dict)
     computer: dict = field(default_factory=dict)
     cli_bin: str = "roami"
+    launch_timeout_seconds: int = 120
     professional_executor: str = ""
     coding_directory: Path | None = None
     memory_timezone: str = "UTC"
@@ -277,6 +278,7 @@ class Settings:
             proactive_timeout_seconds=raw.get("proactive", {}).get("timeout_seconds", 0),
             brief_timeout_seconds=raw.get("briefs", {}).get("timeout_seconds", 0),
             cli_bin=runtime.get("cli_bin", os.environ.get("ROAMI_AGENT_CLI", "roami")),
+            launch_timeout_seconds=runtime.get("launch_timeout_seconds", 120),
             professional_executor=runtime.get("professional_executor", ""),
             coding_directory=(
                 Path(runtime["coding_directory"]).expanduser().resolve()
@@ -284,6 +286,11 @@ class Settings:
                 else None
             ),
         )
+        if (
+            type(result.launch_timeout_seconds) is not int
+            or not 1 <= result.launch_timeout_seconds <= 600
+        ):
+            raise DomainError("INVALID_RUNTIME_CONFIG")
         for value in [
             result.main_concurrency,
             result.workers,

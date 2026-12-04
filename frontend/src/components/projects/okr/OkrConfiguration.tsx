@@ -21,23 +21,19 @@ export default function OkrConfiguration({ value, onChange, onSave, onCancel, bu
   const dashboard = dashboardOf(value)
   const widget = (id: string, change: Partial<DashboardWidget>) => patch({ dashboard: { ...dashboard, widgets: dashboard.widgets.map(item => item.id === id ? { ...item, ...change } : item) } })
   const suggestions = () => {
-    const stars = stableId('m'), forks = stableId('m'), interest = stableId('kr'), adoption = stableId('kr')
+    const progress = stableId('m'), participation = stableId('m'), outcome = stableId('kr'), adoption = stableId('kr')
     patch({
       objective: t('okr.template.objective'), autoCollect: false,
       metrics: [
-        { id: stars, name: t('okr.template.metric'), unit: '', source: 'github', repo: 'ybz21/Roami', field: 'stars' },
-        { id: forks, name: t('okr.template.forks'), unit: '', source: 'github', repo: 'ybz21/Roami', field: 'forks' },
-        { id: stableId('m'), name: t('okr.template.bilibiliCompletion'), unit: t('okr.unit.percent'), source: 'manual' },
-        { id: stableId('m'), name: t('okr.template.bilibiliWatch'), unit: t('okr.unit.seconds'), source: 'manual' },
-        { id: stableId('m'), name: t('okr.template.xClicks'), unit: '', source: 'manual' },
+        { id: progress, name: t('okr.template.metric'), unit: '', source: 'manual' },
+        { id: participation, name: t('okr.template.participation'), unit: '', source: 'manual' },
       ],
       keyResults: [
-        { id: interest, title: t('okr.template.kr'), horizon: 'long', metricId: stars, target: 100, mode: 'increase', dueDate: value.endDate },
-        { id: adoption, title: t('okr.template.forkKr'), horizon: 'long', metricId: forks, target: 20, mode: 'increase', dueDate: value.endDate },
+        { id: outcome, title: t('okr.template.kr'), horizon: 'long', metricId: progress, target: 100, mode: 'increase', dueDate: value.endDate },
+        { id: adoption, title: t('okr.template.forkKr'), horizon: 'long', metricId: participation, target: 20, mode: 'increase', dueDate: value.endDate },
       ],
       initiatives: [
-        { id: stableId('initiative'), title: t('okr.template.xInitiative'), channel: 'x', keyResultIds: [interest], description: t('okr.template.xDescription'), acceptance: t('okr.template.xAcceptance') },
-        { id: stableId('initiative'), title: t('okr.template.bilibiliInitiative'), channel: 'bilibili', keyResultIds: [interest, adoption], description: t('okr.template.bilibiliDescription'), acceptance: t('okr.template.bilibiliAcceptance') },
+        { id: stableId('initiative'), title: t('okr.template.initiative'), channel: '', keyResultIds: [outcome, adoption], description: t('okr.template.description'), acceptance: t('okr.template.acceptance') },
       ],
     })
   }
@@ -94,7 +90,7 @@ export default function OkrConfiguration({ value, onChange, onSave, onCancel, bu
         {dashboard.html ? <p className="okr-muted">{t('okr.html.editFiles')}</p> : <>{dashboard.widgets.map(item => <section className="okr-editor-row" key={item.id}>
           <div className="okr-grid">
             <OkrField label={t('okr.widgetTitle')}><Input value={item.title || ''} onChange={e => widget(item.id, { title: e.target.value })} /></OkrField>
-            <OkrField label={t('okr.widgetType')}><Select disabled={busy} aria-label={t('okr.widgetType')} value={item.type} options={['keyResults', 'metricTrend', 'nextAction'].map(type => ({ value: type, label: t('okr.widget.' + type) }))} onChange={type => widget(item.id, { type })} /></OkrField>
+            <OkrField label={t('okr.widgetType')}><Select disabled={busy} aria-label={t('okr.widgetType')} value={item.type} options={['keyResults', 'metricTrend'].map(type => ({ value: type, label: t('okr.widget.' + type) }))} onChange={type => widget(item.id, { type })} /></OkrField>
           </div>
           {item.type === 'keyResults' && <OkrField label={t('okr.widgetResults')}><Select mode="multiple" disabled={busy} aria-label={t('okr.widgetResults')} value={item.keyResultIds || []} options={value.keyResults.map(result => ({ value: result.id, label: result.title }))} onChange={keyResultIds => widget(item.id, { keyResultIds })} /></OkrField>}
           {item.type === 'metricTrend' && <OkrField label={t('okr.widgetMetrics')}><Select mode="multiple" disabled={busy} aria-label={t('okr.widgetMetrics')} value={item.metricIds || []} options={value.metrics.map(metric => ({ value: metric.id, label: metric.name }))} onChange={metricIds => widget(item.id, { metricIds })} /></OkrField>}

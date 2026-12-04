@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { useLayoutEffect } from 'react'
-import { act, cleanup, render, waitFor } from '@testing-library/react'
+import { act, cleanup, render, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api, openEventStream } from '../../api'
 import { setCurrentNode, useCurrentNodeId } from '../cluster/node-url'
@@ -84,4 +84,59 @@ it('retains confirmed data after a same-node refresh failure', async () => {
   vi.mocked(api).mockRejectedValueOnce(Object.assign(new Error('offline'), { status: 503 }))
   await act(async () => { await refresh() })
   expect(seen[seen.length - 1]).toMatchObject({ node: 'same-node-refresh', name: 'Confirmed team', error: true, missing: false })
+})
+
+it('applies a paged snapshot and updates one work item without losing its siblings', async () => {
+  vi.mocked(api).mockResolvedValueOnce({ data: { id, sequence: 1, name: 'Initial' } })
+  let stream!: ReadableStreamDefaultController<Uint8Array>
+  vi.mocked(openEventStream).mockImplementation(async (_path, signal) => new Response(new ReadableStream({
+    start(controller) {
+      stream = controller
+      signal.addEventListener('abort', () => controller.close(), { once: true })
+    },
+  })))
+  const { result } = renderHook(() => useSwarmSnapshot(id))
+  await waitFor(() => expect(result.current.data?.sequence).toBe(1))
+  expect(vi.mocked(openEventStream).mock.calls[0]?.[0]).toContain('format=delta')
+
+  const work = [{ id: 'first', state: 'blocked', dependencies: [{ upstreamId: 'second', revision: 2 }] }, { id: 'second', state: 'running' }]
+  const goal = '团队'.repeat(600000)
+  const raw = JSON.stringify({ id, sequence: 2, name: 'Paged', work, currentWorkIds: ['first'], goal })
+  const frame = (sequence: number, kind: string, payload: unknown) => `data: ${JSON.stringify({ id: sequence, kind, payload })}\n\n`
+  const send = (frames: string) => stream.enqueue(new TextEncoder().encode(frames))
+  const split = 64 * 1024
+  await act(async () => send(frame(2, 'swarm.snapshot.page', { base: null, page: 0, chunk: raw.slice(0, split), final: false })))
+  expect(result.current.data?.sequence).toBe(1)
+  const pages = []
+  for (let offset = split; offset < raw.length; offset += split) {
+    pages.push(frame(2, 'swarm.snapshot.page', {
+      base: null, page: offset / split, chunk: raw.slice(offset, offset + split), final: offset + split >= raw.length,
+    }))
+  }
+  await act(async () => send(pages.join('')))
+  await waitFor(() => expect(result.current.data?.work).toEqual(work))
+
+  const updated = { id: 'second', state: 'succeeded' }
+  await act(async () => send(frame(3, 'swarm.delta', { base: 2, patch: { fields: { sequence: 3 }, items: { work: { 1: updated } }, removed: ['currentWorkIds'] } })))
+  await waitFor(() => expect(result.current.data?.work).toEqual([work[0], updated]))
+  expect(result.current.data?.goal).toBe(goal)
+  expect(result.current.data?.currentWorkIds).toBeUndefined()
+
+  await act(async () => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true })
+    document.dispatchEvent(new Event('visibilitychange'))
+    Object.defineProperty(document, 'hidden', { configurable: true, value: false })
+    document.dispatchEvent(new Event('visibilitychange'))
+  })
+  expect(vi.mocked(openEventStream).mock.calls[0]?.[1].aborted).toBe(true)
+  expect(vi.mocked(openEventStream).mock.calls[1]?.[0]).toContain('after=3&format=delta')
+  expect(vi.mocked(api)).toHaveBeenCalledTimes(1)
+  expect(result.current.data?.sequence).toBe(3)
+
+  await act(async () => send(
+    frame(4, 'swarm.snapshot', { id, sequence: 4, work: [work[0], updated] })
+    + frame(5, 'swarm.delta', { base: 4, patch: { fields: { sequence: 5, name: 'Reconnected' }, items: {} } }),
+  ))
+  await waitFor(() => expect(result.current.data?.name).toBe('Reconnected'))
+  expect(vi.mocked(openEventStream)).toHaveBeenCalledTimes(2)
 })

@@ -2,25 +2,29 @@
 
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.tools import Tool, object_schema
-from roami_agent.publication.approved_assets import reviewed_candidates
+from roami_agent.spi import ScopeAccess, coordination_batch
 from roami_okr import swarm_memory
 from roami_okr.connector_batch_receipts import (
     CONNECTOR_BATCH_REVISION_CONFLICT,
     connector_batch_receipt,
 )
-from roami_okr.coordination_policy import SwarmCoordinationPolicy
 from roami_okr.memory_edit import (
     memory_edit_fields,
     memory_edit_payload,
     memory_edit_receipt,
 )
-from roami_okr.project import PROJECT_CONTEXT_VIEW, workspace_revision
+from roami_okr.project import (
+    PROJECT_CONTEXT_VIEW,
+    PROJECT_UPDATE_OPERATIONS,
+    bound_project_team,
+    workspace_revision,
+)
 from roami_okr.review import (
-    checked_review,
     review_fields,
     review_payload,
     review_receipt,
 )
+from roami_publication.approved_assets import reviewed_candidates
 
 
 def register_swarm_project_tools(registry, swarms, *, main, status):
@@ -28,7 +32,6 @@ def register_swarm_project_tools(registry, swarms, *, main, status):
         info = await main(binding, args["swarmId"])
         if info["archived"]:
             raise DomainError("SWARM_ARCHIVED", 409)
-        from roami_agent.storage.okr_facade import changed, group
 
         workspace = await swarm_memory.project_context(swarms, binding["owner"], args["swarmId"])
         if (
@@ -41,12 +44,7 @@ def register_swarm_project_tools(registry, swarms, *, main, status):
             swarms, binding["owner"], args["swarmId"], memory=payload
         )
         receipt = memory_edit_receipt(result, workspace["projectId"], payload["operationKey"])
-        await swarms.db.call(
-            lambda db: changed(
-                db, group(db, binding["owner"], args["swarmId"]), "swarm.memory_changed"
-            ),
-            write=True,
-        )
+        await ScopeAccess.memory_changed(swarms, binding["owner"], args["swarmId"])
         return receipt
 
     async def project_read(args, binding):
@@ -66,7 +64,7 @@ def register_swarm_project_tools(registry, swarms, *, main, status):
             return revision
 
         def candidates(db):
-            batch = SwarmCoordinationPolicy.context(db, binding)
+            batch = coordination_batch(db, binding)
             if not batch or batch["swarm_id"] != args["swarmId"]:
                 return []
             return reviewed_candidates(
@@ -81,15 +79,25 @@ def register_swarm_project_tools(registry, swarms, *, main, status):
         }
 
     async def project_update(args, binding):
-        info = await main(binding, args["swarmId"])
+        action, payload = args["operation"], args["payload"]
+        if action not in PROJECT_UPDATE_OPERATIONS:
+            raise DomainError("INVALID_OKR_OPERATION", 403)
+        expected = binding.get("coordinationProjectWrite")
+        needs_receipt = bool(expected and expected["kind"] != "connector_batch")
+        info = await main(binding, args["swarmId"], include_memory=needs_receipt)
         if info["archived"]:
             raise DomainError("SWARM_ARCHIVED", 409)
-        if args["operation"] == "review":
-            args = {**args, "payload": checked_review(args["payload"])}
-        expected = binding.get("coordinationProjectWrite")
+        if action == "save" and payload.get("swarm"):
+            project = (info.get("scope") or {}).get("projectId")
+            team = await swarms.db.call(
+                lambda db: bound_project_team(db, binding["owner"], project, payload["swarm"])
+            )
+            if team["conversation_id"] != binding["conversation"]:
+                raise DomainError("PROJECT_OKR_TEAM_CONFLICT", 409)
+        if action == "sync":
+            payload = {**payload, "conversationId": binding["conversation"]}
         if (
-            expected
-            and expected["kind"] != "connector_batch"
+            needs_receipt
             and (info.get("teamMemory") or {}).get("operationReceiptsSupported") is not True
         ):
             raise DomainError("SWARM_PROJECT_WRITE_RECEIPTS_UNAVAILABLE", 503)
@@ -99,8 +107,8 @@ def register_swarm_project_tools(registry, swarms, *, main, status):
                 swarms,
                 binding["owner"],
                 args["swarmId"],
-                operation=args["operation"],
-                payload=args["payload"],
+                operation=action,
+                payload=payload,
             )
         except DomainError as error:
             batch = args["payload"].get("batch")
@@ -144,7 +152,7 @@ def register_swarm_project_tools(registry, swarms, *, main, status):
     async def project_review(args, binding):
         if binding.get("role") == "worker":
             raise DomainError("SWARM_MAIN_REQUIRED", 403)
-        info = await main(binding, args["swarmId"])
+        info = await main(binding, args["swarmId"], include_memory=True)
         if info["archived"]:
             raise DomainError("SWARM_ARCHIVED", 409)
         if (info.get("teamMemory") or {}).get("operationReceiptsSupported") is not True:
@@ -233,7 +241,7 @@ def register_swarm_project_tools(registry, swarms, *, main, status):
                     "swarmId": string,
                     "operation": {
                         "type": "string",
-                        "enum": ["save", "collect", "record", "review", "sync"],
+                        "enum": list(PROJECT_UPDATE_OPERATIONS),
                     },
                     "payload": {"type": "object"},
                 },

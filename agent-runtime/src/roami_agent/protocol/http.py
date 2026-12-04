@@ -1,8 +1,11 @@
 from typing import Annotated, Literal
 
+from fastapi import Header
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from roami_agent.protocol.executor_kind import EXECUTOR_PATTERN
+
+Owner = Annotated[str, Header(alias="X-Roami-Owner", min_length=1, max_length=200)]
 
 
 class Payload(BaseModel):

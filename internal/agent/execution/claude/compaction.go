@@ -20,13 +20,19 @@ const ClaudeLocalCommandCaveat = "<local-command-caveat>The command below was ru
 
 // A known stopped prefix cannot cover later execution hidden behind a compaction summary.
 func claudeOnlyLocalCompaction(data []byte, stoppedDigest, provider, directory string) bool {
-	if len(data) == 0 || data[len(data)-1] != '\n' || !execrecord.EvidenceDigest.MatchString(stoppedDigest) || provider == "" || directory == "" {
+	return readClaudeLocalCompaction(bytes.NewReader(data), stoppedDigest, provider, directory)
+}
+
+func readClaudeLocalCompaction(input io.Reader, stoppedDigest, provider, directory string) bool {
+	lines := transcriptLines(input)
+	if !execrecord.EvidenceDigest.MatchString(stoppedDigest) || provider == "" || directory == "" {
 		return false
 	}
 	digest := sha256.New()
 	found, boundary, summary, command, output := false, false, false, false, false
 	compactPrompt := ""
-	for _, line := range bytes.SplitAfter(data, []byte("\n")) {
+	for lines.Scan() {
+		line := lines.Bytes()
 		if len(line) == 0 {
 			continue
 		}
@@ -93,7 +99,7 @@ func claudeOnlyLocalCompaction(data []byte, stoppedDigest, provider, directory s
 			return false
 		}
 	}
-	return found && boundary && summary && command && output
+	return lines.Err() == nil && found && boundary && summary && command && output
 }
 
 func (s Session) claudeUnsubmittedCompaction(state execrecord.Lifecycle, spec execrecord.Spec, receipt execrecord.Receipt) (*execrecord.Result, string) {
@@ -110,8 +116,8 @@ func (s Session) claudeUnsubmittedCompaction(state execrecord.Lifecycle, spec ex
 	if journal.Read(filepath.Join(priorDir, "spec.json"), &prior) != nil || prior.Key != state.CompletedKey || prior.Executor != "claude" || !prior.Persistent || journal.Read(filepath.Join(priorDir, "receipt.json"), &previous) != nil || previous.Binding == nil || !reflect.DeepEqual(*previous.Binding, *receipt.Binding) || journal.Read(filepath.Join(priorDir, "result.json"), &stopped) != nil || stopped.State != "failed" || stopped.ErrorCode != "CLAUDE_SESSION_INTERRUPTED" || stopped.InputStopped == nil || !*stopped.InputStopped || stopped.OutcomeKnown == nil || !*stopped.OutcomeKnown || state.PromptHash != execrecord.Hash(execrecord.SessionPrompt(priorDir, prior)) {
 		return nil, ""
 	}
-	path, info := claudeTranscriptPath(*receipt.Binding)
-	if info == nil || info.Size() > 64<<20 {
+	path, info := ownedClaudeTranscriptPath(*receipt.Binding)
+	if info == nil {
 		return nil, ""
 	}
 	file, err := os.Open(path)
@@ -123,14 +129,11 @@ func (s Session) claudeUnsubmittedCompaction(state execrecord.Lifecycle, spec ex
 	if err != nil || !os.SameFile(info, opened) {
 		return nil, ""
 	}
-	data, err := io.ReadAll(io.LimitReader(file, (64<<20)+1))
-	if err != nil || len(data) > 64<<20 || !claudeOnlyLocalCompaction(data, stopped.StopEvidence, receipt.Binding.ProviderID, receipt.Binding.Directory) {
+	digest := sha256.New()
+	input := io.TeeReader(io.NewSectionReader(file, 0, info.Size()), digest)
+	if !readClaudeLocalCompaction(input, stopped.StopEvidence, receipt.Binding.ProviderID, receipt.Binding.Directory) ||
+		!stableClaudeTranscript(path, file, info) {
 		return nil, ""
 	}
-	after, err := os.Stat(path)
-	if err != nil || !os.SameFile(opened, after) || opened.Size() != after.Size() || !opened.ModTime().Equal(after.ModTime()) || int64(len(data)) != after.Size() {
-		return nil, ""
-	}
-	digest := sha256.Sum256(data)
-	return &execrecord.Result{State: "failed", ErrorCode: "SESSION_COMPACTION_INPUT_NOT_EXECUTED", ExitCode: -1, FinishedMS: time.Now().UnixMilli()}, hex.EncodeToString(digest[:])
+	return &execrecord.Result{State: "failed", ErrorCode: "SESSION_COMPACTION_INPUT_NOT_EXECUTED", ExitCode: -1, FinishedMS: time.Now().UnixMilli()}, hex.EncodeToString(digest.Sum(nil))
 }

@@ -19,7 +19,7 @@ bash "$REPO_DIR/skills/sync-skills.sh" > /dev/null
 [[ ! -e "$HOME/.bash_completion.d/ttmux" && ! -e "$HOME/.claude/skills/ttmux" ]]
 [[ -s "$HOME/.claude/skills/roami-session/SKILL.md" && -s "$HOME/.codex/skills/roami-session/SKILL.md" ]]
 for target in "$HOME/.claude/skills" "$HOME/.codex/skills"; do
-    diff -r "$REPO_DIR/skills/okr-development" "$target/okr-development"
+    [[ ! -e "$target/okr-development" ]]
 done
 [[ "$(find "$FIXTURE/archive" -type f | wc -l)" -ge 4 ]]
 retire_roami_session_entries "$HOME/.local/bin"

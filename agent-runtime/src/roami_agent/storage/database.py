@@ -24,28 +24,34 @@ class NativeConnection(sqlite3.Connection):
     native_payloads = None
     event_conversations = None
     message_content = LITERAL_CONTENT
+    check_schedule_trigger = None
 
 
 class Database:
     def __init__(self, path: Path, data_root: Path, *, managed: bool = True):
         self.path, self.data_root, self.managed = path, data_root, managed
         self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="agent-db")
+        self.read_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="agent-db-read")
         self.connection = None
+        self.reader = None
         self.locks = []
         self.closed = False
         self.pending = 0
+        self.read_pending = 0
+        self.cancelled_writes: set[asyncio.Future] = set()
         self.instance_paths = None
         self.conversation_events = ConversationEvents()
         self.message_content = LITERAL_CONTENT
+        self.check_schedule_trigger = None
 
     async def open(self):
         try:
-            await self.call(self._open)
+            await asyncio.get_running_loop().run_in_executor(self.pool, self._open)
         except BaseException:
             await self.close()
             raise
 
-    def _open(self, _):
+    def _open(self):
         self.data_root.mkdir(parents=True, exist_ok=True, mode=0o700)
         lock_root = self.data_root / "locks"
         lock_root.mkdir(exist_ok=True, mode=0o700)
@@ -111,52 +117,100 @@ class Database:
             self.connection.native_payloads = NativePayloads(
                 Path(home) / "agents" / "native", bytes.fromhex(key)
             )
-        self.connection.create_function(
+        self._configure(self.connection)
+
+    @staticmethod
+    def _configure(connection):
+        connection.create_function(
             "native_content",
             1,
-            self.connection.native_payloads.resolve
-            if self.connection.native_payloads
+            connection.native_payloads.resolve
+            if connection.native_payloads
             else lambda value: value,
         )
         from roami_agent.storage.native_public_record import public_json
 
-        self.connection.create_function("native_public", 1, public_json)
+        connection.create_function("native_public", 1, public_json)
+
+    def _reader(self):
+        if self.reader is None:
+            reader = sqlite3.connect(
+                self.path.resolve().as_uri() + "?mode=ro",
+                uri=True,
+                isolation_level=None,
+                factory=NativeConnection,
+            )
+            try:
+                reader.row_factory = sqlite3.Row
+                reader.native_payloads = self.connection.native_payloads
+                reader.executescript(
+                    "PRAGMA foreign_keys=ON; PRAGMA query_only=ON; PRAGMA busy_timeout=1000;"
+                )
+                self._configure(reader)
+            except BaseException:
+                reader.close()
+                raise
+            self.reader = reader
+        return self.reader
 
     async def call(self, fn: Callable[[sqlite3.Connection], T], *, write: bool = False) -> T:
         if self.closed:
             raise DomainError("RUNTIME_CLOSED", 503)
-        if self.pending >= 256:
+        counter = "pending" if write else "read_pending"
+        if getattr(self, counter) >= 256:
             raise DomainError("WRITER_BUSY", 503)
-        self.pending += 1
+        setattr(self, counter, getattr(self, counter) + 1)
         loop = asyncio.get_running_loop()
 
         def execute():
+            connection = self.connection if write else self._reader()
             try:
-                if self.connection is not None:
-                    self.connection.message_content = self.message_content
+                connection.message_content = self.message_content
+                connection.check_schedule_trigger = self.check_schedule_trigger
+                connection.execute("BEGIN IMMEDIATE" if write else "BEGIN")
                 if write:
-                    self.connection.execute("BEGIN IMMEDIATE")
-                    self.connection.event_conversations = set()
-                result = fn(self.connection)
-                if write:
-                    self.connection.execute("COMMIT")
-                    if self.connection.event_conversations:
-                        loop.call_soon_threadsafe(
-                            self.conversation_events.publish, self.connection.event_conversations
-                        )
+                    connection.event_conversations = set()
+                result = fn(connection)
+                connection.execute("COMMIT")
+                if write and connection.event_conversations:
+                    loop.call_soon_threadsafe(
+                        self.conversation_events.publish, connection.event_conversations
+                    )
                 return result
             except BaseException:
-                if write and self.connection.in_transaction:
-                    self.connection.execute("ROLLBACK")
+                if connection.in_transaction:
+                    connection.execute("ROLLBACK")
                 raise
             finally:
                 if write:
-                    self.connection.event_conversations = None
+                    connection.event_conversations = None
 
-        future = loop.run_in_executor(self.pool, execute)
+        try:
+            if not write and self.cancelled_writes:
+                # Reconcile writes whose callers have already observed cancellation.
+                await asyncio.wait(tuple(self.cancelled_writes))
+                if self.closed:
+                    raise DomainError("RUNTIME_CLOSED", 503)
+            future = loop.run_in_executor(self.pool if write else self.read_pool, execute)
+        except BaseException:
+            setattr(self, counter, getattr(self, counter) - 1)
+            raise
+
         # A cancelled HTTP request must not release capacity while its transaction is running.
-        future.add_done_callback(lambda _: setattr(self, "pending", self.pending - 1))
-        return await asyncio.shield(future)
+        def completed(done):
+            setattr(self, counter, getattr(self, counter) - 1)
+            if write:
+                self.cancelled_writes.discard(done)
+            if not done.cancelled():
+                done.exception()
+
+        future.add_done_callback(completed)
+        try:
+            return await asyncio.shield(future)
+        except asyncio.CancelledError:
+            if write and not future.done():
+                self.cancelled_writes.add(future)
+            raise
 
     async def close(self):
         if self.closed:
@@ -170,7 +224,15 @@ class Database:
                 os.close(lock)
             self.locks.clear()
 
-        await asyncio.get_running_loop().run_in_executor(self.pool, finish)
+        loop = asyncio.get_running_loop()
+
+        def finish_reader():
+            if self.reader is not None:
+                self.reader.close()
+
+        await loop.run_in_executor(self.read_pool, finish_reader)
+        self.read_pool.shutdown(wait=True)
+        await loop.run_in_executor(self.pool, finish)
         self.pool.shutdown(wait=True)
 
 

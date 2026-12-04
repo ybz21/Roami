@@ -1,5 +1,7 @@
 """Persistent role identities and immutable requests for each execution revision."""
 
+import json
+
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.executor_kind import is_executor
 from roami_agent.protocol.identity import identity, now_ms
@@ -9,10 +11,26 @@ from roami_agent.storage.database import row, rows
 MEMBER_MODEL_JOB = "swarm.member.select_model"
 
 
+def selection_status(job):
+    value = json.loads(job["payload_json"])
+    spec = value["request"]
+    return {
+        "commandKey": spec["commandKey"],
+        "memberId": value["memberId"],
+        "taskId": spec["taskId"],
+        "model": spec["model"],
+        "state": "unconfirmed"
+        if value.get("reconciliationRequired")
+        else {"queued": "pending", "done": "applied", "failed": "rejected"}[job["state"]],
+        **({"reason": value["reason"]} if value.get("reason") else {}),
+    }
+
+
 def pending_member_model_selection(db, task_id):
     return row(
         db,
-        "SELECT id FROM jobs WHERE kind=? AND aggregate_id=? AND state='queued'",
+        "SELECT id FROM jobs WHERE kind=? AND aggregate_id=? AND "
+        "(state='queued' OR (state='failed' AND json_extract(payload_json,'$.reconciliationRequired')=1))",
         (MEMBER_MODEL_JOB, task_id),
     )
 
@@ -60,20 +78,6 @@ def member_for_plan(db, group, name, executor, duty, member_id=None):
     return member
 
 
-def record_round(db, task_id, revision, source_message_id, text):
-    binding = row(
-        db,
-        "SELECT m.id FROM swarm_members m JOIN swarm_member_work b ON b.member_id=m.id "
-        "JOIN swarm_work_items w ON w.id=b.work_id WHERE w.task_id=?",
-        (task_id,),
-    )
-    if binding:
-        db.execute(
-            "INSERT OR IGNORE INTO swarm_member_rounds(member_id,task_id,revision,source_message_id,request_text,created_ms) VALUES(?,?,?,?,?,?)",
-            (binding["id"], task_id, revision, source_message_id, text, now_ms()),
-        )
-
-
 def provider_summary(db, member):
     provider = row(
         db,
@@ -105,8 +109,34 @@ def member_list(db, sid, work):
             provider=provider_summary(db, member),
         )
         if item:
+            selection = row(
+                db,
+                "SELECT * FROM jobs WHERE kind=? AND aggregate_id=? "
+                "AND json_extract(payload_json,'$.memberId')=? "
+                "ORDER BY (state='queued' OR json_extract(payload_json,'$.reconciliationRequired')=1) DESC,"
+                "rowid DESC LIMIT 1",
+                (MEMBER_MODEL_JOB, item["task_id"], member["id"]),
+            )
+            if selection:
+                member["modelSelection"] = selection_status(selection)
             item["memberId"] = member["id"]
     return members
+
+
+def managed_team_task(db, task_id):
+    return (
+        row(
+            db,
+            "WITH RECURSIVE parents(id,parent_task_id) AS ("
+            "SELECT id,parent_task_id FROM tasks WHERE id=? UNION "
+            "SELECT t.id,t.parent_task_id FROM tasks t JOIN parents p ON t.id=p.parent_task_id) "
+            "SELECT 1 FROM parents p WHERE EXISTS "
+            "(SELECT 1 FROM swarm_work_items w WHERE w.task_id=p.id) OR EXISTS "
+            "(SELECT 1 FROM swarm_member_rounds r WHERE r.task_id=p.id) LIMIT 1",
+            (task_id,),
+        )
+        is not None
+    )
 
 
 def assert_member_active(db, task_id):

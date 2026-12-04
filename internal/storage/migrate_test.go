@@ -294,3 +294,39 @@ func TestDeferredStepDoesNotBlockLaterOnes(t *testing.T) {
 		t.Fatal("带上 DataDir 后应当把推迟的那步补上")
 	}
 }
+
+func TestLegacySwarmArchiveAdoptsVersion14RowsInPlace(t *testing.T) {
+	dir := t.TempDir()
+	legacy, err := sql.Open("sqlite", filepath.Join(dir, "meta.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, legacy, createSwarms)
+	if err := legacy.Close(); err != nil {
+		t.Fatal(err)
+	}
+	d := adopt(t, dir)
+	mustExec(t, d.DB, `ALTER TABLE swarms DROP COLUMN legacy_status`)
+	mustExec(t, d.DB, `DELETE FROM schema_meta WHERE version=15`)
+	mustExec(t, d.DB, `INSERT INTO swarms(id,name,status,goal) VALUES
+		('stale','--help','running','Original goal'), ('finished','previous','done','Earlier goal')`)
+	mustExec(t, d.DB, `INSERT INTO swarm_members(swarm_id,name,session) VALUES ('stale','writer','previous-session')`)
+	mustExec(t, d.DB, `INSERT INTO swarm_cards(swarm_id,id,title) VALUES ('stale','card','Original card')`)
+	for range 2 {
+		if err := migrate(d, mainSteps, Options{HomeDir: dir, DataDir: dir, Now: fixedNow}); err != nil {
+			t.Fatal(err)
+		}
+		var status, original, goal, session, card string
+		err := d.QueryRow(`SELECT g.status,g.legacy_status,g.goal,m.session,c.title FROM swarms g
+			JOIN swarm_members m ON m.swarm_id=g.id JOIN swarm_cards c ON c.swarm_id=g.id WHERE g.id='stale'`).
+			Scan(&status, &original, &goal, &session, &card)
+		if err != nil || status != "archived" || original != "running" || goal != "Original goal" ||
+			session != "previous-session" || card != "Original card" {
+			t.Fatalf("archive changed history: %q %q %q %q %q (%v)", status, original, goal, session, card, err)
+		}
+		if err := d.QueryRow(`SELECT status,legacy_status FROM swarms WHERE id='finished'`).Scan(&status, &original); err != nil ||
+			status != "archived" || original != "done" {
+			t.Fatalf("finished group archive: %q %q (%v)", status, original, err)
+		}
+	}
+}

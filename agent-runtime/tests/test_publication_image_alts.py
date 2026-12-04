@@ -9,15 +9,15 @@ from test_publication_manifest import bundle
 from test_swarm_coordination import coordination as coordination_fixture
 from test_swarm_delegations import delegated_team as delegated_team_fixture
 
-from roami_agent.app import Runtime
-from roami_agent.dispatch.publication_review import PublicationReview
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import identity
 from roami_agent.replies.source_review import SourceReplyReview
 from roami_agent.server.configuration import Settings
 from roami_agent.storage.database import row
-from roami_agent.storage.publication_reviews import current_version
 from roami_agent.storage.transcript_repository import message
+from roami_okr.runtime import Runtime
+from roami_publication.publication_reviews import current_version
+from roami_publication.review import PublicationReview
 
 coordination = coordination_fixture
 
@@ -43,7 +43,7 @@ async def delegated_team(store, request, tmp_path, monkeypatch):
             assert argv[:3] == ("project", "show", "project-a")
             return {"data": {"key": "project-a", "name": "Isolated project", "dir": str(tmp_path)}}
 
-        monkeypatch.setattr(value[0].tools.admission.__self__.targets, "_query", project_query)
+        monkeypatch.setattr(value[0].targets, "_query", project_query)
         yield value
 
 
@@ -173,7 +173,7 @@ async def test_alt_must_pair_with_an_image_without_creating_a_version(
         await invoke(runtime, binding, args)
     assert (
         await runtime.db.call(
-            lambda db: db.execute("SELECT count(*) FROM swarm_publication_versions").fetchone()[0]
+            lambda db: db.execute("SELECT count(*) FROM action_versions").fetchone()[0]
         )
         == 0
     )
@@ -198,17 +198,13 @@ async def test_alt_is_immutable_and_requires_a_real_main_read_before_approval(
     )
     assert review["decision"] == "approved" and review["publicationAuthorized"] is False
     saved = await runtime.db.call(
-        lambda db: row(
-            db, "SELECT * FROM swarm_publication_reviews WHERE id=?", (review["reviewId"],)
-        )
+        lambda db: row(db, "SELECT * FROM action_reviews WHERE id=?", (review["reviewId"],))
     )
     proof = json.loads(saved["proof_json"])
     assert by_path["alt.txt"]["id"] in {p["artifactId"] for p in proof["text"]}
     assert by_path["card.png"]["id"] == proof["images"][0]["artifactId"]
     before = await runtime.db.call(
-        lambda db: row(
-            db, "SELECT * FROM swarm_publication_versions WHERE id=?", (version["versionId"],)
-        )
+        lambda db: row(db, "SELECT * FROM action_versions WHERE id=?", (version["versionId"],))
     )
     (tmp_path / "alt.txt").write_text("Revised ALT needs a new approval.")
     await retain_manifest(runtime, args, tmp_path)
@@ -217,9 +213,7 @@ async def test_alt_is_immutable_and_requires_a_real_main_read_before_approval(
     with pytest.raises(DomainError, match="PUBLICATION_VERSION_SUPERSEDED"):
         await runtime.db.call(lambda db: current_version(db, binding, version["versionId"]))
     after = await runtime.db.call(
-        lambda db: row(
-            db, "SELECT * FROM swarm_publication_versions WHERE id=?", (version["versionId"],)
-        )
+        lambda db: row(db, "SELECT * FROM action_versions WHERE id=?", (version["versionId"],))
     )
     assert before == after
 
@@ -249,7 +243,7 @@ async def test_image_bytes_cannot_be_used_as_alt_text(coordination, tmp_path):
         await invoke(runtime, binding, args)
     assert (
         await runtime.db.call(
-            lambda db: db.execute("SELECT count(*) FROM swarm_publication_versions").fetchone()[0]
+            lambda db: db.execute("SELECT count(*) FROM action_versions").fetchone()[0]
         )
         == 0
     )

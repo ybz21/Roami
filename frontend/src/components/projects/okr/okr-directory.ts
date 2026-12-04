@@ -1,10 +1,11 @@
 import { api } from '../../../api'
 import { nodeApi } from '../../cluster/node-url'
 import { matchesSwarmProject, type SwarmLogo, type SwarmSnapshot, type SwarmState } from '../../swarm/swarm-protocol'
+import { SWARM_PROFILE_CHANGED as profileChanged } from '../../swarm/swarm-directory'
 import type { OkrOverview } from './okr-workspace'
+export { profileChanged as SWARM_PROFILE_CHANGED }
 
 export type ProjectSwarm = { projectId: string; id: string; name: string; logo?: SwarmLogo; state: SwarmState; pending: number }
-export const SWARM_PROFILE_CHANGED = 'roami:swarm-profile-changed'
 
 const pending = new Map<string, Promise<OkrOverview[]>>()
 export function loadOkrDirectory(): Promise<OkrOverview[]> {

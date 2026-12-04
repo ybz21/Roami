@@ -1,16 +1,18 @@
 package claude
 
 import (
+	"bytes"
 	"crypto/sha256"
+	"encoding"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ybz21/Roami/internal/agent/execution/journal"
 	"github.com/ybz21/Roami/internal/agent/execution/output"
@@ -43,18 +45,43 @@ type claudeReportRecord struct {
 }
 
 type claudeReportSnapshot struct {
-	Format       int                            `json:"format"`
-	Path         string                         `json:"path"`
-	Size         int64                          `json:"size"`
-	ModifiedNS   int64                          `json:"modifiedNs"`
-	Inode        uint64                         `json:"inode"`
-	ProviderID   string                         `json:"providerId"`
-	PromptID     string                         `json:"promptId"`
-	PromptHash   string                         `json:"promptHash"`
-	Directory    string                         `json:"directory"`
-	Progress     *execrecord.ReportedProgress   `json:"progress"`
-	ToolError    *execrecord.ReportedToolError  `json:"toolError,omitempty"`
-	ToolActivity *execrecord.NativeToolActivity `json:"toolActivity,omitempty"`
+	Format           int
+	Path             string
+	Size             int64
+	ModifiedNS       int64
+	Device, Inode    uint64
+	ProviderID       string
+	PromptID         string
+	PromptHash       string
+	Directory        string
+	Offset           int64
+	Prefix, Boundary [32]byte
+	DigestState      []byte
+	Matched          bool
+	Progress         *execrecord.ReportedProgress
+	Observation      claudeToolErrorState
+	ActivityKnown    bool
+	ActivityMS       int64
+}
+
+func transcriptAnchor(file *os.File, start, end int64) ([32]byte, error) {
+	data := make([]byte, end-start)
+	if len(data) != 0 {
+		if _, err := file.ReadAt(data, start); err != nil {
+			return [32]byte{}, err
+		}
+	}
+	return sha256.Sum256(data), nil
+}
+
+func (s *claudeReportSnapshot) anchors(file *os.File) ([32]byte, [32]byte, error) {
+	const window = 4096
+	prefix, err := transcriptAnchor(file, 0, min(window, s.Offset))
+	if err != nil {
+		return [32]byte{}, [32]byte{}, err
+	}
+	boundary, err := transcriptAnchor(file, max(0, s.Offset-window), s.Offset)
+	return prefix, boundary, err
 }
 
 func claudeReportText(raw json.RawMessage) string {
@@ -85,14 +112,6 @@ func reportDirectory(root, value string) (string, bool) {
 	}
 	relative, err := filepath.Rel(root, directory)
 	return directory, err == nil && relative != ".." && !strings.HasPrefix(relative, ".."+string(os.PathSeparator))
-}
-
-func claudeTranscriptPath(binding execrecord.SessionBinding) (string, os.FileInfo) {
-	path, info := ownedClaudeTranscriptPath(binding)
-	if info == nil || info.Size() > 64<<20 {
-		return "", nil
-	}
-	return path, info
 }
 
 func ownedClaudeTranscriptPath(binding execrecord.SessionBinding) (string, os.FileInfo) {
@@ -144,7 +163,7 @@ func claudeReportedState(binding execrecord.SessionBinding, turn, promptHash, la
 }
 
 func ClaudeReport(binding execrecord.SessionBinding, turn, promptHash, launchDir string) (*execrecord.ReportedProgress, *execrecord.ReportedToolError, *execrecord.NativeToolActivity) {
-	return claudeReportWithExit(binding, turn, promptHash, launchDir, false)
+	return readClaudeReport(binding, turn, promptHash, launchDir, false, true)
 }
 
 var claudeLocalExitCommand = regexp.MustCompile(`^<command-name>/exit</command-name>\n[ \t]*<command-message>exit</command-message>\n[ \t]*<command-args></command-args>$`)
@@ -155,49 +174,72 @@ func claudeLocalExitReceipt(value string) bool {
 }
 
 func claudeReportWithExit(binding execrecord.SessionBinding, turn, promptHash, launchDir string, stoppedIdle bool) (*execrecord.ReportedProgress, *execrecord.ReportedToolError, *execrecord.NativeToolActivity) {
+	return readClaudeReport(binding, turn, promptHash, launchDir, stoppedIdle, false)
+}
+
+func readClaudeReport(binding execrecord.SessionBinding, turn, promptHash, launchDir string, stoppedIdle, incremental bool) (*execrecord.ReportedProgress, *execrecord.ReportedToolError, *execrecord.NativeToolActivity) {
 	if turn == "" || promptHash == "" {
 		return nil, nil, nil
 	}
-	path, info := claudeTranscriptPath(binding)
+	path, info := ownedClaudeTranscriptPath(binding)
 	if info == nil {
 		return nil, nil, nil
 	}
-	_, ino, _ := fsguard.FileIdentity(info)
-
-	snapshot := claudeReportSnapshot{Format: 3, Path: path, Size: info.Size(), ModifiedNS: info.ModTime().UnixNano(), Inode: ino, ProviderID: binding.ProviderID, PromptID: turn, PromptHash: promptHash, Directory: binding.Directory}
-	cache := filepath.Join(launchDir, "reported-progress.json")
-	if stoppedIdle {
-		cache = filepath.Join(launchDir, "reported-recovery-progress.json")
+	device, inode, identified := fsguard.FileIdentity(info)
+	snapshot := claudeReportSnapshot{
+		Format: 4, Path: path, Size: info.Size(), ModifiedNS: info.ModTime().UnixNano(),
+		Device: device, Inode: inode, ProviderID: binding.ProviderID, PromptID: turn,
+		PromptHash: promptHash, Directory: binding.Directory, ActivityKnown: true,
+		Observation: claudeToolErrorState{Tools: map[string]string{}, ClassifierErrors: map[string]int{}},
 	}
-	var previous claudeReportSnapshot
-	if journal.Read(cache, &previous) == nil && previous.Format == snapshot.Format && previous.Path == snapshot.Path && previous.Size == snapshot.Size && previous.ModifiedNS == snapshot.ModifiedNS && previous.Inode == snapshot.Inode && previous.ProviderID == snapshot.ProviderID && previous.PromptID == snapshot.PromptID && previous.PromptHash == snapshot.PromptHash && previous.Directory == snapshot.Directory {
-		return previous.Progress, previous.ToolError, previous.ToolActivity
-	}
-	file, err := os.Open(path)
+	file, err := fsguard.OpenReadNoFollow(path)
 	if err != nil {
 		return nil, nil, nil
 	}
 	defer file.Close()
 	opened, err := file.Stat()
-	if err != nil || !os.SameFile(info, opened) {
+	if err != nil || !sameClaudeInputFile(info, opened) {
 		return nil, nil, nil
 	}
 	hash := sha256.New()
-	decoder := json.NewDecoder(io.TeeReader(io.LimitReader(file, (64<<20)+1), hash))
-	matched := false
-	var progress *execrecord.ReportedProgress
-	observation := claudeToolErrorState{tools: map[string]string{}, classifierErrors: map[string]int{}}
+	cache := filepath.Join(launchDir, "reported-progress.json")
+	var previous claudeReportSnapshot
+	if incremental && identified && journal.Read(cache, &previous) == nil &&
+		previous.Format == snapshot.Format && previous.Path == path && previous.Device == device && previous.Inode == inode &&
+		previous.ProviderID == binding.ProviderID && previous.PromptID == turn && previous.PromptHash == promptHash &&
+		previous.Directory == binding.Directory && previous.Offset > 0 && previous.Offset <= previous.Size &&
+		previous.Observation.Tools != nil && previous.Observation.ClassifierErrors != nil &&
+		(previous.Size < snapshot.Size || previous.Size == snapshot.Size && previous.ModifiedNS == snapshot.ModifiedNS) {
+		prefix, boundary, anchorErr := previous.anchors(file)
+		if anchorErr == nil && prefix == previous.Prefix && boundary == previous.Boundary {
+			if err := hash.(encoding.BinaryUnmarshaler).UnmarshalBinary(previous.DigestState); err == nil {
+				snapshot.Offset = previous.Offset
+				snapshot.Matched, snapshot.Progress = previous.Matched, previous.Progress
+				snapshot.Observation = previous.Observation
+				snapshot.ActivityKnown, snapshot.ActivityMS = previous.ActivityKnown, previous.ActivityMS
+			}
+		}
+	}
+	scanner := transcriptLines(io.NewSectionReader(file, snapshot.Offset, info.Size()-snapshot.Offset))
+	matched, progress := snapshot.Matched, snapshot.Progress
+	observation := snapshot.Observation
 	valid := true
 	var exitPrompt, exitDirectory string
 	exitPhase := 0
-	activityKnown, activityMS := true, int64(0)
-	for {
+	activityKnown, activityMS := snapshot.ActivityKnown, snapshot.ActivityMS
+	startOffset := snapshot.Offset
+	for scanner.Scan() {
+		raw := scanner.Bytes()
+		line := bytes.TrimSpace(raw)
 		var record claudeReportRecord
-		if err = decoder.Decode(&record); errors.Is(err, io.EOF) {
-			break
-		} else if err != nil {
+		if len(line) > 0 && (!utf8.Valid(line) || json.Unmarshal(line, &record) != nil) {
 			valid = false
 			break
+		}
+		hash.Write(raw)
+		snapshot.Offset += int64(len(raw))
+		if len(line) == 0 {
+			continue
 		}
 		if stoppedIdle && matched && progress != nil {
 			owner := record.Type == "user" && !record.Sidechain && !record.Compact &&
@@ -238,7 +280,7 @@ func claudeReportWithExit(binding execrecord.SessionBinding, turn, promptHash, l
 		}
 		if record.Sidechain || record.Type != "user" && record.Type != "assistant" {
 			if matched && record.Sidechain {
-				observation.incomplete = true
+				observation.Incomplete = true
 			}
 			continue
 		}
@@ -253,11 +295,11 @@ func claudeReportWithExit(binding execrecord.SessionBinding, turn, promptHash, l
 				break
 			}
 			if matched {
-				observation.incomplete = true
+				observation.Incomplete = true
 			}
 			if matched && ClaudeInputHash(text, promptHash) != promptHash {
-				observation.discarded = true
-				observation.report = nil
+				observation.Discarded = true
+				observation.Report = nil
 			}
 			if record.PromptID == turn && ClaudeInputHash(text, promptHash) == promptHash {
 				_, ok := reportDirectory(binding.Directory, record.Cwd)
@@ -271,7 +313,7 @@ func claudeReportWithExit(binding execrecord.SessionBinding, turn, promptHash, l
 		if matched && (record.PromptID == "" || record.PromptID == turn) {
 			observation.observe(binding, turn, record)
 		} else if matched {
-			observation.incomplete = true
+			observation.Incomplete = true
 		}
 		if matched && record.Type == "assistant" && record.Message.StopReason == "end_turn" && text != "" {
 			directory, ok := reportDirectory(binding.Directory, record.Cwd)
@@ -282,35 +324,42 @@ func claudeReportWithExit(binding execrecord.SessionBinding, turn, promptHash, l
 			progress = &execrecord.ReportedProgress{Source: "provider_transcript", Summary: output.Truncate(text, 32000), Directory: directory, ProviderID: binding.ProviderID, PromptID: turn, ObservedMS: info.ModTime().UnixMilli()}
 		}
 	}
-	after, err := file.Stat()
-	if err != nil || !os.SameFile(info, after) || after.Size() != info.Size() || !after.ModTime().Equal(info.ModTime()) {
+	if !stableClaudeTranscript(path, file, info) {
 		return nil, nil, nil
 	}
-	valid = valid && (exitPhase == 0 || exitPhase == 3)
-	if !valid {
-		progress = nil
-		observation.report = nil
+	// Only advisory observations use the checkpoint. Recovery verifies the entire transcript.
+	if incremental && identified && valid && snapshot.Offset > 0 &&
+		(snapshot.Offset != startOffset || snapshot.Size != previous.Size || snapshot.ModifiedNS != previous.ModifiedNS) {
+		snapshot.Matched, snapshot.Progress, snapshot.Observation = matched, progress, observation
+		snapshot.ActivityKnown, snapshot.ActivityMS = activityKnown, activityMS
+		snapshot.Prefix, snapshot.Boundary, err = snapshot.anchors(file)
+		snapshot.DigestState, _ = hash.(encoding.BinaryMarshaler).MarshalBinary()
+		if err == nil && stableClaudeTranscript(path, file, info) {
+			_ = journal.Write(cache, snapshot)
+		}
+	}
+	if !valid || scanner.Err() != nil || (exitPhase != 0 && exitPhase != 3) {
+		return nil, nil, nil
 	}
 	digest := hex.EncodeToString(hash.Sum(nil))
 	if progress != nil {
 		progress.SourceDigest = digest
+		progress.ObservedMS = info.ModTime().UnixMilli()
 		if activityKnown {
 			progress.ActivityMS = activityMS
 		}
 	}
-	snapshot.Progress = progress
-	snapshot.ToolError = observation.report
-	if valid && matched && !observation.discarded && !observation.incomplete && observation.activity.LastToolResultMS > 0 {
-		observation.activity.ProviderID = binding.ProviderID
-		observation.activity.PromptID = turn
-		observation.activity.SourceDigest = digest
-		observation.activity.PendingTools = len(observation.tools)
-		if observation.report != nil {
-			observation.activity.ClassifierTool = observation.report.Tool
-			observation.activity.ConsecutiveClassifierErrors = observation.classifierErrors[observation.report.Tool]
+	var activity *execrecord.NativeToolActivity
+	if matched && !observation.Discarded && !observation.Incomplete && observation.Activity.LastToolResultMS > 0 {
+		observation.Activity.ProviderID = binding.ProviderID
+		observation.Activity.PromptID = turn
+		observation.Activity.SourceDigest = digest
+		observation.Activity.PendingTools = len(observation.Tools)
+		if observation.Report != nil {
+			observation.Activity.ClassifierTool = observation.Report.Tool
+			observation.Activity.ConsecutiveClassifierErrors = observation.ClassifierErrors[observation.Report.Tool]
 		}
-		snapshot.ToolActivity = &observation.activity
+		activity = &observation.Activity
 	}
-	_ = journal.Write(cache, snapshot)
-	return progress, observation.report, snapshot.ToolActivity
+	return progress, observation.Report, activity
 }

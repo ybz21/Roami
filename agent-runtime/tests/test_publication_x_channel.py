@@ -5,7 +5,7 @@ import httpx
 import pytest
 
 from roami_agent.protocol.errors import DomainError
-from roami_agent.publication.x_channel import XChannel
+from roami_publication.x_channel import XChannel
 
 ACCOUNT = "12345"
 VERSION = "a" * 64

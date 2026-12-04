@@ -12,6 +12,11 @@ from roami_agent.protocol.errors import (
 )
 from roami_agent.protocol.models import ModelEvent
 from roami_agent.protocol.serialization import encoded
+from roami_agent.providers.native_revival import MISSING
+
+
+class MissingLaunchTarget(DomainError):
+    pass
 
 
 class NativeConversation:
@@ -24,11 +29,20 @@ class NativeConversation:
     admission_retry_limit = None
 
     def __init__(
-        self, binding, turn, command, *, sleep=asyncio.sleep, capabilities=None, delivery=None
+        self,
+        binding,
+        turn,
+        command,
+        *,
+        sleep=asyncio.sleep,
+        capabilities=None,
+        delivery=None,
+        revive=None,
     ):
         self.binding, self.turn, self.command, self.sleep = binding, turn, command, sleep
         self.capabilities = capabilities
         self.delivery = delivery
+        self.revive = revive
         self.stream_count = 0
         self.model = binding["model"]
         self.provider_key = "native-cli:" + binding["executor"] + ":" + binding["provider_id"]
@@ -73,6 +87,20 @@ class NativeConversation:
         )
 
     async def stream(self, messages, tools):
+        try:
+            async for part in self._stream(messages, tools):
+                yield part
+            return
+        except MissingLaunchTarget:
+            if self.revive is None:
+                raise
+        self.binding = await self.revive(self.binding)
+        self.settings_hash = hashlib.sha256(encoded(self.binding).encode()).hexdigest()
+        self.stream_count -= 1
+        async for part in self._stream(messages, tools):
+            yield part
+
+    async def _stream(self, messages, tools):
         if (
             self.turn["conversation_id"] != self.binding["conversation_id"]
             or self.turn["owner_id"] != self.binding["owner_id"]
@@ -129,7 +157,7 @@ class NativeConversation:
             "sessionId": self.binding["session_id"],
             "preparedFrom": self.binding["launch_key"],
             "persistent": True,
-            "prompt": prompt,
+            "prompt": prompt.rstrip(),
         }
         may_have_submitted = False
         try:
@@ -140,6 +168,8 @@ class NativeConversation:
                     receipt = await self.command("launch", "--file", "-", spec=spec)
                     break
                 except DomainError as error:
+                    if error.code == MISSING:
+                        raise MissingLaunchTarget(error.code, error.status) from error
                     if error.code not in NATIVE_ADMISSION_DEFERRED:
                         raise
                     # Go rejects this before writing the launch spec or submitting input.

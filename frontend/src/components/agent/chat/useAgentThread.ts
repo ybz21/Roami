@@ -5,7 +5,8 @@ import { agentCacheEpoch, agentDataKey, invalidateAgentData, loadAgentData, peek
 import { MODEL_SETTINGS_CHANGED } from './agent-models'
 import { publishMemoryEvent } from '../memory/agent-memory-events'
 import { publishTaskEvent } from '../tasks/agent-task-events'
-import { agentEvents, projectAgentEvent, type AgentSnapshot, type AgentMessage } from '../workspace/agent-protocol'
+import { agentEvents, projectAgentEvent, type AgentSnapshot } from '../workspace/agent-protocol'
+import type { AgentRequestFields } from './agent-request-fields'
 
 export function useAgentThread(cid: string, branch = '', node: string | null = null, focus = '') {
   const path = `/agent/conversations/${encodeURIComponent(cid)}`
@@ -18,7 +19,7 @@ export function useAgentThread(cid: string, branch = '', node: string | null = n
   const refreshRef = useRef<() => void>(() => {})
   const removeRef = useRef<(messageId: string) => void>(() => {})
   const olderRef = useRef<() => Promise<void>>(async () => {})
-  const acceptedRef = useRef<(receipt: any, text: string, context?: AgentMessage['content']['okrContext']) => void>(() => {})
+  const acceptedRef = useRef<(receipt: any, text: string, fields?: AgentRequestFields) => void>(() => {})
   usePageEffect(() => {
     if (scope !== agentDataKey(messages)) return
     const previous = retained.current.scope === scope ? retained.current.view : cached()
@@ -30,9 +31,18 @@ export function useAgentThread(cid: string, branch = '', node: string | null = n
     let timer: ReturnType<typeof setTimeout> | undefined, retryTimer: ReturnType<typeof setTimeout> | undefined
     let loading = false, again = false, loadingOlder = false, olderFailed = false
     let olderAbort: AbortController | undefined, streamAbort: AbortController | undefined
+    let connecting = false, failures = 0, streamEpoch = 0, reconnectAfterSnapshot = false, foregroundRefresh = false
     const visibility = () => {
-      if (document.hidden) { olderAbort?.abort(); return }
-      invalidateAgentData(scope); schedule()
+      if (document.hidden) {
+        reconnectAfterSnapshot = false
+        foregroundRefresh = false
+        clearTimeout(retryTimer); retryTimer = undefined
+        olderAbort?.abort(); streamAbort?.abort()
+        return
+      }
+      foregroundRefresh = true
+      invalidateAgentData(scope); schedule(true)
+      clearTimeout(retryTimer); retryTimer = undefined
       streamAbort?.abort()
     }
     document.addEventListener('visibilitychange', visibility)
@@ -65,9 +75,14 @@ export function useAgentThread(cid: string, branch = '', node: string | null = n
         if (again && !stopped) { again = false; schedule() }
       }
     }
-    const schedule = () => {
+    const schedule = (thenConnect = false) => {
+      if (thenConnect) reconnectAfterSnapshot = true
       if (timer) return
-      timer = setTimeout(() => { timer = undefined; void snapshot().catch(() => {}) }, 60)
+      timer = setTimeout(async () => {
+        timer = undefined
+        await snapshot().catch(() => {})
+        if (reconnectAfterSnapshot && !stopped && !document.hidden) { reconnectAfterSnapshot = false; void connect(true) }
+      }, 60)
     }
     refreshRef.current = () => { invalidateAgentData(scope); schedule() }
     removeRef.current = (messageId: string) => {
@@ -80,7 +95,7 @@ export function useAgentThread(cid: string, branch = '', node: string | null = n
       storeAgentData(scope, view, owner)
       publish()
     }
-    acceptedRef.current = (receipt, text, context) => {
+    acceptedRef.current = (receipt, text, fields) => {
       if (receipt.kind === 'compaction' && receipt.operationId) {
         if (!view) { schedule(); return }
         // Completion can arrive over SSE before the command receipt.
@@ -95,7 +110,7 @@ export function useAgentThread(cid: string, branch = '', node: string | null = n
       const index = first < 0 ? view.messages.length : first
       const seq = view.messages[index]?.seq ?? Math.max(0, ...view.messages.map(message => message.seq)) + 1
       const started = view.messages[index]?.created_ms ?? view.activities?.find(activity => activity.id === 'turn:' + receipt.turnId)?.startedMs
-      const accepted = { id: receipt.messageId, branch_id: view.branchId, role: 'user', status: 'completed', seq, created_ms: started ?? Date.now(), turn_id: receipt.turnId, content: { text, ...(context ? { okrContext: { version: context.version, revision: context.revision } } : {}) } }
+      const accepted = { id: receipt.messageId, branch_id: view.branchId, role: 'user', status: 'completed', seq, created_ms: started ?? Date.now(), turn_id: receipt.turnId, content: { text, ...(fields || {}) } }
       // SSE can settle this turn before the POST receipt reaches the client.
       view = { ...view,
         messages: [...view.messages.slice(0, index), accepted, ...view.messages.slice(index).map(message => ({ ...message, seq: message.seq + 1 }))],
@@ -122,16 +137,25 @@ export function useAgentThread(cid: string, branch = '', node: string | null = n
       } catch { if (!stopped && !abort.signal.aborted && !document.hidden) olderFailed = true }
       finally { clearTimeout(timeout); abort.signal.removeEventListener('abort', cancel); if (olderAbort === controller) olderAbort = undefined; loadingOlder = false; if (!stopped) publish() }
     }
-    const connect = async () => {
+    const connect = async (force = false) => {
+      if (stopped || document.hidden || (connecting && !force)) return
+      clearTimeout(retryTimer); retryTimer = undefined
+      // A forced foreground reconnect replaces the current stream; never leave its controller alive.
+      streamAbort?.abort()
+      foregroundRefresh = false
+      const epoch = ++streamEpoch
+      connecting = true
       const controller = new AbortController()
       streamAbort = controller
       const cancel = () => controller.abort()
       abort.signal.addEventListener('abort', cancel, { once: true })
+      let failed = false, fatal = false
       try {
         if (!view) await snapshot(5000)
-        if (stopped || !view) return
+        if (stopped || document.hidden || !view) return
         const response = await openEventStream(path + '/events?after=' + view.snapshotCursor + '&summaries=true', controller.signal)
-        connected = true; publish()
+        if (stopped || controller.signal.aborted) return
+        connected = true; failures = 0; publish()
         void snapshot(5000).catch(() => {})
         for await (const event of agentEvents(response)) {
           if (stopped || !view) break
@@ -146,20 +170,29 @@ export function useAgentThread(cid: string, branch = '', node: string | null = n
           }
           if (projected.reload) schedule()
         }
-      } catch {
-        if (!stopped) setState({ scope, view, loading: false, connected: false, failed: true })
+      } catch (cause) {
+        if (epoch !== streamEpoch) return
+        const status = (cause as { status?: number }).status
+        fatal = status === 401 || status === 404 || (cause as Error)?.message === 'UNAUTHORIZED'
+        failed = !fatal && !stopped && !document.hidden && !controller.signal.aborted
+        if (!stopped && fatal) setState({ scope, view, loading: false, connected: false, failed: true })
       } finally {
         abort.signal.removeEventListener('abort', cancel)
         if (streamAbort === controller) streamAbort = undefined
+        if (epoch !== streamEpoch) return
+        connecting = false
         connected = false
-        if (!stopped) {
-          setState({ scope, view, loading: false, connected: false, failed: true })
-          retryTimer = setTimeout(() => { void connect() }, 2000)
+        if (!stopped && !document.hidden && !fatal && !foregroundRefresh) {
+          failures = failed ? failures + 1 : 0
+          if (failed) setState({ scope, view, loading: false, connected: false, failed: true })
+          else publish()
+          // A quiet EOF is an idle server, not an error: reconnect without turning the thread red.
+          retryTimer = setTimeout(() => { retryTimer = undefined; void connect() }, failed ? Math.min(30000, 1000 * 2 ** (failures - 1)) : 1000)
         }
       }
     }
     void connect()
     return () => { olderRef.current = async () => {}; if (view) storeAgentData(scope, view, owner); stopped = true; abort.abort(); olderAbort?.abort(); document.removeEventListener('visibilitychange', visibility); window.removeEventListener('pageshow', visibility); clearTimeout(timer); clearTimeout(retryTimer) }
   }, [cid, branch, node, scope, focus])
-  return { ...(state.scope === scope ? state : { view: cached(), loading: !!cid && !cached(), connected: false, failed: false, loadingOlder: false, olderFailed: false }), loadOlder: useCallback(() => olderRef.current(), []), refresh: useCallback(() => refreshRef.current(), []), remove: useCallback((messageId: string) => removeRef.current(messageId), []), accepted: useCallback((receipt: any, text: string, context?: AgentMessage['content']['okrContext']) => acceptedRef.current(receipt, text, context), []) }
+  return { ...(state.scope === scope ? state : { view: cached(), loading: !!cid && !cached(), connected: false, failed: false, loadingOlder: false, olderFailed: false }), loadOlder: useCallback(() => olderRef.current(), []), refresh: useCallback(() => refreshRef.current(), []), remove: useCallback((messageId: string) => removeRef.current(messageId), []), accepted: useCallback((receipt: any, text: string, fields?: AgentRequestFields) => acceptedRef.current(receipt, text, fields), []) }
 }

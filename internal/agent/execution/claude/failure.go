@@ -1,6 +1,7 @@
 package claude
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -62,7 +63,7 @@ func claudeExplicitRejectionEvidence(binding execrecord.SessionBinding, turn, pr
 var claudeModelCommand = regexp.MustCompile(`^<command-name>/model</command-name>\s*<command-message>model</command-message>\s*<command-args>[^<]*</command-args>$`)
 
 func claudeRejectedWindow(binding execrecord.SessionBinding, turn, promptHash string, changedInput bool) (*execrecord.Result, string) {
-	path, info := claudeTranscriptPath(binding)
+	path, info := ownedClaudeTranscriptPath(binding)
 	if info == nil || turn == "" || promptHash == "" {
 		return nil, ""
 	}
@@ -76,7 +77,7 @@ func claudeRejectedWindow(binding execrecord.SessionBinding, turn, promptHash st
 		return nil, ""
 	}
 	hash := sha256.New()
-	decoder := json.NewDecoder(io.TeeReader(io.LimitReader(file, (64<<20)+1), hash))
+	lines := transcriptLines(io.TeeReader(io.NewSectionReader(file, 0, info.Size()), hash))
 	matched := false
 	followups, commandStep := 0, 0
 	commandPrompt, commandParent := "", ""
@@ -84,11 +85,12 @@ func claudeRejectedWindow(binding execrecord.SessionBinding, turn, promptHash st
 	errorID := ""
 	var errorTime, promptTime time.Time
 	var result *execrecord.Result
-	for {
+	for lines.Scan() {
+		if len(bytes.TrimSpace(lines.Bytes())) == 0 {
+			continue
+		}
 		var record claudeFailureRecord
-		if err := decoder.Decode(&record); errors.Is(err, io.EOF) {
-			break
-		} else if err != nil {
+		if err := json.Unmarshal(lines.Bytes(), &record); err != nil {
 			return nil, ""
 		}
 		if !matched {
@@ -208,9 +210,8 @@ func claudeRejectedWindow(binding execrecord.SessionBinding, turn, promptHash st
 			return nil, ""
 		}
 	}
-	after, err := file.Stat()
-	current, pathErr := os.Lstat(path)
-	if err != nil || pathErr != nil || !matched || result == nil || commandStep != 0 || (changedInput && followups == 0) || !os.SameFile(info, after) || !os.SameFile(info, current) || after.Size() != info.Size() || !after.ModTime().Equal(info.ModTime()) || current.Mode().Perm()&0022 != 0 {
+	if lines.Err() != nil || !matched || result == nil || commandStep != 0 ||
+		(changedInput && followups == 0) || !stableClaudeTranscript(path, file, info) {
 		return nil, ""
 	}
 	return result, hex.EncodeToString(hash.Sum(nil))

@@ -95,7 +95,7 @@ func (s *Store) RecordConnectorBatch(projectID string, revision int64, batch Con
 		return current, err
 	}
 	result, err := s.mutate(projectID, revision, false, func(w *Workspace) error {
-		root, err := s.openBundle(projectID, false)
+		root, err := s.openBundle(projectID)
 		if err != nil {
 			return err
 		}

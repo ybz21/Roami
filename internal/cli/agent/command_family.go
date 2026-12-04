@@ -7,14 +7,14 @@ import (
 	"slices"
 	"strings"
 
-	agentcommands "github.com/ybz21/Roami/agent-runtime"
+	"github.com/ybz21/Roami/internal/cli/command/paths"
 	clihelp "github.com/ybz21/Roami/internal/cli/help"
 	swarmcommand "github.com/ybz21/Roami/internal/cli/swarm"
 )
 
 // A named command uses the same admitted tool context as its legacy transport.
 func boundCommand(args []string) (string, string, bool) {
-	for name, path := range agentcommands.Paths() {
+	for name, path := range paths.Managed() {
 		if len(args) >= len(path)+1 && slices.Equal(args[:len(path)], path) && args[len(path)] == "--input" {
 			if len(args) != len(path)+2 || !json.Valid([]byte(args[len(path)+1])) {
 				return "", "", true
@@ -61,7 +61,7 @@ func CommandFamilyHelp(args []string) bool {
 	var rows []clihelp.Entry
 	seen := map[string]bool{}
 	operation := ""
-	for name, registered := range agentcommands.Paths() {
+	for name, registered := range paths.Managed() {
 		if len(registered) < len(path) || !slices.Equal(registered[:len(path)], path) {
 			continue
 		}

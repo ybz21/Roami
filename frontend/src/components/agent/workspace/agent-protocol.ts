@@ -5,7 +5,8 @@ export type AgentConversation = { id: string; title: string; active_branch_id: s
 export type AgentReplyPreview = { text: string; state: 'generating' | 'checking'; clipped: boolean }
 export type AgentMessage = {
   id: string; branch_id: string; role: string; status: string; seq: number; turn_id?: string; created_ms?: number; contentTruncated?: boolean; contentOffset?: number
-  content: { okrContext?: { version: 1; revision: number; draft?: Record<string, unknown> }; replyPreview?: AgentReplyPreview; question?: AgentQuestion; text?: string; tool_call_id?: string; toolState?: string; tool_calls?: unknown[]; sessionReply?: { dispatchId: string; sessionId: string; status: string; verified: boolean }; taskStatus?: { taskId: string; state: string; errorCode?: string; reportError?: string }; attachments?: { id: string; name: string; sizeBytes: number; mimeType: string; previewState?: string }[] }; completedEventId?: number
+  // Project-specific metadata rides in named fields; the shared UI never interprets them.
+  content: { replyPreview?: AgentReplyPreview; question?: AgentQuestion; text?: string; tool_call_id?: string; toolState?: string; tool_calls?: unknown[]; sessionReply?: { dispatchId: string; sessionId: string; status: string; verified: boolean }; taskStatus?: { taskId: string; state: string; errorCode?: string; reportError?: string }; attachments?: { id: string; name: string; sizeBytes: number; mimeType: string; previewState?: string }[]; [field: string]: unknown }; completedEventId?: number
 }
 export type AgentRoutingDecision = { version: number; policyVersion: string; action: string; executor: string; complexity: 'bounded' | 'complex'; complexityBasis: Record<string, string>; routingExplanation: string; reasonCode: string; capabilityVerification?: string }
 export type AgentActivityPreview = { input: { text: string; truncated: boolean }; output: { text: string; truncated: boolean } | null }
@@ -105,14 +106,15 @@ export async function* agentEvents(response: Response): AsyncGenerator<AgentEven
     while (true) {
       const { value, done } = await reader.read()
       buffer += decoder.decode(value, { stream: !done })
-      if (buffer.length > 1_000_000) throw new Error('EVENT_FRAME_TOO_LARGE')
       let match: RegExpExecArray | null
       while ((match = /\r?\n\r?\n/.exec(buffer))) {
+        if (match.index > 1_000_000) throw new Error('EVENT_FRAME_TOO_LARGE')
         const frame = buffer.slice(0, match.index)
         buffer = buffer.slice(match.index + match[0].length)
         const data = frame.split(/\r?\n/).filter((line) => line.startsWith('data:')).map((line) => line.slice(5).replace(/^ /, '')).join('\n')
         if (data) yield JSON.parse(data) as AgentEvent
       }
+      if (buffer.length > 1_000_000) throw new Error('EVENT_FRAME_TOO_LARGE')
       if (done) return
     }
   } finally { await reader.cancel().catch(() => {}); reader.releaseLock() }

@@ -2,9 +2,11 @@
 
 import hashlib
 import json
+import os
 import re
 import shlex
 import shutil
+import sys
 import time
 from datetime import datetime
 from pathlib import Path
@@ -12,8 +14,10 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from roami_agent.executors.systemd_cron_runner import SystemdCronRunner
 from roami_agent.protocol.errors import DomainError
+from roami_agent.protocol.serialization import encoded
 from roami_agent.tools.process import execute
 
+SCHEDULE = ".roami/okr/schedules/daily.json"
 DRIVER = "assets/.roami/okr/skills/daily-operations/scripts/wake_main.py"
 
 
@@ -121,10 +125,19 @@ class ProjectGoalSchedule:
         argv = argv[1:]
         if command.strip() != "PATH=" + search_path + " " + shlex.join(argv):
             raise DomainError("GOAL_SCHEDULE_CONFIGURATION_CONFLICT", 409)
+        if len(argv) != 14:
+            raise DomainError("GOAL_SCHEDULE_CONFIGURATION_CONFLICT", 409)
+        interpreter = shutil.which(argv[0], path=search_path)
+        trusted_paths = (
+            sys.executable,
+            shutil.which("python3"),
+            shutil.which("python3", path=os.defpath),
+        )
+        trusted_python = {Path(p).resolve() for p in trusted_paths if p}
         if (
-            len(argv) != 14
-            or not shutil.which(argv[0])
-            or Path(shutil.which(argv[0])).resolve() != Path("/usr/bin/python3").resolve()
+            (argv[0] != "python3" and not Path(argv[0]).is_absolute())
+            or not interpreter
+            or Path(interpreter).resolve() not in trusted_python
             or argv[1] != str(root / ".roami/okr/skills/daily-operations/scripts/wake_main.py")
         ):
             raise DomainError("GOAL_SCHEDULE_CONFIGURATION_CONFLICT", 409)
@@ -140,11 +153,11 @@ class ProjectGoalSchedule:
         if len(pairs) != len(expected) or dict(pairs) != expected:
             raise DomainError("GOAL_SCHEDULE_CONFIGURATION_CONFLICT", 409)
 
-    async def read(self, scope):
+    async def read(self, scope, *, reconcile=None):
         workspace = await self.targets.project_workspace(scope["projectId"])
         binding = {"workspace": workspace}
         root = Path(workspace["directory"])
-        raw = await self.files.snapshot(".roami/okr/schedules/daily.json", binding, maximum=65536)
+        raw = await self.files.snapshot(SCHEDULE, binding, maximum=65536)
         try:
             config = json.loads(raw)
             valid = (
@@ -196,13 +209,15 @@ class ProjectGoalSchedule:
         )
         if (
             await self.targets.project_workspace(scope["projectId"]) != workspace
-            or await self.files.snapshot(".roami/okr/schedules/daily.json", binding, maximum=65536)
-            != raw
+            or await self.files.snapshot(SCHEDULE, binding, maximum=65536) != raw
             or await self.files.snapshot(script, binding, maximum=65536) != driver
         ):
             raise DomainError("GOAL_SCHEDULE_CHANGED", 409)
         if due_ms <= int(time.time() * 1000):
             raise DomainError("GOAL_SCHEDULE_NOT_FUTURE", 409)
+        trigger = {}
+        if reconcile:
+            trigger, raw = await reconcile(scope, config, raw, binding, due_slots)
         return {
             "kind": "registered_goal_schedule",
             **scope,
@@ -212,9 +227,19 @@ class ProjectGoalSchedule:
             "nextDueMs": due_ms,
             "nextRunAt": due.isoformat(),
             "scheduleSha256": digest(raw),
+            "scheduleConfigSha256": digest(
+                encoded(
+                    {
+                        key: value
+                        for key, value in config.items()
+                        if key != "verifiedScheduledTrigger"
+                    }
+                ).encode()
+            ),
             "driverSha256": digest(driver),
             "commandSha256": digest(job["command"].encode()),
             **runner,
+            **trigger,
             "observedAtMs": int(time.time() * 1000),
         }
 

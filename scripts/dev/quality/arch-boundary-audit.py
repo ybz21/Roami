@@ -9,8 +9,30 @@ from os import fsdecode
 from pathlib import Path
 
 GO_MODULE = "github.com/ybz21/Roami/"
-AGENT_SOURCE = Path("agent-runtime/src/roami_agent")
+PYTHON_ROOT = Path("agent-runtime/src")
+AGENT_SOURCE = PYTHON_ROOT / "roami_agent"
+SHARED_UI_ROOTS = (
+    Path("frontend/src/components/swarm"),
+    Path("frontend/src/components/agent"),
+)
+OKR_TOKEN = re.compile(r"okr", re.IGNORECASE)
+PRODUCT_SOURCES = {PYTHON_ROOT / name for name in ("roami_okr", "roami_publication")}
+PRIVATE_AGENT_LAYERS = {"storage", "dispatch", "server"}
+FRAMEWORK_ROOTS = (
+    AGENT_SOURCE,
+    Path("internal/cli/swarm"),
+    Path("internal/agent/execution"),
+)
+FRAMEWORK_PROXY = Path("internal/server/agent-runtime.go")
+SQL_STATEMENT = re.compile(
+    r"^\s*(?:SELECT|WITH|INSERT|UPDATE|DELETE|PRAGMA|ALTER|CREATE|DROP|REPLACE)\b",
+    re.IGNORECASE,
+)
+BUSINESS_TERMS = re.compile(
+    r"okr|bilibili|x_channel|reviewedPublications|daily-operations", re.IGNORECASE
+)
 SOURCE_EXTENSIONS = {
+    ".css",
     ".go",
     ".py",
     ".pyi",
@@ -38,13 +60,15 @@ GO_FILE_SUFFIXES = re.compile(
 )
 
 
-def source_files():
-    files = subprocess.check_output(["git", "ls-files", "-z", "-co", "--exclude-standard"])
+def repository_files():
+    files = subprocess.check_output(
+        ["git", "ls-files", "-z", "-co", "--exclude-standard"]
+    )
     return sorted(
         {
             path
             for name in fsdecode(files).split("\0")
-            if name and (path := Path(name)).suffix in SOURCE_EXTENSIONS and path.is_file()
+            if name and (path := Path(name)).is_file()
         }
     )
 
@@ -56,7 +80,8 @@ def go_violations(files):
     candidates = [
         file
         for file in files
-        if file.suffix == ".go" and file.parts[0] in {"cmd", "internal", "pkg", "plugins"}
+        if file.suffix == ".go"
+        and file.parts[0] in {"cmd", "internal", "pkg", "plugins"}
     ]
     if not candidates:
         return
@@ -85,8 +110,38 @@ def go_violations(files):
 
 
 def python_imports(file):
-    package = ".".join(("roami_agent", *file.parent.relative_to(AGENT_SOURCE).parts))
-    for node in ast.walk(ast.parse(file.read_bytes(), filename=str(file))):
+    package = ".".join(file.parent.relative_to(PYTHON_ROOT).parts)
+    tree = ast.parse(file.read_bytes(), filename=str(file))
+    dynamic = {"__import__", "importlib.import_module"}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module == "importlib":
+            dynamic.update(
+                alias.asname or alias.name
+                for alias in node.names
+                if alias.name == "import_module"
+            )
+        elif isinstance(node, ast.Import):
+            dynamic.update(
+                f"{alias.asname}.import_module"
+                for alias in node.names
+                if alias.name == "importlib" and alias.asname
+            )
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Call)
+            and node.args
+            and ast.unparse(node.func) in dynamic
+        ):
+            value = node.args[0]
+            if isinstance(value, ast.Constant) and isinstance(value.value, str):
+                target = value.value
+                if target.startswith("."):
+                    origin = node.args[1] if len(node.args) > 1 else None
+                    target = resolve_name(
+                        target,
+                        origin.value if isinstance(origin, ast.Constant) else package,
+                    )
+                yield node.lineno, target
         if isinstance(node, ast.Import):
             for alias in node.names:
                 yield alias.lineno, alias.name
@@ -101,17 +156,49 @@ def python_imports(file):
                 yield node.lineno, module
 
 
+def application_sql_violations(file):
+    tree = ast.parse(file.read_bytes(), filename=str(file))
+    for node in ast.walk(tree):
+        if not (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr in {"execute", "executemany", "executescript"}
+            and node.args
+        ):
+            continue
+        statement = node.args[0]
+        if (
+            isinstance(statement, ast.Constant)
+            and isinstance(statement.value, str)
+            and SQL_STATEMENT.match(statement.value)
+        ):
+            yield f"{file}:{node.lineno}: application must use the public persistence contract"
+
+
 def python_violations(files):
     remaining = Counter(STORAGE_BASELINE)
     for file in files:
-        if file.suffix not in {".py", ".pyi"} or AGENT_SOURCE not in file.parents:
+        if file.suffix not in {".py", ".pyi"}:
+            continue
+        if any(source in file.parents for source in PRODUCT_SOURCES):
+            for line, target in python_imports(file):
+                parts = target.split(".")
+                if (
+                    len(parts) > 1
+                    and parts[0] == "roami_agent"
+                    and parts[1] in PRIVATE_AGENT_LAYERS
+                ):
+                    yield f"{file}:{line}: application cannot import private module {target}"
+            yield from application_sql_violations(file)
+            continue
+        if AGENT_SOURCE not in file.parents:
             continue
         relative = file.relative_to(AGENT_SOURCE)
         layer = relative.parts[0]
         for line, target in python_imports(file):
             location = f"{file}:{line}"
-            if target.split(".")[0] == "roami_okr" and relative != Path("app.py"):
-                yield f"{location}: only roami_agent/app.py may import {target}"
+            if target.split(".")[0] in {"roami_okr", "roami_publication"}:
+                yield f"{location}: roami_agent cannot import {target}"
             if not target.startswith("roami_agent."):
                 continue
             local_target = target.removeprefix("roami_agent.")
@@ -124,6 +211,24 @@ def python_violations(files):
                     remaining[entry] -= 1
                 else:
                     yield f"{location}: new roami_agent.storage upward import of {target}"
+
+
+def framework_violations(files):
+    for file in files:
+        if file != FRAMEWORK_PROXY and not any(
+            root in file.parents for root in FRAMEWORK_ROOTS
+        ):
+            continue
+        try:
+            source = file.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            continue
+        path_match = BUSINESS_TERMS.search(file.as_posix())
+        if path_match:
+            yield f"{file}: framework path contains prohibited term {path_match.group()}"
+        for line, content in enumerate(source.splitlines(), 1):
+            for match in BUSINESS_TERMS.finditer(content):
+                yield f"{file}:{line}: framework contains prohibited term {match.group()}"
 
 
 def name_violations(files):
@@ -142,9 +247,24 @@ def name_violations(files):
                 yield f"{file}: Go source name mixes hyphens and underscores"
 
 
+def frontend_zero_okr_violations(files):
+    for file in files:
+        if not any(root in file.parents for root in SHARED_UI_ROOTS):
+            continue
+        if OKR_TOKEN.search(file.read_text(encoding="utf-8", errors="replace")):
+            yield f"{file}: shared swarm/agent UI must not reference OKR identifiers, routes, error codes, classes or i18n keys"
+
+
 def main():
-    files = source_files()
-    violations = [*go_violations(files), *python_violations(files), *name_violations(files)]
+    paths = repository_files()
+    files = [file for file in paths if file.suffix in SOURCE_EXTENSIONS]
+    violations = [
+        *go_violations(files),
+        *python_violations(files),
+        *name_violations(files),
+        *framework_violations(paths),
+        *frontend_zero_okr_violations(files),
+    ]
     if violations:
         print("\n".join(violations), file=sys.stderr)
         return 1

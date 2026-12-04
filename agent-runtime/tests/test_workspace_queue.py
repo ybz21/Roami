@@ -8,9 +8,9 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from roami_agent.coordinator.native_workspace_queue import native_turn_binding, running_native_mains
 from roami_agent.dispatch.scheduler import Scheduler
 from roami_agent.dispatch.workspace_queue import directory_key
-from roami_okr.native_workspace_queue import native_turn_binding, running_native_mains
 
 
 class QueueDatabase:
@@ -18,14 +18,15 @@ class QueueDatabase:
         self.connection = sqlite3.connect(":memory:")
         self.connection.row_factory = sqlite3.Row
         self.connection.executescript(
-            "CREATE TABLE jobs(id,kind,aggregate_id,payload_json,state,available_ms);"
+            "CREATE TABLE jobs(id,kind,aggregate_id,payload_json,state,available_ms,"
+            "lease_owner,lease_until_ms,lease_epoch INTEGER NOT NULL DEFAULT 0);"
             "CREATE TABLE turns(id,branch_id,trigger_kind,owner_id,conversation_id,state);"
             "CREATE TABLE branches(id);"
             "CREATE TABLE conversations(id,owner_id);"
             "CREATE TABLE tasks(id,revision,state,target_json,intent_json);"
             "CREATE TABLE task_attempts(id,task_id,task_revision,executor_kind,native_branch_id);"
-            "CREATE TABLE project_okr_mains(owner_id,project_id,conversation_id);"
-            "CREATE TABLE project_okr_main_providers(owner_id,project_id,conversation_id,generation,binding_json);"
+            "CREATE TABLE project_mains(owner_id,project_id,conversation_id);"
+            "CREATE TABLE coordinator_providers(owner_id,conversation_id,generation,binding_json);"
             "CREATE TABLE swarm_members(id,current_work_id,execution_generation);"
             "CREATE TABLE swarm_member_work(member_id,work_id);"
             "CREATE TABLE swarm_work_items(id,task_id,execution_generation,executor,model);"
@@ -40,16 +41,14 @@ class QueueDatabase:
             "INSERT INTO turns VALUES(?,?,?,'alice',?,?)", (name, branch, trigger, cid, state)
         )
         if native:
+            self.connection.execute("INSERT INTO project_mains VALUES('alice',?,?)", (name, cid))
             self.connection.execute(
-                "INSERT INTO project_okr_mains VALUES('alice',?,?)", (name, cid)
-            )
-            self.connection.execute(
-                "INSERT INTO project_okr_main_providers VALUES('alice',?,?,1,?)",
-                (name, cid, json.dumps({"directory": str(directory)})),
+                "INSERT INTO coordinator_providers VALUES('alice',?,1,?)",
+                (cid, json.dumps({"directory": str(directory)})),
             )
         if state == "queued":
             self.connection.execute(
-                "INSERT INTO jobs VALUES(?,'turn.run',?,?,'queued',0)",
+                "INSERT INTO jobs(id,kind,aggregate_id,payload_json,state,available_ms) VALUES(?,'turn.run',?,?,'queued',0)",
                 (name, name, json.dumps({"deferred": True} if deferred else {})),
             )
 
@@ -85,7 +84,7 @@ class QueueDatabase:
         )
         if state == "queued":
             self.connection.execute(
-                "INSERT INTO jobs VALUES(?,'task.run',?,?,'queued',0)",
+                "INSERT INTO jobs(id,kind,aggregate_id,payload_json,state,available_ms) VALUES(?,'task.run',?,?,'queued',0)",
                 (name, name, json.dumps({"runId": name})),
             )
 
@@ -311,5 +310,21 @@ async def test_native_main_and_pinned_member_resolve_the_same_physical_directory
         queue.db.pin("ops", alias)
         await queue.scan()
         assert queue.started == ["main"]
+    finally:
+        await queue.close()
+
+
+async def test_waiting_workspace_prefix_cannot_starve_a_different_directory(tmp_path):
+    queue = Admission()
+    try:
+        occupied = tmp_path / "occupied"
+        queue.db.add("active", occupied, state="running")
+        for index in range(405):
+            queue.db.add(f"blocked-{index}", occupied)
+        queue.db.add("eligible", tmp_path / "free")
+        await queue.scan()
+        assert queue.started == []
+        await queue.scan()
+        assert queue.started == ["eligible"]
     finally:
         await queue.close()

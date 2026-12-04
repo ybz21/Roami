@@ -304,16 +304,23 @@ func ownedClaudePastedTurn(binding execrecord.SessionBinding, promptHash string,
 }
 
 func OwnedClaudePromptTurn(binding execrecord.SessionBinding, promptHash string, since int64, pastedOnly bool) string {
-	path, info := claudeTranscriptPath(binding)
-	if info == nil || info.Size() > 64<<20 {
+	path, info := ownedClaudeTranscriptPath(binding)
+	if info == nil {
 		return ""
 	}
-	data, err := os.ReadFile(path)
-	if err != nil || len(data) > 64<<20 {
+	file, err := os.Open(path)
+	if err != nil {
 		return ""
 	}
+	defer file.Close()
+	opened, err := file.Stat()
+	if err != nil || !sameClaudeInputFile(info, opened) {
+		return ""
+	}
+	lines := transcriptLines(io.NewSectionReader(file, 0, info.Size()))
 	turn := ""
-	for _, line := range bytes.Split(data, []byte("\n")) {
+	for lines.Scan() {
+		line := bytes.TrimSpace(lines.Bytes())
 		if len(line) == 0 {
 			continue
 		}
@@ -331,6 +338,9 @@ func OwnedClaudePromptTurn(binding execrecord.SessionBinding, promptHash string,
 			return ""
 		}
 		turn = r.PromptID
+	}
+	if lines.Err() != nil || !stableClaudeTranscript(path, file, info) {
+		return ""
 	}
 	return turn
 }

@@ -286,6 +286,28 @@ class Conversations:
         *,
         admission=None,
         scheduled=False,
+        commit_message=None,
+    ):
+        def write(db, key=request_key):
+            return self.accept_in_transaction(
+                db, owner, cid, key, text, attachment_ids, admission=admission, scheduled=scheduled
+            )
+
+        return await self.db.call(
+            write if commit_message is None else lambda db: commit_message(db, write), write=True
+        )
+
+    @staticmethod
+    def accept_in_transaction(
+        db,
+        owner,
+        cid,
+        request_key,
+        text,
+        attachment_ids=None,
+        *,
+        admission=None,
+        scheduled=False,
     ):
         attachment_ids = attachment_ids or []
         if (
@@ -305,85 +327,81 @@ class Conversations:
             payload["attachmentIds"] = attachment_ids
         digest = hashlib.sha256(encoded(payload).encode()).hexdigest()
 
-        def write(db):
-            c = owned(db, owner, cid)
-            if admission is not None:
-                admission.check_binding(db)
-            old = row(
+        c = owned(db, owner, cid)
+        if admission is not None:
+            admission.check_binding(db)
+        old = row(
+            db,
+            "SELECT * FROM requests WHERE owner_id=? AND request_key=?",
+            (owner, request_key),
+        )
+        if old:
+            if old["payload_sha256"] != digest:
+                raise DomainError("REQUEST_KEY_CONFLICT", 409)
+            accepted = row(
                 db,
-                "SELECT * FROM requests WHERE owner_id=? AND request_key=?",
-                (owner, request_key),
+                "SELECT id FROM messages WHERE turn_id=? AND role='user' ORDER BY seq LIMIT 1",
+                (old["turn_id"],),
             )
-            if old:
-                if old["payload_sha256"] != digest:
-                    raise DomainError("REQUEST_KEY_CONFLICT", 409)
-                accepted = row(
-                    db,
-                    "SELECT id FROM messages WHERE turn_id=? AND role='user' ORDER BY seq LIMIT 1",
-                    (old["turn_id"],),
-                )
-                receipt = row(db, "SELECT id FROM events WHERE event_key=?", (old["id"],))
-                return {
-                    "turnId": old["turn_id"],
-                    "requestId": old["id"],
-                    "messageId": accepted["id"] if accepted else None,
-                    "cursor": receipt["id"] if receipt else None,
-                    "reused": True,
-                }
-            if scheduled:
-                assert_main_idle(db, c)
-            rid, tid = identity(), identity()
+            receipt = row(db, "SELECT id FROM events WHERE event_key=?", (old["id"],))
+            return {
+                "turnId": old["turn_id"],
+                "requestId": old["id"],
+                "messageId": accepted["id"] if accepted else None,
+                "cursor": receipt["id"] if receipt else None,
+                "reused": True,
+            }
+        if scheduled:
+            assert_main_idle(db, c)
+        rid, tid = identity(), identity()
+        db.execute(
+            "INSERT INTO requests(id,owner_id,request_key,payload_sha256,conversation_id,"
+            "accepted_ms) VALUES(?,?,?,?,?,?)",
+            (rid, owner, request_key, digest, cid, now_ms()),
+        )
+        db.execute(
+            "INSERT INTO turns(id,request_id,conversation_id,branch_id,trigger_kind,state,"
+            "created_ms) VALUES(?,?,?,?,?,'queued',?)",
+            (tid, rid, cid, c["active_branch_id"], "user", now_ms()),
+        )
+        db.execute("UPDATE requests SET turn_id=? WHERE id=?", (tid, rid))
+        content = {"text": text}
+        if admission is not None:
+            content.update(admission.message_fields)
+        mid = message(db, cid, c["active_branch_id"], "user", content, turn_id=tid)
+        if attachment_ids:
+            references = Attachments.bind(db, owner, mid, attachment_ids)
             db.execute(
-                "INSERT INTO requests(id,owner_id,request_key,payload_sha256,conversation_id,"
-                "accepted_ms) VALUES(?,?,?,?,?,?)",
-                (rid, owner, request_key, digest, cid, now_ms()),
+                "UPDATE messages SET content_json=? WHERE id=?",
+                (encoded({**content, "attachments": references}), mid),
             )
-            db.execute(
-                "INSERT INTO turns(id,request_id,conversation_id,branch_id,trigger_kind,state,"
-                "created_ms) VALUES(?,?,?,?,?,'queued',?)",
-                (tid, rid, cid, c["active_branch_id"], "user", now_ms()),
-            )
-            db.execute("UPDATE requests SET turn_id=? WHERE id=?", (tid, rid))
-            content = {"text": text}
-            if admission is not None:
-                content.update(admission.message_fields)
-            mid = message(db, cid, c["active_branch_id"], "user", content, turn_id=tid)
-            if attachment_ids:
-                references = Attachments.bind(db, owner, mid, attachment_ids)
-                db.execute(
-                    "UPDATE messages SET content_json=? WHERE id=?",
-                    (encoded({**content, "attachments": references}), mid),
-                )
-            if not scheduled:
-                remember_request(db, owner, cid, mid, text)
-            db.execute(
-                "INSERT INTO jobs(id,kind,aggregate_id,dedupe_key,payload_json,state,available_ms)"
-                " VALUES(?,'turn.run',?,?,?,'queued',?)",
-                (identity(), tid, tid, "{}", now_ms()),
-            )
-            cursor = event(
-                db,
+        if not scheduled:
+            remember_request(db, owner, cid, mid, text)
+        db.execute(
+            "INSERT INTO jobs(id,kind,aggregate_id,dedupe_key,payload_json,state,available_ms)"
+            " VALUES(?,'turn.run',?,?,?,'queued',?)",
+            (identity(), tid, tid, "{}", now_ms()),
+        )
+        cursor = event(
+            db,
+            cid,
+            "message.accepted",
+            {"turnId": tid, "messageId": mid},
+            key=rid,
+            turn_id=tid,
+            message_id=mid,
+        )
+        db.execute(
+            "UPDATE conversations SET title=CASE WHEN title='New conversation' THEN ? ELSE title END,updated_ms=? WHERE id=?",
+            (
+                (text.strip() or (references[0]["name"] if attachment_ids else "New conversation"))[
+                    :80
+                ],
+                now_ms(),
                 cid,
-                "message.accepted",
-                {"turnId": tid, "messageId": mid},
-                key=rid,
-                turn_id=tid,
-                message_id=mid,
-            )
-            db.execute(
-                "UPDATE conversations SET title=CASE WHEN title='New conversation' THEN ? ELSE title END,updated_ms=? WHERE id=?",
-                (
-                    (
-                        text.strip()
-                        or (references[0]["name"] if attachment_ids else "New conversation")
-                    )[:80],
-                    now_ms(),
-                    cid,
-                ),
-            )
-            return {"turnId": tid, "requestId": rid, "messageId": mid, "cursor": cursor}
-
-        return await self.db.call(write, write=True)
+            ),
+        )
+        return {"turnId": tid, "requestId": rid, "messageId": mid, "cursor": cursor}
 
     async def fork(self, owner, cid, message_id):
         def write(db):
@@ -525,7 +543,8 @@ class Conversations:
                     (turn["id"],),
                 )
                 db.execute(
-                    "UPDATE jobs SET state='failed' WHERE kind='turn.run' AND aggregate_id=?",
+                    "UPDATE jobs SET state='failed' WHERE kind='turn.run' AND aggregate_id=? "
+                    "AND state='running'",
                     (turn["id"],),
                 )
                 event(
@@ -536,6 +555,11 @@ class Conversations:
                     turn_id=turn["id"],
                 )
             db.execute("UPDATE tool_calls SET state='unknown' WHERE state IN ('planned','running')")
+            db.execute(
+                "UPDATE jobs SET state='done' WHERE kind='turn.run' AND state='running' "
+                "AND EXISTS(SELECT 1 FROM turns WHERE id=jobs.aggregate_id "
+                "AND state IN ('completed','interrupted','failed'))"
+            )
             db.execute(
                 "UPDATE jobs SET state='queued' WHERE state='running' AND kind='context.compact'"
             )

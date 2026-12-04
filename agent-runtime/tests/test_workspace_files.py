@@ -27,6 +27,30 @@ def bound(tmp_path):
     return {"taskId": "task", "workspace": {"directory": str(tmp_path)}}
 
 
+async def test_workspace_root_alias_preserves_relative_paths_and_no_follow(files, tmp_path):
+    real = tmp_path / "real"
+    real.mkdir()
+    alias = tmp_path / "alias"
+    alias.symlink_to(real, target_is_directory=True)
+    binding = bound(alias)
+    await files.write(
+        {"path": "note.txt", "content": "actual text", "expectedSha256": None}, binding
+    )
+    for path in ("note.txt", str(alias / "note.txt"), str(real / "note.txt")):
+        assert (await files.read({"path": path}, binding))["data"] == "actual text"
+        assert await files.snapshot(path, binding, maximum=200) == b"actual text"
+    (real / "leaf").symlink_to(real / "note.txt")
+    (real / "middle").symlink_to(tmp_path, target_is_directory=True)
+    for path in ("leaf", "middle/real/note.txt", "../outside"):
+        with pytest.raises(DomainError):
+            await files.read({"path": path}, binding)
+        with pytest.raises(DomainError):
+            await files.snapshot(path, binding, maximum=200)
+        with pytest.raises(DomainError):
+            await files.write({"path": path, "content": "never", "expectedSha256": None}, binding)
+    assert (real / "note.txt").read_text() == "actual text"
+
+
 @pytest.mark.parametrize("create_hash", [None, "null"])
 async def test_write_patch_read_and_conflicts_preserve_actual_file(files, tmp_path, create_hash):
     binding = bound(tmp_path)

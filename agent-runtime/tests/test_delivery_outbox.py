@@ -42,6 +42,48 @@ async def test_outbox_is_committed_with_message_and_claim_is_exclusive_owner_sco
     assert not await outbox.list("bob")
 
 
+async def test_system_notice_is_readable_and_delivered_without_a_message(store):
+    conversation, policy, outbox, notifications = await fixture(store)
+    cid = conversation["id"]
+    settings = await policy.get("alice")
+    settings["hidePreview"] = False
+    await policy.replace("alice", settings)
+
+    def publish(db):
+        return notifications.publish_system_in_transaction(
+            db,
+            "alice",
+            cid,
+            "Background job failed",
+            source="background_health",
+            dedupe_key="failed-run",
+            priority="attention",
+        )
+
+    event_id = await store.call(publish, write=True)
+    assert await store.call(publish, write=True) == event_id
+    assert not (await Conversations(store).messages("alice", cid))["messages"]
+    assert await notifications.summary("alice") == {"unread": 1, "cursor": event_id}
+    reply = await notifications.publish(
+        "alice", cid, "A later reply", source="test", dedupe_key="later"
+    )
+    await notifications.mark_read("alice", cid, reply["eventId"])
+    assert await notifications.unread("alice") == 1
+    assert (await notifications.list("alice"))[0]["message_id"] is None
+    assert not (await notifications.page("bob"))["items"]
+    assert not await outbox.claim("bob")
+    claim = await outbox.claim("alice")
+    assert claim["eventId"] == event_id and claim["badge"] == 1
+    assert claim["messageId"] is None and claim["system"]
+    assert claim["body"] == "Background job failed"
+    await outbox.settle(
+        "alice", claim["id"], claim["claimToken"], {"stage": "adapter_accepted", "accepted": 1}
+    )
+    assert not await outbox.claim("alice")
+    assert (await notifications.mark_all_read("alice", reply["eventId"], cid))["unread"] == 0
+    assert not (await notifications.page("alice", unread_only=True))["items"]
+
+
 async def test_expired_sender_is_unknown_and_cannot_be_claimed_again_but_accepts_late_receipt(
     store,
 ):

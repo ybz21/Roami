@@ -6,14 +6,14 @@ from test_publication_versions import prepared
 from test_swarm_coordination import coordination as coordination_fixture
 from test_swarm_delegations import delegated_team as delegated_team_fixture
 
-from roami_agent.dispatch.publication_review import PublicationReview
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import identity
 from roami_agent.protocol.serialization import encoded
 from roami_agent.replies.source_review import SourceReplyReview
 from roami_agent.storage.database import event, row
-from roami_agent.storage.publication_versions import freeze_version
 from roami_agent.storage.transcript_repository import message
+from roami_publication.review import PublicationReview
+from roami_publication.versions import freeze_version
 
 coordination = coordination_fixture
 delegated_team = delegated_team_fixture
@@ -108,7 +108,7 @@ async def test_approval_does_not_accept_author_claim_or_stale_main(coordination,
             binding, version["versionId"], "approved", "Claimed review"
         )
     count = await runtime.db.call(
-        lambda db: db.execute("SELECT count(*) FROM swarm_publication_reviews").fetchone()[0]
+        lambda db: db.execute("SELECT count(*) FROM action_reviews").fetchone()[0]
     )
     assert count == 0
 
@@ -188,7 +188,5 @@ async def test_native_approval_requires_current_input_matching_signed_receipt(co
             and result["decision"] == "approved"
             and result["publicationAuthorized"] is False
         )
-        stored = await runtime.db.call(
-            lambda db: row(db, "SELECT proof_json FROM swarm_publication_reviews")
-        )
+        stored = await runtime.db.call(lambda db: row(db, "SELECT proof_json FROM action_reviews"))
         assert json.loads(stored["proof_json"])["nativeInput"]["requestSha256"] == "a" * 64

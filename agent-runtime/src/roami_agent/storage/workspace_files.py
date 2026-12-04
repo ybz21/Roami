@@ -59,15 +59,18 @@ class WorkspaceFiles:
             raise DomainError("TASK_WORKSPACE_REQUIRED")
         if not isinstance(path, str) or not path or "\0" in path:
             raise DomainError("INVALID_FILE_PATH")
-        roots = [Path(workspace["directory"]).resolve()] if workspace else self.settings.shell_roots
+        roots = [Path(workspace["directory"])] if workspace else self.settings.shell_roots
         requested = Path(path).expanduser()
         if not requested.is_absolute():
             if not workspace:
                 raise DomainError("WORKSPACE_REQUIRED")
             requested = Path(workspace["directory"]) / requested
         requested = Path(os.path.normpath(requested))
-        for root in roots:
-            root = Path(root).resolve()
+        for directory in roots:
+            lexical_root = Path(os.path.abspath(directory))
+            root = lexical_root.resolve()
+            if lexical_root in requested.parents:
+                return root, requested.relative_to(lexical_root).parts
             if root in requested.parents:
                 return root, requested.relative_to(root).parts
         raise DomainError("WORKSPACE_OUTSIDE_CONFIGURED_ROOTS")

@@ -31,7 +31,7 @@ func (s Session) ReconcileClaudeCompletion(key string, status record.Status, sta
 		digest = record.Hash(key + "\x00" + state.Binding.ProviderID + "\x00" + candidate.PromptID + "\x00" + candidate.PromptHash + "\x00" + summary)
 	} else {
 		// Older hosts retained the matched-idle reason, but discarded its summary.
-		progress := ClaudeReportedProgress(state.Binding, state.TurnID, state.PromptHash, dir)
+		progress, _, _ := claudeReportWithExit(state.Binding, state.TurnID, state.PromptHash, dir, false)
 		if progress == nil {
 			return status, false, nil
 		}
@@ -43,7 +43,7 @@ func (s Session) ReconcileClaudeCompletion(key string, status record.Status, sta
 		if activityMS > state.UpdatedMS || !process.Stopped(state.Binding) {
 			return status, false, nil
 		}
-		checked := ClaudeReportedProgress(state.Binding, state.TurnID, state.PromptHash, dir)
+		checked, _, _ := claudeReportWithExit(state.Binding, state.TurnID, state.PromptHash, dir, false)
 		if checked == nil || checked.SourceDigest != progress.SourceDigest {
 			return status, false, nil
 		}

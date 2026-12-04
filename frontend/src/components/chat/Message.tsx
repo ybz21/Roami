@@ -3,8 +3,9 @@
 //
 // 排版要点：助手消息按「正文段 / 工具段」分开——正文进气泡，**工具段平铺全宽不套气泡**。
 // 工具本来就不是「说的话」，塞进气泡里等于给每次 Read 描一道框，一屏十几次就全是框。
-import { memo, useEffect, useRef, useState, type ReactNode, type ComponentProps } from 'react'
+import { memo, useContext, useEffect, useRef, useState, type ReactNode, type ComponentProps } from 'react'
 import Markdown from '../markdown/Markdown'
+import { RestrictedMarkdown } from '../markdown/markdown-resource-policy'
 import { Collapsible, copyText, fmtTs, localizeSentinels, MONO } from './blocks'
 import { useI18n } from '../../i18n'
 import type { Block, Msg } from './types'
@@ -110,7 +111,8 @@ const isImagePath = (p: string) => IMG_EXT.includes((p.split('.').pop() || '').t
  * 这个问题」），把它抽到底下，句子就断在半空；而留在原地又等于把同一件事说两遍。
  */
 function BodyWithImages({ text, accent, allowImages = true }: { text: string; accent: string; allowImages?: boolean }) {
-  if (!allowImages) return <Markdown accent={accent} allowImages={false}>{text}</Markdown>
+  const restricted = useContext(RestrictedMarkdown)
+  if (!allowImages || restricted) return <Markdown accent={accent} allowImages={false}>{text}</Markdown>
   const segs = splitAtPaths(text, isImagePath)
   if (segs.length === 1 && segs[0].kind === 'text') return <Markdown accent={accent}>{text}</Markdown>
   return (

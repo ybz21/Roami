@@ -3,6 +3,7 @@
 import json
 
 from roami_agent.protocol.errors import DomainError
+from roami_agent.protocol.serialization import encoded
 from roami_agent.storage.database import row, rows
 
 
@@ -35,19 +36,29 @@ def task_paused(db, task):
             "SELECT 1 FROM jobs j JOIN swarm_groups g ON g.id=j.aggregate_id "
             "WHERE j.kind='swarm.work.pause' AND j.state='queued' AND "
             "(EXISTS(SELECT 1 FROM swarm_work_items w JOIN ancestors a ON a.id=w.task_id WHERE w.swarm_id=g.id) "
-            "OR (g.scope_project_id IS NOT NULL AND g.conversation_id=? "
-            "AND json_extract(?, '$.projectId')=g.scope_project_id))",
+            "OR (g.scope_kind='project' AND g.conversation_id=? "
+            "AND json_extract(?, '$.projectId')=g.scope_id))",
             (task["id"], task["origin_conversation_id"], task["target_json"] or "{}"),
         )
         is not None
     )
 
 
-def assert_stopped(db, pause, *, check_attempt):
+def set_phase(db, pause, payload, phase):
+    payload["phase"] = phase
+    db.execute(
+        "UPDATE jobs SET payload_json=?,state=? WHERE id=?",
+        (encoded(payload), "done" if phase == "done" else "queued", pause["id"]),
+    )
+
+
+def assert_stopped(db, pause, *, check_attempt, admitted=()):
     payload = json.loads(pause["payload_json"])
     for target in payload["targets"]:
+        if target["taskId"] in admitted:
+            continue
         task = row(db, "SELECT * FROM tasks WHERE id=?", (target["taskId"],))
-        if task["revision"] != target["revision"]:
+        if not task or task["revision"] != target["revision"]:
             raise DomainError("TASK_REVISION_CHANGED", 409)
         if task["state"] not in {"cancelled", "interrupted", "failed", "succeeded", "waiting_user"}:
             raise DomainError("SWARM_WORK_STOPPING", 409)
@@ -75,6 +86,9 @@ def pause_view(db, sid, *, check_attempt):
     pause = active_pause(db, sid)
     if not pause:
         return None
+    payload = json.loads(pause["payload_json"])
+    if payload.get("phase") in {"paused", "resuming"}:
+        return {"state": "paused"}
     try:
         assert_stopped(db, pause, check_attempt=check_attempt)
         return {"state": "paused"}
@@ -95,12 +109,13 @@ def pause_targets(db, team):
         "AND (a.state='unknown' OR json_extract(a.result_json,'$.inputStopped')=0 "
         "OR json_extract(a.result_json,'$.outcomeKnown')=0))) AND "
         "(EXISTS(SELECT 1 FROM swarm_work_items w WHERE w.swarm_id=? AND w.task_id=t.id) "
-        "OR (? IS NOT NULL AND t.origin_conversation_id=? AND json_extract(t.target_json,'$.projectId')=?))",
+        "OR (? IS NOT NULL AND t.origin_conversation_id=? AND json_extract(t.target_json,'$.projectId')=?)) "
+        "ORDER BY t.id",
         (
             team["owner_id"],
             team["id"],
-            team["scope_project_id"],
+            team["scope_id"] if team["scope_kind"] == "project" else None,
             team["conversation_id"],
-            team["scope_project_id"],
+            team["scope_id"] if team["scope_kind"] == "project" else None,
         ),
     )

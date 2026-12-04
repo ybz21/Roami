@@ -8,7 +8,7 @@ from test_swarm_delegations import delegated_team as delegated_team_fixture
 
 from roami_agent.protocol.errors import DomainError
 from roami_agent.storage.database import row
-from roami_agent.storage.publication_versions import create_item, freeze_version
+from roami_publication.versions import create_item, freeze_version
 
 coordination = coordination_fixture
 delegated_team = delegated_team_fixture
@@ -44,14 +44,12 @@ async def test_original_business_item_and_exact_version_survive_retry(coordinati
     )
     assert first == second and first["publicationAuthorized"] is False
     saved = await runtime.db.call(
-        lambda db: row(
-            db, "SELECT * FROM swarm_publication_versions WHERE id=?", (first["versionId"],)
-        )
+        lambda db: row(db, "SELECT * FROM action_versions WHERE id=?", (first["versionId"],))
     )
     assert json.loads(saved["manifest_json"])["author"]["runId"] == scope["runId"]
     for table, ident in [
-        ("swarm_publication_items", item["id"]),
-        ("swarm_publication_versions", first["versionId"]),
+        ("action_intents", item["id"]),
+        ("action_versions", first["versionId"]),
     ]:
         with pytest.raises(sqlite3.IntegrityError, match="IMMUTABLE"):
             await runtime.db.call(

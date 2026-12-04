@@ -8,9 +8,9 @@ from test_swarm_delegations import delegated_team as delegated_team_fixture
 
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.serialization import encoded
-from roami_agent.publication.post_journal import PostJournal
-from roami_agent.publication.reconciliation import PostReconciliation
-from roami_agent.publication.x_channel import XChannel
+from roami_publication.post_journal import PostJournal
+from roami_publication.reconciliation import PostReconciliation
+from roami_publication.x_channel import XChannel
 
 coordination = coordination_fixture
 delegated_team = delegated_team_fixture

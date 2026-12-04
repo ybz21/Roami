@@ -216,22 +216,30 @@ class ContextMaintenance:
             end = max((stop for _, _, stop, _ in groups if covered < stop < end), default=covered)
         if end <= covered:
             raise DomainError("WORKING_BRIEF_INPUT_TOO_LARGE", 409)
-        for m in incremental:
+        frozen = {}
+        incremental_ids = {m["id"] for m in incremental}
+        for m in source:
             original = row(db, "SELECT * FROM messages WHERE id=?", (m["id"],))
-            indexed = row(
-                db,
-                "SELECT source_sha256 FROM conversation_search_documents WHERE message_id=?",
-                (m["id"],),
-            )
-            if (
-                not available(db, branch["owner_id"], original)
-                or not indexed
-                or indexed["source_sha256"] != source_hash(original)
-            ):
-                db.execute("UPDATE jobs SET available_ms=? WHERE id=?", (now_ms() + 1000, job_id))
+            if not available(db, branch["owner_id"], original):
                 return None
+            digest = source_hash(original)
+            if m["id"] in incremental_ids:
+                indexed = row(
+                    db,
+                    "SELECT source_sha256 FROM conversation_search_documents WHERE message_id=?",
+                    (m["id"],),
+                )
+                if not indexed or indexed["source_sha256"] != digest:
+                    return None
+            frozen[m["id"]] = {
+                "messageId": m["id"],
+                "sha256": digest,
+                "role": original["role"],
+                "status": original["status"],
+                "createdMs": original["created_ms"],
+            }
         db.execute("UPDATE jobs SET state='running',attempts=attempts+1 WHERE id=?", (job_id,))
-        return job, payload, branch, source, incremental, previous_items, days, prompt
+        return job, payload, branch, source, incremental, previous_items, days, prompt, frozen
 
     async def run(self, job_id):
         try:
@@ -253,7 +261,7 @@ class ContextMaintenance:
             return
         if not prepared:
             return
-        job, payload, branch, source, incremental, previous_items, days, prompt = prepared
+        job, payload, branch, source, incremental, previous_items, days, prompt, frozen = prepared
         try:
             timeout = self.settings.timeout_for("main")
             async with asyncio.timeout(timeout or None):
@@ -270,20 +278,28 @@ class ContextMaintenance:
                     (branch["id"],),
                 )
                 state = row(db, "SELECT state FROM jobs WHERE id=?", (job_id,))
-                stable = context_history(db, branch["id"])[: len(source)]
+                if not state or state["state"] != "running":
+                    return
                 if (
                     not current
                     or current["deleted_ms"] is not None
                     or current["epoch"] != branch["epoch"]
                     or current["active_branch_id"] != branch["id"]
                     or current["memory_epoch"] != branch["memory_epoch"]
-                    or fingerprint(stable) != fingerprint(source)
-                    or state["state"] != "running"
                 ):
                     raise DomainError("WORKING_BRIEF_SOURCE_CHANGED", 409)
-                for m in stable:
-                    if not available(db, branch["owner_id"], m):
+                for mid, saved in frozen.items():
+                    live = row(db, "SELECT * FROM messages WHERE id=?", (mid,))
+                    if (
+                        not available(db, branch["owner_id"], live)
+                        or source_hash(live) != saved["sha256"]
+                        or live["role"] != saved["role"]
+                        or live["status"] != saved["status"]
+                        or live["created_ms"] != saved["createdMs"]
+                    ):
                         raise DomainError("WORKING_BRIEF_SOURCE_CHANGED", 409)
+                history = context_history(db, branch["id"])
+                prefix_unchanged = fingerprint(history[: len(source)]) == fingerprint(source)
                 for day, body in archives.items():
                     entries = [
                         m
@@ -302,24 +318,22 @@ class ContextMaintenance:
                             day,
                             payload["timezone"],
                             fingerprint(entries),
-                            encoded(
-                                [
-                                    {
-                                        "messageId": m["id"],
-                                        "sha256": source_hash(
-                                            row(db, "SELECT * FROM messages WHERE id=?", (m["id"],))
-                                        ),
-                                        "role": m["role"],
-                                        "status": m["status"],
-                                        "createdMs": m["created_ms"],
-                                    }
-                                    for m in entries
-                                ]
-                            ),
+                            encoded([frozen[m["id"]] for m in entries]),
                             body,
                             now_ms(),
                         ),
                     )
+                if not prefix_unchanged:
+                    # Later messages can join an old turn. Archive the frozen batch,
+                    # leaving the interleaved transcript visible to the next projection.
+                    payload.update(archiveOnly=True, completedMs=now_ms())
+                    for key in ("briefId", "coveredMessages", "error"):
+                        payload.pop(key, None)
+                    db.execute(
+                        "UPDATE jobs SET state='done',payload_json=? WHERE id=?",
+                        (encoded(payload), job_id),
+                    )
+                    return
                 brief_id = identity()
                 db.execute(
                     "INSERT INTO context_briefs(id,owner_id,branch_id,branch_epoch,memory_epoch,policy_version,source_count,source_sha256,items_json,created_ms) VALUES(?,?,?,?,?,?,?,?,?,?)",
@@ -344,8 +358,9 @@ class ContextMaintenance:
                 )
                 if any(
                     stop > len(source)
-                    for _, _, stop, _ in complete_groups(
-                        context_history(db, branch["id"]),
+                    and (payload["reason"] != "daily" or created < payload["cutoff"])
+                    for _, _, stop, created in complete_groups(
+                        history,
                         {
                             t["id"]
                             for t in rows(
@@ -379,10 +394,16 @@ class ContextMaintenance:
         except (DomainError, ValueError, TypeError, httpx.HTTPError, TimeoutError) as exc:
             error = exc.code if isinstance(exc, DomainError) else "WORKING_BRIEF_FAILED"
             payload["error"] = error
+            state = (
+                "failed"
+                if error == "WORKING_BRIEF_SOURCE_CHANGED" and job["attempts"] >= 2
+                else "queued"
+            )
             await self.db.call(
                 lambda db: db.execute(
-                    "UPDATE jobs SET state='queued',payload_json=?,available_ms=? WHERE id=? AND state='running'",
+                    "UPDATE jobs SET state=?,payload_json=?,available_ms=? WHERE id=? AND state='running'",
                     (
+                        state,
                         encoded(payload),
                         now_ms() + min(3_600_000, 30_000 * 2 ** min(job["attempts"], 7)),
                         job_id,

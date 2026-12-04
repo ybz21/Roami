@@ -5,6 +5,7 @@ import json
 
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import now_ms
+from roami_agent.protocol.swarm_memory import MEMORY_LIMIT_BYTES
 from roami_agent.storage.database import row
 from roami_agent.storage.swarm_repository import changed, group
 from roami_agent.storage.swarm_scopes import require_scope
@@ -12,6 +13,26 @@ from roami_agent.storage.swarm_scopes import require_scope
 
 def digest(content):
     return hashlib.sha256(content.encode()).hexdigest()
+
+
+def page_memory(memory, sid, *, offset=0, limit=8000):
+    if offset is None or not isinstance(memory.get("content"), str):
+        return memory
+    content = memory["content"]
+    if not 0 <= offset <= len(content) or not 1 <= limit <= 8000:
+        raise DomainError("INVALID_SWARM_MEMORY_PAGE")
+    end = offset + limit
+    return {
+        **memory,
+        "content": content[offset:end],
+        "offset": offset,
+        "truncated": end < len(content),
+        **(
+            {"nextRead": {"swarmId": sid, "offset": end, "expectedSha256": memory["sha256"]}}
+            if end < len(content)
+            else {}
+        ),
+    }
 
 
 async def read_memory(swarms, owner, sid):
@@ -44,11 +65,13 @@ async def read_memory(swarms, owner, sid):
 
 async def write_memory(swarms, owner, sid, spec):
     content = spec.get("content")
-    if (
-        not isinstance(content, str)
-        or len(content.encode()) > 64000
-        or not isinstance(spec.get("expectedSha256"), str)
-    ):
+    if not isinstance(content, str) or not isinstance(spec.get("expectedSha256"), str):
+        raise DomainError("INVALID_SWARM_MEMORY")
+    try:
+        size = len(content.encode())
+    except UnicodeError:
+        raise DomainError("INVALID_SWARM_MEMORY") from None
+    if size > MEMORY_LIMIT_BYTES:
         raise DomainError("INVALID_SWARM_MEMORY")
     value = await swarms.db.call(lambda db: group(db, owner, sid))
     if value["archived"]:

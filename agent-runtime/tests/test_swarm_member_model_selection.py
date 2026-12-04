@@ -3,6 +3,7 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+from swarm_socket_fixtures import host_transport
 from test_swarm_provider_generations import prepared, setup_generation
 
 from roami_agent.app import create_app
@@ -148,7 +149,7 @@ async def test_original_member_and_task_survive_a_model_change(
     )
     path = f"/v1/swarms/{group['id']}/members/{member['id']}/model"
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=create_app(runtime)),
+        transport=host_transport(create_app, runtime),
         base_url="http://agent",
         headers={"X-Roami-Owner": "alice"},
     ) as client:
@@ -233,3 +234,225 @@ async def test_unknown_selection_never_unblocks_the_original_member_without_proo
             write=True,
         )
     assert attempts[0] == attempts[1]
+
+
+@pytest.mark.parametrize("action", ["cancel", "binding_changed", "exhausted"])
+async def test_member_selection_stops_and_projects_reason(delegated_team, monkeypatch, action):
+    from roami_agent.dispatch.native_model_selection import MAX_MODEL_SELECTION_ATTEMPTS
+
+    runtime, group, member, spec = await member_with_review(delegated_team, monkeypatch)
+    sid, mid = group["id"], member["id"]
+    selector = runtime.member_model_selections
+    calls = []
+
+    async def timeout(sub, *args, **kwargs):
+        calls.append(sub)
+        raise TimeoutError
+
+    selector.executor = SimpleNamespace(command=timeout)
+    pending = await selector.request("alice", sid, mid, spec)
+
+    async def status():
+        snapshot = await runtime.swarms.snapshot("alice", sid, include_memory=False)
+        return next(m["modelSelection"] for m in snapshot["members"] if m["id"] == mid)
+
+    assert await status() == pending
+    job = await selection_job(runtime, spec["taskId"])
+    if action == "cancel":
+        url = f"/v1/swarms/{sid}/members/{mid}/model"
+        params = {"commandKey": spec["commandKey"]}
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=create_app(runtime)),
+            base_url="http://testserver",
+            headers={"X-Roami-Owner": "alice"},
+        ) as untrusted:
+            denied = await untrusted.delete(url, params=params)
+            assert denied.status_code == 403
+            assert denied.json()["error"]["code"] == "SWARM_HOST_CREDENTIAL_REQUIRED"
+        async with httpx.AsyncClient(
+            transport=host_transport(create_app, runtime), base_url="http://testserver"
+        ) as client:
+            foreign = await client.delete(url, params=params, headers={"X-Roami-Owner": "bob"})
+            cancelled = await client.delete(url, params=params, headers={"X-Roami-Owner": "alice"})
+        assert foreign.status_code == 404
+        assert cancelled.status_code == 200
+        assert cancelled.json()["data"]["reason"] == "MODEL_SELECTION_CANCELLED"
+        await selector.advance(job)
+        assert calls == []
+        reason = "MODEL_SELECTION_CANCELLED"
+    else:
+        for attempt in range(2 if action == "binding_changed" else MAX_MODEL_SELECTION_ATTEMPTS):
+            await selector.advance(job)
+            await runtime.db.call(
+                lambda db: db.execute("UPDATE jobs SET available_ms=0 WHERE id=?", (job["id"],)),
+                write=True,
+            )
+            if attempt == 0:
+                with pytest.raises(DomainError, match="MODEL_SELECTION_ALREADY_DISPATCHED"):
+                    await selector.cancel("alice", sid, mid, spec["commandKey"])
+                if action == "binding_changed":
+                    await runtime.db.call(
+                        lambda db: db.execute(
+                            "UPDATE tasks SET revision=revision+1 WHERE id=?", (spec["taskId"],)
+                        ),
+                        write=True,
+                    )
+        assert calls == ["select-model"] + ["observe-model"] * (
+            0 if action == "binding_changed" else MAX_MODEL_SELECTION_ATTEMPTS - 1
+        )
+        reason = (
+            "SWARM_MEMBER_MODEL_BINDING_CHANGED"
+            if action == "binding_changed"
+            else "CODING_EXECUTOR_UNAVAILABLE"
+        )
+    assert (await status())["state"] == ("rejected" if action == "cancel" else "unconfirmed")
+    assert (await status())["reason"] == reason
+
+
+async def archive_team(runtime, sid):
+    team = await runtime.swarms.snapshot("alice", sid, include_memory=False)
+    await runtime.swarms.control(
+        "alice",
+        sid,
+        {"commandKey": "archive-team", "expectedRevision": team["revision"], "action": "archive"},
+    )
+
+
+async def close_archived_member(runtime, spec):
+    tid = spec["taskId"]
+    args = ("alice", tid, spec["expectedTaskRevision"], spec["expectedRunId"])
+    calls = []
+
+    async def command(sub, flag, launch):
+        assert (sub, flag) == ("close", "--key")
+        calls.append(launch)
+        return {"state": "closed", "session": "session-claude"}
+
+    runtime.task_sessions.executor = SimpleNamespace(command=command)
+    assert (await runtime.task_sessions.request(*args))["state"] == "closing"
+    job = await runtime.db.call(
+        lambda db: row(
+            db, "SELECT * FROM jobs WHERE kind='task.close_session' AND aggregate_id=?", (tid,)
+        )
+    )
+    await runtime.task_sessions.advance(job)
+    assert (await runtime.task_sessions.request(*args))["state"] == "closed"
+    assert len(calls) == 1
+
+
+async def test_archived_team_rejects_a_queued_model_selection_before_input(
+    delegated_team, monkeypatch
+):
+    runtime, group, member, spec = await member_with_review(delegated_team, monkeypatch)
+    sid, mid = group["id"], member["id"]
+    selector = runtime.member_model_selections
+
+    async def no_native_command(*args, **kwargs):
+        pytest.fail("archived team received an original model selection")
+
+    selector.executor = SimpleNamespace(command=no_native_command)
+    assert (await selector.request("alice", sid, mid, spec))["state"] == "pending"
+    await archive_team(runtime, sid)
+    await selector.advance(await selection_job(runtime, spec["taskId"]))
+    result = await selector.request("alice", sid, mid, spec)
+    assert result["state"] == "rejected"
+    assert result["reason"] == "SWARM_MEMBER_MODEL_SELECTION_UNAVAILABLE"
+    await close_archived_member(runtime, spec)
+
+
+@pytest.mark.parametrize("archive_at", [None, "pending", "unconfirmed"])
+async def test_member_applied_model_with_prepared_timeouts_requires_same_key_observation(
+    delegated_team, monkeypatch, archive_at
+):
+    from roami_agent.dispatch.native_model_selection import MAX_MODEL_SELECTION_ATTEMPTS
+
+    runtime, group, member, spec = await member_with_review(delegated_team, monkeypatch)
+    sid, mid = group["id"], member["id"]
+    selector = runtime.member_model_selections
+    calls = []
+    observation_ready = False
+
+    async def command(sub, *args, spec=None):
+        calls.append(sub)
+        if sub == "prepared":
+            if not observation_ready:
+                raise TimeoutError
+            return prepared("prepared-role", model="saved-alternate")
+        return {
+            **spec,
+            "sessionId": "session-claude",
+            "providerConversationId": "provider-claude",
+            "proof": {"sourceSha256": "b" * 64},
+        }
+
+    selector.executor = SimpleNamespace(command=command)
+    await selector.request("alice", sid, mid, spec)
+    job = await selection_job(runtime, spec["taskId"])
+    for attempt in range(MAX_MODEL_SELECTION_ATTEMPTS):
+        await selector.advance(job)
+        if attempt == 0 and archive_at == "pending":
+            assert (await selector.request("alice", sid, mid, spec))["state"] == "pending"
+            await archive_team(runtime, sid)
+        await runtime.db.call(
+            lambda db: db.execute("UPDATE jobs SET available_ms=0 WHERE id=?", (job["id"],)),
+            write=True,
+        )
+
+    assert (await selector.request("alice", sid, mid, spec))["state"] == "unconfirmed"
+    if archive_at == "unconfirmed":
+        await archive_team(runtime, sid)
+    with pytest.raises(DomainError, match="SWARM_MEMBER_MODEL_SELECTION_PENDING"):
+        await runtime.task_sessions.request("alice", spec["taskId"], 1, spec["expectedRunId"])
+    with pytest.raises(DomainError, match="SWARM_MEMBER_MODEL_SELECTION_PENDING"):
+        await runtime.tasks.revisions.request("alice", spec["taskId"], "Continue", 1, "blocked")
+    with pytest.raises(DomainError, match="SWARM_MEMBER_MODEL_SELECTION_PENDING"):
+        await selector.request("alice", sid, mid, {**spec, "commandKey": "another-model"})
+    before = list(calls)
+    await selector.advance(job)
+    assert calls == before and calls.count("select-model") == 1
+
+    observation_ready = True
+    url = f"/v1/swarms/{sid}/members/{mid}/model/reconcile"
+    params = {"commandKey": spec["commandKey"]}
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=create_app(runtime)),
+        base_url="http://testserver",
+        headers={"X-Roami-Owner": "alice"},
+    ) as untrusted:
+        denied = await untrusted.post(url, params=params)
+        assert denied.status_code == 403
+        assert denied.json()["error"]["code"] == "SWARM_HOST_CREDENTIAL_REQUIRED"
+    async with httpx.AsyncClient(
+        transport=host_transport(create_app, runtime), base_url="http://testserver"
+    ) as client:
+        assert (
+            await client.post(url, params=params, headers={"X-Roami-Owner": "bob"})
+        ).status_code == 404
+        result = await client.post(url, params=params, headers={"X-Roami-Owner": "alice"})
+    assert result.status_code == 200
+    assert result.json()["data"]["state"] == "applied"
+    assert calls == [*before, "observe-model", "prepared"]
+    await selector.reconcile("alice", sid, mid, spec["commandKey"])
+    assert calls == [*before, "observe-model", "prepared"]
+    if archive_at:
+        team = await runtime.swarms.snapshot("alice", sid, include_memory=False)
+        assert team["archived"]
+        with pytest.raises(DomainError, match="SWARM_MEMBER_MODEL_SELECTION_UNAVAILABLE"):
+            await selector.request(
+                "alice",
+                sid,
+                mid,
+                {
+                    **spec,
+                    "commandKey": "after-archiving",
+                    "expectedModel": spec["model"],
+                    "model": "free",
+                },
+            )
+        await close_archived_member(runtime, spec)
+        return
+    await runtime.tasks.revisions.request("alice", spec["taskId"], "Continue", 1, "released")
+    await runtime.tasks.revisions.advance()
+    task = (await runtime.tasks.get("alice", spec["taskId"]))["task"]
+    assert task["revision"] == 2
+    assert json.loads(task["intent_json"])["model"] == spec["model"]

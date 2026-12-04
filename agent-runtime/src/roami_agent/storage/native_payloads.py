@@ -5,6 +5,7 @@ import hmac
 import json
 import sys
 from collections import OrderedDict
+from threading import Lock
 
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.serialization import encoded
@@ -16,6 +17,7 @@ class NativePayloads:
         self.files, self.key = NativeSessionFiles(root), key
         self.cache = OrderedDict()
         self.bytes = 0
+        self.cache_lock = Lock()
 
     def reference(self, ident, segment, record, field):
         value = record["payload"][field]
@@ -45,7 +47,10 @@ class NativePayloads:
             ] not in {"content", "arguments"}:
                 raise ValueError("reference signature")
             cache_key = (reference["sessionId"], reference["filename"], reference["sha256"])
-            cached = self.cache.get(cache_key)
+            with self.cache_lock:
+                cached = self.cache.get(cache_key)
+                if cached is not None:
+                    self.cache.move_to_end(cache_key)
             if cached is None:
                 raw = self.files.archive_bytes(reference["sessionId"], reference)
                 index = {}
@@ -71,13 +76,14 @@ class NativePayloads:
                     )
                 size += sys.getsizeof(index)
                 if size <= 64 * 1024 * 1024:
-                    while self.cache and self.bytes + size > 64 * 1024 * 1024:
-                        _, (_, previous_size) = self.cache.popitem(last=False)
-                        self.bytes -= previous_size
-                    self.cache[cache_key] = (index, size)
-                    self.bytes += size
+                    with self.cache_lock:
+                        if cache_key not in self.cache:
+                            while self.cache and self.bytes + size > 64 * 1024 * 1024:
+                                _, (_, previous_size) = self.cache.popitem(last=False)
+                                self.bytes -= previous_size
+                            self.cache[cache_key] = (index, size)
+                            self.bytes += size
             else:
-                self.cache.move_to_end(cache_key)
                 index, _ = cached
             entity, fields = index[reference["seq"]]
             if entity != reference["entityId"]:

@@ -72,8 +72,8 @@ roami session fork "父会话" "子会话" --dir /absolute/workspace --detach --
 
 会话其他命令：`new [名称]`、`a [名称]` 附加、`d [名称]` 分离、`kill [名称] [--cascade]`、`parent set 子 父 / clear 子 / get 子`；`nw/lw/kw` 管窗口，`sp [-h|-v]/kp` 管窗格。附加是交互操作，不在无人值守工具调用里阻塞等待。关闭 / 级联关闭不属于一般派活的附带动作，不用 killall 清理任务。
 
-## 蜂群与环境
+## 团队与环境
 
-`roami session help` 查看蜂群命令索引；`roami session swarm ls --json` 列出蜂群。swarm 没有 help 子命令，不猜用法。支持 new/add/ls/status/activate/done/adopt/archive/rm、say/feed/listen/watch、board/task/sql。先区分查看看板、向群发言和创建多人执行任务；用户仅问进度时不启动新蜂群，也不把 Main Fork 当成 tmux session fork。
+`roami session help` 查看团队命令索引；`roami session swarm ls --json` 列出团队。swarm 没有 help 子命令，不猜用法。支持 new/add/ls/status/activate/done/adopt/archive/rm、say/feed/listen/watch、board/task/sql。先区分查看看板、向群发言和创建多人执行任务；用户仅问进度时不启动新团队，也不把 Main Fork 当成 tmux session fork。
 
 `roami session env set KEY=VALUE / rm KEY / clear / push` 修改后续会话环境；`info` 查看服务器、环境或归属修改仅在任务确实要求时执行，不从对话正文复制密钥到全局环境。`roami session` 拒绝未知命令，不透传 tmux；拼写不确定时先读帮助。

@@ -4,10 +4,11 @@ import json
 
 from roami_agent.protocol.errors import DomainError, public_error_code
 from roami_agent.protocol.serialization import encoded
-from roami_agent.storage.okr_facade import owned, row
+from roami_agent.spi import ScopeAccess, open_main, project_scope, project_team
 from roami_agent.tools.process import execute
 
 PROJECT_CONTEXT_VIEW = {"type": "string", "enum": ["full", "revision"]}
+PROJECT_UPDATE_OPERATIONS = ("save", "collect", "record", "sync")
 
 
 def workspace_revision(workspace, project):
@@ -77,22 +78,84 @@ async def confirmed_swarm_roster(settings, pid):
     return roster
 
 
-async def bound_project(database, binding):
+async def bound_project(database, binding, *, require_coordinator=False):
     if binding.get("taskId") or binding.get("executionRunId") or binding.get("role") == "worker":
         raise DomainError("PROJECT_OKR_MAIN_REQUIRED", 403)
 
     def read(db):
-        owned(db, binding["owner"], binding["conversation"])
-        value = row(
-            db,
-            "SELECT project_id FROM project_okr_conversations WHERE conversation_id=? AND owner_id=?",
-            (binding["conversation"], binding["owner"]),
-        )
-        if not value:
+        try:
+            scope = ScopeAccess.binding(
+                db, binding["owner"], binding["conversation"], canonical=require_coordinator
+            )
+        except DomainError as error:
+            if error.code == "SCOPE_MAIN_CONFLICT":
+                raise DomainError("PROJECT_OKR_MAIN_CONFLICT", 403) from error
+            raise
+        if not scope:
             raise DomainError("PROJECT_OKR_CONTEXT_REQUIRED", 403)
         expected = binding.get("coordinationProjectId")
-        if expected is not None and value["project_id"] != expected:
+        if expected is not None and scope != expected:
             raise DomainError("SWARM_COORDINATION_SCOPE_CONFLICT", 403)
-        return value["project_id"]
+        return scope
 
     return await database.call(read)
+
+
+class ProjectScope:
+    def __init__(self, database, settings, targets, conversations):
+        self.database = database
+        self.settings = settings
+        self.targets = targets
+        self.conversations = conversations
+
+    @staticmethod
+    def resolve(db, owner, conversation, target):
+        ident = project_scope(db, owner, conversation, target)
+        return ("project", ident) if ident else None
+
+    async def open(self, owner, title, target):
+        return await open_project_main(self.conversations, owner, target["projectId"], title)
+
+    async def roster(self, scope):
+        return (
+            await confirmed_swarm_roster(self.settings, scope[1]) if scope[0] == "project" else None
+        )
+
+    async def workspace(self, scope):
+        if scope[0] != "project":
+            raise DomainError("SWARM_SCOPE_CONFLICT", 409)
+        return await self.targets.project_workspace(scope[1])
+
+    async def bound_scope(self, binding):
+        try:
+            return "project", await bound_project(self.database, binding)
+        except DomainError as error:
+            if error.code != "PROJECT_OKR_CONTEXT_REQUIRED":
+                raise
+            return None
+
+
+async def open_project_main(*args, **kwargs):
+    try:
+        return await open_main(*args, **kwargs)
+    except DomainError as error:
+        if error.code in {
+            "PROJECT_MAIN_CONFLICT",
+            "PROJECT_TEAM_CONFLICT",
+            "PROJECT_TEAM_UNAVAILABLE",
+        }:
+            raise DomainError(
+                error.code.replace("PROJECT_", "PROJECT_OKR_", 1), error.status
+            ) from error
+        raise
+
+
+def bound_project_team(*args, **kwargs):
+    try:
+        return project_team(*args, **kwargs)
+    except DomainError as error:
+        if error.code in {"PROJECT_TEAM_CONFLICT", "PROJECT_TEAM_UNAVAILABLE"}:
+            raise DomainError(
+                error.code.replace("PROJECT_", "PROJECT_OKR_", 1), error.status
+            ) from error
+        raise

@@ -1,5 +1,6 @@
 import workerSource from '../public/sw.js?raw'
 import { expect, it, vi } from 'vitest'
+import { readAgentPage } from './components/agent/workspace/agent-page-route'
 
 function worker() {
   const listeners = new Map<string, (event: any) => void>()
@@ -34,9 +35,21 @@ it('shows a hidden preview with the canonical agent badge and routes to the orig
   expect(w.openWindow).toHaveBeenCalledWith('/#/home/conversation/branch/message')
 })
 
-it('does not treat agent notifications as terminal approval actions or allow arbitrary navigation', async () => {
+it('opens the source conversation inbox for a hidden system notice without a message anchor', async () => {
   const w = worker()
-  await w.dispatch('notificationclick', { action: 'allow', notification: { data: { type: 'agent.message', session: 'not-a-terminal', conversation: 'https://evil.test', branch: 'branch', message: 'message' }, close: vi.fn() } })
+  await w.dispatch('push', { data: { json: () => ({ id: 43, type: 'agent.notification', conversation: 'project-main', branch: 'project-branch', hidePreview: true, title: 'Roami', body: 'Hidden background failure', badge: 1 }) } })
+  const [, options] = w.showNotification.mock.calls[0]
+  expect(options.tag).toBe('agent:notification:project-main')
+  expect(options.body).not.toContain('Hidden background failure')
+  await w.dispatch('notificationclick', { notification: { data: options.data, close: vi.fn() } })
+  const [path] = w.openWindow.mock.calls[0]
+  expect(path).toBe('/#/home/notifications/home%2Fproject-main')
+  expect(readAgentPage(path.slice(3))).toMatchObject({ view: 'notifications', origin: 'home/project-main' })
+})
+
+it.each(['agent.message', 'agent.notification'])('rejects arbitrary navigation and terminal actions for %s', async type => {
+  const w = worker()
+  await w.dispatch('notificationclick', { action: 'allow', notification: { data: { type, session: 'not-a-terminal', conversation: 'https://evil.test', branch: 'branch', message: 'message' }, close: vi.fn() } })
   expect(w.fetch).not.toHaveBeenCalled()
   expect(w.openWindow).toHaveBeenCalledWith('/#/home')
 })

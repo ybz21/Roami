@@ -3,7 +3,9 @@ import json
 
 import pytest
 
+from roami_agent.conversation.project_identity import home_exclusions
 from roami_agent.conversation.transcript import Conversations
+from roami_agent.coordinator.main import swarm_leader
 from roami_agent.dispatch.runner import TaskDispatcher
 from roami_agent.dispatch.swarm_plans import SwarmPlans
 from roami_agent.dispatch.tasks import Tasks
@@ -12,8 +14,6 @@ from roami_agent.storage.artifact_store import ArtifactStore
 from roami_agent.storage.database import event, row, rows
 from roami_agent.storage.swarm_repository import dependency_ready
 from roami_agent.storage.transcript_repository import message
-from roami_okr.identity import home_exclusions
-from roami_okr.main import swarm_leader
 from roami_okr.swarm_memory import ProjectSwarmMemory
 
 
@@ -31,8 +31,11 @@ async def collaboration(store):
     )
 
     class Intake:
-        async def submit(self, owner, cid, key, text):
-            return {"kind": "message", **await conversations.accept(owner, cid, key, text)}
+        async def submit(self, owner, cid, key, text, *, commit_message=None):
+            return {
+                "kind": "message",
+                **await conversations.accept(owner, cid, key, text, commit_message=commit_message),
+            }
 
     swarms.chat = Intake()
     created = await swarms.create(
@@ -74,7 +77,7 @@ async def test_creation_reuses_main_and_never_spawns_a_commander(collaboration):
     )
     assert len(await swarms.conversations.list("alice")) == 1
     value = await swarms.snapshot("alice", created["id"])
-    assert value["mainConversationId"] == (await swarms.conversations.main("alice"))["id"]
+    assert value["mainConversationId"] != (await swarms.conversations.main("alice"))["id"]
     assert value["state"] == "planning" and value["posts"][0]["text"] == "Build and verify outputs"
     with pytest.raises(DomainError, match="REQUEST_KEY_CONFLICT"):
         await swarms.create(
@@ -341,6 +344,21 @@ async def test_group_chat_dedup_and_main_reply(collaboration, store):
     assert len(view["posts"]) == 2 and view["mainMessages"][0]["text"] == "Included phone checks"
     with pytest.raises(DomainError, match="REQUEST_KEY_CONFLICT"):
         await swarms.send("alice", created["id"], {**payload, "text": "Changed"})
+
+
+async def test_group_posts_page_backwards_without_changing_snapshot_shape(collaboration):
+    swarms, created = collaboration
+    for index in range(3):
+        await swarms.send(
+            "alice", created["id"], {"commandKey": f"message-{index}", "text": f"Message {index}"}
+        )
+    latest = await swarms.posts("alice", created["id"], limit=2)
+    assert [post["text"] for post in latest["posts"]] == ["Message 1", "Message 2"]
+    assert latest["hasMore"] is True and latest["oldestId"] == latest["posts"][0]["id"]
+    older = await swarms.posts("alice", created["id"], before=latest["oldestId"], limit=2)
+    assert [post["text"] for post in older["posts"]] == ["Build and verify outputs", "Message 0"]
+    assert older["hasMore"] is False
+    assert all("kind" in post and "deliveryState" in post for post in older["posts"])
 
 
 async def test_group_post_exposes_only_its_bound_main_turn(collaboration, store):
@@ -1043,7 +1061,7 @@ async def test_memory_tools_are_bound_to_main_or_own_member(collaboration):
 
     register_swarm_tools(Registry(), swarms)
     args = {"swarmId": created["id"]}
-    own = {"owner": "alice", "conversation": created["mainConversationId"]}
+    own = {"owner": "alice", "conversation": created["mainConversationId"], "turnId": "main-turn"}
     memory = await tools["swarm_memory_read"].handler(args, own)
     with pytest.raises(DomainError, match="SWARM_MAIN_REQUIRED"):
         await tools["swarm_memory_write"].handler(
@@ -1513,3 +1531,220 @@ async def test_directed_chat_belongs_to_member_task_and_rejects_nonexistent_reci
             {**payload, "commandKey": "invalid", "workId": "another-team-work"},
         )
     assert len((await swarms.snapshot("alice", created["id"]))["posts"]) == before
+
+
+async def test_create_rolls_back_team_and_kickoff_together(collaboration, monkeypatch):
+    swarms, _ = collaboration
+    spec = {"name": "Atomic", "goal": "Record independent evidence", "commandKey": "atomic-create"}
+    accept = swarms.conversations.accept_in_transaction
+
+    def fail_after_accept(*args, **kwargs):
+        accept(*args, **kwargs)
+        raise RuntimeError("kickoff failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(swarms.conversations, "accept_in_transaction", fail_after_accept)
+        with pytest.raises(RuntimeError, match="kickoff failure"):
+            await swarms.create("alice", spec)
+
+    def counts(db):
+        return (
+            db.execute("SELECT COUNT(*) FROM swarm_groups WHERE name='Atomic'").fetchone()[0],
+            db.execute(
+                "SELECT COUNT(*) FROM requests WHERE request_key LIKE 'swarm.start:%'"
+            ).fetchone()[0],
+            db.execute(
+                "SELECT COUNT(*) FROM swarm_commands WHERE command_key='atomic-create'"
+            ).fetchone()[0],
+        )
+
+    assert await swarms.db.call(counts) == (0, 1, 0)
+    first, second = await asyncio.gather(swarms.create("alice", spec), swarms.create("alice", spec))
+    assert first == second
+    assert await swarms.db.call(counts) == (1, 2, 1)
+
+
+@pytest.mark.parametrize("member", [False, True])
+async def test_send_and_delivery_receipt_roll_back_and_retry_once(
+    collaboration, monkeypatch, member
+):
+    swarms, created = collaboration
+    spec = {"commandKey": "atomic-send", "text": "Check the newest result"}
+    if member:
+        await plan(swarms, created, [item("writer", executor="native")])
+        await advance(swarms, created)
+        work = (await swarms.snapshot("alice", created["id"]))["work"][0]
+        spec.update(workId=work["id"], taskRevision=1)
+
+    from roami_agent.dispatch import swarm_plans
+
+    changed = swarm_plans.changed
+
+    def fail_delivery(db, team, kind="swarm.changed"):
+        if kind == "swarm.message_delivered":
+            raise RuntimeError("delivery failure")
+        changed(db, team, kind)
+
+    def facts(db):
+        return (
+            db.execute("SELECT COUNT(*) FROM swarm_posts WHERE text=?", (spec["text"],)).fetchone()[
+                0
+            ],
+            db.execute(
+                "SELECT COUNT(*) FROM messages WHERE json_extract(content_json,'$.text')=?",
+                (spec["text"],),
+            ).fetchone()[0],
+        )
+
+    with monkeypatch.context() as patch:
+        patch.setattr(swarm_plans, "changed", fail_delivery)
+        with pytest.raises(RuntimeError, match="delivery failure"):
+            await swarms.send("alice", created["id"], spec)
+    assert await swarms.db.call(facts) == (0, 0)
+    results = await asyncio.gather(*(swarms.send("alice", created["id"], spec) for _ in range(2)))
+    assert results[0] == results[1]
+    assert await swarms.db.call(facts) == (1, 1)
+
+
+async def test_advance_rechecks_dependencies_at_task_commit(collaboration, monkeypatch):
+    swarms, created = collaboration
+    await plan(
+        swarms, created, [item("build"), item("release", executor="native", integration=True)]
+    )
+    await advance(swarms, created)
+    build, _ = (await swarms.snapshot("alice", created["id"]))["work"]
+
+    def succeed(db):
+        db.execute("UPDATE tasks SET state='succeeded' WHERE id=?", (build["task_id"],))
+        db.execute(
+            "UPDATE task_attempts SET state='succeeded',result_json=? WHERE id=?",
+            (json.dumps({"summary": "First build verified"}), build["attempt"]["runId"]),
+        )
+
+    await swarms.db.call(succeed, write=True)
+    memory_read = swarms.memory_read
+
+    async def revise_upstream(*args, **kwargs):
+        await swarms.db.call(
+            lambda db: db.execute("UPDATE tasks SET revision=2 WHERE id=?", (build["task_id"],)),
+            write=True,
+        )
+        return await memory_read(*args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(swarms, "memory_read", revise_upstream)
+        await advance(swarms, created)
+    release = (await swarms.snapshot("alice", created["id"]))["work"][1]
+    assert release["task_id"] is None
+    assert (
+        await swarms.db.call(
+            lambda db: row(
+                db, "SELECT dispatch_error FROM swarm_work_items WHERE id=?", (release["id"],)
+            )
+        )
+    )["dispatch_error"] is None
+    assert len(await swarms.tasks.list("alice")) == 1
+
+
+async def test_stop_is_atomic_when_cancelling_a_later_task_fails(collaboration, monkeypatch):
+    swarms, created = collaboration
+    await plan(swarms, created, [item("build"), item("verify")])
+    await advance(swarms, created)
+    before = await swarms.snapshot("alice", created["id"])
+    cancel = swarms.tasks.cancel_in_transaction
+
+    def fail_second(db, owner, task_id, **kwargs):
+        if task_id == before["work"][1]["task_id"]:
+            raise RuntimeError("cancel failure")
+        return cancel(db, owner, task_id, **kwargs)
+
+    spec = {"action": "stop", "commandKey": "atomic-stop", "expectedRevision": before["revision"]}
+    with monkeypatch.context() as patch:
+        patch.setattr(swarms.tasks, "cancel_in_transaction", fail_second)
+        with pytest.raises(RuntimeError, match="cancel failure"):
+            await swarms.control("alice", created["id"], spec)
+    after = await swarms.snapshot("alice", created["id"])
+    assert after["revision"] == before["revision"]
+    assert [w["state"] for w in after["work"]] == ["queued", "queued"]
+    await swarms.control("alice", created["id"], spec)
+    after = await swarms.snapshot("alice", created["id"])
+    assert [w["state"] for w in after["work"]] == ["cancelling", "cancelling"]
+
+
+async def test_team_memory_preview_can_reload_older_evidence_by_offset(collaboration):
+    swarms, created = collaboration
+    sid = created["id"]
+    base = await swarms.memory_read("alice", sid)
+    content = "旧证据\n" + "构" * 7996 + "原始验收记录"
+    await swarms.memory_write("alice", sid, {"content": content, "expectedSha256": base["sha256"]})
+    first = await swarms.memory_read("alice", sid, offset=0)
+    second = await swarms.memory_read(
+        "alice",
+        sid,
+        offset=first["nextRead"]["offset"],
+        expected_sha256=first["nextRead"]["expectedSha256"],
+    )
+    assert first["content"] + second["content"] == content
+    assert not second["truncated"]
+    with pytest.raises(DomainError, match="SWARM_MEMORY_REVISION_CHANGED"):
+        await swarms.memory_read("alice", sid, offset=8000, expected_sha256=base["sha256"])
+
+
+async def test_replayed_delivery_does_not_preempt_a_later_main_turn(collaboration):
+    from types import SimpleNamespace
+
+    from roami_agent.conversation.service import ConversationService
+
+    swarms, created = collaboration
+    preempted = []
+    swarms.chat = ConversationService(
+        swarms.db,
+        swarms.conversations,
+        None,
+        swarms.tasks,
+        SimpleNamespace(model="fake"),
+        swarms.wakeup,
+        {},
+        preempt=preempted.append,
+    )
+    payload = {"commandKey": "already-delivered", "text": "Original team message"}
+    sent = await swarms.send("alice", created["id"], payload)
+    next_turn = await swarms.conversations.accept(
+        "alice", created["mainConversationId"], "next", "Later Main work"
+    )
+    await swarms.db.call(
+        lambda db: db.execute(
+            "UPDATE turns SET state='running' WHERE id=?", (next_turn["turnId"],)
+        ),
+        write=True,
+    )
+    assert await swarms.send("alice", created["id"], payload) == sent
+    assert preempted == []
+
+
+async def test_team_slash_stop_interrupts_main_without_creating_a_message(collaboration):
+    from types import SimpleNamespace
+
+    from roami_agent.conversation.service import ConversationService
+
+    swarms, created = collaboration
+    swarms.chat = ConversationService(
+        swarms.db,
+        swarms.conversations,
+        None,
+        swarms.tasks,
+        SimpleNamespace(model="fake"),
+        swarms.wakeup,
+        {},
+    )
+    before = await swarms.snapshot("alice", created["id"])
+    payload = {"commandKey": "stop-main", "text": "/stop"}
+    sent = await swarms.send("alice", created["id"], payload)
+    assert sent["kind"] == "interrupt" and sent["turnId"]
+    assert await swarms.send("alice", created["id"], payload) == sent
+    after = await swarms.snapshot("alice", created["id"])
+    assert [p["id"] for p in after["posts"]] == [p["id"] for p in before["posts"]]
+    task_turn = await swarms.db.call(
+        lambda db: row(db, "SELECT state FROM turns WHERE id=?", (sent["turnId"],))
+    )
+    assert task_turn["state"] == "interrupted"

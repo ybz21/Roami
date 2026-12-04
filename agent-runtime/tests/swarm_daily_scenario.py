@@ -11,10 +11,10 @@ from zoneinfo import ZoneInfo
 import uvicorn
 from test_runtime import ConversationModel, until
 
-from roami_agent.app import Runtime, create_app
+from roami_agent.coordinator.main import open_main
 from roami_agent.dispatch.swarm_delegations import SwarmDelegations
 from roami_agent.storage.database import Database, row
-from roami_okr.main import open_main
+from roami_okr.runtime import Runtime, create_app
 
 
 async def run(binary, home, data, socket):
@@ -104,20 +104,22 @@ async def run(binary, home, data, socket):
         args = [
             binary,
             "swarm",
-            "daily",
+            "wake",
             team["id"],
             "--delegation",
             goal["delegationId"],
-            "--project",
-            "daily-project",
-            "--main-conversation",
-            main["id"],
-            "--timezone",
-            "Asia/Shanghai",
-            "--date",
-            datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat(),
-            "--slot",
+            "--key",
             "morning",
+            "--context",
+            json.dumps(
+                {
+                    "projectId": "daily-project",
+                    "conversationId": main["id"],
+                    "timezone": "Asia/Shanghai",
+                    "date": datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat(),
+                    "slot": "morning",
+                }
+            ),
             "--json",
         ]
         env = {**os.environ, "ROAMI_HOME": home, "ROAMI_DATA": data}
@@ -166,7 +168,7 @@ async def run(binary, home, data, socket):
         prepared = await skill(dry_run=True)
         assert prepared["state"] == "prepared" and prepared["delivered"] is False
         assert not await store.call(
-            lambda db: row(db, "SELECT id FROM jobs WHERE kind='swarm.goal.daily'")
+            lambda db: row(db, "SELECT id FROM jobs WHERE kind='swarm.goal.wake'")
         )
         first = await skill()
         assert first["state"] == "accepted" and first["jobId"]
@@ -216,7 +218,7 @@ async def run(binary, home, data, socket):
         )
         proof = json.loads(manifest["parts_json"])["coordinationEvidence"]
         assert (
-            proof["dailySlot"] == first["dailySlot"]
+            proof["scheduleTrigger"] == first["dailySlot"]
             and proof["sourceMessageId"] == accepted["messageId"]
         )
         print("daily original Main through real Go CLI and Python Unix HTTP passed")

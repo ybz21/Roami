@@ -2,9 +2,9 @@ import pytest
 from test_main_file_image_inputs import main_read as main_read_fixture
 from test_publication_text_evidence import text_fixture
 
-from roami_agent.dispatch.publication_prompt_review import PublicationPromptReview
 from roami_agent.protocol.errors import DomainError
 from roami_agent.replies.source_review import SourceReplyReview
+from roami_publication.prompt_review import PublicationPromptReview
 
 main_read = main_read_fixture
 

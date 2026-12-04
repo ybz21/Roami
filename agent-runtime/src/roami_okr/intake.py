@@ -3,8 +3,8 @@
 import json
 
 from roami_agent.conversation.intake import MessageAdmission
+from roami_agent.conversation.project_identity import project_conversation_identity
 from roami_agent.protocol.errors import DomainError
-from roami_okr.identity import project_conversation_identity
 
 MAX_CONTEXT_BYTES = 65536
 CONFIGURATION_KEYS = {

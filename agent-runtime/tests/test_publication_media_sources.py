@@ -4,8 +4,9 @@ from test_publication_media_scope import media_fixture
 from test_swarm_coordination import coordination as coordination_fixture
 from test_swarm_delegations import delegated_team as delegated_team_fixture
 
-from roami_agent.dispatch.publication_media import PublicationMedia
 from roami_agent.protocol.errors import DomainError
+from roami_publication.media import PublicationMedia, with_source_evidence
+from roami_publication.publication_media_sources import retained_media_source
 
 coordination = coordination_fixture
 delegated_team = delegated_team_fixture
@@ -24,7 +25,7 @@ async def test_retained_contact_sheets_are_real_owned_artifacts_not_author_claim
         assert reference["metadata"]["kind"] == "publication_media"
     await runtime.artifacts.delete("alice", media["id"])
     for ref in [value["report"], *value["images"]]:
-        with pytest.raises(DomainError, match="PUBLICATION_MEDIA_SOURCE_UNAVAILABLE"):
+        with pytest.raises(DomainError, match="ARTIFACT_SOURCE_UNAVAILABLE"):
             await runtime.artifacts.read("alice", ref["id"])
 
 
@@ -43,7 +44,8 @@ async def derived_fixture(fixture):
         b"Derived final-track transcript",
         name="transcript.txt",
         mime_type="text/plain",
-        metadata=metadata,
+        metadata=with_source_evidence(metadata),
+        validate_source=retained_media_source,
     )
     return runtime, media, derived, metadata
 
@@ -57,7 +59,8 @@ async def test_derived_source_is_required_before_registration(coordination):
             b"Invalid derived result",
             name="bad.txt",
             mime_type="text/plain",
-            metadata=metadata,
+            metadata=with_source_evidence(metadata),
+            validate_source=retained_media_source,
         )
 
 
@@ -86,7 +89,7 @@ async def test_normal_artifact_reads_cannot_bypass_removed_media_source(
     args = (
         ("alice", derived["id"], 0, 100) if operation == "read_page" else ("alice", derived["id"])
     )
-    with pytest.raises(DomainError, match="PUBLICATION_MEDIA_SOURCE_UNAVAILABLE"):
+    with pytest.raises(DomainError, match="ARTIFACT_SOURCE_UNAVAILABLE"):
         await invoke(*args)
 
 
@@ -103,5 +106,5 @@ async def test_removal_during_disk_io_discards_the_loaded_transcript(coordinatio
         return value
 
     monkeypatch.setattr(runtime.artifacts, "_io", removing_io)
-    with pytest.raises(DomainError, match="PUBLICATION_MEDIA_SOURCE_UNAVAILABLE"):
+    with pytest.raises(DomainError, match="ARTIFACT_SOURCE_UNAVAILABLE"):
         await runtime.artifacts.read("alice", derived["id"])

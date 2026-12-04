@@ -3,7 +3,8 @@ import { configurationOf, type Configuration, type Workspace } from './okr-works
 
 export const okrContextMarker = '\n\n<roami-okr-context>\n'
 export function displayOkrMessage(text: string, content?: AgentMessage['content']) {
-  if (content?.okrContext?.version === 1) return text
+  const context = content?.okrContext as { version?: number } | undefined
+  if (context?.version === 1) return text
   const start = text.indexOf(okrContextMarker)
   if (start < 0 || !text.endsWith('\n</roami-okr-context>')) return text
   const tail = text.slice(start + okrContextMarker.length)

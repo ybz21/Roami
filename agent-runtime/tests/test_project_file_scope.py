@@ -29,7 +29,7 @@ async def projects(project_runtime, tmp_path, monkeypatch):
         project = argv[2]
         return {"data": {"key": project, "name": project, "dir": str(roots[project])}}
 
-    monkeypatch.setattr(runtime.tools.admission.__self__.targets, "_query", query)
+    monkeypatch.setattr(runtime.targets, "_query", query)
     return runtime, roots, bindings
 
 
@@ -105,7 +105,7 @@ async def test_scope_changed_during_read_withholds_old_bytes(projects, change):
         elif change == "unbind":
             await runtime.db.call(
                 lambda db: db.execute(
-                    "DELETE FROM project_okr_conversations WHERE conversation_id=?",
+                    "DELETE FROM project_conversations WHERE conversation_id=?",
                     (binding["conversation"],),
                 ),
                 write=True,
@@ -113,7 +113,7 @@ async def test_scope_changed_during_read_withholds_old_bytes(projects, change):
         else:
             await runtime.db.call(
                 lambda db: db.execute(
-                    "UPDATE project_okr_conversations SET project_id='b' WHERE conversation_id=?",
+                    "UPDATE project_conversations SET project_id='b' WHERE conversation_id=?",
                     (binding["conversation"],),
                 ),
                 write=True,
@@ -137,7 +137,7 @@ async def test_binding_change_during_project_lookup_rejected_before_read(project
     async def query(*argv):
         await runtime.db.call(
             lambda db: db.execute(
-                "UPDATE project_okr_conversations SET project_id='b' WHERE conversation_id=?",
+                "UPDATE project_conversations SET project_id='b' WHERE conversation_id=?",
                 (bindings["a"]["conversation"],),
             ),
             write=True,
@@ -145,7 +145,7 @@ async def test_binding_change_during_project_lookup_rejected_before_read(project
         return {"data": {"key": "a", "name": "a", "dir": str(roots["a"])}}
 
     runtime.tools.registry["file_read"] = replace(original, handler=read)
-    monkeypatch.setattr(runtime.tools.admission.__self__.targets, "_query", query)
+    monkeypatch.setattr(runtime.targets, "_query", query)
     with pytest.raises(DomainError, match="PROJECT_FILE_SCOPE_CHANGED"):
         await invoke(runtime, bindings["a"], path="AGENTS.md")
     assert reads == []

@@ -169,7 +169,7 @@ func (s *Store) Dashboard(projectID string) (*DashboardBundle, *Workspace, error
 	if s.projects == nil {
 		return nil, nil, ErrInvalid
 	}
-	root, err := s.openBundle(projectID, false)
+	root, err := s.openBundle(projectID)
 	if os.IsNotExist(err) {
 		return nil, nil, ErrNotFound
 	}

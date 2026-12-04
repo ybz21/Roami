@@ -1,12 +1,14 @@
 package projects
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -232,14 +234,30 @@ func TestProjectOKRAPIBindsManagedSwarmByStableID(t *testing.T) {
 			if _, err := a.Meta.Exec(`INSERT INTO swarms(id,name,goal,status,created,dir,supervisor) VALUES('legacy','legacy-group','test','running','','','')`); err != nil {
 				t.Fatal(err)
 			}
-			bin := filepath.Join(t.TempDir(), "directory-cli")
 			directory := strings.NewReplacer("OWN", `{"kind":"project","projectId":"`+projectID+`"}`,
 				"FOREIGN", `{"kind":"project","projectId":"other-project"}`).Replace(tc.directory)
-			script := "#!/bin/sh\n[ \"$*\" = 'swarm ls --json' ] || exit 1\ncat <<'JSON'\n" + directory + "\nJSON\n"
-			if err := os.WriteFile(bin, []byte(script), 0700); err != nil {
+			var listing struct{ Data []json.RawMessage }
+			if err := json.Unmarshal([]byte(directory), &listing); err != nil {
 				t.Fatal(err)
 			}
-			a.CLI = apitest.Command{Bin: bin}
+			a.CLI = okrCommand(func(_ context.Context, args ...string) (string, error) {
+				if slices.Equal(args, []string{"swarm", "ls", "--json"}) && tc.key != id {
+					return directory, nil
+				}
+				if !slices.Equal(args, []string{"swarm", "status", id, "--json"}) {
+					t.Fatalf("unexpected team query: %v", args)
+				}
+				for _, entry := range listing.Data {
+					var identity struct{ ID string }
+					if err := json.Unmarshal(entry, &identity); err != nil {
+						t.Fatal(err)
+					}
+					if identity.ID == id {
+						return `{"data":` + string(entry) + `}`, nil
+					}
+				}
+				return `{"data":null}`, nil
+			})
 			body := strings.Replace(projectOKRConfigJSON(), `"swarm":""`, `"swarm":"`+tc.key+`"`, 1)
 			response := projectOKRRequest(t, router, "PUT", "/projects/"+projectID+"/okr", body, tc.status)
 			if tc.status == 200 && decodeProjectOKR(t, response).Swarm != id {
@@ -253,18 +271,68 @@ func TestProjectOKRAPIBindsManagedSwarmByStableID(t *testing.T) {
 }
 
 func TestProjectOKRSwarmSyncChecksScopeWithoutBoundMembers(t *testing.T) {
-	_, router, id, config, _, file := roleBindingFixture(t)
+	_, router, id, config, snapshot, file := roleBindingFixture(t)
 	config.Team = nil
 	endpoint := "/projects/" + id + "/okr"
+	writeBindingSnapshot(t, file, snapshot)
 	projectOKRRequest(t, router, "PUT", endpoint, bindingConfigBody(t, config), 200)
-	directory := strings.TrimSuffix(file, ".status") + ".ls"
-	if err := os.WriteFile(directory, []byte(`{"data":[{"id":"`+bindingSwarm+`","target":{"kind":"project","projectId":"other-project"}}]}`), 0600); err != nil {
-		t.Fatal(err)
-	}
+	snapshot["target"] = map[string]any{"kind": "project", "projectId": "other-project"}
+	writeBindingSnapshot(t, file, snapshot)
 	projectOKRRequest(t, router, "POST", endpoint+"/sync", `{"revision":1}`, 400)
 	current := decodeProjectOKR(t, projectOKRRequest(t, router, "GET", endpoint, "", 200))
 	if current.Revision != 1 || current.Swarm != bindingSwarm {
 		t.Fatal(current)
+	}
+}
+
+func TestProjectOKRCollectorAllowsMissingProjects(t *testing.T) {
+	a, _, _ := projectOKRFixture(t)
+	a.Projects = nil
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	cancel()
+	a.ProjectOKRCollector(ctx)
+	if OpenProjectOKR(t.TempDir(), nil) != nil {
+		t.Fatal("opened an OKR store without a project registry")
+	}
+}
+
+func TestProjectOKRMemoryChecksRevisionAndUnicode(t *testing.T) {
+	_, router, id := projectOKRFixture(t)
+	endpoint := "/projects/" + id + "/okr"
+	w := decodeProjectOKR(t, projectOKRRequest(t, router, "PUT", endpoint, projectOKRConfigJSON(), 200))
+	sha := w.ProjectFiles.TeamMemorySha256
+	body := func(extra string) string {
+		return `{"expectedSha256":"` + sha + `",` + extra + `}`
+	}
+	for _, entry := range []string{
+		`"revision":0,"content":"Replaced"`,
+		`"revision":0,"mode":"append","content":"Appended"`,
+		`"revision":0,"mode":"append","operationKey":"once","content":"Appended"`,
+		`"revision":0,"mode":"edit","operationKey":"edit","edits":[{"oldText":"old","newText":"new"}]`,
+	} {
+		projectOKRRequest(t, router, "PUT", endpoint+"/memory", body(entry), 409)
+	}
+	for _, entry := range []string{
+		`"revision":-1,"content":"Text"`,
+		`"revision":1,"content":"\ud800"`,
+		`"revision":1,"mode":"append","operationKey":"once","content":"\udc00"`,
+		`"revision":1,"mode":"edit","operationKey":"edit","edits":[{"oldText":"\ud800","newText":"new"}]`,
+		`"revision":1,"content":"` + string([]byte{0xff}) + `"`,
+	} {
+		projectOKRRequest(t, router, "PUT", endpoint+"/memory", body(entry), 400)
+	}
+	appendBody := body(`"revision":1,"mode":"append","operationKey":"once","content":"\ud83d\ude00"`)
+	w = decodeProjectOKR(t, projectOKRRequest(t, router, "PUT", endpoint+"/memory", appendBody, 200))
+	if w.ProjectFiles.TeamMemory != "\U0001f600" || w.ProjectFiles.OperationReceipt == nil {
+		t.Fatal(w.ProjectFiles)
+	}
+	config := w.Config
+	config.Objective = "Updated objective"
+	projectOKRRequest(t, router, "PUT", endpoint, bindingConfigBody(t, config), 200)
+	replay := decodeProjectOKR(t, projectOKRRequest(t, router, "PUT", endpoint+"/memory", appendBody, 200))
+	if replay.ProjectFiles.TeamMemory != w.ProjectFiles.TeamMemory || *replay.ProjectFiles.OperationReceipt != *w.ProjectFiles.OperationReceipt {
+		t.Fatal(replay.ProjectFiles)
 	}
 }
 

@@ -9,8 +9,8 @@ import pytest
 from PIL import Image
 
 from roami_agent.protocol.errors import DomainError
-from roami_agent.publication.media_decode import MediaDecoder, streams
-from roami_agent.publication.media_inspection import final_audio_duration
+from roami_publication.media_decode import MediaDecoder, streams
+from roami_publication.media_inspection import final_audio_duration
 
 
 def probe(duration=2, kinds=("video", "audio")):

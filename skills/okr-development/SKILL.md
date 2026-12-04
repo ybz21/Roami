@@ -65,6 +65,7 @@ claim a template, script, HTML page or scheduled proposal has executed merely
 because its files exist.
 
 Read [the bundle contract](references/bundle.md) when preparing configuration.
+For existing workspaces, read [project operations](references/project-operations.md).
 For creation or a new layout, read [templates](references/templates.md) and choose
 the complete `assets/` first, then combine the needed parts.
 Read [the file-by-file authoring guide](references/authoring.md); edit existing

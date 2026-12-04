@@ -87,8 +87,8 @@ func (m *menu) mainMenu() {
 	fmt.Printf("  %s\n", ui.Bold("会话"))
 	fmt.Printf("    %s) 列出会话          %s) 新建会话\n", c("1"), c("2"))
 	fmt.Printf("    %s) 附加会话          %s) 关闭会话\n\n", c("3"), c("4"))
-	fmt.Printf("  %s %s\n", ui.Bold("蜂群编排"), p.Magenta+"(swarm)"+p.Reset)
-	fmt.Printf("    %s) 蜂群编排 ▸        %s) 状态总览\n\n", c("5"), c("6"))
+	fmt.Printf("  %s %s\n", ui.Bold("团队编排"), p.Magenta+"(swarm)"+p.Reset)
+	fmt.Printf("    %s) 团队编排 ▸        %s) 状态总览\n\n", c("5"), c("6"))
 	fmt.Printf("  %s\n", ui.Bold("其他"))
 	fmt.Printf("    %s) 发送命令          %s) 帮助\n\n", c("s"), c("h"))
 }
@@ -101,7 +101,7 @@ func (m *menu) pause() {
 	_, _ = ui.ReadLine("\n  按回车继续...")
 }
 
-// runningLabel 吃的可能是展示名（蜂群成员的 `<群>-<成员>`），先解析成会话名。
+// runningLabel 吃的可能是展示名（团队成员的 `<群>-<成员>`），先解析成会话名。
 func (m *menu) runningLabel(sess string) string {
 	if m.rt.HasSession(m.rt.ResolveAlive(sess)) {
 		return " " + ui.P().Yellow + "运行中" + ui.P().Reset

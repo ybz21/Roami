@@ -1,3 +1,4 @@
+import json
 import runpy
 import subprocess
 from datetime import datetime
@@ -38,7 +39,7 @@ class Host:
                 "activeBranchId": "branch",
                 **self.identity,
             }
-        assert args[:3] == ["swarm", "daily", "original-swarm"]
+        assert args[:3] == ["swarm", "wake", "original-swarm"]
         if isinstance(self.final, Exception):
             raise self.final
         return self.final or {
@@ -78,9 +79,9 @@ def test_skill_uses_original_goal_host_command_without_user_text_or_new_session(
     assert result["state"] == ("prepared" if dry_run else "accepted")
     assert result["delivered"] is not dry_run
     command = host.calls[-1]
-    assert command[command.index("--date") + 1] == "2026-11-08"
+    assert json.loads(command[command.index("--context") + 1])["date"] == "2026-11-08"
     assert command[command.index("--delegation") + 1] == "original-goal"
-    assert not any(word in command for word in ["wake", "send", "new", "--file", "--prompt"])
+    assert not any(word in command for word in ["send", "new", "--file", "--prompt"])
 
 
 def test_old_message_wake_capability_cannot_substitute_for_goal_entry():
@@ -126,7 +127,7 @@ def test_main_lookup_retries_transient_errors_before_one_durable_notification(
     result = invoke(cli)
     assert delays == [1, 3]
     assert len(attempts) == 3
-    notifications = [args for args in host.calls if args[:2] == ["swarm", "daily"]]
+    notifications = [args for args in host.calls if args[:2] == ["swarm", "wake"]]
     assert len(notifications) == (1 if recovers else 0)
     if recovers:
         assert result["state"] == "accepted"
@@ -176,7 +177,7 @@ def test_recovery_keeps_explicit_old_date_instead_of_rolling_to_today():
     result = invoke(host, date="2026-11-07")
     assert result["date"] == "2026-11-07"
     args = host.calls[-1]
-    assert args[args.index("--date") + 1] == "2026-11-07"
+    assert json.loads(args[args.index("--context") + 1])["date"] == "2026-11-07"
 
 
 def test_agent_context_cannot_turn_its_own_output_into_a_daily_trigger(monkeypatch):
@@ -195,7 +196,7 @@ def test_actual_cli_text_refusal_retains_only_its_bounded_code(monkeypatch):
         ),
     )
     with pytest.raises(CommandFailure) as raised:
-        run_cli(["swarm", "daily", "original-swarm"])
+        run_cli(["swarm", "wake", "original-swarm"])
     assert str(raised.value) == "SWARM_DAILY_DATE_EXPIRED"
 
 

@@ -8,15 +8,15 @@ from types import SimpleNamespace
 import pytest
 from fastapi import FastAPI
 
+from roami_agent.conversation.project_identity import home_exclusions
 from roami_agent.conversation.transcript import Conversations
+from roami_agent.coordinator.main import open_main, swarm_leader
 from roami_agent.dispatch.swarm_plans import SwarmPlans
 from roami_agent.dispatch.tasks import Tasks
 from roami_agent.protocol.errors import DomainError
 from roami_agent.server.swarm_routes import mount_swarm_routes
 from roami_agent.storage.database import row
 from roami_agent.storage.swarm_repository import apply_current_work
-from roami_okr.identity import home_exclusions
-from roami_okr.main import open_main, swarm_leader
 
 
 @pytest.fixture
@@ -31,8 +31,11 @@ async def scoped_swarms(store):
     )
 
     class Intake:
-        async def submit(self, owner, cid, key, text):
-            return {"kind": "message", **await conversations.accept(owner, cid, key, text)}
+        async def submit(self, owner, cid, key, text, *, commit_message=None):
+            return {
+                "kind": "message",
+                **await conversations.accept(owner, cid, key, text, commit_message=commit_message),
+            }
 
     swarms.chat = Intake()
     return swarms
@@ -215,7 +218,9 @@ async def test_project_team_cannot_bind_home_or_another_project_main(scoped_swar
     )
     with pytest.raises(
         DomainError,
-        match="PROJECT_OKR_MAIN_CONFLICT" if foreign == "home" else "PROJECT_OKR_TEAM_CONFLICT",
+        match="SWARM_PROJECT_MAIN_REQUIRED"
+        if foreign == "home"
+        else "SWARM_PROJECT_SCOPE_CONFLICT",
     ):
         await swarms.create(
             "alice",
@@ -266,36 +271,24 @@ async def test_members_keep_independent_instances_and_replay_original_registrati
     )
 
 
-async def test_new_message_lost_delivery_receipt_recovers_original_turn(scoped_swarms):
+async def test_legacy_split_delivery_receipt_recovers_original_turn(scoped_swarms):
     swarms = scoped_swarms
     created = await create_project(swarms, "project-a")
-    accepted = []
-
-    class LostReceipt:
-        async def submit(self, owner, cid, key, text):
-            accepted.append(await swarms.conversations.accept(owner, cid, key, text))
-            raise ConnectionError("receipt lost after acceptance")
-
-    swarms.chat = LostReceipt()
     spec = {"commandKey": "retry-message", "text": "Read original evidence"}
-    with pytest.raises(ConnectionError):
-        await swarms.send("alice", created["id"], spec)
+    await swarms.post("alice", created["id"], spec)
     stored = await swarms.db.call(
         lambda db: row(
             db, "SELECT delivery_key,delivery_json FROM swarm_posts WHERE text=?", (spec["text"],)
         )
     )
     assert stored["delivery_key"] and stored["delivery_json"] is None
+    accepted = await swarms.conversations.accept(
+        "alice", created["mainConversationId"], stored["delivery_key"], spec["text"]
+    )
     recovered = SwarmPlans(swarms.db, swarms.tasks, swarms.conversations, asyncio.Event())
-
-    class Retry:
-        async def submit(self, owner, cid, key, text):
-            assert key == stored["delivery_key"]
-            return {"kind": "message", **await swarms.conversations.accept(owner, cid, key, text)}
-
-    recovered.chat = Retry()
+    recovered.chat = swarms.chat
     receipt = await recovered.send("alice", created["id"], spec)
-    assert receipt["turnId"] == accepted[0]["turnId"] and receipt["reused"] is True
+    assert receipt["turnId"] == accepted["turnId"] and receipt["reused"] is True
     assert await recovered.send("alice", created["id"], spec) == receipt
     assert (
         await swarms.db.call(
@@ -320,9 +313,9 @@ async def test_same_scope_name_stays_unique_and_scope_cannot_be_retargeted(scope
             "UPDATE swarm_groups SET target_json=? WHERE id=?",
             ('{"kind":"project","projectId":"project-b"}', created["id"]),
         ),
-        ("UPDATE swarm_groups SET scope_project_id=NULL WHERE id=?", (created["id"],)),
+        ("UPDATE swarm_groups SET scope_kind=NULL,scope_id=NULL WHERE id=?", (created["id"],)),
     ]:
-        with pytest.raises(sqlite3.IntegrityError, match="SWARM_PROJECT_SCOPE_CONFLICT"):
+        with pytest.raises(sqlite3.IntegrityError, match="SWARM_SCOPE_CONFLICT"):
             await swarms.db.call(
                 lambda db, sql=sql, params=params: db.execute(sql, params), write=True
             )
@@ -338,7 +331,7 @@ async def test_unbound_legacy_project_waits_for_trusted_main_restore(scoped_swar
     def legacy(db):
         main = Conversations._new(db, "alice", "Original legacy Main")
         db.execute(
-            "INSERT INTO project_okr_conversations VALUES(?,?,?)",
+            "INSERT INTO project_conversations VALUES(?,?,?)",
             (main["id"], "alice", "legacy-project"),
         )
         db.execute(
@@ -402,12 +395,12 @@ async def test_ambiguous_legacy_mains_are_not_resolved_by_latest_message(scoped_
         for title in ["Original", "Newer unrelated history"]:
             main = Conversations._new(db, "alice", title)
             db.execute(
-                "INSERT INTO project_okr_conversations VALUES(?,?,?)",
+                "INSERT INTO project_conversations VALUES(?,?,?)",
                 (main["id"], "alice", "ambiguous"),
             )
 
     await swarms.db.call(legacy, write=True)
-    with pytest.raises(DomainError, match="PROJECT_OKR_MAIN_CONFLICT"):
+    with pytest.raises(DomainError, match="PROJECT_MAIN_CONFLICT"):
         await open_main(swarms.conversations, "alice", "ambiguous")
     assert (
         await swarms.db.call(
@@ -417,7 +410,7 @@ async def test_ambiguous_legacy_mains_are_not_resolved_by_latest_message(scoped_
     )
     assert (
         await swarms.db.call(
-            lambda db: db.execute("SELECT count(*) FROM project_okr_mains").fetchone()[0]
+            lambda db: db.execute("SELECT count(*) FROM project_mains").fetchone()[0]
         )
         == 0
     )
