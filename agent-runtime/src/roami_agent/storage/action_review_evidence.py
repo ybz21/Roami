@@ -37,6 +37,15 @@ def _native_result(db, context, receipt, included):
     )
 
 
+def _model_result(receipt, included):
+    body = json.loads(receipt["body"])
+    text = body.get("text")
+    return (
+        isinstance(text, str)
+        and included.get(receipt["result_id"]) == hashlib.sha256(text.encode()).hexdigest()
+    )
+
+
 def review_evidence(db, context, artifacts, native_input):
     manifest = row(
         db,
@@ -47,7 +56,7 @@ def review_evidence(db, context, artifacts, native_input):
     )
     parts = json.loads(manifest["parts_json"]) if manifest else {}
     images = parts.get("imageEvidence", [])
-    source_messages = set(parts.get("sourceMessageIds", []))
+    model_inputs = parts.get("artifactReadInputs", {})
     included = (
         {
             item["toolCallId"]: item["responseSha256"]
@@ -84,7 +93,7 @@ def review_evidence(db, context, artifacts, native_input):
                     if (
                         _native_result(db, context, item, included)
                         if native_input
-                        else item["result_id"] in source_messages
+                        else _model_result(item, model_inputs)
                     )
                 )
                 cursor = page[-1]["sequence"]

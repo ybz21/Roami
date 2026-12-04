@@ -75,11 +75,21 @@ author's run. The project's delivery manual should include the generator.
 
 Main selects body, title, tags, images, video, audio or subtitles by path
 relative to that manifest's directory and keeps one stable businessKey per
-planned publication. The host snapshots exact bytes from the original run's
-workspace; later edits and retry calls do not replace an existing frozen snapshot.
+planned publication. When only the manifest was retained, use
+`swarm_action_approval` with `operation="retain"`. Pass the intent, original
+`authorTaskId`, `authorRevision`, `authorRunId`, `manifestArtifactId`,
+`manifestSha256` and the selected `paths`, including evidence paths required by
+the project Skill. The host checks those files against the manifest and returns
+the retained `files` entries for `operation="version"`. An unchanged retry
+returns the same artifact IDs. If bytes changed before retention, have the
+original member deliver a corrected manifest and matching files.
 
 Read every returned text artifact completely and read the exact image files so
-the real Main model receives their pixels. Then review the returned versionId.
+the real Main model receives their pixels. With the built-in Main, include at
+most six distinct images across selected content and linked evidence in one
+version. The project Skill decides how to package its evidence within that
+limit. Then review the returned versionId. Use `read` with the business key and
+`versionId` to recover that version's manifest and content hash.
 The host records the independent decision against that immutable version. An
 approved review still does not mean a publisher/account is connected or a post
 is public. Video/audio approval requires a supported linked-media review path;
@@ -122,6 +132,10 @@ do not substitute a new tool-call ID or changed version hash to evade deduplicat
 Verify the actual platform receipt, account, text and media. Uploaded, submitted,
 unknown and public are different states. Unknown results require reconciliation
 of the original attempt before retry, rather than another post with a new key.
+If `swarm_action_approval` returns `reconciliation_required`, use the original
+team and draft, release, attempt or platform receipts returned by `read` to
+reconcile the outcome. `verify` reports `valid=false` for those historical
+records. Keep the original business key while reconciling.
 
 Classify verification failures from the actual error and current original attempt.
 A still-running member, an already accepted task or incomplete retained-artifact

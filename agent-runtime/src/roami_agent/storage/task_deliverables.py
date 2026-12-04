@@ -152,6 +152,42 @@ def output_digest(path):
         return hashlib.file_digest(file, "sha256").hexdigest()
 
 
+def same_output_source(metadata, run_id, root, canonical):
+    return (
+        metadata.get("runId") == run_id
+        and isinstance(metadata.get("sourcePath"), str)
+        and isinstance(root, str)
+        and (metadata.get("sourceFile") or str(output_path(root, metadata["sourcePath"])))
+        == canonical
+    )
+
+
+def output_removed(db, owner, task_id, run_id, root, canonical):
+    removed = rows(
+        db,
+        "SELECT a.metadata_json,s.relative_path,p.metadata_json AS manifest_metadata FROM artifacts a "
+        "LEFT JOIN artifact_source_files s ON s.artifact_id=a.id "
+        "LEFT JOIN artifacts p ON p.id=s.manifest_artifact_id AND p.owner_id=a.owner_id "
+        "AND p.task_id=a.task_id WHERE a.owner_id=? AND a.task_id=? AND a.deleted_ms IS NOT NULL "
+        "AND json_extract(a.metadata_json,'$.runId')=?",
+        (owner, task_id, run_id),
+    )
+    for item in removed:
+        if same_output_source(json.loads(item["metadata_json"]), run_id, root, canonical):
+            return True
+        if item["manifest_metadata"] and isinstance(root, str):
+            manifest = json.loads(item["manifest_metadata"])
+            path = manifest.get("sourceFile")
+            if not path and isinstance(manifest.get("sourcePath"), str):
+                path = str(output_path(root, manifest["sourcePath"]))
+            if (
+                isinstance(path, str)
+                and str(Path(path).parent / item["relative_path"]) == canonical
+            ):
+                return True
+    return False
+
+
 class TaskDeliverables:
     def __init__(self, artifacts):
         self.artifacts = artifacts
@@ -329,33 +365,35 @@ class TaskDeliverables:
                 if update:
                     metadata["sourceUpdate"] = update
 
-                def same_source(metadata, run_id=attempt["id"], root=root, canonical=canonical):
-                    return (
-                        metadata.get("runId") == run_id
-                        and isinstance(metadata.get("sourcePath"), str)
-                        and isinstance(root, str)
-                        and (
-                            metadata.get("sourceFile")
-                            or str(output_path(root, metadata["sourcePath"]))
-                        )
-                        == canonical
+                candidates = (
+                    artifact
+                    for artifact in stored
+                    if same_output_source(
+                        artifact.get("metadata", {}), attempt["id"], root, canonical
                     )
-
-                existing = next(
-                    (
-                        a
-                        for a in stored
-                        if same_source(a.get("metadata", {}))
-                        and not (
-                            a.get("metadata", {}).get("provisional") and attempt.get("finishedMs")
-                        )
-                        and (not update or a["sha256"] == update["sha256"])
-                    ),
-                    None,
+                    and not (
+                        artifact.get("metadata", {}).get("provisional")
+                        and attempt.get("finishedMs")
+                    )
+                    and (not update or artifact["sha256"] == update["sha256"])
                 )
-                if existing:
-                    if existing not in references:
-                        references.append(existing)
+                for candidate in candidates:
+                    if candidate.get("metadata", {}).get("sourceEvidence") is not None:
+                        try:
+                            await self.artifacts.get(owner, candidate["id"])
+                        except DomainError as error:
+                            if error.code not in {
+                                "ARTIFACT_NOT_FOUND",
+                                "ARTIFACT_SOURCE_UNAVAILABLE",
+                            }:
+                                raise
+                            continue
+                    if candidate not in references:
+                        references.append(candidate)
+                    break
+                else:
+                    candidate = None
+                if candidate is not None:
                     continue
                 # An older handoff may only reuse a retained snapshot, never reopen the shared path.
                 if (
@@ -373,20 +411,17 @@ class TaskDeliverables:
                 try:
                     if not isinstance(root, str) or not root:
                         raise ValueError("workspace binding missing")
-                    deleted = await self.artifacts.db.call(
-                        lambda db, attempt=attempt: rows(
+                    removed = await self.artifacts.db.call(
+                        lambda db, attempt=attempt, root=root, canonical=canonical: output_removed(
                             db,
-                            "SELECT metadata_json FROM artifacts WHERE owner_id=? AND task_id=? AND deleted_ms IS NOT NULL "
-                            "AND json_extract(metadata_json,'$.runId')=?",
-                            (owner, task["id"], attempt["id"]),
+                            owner,
+                            task["id"],
+                            attempt["id"],
+                            root,
+                            canonical,
                         )
                     )
-                    if (
-                        any(same_source(json.loads(item["metadata_json"])) for item in deleted)
-                        or remaining is not None
-                        and remaining <= 0
-                        or len(references) >= 12
-                    ):
+                    if removed or remaining is not None and remaining <= 0 or len(references) >= 12:
                         raise ValueError("output unavailable")
                     with tempfile.TemporaryDirectory(
                         prefix=".deliverable-", dir=self.artifacts.data_root

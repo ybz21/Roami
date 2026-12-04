@@ -3,14 +3,27 @@
 import hashlib
 import json
 import re
+from pathlib import Path
 
 from roami_agent.coordinator.coordination_policy import SwarmCoordinationPolicy
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import identity
+from roami_agent.protocol.image_limits import MAX_CONTEXT_IMAGES
 from roami_agent.protocol.serialization import encoded
 from roami_agent.storage.action_approval import ActionApprovalLedger
-from roami_agent.storage.action_review_evidence import review_evidence, supports_direct_review
+from roami_agent.storage.action_review_evidence import (
+    ARTIFACT_IMAGE_TYPES,
+    review_evidence,
+    supports_direct_review,
+)
+from roami_agent.storage.action_source_manifest import retain_action_sources
+from roami_agent.storage.artifact_source_evidence import retained_sources
 from roami_agent.storage.database import row, rows
+from roami_agent.storage.legacy_action_receipts import (
+    legacy_intents,
+    legacy_manifest,
+    legacy_releases,
+)
 
 ACTION_KIND = re.compile(r"^[a-z][a-z0-9._-]{0,63}$")
 DIGEST = re.compile(r"^[0-9a-f]{64}$")
@@ -178,6 +191,19 @@ def _verify_artifacts(db, ctx, version, checked):
             artifact["mime_type"],
         ):
             raise DomainError("ACTION_ARTIFACT_UNAVAILABLE", 409)
+        sources = json.loads(artifact["metadata_json"]).get("sourceEvidence")
+        parent = ActionApprovalLedger.source_link(db, artifact["id"])
+        try:
+            if sources is not None:
+                retained_sources(db, ctx["owner"], sources)
+            if parent:
+                retained_sources(
+                    db,
+                    ctx["owner"],
+                    [{"id": parent["manifest_artifact_id"], "sha256": parent["manifest_sha256"]}],
+                )
+        except DomainError as error:
+            raise DomainError("ACTION_ARTIFACT_UNAVAILABLE", 409) from error
         artifacts.append(artifact)
     return artifacts
 
@@ -194,12 +220,53 @@ def _receipt(db, ctx, intent):
     )
 
 
+def _legacy_intents(db, ctx, kind, key):
+    return legacy_intents(db, ctx["owner"], ctx["scope"], kind, key)
+
+
+def _legacy_recovery(db, ctx, args):
+    candidates = _legacy_intents(db, ctx, args["actionKind"], args["businessKey"])
+    return [
+        {
+            **_intent_view(item),
+            "swarmId": item["swarm_id"],
+            "delegationId": item["delegation_id"],
+            "versions": _versions(db, item, detail_id=args.get("versionId")),
+            "handoff": _receipt(db, ctx, item),
+            "releases": legacy_releases(db, ctx["owner"], ctx["scope"], item),
+        }
+        for item in candidates
+    ]
+
+
+def _approved_review(db, ctx, version_id):
+    decision = ActionApprovalLedger.latest_decision(db, version_id)
+    if not decision or decision["decision"] != "approved":
+        raise DomainError("ACTION_REVIEW_NOT_APPROVED", 409)
+    if not ActionApprovalLedger.review_visible(db, ctx["owner"], ctx["conversation"], decision):
+        raise DomainError("ACTION_REVIEW_SOURCE_UNAVAILABLE", 409)
+    return decision
+
+
+def _review_targets(manifest, artifacts):
+    selected, declared = _selection(manifest)
+    required = {ident for ident in selected if ident not in declared}
+    required.update(ident for ids in declared.values() for ident in ids)
+    return [
+        item
+        for item in artifacts
+        if item["id"] in required or item["id"] in selected and supports_direct_review(item)
+    ], declared
+
+
 def record_intent(db, binding, args):
     ctx = _context(db, binding)
     action_kind = args["actionKind"]
     key = args["businessKey"]
     if not ACTION_KIND.fullmatch(action_kind) or not BUSINESS_KEY.fullmatch(key):
         raise DomainError("INVALID_ACTION_INTENT")
+    if _legacy_intents(db, ctx, action_kind, key):
+        raise DomainError("ACTION_LEGACY_RECONCILIATION_REQUIRED", 409)
     _member(db, ctx, args["memberId"])
     existing = ActionApprovalLedger.intent(
         db, ctx["owner"], ctx["scope"], action_kind, key, swarm=ctx["swarm"]
@@ -235,11 +302,13 @@ def _intent_view(value):
 def record_version(db, binding, args, checked):
     ctx = _context(db, binding)
     intent = _intent(ctx, ActionApprovalLedger.owned_intent(db, ctx["owner"], args["intentId"]))
+    if _legacy_intents(db, ctx, intent["action_kind"], intent["business_key"]):
+        raise DomainError("ACTION_LEGACY_RECONCILIATION_REQUIRED", 409)
     manifest = args["manifest"]
     _selection(manifest)
     _author(db, ctx, intent, args["authorTaskId"], args["authorRevision"], args["authorRunId"])
     account = _account(args.get("accountIdentity"))
-    _verify_artifacts(
+    artifacts = _verify_artifacts(
         db,
         ctx,
         {
@@ -249,6 +318,10 @@ def record_version(db, binding, args, checked):
         },
         checked,
     )
+    if not binding.get("nativeCapabilityCall"):
+        targets, _ = _review_targets(manifest, artifacts)
+        if sum(item["mime_type"] in ARTIFACT_IMAGE_TYPES for item in targets) > MAX_CONTEXT_IMAGES:
+            raise DomainError("ACTION_REVIEW_IMAGE_LIMIT", 409)
     content_sha = encoded(
         {key: manifest[key] for key in ("files", "content", "reviewEvidence") if key in manifest}
     )
@@ -292,26 +365,20 @@ def record_review(db, binding, args, checked, native_input=None):
     if not version:
         raise DomainError("ACTION_VERSION_NOT_FOUND", 404)
     intent = _intent(ctx, ActionApprovalLedger.owned_intent(db, ctx["owner"], version["item_id"]))
+    if legacy_manifest(json.loads(version["manifest_json"])):
+        raise DomainError("ACTION_LEGACY_RECONCILIATION_REQUIRED", 409)
     if version["author_task_id"] == binding.get("taskId"):
         raise DomainError("ACTION_SELF_REVIEW_FORBIDDEN", 403)
     decision = args["decision"]
     if decision not in {"approved", "rejected"}:
         raise DomainError("INVALID_ACTION_DECISION")
-    artifacts = _verify_artifacts(db, ctx, version, checked)
     proof = {}
     if decision == "approved":
+        artifacts = _verify_artifacts(db, ctx, version, checked)
         _current_author(db, ctx, intent, version)
-        selected, declared = _selection(json.loads(version["manifest_json"]))
+        targets, declared = _review_targets(json.loads(version["manifest_json"]), artifacts)
         by_id = {item["id"]: item for item in artifacts}
-        required = {
-            ident
-            for ident in selected
-            if ident not in declared or supports_direct_review(by_id[ident])
-        }
-        required.update(ident for evidence_ids in declared.values() for ident in evidence_ids)
-        proof = review_evidence(
-            db, ctx, [item for item in artifacts if item["id"] in required], native_input
-        )
+        proof = review_evidence(db, ctx, targets, native_input)
         for source_id, evidence_ids in declared.items():
             proof.setdefault(source_id, {"sha256": by_id[source_id]["sha256"]})[
                 "reviewArtifactIds"
@@ -345,12 +412,12 @@ def _handoff(db, ctx, args, checked):
     if not version:
         raise DomainError("ACTION_VERSION_NOT_FOUND", 404)
     intent = _intent(ctx, ActionApprovalLedger.owned_intent(db, ctx["owner"], version["item_id"]))
+    if _legacy_intents(db, ctx, intent["action_kind"], intent["business_key"]):
+        raise DomainError("ACTION_LEGACY_RECONCILIATION_REQUIRED", 409)
     latest = ActionApprovalLedger.latest(db, intent["id"])
     if not latest or latest["id"] != version["id"]:
         raise DomainError("ACTION_VERSION_SUPERSEDED", 409)
-    decision = ActionApprovalLedger.latest_decision(db, version["id"])
-    if not decision or decision["decision"] != "approved":
-        raise DomainError("ACTION_REVIEW_NOT_APPROVED", 409)
+    decision = _approved_review(db, ctx, version["id"])
     account = _account(args.get("accountIdentity"))
     window = args.get("window")
     if account != version["account_identity"]:
@@ -386,34 +453,62 @@ def handoff(db, binding, args, checked):
     return saved
 
 
-def read(db, binding, args):
-    ctx = _context(db, binding)
-    intent = ActionApprovalLedger.intent(
-        db, ctx["owner"], ctx["scope"], args["actionKind"], args["businessKey"], swarm=ctx["swarm"]
-    )
-    if not intent:
-        return {"found": False}
-    _intent(ctx, intent)
+def _versions(db, intent, *, detail_id=None):
     versions = []
     for item in rows(
         db, "SELECT * FROM action_versions WHERE item_id=? ORDER BY sequence", (intent["id"],)
     ):
         decision = ActionApprovalLedger.latest_decision(db, item["id"])
-        versions.append(
-            {
-                "versionId": item["id"],
-                "sequence": item["sequence"],
-                "contentSha256": item["content_sha256"],
-                "decision": decision["decision"] if decision else None,
-                "reviewId": decision["id"] if decision else None,
+        version = {
+            "versionId": item["id"],
+            "sequence": item["sequence"],
+            "contentSha256": item["content_sha256"],
+            "decision": decision["decision"] if decision else None,
+            "reviewId": decision["id"] if decision else None,
+        }
+        if item["id"] == detail_id:
+            version["manifest"] = json.loads(item["manifest_json"])
+            version["manifestSha256"] = item["manifest_sha256"]
+        versions.append(version)
+    return versions
+
+
+def _read_intent(db, ctx, args, intent):
+    return {
+        **_intent_view(intent),
+        "versions": _versions(db, intent, detail_id=args.get("versionId")),
+        "handoff": _receipt(db, ctx, intent),
+    }
+
+
+def read(db, binding, args):
+    ctx = _context(db, binding)
+    intent = ActionApprovalLedger.intent(
+        db, ctx["owner"], ctx["scope"], args["actionKind"], args["businessKey"], swarm=ctx["swarm"]
+    )
+    if legacy := _legacy_recovery(db, ctx, args):
+        result = {"found": True, "state": "reconciliation_required", "legacy": legacy}
+        if intent and all(item["intentId"] != intent["id"] for item in legacy):
+            result["current"] = {
+                **_read_intent(db, ctx, args, intent),
+                "swarmId": intent["swarm_id"],
+                "delegationId": intent["delegation_id"],
             }
-        )
-    saved = _receipt(db, ctx, intent)
-    return {"found": True, **_intent_view(intent), "versions": versions, "handoff": saved}
+        return result
+    if not intent:
+        return {"found": False}
+    return {"found": True, **_read_intent(db, ctx, args, _intent(ctx, intent))}
+
+
+def verify_legacy(db, ctx, args):
+    if legacy := _legacy_recovery(db, ctx, args):
+        return {"valid": False, "state": "reconciliation_required", "legacy": legacy}
 
 
 def verify(db, binding, args, checked):
     ctx = _context(db, binding)
+    if legacy := verify_legacy(db, ctx, args):
+        return legacy
     intent = ActionApprovalLedger.intent(
         db, ctx["owner"], ctx["scope"], args["actionKind"], args["businessKey"], swarm=ctx["swarm"]
     )
@@ -424,9 +519,7 @@ def verify(db, binding, args, checked):
     if not latest:
         raise DomainError("ACTION_VERSION_NOT_FOUND", 404)
     _verify_artifacts(db, ctx, latest, checked)
-    decision = ActionApprovalLedger.latest_decision(db, latest["id"])
-    if not decision or decision["decision"] != "approved":
-        raise DomainError("ACTION_REVIEW_NOT_APPROVED", 409)
+    decision = _approved_review(db, ctx, latest["id"])
     saved = _receipt(db, ctx, intent)
     if not saved:
         raise DomainError("ACTION_HANDOFF_REQUIRED", 409)
@@ -465,6 +558,8 @@ def _manifest_for(db, binding, args):
     if operation == "version":
         intent = ActionApprovalLedger.owned_intent(db, ctx["owner"], args["intentId"])
         _intent(ctx, intent)
+        if _legacy_intents(db, ctx, intent["action_kind"], intent["business_key"]):
+            raise DomainError("ACTION_LEGACY_RECONCILIATION_REQUIRED", 409)
         _author(db, ctx, intent, args["authorTaskId"], args["authorRevision"], args["authorRunId"])
         return args["manifest"]
     if operation == "verify":
@@ -486,13 +581,71 @@ def _manifest_for(db, binding, args):
             _intent(ctx, version)
     if not version:
         raise DomainError("ACTION_VERSION_NOT_FOUND", 404)
-    return json.loads(version["manifest_json"])
+    manifest = json.loads(version["manifest_json"])
+    if legacy_manifest(manifest):
+        raise DomainError("ACTION_LEGACY_RECONCILIATION_REQUIRED", 409)
+    return manifest
+
+
+async def retain_sources(artifacts, binding, args):
+    identity = {
+        "taskId": args["authorTaskId"],
+        "revision": args["authorRevision"],
+        "runId": args["authorRunId"],
+    }
+    manifest, digest = args["manifestArtifactId"], args["manifestSha256"]
+
+    def current_source(db):
+        ctx = _context(db, binding)
+        intent = _intent(ctx, ActionApprovalLedger.owned_intent(db, ctx["owner"], args["intentId"]))
+        if _legacy_intents(db, ctx, intent["action_kind"], intent["business_key"]):
+            raise DomainError("ACTION_LEGACY_RECONCILIATION_REQUIRED", 409)
+        _author(db, ctx, intent, identity["taskId"], identity["revision"], identity["runId"])
+        reference = ActionApprovalLedger.run_deliverable(
+            db, manifest, ctx["owner"], identity["taskId"], digest, identity["runId"]
+        )
+        if not reference:
+            raise DomainError("ACTION_ARTIFACT_UNAVAILABLE", 409)
+        metadata = json.loads(reference["metadata_json"])
+        if metadata.get("sourceEvidence") is not None or ActionApprovalLedger.source_link(
+            db, manifest
+        ):
+            raise DomainError("ACTION_MANIFEST_SOURCE_REQUIRED", 409)
+        source = metadata.get("sourceFile")
+        workspace = row(
+            db,
+            "SELECT json_extract(payload_json,'$.workspace.directory') AS root FROM events "
+            "WHERE event_key=? AND task_id=?",
+            ("workspace:" + identity["runId"], identity["taskId"]),
+        )
+        root = workspace["root"] if workspace else None
+        if (
+            not isinstance(root, str)
+            or not Path(root).is_absolute()
+            or not isinstance(source, str)
+            or not Path(source).is_relative_to(root)
+        ):
+            raise DomainError("ACTION_MANIFEST_SOURCE_REQUIRED", 409)
+        return reference, root, source
+
+    return await retain_action_sources(
+        artifacts, binding["owner"], identity, manifest, args["paths"], current_source
+    )
 
 
 async def coordinated_action_approval(artifacts, binding, args, native_review_input):
     operation = args["operation"]
     required = {
         "intent": ("actionKind", "businessKey", "memberId"),
+        "retain": (
+            "intentId",
+            "authorTaskId",
+            "authorRevision",
+            "authorRunId",
+            "manifestArtifactId",
+            "manifestSha256",
+            "paths",
+        ),
         "version": ("intentId", "authorTaskId", "authorRevision", "authorRunId", "manifest"),
         "review": ("versionId", "decision"),
         "handoff": ("versionId",),
@@ -501,11 +654,19 @@ async def coordinated_action_approval(artifacts, binding, args, native_review_in
     }
     if operation not in required or any(key not in args for key in required[operation]):
         raise DomainError("INVALID_ACTION_OPERATION")
+    if operation == "retain":
+        return await retain_sources(artifacts, binding, args)
     if operation in {"intent", "read"}:
         handler = record_intent if operation == "intent" else read
         return await artifacts.db.call(
             lambda db: handler(db, binding, args), write=operation == "intent"
         )
+    if operation == "review" and args["decision"] == "rejected":
+        return await artifacts.db.call(lambda db: record_review(db, binding, args, {}), write=True)
+    if operation == "verify":
+        legacy = await artifacts.db.call(lambda db: verify_legacy(db, _context(db, binding), args))
+        if legacy:
+            return legacy
     manifest = await artifacts.db.call(lambda db: _manifest_for(db, binding, args))
     _selection(manifest)
     checked = {}
