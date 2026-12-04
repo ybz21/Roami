@@ -10,9 +10,9 @@ from roami_agent.protocol.errors import DomainError
 from roami_agent.storage.context_admission import assert_context_admitted
 from roami_agent.storage.database import event, row, rows
 from roami_agent.storage.swarm_coordination_admission import batch_context
-from roami_agent.storage.swarm_coordination_results import frozen
 from roami_agent.storage.swarm_model_wait import queue_route_retry
 from roami_agent.storage.swarm_repository import receipt
+from roami_agent.storage.swarm_state_machine import frozen
 from roami_agent.storage.transcript_repository import owned
 
 REFUSAL = "MODEL_HTTP_400"

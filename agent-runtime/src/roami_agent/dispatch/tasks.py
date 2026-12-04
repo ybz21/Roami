@@ -22,6 +22,7 @@ from roami_agent.storage.native_session_registry import register as register_nat
 from roami_agent.storage.native_tool_observations import tool_diagnostic
 from roami_agent.storage.request_quotes import source_quote
 from roami_agent.storage.swarm_members import managed_team_task
+from roami_agent.storage.swarm_state_machine import receipt_for_run, record_execution_result
 from roami_agent.storage.task_context import model_task_projection
 from roami_agent.storage.task_continuation import (
     continuation_candidates,
@@ -29,7 +30,6 @@ from roami_agent.storage.task_continuation import (
 )
 from roami_agent.storage.task_reports import reported_progress
 from roami_agent.storage.task_request import task_user_request
-from roami_agent.storage.task_result_receipts import receipt_for_run, record_execution_result
 from roami_agent.storage.transcript_repository import history, message, owned
 
 TERMINAL = {"succeeded", "failed", "cancelled", "interrupted"}
@@ -799,6 +799,7 @@ class Tasks:
             if run["result_json"]:
                 previous = json.loads(run["result_json"])
                 if previous == result:
+                    record_execution_result(db, task_id, run_id)
                     return task, False
                 if (
                     run["state"] != "unknown"
@@ -818,7 +819,12 @@ class Tasks:
                     db,
                     task["origin_conversation_id"],
                     "task.execution_reconciled",
-                    {"taskId": task_id, "runId": run_id, "result": result},
+                    {
+                        "taskId": task_id,
+                        "runId": run_id,
+                        "result": result,
+                        "previousResult": previous,
+                    },
                     task_id=task_id,
                     key="execution-reconciled:" + run_id,
                 )
@@ -867,7 +873,6 @@ class Tasks:
                 "succeeded",
             }:
                 from roami_agent.dispatch.swarm_completion_bridge import route
-                from roami_agent.storage.task_result_receipts import receipt_for_run
 
                 receipt = receipt_for_run(db, task_id, run_id)
                 if receipt:

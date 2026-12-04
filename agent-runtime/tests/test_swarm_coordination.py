@@ -548,7 +548,7 @@ async def test_mailbox_waits_for_user_answer_and_rechecks_revocation_before_clai
 
 
 async def test_interrupted_coordination_preserves_original_reply_identity(coordination):
-    from roami_agent.storage.swarm_inbox_recovery import recoverable_replies
+    from roami_agent.storage.swarm_state_machine import recoverable_replies
 
     runtime, _, team, enabled, post, _ = coordination
     question = await post()
@@ -564,3 +564,26 @@ async def test_interrupted_coordination_preserves_original_reply_identity(coordi
         replies[question["id"]]["messageKey"]
         == f"coordination:{batch['batchId']}:reply:{question['id']}"
     )
+
+
+async def test_deleted_handoff_projection_rejoins_original_batch_under_concurrent_queue(
+    coordination,
+):
+    runtime, _, team, _, post, _ = coordination
+    first = await post("original")
+    batch = await queue(runtime, team)
+    expected = await runtime.db.call(lambda db: admitted_batch(db, "alice", batch["turnId"]))
+    await runtime.db.call(
+        lambda db: db.execute(
+            "DELETE FROM swarm_coordination_inputs WHERE batch_id=?", (batch["batchId"],)
+        ),
+        write=True,
+    )
+    restored = await runtime.db.call(lambda db: admitted_batch(db, "alice", batch["turnId"]))
+    assert restored["inputs"] == expected["inputs"]
+    assert restored["inputs"][0]["postId"] == first["id"]
+    await finish(runtime, await claim(runtime, batch))
+    assert await asyncio.gather(*(queue(runtime, team) for _ in range(6))) == [None] * 6
+    assert await runtime.db.call(
+        lambda db: row(db, "SELECT batch_id FROM swarm_coordination_inputs")
+    ) == {"batch_id": batch["batchId"]}

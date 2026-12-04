@@ -18,7 +18,7 @@ from roami_agent.storage.database import row, rows
 from roami_agent.storage.swarm_coordination import admitted_batch
 from roami_agent.storage.swarm_coordination_admission import for_turn
 from roami_agent.storage.swarm_evidence import evidence
-from roami_agent.storage.swarm_inbox_recovery import recoverable_replies
+from roami_agent.storage.swarm_state_machine import recoverable_replies
 from roami_agent.tools.foundations import is_help_argv
 
 

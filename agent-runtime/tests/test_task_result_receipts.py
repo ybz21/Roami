@@ -1,5 +1,6 @@
 """Execution identities survive review without making a new execution result."""
 
+import asyncio
 import hashlib
 import json
 import sqlite3
@@ -11,7 +12,7 @@ from roami_agent.app import Runtime
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.serialization import encoded
 from roami_agent.storage.database import row, rows
-from roami_agent.storage.task_result_receipts import KIND, receipt_for_run, record_execution_result
+from roami_agent.storage.swarm_state_machine import KIND, receipt_for_run, record_execution_result
 
 
 @pytest.fixture
@@ -162,20 +163,33 @@ async def test_failed_receipt_insert_rolls_back_result_and_verification_job(exec
     )
 
 
-async def test_stored_result_required_and_conflicting_host_receipt_refused(execution, store):
+@pytest.mark.parametrize("drift", ["damaged_payload", "missing_receipt"])
+async def test_report_repairs_host_receipt_once_under_concurrent_replay(execution, store, drift):
     runtime, task, run = execution
     with pytest.raises(DomainError, match="TASK_RESULT_REQUIRED"):
         await store.call(lambda db: record_execution_result(db, task["id"], run["id"]), write=True)
     result = {"state": "succeeded", "summary": "Actual result"}
     await runtime.tasks.report("alice", task["id"], run["id"], 1, result)
-    await store.call(
-        lambda db: db.execute(
-            "UPDATE events SET payload_json='{}' WHERE task_id=? AND kind=?", (task["id"], KIND)
-        ),
-        write=True,
+    original = (await facts(store, task))[0]
+    damage = {
+        "damaged_payload": "UPDATE events SET payload_json='{}' WHERE id=?",
+        "missing_receipt": "DELETE FROM events WHERE id=?",
+    }[drift]
+    await store.call(lambda db: db.execute(damage, (original["id"],)), write=True)
+
+    await asyncio.gather(
+        *(runtime.tasks.report("alice", task["id"], run["id"], 1, result) for _ in range(8))
     )
-    with pytest.raises(DomainError, match="TASK_RESULT_RECEIPT_CONFLICT"):
-        await store.call(lambda db: receipt_for_run(db, task["id"], run["id"]))
+    events = await facts(store, task)
+    assert len(events) == 1
+    assert events[0]["payload_json"] == original["payload_json"]
+    assert events[0]["event_key"] == original["event_key"]
+    if drift == "damaged_payload":
+        assert events[0]["id"] == original["id"]
+    assert await store.call(lambda db: receipt_for_run(db, task["id"], run["id"])) == {
+        "receiptId": events[0]["id"],
+        **json.loads(original["payload_json"]),
+    }
 
 
 async def test_changed_execution_result_cannot_be_attached_to_stale_completion(execution, store):

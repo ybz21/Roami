@@ -6,11 +6,23 @@ from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import identity, now_ms
 from roami_agent.protocol.serialization import encoded
 from roami_agent.storage.context_admission import assert_context_admitted
-from roami_agent.storage.database import event, row, rows
+from roami_agent.storage.database import event, row
 from roami_agent.storage.swarm_coordination_admission import batch_context, for_turn
-from roami_agent.storage.swarm_coordination_results import freeze, frozen, pending, recoverable
 from roami_agent.storage.swarm_delegations import current_delegation
 from roami_agent.storage.swarm_repository import changed, group
+from roami_agent.storage.swarm_state_machine import (
+    batch_handoffs,
+    current_handoffs,
+    freeze,
+    freeze_handoffs,
+    frozen,
+    mark_handoffs_read,
+    pending,
+    reconcile_result_deliveries,
+    reconcile_team_handoffs,
+    recoverable,
+    settle_handoffs,
+)
 from roami_agent.storage.transcript_repository import assert_main_idle
 
 
@@ -33,32 +45,16 @@ def enqueue(
         db, "SELECT * FROM conversations WHERE id=?", (delegation["mainConversationId"],)
     )
     assert_main_idle(db, conversation)
-    members = json.loads(delegation["member_ids_json"])
     results = (
         recoverable(db, delegation, limit=limit)
         if result_redelivery
-        else pending(db, delegation, limit=limit)
+        else pending(db, delegation, limit=limit, reconcile=True)
     )
+    settle_handoffs(db, swarm_id)
+    if not result_redelivery:
+        reconcile_team_handoffs(db, delegation)
     items = (
-        []
-        if result_redelivery
-        else rows(
-            db,
-            "SELECT i.id AS inboxId,p.id AS postId,p.text,r.kind,r.author_member_id AS memberId,"
-            "p.task_id AS taskId,r.source_task_revision AS taskRevision,r.source_run_id AS runId "
-            "FROM swarm_inbox i JOIN swarm_post_routes r ON r.post_id=i.post_id "
-            "JOIN swarm_posts p ON p.id=i.post_id JOIN swarm_members m ON m.id=r.author_member_id "
-            "JOIN swarm_work_items w ON w.id=m.current_work_id AND w.task_id=p.task_id "
-            "JOIN tasks t ON t.id=p.task_id "
-            "WHERE i.main_conversation_id=? AND r.swarm_id=? AND i.handled_post_id IS NULL "
-            "AND r.author_kind='member' AND r.author_member_id IN (SELECT value FROM json_each(?)) "
-            "AND r.source_task_revision=t.revision "
-            "AND r.source_run_id=(SELECT a.id FROM task_attempts a WHERE a.task_id=t.id "
-            "AND a.task_revision=t.revision ORDER BY a.attempt_no DESC LIMIT 1) "
-            "AND NOT EXISTS(SELECT 1 FROM swarm_coordination_inputs v WHERE v.inbox_id=i.id) "
-            "ORDER BY i.id LIMIT ?",
-            (conversation["id"], swarm_id, encoded(members), limit - len(results)),
-        )
+        [] if result_redelivery else current_handoffs(db, delegation, limit=limit - len(results))
     )
     if not items and not results and initial_goal_id is None and schedule_trigger is None:
         return None
@@ -73,10 +69,7 @@ def enqueue(
         "VALUES(?,?,?,?,?)",
         (batch_id, swarm_id, delegation["id"], turn_id, stamp),
     )
-    db.executemany(
-        "INSERT INTO swarm_coordination_inputs(inbox_id,batch_id,payload_json) VALUES(?,?,?)",
-        [(item["inboxId"], batch_id, encoded(item)) for item in items],
-    )
+    freeze_handoffs(db, batch_id, items)
     freeze(db, batch_id, delegation["id"], results)
     db.execute(
         "INSERT INTO jobs(id,kind,aggregate_id,dedupe_key,payload_json,state,available_ms) "
@@ -115,14 +108,12 @@ def enqueue(
     return {"batchId": batch_id, "turnId": turn_id}
 
 
-def admitted_batch(db, owner, turn_id, *, lease_epoch=None):
+def admitted_batch(db, owner, turn_id, *, lease_epoch=None, repair=False):
     value = batch_context(db, owner, turn_id, lease_epoch=lease_epoch)
     assert_context_admitted(db, {"id": turn_id, "owner_id": owner})
-    items = rows(
-        db,
-        "SELECT payload_json FROM swarm_coordination_inputs WHERE batch_id=? ORDER BY inbox_id",
-        (value["id"],),
-    )
+    if repair:
+        reconcile_result_deliveries(db, value["delegation_id"], batch_id=value["id"])
+    items = batch_handoffs(db, value["id"], repair=repair)
     start = row(
         db,
         "SELECT id FROM jobs WHERE kind='turn.run' AND aggregate_id=? "
@@ -139,7 +130,7 @@ def admitted_batch(db, owner, turn_id, *, lease_epoch=None):
     return {
         **value,
         "delegation": value["delegation"],
-        "inputs": [json.loads(i["payload_json"]) for i in items],
+        "inputs": items,
         "results": frozen(db, value["id"]),
         **({"resultRedelivery": True} if tick and tick["redelivery"] else {}),
         **({"initialGoal": True} if start else {}),
@@ -181,16 +172,12 @@ def record_retrieval(db, turn, projected):
         return None
     if for_turn(db, turn) is None:
         return None
-    value = admitted_batch(db, turn["owner_id"], turn["id"], lease_epoch=turn["lease_epoch"])
+    value = admitted_batch(
+        db, turn["owner_id"], turn["id"], lease_epoch=turn["lease_epoch"], repair=True
+    )
     actual = evidence(value)
     if projected != actual:
         raise DomainError("SWARM_COORDINATION_CONTEXT_MISMATCH", 409)
-    stamp, total = now_ms(), 0
-    for item in value["inputs"]:
-        total += db.execute(
-            "UPDATE swarm_inbox SET read_ms=? WHERE id=? AND read_ms IS NULL",
-            (stamp, item["inboxId"]),
-        ).rowcount
-    if total:
+    if mark_handoffs_read(db, actual["inboxIds"], now_ms()):
         changed(db, group(db, turn["owner_id"], value["swarm_id"]), "swarm.inbox.read")
     return actual

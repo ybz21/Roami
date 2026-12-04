@@ -9,31 +9,13 @@ from roami_agent.storage.control_retry import defer_control
 from roami_agent.storage.database import row
 from roami_agent.storage.swarm_coordination import enqueue
 from roami_agent.storage.swarm_delegations import current_delegation
+from roami_agent.storage.swarm_state_machine import (
+    current_handoffs,
+    reconcile_team_handoffs,
+    settle_handoffs,
+)
 
 KIND = "swarm.inbox.wakeup"
-
-
-def _source(db, inbox_id, delegation):
-    return row(
-        db,
-        "SELECT i.id FROM swarm_inbox i JOIN swarm_post_routes r ON r.post_id=i.post_id "
-        "JOIN swarm_posts p ON p.id=i.post_id JOIN swarm_members m ON m.id=r.author_member_id "
-        "JOIN swarm_work_items w ON w.id=m.current_work_id AND w.task_id=p.task_id "
-        "JOIN tasks t ON t.id=p.task_id "
-        "WHERE i.id=? AND i.main_conversation_id=? AND i.handled_post_id IS NULL "
-        "AND r.swarm_id=? AND r.author_kind='member' "
-        "AND p.swarm_id=r.swarm_id AND m.swarm_id=r.swarm_id AND w.swarm_id=r.swarm_id "
-        "AND r.author_member_id IN (SELECT value FROM json_each(?)) "
-        "AND r.source_task_revision=t.revision "
-        "AND r.source_run_id=(SELECT a.id FROM task_attempts a WHERE a.task_id=t.id "
-        "AND a.task_revision=t.revision ORDER BY a.attempt_no DESC LIMIT 1)",
-        (
-            inbox_id,
-            delegation["mainConversationId"],
-            delegation["swarm_id"],
-            delegation["member_ids_json"],
-        ),
-    )
 
 
 def queue_post(db, team, post_id):
@@ -48,7 +30,7 @@ def queue_post(db, team, post_id):
         delegation = current_delegation(db, team["owner_id"], team["id"], allow_paused=True)
     except DomainError:
         return None
-    if not _source(db, inbox["id"], delegation):
+    if not current_handoffs(db, delegation, inbox_id=inbox["id"], limit=1, unfrozen=False):
         return None
     key = "swarm.inbox.wakeup:" + delegation["id"] + ":" + str(inbox["id"])
     db.execute(
@@ -92,7 +74,9 @@ def advance(db, job_id):
         )
     except DomainError as exc:
         return finish(skipped=exc.code)
-    if not _source(db, payload["inboxId"], delegation):
+    settle_handoffs(db, team["id"])
+    reconcile_team_handoffs(db, delegation)
+    if not current_handoffs(db, delegation, inbox_id=payload["inboxId"], limit=1, unfrozen=False):
         return finish(skipped="source_not_current")
     frozen = row(
         db,

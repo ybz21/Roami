@@ -19,6 +19,7 @@ class CaseBuildHook(BuildHookInterface):
             "task-report-session.md",
             "task-report-legacy.md",
             "task-report-swarm.md",
+            "swarm-kickoff.md",
         ):
             source = prompts / name
             if not source.is_file():

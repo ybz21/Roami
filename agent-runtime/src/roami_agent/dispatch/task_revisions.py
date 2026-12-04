@@ -22,6 +22,7 @@ from roami_agent.storage.swarm_coordination_tasks import (
 from roami_agent.storage.swarm_members import require_member_model_settled
 from roami_agent.storage.swarm_repository import group
 from roami_agent.storage.swarm_scopes import require_scope
+from roami_agent.storage.swarm_state_machine import reconcile_rounds
 from roami_agent.storage.task_request import member_authorization_context, task_user_request
 from roami_agent.storage.transcript_repository import message, owned
 
@@ -685,20 +686,12 @@ class TaskRevisions:
                     "INSERT INTO jobs(id,kind,aggregate_id,dedupe_key,payload_json,state,available_ms) VALUES(?,'task.run',?,?,?,'queued',?)",
                     (identity(), task["id"], "run:" + rid, encoded({"runId": rid}), now_ms()),
                 )
-                from roami_agent.storage.swarm_members import record_round
-
-                record_round(
-                    db,
-                    task["id"],
-                    revision,
-                    payload["messageId"],
-                    payload.get("executionText", payload["text"]),
-                )
                 payload.update(status="applied", appliedRevision=revision, runId=rid)
                 db.execute(
                     "UPDATE jobs SET state='done',payload_json=? WHERE id=?",
                     (encoded(payload), job["id"]),
                 )
+                reconcile_rounds(db, task_id=task["id"])
                 event(
                     db,
                     task["origin_conversation_id"],

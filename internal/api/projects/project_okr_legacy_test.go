@@ -1,6 +1,7 @@
 package projects
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"os"
@@ -140,7 +141,7 @@ func TestProjectOKRLegacyHistoryRefusesCrossProjectAndSymlinkSources(t *testing.
 	if history == nil || len(history.Members) != 1 || len(history.Posts) != 0 || !strings.Contains(strings.Join(history.UnavailableSources, ","), "posts") {
 		t.Fatal(history)
 	}
-	if _, _, err := openLegacyGroup(a.Meta.Info().Path, "../escape"); err == nil {
+	if _, err := readLegacyGroup(context.Background(), a.Meta.Info().Path, "../escape"); err == nil {
 		t.Fatal("unsafe source identifier accepted")
 	}
 	for _, table := range []string{"swarm_members", "swarm_cards"} {
@@ -179,5 +180,87 @@ func TestProjectOKRLegacyHistoryFallbackColumnsAndLimits(t *testing.T) {
 	history := requestLegacyHistory(t, a, id)
 	if history == nil || len(history.Members) != 1 || history.Members[0].Name != "old-worker" || len(history.Tasks) != 1 || history.Tasks[0].Status != "review" || len(history.Posts) != 200 || !history.Truncated["posts"] || history.Posts[0].ID != 6 {
 		t.Fatalf("history: %+v", history)
+	}
+}
+
+func TestLegacyGroupSnapshotCoalescesReadersAndInvalidatesOnWALChange(t *testing.T) {
+	a, _, _, group := legacyHistoryFixture(t)
+	path := a.Meta.Info().Path
+	ctx := context.Background()
+	const readers = 12
+	type response struct {
+		history *legacySwarmHistory
+		err     error
+	}
+	results := make(chan response, readers)
+	start := make(chan struct{})
+	for range readers {
+		go func() {
+			<-start
+			history, err := readLegacyGroup(ctx, path, "legacy-1")
+			results <- response{history, err}
+		}()
+	}
+	close(start)
+	first := <-results
+	if first.err != nil || len(first.history.Posts) != 2 {
+		t.Fatalf("first snapshot: %+v", first)
+	}
+	for range readers - 1 {
+		got := <-results
+		if got.err != nil || got.history != first.history {
+			t.Fatalf("concurrent reader did not reuse snapshot: %+v", got)
+		}
+	}
+	if _, err := group.Exec("INSERT INTO posts(id,text) VALUES(3,'new WAL entry')"); err != nil {
+		t.Fatal(err)
+	}
+	updated, err := readLegacyGroup(ctx, path, "legacy-1")
+	if err != nil || updated == first.history || len(updated.Posts) != 3 || updated.Posts[2].Text != "new WAL entry" {
+		t.Fatalf("cache served stale WAL content: %+v (%v)", updated, err)
+	}
+}
+
+func TestLegacyGroupSnapshotBoundsCombinedFilesAndWait(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "swarms", "group")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, source := range []struct {
+		name string
+		size int64
+	}{{"swarm.db", legacyGroupByteLimit}, {"swarm.db-wal", 1}} {
+		path := filepath.Join(dir, source.name)
+		if err := os.WriteFile(path, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Truncate(path, source.size); err != nil {
+			t.Fatal(err)
+		}
+	}
+	meta := filepath.Join(root, "meta.db")
+	if _, err := readLegacyGroup(context.Background(), meta, "group"); err == nil || !strings.Contains(err.Error(), "too large") {
+		t.Fatalf("combined size did not gate copying: %v", err)
+	}
+	legacyHistorySlot <- struct{}{}
+	defer func() { <-legacyHistorySlot }()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := readLegacyGroup(ctx, meta, "group"); err != context.Canceled {
+		t.Fatalf("copy wait ignored request cancellation: %v", err)
+	}
+}
+
+func TestLegacyHistoryPrefersExactIDOverMatchingName(t *testing.T) {
+	a, id, _, _ := legacyHistoryFixture(t)
+	dir, _ := a.Projects.Dir(id)
+	if _, err := a.Meta.Exec(`INSERT INTO swarms(id,name,goal,status,dir)
+		VALUES('old-group','other-name','Exact ID','archived',?)`, dir); err != nil {
+		t.Fatal(err)
+	}
+	history := requestLegacyHistory(t, a, id)
+	if history == nil || history.ID != "old-group" || history.Goal != "Exact ID" {
+		t.Fatalf("legacy selection was ambiguous: %+v", history)
 	}
 }

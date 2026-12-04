@@ -1,5 +1,6 @@
 """Stable roles survive execution revisions without promoting reports to acceptance."""
 
+import asyncio
 import json
 
 import httpx
@@ -876,3 +877,25 @@ async def test_retired_failed_work_does_not_block_new_integration(team, store):
     active = await runtime.swarms.snapshot("alice", sid)
     assert active["state"] == "running"
     assert active["work"][1]["dependencies"] == [] and active["work"][1]["task_id"]
+
+
+async def test_member_read_rebuilds_missing_applied_round_under_concurrent_requests(team, store):
+    runtime, group = team
+    member, work = await assigned(runtime, group)
+    await finish_round(runtime, work, 1)
+    await runtime.tasks.revisions.request(
+        "alice", work["task_id"], "Request for round two", 1, "second"
+    )
+    await runtime.tasks.revisions.advance()
+    await store.call(
+        lambda db: db.execute("DELETE FROM swarm_member_rounds WHERE revision=2"),
+        write=True,
+    )
+    replies = await asyncio.gather(
+        *(runtime.swarms.member("alice", group["id"], member["id"]) for _ in range(8))
+    )
+    assert all(reply["member"]["roundCount"] == 2 for reply in replies)
+    assert all(
+        reply["rounds"]["items"][0]["request_text"] == "Request for round two" for reply in replies
+    )
+    assert len({reply["rounds"]["items"][0]["id"] for reply in replies}) == 1

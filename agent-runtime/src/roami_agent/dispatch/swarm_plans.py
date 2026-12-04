@@ -6,6 +6,7 @@ import json
 import sqlite3
 from weakref import WeakValueDictionary
 
+from roami_agent.context.execution_brief import execution_prompt
 from roami_agent.conversation.service import is_slash_command
 from roami_agent.dispatch.swarm_work_control import work_pause_view
 from roami_agent.protocol.errors import DomainError
@@ -29,6 +30,7 @@ from roami_agent.storage.swarm_repository import (
     unavailable_current_work,
 )
 from roami_agent.storage.swarm_scopes import project_scope, require_scope
+from roami_agent.storage.swarm_state_machine import project_post_handoffs, reconcile_rounds
 from roami_agent.storage.transcript_repository import owned
 
 
@@ -195,13 +197,8 @@ class SwarmPlans:
                     (source["id"], result["id"]),
                 )
             if not bound and self.chat:
-                kickoff = (
-                    goal
-                    + "\n\nSwarm collaboration ID: "
-                    + result["id"]
-                    + ". You are the existing Roami Main coordinating this swarm. Discover swarm_members_register, swarm_plan and swarm_status using tool_list. Register new roles required by the user, then assign work with their stable memberId. For a requested reduction in scope, discover swarm_members_lifecycle and retire the exact stopped member IDs. Restore the same identity when its role returns. Plan named members with appropriate executors, goals and acceptance criteria; create a final integration item with verified dependencies. Use swarm_post for shared discussion and swarm_memory_read/write for durable team knowledge. Declare artifact or external_action deliverables when the requested outcome needs files or real external actions; plans and URLs are not completion. For later rounds reuse the existing named member and task via task_steer; never append r2/r3 members to replace its conversation. task_steer forwards the current user request and records it in the group/member thread. swarm_post only writes discussion; it does not deliver work. Use session_send only for a verified unrelated legacy session with its durable reply channel. Do not start a separate commander or use legacy swarm add. Report blockers and verified deliverables here."
-                    + " Use the exact registered CLI command and input schema returned by tool_list or roami swarm help. Submit each managed command alone: no cd prefix, shell chaining or pipes; the host binds the execution context. Never probe a write operation with placeholder goals or acceptance criteria. Planning dispatches real tasks, so every item must carry its complete actual instructions and acceptance before submission."
-                )
+                kickoff = execution_prompt("swarm-kickoff.md").replace("{{SWARM_ID}}", result["id"])
+                kickoff = goal + "\n\n" + kickoff
                 start = self.conversations.accept_in_transaction(
                     db, owner, cid, "swarm.start:" + result["id"], kickoff
                 )
@@ -411,6 +408,8 @@ class SwarmPlans:
             raise DomainError("INVALID_SWARM_MEMBER_PAGE")
 
         def read(db):
+            group(db, owner, sid)
+            reconcile_rounds(db, member_id=member_id, swarm_id=sid)
             info = snapshot(db, owner, sid, work_pause_view=work_pause_view)
             member = next(
                 (
@@ -429,7 +428,7 @@ class SwarmPlans:
 
             return {"member": member, "rounds": round_page(db, owner, member_id, before, limit)}
 
-        return await self.db.call(read)
+        return await self.db.call(read, write=True)
 
     async def memory_read(self, owner, sid, *, offset=None, limit=8000, expected_sha256=None):
         from roami_agent.storage.swarm_memory import read_memory
@@ -828,7 +827,17 @@ class SwarmPlans:
         )
         command_key = member_post_command_key(db, owner, sid, spec["commandKey"], identity_binding)
 
+        def project_post(value, post_id):
+            if project_post_handoffs(db, value, post_id):
+                from roami_agent.storage.swarm_inbox_wakeup import queue_post
+
+                queue_post(db, value, post_id)
+
+        applied = False
+
         def apply():
+            nonlocal applied
+            applied = True
             from roami_agent.storage.swarm_members import assert_member_active
 
             value = group(db, owner, sid)
@@ -867,6 +876,7 @@ class SwarmPlans:
                 "swarm.message:" + hashlib.sha256(encoded([sid, command_key]).encode()).hexdigest()
             )
             result, created = record_post(db, value, spec, author, task_id, binding, delivery_key)
+            project_post(value, result["id"])
             if spec.get("yieldToMain"):
                 from roami_agent.storage.swarm_member_yield import request
 
@@ -877,7 +887,7 @@ class SwarmPlans:
                 changed(db, value, "swarm.message")
             return result
 
-        return receipt(
+        result = receipt(
             db,
             owner,
             command_key,
@@ -885,6 +895,9 @@ class SwarmPlans:
             apply,
             swarm_id=sid,
         )
+        if not applied:
+            project_post(group(db, owner, sid), result["id"])
+        return result
 
     async def inbox(self, owner, sid, spec, *, binding=None, require_current=False):
         from roami_agent.dispatch.swarm_message_binding import bound_member
@@ -1061,15 +1074,7 @@ class SwarmPlans:
                             "UPDATE swarm_work_items SET task_id=? WHERE id=?",
                             (task["id"], item["id"]),
                         )
-                        from roami_agent.storage.swarm_members import record_round
-
-                        record_round(
-                            db,
-                            task["id"],
-                            task["revision"],
-                            task["origin_message_id"],
-                            json.loads(task["intent_json"])["goal"],
-                        )
+                        reconcile_rounds(db, task_id=task["id"])
                         changed(db, info, "swarm.assigned")
 
                     task_target = (

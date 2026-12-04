@@ -7,12 +7,10 @@ from roami_agent.protocol.errors import DomainError, public_error_code
 from roami_agent.protocol.serialization import encoded
 from roami_agent.storage.database import row, rows
 from roami_agent.storage.swarm_completion_bridge import KIND as COORDINATION_JOB
-from roami_agent.storage.swarm_coordination_results import (
-    _source_available as task_source_available,
-)
-from roami_agent.storage.swarm_coordination_results import pending as pending_results
 from roami_agent.storage.swarm_coordination_tasks import request_context
-from roami_agent.storage.task_result_receipts import receipt_for_run
+from roami_agent.storage.swarm_state_machine import pending as pending_results
+from roami_agent.storage.swarm_state_machine import receipt_for_run
+from roami_agent.storage.swarm_state_machine import source_available as task_source_available
 
 
 def checkpoint_context(db, binding):

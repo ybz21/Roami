@@ -9,13 +9,11 @@ from roami_agent.conversation.message_content import message_content
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.serialization import encoded
 from roami_agent.storage.database import row, rows
-from roami_agent.storage.swarm_coordination_results import (
-    _source_available as task_source_available,
-)
 from roami_agent.storage.swarm_delegations import source_digest, user_source, visible_source
 from roami_agent.storage.swarm_goal_checkpoint import checkpoint_context
 from roami_agent.storage.swarm_goal_schedule import proposal
 from roami_agent.storage.swarm_repository import receipt
+from roami_agent.storage.swarm_state_machine import source_available as task_source_available
 from roami_agent.storage.task_instruction import current_instruction
 
 SCHEDULE_INSTRUCTIONS = (
