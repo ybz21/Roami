@@ -148,7 +148,7 @@ export default {
   'settings.p2pPrincipleStep1Help': '双方各自向 STUN 查询公网映射；STUN 只回答地址，不转发业务数据。',
   'settings.p2pPrincipleStep2': '换地址：交换两张门牌号',
   'settings.p2pPrincipleStep2Help': '信令把双方的公网地址互换；这一步只传几 KB 的控制消息。',
-  'settings.p2pPrincipleStep3': '同时发包：NAT 放行 → 直连',
+  'settings.p2pPrincipleStep3': '同时发包：NAT 放行，直连',
   'settings.p2pPrincipleStep3Help': '双方同时向对端公网地址发包，NAT 因出站包建立反向放行规则；ICE 选中候选对后走 UDP 直连，打洞失败才回退中转。',
   'settings.p2pPrincipleDirect': 'UDP 直连',
   'settings.p2pPrincipleRelay': '打洞失败才走 frp / TURN；带宽受中转限制',

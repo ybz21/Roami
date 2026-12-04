@@ -12,7 +12,7 @@ function Step({ n, title, children }: { n: number; title: string; children: Reac
     <li className="tt-p2p-step">
       <span className="tt-p2p-step-n" aria-hidden>{n}</span>
       <div className="tt-p2p-step-body">
-        <h4>{title}</h4>
+        <h3>{title}</h3>
         {children}
       </div>
     </li>
@@ -74,7 +74,7 @@ export function P2PPrinciple() {
         </ol>
 
         <div className="tt-p2p-bandwidth">
-          <h4>{t('settings.p2pPrincipleBandwidthTitle')}</h4>
+          <h3>{t('settings.p2pPrincipleBandwidthTitle')}</h3>
           <div className="tt-p2p-bar direct"><span>{t('settings.p2pPrincipleDirectFormula')}</span></div>
           <div className="tt-p2p-bar relay"><span>{t('settings.p2pPrincipleRelayFormula')}</span></div>
           <p>{t('settings.p2pPrincipleNotFaster')}</p>

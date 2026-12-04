@@ -148,7 +148,7 @@ export default {
   'settings.p2pPrincipleStep1Help': 'Both sides ask STUN for their public mapping; STUN only answers with an address and never relays traffic.',
   'settings.p2pPrincipleStep2': 'Exchange addresses',
   'settings.p2pPrincipleStep2Help': 'Signaling swaps the two public addresses; only a few KB of control messages.',
-  'settings.p2pPrincipleStep3': 'Send at the same time: NAT opens → direct',
+  'settings.p2pPrincipleStep3': 'Send at the same time: NAT opens, direct',
   'settings.p2pPrincipleStep3Help': 'Both sides send to each other’s public address; each NAT creates a return rule for the outbound packet. ICE then selects a candidate pair for UDP direct; relay is only the fallback.',
   'settings.p2pPrincipleDirect': 'UDP direct',
   'settings.p2pPrincipleRelay': 'Relay (frp / TURN) only if hole punching fails; bandwidth is capped by the relay',
