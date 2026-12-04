@@ -57,6 +57,10 @@
   .warn-note{border-left-color:var(--warn-border);background:var(--warn-soft)}
   .flow{border:1px solid var(--border-subtle);border-radius:var(--r-sm);background:var(--bg-term);padding:var(--sp-4);font-family:var(--mono);font-size:var(--fs-meta);line-height:1.7;white-space:pre-wrap;color:var(--text-dim);margin:var(--sp-3) 0}
   .flow b{color:var(--text-bright)} .flow .acc{color:var(--accent)} .flow .ok{color:var(--ok)} .flow .warn{color:var(--warn)}
+  .fig{margin:var(--sp-4) 0 var(--sp-5)}
+  .fig .cap{font-size:var(--fs-meta);color:var(--text-dimmer);margin:6px 2px 0}
+  .shot{border:1px solid var(--border);border-radius:var(--r-card);overflow:hidden;background:var(--bg-base)}
+  .shot img{display:block;width:100%;height:auto}
   footer{margin-top:64px;padding-top:20px;border-top:1px solid var(--border-subtle);color:var(--text-dimmer);font-size:var(--fs-meta)}
 </style>
 </head>
@@ -91,6 +95,12 @@
   </table>
 
   <h2><span class="n">02</span>浏览器事实与取数方式</h2>
+
+  <div class="fig">
+    <div class="shot"><img src="assets/hole-punching-principle.svg" alt="P2P 打洞原理图：控制面交换公网映射与候选，数据面走选中的 UDP 候选对，打洞失败回退 frp 或 TURN；带宽由接入网、NAT/路由器、运营商策略、RTT/丢包和 CPU 共同决定"></div>
+    <div class="cap">先看全景：STUN/信令只负责“把门推开”；数据面走选中的候选对，带宽由门后面那条路决定。</div>
+  </div>
+
   <h3>2.1 STUN 来源：候选事件或 local-candidate</h3>
   <p>2026-12-03 真 Chrome 146，两个 STUN（小米、Google），只产生一条 <code>srflx</code>：</p>
   <pre><code>cand srflx url=stun:stun.miwifi.com:3478

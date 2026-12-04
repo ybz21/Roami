@@ -1,0 +1,163 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1240" height="960" viewBox="0 0 1240 960" role="img" aria-labelledby="title desc">
+  <title id="title">P2P 打洞原理：控制面只交换地址，数据面走选中的候选对</title>
+  <desc id="desc">浏览器与节点各自通过 STUN 发现公网映射，经信令交换候选后同时向对端公网地址发包，NAT 放行后形成 UDP 直连。STUN 不在数据路径上。打洞失败时回退 frp 或 TURN 中转。带宽由接入网、NAT/路由器转发、运营商策略、RTT/丢包、CPU 和中转容量共同决定。</desc>
+  <defs>
+    <style>
+      .bg { fill:#0d1117; }
+      .card { fill:#161b22; stroke:#30363d; stroke-width:1.2; }
+      .chip { fill:#0d1117; stroke:#21262d; stroke-width:1; }
+      .title { font:600 26px Inter,-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; fill:#e6edf3; }
+      .sub { font:13px Inter,-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; fill:#8b949e; }
+      .h { font:600 15px Inter,-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; fill:#e6edf3; }
+      .body { font:13px Inter,-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; fill:#e6edf3; }
+      .dim { font:12px Inter,-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; fill:#8b949e; }
+      .dimmer { font:11px Inter,-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; fill:#6e7681; }
+      .mono { font:12px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; fill:#8b949e; }
+      .section { font:600 14px Inter,-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; letter-spacing:.02em; }
+      .ctrl { stroke:#58a6ff; stroke-width:2; stroke-dasharray:6 5; fill:none; }
+      .dataA { stroke:#3fb950; stroke-width:7; fill:none; stroke-linecap:round; }
+      .dataB { stroke:#3fb950; stroke-width:7; fill:none; stroke-linecap:round; opacity:.45; }
+      .relay { stroke:#d29922; stroke-width:2.5; stroke-dasharray:5 6; fill:none; }
+      .ok { fill:#3fb950; }
+      .acc { fill:#58a6ff; }
+      .warn { fill:#d29922; }
+      .pill-ok { fill:rgba(63,185,80,.14); stroke:rgba(63,185,80,.42); }
+      .pill-acc { fill:rgba(31,111,235,.14); stroke:rgba(88,166,255,.45); }
+      .pill-warn { fill:rgba(210,153,34,.12); stroke:rgba(210,153,34,.40); }
+      .dot-ok { fill:#3fb950; }
+      .dot-acc { fill:#58a6ff; }
+      .dot-warn { fill:#d29922; }
+    </style>
+    <marker id="arrowBlue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#58a6ff"/>
+    </marker>
+    <marker id="arrowGreen" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#3fb950"/>
+    </marker>
+    <marker id="arrowWarn" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#d29922"/>
+    </marker>
+    <linearGradient id="dataGrad" x1="0" x2="1">
+      <stop offset="0" stop-color="#3fb950"/>
+      <stop offset="1" stop-color="#3fb950"/>
+    </linearGradient>
+  </defs>
+
+  <rect class="bg" width="1240" height="960" rx="18"/>
+  <text class="title" x="44" y="54">P2P 打洞原理：控制面只交换地址，数据面直连</text>
+  <text class="sub" x="44" y="82">STUN 只负责“我是谁、我从外面看长什么样”；推开门之后跑多快，取决于门后面那条路。</text>
+
+  <!-- 图例 -->
+  <line x1="842" y1="48" x2="882" y2="48" stroke="#3fb950" stroke-width="6" stroke-linecap="round"/>
+  <text class="dim" x="890" y="52">数据面</text>
+  <line x1="956" y1="48" x2="996" y2="48" class="ctrl"/>
+  <text class="dim" x="1004" y="52">控制面</text>
+  <line x1="1068" y1="48" x2="1108" y2="48" class="relay"/>
+  <text class="dim" x="1116" y="52">回退中转</text>
+
+  <!-- ① 控制面 -->
+  <text class="section acc" x="44" y="126">① 控制面：发现公网映射，交换双方候选</text>
+
+  <rect class="card" x="44" y="150" width="250" height="88" rx="12"/>
+  <text class="h" x="64" y="180">浏览器 A</text>
+  <text class="mono" x="64" y="204">私网 192.168.1.10:5000</text>
+  <text class="dimmer" x="64" y="224">ICE 收集 host / srflx 候选</text>
+
+  <rect class="card" x="44" y="258" width="250" height="72" rx="12"/>
+  <text class="h" x="64" y="286">NAT A</text>
+  <text class="mono" x="64" y="310">公网映射 1.2.3.4:6000</text>
+
+  <rect class="card" x="946" y="150" width="250" height="88" rx="12"/>
+  <text class="h" x="966" y="180">Roami 节点 B</text>
+  <text class="mono" x="966" y="204">私网 10.0.0.20:7000</text>
+  <text class="dimmer" x="966" y="224">ICE 收集 host / srflx 候选</text>
+
+  <rect class="card" x="946" y="258" width="250" height="72" rx="12"/>
+  <text class="h" x="966" y="286">NAT B</text>
+  <text class="mono" x="966" y="310">公网映射 5.6.7.8:8000</text>
+
+  <rect class="card" x="490" y="150" width="260" height="72" rx="12"/>
+  <text class="h" x="620" y="180" text-anchor="middle">STUN 服务器</text>
+  <text class="dim" x="620" y="204" text-anchor="middle">只回答公网映射，不转发数据</text>
+
+  <rect class="card" x="490" y="246" width="260" height="72" rx="12"/>
+  <text class="h" x="620" y="276" text-anchor="middle">信令通道（WebSocket）</text>
+  <text class="dim" x="620" y="300" text-anchor="middle">交换双方候选地址</text>
+
+  <!-- 控制面箭头 -->
+  <line x1="294" y1="180" x2="482" y2="180" class="ctrl" marker-start="url(#arrowBlue)" marker-end="url(#arrowBlue)"/>
+  <text class="dimmer" x="388" y="166" text-anchor="middle">① STUN 查询 / 应答（几百字节）</text>
+
+  <line x1="946" y1="180" x2="758" y2="180" class="ctrl" marker-start="url(#arrowBlue)" marker-end="url(#arrowBlue)"/>
+  <text class="dimmer" x="852" y="166" text-anchor="middle">① STUN 查询 / 应答</text>
+
+  <line x1="294" y1="224" x2="482" y2="270" class="ctrl" marker-end="url(#arrowBlue)"/>
+  <line x1="946" y1="224" x2="758" y2="270" class="ctrl" marker-end="url(#arrowBlue)"/>
+  <text class="dimmer" x="388" y="246" text-anchor="middle">② 上报候选</text>
+  <text class="dimmer" x="852" y="246" text-anchor="middle">② 下发对端候选</text>
+
+  <!-- ② 数据面 -->
+  <text class="section ok" x="44" y="382">② 数据面：双方同时向对端公网地址发包，NAT 放行，选中候选对</text>
+
+  <!-- 双向 U 形数据路径：两条平行线，避免方向歧义 -->
+  <path class="dataA" d="M 150 330 L 150 420 L 1090 420 L 1090 330" marker-end="url(#arrowGreen)"/>
+  <path class="dataB" d="M 1070 330 L 1070 438 L 170 438 L 170 330" marker-end="url(#arrowGreen)"/>
+
+  <rect class="pill-ok" x="462" y="396" width="316" height="26" rx="13"/>
+  <text class="body ok" x="620" y="414" text-anchor="middle">直连 UDP：host / srflx 选中候选对 · MB/s</text>
+
+  <text class="dimmer" x="620" y="458" text-anchor="middle">A → B′ 与 B → A′ 同时发包；每一端的 NAT 因出站包建立反向放行规则，回包才进得来</text>
+
+  <!-- ③ 回退中转 -->
+  <text class="section warn" x="44" y="512">③ 打洞失败：回退中转（frp / TURN）</text>
+
+  <rect class="card" x="490" y="532" width="260" height="76" rx="12"/>
+  <text class="h" x="620" y="562" text-anchor="middle">frp / TURN 中转</text>
+  <text class="dim" x="620" y="586" text-anchor="middle">带宽受中转机、隧道、中心限制</text>
+
+  <path class="relay" d="M 30 330 L 30 570 L 482 570" marker-end="url(#arrowWarn)"/>
+  <path class="relay" d="M 1210 330 L 1210 570 L 758 570" marker-end="url(#arrowWarn)"/>
+  <text class="dimmer" x="40" y="558">打洞失败</text>
+  <text class="dimmer" x="1200" y="558" text-anchor="end">打洞失败</text>
+
+  <!-- 带宽说明 -->
+  <rect class="card" x="44" y="640" width="1152" height="286" rx="14"/>
+  <text class="h" x="68" y="676">带宽由什么决定？</text>
+  <text class="body" x="68" y="706">直连 ≈ min(接入网 A、接入网 B、路由器/NAT 转发、路径容量)</text>
+  <text class="body" x="68" y="730">中转 ≈ min(直连路径、中转带宽、中转 CPU/隧道)</text>
+
+  <g>
+    <rect class="chip" x="68" y="752" width="208" height="66" rx="10"/>
+    <text class="body" x="84" y="778">接入网</text>
+    <text class="dim" x="84" y="800">Wi-Fi / 4G / 5G</text>
+  </g>
+  <g>
+    <rect class="chip" x="292" y="752" width="208" height="66" rx="10"/>
+    <text class="body" x="308" y="778">NAT / 路由器</text>
+    <text class="dim" x="308" y="800">转发能力、conntrack</text>
+  </g>
+  <g>
+    <rect class="chip" x="516" y="752" width="208" height="66" rx="10"/>
+    <text class="body" x="532" y="778">运营商策略</text>
+    <text class="dim" x="532" y="800">UDP / P2P QoS 限速</text>
+  </g>
+  <g>
+    <rect class="chip" x="740" y="752" width="208" height="66" rx="10"/>
+    <text class="body" x="756" y="778">RTT / 丢包</text>
+    <text class="dim" x="756" y="800">SCTP 拥塞窗口 / BDP</text>
+  </g>
+  <g>
+    <rect class="chip" x="964" y="752" width="208" height="66" rx="10"/>
+    <text class="body" x="980" y="778">两端 CPU / 并发</text>
+    <text class="dim" x="980" y="800">SCTP 缓冲、加密开销</text>
+  </g>
+
+  <rect class="pill-acc" x="68" y="838" width="332" height="26" rx="13"/>
+  <text class="body acc" x="234" y="856" text-anchor="middle">STUN 不在数据路径上</text>
+  <text class="dim" x="416" y="856">打洞本身只花几百字节，不占持续带宽。</text>
+
+  <text class="body warn" x="68" y="886" font-weight="600">打洞成功 ≠ 一定更快：</text>
+  <text class="dim" x="216" y="886">ICE 选的是“能通且优先级高”的候选对，不是“带宽最大”的；运营商对 UDP 大流量限速时，直连可能比中转慢。</text>
+
+  <text class="dimmer" x="68" y="910">TURN / frp 转发数据，所以中转才花带宽；STUN 只做地址发现和连通性检查。</text>
+</svg>
