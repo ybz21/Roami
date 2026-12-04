@@ -95,10 +95,14 @@ it('retains price and limit drafts after a rejected save', async () => {
   })
   setup(); await screen.findByLabelText('agent.proxy.dailyLimit')
   fireEvent.change(screen.getByLabelText('agent.proxy.dailyLimit'), { target: { value: '5' } })
-  fireEvent.click(screen.getByRole('button', { name: 'agent.models.save' }))
+  const save = screen.getByRole<HTMLButtonElement>('button', { name: 'agent.models.save' })
+  fireEvent.click(save)
   await screen.findByText('agent.gateway.periodBusy')
+  await waitFor(() => {
+    expect(save.disabled).toBe(false)
+    expect(save.classList.contains('ant-btn-loading')).toBe(false)
+  })
   expect((screen.getByLabelText('agent.proxy.dailyLimit') as HTMLInputElement).value).toBe('5')
-  expect((screen.getByRole('button', { name: 'agent.models.save' }) as HTMLButtonElement).disabled).toBe(false)
 })
 
 it('reconciles an unknown charge only after amount, reason and explicit confirmation', async () => {
