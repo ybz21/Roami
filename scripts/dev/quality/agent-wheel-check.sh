@@ -17,7 +17,7 @@ for bundle in standard product; do
     if [[ "$bundle" == product ]]; then
         bundled=1
         application=(--application roami_okr.runtime)
-        tests=(test_swarm_daily_http.py test_publication_versions.py)
+        tests=(test_swarm_daily_http.py test_okr_development_skill.py)
     fi
     ROAMI_AGENT_PRODUCT_BUNDLE="$bundled" uv build --wheel "$runtime" --out-dir "$folder"
     uv venv --python 3.12 "$folder/venv" --quiet
@@ -34,8 +34,7 @@ import roami_agent
 
 assert Path(roami_agent.__file__).is_relative_to(Path(sys.prefix))
 product = sys.argv[1] == "product"
-for package in ("roami_okr", "roami_publication"):
-    assert (find_spec(package) is not None) == product, package
+assert (find_spec("roami_okr") is not None) == product, "roami_okr"
 print(f"{sys.argv[1]} wheel: package boundary verified")
 PY
         "$folder/venv/bin/python" -I - "$folder/data" <<'PYTHON'

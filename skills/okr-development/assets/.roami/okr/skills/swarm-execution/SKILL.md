@@ -19,7 +19,7 @@ description: 接续固定团队执行并独立验收。
 
 ## 产物清单
 
-制作成员用 `scripts/artifact_manifest.py` 生成本轮清单，Main 用同一脚本的 `--check` 核对实际文件字节和 SHA256。任务身份从宿主当前任务读取。命令见[发布手册](../../manuals/publishing.md)。
+制作成员用 `scripts/artifact_manifest.py` 生成本轮清单，Main 用同一脚本的 `--check` 核对实际文件字节和 SHA256。任务身份从宿主当前任务读取。命令见本项目交付手册。
 
 交给 Main 的每个最终文件都写成实际 Markdown 链接，例如 `[发布输入清单](materials/本轮/manifest.json)`。
 用当前 task/revision/run 发 `handoff`，把同一链接也列在最终答复中。文件以受管工作区为根，链接指向真实已冻结的版本。

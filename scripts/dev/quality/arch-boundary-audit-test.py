@@ -157,9 +157,44 @@ from roami_agent import dispatch
             [
                 f"{AGENT}/app.py:1: roami_agent cannot import roami_okr",
                 f"{AGENT}/app.py:2: roami_agent cannot import roami_publication",
+                f"{AGENT}/app.py:2: project business term roami_publication",
                 f"{AGENT}/app.py:1: framework contains prohibited term okr",
             ],
         )
+
+    def test_blocks_promotion_assets_in_product_and_build_roots(self):
+        self.write("agent-runtime/src/roami_okr/tool.py", "seed = 'bilibili'\n")
+        self.write(
+            "skills/okr-development/parts/connectors/bilibili/SKILL.md", "video\n"
+        )
+        self.write("scripts/build/bundle.sh", "echo x_channel\n")
+        self.write("scripts/dev/quality/agent-wheel-check.sh", "echo X_CHANNEL\n")
+        result = self.audit()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        for expected in (
+            "agent-runtime/src/roami_okr/tool.py:1: project business term bilibili",
+            "skills/okr-development/parts/connectors/bilibili/SKILL.md: project business path term bilibili",
+            "scripts/build/bundle.sh:1: project business term x_channel",
+            "scripts/dev/quality/agent-wheel-check.sh:1: project business term X_CHANNEL",
+        ):
+            self.assertIn(expected, result.stderr)
+
+    def test_blocks_promotion_terms_in_migrations_but_allows_design_docs(self):
+        self.write(
+            "agent-runtime/migrations/0027_swarm_publications.sql",
+            "CREATE TABLE t(channel TEXT CHECK(channel IN ('x','bilibili')));\n",
+        )
+        self.write(
+            "docs/design/20261202-swarm-longevity-review/report.md",
+            "roami_publication bilibili x_channel\n",
+        )
+        result = self.audit()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn(
+            "agent-runtime/migrations/0027_swarm_publications.sql:1: project business term bilibili",
+            result.stderr,
+        )
+        self.assertNotIn("docs/design", result.stderr)
 
     def test_blocks_business_terms_in_every_backend_scope(self):
         self.write(f"{AGENT}/prompts/notice.md", "Daily-Operations")
@@ -192,7 +227,7 @@ from roami_agent import dispatch
             'load("roami_agent.dispatch.scheduler")\nfrom roami_agent.spi import RuntimePlugin\n',
         )
         self.write(
-            "agent-runtime/src/roami_publication/tool.py",
+            "agent-runtime/src/roami_okr/tool.py",
             'import roami_agent.server.http\n__import__("roami_agent.storage.database")\n',
         )
         result = self.audit()

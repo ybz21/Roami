@@ -28,14 +28,6 @@ okr_draft_dir="$(mktemp -d)"
 cp -R "$okr_skill_dir/assets/." "$okr_draft_dir/"
 ```
 
-The copied `collection-store` Skill includes a standard-library Python SQLite
-initializer and publication registry. Read its SKILL.md before initialization;
-use the actual project ID, never a fixture. This collection database does not
-replace the host's confirmed OKR database or feed HTML directly. Main-approved
-publications can be discovered by a stable Connector without editing the Skill
-package for each post. Candidate batches still require independent Main
-confirmation and a real dashboard readback.
-
 For structured source rows, the copied `dashboard-storage` Skill adds a separate
 empty SQLite source store: declare business schemas, ingest immutable row versions,
 read/export scoped candidates and make consistent backups. Read that Skill before
@@ -43,8 +35,8 @@ initializing it. These rows still require Main confirmation through the supporte
 Connector protocol; a source database is not the confirmed dashboard.
 
 Then combine `parts/` for Python/MCP sources, HTML fragments and executor roles.
-Content-growth, product-delivery and operations under `examples/` are optional
-reference overlays, not a substitute for the complete generic directory. Fill
+Product-delivery and operations under `examples/` are optional reference overlays,
+not a substitute for the complete generic directory. Fill
 intentional `{{...}}` template parameters from the user/project; targets, dates,
 repo, role duties and widget count remain editable. Keep this work in the
 isolated draft. Never put the package's fixtures or example counts into live

@@ -5,6 +5,7 @@ import base64
 import json
 
 from roami_agent.context.image_preparation import prepare_image_bundle
+from roami_agent.context.main_artifact_images import main_artifact_images
 from roami_agent.context.main_file_images import main_file_images
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.image_limits import MAX_CONTEXT_IMAGES, ImageLimits
@@ -31,6 +32,7 @@ class ChatImages:
         extra, extra_unavailable = (
             await self.tool_images(self.db, turn, plan, prompt) if self.tool_images else ([], [])
         )
+        extra = [*await main_artifact_images(self.db, turn, plan, prompt), *extra]
         unavailable.extend(extra_unavailable)
         items = [*extra, *files, *items]
         if not items and not unavailable:

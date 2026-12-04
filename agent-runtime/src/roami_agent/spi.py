@@ -30,6 +30,7 @@ from roami_agent.storage.task_deliverables import (
     read_output,
     reported_paths,
 )
+from roami_agent.tools.action_approval import register_coordinated_action_approval
 
 __all__ = [
     "OUTPUT_SUFFIXES",
@@ -53,6 +54,7 @@ __all__ = [
     "project_team",
     "queue_schedule_trigger",
     "read_output",
+    "register_coordinated_action_approval",
     "reported_paths",
     "source_digest",
     "text_coverage",

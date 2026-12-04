@@ -96,7 +96,7 @@ async def test_large_coordination_uses_bound_read_only_context_without_changing_
     )
     context = None
     allowed = {
-        "swarm_publication_release",
+        "swarm_project_context",
         "task_status",
         "swarm_inbox_read",
         "swarm_verify",
@@ -113,7 +113,7 @@ async def test_large_coordination_uses_bound_read_only_context_without_changing_
     directory = runtime.tools.directory
     real_list = directory.list
     preferred = []
-    for name in ("swarm_publication_release", "task_status", "swarm_inbox_read", "swarm_verify"):
+    for name in ("swarm_project_context", "task_status", "swarm_inbox_read", "swarm_verify"):
         item = real_list(query=name, limit=1, allowed=allowed)["items"][0]
         assert item["name"] == name
         preferred.append({field: item[field] for field in ("name", "description", "inputSchema")})

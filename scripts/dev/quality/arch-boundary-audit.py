@@ -16,7 +16,7 @@ SHARED_UI_ROOTS = (
     Path("frontend/src/components/agent"),
 )
 OKR_TOKEN = re.compile(r"okr", re.IGNORECASE)
-PRODUCT_SOURCES = {PYTHON_ROOT / name for name in ("roami_okr", "roami_publication")}
+PRODUCT_SOURCES = {PYTHON_ROOT / name for name in ("roami_okr",)}
 PRIVATE_AGENT_LAYERS = {"storage", "dispatch", "server"}
 FRAMEWORK_ROOTS = (
     AGENT_SOURCE,
@@ -24,6 +24,16 @@ FRAMEWORK_ROOTS = (
     Path("internal/agent/execution"),
 )
 FRAMEWORK_PROXY = Path("internal/server/agent-runtime.go")
+PROMOTION_TERMS = re.compile(r"roami_publication|bilibili|x_channel", re.IGNORECASE)
+PROMOTION_ROOTS = (
+    Path("agent-runtime"),
+    Path("skills/okr-development"),
+    Path("scripts/build"),
+)
+PROMOTION_FILES = {
+    Path("install.sh"),
+    Path("scripts/dev/quality/agent-wheel-check.sh"),
+}
 SQL_STATEMENT = re.compile(
     r"^\s*(?:SELECT|WITH|INSERT|UPDATE|DELETE|PRAGMA|ALTER|CREATE|DROP|REPLACE)\b",
     re.IGNORECASE,
@@ -231,6 +241,25 @@ def framework_violations(files):
                 yield f"{file}:{line}: framework contains prohibited term {match.group()}"
 
 
+def promotion_residue_violations(files):
+    for file in files:
+        if file not in PROMOTION_FILES and not any(
+            root == file or root in file.parents for root in PROMOTION_ROOTS
+        ):
+            continue
+        try:
+            source = file.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            continue
+        path_match = PROMOTION_TERMS.search(file.as_posix())
+        if path_match:
+            yield f"{file}: project business path term {path_match.group()}"
+        for line, content in enumerate(source.splitlines(), 1):
+            match = PROMOTION_TERMS.search(content)
+            if match:
+                yield f"{file}:{line}: project business term {match.group()}"
+
+
 def name_violations(files):
     for file in files:
         stem = re.sub(r"^(?:test_)|(?:[._](?:test|spec))$", "", file.stem)
@@ -261,6 +290,7 @@ def main():
     violations = [
         *go_violations(files),
         *python_violations(files),
+        *promotion_residue_violations(paths),
         *name_violations(files),
         *framework_violations(paths),
         *frontend_zero_okr_violations(files),

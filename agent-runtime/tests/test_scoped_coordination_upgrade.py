@@ -165,6 +165,10 @@ async def test_upgrade_keeps_scope_approval_and_inflight_receipt(tmp_path, monke
             frozen = ActionApprovalLedger.version(db, "alice", "legacy-version")
             assert frozen["manifest_json"] == encoded(manifest)
             assert frozen["manifest_sha256"] == manifest_digest
+            assert row(
+                db,
+                "SELECT id,action_kind FROM action_intents WHERE id='legacy-intent'",
+            ) == {"id": "legacy-intent", "action_kind": "x"}
             assert ActionApprovalLedger.latest_decision(db, frozen["id"])["id"] == "review-id"
             assert row(
                 db,
@@ -232,3 +236,46 @@ async def test_upgrade_keeps_scope_approval_and_inflight_receipt(tmp_path, monke
         await after.call(verify, write=True)
     finally:
         await after.close()
+
+
+async def test_current_schema_creation_and_reopen_keep_converted_fact_tables(tmp_path):
+    path = tmp_path / "runtime.db"
+
+    def inspect(db):
+        tables = {
+            record[0] for record in db.execute("SELECT name FROM sqlite_master WHERE type='table'")
+        }
+        assert {
+            "action_intents",
+            "action_versions",
+            "action_reviews",
+            "artifact_source_files",
+        } <= tables
+        assert (
+            not {
+                "swarm_publication_items",
+                "swarm_publication_versions",
+                "swarm_publication_reviews",
+                "swarm_publication_source_files",
+            }
+            & tables
+        )
+        return db.execute("SELECT MAX(version) FROM schema_meta").fetchone()[0]
+
+    first = Database(path, tmp_path, managed=False)
+    await first.open()
+    try:
+        version = await first.call(inspect)
+    finally:
+        await first.close()
+    assert version == migrations.SCHEMA_VERSION
+
+    reopened = Database(path, tmp_path, managed=False)
+    await reopened.open()
+    try:
+        assert await reopened.call(inspect) == version
+        assert (
+            await reopened.call(lambda db: db.execute("PRAGMA foreign_key_check").fetchall()) == []
+        )
+    finally:
+        await reopened.close()

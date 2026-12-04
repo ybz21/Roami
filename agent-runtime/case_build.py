@@ -40,11 +40,12 @@ class CaseBuildHook(BuildHookInterface):
 
     def include_product(self, root, includes):
         if self.target_name == "wheel":
-            for name in ("roami_okr", "roami_publication"):
-                package = root / "src" / name
-                for source in package.rglob("*"):
-                    if source.is_file() and source.suffix in {".py", ".json"}:
-                        includes[str(source)] = str(Path(name) / source.relative_to(package))
+            package = root / "src" / "roami_okr"
+            for source in package.rglob("*"):
+                if source.is_file() and source.suffix in {".py", ".json"}:
+                    includes[str(source)] = str(
+                        Path("roami_okr") / source.relative_to(package)
+                    )
         skill = root / "skills/okr-development"
         if not skill.is_dir():
             skill = root.parent / "skills/okr-development"

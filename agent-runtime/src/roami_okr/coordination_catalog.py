@@ -20,10 +20,7 @@ SWARM_WRITES = {
     "swarm_memory_edit",
     "swarm_project_update",
     "swarm_verify",
-    "swarm_publication_prepare",
-    "swarm_publication_media",
-    "swarm_publication_review",
-    "swarm_publication_release",
+    "swarm_action_approval",
 }
 COORDINATION_OPERATIONS = (
     SWARM_READS
@@ -60,7 +57,7 @@ def operation(tool):
             "object and ID with only the revision changed. "
             "CONNECTOR_BATCH_ALREADY_CONFIRMED_REQUEST_CONFLICT rejects this request, not the old fact; "
             "read the original receipt and never describe it as discarded. Do not supply operationKey. "
-            "Use this operation for those records only. Publication uses separate registered operations."
+            "Use this operation for those records only."
         )
     elif tool.name == "swarm_memory_write":
         description = (

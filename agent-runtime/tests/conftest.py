@@ -5,6 +5,11 @@ from roami_agent.storage.database import Database
 
 
 @pytest.fixture
+def delegated_project_id():
+    return "project-a"
+
+
+@pytest.fixture
 async def store(tmp_path):
     database = Database(tmp_path / "database/agents/runtime.db", tmp_path, managed=False)
     await database.open()

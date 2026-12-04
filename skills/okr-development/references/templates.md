@@ -24,7 +24,6 @@ before applying the draft. See [Team](../assets/.roami/okr/manuals/team.md#ÊàêÂë
 `template.json` explains decisions still required. The seeds do not include
 observations, Main/member/provider identities or a running schedule.
 
-- content-growth: public repository metrics and a small content team.
 - product-delivery: manually verified milestones and critical workflows.
 - operations: observed business metrics and investigation duties.
 
@@ -64,9 +63,5 @@ Do not copy this overlay to a host without the HTML capability.
 The complete template contains an unbound `connectors/source/` Skill proposal;
 fill it and select Python/MCP parts before adding it to configuration.connectors.
 The GitHub overlay includes its complete file/binding declaration and a preparation
-script. The optional Bilibili part similarly includes a Python fetch/prepare CLI
-for a confirmed public video's cumulative statistics; its Skill describes the
-source identity, declared files and field mapping. The optional publication-workload
-part turns the reviewed project publication registry into a daily Connector batch.
-Copy parts into a draft first and preserve existing custom code through review.
+script. Copy parts into a draft first and preserve existing custom code through review.
 See [Connector batches](connector-batches.md).

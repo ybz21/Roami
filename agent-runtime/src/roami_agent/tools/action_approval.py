@@ -1,0 +1,43 @@
+"""Registered capability for independently reviewed action handoffs."""
+
+from roami_agent.coordinator.action_approval import coordinated_action_approval
+from roami_agent.protocol.tools import Tool, object_schema
+
+
+def register_coordinated_action_approval(registry, native_input):
+    async def call(args, binding):
+        return await coordinated_action_approval(registry.artifacts, binding, args, native_input)
+
+    string = {"type": "string", "minLength": 1}
+    registry.add(
+        Tool(
+            "swarm_action_approval",
+            "Bind a business key to its original member with intent. Use version to freeze the current succeeded task/revision/run, accountIdentity and deliverables. Fully read the selected artifacts with read artifact://ID before asking a later assistant message in this Main turn to approve. Images must appear in that message's model input. The host derives the review proof. Use handoff with the frozen account and window for an idempotent receipt, read to inspect the chain, and verify to recheck it.",
+            object_schema(
+                {
+                    "swarmId": string,
+                    "operation": {
+                        "type": "string",
+                        "enum": ["intent", "version", "review", "handoff", "read", "verify"],
+                    },
+                    "actionKind": {"type": "string", "pattern": "^[a-z][a-z0-9._-]{0,63}$"},
+                    "businessKey": {"type": "string", "minLength": 1, "maxLength": 100},
+                    "memberId": string,
+                    "intentId": string,
+                    "versionId": string,
+                    "manifest": {"type": "object"},
+                    "authorTaskId": string,
+                    "authorRevision": {"type": "integer", "minimum": 1},
+                    "authorRunId": string,
+                    "accountIdentity": string,
+                    "decision": {"type": "string", "enum": ["approved", "rejected"]},
+                    "feedback": {"type": "string", "maxLength": 4000},
+                    "window": string,
+                },
+                ["swarmId", "operation"],
+            ),
+            call,
+            main=True,
+            effect="write",
+        )
+    )

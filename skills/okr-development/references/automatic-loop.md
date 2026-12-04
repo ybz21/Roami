@@ -59,10 +59,11 @@ The generic template contains no manufactured member, provider or account IDs.
 
 ### Host-frozen candidates
 
-Discover `swarm_publication_prepare` and `swarm_publication_review` in the actual
-Main tool directory before using them. Their `roami swarm publication ...` aliases
-run through the registered Main tool interface, not the host's public CLI. First
-independently accept the original member's artifact task with `swarm_verify`.
+Discover the host-supported external-action approval and frozen-candidate review
+operations in the actual Main tool directory before using them. If the host exposes
+no such operation, keep the workflow in the project's own Skills and record the gap;
+do not invent an alias. First independently accept the original member's artifact
+task with `swarm_verify`.
 
 Include a separate publication manifest in the production assignment's
 acceptance criteria. The author reports the file in the final handoff so the
@@ -70,7 +71,7 @@ host retains it. Each selected `files[]` entry repeats the current task's
 `taskId`, `revision` and `runId` as flat fields matching the top-level
 `identity`, alongside `path`, `bytes` and `sha256`. This applies to reused
 media as well. Check the actual bytes and all identity fields before ending the
-author's run. The template's publishing manual includes the generator.
+author's run. The project's delivery manual should include the generator.
 
 Main selects body, title, tags, images, video, audio or subtitles by path
 relative to that manifest's directory and keeps one stable businessKey per
@@ -203,7 +204,7 @@ Main 与成员共用实际目录时，Main 续派后检查原任务已入队，�
 
 需要每天运行时，复用项目 daily-operations Skill 的 Python 入口与实际支持的原目标唤醒能力，再登记仅本项目的 cron 范围。既有 cron 的 action=agent 会新开实例；长期团队应使用可核验的原目标调用，而不是定时开新指挥。普通提醒、只读日报、active 目标或首次启动回执均不证明日程已装好，必须核对真实 nextRun/lastRun 和执行结果。通道尚未连接时如实报告；用户已授权的自动模式不永久改为逐条人工批准。
 
-实际发布与音轨审计按完整模板的 [发布操作手册](../assets/.roami/okr/manuals/publishing.md) 执行：沿用已核验的原生通道，转写最终成片而不是文稿，使用真实回执时刻。日汇总不得把成员自己的范围扩成项目事实；索引整理不作为已充分核验内容的投稿前置。公开浏览量、曝光与链接点击分别定义来源和口径，不相互填充。
+实际发布与音轨审计按项目自己的交付手册执行：沿用已核验的原生通道，转写最终成片而不是文稿，使用真实回执时刻。日汇总不得把成员自己的范围扩成项目事实；索引整理不作为已充分核验内容的投稿前置。公开浏览量、曝光与链接点击分别定义来源和口径，不相互填充。
 
 ## Keep human requests literal
 
