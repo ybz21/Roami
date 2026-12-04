@@ -1,3 +1,13 @@
+export type PluginOption = {
+  key: string
+  label: string
+  description?: string
+  default?: boolean
+  labels?: Record<string, string>
+  descriptions?: Record<string, string>
+  filtersModels?: boolean
+}
+
 export type PluginProvider = {
   id: string
   name: string
@@ -8,7 +18,7 @@ export type PluginProvider = {
   calls?: boolean
   renews?: boolean
   methods: { type: string; label: string; keyless?: boolean; labels?: Record<string, string> }[]
-  options: { key: string; label: string; description: string; default: boolean; labels?: Record<string, string> }[]
+  options: PluginOption[]
   models: { id: string; name: string }[]
 }
 

@@ -130,7 +130,21 @@ export default function ModelHub({ sub = '', onNav, embedded = false }: { sub?: 
       clearRemovedModels(ids, model.id)
       if (returnToList) back()
     }} />
-  const sourceAuthentication = sourceBase.pluginSourceId ? <><Button className="tt-model-source-account-add" icon={<PlusIcon />} disabled={!!addingAccount || controller.busy} loading={addingAccount === sourceBase.id} onClick={() => void addAccount(sourceBase)}>{t('hub.plugin.addAccount')}</Button>{accountError && <Alert type="error" role="alert" message={t(accountError)} />}<MagpieSourceSettings key={sourceBase.id} sourceId={sourceBase.pluginSourceId} initiallyOpen={accountToAuthorize === sourceBase.id} onChanged={controller.retry}/></> : undefined
+  const sourceAuthentication = sourceBase.pluginSourceId ? <>
+    <Button className="tt-model-source-account-add" icon={<PlusIcon />} disabled={!!addingAccount || controller.busy} loading={addingAccount === sourceBase.id} onClick={() => void addAccount(sourceBase)}>{t('hub.plugin.addAccount')}</Button>
+    {accountError && <Alert type="error" role="alert" message={t(accountError)} />}
+    <MagpieSourceSettings key={sourceBase.id} sourceId={sourceBase.pluginSourceId} initiallyOpen={accountToAuthorize === sourceBase.id}
+      onChanged={modelFilterChanged => {
+        if (modelFilterChanged) setSourceDrafts(previous => {
+          const draft = previous[sourceDraftKey] ?? initialSourceDraft(sourceBase, true)
+          return { ...previous, [sourceDraftKey]: {
+            ...draft, directory: null, directoryNames: undefined, fetchRequested: false,
+            modelFilterRevision: (draft.modelFilterRevision ?? 0) + 1,
+          } }
+        })
+        controller.retry()
+      }} />
+  </> : undefined
   const sourceManagement = detail === 'source' && id !== 'new' && sources.some(source => source.id === id)
     ? <div className="tt-model-source-management">{sourceDeletion(sourceBase, false)}</div> : undefined
   const connectionEditor = <ModelSourceEditor key={sourceBase.id} authentication={sourceAuthentication} management={sourceManagement} draft={sourceDraft} onChange={draft => setSourceDrafts(previous => ({ ...previous, [sourceDraftKey]: draft }))} catalog={value} busy={controller.busy} error={controller.error} retry={controller.retry} onBack={back} onEditModel={modelID => { setReturnSource(id); navigate('catalog/model/' + modelID) }} modelActions={(model, busy) => modelDeletion(model, busy, false)} onSave={async next => {
@@ -186,7 +200,7 @@ export default function ModelHub({ sub = '', onNav, embedded = false }: { sub?: 
         <div><dt>{t('capabilities.models.protocol')}</dt><dd>{t('capabilities.models.protocol.' + source.protocol)}</dd></div>
         <div><dt>{t('capabilities.models.authMode')}</dt><dd>{t('capabilities.models.auth.' + source.authMode)}</dd></div>
       </dl>}
-      {<div className="tt-model-connection-preview"><span>{t(attached.length ? 'hub.directory.total' : 'hub.empty.catalog', { count: new Intl.NumberFormat(locale).format(attached.length) })}</span>{!!attached.length && <p>{preview}</p>}</div>}
+      {<div className="tt-model-connection-preview"><span>{t(attached.length ? 'hub.directory.addedCount' : 'hub.empty.catalog', { count: new Intl.NumberFormat(locale).format(attached.length) })}</span>{!!attached.length && <p>{preview}</p>}</div>}
       {source.pluginDesktopUnavailable && <p className="agent-settings-hint">{t('hub.plugin.desktopOnly')}</p>}
       <div className="tt-model-connection-footer"><div className="tt-model-connection-pricing"><span>{t('pricing.default')}</span><strong>{t('pricing.'+(billing.saved?.pricing.sources?.[source.id]?.default?.mode || 'inherit'))}</strong>{sourcePriceDraftChanged(sourcePrices[source.id],billing.saved?.pricing.sources?.[source.id]) && <small>{t('pricing.draftKept')}</small>}</div>{source.pluginSourceId && <Button className="tt-model-card-add-account" icon={<PlusIcon />} aria-label={t('modelInteraction.addAccountTo',{name:label})} disabled={!!addingAccount || controller.busy} loading={addingAccount === source.id} onClick={() => void addAccount(source)}>{t('hub.plugin.addAccount')}</Button>}{sourceDeletion(source, true)}</div>
     </section>

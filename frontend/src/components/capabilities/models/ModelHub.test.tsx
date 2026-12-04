@@ -907,6 +907,50 @@ it('adds a separate plugin account from its card and opens the new account autho
  expect(vi.mocked(api).mock.calls.some(([method]) => method === 'PUT')).toBe(false)
 })
 
+it('shows model filters above collapsed authorization and discards the old directory when a filter changes', async () => {
+ const original = vi.mocked(api).getMockImplementation()!
+ const source = { ...catalog.sources[0], pluginSourceId: 'workbuddy', name: 'WorkBuddy', authMode: 'plugin' }
+ const sourcePath = '/agent/model-gateway/plugins/sources/workbuddy'
+ const optionRows = [
+  { key: 'free_only', label: 'Free models only', descriptions: { en: 'Only list free WorkBuddy models.' }, filtersModels: true },
+  { key: 'other', label: 'Other account option' },
+ ]
+ let options = { free_only: true, other: true }
+ vi.mocked(api).mockImplementation(async (method, path, body, request) => {
+  if (path === '/agent/model-gateway/catalog') return { data: { ...catalog, sources: [source], models: [] } }
+  if (path === sourcePath + '/info') return { data: {
+   provider: { id: 'workbuddy', name: 'WorkBuddy', signedIn: true, methods: [], options: optionRows },
+   options: { ...options },
+  } }
+  if (path === sourcePath + '/options') {
+   options = body.options
+   return { data: { ok: true } }
+  }
+  if (path.endsWith('/discover')) return { data: { models: options.free_only ? ['hy4flash-free'] : ['auto', 'hy4flash-free'] } }
+  return original(method, path, body, request)
+ })
+ mount('catalog/source/upstream')
+ const filter = await screen.findByRole<HTMLInputElement>('checkbox', { name: 'Free models only' })
+ expect(filter.checked).toBe(true)
+ expect(filter.closest('details')).toBeNull()
+ const authorization = screen.getByText('modelInteraction.authorization').parentElement as HTMLDetailsElement
+ expect(authorization.open).toBe(false)
+ expect(authorization.textContent).toContain('Other account option')
+ expect(document.getElementById(filter.getAttribute('aria-describedby')!)).toHaveProperty('textContent', 'Only list free WorkBuddy models.')
+ fireEvent.click(screen.getByRole('button', { name: 'modelInteraction.manageModels' }))
+ await screen.findByRole('checkbox', { name: 'hy4flash-free' })
+ expect(screen.queryByRole('checkbox', { name: 'auto' })).toBeNull()
+
+ fireEvent.click(filter)
+ await waitFor(() => expect(filter.checked).toBe(false))
+ expect(api).toHaveBeenCalledWith('POST', sourcePath + '/options', { options: { free_only: false, other: true } })
+ expect(screen.queryByRole('checkbox', { name: 'hy4flash-free' })).toBeNull()
+ expect(screen.getByText('hub.plugin.modelFilterChanged')).toBeTruthy()
+ fireEvent.click(screen.getByRole('button', { name: 'hub.directory.updateModels' }))
+ await screen.findByRole('checkbox', { name: 'auto' })
+ expect(screen.queryByText('hub.plugin.modelFilterChanged')).toBeNull()
+})
+
 it('changes a model display name while preserving its call ID and upstream identity', async () => {
  mount('catalog/model/coding')
  fireEvent.change(await screen.findByLabelText('hub.displayName'), {target:{value:'Office model'}})

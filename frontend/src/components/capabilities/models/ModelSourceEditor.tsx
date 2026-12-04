@@ -28,6 +28,7 @@ export type SourceDraft = {
   manual: string
   removed?: string[]
   fetchRequested?: boolean
+  modelFilterRevision?: number
   manualOpen: boolean
 }
 type HeaderRow = { id: number; name: string; value: string }
@@ -82,7 +83,7 @@ export default function ModelSourceEditor({ draft, onChange, catalog, busy, erro
   const missingValues = headerRows.some(row => !row.value.trim() && (row.value !== '' || !savedHeaders.includes(row.name.trim().toLowerCase())))
   const needsHeaders = !!existing && normalizedURL !== existing.baseUrl && headerRows.some(row => !row.value.trim() && savedHeaders.includes(row.name.trim().toLowerCase()))
   const headerError = needsHeaders ? 'hub.headers.newEndpoint' : invalidNames ? 'hub.headers.invalidName' : missingValues ? 'hub.headers.missingValue' : ''
-  useEffect(() => { request.current?.abort(); request.current = null; setLoading(false); setReadError(''); return () => request.current?.abort() }, [key])
+  useEffect(() => { request.current?.abort(); request.current = null; setLoading(false); setReadError(''); return () => request.current?.abort() }, [key, draft.modelFilterRevision])
   const patch = (next: Partial<SourceDraft>) => onChange({ ...draft, ...next })
   const editConnection = () => {
     request.current?.abort()
@@ -123,6 +124,11 @@ export default function ModelSourceEditor({ draft, onChange, catalog, busy, erro
   const changedConnection = !!existing && (connectionKey({ ...existing, apiKey: '' }) !== key || name !== existing.name || sourceKey !== (existing.sourceKey || existing.id))
   const overLimit = catalog.models.length - removedCount + additions.length > 1000
   const managing = !existing || !!draft.managing
+  const filterChanged = !!draft.modelFilterRevision && draft.directory === null
+  const readLabel = openRouter ? 'hub.openRouter.fetch'
+    : draft.directory !== null ? 'hub.directory.refetch'
+    : !existing ? 'hub.directory.fetch'
+    : managing || filterChanged ? 'hub.directory.updateModels' : 'modelInteraction.manageModels'
   const removesModels = !connectionOnly && removedCount > 0
   const hasKey = !!(source.hasKey || source.apiKey?.trim())
   const canRead = validConnection && (!openRouter || hasKey)
@@ -155,7 +161,7 @@ export default function ModelSourceEditor({ draft, onChange, catalog, busy, erro
     setLoading(true); setReadError(''); if (existing) patch({ managing: true })
     try {
       const { data } = await api('POST', '/agent/model-gateway/catalog/discover', { revision: catalog.revision, source: { ...source, sourceKey, name, baseUrl: normalizedURL, headers: draft.headerRows === undefined ? undefined : pendingHeaders } }, { signal: abort.signal })
-      if (!abort.signal.aborted) {
+      if (!abort.signal.aborted && current.current.modelFilterRevision === draft.modelFilterRevision) {
         const directoryNames = Object.fromEntries((data.details || []).map((row: { id: string; name?: string }) => [row.id, row.name || '']))
         onChange({ ...current.current, directory: data.models, directoryNames, managing: true, editing: false, fetchRequested: false, selected: current.current.selected.filter(value => data.models.includes(value)) })
       }
@@ -223,7 +229,11 @@ export default function ModelSourceEditor({ draft, onChange, catalog, busy, erro
           </details>
         </>}
         {!draft.editing && <div className="tt-model-source-summary"><LinkIcon size={18} /><div><strong>{sourceName(source)}</strong>{!source.pluginSourceId && sourceName(source) !== source.baseUrl && <small>{source.baseUrl}</small>}</div><button type="button" className="tt-act" disabled={busy} onClick={editConnection}>{t('hub.directory.changeConnection')}</button></div>}
-        {!connectionOnly && <div className="tt-model-source-read"><Button type={draft.directory === null ? 'primary' : 'default'} loading={loading} disabled={!canRead || busy} onClick={() => void read()}>{t(openRouter ? 'hub.openRouter.fetch' : existing && !draft.managing ? 'modelInteraction.manageModels' : existing && draft.directory === null ? 'hub.directory.updateModels' : draft.directory === null ? 'hub.directory.fetch' : 'hub.directory.refetch')}</Button>{!existing && draft.directory === null && <span>{t('hub.directory.readHint')}</span>}</div>}
+        {!connectionOnly && <div className="tt-model-source-read">
+          <Button type={draft.directory === null ? 'primary' : 'default'} loading={loading} disabled={!canRead || busy} onClick={() => void read()}>{t(readLabel)}</Button>
+          {filterChanged && <span role="status">{t('hub.plugin.modelFilterChanged')}</span>}
+          {!existing && draft.directory === null && <span>{t('hub.directory.readHint')}</span>}
+        </div>}
         {readError && <Alert type="warning" role="alert" message={t(readError)} />}
         {management}
       </section>
