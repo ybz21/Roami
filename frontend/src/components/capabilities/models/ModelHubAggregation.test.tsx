@@ -67,9 +67,9 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 
-it('deep-links to monitoring, queries the saved pool ID and keeps both editing drafts across tab routes', async () => {
+it('deep-links to monitoring and queries the selected range for the saved pool ID', async () => {
   const navigate = vi.fn()
-  const view = render(page('aggregate/pool-a/monitor', navigate))
+  render(page('aggregate/pool-a/monitor', navigate))
   const chart = await screen.findByRole('region', { name: 'pool.section.monitor' })
   const requests = await within(chart).findByText('gatewayTrace.requests')
   expect(requests.nextElementSibling?.textContent).toBe('5')
@@ -83,10 +83,15 @@ it('deep-links to monitoring, queries the saved pool ID and keeps both editing d
   expect(within(chart).queryByText('gatewayTrace.recent')).toBeNull()
   expect(monitorCalls()[0][1]).toBe('/agent/model-gateway/monitor?view=request-summary&hours=6&routeId=pool-a&include=latest-switch')
 
-  fireEvent.click(tab('members'))
-  expect(navigate).toHaveBeenLastCalledWith('capabilities/models/aggregate/pool-a/members')
-  view.rerender(page('aggregate/pool-a/members', navigate))
-  fireEvent.change(screen.getByLabelText('pool.name'), { target: { value: 'Draft name' } })
+  fireEvent.keyDown(within(chart).getByRole('combobox', { name: 'monitor.range' }), { key: 'Enter' })
+  fireEvent.click((await screen.findAllByRole('option', { name: 'monitor.hours' }))[2])
+  await waitFor(() => expect(monitorCalls().slice(-1)[0]?.[1]).toBe('/agent/model-gateway/monitor?view=request-summary&hours=24&routeId=pool-a&include=latest-switch'))
+})
+
+it('keeps both editing drafts across aggregation tab routes', async () => {
+  const navigate = vi.fn()
+  const view = render(page('aggregate/pool-a/members', navigate))
+  fireEvent.change(await screen.findByLabelText('pool.name'), { target: { value: 'Draft name' } })
   fireEvent.change(screen.getByLabelText('pool.modelId'), { target: { value: 'draft-id' } })
   fireEvent.click(tab('routing'))
   expect(navigate).toHaveBeenLastCalledWith('capabilities/models/aggregate/pool-a/routing')
@@ -97,11 +102,11 @@ it('deep-links to monitoring, queries the saved pool ID and keeps both editing d
   fireEvent.click(tab('monitor'))
   expect(navigate).toHaveBeenLastCalledWith('capabilities/models/aggregate/pool-a/monitor')
   view.rerender(page('aggregate/pool-a/monitor', navigate))
-  fireEvent.keyDown(screen.getByRole('combobox', { name: 'monitor.range' }), { key: 'Enter' })
-  fireEvent.click((await screen.findAllByRole('option', { name: 'monitor.hours' }))[2])
-  await waitFor(() => expect(monitorCalls().slice(-1)[0]?.[1]).toBe('/agent/model-gateway/monitor?view=request-summary&hours=24&routeId=pool-a&include=latest-switch'))
+  await waitFor(() => expect(monitorCalls()).toHaveLength(1))
 
   const count = monitorCalls().length
+  fireEvent.click(tab('members'))
+  expect(navigate).toHaveBeenLastCalledWith('capabilities/models/aggregate/pool-a/members')
   view.rerender(page('aggregate/pool-a/members', navigate))
   expect((screen.getByLabelText('pool.name') as HTMLInputElement).value).toBe('Draft name')
   expect((screen.getByLabelText('pool.modelId') as HTMLInputElement).value).toBe('draft-id')
@@ -169,18 +174,32 @@ it('opens another pool in the phone detail, shows its empty state and preserves 
   expect(navigate).toHaveBeenLastCalledWith('capabilities/models/aggregate/pool-a')
 })
 
-it('hands off the monitoring range to the scoped switch list and returns from a nested trace on phone', async () => {
+it('keeps the monitoring range when filtering the scoped switch list on phone', async () => {
   vi.mocked(useLayout).mockReturnValue({ phone: true, keyboard: 0 } as ReturnType<typeof useLayout>)
   const navigate = vi.fn()
   const view = render(page('aggregate/pool-a/monitor', navigate))
-  fireEvent.keyDown(await screen.findByRole('combobox', { name: 'monitor.range' }), { key: 'Enter' })
+  const monitor = within(await screen.findByRole('region', { name: 'pool.section.monitor' }))
+  fireEvent.keyDown(monitor.getByLabelText('monitor.range', { selector: 'input' }), { key: 'Enter' })
   fireEvent.click((await screen.findAllByRole('option', { name: 'monitor.hours' }))[2])
   await waitFor(() => expect(monitorCalls().slice(-1)[0]?.[1]).toContain('hours=24&routeId=pool-a'))
-  fireEvent.click(await screen.findByRole('button', { name: 'pool.trace.viewSwitches' }))
+  fireEvent.click(await monitor.findByRole('button', { name: 'pool.trace.viewSwitches' }))
   expect(navigate).toHaveBeenLastCalledWith('capabilities/models/aggregate/pool-a/requests')
   view.rerender(page('aggregate/pool-a/requests', navigate))
-  const row = await screen.findByRole('button', { name: /native/ })
+  await screen.findByRole('button', { name: /native/ })
   expect(api).toHaveBeenCalledWith('GET', '/agent/model-gateway/monitor?view=requests&hours=24&routeId=pool-a&switch=any', undefined, expect.anything())
+  fireEvent.keyDown(screen.getByLabelText('modelUsage.state', { selector: 'input' }), { key: 'Enter' })
+  fireEvent.click(await screen.findByRole('option', { name: 'pool.trace.switchFailed' }))
+  await screen.findByText('hub.directory.noMatches')
+  expect(api).toHaveBeenCalledWith('GET', '/agent/model-gateway/monitor?view=requests&hours=24&routeId=pool-a&switch=failed', undefined, expect.anything())
+})
+
+it('restores the scoped switch list and focus after a nested trace on phone', async () => {
+  vi.mocked(useLayout).mockReturnValue({ phone: true, keyboard: 0 } as ReturnType<typeof useLayout>)
+  const navigate = vi.fn()
+  const view = render(page('aggregate/pool-a/requests', navigate))
+  fireEvent.keyDown(await screen.findByLabelText('modelUsage.state', { selector: 'input' }), { key: 'Enter' })
+  fireEvent.click(await screen.findByRole('option', { name: 'pool.trace.switched' }))
+  const row = await screen.findByRole('button', { name: /native/ })
   fireEvent.click(row)
   expect(navigate).toHaveBeenLastCalledWith('capabilities/models/aggregate/pool-a/requests/audit-id')
   view.rerender(page('aggregate/pool-a/requests/audit-id', navigate))
@@ -195,8 +214,4 @@ it('hands off the monitoring range to the scoped switch list and returns from a 
   view.rerender(page('aggregate/pool-a/requests', navigate))
   expect(document.activeElement).toBe(row)
   expect(screen.getByRole('combobox', { name: 'modelUsage.state' }).closest('.ant-select')?.textContent).toBe('pool.trace.switched')
-  fireEvent.keyDown(screen.getByRole('combobox', { name: 'modelUsage.state' }), { key: 'Enter' })
-  fireEvent.click(await screen.findByRole('option', { name: 'pool.trace.switchFailed' }))
-  await screen.findByText('hub.directory.noMatches')
-  expect(api).toHaveBeenCalledWith('GET', '/agent/model-gateway/monitor?view=requests&hours=24&routeId=pool-a&switch=failed', undefined, expect.anything())
 })

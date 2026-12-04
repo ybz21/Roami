@@ -1,23 +1,29 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { App } from 'antd'
 import { Alert, Button, Checkbox, Input, Select, Spin } from '../models/model-controls'
 import { api } from '../../../api'
 import { useI18n } from '../../../i18n'
 import { pluginFailure } from './MagpiePluginImport'
-import { pluginCapabilityLabels, type PluginProvider } from './magpie-provider'
+import { pluginCapabilityLabels, type PluginOption, type PluginProvider } from './magpie-provider'
 import MagpieAccountCapabilities from './MagpieAccountCapabilities'
 
 type Prompt = { key: string; message: string; type: string; placeholder?: string; options?: { label: string; value: string }[] }
 type SignIn = { session: string; url: string; instructions: string; method: string }
-export default function MagpieSourceSettings({ sourceId, onChanged, initiallyOpen = false }: { sourceId: string; onChanged: () => void; initiallyOpen?: boolean }) {
+export default function MagpieSourceSettings({ sourceId, onChanged, initiallyOpen = false }: {
+  sourceId: string
+  onChanged: (modelFilterChanged: boolean) => void
+  initiallyOpen?: boolean
+}) {
   const { t, locale } = useI18n(), { message } = App.useApp()
+  const filterHintId = useId()
+  const language = locale.split('-')[0]
   const path = '/agent/model-gateway/plugins/sources/' + encodeURIComponent(sourceId)
   const fresh = useRef(false)
   const [info, setInfo] = useState<{ provider: PluginProvider; options: Record<string, boolean>; desktopUnavailable: boolean; desktopAppMissing?: boolean } | null>(null)
   const [version, setVersion] = useState(0), [error, setError] = useState(''), [busy, setBusy] = useState(false)
   const [method, setMethod] = useState(0), [key, setKey] = useState(''), [code, setCode] = useState(''), [signIn, setSignIn] = useState<SignIn | null>(null), [job, setJob] = useState('')
   const [prompt, setPrompt] = useState<Prompt | null>(null), [inputs, setInputs] = useState<Record<string, string>>({}), [answer, setAnswer] = useState('')
-  const reload = () => { setVersion(previous => previous + 1); onChanged() }
+  const reload = (modelFilterChanged = false) => { setVersion(previous => previous + 1); onChanged(modelFilterChanged) }
   useEffect(() => {
     const abort = new AbortController()
     const query = fresh.current ? '?refresh=1' : ''; fresh.current = false
@@ -66,17 +72,28 @@ export default function MagpieSourceSettings({ sourceId, onChanged, initiallyOpe
     } catch (cause) { setError(pluginFailure(cause)) }
     finally { setBusy(false) }
   }
-  const option = async (name: string, enabled: boolean) => {
-    if (!info || busy) return
+  const option = async (row: PluginOption, enabled: boolean) => {
+    if (!info || busy || job) return
     setBusy(true); setError('')
-    const options = { ...info.options, [name]: enabled }
-    try { await api('POST', path + '/options', { options }); setInfo({ ...info, options }); reload() }
+    const options = { ...info.options, [row.key]: enabled }
+    try {
+      await api('POST', path + '/options', { options })
+      setInfo({ ...info, options })
+      reload(row.filtersModels)
+    }
     catch (cause) { setError(pluginFailure(cause)) }
     finally { setBusy(false) }
   }
   let loginURL = ''
   try { if (signIn?.url && new URL(signIn.url).protocol === 'https:') loginURL = signIn.url } catch { /* Only browser URLs may be opened. */ }
   const provider = info?.provider
+  const modelFilters = provider?.options?.filter(row => row.filtersModels) ?? []
+  const accountOptions = provider?.options?.filter(row => !row.filtersModels) ?? []
+  const optionControl = (row: PluginOption, descriptionId?: string) => <Checkbox key={row.key}
+    disabled={busy || !!job} checked={info?.options?.[row.key] ?? row.default ?? false}
+    aria-describedby={descriptionId} onChange={event => void option(row, event.target.checked)}>
+    {row.labels?.[locale] || row.labels?.[language] || row.label}
+  </Checkbox>
   const hasActions = provider?.usage || provider?.checkin || provider?.calls
   return <section className="tt-model-plugin-settings" aria-label={t('hub.plugin.settings')} onKeyDown={event=>{if(event.key==='Enter'&&event.target instanceof HTMLInputElement)event.preventDefault()}}>
     {error && <Alert type="error" role="alert" message={t(error)} action={<Button disabled={busy || !!job} onClick={() => { fresh.current = true; setVersion(previous => previous + 1) }}>{t('capabilities.models.reread')}</Button>} />}
@@ -84,6 +101,16 @@ export default function MagpieSourceSettings({ sourceId, onChanged, initiallyOpe
       {info.provider.fellBack && <Alert type="warning" message={t('hub.plugin.refreshRequired')} />}
       {info.desktopUnavailable && <Alert type="warning" message={t('hub.plugin.desktopUnavailable')} />}
       {info.desktopAppMissing && <Alert type="warning" message={t('hub.plugin.desktopMissing')} />}
+      {modelFilters.length > 0 && <div className="tt-model-plugin-options" role="group" aria-label={t('hub.plugin.modelFilters')}>
+        {modelFilters.map(row => {
+          const description = row.descriptions?.[locale] || row.descriptions?.[language] || row.description
+          const descriptionId = description ? filterHintId + row.key : undefined
+          return <div className="tt-model-plugin-filter" key={row.key}>
+            {optionControl(row, descriptionId)}
+            {description && <p className="agent-settings-hint" id={descriptionId}>{description}</p>}
+          </div>
+        })}
+      </div>}
       <p role="status">{t(info.provider.signedIn ? 'hub.plugin.signedIn' : 'hub.plugin.notSignedIn')}</p>
       {!info.provider.signedIn && <p className="agent-settings-hint">{pluginCapabilityLabels(info.provider).map(label => t(label)).join(' · ') || t('hub.plugin.noAccountCapabilities')}</p>}
       {info.provider.signedIn && !info.desktopUnavailable && !info.desktopAppMissing && hasActions && <MagpieAccountCapabilities key={path} path={path} provider={info.provider} disabled={busy || !!job} />}
@@ -96,7 +123,7 @@ export default function MagpieSourceSettings({ sourceId, onChanged, initiallyOpe
           {prompt && <label className="agent-settings-field">{prompt.message}{prompt.type === 'select' ? <Select<string> virtual={false} classNames={{ popup: { root: 'tt-capability-select-popup' } }} aria-label={prompt.message} value={answer || undefined} options={prompt.options} onChange={setAnswer} /> : <Input aria-label={prompt.message} placeholder={prompt.placeholder} value={answer} onChange={event => setAnswer(event.target.value)} />}</label>}
           {!signIn && <Button type="primary" disabled={busy || info.desktopUnavailable || info.desktopAppMissing || (!prompt && info.provider.methods[method]?.type === 'api' && !info.provider.methods[method]?.keyless && !key.trim())} loading={busy} onClick={() => void login()}>{t(prompt ? 'hub.plugin.next' : 'hub.plugin.signIn')}</Button>}
           {signIn && <div className="tt-model-plugin-signin">{signIn.instructions && <p>{signIn.instructions}</p>}{loginURL && <a href={loginURL} target="_blank" rel="noreferrer">{t('hub.plugin.openLogin')}</a>}{signIn.method === 'code' && <><Input aria-label={t('hub.plugin.loginCode')} value={code} onChange={event => setCode(event.target.value)} /><Button disabled={!code || !!job} onClick={() => void callback(signIn).catch(cause => setError(pluginFailure(cause)))}>{t('hub.plugin.finishLogin')}</Button></>}{job && <Spin />}<Button onClick={() => { setJob(''); setSignIn(null); setCode('') }}>{t('common.cancel')}</Button></div>}
-          {info.provider.options?.length > 0 && <div className="tt-model-plugin-options">{info.provider.options.map(row => <Checkbox key={row.key} disabled={busy || !!job} checked={info.options?.[row.key] ?? row.default} onChange={event => void option(row.key, event.target.checked)}>{row.labels?.[locale] || row.labels?.[locale.startsWith('zh') ? 'zh' : 'en'] || row.label}</Checkbox>)}</div>}
+          {accountOptions.length > 0 && <div className="tt-model-plugin-options">{accountOptions.map(row => optionControl(row))}</div>}
         </div>
       </details>
     </>}
