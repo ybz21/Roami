@@ -18,23 +18,26 @@
     <div class="table-scroll"><table>
       <thead><tr><th scope="col">能力</th><th scope="col">现有支持</th><th scope="col">接入设计</th></tr></thead>
       <tbody>
-        <tr><td>团队启停</td><td><code>POST /swarms/{sid}/control</code> 的 <code>pause/resume</code> 控制新派发。<code>pause_work/resume_work</code> 停止并按暂停快照恢复整队工作。</td><td>在团队标题入口集中展示。停止确认列出 Main 和受影响任务。等待回执时显示正在停止，未知时封住恢复。排期可留下接收记录，按团队准入等待。</td></tr>
+        <tr><td>团队启停</td><td><code>POST /swarms/{sid}/control</code> 的 <code>pause/resume</code> 控制新派发。<code>pause_work</code> 的快照只记录合格的顶层任务及其 revision。范围包括团队 work 关联的任务，以及同一 Main 发起且目标为同一项目的任务。纳入条件为 <code>preparing/running</code>，或当前 revision 最近一次尝试有执行未知、输入未停止或结果未知的证据。相关后代受准入围栏。<code>resume_work</code> 按快照恢复符合条件的工作。API 返回 <code>stopping/paused/blocked</code>，内部 <code>resuming</code> 对外仍报 <code>paused</code>。</td><td>确认时列出 Main 回合和命中的顶层任务，并说明后代也受准入限制。各任务的停止和执行结果以宿主证据为准。回执未知时保持恢复阻断。「正在恢复」需要新增宿主状态。排期可留下接收记录，按团队准入等待。</td></tr>
         <tr><td>成员接单与名册</td><td>宿主和 CLI 有 <code>members/lifecycle</code> 的 <code>retire/restore</code>。Web 有恢复资格。成员维度的接单暂停待实现。</td><td>拟议成员派发策略保存成员级接单标记，携带 <code>commandKey</code> 和预期团队版本。暂停挡住新派发和新续接，保留正在运行的任务和队列。新增 Web 退出入口，先查未决派发和委托。恢复资格单独授权。</td></tr>
-        <tr><td>任务与执行对账</td><td><code>GET /tasks/{task}</code> 可读结果和产物。<code>POST /tasks/{task}/cancel</code> 停止当前任务。现有 Web 只传任务 ID，宿主已支持可选 <code>body.revision</code> 并在同一事务检查任务版本。<code>/reconcile</code> 可按任务 revision 和 run 核查特定受管执行。<code>/steer</code> 按当前任务版本续接。</td><td>团队页链接到任务详情。Web 拟在停止确认后提交用户看到的 revision，沿用现有接口。版本过期时按 409 读回当前任务。优先显示验证结果、产物和绑定到同轮的验收凭据。停止后保留绑定和围栏直至查证。对账证据不足时保留结果待确认。</td></tr>
-        <tr><td>原会话</td><td>成员页重试只重拉任务详情，会话目录来自共享 <code>useSessionOverview</code>。读取失败、会话关闭、无匹配和重复匹配等共用 <code>sessionUnavailable</code>。宿主有专用恢复入口，成员恢复入口目前未向 Web 转发。</td><td>按证据细分不可用原因，在会话匹配补工作目录校验。新增带权限的恢复资格预检与提交。核项目、成员、任务 revision/run、绑定 generation、原对话与工作区、宿主来源、停止和写入结果、模型准入。读取同一原对话及宿主窗格就绪回执后才能显示可用。原型中恢复按钮禁用。</td></tr>
-        <tr><td>模型与费用</td><td>已有 Main Claude 执行选模、审查路由和符合条件的 Claude 成员选模。无模型的 CLI 成员走受限迁移，可能等待重新分配。</td><td>复用执行 <code>/model</code>、<code>/review-model</code> 和 <code>/members/{member}/model</code>。比较 generation、预期模型和任务 revision/run。继承关系需由实际路由配置证实。保存旧值和待选值，按同一命令查回执。实际模型及费用按请求关联到 Go 网关账本。禁止未知费用在免费限制内回退。迁移的计费准入由宿主确认。</td></tr>
-        <tr><td>群聊及调整</td><td>群聊和 CLI 成员消息经 <code>/swarms/{sid}/messages</code>，成员另绑定 <code>workId/taskRevision</code>。项目 Main 经 <code>/conversations/{cid}/messages</code>，可按支持情况附 <code>okrContext</code>。现有搭建工作区预览已保存项目。</td><td>拟议预览冻结接收人、文本、引用和项目 revision。按钮和键盘共用守卫。服务器复核节点、项目、对话和分支，成员消息另校验任务和会话。超时用原 <code>requestKey</code> 查回执。旧响应只清理其提交的草稿版本。配置更新另走项目权限与保存回执。</td></tr>
+        <tr><td>任务与执行对账</td><td><code>GET /tasks/{task}</code> 可读结果和产物。<code>POST /tasks/{task}/cancel</code> 递归标记选中任务与后代中的未终结项为正在停止，并取消整棵子树内已排队的续接。现有 Web 只传任务 ID，宿主已支持可选 <code>body.revision</code> 并在同一事务检查版本。<code>/reconcile</code> 按任务 revision 和 run 核查特定受管执行。<code>/steer</code> 按当前任务版本续接。</td><td>团队页链接到任务详情。确认范围按任务树列出选中任务和受影响的后代。提交用户所见的 revision，收到 409 时重读当前版本。优先展示验证结果、产物和同轮验收凭据。停止后保留绑定和围栏直至查证。对账证据不足时保留结果待确认。</td></tr>
+        <tr><td>原会话</td><td>重试只重拉任务详情，目录来自共享 <code>useSessionOverview</code>。不可用原因目前共用 <code>sessionUnavailable</code>。显式同 provider 重绑仅支持 Claude Main 和成员，成员恢复入口尚未向 Web 转发。宿主自动复活另支持符合条件的 Claude/Codex，需要适用错误、原身份和停止证据。Main 重绑命中经核实的路由等待分支时，<code>expedite_route_retry</code> 可提前待运行协调回合的可运行时间，并按当前绑定准入。</td><td>细分不可用原因，并校验工作目录。恢复预检核对项目、成员、任务 revision/run、绑定 generation、原对话、宿主来源、停止与写入结果和模型准入。新窗格就绪后才显示会话可用。默认只恢复绑定，继续任务需另行确认。Main 的例外在确认前展示可能提前运行的回合。原型中恢复按钮禁用。</td></tr>
+        <tr><td>模型与费用</td><td>已有 Main Claude 选模、审查路由和符合条件的 Claude 成员选模。无模型 CLI 成员的 Web 迁移要求团队已暂停、Main 不忙、成员任务已停止。请求无 <code>preparedLaunchKey</code> 或 <code>allowMetered</code>，只保存执行器、模型与新 generation。有旧工作时解除任务绑定并保留历史。迁移返回 <code>awaiting_assignment</code>。</td><td>保留旧配置与待选值，按同一命令查回执。无模型迁移显示「已保存，等待分配」。迁移本身无模型请求或计费准入凭据。后续启动才查请求模型和费用准入，并按网关请求和账本显示实际模型及费用。</td></tr>
+        <tr><td>群聊及调整</td><td>群聊和 CLI 成员消息经 <code>/swarms/{sid}/messages</code>，成员另绑定 <code>workId/taskRevision</code>。项目 Main 经 <code>/conversations/{cid}/messages</code>。宿主支持时，普通消息始终附 <code>okrContext.version: 1</code> 和项目配置 <code>revision</code>，仅定义变化才附 <code>draft</code>。宿主不支持且定义已变更时，前端以 <code>OKR_MESSAGE_CONTEXT_UNSUPPORTED</code> 阻止提交。斜杠命令不附上下文。</td><td>预览区分已保存项目和拟调整内容。冻结收件人、文本、引用、revision 和随附草稿。按钮和键盘共用守卫，校验节点、项目、对话及分支，成员另校验任务和会话。失败保留草稿，超时用原 <code>requestKey</code> 核对。旧响应只清理其提交的草稿版本。配置更新另走项目权限与保存回执。</td></tr>
       </tbody>
     </table></div>
+    <h2>请求级免费约束</h2>
+    <p>目录状态 <code>confirmed-free</code> 与聚合路由 <code>freeOnly=false</code> 表示该路由存在免费候选。Claude 恢复准备使用 <code>allowMetered=false</code> 时，主模型和分类模型走 <code>/claude/free-only</code>，Go 网关对请求强制 <code>FreeOnly=true</code> 与 <code>AllowPlan=false</code>。现场探测在发起模型请求前失败，因此该轮的实际模型和费用均待网关请求及账本回执确认。</p>
     <h2>前端模块</h2>
     <p><code>ManagedSwarm</code> 保持团队快照和可选工作区。<code>SwarmTeamSettings</code> 组织团队、成员和模型。<code>SwarmMemberChat</code> 与 <code>SwarmMemberDetails</code> 消费同一次已校验的任务与会话绑定，展示证据及恢复条件。<code>ProjectOkr</code> 保留目标标签内的调整入口，复用 <code>OkrMainChat</code> 和项目 Main 身份。协作面板继续使用 <code>SwarmStudio</code>。</p>
     <p>用 <code>ViewBoundary</code> 和 <code>useViewState</code> 保存选择和草稿，按节点、项目、团队、稳定收件人或任务及分支确定作用域。草稿只在提交成功或明确丢弃后清理。复用快照事件、可见性刷新和目录共享，已结束任务详情按事件或显式动作读回。产品布局由 <code>useLayout</code>、<code>MobileSubPage</code> 和既有令牌控制。独立原型在同一入口模拟档位，使用页面内存保留草稿。产品文案和可访问名称进入 <code>zh-CN</code> 与 <code>en-US</code>。</p>
     <h2>验收</h2>
     <ul>
-      <li>暂停派发期间无新启动，已有任务可结算。停止整队工作经快照范围和版本校验。未知结果持续阻止恢复和重放，单任务停止不影响同伴。从旧页面提交停止时返回 <code>409 TASK_REVISION_CHANGED</code>，刷新显示新版本且新执行继续运行。</li>
-      <li>已验收且会话不可用时可以打开同轮任务、产物和原始验收凭据。会话重试只读取。已停止、绑定唯一、无未决写入且恢复后就绪，才开放原会话。</li>
-      <li>同屏区分旧模型配置、待回执和有凭据的实际模型。收费或未知候选被免费策略阻断。模型配置、绑定恢复和继续任务用独立授权。</li>
-      <li>手机、桌面和键盘提交都使用表单声明的稳定收件人。群聊发帖后 Main 草稿仍在。版本变化或提交失败保留文本，重新预览再确认。消息、任务和项目保存分开读回。</li>
+      <li>暂停派发期间无新启动，已有任务可结算。停止快照只纳入合格顶层任务，覆盖团队关联和同项目 Main 发起的任务。验证后代准入围栏和逐项停止凭据。结果未知时阻断恢复，恢复处理中读到 <code>paused</code>。</li>
+      <li>有效的任务停止请求标记子树内未终结项并取消排队续接。子树外的独立同伴任务继续运行。从旧页面提交停止时返回 <code>409 TASK_REVISION_CHANGED</code>，刷新显示新版本且新执行继续运行。</li>
+      <li>已验收且会话不可用时，可以打开同轮任务、产物和原始验收凭据。重试只重拉任务详情。已停止、绑定唯一、无未决写入且恢复后就绪，才开放原会话。Main 提前运行待处理回合的例外必须出现在恢复确认中。</li>
+      <li>同屏区分旧模型配置、待回执和有凭据的实际模型。请求级免费规则阻断收费或未知候选。无模型迁移保留历史并等待分配。选模、绑定恢复及主动续接分别授权。</li>
+      <li>手机、桌面和键盘提交使用表单声明的稳定收件人。群聊发帖后 Main 草稿仍在。测试支持上下文时的版本与草稿字段，以及宿主不支持且定义变更时的提交阻断。版本变化或发送失败时保留草稿。消息、任务和项目保存分开读回。</li>
     </ul>
   </article></main>
 </body>
