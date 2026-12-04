@@ -10,15 +10,13 @@ from roami_agent.protocol.errors import DomainError, ModelAdmissionRejected
 from roami_agent.protocol.identity import identity
 from roami_agent.protocol.serialization import encoded
 from roami_agent.replies.source_review import ReplyReviewUnavailable
-from roami_agent.storage.database import row, rows
-from roami_agent.storage.publication_review_context import current_goal
-from roami_agent.storage.swarm_delegations import (
+from roami_agent.spi import (
+    ActionApprovalLedger,
+    ScopeAccess,
     current_delegation,
     source_digest,
-    user_source,
-    visible_source,
 )
-from roami_agent.storage.swarm_repository import receipt
+from roami_publication.publication_review_context import current_goal
 
 INSTRUCTIONS = (
     "Determine whether the real human evidence authorizes this project's Main to independently "
@@ -64,25 +62,14 @@ def source_evidence(db, owner, scope, channel, account):
     ):
         raise DomainError("PUBLICATION_PROJECT_SCOPE_CONFLICT", 403)
     conversation = goal["mainConversationId"]
-    turn_branch = db.execute(
-        "SELECT active_branch_id FROM conversations WHERE id=?", (conversation,)
-    ).fetchone()[0]
-    candidates = rows(
-        db,
-        "SELECT m.id FROM messages m JOIN turns t ON t.id=m.turn_id AND t.conversation_id=m.conversation_id WHERE m.conversation_id=? AND m.role='user' AND m.status='completed' ORDER BY m.created_ms,m.seq,m.id",
-        (conversation,),
-    )
-    messages = []
-    for candidate in candidates:
-        source = user_source(db, owner, conversation, candidate["id"])
-        if source and visible_source(db, turn_branch, source):
-            messages.append(
-                {
-                    "id": source["id"],
-                    "text": message_content(db).human_text(json.loads(source["body"])),
-                    "sha256": source_digest(source["body"]),
-                }
-            )
+    messages = [
+        {
+            "id": source["id"],
+            "text": message_content(db).human_text(json.loads(source["body"])),
+            "sha256": source_digest(source["body"]),
+        }
+        for source in ScopeAccess.visible_user_sources(db, owner, conversation)
+    ]
     source = goal["source"]
     return {
         "scope": {k: scope[k] for k in ("projectId", "swarmId", "delegationId", "memberId")},
@@ -106,10 +93,8 @@ def current_mode_proof(db, owner, scope, channel, account):
     payload = source_evidence(db, owner, scope, channel, account)
     assert_explicit_goal_account(payload)
     digest = hashlib.sha256(encoded(payload).encode()).hexdigest()
-    stored = row(
-        db,
-        "SELECT * FROM swarm_commands WHERE owner_id=? AND scope_project_id=? AND command_key=?",
-        (owner, scope["projectId"], "publication-mode:" + digest),
+    stored = ActionApprovalLedger.command_record(
+        db, owner, ("project", scope["projectId"]), "publication-mode:" + digest
     )
     if not stored:
         raise DomainError("PUBLICATION_MODE_PROOF_REQUIRED", 409)
@@ -231,7 +216,7 @@ class AutomaticModeReview:
         def save(db):
             if evidence(db, binding, scope, channel, account) != payload:
                 raise DomainError("PUBLICATION_POLICY_SOURCE_CHANGED", 409)
-            return receipt(
+            return ActionApprovalLedger.record_receipt(
                 db,
                 binding["owner"],
                 "publication-mode:" + proof["sourceFingerprint"],

@@ -12,8 +12,8 @@ from pathlib import Path
 
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import identity, now_ms
+from roami_agent.storage.artifact_source_evidence import retained_sources
 from roami_agent.storage.database import row, rows
-from roami_agent.storage.publication_media_sources import retained_media_source
 
 
 class ArtifactStore:
@@ -229,6 +229,7 @@ class ArtifactStore:
         task_id=None,
         message_id=None,
         metadata=None,
+        validate_source=None,
     ):
         if not isinstance(owner, str) or not 1 <= len(owner) <= 200:
             raise DomainError("INVALID_ARTIFACT_OWNER")
@@ -279,8 +280,10 @@ class ArtifactStore:
 
             def register(db):
                 self._scope(db, owner, task_id, message_id)
-                if (metadata or {}).get("kind") == "publication_media":
-                    retained_media_source(db, owner, metadata)
+                if validate_source is not None:
+                    validate_source(db, owner, metadata)
+                if (metadata or {}).get("sourceEvidence") is not None:
+                    retained_sources(db, owner, metadata["sourceEvidence"])
                 if (metadata or {}).get("kind") == "deliverable" and row(
                     db,
                     "SELECT id FROM artifacts WHERE owner_id=? AND task_id IS ? "
@@ -326,20 +329,20 @@ class ArtifactStore:
             if not item:
                 raise DomainError("ARTIFACT_NOT_FOUND", 404)
             metadata = json.loads(item["metadata_json"])
-            if metadata.get("kind") == "publication_media":
+            if (sources := metadata.get("sourceEvidence")) is not None:
                 if item["purged_ms"] is not None or row(
                     db,
                     "SELECT 1 FROM memory_tombstones WHERE owner_id=? AND source_fingerprint=?",
                     (owner, item["sha256"]),
                 ):
-                    raise DomainError("PUBLICATION_MEDIA_SOURCE_UNAVAILABLE", 409)
-                retained_media_source(db, owner, metadata)
+                    raise DomainError("ARTIFACT_SOURCE_UNAVAILABLE", 409)
+                retained_sources(db, owner, sources)
             return item
 
         return await self.db.call(read)
 
-    async def _recheck_media(self, owner, item):
-        if json.loads(item["metadata_json"]).get("kind") == "publication_media":
+    async def _recheck_sources(self, owner, item):
+        if json.loads(item["metadata_json"]).get("sourceEvidence") is not None:
             await self._owned(owner, item["id"])
 
     async def get(self, owner, artifact_id):
@@ -352,7 +355,7 @@ class ArtifactStore:
             body = await self._io(self._read, item["sha256"], item["size_bytes"])
         except OSError as exc:
             raise DomainError("ARTIFACT_FILE_MISSING", 503) from exc
-        await self._recheck_media(owner, item)
+        await self._recheck_sources(owner, item)
         return self.reference(item), body
 
     async def read_page(self, owner, artifact_id, offset, limit):
@@ -364,7 +367,7 @@ class ArtifactStore:
             )
         except OSError as exc:
             raise DomainError("ARTIFACT_FILE_MISSING", 503) from exc
-        await self._recheck_media(owner, item)
+        await self._recheck_sources(owner, item)
         return self.reference(item), body
 
     @staticmethod
@@ -380,7 +383,7 @@ class ArtifactStore:
             path = await self._io(self._read, item["sha256"], item["size_bytes"], False)
         except OSError as exc:
             raise DomainError("ARTIFACT_FILE_MISSING", 503) from exc
-        await self._recheck_media(owner, item)
+        await self._recheck_sources(owner, item)
         return self.reference(item), path
 
     async def list(self, owner, *, task_id=None, message_id=None, limit=50):

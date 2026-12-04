@@ -34,7 +34,7 @@ def _checkpointed_failure(db, delegation, receipt):
         "JOIN conversations c ON c.id=t.conversation_id AND c.active_branch_id=t.branch_id "
         "JOIN swarm_commands s ON s.owner_id=c.owner_id "
         "AND s.command_key='goal-blocker:'||b.id||':'||t.lease_epoch "
-        "WHERE b.delegation_id=? AND b.swarm_id=? AND c.id=? AND s.scope_project_id=? "
+        "WHERE b.delegation_id=? AND b.swarm_id=? AND c.id=? AND s.scope_kind=? AND s.scope_id=? "
         "AND json_extract(s.receipt_json,'$.kind')='goal_blocker' "
         "AND json_extract(s.receipt_json,'$.batchId')=b.id "
         "AND json_extract(s.receipt_json,'$.delegationRevision')=? "
@@ -45,7 +45,7 @@ def _checkpointed_failure(db, delegation, receipt):
             delegation["id"],
             delegation["swarm_id"],
             delegation["mainConversationId"],
-            delegation["projectId"],
+            *delegation["scope"],
             delegation["revision"],
             delegation["source_sha256"],
             receipt["receiptId"],

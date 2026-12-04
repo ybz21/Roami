@@ -40,6 +40,7 @@ for (const [name, selected] of [
   ['skills/presentation-edit/SKILL.md', ['presentation']], ['skills/tabular-analysis/input/schema.json', ['tabular']],
   ['skills/market-series-report/scripts/main.py', ['market']], ['skills/video-assembly/pyproject.toml', ['video']],
   ['agent-runtime/uv.lock', suites], ['requirements-dev.txt', suites], ['pytest.ini', suites], ['cases/case-99/input.csv', suites],
+  ['scripts/dev/selftest/retired-session-entries.sh', []], ['skills/sync-skills.sh', []], ['skills/okr-development/scripts/wake.py', ['runtime']],
   ['skills/unmapped/input.png', suites], ['tools/contract.py', suites],
 ]) {
   test('selects complete affected suites for ' + name, t => {
@@ -135,7 +136,7 @@ test('bytecode alone leaves a clean source scope while untracked Python remains 
   f.write('skills/okr-development/scripts/__pycache__/generated.pyc')
   expect(f.plan('full'), [])
   f.write('skills/okr-development/scripts/__pycache__/actual-source.py')
-  expect(f.plan('full'), suites)
+  expect(f.plan('full'), ['runtime'])
 })
 
 test('committed or staged bytecode changes retain conservative checks', t => {

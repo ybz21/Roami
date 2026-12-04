@@ -1,13 +1,13 @@
 """Project team memory and verified project guidance over an existing Swarm."""
 
-import hashlib
 import json
 import re
+from hashlib import sha256
 
 from roami_agent.protocol.errors import DomainError, public_error_code
 from roami_agent.protocol.serialization import encoded
 from roami_agent.protocol.swarm_memory import MEMORY_LIMIT_BYTES
-from roami_agent.storage.okr_facade import changed, digest, group, require_scope
+from roami_agent.spi import ScopeAccess
 from roami_agent.tools.process import execute
 
 PROJECT_GUIDANCE_LIMIT_BYTES = 64 * 1024
@@ -15,7 +15,7 @@ SKILL_COUNTS = {"project": 16, "connector": 32}
 
 
 async def project_context(swarms, owner, sid, *, memory=None, operation=None, payload=None):
-    value = await swarms.db.call(lambda db: group(db, owner, sid))
+    value = await swarms.db.call(lambda db: ScopeAccess.team(db, owner, sid))
     target = json.loads(value["target_json"])
     if target.get("kind") != "project":
         return None
@@ -27,7 +27,8 @@ async def project_context(swarms, owner, sid, *, memory=None, operation=None, pa
         or "\0" in project_id
     ):
         raise DomainError("INVALID_SWARM_PROJECT_ID")
-    require_scope(value)
+    if value["scope_kind"] != "project" or value["scope_id"] != project_id:
+        raise DomainError("SWARM_PROJECT_SCOPE_REQUIRED", 409)
     if (
         not swarms.settings
         or not target.get("projectId")
@@ -117,7 +118,7 @@ def from_project(workspace):
     files = workspace["projectFiles"]
     content, sha = files.get("teamMemory", ""), files.get("teamMemorySha256")
     body = text_bytes(content, MEMORY_LIMIT_BYTES)
-    if hashlib.sha256(body).hexdigest() != sha:
+    if sha256(body).hexdigest() != sha:
         raise DomainError("SWARM_PROJECT_MEMORY_UNAVAILABLE", 503)
     result = {
         "content": content,
@@ -162,7 +163,7 @@ def from_project(workspace):
         if kind is None or name.lower() in seen:
             raise DomainError("SWARM_PROJECT_MEMORY_UNAVAILABLE", 503)
         body = text_bytes(content, PROJECT_GUIDANCE_LIMIT_BYTES)
-        if not body or hashlib.sha256(body).hexdigest() != skill.get("sha256"):
+        if not body or sha256(body).hexdigest() != skill.get("sha256"):
             raise DomainError("SWARM_PROJECT_MEMORY_UNAVAILABLE", 503)
         counts[kind] += 1
         if counts[kind] > SKILL_COUNTS[kind]:
@@ -191,7 +192,7 @@ def project_guidance_references(memory):
         **memory,
         "projectGuidance": {
             **{key: guidance[key] for key in ("source", "instructions", "workflowSource", "scope")},
-            "workflowSha256": digest(guidance["workflow"]),
+            "workflowSha256": sha256(guidance["workflow"].encode()).hexdigest(),
             "skills": [
                 {key: skill[key] for key in ("id", "path", "sha256")}
                 for skill in guidance["skills"]
@@ -235,9 +236,7 @@ class ProjectSwarmMemory:
                 or (result.get("operationReceipt") or {}).get("key") != spec["operationKey"]
             ):
                 raise DomainError("SWARM_PROJECT_MEMORY_UNAVAILABLE", 503)
-            await swarms.db.call(
-                lambda db: changed(db, group(db, owner, sid), "swarm.memory_changed"), write=True
-            )
+            await ScopeAccess.memory_changed(swarms, owner, sid)
             return result
 
     references = staticmethod(project_guidance_references)

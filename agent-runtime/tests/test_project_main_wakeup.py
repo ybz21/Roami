@@ -4,11 +4,11 @@ import httpx
 import pytest
 from test_runtime import ConversationModel
 
+from roami_agent.coordinator.main import open_main
 from roami_agent.protocol.errors import DomainError
 from roami_agent.storage.database import row
 from roami_agent.storage.transcript_repository import message
 from roami_okr.intake import wake_project
-from roami_okr.main import open_main
 from roami_okr.runtime import Runtime, create_app
 
 

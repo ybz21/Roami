@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
+runtime="$root/agent-runtime"
+workspace="$(mktemp -d "${TMPDIR:-/tmp}/roami-agent-wheels.XXXXXX")"
+trap 'rm -rf "$workspace"' EXIT
+unset PYTHONPATH
+export PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1
+uv export --project "$runtime" --frozen --no-emit-project --no-hashes --output-file "$workspace/requirements.txt" --quiet
+
+for bundle in standard product; do
+    folder="$workspace/$bundle"
+    bundled=0
+    application=()
+    tests=(test_independent_team.py test_scoped_coordination_upgrade.py test_tool_receipts.py)
+    if [[ "$bundle" == product ]]; then
+        bundled=1
+        application=(--application roami_okr.runtime)
+        tests=(test_swarm_daily_http.py test_publication_versions.py)
+    fi
+    ROAMI_AGENT_PRODUCT_BUNDLE="$bundled" uv build --wheel "$runtime" --out-dir "$folder"
+    uv venv --python 3.12 "$folder/venv" --quiet
+    uv pip sync --python "$folder/venv/bin/python" "$workspace/requirements.txt" --quiet
+    uv pip install --python "$folder/venv/bin/python" --no-deps "$folder"/roami_agent*.whl --quiet
+    (
+        cd "$folder"
+        "$folder/venv/bin/python" -I - "$bundle" <<'PY'
+from importlib.util import find_spec
+from pathlib import Path
+import sys
+
+import roami_agent
+
+assert Path(roami_agent.__file__).is_relative_to(Path(sys.prefix))
+product = sys.argv[1] == "product"
+for package in ("roami_okr", "roami_publication"):
+    assert (find_spec(package) is not None) == product, package
+print(f"{sys.argv[1]} wheel: package boundary verified")
+PY
+        "$folder/venv/bin/python" -I - "$folder/data" <<'PYTHON'
+import json
+from pathlib import Path
+import sys
+
+root = Path(sys.argv[1])
+database = root / "database"
+database.mkdir(parents=True)
+(root / "storage-layout.json").write_text(json.dumps({
+    "instanceId": "wheel-check", "paths": {"databaseRoot": str(database)},
+}))
+(database / "catalog.json").write_text(json.dumps({
+    "instanceId": "wheel-check",
+    "databases": [{
+        "id": "agent-runtime", "kind": "agent", "owner": "python-agent",
+        "path": "agents/runtime.db", "state": "pending",
+    }],
+}))
+PYTHON
+        "$folder/venv/bin/roami-agent" --initialize --data-root "$folder/data" \
+            --database "$folder/data/database/agents/runtime.db" --config "$folder/agent.toml" "${application[@]}"
+        "$folder/venv/bin/python" -I - "$folder/data/database/agents/runtime.db" <<'PY'
+import sqlite3
+import sys
+
+from roami_agent.storage.migrations import SCHEMA_VERSION
+
+with sqlite3.connect(sys.argv[1]) as db:
+    assert db.execute("SELECT MAX(version) FROM schema_meta").fetchone()[0] == SCHEMA_VERSION
+    assert db.execute(
+        "SELECT version FROM schema_meta WHERE version BETWEEN 40 AND 41 ORDER BY version"
+    ).fetchall() == [(40,), (41,)]
+    assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+print(f"roami-agent --initialize: schema v{SCHEMA_VERSION}")
+PY
+        "$folder/venv/bin/python" -m pytest -q "${tests[@]/#/$runtime/tests/}"
+    )
+done

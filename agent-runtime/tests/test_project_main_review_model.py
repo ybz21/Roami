@@ -6,12 +6,12 @@ from test_project_main_execution import setup_main
 from test_runtime import until
 from test_source_reply_review import ReviewModel
 
+from roami_agent.coordinator.main_review_model import configure_review_model
 from roami_agent.protocol.errors import DomainError
 from roami_agent.providers.gateway_model_directory import require_gateway_model
 from roami_agent.providers.live_model import LiveModel
 from roami_agent.replies.source_review import SourceReplyReview
 from roami_agent.storage.database import row
-from roami_okr.main_review_model import configure_review_model
 from roami_okr.runtime import create_app
 
 pytest_plugins = ["test_project_main_wakeup"]
@@ -73,7 +73,7 @@ async def test_review_route_can_change_before_a_queued_turn_starts(wake_runtime,
     async def gateway(_socket, model, *, allow_metered):
         assert model == "review-alt" and not allow_metered
 
-    monkeypatch.setattr("roami_okr.main_review_model.require_gateway_model", gateway)
+    monkeypatch.setattr("roami_agent.coordinator.main_review_model.require_gateway_model", gateway)
     turn = await runtime.chat.submit("alice", main["id"], "queued-review-turn", "Read the plan")
     update = {
         "commandKey": "choose-review",
@@ -129,7 +129,7 @@ async def test_independent_review_route_cas_keeps_project_and_native_models_sepa
         if not allow_metered or model != "review-alt":
             raise DomainError("MODEL_NOT_CONFIGURED", 409)
 
-    monkeypatch.setattr("roami_okr.main_review_model.require_gateway_model", gateway)
+    monkeypatch.setattr("roami_agent.coordinator.main_review_model.require_gateway_model", gateway)
     route = f"/v1/conversations/{main['id']}/execution"
     update = {
         "commandKey": "save-review",

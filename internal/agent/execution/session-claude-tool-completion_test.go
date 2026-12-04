@@ -15,7 +15,7 @@ import (
 	execrecord "github.com/ybz21/Roami/internal/agent/execution/record"
 )
 
-func TestClaudeMissingToolHookRequiresCompleteBoundTranscriptAndStoppedProcesses(t *testing.T) {
+func TestClaudeMissingToolHookNeedsCompleteBoundTranscriptAndStoppedProcesses(t *testing.T) {
 	for _, unlimited := range []bool{false, true} {
 		for _, scenario := range []string{"complete", "cancelled", "missing result", "unseen pending tool", "wrong input", "wrong provider", "blocked stop", "later input", "async tool", "live process", "other writer", "changed reason", "stale input", "owned subdirectory", "owned symlink", "sibling directory", "escaping symlink", "relative directory"} {
 			t.Run(fmt.Sprintf("%s/unlimited=%v", scenario, unlimited), func(t *testing.T) {

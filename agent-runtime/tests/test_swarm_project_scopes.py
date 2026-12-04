@@ -10,13 +10,13 @@ from fastapi import FastAPI
 
 from roami_agent.conversation.project_identity import home_exclusions
 from roami_agent.conversation.transcript import Conversations
+from roami_agent.coordinator.main import open_main, swarm_leader
 from roami_agent.dispatch.swarm_plans import SwarmPlans
 from roami_agent.dispatch.tasks import Tasks
 from roami_agent.protocol.errors import DomainError
 from roami_agent.server.swarm_routes import mount_swarm_routes
 from roami_agent.storage.database import row
 from roami_agent.storage.swarm_repository import apply_current_work
-from roami_okr.main import open_main, swarm_leader
 
 
 @pytest.fixture
@@ -313,9 +313,9 @@ async def test_same_scope_name_stays_unique_and_scope_cannot_be_retargeted(scope
             "UPDATE swarm_groups SET target_json=? WHERE id=?",
             ('{"kind":"project","projectId":"project-b"}', created["id"]),
         ),
-        ("UPDATE swarm_groups SET scope_project_id=NULL WHERE id=?", (created["id"],)),
+        ("UPDATE swarm_groups SET scope_kind=NULL,scope_id=NULL WHERE id=?", (created["id"],)),
     ]:
-        with pytest.raises(sqlite3.IntegrityError, match="SWARM_PROJECT_SCOPE_CONFLICT"):
+        with pytest.raises(sqlite3.IntegrityError, match="SWARM_SCOPE_CONFLICT"):
             await swarms.db.call(
                 lambda db, sql=sql, params=params: db.execute(sql, params), write=True
             )
@@ -400,7 +400,7 @@ async def test_ambiguous_legacy_mains_are_not_resolved_by_latest_message(scoped_
             )
 
     await swarms.db.call(legacy, write=True)
-    with pytest.raises(DomainError, match="PROJECT_OKR_MAIN_CONFLICT"):
+    with pytest.raises(DomainError, match="PROJECT_MAIN_CONFLICT"):
         await open_main(swarms.conversations, "alice", "ambiguous")
     assert (
         await swarms.db.call(

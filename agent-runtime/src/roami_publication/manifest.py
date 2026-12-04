@@ -6,9 +6,14 @@ import re
 from pathlib import Path
 
 from roami_agent.protocol.errors import DomainError
-from roami_agent.storage.database import row
-from roami_agent.storage.publication_author_scope import candidate_artifacts
-from roami_agent.storage.task_deliverables import OUTPUT_SUFFIXES, output_mime_type, read_output
+from roami_agent.spi import (
+    OUTPUT_SUFFIXES,
+    ActionApprovalLedger,
+    ScopeAccess,
+    output_mime_type,
+    read_output,
+)
+from roami_publication.publication_author_scope import candidate_artifacts
 
 
 def selected_files(body, scope, paths):
@@ -74,16 +79,14 @@ class PublicationManifest:
             raise DomainError("PUBLICATION_MANIFEST_CHANGED", 409)
         entries = selected_files(body, scope, paths)
         retained = await self.db.call(
-            lambda db: row(db, "SELECT metadata_json FROM artifacts WHERE id=?", (reference["id"],))
+            lambda db: ActionApprovalLedger.retained_artifact(db, binding["owner"], reference["id"])
         )
         source = json.loads(retained["metadata_json"]).get("sourceFile")
         if not isinstance(source, str):
             raise DomainError("PUBLICATION_MANIFEST_SOURCE_REQUIRED", 409)
         preparation = await self.db.call(
-            lambda db: row(
-                db,
-                "SELECT payload_json FROM events WHERE event_key=? AND task_id=?",
-                ("workspace:" + scope["runId"], scope["taskId"]),
+            lambda db: ScopeAccess.workspace_observation(
+                db, "workspace:" + scope["runId"], scope["taskId"]
             )
         )
         workspace = (
@@ -99,10 +102,8 @@ class PublicationManifest:
         snapshots = []
         for entry in entries:
             previous = await self.db.call(
-                lambda db, entry=entry: row(
-                    db,
-                    "SELECT a.id,a.sha256 FROM swarm_publication_source_files s JOIN artifacts a ON a.id=s.artifact_id WHERE s.manifest_artifact_id=? AND s.relative_path=? AND s.source_sha256=? AND s.source_size=?",
-                    (reference["id"], entry["path"], entry["sha256"], entry["bytes"]),
+                lambda db, entry=entry: ActionApprovalLedger.linked_artifact(
+                    db, reference["id"], entry["path"], entry["sha256"], entry["bytes"]
                 )
             )
             if previous:
@@ -147,27 +148,23 @@ class PublicationManifest:
 
             def register(db, artifact=artifact, entry=entry):
                 candidate_artifacts(db, binding, scope, [manifest_reference])
-                db.execute(
-                    "INSERT INTO swarm_publication_source_files(artifact_id,manifest_artifact_id,manifest_sha256,relative_path,source_sha256,source_size) VALUES(?,?,?,?,?,?) ON CONFLICT(manifest_artifact_id,relative_path) DO NOTHING",
-                    (
-                        artifact["id"],
-                        reference["id"],
-                        reference["sha256"],
-                        entry["path"],
-                        entry["sha256"],
-                        entry["bytes"],
-                    ),
-                )
-                return row(
+                ActionApprovalLedger.link_artifact(
                     db,
-                    "SELECT artifact_id FROM swarm_publication_source_files WHERE manifest_artifact_id=? AND relative_path=? AND source_sha256=? AND source_size=?",
-                    (reference["id"], entry["path"], entry["sha256"], entry["bytes"]),
+                    artifact["id"],
+                    reference["id"],
+                    reference["sha256"],
+                    entry["path"],
+                    entry["sha256"],
+                    entry["bytes"],
+                )
+                return ActionApprovalLedger.linked_artifact(
+                    db, reference["id"], entry["path"], entry["sha256"], entry["bytes"]
                 )
 
             registered = await self.db.call(register, write=True)
             if not registered:
                 raise DomainError("PUBLICATION_SOURCE_CHANGED", 409)
-            artifact = await self.artifacts.get(binding["owner"], registered["artifact_id"])
+            artifact = await self.artifacts.get(binding["owner"], registered["id"])
             await self.artifacts.verified_path(binding["owner"], artifact["id"])
             snapshots.append({"path": entry["path"], **artifact})
         return {

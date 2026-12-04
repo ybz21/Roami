@@ -6,13 +6,13 @@ import httpx
 import pytest
 from test_runtime import ConversationModel
 
+from roami_agent.coordinator.main import open_main
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import identity, now_ms
 from roami_agent.protocol.serialization import encoded
 from roami_agent.protocol.tool_arguments import ToolArgumentsError
 from roami_agent.server.http import create_app as create_agent_app
 from roami_agent.storage.database import row
-from roami_okr.main import open_main
 from roami_okr.project import registered_project
 from roami_okr.runtime import Runtime, create_app
 

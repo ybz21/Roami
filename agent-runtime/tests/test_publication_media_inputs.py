@@ -16,10 +16,10 @@ from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import identity
 from roami_agent.storage.database import row
 from roami_agent.storage.native_artifact_views import NativeArtifactViews
-from roami_agent.storage.publication_image_evidence import reviewed_images
 from roami_agent.storage.transcript_repository import message
 from roami_publication.media import PublicationMedia
 from roami_publication.media_catalog import register_publication_media_tools
+from roami_publication.publication_image_evidence import reviewed_images
 from roami_publication.versions import freeze_version
 
 coordination = coordination_fixture

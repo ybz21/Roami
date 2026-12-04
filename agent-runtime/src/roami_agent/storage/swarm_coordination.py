@@ -15,7 +15,14 @@ from roami_agent.storage.transcript_repository import assert_main_idle
 
 
 def enqueue(
-    db, owner, swarm_id, *, limit=20, initial_goal_id=None, daily_slot=None, result_redelivery=False
+    db,
+    owner,
+    swarm_id,
+    *,
+    limit=20,
+    initial_goal_id=None,
+    schedule_trigger=None,
+    result_redelivery=False,
 ):
     if type(limit) is not int or not 1 <= limit <= 100:
         raise DomainError("INVALID_SWARM_COORDINATION")
@@ -53,7 +60,7 @@ def enqueue(
             (conversation["id"], swarm_id, encoded(members), limit - len(results)),
         )
     )
-    if not items and not results and initial_goal_id is None and daily_slot is None:
+    if not items and not results and initial_goal_id is None and schedule_trigger is None:
         return None
     batch_id, turn_id, stamp = identity(), identity(), now_ms()
     db.execute(
@@ -83,7 +90,11 @@ def enqueue(
                     "coordinationBatchId": batch_id,
                     **({"resultRedelivery": True} if result_redelivery else {}),
                     **({"initialGoalId": initial_goal_id} if initial_goal_id else {}),
-                    **({"dailySlot": daily_slot} if daily_slot is not None else {}),
+                    **(
+                        {"scheduleTrigger": schedule_trigger}
+                        if schedule_trigger is not None
+                        else {}
+                    ),
                 }
             ),
             stamp,
@@ -120,7 +131,7 @@ def admitted_batch(db, owner, turn_id, *, lease_epoch=None):
     )
     tick = row(
         db,
-        "SELECT json_extract(payload_json,'$.dailySlot') AS slot, "
+        "SELECT json_extract(payload_json,'$.scheduleTrigger') AS slot, "
         "json_extract(payload_json,'$.resultRedelivery') AS redelivery FROM jobs "
         "WHERE kind='turn.run' AND aggregate_id=?",
         (turn_id,),
@@ -132,7 +143,7 @@ def admitted_batch(db, owner, turn_id, *, lease_epoch=None):
         "results": frozen(db, value["id"]),
         **({"resultRedelivery": True} if tick and tick["redelivery"] else {}),
         **({"initialGoal": True} if start else {}),
-        **({"dailySlot": json.loads(tick["slot"])} if tick and tick["slot"] else {}),
+        **({"scheduleTrigger": json.loads(tick["slot"])} if tick and tick["slot"] else {}),
     }
 
 
@@ -158,7 +169,7 @@ def evidence(value):
             item["executionReceipt"]["receiptId"] for item in value.get("results", [])
         ],
         **({"initialGoal": True} if value.get("initialGoal") else {}),
-        **({"dailySlot": value["dailySlot"]} if "dailySlot" in value else {}),
+        **({"scheduleTrigger": value["scheduleTrigger"]} if "scheduleTrigger" in value else {}),
     }
 
 

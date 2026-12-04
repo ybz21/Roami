@@ -7,11 +7,10 @@ from copy import deepcopy
 
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.serialization import encoded
-from roami_agent.storage.okr_facade import rows
 from roami_okr.connector_batch_receipts import CONNECTOR_BATCH_REVISION_CONFLICT
 
 
-def project_write(db, value, name, args, binding):
+def project_write(value, name, args, binding, evidence):
     prefix = "coordination:" + value["id"] + ":"
     if name == "swarm_project_review":
         return args, {
@@ -29,7 +28,7 @@ def project_write(db, value, name, args, binding):
         raise DomainError("SWARM_COORDINATION_OPERATION_KEY_RESERVED", 409)
     if args["operation"] == "record" and "batch" in payload:
         # Connector batches already freeze their own source/window identity and request digest.
-        payload = original_connector_payload(db, value, payload)
+        payload = original_connector_payload(evidence, payload)
         return {**args, "payload": payload}, {
             **binding,
             "coordinationProjectWrite": {
@@ -96,15 +95,11 @@ def connector_slot(payload):
     return tuple(batch[key] for key in fields)
 
 
-def original_connector_payload(db, value, payload):
+def original_connector_payload(evidence, payload):
     slot = connector_slot(payload)
     if slot is None:
         return payload
-    for call in rows(
-        db,
-        "SELECT x.arguments_json,x.state,native_content(m.content_json) AS result FROM tool_calls x LEFT JOIN messages m ON m.id=x.result_message_id WHERE x.turn_id=? AND x.tool_name='swarm_project_update' AND x.effect='write' ORDER BY x.rowid",
-        (value["turn_id"],),
-    ):
+    for call in evidence.write_attempts("swarm_project_update"):
         error = None
         if call["state"] == "failed" and call["result"]:
             try:

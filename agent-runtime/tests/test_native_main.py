@@ -3,9 +3,9 @@ import copy
 
 import pytest
 
+from roami_agent.coordinator.native_main import NativeMain
 from roami_agent.protocol.errors import DomainError
 from roami_agent.providers.native_conversation import NativeConversation
-from roami_okr.native_main import NativeMain
 
 
 def fixture_binding():

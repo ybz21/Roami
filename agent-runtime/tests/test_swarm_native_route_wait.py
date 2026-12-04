@@ -10,10 +10,10 @@ from test_swarm_coordination import claim, queue
 from test_swarm_coordination import coordination as coordination_fixture
 from test_swarm_coordination import delegated_team as delegated_team_fixture
 
+from roami_agent.coordinator.native_main import NativeMain
 from roami_agent.protocol.errors import NATIVE_ADMISSION_DEFERRED, DomainError
 from roami_agent.storage.database import Database, row
 from roami_agent.storage.swarm_coordination import admitted_batch
-from roami_okr.native_main import NativeMain
 from roami_okr.runtime import Runtime
 
 coordination = coordination_fixture

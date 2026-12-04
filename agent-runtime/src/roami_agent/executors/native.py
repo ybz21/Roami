@@ -245,7 +245,29 @@ class NativeExecutor:
             if automatic_task_directory(target):
                 workspace = await prepare_task_directory(self.db.data_root, task["id"])
                 return await execute_bound(workspace)
-            async with self.workspace_factory(
-                self.settings, task, run, stopped=stopped
-            ) as workspace:
-                return await execute_bound(workspace)
+            releasing_workspace = False
+
+            async def run_in_workspace():
+                nonlocal releasing_workspace
+                async with self.workspace_factory(
+                    self.settings, task, run, stopped=stopped
+                ) as workspace:
+                    try:
+                        return await execute_bound(workspace)
+                    finally:
+                        releasing_workspace = True
+
+            execution = asyncio.create_task(run_in_workspace())
+            try:
+                return await asyncio.shield(execution)
+            except asyncio.CancelledError:
+                # Let an in-progress stop proof and lease release settle before reporting cancellation.
+                if not releasing_workspace and not execution.cancelling():
+                    execution.cancel()
+                while not execution.done():
+                    try:
+                        await asyncio.shield(execution)
+                    except asyncio.CancelledError:
+                        pass
+                execution.result()
+                raise

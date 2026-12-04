@@ -58,7 +58,7 @@ async def test_native_coordination_references_project_guidance_and_keeps_authori
     batch = await queue(runtime, team)
     turn = await claim(runtime, batch)
     plan, prompt = await runtime.loop.context.build(
-        {**turn, "native_project_main": True}, "Main rules", [], None
+        {**turn, "native_team_main": True}, "Main rules", [], None
     )
     assert calls == [("alice", team["id"])]
     assert plan["coordinationEvidence"]["batchId"] == batch["batchId"]

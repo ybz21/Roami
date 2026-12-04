@@ -5,11 +5,10 @@ import json
 
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.serialization import encoded
-from roami_agent.storage.database import row
-from roami_agent.storage.publication_review_context import current_goal
-from roami_agent.storage.swarm_repository import receipt
+from roami_agent.spi import ActionApprovalLedger, ScopeAccess
 from roami_publication.approved_assets import approved_assets
 from roami_publication.automatic_mode import AutomaticModeReview, current_mode_proof
+from roami_publication.publication_review_context import current_goal
 from roami_publication.publisher_identity import publisher_identity
 
 
@@ -57,7 +56,7 @@ class PublicationReleases:
         def save(db):
             if inspect(db) != assets:
                 raise DomainError("PUBLICATION_RELEASE_SOURCE_CHANGED", 409)
-            return receipt(
+            return ActionApprovalLedger.record_receipt(
                 db,
                 binding["owner"],
                 "publication-release:" + digest,
@@ -81,11 +80,8 @@ class PublicationReleases:
             or any(char not in "0123456789abcdef" for char in release_id)
         ):
             raise DomainError("INVALID_PUBLICATION_RELEASE")
-        stored = row(
-            db,
-            "SELECT receipt_json FROM swarm_commands WHERE owner_id=? "
-            "AND scope_project_id=? AND command_key=?",
-            (owner, project_id, "publication-release:" + release_id),
+        stored = ActionApprovalLedger.command_record(
+            db, owner, ("project", project_id), "publication-release:" + release_id
         )
         if not stored:
             raise DomainError("PUBLICATION_RELEASE_NOT_FOUND", 404)
@@ -110,15 +106,8 @@ class PublicationReleases:
             raise DomainError("PUBLICATION_ORIGINAL_WORKER_REQUIRED", 403)
         release = cls.read(db, binding["owner"], project_id, release_id)
         scope = release["scope"]
-        task = row(
-            db,
-            "SELECT * FROM tasks WHERE id=? AND owner_id=?",
-            (binding.get("taskId"), binding["owner"]),
-        )
-        run = row(
-            db,
-            "SELECT * FROM task_attempts WHERE id=? AND task_id=?",
-            (binding.get("runId"), binding.get("taskId")),
+        task, run = ScopeAccess.execution(
+            db, binding["owner"], binding.get("taskId"), binding.get("runId")
         )
         if not task or not run or task["id"] != scope["taskId"]:
             raise DomainError("PUBLICATION_PUBLISHER_NOT_CURRENT", 409)

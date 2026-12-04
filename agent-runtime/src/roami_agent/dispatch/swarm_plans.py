@@ -24,6 +24,7 @@ from roami_agent.storage.swarm_repository import (
     group,
     post_page,
     receipt,
+    scope_view,
     snapshot,
     unavailable_current_work,
 )
@@ -41,6 +42,7 @@ class SwarmPlans:
         *,
         settings=None,
         open_leader=None,
+        scope_provider=None,
         memory_backend=None,
         check_reserved_provider=None,
         coordinator_sessions=None,
@@ -53,7 +55,8 @@ class SwarmPlans:
             wakeup,
         )
         self.settings = settings
-        self.open_leader = open_leader
+        self.scope_provider = scope_provider
+        self.open_leader = scope_provider.open if scope_provider else open_leader
         self.memory_backend = memory_backend
         self.check_reserved_provider = check_reserved_provider
         self.coordinator_sessions = coordinator_sessions
@@ -113,18 +116,42 @@ class SwarmPlans:
             source = await self.db.call(origin)
             cid = source["conversation_id"]
         if not cid:
-            if self.open_leader is None and target["kind"] == "project":
-                raise DomainError("SWARM_MAIN_REQUIRED", 409)
-            cid = (
-                await self.open_leader(owner, name, target)
-                if self.open_leader is not None
-                else await self.conversations.main(owner)
-            )["id"]
+            if target["kind"] == "project":
+                if self.open_leader is None:
+                    raise DomainError("SWARM_MAIN_REQUIRED", 409)
+                cid = (await self.open_leader(owner, name, target))["id"]
+            else:
+                key = spec.get("commandKey")
+                if not isinstance(key, str) or not key.strip() or len(key) > 200:
+                    raise DomainError("INVALID_REQUEST_KEY")
+                prior = await self.db.call(
+                    lambda db: row(
+                        db,
+                        "SELECT json_extract(receipt_json,'$.mainConversationId') AS cid FROM swarm_commands "
+                        "WHERE owner_id=? AND scope_kind='' AND scope_id='' AND command_key=?",
+                        (owner, key),
+                    )
+                )
+                if prior and prior["cid"]:
+                    cid = prior["cid"]
+                else:
+                    cid = (
+                        await self.conversations.create(
+                            owner,
+                            name,
+                            request_key="swarm-main:" + hashlib.sha256(key.encode()).hexdigest(),
+                            request_scope={"swarmTarget": target},
+                        )
+                    )["id"]
         payload = {**spec, "mainConversationId": cid, "target": target}
 
         def write(db):
             source = origin(db)
-            scope = project_scope(db, owner, cid, target)
+            if self.scope_provider:
+                scope = self.scope_provider.resolve(db, owner, cid, target)
+            else:
+                project = project_scope(db, owner, cid, target)
+                scope = ("project", project) if project else None
 
             def new():
                 conversation = owned(db, owner, cid)
@@ -136,7 +163,7 @@ class SwarmPlans:
                     raise DomainError("SWARM_MAIN_REQUIRED", 409)
                 sid = "sw-" + identity()
                 db.execute(
-                    "INSERT INTO swarm_groups(id,owner_id,name,conversation_id,goal,target_json,created_ms,updated_ms,scope_project_id,origin_message_id) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                    "INSERT INTO swarm_groups(id,owner_id,name,conversation_id,goal,target_json,created_ms,updated_ms,scope_kind,scope_id,origin_message_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
                     (
                         sid,
                         owner,
@@ -146,7 +173,7 @@ class SwarmPlans:
                         encoded(target),
                         now_ms(),
                         now_ms(),
-                        scope,
+                        *(scope or (None, None)),
                         source["id"] if source else None,
                     ),
                 )
@@ -154,7 +181,14 @@ class SwarmPlans:
                 changed(db, value, "swarm.created")
                 return {"id": sid, "mainConversationId": conversation["id"], "revision": 1}
 
-            result = receipt(db, owner, spec["commandKey"], payload, new, scope_project_id=scope)
+            result = receipt(
+                db,
+                owner,
+                spec["commandKey"],
+                payload,
+                new,
+                scope=scope,
+            )
             if source:
                 db.execute(
                     "UPDATE swarm_groups SET origin_message_id=COALESCE(origin_message_id,?) WHERE id=?",
@@ -221,15 +255,19 @@ class SwarmPlans:
     @staticmethod
     def roster_scope(value):
         if not value["archived"] and value["memberProtocol"] == 1:
-            return value["scope"].get("projectId")
+            scope = value["scope"]
+            if ident := scope.get("projectId") or scope.get("id"):
+                return scope["kind"], ident
         return None
 
     async def read_scope_roster(self, scope):
-        if self.scope_roster:
-            try:
-                return await self.scope_roster(scope)
-            except (DomainError, OSError, TimeoutError):
-                return False
+        try:
+            if self.scope_provider:
+                return await self.scope_provider.roster(scope)
+            if self.scope_roster and scope[0] == "project":
+                return await self.scope_roster(scope[1])
+        except (DomainError, OSError, TimeoutError):
+            return False
         return None
 
     @staticmethod
@@ -266,7 +304,7 @@ class SwarmPlans:
             return {
                 "mainConversationId": team["conversation_id"],
                 "archived": bool(team["archived"]),
-                "scope": {"projectId": team["scope_project_id"]},
+                "scope": scope_view(team),
             }
 
         return await self.db.call(read)
@@ -445,7 +483,7 @@ class SwarmPlans:
     async def context(self, turn):
         batch = (
             await self.db.call(lambda db: for_turn(db, turn))
-            if turn.get("native_project_main")
+            if turn.get("native_team_main")
             else None
         )
         groups = (

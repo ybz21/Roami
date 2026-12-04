@@ -105,7 +105,7 @@ async def test_content_path_error_allows_original_main_to_correct_same_business_
     assert result["state"] == "frozen"
     assert (
         await runtime.db.call(
-            lambda db: db.execute("SELECT count(*) FROM swarm_publication_items").fetchone()[0]
+            lambda db: db.execute("SELECT count(*) FROM action_intents").fetchone()[0]
         )
         == 1
     )
@@ -122,7 +122,7 @@ async def test_original_coordinated_main_can_freeze_via_registered_cli_without_p
     assert first["publicationAuthorized"] is False
     assert first["artifacts"][0]["path"] == "post.txt"
     count = await runtime.db.call(
-        lambda db: db.execute("SELECT count(*) FROM swarm_publication_versions").fetchone()[0]
+        lambda db: db.execute("SELECT count(*) FROM action_versions").fetchone()[0]
     )
     assert count == 1
 
@@ -148,7 +148,7 @@ async def test_prepare_reports_unsupported_source_before_freezing_files(coordina
     with pytest.raises(DomainError, match="PUBLICATION_SOURCE_TYPE_UNSUPPORTED"):
         await invoke(runtime, binding, {**args, "content": {**args["content"], "subtitles": name}})
     count = await runtime.db.call(
-        lambda db: db.execute("SELECT count(*) FROM swarm_publication_source_files").fetchone()[0]
+        lambda db: db.execute("SELECT count(*) FROM artifact_source_files").fetchone()[0]
     )
     assert count == 0
 
@@ -160,6 +160,6 @@ async def test_cli_cannot_freeze_another_project_goal_member_or_run(coordination
     with pytest.raises(DomainError):
         await invoke(runtime, binding, args)
     count = await runtime.db.call(
-        lambda db: db.execute("SELECT count(*) FROM swarm_publication_versions").fetchone()[0]
+        lambda db: db.execute("SELECT count(*) FROM action_versions").fetchone()[0]
     )
     assert count == 0

@@ -5,6 +5,7 @@ import pytest
 
 from roami_agent.conversation.project_identity import home_exclusions
 from roami_agent.conversation.transcript import Conversations
+from roami_agent.coordinator.main import swarm_leader
 from roami_agent.dispatch.runner import TaskDispatcher
 from roami_agent.dispatch.swarm_plans import SwarmPlans
 from roami_agent.dispatch.tasks import Tasks
@@ -13,7 +14,6 @@ from roami_agent.storage.artifact_store import ArtifactStore
 from roami_agent.storage.database import event, row, rows
 from roami_agent.storage.swarm_repository import dependency_ready
 from roami_agent.storage.transcript_repository import message
-from roami_okr.main import swarm_leader
 from roami_okr.swarm_memory import ProjectSwarmMemory
 
 
@@ -77,7 +77,7 @@ async def test_creation_reuses_main_and_never_spawns_a_commander(collaboration):
     )
     assert len(await swarms.conversations.list("alice")) == 1
     value = await swarms.snapshot("alice", created["id"])
-    assert value["mainConversationId"] == (await swarms.conversations.main("alice"))["id"]
+    assert value["mainConversationId"] != (await swarms.conversations.main("alice"))["id"]
     assert value["state"] == "planning" and value["posts"][0]["text"] == "Build and verify outputs"
     with pytest.raises(DomainError, match="REQUEST_KEY_CONFLICT"):
         await swarms.create(

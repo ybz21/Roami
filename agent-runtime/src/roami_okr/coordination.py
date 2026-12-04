@@ -2,7 +2,7 @@
 
 
 def daily_guidance(value):
-    if not value.get("dailySlot") or not value["delegation"].get("projectId"):
+    if not value.get("scheduleTrigger") or not value["delegation"].get("projectId"):
         return ""
     return (
         "Start with swarm_project_context view=guidance for the current revision and file index. "

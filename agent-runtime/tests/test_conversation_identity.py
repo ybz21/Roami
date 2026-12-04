@@ -3,10 +3,10 @@ import pytest
 from test_runtime import ConversationModel
 
 from roami_agent.app import Runtime
+from roami_agent.coordinator.main import open_main
 from roami_agent.protocol.errors import DomainError
 from roami_agent.server.http import create_app
 from roami_agent.storage.database import row
-from roami_okr.main import open_main
 
 
 async def test_identity_distinguishes_home_and_a_fixed_project_main_without_a_team(store):
@@ -99,7 +99,7 @@ async def test_identity_fails_closed_on_conflicting_main_bindings(store, corrupt
             )
             # Simulate imported corruption past the normal scope write guard.
             await store.call(
-                lambda db: db.execute("DROP TRIGGER swarm_project_scope_update"), write=True
+                lambda db: db.execute("DROP TRIGGER swarm_scope_immutable"), write=True
             )
             await store.call(
                 lambda db: db.execute(

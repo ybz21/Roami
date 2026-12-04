@@ -24,6 +24,7 @@ class NativeConnection(sqlite3.Connection):
     native_payloads = None
     event_conversations = None
     message_content = LITERAL_CONTENT
+    check_schedule_trigger = None
 
 
 class Database:
@@ -41,6 +42,7 @@ class Database:
         self.instance_paths = None
         self.conversation_events = ConversationEvents()
         self.message_content = LITERAL_CONTENT
+        self.check_schedule_trigger = None
 
     async def open(self):
         try:
@@ -164,6 +166,7 @@ class Database:
             connection = self.connection if write else self._reader()
             try:
                 connection.message_content = self.message_content
+                connection.check_schedule_trigger = self.check_schedule_trigger
                 connection.execute("BEGIN IMMEDIATE" if write else "BEGIN")
                 if write:
                     connection.event_conversations = set()

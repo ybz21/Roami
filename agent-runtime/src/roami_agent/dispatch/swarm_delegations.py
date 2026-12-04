@@ -82,8 +82,6 @@ class SwarmDelegations:
         def write(db):
             team = group(db, owner, swarm_id)
             require_scope(team)
-            if team["scope_project_id"] is None:
-                raise DomainError("SWARM_PROJECT_REQUIRED", 409)
             if team["paused"] or team["archived"]:
                 raise DomainError("SWARM_COORDINATION_PAUSED", 409)
             turn, source = self._source(db, owner, team, binding)

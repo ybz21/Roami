@@ -4,12 +4,11 @@ import hashlib
 import re
 
 from roami_agent.protocol.errors import DomainError
-from roami_agent.protocol.identity import identity, now_ms
+from roami_agent.protocol.identity import now_ms
 from roami_agent.protocol.serialization import encoded
-from roami_agent.storage.database import row
-from roami_agent.storage.publication_author_scope import candidate_artifacts
-from roami_agent.storage.publication_review_context import current_goal
-from roami_agent.storage.swarm_repository import receipt
+from roami_agent.spi import ActionApprovalLedger
+from roami_publication.publication_author_scope import candidate_artifacts
+from roami_publication.publication_review_context import current_goal
 
 
 def create_item(db, binding, scope, business_key, channel):
@@ -22,25 +21,26 @@ def create_item(db, binding, scope, business_key, channel):
     payload.update(businessKey=business_key, channel=channel)
 
     def write():
-        value = {"id": identity(), **payload, "createdMs": now_ms()}
-        db.execute(
-            "INSERT INTO swarm_publication_items(id,owner_id,project_id,swarm_id,delegation_id,member_id,business_key,channel,created_turn_id,created_ms) VALUES(?,?,?,?,?,?,?,?,?,?)",
-            (
-                value["id"],
-                binding["owner"],
-                scope["projectId"],
-                scope["swarmId"],
-                scope["delegationId"],
-                scope["memberId"],
-                business_key,
-                channel,
-                binding["turnId"],
-                value["createdMs"],
-            ),
+        ident = ActionApprovalLedger.record_intent(
+            db,
+            binding["owner"],
+            ("project", scope["projectId"]),
+            channel,
+            business_key,
+            swarm=scope["swarmId"],
+            delegation=scope["delegationId"],
+            member=scope["memberId"],
+            turn=binding["turnId"],
         )
-        return {**value, "state": "draft", "publicationAuthorized": False}
+        return {
+            "id": ident,
+            **payload,
+            "createdMs": now_ms(),
+            "state": "draft",
+            "publicationAuthorized": False,
+        }
 
-    return receipt(
+    return ActionApprovalLedger.record_receipt(
         db,
         binding["owner"],
         f"publication:item:{channel}:{business_key}",
@@ -51,17 +51,13 @@ def create_item(db, binding, scope, business_key, channel):
 
 
 def freeze_version(db, binding, item_id, author, required, content, *, account_identity=None):
-    item = row(
-        db,
-        "SELECT * FROM swarm_publication_items WHERE id=? AND owner_id=?",
-        (item_id, binding["owner"]),
-    )
+    item = ActionApprovalLedger.owned_intent(db, binding["owner"], item_id)
     if not item:
         raise DomainError("PUBLICATION_ITEM_NOT_FOUND", 404)
     scope = {
         "swarmId": item["swarm_id"],
         "delegationId": item["delegation_id"],
-        "projectId": item["project_id"],
+        "projectId": item["scope_id"],
         "memberId": item["member_id"],
     }
     current_goal(db, binding, scope)
@@ -118,59 +114,33 @@ def freeze_version(db, binding, item_id, author, required, content, *, account_i
     manifest = {
         "schemaVersion": 1,
         "itemId": item_id,
-        "channel": item["channel"],
+        "channel": item["action_kind"],
         "accountIdentity": account_identity,
         "author": {k: author[k] for k in [*scope, "taskId", "revision", "runId"]},
         "content": content,
         "artifacts": sorted(artifacts, key=lambda value: value["id"]),
     }
-    packed = encoded(manifest)
-    digest = hashlib.sha256(packed.encode()).hexdigest()
-    prior = row(
-        db,
-        "SELECT id,sequence FROM swarm_publication_versions WHERE item_id=? AND manifest_sha256=?",
-        (item_id, digest),
-    )
-    if prior:
-        return {
-            "versionId": prior["id"],
-            "sequence": prior["sequence"],
-            "manifestSha256": digest,
-            "state": "frozen",
-            "publicationAuthorized": False,
-        }
-    version_id = identity()
-    sequence = db.execute(
-        "SELECT COALESCE(MAX(sequence),0)+1 FROM swarm_publication_versions WHERE item_id=?",
-        (item_id,),
-    ).fetchone()[0]
     content_identity = {
         name: [by_id[v]["sha256"] for v in value]
         if isinstance(value, list)
         else by_id[value]["sha256"]
         for name, value in content.items()
     }
-    db.execute(
-        "INSERT INTO swarm_publication_versions(id,item_id,sequence,author_task_id,author_revision,author_run_id,account_identity,manifest_json,manifest_sha256,content_sha256,created_turn_id,created_ms) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
-        (
-            version_id,
-            item_id,
-            sequence,
-            author["taskId"],
-            author["revision"],
-            author["runId"],
-            account_identity,
-            packed,
-            digest,
-            hashlib.sha256(encoded(content_identity).encode()).hexdigest(),
-            binding["turnId"],
-            now_ms(),
-        ),
+    saved = ActionApprovalLedger.record_version(
+        db,
+        item_id,
+        author=author["taskId"],
+        revision=author["revision"],
+        run=author["runId"],
+        manifest=manifest,
+        content_sha256=hashlib.sha256(encoded(content_identity).encode()).hexdigest(),
+        turn=binding["turnId"],
+        account=account_identity,
     )
     return {
-        "versionId": version_id,
-        "sequence": sequence,
-        "manifestSha256": digest,
+        "versionId": saved["id"],
+        "sequence": saved["sequence"],
+        "manifestSha256": saved["manifest_sha256"],
         "state": "frozen",
         "publicationAuthorized": False,
     }

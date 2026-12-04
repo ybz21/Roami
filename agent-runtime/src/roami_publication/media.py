@@ -7,13 +7,22 @@ import sqlite3
 
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.serialization import encoded
-from roami_agent.storage.publication_media_reads import media_tool_artifact
-from roami_agent.storage.publication_media_speech import admit_media_speech, finish_media_speech
-from roami_agent.storage.publication_reviews import current_version
 from roami_publication.media_inspection import inspect_media
 from roami_publication.media_transcription import transcript_receipt
+from roami_publication.publication_media_reads import media_tool_artifact
+from roami_publication.publication_media_sources import retained_media_source
+from roami_publication.publication_media_speech import admit_media_speech, finish_media_speech
+from roami_publication.publication_reviews import current_version
 
 logger = logging.getLogger(__name__)
+
+
+def with_source_evidence(metadata):
+    source = metadata["mediaSource"]
+    return {
+        **metadata,
+        "sourceEvidence": [{"id": source["artifactId"], "sha256": source["sha256"]}],
+    }
 
 
 class PublicationMedia:
@@ -96,7 +105,8 @@ class PublicationMedia:
                 name=name,
                 mime_type=mime,
                 message_id=binding["assistantMessageId"],
-                metadata=metadata,
+                metadata=with_source_evidence(metadata),
+                validate_source=retained_media_source,
             )
 
         sheets = [
@@ -161,7 +171,8 @@ class PublicationMedia:
                         name=name,
                         mime_type=mime,
                         message_id=binding["assistantMessageId"],
-                        metadata=audio_ref["metadata"],
+                        metadata=with_source_evidence(audio_ref["metadata"]),
+                        validate_source=retained_media_source,
                     )
 
                 response = await publish(

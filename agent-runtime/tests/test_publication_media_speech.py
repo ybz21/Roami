@@ -10,9 +10,9 @@ from test_swarm_coordination import coordination as coordination_fixture
 from test_swarm_delegations import delegated_team as delegated_team_fixture
 
 from roami_agent.protocol.errors import DomainError
-from roami_agent.storage.publication_media_speech import admit_media_speech
 from roami_publication.media import PublicationMedia
 from roami_publication.media_decode import MediaStreams
+from roami_publication.publication_media_speech import admit_media_speech
 
 coordination = coordination_fixture
 delegated_team = delegated_team_fixture
@@ -67,7 +67,7 @@ async def test_recovered_service_reuses_durable_speech_result_without_upload(coo
     assert first["publicationAuthorized"] is False
     assert (
         await runtime.db.call(
-            lambda db: db.execute("SELECT count(*) FROM swarm_publication_reviews").fetchone()[0]
+            lambda db: db.execute("SELECT count(*) FROM action_reviews").fetchone()[0]
         )
         == 0
     )

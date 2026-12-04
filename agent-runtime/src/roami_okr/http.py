@@ -2,13 +2,11 @@
 
 from pydantic import Field
 
-from roami_agent.protocol.http import CreateConversation, Payload, SendMessage
-from roami_agent.server.http import Owner
+from roami_agent.protocol.http import CreateConversation, Owner, Payload, SendMessage
+from roami_agent.spi import ProjectMainUnbound
 from roami_okr.daily_routes import mount_daily_routes
-from roami_okr.execution_routes import mount_main_execution_routes
 from roami_okr.intake import submit, wake_project
-from roami_okr.main import ProjectMainUnbound, open_main
-from roami_okr.project import operation, registered_project
+from roami_okr.project import open_project_main, operation, registered_project
 
 PROJECT_STATUS_CAPABILITIES = {
     "projectOkr": True,
@@ -36,13 +34,12 @@ class WakeProject(Payload):
     text: str = Field(min_length=1, max_length=10_000)
 
 
-def mount_project_conversations(app, runtime):
-    mount_main_execution_routes(app, runtime)
+def mount_project_conversations(app, runtime, readiness):
     mount_daily_routes(app, runtime)
 
     @app.post("/v1/conversations/{cid}/preflight")
     async def preflight(cid: str, owner: Owner):
-        return {"data": await runtime.project_readiness.verify(owner, cid)}
+        return {"data": await readiness.verify(owner, cid)}
 
     @app.post("/v1/conversations", status_code=201)
     async def create_conversation(body: CreateProjectConversation, owner: Owner):
@@ -54,7 +51,7 @@ def mount_project_conversations(app, runtime):
         project_id = await registered_project(runtime.settings, body.projectId)
         try:
             return {
-                "data": await open_main(
+                "data": await open_project_main(
                     conversations,
                     owner,
                     project_id,
@@ -67,7 +64,7 @@ def mount_project_conversations(app, runtime):
             workspace = await operation(runtime.settings, project_id, "show")
         await conversations.main(owner)
         return {
-            "data": await open_main(
+            "data": await open_project_main(
                 conversations,
                 owner,
                 project_id,

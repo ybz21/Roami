@@ -81,8 +81,8 @@ func runCommand(ctx context.Context, rt runtime.Runtime, args []string, w io.Wri
 		switchFlags = "follow"
 	case "inbox":
 		valueFlags = "member before limit task run task-revision"
-	case "daily":
-		valueFlags = "delegation project main-conversation timezone date slot"
+	case "wake":
+		valueFlags = "delegation key context"
 		switchFlags = "dry-run"
 	case "plan", "control", "migrate", "member-lifecycle":
 		valueFlags = "file"
@@ -159,8 +159,8 @@ func runCommand(ctx context.Context, rt runtime.Runtime, args []string, w io.Wri
 	if err != nil {
 		return err
 	}
-	if command == "daily" {
-		return wakeDaily(ctx, rt, path, options, w, jsonOutput)
+	if command == "wake" {
+		return wakeGoal(ctx, rt, path, options, w, jsonOutput)
 	}
 	if isMutation(command) {
 		return mutateSwarm(ctx, rt, command, path, options, w, input, jsonOutput)

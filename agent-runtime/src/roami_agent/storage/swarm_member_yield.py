@@ -64,7 +64,8 @@ def request(db, team, binding, spec, post_id, *, command_key):
         "revision": binding["taskRevision"],
         "postId": post_id,
         "commandKey": command_key,
-        "scopeProjectId": team["scope_project_id"] or "",
+        "scopeKind": team["scope_kind"] or "",
+        "scopeId": team["scope_id"] or "",
     }
     task, run, goal = current_source(db, team["owner_id"], payload)
     if (
@@ -109,8 +110,8 @@ def advance(db, job_id, *, cancel_task):
         return finish(skipped="task_not_running")
     command = row(
         db,
-        "SELECT receipt_json FROM swarm_commands WHERE owner_id=? AND scope_project_id=? AND command_key=?",
-        (payload["owner"], payload["scopeProjectId"], payload["commandKey"]),
+        "SELECT receipt_json FROM swarm_commands WHERE owner_id=? AND scope_kind=? AND scope_id=? AND command_key=?",
+        (payload["owner"], payload["scopeKind"], payload["scopeId"], payload["commandKey"]),
     )
     receipt = json.loads(command["receipt_json"]) if command else {}
     if receipt.get("id") != payload["postId"] or receipt.get("operationId") != job_id:

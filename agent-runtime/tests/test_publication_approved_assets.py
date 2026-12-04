@@ -19,9 +19,7 @@ delegated_team = delegated_team_fixture
 async def prepared(value):
     runtime, binding, old = await review_fixture(value)
     version = await runtime.db.call(
-        lambda db: row(
-            db, "SELECT * FROM swarm_publication_versions WHERE id=?", (old["versionId"],)
-        )
+        lambda db: row(db, "SELECT * FROM action_versions WHERE id=?", (old["versionId"],))
     )
     manifest = json.loads(version["manifest_json"])
     scope = manifest["author"]
@@ -73,7 +71,7 @@ async def test_bound_guidance_exposes_only_current_reviewed_publications(
     manifest = await runtime.db.call(
         lambda db: row(
             db,
-            "SELECT item_id, manifest_json FROM swarm_publication_versions WHERE id=?",
+            "SELECT item_id, manifest_json FROM action_versions WHERE id=?",
             (frozen["versionId"],),
         )
     )
@@ -173,7 +171,7 @@ async def test_content_only_approval_does_not_select_a_publishing_account(coordi
     version = await runtime.db.call(
         lambda db: row(
             db,
-            "SELECT manifest_json FROM swarm_publication_versions WHERE id=?",
+            "SELECT manifest_json FROM action_versions WHERE id=?",
             (frozen["versionId"],),
         )
     )
@@ -192,9 +190,7 @@ async def test_content_only_approval_does_not_select_a_publishing_account(coordi
 async def test_a_new_draft_version_blocks_consumption_of_old_approval(coordination):
     runtime, binding, scope, frozen, review = await prepared(coordination)
     old = await runtime.db.call(
-        lambda db: row(
-            db, "SELECT * FROM swarm_publication_versions WHERE id=?", (frozen["versionId"],)
-        )
+        lambda db: row(db, "SELECT * FROM action_versions WHERE id=?", (frozen["versionId"],))
     )
     manifest = json.loads(old["manifest_json"])
     await runtime.db.call(
