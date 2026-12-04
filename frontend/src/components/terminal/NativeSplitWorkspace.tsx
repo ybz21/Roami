@@ -20,6 +20,7 @@ export interface NativeSplitWorkspaceProps {
   name: string
   fontSize: number
   active: boolean
+  viewportActive?: boolean
   showLatest?: boolean
   layoutState?: SessionWindowsState | null
   onLayoutRefresh?: () => void
@@ -44,6 +45,7 @@ const NativeSplitWorkspace = forwardRef<NativeSplitWorkspaceHandle, NativeSplitW
       name,
       fontSize,
       active,
+      viewportActive,
       showLatest,
       layoutState,
       onLayoutRefresh,
@@ -260,6 +262,7 @@ const NativeSplitWorkspace = forwardRef<NativeSplitWorkspaceHandle, NativeSplitW
                     paneId={paneId}
                     fontSize={fontSize}
                     active={active}
+                    viewportActive={viewportActive}
                     showLatest={showLatest}
                     focused={active && isFocused}
                     preferWebgl={preferWebgl}

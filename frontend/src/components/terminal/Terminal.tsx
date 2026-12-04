@@ -214,6 +214,7 @@ const Term = forwardRef<TermHandle, {
   paneId?: string
   fontSize: number
   active: boolean
+  viewportActive?: boolean
   showLatest?: boolean
   focused?: boolean
   preferWebgl?: boolean
@@ -227,7 +228,7 @@ const Term = forwardRef<TermHandle, {
   onSelectionMenu?: (e: { x: number; y: number; selection: string }) => void
   onPaste?: () => void // Ctrl+Shift+V / Cmd+V：交父组件走应用粘贴（读剪贴板→失败弹手动框）
   onImagePaste?: (files: File[]) => void // 粘贴事件含图片时回调（绕过键盘拦截时的兜底）
-}>(function Term({ name, paneId, fontSize, active, showLatest, focused, preferWebgl = true, restore = true, startupAuthorization = false, onStatus, onLayoutChange, onRevived, onContextMenu, onSelectionMenu, onPaste, onImagePaste }, ref) {
+}>(function Term({ name, paneId, fontSize, active, viewportActive, showLatest, focused, preferWebgl = true, restore = true, startupAuthorization = false, onStatus, onLayoutChange, onRevived, onContextMenu, onSelectionMenu, onPaste, onImagePaste }, ref) {
   const { coarse } = useLayout()
   const elRef = useRef<HTMLDivElement>(null)
   const handoffCanvasRef = useRef<HTMLCanvasElement>(null)
@@ -1257,6 +1258,24 @@ const Term = forwardRef<TermHandle, {
     followLatest.current = !!showLatest && !!paneId
     if (term) keepLatestVisible(term)
   }, [showLatest, paneId])
+
+  useEffect(() => {
+    if (!paneId || !viewportActive || !isFocused) return
+    // A different client can resize the PTY while our local grid stays unchanged.
+    const syncViewport = () => {
+      const ws = wsRef.current
+      if (document.hidden || !document.hasFocus() || ws?.readyState !== WebSocket.OPEN || !applyResize()) return
+      ws.send(JSON.stringify({ type: 'focus' }))
+    }
+    syncViewport()
+    window.addEventListener('focus', syncViewport)
+    document.addEventListener('visibilitychange', syncViewport)
+    return () => {
+      window.removeEventListener('focus', syncViewport)
+      document.removeEventListener('visibilitychange', syncViewport)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [paneId, viewportActive, isFocused])
 
   // 隐藏标签保留布局与终端缓冲，切回时恢复 GPU 渲染并按 focused 决定是否抢键盘焦点。
   useEffect(() => {
