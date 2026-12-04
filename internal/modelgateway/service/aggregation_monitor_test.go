@@ -120,13 +120,29 @@ func TestAggregationTraceTracksNestedFailoverThroughPoolRename(t *testing.T) {
 	if err := h.Catalog.update(context.Background(), catalog); err != nil {
 		t.Fatal(err)
 	}
+	query := url.Values{"routeId": {"coding-renamed"}, "include": {"latest-switch"}}
+	preview := readRequestSummary(t, h, query).LatestSwitch
+	primary := root.Candidates[0]
+	if preview == nil || preview.RequestID != id || preview.Kind != "source" || preview.Outcome != "recovered" ||
+		preview.Attempts != 2 || preview.Transition == nil ||
+		preview.Transition.Before.SourceID != primary.SourceID || preview.Transition.Before.Model != primary.Model ||
+		preview.Transition.Before.Status != http.StatusTooManyRequests ||
+		preview.Transition.After.SourceID != backup.SourceID || preview.Transition.After.Model != backup.Model {
+		t.Fatalf("latest switch = %+v", preview)
+	}
+	partialID := uuid.NewString()
 	for _, row := range []monitor.Record{
 		{RouteID: "coding-renamed", Outcome: "success"},
 		{RouteID: "overflow", Outcome: "failed", Switch: "source"},
 		{RouteID: "coding-main", Outcome: "failed", Switch: "model"},
-		{RouteID: "coding-renamed", Outcome: "cancelled", Switch: "source"},
+		{RequestID: partialID, RouteID: "coding-renamed", Attempt: 1, SourceID: primary.SourceID, Model: primary.Model},
+		{RequestID: partialID, RouteID: "coding-renamed", Attempt: 3, SourceID: backup.SourceID, Model: backup.Model},
+		{RequestID: partialID, RouteID: "coding-renamed", Attempts: 3, Outcome: "cancelled", Switch: "source"},
 	} {
-		row.RequestID, row.At, row.Quality = uuid.NewString(), h.state.now().UnixMilli(), "unchecked"
+		if row.RequestID == "" {
+			row.RequestID = uuid.NewString()
+		}
+		row.At, row.Quality = h.state.now().UnixMilli(), "unchecked"
 		if err := h.Monitor.Append(row); err != nil {
 			t.Fatal(err)
 		}
@@ -142,9 +158,12 @@ func TestAggregationTraceTracksNestedFailoverThroughPoolRename(t *testing.T) {
 		}
 		return w.Code
 	}
-	summary := readRequestSummary(t, h, url.Values{"routeId": {"coding-renamed"}})
+	summary := readRequestSummary(t, h, query)
 	if summary.Totals != (monitor.RequestTotals{Requests: 4, Failed: 1, Recovered: 1, Uncertain: 1, SameSource: 1, CrossSource: 2, SwitchedFailed: 1}) {
 		t.Fatalf("summary = %+v", summary.Totals)
+	}
+	if latest := summary.LatestSwitch; latest == nil || latest.RequestID != partialID || latest.Transition != nil {
+		t.Fatalf("latest partial switch = %+v", latest)
 	}
 	for filter, want := range map[string]int{"any": 3, "failed": 1} {
 		var list struct {

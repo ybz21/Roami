@@ -112,7 +112,8 @@ func (h *Handler) requestMonitorManagement(w http.ResponseWriter, r *http.Reques
 		}
 	}
 	filter := monitor.RequestFilter{From: sampleFrom, To: sampleTo, RouteIDs: routeIDs,
-		Caller: caller, Outcome: outcome, Reason: reason, Switched: switched}
+		Caller: caller, Outcome: outcome, Reason: reason, Switched: switched,
+		IncludeLatestSwitch: route != "" && query.Get("include") == "latest-switch"}
 	points := monitor.RequestBuckets(start, span)
 	if view == "request-summary" {
 		httpapi.WriteJSON(w, 200, map[string]any{"data": monitor.SummarizeRequests(rows, points, filter)})

@@ -1,6 +1,36 @@
 :is(.tt-pool-monitor,.tt-pool-requests) .tt-request-toolbar { margin-block-start:0; }
-.tt-pool-monitor .tt-request-totals { grid-template-columns:repeat(4,minmax(0,1fr)); }
-.tt-pool-monitor-failover { padding-block-start:var(--sp-3); }
+.tt-pool-monitor .tt-request-toolbar > label {
+  flex:0 1 auto; display:flex; flex-direction:row; align-items:center; gap:var(--sp-3);
+}
+.tt-pool-monitor .tt-request-toolbar { margin-block-end:0; }
+.tt-pool-monitor .tt-request-toolbar .tt-model-select { width:calc(var(--sp-5) * 7); }
+.tt-pool-switch-overview { border-block-end:1px solid var(--border-subtle); }
+.tt-pool-monitor-failover,.tt-pool-monitor-latest {
+  display:flex; flex-direction:column; align-items:flex-start; gap:var(--sp-3);
+  min-width:0; padding-block:var(--sp-4);
+}
+.tt-pool-switch-overview h3 { font-size:var(--fs-lg); }
+.tt-pool-switch-note { margin:0; color:var(--text-dim); font-size:var(--fs-sm); max-width:60ch; }
+.tt-pool-monitor .tt-pool-switch-totals {
+  width:100%; grid-template-columns:repeat(auto-fit,minmax(min(100%,calc(var(--sp-4) * 5)),1fr));
+  padding-block:0; border:0;
+}
+.tt-pool-switch-footer { display:flex; flex-wrap:wrap; align-items:center; gap:var(--sp-2) var(--sp-3); }
+.tt-pool-switch-footer > span,.tt-pool-monitor-latest time { font-size:var(--fs-meta); color:var(--text-dim); }
+.tt-pool-switch-footer .tt-model-button { white-space:normal; text-align:start; }
+.tt-pool-switch-footer .tt-model-button[data-kind="text"] { padding-inline:var(--sp-2); }
+.tt-pool-monitor-latest .tt-request-section-head { width:100%; }
+.tt-pool-switch-meta { display:flex; flex-wrap:wrap; align-items:center; gap:var(--sp-2) var(--sp-3); font-size:var(--fs-sm); color:var(--text-dim); }
+.tt-pool-switch-path {
+  box-sizing:border-box; display:grid; grid-template-columns:minmax(0,1fr) auto minmax(0,1fr); align-items:start; gap:var(--sp-3);
+  width:100%; padding:var(--sp-3); border:1px solid var(--border-subtle); border-radius:var(--r-sm);
+  background:var(--bg-container);
+}
+.tt-pool-switch-path > div { display:grid; gap:var(--sp-1); overflow-wrap:anywhere; }
+.tt-pool-switch-path span { color:var(--text-dim); font-size:var(--fs-meta); }
+.tt-pool-switch-path .tt-pool-switch-reason { color:var(--warn); }
+.tt-pool-switch-path > svg { align-self:center; color:var(--accent); }
+.tt-pool-monitor .tt-pool-request-totals { grid-template-columns:repeat(4,minmax(0,1fr)); }
 .tt-pool-requests .tt-request-list button {
   grid-template-columns:minmax(0,1fr) minmax(0,auto) auto;
   align-items:center; padding-block:var(--sp-3); border:0; background:transparent; color:var(--text-bright); cursor:pointer;
@@ -9,9 +39,20 @@
 .tt-pool-requests .tt-request-list button:active { background:var(--list-hover); }
 .tt-pool-requests .tt-request-list svg { flex-shrink:0; color:var(--text-dim); }
 .tt-pool-monitor-charts { grid-template-columns:repeat(2,minmax(0,1fr)); }
+.tt-pool-monitor-charts > :only-child { grid-column:1/-1; padding-inline-end:0; }
 .tt-pool-monitor .is-same-source { --request-color:var(--accent-solid); }
 .tt-pool-monitor .is-cross-source { --request-color:var(--warn); }
 .tt-pool-monitor-bars { margin:0; padding:0; list-style:none; }
 .tt-pool-monitor-bars > li { min-width:0; display:grid; gap:var(--sp-1); text-align:center; }
 .tt-pool-monitor-bars time { color:var(--text-dim); font-size:var(--fs-meta); }
-html[data-size="compact"] .tt-pool-monitor .tt-request-totals { grid-template-columns:repeat(2,minmax(0,1fr)); }
+html:not([data-size="compact"],[data-size="medium"]) .tt-pool-switch-overview:has(.tt-pool-monitor-latest) {
+  display:grid; grid-template-columns:minmax(0,2fr) minmax(0,3fr);
+}
+html:not([data-size="compact"],[data-size="medium"]) .tt-pool-switch-overview:has(.tt-pool-monitor-latest) .tt-pool-monitor-failover {
+  padding-inline-end:var(--sp-5);
+}
+html:not([data-size="compact"],[data-size="medium"]) .tt-pool-monitor-latest {
+  padding-inline-start:var(--sp-5); border-inline-start:1px solid var(--border-subtle);
+}
+html:is([data-size="compact"],[data-size="medium"]) .tt-pool-monitor-latest { border-block-start:1px solid var(--border-subtle); }
+html[data-size="compact"] .tt-pool-monitor .tt-pool-request-totals { grid-template-columns:repeat(2,minmax(0,1fr)); }

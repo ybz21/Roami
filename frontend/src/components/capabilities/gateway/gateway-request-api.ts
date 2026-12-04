@@ -27,6 +27,11 @@ export type RequestSnapshot = RequestTotals & { latest?: GatewayRequest; latestS
 export type RequestWindow = { from: number; to: number; end: number }
 export type RequestLatency = { samples: number; p50: number; p95: number; p99: number }
 export type RequestGroup = { id: string; totals: RequestTotals }
+type RequestSwitchAttempt = Pick<RequestAttempt, 'sourceId' | 'model' | 'status' | 'success' | 'error'>
+export type RequestSwitchPreview = {
+  requestId: string; at: number; kind: 'source' | 'model'; outcome: RequestOutcome; attempts: number
+  transition?: { before: RequestSwitchAttempt; after: RequestSwitchAttempt }
+}
 type RequestView = {
   now: number; totals: RequestTotals; routes: Record<string, string>; callers: Record<string, boolean>
   points: { from: number; to: number; totals: RequestTotals }[]
@@ -39,10 +44,23 @@ export type RequestSummary = RequestView & {
   firstToken: RequestLatency | null; duration: RequestLatency | null
   tokens: { samples: number; input: number; output: number }
   byModel: RequestGroup[]; bySource: RequestGroup[]
+  latestSwitch?: RequestSwitchPreview
 }
 export type RequestDetail = { request: GatewayRequest; attempts: RequestAttempt[]; complete: boolean }
 
 export const successfulRequests = ({ requests, failed, uncertain }: RequestTotals) => requests - failed - uncertain
+
+export function attemptReason(attempt: RequestSwitchAttempt, outcome: RequestOutcome) {
+  if (attempt.success) return 'success'
+  if (attempt.status === 429) return 'upstreamLimited'
+  if (attempt.status === 402) return 'reason.quota'
+  if (attempt.status === 401 || attempt.status === 403) return 'upstreamUnauthorized'
+  if (attempt.status === 408 || attempt.status === 504) return 'upstreamTimeout'
+  if (upstreamRejectedRequest(attempt.status)) return 'upstreamRejected'
+  if (attempt.error === 'MODEL_TRANSPORT_FAILED') return 'connectFailed'
+  if (attempt.status === 0) return 'noResponse'
+  return attempt.status >= 200 && attempt.status < 300 && outcome === 'interrupted' ? 'interrupted' : 'failed'
+}
 
 const base = '/agent/model-gateway/monitor'
 export const loadRequestDetail = (id: string, signal: AbortSignal, routeId?: string): Promise<{ data: RequestDetail }> =>
@@ -55,11 +73,13 @@ export function useGatewayRequests(active: boolean, hours: number, route: string
   return useGatewayRequestView(hasRequestList, 'requests', active, hours, route, caller, outcome, window, reason, switched)
 }
 
-export function useGatewayRequestSummary(active: boolean, hours: number, route: string, caller: string, outcome: string, window: RequestWindow | null, reason?: RequestFailureReason) {
-  return useGatewayRequestView(hasRequestSummary, 'request-summary', active, hours, route, caller, outcome, window, reason)
+export function useGatewayRequestSummary(active: boolean, hours: number, route: string, caller: string, outcome: string, window: RequestWindow | null, {
+  reason, includeLatestSwitch,
+}: { reason?: RequestFailureReason; includeLatestSwitch?: boolean } = {}) {
+  return useGatewayRequestView(hasRequestSummary, 'request-summary', active, hours, route, caller, outcome, window, reason, undefined, includeLatestSwitch)
 }
 
-function useGatewayRequestView<T>(supports: (data?: T) => boolean, view: string, active: boolean, hours: number, route: string, caller: string, outcome: string, window: RequestWindow | null, reason?: RequestFailureReason, switched?: RequestSwitchFilter) {
+function useGatewayRequestView<T>(supports: (data?: T) => boolean, view: string, active: boolean, hours: number, route: string, caller: string, outcome: string, window: RequestWindow | null, reason?: RequestFailureReason, switched?: RequestSwitchFilter, includeLatestSwitch?: boolean) {
   const [result, setResult] = useState<{ query: string; data?: T; failed?: boolean; unsupported?: boolean } | null>(null)
   const [retry, setRetry] = useState(0)
   const params = new URLSearchParams({ view, hours: String(hours) })
@@ -68,6 +88,7 @@ function useGatewayRequestView<T>(supports: (data?: T) => boolean, view: string,
   if (outcome) params.set('outcome', outcome)
   if (reason) params.set('reason', reason)
   if (switched) params.set('switch', switched)
+  if (includeLatestSwitch) params.set('include', 'latest-switch')
   if (window) {
     params.set('from', String(window.from))
     params.set('to', String(window.to))
