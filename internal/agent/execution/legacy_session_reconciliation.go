@@ -41,7 +41,7 @@ type legacyRetirement struct {
 }
 
 // ReconcileLegacySession requires explicit confirmation before stopping the recorded pane scope.
-func (s Service) ReconcileLegacySession(ctx context.Context, key, evidence string) (LegacySessionReconciliation, error) {
+func (s Service) ReconcileLegacySession(ctx context.Context, key, evidence string) (_ LegacySessionReconciliation, returnErr error) {
 	empty := LegacySessionReconciliation{}
 	if !legacyReconciliationSupported {
 		return empty, fmt.Errorf("SESSION_LEGACY_SCOPE_UNSUPPORTED")
@@ -150,13 +150,18 @@ func (s Service) ReconcileLegacySession(ctx context.Context, key, evidence strin
 			if err := thawRecordedLegacyScope(binding.Scope, prior.ScopeIdentity); err != nil {
 				return empty, err
 			}
+			if err := clearLegacyRetirement(dir); err != nil {
+				return empty, err
+			}
+			prior = nil
+			rollback = false
 		}
 		scope, err = openLegacyScope(binding.Scope, verify)
 		if err != nil {
 			return empty, fmt.Errorf("SESSION_LEGACY_SCOPE_UNCONFIRMED: %w", err)
 		}
 		frozen, err := scope.Frozen()
-		if err != nil || frozen && prior == nil {
+		if err != nil || frozen && (prior == nil || !prior.Committed && !rollback) {
 			return empty, fmt.Errorf("SESSION_LEGACY_SCOPE_UNCONFIRMED")
 		}
 		// An interrupted freeze can be undone even if the transcript no longer proves a stop.
@@ -164,6 +169,10 @@ func (s Service) ReconcileLegacySession(ctx context.Context, key, evidence strin
 			if err := scope.Thaw(); err != nil {
 				return empty, err
 			}
+			if err := clearLegacyRetirement(dir); err != nil {
+				return empty, err
+			}
+			prior = nil
 		}
 	}
 	observe := func() (*Result, string, error) {
@@ -206,9 +215,15 @@ func (s Service) ReconcileLegacySession(ctx context.Context, key, evidence strin
 			}
 		}
 		stopped := false
+		committed := prior != nil && prior.Committed
 		defer func() {
-			if !stopped {
-				_ = scope.Thaw()
+			if stopped {
+				return
+			}
+			if err := scope.Thaw(); err != nil {
+				returnErr = errors.Join(returnErr, err)
+			} else if !committed {
+				returnErr = errors.Join(returnErr, clearLegacyRetirement(dir))
 			}
 		}()
 		if err := scope.Freeze(ctx); err != nil {
@@ -230,9 +245,12 @@ func (s Service) ReconcileLegacySession(ctx context.Context, key, evidence strin
 		if err := writeLegacyRetirement(dir, view, scopeIdentity, true); err != nil {
 			return empty, err
 		}
+		committed = true
 		if stopped, err = scope.StopFrozen(ctx); err != nil {
 			if !stopped && (prior == nil || !prior.Committed) {
-				return empty, errors.Join(err, writeLegacyRetirement(dir, view, scopeIdentity, false))
+				rollbackErr := writeLegacyRetirement(dir, view, scopeIdentity, false)
+				committed = rollbackErr != nil
+				return empty, errors.Join(err, rollbackErr)
 			}
 			return empty, err
 		}
@@ -279,6 +297,18 @@ func readLegacyRetirement(dir, session, key string) (*legacyRetirement, error) {
 
 func writeLegacyRetirement(dir string, evidence LegacySessionReconciliation, scopeIdentity string, committed bool) error {
 	return journal.Write(filepath.Join(dir, "legacy-retirement.json"), legacyRetirement{Evidence: evidence, ScopeIdentity: scopeIdentity, Committed: committed, StartedMS: time.Now().UnixMilli()})
+}
+
+func clearLegacyRetirement(dir string) error {
+	if err := os.Remove(filepath.Join(dir, "legacy-retirement.json")); err != nil {
+		return err
+	}
+	parent, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer parent.Close()
+	return parent.Sync()
 }
 
 func legacyScopeMatches(binding SessionBinding, pids []int, snapshot map[int]process.Identity, prior bool) bool {

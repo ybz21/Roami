@@ -64,6 +64,35 @@ func TestClaudeTerminalEvidenceReadsLongProviderHistory(t *testing.T) {
 	}
 }
 
+func TestLegacyRecoveryDigestRejectsSettledTurnWithQueuedInput(t *testing.T) {
+	binding, path, launch, prompt := fixture.ReportFixture(t)
+	since := time.Now().Add(-time.Minute).UnixMilli()
+	rows := completionCompanionTrace(binding, prompt, since)
+	fixture.WriteReportRecords(t, path, rows)
+	hash := execrecord.Hash(prompt)
+	result, digest, _ := claudeCompletedEvidence(binding, "prompt", hash, since)
+	if result == nil {
+		t.Fatal("fixture has no settled turn")
+	}
+	result.StopEvidence = digest
+	state := execrecord.Lifecycle{Binding: binding, TurnID: "prompt", PromptHash: hash, EndedIdle: true}
+	spec := execrecord.Spec{TimeoutSeconds: 60}
+	receipt := execrecord.Receipt{Binding: &binding, DeadlineMS: since + 60_000}
+	session := Session{}
+	if proof := session.LegacyRecoveryDigest(launch, spec, receipt, state, *result); proof != digest {
+		t.Fatalf("settled turn lost its proof: %q", proof)
+	}
+	for _, queued := range []map[string]any{
+		{"type": "queue-operation", "operation": "enqueue"},
+		{"type": "attachment", "attachment": map[string]string{"type": "queued_command"}},
+	} {
+		fixture.WriteReportRecords(t, path, append(rows, queued))
+		if proof := session.LegacyRecoveryDigest(launch, spec, receipt, state, *result); proof != "" {
+			t.Fatalf("settled turn accepted %s after completion", queued["type"])
+		}
+	}
+}
+
 func TestWrappedClaudeCompletionRequiresUnblockedStopAndAllToolResults(t *testing.T) {
 	for _, scenario := range []string{"complete", "missing tool result", "blocked stop", "missing stop fields", "new request", "async tool", "wrong input", "legacy observation failed", "legacy another hook failed", "legacy missing tool result", "legacy null failed hook index"} {
 		t.Run(scenario, func(t *testing.T) {

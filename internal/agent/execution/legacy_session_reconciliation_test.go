@@ -17,7 +17,7 @@ import (
 )
 
 func TestLegacyClaudeReconciliationSettlesOnlyTheConfirmedOriginalInput(t *testing.T) {
-	if !legacyReconciliationSupported {
+	if _, err := os.Stat("/sys/fs/cgroup/cgroup.controllers"); !legacyReconciliationSupported || err != nil {
 		t.Skip("legacy pane scopes require Linux cgroup v2")
 	}
 	s, spec, receipt, transcript := missingClaudeRejection(t)
@@ -78,9 +78,13 @@ func TestLegacyClaudeReconciliationSettlesOnlyTheConfirmedOriginalInput(t *testi
 	}
 	queued := entry("attachment", "next", "a2", 45, nil)
 	queued["attachment"] = map[string]string{"type": "queued_command", "prompt": "next task"}
-	fixture.WriteReportRecords(t, transcript, append(append([]map[string]any{}, transcriptRows[:4]...), queued, stop))
-	if _, err := s.ReconcileLegacySession(ctx, spec.Key, ""); err == nil {
-		t.Fatal("claimed the original turn was safe to retire with queued input")
+	enqueue := entry("queue-operation", "pending", "a2", 46, nil)
+	enqueue["operation"] = "enqueue"
+	for _, row := range []map[string]any{queued, enqueue} {
+		fixture.WriteReportRecords(t, transcript, append(append([]map[string]any{}, transcriptRows[:4]...), row, stop))
+		if _, err := s.ReconcileLegacySession(ctx, spec.Key, ""); err == nil {
+			t.Fatalf("claimed the original turn was safe to retire with %s", row["type"])
+		}
 	}
 	fixture.WriteReportRecords(t, transcript, transcriptRows)
 	if _, err := s.ReconcileLegacySession(ctx, spec.Key, strings.Repeat("0", 64)); err == nil || err.Error() != "SESSION_RECONCILIATION_EVIDENCE_CHANGED" {

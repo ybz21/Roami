@@ -14,6 +14,10 @@ import (
 
 const LegacyCompletionCode = "CLAUDE_LEGACY_STOP_RECONCILED"
 
+func (r claudeReportRecord) legacyQueuedInput() bool {
+	return r.Type == "queue-operation" || r.Type == "attachment" && r.Attachment.Type == "queued_command"
+}
+
 // LegacyCompletedOutcome checks the original submitted prompt and a complete provider turn.
 func LegacyCompletedOutcome(dir string, spec record.Spec, receipt record.Receipt, state record.Lifecycle) (*record.Result, string, error) {
 	if state.Binding.NativeProcess != "" || state.PromptHash != record.Hash(record.SessionPrompt(dir, spec)) {
@@ -62,7 +66,7 @@ func (s Session) LegacyRecoveryDigest(dir string, spec record.Spec, receipt reco
 		if json.Unmarshal(line, &row) != nil {
 			return ""
 		}
-		if matched && row.Type == "attachment" && row.Attachment.Type == "queued_command" {
+		if matched && row.legacyQueuedInput() {
 			return ""
 		}
 		if row.Type == "user" && row.SessionID == state.Binding.ProviderID && row.PromptID == state.TurnID {
