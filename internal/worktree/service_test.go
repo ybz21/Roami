@@ -58,6 +58,9 @@ func TestDefaultBasePrefersMain(t *testing.T) {
 	ctx := context.Background()
 	s := New("", nil)
 	repo := mkRepo(t)
+	if out, err := git(ctx, repo, "remote", "remove", "origin"); err != nil {
+		t.Fatalf("remove remote: %v %s", err, out)
+	}
 	// 检出到 feature 分支再建 worktree（不传 base）
 	cmd := exec.Command("git", "-C", repo, "checkout", "-q", "-b", "feat/wip")
 	cmd.Env = scrubGitEnv()

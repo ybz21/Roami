@@ -29,10 +29,7 @@ func (s *Service) PrepareBase(ctx context.Context, dir, base, remote string) (Pr
 		return PreparedBase{}, e
 	}
 	defer release()
-	if base == "" {
-		base = s.defaultBase(ctx, repo)
-	}
-	return s.freshBase(ctx, repo, base, remote)
+	return s.freshBase(ctx, repo, strings.TrimSpace(base), strings.TrimSpace(remote))
 }
 func (s *Service) CreateFromBase(ctx context.Context, req CreateReq, prepared PreparedBase) (CreateResp, error) {
 	return s.create(ctx, req, &prepared)
@@ -40,11 +37,17 @@ func (s *Service) CreateFromBase(ctx context.Context, req CreateReq, prepared Pr
 
 func (s *Service) freshBase(ctx context.Context, repo Repo, base, remote string) (PreparedBase, error) {
 	label := base
-	if remote == "" && base != "" {
-		if upstream, e := git(ctx, repo.Root, "config", "--get", "branch."+base+".remote"); e == nil && strings.TrimSpace(upstream) != "." {
+	localBase := base
+	if localBase == "" {
+		localBase = s.defaultBase(ctx, repo)
+	}
+	if remote == "" && localBase != "" {
+		if upstream, e := git(ctx, repo.Root, "config", "--get", "branch."+localBase+".remote"); e == nil && strings.TrimSpace(upstream) != "." {
 			remote = strings.TrimSpace(upstream)
-			if merge, e := git(ctx, repo.Root, "config", "--get", "branch."+base+".merge"); e == nil {
-				base = strings.TrimPrefix(strings.TrimSpace(merge), "refs/heads/")
+			if base != "" {
+				if merge, e := git(ctx, repo.Root, "config", "--get", "branch."+base+".merge"); e == nil {
+					base = strings.TrimPrefix(strings.TrimSpace(merge), "refs/heads/")
+				}
 			}
 		}
 	}
@@ -59,7 +62,7 @@ func (s *Service) freshBase(ctx context.Context, repo Repo, base, remote string)
 			all := strings.Fields(names)
 			if len(all) == 0 {
 				if base == "" {
-					base = s.defaultBase(ctx, repo)
+					base = localBase
 				}
 				if _, e := git(ctx, repo.Root, "check-ref-format", "refs/heads/"+base); e != nil {
 					return PreparedBase{}, errf("BAD_BASE", "invalid local branch %q", base)
@@ -94,6 +97,9 @@ func (s *Service) freshBase(ctx context.Context, repo Repo, base, remote string)
 				base = ref
 				break
 			}
+		}
+		if base == "" {
+			base = localBase
 		}
 		label = base
 	}
