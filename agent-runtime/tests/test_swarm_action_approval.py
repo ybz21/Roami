@@ -168,6 +168,17 @@ async def chain(coordination, request, monkeypatch, delegated_project_id):
     return runtime, team, turn, files, call, approve, business, freeze, version["versionId"]
 
 
+async def model_response(runtime, turn, attempt):
+    builder = runtime.loop.context
+    builder.swarms = None
+    builder.remembered = None
+    plan, prompt = await builder.build(turn, "Inspect the fixture", [], None)
+    await runtime.manifests.record(turn, attempt, "fixture", "0" * 64, plan, [], "main")
+    mid = await runtime.journal.start(turn)
+    await runtime.journal.finish(turn, mid, "", [], None, attempt, final=False, completion=None)
+    return plan, prompt, mid
+
+
 async def test_action_approval_gateway_checks_reads_image_input_and_frozen_account(
     chain, monkeypatch, delegated_project_id
 ):
@@ -189,21 +200,10 @@ async def test_action_approval_gateway_checks_reads_image_input_and_frozen_accou
     image, _ = await call("read", {"path": "artifact://" + files["card.png"]["id"]})
     assert image["artifactImage"]
 
-    builder = runtime.loop.context
-    builder.swarms = None
-    builder.remembered = None
-
-    async def model_response(attempt):
-        plan, prompt = await builder.build(turn, "Inspect the fixture", [], None)
-        await runtime.manifests.record(turn, attempt, "fixture", "0" * 64, plan, [], "main")
-        mid = await runtime.journal.start(turn)
-        await runtime.journal.finish(turn, mid, "", [], None, attempt, final=False, completion=None)
-        return plan, prompt, mid
-
-    _, _, mid = await model_response(1)
+    _, _, mid = await model_response(runtime, turn, 1)
     assert (await approve("review", mid=mid, **review))["error"] == "ACTION_ARTIFACT_IMAGE_REQUIRED"
-    monkeypatch.setitem(builder.settings.route("main").capabilities, "images", True)
-    plan, prompt, mid = await model_response(2)
+    monkeypatch.setitem(runtime.loop.context.settings.route("main").capabilities, "images", True)
+    plan, prompt, mid = await model_response(runtime, turn, 2)
     assert [item["artifactId"] for item in plan["imageEvidence"]] == [files["card.png"]["id"]]
     assert prompt[-1]["content"][-1]["type"] == "image_url"
     approved = await approve("review", mid=mid, **review)
@@ -260,6 +260,74 @@ async def test_missing_file_blocks_freeze_and_review(chain):
     assert (await approve("version", **freeze))["error"] == "ACTION_ARTIFACT_UNAVAILABLE"
     review = await approve("review", versionId=version, decision="approved")
     assert review["error"] == "ACTION_ARTIFACT_UNAVAILABLE"
+
+
+async def test_project_declares_frozen_evidence_for_each_source(chain, monkeypatch):
+    runtime, _, turn, files, call, approve, business, freeze, _ = chain
+    for name, body, mime in (
+        ("source.mp4", b"opaque video fixture", "video/mp4"),
+        ("source.wav", b"opaque audio fixture", "audio/wav"),
+    ):
+        files[name] = await runtime.artifacts.put(
+            "alice",
+            body,
+            name=name,
+            mime_type=mime,
+            task_id=freeze["authorTaskId"],
+            metadata={"kind": "deliverable", "runId": freeze["authorRunId"]},
+        )
+    manifest = {
+        "files": [
+            {"path": name, "artifactId": item["id"], "sha256": item["sha256"]}
+            for name, item in files.items()
+        ],
+        "content": {"first": "source.mp4", "second": "source.wav"},
+    }
+
+    async def record(evidence):
+        return await approve(
+            "version", **{**freeze, "manifest": {**manifest, "reviewEvidence": evidence}}
+        )
+
+    invalid = await record({"source.mp4": ["outside.png"]})
+    assert invalid["error"] == "INVALID_ACTION_REVIEW_EVIDENCE"
+    invalid = await record({"source.wav": ["source.wav"]})
+    assert invalid["error"] == "INVALID_ACTION_REVIEW_EVIDENCE"
+    incomplete = await record({})
+    assert (await approve("review", versionId=incomplete["versionId"], decision="approved"))[
+        "error"
+    ] == "ACTION_ARTIFACT_REVIEW_UNSUPPORTED"
+
+    declared = {"source.mp4": ["card.png"], files["source.wav"]["id"]: ["draft.md"]}
+    frozen = await record(declared)
+    assert frozen["contentSha256"] != incomplete["contentSha256"]
+    review = {"versionId": frozen["versionId"], "decision": "approved"}
+    await call("read", {"path": "artifact://" + files["draft.md"]["id"]})
+    _, _, mid = await model_response(runtime, turn, 1)
+    assert (await approve("review", mid=mid, **review))["error"] == "ACTION_ARTIFACT_IMAGE_REQUIRED"
+    await call("read", {"path": "artifact://" + files["card.png"]["id"]})
+    monkeypatch.setitem(runtime.loop.context.settings.route("main").capabilities, "images", True)
+    _, _, mid = await model_response(runtime, turn, 2)
+    approved = await approve("review", mid=mid, **review)
+    assert approved["decision"] == "approved"
+    recorded = await runtime.db.call(
+        lambda db: row(
+            db, "SELECT proof_json FROM action_reviews WHERE id=?", (approved["reviewId"],)
+        )
+    )
+    proof = json.loads(recorded["proof_json"])
+    for source, evidence in (("source.mp4", "card.png"), ("source.wav", "draft.md")):
+        assert proof[files[source]["id"]] == {
+            "sha256": files[source]["sha256"],
+            "reviewArtifactIds": [files[evidence]["id"]],
+        }
+    receipt = await approve(
+        "handoff", versionId=frozen["versionId"], accountIdentity=ACCOUNT, window=WINDOW
+    )
+    assert (await approve("verify", **business))["handoffId"] == receipt["handoffId"]
+    _, blob = await runtime.artifacts.verified_path("alice", files["draft.md"]["id"])
+    blob.unlink()
+    assert (await approve("verify", **business))["error"] == "ACTION_ARTIFACT_UNAVAILABLE"
 
 
 async def test_rejected_review_blocks_handoff(chain):

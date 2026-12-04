@@ -9,7 +9,7 @@ from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import identity
 from roami_agent.protocol.serialization import encoded
 from roami_agent.storage.action_approval import ActionApprovalLedger
-from roami_agent.storage.action_review_evidence import review_evidence
+from roami_agent.storage.action_review_evidence import review_evidence, supports_direct_review
 from roami_agent.storage.database import row, rows
 
 ACTION_KIND = re.compile(r"^[a-z][a-z0-9._-]{0,63}$")
@@ -139,7 +139,25 @@ def _selection(manifest):
         if not choices or any(not isinstance(item, str) or item not in lookup for item in choices):
             raise DomainError("ACTION_CONTENT_NOT_FROZEN", 409)
         selected.update(lookup[item] for item in choices)
-    return selected
+    declarations = manifest.get("reviewEvidence", {})
+    if not isinstance(declarations, dict):
+        raise DomainError("INVALID_ACTION_REVIEW_EVIDENCE", 409)
+    evidence = {}
+    for source, refs in declarations.items():
+        source_id = lookup.get(source)
+        if (
+            source_id not in selected
+            or source_id in evidence
+            or not isinstance(refs, list)
+            or not 1 <= len(refs) <= len(files)
+            or any(not isinstance(ref, str) or ref not in lookup for ref in refs)
+        ):
+            raise DomainError("INVALID_ACTION_REVIEW_EVIDENCE", 409)
+        evidence_ids = list(dict.fromkeys(lookup[ref] for ref in refs))
+        if source_id in evidence_ids or len(evidence_ids) != len(refs):
+            raise DomainError("INVALID_ACTION_REVIEW_EVIDENCE", 409)
+        evidence[source_id] = evidence_ids
+    return selected, evidence
 
 
 def _verify_artifacts(db, ctx, version, checked):
@@ -231,7 +249,9 @@ def record_version(db, binding, args, checked):
         },
         checked,
     )
-    content_sha = encoded({"files": manifest["files"], "content": manifest["content"]})
+    content_sha = encoded(
+        {key: manifest[key] for key in ("files", "content", "reviewEvidence") if key in manifest}
+    )
     version = ActionApprovalLedger.record_version(
         db,
         intent["id"],
@@ -281,10 +301,21 @@ def record_review(db, binding, args, checked, native_input=None):
     proof = {}
     if decision == "approved":
         _current_author(db, ctx, intent, version)
-        selected = _selection(json.loads(version["manifest_json"]))
+        selected, declared = _selection(json.loads(version["manifest_json"]))
+        by_id = {item["id"]: item for item in artifacts}
+        required = {
+            ident
+            for ident in selected
+            if ident not in declared or supports_direct_review(by_id[ident])
+        }
+        required.update(ident for evidence_ids in declared.values() for ident in evidence_ids)
         proof = review_evidence(
-            db, ctx, [item for item in artifacts if item["id"] in selected], native_input
+            db, ctx, [item for item in artifacts if item["id"] in required], native_input
         )
+        for source_id, evidence_ids in declared.items():
+            proof.setdefault(source_id, {"sha256": by_id[source_id]["sha256"]})[
+                "reviewArtifactIds"
+            ] = evidence_ids
     feedback = args.get("feedback", "")
     if _receipt(db, ctx, intent) and not ActionApprovalLedger.decision(
         db, version["id"], ctx["turn"]

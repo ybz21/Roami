@@ -13,6 +13,11 @@ from roami_agent.storage.tool_receipts import tool_receipts
 ARTIFACT_IMAGE_TYPES = frozenset({"image/png", "image/jpeg", "image/webp"})
 
 
+def supports_direct_review(artifact):
+    mime_type = artifact["mime_type"]
+    return supports_artifact_text(mime_type) or mime_type in ARTIFACT_IMAGE_TYPES
+
+
 def _native_result(db, context, receipt, included):
     body = json.loads(receipt["body"])
     ident = body.get("tool_call_id")

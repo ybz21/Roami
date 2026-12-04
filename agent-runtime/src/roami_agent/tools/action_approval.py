@@ -12,7 +12,7 @@ def register_coordinated_action_approval(registry, native_input):
     registry.add(
         Tool(
             "swarm_action_approval",
-            "Bind a business key to its original member with intent. Use version to freeze the current succeeded task/revision/run, accountIdentity and deliverables. Fully read the selected artifacts with read artifact://ID before asking a later assistant message in this Main turn to approve. Images must appear in that message's model input. The host derives the review proof. Use handoff with the frozen account and window for an idempotent receipt, read to inspect the chain, and verify to recheck it.",
+            "Bind a business key to its original member with intent. Use version to freeze the current succeeded task/revision/run, accountIdentity and deliverables. The project workflow may declare manifest.reviewEvidence as a map from a selected source path or artifact ID to a list of frozen evidence paths or IDs. Read all selected text and images and every declared evidence artifact with read artifact://ID before approval. Images must appear in the reviewing message's model input. The host binds file hashes and read receipts. The project evaluates what the evidence shows. Use handoff with the frozen account and window, read to inspect the chain, and verify to recheck it.",
             object_schema(
                 {
                     "swarmId": string,
