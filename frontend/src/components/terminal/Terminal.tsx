@@ -214,6 +214,7 @@ const Term = forwardRef<TermHandle, {
   paneId?: string
   fontSize: number
   active: boolean
+  showLatest?: boolean
   focused?: boolean
   preferWebgl?: boolean
   restore?: boolean
@@ -226,7 +227,7 @@ const Term = forwardRef<TermHandle, {
   onSelectionMenu?: (e: { x: number; y: number; selection: string }) => void
   onPaste?: () => void // Ctrl+Shift+V / Cmd+V：交父组件走应用粘贴（读剪贴板→失败弹手动框）
   onImagePaste?: (files: File[]) => void // 粘贴事件含图片时回调（绕过键盘拦截时的兜底）
-}>(function Term({ name, paneId, fontSize, active, focused, preferWebgl = true, restore = true, startupAuthorization = false, onStatus, onLayoutChange, onRevived, onContextMenu, onSelectionMenu, onPaste, onImagePaste }, ref) {
+}>(function Term({ name, paneId, fontSize, active, showLatest, focused, preferWebgl = true, restore = true, startupAuthorization = false, onStatus, onLayoutChange, onRevived, onContextMenu, onSelectionMenu, onPaste, onImagePaste }, ref) {
   const { coarse } = useLayout()
   const elRef = useRef<HTMLDivElement>(null)
   const handoffCanvasRef = useRef<HTMLCanvasElement>(null)
@@ -245,6 +246,9 @@ const Term = forwardRef<TermHandle, {
   const isFocused = focused ?? active
   const activeRef = useRef(active)
   activeRef.current = active
+  const showLatestRef = useRef(showLatest)
+  showLatestRef.current = showLatest
+  const latestScrollFrame = useRef<number>()
   const focusedRef = useRef(isFocused)
   focusedRef.current = isFocused
   const preferWebglRef = useRef(preferWebgl)
@@ -356,6 +360,13 @@ const Term = forwardRef<TermHandle, {
     }
     const ws = wsRef.current
     if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'scroll', dir, lines }))
+  }
+
+  const scrollToLatestAfterRender = (term: Terminal) => {
+    cancelAnimationFrame(latestScrollFrame.current ?? 0)
+    latestScrollFrame.current = requestAnimationFrame(() => {
+      if (showLatestRef.current && termRef.current === term && term.buffer.active.type === 'normal') term.scrollToBottom()
+    })
   }
   // 应用的鼠标模式（从显示流里记的），全屏 TUI 的滚轮走这条：直接写鼠标序列
   const mouseMode = useRef<MouseMode>({ on: false, sgr: false })
@@ -551,6 +562,7 @@ const Term = forwardRef<TermHandle, {
     const ws = new WebSocket(nodeWs(`/term/${encodeURIComponent(name)}${q}`))
     ws.binaryType = 'arraybuffer'
     wsRef.current = ws
+    let firstOutput = true
     ws.onopen = () => {
       if (t0) clearTerminalInputContext(t0)
       silentReconnect.current = false
@@ -606,11 +618,14 @@ const Term = forwardRef<TermHandle, {
       acknowledgeConnection()
       const firstFrame = !hasServerFrame.current
       hasServerFrame.current = true
+      const initialOutput = firstOutput
+      firstOutput = false
       const data = typeof e.data === 'string'
         ? stripMouseEnableStr(e.data, mouseMode.current)
         : stripMouseEnableBytes(new Uint8Array(e.data as ArrayBuffer), mouseMode.current)
       t.write(data, () => {
         if (firstFrame && paneId && t.buffer.active.type !== 'alternate') t.scrollToBottom()
+        if (initialOutput && paneId && showLatestRef.current) scrollToLatestAfterRender(t)
         releaseVisualHandoff()
       })
     }
@@ -1204,6 +1219,7 @@ const Term = forwardRef<TermHandle, {
       clearTimeout(handoffReleaseTimer.current)
       clearTimeout(handoffSafetyTimer.current)
       cancelAnimationFrame(handoffRaf.current || 0)
+      cancelAnimationFrame(latestScrollFrame.current ?? 0)
       liveTerms.delete(diagEntry)
       try { wsRef.current?.close() } catch {}
       // 拆终端务必吞异常：这里是 React 的 effect cleanup，抛出去会顺着卸载流程把整棵树炸掉
@@ -1224,6 +1240,11 @@ const Term = forwardRef<TermHandle, {
     if (t) { beginVisualHandoff(); t.options.fontSize = fontSize; scheduleResize() }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fontSize])
+
+  useEffect(() => {
+    const term = termRef.current
+    if (showLatest && paneId && term) scrollToLatestAfterRender(term)
+  }, [showLatest, paneId])
 
   // 隐藏标签保留布局与终端缓冲，切回时恢复 GPU 渲染并按 focused 决定是否抢键盘焦点。
   useEffect(() => {
