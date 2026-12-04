@@ -14,6 +14,7 @@ def tool_receipts(
     before_message=None,
     before_sequence=None,
     idempotency_key=None,
+    artifact_id=None,
     limit=32,
 ):
     if type(limit) is not int or not 1 <= limit <= 64:
@@ -29,6 +30,7 @@ def tool_receipts(
         "WHERE x.turn_id=? AND x.tool_name=? AND c.owner_id=? AND c.deleted_ms IS NULL "
         "AND (? IS NULL OR c.id=?) AND x.state='succeeded' AND m.role='tool' AND m.status='completed' AND m.deleted_ms IS NULL "
         "AND (? IS NULL OR x.idempotency_key=?) AND (? IS NULL OR m.seq<?) "
+        "AND (? IS NULL OR json_extract(x.arguments_json,'$.id')=?) "
         "AND (? IS NULL OR EXISTS(SELECT 1 FROM messages a WHERE a.id=? AND a.turn_id=t.id "
         "AND a.branch_id=t.branch_id AND a.conversation_id=c.id AND a.role='assistant' "
         "AND a.id!=x.assistant_message_id AND a.seq>m.seq AND a.deleted_ms IS NULL "
@@ -45,6 +47,8 @@ def tool_receipts(
             idempotency_key,
             before_sequence,
             before_sequence,
+            artifact_id,
+            artifact_id,
             before_message,
             before_message,
             limit,

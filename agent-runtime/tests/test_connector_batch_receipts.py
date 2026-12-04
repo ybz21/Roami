@@ -21,7 +21,7 @@ def workspace():
     receipt = {
         "id": BATCH,
         "connectorId": "bili-project",
-        "sourceIdentity": "bilibili:account:project-a",
+        "sourceIdentity": "video:account:project-a",
         "requestSha256": "b" * 64,
         "packageSha256": "c" * 64,
         "revision": 48,

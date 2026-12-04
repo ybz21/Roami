@@ -17,10 +17,10 @@ GOAL = "每天整理X和B站草稿、采集数据并复盘；发布仍需用户�
 
 
 @pytest.fixture
-async def delegated_team(store, request):
+async def delegated_team(store, request, delegated_project_id):
     store.message_content = OKR_MESSAGE_CONTENT
     runtime = Runtime(store, ConversationModel())
-    main = await open_main(runtime.conversations, "alice", "project-a")
+    main = await open_main(runtime.conversations, "alice", delegated_project_id)
     accepted = await runtime.conversations.accept("alice", main["id"], "goal", GOAL)
     job = await store.call(
         lambda db: row(
@@ -35,7 +35,7 @@ async def delegated_team(store, request):
             "name": "Promotion",
             "goal": GOAL,
             "mainConversationId": main["id"],
-            "target": {"kind": "project", "projectId": "project-a"},
+            "target": {"kind": "project", "projectId": delegated_project_id},
             "commandKey": "create",
         },
         binding=binding,

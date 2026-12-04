@@ -4,12 +4,13 @@ import base64
 
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.tools import Tool, object_schema
+from roami_agent.storage.action_review_evidence import ARTIFACT_IMAGE_TYPES
 from roami_agent.storage.artifact_text_coverage import supports_artifact_text
 from roami_agent.storage.database import row
 from roami_agent.storage.file_lines import read_line_page
 
 
-def register_artifact_tools(registry, artifacts):
+def register_artifact_tools(registry, artifacts, *, native_view=None):
     async def read(args, binding):
         owner, aid = binding["owner"], args["id"]
         reference = await artifacts.get(owner, aid)
@@ -23,7 +24,12 @@ def register_artifact_tools(registry, artifacts):
             raise DomainError("MEMORY_FORGOTTEN", 409)
         if not supports_artifact_text(reference["mimeType"]):
             await artifacts.verified_path(owner, aid)
-            return {"artifact": reference, "textAvailable": False}
+            result = {"artifact": reference, "textAvailable": False}
+            if binding.get("role") == "main" and reference["mimeType"] in ARTIFACT_IMAGE_TYPES:
+                result["artifactImage"] = True
+                if binding.get("nativeCapabilityCall") and native_view:
+                    result["viewPath"] = await native_view(binding, aid)
+            return result
         if (
             binding.get("fileReadLines")
             and args.get("offset", 1) != 0

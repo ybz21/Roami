@@ -2,7 +2,7 @@
 
 from roami_agent.app import Runtime as AgentRuntime
 from roami_agent.app import create_app
-from roami_agent.spi import RuntimePlugin
+from roami_agent.spi import RuntimePlugin, register_coordinated_action_approval
 from roami_okr.authoring_skill import authoring_skill
 from roami_okr.coordination import daily_guidance
 from roami_okr.coordination_policy import ProjectToolAdmission
@@ -16,22 +16,12 @@ from roami_okr.readiness import JOB_KIND, ProjectReadiness, queue_verification
 from roami_okr.swarm_memory import ProjectSwarmMemory
 from roami_okr.swarm_tools import register_swarm_project_tools
 from roami_okr.tools import register_project_okr_tools
-from roami_publication.catalog import register_publication_tools
-from roami_publication.main_media_images import main_media_images
-from roami_publication.review_input_recovery import review_input_recovery
 
 __all__ = ["Runtime", "create_app"]
 
 
 def register_tools(runtime):
-    register_publication_tools(
-        runtime.tools,
-        runtime.db,
-        runtime.artifacts,
-        lambda: runtime.reply_review,
-        native_review_input=runtime.main_capabilities.capability_input,
-        native_artifact_view=runtime.main_capabilities.artifact_view,
-    )
+    register_coordinated_action_approval(runtime.tools, runtime.main_capabilities.capability_input)
     register_project_okr_tools(runtime.tools, runtime.db, runtime.settings)
 
 
@@ -62,8 +52,6 @@ def Runtime(database, model, **options):
             schedule_context=schedule_context,
             on_schedule=queue_verification,
             coordination_guidance=daily_guidance,
-            turn_images=main_media_images,
-            error_recovery=review_input_recovery,
             control_jobs=controls,
             mount_intake=mount,
             status_capabilities=PROJECT_STATUS_CAPABILITIES,

@@ -226,6 +226,7 @@ class AgentLoop:
                         ),
                         catalog,
                         role,
+                        prompt=prompt,
                     )
                     mid = await self.journal.start(turn)
                     text, calls, usage, buffer, flushed = "", [], None, "", self.clock()

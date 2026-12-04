@@ -294,7 +294,13 @@ class Runtime:
         register_file_tools(
             self.tools, self.files, images=WorkspaceImageReads(self.files, self.artifacts)
         )
-        register_artifact_tools(self.tools, self.artifacts)
+        register_artifact_tools(
+            self.tools,
+            self.artifacts,
+            native_view=lambda binding, artifact_id: self.main_capabilities.artifact_view(
+                binding, artifact_id
+            ),
+        )
         mcp_socket = node_socket(database.data_root)
         self.mcp = MCPConnections(
             self.tools,
