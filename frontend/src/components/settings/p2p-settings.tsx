@@ -6,6 +6,7 @@ import { nodeApi } from '../cluster/node-url'
 import { useI18n } from '../../i18n'
 import { usePreferences } from '../../preferences'
 import { StunServers } from './stun-settings'
+import { P2PPrinciple } from './p2p-principle'
 
 export function P2PSettings() {
   const { t } = useI18n()
@@ -66,6 +67,7 @@ export function P2PSettings() {
           <span style={hint}>{t('settings.p2pMinSpeedHelp')}</span>
         </Space>
       </div>
+      <P2PPrinciple />
     </Space>
   )
 }
