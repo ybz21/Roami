@@ -1,14 +1,12 @@
 package memguard
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"fmt"
-	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
-	"strings"
 	"testing"
 	"time"
 )
@@ -16,37 +14,43 @@ import (
 func TestLegacyPaneScopeQuiescesBeforeStopping(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
-	if exec.CommandContext(ctx, "systemctl", "--user", "show-environment").Run() != nil {
-		t.Skip("requires a user systemd instance")
+	// A reachable user bus does not imply the runner can create transient cgroups.
+	probe := exec.CommandContext(ctx, "systemd-run", "--user", "--scope", "--quiet", "--collect", "--", "/bin/true")
+	if output, err := probe.CombinedOutput(); err != nil {
+		t.Skipf("requires transient user scopes: %v (%s)", err, bytes.TrimSpace(output))
 	}
 	var random [16]byte
 	if _, err := rand.Read(random[:]); err != nil {
 		t.Fatal(err)
 	}
 	unit := fmt.Sprintf("tmux-spawn-%x-%x-%x-%x-%x.scope", random[:4], random[4:6], random[6:8], random[8:10], random[10:])
-	pidFile := filepath.Join(t.TempDir(), "pane.pid")
-	command := exec.CommandContext(ctx, "systemd-run", "--user", "--scope", "--quiet", "--collect", "--unit", unit,
-		"/bin/sh", "-c", `printf '%s' "$$" > "$1"; exec /bin/sleep 12`, "sh", pidFile)
+	command := exec.CommandContext(ctx, "systemd-run", "--user", "--scope", "--quiet", "--collect", "--unit", unit, "--", "/bin/sleep", "12")
+	var diagnostics bytes.Buffer
+	command.Stderr = &diagnostics
 	if err := command.Start(); err != nil {
 		t.Fatal(err)
 	}
-	done := make(chan error, 1)
-	go func() { done <- command.Wait() }()
+	done := make(chan struct{})
+	var waitErr error
+	go func() {
+		waitErr = command.Wait()
+		close(done)
+	}()
 	defer func() {
 		cancel()
 		<-done
 	}()
-	var pid int
-	for pid == 0 && ctx.Err() == nil {
-		if raw, err := os.ReadFile(pidFile); err == nil {
-			pid, _ = strconv.Atoi(strings.TrimSpace(string(raw)))
+	pid := command.Process.Pid
+	ticker := time.NewTicker(20 * time.Millisecond)
+	defer ticker.Stop()
+	for ScopeOf(pid) != unit {
+		select {
+		case <-done:
+			t.Fatalf("the isolated legacy fixture exited: %v (%s)", waitErr, bytes.TrimSpace(diagnostics.Bytes()))
+		case <-ctx.Done():
+			t.Fatal("the isolated legacy fixture did not enter its scope")
+		case <-ticker.C:
 		}
-		if pid == 0 {
-			time.Sleep(20 * time.Millisecond)
-		}
-	}
-	if pid == 0 {
-		t.Fatal("the isolated legacy fixture did not start")
 	}
 	path, _, err := ScopeProcesses(pid)
 	if err != nil || filepath.Base(path) != unit {
