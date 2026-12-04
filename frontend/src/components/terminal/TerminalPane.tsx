@@ -1221,6 +1221,7 @@ export default function TerminalPane(props: {
               name={termName}
               fontSize={fontSize}
               active={termName === active}
+              showLatest={termName === visibleSession && agentKinds[termName] === 'antigravity' && !showChat(termName, 'antigravity')}
               layoutState={sessionLayouts[termName] ?? null}
               onLayoutRefresh={() => { void refreshLayoutMenuState(termName) }}
               onFocusPane={(windowId, paneId) => { void runTerminalAction(termName, { action: 'focus-pane', windowId, paneId }) }}
