@@ -95,11 +95,7 @@
   </table>
 
   <h2><span class="n">02</span>浏览器事实与取数方式</h2>
-
-  <div class="fig">
-    <div class="shot"><img src="assets/hole-punching-principle.svg" alt="P2P 打洞原理图：控制面交换公网映射与候选，数据面走选中的 UDP 候选对，打洞失败回退 frp 或 TURN；带宽由接入网、NAT/路由器、运营商策略、RTT/丢包和 CPU 共同决定"></div>
-    <div class="cap">先看全景：STUN/信令只负责“把门推开”；数据面走选中的候选对，带宽由门后面那条路决定。</div>
-  </div>
+  <p>原理图见 <a href="prototype.html">交互原型</a> 的「打洞原理」折叠块；线上实现位于 <code>frontend/src/components/settings/p2p-principle.tsx</code>。截图资源不随仓库提交。</p>
 
   <h3>2.1 STUN 来源：候选事件或 local-candidate</h3>
   <p>2026-12-03 真 Chrome 146，两个 STUN（小米、Google），只产生一条 <code>srflx</code>：</p>

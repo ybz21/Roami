@@ -135,10 +135,6 @@ STUN 服务器                        [检测] [优选] [跟随服务端]
 候选收集上限    30 秒
 P2P 最低速率    200 KB/s</div>
 
-  <div class="fig">
-    <div class="shot"><img src="assets/before-settings.png" alt="改前：网络与传输设置页只有开关、STUN 列表和参数"></div>
-    <div class="cap">改前：只有配置，看不出当前走哪条路、命中哪台 STUN、跑多快。</div>
-  </div>
 
   <h2><span class="n">03</span>当前链路面板</h2>
   <h3>3.1 结构</h3>
@@ -254,10 +250,6 @@ P2P 最低速率    200 KB/s</div>
       </ul>
     </div>
   </div>
-  <div class="fig">
-    <div class="shot"><img src="assets/prototype-phone.png" alt="手机档当前链路与 STUN 表格原型"></div>
-    <div class="cap">手机档：指标 2×2，STUN 行省略，标签不被挤掉。</div>
-  </div>
 
   <h2><span class="n">07</span>可访问性与交互</h2>
   <ul>
@@ -281,22 +273,11 @@ P2P 最低速率    200 KB/s</div>
     <li>页面隐藏/切节点/断链：速率清零，不残留。</li>
   </ul>
 
-  <div class="fig">
-    <div class="shot"><img src="assets/prototype-desktop.png" alt="桌面档当前链路与 STUN 表格原型"></div>
-    <div class="cap">桌面档：当前链路面板 + STUN 表 + 原有参数区。</div>
-  </div>
 
 
   <h2><span class="n">09</span>打洞原理（页面底部，默认折叠）</h2>
   <p>在参数区下方加一个「打洞原理」折叠块，展开后用原生 HTML/CSS 画出三步：问 STUN、换地址、同时发包；底部再对比直连与中转的带宽口径。默认收起，不抢配置的注意力；文案走 i18n，颜色走令牌，手机档自然回流。</p>
-  <div class="fig">
-    <div class="shot"><img src="assets/prototype-principle-desktop.png" alt="桌面档设置页底部的打洞原理折叠块展开"></div>
-    <div class="cap">桌面档：三步流程 + 带宽由路径决定。实现位于 <code>frontend/src/components/settings/p2p-principle.tsx</code>。</div>
-  </div>
-  <div class="fig" style="max-width:470px">
-    <div class="shot"><img src="assets/prototype-principle-phone.png" alt="手机档设置页底部的打洞原理折叠块展开"></div>
-    <div class="cap">手机档：同一套 HTML/CSS，步骤纵向排列，不依赖图片缩放。</div>
-  </div>
+  <p>视觉见 <a href="prototype.html">交互原型</a>；线上实现位于 <code>frontend/src/components/settings/p2p-principle.tsx</code>。截图资源不随仓库提交。</p>
 
   <footer>产品设计 · 2026-12-03 · 交互原型见 <a href="prototype.html">prototype.html</a>。原型数据为示例。</footer>
 </main>
