@@ -103,6 +103,12 @@ func runAgentExecution(args []string) int {
 		fs.StringVar(&capability, "capability", "", "registered capability name")
 		fs.StringVar(&request, "request", "", "signed capability request ID")
 	}
+	var legacyDryRun bool
+	var legacyEvidence string
+	if sub == "reconcile-session" {
+		fs.BoolVar(&legacyDryRun, "legacy-dry-run", false, "verify a legacy pane without stopping it")
+		fs.StringVar(&legacyEvidence, "legacy-evidence", "", "confirm the evidence digest returned by the legacy dry-run")
+	}
 	if err := fs.Parse(args[1:]); err != nil {
 		if err == flag.ErrHelp {
 			return 0
@@ -197,8 +203,18 @@ func runAgentExecution(args []string) int {
 		fmt.Println("{}")
 		return 0
 	case "reconcile-session":
-		if *key == "" || *file != "" {
-			return fail(fmt.Errorf("reconcile-session requires --key only"))
+		if *key == "" || *file != "" || legacyDryRun && legacyEvidence != "" {
+			return fail(fmt.Errorf("reconcile-session requires --key and at most one legacy option"))
+		}
+		if legacyDryRun || legacyEvidence != "" {
+			result, err := service.ReconcileLegacySession(context.Background(), *key, legacyEvidence)
+			if err != nil {
+				return fail(err)
+			}
+			if err := json.NewEncoder(os.Stdout).Encode(result); err != nil {
+				return fail(err)
+			}
+			return 0
 		}
 		result, err := service.ReconcileSession(context.Background(), *key)
 		if err != nil {

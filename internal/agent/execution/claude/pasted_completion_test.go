@@ -65,7 +65,7 @@ func TestClaudeTerminalEvidenceReadsLongProviderHistory(t *testing.T) {
 }
 
 func TestWrappedClaudeCompletionRequiresUnblockedStopAndAllToolResults(t *testing.T) {
-	for _, scenario := range []string{"complete", "missing tool result", "blocked stop", "missing stop fields", "new request", "async tool", "wrong input"} {
+	for _, scenario := range []string{"complete", "missing tool result", "blocked stop", "missing stop fields", "new request", "async tool", "wrong input", "legacy observation failed", "legacy another hook failed", "legacy missing tool result", "legacy null failed hook index"} {
 		t.Run(scenario, func(t *testing.T) {
 			binding, path, _, _ := fixture.ReportFixture(t)
 			raw := "owned task"
@@ -99,11 +99,22 @@ func TestWrappedClaudeCompletionRequiresUnblockedStopAndAllToolResults(t *testin
 			stop["hookErrors"] = []any{}
 			stop["failedHookErrorIndexes"] = []any{}
 			stop["hookAdditionalContext"] = []any{}
+			if strings.HasPrefix(scenario, "legacy") {
+				stop["hookErrors"] = []any{"Failed with non-blocking status code: SESSION_OBSERVATION_FAILED"}
+				stop["failedHookErrorIndexes"] = []any{0}
+				if scenario == "legacy another hook failed" {
+					stop["hookErrors"] = []any{"Failed with non-blocking status code: SESSION_OBSERVATION_FAILED", "another hook failed"}
+					stop["failedHookErrorIndexes"] = []any{0, 1}
+				}
+				if scenario == "legacy null failed hook index" {
+					stop["failedHookErrorIndexes"] = []any{nil}
+				}
+			}
 			if scenario == "missing stop fields" {
 				delete(stop, "hookErrors")
 			}
 			rows := []map[string]any{user, tool, output, final, stop}
-			if scenario == "missing tool result" {
+			if strings.HasSuffix(scenario, "missing tool result") {
 				rows = []map[string]any{user, tool, final, stop}
 			}
 			if scenario == "new request" {
@@ -120,6 +131,12 @@ func TestWrappedClaudeCompletionRequiresUnblockedStopAndAllToolResults(t *testin
 				}
 			} else if result != nil {
 				t.Fatal("unconfirmed completion accepted", scenario)
+			}
+			policy := claudeCompletionPolicy{allowUnobservedLegacyStop: true}
+			legacy, _, _ := observeClaudeTerminalEvidence(binding, "owned", execrecord.Hash(raw), since, "", policy)
+			wantLegacy := scenario == "complete" || scenario == "legacy observation failed"
+			if (legacy != nil) != wantLegacy {
+				t.Fatalf("legacy completion = %+v, want observed=%v", legacy, wantLegacy)
 			}
 		})
 	}
