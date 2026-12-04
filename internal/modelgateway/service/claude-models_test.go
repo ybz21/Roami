@@ -11,7 +11,97 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/ybz21/Roami/internal/agent/providers"
 )
+
+func TestClaudeAppliesKnownWindowWithoutOverwritingUserSettings(t *testing.T) {
+	const model = "deepseek-v4.1-flash-1017"
+	const tokenPlan = "https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1"
+	h := catalogHandler(t, tokenPlan, "openai-completions")
+	s := h.Catalog
+	s.value.Models[0].Candidates[0].Model = model
+	s.rememberSourceDetails(s.value.Sources[0], s.value.Revision, []agentproviders.SourceModelDetail{{ID: model}})
+
+	ctx := context.Background()
+	nativeID := claudeModelPrefix + s.value.gatewayNames().published["coding-main"].ID
+	path := filepath.Join(os.Getenv("CLAUDE_CONFIG_DIR"), "settings.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{"modelSettings":{"`+nativeID+`":{"effortLevel":"high"},"my-other-model":{"autoCompactWindow":200000}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	type modelSetting struct {
+		Window int    `json:"autoCompactWindow"`
+		Effort string `json:"effortLevel"`
+	}
+	readSettings := func() map[string]modelSetting {
+		t.Helper()
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var settings struct {
+			ModelSettings map[string]modelSetting
+		}
+		if err := json.Unmarshal(raw, &settings); err != nil {
+			t.Fatal(err)
+		}
+		return settings.ModelSettings
+	}
+	apply := func() {
+		t.Helper()
+		view, err := s.agents.View(ctx, "claude")
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := json.Marshal(map[string]string{"kind": "claude", "model": nativeID, "revision": view.Revision, "catalogRevision": s.value.Revision})
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("POST", "/v1/model-gateway/catalog/apply", strings.NewReader(string(body))))
+		if w.Code != 200 {
+			t.Fatalf("apply returned %d: %s", w.Code, w.Body)
+		}
+	}
+	restore := func() {
+		t.Helper()
+		view, err := s.agents.View(ctx, "claude")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.agents.Restore(ctx, "claude", view.Revision); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	apply()
+	settings := readSettings()
+	if settings[nativeID] != (modelSetting{1000000, "high"}) || settings["my-other-model"].Window != 200000 {
+		t.Fatalf("incorrect per-model window or settings: %+v", settings)
+	}
+	restore()
+	if got := readSettings()[nativeID]; got != (modelSetting{0, "high"}) {
+		t.Fatalf("restore did not remove only the managed field: %+v", got)
+	}
+
+	s.rememberSourceDetails(s.value.Sources[0], s.value.Revision, []agentproviders.SourceModelDetail{{ID: model, Context: 262144}})
+	apply()
+	if got := readSettings()[nativeID].Window; got != 262144 {
+		t.Fatalf("provider metadata must take precedence, got %d", got)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(strings.Replace(string(raw), "262144", "200000", 1)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	apply()
+	restore()
+	if got := readSettings()[nativeID].Window; got != 200000 {
+		t.Fatalf("user's window did not survive reapply and restore: %d", got)
+	}
+}
 
 func TestClaudeDiscoveryAndDefaultFollowSavedMainAcrossSources(t *testing.T) {
 	var got string
