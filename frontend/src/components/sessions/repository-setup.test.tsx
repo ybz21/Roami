@@ -103,6 +103,24 @@ describe('task repository setup', () => {
   expect(creations(false)).toHaveLength(0)
  })
 
+ it('omits the default base and preserves a branch selected by the user', async () => {
+  state = { repo: true, hasCommits: true }
+  show()
+  const defaultBase = await screen.findByRole('button', { name: '基于主干（默认）' })
+  fireEvent.click(screen.getByRole('button', { name: '不启动' }))
+  fireEvent.change(prompt(), { target: { value: '按默认分支开工' } })
+  fireEvent.click(start())
+  await waitFor(() => expect(creations(true)).toHaveLength(1))
+  expect(JSON.parse(creations(true)[0][1].body).intent.base).toBeUndefined()
+
+  fireEvent.click(defaultBase)
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'main' }))
+  fireEvent.change(prompt(), { target: { value: '按指定分支开工' } })
+  fireEvent.click(start())
+  await waitFor(() => expect(creations(true)).toHaveLength(2))
+  expect(JSON.parse(creations(true)[1][1].body).intent.base).toBe('main')
+ })
+
  it('repairs an unborn repository and keeps input after failure', async () => {
   state = { repo: true, hasCommits: false }; failInit = true
   show()

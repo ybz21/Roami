@@ -52,7 +52,6 @@ export function NewSessionModal({ open, parent, onClose, onDone }: { open: boole
   const [base, setBase] = useState('')
   const [branches, setBranches] = useState<LocalBranch[]>([])
   const [remoteBranches, setRemoteBranches] = useState<{ remote: string; name: string }[]>([])
-  const [defBranch, setDefBranch] = useState('')
   const { message } = AntApp.useApp()
   const { t } = useI18n()
   const [prefs] = usePreferences()
@@ -60,7 +59,7 @@ export function NewSessionModal({ open, parent, onClose, onDone }: { open: boole
     if (!open) return
     setPrompt(''); setName(''); setDir(''); setAgent('claude'); setWtMode('new'); review.reset()
     setModelChoice(defaultModelChoice); nativeSession.reset()
-    setBase(''); setBranches([]); setRemoteBranches([]); setDefBranch(''); setExistingWts([]); setMainPath(''); setExisting('')
+    setBase(''); setBranches([]); setRemoteBranches([]); setExistingWts([]); setMainPath(''); setExisting('')
     // 派生模式：目录默认父会话 cwd（可改成任意目录，与新建一致）
     if (parent) {
       let cancelled = false
@@ -89,15 +88,14 @@ export function NewSessionModal({ open, parent, onClose, onDone }: { open: boole
   }, [isGitRepo, dir])
   // 分支清单喂两处：「新建」的「基于」起点，和「已有」里那些还没有工作区的分支
   useEffect(() => {
-    if (!isGitRepo || !dir.trim()) { setBranches([]); return }
+    if (!isGitRepo || !dir.trim()) { setBase(''); setBranches([]); setRemoteBranches([]); return }
     let cancelled = false
     api('GET', `/git/branches?dir=${encodeURIComponent(dir.trim())}`).then((r) => {
       if (cancelled) return
       const bs: LocalBranch[] = r?.data?.branches || []
-      const def: string = r?.data?.default || ''
       const rs: { remote: string; name: string }[] = r?.data?.remotes || []
-      setBranches(bs); setDefBranch(def); setRemoteBranches(rs)
-      setBase((prev) => (prev && (bs.some((b) => b.name === prev) || rs.some((x) => `remote:${x.remote}:${x.name}` === prev)) ? prev : def))
+      setBranches(bs); setRemoteBranches(rs)
+      setBase((prev) => (bs.some((b) => b.name === prev) || rs.some((x) => `remote:${x.remote}:${x.name}` === prev)) ? prev : '')
     }).catch(() => {})
     return () => { cancelled = true }
   }, [isGitRepo, dir])
@@ -231,30 +229,17 @@ export function NewSessionModal({ open, parent, onClose, onDone }: { open: boole
                   }] : []),
                 ]} />
             )}
-            {/* 新建 worktree 展开态（W1 交互修订 4）：只选「基于」（缺省本地主干）。
-                分支不提前指定——占位按会话名派生，Agent 开工后按任务命名 */}
             {wtMode === 'new' && isGitRepo && (
               <div style={{ background: 'var(--bg-elevated)', borderRadius: 'var(--r-sm)', padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 8 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                   <span style={{ flex: '0 0 52px', color: 'var(--text-dim)', fontSize: 13 }}>{t('session.wt.base')}</span>
                   <Select size="small" showSearch optionFilterProp="label" style={{ flex: 1, minWidth: 0 }}
-                    value={base || undefined} onChange={(v) => setBase(v)}
-                    placeholder={t('session.wt.basePlaceholder')}
-                    options={(() => {
-                      type Opt = { value?: string; label: string; options?: { value: string; label: string }[] }
-                      const locals = [
-                        ...(defBranch ? [{ value: defBranch, label: t('session.wt.defaultBranch', { name: defBranch }) }] : []),
-                        ...branches.filter((b) => b.name !== defBranch).map((b) => ({ value: b.name, label: b.name })),
-                      ]
-                      if (!remoteBranches.length) return locals as Opt[]
-                      return [
-                        { label: t('session.wt.localBranches'), options: locals },
-                        {
-                          label: t('session.wt.remoteBranches'),
-                          options: remoteBranches.map((rb) => ({ value: `remote:${rb.remote}:${rb.name}`, label: `${rb.remote}/${rb.name}` })),
-                        },
-                      ] as Opt[]
-                    })()} />
+                    value={base} onChange={setBase}
+                    options={[
+                      { value: '', label: t('project.baseDefault') },
+                      ...(branches.length ? [{ label: t('session.wt.localBranches'), options: branches.map((b) => ({ value: b.name, label: b.name })) }] : []),
+                      ...(remoteBranches.length ? [{ label: t('session.wt.remoteBranches'), options: remoteBranches.map((r) => ({ value: `remote:${r.remote}:${r.name}`, label: `${r.remote}/${r.name}` })) }] : []),
+                    ]} />
                 </div>
                 <div style={{ color: 'var(--text-dimmer)', fontSize: 12 }}>
                   {base.startsWith('remote:') ? t('session.wt.remoteFetchNote')

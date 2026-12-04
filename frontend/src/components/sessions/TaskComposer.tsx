@@ -60,7 +60,6 @@ export const TaskComposer = forwardRef<TaskComposerHandle, {
   const [wtsAll, setWtsAll] = useState<any[]>([])
   // 「已有」选中值：'wt:<路径>'（进这个工作区）/ 'br:<分支>'（为这条分支开一个工作区）
   const [existing, setExisting] = useState('')
-  const [defBranch, setDefBranch] = useState('')
   const [base, setBase] = useState('')
   const [branches, setBranches] = useState<LocalBranch[]>([])
   const [remoteBranches, setRemoteBranches] = useState<{ remote: string; name: string }[]>([])
@@ -94,7 +93,7 @@ export const TaskComposer = forwardRef<TaskComposerHandle, {
   useEffect(() => { setWtMode('new') }, [dir])
 
   usePageEffect(() => {
-    setWtsAll([]); setBranches([]); setRemoteBranches([]); setDefBranch(''); setBase(''); setExisting('')
+    setWtsAll([]); setBranches([]); setRemoteBranches([]); setBase(''); setExisting('')
     if (!dir || !isGit) return
     const poll = pollWhileVisible(async (signal) => {
       const [worktrees, refs] = await Promise.all([
@@ -103,11 +102,8 @@ export const TaskComposer = forwardRef<TaskComposerHandle, {
       ])
       if (signal.aborted) return
       setWtsAll(Array.isArray(worktrees?.data) ? worktrees.data : [])
-      const def = refs?.data?.default || ''
-      setDefBranch(def)
       setBranches(refs?.data?.branches || [])
       setRemoteBranches(refs?.data?.remotes || [])
-      setBase((prev) => prev || def)
     }, 5000)
     return () => poll.stop()
   }, [dir, isGit])
@@ -147,10 +143,8 @@ export const TaskComposer = forwardRef<TaskComposerHandle, {
   }
   // 「基于」显示名：远端分支存的是 remote:<remote>:<branch>，展示时还原成 remote/branch
   const baseLabel = (() => {
-    const v = base || defBranch
-    if (!v) return t('project.baseDefault')
-    if (!v.startsWith('remote:')) return v
-    const rest = v.slice('remote:'.length)
+    if (!base.startsWith('remote:')) return base
+    const rest = base.slice('remote:'.length)
     const sep = rest.indexOf(':')
     return `${rest.slice(0, sep)}/${rest.slice(sep + 1)}`
   })()
@@ -172,7 +166,7 @@ export const TaskComposer = forwardRef<TaskComposerHandle, {
       const wantWt = isGit && wtMode === 'new'
       const adopt = isGit && wtMode === 'existing' ? pickedBranch(existing) : ''
       const sessionDir = (isGit && wtMode === 'existing' ? pickedWtPath(existing) : '') || dir
-      let baseReq: { base?: string; remote?: string } = base && base !== defBranch ? { base } : {}
+      let baseReq: { base?: string; remote?: string } = base ? { base } : {}
       if (base.startsWith('remote:')) {
         const rest = base.slice('remote:'.length), sep = rest.indexOf(':')
         baseReq = { base: rest.slice(sep + 1), remote: rest.slice(0, sep) }
@@ -209,8 +203,9 @@ export const TaskComposer = forwardRef<TaskComposerHandle, {
             )}
             {wtMode === 'new' && (
               <Dropdown trigger={['click']} menu={{
-                selectedKeys: [base || defBranch],
+                selectedKeys: [base],
                 items: [
+                  { key: '', label: t('project.baseDefault'), onClick: () => setBase('') },
                   ...(branches.length ? [{ key: 'g-local', type: 'group' as const, label: t('session.wt.localBranches'),
                     children: branches.map((b) => ({ key: b.name, label: b.name, onClick: () => setBase(b.name) })) }] : []),
                   ...(remoteBranches.length ? [{ key: 'g-remote', type: 'group' as const, label: t('session.wt.remoteBranches'),
@@ -218,8 +213,7 @@ export const TaskComposer = forwardRef<TaskComposerHandle, {
                 ],
               }}>
                 <button type="button" className="tt-pill sel" title={t('session.wt.base')}>
-                  {t('project.basedOnShort')}
-                  <b>{baseLabel}</b>
+                  {base ? <>{t('project.basedOnShort')} <b>{baseLabel}</b></> : <b>{t('project.baseDefault')}</b>}
                   <ChevronDown size={10} />
                 </button>
               </Dropdown>

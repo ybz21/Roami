@@ -12,6 +12,52 @@ import (
 	"time"
 )
 
+func TestImplicitBaseUsesRemoteHEAD(t *testing.T) {
+	ctx := context.Background()
+	repo := mkRepo(t)
+	run := func(args ...string) string {
+		t.Helper()
+		out, err := git(ctx, repo, args...)
+		if err != nil {
+			t.Fatalf("git %v: %s %v", args, out, err)
+		}
+		return out
+	}
+	remote := filepath.Join(t.TempDir(), "remote.git")
+	run("clone", "--bare", repo, remote)
+	run("remote", "set-url", "origin", remote)
+	initial := run("rev-parse", "HEAD")
+	commitFile(t, repo, "latest", "new", "advance remote")
+	latest := run("rev-parse", "HEAD")
+	run("push", "origin", "main")
+	run("branch", "-m", "main", "master")
+	run("reset", "--hard", initial)
+	run("update-ref", "refs/remotes/origin/master", initial)
+	run("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/master")
+
+	s := New("", nil)
+	created, err := s.Create(ctx, CreateReq{Dir: repo, Branch: "task"})
+	if err != nil || created.Base != "main" || created.StartOid != latest {
+		t.Fatalf("implicit base: %+v, %v; want main at %s", created, err, latest)
+	}
+	prepared, err := s.PrepareBase(ctx, repo, "", "")
+	if err != nil || prepared.remoteBranch != "main" || prepared.oid != latest {
+		t.Fatalf("prepared base: %+v, %v; want main at %s", prepared, err, latest)
+	}
+	_, err = s.Create(ctx, CreateReq{Dir: repo, Branch: "explicit-task", Base: "master"})
+	var problem *Err
+	if !errors.As(err, &problem) || problem.Code != "FETCH_FAILED" || !strings.Contains(problem.Message, "origin/master") {
+		t.Fatalf("explicit missing branch should fail without changing the base: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(repo, ".worktrees", "explicit-task")); !os.IsNotExist(err) {
+		t.Fatalf("explicit failure created a worktree: %v", err)
+	}
+	if _, err := git(ctx, repo, "show-ref", "--verify", "refs/heads/main"); err == nil {
+		t.Fatal("implicit preparation created a local main branch")
+	}
+	t.Logf("Remote HEAD selected origin/main at %s with stale origin/HEAD and local master", latest)
+}
+
 func TestExplicitBaseFetchesNewRemoteCommit(t *testing.T) {
 	repo := mkRepo(t)
 	run := func(dir string, args ...string) string {
