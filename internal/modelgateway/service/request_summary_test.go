@@ -23,8 +23,8 @@ func readRequestSummary(t *testing.T, h *Handler, query url.Values) monitor.Requ
 	if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil || w.Code != http.StatusOK {
 		t.Fatalf("request summary = %d %s (%v)", w.Code, w.Body.String(), err)
 	}
-	if body := w.Body.String(); strings.Contains(body, `"recent"`) || strings.Contains(body, `"requestId"`) {
-		t.Fatalf("summary includes request rows: %s", body)
+	if body := w.Body.String(); strings.Contains(body, `"recent"`) || query.Get("include") == "" && strings.Contains(body, `"requestId"`) {
+		t.Fatalf("unexpected request data in summary: %s", body)
 	}
 	return response.Data
 }

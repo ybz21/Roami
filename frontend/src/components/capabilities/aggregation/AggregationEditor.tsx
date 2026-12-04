@@ -19,7 +19,7 @@ export type AggregationSection = 'members' | 'routing' | 'monitor' | 'requests'
 
 export default function AggregationEditor({ model, original, catalog, active, busy, valid, error, section, requestId, onSection, onChange, onSave, onCancel, deletion, onSource, onRequest, onTrace, onRequestLimits, retry }: {
   model: CatalogModel; original: string | null; catalog: ModelCatalog; active: boolean; busy: boolean; valid: boolean; error: string
-  section?: AggregationSection; requestId?: string; onSection: (section: AggregationSection) => void
+  section?: AggregationSection; requestId?: string; onSection: (section: AggregationSection, id?: string) => void
   onChange: (patch: Partial<CatalogModel>) => void; onSave: () => void; onCancel: () => void; deletion?: ReactNode; onSource: (source: string) => void; onRequest: (id: string) => void; retry: () => void
   onTrace: (id: string) => void; onRequestLimits: () => void
 }) {
@@ -32,13 +32,23 @@ export default function AggregationEditor({ model, original, catalog, active, bu
   const setHours = (hours: number) => setTrace(previous => ({ ...previous, hours }))
   const setFilter = (filter: AggregationRequestFilter) => setTrace(previous => ({ ...previous, filter }))
   const more = useRef<HTMLDetailsElement>(null)
+  const routingOptions = useRef<HTMLDetailsElement>(null)
+  const revealRoutingOptions = useRef(false)
   const fieldId = useId(), [attempted, setAttempted] = useState(false), [touched, setTouched] = useState<Record<string, boolean>>({})
   const nameError = !model.name.trim() ? t('orchestration.nameRequired') : ''
   const idError = model.id === 'roami-default' || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,159}$/.test(model.id) ? t('orchestration.idInvalid') : gatewayModelNameTaken(model.id, original, catalog.models) ? t('orchestration.idTaken') : ''
   const aliasError = gatewayAliasError(model, original, catalog.models)
   const saved = catalog.models.find(row => row.id === original)
   const { facts, status } = useModelMemberFacts(model, saved, catalog, active && tab === 'routing')
-  useEffect(() => { if (scroll.current) scroll.current.scrollTop = 0 }, [tab])
+  useEffect(() => {
+    if (scroll.current) scroll.current.scrollTop = 0
+    if (tab !== 'routing' || !revealRoutingOptions.current || !routingOptions.current) return
+    revealRoutingOptions.current = false
+    routingOptions.current.open = true
+    const summary = routingOptions.current.querySelector('summary')
+    summary?.focus({ preventScroll: true })
+    summary?.scrollIntoView?.({ block: 'start' })
+  }, [tab])
   useEffect(() => { if (attempted && !valid && editing) scroll.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus() }, [attempted, tab])
   const tabs: AggregationSection[] = saved ? ['members', 'routing', 'monitor', 'requests'] : ['members', 'routing']
   return <div className="tt-aggregate-editor">
@@ -75,7 +85,7 @@ export default function AggregationEditor({ model, original, catalog, active, bu
           <p className="agent-settings-hint">{t('pool.strategy.' + model.strategy + '.summary')}</p>
           <details className="tt-routing-guide"><summary><ChevronRight />{t('pool.policyDetails')}</summary><p>{t('pool.strategy.' + model.strategy + '.detail')}</p>{model.strategy === 'cheap' && <p>{t('pool.timePriceHint')}</p>}</details>
         </>} />
-        <details className="tt-aggregate-options"><summary><ChevronRight />{t('pool.requestOptions')}</summary>
+        <details className="tt-aggregate-options" ref={routingOptions}><summary><ChevronRight />{t('pool.requestOptions')}</summary>
           <div className="tt-routing-flags"><Checkbox disabled={busy} checked={model.requireTools} onChange={event => onChange({ requireTools: event.target.checked })}>{t('pool.requireTools')}</Checkbox></div>
           <div className="tt-routing-fields"><label className="agent-settings-field">{t('pool.context')}<InputNumber aria-label={t('pool.context')} disabled={busy} min={0} max={10000000} step={1000} precision={0} value={model.minContext || 0} onChange={value => onChange({ minContext: value || 0 })} /></label><label className="agent-settings-field">{t('pool.cooldown')}<Select aria-label={t('pool.cooldown')} disabled={busy} value={model.cooldownSeconds || 60} options={[30, 60, 120, 300].map(value => ({ value, label: t('pool.seconds', { count: value }) }))} onChange={cooldownSeconds => onChange({ cooldownSeconds })} /></label></div>
           <div className="tt-routing-flags"><Checkbox disabled={busy} checked={model.onLimit !== false} onChange={event => onChange({ onLimit: event.target.checked })}>{t('pool.onLimit')}</Checkbox><Checkbox disabled={busy} checked={model.onExhausted !== false} onChange={event => onChange({ onExhausted: event.target.checked })}>{t('pool.onExhausted')}</Checkbox><p className="agent-settings-hint">{t('pool.noReplay')}</p></div>
@@ -85,12 +95,14 @@ export default function AggregationEditor({ model, original, catalog, active, bu
     <footer className="tt-model-source-footer tt-aggregate-footer"><span role="status">{t('pool.memberSummary', { count: new Intl.NumberFormat(locale).format(model.candidates.length), max: MAX_AGGREGATE_MEMBERS })}{attempted && !valid && !nameError && !idError && !aliasError && !!model.candidates.length && <small role="alert">{t('pool.invalid')}</small>}</span><div><Button onClick={onCancel} disabled={busy}>{t('common.cancel')}</Button><Button type="primary" htmlType="submit" disabled={busy} loading={busy}>{t('agent.models.save')}</Button></div></footer>
     </form>
     {saved && <>
-      <AggregationMonitor poolId={saved.id} visible={tab === 'monitor'} active={active} hours={trace.hours} onHours={setHours}
-        onOpenSwitches={() => { setFilter('switched'); setTab('requests') }} />
+      <AggregationMonitor poolId={saved.id} visible={tab === 'monitor' && !requestId} active={active} hours={trace.hours} onHours={setHours} sources={catalog.sources}
+        onOpenSwitches={() => { setFilter('switched'); setTab('requests') }}
+        onOpenRequest={id => onSection('monitor', id)}
+        onOpenPolicy={() => { revealRoutingOptions.current = true; setTab('routing') }} />
       <AggregationRequestList poolId={saved.id} catalog={catalog} visible={tab === 'requests' && !requestId} active={active}
         hours={trace.hours} filter={trace.filter} onHours={setHours} onFilter={setFilter} onRequest={onTrace} />
-      {active && pageActive && tab === 'requests' && requestId && <GatewayRequestDetail key={requestId} id={requestId} catalog={catalog} routeId={saved.id}
-        onBack={() => onSection('requests')} onSource={onSource} onLimits={onRequestLimits} />}
+      {active && pageActive && requestId && <GatewayRequestDetail key={requestId} id={requestId} catalog={catalog} routeId={saved.id}
+        onBack={() => onSection(tab)} onSource={onSource} onLimits={onRequestLimits} />}
     </>}
   </div>
 }

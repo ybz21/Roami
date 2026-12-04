@@ -29,7 +29,7 @@ export default function ModelAggregationWorkspace({ active, catalog, busy, error
   const key = draftKey(original), draft = drafts[key] ?? savedPool
   const newPoolOpen = !requestedPool && creating
   const section = requestedSection === 'members' || requestedSection === 'monitor' || requestedSection === 'requests' ? requestedSection : 'routing'
-  const requestId = section === 'requests' ? requestedRequest : undefined
+  const requestId = section === 'requests' || section === 'monitor' ? requestedRequest : undefined
   const openSection = (section: AggregationSection, id?: string) => { if (original) onOpenRequested(original, section, id) }
   const create = () => {
     setDrafts(previous => previous['@new'] ? previous : { ...previous, '@new': emptyPool() })
@@ -57,7 +57,7 @@ export default function ModelAggregationWorkspace({ active, catalog, busy, error
   const editor = draft && catalog && <AggregationEditor key={key} model={draft} original={original} catalog={catalog} active={active} busy={busy} valid={valid} error={error} retry={retry} section={original ? section : undefined} requestId={requestId} onSection={openSection} onChange={patch} onSave={() => void submit()} onCancel={cancel} deletion={savedPool && deletion(savedPool, false)} onSource={onSource} onRequest={id => { if (original) onRequest(id, original) }} onTrace={id => openSection('requests', id)} onRequestLimits={onRequestLimits} />
   const title = savedPool?.name || t('pool.create')
   if ((savedPool || newPoolOpen) && draft) return <section className="tt-routing-workspace tt-model-catalog-detail tt-aggregate-detail" hidden={!active} aria-label={t('hub.tab.aggregate')}>
-    {phone ? active && <MobileSubPage title={title} search={false} onBack={requestId ? () => openSection('requests') : closeEditor} manageHistory={newPoolOpen}>{editor}</MobileSubPage> : <><header className="tt-pagehead"><BackButton onClick={closeEditor} /><h2>{title}</h2></header>{editor}</>}
+    {phone ? active && <MobileSubPage title={title} search={false} onBack={requestId ? () => openSection(section) : closeEditor} manageHistory={newPoolOpen}>{editor}</MobileSubPage> : <><header className="tt-pagehead"><BackButton onClick={closeEditor} /><h2>{title}</h2></header>{editor}</>}
   </section>
   return <section className="tt-routing-workspace" hidden={!active} aria-label={t('hub.tab.aggregate')}>
     <div className="tt-routing-main">

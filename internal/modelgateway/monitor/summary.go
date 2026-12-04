@@ -10,6 +10,7 @@ type RequestFilter struct {
 	From, To                          int64
 	RouteIDs                          []string
 	Caller, Outcome, Reason, Switched string
+	IncludeLatestSwitch               bool
 }
 
 type RequestSummaryRange struct {
@@ -43,6 +44,51 @@ type RequestSummaryGroup struct {
 	Totals RequestTotals `json:"totals"`
 }
 
+type RequestSwitchAttempt struct {
+	SourceID string `json:"sourceId"`
+	Model    string `json:"model"`
+	Status   int    `json:"status"`
+	Error    string `json:"error,omitempty"`
+	Success  bool   `json:"success"`
+}
+
+type RequestSwitchTransition struct {
+	Before RequestSwitchAttempt `json:"before"`
+	After  RequestSwitchAttempt `json:"after"`
+}
+
+type RequestSwitchPreview struct {
+	RequestID  string                   `json:"requestId"`
+	At         int64                    `json:"at"`
+	Kind       string                   `json:"kind"`
+	Outcome    string                   `json:"outcome"`
+	Attempts   int                      `json:"attempts"`
+	Transition *RequestSwitchTransition `json:"transition,omitempty"`
+}
+
+func requestSwitchPreview(rows []Record, request Record) *RequestSwitchPreview {
+	preview := &RequestSwitchPreview{
+		RequestID: request.RequestID, At: request.At, Kind: request.Switch, Outcome: request.Outcome, Attempts: request.Attempts,
+	}
+	_, attempts := FindRequest(rows, request.RequestID)
+	slices.SortFunc(attempts, func(a, b Record) int { return a.Attempt - b.Attempt })
+	previewAttempt := func(row Record) RequestSwitchAttempt {
+		return RequestSwitchAttempt{SourceID: row.SourceID, Model: row.Model, Status: row.Status, Error: row.Error, Success: row.Success}
+	}
+	for i := len(attempts) - 1; i > 0; i-- {
+		before, after := attempts[i-1], attempts[i]
+		if before.Attempt < 1 || before.Attempt+1 != after.Attempt || before.SourceID == "" || after.SourceID == "" || before.Model == "" || after.Model == "" {
+			continue
+		}
+		sourceChanged := before.SourceID != after.SourceID
+		if request.Switch == "source" && sourceChanged || request.Switch == "model" && !sourceChanged && before.Model != after.Model {
+			preview.Transition = &RequestSwitchTransition{Before: previewAttempt(before), After: previewAttempt(after)}
+			break
+		}
+	}
+	return preview
+}
+
 func requestSummaryGroups(groups map[string]*RequestTotals) []RequestSummaryGroup {
 	result := make([]RequestSummaryGroup, 0, len(groups))
 	for id, totals := range groups {
@@ -72,6 +118,7 @@ type RequestSummary struct {
 	Tokens         RequestTokenSummary   `json:"tokens"`
 	ByModel        []RequestSummaryGroup `json:"byModel"`
 	BySource       []RequestSummaryGroup `json:"bySource"`
+	LatestSwitch   *RequestSwitchPreview `json:"latestSwitch,omitempty"`
 }
 
 func SummarizeRequests(rows []Record, points []RequestBucket, filter RequestFilter) RequestSummary {
@@ -93,6 +140,7 @@ func SummarizeRequests(rows []Record, points []RequestBucket, filter RequestFilt
 	}
 
 	var first, duration []float64
+	latestSwitchIndex := -1
 	models, sources := map[string]*RequestTotals{}, map[string]*RequestTotals{}
 	addGroup := func(groups map[string]*RequestTotals, id string, row Record) {
 		if groups[id] == nil {
@@ -130,6 +178,9 @@ func SummarizeRequests(rows []Record, points []RequestBucket, filter RequestFilt
 			continue
 		}
 		result.Totals.add(row)
+		if filter.IncludeLatestSwitch && latestSwitchIndex == -1 && row.RequestID != "" && (row.Switch == "source" || row.Switch == "model") {
+			latestSwitchIndex = index
+		}
 		addGroup(models, row.RouteID, row)
 		addGroup(sources, row.SourceID, row)
 		if Outcome != "success" && Outcome != "recovered" {
@@ -149,5 +200,8 @@ func SummarizeRequests(rows []Record, points []RequestBucket, filter RequestFilt
 	}
 	result.FirstToken, result.Duration = summarizeRequestLatency(first), summarizeRequestLatency(duration)
 	result.ByModel, result.BySource = requestSummaryGroups(models), requestSummaryGroups(sources)
+	if latestSwitchIndex >= 0 {
+		result.LatestSwitch = requestSwitchPreview(rows, rows[latestSwitchIndex])
+	}
 	return result
 }

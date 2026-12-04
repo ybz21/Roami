@@ -25,7 +25,7 @@ export default function GatewayRequestMonitor({ active, catalog, onAudit }: {
   const [filtersOpen, setFiltersOpen] = useState(false)
   const filterId = useId()
   const pageActive = usePageActive()
-  const state = useGatewayRequestSummary(active && pageActive, hours, route, caller, outcome, window, reason)
+  const state = useGatewayRequestSummary(active && pageActive, hours, route, caller, outcome, window, { reason })
 
   const data = state.data
   const names = new Map([...Object.entries(data?.routes || {}), ...(catalog?.models.map(model => [model.id, model.name] as const) || [])])
