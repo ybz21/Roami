@@ -1,0 +1,184 @@
+/* 打洞原理：原生 HTML/CSS 小图；默认折叠，文案全走 i18n。 */
+.tt-p2p-principle {
+  max-width: 640px;
+  margin-top: var(--sp-5);
+  padding-top: var(--sp-4);
+  border-top: 1px solid var(--border-subtle);
+}
+.tt-p2p-principle summary {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: var(--tap);
+  cursor: pointer;
+  list-style: none;
+  color: var(--text-bright);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+.tt-p2p-principle summary::-webkit-details-marker { display: none; }
+.tt-p2p-principle summary::marker { content: ""; }
+.tt-p2p-principle summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--r-xs); }
+.tt-p2p-principle summary > svg { flex: 0 0 auto; margin-left: auto; color: var(--text-dim); transition: transform .15s ease; }
+.tt-p2p-principle[open] summary > svg { transform: rotate(180deg); }
+.tt-p2p-principle-title { color: var(--text-bright); }
+.tt-p2p-principle-hint { min-width: 0; color: var(--text-dimmer); font-size: var(--fs-micro); font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.tt-p2p-principle-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  padding-top: var(--sp-3);
+}
+
+.tt-p2p-steps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.tt-p2p-step { display: grid; grid-template-columns: var(--sp-5) minmax(0, 1fr); gap: var(--sp-2); }
+.tt-p2p-step-n {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--sp-5);
+  height: var(--sp-5);
+  border: 1px solid var(--accent-border);
+  border-radius: var(--r-pill);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: var(--fs-micro);
+  font-weight: 600;
+}
+.tt-p2p-step-body { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
+.tt-p2p-step-body h3 { margin: 0; color: var(--text-bright); font-size: var(--fs-sm); font-weight: 600; }
+.tt-p2p-step-body p { margin: 0; color: var(--text-dim); font-size: var(--fs-meta); line-height: 1.6; }
+
+/* 节点与箭头：A ↔ STUN ↔ B */
+.tt-p2p-flow { display: flex; align-items: center; flex-wrap: wrap; }
+.tt-p2p-node {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: calc(var(--sp-5) + var(--sp-1));
+  padding: 0 var(--sp-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-xs);
+  background: var(--bg-container);
+  color: var(--text-bright);
+  font-size: var(--fs-meta);
+  white-space: nowrap;
+}
+.tt-p2p-node.acc { border-color: var(--accent-border); background: var(--accent-soft); color: var(--accent); }
+.tt-p2p-arrow { position: relative; flex: 0 0 auto; width: var(--sp-5); height: 1px; background: var(--accent-border); }
+.tt-p2p-arrow::after {
+  content: "";
+  position: absolute;
+  top: -3px;
+  right: 0;
+  border-top: 3px solid transparent;
+  border-bottom: 3px solid transparent;
+  border-left: 6px solid var(--accent-border);
+}
+
+.tt-p2p-chips { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.tt-p2p-chips code {
+  padding: 1px var(--sp-2);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-xs);
+  background: var(--bg-elevated);
+  color: var(--text-bright);
+  font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  font-size: var(--fs-micro);
+}
+
+/* 两个 NAT 墙 + 中间的绿色管道：墙的中间留缺口，管道从缺口穿过 */
+.tt-p2p-pipe { display: flex; align-items: center; flex-wrap: nowrap; min-width: 0; }
+.tt-p2p-wall {
+  flex: 0 0 auto;
+  width: var(--sp-1);
+  height: var(--tap);
+  border-radius: var(--r-xs);
+  background: linear-gradient(to bottom, var(--border) 0 10px, transparent 10px 34px, var(--border) 34px);
+}
+.tt-p2p-pipe-run {
+  position: relative;
+  flex: 1;
+  min-width: calc(var(--sp-5) * 3);
+  height: calc(var(--sp-5) + var(--sp-1));
+  margin: 0 calc(-1 * var(--sp-1));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.tt-p2p-pipe-run::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: var(--sp-2);
+  margin-top: calc(-1 * var(--sp-1));
+  border-radius: var(--r-pill);
+  background: var(--ok);
+}
+.tt-p2p-pipe-run > span {
+  position: relative;
+  padding: 0 var(--sp-2);
+  background: var(--bg-base);
+  color: var(--ok);
+  font-size: var(--fs-micro);
+  white-space: nowrap;
+}
+.tt-p2p-relay {
+  padding-top: var(--sp-1);
+  border-top: 1px dashed var(--warn-border);
+  color: var(--warn);
+  font-size: var(--fs-micro);
+  line-height: 1.6;
+}
+
+/* 带宽：直连是实线，中转是虚线（多一跳） */
+.tt-p2p-bandwidth {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-sm);
+  background: var(--bg-container);
+}
+.tt-p2p-bandwidth h3 { margin: 0; color: var(--text-bright); font-size: var(--fs-sm); font-weight: 600; }
+.tt-p2p-bandwidth p { margin: 0; color: var(--text-dim); font-size: var(--fs-meta); line-height: 1.6; }
+.tt-p2p-bar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-height: calc(var(--sp-5) + var(--sp-1));
+  padding: 0 var(--sp-2);
+  border-radius: var(--r-xs);
+  font-size: var(--fs-micro);
+}
+.tt-p2p-bar::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: var(--sp-1);
+  transform: translateY(-50%);
+  border-radius: var(--r-pill);
+}
+.tt-p2p-bar > span { position: relative; padding: 0 var(--sp-1); background: var(--bg-container); overflow-wrap: anywhere; }
+.tt-p2p-bar.direct { color: var(--ok); }
+.tt-p2p-bar.direct::before { background: var(--ok); }
+.tt-p2p-bar.relay { color: var(--warn); }
+.tt-p2p-bar.relay::before { background: repeating-linear-gradient(90deg, var(--warn) 0 6px, transparent 6px 10px); }
+
+@media (prefers-reduced-motion: reduce) {
+  .tt-p2p-principle summary > svg { transition: none; }
+}
+html[data-size="compact"] .tt-p2p-principle-hint { display: none; }

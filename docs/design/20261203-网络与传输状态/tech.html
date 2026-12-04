@@ -1,0 +1,370 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>网络与传输 · 技术设计</title>
+<style>
+  :root{
+    --bg-base:#0d1117; --bg-container:#161b22; --bg-elevated:#1b222b; --bg-term:#0b0f14;
+    --border:#30363d; --border-subtle:#21262d;
+    --text-bright:#e6edf3; --text-dim:#8b949e; --text-dimmer:#6e7681;
+    --accent:#58a6ff; --accent-solid:#1f6feb; --accent-soft:rgba(31,111,235,.14); --accent-border:rgba(88,166,255,.45);
+    --ok:#3fb950; --ok-soft:rgba(63,185,80,.14); --ok-border:rgba(63,185,80,.42);
+    --warn:#d29922; --warn-soft:rgba(210,153,34,.12); --warn-border:rgba(210,153,34,.40);
+    --danger:#f85149; --danger-soft:rgba(248,81,73,.16); --danger-border:rgba(248,81,73,.45);
+    --sel-bg:rgba(255,255,255,.065); --list-hover:rgba(255,255,255,.025);
+    --fs-micro:11px; --fs-meta:12px; --fs-sm:13px; --fs-body:14px; --fs-lg:16px; --fs-title:22px;
+    --r-xs:6px; --r-sm:10px; --r-card:14px; --r-pill:999px;
+    --sp-1:4px; --sp-2:8px; --sp-3:12px; --sp-4:16px; --sp-5:24px;
+    --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
+  }
+  *{box-sizing:border-box}
+  html{background:#07090d}
+  body{margin:0;background:var(--bg-base);color:var(--text-bright);font:var(--fs-body)/1.7 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased}
+  a{color:var(--accent);text-decoration:none}
+  a:hover{text-decoration:underline}
+  code{font-family:var(--mono);font-size:.92em;background:var(--bg-elevated);border:1px solid var(--border-subtle);border-radius:var(--r-xs);padding:1px 5px}
+  pre{margin:var(--sp-3) 0;padding:var(--sp-4);overflow:auto;background:var(--bg-term);border:1px solid var(--border-subtle);border-radius:var(--r-sm);font-family:var(--mono);font-size:var(--fs-meta);line-height:1.65}
+  pre code{background:none;border:0;padding:0}
+  .top{position:sticky;top:0;z-index:10;display:flex;align-items:center;gap:var(--sp-3);padding:10px clamp(16px,3vw,40px);background:color-mix(in srgb,var(--bg-base) 86%,transparent);border-bottom:1px solid var(--border-subtle);backdrop-filter:blur(16px)}
+  .top .kicker{font-size:var(--fs-micro);letter-spacing:.12em;text-transform:uppercase;color:var(--text-dimmer)}
+  .top h1{margin:0;font-size:var(--fs-sm);font-weight:600}
+  .top .sp{flex:1}
+  .top nav{display:flex;gap:var(--sp-2);flex-wrap:wrap}
+  .top nav a{font-size:var(--fs-meta);color:var(--text-dim);border:1px solid var(--border);border-radius:var(--r-pill);padding:4px 12px}
+  .top nav a[aria-current=page]{color:var(--accent);border-color:var(--accent-border);background:var(--accent-soft)}
+  .wrap{max-width:1120px;margin:0 auto;padding:36px clamp(16px,3vw,40px) 100px}
+  .lead{color:var(--text-dim);font-size:var(--fs-lg);line-height:1.7;margin:0 0 var(--sp-5)}
+  h2{margin:52px 0 10px;padding-top:24px;font-size:var(--fs-lg);font-weight:600;border-top:1px solid var(--border-subtle)}
+  h2:first-of-type{margin-top:8px;border-top:0;padding-top:0}
+  h2 .n{color:var(--text-dimmer);font-family:var(--mono);font-size:var(--fs-meta);margin-right:var(--sp-2)}
+  h3{margin:26px 0 8px;font-size:var(--fs-body);font-weight:600}
+  p{margin:10px 0}
+  ul,ol{margin:10px 0;padding-left:22px}
+  li{margin:5px 0}
+  table{width:100%;border-collapse:collapse;margin:var(--sp-3) 0;font-size:var(--fs-sm)}
+  th,td{text-align:left;padding:9px 12px;border-bottom:1px solid var(--border-subtle);vertical-align:top}
+  th{color:var(--text-dim);font-weight:600;font-size:var(--fs-meta);letter-spacing:.03em;text-transform:uppercase}
+  td.mono,.mono{font-family:var(--mono)}
+  .tag{display:inline-block;font-size:var(--fs-micro);letter-spacing:.05em;padding:2px 9px;border-radius:var(--r-pill);border:1px solid var(--border);color:var(--text-dim);vertical-align:2px;white-space:nowrap}
+  .tag.new{border-color:var(--accent-border);color:var(--accent);background:var(--accent-soft)}
+  .tag.ok{border-color:var(--ok-border);color:var(--ok);background:var(--ok-soft)}
+  .tag.warn{border-color:var(--warn-border);color:var(--warn);background:var(--warn-soft)}
+  .tag.bad{border-color:var(--danger-border);color:var(--danger);background:var(--danger-soft)}
+  .note{border-left:3px solid var(--accent-border);background:var(--accent-soft);padding:var(--sp-3) var(--sp-4);border-radius:0 var(--r-sm) var(--r-sm) 0;margin:var(--sp-4) 0;font-size:var(--fs-sm);color:var(--text-dim)}
+  .note b{color:var(--text-bright)}
+  .warn-note{border-left-color:var(--warn-border);background:var(--warn-soft)}
+  .flow{border:1px solid var(--border-subtle);border-radius:var(--r-sm);background:var(--bg-term);padding:var(--sp-4);font-family:var(--mono);font-size:var(--fs-meta);line-height:1.7;white-space:pre-wrap;color:var(--text-dim);margin:var(--sp-3) 0}
+  .flow b{color:var(--text-bright)} .flow .acc{color:var(--accent)} .flow .ok{color:var(--ok)} .flow .warn{color:var(--warn)}
+  .fig{margin:var(--sp-4) 0 var(--sp-5)}
+  .fig .cap{font-size:var(--fs-meta);color:var(--text-dimmer);margin:6px 2px 0}
+  .shot{border:1px solid var(--border);border-radius:var(--r-card);overflow:hidden;background:var(--bg-base)}
+  .shot img{display:block;width:100%;height:auto}
+  footer{margin-top:64px;padding-top:20px;border-top:1px solid var(--border-subtle);color:var(--text-dimmer);font-size:var(--fs-meta)}
+</style>
+</head>
+<body>
+<header class="top">
+  <span class="kicker">Design · 2026-12-03</span>
+  <h1>网络与传输 · 技术设计</h1>
+  <span class="sp"></span>
+  <nav aria-label="设计文档">
+    <a href="index.html">设计总览</a>
+    <a href="product.html">产品设计</a>
+    <a href="prototype.html">交互原型</a>
+    <a href="tech.html" aria-current="page">技术设计</a>
+  </nav>
+</header>
+
+<main class="wrap">
+  <p class="lead">M1 只改前端：复用后端 <code>link</code> 消息的 <code>path</code>/<code>rttMs</code>，从浏览器 <code>getStats()</code> 的选中候选对取 STUN 来源与实时吞吐。M2 的「测速」才需要后端新增一个只发内存字节的 handler。</p>
+
+  <div class="note"><b>先说结论：</b>「这次用的是哪台 STUN」可以精确拿到，因为 Chrome 在 <code>srflx</code> 候选事件和 <code>local-candidate</code> 统计上都带 <code>url</code>；「链路带宽」拿不到，因为 DataChannel 没有 RTP，<code>availableOutgoingBitrate</code> 不出现。设计上后者改叫实时吞吐 + 可选测速，不拿系统估计冒充。</div>
+
+  <h2><span class="n">01</span>现状与既有口径</h2>
+  <table>
+    <thead><tr><th>已有能力</th><th>位置</th><th>本设计怎么用</th></tr></thead>
+    <tbody>
+      <tr><td>control/media/file 三类 PC；<code>LinkStatus</code> store</td><td><code>frontend/src/p2p/transport.ts</code></td><td>扩展字段，设置页用 <code>useLinkStatus()</code> 订阅；不新建 store。</td></tr>
+      <tr><td>每 1.5s 的 RTT 与吞吐采样</td><td><code>transport.ts</code> 的 <code>startRttPoll</code> / <code>sampleThroughput</code></td><td>在同一轮 <code>getStats()</code> 里顺便取候选对与 STUN URL；不新增定时器。</td></tr>
+      <tr><td>后端建链后发 <code>link{state:up,path,rttMs}</code></td><td><code>internal/remote/p2p/link.go</code>、<code>manager.go:242 classifyPath</code></td><td><code>path</code> 继续作为「直连/中转/路径」的权威来源。</td></tr>
+      <tr><td>浏览器 STUN 探测</td><td><code>frontend/src/p2p/stun-probe.ts</code>、<code>stun-settings.tsx</code></td><td>保留手动「检测/优选」，只增加「当前」标记与来源降级。</td></tr>
+      <tr><td>goodput 口径</td><td><code>frontend/src/p2p/stats.ts</code></td><td>设置页的实时吞吐直接复用「选中候选对字节增量」，不再另写一套。</td></tr>
+    </tbody>
+  </table>
+
+  <h2><span class="n">02</span>浏览器事实与取数方式</h2>
+  <p>原理图见 <a href="prototype.html">交互原型</a> 的「打洞原理」折叠块；线上实现位于 <code>frontend/src/components/settings/p2p-principle.tsx</code>。截图资源不随仓库提交。</p>
+
+  <h3>2.1 STUN 来源：候选事件或 local-candidate</h3>
+  <p>2026-12-03 真 Chrome 146，两个 STUN（小米、Google），只产生一条 <code>srflx</code>：</p>
+  <pre><code>cand srflx url=stun:stun.miwifi.com:3478
+stat {"type":"local-candidate","candidateType":"srflx",
+      "address":"39.155.137.50","port":60572,
+      "url":"stun:stun.miwifi.com:3478", ...}</code></pre>
+  <p>所以取「本次命中的 STUN」有两条路：</p>
+  <ol>
+    <li><b>首选：<code>getStats()</code> 的选中候选对</b>。从 <code>candidate-pair.localCandidateId</code> 找到 <code>local-candidate</code>，若 <code>candidateType === 'srflx'</code> 且带 <code>url</code>，就是这条连接实际使用的 STUN。它跟着选中对走，不会拿一个没被选中的 srflx 冒充。</li>
+    <li><b>兜底：<code>onicecandidate</code> 事件</b>。Chrome 的 <code>RTCIceCandidate</code> 也带 <code>url</code>，按 <code>address:port</code> 存一张表，在 stats 没有 <code>url</code> 时按选中候选的地址匹配。</li>
+  </ol>
+  <div class="note warn-note"><b>兼容性：</b><code>url</code> 在规范里已废弃，Chrome 仍提供；Firefox/Safari 不保证。拿不到时不要编造「当前」，降级为「浏览器未提供来源」或探测结果的「实测最快」。类型上需要局部扩展：<code>RTCIceCandidate &amp; { url?: string }</code>、<code>RTCIceCandidateStats &amp; { url?: string }</code>。</div>
+
+  <h3>2.2 为什么不能直接取带宽</h3>
+  <p>双 PeerConnection 回环，DataChannel 发送 19 MB 后再读 stats：</p>
+  <pre><code>A pair {"nominated":true,"bytesSent":19392265,"bytesReceived":570764,
+        "currentRoundTripTime":0.009}
+        // 没有 availableOutgoingBitrate
+A transport {"dtlsState":"connected","bytesSent":19392265,"bytesReceived":570764}</code></pre>
+  <p><code>availableOutgoingBitrate</code> 是给 RTP 拥塞控制用的；SCTP DataChannel 不填充它。因此：</p>
+  <ul>
+    <li>实时「网速」= 选中候选对 <code>bytesReceived/bytesSent</code> 的每秒增量，已有实现可直接复用。</li>
+    <li>「当前带宽」只能定义为「当前实时吞吐合计」，不是链路容量。</li>
+    <li>链路容量要么显式测速（M2），要么不显示；<code>navigator.connection.downlink</code> 是设备级、按 HTTP 流量估的，Chrome 还会封顶，不能当直连带宽。</li>
+  </ul>
+
+  <h2><span class="n">03</span>前端数据模型</h2>
+  <h3>3.1 <code>LinkStatus</code> 扩展</h3>
+  <pre><code>export interface LinkStatus {
+  // ……现有字段保持不变……
+  state: LinkState
+  path?: P2PPathLabel
+  rttMs?: number
+  media?: LinkState
+  mediaPath?: P2PPathLabel
+  file?: LinkState
+  filePath?: P2PPathLabel
+  downBps?: number
+  upBps?: number
+
+  // 新增：control PC 选中候选对的诊断（仅用于设置页/详情，不参与路由决策）
+  stunUrl?: string                  // local-candidate.url，例如 "stun:stun.miwifi.com:3478"
+  localType?: 'host' | 'srflx' | 'prflx' | 'relay'
+  remoteType?: 'host' | 'srflx' | 'prflx' | 'relay'
+  localFamily?: 'ipv4' | 'ipv6'
+  remoteFamily?: 'ipv4' | 'ipv6'
+  sampledAt?: number                // 最近一次统计的时间戳（performance.now 或 Date.now，二选一）
+}</code></pre>
+  <p>不新增 <code>iceServers</code> / <code>stunSource</code> 到 store：当前列表来源（跟随服务端/自定义）在设置页已经能从 <code>prefs.p2pStunServers</code> 与 <code>serverStun</code> 推出来，重复放一份只会两处不同步。</p>
+
+  <h3>3.2 在现有采样里顺便取</h3>
+  <p><code>transport.ts</code> 的 <code>sampleThroughput</code> 已经遍历 <code>livePcs</code> 并累加选中候选对的字节。改成：</p>
+  <pre><code>type CandidateStat = RTCIceCandidateStats &amp; {
+  url?: string
+  address?: string
+  ip?: string
+}
+
+function selectedPair(stats: RTCStatsReport) {
+  let pair: any
+  stats.forEach((r: any) =&gt; {
+    if (r.type === 'candidate-pair' &amp;&amp; (r.nominated || r.selected) &amp;&amp; r.state === 'succeeded') {
+      pair = r
+    }
+  })
+  return pair
+}
+
+async function sampleThroughput() {
+  let down = 0, up = 0
+  let control: Partial&lt;LinkStatus&gt; = {}
+  for (const peer of livePcs) {
+    if (peer.connectionState === 'closed') { livePcs.delete(peer); continue }
+    const stats = await peer.getStats().catch(() =&gt; null)
+    if (!stats) continue
+    const pair = selectedPair(stats)
+    if (!pair) continue
+    down += pair.bytesReceived || 0
+    up += pair.bytesSent || 0
+
+    if (peer === pc) { // 只有 control PC 决定面板上的「当前 STUN」
+      const local = pair.localCandidateId ? stats.get(pair.localCandidateId) as CandidateStat | undefined : undefined
+      const remote = pair.remoteCandidateId ? stats.get(pair.remoteCandidateId) as CandidateStat | undefined : undefined
+      control = {
+        localType: local?.candidateType,
+        remoteType: remote?.candidateType,
+        localFamily: familyOf(local?.address ?? local?.ip),
+        remoteFamily: familyOf(remote?.address ?? remote?.ip),
+        stunUrl: local?.candidateType === 'srflx' ? local.url : undefined,
+      }
+    }
+  }
+  // ……原有 dt / 负增量钳零逻辑不变……
+  setStatus({ downBps, upBps, ...control, sampledAt: performance.now() })
+}</code></pre>
+  <p>注意两点：</p>
+  <ul>
+    <li><b>只在 control PC 上取 <code>stunUrl</code></b>。media/file 也可能用不同 STUN 或走局域网；面板上的「当前 STUN」明确属于主连接，子链路只报路径。</li>
+    <li><b>断开时清空</b>。<code>stopRttPoll</code> 已经清 <code>downBps/upBps</code>，同时清 <code>stunUrl/localType/remoteType</code>，否则下一轮会显示上一轮的假来源。</li>
+  </ul>
+
+  <h3>3.3 候选事件兜底</h3>
+  <pre><code>const srflxByAddr = new WeakMap&lt;RTCPeerConnection, Map&lt;string, string&gt;&gt;()
+
+function captureSrflxUrl(peer: RTCPeerConnection) {
+  const map = new Map&lt;string, string&gt;()
+  srflxByAddr.set(peer, map)
+  peer.addEventListener('icecandidate', (e) =&gt; {
+    const c = e.candidate as (RTCIceCandidate &amp; { url?: string }) | null
+    if (c?.type === 'srflx' &amp;&amp; c.url) map.set(`${c.address}:${c.port}`, c.url)
+  })
+}</code></pre>
+  <p>在 <code>negotiate()</code> 新建 control PC 后调用一次。统计里没有 <code>url</code> 时，用选中 local candidate 的 <code>address:port</code> 查表；查不到就留空，由 UI 降级。</p>
+
+  <h2><span class="n">04</span>设置页视图模型</h2>
+  <h3>4.1 面板派生</h3>
+  <pre><code>const link = useLinkStatus()
+const connected = link.state === 'connected'
+const pathLabel = link.path ? t(pathLabelKey(link.path)) : ''
+const stunUrl = connected &amp;&amp; link.path === 'stun' ? link.stunUrl : undefined
+const totalBps = (link.downBps || 0) + (link.upBps || 0)</code></pre>
+  <table>
+    <thead><tr><th>UI 状态</th><th>判定</th><th>显示</th></tr></thead>
+    <tbody>
+      <tr><td>已关闭</td><td><code>link.state === 'disabled'</code></td><td>「P2P 已关闭」；不显示指标；STUN 行无「当前」。</td></tr>
+      <tr><td>连接中</td><td><code>link.state === 'connecting'</code></td><td>「正在建立直连…」；指标 <code>—</code>；不保留上一轮数字。</td></tr>
+      <tr><td>中转</td><td><code>link.state === 'relay'</code></td><td>「中转（frp）」；不显示 P2P 速率；STUN 行无「当前」。</td></tr>
+      <tr><td>直连 · STUN</td><td><code>connected &amp;&amp; link.path === 'stun'</code></td><td>完整指标；<code>stunUrl</code> 有值时显示「本次 STUN」+「当前」，并让 STUN 表对应行高亮。</td></tr>
+      <tr><td>直连 · 其他</td><td><code>connected &amp;&amp; link.path !== 'stun'</code></td><td>完整指标；写「本次未用 STUN（{path}）」；STUN 表无「当前」。</td></tr>
+      <tr><td>来源缺失</td><td><code>path === 'stun' &amp;&amp; !stunUrl</code></td><td>写「浏览器未提供 STUN 来源」；若有探测结果，标「实测最快」而不是「当前」。</td></tr>
+    </tbody>
+  </table>
+
+  <h3>4.2 面板布局与格式</h3>
+  <pre><code>// 代码格式统一走现有 p2p 文案键，不新造路径名
+const rate = (bps: number) =&gt; `${fmtSize(Math.max(0, Math.round(bps)))}/s`
+t('settings.p2pDown', { rate: rate(link.downBps || 0) })
+t('settings.p2pUp', { rate: rate(link.upBps || 0) })
+t('settings.p2pTotal', { rate: rate(totalBps) })
+t('settings.p2pRtt', { ms: Math.round(link.rttMs ?? 0) })</code></pre>
+  <ul>
+    <li>面板在设置页内容顶部、开关行之后；宽度跟着现有表单列，不铺满整页（设置页不是工作区）。</li>
+    <li>指标用 2×2 或 4 列网格；手机档 2×2。数字用等宽字体，避免每秒跳动时宽度抖。</li>
+    <li>「测速」按钮只在 <code>connected</code> 时可用；M1 不出现（或置灰并注明 M2），避免承诺未实现的能力。</li>
+  </ul>
+
+  <h3>4.3 STUN 表格改动</h3>
+  <pre><code>// StunServers 新增 props
+function StunServers({ on, serverStun, currentUrl }: {
+  on: boolean
+  serverStun: string[]
+  currentUrl?: string // 只在 path=stun 且拿到来源时传
+})</code></pre>
+  <ul>
+    <li><code>currentUrl</code> 命中行：加 <code>.is-current</code>（左侧 3px accent 线 + <code>--sel-bg</code>），状态列显示「当前」。</li>
+    <li>未命中：显示「备用 / 不通 / 未测」；质量列仍然区分实测与「参考」。</li>
+    <li><code>currentUrl</code> 不在当前列表（用户在连接后删了它）：显示 <code>settings.p2pStunStale</code> 提示；该行如果还在列表里就保留并标「当前（已从列表移除）」。</li>
+    <li>不因为「当前」标记而自动触发探测；探测仍然只由「检测/优选」触发，或读取已有的 <code>localStorage['roam.stunProbe']</code>。</li>
+  </ul>
+
+  <h2><span class="n">05</span>后端：M1 不动，M2 只加测速</h2>
+  <h3>5.1 为什么 M1 不需要后端</h3>
+  <ul>
+    <li><code>path</code> 已由 <code>classifyPath()</code> 在连接建立时发出（<code>internal/remote/p2p/manager.go:242</code>，经 <code>pc.go:133</code> 的 <code>OnConnectionStateChange</code>）。</li>
+    <li><code>rttMs</code> 已由前端每 1.5s 从 <code>currentRoundTripTime</code> 刷新。</li>
+    <li>STUN URL 只在浏览器侧可拿；Pion 的 <code>ICECandidateStats.URL</code> 字段存在但 <code>agent_stats.go</code> 里没有赋值，候选本身也不记录来源服务器。加一个后端字段只会是空值或猜测，不能解决「当前 STUN」。</li>
+    <li>吞吐是浏览器侧选中候选对的字节增量；后端加一份只会与前端读数打架。</li>
+  </ul>
+
+  <h3>5.2 M2 测速协议（建议）</h3>
+  <p>目标：用真实字节量出「这条直连现在能跑多快」，而不是拿系统估计。推荐新增一个临时 <code>speedtest</code> 类 PC，复用 <code>file</code> 类的建链/信令/超时/回退；不复用 control PC，避免测速把终端按键堵在 SCTP 后面。</p>
+  <div class="flow">浏览器                                  节点
+  │  offer(class="speedtest")               │
+  │────────────────────────────────────────▶│
+  │  answer + candidates                    │
+  │◀────────────────────────────────────────│
+  │  DataChannel "speedtest#id"             │
+  │  {t:"start", bytes:16777216}            │
+  │────────────────────────────────────────▶│
+  │  binary chunk ... (64 KiB/帧，背压)      │
+  │◀────────────────────────────────────────│
+  │  收满 N 字节 → 计时结束 → close/cancel   │
+  │────────────────────────────────────────▶│</div>
+  <ul>
+    <li><b>后端</b>：在 <code>internal/remote/p2p</code> 新增 <code>serveSpeedtest(ctx, dc, t)</code>；<code>startTransfer</code> 里 <code>op == "speedtest"</code> 分派到它。只发内存里的零字节缓冲，不读磁盘、不接受路径。</li>
+    <li><b>上限</b>：单次 16–32 MiB；每个会话 30s 内最多一次；<code>BufferedAmount</code> 高水位背压照抄 <code>serveFile</code> 的 <code>hiWater</code> 逻辑。</li>
+    <li><b>前端</b>：新增 <code>connectSpeedtest()</code>，复用 <code>connectFile</code> 的 offer/回退/超时骨架，但不写 file link 状态；收到首个 binary 帧开始计时，收满后算 <code>bytes / elapsed</code>，报告 MB/s 与约合 Mbps。</li>
+    <li><b>结果</b>：<code>{ ratePerSec, mbps, bytes, elapsedMs, at }</code> 存 localStorage（例如 <code>roam.p2pSpeedtest</code>）；面板显示「实测 … · 时间」，不带「实时」二字。</li>
+    <li><b>不可测</b>：中转、连接中、P2P 关闭时禁用测速；不拿 frp 速度冒充直连带宽。</li>
+  </ul>
+  <div class="note warn-note"><b>另一条更小的路：</b>如果不想新增 class，可以在 media PC 上开一条可靠有序 <code>speedtest#</code> 通道（与 <code>bytes</code> 同法）。代价是测速与镜像共用 SCTP，镜像正在跑时读数会偏低。M2 建议先做临时 PC，媒体共用留作降级方案。</div>
+
+  <h3>5.3 M3：中转侧速率（可选）</h3>
+  <p>当前 <code>downBps/upBps</code> 来自 P2P 选中候选对，中转时是 0。如果希望中转也显示速度，需要在 frp/WS 路径上按消息/帧计数，并把读数放到独立的 <code>relayBps</code> 字段；不能与 <code>downBps</code> 混用。产品上没有这个需求时不做，面板只说明「速度见传输条」。</p>
+
+  <h2><span class="n">06</span>刷新预算与性能</h2>
+  <ul>
+    <li><b>不新增轮询</b>：设置页只订阅 <code>useLinkStatus()</code>；现有的 1.5s RTT/吞吐采样已经在跑（底部状态条也用）。</li>
+    <li><b>一次 <code>getStats()</code> 多处复用</b>：同一轮里取选中对、字节、local/remote candidate，不额外发第二遍。</li>
+    <li><b>STUN 探测仍是手动</b>：<code>probeAll</code> 并行、5s 超时；结果落 <code>localStorage</code>。打开设置页不自动探测 9 台，避免白等。</li>
+    <li><b>隐藏/断开</b>：现有轮询在页面隐藏时仍会跑（状态条需要）；断开时 <code>stopRttPoll</code> 清速率与来源，设置页立即显示「—」，不留假读数。</li>
+    <li><b>稳定引用</b>：store 只在 <code>setStatus</code> 时换对象；设置页不要每个 render 新建 <code>probe</code> 数组导致子组件抖动。</li>
+  </ul>
+
+  <h2><span class="n">07</span>降级矩阵</h2>
+  <table>
+    <thead><tr><th>情况</th><th>识别</th><th>页面行为</th></tr></thead>
+    <tbody>
+      <tr><td>Chrome 有 <code>url</code></td><td><code>local-candidate.url</code> 或事件 <code>url</code></td><td>显示实际 URL，STUN 表标「当前」。</td></tr>
+      <tr><td>Firefox/Safari 无 <code>url</code></td><td><code>path==='stun' &amp;&amp; !stunUrl</code></td><td>「浏览器未提供 STUN 来源」；有探测则标「实测最快」，不标「当前」。</td></tr>
+      <tr><td>prflx / 对端反射</td><td><code>localType==='prflx'</code></td><td>路径仍显示 STUN 打洞；来源写「对端反射，未记录 STUN」。</td></tr>
+      <tr><td>局域网 / IPv6 / UPnP</td><td><code>path !== 'stun'</code></td><td>「本次未用 STUN（{path}）」；表格无「当前」。</td></tr>
+      <tr><td>多台 STUN 同一映射</td><td>浏览器去重，只留一条 srflx</td><td><code>url</code> 是保留下来的那条，直接显示；不列所有候选。</td></tr>
+      <tr><td>连接后改 STUN 列表</td><td><code>currentUrl</code> 不在 <code>rows</code></td><td>「当前连接仍使用 {url}；下次重连生效」。</td></tr>
+      <tr><td>断链 / 切节点</td><td><code>state</code> 变 disabled/connecting</td><td>清 <code>stunUrl</code>、<code>downBps</code>、<code>upBps</code>；显示「—」。</td></tr>
+      <tr><td>中转</td><td><code>state==='relay'</code></td><td>不显示 P2P 速率；测速禁用。</td></tr>
+      <tr><td>文件 PC 关闭</td><td>选中对从 <code>livePcs</code> 消失</td><td>现有负增量钳零逻辑继续生效，不闪天文数字。</td></tr>
+    </tbody>
+  </table>
+
+  <h2><span class="n">08</span>测试与验收</h2>
+  <h3>8.1 单元 / 组件</h3>
+  <ul>
+    <li><code>transport</code>：mock <code>getStats()</code> 返回 candidate-pair + local-candidate（srflx + url），断言 <code>stunUrl/localType/remoteType</code> 写入；断开后清空。</li>
+    <li><code>transport</code>：负增量、file PC 关闭、多 PC 合计仍与现有行为一致。</li>
+    <li><code>StunServers</code>：<code>currentUrl</code> 命中行有「当前」；不命中无「当前」；<code>currentUrl</code> 不在列表时出现 stale 提示。</li>
+    <li><code>P2PSettings</code>：mock <code>useLinkStatus</code> 覆盖 disabled/connecting/relay/connected-stun/connected-lan/no-source 六种状态，断言状态短语、指标、STUN 行与测速可用性。</li>
+    <li>i18n：zh-CN/en-US 键齐全；不把图标写进文案。</li>
+  </ul>
+
+  <h3>8.2 真浏览器 / 真机</h3>
+  <ul>
+    <li>用 <code>roami chrome eval</code> 或调试页确认 <code>local-candidate.url</code> 在目标 Chrome 版本存在；不存在时走降级。</li>
+    <li>真实跨网直连：面板 URL 与后端 <code>link.path=stun</code> 一致；STUN 表「当前」行与 <code>localStorage</code> 探测结果不冲突。</li>
+    <li>局域网：面板写「本次未用 STUN」，表格无「当前」；RTT &lt; 1ms 显示「&lt;1ms」。</li>
+    <li>手机真机：通过 LAN 打开设置页，指标 2×2、表格行堆叠、删除/添加/测速命中区 ≥44px。</li>
+    <li>桌面 1280 / 1920 / 2560 / 3440：面板与表格不溢出，参数区不被挤到不可用。</li>
+    <li>断链、切节点、隐藏页：速率清零，不残留；恢复后重新显示。</li>
+  </ul>
+
+  <h3>8.3 截图与 PR</h3>
+  <p>界面改动 PR 需带桌面与手机各一张改后截图；如果同时改状态条，再加一张状态条的。截图走 <code>pr-shots</code> 孤儿分支（<code>scripts/dev/pr-shot.sh</code>），不提交进 <code>main</code>。</p>
+
+  <h2><span class="n">09</span>改动点清单</h2>
+  <table>
+    <thead><tr><th>文件</th><th>改动</th><th>风险</th></tr></thead>
+    <tbody>
+      <tr><td><code>frontend/src/p2p/transport.ts</code></td><td><code>LinkStatus</code> 新字段；<code>sampleThroughput</code> 取选中对与 URL；断开清空；候选事件兜底。</td><td>低。只读 getStats，不改建链与回退。</td></tr>
+      <tr><td><code>frontend/src/components/settings/p2p-settings.tsx</code></td><td>订阅 <code>useLinkStatus()</code>，渲染「当前链路」；传 <code>currentUrl</code> 给 STUN 表。</td><td>低。面板是只读展示；开关/参数逻辑不变。</td></tr>
+      <tr><td><code>frontend/src/components/settings/stun-settings.tsx</code></td><td>新增状态列/当前行/stale 提示；探测与优选逻辑不变。</td><td>中。表格列宽与手机堆叠要验收。</td></tr>
+      <tr><td><code>frontend/src/i18n/locales/{zh-CN,en-US}/settings.ts</code></td><td>新增面板与状态文案。</td><td>低。</td></tr>
+      <tr><td><code>frontend/src/components/settings/*.test.tsx</code></td><td>新增/扩展组件测试。</td><td>低。</td></tr>
+      <tr><td><code>frontend/src/components/settings/p2p-principle.tsx</code><br><code>frontend/src/components/settings/p2p-principle.css</code></td><td><b>已实现</b>：设置页底部「打洞原理」折叠块；原生 HTML/CSS，不贴图片；文案走 i18n，颜色走令牌，手机档自然回流。</td><td>低。纯展示，不参与 P2P 逻辑。</td></tr>
+      <tr><td><code>internal/remote/p2p/speedtest.go</code>（M2）</td><td>新增 <code>serveSpeedtest</code>；<code>manager.go</code> 的 op 分派加一支。</td><td>中。必须限大小/限频/不读盘；只在已鉴权信令上可用。</td></tr>
+      <tr><td><code>frontend/src/p2p/transport.ts</code>（M2）</td><td>新增 <code>connectSpeedtest</code>，复用 file 类骨架；结果缓存。</td><td>中。测速期间不要挤占 control/media；结果要带时间戳。</td></tr>
+    </tbody>
+  </table>
+
+  <h2><span class="n">10</span>风险与取舍</h2>
+  <ul>
+    <li><b><code>url</code> 是 Chrome 的兼容字段</b>：不是标准承诺。设计已经把它当「有则精确、无则降级」，不会因为浏览器升级而错误显示。</li>
+    <li><b>「当前 STUN」只代表 control PC</b>：media/file 可能命中另一台或走局域网。面板文案写「主连接」，子链路只报路径，避免过度承诺。</li>
+    <li><b>带宽不可被动获取</b>：这是 WebRTC/DataChannel 的事实，不是实现偷懒。页面把「实时吞吐」与「链路容量」分开，比给一个假数字更有用。</li>
+    <li><b>测速会花流量</b>：16–32 MiB/次、30s 限频，且只在用户点击时发生；默认不自动跑。</li>
+    <li><b>表格当前行可能「已删除」</b>：连接保持期间配置可变。用 stale 提示而不是偷偷改表格，用户才知道改动何时生效。</li>
+  </ul>
+
+  <footer>技术设计 · 2026-12-03 · 当前链路面板为设计稿；打洞原理折叠块已实现。实现时以 <a href="../p2p/stun-servers.md">STUN 列表</a> 与 <a href="../p2p/general-transport-plan.md">通用传输</a> 的既有口径为准。</footer>
+</main>
+</body>
+</html>
