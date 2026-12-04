@@ -107,6 +107,8 @@ html:is([data-size="compact"],[data-size="medium"]) .tt-member-identity { displa
 html:is([data-size="compact"],[data-size="medium"]) .tt-routing-config-card { padding:var(--sp-3); gap:var(--sp-3); }
 html:is([data-size="compact"],[data-size="medium"]) .tt-routing-config-fields>.agent-settings-hint { display:none; }
 html:is([data-size="compact"],[data-size="medium"]) .tt-aggregate-tabs.tt-model-tabs { padding-block:var(--sp-1); }
+html[data-size="compact"] .tt-aggregate-tabs.tt-model-tabs { flex-wrap:wrap; }
+html[data-size="compact"] .tt-aggregate-tabs .tt-model-tab { padding-inline:var(--sp-2); }
 
 .tt-aggregate-basics{display:flex;align-items:flex-end;flex-wrap:wrap;gap:var(--sp-3) var(--sp-5)}
 .tt-aggregate-basics>.tt-aggregate-identity{flex:1 1 calc(var(--sp-5) * 12);max-width:calc(var(--sp-5) * 20)}

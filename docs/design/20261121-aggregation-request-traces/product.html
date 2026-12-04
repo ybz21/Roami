@@ -12,15 +12,16 @@
   <section>
     <h2>页面与操作</h2>
     <ul>
-      <li>打开聚合的「监控」，查看请求数、成功和失败、切换请求数、切换后恢复和失败，以及成功请求总耗时 P95。</li>
-      <li>从「查看切换记录」带当前时间范围进入「请求链路」。可切换到全部请求或只看恢复、切换后失败。</li>
+      <li>打开聚合的「监控」，先看自动切换的结果和所选时段的最近一次切换。记录完整时展示切换前后的模型、来源和前一次尝试的失败原因。请求量、耗时和趋势在下方。</li>
+      <li>「查看这次请求」打开这笔请求的完整链路，返回时回到监控。「查看切换条件」打开调度中的调用条件与故障切换设置。</li>
+      <li>「查看全部切换记录」带当前时间范围进入「请求链路」。可切换到全部请求或只看恢复、切换后失败。</li>
       <li>点入一条请求，核对请求方、整体耗时、最终结果和实际尝试顺序。每次尝试展示模型源、命中的模型、子聚合、失败原因、HTTP 状态及观测到的耗时。</li>
       <li>从详情返回时恢复筛选和列表位置。手机详情使用一层返回栏与一个滚动区域。</li>
     </ul>
   </section>
   <section>
     <h2>交互原型</h2>
-    <p>以下为示例数据。点「查看切换记录」进入请求列表，再展开单条请求。</p>
+    <p>以下为示例数据。可以直接查看最近一次切换，也可以进入请求列表查看其他记录。</p>
     <div class="toolbar"><strong>免费编码池</strong><a class="btn" href="#monitor">监控</a><a class="btn" href="#requests">请求链路</a></div>
     <section id="monitor">
       <h3>最近 6 小时</h3>
@@ -29,11 +30,17 @@
         <div><dt>发生切换</dt><dd>9</dd></div><div><dt>切换后恢复</dt><dd>7</dd></div>
         <div><dt>切换后失败</dt><dd>2</dd></div>
       </dl>
-      <p><a class="btn" href="#requests">查看切换记录</a></p>
+      <h3>最近一次切换</h3>
+      <p>19:16 · 跨来源切换 · 切换后恢复</p>
+      <ol class="flow">
+        <li><strong>切换前 · OpenRouter · ernie-flash</strong><span>上游限流</span></li>
+        <li><strong>切换后 · WorkBuddy · hy4-flash</strong></li>
+      </ol>
+      <p><a class="btn" href="#latest-request">查看这次请求</a> <a class="btn" href="#requests">查看全部切换记录</a></p>
     </section>
     <section id="requests">
       <h3>请求链路</h3>
-      <details>
+      <details id="latest-request" open>
         <summary>19:16 · Codex · 2 次尝试 · 切换后恢复</summary>
         <ol class="flow">
           <li><strong>OpenRouter · ernie-flash</strong><span>首选池 · 上游限流 · HTTP 429 · 310 毫秒</span></li>
