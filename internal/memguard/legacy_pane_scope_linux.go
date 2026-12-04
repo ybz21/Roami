@@ -3,11 +3,13 @@ package memguard
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/ybz21/Roami/internal/fsguard"
 	"golang.org/x/sys/unix"
 )
 
@@ -18,6 +20,18 @@ type LegacyPaneScope struct {
 
 // OpenLegacyPaneScope pins the old pane's dedicated cgroup for a scoped migration.
 func OpenLegacyPaneScope(path string, verify func([]int) bool) (*LegacyPaneScope, error) {
+	scope, err := openLegacyPaneScope(path)
+	if err != nil {
+		return nil, err
+	}
+	if err := scope.VerifyMembers(verify); err != nil {
+		scope.Close()
+		return nil, err
+	}
+	return scope, nil
+}
+
+func openLegacyPaneScope(path string) (*LegacyPaneScope, error) {
 	const root = "/sys/fs/cgroup"
 	controller := cgroupDir(os.Getpid())
 	if !IsLegacyPaneScope(path) || controller == "" ||
@@ -29,10 +43,6 @@ func OpenLegacyPaneScope(path string, verify func([]int) bool) (*LegacyPaneScope
 		return nil, err
 	}
 	dir := os.NewFile(uintptr(fd), path)
-	if err := verifyLegacyPaneScope(dir, verify); err != nil {
-		dir.Close()
-		return nil, err
-	}
 	kill, err := openScopeFile(dir, "cgroup.kill", unix.O_WRONLY)
 	if err != nil {
 		dir.Close()
@@ -51,6 +61,31 @@ func OpenLegacyPaneScope(path string, verify func([]int) bool) (*LegacyPaneScope
 		return nil, err
 	}
 	return &LegacyPaneScope{NativePaneScope: scope, freeze: freeze}, nil
+}
+
+func (s *LegacyPaneScope) Identity() string {
+	info, err := s.dir.Stat()
+	if err != nil {
+		return ""
+	}
+	dev, inode, ok := fsguard.FileIdentity(info)
+	if !ok {
+		return ""
+	}
+	return fmt.Sprintf("%d:%d", dev, inode)
+}
+
+// ThawRecordedLegacyScope can roll back a freeze even after exact membership changed.
+func ThawRecordedLegacyScope(path, identity string) error {
+	scope, err := openLegacyPaneScope(path)
+	if err != nil {
+		return err
+	}
+	defer scope.Close()
+	if identity == "" || scope.Identity() != identity {
+		return errors.New("legacy pane scope identity changed")
+	}
+	return scope.Thaw()
 }
 
 func (s *LegacyPaneScope) VerifyMembers(verify func([]int) bool) error {

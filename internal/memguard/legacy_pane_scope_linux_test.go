@@ -12,6 +12,9 @@ import (
 )
 
 func TestLegacyPaneScopeQuiescesBeforeStopping(t *testing.T) {
+	if !isCgroup2Filesystem("/sys/fs/cgroup") {
+		t.Skip("requires cgroup v2")
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
 	// A reachable user bus does not imply the runner can create transient cgroups.
@@ -73,6 +76,26 @@ func TestLegacyPaneScopeQuiescesBeforeStopping(t *testing.T) {
 		t.Fatalf("scope not frozen: %v %v", frozen, err)
 	}
 	if err := scope.VerifyMembers(verify); err != nil {
+		t.Fatal(err)
+	}
+	if err := ThawRecordedLegacyScope(path, "different-cgroup"); err == nil {
+		t.Fatal("thawed a replaced scope")
+	}
+	if err := ThawRecordedLegacyScope(path, scope.Identity()); err != nil {
+		t.Fatalf("roll back recorded freeze: %v", err)
+	}
+	wait := time.Now().Add(time.Second)
+	for {
+		frozen, err := scope.Frozen()
+		if err != nil || time.Now().After(wait) {
+			t.Fatalf("scope did not thaw: %v %v", frozen, err)
+		}
+		if !frozen {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err := scope.Freeze(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if stopped, err := scope.StopFrozen(ctx); err != nil || !stopped {

@@ -1,8 +1,10 @@
 package claude
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -49,7 +51,25 @@ func (s Session) LegacyRecoveryDigest(dir string, spec record.Spec, receipt reco
 	if !stableClaudeTranscript(path, file, info) || !s.RecoveryTranscriptValid(dir, spec, spec, receipt, state, result, false) {
 		return ""
 	}
-	if _, err := io.Copy(digest, file); err != nil || !stableClaudeTranscript(path, file, info) {
+	lines := transcriptLines(io.TeeReader(file, digest))
+	matched := false
+	for lines.Scan() {
+		line := bytes.TrimSpace(lines.Bytes())
+		if len(line) == 0 {
+			continue
+		}
+		var row claudeReportRecord
+		if json.Unmarshal(line, &row) != nil {
+			return ""
+		}
+		if matched && row.Type == "attachment" && row.Attachment.Type == "queued_command" {
+			return ""
+		}
+		if row.Type == "user" && row.SessionID == state.Binding.ProviderID && row.PromptID == state.TurnID {
+			matched = true
+		}
+	}
+	if !matched || lines.Err() != nil || !stableClaudeTranscript(path, file, info) {
 		return ""
 	}
 	return hex.EncodeToString(digest.Sum(nil))

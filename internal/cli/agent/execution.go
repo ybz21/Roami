@@ -203,10 +203,19 @@ func runAgentExecution(args []string) int {
 		fmt.Println("{}")
 		return 0
 	case "reconcile-session":
-		if *key == "" || *file != "" || legacyDryRun && legacyEvidence != "" {
+		legacyEvidenceProvided := false
+		fs.Visit(func(option *flag.Flag) {
+			if option.Name == "legacy-evidence" {
+				legacyEvidenceProvided = true
+			}
+		})
+		if legacyEvidenceProvided && legacyEvidence == "" {
+			return fail(fmt.Errorf("INVALID_LEGACY_STOP_EVIDENCE"))
+		}
+		if *key == "" || *file != "" || legacyDryRun && legacyEvidenceProvided {
 			return fail(fmt.Errorf("reconcile-session requires --key and at most one legacy option"))
 		}
-		if legacyDryRun || legacyEvidence != "" {
+		if legacyDryRun || legacyEvidenceProvided {
 			result, err := service.ReconcileLegacySession(context.Background(), *key, legacyEvidence)
 			if err != nil {
 				return fail(err)

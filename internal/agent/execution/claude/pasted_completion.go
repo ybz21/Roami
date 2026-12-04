@@ -144,6 +144,9 @@ func readClaudeTerminalOutcomeWithPolicy(binding execrecord.SessionBinding, turn
 			matched, reachable[record.UUID] = true, true
 			continue
 		}
+		if policy.allowUnobservedLegacyStop && record.Type == "attachment" && record.Attachment.Type == "queued_command" {
+			return nil, nil
+		}
 		if record.SessionID != "" && record.SessionID != binding.ProviderID {
 			return nil, nil
 		}

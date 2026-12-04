@@ -63,24 +63,32 @@ func TestLegacyClaudeReconciliationSettlesOnlyTheConfirmedOriginalInput(t *testi
 	stop["subtype"], stop["session_id"], stop["preventedContinuation"] = "stop_hook_summary", binding.ProviderID, false
 	stop["hookErrors"] = []string{"Failed with non-blocking status code: SESSION_OBSERVATION_FAILED"}
 	stop["failedHookErrorIndexes"], stop["hookAdditionalContext"] = []int{0}, []string{}
-	fixture.WriteReportRecords(t, transcript, []map[string]any{
+	transcriptRows := []map[string]any{
 		entry("user", "u1", "", 10, map[string]any{"content": record.SessionPrompt(dir, spec)}),
 		entry("assistant", "a1", "u1", 20, map[string]any{"content": []map[string]any{{"type": "tool_use", "id": "old-write", "name": "Write"}}}),
 		entry("user", "u2", "a1", 30, map[string]any{"content": []map[string]any{{"type": "tool_result", "tool_use_id": "old-write", "content": "saved draft"}}}),
 		entry("assistant", "a2", "u2", 40, map[string]any{"stop_reason": "end_turn", "content": []map[string]any{{"type": "text", "text": "Draft saved"}}}),
 		stop,
-	})
+	}
+	fixture.WriteReportRecords(t, transcript, transcriptRows)
 	ctx := context.Background()
 	preview, err := s.ReconcileLegacySession(ctx, spec.Key, "")
 	if err != nil || preview.State != "prepared" || !record.EvidenceDigest.MatchString(preview.EvidenceSHA256) {
 		t.Fatalf("dry-run: %+v %v", preview, err)
 	}
+	queued := entry("attachment", "next", "a2", 45, nil)
+	queued["attachment"] = map[string]string{"type": "queued_command", "prompt": "next task"}
+	fixture.WriteReportRecords(t, transcript, append(append([]map[string]any{}, transcriptRows[:4]...), queued, stop))
+	if _, err := s.ReconcileLegacySession(ctx, spec.Key, ""); err == nil {
+		t.Fatal("claimed the original turn was safe to retire with queued input")
+	}
+	fixture.WriteReportRecords(t, transcript, transcriptRows)
 	if _, err := s.ReconcileLegacySession(ctx, spec.Key, strings.Repeat("0", 64)); err == nil || err.Error() != "SESSION_RECONCILIATION_EVIDENCE_CHANGED" {
 		t.Fatalf("wrong confirmation accepted: %v", err)
 	}
 	stale := preview
 	stale.EvidenceSHA256 = strings.Repeat("1", 64)
-	if err := writeLegacyRetirement(dir, stale, false); err != nil {
+	if err := writeLegacyRetirement(dir, stale, "", false); err != nil {
 		t.Fatal(err)
 	}
 	if retry, err := s.ReconcileLegacySession(ctx, spec.Key, ""); err != nil || retry != preview {
@@ -112,6 +120,13 @@ func TestLegacyClaudeReconciliationSettlesOnlyTheConfirmedOriginalInput(t *testi
 	}
 	if err := journal.Read(path, &state); err != nil || state.CompletedKey != spec.Key || len(state.Tools) != 0 || state.Binding.ProviderID != binding.ProviderID {
 		t.Fatalf("provider binding not preserved: %+v %v", state, err)
+	}
+}
+
+func TestLegacyScopeOpenFailureHasNoHandleToClose(t *testing.T) {
+	scope, err := openLegacyScope(t.TempDir(), func([]int) bool { return true })
+	if err == nil || scope != nil {
+		t.Fatalf("invalid scope returned a usable handle: %v %v", scope, err)
 	}
 }
 
