@@ -1,0 +1,10 @@
+{
+  "example": true,
+  "kind": "acceptance-receipt",
+  "member": "X 维护",
+  "task": "核对 X 发布记录",
+  "round": 53,
+  "outcome": "accepted",
+  "verification": "发布清单字段、来源与状态已核对",
+  "artifact": "x-review.txt"
+}

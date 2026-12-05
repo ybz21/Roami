@@ -8,6 +8,7 @@
 
 | 主题 | 设计入口 | 内容 |
 | --- | --- | --- |
+| 团队管理与聊天调整 | [20261204-swarm-management-chat](20261204-swarm-management-chat/README.md) | 启停与恢复守卫、模型回执、项目 Main 调整与桌面及手机原型 |
 | 网络与传输当前链路 | [20261203-网络与传输状态](20261203-网络与传输状态/README.md) | 设置页显示本次 STUN、实时上下行与带宽口径；含可交互原型、打洞原理图与技术方案 |
 | Swarm 与 OKR 长期运行可靠性评审 | [20261202-swarm-longevity-review](20261202-swarm-longevity-review/README.md) | Swarm/OKR/前端综合评审、Agent 框架「零 OKR」边界审计及 4 阶段 11 Issue 整改计划（#1287） |
 | 仓库代码结构梳理与整改 | [20261201-repo-structure-audit](20261201-repo-structure-audit/README.md) | 全仓目录与依赖审计报告（Go/Python/前端/CI 门禁）及 3 阶段 16 PR 整改方案 |
