@@ -22,6 +22,11 @@ func (s Session) RecoveryTranscriptValid(dir string, spec, prior record.Spec, re
 		if !s.ReadonlyLossRecoveryProven(state, dir, prior, receipt, result) {
 			return false
 		}
+	} else if result.ErrorCode == LegacyCompletionCode {
+		terminal, digest, err := LegacyCompletedOutcome(dir, prior, receipt, state)
+		if err != nil || !record.EvidenceDigest.MatchString(result.StopEvidence) || digest != result.StopEvidence || terminal.FinishedMS != result.FinishedMS {
+			return false
+		}
 	} else if result.ErrorCode == "CLAUDE_SESSION_INTERRUPTED" {
 		if !claudeInterruptedRecoveryProven(state, dir, result) {
 			return false

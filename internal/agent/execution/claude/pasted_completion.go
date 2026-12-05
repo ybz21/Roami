@@ -55,6 +55,15 @@ func claudeCompletedEvidenceForModel(binding execrecord.SessionBinding, turn, pr
 }
 
 func claudeTerminalEvidence(binding execrecord.SessionBinding, turn, promptHash string, since int64, model string, allowFailureAfterTools bool) (*execrecord.Result, string, map[string]int64) {
+	return observeClaudeTerminalEvidence(binding, turn, promptHash, since, model, claudeCompletionPolicy{allowFailureAfterTools: allowFailureAfterTools})
+}
+
+type claudeCompletionPolicy struct {
+	allowFailureAfterTools    bool
+	allowUnobservedLegacyStop bool
+}
+
+func observeClaudeTerminalEvidence(binding execrecord.SessionBinding, turn, promptHash string, since int64, model string, policy claudeCompletionPolicy) (*execrecord.Result, string, map[string]int64) {
 	path, info := ownedClaudeTranscriptPath(binding)
 	if info == nil || turn == "" || promptHash == "" || since <= 0 {
 		return nil, "", nil
@@ -69,15 +78,18 @@ func claudeTerminalEvidence(binding execrecord.SessionBinding, turn, promptHash 
 		return nil, "", nil
 	}
 	digest := sha256.New()
-	result, completed := readClaudeTerminalOutcome(binding, turn, promptHash, since, model, allowFailureAfterTools, io.TeeReader(file, digest))
-	after, err := file.Stat()
-	if result == nil || err != nil || !sameClaudeInputFile(info, after) {
+	result, completed := readClaudeTerminalOutcomeWithPolicy(binding, turn, promptHash, since, model, policy, io.TeeReader(file, digest))
+	if result == nil || !stableClaudeTranscript(path, file, info) {
 		return nil, "", nil
 	}
 	return result, hex.EncodeToString(digest.Sum(nil)), completed
 }
 
 func readClaudeTerminalOutcome(binding execrecord.SessionBinding, turn, promptHash string, since int64, model string, allowFailureAfterTools bool, input io.Reader) (*execrecord.Result, map[string]int64) {
+	return readClaudeTerminalOutcomeWithPolicy(binding, turn, promptHash, since, model, claudeCompletionPolicy{allowFailureAfterTools: allowFailureAfterTools}, input)
+}
+
+func readClaudeTerminalOutcomeWithPolicy(binding execrecord.SessionBinding, turn, promptHash string, since int64, model string, policy claudeCompletionPolicy, input io.Reader) (*execrecord.Result, map[string]int64) {
 	// Bound each record so long-lived sessions can retain their original proof.
 	scanner := bufio.NewScanner(input)
 	scanner.Buffer(make([]byte, 64<<10), 64<<20)
@@ -132,6 +144,9 @@ func readClaudeTerminalOutcome(binding execrecord.SessionBinding, turn, promptHa
 			matched, reachable[record.UUID] = true, true
 			continue
 		}
+		if policy.allowUnobservedLegacyStop && record.legacyQueuedInput() {
+			return nil, nil
+		}
 		if record.SessionID != "" && record.SessionID != binding.ProviderID {
 			return nil, nil
 		}
@@ -161,7 +176,7 @@ func readClaudeTerminalOutcome(binding execrecord.SessionBinding, turn, promptHa
 			switch record.Type {
 			case "system":
 				if record.Subtype == "stop_hook_summary" {
-					if !linked || finalText == "" || len(pending) != 0 || !companions.settled() || record.SnakeSessionID != binding.ProviderID || record.PreventedContinuation == nil || *record.PreventedContinuation || record.HookErrors == nil || len(*record.HookErrors) != 0 || record.FailedHooks == nil || len(*record.FailedHooks) != 0 || record.AddedContext == nil || len(*record.AddedContext) != 0 {
+					if !linked || finalText == "" || len(pending) != 0 || !companions.settled() || record.SnakeSessionID != binding.ProviderID || !claudeCompletionHook(record, policy) {
 						return nil, nil
 					}
 					stamp, problem := time.Parse(time.RFC3339Nano, record.Timestamp)
@@ -190,7 +205,7 @@ func readClaudeTerminalOutcome(binding execrecord.SessionBinding, turn, promptHa
 			return nil, nil
 		}
 		if record.Type == "assistant" {
-			if allowFailureAfterTools && record.APIError {
+			if policy.allowFailureAfterTools && record.APIError {
 				if finalText != "" || compact || len(pending) != 0 || len(completed) == 0 || !companions.settled() || stamp.UnixMilli() < since || stamp.After(time.Now().Add(time.Second)) {
 					return nil, nil
 				}
@@ -252,7 +267,7 @@ func readClaudeTerminalOutcome(binding execrecord.SessionBinding, turn, promptHa
 			unseenResponse = ""
 			continue
 		}
-		if allowFailureAfterTools && text == "[Request interrupted by user for tool use]" {
+		if policy.allowFailureAfterTools && text == "[Request interrupted by user for tool use]" {
 			if permissionDenial == "" || record.Parent != permissionDenial || record.Meta ||
 				record.RowSource != "harness" || record.Cwd != binding.Directory ||
 				finalText != "" || compact || len(pending) != 0 || !companions.settled() ||
@@ -272,7 +287,7 @@ func readClaudeTerminalOutcome(binding execrecord.SessionBinding, turn, promptHa
 			if block.Type != "tool_result" || toolParent == "" || stamp.UnixMilli() > time.Now().Add(time.Second).UnixMilli() {
 				return nil, nil
 			}
-			if allowFailureAfterTools && len(blocks) == 1 && block.IsError && !record.Meta &&
+			if policy.allowFailureAfterTools && len(blocks) == 1 && block.IsError && !record.Meta &&
 				record.ToolDenialBeforeRun && record.ToolDenialKind == "user-rejected" &&
 				record.SourceToolAssistant == toolParent && record.Parent == toolParent &&
 				record.Cwd == binding.Directory && string(record.ToolUseResult) == `"User rejected tool use"` &&
@@ -297,6 +312,23 @@ func readClaudeTerminalOutcome(binding execrecord.SessionBinding, turn, promptHa
 		result.State, result.ErrorCode, result.Summary, result.ExitCode = "failed", failureCode, refusal, -1
 	}
 	return result, completed
+}
+
+func claudeCompletionHook(record claudeCompletionRecord, policy claudeCompletionPolicy) bool {
+	if record.PreventedContinuation == nil || *record.PreventedContinuation || record.HookErrors == nil || record.FailedHooks == nil || record.AddedContext == nil || len(*record.AddedContext) != 0 {
+		return false
+	}
+	errors, failed := *record.HookErrors, *record.FailedHooks
+	if len(errors) == 0 && len(failed) == 0 {
+		return true
+	}
+	if !policy.allowUnobservedLegacyStop || len(errors) != 1 || len(failed) != 1 {
+		return false
+	}
+	var message string
+	var index *int
+	return json.Unmarshal(errors[0], &message) == nil && message == "Failed with non-blocking status code: SESSION_OBSERVATION_FAILED" &&
+		json.Unmarshal(failed[0], &index) == nil && index != nil && *index == 0
 }
 
 func ownedClaudePastedTurn(binding execrecord.SessionBinding, promptHash string, since int64) string {

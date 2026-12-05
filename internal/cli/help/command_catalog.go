@@ -106,7 +106,7 @@ var commandGuides = map[string]commandGuide{
 	"agent execution run":                {"运行执行器任务", "--file SPEC.json", "roami agent execution run --file SPEC.json", "file", nil},
 	"agent execution hold":               {"管理原生工作区租约", "--file JSON|-", "roami agent execution hold --file JSON|-", "file", nil},
 	"agent execution reconcile-native":   {"核对原生停止证据", "--key LAUNCH_KEY --file JSON|-", "roami agent execution reconcile-native --key LAUNCH_KEY --file JSON|-", "key file", nil},
-	"agent execution reconcile-session":  {"核对会话输入变更与停止证据", "--key LAUNCH_KEY", "roami agent execution reconcile-session --key LAUNCH_KEY", "key", nil},
+	"agent execution reconcile-session":  {"核对会话输入变更与停止证据", "--key LAUNCH_KEY [--legacy-dry-run | --legacy-evidence SHA256]", "roami agent execution reconcile-session --key LAUNCH_KEY --legacy-dry-run", "key legacy-evidence", []string{"旧终端迁移先预检。提交同一预检摘要后，宿主核对原作用域并停止原会话进程。"}},
 	"agent execution hook-config":        {"输出执行器生命周期配置", "--executor codex|claude", "roami agent execution hook-config --executor codex|claude", "executor", nil},
 	"agent execution event":              {"接收生命周期事件", "--executor codex|claude --file JSON|-", "roami agent execution event --executor codex|claude --file JSON|-", "executor file tmux-bin", nil},
 	"agent execution notify":             {"转发 Codex 完成通知", "--executor codex --chain PATH --notification JSON", "roami agent execution notify --executor codex --chain PATH --notification JSON", "executor chain notification", nil},
