@@ -248,6 +248,13 @@ func TestRecoveryClaimCanOnlyAdvanceAfterProvenNoInputAndVanishedTerminal(t *tes
 	if got, err := s.availableRecoveryClaim(claim, next); err != nil || got == nil || *got != prior {
 		t.Fatalf("proven preinput retry: %+v %v", got, err)
 	}
+	blocked := workspaceClaimResult(s.blockedWorkspaceWriter("earlier-writer", "WORKSPACE_PRIOR_RESULT_MISSING"))
+	if err := journal.Write(filepath.Join(dir, "result.json"), blocked); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.availableRecoveryClaim(claim, next); err != nil || got == nil || *got != prior {
+		t.Fatalf("workspace-blocked preinput retry: %+v %v", got, err)
+	}
 	next.ResumeProvider = "00000000-0000-4000-8000-000000000002"
 	if _, err := s.availableRecoveryClaim(claim, next); err == nil {
 		t.Fatal("another provider consumed claim")
