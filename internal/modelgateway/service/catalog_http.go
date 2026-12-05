@@ -79,7 +79,7 @@ func (h *Handler) catalogManagement(w http.ResponseWriter, r *http.Request) bool
 			httpapi.Reject(w, 400, "INVALID_MODEL_CATALOG")
 			return true
 		}
-		if input.CatalogRevision != s.value.Revision {
+		if s.applying || input.CatalogRevision != s.value.Revision {
 			err = errors.New("MODEL_CATALOG_CHANGED")
 			break
 		}
@@ -131,6 +131,27 @@ func (h *Handler) catalogManagement(w http.ResponseWriter, r *http.Request) bool
 			err = errors.New("INVALID_MODEL_PROTOCOL")
 			break
 		}
+		if s.value.AgentKeys[input.Kind].Disabled {
+			err = errors.New("MODEL_GATEWAY_KEY_DISABLED")
+			break
+		}
+		claudeWindow := 0
+		if input.Kind == "claude" && requested != gatewayDefaultModel && !model.Aggregate && len(model.Candidates) == 1 {
+			candidate, revision := model.Candidates[0], s.value.Revision
+			for _, source := range s.value.Sources {
+				if source.ID != candidate.SourceID {
+					continue
+				}
+				s.mu.Unlock()
+				claudeWindow = h.claudeRouteWindow(r.Context(), source, revision, candidate.Model)
+				s.mu.Lock()
+				break
+			}
+			if s.applying || revision != s.value.Revision {
+				err = errors.New("MODEL_CATALOG_CHANGED")
+				break
+			}
+		}
 		view, e := s.agents.View(r.Context(), input.Kind)
 		if e != nil {
 			err = e
@@ -146,10 +167,6 @@ func (h *Handler) catalogManagement(w http.ResponseWriter, r *http.Request) bool
 			if err = s.persist(next); err != nil {
 				break
 			}
-		}
-		if s.value.AgentKeys[input.Kind].Disabled {
-			err = errors.New("MODEL_GATEWAY_KEY_DISABLED")
-			break
 		}
 		key := s.credential(input.Kind)
 		base := s.baseURL + "/v1"
@@ -178,10 +195,17 @@ func (h *Handler) catalogManagement(w http.ResponseWriter, r *http.Request) bool
 			selectedModel = gatewayDefaultModel
 		}
 		var options []agentproviders.ModelOption
+		var claudeAutoCompactWindow *int
+		if input.Kind == "claude" {
+			claudeAutoCompactWindow = &claudeWindow
+		}
 		if input.Kind == "pi" || input.Kind == "opencode" {
 			options = s.modelOptions(s.value)
 		}
-		profile, e := s.agents.Save(r.Context(), input.Kind, profileID, agentproviders.ProfileInput{Name: "Roami Gateway", BaseURL: base, Model: selectedModel, ModelName: label, Protocol: protocol, AuthMode: authMode, APIKey: &key, Models: options})
+		profile, e := s.agents.Save(r.Context(), input.Kind, profileID, agentproviders.ProfileInput{
+			Name: "Roami Gateway", BaseURL: base, Model: selectedModel, ModelName: label, Protocol: protocol,
+			AuthMode: authMode, APIKey: &key, Models: options, ClaudeAutoCompactWindow: claudeAutoCompactWindow,
+		})
 		if e != nil {
 			err = e
 			break

@@ -365,6 +365,15 @@ func TestClaudeGatewayKeepsPickerSelectionAcrossLaunchesAndRestoresDefaults(t *t
 	if _, err := store.Save(ctx, "claude", profile.ID, input); err != nil {
 		t.Fatal(err)
 	}
+	legacy, err = store.Apply(ctx, "claude", profile.ID, legacy.Revision)
+	if err != nil || legacy.ActiveID != profile.ID || legacy.Profiles[0].Applied {
+		t.Fatalf("gateway setup without a window lookup must be eligible for reapply: %+v, %v", legacy, err)
+	}
+	window := 0
+	input.ClaudeAutoCompactWindow = &window
+	if _, err := store.Save(ctx, "claude", profile.ID, input); err != nil {
+		t.Fatal(err)
+	}
 	applied, err := store.Apply(ctx, "claude", profile.ID, legacy.Revision)
 	if err != nil {
 		t.Fatal(err)

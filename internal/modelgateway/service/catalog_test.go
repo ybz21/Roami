@@ -367,6 +367,10 @@ func TestSavedSourceDiscoveryIsReadOnlyAndKeepsCredentialsPrivate(t *testing.T) 
 
 func TestSourceOnlyModelSelectionCreatesReusableRouteOnApply(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/v1/models" {
+			_, _ = io.WriteString(w, `{"data":[{"id":"vendor/new-model","context_length":262144}]}`)
+			return
+		}
 		var body struct {
 			Model string `json:"model"`
 		}
@@ -407,6 +411,9 @@ func TestSourceOnlyModelSelectionCreatesReusableRouteOnApply(t *testing.T) {
 	raw, _ := os.ReadFile(filepath.Join(os.Getenv("CLAUDE_CONFIG_DIR"), "settings.json"))
 	if strings.Contains(string(raw), "upstream-secret") || !strings.Contains(string(raw), claudeModelPrefix+s.value.identity.Prefix+"/source/work/vendor/new-model") {
 		t.Fatal("source credential leaked into CLI or route missing")
+	}
+	if !strings.Contains(string(raw), `"autoCompactWindow":262144`) {
+		t.Fatal("upstream context window was not applied")
 	}
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest("POST", "/v1/messages", strings.NewReader(`{"model":"`+routeID+`","max_tokens":16,"messages":[{"role":"user","content":"hi"}]}`))

@@ -84,6 +84,7 @@ func (s *Store) apply(ctx context.Context, kind, profileID, revision string, res
 				}
 			}
 			if len(current.Original) == 0 || !reflect.DeepEqual(current.Paths, configPaths(config)) {
+				current.ClaudeManagedWindow = nil
 				current.Original, err = config.capture(defaultFields(kind))
 				if err != nil {
 					return err
@@ -112,6 +113,12 @@ func (s *Store) apply(ctx context.Context, kind, profileID, revision string, res
 		renderFields := fields
 		if kind == "claude" && !restore {
 			renderFields, err = claudeGatewaySettings(current, config, fields)
+			if err != nil {
+				return err
+			}
+		}
+		if kind == "claude" {
+			renderFields, err = applyClaudeCompactWindow(current, config, selected, renderFields)
 			if err != nil {
 				return err
 			}
