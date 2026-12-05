@@ -50,6 +50,22 @@ it('shows the terminal-only notice for an unbound Antigravity member and renders
   expect(await screen.findByText('antigravity:original:linux:42:99')).toBeTruthy()
   expect(screen.getByText('antigravity-view')).toBeTruthy()
 })
+it('opens the recovered Claude terminal while keeping the completed attempt as history', async () => {
+  const data = snapshot('claude')
+  const member = data.members![0]
+  member.instance = null
+  member.provider = { generation: 2, model: 'fixture', sessionId: 'recovered' }
+  data.work[0].state = 'succeeded'
+  state.api.mockResolvedValue({ data: { ...detail('claude'), attempts: [{ ...detail('claude').attempts[0], state: 'succeeded' }] } })
+  state.sessions = [{ name: 'recovered', agent: 'claude', dormant: false, projectKey: 'project' }]
+  const mounted = render(view(data))
+  expect(await screen.findByText('claude:recovered')).toBeTruthy()
+
+  state.sessions[0].projectKey = 'foreign'
+  mounted.rerender(view(data))
+  expect(await screen.findByText('swarm.member.sessionUnavailable')).toBeTruthy()
+  expect(state.api.mock.calls.every(call => call[0] === 'GET')).toBe(true)
+})
 it.each(['project', 'revision', 'run', 'closure', 'native identity', 'instance Main', 'live executor', 'live missing'])('rejects %s mismatches without creating or falling back to Main', async kind => {
   const data = snapshot(kind === 'native identity' ? 'native' : 'codex'), result: any = detail(data.work[0].executor)
   if (kind === 'project') result.task.projectId = 'foreign'

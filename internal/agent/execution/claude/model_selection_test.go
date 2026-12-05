@@ -250,6 +250,14 @@ func TestClaudePickerRequiresAnExactGatewayLabelAndSessionOnlyAction(t *testing.
 	if _, ok := claudePickerScreen(strings.Replace(withEffort, ClaudeModelSessionOnlyHint, "Enter to save", 1), want.Display); ok {
 		t.Fatal("effort footer without a session-only action accepted")
 	}
+	search := strings.Replace(screen, ClaudeModelSessionOnlyHint, claudeModelSearchHint, 1)
+	if got, ok := claudePickerScreen(search, want.Display); !ok || got.navigateOnly || got.destination != 10 {
+		t.Fatalf("search menu = %#v, %v", got, ok)
+	}
+	navigation := strings.Replace(screen, ClaudeModelSessionOnlyHint, claudeModelNavigationHint, 1)
+	if got, ok := claudePickerScreen(navigation, want.Display); !ok || !got.navigateOnly || got.selected != 8 {
+		t.Fatalf("navigation menu = %#v, %v", got, ok)
+	}
 	prompt := "Switch model?\n  ❯ 1. Yes, switch to openrouter/free\n    2. Cancel\n"
 	if !claudePickerConfirmation(prompt, want.Display) || claudePickerConfirmation(prompt, "openrouter/free-plus") || claudePickerConfirmation(screen, want.Display) {
 		t.Fatal("confirmation was not bound to exactly the selected target")
