@@ -20,8 +20,7 @@ function sameProbe(a: ClaudeInfo | undefined, b: ClaudeInfo | undefined): boolea
 
 const EMPTY_DETAILS: Record<string, ClaudeInfo> = {}
 
-export function useTerminalRuntime(visible: string | null, inventory: ReturnType<typeof useAgentKindInventory>, isMobile: boolean, options: { workspaceActivity?: boolean; desktopClaude?: boolean } = {}) {
-  const { workspaceActivity = true, desktopClaude = true } = options
+export function useTerminalRuntime(visible: string | null, inventory: ReturnType<typeof useAgentKindInventory>, { workspaceActivity = true } = {}) {
   const node = useCurrentNodeId()
   const [detailNode, setDetailNode] = useState(node)
   const [fontSize, setFontSize] = useState(13)
@@ -33,22 +32,18 @@ export function useTerminalRuntime(visible: string | null, inventory: ReturnType
     [item.name, { running: item.running, waiting: item.waiting, identity: 'identity' in item ? item.identity as string | undefined : undefined }])), [sessionOverview.value, native.value])
   const termRefs = useRef<Record<string, TermHandle | null>>({})
   const [claudeMap, setClaudeMap] = useState<Record<string, ClaudeInfo>>({})
-  const [claudeView, setClaudeView] = useState<Record<string, boolean>>({})
   const [codexMap, setCodexMap] = useState<Record<string, ClaudeInfo>>({})
-  const [codexView, setCodexView] = useState<Record<string, boolean>>({})
   const [openCodeMap, setOpenCodeMap] = useState<Record<string, ClaudeInfo>>({})
-  const [openCodeView, setOpenCodeView] = useState<Record<string, boolean>>({})
 
   if (detailNode !== node) {
     setDetailNode(node)
     setClaudeMap(EMPTY_DETAILS); setCodexMap(EMPTY_DETAILS); setOpenCodeMap(EMPTY_DETAILS)
-    setClaudeView({}); setCodexView({}); setOpenCodeView({})
   }
 
   const details = {
-    claude: { setMap: setClaudeMap, setView: setClaudeView, defaultRendered: isMobile || desktopClaude },
-    codex: { setMap: setCodexMap, setView: setCodexView, defaultRendered: isMobile },
-    opencode: { setMap: setOpenCodeMap, setView: setOpenCodeView, defaultRendered: isMobile },
+    claude: setClaudeMap,
+    codex: setCodexMap,
+    opencode: setOpenCodeMap,
   }
   const detailRefs = useRef(details)
   detailRefs.current = details
@@ -64,8 +59,8 @@ export function useTerminalRuntime(visible: string | null, inventory: ReturnType
     const previous = remembered.current.get(visible)
     const replaced = !!identity && !!previous && previous !== identity
     if (identity) remembered.current.set(visible, identity)
-    for (const [kind, detail] of Object.entries(detailRefs.current)) {
-      if (replaced || (confirmed && !names.has(kind))) detail.setMap(map => {
+    for (const [kind, setMap] of Object.entries(detailRefs.current)) {
+      if (replaced || (confirmed && !names.has(kind))) setMap(map => {
         if (!(visible in map)) return map
         const next = { ...map }; delete next[visible]
         return next
@@ -81,15 +76,14 @@ export function useTerminalRuntime(visible: string | null, inventory: ReturnType
     const load = pollWhileVisible(async signal => {
       for (const kind of names) {
         if (signal.aborted || currentNodeId() !== node) return
-        const { setMap, setView, defaultRendered } = detailRefs.current[kind]
+        const setMap = detailRefs.current[kind]
         const { data } = await api('GET', `/sessions/${encodeURIComponent(visible)}/${kind}`, undefined, { signal })
         if (signal.aborted || currentNodeId() !== node || !data) return
         setMap(m => sameProbe(m[visible], data) ? m : { ...m, [visible]: data })
-        if (data.running && defaultRendered) setView(v => visible in v ? v : { ...v, [visible]: true })
       }
     }, 5000)
     return load.stop
-  }, [visible, providers, node, identity, isMobile, desktopClaude])
+  }, [visible, providers, node, identity])
 
   const rename = (oldName: string, newName: string) => {
     setStatusMap((m) => {
@@ -102,27 +96,12 @@ export function useTerminalRuntime(visible: string | null, inventory: ReturnType
       const { [oldName]: oldValue, ...rest } = m
       return { ...rest, [newName]: oldValue }
     })
-    setClaudeView((m) => {
-      if (!(oldName in m)) return m
-      const { [oldName]: oldValue, ...rest } = m
-      return { ...rest, [newName]: oldValue }
-    })
     setCodexMap((m) => {
       if (!(oldName in m)) return m
       const { [oldName]: oldValue, ...rest } = m
       return { ...rest, [newName]: oldValue }
     })
-    setCodexView((m) => {
-      if (!(oldName in m)) return m
-      const { [oldName]: oldValue, ...rest } = m
-      return { ...rest, [newName]: oldValue }
-    })
     setOpenCodeMap((m) => {
-      if (!(oldName in m)) return m
-      const { [oldName]: oldValue, ...rest } = m
-      return { ...rest, [newName]: oldValue }
-    })
-    setOpenCodeView((m) => {
       if (!(oldName in m)) return m
       const { [oldName]: oldValue, ...rest } = m
       return { ...rest, [newName]: oldValue }
@@ -133,5 +112,5 @@ export function useTerminalRuntime(visible: string | null, inventory: ReturnType
     }
   }
   const setStatus = (name: string, status: TermStatus) => setStatusMap((m) => ({ ...m, [name]: status }))
-  return { fontSize, setFontSize, statusMap, setStatus, activityMap, termRefs, claudeMap, claudeView, setClaudeView, codexMap, codexView, setCodexView, openCodeMap, openCodeView, setOpenCodeView, rename }
+  return { fontSize, setFontSize, statusMap, setStatus, activityMap, termRefs, claudeMap, codexMap, openCodeMap, rename }
 }

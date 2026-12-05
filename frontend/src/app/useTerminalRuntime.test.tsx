@@ -23,7 +23,7 @@ afterEach(() => { cleanup(); vi.useRealTimers(); vi.mocked(api).mockReset() })
 it('probes only a visible session and only the Agent listed for it', async () => {
   vi.useFakeTimers()
   vi.mocked(api).mockResolvedValue({ data: { running: true } })
-  const view = renderHook(({ session }: { session: string | null }) => useTerminalRuntime(session, inventory, false), {
+  const view = renderHook(({ session }: { session: string | null }) => useTerminalRuntime(session, inventory), {
     initialProps: { session: null },
   })
   await advance(30_000)
@@ -41,14 +41,13 @@ it('still discovers the chat options for a session with different Agents in its 
   vi.mocked(api).mockResolvedValue({ data: { running: true } })
   renderHook(() => useTerminalRuntime('one', {
     ...inventory, value: { ...inventory.value, alternatives: { one: ['claude'] } },
-  }, false))
+  }))
   await advance(0)
   expect(vi.mocked(api).mock.calls.map(([, path]) => path)).toEqual(['/sessions/one/codex', '/sessions/one/claude'])
 })
 
 it('subscribes only to the session family needed by a standalone terminal', () => {
-  const options = { workspaceActivity: false, desktopClaude: false }
-  const view = renderHook(({ session }) => useTerminalRuntime(session, inventory, false, options), {
+  const view = renderHook(({ session }) => useTerminalRuntime(session, inventory, { workspaceActivity: false }), {
     initialProps: { session: 'one' },
   })
   expect(sources.overview).toHaveBeenLastCalledWith(true)
