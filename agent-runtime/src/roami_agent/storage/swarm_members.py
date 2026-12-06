@@ -94,13 +94,14 @@ def member_list(db, sid, work):
     by_id = {item["id"]: item for item in work}
     members = rows(
         db,
-        "SELECT m.id,m.swarm_id,m.name,m.executor,m.model,m.execution_generation,m.created_ms,m.legacy,m.retired_ms AS retiredAtMs,substr(m.duty,1,200) AS dutyPreview,b.work_id AS workId,(SELECT COUNT(*) FROM swarm_member_rounds r WHERE r.member_id=m.id) AS roundCount "
+        "SELECT m.id,m.swarm_id,m.name,m.executor,m.model,m.execution_generation,m.created_ms,m.legacy,m.retired_ms AS retiredAtMs,m.intake_paused AS intakePaused,substr(m.duty,1,200) AS dutyPreview,b.work_id AS workId,(SELECT COUNT(*) FROM swarm_member_rounds r WHERE r.member_id=m.id) AS roundCount "
         "FROM swarm_members m LEFT JOIN swarm_member_work b ON b.member_id=m.id AND b.work_id=m.current_work_id WHERE m.swarm_id=? ORDER BY m.rowid",
         (sid,),
     )
     for member in members:
         item = by_id.get(member["workId"])
         member.update(
+            intakePaused=bool(member["intakePaused"]),
             taskId=item["task_id"] if item else None,
             taskRevision=item["revision"] if item else None,
             state=item["state"] if item else "unassigned",
@@ -139,18 +140,28 @@ def managed_team_task(db, task_id):
     )
 
 
-def assert_member_active(db, task_id):
-    if row(
+def require_member_intake(member):
+    if member["retired_ms"] is not None:
+        raise DomainError("SWARM_MEMBER_RETIRED", 409)
+    if member["intake_paused"]:
+        raise DomainError("SWARM_MEMBER_INTAKE_PAUSED", 409)
+
+
+def require_task_member_intake(db, task_id):
+    member = row(
         db,
         "WITH RECURSIVE parents(id,parent_task_id) AS ("
         "SELECT id,parent_task_id FROM tasks WHERE id=? UNION "
         "SELECT t.id,t.parent_task_id FROM tasks t JOIN parents p ON t.id=p.parent_task_id) "
-        "SELECT 1 FROM parents p JOIN swarm_members m ON m.retired_ms IS NOT NULL WHERE "
+        "SELECT m.retired_ms,m.intake_paused FROM parents p JOIN swarm_members m "
+        "ON (m.retired_ms IS NOT NULL OR m.intake_paused=1) WHERE "
         "EXISTS (SELECT 1 FROM swarm_member_rounds r WHERE r.member_id=m.id AND r.task_id=p.id) "
-        "OR EXISTS (SELECT 1 FROM swarm_work_items w WHERE w.id=m.current_work_id AND w.task_id=p.id) LIMIT 1",
+        "OR EXISTS (SELECT 1 FROM swarm_work_items w WHERE w.id=m.current_work_id AND w.task_id=p.id) "
+        "ORDER BY m.retired_ms IS NULL LIMIT 1",
         (task_id,),
-    ):
-        raise DomainError("SWARM_MEMBER_RETIRED", 409)
+    )
+    if member:
+        require_member_intake(member)
 
 
 def visible_source(db, owner, message_id):
@@ -165,27 +176,32 @@ def visible_source(db, owner, message_id):
     )
 
 
-def round_page(db, owner, member_id, before=None, limit=20):
+def round_page(db, team, member_id, before=None, limit=20, *, include_private_requests=True):
+    from roami_agent.storage.swarm_evidence import evidence
+    from roami_agent.storage.swarm_private_rounds import PRIVATE_VERIFICATION
+    from roami_agent.storage.swarm_scopes import task_in_team
+    from roami_agent.storage.swarm_state_machine import receipt_for_run
+
+    owner = team["owner_id"]
     page = rows(
         db,
-        "SELECT * FROM swarm_member_rounds WHERE member_id=? AND (? IS NULL OR id<?) ORDER BY id DESC LIMIT ?",
+        "SELECT r.*, EXISTS(SELECT 1 FROM task_attempts a JOIN jobs j "
+        "ON j.id=substr(a.launch_id,length('task-revision:')+1) "
+        "WHERE a.task_id=r.task_id AND a.task_revision=r.revision AND j.kind='task.steer' "
+        "AND j.aggregate_id=r.task_id AND j.state='done' "
+        "AND json_extract(j.payload_json,'$.runId')=a.id "
+        "AND json_extract(j.payload_json,'$.privateMemberId')=r.member_id) AS private_request "
+        "FROM swarm_member_rounds r WHERE member_id=? AND (? IS NULL OR id<?) ORDER BY id DESC LIMIT ?",
         (member_id, before, before, limit + 1),
     )
     more = len(page) > limit
     page = page[:limit]
-    source = row(
-        db,
-        "SELECT g.conversation_id FROM swarm_members m JOIN swarm_groups g ON g.id=m.swarm_id WHERE m.id=?",
-        (member_id,),
-    )
     for entry in page:
         task = row(db, "SELECT * FROM tasks WHERE id=?", (entry["task_id"],))
-        if (
-            not task
-            or task["owner_id"] != owner
-            or task["origin_conversation_id"] != source["conversation_id"]
-        ):
+        if not task_in_team(team, task):
             raise DomainError("SWARM_MEMBER_BINDING_CONFLICT", 409)
+        if entry.pop("private_request") and not include_private_requests:
+            entry["request_text"] = None
         if (
             not visible_source(db, owner, task["origin_message_id"])
             or not entry["legacy"]
@@ -211,21 +227,49 @@ def round_page(db, owner, member_id, before=None, limit=20):
         )
         entry["attemptsTruncated"] = len(attempts) > 20
         entry["attempts"] = attempts[:20]
-        from roami_agent.storage.swarm_evidence import evidence
-
-        artifacts = evidence(db, task, {"id": attempts[0]["runId"]}) if attempts else []
+        artifacts = evidence(db, task, {"id": attempts[0]["runId"]}, limit=51) if attempts else []
         entry["artifacts"] = artifacts[:50]
         entry["artifactsTruncated"] = len(artifacts) > 50
         final = (
             row(
                 db,
-                "SELECT kind FROM events WHERE task_id=? AND json_extract(payload_json,'$.runId')=? "
+                "SELECT kind,event_key,payload_json FROM events WHERE task_id=? AND conversation_id=? "
+                "AND json_extract(payload_json,'$.runId')=? "
                 "AND kind IN ('task.succeeded','task.waiting_user','task.failed','task.cancelled','task.interrupted') ORDER BY id DESC LIMIT 1",
-                (entry["task_id"], attempts[0]["runId"]),
+                (entry["task_id"], team["conversation_id"], attempts[0]["runId"]),
             )
             if attempts
             else None
         )
+        if attempts and (receipt := receipt_for_run(db, task["id"], attempts[0]["runId"])):
+            entry["executionReceipt"] = receipt
+        if final:
+            result = json.loads(final["payload_json"])
+            if result.get("taskRevision") == entry["revision"]:
+                verification = (result.get("result") or {}).get("verification")
+                if not verification:
+                    private = row(
+                        db,
+                        "SELECT json_extract(payload_json,'$.verification') AS verification "
+                        "FROM events WHERE task_id=? AND conversation_id=? AND kind=? "
+                        "AND json_extract(payload_json,'$.runId')=? "
+                        "AND json_extract(payload_json,'$.taskRevision')=? AND event_key=?",
+                        (
+                            entry["task_id"],
+                            team["conversation_id"],
+                            PRIVATE_VERIFICATION,
+                            attempts[0]["runId"],
+                            entry["revision"],
+                            final["event_key"] + ":verification",
+                        ),
+                    )
+                    if private and private["verification"]:
+                        verification = json.loads(private["verification"])
+                if (
+                    isinstance(verification, dict)
+                    and verification.get("kind") == "declared_deliverables"
+                ):
+                    entry["verification"] = verification
         entry["state"] = (
             "unknown"
             if attempts and attempts[0]["state"] == "unknown"

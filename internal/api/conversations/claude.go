@@ -314,12 +314,14 @@ type cBlock struct {
 var harnessNote = regexp.MustCompile(`^\[Image: original \d+x\d+, displayed at [^\]]*\]$`)
 
 type cMsg struct {
-	at     int64
-	Role   string   `json:"role"` // user | assistant | tool
-	Blocks []cBlock `json:"blocks"`
-	Ts     string   `json:"ts,omitempty"`
-	Final  bool     `json:"final,omitempty"`
-	ID     string   `json:"id,omitempty"` // 行 uuid，供前端做稳定 key（保住折叠态）
+	at             int64
+	Role           string   `json:"role"` // user | assistant | tool
+	Blocks         []cBlock `json:"blocks"`
+	Ts             string   `json:"ts,omitempty"`
+	Final          bool     `json:"final,omitempty"`
+	ID             string   `json:"id,omitempty"` // 行 uuid，供前端做稳定 key（保住折叠态）
+	Source         string   `json:"source,omitempty"`
+	SourcePromptID string   `json:"sourcePromptId,omitempty"`
 }
 
 const blockCap = 6000 // 单块文本上限，避免巨大 tool 输出撑爆响应
@@ -364,13 +366,34 @@ func rawContentText(raw json.RawMessage) string {
 	return string(raw)
 }
 
+var claudeCommandEnvelope = regexp.MustCompile(`^<command-name>/[^<>\s]+</command-name>\s*<command-message>[^<>]+</command-message>\s*<command-args>(?s:.*)</command-args>$`)
+
+// Prompts can quote Claude's tags, so classification also requires client metadata.
+func claudeLocalSource(rowSource, text string, meta bool) string {
+	switch {
+	case rowSource == "harness" && meta &&
+		strings.HasPrefix(text, "<local-command-caveat>") && strings.HasSuffix(text, "</local-command-caveat>"):
+		return "claude_local_notice"
+	case rowSource == "local" && !meta && claudeCommandEnvelope.MatchString(text):
+		return "claude_local_command"
+	case rowSource == "local" && !meta &&
+		strings.HasPrefix(text, "<local-command-stdout>") && strings.HasSuffix(text, "</local-command-stdout>"):
+		return "claude_local_output"
+	default:
+		return ""
+	}
+}
+
 // parseLine 把一行 JSONL 解析成 cMsg；非对话行（mode/snapshot/system 等）返回 nil。
 func parseLine(line string) *cMsg {
 	var raw struct {
-		Type    string `json:"type"`
-		Ts      string `json:"timestamp"`
-		UUID    string `json:"uuid"`
-		Message struct {
+		Type      string          `json:"type"`
+		Ts        string          `json:"timestamp"`
+		UUID      string          `json:"uuid"`
+		RowSource json.RawMessage `json:"rowSource"`
+		PromptID  json.RawMessage `json:"promptId"`
+		IsMeta    json.RawMessage `json:"isMeta"`
+		Message   struct {
 			Role       string          `json:"role"`
 			StopReason string          `json:"stop_reason"`
 			Content    json.RawMessage `json:"content"`
@@ -386,11 +409,26 @@ func parseLine(line string) *cMsg {
 	// content 可能是纯字符串（用户键入）
 	var str string
 	if json.Unmarshal(raw.Message.Content, &str) == nil {
-		str = strings.TrimSpace(str)
-		if str == "" || harnessNote.MatchString(str) {
+		trimmed := strings.TrimSpace(str)
+		if trimmed == "" || harnessNote.MatchString(trimmed) {
 			return nil
 		}
-		return &cMsg{Role: "user", Ts: raw.Ts, ID: raw.UUID, Blocks: []cBlock{{Kind: "text", Text: clip(str)}}}
+		if raw.Type != "user" {
+			str = trimmed
+		}
+		msg := &cMsg{Role: "user", Ts: raw.Ts, ID: raw.UUID, Blocks: []cBlock{{Kind: "text", Text: clip(str)}}}
+		if raw.Type == "user" && raw.Message.Role == "user" {
+			var source string
+			var meta bool
+			if json.Unmarshal(raw.RowSource, &source) == nil &&
+				(len(raw.IsMeta) == 0 || json.Unmarshal(raw.IsMeta, &meta) == nil) {
+				msg.Source = claudeLocalSource(source, trimmed, meta)
+				if msg.Source != "" {
+					_ = json.Unmarshal(raw.PromptID, &msg.SourcePromptID)
+				}
+			}
+		}
+		return msg
 	}
 
 	// 否则是块数组
@@ -415,6 +453,9 @@ func parseLine(line string) *cMsg {
 		switch b.Type {
 		case "text":
 			if t := strings.TrimSpace(b.Text); t != "" && !(role == "user" && harnessNote.MatchString(t)) {
+				if role == "user" {
+					t = b.Text
+				}
 				blocks = append(blocks, cBlock{Kind: "text", Text: clip(t)})
 			}
 		case "thinking":

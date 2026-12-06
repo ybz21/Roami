@@ -5,14 +5,15 @@ import json
 from roami_agent.conversation.activity_preview import preview
 from roami_agent.protocol.errors import public_error_code
 from roami_agent.storage.database import row, rows
+from roami_agent.storage.swarm_private_rounds import private_round
 
 
-def professional_activity(db, scope, anchor):
+def professional_activity(db, scope, anchor, *, include_private):
     if not scope:
         return []
     calls = rows(
         db,
-        "SELECT s.event_key,s.task_id,s.created_ms,s.payload_json AS input_json,r.payload_json AS output_json,a.state AS attempt_state,"
+        "SELECT s.event_key,s.task_id,s.created_ms,s.payload_json AS input_json,r.payload_json AS output_json,a.state AS attempt_state,a.task_revision,"
         "json_extract(s.payload_json,'$.name') AS name,"
         "json_extract(r.payload_json,'$.state') AS state,"
         "json_extract(r.payload_json,'$.result.error') AS error,"
@@ -26,6 +27,8 @@ def professional_activity(db, scope, anchor):
     )
     result = []
     for call in calls:
+        if not include_private and private_round(db, call["task_id"], call["task_revision"]):
+            continue
         task = scope[call["task_id"]]
         state = call["state"] or (
             "running"

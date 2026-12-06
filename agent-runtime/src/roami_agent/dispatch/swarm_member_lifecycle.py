@@ -4,7 +4,7 @@ from roami_agent.dispatch.swarm_member_stop import require_stopped_member_task
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import now_ms
 from roami_agent.storage.database import row, rows
-from roami_agent.storage.swarm_repository import changed, group, receipt
+from roami_agent.storage.swarm_repository import changed, enqueue, group, receipt
 
 
 def change_members(db, owner, sid, spec):
@@ -12,7 +12,7 @@ def change_members(db, owner, sid, spec):
 
     action, ids = spec.get("action"), spec.get("memberIds")
     if (
-        action not in ("retire", "restore")
+        action not in ("retire", "restore", "pause_intake", "resume_intake")
         or not isinstance(ids, list)
         or not 1 <= len(ids) <= 100
         or any(not isinstance(ident, str) or not ident.strip() or len(ident) > 200 for ident in ids)
@@ -26,24 +26,42 @@ def change_members(db, owner, sid, spec):
         members = []
         retire = action == "retire"
         stamp = now_ms() if retire else None
+        change_intake = action in {"pause_intake", "resume_intake"}
         updated = False
         for ident in ids:
             member = row(db, "SELECT * FROM swarm_members WHERE swarm_id=? AND id=?", (sid, ident))
             if not member:
                 raise DomainError("SWARM_MEMBER_NOT_FOUND", 404)
-            if (member["retired_ms"] is not None) != retire:
+            if change_intake:
+                if member["retired_ms"] is not None:
+                    raise DomainError("SWARM_MEMBER_RETIRED", 409)
+                paused = int(action == "pause_intake")
+                if member["intake_paused"] != paused:
+                    db.execute(
+                        "UPDATE swarm_members SET intake_paused=? WHERE id=?", (paused, ident)
+                    )
+                    member["intake_paused"] = paused
+                    updated = True
+            elif (member["retired_ms"] is not None) != retire:
                 if retire:
                     require_retirement_ready(db, owner, team, member)
                 db.execute("UPDATE swarm_members SET retired_ms=? WHERE id=?", (stamp, ident))
                 member["retired_ms"] = stamp
                 updated = True
             members.append(
-                {"id": ident, "name": member["name"], "retiredAtMs": member["retired_ms"]}
+                {
+                    "id": ident,
+                    "name": member["name"],
+                    "retiredAtMs": member["retired_ms"],
+                    **({"intakePaused": bool(member["intake_paused"])} if change_intake else {}),
+                }
             )
         if updated:
             db.execute("UPDATE swarm_groups SET revision=revision+1 WHERE id=?", (sid,))
             team["revision"] += 1
             changed(db, team, "swarm.members_changed")
+            if action == "resume_intake":
+                enqueue(db, sid, f"member-intake:{sid}:{team['revision']}")
         return {"id": sid, "revision": team["revision"], "members": members}
 
     return receipt(db, owner, spec.get("commandKey"), {"swarmId": sid, **spec}, apply, swarm_id=sid)

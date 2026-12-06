@@ -72,7 +72,7 @@ func showHelp(w io.Writer, topics []string) error {
 	for command, summary := range map[string]string{"pause": "暂停新派发", "resume": "继续派发", "stop": "取消团队任务", "archive": "归档团队"} {
 		specs[command] = helpSpec{summary, "SWARM_ID --key KEY --revision N [--json]", "roami swarm " + command + " SWARM_ID --key " + command + "-1 --revision 2", []string{"暂停只停新派发，停止调用任务取消，归档不关闭会话。"}}
 	}
-	specs["member lifecycle"] = helpSpec{"退出或恢复已有成员", "SWARM_ID --file JSON|- [--json]", "roami swarm member lifecycle SWARM_ID --file roster.json", []string{`JSON 示例：{"commandKey":"retire-1","expectedRevision":4,"action":"retire","memberIds":["MEMBER_ID"]}`, "可用 retire 或 restore。退出保留对话、任务历史、记忆与目录。"}}
+	specs["member lifecycle"] = helpSpec{"管理已有成员的资格和接单状态", "SWARM_ID --file JSON|- [--json]", "roami swarm member lifecycle SWARM_ID --file roster.json", []string{`JSON 示例：{"commandKey":"retire-1","expectedRevision":4,"action":"retire","memberIds":["MEMBER_ID"]}`, "可用 retire、restore、pause_intake 或 resume_intake。暂停接单保留已受理的执行，独立于全队派发状态。"}}
 	p := clihelp.Page{Command: "roami swarm", Summary: "团队协作、群聊与看板", Usage: []string{"roami swarm <命令> [参数]"}, More: "roami swarm <命令> -h"}
 	if spec, ok := specs[name]; ok {
 		p.Command += " " + name

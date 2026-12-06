@@ -48,6 +48,47 @@ def evidence(db, task, run, *, limit=-1):
     return artifacts
 
 
+async def verify_round_receipts(database, artifacts, owner, entries):
+    claimed = [
+        (entry, verification, receipt["artifactId"])
+        for entry in entries
+        if (verification := entry.get("verification"))
+        and isinstance(receipt := verification.get("receipt"), dict)
+        and isinstance(receipt.get("artifactId"), str)
+    ]
+    if not claimed:
+        return
+    store = artifacts if artifacts is not None else ArtifactStore(database)
+    try:
+        for entry, verification, artifact_id in claimed:
+            expected = next(
+                (item for item in entry["artifacts"] if item["id"] == artifact_id), None
+            )
+            if expected:
+                try:
+                    actual, _ = await store.verified_path(owner, artifact_id)
+                except (DomainError, OSError):
+                    actual = None
+                if (
+                    actual
+                    and actual["taskId"] == entry["task_id"]
+                    and actual["sha256"] == expected["sha256"]
+                    and actual["sizeBytes"] == expected["sizeBytes"]
+                ):
+                    verification["receiptAvailability"] = "verified"
+                    continue
+            verification.pop("receipt")
+            verification["receiptAvailability"] = "unavailable"
+            verification["externalAction"] = "unavailable"
+            verification["artifactIds"] = [
+                ident for ident in verification.get("artifactIds", []) if ident != artifact_id
+            ]
+            entry["artifacts"] = [item for item in entry["artifacts"] if item["id"] != artifact_id]
+    finally:
+        if artifacts is None:
+            await store.close()
+
+
 def current_review_evidence(db, task, run_id):
     work = row(
         db,

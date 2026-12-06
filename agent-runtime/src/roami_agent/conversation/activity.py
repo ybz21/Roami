@@ -10,6 +10,7 @@ from roami_agent.protocol.delivery_receipts import delivery_output
 from roami_agent.protocol.errors import public_error_code
 from roami_agent.protocol.executor_kind import is_executor
 from roami_agent.storage.database import rows
+from roami_agent.storage.swarm_private_rounds import private_round
 
 
 def task_activity_title(spec):
@@ -68,7 +69,8 @@ def conversation_activity(db, cid, transcript, *, task_id=None, main_only=False)
             (task["id"],),
         )
         attempt = attempts[0] if attempts else {}
-        if attempt.get("native_branch_id"):
+        private = task_id is None and private_round(db, task["id"], attempt.get("task_revision"))
+        if attempt.get("native_branch_id") and not private:
             started = rows(
                 db,
                 "SELECT turn_id FROM events WHERE task_id=? AND kind IN ('task.started','task.preparing') "
@@ -84,7 +86,7 @@ def conversation_activity(db, cid, transcript, *, task_id=None, main_only=False)
                 "id": "task:" + task["id"],
                 "kind": "task",
                 "name": spec["executor"],
-                "title": task_activity_title(spec),
+                "title": None if private and task["parent_task_id"] else task_activity_title(spec),
                 "anchorMessageId": anchor(task),
                 "taskId": task["id"],
                 "parentTaskId": task["parent_task_id"],
@@ -98,7 +100,7 @@ def conversation_activity(db, cid, transcript, *, task_id=None, main_only=False)
                 "startedMs": task["created_ms"],
                 "updatedMs": task["updated_ms"],
                 "errorCode": public_error_code(report.get("summary"))
-                if task["state"] in {"failed", "interrupted"}
+                if not private and task["state"] in {"failed", "interrupted"}
                 else None,
                 **(
                     {"routingDecision": public_routing(spec["routingDecision"])}
@@ -220,7 +222,7 @@ def conversation_activity(db, cid, transcript, *, task_id=None, main_only=False)
                 else None,
             }
         )
-    activities.extend(professional_activity(db, scope, anchor))
+    activities.extend(professional_activity(db, scope, anchor, include_private=task_id is not None))
     failures = (
         []
         if task_id
