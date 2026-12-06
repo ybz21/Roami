@@ -4,8 +4,8 @@
   "data": {
     "kind": "synthetic_minimal_ooxml_zip",
     "contract": "input/layout.json",
-    "generator_source": "skills/presentation-edit/tests/test_layout.py",
-    "package_fixture_source": "skills/presentation-edit/tests/presentation_fixture.py",
+    "generator_source": "skills/catalog/presentation-edit/tests/test_layout.py",
+    "package_fixture_source": "skills/catalog/presentation-edit/tests/presentation_fixture.py",
     "actual_output": "<output>/input/deck.pptx",
     "scope": "Structural parser/layout fixture, not a full editable deck or GUI acceptance."
   },
@@ -16,7 +16,7 @@
   },
   "acceptance": {
     "kind": "strict_pytest_receipt_and_source_hash",
-    "test_module": "skills/presentation-edit/tests/test_layout.py",
+    "test_module": "skills/catalog/presentation-edit/tests/test_layout.py",
     "expected_collected": 10,
     "skips_or_xfail_allowed": false
   },

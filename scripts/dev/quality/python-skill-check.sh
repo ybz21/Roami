@@ -8,10 +8,10 @@ if [ "$#" -ne 1 ]; then
   exit 2
 fi
 case "$1" in
-  presentation) directory=skills/presentation-edit ;;
-  tabular) directory=skills/tabular-analysis ;;
-  market) directory=skills/market-series-report ;;
-  video) directory=skills/video-assembly ;;
+  presentation) directory=skills/catalog/presentation-edit ;;
+  tabular) directory=skills/catalog/tabular-analysis ;;
+  market) directory=skills/catalog/market-series-report ;;
+  video) directory=skills/catalog/video-assembly ;;
   *) echo 'Expected presentation|tabular|market|video' >&2; exit 2 ;;
 esac
 

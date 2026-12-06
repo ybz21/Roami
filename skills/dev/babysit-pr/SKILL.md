@@ -136,7 +136,7 @@ git commit -m "fix(<scope>): 处理 PR #{pr} 的 Codex review 意见"
 git push
 ```
 
-commit message 遵循仓库 [Conventional Commits 规范](../../docs/development/commit-convention.md)（中文描述）。
+commit message 遵循仓库 [Conventional Commits 规范](../../../docs/development/commit-convention.md)（中文描述）。
 
 ### 5. 循环
 

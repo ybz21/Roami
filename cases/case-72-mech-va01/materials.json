@@ -7,7 +7,7 @@
       "input/recipe.json"
     ],
     "generators": [
-      "skills/video-assembly/tests/test_assembly.py::clips"
+      "skills/catalog/video-assembly/tests/test_assembly.py::clips"
     ],
     "private_reference_data": false
   },
@@ -20,7 +20,7 @@
     "entry": "scripts/run.py",
     "contract": "acceptance.md",
     "pytest_selectors": [
-      "skills/video-assembly/tests/test_assembly.py"
+      "skills/catalog/video-assembly/tests/test_assembly.py"
     ],
     "expected_collected": 16,
     "no_skips": true,

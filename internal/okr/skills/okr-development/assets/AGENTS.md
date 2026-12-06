@@ -94,7 +94,7 @@ OKR 操作手册：`.roami/okr/manuals/README.md`；按当前任务选择看板�
 - 看板编辑目前按 `manuals/dashboard.md`、`skills/okr-planning/SKILL.md` 与 `skills/metric-collection/SKILL.md` 配合执行；需要重复的项目页面生成流程时，再创建项目 `skills/dashboard-authoring/SKILL.md` 并登记，不假称该 Skill 已存在。页面运行资源始终放 `dashboard/`。
 - Main 从 `agents/main.json` 声明的 Skills 和宿主确认的 `projectFiles.skills` 获取入口，成员按本轮职责读取明确路径/版本。原生执行器还可用其实际安装的全局 Skills；项目口径以本项目已确认约定为准。全局同名 Skill 不代表项目包已更新，文件存在也不代表自动加载或已执行。
 - 经验先写个人候选，Main 结合实际证据提炼团队结论；稳定、重复有效的流程才修改项目 Skill，说明改变原因、适用条件、验证方法与回退方式。先在隔离草稿/离线样本验证，走宿主支持的确认流程，再由下一轮真实结果检验。
-- 可推广的经验去掉账号、项目 ID、凭据和私聊后，回提到代码仓库的 `skills/okr-development` 模板/parts/references，经测试与 PR 再分发。新版本不覆盖其他项目定制，也不自动扩大发布、账号或调度权限。详见 [Skill 手册](.roami/okr/manuals/skills.md)。
+- 可推广的经验去掉账号、项目 ID、凭据和私聊后，回提到代码仓库的 `internal/okr/skills/okr-development` 模板/parts/references，经测试与 PR 再分发。新版本不覆盖其他项目定制，也不自动扩大发布、账号或调度权限。详见 [Skill 手册](.roami/okr/manuals/skills.md)。
 
 ### 7. 定时任务与持续改进
 

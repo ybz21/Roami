@@ -5,7 +5,7 @@
 在新建或明确隔离的草稿目录执行，不能覆盖一个正在运行的项目：
 
 ```bash
-okr_skill_dir=/path/to/skills/okr-development
+okr_skill_dir=/path/to/internal/okr/skills/okr-development
 okr_draft_dir="$(mktemp -d)"
 cp -R "$okr_skill_dir/assets/." "$okr_draft_dir/"
 mkdir -p "$okr_draft_dir/.roami/okr/connectors/github"

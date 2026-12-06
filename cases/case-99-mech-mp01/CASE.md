@@ -9,4 +9,4 @@ description: 用公开跨年行情验证收益、回撤、日历分组和同日�
 python3 scripts/run.py --image <本地镜像ID> --output <新的仓库外目录>
 ```
 
-先看 `receipt.json`，再展开 `tests.log` 和 `tests.xml`。输入在 `input/`，实际代码和测试在 `skills/market-series-report/`；不依赖隐藏答案、行情账户或真实模型。
+先看 `receipt.json`，再展开 `tests.log` 和 `tests.xml`。输入在 `input/`，实际代码和测试在 `skills/catalog/market-series-report/`；不依赖隐藏答案、行情账户或真实模型。

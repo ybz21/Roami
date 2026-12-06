@@ -11,9 +11,9 @@ chat or a progress question does not require rebuilding the bundle.
 
 ## Author from templates
 
-The repository's `skills/okr-development/` is the canonical package. Runtime
-wheels and native installers ship this same package, including templates. Read
-only the resources needed for the requested change.
+The repository's `internal/okr/skills/okr-development/` is the canonical package.
+The OKR product wheel ships the full Skill, and Go embeds its project template.
+Read only the resources needed for the requested change.
 
 The complete initialization template is `assets/`, mirroring the project root.
 It contains both AGENTS.md files, O/KR/method definitions, dashboard JSON and
@@ -23,7 +23,7 @@ and kickoff/review prompts; its schedule remains disabled. Copy the
 whole directory first, including hidden files:
 
 ```bash
-okr_skill_dir=/path/to/skills/okr-development
+okr_skill_dir=/path/to/internal/okr/skills/okr-development
 okr_draft_dir="$(mktemp -d)"
 cp -R "$okr_skill_dir/assets/." "$okr_draft_dir/"
 ```

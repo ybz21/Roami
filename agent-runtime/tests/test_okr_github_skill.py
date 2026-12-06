@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 PATH = (
     Path(__file__).parents[2]
-    / "skills/okr-development/parts/connectors/github/scripts/fetch_github.py"
+    / "internal/okr/skills/okr-development/parts/connectors/github/scripts/fetch_github.py"
 )
 module = SimpleNamespace(**runpy.run_path(str(PATH), run_name="github_skill_test"))
 

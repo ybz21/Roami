@@ -32,6 +32,6 @@ Codex 留的每条 review thread 都要被**回复并 resolve**，否则 PR 会�
 ```
 
 技能会轮询 CI 状态、合并冲突、未回复评论，逐条做"修不修"决策、用中文回复（先 `>` 引用解释问题）
-并 resolve thread，必要时停下来请人决策。详见 [`skills/babysit-pr/SKILL.md`](../../skills/babysit-pr/SKILL.md)。
+并 resolve thread，必要时停下来请人决策。详见 [`skills/dev/babysit-pr/SKILL.md`](../../skills/dev/babysit-pr/SKILL.md)。
 
 回复用中文，提交沿用仓库的 [Conventional Commits 规范](commit-convention.md)。

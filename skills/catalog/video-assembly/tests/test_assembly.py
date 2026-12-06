@@ -18,7 +18,7 @@ def clips(tmp_path_factory):
     root = tmp_path_factory.mktemp("clips")
     recipe = json.loads(
         (
-            Path(__file__).resolve().parents[3]
+            Path(__file__).resolve().parents[4]
             / "cases/case-72-mech-va01/input/recipe.json"
         ).read_text()
     )

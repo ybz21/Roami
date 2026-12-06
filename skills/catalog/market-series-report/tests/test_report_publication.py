@@ -8,7 +8,7 @@ from pptx import Presentation
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts/report.py"
 FIXTURE = (
-    Path(__file__).resolve().parents[3]
+    Path(__file__).resolve().parents[4]
     / "cases/case-99-mech-mp01/input/calendar-series.csv"
 )
 

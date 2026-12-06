@@ -6,8 +6,8 @@ from pathlib import Path
 def authoring_skill():
     module = Path(__file__).resolve()
     runtime = module.parents[2]
-    for directory in (module.parent, runtime.parent, runtime):
-        entry = directory / "skills/okr-development/SKILL.md"
+    for directory in (module.parent, runtime.parent / "internal/okr", runtime / "internal/okr"):
+        entry = directory / "skills" / "okr-development" / "SKILL.md"
         if entry.is_file():
             return (entry,)
     return ()

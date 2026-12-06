@@ -39,7 +39,7 @@ def media(tmp_path_factory):
     root = tmp_path_factory.mktemp("inspection-media")
     recipe = json.loads(
         (
-            Path(__file__).parents[3] / "cases/case-104-mech-vi01/input/recipe.json"
+            Path(__file__).parents[4] / "cases/case-104-mech-vi01/input/recipe.json"
         ).read_text()
     )
     colors = recipe["colors"]

@@ -6,7 +6,7 @@
     "inputs": [
       "input/recipe.json"
     ],
-    "generator": "skills/video-assembly/tests/test_clip_inspection.py::media"
+    "generator": "skills/catalog/video-assembly/tests/test_clip_inspection.py::media"
   },
   "tools": {
     "configuration": "tools.json",

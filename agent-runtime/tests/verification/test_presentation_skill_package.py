@@ -38,7 +38,7 @@ async def test_external_skill_import_executes_and_delivers_with_unchanged_founda
 
 
 async def exercise_external_skill_package(store, tmp_path, monkeypatch, *, configured):
-    package = Path(__file__).resolve().parents[3] / "skills/presentation-edit"
+    package = Path(__file__).resolve().parents[3] / "skills/catalog/presentation-edit"
     workspace = tmp_path / "work with spaces"
     workspace.mkdir()
     deck = Presentation()

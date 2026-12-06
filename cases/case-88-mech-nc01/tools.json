@@ -1,6 +1,6 @@
 {
   "pytest_selectors": [
-    "skills/tabular-analysis/tests/test_numeric_comparison.py"
+    "skills/catalog/tabular-analysis/tests/test_numeric_comparison.py"
   ],
   "expected_collected": 31,
   "runtime": [

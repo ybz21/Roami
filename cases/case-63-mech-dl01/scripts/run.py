@@ -22,8 +22,8 @@ def main():
     if output == repository or repository in output.parents:
         parser.error("Output must be a new directory outside the checkout")
     output.mkdir(mode=0o700, parents=True, exist_ok=False)
-    sys.path.insert(0, str(repository / "skills/presentation-edit/tests"))
-    sys.path.insert(0, str(repository / "skills/presentation-edit/scripts"))
+    sys.path.insert(0, str(repository / "skills/catalog/presentation-edit/tests"))
+    sys.path.insert(0, str(repository / "skills/catalog/presentation-edit/scripts"))
     fixture = importlib.import_module("test_layout")
     from pptx_package import presentation_metadata
 
@@ -34,7 +34,7 @@ def main():
     ]
     implementation = [
         path
-        for path in (repository / "skills/presentation-edit").rglob("*")
+        for path in (repository / "skills/catalog/presentation-edit").rglob("*")
         if path.is_file() and "__pycache__" not in path.parts
     ]
     tracked = {
@@ -93,7 +93,7 @@ sys.exit(int(result))
                     "no:cacheprovider",
                     "--basetemp",
                     str(output / "pytest"),
-                    str(repository / "skills/presentation-edit/tests/test_layout.py"),
+                    str(repository / "skills/catalog/presentation-edit/tests/test_layout.py"),
                 ],
                 cwd=repository,
                 check=False,

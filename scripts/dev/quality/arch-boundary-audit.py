@@ -27,7 +27,7 @@ FRAMEWORK_PROXY = Path("internal/server/agent-runtime.go")
 PROMOTION_TERMS = re.compile(r"roami_publication|bilibili|x_channel", re.IGNORECASE)
 PROMOTION_ROOTS = (
     Path("agent-runtime"),
-    Path("skills/okr-development"),
+    Path("internal/okr/skills/okr-development"),
     Path("scripts/build"),
 )
 PROMOTION_FILES = {
@@ -70,7 +70,7 @@ GO_FILE_SUFFIXES = re.compile(
 )
 
 
-def repository_files():
+def repository_entries():
     files = subprocess.check_output(
         ["git", "ls-files", "-z", "-co", "--exclude-standard"]
     )
@@ -78,7 +78,7 @@ def repository_files():
         {
             path
             for name in fsdecode(files).split("\0")
-            if name and (path := Path(name)).is_file()
+            if name and ((path := Path(name)).is_file() or path.is_symlink())
         }
     )
 
@@ -260,6 +260,16 @@ def promotion_residue_violations(files):
                 yield f"{file}:{line}: project business term {match.group()}"
 
 
+def skill_layer_violations(files):
+    for file in files:
+        if file.parts[0] != "skills":
+            continue
+        if "okr-development" in file.parts[1:]:
+            yield f"{file}: OKR authoring Skill belongs under internal/okr/skills/"
+        if file.suffix == ".go":
+            yield f"{file}: skills/ cannot contain Go source"
+
+
 def name_violations(files):
     for file in files:
         stem = re.sub(r"^(?:test_)|(?:[._](?:test|spec))$", "", file.stem)
@@ -285,12 +295,14 @@ def frontend_zero_okr_violations(files):
 
 
 def main():
-    paths = repository_files()
+    entries = repository_entries()
+    paths = [path for path in entries if path.is_file()]
     files = [file for file in paths if file.suffix in SOURCE_EXTENSIONS]
     violations = [
         *go_violations(files),
         *python_violations(files),
         *promotion_residue_violations(paths),
+        *skill_layer_violations(entries),
         *name_violations(files),
         *framework_violations(paths),
         *frontend_zero_okr_violations(files),

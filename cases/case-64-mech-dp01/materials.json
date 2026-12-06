@@ -4,7 +4,7 @@
   "data": {
     "kind": "synthetic_generated_pptx",
     "recipe": "input/recipe.json",
-    "generator": "skills/presentation-edit/tests/deck_fixture.py::deck_bytes",
+    "generator": "skills/catalog/presentation-edit/tests/deck_fixture.py::deck_bytes",
     "output": "input/deck.pptx and edited.pptx in a new external result directory",
     "focused_inspection": "input/focused-slides.json",
     "text_replacement": "input/text-replacement.json"
@@ -18,7 +18,7 @@
     "entry": "scripts/run.py",
     "contract": "acceptance.md",
     "pytest_selectors": [
-      "skills/presentation-edit/tests",
+      "skills/catalog/presentation-edit/tests",
       "agent-runtime/tests/verification/test_presentation_skill_package.py"
     ],
     "expected_collected": 80,

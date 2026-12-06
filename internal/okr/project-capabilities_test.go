@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	okrtemplate "github.com/ybz21/Roami/skills"
+	okrtemplate "github.com/ybz21/Roami/internal/okr/skills"
 )
 
 func TestProjectCapabilitiesPersistAndExposeRealGuidance(t *testing.T) {

@@ -36,7 +36,7 @@ merge_skill() {  # <out> <skill名> <doc顺序…>
 
 # cc-swarm / dev-roles：SKILL.md + docs/*.md 先合并到临时文件，再分发到各目标。
 tmp_cc="$(mktemp)"; merge_skill "$tmp_cc" cc-swarm
-tmp_dr="$(mktemp)"; merge_skill "$tmp_dr" dev-roles $DEV_ROLES_DOCS
+tmp_dr="$(mktemp)"; merge_skill "$tmp_dr" dev/dev-roles $DEV_ROLES_DOCS
 
 for d in "${TARGETS[@]}"; do
     mkdir -p "$d"
@@ -58,10 +58,10 @@ for d in "${TARGETS[@]}"; do
         cp "$tmp_dr" "${d}/dev-roles/SKILL.md"
     fi
     # babysit-pr skill：SKILL.md + 同目录脚本 wait-codex-review.sh 一并拷贝
-    if [[ -f "${SRC}/babysit-pr/SKILL.md" ]]; then
+    if [[ -f "${SRC}/dev/babysit-pr/SKILL.md" ]]; then
         mkdir -p "${d}/babysit-pr"
-        cp "${SRC}/babysit-pr/SKILL.md" "${d}/babysit-pr/SKILL.md"
-        cp "${SRC}/babysit-pr/wait-codex-review.sh" "${d}/babysit-pr/wait-codex-review.sh"
+        cp "${SRC}/dev/babysit-pr/SKILL.md" "${d}/babysit-pr/SKILL.md"
+        cp "${SRC}/dev/babysit-pr/wait-codex-review.sh" "${d}/babysit-pr/wait-codex-review.sh"
         chmod +x "${d}/babysit-pr/wait-codex-review.sh"
     fi
     echo "✔ skills 已同步到 ${d} (roami-session, cc-swarm, dev-roles, babysit-pr)"

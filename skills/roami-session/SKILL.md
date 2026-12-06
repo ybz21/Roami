@@ -1,6 +1,6 @@
 ---
 name: roami-session
-description: 管理 Roami 的持久会话、派生派活、会话通信和 swarm 蜂群：创建成员、看板分工、消息协作、巡检与完成状态。用于会话 CLI 操作，不替代项目开发流程。
+description: 管理 Roami 的持久会话、派生派活、会话通信和 团队（Swarm）：创建成员、看板分工、消息协作、巡检与完成状态。用于会话 CLI 操作，不替代项目开发流程。
 allowed-tools:
   - Bash(roami session *)
   - Bash(roami swarm *)
@@ -9,7 +9,7 @@ allowed-tools:
 
 # Roami 会话
 
-使用 `roami session help` 查询本节点支持的命令。蜂群入口为 `roami swarm`，`roami swarm help` 和蜂群子命令 `--help` 只显示帮助；其他能力仍先查其帮助。`roami session swarm` 使用同一实现。
+使用 `roami session help` 查询本节点支持的命令。团队入口为 `roami swarm`，`roami swarm help` 和团队子命令 `--help` 只显示帮助；其他能力仍先查其帮助。`roami session swarm` 使用同一实现。
 
 会话 ID 是稳定身份，label 只是可重复的展示名；自动化先用 `roami session resolve <目标> --strict --json` 解析，再保存返回的 ID。
 
@@ -35,9 +35,9 @@ roami session kill <会话ID> --yes
 
 `send` 使用粘贴缓冲和独立 Enter 提交，适用于多行输入和智能体 TUI。发送成功只证明输入已提交；之后读取进展，处理阻塞，核对产物与测试再报告完成。会话 ID、目录和执行器要以实际查询结果为准；看不到会话时先检查观察错误，不据此清理资源。
 
-## 蜂群分工与沟通
+## 团队分工与沟通
 
-蜂群绑定现有 Roami Main。使用 `cc-swarm` skill 了解受管任务编排，使用 `dev-roles` 定义角色范围与验收。当前 CLI 不启动额外指挥，也不接受旧的 add/adopt/done/activate、卡片流转或广场监听命令。
+团队绑定现有 Roami Main。使用 `cc-swarm` skill 了解受管任务编排，使用 `dev-roles` 定义角色范围与验收。当前 CLI 不启动额外指挥，也不接受旧的 add/adopt/done/activate、卡片流转或广场监听命令。
 
 ```bash
 roami swarm new <名称> --key <持久请求键> --goal "目标与验收标准" [--main-conversation <对话ID>] [--dir <目录>]
