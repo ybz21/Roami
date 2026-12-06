@@ -279,6 +279,7 @@ export default {
   'agent.notification.taskQueueStarvation': 'A task has been waiting for a worker. Check its execution record for the blocker.',
   'agent.notification.scheduledWakeBlocked': 'The scheduled wakeup stopped retrying. Check the team coordinator.',
   'agent.notification.memberRetirementSuggested': 'Consider retiring team member {member}. Review them in the team roster.',
+  'agent.notification.contextCompactStalled': 'Context compaction repeatedly failed for team member {member}. Check the team conversation.',
   'agent.notification.scheduledWakeFailed': 'Scheduled wakeups failed twice. Check the session, model route and latest run.',
   'agent.notification.messages': 'Messages',
   'agent.notification.reminders': 'Reminders',

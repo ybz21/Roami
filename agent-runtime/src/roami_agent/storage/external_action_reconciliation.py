@@ -36,14 +36,19 @@ RETENTION_CANDIDATES = (
     "AND NOT EXISTS(SELECT 1 FROM tool_calls x WHERE x.id=r.tool_call_id "
     "OR x.idempotency_key=r.intent_id) "
     "AND NOT EXISTS(SELECT 1 FROM resource_actions a JOIN resources q ON q.id=a.resource_id "
-    "WHERE q.owner_id=r.owner_id AND a.idempotency_key IN "
-    "(r.intent_id,r.intent_id||':act',r.intent_id||':create',r.intent_id||':navigate',r.intent_id||':desktop')) "
+    "WHERE q.owner_id=r.owner_id AND (a.idempotency_key=r.intent_id "
+    "OR substr(a.idempotency_key,1,length(r.intent_id)+1)=r.intent_id||':')) "
     "AND NOT EXISTS(SELECT 1 FROM messages m WHERE m.id=r.result_message_id) "
+    "AND NOT EXISTS(SELECT 1 FROM action_intents i WHERE i.owner_id=r.owner_id "
+    "AND (i.id=r.intent_id OR i.business_key=r.intent_id OR i.created_turn_id=r.turn_id)) "
+    "AND NOT EXISTS(SELECT 1 FROM action_versions v JOIN action_intents i ON i.id=v.item_id "
+    "WHERE i.owner_id=r.owner_id AND (v.id=r.intent_id OR v.created_turn_id=r.turn_id "
+    "OR v.manifest_sha256=r.manifest_sha256)) "
     "AND NOT EXISTS(SELECT 1 FROM swarm_commands c WHERE c.owner_id=r.owner_id AND "
     "(c.command_key=r.intent_id OR EXISTS(SELECT 1 FROM "
     "json_tree(CASE WHEN json_valid(c.receipt_json) THEN c.receipt_json ELSE '{}' END) j "
-    "WHERE j.type='text' AND (j.value=r.id OR j.value=r.tool_call_id OR j.value=r.intent_id)))) "
-    "ORDER BY r.decided_ms LIMIT ?"
+    "WHERE j.type='text' AND j.value IN (r.id,r.tool_call_id,r.intent_id,r.evidence_key)))) "
+    "ORDER BY r.decided_ms,r.id LIMIT ?"
 )
 
 

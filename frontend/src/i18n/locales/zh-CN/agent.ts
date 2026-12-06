@@ -279,6 +279,7 @@ export default {
   'agent.notification.taskQueueStarvation': '任务长时间等待分配。请在执行记录中查看阻塞原因。',
   'agent.notification.scheduledWakeBlocked': '定时唤醒持续受阻，已停止重试。请检查团队主会话。',
   'agent.notification.memberRetirementSuggested': '建议退休团队成员 {member}。请在团队成员列表中查看。',
+  'agent.notification.contextCompactStalled': '团队成员 {member} 的上下文压缩连续失败。请查看团队会话。',
   'agent.notification.scheduledWakeFailed': '定时唤醒连续失败两次。请检查会话、模型路由和最近一次执行。',
   'agent.notification.messages': '消息',
   'agent.notification.reminders': '提醒',

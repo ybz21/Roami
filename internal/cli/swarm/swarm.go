@@ -59,7 +59,7 @@ func runCommand(ctx context.Context, rt runtime.Runtime, args []string, w io.Wri
 			command = "work"
 		case "add":
 			command = "member-add"
-		case "register", "lifecycle":
+		case "register", "lifecycle", "rollover":
 			command = "member-" + action
 		case "inspect":
 			command = "member-inspect"
@@ -84,7 +84,7 @@ func runCommand(ctx context.Context, rt runtime.Runtime, args []string, w io.Wri
 	case "wake":
 		valueFlags = "delegation key context"
 		switchFlags = "dry-run"
-	case "plan", "control", "migrate", "member-lifecycle":
+	case "plan", "control", "migrate", "member-lifecycle", "member-rollover":
 		valueFlags = "file"
 	case "member-register":
 		valueFlags = "file key revision executor duty"
@@ -149,7 +149,7 @@ func runCommand(ctx context.Context, rt runtime.Runtime, args []string, w io.Wri
 		if options.value("file") == "" {
 			min, max = 2, 2
 		}
-	case "work", "member-inspect":
+	case "work", "member-inspect", "member-rollover":
 		min, max = 2, 2
 	}
 	if err = options.arguments(min, max); err != nil {

@@ -1,7 +1,7 @@
 from importlib.resources import files
 from pathlib import Path
 
-SCHEMA_VERSION = 45
+SCHEMA_VERSION = 46
 UPGRADES = {
     2: "0002_artifact_metadata.sql",
     3: "0003_resource_controls.sql",
@@ -47,6 +47,7 @@ UPGRADES = {
     43: "0043_swarm_goal_pulse.sql",
     44: "0044_swarm_member_health.sql",
     45: "0045_tool_call_reconciliations.sql",
+    46: "0046_context_rollover.sql",
 }
 
 

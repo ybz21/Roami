@@ -52,11 +52,15 @@ var helpSpecs = map[string]helpSpec{
 	"plan":            {"更新团队计划", "SWARM_ID --file JSON|- [--json]", "roami swarm plan SWARM_ID --file plan.json", []string{`JSON 示例：{"commandKey":"plan-1","expectedRevision":1,"items":[{"member":"api","executor":"codex","title":"接口实现","goal":"实现接口","acceptance":"接口测试通过"}]}`, "计划使用 expectedRevision；结果需独立验收。"}},
 	"member add":      {"派发成员任务", "SWARM_ID NAME --executor EXECUTOR --goal TEXT --acceptance TEXT --key KEY --revision N [选项]", `roami swarm member add SWARM_ID api --executor codex --goal "实现接口" --acceptance "测试通过" --key api-1 --revision 1`, []string{"可选 --member-id ID、--title TEXT、--depends-on '成员@修订#产物ID'、--integration。", "登记后的成员必须传 --member-id，不按新名字创建替代成员。"}},
 	"member register": {"登记成员职责", "SWARM_ID NAME --executor EXECUTOR --duty TEXT --key KEY --revision N", `roami swarm member register SWARM_ID api --executor codex --duty "接口开发" --key api-role-1 --revision 1`, []string{"只登记职责，不派发任务、不创建运行实例；后续计划须传 memberId。"}},
-	"member inspect":  {"查看成员执行轮次", "SWARM_ID MEMBER_ID [--before N] [--limit N] [--json]", "roami swarm member inspect SWARM_ID MEMBER_ID --limit 20", nil},
-	"member ls":       {"列出成员", "SWARM_ID [--json]", "roami swarm member ls SWARM_ID --json", nil},
-	"member show":     {"查看成员工作项", "SWARM_ID MEMBER|WORK_ID [--json]", "roami swarm member show SWARM_ID api --json", nil},
-	"dependencies":    {"更新工作项依赖", "SWARM_ID MEMBER|WORK_ID --key KEY --revision N [--depends-on SPEC ... | --clear]", "roami swarm dependencies SWARM_ID check --depends-on 'api@2#ARTIFACT_ID' --key deps-2 --revision 3", []string{"修复依赖前先确认停止；批量依赖可用 --file JSON。"}},
-	"control":         {"批量控制团队", "SWARM_ID --file JSON|- [--json]", "roami swarm control SWARM_ID --file control.json", []string{`JSON 示例：{"commandKey":"pause-1","expectedRevision":2,"action":"pause"}`}},
+	"member rollover": {"给已停止的成员切换上下文", "SWARM_ID MEMBER_ID --file JSON|- [--json]", "roami swarm member rollover SWARM_ID MEMBER_ID --file rollover.json", []string{
+		`{"commandKey":"rollover-1","taskId":"TASK_ID","expectedGeneration":1,"expectedTaskRevision":1,"expectedRunId":"RUN_ID","expectedModel":"MODEL","preparedLaunchKey":"PREPARED_KEY"}`,
+		"先在相同目录准备同执行器、同模型的新会话。切换保留工作项与原任务，下轮由原任务继续。",
+	}},
+	"member inspect": {"查看成员执行轮次", "SWARM_ID MEMBER_ID [--before N] [--limit N] [--json]", "roami swarm member inspect SWARM_ID MEMBER_ID --limit 20", nil},
+	"member ls":      {"列出成员", "SWARM_ID [--json]", "roami swarm member ls SWARM_ID --json", nil},
+	"member show":    {"查看成员工作项", "SWARM_ID MEMBER|WORK_ID [--json]", "roami swarm member show SWARM_ID api --json", nil},
+	"dependencies":   {"更新工作项依赖", "SWARM_ID MEMBER|WORK_ID --key KEY --revision N [--depends-on SPEC ... | --clear]", "roami swarm dependencies SWARM_ID check --depends-on 'api@2#ARTIFACT_ID' --key deps-2 --revision 3", []string{"修复依赖前先确认停止；批量依赖可用 --file JSON。"}},
+	"control":        {"批量控制团队", "SWARM_ID --file JSON|- [--json]", "roami swarm control SWARM_ID --file control.json", []string{`JSON 示例：{"commandKey":"pause-1","expectedRevision":2,"action":"pause"}`}},
 }
 
 func showHelp(w io.Writer, topics []string) error {
@@ -81,7 +85,7 @@ func showHelp(w io.Writer, topics []string) error {
 		p.Examples = []clihelp.Entry{{Name: spec.example}}
 		p.Notes = spec.notes
 		p.Sections = []clihelp.Section{{Title: "通用选项", Entries: []clihelp.Entry{{Name: "--json", Description: "输出 JSON"}}}}
-		if slices.Contains([]string{"plan", "control", "member add", "member register", "member lifecycle", "dependencies", "say", "post"}, name) {
+		if slices.Contains([]string{"plan", "control", "member add", "member register", "member lifecycle", "member rollover", "dependencies", "say", "post"}, name) {
 			p.Sections[0].Entries = append(p.Sections[0].Entries, clihelp.Entry{Name: "--file JSON|-", Description: "读取完整请求；- 表示标准输入，不与业务选项混用"})
 		}
 		p.More = "roami swarm --help"

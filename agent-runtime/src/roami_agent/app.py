@@ -14,8 +14,8 @@ from pathlib import Path
 import uvicorn
 
 from roami_agent.context.chat_images import ChatImages
+from roami_agent.context.checkpoint_compaction import CheckpointedContext
 from roami_agent.context.maintenance import ContextMaintenance
-from roami_agent.context.projection import Context
 from roami_agent.context.prompt_builder import PromptBuilder
 from roami_agent.context.token_estimate import request_context
 from roami_agent.context.vision_inputs import VisionInputs
@@ -210,7 +210,7 @@ class Runtime:
             self.notification_policy,
             timeout=self.settings.proactive_timeout_seconds,
         )
-        self.context = Context(
+        self.context = CheckpointedContext(
             database,
             model,
             keep_recent_tokens=self.settings.keep_recent_tokens,

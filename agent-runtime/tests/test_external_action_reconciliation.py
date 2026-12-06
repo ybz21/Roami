@@ -430,7 +430,7 @@ async def test_unavailable_archived_payload_keeps_the_action_unresolved(store):
     assert (await ledger(store))["call"]["outcome"] == "needs_human"
 
 
-async def test_v44_to_v45_preserves_and_reconciles_legacy_inflight_write(tmp_path, monkeypatch):
+async def test_v44_upgrade_preserves_and_reconciles_legacy_inflight_write(tmp_path, monkeypatch):
     path = tmp_path / "runtime.db"
     with monkeypatch.context() as old:
         old.setattr(migrations, "SCHEMA_VERSION", 44)
@@ -476,8 +476,11 @@ async def test_v44_to_v45_preserves_and_reconciles_legacy_inflight_write(tmp_pat
             await after.call(
                 lambda db: db.execute("SELECT MAX(version) FROM schema_meta").fetchone()[0]
             )
-            == 45
+            == migrations.SCHEMA_VERSION
         )
+        assert await after.call(
+            lambda db: row(db, "SELECT version FROM schema_meta WHERE version=45")
+        ) == {"version": 45}
         assert await after.call(lambda db: db.execute("PRAGMA foreign_key_check").fetchall()) == []
     finally:
         await after.close()

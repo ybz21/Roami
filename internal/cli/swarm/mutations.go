@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -15,7 +16,7 @@ import (
 
 func isMutation(command string) bool {
 	switch command {
-	case "migrate", "plan", "control", "member-add", "member-register", "member-lifecycle", "dependencies", "say", "post", "pause", "resume", "stop", "archive":
+	case "migrate", "plan", "control", "member-rollover", "member-add", "member-register", "member-lifecycle", "dependencies", "say", "post", "pause", "resume", "stop", "archive":
 		return true
 	}
 	return false
@@ -73,7 +74,7 @@ func requestIdentity(command string, body map[string]any) error {
 	if !ok || strings.TrimSpace(key) == "" {
 		return fmt.Errorf("commandKey is required")
 	}
-	if command == "say" || command == "post" {
+	if command == "say" || command == "post" || command == "member-rollover" {
 		return nil
 	}
 	revision, ok := body["expectedRevision"].(float64)
@@ -111,6 +112,27 @@ func mutateSwarm(ctx context.Context, rt runtime.Runtime, command, path string, 
 	// This marker only restricts shell callers; it never grants an Agent identity.
 	if command == "say" && os.Getenv("ROAMI_AGENT_CALLER_ROLE") != "" {
 		return fmt.Errorf("AGENT_MESSAGE_IDENTITY_REQUIRED: use the registered roami swarm post --input JSON operation directly, without cd or shell wrappers; public swarm say is for human messages")
+	}
+	if command == "member-rollover" {
+		if err := o.arguments(2, 2); err != nil {
+			return err
+		}
+		file, err := o.required("file")
+		if err != nil {
+			return fmt.Errorf("member rollover requires --file JSON|-")
+		}
+		body, err := readRequest(file, input)
+		if err != nil {
+			return err
+		}
+		if err = requestIdentity(command, body); err != nil {
+			return err
+		}
+		raw, err := requestHuman(ctx, path+"/members/"+url.PathEscape(o.args[1])+"/context-rollover", body)
+		if err != nil {
+			return err
+		}
+		return renderReceipt(w, raw, jsonOutput)
 	}
 	var body map[string]any
 	var err error

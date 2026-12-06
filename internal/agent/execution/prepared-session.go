@@ -24,7 +24,7 @@ type PreparedSession struct {
 	RouteRefusal     *PreparedRefusal `json:"routeRefusal,omitempty"`
 	ContextRejection *PreparedRefusal `json:"contextRejection,omitempty"`
 	RecoveredFrom    string           `json:"recoveredFrom,omitempty"`
-	completedKey     string
+	CompletedKey     string           `json:"completedLaunchKey,omitempty"`
 }
 
 type PreparedRefusal struct {
@@ -65,7 +65,7 @@ func preparedSelection(key string, spec Spec, receipt Receipt, state record.Life
 	if state.ClassifierModel != spec.ClassifierModel || receipt.ClassifierModel != spec.ClassifierModel {
 		return PreparedSession{}, fmt.Errorf("SESSION_PREPARATION_UNCONFIRMED")
 	}
-	selected := PreparedSession{LaunchKey: key, SessionID: receipt.Session, Executor: spec.Executor, ConfiguredModel: state.ConfiguredModel(), ClassifierModel: state.ClassifierModel, Binding: state.Binding, Workspace: *receipt.Workspace, Ready: true, RecoveredFrom: receipt.RecoveredFrom, completedKey: settledKey}
+	selected := PreparedSession{LaunchKey: key, SessionID: receipt.Session, Executor: spec.Executor, ConfiguredModel: state.ConfiguredModel(), ClassifierModel: state.ClassifierModel, Binding: state.Binding, Workspace: *receipt.Workspace, Ready: true, RecoveredFrom: receipt.RecoveredFrom, CompletedKey: settledKey}
 	if spec.Executor == "claude" && settledKey != key && settledKey != "" && later[0].Spec.Persistent &&
 		later[0].Spec.PreparedFrom == key {
 		r := later[0].Result

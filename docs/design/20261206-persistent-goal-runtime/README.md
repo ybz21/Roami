@@ -51,3 +51,10 @@
 - CDP 交互断言（`render-check.json`）：批准 / 驳回（必填原因）/ 暂停恢复 / 熔断入口 / 恢复失败重试 / 聚合优先级（降级+待批并存、恢复后仍有待批）/ 退休恢复 / 手机两端同源，六视口组合零横向溢出。
 - **零业务耦合口径**：原型的成员名与动作名全部为通用名称（`main/writer/reviewer/operator/analyst`、`external_action.commit`），不含渠道或宣传业务；`OKR` / 「蜂群」字样只出现在 L2 职责边界与 CI 红线说明中，L1 数据、接口与原型均无业务符号。
 - 相对链接、HTML 语法、零 emoji、零业务耦合检查与 `arch-boundary-audit.py`、`check.sh quick` 结果见提交说明。
+
+### R6b 实施与验证
+
+- 压缩前为成员保存来源区间。连续两次失败后，宿主从同一版本的来源构造有界摘录，并通过消息页和通知发件箱提醒。摘录仅作历史参考。
+- 使用 `roami swarm member rollover SWARM_ID MEMBER_ID --file rollover.json` 切换暂停执行后的成员会话。命令帮助列出原任务修订、原执行轮次、成员代次和新会话准备键。CLI 原生执行器使用已绑定的转录尾部。其他支持持久会话的执行器只交接已确认停止的执行摘要。
+- 热账本保留 30 天，每类每次最多归档 128 行。冷归档保存原键与原行。需要人工对账、待审或仍被引用的证据保留在热账本。
+- 故障注入见 `agent-runtime/tests/test_context_rollover.py` 和 `agent-runtime/tests/test_swarm_context_rollover.py`。本地命令日志与桌面、安卓通知截图保存在 `/tmp/roami-r6b-1335/`。
