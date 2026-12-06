@@ -178,6 +178,7 @@ def visible_source(db, owner, message_id):
 
 def round_page(db, team, member_id, before=None, limit=20, *, include_private_requests=True):
     from roami_agent.storage.swarm_evidence import evidence
+    from roami_agent.storage.swarm_private_rounds import PRIVATE_VERIFICATION
     from roami_agent.storage.swarm_scopes import task_in_team
     from roami_agent.storage.swarm_state_machine import receipt_for_run
 
@@ -232,7 +233,7 @@ def round_page(db, team, member_id, before=None, limit=20, *, include_private_re
         final = (
             row(
                 db,
-                "SELECT kind,payload_json FROM events WHERE task_id=? AND conversation_id=? "
+                "SELECT kind,event_key,payload_json FROM events WHERE task_id=? AND conversation_id=? "
                 "AND json_extract(payload_json,'$.runId')=? "
                 "AND kind IN ('task.succeeded','task.waiting_user','task.failed','task.cancelled','task.interrupted') ORDER BY id DESC LIMIT 1",
                 (entry["task_id"], team["conversation_id"], attempts[0]["runId"]),
@@ -246,6 +247,24 @@ def round_page(db, team, member_id, before=None, limit=20, *, include_private_re
             result = json.loads(final["payload_json"])
             if result.get("taskRevision") == entry["revision"]:
                 verification = (result.get("result") or {}).get("verification")
+                if not verification:
+                    private = row(
+                        db,
+                        "SELECT json_extract(payload_json,'$.verification') AS verification "
+                        "FROM events WHERE task_id=? AND conversation_id=? AND kind=? "
+                        "AND json_extract(payload_json,'$.runId')=? "
+                        "AND json_extract(payload_json,'$.taskRevision')=? AND event_key=?",
+                        (
+                            entry["task_id"],
+                            team["conversation_id"],
+                            PRIVATE_VERIFICATION,
+                            attempts[0]["runId"],
+                            entry["revision"],
+                            final["event_key"] + ":verification",
+                        ),
+                    )
+                    if private and private["verification"]:
+                        verification = json.loads(private["verification"])
                 if (
                     isinstance(verification, dict)
                     and verification.get("kind") == "declared_deliverables"

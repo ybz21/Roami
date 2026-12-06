@@ -4,6 +4,7 @@ import json
 from collections import Counter
 
 from roami_agent.storage.database import row, rows
+from roami_agent.storage.swarm_private_rounds import private_round
 from roami_agent.storage.task_continuation import unresolved_repeated_requests
 from roami_agent.storage.task_request import task_user_request
 
@@ -76,12 +77,21 @@ def model_task_projection(db, owner, tasks):
             result.append({"id": task["id"], "state": task["state"], "contextExcluded": True})
         else:
             task = dict(task)
+            if private_round(db, task["id"], task.get("revision")):
+                task["privateResult"] = True
+                if attempt := task.get("latestAttempt"):
+                    task["latestAttempt"] = {
+                        key: attempt[key]
+                        for key in ("runId", "state", "outcomeKnown", "stopConfirmed")
+                        if key in attempt
+                    }
+                task.pop("executorResult", None)
+                task.pop("executorToolDiagnostic", None)
+                task.pop("reviewEvidence", None)
             if task.get("intent_json"):
                 intent = json.loads(task["intent_json"])
-                if intent.pop("hasPrivateSteering", False):
-                    intent["goal"] = intent["initialIntent"]["goal"]
-                    intent.pop("continuation", None)
-                    task["intent_json"] = json.dumps(intent, ensure_ascii=False)
+                if task.get("privateResult"):
+                    task["intent_json"] = json.dumps({"executor": intent["executor"]})
                 elif intent.get("target", {}).get("resourceOnly") is True:
                     continuation = intent.get("continuation", {})
                     if "summary" in continuation:

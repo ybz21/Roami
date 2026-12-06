@@ -49,6 +49,7 @@ class SwarmPlans:
         check_reserved_provider=None,
         coordinator_sessions=None,
         scope_roster=None,
+        artifacts=None,
     ):
         self.db, self.tasks, self.conversations, self.wakeup = (
             database,
@@ -63,6 +64,7 @@ class SwarmPlans:
         self.check_reserved_provider = check_reserved_provider
         self.coordinator_sessions = coordinator_sessions
         self.scope_roster = scope_roster
+        self.artifacts = artifacts
         self.chat = None
         self.locks = WeakValueDictionary()
 
@@ -443,7 +445,11 @@ class SwarmPlans:
                 ),
             }
 
-        return await self.db.call(read, write=True)
+        result = await self.db.call(read, write=True)
+        from roami_agent.storage.swarm_evidence import verify_round_receipts
+
+        await verify_round_receipts(self.db, self.artifacts, owner, result["rounds"]["items"])
+        return result
 
     async def member_messages(self, owner, sid, member_id, *, before=None, limit=50):
         from roami_agent.storage.swarm_member_messages import message_page
@@ -995,6 +1001,11 @@ class SwarmPlans:
         ]
         if any(entry is None for entry in evidence):
             return None
+        from roami_agent.storage.swarm_private_rounds import private_round
+
+        for entry in evidence:
+            if private_round(db, entry["task_id"], entry["revision"]):
+                entry.pop("summary", None)
         member = row(
             db,
             "SELECT m.id,m.duty,m.intake_paused,m.retired_ms FROM swarm_members m JOIN swarm_member_work b ON b.member_id=m.id "

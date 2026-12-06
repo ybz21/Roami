@@ -522,8 +522,6 @@ class TaskRevisions:
                     continue
                 intent = json.loads(task["intent_json"])
                 intent.setdefault("initialIntent", dict(intent))
-                if payload.get("privateMemberId"):
-                    intent["hasPrivateSteering"] = True
                 if payload.get("coordinationAuthorization"):
                     intent["coordinationAuthorization"] = payload["coordinationAuthorization"]
                 else:

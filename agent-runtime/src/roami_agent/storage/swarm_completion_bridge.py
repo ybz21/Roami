@@ -9,6 +9,7 @@ from roami_agent.protocol.serialization import encoded
 from roami_agent.storage.control_retry import defer_control
 from roami_agent.storage.database import row, rows
 from roami_agent.storage.swarm_delegations import current_delegation
+from roami_agent.storage.swarm_private_rounds import private_round
 from roami_agent.storage.swarm_state_machine import (
     receipt_for_run,
     reconcile_result_deliveries,
@@ -104,7 +105,7 @@ def _original_authority(db, task, authorization):
 
 def route(db, task, run, completion, completion_key, *, emit_event):
     receipt = completion.get("executionReceipt")
-    if not receipt:
+    if not receipt or private_round(db, task["id"], run["task_revision"]):
         return False
     existing = row(db, "SELECT * FROM jobs WHERE dedupe_key=?", (completion_key,))
     if existing and existing["kind"] != KIND:
@@ -179,7 +180,7 @@ def advance(db, job_id):
         "SELECT * FROM task_attempts WHERE id=? AND task_id=?",
         (receipt["runId"], receipt["taskId"]),
     )
-    if not task or not run:
+    if not task or not run or private_round(db, task["id"], run["task_revision"]):
         return _finish(db, job, payload, skipped="task_unavailable")
     delegation = _delegation(db, task, run)
     if (

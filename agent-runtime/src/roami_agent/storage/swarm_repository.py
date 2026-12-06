@@ -8,6 +8,7 @@ from roami_agent.protocol.identity import identity, now_ms
 from roami_agent.protocol.serialization import encoded
 from roami_agent.storage.database import event, row, rows
 from roami_agent.storage.native_interaction import native_interaction_code
+from roami_agent.storage.swarm_private_rounds import private_completion, private_round
 from roami_agent.storage.swarm_scopes import legacy_receipt_in_scope, project_scope, require_scope
 from roami_agent.storage.transcript_repository import owned
 
@@ -307,11 +308,14 @@ def snapshot(db, owner, swarm_id, *, work_pause_view):
         )
         item["state"], task = work_state(db, item)
         item["revision"] = task["revision"] if task else None
+        private = bool(task and private_round(db, task["id"], task["revision"]))
         item["attempt"] = (
             row(
                 db,
-                "SELECT id AS runId,state,session_id AS sessionId,finished_ms AS finishedMs,substr(json_extract(result_json,'$.summary'),1,800) AS summary FROM task_attempts WHERE task_id=? AND task_revision=? ORDER BY attempt_no DESC LIMIT 1",
-                (task["id"], task["revision"]),
+                "SELECT id AS runId,state,session_id AS sessionId,finished_ms AS finishedMs,"
+                "CASE WHEN NOT ? THEN substr(json_extract(result_json,'$.summary'),1,800) END AS summary "
+                "FROM task_attempts WHERE task_id=? AND task_revision=? ORDER BY attempt_no DESC LIMIT 1",
+                (private, task["id"], task["revision"]),
             )
             if task
             else None
@@ -337,11 +341,11 @@ def snapshot(db, owner, swarm_id, *, work_pause_view):
                 "AND kind IN ('task.succeeded','task.waiting_user','task.failed','task.interrupted') ORDER BY id DESC LIMIT 1",
                 (task["id"], attempt["id"]),
             )
-            if task and attempt
+            if task and attempt and not private
             else None
         )
         item["evidence"] = {
-            "artifacts": evidence(db, task, attempt) if task and attempt else [],
+            "artifacts": evidence(db, task, attempt) if task and attempt and not private else [],
             "verification": json.loads(accepted["verification"])
             if accepted and accepted["verification"]
             else None,
@@ -395,9 +399,21 @@ def snapshot(db, owner, swarm_id, *, work_pause_view):
     posts = post_rows(db, value["conversation_id"], swarm_id, limit=100)
     main_messages = rows(
         db,
-        "SELECT id,role,substr(json_extract(native_content(content_json),'$.text'),1,16000) AS text,created_ms AS createdMs FROM messages WHERE turn_id IN (SELECT turn_id FROM swarm_posts WHERE swarm_id=? AND turn_id IS NOT NULL AND private_member_id IS NULL UNION SELECT j.aggregate_id FROM jobs j WHERE j.kind='turn.run' AND json_extract(j.payload_json,'$.completion.taskId') IN (SELECT task_id FROM swarm_work_items WHERE swarm_id=?)) AND role='assistant' AND deleted_ms IS NULL ORDER BY created_ms DESC LIMIT 50",
+        "SELECT m.id,m.role,substr(json_extract(native_content(m.content_json),'$.text'),1,16000) AS text,"
+        "m.created_ms AS createdMs,(SELECT json_extract(j.payload_json,'$.completion') FROM jobs j "
+        "WHERE j.aggregate_id=m.turn_id AND j.kind='turn.run' AND json_type(j.payload_json,'$.completion')='object' "
+        "ORDER BY j.rowid LIMIT 1) AS completion FROM messages m "
+        "WHERE m.turn_id IN (SELECT turn_id FROM swarm_posts WHERE swarm_id=? AND turn_id IS NOT NULL "
+        "AND private_member_id IS NULL UNION SELECT j.aggregate_id FROM jobs j WHERE j.kind='turn.run' "
+        "AND json_extract(j.payload_json,'$.completion.taskId') IN (SELECT task_id FROM swarm_work_items WHERE swarm_id=?)) "
+        "AND m.role='assistant' AND m.deleted_ms IS NULL ORDER BY m.created_ms DESC LIMIT 50",
         (swarm_id, swarm_id),
     )[::-1]
+    main_messages = [
+        message
+        for message in main_messages
+        if not private_completion(db, json.loads(message.pop("completion") or "null"))
+    ]
     main_turn = row(
         db,
         "SELECT id,state FROM turns WHERE conversation_id=? "

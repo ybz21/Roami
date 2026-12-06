@@ -532,6 +532,8 @@ def register_main_tools(
                     continue
                 intent = json.loads(item["intent_json"])
                 item["executor"] = intent["executor"]
+                if item.get("privateResult"):
+                    continue
                 attempt = item.get("latestAttempt") or {}
                 if args.get("taskId") and item["state"] == "waiting_user" and attempt.get("runId"):
                     review = current_review_evidence(db, item, attempt["runId"])

@@ -8,6 +8,7 @@ from roami_agent.protocol.activity_preview import payload
 from roami_agent.protocol.delivery_receipts import delivery_output
 from roami_agent.protocol.errors import DomainError
 from roami_agent.storage.database import row
+from roami_agent.storage.swarm_private_rounds import private_round
 from roami_agent.storage.transcript_repository import history, owned
 
 
@@ -52,9 +53,13 @@ def activity_payload(db, owner, cid, aid, branch_id=None, *, task_id=None):
                 output = content
         output = delivery_output(call["tool_name"], call["state"], output)
     elif kind == "task":
-        task = row(db, "SELECT intent_json FROM tasks WHERE id=? AND owner_id=?", (ident, owner))
+        task = row(
+            db, "SELECT intent_json,revision FROM tasks WHERE id=? AND owner_id=?", (ident, owner)
+        )
         if not task:
             raise DomainError("ACTIVITY_DETAILS_UNAVAILABLE", 404)
+        if task_id is None and private_round(db, ident, task["revision"]):
+            return {"id": aid, "state": activity["state"]}
         arguments = json.loads(task["intent_json"])
         attempt = row(
             db,

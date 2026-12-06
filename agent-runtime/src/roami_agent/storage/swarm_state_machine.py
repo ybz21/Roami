@@ -7,6 +7,7 @@ from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import now_ms
 from roami_agent.protocol.serialization import encoded
 from roami_agent.storage.database import event, row, rows
+from roami_agent.storage.swarm_private_rounds import private_round
 from roami_agent.storage.task_request import task_user_request
 
 KIND = "task.execution_result_recorded"
@@ -212,7 +213,7 @@ def pending(db, delegation, *, limit, reconcile=False):
     for task in candidates:
         if len(result) >= limit:
             break
-        if not source_available(db, task):
+        if private_round(db, task["id"], task["revision"]) or not source_available(db, task):
             continue
         receipt = receipt_for_run(db, task["id"], task["run_id"], reconcile=reconcile)
         if not receipt or row(
@@ -325,6 +326,8 @@ def _delivery_result(db, delivery, *, strict_source):
     if not receipt:
         return None
     revision = receipt.get("taskRevision")
+    if private_round(db, actual["id"], revision):
+        return None
     member = row(
         db,
         "SELECT m.id FROM swarm_members m WHERE m.swarm_id=? AND m.id IN (SELECT value FROM json_each(?)) "
