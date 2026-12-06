@@ -79,10 +79,13 @@ def route_retry_after(headers):
     return None
 
 
+def gateway_socket(socket=None):
+    return socket or os.environ.get("ROAMI_MODEL_GATEWAY_SOCKET")
+
+
 def local_gateway_client(role, timeout, *, socket=None, route_id=None):
-    socket = socket or os.environ.get("ROAMI_MODEL_GATEWAY_SOCKET")
     return httpx.AsyncClient(
-        transport=LocalGatewayTransport(socket, role, route_id),
+        transport=LocalGatewayTransport(gateway_socket(socket), role, route_id),
         timeout=httpx.Timeout(timeout or None, connect=10),
         follow_redirects=False,
     )

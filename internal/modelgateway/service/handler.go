@@ -25,20 +25,21 @@ import (
 )
 
 type Handler struct {
-	routing        routing.Selector
-	Monitor        *monitor.Store
-	Plugins        *modelplugins.Manager
-	Catalog        *CatalogStore
-	network        networkSettings
-	state          *gatewayState
-	Client         *http.Client
-	uncheckedTLS   *http.Client
-	wait           sync.WaitGroup
-	mu             sync.Mutex
-	closing        bool
-	upgrade        upgradeAdmission
-	activeForwards int
-	admissionQueue []*admissionWaiter
+	routing               routing.Selector
+	Monitor               *monitor.Store
+	Plugins               *modelplugins.Manager
+	Catalog               *CatalogStore
+	network               networkSettings
+	state                 *gatewayState
+	Client                *http.Client
+	uncheckedTLS          *http.Client
+	wait                  sync.WaitGroup
+	mu                    sync.Mutex
+	closing               bool
+	upgrade               upgradeAdmission
+	activeForwards        int
+	admissionQueue        []*admissionWaiter
+	routePreflightSuccess map[[32]byte]time.Time
 }
 
 func NewHandler(ledger *gatewayState) *Handler {
@@ -64,6 +65,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.wait.Add(1)
 	h.mu.Unlock()
 	defer h.wait.Done()
+	if r.URL.Path == routePreflightPath {
+		h.routePreflight(w, r)
+		return
+	}
 	if r.URL.Path == httpapi.UpgradePath {
 		h.upgradeManagement(w, r)
 		return

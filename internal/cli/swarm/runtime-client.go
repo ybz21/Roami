@@ -125,11 +125,16 @@ func (c *runtimeClient) requestMember(ctx context.Context, team, route string, b
 }
 
 func requestHuman(ctx context.Context, path string, body any) (json.RawMessage, error) {
+	return requestHumanWithTimeout(ctx, path, body, 30*time.Second)
+}
+
+func requestHumanWithTimeout(ctx context.Context, path string, body any, timeout time.Duration) (json.RawMessage, error) {
 	web, err := webclient.ConnectFresh("")
 	if err != nil {
 		return nil, err
 	}
 	defer web.Client.CloseIdleConnections()
+	web.Client.Timeout = timeout
 	endpoint := web.Origin + "/api/agent" + strings.TrimPrefix(path, "/v1")
 	raw, err := readResponse(openRequest(ctx, web.Client, "POST", endpoint, body, false, ""))
 	if rejected, ok := err.(*runtimeError); ok && rejected.status == http.StatusUnauthorized {

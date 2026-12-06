@@ -37,7 +37,7 @@ def directory_key(task):
     return node, os.path.realpath(directory) if node == "local" else os.path.normpath(directory)
 
 
-def workspace_reservations(running, active):
+def workspace_activity(running, active):
     current = {}
     for item in running:
         key = directory_key(item)
@@ -70,7 +70,7 @@ def workspace_reservations(running, active):
 
 
 def occupied_directories(running, active):
-    occupied = {key for key, _ in workspace_reservations(running, active)}
+    occupied = {key for key, _ in workspace_activity(running, active)}
     preparing = None in occupied
     occupied.discard(None)
     return occupied, preparing

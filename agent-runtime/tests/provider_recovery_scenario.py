@@ -222,6 +222,9 @@ async def main():
 async def restore_scheduled_team(database, executor, root):
     runtime = Runtime(database, ConversationModel(), executor=executor)
     runtime.settings.workers = 0
+    # This part of the fixture exercises legacy in-turn recovery at its original entry point.
+    runtime.scheduler.preflight = None
+    runtime.goal_reconciler.preflight = None
     runtime.memory_jobs.model = SimpleNamespace(model="")
     runtime.memory_jobs.fallback_models = tuple
     owner = "team-owner"
@@ -508,6 +511,38 @@ async def restore_scheduled_team(database, executor, root):
             },
         )
         await kill(member_proof["sessionId"])
+
+        async def probe_fixture(route):
+            assert route["model"] == "fixture-model"
+            return [
+                {"layer": "configuration", "status": "ok"},
+                {"layer": "cache", "status": "miss"},
+                {"layer": "admission", "status": "ok"},
+            ]
+
+        runtime.preflight.route_check = probe_fixture
+        observation = await executor.command("recovery-status", "--key", "member-original")
+        assert observation["state"] == "missing", observation
+        writer = (
+            root
+            / "agents"
+            / "workspace-leases"
+            / hashlib.sha256(str(member_dir).encode()).hexdigest()
+            / "writer.json"
+        )
+        previous = writer.read_bytes()
+        writer.write_text('{"key":"unverified-writer"}')
+        blocked = await runtime.preflight.recover(owner, team["id"])
+        assert (
+            blocked["status"] == "blocked"
+            and blocked["steps"][-1]["code"] == "WORKSPACE_OUTCOME_UNKNOWN"
+        ), blocked
+        assert writer.read_text() == '{"key":"unverified-writer"}'
+        writer.write_bytes(previous)
+        healed = await runtime.preflight.recover(owner, team["id"])
+        assert healed["status"] == "ok", healed
+        assert healed["fenceToken"] == blocked["fenceToken"]
+        assert any(step["step"] == "recovery_claim" for step in healed["steps"])
         runtime.settings.workers = 1
         runtime.wakeup.set()
 

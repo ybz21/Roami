@@ -82,6 +82,9 @@ class SwarmSocketAuth:
         if request.method != "POST" or self.is_host(request):
             return
         parts = request.url.path.split("/")
+        if len(parts) == 6 and parts[1:3] == ["v1", "swarms"] and parts[4:] == ["recovery", "run"]:
+            self.require_host(request)
+            return
         if len(parts) != 5 or parts[1] != "v1":
             return
         resource, identifier, action = parts[2:]

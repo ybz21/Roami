@@ -12,6 +12,7 @@ from roami_agent.coordinator.native_workspace_queue import native_turn_binding, 
 from roami_agent.dispatch.scheduler import Scheduler
 from roami_agent.dispatch.workspace_queue import directory_key
 from roami_agent.protocol.identity import now_ms
+from roami_agent.storage.migrations import schema_file
 
 
 class QueueDatabase:
@@ -36,6 +37,7 @@ class QueueDatabase:
             "CREATE TABLE swarm_work_items(id,task_id,execution_generation,executor,model);"
             "CREATE TABLE swarm_member_provider_generations(member_id,generation,executor,model,binding_json);"
         )
+        self.connection.executescript(schema_file("0047_preflight_gate_and_reservations.sql"))
 
     def main(self, name, directory, *, state="queued", native=True, trigger="user", deferred=False):
         cid, branch = name + "-conversation", name + "-branch"
@@ -114,7 +116,7 @@ class Admission:
             native_turn_binding=native_turn_binding,
             running_native_turns=running_native_mains,
         )
-        self.scheduler._job = self.run
+        self.scheduler._execute_job = self.run
 
     async def run(self, job):
         self.started.append(job["id"])
@@ -122,7 +124,8 @@ class Admission:
 
     async def scan(self):
         await self.scheduler._scan()
-        await asyncio.sleep(0)
+        for _ in range(4):
+            await asyncio.sleep(0)
 
     async def close(self):
         handles = [item["handle"] for item in self.active.values()]

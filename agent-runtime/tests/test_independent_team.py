@@ -86,6 +86,15 @@ async def test_independent_team_keeps_its_delegation_and_native_models_after_res
     native_launches = []
 
     async def command(sub, *args, **kwargs):
+        if sub == "recovery-status":
+            return {
+                "state": "ready",
+                "sessionId": prepared["sessionId"],
+                "providerId": "provider-main",
+                "executor": "claude",
+                "configuredModel": prepared["configuredModel"],
+                "allowMetered": False,
+            }
         if sub == "prepared":
             return copy.deepcopy(prepared)
         if sub == "select-model":
@@ -182,6 +191,16 @@ async def test_independent_team_keeps_its_delegation_and_native_models_after_res
     reopened = Database(store.path, store.data_root, managed=False)
     await reopened.open()
     second = Runtime(reopened, ConversationModel(), executor=SimpleNamespace(command=command))
+
+    async def probe_fixture(route):
+        assert route["model"] == "saved-main-model" and route["freeOnly"]
+        return [
+            {"layer": "configuration", "status": "ok"},
+            {"layer": "cache", "status": "miss"},
+            {"layer": "admission", "status": "ok"},
+        ]
+
+    second.preflight.route_check = probe_fixture
     try:
         async with client(second) as api:
             assert (await api.get(path)).json()["data"] == persisted

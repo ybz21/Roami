@@ -2,6 +2,7 @@
 
 import json
 
+from roami_agent.dispatch.preflight_gate import EVIDENCE_PENDING, RETRYABLE
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import now_ms
 from roami_agent.replies.notifications import Notifications
@@ -12,35 +13,12 @@ from roami_agent.storage.runtime_retention import archived_record
 from roami_agent.storage.swarm_coordination import enqueue
 from roami_agent.storage.swarm_work_pause import active_pause
 from roami_agent.storage.transcript_repository import pending_question
+from roami_agent.storage.workspace_reservations import WAIT_REASON
 
 SCAN_INTERVAL_SECONDS = 1
 
 
-def _degraded_member(db, delegation):
-    return (
-        row(
-            db,
-            "SELECT 1 FROM swarm_members m JOIN swarm_work_items w ON w.id=m.current_work_id "
-            "JOIN tasks t ON t.id=w.task_id WHERE m.swarm_id=? AND m.retired_ms IS NULL "
-            "AND m.id IN (SELECT value FROM json_each(?)) AND t.origin_conversation_id=? "
-            "AND (t.state IN ('failed','interrupted') OR EXISTS(SELECT 1 FROM jobs j "
-            "JOIN events e ON e.event_key='swarm.recovery.overdue:queue:'||j.id "
-            "WHERE t.state='queued' AND j.aggregate_id=t.id AND j.kind='task.run' AND j.state='queued') "
-            "OR EXISTS(SELECT 1 FROM task_attempts a "
-            "WHERE a.id=(SELECT latest.id FROM task_attempts latest WHERE latest.task_id=t.id "
-            "AND latest.task_revision=t.revision ORDER BY latest.attempt_no DESC LIMIT 1) "
-            "AND a.state='unknown')) LIMIT 1",
-            (
-                delegation["swarm_id"],
-                delegation["member_ids_json"],
-                delegation["mainConversationId"],
-            ),
-        )
-        is not None
-    )
-
-
-def advance(db, job_id):
+def advance(db, job_id, *, preflight=None):
     job = row(db, "SELECT * FROM jobs WHERE id=? AND kind=?", (job_id, pulse.KIND))
     if not job:
         archived = archived_record(db, "jobs", job_id)
@@ -90,12 +68,23 @@ def advance(db, job_id):
 
     paused = bool(team["paused"] or active_pause(db, team["id"]))
     waiting = pending_question(db, team["active_branch_id"])
-    degraded = _degraded_member(db, delegation)
+    degraded = pulse.degraded_member(db, delegation)
     signals = {"paused": paused, "waiting": waiting, "degraded": degraded}
     if batch:
         return finish("advanced", batch=batch, **signals)
+    code, fence = preflight or (None, None)
     if paused or goal["breaker_opened_ms"] is not None:
-        return finish("observed", **signals)
+        return finish("observed", **signals, **({"reason": code} if code else {}))
+    if code == WAIT_REASON:
+        return finish("observed", reason=code, preflight=(fence, False), **signals)
+    if code:
+        severe = code != EVIDENCE_PENDING and code not in RETRYABLE
+        return finish(
+            "handoff" if code == EVIDENCE_PENDING else "blocked",
+            reason=code,
+            preflight=(fence, severe),
+            **(signals | {"degraded": True, "waiting": waiting or code == EVIDENCE_PENDING}),
+        )
 
     db.execute("SAVEPOINT pulse_admission")
     try:
@@ -113,13 +102,49 @@ def advance(db, job_id):
 
 
 class GoalReconciler:
-    def __init__(self, database, wakeup):
-        self.db, self.wakeup = database, wakeup
+    def __init__(self, database, wakeup, preflight=None):
+        self.db, self.wakeup, self.preflight = database, wakeup, preflight
 
     async def tick(self):
         if await self.db.call(lambda db: pulse.queue_due(db, now_ms()), write=True):
             self.wakeup.set()
 
     async def run(self, job):
-        await self.db.call(lambda db: advance(db, job["id"]), write=True)
+        def select(db):
+            occurrence = pulse.occurrence_for_job(job)
+            goal = row(db, "SELECT * FROM swarm_goal_pulse WHERE id=?", (occurrence.goal_id,))
+            if (
+                not goal
+                or goal["next_due_ms"] is None
+                or goal["config_epoch"] != occurrence.config_epoch
+                or goal["last_consumed_window"] >= occurrence.occurrence_window
+                or pulse.admission(db, occurrence)
+            ):
+                return None
+            team = row(db, "SELECT * FROM swarm_groups WHERE id=?", (goal["swarm_id"],))
+            try:
+                pulse.authorize(
+                    db, team["owner_id"], team["id"], goal["delegation_id"], allow_paused=True
+                )
+            except DomainError as exc:
+                if exc.status >= 500:
+                    raise
+                return None
+            return team, bool(
+                team["paused"]
+                or active_pause(db, team["id"])
+                or goal["breaker_opened_ms"] is not None
+            )
+
+        selected = await self.db.call(select) if self.preflight else None
+        if selected:
+            team, observe = selected
+            await self.preflight.run(
+                team["owner_id"],
+                team["id"],
+                observe=observe,
+                dispatch=lambda db, code, fence: advance(db, job["id"], preflight=(code, fence)),
+            )
+        else:
+            await self.db.call(lambda db: advance(db, job["id"]), write=True)
         self.wakeup.set()

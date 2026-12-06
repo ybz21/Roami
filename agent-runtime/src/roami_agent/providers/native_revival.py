@@ -57,7 +57,7 @@ def revival_notice(db, owner, conversation_id, binding, code):
     )
 
 
-async def prepare_revival(command, binding):
+async def prepare_revival(command, binding, *, recovery_receipt=None):
     original = json.loads(binding["binding_json"])
     source = binding["launch_key"]
     provider_id = binding["provider_id"]
@@ -98,6 +98,7 @@ async def prepare_revival(command, binding):
             if progress:
                 progress.start_native(key)
             status = await command("launch", "--file", "-", spec=spec)
+            adopted = status.get("recoveryAdopted") is True
             key = status.get("recoveryLaunchKey", key)
             recovered_from = status.get("recoverySourceKey", source)
             if (
@@ -155,4 +156,11 @@ async def prepare_revival(command, binding):
         raise DomainError("SESSION_RECOVERY_BINDING_CONFLICT", 409)
     if progress:
         progress.native_stop = "confirmed"
+    if recovery_receipt is not None:
+        recovery_receipt.update(
+            launchKey=key,
+            sourceKey=recovered_from,
+            sessionId=proof["sessionId"],
+            adopted=adopted,
+        )
     return proof
