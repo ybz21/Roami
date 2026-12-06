@@ -4,6 +4,16 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>持久目标外围框架 · 设计总览</title>
+<script>
+(function(){
+  function apply(){
+    var d=document.documentElement,w=window.innerWidth;
+    d.dataset.pointer=matchMedia('(pointer:coarse)').matches?'coarse':'fine';
+    d.dataset.size=w<600?'compact':w<905?'medium':w<1280?'expanded':'large';
+  }
+  addEventListener('resize',apply);apply();
+})();
+</script>
 <style>
   :root{
     --bg-base:#0d1117; --bg-container:#161b22; --bg-elevated:#1b222b;
@@ -63,7 +73,7 @@
 <header class="pagehead">
   <p class="eyebrow">Persistent Goal Runtime · 方向 1</p>
   <h1>持久目标驱动团队持续运转：外围框架架构设计</h1>
-  <p class="lede">宿主与通用团队引擎自己持有「目标 → 脉搏 → 自愈 → 熔断 → 审批接力 → 成员卫生」的控制循环，把 7×24 推进目标的责任从 LLM 自觉挪到 L0/L1 强制。基线 <span class="meta">35a665ea</span>，PR&nbsp;#1327 已合入 main（04ef7c36）。</p>
+  <p class="lede">宿主与通用团队引擎自己持有「目标 → 脉搏 → 自愈 → 熔断 → 审批接力 → 成员卫生」的控制循环，把 7×24 推进目标的责任从 LLM 自觉挪到 L0/L1 强制。基线 origin/main 04ef7c36（PR&nbsp;#1327 已合入）。</p>
 </header>
 
 <h2>三层架构</h2>
@@ -199,7 +209,7 @@
 <h2>文档导航</h2>
 <ul>
   <li><a href="./product.html">产品设计与交互原型</a> — 用户旅程与桌面/手机「团队健康与脉搏看板」原型</li>
-  <li><a href="./tech.html">技术实现设计</a> — 数据结构、Schema 演进（v43+）、状态机、fail-closed 围栏与 API/CLI 契约</li>
+  <li><a href="./tech.html">技术实现设计</a> — 数据结构、Schema 演进（迁移号按合入顺序分配）、状态机、fail-closed 围栏与 API/CLI 契约</li>
   <li><a href="./roadmap.md">原子 Issue 拆解手册</a> — P0/P1/P2 七个高内聚 Issue 与故障注入验收</li>
   <li><a href="./README.md">主题入口</a> — 实证断点、术语与验收证据</li>
   <li>上游：<a href="../20261202-swarm-longevity-review/architecture.md">团队与 Agent 框架目标架构</a> · <a href="./root-cause.md">根因取证报告</a></li>

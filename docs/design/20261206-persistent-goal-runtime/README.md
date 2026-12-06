@@ -30,7 +30,7 @@
 | --- | --- |
 | [设计总览（index.html）](./index.html) | L0 宿主 / L1 持久目标与团队控制面 / L2 项目应用层三层架构图，「Preflight → Auto-Heal → Dispatch → Observe → Circuit-Break / Approval Handoff」控制循环图 |
 | [产品设计与交互原型（product.html）](./product.html) | 「立项与编队 → 自动搭建 → 7×24 脉搏运转 → 异常熔断/一键诊断恢复 → 人机审批接力续跑 → 成员退休卫生」完整用户旅程；桌面 + 手机两档「团队健康与脉搏看板」可交互原型 |
-| [技术实现设计（tech.html）](./tech.html) | 7 大外围框架能力的数据结构、SQLite Schema 演进（承接 v42）、状态机、fail-closed 围栏与 API/CLI 契约，逐一锚定现行代码 |
+| [技术实现设计（tech.html）](./tech.html) | 7 大外围框架能力的数据结构、SQLite Schema 演进（迁移号按合入顺序分配，不预占跳号）、状态机、fail-closed 围栏与 API/CLI 契约，逐一锚定现行代码（路径:行号 + 符号名实测） |
 | [原子 Issue 拆解手册（roadmap.md）](./roadmap.md) | P0/P1/P2 共 8 个高内聚原子 Issue（评审后由 7 拆分：预约并入 R3、R6 拆 a/b）：依赖、模块范围、实现归属、验收标准（含故障注入）与双执行者建议；迁移号按合入顺序分配，不预占跳号 |
 
 ## 4. 七大外围框架能力（映射断点）

@@ -4,6 +4,17 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>持久目标外围框架 · 产品设计与交互原型</title>
+<script>
+// 档位/指针适配 shim：与产品 useLayout() 同口径（data-size / data-pointer），供静态原型声明档位
+(function(){
+  function apply(){
+    var d=document.documentElement,w=window.innerWidth;
+    d.dataset.pointer=matchMedia('(pointer:coarse)').matches?'coarse':'fine';
+    d.dataset.size=w<600?'compact':w<905?'medium':w<1280?'expanded':'large';
+  }
+  addEventListener('resize',apply);apply();
+})();
+</script>
 <style>
   :root{
     --bg-base:#0d1117; --bg-container:#161b22; --bg-elevated:#1b222b;
@@ -21,7 +32,7 @@
     --mobile-bar-h:calc(var(--tap) + var(--sp-4));
   }
   *{box-sizing:border-box}
-  html,body{margin:0;background:var(--bg-base);color:var(--text-bright);
+  html,body{margin:0;background:var(--bg-base);color:var(--text-bright);overflow-x:clip;
     font:var(--fs-body)/1.6 Inter,"PingFang SC","Microsoft YaHei",system-ui,sans-serif;
     -webkit-font-smoothing:antialiased}
   .wrap{max-width:1120px;margin:0 auto;padding:var(--sp-5)}
@@ -69,21 +80,26 @@
     font-family:inherit;position:relative}
   :where(html[data-pointer="fine"]) button.act:hover,
   :where(html[data-pointer="fine"]) .stages button:hover,
-  :where(html[data-pointer="fine"]) .proto-bar .seg button:hover{border-color:var(--text-dim)}
-  button.act:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  :where(html[data-pointer="fine"]) .proto-bar .seg button:hover,
+  :where(html[data-pointer="fine"]) .appbar .back:hover{border-color:var(--text-dim)}
+  button.act:focus-visible,.back:focus-visible,input.reason:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
   button.act.solid{background:var(--accent-solid);border-color:var(--accent-solid);color:var(--on-accent);font-weight:600}
   button.act.ok{border-color:var(--ok);color:var(--ok)}
   button.act.danger{border-color:var(--danger);color:var(--danger)}
-  @media (pointer:coarse){
-    button.act::after,.stages button::after,.proto-bar .seg button::after,.navbar .n::after{
-      content:"";position:absolute;inset:var(--sp-2) calc(var(--sp-1) * -1);}
-    .act-row{gap:var(--sp-4)}
-  }
+  /* 粗指针：伪元素向外扩展命中区 ≥44px，不放大视觉尺寸 */
+  html[data-pointer="coarse"] button.act::after,
+  html[data-pointer="coarse"] .stages button::after,
+  html[data-pointer="coarse"] .proto-bar .seg button::after,
+  html[data-pointer="coarse"] .appbar .back::after,
+  html[data-pointer="coarse"] .navbar .n::after{
+    content:"";position:absolute;inset:calc(var(--sp-2) * -1) calc(var(--sp-1) * -1);}
+  .act-row{display:flex;gap:var(--sp-2);flex-wrap:wrap;align-items:center}
   input.reason{background:var(--bg-base);border:1px solid var(--border);border-radius:var(--r-xs);
     color:var(--text-bright);padding:var(--sp-1) var(--sp-2);font-size:var(--fs-sm);font-family:inherit;flex:1;min-width:0}
   input.reason:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 
-  /* ---------- desktop dashboard mock（平面模块，同底色） ---------- */
+  /* ---------- 桌面看板：交互工作区满幅（脱离阅读限宽），平面模块同底色 ---------- */
+  .bleed{margin-left:calc(50% - 50vw);margin-right:calc(50% - 50vw)}
   .desk{background:var(--bg-base);border-top:1px solid var(--border-subtle);border-bottom:1px solid var(--border-subtle)}
   .desk .topbar{display:flex;align-items:center;gap:var(--sp-3);border-bottom:1px solid var(--border-subtle);padding:var(--sp-3) var(--sp-4);flex-wrap:wrap}
   .desk .topbar .title{font-size:var(--fs-lg);font-weight:600}
@@ -98,43 +114,40 @@
   .row .name{color:var(--text-bright);flex:0 0 auto}
   .row .sub{color:var(--text-dim);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .row .when{color:var(--text-dimmer);font-size:var(--fs-meta);flex:0 0 auto}
-  .pulse{display:flex;gap:var(--sp-1);align-items:flex-end;height:28px;flex:0 1 auto}
-  .pulse i{width:var(--sp-1);border-radius:var(--r-xs);background:var(--ok);display:block}
+  .pulse{display:flex;gap:var(--sp-1);align-items:flex-end;height:28px;flex:0 1 auto;min-width:0;overflow:hidden}
+  .pulse i{width:var(--sp-1);border-radius:var(--r-xs);background:var(--ok);display:block;flex:0 0 auto}
   .pulse i.degr{background:var(--warn)} .pulse i.stall{background:var(--danger)}
-  .stat{display:inline-flex;flex-direction:column;gap:2px;margin-right:var(--sp-5)}
+  .stat{display:inline-flex;flex-direction:column;gap:var(--sp-1);margin-right:var(--sp-5)}
   .stat b{font-size:var(--fs-lg);color:var(--text-bright);font-weight:600}
   .stat span{font-size:var(--fs-meta);color:var(--text-dim)}
   .panel{border:1px solid var(--border-subtle);border-radius:var(--r-sm);padding:var(--sp-3);margin:0 0 var(--sp-3)}
   .panel h4{margin:0 0 var(--sp-2);font-size:var(--fs-sm);font-weight:600;color:var(--text-bright)}
-  .two-col{display:grid;grid-template-columns:1.4fr 1fr;gap:var(--sp-3)}
-  .act-row{display:flex;gap:var(--sp-2);flex-wrap:wrap;align-items:center}
+  .two-col{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:var(--sp-3)}
   .kv{display:flex;justify-content:space-between;gap:var(--sp-3);font-size:var(--fs-sm);padding:var(--sp-1) 0;color:var(--text-dim)}
-  .kv b{color:var(--text-bright);font-weight:500;text-align:right}
+  .kv b{color:var(--text-bright);font-weight:500;text-align:right;min-width:0}
 
-  /* ---------- phone（平面页，非设备外壳） ---------- */
-  .phone{background:var(--bg-base);border-top:1px solid var(--border-subtle);border-bottom:1px solid var(--border-subtle)}
-  .phone .appbar{display:flex;align-items:center;gap:var(--sp-2);padding:var(--sp-2) var(--sp-4);border-bottom:1px solid var(--border-subtle);min-height:var(--mobile-bar-h)}
-  .phone .appbar .back{background:none;border:0;color:var(--text-dim);cursor:pointer;padding:var(--sp-2);position:relative;display:flex}
-  .phone .appbar .t{font-size:var(--fs-body);font-weight:600}
-  .phone .appbar .right{margin-left:auto;display:flex;align-items:center;gap:var(--sp-2);color:var(--text-dim)}
+  /* ---------- 手机：平面页（应用栏 + 内容 + 底栏），满幅 ---------- */
+  .phone{background:var(--bg-base);border-top:1px solid var(--border-subtle);border-bottom:1px solid var(--border-subtle);max-width:520px;margin-left:auto;margin-right:auto}
+  .appbar{display:flex;align-items:center;gap:var(--sp-2);padding:var(--sp-2) var(--sp-4);border-bottom:1px solid var(--border-subtle);min-height:var(--mobile-bar-h)}
+  .appbar .back{background:none;border:0;color:var(--text-dim);cursor:pointer;padding:var(--sp-2);position:relative;display:flex}
+  .appbar .t{font-size:var(--fs-body);font-weight:600}
+  .appbar .right{margin-left:auto;display:flex;align-items:center;gap:var(--sp-2);color:var(--text-dim)}
   .phone .content{padding:var(--sp-4)}
-  .phone .navbar{display:flex;border-top:1px solid var(--border-subtle);min-height:var(--mobile-bar-h)}
-  .phone .navbar .n{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;
+  .navbar{display:flex;border-top:1px solid var(--border-subtle);min-height:var(--mobile-bar-h)}
+  .navbar .n{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:var(--sp-1);
     font-size:var(--fs-micro);color:var(--text-dim);position:relative}
-  .phone .navbar .n.on{color:var(--accent)}
+  .navbar .n.on{color:var(--accent)}
   .subhead{font-size:var(--fs-sm);font-weight:600;color:var(--text-bright);margin:var(--sp-3) 0 var(--sp-2)}
 
   .hidden{display:none!important}
   svg.ic{width:16px;height:16px;flex:0 0 auto;display:inline-block;vertical-align:-3px}
-  @media (max-width:600px){
-    .wrap{padding:var(--sp-3)}
-    .two-col{grid-template-columns:1fr}
-    .stat{margin-right:var(--sp-3)}
-    .desk .nav{display:none}
-    .desk .body{min-height:0}
-    .row{flex-wrap:wrap}
-    .pill{white-space:normal}
-  }
+  html[data-size="compact"] .wrap{padding:var(--sp-3)}
+  html[data-size="compact"] .two-col{grid-template-columns:1fr}
+  html[data-size="compact"] .stat{margin-right:var(--sp-3)}
+  html[data-size="compact"] .desk .nav{display:none}
+  html[data-size="compact"] .desk .body{min-height:0}
+  html[data-size="compact"] .row{flex-wrap:wrap}
+  html[data-size="compact"] .pill{white-space:normal}
 </style>
 </head>
 <body>
@@ -143,7 +156,7 @@
 <header class="pagehead">
   <p class="eyebrow">Persistent Goal Runtime · 产品设计</p>
   <h1>持久目标外围框架：用户旅程与交互原型</h1>
-  <p class="lede">六个旅程阶段覆盖一个目标驱动团队从立项到长期卫生运转的一生；原型是桌面与手机两档共用的「团队健康与脉搏看板」，展示宿主强制下用户唯一需要做的三件事：立项时定口径、熔断时一键恢复、待批时放行或驳回。演示状态采用统一聚合优先级 <strong>Paused → Stalled → WaitingApproval → Degraded → Healthy</strong>，桌面与手机同源。</p>
+  <p class="lede">六个旅程阶段覆盖一个目标驱动团队从立项到长期卫生运转的一生；原型是桌面与手机两档共用的「团队健康与脉搏看板」，展示宿主强制下用户唯一需要做的三件事：立项时定口径、熔断时一键恢复、待批时放行或驳回。演示状态采用统一聚合优先级 <strong>Paused → Stalled → WaitingApproval → Degraded → Healthy</strong>，桌面与手机同源；恢复序列在 unknown 证据未闭环时被阻断（fail-closed）。</p>
 </header>
 
 <h2>用户旅程</h2>
@@ -199,7 +212,7 @@
 <section class="stage" id="s4">
   <div class="card">
   <h3>异常熔断与一键诊断恢复</h3>
-  <p>Preflight 失败 → 先 Auto-Heal（复活已证明 missing 的会话、重试恢复、释放过期预约）；自愈仍失败 → 熔断（Stalled），fail-closed：不再盲目续跑，也不清任何生命周期围栏。<strong>一键诊断恢复</strong>是用户唯一的恢复入口：它只触发宿主已经核实过的恢复动作序列，绝不重放未知外部动作；恢复可能失败，失败后停在下一步前可安全重试。</p>
+  <p>Preflight 失败 → 先 Auto-Heal（复活已证明 missing 的会话、重试恢复、释放过期预约）；自愈仍失败 → 熔断（Stalled），fail-closed：不再盲目续跑，也不清任何生命周期围栏。<strong>一键诊断恢复</strong>是用户唯一的恢复入口：它只触发宿主已经核实过的恢复动作序列，绝不重放未知外部动作；<strong>unknown 证据未闭环时恢复被阻断</strong>，闭环后才能继续；恢复可能失败，失败后停在下一步前可安全重试。</p>
   <ul>
     <li>熔断时看板给出精确诊断：哪个成员、哪层看门狗、原生停止证明是什么、占位被谁持有。</li>
     <li>恢复动作按依赖排序逐项执行并写回执；任何一步失败即停在下一步前。</li>
@@ -212,9 +225,9 @@
 <section class="stage" id="s5">
   <div class="card">
   <h3>人机审批接力续跑</h3>
-  <p>团队执行外部动作（提交到外部服务等）时，宿主把动作意图与版本哈希写入审批账本，团队进入 WaitingApproval 并<strong>精准暂停</strong>：只停这一动作的后继，不影响其他成员。用户批准后宿主以批准为授权重派执行棒并自动续跑；驳回则把原因交回负责人重新规划。<strong>批准是授权事实，不是执行事实</strong>——执行回执只能来自实际执行证据。</p>
+  <p>团队执行外部动作（提交到外部服务等）时，宿主把动作意图与版本哈希写入审批账本，团队进入 WaitingApproval 并<strong>精准暂停</strong>：只停这一动作的后继，不影响其他成员。用户批准后宿主以批准为授权、在证据门通过后重派执行棒并自动续跑；驳回则把原因交回负责人重新规划。<strong>批准是授权事实，不是执行事实</strong>——执行回执只能来自实际执行证据。</p>
   <ul>
-    <li>审批绑定 <code>revision + manifest_sha256 + idempotency key</code>，决策带版本 CAS；停机重启后按账本恢复，不重放、不丢批。</li>
+    <li>审批绑定 <code>revision + manifest_sha256 + idempotency key</code>，决策带版本 CAS 与宿主可信身份（require_host）；停机重启后按账本恢复，不重放、不丢批。</li>
     <li>等待超 SLA 的待批动作会升级告警；批准/驳回动作有完整宿主审计。</li>
   </ul>
   <p class="meta">对应技术设计：能力 6；原型见看板的「待审批」卡片</p>
@@ -241,12 +254,12 @@
     <button class="on" data-v="desktop" role="tab" aria-selected="true">桌面</button>
     <button data-v="phone" role="tab" aria-selected="false">手机</button>
   </div>
-  <span class="meta">演示：批准 / 驳回（需填原因）/ 暂停恢复 / 熔断与失败重试 / 退休恢复，两端同源联动</span>
+  <span class="meta">演示：批准 / 驳回（需填原因）/ 暂停恢复 / 熔断与证据门恢复（失败可重试）/ 退休恢复，两端同源联动；手机档可独立完成全部演示</span>
 </div>
 
 <!-- ================= desktop ================= -->
 <div class="view on" id="v-desktop">
-<div class="desk">
+<div class="desk bleed">
   <div class="topbar">
     <span class="title">团队健康与脉搏</span>
     <span class="pill" id="d-team-state"><i class="dot"></i></span>
@@ -273,25 +286,30 @@
         <span class="stat"><b id="d-retired-c">0</b><span>已退休</span></span>
       </div>
 
-      <div class="panel hidden" id="d-stall-panel">
+      <div class="panel" id="d-stall-panel">
         <h4>熔断诊断</h4>
-        <div class="kv"><span>阻塞成员</span><b id="d-stall-member">reviewer</b></div>
+        <div class="kv"><span>阻塞成员</span><b>reviewer</b></div>
         <div class="kv"><span>触发层</span><b>业务进展看门狗 · TURN_NO_PROGRESS</b></div>
         <div class="kv"><span>原生停止证明</span><b>native stop=confirmed（launch 已停止，不等于未执行）</b></div>
-        <div class="kv"><span>在途外部动作</span><b>unknown · 已升级人工对账，不重放</b></div>
-        <p class="act-row" style="margin:var(--sp-2) 0"><button class="act solid" type="button" id="d-recover-run">执行恢复序列</button></p>
-        <div class="note meta" id="d-recover-log">恢复序列：1 核对在途证据 → 2 释放工作区过期预约 → 3 复活已证明 missing 的会话 → 4 重新入队当前轮次。每步完成写宿主回执，失败即停在下一步前，可安全重试。</div>
+        <div class="kv"><span>在途外部动作</span><b id="d-evidence-state">unknown · needs_human，已升级人工对账，不重放</b></div>
+        <p class="act-row" style="margin:var(--sp-2) 0">
+          <button class="act hidden" type="button" id="d-resolve">闭环 unknown 证据（演示：人工对账完成）</button>
+          <button class="act solid hidden" type="button" id="d-recover-run">执行恢复序列</button>
+        </p>
+        <div class="meta" style="border-top:1px solid var(--border-subtle);padding-top:var(--sp-2);margin-top:var(--sp-2)" id="d-recover-log">恢复序列：1 核对在途证据 → 2 释放工作区过期预约 → 3 复活已证明 missing 的会话 → 4 重新入队当前轮次。证据未闭环时在第 1 步被阻断（fail-closed）。</div>
       </div>
 
       <div class="two-col">
         <div class="panel">
-          <h4>成员脉搏（近 24 拍）</h4>
+          <h4>成员脉搏（近 16 拍）</h4>
           <div class="row" data-m="main"><span class="name">main</span><span class="pill" data-role="st"><i class="dot"></i></span><span class="pulse" data-m="main"></span><span class="when" data-role="when"></span></div>
           <div class="row" data-m="writer"><span class="name">writer</span><span class="pill" data-role="st"><i class="dot"></i></span><span class="pulse" data-m="writer"></span><span class="when" data-role="when"></span></div>
-          <div class="row" data-m="reviewer"><span class="name">reviewer</span><span class="pill" data-role="st"><i class="dot"></i></span><span class="pulse" data-m="reviewer"></span><span class="when" data-role="when"></span>
-            <button class="act hidden" type="button" id="d-break" aria-label="把 reviewer 连续失败推到熔断阈值（演示入口）">模拟熔断</button></div>
+          <div class="row" data-m="reviewer"><span class="name">reviewer</span><span class="pill" data-role="st"><i class="dot"></i></span><span class="pulse" data-m="reviewer"></span><span class="when" data-role="when"></span></div>
           <div class="row" data-m="operator"><span class="name">operator</span><span class="pill" data-role="st"><i class="dot"></i></span><span class="pulse" data-m="operator"></span><span class="when" data-role="when"></span></div>
           <div class="row" data-m="analyst"><span class="name">analyst</span><span class="pill" data-role="st"><i class="dot"></i></span><span class="pulse" data-m="analyst"></span><span class="when" data-role="when"></span></div>
+          <p class="act-row" style="margin:var(--sp-2) 0 0">
+            <button class="act" type="button" id="d-break" aria-label="演示：把 reviewer 连续失败推到熔断阈值">演示：熔断 reviewer</button>
+          </p>
         </div>
         <div>
           <div class="panel" id="d-approval-panel">
@@ -309,7 +327,7 @@
               <input class="reason" id="d-reject-reason" type="text" placeholder="驳回原因（必填，交回负责人）" aria-label="驳回原因">
               <button class="act danger" type="button" id="d-reject-confirm">确认驳回</button>
             </div>
-            <div class="meta" style="border-top:1px solid var(--border-subtle);padding-top:var(--sp-2);margin-top:var(--sp-2)">批准后宿主以批准为授权重派执行棒并自动续跑；执行回执仍只能来自实际执行证据。重启后按账本恢复，不重放未决动作。</div>
+            <div class="meta" style="border-top:1px solid var(--border-subtle);padding-top:var(--sp-2);margin-top:var(--sp-2)">批准后宿主以批准为授权、在证据门通过后重派执行棒；执行回执仍只能来自实际执行证据。重启后按账本恢复，不重放未决动作。</div>
           </div>
           <div class="panel">
             <h4>建议退休</h4>
@@ -323,9 +341,9 @@
 </div>
 </div>
 
-<!-- ================= phone（平面页：应用栏 + 内容 + 底栏） ================= -->
+<!-- ================= phone（平面页：应用栏 + 内容 + 底栏），可独立完成全部演示 ================= -->
 <div class="view" id="v-phone">
-<div class="phone">
+<div class="phone bleed">
   <div class="appbar">
     <button class="back" type="button" aria-label="返回">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" width="20" height="20"><path d="M14.5 5.5L8 12l6.5 6.5"/></svg>
@@ -340,6 +358,10 @@
     <div class="kv"><span>团队状态</span><b><span class="pill" id="p-team-state2"><i class="dot"></i></span></b></div>
     <div class="kv"><span>Healthy / Degraded</span><b id="p-counts-1">0 / 0</b></div>
     <div class="kv"><span>Stalled / WaitingApproval</span><b id="p-counts-2">0 / 0</b></div>
+    <p class="act-row" style="margin:var(--sp-2) 0">
+      <button class="act" type="button" id="p-pause">暂停团队</button>
+      <button class="act" type="button" id="p-break" aria-label="演示：把 reviewer 推到熔断阈值">演示：熔断 reviewer</button>
+    </p>
 
     <div class="subhead">待审批</div>
     <div class="panel" id="p-approval-panel">
@@ -359,8 +381,11 @@
     <div class="subhead">熔断与恢复</div>
     <div class="panel" id="p-recover-panel">
       <div class="kv"><span id="p-recover-hint">团队正常，无熔断</span></div>
-      <button class="act hidden" type="button" id="p-recover-run">执行恢复序列</button>
-      <div class="meta hidden" id="p-recover-log" style="margin-top:var(--sp-2)"></div>
+      <p class="act-row" style="margin:var(--sp-2) 0">
+        <button class="act hidden" type="button" id="p-resolve">闭环 unknown 证据（演示）</button>
+        <button class="act solid hidden" type="button" id="p-recover-run">执行恢复序列</button>
+      </p>
+      <div class="meta hidden" id="p-recover-log"></div>
     </div>
 
     <div class="subhead">成员脉搏</div>
@@ -385,25 +410,25 @@
 <ul>
   <li><strong>批准</strong>：operator 回 Healthy，审批卡收起；团队态按聚合优先级重算（reviewer 仍 Degraded 时显示 Degraded，不会强写 Healthy）。</li>
   <li><strong>驳回</strong>：必填原因，确认后 operator 回规划态，原因交回负责人收件箱。</li>
-  <li><strong>熔断演示</strong>：「模拟熔断」（可键盘操作按钮）把 reviewer 推到 Stalled，标题出现「一键诊断恢复」。</li>
-  <li><strong>恢复</strong>：第一次执行在第 2 步失败（工作区预约仍被持有），停在原地可重试；第二次成功后团队态按剩余状态回位——仍有未决审批时显示 WaitingApproval 而非 Healthy。</li>
-  <li><strong>暂停 / 恢复</strong>：Paused 显示优先级最高，恢复后回到暂停前的聚合状态。</li>
+  <li><strong>熔断演示</strong>：「演示：熔断 reviewer」（可键盘操作按钮，桌面与手机均有）把 reviewer 推到 Stalled，标题出现「一键诊断恢复」。</li>
+  <li><strong>证据门恢复</strong>：unknown 证据未闭环时，恢复在第 1 步被阻断（fail-closed），需先「闭环 unknown 证据」；随后第一次执行在第 2 步失败（工作区预约仍被持有），可重试；第二次成功后团队态按剩余状态回位——仍有未决审批时显示 WaitingApproval 而非 Healthy。</li>
+  <li><strong>暂停 / 恢复</strong>：Paused 显示优先级最高，恢复后回到暂停前的聚合状态（桌面与手机均可）。</li>
   <li><strong>退休 / 恢复</strong>：idle-op 退休后退出调度与工作区预约，可一键恢复。</li>
-  <li>桌面与手机由同一状态渲染，计数与成员状态两端一致。</li>
+  <li>桌面与手机由同一状态渲染，计数、恢复日志与成员状态两端一致；手机档可独立完成全部演示。</li>
 </ul>
-<p class="meta">原型仅为交互示意；真实数据一律来自宿主账本（能力 4），UI 无任何写事实的入口。本文档只做文档预览验收，不代表产品界面已完成真机验收。</p>
+<p class="meta">原型仅为交互示意；真实数据一律来自宿主账本（能力 4），UI 无任何写事实的入口。本文档只做文档预览验收，不代表产品界面已完成真机验收。恢复入口在真实实现中要求宿主可信身份（require_host），原型未模拟鉴权。</p>
 </div>
 
 <p>相关页：<a href="./index.html">设计总览</a> · <a href="./tech.html">技术实现设计</a> · <a href="./roadmap.md">原子 Issue 拆解</a></p>
 
-<footer>基线 origin/main 04ef7c36 ｜ 原型为静态 HTML + 原生 JS，全部使用 Roami 设计令牌 ｜ 粗指针命中区 ≥ 44px（伪元素扩展）</footer>
+<footer>基线 origin/main 04ef7c36 ｜ 原型为静态 HTML + 原生 JS，全部使用 Roami 设计令牌 ｜ 档位经 data-size / data-pointer 声明（与产品 useLayout 同口径）｜ 粗指针命中区 ≥ 44px（伪元素向外扩展）</footer>
 </div>
 
 <script>
 (function(){
   'use strict';
   // ---------- 统一演示状态（桌面与手机同源） ----------
-  var PRI=['paused','stalled','waiting_approval','degraded','healthy'];
+  var PRI=['stalled','waiting_approval','degraded'];
   var LABEL={healthy:'Healthy',degraded:'Degraded',stalled:'Stalled',waiting_approval:'WaitingApproval',paused:'Paused'};
   var PILLCLS={healthy:'ok',degraded:'warn',stalled:'danger',waiting_approval:'accent',paused:'paused'};
   var state={
@@ -413,7 +438,9 @@
       analyst:{st:'healthy',bad:0}, 'idle-op':{st:'healthy',bad:0,retired:false}
     },
     paused:false, pausedBefore:null,
-    recoverStage:0   // 0 未开始；1 已失败待重试；2 成功
+    evidenceResolved:false,   // unknown 证据是否已由人工对账闭环
+    recoverStage:0,           // 0 未开始；1 已失败待重试；2 成功
+    recoverLog:''             // 恢复日志唯一来源，两端同源渲染
   };
   function activeMembers(){var o={};for(var k in state.members){if(!state.members[k].retired)o[k]=state.members[k];}return o;}
   function counts(){
@@ -424,18 +451,12 @@
   }
   function aggregate(){
     if(state.paused)return 'paused';
-    var c=counts(),a=activeMembers();
-    for(var i=0;i<PRI.length;i++){
-      var s=PRI[i];
-      if(s==='paused')continue;
-      if(s==='healthy')return c.healthy===Object.keys(a).length?'healthy':'healthy';
-      if(c[s]>0)return s;
-    }
+    var c=counts();
+    for(var i=0;i<PRI.length;i++){if(c[PRI[i]]>0)return PRI[i];}
     return 'healthy';
   }
   function degradeNote(){
-    var c=counts();
-    var parts=[];
+    var c=counts();var parts=[];
     if(c.degraded)parts.push(c.degraded+' 名成员降级');
     if(c.waiting_approval)parts.push(c.waiting_approval+' 项待批');
     return parts.length?'（'+parts.join('，')+'）':'';
@@ -444,11 +465,12 @@
     el.className='pill '+PILLCLS[st];
     el.innerHTML='<i class="dot"></i>'+LABEL[st]+(extra||'');
   }
-  function renderPulse(el,m){
+  function renderPulse(el,m,n){
+    n=n||16;
     var html='';
-    for(var i=0;i<24;i++){
-      var h=8+Math.round(14*Math.abs(Math.sin((i+24)*1.7)));
-      var cls = m.st==='stalled' && i>=21 ? 'stall' : (m.st==='degraded' && i>=24-m.bad ? 'degr':'');
+    for(var i=0;i<n;i++){
+      var h=8+Math.round(14*Math.abs(Math.sin((i+n)*1.7)));
+      var cls = m.st==='stalled' && i>=n-3 ? 'stall' : (m.st==='degraded' && i>=n-m.bad ? 'degr':'');
       html+='<i class="'+cls+'" style="height:'+h+'px"></i>';
     }
     el.innerHTML=html;
@@ -463,14 +485,22 @@
     document.getElementById('d-degraded').textContent=c.degraded;
     document.getElementById('d-stalled').textContent=c.stalled;
     document.getElementById('d-waiting').textContent=c.waiting_approval;
-    var retired=state.members['idle-op'].retired?1:0;
-    document.getElementById('d-retired-c').textContent=retired;
+    document.getElementById('d-retired-c').textContent=state.members['idle-op'].retired?1:0;
     document.getElementById('d-pause').textContent=state.paused?'恢复团队':'暂停团队';
     document.getElementById('d-recover').classList.toggle('hidden',agg!=='stalled');
-    document.getElementById('d-stall-panel').classList.toggle('hidden',c.stalled===0);
     document.getElementById('d-approval-panel').classList.toggle('hidden',c.waiting_approval===0);
     document.getElementById('d-break').classList.toggle('hidden',state.members.reviewer.st!=='degraded');
+    document.getElementById('d-break').disabled=state.paused;
+    // 证据门与恢复序列
+    var stalled=c.stalled>0;
+    document.getElementById('d-resolve').classList.toggle('hidden',!(stalled&&!state.evidenceResolved));
+    document.getElementById('d-recover-run').classList.toggle('hidden',!(stalled&&state.evidenceResolved&&state.recoverStage<2));
     document.getElementById('d-recover-run').textContent=state.recoverStage===1?'重试恢复':'执行恢复序列';
+    document.getElementById('d-evidence-state').textContent=state.evidenceResolved
+      ?'unknown · 已由人工对账闭环（confirmed_not_submitted）'
+      :'unknown · needs_human，已升级人工对账，不重放';
+    document.getElementById('d-recover-log').textContent=state.recoverLog
+      ||'恢复序列：1 核对在途证据 → 2 释放工作区过期预约 → 3 复活已证明 missing 的会话 → 4 重新入队当前轮次。证据未闭环时在第 1 步被阻断（fail-closed）。';
     // desktop member rows
     var rows=document.querySelectorAll('#v-desktop .row[data-m]');
     for(var i=0;i<rows.length;i++){
@@ -478,12 +508,14 @@
       var stEl=rows[i].querySelector('[data-role="st"]');
       if(stEl)renderPill(stEl,m.st);
       var pl=rows[i].querySelector('.pulse');
-      if(pl)renderPulse(pl,m);
+      if(pl)renderPulse(pl,m,16);
       var w=rows[i].querySelector('[data-role="when"]');
       if(w)w.textContent=m.retired?'已退休':(WHEN[m.st]||'');
       var nm=rows[i].querySelector('.name');
       if(nm)nm.style.opacity=m.retired?.45:1;
     }
+    var subEl=document.querySelector('#v-desktop .row[data-m="idle-op"] [data-role="sub"]');
+    if(subEl)subEl.textContent=state.members['idle-op'].retired?'已归档 · 可恢复':'闲置 6 天 · 上一轮失败';
     var rb=document.getElementById('d-retire');
     rb.textContent=state.members['idle-op'].retired?'恢复':'退休';
     document.getElementById('d-retire-note').textContent=state.members['idle-op'].retired
@@ -494,13 +526,21 @@
     renderPill(document.getElementById('p-team-state2'),agg,degradeNote());
     document.getElementById('p-counts-1').textContent=c.healthy+' / '+c.degraded;
     document.getElementById('p-counts-2').textContent=c.stalled+' / '+c.waiting_approval;
+    document.getElementById('p-pause').textContent=state.paused?'恢复团队':'暂停团队';
+    document.getElementById('p-break').classList.toggle('hidden',state.members.reviewer.st!=='degraded');
+    document.getElementById('p-break').disabled=state.paused;
     document.getElementById('p-approval-panel').classList.toggle('hidden',c.waiting_approval===0);
     document.getElementById('p-recover-hint').textContent=
-      agg==='stalled'?'熔断：恢复序列待执行'+(state.recoverStage===1?'（上次在第 2 步失败）':''):
-      state.recoverStage===2?'恢复完成，团队已回位':'团队正常，无熔断';
-    document.getElementById('p-recover-run').classList.toggle('hidden',agg!=='stalled');
+      agg==='stalled'?(state.evidenceResolved
+        ?(state.recoverStage===1?'熔断：上次恢复在第 2 步失败，可重试':'熔断：证据已闭环，恢复序列待执行')
+        :'熔断：unknown 证据未闭环，恢复被阻断（fail-closed）')
+      :(state.recoverStage===2?'恢复完成，团队已回位':'团队正常，无熔断');
+    document.getElementById('p-resolve').classList.toggle('hidden',!(stalled&&!state.evidenceResolved));
+    document.getElementById('p-recover-run').classList.toggle('hidden',!(stalled&&state.evidenceResolved&&state.recoverStage<2));
+    document.getElementById('p-recover-run').textContent=state.recoverStage===1?'重试恢复':'执行恢复序列';
     var plog=document.getElementById('p-recover-log');
-    plog.classList.toggle('hidden',!document.getElementById('p-recover-log').textContent);
+    plog.textContent=state.recoverLog;
+    plog.classList.toggle('hidden',!state.recoverLog);
     var pm=document.getElementById('p-members');
     var html='';
     for(var k in state.members){
@@ -510,65 +550,62 @@
     }
     pm.innerHTML=html;
     var bars=pm.querySelectorAll('.pulse');
-    for(var j=0;j<bars.length;j++){renderPulse(bars[j],state.members[bars[j].dataset.pm]);}
+    for(var j=0;j<bars.length;j++){renderPulse(bars[j],state.members[bars[j].dataset.pm],16);}
     var pr=document.getElementById('p-retire');
     pr.textContent=state.members['idle-op'].retired?'恢复':'退休';
   }
-  // ---------- interactions ----------
-  function approve(){
-    if(state.members.operator.st==='waiting_approval')state.members.operator.st='healthy';
-    render();
-  }
-  function reject(rowId,inputId){
-    document.getElementById(rowId).classList.remove('hidden');
-    document.getElementById(inputId).focus();
-  }
+  // ---------- interactions（同一状态，两端等价） ----------
+  function approve(){if(state.members.operator.st==='waiting_approval')state.members.operator.st='healthy';render();}
+  function reject(rowId,inputId){document.getElementById(rowId).classList.remove('hidden');document.getElementById(inputId).focus();}
   function confirmReject(rowId,inputId){
     var v=document.getElementById(inputId).value.trim();
     if(!v)return false;
     if(state.members.operator.st==='waiting_approval')state.members.operator.st='healthy';
     document.getElementById(inputId).value='';
     document.getElementById(rowId).classList.add('hidden');
-    render();
-    return true;
+    render();return true;
   }
   function togglePause(){
     if(!state.paused){state.pausedBefore=aggregate();state.paused=true;}
     else{state.paused=false;}
     render();
   }
-  function breakCircuit(){
-    state.members.reviewer.st='stalled';
-    render();
-  }
-  function runRecover(logId){
-    var log=document.getElementById(logId);
+  function breakCircuit(){state.members.reviewer.st='stalled';render();}
+  function runRecover(){
+    if(!state.evidenceResolved){
+      state.recoverLog='1 核对在途证据 … 发现 unknown 外部动作未闭环（needs_human，已升级人工对账）。恢复被阻断（fail-closed）——不重放、不重新入队。请先闭环证据。';
+      render();return;
+    }
     if(state.recoverStage===0){
       state.recoverStage=1;
-      log.textContent='恢复执行：1 核对在途证据 … 回执 ok → 2 释放工作区过期预约 … 失败（预约仍被持有，fence_token 不匹配）。已停在下一步前，可安全重试。';
+      state.recoverLog='1 核对在途证据 … 回执 ok（confirmed_not_submitted）→ 2 释放工作区过期预约 … 失败（预约仍被持有，fence_token 不匹配）。已停在下一步前，可安全重试。';
     }else{
       state.recoverStage=2;
       state.members.reviewer.st='healthy';
-      log.textContent='重试成功：2 释放工作区过期预约 … 回执 ok → 3 复活已证明 missing 的会话 … 回执 ok → 4 重新入队当前轮次 … 完成。团队按剩余状态回位。';
+      state.recoverLog='重试成功：2 释放工作区过期预约 … 回执 ok → 3 复活已证明 missing 的会话 … 回执 ok → 4 重新入队当前轮次 … 完成。团队按剩余状态回位。';
     }
     render();
   }
-  function toggleRetire(){
-    state.members['idle-op'].retired=!state.members['idle-op'].retired;
-    render();
-  }
+  function resolveEvidence(){state.evidenceResolved=true;render();}
+  function toggleRetire(){state.members['idle-op'].retired=!state.members['idle-op'].retired;render();}
   function bind(id,fn){var el=document.getElementById(id);if(el)el.addEventListener('click',fn);}
   bind('d-approve',approve); bind('p-approve',approve);
   bind('d-reject',function(){reject('d-reject-row','d-reject-reason');});
   bind('p-reject',function(){reject('p-reject-row','p-reject-reason');});
   bind('d-reject-confirm',function(){confirmReject('d-reject-row','d-reject-reason');});
   bind('p-reject-confirm',function(){confirmReject('p-reject-row','p-reject-reason');});
-  bind('d-pause',togglePause);
-  bind('d-break',breakCircuit);
-  bind('d-recover-run',function(){runRecover('d-recover-log');});
-  bind('p-recover-run',function(){runRecover('p-recover-log');});
-  bind('d-retire',toggleRetire);
-  bind('p-retire',toggleRetire);
+  bind('d-pause',togglePause); bind('p-pause',togglePause);
+  bind('d-break',breakCircuit); bind('p-break',breakCircuit);
+  // 标题恢复按钮：打开诊断并聚焦执行按钮
+  bind('d-recover',function(){
+    var panel=document.getElementById('d-stall-panel');
+    panel.scrollIntoView({block:'center'});
+    var run=document.getElementById('d-recover-run');
+    (run.classList.contains('hidden')?document.getElementById('d-resolve'):run).focus();
+  });
+  bind('d-recover-run',runRecover); bind('p-recover-run',runRecover);
+  bind('d-resolve',resolveEvidence); bind('p-resolve',resolveEvidence);
+  bind('d-retire',toggleRetire); bind('p-retire',toggleRetire);
   // stage tabs
   var stages=document.getElementById('stages');
   stages.addEventListener('click',function(ev){
