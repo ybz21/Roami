@@ -126,3 +126,21 @@ it('discards the previous instance while the next instance is loading', async ()
   expect(screen.queryByText('New report')).toBeNull()
   expect(screen.getByText('Future reminder').getAttribute('data-conversation')).toBe('next')
 })
+
+
+it('translates runtime notice codes and keeps legacy summaries as the fallback', async () => {
+  const alerts = [
+    { id: 7, notice_code: 'TURN_WATCHDOG_TIMEOUT' },
+    { id: 6, notice_code: 'TASK_QUEUE_STARVATION' },
+    { id: 5, notice_code: 'SCHEDULED_WAKE_BLOCKED' },
+    { id: 4, notice_code: 'SCHEDULED_WAKE_FAILED' },
+    { id: 3, notice_code: 'NEWER_RUNTIME_NOTICE', summary: 'Fallback notice' },
+  ].map(alert => ({ ...notices[0], summary: '', ...alert }))
+  vi.mocked(api).mockResolvedValue({ data: { items: alerts, nextCursor: null } })
+  render(<AgentInbox inbox={inbox()} select={vi.fn()} />)
+  expect(await screen.findByText('agent.notification.turnTimeout')).toBeTruthy()
+  expect(screen.getByText('agent.notification.taskQueueStarvation')).toBeTruthy()
+  expect(screen.getByText('agent.notification.scheduledWakeBlocked')).toBeTruthy()
+  expect(screen.getByText('agent.notification.scheduledWakeFailed')).toBeTruthy()
+  expect(screen.getByText('Fallback notice')).toBeTruthy()
+})

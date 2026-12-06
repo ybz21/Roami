@@ -16,5 +16,8 @@ def native_turn_binding(db, turn_id):
 
 def running_native_mains(db):
     return rows(
-        db, "SELECT t.id,p.binding_json AS native_binding_json" + CURRENT + " AND t.state='running'"
+        db,
+        "SELECT t.id,t.conversation_id,p.binding_json AS native_binding_json"
+        + CURRENT
+        + " AND t.state='running'",
     )

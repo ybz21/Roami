@@ -13,8 +13,14 @@ import { useAgentData } from './useAgentData'
 import { notificationDestination } from './notification-destination'
 import './agent-notifications.css'
 
-function noticePreview(text?: string | null) {
-  return (text ?? '').replace(/!?\[([^\]\n]+)\]\([^\n)]*(?:\)|$)/gu, '$1').replace(/`([^`]+)`/gu, '$1').replace(/\*\*([^*\n]+)\*\*/gu, '$1')
+function noticePreview(notice: AgentNotice, t: ReturnType<typeof useI18n>['t']) {
+  switch (notice.notice_code) {
+    case 'TURN_WATCHDOG_TIMEOUT': return t('agent.notification.turnTimeout')
+    case 'TASK_QUEUE_STARVATION': return t('agent.notification.taskQueueStarvation')
+    case 'SCHEDULED_WAKE_BLOCKED': return t('agent.notification.scheduledWakeBlocked')
+    case 'SCHEDULED_WAKE_FAILED': return t('agent.notification.scheduledWakeFailed')
+  }
+  return (notice.summary ?? '').replace(/!?\[([^\]\n]+)\]\([^\n)]*(?:\)|$)/gu, '$1').replace(/`([^`]+)`/gu, '$1').replace(/\*\*([^*\n]+)\*\*/gu, '$1')
 }
 
 export default function AgentInbox({ inbox, select, onNavigate, conversationId }: { conversationId?: string; inbox: AgentInboxState; onNavigate?: () => void; select: (cid: string, branch?: string, message?: string) => void }) {
@@ -68,7 +74,7 @@ function ConversationInbox({ inbox, select, onNavigate, conversationId }: { conv
       {pages.failed && <p role="alert">{t('agent.requestFailed')}<button type="button" className="tt-act" onClick={pages.refresh}>{t('agent.retry')}</button></p>}
       {!pages.loading && !pages.failed && !notices.length && <p className="agent-muted">{t('agent.noNotifications')}</p>}
       {notices.map(n => <button type="button" className="agent-notice" data-unread={!n.read && n.id > readThrough} key={n.id} onClick={() => { void openNotice(n) }}>
-        <b>{n.title === 'New conversation' ? t('agent.new') : n.title}</b><span>{noticePreview(n.summary)}</span><small>{new Date(n.created_ms).toLocaleString(locale)}</small>
+        <b>{n.title === 'New conversation' ? t('agent.new') : n.title}</b><span>{noticePreview(n, t)}</span><small>{new Date(n.created_ms).toLocaleString(locale)}</small>
       </button>)}
       <AgentPageBoundary more={pages.hasMore} loading={pages.loadingMore} failed={pages.moreFailed} load={() => { void pages.loadMore() }} />
     </section>

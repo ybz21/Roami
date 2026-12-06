@@ -11,9 +11,10 @@ NOTICE_READ_CURSOR = (
     "ELSE COALESCE(r.event_cursor,0) END"
 )
 NOTICE_CONTENT = (
-    f"CASE WHEN e.kind='{SYSTEM_NOTICE_EVENT}' THEN json_object("
+    f"CASE WHEN e.kind='{SYSTEM_NOTICE_EVENT}' THEN json_patch(json_object("
     "'text',json_extract(e.payload_json,'$.text'),"
-    "'source',json_extract(e.payload_json,'$.source'),'proactive',json('true')) "
+    "'source',json_extract(e.payload_json,'$.source'),'proactive',json('true')),"
+    "json_object('noticeCode',json_extract(e.payload_json,'$.noticeCode'))) "
     "ELSE m.content_json END"
 )
 NOTICE_EVENT_FROM = (
@@ -53,6 +54,7 @@ def notification_page(db, owner, *, before=None, limit=20, unread_only=False, co
         f"SELECT e.id,e.conversation_id,e.message_id,{NOTICE_BRANCH} AS branch_id,e.created_ms,"
         "substr(c.title,1,200) AS title,json_extract(e.payload_json,'$.priority') AS priority,"
         f"substr(json_extract(native_content({NOTICE_CONTENT}),'$.text'),1,180) AS summary,"
+        f"CASE WHEN e.kind='{SYSTEM_NOTICE_EVENT}' THEN json_extract(e.payload_json,'$.noticeCode') END AS notice_code,"
         f"(e.id<={NOTICE_READ_CURSOR}) AS read" + NOTICE_FROM
     )
     args = [owner]
@@ -66,6 +68,9 @@ def notification_page(db, owner, *, before=None, limit=20, unread_only=False, co
         args.append(before)
     found = rows(db, query + " ORDER BY e.id DESC LIMIT ?", (*args, limit + 1))
     items = found[:limit]
+    for item in items:
+        if item["notice_code"] is None:
+            del item["notice_code"]
     return {"items": items, "nextCursor": str(items[-1]["id"]) if len(found) > limit else None}
 
 

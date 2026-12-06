@@ -61,12 +61,15 @@ func (s Service) Launch(ctx context.Context, spec Spec) (Status, error) {
 		if spec.ResumeFrom == "" || spec.ResumeProvider == "" || spec.Model == "" || spec.AllowMetered || spec.PreparedFrom != "" {
 			return Status{}, fmt.Errorf("INVALID_SESSION_EXECUTION_SPEC")
 		}
-		current, err := s.automaticRecoverySpec(spec)
+		current, adopted, err := s.automaticRecoverySpec(spec)
 		if err != nil {
 			return Status{}, err
 		}
+		if adopted != nil {
+			return *adopted, nil
+		}
 		status, err := s.continueSession(ctx, current)
-		status.RecoveryLaunchKey = current.Key
+		status.RecoveryLaunchKey, status.RecoverySourceKey = current.Key, current.ResumeFrom
 		return status, err
 	}
 	if spec.ResumeFrom != "" || spec.ResumeProvider != "" || spec.PreparedFrom != "" || spec.RestoreBinding {

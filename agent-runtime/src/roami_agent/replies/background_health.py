@@ -14,7 +14,8 @@ def background_outcome(
     reference,
     error,
     *,
-    message,
+    message="",
+    notice_code=None,
     threshold=2,
     source="background_health",
 ):
@@ -42,4 +43,6 @@ def background_outcome(
         source=source,
         dedupe_key=f"{kind}:{scope}:{reference}",
         priority="attention",
+        notice_code=notice_code,
+        notice_args={"code": code} if notice_code else None,
     )

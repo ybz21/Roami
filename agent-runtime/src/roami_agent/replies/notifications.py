@@ -14,6 +14,7 @@ from roami_agent.replies.notification_pages import (
     SYSTEM_NOTICE_EVENT,
 )
 from roami_agent.replies.notification_policy import notification_category
+from roami_agent.replies.system_notice_copy import default_notice_text
 from roami_agent.storage.database import event, row, rows
 from roami_agent.storage.transcript_repository import message, owned
 
@@ -84,10 +85,15 @@ class Notifications:
         return {"eventId": cursor, "messageId": mid, "reused": False}
 
     @staticmethod
-    def publish_system_in_transaction(db, owner, cid, text, *, source, dedupe_key, priority):
+    def publish_system_in_transaction(
+        db, owner, cid, text="", *, source, dedupe_key, priority, notice_code=None, notice_args=None
+    ):
         owned(db, owner, cid)
+        if notice_code:
+            text = text or default_notice_text(notice_code, notice_args)
+        content = [text, notice_code] if notice_code else text
         key, digest = _notice_identity(
-            "system-notice", owner, cid, source, dedupe_key, text, priority
+            "system-notice", owner, cid, source, dedupe_key, content, priority
         )
         old = row(db, "SELECT id,payload_json FROM events WHERE event_key=?", (key,))
         if old:
@@ -104,6 +110,7 @@ class Notifications:
                 "priority": priority,
                 "proactive": True,
                 "digest": digest,
+                **({"noticeCode": notice_code} if notice_code else {}),
             },
             key=key,
         )

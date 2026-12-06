@@ -37,22 +37,40 @@ def directory_key(task):
     return node, os.path.realpath(directory) if node == "local" else os.path.normpath(directory)
 
 
-def occupied_directories(running, active):
-    current = {task["id"]: directory_key(task) for task in running}
-    occupied = {key for key in current.values() if key is not None}
-    preparing = False
-    for item in active.values():
+def workspace_reservations(running, active):
+    current = {}
+    for item in running:
+        key = directory_key(item)
+        if key is not None:
+            current[item["id"]] = key
+            yield (
+                key,
+                {
+                    "kind": item.get("kind", "task.run"),
+                    "aggregateId": item["id"],
+                    "conversationId": item.get("conversation_id"),
+                },
+            )
+    for job_id, item in active.items():
         if item.get("kind") == "turn.run" and item.get("native_main"):
-            if item.get("directory") is None:
-                preparing = True
-            else:
-                occupied.add(item["directory"])
-            continue
-        if item.get("kind") != "task.run":
-            continue
-        key = current.get(item.get("task")) or item.get("directory")
-        if key is None:
-            preparing = True
+            key = item["directory"]
+        elif item.get("kind") == "task.run":
+            key = current.get(item.get("task")) or item.get("directory")
         else:
-            occupied.add(key)
+            continue
+        yield (
+            key,
+            {
+                "jobId": job_id,
+                "kind": item["kind"],
+                "aggregateId": item["aggregate"],
+                "conversationId": item.get("conversation"),
+            },
+        )
+
+
+def occupied_directories(running, active):
+    occupied = {key for key, _ in workspace_reservations(running, active)}
+    preparing = None in occupied
+    occupied.discard(None)
     return occupied, preparing

@@ -11,6 +11,7 @@ import pytest
 from roami_agent.coordinator.native_workspace_queue import native_turn_binding, running_native_mains
 from roami_agent.dispatch.scheduler import Scheduler
 from roami_agent.dispatch.workspace_queue import directory_key
+from roami_agent.protocol.identity import now_ms
 
 
 class QueueDatabase:
@@ -19,12 +20,15 @@ class QueueDatabase:
         self.connection.row_factory = sqlite3.Row
         self.connection.executescript(
             "CREATE TABLE jobs(id,kind,aggregate_id,payload_json,state,available_ms,"
-            "lease_owner,lease_until_ms,lease_epoch INTEGER NOT NULL DEFAULT 0);"
+            "attempts INTEGER NOT NULL DEFAULT 0,lease_owner,lease_until_ms,"
+            "lease_epoch INTEGER NOT NULL DEFAULT 0);"
             "CREATE TABLE turns(id,branch_id,trigger_kind,owner_id,conversation_id,state);"
             "CREATE TABLE branches(id);"
-            "CREATE TABLE conversations(id,owner_id);"
-            "CREATE TABLE tasks(id,revision,state,target_json,intent_json);"
-            "CREATE TABLE task_attempts(id,task_id,task_revision,executor_kind,native_branch_id);"
+            "CREATE TABLE conversations(id,owner_id,deleted_ms);"
+            "INSERT INTO conversations(id,owner_id) VALUES('task-origin','alice');"
+            "CREATE TABLE tasks(id,revision,state,target_json,intent_json,origin_conversation_id,updated_ms,owner_id);"
+            "CREATE TABLE task_attempts(id,task_id,task_revision,executor_kind,native_branch_id,state);"
+            "CREATE TABLE events(event_key);"
             "CREATE TABLE project_mains(owner_id,project_id,conversation_id);"
             "CREATE TABLE coordinator_providers(owner_id,conversation_id,generation,binding_json);"
             "CREATE TABLE swarm_members(id,current_work_id,execution_generation);"
@@ -36,7 +40,7 @@ class QueueDatabase:
     def main(self, name, directory, *, state="queued", native=True, trigger="user", deferred=False):
         cid, branch = name + "-conversation", name + "-branch"
         self.connection.execute("INSERT INTO branches VALUES(?)", (branch,))
-        self.connection.execute("INSERT INTO conversations VALUES(?,'alice')", (cid,))
+        self.connection.execute("INSERT INTO conversations(id,owner_id) VALUES(?,'alice')", (cid,))
         self.connection.execute(
             "INSERT INTO turns VALUES(?,?,?,'alice',?,?)", (name, branch, trigger, cid, state)
         )
@@ -48,8 +52,8 @@ class QueueDatabase:
             )
         if state == "queued":
             self.connection.execute(
-                "INSERT INTO jobs(id,kind,aggregate_id,payload_json,state,available_ms) VALUES(?,'turn.run',?,?,'queued',0)",
-                (name, name, json.dumps({"deferred": True} if deferred else {})),
+                "INSERT INTO jobs(id,kind,aggregate_id,payload_json,state,available_ms) VALUES(?,'turn.run',?,?,'queued',?)",
+                (name, name, json.dumps({"deferred": True} if deferred else {}), now_ms()),
             )
 
     def pin(self, task, directory):
@@ -77,15 +81,17 @@ class QueueDatabase:
             else None
         )
         self.connection.execute(
-            "INSERT INTO tasks VALUES(?,1,?,?,?)", (name, state, json.dumps(target), "{}")
+            "INSERT INTO tasks VALUES(?,1,?,?,?,'task-origin',?,'alice')",
+            (name, state, json.dumps(target), "{}", now_ms()),
         )
         self.connection.execute(
-            "INSERT INTO task_attempts VALUES(?,?,1,?,NULL)", (name, name, executor)
+            "INSERT INTO task_attempts VALUES(?,?,1,?,NULL,?)",
+            (name, name, executor, "accepted" if state == "queued" else "running"),
         )
         if state == "queued":
             self.connection.execute(
-                "INSERT INTO jobs(id,kind,aggregate_id,payload_json,state,available_ms) VALUES(?,'task.run',?,?,'queued',0)",
-                (name, name, json.dumps({"runId": name})),
+                "INSERT INTO jobs(id,kind,aggregate_id,payload_json,state,available_ms) VALUES(?,'task.run',?,?,'queued',?)",
+                (name, name, json.dumps({"runId": name}), now_ms()),
             )
 
 

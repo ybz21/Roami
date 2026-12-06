@@ -275,6 +275,10 @@ export default {
   'agent.state.stopping': '正在停止',
   'agent.state.unknown': '待对账',
 
+  'agent.notification.turnTimeout': '本轮对话已超时。继续前请查看执行记录。',
+  'agent.notification.taskQueueStarvation': '任务长时间等待分配。请在执行记录中查看阻塞原因。',
+  'agent.notification.scheduledWakeBlocked': '定时唤醒持续受阻，已停止重试。请检查团队主会话。',
+  'agent.notification.scheduledWakeFailed': '定时唤醒连续失败两次。请检查会话、模型路由和最近一次执行。',
   'agent.notification.messages': '消息',
   'agent.notification.reminders': '提醒',
   'agent.notification.settings': '通知设置',

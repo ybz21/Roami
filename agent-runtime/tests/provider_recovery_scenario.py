@@ -347,7 +347,67 @@ async def restore_scheduled_team(database, executor, root):
             lambda db: db.execute("UPDATE jobs SET state='done' WHERE id=?", (source_job["id"],)),
             write=True,
         )
+        original_provider = main_proof["sessionBinding"]["providerConversationId"]
+        last_key = "main-settled-continuation"
+        await executor.command(
+            "launch",
+            "--file",
+            "-",
+            spec={
+                "key": last_key,
+                "executor": "codex",
+                "persistent": True,
+                "sessionId": main_proof["sessionId"],
+                "preparedFrom": "main-original",
+                "prompt": "Retain these additional facts",
+            },
+        )
+        async with asyncio.timeout(20):
+            while not (await executor.command("status", "--key", last_key)).get("result"):
+                await asyncio.sleep(0.1)
+        assert (await executor.command("status", "--key", last_key))["state"] == "succeeded"
         await kill(main_proof["sessionId"])
+
+        async def wait_for_exit(session_id):
+            async with asyncio.timeout(10):
+                while True:
+                    live = await asyncio.to_thread(
+                        subprocess.run,
+                        [executor.settings.cli_bin, "session", "ls", "--live", "--json"],
+                        check=True,
+                        capture_output=True,
+                    )
+                    if not any(item["id"] == session_id for item in json.loads(live.stdout)):
+                        return
+                    await asyncio.sleep(0.1)
+
+        async def wait_result(key):
+            async with asyncio.timeout(20):
+                while True:
+                    receipt = await executor.command("status", "--key", key)
+                    if receipt.get("result"):
+                        return receipt
+                    await asyncio.sleep(0.1)
+
+        stale_key = "previous-operator-recovery"
+        manual = {
+            "key": stale_key,
+            "executor": "codex",
+            "persistent": True,
+            "sessionId": main_proof["sessionId"],
+            "resumeProviderId": original_provider,
+            "resumeFrom": last_key,
+            "restoreBinding": True,
+            "title": "Previous recovery",
+            "model": "fixture-model",
+            "prompt": "Confirm the resumed session is ready",
+            "timeoutSeconds": 60,
+        }
+        (main_dir / "deny-restore.txt").touch()
+        await executor.command("launch", "--file", "-", spec=manual)
+        stale = await wait_result(stale_key)
+        assert stale["result"]["executionStarted"] is False
+        await wait_for_exit(stale["session"])
         await runtime.start()
 
         async def wake(slot, expected):
@@ -384,49 +444,43 @@ async def restore_scheduled_team(database, executor, root):
                 raise AssertionError((turn, trace))
             return turn["id"]
 
-        (main_dir / "deny-restore.txt").touch()
         await wake("preinput-failure", "failed")
-        original_provider = main_proof["sessionBinding"]["providerConversationId"]
-        first_key = (
-            "native-restore:"
-            + hashlib.sha256(
-                encoded(["main-original", main_proof["sessionId"], original_provider]).encode()
-            ).hexdigest()
-        )
-        refused = await executor.command("status", "--key", first_key)
+        retry_key = "native-restore:" + hashlib.sha256(stale_key.encode()).hexdigest()
+        refused = await wait_result(retry_key)
         assert refused["state"] == "failed"
         result = refused["result"]
         assert result["executionStarted"] is False
         assert result["inputStopped"] is True and result["outcomeKnown"] is True
         assert result["exitCodeSource"] == "not_started"
         assert not refused.get("sessionBinding")
-        assert (main_dir / "turn-count.txt").read_text() == "1"
+        assert (main_dir / "turn-count.txt").read_text() == "2"
+        await wait_for_exit(refused["session"])
         (main_dir / "deny-restore.txt").unlink()
 
-        async with asyncio.timeout(10):
-            while True:
-                live = await asyncio.to_thread(
-                    subprocess.run,
-                    [executor.settings.cli_bin, "session", "ls", "--live", "--json"],
-                    check=True,
-                    capture_output=True,
-                )
-                if not any(
-                    session["id"] == refused["session"] for session in json.loads(live.stdout)
-                ):
-                    break
-                await asyncio.sleep(0.1)
+        prepared_key = "previous-operator-recovery-completed"
+        launched = await executor.command(
+            "launch", "--file", "-", spec={**manual, "key": prepared_key}
+        )
+        prepared_key = launched["recoveryLaunchKey"]
+        prepared = await wait_result(prepared_key)
+        assert prepared["state"] == "succeeded"
+        assert (main_dir / "turn-count.txt").read_text() == "3"
 
         done = await wake("morning", "completed")
         recovered = await database.call(lambda db: main_binding(db, owner, cid))
         assert recovered["generation"] == 2
-        assert recovered["launch_key"] != first_key
+        assert recovered["launch_key"] == prepared_key
+        assert recovered["session_id"] == prepared["session"]
         assert recovered["provider_id"] == main_proof["sessionBinding"]["providerConversationId"]
         assert recovered["session_id"] != main_proof["sessionId"]
-        assert (main_dir / "turn-count.txt").read_text() == "3"
+        assert (main_dir / "turn-count.txt").read_text() == "4"
         assert (await runtime.conversations.messages(owner, cid))["messages"][-1]["content"][
             "text"
-        ].endswith("turn 3")
+        ].endswith("turn 4")
+        print(
+            "scheduled recovery advanced a proven preinput claim and adopted the prior ready session without replay",
+            flush=True,
+        )
 
         async def memory(*args):
             return {"content": "Source memory"}
@@ -500,7 +554,7 @@ async def restore_scheduled_team(database, executor, root):
         )
         await wake("evening", "failed")
         assert await database.call(lambda db: main_binding(db, owner, cid)) == recovered
-        assert (main_dir / "turn-count.txt").read_text() == "3"
+        assert (main_dir / "turn-count.txt").read_text() == "4"
         failures = await database.call(
             lambda db: rows(
                 db,
