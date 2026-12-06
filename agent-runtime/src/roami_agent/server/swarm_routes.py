@@ -240,6 +240,10 @@ def mount_swarm_routes(app, runtime, *, socket_auth=None):
     async def swarm_snapshot(sid: str, owner: Owner):
         return {"data": await runtime.swarms.snapshot(owner, sid, include_roster=True)}
 
+    @app.post("/v1/swarms/{sid}/recovery/run")
+    async def recover_swarm(sid: str, owner: HostOwner):
+        return {"data": await runtime.preflight.recover(owner, sid)}
+
     @app.get("/v1/swarms/{sid}/members")
     async def members(sid: str, owner: Owner):
         value = await runtime.swarms.snapshot(owner, sid, include_memory=False)

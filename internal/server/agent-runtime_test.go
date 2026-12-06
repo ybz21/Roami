@@ -54,6 +54,7 @@ func TestAgentRoutesUseExistingAuthAndDoNotExposeLocalCallbacks(t *testing.T) {
 		{"POST", "/api/agent/swarms/probe/members"},
 		{"POST", "/api/agent/swarms/probe/members/lifecycle"},
 		{"POST", "/api/agent/swarms/probe/execution-migrations"},
+		{"POST", "/api/agent/swarms/probe/recovery/run"},
 		{"GET", "/api/agent/conversations/probe/execution"},
 		{"PUT", "/api/agent/conversations/probe/execution"},
 		{"POST", "/api/agent/conversations/probe/execution/model"},

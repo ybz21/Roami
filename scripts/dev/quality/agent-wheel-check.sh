@@ -19,7 +19,7 @@ for bundle in standard product; do
         application=(--application roami_okr.runtime)
         tests=(test_context_rollover.py test_swarm_context_rollover.py test_swarm_goal_pulse.py test_swarm_member_health.py test_swarm_daily_http.py test_okr_development_skill.py)
     fi
-    tests+=(test_external_action_reconciliation.py)
+    tests+=(test_external_action_reconciliation.py test_preflight_gate.py test_local_go_gateway.py)
     ROAMI_AGENT_PRODUCT_BUNDLE="$bundled" uv build --wheel "$runtime" --out-dir "$folder"
     uv venv --python 3.12 "$folder/venv" --quiet
     uv pip sync --python "$folder/venv/bin/python" "$workspace/requirements.txt" --quiet
@@ -73,15 +73,17 @@ import sys
 from roami_agent.storage.migrations import SCHEMA_VERSION
 
 with sqlite3.connect(sys.argv[1]) as db:
-    assert db.execute("SELECT MAX(version) FROM schema_meta").fetchone()[0] == SCHEMA_VERSION == 46
+    assert db.execute("SELECT MAX(version) FROM schema_meta").fetchone()[0] == SCHEMA_VERSION == 47
     assert db.execute(
         "SELECT version FROM schema_meta WHERE version BETWEEN 40 AND 41 ORDER BY version"
     ).fetchall() == [(40,), (41,)]
     assert db.execute(
-        "SELECT version FROM schema_meta WHERE version BETWEEN 43 AND 46 ORDER BY version"
-    ).fetchall() == [(43,), (44,), (45,), (46,)]
+        "SELECT version FROM schema_meta WHERE version BETWEEN 43 AND 47 ORDER BY version"
+    ).fetchall() == [(43,), (44,), (45,), (46,), (47,)]
     assert db.execute("PRAGMA table_info(tool_call_reconciliations)").fetchall()
     assert db.execute("PRAGMA table_info(context_rollover_checkpoints)").fetchall()
+    assert db.execute("PRAGMA table_info(swarm_recovery_attempts)").fetchall()
+    assert db.execute("PRAGMA table_info(workspace_reservations)").fetchall()
     assert db.execute("PRAGMA foreign_key_check").fetchall() == []
 print(f"roami-agent --initialize: schema v{SCHEMA_VERSION}")
 PY

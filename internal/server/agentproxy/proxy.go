@@ -2,22 +2,27 @@ package agentproxy
 
 import (
 	"encoding/json"
-	"github.com/ybz21/Roami/internal/agent/runtime"
-	"github.com/ybz21/Roami/internal/modelgateway"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/ybz21/Roami/internal/agent/runtime"
+	"github.com/ybz21/Roami/internal/modelgateway"
 )
 
 type capabilityTransport struct {
-	standard, marketplace, models *http.Transport
+	standard, marketplace, models, recovery *http.Transport
 }
 
 func (t capabilityTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	if strings.HasPrefix(r.URL.Path, "/v1/model-gateway/") {
 		return t.models.RoundTrip(r)
+	}
+	if r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/v1/swarms/") &&
+		strings.HasSuffix(r.URL.Path, "/recovery/run") && strings.Count(r.URL.Path, "/") == 5 {
+		return t.recovery.RoundTrip(r)
 	}
 	// Bundle downloads and MCP initialization exceed the ordinary API header budget.
 	if r.URL.Path == "/v1/model-settings/verify" || strings.HasPrefix(r.URL.Path, "/v1/capability-markets") ||
@@ -34,6 +39,9 @@ func Proxy(socket string) http.Handler {
 	marketplace.ResponseHeaderTimeout = 100 * time.Second
 	models := agentruntime.Transport(modelgateway.Socket(socket))
 	models.ResponseHeaderTimeout = 100 * time.Second
+	// The recovery sequence waits for individually timed host and gateway operations.
+	recovery := agentruntime.Transport(socket)
+	recovery.ResponseHeaderTimeout = 0
 	proxy := &httputil.ReverseProxy{
 		Rewrite: func(r *httputil.ProxyRequest) {
 			r.SetURL(target)
@@ -45,7 +53,7 @@ func Proxy(socket string) http.Handler {
 			// Roami's current login is single-user; never accept identity from browser headers.
 			r.Out.Header.Set("X-Roami-Owner", "local")
 		},
-		Transport: capabilityTransport{agentruntime.Transport(socket), marketplace, models}, FlushInterval: -1,
+		Transport: capabilityTransport{agentruntime.Transport(socket), marketplace, models, recovery}, FlushInterval: -1,
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusServiceUnavailable)

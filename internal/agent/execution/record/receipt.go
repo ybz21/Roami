@@ -63,6 +63,7 @@ type Status struct {
 	RecoverySourceKey    string              `json:"recoverySourceKey,omitempty"`
 	RecoveryLaunchKey    string              `json:"recoveryLaunchKey,omitempty"`
 	ContextTail          *TranscriptTail     `json:"contextTail,omitempty"`
+	RecoveryAdopted      bool                `json:"recoveryAdopted,omitempty"`
 	ObservationErrorCode string              `json:"observationErrorCode,omitempty"`
 }
 

@@ -9,6 +9,7 @@ from roami_agent.protocol.serialization import encoded
 from roami_agent.storage.database import row, rows
 from roami_agent.storage.runtime_retention import archived_job_key
 from roami_agent.storage.swarm_delegations import current_delegation
+from roami_agent.storage.workspace_reservations import WAIT_REASON
 
 KIND = "swarm.goal.pulse"
 DEFAULT_INTERVAL_MS = 900_000
@@ -164,6 +165,30 @@ def settle_admissions(db, goal_id):
     )
 
 
+def degraded_member(db, delegation):
+    return (
+        row(
+            db,
+            "SELECT 1 FROM swarm_members m JOIN swarm_work_items w ON w.id=m.current_work_id "
+            "JOIN tasks t ON t.id=w.task_id WHERE m.swarm_id=? AND m.retired_ms IS NULL "
+            "AND m.id IN (SELECT value FROM json_each(?)) AND t.origin_conversation_id=? "
+            "AND (t.state IN ('failed','interrupted') OR EXISTS(SELECT 1 FROM jobs j "
+            "JOIN events e ON e.event_key='swarm.recovery.overdue:queue:'||j.id "
+            "WHERE t.state='queued' AND j.aggregate_id=t.id AND j.kind='task.run' AND j.state='queued') "
+            "OR EXISTS(SELECT 1 FROM task_attempts a "
+            "WHERE a.id=(SELECT latest.id FROM task_attempts latest WHERE latest.task_id=t.id "
+            "AND latest.task_revision=t.revision ORDER BY latest.attempt_no DESC LIMIT 1) "
+            "AND a.state='unknown')) LIMIT 1",
+            (
+                delegation["swarm_id"],
+                delegation["member_ids_json"],
+                delegation["mainConversationId"],
+            ),
+        )
+        is not None
+    )
+
+
 def health_state(*, paused, breaker_open, waiting, degraded):
     if paused:
         return "paused"
@@ -172,6 +197,62 @@ def health_state(*, paused, breaker_open, waiting, degraded):
     if waiting:
         return "waiting_approval"
     return "degraded" if degraded else "healthy"
+
+
+def breaker_state(goal, stamp, reason, preflight):
+    if goal["breaker_opened_ms"] is not None:
+        return goal["breaker_attempts"], goal["breaker_opened_ms"], goal["stall_reason"]
+    if reason == WAIT_REASON:
+        return goal["breaker_attempts"], None, None
+    if reason == "MAIN_BUSY" or preflight and reason:
+        attempts = goal["breaker_attempts"] + 1
+        severe = preflight and preflight[1]
+        if severe or attempts >= MAX_BUSY_PULSES:
+            return attempts, stamp, reason
+        return attempts, None, None
+    return 0, None, None
+
+
+def scheduled_breaker(db, delegation_id, stamp, reason, preflight):
+    goal = row(
+        db,
+        "SELECT * FROM swarm_goal_pulse WHERE id=? AND next_due_ms IS NOT NULL",
+        (delegation_id,),
+    )
+    if goal is None:
+        return False
+    if goal["breaker_opened_ms"] is not None:
+        return True
+    attempts, breaker, stall_reason = breaker_state(goal, stamp, reason, preflight)
+    if not attempts and not goal["breaker_attempts"]:
+        return False
+    state = (
+        goal["state"]
+        if not reason
+        else health_state(
+            paused=goal["state"] == "paused",
+            breaker_open=breaker is not None,
+            waiting=reason == "SWARM_RECOVERY_EVIDENCE_PENDING",
+            degraded=True,
+        )
+    )
+    db.execute(
+        "UPDATE swarm_goal_pulse SET breaker_attempts=?,breaker_opened_ms=?,stall_reason=?,"
+        "stall_since_ms=?,state=?,heal_actions_json=coalesce(?,heal_actions_json),updated_ms=? "
+        "WHERE id=? AND config_epoch=?",
+        (
+            attempts,
+            breaker,
+            stall_reason,
+            breaker,
+            state,
+            encoded({"fenceToken": preflight[0]}) if preflight else None,
+            stamp,
+            delegation_id,
+            goal["config_epoch"],
+        ),
+    )
+    return breaker is not None
 
 
 def complete(
@@ -187,18 +268,15 @@ def complete(
     paused=False,
     waiting=False,
     degraded=False,
+    preflight=None,
 ):
     job = row(db, "SELECT * FROM jobs WHERE id=?", (job["id"],))
     payload = json.loads(job["payload_json"])
     if job["state"] == "done":
         return payload
     occurrence = occurrence_for_job(job)
-    breaker = goal["breaker_opened_ms"]
-    attempts = goal["breaker_attempts"] if breaker is not None else 0
-    if breaker is None and reason == "MAIN_BUSY":
-        attempts = goal["breaker_attempts"] + 1
-        if attempts >= MAX_BUSY_PULSES:
-            breaker = stamp
+    attempts, breaker, stall_reason = breaker_state(goal, stamp, reason, preflight)
+    heal_actions = encoded({"fenceToken": preflight[0]}) if preflight else None
     state = health_state(
         paused=paused, breaker_open=breaker is not None, waiting=waiting, degraded=degraded
     )
@@ -207,7 +285,7 @@ def complete(
         "UPDATE swarm_goal_pulse SET last_consumed_window=max(last_consumed_window,?,?),"
         "next_due_ms=CASE WHEN ? THEN NULL ELSE (max(last_consumed_window,?,?)+1)*pulse_interval_ms END,"
         "last_pulse_ms=max(coalesce(last_pulse_ms,?),?),state=?,breaker_attempts=?,breaker_opened_ms=?,"
-        "stall_reason=?,stall_since_ms=?,updated_ms=max(updated_ms,?) "
+        "stall_reason=?,stall_since_ms=?,heal_actions_json=coalesce(?,heal_actions_json),updated_ms=max(updated_ms,?) "
         "WHERE id=? AND config_epoch=? AND next_due_ms IS NOT NULL AND last_consumed_window<?",
         (
             occurrence.occurrence_window,
@@ -220,8 +298,9 @@ def complete(
             state,
             attempts,
             breaker,
-            "MAIN_BUSY" if breaker is not None else None,
+            stall_reason,
             breaker,
+            heal_actions,
             stamp,
             occurrence.goal_id,
             occurrence.config_epoch,
@@ -233,6 +312,8 @@ def complete(
         result.update(outcome="skipped", reason="SWARM_PULSE_NOT_CURRENT")
     elif reason:
         result["reason"] = reason
+    if changed and preflight:
+        result["recoveryFence"] = preflight[0]
     if changed and state != goal["state"]:
         result.update(previousState=goal["state"], state=state)
     db.execute(

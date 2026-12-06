@@ -234,7 +234,7 @@ func (s Service) adoptedRecovery(spec, prior Spec, source providerRecoverySource
 		!record.SamePreparedProvider(*status.Binding, replacement) {
 		return nil, fmt.Errorf("SESSION_RECOVERY_BINDING_CONFLICT")
 	}
-	status.RecoveryLaunchKey, status.RecoverySourceKey = prior.Key, prior.ResumeFrom
+	status.RecoveryLaunchKey, status.RecoverySourceKey, status.RecoveryAdopted = prior.Key, prior.ResumeFrom, true
 	return &status, nil
 }
 

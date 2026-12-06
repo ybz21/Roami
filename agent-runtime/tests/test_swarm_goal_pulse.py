@@ -4,6 +4,7 @@ import asyncio
 import json
 import sqlite3
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from test_runtime import ConversationModel, until
@@ -162,6 +163,13 @@ async def test_core_monitor_processes_three_independent_pulses_and_continues_acr
     monkeypatch,
 ):
     runtime = Runtime(store, ConversationModel())
+    runtime.preflight.route_check = AsyncMock(
+        return_value=[
+            {"layer": "configuration", "status": "ok"},
+            {"layer": "cache", "status": "miss"},
+            {"layer": "admission", "status": "ok"},
+        ]
+    )
     goal = await create_goal(runtime)
     assert runtime.plugin.control_jobs is None
     assert (await ledger(goal))["pulse_interval_ms"] == 900_000

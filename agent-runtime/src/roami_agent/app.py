@@ -48,6 +48,7 @@ from roami_agent.coordinator.native_workspace_queue import native_turn_binding, 
 from roami_agent.core.loop import AgentLoop
 from roami_agent.dispatch.daily_briefs import DailyBriefs
 from roami_agent.dispatch.goal_reconciler import SCAN_INTERVAL_SECONDS, GoalReconciler
+from roami_agent.dispatch.preflight_gate import PreflightGate
 from roami_agent.dispatch.reminders import Reminders
 from roami_agent.dispatch.resource_controls import ResourceControls
 from roami_agent.dispatch.resource_leases import ResourceLeases
@@ -499,7 +500,11 @@ class Runtime:
             self.scheduler.control_jobs.update(plugin.control_jobs(self))
         self.member_model_selections = MemberModelSelections(database, self.executor, self.wakeup)
         self.scheduler.control_jobs[MEMBER_MODEL_JOB] = self.member_model_selections.advance
-        self.goal_reconciler = GoalReconciler(database, self.wakeup)
+        self.preflight = PreflightGate(
+            database, self.settings, getattr(self.executor, "command", None), self.wakeup
+        )
+        self.scheduler.preflight = self.preflight
+        self.goal_reconciler = GoalReconciler(database, self.wakeup, self.preflight)
         self.scheduler.control_jobs[GOAL_PULSE_JOB] = self.goal_reconciler.run
         if isinstance(self.executor, CodingExecutor):
             self.executor.capabilities = self.professional_capabilities
@@ -731,6 +736,7 @@ class Runtime:
     async def close(self):
         self.stopping = True
         self.scheduler.stopping = self.dispatch.stopping = True
+        await self.preflight.close()
         self.mcp.shutting_down = True
         if self.improvement is not None and self.improvement.report_worker:
             await self.improvement.report_worker.close()

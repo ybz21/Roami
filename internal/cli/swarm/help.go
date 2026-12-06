@@ -46,6 +46,7 @@ var helpSpecs = map[string]helpSpec{
 	"collect":         {"收集成员结果", "SWARM_ID [--json]", "roami swarm collect SWARM_ID --json", nil},
 	"chat":            {"查看最近讨论与结果", "SWARM_ID [--limit N] [--follow] [--json]", "roami swarm chat SWARM_ID --follow", []string{"--follow 不保证补齐超出快照窗口的历史。"}},
 	"inbox":           {"查看待处理消息", "SWARM_ID [--member ID] [--before N] [--limit N] [--json]\n  roami swarm inbox SWARM_ID --task ID --run ID --task-revision N [--json]", "roami swarm inbox SWARM_ID --limit 20", []string{"普通查看不冒充 Main 已读；绑定成员读取只记录获取，不表示已解决或任务完成。"}},
+	"recover":         {"检查并恢复团队", "SWARM_ID [--json]", "roami swarm recover SWARM_ID", []string{"须验证 Roami Web 登录。返回逐项回执。"}},
 	"wake":            {"从外部唤醒持续目标", "SWARM_ID --delegation ID --key KEY [--dry-run] [--json]", "roami swarm wake SWARM_ID --delegation DELEGATION_ID --key OCCURRENCE_ID --dry-run", []string{"同一次触发沿用同一个 key。accepted 表示触发已保存。"}},
 	"say":             {"给 Main 或成员补充需求", `SWARM_ID TEXT --key KEY [--to MEMBER --task-revision N] [--json]`, `roami swarm say SWARM_ID "补充测试" --to api --task-revision 1 --key revise-1`, []string{"须在终端验证 Roami Web 登录。指定成员时继续原任务；未知结果保持原 key、文本、接收人与任务修订。"}},
 	"post":            {"回传成员讨论与进展", "SWARM_ID TEXT --key KEY --task ID --run ID --task-revision N [选项]", `roami swarm post SWARM_ID "接口已就绪，待验收" --key note-1 --task TASK_ID --run RUN_ID --task-revision 1`, []string{"可选 --kind progress|question|blocker|handoff|reply、--message-key KEY、--reply-to ID、--recipient-member ID。", "question / blocker / handoff 持久等待原 Main 处理；不会自动唤醒模型或注入终端。"}},
@@ -128,7 +129,7 @@ func showHelp(w io.Writer, topics []string) error {
 	if name == "" || strings.Contains(specs[name].syntax, "--follow") {
 		p.Notes = append(p.Notes, "--follow 持续读取，断线退避重连；Ctrl-C 退出。")
 	}
-	p.Notes = append(p.Notes, "群 ID、成员 ID、task、run 与修订是不同身份；使用状态查询返回的值。", "执行器："+strings.Join(append([]string{"native"}, agent.Kinds()...), ", ")+"；roami 是 native 的别名。")
+	p.Notes = append(p.Notes, "团队 ID、成员 ID、task、run 与修订是不同身份；使用状态查询返回的值。", "执行器："+strings.Join(append([]string{"native"}, agent.Kinds()...), ", ")+"；roami 是 native 的别名。")
 	return p.Render(w)
 }
 

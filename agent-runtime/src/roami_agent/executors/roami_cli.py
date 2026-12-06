@@ -181,6 +181,26 @@ class CodingExecutor:
                 "SESSION_NOT_IDLE",
             }:
                 raise DomainError(response["stderr"].strip(), 409)
+            if sub == "recovery-status":
+                code = response["stderr"].strip()
+                if code in {
+                    "SESSION_RECOVERY_BINDING_CONFLICT",
+                    "SESSION_RECOVERY_TARGET_OBSERVATION_FAILED",
+                    "SESSION_RECOVERY_OUTCOME_UNRESOLVED",
+                    "SESSION_RECOVERY_STOP_UNCONFIRMED",
+                    "SESSION_RECOVERY_SOURCE_CHANGED",
+                    "SESSION_RECOVERY_TRANSCRIPT_UNAVAILABLE",
+                    "SESSION_RECOVERY_EXPLICITLY_CLOSED",
+                    "SESSION_MODEL_SELECTION_PENDING",
+                    "SESSION_LIFECYCLE_UNAVAILABLE",
+                    "SESSION_PREPARATION_UNCONFIRMED",
+                    "SESSION_BINDING_UNAVAILABLE",
+                    "SESSION_NOT_IDLE",
+                    "WORKSPACE_BUSY",
+                    "WORKSPACE_OUTCOME_UNKNOWN",
+                }:
+                    raise DomainError(code, 409)
+                raise DomainError("SESSION_RECOVERY_UNCONFIRMED", 409)
             if sub in {"launch", "close", "cleanup"} and response[
                 "stderr"
             ].strip() in SESSION_REJECTIONS | {

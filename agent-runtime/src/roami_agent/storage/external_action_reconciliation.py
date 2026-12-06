@@ -299,12 +299,14 @@ def reconcile_tool(db, tool_id, *, uncertain=False):
     return None
 
 
-def recover_unsettled_actions(db):
+def recover_unsettled_actions(db, conversation_ids=None):
     for call in rows(
         db,
         _CALLS + "x.state='unknown' AND x.lease_epoch IN (0,t.lease_epoch) "
+        "AND (? IS NULL OR t.conversation_id IN (SELECT value FROM json_each(?))) "
         "AND NOT EXISTS(SELECT 1 FROM tool_call_reconciliations r WHERE r.tool_call_id=x.id "
         "AND r.lease_epoch=COALESCE(NULLIF(x.lease_epoch,0),t.lease_epoch))",
+        (conversation_ids, conversation_ids),
     ):
         _reconcile_result(db, call, "tool-call:" + call["id"])
 

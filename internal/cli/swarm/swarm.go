@@ -75,7 +75,7 @@ func runCommand(ctx context.Context, rt runtime.Runtime, args []string, w io.Wri
 		switchFlags = "archived"
 	case "status", "show", "board":
 		switchFlags = "follow"
-	case "members", "work", "collect":
+	case "members", "work", "collect", "recover":
 	case "chat", "feed":
 		valueFlags = "limit"
 		switchFlags = "follow"
@@ -161,6 +161,9 @@ func runCommand(ctx context.Context, rt runtime.Runtime, args []string, w io.Wri
 	}
 	if command == "wake" {
 		return wakeGoal(ctx, rt, path, options, w, jsonOutput)
+	}
+	if command == "recover" {
+		return recoverTeam(ctx, path, w, jsonOutput)
 	}
 	if isMutation(command) {
 		return mutateSwarm(ctx, rt, command, path, options, w, input, jsonOutput)

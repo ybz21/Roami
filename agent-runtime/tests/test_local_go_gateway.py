@@ -11,6 +11,7 @@ from test_model_proxy import EVENTS, consume
 
 from roami_agent.protocol.errors import DomainError, ModelAdmissionRejected
 from roami_agent.providers.factory import configured_provider
+from roami_agent.providers.gateway_preflight import check_route, configured_route
 from roami_agent.server.configuration import Settings
 
 
@@ -73,6 +74,25 @@ async def test_factory_preserves_route_and_uses_local_socket(tmp_path, monkeypat
         == hashlib.sha256(b"https://must-not-connect.invalid/gateway/v1\x00fixture").hexdigest()
     )
     assert body["model"] == "fixture" and body["stream"] is True
+
+
+async def test_preflight_uses_the_managed_gateway_socket(tmp_path, monkeypatch):
+    socket = str(tmp_path / "model.sock")
+    monkeypatch.setenv("ROAMI_MODEL_GATEWAY_SOCKET", socket)
+    settings = Settings(endpoint="https://fixture.invalid/v1", model="fixture")
+    assert not settings.model_gateway_socket
+    route = configured_route(settings, "main")
+    receipts = [
+        {"layer": "configuration", "status": "ok"},
+        {"layer": "cache", "status": "miss"},
+        {"layer": "admission", "status": "ok", "callId": "fixture-probe"},
+    ]
+    seen = []
+    async with gateway_fixture(socket, seen, events=json.dumps({"data": receipts}).encode()):
+        assert await check_route(settings, route) == receipts
+    [(line, _, body)] = seen
+    assert line == "POST /internal/route-preflight HTTP/1.1"
+    assert body == route
 
 
 @pytest.mark.parametrize(
