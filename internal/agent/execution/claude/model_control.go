@@ -231,9 +231,6 @@ func (s Session) selectClaudeModel(ctx context.Context, spec record.ModelSelecti
 		}
 		return record.ClaudeModelSelection{}, claudePickerNotOpened
 	}
-	if observe && !process.Stopped(actual) {
-		return record.ClaudeModelSelection{}, fmt.Errorf("SESSION_MODEL_SELECTION_UNCONFIRMED")
-	}
 	if settings := readClaudeModelSettings(state.Binding); settings == nil || claudeSettingsHash(settings) != intent.SettingsHash {
 		return record.ClaudeModelSelection{}, fmt.Errorf("SESSION_MODEL_SELECTION_UNCONFIRMED")
 	}

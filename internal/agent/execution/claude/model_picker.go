@@ -87,11 +87,14 @@ func claudePickerModels(gateway claudeGatewayCatalog) map[string]record.ClaudePi
 const ClaudeModelSessionOnlyHint = "s to use this session only · Enter to save · Esc to cancel"
 
 const claudeModelEffortHint = "←/→ to adjust · "
+const claudeModelNavigationHint = "↓ to navigate · Enter to save · Esc to cancel"
+const claudeModelSearchHint = "↑/↓ to navigate · s to use this session only · / to search · Enter to save · Esc to cancel"
 
 type claudeModelPicker struct {
-	selected    int
-	destination int
-	moreBelow   bool
+	selected     int
+	destination  int
+	moreBelow    bool
+	navigateOnly bool
 }
 
 func claudePickerScreen(screen, model string) (claudeModelPicker, bool) {
@@ -109,7 +112,10 @@ func claudePickerScreen(screen, model string) (claudeModelPicker, bool) {
 		if start < 0 {
 			continue
 		}
-		if strings.TrimPrefix(line, claudeModelEffortHint) == ClaudeModelSessionOnlyHint {
+		footer := strings.TrimPrefix(line, claudeModelEffortHint)
+		switch footer {
+		case claudeModelNavigationHint, ClaudeModelSessionOnlyHint, claudeModelSearchHint:
+			menu.navigateOnly = footer == claudeModelNavigationHint
 			return menu, menu.selected > 0 && strings.TrimSpace(strings.Join(lines[index+1:], "\n")) == ""
 		}
 		if row := claudePickerActiveRow.FindStringSubmatch(line); row != nil {
@@ -125,7 +131,7 @@ func claudePickerScreen(screen, model string) (claudeModelPicker, bool) {
 
 func claudePickerConfirmation(screen, model string) bool {
 	_, tail, ok := strings.Cut(screen, "Switch model?")
-	if !ok || strings.Contains(tail, ClaudeModelSessionOnlyHint) {
+	if !ok || strings.Contains(tail, "s to use this session only") {
 		return false
 	}
 	for _, line := range strings.Split(tail, "\n") {
@@ -210,6 +216,7 @@ func (s Session) runClaudePicker(ctx context.Context, binding record.SessionBind
 	}
 	selected, direction := 0, "Down"
 	confirmationSent, choosing := false, true
+	navigationStarted := false
 	tick := time.NewTicker(100 * time.Millisecond)
 	defer tick.Stop()
 	for {
@@ -235,7 +242,19 @@ func (s Session) runClaudePicker(ctx context.Context, binding record.SessionBind
 			continue
 		}
 		menu, ok := claudePickerScreen(screen, model.Display)
-		if !ok || menu.selected == selected {
+		if !ok {
+			continue
+		}
+		if menu.navigateOnly {
+			if !navigationStarted {
+				if err = send("Down"); err != nil {
+					return err
+				}
+				navigationStarted = true
+			}
+			continue
+		}
+		if menu.selected == selected {
 			continue
 		}
 		selected = menu.selected

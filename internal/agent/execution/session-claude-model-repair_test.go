@@ -3,6 +3,8 @@ package agentexecution
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net"
 	"net/http"
@@ -189,7 +191,12 @@ case "$1" in
  send-keys)
    printf '%s\n' "$4" >> "$root/repair-keys"
    case "$4" in
-     Enter) printf '%s\n' 'Select model' 'Your pick is the default for new sessions. For other models, use --model.' '❯ 1. Free project route From gateway' 's to use this session only · Enter to save · Esc to cancel' > "$root/repair-screen" ;;
+     Enter|Down)
+       footer='↓ to navigate · Enter to save · Esc to cancel'
+       if [ "$4" = Down ]; then
+         footer='↑/↓ to navigate · s to use this session only · / to search · Enter to save · Esc to cancel'
+       fi
+       printf '%s\n' 'Select model' 'Your pick is the default for new sessions. For other models, use --model.' '❯ 1. Free project route From gateway' "$footer" > "$root/repair-screen" ;;
      s) cat "$root/session-only-proof" >> "$trace"; printf '%s\n' 'Set model to Free project route for this session only' '────' '❯' '────' > "$root/repair-screen" ;;
      *) exit 1 ;;
    esac ;;
@@ -226,6 +233,10 @@ esac
 	if _, err = os.Stat(filepath.Join(s.Runtime.DataDir, "repair-keys")); !os.IsNotExist(err) {
 		t.Fatalf("unproven repair touched the terminal: %v", err)
 	}
+	anchor, ok := claude.ClaudeModelCheckpoint(binding)
+	if !ok {
+		t.Fatal("fixture does not attest the transcript before model selection")
+	}
 	got, err := s.SelectClaudeModel(context.Background(), spec)
 	if err != nil || got.SessionID != binding.ID || got.ProviderID != binding.ProviderID || got.Model != route {
 		t.Fatalf("repair did not preserve the original identity: %+v %v", got, err)
@@ -244,8 +255,24 @@ esac
 	if selected, err := s.SelectClaudeModel(context.Background(), spec); err != nil || selected != got {
 		t.Fatalf("replayed repair changed its receipt: %+v %v", selected, err)
 	}
+	if err = os.Remove(filepath.Join(selectionDir, "receipt.json")); err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256(settings)
+	reserved := state
+	reserved.ModelSelection = &execrecord.ClaudeModelIntent{
+		Spec: spec, Target: execrecord.ClaudePickerModel{Display: got.NativeDisplay, NativeID: got.NativeID},
+		Anchor: anchor, SettingsHash: hex.EncodeToString(digest[:]), CompletedKey: state.CompletedKey, TurnID: state.TurnID,
+	}
+	if err = journal.Write(statePath, reserved); err != nil {
+		t.Fatal(err)
+	}
+	recovered, err := s.ObserveClaudeModel(context.Background(), spec)
+	if err != nil || recovered.Proof != got.Proof || recovered.SessionID != got.SessionID {
+		t.Fatalf("observation did not settle the reserved model selection: %+v %v", recovered, err)
+	}
 	keys, err := os.ReadFile(filepath.Join(s.Runtime.DataDir, "repair-keys"))
-	if err != nil || string(keys) != "Enter\ns\n" {
+	if err != nil || string(keys) != "Enter\nDown\ns\n" {
 		t.Fatalf("unexpected terminal control: %q %v", keys, err)
 	}
 	paste, err := os.ReadFile(filepath.Join(s.Runtime.DataDir, "repair-paste"))
