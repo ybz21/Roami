@@ -12,6 +12,7 @@ from roami_agent.coordinator.tool_evidence import ToolEvidence
 from roami_agent.protocol.http import Owner
 from roami_agent.server.model_verification import verified_routes
 from roami_agent.storage.action_approval import ActionApprovalLedger
+from roami_agent.storage.approval_gate import pending_cards as pending_action_approvals
 from roami_agent.storage.artifact_text_coverage import text_coverage
 from roami_agent.storage.context_admission import assert_context_admitted
 from roami_agent.storage.swarm_coordination_tasks import assert_dispatch_authorized
@@ -51,6 +52,7 @@ __all__ = [
     "open_main",
     "output_mime_type",
     "output_path",
+    "pending_action_approvals",
     "project_scope",
     "project_team",
     "queue_schedule_trigger",

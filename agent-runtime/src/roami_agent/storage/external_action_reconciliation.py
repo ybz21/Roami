@@ -17,7 +17,8 @@ CONFLICT = "CONFLICTING_ACTION_EVIDENCE"
 
 _CALLS = (
     "SELECT x.id,x.turn_id,x.lease_epoch,x.native_launch_key,x.action_revision,x.action_sha256,"
-    "x.idempotency_key,x.tool_name,x.state,x.result_message_id,x.arguments_json AS arguments_body,"
+    "x.idempotency_key,COALESCE(g.intent_id,x.idempotency_key) AS action_intent_id,"
+    "x.tool_name,x.state,x.result_message_id,x.arguments_json AS arguments_body,"
     "c.owner_id,t.revision,t.lease_epoch AS turn_epoch,"
     "COALESCE((SELECT p.id FROM prompt_manifests p WHERE p.turn_id=t.id "
     "AND json_extract(p.parts_json,'$.responseMessageId')=x.assistant_message_id "
@@ -25,6 +26,7 @@ _CALLS = (
     "m.content_json AS result_body "
     "FROM tool_calls x JOIN turns t ON t.id=x.turn_id "
     "JOIN conversations c ON c.id=t.conversation_id "
+    "LEFT JOIN approval_gate_claims g ON g.submission_evidence_key=x.id AND g.run_id=t.id "
     "LEFT JOIN messages m ON m.id=x.result_message_id AND m.turn_id=t.id AND m.branch_id=t.branch_id "
     "AND m.conversation_id=c.id AND m.role='tool' AND m.status='completed' AND m.deleted_ms IS NULL "
     "WHERE x.effect='write' AND "
@@ -74,7 +76,7 @@ class ActionBinding:
             call["native_launch_key"],
             call["prompt_id"],
             call["id"],
-            call["idempotency_key"],
+            call["action_intent_id"],
             call["action_revision"] or call["revision"],
             digest,
         )
@@ -261,6 +263,15 @@ def has_unresolved_actions(db, conversation_id):
             (conversation_id,),
         )
         is not None
+    )
+
+
+def for_approval(db, owner, intent, revision, digest):
+    return rows(
+        db,
+        "SELECT * FROM tool_call_reconciliations WHERE owner_id=? AND intent_id=? "
+        "AND task_revision=? AND manifest_sha256=?",
+        (owner, intent, revision, digest),
     )
 
 

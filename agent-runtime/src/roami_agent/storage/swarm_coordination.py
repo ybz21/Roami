@@ -38,6 +38,7 @@ def enqueue(
     schedule_trigger=None,
     result_redelivery=False,
     pulse_occurrence=None,
+    approval_resume=None,
 ):
     if type(limit) is not int or not 1 <= limit <= 100:
         raise DomainError("INVALID_SWARM_COORDINATION")
@@ -64,6 +65,8 @@ def enqueue(
             raise DomainError("SWARM_COORDINATION_PAUSED", 409)
     if initial_goal_id is not None and initial_goal_id != delegation["id"]:
         raise DomainError("SWARM_DELEGATION_REQUIRED", 409)
+    if approval_resume is not None and approval_resume["delegationId"] != delegation["id"]:
+        raise DomainError("SWARM_DELEGATION_REQUIRED", 409)
     conversation = row(
         db, "SELECT * FROM conversations WHERE id=?", (delegation["mainConversationId"],)
     )
@@ -79,7 +82,13 @@ def enqueue(
     items = (
         [] if result_redelivery else current_handoffs(db, delegation, limit=limit - len(results))
     )
-    if not items and not results and initial_goal_id is None and schedule_trigger is None:
+    if (
+        not items
+        and not results
+        and initial_goal_id is None
+        and schedule_trigger is None
+        and approval_resume is None
+    ):
         return None
     batch_id, turn_id, stamp = identity(), identity(), now_ms()
     db.execute(
@@ -108,6 +117,7 @@ def enqueue(
                     "coordinationBatchId": batch_id,
                     **({"resultRedelivery": True} if result_redelivery else {}),
                     **({"initialGoalId": initial_goal_id} if initial_goal_id else {}),
+                    **({"approvalResume": approval_resume} if approval_resume else {}),
                     **(
                         {"scheduleTrigger": schedule_trigger}
                         if schedule_trigger is not None
@@ -148,7 +158,8 @@ def admitted_batch(db, owner, turn_id, *, lease_epoch=None, repair=False):
     tick = row(
         db,
         "SELECT json_extract(payload_json,'$.scheduleTrigger') AS slot, "
-        "json_extract(payload_json,'$.resultRedelivery') AS redelivery FROM jobs "
+        "json_extract(payload_json,'$.resultRedelivery') AS redelivery, "
+        "json_extract(payload_json,'$.approvalResume') AS approval_resume FROM jobs "
         "WHERE kind='turn.run' AND aggregate_id=?",
         (turn_id,),
     )
@@ -161,6 +172,11 @@ def admitted_batch(db, owner, turn_id, *, lease_epoch=None, repair=False):
         **({"resultRedelivery": True} if tick and tick["redelivery"] else {}),
         **({"initialGoal": True} if start else {}),
         **({"scheduleTrigger": json.loads(tick["slot"])} if tick and tick["slot"] else {}),
+        **(
+            {"approvalResume": json.loads(tick["approval_resume"])}
+            if tick and tick["approval_resume"]
+            else {}
+        ),
     }
 
 
@@ -188,6 +204,7 @@ def evidence(value):
         **({"initialGoal": True} if value.get("initialGoal") else {}),
         **({"pulseId": value["pulseId"]} if value.get("pulseId") else {}),
         **({"scheduleTrigger": value["scheduleTrigger"]} if "scheduleTrigger" in value else {}),
+        **({"approvalResume": value["approvalResume"]} if "approvalResume" in value else {}),
     }
 
 

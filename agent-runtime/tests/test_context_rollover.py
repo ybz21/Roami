@@ -228,7 +228,7 @@ async def test_retention_protects_approval_and_reconciliation_evidence(store, wi
             turn = row(db, "SELECT * FROM turns WHERE conversation_id=?", (goal.cid,))
             db.execute("UPDATE turns SET state='running' WHERE id=?", (turn["id"],))
             db.execute(
-                "INSERT INTO action_intents VALUES('approval','alice','','',?,?,?,'original-key','write',?,1)",
+                "INSERT INTO action_intents(id,owner_id,scope_kind,scope_id,swarm_id,delegation_id,member_id,business_key,action_kind,created_turn_id,created_ms) VALUES('approval','alice','','',?,?,?,'original-key','write',?,1)",
                 (goal.sid, bound["id"], json.loads(bound["member_ids_json"])[0], turn["id"]),
             )
             db.execute("UPDATE turns SET state='completed' WHERE id=?", (turn["id"],))

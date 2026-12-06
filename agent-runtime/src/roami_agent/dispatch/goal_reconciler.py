@@ -2,12 +2,13 @@
 
 import json
 
+from roami_agent.dispatch.approval_resume import queue_ready
 from roami_agent.dispatch.preflight_gate import EVIDENCE_PENDING, RETRYABLE
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import now_ms
 from roami_agent.replies.notifications import Notifications
+from roami_agent.storage import approval_gate, swarm_member_health
 from roami_agent.storage import swarm_goal_pulse as pulse
-from roami_agent.storage import swarm_member_health
 from roami_agent.storage.database import row
 from roami_agent.storage.runtime_retention import archived_record
 from roami_agent.storage.swarm_coordination import enqueue
@@ -67,7 +68,9 @@ def advance(db, job_id, *, preflight=None):
         return finish("skipped", reason=exc.code, retire=True, batch=batch)
 
     paused = bool(team["paused"] or active_pause(db, team["id"]))
-    waiting = pending_question(db, team["active_branch_id"])
+    waiting = pending_question(db, team["active_branch_id"]) or approval_gate.waiting(
+        db, team["id"], delegation["id"]
+    )
     degraded = pulse.degraded_member(db, delegation)
     signals = {"paused": paused, "waiting": waiting, "degraded": degraded}
     if batch:
@@ -106,7 +109,11 @@ class GoalReconciler:
         self.db, self.wakeup, self.preflight = database, wakeup, preflight
 
     async def tick(self):
-        if await self.db.call(lambda db: pulse.queue_due(db, now_ms()), write=True):
+        def tick(db):
+            stamp = now_ms()
+            return pulse.queue_due(db, stamp) + queue_ready(db, stamp)
+
+        if await self.db.call(tick, write=True):
             self.wakeup.set()
 
     async def run(self, job):

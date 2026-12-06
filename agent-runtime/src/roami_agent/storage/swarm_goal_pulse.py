@@ -6,7 +6,9 @@ from typing import NamedTuple
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import identity, now_ms
 from roami_agent.protocol.serialization import encoded
+from roami_agent.storage import approval_gate
 from roami_agent.storage.database import row, rows
+from roami_agent.storage.external_action_reconciliation import has_unresolved_actions
 from roami_agent.storage.runtime_retention import archived_job_key
 from roami_agent.storage.swarm_delegations import current_delegation
 from roami_agent.storage.workspace_reservations import WAIT_REASON
@@ -197,6 +199,37 @@ def health_state(*, paused, breaker_open, waiting, degraded):
     if waiting:
         return "waiting_approval"
     return "degraded" if degraded else "healthy"
+
+
+def refresh_approval_state(db, team):
+    from roami_agent.storage.swarm_work_pause import active_pause
+    from roami_agent.storage.transcript_repository import pending_question
+
+    branch = row(
+        db, "SELECT active_branch_id FROM conversations WHERE id=?", (team["conversation_id"],)
+    )
+    unresolved = has_unresolved_actions(db, team["conversation_id"])
+    for goal in rows(
+        db,
+        "SELECT p.* FROM swarm_goal_pulse p JOIN swarm_goal_delegations d ON d.id=p.delegation_id "
+        "WHERE p.swarm_id=? AND p.next_due_ms IS NOT NULL AND d.revoked_ms IS NULL",
+        (team["id"],),
+    ):
+        delegation = current_delegation(
+            db, team["owner_id"], team["id"], goal["delegation_id"], allow_paused=True
+        )
+        waiting = approval_gate.waiting(db, team["id"], delegation["id"])
+        state = health_state(
+            paused=bool(team["paused"] or active_pause(db, team["id"])),
+            breaker_open=goal["breaker_opened_ms"] is not None,
+            waiting=waiting or unresolved or pending_question(db, branch["active_branch_id"]),
+            degraded=degraded_member(db, delegation),
+        )
+        if state != goal["state"]:
+            db.execute(
+                "UPDATE swarm_goal_pulse SET state=?,updated_ms=? WHERE id=?",
+                (state, now_ms(), goal["id"]),
+            )
 
 
 def breaker_state(goal, stamp, reason, preflight):

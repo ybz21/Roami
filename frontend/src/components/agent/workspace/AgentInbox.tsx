@@ -19,6 +19,9 @@ function noticePreview(notice: AgentNotice, t: ReturnType<typeof useI18n>['t']) 
     case 'TASK_QUEUE_STARVATION': return t('agent.notification.taskQueueStarvation')
     case 'SCHEDULED_WAKE_BLOCKED': return t('agent.notification.scheduledWakeBlocked')
     case 'SCHEDULED_WAKE_FAILED': return t('agent.notification.scheduledWakeFailed')
+    case 'ACTION_APPROVAL_SLA': return t('agent.notification.approvalSla')
+    case 'ACTION_APPROVAL_REJECTED': return t('agent.notification.approvalRejected')
+    case 'ACTION_APPROVAL_NEEDS_HUMAN': return t('agent.notification.approvalNeedsHuman')
     case 'CONTEXT_COMPACT_STALLED':
       if (notice.notice_args?.member) return t('agent.notification.contextCompactStalled', { member: notice.notice_args.member })
       break

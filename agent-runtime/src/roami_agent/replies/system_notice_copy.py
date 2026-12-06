@@ -9,6 +9,9 @@ DEFAULT_COPY = {
     "SCHEDULED_WAKE_FAILED": "团队定时唤醒连续失败两次（{code}）。请检查会话、模型路由和最近一次运行记录。",
     "MEMBER_RETIREMENT_SUGGESTED": "建议退休团队成员 {member}。请在团队成员列表中查看。",
     "CONTEXT_COMPACT_STALLED": "团队成员 {member} 的上下文压缩连续失败。请查看团队会话。",
+    "ACTION_APPROVAL_SLA": "团队操作等待审批已超时。请查看待审批事项。",
+    "ACTION_APPROVAL_REJECTED": "团队操作已驳回。请查看审批决定。",
+    "ACTION_APPROVAL_NEEDS_HUMAN": "团队操作需要人工核对执行结果。请查看审批详情。",
 }
 
 

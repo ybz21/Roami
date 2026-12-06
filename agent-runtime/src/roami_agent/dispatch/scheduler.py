@@ -190,7 +190,7 @@ class Scheduler:
                 continue
             task_run = job["kind"] == "task.run"
             native_main = job["kind"] == "turn.run" and job.get("native_binding_json") is not None
-            workspace_job = task_run or native_main
+            workspace_job = task_run or native_main or job.get("approval_resume")
             directory = directory_key(job) if workspace_job else None
             digest = leases.directory_digest(directory)
             if workspace_job and (preparing or digest in occupied or (not digest and occupied)):
@@ -394,8 +394,11 @@ class Scheduler:
                 binding = None
                 if job["kind"] == "task.run":
                     binding = native_member_binding(db, job["aggregate_id"])
-                elif job["kind"] == "turn.run" and self.native_turn_binding is not None:
-                    binding = self.native_turn_binding(db, job["aggregate_id"])
+                elif job["kind"] == "turn.run":
+                    if "approvalResume" in json.loads(job["payload_json"]):
+                        job["approval_resume"] = True
+                    if self.native_turn_binding is not None:
+                        binding = self.native_turn_binding(db, job["aggregate_id"])
                 if binding is not None:
                     job["native_binding_json"] = binding
             return queued
