@@ -4,6 +4,7 @@ import json
 
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.serialization import encoded
+from roami_agent.storage import approval_gate
 from roami_agent.storage.database import row, rows
 
 
@@ -41,7 +42,7 @@ def task_paused(db, task):
             (task["id"], task["origin_conversation_id"], task["target_json"] or "{}"),
         )
         is not None
-    )
+    ) or approval_gate.task_paused(db, task["id"])
 
 
 def set_phase(db, pause, payload, phase):

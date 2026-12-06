@@ -1,13 +1,21 @@
 package server
 
 import (
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/ybz21/Roami/internal/agent/runtime"
 	"github.com/ybz21/Roami/internal/api"
 	"github.com/ybz21/Roami/internal/server/auth"
+	"github.com/ybz21/Roami/internal/server/config"
+	metadb "github.com/ybz21/Roami/internal/storage"
 )
 
 func TestAgentRoutesUseExistingAuthAndDoNotExposeLocalCallbacks(t *testing.T) {
@@ -55,6 +63,8 @@ func TestAgentRoutesUseExistingAuthAndDoNotExposeLocalCallbacks(t *testing.T) {
 		{"POST", "/api/agent/swarms/probe/members/lifecycle"},
 		{"POST", "/api/agent/swarms/probe/execution-migrations"},
 		{"POST", "/api/agent/swarms/probe/recovery/run"},
+		{"GET", "/api/agent/swarms/probe/approvals"},
+		{"POST", "/api/agent/swarms/probe/approvals/intent/decision"},
 		{"GET", "/api/agent/conversations/probe/execution"},
 		{"PUT", "/api/agent/conversations/probe/execution"},
 		{"POST", "/api/agent/conversations/probe/execution/model"},
@@ -133,5 +143,75 @@ func TestRuntimeCapabilitySettingsCoexistWithSessionCapabilityGuide(t *testing.T
 		if !routes[route] {
 			t.Fatalf("missing independent capability route: %s", route)
 		}
+	}
+}
+
+func TestApprovalDecisionForwardsAuthenticatedHostRequest(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	data := t.TempDir()
+	t.Setenv("ROAMI_HOME", data)
+	t.Setenv("ROAMI_DATA", data)
+	t.Setenv("ROAMI_DATABASE_DIR", filepath.Join(data, "database"))
+	t.Setenv("ROAMI_BACKUP_DIR", filepath.Join(data, "backups"))
+	storage, err := metadb.ResolvePaths(config.Home(), data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := storage.Ensure(); err != nil {
+		t.Fatal(err)
+	}
+	paths, err := agentruntime.Resolve(config.Home(), data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(paths.Socket), 0700); err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("unix", paths.Socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const payload = `{"baseVersionId":"version","decision":"approved"}`
+	runtime := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil || r.Method != http.MethodPost || r.URL.Path != "/v1/swarms/team/approvals/intent/decision" || string(body) != payload {
+			t.Errorf("unexpected upstream request %s %s %s: %v", r.Method, r.URL.Path, body, err)
+		}
+		if r.Header.Get("X-Roami-Owner") != "local" || r.Header.Get("X-Roami-Member-Credential") != "" || r.Header.Get("Cookie") != "" {
+			t.Error("runtime received an untrusted identity header")
+		}
+		w.WriteHeader(http.StatusConflict)
+		_, _ = io.WriteString(w, `{"error":{"code":"ACTION_VERSION_SUPERSEDED"}}`)
+	})}
+	go func() { _ = runtime.Serve(listener) }()
+	t.Cleanup(func() { _ = runtime.Close() })
+
+	router := gin.New()
+	gate := auth.New("test-only-login", "", "", 5, 30, nil)
+	router.POST("/login", gate.Login)
+	mountAgentRuntime(router.Group("/api", gate.Middleware()), Config{DataDir: data})
+	login := httptest.NewRecorder()
+	router.ServeHTTP(login, httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(`{"password":"test-only-login"}`)))
+	cookies := login.Result().Cookies()
+	if login.Code != http.StatusOK || len(cookies) != 1 {
+		t.Fatalf("fixture login returned %d, expected a session cookie", login.Code)
+	}
+	proxy := httptest.NewServer(router)
+	t.Cleanup(proxy.Close)
+	req, err := http.NewRequest(http.MethodPost, proxy.URL+"/api/agent/swarms/team/approvals/intent/decision", strings.NewReader(payload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.AddCookie(cookies[0])
+	req.Header.Set("X-Roami-Owner", "spoofed")
+	req.Header.Set("X-Roami-Member-Credential", "member")
+	result, err := proxy.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer result.Body.Close()
+	body, err := io.ReadAll(result.Body)
+	if err != nil || result.StatusCode != http.StatusConflict || string(body) != `{"error":{"code":"ACTION_VERSION_SUPERSEDED"}}` {
+		t.Fatalf("unexpected approval response %d %s: %v", result.StatusCode, body, err)
 	}
 }

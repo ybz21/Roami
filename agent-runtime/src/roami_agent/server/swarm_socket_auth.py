@@ -3,6 +3,7 @@
 import ctypes
 import hashlib
 import hmac
+import logging
 import os
 import re
 import secrets
@@ -16,6 +17,7 @@ from uvicorn.protocols.http.h11_impl import H11Protocol
 from roami_agent.dispatch.swarm_message_binding import bound_member
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.serialization import encoded
+from roami_agent.storage.approval_gate import audit_denial
 from roami_agent.storage.database import row
 from roami_agent.storage.swarm_members import managed_team_task
 from roami_agent.storage.swarm_repository import group
@@ -24,6 +26,7 @@ from roami_agent.tools.process import execute
 MEMBER_CREDENTIAL_HEADER = "X-Roami-Member-Credential"
 PEER_PID = "roami.unix_peer_pid"
 CONNECTION_ID = "roami.unix_connection_id"
+log = logging.getLogger(__name__)
 
 
 def protect_signing_process():
@@ -78,10 +81,26 @@ class SwarmSocketAuth:
         if not self.is_host(request):
             raise DomainError("SWARM_HOST_CREDENTIAL_REQUIRED", 403)
 
+    def host_evidence(self, request):
+        self.require_host(request)
+        connection = request.scope.get(CONNECTION_ID)
+        if not connection:
+            raise DomainError("SWARM_HOST_CREDENTIAL_REQUIRED", 403)
+        return f"unix-peer:{self.parent_pid}:{connection}"
+
     async def protect_team_resource(self, request, database):
         if request.method != "POST" or self.is_host(request):
             return
         parts = request.url.path.split("/")
+        if (
+            len(parts) == 7
+            and parts[1:3] == ["v1", "swarms"]
+            and parts[4] == "approvals"
+            and parts[6] == "decision"
+        ):
+            log.warning("Denied approval decision from an untrusted peer")
+            await database.call(lambda db: audit_denial(db, parts[3], parts[5]), write=True)
+            self.require_host(request)
         if len(parts) == 6 and parts[1:3] == ["v1", "swarms"] and parts[4:] == ["recovery", "run"]:
             self.require_host(request)
             return

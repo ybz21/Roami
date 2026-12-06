@@ -73,17 +73,19 @@ import sys
 from roami_agent.storage.migrations import SCHEMA_VERSION
 
 with sqlite3.connect(sys.argv[1]) as db:
-    assert db.execute("SELECT MAX(version) FROM schema_meta").fetchone()[0] == SCHEMA_VERSION == 47
+    assert db.execute("SELECT MAX(version) FROM schema_meta").fetchone()[0] == SCHEMA_VERSION == 48
     assert db.execute(
         "SELECT version FROM schema_meta WHERE version BETWEEN 40 AND 41 ORDER BY version"
     ).fetchall() == [(40,), (41,)]
     assert db.execute(
-        "SELECT version FROM schema_meta WHERE version BETWEEN 43 AND 47 ORDER BY version"
-    ).fetchall() == [(43,), (44,), (45,), (46,), (47,)]
+        "SELECT version FROM schema_meta WHERE version BETWEEN 43 AND 48 ORDER BY version"
+    ).fetchall() == [(43,), (44,), (45,), (46,), (47,), (48,)]
     assert db.execute("PRAGMA table_info(tool_call_reconciliations)").fetchall()
     assert db.execute("PRAGMA table_info(context_rollover_checkpoints)").fetchall()
     assert db.execute("PRAGMA table_info(swarm_recovery_attempts)").fetchall()
     assert db.execute("PRAGMA table_info(workspace_reservations)").fetchall()
+    for table in ("approval_gate_decisions", "approval_gate_claims", "approval_gate_events"):
+        assert db.execute("PRAGMA table_info(" + table + ")").fetchall()
     assert db.execute("PRAGMA foreign_key_check").fetchall() == []
 print(f"roami-agent --initialize: schema v{SCHEMA_VERSION}")
 PY

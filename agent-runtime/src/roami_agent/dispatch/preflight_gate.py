@@ -21,6 +21,7 @@ from roami_agent.protocol.identity import identity, now_ms
 from roami_agent.protocol.serialization import encoded
 from roami_agent.providers.gateway_preflight import check_route, configured_route
 from roami_agent.providers.native_revival import assert_revival_safe, prepare_revival
+from roami_agent.storage import approval_gate
 from roami_agent.storage import swarm_goal_pulse as pulse
 from roami_agent.storage import workspace_reservations as leases
 from roami_agent.storage.database import event, row, rows
@@ -415,7 +416,8 @@ class PreflightGate:
                         state = pulse.health_state(
                             paused=bool(team["paused"] or active_pause(db, sid)),
                             breaker_open=False,
-                            waiting=pending_question(db, branch["active_branch_id"]),
+                            waiting=pending_question(db, branch["active_branch_id"])
+                            or approval_gate.waiting(db, sid, delegation["id"]),
                             degraded=pulse.degraded_member(db, delegation),
                         )
                         db.execute(

@@ -136,6 +136,9 @@ it('translates runtime notice codes and keeps legacy summaries as the fallback',
     { id: 6, notice_code: 'TASK_QUEUE_STARVATION' },
     { id: 5, notice_code: 'SCHEDULED_WAKE_BLOCKED' },
     { id: 4, notice_code: 'SCHEDULED_WAKE_FAILED' },
+    { id: 12, notice_code: 'ACTION_APPROVAL_SLA' },
+    { id: 11, notice_code: 'ACTION_APPROVAL_REJECTED' },
+    { id: 10, notice_code: 'ACTION_APPROVAL_NEEDS_HUMAN' },
     { id: 3, notice_code: 'NEWER_RUNTIME_NOTICE', summary: 'Fallback notice' },
   ].map(alert => ({ ...notices[0], summary: '', ...alert }))
   vi.mocked(api).mockResolvedValue({ data: { items: alerts, nextCursor: null } })
@@ -146,5 +149,8 @@ it('translates runtime notice codes and keeps legacy summaries as the fallback',
   expect(screen.getByText('agent.notification.taskQueueStarvation')).toBeTruthy()
   expect(screen.getByText('agent.notification.scheduledWakeBlocked')).toBeTruthy()
   expect(screen.getByText('agent.notification.scheduledWakeFailed')).toBeTruthy()
+  expect(screen.getByText('agent.notification.approvalSla')).toBeTruthy()
+  expect(screen.getByText('agent.notification.approvalRejected')).toBeTruthy()
+  expect(screen.getByText('agent.notification.approvalNeedsHuman')).toBeTruthy()
   expect(screen.getByText('Fallback notice')).toBeTruthy()
 })

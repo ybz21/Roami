@@ -928,6 +928,10 @@ class SwarmPlans:
 
     @staticmethod
     def dispatch_inputs(db, owner, sid, item):
+        from roami_agent.storage.approval_gate import work_paused
+
+        if work_paused(db, sid, item["id"]):
+            return None
         from roami_agent.dispatch.swarm_provider_generations import provider_for_work
 
         team = group(db, owner, sid)

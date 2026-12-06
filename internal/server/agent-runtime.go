@@ -67,6 +67,7 @@ func mountAgentRuntime(g *gin.RouterGroup, cfg Config) {
 		{"GET", "/agent/conversations/:cid/execution"}, {"PUT", "/agent/conversations/:cid/execution"}, {"PATCH", "/agent/conversations/:cid/execution"},
 		{"POST", "/agent/conversations/:cid/execution/model"}, {"DELETE", "/agent/conversations/:cid/execution/model"}, {"POST", "/agent/conversations/:cid/execution/model/reconcile"},
 		{"PUT", "/agent/conversations/:cid/execution/review-model"}, {"PATCH", "/agent/conversations/:cid/execution/review-model"}, {"POST", "/agent/conversations/:cid/execution/retry"}, {"POST", "/agent/swarms/:sid/goal/wake"}, {"POST", "/agent/swarms/:sid/recovery/run"},
+		{"GET", "/agent/swarms/:sid/approvals"}, {"POST", "/agent/swarms/:sid/approvals/:intent/decision"},
 		{"DELETE", "/agent/attachments/:attachment"},
 		{"GET", "/agent/model-settings"}, {"PUT", "/agent/model-settings"}, {"POST", "/agent/model-settings/verify"}, {"GET", "/agent/model-usage"}, {"GET", "/agent/models"}, {"POST", "/agent/models"},
 		{"GET", "/agent/conversations/:cid/messages/:mid"}, {"DELETE", "/agent/conversations/:cid/messages/:mid"},

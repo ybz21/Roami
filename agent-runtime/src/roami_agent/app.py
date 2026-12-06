@@ -46,6 +46,8 @@ from roami_agent.coordinator.main_model_selection import (
 from roami_agent.coordinator.native_main_capabilities import NativeMainCapabilities
 from roami_agent.coordinator.native_workspace_queue import native_turn_binding, running_native_mains
 from roami_agent.core.loop import AgentLoop
+from roami_agent.dispatch.approval_resume import KIND as APPROVAL_RESUME_JOB
+from roami_agent.dispatch.approval_resume import ApprovalResume
 from roami_agent.dispatch.daily_briefs import DailyBriefs
 from roami_agent.dispatch.goal_reconciler import SCAN_INTERVAL_SECONDS, GoalReconciler
 from roami_agent.dispatch.preflight_gate import PreflightGate
@@ -100,6 +102,7 @@ from roami_agent.storage.swarm_members import MEMBER_MODEL_JOB
 from roami_agent.storage.task_deliverables import TaskDeliverables
 from roami_agent.storage.turn_journal import TurnJournal
 from roami_agent.storage.workspace_files import WorkspaceFiles
+from roami_agent.tools.action_approval import register_coordinated_action_approval
 from roami_agent.tools.artifacts import register_artifact_tools
 from roami_agent.tools.browser import register_browser_tools
 from roami_agent.tools.cli_commands import CLICommands
@@ -496,6 +499,10 @@ class Runtime:
         self.settled_route_recovery = None
         if plugin.register_tools:
             plugin.register_tools(self)
+        if "swarm_action_approval" not in self.tools.registry:
+            register_coordinated_action_approval(
+                self.tools, self.main_capabilities.capability_input
+            )
         if plugin.control_jobs:
             self.scheduler.control_jobs.update(plugin.control_jobs(self))
         self.member_model_selections = MemberModelSelections(database, self.executor, self.wakeup)
@@ -506,6 +513,9 @@ class Runtime:
         self.scheduler.preflight = self.preflight
         self.goal_reconciler = GoalReconciler(database, self.wakeup, self.preflight)
         self.scheduler.control_jobs[GOAL_PULSE_JOB] = self.goal_reconciler.run
+        self.scheduler.control_jobs[APPROVAL_RESUME_JOB] = ApprovalResume(
+            database, self.wakeup, self.preflight
+        ).run
         if isinstance(self.executor, CodingExecutor):
             self.executor.capabilities = self.professional_capabilities
 

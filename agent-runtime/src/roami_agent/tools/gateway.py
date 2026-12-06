@@ -26,6 +26,7 @@ from roami_agent.protocol.serialization import encoded
 from roami_agent.protocol.tool_arguments import ToolArgumentsError
 from roami_agent.replies.source_review import DraftReviewRejected, ReplyReviewUnavailable
 from roami_agent.replies.task_progress import task_progress
+from roami_agent.storage.approval_gate import reconcile_submission
 from roami_agent.storage.context_admission import assert_context_admitted
 from roami_agent.storage.database import row
 from roami_agent.storage.external_action_reconciliation import (
@@ -239,7 +240,11 @@ class ToolGateway:
                 await self.db.call(write_progress, write=True)
 
             value = await self.tools.invoke(
-                call, role, dict(binding, progress=progress, assistantMessageId=mid)
+                call,
+                role,
+                dict(
+                    binding, progress=progress, assistantMessageId=mid, approvalToolCallId=tool_id
+                ),
             )
             if (
                 operation_name == "file_read"
@@ -865,6 +870,8 @@ class ToolGateway:
                 },
             )
             if tool and tool.effect == "write":
+                if operation_name == "swarm_action_approval" and args.get("operation") == "execute":
+                    reconcile_submission(db, tool_id)
                 reconcile_tool(
                     db,
                     tool_id,

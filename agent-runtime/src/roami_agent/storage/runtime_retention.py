@@ -12,6 +12,33 @@ BATCH_SIZE = 128
 
 CANDIDATES = {
     "tool_call_reconciliations": RETENTION_CANDIDATES,
+    "approval_gate_events": (
+        "SELECT e.* FROM approval_gate_events e WHERE e.at_ms<? "
+        "AND NOT EXISTS(SELECT 1 FROM action_intents i WHERE i.id=e.intent_id) "
+        "AND NOT EXISTS(SELECT 1 FROM approval_gate_decisions d WHERE d.id=e.decision_id "
+        "OR (d.intent_id=e.intent_id AND (e.base_version_id IS NULL OR d.base_version_id=e.base_version_id))) "
+        "AND NOT EXISTS(SELECT 1 FROM approval_gate_claims c WHERE c.intent_id=e.intent_id AND c.claim_state!='settled') "
+        "AND NOT EXISTS(SELECT 1 FROM tool_call_reconciliations r WHERE r.intent_id=e.intent_id AND r.outcome='needs_human') "
+        "AND NOT EXISTS(SELECT 1 FROM deliveries n WHERE n.event_id=json_extract(e.detail_json,'$.eventId')) "
+        "ORDER BY e.at_ms,e.id LIMIT ?"
+    ),
+    "approval_gate_decisions": (
+        "SELECT d.* FROM approval_gate_decisions d WHERE d.decided_ms<? "
+        "AND NOT EXISTS(SELECT 1 FROM action_intents i WHERE i.id=d.intent_id) "
+        "AND NOT EXISTS(SELECT 1 FROM approval_gate_claims c WHERE c.intent_id=d.intent_id AND c.claim_state!='settled') "
+        "AND NOT EXISTS(SELECT 1 FROM tool_call_reconciliations r WHERE r.intent_id=d.intent_id AND r.outcome='needs_human') "
+        "AND NOT EXISTS(SELECT 1 FROM swarm_commands c, "
+        "json_tree(CASE WHEN json_valid(c.receipt_json) THEN c.receipt_json ELSE '{}' END) j "
+        "WHERE c.command_key=d.idempotency_key OR (j.type='text' AND j.value IN (d.id,d.idempotency_key))) "
+        "ORDER BY d.decided_ms,d.id LIMIT ?"
+    ),
+    "approval_gate_claims": (
+        "SELECT c.rowid AS id,c.* FROM approval_gate_claims c WHERE c.updated_ms<? AND c.claim_state='settled' "
+        "AND NOT EXISTS(SELECT 1 FROM action_intents i WHERE i.id=c.intent_id) "
+        "AND NOT EXISTS(SELECT 1 FROM approval_gate_decisions d WHERE d.intent_id=c.intent_id) "
+        "AND NOT EXISTS(SELECT 1 FROM tool_call_reconciliations r WHERE r.intent_id=c.intent_id "
+        "AND r.outcome='needs_human') ORDER BY c.updated_ms,c.rowid LIMIT ?"
+    ),
     "context_rollover_checkpoints": (
         "SELECT k.* FROM context_rollover_checkpoints k JOIN swarm_members m ON m.id=k.member_id "
         "JOIN swarm_groups g ON g.id=m.swarm_id JOIN branches b ON b.id=k.branch_id "
@@ -106,13 +133,25 @@ async def collect_runtime_history(database, *, stamp=None):
         count = 0
         for source in sources:
             records = db.execute(CANDIDATES[source], bounds).fetchall()
+            if source == "approval_gate_claims":
+                # Claim identity has to survive SQLite rowid reuse.
+                delete = "DELETE FROM approval_gate_claims WHERE intent_id=? AND base_version_id=?"
+                identifiers = [
+                    (record["intent_id"], record["base_version_id"]) for record in records
+                ]
+                keys = [encoded(list(identifier)) for identifier in identifiers]
+            else:
+                delete = f"DELETE FROM {source} WHERE id=?"
+                identifiers = [(record["id"],) for record in records]
+                keys = [str(record["id"]) for record in records]
             db.executemany(
                 "INSERT INTO runtime_history(source,source_id,archived_ms,record_json) VALUES(?,?,?,?)",
-                [(source, str(record["id"]), stamp, encoded(dict(record))) for record in records],
+                [
+                    (source, key, stamp, encoded(dict(record)))
+                    for key, record in zip(keys, records, strict=True)
+                ],
             )
-            db.executemany(
-                f"DELETE FROM {source} WHERE id=?", [(record["id"],) for record in records]
-            )
+            db.executemany(delete, identifiers)
             count += len(records)
         return count
 

@@ -61,6 +61,12 @@ def project(plan, prompt, value, *, guidance=""):
                 else ""
             )
             + (
+                "Use swarm_action_approval with operation execute and the stored baseVersionId "
+                "to submit the approved action. The host loads the frozen adapter arguments. "
+                if value.get("approvalResume")
+                else ""
+            )
+            + (
                 "Process the pending handoffs and receipts surfaced by the runtime pulse under the "
                 "original goal. Check recorded work and effects before taking the next authorized step. "
                 if value.get("pulseId")
