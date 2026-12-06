@@ -101,14 +101,24 @@ export default function SwarmMemberDetails({ data, member, settings, onClose, on
   const roundLabel = (round: Round) => t('swarm.member.round', { number: new Intl.NumberFormat(locale).format(round.revision) })
   const rounds = detail?.rounds.items || []
   const eligibleRounds = rounds.filter(round => !round.sourceUnavailable)
-  const memberFiles = eligibleRounds.filter(round => round.artifacts?.length)
   const currentFiles = member?.work?.evidence?.artifacts || []
-  const receipt = member?.work?.evidence?.verification?.receipt?.artifactId
   const currentRound = rounds.find(round => !round.sourceUnavailable && round.task_id === member?.work?.task_id && round.revision === member?.work?.revision)
   const artifactLinks = (files: Artifact[], receiptId?: string) => <ul className="swarm-member-files">{files.map(file =>
     <li key={file.id}><a href={artifactPreviewHref(file.id)} target={phone ? undefined : '_blank'} rel="noopener noreferrer">{file.name}</a>
       {file.id === receiptId && <small>{t('swarm.workspace.receipt')}</small>}</li>)}</ul>
-  const roundReceipt = (round: Round) => round.verification?.receipt?.artifactId || (round === currentRound ? receipt : undefined)
+  const roundVerification = (round: Round) => round.verification ?? (round === currentRound ? member?.work?.evidence?.verification : undefined)
+  const unverifiableReceipt = (round: Round) => {
+    const verification = roundVerification(round)
+    return verification?.receiptAvailability === 'unavailable' || verification?.externalAction === 'unavailable'
+  }
+  const memberFiles = eligibleRounds.filter(round => round.artifacts?.length || unverifiableReceipt(round))
+  const roundFiles = (round: Round) => {
+    const receipt = roundVerification(round)?.receipt?.artifactId
+    const unavailable = unverifiableReceipt(round)
+    const files = (round.artifacts || []).filter(file => !unavailable || file.id !== receipt)
+    return <>{files.length > 0 && artifactLinks(files, unavailable ? undefined : receipt)}
+      {unavailable && <p className="swarm-note">{t('swarm.workspace.receiptUnavailable')}</p>}</>
+  }
   const executionEvidence = (round?: Round) => {
     const result = round?.executionReceipt
     if (!round || !result || result.source !== 'host_execution_result' || result.taskId !== round.task_id ||
@@ -121,8 +131,8 @@ export default function SwarmMemberDetails({ data, member, settings, onClose, on
         <dt>{t('swarm.workspace.resultHash')}</dt><dd>{result.resultSha256}</dd></dl>
     </details>
   }
-  const files = <>{memberFiles.map(round => <section key={round.id}><h4>{roundLabel(round)}</h4>{artifactLinks(round.artifacts!, roundReceipt(round))}</section>)}
-    {!path && currentFiles.length > 0 && artifactLinks(currentFiles, receipt)}
+  const files = <>{memberFiles.map(round => <section key={round.id}><h4>{roundLabel(round)}</h4>{roundFiles(round)}</section>)}
+    {!path && currentFiles.length > 0 && artifactLinks(currentFiles, member?.work?.evidence?.verification?.receipt?.artifactId)}
     {!busy && !failed && !memberFiles.length && (path || !currentFiles.length) && <p className="swarm-note">{t('swarm.workspace.noArtifacts')}</p>}</>
 
   const taskRow = (id: string, source: string, label: string, state: string, hint?: string, round?: Round) => <li key={source}>
@@ -175,8 +185,10 @@ export default function SwarmMemberDetails({ data, member, settings, onClose, on
     <div className="swarm-member-panel-body">
       {task.round?.sourceUnavailable ? <p>{t('swarm.member.sourceUnavailable')}</p> : current ? <Suspense fallback={<Spin />}><TaskInspector id={task.id} hideBack onBack={closeTask}
         select={id => openTask({ id, label: t('swarm.workspace.tab.tasks'), source: task.source })} onSession={onSession} onChanged={onChanged} /></Suspense> :
-        <>{task.round?.request_text && <Markdown>{task.round.request_text}</Markdown>}
-          {task.round && artifactLinks(task.round.artifacts || [], roundReceipt(task.round))}</>}
+        <>{task.round && <p>{t('swarm.managed.state.' + task.round.state)}</p>}
+          {task.round?.request_text && <Markdown>{task.round.request_text}</Markdown>}
+          {task.round && roundFiles(task.round)}</>}
+      {current && task.round && unverifiableReceipt(task.round) && <p className="swarm-note">{t('swarm.workspace.receiptUnavailable')}</p>}
       {!task.round?.sourceUnavailable && executionEvidence(task.round)}
     </div>
   </section>

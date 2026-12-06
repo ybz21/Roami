@@ -12,6 +12,7 @@ import NativeSessionArtifacts from './NativeSessionArtifacts'
 import '../tasks/agent-tasks.css'
 import { api } from '../../../api'
 import { useI18n } from '../../../i18n'
+import { useWorkspaceStateStore } from '../../../view-state'
 import NativeConversation from './NativeConversation'
 import { agentDataKey } from '../workspace/agent-data-cache'
 import { openAgentPage } from '../workspace/agent-page-route'
@@ -58,6 +59,10 @@ function SessionConversation({ embedded, metadata, refreshMetadata, node, projec
   const draftKey = 'roami.native.draft.' + agentDataKey(path)
   const [draft, edit] = useAgentDraft(draftKey)
   const scroll = useRef<HTMLDivElement>(null), follow = useRef(true), prepend = useRef<number | null>(null)
+  const store = useWorkspaceStateStore()
+  const reading = useMemo(() => embedded ? store.node(node).child('page', 'swarm.native', 'session', metadata.nativeSessionId, metadata.conversationId || '') : null,
+    [embedded, store, node, metadata.nativeSessionId, metadata.conversationId])
+  const restoredReading = useRef(false)
   const draftRef = useRef(draft); draftRef.current = draft
   const pending = useRef<{ text: string; revision: number; key: string } | null>(null), sending = useRef(false), alive = useRef(true)
   const olderRequest = useRef<AbortController | null>(null)
@@ -102,7 +107,7 @@ function SessionConversation({ embedded, metadata, refreshMetadata, node, projec
       try {
         await onManagedSend(text)
         if (alive.current && draftRef.current.trim() === text) setDraft('')
-        if (alive.current) { snapshot.refresh(); conversation.refresh() }
+        if (alive.current) { follow.current = true; snapshot.refresh(); conversation.refresh() }
         return true
       } catch (error) {
         if (alive.current) setError(error instanceof Error ? error.message : t('agent.requestFailed'))
@@ -138,10 +143,21 @@ function SessionConversation({ embedded, metadata, refreshMetadata, node, projec
   useLayoutEffect(() => {
     const element = scroll.current
     if (!element || tab !== 'conversation') return
+    if (reading && !restoredReading.current && !conversation.value) return
+    if (reading && !restoredReading.current) {
+      const saved = reading.get<{ top: number; follow: boolean }>('scroll')
+      restoredReading.current = true
+      if (saved && !saved.follow) { element.scrollTop = saved.top; follow.current = false; return }
+    }
     if (prepend.current !== null) { element.scrollTop += element.scrollHeight - prepend.current; prepend.current = null }
     else if (follow.current) element.scrollTop = element.scrollHeight
-  }, [messages.length, messages[messages.length - 1]?.content.text])
-  useLayoutEffect(() => { if (scroll.current) scroll.current.scrollTop = positions.current[tab] ?? (tab === 'conversation' ? scroll.current.scrollHeight : 0) }, [tab])
+  }, [tab, reading, Boolean(conversation.value), messages.length, messages[messages.length - 1]?.content.text])
+  useLayoutEffect(() => {
+    const element = scroll.current
+    if (element && (tab !== 'conversation' || !reading || positions.current[tab] !== undefined)) {
+      element.scrollTop = positions.current[tab] ?? (tab === 'conversation' ? element.scrollHeight : 0)
+    }
+  }, [tab, reading])
   const projectId = task?.projectId || metadata.projectId
   const current = detail?.attempts[0]
   const failure = task?.state === 'failed' && current?.revision === task.revision ? taskFailureKey(detail?.outcome?.errorCode || current.result?.summary) || 'agent.requestFailed' : ''
@@ -158,7 +174,12 @@ function SessionConversation({ embedded, metadata, refreshMetadata, node, projec
       const next = event.key === 'Home' ? 0 : event.key === 'End' ? 2 : (index + (event.key === 'ArrowRight' ? 1 : 2)) % 3
       switchTab(tabs[next]); document.getElementById('native-tab-' + tabs[next])?.focus()
     }}>{t('agent.task.sessionTab.' + value)}</button>)}</div>
-    <div ref={scroll} onScroll={event => { const element = event.currentTarget; if (tab === 'conversation') follow.current = element.scrollHeight - element.scrollTop - element.clientHeight < 80 }} data-pagination-edge={tab === 'conversation' ? 'start' : undefined} className="native-session-content" role="tabpanel" id="native-session-panel" aria-labelledby={'native-tab-' + tab}>
+    <div ref={scroll} onScroll={event => {
+      const element = event.currentTarget
+      if (tab !== 'conversation' || !element.clientHeight) return
+      follow.current = element.scrollHeight - element.scrollTop - element.clientHeight < 80
+      if (restoredReading.current) reading?.set('scroll', { top: element.scrollTop, follow: follow.current }, 'view')
+    }} data-pagination-edge={tab === 'conversation' ? 'start' : undefined} className="native-session-content" role="tabpanel" id="native-session-panel" aria-labelledby={'native-tab-' + tab}>
       {(!detail && !snapshot.detail.failed) && <Spin />}
       {snapshot.detail.failed && <p role="alert">{t('agent.activity.detailsUnavailable')} <button type="button" className="tt-act" onClick={snapshot.refresh}>{t('agent.retry')}</button></p>}
       {tab === 'conversation' && <div className="native-session-messages conversation-transcript" role="log" aria-label={t('agent.task.conversation')}>

@@ -4,7 +4,7 @@ export type SwarmWork = {
   task_id: string | null; revision: number | null; state: SwarmState; dispatch_error: string | null
   dependencies: { upstreamId: string; revision: number; artifactId?: string }[]
   deliverables?: { kind: 'artifact' | 'external_action'; description: string; mimeType?: string }[]
-  evidence?: { artifacts: { id: string; name: string; mimeType: string; sizeBytes: number; sha256: string; downloadUrl: string }[]; verification: { kind?: string; state?: string; externalAction?: string | null; receipt?: { artifactId: string; target: string; state: string }; [key: string]: unknown } | null }
+  evidence?: { artifacts: { id: string; name: string; mimeType: string; sizeBytes: number; sha256: string; downloadUrl: string }[]; verification: { kind?: string; state?: string; externalAction?: string | null; receiptAvailability?: 'verified' | 'unavailable'; receipt?: { artifactId: string; target: string; state: string }; [key: string]: unknown } | null }
   attempt: { runId: string; state: string; interactionCode?: string; sessionId?: string; finishedMs?: number; summary?: string } | null
   memberId?: string
 }
@@ -12,6 +12,7 @@ export type SwarmMember = {
   id: string; swarm_id: string; name: string; executor: string; dutyPreview: string; workId: string | null
   taskId: string | null; taskRevision: number | null; state: string; memoryPath: string; roundCount: number
   model?: string | null
+  modelSelection?: { state: string; model: string }
   retiredAtMs?: number | null
   intakePaused?: boolean
   provider?: { generation: number; model: string | null; sessionId: string }

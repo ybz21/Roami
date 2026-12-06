@@ -623,6 +623,33 @@ it('loads role history only on demand and preserves the chat recipient and draft
   expect(document.querySelector('.swarm-conversation-pane')?.getAttribute('data-recipient')).toBe('role')
 })
 
+it('keeps historical acceptance and the host execution record when the verification receipt is unavailable', async () => {
+  registeredTeam()
+  const member = { ...test.data!.members![0], duty: 'Durable responsibility' }
+  const round = { id: 11, task_id: 'task', revision: 1, state: 'succeeded', request_text: 'Historical task',
+    verification: { kind: 'declared_deliverables', state: 'accepted', externalAction: 'unavailable', receiptAvailability: 'unavailable' },
+    artifacts: [], attempts: [{ runId: 'previous-run' }],
+    executionReceipt: { receiptId: 'result', source: 'host_execution_result', taskId: 'task', taskRevision: 1, runId: 'previous-run', resultSha256: 'a'.repeat(64), executionState: 'succeeded', outcomeKnown: true, inputStopped: null },
+  }
+  test.data!.work[0].revision = 2
+  test.data!.members![0].taskRevision = 2
+  const original = test.api.getMockImplementation()!
+  test.api.mockImplementation((method: string, path: string) => path === '/agent/swarms/sw-one/members/role'
+    ? Promise.resolve({ data: { member, rounds: { items: [round], nextBefore: null } } }) : original(method, path))
+  render(<ManagedSwarm id="sw-one" onBack={vi.fn()} openTerm={vi.fn()} />)
+  openMemberSettings('role')
+  fireEvent.click(screen.getByRole('tab', { name: 'swarm.workspace.tab.artifacts' }))
+  expect(await screen.findByText('swarm.workspace.receiptUnavailable')).toBeTruthy()
+  expect(within(screen.getByRole('tabpanel')).queryByRole('link')).toBeNull()
+  fireEvent.click(screen.getByRole('tab', { name: 'swarm.workspace.tab.tasks' }))
+  fireEvent.click(await screen.findByRole('button', { name: /swarm.workspace.historyRound/ }))
+  const detail = within(document.querySelector('.swarm-member-task-detail') as HTMLElement)
+  expect(detail.getByText('swarm.managed.state.succeeded')).toBeTruthy()
+  expect(detail.getByText('swarm.workspace.receiptUnavailable')).toBeTruthy()
+  expect(detail.getByText(/swarm.workspace.executionReceipt/)).toBeTruthy()
+  expect(detail.queryByRole('link')).toBeNull()
+})
+
 it('uses the actual private Main turn for the scene and releases it outside the scene', () => {
   test.mainTurns = [{ state: 'running' }]
   test.data!.mainState = 'idle'

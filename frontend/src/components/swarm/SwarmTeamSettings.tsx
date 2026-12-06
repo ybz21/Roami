@@ -1,9 +1,9 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { App, Button, Checkbox, Input, Select } from 'antd'
 import { api } from '../../api'
 import { AgentLogo } from '../../icons'
 import { isAgentKind } from '../../agent-kind'
-import { useViewState } from '../../view-state'
+import { useViewState, useWorkspaceStateStore } from '../../view-state'
 import type { ViewStateScope } from '../../workspace-state'
 import { useI18n } from '../../i18n'
 import { usePageEffect } from '../../page-activity'
@@ -30,8 +30,12 @@ type MainExecution = {
 const logoOptions: SwarmLogo[] = ['initial', 'broadcast', 'target', 'swarm']
 
 type ModelSelection = { state?: string }
-type CheckModel = () => Promise<ModelSelection | undefined>
-type ApplyModel = (model: string, allowMetered: boolean) => Promise<CheckModel | undefined>
+type ModelWrite = { path: string; method: 'PUT' | 'POST'; body: object }
+type ModelDraft = { model: string; baseline: string; request?: ModelWrite; awaiting?: boolean }
+type PrepareModel = (model: string, allowMetered: boolean) => ModelWrite
+type SubmitModel = (request: ModelWrite) => Promise<ModelSelection | undefined>
+const awaitingModel = (selection?: { state: string; model: string } | null) =>
+  selection && ['pending', 'unconfirmed'].includes(selection.state) ? selection.model : undefined
 const failureReason = (cause: unknown) => {
   const error = cause as Error & { status?: number; apiError?: { message?: string; code?: string } }
   return error.apiError?.code || error.apiError?.message || (error.status ? 'HTTP ' + error.status : error.message)
@@ -49,6 +53,8 @@ export default function SwarmTeamSettings({ data, members, refresh, section = 'a
   const nameId = useId()
   const logoId = useId()
   const node = useCurrentNodeId()
+  const store = useWorkspaceStateStore()
+  const modelScope = useMemo(() => store.node(node).child('page', 'swarm', data.id, 'model'), [store, node, data.id])
   const [draftName, setDraftName] = useState<string>()
   const [draftLogo, setDraftLogo] = useState<SwarmLogo>()
   const name = draftName ?? data.name
@@ -76,20 +82,17 @@ export default function SwarmTeamSettings({ data, members, refresh, section = 'a
   const mainIdle = ['completed', 'idle', 'failed'].includes(data.mainState || '')
   const mainCanChangeModel = mainIdle || (data.mainState === 'queued' && !!data.mainModelWait)
   const models = (catalog.value?.models || []).filter(model => model.configured && model.enabled && !model.gatewayHidden)
-  const modelChange = async (path: string, method: 'PUT' | 'POST', body: object) => {
-    const request = { ...body, commandKey: crypto.randomUUID() }
-    const submit = async (): Promise<ModelSelection | undefined> => {
-      if (node !== currentNodeId()) throw new Error('NODE_CHANGED')
-      const { data: result } = await api(method, path, request)
-      if (node === currentNodeId() && result?.state !== 'pending') {
-        execution.refresh()
-        void refresh()
-      }
-      return result
+  const modelWrite = (path: string, method: 'PUT' | 'POST', body: object): ModelWrite =>
+    ({ path, method, body: { ...body, commandKey: crypto.randomUUID() } })
+  const submitModel: SubmitModel = async request => {
+    if (node !== currentNodeId()) throw new Error('NODE_CHANGED')
+    const { data: result } = await api(request.method, request.path, request.body)
+    if (node === currentNodeId() && result?.state !== 'pending') {
+      execution.refresh()
+      void refresh()
     }
-    const result = await submit()
     if (result?.state === 'rejected') throw new Error('MODEL_SELECTION_REJECTED')
-    return result?.state === 'pending' ? submit : undefined
+    return result
   }
 
   const canSaveProfile = !data.archived && !savingProfile && !!name.trim()
@@ -113,8 +116,12 @@ export default function SwarmTeamSettings({ data, members, refresh, section = 'a
     }
   }
 
-  const row = (key: string, label: string, model: string | undefined, enabled: boolean, onApply: ApplyModel, executor?: string, pending?: string) =>
-    <TeamModelRow key={key} {...{ label, model, models, includeMetered, enabled: enabled && !data.archived, readOnly: data.archived, executor, onApply, pending }} />
+  const row = (id: string, type: 'execution' | 'review', label: string, model: string | undefined, baseline: unknown[], enabled: boolean,
+    prepare: PrepareModel, executor?: string, pending?: string, readOnly = data.archived) => {
+    const key = JSON.stringify([id, type])
+    return <TeamModelRow key={key} scope={modelScope} draftKey={key} baseline={JSON.stringify([model, ...baseline])}
+      {...{ label, model, models, includeMetered, enabled: enabled && !data.archived, readOnly, executor, prepare, submit: submitModel, pending }} />
+  }
 
   return <div className="swarm-settings">
     {section !== 'models' && <form className="swarm-settings-profile" onSubmit={event => { event.preventDefault(); if (canSaveProfile) void saveProfile() }}>
@@ -142,11 +149,11 @@ export default function SwarmTeamSettings({ data, members, refresh, section = 'a
       {catalog.loading && <p role="status">{t('common.loading')}</p>}
       {execution.failed && <p className="swarm-note" role="alert">{t('swarm.settings.loadFailed')} <button className="tt-act" type="button" onClick={execution.refresh}>{t('agent.retry')}</button></p>}
       {mainExecution && executionPath && <>
-        {row('main', t('swarm.conversation.main'), mainExecution.model, mainExecution.executor === 'claude' && mainCanChangeModel, (model, allowMetered) =>
-          modelChange(executionPath + '/model', 'POST', { projectId: requestProjectId, model, expectedModel: mainExecution.model, expectedGeneration: mainExecution.generation, allowMetered }), mainExecution.executor,
-          mainExecution.modelSelection?.state === 'pending' ? mainExecution.modelSelection.model : undefined)}
-        {row('review', t('swarm.settings.review'), mainExecution.reviewRoute?.model || undefined, mainCanChangeModel, (model, allowMetered) =>
-          modelChange(executionPath + '/review-model', 'PUT', { projectId: requestProjectId, model, expectedGeneration: mainExecution.generation, expectedReviewRevision: mainExecution.reviewRoute?.revision || 0, allowMetered }))}
+        {row('main', 'execution', t('swarm.conversation.main'), mainExecution.model, [mainExecution.conversationId, mainExecution.generation, mainExecution.executor], mainExecution.executor === 'claude' && mainCanChangeModel, (model, allowMetered) =>
+          modelWrite(executionPath + '/model', 'POST', { projectId: requestProjectId, model, expectedModel: mainExecution.model, expectedGeneration: mainExecution.generation, allowMetered }), mainExecution.executor,
+          awaitingModel(mainExecution.modelSelection))}
+        {row('main', 'review', t('swarm.settings.review'), mainExecution.reviewRoute?.model || undefined, [mainExecution.conversationId, mainExecution.generation, mainExecution.reviewRoute?.revision], mainCanChangeModel, (model, allowMetered) =>
+          modelWrite(executionPath + '/review-model', 'PUT', { projectId: requestProjectId, model, expectedGeneration: mainExecution.generation, expectedReviewRevision: mainExecution.reviewRoute?.revision || 0, allowMetered }))}
       </>}
       {members.map(member => {
         const work = member.work, registered = member.registered, provider = registered?.provider
@@ -157,18 +164,18 @@ export default function SwarmTeamSettings({ data, members, refresh, section = 'a
           const canMigrate = data.paused && !mainBusy && stopped && !data.archived
           const disabledReason = !data.paused ? 'swarm.settings.pauseRequired' : mainBusy ? 'swarm.settings.mainBusy' : !stopped ? 'swarm.settings.runtimeHint' : ''
           return <div className="swarm-settings-model" key={member.id}>
-            <TeamModelRow label={member.name} models={models} includeMetered={includeMetered} enabled={canMigrate} readOnly={data.archived || !canMigrate} executor={member.executor}
-              onApply={(next) => modelChange(swarmPath + '/execution-migrations', 'POST', { expectedRevision: data.revision, members: [{ memberId: member.id, executor: member.executor, model: next }] })} />
+            {row(member.id, 'execution', member.name, undefined, ['migration', data.revision, member.executor], canMigrate,
+              next => modelWrite(swarmPath + '/execution-migrations', 'POST', { expectedRevision: data.revision, members: [{ memberId: member.id, executor: member.executor, model: next }] }), member.executor, undefined, data.archived || !canMigrate)}
             {disabledReason && <small className="swarm-note">{t(disabledReason)}</small>}
           </div>
         }
         const mutable = !!(member.executor === 'claude' && work?.task_id && work.revision && work.attempt?.runId
           && provider?.generation && registered?.model && ['succeeded', 'failed', 'interrupted', 'waiting_user'].includes(work.state))
-        return row(member.id, member.name, model, mutable, (next, allowMetered) =>
-          modelChange(swarmPath + '/members/' + encodeURIComponent(member.id) + '/model', 'POST', {
+        return row(member.id, 'execution', member.name, model, [work?.task_id, work?.revision, work?.attempt?.runId, provider?.generation, member.executor], mutable, (next, allowMetered) =>
+          modelWrite(swarmPath + '/members/' + encodeURIComponent(member.id) + '/model', 'POST', {
             model: next, allowMetered, taskId: work!.task_id, expectedGeneration: provider!.generation,
             expectedTaskRevision: work!.revision, expectedRunId: work!.attempt!.runId, expectedModel: registered!.model,
-          }), member.executor)
+          }), member.executor, awaitingModel(registered?.modelSelection))
       })}
       <p className="swarm-note">{t('swarm.settings.runtimeHint')}</p>
     </section>}
@@ -223,75 +230,76 @@ export function SwarmAddMember({ data, refresh, scope, onAdded }: {
   </section>
 }
 
-function TeamModelRow({ label, model, models, includeMetered, enabled, readOnly, executor, pending, onApply }: {
-  label: string; model?: string; models: GatewayModel[]; includeMetered: boolean; enabled: boolean; readOnly?: boolean; executor?: string; pending?: string; onApply: ApplyModel
+function TeamModelRow({ label, model, models, includeMetered, enabled, readOnly, executor, pending, scope, draftKey, baseline, prepare, submit }: {
+  label: string; model?: string; models: GatewayModel[]; includeMetered: boolean; enabled: boolean; readOnly?: boolean; executor?: string; pending?: string
+  scope: ViewStateScope; draftKey: string; baseline: string; prepare: PrepareModel; submit: SubmitModel
 }) {
   const { t } = useI18n()
   const { modal } = App.useApp()
-  const [choice, setChoice] = useState<string>()
-  const [sent, setSent] = useState<{ model: string; check: CheckModel }>()
+  const [draft, setDraft] = useViewState<ModelDraft | null>(draftKey, null, { scope, policy: value => value ? 'draft' : 'view' })
   const [saving, setSaving] = useState(false)
-  const [failed, setFailed] = useState(false)
   const [failure, setFailure] = useState('')
   const [paused, setPaused] = useState(false)
   const [checking, setChecking] = useState(false)
-  const selected = models.find(entry => entry.id === choice)
   const pendingRef = useRef(pending); pendingRef.current = pending
+  const currentBaseline = useRef(baseline); currentBaseline.current = baseline
   const lastPending = useRef(pending)
+  const submitRef = useRef(submit); submitRef.current = submit
+  const choice = draft?.baseline === baseline ? draft.model : undefined
+  const selected = models.find(entry => entry.id === choice)
+  const awaiting = Boolean(pending || draft?.awaiting)
+  const finish = (submitted: ModelDraft, applied: boolean) => {
+    setDraft(current => current === submitted ? applied ? null : { ...current, awaiting: false } : current)
+  }
   useEffect(() => {
+    if (!pending && draft?.model === model) setDraft(current => current === draft ? null : current)
     if (lastPending.current && !pending) {
-      // Host no longer holds the switch: resume the check so a retained sent can settle.
       setPaused(false)
-      if (!sent) { setFailed(false); setFailure('') }
+      if (!draft?.awaiting) setFailure('')
     }
     lastPending.current = pending
-  }, [pending, sent])
-  const awaiting = Boolean(pending || sent)
-  usePageEffect(() => {
-    if (!sent || paused) return
-    const check = pollWhileVisible(async signal => {
-      try {
-        const result = await sent.check()
-        if (signal.aborted || result?.state === 'pending') return
-        setSent(undefined)
-        setFailed(result?.state !== 'applied')
-        setFailure(result?.state === 'applied' ? '' : result?.state || 'MODEL_SELECTION_REJECTED')
-      } catch (cause) {
-        if (signal.aborted) return
-        setFailed(true)
-        setFailure(failureReason(cause))
-        // Keep the row locked only while the host may still hold this pending switch.
-        if (pendingRef.current) setPaused(true); else setSent(undefined)
-      }
-    }, 2000)
-    return check.stop
-  }, [sent, paused])
-  const retry = async () => {
-    if (!sent || checking) return
-    setChecking(true); setFailed(false); setFailure('')
+  }, [pending, draft, model, setDraft])
+  const check = async (submitted: ModelDraft, signal?: AbortSignal) => {
     try {
-      const result = await sent.check()
-      if (result?.state === 'pending') { setPaused(false); return }
-      setSent(undefined); setPaused(false)
-      setFailed(result?.state !== 'applied')
-      setFailure(result?.state === 'applied' ? '' : result?.state || 'MODEL_SELECTION_REJECTED')
-    } catch (cause) { setFailed(true); setFailure(failureReason(cause)) }
-    finally { setChecking(false) }
+      const result = await submitRef.current(submitted.request!)
+      if (signal?.aborted || result?.state === 'pending') return
+      if (result?.state === 'unconfirmed') { setPaused(true); setFailure('MODEL_SELECTION_UNCONFIRMED'); return }
+      if (result?.state !== 'applied') throw new Error(result?.state || 'MODEL_SELECTION_REJECTED')
+      finish(submitted, true)
+      setPaused(false); setFailure('')
+    } catch (cause) {
+      if (signal?.aborted) return
+      setFailure(failureReason(cause))
+      if (pendingRef.current) setPaused(true)
+      else finish(submitted, false)
+    }
+  }
+  usePageEffect(() => {
+    if (!draft?.request || !draft.awaiting || paused || saving) return
+    const poll = pollWhileVisible(signal => check(draft, signal), 2000)
+    return poll.stop
+  }, [draft, paused, saving])
+  const retry = async () => {
+    if (!draft?.request || checking) return
+    setChecking(true); setFailure('')
+    await check(draft)
+    setChecking(false)
   }
   const options = models.filter(entry => includeMetered || freeGatewayModel(entry) || entry.id === model)
     .map(entry => ({ value: entry.id, label: entry.name, disabled: !includeMetered && !freeGatewayModel(entry) }))
   if (model && !options.some(entry => entry.value === model)) options.unshift({ value: model, label: model, disabled: true })
   const apply = async (allowMetered: boolean) => {
-    if (!choice) return
-    setSaving(true)
-    setFailed(false)
-    setFailure('')
+    if (!draft || !choice || awaiting || saving || currentBaseline.current !== baseline || scope.get(draftKey) !== draft) return
+    const request = draft.request ?? prepare(choice, allowMetered)
+    const submitted = { ...draft, request, awaiting: true }
+    setSaving(true); setFailure(''); setDraft(submitted)
     try {
-      const check = await onApply(choice, allowMetered)
-      if (check) setSent({ model: choice, check })
-      setChoice(undefined)
-    } catch (cause) { setFailed(true); setFailure(failureReason(cause)) }
-    finally { setSaving(false) }
+      const result = await submit(request)
+      if (result?.state === 'unconfirmed') { setPaused(true); setFailure('MODEL_SELECTION_UNCONFIRMED') }
+      else if (result?.state !== 'pending') finish(submitted, true)
+    } catch (cause) {
+      finish(submitted, false); setFailure(failureReason(cause))
+    } finally { setSaving(false) }
   }
   const commit = () => {
     if (!selected) return
@@ -302,15 +310,19 @@ function TeamModelRow({ label, model, models, includeMetered, enabled, readOnly,
     <label>
       {isAgentKind(executor) && <AgentLogo kind={executor} />}
       {label}
-      <Select aria-label={label} value={choice || pending || sent?.model || model}
+      <Select aria-label={label} value={pending || (draft?.awaiting ? draft.model : undefined) || choice || model}
         showSearch optionFilterProp="label"
-        placeholder={t('swarm.settings.unavailable')} options={options} onChange={setChoice}
+        placeholder={t('swarm.settings.unavailable')} options={options}
+        onChange={value => { setFailure(''); setDraft(value === model ? null : { model: value, baseline }) }}
         disabled={readOnly || saving || awaiting || !models.length} />
     </label>
     <Button onClick={commit} loading={saving}
       disabled={!enabled || awaiting || !selected || choice === model || (!includeMetered && !freeGatewayModel(selected))}>{t('swarm.settings.apply')}</Button>
-    {(awaiting || failed) && <small role={failed ? 'alert' : 'status'}>{failed
-      ? <>{t('swarm.settings.modelFailed')}{failure ? ` · ${failure}` : ''}{sent && <button type="button" className="tt-act" disabled={checking} onClick={() => void retry()}>{t('agent.retry')}</button>}</>
+    {draft && !awaiting && !saving && <small>{draft.baseline !== baseline && t('swarm.settings.modelBaselineChanged')}
+      <button className="tt-act" type="button" onClick={() => { setDraft(null); setFailure('') }}>{t('common.cancel')}</button></small>}
+    {(awaiting || failure) && <small role={failure ? 'alert' : 'status'}>{failure
+      ? <>{failure === 'MODEL_SELECTION_UNCONFIRMED' ? t('swarm.settings.modelUnconfirmed') : `${t('swarm.settings.modelFailed')} · ${failure}`}
+        {draft?.awaiting && <button className="tt-act" type="button" disabled={checking} onClick={() => void retry()}>{t('agent.retry')}</button>}</>
       : t('swarm.settings.modelPending')}</small>}
   </div>
 }
