@@ -13,11 +13,11 @@ for bundle in standard product; do
     folder="$workspace/$bundle"
     bundled=0
     application=()
-    tests=(test_swarm_goal_pulse.py test_independent_team.py test_scoped_coordination_upgrade.py test_tool_receipts.py)
+    tests=(test_swarm_goal_pulse.py test_swarm_member_health.py test_independent_team.py test_scoped_coordination_upgrade.py test_tool_receipts.py)
     if [[ "$bundle" == product ]]; then
         bundled=1
         application=(--application roami_okr.runtime)
-        tests=(test_swarm_goal_pulse.py test_swarm_daily_http.py test_okr_development_skill.py)
+        tests=(test_swarm_goal_pulse.py test_swarm_member_health.py test_swarm_daily_http.py test_okr_development_skill.py)
     fi
     ROAMI_AGENT_PRODUCT_BUNDLE="$bundled" uv build --wheel "$runtime" --out-dir "$folder"
     uv venv --python 3.12 "$folder/venv" --quiet

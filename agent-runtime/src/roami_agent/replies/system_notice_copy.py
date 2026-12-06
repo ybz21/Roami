@@ -7,6 +7,7 @@ DEFAULT_COPY = {
     "TASK_QUEUE_STARVATION": "任务长时间等待分配。请在执行记录中查看阻塞原因。",
     "SCHEDULED_WAKE_BLOCKED": "定时唤醒持续受阻，已停止重试。请检查团队主会话。",
     "SCHEDULED_WAKE_FAILED": "团队定时唤醒连续失败两次（{code}）。请检查会话、模型路由和最近一次运行记录。",
+    "MEMBER_RETIREMENT_SUGGESTED": "建议退休团队成员 {member}。请在团队成员列表中查看。",
 }
 
 

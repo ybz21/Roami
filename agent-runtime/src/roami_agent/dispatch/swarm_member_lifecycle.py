@@ -4,6 +4,7 @@ from roami_agent.dispatch.swarm_member_stop import require_stopped_member_task
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import now_ms
 from roami_agent.storage.database import row, rows
+from roami_agent.storage.swarm_member_health import reset_after_restore
 from roami_agent.storage.swarm_repository import changed, group, receipt
 
 
@@ -35,6 +36,8 @@ def change_members(db, owner, sid, spec):
                 if retire:
                     require_retirement_ready(db, owner, team, member)
                 db.execute("UPDATE swarm_members SET retired_ms=? WHERE id=?", (stamp, ident))
+                if not retire:
+                    reset_after_restore(db, ident, now_ms())
                 member["retired_ms"] = stamp
                 updated = True
             members.append(
