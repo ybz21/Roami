@@ -5,13 +5,17 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>持久目标外围框架 · 设计总览</title>
 <script>
+// 静态文档档位/指针仅由显式声明给出（URL 参数或 hash 片段，如 ?size=compact&pointer=coarse）；
+// 不读 window.innerWidth、不调 matchMedia——布局入口唯一，符合 AGENTS.md「Breakpoints: One Entry Point」。
 (function(){
-  function apply(){
-    var d=document.documentElement,w=window.innerWidth;
-    d.dataset.pointer=matchMedia('(pointer:coarse)').matches?'coarse':'fine';
-    d.dataset.size=w<600?'compact':w<905?'medium':w<1280?'expanded':'large';
-  }
-  addEventListener('resize',apply);apply();
+  var params=new URLSearchParams(location.search);
+  location.hash.replace(/^#/,'').split('&').forEach(function(kv){
+    if(kv.indexOf('=')>0)params.append(decodeURIComponent(kv.split('=')[0]),decodeURIComponent(kv.split('=')[1]));
+  });
+  var SIZE={compact:1,medium:1,expanded:1,large:1},POINTER={fine:1,coarse:1};
+  var size=params.get('size'),pointer=params.get('pointer');
+  if(size&&SIZE[size])document.documentElement.dataset.size=size;
+  if(pointer&&POINTER[pointer])document.documentElement.dataset.pointer=pointer;
 })();
 </script>
 <style>

@@ -73,21 +73,25 @@ flowchart LR
 
 **涉及模块**：
 - `agent-runtime/src/roami_agent/dispatch/goal_reconciler.py`、`storage/swarm_goal_pulse.py`（拟新增）
-- 迁移单元：`swarm_goal_pulse` / `swarm_pulse_events` 表（含唯一约束与索引）
+- 迁移单元：`swarm_goal_pulse` / `swarm_pulse_events` / `swarm_pulse_admissions` 表（含唯一约束与索引）
 - **接线**（关键交付）：
   - `swarm.goal.pulse` 控制 job 在 `roami_agent/app.py` **核心注册区无条件装配**（仿 :491/:498 的 `self.scheduler.control_jobs[JOB_KIND] = …` 模式，不进 :495-496 的可选插件分支）；`dispatch/scheduler.py:69/:81/:291/:303/:476` 既有机制承载。
-  - **两种触发身份分离**：健康拍不调用 `queue_schedule_trigger` 复用项目 marker（`swarm_schedule_trigger.py:24` 的 marker 哈希是永久去重，复用只会命中旧 done job）；推进以独立去重键 `swarm.goal.pulse:<goal_id>:<due_window>` 经 `swarm_coordination.enqueue`（`storage/swarm_coordination.py:29`）申请协调批次，仍受既有授权与 admission 语义约束。
-  - **运行期到期扫描**：常驻扫描任务与 `app.py:571` `asyncio.create_task(self.scheduler.run())` 同批启动；`recover_leases()`（scheduler.py:90）补队仅覆盖崩溃重启；pulse handler 完成时在同一事务推进 `next_due_ms`。
+  - **两种触发身份分离**：健康拍不调用 `queue_schedule_trigger` 复用项目 marker（`swarm_schedule_trigger.py:24` 的 marker 哈希是永久去重，复用只会命中旧 done job）。
+  - **pulse admission 契约（实际改动，非假设现有接口）**：`swarm_coordination.enqueue`（`storage/swarm_coordination.py:29`）现无去重键/pulse 参数、空输入返回 None（:59-60）、batch_id 随机（:80）——拟扩展 `pulse_occurrence=(goal_id, pulse_id, due_window)` 入参：同事务以 `swarm_pulse_admissions.pulse_id` 唯一约束去重（崩溃重试不产生第二个 batch），持久 pulse→batch/turn 唯一映射；pulse 输入由 Reconciler 投影为目标续跑指令、受原 delegation 授权（不复用 `initialGoalId`/`scheduleTrigger` 伪装）；Main 空闲且收件箱/回执为空 → 健康拍只观察（outcome=observed）不申请 admission。
+  - **运行期到期扫描**：常驻扫描任务与 `app.py:571` `asyncio.create_task(self.scheduler.run())` 同批启动；`recover_leases()`（scheduler.py:90）补队仅覆盖崩溃重启；三方共享窗口身份 `due_window=floor(stamp/interval)`；完成时原子推进 `last_consumed_window=max(+1, due_window)`、`next_due=(last+1)*interval`（跨窗合并、单调不减、interval 版本重算），**不是 now+interval**。
   - 派工前重验 `current_delegation`（`storage/swarm_delegations.py:67`）/ `source_digest`（:15）。
 - 现有锚点只读复用：`storage/swarm_schedule_trigger.py:13/:40`、`storage/transcript_repository.py:104`、`storage/swarm_state_machine.py:46`、`storage/swarm_goal_checkpoint.py:362`
 
 **核心验收**（故障注入）：
 1. **零应用插件**的独立团队启动后：连续三拍各自触发、各拍独立且各自幂等（同 due 窗口重复触发只产生一个 pulse job）、跨日后继续按拍。
-2. 重启 runtime → 到期目标补队恰好一拍（漏多拍只补一拍）；断言**不会把同一已 done 的 wake job 当作推进成功**（协调批次 job ID 每拍不同）。
-3. Reconciler 只写账本与申请协调 admission；派工落点与 `swarm.goal.wake` 链路一致（对账断言 admission 归口唯一，无双重事实源）。
-4. 注入「delegation 撤销 / 目标完成 / 归档 / 来源哈希变更」→ 派工前重验拦截，不再派工。
-5. 注入 `MAIN_BUSY` 连续 12 次 → 目标进 `stalled`；熔断期拍继续跑（只对账不派工）。
-6. 五态迁移矩阵逐格验证；执行器自述与 L2 请求无法改写 `state`（单写者断言）；Paused 与 `swarm_work_pause` 四态共存。
+2. 重启 runtime → 到期目标补队恰好一拍；断言**不会把同一已 done 的 wake job 当作推进成功**（协调批次 job ID 每拍不同）。
+3. **停机 N 个窗口（如 10）后只生成一个补偿拍**（due_window=当前窗），完成后 next_due 落在未来窗口、不逐窗追赶历史；执行耗时跨窗、时钟回拨、interval 配置变更各有单测。
+4. **Main 空闲且收件箱/回执为空** → 健康拍只观察（outcome=observed）、不申请 admission、不视为推进成功。
+5. **同拍崩溃重试不新增第二个 batch**（`swarm_pulse_admissions.pulse_id` 唯一断言）。
+6. Reconciler 只写账本与申请协调 admission；派工落点与 `swarm.goal.wake` 链路一致（对账断言 admission 归口唯一，无双重事实源）。
+7. 注入「delegation 撤销 / 目标完成 / 归档 / 来源哈希变更」→ 派工前重验拦截，不再派工。
+8. 注入 `MAIN_BUSY` 连续 12 次 → 目标进 `stalled`；熔断期拍继续跑（只对账不派工）。
+9. 五态迁移矩阵逐格验证；执行器自述与 L2 请求无法改写 `state`（单写者断言）；Paused 与 `swarm_work_pause` 四态共存。
 
 **执行建议**：Codex 编码；审查重点为「两种触发身份分离」「Reconciler 不直接派工」与幂等重入。
 
@@ -131,18 +135,19 @@ flowchart LR
 
 **涉及模块**：
 - `agent-runtime/src/roami_agent/storage/approval_gate.py`（拟新增）
-- 迁移单元：`approval_gate_decisions`（独立人类决策账本：decision/actor_owner/authority_evidence/reason/idempotency_key/CAS 字段）、`approval_gate_events`、`action_intents` 扩列（pause_scope/resume_run）
+- 迁移单元：`approval_gate_decisions`（独立人类决策账本：decision/actor_owner/authority_evidence/reason/idempotency_key/CAS 字段）、`approval_gate_claims`（durable action claim：claim_state prepared/submitted/settled + 提交证据键，UNIQUE(intent, version)）、`approval_gate_events`、`action_intents` 扩列（pause_scope/resume_run）
 - **实现归属**：Python handler 注册于 `agent-runtime/src/roami_agent/server/swarm_routes.py`，**必须 `authority.require_host`**（:216/:219 既有机制；`SwarmSocketAuth.protect_team_resource` 显式登记新路径）；Go `agent-runtime.go` 仅透传
 - 现有锚点（保持语义不变）：`storage/action_approval.py:105 record_decision`（Agent 独立审查）、`:138 record_receipt`（通用命令幂等收据）、`:57 record_version`（哈希去重）、`:49 latest()`、`coordinator/action_approval.py:448 handoffId`（宿主移交凭证）、`server/http.py:45 Owner`（仅 header 别名，明确不作为人类鉴权）
 - `tools/action_approval.py`、`spi.py:14` 导出
 
 **核心验收**（故障注入，覆盖全部重启/伪造场景）：
-1. 「批准后未执行」重启 → **先核 durable 执行主张**（handoffId、原生接受记录、能力 2 对账）；仅存在绑定该动作的正向未提交证明才重派执行棒（同一 intent 幂等键、不绕 fence）；无正向证明 → `needs_human`。断言无任何补签 receipt 路径。
-2. 「外部已执行但结果落库前崩溃」/「请求已被外部接受、本地缺失」/「tool_result 为 timeout」→ 走 R1 对账三分法，绝不重放。
-3. 「驳回后重启」→ 保持 rejected，原因进收件箱，无 receipt。
-4. 「旧版本批准」→ `base_version_id != latest` 拒绝（版本 CAS 单测）；「同 owner 成员进程伪造 human 自批」（成员凭证 / 直连 header）→ `require_host` 拒绝并留审计；「幂等键重复提交」→ 返回既有决策；「同版本并发不同决策」→ 先提交生效、后到 superseded。
-5. 精准暂停隔离：等待审批的 delegation 不阻塞其他成员轮次（并发回归）；SLA 超时升级通知。
-6. Agent 独立审查链路回归：`record_decision` 原签名与 proof 校验行为不变。
+1. 「批准后未执行」重启 → **先核 durable 执行主张**（`approval_gate_claims`、handoffId、原生接受记录、能力 2 对账）；仅存在绑定该动作的正向未提交证明才重派执行棒（同一 intent 幂等键、不绕 fence）；无正向证明 → `needs_human`。断言无任何补签 receipt 路径。
+2. **正常首派**：新 intent 第一次批准能执行一次（claim prepared→submitted→settled）；重复批准命中同一 claim 不二次执行；claim 落库后提交前崩溃可恢复（prepared=正向未提交）；提交后结果前崩溃只对账（submitted=提交不明）。
+3. 「外部已执行但结果落库前崩溃」/「请求已被外部接受、本地缺失」/「tool_result 为 timeout」→ 走 R1 对账三分法，绝不重放。
+4. 「驳回后重启」→ 保持 rejected，原因进收件箱，无 receipt。
+5. 「旧版本批准」→ `base_version_id != latest` 拒绝（版本 CAS 单测）；「同 owner 成员进程伪造 human 自批」（成员凭证 / 直连 header）→ `require_host` 拒绝并留审计；「幂等键重复提交」→ 返回既有决策；「同版本并发不同决策」→ 先提交生效、后到 superseded。
+6. 精准暂停隔离：等待审批的 delegation 不阻塞其他成员轮次（并发回归）；SLA 超时升级通知。
+7. Agent 独立审查链路回归：`record_decision` 原签名与 proof 校验行为不变。
 
 **执行建议**：Claude 编码（SPI 层 + 契约），Codex 审查幂等、CAS、鉴权链与账本一致性。
 
