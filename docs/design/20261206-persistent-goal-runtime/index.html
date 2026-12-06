@@ -37,17 +37,24 @@
   th{color:var(--text-dim);text-align:left;font-weight:500;border-bottom:1px solid var(--border);padding:var(--sp-2) var(--sp-3)}
   td{border-bottom:1px solid var(--border-subtle);padding:var(--sp-2) var(--sp-3);vertical-align:top;color:var(--text-dim)}
   td:first-child{color:var(--text-bright)}
-  .pill{display:inline-block;font-size:var(--fs-micro);border-radius:var(--r-pill);padding:2px 10px;border:1px solid;white-space:nowrap}
+  .pill{display:inline-block;font-size:var(--fs-micro);border-radius:var(--r-pill);padding:var(--sp-1) var(--sp-2);border:1px solid;white-space:nowrap}
   .pill.ok{color:var(--ok);border-color:var(--ok);background:var(--ok-soft)}
   .pill.warn{color:var(--warn);border-color:var(--warn);background:var(--warn-soft)}
   .pill.danger{color:var(--danger);border-color:var(--danger);background:var(--danger-soft)}
   .pill.accent{color:var(--accent);border-color:var(--accent);background:var(--accent-soft)}
   .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:var(--sp-3);margin:0 0 var(--sp-4)}
   .fig{background:var(--bg-base);border:1px solid var(--border-subtle);border-radius:var(--r-sm);padding:var(--sp-3);overflow-x:auto}
-  .fig svg{display:block;margin:0 auto;max-width:100%;height:auto}
+  .fig svg{display:block;margin:0 auto;width:980px;height:auto}
+  .fig{overflow-x:auto}
+  .fig-hint{font-size:var(--fs-meta);color:var(--text-dimmer);text-align:center;margin:0 0 var(--sp-2)}
   .cap{font-size:var(--fs-meta);color:var(--text-dimmer);text-align:center;margin:var(--sp-2) 0 0}
   ul{margin:0 0 var(--sp-3);padding-left:1.4em;color:var(--text-dim)}
   footer{border-top:1px solid var(--border-subtle);margin-top:var(--sp-5);padding:var(--sp-4) 0;font-size:var(--fs-meta);color:var(--text-dimmer)}
+  @media (max-width:600px){
+    .wrap{padding:var(--sp-3)}
+    body{overflow-wrap:anywhere}
+    table{display:block;max-width:100%;overflow-x:auto}
+  }
 </style>
 </head>
 <body>
@@ -56,11 +63,12 @@
 <header class="pagehead">
   <p class="eyebrow">Persistent Goal Runtime · 方向 1</p>
   <h1>持久目标驱动团队持续运转：外围框架架构设计</h1>
-  <p class="lede">宿主与通用团队引擎自己持有「目标 → 脉搏 → 自愈 → 熔断 → 审批接力 → 成员卫生」的控制循环，把 7×24 推进目标的责任从 LLM 自觉挪到 L0/L1 强制。基线 <span class="meta">35a665ea</span>，止血前置 <a href="https://github.com/ybz21/Roami/pull/1327">PR&nbsp;#1327</a>（open，未合入）。</p>
+  <p class="lede">宿主与通用团队引擎自己持有「目标 → 脉搏 → 自愈 → 熔断 → 审批接力 → 成员卫生」的控制循环，把 7×24 推进目标的责任从 LLM 自觉挪到 L0/L1 强制。基线 <span class="meta">35a665ea</span>，PR&nbsp;#1327 已合入 main（04ef7c36）。</p>
 </header>
 
 <h2>三层架构</h2>
 <div class="fig">
+<p class="fig-hint">窄屏可左右滑动查看原尺寸图</p>
 <svg viewBox="0 0 980 520" role="img" aria-label="L0 宿主 / L1 持久目标与团队控制面 / L2 项目应用层三层架构图" font-family="inherit">
   <defs>
     <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
@@ -122,6 +130,7 @@
 
 <h2>控制循环</h2>
 <div class="fig">
+<p class="fig-hint">窄屏可左右滑动查看原尺寸图</p>
 <svg viewBox="0 0 980 300" role="img" aria-label="Preflight → Auto-Heal → Dispatch → Observe → Circuit-Break / Approval Handoff 控制循环图" font-family="inherit">
   <defs>
     <marker id="arr2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
@@ -178,10 +187,10 @@
 <div class="card">
 <table>
   <tr><th>实证断点</th><th>现状</th><th>收口能力</th></tr>
-  <tr><td>B1 Main Turn 无界占用</td><td><span class="pill warn">止血前置</span> #1327 看门狗前两层</td><td>能力 2 第三层：原生停止证明闭环</td></tr>
-  <tr><td>B2 成员队列饥饿</td><td><span class="pill warn">止血前置</span> 5min SLA 告警</td><td>能力 2 显式工作区预约闭环</td></tr>
-  <tr><td>B3 计划唤醒空转</td><td><span class="pill warn">止血前置</span> 退避 + 12 次熔断</td><td>能力 3 熔断器通用化</td></tr>
-  <tr><td>B4 恢复占位永久冲突</td><td><span class="pill warn">部分缓解</span></td><td>能力 3 Preflight Auto-Heal Gate</td></tr>
+  <tr><td>B1 Main Turn 无界占用</td><td><span class="pill ok">已合入</span> #1327 看门狗前两层</td><td>能力 2 第三层：原生停止证明闭环</td></tr>
+  <tr><td>B2 成员队列饥饿</td><td><span class="pill ok">已合入</span> 5min SLA 告警</td><td>能力 2 显式工作区预约闭环</td></tr>
+  <tr><td>B3 计划唤醒空转</td><td><span class="pill ok">已合入</span> 退避 + 12 次熔断</td><td>能力 3 熔断器通用化</td></tr>
+  <tr><td>B4 恢复占位永久冲突</td><td><span class="pill ok">安全恢复已合入</span></td><td>能力 3 Preflight Auto-Heal Gate</td></tr>
   <tr><td>B5 未知外部动作无对账</td><td><span class="pill danger">未止血</span></td><td>能力 2 + 能力 6</td></tr>
   <tr><td>B6 长期上下文与成员卫生</td><td><span class="pill danger">未止血</span></td><td>能力 4 + 能力 5</td></tr>
 </table>
@@ -196,7 +205,7 @@
   <li>上游：<a href="../20261202-swarm-longevity-review/architecture.md">团队与 Agent 框架目标架构</a> · <a href="./root-cause.md">根因取证报告</a></li>
 </ul>
 
-<footer>基线 35a665ea ｜ 止血前置 PR #1327（open）｜ 仅文档改动，无运行时行为变更</footer>
+<footer>基线 origin/main 04ef7c36（PR #1327 已合入）｜ 仅文档改动，无运行时行为变更</footer>
 </div>
 </body>
 </html>

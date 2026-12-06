@@ -9,14 +9,16 @@
     --bg-base:#0d1117; --bg-container:#161b22; --bg-elevated:#1b222b;
     --border:#30363d; --border-subtle:#21262d;
     --text-bright:#e6edf3; --text-dim:#8b949e; --text-dimmer:#6e7681;
-    --accent:#58a6ff; --ok:#3fb950; --warn:#d29922; --danger:#f85149;
+    --accent:#58a6ff; --accent-solid:#1f6feb; --on-accent:#ffffff;
+    --ok:#3fb950; --warn:#d29922; --danger:#f85149;
     --accent-soft:rgba(88,166,255,.14); --ok-soft:rgba(63,185,80,.14);
     --warn-soft:rgba(210,153,34,.14); --danger-soft:rgba(248,81,73,.14);
     --sel-bg:rgba(255,255,255,.065);
     --r-xs:6px; --r-sm:10px; --r-card:14px; --r-pill:999px;
     --sp-1:4px; --sp-2:8px; --sp-3:12px; --sp-4:16px; --sp-5:24px;
     --fs-micro:11px; --fs-meta:12px; --fs-sm:13px; --fs-body:14px; --fs-lg:16px; --fs-title:22px;
-    --tap:44px;
+    --tap:44px; --ctl-h:32px;
+    --mobile-bar-h:calc(var(--tap) + var(--sp-4));
   }
   *{box-sizing:border-box}
   html,body{margin:0;background:var(--bg-base);color:var(--text-bright);
@@ -41,7 +43,7 @@
   /* journey stage tabs */
   .stages{display:flex;flex-wrap:wrap;gap:var(--sp-2);margin:0 0 var(--sp-4)}
   .stages button{background:none;border:1px solid var(--border);border-radius:var(--r-pill);
-    color:var(--text-dim);padding:6px 14px;font-size:var(--fs-sm);cursor:pointer;font-family:inherit}
+    color:var(--text-dim);padding:var(--sp-1) var(--sp-3);font-size:var(--fs-sm);cursor:pointer;font-family:inherit;position:relative}
   .stages button.on{color:var(--accent);border-color:var(--accent);background:var(--accent-soft)}
   .stage{display:none}
   .stage.on{display:block}
@@ -49,13 +51,13 @@
   /* prototype switch */
   .proto-bar{display:flex;align-items:center;gap:var(--sp-3);margin:0 0 var(--sp-4);flex-wrap:wrap}
   .proto-bar .seg{display:flex;border:1px solid var(--border);border-radius:var(--r-sm);overflow:hidden}
-  .proto-bar .seg button{background:none;border:0;color:var(--text-dim);padding:6px 16px;cursor:pointer;font-family:inherit;font-size:var(--fs-sm)}
+  .proto-bar .seg button{background:none;border:0;color:var(--text-dim);padding:var(--sp-1) var(--sp-4);cursor:pointer;font-family:inherit;font-size:var(--fs-sm);position:relative}
   .proto-bar .seg button.on{background:var(--accent-soft);color:var(--accent)}
   .view{display:none}
   .view.on{display:block}
 
-  .pill{display:inline-flex;align-items:center;gap:6px;font-size:var(--fs-micro);border-radius:var(--r-pill);padding:2px 10px;border:1px solid;white-space:nowrap}
-  .pill .dot{width:6px;height:6px;border-radius:50%;background:currentColor;display:inline-block}
+  .pill{display:inline-flex;align-items:center;gap:var(--sp-1);font-size:var(--fs-micro);border-radius:var(--r-pill);padding:var(--sp-1) var(--sp-2);border:1px solid;white-space:nowrap}
+  .pill .dot{width:var(--sp-1);height:var(--sp-1);border-radius:var(--r-pill);background:currentColor;display:inline-block}
   .pill.ok{color:var(--ok);border-color:var(--ok);background:var(--ok-soft)}
   .pill.warn{color:var(--warn);border-color:var(--warn);background:var(--warn-soft)}
   .pill.danger{color:var(--danger);border-color:var(--danger);background:var(--danger-soft)}
@@ -63,29 +65,41 @@
   .pill.paused{color:var(--text-dim);border-color:var(--border);background:var(--sel-bg)}
 
   button.act{background:none;border:1px solid var(--border);border-radius:var(--r-xs);
-    color:var(--text-bright);padding:4px 12px;font-size:var(--fs-sm);cursor:pointer;font-family:inherit}
-  button.act:hover{border-color:var(--text-dim)}
-  button.act.solid{background:var(--accent);border-color:var(--accent);color:#0d1117;font-weight:600}
+    color:var(--text-bright);padding:var(--sp-1) var(--sp-3);font-size:var(--fs-sm);cursor:pointer;
+    font-family:inherit;position:relative}
+  :where(html[data-pointer="fine"]) button.act:hover,
+  :where(html[data-pointer="fine"]) .stages button:hover,
+  :where(html[data-pointer="fine"]) .proto-bar .seg button:hover{border-color:var(--text-dim)}
+  button.act:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  button.act.solid{background:var(--accent-solid);border-color:var(--accent-solid);color:var(--on-accent);font-weight:600}
   button.act.ok{border-color:var(--ok);color:var(--ok)}
   button.act.danger{border-color:var(--danger);color:var(--danger)}
+  @media (pointer:coarse){
+    button.act::after,.stages button::after,.proto-bar .seg button::after,.navbar .n::after{
+      content:"";position:absolute;inset:var(--sp-2) calc(var(--sp-1) * -1);}
+    .act-row{gap:var(--sp-4)}
+  }
+  input.reason{background:var(--bg-base);border:1px solid var(--border);border-radius:var(--r-xs);
+    color:var(--text-bright);padding:var(--sp-1) var(--sp-2);font-size:var(--fs-sm);font-family:inherit;flex:1;min-width:0}
+  input.reason:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 
-  /* ---------- desktop dashboard mock ---------- */
-  .desk{background:var(--bg-base);border:1px solid var(--border);border-radius:var(--r-sm);overflow:hidden;min-height:560px}
-  .desk .topbar{display:flex;align-items:center;gap:var(--sp-3);border-bottom:1px solid var(--border-subtle);padding:var(--sp-3) var(--sp-4)}
+  /* ---------- desktop dashboard mock（平面模块，同底色） ---------- */
+  .desk{background:var(--bg-base);border-top:1px solid var(--border-subtle);border-bottom:1px solid var(--border-subtle)}
+  .desk .topbar{display:flex;align-items:center;gap:var(--sp-3);border-bottom:1px solid var(--border-subtle);padding:var(--sp-3) var(--sp-4);flex-wrap:wrap}
   .desk .topbar .title{font-size:var(--fs-lg);font-weight:600}
-  .desk .topbar .acts{margin-left:auto;display:flex;gap:var(--sp-2)}
+  .desk .topbar .acts{margin-left:auto;display:flex;gap:var(--sp-2);flex-wrap:wrap}
   .desk .body{display:flex;min-height:480px}
   .desk .nav{width:200px;border-right:1px solid var(--border-subtle);padding:var(--sp-3);flex:0 0 auto}
   .desk .nav .item{padding:var(--sp-2) var(--sp-3);border-radius:var(--r-sm);color:var(--text-dim);font-size:var(--fs-sm);display:flex;align-items:center;gap:var(--sp-2)}
   .desk .nav .item.on{background:var(--sel-bg);color:var(--text-bright);box-shadow:inset 2px 0 0 var(--accent)}
   .desk .main{flex:1;min-width:0;padding:var(--sp-4);overflow:auto}
-  .row{display:flex;align-items:center;gap:var(--sp-3);padding:var(--sp-2) var(--sp-3);border-bottom:1px solid var(--border-subtle);font-size:var(--fs-sm)}
+  .row{display:flex;align-items:center;gap:var(--sp-3);padding:var(--sp-2) var(--sp-3);border-bottom:1px solid var(--border-subtle);font-size:var(--fs-sm);min-height:var(--ctl-h)}
   .row:last-child{border-bottom:0}
   .row .name{color:var(--text-bright);flex:0 0 auto}
   .row .sub{color:var(--text-dim);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .row .when{color:var(--text-dimmer);font-size:var(--fs-meta);flex:0 0 auto}
-  .pulse{display:flex;gap:3px;align-items:flex-end;height:28px}
-  .pulse i{width:5px;border-radius:2px;background:var(--ok);display:block}
+  .pulse{display:flex;gap:var(--sp-1);align-items:flex-end;height:28px;flex:0 1 auto}
+  .pulse i{width:var(--sp-1);border-radius:var(--r-xs);background:var(--ok);display:block}
   .pulse i.degr{background:var(--warn)} .pulse i.stall{background:var(--danger)}
   .stat{display:inline-flex;flex-direction:column;gap:2px;margin-right:var(--sp-5)}
   .stat b{font-size:var(--fs-lg);color:var(--text-bright);font-weight:600}
@@ -93,29 +107,33 @@
   .panel{border:1px solid var(--border-subtle);border-radius:var(--r-sm);padding:var(--sp-3);margin:0 0 var(--sp-3)}
   .panel h4{margin:0 0 var(--sp-2);font-size:var(--fs-sm);font-weight:600;color:var(--text-bright)}
   .two-col{display:grid;grid-template-columns:1.4fr 1fr;gap:var(--sp-3)}
+  .act-row{display:flex;gap:var(--sp-2);flex-wrap:wrap;align-items:center}
+  .kv{display:flex;justify-content:space-between;gap:var(--sp-3);font-size:var(--fs-sm);padding:var(--sp-1) 0;color:var(--text-dim)}
+  .kv b{color:var(--text-bright);font-weight:500;text-align:right}
 
-  /* ---------- phone mock ---------- */
-  .phone{width:390px;margin:0 auto;background:var(--bg-base);border:1px solid var(--border);border-radius:18px;overflow:hidden}
-  .phone .appbar{display:flex;align-items:center;gap:var(--sp-2);padding:var(--sp-3) var(--sp-4);border-bottom:1px solid var(--border-subtle)}
+  /* ---------- phone（平面页，非设备外壳） ---------- */
+  .phone{background:var(--bg-base);border-top:1px solid var(--border-subtle);border-bottom:1px solid var(--border-subtle)}
+  .phone .appbar{display:flex;align-items:center;gap:var(--sp-2);padding:var(--sp-2) var(--sp-4);border-bottom:1px solid var(--border-subtle);min-height:var(--mobile-bar-h)}
+  .phone .appbar .back{background:none;border:0;color:var(--text-dim);cursor:pointer;padding:var(--sp-2);position:relative;display:flex}
   .phone .appbar .t{font-size:var(--fs-body);font-weight:600}
-  .phone .appbar .ic{margin-left:auto;color:var(--text-dim)}
-  .phone .content{padding:var(--sp-4);max-height:520px;overflow:auto}
-  .phone .navbar{display:flex;border-top:1px solid var(--border-subtle)}
-  .phone .navbar .n{flex:1;text-align:center;padding:var(--sp-2) 0 var(--sp-3);font-size:var(--fs-micro);color:var(--text-dim)}
+  .phone .appbar .right{margin-left:auto;display:flex;align-items:center;gap:var(--sp-2);color:var(--text-dim)}
+  .phone .content{padding:var(--sp-4)}
+  .phone .navbar{display:flex;border-top:1px solid var(--border-subtle);min-height:var(--mobile-bar-h)}
+  .phone .navbar .n{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;
+    font-size:var(--fs-micro);color:var(--text-dim);position:relative}
   .phone .navbar .n.on{color:var(--accent)}
   .subhead{font-size:var(--fs-sm);font-weight:600;color:var(--text-bright);margin:var(--sp-3) 0 var(--sp-2)}
-  .kv{display:flex;justify-content:space-between;font-size:var(--fs-sm);padding:var(--sp-1) 0;color:var(--text-dim)}
-  .kv b{color:var(--text-bright);font-weight:500}
-  .note{font-size:var(--fs-meta);color:var(--text-dimmer);border-top:1px solid var(--border-subtle);padding-top:var(--sp-2);margin-top:var(--sp-3)}
 
   .hidden{display:none!important}
   svg.ic{width:16px;height:16px;flex:0 0 auto;display:inline-block;vertical-align:-3px}
   @media (max-width:600px){
     .wrap{padding:var(--sp-3)}
-    .phone{width:100%;max-width:390px;border-radius:var(--r-sm)}
     .two-col{grid-template-columns:1fr}
     .stat{margin-right:var(--sp-3)}
     .desk .nav{display:none}
+    .desk .body{min-height:0}
+    .row{flex-wrap:wrap}
+    .pill{white-space:normal}
   }
 </style>
 </head>
@@ -125,7 +143,7 @@
 <header class="pagehead">
   <p class="eyebrow">Persistent Goal Runtime · 产品设计</p>
   <h1>持久目标外围框架：用户旅程与交互原型</h1>
-  <p class="lede">六个旅程阶段覆盖一个目标驱动团队从立项到长期卫生运转的一生；原型是桌面与手机两档共用的「团队健康与脉搏看板」，展示宿主强制下用户唯一需要做的三件事：立项时定口径、熔断时一键恢复、待批时放行或驳回。</p>
+  <p class="lede">六个旅程阶段覆盖一个目标驱动团队从立项到长期卫生运转的一生；原型是桌面与手机两档共用的「团队健康与脉搏看板」，展示宿主强制下用户唯一需要做的三件事：立项时定口径、熔断时一键恢复、待批时放行或驳回。演示状态采用统一聚合优先级 <strong>Paused → Stalled → WaitingApproval → Degraded → Healthy</strong>，桌面与手机同源。</p>
 </header>
 
 <h2>用户旅程</h2>
@@ -144,7 +162,7 @@
   <p>用户在项目里给出目标与验收口径，框架生成团队并绑定作用域。团队负责人（Main）规划角色；宿主负责的只有一件事：<strong>编队完成前不许进入自动运转</strong>（fail-closed）。</p>
   <ul>
     <li>目标、验收口径、外部动作授权清单写入目标账本（单一事实源，宿主持有）。</li>
-    <li>成员身份、长期目录、执行器与模型代际由宿主登记；同一目录同一时刻只有一个持有人（显式工作区预约，承接止血前置 PR #1327 的 <code>workspace_reservations</code>）。</li>
+    <li>成员身份、长期目录、执行器与模型代际由宿主登记；同一目录同一时刻只有一个持有人（显式工作区预约）。</li>
     <li>业务侧（L2）只提供角色定义、审批规则与项目 Skills/Connectors；框架不感知任何项目业务。</li>
   </ul>
   <p class="meta">对应技术设计：能力 1（目标账本）、能力 7（职责边界）</p>
@@ -158,7 +176,7 @@
   <ol>
     <li>生成单份 AGENTS.md、结构化配置、成员角色、定时日程与项目专属 Skills/Connectors。</li>
     <li>每个外部动作能力做只读 dry-run，验证输入输出与审批规则绑定。</li>
-    <li>Preflight 校验会话可达、模型路由有效、Cron 触发链路、记忆与权限边界。</li>
+    <li>Preflight 校验会话可达（读配置 → 缓存验证 → 实际准入三层预检）、Cron 触发链路、记忆与权限边界。</li>
     <li>用户确认后进入 7×24 运转；此后任何 Preflight 失败都会被 Auto-Heal Gate 拦下（见阶段 4）。</li>
   </ol>
   <p class="meta">对应技术设计：能力 3（Preflight Auto-Heal Gate）</p>
@@ -168,7 +186,7 @@
 <section class="stage" id="s3">
   <div class="card">
   <h3>7×24 脉搏运转</h3>
-  <p>Goal Reconciler 按脉搏周期（默认 15 分钟，可按项目配置）对账而非续跑：核对目标账本、成员脉搏、队列与在途回执，推进下一拍或进入异常分支。用户看到的唯一界面是「团队健康与脉搏看板」：五态总览 + 每成员脉搏条 + 待办动作（待批、待恢复）。<strong>看板只读宿主账本，不采信任何执行器自述。</strong></p>
+  <p>Goal Reconciler 按脉搏周期（默认 15 分钟，可按项目配置）对账而非续跑：核对目标账本、成员脉搏、队列与在途回执，推进下一拍或进入异常分支。用户看到的唯一界面是「团队健康与脉搏看板」：聚合五态 + 每成员脉搏条 + 待办动作（待批、待恢复）。<strong>看板只读宿主账本，不采信任何执行器自述。</strong></p>
   <ul>
     <li>五态：Healthy（正常推进）/ Degraded（可自愈降级）/ Stalled（熔断待人）/ WaitingApproval（外部动作待批）/ Paused（人为暂停）。</li>
     <li>三层看门狗分层兜底：租约存活（L0）、业务进展（L1）、原生停止证明（L0/L1 边界）。</li>
@@ -181,11 +199,11 @@
 <section class="stage" id="s4">
   <div class="card">
   <h3>异常熔断与一键诊断恢复</h3>
-  <p>Preflight 失败 → 先 Auto-Heal（复活会话、重试恢复、清理占位）；自愈仍失败 → 熔断（Stalled），fail-closed：不再盲目续跑，也不清任何生命周期围栏。<strong>一键诊断恢复</strong>是用户唯一的恢复入口：它只触发宿主已经核实过的恢复动作序列，绝不重放未知外部动作。</p>
+  <p>Preflight 失败 → 先 Auto-Heal（复活已证明 missing 的会话、重试恢复、释放过期预约）；自愈仍失败 → 熔断（Stalled），fail-closed：不再盲目续跑，也不清任何生命周期围栏。<strong>一键诊断恢复</strong>是用户唯一的恢复入口：它只触发宿主已经核实过的恢复动作序列，绝不重放未知外部动作；恢复可能失败，失败后停在下一步前可安全重试。</p>
   <ul>
     <li>熔断时看板给出精确诊断：哪个成员、哪层看门狗、原生停止证明是什么、占位被谁持有。</li>
-    <li>恢复动作按依赖排序逐项执行并写回执；任何一步失败即停在下一步前，可安全重试。</li>
-    <li>恢复占位冲突（PR #1327 部分缓解的 B4）由 Auto-Heal Gate 收口：同一原绑定 + 真实来源 + 当前准备状态三者核实才允许采用已完成恢复。</li>
+    <li>恢复动作按依赖排序逐项执行并写回执；任何一步失败即停在下一步前。</li>
+    <li>恢复占位冲突由 Auto-Heal Gate 收口：同一原绑定 + 真实来源 + 当前准备状态三者核实才允许采用已完成恢复。</li>
   </ul>
   <p class="meta">对应技术设计：能力 3、2</p>
   </div>
@@ -194,10 +212,10 @@
 <section class="stage" id="s5">
   <div class="card">
   <h3>人机审批接力续跑</h3>
-  <p>团队执行外部动作（提交到外部服务等）时，宿主把动作意图与版本哈希写入审批账本，团队进入 WaitingApproval 并<strong>精准暂停</strong>：只停这一动作的后继，不影响其他成员。用户批准后宿主自动续跑下一棒；驳回则把原因交回负责人重新规划。</p>
+  <p>团队执行外部动作（提交到外部服务等）时，宿主把动作意图与版本哈希写入审批账本，团队进入 WaitingApproval 并<strong>精准暂停</strong>：只停这一动作的后继，不影响其他成员。用户批准后宿主以批准为授权重派执行棒并自动续跑；驳回则把原因交回负责人重新规划。<strong>批准是授权事实，不是执行事实</strong>——执行回执只能来自实际执行证据。</p>
   <ul>
-    <li>审批绑定 <code>revision + manifest_sha256 + idempotency key</code>；停机重启后按账本恢复，不重放、不丢批。</li>
-    <li>等待超 SLA 的待批动作会升级告警；批准/驳回动作有完整宿主回执。</li>
+    <li>审批绑定 <code>revision + manifest_sha256 + idempotency key</code>，决策带版本 CAS；停机重启后按账本恢复，不重放、不丢批。</li>
+    <li>等待超 SLA 的待批动作会升级告警；批准/驳回动作有完整宿主审计。</li>
   </ul>
   <p class="meta">对应技术设计：能力 6；原型见看板的「待审批」卡片</p>
   </div>
@@ -210,7 +228,7 @@
   <ul>
     <li>退休候选：连续 N 轮失败 / 超过闲置窗口 / 上下文 rollover 超过代数上限。</li>
     <li>退休是建议 + 用户确认或项目规则授权，宿主不静默删除任何成员。</li>
-    <li>归档成员不再参与调度与工作区预约，历史可查。</li>
+    <li>归档成员不再参与调度与工作区预约，历史可查，可随时恢复。</li>
   </ul>
   <p class="meta">对应技术设计：能力 5</p>
   </div>
@@ -223,7 +241,7 @@
     <button class="on" data-v="desktop" role="tab" aria-selected="true">桌面</button>
     <button data-v="phone" role="tab" aria-selected="false">手机</button>
   </div>
-  <span class="meta">演示：点击「批准」/「驳回」与「一键恢复」可看状态流转；数据为示意</span>
+  <span class="meta">演示：批准 / 驳回（需填原因）/ 暂停恢复 / 熔断与失败重试 / 退休恢复，两端同源联动</span>
 </div>
 
 <!-- ================= desktop ================= -->
@@ -231,10 +249,11 @@
 <div class="desk">
   <div class="topbar">
     <span class="title">团队健康与脉搏</span>
-    <span class="pill warn" id="d-team-state"><i class="dot"></i>WaitingApproval</span>
+    <span class="pill" id="d-team-state"><i class="dot"></i></span>
+    <span class="meta" id="d-team-note"></span>
     <div class="acts">
-      <button class="act" id="d-pause">暂停团队</button>
-      <button class="act solid hidden" id="d-recover">一键诊断恢复</button>
+      <button class="act" type="button" id="d-pause">暂停团队</button>
+      <button class="act solid hidden" type="button" id="d-recover">一键诊断恢复</button>
     </div>
   </div>
   <div class="body">
@@ -247,31 +266,32 @@
     </div>
     <div class="main">
       <div>
-        <span class="stat"><b id="d-healthy">9</b><span>Healthy</span></span>
-        <span class="stat"><b id="d-degraded">1</b><span>Degraded</span></span>
-        <span class="stat"><b>0</b><span>Stalled</span></span>
-        <span class="stat"><b id="d-waiting">1</b><span>WaitingApproval</span></span>
-        <span class="stat"><b>0</b><span>Paused</span></span>
+        <span class="stat"><b id="d-healthy">0</b><span>Healthy</span></span>
+        <span class="stat"><b id="d-degraded">0</b><span>Degraded</span></span>
+        <span class="stat"><b id="d-stalled">0</b><span>Stalled</span></span>
+        <span class="stat"><b id="d-waiting">0</b><span>WaitingApproval</span></span>
+        <span class="stat"><b id="d-retired-c">0</b><span>已退休</span></span>
       </div>
 
       <div class="panel hidden" id="d-stall-panel">
         <h4>熔断诊断</h4>
-        <div class="kv"><span>阻塞成员</span><b>operator</b></div>
+        <div class="kv"><span>阻塞成员</span><b id="d-stall-member">reviewer</b></div>
         <div class="kv"><span>触发层</span><b>业务进展看门狗 · TURN_NO_PROGRESS</b></div>
-        <div class="kv"><span>原生停止证明</span><b>native stop=confirmed（launch 已取消）</b></div>
-        <div class="kv"><span>工作区占用</span><b>摘要 3f8a…c2 · 持有者 project-main</b></div>
-        <p style="margin:8px 0"><button class="act solid" id="d-recover-run">执行恢复序列</button></p>
-        <div class="note" id="d-recover-log">恢复序列：1 复活成员会话 → 2 释放工作区占位 → 3 重新入队当前轮次。每步完成写宿主回执，失败即停在下一步前。</div>
+        <div class="kv"><span>原生停止证明</span><b>native stop=confirmed（launch 已停止，不等于未执行）</b></div>
+        <div class="kv"><span>在途外部动作</span><b>unknown · 已升级人工对账，不重放</b></div>
+        <p class="act-row" style="margin:var(--sp-2) 0"><button class="act solid" type="button" id="d-recover-run">执行恢复序列</button></p>
+        <div class="note meta" id="d-recover-log">恢复序列：1 核对在途证据 → 2 释放工作区过期预约 → 3 复活已证明 missing 的会话 → 4 重新入队当前轮次。每步完成写宿主回执，失败即停在下一步前，可安全重试。</div>
       </div>
 
       <div class="two-col">
         <div class="panel">
           <h4>成员脉搏（近 24 拍）</h4>
-          <div class="row"><span class="name">main</span><span class="pill ok"><i class="dot"></i>Healthy</span><span class="pulse" data-n="20"></span><span class="when">上拍 14:05</span></div>
-          <div class="row"><span class="name">writer</span><span class="pill ok"><i class="dot"></i>Healthy</span><span class="pulse" data-n="18"></span><span class="when">上拍 14:05</span></div>
-          <div class="row"><span class="name">reviewer</span><span class="pill warn" id="d-degraded-row"><i class="dot"></i>Degraded</span><span class="pulse" data-n="16" data-bad="4"></span><span class="when">连续 2 拍失败</span></div>
-          <div class="row"><span class="name">operator</span><span class="pill accent" id="d-waiting-row"><i class="dot"></i>WaitingApproval</span><span class="pulse" data-n="20"></span><span class="when">等待外部动作审批</span></div>
-          <div class="row"><span class="name">analyst</span><span class="pill ok"><i class="dot"></i>Healthy</span><span class="pulse" data-n="20"></span><span class="when">上拍 14:05</span></div>
+          <div class="row" data-m="main"><span class="name">main</span><span class="pill" data-role="st"><i class="dot"></i></span><span class="pulse" data-m="main"></span><span class="when" data-role="when"></span></div>
+          <div class="row" data-m="writer"><span class="name">writer</span><span class="pill" data-role="st"><i class="dot"></i></span><span class="pulse" data-m="writer"></span><span class="when" data-role="when"></span></div>
+          <div class="row" data-m="reviewer"><span class="name">reviewer</span><span class="pill" data-role="st"><i class="dot"></i></span><span class="pulse" data-m="reviewer"></span><span class="when" data-role="when"></span>
+            <button class="act hidden" type="button" id="d-break" aria-label="把 reviewer 连续失败推到熔断阈值（演示入口）">模拟熔断</button></div>
+          <div class="row" data-m="operator"><span class="name">operator</span><span class="pill" data-role="st"><i class="dot"></i></span><span class="pulse" data-m="operator"></span><span class="when" data-role="when"></span></div>
+          <div class="row" data-m="analyst"><span class="name">analyst</span><span class="pill" data-role="st"><i class="dot"></i></span><span class="pulse" data-m="analyst"></span><span class="when" data-role="when"></span></div>
         </div>
         <div>
           <div class="panel" id="d-approval-panel">
@@ -280,17 +300,21 @@
             <div class="kv"><span>发起成员</span><b>operator</b></div>
             <div class="kv"><span>版本哈希</span><b class="meta">manifest a91f…4e07</b></div>
             <div class="kv"><span>幂等键</span><b class="meta">intent 7c02… / run 8841…</b></div>
-            <div class="kv"><span>等待时长</span><b id="d-wait-ms">23 分钟</b></div>
-            <p style="margin:8px 0;display:flex;gap:8px">
-              <button class="act ok" id="d-approve">批准</button>
-              <button class="act danger" id="d-reject">驳回</button>
+            <div class="kv"><span>等待时长</span><b>23 分钟</b></div>
+            <p class="act-row" style="margin:var(--sp-2) 0">
+              <button class="act ok" type="button" id="d-approve">批准</button>
+              <button class="act danger" type="button" id="d-reject">驳回</button>
             </p>
-            <div class="note">批准后宿主签发执行回执并自动续跑下一棒；驳回需填一句原因，交回负责人重新规划。重启后按账本恢复，不重放未决动作。</div>
+            <div class="act-row hidden" id="d-reject-row">
+              <input class="reason" id="d-reject-reason" type="text" placeholder="驳回原因（必填，交回负责人）" aria-label="驳回原因">
+              <button class="act danger" type="button" id="d-reject-confirm">确认驳回</button>
+            </div>
+            <div class="meta" style="border-top:1px solid var(--border-subtle);padding-top:var(--sp-2);margin-top:var(--sp-2)">批准后宿主以批准为授权重派执行棒并自动续跑；执行回执仍只能来自实际执行证据。重启后按账本恢复，不重放未决动作。</div>
           </div>
           <div class="panel">
             <h4>建议退休</h4>
-            <div class="row"><span class="name">idle-op</span><span class="sub">闲置 6 天 · 上一轮失败</span><button class="act" id="d-retire">退休</button></div>
-            <div class="note" id="d-retire-note">退休保留历史、记忆与身份，可随时恢复。</div>
+            <div class="row" data-m="idle-op"><span class="name">idle-op</span><span class="sub" data-role="sub">闲置 6 天 · 上一轮失败</span><button class="act" type="button" id="d-retire">退休</button></div>
+            <div class="meta" id="d-retire-note">退休保留历史、记忆与身份，可随时恢复。</div>
           </div>
         </div>
       </div>
@@ -299,42 +323,59 @@
 </div>
 </div>
 
-<!-- ================= phone ================= -->
+<!-- ================= phone（平面页：应用栏 + 内容 + 底栏） ================= -->
 <div class="view" id="v-phone">
 <div class="phone">
   <div class="appbar">
-    <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" width="20" height="20"><path d="M14.5 5.5L8 12l6.5 6.5"/></svg>
+    <button class="back" type="button" aria-label="返回">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" width="20" height="20"><path d="M14.5 5.5L8 12l6.5 6.5"/></svg>
+    </button>
     <span class="t">团队脉搏</span>
-    <span class="pill warn"><i class="dot"></i>待批</span>
-    <span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" width="20" height="20"><path d="M6 8h12M6 12h12M6 16h12"/></svg></span>
+    <span class="right">
+      <span class="pill" id="p-team-state"><i class="dot"></i></span>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" width="20" height="20" aria-hidden="true"><path d="M6 8h12M6 12h12M6 16h12"/></svg>
+    </span>
   </div>
   <div class="content">
-    <div class="kv"><span>团队状态</span><b><span class="pill warn"><i class="dot"></i>WaitingApproval</span></b></div>
-    <div class="kv"><span>Healthy / Degraded</span><b>9 / 1</b></div>
-    <div class="kv"><span>Stalled / Paused</span><b>0 / 0</b></div>
+    <div class="kv"><span>团队状态</span><b><span class="pill" id="p-team-state2"><i class="dot"></i></span></b></div>
+    <div class="kv"><span>Healthy / Degraded</span><b id="p-counts-1">0 / 0</b></div>
+    <div class="kv"><span>Stalled / WaitingApproval</span><b id="p-counts-2">0 / 0</b></div>
 
     <div class="subhead">待审批</div>
     <div class="panel" id="p-approval-panel">
       <div class="kv"><span>external_action.commit</span><b>operator</b></div>
       <div class="kv"><span>版本哈希</span><b class="meta">a91f…4e07</b></div>
       <div class="kv"><span>等待</span><b>23 分钟</b></div>
-      <p style="margin:8px 0;display:flex;gap:8px">
-        <button class="act ok" id="p-approve">批准</button>
-        <button class="act danger" id="p-reject">驳回</button>
+      <p class="act-row" style="margin:var(--sp-2) 0">
+        <button class="act ok" type="button" id="p-approve">批准</button>
+        <button class="act danger" type="button" id="p-reject">驳回</button>
       </p>
+      <div class="act-row hidden" id="p-reject-row">
+        <input class="reason" id="p-reject-reason" type="text" placeholder="驳回原因（必填）" aria-label="驳回原因">
+        <button class="act danger" type="button" id="p-reject-confirm">确认</button>
+      </div>
+    </div>
+
+    <div class="subhead">熔断与恢复</div>
+    <div class="panel" id="p-recover-panel">
+      <div class="kv"><span id="p-recover-hint">团队正常，无熔断</span></div>
+      <button class="act hidden" type="button" id="p-recover-run">执行恢复序列</button>
+      <div class="meta hidden" id="p-recover-log" style="margin-top:var(--sp-2)"></div>
     </div>
 
     <div class="subhead">成员脉搏</div>
-    <div class="row"><span class="name">main</span><span class="pill ok"><i class="dot"></i>正常</span><span class="pulse" data-n="14"></span></div>
-    <div class="row"><span class="name">writer</span><span class="pill ok"><i class="dot"></i>正常</span><span class="pulse" data-n="13"></span></div>
-    <div class="row"><span class="name">reviewer</span><span class="pill warn"><i class="dot"></i>降级</span><span class="pulse" data-n="12" data-bad="3"></span></div>
-    <div class="row"><span class="name">operator</span><span class="pill accent"><i class="dot"></i>待批</span><span class="pulse" data-n="14"></span></div>
-    <div class="row"><span class="name">analyst</span><span class="pill ok"><i class="dot"></i>正常</span><span class="pulse" data-n="14"></span></div>
+    <div id="p-members"></div>
 
-    <div class="note">仅一层返回栏与一个滚动区；审批与恢复动作在二级页完成。粗指针命中区不低于 44px。</div>
+    <div class="subhead">建议退休</div>
+    <div class="panel">
+      <div class="row"><span class="name">idle-op</span><span class="sub">闲置 6 天</span><button class="act" type="button" id="p-retire">退休</button></div>
+    </div>
   </div>
   <div class="navbar">
-    <div class="n on">首页</div><div class="n">项目</div><div class="n">工具</div><div class="n">设置</div>
+    <div class="n on"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 11l8-7 8 7v8a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19z"/></svg>首页</div>
+    <div class="n"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></svg>项目</div>
+    <div class="n"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L4 17v3h3l5.3-5.3a4 4 0 0 0 5.4-5.4l-2.4 2.4-2.6-2.6z"/></svg>工具</div>
+    <div class="n"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M19 12a7 7 0 0 0-.1-1.2l2-1.5-2-3.4-2.3 1a7 7 0 0 0-2-1.2L14.2 3h-4l-.4 2.7a7 7 0 0 0-2 1.2l-2.3-1-2 3.4 2 1.5A7 7 0 0 0 5 12c0 .4 0 .8.1 1.2l-2 1.5 2 3.4 2.3-1a7 7 0 0 0 2 1.2l.4 2.7h4l.4-2.7a7 7 0 0 0 2-1.2l2.3 1 2-3.4-2-1.5c.1-.4.1-.8.1-1.2z"/></svg>设置</div>
   </div>
 </div>
 </div>
@@ -342,97 +383,212 @@
 <h2>原型状态流转说明</h2>
 <div class="card">
 <ul>
-  <li><strong>批准</strong>：WaitingApproval → Healthy，审批卡收起，宿主写执行回执并续跑下一棒。</li>
-  <li><strong>驳回</strong>：WaitingApproval → Healthy（成员回到规划态），原因进入负责人收件箱。</li>
-  <li><strong>熔断演示</strong>：把 reviewer 连续失败推到熔断阈值后整体进入 Stalled，标题出现「一键诊断恢复」，恢复序列逐步写回执。</li>
-  <li><strong>退休</strong>：成员从调度与工作区预约移除，进入归档列表，可恢复。</li>
+  <li><strong>批准</strong>：operator 回 Healthy，审批卡收起；团队态按聚合优先级重算（reviewer 仍 Degraded 时显示 Degraded，不会强写 Healthy）。</li>
+  <li><strong>驳回</strong>：必填原因，确认后 operator 回规划态，原因交回负责人收件箱。</li>
+  <li><strong>熔断演示</strong>：「模拟熔断」（可键盘操作按钮）把 reviewer 推到 Stalled，标题出现「一键诊断恢复」。</li>
+  <li><strong>恢复</strong>：第一次执行在第 2 步失败（工作区预约仍被持有），停在原地可重试；第二次成功后团队态按剩余状态回位——仍有未决审批时显示 WaitingApproval 而非 Healthy。</li>
+  <li><strong>暂停 / 恢复</strong>：Paused 显示优先级最高，恢复后回到暂停前的聚合状态。</li>
+  <li><strong>退休 / 恢复</strong>：idle-op 退休后退出调度与工作区预约，可一键恢复。</li>
+  <li>桌面与手机由同一状态渲染，计数与成员状态两端一致。</li>
 </ul>
-<p class="meta">原型仅为交互示意；真实数据一律来自宿主账本（能力 4），UI 无任何写事实的入口。</p>
+<p class="meta">原型仅为交互示意；真实数据一律来自宿主账本（能力 4），UI 无任何写事实的入口。本文档只做文档预览验收，不代表产品界面已完成真机验收。</p>
 </div>
 
 <p>相关页：<a href="./index.html">设计总览</a> · <a href="./tech.html">技术实现设计</a> · <a href="./roadmap.md">原子 Issue 拆解</a></p>
 
-<footer>基线 35a665ea ｜ 止血前置 PR #1327（open）｜ 原型为静态 HTML + 原生 JS，全部使用 Roami 设计令牌</footer>
+<footer>基线 origin/main 04ef7c36 ｜ 原型为静态 HTML + 原生 JS，全部使用 Roami 设计令牌 ｜ 粗指针命中区 ≥ 44px（伪元素扩展）</footer>
 </div>
 
 <script>
 (function(){
+  'use strict';
+  // ---------- 统一演示状态（桌面与手机同源） ----------
+  var PRI=['paused','stalled','waiting_approval','degraded','healthy'];
+  var LABEL={healthy:'Healthy',degraded:'Degraded',stalled:'Stalled',waiting_approval:'WaitingApproval',paused:'Paused'};
+  var PILLCLS={healthy:'ok',degraded:'warn',stalled:'danger',waiting_approval:'accent',paused:'paused'};
+  var state={
+    members:{
+      main:{st:'healthy',bad:0}, writer:{st:'healthy',bad:0},
+      reviewer:{st:'degraded',bad:3}, operator:{st:'waiting_approval',bad:0},
+      analyst:{st:'healthy',bad:0}, 'idle-op':{st:'healthy',bad:0,retired:false}
+    },
+    paused:false, pausedBefore:null,
+    recoverStage:0   // 0 未开始；1 已失败待重试；2 成功
+  };
+  function activeMembers(){var o={};for(var k in state.members){if(!state.members[k].retired)o[k]=state.members[k];}return o;}
+  function counts(){
+    var c={healthy:0,degraded:0,stalled:0,waiting_approval:0};
+    var a=activeMembers();
+    for(var k in a){c[a[k].st]=(c[a[k].st]||0)+1;}
+    return c;
+  }
+  function aggregate(){
+    if(state.paused)return 'paused';
+    var c=counts(),a=activeMembers();
+    for(var i=0;i<PRI.length;i++){
+      var s=PRI[i];
+      if(s==='paused')continue;
+      if(s==='healthy')return c.healthy===Object.keys(a).length?'healthy':'healthy';
+      if(c[s]>0)return s;
+    }
+    return 'healthy';
+  }
+  function degradeNote(){
+    var c=counts();
+    var parts=[];
+    if(c.degraded)parts.push(c.degraded+' 名成员降级');
+    if(c.waiting_approval)parts.push(c.waiting_approval+' 项待批');
+    return parts.length?'（'+parts.join('，')+'）':'';
+  }
+  function renderPill(el,st,extra){
+    el.className='pill '+PILLCLS[st];
+    el.innerHTML='<i class="dot"></i>'+LABEL[st]+(extra||'');
+  }
+  function renderPulse(el,m){
+    var html='';
+    for(var i=0;i<24;i++){
+      var h=8+Math.round(14*Math.abs(Math.sin((i+24)*1.7)));
+      var cls = m.st==='stalled' && i>=21 ? 'stall' : (m.st==='degraded' && i>=24-m.bad ? 'degr':'');
+      html+='<i class="'+cls+'" style="height:'+h+'px"></i>';
+    }
+    el.innerHTML=html;
+  }
+  var WHEN={healthy:'上拍 14:05',degraded:'连续 2 拍失败',stalled:'看门狗介入',waiting_approval:'等待外部动作审批'};
+  function render(){
+    var agg=aggregate(),c=counts();
+    // desktop
+    renderPill(document.getElementById('d-team-state'),agg,degradeNote());
+    document.getElementById('d-team-note').textContent = agg==='paused'?'（恢复后回到：'+LABEL[state.pausedBefore]+'）':'';
+    document.getElementById('d-healthy').textContent=c.healthy;
+    document.getElementById('d-degraded').textContent=c.degraded;
+    document.getElementById('d-stalled').textContent=c.stalled;
+    document.getElementById('d-waiting').textContent=c.waiting_approval;
+    var retired=state.members['idle-op'].retired?1:0;
+    document.getElementById('d-retired-c').textContent=retired;
+    document.getElementById('d-pause').textContent=state.paused?'恢复团队':'暂停团队';
+    document.getElementById('d-recover').classList.toggle('hidden',agg!=='stalled');
+    document.getElementById('d-stall-panel').classList.toggle('hidden',c.stalled===0);
+    document.getElementById('d-approval-panel').classList.toggle('hidden',c.waiting_approval===0);
+    document.getElementById('d-break').classList.toggle('hidden',state.members.reviewer.st!=='degraded');
+    document.getElementById('d-recover-run').textContent=state.recoverStage===1?'重试恢复':'执行恢复序列';
+    // desktop member rows
+    var rows=document.querySelectorAll('#v-desktop .row[data-m]');
+    for(var i=0;i<rows.length;i++){
+      var m=state.members[rows[i].dataset.m];
+      var stEl=rows[i].querySelector('[data-role="st"]');
+      if(stEl)renderPill(stEl,m.st);
+      var pl=rows[i].querySelector('.pulse');
+      if(pl)renderPulse(pl,m);
+      var w=rows[i].querySelector('[data-role="when"]');
+      if(w)w.textContent=m.retired?'已退休':(WHEN[m.st]||'');
+      var nm=rows[i].querySelector('.name');
+      if(nm)nm.style.opacity=m.retired?.45:1;
+    }
+    var rb=document.getElementById('d-retire');
+    rb.textContent=state.members['idle-op'].retired?'恢复':'退休';
+    document.getElementById('d-retire-note').textContent=state.members['idle-op'].retired
+      ?'idle-op 已归档：退出调度与工作区预约，历史与记忆保留。'
+      :'退休保留历史、记忆与身份，可随时恢复。';
+    // phone
+    renderPill(document.getElementById('p-team-state'),agg);
+    renderPill(document.getElementById('p-team-state2'),agg,degradeNote());
+    document.getElementById('p-counts-1').textContent=c.healthy+' / '+c.degraded;
+    document.getElementById('p-counts-2').textContent=c.stalled+' / '+c.waiting_approval;
+    document.getElementById('p-approval-panel').classList.toggle('hidden',c.waiting_approval===0);
+    document.getElementById('p-recover-hint').textContent=
+      agg==='stalled'?'熔断：恢复序列待执行'+(state.recoverStage===1?'（上次在第 2 步失败）':''):
+      state.recoverStage===2?'恢复完成，团队已回位':'团队正常，无熔断';
+    document.getElementById('p-recover-run').classList.toggle('hidden',agg!=='stalled');
+    var plog=document.getElementById('p-recover-log');
+    plog.classList.toggle('hidden',!document.getElementById('p-recover-log').textContent);
+    var pm=document.getElementById('p-members');
+    var html='';
+    for(var k in state.members){
+      if(k==='idle-op')continue;
+      var mm=state.members[k];
+      html+='<div class="row"><span class="name">'+k+'</span><span class="pill '+(mm.retired?'paused':PILLCLS[mm.st])+'"><i class="dot"></i>'+(mm.retired?'已退休':LABEL[mm.st])+'</span><span class="pulse" data-pm="'+k+'"></span></div>';
+    }
+    pm.innerHTML=html;
+    var bars=pm.querySelectorAll('.pulse');
+    for(var j=0;j<bars.length;j++){renderPulse(bars[j],state.members[bars[j].dataset.pm]);}
+    var pr=document.getElementById('p-retire');
+    pr.textContent=state.members['idle-op'].retired?'恢复':'退休';
+  }
+  // ---------- interactions ----------
+  function approve(){
+    if(state.members.operator.st==='waiting_approval')state.members.operator.st='healthy';
+    render();
+  }
+  function reject(rowId,inputId){
+    document.getElementById(rowId).classList.remove('hidden');
+    document.getElementById(inputId).focus();
+  }
+  function confirmReject(rowId,inputId){
+    var v=document.getElementById(inputId).value.trim();
+    if(!v)return false;
+    if(state.members.operator.st==='waiting_approval')state.members.operator.st='healthy';
+    document.getElementById(inputId).value='';
+    document.getElementById(rowId).classList.add('hidden');
+    render();
+    return true;
+  }
+  function togglePause(){
+    if(!state.paused){state.pausedBefore=aggregate();state.paused=true;}
+    else{state.paused=false;}
+    render();
+  }
+  function breakCircuit(){
+    state.members.reviewer.st='stalled';
+    render();
+  }
+  function runRecover(logId){
+    var log=document.getElementById(logId);
+    if(state.recoverStage===0){
+      state.recoverStage=1;
+      log.textContent='恢复执行：1 核对在途证据 … 回执 ok → 2 释放工作区过期预约 … 失败（预约仍被持有，fence_token 不匹配）。已停在下一步前，可安全重试。';
+    }else{
+      state.recoverStage=2;
+      state.members.reviewer.st='healthy';
+      log.textContent='重试成功：2 释放工作区过期预约 … 回执 ok → 3 复活已证明 missing 的会话 … 回执 ok → 4 重新入队当前轮次 … 完成。团队按剩余状态回位。';
+    }
+    render();
+  }
+  function toggleRetire(){
+    state.members['idle-op'].retired=!state.members['idle-op'].retired;
+    render();
+  }
+  function bind(id,fn){var el=document.getElementById(id);if(el)el.addEventListener('click',fn);}
+  bind('d-approve',approve); bind('p-approve',approve);
+  bind('d-reject',function(){reject('d-reject-row','d-reject-reason');});
+  bind('p-reject',function(){reject('p-reject-row','p-reject-reason');});
+  bind('d-reject-confirm',function(){confirmReject('d-reject-row','d-reject-reason');});
+  bind('p-reject-confirm',function(){confirmReject('p-reject-row','p-reject-reason');});
+  bind('d-pause',togglePause);
+  bind('d-break',breakCircuit);
+  bind('d-recover-run',function(){runRecover('d-recover-log');});
+  bind('p-recover-run',function(){runRecover('p-recover-log');});
+  bind('d-retire',toggleRetire);
+  bind('p-retire',toggleRetire);
   // stage tabs
   var stages=document.getElementById('stages');
   stages.addEventListener('click',function(ev){
     var b=ev.target.closest('button'); if(!b)return;
-    stages.querySelectorAll('button').forEach(function(x){x.classList.toggle('on',x===b);x.setAttribute('aria-selected',x===b)});
-    document.querySelectorAll('.stage').forEach(function(s){s.classList.toggle('on',s.id===b.dataset.s)});
+    stages.querySelectorAll('button').forEach(function(x){x.classList.toggle('on',x===b);x.setAttribute('aria-selected',x===b?'true':'false');});
+    document.querySelectorAll('.stage').forEach(function(s){s.classList.toggle('on',s.id===b.dataset.s);});
   });
   // view tabs
   var seg=document.querySelector('.proto-bar .seg');
   seg.addEventListener('click',function(ev){
     var b=ev.target.closest('button'); if(!b)return;
-    seg.querySelectorAll('button').forEach(function(x){x.classList.toggle('on',x===b);x.setAttribute('aria-selected',x===b)});
-    document.querySelectorAll('.view').forEach(function(v){v.classList.toggle('on',v.id==='v-'+b.dataset.v)});
+    seg.querySelectorAll('button').forEach(function(x){x.classList.toggle('on',x===b);x.setAttribute('aria-selected',x===b?'true':'false');});
+    document.querySelectorAll('.view').forEach(function(v){v.classList.toggle('on',v.id==='v-'+b.dataset.v);});
   });
-  // pulse bars
-  document.querySelectorAll('.pulse').forEach(function(el){
-    var n=+el.dataset.n||14, bad=+el.dataset.bad||0, html='';
-    for(var i=0;i<24;i++){
-      var h=8+Math.round(14*Math.abs(Math.sin((i+el.dataset.n)*1.7)));
-      var cls=i>=24-bad?(bad>2?'stall':'degr'):'';
-      html+='<i class="'+cls+'" style="height:'+h+'px"></i>';
-    }
-    el.innerHTML=html;
-  });
-  // 深链：#phone 直接打开手机档原型（放在监听注册之后）
+  // 深链：#phone 直接打开手机档原型（监听注册之后）
   if(location.hash==='#phone'){
     var phoneTab=seg.querySelector('button[data-v="phone"]');
-    if(phoneTab){phoneTab.click();}
+    if(phoneTab)phoneTab.click();
   }
-  // approval flow
-  function setState(state){
-    var team=document.getElementById('d-team-state');
-    team.className='pill '+state.cls; team.innerHTML='<i class="dot"></i>'+state.label;
-    document.getElementById('d-waiting').textContent=state.waiting;
-    document.getElementById('d-healthy').textContent=state.healthy;
-    document.getElementById('d-waiting-row').className='pill '+(state.waiting? 'accent':'ok');
-    document.getElementById('d-waiting-row').innerHTML=state.waiting?'<i class="dot"></i>WaitingApproval':'<i class="dot"></i>Healthy';
-    document.getElementById('d-approval-panel').classList.toggle('hidden',!state.waiting);
-  }
-  document.getElementById('d-approve').addEventListener('click',function(){
-    setState({cls:'ok',label:'Healthy',waiting:0,healthy:10});
-    this.closest('.two-col').querySelector('#d-approval-panel').classList.add('hidden');
-  });
-  document.getElementById('d-reject').addEventListener('click',function(){
-    setState({cls:'ok',label:'Healthy',waiting:0,healthy:10});
-    document.getElementById('d-approval-panel').classList.add('hidden');
-  });
-  document.getElementById('p-approve').addEventListener('click',function(){
-    document.getElementById('p-approval-panel').classList.add('hidden');
-    var t=document.querySelector('#v-phone .appbar .pill'); t.className='pill ok'; t.innerHTML='<i class="dot"></i>Healthy';
-  });
-  document.getElementById('p-reject').addEventListener('click',function(){
-    document.getElementById('p-approval-panel').classList.add('hidden');
-    var t=document.querySelector('#v-phone .appbar .pill'); t.className='pill ok'; t.innerHTML='<i class="dot"></i>Healthy';
-  });
-  // circuit breaker demo
-  document.getElementById('d-degraded-row').addEventListener('click',function(){
-    document.getElementById('d-stall-panel').classList.remove('hidden');
-    document.getElementById('d-recover').classList.remove('hidden');
-    var t=document.getElementById('d-team-state'); t.className='pill danger'; t.innerHTML='<i class="dot"></i>Stalled';
-  });
-  document.getElementById('d-recover-run').addEventListener('click',function(){
-    var log=document.getElementById('d-recover-log');
-    log.textContent='恢复执行中：1 复活成员会话 … 回执 ok → 2 释放工作区占位 … 回执 ok → 3 重新入队当前轮次 … 完成。团队回到 Healthy。';
-    document.getElementById('d-stall-panel').classList.add('hidden');
-    document.getElementById('d-recover').classList.add('hidden');
-    var t=document.getElementById('d-team-state'); t.className='pill ok'; t.innerHTML='<i class="dot"></i>Healthy';
-    document.getElementById('d-degraded-row').className='pill ok';
-    document.getElementById('d-degraded-row').innerHTML='<i class="dot"></i>Healthy';
-  });
-  // retire demo
-  document.getElementById('d-retire').addEventListener('click',function(){
-    this.closest('.row').querySelector('.name').style.opacity=.45;
-    this.textContent='已退休'; this.disabled=true;
-    document.getElementById('d-retire-note').textContent='idle-op 已归档：退出调度与工作区预约，历史与记忆保留，可在成员页恢复。';
-  });
+  render();
 })();
 </script>
 </body>
