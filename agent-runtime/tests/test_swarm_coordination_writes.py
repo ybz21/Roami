@@ -534,7 +534,7 @@ async def test_connector_recovers_verified_stale_revision_without_changing_batch
     batch = {
         "id": "a" * 32,
         "connectorId": "bili-project",
-        "sourceIdentity": "bilibili:project-a",
+        "sourceIdentity": "video:project-a",
         "date": "2026-11-07",
         "windowStart": "2026-11-07T00:00:00Z",
         "windowEnd": "2026-11-07T00:00:00Z",

@@ -191,13 +191,24 @@ func (s Service) recoveryAttemptNotStarted(prior Spec) bool {
 	if err != nil || journal.Read(filepath.Join(dir, "spec.json"), &stored) != nil ||
 		stored != prior || journal.Read(filepath.Join(dir, "receipt.json"), &receipt) != nil ||
 		receipt.Session == "" || receipt.Binding != nil ||
-		journal.Read(filepath.Join(dir, "result.json"), &result) != nil || result.State != "failed" ||
-		result.ExecutionStarted == nil || *result.ExecutionStarted || result.ExitCodeSource != "not_started" ||
-		result.InputStopped == nil || !*result.InputStopped || result.OutcomeKnown == nil || !*result.OutcomeKnown {
+		journal.Read(filepath.Join(dir, "result.json"), &result) != nil || !recoveryNeverSubmitted(result) {
 		return false
 	}
 	err = s.resolveExecutionSession(receipt.Session)
 	return err != nil && err.Error() == "SESSION_TARGET_NOT_FOUND"
+}
+
+func recoveryNeverSubmitted(result Result) bool {
+	if result.State != "failed" || result.ExecutionStarted == nil || *result.ExecutionStarted || result.ExitCodeSource != "not_started" {
+		return false
+	}
+	if result.InputStopped != nil && result.OutcomeKnown != nil {
+		return *result.InputStopped && *result.OutcomeKnown
+	}
+	// An unknown workspace outcome belongs to the preceding writer, before this launch began.
+	return result.InputStopped == nil && result.OutcomeKnown == nil && result.ExitCode == -1 &&
+		result.Failure != nil && result.Failure.Phase == "workspace_claim" &&
+		(result.ErrorCode == "WORKSPACE_BUSY" || result.ErrorCode == "WORKSPACE_OUTCOME_UNKNOWN")
 }
 
 func (s Service) availableRecoveryClaim(path string, spec Spec) (*Spec, error) {

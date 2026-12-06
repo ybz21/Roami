@@ -79,7 +79,7 @@ function AppShellContent({ routing, logout }: AppShellProps) {
   const directory = useProjectDirectory(hasSider, activeProject?.worktree || activeProject?.dir || '', data.sessList)
   const { treeSrc, unfinished, swarmCount, git } = directory
   const sessionVisible = (isMobile ? overlay : space.mode !== 'page') && !curFile
-  const runtime = useTerminalRuntime(sessionVisible ? active : null, inventory, isMobile)
+  const runtime = useTerminalRuntime(sessionVisible ? active : null, inventory)
   const { activityMap } = runtime
   const inspector = useTabInspector(workspace, data.sessIds)
   const { panel, pickPanel, toggleInspector, searchNonce } = inspector

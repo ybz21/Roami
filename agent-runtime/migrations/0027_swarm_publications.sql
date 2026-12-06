@@ -6,7 +6,7 @@ CREATE TABLE swarm_publication_items(
  delegation_id TEXT NOT NULL REFERENCES swarm_goal_delegations(id) ON DELETE CASCADE,
  member_id TEXT NOT NULL REFERENCES swarm_members(id),
  business_key TEXT NOT NULL CHECK(length(business_key) BETWEEN 1 AND 100),
- channel TEXT NOT NULL CHECK(channel IN ('x','bilibili')),
+ channel TEXT NOT NULL CHECK(length(channel)>0),
  created_turn_id TEXT NOT NULL REFERENCES turns(id),
  created_ms INTEGER NOT NULL,
  UNIQUE(owner_id,project_id,channel,business_key)

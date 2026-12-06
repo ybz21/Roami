@@ -6,7 +6,7 @@ import { PendingSessionLifecycle, SessionLifecycleDraftNotice } from '../session
 import SessionReviewStatus from '../sessions/SessionReviewStatus'
 import { SessionMemoryBanner } from '../sessions/SessionMemoryControl'
 import { atPath, atPaths } from '../../agent-paths'
-import { Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { ReactNode } from 'react'
 import NativeSession from '../agent/native/NativeSession'
@@ -58,6 +58,14 @@ import { Button, Dropdown, Input, Modal, Spin, Tooltip, App as AntApp } from 'an
 import { AgentLogo, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CopyIcon, PlusIcon, StopIcon, TabsIcon, TerminalIcon, PanelRightIcon } from '../../icons'
 import { useRegisteredAgents } from '../../agent-registry'
 import { agentName, type AgentKind } from '../../agent-kind'
+import { useViewState, useWorkspaceStateStore } from '../../view-state'
+import { readPersisted, writePersisted } from '../../workspace-state'
+
+const CHAT_AGENTS = ['claude', 'codex', 'opencode', 'pi', 'antigravity'] as const
+type ChatAgent = typeof CHAT_AGENTS[number]
+type SessionView = ChatAgent | 'terminal'
+
+const sessionViewKey = (node: string | null, session: string) => 'roami.session.view:' + JSON.stringify([node, session])
 
 const TERMINAL_KEYS: [string, string][] = [
   ['Esc', '\x1b'], ['Tab', '\t'], ['↑', '\x1b[A'], ['↓', '\x1b[B'], ['←', '\x1b[D'], ['→', '\x1b[C'],
@@ -79,9 +87,7 @@ export default function TerminalPane(props: {
   activityMap?: Record<string, { running: boolean; waiting: boolean; identity?: string }>
   termRefs: React.MutableRefObject<Record<string, TermHandle | null>>
   sendKey: (seq: string) => void; onCollapse?: () => void
-  claudeMap: Record<string, ClaudeInfo>; claudeView: Record<string, boolean>; setClaudeView: React.Dispatch<React.SetStateAction<Record<string, boolean>>>
-  codexMap: Record<string, ClaudeInfo>; codexView: Record<string, boolean>; setCodexView: React.Dispatch<React.SetStateAction<Record<string, boolean>>>
-  openCodeMap: Record<string, ClaudeInfo>; openCodeView: Record<string, boolean>; setOpenCodeView: React.Dispatch<React.SetStateAction<Record<string, boolean>>>
+  claudeMap: Record<string, ClaudeInfo>; codexMap: Record<string, ClaudeInfo>; openCodeMap: Record<string, ClaudeInfo>
   agentKinds: Record<string, AgentKind>
   antigravityChat?: Record<string, string>
   onRename: (oldName: string, newName: string) => void
@@ -118,7 +124,7 @@ export default function TerminalPane(props: {
 }) {
   const registeredAgents = useRegisteredAgents()
   const node = useCurrentNodeId()
-  const { terms, active, setActive, closeTerm, pageTabs, activePage, onPageTab, onClosePage, onClosePages, tabBarHost, tabLead, tabEnd, fontSize, setFontSize, statusMap, setStatus, activityMap, termRefs, sendKey, onCollapse, claudeMap, claudeView, setClaudeView, codexMap, codexView, setCodexView, openCodeMap, openCodeView, setOpenCodeView, agentKinds, antigravityChat, onRename, onReorder, sessionVisible = true, focus, onNew, onOpenSession, inspector, onOpenFile, onOpenGit, fileTabs, activeFile, taskDir, sessionTask, onReturnToSession, onFileTab, onCloseFile, onPinFile, onFileMode, reveal } = props
+  const { terms, active, setActive, closeTerm, pageTabs, activePage, onPageTab, onClosePage, onClosePages, tabBarHost, tabLead, tabEnd, fontSize, setFontSize, statusMap, setStatus, activityMap, termRefs, sendKey, onCollapse, claudeMap, codexMap, openCodeMap, agentKinds, antigravityChat, onRename, onReorder, sessionVisible = true, focus, onNew, onOpenSession, inspector, onOpenFile, onOpenGit, fileTabs, activeFile, taskDir, sessionTask, onReturnToSession, onFileTab, onCloseFile, onPinFile, onFileMode, reveal } = props
   const activeProject = useSessionProject(active)
   const activeLabel = useSessionLabel(active)
   const opaqueLabel = !!activeProject && (activeLabel === active || /^\d{4}-\d{4}-\d{4}-\d{4}(?:-[a-z0-9]+)?$/i.test(activeLabel))
@@ -272,33 +278,37 @@ export default function TerminalPane(props: {
   const activeIdentity = active ? activityMap?.[active]?.identity : undefined
   const recoveryScreenSnapshot = useSessionScreen(isPhone ? visibleSession : null, { identity: activeIdentity })
   const reconnectFailure = !!visibleSession && codexReconnectFailed(recoveryScreenSnapshot.raw)
-  const [piView, setPiView] = useState<Record<string, boolean>>({})
-  const [antigravityView, setAntigravityView] = useState<Record<string, boolean>>({})
+  const workspaceState = useWorkspaceStateStore()
+  const viewScope = useMemo(() => workspaceState.node(node).child('page', 'terminal'), [workspaceState, node])
+  const [sessionViews, setSessionViews] = useViewState<Partial<Record<string, SessionView>>>('session-views', {}, { scope: viewScope })
+  const savedViews = useMemo(() => Object.fromEntries(terms.map(name => [name, readPersisted(sessionViewKey(node, name))])), [node, terms])
   const canShowAntigravity = (name: string) => agentKinds[name] === 'antigravity' && !!antigravityChat?.[name] && !preparingSession(name)
   const chatProbes = { claude: claudeMap, codex: codexMap, opencode: openCodeMap }
-  const chatViews = {
-    claude: [claudeView, setClaudeView],
-    codex: [codexView, setCodexView],
-    opencode: [openCodeView, setOpenCodeView],
-    pi: [piView, setPiView],
-    antigravity: [antigravityView, setAntigravityView],
-  } as const
-  type ChatAgent = keyof typeof chatViews
-  const chatAgents = Object.keys(chatViews) as ChatAgent[]
   const canShowChat = (name: string, agent: ChatAgent) => {
     if (agent === 'antigravity') return canShowAntigravity(name)
     if (agent === 'pi') return agentKinds[name] === 'pi'
     return chatProbes[agent][name]?.running ?? (isPhone && agentKinds[name] === agent)
   }
-  const showChat = (name: string, agent: ChatAgent) => canShowChat(name, agent) && (chatViews[agent][0][name] ?? isPhone)
-  const inChat = !!active && !!(nativeSessionId(active) || chatAgents.some(agent => showChat(active, agent)))
-  const activeChatViews = active && !nativeSessionId(active) && !preparingSession(active)
-    ? chatAgents.filter(agent => canShowChat(active, agent)).map(agent => {
-      const chat = showChat(active, agent)
-      const [, setView] = chatViews[agent]
-      return { agent, chat, toggle: () => setView(views => ({ ...views, [active]: !chat })) }
-    })
-    : []
+  const chatAgentsFor = (name: string) => nativeSessionId(name) || preparingSession(name)
+    ? [] : CHAT_AGENTS.filter(agent => canShowChat(name, agent))
+  const selectedChat = (name: string, agents: ChatAgent[]) => {
+    const view = sessionViews[name] ?? savedViews[name]
+    if (view === 'terminal') return undefined
+    if (CHAT_AGENTS.some(agent => agent === view)) return agents.find(agent => agent === view)
+    return isPhone ? agents.find(agent => agent === agentKinds[name]) ?? agents[0] : undefined
+  }
+  const activeChatAgents = active ? chatAgentsFor(active) : []
+  const activeChat = active ? selectedChat(active, activeChatAgents) : undefined
+  const inChat = !!active && !!(nativeSessionId(active) || activeChat)
+  const activeChatViews = active ? activeChatAgents.map(agent => ({
+    agent,
+    chat: activeChat === agent,
+    toggle: () => {
+      const view = activeChat === agent ? 'terminal' : agent
+      writePersisted(sessionViewKey(node, active), view)
+      setSessionViews(views => ({ ...views, [active]: view }))
+    },
+  })) : []
   const sendRaw = (s: string) => { if (active) termRefs.current[active]?.send(s, true) } // keepFocus：不抢 xterm 焦点 → 软键盘不收起
   // 滚上去看历史会让 tmux 进 copy-mode，此时输入被它截走（要先按「底」才生效）。
   // 发送前先回到底部退出 copy-mode，省去手动按「底」。
@@ -1196,6 +1206,7 @@ export default function TerminalPane(props: {
         )}
         {(isPhone ? terms.filter(name => name === active) : terms).map((termName) => {
           const prompt = startupPrompt(termName)
+          const renderedChat = termName === active ? activeChat : selectedChat(termName, chatAgentsFor(termName))
           const padding = nativeSessionId(termName) || sessionLayouts[termName]?.backend === 'native' ? 0 : 6
           // 非当前终端不能用 display:none：xterm 会暂停渲染且容器尺寸归零，切换或关闭当前标签时
           // 下一张 WebGL 画布要经过“重新量尺寸 → 清画布 → 重画”，中间会露出 1~2 帧黑屏。
@@ -1222,7 +1233,7 @@ export default function TerminalPane(props: {
               fontSize={fontSize}
               active={termName === active}
               viewportActive={termName === visibleSession && !inChat}
-              showLatest={termName === visibleSession && agentKinds[termName] === 'antigravity' && !showChat(termName, 'antigravity')}
+              showLatest={termName === visibleSession && agentKinds[termName] === 'antigravity' && !renderedChat}
               layoutState={sessionLayouts[termName] ?? null}
               onLayoutRefresh={() => { void refreshLayoutMenuState(termName) }}
               onFocusPane={(windowId, paneId) => { void runTerminalAction(termName, { action: 'focus-pane', windowId, paneId }) }}
@@ -1236,29 +1247,29 @@ export default function TerminalPane(props: {
               onPaste={() => { setActive(termName); pasteClipboard(termName) }}
               onImagePaste={(files) => { setActive(termName); pasteImage(termName, files) }} />}
             {!preparingSession(termName) && <SessionLifecycleDraftNotice name={termName} />}
-            {!preparingSession(termName) && showChat(termName, 'claude') && (
+            {renderedChat === 'claude' && (
               <div style={{ position: 'absolute', inset: 0 }}>
                 <ClaudeChat key={JSON.stringify([node, activityMap?.[termName]?.identity])} name={termName} sessionIdentity={activityMap?.[termName]?.identity} file={claudeMap[termName]?.file} onOpenFile={openFileFromChat} onOpenGit={openGitFromChat} active={termName === visibleSession} />
               </div>
             )}
-            {!preparingSession(termName) && showChat(termName, 'codex') && (
+            {renderedChat === 'codex' && (
               <div style={{ position: 'absolute', inset: 0 }}>
                 <CodexChat key={JSON.stringify([node, activityMap?.[termName]?.identity])} name={termName} sessionIdentity={activityMap?.[termName]?.identity} file={codexMap[termName]?.file} onOpenFile={openFileFromChat} onOpenGit={openGitFromChat} active={termName === visibleSession} />
               </div>
             )}
-            {!preparingSession(termName) && showChat(termName, 'opencode') && (
+            {renderedChat === 'opencode' && (
               <div style={{ position: 'absolute', inset: 0 }}>
                 <OpenCodeChat key={JSON.stringify([node, activityMap?.[termName]?.identity])} name={termName} sessionIdentity={activityMap?.[termName]?.identity} file={openCodeMap[termName]?.file} onOpenFile={openFileFromChat} onOpenGit={openGitFromChat} active={termName === visibleSession} />
               </div>
             )}
-            {showChat(termName, 'pi') && <div style={{ position: 'absolute', inset: 0 }}>
+            {renderedChat === 'pi' && <div style={{ position: 'absolute', inset: 0 }}>
               <PiChat key={JSON.stringify([node, activityMap?.[termName]?.identity])} name={termName} sessionIdentity={activityMap?.[termName]?.identity} onOpenFile={openFileFromChat} onOpenGit={openGitFromChat} active={termName === visibleSession} />
             </div>}
-            {showChat(termName, 'antigravity') && <div style={{ position: 'absolute', inset: 0 }}>
+            {renderedChat === 'antigravity' && <div style={{ position: 'absolute', inset: 0 }}>
               <AntigravityChat key={JSON.stringify([node, antigravityChat![termName]])} name={termName} identity={antigravityChat![termName]} sessionIdentity={activityMap?.[termName]?.identity} onOpenFile={openFileFromChat} onOpenGit={openGitFromChat} active={termName === visibleSession} />
             </div>}
             {/* 悬浮话筒只留给手机：桌面的在工具条上（重命名旁边） */}
-            {!prompt && !nativeSessionId(termName) && showVoice && isPhone && !claudeView[termName] && !codexView[termName] && !openCodeView[termName] && !showChat(termName, 'pi') && !showChat(termName, 'antigravity') && (
+            {!prompt && !nativeSessionId(termName) && showVoice && isPhone && !renderedChat && (
               <VoiceInput accent="var(--accent)" onResult={(text) => { api('POST', `/sessions/${encodeURIComponent(termName)}/type`, { text }).catch((e: any) => message.error(e.message)) }} />
             )}
           </div>

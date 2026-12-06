@@ -10,6 +10,7 @@ import { resetInspector } from '../shell/inspector'
 import SoloTerminal from './SoloTerminal'
 
 const session = '2026-1123-1751-2r6z'
+const otherSession = '2026-1123-1751-5s8w'
 const mocks = vi.hoisted(() => ({
   api: vi.fn(),
   layout: { size: 'large' as 'large' | 'expanded' | 'compact', phone: false, desktop: true, coarse: false, orient: 'landscape' as const, keyboard: 0 },
@@ -30,19 +31,16 @@ vi.mock('../../api', () => ({
 vi.mock('../../layout', () => ({ useLayout: () => mocks.layout }))
 vi.mock('../../agent-kind', () => ({
   useAgentKindInventory: () => ({
-    value: { kinds: { [session]: mocks.agent }, alternatives: {}, antigravityChat: { [session]: mocks.antigravityChat } },
+    value: { kinds: { [session]: mocks.agent, [otherSession]: mocks.agent }, alternatives: {}, antigravityChat: { [session]: mocks.antigravityChat } },
     loaded: true, failed: false,
   }),
   agentName: (kind: string) => ({ claude: 'Claude', codex: 'Codex', opencode: 'OpenCode', pi: 'Pi', antigravity: 'Antigravity CLI' })[kind] || kind,
 }))
 vi.mock('../../agent-registry', () => ({ useRegisteredAgents: () => [] }))
-vi.mock('../../app/useTerminalRuntime', async () => {
-  const { useState } = await import('react')
-  const probe = (kind: string) => mocks.probed && mocks.agent === kind ? { [session]: { running: true } } : {}
+vi.mock('../../app/useTerminalRuntime', () => {
+  const probe = (kind: string) => mocks.probed && mocks.agent === kind
+    ? { [session]: { running: true }, [otherSession]: { running: true } } : {}
   function useTerminalRuntime() {
-    const [claudeView, setClaudeView] = useState({})
-    const [codexView, setCodexView] = useState({})
-    const [openCodeView, setOpenCodeView] = useState({})
     return {
       fontSize: 13,
       setFontSize: vi.fn(),
@@ -50,9 +48,9 @@ vi.mock('../../app/useTerminalRuntime', async () => {
       setStatus: vi.fn(),
       activityMap: {},
       termRefs: { current: {} },
-      claudeMap: probe('claude'), claudeView, setClaudeView,
-      codexMap: probe('codex'), codexView, setCodexView,
-      openCodeMap: probe('opencode'), openCodeView, setOpenCodeView,
+      claudeMap: probe('claude'),
+      codexMap: probe('codex'),
+      openCodeMap: probe('opencode'),
       rename: vi.fn(),
     }
   }
@@ -277,13 +275,35 @@ describe('SoloTerminal', () => {
     expect(location.hash).toBe('#/home')
   })
 
+  it('restores only the session explicitly switched to rendered chat after reopening', () => {
+    mocks.agent = 'claude'
+    mocks.probed = true
+    const { unmount } = renderSolo()
+    const toggle = () => screen.getByRole('button', { name: /切换到(?: Claude 对话|原生终端)/ })
+    expect(toggle().getAttribute('aria-pressed')).toBe('false')
+    expect(screen.queryByTestId('rendered-chat')).toBeNull()
+
+    fireEvent.click(toggle())
+    expect(screen.getByTestId('rendered-chat')).toBeTruthy()
+    unmount()
+
+    const other = renderSolo(otherSession)
+    expect(toggle().getAttribute('aria-pressed')).toBe('false')
+    expect(screen.queryByTestId('rendered-chat')).toBeNull()
+    other.unmount()
+
+    renderSolo()
+    expect(toggle().getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByTestId('rendered-chat')).toBeTruthy()
+  })
+
   it.each([
     ['claude', 'Claude'], ['codex', 'Codex'], ['opencode', 'OpenCode'], ['pi', 'Pi'], ['antigravity', 'Antigravity CLI'],
   ])('puts %s in the same phone menu position and toggles the displayed view on the first tap', async (kind, name) => {
     setPhoneLayout()
     mocks.agent = kind
     mocks.antigravityChat = kind === 'antigravity' ? 'fixture-chat' : ''
-    const { rerender } = renderSolo()
+    const { rerender, unmount } = renderSolo()
 
     const openMenu = () => {
       fireEvent.click(screen.getByRole('button', { name: '更多' }))
@@ -300,6 +320,9 @@ describe('SoloTerminal', () => {
     expect(screen.queryByTestId('rendered-chat')).toBeNull()
     mocks.probed = true
     rerender(solo())
+    expect(screen.queryByTestId('rendered-chat')).toBeNull()
+    unmount()
+    renderSolo()
     expect(screen.queryByTestId('rendered-chat')).toBeNull()
 
     fireEvent.click(openMenu().getByRole('button', { name: `${name} 切换到 ${name} 对话` }))

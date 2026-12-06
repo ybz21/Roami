@@ -2,7 +2,7 @@
 
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.tools import Tool, object_schema
-from roami_agent.spi import ScopeAccess, coordination_batch
+from roami_agent.spi import ScopeAccess
 from roami_okr import swarm_memory
 from roami_okr.connector_batch_receipts import (
     CONNECTOR_BATCH_REVISION_CONFLICT,
@@ -24,7 +24,6 @@ from roami_okr.review import (
     review_payload,
     review_receipt,
 )
-from roami_publication.approved_assets import reviewed_candidates
 
 
 def register_swarm_project_tools(registry, swarms, *, main, status):
@@ -63,19 +62,9 @@ def register_swarm_project_tools(registry, swarms, *, main, status):
         if view == "revision":
             return revision
 
-        def candidates(db):
-            batch = coordination_batch(db, binding)
-            if not batch or batch["swarm_id"] != args["swarmId"]:
-                return []
-            return reviewed_candidates(
-                db, binding["owner"], project, args["swarmId"], batch["delegation"]
-            )
-
-        reviewed = await swarms.db.call(candidates)
         return {
             **revision,
             "projectFiles": swarm_memory.project_guidance_index(workspace),
-            **({"reviewedPublications": reviewed} if reviewed else {}),
         }
 
     async def project_update(args, binding):
@@ -218,7 +207,7 @@ def register_swarm_project_tools(registry, swarms, *, main, status):
         ),
         (
             "swarm_project_context",
-            "Read the bound OKR project. Start daily work with view=guidance for its current revision, declared files and available reviewed publication references in this original batch. Review references grant no sending permission and do not prove publication. Use view=revision for the revision alone, and read the declared project files with read. Use view=full for definitions, dashboard and historical data. For a specific Connector confirmation, use swarm_connector_batch. A preview of an externalized full workspace is incomplete. Missing project bundles remain unavailable.",
+            "Read the bound OKR project. Start daily work with view=guidance for its current revision and declared files. Use view=revision for the revision alone, and read the declared project files with read. Use view=full for definitions, dashboard and historical data. For a specific Connector confirmation, use swarm_connector_batch. A preview of an externalized full workspace is incomplete. Missing project bundles remain unavailable.",
             object_schema(
                 {
                     "swarmId": string,

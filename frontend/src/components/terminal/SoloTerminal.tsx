@@ -42,7 +42,7 @@ export default function SoloTerminal({ name }: { name: string }) {
   const agentKinds = inventory.value.kinds
   const { phone, desktop: hasSider } = useLayout()
   const native = useNativeSessionList(!!nativeId)
-  const runtime = useTerminalRuntime(name, inventory, phone, { workspaceActivity: false, desktopClaude: false })
+  const runtime = useTerminalRuntime(name, inventory, { workspaceActivity: false })
   const label = useSessionLabel(name)
   const activeProject = useSessionProject(name)
   const space = useWorkspaceLayout(true, true, { hasNav: false })

@@ -15,7 +15,7 @@ Deliverables and reviews go under materials/YYYY-MM-DD/<channel>/<short-topic>/.
 Keep execution IDs in manifests; evidence is not memory.
 Keep existing project rules when merging this entry into an existing project.
 
-For dashboard or data changes, follow the dashboard update and publication steps
+For dashboard or data changes, follow the dashboard update and data collection steps
 in .roami/okr/AGENTS.md; collected evidence alone does not update the dashboard.
 
 OKR 操作手册：`.roami/okr/manuals/README.md`；按当前任务选择看板、取数、协作或日常运行章节。
@@ -118,7 +118,7 @@ OKR 操作手册：`.roami/okr/manuals/README.md`；按当前任务选择看板�
 
 群聊交付写当前版本的文件地址、SHA、画面摘要和需要 Main 检查的时间码。原始媒体保留在交付目录。Main 打开本轮验收所需的画面完成独立审核，成员续派时沿用文件引用。详见[媒体证据交接](.roami/okr/manuals/automation.md#媒体证据交接)。
 
-制作成员为所用渠道列出实际必填项和候选值，Main 随正文、媒体一并审核并冻结。发布成员确认平台已接收必填值后再提交。字段缺失时，将页面或 API 证据交原 Main 补审，沿用原任务和业务键。详见[发布操作](.roami/okr/manuals/publishing.md#提交前核验渠道必填项)。
+制作成员为所用渠道列出实际必填项和候选值，Main 随正文、媒体一并审核并冻结。发布成员确认平台已接收必填值后再提交。字段缺失时，将页面或 API 证据交原 Main 补审，沿用原任务和业务键。具体渠道要求写入本项目自己的交付手册；模板不预置渠道假设。
 
 发布未知先核对原尝试，不换业务键重发。取数失败保留旧值、缺失为unknown；复盘和记忆追加也按业务身份去重。定时/回调只唤醒原Main，不用新建负责人维持循环。详见 [自动运行](.roami/okr/manuals/automation.md)。
 
@@ -128,7 +128,7 @@ OKR 操作手册：`.roami/okr/manuals/README.md`；按当前任务选择看板�
 
 用户的长期目标及明确边界持续有效。单次验收的动作范围只约束该次验收；当前宿主缺少某项能力时记录具体缺口，不据此给自动模式添加永久的逐项人工审批要求。
 
-发布准备与制作验收前，先读 `.roami/okr/manuals/publishing.md`：区分文件读取与宿主留存产物读取，按当前宿主要求使用准确清单结构、路径基准和验收顺序；不能用成员声明、同 SHA 的另一文件或旧轮次内容代替当前回执。
+制作交付与外部动作前，按当前宿主要求核对清单结构、路径基准和验收顺序；区分文件读取与宿主留存产物读取，不能用成员声明、同 SHA 的另一文件或旧轮次内容代替当前回执。项目自行维护交付手册时从本项目手册读取具体步骤。
 
 ## 协调回合的工具入口
 
@@ -139,8 +139,6 @@ OKR 操作手册：`.roami/okr/manuals/README.md`；按当前任务选择看板�
 - 普通用户 Main 回合可按当前目录使用 project_okr_context/project_okr_update/project_okr_memory_append；这些普通项目写入口在协调批次不开放。缺少通用 file_write 不代表没有上述记忆或复盘入口。
 - 协调 Main 不运行任意 shell；文件、任务和留存产物用已登记的读取工具。原生 Codex/Claude 成员按本轮授权使用其真实 CLI/Skill，两者的目录不能互相代替。读文件、讨论投递与实际写回/验收分别留证。
 
-### 项目 SQLite 发布登记
+### 项目 SQLite 采集登记
 
 结构化采集明细使用 [dashboard-storage Skill](.roami/okr/skills/dashboard-storage/SKILL.md) 的空库初始化、业务 schema 建表、事务写入、只读查询/导出与一致性备份。源行按项目、来源、账号、日期与不可变版本保存，候选经 Main 核验和宿主确认后才进入看板；完整步骤见 [取数手册](.roami/okr/manuals/data.md)。
-
-初始化、写入与冲突处理见 [collection-store Skill](.roami/okr/skills/collection-store/SKILL.md)。项目 collection.sqlite3 只登记 Main 已审核的公开稿件，供 Connector 动态发现对象；不会直接更新看板。Main 仍须独立验收候选、通过宿主 record 确认并核对实际卡片。不得对宿主数据库执行 SQL，不能让 HTML 直读此库。

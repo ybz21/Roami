@@ -94,21 +94,19 @@ async def test_scoped_search_only_returns_matching_commands_in_group(coordinatio
     group = next(item for item in result["items"] if item["name"] == "roami")
     names = {command["name"] for command in group["commands"]}
     assert {"swarm_memory_read", "swarm_memory_write"} <= names
-    assert {"task_status", "swarm_status", "swarm_publication_release"}.isdisjoint(names)
+    assert {"task_status", "swarm_status"}.isdisjoint(names)
     assert all(command["inputSchema"] and command["command"] for command in group["commands"])
 
 
-async def test_scoped_image_search_reaches_frozen_publication_media(coordination):
+async def test_scoped_search_does_not_advertise_project_private_media_tools(coordination):
     runtime, _, binding = await current(coordination)
     result = await runtime.tools.invoke(
         call("tool_list", {"query": "image", "limit": 5}), "main", binding
     )
     assert result["scope"] == "current_coordination"
     groups = [item for item in result["items"] if item["name"] == "roami"]
-    assert len(groups) == 1
-    commands = {entry["name"]: entry for entry in groups[0]["commands"]}
-    media = commands["swarm_publication_media"]
-    assert media["inputSchema"]["properties"]["operation"]["enum"] == ["inspect", "image"]
+    commands = {entry["name"]: entry for group in groups for entry in group.get("commands", [])}
+    assert "swarm_publication_media" not in commands
     assert "browser_screenshot" not in commands and "file_write" not in commands
 
 

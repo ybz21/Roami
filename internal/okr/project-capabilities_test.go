@@ -242,9 +242,9 @@ func TestSavedProjectGetsExecutableCanonicalResourcesWithoutInventedState(t *tes
 	}
 	root := filepath.Join(project, bundleRoot)
 	for _, name := range []string{
-		"manuals/data.md", "manuals/memory.md", "manuals/team.md", "manuals/publishing.md",
+		"manuals/data.md", "manuals/memory.md", "manuals/team.md",
 		"skills/dashboard-storage/scripts/sqlite_store.py", "skills/dashboard-storage/SKILL.md",
-		"skills/collection-store/scripts/collection_store.py", "skills/daily-operations/scripts/wake_main.py",
+		"skills/daily-operations/scripts/wake_main.py",
 		"skills/daily-operations/prompts/review.md", "data/.gitignore",
 	} {
 		want, err := okrtemplate.Files.ReadFile("okr-development/assets/.roami/okr/" + name)

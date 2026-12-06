@@ -10,7 +10,7 @@ The real workspace is `#/projects/PROJECT_ID/okr` inside Roami. Discover the pro
 
 Reason from the user's actual objective and available evidence. Propose outcome KRs, shorter experiments, and the metrics needed to distinguish progress from activity. Choose their number and meaning for this objective; do not impose a fixed list. Ask about the desired period, numerical targets and source accounts when they cannot be inferred. Get agreement on the measurement plan before connecting sources. Never invent a baseline or history.
 
-In a creator project, completion rate and average watch duration diagnose quality alongside follower outcomes. In software maintenance, released latency and reliability remain separate from candidate benchmarks. In Roami promotion, GitHub star and fork outcomes remain separate from X clicks and Bilibili watch metrics. Content delivery and publication each need evidence.
+In a creator project, completion rate and average watch duration diagnose quality alongside follower outcomes. In software maintenance, released latency and reliability remain separate from candidate benchmarks. Repository adoption outcomes remain separate from announcement clicks and video watch metrics. Content delivery and publication each need evidence.
 
 ## Read and write the same server workspace
 
