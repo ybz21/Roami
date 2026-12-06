@@ -73,19 +73,19 @@ flowchart LR
 
 **涉及模块**：
 - `agent-runtime/src/roami_agent/dispatch/goal_reconciler.py`、`storage/swarm_goal_pulse.py`（拟新增）
-- 迁移单元：`swarm_goal_pulse` / `swarm_pulse_events` / `swarm_pulse_admissions` 表（含唯一约束与索引）
+- 迁移单元：`swarm_goal_pulse`（含 `config_epoch` / `last_consumed_window`）/ `swarm_pulse_events` / `swarm_pulse_admissions`（含 `config_epoch` / 不可变 `occurrence_window`，`pulse_id` 唯一）表（含唯一约束与索引）
 - **接线**（关键交付）：
   - `swarm.goal.pulse` 控制 job 在 `roami_agent/app.py` **核心注册区无条件装配**（仿 :491/:498 的 `self.scheduler.control_jobs[JOB_KIND] = …` 模式，不进 :495-496 的可选插件分支）；`dispatch/scheduler.py:69/:81/:291/:303/:476` 既有机制承载。
   - **两种触发身份分离**：健康拍不调用 `queue_schedule_trigger` 复用项目 marker（`swarm_schedule_trigger.py:24` 的 marker 哈希是永久去重，复用只会命中旧 done job）。
-  - **pulse admission 契约（实际改动，非假设现有接口）**：`swarm_coordination.enqueue`（`storage/swarm_coordination.py:29`）现无去重键/pulse 参数、空输入返回 None（:59-60）、batch_id 随机（:80）——拟扩展 `pulse_occurrence=(goal_id, pulse_id, due_window)` 入参：同事务以 `swarm_pulse_admissions.pulse_id` 唯一约束去重（崩溃重试不产生第二个 batch），持久 pulse→batch/turn 唯一映射；pulse 输入由 Reconciler 投影为目标续跑指令、受原 delegation 授权（不复用 `initialGoalId`/`scheduleTrigger` 伪装）；Main 空闲且收件箱/回执为空 → 健康拍只观察（outcome=observed）不申请 admission。
-  - **运行期到期扫描**：常驻扫描任务与 `app.py:571` `asyncio.create_task(self.scheduler.run())` 同批启动；`recover_leases()`（scheduler.py:90）补队仅覆盖崩溃重启；三方共享窗口身份 `due_window=floor(stamp/interval)`；完成时原子推进 `last_consumed_window=max(+1, due_window)`、`next_due=(last+1)*interval`（跨窗合并、单调不减、interval 版本重算），**不是 now+interval**。
+  - **pulse admission 契约（实际改动，非假设现有接口）**：`swarm_coordination.enqueue`（`storage/swarm_coordination.py:29`）现无去重键/pulse 参数、空输入返回 None（:59-60）、batch_id 随机（:80）——拟扩展 `pulse_occurrence=(goal_id, pulse_id, occurrence_window, config_epoch)` 入参：同事务以 `swarm_pulse_admissions.pulse_id` 唯一约束去重（崩溃重试不产生第二个 batch），持久 pulse→batch/turn 唯一映射；pulse 输入由 Reconciler 投影为目标续跑指令、受原 delegation 授权（不复用 `initialGoalId`/`scheduleTrigger` 伪装）；Main 空闲且收件箱/回执为空 → 健康拍只观察（outcome=observed）不申请 admission。
+  - **运行期到期扫描**：常驻扫描任务与 `app.py:571` `asyncio.create_task(self.scheduler.run())` 同批启动；`recover_leases()`（scheduler.py:90）补队仅覆盖崩溃重启；**窗口身份两段式**：去重键 `swarm.goal.pulse:<goal_id>:<config_epoch>:<occurrence_window>`（occurrence_window 入队时采样、不可变；config_epoch 进身份防 interval 切换撞键），扫描/恢复只复用固定 occurrence 身份；完成时重新采样 completion_window，同 epoch 原子推进 `last_consumed_window=max(last_consumed_window, occurrence_window, completion_window)`、`next_due=(last_consumed_window+1)*interval`（CAS 守卫 `WHERE config_epoch=<handler epoch>`；已完成 pulse 重放只返回原结果不推进；时钟回拨被 max 吸收；epoch 切换重置窗口状态、旧 epoch 完成不污染新 epoch），**不是 now+interval**。
   - 派工前重验 `current_delegation`（`storage/swarm_delegations.py:67`）/ `source_digest`（:15）。
 - 现有锚点只读复用：`storage/swarm_schedule_trigger.py:13/:40`、`storage/transcript_repository.py:104`、`storage/swarm_state_machine.py:46`、`storage/swarm_goal_checkpoint.py:362`
 
 **核心验收**（故障注入）：
 1. **零应用插件**的独立团队启动后：连续三拍各自触发、各拍独立且各自幂等（同 due 窗口重复触发只产生一个 pulse job）、跨日后继续按拍。
 2. 重启 runtime → 到期目标补队恰好一拍；断言**不会把同一已 done 的 wake job 当作推进成功**（协调批次 job ID 每拍不同）。
-3. **停机 N 个窗口（如 10）后只生成一个补偿拍**（due_window=当前窗），完成后 next_due 落在未来窗口、不逐窗追赶历史；执行耗时跨窗、时钟回拨、interval 配置变更各有单测。
+3. **停机 N 个窗口（如 10）后只生成一个补偿拍**（occurrence_window=当前窗），完成后 next_due 落在未来窗口、不逐窗追赶历史；并用具体数值覆盖：interval 900→1800 切换不撞旧 done key（config_epoch 进身份）、执行跨 3 窗后 next_due>完成时刻（如入队 t=1800/完成 t=4500 → next_due=5400）、同 pulse 完成重试不跳过未来窗（重放只返回原结果）、旧 epoch 在途完成被 CAS 拒绝不污染新 epoch、时钟回拨不倒退。
 4. **Main 空闲且收件箱/回执为空** → 健康拍只观察（outcome=observed）、不申请 admission、不视为推进成功。
 5. **同拍崩溃重试不新增第二个 batch**（`swarm_pulse_admissions.pulse_id` 唯一断言）。
 6. Reconciler 只写账本与申请协调 admission；派工落点与 `swarm.goal.wake` 链路一致（对账断言 admission 归口唯一，无双重事实源）。

@@ -104,11 +104,11 @@
 <table>
   <tr><th>身份</th><th>去重键</th><th>来源</th><th>边界</th></tr>
   <tr><td><strong>项目日程 occurrence</strong>（现有）</td><td>marker 哈希（永久去重，一次 occurrence 一个 job）</td><td>项目日程 / L2 插件经 <code>ScheduleTrigger</code>（<code>spi.py:98</code>）</td><td>宿主不伪造、不重放项目触发；行为保持现状</td></tr>
-  <tr><td><strong>宿主健康拍</strong>（拟新增）</td><td><code>swarm.goal.pulse:&lt;goal_id&gt;:&lt;due_window&gt;</code>（拟新增，窗口内幂等）</td><td>Goal Reconciler 的到期扫描 / 完成推进</td><td>拍本身不派工；推进目标经拟扩展的 pulse admission 契约（下）进入同一协调入口，受既有授权（<code>assert_dispatch_authorized</code>，spi.py:17；<code>MAIN_BUSY</code> 等 admission 语义）约束</td></tr>
+  <tr><td><strong>宿主健康拍</strong>（拟新增）</td><td><code>swarm.goal.pulse:&lt;goal_id&gt;:&lt;config_epoch&gt;:&lt;occurrence_window&gt;</code>（拟新增；occurrence_window 入队时固定不可变，config_epoch 进身份防 interval 切换撞键）</td><td>Goal Reconciler 的到期扫描 / 完成推进</td><td>拍本身不派工；推进目标经拟扩展的 pulse admission 契约（下）进入同一协调入口，受既有授权（<code>assert_dispatch_authorized</code>，spi.py:17；<code>MAIN_BUSY</code> 等 admission 语义）约束</td></tr>
 </table>
 <p><strong>pulse admission 契约（拟扩展，不可假设现有接口已支持）</strong>：现有 <code>swarm_coordination.enqueue</code>（<code>storage/swarm_coordination.py:29</code>）<strong>没有</strong>去重键或 pulse 参数——items/results 为空且无 <code>initial_goal_id</code>/<code>schedule_trigger</code> 时直接返回 None（:59-60），turn.run job 的去重键是随机 batch_id（:80 <code>swarm.coordination:&lt;batch_id&gt;</code>），不接收内容键。「以独立去重键经现有 enqueue 申请」因此不成立，必须显式扩展：</p>
 <ol>
-  <li><strong>拟扩展 <code>enqueue</code> 入参</strong>：<span class="pill new">拟新增</span> <code>pulse_occurrence=(goal_id, pulse_id, due_window)</code>。传入时在<strong>同一写事务</strong>内：(a) 以 <code>swarm_pulse_admissions.pulse_id</code> 唯一约束去重——同拍崩溃重试不产生第二个 batch；(b) 持久 pulse→batch/turn 唯一映射落 <span class="pill new">拟新增</span> 表 <code>swarm_pulse_admissions</code>（<code>pulse_id UNIQUE, goal_id, due_window, batch_id, turn_id, state, created_ms</code>）；(c) 空 items/results 且无 pulse 输入时维持返回 None 语义。</li>
+  <li><strong>拟扩展 <code>enqueue</code> 入参</strong>：<span class="pill new">拟新增</span> <code>pulse_occurrence=(goal_id, pulse_id, occurrence_window, config_epoch)</code>。传入时在<strong>同一写事务</strong>内：(a) 以 <code>swarm_pulse_admissions.pulse_id</code> 唯一约束去重——同拍崩溃重试不产生第二个 batch，且<strong>已完成 pulse 的重放只返回原映射结果、不再推进窗口</strong>；(b) 持久 pulse→batch/turn 唯一映射落 <span class="pill new">拟新增</span> 表 <code>swarm_pulse_admissions</code>（<code>pulse_id UNIQUE, goal_id, config_epoch, occurrence_window, batch_id, turn_id, state, created_ms</code>——<code>occurrence_window</code> 为入队时采样的<strong>不可变</strong>窗口身份，完成时不改写）；(c) 空 items/results 且无 pulse 输入时维持返回 None 语义。</li>
   <li><strong>pulse 输入必须受原 delegation 授权</strong>：Reconciler 把目标续跑指令投影为协调批次输入（prompt 投影走既有协调 admission 与授权检查链）；<strong>不复用 <code>initialGoalId</code>、不复用 <code>scheduleTrigger</code> 伪装</strong>——两者各有独立语义与去重，伪装会破坏既有授权与对账。</li>
   <li><strong>空拍只观察</strong>：Main 空闲且收件箱/回执为空时，健康拍<strong>不申请 admission</strong>，只写 pulse 事件（outcome=observed）并推进 next_due——<strong>不视为推进成功</strong>；若产品要求主动续目标，必须经上述 pulse 输入契约显式携带并过授权，不得绕过。</li>
   <li><strong>不重放项目触发</strong>：健康拍绝不调用 <code>queue_schedule_trigger</code> 复用旧 marker——那只会命中永久去重返回旧 done job，不是推进。</li>
@@ -117,8 +117,8 @@
 <h3>宿主接线（<span class="pill new">拟新增</span>）</h3>
 <ol>
   <li><strong>无条件核心注册</strong>：pulse 控制 job 的注册仿照 <code>app.py:491</code> / <code>:498</code> 的核心控制 job 装配模式（<code>self.scheduler.control_jobs[JOB_KIND] = …</code>）——<strong>不</strong>放进 <code>app.py:495-496</code> 的可选 <code>plugin.control_jobs</code> 分支，零应用插件的独立团队同样具备脉搏。<code>dispatch/scheduler.py:69/:81</code> <code>control_jobs</code> 承接，:291 分组、:303 候选扫描、:476 handler 分发均为现有机制。</li>
-  <li><strong>运行期到期扫描</strong>：<span class="pill new">拟新增</span> 常驻扫描任务与 <code>app.py:571</code> <code>asyncio.create_task(self.scheduler.run())</code> 同批启动（扫描 <code>swarm_goal_pulse.next_due_ms &lt;= now</code> 且无未完成 pulse job 的目标并入队）；<code>recover_leases()</code>（scheduler.py:90，持独占运行锁）内的补队仅覆盖<strong>崩溃重启</strong>场景。<strong>窗口身份三方一致</strong>：扫描、恢复补队、完成推进都用同一公式 <code>due_window = floor(stamp / pulse_interval_ms)</code>（窗口序号）取窗，去重键携带窗口序号。</li>
-  <li><strong>完成时推进（原子窗口合并，不是 now+interval）</strong>：账本记录 <code>last_consumed_window</code>；pulse handler 在同一写事务内对账后原子推进 <code>last_consumed_window = max(last_consumed_window + 1, due_window)</code>、<code>next_due_ms = (last_consumed_window + 1) * pulse_interval_ms</code>——next_due 严格落在已消费窗口之后：执行耗时跨窗时直接跳到当前窗之后，<strong>不逐窗追赶历史</strong>；窗口序号单调不减（时钟回拨不下调）；<code>pulse_interval_ms</code> 配置变更时按新 interval 重算窗口序号并写版本标记。job 失败/熔断同样推进（熔断期拍继续跑、只对账不派工）。</li>
+  <li><strong>运行期到期扫描</strong>：<span class="pill new">拟新增</span> 常驻扫描任务与 <code>app.py:571</code> <code>asyncio.create_task(self.scheduler.run())</code> 同批启动（扫描 <code>swarm_goal_pulse.next_due_ms &lt;= now</code> 且无未完成 pulse job 的目标并入队）；<code>recover_leases()</code>（scheduler.py:90，持独占运行锁）内的补队仅覆盖<strong>崩溃重启</strong>场景。<strong>窗口身份两段式</strong>：扫描与恢复补队只负责<strong>复用固定的 occurrence 身份</strong>（去重键 <code>&lt;goal_id&gt;:&lt;config_epoch&gt;:&lt;occurrence_window&gt;</code>，occurrence_window = 入队时 <code>floor(stamp / pulse_interval_ms)</code>，此后不可变）；完成推进属于<strong>另一段</strong>，见下条——两个窗口采样不共用一名。</li>
+  <li><strong>完成时推进（occurrence_window 与 completion_window 显式分离）</strong>：入队时绑定的 <code>occurrence_window</code> 不可变；完成时<strong>重新采样</strong> <code>completion_window = floor(stamp / pulse_interval_ms)</code>。同 epoch 下原子推进（单条 UPDATE，带 <code>WHERE config_epoch = &lt;handler 的 epoch&gt;</code> CAS 守卫）：<br><code>last_consumed_window = max(last_consumed_window, occurrence_window, completion_window)</code><br><code>next_due_ms = (last_consumed_window + 1) * pulse_interval_ms</code><br>——next_due 严格大于完成时刻已消费的窗口（执行耗时跨窗不追赶历史），窗口序号单调不减（时钟回拨时 completion_window 变小、被 max 吸收，不倒退）；<strong>已完成 pulse 的重放只返回原映射结果，不再执行推进</strong>。数值示例（interval 900）：入队 t=1800（occurrence_window=2），完成 t=4500（completion_window=5）→ last_consumed=max(...,2,5)=5，next_due=5400 &gt; 4500，落在完成时刻之后的窗口。<strong>epoch 切换</strong>：<code>pulse_interval_ms</code> 等配置变更时 <code>config_epoch += 1</code>（写入持久身份与去重键，interval 900→1800 不会与旧 done job 撞键），并以新 epoch 初始化 <code>last_consumed_window = floor(切换时刻 / 新 interval)</code>（next_due 落在未来）；<strong>旧 epoch 在途 handler 的完成被 CAS 拒绝，不覆写新 epoch 的 next_due</strong>。job 失败/熔断同样推进（熔断期拍继续跑、只对账不派工）。</li>
   <li><strong>派工前重验授权</strong>：申请协调批次前在写事务内重验 <code>current_delegation</code>（<code>storage/swarm_delegations.py:67</code>）与 <code>source_digest</code>（:15）；撤销、完成、归档或来源哈希变更即终止本拍。</li>
   <li><strong>五态是健康投影</strong>：<code>swarm_goal_pulse.state</code> 只服务 UI 与看板，<strong>不替代</strong>既有授权检查、终态判定（<code>swarm_goal_checkpoint.py:362</code> <code>validate_final_checkpoint</code>、<code>swarm_state_machine.py:46</code> <code>receipt_for_run</code>）与 pause 四态状态机（<code>storage/swarm_work_pause.py</code>）。</li>
 </ol>
@@ -131,6 +131,8 @@ CREATE TABLE swarm_goal_pulse (            -- 每个受管目标一行：目标�
   delegation_id TEXT NOT NULL,
   state TEXT NOT NULL,                     -- healthy|degraded|stalled|waiting_approval|paused（投影）
   pulse_interval_ms INTEGER NOT NULL DEFAULT 900000,
+  config_epoch INTEGER NOT NULL DEFAULT 0, -- 配置版本；进去重键与 pulse 身份，切换时 +1 并重置窗口状态
+  last_consumed_window INTEGER,            -- 当前 epoch 已消费窗口序号；完成时按推进公式更新
   next_due_ms INTEGER,                     -- 下一拍到期时间；扫描与推进依据
   last_pulse_ms INTEGER,
   stall_reason TEXT,                       -- 熔断码（TURN_NO_PROGRESS 等，沿用主线命名）
@@ -148,7 +150,16 @@ CREATE TABLE swarm_pulse_events (          -- 只追加脉搏事件；有界留�
   outcome TEXT NOT NULL,                   -- advanced|degraded|handoff|skipped|blocked
   detail_json TEXT NOT NULL                -- 摘要级，不含正文
 );
-CREATE INDEX swarm_pulse_events_goal ON swarm_pulse_events(goal_id, pulse_ms);</code></pre>
+CREATE INDEX swarm_pulse_events_goal ON swarm_pulse_events(goal_id, pulse_ms);
+CREATE TABLE swarm_pulse_admissions (      -- pulse→batch/turn 唯一映射（同事务去重；拟新增）
+  pulse_id TEXT PRIMARY KEY,               -- UNIQUE：同拍崩溃重试复用原映射，重放只返回原结果
+  goal_id TEXT NOT NULL,
+  config_epoch INTEGER NOT NULL,           -- 与 goal_pulse 的 epoch 一致；旧 epoch 完成被 CAS 拒绝
+  occurrence_window INTEGER NOT NULL,      -- 入队时采样，不可变
+  batch_id TEXT NOT NULL, turn_id TEXT NOT NULL,
+  state TEXT NOT NULL,                     -- admitted|settled
+  created_ms INTEGER NOT NULL
+);</code></pre>
 
 <h3>拍内流程（Pulse Cadence）</h3>
 <ol>
