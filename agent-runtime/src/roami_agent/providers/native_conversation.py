@@ -297,7 +297,10 @@ class NativeConversation:
                 self.capabilities.release_prompt(launch_turn)
 
     async def confirm_cancel(self, key, receipt):
+        progress = turn_progress.get()
         self.verify(receipt)
+        if progress:
+            progress.observe_native(receipt)
         if self.stopped(receipt):
             return
         if receipt.get("state") in {"cancelling", "unknown"}:
@@ -313,6 +316,8 @@ class NativeConversation:
                 except (TimeoutError, OSError):
                     continue
                 self.verify(checked)
+                if progress:
+                    progress.observe_native(checked)
                 if self.stopped(checked):
                     return
         raise DomainError("SESSION_STOP_UNCONFIRMED", 409) from None

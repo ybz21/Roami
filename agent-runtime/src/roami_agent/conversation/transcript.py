@@ -12,6 +12,7 @@ from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import identity, now_ms
 from roami_agent.protocol.serialization import encoded
 from roami_agent.storage.database import Database, event, row, rows
+from roami_agent.storage.external_action_reconciliation import recover_unsettled_actions
 from roami_agent.storage.reply_previews import (
     clear_reply_previews,
     preview_visible,
@@ -555,6 +556,7 @@ class Conversations:
                     turn_id=turn["id"],
                 )
             db.execute("UPDATE tool_calls SET state='unknown' WHERE state IN ('planned','running')")
+            recover_unsettled_actions(db)
             db.execute(
                 "UPDATE jobs SET state='done' WHERE kind='turn.run' AND state='running' "
                 "AND EXISTS(SELECT 1 FROM turns WHERE id=jobs.aggregate_id "

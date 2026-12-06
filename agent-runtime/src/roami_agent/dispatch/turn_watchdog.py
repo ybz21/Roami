@@ -8,6 +8,7 @@ from roami_agent.protocol.identity import now_ms
 from roami_agent.protocol.turn_progress import TurnProgress, turn_progress
 from roami_agent.replies.notifications import Notifications
 from roami_agent.storage.database import event, row
+from roami_agent.storage.external_action_reconciliation import PROMPT_MISMATCH, reconcile_turn
 from roami_agent.storage.reply_previews import clear_reply_previews
 
 NO_PROGRESS_SECONDS = 10 * 60
@@ -86,12 +87,17 @@ def _expire(db, turn, job, progress, code, started, cursor):
 
 
 def _record_stop(db, turn, progress, finished):
+    if not row(
+        db, "SELECT 1 FROM turns WHERE id=? AND lease_epoch=?", (turn["id"], turn["lease_epoch"])
+    ):
+        return
     db.execute(
         "UPDATE tool_calls SET state='unknown',updated_ms=? "
-        "WHERE turn_id=? AND state IN ('planned','running')",
-        (now_ms(), turn["id"]),
+        "WHERE turn_id=? AND lease_epoch IN (0,?) AND state IN ('planned','running')",
+        (now_ms(), turn["id"], turn["lease_epoch"]),
     )
-    event(
+    native_error = PROMPT_MISMATCH if progress.native_prompt_mismatch else progress.native_error
+    stop = event(
         db,
         turn["conversation_id"],
         "turn.watchdog.stop",
@@ -100,9 +106,13 @@ def _record_stop(db, turn, progress, finished):
             "leaseEpoch": turn["lease_epoch"],
             "nativeStop": progress.native_stop,
             "nativeLaunchKey": progress.native_key,
+            "nativeObservationError": native_error,
             "hostAwaitFinished": finished,
         },
         turn_id=turn["id"],
+    )
+    reconcile_turn(
+        db, turn["id"], turn["lease_epoch"], stop_event_id=stop, native_error=native_error
     )
 
 

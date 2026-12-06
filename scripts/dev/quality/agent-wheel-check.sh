@@ -19,6 +19,7 @@ for bundle in standard product; do
         application=(--application roami_okr.runtime)
         tests=(test_swarm_goal_pulse.py test_swarm_member_health.py test_swarm_daily_http.py test_okr_development_skill.py)
     fi
+    tests+=(test_external_action_reconciliation.py)
     ROAMI_AGENT_PRODUCT_BUNDLE="$bundled" uv build --wheel "$runtime" --out-dir "$folder"
     uv venv --python 3.12 "$folder/venv" --quiet
     uv pip sync --python "$folder/venv/bin/python" "$workspace/requirements.txt" --quiet
@@ -72,10 +73,14 @@ import sys
 from roami_agent.storage.migrations import SCHEMA_VERSION
 
 with sqlite3.connect(sys.argv[1]) as db:
-    assert db.execute("SELECT MAX(version) FROM schema_meta").fetchone()[0] == SCHEMA_VERSION
+    assert db.execute("SELECT MAX(version) FROM schema_meta").fetchone()[0] == SCHEMA_VERSION == 45
     assert db.execute(
         "SELECT version FROM schema_meta WHERE version BETWEEN 40 AND 41 ORDER BY version"
     ).fetchall() == [(40,), (41,)]
+    assert db.execute(
+        "SELECT version FROM schema_meta WHERE version BETWEEN 43 AND 45 ORDER BY version"
+    ).fetchall() == [(43,), (44,), (45,)]
+    assert db.execute("PRAGMA table_info(tool_call_reconciliations)").fetchall()
     assert db.execute("PRAGMA foreign_key_check").fetchall() == []
 print(f"roami-agent --initialize: schema v{SCHEMA_VERSION}")
 PY

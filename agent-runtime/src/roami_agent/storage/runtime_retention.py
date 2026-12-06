@@ -2,11 +2,13 @@
 
 from roami_agent.protocol.identity import now_ms
 from roami_agent.protocol.serialization import encoded
+from roami_agent.storage.external_action_reconciliation import RETENTION_CANDIDATES
 
 RETENTION_MS = 30 * 24 * 60 * 60 * 1000
 BATCH_SIZE = 128
 
 CANDIDATES = {
+    "tool_call_reconciliations": RETENTION_CANDIDATES,
     "events": (
         "SELECT e.* FROM events e LEFT JOIN turns t ON t.id=e.turn_id "
         "WHERE e.kind IN ('message.delta','swarm.changed','swarm.inbox.read') AND e.created_ms<? "
