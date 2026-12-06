@@ -94,13 +94,14 @@ def member_list(db, sid, work):
     by_id = {item["id"]: item for item in work}
     members = rows(
         db,
-        "SELECT m.id,m.swarm_id,m.name,m.executor,m.model,m.execution_generation,m.created_ms,m.legacy,m.retired_ms AS retiredAtMs,substr(m.duty,1,200) AS dutyPreview,b.work_id AS workId,(SELECT COUNT(*) FROM swarm_member_rounds r WHERE r.member_id=m.id) AS roundCount "
+        "SELECT m.id,m.swarm_id,m.name,m.executor,m.model,m.execution_generation,m.created_ms,m.legacy,m.retired_ms AS retiredAtMs,m.intake_paused AS intakePaused,substr(m.duty,1,200) AS dutyPreview,b.work_id AS workId,(SELECT COUNT(*) FROM swarm_member_rounds r WHERE r.member_id=m.id) AS roundCount "
         "FROM swarm_members m LEFT JOIN swarm_member_work b ON b.member_id=m.id AND b.work_id=m.current_work_id WHERE m.swarm_id=? ORDER BY m.rowid",
         (sid,),
     )
     for member in members:
         item = by_id.get(member["workId"])
         member.update(
+            intakePaused=bool(member["intakePaused"]),
             taskId=item["task_id"] if item else None,
             taskRevision=item["revision"] if item else None,
             state=item["state"] if item else "unassigned",
@@ -139,18 +140,28 @@ def managed_team_task(db, task_id):
     )
 
 
-def assert_member_active(db, task_id):
-    if row(
+def require_member_intake(member):
+    if member["retired_ms"] is not None:
+        raise DomainError("SWARM_MEMBER_RETIRED", 409)
+    if member["intake_paused"]:
+        raise DomainError("SWARM_MEMBER_INTAKE_PAUSED", 409)
+
+
+def require_task_member_intake(db, task_id):
+    member = row(
         db,
         "WITH RECURSIVE parents(id,parent_task_id) AS ("
         "SELECT id,parent_task_id FROM tasks WHERE id=? UNION "
         "SELECT t.id,t.parent_task_id FROM tasks t JOIN parents p ON t.id=p.parent_task_id) "
-        "SELECT 1 FROM parents p JOIN swarm_members m ON m.retired_ms IS NOT NULL WHERE "
+        "SELECT m.retired_ms,m.intake_paused FROM parents p JOIN swarm_members m "
+        "ON (m.retired_ms IS NOT NULL OR m.intake_paused=1) WHERE "
         "EXISTS (SELECT 1 FROM swarm_member_rounds r WHERE r.member_id=m.id AND r.task_id=p.id) "
-        "OR EXISTS (SELECT 1 FROM swarm_work_items w WHERE w.id=m.current_work_id AND w.task_id=p.id) LIMIT 1",
+        "OR EXISTS (SELECT 1 FROM swarm_work_items w WHERE w.id=m.current_work_id AND w.task_id=p.id) "
+        "ORDER BY m.retired_ms IS NULL LIMIT 1",
         (task_id,),
-    ):
-        raise DomainError("SWARM_MEMBER_RETIRED", 409)
+    )
+    if member:
+        require_member_intake(member)
 
 
 def visible_source(db, owner, message_id):
@@ -173,11 +184,14 @@ def round_page(db, team, member_id, before=None, limit=20, *, include_private_re
     owner = team["owner_id"]
     page = rows(
         db,
-        "SELECT r.*, EXISTS(SELECT 1 FROM swarm_posts p "
-        "WHERE p.swarm_id=? AND p.private_member_id=r.member_id AND p.task_id=r.task_id "
-        "AND p.private_task_revision=r.revision-1) AS private_request "
+        "SELECT r.*, EXISTS(SELECT 1 FROM task_attempts a JOIN jobs j "
+        "ON j.id=substr(a.launch_id,length('task-revision:')+1) "
+        "WHERE a.task_id=r.task_id AND a.task_revision=r.revision AND j.kind='task.steer' "
+        "AND j.aggregate_id=r.task_id AND j.state='done' "
+        "AND json_extract(j.payload_json,'$.runId')=a.id "
+        "AND json_extract(j.payload_json,'$.privateMemberId')=r.member_id) AS private_request "
         "FROM swarm_member_rounds r WHERE member_id=? AND (? IS NULL OR id<?) ORDER BY id DESC LIMIT ?",
-        (team["id"], member_id, before, before, limit + 1),
+        (member_id, before, before, limit + 1),
     )
     more = len(page) > limit
     page = page[:limit]

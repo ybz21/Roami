@@ -361,6 +361,93 @@ async def test_group_posts_page_backwards_without_changing_snapshot_shape(collab
     assert all("kind" in post and "deliveryState" in post for post in older["posts"])
 
 
+async def test_member_intake_holds_undispatched_plan_until_both_pauses_clear(collaboration):
+    swarms, created = collaboration
+    sid = created["id"]
+    await plan(swarms, created, [item("held", executor="native"), item("peer", executor="native")])
+    registered = await swarms.register_members(
+        "alice",
+        sid,
+        {
+            "commandKey": "add-role",
+            "expectedRevision": 2,
+            "members": [{"name": "future", "executor": "native", "duty": "Take a new assignment"}],
+        },
+    )
+    future = registered["members"][0]["id"]
+    held, peer, _ = (await swarms.snapshot("alice", sid))["members"]
+    pause = {
+        "action": "pause_intake",
+        "memberIds": [held["id"], future],
+        "expectedRevision": registered["revision"],
+        "commandKey": "pause-selected",
+    }
+    with pytest.raises(DomainError, match="SWARM_MEMBER_NOT_FOUND"):
+        await swarms.change_members("alice", sid, {**pause, "memberIds": [peer["id"], "unknown"]})
+    with pytest.raises(DomainError, match="SWARM_PLAN_CHANGED"):
+        await swarms.change_members("alice", sid, {**pause, "expectedRevision": 2})
+    paused = await swarms.change_members("alice", sid, pause)
+    assert all(member["intakePaused"] for member in paused["members"])
+    assert await swarms.change_members("alice", sid, pause) == paused
+    with pytest.raises(DomainError, match="SWARM_MEMBER_INTAKE_PAUSED"):
+        await swarms.plan(
+            "alice",
+            sid,
+            {
+                "commandKey": "paused-plan",
+                "expectedRevision": paused["revision"],
+                "items": [item("future", executor="native", memberId=future)],
+            },
+        )
+    await advance(swarms, created)
+    view = await swarms.snapshot("alice", sid)
+    assert view["paused"] is False
+    current = {member["id"]: member for member in view["members"]}
+    assert current[held["id"]]["taskId"] is None and current[held["id"]]["state"] == "queued"
+    assert current[peer["id"]]["taskId"]
+    frozen = await swarms.control(
+        "alice",
+        sid,
+        {
+            "commandKey": "pause-team",
+            "expectedRevision": view["revision"],
+            "action": "pause",
+        },
+    )
+    resumed = await swarms.change_members(
+        "alice",
+        sid,
+        {
+            **pause,
+            "commandKey": "resume-held",
+            "expectedRevision": frozen["revision"],
+            "action": "resume_intake",
+            "memberIds": [held["id"]],
+        },
+    )
+    assert resumed["members"][0]["intakePaused"] is False
+    await advance(swarms, created)
+    view = await swarms.snapshot("alice", sid)
+    assert view["paused"] is True
+    assert (
+        next(member for member in view["members"] if member["id"] == held["id"])["taskId"] is None
+    )
+    await swarms.control(
+        "alice",
+        sid,
+        {
+            "commandKey": "resume-team",
+            "expectedRevision": view["revision"],
+            "action": "resume",
+        },
+    )
+    await advance(swarms, created)
+    current = {member["id"]: member for member in (await swarms.snapshot("alice", sid))["members"]}
+    assert current[held["id"]]["taskId"]
+    assert current[peer["id"]]["taskId"]
+    assert current[future]["intakePaused"] is True
+
+
 async def test_member_messages_are_scoped_before_group_projection(collaboration, store):
     from roami_agent.server.swarm_stream import frames, snapshot_delta
 

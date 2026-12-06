@@ -87,7 +87,7 @@ class RegisterMembers(Payload):
 class ChangeMembers(Payload):
     commandKey: str = Field(min_length=1, max_length=200)
     expectedRevision: int = Field(ge=1)
-    action: Literal["retire", "restore"]
+    action: Literal["retire", "restore", "pause_intake", "resume_intake"]
     memberIds: list[Annotated[str, Field(min_length=1, max_length=200)]] = Field(
         min_length=1, max_length=100
     )

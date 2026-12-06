@@ -8,6 +8,7 @@ from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import identity, now_ms
 from roami_agent.protocol.serialization import encoded
 from roami_agent.storage.database import row, rows
+from roami_agent.storage.swarm_members import require_task_member_intake
 from roami_agent.storage.swarm_repository import changed, enqueue, group, receipt
 from roami_agent.storage.swarm_work_pause import (
     active_pause,
@@ -74,8 +75,6 @@ def _begin_resume(db, owner, team, pause):
         )
     }
     assert_stopped(db, pause, check_attempt=check_paused_attempt, admitted=admitted)
-    if payload.get("phase", "pausing") == "pausing":
-        set_phase(db, pause, payload, "paused")
     payload["resumeTargets"] = [
         target
         for target in payload["targets"]
@@ -88,6 +87,9 @@ def _begin_resume(db, owner, team, pause):
             (target["taskId"],),
         )
     ]
+    for target in payload["resumeTargets"]:
+        if target["taskId"] not in admitted:
+            require_task_member_intake(db, target["taskId"])
     payload["resumeRevision"] = team["revision"] + 1
     db.execute("UPDATE swarm_groups SET revision=revision+1 WHERE id=?", (team["id"],))
     team["revision"] += 1

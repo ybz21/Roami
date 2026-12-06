@@ -141,9 +141,9 @@ class TaskRevisions:
                 ):
                     raise DomainError("TASK_STEER_KEY_CONFLICT", 409)
                 return self._receipt(previous)
-            from roami_agent.storage.swarm_members import assert_member_active
+            from roami_agent.storage.swarm_members import require_task_member_intake
 
-            assert_member_active(db, task_id)
+            require_task_member_intake(db, task_id)
             assert_session_open(db, task_id)
             require_member_model_settled(db, task_id)
             if task["revision"] != expected_revision:

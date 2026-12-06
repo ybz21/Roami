@@ -124,13 +124,14 @@ def record_post(db, group, spec, author, task_id, binding, delivery_key):
     if recipient is not None:
         target = row(
             db,
-            "SELECT retired_ms FROM swarm_members WHERE id=? AND swarm_id=?",
+            "SELECT retired_ms,intake_paused FROM swarm_members WHERE id=? AND swarm_id=?",
             (recipient, group["id"]),
         )
         if not target:
             raise DomainError("SWARM_MESSAGE_SCOPE_CONFLICT", 409)
-        if target["retired_ms"] is not None:
-            raise DomainError("SWARM_MEMBER_RETIRED", 409)
+        from roami_agent.storage.swarm_members import require_member_intake
+
+        require_member_intake(target)
     post_id = db.execute(
         "INSERT INTO swarm_posts(swarm_id,author,text,task_id,created_ms,delivery_key,"
         "private_member_id,private_work_id,private_task_revision) VALUES(?,?,?,?,?,?,?,?,?)",

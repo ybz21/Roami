@@ -366,7 +366,10 @@ class SwarmPlans:
         from roami_agent.dispatch.swarm_member_lifecycle import change_members
 
         async with self.lock(sid):
-            return await self.db.call(lambda db: change_members(db, owner, sid, spec), write=True)
+            result = await self.db.call(lambda db: change_members(db, owner, sid, spec), write=True)
+        if spec["action"] == "resume_intake":
+            self.wakeup.set()
+        return result
 
     async def migrate_execution(self, owner, sid, spec):
         from roami_agent.dispatch.swarm_execution_migration import migrate_members
@@ -592,13 +595,17 @@ class SwarmPlans:
                     ):
                         raise DomainError("INVALID_SWARM_MEMBER")
                     seen_names.add(name)
-                    from roami_agent.storage.swarm_members import member_for_plan
+                    from roami_agent.storage.swarm_members import (
+                        member_for_plan,
+                        require_member_intake,
+                    )
 
                     if value["member_protocol"] and not item.get("memberId"):
                         raise DomainError("SWARM_MEMBER_ID_REQUIRED", 409)
                     member = member_for_plan(
                         db, value, name, item["executor"], item["title"], item.get("memberId")
                     )
+                    require_member_intake(member)
                     previous_work = row(
                         db,
                         "SELECT * FROM swarm_work_items WHERE id=?",
@@ -866,7 +873,7 @@ class SwarmPlans:
         def apply():
             nonlocal applied
             applied = True
-            from roami_agent.storage.swarm_members import assert_member_active
+            from roami_agent.storage.swarm_members import require_task_member_intake
 
             value = group(db, owner, sid)
             if value["archived"]:
@@ -889,7 +896,7 @@ class SwarmPlans:
                     from roami_agent.storage.swarm_member_messages import require_recipient
 
                     require_recipient(db, value, spec, task_id)
-                assert_member_active(db, task_id)
+                require_task_member_intake(db, task_id)
                 revision = spec.get("taskRevision")
                 if type(revision) is not int or revision < 1:
                     raise DomainError("TASK_REVISION_REQUIRED", 409)
@@ -990,10 +997,12 @@ class SwarmPlans:
             return None
         member = row(
             db,
-            "SELECT m.id,m.duty FROM swarm_members m JOIN swarm_member_work b ON b.member_id=m.id "
+            "SELECT m.id,m.duty,m.intake_paused,m.retired_ms FROM swarm_members m JOIN swarm_member_work b ON b.member_id=m.id "
             "WHERE b.work_id=?",
             (item["id"],),
         )
+        if member and (member["intake_paused"] or member["retired_ms"] is not None):
+            return None
         return team["origin_message_id"], deps, evidence, member, provider_for_work(db, item["id"])
 
     async def advance(self, job):

@@ -49,6 +49,7 @@ async def test_schema30_provider_upgrade_preserves_existing_generation(tmp_path,
         )
         assert current.pop("execution_generation") == 4
         assert current.pop("retired_ms") is None
+        assert current.pop("intake_paused") == 0
         assert current == before
         assert (
             await upgraded.call(
