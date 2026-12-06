@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>持久目标外围框架 · 设计总览</title>
+<style>
+  :root{
+    --bg-base:#0d1117; --bg-container:#161b22; --bg-elevated:#1b222b;
+    --border:#30363d; --border-subtle:#21262d;
+    --text-bright:#e6edf3; --text-dim:#8b949e; --text-dimmer:#6e7681;
+    --accent:#58a6ff; --ok:#3fb950; --warn:#d29922; --danger:#f85149;
+    --accent-soft:rgba(88,166,255,.14); --ok-soft:rgba(63,185,80,.14);
+    --warn-soft:rgba(210,153,34,.14); --danger-soft:rgba(248,81,73,.14);
+    --r-xs:6px; --r-sm:10px; --r-card:14px; --r-pill:999px;
+    --sp-1:4px; --sp-2:8px; --sp-3:12px; --sp-4:16px; --sp-5:24px;
+    --fs-micro:11px; --fs-meta:12px; --fs-sm:13px; --fs-body:14px; --fs-lg:16px; --fs-title:22px;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0;background:var(--bg-base);color:var(--text-bright);
+    font:var(--fs-body)/1.6 Inter,"PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+    -webkit-font-smoothing:antialiased}
+  .wrap{max-width:1120px;margin:0 auto;padding:var(--sp-5)}
+  .pagehead{border-bottom:1px solid var(--border-subtle);padding:var(--sp-5) 0 var(--sp-4)}
+  .eyebrow{font-size:var(--fs-micro);letter-spacing:.08em;color:var(--accent);text-transform:uppercase;margin:0 0 var(--sp-1)}
+  h1{font-size:var(--fs-title);margin:0 0 var(--sp-2)}
+  .lede{color:var(--text-dim);margin:0;max-width:64ch}
+  h2{font-size:var(--fs-lg);margin:var(--sp-5) 0 var(--sp-3)}
+  h3{font-size:var(--fs-body);margin:var(--sp-4) 0 var(--sp-2)}
+  p{margin:0 0 var(--sp-3);color:var(--text-dim)}
+  p strong,li strong{color:var(--text-bright)}
+  a{color:var(--accent);text-decoration:none}
+  a:hover{text-decoration:underline}
+  .meta{font-size:var(--fs-meta);color:var(--text-dimmer)}
+  .card{background:var(--bg-container);border:1px solid var(--border-subtle);border-radius:var(--r-card);padding:var(--sp-4);margin:0 0 var(--sp-4)}
+  table{border-collapse:collapse;width:100%;font-size:var(--fs-sm)}
+  th{color:var(--text-dim);text-align:left;font-weight:500;border-bottom:1px solid var(--border);padding:var(--sp-2) var(--sp-3)}
+  td{border-bottom:1px solid var(--border-subtle);padding:var(--sp-2) var(--sp-3);vertical-align:top;color:var(--text-dim)}
+  td:first-child{color:var(--text-bright)}
+  .pill{display:inline-block;font-size:var(--fs-micro);border-radius:var(--r-pill);padding:2px 10px;border:1px solid;white-space:nowrap}
+  .pill.ok{color:var(--ok);border-color:var(--ok);background:var(--ok-soft)}
+  .pill.warn{color:var(--warn);border-color:var(--warn);background:var(--warn-soft)}
+  .pill.danger{color:var(--danger);border-color:var(--danger);background:var(--danger-soft)}
+  .pill.accent{color:var(--accent);border-color:var(--accent);background:var(--accent-soft)}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:var(--sp-3);margin:0 0 var(--sp-4)}
+  .fig{background:var(--bg-base);border:1px solid var(--border-subtle);border-radius:var(--r-sm);padding:var(--sp-3);overflow-x:auto}
+  .fig svg{display:block;margin:0 auto;max-width:100%;height:auto}
+  .cap{font-size:var(--fs-meta);color:var(--text-dimmer);text-align:center;margin:var(--sp-2) 0 0}
+  ul{margin:0 0 var(--sp-3);padding-left:1.4em;color:var(--text-dim)}
+  footer{border-top:1px solid var(--border-subtle);margin-top:var(--sp-5);padding:var(--sp-4) 0;font-size:var(--fs-meta);color:var(--text-dimmer)}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="pagehead">
+  <p class="eyebrow">Persistent Goal Runtime · 方向 1</p>
+  <h1>持久目标驱动团队持续运转：外围框架架构设计</h1>
+  <p class="lede">宿主与通用团队引擎自己持有「目标 → 脉搏 → 自愈 → 熔断 → 审批接力 → 成员卫生」的控制循环，把 7×24 推进目标的责任从 LLM 自觉挪到 L0/L1 强制。基线 <span class="meta">35a665ea</span>，止血前置 <a href="https://github.com/ybz21/Roami/pull/1327">PR&nbsp;#1327</a>（open，未合入）。</p>
+</header>
+
+<h2>三层架构</h2>
+<div class="fig">
+<svg viewBox="0 0 980 520" role="img" aria-label="L0 宿主 / L1 持久目标与团队控制面 / L2 项目应用层三层架构图" font-family="inherit">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10z" fill="#58a6ff"/>
+    </marker>
+    <marker id="arrD" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10z" fill="#8b949e"/>
+    </marker>
+  </defs>
+  <!-- L2 -->
+  <rect x="40" y="24" width="900" height="120" rx="14" fill="none" stroke="#30363d" stroke-dasharray="6 4"/>
+  <text x="60" y="52" fill="#6e7681" font-size="12">L2 · 项目应用层（.roami/okr/ 业务自治，框架不感知）</text>
+  <rect x="70" y="66" width="380" height="60" rx="10" fill="#161b22" stroke="#21262d"/>
+  <text x="90" y="92" fill="#e6edf3" font-size="14">项目目标定义、验收口径、Skills/Connectors</text>
+  <text x="90" y="112" fill="#8b949e" font-size="12">结构化配置 + 审批规则注入，仅走公开 SPI</text>
+  <rect x="510" y="66" width="400" height="60" rx="10" fill="#161b22" stroke="#21262d"/>
+  <text x="530" y="92" fill="#e6edf3" font-size="14">具体业务动作（项目自定义）</text>
+  <text x="530" y="112" fill="#8b949e" font-size="12">外部动作一律经 ActionApprovalLedger 审批账本</text>
+  <!-- L1 -->
+  <rect x="40" y="170" width="900" height="200" rx="14" fill="none" stroke="#58a6ff"/>
+  <text x="60" y="198" fill="#58a6ff" font-size="12">L1 · 持久目标与团队控制面（roami_agent，严格零业务耦合）</text>
+  <rect x="70" y="212" width="260" height="140" rx="10" fill="#161b22" stroke="#21262d"/>
+  <text x="88" y="238" fill="#e6edf3" font-size="14">Goal Reconciler（拟新增）</text>
+  <text x="88" y="260" fill="#8b949e" font-size="12">目标账本单一事实源</text>
+  <text x="88" y="278" fill="#8b949e" font-size="12">Pulse Cadence 周期对账</text>
+  <text x="88" y="296" fill="#8b949e" font-size="12">五态：Healthy/Degraded/</text>
+  <text x="88" y="314" fill="#8b949e" font-size="12">Stalled/WaitingApproval/Paused</text>
+  <rect x="350" y="212" width="260" height="140" rx="10" fill="#161b22" stroke="#21262d"/>
+  <text x="368" y="238" fill="#e6edf3" font-size="14">团队引擎与租约调度器</text>
+  <text x="368" y="260" fill="#8b949e" font-size="12">三层看门狗（承接 #1327 前两层）</text>
+  <text x="368" y="278" fill="#8b949e" font-size="12">Preflight Auto-Heal Gate + 熔断器</text>
+  <text x="368" y="296" fill="#8b949e" font-size="12">unknown 外部动作对账闭环</text>
+  <text x="368" y="314" fill="#8b949e" font-size="12">成员生命周期与上下文卫生</text>
+  <rect x="630" y="212" width="280" height="140" rx="10" fill="#161b22" stroke="#21262d"/>
+  <text x="648" y="238" fill="#e6edf3" font-size="14">审批接力与回执账本</text>
+  <text x="648" y="260" fill="#8b949e" font-size="12">waiting_approval 精准暂停</text>
+  <text x="648" y="278" fill="#8b949e" font-size="12">批准后自动续跑下一棒</text>
+  <text x="648" y="296" fill="#8b949e" font-size="12">revision/hash/idempotency 绑定</text>
+  <text x="648" y="314" fill="#8b949e" font-size="12">停机恢复不重放未知动作</text>
+  <!-- L0 -->
+  <rect x="40" y="396" width="900" height="104" rx="14" fill="none" stroke="#3fb950"/>
+  <text x="60" y="424" fill="#3fb950" font-size="12">L0 · Go 宿主与原生执行底座（internal/agent/execution + roami-term）</text>
+  <rect x="70" y="436" width="380" height="48" rx="10" fill="#161b22" stroke="#21262d"/>
+  <text x="88" y="458" fill="#e6edf3" font-size="14">原生 launch 生命周期 + writer journal</text>
+  <text x="88" y="476" fill="#8b949e" font-size="12">超时 launch / 可中断文件锁 / 收据校验</text>
+  <rect x="510" y="436" width="400" height="48" rx="10" fill="#161b22" stroke="#21262d"/>
+  <text x="528" y="458" fill="#e6edf3" font-size="14">Transcript 尾读 + 原生停止证明采集</text>
+  <text x="528" y="476" fill="#8b949e" font-size="12">watchdog 取消后回读原生侧终态证据</text>
+  <!-- arrows -->
+  <line x1="260" y1="144" x2="260" y2="206" stroke="#58a6ff" stroke-width="1.6" marker-end="url(#arr)"/>
+  <text x="270" y="180" fill="#8b949e" font-size="12">6 窄 SPI</text>
+  <line x1="480" y1="352" x2="480" y2="390" stroke="#3fb950" stroke-width="1.6" marker-end="url(#arr)"/>
+  <text x="490" y="376" fill="#8b949e" font-size="12">launch / 停止 / 证据回读</text>
+  <line x1="620" y1="390" x2="620" y2="358" stroke="#8b949e" stroke-width="1.4" stroke-dasharray="4 4" marker-end="url(#arrD)"/>
+  <text x="630" y="380" fill="#6e7681" font-size="12">nativeStop 证据上行</text>
+</svg>
+<p class="cap">图 1 · L0 宿主 / L1 持久目标与团队控制面 / L2 项目应用层。L2 只经 6 窄 SPI 接入；审批账本是 L2 外部动作的唯一合法通道。</p>
+</div>
+
+<h2>控制循环</h2>
+<div class="fig">
+<svg viewBox="0 0 980 300" role="img" aria-label="Preflight → Auto-Heal → Dispatch → Observe → Circuit-Break / Approval Handoff 控制循环图" font-family="inherit">
+  <defs>
+    <marker id="arr2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10z" fill="#58a6ff"/>
+    </marker>
+    <marker id="arrW" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10z" fill="#d29922"/>
+    </marker>
+    <marker id="arrR" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10z" fill="#f85149"/>
+    </marker>
+  </defs>
+  <g font-size="13" fill="#e6edf3">
+    <rect x="30" y="60" width="130" height="64" rx="10" fill="#161b22" stroke="#3fb950"/>
+    <text x="46" y="88">Preflight</text>
+    <text x="46" y="108" fill="#8b949e" font-size="12">唤醒前门禁</text>
+    <rect x="210" y="60" width="130" height="64" rx="10" fill="#161b22" stroke="#d29922"/>
+    <text x="226" y="88">Auto-Heal</text>
+    <text x="226" y="108" fill="#8b949e" font-size="12">自愈动作</text>
+    <rect x="390" y="60" width="130" height="64" rx="10" fill="#161b22" stroke="#58a6ff"/>
+    <text x="406" y="88">Dispatch</text>
+    <text x="406" y="108" fill="#8b949e" font-size="12">派工与续派</text>
+    <rect x="570" y="60" width="130" height="64" rx="10" fill="#161b22" stroke="#58a6ff"/>
+    <text x="586" y="88">Observe</text>
+    <text x="586" y="108" fill="#8b949e" font-size="12">脉搏观察</text>
+    <rect x="760" y="20" width="180" height="60" rx="10" fill="#161b22" stroke="#f85149"/>
+    <text x="776" y="46">Circuit-Break</text>
+    <text x="776" y="66" fill="#8b949e" font-size="12">熔断 · 12 次退避封顶</text>
+    <rect x="760" y="110" width="180" height="60" rx="10" fill="#161b22" stroke="#d29922"/>
+    <text x="776" y="136">Approval Handoff</text>
+    <text x="776" y="156" fill="#8b949e" font-size="12">审批接力 · 人放行后续跑</text>
+  </g>
+  <line x1="160" y1="92" x2="204" y2="92" stroke="#58a6ff" stroke-width="1.6" marker-end="url(#arr2)"/>
+  <line x1="340" y1="92" x2="384" y2="92" stroke="#58a6ff" stroke-width="1.6" marker-end="url(#arr2)"/>
+  <line x1="520" y1="92" x2="564" y2="92" stroke="#58a6ff" stroke-width="1.6" marker-end="url(#arr2)"/>
+  <line x1="700" y1="80" x2="754" y2="56" stroke="#f85149" stroke-width="1.6" marker-end="url(#arrR)"/>
+  <line x1="700" y1="104" x2="754" y2="134" stroke="#d29922" stroke-width="1.6" marker-end="url(#arrW)"/>
+  <!-- returns -->
+  <path d="M850 80 L850 104" stroke="#d29922" stroke-width="1.4" fill="none" marker-end="url(#arrW)" transform="translate(0,0)"/>
+  <line x1="850" y1="170" x2="850" y2="240" stroke="#d29922" stroke-width="1.4"/>
+  <line x1="850" y1="240" x2="275" y2="240" stroke="#d29922" stroke-width="1.4"/>
+  <line x1="275" y1="240" x2="275" y2="130" stroke="#d29922" stroke-width="1.4" marker-end="url(#arrW)"/>
+  <text x="520" y="234" fill="#d29922" font-size="12">批准回执 → 续跑下一棒</text>
+  <line x1="850" y1="20" x2="850" y2="14" stroke="#f85149" stroke-width="1.2"/>
+  <path d="M850 14 L95 14 L95 54" fill="none" stroke="#f85149" stroke-width="1.4" marker-end="url(#arrR)"/>
+  <text x="380" y="10" fill="#f85149" font-size="12">熔断后仅允许宿主恢复动作，fail-closed</text>
+  <path d="M570 124 L570 190 L225 190 L225 130" fill="none" stroke="#3fb950" stroke-width="1.4" marker-end="url(#arr2)"/>
+  <text x="300" y="184" fill="#3fb950" font-size="12">脉搏正常 → 下一拍 Cadence</text>
+</svg>
+<p class="cap">图 2 · Goal Reconciler 每拍（Pulse Cadence）执行的控制循环：Preflight 不过即自愈，自愈不过即熔断；仅外部动作待批时精准暂停并交人接力。</p>
+</div>
+
+<h2>六断点与七能力的对应</h2>
+<div class="card">
+<table>
+  <tr><th>实证断点</th><th>现状</th><th>收口能力</th></tr>
+  <tr><td>B1 Main Turn 无界占用</td><td><span class="pill warn">止血前置</span> #1327 看门狗前两层</td><td>能力 2 第三层：原生停止证明闭环</td></tr>
+  <tr><td>B2 成员队列饥饿</td><td><span class="pill warn">止血前置</span> 5min SLA 告警</td><td>能力 2 显式工作区预约闭环</td></tr>
+  <tr><td>B3 计划唤醒空转</td><td><span class="pill warn">止血前置</span> 退避 + 12 次熔断</td><td>能力 3 熔断器通用化</td></tr>
+  <tr><td>B4 恢复占位永久冲突</td><td><span class="pill warn">部分缓解</span></td><td>能力 3 Preflight Auto-Heal Gate</td></tr>
+  <tr><td>B5 未知外部动作无对账</td><td><span class="pill danger">未止血</span></td><td>能力 2 + 能力 6</td></tr>
+  <tr><td>B6 长期上下文与成员卫生</td><td><span class="pill danger">未止血</span></td><td>能力 4 + 能力 5</td></tr>
+</table>
+</div>
+
+<h2>文档导航</h2>
+<ul>
+  <li><a href="./product.html">产品设计与交互原型</a> — 用户旅程与桌面/手机「团队健康与脉搏看板」原型</li>
+  <li><a href="./tech.html">技术实现设计</a> — 数据结构、Schema 演进（v43+）、状态机、fail-closed 围栏与 API/CLI 契约</li>
+  <li><a href="./roadmap.md">原子 Issue 拆解手册</a> — P0/P1/P2 七个高内聚 Issue 与故障注入验收</li>
+  <li><a href="./README.md">主题入口</a> — 实证断点、术语与验收证据</li>
+  <li>上游：<a href="../20261202-swarm-longevity-review/architecture.md">团队与 Agent 框架目标架构</a> · <a href="./root-cause.md">根因取证报告</a></li>
+</ul>
+
+<footer>基线 35a665ea ｜ 止血前置 PR #1327（open）｜ 仅文档改动，无运行时行为变更</footer>
+</div>
+</body>
+</html>

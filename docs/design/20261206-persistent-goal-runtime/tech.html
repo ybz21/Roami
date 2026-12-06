@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>持久目标外围框架 · 技术实现设计</title>
+<style>
+  :root{
+    --bg-base:#0d1117; --bg-container:#161b22; --bg-elevated:#1b222b;
+    --border:#30363d; --border-subtle:#21262d;
+    --text-bright:#e6edf3; --text-dim:#8b949e; --text-dimmer:#6e7681;
+    --accent:#58a6ff; --ok:#3fb950; --warn:#d29922; --danger:#f85149;
+    --accent-soft:rgba(88,166,255,.14); --ok-soft:rgba(63,185,80,.14);
+    --warn-soft:rgba(210,153,34,.14); --danger-soft:rgba(248,81,73,.14);
+    --r-xs:6px; --r-sm:10px; --r-card:14px; --r-pill:999px;
+    --sp-1:4px; --sp-2:8px; --sp-3:12px; --sp-4:16px; --sp-5:24px;
+    --fs-micro:11px; --fs-meta:12px; --fs-sm:13px; --fs-body:14px; --fs-lg:16px; --fs-title:22px;
+    --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;background:var(--bg-base);color:var(--text-bright);
+    font:var(--fs-body)/1.6 Inter,"PingFang SC","Microsoft YaHei",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+  .wrap{max-width:1120px;margin:0 auto;padding:var(--sp-5)}
+  .pagehead{border-bottom:1px solid var(--border-subtle);padding:var(--sp-5) 0 var(--sp-4)}
+  .eyebrow{font-size:var(--fs-micro);letter-spacing:.08em;color:var(--accent);text-transform:uppercase;margin:0 0 var(--sp-1)}
+  h1{font-size:var(--fs-title);margin:0 0 var(--sp-2)}
+  .lede{color:var(--text-dim);margin:0;max-width:70ch}
+  h2{font-size:var(--fs-lg);margin:var(--sp-5) 0 var(--sp-3);border-bottom:1px solid var(--border-subtle);padding-bottom:var(--sp-2)}
+  h3{font-size:var(--fs-body);margin:var(--sp-4) 0 var(--sp-2)}
+  p{margin:0 0 var(--sp-3);color:var(--text-dim)}
+  strong{color:var(--text-bright)}
+  a{color:var(--accent);text-decoration:none}
+  .meta{font-size:var(--fs-meta);color:var(--text-dimmer)}
+  code{font-family:var(--mono);font-size:.92em;background:var(--bg-container);border:1px solid var(--border-subtle);border-radius:var(--r-xs);padding:1px 5px}
+  .card{background:var(--bg-container);border:1px solid var(--border-subtle);border-radius:var(--r-card);padding:var(--sp-4);margin:0 0 var(--sp-4)}
+  table{border-collapse:collapse;width:100%;font-size:var(--fs-sm);margin:0 0 var(--sp-3)}
+  th{color:var(--text-dim);text-align:left;font-weight:500;border-bottom:1px solid var(--border);padding:var(--sp-2) var(--sp-3)}
+  td{border-bottom:1px solid var(--border-subtle);padding:var(--sp-2) var(--sp-3);vertical-align:top;color:var(--text-dim)}
+  td:first-child{color:var(--text-bright)}
+  ul{margin:0 0 var(--sp-3);padding-left:1.4em;color:var(--text-dim)}
+  ol{margin:0 0 var(--sp-3);padding-left:1.4em;color:var(--text-dim)}
+  pre{background:var(--bg-container);border:1px solid var(--border-subtle);border-radius:var(--r-sm);
+    padding:var(--sp-3);overflow-x:auto;font-size:var(--fs-sm);line-height:1.5;margin:0 0 var(--sp-3)}
+  pre code{background:none;border:0;padding:0}
+  .pill{display:inline-block;font-size:var(--fs-micro);border-radius:var(--r-pill);padding:2px 10px;border:1px solid;white-space:nowrap}
+  .pill.new{color:var(--accent);border-color:var(--accent);background:var(--accent-soft)}
+  .pill.exist{color:var(--ok);border-color:var(--ok);background:var(--ok-soft)}
+  .pill.warn{color:var(--warn);border-color:var(--warn);background:var(--warn-soft)}
+  footer{border-top:1px solid var(--border-subtle);margin-top:var(--sp-5);padding:var(--sp-4) 0;font-size:var(--fs-meta);color:var(--text-dimmer)}
+  .toc{columns:2;column-gap:var(--sp-5)}
+  .toc li{break-inside:avoid}
+  @media (max-width:600px){
+    .wrap{padding:var(--sp-3)}
+    body{overflow-wrap:anywhere}
+    .toc{columns:1}
+    table{display:block;max-width:100%;overflow-x:auto}
+    pre{white-space:pre-wrap;overflow-wrap:anywhere}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="pagehead">
+  <p class="eyebrow">Persistent Goal Runtime · 技术实现设计</p>
+  <h1>七大外围框架能力的技术设计</h1>
+  <p class="lede">锚定现行代码（基线 <code>35a665ea</code>）；止血补丁 <a href="https://github.com/ybz21/Roami/pull/1327">PR&nbsp;#1327</a>（open，head <code>b3357fde</code>）的锚点全部标注「止血前置」。<span class="pill new">拟新增</span> 表示本设计新引入的模块/表/接口；<span class="pill exist">现有</span> 表示已合入 main 的锚点。Schema 从 v42 起演进；中文统一「团队」，技术标识沿用 <code>swarm</code>。</p>
+</header>
+
+<nav class="card">
+  <strong>目录</strong>
+  <ul class="toc">
+    <li><a href="#c1">能力 1 · 持久目标控制循环（Goal Reconciler &amp; Pulse Cadence）</a></li>
+    <li><a href="#c2">能力 2 · 执行面隔离与三层看门狗</a></li>
+    <li><a href="#c3">能力 3 · 唤醒前自愈门禁与熔断器</a></li>
+    <li><a href="#c4">能力 4 · 通用目标健康与脉搏账本</a></li>
+    <li><a href="#c5">能力 5 · 成员生命周期与长期上下文卫生</a></li>
+    <li><a href="#c6">能力 6 · 外部动作人机审批接力续跑</a></li>
+    <li><a href="#c7">能力 7 · L0/L1 与 L2 职责硬边界与 CI 红线</a></li>
+    <li><a href="#api">API / CLI 契约汇总</a></li>
+    <li><a href="#fences">fail-closed 围栏清单</a></li>
+  </ul>
+</nav>
+
+<!-- ============ 能力 1 ============ -->
+<h2 id="c1">能力 1 · 持久目标控制循环（Goal Reconciler &amp; Pulse Cadence）</h2>
+
+<h3>设计原则：对账，而非续跑</h3>
+<p>现状的「计划唤醒」链路是<strong>续跑式</strong>的：定时器入队 <code>swarm.goal.wake</code>（<code>storage/swarm_schedule_trigger.py:15</code> <code>KIND</code>，<code>queue()</code> 以 marker 哈希做 <code>dedupe_key</code> 写入 <code>jobs</code>，migrations/0001_initial.sql:169），<code>advance()</code>（swarm_schedule_trigger.py:51）检查负责人空闲后由 <code>enqueue</code> 发起协调批次。<code>assert_main_idle</code>（<code>storage/transcript_repository.py:104</code>，抛 <code>MAIN_BUSY</code>/<code>MAIN_WAITING_USER</code>）失败时走 <code>defer_control</code>（<code>storage/control_retry.py:6</code>）——这正是断点 B3 的 340 次空转来源。</p>
+<p>Goal Reconciler（<span class="pill new">拟新增</span> <code>dispatch/goal_reconciler.py</code>）把这一拍改为<strong>对账式</strong>：每拍先读目标账本与脉搏账本，产出三类动作之一——推进（正常派工）、降级（进入能力 3 的 Auto-Heal）、交接（进入能力 6 的审批暂停）。Reconciler 只写目标账本与 pulse 事件，<strong>不直接派工</strong>；派工仍由现有 Scheduler（<code>dispatch/scheduler.py:47</code>）与 <code>swarm.goal.wake</code> 链路完成，避免形成双重事实源。</p>
+
+<h3>数据结构</h3>
+<pre><code>-- Migration 0043_swarm_goal_pulse.sql（拟新增，承接 v42：storage/migrations.py:4）
+CREATE TABLE swarm_goal_pulse (            -- 每个受管目标一行：目标账本（宿主唯一写者）
+  id TEXT PRIMARY KEY,                     -- 目标实例 ID
+  swarm_id TEXT NOT NULL,                  -- 团队（swarm_groups）
+  delegation_id TEXT NOT NULL,             -- 对应 swarm_delegations 当前授权
+  state TEXT NOT NULL,                     -- healthy|degraded|stalled|waiting_approval|paused
+  pulse_interval_ms INTEGER NOT NULL DEFAULT 900000,
+  last_pulse_ms INTEGER,                   -- 上一拍完成时间
+  stall_reason TEXT,                       -- 熔断码（TURN_NO_PROGRESS 等，复用 #1327 命名）
+  stall_since_ms INTEGER,
+  updated_ms INTEGER NOT NULL
+);
+CREATE TABLE swarm_pulse_events (          -- 只追加脉搏事件，滚动归档由留存任务治理
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  goal_id TEXT NOT NULL,
+  pulse_ms INTEGER NOT NULL,
+  outcome TEXT NOT NULL,                   -- advanced|degraded|handoff|skipped|blocked
+  detail_json TEXT NOT NULL                -- 摘要级，不含正文
+);</code></pre>
+
+<h3>拍内流程（Pulse Cadence）</h3>
+<ol>
+  <li><strong>Preflight</strong>（能力 3）：成员会话可达、无 unknown 在途、工作区预约无冲突。</li>
+  <li><strong>Auto-Heal</strong>：Preflight 失败项尝试已注册的自愈动作；仍失败 → <code>state=stalled</code> + 熔断。</li>
+  <li><strong>Dispatch</strong>：通过后按目标账本推进下一拍——经 <code>queue_schedule_trigger</code>（<code>spi.py:24</code> 导出的 <code>storage/swarm_schedule_trigger.py queue</code>）或既有 delegation 派工。</li>
+  <li><strong>Observe</strong>：读三层看门狗（能力 2）与队列诊断结果，更新五态（能力 4）。</li>
+  <li><strong>Circuit-Break / Approval Handoff</strong>：连续受阻 → 熔断；有未决外部动作 → <code>waiting_approval</code> 精准暂停（能力 6）。</li>
+</ol>
+<p>脉搏事件承载在既有 <code>events</code> 表之外独立账本，UI 经能力 4 的 API 读取；<code>swarm_goal_checkpoint.py:362</code> 的 <code>validate_final_checkpoint</code> 与 <code>swarm_state_machine.py</code> 的回执校验仍是目标完成判定的唯一入口，Reconciler 不重复实现。</p>
+
+<!-- ============ 能力 2 ============ -->
+<h2 id="c2">能力 2 · 执行面隔离与三层看门狗</h2>
+
+<p>止血前置 PR #1327 已落地前两层；本能力补第三层与 unknown 闭环，并消除 Main 与成员同目录互斥的「静默排除」。</p>
+
+<table>
+  <tr><th>层</th><th>守护对象</th><th>现状锚点</th><th>本设计动作</th></tr>
+  <tr><td>L1 · 租约存活</td><td>job 是否还被活着的调度器持有</td><td><span class="pill exist">现有</span> <code>dispatch/scheduler.py:47</code> <code>Scheduler</code>；<code>recover_leases()</code> :84；<code>_renew_leases()</code> :93；<code>lease_epoch</code> CAS :299-302</td><td>沿用；恢复统一收编过期租约已存在</td></tr>
+  <tr><td>L1 · 业务进展</td><td>Turn 是否仍在产出事件</td><td><span class="pill warn">止血前置</span> <code>dispatch/turn_watchdog.py:13-14</code> <code>NO_PROGRESS_SECONDS=10min</code> / <code>WALL_CLOCK_SECONDS=60min</code>，<code>run_turn()</code> :114；<code>protocol/turn_progress.py</code> ContextVar 活动证据</td><td>沿用；超时码命名作为全局熔断码来源</td></tr>
+  <tr><td>L0/L1 · 原生停止证明</td><td>取消后原生侧到底停没停</td><td><span class="pill warn">止血前置</span> <code>turn_watchdog.py _record_stop()</code> 置 <code>tool_calls.state='unknown'</code> 并记录 <code>nativeStop</code>（not_submitted/unconfirmed/confirmed）</td><td><span class="pill new">拟新增</span> 对账闭环（见下），unknown 必须收敛到终态</td></tr>
+</table>
+
+<h3>unknown 外部动作对账闭环（<span class="pill new">拟新增</span> <code>storage/external_action_reconciliation.py</code>）</h3>
+<p>现状：watchdog 取消后 <code>tool_calls</code> 停在 unknown（turn_watchdog.py <code>_record_stop</code>），Go 侧 writer journal（<code>internal/agent/execution/journal/journal.go:41</code> <code>Write</code> / :75 <code>Read</code>，flock + 原子落盘）仍指向原生 launch；原生侧终态只能从 <code>Status(key)</code>（<code>internal/agent/execution/execution.go:161</code>）与 <code>result.json</code> / 生命周期事件（<code>session-lifecycle.go:106</code> <code>markSessionUnknown</code>，含 <code>SESSION_PROMPT_MISMATCH</code> :233）取证。missing 的 turn 由 Python 持续轮询且无独立 deadline——断点 B1/B5 的组合。</p>
+<p>闭环规则（fail-closed）：</p>
+<ol>
+  <li>每次对账写一行 <code>tool_call_reconciliations</code>（拟新增表，v44）：<code>tool_call_id, turn_id, lease_epoch, outcome, evidence_key, decided_ms</code>。</li>
+  <li>合法 outcome 仅三种：<code>confirmed_done</code>（原生回执/转录证明已执行完成）、<code>confirmed_abandoned</code>（原生停止证明 = confirmed 未执行）、<code>needs_human</code>（证据矛盾或不完整——如根因报告中第二条未知 2 字符输入的情况）。</li>
+  <li><strong>unknown 外部动作永不重放</strong>：只有 <code>confirmed_abandoned</code> 才允许重新入队同一 intent 的新版本；<code>confirmed_done</code> 直接按已执行消费回执；<code>needs_human</code> 升级为能力 6 的审批卡。</li>
+  <li>对账证据必须来自宿主可验证来源：Go <code>Receipt.Status</code>（record/receipt.go:56）、生命周期事件、原生转录尾读；<strong>执行器自述不作为证据</strong>。</li>
+  <li>Go 侧 writer fence 不动：Python 释放调度占位后，Go 仍按已知终态或既有安全证明决定是否接收新写入（journal 锁 + 重放幂等 execution.go:108 <code>LAUNCH_KEY_CONFLICT</code>）。</li>
+</ol>
+
+<h3>同目录互斥：从静默排除到显式预约（<span class="pill new">拟新增</span> 表 <code>workspace_reservations</code>，v44）</h3>
+<p>现状：目录互斥靠内存集合——<code>dispatch/workspace_queue.py:40</code> <code>occupied_directories(running, active)</code>（<code>directory_key()</code> :7 realpath 归一）、<code>dispatch/native_workspace_queue.py:6</code> <code>native_member_binding</code> / <code>running_native_mains</code>；调度领取前把同目录成员静默排除。止血前置把它改成了带阻塞者摘要的 <code>workspace_reservations()</code> 并 30s 一次 <code>_diagnose_task_queue</code> 告警（scheduler.py，#1327），但仍是<strong>派生状态</strong>而非持久预约。</p>
+<p>本设计把互斥落库：调度器领取 job 时在 <code>workspace_reservations</code> 写入 <code>(directory_digest, holder_kind, holder_id, conversation_id, lease_until_ms, fence_token)</code>，完成/失败时以 <code>fence_token</code> CAS 释放；崩溃后由过期租约回收（复用 <code>recover_leases</code> 时机）。同名成员互斥的判定、告警（<code>TASK_QUEUE_STARVATION</code>，#1327）与 UI 摘要全部以该表为准——单一事实源，内存集合只作缓存。</p>
+
+<h3>队列饥饿与恢复对账承接</h3>
+<ul>
+  <li>饥饿告警沿用 <span class="pill warn">止血前置</span> <code>storage/swarm_recovery_watchdog.py</code> <code>TASK_QUEUE_SLA_MS=5min</code> + <code>scan_task_queue()</code>；既有 <code>scan()</code>（:32，<code>WORK_SLA_MS</code> :9 / <code>RESULT_SLA_MS</code> :10）继续覆盖死批次与 waiting_user。</li>
+  <li>恢复链路锚点：<code>coordinator/main_execution.py:183/:277/:304</code>（<code>recoveredFrom</code> 校验与写入）、<code>providers/native_revival.py:15</code> <code>assert_revival_safe</code> / :57 <code>prepare_revival</code>、<code>dispatch/swarm_member_recovery.py:81</code>；Go 侧 <span class="pill warn">止血前置</span> <code>internal/agent/execution/provider-recovery.go</code>（<code>automaticRecoverySpec</code> 三返回值 + <code>recoveryClaimMatches</code>/<code>adoptedRecovery</code> + <code>provider-restore-source.json</code>）。</li>
+  <li>重复执行防线沿用 <span class="pill warn">止血前置</span> 的 <code>turn.watchdog:{turn_id}:{lease_epoch}</code> 事件去重键（turn_watchdog.py）与 <code>storage/context_admission.py</code> 的 <code>TURN_INTERRUPTED</code> 拒绝重放。</li>
+</ul>
+
+<!-- ============ 能力 3 ============ -->
+<h2 id="c3">能力 3 · 唤醒前自愈门禁与熔断器（Preflight Auto-Heal Gate + Circuit Breaker）</h2>
+
+<h3>唤醒退避与熔断（承接 #1327，通用化）</h3>
+<p><span class="pill warn">止血前置</span> 已把 <code>swarm.goal.wake</code> 的受阻路径从无限 <code>defer_control</code> 改为：1s 起指数退避、上限 5min、<code>MAX_BLOCKED_ATTEMPTS=12</code> 次后 <code>finish(skipped=…, circuit="open")</code> 并发布 <code>SCHEDULED_WAKE_BLOCKED</code> 通知（swarm_schedule_trigger.py，#1327 diff）。本设计把这一熔断器从「单次唤醒」泛化为「目标实例」：</p>
+<pre><code>-- v43 的 swarm_goal_pulse 增列（拟新增）
+  breaker_attempts INTEGER NOT NULL DEFAULT 0,   -- 连续受阻拍数
+  breaker_opened_ms INTEGER,                     -- 熔断打开时间；NULL=闭合
+  heal_actions_json TEXT                         -- 本轮已尝试的自愈动作与回执</code></pre>
+
+<h3>Preflight Auto-Heal Gate（<span class="pill new">拟新增</span> <code>dispatch/preflight_gate.py</code>）</h3>
+<p>每次唤醒 / 每拍 Reconciler 前执行，检查项按依赖排序，<strong>任一项不可核实即 fail-closed</strong>（拒绝进入 Dispatch，而不是带着不确定继续跑）：</p>
+<ol>
+  <li>成员会话存活：unknown/dormant → 触发 <code>native_revival.prepare_revival</code>（providers/native_revival.py:57）自动复活。</li>
+  <li>恢复占位一致性：沿用 Go <code>provider-recovery.go</code> 的「同一原绑定 + 真实来源 + 当前准备状态」三核实；Python 侧以 <code>swarm_recovery_attempts</code>（拟新增表，v45：<code>scope_key, source_key, outcome, adopted, decided_ms</code>）记录每次恢复对账结论，避免 B4 的十轮占位冲突再次静默循环。</li>
+  <li>工作区预约：查询 <code>workspace_reservations</code>（能力 2），占用即改派或等待，不静默排队。</li>
+  <li>unknown 在途：存在未闭环 <code>tool_call_reconciliations</code> → 先走能力 2 闭环，不得开新拍。</li>
+  <li>模型路由与凭证：复用 <code>internal/api/agent/agent_capabilities.go:102</code> <code>AgentCapabilities</code> 的读取路径做可达性预检。</li>
+</ol>
+<p>自愈动作全部为<strong>宿主已核实的安全动作</strong>（复活、重试恢复、释放过期预约、重新入队），且每步写回执；<strong>绝不包含</strong>：清理生命周期围栏、重放 unknown 动作、手工改状态机终态。</p>
+
+<h3>一键诊断恢复（<span class="pill new">拟新增</span> API，见契约汇总）</h3>
+<p>熔断打开后，UI 提供唯一恢复入口 <code>POST /agent/swarms/:sid/recovery/run</code>：按 Preflight 检查项顺序执行自愈序列，逐项落 <code>swarm_recovery_attempts</code>；任何一步失败即停在下一步前（可安全重试）。用户侧语义见 product.html 阶段 4。</p>
+
+<!-- ============ 能力 4 ============ -->
+<h2 id="c4">能力 4 · 通用目标健康与脉搏账本（五态）</h2>
+
+<h3>五态定义与状态机</h3>
+<table>
+  <tr><th>状态</th><th>进入条件（宿主判定）</th><th>退出</th></tr>
+  <tr><td><strong>Healthy</strong></td><td>上一拍 Dispatch 成功、无未决审批、无熔断</td><td>任一守卫失败</td></tr>
+  <tr><td><strong>Degraded</strong></td><td>可自愈降级：成员连续失败 / 单成员看门狗介入 / 队列轻微延迟</td><td>自愈成功 → Healthy；恶化 → Stalled</td></tr>
+  <tr><td><strong>Stalled</strong></td><td>熔断打开（breaker_attempts ≥ 12 或严重守卫失败）</td><td>一键恢复序列全部回执 ok → Healthy；人工暂停 → Paused</td></tr>
+  <tr><td><strong>WaitingApproval</strong></td><td>存在未决外部动作审批（能力 6）</td><td>批准 → 续跑 → Healthy；驳回 → Healthy（回规划态）</td></tr>
+  <tr><td><strong>Paused</strong></td><td>用户显式暂停（复用团队暂停/恢复，<code>dispatch/swarm_work_control.py</code> / <code>storage/swarm_work_pause.py</code>）</td><td>用户恢复 → 按恢复时五态回位</td></tr>
+</table>
+<p>五态只由宿主写入 <code>swarm_goal_pulse.state</code>；执行器自述、成员消息、前端任何操作都<strong>不能</strong>改写它（对应 AGENTS.md「Executor claims never override task or verification state」）。状态迁移本身写一条 <code>swarm_pulse_events</code>，供 UI 时间线与审计。</p>
+
+<h3>UI 数据契约（<span class="pill new">拟新增</span>）</h3>
+<ul>
+  <li><code>GET /agent/swarms/:sid/pulse</code> → 五态计数 + 每成员近 24 拍脉搏 + 未决审批卡 + 恢复诊断。Go 透传登记于 <code>internal/server/agent-runtime.go</code>（现有 swarm 透传清单 :46-69 旁新增一行）。</li>
+  <li>前端在 <code>frontend/src/components/swarm/</code> 新增 <code>SwarmPulsePanel.tsx</code>（拟新增），数据经 <code>useSwarmSnapshot.ts</code> 既有模式（<code>api('GET', /agent/swarms/:id)</code> 全量 + <code>openEventStream</code> delta 增量，:79）扩展 delta 字段；状态色沿用 <code>swarm-protocol.ts</code> 的 <code>swarmStateToken</code> 体系。通知文案沿用 <span class="pill warn">止血前置</span> 的 <code>notice_code</code> 结构化通道（AgentInbox.tsx / agent-protocol.ts / i18n）。</li>
+  <li>首页与手机二级页遵循「主聊天展示进展与阻塞，执行记录收详情」的既有信息架构。</li>
+</ul>
+
+<!-- ============ 能力 5 ============ -->
+<h2 id="c5">能力 5 · 成员生命周期与长期上下文卫生</h2>
+
+<h3>退休建议（宿主规则，非 LLM 自觉）</h3>
+<p>既有退休能力：<code>dispatch/swarm_member_lifecycle.py</code>、<code>swarm_member_stop.py</code>、retirement 表（agent-runtime/migrations/0033）、前端 <code>swarm-members.ts</code> 的 <code>retiredSwarmMembers</code>。缺失的是<strong>自动建议</strong>：<span class="pill new">拟新增</span> <code>storage/swarm_member_health.py</code>（v46 表 <code>swarm_member_health</code>：<code>member_id, consecutive_failures, idle_rounds, last_progress_ms, rollover_generations</code>），由脉搏拍顺带更新。触发规则：</p>
+<ul>
+  <li>连续失败 ≥ 3 轮且无成功回执；</li>
+  <li>闲置超过成员角色定义的窗口（默认 7 天）且无排队工作项；</li>
+  <li>上下文 rollover 代数超过上限（见下）。</li>
+</ul>
+<p>命中后发布 <code>MEMBER_RETIREMENT_SUGGESTED</code> 结构化通知（沿用 notice_code 通道）并在脉搏看板展示「建议退休」卡；退休动作仍走既有 lifecycle 入口，保留历史、记忆与身份，UI 可恢复——宿主不静默删除。</p>
+
+<h3>Checkpointed Context Rollover（<span class="pill new">拟新增</span> <code>storage/context_rollover.py</code>）</h3>
+<p>断点 B6：<code>context.compact</code> 失败 46 次的 compact 死循环。现状压缩链路在 <code>storage/context_admission.py:54</code>（<code>assert_context_admitted</code>，spi.py:16 导出）与增量整理设计（docs/design/20261109-incremental-context）。本设计加<strong>检查点滚动交接</strong>：</p>
+<ol>
+  <li>成员上下文逼近阈值（如 80%）时，宿主先落 <code>context_rollover_checkpoints</code>（拟新增表，v46：<code>member_id, round_id, summary_digest, source_range, created_ms</code>），再触发压缩；压缩失败可从检查点重放摘要构造，而不是原地反复 compact。</li>
+  <li>rollover 交接给「同一成员的新一代会话」（沿用 provider generations 表 0031 与 <code>dispatch/swarm_provider_generations.py</code>），工作项与目录身份不变。</li>
+  <li>rollover 代数计入 <code>swarm_member_health.rollover_generations</code>，超限成为退休候选。</li>
+  <li>compact 连续失败 ≥ 2 次升级告警（复用既有 <code>SCHEDULED_WAKE_FAILED</code> 式 notice_code 机制，新增码 <code>CONTEXT_COMPACT_STALLED</code>，拟新增）。</li>
+</ol>
+
+<!-- ============ 能力 6 ============ -->
+<h2 id="c6">能力 6 · 通用外部动作人机审批接力续跑</h2>
+
+<h3>现状锚点</h3>
+<p><code>ActionApprovalLedger</code>（<code>storage/action_approval.py:15</code>，spi.py:14 导出）已具备：<code>record_intent</code>（:26，绑定 owner/scope/swarm/delegation/member/turn）、<code>record_version</code>（:57，<code>manifest_sha256</code> 去重——版本哈希幂等已存在）、<code>record_decision</code>（:105）、<code>record_receipt</code>（:138）、<code>approved_versions</code>。注册入口 <code>tools/action_approval.py</code> <code>register_coordinated_action_approval</code>；L2 仅经 SPI 使用（能力 7 红线保证）。表结构承载于既有 action_intents / action_versions 迁移。</p>
+
+<h3>缺口与设计（<span class="pill new">拟新增</span> 审批门禁 <code>storage/approval_gate.py</code>）</h3>
+<ol>
+  <li><strong>精准暂停</strong>：未决审批只阻塞该 intent 所属 delegation 的后继拍，不暂停整个团队——<code>swarm_goal_pulse.state=waiting_approval</code> 记录在目标账本，成员级工作流照常。等待超 SLA（复用 <code>swarm_recovery_watchdog.py</code> 的 SLA 常量风格）升级通知。</li>
+  <li><strong>绑定三元组</strong>：批准决策必须绑定 <code>revision + manifest_sha256 + intent 幂等键</code>；<code>record_version</code> 的哈希去重保证同一内容重复提交不产生新版本，<code>record_decision</code> 校验决策针对 <code>latest</code> 版本（action_approval.py:49 <code>latest()</code>）。</li>
+  <li><strong>停机恢复</strong>：重启后 Reconciler 读未决 intent（无 decision 且无 receipt）→ 重新进入 waiting_approval；已有 decision 无 receipt → 按 decision 补签回执续跑；<strong>决策与回执缺失时绝不重放外部动作</strong>（承接能力 2 的 unknown 不重放规则）。</li>
+  <li><strong>自动续跑下一棒</strong>：批准回执落库后，Reconciler 下一拍把该 delegation 标记为可推进，经既有派工链路（<code>swarm.goal.wake</code> / delegation dispatch）续跑；续跑写入 <code>swarm_pulse_events</code>（outcome=handoff→advanced）。</li>
+  <li><strong>驳回</strong>：写 <code>rejected</code> decision，原因经收件箱（swarm inbox，0024 迁移）交回负责人，目标回 Healthy（规划态），不产生 receipt。</li>
+</ol>
+<pre><code>-- v47（拟新增）：审批门禁扩展
+ALTER TABLE action_intents ADD COLUMN pause_scope_json TEXT;   -- 精准暂停范围（delegation/工作项）
+ALTER TABLE action_intents ADD COLUMN resume_run_id TEXT;      -- 批准后绑定的续跑轮次
+CREATE TABLE approval_gate_events (                            -- 门禁事件只追加
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  intent_id TEXT NOT NULL, decision_id TEXT, receipt_id TEXT,
+  kind TEXT NOT NULL,                                          -- paused|resumed|sla_escalated|superseded
+  at_ms INTEGER NOT NULL
+);</code></pre>
+
+<!-- ============ 能力 7 ============ -->
+<h2 id="c7">能力 7 · L0/L1 与 L2 职责硬边界与永久 CI 红线</h2>
+
+<table>
+  <tr><th>层</th><th>拥有</th><th>禁止</th></tr>
+  <tr><td><strong>L0 宿主</strong>（internal/agent/execution、internal/cli/swarm、roami-term）</td><td>launch 生命周期、journal、收据、原生停止证据、进程与目录隔离</td><td>理解目标语义；读写 L1 账本</td></tr>
+  <tr><td><strong>L1 通用团队引擎</strong>（roami_agent）</td><td>目标账本、脉搏、看门狗、熔断、审批账本、成员生命周期、调度</td><td>任何 OKR / 渠道 / 项目业务符号</td></tr>
+  <tr><td><strong>L2 项目应用层</strong>（roami_okr、项目 .roami/okr/）</td><td>目标定义、验收口径、角色、Skills/Connectors、审批规则</td><td>import <code>roami_agent.{storage,dispatch,server}</code> 私有层；手写 SQL</td></tr>
+</table>
+
+<h3>CI 红线（扩展现有审计，<span class="pill new">拟新增</span> 规则）</h3>
+<p>现有 <code>scripts/dev/quality/arch-boundary-audit.py</code>（<code>main()</code> :297）已强制：L1 框架层（<code>FRAMEWORK_ROOTS</code>）零业务词（<code>BUSINESS_TERMS</code> :41）、产品层不得 import 私有层（<code>PRIVATE_AGENT_LAYERS</code> :20）与手写 SQL（:169）、前端 <code>components/swarm</code>/<code>components/agent</code> 零 OKR（<code>frontend_zero_okr_violations</code> :289，<code>OKR_TOKEN</code> :18）。本设计新增：</p>
+<ul>
+  <li><strong>脉搏/账本表名红线</strong>：<code>swarm_goal_pulse</code>、<code>swarm_pulse_events</code>、<code>tool_call_reconciliations</code>、<code>workspace_reservations</code>、<code>approval_gate_events</code>、<code>swarm_member_health</code>、<code>context_rollover_checkpoints</code>、<code>swarm_recovery_attempts</code> 只允许出现在 <code>roami_agent.storage</code> 的迁移与对应 storage 模块中（L2 出现即违规）。</li>
+  <li><strong>宿主单写者红线</strong>：上述表的写路径仅允许 <code>roami_agent.dispatch</code> / <code>roami_agent.storage</code> 内的宿主模块；L2 经 SPI 只读。</li>
+  <li><strong>中文文案红线</strong>：前端 swarm/agent 目录与 i18n locale 中「蜂群」残留计为违规（沿用 20261202 评审的清退决议）。</li>
+</ul>
+
+<!-- ============ 契约 ============ -->
+<h2 id="api">API / CLI 契约汇总</h2>
+<table>
+  <tr><th>契约</th><th>状态</th><th>说明</th></tr>
+  <tr><td><code>POST /agent/swarms/:sid/goal/wake</code></td><td><span class="pill exist">现有</span> internal/server/agent-runtime.go:69</td><td>计划唤醒入口，承接退避与熔断</td></tr>
+  <tr><td><code>GET/POST /agent/swarms/:sid/…</code> 透传族</td><td><span class="pill exist">现有</span> agent-runtime.go:46-69</td><td>posts/inbox/members/plan/control 等</td></tr>
+  <tr><td><code>GET /agent/swarms/:id</code> + <code>events?after=&amp;format=delta</code></td><td><span class="pill exist">现有</span> useSwarmSnapshot.ts:79</td><td>快照 + 增量，脉搏看板复用</td></tr>
+  <tr><td><code>GET /agent/swarms/:sid/pulse</code></td><td><span class="pill new">拟新增</span></td><td>五态 + 成员脉搏 + 待批卡 + 诊断</td></tr>
+  <tr><td><code>POST /agent/swarms/:sid/recovery/run</code></td><td><span class="pill new">拟新增</span></td><td>一键诊断恢复序列，逐项回执</td></tr>
+  <tr><td><code>POST /agent/swarms/:sid/approvals/:intent/decision</code></td><td><span class="pill new">拟新增</span>（账本方法 <span class="pill exist">现有</span> record_decision）</td><td>绑定 revision/hash/intent 的批准/驳回</td></tr>
+  <tr><td><code>roami swarm pulse &lt;群&gt;</code></td><td><span class="pill new">拟新增</span>（internal/cli/swarm）</td><td>CLI 查看五态与最近拍</td></tr>
+  <tr><td><code>roami swarm recover &lt;群&gt;</code></td><td><span class="pill new">拟新增</span>（internal/cli/swarm）</td><td>触发同一恢复序列；帮助文案留在既有 CLI/bash 路径</td></tr>
+</table>
+<p>所有新增契约遵循既有代理模式（Go <code>agentproxy</code> 透传 Python runtime），不在 Go 侧新增业务逻辑。</p>
+
+<!-- ============ 围栏 ============ -->
+<h2 id="fences">fail-closed 围栏清单</h2>
+<table>
+  <tr><th>围栏</th><th>规则</th><th>锚点</th></tr>
+  <tr><td>Preflight 门禁</td><td>检查不可核实即拒绝 Dispatch；自愈失败即熔断</td><td>能力 3（拟新增）</td></tr>
+  <tr><td>unknown 不重放</td><td>unknown 外部动作仅三种收敛结局；<code>needs_human</code> 升级审批</td><td>能力 2（拟新增）+ #1327 事件去重键</td></tr>
+  <tr><td>工作区围栏</td><td>同目录互斥落库；释放必须 fence_token CAS；崩溃由过期租约回收</td><td>能力 2（拟新增）+ workspace_queue.py:40</td></tr>
+  <tr><td>writer fence 不动</td><td>Python 释放占位后 Go 仍按已知终态决定接收写入</td><td>execution.go:108、journal.go:14</td></tr>
+  <tr><td>审批不重放</td><td>决策/回执缺失即重新待批；绝不重放外部动作</td><td>能力 6（拟新增）</td></tr>
+  <tr><td>五态单写者</td><td>仅宿主写状态；执行器自述与前端不可改写</td><td>能力 4（拟新增）+ 审计红线</td></tr>
+  <tr><td>退休不静默</td><td>退休必须建议 + 确认或项目规则授权；历史可恢复</td><td>能力 5（拟新增）+ 0033 retirement</td></tr>
+  <tr><td>围栏不清除</td><td>任何恢复动作不得手工清生命周期围栏或未知对账</td><td>AGENTS.md「Reconcile real stop evidence before resuming」</td></tr>
+</table>
+
+<p>相关页：<a href="./index.html">设计总览</a> · <a href="./product.html">产品设计与交互原型</a> · <a href="./roadmap.md">原子 Issue 拆解</a></p>
+
+<footer>基线 35a665ea ｜ 止血前置 PR #1327（open，head b3357fde）｜ Schema v42 → v47 演进，全部迁移走 UPGRADES 字典（storage/migrations.py:62）</footer>
+</div>
+</body>
+</html>
