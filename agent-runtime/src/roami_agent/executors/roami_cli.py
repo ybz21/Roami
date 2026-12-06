@@ -39,6 +39,9 @@ from roami_agent.tools.process import execute
 log = logging.getLogger(__name__)
 
 SESSION_REJECTIONS = {
+    "ROLLOVER_SOURCE_CHANGED",
+    "ROLLOVER_TRANSCRIPT_UNAVAILABLE",
+    "ROLLOVER_STOP_UNCONFIRMED",
     "SESSION_PROVIDER_BINDING_CHANGED",
     "SESSION_LIFECYCLE_UNAVAILABLE",
     "SESSION_DIRECTORY_CHANGED",
@@ -334,7 +337,10 @@ class CodingExecutor:
         return self.result(receipt)
 
     async def launch(self, task, run, launch):
+        from roami_agent.dispatch.swarm_context_rollover import with_handoff
+
         await prepared_authority(self.db, task, run, self.project_workspace)
+        launch = await with_handoff(self, task, launch)
         try:
             return await self.command("launch", "--file", "-", spec=launch)
         except DomainError as exc:

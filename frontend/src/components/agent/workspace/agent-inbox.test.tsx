@@ -130,6 +130,7 @@ it('discards the previous instance while the next instance is loading', async ()
 
 it('translates runtime notice codes and keeps legacy summaries as the fallback', async () => {
   const alerts = [
+    { id: 9, notice_code: 'CONTEXT_COMPACT_STALLED', notice_args: { member: 'Verifier' } },
     { id: 8, notice_code: 'MEMBER_RETIREMENT_SUGGESTED', notice_args: { member: 'Verifier' } },
     { id: 7, notice_code: 'TURN_WATCHDOG_TIMEOUT' },
     { id: 6, notice_code: 'TASK_QUEUE_STARVATION' },
@@ -141,6 +142,7 @@ it('translates runtime notice codes and keeps legacy summaries as the fallback',
   render(<AgentInbox inbox={inbox()} select={vi.fn()} />)
   expect(await screen.findByText('agent.notification.turnTimeout')).toBeTruthy()
   expect(screen.getByText('agent.notification.memberRetirementSuggested Verifier')).toBeTruthy()
+  expect(screen.getByText('agent.notification.contextCompactStalled Verifier')).toBeTruthy()
   expect(screen.getByText('agent.notification.taskQueueStarvation')).toBeTruthy()
   expect(screen.getByText('agent.notification.scheduledWakeBlocked')).toBeTruthy()
   expect(screen.getByText('agent.notification.scheduledWakeFailed')).toBeTruthy()

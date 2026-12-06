@@ -130,6 +130,16 @@ class MemberExecutionRecovery(Payload):
     preparedLaunchKey: str = Field(min_length=1, max_length=200)
 
 
+class MemberContextRollover(Payload):
+    commandKey: str = Field(min_length=1, max_length=200)
+    taskId: str = Field(min_length=1, max_length=200)
+    expectedGeneration: int = Field(ge=1)
+    expectedTaskRevision: int = Field(ge=1)
+    expectedRunId: str = Field(min_length=1, max_length=200)
+    expectedModel: str = Field(min_length=1, max_length=300)
+    preparedLaunchKey: str = Field(min_length=1, max_length=200)
+
+
 class PlanSwarm(Payload):
     commandKey: str = Field(min_length=1, max_length=200)
     expectedRevision: int = Field(ge=1)
@@ -312,6 +322,16 @@ def mount_swarm_routes(app, runtime, *, socket_auth=None):
 
         return {
             "data": await recover_member(runtime.swarms, owner, sid, member_id, body.model_dump())
+        }
+
+    @app.post("/v1/swarms/{sid}/members/{member_id}/context-rollover")
+    async def rollover_member_context(
+        sid: str, member_id: str, body: MemberContextRollover, owner: HostOwner
+    ):
+        from roami_agent.dispatch.swarm_context_rollover import rollover_member
+
+        return {
+            "data": await rollover_member(runtime.swarms, owner, sid, member_id, body.model_dump())
         }
 
     @app.get("/v1/swarms/{sid}/members/{member_id}")

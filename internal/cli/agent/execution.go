@@ -99,6 +99,13 @@ func runAgentExecution(args []string) int {
 	}
 	notification := fs.String("notification", "", "provider completion JSON argument")
 	var capability, request string
+	var contextTail, requireFreeWorkspace bool
+	if sub == "status" {
+		fs.BoolVar(&contextTail, "context-tail", false, "include a bounded tail of a stopped provider transcript")
+	}
+	if sub == "prepared" {
+		fs.BoolVar(&requireFreeWorkspace, "require-free-workspace", false, "check the original workspace writer fence")
+	}
 	if sub == "capability-input" {
 		fs.StringVar(&capability, "capability", "", "registered capability name")
 		fs.StringVar(&request, "request", "", "signed capability request ID")
@@ -290,12 +297,24 @@ func runAgentExecution(args []string) int {
 		if err != nil {
 			return fail(err)
 		}
+		if requireFreeWorkspace {
+			if err = service.CheckPreparedWorkspace(context.Background(), result); err != nil {
+				return fail(err)
+			}
+		}
 		if err = json.NewEncoder(os.Stdout).Encode(result); err != nil {
 			return fail(err)
 		}
 		return 0
 	case "status":
 		status, err = service.Status(*key)
+		if err == nil && contextTail {
+			tail, problem := service.StoppedTranscriptTail(*key, status)
+			err = problem
+			if err == nil {
+				status.ContextTail = &tail
+			}
+		}
 	case "cancel":
 		status, err = service.Cancel(*key)
 	case "close":

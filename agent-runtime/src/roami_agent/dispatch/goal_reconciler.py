@@ -1,11 +1,14 @@
 """Observe due goals and admit real inputs through the original Main."""
 
+import json
+
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import now_ms
 from roami_agent.replies.notifications import Notifications
 from roami_agent.storage import swarm_goal_pulse as pulse
 from roami_agent.storage import swarm_member_health
 from roami_agent.storage.database import row
+from roami_agent.storage.runtime_retention import archived_record
 from roami_agent.storage.swarm_coordination import enqueue
 from roami_agent.storage.swarm_work_pause import active_pause
 from roami_agent.storage.transcript_repository import pending_question
@@ -39,6 +42,10 @@ def _degraded_member(db, delegation):
 
 def advance(db, job_id):
     job = row(db, "SELECT * FROM jobs WHERE id=? AND kind=?", (job_id, pulse.KIND))
+    if not job:
+        archived = archived_record(db, "jobs", job_id)
+        if archived and archived["kind"] == pulse.KIND:
+            return json.loads(archived["payload_json"])
     if not job or job["state"] not in {"queued", "running", "done"}:
         raise DomainError("SWARM_PULSE_NOT_CURRENT", 409)
     occurrence = pulse.occurrence_for_job(job)

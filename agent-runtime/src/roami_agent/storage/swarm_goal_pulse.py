@@ -7,6 +7,7 @@ from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import identity, now_ms
 from roami_agent.protocol.serialization import encoded
 from roami_agent.storage.database import row, rows
+from roami_agent.storage.runtime_retention import archived_job_key
 from roami_agent.storage.swarm_delegations import current_delegation
 
 KIND = "swarm.goal.pulse"
@@ -65,6 +66,8 @@ def queue_due(db, stamp):
     ):
         window = stamp // goal["pulse_interval_ms"]
         key = pulse_key(goal["id"], goal["config_epoch"], window)
+        if window <= goal["last_consumed_window"] or archived_job_key(db, key):
+            continue
         queued += db.execute(
             "INSERT INTO jobs(id,kind,aggregate_id,dedupe_key,payload_json,state,available_ms) "
             "VALUES(?,?,?,?,?,'queued',?) ON CONFLICT(dedupe_key) DO NOTHING",
