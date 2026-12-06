@@ -14,6 +14,7 @@ from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import identity, now_ms
 from roami_agent.replies.notifications import Notifications
 from roami_agent.storage.database import rows
+from roami_agent.storage.swarm_goal_pulse import recover as recover_goal_pulses
 from roami_agent.storage.swarm_recovery_watchdog import TASK_QUEUE_SLA_MS, scan_task_queue
 from roami_agent.storage.swarm_work_pause import task_paused
 
@@ -89,12 +90,13 @@ class Scheduler:
 
     async def recover_leases(self):
         # Database.open holds the exclusive runtime lock for this database.
-        await self.db.call(
-            lambda db: db.execute(
+        def recover(db):
+            db.execute(
                 "UPDATE jobs SET lease_owner=NULL,lease_until_ms=NULL WHERE lease_owner IS NOT NULL"
-            ),
-            write=True,
-        )
+            )
+            recover_goal_pulses(db, now_ms())
+
+        await self.db.call(recover, write=True)
 
     async def _renew_leases(self):
         stamp = now_ms()
@@ -324,7 +326,7 @@ class Scheduler:
                 "AND MIN(available_ms,task_updated_ms)<=? THEN 1 "
                 "ELSE CASE kind WHEN 'task.verify' THEN 0 WHEN 'task.close_session' THEN 1 "
                 "WHEN 'task.yield' THEN 1 WHEN 'swarm.coordinate' THEN 2 WHEN 'swarm.goal.start' THEN 2 "
-                "WHEN 'swarm.goal.wake' THEN 2 WHEN 'swarm.inbox.wakeup' THEN 2 "
+                "WHEN 'swarm.goal.wake' THEN 2 WHEN 'swarm.goal.pulse' THEN 2 WHEN 'swarm.inbox.wakeup' THEN 2 "
                 "WHEN 'turn.run' THEN 2+background_turn WHEN 'task.run' THEN 3 "
                 "WHEN 'context.compact' THEN 4 WHEN 'memory.daily' THEN 5 ELSE 6 END END AS priority FROM ready) "
                 "SELECT * FROM ranked WHERE (priority,background_turn,position)>(?,?,?) "

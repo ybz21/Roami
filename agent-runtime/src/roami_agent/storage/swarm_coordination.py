@@ -5,6 +5,7 @@ import json
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import identity, now_ms
 from roami_agent.protocol.serialization import encoded
+from roami_agent.storage import swarm_goal_pulse as pulse
 from roami_agent.storage.context_admission import assert_context_admitted
 from roami_agent.storage.database import event, row
 from roami_agent.storage.swarm_coordination_admission import batch_context, for_turn
@@ -23,6 +24,7 @@ from roami_agent.storage.swarm_state_machine import (
     recoverable,
     settle_handoffs,
 )
+from roami_agent.storage.swarm_work_pause import active_pause
 from roami_agent.storage.transcript_repository import assert_main_idle
 
 
@@ -35,10 +37,31 @@ def enqueue(
     initial_goal_id=None,
     schedule_trigger=None,
     result_redelivery=False,
+    pulse_occurrence=None,
 ):
     if type(limit) is not int or not 1 <= limit <= 100:
         raise DomainError("INVALID_SWARM_COORDINATION")
-    delegation = current_delegation(db, owner, swarm_id)
+    occurrence = None
+    if pulse_occurrence is None:
+        delegation = current_delegation(db, owner, swarm_id)
+    else:
+        if initial_goal_id is not None or schedule_trigger is not None or result_redelivery:
+            raise DomainError("INVALID_SWARM_COORDINATION")
+        occurrence = pulse.PulseOccurrence(*pulse_occurrence)
+        goal = row(
+            db,
+            "SELECT 1 FROM swarm_goal_pulse p JOIN swarm_groups g ON g.id=p.swarm_id "
+            "WHERE p.id=? AND p.swarm_id=? AND g.owner_id=?",
+            (occurrence.goal_id, swarm_id, owner),
+        )
+        if goal is None:
+            raise DomainError("SWARM_PULSE_NOT_CURRENT", 409)
+        if saved := pulse.admission(db, occurrence):
+            return saved
+        current = pulse.assert_current(db, occurrence)
+        delegation = pulse.authorize(db, owner, swarm_id, current["delegation_id"])
+        if active_pause(db, swarm_id) or current["breaker_opened_ms"] is not None:
+            raise DomainError("SWARM_COORDINATION_PAUSED", 409)
     if initial_goal_id is not None and initial_goal_id != delegation["id"]:
         raise DomainError("SWARM_DELEGATION_REQUIRED", 409)
     conversation = row(
@@ -69,6 +92,8 @@ def enqueue(
         "VALUES(?,?,?,?,?)",
         (batch_id, swarm_id, delegation["id"], turn_id, stamp),
     )
+    if occurrence is not None:
+        pulse.record_admission(db, occurrence, batch_id, turn_id, stamp)
     freeze_handoffs(db, batch_id, items)
     freeze(db, batch_id, delegation["id"], results)
     db.execute(
@@ -132,6 +157,7 @@ def admitted_batch(db, owner, turn_id, *, lease_epoch=None, repair=False):
         "delegation": value["delegation"],
         "inputs": items,
         "results": frozen(db, value["id"]),
+        **({"pulseId": value["pulse_id"]} if value.get("pulse_id") else {}),
         **({"resultRedelivery": True} if tick and tick["redelivery"] else {}),
         **({"initialGoal": True} if start else {}),
         **({"scheduleTrigger": json.loads(tick["slot"])} if tick and tick["slot"] else {}),
@@ -160,6 +186,7 @@ def evidence(value):
             item["executionReceipt"]["receiptId"] for item in value.get("results", [])
         ],
         **({"initialGoal": True} if value.get("initialGoal") else {}),
+        **({"pulseId": value["pulseId"]} if value.get("pulseId") else {}),
         **({"scheduleTrigger": value["scheduleTrigger"]} if "scheduleTrigger" in value else {}),
     }
 
