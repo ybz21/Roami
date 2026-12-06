@@ -164,20 +164,50 @@ from roami_agent import dispatch
 
     def test_blocks_promotion_assets_in_product_and_build_roots(self):
         self.write("agent-runtime/src/roami_okr/tool.py", "seed = 'bilibili'\n")
-        self.write(
-            "skills/okr-development/parts/connectors/bilibili/SKILL.md", "video\n"
-        )
+        template = "internal/okr/skills/okr-development"
+        self.write(f"{template}/parts/connectors/bilibili/SKILL.md", "video\n")
+        self.write(f"{template}/SKILL.md", "x_channel\n")
         self.write("scripts/build/bundle.sh", "echo x_channel\n")
         self.write("scripts/dev/quality/agent-wheel-check.sh", "echo X_CHANNEL\n")
         result = self.audit()
         self.assertEqual(result.returncode, 1, result.stderr)
         for expected in (
             "agent-runtime/src/roami_okr/tool.py:1: project business term bilibili",
-            "skills/okr-development/parts/connectors/bilibili/SKILL.md: project business path term bilibili",
+            f"{template}/parts/connectors/bilibili/SKILL.md: project business path term bilibili",
+            f"{template}/SKILL.md:1: project business term x_channel",
             "scripts/build/bundle.sh:1: project business term x_channel",
             "scripts/dev/quality/agent-wheel-check.sh:1: project business term X_CHANNEL",
         ):
             self.assertIn(expected, result.stderr)
+
+    def test_blocks_okr_authoring_skill_and_go_under_repository_skills(self):
+        self.write("skills/okr-development/SKILL.md")
+        self.write("skills/okr_template.go", "package okrtemplate\n")
+        self.write("skills/catalog/example/source.go", "package example\n")
+        self.write("internal/okr/skills/okr_template.go", "package okrtemplate\n")
+        self.write("internal/okr/skills/okr-development/SKILL.md")
+        result = self.audit()
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(
+            result.stderr.splitlines(),
+            [
+                "skills/catalog/example/source.go: skills/ cannot contain Go source",
+                "skills/okr-development/SKILL.md: OKR authoring Skill belongs under internal/okr/skills/",
+                "skills/okr_template.go: skills/ cannot contain Go source",
+            ],
+        )
+
+    def test_blocks_symlink_to_okr_authoring_skill_under_repository_skills(self):
+        self.write("internal/okr/skills/okr-development/SKILL.md")
+        legacy = self.root / "skills/okr-development"
+        legacy.parent.mkdir()
+        legacy.symlink_to("../internal/okr/skills/okr-development", target_is_directory=True)
+        result = self.audit()
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(
+            result.stderr.splitlines(),
+            ["skills/okr-development: OKR authoring Skill belongs under internal/okr/skills/"],
+        )
 
     def test_blocks_promotion_terms_in_migrations_but_allows_design_docs(self):
         self.write(

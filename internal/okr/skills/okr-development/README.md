@@ -3,7 +3,7 @@
 **`assets/` 就是一整套项目初始化模板。整个复制，再根据对话填写、组合。**
 
 ```bash
-okr_skill_dir=/path/to/skills/okr-development
+okr_skill_dir=/path/to/internal/okr/skills/okr-development
 okr_draft_dir="$(mktemp -d)"
 cp -R "$okr_skill_dir/assets/." "$okr_draft_dir/"
 ```

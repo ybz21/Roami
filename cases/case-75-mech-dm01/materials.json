@@ -9,13 +9,13 @@
       "input/comparison-before.csv",
       "input/comparison-after.csv"
     ],
-    "runtime_input": "skills/tabular-analysis/tests/fixtures/moments.csv",
+    "runtime_input": "skills/catalog/tabular-analysis/tests/fixtures/moments.csv",
     "byte_identical_required": true,
     "runtime_inputs": {
-      "input/moments.csv": "skills/tabular-analysis/tests/fixtures/moments.csv",
-      "input/extrema.csv": "skills/tabular-analysis/tests/fixtures/extrema.csv",
-      "input/comparison-before.csv": "skills/tabular-analysis/tests/fixtures/comparison-before.csv",
-      "input/comparison-after.csv": "skills/tabular-analysis/tests/fixtures/comparison-after.csv"
+      "input/moments.csv": "skills/catalog/tabular-analysis/tests/fixtures/moments.csv",
+      "input/extrema.csv": "skills/catalog/tabular-analysis/tests/fixtures/extrema.csv",
+      "input/comparison-before.csv": "skills/catalog/tabular-analysis/tests/fixtures/comparison-before.csv",
+      "input/comparison-after.csv": "skills/catalog/tabular-analysis/tests/fixtures/comparison-after.csv"
     }
   },
   "tools": {
@@ -27,7 +27,7 @@
     "entry": "scripts/run.py",
     "contract": "acceptance.md",
     "pytest_selectors": [
-      "skills/tabular-analysis/tests"
+      "skills/catalog/tabular-analysis/tests"
     ],
     "expected_collected": 118,
     "no_skips": true

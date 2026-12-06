@@ -12,7 +12,7 @@ async def test_okr_development_skill_is_available_before_any_project_exists(stor
     try:
         catalog = runtime.tools.directory.list("okr-development", "skill")
         assert any(item["name"] == "okr-development" for item in catalog["items"])
-        source = Path(__file__).parents[2] / "skills/okr-development"
+        source = Path(__file__).parents[2] / "internal/okr/skills/okr-development"
 
         async def read(path):
             return await runtime.tools.invoke(
@@ -65,7 +65,7 @@ async def test_generic_template_and_composable_parts_are_readable_without_execut
 
 
 def test_skill_manifest_includes_complete_templates_with_exact_bytes():
-    source = Path(__file__).parents[2] / "skills/okr-development"
+    source = Path(__file__).parents[2] / "internal/okr/skills/okr-development"
     declared = {}
     for line in (source / "package.files").read_text().splitlines():
         digest, path = line.split()

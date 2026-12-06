@@ -11,7 +11,7 @@ from pathlib import Path
 
 def snapshot(repository):
     paths = [
-        repository / "skills/market-series-report",
+        repository / "skills/catalog/market-series-report",
         Path(__file__).resolve().parents[1],
     ]
     return {
@@ -73,7 +73,7 @@ def main():
                     "no:cacheprovider",
                     "--basetemp=/evidence/tmp",
                     "--junitxml=/evidence/tests.xml",
-                    "skills/market-series-report/tests",
+                    "skills/catalog/market-series-report/tests",
                 ],
                 cwd=repository,
                 stdout=log,

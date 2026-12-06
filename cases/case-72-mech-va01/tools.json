@@ -1,6 +1,6 @@
 {
   "pytest_selectors": [
-    "skills/video-assembly/tests/test_assembly.py"
+    "skills/catalog/video-assembly/tests/test_assembly.py"
   ],
   "expected_collected": 16,
   "runtime": [

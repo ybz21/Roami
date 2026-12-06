@@ -14,7 +14,7 @@ from presentation import inspect, main
 
 def deck(root):
     presentation = Presentation()
-    case = Path(__file__).resolve().parents[3] / "cases/case-64-mech-dp01"
+    case = Path(__file__).resolve().parents[4] / "cases/case-64-mech-dp01"
     recipe = json.loads((case / "input/focused-slides.json").read_text())
     for entry in recipe["slides"]:
         slide = presentation.slides.add_slide(presentation.slide_layouts[6])

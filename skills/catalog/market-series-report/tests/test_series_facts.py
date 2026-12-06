@@ -6,7 +6,7 @@ import pytest
 from series_facts import analyze
 
 FIXTURE = (
-    Path(__file__).resolve().parents[3]
+    Path(__file__).resolve().parents[4]
     / "cases/case-99-mech-mp01/input/calendar-series.csv"
 )
 

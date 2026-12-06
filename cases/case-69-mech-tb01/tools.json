@@ -1,6 +1,6 @@
 {
   "pytest_selectors": [
-    "skills/tabular-analysis/tests",
+    "skills/catalog/tabular-analysis/tests",
     "agent-runtime/tests/verification/test_tabular_skill_package.py"
   ],
   "expected_collected": 119,

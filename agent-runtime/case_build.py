@@ -43,17 +43,14 @@ class CaseBuildHook(BuildHookInterface):
             package = root / "src" / "roami_okr"
             for source in package.rglob("*"):
                 if source.is_file() and source.suffix in {".py", ".json"}:
-                    includes[str(source)] = str(
-                        Path("roami_okr") / source.relative_to(package)
-                    )
-        skill = root / "skills/okr-development"
+                    includes[str(source)] = str(Path("roami_okr") / source.relative_to(package))
+        skill_path = "internal/okr/skills/okr-development"
+        skill = root / skill_path
         if not skill.is_dir():
-            skill = root.parent / "skills/okr-development"
+            skill = root.parent / skill_path
         if not (skill / "SKILL.md").is_file():
-            raise FileNotFoundError("Canonical skills/okr-development is required for packaging")
+            raise FileNotFoundError(f"Canonical {skill_path} is required for packaging")
         destination = (
-            "roami_okr/skills/okr-development"
-            if self.target_name == "wheel"
-            else "skills/okr-development"
+            "roami_okr/skills/okr-development" if self.target_name == "wheel" else skill_path
         )
         includes[str(skill)] = destination

@@ -24,6 +24,6 @@
 
 ## 通用模板与实际项目约定
 
-将原 Main 实测有效的 artifact 分页、图像真实输入、独立验收、单条注册 CLI、具名群聊回告和 CAS 追加经验提取到 [OKR 开发 Skill](../../../skills/okr-development/references/automatic-loop.md)。完整 `assets/` 初始化目录同时带上根 AGENTS、OKR AGENTS 和自动运行手册，复制后可独立阅读；已有项目保留定制与历史，不用整套覆盖。
+将原 Main 实测有效的 artifact 分页、图像真实输入、独立验收、单条注册 CLI、具名群聊回告和 CAS 追加经验提取到 [OKR 开发 Skill](../../../internal/okr/skills/okr-development/references/automatic-loop.md)。完整 `assets/` 初始化目录同时带上根 AGENTS、OKR AGENTS 和自动运行手册，复制后可独立阅读；已有项目保留定制与历史，不用整套覆盖。
 
 工作模式跟随用户选择。授权自动模式时由 Main 审核冻结版本，通道实际可用后自动发布，不为每条内容重复申请批准；制作交付、发布资格和平台成功分别核验。手册不创建宿主授权、账号连接或定时任务，未支持的步骤保留具体能力缺口。此迁移记录团队执行事实；看板指标的 SQLite 方案继续由 #743 跟进。

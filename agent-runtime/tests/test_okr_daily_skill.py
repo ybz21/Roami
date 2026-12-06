@@ -10,7 +10,7 @@ import pytest
 
 SCRIPT = (
     Path(__file__).resolve().parents[2]
-    / "skills/okr-development/assets/.roami/okr/skills/daily-operations/scripts/wake_main.py"
+    / "internal/okr/skills/okr-development/assets/.roami/okr/skills/daily-operations/scripts/wake_main.py"
 )
 waker = SimpleNamespace(**runpy.run_path(str(SCRIPT)))
 CommandFailure, run_cli, wake = waker.CommandFailure, waker.run_cli, waker.wake

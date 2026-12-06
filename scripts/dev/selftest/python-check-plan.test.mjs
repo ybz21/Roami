@@ -19,7 +19,7 @@ function fixture(t) {
   const write = (name, value = 'changed\n') => { mkdirSync(path.dirname(path.join(directory, name)), { recursive: true }); writeFileSync(path.join(directory, name), value) }
   git('init', '-q', '-b', 'main')
   git('config', 'user.name', 'Scope Fixture'); git('config', 'user.email', 'scope@example.invalid'); git('config', 'core.hooksPath', '/dev/null')
-  for (const name of ['README.md', 'frontend/page.tsx', 'agent-runtime/src/agent.py', 'agent-runtime/src/commands.json', 'agent-runtime/migrations/0001.sql', 'agent-runtime/uv.lock', 'tools/contract.py', '.github/workflows/quality.yml', 'scripts/dev/quality/check.sh', ...['presentation-edit', 'tabular-analysis', 'market-series-report', 'video-assembly'].map(skill => 'skills/' + skill + '/scripts/main.py')]) write(name, 'initial\n')
+  for (const name of ['README.md', 'frontend/page.tsx', 'agent-runtime/src/agent.py', 'agent-runtime/src/commands.json', 'agent-runtime/migrations/0001.sql', 'agent-runtime/uv.lock', 'tools/contract.py', '.github/workflows/quality.yml', 'scripts/dev/quality/check.sh', ...['presentation-edit', 'tabular-analysis', 'market-series-report', 'video-assembly'].map(skill => 'skills/catalog/' + skill + '/scripts/main.py')]) write(name, 'initial\n')
   git('add', '.'); git('commit', '-qm', 'initial'); git('update-ref', 'refs/remotes/origin/main', 'HEAD')
   const base = git('rev-parse', 'HEAD')
   const invoke = (mode = 'full', extra = {}, format) => spawnSync(process.execPath, [script, mode, ...(format ? [format] : [])], { cwd: directory, env: { ...environment, ...extra }, encoding: 'utf8' })
@@ -37,10 +37,14 @@ for (const [name, selected] of [
   ['agent-runtime/src/agent.py', ['runtime']], ['agent-runtime/src/commands.json', ['runtime']], ['agent-runtime/migrations/0001.sql', ['runtime']],
   ['agent-runtime/README.md', []], ['agent-runtime/README.py', ['runtime']], ['agent-runtime/docs/example.py', ['runtime']],
   ['prompts/task-execution.md', ['runtime']], ['prompts/embed.go', ['runtime']],
-  ['skills/presentation-edit/SKILL.md', ['presentation']], ['skills/tabular-analysis/input/schema.json', ['tabular']],
-  ['skills/market-series-report/scripts/main.py', ['market']], ['skills/video-assembly/pyproject.toml', ['video']],
+  ['skills/catalog/presentation-edit/SKILL.md', ['presentation']], ['skills/catalog/tabular-analysis/input/schema.json', ['tabular']],
+  ['skills/catalog/presentation-design/SKILL.md', ['presentation']],
+  ['skills/catalog/market-series-report/scripts/main.py', ['market']], ['skills/catalog/video-assembly/pyproject.toml', ['video']],
   ['agent-runtime/uv.lock', suites], ['requirements-dev.txt', suites], ['pytest.ini', suites], ['cases/case-99/input.csv', suites],
-  ['scripts/dev/selftest/retired-session-entries.sh', []], ['skills/sync-skills.sh', []], ['skills/okr-development/scripts/wake.py', ['runtime']],
+  ['scripts/dev/selftest/retired-session-entries.sh', []], ['skills/sync-skills.sh', []], ['internal/okr/skills/okr-development/scripts/wake.py', ['runtime']],
+  ['skills/README.md', []], ['skills/roami-session/SKILL.md', []], ['skills/cc-swarm/SKILL.md', []],
+  ['skills/dev/babysit-pr/wait-codex-review.sh', []], ['skills/dev/dev-roles/SKILL.md', []],
+  ['skills/dev/dev-roles/scripts/new.py', suites],
   ['skills/unmapped/input.png', suites], ['tools/contract.py', suites],
 ]) {
   test('selects complete affected suites for ' + name, t => {
@@ -56,18 +60,18 @@ for (const name of ['.github/workflows/quality.yml', 'scripts/dev/quality/check.
 }
 for (const [skill, selected] of [['presentation-edit', 'presentation'], ['tabular-analysis', 'tabular'], ['market-series-report', 'market'], ['video-assembly', 'video']]) {
   test('deleted skill program still selects ' + skill, t => {
-    const f = fixture(t); f.git('rm', '--', 'skills/' + skill + '/scripts/main.py'); expect(f.plan('quick'), [selected])
+    const f = fixture(t); f.git('rm', '--', 'skills/catalog/' + skill + '/scripts/main.py'); expect(f.plan('quick'), [selected])
   })
 }
 test('renaming a resource across skills tests both the deleted and added path', t => {
-  const f = fixture(t); f.git('mv', 'skills/presentation-edit/scripts/main.py', 'skills/video-assembly/scripts/moved.py')
+  const f = fixture(t); f.git('mv', 'skills/catalog/presentation-edit/scripts/main.py', 'skills/catalog/video-assembly/scripts/moved.py')
   expect(f.plan('quick'), ['presentation', 'video'])
 })
 test('renaming Python to text cannot hide the removed runtime program', t => {
   const f = fixture(t); f.git('mv', 'agent-runtime/src/agent.py', 'agent-runtime/src/agent.txt'); expect(f.plan('quick'), ['runtime'])
 })
 test('untracked and unstaged changes enter full but not an unrelated staged commit', t => {
-  const f = fixture(t); f.write('frontend/page.tsx'); f.git('add', 'frontend/page.tsx'); f.write('agent-runtime/src/agent.py'); f.write('skills/video-assembly/input/new.json')
+  const f = fixture(t); f.write('frontend/page.tsx'); f.git('add', 'frontend/page.tsx'); f.write('agent-runtime/src/agent.py'); f.write('skills/catalog/video-assembly/input/new.json')
   expect(f.plan('quick'), []); expect(f.plan('full'), ['runtime', 'video'])
 })
 test('committed PR range is complete while a later frontend-only push is narrow', t => {
@@ -78,7 +82,7 @@ test('committed PR range is complete while a later frontend-only push is narrow'
   expect(f.plan('full', { QUALITY_BASE_SHA: prior, QUALITY_HEAD_SHA: 'HEAD' }), [])
 })
 test('paths with newlines do not corrupt the NUL-delimited comparison', t => {
-  const f = fixture(t); const name = 'skills/presentation-edit/input/new\nslide.json'; f.write(name); f.git('add', '--', name); expect(f.plan('quick'), ['presentation'])
+  const f = fixture(t); const name = 'skills/catalog/presentation-edit/input/new\nslide.json'; f.write(name); f.git('add', '--', name); expect(f.plan('quick'), ['presentation'])
 })
 for (const extra of [{ QUALITY_BASE_SHA: 'missing' }, { QUALITY_BASE_SHA: 'HEAD', QUALITY_HEAD_SHA: 'missing' }, { PATH: '/path-without-git' }]) {
   test('unavailable comparison selects every check: ' + JSON.stringify(extra), t => {
@@ -108,7 +112,7 @@ test('browser driver assets in internal select the Go tests that embed them', t 
   expect(f.plan('quick'), [], true); expect(f.plan('full'), [], true)
 })
 test('GitHub outputs use the same plan as local checks', t => {
-  const f = fixture(t); f.write('skills/video-assembly/scripts/main.py'); f.git('add', '.')
+  const f = fixture(t); f.write('skills/catalog/video-assembly/scripts/main.py'); f.git('add', '.')
   const output = path.join(f.directory, 'github output.txt'); const value = f.invoke('full', { GITHUB_OUTPUT: output }, '--github-output')
   assert.equal(value.status, 0, value.stderr); expect(JSON.parse(value.stdout), ['video'])
   const lines = readFileSync(output, 'utf8'); assert.match(lines, /^video=true$/m); assert.match(lines, /^runtime=false$/m); assert.match(lines, /^python=true$/m)
@@ -118,8 +122,8 @@ test('invalid mode or missing GitHub output is an error, never a skip receipt', 
 })
 
 for (const cache of [
-  'skills/okr-development/parts/connectors/github/scripts/__pycache__/prepare_batch.cpython-312.pyc',
-  'skills/okr-development/scripts/legacy.pyo',
+  'internal/okr/skills/okr-development/parts/connectors/github/scripts/__pycache__/prepare_batch.cpython-312.pyc',
+  'internal/okr/skills/okr-development/scripts/legacy.pyo',
 ]) {
   test('generated untracked bytecode does not widen runtime scope: ' + cache, t => {
     const f = fixture(t)
@@ -133,15 +137,15 @@ for (const cache of [
 
 test('bytecode alone leaves a clean source scope while untracked Python remains checked', t => {
   const f = fixture(t)
-  f.write('skills/okr-development/scripts/__pycache__/generated.pyc')
+  f.write('internal/okr/skills/okr-development/scripts/__pycache__/generated.pyc')
   expect(f.plan('full'), [])
-  f.write('skills/okr-development/scripts/__pycache__/actual-source.py')
+  f.write('internal/okr/skills/okr-development/scripts/__pycache__/actual-source.py')
   expect(f.plan('full'), ['runtime'])
 })
 
 test('committed or staged bytecode changes retain conservative checks', t => {
   const f = fixture(t)
-  f.write('skills/okr-development/scripts/__pycache__/tracked.pyc')
+  f.write('internal/okr/skills/okr-development/scripts/__pycache__/tracked.pyc')
   f.git('add', '.')
   expect(f.plan('quick'), suites)
   expect(f.plan('full'), suites)

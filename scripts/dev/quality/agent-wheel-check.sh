@@ -36,6 +36,13 @@ assert Path(roami_agent.__file__).is_relative_to(Path(sys.prefix))
 product = sys.argv[1] == "product"
 assert (find_spec("roami_okr") is not None) == product, "roami_okr"
 print(f"{sys.argv[1]} wheel: package boundary verified")
+if product:
+    import roami_okr
+    from roami_okr.authoring_skill import authoring_skill
+
+    entry = Path(roami_okr.__file__).with_name("skills") / "okr-development" / "SKILL.md"
+    assert authoring_skill() == (entry,)
+    print("product wheel: roami_okr/skills/okr-development/SKILL.md verified")
 PY
         "$folder/venv/bin/python" -I - "$folder/data" <<'PYTHON'
 import json

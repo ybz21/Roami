@@ -293,7 +293,7 @@ func TestConnectorBatchReceiptExportIsJSON(t *testing.T) {
 
 func TestGitHubPreparedSkillBatchPublishesExactCandidate(t *testing.T) {
 	s, project, before, _ := connectorFixture(t, true)
-	script, err := os.ReadFile("../../skills/okr-development/parts/connectors/github/scripts/prepare_batch.py")
+	script, err := os.ReadFile("skills/okr-development/parts/connectors/github/scripts/prepare_batch.py")
 	if err != nil {
 		t.Fatal(err)
 	}

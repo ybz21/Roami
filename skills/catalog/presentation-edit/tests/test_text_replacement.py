@@ -20,7 +20,7 @@ from pptx_package import NS, PresentationError
 def text_document(tmp_path):
     contract = json.loads(
         (
-            Path(__file__).resolve().parents[3]
+            Path(__file__).resolve().parents[4]
             / "cases/case-64-mech-dp01/input/text-replacement.json"
         ).read_text()
     )

@@ -26,7 +26,7 @@ def foundations(runtime):
 
 async def test_optional_csv_package_executes_and_persists_delivery(store, tmp_path):
     repository = Path(__file__).resolve().parents[3]
-    package = repository / "skills/tabular-analysis"
+    package = repository / "skills/catalog/tabular-analysis"
     case = repository / "cases/case-69-mech-tb01"
     workspace = tmp_path / "table work"
     workspace.mkdir()

@@ -27,7 +27,7 @@ def main():
         path
         for folder in (
             case, repository / "agent-runtime/src", repository / "agent-runtime/tests",
-            repository / "skills/presentation-edit",
+            repository / "skills/catalog/presentation-edit",
         )
         for path in folder.rglob("*")
         if path.is_file() and "__pycache__" not in path.parts

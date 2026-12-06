@@ -138,7 +138,7 @@ async def run(binary, home, data, socket):
         async def skill(*, dry_run=False):
             script = (
                 Path(__file__).resolve().parents[2]
-                / "skills/okr-development/assets/.roami/okr/skills/daily-operations/scripts/wake_main.py"
+                / "internal/okr/skills/okr-development/assets/.roami/okr/skills/daily-operations/scripts/wake_main.py"
             )
             command = [
                 sys.executable,

@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-ASSETS = Path(__file__).resolve().parents[2] / "skills/okr-development/assets"
+ASSETS = Path(__file__).resolve().parents[2] / "internal/okr/skills/okr-development/assets"
 RELATIVE = ".roami/okr/skills/dashboard-storage/scripts/sqlite_store.py"
 
 

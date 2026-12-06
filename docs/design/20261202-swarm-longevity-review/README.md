@@ -1,6 +1,6 @@
 # Swarm 与 OKR 长期运行可靠性评审与整改
 
-> **创建日期**：2026-12-02｜**整合与计划同步**：2026-12-03（基线 `c6d0092f` + 首轮边界整改 W-00）
+> **创建日期**：2026-12-02｜**看板更新**：2026-12-06（合入基线 `97b7649f`）
 > **总追踪 Issue**：[#1287](https://github.com/ybz21/Roami/issues/1287)
 > **范围**：Swarm 引擎与 Go 宿主层（`agent-runtime/src/roami_agent/`、`internal/cli/swarm/`、`internal/agent/execution/`、`internal/server/agent-runtime.go`）、OKR 全栈后端（`agent-runtime/src/roami_okr/`、`roami_publication/`、`internal/okr/`、`internal/api/projects/`）、前端 Swarm / OKR / 共享 Agent UI（`frontend/src/components/{swarm,projects/okr,agent}/`）及「Agent 框架零 OKR」架构边界。
 
@@ -10,7 +10,7 @@
 - **[目标架构与双 Codex 交付体系（architecture.md）](./architecture.md)** — 明确 `swarm` = 「团队」中文语义规范、四层「零 OKR」目标系统架构（L0 宿主 / L1 通用 Agent 与团队引擎 / L2 独立 OKR 与适配器 / L3 前端工作台）及 `gpt-6.2-sol` 编码 + `gpt-6.1-sol` 审查的双 Codex 协作流水线。
 - **[分阶段工作计划与 Issue 拆分（remediation-plan.md）](./remediation-plan.md)** — 按 **4 个阶段 / 11 个原子 Issue（#1288–#1298）** 编排的可执行工作计划，包含 Mermaid 依赖图、改动文件范围、实施要点与验收标准。
 
-## 一句话结论
+## 评审时的结论
 
 Swarm 把「推进」押在 **LLM 自觉调用工具 + 单进程调度器轮询**上、把「一致性」押在 **冻结 + 事后校验 + 409 打回**上，却缺少 lease 停机恢复、异常监督、超时看门狗、SQLite 索引与留存治理；OKR 存在四源分裂、历史碰撞静默丢写（`memoryVersionApplied`）与 32 MiB 平方级快照撞墙撕裂；前端切标签页会整树卸载 Swarm 并使 OKR 文件页永久失活，且 `/okr` 故障会连带封死独立 Swarm；Agent 框架已完成首轮拆包与门禁，但距严格「**零 OKR**」仍有通用模块归位、Schema 去绑、SPI 收口与前端解耦待完成。
 
@@ -23,20 +23,23 @@ Swarm 把「推进」押在 **LLM 自觉调用工具 + 单进程调度器轮询*
 
 | 阶段 | 编号 | Issue / 提交 | 优先级 | 主题 | 状态 |
 | :---: | :---: | :--- | :---: | :--- | :---: |
-| **前置** | **W-00** | 本次 W-00 PR（基线 `c6d0092f`） | P0 | 首轮拆包：`roami-agent` 入口恢复、标准 wheel 剥离 OKR/发布、`--application`、`roami_publication` 拆包、`v38` 表更名、架构门禁（Go、Python、双 wheel 验证） | **已实现待合 PR** |
+| **前置** | **W-00** | 总追踪 [#1287](https://github.com/ybz21/Roami/issues/1287) | P0 | 首轮拆包：`roami-agent` 入口恢复、标准 wheel 剥离 OKR/发布、`--application`、`roami_publication` 拆包、`v38` 表更名、架构门禁（Go、Python、双 wheel 验证） | **已合入 main**（[#1303](https://github.com/ybz21/Roami/pull/1303)） |
 | **Phase 1**<br>P0 止血 | **W-01** | [#1288](https://github.com/ybz21/Roami/issues/1288) | **P0** | OKR `team.md` 历史碰撞丢写、32 MiB 快照撕裂与单项目采集阻断 | **已合入 main**（[#1302](https://github.com/ybz21/Roami/pull/1302)） |
 | | **W-02** | [#1289](https://github.com/ybz21/Roami/issues/1289) | **P0** | 团队（Swarm）优雅停机标 `failed`、回执冻结丢失、调度器异常死亡与 `resume_work` 死锁 | **已合入 main**（[#1301](https://github.com/ybz21/Roami/pull/1301)） |
-| | **W-12** | [#1299](https://github.com/ybz21/Roami/issues/1299) | **P0** | 持久化 Main/成员会话 `SESSION_TARGET_NOT_FOUND` 自动复活、`team.md` 滚动归档与连续失败告警 | **进行中**（`codex-dev-1299` / `codex-review-1299`） |
-| | **W-03** | [#1290](https://github.com/ybz21/Roami/issues/1290) | **P0** | 本地 Socket 身份伪造、`project_okr_update` 权限旁路与 Markdown 外链信标 | Open |
-| | **W-04** | [#1291](https://github.com/ybz21/Roami/issues/1291) | **P0** | 前端切页卸载团队视图、OKR 文件页失活、独立团队被 `/okr` 封死与选模卡死 | **进行中**（`claude-dev-1291` `workbuddy` / `codex-review-1291`） |
-| **Phase 2**<br>P1 稳定 | **W-05** | [#1292](https://github.com/ybz21/Roami/issues/1292) | **P1** | SQLite 8 组高频索引、消 10Hz/1Hz 无效写、破 Claude 64 MiB 断崖与 SSE 扇出风暴 | Open |
-| | **W-06** | [#1293](https://github.com/ybz21/Roami/issues/1293) | **P1** | 选模/等待无限重试、Codex `nativeLaunchKey`、blocker 白名单、跨事务分裂写与 compact livelock | Open |
-| | **W-07** | [#1294](https://github.com/ybz21/Roami/issues/1294) | **P1** | OKR 归档团队锁死主对话、Go/Python Skill 预算漂移与持锁跨进程重入 | Open |
-| **Phase 3**<br>零 OKR | **W-08** | [#1295](https://github.com/ybz21/Roami/issues/1295) | **P1** | 后端 11 个通用框架模块归位、Schema 去项目/渠道绑定、6 窄 SPI 与 CI 红线 | Open |
-| | **W-09** | [#1296](https://github.com/ybz21/Roami/issues/1296) | **P1** | 前端团队（Swarm）与共享 Agent UI 彻底清除 OKR 耦合及 CI 门禁 | Open |
-| | **W-13** | [#1300](https://github.com/ybz21/Roami/issues/1300) | **P1** | 彻底移出 `agent-runtime/src/roami_publication` 下沉为项目 Skill/Connector，并完成「Roami宣传」自动运转端到端验收 | Open |
-| **Phase 4**<br>P2 收口 | **W-10** | [#1297](https://github.com/ybz21/Roami/issues/1297) | **P2** | 群聊协议渲染、成员管理/退休恢复、NULL 模型配置、`view-state` 与 `Race.tsx` 治理 | Open |
-| | **W-11** | [#1298](https://github.com/ybz21/Roami/issues/1298) | **P2** | 统一轮次/回执/交接状态机、收编 `meta.db` 旧群、旧设计废弃与 Prompt 模板化 | Open |
+| | **W-12** | [#1299](https://github.com/ybz21/Roami/issues/1299) | **P0** | 持久化 Main/成员会话 `SESSION_TARGET_NOT_FOUND` 自动复活、`team.md` 滚动归档与连续失败告警 | **已合入 main**（[#1306](https://github.com/ybz21/Roami/pull/1306)） |
+| | **W-03** | [#1290](https://github.com/ybz21/Roami/issues/1290) | **P0** | 本地 Socket 身份伪造、`project_okr_update` 权限旁路与 Markdown 外链信标 | **已合入 main**（[#1308](https://github.com/ybz21/Roami/pull/1308)） |
+| | **W-04** | [#1291](https://github.com/ybz21/Roami/issues/1291) | **P0** | 前端切页卸载团队视图、OKR 文件页失活、独立团队被 `/okr` 封死与选模卡死 | **已合入 main**（[#1305](https://github.com/ybz21/Roami/pull/1305)） |
+| **Phase 2**<br>P1 稳定 | **W-05** | [#1292](https://github.com/ybz21/Roami/issues/1292) | **P1** | SQLite 8 组高频索引、消 10Hz/1Hz 无效写、破 Claude 64 MiB 断崖与 SSE 扇出风暴 | **已合入 main**（[#1309](https://github.com/ybz21/Roami/pull/1309)） |
+| | **W-06** | [#1293](https://github.com/ybz21/Roami/issues/1293) | **P1** | 选模/等待无限重试、Codex `nativeLaunchKey`、blocker 白名单、跨事务分裂写与 compact livelock | **已合入 main**（[#1311](https://github.com/ybz21/Roami/pull/1311)） |
+| | **W-07** | [#1294](https://github.com/ybz21/Roami/issues/1294) | **P1** | OKR 归档团队锁死主对话、Go/Python Skill 预算漂移与持锁跨进程重入 | **已合入 main**（[#1307](https://github.com/ybz21/Roami/pull/1307)） |
+| **Phase 3**<br>零 OKR | **W-08** | [#1295](https://github.com/ybz21/Roami/issues/1295) | **P1** | 后端 11 个通用框架模块归位、Schema 去项目/渠道绑定、6 窄 SPI 与 CI 红线 | **已合入 main**（[#1312](https://github.com/ybz21/Roami/pull/1312)） |
+| | **W-09** | [#1296](https://github.com/ybz21/Roami/issues/1296) | **P1** | 前端团队（Swarm）与共享 Agent UI 彻底清除 OKR 耦合及 CI 门禁 | **已合入 main**（[#1310](https://github.com/ybz21/Roami/pull/1310)） |
+| | **W-13** | [#1300](https://github.com/ybz21/Roami/issues/1300) | **P1** | 宣传业务迁至项目 Skill/Connector，宿主审批、交接、采集与复盘完成[单轮隔离验收](./w13-acceptance.md) | **已合入 main**（[#1320](https://github.com/ybz21/Roami/pull/1320)） |
+| | **W-13b** | [#1300](https://github.com/ybz21/Roami/issues/1300) | **P1** | [Skill 四层物理归位](../../../skills/README.md)、安装与打包路径同步、CI 红线 | **本次本地提交** |
+| **Phase 4**<br>P2 收口 | **W-10** | [#1297](https://github.com/ybz21/Roami/issues/1297) | **P2** | 群聊协议渲染、成员管理/退休恢复、NULL 模型配置、`view-state` 与 `Race.tsx` 治理 | **已合入 main**（[#1313](https://github.com/ybz21/Roami/pull/1313)） |
+| | **W-11** | [#1298](https://github.com/ybz21/Roami/issues/1298) | **P2** | 统一轮次/回执/交接状态机、收编 `meta.db` 旧群、旧设计废弃与 Prompt 模板化 | **已合入 main**（[#1314](https://github.com/ybz21/Roami/pull/1314)） |
+
+[#1304](https://github.com/ybz21/Roami/pull/1304) 属于 P2P 设置改动。W-13 的真实平台回执、转写与连续多日定时运行保留在[上线验收记录](./w13-acceptance.md#合并前与线上验收)。
 
 ## W-08 后端验收
 

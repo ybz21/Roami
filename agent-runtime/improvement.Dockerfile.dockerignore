@@ -9,9 +9,11 @@
 !agent-runtime/migrations/**
 !agent-runtime/scripts/
 !agent-runtime/scripts/container-runtime-path.sh
-!skills/
-!skills/okr-development/
-!skills/okr-development/**
+!internal/
+!internal/okr/
+!internal/okr/skills/
+!internal/okr/skills/okr-development/
+!internal/okr/skills/okr-development/**
 !prompts/
 !prompts/*.md
 **/__pycache__
