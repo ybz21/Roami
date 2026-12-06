@@ -14,7 +14,10 @@ vi.mock('../chat/CodexChat', () => ({ default: ({ name, onSend }: { name: string
 } }))
 vi.mock('../../session-overview', () => ({ useSessionOverview: () => ({ value: test.sessions, failed: false }) }))
 vi.mock('../agent/chat/useAgentThread', () => ({ useAgentThread: (cid: string) => ({ view: cid && test.mainTurns ? { turns: test.mainTurns, messages: [] } : null, refresh: test.refresh }) }))
-vi.mock('../agent/workspace/useAgentData', () => ({ useAgentData: () => ({ value: test.nativeSessions, failed: false }) }))
+vi.mock('./useSwarmPrivateMessages', () => ({
+  useSwarmPrivateMessages: () => ({ supported: true, records: [], refresh: vi.fn() }),
+}))
+vi.mock('../agent/workspace/useAgentData', () => ({ useAgentData: () => ({ value: test.nativeSessions, failed: false, refresh: test.refresh }) }))
 vi.mock('../../api', () => ({ api: (...args: unknown[]) => test.api(...args) }))
 vi.mock('../../layout', () => ({ useLayout: () => ({ phone: test.phone }) }))
 vi.mock('../../i18n', () => ({ useI18n: () => ({ t: (key: string) => key === 'swarm.conversation.main' ? 'Main' : key, locale: 'en-US' }) }))
@@ -23,14 +26,34 @@ vi.mock('../cluster/node-url', () => ({ nodeApi: (path: string) => path, current
 vi.mock('../agent/workspace/agent-page-route', () => ({ openAgentPage: (...args: unknown[]) => test.openTask(...args) }))
 vi.mock('../markdown/Markdown', () => ({ default: ({ children }: { children: ReactNode }) => <div>{children}</div> }))
 vi.mock('../MobileSubPage', () => ({ default: ({ children, onBack }: { children: ReactNode; onBack: () => void }) => <div role="dialog"><button type="button" aria-label="test.back" onClick={onBack}>Back</button>{children}</div> }))
-vi.mock('./SwarmStudio', () => ({ default: ({ selected, active = true, nodes, onSelect }: { selected: string; active?: boolean; nodes: { id: string; state: string }[]; onSelect: (id: string) => void }) => <div data-testid="studio-selection" data-active={active} data-nodes={nodes.map(node => node.id).join(',')} data-main-state={nodes[0]?.state}>{selected}{nodes.map(node => <button key={node.id} aria-label={'scene ' + node.id} onClick={() => onSelect(node.id)}>{node.id}</button>)}</div> }))
-vi.mock('antd', () => ({ Tooltip: ({ children }: { children: ReactNode }) => <>{children}</>,
+vi.mock('./SwarmStudio', () => ({ default: ({ selected, active = true, nodes, onSelect, renderHeader }: { selected: string; active?: boolean; nodes: { id: string; state: string }[]; onSelect: (id: string) => void; renderHeader?: () => ReactNode }) => <>{renderHeader?.()}<div data-testid="studio-selection" data-active={active} data-nodes={nodes.map(node => node.id).join(',')} data-main-state={nodes[0]?.state}>{selected}{nodes.map(node => <button key={node.id} aria-label={'scene ' + node.id} onClick={() => onSelect(node.id)}>{node.id}</button>)}</div></> }))
+vi.mock('antd', () => ({ Dropdown: ({ children }: { children: ReactNode }) => <>{children}</>,
+  Checkbox: ({ children }: { children: ReactNode }) => <label><input type="checkbox" />{children}</label>,
+  Tooltip: ({ children }: { children: ReactNode }) => <>{children}</>,
   App: { useApp: () => ({ message: { error: test.error }, modal: { confirm: (...args: unknown[]) => test.confirm(...args) } }) },
   Spin: () => <span>loading</span>,
   Button: ({ children, onClick, disabled, loading }: { children: ReactNode; onClick?: () => void; disabled?: boolean; loading?: boolean }) => <button disabled={disabled || loading} onClick={onClick}>{children}</button>,
   Input: Object.assign((props: React.InputHTMLAttributes<HTMLInputElement>) => <input {...props} />, { TextArea: (props: React.TextareaHTMLAttributes<HTMLTextAreaElement>) => <textarea {...props} /> }),
   Select: ({ value, onChange, options, ...props }: { value: string; onChange: (value: string) => void; options: { value: string; label: string }[]; 'aria-label'?: string }) => <select aria-label={props['aria-label'] || "recipient"} value={value} onChange={event => onChange(event.target.value)}>{options.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}</select>,
 }))
+function openTeamSettings() {
+  fireEvent.click(screen.getByRole('button', { name: 'swarm.settings.title' }))
+}
+function openTeamAction(name: string) {
+  openTeamSettings()
+  fireEvent.click(screen.getByText('common.more', { selector: 'summary' }))
+  fireEvent.click(screen.getByRole('button', { name }))
+}
+function confirmAction() {
+  const config = test.confirm.mock.lastCall?.[0] as { onOk: () => Promise<void> }
+  expect(config).toBeTruthy()
+  void config.onOk()
+}
+function openMemberSettings(id: string) {
+  const trigger = [...document.querySelectorAll<HTMLButtonElement>('[data-member-settings]')].find(button => button.dataset.memberSettings === id)
+  expect(trigger).toBeTruthy()
+  fireEvent.click(trigger!)
+}
 function chooseConversation(id: string) {
   if (test.phone && !screen.queryByRole('navigation', { name: 'swarm.conversation.list' })) {
     const back = screen.queryByRole('button', { name: 'test.back' })
@@ -79,7 +102,7 @@ it('shows a failed group delivery and opens the same Main without retrying', () 
   expect(screen.getByRole('alert').textContent).toContain('swarm.chat.mainReplyFailed')
   fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Keep my draft' } })
   fireEvent.click(screen.getByRole('button', { name: 'swarm.chat.viewMain' }))
-  expect(renderMain).toHaveBeenLastCalledWith('main')
+  expect(renderMain.mock.lastCall?.[0]).toBe('main')
   expect(document.querySelector('.swarm-conversation-pane')?.getAttribute('data-recipient')).toBe('main')
   chooseConversation('group')
   expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('Keep my draft')
@@ -154,7 +177,7 @@ it('offers leader mention completion and preserves a failed memory edit', async 
   fireEvent.change(screen.getByRole('textbox'), { target: { value: '@lea' } })
   fireEvent.click(screen.getByRole('button', { name: '@leader' }))
   expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('@leader ')
-  fireEvent.click(screen.getByRole('button', { name: 'swarm.managed.memory' }))
+  openTeamAction('swarm.managed.memory')
   await waitFor(() => expect(screen.getByRole('textbox', { name: 'swarm.managed.memory' })).toBeTruthy())
   fireEvent.change(screen.getByRole('textbox', { name: 'swarm.managed.memory' }), { target: { value: 'Decision with source' } })
   test.api.mockRejectedValueOnce(new Error('conflict'))
@@ -171,7 +194,9 @@ it('opens mobile team memory as a secondary page and keeps reports collapsed', a
   fireEvent.click(screen.getByRole('button', { name: /Build page/ }))
   const report = within(document.querySelector('.swarm-work-detail') as HTMLElement).getByText('swarm.managed.report').closest('details')
   expect(report?.open).toBe(false)
-  fireEvent.click(screen.getByRole('button', { name: 'swarm.managed.memory' }))
+  fireEvent.click(screen.getByRole('button', { name: 'test.back' }))
+  fireEvent.click(screen.getByRole('button', { name: 'test.back' }))
+  openTeamAction('swarm.managed.memory')
   await waitFor(() => expect(screen.getByRole('dialog').querySelector('.swarm-memory')).toBeTruthy())
 })
 it('requires a stored receipt and confirmed target before explicit external acceptance', async () => {
@@ -190,13 +215,13 @@ it('requires a stored receipt and confirmed target before explicit external acce
 it('keeps a reopened memory draft tied to its original version until explicit merge', async () => {
   test.data = { ...test.data!, teamMemory: { available: true, content: 'Original decision', sha256: 'a'.repeat(64), source: '.roami/team/memory/team.md' } }
   const view = render(<ManagedSwarm id="sw-one" onBack={vi.fn()} openTerm={vi.fn()} />)
-  fireEvent.click(screen.getByRole('button', { name: 'swarm.managed.memory' }))
+  openTeamAction('swarm.managed.memory')
   await waitFor(() => expect(screen.getByRole('textbox', { name: 'swarm.managed.memory' })).toBeTruthy())
   fireEvent.change(screen.getByRole('textbox', { name: 'swarm.managed.memory' }), { target: { value: 'My revised decision' } })
   fireEvent.click(screen.getByRole('button', { name: 'common.close' }))
   test.data = { ...test.data!, teamMemory: { available: true, content: 'New remote decision', sha256: 'b'.repeat(64), source: '.roami/team/memory/team.md' } }
   view.rerender(<ManagedSwarm id="sw-one" onBack={vi.fn()} openTerm={vi.fn()} />)
-  fireEvent.click(screen.getByRole('button', { name: 'swarm.managed.memory' }))
+  openTeamAction('swarm.managed.memory')
   await waitFor(() => expect(screen.getByRole('textbox', { name: 'swarm.managed.memory' })).toBeTruthy())
   expect((screen.getByRole('textbox', { name: 'swarm.managed.memory' }) as HTMLTextAreaElement).value).toBe('My revised decision')
   expect(screen.queryByTestId('studio-selection')).toBeNull()
@@ -209,7 +234,7 @@ it('keeps a reopened memory draft tied to its original version until explicit me
 it('hydrates memory after its source recovers without seeding an empty draft', async () => {
   test.data = { ...test.data!, teamMemory: { available: false, source: '.roami/team/memory/team.md' } }
   const view = render(<ManagedSwarm id="sw-one" onBack={vi.fn()} openTerm={vi.fn()} />)
-  fireEvent.click(screen.getByRole('button', { name: 'swarm.managed.memory' }))
+  openTeamAction('swarm.managed.memory')
   await waitFor(() => expect(screen.getByText('swarm.managed.memoryUnavailable')).toBeTruthy())
   test.data = { ...test.data!, teamMemory: { available: true, content: 'Recovered source', sha256: 'a'.repeat(64), source: '.roami/team/memory/team.md' } }
   view.rerender(<ManagedSwarm id="sw-one" onBack={vi.fn()} openTerm={vi.fn()} />)
@@ -365,23 +390,23 @@ it('opens phone collaboration as a secondary page and preserves the mounted conv
   expect(screen.getByTestId('studio-selection').getAttribute('data-active')).toBe('true')
   expect(screen.queryByRole('dialog')).toBeTruthy()
   expect(screen.getByRole('textbox')).toBe(input)
-  fireEvent.click(screen.getByRole('button', { name: test.phone ? 'swarm.workspace.open' : 'workspace.collapsePanel' }))
+  fireEvent.click(screen.getByRole('button', { name: 'test.back' }))
   expect(screen.queryByTestId('studio-selection')).toBeNull()
   expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('Main phone draft')
   expect(document.querySelector('.swarm-conversation-pane')?.getAttribute('data-recipient')).toBe('group')
 })
 
-it('keeps the phone member identity in the heading and puts secondary details in More', () => {
+it('keeps the member identity in the phone heading and has a dedicated settings trigger in the directory', () => {
   test.phone = true
   test.data = { ...snapshot(), memberProtocol: 1, members: [{ id: 'member', swarm_id: 'sw-one', name: 'frontend', executor: 'codex', dutyPreview: 'Build', workId: 'work', taskId: 'task', taskRevision: 1, state: 'waiting_user', memoryPath: '', roundCount: 1 }] }
   render(<ManagedSwarm id="sw-one" embedded onBack={vi.fn()} openTerm={vi.fn()} />)
   chooseConversation('member')
   const heading = document.querySelector('.swarm-conversation-head')!
   expect(heading.querySelector('strong')?.textContent).toBe('frontend')
-  expect(heading.querySelector('small')?.textContent).toBe('swarm.managed.state.waiting_user')
   expect(heading.querySelector('.swarm-detail-actions')).toBeNull()
-  const more = heading.querySelector('details')!
-  expect(more.querySelector('button')?.textContent).toBe('swarm.member.details')
+  fireEvent.click(screen.getByRole('button', { name: 'swarm.conversation.list' }))
+  openMemberSettings('member')
+  expect(screen.getByRole('tab', { name: 'swarm.workspace.tab.settings' }).getAttribute('aria-selected')).toBe('true')
   expect(test.api.mock.calls.every(call => call[0] === 'GET')).toBe(true)
 })
 
@@ -541,7 +566,7 @@ it('restores an exact old work draft to the stable role without changing its des
   expect((await screen.findByRole('textbox') as HTMLTextAreaElement).value).toBe('Keep working')
   fireEvent.click(screen.getByRole('button', { name: 'common.send' }))
   await waitFor(() => expect(test.api).toHaveBeenCalledTimes(2))
-  expect(test.api.mock.calls[1][2]).toMatchObject({ workId: 'work', taskRevision: 1 })
+  expect(test.api.mock.calls[1][2]).toMatchObject({ audience: 'member', recipientMemberId: 'role', workId: 'work', taskRevision: 1 })
   expect(within(screen.getByRole('navigation', { name: 'swarm.conversation.list' })).getAllByRole('button', { name: 'frontend' })).toHaveLength(1)
 })
 it('keeps an idle registered role visible but never sends its draft through Main implicitly', () => {
@@ -585,9 +610,14 @@ it('loads role history only on demand and preserves the chat recipient and draft
   chooseConversation('role')
   fireEvent.change(await screen.findByRole('textbox'), { target: { value: 'Preserve this draft' } })
   expect(test.api.mock.calls.some(call => call[1].includes('/members/'))).toBe(false)
-  fireEvent.click(screen.getByRole('button', { name: 'swarm.member.details' }))
-  expect(await screen.findByText('Durable responsibility')).toBeTruthy()
-  expect(test.api.mock.calls.filter(call => call[1].includes('/members/'))).toEqual([['GET', '/agent/swarms/sw-one/members/role']])
+  openMemberSettings('role')
+  expect(test.api.mock.calls.some(call => call[1].includes('/members/'))).toBe(false)
+  fireEvent.click(screen.getByRole('tab', { name: 'swarm.workspace.tab.tasks' }))
+  await waitFor(() => expect(test.api.mock.calls.filter(call => call[1].includes('/members/'))).toEqual([
+    ['GET', '/agent/swarms/sw-one/members/role', undefined, expect.objectContaining({ signal: expect.any(AbortSignal) })],
+  ]))
+  expect(await screen.findByRole('button', { name: /Build page/ })).toBeTruthy()
+  expect(screen.getByText('Durable responsibility')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'common.close' }))
   expect((await screen.findByRole('textbox') as HTMLTextAreaElement).value).toBe('Preserve this draft')
   expect(document.querySelector('.swarm-conversation-pane')?.getAttribute('data-recipient')).toBe('role')
@@ -711,7 +741,7 @@ it('focuses bound roles while retaining unknown history and exact task routing',
   fireEvent.click(within(directory).getByRole('button', { name: 'Content' }))
   fireEvent.change(await screen.findByRole('textbox'), { target: { value: 'Continue this role' } })
   fireEvent.click(screen.getByRole('button', { name: 'common.send' }))
-  await waitFor(() => expect(test.api).toHaveBeenCalledWith('POST', '/agent/swarms/sw-one/messages', expect.objectContaining({ text: 'Continue this role', workId: 'work', taskRevision: 1 })))
+  await waitFor(() => expect(test.api).toHaveBeenCalledWith('POST', '/agent/swarms/sw-one/messages', expect.objectContaining({ audience: 'member', recipientMemberId: 'member', text: 'Continue this role', workId: 'work', taskRevision: 1 })))
   showTasks()
   expect(screen.queryByRole('button', { name: /Old unknown work/ })).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'swarm.member.includeHistory' }))
@@ -772,7 +802,7 @@ it('updates the project roster when an event changes only the confirmed membersh
   const view = () => <ManagedSwarm id="sw-one" projectId="project" onBack={back} openTerm={open} />
   const { rerender } = render(view())
   const directory = screen.getByRole('navigation', { name: 'swarm.conversation.list' })
-  const current = () => Array.from(directory.querySelectorAll(':scope > button'), button => button.getAttribute('aria-label'))
+  const current = () => Array.from(directory.querySelectorAll(':scope > .swarm-conversation-row > .swarm-conversation-choice'), button => button.getAttribute('aria-label'))
   expect(current()).toEqual(['swarm.managed.tab.chat', 'Main', 'First role'])
   test.data = { ...test.data, currentMemberIds: ['second'] }
   rerender(view())
@@ -786,8 +816,9 @@ it('updates the project roster when an event changes only the confirmed membersh
 
 it('puts Group before Main, then the current members', () => {
   render(<ManagedSwarm id="sw-one" embedded onBack={vi.fn()} openTerm={vi.fn()} />)
-  const buttons = within(screen.getByRole('navigation', { name: 'swarm.conversation.list' })).getAllByRole('button')
-  expect(buttons.map(button => button.getAttribute('aria-label')).slice(0, 3)).toEqual(['swarm.managed.tab.chat', 'Main', 'frontend'])
+  const directory = screen.getByRole('navigation', { name: 'swarm.conversation.list' })
+  const buttons = [...directory.querySelectorAll('.swarm-conversation-choice')]
+  expect(buttons.map(button => button.getAttribute('aria-label'))).toEqual(['swarm.managed.tab.chat', 'Main', 'frontend'])
 })
 it('defaults to active work, filters by real state, and remembers the selection', () => {
   test.data!.work.push({ ...test.data!.work[0], id: 'active', title: 'In progress', state: 'running', attempt: { runId: 'active-run', state: 'running' } }, { ...test.data!.work[0], id: 'finished', title: 'Verified output', state: 'succeeded' })
@@ -812,7 +843,7 @@ it('keeps workspace controls in its header and restores the opening action after
   render(<ManagedSwarm id="sw-one" embedded onBack={vi.fn()} openTerm={vi.fn()} />)
   const header = document.querySelector('.swarm-workbench-head') as HTMLElement
   expect(within(header).getByRole('button', { name: 'swarm.managed.tab.board' })).toBeTruthy()
-  expect(within(header).getByLabelText('common.more')).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'swarm.settings.title' }).closest('.swarm-directory-pane')).toBeTruthy()
   expect(screen.queryByRole('button', { name: 'swarm.workspace.open' })).toBeNull()
   fireEvent.click(within(header).getByRole('button', { name: 'workspace.collapsePanel' }))
   expect(screen.queryByRole('separator')).toBeNull()
@@ -850,16 +881,20 @@ it('honors a fresh Main entry after a saved group selection without sending the 
   expect(test.api).not.toHaveBeenCalled()
 })
 
-it.each([false, true])('offers team work control directly with the workspace closed (phone=%s)', async phone => {
+it.each([false, true])('offers team work control through settings with the workspace closed (phone=%s)', async phone => {
   test.phone = phone
   localStorage.setItem('roami.swarm.panel.v2:/agent/swarms/sw-one:scene:' + (phone ? 'phone' : 'desktop'), 'off')
   render(<ManagedSwarm id="sw-one" embedded onBack={vi.fn()} openTerm={vi.fn()} />)
+  expect(screen.queryByRole('button', { name: 'swarm.work.pause' })).toBeNull()
+  openTeamSettings()
   fireEvent.click(screen.getByRole('button', { name: 'swarm.work.pause' }))
+  confirmAction()
   await waitFor(() => expect(test.api).toHaveBeenCalledWith('POST', '/agent/swarms/sw-one/control', expect.objectContaining({ action: 'pause_work', expectedRevision: 2 })))
 })
 it('keeps recovery available and does not claim paused before stop confirmation', async () => {
   test.data = { ...test.data!, paused: true, workPause: { state: 'stopping' } }
   const view = render(<ManagedSwarm id="sw-one" embedded onBack={vi.fn()} openTerm={vi.fn()} />)
+  openTeamSettings()
   expect((screen.getByRole('button', { name: 'swarm.work.stopping' }) as HTMLButtonElement).disabled).toBe(true)
   expect(screen.getByRole('status').textContent).toBe('swarm.work.stoppingHint')
   test.data = { ...test.data!, workPause: { state: 'paused' }, revision: 3 }
@@ -870,10 +905,14 @@ it('keeps recovery available and does not claim paused before stop confirmation'
 it('retries an unconfirmed work pause with the same command key', async () => {
   test.api.mockRejectedValueOnce(new Error('network'))
   render(<ManagedSwarm id="sw-one" embedded onBack={vi.fn()} openTerm={vi.fn()} />)
+  expect(screen.queryByRole('button', { name: 'swarm.work.pause' })).toBeNull()
+  openTeamSettings()
   fireEvent.click(screen.getByRole('button', { name: 'swarm.work.pause' }))
+  confirmAction()
   await waitFor(() => expect(test.error).toHaveBeenCalledWith('swarm.work.pauseFailed'))
   await waitFor(() => expect((screen.getByRole('button', { name: 'swarm.work.pause' }) as HTMLButtonElement).disabled).toBe(false))
   fireEvent.click(screen.getByRole('button', { name: 'swarm.work.pause' }))
+  confirmAction()
   await waitFor(() => expect(test.api).toHaveBeenCalledTimes(2))
   expect(test.api.mock.calls[1][2]).toEqual(test.api.mock.calls[0][2])
 })
@@ -920,14 +959,15 @@ it('lists retired members and restores one at the current revision', async () =>
   render(<ManagedSwarm id="sw-one" embedded onBack={vi.fn()} openTerm={vi.fn()} />)
   const directory = screen.getByRole('navigation', { name: 'swarm.conversation.list' })
   fireEvent.click(within(directory).getByText('swarm.member.retired'))
-  fireEvent.click(within(directory).getByRole('button', { name: 'swarm.member.restore' }))
+  openMemberSettings('old')
+  fireEvent.click(screen.getByRole('button', { name: 'swarm.member.restore' }))
+  confirmAction()
   await waitFor(() => expect(test.api).toHaveBeenCalledWith('POST', '/agent/swarms/sw-one/members/lifecycle', expect.objectContaining({ action: 'restore', memberIds: ['old'], expectedRevision: 2 })))
 })
 
 it('confirms before archiving and sends the archive control on approval', async () => {
   render(<ManagedSwarm id="sw-one" onBack={vi.fn()} openTerm={vi.fn()} />)
-  fireEvent.click(screen.getByLabelText('common.more'))
-  fireEvent.click(screen.getByRole('button', { name: 'swarm.archive' }))
+  openTeamAction('swarm.archive')
   expect(test.confirm).toHaveBeenCalledOnce()
   const config = test.confirm.mock.calls[0][0] as { title: string; content: string; onOk: () => Promise<void> }
   expect(config.title).toBe('swarm.archiveConfirmTitle')
@@ -998,4 +1038,31 @@ it('never silently drops history beyond one thousand loaded posts', async () => 
   test.data = { ...test.data!, posts: latest(1003) }
   view.rerender(<ManagedSwarm id="sw-one" embedded onBack={vi.fn()} openTerm={vi.fn()} />)
   expect(screen.getByText('Older 1')).toBeTruthy()
+})
+
+it('keeps the team paused after the host rejects resume and offers only the latest paused members for inspection', async () => {
+  registeredTeam()
+  test.data!.members![0].intakePaused = true
+  test.data!.paused = true
+  test.data!.workPause = { state: 'paused' }
+  test.api.mockRejectedValueOnce(Object.assign(new Error('SWARM_MEMBER_INTAKE_PAUSED'), { status: 409, apiError: { code: 'SWARM_MEMBER_INTAKE_PAUSED' } }))
+  render(<ManagedSwarm id="sw-one" embedded onBack={vi.fn()} openTerm={vi.fn()} />)
+  openTeamSettings()
+  fireEvent.click(screen.getByRole('button', { name: 'swarm.work.resume' }))
+  expect(await screen.findByText('swarm.workspace.resumeIntakeBlocked')).toBeTruthy()
+  expect(screen.getByText('swarm.work.paused')).toBeTruthy()
+  const panel = document.querySelector('.swarm-management-panel') as HTMLElement
+  fireEvent.click(within(panel).getByRole('button', { name: 'frontend' }))
+  expect(screen.getByRole('tab', { name: 'swarm.workspace.tab.settings' }).getAttribute('aria-selected')).toBe('true')
+  expect(screen.getByRole('button', { name: 'swarm.workspace.resumeIntake' })).toBeTruthy()
+})
+
+it('keeps known private records out of the group while preserving legacy shared records', () => {
+  test.data = { ...snapshot(), posts: [
+    { id: 1, author: 'human', text: 'Shared from older host', createdMs: 1, recipientMemberId: 'old' },
+    { id: 2, author: 'human', text: 'Private from newer host', createdMs: 2, recipientMemberId: 'current', audience: 'member' },
+  ] }
+  render(<ManagedSwarm id="sw-one" embedded onBack={vi.fn()} openTerm={vi.fn()} />)
+  expect(screen.getByText('Shared from older host')).toBeTruthy()
+  expect(screen.queryByText('Private from newer host')).toBeNull()
 })

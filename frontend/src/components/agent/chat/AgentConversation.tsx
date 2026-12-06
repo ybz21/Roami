@@ -1,3 +1,4 @@
+import { useWorkspaceStateStore } from '../../../view-state'
 import { usePageActive } from '../../../page-activity'
 import { agentTimeline, groupAgentTimeline } from './agent-timeline'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -56,7 +57,7 @@ export type HomeConversationProps = {
   mobileActionsHost?: HTMLElement | null
 }
 export type ProjectConversationBinding = {
-  nativeModel?: string; modelControlsDisabled?: boolean
+  nativeModel?: string; modelControlsDisabled?: boolean; blockedReason?: string
   draftKey: string; ensureConversation: () => Promise<string>; isCurrent: () => boolean
   prepareContext: (text: string) => AgentPreparedMessage; displayText: (text: string, content?: AgentMessage['content']) => string
   revivePending?: (saved: Record<string, unknown>) => { fields?: AgentRequestFields; receiptFields?: AgentRequestFields } | undefined
@@ -123,6 +124,14 @@ export default function AgentConversation({ cid, branch = '', focusMessage = '',
       } catch { /* Preserve malformed receipts for explicit recovery. */ }
     }
   }
+  const store = useWorkspaceStateStore()
+  const readingScope = useMemo(() => project && cid ? store.node(node).child('page', 'project-main', draftKey, cid, branch) : null, [Boolean(project), store, node, draftKey, cid, branch])
+  const restoredScroll = useRef<typeof readingScope>(null)
+  useLayoutEffect(() => {
+    const element = scroll.current
+    if (!readingScope || !element) return
+    return () => { readingScope.set('scroll', { top: element.scrollTop, follow: stick.current }, 'view') }
+  }, [readingScope])
   const activeScope = useRef(draftKey); activeScope.current = draftKey
   const draftRef = useRef(draft); draftRef.current = draft
   const attachments = useAgentAttachments(draftKey)
@@ -140,7 +149,7 @@ export default function AgentConversation({ cid, branch = '', focusMessage = '',
   const running = thread.view?.turns.some((item) => item.state === 'running' || item.state === 'queued') || false
   const compact = thread.view?.compaction
   const compacting = compact?.state === 'queued' || compact?.state === 'running' || compact?.state === 'started'
-  const outboxReady = !readOnly && !sending && !compacting && thread.connected && thread.view?.conversation.id === cid
+  const outboxReady = !project?.blockedReason && !readOnly && !sending && !compacting && thread.connected && thread.view?.conversation.id === cid
   const outbox = useAgentOutbox(project ? draftKey + ':' + cid : draftKey, outboxReady, !running, async item => {
     if (project && !project.isCurrent()) throw new Error('Conversation changed')
     const owner = draftKey, origin = cid
@@ -180,13 +189,23 @@ export default function AgentConversation({ cid, branch = '', focusMessage = '',
   }, [cid, mainCID, branch, focusMessage, node, select, inactive, project, pageActive])
 
   useEffect(() => {
-    stick.current = true; setError(''); setWorkspaceTask(''); setPanel(null); setSource(null)
+    if (!project) stick.current = true
+    setError(''); setWorkspaceTask(''); setPanel(null); setSource(null)
     setTaskModelOpen(false); setTaskModel(defaultModelChoice)
     if (!sendingRef.current || pending.current?.cid !== cid) {
       setTarget('direct')
     }
   }, [draftKey])
-  useEffect(() => { if (stick.current && scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight }, [thread.view?.messages, thread.view?.activities, cid])
+  useLayoutEffect(() => {
+    const pane = scroll.current
+    if (!pane) return
+    if (readingScope && restoredScroll.current !== readingScope && thread.view?.conversation.id === cid) {
+      const saved = readingScope.get<{ top: number; follow: boolean }>('scroll')
+      restoredScroll.current = readingScope
+      if (saved && !focusMessage) { stick.current = saved.follow; if (!saved.follow) pane.scrollTop = saved.top }
+    }
+    if (stick.current) pane.scrollTop = pane.scrollHeight
+  }, [thread.view?.messages, thread.view?.activities, cid, readingScope, focusMessage])
   useAgentMessageFocus(scroll, cid, branch, focusMessage, visible.map((item) => item.id).join(','), stick)
   const changeDraft = (value: string) => { draftRef.current = value; setDraft(value); try { localStorage.setItem(draftKey, value) } catch {} }
   const ensureConversation = async () => {
@@ -208,7 +227,7 @@ export default function AgentConversation({ cid, branch = '', focusMessage = '',
     const attachmentIds = consumeDraft ? attachments.ids : []
     const value = text.trim()
     const modelChoice = destination !== 'direct' && !value.startsWith('/') && nativeTask ? taskModel : undefined
-    if ((project && !project.isCurrent()) || (!value && !attachmentIds.length) || (consumeDraft && attachments.blocked) || sendingRef.current || readOnly || (destination !== 'direct' && !value.startsWith('/') && value.length > 20000)) return
+    if (project?.blockedReason || (project && !project.isCurrent()) || (!value && !attachmentIds.length) || (consumeDraft && attachments.blocked) || sendingRef.current || readOnly || (destination !== 'direct' && !value.startsWith('/') && value.length > 20000)) return
     sendingRef.current = true; setSending(true); setError('')
     let request = pending.current
     try {
@@ -372,7 +391,7 @@ export default function AgentConversation({ cid, branch = '', focusMessage = '',
       <AgentCompactionStatus value={compact} onOpen={() => showPanel('context')} />
       <AgentOutbox key={draftKey} outbox={outbox} ready={outboxReady} running={running} />
       <ConversationComposer className="agent-compose-card" minRows={phone ? 1 : 2} value={draft} onChange={value => { changeDraft(value); setCommandsDismissed(false); setCommandIndex(0); if (!value) setCommandsOpen(false) }} label={project?.inputLabel || t('agent.message')} placeholder={project?.placeholder || t(target === 'direct' ? 'agent.placeholder' : 'composer.taskPlaceholder')} maxLength={target === 'direct' ? 100000 : 20000} disabled={readOnly} hasAttachments={!!attachments.ids.length}
-        send={{ label: queueDraft ? t('agent.outbox.add') : project?.sendLabel || t(target !== 'direct' ? 'composer.createTask' : 'agent.send'), disabled: sending || attachments.blocked || (target !== 'direct' && draft.trim().length > 20000), pending: sending, icon: queueDraft ? <ClockIcon size={16} /> : undefined, onClick: sendDraft }}
+        send={{ label: queueDraft ? t('agent.outbox.add') : project?.sendLabel || t(target !== 'direct' ? 'composer.createTask' : 'agent.send'), disabled: Boolean(project?.blockedReason) || sending || attachments.blocked || (target !== 'direct' && draft.trim().length > 20000), pending: sending, icon: queueDraft ? <ClockIcon size={16} /> : undefined, onClick: sendDraft }}
         stop={running && !readOnly ? { label: t('agent.stop'), onClick: () => { void action(`/agent/conversations/${encodeURIComponent(cid)}/messages`, { requestKey: newKey(), text: '/stop' }) } } : undefined}
         attachments={<AgentDraftFiles attachments={attachments} disabled={sending} imagesAvailable={!!models.settings?.main?.images} onError={() => message.error(t('agent.requestFailed'))} />}
         suggestions={<>{slash.length > 0 && <div className="agent-slash" role="listbox" aria-label={t('agent.commands')}>{slash.map((name, index) => <button type="button" key={name} role="option" aria-selected={index === commandIndex % slash.length} onClick={() => { if (commandsOpen) openCommand(name); else void submit('/' + name) }}><code>/{name}</code><span>{t('agent.command.' + name)}</span></button>)}</div>}

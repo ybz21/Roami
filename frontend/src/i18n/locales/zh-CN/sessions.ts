@@ -357,6 +357,8 @@ export default {
   'chat.subagentResult': '子代理结果',
   'chat.question': '提问',
   'chat.questionCount': '{count} 个问题',
+  'chat.localCommand': '本地命令',
+  'chat.localNotice': '本地命令提示',
   'chat.commandOutput': '命令输出',
   'chat.statusDetail': '会话详情',
   'chat.model': '模型',

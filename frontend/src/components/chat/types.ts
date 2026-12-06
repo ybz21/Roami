@@ -8,6 +8,11 @@ export interface Block {
   toolUseId?: string    // tool_result 对应的 tool_use id
   isError?: boolean
 }
-export interface Msg { role: string; blocks: Block[]; ts?: string; id?: string; final?: boolean }
+export interface Msg {
+  role: string; blocks: Block[]; ts?: string; id?: string; final?: boolean
+  source?: 'claude_local_command' | 'claude_local_output' | 'claude_local_notice'
+  sourcePromptId?: string
+  localRelated?: Msg[]
+}
 
 export type NativeMainTurn = { id: string; startedMs?: number }

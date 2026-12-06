@@ -188,11 +188,14 @@ export default function ProjectOkr({ projectId, projectName, projectDir, fromOve
     else setChatting(true)
   }
   const selectPanel = (next: string) => {
-    if (next === 'activities') { setChatting(false); setTeamMainRequest(crypto.randomUUID()) }
+    if (next === 'activities') setChatting(false)
     setMainPanel(next)
   }
+  const builderLabel = t(workspace ? 'okr.builder.adjust' : 'okr.builder.create')
+  const openBuilder = () => { setChatting(false); setBuilding(true) }
   const content = <div className="okr-detail-layout"><div className="okr-page okr-dashboard" data-view={mainPanel} data-dashboard={workspace?.dashboard?.html ? 'html' : 'widgets'} data-mobile-refresh-scroll>
-    {!phone && <header className="tt-pagehead"><div className="okr-page-identity"><BackButton label={t(fromOverview ? 'okr.allObjectives' : 'okr.backProject')} onClick={back} /><h2>{title}</h2></div></header>}
+    {!phone && <header className="tt-pagehead"><div className="okr-page-identity"><BackButton label={t(fromOverview ? 'okr.allObjectives' : 'okr.backProject')} onClick={back} /><h2>{title}</h2></div>{workspace && loaded && !building &&
+      <div className="acts"><Button icon={<PencilIcon />} onClick={openBuilder}>{builderLabel}</Button></div>}</header>}
     {error && <div className="okr-error" role="alert">
       <p>{t(error)}</p>
       {(conflict || !loaded || error === 'okr.loadFailed') && <Button disabled={busy} onClick={() => void reload()}>{t(conflict ? 'okr.loadLatest' : 'inbox.retry')}</Button>}
@@ -203,14 +206,14 @@ export default function ProjectOkr({ projectId, projectName, projectDir, fromOve
     {incoming && <div className="okr-update" role="status"><span>{t('okr.discussionUpdated')}</span><Button onClick={() => { void readWorkspace().then(response => { if (response.data) applyDiscussion(response.data) }).catch(() => setError('okr.loadFailed')) }}>{t('okr.adoptUpdate')}</Button></div>}
     {loaded && building && <Suspense fallback={<Spin />}><OkrBuildWorkspace projectId={projectId} projectDir={projectDir} workspace={workspace} draft={editorDraft} onSession={onSession} onUpdated={() => { void refreshDiscussion() }} onClose={() => setBuilding(false)} /></Suspense>}
     {loaded && !building && <>
-      <div className="okr-build-entry"><Button type={workspace ? 'default' : 'primary'} onClick={() => { setChatting(false); setBuilding(true) }}>{t(workspace ? 'okr.builder.adjust' : 'okr.builder.create')}</Button>{!workspace && <Button onClick={() => setManual(value => !value)}>{t('okr.edit')}</Button>}</div>
+      {!workspace && <div className="okr-build-entry"><Button type="primary" onClick={openBuilder}>{builderLabel}</Button><Button onClick={() => setManual(value => !value)}>{t('okr.edit')}</Button></div>}
       <Tabs className="okr-work-tabs" tabBarExtraContent={workspace?.swarm ? undefined : { right: <Button type="primary" icon={<BotIcon />} aria-label={t('okr.chatOpen')} onClick={openMain}>{!phone && t('okr.chatOpen')}</Button> }} activeKey={mainPanel} onChange={selectPanel} items={[
         { key: 'okr', label: t('okr.tab.okr'), forceRender: true, children: editing && (workspace || manual) ? <section className="okr-section"><OkrConfiguration value={draft} onChange={setDraft} onSave={save} onCancel={workspace ? () => setEditing(false) : undefined} busy={busy || conflict} swarms={swarms} swarmError={swarmError} onLoadSwarms={() => void loadSwarms()} /></section> : workspace && <>
           <section className="okr-objective-head"><div><p className="okr-goal-meta">{t('okr.period', { start: day(workspace.startDate), end: day(workspace.endDate) })}</p></div><Button icon={<PencilIcon />} onClick={() => { setDraft(configurationOf(workspace)); setEditing(true) }}>{t('okr.edit')}</Button></section>
           <OkrGoalMap workspace={workspace} />
         </> },
         { key: 'data', label: t('okr.tab.dashboard'), children: workspace ? <OkrDashboard workspace={workspace} active={mainPanel === 'data' && (!chatting || (!phone && size === 'large'))} onRefresh={() => { void refreshDiscussion() }} /> : <p className="okr-muted">{t('okr.confirmBeforeData')}</p> },
-        { key: 'activities', label: t('okr.tab.activities'), children: mainPanel === 'activities' ? workspace?.swarm ? <div className="okr-activities"><Suspense fallback={<Spin />}><Swarm key={workspace.swarm} roles={workspace.team?.roles} embedded initialSwarm={workspace.swarm} openTerm={onSession} mainRequest={teamMainRequest} onRecipientChange={recipient => { if (recipient !== 'main' && reference) clearOkrMessageReference() }} renderMain={cid => <Suspense fallback={<Spin />}><OkrMainChat onSession={onSession} embedded expectedConversationId={cid} reference={reference} onClearReference={clearOkrMessageReference} projectId={projectId} projectDir={projectDir} workspace={workspace} draft={editorDraft} onUpdated={() => { void refreshDiscussion() }} onClose={() => {}} /></Suspense>} onNav={() => setMainPanel('okr')} legacyPath={rootPath + '/legacy-swarm'} identityKind="project_main" {...{ projectId: workspace.projectId, onManage: configureTeam }} /></Suspense></div> : <div className="okr-empty"><p>{t('okr.noSwarm')}</p><Button onClick={configureTeam}>{t('okr.edit')}</Button></div> : null },
+        { key: 'activities', label: t('okr.tab.activities'), children: mainPanel === 'activities' ? workspace?.swarm ? <div className="okr-activities"><Suspense fallback={<Spin />}><Swarm key={workspace.swarm} roles={workspace.team?.roles} embedded initialSwarm={workspace.swarm} openTerm={onSession} mainRequest={teamMainRequest} onRecipientChange={recipient => { if (recipient !== 'main' && reference) clearOkrMessageReference() }} renderMain={(cid, actions, workPaused) => <Suspense fallback={<Spin />}><OkrMainChat onSession={onSession} embedded expectedConversationId={cid} actionsContainer={actions} workPaused={workPaused} reference={reference} onClearReference={clearOkrMessageReference} projectId={projectId} projectDir={projectDir} workspace={workspace} draft={editorDraft} onUpdated={() => { void refreshDiscussion() }} onClose={() => {}} /></Suspense>} onNav={() => setMainPanel('okr')} legacyPath={rootPath + '/legacy-swarm'} identityKind="project_main" {...{ projectId: workspace.projectId, onManage: configureTeam }} /></Suspense></div> : <div className="okr-empty"><p>{t('okr.noSwarm')}</p><Button onClick={configureTeam}>{t('okr.edit')}</Button></div> : null },
         { key: 'memory', label: t('okr.teamMemory'), children: <Suspense fallback={<Spin />}><OkrProjectFiles key={projectDir + ':memory'} dir={projectDir ? projectDir.replace(/\/$/, '') + '/' + (workspace?.projectFiles?.root || '.roami/okr') + '/memory' : undefined} active={mainPanel === 'memory'} /></Suspense> },
         { key: 'files', label: t('okr.tab.files'), children: <Suspense fallback={<Spin />}><OkrProjectFiles key={projectDir} dir={projectDir} active={mainPanel === 'files'} openRequest={fileRequest} /></Suspense> },
       ]} />
@@ -218,5 +221,6 @@ export default function ProjectOkr({ projectId, projectName, projectDir, fromOve
   </div>
     {chatting && loaded && <Suspense fallback={<Spin />}><OkrMainChat onSession={onSession} reference={reference} onClearReference={clearOkrMessageReference} projectId={projectId} projectDir={projectDir} workspace={workspace} draft={editorDraft} onUpdated={() => { void refreshDiscussion() }} onClose={() => { setChatting(false); clearOkrMessageReference(); void refreshDiscussion() }} /></Suspense>}
   </div>
-  return phone ? <MobileSubPage title={title} onBack={back} manageHistory={false} keepBottomNav>{content}</MobileSubPage> : content
+  return phone ? <MobileSubPage title={title} onBack={back} manageHistory={false} keepBottomNav search={false}
+    action={workspace && loaded && !building ? { label: builderLabel, icon: <PencilIcon />, onClick: openBuilder } : undefined}>{content}</MobileSubPage> : content
 }

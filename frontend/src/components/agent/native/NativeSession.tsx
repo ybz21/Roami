@@ -30,15 +30,15 @@ import './native-session.css'
 type Metadata = { nativeSessionId: string; taskId: string; projectId?: string; title?: string; conversationId?: string; branchId?: string; revision?: number; lifecycle?: string }
 type Page = AgentSnapshot & { before: number | null }
 
-export default function NativeSession({ id, node, projects, onChanged, onSession, embedded = false, expectedTask }: { expectedTask?: { id: string; projectId?: string; conversationId: string; branchId: string; revision: number }; id: string; node: string | null; embedded?: boolean; projects: { id: string; name: string }[]; onChanged: () => void; onSession?: (id: string) => void }) {
+export default function NativeSession({ id, node, projects, onChanged, onSession, embedded = false, expectedTask, onManagedSend, blockedReason }: { onManagedSend?: (text: string) => Promise<void>; blockedReason?: string; expectedTask?: { id: string; projectId?: string; conversationId: string; branchId: string; revision: number }; id: string; node: string | null; embedded?: boolean; projects: { id: string; name: string }[]; onChanged: () => void; onSession?: (id: string) => void }) {
   const { t } = useI18n()
   const session = useAgentData<Metadata>('/agent/native-sessions/' + encodeURIComponent(id), 0)
   useEffect(() => { if (session.value?.title) updateSessionLabel(nativeSessionName(id), session.value.title) }, [id, session.value?.title])
   const matches = !expectedTask || session.value?.nativeSessionId === id && session.value.taskId === expectedTask.id && (!expectedTask.projectId || session.value.projectId === expectedTask.projectId) && session.value.conversationId === expectedTask.conversationId && session.value.branchId === expectedTask.branchId && session.value.revision === expectedTask.revision && session.value.lifecycle === 'open'
-  return <>{session.value && !matches && <p role="alert">{t('swarm.member.sessionUnavailable')} <button type="button" className="tt-act" onClick={session.refresh}>{t('agent.retry')}</button></p>}{session.loading && <Spin />}{session.failed && <p role="alert">{t('agent.activity.detailsUnavailable')} <button type="button" className="tt-act" onClick={session.refresh}>{t('agent.retry')}</button></p>}{session.value && matches && <SessionConversation key={agentDataKey('/agent/native-sessions/' + id)} embedded={embedded} metadata={session.value} refreshMetadata={session.refresh} node={node} projects={projects} onChanged={onChanged} onSession={onSession} />}</>
+  return <>{session.value && !matches && <p role="alert">{t('swarm.member.sessionUnavailable')} <button type="button" className="tt-act" onClick={session.refresh}>{t('agent.retry')}</button></p>}{session.loading && <Spin />}{session.failed && <p role="alert">{t('agent.activity.detailsUnavailable')} <button type="button" className="tt-act" onClick={session.refresh}>{t('agent.retry')}</button></p>}{session.value && matches && <SessionConversation key={agentDataKey('/agent/native-sessions/' + id)} embedded={embedded} metadata={session.value} refreshMetadata={session.refresh} node={node} projects={projects} onChanged={onChanged} onSession={onSession} onManagedSend={onManagedSend} blockedReason={blockedReason} />}</>
 }
 
-function SessionConversation({ embedded, metadata, refreshMetadata, node, projects, onChanged, onSession }: { embedded?: boolean; metadata: Metadata; refreshMetadata: () => void; node: string | null; projects: { id: string; name: string }[]; onChanged: () => void; onSession?: (id: string) => void }) {
+function SessionConversation({ embedded, metadata, refreshMetadata, node, projects, onChanged, onSession, onManagedSend, blockedReason }: { onManagedSend?: (text: string) => Promise<void>; blockedReason?: string; embedded?: boolean; metadata: Metadata; refreshMetadata: () => void; node: string | null; projects: { id: string; name: string }[]; onChanged: () => void; onSession?: (id: string) => void }) {
   const { t } = useI18n(), snapshot = useAgentTask(metadata.taskId), models = useAgentModels(node, 'worker')
   const sessionName = nativeSessionName(metadata.nativeSessionId), savedLabel = useSessionLabel(sessionName)
   const title = savedLabel !== sessionName ? savedLabel : metadata.title || 'Roami'
@@ -96,7 +96,22 @@ function SessionConversation({ embedded, metadata, refreshMetadata, node, projec
   }
   const send = async (answer?: string) => {
     const text = (answer ?? draft).trim()
-    if (!text || !task || closed || closing) return false
+    if (!text || !task || closed || closing || blockedReason || sending.current) return false
+    if (onManagedSend) {
+      sending.current = true; setBusy(true); setError('')
+      try {
+        await onManagedSend(text)
+        if (alive.current && draftRef.current.trim() === text) setDraft('')
+        if (alive.current) { snapshot.refresh(); conversation.refresh() }
+        return true
+      } catch (error) {
+        if (alive.current) setError(error instanceof Error ? error.message : t('agent.requestFailed'))
+        return false
+      } finally {
+        sending.current = false
+        if (alive.current) setBusy(false)
+      }
+    }
     if (!pending.current || pending.current.text !== text) pending.current = { text, revision: task.revision, key: crypto.randomUUID() }
     const request = pending.current
     const ok = await mutation('steer', { text, revision: request.revision, requestKey: request.key })
@@ -150,16 +165,16 @@ function SessionConversation({ embedded, metadata, refreshMetadata, node, projec
         {conversation.loading && <Spin />}
         {conversation.failed && <p role="alert">{t('agent.activity.detailsUnavailable')} <button type="button" className="tt-act" onClick={conversation.refresh}>{t('agent.retry')}</button></p>}
         {(before === undefined ? conversation.value?.before : before) && <button type="button" className="tt-act" disabled={busy} onClick={() => { void loadOlder() }}>{t('agent.task.moreConversation')}</button>}
-        <NativeConversation messages={messages} active={active} node={node} canAnswer={!disabled} answer={send} />
+        <NativeConversation messages={messages} active={active} node={node} canAnswer={!disabled && !blockedReason} answer={send} />
         {!conversation.loading && !conversation.failed && !messages.length && <p className="agent-muted">{t('agent.task.noConversation')}</p>}
         {closed && draft.trim() && <details className="agent-task-requirements"><summary><ChevronRight />{t('agent.task.unsentDraft')}</summary><p>{draft}</p></details>}
       </div>}
       {tab === 'process' && detail && <div className="native-session-process"><TaskProcess id={metadata.taskId} active={active} onSession={sessionId => onSession?.(sessionId)} /><details className="agent-task-requirements"><summary><ChevronRight />{t('agent.task.reports')}</summary>{detail.attempts.map(attempt => <section className="agent-task-attempt" key={attempt.id}><b>{t('agent.task.revision', { n: attempt.revision })}</b><span>{t('agent.state.' + attempt.state)}</span><div className="agent-task-attempt-record"><TaskResult attempt={attempt} artifacts={artifacts} /></div></section>)}{detail.attemptsTruncated && <small>{t('agent.task.moreHistory')}</small>}</details></div>}
       {tab === 'artifacts' && detail && <NativeSessionArtifacts detail={detail} artifacts={artifacts} failed={snapshot.artifacts.failed} retry={snapshot.refresh} />}
     </div>
-    <div className="native-session-composer conversation-composer-dock">{!closed && failure && <p role="alert">{t(failure)}</p>}{steering?.state === 'blocked' && <p role="alert">{taskSessionError(steering.errorCode,t)}</p>}{(error || closeError) && <p role="alert">{error || closeError}</p>}{stopping && <p role="status">{t('agent.task.steering.stopping')}</p>}{closed && <p role="status">{t('agent.task.sessionClosed')}</p>}{closing && <p role="status">{t('agent.task.sessionClosing')}</p>}
+    <div className="native-session-composer conversation-composer-dock">{blockedReason && <p role="status">{blockedReason}</p>}{!closed && failure && <p role="alert">{t(failure)}</p>}{steering?.state === 'blocked' && <p role="alert">{taskSessionError(steering.errorCode,t)}</p>}{(error || closeError) && <p role="alert">{error || closeError}</p>}{stopping && <p role="status">{t('agent.task.steering.stopping')}</p>}{closed && <p role="status">{t('agent.task.sessionClosed')}</p>}{closing && <p role="status">{t('agent.task.sessionClosing')}</p>}
       {!closed && <ConversationComposer id="native-message" value={draft} onChange={setDraft} label={t('chat.sendTo', { name: title })} placeholder={t('chat.sendTo', { name: title })} disabled={disabled} maxLength={10000}
-        send={{ label: t('agent.send'), pending: busy, onClick: () => { void send() } }}
+        send={{ label: t('agent.send'), disabled: Boolean(blockedReason), pending: busy, onClick: () => { void send() } }}
         stop={active ? { label: t('chat.stop'), disabled, onClick: () => { void mutation('cancel', {}) } } : undefined}
         leading={<Dropdown trigger={['click']} menu={{ items: [{ key: 'rename', label: t('session.rename'), disabled: closed || closing }, { key: 'details', label: t('agent.task.details') }, { key: 'artifacts', label: t('agent.task.sessionTab.artifacts') }, ...(!closed ? [{ key: 'close', label: t('session.close'), disabled: busy || !task || snapshot.detail.failed || closing || !detail?.attempts[0] }] : [])], onClick: ({ key }) => { if (key === 'rename') setRenaming(true); else if (key === 'details') openAgentPage('tasks', metadata.taskId); else if (key === 'artifacts') switchTab('artifacts'); else setConfirm(true) } }}><button type="button" className="tt-pill ico" aria-label={t('chat.more')}><PlusIcon size={16} /></button></Dropdown>}
         settings={hasModelOverride ? undefined : <AgentModelPicker models={models} disabled={disabled || active} node={node} />}

@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { hasRenderedChat, useAgentKindInventory } from '../../agent-kind'
 import { useI18n } from '../../i18n'
 import { nodeApi } from '../cluster/node-url'
@@ -12,8 +13,9 @@ import PiChat from './PiChat'
 import type { NativeMainTurn } from './types'
 import './executor-session-chat.css'
 
-export default function ExecutorSessionChat({ sessionId, sessionIdentity, executor, storageKey, mainTurn, onSend, onCommand, onSession }: {
+export default function ExecutorSessionChat({ sessionId, sessionIdentity, executor, storageKey, mainTurn, onSend, onCommand, onSession, blockedReason, actionsContainer, extraActions }: {
   sessionId: string; sessionIdentity?: string; executor: string; storageKey?: string; mainTurn?: NativeMainTurn | null
+  blockedReason?: string; actionsContainer?: HTMLElement | null; extraActions?: ReactNode
   onSend: (text: string) => Promise<void>; onCommand?: (text: string) => Promise<void>; onSession?: (id: string) => void
 }) {
   const { t } = useI18n()
@@ -32,20 +34,22 @@ export default function ExecutorSessionChat({ sessionId, sessionIdentity, execut
     setChat(!chat); setTerminalOpened(true)
     try { localStorage.setItem(viewKey, chat ? 'terminal' : 'chat') } catch { /* Retain the current view without storage. */ }
   }
-  return <div className="executor-session-chat">
-    <div className="executor-session-actions">
+  const actions = <div className="executor-session-actions">
       {canRenderChat && <AgentViewToggle agent={executor} chat={chat} onToggle={toggle} />}
       {executor === 'antigravity' && !canRenderChat && <span className="tt-terminal-only" role="status">{t('chat.antigravityTerminalOnly')}</span>}
       {onSession && <button type="button" className="tt-act" onClick={() => onSession(sessionId)}>{t('agent.openSession')}</button>}
+      {extraActions}
     </div>
+  return <div className="executor-session-chat">
+    {actionsContainer === undefined ? actions : actionsContainer && createPortal(actions, actionsContainer)}
     <div className="executor-session-view">
       {terminalOpened && <div className="executor-session-terminal" style={{ visibility: chat ? 'hidden' : 'visible', pointerEvents: chat ? 'none' : 'auto' }} aria-hidden={chat}>
         <Term name={sessionId} fontSize={Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--fs-sm'))} active={!chat} restore={false} />
       </div>}
       {chat && (executor === 'antigravity' && antigravityIdentity
         ? <AntigravityChat name={sessionId} identity={antigravityIdentity} sessionIdentity={sessionIdentity} active onSend={onSend} />
-        : executor === 'codex' ? <CodexChat name={sessionId} sessionIdentity={sessionIdentity} mainTurn={mainTurn} onSend={onSend} onCommand={onCommand} />
-        : executor === 'claude' ? <ClaudeChat name={sessionId} sessionIdentity={sessionIdentity} mainTurn={mainTurn} onSend={onSend} onCommand={onCommand} />
+        : executor === 'codex' ? <CodexChat name={sessionId} sessionIdentity={sessionIdentity} mainTurn={mainTurn} onSend={onSend} onCommand={onCommand} blockedReason={blockedReason} />
+        : executor === 'claude' ? <ClaudeChat name={sessionId} sessionIdentity={sessionIdentity} mainTurn={mainTurn} onSend={onSend} onCommand={onCommand} blockedReason={blockedReason} />
         : executor === 'pi' ? <PiChat name={sessionId} sessionIdentity={sessionIdentity} onSend={onSend} />
         : <OpenCodeChat name={sessionId} sessionIdentity={sessionIdentity} onSend={onSend} />)}
     </div>

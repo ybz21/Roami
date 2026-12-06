@@ -15,7 +15,7 @@ export function useSwarmWorkspaceWidth(host: RefObject<HTMLDivElement>, scope: s
     const element = host.current
     if (!active || !element) return
     const measure = () => {
-      const directory = element.querySelector('.swarm-conversations')
+      const directory = element.querySelector('.swarm-directory-pane')
       const rail = element.querySelector('.swarm-workspace-divider')
       const available = Math.max(0, element.getBoundingClientRect().width - (directory?.getBoundingClientRect().width || 0) - (rail?.getBoundingClientRect().width || 0))
       const minimum = parseFloat(getComputedStyle(element).getPropertyValue('--sp-5')) * 14 || available / 2
@@ -29,6 +29,7 @@ export function useSwarmWorkspaceWidth(host: RefObject<HTMLDivElement>, scope: s
   const min = Math.min(measured.minimum, available / 2), max = Math.max(min, available - min)
   const clamp = (width: number) => Math.round(Math.min(max, Math.max(min, width)))
   return {
+    fraction,
     width: available ? clamp(available * fraction) : undefined,
     min, max,
     resize: (width: number) => {

@@ -13,6 +13,7 @@ export type SwarmMember = {
   taskId: string | null; taskRevision: number | null; state: string; memoryPath: string; roundCount: number
   model?: string | null
   retiredAtMs?: number | null
+  intakePaused?: boolean
   provider?: { generation: number; model: string | null; sessionId: string }
   instance?: { id: string; conversationId: string; branchId: string; taskId: string | null; nativeSessionId: string | null; state: 'idle' | 'assigned' | 'closing' | 'closed' | 'unknown' } | null
 }
@@ -20,6 +21,7 @@ export type SwarmPostKind = 'progress' | 'question' | 'blocker' | 'handoff' | 'r
 export type SwarmPost = {
   id: number; author: string; text: string; taskId?: string | null; createdMs: number
   deliveryState?: 'accepted' | 'pending'
+  audience?: 'member' | 'group'
   authorKind?: 'human' | 'main' | 'member'
   kind?: SwarmPostKind
   replyTo?: number | null

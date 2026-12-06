@@ -125,7 +125,7 @@ function TaskRow({ task, compact, select, projects, onSession }: { projects: { i
 }
 
 
-function TaskInspector({ projects = [],  id, hideBack, onBack, select, onSession, onChanged }: { projects?: { id: string; name: string }[]; id: string; hideBack?: boolean; onBack: () => void; select: (id: string) => void; onSession: (id: string) => void; onChanged: () => void }) {
+export function TaskInspector({ projects = [],  id, hideBack, onBack, select, onSession, onChanged }: { projects?: { id: string; name: string }[]; id: string; hideBack?: boolean; onBack: () => void; select: (id: string) => void; onSession: (id: string) => void; onChanged: () => void }) {
   const { t, locale } = useI18n()
   const snapshot = useAgentTask(id)
   const [busy, setBusy] = useState(''), [error, setError] = useState('')

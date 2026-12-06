@@ -45,3 +45,11 @@ html[data-pointer="coarse"] .conversation-message-footer .cc-msg-copy { opacity:
 .conversation-voice-state.is-cancelling > svg { color:var(--danger); }
 .conversation-composer .tt-mic.rec { color:var(--accent); background:var(--accent-soft); }
 .conversation-composer .tt-mic.rec[data-cancelling="true"] { color:var(--danger); background:var(--danger-soft); }
+
+.conversation-literal-text { white-space:pre-wrap; overflow-wrap:anywhere; }
+.conversation-local-record { padding-block:var(--sp-1); border-block-end:1px solid var(--border-subtle); font-size:var(--fs-sm); color:var(--text-dim); }
+.conversation-local-record > summary { display:flex; align-items:center; gap:var(--sp-2); min-height:var(--tap); cursor:pointer; list-style:none; }
+.conversation-local-record > summary::-webkit-details-marker { display:none; }
+.conversation-local-record time { margin-inline-start:auto; font-size:var(--fs-meta); }
+.conversation-local-record pre { white-space:pre-wrap; overflow-wrap:anywhere; }
+.conversation-send-blocked { margin:0; padding:var(--sp-2) var(--sp-4); font-size:var(--fs-sm); color:var(--warn); }

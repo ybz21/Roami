@@ -18,7 +18,7 @@ import type { Configuration, Workspace } from './okr-workspace'
 import { displayOkrMessage, prepareOkrContext } from './okr-conversation-context'
 
 type Props = {
-  embedded?: boolean; expectedConversationId?: string
+  embedded?: boolean; expectedConversationId?: string; actionsContainer?: HTMLElement | null; workPaused?: boolean
   reference?: OkrMessageReference; onClearReference?: () => void; onSession?: (id: string) => void
   projectId: string; projectDir?: string; draft: Configuration; workspace: Workspace | null; onClose: () => void; onUpdated?: () => void
 }
@@ -26,7 +26,7 @@ export default function OkrMainChat(props: Props) {
   const node = useCurrentNodeId()
   return <OkrMainInstance key={`${node}:${props.projectId}:${props.reference?.conversationId || ''}:${props.expectedConversationId || ''}`} {...props} />
 }
-function OkrMainInstance({ embedded = false, expectedConversationId, reference: sourceReference, onClearReference, projectId, draft, workspace, onClose, onUpdated, onSession }: Props) {
+function OkrMainInstance({ embedded = false, expectedConversationId, reference: sourceReference, onClearReference, projectId, draft, workspace, onClose, onUpdated, onSession, actionsContainer, workPaused }: Props) {
   const { t } = useI18n()
   const { message } = App.useApp()
   const [execution, setExecution] = useState<{ executor: 'claude' | 'codex'; model: string; sessionId: string; generation: number } | null>()
@@ -109,6 +109,7 @@ function OkrMainInstance({ embedded = false, expectedConversationId, reference: 
     return () => { alive.current = false }
   }, [acquire])
   const sendNative = async (text: string, command = false) => {
+    if (!command && workPaused) throw new Error(t('swarm.work.paused'))
     const id = await acquire()
     if (!current() || !execution) throw new Error(t('agent.requestFailed'))
     const scope = command ? draftKey + ':command:' + text : draftKey
@@ -146,13 +147,13 @@ function OkrMainInstance({ embedded = false, expectedConversationId, reference: 
     {!secondaryPage && !embedded && <header className="okr-chat-head"><strong>{t('okr.chatTitle')}</strong><button type="button" className="tt-act" aria-label={t('okr.endChat')} onClick={onClose}><CloseIcon /></button></header>}
     {restoring && <Spin />}
     {(failed || upgradeRequired) && <div className="okr-error" role="alert"><p>{t(upgradeRequired ? 'okr.agentUpgradeRequired' : 'agent.requestFailed')}</p><Button onClick={() => { setFailed(false); setUpgradeRequired(false); void acquire().catch(() => setFailed(true)) }}>{t('inbox.retry')}</Button></div>}
-    {execution && !reference?.messageId ? nativeReady ? <ExecutorSessionChat key={execution.sessionId + ":" + execution.generation} sessionId={execution.sessionId} sessionIdentity={nativeSession?.[0]?.identity} executor={execution.executor} mainTurn={mainTurn} onSend={sendNative} onCommand={async command => {
+    {execution && !reference?.messageId ? nativeReady ? <ExecutorSessionChat key={execution.sessionId + ":" + execution.generation} sessionId={execution.sessionId} sessionIdentity={nativeSession?.[0]?.identity} executor={execution.executor} mainTurn={mainTurn} actionsContainer={actionsContainer} blockedReason={workPaused ? t('swarm.work.paused') : undefined} onSend={sendNative} onCommand={async command => {
       if (!['/model', '/status', '/stop', '/help', '/tasks', '/memory'].includes(command)) throw new Error(t('okr.nativeCommand'))
       await sendNative(command, true)
     }} onSession={onSession} /> : !sessions.loaded ? <Spin /> : <p role="status">{t('swarm.member.sessionUnavailable')}</p> : <AgentConversation cid={cid} branch={reference?.branchId || ''} focusMessage={reference?.messageId || ''} node={node} onSession={onSession} select={(conversationId, branchId = '', messageId = '') => { if (conversationId === cid) setLocalReference({ conversationId, branchId, messageId }) }} project={{
-      nativeModel: execution?.model, modelControlsDisabled: execution === undefined,
+      nativeModel: execution?.model, modelControlsDisabled: execution === undefined, blockedReason: workPaused ? t('swarm.work.paused') : undefined,
       draftKey, ensureConversation: acquire, isCurrent: current,
-      prepareContext: text => prepareOkrMessage(text, draft, workspace, contextSupported.current), revivePending: reviveOkrPending, displayText: displayOkrMessage,
+      prepareContext: text => { if (workPaused) throw new Error(t('swarm.work.paused')); return prepareOkrMessage(text, draft, workspace, contextSupported.current) }, revivePending: reviveOkrPending, displayText: displayOkrMessage,
       onUpdated, onCurrentBranch: () => { setLocalReference(undefined); onClearReference?.() }, inputLabel: t('okr.chatInput'), sendLabel: t('okr.send'),
       placeholder: t('chat.sendTo', { name: t('swarm.conversation.main') }),
     }} />}
