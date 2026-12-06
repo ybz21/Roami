@@ -127,13 +127,43 @@ it.each(['missing home', 'other home', 'other Main'])('rejects legacy CLI with %
   render(view(data)); expect(await screen.findByText('swarm.member.sessionUnavailable')).toBeTruthy()
   expect(screen.queryByText('codex:original')).toBeNull()
 })
-it('migrates the original uncertain legacy command once and permits a later intentional same-text message', async () => {
-  const data=snapshot();data.members![0].instance=null
-  localStorage.setItem('roami.swarm.draft:/agent/swarms/swarm', JSON.stringify({scope:'work',draft:'Continue',pending:{key:'original-command-key',body:{text:'Continue',workId:'work',taskRevision:1}}}))
-  const first=render(view(data));await screen.findByText('codex:original');fireEvent.click(screen.getByText('codex:original'))
-  await waitFor(()=>expect(state.api.mock.calls).toHaveLength(2));expect(state.api.mock.calls[1][2]).toMatchObject({commandKey:'original-command-key',taskRevision:1})
-  first.unmount();render(view(data));await screen.findByText('codex:original');fireEvent.click(screen.getByText('codex:original'))
-  await waitFor(()=>expect(state.api.mock.calls).toHaveLength(4));expect(state.api.mock.calls[3][2].commandKey).not.toBe('original-command-key');expect(state.api.mock.calls[3][2].taskRevision).toBe(2)
+it.each(['old group draft', 'unversioned member pending'])('holds the %s for review and requires a separate deliberate send', async source => {
+  const data = snapshot()
+  data.members![0].instance = null
+  const key = 'original-command-key'
+  localStorage.setItem('roami.swarm.draft:/agent/swarms/swarm', JSON.stringify({ scope: 'work', draft: 'Continue',
+    ...(source === 'old group draft' ? { pending: { key, body: { text: 'Continue', workId: 'work', taskRevision: 1 } } } : {}) }))
+  if (source === 'unversioned member pending') localStorage.setItem('roami.swarm.member.pending:/agent/swarms/swarm:member', JSON.stringify({ key, text: 'Continue', workId: 'work', revision: 1 }))
+  const first = render(view(data))
+  fireEvent.click(await screen.findByText('codex:original'))
+  fireEvent.click(screen.getByText('codex:original'))
+  expect(screen.getByRole('alert').textContent).toBe('swarm.workspace.legacyPending')
+  expect(state.api.mock.calls.every(call => call[0] === 'GET')).toBe(true)
+  expect(localStorage.getItem('roami.session.draft::original')).toBe('Continue')
+  fireEvent.click(screen.getByRole('button', { name: 'swarm.workspace.discardPending' }))
+  expect(state.api.mock.calls.every(call => call[0] === 'GET')).toBe(true)
+  first.unmount()
+  render(view(data))
+  fireEvent.click(await screen.findByText('codex:original'))
+  await waitFor(() => expect(state.api.mock.calls.filter(call => call[0] === 'POST')).toHaveLength(1))
+  const [, , body] = state.api.mock.calls.find(call => call[0] === 'POST')!
+  expect(body).toMatchObject({ audience: 'member', recipientMemberId: 'member', taskRevision: 2, text: 'Continue' })
+  expect(body.commandKey).not.toBe(key)
+})
+
+it('persists a private key conflict and blocks repeated submission across remount', async () => {
+  const data = snapshot()
+  const first = render(view(data))
+  const send = await screen.findByText('codex:original')
+  state.api.mockRejectedValueOnce(Object.assign(new Error('Conflict'), { apiError: { code: 'REQUEST_KEY_CONFLICT' } }))
+  fireEvent.click(send)
+  expect(await screen.findByRole('alert')).toHaveProperty('textContent', 'swarm.workspace.pendingConflict')
+  fireEvent.click(send)
+  first.unmount()
+  render(view(data))
+  fireEvent.click(await screen.findByText('codex:original'))
+  expect(screen.getByRole('alert').textContent).toBe('swarm.workspace.pendingConflict')
+  expect(state.api.mock.calls.filter(call => call[0] === 'POST')).toHaveLength(1)
 })
 
 it.each(['codex', 'claude', 'opencode', 'pi'])('toggles %s on the same live instance, retains the choice, and drops a stale native target', async executor => {

@@ -279,7 +279,7 @@ export default function ManagedSwarm({ id, onBack, openTerm, embedded = false, p
         {recipient === 'main' ? data.mainConversationId ? renderMain ? renderMain(data.mainConversationId, chatActions, Boolean(data.workPause)) :
           <SwarmMainChat key={nodeApi('/agent/conversations/' + data.mainConversationId)} conversationId={data.mainConversationId} projectId={data.target?.projectId} identityKind={identityKind} workPaused={Boolean(data.workPause)} onSent={refresh} /> :
           <p role="alert" className="swarm-note">{t('swarm.relations.mainUnavailable')}</p> :
-          currentMember?.registered ? <SwarmMemberChat key={panelKey + ':' + currentMember.id} data={data} member={currentMember} onMain={() => openChat('main')} onSession={openTerm} onChanged={refresh} actionsContainer={chatActions} /> :
+          currentMember?.registered ? <SwarmMemberChat key={panelKey + ':' + currentMember.id} data={data} member={currentMember} onMain={() => openChat('main')} onGroup={() => openChat('group')} onSession={openTerm} onChanged={refresh} actionsContainer={chatActions} /> :
           <SwarmChat members={members} currentMembers={currentMembers} key={panelKey + ':' + recipient} data={data} recipient={recipient} legacySharedDelivery={!embedded} selected={selected} onSelect={openChat} onWork={openWork} onSession={openTerm} onSent={refresh} />}
       </section>
       {!phone && workspaceVisible && <SwarmWorkspaceDivider key={panelKey} width={workspaceSize.width || 0} min={workspaceSize.min} max={workspaceSize.max} onResize={workspaceSize.resize} />}

@@ -28,7 +28,7 @@
     </table></div>
     <h2>成员私聊的生产接入</h2>
     <p>团队内原生会话和 CLI 会话共用 <code>SwarmMemberChat</code> 的定向投递，只提交到 <code>POST /agent/swarms/{sid}/messages</code>，携带 <code>audience: "member"</code>、<code>recipientMemberId</code>、<code>workId</code>、<code>taskRevision</code>、<code>commandKey</code> 和正文。独立任务仍用原任务续接。打开接收方和受理后读取 <code>GET /agent/swarms/{sid}/members/{mid}/messages?limit=30</code>，按 <code>nextBefore</code> 读更早记录。「私聊投递记录」和原会话转录是两个读取入口，切换时留存原会话状态。</p>
-    <p>宿主用持久成员与任务绑定和团队原 Main 鉴权。同一命令重试遵循原受理键。共享群快照、SSE、分页及 Main 正文和收件箱排除新私聊，旧无 <code>audience</code> 数据沿用原可见性。共享执行状态仍可更新，私聊派生的自由文本只在获授权的成员详情读回。旧宿主缺少可靠的成员读接口时阻止发送并保留草稿。</p>
+    <p>宿主用持久成员与任务绑定和团队原 Main 鉴权。同一命令重试遵循原受理键。共享群快照、SSE、分页及 Main 正文和收件箱排除新私聊，旧无 <code>audience</code> 数据沿用原可见性。共享执行状态仍可更新，私聊派生的自由文本只在获授权的成员详情读回。旧宿主缺少可靠的成员读接口时阻止发送并保留草稿。旧版未确认命令键可能已被共享记录受理，升级时保留原稿和待核对状态。用户可查看原任务或共享记录，明确放弃本地待确认记录后再主动发送。新私聊只在原成员、任务与工作绑定内按原键重试；命令键冲突需人工核对。</p>
     <h2>停工、任务与产物</h2>
     <p>成员设置读取名册的 <code>intakePaused</code>，通过 <code>members/lifecycle</code> 提交 <code>pause_intake</code> 或 <code>resume_intake</code>。读不到能力时显示不可用。定向续接被 <code>SWARM_MEMBER_INTAKE_PAUSED</code> 拒绝时保留草稿并读回名册。全队恢复若同样返回 409，团队仍停工；界面给出最新名册中暂停接单成员的设置入口，供用户检查。宿主确认恢复后才读回派发开放。</p>
     <p>成员产物和任务使用 <code>GET /agent/swarms/{sid}/members/{mid}?before=&amp;limit=</code> 的同轮记录。轮次状态、<code>verification</code> 和 <code>executionReceipt</code> 分别表示任务验收、验证证据和宿主执行回执。回执的任务、revision 和 run 必须与同轮匹配。只有同轮 <code>artifacts</code> 中仍存在且由宿主验证的文件才能打开原产物。当 <code>receiptAvailability</code> 为 <code>unavailable</code>，显示「验收凭据不可用」，保留历史已验收状态和可验证的执行回执。Main 任务按自身对话查询，暂无同轮可授权的 Main 产物时给出空态。</p>

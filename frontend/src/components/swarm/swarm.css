@@ -285,6 +285,8 @@ html[data-pointer="coarse"] .swarm-studio-label::after { content:''; position:ab
 .swarm-work-status { display:flex; align-items:center; gap:var(--sp-3); flex-shrink:0; padding:var(--sp-2) var(--sp-4); color:var(--warn); font-size:var(--fs-sm); border-bottom:1px solid var(--border-subtle); }
 
 .swarm-work-status > .swarm-work-control { margin-left:auto; flex-shrink:0; }
+.swarm-delivery-review { display:block; overflow-wrap:anywhere; }
+.swarm-delivery-review p { margin:0 0 var(--sp-2); }
 
 .swarm-settings { min-height:0; overflow:auto; padding:var(--sp-3) var(--sp-4); }
 .swarm-settings-profile { display:grid; gap:var(--sp-2); padding-bottom:var(--sp-4); }
