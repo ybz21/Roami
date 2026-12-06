@@ -12,6 +12,7 @@ from roami_agent.protocol.errors import (
 )
 from roami_agent.protocol.models import ModelEvent
 from roami_agent.protocol.serialization import encoded
+from roami_agent.protocol.turn_progress import turn_progress
 from roami_agent.providers.native_revival import MISSING
 
 
@@ -160,20 +161,27 @@ class NativeConversation:
             "prompt": prompt.rstrip(),
         }
         may_have_submitted = False
+        progress = turn_progress.get()
         try:
             admission_waits = 0
             while True:
+                if progress:
+                    progress.start_native(key)
                 may_have_submitted = True
                 try:
                     receipt = await self.command("launch", "--file", "-", spec=spec)
                     break
                 except DomainError as error:
                     if error.code == MISSING:
+                        if progress:
+                            progress.native_stop = "not_submitted"
                         raise MissingLaunchTarget(error.code, error.status) from error
                     if error.code not in NATIVE_ADMISSION_DEFERRED:
                         raise
                     # Go rejects this before writing the launch spec or submitting input.
                     may_have_submitted = False
+                    if progress:
+                        progress.native_stop = "not_submitted"
                     admission_waits += 1
                     if (
                         self.admission_retry_limit is not None
@@ -188,6 +196,8 @@ class NativeConversation:
             missing_execution_checked = False
             while True:
                 self.verify(receipt)
+                if progress:
+                    progress.observe_native(receipt)
                 if (
                     not missing_execution_checked
                     and self.binding["executor"] == "claude"
@@ -234,6 +244,8 @@ class NativeConversation:
                         or result.get("outcomeKnown") is not True
                     ):
                         raise DomainError("SESSION_STOP_UNCONFIRMED", 409)
+                    if progress:
+                        progress.native_stop = "confirmed"
                     if result.get("state") != "succeeded":
                         # The CLI only emits this compaction code for proven route exhaustion.
                         if (
@@ -277,6 +289,8 @@ class NativeConversation:
             # Cancellation of the host await alone does not stop a native provider.
             receipt = await asyncio.shield(self.command("cancel", "--key", key))
             await self.confirm_cancel(key, receipt)
+            if progress:
+                progress.native_stop = "confirmed"
             raise
         finally:
             if prepared is not None:

@@ -1,5 +1,7 @@
 """External channel claims preserve uncertainty, policy and canonical unread state."""
 
+import json
+
 import pytest
 from test_reminders import instant
 
@@ -82,6 +84,47 @@ async def test_system_notice_is_readable_and_delivered_without_a_message(store):
     assert not await outbox.claim("alice")
     assert (await notifications.mark_all_read("alice", reply["eventId"], cid))["unread"] == 0
     assert not (await notifications.page("alice", unread_only=True))["items"]
+
+
+@pytest.mark.parametrize(
+    "notice_code,expected",
+    [
+        ("TURN_WATCHDOG_TIMEOUT", "本轮对话已超时"),
+        ("TASK_QUEUE_STARVATION", "任务长时间等待分配"),
+        ("SCHEDULED_WAKE_BLOCKED", "定时唤醒持续受阻"),
+        ("SCHEDULED_WAKE_FAILED", "SESSION_RECOVERY_ALREADY_CLAIMED"),
+    ],
+)
+async def test_coded_system_notice_preserves_localized_fallback_in_list_and_delivery(
+    store, notice_code, expected
+):
+    conversation, policy, outbox, notifications = await fixture(store)
+    cid = conversation["id"]
+    settings = await policy.get("alice")
+    settings["hidePreview"] = False
+    await policy.replace("alice", settings)
+
+    def publish(db):
+        return notifications.publish_system_in_transaction(
+            db,
+            "alice",
+            cid,
+            source="background_health",
+            dedupe_key="failed-run",
+            priority="attention",
+            notice_code=notice_code,
+            notice_args={"code": "SESSION_RECOVERY_ALREADY_CLAIMED"},
+        )
+
+    event_id = await store.call(publish, write=True)
+    legacy = (await notifications.list("alice"))[0]
+    content = json.loads(legacy["content_json"])
+    assert content["noticeCode"] == notice_code and expected in content["text"]
+    page = (await notifications.page("alice", conversation_id=cid))["items"][0]
+    assert page["notice_code"] == notice_code and page["summary"] == content["text"]
+    claim = await outbox.claim("alice")
+    assert claim["system"] and claim["eventId"] == event_id and not claim["hidePreview"]
+    assert claim["body"] == content["text"]
 
 
 async def test_expired_sender_is_unknown_and_cannot_be_claimed_again_but_accepts_late_receipt(

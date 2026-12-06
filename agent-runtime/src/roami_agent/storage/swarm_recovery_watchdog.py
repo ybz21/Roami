@@ -6,6 +6,7 @@ from roami_agent.storage.database import event, row, rows
 from roami_agent.storage.swarm_coordination import enqueue
 from roami_agent.storage.swarm_state_machine import UNOBSERVED_DELIVERIES, result_recovery_teams
 
+TASK_QUEUE_SLA_MS = 5 * 60 * 1000
 WORK_SLA_MS = 60 * 60 * 1000
 RESULT_SLA_MS = 15 * 60 * 1000
 
@@ -126,3 +127,34 @@ def scan(db):
                 )
             )
     return queued, [alert for alert in alerts if alert]
+
+
+def scan_task_queue(db, stamp, blockers, notify):
+    alerts = []
+    for job in rows(
+        db,
+        "SELECT j.id,j.aggregate_id AS task_id,MIN(j.available_ms,t.updated_ms) AS queued_ms,"
+        "j.lease_owner,j.lease_until_ms,"
+        "t.owner_id,t.origin_conversation_id,t.target_json,t.intent_json,"
+        "a.executor_kind,a.native_branch_id FROM jobs j "
+        "JOIN task_attempts a ON a.id=json_extract(j.payload_json,'$.runId') "
+        "JOIN tasks t ON t.id=j.aggregate_id AND a.task_id=t.id AND a.task_revision=t.revision "
+        "JOIN conversations c ON c.id=t.origin_conversation_id AND c.deleted_ms IS NULL "
+        "WHERE j.kind='task.run' AND j.state='queued' AND j.attempts=0 AND t.state='queued' "
+        "AND a.state='accepted' AND MIN(j.available_ms,t.updated_ms)<=? "
+        "AND NOT EXISTS(SELECT 1 FROM events WHERE event_key='swarm.recovery.overdue:queue:'||j.id) "
+        "ORDER BY queued_ms,j.rowid LIMIT 100",
+        (stamp - TASK_QUEUE_SLA_MS,),
+    ):
+        payload = {
+            "kind": "task_queue_starvation",
+            "jobId": job["id"],
+            "taskId": job["task_id"],
+            "queuedMs": stamp - job["queued_ms"],
+            **blockers(db, job),
+        }
+        cid = job["origin_conversation_id"]
+        _overdue(db, cid, f"queue:{job['id']}", payload, task_id=job["task_id"])
+        notify(db, job)
+        alerts.append(payload)
+    return alerts

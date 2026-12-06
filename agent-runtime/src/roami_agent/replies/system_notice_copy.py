@@ -1,0 +1,17 @@
+"""Default zh-CN copy for notification transports without a client locale."""
+
+from roami_agent.protocol.errors import DomainError
+
+DEFAULT_COPY = {
+    "TURN_WATCHDOG_TIMEOUT": "本轮对话已超时。继续前请查看执行记录。",
+    "TASK_QUEUE_STARVATION": "任务长时间等待分配。请在执行记录中查看阻塞原因。",
+    "SCHEDULED_WAKE_BLOCKED": "定时唤醒持续受阻，已停止重试。请检查团队主会话。",
+    "SCHEDULED_WAKE_FAILED": "团队定时唤醒连续失败两次（{code}）。请检查会话、模型路由和最近一次运行记录。",
+}
+
+
+def default_notice_text(notice_code, arguments):
+    template = DEFAULT_COPY.get(notice_code)
+    if template is None:
+        raise DomainError("INVALID_NOTIFICATION")
+    return template.format(**(arguments or {}))

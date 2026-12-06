@@ -68,6 +68,12 @@ def assert_context_admitted(db, turn, *, allow_coordination_paused=False):
         raise DomainError("TURN_INTERRUPTED", 409)
     from roami_agent.storage.swarm_work_pause import conversation_paused
 
+    if turn.get("lease_epoch") is not None and row(
+        db,
+        "SELECT 1 FROM events WHERE event_key=?",
+        (f"turn.watchdog:{turn['id']}:{turn['lease_epoch']}",),
+    ):
+        raise DomainError("TURN_INTERRUPTED", 409)
     current = row(db, "SELECT conversation_id FROM turns WHERE id=?", (turn["id"],))
     if current and conversation_paused(db, current["conversation_id"]):
         raise DomainError("TURN_INTERRUPTED", 409)

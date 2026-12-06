@@ -379,3 +379,74 @@ func TestProviderRecoveryUsesBoundPreparedContinuation(t *testing.T) {
 		})
 	}
 }
+
+func TestAutomaticRecoveryMovesOnlyProvenPreinputClaimForEquivalentSource(t *testing.T) {
+	s := testService(t)
+	bin := filepath.Join(t.TempDir(), "tmux")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	s.Runtime.TmuxBin = bin
+	binding := SessionBinding{ID: "old", Name: "old", Pane: "%1", ProviderID: fixture.CompletionThread, Directory: t.TempDir(), PID: 17, Processes: map[int]string{17: "fixture"}}
+	workspace := Workspace{Directory: binding.Directory}
+	prepared := Spec{Key: "prepared", Executor: "codex", Model: "fixture", Persistent: true}
+	continuation := Spec{Key: "last", Executor: "codex", SessionID: binding.ID, PreparedFrom: prepared.Key, Persistent: true}
+	prior := Spec{Key: "previous-operator-claim", Executor: "codex", SessionID: binding.ID,
+		ResumeFrom: continuation.Key, ResumeProvider: binding.ProviderID, Persistent: true,
+		Title: "Previous recovery", Model: prepared.Model, Prompt: "Confirm readiness"}
+	request := Spec{Key: "native-restore:new", Executor: "codex", SessionID: binding.ID,
+		ResumeFrom: prepared.Key, ResumeProvider: binding.ProviderID, Persistent: true, RestoreBinding: true,
+		Model: prepared.Model, Title: "Restore team", Prompt: recoveryReadinessPrompt}
+	write := func(path string, value any) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := journal.Write(path, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, source := range []Spec{prepared, continuation} {
+		dir, _ := s.directory(source.Key)
+		write(filepath.Join(dir, "spec.json"), source)
+		write(filepath.Join(dir, "receipt.json"), Receipt{Session: binding.ID, Binding: &binding, Workspace: &workspace})
+		write(filepath.Join(dir, "result.json"), Result{State: "succeeded", InputStopped: boolPointer(true), OutcomeKnown: boolPointer(true)})
+	}
+	state, err := s.lifecycleFile(binding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claim := filepath.Join(filepath.Dir(state), "recovery-claim.json")
+	write(claim, prior)
+	dir, _ := s.directory(prior.Key)
+	write(filepath.Join(dir, "spec.json"), prior)
+	write(filepath.Join(dir, "receipt.json"), Receipt{Session: "failed-to-launch"})
+	result := Result{State: "failed", ExecutionStarted: boolPointer(false),
+		ExitCodeSource: "not_started", InputStopped: boolPointer(true), OutcomeKnown: boolPointer(true)}
+	write(filepath.Join(dir, "result.json"), result)
+
+	advanced, status, err := s.automaticRecoverySpec(request)
+	if err != nil || status != nil || advanced.Key != "native-restore:"+record.Hash(prior.Key) || advanced.ResumeFrom != request.ResumeFrom || advanced.Prompt != request.Prompt {
+		t.Fatalf("proven preinput claim did not advance: %+v %+v %v", advanced, status, err)
+	}
+	if saved, err := s.availableRecoveryClaim(claim, advanced); err != nil || saved == nil || *saved != prior {
+		t.Fatalf("the locked claim check disagreed with selection: %+v %v", saved, err)
+	}
+	result.OutcomeKnown = boolPointer(false)
+	write(filepath.Join(dir, "result.json"), result)
+	if _, _, err := s.automaticRecoverySpec(request); err == nil || err.Error() != "SESSION_RECOVERY_ALREADY_CLAIMED" {
+		t.Fatalf("unknown outcome allowed claim replacement: %v", err)
+	}
+	if _, err := s.availableRecoveryClaim(claim, advanced); err == nil {
+		t.Fatal("the locked claim check accepted an unknown outcome")
+	}
+
+	write(filepath.Join(dir, "result.json"), Result{State: "failed", ExecutionStarted: boolPointer(false),
+		ExitCodeSource: "not_started", InputStopped: boolPointer(true), OutcomeKnown: boolPointer(true)})
+	latest, _ := s.directory(continuation.Key)
+	workspace.Directory = t.TempDir()
+	write(filepath.Join(latest, "receipt.json"), Receipt{Session: binding.ID, Binding: &binding, Workspace: &workspace})
+	if _, _, err := s.automaticRecoverySpec(request); err == nil || err.Error() != "SESSION_RECOVERY_ALREADY_CLAIMED" {
+		t.Fatalf("different workspace allowed claim replacement: %v", err)
+	}
+}

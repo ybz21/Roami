@@ -1,16 +1,21 @@
 """Durable job scheduling with separate Main and Worker capacity."""
 
 import asyncio
+import hashlib
 import json
 import logging
 import sqlite3
 
 from roami_agent.dispatch.native_workspace_queue import native_member_binding
 from roami_agent.dispatch.supervision import failure_delay
-from roami_agent.dispatch.workspace_queue import directory_key, occupied_directories
+from roami_agent.dispatch.turn_watchdog import run_turn as run_supervised_turn
+from roami_agent.dispatch.workspace_queue import directory_key, workspace_reservations
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import identity, now_ms
+from roami_agent.replies.notifications import Notifications
 from roami_agent.storage.database import rows
+from roami_agent.storage.swarm_recovery_watchdog import TASK_QUEUE_SLA_MS, scan_task_queue
+from roami_agent.storage.swarm_work_pause import task_paused
 
 log = logging.getLogger(__name__)
 LEASE_MS = 30_000
@@ -80,6 +85,7 @@ class Scheduler:
         self.failed_job_retries = {}
         self.candidate_position = FIRST_CANDIDATE
         self.renew_after_ms = 0
+        self.queue_check_after_ms = 0
 
     async def recover_leases(self):
         # Database.open holds the exclusive runtime lock for this database.
@@ -132,7 +138,8 @@ class Scheduler:
         running = await self.db.call(
             lambda db: rows(
                 db,
-                "SELECT t.id,t.target_json,t.intent_json,a.executor_kind FROM tasks t "
+                "SELECT t.id,t.origin_conversation_id AS conversation_id,t.target_json,t.intent_json,"
+                "a.executor_kind FROM tasks t "
                 "JOIN task_attempts a ON a.task_id=t.id AND a.task_revision=t.revision "
                 "WHERE t.state IN ('preparing','running','cancelling')",
             )
@@ -147,7 +154,18 @@ class Scheduler:
 
         native_mains = await self.db.call(native_directories)
         external_running = sum(task["executor_kind"] == "cli" for task in running)
-        occupied, preparing = occupied_directories([*running, *native_mains], self.active)
+        reservations = {}
+        for key, blocker in workspace_reservations(
+            [*running, *(dict(turn, kind="turn.run") for turn in native_mains)], self.active
+        ):
+            blockers = reservations.setdefault(key, {})
+            blockers[blocker["kind"], blocker["aggregateId"]] = blocker
+        stamp = now_ms()
+        if stamp >= self.queue_check_after_ms:
+            await self._diagnose_task_queue(stamp, reservations, running)
+            self.queue_check_after_ms = stamp + 30_000
+        occupied = reservations.keys() - {None}
+        preparing = None in reservations
         async for job in self._candidates():
             if getattr(self.settings, "updating", False):
                 return
@@ -195,11 +213,79 @@ class Scheduler:
                 "task": job["aggregate_id"] if job["kind"] in {"task.run", "task.verify"} else None,
                 "kind": job["kind"],
                 "aggregate": job["aggregate_id"],
+                "conversation": job.get("conversation_id"),
                 "memory": memory_job,
                 "directory": directory,
                 "native_main": native_main,
             }
             handle.add_done_callback(lambda _, key=job["id"]: self._finished(key))
+
+    async def _diagnose_task_queue(self, stamp, reservations, running):
+        workers = self.settings.workers
+        active_workers = [
+            {"kind": item["kind"]} for item in self.active.values() if item["group"] == "worker"
+        ]
+        external_jobs = [{"kind": "task.run"} for task in running if task["executor_kind"] == "cli"]
+        branches = {
+            item["branch"]: {"kind": item["kind"]}
+            for item in self.active.values()
+            if item["branch"]
+        }
+
+        def visible_blockers(items, cid):
+            return [
+                {k: v for k, v in item.items() if k != "conversationId"}
+                if item["kind"] == "turn.run" and item["conversationId"] == cid
+                else {"kind": item["kind"]}
+                for item in items
+            ]
+
+        def blockers(db, job):
+            job["native_binding_json"] = native_member_binding(db, job["task_id"])
+            directory = directory_key(job)
+            if task_paused(db, {**job, "id": job["task_id"]}):
+                return {"reason": "task_paused"}
+            if getattr(self.settings, "updating", False):
+                return {"reason": "configuration_update"}
+            if job["lease_until_ms"] and job["lease_until_ms"] > stamp and job["lease_owner"]:
+                return {"reason": "job_lease", "leaseUntilMs": job["lease_until_ms"]}
+            cid = job["origin_conversation_id"]
+            blocked = reservations.get(directory) if directory is not None else None
+            if blocked:
+                return {
+                    "reason": "workspace_occupied",
+                    "directoryDigest": hashlib.sha256("\0".join(directory).encode()).hexdigest(),
+                    "blockers": visible_blockers(blocked.values(), cid),
+                }
+            if reservations.get(None):
+                return {
+                    "reason": "workspace_preparing",
+                    "blockers": visible_blockers(reservations[None].values(), cid),
+                }
+            if len(active_workers) >= workers:
+                return {"reason": "concurrency", "group": "worker", "blockers": active_workers}
+            if job["executor_kind"] == "cli" and len(external_jobs) >= workers:
+                return {"reason": "concurrency", "group": "external", "blockers": external_jobs}
+            if branch := branches.get(job["native_branch_id"]):
+                return {"reason": "branch_occupied", "blockers": [branch]}
+            return {"reason": "awaiting_scheduler_admission"}
+
+        def notify(db, job):
+            Notifications.publish_system_in_transaction(
+                db,
+                job["owner_id"],
+                job["origin_conversation_id"],
+                notice_code="TASK_QUEUE_STARVATION",
+                source="task_queue_watchdog",
+                dedupe_key=job["id"],
+                priority="attention",
+            )
+
+        alerts = await self.db.call(
+            lambda db: scan_task_queue(db, stamp, blockers, notify), write=True
+        )
+        for alert in alerts:
+            log.warning("Task queue admission SLA exceeded: %s", alert)
 
     def _group(self, kind):
         if kind in CONTROL_KINDS or kind in self.control_jobs:
@@ -223,7 +309,8 @@ class Scheduler:
             queued = rows(
                 db,
                 "WITH ready AS (SELECT j.*,j.rowid AS position,t.branch_id,b.id AS native_branch_id,"
-                "a.executor_kind,k.target_json,k.intent_json,"
+                "a.executor_kind,k.target_json,k.intent_json,k.updated_ms AS task_updated_ms,"
+                "COALESCE(t.conversation_id,k.origin_conversation_id) AS conversation_id,"
                 "CASE WHEN j.kind='turn.run' AND t.trigger_kind='user' "
                 "AND COALESCE(json_extract(j.payload_json,'$.deferred'),0)=0 "
                 "THEN 0 ELSE 1 END AS background_turn FROM jobs j "
@@ -233,11 +320,13 @@ class Scheduler:
                 "WHERE j.state='queued' AND j.kind IN (SELECT value FROM json_each(?)) "
                 "AND j.id NOT IN (SELECT value FROM json_each(?)) "
                 "AND j.available_ms<=? AND (j.lease_owner IS NULL OR j.lease_until_ms<=?)), "
-                "ranked AS (SELECT *,CASE kind WHEN 'task.verify' THEN 0 WHEN 'task.close_session' THEN 1 "
+                "ranked AS (SELECT *,CASE WHEN kind='task.run' AND attempts=0 "
+                "AND MIN(available_ms,task_updated_ms)<=? THEN 1 "
+                "ELSE CASE kind WHEN 'task.verify' THEN 0 WHEN 'task.close_session' THEN 1 "
                 "WHEN 'task.yield' THEN 1 WHEN 'swarm.coordinate' THEN 2 WHEN 'swarm.goal.start' THEN 2 "
                 "WHEN 'swarm.goal.wake' THEN 2 WHEN 'swarm.inbox.wakeup' THEN 2 "
                 "WHEN 'turn.run' THEN 2+background_turn WHEN 'task.run' THEN 3 "
-                "WHEN 'context.compact' THEN 4 WHEN 'memory.daily' THEN 5 ELSE 6 END AS priority FROM ready) "
+                "WHEN 'context.compact' THEN 4 WHEN 'memory.daily' THEN 5 ELSE 6 END END AS priority FROM ready) "
                 "SELECT * FROM ranked WHERE (priority,background_turn,position)>(?,?,?) "
                 "ORDER BY priority,background_turn,position LIMIT ?",
                 (
@@ -245,6 +334,7 @@ class Scheduler:
                     json.dumps(list(self.failed_job_retries)),
                     stamp,
                     stamp,
+                    stamp - TASK_QUEUE_SLA_MS,
                     *after,
                     PAGE_SIZE,
                 ),
@@ -416,7 +506,10 @@ class Scheduler:
             await self.db.call(lambda db: advance(db, job["id"]), write=True)
             return
         if job["kind"] == "swarm.goal.wake":
-            from roami_agent.dispatch.scheduled_health import scheduled_admission_failed
+            from roami_agent.dispatch.scheduled_health import (
+                scheduled_admission_blocked,
+                scheduled_admission_failed,
+            )
             from roami_agent.storage.swarm_schedule_trigger import advance
 
             await self.db.call(
@@ -425,6 +518,7 @@ class Scheduler:
                     job["id"],
                     check_trigger=self.check_schedule_trigger,
                     on_failure=scheduled_admission_failed,
+                    on_blocked=scheduled_admission_blocked,
                 ),
                 write=True,
             )
@@ -457,8 +551,16 @@ class Scheduler:
         if job["kind"] == "turn.run":
             turn = await self.mailbox.claim(job)
             if turn:
-                await self.run_turn(
-                    turn, "main", completion=json.loads(job["payload_json"]).get("completion")
+                await run_supervised_turn(
+                    self.db,
+                    turn,
+                    {
+                        **job,
+                        "lease_owner": self.lease_owner,
+                        "lease_epoch": self.leased_jobs[job["id"]],
+                    },
+                    self.run_turn,
+                    completion=json.loads(job["payload_json"]).get("completion"),
                 )
         elif job["kind"] == "task.run":
             await self.dispatch.run(job)
