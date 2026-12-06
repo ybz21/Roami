@@ -222,7 +222,10 @@ it('shows Main chat and collaboration together without the duplicate duty list',
   expect(document.querySelector('.swarm-conversation-pane')?.getAttribute('data-recipient')).toBe('group')
   expect(screen.getByTestId('studio-selection')).toBeTruthy()
   expect(document.querySelector('.swarm-relation-duty')).toBeNull()
-  expect(within(screen.getByRole('navigation', { name: 'swarm.managed.workspace' })).getAllByRole('button')).toHaveLength(2)
+  const workspace = within(screen.getByRole('navigation', { name: 'swarm.managed.workspace' }))
+  expect(workspace.getAllByRole('button').map(button => button.textContent)).toEqual([
+    'swarm.managed.tab.studio', 'swarm.managed.tab.board', 'swarm.pulse.title',
+  ])
   fireEvent.click(screen.getByRole('button', { name: 'scene main' }))
   expect(document.querySelector('.swarm-conversation-pane')?.getAttribute('data-recipient')).toBe('main')
   expect(screen.getByRole('textbox')).toBeTruthy()

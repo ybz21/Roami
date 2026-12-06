@@ -302,6 +302,7 @@ def complete(
     waiting=False,
     degraded=False,
     preflight=None,
+    observe_members=None,
 ):
     job = row(db, "SELECT * FROM jobs WHERE id=?", (job["id"],))
     payload = json.loads(job["payload_json"])
@@ -349,13 +350,18 @@ def complete(
         result["recoveryFence"] = preflight[0]
     if changed and state != goal["state"]:
         result.update(previousState=goal["state"], state=state)
+    detail = {"pulseId": occurrence.pulse_id, **result}
+    if changed and outcome != "skipped":
+        detail["state"] = state
+        if observe_members is not None:
+            detail["members"] = observe_members(stamp)
     db.execute(
         "INSERT INTO swarm_pulse_events(goal_id,pulse_ms,outcome,detail_json) VALUES(?,?,?,?)",
         (
             occurrence.goal_id,
             stamp,
             result["outcome"],
-            encoded({"pulseId": occurrence.pulse_id, **result}),
+            encoded(detail),
         ),
     )
     db.execute(

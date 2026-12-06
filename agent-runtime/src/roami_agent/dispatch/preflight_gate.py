@@ -26,11 +26,11 @@ from roami_agent.storage import swarm_goal_pulse as pulse
 from roami_agent.storage import workspace_reservations as leases
 from roami_agent.storage.database import event, row, rows
 from roami_agent.storage.external_action_reconciliation import (
-    has_unresolved_actions,
     recover_unsettled_actions,
+    unresolved_action_count,
 )
 from roami_agent.storage.swarm_delegations import current_delegation
-from roami_agent.storage.swarm_repository import changed, group
+from roami_agent.storage.swarm_repository import changed, group, team_conversations
 from roami_agent.storage.swarm_work_pause import active_pause
 from roami_agent.storage.task_session_closures import assert_session_open
 from roami_agent.storage.transcript_repository import pending_question
@@ -49,27 +49,12 @@ RETRYABLE = {
 }
 
 
-def _conversations(db, team):
-    return [
-        team["conversation_id"],
-        *(
-            item["conversation_id"]
-            for item in rows(
-                db,
-                "SELECT i.conversation_id FROM swarm_member_instances i JOIN swarm_members m "
-                "ON m.id=i.member_id WHERE m.swarm_id=? AND i.owner_id=? ORDER BY i.member_id",
-                (team["id"], team["owner_id"]),
-            )
-        ),
-    ]
-
-
 def _evidence(db, team, *, reconcile=False):
-    conversations = _conversations(db, team)
+    conversations = team_conversations(db, team)
     scope = encoded(conversations)
     if reconcile:
         recover_unsettled_actions(db, scope)
-    if any(has_unresolved_actions(db, cid) for cid in conversations) or row(
+    if unresolved_action_count(db, team["owner_id"], conversations) or row(
         db,
         "SELECT 1 FROM tool_calls x JOIN turns t ON t.id=x.turn_id "
         "WHERE t.conversation_id IN (SELECT value FROM json_each(?)) "

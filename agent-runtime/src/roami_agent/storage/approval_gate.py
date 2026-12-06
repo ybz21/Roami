@@ -385,14 +385,41 @@ def _gated_version(db, intent):
     return ActionApprovalLedger.version(db, intent["owner_id"], scope["baseVersionId"])
 
 
-def pending_cards(db, owner, sid):
-    return [
+def pending_cards(db, owner, sid, *, diagnostics=False):
+    cards = [
         _view(intent, version, state, _decision(db, intent["id"], version["id"]))
         for intent in _intents(db, sid, include_revoked=True)
         if intent["owner_id"] == owner
         and (version := _gated_version(db, intent))
         and (state := _state(db, intent, version)) in {WAITING, actions.NEEDS_HUMAN}
     ]
+    if diagnostics:
+        stamp = now_ms()
+        for card in cards:
+            due = card["pauseScope"]["requestedMs"] + SLA_MS
+            notice = row(
+                db,
+                "SELECT json_extract(detail_json,'$.noticeCode') AS code,at_ms FROM approval_gate_events "
+                "WHERE intent_id=? AND base_version_id=? AND kind='sla_escalated' "
+                "ORDER BY id DESC LIMIT 1",
+                (card["intentId"], card["baseVersionId"]),
+            )
+            work = row(
+                db,
+                "SELECT title FROM swarm_work_items WHERE id=? AND swarm_id=?",
+                (card["pauseScope"]["workId"], sid),
+            )
+            card.update(
+                summary=work["title"] if work else card["actionKind"],
+                requestedAtMs=card["pauseScope"]["requestedMs"],
+                sla={
+                    "dueAtMs": due,
+                    "overdue": stamp >= due,
+                    "escalatedAtMs": notice["at_ms"] if notice else None,
+                    "noticeCode": notice["code"] if notice else None,
+                },
+            )
+    return cards
 
 
 def waiting(db, sid, delegation):

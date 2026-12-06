@@ -266,6 +266,16 @@ def has_unresolved_actions(db, conversation_id):
     )
 
 
+def unresolved_action_count(db, owner, conversations):
+    return db.execute(
+        "SELECT count(*) FROM tool_call_reconciliations r JOIN turns t ON t.id=r.turn_id "
+        "JOIN conversations c ON c.id=t.conversation_id AND c.owner_id=r.owner_id "
+        "WHERE t.conversation_id IN (SELECT value FROM json_each(?)) "
+        "AND r.owner_id=? AND r.outcome='needs_human'",
+        (encoded(conversations), owner),
+    ).fetchone()[0]
+
+
 def for_approval(db, owner, intent, revision, digest):
     return rows(
         db,

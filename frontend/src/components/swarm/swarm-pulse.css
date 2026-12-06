@@ -1,0 +1,101 @@
+.swarm-pulse-panel {
+  flex:1;
+  min-height:0;
+  min-width:0;
+  overflow:auto;
+  overscroll-behavior:contain;
+  background:var(--bg-base);
+}
+.swarm-pulse-panel section { padding:var(--sp-3) var(--sp-4); border-bottom:1px solid var(--border-subtle); }
+.swarm-pulse-columns {
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,calc(var(--sp-5) * 12)),1fr));
+  align-items:start;
+}
+.swarm-pulse-columns > * { min-width:0; }
+.swarm-pulse-columns > section { border-bottom:0; }
+.swarm-pulse-panel h3 { margin:0 0 var(--sp-2); font-size:var(--fs-lg); }
+.swarm-pulse-panel p { margin:var(--sp-2) 0; }
+.swarm-pulse-panel :is(p,code,dd,strong) { overflow-wrap:anywhere; }
+.swarm-pulse-panel summary { cursor:pointer; color:var(--accent); font-size:var(--fs-sm); }
+.swarm-pulse-panel dd { margin-inline-start:0; }
+.swarm-pulse-panel pre { white-space:pre-wrap; overflow-wrap:anywhere; font-size:var(--fs-meta); }
+.swarm-pulse-panel small,.swarm-pulse-summary small,.swarm-pulse-meta { color:var(--text-dim); font-size:var(--fs-meta); }
+.swarm-pulse-line,.swarm-pulse-actions,.swarm-pulse-counts,.swarm-pulse-meta {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:var(--sp-2);
+}
+.swarm-pulse-meta { column-gap:var(--sp-3); }
+dl.swarm-pulse-meta { display:grid; grid-template-columns:auto minmax(0,1fr); }
+.swarm-pulse-line + .swarm-pulse-line { margin-top:var(--sp-2); }
+.swarm-pulse-line > strong { flex:1; min-width:0; }
+.swarm-pulse-badge {
+  display:inline-flex;
+  align-items:center;
+  gap:var(--sp-2);
+  color:var(--pulse-color);
+  border:1px solid var(--border-subtle);
+  border-radius:var(--r-pill);
+  padding:0 var(--sp-2);
+  font-size:var(--fs-sm);
+  white-space:nowrap;
+}
+.swarm-pulse-badge::before { content:''; width:var(--sp-2); height:var(--sp-2); border-radius:var(--r-pill); background:currentColor; }
+.swarm-pulse-counts { color:var(--text-dim); font-size:var(--fs-meta); }
+.swarm-pulse-members { list-style:none; padding:0; margin:0; }
+.swarm-pulse-members > li { padding:var(--sp-2) 0; }
+.swarm-pulse-members > li + li { border-top:1px solid var(--border-subtle); }
+.swarm-pulse-history { display:flex; flex-wrap:wrap; gap:var(--sp-1); align-items:end; min-height:var(--sp-4); }
+.swarm-pulse-history > span {
+  width:var(--sp-1);
+  height:var(--sp-2);
+  border-radius:var(--r-xs);
+  background:var(--pulse-color,var(--text-dimmer));
+}
+.swarm-pulse-history > [data-state="healthy"] { height:var(--sp-4); }
+.swarm-pulse-history > :is([data-state="degraded"],[data-state="waiting_approval"]) { height:var(--sp-3); }
+.swarm-pulse-card {
+  display:grid;
+  min-width:0;
+  gap:var(--sp-2);
+  padding:var(--sp-3);
+  border:1px solid var(--border-subtle);
+  border-radius:var(--r-card);
+  background:var(--bg-container);
+}
+.swarm-pulse-card + .swarm-pulse-card { margin-top:var(--sp-2); }
+.swarm-pulse-rejection { display:grid; gap:var(--sp-2); }
+.swarm-pulse-rejection textarea {
+  width:100%;
+  resize:vertical;
+  padding:var(--sp-2);
+  background:var(--bg-base);
+  color:var(--text-bright);
+  border:1px solid var(--border);
+  border-radius:var(--r-xs);
+  font:inherit;
+}
+.swarm-pulse-empty,.swarm-pulse-stale { padding:var(--sp-3) var(--sp-4); color:var(--text-dim); }
+.swarm-pulse-panel > .swarm-pulse-stale { margin:0; border-bottom:1px solid var(--border-subtle); }
+.swarm-pulse-warning { color:var(--warn); }
+.swarm-pulse-summary {
+  display:flex;
+  align-items:center;
+  gap:var(--sp-2);
+  flex-shrink:0;
+  min-height:var(--tap);
+  padding:var(--sp-2) var(--sp-4);
+  color:var(--text-bright);
+  background:var(--bg-base);
+  border:0;
+  border-bottom:1px solid var(--border-subtle);
+  font:inherit;
+  cursor:pointer;
+}
+.swarm-pulse-summary > span:first-child { flex:1; text-align:start; }
+:where(html[data-pointer="fine"]) .swarm-pulse-summary:hover { background:var(--list-hover); }
+.swarm-pulse-summary:focus-visible { outline:2px solid var(--accent); outline-offset:calc(-1 * var(--sp-1)); }
+html[data-pointer="coarse"] .swarm-pulse-panel :is(button,summary) { min-height:var(--tap); }
+html[data-pointer="coarse"] .swarm-pulse-panel summary { line-height:var(--tap); }

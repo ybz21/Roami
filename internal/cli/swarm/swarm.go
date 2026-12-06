@@ -75,7 +75,7 @@ func runCommand(ctx context.Context, rt runtime.Runtime, args []string, w io.Wri
 		switchFlags = "archived"
 	case "status", "show", "board":
 		switchFlags = "follow"
-	case "members", "work", "collect", "recover":
+	case "members", "work", "collect", "recover", "pulse":
 	case "chat", "feed":
 		valueFlags = "limit"
 		switchFlags = "follow"
@@ -178,6 +178,9 @@ func runCommand(ctx context.Context, rt runtime.Runtime, args []string, w io.Wri
 	}
 	if command == "member-inspect" {
 		return inspectMember(ctx, client, path, options, w, jsonOutput)
+	}
+	if command == "pulse" {
+		return readPulse(ctx, client, path, w, jsonOutput)
 	}
 	value, raw, err := readSnapshot(ctx, client, path)
 	if err != nil {
