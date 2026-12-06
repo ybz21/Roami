@@ -648,6 +648,7 @@ def project_post_handoffs(db, group, post_id):
         db,
         "SELECT r.*,p.author_kind AS parent_kind,p.author_member_id AS parent_member_id "
         "FROM swarm_post_routes r LEFT JOIN swarm_post_routes p ON p.post_id=r.reply_to_post_id "
+        "JOIN swarm_posts post ON post.id=r.post_id AND post.private_member_id IS NULL "
         "WHERE r.post_id=? AND r.swarm_id=?",
         (post_id, group["id"]),
     )

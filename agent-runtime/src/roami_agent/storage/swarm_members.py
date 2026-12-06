@@ -165,27 +165,28 @@ def visible_source(db, owner, message_id):
     )
 
 
-def round_page(db, owner, member_id, before=None, limit=20):
+def round_page(db, team, member_id, before=None, limit=20, *, include_private_requests=True):
+    from roami_agent.storage.swarm_evidence import evidence
+    from roami_agent.storage.swarm_scopes import task_in_team
+    from roami_agent.storage.swarm_state_machine import receipt_for_run
+
+    owner = team["owner_id"]
     page = rows(
         db,
-        "SELECT * FROM swarm_member_rounds WHERE member_id=? AND (? IS NULL OR id<?) ORDER BY id DESC LIMIT ?",
-        (member_id, before, before, limit + 1),
+        "SELECT r.*, EXISTS(SELECT 1 FROM swarm_posts p "
+        "WHERE p.swarm_id=? AND p.private_member_id=r.member_id AND p.task_id=r.task_id "
+        "AND p.private_task_revision=r.revision-1) AS private_request "
+        "FROM swarm_member_rounds r WHERE member_id=? AND (? IS NULL OR id<?) ORDER BY id DESC LIMIT ?",
+        (team["id"], member_id, before, before, limit + 1),
     )
     more = len(page) > limit
     page = page[:limit]
-    source = row(
-        db,
-        "SELECT g.conversation_id FROM swarm_members m JOIN swarm_groups g ON g.id=m.swarm_id WHERE m.id=?",
-        (member_id,),
-    )
     for entry in page:
         task = row(db, "SELECT * FROM tasks WHERE id=?", (entry["task_id"],))
-        if (
-            not task
-            or task["owner_id"] != owner
-            or task["origin_conversation_id"] != source["conversation_id"]
-        ):
+        if not task_in_team(team, task):
             raise DomainError("SWARM_MEMBER_BINDING_CONFLICT", 409)
+        if entry.pop("private_request") and not include_private_requests:
+            entry["request_text"] = None
         if (
             not visible_source(db, owner, task["origin_message_id"])
             or not entry["legacy"]
@@ -211,21 +212,31 @@ def round_page(db, owner, member_id, before=None, limit=20):
         )
         entry["attemptsTruncated"] = len(attempts) > 20
         entry["attempts"] = attempts[:20]
-        from roami_agent.storage.swarm_evidence import evidence
-
-        artifacts = evidence(db, task, {"id": attempts[0]["runId"]}) if attempts else []
+        artifacts = evidence(db, task, {"id": attempts[0]["runId"]}, limit=51) if attempts else []
         entry["artifacts"] = artifacts[:50]
         entry["artifactsTruncated"] = len(artifacts) > 50
         final = (
             row(
                 db,
-                "SELECT kind FROM events WHERE task_id=? AND json_extract(payload_json,'$.runId')=? "
+                "SELECT kind,payload_json FROM events WHERE task_id=? AND conversation_id=? "
+                "AND json_extract(payload_json,'$.runId')=? "
                 "AND kind IN ('task.succeeded','task.waiting_user','task.failed','task.cancelled','task.interrupted') ORDER BY id DESC LIMIT 1",
-                (entry["task_id"], attempts[0]["runId"]),
+                (entry["task_id"], team["conversation_id"], attempts[0]["runId"]),
             )
             if attempts
             else None
         )
+        if attempts and (receipt := receipt_for_run(db, task["id"], attempts[0]["runId"])):
+            entry["executionReceipt"] = receipt
+        if final:
+            result = json.loads(final["payload_json"])
+            if result.get("taskRevision") == entry["revision"]:
+                verification = (result.get("result") or {}).get("verification")
+                if (
+                    isinstance(verification, dict)
+                    and verification.get("kind") == "declared_deliverables"
+                ):
+                    entry["verification"] = verification
         entry["state"] = (
             "unknown"
             if attempts and attempts[0]["state"] == "unknown"

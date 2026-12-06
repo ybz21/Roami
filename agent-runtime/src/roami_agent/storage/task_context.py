@@ -78,7 +78,11 @@ def model_task_projection(db, owner, tasks):
             task = dict(task)
             if task.get("intent_json"):
                 intent = json.loads(task["intent_json"])
-                if intent.get("target", {}).get("resourceOnly") is True:
+                if intent.pop("hasPrivateSteering", False):
+                    intent["goal"] = intent["initialIntent"]["goal"]
+                    intent.pop("continuation", None)
+                    task["intent_json"] = json.dumps(intent, ensure_ascii=False)
+                elif intent.get("target", {}).get("resourceOnly") is True:
                     continuation = intent.get("continuation", {})
                     if "summary" in continuation:
                         continuation.pop("summary")

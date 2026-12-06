@@ -40,6 +40,27 @@ def require_scope(value):
         raise DomainError("SWARM_PROJECT_SCOPE_REQUIRED", 409)
 
 
+def task_in_team(team, task):
+    if (
+        not task
+        or task["owner_id"] != team["owner_id"]
+        or task["origin_conversation_id"] != team["conversation_id"]
+    ):
+        return False
+    if team["scope_kind"] != "project":
+        return True
+    actual = json.loads(task["target_json"] or "{}")
+    intended = json.loads(task["intent_json"]).get("target") or {}
+    return all(
+        project is None or project == team["scope_id"]
+        for project in (
+            actual.get("projectId"),
+            (actual.get("workspace") or {}).get("projectId"),
+            intended.get("projectId"),
+        )
+    )
+
+
 def receipt_swarm(value):
     try:
         receipt = json.loads(value)

@@ -398,7 +398,9 @@ class SwarmPlans:
                 write=True,
             )
 
-    async def member(self, owner, sid, member_id, *, before=None, limit=20):
+    async def member(
+        self, owner, sid, member_id, *, before=None, limit=20, include_private_requests=True
+    ):
         if (
             type(limit) is not int
             or not 1 <= limit <= 50
@@ -408,7 +410,7 @@ class SwarmPlans:
             raise DomainError("INVALID_SWARM_MEMBER_PAGE")
 
         def read(db):
-            group(db, owner, sid)
+            team = group(db, owner, sid)
             reconcile_rounds(db, member_id=member_id, swarm_id=sid)
             info = snapshot(db, owner, sid, work_pause_view=work_pause_view)
             member = next(
@@ -426,9 +428,26 @@ class SwarmPlans:
             ]
             from roami_agent.storage.swarm_members import round_page
 
-            return {"member": member, "rounds": round_page(db, owner, member_id, before, limit)}
+            return {
+                "member": member,
+                "rounds": round_page(
+                    db,
+                    team,
+                    member_id,
+                    before,
+                    limit,
+                    include_private_requests=include_private_requests,
+                ),
+            }
 
         return await self.db.call(read, write=True)
+
+    async def member_messages(self, owner, sid, member_id, *, before=None, limit=50):
+        from roami_agent.storage.swarm_member_messages import message_page
+
+        return await self.db.call(
+            lambda db: message_page(db, owner, sid, member_id, before=before, limit=limit)
+        )
 
     async def memory_read(self, owner, sid, *, offset=None, limit=8000, expected_sha256=None):
         from roami_agent.storage.swarm_memory import read_memory
@@ -799,6 +818,15 @@ class SwarmPlans:
         text = spec.get("text", "").strip()
         if not text or len(text) > 8000:
             raise DomainError("INVALID_SWARM_MESSAGE")
+        private = spec.get("audience") == "member"
+        if "audience" in spec and (
+            not private
+            or binding is not None
+            or not spec.get("workId")
+            or not spec.get("recipientMemberId")
+            or spec.get("replyTo") is not None
+        ):
+            raise DomainError("INVALID_SWARM_MESSAGE")
         if type(spec.get("yieldToMain", False)) is not bool:
             raise DomainError("INVALID_SWARM_MESSAGE")
         if spec.get("yieldToMain") and (
@@ -857,6 +885,10 @@ class SwarmPlans:
                 if not target or not target["task_id"]:
                     raise DomainError("SWARM_MEMBER_TASK_REQUIRED", 409)
                 task_id = target["task_id"]
+                if private:
+                    from roami_agent.storage.swarm_member_messages import require_recipient
+
+                    require_recipient(db, value, spec, task_id)
                 assert_member_active(db, task_id)
                 revision = spec.get("taskRevision")
                 if type(revision) is not int or revision < 1:
@@ -876,14 +908,15 @@ class SwarmPlans:
                 "swarm.message:" + hashlib.sha256(encoded([sid, command_key]).encode()).hexdigest()
             )
             result, created = record_post(db, value, spec, author, task_id, binding, delivery_key)
-            project_post(value, result["id"])
+            if not private:
+                project_post(value, result["id"])
             if spec.get("yieldToMain"):
                 from roami_agent.storage.swarm_member_yield import request
 
                 result.update(
                     request(db, value, binding, spec, result["id"], command_key=command_key)
                 )
-            if created:
+            if created and not private:
                 changed(db, value, "swarm.message")
             return result
 
@@ -895,7 +928,7 @@ class SwarmPlans:
             apply,
             swarm_id=sid,
         )
-        if not applied:
+        if not applied and not private:
             project_post(group(db, owner, sid), result["id"])
         return result
 
@@ -1252,7 +1285,12 @@ class SwarmPlans:
             info = await self.db.call(
                 lambda db: snapshot(db, owner, sid, work_pause_view=work_pause_view)
             )
-            spec = recipient(spec, info)
+            private = spec.get("audience") == "member"
+            if private:
+                if not spec.get("workId") or not spec.get("recipientMemberId"):
+                    raise DomainError("INVALID_SWARM_MESSAGE")
+            else:
+                spec = recipient(spec, info)
             work_id = spec.get("workId")
             item = next((item for item in info["work"] if item["id"] == work_id), None)
             key = (
@@ -1270,7 +1308,7 @@ class SwarmPlans:
                 )
                 if stored["delivery_json"]:
                     return json.loads(stored["delivery_json"])
-                if work_id and stored["task_id"] != item["task_id"]:
+                if work_id and (not item or stored["task_id"] != item["task_id"]):
                     raise DomainError("TASK_REVISION_CHANGED", 409)
                 result = write(db, stored["delivery_key"] or "swarm.message:" + spec["commandKey"])
                 if not work_id:
@@ -1279,11 +1317,15 @@ class SwarmPlans:
                     "UPDATE swarm_posts SET delivery_json=?,turn_id=? WHERE id=?",
                     (encoded(result), result.get("turnId"), post_id),
                 )
-                changed(db, group(db, owner, sid), "swarm.message_delivered")
+                if not private:
+                    changed(db, group(db, owner, sid), "swarm.message_delivered")
                 return result
 
             if work_id:
                 if not item or not item["task_id"]:
+                    if private:
+                        # The original receipt can outlive a reassigned work item.
+                        return await self.db.call(lambda db: commit_message(db, None), write=True)
                     raise DomainError("SWARM_MEMBER_TASK_REQUIRED", 409)
                 if type(spec.get("taskRevision")) is not int or spec["taskRevision"] < 1:
                     raise DomainError("TASK_REVISION_REQUIRED", 409)
@@ -1294,6 +1336,7 @@ class SwarmPlans:
                     spec["taskRevision"],
                     key,
                     commit_message=commit_message,
+                    private_member_id=spec["recipientMemberId"] if private else None,
                 )
             elif self.chat:
                 if is_slash_command(spec["text"]):

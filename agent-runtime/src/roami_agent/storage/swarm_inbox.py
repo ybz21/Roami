@@ -78,7 +78,14 @@ def record_post(db, group, spec, author, task_id, binding, delivery_key):
             ["main", group["conversation_id"]] if binding else ["human", group["owner_id"]]
         )
     digest = hashlib.sha256(
-        encoded([spec["text"].strip(), kind, reply_to, recipient]).encode()
+        encoded(
+            [spec["text"].strip(), kind, reply_to, recipient]
+            + (
+                [spec["audience"], task_id, spec["workId"], spec["taskRevision"]]
+                if spec.get("audience")
+                else []
+            )
+        ).encode()
     ).hexdigest()
     if key is not None:
         previous = row(
@@ -109,7 +116,7 @@ def record_post(db, group, spec, author, task_id, binding, delivery_key):
         parent = row(
             db,
             "SELECT p.id,r.author_member_id,r.author_kind FROM swarm_posts p LEFT JOIN swarm_post_routes r ON r.post_id=p.id "
-            "WHERE p.id=? AND p.swarm_id=?",
+            "WHERE p.id=? AND p.swarm_id=? AND p.private_member_id IS NULL",
             (reply_to, group["id"]),
         )
         if not parent:
@@ -125,8 +132,19 @@ def record_post(db, group, spec, author, task_id, binding, delivery_key):
         if target["retired_ms"] is not None:
             raise DomainError("SWARM_MEMBER_RETIRED", 409)
     post_id = db.execute(
-        "INSERT INTO swarm_posts(swarm_id,author,text,task_id,created_ms,delivery_key) VALUES(?,?,?,?,?,?)",
-        (group["id"], author, spec["text"].strip(), task_id, now_ms(), delivery_key),
+        "INSERT INTO swarm_posts(swarm_id,author,text,task_id,created_ms,delivery_key,"
+        "private_member_id,private_work_id,private_task_revision) VALUES(?,?,?,?,?,?,?,?,?)",
+        (
+            group["id"],
+            author,
+            spec["text"].strip(),
+            task_id,
+            now_ms(),
+            delivery_key,
+            recipient if spec.get("audience") else None,
+            spec["workId"] if spec.get("audience") else None,
+            spec["taskRevision"] if spec.get("audience") else None,
+        ),
     ).lastrowid
     db.execute(
         "INSERT INTO swarm_post_routes(post_id,swarm_id,author_key,author_kind,author_member_id,kind,message_key,"

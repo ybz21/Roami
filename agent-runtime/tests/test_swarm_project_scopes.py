@@ -208,6 +208,44 @@ async def test_same_message_key_in_two_projects_delivers_to_each_original_main(s
     assert sent[0] != sent[1]
 
 
+async def test_private_reply_uses_the_bound_project_and_stable_member(scoped_swarms):
+    from test_swarm_collaboration import advance, item, plan
+
+    swarms = scoped_swarms
+    first = await create_project(swarms, "project-a")
+    second = await create_project(swarms, "project-b")
+    await plan(swarms, first, [item("Reviewer", executor="native")])
+    await advance(swarms, first)
+    member = (await swarms.snapshot("alice", first["id"]))["members"][0]
+    request = {
+        "audience": "member",
+        "recipientMemberId": member["id"],
+        "workId": member["workId"],
+        "taskRevision": 1,
+        "commandKey": "private",
+        "text": "Review the current project",
+    }
+    with pytest.raises(DomainError, match="SWARM_MEMBER_TASK_REQUIRED"):
+        await swarms.send("alice", second["id"], request)
+    with pytest.raises(DomainError, match="SWARM_MEMBER_NOT_FOUND"):
+        await swarms.member_messages("alice", second["id"], member["id"])
+    await swarms.send("alice", first["id"], request)
+    assert (await swarms.member_messages("alice", first["id"], member["id"]))["items"][0][
+        "taskId"
+    ] == member["taskId"]
+    await swarms.db.call(
+        lambda db: db.execute(
+            "UPDATE tasks SET target_json=? WHERE id=?",
+            (json.dumps({"kind": "project", "projectId": "project-b"}), member["taskId"]),
+        ),
+        write=True,
+    )
+    with pytest.raises(DomainError, match="SWARM_MESSAGE_SCOPE_CONFLICT"):
+        await swarms.member_messages("alice", first["id"], member["id"])
+    with pytest.raises(DomainError, match="SWARM_MEMBER_BINDING_CONFLICT"):
+        await swarms.member("alice", first["id"], member["id"])
+
+
 @pytest.mark.parametrize("foreign", ["home", "project-b"])
 async def test_project_team_cannot_bind_home_or_another_project_main(scoped_swarms, foreign):
     swarms = scoped_swarms

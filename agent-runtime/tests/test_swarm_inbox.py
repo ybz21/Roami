@@ -512,6 +512,9 @@ async def test_socket_post_control_and_yield_require_current_identity(
         token = credential.json()["data"]["credential"]
         member.headers[MEMBER_CREDENTIAL_HEADER] = token
         assert (await member.post(endpoint + "/messages", json=human)).status_code == 403
+        roster = await swarms.snapshot("alice", endpoint.rsplit("/", 1)[-1])
+        member_id = roster["members"][0]["id"]
+        assert (await member.get(endpoint + f"/members/{member_id}/messages")).status_code == 403
         assert (await member.post(endpoint + "/control", json=control)).status_code == 403
         assert (
             await member.post(

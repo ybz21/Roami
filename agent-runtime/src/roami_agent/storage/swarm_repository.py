@@ -254,7 +254,9 @@ def post_rows(db, conversation_id, swarm_id, *, before=None, limit=100):
         "LEFT JOIN turns t ON t.id=p.turn_id AND t.conversation_id=? "
         "AND p.author='human' AND p.task_id IS NULL "
         "AND json_extract(CASE WHEN json_valid(p.delivery_json) THEN p.delivery_json ELSE '{}' END,'$.kind')='message' "
-        "WHERE p.swarm_id=? " + before_clause + " ORDER BY p.id DESC LIMIT ?",
+        "WHERE p.swarm_id=? AND p.private_member_id IS NULL "
+        + before_clause
+        + " ORDER BY p.id DESC LIMIT ?",
         params,
     )[::-1]
     deliveries = {}
@@ -262,7 +264,7 @@ def post_rows(db, conversation_id, swarm_id, *, before=None, limit=100):
         db,
         "SELECT i.post_id AS postId,i.main_conversation_id AS mainConversationId,i.member_id AS memberId,"
         "i.read_ms AS readMs,i.handled_post_id AS replyPostId FROM swarm_inbox i "
-        "WHERE i.post_id IN (SELECT id FROM swarm_posts WHERE swarm_id=? "
+        "WHERE i.post_id IN (SELECT id FROM swarm_posts WHERE swarm_id=? AND private_member_id IS NULL "
         + ("AND id < ?" if before is not None else "")
         + " ORDER BY id DESC LIMIT ?)",
         [swarm_id] + ([before] if before is not None else []) + [limit],
@@ -393,7 +395,7 @@ def snapshot(db, owner, swarm_id, *, work_pause_view):
     posts = post_rows(db, value["conversation_id"], swarm_id, limit=100)
     main_messages = rows(
         db,
-        "SELECT id,role,substr(json_extract(native_content(content_json),'$.text'),1,16000) AS text,created_ms AS createdMs FROM messages WHERE turn_id IN (SELECT turn_id FROM swarm_posts WHERE swarm_id=? AND turn_id IS NOT NULL UNION SELECT j.aggregate_id FROM jobs j WHERE j.kind='turn.run' AND json_extract(j.payload_json,'$.completion.taskId') IN (SELECT task_id FROM swarm_work_items WHERE swarm_id=?)) AND role='assistant' AND deleted_ms IS NULL ORDER BY created_ms DESC LIMIT 50",
+        "SELECT id,role,substr(json_extract(native_content(content_json),'$.text'),1,16000) AS text,created_ms AS createdMs FROM messages WHERE turn_id IN (SELECT turn_id FROM swarm_posts WHERE swarm_id=? AND turn_id IS NOT NULL AND private_member_id IS NULL UNION SELECT j.aggregate_id FROM jobs j WHERE j.kind='turn.run' AND json_extract(j.payload_json,'$.completion.taskId') IN (SELECT task_id FROM swarm_work_items WHERE swarm_id=?)) AND role='assistant' AND deleted_ms IS NULL ORDER BY created_ms DESC LIMIT 50",
         (swarm_id, swarm_id),
     )[::-1]
     main_turn = row(
