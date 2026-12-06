@@ -1,6 +1,7 @@
 """Authenticated-host proxy endpoints for managed collaboration."""
 
 import asyncio
+import logging
 from typing import Annotated, Literal
 
 from fastapi import Depends, Header, Query, Request
@@ -8,6 +9,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import Field, StrictBool
 
 from roami_agent.protocol.errors import DomainError
+from roami_agent.protocol.executor_kind import EXECUTOR_PATTERN
 from roami_agent.protocol.http import Payload
 from roami_agent.protocol.swarm_memory import MEMORY_LIMIT_BYTES
 from roami_agent.replies.approval_notices import notify_rejection
@@ -18,8 +20,7 @@ from roami_agent.storage import approval_gate, swarm_goal_pulse
 from roami_agent.storage.swarm_repository import group
 
 Owner = Annotated[str, Header(alias="X-Roami-Owner", min_length=1, max_length=200)]
-
-from roami_agent.protocol.executor_kind import EXECUTOR_PATTERN
+log = logging.getLogger(__name__)
 
 
 class GoalWake(Payload):
@@ -287,13 +288,19 @@ def mount_swarm_routes(app, runtime, *, socket_auth=None):
             )
             if result:
                 notify_rejection(db, team, result)
-                swarm_goal_pulse.refresh_approval_state(db, team)
             return result, conflict
 
         decision, conflict = await runtime.db.call(write, write=True)
         if conflict:
             raise DomainError(conflict, 409)
         runtime.wakeup.set()
+        try:
+            await runtime.db.call(
+                lambda db: swarm_goal_pulse.refresh_approval_state(db, group(db, owner, sid)),
+                write=True,
+            )
+        except Exception:
+            log.exception("Could not refresh the goal after recording approval %s", decision["id"])
         return {
             "data": {
                 key: decision[column]

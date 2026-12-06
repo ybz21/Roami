@@ -103,6 +103,14 @@ def _current_work(db, intent, version):
     )
 
 
+def _resume_target_current(db, intent, version):
+    latest = ActionApprovalLedger.latest(db, intent["id"])
+    if not latest or latest["id"] != version["id"]:
+        return False
+    work = _current_work(db, intent, version)
+    return bool(work and work["id"] == json.loads(intent["pause_scope_json"])["workId"])
+
+
 def request(db, owner, sid, version):
     intent = _owned(db, owner, sid, version["item_id"])
     work = _current_work(db, intent, version)
@@ -178,10 +186,16 @@ def decide(
         )
         saved = json.loads(cold["record_json"]) if cold else None
     intent = _owned(db, owner, sid, intent_id)
-    if saved and (saved["actor_owner"], saved["intent_id"], saved["base_version_id"]) == (
+    if saved and (
+        saved["actor_owner"],
+        saved["intent_id"],
+        saved["base_version_id"],
+        saved["decision"],
+    ) == (
         owner,
         intent_id,
         base_version_id,
+        decision,
     ):
         return saved, None
     latest = ActionApprovalLedger.latest(db, intent_id)
@@ -259,11 +273,38 @@ def _evidence(db, intent, version):
     )
 
 
-def _native_run_recorded(db, intent):
-    return intent["resume_run_id"] and row(
-        db,
-        "SELECT 1 FROM task_attempts WHERE id=?",
-        (intent["resume_run_id"],),
+def _native_run_recorded(db, intent, *, include_turn):
+    run_id = intent["resume_run_id"]
+    if not run_id:
+        return False
+    return (
+        row(
+            db,
+            "SELECT 1 FROM turns u JOIN swarm_groups g ON g.conversation_id=u.conversation_id "
+            "WHERE ? AND u.id=? AND g.id=? AND (u.lease_epoch>0 OR u.state IN ('running','completed') "
+            "OR EXISTS(SELECT 1 FROM events e WHERE e.turn_id=u.id AND e.conversation_id=u.conversation_id "
+            "AND e.kind='turn.native_delivery')) "
+            "UNION ALL SELECT 1 FROM task_attempts a JOIN tasks t ON t.id=a.task_id "
+            "JOIN swarm_groups g ON g.conversation_id=t.origin_conversation_id "
+            "WHERE a.id=? AND g.id=? AND t.owner_id=? "
+            "UNION ALL SELECT 1 FROM events e JOIN task_attempts a ON a.id=json_extract(e.payload_json,'$.runId') "
+            "AND a.task_id=e.task_id JOIN tasks t ON t.id=a.task_id "
+            "JOIN swarm_groups g ON g.conversation_id=t.origin_conversation_id "
+            "WHERE e.turn_id=? AND json_extract(e.payload_json,'$.nativeTurnId')=e.turn_id "
+            "AND e.kind IN ('task.started','task.preparing') AND g.id=? AND t.owner_id=? LIMIT 1",
+            (
+                include_turn,
+                run_id,
+                intent["swarm_id"],
+                run_id,
+                intent["swarm_id"],
+                intent["owner_id"],
+                run_id,
+                intent["swarm_id"],
+                intent["owner_id"],
+            ),
+        )
+        is not None
     )
 
 
@@ -290,7 +331,8 @@ def _state(db, intent, version, decision=None):
         if (
             outcomes == {actions.NOT_SUBMITTED}
             and not _handoff(db, intent)
-            and not _native_run_recorded(db, intent)
+            and not _native_run_recorded(db, intent, include_turn=True)
+            and _resume_target_current(db, intent, version)
         ):
             return "prepared"
         return actions.NEEDS_HUMAN
@@ -309,27 +351,32 @@ def _state(db, intent, version, decision=None):
     if (
         not outcomes.difference({actions.NOT_SUBMITTED})
         and not _handoff(db, intent)
-        and not _native_run_recorded(db, intent)
+        # The continuation must enter Main before it can consume a prepared claim.
+        and not _native_run_recorded(db, intent, include_turn=False)
+        and _resume_target_current(db, intent, version)
     ):
         return "prepared"
     return actions.NEEDS_HUMAN
 
 
-def _intents(db, sid=None, delegation=None, work=None):
+def _intents(db, sid=None, delegation=None, work=None, *, include_revoked=False):
     return rows(
         db,
         "SELECT i.* FROM action_intents i JOIN swarm_groups g ON g.id=i.swarm_id AND g.archived=0 "
-        "JOIN swarm_goal_delegations d ON d.id=i.delegation_id AND d.revoked_ms IS NULL "
+        "JOIN swarm_goal_delegations d ON d.id=i.delegation_id "
         "JOIN conversations c ON c.id=g.conversation_id AND c.deleted_ms IS NULL "
         "WHERE i.pause_scope_json IS NOT NULL AND (? IS NULL OR i.swarm_id=?) "
         "AND (? IS NULL OR i.delegation_id=?) "
         "AND (? IS NULL OR json_extract(i.pause_scope_json,'$.workId')=?) "
+        "AND (d.revoked_ms IS NULL OR (? AND EXISTS(SELECT 1 FROM approval_gate_decisions a "
+        "WHERE a.intent_id=i.id AND a.base_version_id=json_extract(i.pause_scope_json,'$.baseVersionId') "
+        "AND a.decision='approved'))) "
         "AND NOT EXISTS(SELECT 1 FROM approval_gate_decisions a WHERE a.intent_id=i.id "
         "AND a.base_version_id=json_extract(i.pause_scope_json,'$.baseVersionId') AND a.decision='rejected') "
         "AND NOT EXISTS(SELECT 1 FROM approval_gate_claims a WHERE a.intent_id=i.id "
         "AND a.base_version_id=json_extract(i.pause_scope_json,'$.baseVersionId') AND a.claim_state='settled') "
         "ORDER BY i.created_ms,i.id",
-        (sid, sid, delegation, delegation, work, work),
+        (sid, sid, delegation, delegation, work, work, include_revoked),
     )
 
 
@@ -341,7 +388,7 @@ def _gated_version(db, intent):
 def pending_cards(db, owner, sid):
     return [
         _view(intent, version, state, _decision(db, intent["id"], version["id"]))
-        for intent in _intents(db, sid)
+        for intent in _intents(db, sid, include_revoked=True)
         if intent["owner_id"] == owner
         and (version := _gated_version(db, intent))
         and (state := _state(db, intent, version)) in {WAITING, actions.NEEDS_HUMAN}
@@ -382,16 +429,7 @@ def task_paused(db, task_id):
 def resumable(db, owner, sid, intent_id, version_id):
     intent = _owned(db, owner, sid, intent_id)
     version = _gated_version(db, intent) if intent["pause_scope_json"] else None
-    latest = ActionApprovalLedger.latest(db, intent_id)
-    work = _current_work(db, intent, version) if version else None
-    if (
-        not version
-        or version_id != version["id"]
-        or latest["id"] != version_id
-        or not work
-        or work["id"] != json.loads(intent["pause_scope_json"])["workId"]
-        or _state(db, intent, version) != "prepared"
-    ):
+    if not version or version_id != version["id"] or _state(db, intent, version) != "prepared":
         return None
     return intent, version
 
@@ -508,7 +546,7 @@ def scan(db, stamp, notify):
     ):
         reconcile_submission(db, claim["submission_evidence_key"])
     ready, escalated = [], set()
-    for intent in _intents(db):
+    for intent in _intents(db, include_revoked=True):
         version = _gated_version(db, intent)
         if not version:
             continue

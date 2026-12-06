@@ -9,7 +9,7 @@ from swarm_socket_fixtures import peer_transport
 from test_preflight_gate import ROUTE_OK
 from test_swarm_action_approval import chain as chain_fixture
 from test_swarm_action_approval import model_response
-from test_swarm_coordination import claim
+from test_swarm_coordination import claim, queue
 from test_swarm_coordination import coordination as coordination_fixture
 from test_swarm_delegations import delegated_team as delegated_team_fixture
 from test_swarm_delegations import finish
@@ -23,7 +23,7 @@ from roami_agent.server.http import create_app
 from roami_agent.server.swarm_socket_auth import SwarmSocketAuth
 from roami_agent.storage import approval_gate, workspace_reservations
 from roami_agent.storage.action_approval import ActionApprovalLedger
-from roami_agent.storage.database import Database, row, rows
+from roami_agent.storage.database import Database, event, row, rows
 from roami_agent.storage.runtime_retention import (
     RETENTION_MS,
     archived_record,
@@ -282,6 +282,45 @@ async def test_approval_gate_first_dispatch_and_pre_submission_crash(gate, monke
     assert len(gate.effects) == 1
 
 
+@pytest.mark.parametrize("first", ["approved", "rejected"])
+async def test_approval_gate_idempotency_key_rejects_opposite_decision(gate, first):
+    original = await decide(gate, decision=first)
+    assert original.status_code == 200
+    assert (await decide(gate, decision=first)).json() == original.json()
+    opposite = "rejected" if first == "approved" else "approved"
+    conflict = await decide(gate, decision=opposite)
+    assert conflict.status_code == 409
+    assert conflict.json()["error"]["code"] == "APPROVAL_GATE_IDEMPOTENCY_CONFLICT"
+    assert await read(gate, "SELECT decision FROM approval_gate_decisions") == [{"decision": first}]
+    assert await read(
+        gate,
+        "SELECT json_extract(detail_json,'$.code') AS code FROM approval_gate_events "
+        "WHERE kind='superseded'",
+    ) == [{"code": "APPROVAL_GATE_IDEMPOTENCY_CONFLICT"}]
+
+
+async def test_approval_gate_decision_commits_when_goal_source_is_forgotten(gate, caplog):
+    await write(
+        gate,
+        lambda db: db.execute(
+            "UPDATE messages SET deleted_ms=? WHERE id=(SELECT source_message_id "
+            "FROM swarm_goal_delegations WHERE id=?)",
+            (now_ms(), gate.card["pauseScope"]["delegationId"]),
+        ),
+    )
+    response = await decide(gate)
+    assert response.status_code == 200
+    decision_id = response.json()["data"]["decisionId"]
+    assert await read(gate, "SELECT id,decision FROM approval_gate_decisions") == [
+        {"id": decision_id, "decision": "approved"}
+    ]
+    assert await read(gate, "SELECT claim_state FROM approval_gate_claims") == [
+        {"claim_state": "prepared"}
+    ]
+    assert f"Could not refresh the goal after recording approval {decision_id}" in caplog.text
+    assert "SWARM_DELEGATION_SOURCE_FORGOTTEN" in caplog.text
+
+
 async def test_approval_gate_cannot_submit_without_workspace_fence(gate):
     await decide(gate)
     turn_id = await resume(gate)
@@ -334,10 +373,28 @@ async def test_approval_gate_submission_uncertainty_never_replays(gate, monkeypa
     assert len(gate.effects) == 1
 
 
-@pytest.mark.parametrize("evidence", [None, "unbound", "bound", "handoff", "native"])
+@pytest.mark.parametrize(
+    "evidence", [None, "unbound", "bound", "handoff", "native-attempt", "native-turn"]
+)
 async def test_approval_gate_no_claim_requires_positive_bound_evidence(gate, evidence):
-    await decide(gate)
+    assert (await decide(gate)).status_code == 200
     intent, version = gate.card["intentId"], gate.payload["baseVersionId"]
+    native_turn = None
+    if evidence == "native-turn":
+        native_turn = await resume(gate)
+        assert native_turn
+        turn = await claim(gate.runtime, {"turnId": native_turn})
+        await write(
+            gate,
+            lambda db: event(
+                db,
+                turn["conversation_id"],
+                "turn.native_delivery",
+                {"state": "closed", "leaseEpoch": turn["lease_epoch"]},
+                turn_id=native_turn,
+            ),
+        )
+        await finish(gate.runtime, turn)
 
     def fault(db):
         db.execute("DELETE FROM approval_gate_claims")
@@ -350,12 +407,12 @@ async def test_approval_gate_no_claim_requires_positive_bound_evidence(gate, evi
                 lambda: {"handoffId": "interrupted-handoff", "versionId": version},
                 swarm_id=gate.team["id"],
             )
-        elif evidence == "native":
+        elif evidence == "native-attempt":
             db.execute(
                 "UPDATE action_intents SET resume_run_id=? WHERE id=?",
                 (gate.freeze["authorRunId"], intent),
             )
-        elif evidence:
+        if evidence:
             db.execute(
                 "INSERT INTO tool_call_reconciliations(id,tool_call_id,turn_id,lease_epoch,owner_id,"
                 "native_launch_key,prompt_id,intent_id,task_revision,manifest_sha256,outcome,evidence_key,decided_ms) "
@@ -365,12 +422,12 @@ async def test_approval_gate_no_claim_requires_positive_bound_evidence(gate, evi
                     gate.original_turn["id"],
                     intent,
                     gate.payload["taskRevision"],
-                    gate.payload["manifestSha256"] if evidence == "bound" else "f" * 64,
+                    "f" * 64 if evidence == "unbound" else gate.payload["manifestSha256"],
                 ),
             )
 
     await write(gate, fault)
-    turn_id = await resume(gate)
+    turn_id = await resume(gate, stamp=now_ms() + RETRY_MS + 1)
     if evidence == "bound":
         assert turn_id
         assert await read(gate, "SELECT claim_state FROM approval_gate_claims") == [
@@ -379,9 +436,137 @@ async def test_approval_gate_no_claim_requires_positive_bound_evidence(gate, evi
     else:
         assert turn_id is None
         assert (await status(gate))[0]["state"] == "needs_human"
+        if native_turn:
+            assert await read(
+                gate, "SELECT resume_run_id FROM action_intents WHERE id=?", (intent,)
+            ) == [{"resume_run_id": native_turn}]
     assert not await read(
         gate, "SELECT receipt_id FROM approval_gate_events WHERE receipt_id IS NOT NULL"
     )
+
+
+@pytest.mark.parametrize(
+    "change", ["retired", "revoked-and-retired", "work-replaced", "new-version"]
+)
+async def test_approval_gate_invalid_resume_target_escalates_once_without_requeue(gate, change):
+    assert (await decide(gate)).status_code == 200
+    stamp = now_ms()
+    assert await write(gate, lambda db: queue_ready(db, stamp)) == 1
+    original = (await read(gate, "SELECT id FROM jobs WHERE kind=?", (KIND,)))[0]["id"]
+
+    def invalidate(db):
+        if change in {"retired", "revoked-and-retired"}:
+            if change == "revoked-and-retired":
+                db.execute(
+                    "UPDATE swarm_goal_delegations SET revoked_ms=?,"
+                    "revoked_by_message_id=source_message_id WHERE id=?",
+                    (stamp, gate.card["pauseScope"]["delegationId"]),
+                )
+            db.execute(
+                "UPDATE swarm_members SET retired_ms=? WHERE id=?", (stamp, gate.card["memberId"])
+            )
+        elif change == "work-replaced":
+            db.execute(
+                "UPDATE swarm_members SET current_work_id=NULL WHERE id=?", (gate.card["memberId"],)
+            )
+
+    if change == "new-version":
+        turn = await claim(
+            gate.runtime,
+            await queue(
+                gate.runtime, gate.team, initial_goal_id=gate.card["pauseScope"]["delegationId"]
+            ),
+        )
+        changed = await gate.approval(
+            "version",
+            current_turn=turn,
+            **{**gate.freeze, "manifest": {**gate.card["manifest"], "description": "New version"}},
+        )
+        assert changed.get("versionId") and changed["versionId"] != gate.payload["baseVersionId"]
+        await finish(gate.runtime, turn)
+    else:
+        await write(gate, invalidate)
+    assert (await status(gate))[0]["state"] == "needs_human"
+    assert await resume(gate, stamp=stamp + RETRY_MS + 1) is None
+    for retry in range(2, 5):
+        due = stamp + retry * RETRY_MS
+        assert await write(gate, lambda db, due=due: queue_ready(db, due)) == 0
+    assert await read(gate, "SELECT id,state FROM jobs WHERE kind=?", (KIND,)) == [
+        {"id": original, "state": "done"}
+    ]
+    assert await read(
+        gate,
+        "SELECT json_extract(detail_json,'$.noticeCode') AS code "
+        "FROM approval_gate_events WHERE kind='sla_escalated'",
+    ) == [{"code": "ACTION_APPROVAL_NEEDS_HUMAN"}]
+    assert await read(
+        gate,
+        "SELECT 1 FROM events WHERE json_extract(payload_json,'$.noticeCode')='ACTION_APPROVAL_NEEDS_HUMAN'",
+    ) == [{"1": 1}]
+    assert not gate.effects
+
+
+async def test_approval_gate_paused_member_does_not_hold_other_scheduler_runs(gate, monkeypatch):
+    runtime = gate.runtime
+    paused = gate.freeze["authorTaskId"]
+    candidate = (
+        await read(
+            gate,
+            "SELECT t.id,a.id AS run_id FROM swarm_work_items w JOIN tasks t ON t.id=w.task_id "
+            "JOIN task_attempts a ON a.task_id=t.id WHERE w.swarm_id=? AND t.id!=? "
+            "AND t.state='queued' ORDER BY w.id LIMIT 1",
+            (gate.team["id"], paused),
+        )
+    )[0]
+    other = candidate["id"]
+    steered = await runtime.tasks.revisions.request(
+        "alice",
+        paused,
+        "Continue the original work when cleared.",
+        gate.payload["taskRevision"],
+        "follow-up",
+    )
+    entered, release = asyncio.Event(), asyncio.Event()
+    executions = []
+
+    async def isolated_run(task, run):
+        executions.append(run["id"])
+        if task["id"] == other:
+            entered.set()
+            await release.wait()
+        return {"state": "succeeded", "summary": "Finished the assigned work."}
+
+    async def verify(_task, result):
+        return result["state"] == "succeeded"
+
+    monkeypatch.setattr(runtime.dispatch, "executor", SimpleNamespace(run=isolated_run))
+    monkeypatch.setattr(runtime.dispatch, "verifier", verify)
+    supervisor = asyncio.create_task(runtime.scheduler.run())
+    try:
+        async with asyncio.timeout(10):
+            await entered.wait()
+            assert await read(
+                gate, "SELECT state FROM task_attempts WHERE id=?", (candidate["run_id"],)
+            ) == [{"state": "running"}]
+            assert (await status(gate))[0]["state"] == "waiting_approval"
+            release.set()
+            while (await read(gate, "SELECT state FROM tasks WHERE id=?", (other,))) != [
+                {"state": "succeeded"}
+            ]:
+                await asyncio.sleep(0.01)
+        assert await read(gate, "SELECT state FROM jobs WHERE id=?", (steered["operationId"],)) == [
+            {"state": "queued"}
+        ]
+        assert await read(gate, "SELECT revision FROM tasks WHERE id=?", (paused,)) == [
+            {"revision": gate.payload["taskRevision"]}
+        ]
+        assert executions.count(candidate["run_id"]) == 1
+        assert gate.freeze["authorRunId"] not in executions
+        assert (await status(gate))[0]["state"] == "waiting_approval"
+    finally:
+        release.set()
+        supervisor.cancel()
+        await asyncio.gather(supervisor, return_exceptions=True)
 
 
 async def test_approval_gate_pause_isolation_rejection_inbox_and_sla(gate):
