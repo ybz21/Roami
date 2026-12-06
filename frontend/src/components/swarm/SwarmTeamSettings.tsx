@@ -163,7 +163,7 @@ export default function SwarmTeamSettings({ data, members, refresh, section = 'a
           const mainBusy = ['queued', 'running'].includes(data.mainState || '')
           const canMigrate = data.paused && !mainBusy && stopped && !data.archived
           const disabledReason = !data.paused ? 'swarm.settings.pauseRequired' : mainBusy ? 'swarm.settings.mainBusy' : !stopped ? 'swarm.settings.runtimeHint' : ''
-          return <div className="swarm-settings-model" key={member.id}>
+          return <div key={member.id}>
             {row(member.id, 'execution', member.name, undefined, ['migration', data.revision, member.executor], canMigrate,
               next => modelWrite(swarmPath + '/execution-migrations', 'POST', { expectedRevision: data.revision, members: [{ memberId: member.id, executor: member.executor, model: next }] }), member.executor, undefined, data.archived || !canMigrate)}
             {disabledReason && <small className="swarm-note">{t(disabledReason)}</small>}
