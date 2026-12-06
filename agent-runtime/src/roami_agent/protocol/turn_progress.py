@@ -17,6 +17,7 @@ class TurnProgress:
     native_error: str | None = None
     native_activity: dict = field(default_factory=dict)
     native_stop: str = "not_submitted"
+    native_prompt_mismatch: bool = False
 
     def touch(self):
         self.last_activity = monotonic()
@@ -31,11 +32,13 @@ class TurnProgress:
             self.native_key = key
             self.native_state = self.native_error = None
             self.native_activity.clear()
+            self.native_prompt_mismatch = False
         self.native_stop = "unconfirmed"
 
     def observe_native(self, receipt):
         self.native_state = receipt.get("state")
         self.native_error = receipt.get("observationErrorCode")
+        self.native_prompt_mismatch |= self.native_error == "SESSION_PROMPT_MISMATCH"
         for section, keys in (
             ("progress", ("activityMs",)),
             ("nativeToolActivity", ("lastToolResultMs",)),

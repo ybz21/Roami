@@ -120,10 +120,10 @@ class NativeMainCapabilities(ProfessionalCapabilities):
         launch_key = turn.get("native_launch_key")
         if launch_key and binding["executor"] == "claude":
             context["nativeLaunchKey"] = launch_key
-        elif prepared_context is not None:
-            if not launch_key:
-                raise DomainError("NATIVE_PROMPT_CONTEXT_UNAVAILABLE", 409)
+        elif launch_key:
             context["promptLaunchKey"] = launch_key
+        elif prepared_context is not None:
+            raise DomainError("NATIVE_PROMPT_CONTEXT_UNAVAILABLE", 409)
 
         def admitted_team(db):
             live = self.admitted(db, context, context["owner"])
@@ -441,6 +441,7 @@ class NativeMainCapabilities(ProfessionalCapabilities):
             "originMessageId": origin["id"] if origin else None,
             "taskId": None,
             "runId": None,
+            "nativeLaunchKey": prompt_key,
         }
         if launch_key:
             binding["nativeCapabilityCall"] = {

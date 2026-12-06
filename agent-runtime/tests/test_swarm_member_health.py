@@ -273,7 +273,7 @@ async def test_v43_upgrade_backfills_health_rows_for_existing_members(tmp_path, 
     try:
         assert await upgraded.call(
             lambda db: row(db, "SELECT max(version) AS v FROM schema_meta")
-        ) == {"v": 44}
+        ) == {"v": migrations.SCHEMA_VERSION}
         health = await upgraded.call(lambda db: row(db, "SELECT * FROM swarm_member_health"))
         assert (
             health["member_id"] == member["id"]

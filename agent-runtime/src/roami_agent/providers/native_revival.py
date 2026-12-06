@@ -9,6 +9,7 @@ from roami_agent.protocol.serialization import encoded
 from roami_agent.protocol.turn_progress import turn_progress
 from roami_agent.replies.background_health import background_outcome
 from roami_agent.storage.database import row
+from roami_agent.storage.external_action_reconciliation import has_unresolved_actions
 
 MISSING = "SESSION_TARGET_NOT_FOUND"
 
@@ -21,6 +22,7 @@ def assert_revival_safe(db, conversation_id, session_id, *, task_id=None, run_id
             "AND x.effect='write' AND x.state IN ('planned','running','unknown')",
             (conversation_id,),
         )
+        or has_unresolved_actions(db, conversation_id)
         or row(
             db,
             "SELECT 1 FROM session_dispatches WHERE session_id=? AND "
