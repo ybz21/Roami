@@ -6,6 +6,8 @@
   --border: #30363d;
   --border-subtle: #21262d;
   --text-bright: #e6edf3;
+  --brand-claude: #d97757;
+  --brand-codex: var(--text-bright);
   --text-dim: #8b949e;
   --accent: #58a6ff;
   --accent-solid: #1f6feb;
@@ -19,7 +21,7 @@
   --scroll-thumb: #2a313a;
   color-scheme: dark;
 }
-:root[data-tone="light"] {
+:root[data-theme="light"] {
   --bg-base: #f6f8fa;
   --bg-container: #ffffff;
   --bg-elevated: #ffffff;

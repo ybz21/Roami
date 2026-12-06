@@ -22,3 +22,17 @@ th, td { text-align: start; vertical-align: top; padding: var(--sp-2); border-bo
 td:first-child { min-width: 7em; }
 .table-scroll { overflow-x: auto; }
 code { overflow-wrap: anywhere; }
+
+.workspace-map { margin: var(--sp-3) 0; border-block: 1px solid var(--border-subtle); }
+.workspace-map figcaption, .workspace-map h3 { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: var(--sp-2); font-size: var(--fs-body); font-weight: 600; }
+.workspace-map figcaption { padding: var(--sp-2) var(--sp-3); border-bottom: 1px solid var(--border-subtle); }
+.workspace-map h3 { margin: 0; }
+.workspace-map span { color: var(--text-dim); font-size: var(--fs-meta); }
+.workspace-panes { display: grid; grid-template-columns: 3fr 5fr 4fr; }
+.workspace-panes section { min-width: 0; padding: var(--sp-3); }
+.workspace-panes section + section { border-inline-start: 1px solid var(--border-subtle); }
+.workspace-panes ul { margin-block: var(--sp-2); padding-inline-start: var(--sp-4); }
+@media (max-width: 599px) {
+  .workspace-panes { grid-template-columns: 1fr; }
+  .workspace-panes section + section { border-inline-start: 0; border-block-start: 1px solid var(--border-subtle); }
+}

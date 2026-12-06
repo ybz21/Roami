@@ -1,0 +1,10 @@
+{
+  "example": true,
+  "kind": "acceptance-receipt",
+  "member": "B站维护",
+  "task": "核对投稿清单",
+  "round": 57,
+  "outcome": "accepted",
+  "verification": "投稿标题、发布时间和动态对应关系已核对",
+  "artifact": "b-review.txt"
+}
