@@ -641,6 +641,9 @@ async def test_new_user_can_preempt_review_and_original_resumes_without_losing_u
         assert len(interrupted) == 1
         assert interrupted[0]["usage"] == {"input_tokens": 17, "output_tokens": 3}
         assert model.original_reviews == 2
+        for turn in (first, second):
+            if runner := runtime.turn_tasks.get(turn["turnId"]):
+                await asyncio.wait_for(asyncio.shield(runner), timeout=5)
         assert not runtime.reply_review.contexts
     finally:
         release.set()

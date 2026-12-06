@@ -19,6 +19,9 @@ function noticePreview(notice: AgentNotice, t: ReturnType<typeof useI18n>['t']) 
     case 'TASK_QUEUE_STARVATION': return t('agent.notification.taskQueueStarvation')
     case 'SCHEDULED_WAKE_BLOCKED': return t('agent.notification.scheduledWakeBlocked')
     case 'SCHEDULED_WAKE_FAILED': return t('agent.notification.scheduledWakeFailed')
+    case 'MEMBER_RETIREMENT_SUGGESTED':
+      if (notice.notice_args?.member) return t('agent.notification.memberRetirementSuggested', { member: notice.notice_args.member })
+      break
   }
   return (notice.summary ?? '').replace(/!?\[([^\]\n]+)\]\([^\n)]*(?:\)|$)/gu, '$1').replace(/`([^`]+)`/gu, '$1').replace(/\*\*([^*\n]+)\*\*/gu, '$1')
 }

@@ -2,7 +2,9 @@
 
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import now_ms
+from roami_agent.replies.notifications import Notifications
 from roami_agent.storage import swarm_goal_pulse as pulse
+from roami_agent.storage import swarm_member_health
 from roami_agent.storage.database import row
 from roami_agent.storage.swarm_coordination import enqueue
 from roami_agent.storage.swarm_work_pause import active_pause
@@ -43,7 +45,22 @@ def advance(db, job_id):
     goal = row(db, "SELECT * FROM swarm_goal_pulse WHERE id=?", (occurrence.goal_id,))
 
     def finish(outcome, **details):
-        return pulse.complete(db, job, goal, now_ms(), outcome, **details)
+        stamp = now_ms()
+        result = pulse.complete(db, job, goal, stamp, outcome, **details)
+        if job["state"] != "done" and result["outcome"] != "skipped":
+            for member_id, name, reason in swarm_member_health.observe(db, team["id"], stamp):
+                event_id = Notifications.publish_system_in_transaction(
+                    db,
+                    team["owner_id"],
+                    team["conversation_id"],
+                    source="suggestion",
+                    dedupe_key=f"member-retirement:{member_id}:{job_id}",
+                    priority="normal",
+                    notice_code="MEMBER_RETIREMENT_SUGGESTED",
+                    notice_args={"member": name},
+                )
+                swarm_member_health.record_suggestion(db, member_id, reason, event_id)
+        return result
 
     batch = pulse.admission(db, occurrence)
     if job["state"] == "done" or goal["config_epoch"] != occurrence.config_epoch:

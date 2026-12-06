@@ -594,7 +594,7 @@ async def test_v42_upgrade_backfills_existing_delegations_and_keeps_source(tmp_p
             await upgraded.call(
                 lambda db: db.execute("SELECT max(version) FROM schema_meta").fetchone()[0]
             )
-            == 43
+            == migrations.SCHEMA_VERSION
         )
         value = await upgraded.call(
             lambda db: row(db, "SELECT * FROM swarm_goal_pulse WHERE id=?", (goal.gid,))

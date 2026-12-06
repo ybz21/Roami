@@ -111,6 +111,7 @@ class Notifications:
                 "proactive": True,
                 "digest": digest,
                 **({"noticeCode": notice_code} if notice_code else {}),
+                **({"noticeArgs": notice_args} if notice_code and notice_args else {}),
             },
             key=key,
         )

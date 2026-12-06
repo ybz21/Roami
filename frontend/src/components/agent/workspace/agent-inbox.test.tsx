@@ -6,7 +6,7 @@ import AgentInbox from './AgentInbox'
 import { api } from '../../../api'
 import { clearAgentDataCache } from './agent-data-cache'
 vi.mock('../../../api', () => ({ api: vi.fn() }))
-vi.mock('../../../i18n', () => ({ useI18n: () => ({ t: (key: string) => key, locale: 'en-US' }) }))
+vi.mock('../../../i18n', () => ({ useI18n: () => ({ t: (key: string, args?: { member?: string }) => args?.member ? `${key} ${args.member}` : key, locale: 'en-US' }) }))
 vi.mock('../../MobileSubPage', () => ({ default: ({ children }: { children: React.ReactNode }) => children }))
 vi.mock('./AgentReminders', () => ({ default: ({ conversationId }: { conversationId: string }) => <p data-conversation={conversationId}>Future reminder</p> }))
 afterEach(() => { cleanup(); clearAgentDataCache(); vi.resetAllMocks() })
@@ -130,6 +130,7 @@ it('discards the previous instance while the next instance is loading', async ()
 
 it('translates runtime notice codes and keeps legacy summaries as the fallback', async () => {
   const alerts = [
+    { id: 8, notice_code: 'MEMBER_RETIREMENT_SUGGESTED', notice_args: { member: 'Verifier' } },
     { id: 7, notice_code: 'TURN_WATCHDOG_TIMEOUT' },
     { id: 6, notice_code: 'TASK_QUEUE_STARVATION' },
     { id: 5, notice_code: 'SCHEDULED_WAKE_BLOCKED' },
@@ -139,6 +140,7 @@ it('translates runtime notice codes and keeps legacy summaries as the fallback',
   vi.mocked(api).mockResolvedValue({ data: { items: alerts, nextCursor: null } })
   render(<AgentInbox inbox={inbox()} select={vi.fn()} />)
   expect(await screen.findByText('agent.notification.turnTimeout')).toBeTruthy()
+  expect(screen.getByText('agent.notification.memberRetirementSuggested Verifier')).toBeTruthy()
   expect(screen.getByText('agent.notification.taskQueueStarvation')).toBeTruthy()
   expect(screen.getByText('agent.notification.scheduledWakeBlocked')).toBeTruthy()
   expect(screen.getByText('agent.notification.scheduledWakeFailed')).toBeTruthy()
