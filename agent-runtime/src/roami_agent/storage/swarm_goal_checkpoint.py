@@ -359,6 +359,36 @@ def save_checkpoint(db, binding, decision):
     )
 
 
+def goal_completed(db, owner, delegation):
+    return (
+        row(
+            db,
+            "SELECT 1 FROM swarm_coordination_batches b JOIN turns t ON t.id=b.turn_id "
+            "JOIN swarm_commands s ON s.owner_id=? AND s.scope_kind=? AND s.scope_id=? "
+            "AND s.command_key='goal-checkpoint:'||b.id||':'||t.lease_epoch "
+            "WHERE b.delegation_id=? AND b.swarm_id=? AND t.conversation_id=? AND t.state='completed' "
+            "AND json_extract(s.receipt_json,'$.kind')='goal_checkpoint' "
+            "AND json_extract(s.receipt_json,'$.decision.kind')='reviewed_no_next_step' "
+            "AND json_extract(s.receipt_json,'$.delegationId')=b.delegation_id "
+            "AND json_extract(s.receipt_json,'$.delegationRevision')=? "
+            "AND json_extract(s.receipt_json,'$.sourceSha256')=? "
+            "AND json_extract(s.receipt_json,'$.batchId')=b.id "
+            "AND json_extract(s.receipt_json,'$.turnId')=t.id "
+            "AND json_extract(s.receipt_json,'$.leaseEpoch')=t.lease_epoch LIMIT 1",
+            (
+                owner,
+                *delegation["scope"],
+                delegation["id"],
+                delegation["swarm_id"],
+                delegation["mainConversationId"],
+                delegation["revision"],
+                delegation["source_sha256"],
+            ),
+        )
+        is not None
+    )
+
+
 def validate_final_checkpoint(db, turn):
     binding = {
         "owner": turn["owner_id"],

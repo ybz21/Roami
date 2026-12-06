@@ -5,6 +5,7 @@ import json
 from roami_agent.protocol.errors import DomainError
 from roami_agent.storage.database import row
 from roami_agent.storage.swarm_delegations import current_delegation
+from roami_agent.storage.swarm_goal_pulse import authorize as authorize_pulse
 
 
 def batch_context(db, owner, turn_id, *, lease_epoch=None, allow_paused=False):
@@ -29,7 +30,9 @@ def batch_context(db, owner, turn_id, *, lease_epoch=None, allow_paused=False):
         )
     ):
         raise DomainError("SWARM_COORDINATION_NOT_CURRENT", 409)
-    delegation = current_delegation(
+    pulse = row(db, "SELECT pulse_id FROM swarm_pulse_admissions WHERE turn_id=?", (turn_id,))
+    authority = authorize_pulse if pulse else current_delegation
+    delegation = authority(
         db, owner, value["swarm_id"], value["delegation_id"], allow_paused=allow_paused
     )
     if value["state"] == "queued":
@@ -58,7 +61,7 @@ def batch_context(db, owner, turn_id, *, lease_epoch=None, allow_paused=False):
             check_trigger = getattr(db, "check_schedule_trigger", None)
             if not started_retry and check_trigger and check_trigger(marker):
                 raise DomainError("SWARM_WAKE_EXPIRED", 409)
-    return {**value, "delegation": delegation}
+    return {**value, **(pulse or {}), "delegation": delegation}
 
 
 def for_turn(db, turn, *, allow_paused=False):
