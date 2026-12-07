@@ -266,6 +266,17 @@ def has_unresolved_actions(db, conversation_id):
     )
 
 
+def has_unresolved_launch_or_turn(db, owner, launch_id, turn_id):
+    return bool(
+        row(
+            db,
+            "SELECT 1 FROM tool_call_reconciliations WHERE owner_id=? AND outcome='needs_human' "
+            "AND disposition IS NULL AND (native_launch_key=? OR turn_id=?) LIMIT 1",
+            (owner, launch_id, turn_id),
+        )
+    )
+
+
 def unresolved_action_count(db, owner, conversations):
     return db.execute(
         "SELECT count(*) FROM tool_call_reconciliations r JOIN turns t ON t.id=r.turn_id "

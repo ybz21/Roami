@@ -7,8 +7,9 @@ from roami_agent.dispatch.preflight_gate import EVIDENCE_PENDING, RETRYABLE
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import now_ms
 from roami_agent.replies.notifications import Notifications
-from roami_agent.storage import approval_gate, swarm_member_health
+from roami_agent.storage import approval_gate
 from roami_agent.storage import swarm_goal_pulse as pulse
+from roami_agent.storage import swarm_member_health as member_health
 from roami_agent.storage.database import row
 from roami_agent.storage.runtime_retention import archived_record
 from roami_agent.storage.swarm_coordination import enqueue
@@ -28,10 +29,10 @@ def advance(db, job_id, *, preflight=None):
     if not job or job["state"] not in {"queued", "running", "done"}:
         raise DomainError("SWARM_PULSE_NOT_CURRENT", 409)
     occurrence = pulse.occurrence_for_job(job)
-    goal = row(db, "SELECT * FROM swarm_goal_pulse WHERE id=?", (occurrence.goal_id,))
+    goal = pulse.by_id(db, occurrence.goal_id)
 
     def observe_members(stamp):
-        for member_id, name, reason in swarm_member_health.observe(db, team["id"], stamp):
+        for member_id, name, reason in member_health.observe(db, team["id"], stamp):
             event_id = Notifications.publish_system_in_transaction(
                 db,
                 team["owner_id"],
@@ -42,14 +43,14 @@ def advance(db, job_id, *, preflight=None):
                 notice_code="MEMBER_RETIREMENT_SUGGESTED",
                 notice_args={"member": name},
             )
-            swarm_member_health.record_suggestion(db, member_id, reason, event_id)
+            member_health.record_suggestion(db, member_id, reason, event_id)
         waiting_members = {
             card["memberId"]
             for card in approval_gate.pending_cards(db, team["owner_id"], team["id"])
         }
         return {
             member["id"]: member["state"]
-            for member in swarm_member_health.member_views(db, team, waiting_members)
+            for member in member_health.member_views(db, team, waiting_members)
         }
 
     def finish(outcome, **details):
@@ -128,7 +129,7 @@ class GoalReconciler:
     async def run(self, job):
         def select(db):
             occurrence = pulse.occurrence_for_job(job)
-            goal = row(db, "SELECT * FROM swarm_goal_pulse WHERE id=?", (occurrence.goal_id,))
+            goal = pulse.by_id(db, occurrence.goal_id)
             if (
                 not goal
                 or goal["next_due_ms"] is None

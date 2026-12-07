@@ -300,9 +300,9 @@ from roami_agent import dispatch
         self.assertEqual(
             result.stderr.splitlines(),
             [
-                f"frontend/src/components/agent/chat/request.ts: {reason}",
-                f"frontend/src/components/swarm/SwarmPanel.tsx: {reason}",
-                f"frontend/src/components/swarm/swarm.css: {reason}",
+                f"frontend/src/components/agent/chat/request.ts:1: {reason}",
+                f"frontend/src/components/swarm/SwarmPanel.tsx:1: {reason}",
+                f"frontend/src/components/swarm/swarm.css:1: {reason}",
             ],
         )
 

@@ -113,6 +113,13 @@ def reset_after_restore(db, member_id, stamp):
     )
 
 
+def record_rollover(db, member_id):
+    db.execute(
+        "UPDATE swarm_member_health SET rollover_generations=rollover_generations+1 WHERE member_id=?",
+        (member_id,),
+    )
+
+
 def member_views(db, team, waiting_members):
     main = row(
         db,

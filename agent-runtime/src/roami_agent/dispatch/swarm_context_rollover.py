@@ -14,18 +14,22 @@ from roami_agent.dispatch.swarm_provider_generations import (
 )
 from roami_agent.executors.roami_cli import CodingExecutor
 from roami_agent.protocol.errors import DomainError
-from roami_agent.protocol.identity import now_ms
 from roami_agent.protocol.serialization import encoded
 from roami_agent.providers.native_conversation import NativeConversation
 from roami_agent.providers.native_revival import assert_revival_safe
 from roami_agent.storage.context_rollover import (
+    active_checkpoint,
     admit,
     branch_version,
     digest,
     invalidate,
+    read_handoff,
+    record_handoff,
     save_checkpoint,
 )
 from roami_agent.storage.database import row
+from roami_agent.storage.external_action_reconciliation import has_unresolved_launch_or_turn
+from roami_agent.storage.swarm_member_health import record_rollover
 from roami_agent.storage.swarm_repository import changed, group, receipt
 from roami_agent.storage.swarm_scopes import require_scope
 from roami_agent.storage.task_session_closures import assert_session_open
@@ -85,12 +89,7 @@ def current_binding(db, owner, sid, mid, spec):
     if not branch or not turn or turn["branch_id"] != branch["id"] or turn["state"] != "completed":
         raise DomainError("ROLLOVER_SOURCE_UNAVAILABLE", 409)
     admit(db, owner, turn["branch_id"], turn["id"])
-    if row(
-        db,
-        "SELECT 1 FROM tool_call_reconciliations WHERE owner_id=? AND outcome='needs_human' "
-        "AND disposition IS NULL AND (native_launch_key=? OR turn_id=?) LIMIT 1",
-        (owner, run["launch_id"], turn["id"]),
-    ):
+    if has_unresolved_launch_or_turn(db, owner, run["launch_id"], turn["id"]):
         raise DomainError("SESSION_RECOVERY_OUTCOME_UNRESOLVED", 409)
     source = context_history(db, branch["id"], turn["id"])
     if not source or task["origin_message_id"] not in {m["id"] for m in source}:
@@ -200,11 +199,7 @@ async def rollover_member(swarms, owner, sid, mid, spec):
                 if checked != captured:
                     raise DomainError("ROLLOVER_BINDING_CHANGED", 409)
                 team, member, work, task, run, original, branch, turn_id, source_hash = checked
-                prior = row(
-                    conn,
-                    "SELECT id FROM context_rollover_checkpoints WHERE member_id=? AND next_generation IS NULL AND invalidated_ms IS NULL",
-                    (mid,),
-                )
+                prior = active_checkpoint(conn, mid)
                 if prior:
                     invalidate(conn, prior["id"])
                 level = "provider_transcript_tail" if native else "summary_only"
@@ -241,28 +236,10 @@ async def rollover_member(swarms, owner, sid, mid, spec):
                 evidence = {"runId": run["id"], "launchKey": run["launch_id"]}
                 if native:
                     evidence.update({key: tail[key] for key in ("start", "end", "sha256")})
-                conn.execute(
-                    "UPDATE context_rollover_checkpoints SET next_generation=?,summary_digest=?,updated_ms=?,provider_source_json=? WHERE id=?",
-                    (
-                        generation,
-                        digest(source_hash, evidence, text),
-                        now_ms(),
-                        encoded(evidence),
-                        checkpoint["id"],
-                    ),
+                record_handoff(
+                    conn, checkpoint, generation, evidence, turn_id, tail.get("sha256"), text
                 )
-                conn.execute(
-                    "UPDATE swarm_member_provider_generations SET rollover_checkpoint_id=? WHERE member_id=? AND generation=?",
-                    (checkpoint["id"], mid, generation),
-                )
-                conn.execute(
-                    "INSERT INTO context_rollover_handoffs VALUES(?,?,?,?,?)",
-                    (checkpoint["id"], run["launch_id"], turn_id, tail.get("sha256"), text),
-                )
-                conn.execute(
-                    "UPDATE swarm_member_health SET rollover_generations=rollover_generations+1 WHERE member_id=?",
-                    (mid,),
-                )
+                record_rollover(conn, mid)
                 conn.execute("UPDATE swarm_groups SET revision=revision+1 WHERE id=?", (sid,))
                 team["revision"] += 1
                 changed(conn, team, "swarm.member_context_rolled_over")
@@ -281,20 +258,7 @@ async def rollover_member(swarms, owner, sid, mid, spec):
 
 
 def handoff_for_task(db, task, *, session_id=None):
-    item = row(
-        db,
-        "SELECT k.*,h.*,p.session_id,p.launch_key,EXISTS(SELECT 1 FROM task_attempts a "
-        "WHERE a.session_id=p.session_id AND a.agent_conversation_id=p.provider_id) AS seeded FROM swarm_work_items w "
-        "JOIN swarm_member_work b ON b.work_id=w.id "
-        "JOIN swarm_member_provider_generations p ON p.member_id=b.member_id AND p.generation=w.execution_generation "
-        "JOIN swarm_member_provider_generations origin ON origin.member_id=p.member_id AND origin.provider_id=p.provider_id "
-        "AND origin.rollover_checkpoint_id IS NOT NULL "
-        "LEFT JOIN context_rollover_checkpoints k ON k.id=origin.rollover_checkpoint_id "
-        "LEFT JOIN context_rollover_handoffs h ON h.checkpoint_id=k.id "
-        "WHERE w.task_id=? AND p.owner_id=? AND (? IS NULL OR p.session_id=?) "
-        "ORDER BY origin.generation DESC LIMIT 1",
-        (task["id"], task["owner_id"], session_id, session_id),
-    )
+    item = read_handoff(db, task, session_id)
     if not item:
         return None
     if not item["checkpoint_id"]:

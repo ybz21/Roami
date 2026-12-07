@@ -12,9 +12,9 @@ from roami_agent.dispatch.workspace_queue import directory_key, workspace_activi
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import identity, now_ms
 from roami_agent.replies.notifications import Notifications
+from roami_agent.storage import swarm_goal_pulse as pulse
 from roami_agent.storage import workspace_reservations as leases
 from roami_agent.storage.database import rows
-from roami_agent.storage.swarm_goal_pulse import recover as recover_goal_pulses
 from roami_agent.storage.swarm_recovery_watchdog import TASK_QUEUE_SLA_MS, scan_task_queue
 from roami_agent.storage.swarm_work_pause import task_paused
 
@@ -96,7 +96,7 @@ class Scheduler:
             db.execute(
                 "UPDATE jobs SET lease_owner=NULL,lease_until_ms=NULL WHERE lease_owner IS NOT NULL"
             )
-            recover_goal_pulses(db, now_ms())
+            pulse.recover(db, now_ms())
 
         await self.db.call(recover, write=True)
 
@@ -165,7 +165,7 @@ class Scheduler:
         native_mains = await self.db.call(native_directories)
         external_running = sum(task["executor_kind"] == "cli" for task in running)
         stamp = now_ms()
-        reservations = await self.workspace_reservations(running, native_mains, stamp)
+        reservations = await self.active_workspace_reservations(running, native_mains, stamp)
         if stamp >= self.queue_check_after_ms:
             await self._diagnose_task_queue(stamp, reservations, running)
             self.queue_check_after_ms = stamp + 30_000
@@ -228,7 +228,7 @@ class Scheduler:
             }
             handle.add_done_callback(lambda _, key=job["id"]: self._finished(key))
 
-    async def workspace_reservations(self, running, native_mains, stamp):
+    async def active_workspace_reservations(self, running, native_mains, stamp):
         resolved = {task["id"]: directory_key(task) for task in running}
         preparing = [
             (job_id, leases.directory_digest(directory), fence)
@@ -581,18 +581,14 @@ class Scheduler:
                     return None
                 if self.check_schedule_trigger and self.check_schedule_trigger(marker):
                     return None
-                return rows(
-                    db,
-                    "SELECT breaker_opened_ms FROM swarm_goal_pulse WHERE id=? AND next_due_ms IS NOT NULL",
-                    (marker["delegationId"],),
-                )
+                return pulse.breaker_open(db, marker["delegationId"], due_only=True)
 
             if (selected := await self.db.call(select)) is not None:
                 await self.preflight.run(
                     owner,
                     sid,
                     dispatch=finish,
-                    observe=bool(selected and selected[0]["breaker_opened_ms"] is not None),
+                    observe=selected,
                 )
                 return
         await self.db.call(finish, write=True)
