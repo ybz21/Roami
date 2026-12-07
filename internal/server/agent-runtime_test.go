@@ -63,6 +63,7 @@ func TestAgentRoutesUseExistingAuthAndDoNotExposeLocalCallbacks(t *testing.T) {
 		{"POST", "/api/agent/swarms/probe/members/lifecycle"},
 		{"POST", "/api/agent/swarms/probe/execution-migrations"},
 		{"POST", "/api/agent/swarms/probe/recovery/run"},
+		{"GET", "/api/agent/swarms/probe/pulse"},
 		{"GET", "/api/agent/swarms/probe/approvals"},
 		{"POST", "/api/agent/swarms/probe/approvals/intent/decision"},
 		{"GET", "/api/agent/conversations/probe/execution"},
@@ -146,7 +147,7 @@ func TestRuntimeCapabilitySettingsCoexistWithSessionCapabilityGuide(t *testing.T
 	}
 }
 
-func TestApprovalDecisionForwardsAuthenticatedHostRequest(t *testing.T) {
+func TestSwarmPulseAndDecisionForwardAuthenticatedRequests(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	data := t.TempDir()
 	t.Setenv("ROAMI_HOME", data)
@@ -172,13 +173,18 @@ func TestApprovalDecisionForwardsAuthenticatedHostRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	const payload = `{"baseVersionId":"version","decision":"approved"}`
+	const pulse = `{"data":{"state":"stalled","recovery":{"unresolvedCount":1,"blocked":true}}}`
 	runtime := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Roami-Owner") != "local" || r.Header.Get("X-Roami-Member-Credential") != "" || r.Header.Get("Cookie") != "" {
+			t.Error("runtime received an untrusted identity header")
+		}
+		if r.Method == http.MethodGet && r.URL.Path == "/v1/swarms/team/pulse" {
+			_, _ = io.WriteString(w, pulse)
+			return
+		}
 		body, err := io.ReadAll(r.Body)
 		if err != nil || r.Method != http.MethodPost || r.URL.Path != "/v1/swarms/team/approvals/intent/decision" || string(body) != payload {
 			t.Errorf("unexpected upstream request %s %s %s: %v", r.Method, r.URL.Path, body, err)
-		}
-		if r.Header.Get("X-Roami-Owner") != "local" || r.Header.Get("X-Roami-Member-Credential") != "" || r.Header.Get("Cookie") != "" {
-			t.Error("runtime received an untrusted identity header")
 		}
 		w.WriteHeader(http.StatusConflict)
 		_, _ = io.WriteString(w, `{"error":{"code":"ACTION_VERSION_SUPERSEDED"}}`)
@@ -198,20 +204,28 @@ func TestApprovalDecisionForwardsAuthenticatedHostRequest(t *testing.T) {
 	}
 	proxy := httptest.NewServer(router)
 	t.Cleanup(proxy.Close)
-	req, err := http.NewRequest(http.MethodPost, proxy.URL+"/api/agent/swarms/team/approvals/intent/decision", strings.NewReader(payload))
-	if err != nil {
-		t.Fatal(err)
-	}
-	req.AddCookie(cookies[0])
-	req.Header.Set("X-Roami-Owner", "spoofed")
-	req.Header.Set("X-Roami-Member-Credential", "member")
-	result, err := proxy.Client().Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer result.Body.Close()
-	body, err := io.ReadAll(result.Body)
-	if err != nil || result.StatusCode != http.StatusConflict || string(body) != `{"error":{"code":"ACTION_VERSION_SUPERSEDED"}}` {
-		t.Fatalf("unexpected approval response %d %s: %v", result.StatusCode, body, err)
+	for _, check := range []struct {
+		method, path, request, response string
+		status                          int
+	}{
+		{http.MethodGet, "/pulse", "", pulse, http.StatusOK},
+		{http.MethodPost, "/approvals/intent/decision", payload, `{"error":{"code":"ACTION_VERSION_SUPERSEDED"}}`, http.StatusConflict},
+	} {
+		req, err := http.NewRequest(check.method, proxy.URL+"/api/agent/swarms/team"+check.path, strings.NewReader(check.request))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.AddCookie(cookies[0])
+		req.Header.Set("X-Roami-Owner", "spoofed")
+		req.Header.Set("X-Roami-Member-Credential", "member")
+		result, err := proxy.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(result.Body)
+		_ = result.Body.Close()
+		if err != nil || result.StatusCode != check.status || string(body) != check.response {
+			t.Fatalf("unexpected %s response %d %s: %v", check.path, result.StatusCode, body, err)
+		}
 	}
 }

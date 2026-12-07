@@ -111,3 +111,75 @@ def reset_after_restore(db, member_id, stamp):
         "COALESCE((SELECT MAX(id) FROM swarm_member_rounds WHERE member_id=?),0) WHERE member_id=?",
         (stamp, member_id, member_id),
     )
+
+
+def member_views(db, team, waiting_members):
+    main = row(
+        db,
+        "SELECT t.state FROM conversations c JOIN turns t ON t.branch_id=c.active_branch_id "
+        "WHERE c.id=? ORDER BY CASE t.state WHEN 'running' THEN 0 WHEN 'queued' THEN 1 "
+        "ELSE 2 END,t.created_ms DESC,t.rowid DESC LIMIT 1",
+        (team["conversation_id"],),
+    )
+    main_state = main["state"] if main else "idle"
+    result = [
+        {
+            "id": "main",
+            "name": None,
+            "state": "degraded" if main_state in {"failed", "interrupted"} else "healthy",
+            "executionState": main_state,
+            "lastProgressMs": None,
+            "retiredAtMs": None,
+            "retirementSuggestion": None,
+        }
+    ]
+    for member in rows(
+        db,
+        "SELECT m.id,m.name,m.retired_ms,h.*,t.state AS task_state,a.state AS attempt_state,"
+        "w.dispatch_error FROM swarm_members m JOIN swarm_member_health h ON h.member_id=m.id "
+        "LEFT JOIN swarm_work_items w ON w.id=m.current_work_id "
+        "LEFT JOIN tasks t ON t.id=w.task_id "
+        "LEFT JOIN task_attempts a ON a.id=(SELECT latest.id FROM task_attempts latest "
+        "WHERE latest.task_id=t.id AND latest.task_revision=t.revision "
+        "ORDER BY latest.attempt_no DESC LIMIT 1) WHERE m.swarm_id=? ORDER BY m.rowid",
+        (team["id"],),
+    ):
+        retired = member["retired_ms"] is not None
+        suggestion = member["suggested_event_id"]
+        execution = (
+            "unknown" if member["attempt_state"] == "unknown" else member["task_state"] or "idle"
+        )
+        degraded = (
+            execution in {"failed", "interrupted", "unknown"}
+            or member["consecutive_failures"] > 0
+            or suggestion is not None
+            or member["dispatch_error"] is not None
+        )
+        if retired:
+            state = "retired"
+        elif member["id"] in waiting_members:
+            state = "waiting_approval"
+        else:
+            state = "degraded" if degraded else "healthy"
+        result.append(
+            {
+                "id": member["id"],
+                "name": member["name"],
+                "state": state,
+                "executionState": execution,
+                "lastProgressMs": member["last_progress_ms"],
+                "retiredAtMs": member["retired_ms"],
+                "consecutiveFailures": member["consecutive_failures"],
+                "idleRounds": member["idle_rounds"],
+                "idleSinceMs": member["idle_since_ms"],
+                "rolloverGenerations": member["rollover_generations"],
+                "retirementSuggestion": {
+                    "eventId": suggestion,
+                    "reason": member["suggestion_reason"],
+                    "noticeCode": "MEMBER_RETIREMENT_SUGGESTED",
+                }
+                if suggestion is not None and not retired
+                else None,
+            }
+        )
+    return result

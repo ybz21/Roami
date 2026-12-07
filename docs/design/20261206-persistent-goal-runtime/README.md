@@ -58,3 +58,10 @@
 - 使用 `roami swarm member rollover SWARM_ID MEMBER_ID --file rollover.json` 切换暂停执行后的成员会话。命令帮助列出原任务修订、原执行轮次、成员代次和新会话准备键。CLI 原生执行器使用已绑定的转录尾部。其他支持持久会话的执行器只交接已确认停止的执行摘要。
 - 热账本保留 30 天，每类每次最多归档 128 行。冷归档保存原键与原行。需要人工对账、待审或仍被引用的证据保留在热账本。
 - 故障注入见 `agent-runtime/tests/test_context_rollover.py` 和 `agent-runtime/tests/test_swarm_context_rollover.py`。本地命令日志与桌面、安卓通知截图保存在 `/tmp/roami-r6b-1335/`。
+
+### R5 实施与验证（#1333）
+
+- `GET /agent/swarms/:sid/pulse` 在现有 Owner 和团队范围内读取 Schema v48。返回聚合状态、目标拍次和到期时间、成员健康、审批卡及恢复诊断。五态依次为 `paused`、`stalled`、`waiting_approval`、`degraded`、`healthy`。新拍在既有事件中保留宿主观察到的成员状态，旧事件继续显示目标历史。
+- `roami swarm pulse SWARM_ID` 和 `--json` 使用同一份快照。桌面在团队右侧工作区打开脉搏，手机从团队摘要进入二级页。独立读取失败时保留已知脉搏，主对话继续工作。审批、恢复和成员生命周期沿用各自的宿主接口及版本检查。
+- 隔离实例用 Firefox 在 1280、1920、2560、3440 CSS px 检查右栏开关、内容区尺寸与鼠标命中。注入脉搏接口 503 后保留历史并切换到 Main。用真实点击核对带原因驳回、退休、恢复成员和诊断回执，并检查中英文界面。隔离实例缺少模型配置，诊断在路由检查安全阻断。Redmi Note 8 上用 Chrome 实测摘要、详情滚动、标题栏返回、系统返回和底栏导航。真机使用 USB 反向转发连接隔离 HTTPS 服务。
+- CLI 原始输出、门禁日志、浏览器断言与三张验收截图保存在 `/tmp/roami-r5-1333/`。

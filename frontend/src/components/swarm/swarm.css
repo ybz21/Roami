@@ -238,7 +238,7 @@ html:is([data-size="compact"],[data-size="medium"]) .swarm-conversation-workspac
 
 .swarm-workbench { display:flex; flex:1; flex-direction:column; min-width:0; min-height:0; overflow:hidden; }
 .swarm-workbench-head { display:flex; align-items:center; flex-shrink:0; min-height:var(--tap); padding:var(--sp-2) var(--sp-3); border-bottom:1px solid var(--border-subtle); gap:var(--sp-2); }
-.swarm-workbench-head > .swarm-tabs { flex:1; min-width:0; border:0; padding:0; }
+.swarm-workbench-head > .swarm-tabs { flex:1; flex-wrap:wrap; min-width:0; border:0; padding:0; }
 .swarm-workbench-actions { display:flex; align-items:center; gap:var(--sp-2); }
 .swarm-workbench-actions > .tt-act,.swarm-workbench-actions summary { display:flex; align-items:center; justify-content:center; width:var(--ctl-h); height:var(--ctl-h); min-height:0; }
 .swarm-workbench-actions summary { border-radius:var(--r-xs); color:var(--text-dim); list-style:none; }

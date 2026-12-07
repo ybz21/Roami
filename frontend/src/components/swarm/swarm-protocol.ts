@@ -61,9 +61,9 @@ export function swarmColumn(state: string) {
   return 'backlog'
 }
 export function swarmStateToken(state: string) {
-  if (['running', 'succeeded', 'done'].includes(state)) return '--ok'
-  if (['waiting_user', 'waiting_model', 'blocked', 'verifying', 'review'].includes(state)) return '--warn'
-  if (state === 'failed') return '--danger'
+  if (['running', 'succeeded', 'done', 'healthy'].includes(state)) return '--ok'
+  if (['waiting_user', 'waiting_model', 'blocked', 'verifying', 'review', 'waiting_approval', 'degraded'].includes(state)) return '--warn'
+  if (state === 'failed' || state === 'stalled') return '--danger'
   if (['preparing', 'queued', 'planning'].includes(state)) return '--accent'
   return '--text-dim'
 }

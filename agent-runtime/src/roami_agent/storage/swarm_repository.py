@@ -25,6 +25,21 @@ def group(db, owner, swarm_id):
     return value
 
 
+def team_conversations(db, team):
+    return [
+        team["conversation_id"],
+        *(
+            item["conversation_id"]
+            for item in rows(
+                db,
+                "SELECT i.conversation_id FROM swarm_member_instances i JOIN swarm_members m "
+                "ON m.id=i.member_id WHERE m.swarm_id=? AND i.owner_id=? ORDER BY i.member_id",
+                (team["id"], team["owner_id"]),
+            )
+        ),
+    ]
+
+
 def scope_view(team):
     kind, ident = team["scope_kind"], team["scope_id"]
     if kind == "project":

@@ -30,23 +30,32 @@ def advance(db, job_id, *, preflight=None):
     occurrence = pulse.occurrence_for_job(job)
     goal = row(db, "SELECT * FROM swarm_goal_pulse WHERE id=?", (occurrence.goal_id,))
 
+    def observe_members(stamp):
+        for member_id, name, reason in swarm_member_health.observe(db, team["id"], stamp):
+            event_id = Notifications.publish_system_in_transaction(
+                db,
+                team["owner_id"],
+                team["conversation_id"],
+                source="suggestion",
+                dedupe_key=f"member-retirement:{member_id}:{job_id}",
+                priority="normal",
+                notice_code="MEMBER_RETIREMENT_SUGGESTED",
+                notice_args={"member": name},
+            )
+            swarm_member_health.record_suggestion(db, member_id, reason, event_id)
+        waiting_members = {
+            card["memberId"]
+            for card in approval_gate.pending_cards(db, team["owner_id"], team["id"])
+        }
+        return {
+            member["id"]: member["state"]
+            for member in swarm_member_health.member_views(db, team, waiting_members)
+        }
+
     def finish(outcome, **details):
-        stamp = now_ms()
-        result = pulse.complete(db, job, goal, stamp, outcome, **details)
-        if job["state"] != "done" and result["outcome"] != "skipped":
-            for member_id, name, reason in swarm_member_health.observe(db, team["id"], stamp):
-                event_id = Notifications.publish_system_in_transaction(
-                    db,
-                    team["owner_id"],
-                    team["conversation_id"],
-                    source="suggestion",
-                    dedupe_key=f"member-retirement:{member_id}:{job_id}",
-                    priority="normal",
-                    notice_code="MEMBER_RETIREMENT_SUGGESTED",
-                    notice_args={"member": name},
-                )
-                swarm_member_health.record_suggestion(db, member_id, reason, event_id)
-        return result
+        return pulse.complete(
+            db, job, goal, now_ms(), outcome, observe_members=observe_members, **details
+        )
 
     batch = pulse.admission(db, occurrence)
     if job["state"] == "done" or goal["config_epoch"] != occurrence.config_epoch:
