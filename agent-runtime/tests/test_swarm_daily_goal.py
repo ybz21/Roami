@@ -228,6 +228,16 @@ async def test_real_scheduler_consumes_daily_notification_without_worker_or_new_
     queued = await tick(runtime, team, goal, clock=datetime.now(ZoneInfo("Asia/Shanghai")))
     await finish(runtime, turn)
     runtime.settings.workers = 0
+
+    async def probe_fixture(route):
+        assert route["role"] == "main"
+        return [
+            {"layer": "configuration", "status": "ok"},
+            {"layer": "cache", "status": "miss"},
+            {"layer": "admission", "status": "ok"},
+        ]
+
+    runtime.preflight.route_check = probe_fixture
     await runtime.start()
 
     def completed(db):

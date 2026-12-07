@@ -1,6 +1,6 @@
 # OKR 编写与 Connector Skill
 
-权威入口为 [skills/okr-development/SKILL.md](../../skills/okr-development/SKILL.md)，
+权威入口为 [internal/okr/skills/okr-development/SKILL.md](../../internal/okr/skills/okr-development/SKILL.md)，
 完整模板在其 assets/。先 cp -R assets/. 到空草稿，再按 parts/ 组合；
 examples/ 是可调参考，不是通用模板入口。逐文件规则见 references/authoring.md。
 
@@ -13,6 +13,6 @@ examples/ 是可调参考，不是通用模板入口。逐文件规则见 refere
 已有项目保留 Main、长期成员、来源历史和记忆。HTML 的只读 SDK、Connector 新包协议
 与通用日更尚待接入；当前支持的 JSON widgets / GitHub / manual 继续作为兼容路径。
 
-完整安装包由 package.files 校验；修改正文或资源后执行
-python3 scripts/dev/okr-skill-manifest.py 更新清单。runtime 构建从这一份包生成资源，
-不维护另一份正文。Docker 构建的 repository-root 命令见 agent-runtime 文档。
+修改正文或资源后执行 `python3 scripts/dev/okr-skill-manifest.py` 更新
+`package.files`。OKR 产品 wheel 打包完整 Skill，Go 宿主嵌入项目模板。
+Docker 构建的 repository-root 命令见 agent-runtime 文档。

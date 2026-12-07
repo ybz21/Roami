@@ -1,10 +1,10 @@
 ---
 name: cc-swarm
-description: 使用现有 Roami Main 编排蜂群，拆分可验收的任务、选择 Codex/Claude/Roami 执行器、处理依赖与修订，并汇报验证结果。
+description: 使用现有 Roami Main 编排团队，拆分可验收的任务、选择 Codex/Claude/Roami 执行器、处理依赖与修订，并汇报验证结果。
 user-invocable: true
 ---
 
-# 蜂群协作
+# 团队协作
 
 指挥是当前 Roami Main 对话。通过工具发现 `swarm_create`、`swarm_plan`、`swarm_status`、`swarm_post`、`swarm_control`、`swarm_dependencies`，使用既有受管任务执行、回报和验收。
 

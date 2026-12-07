@@ -24,12 +24,12 @@ def main():
     output.mkdir(mode=0o700, parents=True, exist_ok=False)
     tools = json.loads((case / "tools.json").read_text())
     assert (case / "input/numeric-representation.csv").read_bytes() == (
-        repository / "skills/tabular-analysis/tests/fixtures/numeric-representation.csv"
+        repository / "skills/catalog/tabular-analysis/tests/fixtures/numeric-representation.csv"
     ).read_bytes()
     files = {
         path
         for folder in (
-            case, repository / "agent-runtime/src", repository / "agent-runtime/tests", repository / "skills/tabular-analysis",
+            case, repository / "agent-runtime/src", repository / "agent-runtime/tests", repository / "skills/catalog/tabular-analysis",
         )
         for path in folder.rglob("*")
         if path.is_file() and "__pycache__" not in path.parts

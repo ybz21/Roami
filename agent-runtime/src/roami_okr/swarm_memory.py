@@ -207,6 +207,8 @@ def project_guidance_references(memory):
 
 
 class ProjectSwarmMemory:
+    rollover_threshold_bytes = MEMORY_LIMIT_BYTES * 4 // 5
+
     @staticmethod
     async def read(swarms, owner, sid):
         try:
@@ -239,4 +241,6 @@ class ProjectSwarmMemory:
             await ScopeAccess.memory_changed(swarms, owner, sid)
             return result
 
+    # The project store archives and applies the write under its existing operation lock.
+    archive = write
     references = staticmethod(project_guidance_references)

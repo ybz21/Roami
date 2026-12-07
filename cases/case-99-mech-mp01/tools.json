@@ -10,7 +10,7 @@
     "Poppler",
     "Liberation Sans or Carlito or DejaVu Sans"
   ],
-  "test_entry": "skills/market-series-report/tests",
+  "test_entry": "skills/catalog/market-series-report/tests",
   "expected_tests": 16,
   "execution": "Caller-supplied local Docker image; offline, read-only repository and separate writable evidence directory",
   "external_model_calls": 0

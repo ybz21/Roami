@@ -267,6 +267,7 @@ export default function TerminalPane(props: {
   }
   const activeNeedsInput = !!(active && activityMap?.[active]?.waiting)
   const dotOf = (name: string) => {
+    if (statusMap[name] === 'exited') return 'var(--text-dimmer)'
     if (activityMap?.[name]?.waiting) return 'var(--warn)'
     if (activityMap?.[name]?.running) return 'var(--ok)'
     if (nativeSessionId(name) || statusMap[name] === 'connected' || agentKinds[name] || claudeMap[name]?.running || codexMap[name]?.running) return 'var(--text-dimmer)'
@@ -1090,7 +1091,7 @@ export default function TerminalPane(props: {
   ) : null
 
   // 工具条分三段：左=会话身份与动作，中=面板开关，右（分段组）=只读的画面控制
-  const connLabel = activeNeedsInput ? t('session.waiting') : st === 'connected' ? t('terminal.status.connected') : st === 'connecting' ? t('terminal.status.connecting') : t('terminal.status.disconnected')
+  const connLabel = st === 'exited' ? t('terminal.status.exited') : activeNeedsInput ? t('session.waiting') : st === 'connected' ? t('terminal.status.connected') : st === 'connecting' ? t('terminal.status.connecting') : t('terminal.status.disconnected')
   const sessionLead = (
     <>
       <span className="tt-status">{statusDot(dot, 7)}{connLabel}</span>

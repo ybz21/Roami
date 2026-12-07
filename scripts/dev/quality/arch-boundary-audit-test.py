@@ -164,20 +164,50 @@ from roami_agent import dispatch
 
     def test_blocks_promotion_assets_in_product_and_build_roots(self):
         self.write("agent-runtime/src/roami_okr/tool.py", "seed = 'bilibili'\n")
-        self.write(
-            "skills/okr-development/parts/connectors/bilibili/SKILL.md", "video\n"
-        )
+        template = "internal/okr/skills/okr-development"
+        self.write(f"{template}/parts/connectors/bilibili/SKILL.md", "video\n")
+        self.write(f"{template}/SKILL.md", "x_channel\n")
         self.write("scripts/build/bundle.sh", "echo x_channel\n")
         self.write("scripts/dev/quality/agent-wheel-check.sh", "echo X_CHANNEL\n")
         result = self.audit()
         self.assertEqual(result.returncode, 1, result.stderr)
         for expected in (
             "agent-runtime/src/roami_okr/tool.py:1: project business term bilibili",
-            "skills/okr-development/parts/connectors/bilibili/SKILL.md: project business path term bilibili",
+            f"{template}/parts/connectors/bilibili/SKILL.md: project business path term bilibili",
+            f"{template}/SKILL.md:1: project business term x_channel",
             "scripts/build/bundle.sh:1: project business term x_channel",
             "scripts/dev/quality/agent-wheel-check.sh:1: project business term X_CHANNEL",
         ):
             self.assertIn(expected, result.stderr)
+
+    def test_blocks_okr_authoring_skill_and_go_under_repository_skills(self):
+        self.write("skills/okr-development/SKILL.md")
+        self.write("skills/okr_template.go", "package okrtemplate\n")
+        self.write("skills/catalog/example/source.go", "package example\n")
+        self.write("internal/okr/skills/okr_template.go", "package okrtemplate\n")
+        self.write("internal/okr/skills/okr-development/SKILL.md")
+        result = self.audit()
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(
+            result.stderr.splitlines(),
+            [
+                "skills/catalog/example/source.go: skills/ cannot contain Go source",
+                "skills/okr-development/SKILL.md: OKR authoring Skill belongs under internal/okr/skills/",
+                "skills/okr_template.go: skills/ cannot contain Go source",
+            ],
+        )
+
+    def test_blocks_symlink_to_okr_authoring_skill_under_repository_skills(self):
+        self.write("internal/okr/skills/okr-development/SKILL.md")
+        legacy = self.root / "skills/okr-development"
+        legacy.parent.mkdir()
+        legacy.symlink_to("../internal/okr/skills/okr-development", target_is_directory=True)
+        result = self.audit()
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(
+            result.stderr.splitlines(),
+            ["skills/okr-development: OKR authoring Skill belongs under internal/okr/skills/"],
+        )
 
     def test_blocks_promotion_terms_in_migrations_but_allows_design_docs(self):
         self.write(
@@ -259,6 +289,56 @@ from roami_agent import dispatch
             ],
         )
 
+    def test_blocks_escaped_ledger_references_and_mutations(self):
+        python = f"{AGENT}/dispatch/escaped_ledger.py"
+        go = "internal/agent/execution/escaped_ledger.go"
+        self.write(
+            python,
+            r'''update = "UPDATE\nswarm_goal_pulse SET state='paused'"
+insert = "INSERT INTO\tswarm_pulse_events VALUES (?)"
+delete = "DELETE FROM\x20approval_gate_claims"
+table = "\nswarm_goal_pulse"
+''',
+        )
+        self.write(
+            go,
+            r'''package execution
+const insert = "INSERT INTO\nswarm_goal_pulse VALUES (?)"
+const remove = "DELETE FROM\tswarm_pulse_events"
+''',
+        )
+        result = self.audit()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        for path, line, table, mutation in (
+            (python, 1, "swarm_goal_pulse", True),
+            (python, 2, "swarm_pulse_events", True),
+            (python, 3, "approval_gate_claims", True),
+            (python, 4, "swarm_goal_pulse", False),
+            (go, 2, "swarm_goal_pulse", True),
+            (go, 3, "swarm_pulse_events", True),
+        ):
+            with self.subTest(path=path, line=line):
+                self.assertIn(
+                    f"{path}:{line}: persistent goal ledger table {table} is private to storage",
+                    result.stderr.splitlines(),
+                )
+                write = f"{path}:{line}: persistent goal ledger write to {table} requires a storage or migration owner"
+                self.assertEqual(write in result.stderr.splitlines(), mutation, result.stderr)
+
+    def test_allows_plain_and_multiline_storage_imports(self):
+        self.write(
+            f"{AGENT}/dispatch/ledger_reader.py",
+            """from roami_agent.storage import swarm_goal_pulse
+from roami_agent.storage import (
+    swarm_member_health as health,
+    workspace_reservations,
+)
+from roami_agent.storage.swarm_recovery_attempts import latest
+""",
+        )
+        result = self.audit()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_blocks_okr_references_in_shared_swarm_and_agent_ui_including_real_css(self):
         reason = "shared swarm/agent UI must not reference OKR identifiers, routes, error codes, classes or i18n keys"
         self.write("frontend/src/components/files/file-okr.css", ".okr-file { color: red }\n")
@@ -270,9 +350,9 @@ from roami_agent import dispatch
         self.assertEqual(
             result.stderr.splitlines(),
             [
-                f"frontend/src/components/agent/chat/request.ts: {reason}",
-                f"frontend/src/components/swarm/SwarmPanel.tsx: {reason}",
-                f"frontend/src/components/swarm/swarm.css: {reason}",
+                f"frontend/src/components/agent/chat/request.ts:1: {reason}",
+                f"frontend/src/components/swarm/SwarmPanel.tsx:1: {reason}",
+                f"frontend/src/components/swarm/swarm.css:1: {reason}",
             ],
         )
 

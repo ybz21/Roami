@@ -25,3 +25,33 @@ done
 retire_roami_session_entries "$HOME/.local/bin"
 bash "$REPO_DIR/skills/sync-skills.sh" > /dev/null
 printf 'PASS: legacy entries archived outside PATH; Roami skill installed; repeated migration is safe\n'
+
+(
+    export HOME="$FIXTURE/remote-home"
+    SCRIPT_DIR="$FIXTURE/remote-source"
+    SKILL_DIR="$HOME/.claude/skills"
+    REPO="owner/repo"
+    BRANCH="fixture"
+    mkdir -p "$SCRIPT_DIR/scripts/install" "$HOME/.codex"
+    cp "$REPO_DIR/scripts/install/retire-session-entries.sh" "$SCRIPT_DIR/scripts/install/"
+    source "$REPO_DIR/scripts/install/install-roami.sh"
+    info() { printf '%s\n' "$*"; }
+    curl() {
+        local path="${2#https://raw.githubusercontent.com/${REPO}/${BRANCH}/}"
+        printf '%s\n' "$path" >> "$FIXTURE/skill-downloads"
+        cp "$REPO_DIR/$path" "$4"
+    }
+    roami_skills > "$FIXTURE/remote-install.log"
+    for client in .claude .codex; do
+        for skill in roami-session cc-swarm dev-roles babysit-pr; do
+            cmp "$FIXTURE/home/$client/skills/$skill/SKILL.md" "$HOME/$client/skills/$skill/SKILL.md"
+        done
+        cmp "$FIXTURE/home/$client/skills/babysit-pr/wait-codex-review.sh" \
+            "$HOME/$client/skills/babysit-pr/wait-codex-review.sh"
+        [[ -x "$HOME/$client/skills/babysit-pr/wait-codex-review.sh" ]]
+        [[ ! -e "$HOME/$client/skills/okr-development" ]]
+    done
+    grep -q 'skills 已安装' "$FIXTURE/remote-install.log"
+    ! grep -q 'okr-development' "$FIXTURE/skill-downloads" "$FIXTURE/remote-install.log" || exit 1
+    printf 'PASS: local and remote skill installation match without downloading the OKR authoring skill\n'
+)

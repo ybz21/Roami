@@ -191,6 +191,14 @@ class DeliveryOutbox:
                     "branchId": item["branch_id"],
                     "messageId": item["message_id"],
                     "system": item["kind"] == SYSTEM_NOTICE_EVENT,
+                    **(
+                        {
+                            "noticeCode": payload["noticeCode"],
+                            "noticeArgs": payload.get("noticeArgs", {}),
+                        }
+                        if payload.get("noticeCode") and not eligibility["hidePreview"]
+                        else {}
+                    ),
                     "hidePreview": eligibility["hidePreview"],
                     "title": "Roami" if eligibility["hidePreview"] else item["title"][:100],
                     "body": "" if eligibility["hidePreview"] else text[:300],

@@ -1,0 +1,48 @@
+export type SwarmPulseState = 'paused' | 'stalled' | 'waiting_approval' | 'degraded' | 'healthy'
+export type MemberPulseState = SwarmPulseState | 'retired'
+
+export type PulseApproval = {
+  intentId: string
+  baseVersionId: string
+  taskRevision: number
+  manifestSha256: string
+  memberId: string
+  taskId: string
+  state: 'waiting_approval' | 'needs_human'
+  summary: string
+  actionKind?: string
+  manifest: Record<string, unknown>
+  reason?: string | null
+  requestedAtMs: number
+  sla: { dueAtMs: number; overdue: boolean; escalatedAtMs: number | null; noticeCode: string | null }
+}
+
+export type SwarmPulse = {
+  swarmId: string
+  revision: number
+  archived: boolean
+  state: SwarmPulseState
+  counts: Partial<Record<MemberPulseState, number>>
+  goal: { id: string; state: SwarmPulseState; intervalMs: number; lastPulseMs: number | null; nextDueMs: number | null } | null
+  history: { eventId: number; atMs: number; outcome: string; state?: SwarmPulseState; reason?: string }[]
+  members: {
+    id: string
+    name: string | null
+    state: MemberPulseState
+    executionState: string
+    lastProgressMs: number | null
+    retiredAtMs: number | null
+    retirementSuggestion: { eventId: number; reason: 'idle' | 'consecutive_failures'; noticeCode: string } | null
+    history: { atMs: number; state: MemberPulseState }[]
+  }[]
+  approvals: PulseApproval[]
+  recovery: {
+    breakerOpen: boolean
+    breakerAttempts: number
+    openedAtMs: number | null
+    reason: string | null
+    unresolvedCount: number
+    blocked: boolean
+    lastAttempt: { fenceToken: string; step: string; status: 'ok' | 'blocked'; atMs: number; code: string | null } | null
+  }
+}

@@ -7,10 +7,10 @@
       "input/comparison-before.csv",
       "input/comparison-after.csv"
     ],
-    "runtime_input": "skills/tabular-analysis/tests/fixtures/comparison-before.csv",
+    "runtime_input": "skills/catalog/tabular-analysis/tests/fixtures/comparison-before.csv",
     "runtime_inputs": {
-      "input/comparison-before.csv": "skills/tabular-analysis/tests/fixtures/comparison-before.csv",
-      "input/comparison-after.csv": "skills/tabular-analysis/tests/fixtures/comparison-after.csv"
+      "input/comparison-before.csv": "skills/catalog/tabular-analysis/tests/fixtures/comparison-before.csv",
+      "input/comparison-after.csv": "skills/catalog/tabular-analysis/tests/fixtures/comparison-after.csv"
     },
     "byte_identical_required": true,
     "description": "公开CSV由测试实际读取，未包含股票原题答案或人工标签。"
@@ -24,7 +24,7 @@
     "entry": "scripts/run.py",
     "contract": "acceptance.md",
     "pytest_selectors": [
-      "skills/tabular-analysis/tests/test_numeric_comparison.py"
+      "skills/catalog/tabular-analysis/tests/test_numeric_comparison.py"
     ],
     "expected_collected": 31,
     "no_skips": true

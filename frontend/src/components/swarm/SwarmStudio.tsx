@@ -2,6 +2,7 @@ import { usePageActive } from '../../page-activity'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useLayout } from '../../layout'
 import { useI18n } from '../../i18n'
+import { PauseIcon, PlayIcon } from '../../icons'
 import { usePersistedViewState } from '../../view-state'
 import type { StudioNode } from './swarm-protocol'
 import type { createStudio } from './studio/studio-scene'
@@ -32,7 +33,10 @@ export default function SwarmStudio({ nodes, selected, onSelect, active = true, 
   useEffect(() => { scene.current?.update(nodes) }, [nodes])
   useEffect(() => { scene.current?.select(selected) }, [selected])
   useEffect(() => { scene.current?.motion(motion, layout.reducedMotion, historical) }, [motion, layout.reducedMotion, historical])
-  const motionControl = <button type="button" className="tt-act" disabled={Boolean(renderHeader && layout.reducedMotion)} aria-pressed={renderHeader ? motion && !layout.reducedMotion : motion} onClick={() => setMotion(value => !value)}>{t(motion && (!renderHeader || !layout.reducedMotion) ? 'swarm.studio.motionOn' : 'swarm.studio.motionOff')}</button>
+  const moving = motion && (!renderHeader || !layout.reducedMotion)
+  const motionLabel = t(moving ? 'swarm.studio.motionOn' : 'swarm.studio.motionOff')
+  const compactMotion = Boolean(renderHeader)
+  const motionControl = <button type="button" className={compactMotion ? 'tt-act swarm-icon-action' : 'tt-act'} aria-label={compactMotion ? motionLabel : undefined} disabled={Boolean(renderHeader && layout.reducedMotion)} aria-pressed={moving} onClick={() => setMotion(value => !value)}>{compactMotion ? moving ? <PauseIcon /> : <PlayIcon /> : motionLabel}</button>
   return <section className="swarm-studio" aria-label={t('swarm.studio.title')}>
     {renderHeader ? renderHeader(motionControl) : <header className="swarm-panel-head"><strong hidden={compactHeader}>{t(historical ? 'swarm.legacy.studio' : 'swarm.studio.title')}</strong>{motionControl}</header>}
     <div className="swarm-stage" ref={host}>

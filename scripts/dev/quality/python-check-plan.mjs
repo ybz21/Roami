@@ -35,10 +35,11 @@ function changedPaths() {
 
 function select(path) {
   const skill = [
-    ['skills/presentation-edit/', 'presentation'],
-    ['skills/tabular-analysis/', 'tabular'],
-    ['skills/market-series-report/', 'market'],
-    ['skills/video-assembly/', 'video'],
+    ['skills/catalog/presentation-design/', 'presentation'],
+    ['skills/catalog/presentation-edit/', 'presentation'],
+    ['skills/catalog/tabular-analysis/', 'tabular'],
+    ['skills/catalog/market-series-report/', 'market'],
+    ['skills/catalog/video-assembly/', 'video'],
   ].find(([prefix]) => path.startsWith(prefix))
   if (skill) { plan[skill[1]] = true; return }
   if (/^scripts\/dev\/quality\/|^scripts\/dev\/selftest\/python-check-/.test(path)
@@ -47,9 +48,12 @@ function select(path) {
     if (mode !== 'quick') all()
     return
   }
-  if (['skills/sync-skills.sh', 'scripts/dev/selftest/retired-session-entries.sh'].includes(path)) return
-  if (path.startsWith('skills/okr-development/') && !/\.(?:pyc|pyo)$/.test(path)) {
-    plan.runtime = true; plan.go = true; return
+  if (/^skills\/(?:roami-session|cc-swarm|dev)\/.*\.(?:md|sh)$/.test(path)
+    || ['skills/README.md', 'skills/sync-skills.sh', 'scripts/dev/selftest/retired-session-entries.sh'].includes(path)) return
+  if (path.startsWith('internal/okr/skills/okr-development/')) {
+    if (/\.(?:pyc|pyo)$/.test(path)) all()
+    else { plan.runtime = true; plan.go = true }
+    return
   }
   // All four skill suites use the runtime environment and canonical case fixtures.
   if (/^cases\/|^skills\/|^scripts\/build\/|^scripts\/install\/|^\.githooks\/|^\.github\/actions\//.test(path)

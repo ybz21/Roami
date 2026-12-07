@@ -16,6 +16,7 @@ from roami_agent.storage.swarm_delegations import (
     source_messages,
     user_source,
 )
+from roami_agent.storage.swarm_goal_pulse import configure as configure_pulse
 from roami_agent.storage.swarm_repository import changed, group, receipt
 from roami_agent.storage.swarm_scopes import require_scope
 
@@ -134,6 +135,7 @@ class SwarmDelegations:
                         stamp,
                     ),
                 )
+                configure_pulse(db, swarm_id, delegation_id, stamp=stamp)
                 start = None
                 if bootstrap:
                     from roami_agent.storage.swarm_goal_start import queue_start

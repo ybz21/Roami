@@ -59,9 +59,10 @@ class ToolFinalizationRequired(ToolPreflightError):
 
 
 class ToolCancellation(asyncio.CancelledError):
-    def __init__(self, *, input_stopped):
+    def __init__(self, *, input_stopped, native_action_stop=None):
         super().__init__()
         self.input_stopped = input_stopped is True
+        self.native_action_stop = native_action_stop
 
 
 def public_error_code(value):

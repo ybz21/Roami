@@ -31,7 +31,7 @@ def main():
         path
         for folder in (
             case,
-            repository / "skills/tabular-analysis",
+            repository / "skills/catalog/tabular-analysis",
         )
         for path in folder.rglob("*")
         if path.is_file() and "__pycache__" not in path.parts

@@ -12,6 +12,7 @@ from roami_agent.tools.skill_reads import loaded_workflows
 class Tools:
     def __init__(self, artifacts=None):
         self.registry: dict[str, Tool] = {}
+        self.approval_adapters: dict[str, Tool] = {}
         self.artifacts = artifacts
         self.disabled_tools: set[str] = set()
         self.shell_disabled_roles: set[str] = set()
@@ -52,6 +53,13 @@ class Tools:
         if tool.model_schema is not None:
             Draft202012Validator.check_schema(tool.model_schema)
         self.registry[tool.name] = tool
+
+    def register_approval_adapter(self, tool):
+        """Register a gate-only write adapter; success must carry its actual receiptId."""
+        if tool.effect != "write" or tool.name in self.approval_adapters:
+            raise DomainError("INVALID_APPROVAL_ADAPTER")
+        Draft202012Validator.check_schema(tool.schema)
+        self.approval_adapters[tool.name] = tool
 
     def optional_skill_metadata(self):
         if not self.directory:

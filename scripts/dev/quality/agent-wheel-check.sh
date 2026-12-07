@@ -13,12 +13,13 @@ for bundle in standard product; do
     folder="$workspace/$bundle"
     bundled=0
     application=()
-    tests=(test_independent_team.py test_scoped_coordination_upgrade.py test_tool_receipts.py)
+    tests=(test_context_rollover.py test_swarm_goal_pulse.py test_swarm_member_health.py test_independent_team.py test_scoped_coordination_upgrade.py test_tool_receipts.py)
     if [[ "$bundle" == product ]]; then
         bundled=1
         application=(--application roami_okr.runtime)
-        tests=(test_swarm_daily_http.py test_okr_development_skill.py)
+        tests=(test_context_rollover.py test_swarm_context_rollover.py test_swarm_goal_pulse.py test_swarm_member_health.py test_swarm_daily_http.py test_okr_development_skill.py)
     fi
+    tests+=(test_external_action_reconciliation.py test_preflight_gate.py test_local_go_gateway.py)
     ROAMI_AGENT_PRODUCT_BUNDLE="$bundled" uv build --wheel "$runtime" --out-dir "$folder"
     uv venv --python 3.12 "$folder/venv" --quiet
     uv pip sync --python "$folder/venv/bin/python" "$workspace/requirements.txt" --quiet
@@ -36,6 +37,13 @@ assert Path(roami_agent.__file__).is_relative_to(Path(sys.prefix))
 product = sys.argv[1] == "product"
 assert (find_spec("roami_okr") is not None) == product, "roami_okr"
 print(f"{sys.argv[1]} wheel: package boundary verified")
+if product:
+    import roami_okr
+    from roami_okr.authoring_skill import authoring_skill
+
+    entry = Path(roami_okr.__file__).with_name("skills") / "okr-development" / "SKILL.md"
+    assert authoring_skill() == (entry,)
+    print("product wheel: roami_okr/skills/okr-development/SKILL.md verified")
 PY
         "$folder/venv/bin/python" -I - "$folder/data" <<'PYTHON'
 import json
@@ -65,10 +73,20 @@ import sys
 from roami_agent.storage.migrations import SCHEMA_VERSION
 
 with sqlite3.connect(sys.argv[1]) as db:
-    assert db.execute("SELECT MAX(version) FROM schema_meta").fetchone()[0] == SCHEMA_VERSION
-    assert db.execute(
-        "SELECT version FROM schema_meta WHERE version BETWEEN 40 AND 41 ORDER BY version"
-    ).fetchall() == [(40,), (41,)]
+    assert SCHEMA_VERSION == 50
+    assert db.execute("SELECT version FROM schema_meta ORDER BY version").fetchall() == [
+        (version,) for version in range(1, 51)
+    ]
+    assert db.execute("PRAGMA table_info(tool_call_reconciliations)").fetchall()
+    assert db.execute("PRAGMA table_info(context_rollover_checkpoints)").fetchall()
+    assert db.execute("PRAGMA table_info(swarm_recovery_attempts)").fetchall()
+    assert db.execute("PRAGMA table_info(workspace_reservations)").fetchall()
+    for table in ("approval_gate_decisions", "approval_gate_claims", "approval_gate_events"):
+        assert db.execute("PRAGMA table_info(" + table + ")").fetchall()
+    assert {"private_member_id", "private_work_id", "private_task_revision"} <= {
+        column[1] for column in db.execute("PRAGMA table_info(swarm_posts)")
+    }
+    assert "intake_paused" in {column[1] for column in db.execute("PRAGMA table_info(swarm_members)")}
     assert db.execute("PRAGMA foreign_key_check").fetchall() == []
 print(f"roami-agent --initialize: schema v{SCHEMA_VERSION}")
 PY

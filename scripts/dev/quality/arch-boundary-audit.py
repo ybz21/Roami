@@ -3,6 +3,7 @@ import json
 import re
 import subprocess
 import sys
+from bisect import bisect_right
 from collections import Counter
 from importlib.util import resolve_name
 from os import fsdecode
@@ -14,6 +15,18 @@ AGENT_SOURCE = PYTHON_ROOT / "roami_agent"
 SHARED_UI_ROOTS = (
     Path("frontend/src/components/swarm"),
     Path("frontend/src/components/agent"),
+)
+LOCALE_ROOT = Path("frontend/src/i18n/locales")
+OKR_LOCALES = {LOCALE_ROOT / locale / "okr.ts" for locale in ("en-US", "zh-CN")}
+OKR_LOCALE_IMPORTS = {
+    LOCALE_ROOT / f"{locale}.ts": {f"import okr from './{locale}/okr'", "...okr,"}
+    for locale in ("en-US", "zh-CN")
+}
+TEAM_COPY_ROOTS = (
+    *SHARED_UI_ROOTS,
+    LOCALE_ROOT,
+    AGENT_SOURCE / "replies",
+    Path("internal/cli/swarm"),
 )
 OKR_TOKEN = re.compile(r"okr", re.IGNORECASE)
 PRODUCT_SOURCES = {PYTHON_ROOT / name for name in ("roami_okr",)}
@@ -27,7 +40,7 @@ FRAMEWORK_PROXY = Path("internal/server/agent-runtime.go")
 PROMOTION_TERMS = re.compile(r"roami_publication|bilibili|x_channel", re.IGNORECASE)
 PROMOTION_ROOTS = (
     Path("agent-runtime"),
-    Path("skills/okr-development"),
+    Path("internal/okr/skills/okr-development"),
     Path("scripts/build"),
 )
 PROMOTION_FILES = {
@@ -40,6 +53,74 @@ SQL_STATEMENT = re.compile(
 )
 BUSINESS_TERMS = re.compile(
     r"okr|bilibili|x_channel|reviewedPublications|daily-operations", re.IGNORECASE
+)
+LEDGER_OWNERS = (Path("agent-runtime/migrations"), AGENT_SOURCE / "storage")
+LEDGER_TABLES = (
+    "swarm_goal_pulse",
+    "swarm_pulse_events",
+    "swarm_pulse_admissions",
+    "tool_call_reconciliations",
+    "workspace_reservations",
+    "approval_gate_decisions",
+    "approval_gate_claims",
+    "approval_gate_events",
+    "swarm_member_health",
+    "context_rollover_checkpoints",
+    "swarm_recovery_attempts",
+)
+LEDGER_NAME = r"\b(?:" + "|".join(LEDGER_TABLES) + r")\b"
+LEDGER_REFERENCE = re.compile(LEDGER_NAME, re.IGNORECASE)
+LEDGER_STORAGE_MODULES = {
+    "swarm_goal_pulse",
+    "swarm_member_health",
+    "swarm_recovery_attempts",
+    "workspace_reservations",
+}
+# These suites inspect or seed isolated databases to exercise persistence and recovery.
+LEDGER_TESTS = {
+    Path("agent-runtime/tests") / f"test_{name}.py"
+    for name in (
+        "approval_gate",
+        "context_rollover",
+        "external_action_reconciliation",
+        "persistent_goal_redlines",
+        "preflight_gate",
+        "swarm_context_rollover",
+        "swarm_goal_pulse",
+        "swarm_member_health",
+        "swarm_pulse_view",
+    )
+}
+WHEEL_SCHEMA_PROBE = Path("scripts/dev/quality/agent-wheel-check.sh")
+AUDIT_SOURCES = {
+    Path("scripts/dev/quality") / name
+    for name in ("arch-boundary-audit.py", "arch-boundary-audit-test.py")
+}
+LEDGER_DESIGN_DOCS = {
+    Path("docs/design/20261206-persistent-goal-runtime") / name
+    for name in ("README.md", "roadmap.md", "tech.html")
+}
+SQL_LITERAL_JOIN = re.compile(
+    r"""(?P<quote>'''|\"\"\"|['"\x60])(?:[ \t]*(?:\+|\\)[ \t\r\n]*"""
+    r"""(?:[fFrRuUbB]{0,2})(?:'''|\"\"\"|['"\x60])|[ \t\r\n]+[fFrRuUbB]{0,2}(?P=quote))"""
+)
+SOURCE_ESCAPE = re.compile(
+    r"\\(?:[nrtbfv0]|x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8})"
+)
+SQL_GAP = r"(?:\s|/\*.*?\*/|--[^\n]*\n)+"
+SQL_CONFLICT = rf"(?:OR{SQL_GAP}(?:ABORT|FAIL|IGNORE|REPLACE|ROLLBACK){SQL_GAP})?"
+SQL_EXISTS = rf"(?:IF{SQL_GAP}(?:NOT{SQL_GAP})?EXISTS{SQL_GAP})?"
+SQL_IDENT = r"""(?:\\?["']|\x60|\[)?\w+(?:\\?["']|\x60|\])?"""
+SQL_TARGET = rf"""(?:{SQL_IDENT}\s*\.\s*)?(?:\\?["']|\x60|\[)?(?P<table>{LEDGER_NAME})"""
+LEDGER_WRITE = re.compile(
+    rf"\b(?:INSERT{SQL_GAP}{SQL_CONFLICT}INTO|UPDATE{SQL_GAP}{SQL_CONFLICT}"
+    rf"|DELETE{SQL_GAP}FROM|REPLACE{SQL_GAP}INTO|MERGE{SQL_GAP}INTO"
+    rf"|(?:ALTER|DROP){SQL_GAP}TABLE{SQL_GAP}{SQL_EXISTS}"
+    rf"|CREATE{SQL_GAP}(?:(?:TEMP|TEMPORARY|VIRTUAL){SQL_GAP})?TABLE{SQL_GAP}{SQL_EXISTS}"
+    rf"|TRUNCATE{SQL_GAP}(?:TABLE{SQL_GAP})?"
+    rf"|CREATE{SQL_GAP}(?:UNIQUE{SQL_GAP})?INDEX{SQL_GAP}{SQL_EXISTS}{SQL_IDENT}{SQL_GAP}ON)"
+    rf"(?:{SQL_GAP})?{SQL_TARGET}",
+    re.IGNORECASE | re.DOTALL,
 )
 SOURCE_EXTENSIONS = {
     ".css",
@@ -70,7 +151,7 @@ GO_FILE_SUFFIXES = re.compile(
 )
 
 
-def repository_files():
+def repository_entries():
     files = subprocess.check_output(
         ["git", "ls-files", "-z", "-co", "--exclude-standard"]
     )
@@ -78,7 +159,7 @@ def repository_files():
         {
             path
             for name in fsdecode(files).split("\0")
-            if name and (path := Path(name)).is_file()
+            if name and ((path := Path(name)).is_file() or path.is_symlink())
         }
     )
 
@@ -260,6 +341,16 @@ def promotion_residue_violations(files):
                 yield f"{file}:{line}: project business term {match.group()}"
 
 
+def skill_layer_violations(files):
+    for file in files:
+        if file.parts[0] != "skills":
+            continue
+        if "okr-development" in file.parts[1:]:
+            yield f"{file}: OKR authoring Skill belongs under internal/okr/skills/"
+        if file.suffix == ".go":
+            yield f"{file}: skills/ cannot contain Go source"
+
+
 def name_violations(files):
     for file in files:
         stem = re.sub(r"^(?:test_)|(?:[._](?:test|spec))$", "", file.stem)
@@ -278,22 +369,124 @@ def name_violations(files):
 
 def frontend_zero_okr_violations(files):
     for file in files:
-        if not any(root in file.parents for root in SHARED_UI_ROOTS):
+        if file in OKR_LOCALES or not any(
+            root in file.parents for root in (*SHARED_UI_ROOTS, LOCALE_ROOT)
+        ):
             continue
-        if OKR_TOKEN.search(file.read_text(encoding="utf-8", errors="replace")):
-            yield f"{file}: shared swarm/agent UI must not reference OKR identifiers, routes, error codes, classes or i18n keys"
+        imports = OKR_LOCALE_IMPORTS.get(file, ())
+        source = file.read_text(encoding="utf-8", errors="replace")
+        for line, content in enumerate(source.splitlines(), 1):
+            if content.strip() not in imports and OKR_TOKEN.search(content):
+                yield f"{file}:{line}: shared swarm/agent UI must not reference OKR identifiers, routes, error codes, classes or i18n keys"
+
+
+def team_copy_violations(files):
+    for file in files:
+        if any(root in file.parents for root in TEAM_COPY_ROOTS):
+            source = file.read_text(encoding="utf-8", errors="replace")
+            for line, content in enumerate(source.splitlines(), 1):
+                if "蜂群" in content:
+                    yield f"{file}:{line}: use 团队 in place of 蜂群"
+
+
+def join_sql_literals(source):
+    # Keep the source offsets of statements that span several literals.
+    parts = []
+    joins, removed = [0], [0]
+    start = 0
+    for match in SQL_LITERAL_JOIN.finditer(source):
+        parts.append(source[start : match.start()])
+        joins.append(match.start() - removed[-1])
+        removed.append(removed[-1] + len(match.group()))
+        start = match.end()
+    parts.append(source[start:])
+    return "".join(parts), joins, removed
+
+
+def ledger_violations(files):
+    for file in files:
+        if file in LEDGER_TESTS or file in LEDGER_DESIGN_DOCS or file in AUDIT_SOURCES or any(
+            root in file.parents for root in LEDGER_OWNERS
+        ):
+            continue
+        try:
+            source = file.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            continue
+        yield from ledger_source_violations(file, source)
+
+
+def storage_import_offsets(file, source, line_starts):
+    def text_offset(node):
+        start = line_starts[node.lineno - 1]
+        end = line_starts[node.lineno] if node.lineno < len(line_starts) else len(source)
+        # Python AST columns count UTF-8 bytes.
+        return start + len(source[start:end].encode()[: node.col_offset].decode())
+
+    for node in ast.walk(ast.parse(source, filename=str(file))):
+        if not isinstance(node, ast.ImportFrom) or node.level or not node.module:
+            continue
+        if node.module == "roami_agent.storage":
+            for alias in node.names:
+                if alias.name in LEDGER_STORAGE_MODULES:
+                    yield text_offset(alias)
+        else:
+            package, _, module = node.module.rpartition(".")
+            if package == "roami_agent.storage" and module in LEDGER_STORAGE_MODULES:
+                offset = source.find(module, text_offset(node), text_offset(node.names[0]))
+                if offset != -1:
+                    yield offset
+
+
+def ledger_source_violations(file, source):
+    # A literal escape must delimit SQL tokens without moving their source positions.
+    view = SOURCE_ESCAPE.sub(lambda match: " " * len(match[0]), source)
+    sql, joins, removed = join_sql_literals(view)
+    writes = list(LEDGER_WRITE.finditer(sql))
+    source_references = list(LEDGER_REFERENCE.finditer(view))
+    joined_references = list(LEDGER_REFERENCE.finditer(sql))
+    if not writes and not source_references and not joined_references:
+        return
+
+    line_starts = [0, *(match.end() for match in re.finditer("\n", source))]
+
+    def original_offset(offset):
+        return offset + removed[bisect_right(joins, offset) - 1]
+
+    if file != WHEEL_SCHEMA_PROBE:
+        imports = set()
+        if AGENT_SOURCE in file.parents and file.suffix in {".py", ".pyi"}:
+            imports.update(storage_import_offsets(file, source, line_starts))
+        references = {
+            (match.start(), match.group()) for match in source_references
+        } | {
+            (original_offset(match.start()), match.group()) for match in joined_references
+        }
+        for line, table in dict.fromkeys(
+            (bisect_right(line_starts, start), table)
+            for start, table in sorted(references)
+            if start not in imports
+        ):
+            yield f"{file}:{line}: persistent goal ledger table {table} is private to storage"
+    for match in writes:
+        line = bisect_right(line_starts, original_offset(match.start()))
+        yield f"{file}:{line}: persistent goal ledger write to {match['table']} requires a storage or migration owner"
 
 
 def main():
-    paths = repository_files()
+    entries = repository_entries()
+    paths = [path for path in entries if path.is_file()]
     files = [file for file in paths if file.suffix in SOURCE_EXTENSIONS]
     violations = [
         *go_violations(files),
         *python_violations(files),
         *promotion_residue_violations(paths),
+        *skill_layer_violations(entries),
         *name_violations(files),
         *framework_violations(paths),
-        *frontend_zero_okr_violations(files),
+        *frontend_zero_okr_violations(paths),
+        *team_copy_violations(paths),
+        *ledger_violations(paths),
     ]
     if violations:
         print("\n".join(violations), file=sys.stderr)

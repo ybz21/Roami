@@ -22,7 +22,7 @@ RUN uv pip install --python .venv/bin/python "openpyxl>=3.1,<4"
 RUN apt-get update && apt-get install -y --no-install-recommends gcc python3-dev libsndfile1 && rm -rf /var/lib/apt/lists/*
 RUN uv pip install --python .venv/bin/python "opencv-python-headless==4.13.0.92" "numpy==2.2.6" "scipy==1.15.3" "numba==0.61.2" "llvmlite==0.44.0" "soundfile==0.13.1" "pesq==0.0.4" "pystoi==0.4.1" "librosa==0.11.0" "onnxruntime==1.22.1"
 COPY agent-runtime/src ./src
-COPY skills/okr-development ./skills/okr-development
+COPY internal/okr/skills/okr-development ./internal/okr/skills/okr-development
 COPY agent-runtime/migrations ./migrations
 COPY prompts/*.md ./prompts/
 # Evaluation cases stay on the host, outside the agent image build context.

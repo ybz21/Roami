@@ -14,8 +14,8 @@ from pathlib import Path
 import uvicorn
 
 from roami_agent.context.chat_images import ChatImages
+from roami_agent.context.checkpoint_compaction import CheckpointedContext
 from roami_agent.context.maintenance import ContextMaintenance
-from roami_agent.context.projection import Context
 from roami_agent.context.prompt_builder import PromptBuilder
 from roami_agent.context.token_estimate import request_context
 from roami_agent.context.vision_inputs import VisionInputs
@@ -46,7 +46,11 @@ from roami_agent.coordinator.main_model_selection import (
 from roami_agent.coordinator.native_main_capabilities import NativeMainCapabilities
 from roami_agent.coordinator.native_workspace_queue import native_turn_binding, running_native_mains
 from roami_agent.core.loop import AgentLoop
+from roami_agent.dispatch.approval_resume import KIND as APPROVAL_RESUME_JOB
+from roami_agent.dispatch.approval_resume import ApprovalResume
 from roami_agent.dispatch.daily_briefs import DailyBriefs
+from roami_agent.dispatch.goal_reconciler import SCAN_INTERVAL_SECONDS, GoalReconciler
+from roami_agent.dispatch.preflight_gate import PreflightGate
 from roami_agent.dispatch.reminders import Reminders
 from roami_agent.dispatch.resource_controls import ResourceControls
 from roami_agent.dispatch.resource_leases import ResourceLeases
@@ -93,10 +97,12 @@ from roami_agent.storage.artifact_retention import ArtifactRetention
 from roami_agent.storage.artifact_store import ArtifactStore
 from roami_agent.storage.database import Database
 from roami_agent.storage.native_sessions import NativeSessions
+from roami_agent.storage.swarm_goal_pulse import KIND as GOAL_PULSE_JOB
 from roami_agent.storage.swarm_members import MEMBER_MODEL_JOB
 from roami_agent.storage.task_deliverables import TaskDeliverables
 from roami_agent.storage.turn_journal import TurnJournal
 from roami_agent.storage.workspace_files import WorkspaceFiles
+from roami_agent.tools.action_approval import register_coordinated_action_approval
 from roami_agent.tools.artifacts import register_artifact_tools
 from roami_agent.tools.browser import register_browser_tools
 from roami_agent.tools.cli_commands import CLICommands
@@ -208,7 +214,7 @@ class Runtime:
             self.notification_policy,
             timeout=self.settings.proactive_timeout_seconds,
         )
-        self.context = Context(
+        self.context = CheckpointedContext(
             database,
             model,
             keep_recent_tokens=self.settings.keep_recent_tokens,
@@ -241,6 +247,7 @@ class Runtime:
         self.artifact_monitor = None
         self.native_reconciliation_monitor = None
         self.native_session_monitor = None
+        self.goal_pulse_monitor = None
         self.swarm_recovery_monitor = None
         self.runtime_history_monitor = None
         self.native_sessions = NativeSessions(database)
@@ -493,10 +500,23 @@ class Runtime:
         self.settled_route_recovery = None
         if plugin.register_tools:
             plugin.register_tools(self)
+        if "swarm_action_approval" not in self.tools.registry:
+            register_coordinated_action_approval(
+                self.tools, self.main_capabilities.capability_input
+            )
         if plugin.control_jobs:
             self.scheduler.control_jobs.update(plugin.control_jobs(self))
         self.member_model_selections = MemberModelSelections(database, self.executor, self.wakeup)
         self.scheduler.control_jobs[MEMBER_MODEL_JOB] = self.member_model_selections.advance
+        self.preflight = PreflightGate(
+            database, self.settings, getattr(self.executor, "command", None), self.wakeup
+        )
+        self.scheduler.preflight = self.preflight
+        self.goal_reconciler = GoalReconciler(database, self.wakeup, self.preflight)
+        self.scheduler.control_jobs[GOAL_PULSE_JOB] = self.goal_reconciler.run
+        self.scheduler.control_jobs[APPROVAL_RESUME_JOB] = ApprovalResume(
+            database, self.wakeup, self.preflight
+        ).run
         if isinstance(self.executor, CodingExecutor):
             self.executor.capabilities = self.professional_capabilities
 
@@ -570,6 +590,12 @@ class Runtime:
         if self.settings.proactive_enabled:
             await self.proactive.recover()
         self.supervisor = asyncio.create_task(self.scheduler.run(), name="roami-agent-supervisor")
+        self.goal_pulse_monitor = asyncio.create_task(
+            self._monitor(
+                "Goal pulse scheduling", SCAN_INTERVAL_SECONDS, self.goal_reconciler.tick
+            ),
+            name="roami-agent-goal-pulse",
+        )
         if self.executor and getattr(self.executor, "can_reconcile", False):
             self.external_monitor = asyncio.create_task(self._monitor_external())
             self.settled_route_recovery = asyncio.create_task(
@@ -721,6 +747,7 @@ class Runtime:
     async def close(self):
         self.stopping = True
         self.scheduler.stopping = self.dispatch.stopping = True
+        await self.preflight.close()
         self.mcp.shutting_down = True
         if self.improvement is not None and self.improvement.report_worker:
             await self.improvement.report_worker.close()
@@ -761,7 +788,11 @@ class Runtime:
         if self.control_monitor:
             self.control_monitor.cancel()
             await asyncio.gather(self.control_monitor, return_exceptions=True)
-        for monitor in (self.swarm_recovery_monitor, self.runtime_history_monitor):
+        for monitor in (
+            self.goal_pulse_monitor,
+            self.swarm_recovery_monitor,
+            self.runtime_history_monitor,
+        ):
             if monitor:
                 monitor.cancel()
                 await asyncio.gather(monitor, return_exceptions=True)

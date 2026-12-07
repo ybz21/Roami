@@ -26,8 +26,16 @@ from roami_agent.protocol.serialization import encoded
 from roami_agent.protocol.tool_arguments import ToolArgumentsError
 from roami_agent.replies.source_review import DraftReviewRejected, ReplyReviewUnavailable
 from roami_agent.replies.task_progress import task_progress
+from roami_agent.storage.approval_gate import reconcile_submission
 from roami_agent.storage.context_admission import assert_context_admitted
 from roami_agent.storage.database import row
+from roami_agent.storage.external_action_reconciliation import (
+    NativeActionStop,
+    action_digest,
+    reconcile_native_action_stop,
+    reconcile_tool,
+    uncertain_tool_result,
+)
 from roami_agent.storage.task_context import model_task_projection
 from roami_agent.storage.task_handoff import request_handoff_complete
 from roami_agent.storage.transcript_repository import message
@@ -106,9 +114,20 @@ class ToolGateway:
 
         def plan(db):
             assert_context_admitted(db, turn)
+            run = (
+                row(
+                    db,
+                    "SELECT a.task_revision FROM task_attempts a JOIN tasks t ON t.id=a.task_id "
+                    "WHERE a.id=? AND a.task_id=? AND t.owner_id=?",
+                    (binding["runId"], binding.get("taskId"), turn["owner_id"]),
+                )
+                if tool and tool.effect == "write" and binding.get("runId")
+                else None
+            )
             db.execute(
-                "INSERT INTO tool_calls(id,turn_id,assistant_message_id,tool_name,arguments_json,effect,state,idempotency_key,created_ms,updated_ms) "
-                "VALUES(?,?,?,?,?,?,'planned',?,?,?)",
+                "INSERT INTO tool_calls(id,turn_id,assistant_message_id,tool_name,arguments_json,effect,state,"
+                "idempotency_key,created_ms,updated_ms,lease_epoch,native_launch_key,action_revision,action_sha256) "
+                "VALUES(?,?,?,?,?,?,'planned',?,?,?,?,?,?,?)",
                 (
                     tool_id,
                     turn["id"],
@@ -119,11 +138,18 @@ class ToolGateway:
                     turn["id"] + ":" + call["id"],
                     now_ms(),
                     now_ms(),
+                    turn.get("lease_epoch") or 0,
+                    binding.get("nativeLaunchKey"),
+                    run["task_revision"] if run else turn.get("revision"),
+                    action_digest(operation_name, args)
+                    if tool and tool.effect == "write"
+                    else None,
                 ),
             )
 
         await self.db.call(plan, write=True)
         preflight_error = None
+        timed_out = False
         try:
             if rejection:
                 raise DomainError(rejection, 409)
@@ -159,6 +185,7 @@ class ToolGateway:
                         raise DomainError("TASK_COMPLETION_RESTART_FORBIDDEN", 409)
 
             def start(db):
+                assert_context_admitted(db, turn)
                 db.execute("UPDATE tool_calls SET state='running' WHERE id=?", (tool_id,))
                 self.activity(
                     db,
@@ -213,7 +240,11 @@ class ToolGateway:
                 await self.db.call(write_progress, write=True)
 
             value = await self.tools.invoke(
-                call, role, dict(binding, progress=progress, assistantMessageId=mid)
+                call,
+                role,
+                dict(
+                    binding, progress=progress, assistantMessageId=mid, approvalToolCallId=tool_id
+                ),
             )
             if (
                 operation_name == "file_read"
@@ -237,6 +268,7 @@ class ToolGateway:
                 else "succeeded"
             )
         except (DomainError, TimeoutError, OSError, httpx.HTTPError) as exc:
+            timed_out = isinstance(exc, (TimeoutError, httpx.TimeoutException))
             value = {"error": exc.code if isinstance(exc, DomainError) else "TOOL_FAILED"}
             recovery = review_input_recovery(value["error"])
             if recovery is None and self.error_recovery:
@@ -714,6 +746,7 @@ class ToolGateway:
                 or isinstance(exc, ToolCancellation)
                 and exc.input_stopped
             )
+            proof = exc.native_action_stop if isinstance(exc, ToolCancellation) else None
 
             def cancelled(db):
                 state = "cancelled" if stopped else "unknown"
@@ -728,6 +761,14 @@ class ToolGateway:
                     "tool.completed",
                     {"toolCallId": tool_id, "toolName": operation_name, "state": state},
                 )
+                if tool and tool.effect == "write":
+                    if (
+                        isinstance(proof, NativeActionStop)
+                        and proof.binding.tool_call_id == tool_id
+                        and reconcile_native_action_stop(db, proof)
+                    ):
+                        return
+                    reconcile_tool(db, tool_id, uncertain=True)
 
             await self.db.call(cancelled, write=True)
             self.wakeup.set()
@@ -828,6 +869,16 @@ class ToolGateway:
                     "state": committed_state,
                 },
             )
+            if tool and tool.effect == "write":
+                if operation_name == "swarm_action_approval" and args.get("operation") == "execute":
+                    reconcile_submission(db, tool_id)
+                reconcile_tool(
+                    db,
+                    tool_id,
+                    uncertain=timed_out
+                    or committed_state == "unknown"
+                    or uncertain_tool_result(committed_value),
+                )
             return committed_state, committed_value
 
         state, value = await self.db.call(finish, write=True)

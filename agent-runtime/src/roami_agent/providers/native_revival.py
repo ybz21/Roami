@@ -6,8 +6,10 @@ import json
 
 from roami_agent.protocol.errors import DomainError, public_error_code
 from roami_agent.protocol.serialization import encoded
+from roami_agent.protocol.turn_progress import turn_progress
 from roami_agent.replies.background_health import background_outcome
 from roami_agent.storage.database import row
+from roami_agent.storage.external_action_reconciliation import has_unresolved_actions
 
 MISSING = "SESSION_TARGET_NOT_FOUND"
 
@@ -20,6 +22,7 @@ def assert_revival_safe(db, conversation_id, session_id, *, task_id=None, run_id
             "AND x.effect='write' AND x.state IN ('planned','running','unknown')",
             (conversation_id,),
         )
+        or has_unresolved_actions(db, conversation_id)
         or row(
             db,
             "SELECT 1 FROM session_dispatches WHERE session_id=? AND "
@@ -54,7 +57,7 @@ def revival_notice(db, owner, conversation_id, binding, code):
     )
 
 
-async def prepare_revival(command, binding):
+async def prepare_revival(command, binding, *, recovery_receipt=None):
     original = json.loads(binding["binding_json"])
     source = binding["launch_key"]
     provider_id = binding["provider_id"]
@@ -89,12 +92,25 @@ async def prepare_revival(command, binding):
     }
     if classifier := origin.get("classifierModel"):
         spec["classifierModel"] = classifier
+    progress = turn_progress.get()
     try:
         async with asyncio.timeout(65):
+            if progress:
+                progress.start_native(key)
             status = await command("launch", "--file", "-", spec=spec)
+            adopted = status.get("recoveryAdopted") is True
             key = status.get("recoveryLaunchKey", key)
-            if not isinstance(key, str) or not key.startswith("native-restore:"):
+            recovered_from = status.get("recoverySourceKey", source)
+            if (
+                not isinstance(key, str)
+                or not key
+                or not isinstance(recovered_from, str)
+                or not recovered_from
+                or (not key.startswith("native-restore:") and "recoverySourceKey" not in status)
+            ):
                 raise DomainError("SESSION_RECOVERY_BINDING_CONFLICT", 409)
+            if progress:
+                progress.start_native(key)
             while not status.get("result"):
                 await asyncio.sleep(0.5)
                 status = await command("status", "--key", key)
@@ -115,7 +131,7 @@ async def prepare_revival(command, binding):
     if (
         proof.get("ready") is not True
         or proof.get("launchKey") != key
-        or proof.get("recoveredFrom") != source
+        or proof.get("recoveredFrom") != recovered_from
         or proof.get("executor") != binding["executor"]
         or proof.get("configuredModel") != binding["model"]
         or not proof.get("sessionId")
@@ -138,4 +154,13 @@ async def prepare_revival(command, binding):
         or prepared.get("providerHomeExplicit") != original.get("providerHomeExplicit")
     ):
         raise DomainError("SESSION_RECOVERY_BINDING_CONFLICT", 409)
+    if progress:
+        progress.native_stop = "confirmed"
+    if recovery_receipt is not None:
+        recovery_receipt.update(
+            launchKey=key,
+            sourceKey=recovered_from,
+            sessionId=proof["sessionId"],
+            adopted=adopted,
+        )
     return proof

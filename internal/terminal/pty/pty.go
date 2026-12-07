@@ -54,5 +54,7 @@ var upgrader = websocket.Upgrader{
 	},
 }
 
-// A confirmed missing session cannot be reattached by retrying.
-const closeSessionGone = 4404
+const (
+	closeSessionGone   = 4404
+	closeSessionExited = 4405
+)

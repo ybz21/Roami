@@ -44,7 +44,9 @@ async def scheduled_project(tmp_path):
     driver = root / DRIVER.removeprefix("assets/")
     driver.parent.mkdir(parents=True)
     driver.write_bytes(
-        (Path(__file__).resolve().parents[2] / "skills/okr-development" / DRIVER).read_bytes()
+        (
+            Path(__file__).resolve().parents[2] / "internal/okr/skills/okr-development" / DRIVER
+        ).read_bytes()
     )
     cli = tmp_path / "bin/roami"
     cli.parent.mkdir()

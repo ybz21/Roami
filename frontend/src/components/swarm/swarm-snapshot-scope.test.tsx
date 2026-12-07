@@ -140,3 +140,32 @@ it('applies a paged snapshot and updates one work item without losing its siblin
   await waitFor(() => expect(result.current.data?.name).toBe('Reconnected'))
   expect(vi.mocked(openEventStream)).toHaveBeenCalledTimes(2)
 })
+
+it('retains pulse data on failure while accepting subsequent team deltas', async () => {
+  const path = '/agent/swarms/' + id
+  const pulse = { swarmId: id, state: 'healthy' }
+  let failPulse = false
+  vi.mocked(api).mockImplementation(async (_method, route) => {
+    if (route === path + '/pulse') {
+      if (failPulse) throw new Error('offline')
+      return { data: pulse }
+    }
+    return { data: { id, sequence: 1, name: 'Team chat', revision: 1 } }
+  })
+  let stream!: ReadableStreamDefaultController<Uint8Array>
+  vi.mocked(openEventStream).mockImplementation(async () => new Response(new ReadableStream({
+    start(controller) { stream = controller },
+  })))
+  const { result } = renderHook(() => useSwarmSnapshot(id, true))
+  await waitFor(() => expect(result.current.pulse).toEqual(pulse))
+  failPulse = true
+  await act(async () => { await result.current.refreshPulse() })
+  expect(result.current.pulseFailed).toBe(true)
+  expect(result.current.pulse).toEqual(pulse)
+  expect(result.current.error).toBe(false)
+  const updated = { id, sequence: 2, name: 'Chat remains available', revision: 2 }
+  await act(async () => stream.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ id: 2, kind: 'swarm.snapshot', payload: updated })}\n\n`)))
+  await waitFor(() => expect(result.current.data?.name).toBe(updated.name))
+  expect(result.current.error).toBe(false)
+  expect(result.current.pulse).toEqual(pulse)
+})

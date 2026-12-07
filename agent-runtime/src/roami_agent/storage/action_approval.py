@@ -26,7 +26,8 @@ class ActionApprovalLedger:
     def record_intent(db, owner, scope, action_kind, key, *, swarm, delegation, member, turn):
         ident = identity()
         db.execute(
-            "INSERT INTO action_intents VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO action_intents(id,owner_id,scope_kind,scope_id,swarm_id,delegation_id,"
+            "member_id,business_key,action_kind,created_turn_id,created_ms) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
             (ident, owner, *scope, swarm, delegation, member, key, action_kind, turn, now_ms()),
         )
         return ident

@@ -21,7 +21,7 @@ def main():
     args = parser.parse_args()
     case = Path(__file__).resolve().parents[1]
     repo = case.parents[1]
-    package = repo / "skills/video-assembly"
+    package = repo / "skills/catalog/video-assembly"
     output = args.output.resolve()
     if not args.image:
         parser.error("A locally available frozen --image is required")
@@ -67,7 +67,7 @@ def main():
         "-e",
         "PYTHONDONTWRITEBYTECODE=1",
         "-v",
-        str(package) + ":/repository/skills/video-assembly:ro",
+        str(package) + ":/repository/skills/catalog/video-assembly:ro",
         "-v",
         str(case) + ":/repository/cases/case-104-mech-vi01:ro",
         "-v",
@@ -83,7 +83,7 @@ def main():
         "-o",
         "xfail_strict=true",
         "--junitxml=/proof/junit.xml",
-        "/repository/skills/video-assembly/tests/test_clip_inspection.py",
+        "/repository/skills/catalog/video-assembly/tests/test_clip_inspection.py",
     ]
     with (output / "tests.log").open("w") as log:
         try:

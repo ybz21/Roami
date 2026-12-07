@@ -6,12 +6,15 @@ import json
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import identity, now_ms
 from roami_agent.protocol.serialization import encoded
-from roami_agent.storage.control_retry import defer_control
-from roami_agent.storage.database import row
+from roami_agent.storage import swarm_goal_pulse as pulse
+from roami_agent.storage.database import event, row
 from roami_agent.storage.swarm_coordination import enqueue
 from roami_agent.storage.swarm_delegations import current_delegation
+from roami_agent.storage.workspace_reservations import LEASE_MS, WAIT_REASON
 
 KIND = "swarm.goal.wake"
+MAX_BLOCKED_ATTEMPTS = 12
+MAX_BACKOFF_MS = 5 * 60 * 1000
 
 
 def queue(db, owner, swarm_id, delegation_id, trigger):
@@ -36,7 +39,15 @@ def queue(db, owner, swarm_id, delegation_id, trigger):
     return {"jobId": job_id, **payload}
 
 
-def advance(db, job_id, *, check_trigger=None, on_failure=None):
+def advance(
+    db,
+    job_id,
+    *,
+    check_trigger=None,
+    on_failure=None,
+    on_blocked=None,
+    preflight=None,
+):
     job = row(db, "SELECT * FROM jobs WHERE id=? AND kind=?", (job_id, KIND))
     if not job or job["state"] not in {"queued", "running", "done"}:
         raise DomainError("SWARM_WAKE_NOT_CURRENT", 409)
@@ -53,11 +64,12 @@ def advance(db, job_id, *, check_trigger=None, on_failure=None):
 
     team = row(
         db,
-        "SELECT archived FROM swarm_groups WHERE id=? AND owner_id=?",
+        "SELECT archived,conversation_id FROM swarm_groups WHERE id=? AND owner_id=?",
         (payload["swarmId"], payload["ownerId"]),
     )
     if not team or team["archived"]:
         return finish(skipped="team_unavailable")
+    circuit_open = False
     try:
         marker = payload["scheduleTrigger"]
         current_delegation(db, payload["ownerId"], payload["swarmId"], marker["delegationId"])
@@ -72,12 +84,62 @@ def advance(db, job_id, *, check_trigger=None, on_failure=None):
         )
         if existing:
             return finish(**existing)
+        code, fence, severe = preflight or (None, None, False)
+        if fence:
+            breaker = row(
+                db,
+                "SELECT breaker_opened_ms FROM swarm_goal_pulse WHERE id=?",
+                (marker["delegationId"],),
+            )
+            if (
+                breaker and breaker["breaker_opened_ms"] is not None
+            ) or code == "SWARM_CIRCUIT_OPEN":
+                return finish(skipped="SWARM_CIRCUIT_OPEN", circuit="open", recoveryFence=fence)
+            if code == WAIT_REASON:
+                db.execute(
+                    "UPDATE jobs SET state='queued',available_ms=? WHERE id=?",
+                    (now_ms() + LEASE_MS, job_id),
+                )
+                return {**payload, "waiting": code}
+            if code:
+                circuit_open = pulse.scheduled_breaker(
+                    db, marker["delegationId"], now_ms(), code, (fence, severe)
+                )
+        if code:
+            raise DomainError(code, 409)
         batch = enqueue(db, payload["ownerId"], payload["swarmId"], schedule_trigger=marker)
     except DomainError as exc:
-        if exc.code not in {"MAIN_BUSY", "MAIN_WAITING_USER", "SWARM_COORDINATION_PAUSED"}:
+        if (preflight is None or preflight[0] != exc.code) and exc.code not in {
+            "MAIN_BUSY",
+            "MAIN_WAITING_USER",
+            "SWARM_COORDINATION_PAUSED",
+        }:
             if on_failure:
                 on_failure(db, job_id, payload, exc.code)
             return finish(skipped=exc.code)
-        defer_control(db, job)
+        attempts = job["attempts"] + 1
+        if circuit_open or attempts >= MAX_BLOCKED_ATTEMPTS:
+            diagnostic = {
+                "swarmId": payload["swarmId"],
+                "jobId": job_id,
+                "scheduleTrigger": marker,
+                "error": exc.code,
+                "circuit": "open",
+                "attempts": attempts,
+            }
+            cid = team["conversation_id"]
+            event(db, cid, KIND + ".blocked", diagnostic, key=KIND + ".blocked:" + job_id)
+            if on_blocked:
+                on_blocked(db, cid, payload["ownerId"], diagnostic)
+            db.execute("UPDATE jobs SET attempts=? WHERE id=?", (attempts, job_id))
+            details = {"recoveryFence": preflight[1]} if preflight else {}
+            return finish(skipped=exc.code, circuit="open", attempts=attempts, **details)
+        delay = min(MAX_BACKOFF_MS, 1000 * 2 ** (attempts - 1))
+        db.execute(
+            "UPDATE jobs SET state='queued',attempts=?,available_ms=? WHERE id=?",
+            (attempts, now_ms() + delay, job_id),
+        )
         return {**payload, "waiting": exc.code}
+    if fence:
+        pulse.scheduled_breaker(db, marker["delegationId"], now_ms(), None, (fence, False))
     return finish(**batch)

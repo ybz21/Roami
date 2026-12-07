@@ -16,6 +16,7 @@ import (
 	"github.com/ybz21/Roami/internal/filelock"
 	"github.com/ybz21/Roami/internal/session/backend"
 	"github.com/ybz21/Roami/internal/session/coord"
+	"github.com/ybz21/Roami/internal/terminal"
 )
 
 var ErrNoActiveHost = errors.New("sessionipc: no active host recorded")
@@ -152,8 +153,9 @@ func (m *Manager) startHost(ctx context.Context, coord *sessioncoord.DB, ptr ses
 	hostID := fmt.Sprintf("host-%d-%d", os.Getpid(), time.Now().UnixNano())
 	cmd := exec.Command(m.termBin, "--instance-root", m.instanceRoot, "--host-id", hostID, "--activate=false")
 	cmd.Env = m.hostEnv
+	cmd.Env = terminal.FilterInheritedEnv(cmd.Environ())
 	if m.configPath != "" {
-		cmd.Env = append(cmd.Environ(), "ROAMI_CONFIG="+m.configPath)
+		cmd.Env = append(cmd.Env, "ROAMI_CONFIG="+m.configPath)
 	}
 	if err := startDetached(cmd); err != nil {
 		return nil, ptr, err

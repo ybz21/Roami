@@ -1,6 +1,7 @@
 """Authenticated-host proxy endpoints for managed collaboration."""
 
 import asyncio
+import logging
 from typing import Annotated, Literal
 
 from fastapi import Depends, Header, Query, Request
@@ -8,15 +9,19 @@ from fastapi.responses import StreamingResponse
 from pydantic import Field, StrictBool
 
 from roami_agent.protocol.errors import DomainError
+from roami_agent.protocol.executor_kind import EXECUTOR_PATTERN
 from roami_agent.protocol.http import Payload
 from roami_agent.protocol.swarm_memory import MEMORY_LIMIT_BYTES
+from roami_agent.replies.approval_notices import notify_rejection
 from roami_agent.server.swarm_socket_auth import SwarmSocketAuth
 from roami_agent.server.swarm_stream import SwarmStreams
 from roami_agent.spi import ScheduleTrigger, current_delegation, queue_schedule_trigger
+from roami_agent.storage import approval_gate, swarm_pulse_view
+from roami_agent.storage import swarm_goal_pulse as pulse
+from roami_agent.storage.swarm_repository import group
 
 Owner = Annotated[str, Header(alias="X-Roami-Owner", min_length=1, max_length=200)]
-
-from roami_agent.protocol.executor_kind import EXECUTOR_PATTERN
+log = logging.getLogger(__name__)
 
 
 class GoalWake(Payload):
@@ -24,6 +29,15 @@ class GoalWake(Payload):
     key: str = Field(min_length=1, max_length=200)
     context: dict | None = None
     dryRun: bool = False
+
+
+class ApprovalDecision(Payload):
+    baseVersionId: str = Field(min_length=1, max_length=200)
+    decision: Literal["approved", "rejected"]
+    taskRevision: int = Field(strict=True, gt=0)
+    manifestSha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    idempotencyKey: str = Field(min_length=1, max_length=200)
+    reason: str | None = Field(default=None, max_length=4000)
 
 
 class CreateSwarm(Payload):
@@ -127,6 +141,16 @@ class MemberExecutionRecovery(Payload):
     expectedRunId: str = Field(min_length=1, max_length=200)
     expectedModel: str = Field(min_length=1, max_length=300)
     model: str = Field(min_length=1, max_length=200)
+    preparedLaunchKey: str = Field(min_length=1, max_length=200)
+
+
+class MemberContextRollover(Payload):
+    commandKey: str = Field(min_length=1, max_length=200)
+    taskId: str = Field(min_length=1, max_length=200)
+    expectedGeneration: int = Field(ge=1)
+    expectedTaskRevision: int = Field(ge=1)
+    expectedRunId: str = Field(min_length=1, max_length=200)
+    expectedModel: str = Field(min_length=1, max_length=300)
     preparedLaunchKey: str = Field(min_length=1, max_length=200)
 
 
@@ -234,6 +258,74 @@ def mount_swarm_routes(app, runtime, *, socket_auth=None):
     async def swarm_snapshot(sid: str, owner: Owner):
         return {"data": await runtime.swarms.snapshot(owner, sid, include_roster=True)}
 
+    @app.get("/v1/swarms/{sid}/pulse")
+    async def swarm_pulse(sid: str, owner: Owner):
+        return {"data": await runtime.db.call(lambda db: swarm_pulse_view.snapshot(db, owner, sid))}
+
+    @app.post("/v1/swarms/{sid}/recovery/run")
+    async def recover_swarm(sid: str, owner: HostOwner):
+        return {"data": await runtime.preflight.recover(owner, sid)}
+
+    @app.get("/v1/swarms/{sid}/approvals")
+    async def swarm_approvals(sid: str, owner: Owner):
+        def read(db):
+            group(db, owner, sid)
+            return approval_gate.pending_cards(db, owner, sid)
+
+        return {"data": await runtime.db.call(read)}
+
+    @app.post("/v1/swarms/{sid}/approvals/{intent_id}/decision")
+    async def decide_approval(
+        sid: str, intent_id: str, body: ApprovalDecision, owner: HostOwner, request: Request
+    ):
+        evidence = authority.host_evidence(request)
+
+        def write(db):
+            team = group(db, owner, sid)
+            result, conflict = approval_gate.decide(
+                db,
+                owner,
+                sid,
+                intent_id,
+                base_version_id=body.baseVersionId,
+                decision=body.decision,
+                task_revision=body.taskRevision,
+                manifest_sha256=body.manifestSha256,
+                idempotency_key=body.idempotencyKey,
+                authority_evidence=evidence,
+                reason=body.reason,
+            )
+            if result:
+                notify_rejection(db, team, result)
+            return result, conflict
+
+        decision, conflict = await runtime.db.call(write, write=True)
+        if conflict:
+            raise DomainError(conflict, 409)
+        runtime.wakeup.set()
+        try:
+            await runtime.db.call(
+                lambda db: pulse.refresh_approval_state(db, group(db, owner, sid)),
+                write=True,
+            )
+        except Exception:
+            log.exception("Could not refresh the goal after recording approval %s", decision["id"])
+        return {
+            "data": {
+                key: decision[column]
+                for key, column in (
+                    ("decisionId", "id"),
+                    ("intentId", "intent_id"),
+                    ("baseVersionId", "base_version_id"),
+                    ("decision", "decision"),
+                    ("reason", "reason"),
+                    ("taskRevision", "task_revision"),
+                    ("manifestSha256", "manifest_sha256"),
+                    ("decidedMs", "decided_ms"),
+                )
+            }
+        }
+
     @app.get("/v1/swarms/{sid}/members")
     async def members(sid: str, owner: Owner):
         value = await runtime.swarms.snapshot(owner, sid, include_memory=False)
@@ -316,6 +408,16 @@ def mount_swarm_routes(app, runtime, *, socket_auth=None):
 
         return {
             "data": await recover_member(runtime.swarms, owner, sid, member_id, body.model_dump())
+        }
+
+    @app.post("/v1/swarms/{sid}/members/{member_id}/context-rollover")
+    async def rollover_member_context(
+        sid: str, member_id: str, body: MemberContextRollover, owner: HostOwner
+    ):
+        from roami_agent.dispatch.swarm_context_rollover import rollover_member
+
+        return {
+            "data": await rollover_member(runtime.swarms, owner, sid, member_id, body.model_dump())
         }
 
     @app.get("/v1/swarms/{sid}/members/{member_id}")

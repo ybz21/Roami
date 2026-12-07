@@ -10,7 +10,7 @@
 
 20项机制通过现有 `ContainerExecutor` 与 `run_mechanism` 执行。回归容器只挂当前测试及允许的源码，网络关闭，不挂模型网关或凭据。原正式60项中的TR02、SK02、MB02仍绑定旧函数名；私有迁移候选仅替换这三项选择器，其余内容及40个交付题完全不变。没有注册候选、重跑正式60项、覆盖历史成绩或启用日程。
 
-行情报告继续作为外挂 [market-series-report](../../../../../skills/market-series-report/SKILL.md)，未向Agent核心引入制稿/统计实现。复制v190的原始与清洗CSV，在新目录执行已有流水线，检查八列源字段合同，生成事实、六幅图、九页PPTX及讲稿，再用LibreOffice实际渲染。没有改写v190文件、远端上传或调用模型。
+行情报告继续作为外挂 [market-series-report](../../../../../skills/catalog/market-series-report/SKILL.md)，未向Agent核心引入制稿/统计实现。复制v190的原始与清洗CSV，在新目录执行已有流水线，检查八列源字段合同，生成事实、六幅图、九页PPTX及讲稿，再用LibreOffice实际渲染。没有改写v190文件、远端上传或调用模型。
 
 ## 验收汇总
 

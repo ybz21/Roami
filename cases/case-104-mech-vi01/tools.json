@@ -1,6 +1,6 @@
 {
   "pytest_selectors": [
-    "skills/video-assembly/tests/test_clip_inspection.py"
+    "skills/catalog/video-assembly/tests/test_clip_inspection.py"
   ],
   "expected_collected": 19,
   "runtime": [

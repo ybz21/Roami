@@ -1,8 +1,11 @@
 import { usePageEffect } from '../../page-activity'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, openEventStream } from '../../api'
+import { pollWhileVisible } from '../../visible-poll'
+import { agentDataKey, invalidateAgentData, loadAgentData } from '../agent/workspace/agent-data-cache'
 import { agentEvents } from '../agent/workspace/agent-protocol'
 import { nodeApi } from '../cluster/node-url'
+import type { SwarmPulse } from './swarm-pulse'
 import type { SwarmSnapshot } from './swarm-protocol'
 
 type SwarmSnapshotState = { scope: string; data: SwarmSnapshot | null; error: boolean; missing: boolean }
@@ -40,7 +43,7 @@ function load(path: string) {
   }
   return request
 }
-export function useSwarmSnapshot(id: string) {
+export function useSwarmSnapshot(id: string, includePulse = false) {
   const path = `/agent/swarms/${encodeURIComponent(id)}`, scope = nodeApi(path)
   const [snapshot, setSnapshot] = useState(() => emptySnapshot(scope))
   // Children must never commit an old node's data before passive cleanup.
@@ -129,5 +132,59 @@ export function useSwarmSnapshot(id: string) {
     document.addEventListener('visibilitychange', visible); void connect()
     return () => { stopped = true; mounted.current = false; clearTimeout(timer); abort?.abort(); document.removeEventListener('visibilitychange', visible) }
   }, [scope, id, path])
-  return { data, error, missing, refresh }
+  const pulsePath = includePulse && data ? path + '/pulse' : null
+  const pulse = useSwarmPulse(pulsePath, data)
+  return { data, error, missing, refresh, ...pulse }
+}
+
+function useSwarmPulse(path: string | null, team: SwarmSnapshot | null) {
+  const scope = path ? agentDataKey(path) : ''
+  const [state, setState] = useState<{ scope: string; pulse?: SwarmPulse; failed: boolean }>()
+  const poll = useRef<ReturnType<typeof pollWhileVisible> | null>(null)
+  const force = useRef<{ scope: string; run: () => Promise<void> } | null>(null)
+  usePageEffect(() => {
+    if (!path) return
+    let stopped = false, generation = 0
+    const read = async (signal?: AbortSignal) => {
+      const request = generation
+      const current = () => !stopped && !document.hidden && request === generation && agentDataKey(path) === scope
+      try {
+        const pulse = await loadAgentData<SwarmPulse>(path)
+        if (!pulse || pulse.swarmId !== team?.id) throw new Error('SWARM_PULSE_SCOPE_MISMATCH')
+        if (current() && !signal?.aborted) setState(prior => prior?.scope === scope && !prior.failed && JSON.stringify(prior.pulse) === JSON.stringify(pulse) ? prior : { scope, pulse, failed: false })
+      } catch (error) {
+        if (current()) {
+          setState(prior => ({ scope, pulse: prior?.scope === scope ? prior.pulse : undefined, failed: true }))
+          throw error
+        }
+      }
+    }
+    const loop = pollWhileVisible(read, 15_000)
+    poll.current = loop
+    force.current = { scope, run: async () => {
+      if (stopped || agentDataKey(path) !== scope) return
+      generation++
+      invalidateAgentData(scope)
+      await read().catch(() => {})
+    } }
+    return () => { stopped = true; loop.stop(); poll.current = null; force.current = null }
+  }, [path, scope, team?.id])
+
+  // Configuration and work-state deltas can change health before the next cadence read.
+  const workStatus = team?.work?.map(work => work.id + ':' + work.state).join(',')
+  const signature = JSON.stringify([scope, team?.revision, team?.paused, team?.workPause?.state, workStatus])
+  const previous = useRef(signature)
+  usePageEffect(() => {
+    if (previous.current !== signature) void poll.current?.refresh()
+    previous.current = signature
+  }, [signature])
+
+  const refreshPulse = useCallback(async () => {
+    if (force.current?.scope === scope) await force.current.run()
+  }, [scope])
+  return {
+    pulse: state?.scope === scope ? state.pulse : undefined,
+    pulseFailed: state?.scope === scope && state.failed,
+    refreshPulse,
+  }
 }

@@ -27,6 +27,7 @@ from roami_agent.protocol.ports import (
 from roami_agent.protocol.reply_stream_preview import ReplyStreamPreview
 from roami_agent.protocol.serialization import encoded
 from roami_agent.protocol.tool_batches import invalid_ending_batch
+from roami_agent.protocol.turn_progress import turn_progress
 
 
 class AgentLoop:
@@ -249,7 +250,12 @@ class AgentLoop:
                             ),
                             select_final_reply(False),
                         ):
+                            progress = turn_progress.get()
                             async for part in model.stream(prompt, catalog):
+                                if progress:
+                                    progress.check_active()
+                                    if part.kind in {"text", "tool_delta", "tool"} and part.value:
+                                        progress.touch()
                                 elapsed = (self.clock() - model_started) * 1000
                                 if part.kind == "telemetry":
                                     if part.value.get("phase") == "retry":

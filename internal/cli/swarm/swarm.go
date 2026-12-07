@@ -59,7 +59,7 @@ func runCommand(ctx context.Context, rt runtime.Runtime, args []string, w io.Wri
 			command = "work"
 		case "add":
 			command = "member-add"
-		case "register", "lifecycle":
+		case "register", "lifecycle", "rollover":
 			command = "member-" + action
 		case "inspect":
 			command = "member-inspect"
@@ -75,7 +75,7 @@ func runCommand(ctx context.Context, rt runtime.Runtime, args []string, w io.Wri
 		switchFlags = "archived"
 	case "status", "show", "board":
 		switchFlags = "follow"
-	case "members", "work", "collect":
+	case "members", "work", "collect", "recover", "pulse":
 	case "chat", "feed":
 		valueFlags = "limit"
 		switchFlags = "follow"
@@ -84,7 +84,7 @@ func runCommand(ctx context.Context, rt runtime.Runtime, args []string, w io.Wri
 	case "wake":
 		valueFlags = "delegation key context"
 		switchFlags = "dry-run"
-	case "plan", "control", "migrate", "member-lifecycle":
+	case "plan", "control", "migrate", "member-lifecycle", "member-rollover":
 		valueFlags = "file"
 	case "member-register":
 		valueFlags = "file key revision executor duty"
@@ -149,7 +149,7 @@ func runCommand(ctx context.Context, rt runtime.Runtime, args []string, w io.Wri
 		if options.value("file") == "" {
 			min, max = 2, 2
 		}
-	case "work", "member-inspect":
+	case "work", "member-inspect", "member-rollover":
 		min, max = 2, 2
 	}
 	if err = options.arguments(min, max); err != nil {
@@ -161,6 +161,9 @@ func runCommand(ctx context.Context, rt runtime.Runtime, args []string, w io.Wri
 	}
 	if command == "wake" {
 		return wakeGoal(ctx, rt, path, options, w, jsonOutput)
+	}
+	if command == "recover" {
+		return recoverTeam(ctx, path, w, jsonOutput)
 	}
 	if isMutation(command) {
 		return mutateSwarm(ctx, rt, command, path, options, w, input, jsonOutput)
@@ -175,6 +178,9 @@ func runCommand(ctx context.Context, rt runtime.Runtime, args []string, w io.Wri
 	}
 	if command == "member-inspect" {
 		return inspectMember(ctx, client, path, options, w, jsonOutput)
+	}
+	if command == "pulse" {
+		return readPulse(ctx, client, path, w, jsonOutput)
 	}
 	value, raw, err := readSnapshot(ctx, client, path)
 	if err != nil {

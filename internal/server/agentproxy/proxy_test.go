@@ -43,8 +43,8 @@ func TestGatewayManagementUsesPrivateGoSocket(t *testing.T) {
 func TestCapabilityDownloadUsesBoundedLongerHeaderBudget(t *testing.T) {
 	proxy := Proxy("/tmp/unused-roami-test.sock").(*httputil.ReverseProxy)
 	transport := proxy.Transport.(capabilityTransport)
-	if transport.standard.ResponseHeaderTimeout != 15*time.Second || transport.marketplace.ResponseHeaderTimeout != 100*time.Second {
-		t.Fatal("ordinary requests and capability downloads must keep distinct bounded budgets")
+	if transport.standard.ResponseHeaderTimeout != 15*time.Second || transport.marketplace.ResponseHeaderTimeout != 100*time.Second || transport.recovery.ResponseHeaderTimeout != 0 {
+		t.Fatal("unexpected request header budgets")
 	}
 }
 

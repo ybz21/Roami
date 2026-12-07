@@ -67,7 +67,9 @@ function lt(text: LocaleText, locale: string): string {
   return text[locale] || text['zh-CN'] || Object.values(text)[0] || ''
 }
 
-export default function PluginsPanel({ initialId, onSelect }: { initialId?: string; onSelect?: (id: string) => void } = {}) {
+export default function PluginsPanel({ initialId, onSelect, onOpenSession }: {
+  initialId?: string; onSelect?: (id: string) => void; onOpenSession?: (name: string) => void
+} = {}) {
   const { t, locale } = useI18n()
   const { phone } = useLayout()
   const [plugins, setPlugins] = useState<RegisteredPlugin[]>([])
@@ -124,6 +126,7 @@ export default function PluginsPanel({ initialId, onSelect }: { initialId?: stri
     }
   }
   const detail = current && <PluginDetail key={`${current.manifest.id}/${detailTab || ''}`} plugin={current} initialTab={detailTab} locale={locale} t={t}
+    onOpenSession={onOpenSession && (name => { if (!phone) close(); onOpenSession(name) })}
     onChanged={() => { close(); void reload() }} />
 
   return (
@@ -265,8 +268,8 @@ function InstallModal({ open, onClose, onDone, locale, t }: {
   )
 }
 
-function PluginDetail({ plugin, initialTab, locale, t, onChanged }: {
-  plugin: RegisteredPlugin; initialTab?: string; locale: string; onChanged: () => void
+function PluginDetail({ plugin, initialTab, locale, t, onChanged, onOpenSession }: {
+  plugin: RegisteredPlugin; initialTab?: string; locale: string; onChanged: () => void; onOpenSession?: (name: string) => void
   t: (k: string, vars?: Record<string, string | number>) => string
 }) {
   const m = plugin.manifest
@@ -311,7 +314,7 @@ function PluginDetail({ plugin, initialTab, locale, t, onChanged }: {
           }] : []),
           ...(m.id === CRON_ID ? [{
             key: 'jobs', label: t('cron.tab'),
-            children: <CronPanel pluginId={m.id} enabled={plugin.enabled} t={t} />,
+            children: <CronPanel pluginId={m.id} enabled={plugin.enabled} t={t} onOpenSession={onOpenSession} />,
           }] : []),
           // 守护 tab 排在「配置」前面:对这个插件来说「谁被守着」才是主任务,
           // 全局默认已经被提到面板顶上那句白话里了

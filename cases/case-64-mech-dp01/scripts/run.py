@@ -22,8 +22,8 @@ def main():
     if output == repository or repository in output.parents:
         parser.error("Output must be a new directory outside the checkout")
     output.mkdir(mode=0o700, parents=True, exist_ok=False)
-    sys.path.insert(0, str(repository / "skills/presentation-edit/tests"))
-    sys.path.insert(0, str(repository / "skills/presentation-edit/scripts"))
+    sys.path.insert(0, str(repository / "skills/catalog/presentation-edit/tests"))
+    sys.path.insert(0, str(repository / "skills/catalog/presentation-edit/scripts"))
     fixture = importlib.import_module("deck_fixture")
     from pptx_package import presentation_metadata
 
@@ -39,7 +39,7 @@ def main():
     ]
     implementation.extend(
         path
-        for path in (repository / "skills/presentation-edit").rglob("*")
+        for path in (repository / "skills/catalog/presentation-edit").rglob("*")
         if path.is_file() and "__pycache__" not in path.parts
     )
     implementation.append(
@@ -68,7 +68,7 @@ def main():
     (output / "observed-layout.json").write_text(
         json.dumps(observed, ensure_ascii=False, indent=2) + "\n"
     )
-    script = repository / "skills/presentation-edit/scripts/presentation.py"
+    script = repository / "skills/catalog/presentation-edit/scripts/presentation.py"
     request = {
         "path": "input/deck.pptx",
         "expectedSha256": digest(source),

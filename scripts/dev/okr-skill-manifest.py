@@ -4,7 +4,7 @@
 import hashlib
 from pathlib import Path
 
-package = Path(__file__).resolve().parents[2] / "skills/okr-development"
+package = Path(__file__).resolve().parents[2] / "internal/okr/skills/okr-development"
 files = []
 for path in sorted(package.rglob("*")):
     if not path.is_file() or path.name == "package.files" or "__pycache__" in path.parts:

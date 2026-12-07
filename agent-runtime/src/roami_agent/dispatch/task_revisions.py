@@ -594,7 +594,18 @@ class TaskRevisions:
 
                     work = row(db, "SELECT id FROM swarm_work_items WHERE task_id=?", (task["id"],))
                     binding = provider_for_work(db, work["id"]) if work else None
-                    if (
+                    from roami_agent.dispatch.swarm_context_rollover import handoff_for_task
+
+                    rollover = handoff_for_task(db, task) if binding else None
+                    if rollover:
+                        intent["target"] = {
+                            "kind": "session",
+                            "sessionId": rollover["session_id"],
+                            "nodeId": "local",
+                            "providerLaunchKey": rollover["launch_key"],
+                        }
+                        intent["model"] = binding["model"]
+                    elif (
                         binding
                         and binding["model"]
                         and binding["provider_id"] == session["agent_conversation_id"]

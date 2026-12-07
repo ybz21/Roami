@@ -6,7 +6,7 @@ import AgentInbox from './AgentInbox'
 import { api } from '../../../api'
 import { clearAgentDataCache } from './agent-data-cache'
 vi.mock('../../../api', () => ({ api: vi.fn() }))
-vi.mock('../../../i18n', () => ({ useI18n: () => ({ t: (key: string) => key, locale: 'en-US' }) }))
+vi.mock('../../../i18n', () => ({ useI18n: () => ({ t: (key: string, args?: { member?: string }) => args?.member ? `${key} ${args.member}` : key, locale: 'en-US' }) }))
 vi.mock('../../MobileSubPage', () => ({ default: ({ children }: { children: React.ReactNode }) => children }))
 vi.mock('./AgentReminders', () => ({ default: ({ conversationId }: { conversationId: string }) => <p data-conversation={conversationId}>Future reminder</p> }))
 afterEach(() => { cleanup(); clearAgentDataCache(); vi.resetAllMocks() })
@@ -125,4 +125,32 @@ it('discards the previous instance while the next instance is loading', async ()
   view.rerender(<AgentInbox inbox={{ ...inbox(), conversations: [{ ...inbox().conversations[0], id: 'next' }] }} select={vi.fn()} />)
   expect(screen.queryByText('New report')).toBeNull()
   expect(screen.getByText('Future reminder').getAttribute('data-conversation')).toBe('next')
+})
+
+
+it('translates runtime notice codes and keeps legacy summaries as the fallback', async () => {
+  const alerts = [
+    { id: 9, notice_code: 'CONTEXT_COMPACT_STALLED', notice_args: { member: 'Verifier' } },
+    { id: 8, notice_code: 'MEMBER_RETIREMENT_SUGGESTED', notice_args: { member: 'Verifier' } },
+    { id: 7, notice_code: 'TURN_WATCHDOG_TIMEOUT' },
+    { id: 6, notice_code: 'TASK_QUEUE_STARVATION' },
+    { id: 5, notice_code: 'SCHEDULED_WAKE_BLOCKED' },
+    { id: 4, notice_code: 'SCHEDULED_WAKE_FAILED' },
+    { id: 12, notice_code: 'ACTION_APPROVAL_SLA' },
+    { id: 11, notice_code: 'ACTION_APPROVAL_REJECTED' },
+    { id: 10, notice_code: 'ACTION_APPROVAL_NEEDS_HUMAN' },
+    { id: 3, notice_code: 'NEWER_RUNTIME_NOTICE', summary: 'Fallback notice' },
+  ].map(alert => ({ ...notices[0], summary: '', ...alert }))
+  vi.mocked(api).mockResolvedValue({ data: { items: alerts, nextCursor: null } })
+  render(<AgentInbox inbox={inbox()} select={vi.fn()} />)
+  expect(await screen.findByText('agent.notification.turnTimeout')).toBeTruthy()
+  expect(screen.getByText('agent.notification.memberRetirementSuggested Verifier')).toBeTruthy()
+  expect(screen.getByText('agent.notification.contextCompactStalled Verifier')).toBeTruthy()
+  expect(screen.getByText('agent.notification.taskQueueStarvation')).toBeTruthy()
+  expect(screen.getByText('agent.notification.scheduledWakeBlocked')).toBeTruthy()
+  expect(screen.getByText('agent.notification.scheduledWakeFailed')).toBeTruthy()
+  expect(screen.getByText('agent.notification.approvalSla')).toBeTruthy()
+  expect(screen.getByText('agent.notification.approvalRejected')).toBeTruthy()
+  expect(screen.getByText('agent.notification.approvalNeedsHuman')).toBeTruthy()
+  expect(screen.getByText('Fallback notice')).toBeTruthy()
 })

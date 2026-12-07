@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -152,9 +153,15 @@ func HandlerWithNative(nativeBackend sessionbackend.SessionBackend) gin.HandlerF
 			return nativeBackend.Observe(ctx, id)
 		}
 		st, err := observe(name)
-		if err == nil && st.Backend == sessionbackend.BackendNative && st.Status == sessionbackend.StatusAlive {
-			serveNativeCompatWS(c, nativeBackend, name, st, "")
-			return
+		if err == nil && st.Backend == sessionbackend.BackendNative {
+			switch st.Status {
+			case sessionbackend.StatusAlive:
+				serveNativeCompatWS(c, nativeBackend, name, st, "")
+				return
+			case sessionbackend.StatusExited:
+				serveExitedTerminal(c, nativeBackend, name)
+				return
+			}
 		}
 		if (err != nil && !errors.Is(err, sessionbackend.ErrSessionNotFound)) ||
 			(err == nil && st.Status == sessionbackend.StatusUnknown) {
@@ -188,9 +195,53 @@ func closeTerminalAttach(c *gin.Context, name string, code int) {
 	reason := "terminal host unavailable"
 	if code == closeSessionGone {
 		reason = "session gone"
-		_ = conn.WriteMessage(websocket.TextMessage, []byte("\r\n[会话已不存在: "+name+"]\r\n"))
 	}
-	_ = conn.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(code, reason))
+	finishTerminalAttach(conn, code, reason)
+}
+
+func serveExitedTerminal(c *gin.Context, backend sessionbackend.SessionBackend, name string) {
+	if _, ok := antigravityAuthorization(c, name); !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 3*time.Second)
+	defer cancel()
+	target := sessionbackend.Target{SessionID: name, PaneID: c.Query("pane")}
+	output, err := backend.Capture(ctx, target, sessionbackend.CaptureOpts{Lines: 200, IncludeHistory: true})
+	if err != nil {
+		code := websocket.CloseTryAgainLater
+		if errors.Is(err, sessionbackend.ErrSessionNotFound) || errors.Is(err, sessionbackend.ErrPaneNotFound) {
+			code = closeSessionGone
+		}
+		closeTerminalAttach(c, name, code)
+		return
+	}
+	conn, err := upgrader.Upgrade(c.Writer, c.Request, nil)
+	if err != nil {
+		return
+	}
+	defer conn.Close()
+	// Reflow the retained rows at the browser's width and replace any previous live frame.
+	frame := "\x1b[?1049l\x1b[0m\x1b[?7h\x1b[3J\x1b[2J\x1b[H" + strings.ReplaceAll(output.Text, "\n", "\r\n")
+	_ = conn.SetWriteDeadline(time.Now().Add(3 * time.Second))
+	if err := conn.WriteMessage(websocket.BinaryMessage, []byte(frame)); err != nil {
+		return
+	}
+	finishTerminalAttach(conn, closeSessionExited, "session exited")
+}
+
+func finishTerminalAttach(conn *websocket.Conn, code int, reason string) {
+	deadline := time.Now().Add(time.Second)
+	if err := conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(code, reason), deadline); err != nil {
+		return
+	}
+	// Drain pending client frames so closing the TCP socket preserves the WebSocket close code.
+	_ = conn.SetReadDeadline(deadline)
+	conn.SetReadLimit(64 << 10)
+	for {
+		if _, _, err := conn.NextReader(); err != nil {
+			return
+		}
+	}
 }
 
 type wsBinaryWriter struct {

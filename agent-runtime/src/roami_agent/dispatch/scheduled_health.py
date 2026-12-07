@@ -3,9 +3,8 @@
 import json
 
 from roami_agent.replies.background_health import background_outcome
+from roami_agent.replies.notifications import Notifications
 from roami_agent.storage.database import row
-
-NOTICE = "团队定时唤醒连续失败两次（{code}）。请检查会话、模型路由和最近一次运行记录。"
 
 
 def scheduled_turn_outcome(db, turn, error):
@@ -27,7 +26,7 @@ def scheduled_turn_outcome(db, turn, error):
             slot["delegationId"],
             turn["id"],
             error,
-            message=NOTICE,
+            notice_code="SCHEDULED_WAKE_FAILED",
         )
 
 
@@ -46,5 +45,18 @@ def scheduled_admission_failed(db, job_id, payload, error):
             payload["scheduleTrigger"]["delegationId"],
             job_id,
             error,
-            message=NOTICE,
+            notice_code="SCHEDULED_WAKE_FAILED",
+        )
+
+
+def scheduled_admission_blocked(db, cid, owner, diagnostic):
+    if row(db, "SELECT 1 FROM conversations WHERE id=? AND deleted_ms IS NULL", (cid,)):
+        Notifications.publish_system_in_transaction(
+            db,
+            owner,
+            cid,
+            notice_code="SCHEDULED_WAKE_BLOCKED",
+            source="scheduled_wakeup",
+            dedupe_key=diagnostic["jobId"],
+            priority="attention",
         )

@@ -10,6 +10,8 @@ from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import identity
 from roami_agent.protocol.image_limits import MAX_CONTEXT_IMAGES
 from roami_agent.protocol.serialization import encoded
+from roami_agent.storage import approval_gate
+from roami_agent.storage import swarm_goal_pulse as pulse
 from roami_agent.storage.action_approval import ActionApprovalLedger
 from roami_agent.storage.action_review_evidence import (
     ARTIFACT_IMAGE_TYPES,
@@ -24,6 +26,7 @@ from roami_agent.storage.legacy_action_receipts import (
     legacy_manifest,
     legacy_releases,
 )
+from roami_agent.storage.swarm_repository import group
 
 ACTION_KIND = re.compile(r"^[a-z][a-z0-9._-]{0,63}$")
 DIGEST = re.compile(r"^[0-9a-f]{64}$")
@@ -412,6 +415,8 @@ def _handoff(db, ctx, args, checked):
     if not version:
         raise DomainError("ACTION_VERSION_NOT_FOUND", 404)
     intent = _intent(ctx, ActionApprovalLedger.owned_intent(db, ctx["owner"], version["item_id"]))
+    if intent["pause_scope_json"] or "approvalExecution" in json.loads(version["manifest_json"]):
+        raise DomainError("APPROVAL_GATE_REQUIRED", 409)
     if _legacy_intents(db, ctx, intent["action_kind"], intent["business_key"]):
         raise DomainError("ACTION_LEGACY_RECONCILIATION_REQUIRED", 409)
     latest = ActionApprovalLedger.latest(db, intent["id"])
@@ -633,7 +638,51 @@ async def retain_sources(artifacts, binding, args):
     )
 
 
-async def coordinated_action_approval(artifacts, binding, args, native_review_input):
+def _approved_adapter(db, binding, args, checked, adapters):
+    ctx = _context(db, binding)
+    version = ActionApprovalLedger.version(db, ctx["owner"], args["versionId"])
+    if not version:
+        raise DomainError("ACTION_VERSION_NOT_FOUND", 404)
+    intent = _intent(ctx, ActionApprovalLedger.owned_intent(db, ctx["owner"], version["item_id"]))
+    _current_author(db, ctx, intent, version)
+    _approved_review(db, ctx, version["id"])
+    _verify_artifacts(db, ctx, version, checked)
+    execution = json.loads(version["manifest_json"]).get("approvalExecution")
+    name = execution.get("adapter") if isinstance(execution, dict) else None
+    adapter = adapters.get(name) if isinstance(name, str) else None
+    arguments = execution.get("arguments") if adapter else None
+    if not isinstance(arguments, dict):
+        raise DomainError("APPROVAL_ADAPTER_UNAVAILABLE", 409)
+    adapter.validate(arguments)
+    if args["operation"] == "request":
+        card = approval_gate.request(db, ctx["owner"], ctx["swarm"], version)
+        pulse.refresh_approval_state(db, group(db, ctx["owner"], ctx["swarm"]))
+        return card
+    key = approval_gate.submit(
+        db,
+        ctx["owner"],
+        ctx["swarm"],
+        intent["id"],
+        version["id"],
+        turn_id=ctx["turn"],
+        tool_call_id=binding.get("approvalToolCallId"),
+    )
+    return (
+        adapter,
+        arguments,
+        {
+            "owner": ctx["owner"],
+            "intentId": intent["id"],
+            "baseVersionId": version["id"],
+            "manifestSha256": version["manifest_sha256"],
+            "taskRevision": version["author_revision"],
+            "idempotencyKey": key,
+            "runId": ctx["turn"],
+        },
+    )
+
+
+async def coordinated_action_approval(artifacts, binding, args, native_review_input, adapters=None):
     operation = args["operation"]
     required = {
         "intent": ("actionKind", "businessKey", "memberId"),
@@ -651,6 +700,8 @@ async def coordinated_action_approval(artifacts, binding, args, native_review_in
         "handoff": ("versionId",),
         "read": ("actionKind", "businessKey"),
         "verify": ("actionKind", "businessKey"),
+        "request": ("versionId",),
+        "execute": ("versionId",),
     }
     if operation not in required or any(key not in args for key in required[operation]):
         raise DomainError("INVALID_ACTION_OPERATION")
@@ -682,6 +733,22 @@ async def coordinated_action_approval(artifacts, binding, args, native_review_in
             reference["sizeBytes"],
             reference["mimeType"],
         )
+    if operation in {"request", "execute"}:
+        admitted = await artifacts.db.call(
+            lambda db: _approved_adapter(db, binding, args, checked, adapters or {}), write=True
+        )
+        if operation == "request":
+            return admitted
+        adapter, arguments, action = admitted
+        result = await adapter.handler(arguments, action)
+        if isinstance(result, dict) and (
+            result.get("success") is True
+            and result.get("acceptedOnly") is not True
+            and isinstance(result.get("receiptId"), str)
+            and result["receiptId"].strip()
+        ):
+            return result
+        return {**(result if isinstance(result, dict) else {}), "outcomeKnown": False}
     if operation == "review":
         native_input = None
         if args["decision"] == "approved" and binding.get("nativeCapabilityCall"):

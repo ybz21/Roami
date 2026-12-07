@@ -12,6 +12,7 @@ from roami_agent.coordinator.tool_evidence import ToolEvidence
 from roami_agent.protocol.http import Owner
 from roami_agent.server.model_verification import verified_routes
 from roami_agent.storage.action_approval import ActionApprovalLedger
+from roami_agent.storage.approval_gate import pending_cards as pending_action_approvals
 from roami_agent.storage.artifact_text_coverage import text_coverage
 from roami_agent.storage.context_admission import assert_context_admitted
 from roami_agent.storage.swarm_coordination_tasks import assert_dispatch_authorized
@@ -35,6 +36,7 @@ from roami_agent.tools.action_approval import register_coordinated_action_approv
 __all__ = [
     "OUTPUT_SUFFIXES",
     "ActionApprovalLedger",
+    "MemoryBackend",
     "MessageContextCodec",
     "Owner",
     "ProjectMainUnbound",
@@ -50,6 +52,7 @@ __all__ = [
     "open_main",
     "output_mime_type",
     "output_path",
+    "pending_action_approvals",
     "project_scope",
     "project_team",
     "queue_schedule_trigger",
@@ -95,6 +98,20 @@ class ToolAdmissionHook(Protocol):
     def artifact(self, artifact_id: str, evidence: ToolEvidence) -> bool: ...
 
 
+class MemoryBackend(Protocol):
+    """Threshold in UTF-8 bytes. Archive with the same CAS and operation key as the write."""
+
+    rollover_threshold_bytes: int
+
+    async def read(self, swarms, owner: str, team: str) -> dict | None: ...
+
+    async def write(self, swarms, owner: str, team: str, spec: dict) -> dict | None: ...
+
+    async def archive(self, swarms, owner: str, team: str, spec: dict) -> dict | None: ...
+
+    def references(self, memory: dict) -> dict: ...
+
+
 @dataclass(frozen=True)
 class ScheduleTrigger:
     delegation_id: str
@@ -112,7 +129,7 @@ class RuntimePlugin:
     builtin_skills: tuple = ()
     register_swarm_tools: Callable | None = None
     register_tools: Callable | None = None
-    memory_backend: object | None = None
+    memory_backend: MemoryBackend | None = None
     schedule_source: Callable | None = None
     check_schedule_trigger: Callable | None = None
     schedule_context: Callable | None = None

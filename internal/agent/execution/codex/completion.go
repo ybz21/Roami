@@ -84,35 +84,8 @@ func codexObservedTerminal(binding execrecord.SessionBinding, turn, promptHash s
 	if !execrecord.ConversationID.MatchString(binding.ProviderID) || turn == "" || promptHash == "" {
 		return nil, "", nil
 	}
-	home := binding.ProviderHome
-	if home == "" {
-		home = os.Getenv("CODEX_HOME")
-	}
-	if home == "" {
-		userHome, err := os.UserHomeDir()
-		if err != nil {
-			return nil, "", nil
-		}
-		home = filepath.Join(userHome, ".codex")
-	}
-	root, err := filepath.EvalSymlinks(filepath.Join(home, "sessions"))
-	if err != nil {
-		return nil, "", nil
-	}
-	paths, err := filepath.Glob(filepath.Join(root, "*", "*", "*", "rollout-*-"+binding.ProviderID+".jsonl"))
-	if err != nil || len(paths) != 1 {
-		return nil, "", nil
-	}
-	path := paths[0]
-	resolved, err := filepath.EvalSymlinks(path)
-	if err != nil || resolved != path {
-		return nil, "", nil
-	}
-	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0002 != 0 || info.Size() > maxCodexTranscriptBytes {
-		return nil, "", nil
-	}
-	if !fsguard.OwnedByCurrentUser(info) {
+	path, info := ownedTranscriptPath(binding)
+	if info == nil {
 		return nil, "", nil
 	}
 	file, err := os.Open(path)
@@ -350,4 +323,42 @@ func (s Session) ReconcileCompletion(key string, status execrecord.Status, state
 	}
 	status.State, status.Result = result.State, result
 	return status, true, nil
+}
+
+func ownedTranscriptPath(binding execrecord.SessionBinding) (string, os.FileInfo) {
+	if !execrecord.ConversationID.MatchString(binding.ProviderID) {
+		return "", nil
+	}
+	home := binding.ProviderHome
+	if home == "" {
+		home = os.Getenv("CODEX_HOME")
+	}
+	if home == "" {
+		userHome, err := os.UserHomeDir()
+		if err != nil {
+			return "", nil
+		}
+		home = filepath.Join(userHome, ".codex")
+	}
+	root, err := filepath.EvalSymlinks(filepath.Join(home, "sessions"))
+	if err != nil {
+		return "", nil
+	}
+	paths, err := filepath.Glob(filepath.Join(root, "*", "*", "*", "rollout-*-"+binding.ProviderID+".jsonl"))
+	if err != nil || len(paths) != 1 {
+		return "", nil
+	}
+	path := paths[0]
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil || resolved != path {
+		return "", nil
+	}
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0002 != 0 || info.Size() > maxCodexTranscriptBytes {
+		return "", nil
+	}
+	if !fsguard.OwnedByCurrentUser(info) {
+		return "", nil
+	}
+	return path, info
 }

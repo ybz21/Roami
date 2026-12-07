@@ -53,7 +53,7 @@ func (h providerHost) PreparedModelSession(key string) (claude.PreparedModelSess
 	prepared, err := h.PreparedSession(key)
 	return claude.PreparedModelSession{
 		Executor: prepared.Executor, ConfiguredModel: prepared.ConfiguredModel,
-		CompletedKey: prepared.completedKey, Binding: prepared.Binding,
+		CompletedKey: prepared.CompletedKey, Binding: prepared.Binding,
 	}, err
 }
 

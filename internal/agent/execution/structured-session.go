@@ -157,6 +157,13 @@ func (s Service) structuredTurn(ctx context.Context, path, key string, initial b
 		return err
 	}
 	result.InputStopped = &stopped
+	// Structured success has a validated provider outcome after all worker processes stopped.
+	if result.State == "succeeded" && provider != "" {
+		result.OutcomeKnown = &stopped
+		latest.CompletedKey = key
+	} else {
+		latest.CompletedKey = ""
+	}
 	if err = journal.Write(filepath.Join(dir, "result.json"), result); err != nil {
 		return err
 	}

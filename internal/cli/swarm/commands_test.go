@@ -94,7 +94,7 @@ func commandResult(t *testing.T, rt runtime.Runtime, args ...string) string {
 	return output.String()
 }
 func TestHelpCannotDispatchOrResolveRuntime(t *testing.T) {
-	for _, args := range [][]string{{"help"}, {"help", "member"}, {"new", "anything", "--help"}, {"member", "add", fixtureID, "--help"}, {"pause", fixtureID, "--help"}, {"chat", "--help"}} {
+	for _, args := range [][]string{{"help"}, {"help", "member"}, {"new", "anything", "--help"}, {"member", "add", fixtureID, "--help"}, {"pause", fixtureID, "--help"}, {"chat", "--help"}, {"recover", fixtureID, "--help"}} {
 		output := commandResult(t, runtime.Runtime{}, args...)
 		if !strings.Contains(output, "roami swarm") || !strings.Contains(output, "\n用法\n") {
 			t.Fatalf("incomplete help: %s", output)

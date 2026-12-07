@@ -12,7 +12,7 @@ import (
 
 func TestCopiedGenericAuthoringTemplatePublishesConfirmedFacts(t *testing.T) {
 	s, project := fileStore(t)
-	if err := os.CopyFS(project, os.DirFS("../../skills/okr-development/assets")); err != nil {
+	if err := os.CopyFS(project, os.DirFS("skills/okr-development/assets")); err != nil {
 		t.Fatal(err)
 	}
 	replace := strings.NewReplacer("\"{{target}}\"", "12", "{{objective}}", "Verify real outcomes", "{{startDate}}", "2026-11-01", "{{endDate}}", "2026-11-30", "{{metricName}}", "Verified outcomes", "{{unit}}", "items", "{{resultTitle}}", "Deliver verified results", "{{methodTitle}}", "Independent review", "{{channel}}", "review", "{{methodDescription}}", "Read actual artifacts", "{{acceptance}}", "Verify current files", "{{dashboardTitle}}", "Outcome dashboard")

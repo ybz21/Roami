@@ -9,7 +9,7 @@ import pytest
 def batch_preparer():
     script = (
         Path(__file__).parents[2]
-        / "skills/okr-development/parts/connectors/github/scripts/prepare_batch.py"
+        / "internal/okr/skills/okr-development/parts/connectors/github/scripts/prepare_batch.py"
     )
     spec = importlib.util.spec_from_file_location("okr_batch_preparer", script)
     module = importlib.util.module_from_spec(spec)

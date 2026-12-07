@@ -22,6 +22,16 @@ async def run(binary, home, data, socket):
     await store.open()
     runtime = Runtime(store, ConversationModel())
     runtime.settings.workers = 0
+
+    async def probe_fixture(route):
+        assert route["role"] == "main"
+        return [
+            {"layer": "configuration", "status": "ok"},
+            {"layer": "cache", "status": "miss"},
+            {"layer": "admission", "status": "ok"},
+        ]
+
+    runtime.preflight.route_check = probe_fixture
     server = None
     running = None
     try:
@@ -138,7 +148,7 @@ async def run(binary, home, data, socket):
         async def skill(*, dry_run=False):
             script = (
                 Path(__file__).resolve().parents[2]
-                / "skills/okr-development/assets/.roami/okr/skills/daily-operations/scripts/wake_main.py"
+                / "internal/okr/skills/okr-development/assets/.roami/okr/skills/daily-operations/scripts/wake_main.py"
             )
             command = [
                 sys.executable,
