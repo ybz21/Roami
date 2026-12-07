@@ -16,6 +16,7 @@ import { RestrictedMarkdown } from '../markdown/markdown-resource-policy'
 import { taskExecutor, type TaskDetail } from '../agent/tasks/agent-task-protocol'
 import { openAgentPage } from '../agent/workspace/agent-page-route'
 import { useSwarmSnapshot } from './useSwarmSnapshot'
+import { swarmActionErrorKey } from './swarm-action-error'
 import SwarmStudio from './SwarmStudio'
 import SwarmPulsePanel, { SwarmPulseSummary } from './SwarmPulsePanel'
 import SwarmWorkspaceDivider, { useSwarmWorkspaceWidth } from './SwarmWorkspaceDivider'
@@ -114,7 +115,7 @@ export default function ManagedSwarm({ id, onBack, openTerm, embedded = false, p
       const error = cause as { status?: number; apiError?: { code?: string } }
       if (error.status === 409) controlKey.current = null
       if (action === 'resume_work' && error.apiError?.code === 'SWARM_MEMBER_INTAKE_PAUSED') setResumeBlocked(true)
-      else message.error(t(action === 'resume_work' ? 'swarm.work.resumeFailed' : action === 'pause_work' ? 'swarm.work.pauseFailed' : 'swarm.managed.actionFailed'))
+      else message.error(t(swarmActionErrorKey(error.apiError?.code) ?? (action === 'resume_work' ? 'swarm.work.resumeFailed' : action === 'pause_work' ? 'swarm.work.pauseFailed' : 'swarm.managed.actionFailed')))
       await refresh()
     } finally { setBusy(false) }
   }
@@ -131,8 +132,9 @@ export default function ManagedSwarm({ id, onBack, openTerm, embedded = false, p
       if (currentNodeId() === node) await refresh()
     } catch (cause) {
       if (currentNodeId() !== node) return
-      if ((cause as { status?: number }).status === 409) memberCommand.current = undefined
-      message.error(t(action === 'restore' ? 'swarm.member.restoreFailed' : 'swarm.workspace.memberActionFailed'))
+      const error = cause as { status?: number; apiError?: { code?: string } }
+      if (error.status === 409) memberCommand.current = undefined
+      message.error(t(swarmActionErrorKey(error.apiError?.code) ?? (action === 'restore' ? 'swarm.member.restoreFailed' : 'swarm.workspace.memberActionFailed')))
       await refresh()
     } finally { setBusy(false) }
   }
@@ -170,7 +172,7 @@ export default function ManagedSwarm({ id, onBack, openTerm, embedded = false, p
   const directory = <SwarmConversations members={[...currentMembers, ...registeredUnassigned]} historical={directoryHistory} retired={retiredMembers} unbound={roster?.unbound}
     selected={recipient} onSelect={openChat} onSettings={inspectMember} onTask={id => { const item = data.work.find(work => work.id === id); if (item) openWork(item) }} />
   const dispatchStatus = data.workPause?.state === 'stopping' ? t('swarm.work.stoppingHint') : data.workPause?.state === 'blocked' ?
-    t('swarm.work.blockedHint') : data.workPause ? t('swarm.work.paused') : data.paused ? t('swarm.managed.paused') : t('swarm.workspace.dispatchOpen')
+    t(swarmActionErrorKey(data.workPause.errorCode) ?? 'swarm.work.blockedHint') : data.workPause ? t('swarm.work.paused') : data.paused ? t('swarm.managed.paused') : t('swarm.workspace.dispatchOpen')
   const teamButtons = <>
     <button type="button" className="tt-act swarm-icon-action" aria-label={t('swarm.settings.addMember')} disabled={data.archived} onClick={() => setPanel('add')}><PlusIcon /></button>
     <button type="button" className="tt-act swarm-icon-action" aria-label={t('swarm.settings.title')} onClick={() => { setRosterOpen(false); setPanel('settings') }}><GearIcon /></button>

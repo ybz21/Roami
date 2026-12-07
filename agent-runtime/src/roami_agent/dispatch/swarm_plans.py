@@ -566,11 +566,12 @@ class SwarmPlans:
                 retired_names = {
                     item["member_name"] for item in existing if item["retired_ms"] is not None
                 }
-                reassignable_names = {
-                    item["member_name"]
+                reassignable = {
+                    item["member_name"]: item
                     for item in existing
                     if item["task_id"] is None
-                    and item["dispatch_error"] == "SWARM_MEMBER_REASSIGN_REQUIRED"
+                    and item["dispatch_error"]
+                    in {"SWARM_MEMBER_REASSIGN_REQUIRED", "SWARM_MEMBER_RETIRED"}
                 }
                 seen_names = set()
                 for item in items:
@@ -593,7 +594,7 @@ class SwarmPlans:
                         name.casefold() in {"leader", "main"}
                         or name in seen_names
                         or name in by_name
-                        and name not in reassignable_names
+                        and name not in reassignable
                         or len(name) > 80
                         or len(item["title"]) > 80
                         or len(item["goal"]) > 30000
@@ -612,16 +613,8 @@ class SwarmPlans:
                         db, value, name, item["executor"], item["title"], item.get("memberId")
                     )
                     require_member_intake(member)
-                    previous_work = row(
-                        db,
-                        "SELECT * FROM swarm_work_items WHERE id=?",
-                        (member["current_work_id"],),
-                    )
-                    if (
-                        previous_work
-                        and previous_work["task_id"] is None
-                        and previous_work["dispatch_error"] == "SWARM_MEMBER_REASSIGN_REQUIRED"
-                    ):
+                    previous_work = reassignable.get(name)
+                    if previous_work and previous_work["id"] == member["current_work_id"]:
                         ident = previous_work["id"]
                         by_name[name] = ident
                         db.execute("DELETE FROM swarm_dependencies WHERE work_id=?", (ident,))
@@ -1224,6 +1217,8 @@ class SwarmPlans:
                     (work["id"],),
                 ):
                     raise DomainError("SWARM_MEMBER_RETIRED", 409)
+                if work["dispatch_error"] == "SWARM_MEMBER_RETIRED":
+                    raise DomainError("SWARM_MEMBER_REASSIGN_REQUIRED", 409)
                 if work["task_id"]:
                     task = row(
                         db, "SELECT state,revision FROM tasks WHERE id=?", (work["task_id"],)

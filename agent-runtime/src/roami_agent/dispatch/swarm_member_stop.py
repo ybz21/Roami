@@ -51,6 +51,16 @@ def require_stopped_member_task(
                 raise DomainError("SWARM_MEMBER_STOP_UNCONFIRMED", 409)
             continue
         outcome = json.loads(latest["result_json"] or "{}")
+        never_started = (
+            latest["finished_ms"] is not None
+            and latest["state"] in {"failed", "cancelled"}
+            and outcome.get("inputStopped") is not False
+            and outcome.get("outcomeKnown") is not False
+            and (
+                outcome.get("executionStarted") is False
+                or (latest["state"] == "cancelled" and latest["started_ms"] is None)
+            )
+        )
         settled_native = (
             allow_settled_native
             and latest["executor_kind"] == "native"
@@ -61,6 +71,7 @@ def require_stopped_member_task(
         )
         if latest["state"] not in {"succeeded", "failed", "cancelled", "interrupted"} or (
             not settled_native
+            and not never_started
             and latest["id"] != unsubmitted_run
             and (outcome.get("inputStopped") is not True or outcome.get("outcomeKnown") is not True)
         ):

@@ -7,6 +7,7 @@ import type { ViewStateScope } from '../../workspace-state'
 import SwarmScheduleSection from './SwarmScheduleSection'
 import { swarmStateToken } from './swarm-protocol'
 import type { MemberPulseState, PulseApproval, SwarmPulse } from './swarm-pulse'
+import { swarmActionErrorKey } from './swarm-action-error'
 import './swarm-pulse.css'
 
 const states = ['paused', 'stalled', 'waiting_approval', 'degraded', 'healthy', 'retired'] as const
@@ -131,8 +132,9 @@ export default function SwarmPulsePanel({ pulse, failed, refresh, draftScope }: 
     try {
       setFeedback(await action() || '')
       return true
-    } catch (error) {
-      setFeedback((error as { status?: number }).status === 409 ? 'swarm.pulse.actionConflict' : 'swarm.pulse.actionFailed')
+    } catch (cause) {
+      const error = cause as { status?: number; apiError?: { code?: string } }
+      setFeedback(swarmActionErrorKey(error.apiError?.code) ?? (error.status === 409 ? 'swarm.pulse.actionConflict' : 'swarm.pulse.actionFailed'))
       return false
     } finally {
       await refresh()
