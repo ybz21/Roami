@@ -55,7 +55,7 @@ func (l *Linker) Reconcile(procs map[string]AgentProcess, observe func(string) (
 	defer l.mu.Unlock()
 	perDir := map[string]int{}
 	for _, p := range procs {
-		if (p.Kind == "claude" || p.Kind == "codex") && p.Dir != "" {
+		if p.Kind == "claude" && p.Dir != "" {
 			perDir[p.Dir]++
 		}
 	}

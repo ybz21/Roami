@@ -20,11 +20,12 @@ type rpcResponse struct {
 }
 
 type healthReply struct {
-	HostID      string                       `json:"hostId"`
-	Protocol    int                          `json:"protocol"`
-	ActivePanes int                          `json:"activePanes"`
-	Draining    bool                         `json:"draining"`
-	Caps        sessionbackend.CapabilitySet `json:"capabilities"`
+	HostID         string                       `json:"hostId"`
+	Protocol       int                          `json:"protocol"`
+	ActivePanes    int                          `json:"activePanes"`
+	Draining       bool                         `json:"draining"`
+	IdleRetirement bool                         `json:"idleRetirement,omitempty"`
+	Caps           sessionbackend.CapabilitySet `json:"capabilities"`
 }
 
 type sessionIDReq struct {

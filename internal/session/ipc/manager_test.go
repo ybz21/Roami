@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -219,6 +220,13 @@ func TestManagerActivatesChangedBinaryWithoutInterruptingSessions(t *testing.T) 
 			t.Fatalf("existing attachment lost post-upgrade output: %q", output.String())
 		}
 	}
+	returned, rollback, err := aliasManager.ConnectActive(ctx)
+	if err != nil || returned.desc.PID != oldClient.desc.PID || rollback.CurrentHost != previous.CurrentHost || rollback.Generation != current.Generation+1 {
+		t.Fatalf("live draining binary was not reactivated: %+v %v", rollback, err)
+	}
+	if records, err := registry.ListHosts(); err != nil || len(records) != 2 {
+		t.Fatalf("reactivation spawned another host: %v %v", records, err)
+	}
 }
 
 func TestManagerDeduplicatesAndStopsUnregisteredHost(t *testing.T) {
@@ -258,8 +266,10 @@ exec sleep 60
 	if err != nil || pid <= 1 {
 		t.Fatalf("invalid fixture process receipt %q: %v", raw, err)
 	}
-	if _, _, err := second.ConnectActive(ctx); !errors.Is(err, ErrTerminalStarting) {
-		t.Fatalf("second manager did not see startup in progress: %v", err)
+	wait, stopWaiting := context.WithTimeout(ctx, 120*time.Millisecond)
+	defer stopWaiting()
+	if _, _, err := second.ConnectActive(wait); !errors.Is(err, ErrTerminalStarting) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("second manager did not wait for the startup deadline: %v", err)
 	}
 	cancel()
 	if err := <-done; !errors.Is(err, context.Canceled) {
@@ -276,4 +286,160 @@ exec sleep 60
 	if err != nil || string(final) != string(raw) {
 		t.Fatalf("startup spawned more than once: %q %v", final, err)
 	}
+}
+
+func TestManagerConcurrentConnectionsWaitForSameHost(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+	bin := buildManagerHost(t, ctx)
+	root := t.TempDir()
+	owner, follower := NewManager(root, bin, ""), NewManager(root, bin, "")
+	defer owner.Close()
+	defer follower.Close()
+	lease, err := owner.startupLease()
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := sync.OnceFunc(lease)
+	defer release()
+
+	type result struct {
+		client *Client
+		ptr    sessioncoord.HostPointer
+		err    error
+	}
+	results := make(chan result, 6)
+	for i := range cap(results) {
+		manager := follower
+		if i == 0 {
+			manager = owner
+		}
+		go func() {
+			c, ptr, err := manager.ConnectActive(ctx)
+			results <- result{c, ptr, err}
+		}()
+	}
+	select {
+	case early := <-results:
+		t.Fatalf("connector returned before startup lease release: %+v", early)
+	case <-time.After(100 * time.Millisecond):
+	}
+	release()
+	var pointer sessioncoord.HostPointer
+	for range cap(results) {
+		res := <-results
+		if res.err != nil || res.ptr.CurrentHost == "" || res.ptr.Generation != 1 {
+			t.Fatalf("connection did not join first startup: %+v", res)
+		}
+		if pointer.CurrentHost == "" {
+			pointer = res.ptr
+			t.Cleanup(func() { stopFixtureHost(res.client.desc.PID) })
+		}
+		if res.ptr != pointer {
+			t.Fatalf("concurrent pointer mismatch: %+v vs %+v", res.ptr, pointer)
+		}
+	}
+}
+
+func TestManagerRetiresOnlyIdleHostsBeforeReplacement(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	root := t.TempDir()
+	registry, err := sessioncoord.Open(filepath.Join(root, "session-host.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer registry.Close()
+	bin := buildManagerHost(t, ctx)
+	managers := []*Manager{NewManager(root, bin, "")}
+	for range 3 {
+		path := filepath.Join(t.TempDir(), "roami-term")
+		if err := os.Link(bin, path); err != nil {
+			t.Fatal(err)
+		}
+		managers = append(managers, NewManager(root, path, ""))
+	}
+	var pointers []sessioncoord.HostPointer
+	for i, manager := range managers[:3] {
+		defer manager.Close()
+		cli, ptr, err := manager.ConnectActive(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pointers = append(pointers, ptr)
+		t.Cleanup(func() { stopFixtureHost(cli.desc.PID) })
+		switch i {
+		case 0:
+			ref, err := cli.Create(ctx, sessionbackend.CreateSpec{Exe: "/bin/sh", Args: []string{"-c", "exit 0"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			deadline := time.Now().Add(2 * time.Second)
+			for {
+				state, err := cli.Observe(ctx, ref.SessionID)
+				if err == nil && state.Status == sessionbackend.StatusExited {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("fixture session did not exit: %+v %v", state, err)
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			if _, _, err := registry.AdmitCreate("pending", "digest", ptr.CurrentHost, ptr.Generation); err != nil {
+				t.Fatal(err)
+			}
+		case 1:
+			ref, err := cli.Create(ctx, sessionbackend.CreateSpec{Exe: "/bin/sh"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer cli.Close(ctx, ref.SessionID)
+		}
+	}
+	last := managers[3]
+	defer last.Close()
+	if _, _, err := last.ConnectActive(ctx); !errors.Is(err, sessionbackend.ErrDrainingCap) {
+		t.Fatalf("replacement started while both draining hosts were busy: %v", err)
+	}
+	if records, err := registry.ListHosts(); err != nil || len(records) != 3 {
+		t.Fatalf("capacity check spawned another host: %v %v", records, err)
+	}
+	if err := registry.CompleteOperation("pending", "", "fixture"); err != nil {
+		t.Fatal(err)
+	}
+	cli, ptr, err := last.ConnectActive(ctx)
+	if err != nil || ptr.Generation != pointers[2].Generation+1 {
+		t.Fatalf("replacement did not use the free slot: %+v %v", ptr, err)
+	}
+	t.Cleanup(func() { stopFixtureHost(cli.desc.PID) })
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		host, err := registry.Host(pointers[0].CurrentHost)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if host.State == sessioncoord.HostStateRetired {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("idle host remained in %s", host.State)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if host, err := registry.Host(pointers[1].CurrentHost); err != nil || host.State != sessioncoord.HostStateDraining || syscall.Kill(host.PID, 0) != nil {
+		t.Fatalf("live draining host was disturbed: %+v %v", host, err)
+	}
+}
+
+func buildManagerHost(t *testing.T, ctx context.Context) string {
+	t.Helper()
+	bin := filepath.Join(t.TempDir(), "roami-term")
+	if out, err := exec.CommandContext(ctx, "go", "build", "-o", bin, "../../../cmd/roami-term").CombinedOutput(); err != nil {
+		t.Fatalf("build host: %v\n%s", err, out)
+	}
+	return bin
+}
+
+func stopFixtureHost(pid int) {
+	_ = syscall.Kill(pid, syscall.SIGTERM)
 }

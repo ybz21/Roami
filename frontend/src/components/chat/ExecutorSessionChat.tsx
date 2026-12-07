@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { hasRenderedChat, useAgentKindInventory } from '../../agent-kind'
 import { useI18n } from '../../i18n'
@@ -30,13 +30,14 @@ export default function ExecutorSessionChat({ sessionId, sessionIdentity, execut
     if (!canRenderChat) { setChat(false); setTerminalOpened(true) }
     else if (antigravityIdentity && wantsChat()) setChat(true)
   }, [canRenderChat, antigravityIdentity]) // eslint-disable-line react-hooks/exhaustive-deps
-  const selectView = (rendered: boolean) => {
+  const selectView = useCallback((rendered: boolean) => {
     setChat(rendered)
     if (!rendered) setTerminalOpened(true)
     const disclosure = actionsContainer?.closest('details')
     if (disclosure) disclosure.open = false
     try { localStorage.setItem(viewKey, rendered ? 'chat' : 'terminal') } catch { /* Retain the current view without storage. */ }
-  }
+  }, [actionsContainer, viewKey])
+  const showTerminal = useCallback(() => selectView(false), [selectView])
   const actions = <div className="executor-session-actions">
       {canRenderChat && <AgentViewToggle agent={executor} chat={chat} onToggle={() => selectView(!chat)} />}
       {executor === 'antigravity' && !canRenderChat && <span className="tt-terminal-only" role="status">{t('chat.antigravityTerminalOnly')}</span>}
@@ -52,7 +53,7 @@ export default function ExecutorSessionChat({ sessionId, sessionIdentity, execut
       {chat && (executor === 'antigravity' && antigravityIdentity
         ? <AntigravityChat name={sessionId} identity={antigravityIdentity} sessionIdentity={sessionIdentity} active onSend={onSend} />
         : executor === 'codex' ? <CodexChat name={sessionId} sessionIdentity={sessionIdentity} mainTurn={mainTurn} onSend={onSend} onCommand={onCommand} blockedReason={blockedReason} />
-        : executor === 'claude' ? <ClaudeChat name={sessionId} sessionIdentity={sessionIdentity} mainTurn={mainTurn} onSend={onSend} onCommand={onCommand} onShowTerminal={() => selectView(false)} blockedReason={blockedReason} />
+        : executor === 'claude' ? <ClaudeChat name={sessionId} sessionIdentity={sessionIdentity} mainTurn={mainTurn} onSend={onSend} onCommand={onCommand} onShowTerminal={showTerminal} blockedReason={blockedReason} />
         : executor === 'pi' ? <PiChat name={sessionId} sessionIdentity={sessionIdentity} onSend={onSend} />
         : <OpenCodeChat name={sessionId} sessionIdentity={sessionIdentity} onSend={onSend} />)}
     </div>

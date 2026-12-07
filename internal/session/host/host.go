@@ -49,6 +49,8 @@ type Host struct {
 	sessions map[string]*managedSession
 	seq      atomic.Uint64
 	draining atomic.Bool
+	paneOps  sync.RWMutex
+	retiring bool
 }
 
 var (
@@ -111,6 +113,21 @@ func (h *Host) ActivePaneCount() int {
 	return total
 }
 
+func (h *Host) RetireIfIdle() (bool, error) {
+	if h.coord == nil || !h.paneOps.TryLock() {
+		return false, nil
+	}
+	defer h.paneOps.Unlock()
+	if h.retiring || h.ActivePaneCount() != 0 {
+		return false, nil
+	}
+	retiring, err := h.coord.BeginIdleRetirement(h.hostID)
+	if err == nil && retiring {
+		h.retiring = true
+	}
+	return retiring, err
+}
+
 func specDigest(spec sessionbackend.CreateSpec) string {
 	b, _ := json.Marshal(struct {
 		SessionID string
@@ -123,6 +140,11 @@ func specDigest(spec sessionbackend.CreateSpec) string {
 }
 
 func (h *Host) Create(ctx context.Context, spec sessionbackend.CreateSpec) (sessionbackend.SessionRef, error) {
+	h.paneOps.RLock()
+	defer h.paneOps.RUnlock()
+	if h.retiring {
+		return sessionbackend.SessionRef{}, sessionbackend.ErrStaleGeneration
+	}
 	if h.coord != nil && spec.OperationID != "" {
 		digest := specDigest(spec)
 		op, existed, err := h.coord.AdmitCreate(spec.OperationID, digest, h.hostID, spec.ExpectedGeneration)
@@ -446,6 +468,8 @@ func (h *Host) List(ctx context.Context) ([]sessionbackend.SessionSummary, error
 }
 
 func (h *Host) Close(ctx context.Context, sessionID string) error {
+	h.paneOps.RLock()
+	defer h.paneOps.RUnlock()
 	s := h.lockSessionLayout(sessionID)
 	if s == nil {
 		return sessionbackend.ErrSessionNotFound
@@ -565,6 +589,11 @@ func (h *Host) lockSessionLayout(sessionID string) *managedSession {
 }
 
 func (h *Host) NewWindow(ctx context.Context, sessionID string, spec sessionbackend.WindowSpec) (sessionbackend.Window, error) {
+	h.paneOps.RLock()
+	defer h.paneOps.RUnlock()
+	if h.retiring {
+		return sessionbackend.Window{}, sessionbackend.ErrStaleGeneration
+	}
 	s := h.lockSessionLayout(sessionID)
 	if s == nil {
 		return sessionbackend.Window{}, sessionbackend.ErrSessionNotFound
@@ -660,6 +689,8 @@ func (h *Host) SelectWindow(_ context.Context, sessionID, windowID string) error
 }
 
 func (h *Host) CloseWindow(ctx context.Context, sessionID, windowID string) error {
+	h.paneOps.RLock()
+	defer h.paneOps.RUnlock()
 	s := h.lockSessionLayout(sessionID)
 	if s == nil {
 		return sessionbackend.ErrSessionNotFound
@@ -733,6 +764,11 @@ func (h *Host) CloseWindow(ctx context.Context, sessionID, windowID string) erro
 }
 
 func (h *Host) SplitPane(ctx context.Context, sessionID, paneID string, spec sessionbackend.SplitSpec) (sessionbackend.Window, string, error) {
+	h.paneOps.RLock()
+	defer h.paneOps.RUnlock()
+	if h.retiring {
+		return sessionbackend.Window{}, "", sessionbackend.ErrStaleGeneration
+	}
 	s := h.lockSessionLayout(sessionID)
 	if s == nil {
 		return sessionbackend.Window{}, "", sessionbackend.ErrSessionNotFound
@@ -877,6 +913,8 @@ func (h *Host) FocusPane(_ context.Context, sessionID, windowID, paneID string) 
 }
 
 func (h *Host) ClosePane(ctx context.Context, sessionID, paneID string) (*sessionbackend.Window, error) {
+	h.paneOps.RLock()
+	defer h.paneOps.RUnlock()
 	s := h.lockSessionLayout(sessionID)
 	if s == nil {
 		return nil, sessionbackend.ErrSessionNotFound

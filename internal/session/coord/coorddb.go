@@ -216,17 +216,26 @@ func (c *DB) ListHosts() ([]HostRecord, error) {
 	return out, rows.Err()
 }
 
+// CheckReplacementCapacity avoids starting a fresh process when the draining budget is full.
+func (c *DB) CheckReplacementCapacity(previous HostPointer) error {
+	if previous.CurrentHost == "" {
+		return nil
+	}
+	var draining int
+	err := c.db.QueryRow(`SELECT count(*) FROM host_registry WHERE state IN (?, ?)
+		OR (host_id=? AND state NOT IN (?, ?))`, HostStateDraining, HostStateRetiring, previous.CurrentHost, HostStateRetiring, HostStateRetired).Scan(&draining)
+	if err == nil && draining > DefaultMaxDrainingHosts {
+		return sessionbackend.ErrDrainingCap
+	}
+	return err
+}
+
 // SwitchHost atomically updates (current_host, generation) via CAS while enforcing maxDraining.
 func (c *DB) SwitchHost(targetHostID, expectedHost string, expectedGen int64, maxDraining int) (HostPointer, error) {
 	if maxDraining <= 0 {
 		maxDraining = DefaultMaxDrainingHosts
 	}
 	return c.switchHost(targetHostID, HostPointer{CurrentHost: expectedHost, Generation: expectedGen}, maxDraining)
-}
-
-// ActivateReplacement leaves every prior host routable even across repeated upgrades.
-func (c *DB) ActivateReplacement(targetHostID string, previous HostPointer) (HostPointer, error) {
-	return c.switchHost(targetHostID, previous, 0)
 }
 
 func (c *DB) switchHost(targetHostID string, expected HostPointer, maxDraining int) (HostPointer, error) {
@@ -250,18 +259,22 @@ func (c *DB) switchHost(targetHostID string, expected HostPointer, maxDraining i
 		}
 
 		if curHost != "" && curHost != targetHostID {
-			if maxDraining > 0 {
+			var currentState string
+			if err := tx.QueryRow(`SELECT state FROM host_registry WHERE host_id=?`, curHost).Scan(&currentState); err != nil {
+				return err
+			}
+			if currentState != HostStateRetired && currentState != HostStateRetiring {
 				var draining int
-				if err := tx.QueryRow(`SELECT count(*) FROM host_registry WHERE state=? AND host_id<>?`, HostStateDraining, targetHostID).Scan(&draining); err != nil {
+				if err := tx.QueryRow(`SELECT count(*) FROM host_registry WHERE state IN (?, ?) AND host_id<>?`, HostStateDraining, HostStateRetiring, targetHostID).Scan(&draining); err != nil {
 					return err
 				}
-				if draining+1 > maxDraining {
+				if draining >= maxDraining {
 					return sessionbackend.ErrDrainingCap
 				}
-			}
-			if _, err := tx.Exec(`UPDATE host_registry SET state=?, draining_since=CASE WHEN draining_since=0 THEN ? ELSE draining_since END, updated_at=? WHERE host_id=?`,
-				HostStateDraining, now, now, curHost); err != nil {
-				return err
+				if _, err := tx.Exec(`UPDATE host_registry SET state=?, draining_since=CASE WHEN draining_since=0 THEN ? ELSE draining_since END, updated_at=? WHERE host_id=?`,
+					HostStateDraining, now, now, curHost); err != nil {
+					return err
+				}
 			}
 		}
 
@@ -365,6 +378,36 @@ func (c *DB) PendingOperations(hostID string) (int, error) {
 	err := c.db.QueryRow(`SELECT count(*) FROM host_operations WHERE host_id=? AND state IN (?, ?)`,
 		hostID, OpStateAccepted, OpStateStarting).Scan(&n)
 	return n, err
+}
+
+// BeginIdleRetirement fences a draining host against reactivation and new admissions.
+func (c *DB) BeginIdleRetirement(hostID string) (bool, error) {
+	var retiring bool
+	err := c.tx(func(tx *sql.Tx) error {
+		res, err := tx.Exec(`UPDATE host_registry SET state=?, updated_at=? WHERE host_id=? AND state=?
+			AND host_id<>(SELECT current_host FROM host_pointer WHERE slot=1)
+			AND NOT EXISTS (SELECT 1 FROM host_operations WHERE host_id=? AND state IN (?, ?))`,
+			HostStateRetiring, c.now().UnixMilli(), hostID, HostStateDraining, hostID, OpStateAccepted, OpStateStarting)
+		if err != nil {
+			return err
+		}
+		count, err := res.RowsAffected()
+		retiring = count == 1
+		return err
+	})
+	return retiring, err
+}
+
+func (c *DB) CancelIdleRetirement(hostID string) error {
+	_, err := c.db.Exec(`UPDATE host_registry SET state=?, updated_at=? WHERE host_id=? AND state=?`,
+		HostStateDraining, c.now().UnixMilli(), hostID, HostStateRetiring)
+	return err
+}
+
+func (c *DB) RecordHostExit(host HostRecord) error {
+	_, err := c.db.Exec(`UPDATE host_registry SET state=?, updated_at=? WHERE host_id=? AND pid=? AND process_id=?`,
+		HostStateRetired, c.now().UnixMilli(), host.HostID, host.PID, host.ProcessID)
+	return err
 }
 
 func (c *DB) MarkRetiring(hostID string) error {

@@ -23,6 +23,10 @@ type HostService interface {
 	SetDraining(bool)
 }
 
+type idleRetirement interface {
+	RetireIfIdle() (bool, error)
+}
+
 // Server exposes a HostService over an authenticated yamux-multiplexed local listener.
 type Server struct {
 	host       HostService
@@ -146,6 +150,9 @@ func (s *Server) handleStream(ctx context.Context, stream net.Conn) {
 		raw, _ = json.Marshal(res)
 	}
 	_ = writeJSONFrame(stream, rpcResponse{OK: true, Payload: raw})
+	if req.Method == "retire-idle" && res == true {
+		_ = s.Close()
+	}
 }
 
 func (s *Server) handleAttach(ctx context.Context, stream net.Conn, payload json.RawMessage) {
@@ -193,13 +200,20 @@ func (s *Server) handleAttach(ctx context.Context, stream net.Conn, payload json
 func (s *Server) dispatch(ctx context.Context, method string, payload json.RawMessage) (any, error) {
 	switch method {
 	case "health":
+		_, retirementSupported := s.host.(idleRetirement)
 		return healthReply{
-			HostID:      s.host.HostID(),
-			Protocol:    ProtocolVersion,
-			ActivePanes: s.host.ActivePaneCount(),
-			Draining:    s.host.IsDraining(),
-			Caps:        s.host.Capabilities(),
+			HostID:         s.host.HostID(),
+			Protocol:       ProtocolVersion,
+			ActivePanes:    s.host.ActivePaneCount(),
+			Draining:       s.host.IsDraining(),
+			IdleRetirement: retirementSupported,
+			Caps:           s.host.Capabilities(),
 		}, nil
+	case "retire-idle":
+		if host, ok := s.host.(idleRetirement); ok {
+			return host.RetireIfIdle()
+		}
+		return false, nil
 	case "drain":
 		s.host.SetDraining(true)
 		return healthReply{

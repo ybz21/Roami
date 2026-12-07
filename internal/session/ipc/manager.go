@@ -105,7 +105,7 @@ func (m *Manager) ConnectActive(ctx context.Context) (*Client, sessioncoord.Host
 		return nil, ptr, fmt.Errorf("sessionipc: no active roami-term for %s", m.instanceRoot)
 	}
 
-	release, err := m.startupLease()
+	release, err := m.waitForStartupLease(ctx)
 	if err != nil {
 		return nil, ptr, err
 	}
@@ -118,6 +118,38 @@ func (m *Manager) ConnectActive(ctx context.Context) (*Client, sessioncoord.Host
 		return cli, ptr, nil
 	}
 	if err := ctx.Err(); err != nil {
+		return nil, ptr, err
+	}
+	hosts, err := coord.ListHosts()
+	if err != nil {
+		return nil, ptr, err
+	}
+	want := executableIdentity(m.termBin)
+	for _, host := range hosts {
+		if want == nil || host.HostID == ptr.CurrentHost || (host.State != sessioncoord.HostStateDraining && host.State != sessioncoord.HostStateReady) {
+			continue
+		}
+		if cli, health := m.probeHost(ctx, coord, host.HostID); cli != nil && !health.Draining && want.matches(cli.desc) {
+			next, err := coord.SwitchHost(host.HostID, ptr.CurrentHost, ptr.Generation, sessioncoord.DefaultMaxDrainingHosts)
+			if errors.Is(err, sessionbackend.ErrDrainingCap) {
+				others := slices.DeleteFunc(slices.Clone(hosts), func(other sessioncoord.HostRecord) bool { return other.HostID == host.HostID })
+				m.retireDrainedHosts(ctx, coord, others, ptr)
+				if err := ctx.Err(); err != nil {
+					return nil, ptr, err
+				}
+				next, err = coord.SwitchHost(host.HostID, ptr.CurrentHost, ptr.Generation, sessioncoord.DefaultMaxDrainingHosts)
+			}
+			if err != nil {
+				return nil, ptr, err
+			}
+			return cli, next, nil
+		}
+	}
+	m.retireDrainedHosts(ctx, coord, hosts, ptr)
+	if err := ctx.Err(); err != nil {
+		return nil, ptr, err
+	}
+	if err := coord.CheckReplacementCapacity(ptr); err != nil {
 		return nil, ptr, err
 	}
 	return m.startHost(ctx, coord, ptr)
@@ -135,6 +167,32 @@ func (m *Manager) connectMatchingHost(ctx context.Context, coord *sessioncoord.D
 }
 
 var ErrTerminalStarting = errors.New("sessionipc: terminal host startup in progress")
+
+const (
+	hostStartupTimeout  = 5 * time.Second
+	startupPollInterval = 30 * time.Millisecond
+)
+
+func (m *Manager) waitForStartupLease(ctx context.Context) (func(), error) {
+	wait, cancel := context.WithTimeout(ctx, hostStartupTimeout)
+	defer cancel()
+	tick := time.NewTicker(startupPollInterval)
+	defer tick.Stop()
+	for {
+		if err := wait.Err(); err != nil {
+			return nil, errors.Join(ErrTerminalStarting, err)
+		}
+		release, err := m.startupLease()
+		if !errors.Is(err, ErrTerminalStarting) {
+			return release, err
+		}
+		select {
+		case <-wait.Done():
+			return nil, errors.Join(ErrTerminalStarting, wait.Err())
+		case <-tick.C:
+		}
+	}
+}
 
 func (m *Manager) startupLease() (func(), error) {
 	path := filepath.Join(m.instanceRoot, "locks", "terminal-start.lock")
@@ -181,9 +239,9 @@ func (m *Manager) startHost(ctx context.Context, coord *sessioncoord.DB, ptr ses
 			m.mu.Unlock()
 		}
 	}()
-	ready, cancel := context.WithTimeout(ctx, 5*time.Second)
+	ready, cancel := context.WithTimeout(ctx, hostStartupTimeout)
 	defer cancel()
-	tick := time.NewTicker(30 * time.Millisecond)
+	tick := time.NewTicker(startupPollInterval)
 	defer tick.Stop()
 	for {
 		record, err := coord.Host(hostID)
@@ -205,7 +263,7 @@ func (m *Manager) startHost(ctx context.Context, coord *sessioncoord.DB, ptr ses
 	if err := ready.Err(); err != nil {
 		return nil, ptr, err
 	}
-	nextPtr, err := coord.ActivateReplacement(hostID, ptr)
+	nextPtr, err := coord.SwitchHost(hostID, ptr.CurrentHost, ptr.Generation, sessioncoord.DefaultMaxDrainingHosts)
 	if err == nil {
 		activated = true
 		return cli, nextPtr, nil
@@ -250,7 +308,7 @@ func (m *Manager) router(ctx context.Context, active *Client, ptr sessioncoord.H
 		defer coord.Close()
 		if hosts, err := coord.ListHosts(); err == nil {
 			for _, h := range hosts {
-				if h.HostID == ptr.CurrentHost || h.State != sessioncoord.HostStateDraining {
+				if h.HostID == ptr.CurrentHost || (h.State != sessioncoord.HostStateDraining && h.State != sessioncoord.HostStateRetiring) {
 					continue
 				}
 				if cli, err := m.dialHost(ctx, coord, h.HostID); err == nil {
@@ -271,7 +329,9 @@ func (m *Manager) dialHost(ctx context.Context, coord *sessioncoord.DB, hostID s
 		}
 		_ = existing.CloseConn()
 		m.mu.Lock()
-		delete(m.clients, hostID)
+		if m.clients[hostID] == existing {
+			delete(m.clients, hostID)
+		}
 	}
 	m.mu.Unlock()
 
@@ -293,6 +353,11 @@ func (m *Manager) dialHost(ctx context.Context, coord *sessioncoord.DB, hostID s
 	}
 	cli.paneEnv = m.paneEnv
 	m.mu.Lock()
+	if existing := m.clients[hostID]; existing != nil {
+		m.mu.Unlock()
+		_ = cli.CloseConn()
+		return existing, nil
+	}
 	m.clients[hostID] = cli
 	m.mu.Unlock()
 	return cli, nil

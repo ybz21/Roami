@@ -4,8 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
+	"strings"
+	"time"
 
 	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
 	"github.com/ybz21/Roami/internal/terminal"
@@ -69,26 +73,92 @@ func claudeTranscriptSource(p AgentProcess, provider string, mayGuess func() boo
 }
 
 func processDirectory(pid int) string {
-	dir, _ := os.Readlink(filepath.Join("/proc", strconv.Itoa(pid), "cwd"))
+	inspector, ok := terminal.NewBackend().(terminal.ProcessInspector)
+	if !ok {
+		return ""
+	}
+	dir, _ := inspector.CurrentDir(pid)
 	return dir
 }
 
 func uniqueTranscriptProcess(p AgentProcess, children map[int][]int) bool {
-	dir := processDirectory(p.Pid)
-	if dir == "" {
+	argv := procArgvOf
+	if runtime.GOOS == "darwin" {
+		// Query Ps once because individual argv reads also require a subprocess on macOS.
+		out, err := exec.Command("ps", "-axo", "pid=", "-o", "command=").Output()
+		if err != nil {
+			return false
+		}
+		commands := make(map[int][]string)
+		for _, line := range strings.Split(string(out), "\n") {
+			fields := strings.Fields(strings.ToLower(line))
+			if len(fields) > 1 {
+				if pid, err := strconv.Atoi(fields[0]); err == nil {
+					commands[pid] = fields[1:]
+				}
+			}
+		}
+		argv = func(pid int) []string { return commands[pid] }
+	}
+	return soleTranscriptProcess(p, children, processDirectory, argv, darwinProcessDirectory)
+}
+
+func soleTranscriptProcess(p AgentProcess, children map[int][]int, directory func(int) string, argv func(int) []string, alternateDirectory func(int) string) bool {
+	var matches func([]string) bool
+	switch p.Kind {
+	case "claude":
+		matches = argvIsClaude
+	case "codex":
+		matches = argvIsCodex
+	default:
 		return false
+	}
+	dir := directory(p.Pid)
+	if dir == "" {
+		dir = p.Dir
+		if dir == "" {
+			return false
+		}
+		if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+			dir = resolved
+		}
 	}
 	for _, pids := range children {
 		for _, other := range pids {
-			if other != p.Pid && processDirectory(other) == dir {
-				argv := processArgv(other)
-				if argvIsClaude(argv) || argvIsCodex(argv) {
-					return false
-				}
+			if other == p.Pid {
+				continue
+			}
+			otherDir := directory(other)
+			if otherDir != "" && otherDir != dir || !matches(argv(other)) {
+				continue
+			}
+			if otherDir == "" {
+				otherDir = alternateDirectory(other)
+			}
+			if otherDir == "" || otherDir == dir {
+				return false
 			}
 		}
 	}
 	return true
+}
+
+func darwinProcessDirectory(pid int) string {
+	if runtime.GOOS != "darwin" {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "lsof", "-a", "-p", strconv.Itoa(pid), "-d", "cwd", "-Fn").Output()
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		if name, ok := strings.CutPrefix(line, "n"); ok && filepath.IsAbs(name) {
+			return name
+		}
+	}
+	return ""
 }
 
 func claudeProcessID(pid int, argv []string) string {
@@ -116,8 +186,13 @@ func claudeProcessSession(pid int) string {
 		return ""
 	}
 	identity, err := inspector.ProcessIdentity(pid)
-	if err != nil || identity != "linux:"+strconv.Itoa(pid)+":"+record.ProcStart {
+	if err != nil || !matchesProcessStart(identity, pid, record.ProcStart) {
 		return ""
 	}
 	return record.SessionID
+}
+
+func matchesProcessStart(identity string, pid int, token string) bool {
+	fields := strings.SplitN(identity, ":", 3)
+	return token != "" && len(fields) == 3 && fields[0] != "" && fields[1] == strconv.Itoa(pid) && fields[2] == token
 }

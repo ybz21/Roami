@@ -86,8 +86,8 @@ func TestWrappedClaudeSessionsUseOnlyTheirOwnHistory(t *testing.T) {
 	t.Setenv("CODEX_HOME", filepath.Join(root, "codex-profile"))
 	rollout := filepath.Join(codexSessionsRoot(), "rollout-"+u1+".jsonl")
 	write(rollout, `{"type":"session_meta","payload":{"cwd":`+strconv.Quote(root)+`}}`+"\n", 0600)
-	if got := codexRollout(root, procs["codex-in-same-dir"].Pid, ""); got != "" {
-		t.Fatalf("Codex guessed a same-directory rollout: %s", got)
+	if got := codexRollout(root, procs["codex-in-same-dir"].Pid, ""); got != rollout {
+		t.Fatalf("Codex did not find its unique rollout alongside Claude: %s", got)
 	}
 	pid := procs["pid-evidence"].Pid
 	procIdentity, err := terminal.UnixBackend{}.ProcessIdentity(pid)

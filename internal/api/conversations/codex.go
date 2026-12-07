@@ -118,7 +118,7 @@ func codexRollout(cwd string, pid int, capture string) string {
 	if resumeID != "" {
 		return nativeActivityTranscriptFile(AgentProcess{Kind: "codex", Pid: pid}, false)
 	}
-	if !uniqueTranscriptProcess(AgentProcess{Pid: pid}, procChildren()) {
+	if !uniqueTranscriptProcess(AgentProcess{Kind: "codex", Dir: cwd, Pid: pid}, procChildren()) {
 		return ""
 	}
 	files := listRollouts()
