@@ -182,6 +182,59 @@ func TestImportRollsBackAnInvalidSnapshot(t *testing.T) {
 	}
 }
 
+func TestLegacyImportToleratesCorruptRuns(t *testing.T) {
+	const valid = `{"name":"legacy","at":10,"action":"exec","trigger":"manual"}`
+	for label, legacyRuns := range map[string]any{
+		"invalid JSON":   "[" + valid + ",",
+		"invalid row":    "[" + valid + `,{"at":"yesterday"}]`,
+		"invalid action": "[" + valid + `,{"name":"legacy","action":"broken","trigger":"manual"}]`,
+		"wrong KV type":  []int{1},
+	} {
+		t.Run(label, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "plugins", "storage", "roam.cron", "kv.json")
+			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			kv := map[string]any{"jobs": `[{"name":"legacy","cron":"0 9 * * *","action":"exec","command":"echo legacy"}]`, "runs": legacyRuns}
+			writeSnapshot := func() []byte {
+				t.Helper()
+				raw, err := json.Marshal(kv)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, raw, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				return raw
+			}
+			raw := writeSnapshot()
+			s := openTest(t, dir)
+			if job, err := s.Get("legacy"); err != nil || job.Command != "echo legacy" {
+				t.Fatalf("legacy job: %+v %v", job, err)
+			}
+			if kept, err := os.ReadFile(path); err != nil || string(kept) != string(raw) {
+				t.Fatalf("legacy snapshot changed: %v", err)
+			}
+			var marker string
+			if err := s.db.QueryRow("SELECT value FROM cron_meta WHERE key=?", importKey).Scan(&marker); err != nil || marker != "1" {
+				t.Fatalf("import marker: %q %v", marker, err)
+			}
+			if runs, err := s.Runs("legacy", 50); err != nil || len(runs) != 0 {
+				t.Fatalf("corrupt history imported: %+v %v", runs, err)
+			}
+			kv["runs"] = "[" + valid + "]"
+			writeSnapshot()
+			if err := s.Remove("legacy"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := openTest(t, dir).Get("legacy"); !errors.Is(err, ErrNotFound) {
+				t.Fatalf("job was reimported: %v", err)
+			}
+		})
+	}
+}
+
 func TestExecReceiptsAndInbox(t *testing.T) {
 	s := openTest(t, t.TempDir())
 	dir := t.TempDir()

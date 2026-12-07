@@ -84,6 +84,16 @@ check_json "GET /api/plugins"       "/api/plugins"        ""         " 个插件
 check_json "GET /api/preferences"   "/api/preferences"
 check_json "GET /api/browser/config" "/api/browser/config"
 
+section "定时任务"
+if status=$("${C[@]}" -f "$URL/api/cron/status") &&
+  printf '%s' "$status" | python3 -c 'import json,sys
+status = json.load(sys.stdin)["data"]
+sys.exit(0 if status["resident"] is True and status["running"] is True else 1)' 2>/dev/null; then
+  ok "定时任务巡检" "内置调度器运行中"
+else
+  bad "定时任务巡检" "无法确认内置调度器在运行，检查 /api/cron/status 和服务日志"
+fi
+
 section "插件（顺带守住「日志混进 JSON」那条回归）"
 run_plugin() {
   local name="$1" id="$2" cmd="$3" pick="$4" unit="${5:-}" body got
@@ -104,16 +114,7 @@ else
 fi
 roami plugin status --json 2>/dev/null | python3 -c 'import json,sys; sys.exit(0 if json.load(sys.stdin).get("daemon") else 1)' \
   && ok "plugind 守护进程" "在" \
-  || bad "plugind 守护进程" "不在——插件的定时/常驻能力全停摆"
-# 到点触发靠外面按分钟叫一次 cron.tick（插件宿主没有内置调度器）。这一条不在，
-# 所有定时任务都只是躺在库里、永远不会跑——包括这份自检自己。
-if systemctl --user is-active --quiet roami-cron-tick.timer 2>/dev/null; then
-  ok "定时任务巡检" "roami-cron-tick.timer active"
-elif pgrep -f "cron[.]serve" >/dev/null 2>&1; then
-  ok "定时任务巡检" "cron.serve 常驻中"
-else
-  bad "定时任务巡检" "没人叫 cron.tick —— 定时任务一条都不会触发（装 scripts/deploy/systemd/）"
-fi
+  || bad "plugind 守护进程" "不在，检查插件宿主日志"
 
 if out=$(roami session ls --json 2>/dev/null) && printf '%s' "$out" | python3 -c 'import sys,json;json.load(sys.stdin)' 2>/dev/null; then
   ok "roami session ls --json"

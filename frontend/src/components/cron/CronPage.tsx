@@ -10,6 +10,7 @@ import BackButton from '../BackButton'
 import MobileSubPage from '../MobileSubPage'
 import CronEditor from './CronEditor'
 import { cronApi, cronError, cronJobRoute, cronRoute, formatCronTime, type CronJob, type CronRun } from './cron-api'
+import { decodeRouteSegment } from '../../route-hash'
 import './cron.css'
 
 type Load<T> = (signal: AbortSignal) => Promise<T>
@@ -45,9 +46,7 @@ export default function CronPage({ path, onNav, onOpenSession }: {
   const { t, locale } = useI18n()
   const { phone } = useLayout()
   const scope = useViewScope()
-  const [mode, encoded = ''] = path
-  let name = ''
-  try { name = decodeURIComponent(encoded) } catch { /* Render the missing task state. */ }
+  const [mode, name = ''] = path.map(decodeRouteSegment)
   const jobs = useCronData(cronApi.list, mode === 'edit' ? loadOnce : undefined, !mode || mode === 'edit')
   const status = useCronData(cronApi.status, undefined, !mode)
   const [busy, setBusy] = useState<Set<string>>(() => new Set())

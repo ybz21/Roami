@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"slices"
@@ -151,21 +152,17 @@ func importLegacy(db *metadb.DB, dataDir string, now time.Time) error {
 }
 
 func importSnapshot(db *metadb.DB, raw []byte, now time.Time) error {
-	var kv map[string]string
+	var kv map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &kv); err != nil {
 		return err
 	}
 	var jobs []Job
-	var runs []Run
-	if doc := strings.TrimSpace(kv["jobs"]); doc != "" {
-		if err := json.Unmarshal([]byte(doc), &jobs); err != nil {
-			return fmt.Errorf("legacy jobs: %w", err)
-		}
+	if err := decodeLegacyValue(kv["jobs"], &jobs); err != nil {
+		return fmt.Errorf("legacy jobs: %w", err)
 	}
-	if doc := strings.TrimSpace(kv["runs"]); doc != "" {
-		if err := json.Unmarshal([]byte(doc), &runs); err != nil {
-			return fmt.Errorf("legacy runs: %w", err)
-		}
+	runs, err := decodeLegacyRuns(kv["runs"])
+	if err != nil {
+		log.Printf("cron: skipping corrupt legacy run history: %v", err)
 	}
 	return db.Tx(func(tx *sql.Tx) error {
 		result, err := tx.Exec("INSERT OR IGNORE INTO cron_meta VALUES (?,?,?)", importKey, "1", now.Unix())
@@ -219,4 +216,31 @@ func importSnapshot(db *metadb.DB, raw []byte, now time.Time) error {
 		}
 		return nil
 	})
+}
+
+func decodeLegacyValue(raw json.RawMessage, target any) error {
+	if len(raw) == 0 {
+		return nil
+	}
+	var value string
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return err
+	}
+	if strings.TrimSpace(value) == "" {
+		return nil
+	}
+	return json.Unmarshal([]byte(value), target)
+}
+
+func decodeLegacyRuns(raw json.RawMessage) ([]Run, error) {
+	var runs []Run
+	if err := decodeLegacyValue(raw, &runs); err != nil {
+		return nil, err
+	}
+	for i, run := range runs {
+		if run.Action != "agent" && run.Action != "exec" || run.Trigger != "schedule" && run.Trigger != "manual" {
+			return nil, fmt.Errorf("invalid action or trigger in run %d", i+1)
+		}
+	}
+	return runs, nil
 }

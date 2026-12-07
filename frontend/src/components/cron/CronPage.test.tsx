@@ -4,6 +4,8 @@ import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { useState } from 'react'
 import CronPage from './CronPage'
 import { api } from '../../api'
+import { useAppRoute } from '../../app/useAppRoute'
+import CapabilitiesPage from '../capabilities/market/CapabilitiesPage'
 import { WorkspaceStateProvider, ViewStateProvider } from '../../view-state'
 import { WorkspaceStateStore } from '../../workspace-state'
 import { cronRoute, type CronJob } from './cron-api'
@@ -25,15 +27,26 @@ const run = {
 let jobs: CronJob[]
 const path = '/cron/jobs/Daily%20%2F%20report'
 
-function Fixture({ initial = [], openSession }: { initial?: string[]; openSession?: (name: string) => void }) {
-  const [subpath, setSubpath] = useState(initial)
+function CronScope({ children }: { children: React.ReactNode }) {
   const [store] = useState(() => new WorkspaceStateStore())
   return <WorkspaceStateProvider store={store}>
     <ViewStateProvider scope={store.node(null).child('page', 'capabilities')}>
-      <CronPage path={subpath} onNav={route => setSubpath(route === cronRoute ? [] : route.slice(cronRoute.length + 1).split('/'))}
-        onOpenSession={openSession} />
+      {children}
     </ViewStateProvider>
   </WorkspaceStateProvider>
+}
+
+function Fixture({ openSession }: { openSession?: (name: string) => void }) {
+  const [subpath, setSubpath] = useState<string[]>([])
+  return <CronScope>
+    <CronPage path={subpath} onNav={route => setSubpath(route === cronRoute ? [] : route.slice(cronRoute.length + 1).split('/'))}
+      onOpenSession={openSession} />
+  </CronScope>
+}
+
+function RoutedCron() {
+  const route = useAppRoute()
+  return <CronScope><CapabilitiesPage sub={route.pluginSub} onNav={route.go} /></CronScope>
 }
 
 beforeAll(() => {
@@ -59,18 +72,49 @@ beforeEach(() => {
       jobs = [...jobs, saved]
       return { data: saved }
     }
-    if (method === 'PUT' && route === path) {
-      jobs = jobs.map(job => ({ ...job, ...body }))
-      return { data: jobs[0] }
+    const current = jobs.find(job => route === '/cron/jobs/' + encodeURIComponent(job.name))
+    if (method === 'PUT' && current) {
+      const saved = { ...current, ...body }
+      jobs = jobs.map(job => job === current ? saved : job)
+      return { data: saved }
     }
-    if (method === 'DELETE' && route === path) {
-      jobs = []
-      return { data: { removed: job.name } }
+    if (method === 'DELETE' && current) {
+      jobs = jobs.filter(job => job !== current)
+      return { data: { removed: current.name } }
     }
     throw Error('Unexpected API ' + method + ' ' + route)
   })
 })
-afterEach(() => { cleanup(); vi.mocked(api).mockReset() })
+afterEach(() => { cleanup(); history.replaceState(null, '', '#/home'); vi.mocked(api).mockReset() })
+
+it.each([
+  ['Daily / report', 'Daily%20%2F%20report'],
+  ['100% done', '100%25%20done'],
+])('edits, opens history and deletes %s through the hash routes', async (name, encoded) => {
+  layout.phone = true
+  jobs = [{ ...job, name }]
+  const endpoint = '/cron/jobs/' + encoded
+  history.replaceState(null, '', '#/cron/edit/' + encoded)
+  render(<RoutedCron />)
+  const command = await screen.findByLabelText('cron.fieldCommand')
+  expect((command as HTMLInputElement).value).toBe(job.command)
+  fireEvent.change(command, { target: { value: 'printf changed' } })
+  fireEvent.click(screen.getByRole('button', { name: 'cron.save' }))
+  const row = within(await screen.findByRole('listitem'))
+  expect(api).toHaveBeenCalledWith('PUT', endpoint, expect.objectContaining({ name, command: 'printf changed' }))
+
+  fireEvent.click(row.getByRole('button', { name: 'cron.runs' }))
+  await screen.findAllByText('cron.runOk')
+  expect(location.hash).toBe('#/capabilities/cron/runs/' + encoded)
+  expect(api).toHaveBeenCalledWith('GET', endpoint + '/runs?limit=50', undefined, { signal: expect.any(AbortSignal) })
+
+  fireEvent.click(screen.getByRole('button', { name: 'common.back' }))
+  fireEvent.click(await screen.findByRole('button', { name }))
+  fireEvent.click(await screen.findByRole('button', { name: 'cron.remove' }))
+  fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'cron.remove' }))
+  await screen.findByText('cron.empty')
+  expect(api).toHaveBeenCalledWith('DELETE', endpoint)
+})
 
 it('toggles, runs and opens a native session from its history', async () => {
   const openSession = vi.fn()

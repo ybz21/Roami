@@ -14,7 +14,7 @@ export function useAppRoute() {
   const projectSub = tab === 'projects' && route.includes('/') ? decodeURIComponent(route.split('/')[1]) : '' // 深链选中的项目
   const projectView = tab === 'projects' ? route.split('/')[2] || '' : ''
   const projectSwarm = projectView === 'okr' && route.split('/')[3] === 'swarm'
-  const pluginSub = tab === 'capabilities' && route.includes('/') ? decodeURIComponent(route.slice(route.indexOf('/') + 1)) : '' // 深链选中的插件（状态条点进来）
+  const pluginSub = tab === 'capabilities' ? route.slice('capabilities/'.length) : ''
   const inboxSub = tab === 'inbox' && route.includes('/') ? decodeURIComponent(route.slice(route.indexOf('/') + 1)) : '' // 从推送通知点进来要开的会话
   const settingsSub = tab === 'settings' && route.includes('/') ? route.slice(route.indexOf('/') + 1) : '' // 设置的哪一类（node/browser）
   const go = (k: string) => {

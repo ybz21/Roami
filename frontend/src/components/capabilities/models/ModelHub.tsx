@@ -14,7 +14,7 @@ import { configuredSourceModels, configuredSourceModelIds } from './configured-s
 import { Alert, Button, Dropdown, Input, Select, Spin, TabBar } from './model-controls'
 import { useI18n } from '../../../i18n'
 import { useLayout } from '../../../layout'
-import { getHashParams } from '../../../route-hash'
+import { decodeRouteSegment, getHashParams } from '../../../route-hash'
 import { PlusIcon, LinkIcon, ChevronRight, SearchIcon } from '../../../icons'
 import { useSettingsDraft } from '../../settings/settings-draft'
 import { SpeechSettings } from '../../settings/speech-settings'
@@ -39,7 +39,7 @@ export default function ModelHub({ sub = '', onNav, embedded = false }: { sub?: 
   const { t, locale } = useI18n(), { message, modal } = App.useApp(), layout = useLayout()
   const controller = useModelCatalog(), loaded = controller.value
   const value = loaded || { revision: '', sources: [], models: [], drafts: [], baseUrl: '', uses: {} }
-  const [requested, rawDetail, id, section, originPool] = sub.split('/')
+  const [requested, rawDetail, id, section, originPool] = sub.split('/').map(decodeRouteSegment)
   const legacy = getHashParams().get('modelTab')
   const detail = requested === 'prices' || (!requested && legacy === 'prices') ? 'pricing' : requested === 'import' ? 'import' : rawDetail
   const tab = requested === 'prices' ? 'catalog' : requested === 'sources' ? 'catalog' : tabs.includes(requested) ? requested : legacy === 'prices' ? 'catalog' : legacy === 'proxy' ? 'usage' : 'catalog'

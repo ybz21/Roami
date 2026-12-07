@@ -46,15 +46,10 @@ func run(ctx context.Context, args []string, out, stderr io.Writer) int {
 		}
 		return 2
 	}
-	release, err := instance.Lease()
-	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return 1
-	}
-	defer release()
-	service, err := cron.Open("", instance.DataDir(), "")
-	if err == nil {
-		err = opt.execute(ctx, service, out)
+	if opt.verb == "preview" {
+		err = opt.preview(out)
+	} else {
+		err = opt.executeInInstance(ctx, out)
 	}
 	if err != nil {
 		fmt.Fprintln(stderr, err)
@@ -197,7 +192,32 @@ func splitArgs(fs *flag.FlagSet, args []string) (flags, positional []string) {
 	return flags, positional
 }
 
-func (o options) execute(ctx context.Context, s *cron.Service, out io.Writer) error {
+func (o options) preview(out io.Writer) error {
+	result, err := cron.Preview(o.config.Cron, o.config.Timezone, o.limit)
+	if err != nil {
+		return err
+	}
+	if o.json {
+		return json.NewEncoder(out).Encode(result)
+	}
+	for _, at := range result.Next {
+		if _, err := fmt.Fprintln(out, at); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (o options) executeInInstance(ctx context.Context, out io.Writer) error {
+	release, err := instance.Lease()
+	if err != nil {
+		return err
+	}
+	defer release()
+	s, err := cron.Open("", instance.DataDir(), "")
+	if err != nil {
+		return err
+	}
 	show := func(value any) error {
 		if o.json {
 			return json.NewEncoder(out).Encode(value)
@@ -210,10 +230,6 @@ func (o options) execute(ctx context.Context, s *cron.Service, out io.Writer) er
 			}
 		case cron.Job:
 			fmt.Fprintf(out, "%s\t%s\t%s\n", v.Name, v.Cron, v.NextRunAt)
-		case cron.PreviewResult:
-			for _, at := range v.Next {
-				fmt.Fprintln(out, at)
-			}
 		default:
 			fmt.Fprintln(out, value)
 		}
@@ -285,12 +301,6 @@ func (o options) execute(ctx context.Context, s *cron.Service, out io.Writer) er
 		for _, r := range runs {
 			printRun(out, r)
 		}
-	case "preview":
-		v, err := s.Preview(o.config.Cron, o.config.Timezone, o.limit)
-		if err != nil {
-			return err
-		}
-		return show(v)
 	case "tick":
 		fired, err := s.Tick(ctx, o.names)
 		if err != nil {

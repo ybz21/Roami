@@ -69,7 +69,7 @@ afterEach(() => {
 
 it('deep-links to monitoring and queries the selected range for the saved pool ID', async () => {
   const navigate = vi.fn()
-  render(page('aggregate/pool-a/monitor', navigate))
+  render(page('aggregate/pool%2Da/monitor', navigate))
   const chart = await screen.findByRole('region', { name: 'pool.section.monitor' })
   const requests = await within(chart).findByText('gatewayTrace.requests')
   expect(requests.nextElementSibling?.textContent).toBe('5')

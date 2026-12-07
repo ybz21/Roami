@@ -99,6 +99,13 @@ test('Go-only changes retain Python-backed Go regressions without the runtime py
   const f = fixture(t); f.write('internal/agent/execution/service.go'); f.git('add', '.')
   expect(f.plan('quick'), [], true); expect(f.plan('full'), [], true)
 })
+test('cron deployment and selftest changes select Go without unrelated Python suites', t => {
+  const f = fixture(t)
+  f.write('scripts/dev/selftest/roami-selftest.sh')
+  f.write('scripts/deploy/systemd/roami-cron-tick.service')
+  f.git('add', '.')
+  expect(f.plan('quick'), [], true); expect(f.plan('full'), [], true)
+})
 test('deleting Go from the former backend tree still selects Go checks', t => {
   const f = fixture(t); f.write('backend/api/api.go'); f.git('add', '.'); f.git('commit', '-qm', 'old backend')
   const base = f.git('rev-parse', 'HEAD')

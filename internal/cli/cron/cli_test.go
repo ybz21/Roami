@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/ybz21/Roami/internal/cli/instance"
+	"github.com/ybz21/Roami/internal/cron"
 )
 
 func TestCommandsShareInstanceLedger(t *testing.T) {
@@ -102,5 +103,34 @@ func TestInvalidArgumentsDoNotOpenAnInstance(t *testing.T) {
 	}
 	if _, err := os.Stat(root); !os.IsNotExist(err) {
 		t.Fatalf("invalid command touched %s", root)
+	}
+}
+
+func TestPreviewDoesNotOpenAnInstance(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "untouched")
+	t.Setenv("ROAMI_HOME", root)
+	t.Setenv("ROAMI_DATA", root)
+	t.Setenv("ROAMI_DATABASE_DIR", filepath.Join(root, "database"))
+	t.Setenv("ROAMI_BACKUP_DIR", filepath.Join(root, "backups"))
+
+	var out, stderr bytes.Buffer
+	args := []string{"preview", "0 9 * * *", "--tz", "UTC", "--count", "2"}
+	if code := run(context.Background(), append(args, "--json"), &out, &stderr); code != 0 {
+		t.Fatalf("preview returned %d: %s", code, &stderr)
+	}
+	var preview cron.PreviewResult
+	if err := json.Unmarshal(out.Bytes(), &preview); err != nil || len(preview.Next) != 2 {
+		t.Fatalf("preview JSON: %s (%v)", &out, err)
+	}
+	out.Reset()
+	if code := run(context.Background(), args, &out, &stderr); code != 0 || len(strings.Split(strings.TrimSpace(out.String()), "\n")) != 2 {
+		t.Fatalf("preview text: %d, %q, %q", code, &out, &stderr)
+	}
+	out.Reset()
+	if code := run(context.Background(), []string{"preview", "invalid"}, &out, &stderr); code != 1 || stderr.Len() == 0 || out.Len() != 0 {
+		t.Fatalf("invalid expression: %d, %q, %q", code, &out, &stderr)
+	}
+	if _, err := os.Stat(root); !os.IsNotExist(err) {
+		t.Fatalf("preview touched instance storage: %v", err)
 	}
 }

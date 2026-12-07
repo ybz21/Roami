@@ -1,6 +1,6 @@
 # Roami 自检清单
 
-**每天凌晨 2:00 由定时任务跑一遍**（`roam.cron` 里的 `roami-自检`），也可以随时手动跑：出了
+**每天凌晨 2:00 由定时任务跑一遍**（全局定时任务里的 `roami-自检`），也可以随时手动跑：出了
 奇怪的问题时，先照这张单子过一遍，比凭印象猜快。
 
 清单分两半，界线是**能不能不看屏幕就判对错**：
@@ -31,14 +31,9 @@
   `roami plugin status --json` 能返回守护进程状态。
 - **前端产物**：首页 HTML 引得到 `/assets/*.js` 且该文件 200（dist 没构建 / `-web` 指错目录
   会在这里露馅）。
-- **定时任务巡检**：`roami-cron-tick.timer` 在跑（或有人常驻 `cron.serve`）。插件宿主**没有**
-  内置调度器，到点触发全靠外面每分钟叫一次 `roami plugin run cron.tick`；这条断了，
-  所有定时任务只是躺在库里——包括这份自检本身。装法：
-
-  ```bash
-  cp scripts/deploy/systemd/roami-cron-tick.{service,timer} ~/.config/systemd/user/
-  systemctl --user daemon-reload && systemctl --user enable --now roami-cron-tick.timer
-  ```
+- **定时任务巡检**：登录后读取 `/api/cron/status`。`data.resident` 和 `data.running` 都为
+  `true` 时通过。外部 `roami-cron-tick.timer` 为兼容保留，可按需启用。也可用
+  `roami cron status --json` 在本机查看同一实例的状态。
 - **容量**：磁盘、内存 <90%。
 - `--remote`：jetson 与阿里云的版本和本机是否一致（不一致只报 WARN——常常只是还没部署）。
 

@@ -3,6 +3,8 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import PluginsPanel from './PluginsPanel'
 import { api } from '../../api'
+import { useAppRoute } from '../../app/useAppRoute'
+import CapabilitiesPage from '../capabilities/market/CapabilitiesPage'
 import { useBackDismiss } from '../shell/useBackDismiss'
 
 const layout = vi.hoisted(() => ({ phone: false }))
@@ -35,6 +37,21 @@ beforeEach(() => {
   })
 })
 afterEach(() => { cleanup(); vi.clearAllMocks(); vi.mocked(api).mockReset() })
+
+it('opens an encoded plugin deep link through the capabilities route', async () => {
+  layout.phone = true
+  history.replaceState(null, '', '#/plugins/roam%2Ehost-monitor')
+  function RoutedPlugins() {
+    const route = useAppRoute()
+    return <CapabilitiesPage sub={route.pluginSub} onNav={route.go} />
+  }
+  try {
+    render(<RoutedPlugins />)
+    await screen.findByText('Monitor content')
+  } finally {
+    history.replaceState(null, '', '#/home')
+  }
+})
 
 it('keeps plugin details closed until requested and searches names, descriptions and IDs', async () => {
   render(<PluginsPanel />)

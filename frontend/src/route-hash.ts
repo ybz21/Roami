@@ -35,6 +35,10 @@ export function getHashParams(): URLSearchParams {
   return new URLSearchParams(qi >= 0 ? h.slice(qi + 1) : '')
 }
 
+export function decodeRouteSegment(segment: string): string {
+  try { return decodeURIComponent(segment) } catch { return '' }
+}
+
 export function setHashParams(params: Record<string, string>) {
   const h = location.hash
   const base = (h.split('?')[0]) || '#/home'

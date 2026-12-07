@@ -2,6 +2,7 @@ import { lazy, Suspense } from 'react'
 import { Select, Spin, Tabs } from 'antd'
 import { useI18n } from '../../../i18n'
 import { useLayout } from '../../../layout'
+import { decodeRouteSegment } from '../../../route-hash'
 import { useCurrentNodeId } from '../../cluster/node-url'
 import { type AgentKind } from '../../../agent-kind'
 import { AgentCatalog } from './AgentCatalog'
@@ -21,12 +22,22 @@ export default function CapabilitiesPage({ sub = '', onNav, onLaunchAgent, onOpe
   const { t } = useI18n()
   const { phone } = useLayout()
   const node = useCurrentNodeId()
-  const [requested, ...rest] = sub.split('/')
+  const [category, ...rest] = sub.split('/')
+  const requested = decodeRouteSegment(category)
   const active = kinds.includes(requested as CapabilityKind) ? requested as CapabilityKind : requested === 'import' ? 'models' : 'agents'
-  const content = (kind: CapabilityKind) => kind === 'models' ? <Suspense fallback={<Spin />}><ModelHub sub={requested === 'import' ? 'import' : rest.join('/')} onNav={onNav} /></Suspense> : kind === 'agents' ? <AgentCatalog initialKind={rest[0]} initialSection={rest[1]} onSelect={id => onNav('capabilities/agents' + (id ? '/' + id : ''))} onLaunch={onLaunchAgent} /> : kind === 'plugins'
-    ? <Suspense fallback={<Spin />}><PluginsPanel initialId={rest.join('/') || undefined} onSelect={id => onNav('capabilities/plugins' + (id ? '/' + id : ''))} onOpenCron={() => onNav('capabilities/cron')} /></Suspense>
-    : kind === 'cron' ? <Suspense fallback={<Spin />}><CronPage path={rest} onNav={onNav} onOpenSession={onOpenSession} /></Suspense>
-    : kind === 'markets' ? <Suspense fallback={<Spin />}><CapabilityMarket /></Suspense> : <CapabilityCatalog kind={kind} />
+  const content = (kind: CapabilityKind) => {
+    switch (kind) {
+      case 'models': return <Suspense fallback={<Spin />}><ModelHub sub={requested === 'import' ? 'import' : rest.join('/')} onNav={onNav} /></Suspense>
+      case 'agents': {
+        const [initialKind, initialSection] = rest.map(decodeRouteSegment)
+        return <AgentCatalog initialKind={initialKind} initialSection={initialSection} onSelect={id => onNav('capabilities/agents' + (id ? '/' + id : ''))} onLaunch={onLaunchAgent} />
+      }
+      case 'plugins': return <Suspense fallback={<Spin />}><PluginsPanel initialId={rest.map(decodeRouteSegment).join('/') || undefined} onSelect={id => onNav('capabilities/plugins' + (id ? '/' + encodeURIComponent(id) : ''))} onOpenCron={() => onNav('capabilities/cron')} /></Suspense>
+      case 'cron': return <Suspense fallback={<Spin />}><CronPage path={rest} onNav={onNav} onOpenSession={onOpenSession} /></Suspense>
+      case 'markets': return <Suspense fallback={<Spin />}><CapabilityMarket /></Suspense>
+      default: return <CapabilityCatalog kind={kind} />
+    }
+  }
   if (phone && active === 'cron') return content('cron')
   return <div className="tt-capabilities" key={node || 'local'}>
     {!phone && <div className="tt-pagehead"><div className="ttl"><h2>{t('nav.capabilities')}</h2></div></div>}
