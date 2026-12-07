@@ -119,7 +119,7 @@ function AppRouteContent({ foreground, routing, isMobile, hasDock, active, proje
     settings: definePage(<SettingsPage sub={settingsSub} onNav={(r) => go(r)} onLogout={logout} searchNonce={mobileSearchNonce}
       onInstall={() => go('install')} fullscreen={fullscreen} />, { lifetime: 'retain', scroll: 'content' }),
     hub: definePage(<HubPage />, { lifetime: 'retain' }),
-    capabilities: definePage(<CapabilitiesPage sub={pluginSub} onNav={go} onLaunchAgent={kind => newTerminalAt(kind, '')} />, { lifetime: 'retain', scroll: 'content' }),
+    capabilities: definePage(<CapabilitiesPage sub={pluginSub} onNav={go} onLaunchAgent={kind => newTerminalAt(kind, '')} onOpenSession={openTerm} />, { lifetime: 'retain', scroll: 'content' }),
     onboarding: definePage(<OnboardingPage key={curNodeId || 'local'} sub={route.split('/').slice(1).join('/')} onNav={go} onLaunch={kind => newTerminalAt(kind, '')} onSession={openTerm} />, { lifetime: 'retain', scroll: 'content' }),
     home: definePage(<OnboardingHome active={!agentPage} onNav={go}>
       {(!agentPage || agentParts[0] === 'home') && <AgentChat inactive={!!agentPage} cid={agentCID} branch={agentBranch} focusMessage={agentMessage} node={curNodeId} inbox={agentInbox} inboxOpen={agentInboxOpen} select={selectAgent} notifications={agent.notifications} projects={projects.map((p) => ({ id: p.key, name: p.name }))} onSession={openTerm} onOverview={() => go('activity')} mobileActionsHost={mobileActionsHost} />}

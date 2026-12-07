@@ -25,7 +25,7 @@ import { isTerminalPasteShortcut, forwardAuthorizationPaste } from './terminal-p
 import { useI18n } from '../../i18n'
 import { useLayout } from '../../layout'
 
-export type TermStatus = 'connecting' | 'connected' | 'closed'
+export type TermStatus = 'connecting' | 'connected' | 'closed' | 'exited'
 
 // Terminal attach close codes from internal/terminal/pty.
 const CLOSE_SESSION_GONE = 4404
@@ -638,8 +638,9 @@ const Term = forwardRef<TermHandle, {
       if (unmounted.current || wsRef.current !== ws) return
       acknowledgeConnection()
       if (e.code === CLOSE_SESSION_GONE || e.code === CLOSE_SESSION_EXITED) {
-        onStatus?.('closed')
-        const status = e.code === CLOSE_SESSION_EXITED ? t('terminal.status.exited') : t('terminal.status.gone')
+        const exited = e.code === CLOSE_SESSION_EXITED
+        onStatus?.(exited ? 'exited' : 'closed')
+        const status = exited ? t('terminal.status.exited') : t('terminal.status.gone')
         t0?.write(`\r\n[${status}]\r\n`, () => {
           t0.scrollToBottom()
           hideVisualHandoff()

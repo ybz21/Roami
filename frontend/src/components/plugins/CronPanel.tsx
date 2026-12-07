@@ -69,7 +69,9 @@ type FormValues = {
 
 type T = (k: string, vars?: Record<string, string | number>) => string
 
-export default function CronPanel({ pluginId, enabled, t }: { pluginId: string; enabled: boolean; t: T }) {
+export default function CronPanel({ pluginId, enabled, t, onOpenSession }: {
+  pluginId: string; enabled: boolean; t: T; onOpenSession?: (name: string) => void
+}) {
   const { phone: isPhone } = useLayout()
   const [jobs, setJobs] = useState<Job[]>([])
   const [loading, setLoading] = useState(true)
@@ -228,7 +230,7 @@ export default function CronPanel({ pluginId, enabled, t }: { pluginId: string; 
           </div>
         ) : <Table<Job> size="small" rowKey="name" dataSource={jobs} columns={columns as any}
             pagination={{ pageSize: 20, hideOnSinglePage: true }} scroll={{ x: 900 }} />}
-      <RunsDrawer job={runsOf} t={t} isPhone={isPhone} runCmd={runCmd} onClose={() => setRunsOf(null)} />
+      <RunsDrawer job={runsOf} t={t} isPhone={isPhone} runCmd={runCmd} onClose={() => setRunsOf(null)} onOpenSession={onOpenSession} />
       <JobModal open={open} job={editing} existing={jobs} t={t} pluginId={pluginId}
         onClose={() => setOpen(false)}
         onSaved={async () => { setOpen(false); await reload() }}
@@ -319,14 +321,15 @@ function WorkdirPicker({ t, value, onChange }: { t: T; value: string; onChange: 
 //
 // 定时任务最要紧的问题不是「排期对不对」，而是**上次到底跑了没、跑成什么样**。
 // 表上原来只有一个「已触发 3」，点不开——出了事只能去翻 tmux 里那个会话还在不在。
-function RunsDrawer({ job, t, isPhone, runCmd, onClose }: {
+function RunsDrawer({ job, t, isPhone, runCmd, onClose, onOpenSession }: {
   job: Job | null; t: T; isPhone: boolean
   runCmd: (command: string, args?: Record<string, string>) => Promise<any>
   onClose: () => void
+  onOpenSession?: (name: string) => void
 }) {
   const [runs, setRuns] = useState<Run[]>([])
   const [loading, setLoading] = useState(false)
-  const [live, setLive] = useState<Set<string>>(new Set()) // 还活着的会话名
+  const [listedSessions, setListedSessions] = useState<Set<string>>(new Set())
   const [openOut, setOpenOut] = useState<Set<number>>(new Set()) // 展开了输出的那几条
 
   useEffect(() => {
@@ -337,11 +340,10 @@ function RunsDrawer({ job, t, isPhone, runCmd, onClose }: {
       try {
         const data = await runCmd('cron.runs', { name: job.name, limit: '30' })
         if (!stop) setRuns((data?.runs as Run[]) || [])
-        // 会话可能早就退了：拿一次在册名单，退了的那条就不给「打开会话」的入口，
-        // 免得点进去是个 4404
+        // 在册的已结束会话仍可查看输出。
         const ss = await api('GET', '/sessions').catch(() => null)
         const list: any[] = Array.isArray(ss) ? ss : (ss?.data || [])
-        if (!stop) setLive(new Set(list.map((x: any) => x?.name).filter(Boolean)))
+        if (!stop) setListedSessions(new Set(list.map((x: any) => x?.name).filter(Boolean)))
       } catch (e: any) {
         message.error(e.message)
       } finally {
@@ -352,8 +354,8 @@ function RunsDrawer({ job, t, isPhone, runCmd, onClose }: {
   }, [job, runCmd])
 
   const openSession = (name: string) => {
-    // 会话在工作区里开，不在插件页：直接换路由，把它设成当前标签
-    location.hash = `#/w?terms=${encodeURIComponent(name)}&active=${encodeURIComponent(name)}`
+    onClose()
+    onOpenSession?.(name)
   }
   const toggleOut = (at: number) => setOpenOut((prev) => {
     const next = new Set(prev)
@@ -412,8 +414,8 @@ function RunsDrawer({ job, t, isPhone, runCmd, onClose }: {
                         {r.session && (
                           <div className="sess">
                             <code>{r.session}</code>
-                            {live.has(r.session)
-                              ? <button type="button" className="tt-act" onClick={() => openSession(r.session!)}>
+                            {listedSessions.has(r.session)
+                              ? onOpenSession && <button type="button" className="tt-act" onClick={() => openSession(r.session!)}>
                                   {t('cron.openSession')}
                                 </button>
                               : <span className="gone">{t('cron.sessionGone')}</span>}
