@@ -12,6 +12,7 @@ import (
 	"github.com/ybz21/Roami/internal/cli/agent"
 	"github.com/ybz21/Roami/internal/cli/chrome"
 	"github.com/ybz21/Roami/internal/cli/completion"
+	croncli "github.com/ybz21/Roami/internal/cli/cron"
 	"github.com/ybz21/Roami/internal/cli/db"
 	"github.com/ybz21/Roami/internal/cli/device"
 	clihelp "github.com/ybz21/Roami/internal/cli/help"
@@ -170,6 +171,8 @@ func (d Dispatcher) Run(args []string) (handled bool, code int) {
 		return true, session.RunTerminalLog(rest)
 	case "plugin", "__autoconfirm", "_plugin-host":
 		return true, d.runSession(args)
+	case "cron":
+		return true, croncli.Run(rest)
 	case "chrome":
 		return true, d.runChrome(rest)
 	case "adb":

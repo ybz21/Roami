@@ -83,22 +83,32 @@ func (s *InboxStore) Publish(typ, session, label, body string) int64 {
 	case "session.error":
 		sev = "error"
 	}
-	now := time.Now()
-	res, err := db.Exec(`INSERT INTO plugin_notifications (type, severity, title, body, source, dedupe, created) VALUES (?,?,?,?,?,?,?)`,
-		typ, sev, label, body, inboxSource, fmt.Sprintf("%s|%s|%d", typ, session, now.Unix()), now.UTC().Format(time.RFC3339))
-	if err != nil {
-		return 0
-	}
-	id, _ := res.LastInsertId()
+	id, _ := Publish(db, typ, sev, session, label, body, time.Now())
 	return id
 }
 
-func (s *InboxStore) list(limit int) []inboxItem {
+// Publish accepts a transaction so a completion receipt and its notification commit together.
+func Publish(db interface {
+	Exec(string, ...any) (sql.Result, error)
+}, typ, severity, session, label, body string, now time.Time) (int64, error) {
+	res, err := db.Exec(`INSERT INTO plugin_notifications (type, severity, title, body, source, dedupe, created) VALUES (?,?,?,?,?,?,?)`,
+		typ, severity, label, body, inboxSource, fmt.Sprintf("%s|%s|%d", typ, session, now.Unix()), now.UTC().Format(time.RFC3339))
+	if err != nil {
+		return 0, err
+	}
+	return res.LastInsertId()
+}
+
+func (s *InboxStore) list(limit int, cronOnly bool) []inboxItem {
 	db := s.db()
 	if db == nil {
 		return []inboxItem{}
 	}
-	rows, err := db.Query(`SELECT id, type, title, body, dedupe, created FROM plugin_notifications WHERE source=? ORDER BY id DESC LIMIT ?`, inboxSource, limit)
+	query := `SELECT id, type, title, body, dedupe, created FROM plugin_notifications WHERE source=?`
+	if cronOnly {
+		query += ` AND type IN ('cron.done','cron.error')`
+	}
+	rows, err := db.Query(query+` ORDER BY id DESC LIMIT ?`, inboxSource, limit)
 	if err != nil {
 		return []inboxItem{}
 	}
@@ -131,7 +141,7 @@ func (s *InboxStore) list(limit int) []inboxItem {
 // Unread 需要你且未读的条数 = 角标
 func (s *InboxStore) Unread() int {
 	n := 0
-	for _, it := range s.list(200) {
+	for _, it := range s.list(200, false) {
 		if !it.Read && it.Type == "session.waiting" {
 			n++
 		}
@@ -145,7 +155,7 @@ func (a *Handler) InboxList(c *gin.Context) {
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
-	items := a.Inbox.list(limit)
+	items := a.Inbox.list(limit, c.Query("scope") == "cron")
 	badge := 0
 	for _, it := range items {
 		if !it.Read && it.Type == "session.waiting" {

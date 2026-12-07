@@ -1,6 +1,7 @@
 package cron
 
 import (
+	"strconv"
 	"testing"
 	"time"
 )
@@ -105,5 +106,50 @@ func TestCronNextStrictlyAfter(t *testing.T) {
 	got, _ := s.next(from)
 	if !got.After(from) {
 		t.Errorf("next 应严格晚于 from,得到 %v", got)
+	}
+}
+
+func TestNextAcrossDST(t *testing.T) {
+	location, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct{ expression, from, want string }{
+		{"30 2 * * *", "2026-03-08T01:55:00-05:00", "2026-03-09T02:30:00-04:00"},
+		{"30 1 * * *", "2026-11-01T01:30:00-04:00", "2026-11-01T01:30:00-05:00"},
+		{"0 0 29 FEB *", "2096-02-29T00:00:00-05:00", "2104-02-29T00:00:00-05:00"},
+		{"0 12 * NOV SUN", "2026-10-31T12:00:00-04:00", "2026-11-01T12:00:00-05:00"},
+	}
+	for _, tc := range tests {
+		schedule, err := parseCron(tc.expression)
+		if err != nil {
+			t.Fatal(err)
+		}
+		from, _ := time.Parse(time.RFC3339, tc.from)
+		got, err := schedule.next(from.In(location))
+		if err != nil || got.Format(time.RFC3339) != tc.want {
+			t.Errorf("%s from %s: %s, %v; want %s", tc.expression, tc.from, got, err, tc.want)
+		}
+	}
+}
+
+func TestPreviewAndStepValidation(t *testing.T) {
+	now := time.Date(2026, 7, 17, 8, 2, 30, 0, time.UTC)
+	value, err := previewFrom("2/5 * * * *", "UTC", 2, now)
+	if err != nil || len(value.NextRuns) != 2 || value.Next[0] != "2026-07-17 08:07:00" || value.NextRuns[1]-value.NextRuns[0] != 300 {
+		t.Fatalf("preview: %+v %v", value, err)
+	}
+	for _, invalid := range []struct {
+		expr, tz string
+		count    int
+	}{
+		{"false", "UTC", 3}, {"0 1 31 2 *", "UTC", 3}, {"0 9 * JANFEB *", "UTC", 3}, {"* * * * *", "Paris", 3}, {"* * * * *", "UTC", 21},
+	} {
+		if _, err := previewFrom(invalid.expr, invalid.tz, invalid.count, now); err == nil {
+			t.Errorf("accepted %+v", invalid)
+		}
+	}
+	if _, err := parseCron("*/9223372036854775807 * * * *"); strconv.IntSize == 64 && err != nil {
+		t.Fatal(err)
 	}
 }

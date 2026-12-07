@@ -605,3 +605,35 @@ func TestEmulatorDCHAndECHCleanWideCharBoundaries(t *testing.T) {
 		}
 	})
 }
+
+func TestExitOnlySubscriptionOmitsTerminalOutput(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	h := NewHost(Config{HostID: "exit-events", LogsDir: t.TempDir()})
+	defer h.Shutdown(ctx)
+	ref, err := h.Create(ctx, sessionbackend.CreateSpec{Exe: "/bin/sh", Args: []string{"-c", "read message; printf '%s' \"$message\"; exit 7"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := sessionbackend.Target{SessionID: ref.SessionID, PaneID: ref.PaneID}
+	watch, err := h.Attach(ctx, target, sessionbackend.AttachOpts{ExitOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer watch.Close()
+	state, err := h.Observe(ctx, ref.SessionID)
+	if err != nil || state.Attached != 0 {
+		t.Fatalf("exit observer counted as attached: %+v %v", state, err)
+	}
+	if _, err := h.Submit(ctx, target, sessionbackend.SubmitReq{Payload: "output", SubmitEnter: true}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case event := <-watch.Events():
+		if event.Kind != sessionbackend.EventExited || event.ExitCode == nil || *event.ExitCode != 7 {
+			t.Fatalf("exit event: %+v", event)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+}

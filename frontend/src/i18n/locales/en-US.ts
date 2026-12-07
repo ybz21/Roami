@@ -18,6 +18,7 @@ import models from './en-US/models'
 import gateway from './en-US/gateway'
 import settings from './en-US/settings'
 import plugins from './en-US/plugins'
+import cron from './en-US/cron'
 import nodes from './en-US/nodes'
 import mirrors from './en-US/mirrors'
 import onboarding from './en-US/onboarding'
@@ -43,6 +44,7 @@ const enUS = {
   ...gateway,
   ...settings,
   ...plugins,
+  ...cron,
   ...nodes,
   ...mirrors,
   ...onboarding,

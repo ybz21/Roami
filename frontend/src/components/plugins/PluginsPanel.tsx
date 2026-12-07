@@ -8,7 +8,6 @@ import {
 import { api } from '../../api'
 import { useI18n } from '../../i18n'
 import HostMonitorPanel from './HostMonitorPanel'
-import CronPanel from './CronPanel'
 import KeepalivePanel from './KeepalivePanel'
 import MobileSubPage from '../MobileSubPage'
 import { useLayout } from '../../layout'
@@ -67,8 +66,8 @@ function lt(text: LocaleText, locale: string): string {
   return text[locale] || text['zh-CN'] || Object.values(text)[0] || ''
 }
 
-export default function PluginsPanel({ initialId, onSelect, onOpenSession }: {
-  initialId?: string; onSelect?: (id: string) => void; onOpenSession?: (name: string) => void
+export default function PluginsPanel({ initialId, onSelect, onOpenCron }: {
+  initialId?: string; onSelect?: (id: string) => void; onOpenCron?: () => void
 } = {}) {
   const { t, locale } = useI18n()
   const { phone } = useLayout()
@@ -126,7 +125,7 @@ export default function PluginsPanel({ initialId, onSelect, onOpenSession }: {
     }
   }
   const detail = current && <PluginDetail key={`${current.manifest.id}/${detailTab || ''}`} plugin={current} initialTab={detailTab} locale={locale} t={t}
-    onOpenSession={onOpenSession && (name => { if (!phone) close(); onOpenSession(name) })}
+    onOpenCron={onOpenCron}
     onChanged={() => { close(); void reload() }} />
 
   return (
@@ -268,8 +267,8 @@ function InstallModal({ open, onClose, onDone, locale, t }: {
   )
 }
 
-function PluginDetail({ plugin, initialTab, locale, t, onChanged, onOpenSession }: {
-  plugin: RegisteredPlugin; initialTab?: string; locale: string; onChanged: () => void; onOpenSession?: (name: string) => void
+function PluginDetail({ plugin, initialTab, locale, t, onChanged, onOpenCron }: {
+  plugin: RegisteredPlugin; initialTab?: string; locale: string; onChanged: () => void; onOpenCron?: () => void
   t: (k: string, vars?: Record<string, string | number>) => string
 }) {
   const m = plugin.manifest
@@ -306,15 +305,12 @@ function PluginDetail({ plugin, initialTab, locale, t, onChanged, onOpenSession 
       <Typography.Paragraph type="secondary" style={{ marginBottom: 'var(--sp-3)' }}>
         {lt(m.description, locale)}
       </Typography.Paragraph>
-      <Tabs defaultActiveKey={initialTab}
+      {m.id === CRON_ID && <Button onClick={onOpenCron || (() => { location.hash = '#/capabilities/cron' })}>{t('cron.openBuiltin')}</Button>}
+      <Tabs defaultActiveKey={initialTab === 'jobs' ? 'commands' : initialTab}
         items={[
           ...(m.id === HOST_MONITOR_ID ? [{
             key: 'monitor', label: t('plugins.monitor.tab'),
             children: <HostMonitorPanel pluginId={m.id} enabled={plugin.enabled} t={t} />,
-          }] : []),
-          ...(m.id === CRON_ID ? [{
-            key: 'jobs', label: t('cron.tab'),
-            children: <CronPanel pluginId={m.id} enabled={plugin.enabled} t={t} onOpenSession={onOpenSession} />,
           }] : []),
           // 守护 tab 排在「配置」前面:对这个插件来说「谁被守着」才是主任务,
           // 全局默认已经被提到面板顶上那句白话里了

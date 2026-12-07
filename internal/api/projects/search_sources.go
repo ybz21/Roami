@@ -183,8 +183,7 @@ func (s *fileSource) Each(ctx context.Context, emit func(search.Doc) bool) {
 
 // ── 插件 ───────────────────────────────────────────────────────────────
 //
-// 中英文显示名、插件 id、描述都要能搜到：用户搜「定时」找的是「定时任务（roam.cron）」，
-// 而 manifest 里那一栏叫 displayName["zh-CN"]。
+// 中英文显示名、插件 ID 和描述均可搜索。
 func (a *SearchHandler) pluginSource() search.Source {
 	return search.FuncSource{KindName: "plugin", Max: 6, List: func(context.Context) []search.Doc {
 		var list []struct {
@@ -222,9 +221,13 @@ func (a *SearchHandler) pluginSource() search.Source {
 			if sub == "" {
 				sub = m.Description["en-US"]
 			}
+			target := "#/plugins"
+			if m.ID == "roam.cron" {
+				target = "#/capabilities/cron"
+			}
 			docs = append(docs, search.Doc{
 				ID: m.ID, Title: title, Subtitle: clipLine(sub), Aliases: aliases,
-				Action: search.Action{Type: "route", Target: "#/plugins"},
+				Action: search.Action{Type: "route", Target: target},
 			})
 		}
 		return docs

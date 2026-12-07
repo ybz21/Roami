@@ -39,6 +39,11 @@ func (d Dispatcher) ShowHelp(args []string) (bool, int) {
 		requested = true
 	}
 	name := strings.Join(path, " ")
+	if name == "cron list" || name == "cron remove" {
+		aliases := map[string]string{"list": "ls", "remove": "rm"}
+		path[1] = aliases[path[1]]
+		name = strings.Join(path, " ")
+	}
 	if name == "chrome shot" {
 		name = "chrome screenshot"
 		path = []string{"chrome", "screenshot"}

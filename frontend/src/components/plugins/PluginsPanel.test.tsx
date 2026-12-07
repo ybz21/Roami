@@ -3,6 +3,8 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import PluginsPanel from './PluginsPanel'
 import { api } from '../../api'
+import { useAppRoute } from '../../app/useAppRoute'
+import CapabilitiesPage from '../capabilities/market/CapabilitiesPage'
 import { useBackDismiss } from '../shell/useBackDismiss'
 
 const layout = vi.hoisted(() => ({ phone: false }))
@@ -12,7 +14,6 @@ vi.mock('../../i18n', () => ({ useI18n: () => ({ t: (key: string) => key, locale
 vi.mock('../../visible-poll', () => ({ pollWhileVisible: () => ({ stop: vi.fn() }) }))
 vi.mock('../shell/useBackDismiss', () => ({ useBackDismiss: vi.fn() }))
 vi.mock('./HostMonitorPanel', () => ({ default: () => <div>Monitor content</div> }))
-vi.mock('./CronPanel', () => ({ default: () => null }))
 vi.mock('./KeepalivePanel', () => ({ default: () => null }))
 
 const monitor = {
@@ -36,6 +37,21 @@ beforeEach(() => {
   })
 })
 afterEach(() => { cleanup(); vi.clearAllMocks(); vi.mocked(api).mockReset() })
+
+it('opens an encoded plugin deep link through the capabilities route', async () => {
+  layout.phone = true
+  history.replaceState(null, '', '#/plugins/roam%2Ehost-monitor')
+  function RoutedPlugins() {
+    const route = useAppRoute()
+    return <CapabilitiesPage sub={route.pluginSub} onNav={route.go} />
+  }
+  try {
+    render(<RoutedPlugins />)
+    await screen.findByText('Monitor content')
+  } finally {
+    history.replaceState(null, '', '#/home')
+  }
+})
 
 it('keeps plugin details closed until requested and searches names, descriptions and IDs', async () => {
   render(<PluginsPanel />)
@@ -137,4 +153,22 @@ it('blocks editing after a configuration load failure and recovers without submi
   const field = await screen.findByRole('textbox', { name: 'Destination' }) as HTMLInputElement
   expect(field.value).toBe('Roami')
   expect((screen.getByLabelText('Token') as HTMLInputElement).value).toBe('********')
+})
+
+it('links the legacy cron plugin to native scheduled tasks', async () => {
+  const openCron = vi.fn()
+  vi.mocked(api).mockImplementation(async (_method, path) => path === '/plugins' ? [{
+    ...monitor,
+    manifest: {
+      ...monitor.manifest, id: 'roam.cron', name: 'cron',
+      displayName: { 'en-US': 'Scheduled tasks' },
+      description: { 'en-US': 'Compatibility commands for the built-in Roami scheduler.' },
+      contributes: {},
+    },
+  }] : [])
+  render(<PluginsPanel initialId="roam.cron" onOpenCron={openCron} />)
+  const dialog = await screen.findByRole('dialog')
+  fireEvent.click(within(dialog).getByRole('button', { name: 'cron.openBuiltin' }))
+  expect(openCron).toHaveBeenCalledOnce()
+  expect(vi.mocked(api).mock.calls.some(([, route]) => route === '/plugins/roam.cron/run')).toBe(false)
 })

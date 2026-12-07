@@ -17,6 +17,7 @@ export function normalizeRoute(raw: string): string {
   if (route === 'settings/ui/keys/more') return 'settings/ui/keys'
   if (route === 'settings/agent/bin') return 'capabilities/agents'
   if (route.startsWith('settings/agent/bin/')) return 'capabilities/agents/' + route.slice('settings/agent/bin/'.length)
+  if (route === 'cron' || route.startsWith('cron/')) return 'capabilities/' + route
   if (route === 'plugins') return 'capabilities/plugins'
   if (route.startsWith('plugins/')) return 'capabilities/plugins/' + route.slice(8)
   if (/^settings\/agent\/(capabilities|skills|mcp|cli|tools)$/.test(route)) return 'capabilities/' + (route.split('/')[2] === 'capabilities' ? 'skills' : route.split('/')[2])
@@ -32,6 +33,10 @@ export function getHashParams(): URLSearchParams {
   const h = location.hash
   const qi = h.indexOf('?')
   return new URLSearchParams(qi >= 0 ? h.slice(qi + 1) : '')
+}
+
+export function decodeRouteSegment(segment: string): string {
+  try { return decodeURIComponent(segment) } catch { return '' }
 }
 
 export function setHashParams(params: Record<string, string>) {

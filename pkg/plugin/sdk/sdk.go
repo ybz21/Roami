@@ -343,3 +343,10 @@ func Serve(activate func(ctx *Ctx) Plugin) {
 	case <-conn.Done():
 	}
 }
+
+// BuiltinCron forwards a legacy cron command to the host scheduler.
+func (c *Ctx) BuiltinCron(command string, args map[string]string) (json.RawMessage, error) {
+	var result json.RawMessage
+	err := c.call("roam/builtin.cron", map[string]any{"command": command, "args": args}, &result, 24*time.Hour)
+	return result, err
+}

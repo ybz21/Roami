@@ -6,22 +6,25 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/ybz21/Roami/internal/api"
+	"github.com/ybz21/Roami/internal/cron"
 )
 
-type projectOKRLifecycle struct {
+type backgroundLifecycle struct {
 	cancel context.CancelFunc
 	done   chan struct{}
 }
 
-var projectOKRCollectors sync.Map
+var backgroundWorkers sync.Map
 
-func startProjectOKRCollector(engine *gin.Engine, handler *api.API, parent context.Context) {
+func startBackgroundWorkers(engine *gin.Engine, handler *api.API, cfg Config) *cron.Service {
+	parent := cfg.Lifecycle
 	if parent == nil {
 		parent = context.Background()
 	}
 	ctx, cancel := context.WithCancel(parent)
-	worker := &projectOKRLifecycle{cancel: cancel, done: make(chan struct{})}
-	projectOKRCollectors.Store(engine, worker)
+	worker := &backgroundLifecycle{cancel: cancel, done: make(chan struct{})}
+	backgroundWorkers.Store(engine, worker)
+	cronService, cronDone := startCron(ctx, cfg)
 	stopSessions := handler.StartSessionLifecycle(ctx)
 	collectorDone := make(chan struct{})
 	go func() {
@@ -33,16 +36,18 @@ func startProjectOKRCollector(engine *gin.Engine, handler *api.API, parent conte
 		cancel()
 		stopSessions()
 		<-collectorDone
+		<-cronDone
 		close(worker.done)
-		projectOKRCollectors.Delete(engine)
+		backgroundWorkers.Delete(engine)
 	}()
+	return cronService
 }
 
-// Close cancels and joins collection and session operations for this engine. Managed SQLite connections
+// Close cancels and joins the background workers for this engine. Managed SQLite connections
 // remain owned by the platform pool, which may also serve another engine in this process.
 func Close(engine *gin.Engine) {
-	if value, ok := projectOKRCollectors.LoadAndDelete(engine); ok {
-		worker := value.(*projectOKRLifecycle)
+	if value, ok := backgroundWorkers.LoadAndDelete(engine); ok {
+		worker := value.(*backgroundLifecycle)
 		worker.cancel()
 		<-worker.done
 	}

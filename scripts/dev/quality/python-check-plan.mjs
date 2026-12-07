@@ -67,6 +67,7 @@ function select(path) {
   }
   if (path.startsWith('prompts/')) { plan.runtime = true; plan.go = true; return }
   if (/^(?:internal|cmd|pkg|plugins)\//.test(path) || /(^|\/)go\.(?:mod|sum)$/.test(path)) { plan.go = true; return }
+  if (['scripts/dev/selftest/roami-selftest.sh', 'scripts/deploy/systemd/roami-cron-tick.service'].includes(path)) { plan.go = true; return }
   // Comparisons can still include deletions from the old Go source tree.
   if (path.startsWith('backend/') && path.endsWith('.go')) { plan.go = true; return }
   if (/\.pyi?$/.test(path)) { all(); return }

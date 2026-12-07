@@ -25,6 +25,7 @@ type outputChunk struct {
 type paneSub struct {
 	id       string
 	readOnly bool
+	exitOnly bool
 	ch       chan sessionbackend.StreamEvent
 	closed   bool
 	desynced bool
@@ -237,7 +238,7 @@ func (p *managedPane) closeLogLocked() {
 
 func (p *managedPane) broadcastLocked(ev sessionbackend.StreamEvent) {
 	for sub := range p.subs {
-		if sub.closed || sub.desynced {
+		if sub.closed || sub.desynced || sub.exitOnly && ev.Kind != sessionbackend.EventExited {
 			continue
 		}
 		select {
@@ -279,7 +280,8 @@ func (p *managedPane) attach(opts sessionbackend.AttachOpts) sessionbackend.Pane
 
 	sub := &paneSub{
 		id:       opts.ClientID,
-		readOnly: opts.ReadOnly,
+		readOnly: opts.ReadOnly || opts.ExitOnly,
+		exitOnly: opts.ExitOnly,
 		ch:       make(chan sessionbackend.StreamEvent, subChannelSize),
 	}
 	sub.onClose = func() {
@@ -288,7 +290,7 @@ func (p *managedPane) attach(opts sessionbackend.AttachOpts) sessionbackend.Pane
 
 	// Decide incremental replay vs full snapshot at an exact sequence boundary.
 	replayed := false
-	if opts.LastSeq > 0 && opts.LastSeq <= p.seq && len(p.replay) > 0 {
+	if !opts.ExitOnly && opts.LastSeq > 0 && opts.LastSeq <= p.seq && len(p.replay) > 0 {
 		firstSeq := p.replay[0].seq
 		if opts.LastSeq+1 >= firstSeq {
 			for _, c := range p.replay {
@@ -314,7 +316,7 @@ func (p *managedPane) attach(opts sessionbackend.AttachOpts) sessionbackend.Pane
 		}
 	}
 
-	if !replayed {
+	if !opts.ExitOnly && !replayed {
 		mode := p.vt.Mode()
 		sub.ch <- sessionbackend.StreamEvent{
 			Seq:        p.seq,
@@ -616,7 +618,12 @@ func (p *managedPane) status() (alive bool, exit terminal.ExitResult, attached i
 	if p.lastInputAt.After(act) {
 		act = p.lastInputAt
 	}
-	return !p.exited, p.exitResult, len(p.subs), act
+	for sub := range p.subs {
+		if !sub.exitOnly {
+			attached++
+		}
+	}
+	return !p.exited, p.exitResult, attached, act
 }
 
 func (p *managedPane) logSummary() string {
