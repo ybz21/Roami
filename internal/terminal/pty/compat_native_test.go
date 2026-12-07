@@ -154,3 +154,79 @@ func TestTerminalAttachClosesDistinguishMissingSessionFromUnavailableHost(t *tes
 		})
 	}
 }
+
+func TestTerminalAttachReplaysExitedSession(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix shell integration test")
+	}
+	host := sessionhost.NewHost(sessionhost.Config{LogsDir: t.TempDir()})
+	t.Cleanup(func() { host.Shutdown(context.Background()) })
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	ref, err := host.Create(ctx, sessionbackend.CreateSpec{
+		SessionID: "cron-exited", Exe: "/bin/sh", Cols: 80, Rows: 6,
+		Args: []string{"-c", "echo EARLY_OUTPUT; for i in 1 2 3 4 5 6 7 8 9; do echo $i; done; echo FINAL_OUTPUT; exit 7"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for {
+		state, err := host.Observe(ctx, ref.SessionID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		output, err := host.Capture(ctx, sessionbackend.Target{SessionID: ref.SessionID}, sessionbackend.CaptureOpts{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if state.Status == sessionbackend.StatusExited && strings.Contains(output.Text, "FINAL_OUTPUT") {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("session did not finish producing output")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+
+	router := gin.New()
+	router.GET("/term/:name", HandlerWithNative(host))
+	server := httptest.NewServer(router)
+	defer server.Close()
+	for _, tc := range []struct {
+		name, query string
+		code        int
+	}{
+		{"session history", "", closeSessionExited},
+		{"pane history", "?pane=" + ref.PaneID + "&restore=0", closeSessionExited},
+		{"missing pane", "?pane=missing-pane", closeSessionGone},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			url := "ws" + strings.TrimPrefix(server.URL, "http") + "/term/" + ref.SessionID + tc.query
+			conn, _, err := websocket.DefaultDialer.Dial(url, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			if err := conn.WriteMessage(websocket.TextMessage, []byte(`{"type":"resize","cols":40,"rows":10}`)); err != nil {
+				t.Fatal(err)
+			}
+			_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+			kind, output, err := conn.ReadMessage()
+			if tc.code == closeSessionExited {
+				if err != nil || kind != websocket.BinaryMessage || !strings.Contains(string(output), "EARLY_OUTPUT\r\n") || !strings.Contains(string(output), "FINAL_OUTPUT") {
+					t.Fatalf("history frame = (%d, %q, %v)", kind, output, err)
+				}
+				_, _, err = conn.ReadMessage()
+			}
+			if !websocket.IsCloseError(err, tc.code) {
+				t.Fatalf("close error %v, want code %d", err, tc.code)
+			}
+		})
+	}
+	state, err := host.Observe(ctx, ref.SessionID)
+	if err != nil || state.Status != sessionbackend.StatusExited || state.Attached != 0 {
+		t.Fatalf("history changed the session: %+v, %v", state, err)
+	}
+	t.Log("Exited session and pane replay scrollback read-only; missing pane closes without replay")
+}
