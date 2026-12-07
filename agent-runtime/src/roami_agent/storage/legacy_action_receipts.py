@@ -12,11 +12,12 @@ def legacy_manifest(manifest):
     return "files" not in manifest and isinstance(manifest.get("artifacts"), list)
 
 
-def legacy_intents(db, owner, scope, action_kind, business_key):
+def legacy_intents(db, owner, scope, action_kind, business_key, *, swarm):
     return rows(
         db,
         "SELECT i.* FROM action_intents i WHERE i.owner_id=? AND i.scope_kind=? "
-        "AND i.scope_id=? AND i.business_key=? AND (i.action_kind=? OR ?='publication') "
+        "AND i.scope_id=? AND (i.scope_kind!='' OR i.swarm_id=?) "
+        "AND i.business_key=? AND (i.action_kind=? OR ?='publication') "
         "AND (EXISTS (SELECT 1 FROM action_versions v "
         "WHERE v.item_id=i.id AND json_type(v.manifest_json,'$.artifacts')='array' "
         "AND json_type(v.manifest_json,'$.files') IS NULL) OR EXISTS (SELECT 1 FROM swarm_commands c "
@@ -24,7 +25,7 @@ def legacy_intents(db, owner, scope, action_kind, business_key):
         "AND c.command_key='publication:item:' || i.action_kind || ':' || i.business_key "
         "AND json_extract(CASE WHEN json_valid(c.receipt_json) THEN c.receipt_json ELSE '{}' END, "
         "'$.id')=i.id)) ORDER BY i.created_ms,i.id",
-        (owner, *scope, business_key, action_kind, action_kind),
+        (owner, *scope, swarm, business_key, action_kind, action_kind),
     )
 
 

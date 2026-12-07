@@ -169,3 +169,28 @@ it('retains pulse data on failure while accepting subsequent team deltas', async
   expect(result.current.error).toBe(false)
   expect(result.current.pulse).toEqual(pulse)
 })
+
+it('reads a final pulse on archive and stops cadence and visibility refreshes', async () => {
+  const path = '/agent/swarms/' + id
+  let archived = false
+  vi.mocked(api).mockImplementation(async (_method, route) => ({
+    data: route === path + '/pulse' ? { swarmId: id, archived } : { id, sequence: 1, archived },
+  }))
+  let stream!: ReadableStreamDefaultController<Uint8Array>
+  vi.mocked(openEventStream).mockImplementation(async () => new Response(new ReadableStream({
+    start(controller) { stream = controller },
+  })))
+  const { result } = renderHook(() => useSwarmSnapshot(id, true))
+  await waitFor(() => expect(result.current.pulse?.archived).toBe(false))
+  archived = true
+  await act(async () => stream.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({
+    id: 2, kind: 'swarm.snapshot', payload: { id, sequence: 2, archived },
+  })}\n\n`)))
+  await waitFor(() => expect(result.current.pulse?.archived).toBe(true))
+  vi.mocked(api).mockClear()
+  await act(async () => {
+    document.dispatchEvent(new Event('visibilitychange'))
+    await result.current.refreshPulse()
+  })
+  expect(vi.mocked(api).mock.calls.some(([, route]) => route === path + '/pulse')).toBe(false)
+})

@@ -13,16 +13,16 @@
 
 ## 2. 线上 6 大实证断点
 
-证据来源：`/tmp/roami-stop-bleeding/root-cause.md`（生产 SQLite `mode=ro` + 只读 journal 取证，2026-12-06 CST）。前 4 项由 PR #1327 止血；后 2 项是止血之后仍然存在的系统性缺口，由本设计的能力 2/4/5/6 收口。
+证据源为 `/tmp/roami-stop-bleeding/root-cause.md`（2026-12-06 CST，只读 SQLite 与 journal）。PR #1327 先控制 B1–B4 的影响，后续 PR 收口 B4–B6。
 
 | # | 断点 | 现场证据 | 状态 |
 | --- | --- | --- | --- |
 | B1 | **Main Turn 无界占用**：Turn `14aabf6d…` 13:39 起 running，13:51 后无任何事件，无独立 deadline；`NativeConversation._stream` 对 unknown 态持续轮询永不收敛，第二条未知 2 字符输入使 prompt 绑定错位（`SESSION_PROMPT_MISMATCH`） | lifecycle `state=unknown`、receipt 停在 submitting、无 `result.json` | **已合入**：Turn 无进展 10min / 墙钟 60min 看门狗（`dispatch/turn_watchdog.py:13-14/:114`） |
 | B2 | **成员队列饥饿**：4 个 `task.run` 入队 6 分钟 queued/attempts=0，四成员与 Main canonical directory 全部相同，同目录互斥静默排队，无任何告警 | 13:45–13:51 四笔 queued，任务运行态计数 0 | **已合入**：首领等待 5min 告警（`swarm_recovery_watchdog.py:9/:132`）+ `workspace_reservations` 阻塞摘要（`workspace_queue.py:40`） |
 | B3 | **计划唤醒空转**：`8847bd57` 累计 attempts=340，`defer_control` 仅 64s 封顶、无次数/时间上限、无阻断事件 | `MAIN_BUSY` 反复回退 340 次 | **已合入**：1s 起指数退避至 5min，第 12 次熔断（`swarm_schedule_trigger.py:14-15/:83-98`） |
-| B4 | **恢复占位永久冲突**：十轮恢复 5×`SESSION_TARGET_NOT_FOUND` + 4×`ALREADY_CLAIMED`；`automaticRecoverySpec` 整份等值比较，无法走安全未提交重试 | generation 10 占位 vs generation 11 已成功恢复 | **安全恢复已合入**（`provider-recovery.go:257` 三核实）；占位对账闭环仍未完成 → 能力 3 |
-| B5 | **未知外部动作无对账闭环**：watchdog 取消后 `tool_calls.state='unknown'`、Go writer journal 仍指向原生 launch、无 result 的 turn 永久悬挂；回执消费与否只认观察凭证，unknown 动作既不能重放也不能确认放弃 | `_record_stop` 只置 unknown 不闭环；release 须 Go 以已知终态再放行 | **未收口** → 能力 2（逐动作证据绑定对账）+ 能力 6（审批四层区分与接力） |
-| B6 | **长期上下文与成员卫生缺失**：25 天存活团队 14 成员全 active 无退休、单成员 57 轮、`context.compact` 失败 46 次、`events` 69,296 行无归档治理 | [20261202 评审](../20261202-swarm-longevity-review/README.md)线上实证 | **未收口** → 能力 4（五态投影）+ 能力 5（退休建议与检查点滚动） |
+| B4 | **恢复占位永久冲突**：十轮恢复 5×`SESSION_TARGET_NOT_FOUND` + 4×`ALREADY_CLAIMED`；`automaticRecoverySpec` 整份等值比较，无法走安全未提交重试 | generation 10 占位 vs generation 11 已成功恢复 | **已收口**（#1342）。Preflight 先查证据，再复用已确认的恢复占位，人工触发按团队单飞。 |
+| B5 | **未知外部动作无对账闭环**：watchdog 取消后 `tool_calls.state='unknown'`、Go writer journal 仍指向原生 launch、无 result 的 turn 永久悬挂；回执消费与否只认观察凭证，unknown 动作既不能重放也不能确认放弃 | `_record_stop` 只置 unknown 不闭环；release 须 Go 以已知终态再放行 | **已收口**（#1339、#1342、#1343）。逐动作证据绑定、恢复证据门禁与可信审批接力一并生效。 |
+| B6 | **长期上下文与成员卫生缺失**：25 天存活团队 14 成员全 active 无退休、单成员 57 轮、`context.compact` 失败 46 次、`events` 69,296 行无归档治理 | [20261202 评审](../20261202-swarm-longevity-review/README.md)线上实证 | **已收口**（#1340、#1341、#1344）。脉搏展示退休建议，检查点滚动和有界归档保留活跃证据。 |
 
 ## 3. 设计文档
 
@@ -56,12 +56,13 @@
 | R5 #1333 | #1344 · `75bd892e` | 团队脉搏的只读接口、桌面与手机看板及 `roami swarm pulse`。 |
 | R6a #1334 | #1340 · `c17a2566` | 成员健康计数、退休建议和恢复后的计数重置。迁移 0044。 |
 | R6b #1335 | #1341 · `0c07a74f` | 检查点式上下文滚动、失败回放和有界归档。迁移 0046。 |
-| R7 #1336 | 本次交付 | 审计覆盖 11 张账本表、宿主单写者和团队文案。存量账本 SQL 收拢到 storage，保留原事务。隔离注入验证红态，真实仓库验证绿态。 |
+| R7 #1336 | #1345 · `de21525f` | 审计覆盖 11 张账本表、宿主单写者和团队文案。存量账本 SQL 收拢到 storage，保留原事务。隔离注入验证红态，真实仓库验证绿态。 |
 
-R1–R6b 已合入，Schema 为 v48。R7 的自动化验收位于 [test_persistent_goal_redlines.py](../../../agent-runtime/tests/test_persistent_goal_redlines.py)，终端截图保存在 `/tmp/roami-r7-1336/validation-r7-1336.png`。
+R1–R7 已合入，Schema 为 v48。R7 的自动化验收位于 [test_persistent_goal_redlines.py](../../../agent-runtime/tests/test_persistent_goal_redlines.py)，终端截图保存在 `/tmp/roami-r7-1336/validation-r7-1336.png`。
 
 ## 6. 验收证据
 
+- [北极星总验收报告](./acceptance.md)记录 S1–S6、隔离全栈验证与联调加固。
 - HTML 渲染截图（CDP 设备模拟，桌面 1440 + 手机 390 视口）：`/tmp/roami-persistent-goal-design/`（不入库）。
 - CDP 交互断言（`render-check.json`）：批准 / 驳回（必填原因）/ 暂停恢复 / 熔断入口 / 恢复失败重试 / 聚合优先级（降级+待批并存、恢复后仍有待批）/ 退休恢复 / 手机两端同源，六视口组合零横向溢出。
 - **零业务耦合口径**：原型的成员名与动作名全部为通用名称（`main/writer/reviewer/operator/analyst`、`external_action.commit`），不含渠道或宣传业务；`OKR` / 「蜂群」字样只出现在 L2 职责边界与 CI 红线说明中，L1 数据、接口与原型均无业务符号。

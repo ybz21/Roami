@@ -325,6 +325,24 @@ const remove = "DELETE FROM\tswarm_pulse_events"
                 write = f"{path}:{line}: persistent goal ledger write to {table} requires a storage or migration owner"
                 self.assertEqual(write in result.stderr.splitlines(), mutation, result.stderr)
 
+    def test_blocks_octal_sql_separators(self):
+        path = "internal/agent/execution/octal_ledger.go"
+        self.write(
+            path,
+            r'''package execution
+const write = "INSERT\040INTO\011swarm_goal_pulse VALUES (?)"
+''',
+        )
+        result = self.audit()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(
+            result.stderr.splitlines(),
+            [
+                f"{path}:2: persistent goal ledger table swarm_goal_pulse is private to storage",
+                f"{path}:2: persistent goal ledger write to swarm_goal_pulse requires a storage or migration owner",
+            ],
+        )
+
     def test_allows_plain_and_multiline_storage_imports(self):
         self.write(
             f"{AGENT}/dispatch/ledger_reader.py",
