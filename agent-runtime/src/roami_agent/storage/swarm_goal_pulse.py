@@ -104,6 +104,40 @@ def occurrence_for_job(job):
     )
 
 
+def by_id(db, goal_id):
+    return row(db, "SELECT * FROM swarm_goal_pulse WHERE id=?", (goal_id,))
+
+
+def breaker_open(db, delegation_id, *, due_only=False):
+    return bool(
+        row(
+            db,
+            "SELECT 1 FROM swarm_goal_pulse WHERE id=? AND breaker_opened_ms IS NOT NULL "
+            "AND (? OR next_due_ms IS NOT NULL)",
+            (delegation_id, not due_only),
+        )
+    )
+
+
+def recoverable_goal(db, swarm_id):
+    return row(
+        db,
+        "SELECT p.delegation_id FROM swarm_goal_pulse p JOIN swarm_goal_delegations d "
+        "ON d.id=p.delegation_id WHERE p.swarm_id=? AND p.next_due_ms IS NOT NULL "
+        "AND p.breaker_attempts>0 AND d.revoked_ms IS NULL",
+        (swarm_id,),
+    )
+
+
+def reset_breaker(db, delegation_id, state, fence):
+    db.execute(
+        "UPDATE swarm_goal_pulse SET breaker_attempts=0,breaker_opened_ms=NULL,"
+        "stall_reason=NULL,stall_since_ms=NULL,state=?,heal_actions_json=?,updated_ms=? "
+        "WHERE id=?",
+        (state, encoded({"fenceToken": fence}), now_ms(), delegation_id),
+    )
+
+
 def admission(db, occurrence):
     saved = row(db, "SELECT * FROM swarm_pulse_admissions WHERE pulse_id=?", (occurrence.pulse_id,))
     if saved is None:

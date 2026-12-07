@@ -10,7 +10,8 @@ from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import identity
 from roami_agent.protocol.image_limits import MAX_CONTEXT_IMAGES
 from roami_agent.protocol.serialization import encoded
-from roami_agent.storage import approval_gate, swarm_goal_pulse
+from roami_agent.storage import approval_gate
+from roami_agent.storage import swarm_goal_pulse as pulse
 from roami_agent.storage.action_approval import ActionApprovalLedger
 from roami_agent.storage.action_review_evidence import (
     ARTIFACT_IMAGE_TYPES,
@@ -655,7 +656,7 @@ def _approved_adapter(db, binding, args, checked, adapters):
     adapter.validate(arguments)
     if args["operation"] == "request":
         card = approval_gate.request(db, ctx["owner"], ctx["swarm"], version)
-        swarm_goal_pulse.refresh_approval_state(db, group(db, ctx["owner"], ctx["swarm"]))
+        pulse.refresh_approval_state(db, group(db, ctx["owner"], ctx["swarm"]))
         return card
     key = approval_gate.submit(
         db,

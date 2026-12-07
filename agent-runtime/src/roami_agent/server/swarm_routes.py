@@ -16,7 +16,8 @@ from roami_agent.replies.approval_notices import notify_rejection
 from roami_agent.server.swarm_socket_auth import SwarmSocketAuth
 from roami_agent.server.swarm_stream import SwarmStreams
 from roami_agent.spi import ScheduleTrigger, current_delegation, queue_schedule_trigger
-from roami_agent.storage import approval_gate, swarm_goal_pulse, swarm_pulse_view
+from roami_agent.storage import approval_gate, swarm_pulse_view
+from roami_agent.storage import swarm_goal_pulse as pulse
 from roami_agent.storage.swarm_repository import group
 
 Owner = Annotated[str, Header(alias="X-Roami-Owner", min_length=1, max_length=200)]
@@ -300,7 +301,7 @@ def mount_swarm_routes(app, runtime, *, socket_auth=None):
         runtime.wakeup.set()
         try:
             await runtime.db.call(
-                lambda db: swarm_goal_pulse.refresh_approval_state(db, group(db, owner, sid)),
+                lambda db: pulse.refresh_approval_state(db, group(db, owner, sid)),
                 write=True,
             )
         except Exception:

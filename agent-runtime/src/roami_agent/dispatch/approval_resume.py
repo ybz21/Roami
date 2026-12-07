@@ -6,7 +6,8 @@ from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import identity, now_ms
 from roami_agent.protocol.serialization import encoded
 from roami_agent.replies.approval_notices import notify_escalation
-from roami_agent.storage import approval_gate, swarm_goal_pulse
+from roami_agent.storage import approval_gate
+from roami_agent.storage import swarm_goal_pulse as pulse
 from roami_agent.storage.database import row
 from roami_agent.storage.swarm_coordination import enqueue
 from roami_agent.storage.swarm_repository import group
@@ -20,7 +21,7 @@ def queue_ready(db, stamp):
     queued = 0
     ready, escalated = approval_gate.scan(db, stamp, notify_escalation)
     for owner, sid in escalated:
-        swarm_goal_pulse.refresh_approval_state(db, group(db, owner, sid))
+        pulse.refresh_approval_state(db, group(db, owner, sid))
     for intent, version in ready:
         if intent["resume_run_id"] and row(
             db,
@@ -74,11 +75,7 @@ class ApprovalResume:
             return bool(
                 team["paused"]
                 or active_pause(db, sid)
-                or row(
-                    db,
-                    "SELECT 1 FROM swarm_goal_pulse WHERE id=? AND breaker_opened_ms IS NOT NULL",
-                    (marker["delegationId"],),
-                )
+                or pulse.breaker_open(db, marker["delegationId"])
             )
 
         def advance(db, code, _fence):

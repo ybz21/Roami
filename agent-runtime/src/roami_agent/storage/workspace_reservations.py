@@ -2,7 +2,7 @@
 
 import hashlib
 
-from roami_agent.storage.database import rows
+from roami_agent.storage.database import row, rows
 
 LEASE_MS = 30_000
 PREPARING = ""
@@ -67,3 +67,13 @@ def release(db, fence):
 
 def read(db, stamp):
     return rows(db, "SELECT * FROM workspace_reservations WHERE lease_until_ms>?", (stamp,))
+
+
+def held(db, fence, stamp):
+    return bool(
+        row(
+            db,
+            "SELECT 1 FROM workspace_reservations WHERE fence_token=? AND lease_until_ms>?",
+            (fence, stamp),
+        )
+    )

@@ -362,12 +362,12 @@ CREATE TABLE approval_gate_events (                            -- 门禁事件�
   <tr><td><strong>L2 项目应用层</strong>（roami_okr、项目 .roami/okr/）</td><td>目标定义、验收口径、角色、Skills/Connectors、审批规则</td><td>import <code>roami_agent.{storage,dispatch,server}</code> 私有层；手写 SQL</td></tr>
 </table>
 
-<h3>CI 红线（扩展现有审计，<span class="pill new">拟新增</span> 规则）</h3>
-<p>现有 <code>scripts/dev/quality/arch-boundary-audit.py</code>（<code>main()</code> :297）已强制：L1 框架层（<code>FRAMEWORK_ROOTS</code>）零业务词（<code>BUSINESS_TERMS</code> :41）、产品层不得 import 私有层（<code>PRIVATE_AGENT_LAYERS</code> :20）与手写 SQL（:169）、前端 <code>components/swarm</code>/<code>components/agent</code> 零 OKR（<code>frontend_zero_okr_violations</code> :289，<code>OKR_TOKEN</code> :18）。本设计新增：</p>
+<h3>CI 红线（R7）</h3>
+<p><code>scripts/dev/quality/arch-boundary-audit.py</code> 拦截框架中的业务符号、产品层私有导入与手写 SQL，以及团队和 Agent 界面中的 OKR 引用。</p>
 <ul>
-  <li><strong>脉搏/账本表名红线</strong>：<code>swarm_goal_pulse</code>、<code>swarm_pulse_events</code>、<code>tool_call_reconciliations</code>、<code>workspace_reservations</code>、<code>approval_gate_decisions</code>、<code>approval_gate_events</code>、<code>swarm_member_health</code>、<code>context_rollover_checkpoints</code>、<code>swarm_recovery_attempts</code> 只允许出现在 <code>roami_agent.storage</code> 的迁移与对应 storage 模块中（L2 出现即违规）。</li>
-  <li><strong>宿主单写者红线</strong>：上述表的写路径仅允许 <code>roami_agent.dispatch</code> / <code>roami_agent.storage</code> 内的宿主模块；L2 经 SPI 只读。</li>
-  <li><strong>中文文案红线</strong>：前端 swarm/agent 目录与 i18n locale 中「蜂群」残留计为违规（沿用 20261202 评审的清退决议）。</li>
+  <li><strong>账本表名</strong>。迁移和 <code>roami_agent.storage</code> 持有全部 11 张表的名称，清单以审计脚本的 <code>LEDGER_TABLES</code> 为准。内部模块可导入 storage 接口。指定的隔离数据库测试和打包时的只读 Schema 检查可引用表名。</li>
+  <li><strong>宿主单写者</strong>。生产写 SQL 只出现在迁移和 storage 中。调度、对账和恢复层在原事务内调用 storage，L2 按公开契约读取。</li>
+  <li><strong>中文文案</strong>。前端团队与 Agent 组件、i18n locale、后端 replies 和团队 CLI 统一用「团队」。审计按文件和行号报告「蜂群」残留。</li>
 </ul>
 
 <!-- ============ 契约 ============ -->

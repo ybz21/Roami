@@ -23,6 +23,7 @@ from roami_agent.providers.gateway_preflight import check_route, configured_rout
 from roami_agent.providers.native_revival import assert_revival_safe, prepare_revival
 from roami_agent.storage import approval_gate
 from roami_agent.storage import swarm_goal_pulse as pulse
+from roami_agent.storage import swarm_recovery_attempts as attempts
 from roami_agent.storage import workspace_reservations as leases
 from roami_agent.storage.database import event, row, rows
 from roami_agent.storage.external_action_reconciliation import (
@@ -182,16 +183,6 @@ def _workspace_available(db, team, bindings):
     return len(directories)
 
 
-def _save(db, sid, fence, step, status, **detail):
-    stamp = now_ms()
-    db.execute(
-        "INSERT INTO swarm_recovery_attempts(swarm_id,fence_token,step,status,detail_json,created_ms) "
-        "VALUES(?,?,?,?,?,?)",
-        (sid, fence, step, status, encoded(detail), stamp),
-    )
-    return {"step": step, "status": status, "createdMs": stamp, **detail}
-
-
 class PreflightGate:
     def __init__(self, database, settings, command, wakeup, *, route_check=None):
         self.db, self.settings, self.command, self.wakeup = database, settings, command, wakeup
@@ -228,12 +219,7 @@ class PreflightGate:
     async def _run(self, owner, sid, dispatch, reset, observe):
         def start(db):
             team = group(db, owner, sid)
-            last = row(
-                db,
-                "SELECT fence_token,step,status FROM swarm_recovery_attempts "
-                "WHERE swarm_id=? ORDER BY id DESC LIMIT 1",
-                (sid,),
-            )
+            last = attempts.latest(db, sid)
             fence = (
                 last["fence_token"]
                 if last and not (last["step"] == "complete" and last["status"] == "ok")
@@ -250,7 +236,7 @@ class PreflightGate:
         async def record(step, status="ok", **detail):
             receipts.append(
                 await self.db.call(
-                    lambda db: _save(db, sid, fence, step, status, **detail), write=True
+                    lambda db: attempts.record(db, sid, fence, step, status, **detail), write=True
                 )
             )
 
@@ -382,13 +368,7 @@ class PreflightGate:
                     raise DomainError(BINDING_CHANGED, 409)
                 _workspace_available(db, team, bindings)
                 if reset:
-                    goal = row(
-                        db,
-                        "SELECT p.delegation_id FROM swarm_goal_pulse p JOIN swarm_goal_delegations d "
-                        "ON d.id=p.delegation_id WHERE p.swarm_id=? AND p.next_due_ms IS NOT NULL "
-                        "AND p.breaker_attempts>0 AND d.revoked_ms IS NULL",
-                        (sid,),
-                    )
+                    goal = pulse.recoverable_goal(db, sid)
                     if goal:
                         delegation = current_delegation(
                             db, owner, sid, goal["delegation_id"], allow_paused=True
@@ -405,18 +385,8 @@ class PreflightGate:
                             or approval_gate.waiting(db, sid, delegation["id"]),
                             degraded=pulse.degraded_member(db, delegation),
                         )
-                        db.execute(
-                            "UPDATE swarm_goal_pulse SET breaker_attempts=0,breaker_opened_ms=NULL,"
-                            "stall_reason=NULL,stall_since_ms=NULL,state=?,heal_actions_json=?,updated_ms=? "
-                            "WHERE id=?",
-                            (
-                                state,
-                                encoded({"fenceToken": fence}),
-                                now_ms(),
-                                goal["delegation_id"],
-                            ),
-                        )
-                receipt = _save(db, sid, fence, step, "ok")
+                        pulse.reset_breaker(db, goal["delegation_id"], state, fence)
+                receipt = attempts.record(db, sid, fence, step, "ok")
                 if dispatch:
                     dispatch(db, None, fence)
                 return receipt
@@ -430,7 +400,7 @@ class PreflightGate:
                 log.exception("Team preflight could not verify %s", step)
 
             def blocked(db):
-                receipt = _save(db, sid, fence, step, "blocked", code=code)
+                receipt = attempts.record(db, sid, fence, step, "blocked", code=code)
                 if dispatch:
                     dispatch(db, code, fence)
                 return receipt
@@ -476,14 +446,10 @@ class PreflightGate:
 
             def commit(db):
                 check(db)
-                if not row(
-                    db,
-                    "SELECT 1 FROM workspace_reservations WHERE fence_token=? AND lease_until_ms>?",
-                    (reservation, now_ms()),
-                ):
+                if not leases.held(db, reservation, now_ms()):
                     raise DomainError(leases.WAIT_REASON, 409)
                 _bind(db, team, binding, proof)
-                receipt = _save(db, sid, fence, "recovery_claim", "ok", **detail)
+                receipt = attempts.record(db, sid, fence, "recovery_claim", "ok", **detail)
                 current = group(db, owner, sid)
                 return receipt, current, _bindings(db, current)
 

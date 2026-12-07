@@ -16,11 +16,15 @@ from roami_agent.protocol.identity import identity, now_ms
 from roami_agent.protocol.serialization import encoded
 from roami_agent.replies.notifications import Notifications
 from roami_agent.storage.context_rollover import (
+    active_checkpoint,
     admit,
     branch_version,
     checkpoint_branch,
+    checkpoint_by_id,
     digest,
     invalidate,
+    record_compaction_failures,
+    record_compaction_snapshot,
     save_checkpoint,
     source_range,
 )
@@ -96,12 +100,7 @@ def _checkpoint_job(db, job_id, safe_turn_id):
         admit(db, owner, branch_id, safe_turn_id)
     except DomainError:
         return None
-    current = row(
-        db,
-        "SELECT * FROM context_rollover_checkpoints WHERE member_id=? "
-        "AND invalidated_ms IS NULL AND next_generation IS NULL",
-        (member["id"],),
-    )
+    current = active_checkpoint(db, member["id"])
     if current and (
         current["generation"] != member["execution_generation"]
         or current["branch_id"] != branch_id
@@ -154,9 +153,7 @@ class CheckpointedContext(Context):
 
         def replay(db, *, after_failure):
             job = row(db, "SELECT * FROM jobs WHERE id=?", (job_id,))
-            current = row(
-                db, "SELECT * FROM context_rollover_checkpoints WHERE id=?", (checkpoint["id"],)
-            )
+            current = checkpoint_by_id(db, checkpoint["id"])
             if not job or not current or job["state"] != ("failed" if after_failure else "queued"):
                 return False
             payload = json.loads(job["payload_json"])
@@ -181,9 +178,8 @@ class CheckpointedContext(Context):
             )
             if current["snapshot_id"]:
                 failures = max(failures, FAILURE_THRESHOLD)
-            db.execute(
-                "UPDATE context_rollover_checkpoints SET failures=?,last_failed_job_id=?,updated_ms=? WHERE id=?",
-                (failures, recent[0][0] if failures and recent else None, now_ms(), current["id"]),
+            record_compaction_failures(
+                db, current["id"], failures, recent[0][0] if failures and recent else None
             )
             if failures < FAILURE_THRESHOLD:
                 return False
@@ -239,9 +235,8 @@ class CheckpointedContext(Context):
                     stamp,
                 ),
             )
-            db.execute(
-                "UPDATE context_rollover_checkpoints SET summary_digest=?,snapshot_id=?,updated_ms=? WHERE id=?",
-                (digest(current["source_sha256"], text), snapshot, stamp, current["id"]),
+            record_compaction_snapshot(
+                db, current["id"], digest(current["source_sha256"], text), snapshot, stamp
             )
             payload.pop("error", None)
             payload.update(state="completed", snapshotId=snapshot, checkpointId=current["id"])
