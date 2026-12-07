@@ -17,8 +17,14 @@ from roami_agent.protocol.errors import (
 )
 from roami_agent.protocol.identity import identity, now_ms
 from roami_agent.protocol.serialization import encoded
+from roami_agent.storage.database import event as record_event
 from roami_agent.storage.database import row, rows
 from roami_agent.storage.swarm_coordination_tasks import assert_dispatch_authorized
+from roami_agent.storage.swarm_private_rounds import (
+    PRIVATE_VERIFICATION,
+    private_round,
+    public_completion,
+)
 from roami_agent.storage.swarm_state_machine import receipt_for_run, record_execution_result
 
 log = logging.getLogger(__name__)
@@ -772,6 +778,32 @@ class TaskDispatcher:
                 "UPDATE tasks SET state=?,updated_ms=? WHERE id=?", (state, now_ms(), task["id"])
             )
             key = "task.completion:" + run["id"] + ":" + state
+            if private_round(db, task["id"], run["task_revision"]):
+                if isinstance(result.get("verification"), dict):
+                    record_event(
+                        db,
+                        task["origin_conversation_id"],
+                        PRIVATE_VERIFICATION,
+                        {
+                            "taskId": task["id"],
+                            "taskRevision": run["task_revision"],
+                            "runId": run["id"],
+                            "verification": result["verification"],
+                        },
+                        task_id=task["id"],
+                        key=key + ":verification",
+                    )
+                record_event(
+                    db,
+                    task["origin_conversation_id"],
+                    "task." + state,
+                    public_completion(completion),
+                    task_id=task["id"],
+                    key=key,
+                )
+                if job_id:
+                    db.execute("UPDATE jobs SET state='done' WHERE id=?", (job_id,))
+                return
             if task["parent_task_id"]:
                 event(
                     db,

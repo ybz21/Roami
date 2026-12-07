@@ -82,6 +82,36 @@ async def test_pause_cancels_running_roots_and_waits_for_stop(collaboration, sto
     await store.call(
         lambda db: db.execute("UPDATE tasks SET state='cancelled' WHERE id=?", (tid,)), write=True
     )
+    member = next(
+        member
+        for member in (await swarms.snapshot("alice", team["id"]))["members"]
+        if member["taskId"] == tid
+    )
+    intake = await swarms.change_members(
+        "alice",
+        team["id"],
+        {
+            "action": "pause_intake",
+            "memberIds": [member["id"]],
+            "expectedRevision": paused["revision"],
+            "commandKey": "pause-member-intake",
+        },
+    )
+    with pytest.raises(DomainError, match="SWARM_MEMBER_INTAKE_PAUSED"):
+        await command(swarms, team, "resume_work")
+    still_paused = await swarms.snapshot("alice", team["id"])
+    assert still_paused["paused"] and still_paused["revision"] == intake["revision"]
+    swarms.tasks.revisions.request.assert_not_awaited()
+    await swarms.change_members(
+        "alice",
+        team["id"],
+        {
+            "action": "resume_intake",
+            "memberIds": [member["id"]],
+            "expectedRevision": intake["revision"],
+            "commandKey": "resume-member-intake",
+        },
+    )
     await command(swarms, team, "resume_work")
     swarms.tasks.revisions.request.assert_awaited_once()
     assert swarms.tasks.revisions.request.call_args.args[1] == tid

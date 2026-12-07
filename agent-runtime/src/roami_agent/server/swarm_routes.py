@@ -101,7 +101,7 @@ class RegisterMembers(Payload):
 class ChangeMembers(Payload):
     commandKey: str = Field(min_length=1, max_length=200)
     expectedRevision: int = Field(ge=1)
-    action: Literal["retire", "restore"]
+    action: Literal["retire", "restore", "pause_intake", "resume_intake"]
     memberIds: list[Annotated[str, Field(min_length=1, max_length=200)]] = Field(
         min_length=1, max_length=100
     )
@@ -182,6 +182,10 @@ class PostSwarm(Payload):
     messageKey: str | None = Field(default=None, min_length=1, max_length=200)
     replyTo: int | None = Field(default=None, ge=1)
     recipientMemberId: str | None = Field(default=None, min_length=1, max_length=200)
+
+
+class SendSwarm(PostSwarm):
+    audience: Literal["member"] | None = None
 
 
 class MemberIdentity(Payload):
@@ -420,12 +424,34 @@ def mount_swarm_routes(app, runtime, *, socket_auth=None):
     async def member(
         sid: str,
         member_id: str,
+        request: Request,
         owner: Owner,
         before: int | None = Query(None, ge=1),
         limit: int = Query(20, ge=1, le=50),
     ):
         return {
-            "data": await runtime.swarms.member(owner, sid, member_id, before=before, limit=limit)
+            "data": await runtime.swarms.member(
+                owner,
+                sid,
+                member_id,
+                before=before,
+                limit=limit,
+                include_private_requests=authority.is_host(request),
+            )
+        }
+
+    @app.get("/v1/swarms/{sid}/members/{member_id}/messages")
+    async def member_messages(
+        sid: str,
+        member_id: str,
+        owner: HostOwner,
+        before: int | None = Query(None, ge=1),
+        limit: int = Query(50, ge=1, le=100),
+    ):
+        return {
+            "data": await runtime.swarms.member_messages(
+                owner, sid, member_id, before=before, limit=limit
+            )
         }
 
     @app.post("/v1/swarms/{sid}/plan")
@@ -457,7 +483,7 @@ def mount_swarm_routes(app, runtime, *, socket_auth=None):
         }
 
     @app.post("/v1/swarms/{sid}/messages")
-    async def swarm_message(sid: str, body: PostSwarm, owner: HostOwner):
+    async def swarm_message(sid: str, body: SendSwarm, owner: HostOwner):
         return {"data": await runtime.swarms.send(owner, sid, body.model_dump(exclude_none=True))}
 
     @app.post("/v1/swarms/{sid}/member-credential")

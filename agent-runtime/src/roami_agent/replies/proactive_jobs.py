@@ -10,6 +10,7 @@ from roami_agent.protocol.identity import identity, now_ms
 from roami_agent.protocol.serialization import encoded
 from roami_agent.replies.notifications import Notifications
 from roami_agent.storage.database import row, rows
+from roami_agent.storage.swarm_private_rounds import private_completion
 
 INSTRUCTIONS = (
     "Evaluate whether this task outcome reveals one useful next step for the user's stated goal. "
@@ -66,6 +67,8 @@ class ProactiveJobs:
         if not source:
             return None
         payload = json.loads(source["payload_json"])
+        if private_completion(db, payload):
+            return None
         if source["revision"] != payload.get("taskRevision", 1) or source[
             "task_state"
         ] != payload.get("state"):

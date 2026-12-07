@@ -12,6 +12,7 @@ import NativeSessionArtifacts from './NativeSessionArtifacts'
 import '../tasks/agent-tasks.css'
 import { api } from '../../../api'
 import { useI18n } from '../../../i18n'
+import { useWorkspaceStateStore } from '../../../view-state'
 import NativeConversation from './NativeConversation'
 import { agentDataKey } from '../workspace/agent-data-cache'
 import { openAgentPage } from '../workspace/agent-page-route'
@@ -30,15 +31,15 @@ import './native-session.css'
 type Metadata = { nativeSessionId: string; taskId: string; projectId?: string; title?: string; conversationId?: string; branchId?: string; revision?: number; lifecycle?: string }
 type Page = AgentSnapshot & { before: number | null }
 
-export default function NativeSession({ id, node, projects, onChanged, onSession, embedded = false, expectedTask }: { expectedTask?: { id: string; projectId?: string; conversationId: string; branchId: string; revision: number }; id: string; node: string | null; embedded?: boolean; projects: { id: string; name: string }[]; onChanged: () => void; onSession?: (id: string) => void }) {
+export default function NativeSession({ id, node, projects, onChanged, onSession, embedded = false, expectedTask, onManagedSend, blockedReason }: { onManagedSend?: (text: string) => Promise<void>; blockedReason?: string; expectedTask?: { id: string; projectId?: string; conversationId: string; branchId: string; revision: number }; id: string; node: string | null; embedded?: boolean; projects: { id: string; name: string }[]; onChanged: () => void; onSession?: (id: string) => void }) {
   const { t } = useI18n()
   const session = useAgentData<Metadata>('/agent/native-sessions/' + encodeURIComponent(id), 0)
   useEffect(() => { if (session.value?.title) updateSessionLabel(nativeSessionName(id), session.value.title) }, [id, session.value?.title])
   const matches = !expectedTask || session.value?.nativeSessionId === id && session.value.taskId === expectedTask.id && (!expectedTask.projectId || session.value.projectId === expectedTask.projectId) && session.value.conversationId === expectedTask.conversationId && session.value.branchId === expectedTask.branchId && session.value.revision === expectedTask.revision && session.value.lifecycle === 'open'
-  return <>{session.value && !matches && <p role="alert">{t('swarm.member.sessionUnavailable')} <button type="button" className="tt-act" onClick={session.refresh}>{t('agent.retry')}</button></p>}{session.loading && <Spin />}{session.failed && <p role="alert">{t('agent.activity.detailsUnavailable')} <button type="button" className="tt-act" onClick={session.refresh}>{t('agent.retry')}</button></p>}{session.value && matches && <SessionConversation key={agentDataKey('/agent/native-sessions/' + id)} embedded={embedded} metadata={session.value} refreshMetadata={session.refresh} node={node} projects={projects} onChanged={onChanged} onSession={onSession} />}</>
+  return <>{session.value && !matches && <p role="alert">{t('swarm.member.sessionUnavailable')} <button type="button" className="tt-act" onClick={session.refresh}>{t('agent.retry')}</button></p>}{session.loading && <Spin />}{session.failed && <p role="alert">{t('agent.activity.detailsUnavailable')} <button type="button" className="tt-act" onClick={session.refresh}>{t('agent.retry')}</button></p>}{session.value && matches && <SessionConversation key={agentDataKey('/agent/native-sessions/' + id)} embedded={embedded} metadata={session.value} refreshMetadata={session.refresh} node={node} projects={projects} onChanged={onChanged} onSession={onSession} onManagedSend={onManagedSend} blockedReason={blockedReason} />}</>
 }
 
-function SessionConversation({ embedded, metadata, refreshMetadata, node, projects, onChanged, onSession }: { embedded?: boolean; metadata: Metadata; refreshMetadata: () => void; node: string | null; projects: { id: string; name: string }[]; onChanged: () => void; onSession?: (id: string) => void }) {
+function SessionConversation({ embedded, metadata, refreshMetadata, node, projects, onChanged, onSession, onManagedSend, blockedReason }: { onManagedSend?: (text: string) => Promise<void>; blockedReason?: string; embedded?: boolean; metadata: Metadata; refreshMetadata: () => void; node: string | null; projects: { id: string; name: string }[]; onChanged: () => void; onSession?: (id: string) => void }) {
   const { t } = useI18n(), snapshot = useAgentTask(metadata.taskId), models = useAgentModels(node, 'worker')
   const sessionName = nativeSessionName(metadata.nativeSessionId), savedLabel = useSessionLabel(sessionName)
   const title = savedLabel !== sessionName ? savedLabel : metadata.title || 'Roami'
@@ -58,6 +59,10 @@ function SessionConversation({ embedded, metadata, refreshMetadata, node, projec
   const draftKey = 'roami.native.draft.' + agentDataKey(path)
   const [draft, edit] = useAgentDraft(draftKey)
   const scroll = useRef<HTMLDivElement>(null), follow = useRef(true), prepend = useRef<number | null>(null)
+  const store = useWorkspaceStateStore()
+  const reading = useMemo(() => embedded ? store.node(node).child('page', 'swarm.native', 'session', metadata.nativeSessionId, metadata.conversationId || '') : null,
+    [embedded, store, node, metadata.nativeSessionId, metadata.conversationId])
+  const restoredReading = useRef(false)
   const draftRef = useRef(draft); draftRef.current = draft
   const pending = useRef<{ text: string; revision: number; key: string } | null>(null), sending = useRef(false), alive = useRef(true)
   const olderRequest = useRef<AbortController | null>(null)
@@ -96,7 +101,22 @@ function SessionConversation({ embedded, metadata, refreshMetadata, node, projec
   }
   const send = async (answer?: string) => {
     const text = (answer ?? draft).trim()
-    if (!text || !task || closed || closing) return false
+    if (!text || !task || closed || closing || blockedReason || sending.current) return false
+    if (onManagedSend) {
+      sending.current = true; setBusy(true); setError('')
+      try {
+        await onManagedSend(text)
+        if (alive.current && draftRef.current.trim() === text) setDraft('')
+        if (alive.current) { follow.current = true; snapshot.refresh(); conversation.refresh() }
+        return true
+      } catch (error) {
+        if (alive.current) setError(error instanceof Error ? error.message : t('agent.requestFailed'))
+        return false
+      } finally {
+        sending.current = false
+        if (alive.current) setBusy(false)
+      }
+    }
     if (!pending.current || pending.current.text !== text) pending.current = { text, revision: task.revision, key: crypto.randomUUID() }
     const request = pending.current
     const ok = await mutation('steer', { text, revision: request.revision, requestKey: request.key })
@@ -123,10 +143,21 @@ function SessionConversation({ embedded, metadata, refreshMetadata, node, projec
   useLayoutEffect(() => {
     const element = scroll.current
     if (!element || tab !== 'conversation') return
+    if (reading && !restoredReading.current && !conversation.value) return
+    if (reading && !restoredReading.current) {
+      const saved = reading.get<{ top: number; follow: boolean }>('scroll')
+      restoredReading.current = true
+      if (saved && !saved.follow) { element.scrollTop = saved.top; follow.current = false; return }
+    }
     if (prepend.current !== null) { element.scrollTop += element.scrollHeight - prepend.current; prepend.current = null }
     else if (follow.current) element.scrollTop = element.scrollHeight
-  }, [messages.length, messages[messages.length - 1]?.content.text])
-  useLayoutEffect(() => { if (scroll.current) scroll.current.scrollTop = positions.current[tab] ?? (tab === 'conversation' ? scroll.current.scrollHeight : 0) }, [tab])
+  }, [tab, reading, Boolean(conversation.value), messages.length, messages[messages.length - 1]?.content.text])
+  useLayoutEffect(() => {
+    const element = scroll.current
+    if (element && (tab !== 'conversation' || !reading || positions.current[tab] !== undefined)) {
+      element.scrollTop = positions.current[tab] ?? (tab === 'conversation' ? element.scrollHeight : 0)
+    }
+  }, [tab, reading])
   const projectId = task?.projectId || metadata.projectId
   const current = detail?.attempts[0]
   const failure = task?.state === 'failed' && current?.revision === task.revision ? taskFailureKey(detail?.outcome?.errorCode || current.result?.summary) || 'agent.requestFailed' : ''
@@ -143,23 +174,28 @@ function SessionConversation({ embedded, metadata, refreshMetadata, node, projec
       const next = event.key === 'Home' ? 0 : event.key === 'End' ? 2 : (index + (event.key === 'ArrowRight' ? 1 : 2)) % 3
       switchTab(tabs[next]); document.getElementById('native-tab-' + tabs[next])?.focus()
     }}>{t('agent.task.sessionTab.' + value)}</button>)}</div>
-    <div ref={scroll} onScroll={event => { const element = event.currentTarget; if (tab === 'conversation') follow.current = element.scrollHeight - element.scrollTop - element.clientHeight < 80 }} data-pagination-edge={tab === 'conversation' ? 'start' : undefined} className="native-session-content" role="tabpanel" id="native-session-panel" aria-labelledby={'native-tab-' + tab}>
+    <div ref={scroll} onScroll={event => {
+      const element = event.currentTarget
+      if (tab !== 'conversation' || !element.clientHeight) return
+      follow.current = element.scrollHeight - element.scrollTop - element.clientHeight < 80
+      if (restoredReading.current) reading?.set('scroll', { top: element.scrollTop, follow: follow.current }, 'view')
+    }} data-pagination-edge={tab === 'conversation' ? 'start' : undefined} className="native-session-content" role="tabpanel" id="native-session-panel" aria-labelledby={'native-tab-' + tab}>
       {(!detail && !snapshot.detail.failed) && <Spin />}
       {snapshot.detail.failed && <p role="alert">{t('agent.activity.detailsUnavailable')} <button type="button" className="tt-act" onClick={snapshot.refresh}>{t('agent.retry')}</button></p>}
       {tab === 'conversation' && <div className="native-session-messages conversation-transcript" role="log" aria-label={t('agent.task.conversation')}>
         {conversation.loading && <Spin />}
         {conversation.failed && <p role="alert">{t('agent.activity.detailsUnavailable')} <button type="button" className="tt-act" onClick={conversation.refresh}>{t('agent.retry')}</button></p>}
         {(before === undefined ? conversation.value?.before : before) && <button type="button" className="tt-act" disabled={busy} onClick={() => { void loadOlder() }}>{t('agent.task.moreConversation')}</button>}
-        <NativeConversation messages={messages} active={active} node={node} canAnswer={!disabled} answer={send} />
+        <NativeConversation messages={messages} active={active} node={node} canAnswer={!disabled && !blockedReason} answer={send} />
         {!conversation.loading && !conversation.failed && !messages.length && <p className="agent-muted">{t('agent.task.noConversation')}</p>}
         {closed && draft.trim() && <details className="agent-task-requirements"><summary><ChevronRight />{t('agent.task.unsentDraft')}</summary><p>{draft}</p></details>}
       </div>}
       {tab === 'process' && detail && <div className="native-session-process"><TaskProcess id={metadata.taskId} active={active} onSession={sessionId => onSession?.(sessionId)} /><details className="agent-task-requirements"><summary><ChevronRight />{t('agent.task.reports')}</summary>{detail.attempts.map(attempt => <section className="agent-task-attempt" key={attempt.id}><b>{t('agent.task.revision', { n: attempt.revision })}</b><span>{t('agent.state.' + attempt.state)}</span><div className="agent-task-attempt-record"><TaskResult attempt={attempt} artifacts={artifacts} /></div></section>)}{detail.attemptsTruncated && <small>{t('agent.task.moreHistory')}</small>}</details></div>}
       {tab === 'artifacts' && detail && <NativeSessionArtifacts detail={detail} artifacts={artifacts} failed={snapshot.artifacts.failed} retry={snapshot.refresh} />}
     </div>
-    <div className="native-session-composer conversation-composer-dock">{!closed && failure && <p role="alert">{t(failure)}</p>}{steering?.state === 'blocked' && <p role="alert">{taskSessionError(steering.errorCode,t)}</p>}{(error || closeError) && <p role="alert">{error || closeError}</p>}{stopping && <p role="status">{t('agent.task.steering.stopping')}</p>}{closed && <p role="status">{t('agent.task.sessionClosed')}</p>}{closing && <p role="status">{t('agent.task.sessionClosing')}</p>}
+    <div className="native-session-composer conversation-composer-dock">{blockedReason && <p role="status">{blockedReason}</p>}{!closed && failure && <p role="alert">{t(failure)}</p>}{steering?.state === 'blocked' && <p role="alert">{taskSessionError(steering.errorCode,t)}</p>}{(error || closeError) && <p role="alert">{error || closeError}</p>}{stopping && <p role="status">{t('agent.task.steering.stopping')}</p>}{closed && <p role="status">{t('agent.task.sessionClosed')}</p>}{closing && <p role="status">{t('agent.task.sessionClosing')}</p>}
       {!closed && <ConversationComposer id="native-message" value={draft} onChange={setDraft} label={t('chat.sendTo', { name: title })} placeholder={t('chat.sendTo', { name: title })} disabled={disabled} maxLength={10000}
-        send={{ label: t('agent.send'), pending: busy, onClick: () => { void send() } }}
+        send={{ label: t('agent.send'), disabled: Boolean(blockedReason), pending: busy, onClick: () => { void send() } }}
         stop={active ? { label: t('chat.stop'), disabled, onClick: () => { void mutation('cancel', {}) } } : undefined}
         leading={<Dropdown trigger={['click']} menu={{ items: [{ key: 'rename', label: t('session.rename'), disabled: closed || closing }, { key: 'details', label: t('agent.task.details') }, { key: 'artifacts', label: t('agent.task.sessionTab.artifacts') }, ...(!closed ? [{ key: 'close', label: t('session.close'), disabled: busy || !task || snapshot.detail.failed || closing || !detail?.attempts[0] }] : [])], onClick: ({ key }) => { if (key === 'rename') setRenaming(true); else if (key === 'details') openAgentPage('tasks', metadata.taskId); else if (key === 'artifacts') switchTab('artifacts'); else setConfirm(true) } }}><button type="button" className="tt-pill ico" aria-label={t('chat.more')}><PlusIcon size={16} /></button></Dropdown>}
         settings={hasModelOverride ? undefined : <AgentModelPicker models={models} disabled={disabled || active} node={node} />}

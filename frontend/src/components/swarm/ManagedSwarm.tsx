@@ -1,7 +1,7 @@
 import BackButton from '../BackButton'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { nodeApi, useCurrentNodeId } from '../cluster/node-url'
-import { App, Button, Modal, Spin } from 'antd'
+import { currentNodeId, nodeApi, useCurrentNodeId } from '../cluster/node-url'
+import { App, Spin } from 'antd'
 import { api } from '../../api'
 import { useSessionOverview } from '../../session-overview'
 import { useAgentThread } from '../agent/chat/useAgentThread'
@@ -9,7 +9,7 @@ import { useLayout } from '../../layout'
 import { useI18n } from '../../i18n'
 import { useViewState, useWorkspaceStateStore } from '../../view-state'
 import { readPersisted, writePersisted } from '../../workspace-state'
-import { CloseIcon, GearIcon, MoreIcon, PanelRightIcon, PauseIcon, PlayIcon, UserIcon } from '../../icons'
+import { CloseIcon, GearIcon, MoreIcon, PanelRightIcon, PauseIcon, PlayIcon, PlusIcon, UserIcon } from '../../icons'
 import MobileSubPage from '../MobileSubPage'
 import Markdown from '../markdown/Markdown'
 import { RestrictedMarkdown } from '../markdown/markdown-resource-policy'
@@ -27,7 +27,7 @@ import { matchesSwarmTaskFilter, swarmTaskFilters, type SwarmTaskFilter } from '
 import ConversationComposer from '../chat/ConversationComposer'
 import SwarmMemberDetails from './SwarmMemberDetails'
 import SwarmMark from './SwarmMark'
-import SwarmTeamSettings from './SwarmTeamSettings'
+import SwarmTeamSettings, { SwarmAddMember } from './SwarmTeamSettings'
 import { swarmRoleMembers, swarmMember, retiredSwarmMembers, type SwarmRoleBinding, type SwarmTeamMember } from './swarm-members'
 import TeamMemory from './TeamMemory'
 import LegacySwarmHistory from './LegacySwarmHistory'
@@ -40,9 +40,12 @@ function State({ state }: { state: string }) {
   const { t } = useI18n()
   return <span className="swarm-state" style={{ color: `var(${swarmStateToken(state)})` }}>{t(`swarm.managed.state.${state}`)}</span>
 }
-export default function ManagedSwarm({ id, onBack, openTerm, embedded = false, projectId, legacyPath, identityKind, onManage, renderMain, mainRequest, onRecipientChange, roles }: { id: string; onBack: () => void; openTerm: (id: string) => void; embedded?: boolean; projectId?: string; legacyPath?: string; identityKind?: string; onManage?: () => void; renderMain?: (id: string) => ReactNode; mainRequest?: string; onRecipientChange?: (recipient: string) => void; roles?: SwarmRoleBinding[] }) {
+export default function ManagedSwarm({ id, onBack, openTerm, embedded = false, projectId, legacyPath, identityKind, onManage, renderMain, mainRequest, onRecipientChange, roles }: { id: string; onBack: () => void; openTerm: (id: string) => void; embedded?: boolean; projectId?: string; legacyPath?: string; identityKind?: string; onManage?: () => void; renderMain?: (id: string, actions?: HTMLElement | null, workPaused?: boolean) => ReactNode; mainRequest?: string; onRecipientChange?: (recipient: string) => void; roles?: SwarmRoleBinding[] }) {
   const { data, error, missing, refresh, pulse, pulseFailed, refreshPulse } = useSwarmSnapshot(id, true), { t, locale } = useI18n(), { phone } = useLayout(), { message, modal } = App.useApp()
-  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [panel, setPanel] = useState<'settings' | 'add' | 'memory' | 'member' | ''>('')
+  const [rosterOpen, setRosterOpen] = useState(false)
+  const [resumeBlocked, setResumeBlocked] = useState(false)
+  const [chatActions, setChatActions] = useState<HTMLDivElement | null>(null)
   const panelKey = 'roami.swarm.panel.v2:' + nodeApi('/agent/swarms/' + id)
   const store = useWorkspaceStateStore()
   const node = useCurrentNodeId()
@@ -63,6 +66,8 @@ export default function ManagedSwarm({ id, onBack, openTerm, embedded = false, p
   const roster = useMemo(() => data && projectMatches ? swarmRoleMembers(data, roles, projectId) : null, [data?.members, data?.work, data?.memberProtocol, data?.currentMemberIds, data?.id, data?.target.projectId, projectMatches, roles, projectId])
   const registryUnavailable = !projectMatches || (roster?.configured && data?.memberProtocol !== 1)
   const members = roster?.members || [], currentMembers = roster?.current || []
+  const registeredUnassigned = roster?.historical.filter(member => member.registered && !member.registered.workId && !member.roundCount) || []
+  const directoryHistory = roster?.historical.filter(member => !registeredUnassigned.includes(member))
   const retiredMembers = useMemo(() => data && projectMatches ? retiredSwarmMembers(data) : [], [data?.retiredMembers, projectMatches])
   const [includeHistory, setIncludeHistory] = useState(false)
   const filterKey = panelKey + ':tasks'
@@ -70,20 +75,27 @@ export default function ManagedSwarm({ id, onBack, openTerm, embedded = false, p
   const filterTasks = (value: SwarmTaskFilter) => { setTaskFilter(value); writePersisted(filterKey, value); taskScroll.current = 0 }
   const boardWork = roster?.unavailable ? [] : data?.work.filter(work => !roster?.configured || includeHistory || currentMembers.some(member => member.work?.id === work.id)) || []
   const filteredWork = boardWork.filter(work => matchesSwarmTaskFilter(work, taskFilter))
-  const [memoryOpen, setMemoryOpen] = useState(false), [teamOpen, setTeamOpen] = useState(false)
+  const [teamOpen, setTeamOpen] = useState(false)
   const controlKey = useRef<{ action: string; revision: number; key: string } | null>(null)
   useEffect(() => { writePersisted(panelKey, tab) }, [tab, panelKey])
-  useLayoutEffect(() => { if (mainRequest && recipient === 'main') { setSelected('main'); setMemberDetail(null); setDetail(null); setTeamOpen(false); setPulseOpen(false) } }, [mainRequest, recipient])
+  useLayoutEffect(() => {
+    if (!mainRequest || recipient !== 'main') return
+    setSelected('main')
+    setMemberDetail(null)
+    setPanel(current => current === 'member' ? '' : current)
+    setDetail(null)
+    setTeamOpen(false)
+    setPulseOpen(false)
+  }, [mainRequest, recipient])
   const switchTab = (next: string) => {
     if (taskList.current) taskScroll.current = taskList.current.scrollTop
     setTab(next)
   }
   useLayoutEffect(() => { if (taskList.current) taskList.current.scrollTop = taskScroll.current }, [tab, detail, studioOpen])
-  const workspaceVisible = studioOpen && !teamOpen && !(phone && detail)
+  const workspaceVisible = phone ? studioOpen && !teamOpen && !detail && !panel : studioOpen || Boolean(panel)
   const workspaceHost = useRef<HTMLDivElement>(null)
   const workspaceSize = useSwarmWorkspaceWidth(workspaceHost, panelKey, Boolean(data) && !phone && workspaceVisible)
-  const sceneVisible = (tab === 'chat' || phone && tab === 'pulse') && workspaceVisible
-  const sceneActive = !registryUnavailable && !data?.archived && sceneVisible && !memoryOpen
+  const sceneActive = !registryUnavailable && !data?.archived && (tab === 'chat' || phone && tab === 'pulse') && workspaceVisible && !panel && !pulseOpen
   const mainThread = useAgentThread(sceneActive ? data?.mainConversationId || '' : '', '', node)
   const liveMain = mainThread.view?.turns.find(turn => ['queued', 'running'].includes(turn.state))
   const retryAt = !data?.paused && !data?.archived ? data?.mainModelWait?.retryAtMs : undefined
@@ -93,24 +105,55 @@ export default function ManagedSwarm({ id, onBack, openTerm, embedded = false, p
     if (!data || busy) return
     if (!controlKey.current || controlKey.current.action !== action || controlKey.current.revision !== data.revision) controlKey.current = { action, revision: data.revision, key: crypto.randomUUID() }
     setBusy(true)
-    try { await api('POST', `/agent/swarms/${encodeURIComponent(id)}/control`, { action, expectedRevision: data.revision, commandKey: controlKey.current.key }); controlKey.current = null; await refresh() }
-    catch { message.error(t(action === 'resume_work' ? 'swarm.work.resumeFailed' : action === 'pause_work' ? 'swarm.work.pauseFailed' : 'swarm.managed.actionFailed')); await refresh() } finally { setBusy(false) }
+    try {
+      await api('POST', `/agent/swarms/${encodeURIComponent(id)}/control`, { action, expectedRevision: data.revision, commandKey: controlKey.current.key })
+      controlKey.current = null
+      if (currentNodeId() === node) { setResumeBlocked(false); await refresh() }
+    } catch (cause) {
+      if (currentNodeId() !== node) return
+      const error = cause as { status?: number; apiError?: { code?: string } }
+      if (error.status === 409) controlKey.current = null
+      if (action === 'resume_work' && error.apiError?.code === 'SWARM_MEMBER_INTAKE_PAUSED') setResumeBlocked(true)
+      else message.error(t(action === 'resume_work' ? 'swarm.work.resumeFailed' : action === 'pause_work' ? 'swarm.work.pauseFailed' : 'swarm.managed.actionFailed'))
+      await refresh()
+    } finally { setBusy(false) }
   }
-  const restoreMember = async (memberId: string) => {
+  const memberCommand = useRef<{ action: string; id: string; revision: number; key: string }>()
+  const memberLifecycle = async (action: 'retire' | 'restore' | 'pause_intake' | 'resume_intake', memberId: string) => {
     if (!data || busy) return
     setBusy(true)
-    try { await api('POST', `/agent/swarms/${encodeURIComponent(id)}/members/lifecycle`, { action: 'restore', memberIds: [memberId], expectedRevision: data.revision, commandKey: crypto.randomUUID() }); await refresh() }
-    catch { message.error(t('swarm.member.restoreFailed')); await refresh() } finally { setBusy(false) }
+    if (!memberCommand.current || memberCommand.current.action !== action || memberCommand.current.id !== memberId || memberCommand.current.revision !== data.revision) {
+      memberCommand.current = { action, id: memberId, revision: data.revision, key: crypto.randomUUID() }
+    }
+    try {
+      await api('POST', `/agent/swarms/${encodeURIComponent(id)}/members/lifecycle`, { action, memberIds: [memberId], expectedRevision: data.revision, commandKey: memberCommand.current.key })
+      memberCommand.current = undefined
+      if (currentNodeId() === node) await refresh()
+    } catch (cause) {
+      if (currentNodeId() !== node) return
+      if ((cause as { status?: number }).status === 409) memberCommand.current = undefined
+      message.error(t(action === 'restore' ? 'swarm.member.restoreFailed' : 'swarm.workspace.memberActionFailed'))
+      await refresh()
+    } finally { setBusy(false) }
   }
   if (!data && missing && legacyPath) return <LegacySwarmHistory historyPath={legacyPath} onManage={onManage || onBack} />
   if (!data) return <div className="swarm-loading">{missing ? <><p role="alert">{t('swarm.managed.relinkTeam')}</p><button type="button" className="tt-act" onClick={onBack}>{t('swarm.managed.selectTeam')}</button></> : error ? <><p role="alert">{t('swarm.managed.unavailable')}</p><button type="button" className="tt-act" onClick={() => void refresh()}>{t('agent.retry')}</button></> : <Spin />}</div>
   if (projectId && registryUnavailable) return <p role="alert" className="swarm-stream-error">{t('swarm.member.registryUnavailable')}</p>
-  const inspectedMember = members.find(member => member.id === memberDetail)
+  const directoryMembers = [...members, ...retiredMembers]
+  const inspectedMember = directoryMembers.find(member => member.id === memberDetail)
+  const closePanel = () => {
+    setPanel(''); setMemberDetail(null)
+    if (memberDetail) requestAnimationFrame(() => {
+      const trigger = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-member-settings]'))
+        .find(element => element.dataset.memberSettings === memberDetail)
+      trigger?.focus({ preventScroll: true })
+    })
+  }
   const work = roster?.unavailable ? undefined : data.work.find(item => item.id === detail)
-  const openWork = (item: SwarmWork) => { setMemberDetail(null); setSelected(swarmMember(members, item.id)?.id || item.id); setDetail(item.id); switchTab('board'); showWorkspace(true) }
-  const openChat = (requested: string) => { const id = swarmMember(members, requested)?.id || requested; setMemberDetail(null); setSelected(id); setRecipient(id); setDetail(null); setTeamOpen(false); onRecipientChange?.(id) }
+  const openWork = (item: SwarmWork) => { setPanel(''); setMemberDetail(null); setSelected(swarmMember(members, item.id)?.id || item.id); setDetail(item.id); switchTab('board'); showWorkspace(true) }
+  const openChat = (requested: string) => { const id = swarmMember(directoryMembers, requested)?.id || requested; setSelected(id); setRecipient(id); setTeamOpen(false); onRecipientChange?.(id) }
   const view = <div className="swarm-work-detail">
-    {work && <>{!phone && <div className="swarm-panel-head"><h3>{work.title}</h3><button type="button" className="tt-act" aria-label={t('common.close')} onClick={() => setDetail(null)}><CloseIcon /></button></div>}<State state={work.state} />
+    {work && <><State state={work.state} />
       {work.evidence?.verification?.state === 'missing' && <p role="status">{t('swarm.managed.evidenceMissing')}</p>}
       {Boolean(work.evidence?.artifacts.length) && <section><h4>{t('swarm.managed.outputs')}</h4>{work.evidence!.artifacts.map(item => <p key={item.id}><a href={artifactPreviewHref(item.id)} target={phone ? undefined : '_blank'} rel="noopener noreferrer">{item.name}</a></p>)}</section>}
       {work.attempt?.summary && <details><summary>{t('swarm.managed.report')}</summary><Markdown>{work.attempt.summary}</Markdown></details>}
@@ -121,77 +164,155 @@ export default function ManagedSwarm({ id, onBack, openTerm, embedded = false, p
       <div className="swarm-detail-actions">{work.task_id && <button type="button" className="tt-act" onClick={() => openAgentPage('tasks', work.task_id!)}>{t('swarm.managed.openTask')}</button>}</div>
     </>}
   </div>
-  const inspectMember = (id: string) => { setMemberDetail(id); setDetail(null); setTeamOpen(false) }
-  const selectMember = (id: string) => { if (id === 'main' || id === 'group') openChat(id); else if (swarmMember(members, id)) openChat(swarmMember(members, id)!.id); if (phone) showWorkspace(false) }
-  const studio = <SwarmStudio compactHeader active={sceneActive} nodes={nodes} selected={selected} onSelect={selectMember} />
-  const memberView = inspectedMember && <SwarmMemberDetails key={nodeApi('/agent/swarms/' + id) + ':' + inspectedMember.id} swarmId={id} member={inspectedMember} compact={phone} onClose={() => setMemberDetail(null)} />
-  const currentMember = swarmMember(members, recipient)
-  const directory = <SwarmConversations members={currentMembers} historical={roster?.historical} retired={retiredMembers} unbound={roster?.unbound} selected={recipient} onSelect={openChat} onRestore={id => void restoreMember(id)} />
-  const workControl = <button type="button" className="tt-act swarm-work-control" disabled={busy || data.archived || data.workPause?.state === 'stopping'} aria-busy={busy} onClick={() => void control(data.workPause ? 'resume_work' : 'pause_work')}>{data.workPause ? <PlayIcon /> : <PauseIcon />}{t(data.workPause?.state === 'stopping' ? 'swarm.work.stopping' : data.workPause ? 'swarm.work.resume' : 'swarm.work.pause')}</button>
-  const controls = <details className="swarm-controls"><summary aria-label={t('common.more')}><MoreIcon /></summary><div className="swarm-control-menu">{phone && currentMember?.registered && <button type="button" className="tt-act" onClick={() => inspectMember(currentMember.id)}>{t('swarm.member.details')}</button>}{tab === 'board' && Boolean(roster?.historical.length) && <button type="button" className="tt-act" aria-pressed={includeHistory} onClick={() => setIncludeHistory(value => !value)}>{t('swarm.member.includeHistory')}</button>}<button type="button" className="tt-act" disabled={busy || data.archived || Boolean(data.workPause)} onClick={() => void control(data.paused ? 'resume' : 'pause')}>{t(data.paused ? 'swarm.managed.resume' : 'swarm.managed.pause')}</button><button type="button" className="tt-act" onClick={() => { void refresh().then(() => { setDetail(null); setMemberDetail(null); setTeamOpen(false); setMemoryOpen(true) }) }}>{t('swarm.managed.memory')}</button><button type="button" className="tt-act danger" disabled={busy || data.archived || Boolean(data.workPause)} onClick={() => modal.confirm({ title: t('swarm.managed.stopTitle'), content: t('swarm.managed.stopHint'), onOk: () => control('stop') })}>{t('swarm.managed.stop')}</button><button type="button" className="tt-act" disabled={busy || data.archived || Boolean(data.workPause)} onClick={() => modal.confirm({ title: t('swarm.archiveConfirmTitle', { name: data.name }), content: t('swarm.archiveConfirmContent'), onOk: () => control('archive') })}>{t('swarm.archive')}</button></div></details>
-  const pulsePanel = <SwarmPulsePanel key={nodeApi('/agent/swarms/' + id + '/pulse')} pulse={pulse} failed={pulseFailed} refresh={refreshPulse} draftScope={panelScope} />
-  const workspace = <div className="swarm-workbench">
-    <header className="swarm-workbench-head">
-      <nav className="swarm-tabs" aria-label={t('swarm.managed.workspace')}>
-        <button type="button" aria-pressed={tab === 'chat' || phone && tab === 'pulse'} onClick={() => switchTab('chat')}>{t('swarm.managed.tab.studio')}</button>
-        <button type="button" aria-pressed={tab === 'board'} onClick={() => switchTab('board')}>{t('swarm.managed.tab.board')}</button>
-        {!phone && <button type="button" aria-pressed={tab === 'pulse'} onClick={() => switchTab('pulse')}>{t('swarm.pulse.title')}</button>}
-      </nav>
-      <div className="swarm-workbench-actions">{embedded && controls}{!phone && <button type="button" className="tt-act" aria-label={t('workspace.collapsePanel')} onClick={() => showWorkspace(false)}><CloseIcon /></button>}</div>
-    </header>
-    {tab === 'board' && !work && <div className="swarm-task-filters" role="group" aria-label={t('agent.task.filter.label')}>{swarmTaskFilters.map(value => <button type="button" key={value} aria-pressed={taskFilter === value} onClick={() => filterTasks(value)}>{t('agent.task.filter.' + value)}</button>)}</div>}
-    {tab === 'pulse' && !phone ? pulsePanel : tab !== 'board' ? studio : roster?.unavailable ? null : !phone && work ? view : !filteredWork.length ? <p className="swarm-note" role="status">{t(taskFilter === 'all' && !boardWork.length ? 'swarm.managed.planning' : 'agent.task.filter.empty')}</p> : <ul ref={taskList} className="swarm-task-list" aria-label={t('swarm.managed.tab.board')}>
-      {filteredWork.map(item => <li key={item.id}><button type="button" className="swarm-task-row" aria-pressed={detail === item.id} onClick={() => openWork(item)}><strong>{item.title}</strong><small>{swarmMember(members, item.id)?.name || item.member_name}</small><State state={item.state} /></button></li>)}
-    </ul>}
+  const inspectMember = (id: string) => { setMemberDetail(id); setPanel('member') }
+  const selectMember = (id: string) => { openChat(id); if (phone) showWorkspace(false) }
+  const currentMember = swarmMember(directoryMembers, recipient)
+  const directory = <SwarmConversations members={[...currentMembers, ...registeredUnassigned]} historical={directoryHistory} retired={retiredMembers} unbound={roster?.unbound}
+    selected={recipient} onSelect={openChat} onSettings={inspectMember} onTask={id => { const item = data.work.find(work => work.id === id); if (item) openWork(item) }} />
+  const dispatchStatus = data.workPause?.state === 'stopping' ? t('swarm.work.stoppingHint') : data.workPause?.state === 'blocked' ?
+    t('swarm.work.blockedHint') : data.workPause ? t('swarm.work.paused') : data.paused ? t('swarm.managed.paused') : t('swarm.workspace.dispatchOpen')
+  const teamButtons = <>
+    <button type="button" className="tt-act swarm-icon-action" aria-label={t('swarm.settings.addMember')} disabled={data.archived} onClick={() => setPanel('add')}><PlusIcon /></button>
+    <button type="button" className="tt-act swarm-icon-action" aria-label={t('swarm.settings.title')} onClick={() => { setRosterOpen(false); setPanel('settings') }}><GearIcon /></button>
+  </>
+  const collapsed = !studioOpen || Boolean(panel)
+  const workspaceButton = <button type="button" className="tt-act swarm-icon-action" aria-label={t('swarm.workspace.open')} aria-expanded={!collapsed}
+    onClick={() => { closePanel(); showWorkspace(true) }}><PanelRightIcon /></button>
+  const taskViewBack = () => { setDetail(null); setTimeout(() => {
+    Array.from(taskList.current?.querySelectorAll<HTMLButtonElement>('[data-work-id]') || []).find(button => button.dataset.workId === detail)?.focus({ preventScroll: true })
+  }) }
+  const pulsePanel = <SwarmPulsePanel key={panelKey} pulse={pulse} failed={pulseFailed} refresh={refreshPulse} draftScope={panelScope} />
+  const studioTab = tab === 'chat' || phone && tab === 'pulse'
+  const workspaceHeader = (motion?: ReactNode) => <header className="swarm-workspace-head swarm-workbench-head">
+    {phone ? <BackButton onClick={() => showWorkspace(false)} /> : work && tab === 'board' && <BackButton label={t('swarm.workspace.backToTasks')} onClick={taskViewBack} />}
+    <nav className="swarm-tabs" aria-label={t('swarm.managed.workspace')}>
+      <button type="button" aria-pressed={studioTab} onClick={() => switchTab('chat')}>{t('swarm.managed.tab.studio')}</button>
+      <button type="button" aria-pressed={tab === 'board'} onClick={() => switchTab('board')}>{t('swarm.managed.tab.board')}</button>
+      {phone ? <SwarmPulseSummary pulse={pulse} failed={pulseFailed} open={() => setPulseOpen(true)} /> :
+        <button type="button" aria-pressed={tab === 'pulse'} onClick={() => switchTab('pulse')}>{t('swarm.pulse.title')}</button>}
+    </nav>
+    <div className="swarm-head-actions">{motion}{!phone && <button type="button" className="tt-act swarm-icon-action" aria-label={t('workspace.collapsePanel')} onClick={() => showWorkspace(false)}><CloseIcon /></button>}</div>
+  </header>
+  const workspace = <div className="swarm-workbench" ref={element => { if (element) element.inert = phone && pulseOpen }}>
+    {studioTab ? <SwarmStudio active={sceneActive} nodes={nodes} selected={selected} onSelect={selectMember} renderHeader={workspaceHeader} /> : <>
+      {workspaceHeader()}
+      {tab === 'pulse' ? pulsePanel : <>
+        {(!work || phone) && <div className="swarm-task-filters" role="group" aria-label={t('agent.task.filter.label')}>{swarmTaskFilters.map(value => <button type="button" key={value} aria-pressed={taskFilter === value} onClick={() => filterTasks(value)}>{t('agent.task.filter.' + value)}</button>)}{Boolean(roster?.historical.length || retiredMembers.length) && <button type="button" aria-pressed={includeHistory} onClick={() => setIncludeHistory(value => !value)}>{t('swarm.member.includeHistory')}</button>}</div>}
+        {roster?.unavailable ? null : !phone && work ? view : !filteredWork.length ? <p className="swarm-note" role="status">{t(taskFilter === 'all' && !boardWork.length ? 'swarm.managed.planning' : 'agent.task.filter.empty')}</p> : <ul ref={taskList} className="swarm-task-list" aria-label={t('swarm.managed.tab.board')}>
+          {filteredWork.map(item => <li key={item.id}><button type="button" className="swarm-task-row" data-work-id={item.id} aria-pressed={detail === item.id} onClick={() => openWork(item)}><strong>{item.title}</strong><small>{swarmMember(members, item.id)?.name || item.member_name}</small><State state={item.state} /></button></li>)}
+        </ul>}
+      </>}
+    </>}
   </div>
-  const settingsTitle = t('swarm.settings.title')
-  const settings = settingsOpen && <SwarmTeamSettings data={data} members={members} refresh={refresh} />
-  return <RestrictedMarkdown.Provider value={true}><div className="swarm-managed" data-embedded={embedded} data-team-open={teamOpen}>
-    <header className={embedded ? 'swarm-team-head' : 'tt-pagehead'}>
-      <div className="swarm-page-identity">
-        {!embedded && !phone && <BackButton onClick={onBack} />}
-        <SwarmMark name={data.name} logo={data.logo} compact={embedded} /><h2>{data.name}</h2>
-        {!embedded && data.paused && !data.workPause && <span className="swarm-note">{t('swarm.managed.paused')}</span>}
-      </div>
-      <div className="acts">
-        <button type="button" className="tt-act swarm-settings-trigger" onClick={() => setSettingsOpen(true)}><GearIcon />{settingsTitle}</button>
-        {!embedded && <>{workControl}{controls}</>}
-      </div>
-    </header>
-    {settings && (phone
-      ? <MobileSubPage title={settingsTitle} search={false} onBack={() => setSettingsOpen(false)}>{settings}</MobileSubPage>
-      : <Modal open className="swarm-settings-modal" title={settingsTitle} footer={null} onCancel={() => setSettingsOpen(false)}>{settings}</Modal>)}
-    {(data.workPause || embedded && phone) && <div className="swarm-work-status">{data.workPause && <span role="status">{t(data.workPause.state === 'stopping' ? 'swarm.work.stoppingHint' : data.workPause.state === 'blocked' ? 'swarm.work.blockedHint' : 'swarm.work.paused')}</span>}{embedded && phone && workControl}</div>}
-    {phone && <SwarmPulseSummary pulse={pulse} failed={pulseFailed} open={() => setPulseOpen(true)} />}
+  const transition = (member: SwarmTeamMember) => {
+    const restoring = member.state === 'retired'
+    const action = restoring ? 'restore' : 'retire'
+    modal.confirm({
+      title: t(restoring ? 'swarm.workspace.restoreTitle' : 'swarm.workspace.retireTitle', { name: member.name }),
+      content: t(restoring ? 'swarm.workspace.restoreHint' : 'swarm.workspace.retireHint'),
+      onOk: () => memberLifecycle(action, member.id),
+    })
+  }
+  const canManageMember = (member: SwarmTeamMember) => Boolean(member.registered) && !data.archived && !busy
+  const disableRetire = (member: SwarmTeamMember) => member.state !== 'retired' && ['running', 'preparing', 'cancelling', 'unknown'].includes(member.state)
+  const scopeActions = inspectedMember && <section className="swarm-settings-member-actions">
+    {inspectedMember.state !== 'retired' && <><p role="status">{t(inspectedMember.registered?.intakePaused === true ? 'swarm.workspace.intakePaused' :
+      inspectedMember.registered?.intakePaused === false ? 'swarm.workspace.intakeOpen' : 'swarm.workspace.intakeUnsupported')}</p>
+      {typeof inspectedMember.registered?.intakePaused === 'boolean' && <button type="button" className="tt-act" disabled={!canManageMember(inspectedMember)}
+        onClick={() => modal.confirm({
+          title: t(inspectedMember.registered!.intakePaused ? 'swarm.workspace.resumeIntake' : 'swarm.workspace.pauseIntake'),
+          content: t('swarm.workspace.intakeHint', { name: inspectedMember.name }),
+          onOk: () => memberLifecycle(inspectedMember.registered!.intakePaused ? 'resume_intake' : 'pause_intake', inspectedMember.id),
+        })}>{t(inspectedMember.registered.intakePaused ? 'swarm.workspace.resumeIntake' : 'swarm.workspace.pauseIntake')}</button>}</>}
+    <button type="button" className="tt-act" disabled={!canManageMember(inspectedMember) || disableRetire(inspectedMember)} onClick={() => transition(inspectedMember)}>{t(inspectedMember.state === 'retired' ? 'swarm.member.restore' : 'swarm.workspace.retire')}</button>
+    {disableRetire(inspectedMember) && <p className="swarm-note">{t('swarm.workspace.retireBlocked')}</p>}
+  </section>
+  const workControl = <section className="swarm-team-controls">
+    <h3>{t('swarm.workspace.workControl')}</h3>
+    <p role="status">{dispatchStatus}</p>
+    <div className="swarm-detail-actions">
+      <button type="button" className="tt-act" disabled={busy || data.archived || Boolean(data.workPause)} onClick={() => void control(data.paused ? 'resume' : 'pause')}>{t(data.paused ? 'swarm.managed.resume' : 'swarm.managed.pause')}</button>
+      <button type="button" className="tt-act swarm-work-control" disabled={busy || data.archived || ['stopping', 'blocked'].includes(data.workPause?.state || '')}
+        onClick={() => data.workPause ? void control('resume_work') : modal.confirm({
+          title: t('swarm.work.pause'),
+          content: <><p>{t('swarm.workspace.pauseWorkHint')}</p>{data.mainState === 'running' && <p>{t('swarm.workspace.runningMain')}</p>}</>,
+          onOk: () => control('pause_work'),
+        })}>{data.workPause ? <PlayIcon /> : <PauseIcon />}{t(data.workPause?.state === 'stopping' ? 'swarm.work.stopping' : data.workPause ? 'swarm.work.resume' : 'swarm.work.pause')}</button>
+    </div>
+    {resumeBlocked && data.workPause && <>
+      <p role="alert">{t('swarm.workspace.resumeIntakeBlocked')}</p>
+      <div className="swarm-detail-actions">{members.filter(member => member.registered?.intakePaused === true).map(member =>
+        <button type="button" className="tt-act" key={member.id} onClick={() => inspectMember(member.id)}>{member.name}</button>)}</div>
+    </>}
+    {data.workPause?.state === 'blocked' && <button type="button" className="tt-act" onClick={() => { closePanel(); switchTab('board'); showWorkspace(true) }}>{t('swarm.managed.tab.board')}</button>}
+    <details className="swarm-more-settings"><summary>{t('common.more')}</summary>
+      <button type="button" className="tt-act" onClick={() => setPanel('memory')}>{t('swarm.managed.memory')}</button>
+      <button type="button" className="tt-act danger" disabled={busy || data.archived || Boolean(data.workPause)} onClick={() => modal.confirm({ title: t('swarm.managed.stopTitle'), content: t('swarm.managed.stopHint'), onOk: () => control('stop') })}>{t('swarm.managed.stop')}</button>
+      <button type="button" className="tt-act" disabled={busy || data.archived || Boolean(data.workPause)} onClick={() => modal.confirm({ title: t('swarm.archiveConfirmTitle', { name: data.name }), content: t('swarm.archiveConfirmContent'), onOk: () => control('archive') })}>{t('swarm.archive')}</button>
+    </details>
+  </section>
+  const rosterList = <ul className="swarm-management-roster">{[...currentMembers, ...(roster?.historical || []), ...retiredMembers].map(member => <li key={member.id}>
+    <button type="button" className="tt-act" onClick={() => inspectMember(member.id)}>{member.name}</button><State state={member.state} />
+    {member.registered && <button type="button" className="tt-act" disabled={!canManageMember(member) || disableRetire(member)} onClick={() => transition(member)}>{t(member.state === 'retired' ? 'swarm.member.restore' : 'swarm.workspace.retire')}</button>}
+  </li>)}</ul>
+  const panelTitle = t(panel === 'add' ? 'swarm.settings.addMember' : panel === 'memory' ? 'swarm.managed.memory' : 'swarm.settings.title')
+  const management = panel === 'member' && memberDetail ? (memberDetail === 'main' || inspectedMember) ? <SwarmMemberDetails
+    key={panelKey + ':' + memberDetail} data={data} member={inspectedMember} onClose={closePanel} onSession={openTerm} onChanged={() => void refresh()}
+    settings={<><SwarmTeamSettings data={inspectedMember?.state === 'retired' ? { ...data, archived: true } : data} members={inspectedMember ? [inspectedMember] : []} refresh={refresh} section="models" main={memberDetail === 'main'} />{scopeActions}</>} /> : null
+    : panel && <section className="swarm-management-panel">
+      <header className="swarm-workspace-head swarm-member-head">
+        {phone && <BackButton onClick={closePanel} />}
+        <div className="swarm-head-title"><strong>{panelTitle}</strong></div>
+        {panel === 'settings' && <nav className="swarm-tabs" aria-label={panelTitle}>
+          <button type="button" aria-pressed={!rosterOpen} onClick={() => setRosterOpen(false)}>{t('swarm.workspace.tab.settings')}</button>
+          <button type="button" aria-pressed={rosterOpen} onClick={() => setRosterOpen(true)}>{t('swarm.conversation.members')}</button>
+        </nav>}
+        {!phone && <button type="button" className="tt-act swarm-icon-action" aria-label={t('common.close')} onClick={closePanel}><CloseIcon /></button>}
+      </header>
+      {panel === 'memory' ? <TeamMemory data={data} onReload={refresh} onSaved={async () => { await refresh(); closePanel() }} /> :
+        <div className="swarm-management-body">
+          {panel === 'add' ? <SwarmAddMember data={data} refresh={refresh} scope={panelScope} onAdded={inspectMember} /> :
+            rosterOpen ? rosterList : <SwarmTeamSettings data={data} members={[]} refresh={refresh} section="profile">{workControl}</SwarmTeamSettings>}
+        </div>}
+    </section>
+
+  return <RestrictedMarkdown.Provider value={true}><div className="swarm-managed" data-embedded={embedded}>
+    {!embedded && <header className="tt-pagehead"><div className="swarm-page-identity">
+      {!phone && <BackButton onClick={onBack} />}<SwarmMark name={data.name} logo={data.logo} /><h2>{data.name}</h2>
+    </div></header>}
     {error && <div className="swarm-stream-error" role="status">{t('swarm.managed.reconnecting')}</div>}
     {roster?.unavailable && <div className="tt-data-error" role="status">{t('swarm.member.registryUnavailable')} <button type="button" className="tt-act" onClick={() => void refresh()}>{t('agent.retry')}</button></div>}
-    {data.archived && <p className="swarm-note">{t('swarm.managed.archived')}</p>}
-
-    {(!memoryOpen || phone) && <>
-      <div ref={workspaceHost} className="swarm-conversation-workspace" data-scene={!phone && workspaceVisible} style={workspaceSize.width ? { '--swarm-workspace-width': `${workspaceSize.width}px` } as CSSProperties : undefined}>
-        {!phone && directory}
-        <section className="swarm-conversation-pane" data-recipient={recipient} aria-label={t('swarm.conversation.chat')}>
-          <header className="swarm-conversation-head">
-            {phone && <button type="button" className="tt-act" aria-label={t('swarm.conversation.list')} onClick={() => setTeamOpen(true)}><UserIcon />{t('swarm.conversation.chat')}</button>}
-            <div><strong>{recipient === 'main' ? t('swarm.conversation.main') : recipient === 'group' ? t('swarm.managed.tab.chat') : currentMember?.name || t('swarm.member.recipientUnavailable')}</strong>{phone && <small>{recipient === 'main' ? t('swarm.conversation.mainRole') : currentMember ? <State state={currentMember.state} /> : null}</small>}</div>
-            {embedded && !phone && workControl}
-            {(phone || !workspaceVisible) && <button type="button" className="tt-act" aria-label={t('swarm.workspace.open')} aria-expanded={studioOpen} onClick={() => showWorkspace(!studioOpen)}><PanelRightIcon />{t('swarm.workspace.open')}</button>}{embedded && !workspaceVisible && controls}
-            {currentMember && !phone && <div className="swarm-detail-actions"><State state={currentMember.state} />{currentMember.registered && <button type="button" className="tt-act" onClick={() => inspectMember(currentMember.id)}>{t('swarm.member.details')}</button>}</div>}
-          </header>
-          {retryAt && (recipient === 'main' || recipient === 'group') && <div className="swarm-work-status" role="status">{t('swarm.chat.mainModelWait', { time: new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit', second: '2-digit' }).format(retryAt) })}</div>}
-          {memberView && !phone ? memberView : recipient === 'main' ? data.mainConversationId ? renderMain ? renderMain(data.mainConversationId) : <SwarmMainChat key={nodeApi('/agent/conversations/' + data.mainConversationId)} conversationId={data.mainConversationId} projectId={data.target?.projectId} identityKind={identityKind} onSent={refresh} /> : <p role="alert" className="swarm-note">{t('swarm.relations.mainUnavailable')}</p> : currentMember?.registered && (currentMember.registered.instance || currentMember.executor !== 'native') ? <SwarmMemberChat key={nodeApi('/agent/swarms/' + data.id) + ':' + currentMember.id} data={data} member={currentMember} onMain={() => openChat('main')} onSession={openTerm} onChanged={refresh} /> : <SwarmChat members={members} currentMembers={currentMembers} key={nodeApi('/agent/swarms/' + data.id) + ':' + recipient} data={data} recipient={recipient} selected={selected} onSelect={openChat} onWork={openWork} onSession={openTerm} onSent={refresh} />}
-        </section>
-        {!phone && workspaceVisible && <SwarmWorkspaceDivider key={panelKey} width={workspaceSize.width || 0} min={workspaceSize.min} max={workspaceSize.max} onResize={workspaceSize.resize} />}
-        {!phone && workspaceVisible && <aside className="swarm-collaboration-pane" aria-label={t('swarm.workspace.open')}>{workspace}</aside>}
-      </div>
-    </>}
-
-    {memoryOpen && (phone ? <MobileSubPage title={t('swarm.managed.memory')} onBack={() => setMemoryOpen(false)}><TeamMemory data={data} onReload={refresh} onSaved={async () => { await refresh(); setMemoryOpen(false) }} /></MobileSubPage> : <><div className="swarm-panel-head"><strong>{t('swarm.managed.memory')}</strong><button type="button" className="tt-act" aria-label={t('common.close')} onClick={() => setMemoryOpen(false)}><CloseIcon /></button></div><TeamMemory data={data} onReload={refresh} onSaved={async () => { await refresh(); setMemoryOpen(false) }} /></>)}
+    <div ref={workspaceHost} className="swarm-conversation-workspace" data-scene={!phone && workspaceVisible} style={{ '--swarm-workspace-fraction': workspaceSize.fraction } as CSSProperties}>
+      {!phone && <aside className="swarm-directory-pane"><header className="swarm-workspace-head"><div className="swarm-head-title"><strong>{t('swarm.conversation.chat')}</strong></div><div className="swarm-head-actions">{teamButtons}</div></header>{directory}</aside>}
+      <section className="swarm-conversation-pane" data-recipient={recipient} aria-label={t('swarm.conversation.chat')}>
+        <header className="swarm-workspace-head swarm-conversation-head">
+          <div className="swarm-head-title"><strong>{recipient === 'main' ? t('swarm.conversation.main') : recipient === 'group' ? t('swarm.managed.tab.chat') : currentMember?.name || t('swarm.member.recipientUnavailable')}</strong></div>
+          <div className="swarm-head-actions">
+            {phone && <button type="button" className="tt-act swarm-icon-action" aria-label={t('swarm.conversation.list')} onClick={() => setTeamOpen(true)}><UserIcon /></button>}
+            {(phone || collapsed) && workspaceButton}{phone && teamButtons}
+            {recipient !== 'group' && (phone ? <details className="swarm-controls"><summary className="swarm-icon-action" aria-label={t('common.more')}><MoreIcon /></summary><div className="swarm-control-menu" ref={setChatActions} /></details> : <div className="swarm-inline-chat-actions" ref={setChatActions} />)}
+          </div>
+        </header>
+        {data.archived && <p className="swarm-note" role="status">{t('swarm.managed.archived')}</p>}
+        {data.workPause && recipient !== 'group' && <p className="swarm-work-status" role="status">{dispatchStatus}</p>}
+        {retryAt && (recipient === 'main' || recipient === 'group') && <div className="swarm-work-status" role="status">{t('swarm.chat.mainModelWait', { time: new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit', second: '2-digit' }).format(retryAt) })}</div>}
+        {recipient === 'main' ? data.mainConversationId ? renderMain ? renderMain(data.mainConversationId, chatActions, Boolean(data.workPause)) :
+          <SwarmMainChat key={nodeApi('/agent/conversations/' + data.mainConversationId)} conversationId={data.mainConversationId} projectId={data.target?.projectId} identityKind={identityKind} workPaused={Boolean(data.workPause)} onSent={refresh} /> :
+          <p role="alert" className="swarm-note">{t('swarm.relations.mainUnavailable')}</p> :
+          currentMember?.registered ? <SwarmMemberChat key={panelKey + ':' + currentMember.id} data={data} member={currentMember} onMain={() => openChat('main')} onGroup={() => openChat('group')} onSession={openTerm} onChanged={refresh} actionsContainer={chatActions} /> :
+          <SwarmChat members={members} currentMembers={currentMembers} key={panelKey + ':' + recipient} data={data} recipient={recipient} legacySharedDelivery={!embedded} selected={selected} onSelect={openChat} onWork={openWork} onSession={openTerm} onSent={refresh} />}
+      </section>
+      {!phone && workspaceVisible && <SwarmWorkspaceDivider key={panelKey} width={workspaceSize.width || 0} min={workspaceSize.min} max={workspaceSize.max} onResize={workspaceSize.resize} />}
+      {!phone && workspaceVisible && <aside className="swarm-collaboration-pane" aria-label={t('swarm.workspace.open')}>{panel ? management : workspace}</aside>}
+    </div>
+    {phone && workspaceVisible && <MobileSubPage keepBottomNav onBack={() => showWorkspace(false)}>{workspace}</MobileSubPage>}
+    {phone && teamOpen && !panel && <MobileSubPage onBack={() => setTeamOpen(false)}>
+      <header className="swarm-workspace-head"><BackButton onClick={() => setTeamOpen(false)} /><div className="swarm-head-title"><strong>{t('swarm.conversation.list')}</strong></div><div className="swarm-head-actions">{teamButtons}</div></header>
+      {directory}
+    </MobileSubPage>}
+    {phone && panel && (panel === 'member' ? management : <MobileSubPage onBack={closePanel}>{management}</MobileSubPage>)}
+    {phone && work && !panel && !teamOpen && <MobileSubPage title={work.title} search={false} onBack={taskViewBack}>{view}</MobileSubPage>}
     {phone && pulseOpen && <MobileSubPage title={t('swarm.pulse.title')} search={false} keepBottomNav onBack={() => setPulseOpen(false)}>{pulsePanel}</MobileSubPage>}
-    {phone && workspaceVisible && !memoryOpen && <MobileSubPage title={t('swarm.workspace.open')} onBack={() => showWorkspace(false)}>{workspace}</MobileSubPage>}
-    {phone && teamOpen && <MobileSubPage title={t('swarm.conversation.list')} onBack={() => setTeamOpen(false)}>{directory}</MobileSubPage>}
-    {phone && inspectedMember && <MobileSubPage title={inspectedMember.name} onBack={() => setMemberDetail(null)}>{memberView}</MobileSubPage>}
-    {phone && work && <MobileSubPage title={work.title} onBack={() => setDetail(null)}>{view}</MobileSubPage>}
   </div></RestrictedMarkdown.Provider>
 }
 
@@ -219,7 +340,7 @@ function redactInternalIds(text: string, token: string) {
     .replace(new RegExp(escaped + '\\s*[0-9a-f]{6,8}\\b', 'gi'), token)
 }
 
-function SwarmChat({ data, members, currentMembers, recipient, selected, onSelect, onWork, onSession, onSent }: { data: SwarmSnapshot; members: SwarmTeamMember[]; currentMembers: SwarmTeamMember[]; recipient: string; selected: string; onSelect: (id: string) => void; onWork: (item: SwarmWork) => void; onSession: (id: string) => void; onSent: () => Promise<void> }) {
+function SwarmChat({ data, members, currentMembers, recipient, selected, legacySharedDelivery, onSelect, onWork, onSession, onSent }: { data: SwarmSnapshot; members: SwarmTeamMember[]; currentMembers: SwarmTeamMember[]; recipient: string; selected: string; legacySharedDelivery: boolean; onSelect: (id: string) => void; onWork: (item: SwarmWork) => void; onSession: (id: string) => void; onSent: () => Promise<void> }) {
   const { t, locale } = useI18n(), { phone } = useLayout(), { message } = App.useApp()
   const sessions = useSessionOverview(!data.archived)
   const latestSessions = useRef(sessions); latestSessions.current = sessions
@@ -235,16 +356,16 @@ function SwarmChat({ data, members, currentMembers, recipient, selected, onSelec
   const editDraft = (text: string) => setThreadState(current => ({ ...current, draft: text }))
   const scope = recipient
   const [opening, setOpening] = useState(false), [sending, setSending] = useState(false)
+  const sendingRef = useRef(false)
   const alive = useRef(true), openingRef = useRef(false), latestScope = useRef(scope); latestScope.current = scope
   useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
   useEffect(() => { writePersisted(storageKey, JSON.stringify({ draft, scope, pending: pendingRef.current })) }, [draft, scope, sending, storageKey])
   const chooseRecipient = (id: string) => onSelect(swarmMember(members, id)?.id || id)
 
-  const [olderPosts, setOlderPosts] = useState<SwarmPost[]>([])
+  const [olderPosts, setOlderPosts] = useViewState<SwarmPost[]>('earlier', [], { scope: threadScope, policy: 'cache' })
   const [hasEarlier, setHasEarlier] = useState(data.posts.length >= 100)
   const [earlierBusy, setEarlierBusy] = useState(false), [earlierFailed, setEarlierFailed] = useState(false)
   const previousPosts = useRef(data.posts), earlierExhausted = useRef(false)
-  useEffect(() => { setOlderPosts([]); setHasEarlier(data.posts.length >= 100); setEarlierFailed(false); previousPosts.current = []; earlierExhausted.current = false }, [data.id])
   // A live snapshot only carries the latest 100 posts. Keep the posts that slide out so paging has no gap.
   useEffect(() => {
     if (!earlierExhausted.current && data.posts.length >= 100) setHasEarlier(true)
@@ -259,7 +380,7 @@ function SwarmChat({ data, members, currentMembers, recipient, selected, onSelec
   }, [data.posts])
   const allPosts = useMemo(() => {
     const merged = new Map<number, SwarmPost>()
-    for (const post of [...olderPosts, ...data.posts]) merged.set(post.id, post)
+    for (const post of [...olderPosts, ...data.posts]) if (post.audience !== 'member') merged.set(post.id, post)
     return [...merged.values()].sort((a, b) => a.id - b.id)
   }, [olderPosts, data.posts])
   const latestTime = useMemo(() => allPosts.reduce((max, post) => Math.max(max, post.createdMs), 0), [allPosts])
@@ -300,13 +421,22 @@ function SwarmChat({ data, members, currentMembers, recipient, selected, onSelec
   const latestWork = useRef(currentWork); latestWork.current = currentWork
   const thread = currentMember?.id || scope
   const visibleMessages = messages.filter(item => thread === 'group' ? !item.mainOnly : thread === 'main' ? !item.taskId : Boolean(currentWork && item.taskId === currentWork.task_id))
-  const chatLog = useRef<HTMLDivElement>(null), chatSection = useRef<HTMLElement>(null), followLatest = useRef(true), lastThread = useRef(thread), pendingScroll = useRef<number | null>(null)
+  const savedPosition = useMemo(() => threadScope.get<{ top: number; follow: boolean }>('scroll'), [threadScope])
+  const chatLog = useRef<HTMLDivElement>(null), chatSection = useRef<HTMLElement>(null)
+  const followLatest = useRef(savedPosition?.follow ?? true), restoredPosition = useRef(false), pendingScroll = useRef<number | null>(null)
   const lastMessage = visibleMessages[visibleMessages.length - 1]
   const latestMessage = lastMessage ? lastMessage.id + ':' + (lastMessage.mainTurn?.state || '') : ''
   useLayoutEffect(() => {
-    if (lastThread.current !== thread) { lastThread.current = thread; followLatest.current = true }
-    if (followLatest.current && chatLog.current) chatLog.current.scrollTop = chatLog.current.scrollHeight
-  }, [thread, latestMessage])
+    const pane = chatLog.current
+    if (!pane) return
+    if (!restoredPosition.current && savedPosition && !savedPosition.follow) pane.scrollTop = savedPosition.top
+    else if (followLatest.current) pane.scrollTop = pane.scrollHeight
+    restoredPosition.current = true
+  }, [latestMessage, savedPosition])
+  useLayoutEffect(() => {
+    const pane = chatLog.current
+    return () => { if (pane) threadScope.set('scroll', { top: pane.scrollTop, follow: followLatest.current }, 'view') }
+  }, [threadScope])
   useLayoutEffect(() => {
     if (pendingScroll.current == null || !chatLog.current) return
     chatLog.current.scrollTop = chatLog.current.scrollHeight - pendingScroll.current
@@ -373,8 +503,9 @@ function SwarmChat({ data, members, currentMembers, recipient, selected, onSelec
     } catch { if (alive.current && latestScope.current === requestedScope) fallback() }
     finally { openingRef.current = false; if (alive.current) setOpening(false) }
   }
+  const legacyDirect = !legacySharedDelivery && scope !== 'group' && scope !== 'main'
   const send = async () => {
-    if (!draft.trim() || sending) return
+    if (!draft.trim() || sendingRef.current || legacyDirect || data.archived) return
     const mention = /^\s*@([^\s]+)(?:\s+|$)/.exec(draft)?.[1]
     const target = thread === 'group' ? 'main' : thread
     const addressedMain = ['leader', 'main'].includes(mention?.toLowerCase() || '')
@@ -392,10 +523,31 @@ function SwarmChat({ data, members, currentMembers, recipient, selected, onSelec
     if (sendKey.payload === payload && sendKey.body) body = sendKey.body
     else sendKey = { ...sendKey, body }
     sendKey = { ...sendKey, payload }
-    setPending(sendKey); setSending(true)
+    const submitted = draft
+    pendingRef.current = sendKey
+    setPending(sendKey); sendingRef.current = true; setSending(true)
     const requestedNode = nodeApi('/agent/swarms/' + data.id)
-    try { await api('POST', `/agent/swarms/${data.id}/messages`, { ...body, commandKey: sendKey.key }); if (!alive.current || nodeApi('/agent/swarms/' + data.id) !== requestedNode) return; editDraft(''); setPending(emptySendKey()); await onSent() }
-    catch { if (alive.current && nodeApi('/agent/swarms/' + data.id) === requestedNode) message.error(t('swarm.managed.sendFailed')) } finally { if (alive.current && nodeApi('/agent/swarms/' + data.id) === requestedNode) setSending(false) }
+    try {
+      await api('POST', `/agent/swarms/${encodeURIComponent(data.id)}/messages`, { ...body, commandKey: sendKey.key })
+      if (nodeApi('/agent/swarms/' + data.id) !== requestedNode) return
+      const next = emptySendKey()
+      setThreadState(current => {
+        if (current.pending.key !== sendKey.key) return current
+        const draft = current.draft === submitted ? '' : current.draft
+        writePersisted(storageKey, JSON.stringify({ draft, scope, pending: next }))
+        return { draft, pending: next }
+      })
+      if (alive.current) { followLatest.current = true; await onSent() }
+    } catch (cause) {
+      if (alive.current && nodeApi('/agent/swarms/' + data.id) === requestedNode) {
+        const error = cause as { status?: number; apiError?: { code?: string } }
+        if (error.status === 409) setPending(emptySendKey())
+        message.error(t(error.apiError?.code === 'SWARM_MEMBER_INTAKE_PAUSED' ? 'swarm.workspace.intakePaused' : 'swarm.managed.sendFailed'))
+      }
+    } finally {
+      sendingRef.current = false
+      if (alive.current && nodeApi('/agent/swarms/' + data.id) === requestedNode) setSending(false)
+    }
   }
   return <section className="swarm-chat" ref={chatSection} aria-label={t('swarm.managed.tab.chat')}>
     {(unavailableRecipient || unavailableSession || currentMember) && <div className="swarm-chat-context">{(unavailableRecipient || unavailableSession || currentMember && !currentWork) && <span>{t(unavailableRecipient ? 'swarm.member.recipientUnavailable' : unavailableSession ? 'swarm.member.sessionUnavailable' : 'swarm.member.unassigned')}</span>}{(unavailableRecipient || unavailableSession || currentMember && !currentWork) && <button type="button" className="tt-act" onClick={() => chooseRecipient('main')}>{t('swarm.relations.adjustMain')}</button>}{currentWork && <div className="swarm-detail-actions"><button type="button" className="tt-act" onClick={() => openAgentPage('tasks', currentWork.task_id!)}>{t('swarm.relations.openWork')}</button><button type="button" className="tt-act" disabled={opening || unavailableSession} onClick={() => void enterConversation()}>{t('swarm.managed.openSession')}</button></div>}</div>}
@@ -419,8 +571,8 @@ function SwarmChat({ data, members, currentMembers, recipient, selected, onSelec
         {scope === 'group' && item.work && <div className="swarm-chat-task-actions"><button type="button" className="tt-act" onClick={() => onWork(item.work!)}>{t('swarm.managed.openTask')}</button>{currentMembers.some(member => member.work?.id === item.work?.id) && <button type="button" className="tt-act" onClick={() => chooseRecipient(item.work!.id)}>{t('swarm.managed.replyMember')}</button>}</div>}
       </article>
     })}
-  </div><ConversationComposer className="swarm-chat-composer" value={draft} onChange={editDraft} label={t('swarm.managed.messages')} placeholder={scope === 'group' ? t('swarm.conversation.groupPlaceholder') : t('chat.sendTo', { name: currentMember?.name || '' })} disabled={data.archived} maxLength={8000}
-    send={{ label: t('common.send'), pending: sending, disabled: unavailableRecipient || unavailableSession || Boolean(currentMember && !currentWork), onClick: () => void send() }}
+  </div>{legacyDirect && <p role="status" className="swarm-work-status">{t('swarm.workspace.privateUnavailable')}</p>}<ConversationComposer className="swarm-chat-composer" value={draft} onChange={editDraft} label={t('swarm.managed.messages')} placeholder={scope === 'group' ? t('swarm.conversation.groupPlaceholder') : t('chat.sendTo', { name: currentMember?.name || '' })} disabled={data.archived} maxLength={8000}
+    send={{ label: t('common.send'), pending: sending, disabled: legacyDirect || unavailableRecipient || unavailableSession || Boolean(currentMember && !currentWork), onClick: () => void send() }}
     suggestions={scope === 'group' && /^\s*@[^\s]*$/.test(draft) && <div className="swarm-detail-actions">{[{ name: 'leader', id: 'main' }, ...currentMembers.map(member => ({ name: member.name, id: member.id }))].filter(member => member.name.toLowerCase().startsWith(draft.trim().slice(1).toLowerCase())).map(member => <button type="button" key={member.id} className="tt-act" onClick={() => { editDraft('@' + member.name + ' '); chatSection.current?.querySelector<HTMLTextAreaElement>('textarea')?.focus() }}>{'@' + member.name}</button>)}</div>} />
   </section>
 }

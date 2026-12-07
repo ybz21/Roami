@@ -361,6 +361,275 @@ async def test_group_posts_page_backwards_without_changing_snapshot_shape(collab
     assert all("kind" in post and "deliveryState" in post for post in older["posts"])
 
 
+async def test_member_intake_holds_undispatched_plan_until_both_pauses_clear(collaboration):
+    swarms, created = collaboration
+    sid = created["id"]
+    await plan(swarms, created, [item("held", executor="native"), item("peer", executor="native")])
+    registered = await swarms.register_members(
+        "alice",
+        sid,
+        {
+            "commandKey": "add-role",
+            "expectedRevision": 2,
+            "members": [{"name": "future", "executor": "native", "duty": "Take a new assignment"}],
+        },
+    )
+    future = registered["members"][0]["id"]
+    held, peer, _ = (await swarms.snapshot("alice", sid))["members"]
+    pause = {
+        "action": "pause_intake",
+        "memberIds": [held["id"], future],
+        "expectedRevision": registered["revision"],
+        "commandKey": "pause-selected",
+    }
+    with pytest.raises(DomainError, match="SWARM_MEMBER_NOT_FOUND"):
+        await swarms.change_members("alice", sid, {**pause, "memberIds": [peer["id"], "unknown"]})
+    with pytest.raises(DomainError, match="SWARM_PLAN_CHANGED"):
+        await swarms.change_members("alice", sid, {**pause, "expectedRevision": 2})
+    paused = await swarms.change_members("alice", sid, pause)
+    assert all(member["intakePaused"] for member in paused["members"])
+    assert await swarms.change_members("alice", sid, pause) == paused
+    with pytest.raises(DomainError, match="SWARM_MEMBER_INTAKE_PAUSED"):
+        await swarms.plan(
+            "alice",
+            sid,
+            {
+                "commandKey": "paused-plan",
+                "expectedRevision": paused["revision"],
+                "items": [item("future", executor="native", memberId=future)],
+            },
+        )
+    await advance(swarms, created)
+    view = await swarms.snapshot("alice", sid)
+    assert view["paused"] is False
+    current = {member["id"]: member for member in view["members"]}
+    assert current[held["id"]]["taskId"] is None and current[held["id"]]["state"] == "queued"
+    assert current[peer["id"]]["taskId"]
+    frozen = await swarms.control(
+        "alice",
+        sid,
+        {
+            "commandKey": "pause-team",
+            "expectedRevision": view["revision"],
+            "action": "pause",
+        },
+    )
+    resumed = await swarms.change_members(
+        "alice",
+        sid,
+        {
+            **pause,
+            "commandKey": "resume-held",
+            "expectedRevision": frozen["revision"],
+            "action": "resume_intake",
+            "memberIds": [held["id"]],
+        },
+    )
+    assert resumed["members"][0]["intakePaused"] is False
+    await advance(swarms, created)
+    view = await swarms.snapshot("alice", sid)
+    assert view["paused"] is True
+    assert (
+        next(member for member in view["members"] if member["id"] == held["id"])["taskId"] is None
+    )
+    await swarms.control(
+        "alice",
+        sid,
+        {
+            "commandKey": "resume-team",
+            "expectedRevision": view["revision"],
+            "action": "resume",
+        },
+    )
+    await advance(swarms, created)
+    current = {member["id"]: member for member in (await swarms.snapshot("alice", sid))["members"]}
+    assert current[held["id"]]["taskId"]
+    assert current[peer["id"]]["taskId"]
+    assert current[future]["intakePaused"] is True
+
+
+async def test_member_messages_are_scoped_before_group_projection(collaboration, store):
+    from roami_agent.server.swarm_stream import frames, snapshot_delta
+
+    swarms, created = collaboration
+    sid = created["id"]
+    await plan(
+        swarms,
+        created,
+        [
+            item(
+                "one",
+                executor="native",
+                deliverables=[{"kind": "artifact", "description": "Work evidence"}],
+            ),
+            item("two"),
+        ],
+    )
+    await advance(swarms, created)
+    initial = await swarms.snapshot("alice", sid)
+    one, two = initial["members"]
+    request = {
+        "commandKey": "member-direct",
+        "audience": "member",
+        "recipientMemberId": one["id"],
+        "workId": one["workId"],
+        "taskRevision": one["taskRevision"],
+        "kind": "question",
+        "text": "Private instruction for this member",
+    }
+    with pytest.raises(DomainError, match="SWARM_MESSAGE_SCOPE_CONFLICT"):
+        await swarms.send("alice", sid, {**request, "recipientMemberId": two["id"]})
+    with pytest.raises(DomainError, match="TASK_REVISION_CHANGED"):
+        await swarms.send("alice", sid, {**request, "taskRevision": 99})
+    accepted = await swarms.send("alice", sid, request)
+    assert await swarms.send("alice", sid, request) == accepted
+    with pytest.raises(DomainError, match="REQUEST_KEY_CONFLICT"):
+        await swarms.send(
+            "alice", sid, {**request, "recipientMemberId": two["id"], "workId": two["workId"]}
+        )
+    with pytest.raises(DomainError, match="REQUEST_KEY_CONFLICT"):
+        await swarms.send("alice", sid, {k: v for k, v in request.items() if k != "audience"})
+    private = await swarms.member_messages("alice", sid, one["id"])
+    assert private["items"] == [
+        {
+            "id": private["items"][0]["id"],
+            "text": request["text"],
+            "createdMs": private["items"][0]["createdMs"],
+            "taskId": one["taskId"],
+            "workId": one["workId"],
+            "taskRevision": one["taskRevision"],
+            "recipientMemberId": one["id"],
+            "audience": "member",
+        }
+    ]
+    assert private["nextBefore"] is None
+    assert not (await swarms.member_messages("alice", sid, two["id"]))["items"]
+    with pytest.raises(DomainError, match="SWARM_NOT_FOUND"):
+        await swarms.member_messages("bob", sid, one["id"])
+    assert (await swarms.inbox("alice", sid, {}))["items"] == []
+    assert (await swarms.inbox("alice", sid, {"memberId": one["id"]}))["items"] == []
+    assert not await store.call(
+        lambda db: row(db, "SELECT id FROM jobs WHERE kind='swarm.inbox.wakeup'")
+    )
+    with pytest.raises(DomainError, match="SWARM_MESSAGE_SCOPE_CONFLICT"):
+        await swarms.post(
+            "alice",
+            sid,
+            {
+                "commandKey": "reply-private",
+                "text": "Reply",
+                "kind": "reply",
+                "replyTo": private["items"][0]["id"],
+            },
+        )
+
+    legacy = {
+        "commandKey": "legacy-directed",
+        "workId": two["workId"],
+        "taskRevision": two["taskRevision"],
+        "text": "Legacy directed post",
+    }
+    await swarms.send("alice", sid, legacy)
+    updated = await swarms.snapshot("alice", sid)
+    assert updated["posts"][-1]["text"] == legacy["text"]
+    assert (await swarms.posts("alice", sid, limit=1))["posts"] == updated["posts"][-1:]
+    for payload, base in ((updated, None), (snapshot_delta(initial, updated), initial["sequence"])):
+        stream = "".join(frames(updated["sequence"], payload, base))
+        assert legacy["text"] in stream and request["text"] not in stream
+    main = await swarms.conversations.messages("alice", created["mainConversationId"])
+    assert request["text"] not in json.dumps(main)
+    dispatcher = TaskDispatcher(store, swarms.tasks, None, None, None, asyncio.Event(), {})
+    await dispatcher.cancel()
+    verification_job = await store.call(
+        lambda db: row(
+            db, "SELECT * FROM jobs WHERE kind='task.verify' AND aggregate_id=?", (one["taskId"],)
+        )
+    )
+    await dispatcher.verify(verification_job)
+    await swarms.tasks.revisions.advance()
+    assert (await swarms.tasks.revisions.get("alice", one["taskId"], accepted["operationId"]))[
+        "state"
+    ] == "applied"
+    model_tasks = await swarms.tasks.list("alice", created["mainConversationId"], for_model=True)
+    assert request["text"] not in json.dumps(model_tasks)
+    owner_history = await swarms.member("alice", sid, one["id"])
+    public_history = await swarms.member("alice", sid, one["id"], include_private_requests=False)
+    assert owner_history["rounds"]["items"][0]["request_text"] == request["text"]
+    assert request["text"] not in json.dumps(public_history)
+    applied = await swarms.tasks.revisions.get("alice", one["taskId"], accepted["operationId"])
+    run_id = owner_history["rounds"]["items"][0]["attempts"][0]["runId"]
+    report = {
+        "state": "succeeded",
+        "summary": "Derived private finding",
+        "outcomeKnown": True,
+        "inputStopped": True,
+    }
+    await swarms.tasks.report("alice", one["taskId"], run_id, applied["revision"], report)
+    shared = await swarms.snapshot("alice", sid)
+    assert shared["work"][0]["attempt"]["summary"] is None
+    patch = snapshot_delta(updated, shared)
+    assert report["summary"] not in "".join(frames(shared["sequence"], patch, updated["sequence"]))
+    job = await store.call(
+        lambda db: row(
+            db,
+            "SELECT * FROM jobs WHERE kind='task.verify' AND json_extract(payload_json,'$.runId')=?",
+            (run_id,),
+        )
+    )
+    artifacts = ArtifactStore(store)
+    try:
+        artifact = await artifacts.put(
+            "alice",
+            b"member result",
+            task_id=one["taskId"],
+            mime_type="text/plain",
+            metadata={"runId": run_id},
+        )
+        await dispatcher.verify(job)
+        await dispatcher.confirm(
+            "alice", one["taskId"], True, revision=applied["revision"], run_id=run_id
+        )
+    finally:
+        await artifacts.close()
+    events = await swarms.conversations.events("alice", created["mainConversationId"])
+    terminal = next(
+        event["payload"]
+        for event in events
+        if event["kind"] in {"task.succeeded", "task.waiting_user"}
+        and event["payload"].get("runId") == run_id
+    )
+    assert terminal["result"] == {"outcomeKnown": True, "inputStopped": True}
+    assert not await store.call(
+        lambda db: row(
+            db,
+            "SELECT id FROM jobs WHERE kind='turn.run' AND json_extract(payload_json,'$.completion.runId')=?",
+            (run_id,),
+        )
+    )
+    detail = await swarms.tasks.get("alice", one["taskId"])
+    assert detail["attempts"][0]["result"]["summary"] == report["summary"]
+    model_tasks = await swarms.tasks.list("alice", created["mainConversationId"], for_model=True)
+    assert report["summary"] not in json.dumps(model_tasks)
+    historical = (await swarms.member("alice", sid, one["id"]))["rounds"]["items"][0]
+    assert historical["verification"]["state"] == "accepted"
+    assert historical["artifacts"][0]["id"] == artifact["id"]
+    submitted = await swarms.snapshot("alice", sid)
+    assert submitted["work"][0]["evidence"] == {"artifacts": [], "verification": None}
+    await swarms.control(
+        "alice",
+        sid,
+        {
+            "commandKey": "archive-team",
+            "expectedRevision": updated["revision"],
+            "action": "archive",
+        },
+    )
+    assert await swarms.member_messages("alice", sid, one["id"]) == private
+    assert await swarms.send("alice", sid, request) == accepted
+    with pytest.raises(DomainError, match="SWARM_ARCHIVED"):
+        await swarms.send("alice", sid, {**request, "commandKey": "after-archive"})
+
+
 async def test_group_post_exposes_only_its_bound_main_turn(collaboration, store):
     swarms, created = collaboration
     sent = await swarms.send(
@@ -1041,6 +1310,29 @@ async def test_external_action_needs_receipt_target_and_acceptance(collaboration
     assert (
         proof["externalAction"] == "confirmed" and proof["receipt"]["artifactId"] == receipt["id"]
     )
+    historical = (await swarms.member("alice", created["id"], work["memberId"]))["rounds"]["items"][
+        0
+    ]
+    assert historical["verification"] == {**proof, "receiptAvailability": "verified"}
+    assert historical["artifacts"][0]["id"] == proof["receipt"]["artifactId"]
+    assert historical["executionReceipt"]["runId"] == work["attempt"]["runId"]
+    assert historical["executionReceipt"]["taskRevision"] == historical["revision"]
+    artifacts = ArtifactStore(store)
+    try:
+        _, path = await artifacts.verified_path("alice", receipt["id"])
+        path.chmod(0o600)
+        path.write_bytes(b"x" * receipt["sizeBytes"])
+        missing = (await swarms.member("alice", created["id"], work["memberId"]))["rounds"][
+            "items"
+        ][0]
+        assert missing["verification"]["state"] == "accepted"
+        assert missing["verification"]["receiptAvailability"] == "unavailable"
+        assert missing["verification"]["externalAction"] == "unavailable"
+        assert "receipt" not in missing["verification"]
+        assert not missing["artifacts"]
+        assert missing["executionReceipt"] == historical["executionReceipt"]
+    finally:
+        await artifacts.close()
 
 
 async def test_readonly_research_without_deliverables_remains_valid(collaboration, store):

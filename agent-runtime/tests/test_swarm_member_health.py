@@ -229,8 +229,13 @@ async def test_suggested_member_can_be_explicitly_retired_and_restored(work_goal
             "UPDATE swarm_member_health SET rollover_generations=2 WHERE member_id=?", (member_id,)
         ),
     )
+    paused = await runtime.swarms.change_members(
+        OWNER, goal.sid, {**request, "action": "pause_intake", "commandKey": "pause-intake"}
+    )
     before = await runtime.swarms.member(OWNER, goal.sid, member_id)
-    retired = await runtime.swarms.change_members(OWNER, goal.sid, request)
+    retired = await runtime.swarms.change_members(
+        OWNER, goal.sid, {**request, "expectedRevision": paused["revision"]}
+    )
     assert retired["members"][0]["retiredAtMs"]
     snapshot = await runtime.swarms.snapshot(OWNER, goal.sid, include_memory=False)
     assert not snapshot["members"]
@@ -249,22 +254,31 @@ async def test_suggested_member_can_be_explicitly_retired_and_restored(work_goal
     assert after["rounds"] == before["rounds"]
     assert after["member"]["instance"] == before["member"]["instance"]
     assert after["member"]["memoryPath"] == before["member"]["memoryPath"]
+    assert before["member"]["intakePaused"] is True and after["member"]["intakePaused"] is True
     health = await member_health(goal, member_id)
     assert health["consecutive_failures"] == 0 and health["suggested_event_id"] is None
     assert health["rollover_generations"] == 2
 
 
-async def test_v43_upgrade_backfills_health_rows_for_existing_members(tmp_path, monkeypatch):
+@pytest.mark.parametrize("version", [43, 48])
+async def test_upgrade_preserves_health_and_shared_posts(tmp_path, monkeypatch, version):
     path = tmp_path / "database/agents/runtime.db"
     with monkeypatch.context() as old:
-        old.setattr(migrations, "SCHEMA_VERSION", 43)
-        old.setattr(database, "SCHEMA_VERSION", 43)
+        old.setattr(migrations, "SCHEMA_VERSION", version)
+        old.setattr(database, "SCHEMA_VERSION", version)
         previous = Database(path, tmp_path, managed=False)
         await previous.open()
         runtime = Runtime(previous, ConversationModel())
         try:
             goal = await create_goal(runtime)
             member = await previous.call(lambda db: row(db, "SELECT * FROM swarm_members"))
+            await previous.call(
+                lambda db: db.execute(
+                    "INSERT INTO swarm_posts(swarm_id,author,text,created_ms) VALUES(?,'human','Original group post',1)",
+                    (goal.sid,),
+                ),
+                write=True,
+            )
         finally:
             await runtime.close()
             await previous.close()
@@ -272,8 +286,27 @@ async def test_v43_upgrade_backfills_health_rows_for_existing_members(tmp_path, 
     await upgraded.open()
     try:
         assert await upgraded.call(
-            lambda db: row(db, "SELECT max(version) AS v FROM schema_meta")
-        ) == {"v": migrations.SCHEMA_VERSION}
+            lambda db: [
+                entry[0] for entry in db.execute("SELECT version FROM schema_meta ORDER BY version")
+            ]
+        ) == list(range(1, 51))
+        assert await upgraded.call(
+            lambda db: row(
+                db, "SELECT intake_paused FROM swarm_members WHERE id=?", (member["id"],)
+            )
+        ) == {"intake_paused": 0}
+        assert await upgraded.call(
+            lambda db: row(
+                db,
+                "SELECT text,private_member_id,private_work_id,private_task_revision FROM swarm_posts WHERE swarm_id=?",
+                (goal.sid,),
+            )
+        ) == {
+            "text": "Original group post",
+            "private_member_id": None,
+            "private_work_id": None,
+            "private_task_revision": None,
+        }
         health = await upgraded.call(lambda db: row(db, "SELECT * FROM swarm_member_health"))
         assert (
             health["member_id"] == member["id"]

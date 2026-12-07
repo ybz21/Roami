@@ -10,15 +10,19 @@ import { toAgentStatus } from './status'
 import { deriveFromMessages } from './status-derive'
 import { useSessionLabel } from '../sessions/session-label'
 import { useI18n } from '../../i18n'
+import { groupClaudeLocalRecords, isClaudeLocalRecord } from './claude-local-records'
 import type { NativeMainTurn } from './types'
 
 // memo：父层（TerminalPane）任何 setState 都会重渲，N 个常驻对话不该跟着一起重算
-export default memo(function ClaudeChat({ name, sessionIdentity, file, onOpenFile, onOpenGit, active, mainTurn, onSend, onCommand }: { name: string; sessionIdentity?: string; file?: string; onOpenFile?: (path: string, line?: number) => void; onOpenGit?: () => void; active?: boolean; mainTurn?: NativeMainTurn | null; onSend?: (text: string) => Promise<void>; onCommand?: (text: string) => Promise<void> }) {
+export default memo(function ClaudeChat({ name, sessionIdentity, file, onOpenFile, onOpenGit, active, mainTurn, onSend, onCommand, blockedReason }: { name: string; sessionIdentity?: string; file?: string; onOpenFile?: (path: string, line?: number) => void; onOpenGit?: () => void; active?: boolean; mainTurn?: NativeMainTurn | null; blockedReason?: string; onSend?: (text: string) => Promise<void>; onCommand?: (text: string) => Promise<void> }) {
   const { t } = useI18n()
   const label = useSessionLabel(name)
   const { msgs, err, status: raw, hasEarlier, loadEarlier, refresh, resolvedFile } = useTranscript(name, undefined, 'transcript', { identity: sessionIdentity, active, source: file, busy: mainTurn ? true : undefined })
-  const { results, view } = useMemo(() => pairToolResults(msgs), [msgs])
-  const pending = mainTurn === undefined ? isPending(view) : mainTurn !== null
+  const { results, view } = useMemo(() => {
+    const paired = pairToolResults(msgs)
+    return { ...paired, view: groupClaudeLocalRecords(paired.view) }
+  }, [msgs])
+  const pending = mainTurn === undefined ? isPending(view.filter(message => !isClaudeLocalRecord(message))) : mainTurn !== null
   const liveOutput = !hasNativeFinal(view, mainTurn?.startedMs)
   // TaskUpdate 只给 {taskId,status}，标题在更早那次 TaskCreate 的结果里 —— 跨消息扫一遍才接得上
   const tasks = useMemo(() => buildTaskIndex(view, results), [view, results])
@@ -34,7 +38,7 @@ export default memo(function ClaudeChat({ name, sessionIdentity, file, onOpenFil
       messages={view} results={results} hasEarlier={hasEarlier} onLoadEarlier={loadEarlier} onTranscriptRefresh={refresh}
       renderMessage={(m, i) => <ChatMessage key={m.id || i} m={m} results={results} side="claude" />}
       pending={pending && liveOutput ? <Typing color="var(--accent)" /> : undefined}
-      busy={pending} liveOutput={liveOutput} mainTurnId={mainTurn?.id} active={active} onSend={onSend} onCommand={onCommand}
+      busy={pending} liveOutput={liveOutput} mainTurnId={mainTurn?.id} active={active} onSend={onSend} onCommand={onCommand} blockedReason={blockedReason}
     />
   )
 })

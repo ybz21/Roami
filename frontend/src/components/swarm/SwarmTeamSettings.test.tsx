@@ -4,14 +4,15 @@ import type { ButtonHTMLAttributes, InputHTMLAttributes } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import SwarmTeamSettings from './SwarmTeamSettings'
 import type { SwarmSnapshot } from './swarm-protocol'
+import { WorkspaceStateProvider } from '../../view-state'
 
-const test = vi.hoisted(() => ({ api: vi.fn(), refresh: vi.fn(), pending: null as { state: string; model: string } | null }))
+const test = vi.hoisted(() => ({ api: vi.fn(), refresh: vi.fn(), generation: 7, pending: null as { state: string; model: string } | null }))
 vi.mock('../../i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 vi.mock('../../api', () => ({ api: test.api }))
 vi.mock('../cluster/node-url', () => ({ currentNodeId: () => null, useCurrentNodeId: () => null }))
-vi.mock('../agent/workspace/useAgentData', () => ({ useAgentData: (path: string) => ({
-  value: path.endsWith('/execution')
-    ? { projectId: 'project', conversationId: 'main', model: 'free', executor: 'claude', generation: 7, modelSelection: test.pending }
+vi.mock('../agent/workspace/useAgentData', () => ({ useAgentData: (path: string | null) => ({
+  value: path?.endsWith('/execution')
+    ? { projectId: 'project', conversationId: 'main', model: 'free', executor: 'claude', generation: test.generation, modelSelection: test.pending }
     : { models: ['free', 'vision'].map(id => ({ id, name: id, configured: true, enabled: true, pricing: 'confirmed-free' })) },
   refresh: test.refresh,
 }) }))
@@ -32,7 +33,53 @@ const swarm: SwarmSnapshot = {
 const waiting = { retryAtMs: 1796003092000 }
 const mainPicker = () => screen.getByRole<HTMLSelectElement>('combobox', { name: 'swarm.conversation.main' })
 const reviewPicker = () => screen.getByRole<HTMLSelectElement>('combobox', { name: 'swarm.settings.review' })
-afterEach(() => { cleanup(); vi.clearAllMocks(); test.pending = null })
+afterEach(() => { cleanup(); vi.clearAllMocks(); test.generation = 7; test.pending = null })
+
+it('restores a model draft after the settings tab unmounts and guards its confirmed baseline', () => {
+  const member = { id: 'member', name: 'Member', executor: 'claude', duty: '', state: 'idle' }
+  const settings = (open: 'main' | 'member' | 'tasks', id = 'team') => <WorkspaceStateProvider>
+    {open !== 'tasks' && <SwarmTeamSettings key={open + id} section="models" main={open === 'main'} data={{ ...swarm, id, mainState: 'idle' }}
+      members={open === 'member' ? [member] : []} refresh={test.refresh} />}
+  </WorkspaceStateProvider>
+  const view = render(settings('main'))
+  fireEvent.change(mainPicker(), { target: { value: 'vision' } })
+  expect(reviewPicker().value).toBe('free')
+  view.rerender(settings('tasks'))
+  view.rerender(settings('member'))
+  expect(screen.getByRole<HTMLSelectElement>('combobox', { name: 'Member' }).value).toBe('free')
+  view.rerender(settings('main', 'other-team'))
+  expect(mainPicker().value).toBe('free')
+  view.rerender(settings('main'))
+  expect(mainPicker().value).toBe('vision')
+  test.generation = 8
+  view.rerender(settings('main'))
+  expect(mainPicker().value).toBe('free')
+  expect(screen.getByText('swarm.settings.modelBaselineChanged')).toBeTruthy()
+  expect(screen.getAllByRole<HTMLButtonElement>('button', { name: 'swarm.settings.apply' })[0].disabled).toBe(true)
+  fireEvent.click(screen.getByRole('button', { name: 'common.cancel' }))
+  expect(screen.queryByText('swarm.settings.modelBaselineChanged')).toBeNull()
+  expect(test.api).not.toHaveBeenCalled()
+})
+
+it('uses the same pending model command after the settings tab remounts', async () => {
+  vi.useFakeTimers()
+  try {
+    let release!: (response: unknown) => void
+    test.api.mockImplementationOnce(() => new Promise(resolve => { release = resolve }))
+    const settings = (open: boolean) => <WorkspaceStateProvider>{open &&
+      <SwarmTeamSettings section="models" data={{ ...swarm, mainState: 'idle' }} members={[]} refresh={test.refresh} />}</WorkspaceStateProvider>
+    const view = render(settings(true))
+    fireEvent.change(mainPicker(), { target: { value: 'vision' } })
+    fireEvent.click(screen.getAllByRole('button', { name: 'swarm.settings.apply' })[0])
+    view.rerender(settings(false))
+    await act(async () => release({ data: { state: 'pending' } }))
+    test.api.mockResolvedValueOnce({ data: { state: 'applied' } })
+    view.rerender(settings(true))
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    expect(test.api.mock.calls[1]).toEqual(test.api.mock.calls[0])
+    expect(screen.queryByRole('button', { name: 'common.cancel' })).toBeNull()
+  } finally { vi.useRealTimers() }
+})
 
 it('offers Main and Review model selection to an independent team', async () => {
   test.api.mockResolvedValueOnce({ data: { state: 'applied' } })

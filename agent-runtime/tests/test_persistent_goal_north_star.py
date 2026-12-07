@@ -1,4 +1,4 @@
-"""Run the persistent-goal control loop with the core runtime and schema v48."""
+"""Run the persistent-goal control loop with the core runtime."""
 
 import asyncio
 import json
@@ -42,6 +42,7 @@ from roami_agent.storage import swarm_goal_pulse as pulse
 from roami_agent.storage import workspace_reservations as leases
 from roami_agent.storage.database import Database, row, rows
 from roami_agent.storage.external_action_reconciliation import record_disposition
+from roami_agent.storage.migrations import SCHEMA_VERSION
 from roami_agent.storage.runtime_retention import (
     RETENTION_MS,
     archived_record,
@@ -196,7 +197,7 @@ async def test_s1_cadence_restart_dedupe_and_end(tmp_path, gateway, monkeypatch)
         assert runtime.plugin == RuntimePlugin()
         assert await db.call(
             lambda db: row(db, "SELECT max(version) AS version FROM schema_meta")
-        ) == {"version": 48}
+        ) == {"version": SCHEMA_VERSION}
         goal = await create_goal(runtime, with_work=True)
         await configure(goal, clock[0], DAY)
         start = clock[0]

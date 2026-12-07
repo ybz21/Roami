@@ -334,6 +334,7 @@ class Runtime:
             memory_backend=plugin.memory_backend,
             check_reserved_provider=require_project_provider_available,
             coordinator_sessions=project_main_session_ids,
+            artifacts=self.artifacts,
         )
         register_swarm_tools(
             self.tools,

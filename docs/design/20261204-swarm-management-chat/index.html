@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>团队管理与聊天调整</title>
+  <link rel="stylesheet" href="assets/tokens.css">
+  <link rel="stylesheet" href="assets/docs.css">
+</head>
+<body>
+  <header><nav aria-label="设计导航">
+    <a href="index.html" aria-current="page">设计概览</a><a href="product.html">产品设计</a><a href="tech.html">技术设计</a><a href="prototype.html">打开原型</a>
+  </nav></header>
+  <main><article>
+    <h1>团队管理与聊天调整</h1>
+    <p>Roami 宣传 · OKR 的「团队」标签下直接打开群聊工作台。左侧切换群聊、Main 和成员，中央始终显示所选的一份对话，右侧是办公室和任务。</p>
+    <h2>聊天工作台</h2>
+    <figure class="workspace-map" aria-label="项目团队聊天工作区布局">
+      <figcaption>Roami 宣传 · OKR / 团队 <span>聊天调整</span></figcaption>
+      <div class="workspace-panes">
+        <section>
+          <h3>对话 <span>添加成员 · 团队设置</span></h3>
+          <ul><li>群聊</li><li>Main · 设置</li><li>X维护、B站维护、评论运营、数据分析 · 各自设置</li><li>历史成员</li></ul>
+        </section>
+        <section>
+          <h3>当前对话 <span>执行器 · 工作会话</span></h3>
+          <p>沿用 Roami 消息、输入与底部操作位置。每个接收方分别保存草稿、附件与阅读位置。</p>
+        </section>
+        <section>
+          <h3>办公室 / 任务</h3>
+          <p>右栏切换办公室、团队管理或成员面板时沿用同一分界。成员名称与「设置 / 产物 / 任务」同行，三个栏头等高。</p>
+        </section>
+      </div>
+    </figure>
+    <p>手机在项目标签下直接显示群聊。对话标题栏提供「对话列表」「协作」「添加成员」「团队设置」。从对话列表点成员齿轮，在同一返回栏切换成员标签。</p>
+    <h2>评审从这里开始</h2>
+    <ul>
+      <li>点 Main 看 <code>/model</code> 的本地命令摘要和相邻的用户原文。点 B站维护验证独立私聊，点 X维护查看会话受阻时的任务入口。</li>
+      <li>点 B站维护齿轮，切「产物」打开该成员第 57 轮核对文件和验收凭据，切「任务」进入近期或历史任务。详情返回成员任务列表。</li>
+      <li>从项目标题栏点「聊天调整」，查看版本 12 与已保存基线，预览后提交给 Main。</li>
+      <li>从左栏顶行点「团队设置」，查看团队名称、派发状态和整队停工。点成员齿轮或右键菜单中的同名设置，验证该成员的接单演示。</li>
+    </ul>
+    <h2>名册操作</h2>
+    <ol>
+      <li><strong>改模型</strong>。点击 Main 或成员行尾的齿轮，提交后同时显示当前配置和待生效值。应用回执读回后，更新配置并保留最近一次实际请求的记录。</li>
+      <li><strong>加成员</strong>。点左栏顶行的加号，填名称、职责和执行器。登记成功后，名册和场景出现新成员，并展开后续模型设置。</li>
+      <li><strong>移出成员</strong>。在对应成员设置或名册行确认，场景角色随名册移出。历史任务、产物和原始验收凭据仍可查看，原成员资格可恢复。</li>
+    </ol>
+    <h2>演示边界</h2>
+    <p>办公室运行产品的 <code>createStudio</code>，输入区使用仓库的 <code>ConversationComposer</code>。消息、成员、模型、费用和回执来自隔离样例。成员私聊隔离、命令来源处理和成员接单控制均需产品接入。两张线上附件只用于观察现状。</p>
+    <dl>
+      <dt><a href="product.html">产品设计</a></dt><dd>团队管理流程、办公室选人、历史任务与聊天入口。</dd>
+      <dt><a href="tech.html">技术设计</a></dt><dd>已有能力、需要新增的宿主能力，以及状态来源和验收条件。</dd>
+      <dt><a href="prototype.html">可点击原型</a></dt><dd>切换群聊和私聊，用左栏的团队入口和各成员齿轮操作。刚检出的工作树可先按 <a href="README.md">README</a> 就地构建聊天和办公室资源。</dd>
+    </dl>
+    <p><a href="acceptance.md">验收记录与预览版本</a></p>
+  </article></main>
+</body>
+</html>

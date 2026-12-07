@@ -355,6 +355,8 @@ export default {
   'chat.subagentResult': 'Subagent result',
   'chat.question': 'Question',
   'chat.questionCount': '{count} questions',
+  'chat.localCommand': 'Local command',
+  'chat.localNotice': 'Local command notice',
   'chat.commandOutput': 'Command output',
   'chat.statusDetail': 'Session details',
   'chat.model': 'Model',

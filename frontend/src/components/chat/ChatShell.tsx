@@ -36,10 +36,11 @@ type ReadingPosition = { height: number; top: number; firstId: string }
 type ReadingState = { position: ReadingPosition; limit: number; atBottom: boolean; seen: number }
 const firstPosition: ReadingPosition = { height: 0, top: 0, firstId: '' }
 
-export function ChatShell({ name, sessionIdentity, accent, placeholder, messages, results, renderMessage, pending, busy, liveOutput = true, mainTurnId, error, onOpenFile, tasks, status, onOpenGit, lastErrorId, hasEarlier, onLoadEarlier, onTranscriptRefresh, agent, emptyHint, active, onSend, onCommand, readOnly = false }: {
+export function ChatShell({ name, sessionIdentity, accent, placeholder, messages, results, renderMessage, pending, busy, liveOutput = true, mainTurnId, error, onOpenFile, tasks, status, onOpenGit, lastErrorId, hasEarlier, onLoadEarlier, onTranscriptRefresh, agent, emptyHint, active, onSend, onCommand, blockedReason, readOnly = false }: {
   /** 这条 composer 发给谁：左端那枚亮着的 agent pill（22 设计 §3.3） */
   onSend?: (text: string) => Promise<void>
   onCommand?: (text: string) => Promise<void>
+  blockedReason?: string
   readOnly?: boolean
   agent?: string
   /** 还没有对话文件（agent 刚起、一句没说）：显示这句而不是「加载中」 */
@@ -118,6 +119,7 @@ export function ChatShell({ name, sessionIdentity, accent, placeholder, messages
   const insertPath = (p: string) => appendText(atPath(p))
   // 对话视图里拖进来一个会话：和终端那边同一件事，同一段介绍词
   const introduce = async (drag: SessionDrag) => {
+    if (blockedReason) { setSendErr(blockedReason); return }
     const v = canDrop(drag, { id: name, node: currentNodeId() || '', hasAgent: true })
     if (!v.ok) {
       message.warning(t(v.why === 'cross' ? 'pair.crossNode' : 'pair.noAgent', { name: drag.label || drag.id }))
@@ -368,7 +370,7 @@ export function ChatShell({ name, sessionIdentity, accent, placeholder, messages
 
   const send = async () => {
     const original = input, text = original.trim()
-    if (!text || sending) return
+    if (!text || sending || blockedReason) return
     setSending(true); setSendErr('')
     try {
       if (onSend) await onSend(text)
@@ -532,12 +534,13 @@ export function ChatShell({ name, sessionIdentity, accent, placeholder, messages
         </div>
         {/* 交互式选择框（权限确认/选项菜单）：检测到才显示，可点选 */}
         {!readOnly && <PromptPanel name={name} sessionIdentity={sessionIdentity} accent={accent} enabled={live} />}
-        {errMsg && <div style={{ color: '#f85149', fontSize: 12, padding: '2px 12px' }}>{errMsg}</div>}
+        {blockedReason && <p className="conversation-send-blocked" role="status">{blockedReason}</p>}
+        {errMsg && !blockedReason && <div style={{ color: '#f85149', fontSize: 12, padding: '2px 12px' }}>{errMsg}</div>}
         {!readOnly && <div className="conversation-composer-dock">
           <input ref={fileRef} type="file" multiple style={{ display: 'none' }} onChange={event => { const files = Array.from(event.target.files || []); event.target.value = ''; if (files.length) void doUpload(files) }} />
           <ConversationComposer value={input} onChange={setInput} label={placeholder} placeholder={placeholder} onPaste={onPaste}
             header={(hasStatus || unread > 0) && <StatusBar hideModel status={status || {}} accent={accent} unread={unread} onJump={jump} actions={statusActions} />}
-            send={{ label: t('common.send'), disabled: sending || !input.trim(), pending: sending, onClick: send }}
+            send={{ label: t('common.send'), disabled: sending || !input.trim() || Boolean(blockedReason), pending: sending, onClick: send }}
             stop={busy ? { label: t(forceStop ? 'chat.forceStop' : 'chat.stop'), disabled: stopCooling, force: forceStop, onClick: stop } : undefined}
             leading={<ComposerPlus name={name} agent={agent} status={status} uploading={uploading} onMouseDown={noBlur} onFiles={() => fileRef.current?.click()} onCycleMode={cycleMode} onCommand={sendCommand} onOpenGit={onOpenGit} />}
             settings={agent && <><button type="button" className="tt-pill conversation-model" aria-label={t('chat.modelPick')} onClick={() => sendCommand('/model')}><span>{modelTitle || t('chat.model')}</span><ChevronDown size={14} /></button>{(agent === 'codex' || agent === 'claude' || status?.effort) && <button type="button" className="tt-pill conversation-thinking" aria-label={t('agent.reasoning.picker', { effort: effortText })} onClick={() => sendCommand(agent === 'claude' ? '/effort' : '/model')}><span>{effortText}</span></button>}</>}

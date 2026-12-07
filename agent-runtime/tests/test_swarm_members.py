@@ -772,6 +772,75 @@ async def test_retirement_preserves_task_rounds_and_restores_original_conversati
     assert resumed["instance"] == after["member"]["instance"] and resumed["roundCount"] == 2
 
 
+async def test_member_intake_preserves_settlement_and_accepted_steering(team, store):
+    runtime, group = team
+    member, work = await assigned(runtime, group)
+    sid, mid, tid = group["id"], member["id"], work["task_id"]
+    await store.call(
+        lambda db: db.execute("UPDATE tasks SET state='running' WHERE id=?", (tid,)), write=True
+    )
+    pause = {
+        "action": "pause_intake",
+        "memberIds": [mid],
+        "expectedRevision": 3,
+        "commandKey": "pause-running",
+    }
+    await runtime.swarms.change_members("alice", sid, pause)
+    current = (await runtime.tasks.get("alice", tid))["task"]
+    assert (current["state"], current["revision"]) == ("running", 1)
+    direct = {
+        "audience": "member",
+        "recipientMemberId": mid,
+        "workId": work["id"],
+        "taskRevision": 1,
+        "commandKey": "direct-while-paused",
+        "text": "A new instruction",
+    }
+    with pytest.raises(DomainError, match="SWARM_MEMBER_INTAKE_PAUSED"):
+        await runtime.swarms.send("alice", sid, direct)
+    with pytest.raises(DomainError, match="SWARM_MEMBER_INTAKE_PAUSED"):
+        await runtime.swarms.send(
+            "alice",
+            sid,
+            {
+                "text": "@research continue",
+                "taskRevision": 1,
+                "commandKey": "legacy-while-paused",
+            },
+        )
+    with pytest.raises(DomainError, match="SWARM_MEMBER_INTAKE_PAUSED"):
+        await runtime.tasks.revisions.request("alice", tid, "Try a new round", 1, "task-steer")
+    await finish_round(runtime, work, 1)
+    resumed = await runtime.swarms.change_members(
+        "alice",
+        sid,
+        {
+            **pause,
+            "action": "resume_intake",
+            "expectedRevision": 4,
+            "commandKey": "resume-running",
+        },
+    )
+    assert resumed["members"][0]["intakePaused"] is False
+    accepted = await runtime.swarms.send("alice", sid, direct)
+    await runtime.swarms.change_members(
+        "alice",
+        sid,
+        {
+            **pause,
+            "expectedRevision": resumed["revision"],
+            "commandKey": "pause-after-steer",
+        },
+    )
+    assert await runtime.swarms.send("alice", sid, direct) == accepted
+    await runtime.tasks.revisions.advance()
+    applied = await runtime.tasks.revisions.get("alice", tid, accepted["operationId"])
+    assert (applied["state"], applied["revision"]) == ("applied", 2)
+    detail = await runtime.swarms.member("alice", sid, mid)
+    assert detail["member"]["intakePaused"] is True
+    assert detail["rounds"]["items"][0]["request_text"] == direct["text"]
+
+
 async def test_retirement_is_atomic_and_rejects_unknown_execution(team, store):
     runtime, group = team
     member, work = await assigned(runtime, group)

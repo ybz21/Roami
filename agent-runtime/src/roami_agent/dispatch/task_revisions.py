@@ -74,6 +74,7 @@ class TaskRevisions:
         authorization_quote=None,
         source_lease_epoch=None,
         commit_message=None,
+        private_member_id=None,
     ):
         if (
             not isinstance(text, str)
@@ -87,6 +88,8 @@ class TaskRevisions:
         ):
             raise DomainError("INVALID_TASK_STEER")
         spec = {"expectedRevision": expected_revision, "text": text}
+        if private_member_id is not None:
+            spec["privateMemberId"] = private_member_id
         if source_quote is not None:
             if not isinstance(source_quote, str) or not source_quote.strip():
                 raise DomainError("INVALID_TASK_STEER")
@@ -131,14 +134,16 @@ class TaskRevisions:
             previous = row(db, "SELECT * FROM jobs WHERE dedupe_key=?", (dedupe,))
             if previous:
                 payload = json.loads(previous["payload_json"])
-                if previous["aggregate_id"] != task_id or any(
-                    payload.get(k) != v for k, v in spec.items()
+                if (
+                    previous["aggregate_id"] != task_id
+                    or any(payload.get(k) != v for k, v in spec.items())
+                    or payload.get("privateMemberId") != private_member_id
                 ):
                     raise DomainError("TASK_STEER_KEY_CONFLICT", 409)
                 return self._receipt(previous)
-            from roami_agent.storage.swarm_members import assert_member_active
+            from roami_agent.storage.swarm_members import require_task_member_intake
 
-            assert_member_active(db, task_id)
+            require_task_member_intake(db, task_id)
             assert_session_open(db, task_id)
             require_member_model_settled(db, task_id)
             if task["revision"] != expected_revision:
@@ -250,20 +255,26 @@ class TaskRevisions:
                 else "Additional user requirements"
             )
             goal = intent["goal"] + "\n\n" + instruction_kind + ":\n" + text_for_execution
-            mid = message(
-                db,
-                task["origin_conversation_id"],
-                task["origin_branch_id"],
-                "user",
-                {
-                    "text": text_for_execution,
-                    "taskSteer": task_id,
-                    "operationId": operation,
-                    "taskRevision": expected_revision,
-                    **({"sourceUserMessageId": source_user["id"]} if source_user else {}),
-                    **({"instructionAuthor": "main"} if main_instructions else {}),
-                    **({"attachments": attachments} if attachments else {}),
-                },
+            # A private instruction is durable in the steer job and member post.
+            # The task keeps its original authorization anchor in Main.
+            mid = (
+                task["origin_message_id"]
+                if private_member_id
+                else message(
+                    db,
+                    task["origin_conversation_id"],
+                    task["origin_branch_id"],
+                    "user",
+                    {
+                        "text": text_for_execution,
+                        "taskSteer": task_id,
+                        "operationId": operation,
+                        "taskRevision": expected_revision,
+                        **({"sourceUserMessageId": source_user["id"]} if source_user else {}),
+                        **({"instructionAuthor": "main"} if main_instructions else {}),
+                        **({"attachments": attachments} if attachments else {}),
+                    },
+                )
             )
             payload = {
                 **spec,
@@ -629,7 +640,11 @@ class TaskRevisions:
                     source = task_user_request(
                         db, row(db, "SELECT * FROM messages WHERE id=?", (payload["messageId"],))
                     )
-                    attachments = json.loads(source["content_json"]).get("attachments", [])
+                    attachments = (
+                        []
+                        if payload.get("privateMemberId")
+                        else json.loads(source["content_json"]).get("attachments", [])
+                    )
                     branch = row(
                         db,
                         "SELECT conversation_id FROM branches WHERE id=?",

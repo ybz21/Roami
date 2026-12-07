@@ -1,6 +1,5 @@
 import { useId, useRef, useState, type CSSProperties } from 'react'
 import { api } from '../../api'
-import { ChevronRight } from '../../icons'
 import { nodeApi } from '../cluster/node-url'
 import { useI18n } from '../../i18n'
 import { useViewState } from '../../view-state'
@@ -21,10 +20,10 @@ function PulseBadge({ state }: { state: MemberPulseState }) {
 
 export function SwarmPulseSummary({ pulse, failed, open }: { pulse?: SwarmPulse; failed: boolean; open: () => void }) {
   const { t } = useI18n()
-  return <button type="button" className="swarm-pulse-summary" onClick={open}>
-    <span>{t('swarm.pulse.title')}</span>
-    {failed ? <small>{t(pulse ? 'swarm.pulse.stale' : 'swarm.pulse.unavailable')}</small> : pulse && <PulseBadge state={pulse.state} />}
-    <ChevronRight size={20} />
+  const status = failed ? t(pulse ? 'swarm.pulse.stale' : 'swarm.pulse.unavailable') : pulse && stateLabel(t, pulse.state)
+  return <button type="button" className="swarm-pulse-summary" aria-description={status} onClick={open}>
+    {t('swarm.pulse.title')}
+    {(failed || pulse) && <span aria-hidden="true" style={failed || !pulse ? undefined : pulseColor(pulse.state)} />}
   </button>
 }
 

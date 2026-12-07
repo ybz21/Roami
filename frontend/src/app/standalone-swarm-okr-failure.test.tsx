@@ -64,7 +64,7 @@ it('offers Main and Review model settings on the independent team route', async 
   render(<RoutedPage />)
   const team = await screen.findByText('Independent team')
   expect(team).toBeTruthy()
-  screen.getByRole('button', { name: 'swarm.settings.title' }).click()
+  screen.getByRole('button', { name: 'swarm.workspace.memberSettings' }).click()
   expect(await screen.findByRole('combobox', { name: 'swarm.conversation.main' })).toBeTruthy()
   expect(screen.getByRole('combobox', { name: 'swarm.settings.review' })).toBeTruthy()
   expect(state.api.mock.calls.some(call => call[1]?.includes('/projects/' + swarmId + '/okr'))).toBe(false)

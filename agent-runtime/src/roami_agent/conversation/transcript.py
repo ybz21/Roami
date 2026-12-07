@@ -442,6 +442,12 @@ class Conversations:
         return await self.db.call(write, write=True)
 
     async def events(self, owner, cid, cursor=0, *, summaries=False):
+        from roami_agent.storage.swarm_private_rounds import (
+            PRIVATE_VERIFICATION,
+            private_completion,
+            public_completion,
+        )
+
         def read(db):
             owned(db, owner, cid)
             batch = [
@@ -450,12 +456,29 @@ class Conversations:
                     db,
                     "SELECT e.*,CASE WHEN k.origin_conversation_id=e.conversation_id THEN k.origin_branch_id ELSE COALESCE(m.branch_id,t.branch_id,k.origin_branch_id) END AS branchId "
                     "FROM events e LEFT JOIN messages m ON m.id=e.message_id LEFT JOIN turns t ON t.id=e.turn_id "
-                    "LEFT JOIN tasks k ON k.id=e.task_id WHERE e.conversation_id=? AND e.id>? ORDER BY e.id LIMIT 100",
-                    (cid, cursor),
+                    "LEFT JOIN tasks k ON k.id=e.task_id WHERE e.conversation_id=? AND e.id>? "
+                    "AND e.kind!=? ORDER BY e.id LIMIT 100",
+                    (cid, cursor, PRIVATE_VERIFICATION),
                 )
             ]
             preview_visibility = {}
             for item in batch:
+                if (
+                    item["task_id"]
+                    and (
+                        "result" in item["payload"]
+                        or "previousResult" in item["payload"]
+                        or item["kind"]
+                        in {
+                            "task.execution_result_recorded",
+                            "task.execution_progress",
+                            "capability.started",
+                        }
+                    )
+                    and private_completion(db, {"taskId": item["task_id"], **item["payload"]})
+                ):
+                    item["payload"] = public_completion(item["payload"])
+                    item["payload_json"] = encoded(item["payload"])
                 if item["kind"] == "reply.preview" and item["message_id"] not in preview_visibility:
                     preview_visibility[item["message_id"]] = preview_visible(db, item["message_id"])
                 if item["kind"] == "reply.preview" and not preview_visibility[item["message_id"]]:

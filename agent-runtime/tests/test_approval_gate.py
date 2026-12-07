@@ -693,7 +693,8 @@ async def test_approval_gate_v47_to_v48_migration_preserves_history(tmp_path, mo
     try:
         assert await upgraded.call(
             lambda db: rows(
-                db, "SELECT version FROM schema_meta WHERE version>=47 ORDER BY version"
+                db,
+                "SELECT version FROM schema_meta WHERE version BETWEEN 47 AND 48 ORDER BY version",
             )
         ) == [{"version": 47}, {"version": 48}]
         columns = await upgraded.call(lambda db: rows(db, "PRAGMA table_info(action_intents)"))

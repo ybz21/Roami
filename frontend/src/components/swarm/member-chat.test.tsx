@@ -5,9 +5,12 @@ import SwarmMemberChat from './SwarmMemberChat'
 import type { SwarmSnapshot } from './swarm-protocol'
 import { swarmMembers } from './swarm-members'
 
-const state = vi.hoisted(() => ({ api: vi.fn(), sessions: [{ name: 'original', agent: 'codex', dormant: false, projectKey: 'project' }], failed: false, antigravityChat: {} as Record<string, string> }))
+const state = vi.hoisted(() => ({ api: vi.fn(), sessions: [{ name: 'original', agent: 'codex', dormant: false, projectKey: 'project' }], failed: false, antigravityChat: {} as Record<string, string>, privateSupported: true, privateRefresh: vi.fn() }))
 vi.mock('../../api', () => ({ api: (...args: unknown[]) => state.api(...args) }))
 vi.mock('../../i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
+vi.mock('./useSwarmPrivateMessages', () => ({
+  useSwarmPrivateMessages: () => ({ supported: state.privateSupported, records: [], refresh: state.privateRefresh }),
+}))
 vi.mock('../../session-overview', () => ({ useSessionOverview: () => ({ value: state.sessions, failed: state.failed }) }))
 vi.mock('../../agent-kind', async () => {
   const actual = await vi.importActual<typeof import('../../agent-kind')>('../../agent-kind')
@@ -28,7 +31,7 @@ function snapshot(executor = 'codex'): SwarmSnapshot {
 function detail(executor = 'codex') { return { task: { id: 'task', revision: 2, executor, projectId: 'project', ...(executor === 'native' ? { nativeSession: { id: 'native-original', conversationId: 'worker' } } : {}) }, attempts: [{ id: 'run', revision: 2, sessionId: 'original', state: 'running' }] } }
 const props = { onMain: vi.fn(), onSession: vi.fn(), onChanged: vi.fn() }
 function view(data: SwarmSnapshot) { return <SwarmMemberChat data={data} member={swarmMembers(data)[0]} {...props} /> }
-beforeEach(() => { localStorage.clear(); state.failed = false; state.antigravityChat = {}; state.sessions = [{ name: 'original', agent: 'codex', dormant: false, projectKey: 'project' }]; state.api.mockReset().mockResolvedValue({ data: detail() }); vi.clearAllMocks() })
+beforeEach(() => { localStorage.clear(); state.failed = false; state.privateSupported = true; state.antigravityChat = {}; state.sessions = [{ name: 'original', agent: 'codex', dormant: false, projectKey: 'project' }]; state.api.mockReset().mockResolvedValue({ data: detail() }); vi.clearAllMocks() })
 afterEach(cleanup)
 it.each(['codex', 'claude', 'opencode', 'pi', 'native'])('embeds the original %s conversation after exact identity verification', async executor => {
   state.sessions[0].agent = executor; state.api.mockResolvedValue({ data: detail(executor) })
@@ -101,7 +104,7 @@ it('steers the original member and preserves an uncertain command key through re
   fireEvent.click(screen.getByText('codex:original'))
   await waitFor(() => expect(state.api.mock.calls).toHaveLength(2))
   const request = state.api.mock.calls[1]
-  expect(request).toEqual(['POST', '/agent/swarms/swarm/messages', expect.objectContaining({ workId: 'work', taskRevision: 2, text: 'Continue', commandKey: expect.any(String) })])
+  expect(request).toEqual(['POST', '/agent/swarms/swarm/messages', expect.objectContaining({ audience: 'member', recipientMemberId: 'member', workId: 'work', taskRevision: 2, text: 'Continue', commandKey: expect.any(String) })])
   first.unmount(); state.api.mockResolvedValue({ data: detail() })
   render(view(data)); await screen.findByText('codex:original')
   fireEvent.click(screen.getByText('codex:original'))
@@ -124,13 +127,43 @@ it.each(['missing home', 'other home', 'other Main'])('rejects legacy CLI with %
   render(view(data)); expect(await screen.findByText('swarm.member.sessionUnavailable')).toBeTruthy()
   expect(screen.queryByText('codex:original')).toBeNull()
 })
-it('migrates the original uncertain legacy command once and permits a later intentional same-text message', async () => {
-  const data=snapshot();data.members![0].instance=null
-  localStorage.setItem('roami.swarm.draft:/agent/swarms/swarm', JSON.stringify({scope:'work',draft:'Continue',pending:{key:'original-command-key',body:{text:'Continue',workId:'work',taskRevision:1}}}))
-  const first=render(view(data));await screen.findByText('codex:original');fireEvent.click(screen.getByText('codex:original'))
-  await waitFor(()=>expect(state.api.mock.calls).toHaveLength(2));expect(state.api.mock.calls[1][2]).toMatchObject({commandKey:'original-command-key',taskRevision:1})
-  first.unmount();render(view(data));await screen.findByText('codex:original');fireEvent.click(screen.getByText('codex:original'))
-  await waitFor(()=>expect(state.api.mock.calls).toHaveLength(4));expect(state.api.mock.calls[3][2].commandKey).not.toBe('original-command-key');expect(state.api.mock.calls[3][2].taskRevision).toBe(2)
+it.each(['old group draft', 'unversioned member pending'])('holds the %s for review and requires a separate deliberate send', async source => {
+  const data = snapshot()
+  data.members![0].instance = null
+  const key = 'original-command-key'
+  localStorage.setItem('roami.swarm.draft:/agent/swarms/swarm', JSON.stringify({ scope: 'work', draft: 'Continue',
+    ...(source === 'old group draft' ? { pending: { key, body: { text: 'Continue', workId: 'work', taskRevision: 1 } } } : {}) }))
+  if (source === 'unversioned member pending') localStorage.setItem('roami.swarm.member.pending:/agent/swarms/swarm:member', JSON.stringify({ key, text: 'Continue', workId: 'work', revision: 1 }))
+  const first = render(view(data))
+  fireEvent.click(await screen.findByText('codex:original'))
+  fireEvent.click(screen.getByText('codex:original'))
+  expect(screen.getByRole('alert').textContent).toBe('swarm.workspace.legacyPending')
+  expect(state.api.mock.calls.every(call => call[0] === 'GET')).toBe(true)
+  expect(localStorage.getItem('roami.session.draft::original')).toBe('Continue')
+  fireEvent.click(screen.getByRole('button', { name: 'swarm.workspace.discardPending' }))
+  expect(state.api.mock.calls.every(call => call[0] === 'GET')).toBe(true)
+  first.unmount()
+  render(view(data))
+  fireEvent.click(await screen.findByText('codex:original'))
+  await waitFor(() => expect(state.api.mock.calls.filter(call => call[0] === 'POST')).toHaveLength(1))
+  const [, , body] = state.api.mock.calls.find(call => call[0] === 'POST')!
+  expect(body).toMatchObject({ audience: 'member', recipientMemberId: 'member', taskRevision: 2, text: 'Continue' })
+  expect(body.commandKey).not.toBe(key)
+})
+
+it('persists a private key conflict and blocks repeated submission across remount', async () => {
+  const data = snapshot()
+  const first = render(view(data))
+  const send = await screen.findByText('codex:original')
+  state.api.mockRejectedValueOnce(Object.assign(new Error('Conflict'), { apiError: { code: 'REQUEST_KEY_CONFLICT' } }))
+  fireEvent.click(send)
+  expect(await screen.findByRole('alert')).toHaveProperty('textContent', 'swarm.workspace.pendingConflict')
+  fireEvent.click(send)
+  first.unmount()
+  render(view(data))
+  fireEvent.click(await screen.findByText('codex:original'))
+  expect(screen.getByRole('alert').textContent).toBe('swarm.workspace.pendingConflict')
+  expect(state.api.mock.calls.filter(call => call[0] === 'POST')).toHaveLength(1)
 })
 
 it.each(['codex', 'claude', 'opencode', 'pi'])('toggles %s on the same live instance, retains the choice, and drops a stale native target', async executor => {
@@ -150,4 +183,26 @@ it.each(['codex', 'claude', 'opencode', 'pi'])('toggles %s on the same live inst
   state.sessions = []; next.rerender(view(data))
   expect(screen.queryByTestId('terminal')).toBeNull()
   expect(screen.getByText('swarm.member.sessionUnavailable')).toBeTruthy()
+})
+
+it.each(['paused member', 'paused team', 'no private endpoint'])('keeps member delivery closed for %s', async reason => {
+  const data = snapshot()
+  if (reason === 'paused member') data.members![0].intakePaused = true
+  if (reason === 'paused team') data.workPause = { state: 'paused' }
+  if (reason === 'no private endpoint') state.privateSupported = false
+  render(view(data))
+  fireEvent.click(await screen.findByText('codex:original'))
+  expect(state.api.mock.calls.every(call => call[0] === 'GET')).toBe(true)
+})
+
+it('refreshes authority after the host rejects a new continuation for paused intake', async () => {
+  const data = snapshot()
+  const mounted = render(view(data))
+  const send = await screen.findByText('codex:original')
+  state.api.mockRejectedValueOnce(Object.assign(new Error('SWARM_MEMBER_INTAKE_PAUSED'), { apiError: { code: 'SWARM_MEMBER_INTAKE_PAUSED' } }))
+  fireEvent.click(send)
+  await waitFor(() => expect(props.onChanged).toHaveBeenCalled())
+  expect(state.privateRefresh).not.toHaveBeenCalled()
+  expect(state.api.mock.calls.filter(call => call[0] === 'POST')).toHaveLength(1)
+  mounted.unmount()
 })

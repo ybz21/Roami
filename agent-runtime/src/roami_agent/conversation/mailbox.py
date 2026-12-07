@@ -7,6 +7,7 @@ from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import now_ms
 from roami_agent.storage.database import event, row
 from roami_agent.storage.swarm_coordination import admitted_batch
+from roami_agent.storage.swarm_private_rounds import private_completion
 from roami_agent.storage.transcript_repository import pending_question
 
 
@@ -76,15 +77,18 @@ class TurnMailbox:
                             )
                         return None
             completion = payload.get("completion")
-            if completion and not row(
-                db,
-                "SELECT id FROM tasks WHERE id=? AND owner_id=? AND revision=? AND state=? AND NOT EXISTS(SELECT 1 FROM jobs j WHERE j.kind='task.steer' AND j.aggregate_id=tasks.id AND j.state='queued')",
-                (
-                    completion.get("taskId"),
-                    turn["owner_id"],
-                    completion.get("taskRevision", 1),
-                    completion.get("state"),
-                ),
+            if completion and (
+                private_completion(db, completion)
+                or not row(
+                    db,
+                    "SELECT id FROM tasks WHERE id=? AND owner_id=? AND revision=? AND state=? AND NOT EXISTS(SELECT 1 FROM jobs j WHERE j.kind='task.steer' AND j.aggregate_id=tasks.id AND j.state='queued')",
+                    (
+                        completion.get("taskId"),
+                        turn["owner_id"],
+                        completion.get("taskRevision", 1),
+                        completion.get("state"),
+                    ),
+                )
             ):
                 db.execute(
                     "UPDATE turns SET state='interrupted',finished_ms=? WHERE id=?",
