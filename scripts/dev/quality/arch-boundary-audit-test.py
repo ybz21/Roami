@@ -289,6 +289,56 @@ from roami_agent import dispatch
             ],
         )
 
+    def test_blocks_escaped_ledger_references_and_mutations(self):
+        python = f"{AGENT}/dispatch/escaped_ledger.py"
+        go = "internal/agent/execution/escaped_ledger.go"
+        self.write(
+            python,
+            r'''update = "UPDATE\nswarm_goal_pulse SET state='paused'"
+insert = "INSERT INTO\tswarm_pulse_events VALUES (?)"
+delete = "DELETE FROM\x20approval_gate_claims"
+table = "\nswarm_goal_pulse"
+''',
+        )
+        self.write(
+            go,
+            r'''package execution
+const insert = "INSERT INTO\nswarm_goal_pulse VALUES (?)"
+const remove = "DELETE FROM\tswarm_pulse_events"
+''',
+        )
+        result = self.audit()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        for path, line, table, mutation in (
+            (python, 1, "swarm_goal_pulse", True),
+            (python, 2, "swarm_pulse_events", True),
+            (python, 3, "approval_gate_claims", True),
+            (python, 4, "swarm_goal_pulse", False),
+            (go, 2, "swarm_goal_pulse", True),
+            (go, 3, "swarm_pulse_events", True),
+        ):
+            with self.subTest(path=path, line=line):
+                self.assertIn(
+                    f"{path}:{line}: persistent goal ledger table {table} is private to storage",
+                    result.stderr.splitlines(),
+                )
+                write = f"{path}:{line}: persistent goal ledger write to {table} requires a storage or migration owner"
+                self.assertEqual(write in result.stderr.splitlines(), mutation, result.stderr)
+
+    def test_allows_plain_and_multiline_storage_imports(self):
+        self.write(
+            f"{AGENT}/dispatch/ledger_reader.py",
+            """from roami_agent.storage import swarm_goal_pulse
+from roami_agent.storage import (
+    swarm_member_health as health,
+    workspace_reservations,
+)
+from roami_agent.storage.swarm_recovery_attempts import latest
+""",
+        )
+        result = self.audit()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_blocks_okr_references_in_shared_swarm_and_agent_ui_including_real_css(self):
         reason = "shared swarm/agent UI must not reference OKR identifiers, routes, error codes, classes or i18n keys"
         self.write("frontend/src/components/files/file-okr.css", ".okr-file { color: red }\n")

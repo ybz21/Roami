@@ -70,10 +70,12 @@ LEDGER_TABLES = (
 )
 LEDGER_NAME = r"\b(?:" + "|".join(LEDGER_TABLES) + r")\b"
 LEDGER_REFERENCE = re.compile(LEDGER_NAME, re.IGNORECASE)
-STORAGE_IMPORT = re.compile(
-    rf"\s*from roami_agent\.storage(?:\.(?P<module>{LEDGER_NAME}) import\b"
-    rf"| import (?P<alias>{LEDGER_NAME}) as \w+\b)"
-)
+LEDGER_STORAGE_MODULES = {
+    "swarm_goal_pulse",
+    "swarm_member_health",
+    "swarm_recovery_attempts",
+    "workspace_reservations",
+}
 # These suites inspect or seed isolated databases to exercise persistence and recovery.
 LEDGER_TESTS = {
     Path("agent-runtime/tests") / f"test_{name}.py"
@@ -90,7 +92,10 @@ LEDGER_TESTS = {
     )
 }
 WHEEL_SCHEMA_PROBE = Path("scripts/dev/quality/agent-wheel-check.sh")
-AUDIT_RULES = Path("scripts/dev/quality/arch-boundary-audit.py")
+AUDIT_SOURCES = {
+    Path("scripts/dev/quality") / name
+    for name in ("arch-boundary-audit.py", "arch-boundary-audit-test.py")
+}
 LEDGER_DESIGN_DOCS = {
     Path("docs/design/20261206-persistent-goal-runtime") / name
     for name in ("README.md", "roadmap.md", "tech.html")
@@ -99,7 +104,10 @@ SQL_LITERAL_JOIN = re.compile(
     r"""(?P<quote>'''|\"\"\"|['"\x60])(?:[ \t]*(?:\+|\\)[ \t\r\n]*"""
     r"""(?:[fFrRuUbB]{0,2})(?:'''|\"\"\"|['"\x60])|[ \t\r\n]+[fFrRuUbB]{0,2}(?P=quote))"""
 )
-SQL_GAP = r"(?:\s|\\[nrt]|/\*.*?\*/|--[^\n]*\n)+"
+SOURCE_ESCAPE = re.compile(
+    r"\\(?:[nrtbfv0]|x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8})"
+)
+SQL_GAP = r"(?:\s|/\*.*?\*/|--[^\n]*\n)+"
 SQL_CONFLICT = rf"(?:OR{SQL_GAP}(?:ABORT|FAIL|IGNORE|REPLACE|ROLLBACK){SQL_GAP})?"
 SQL_EXISTS = rf"(?:IF{SQL_GAP}(?:NOT{SQL_GAP})?EXISTS{SQL_GAP})?"
 SQL_IDENT = r"""(?:\\?["']|\x60|\[)?\w+(?:\\?["']|\x60|\])?"""
@@ -397,7 +405,7 @@ def join_sql_literals(source):
 
 def ledger_violations(files):
     for file in files:
-        if file in LEDGER_TESTS or file in LEDGER_DESIGN_DOCS or file == AUDIT_RULES or any(
+        if file in LEDGER_TESTS or file in LEDGER_DESIGN_DOCS or file in AUDIT_SOURCES or any(
             root in file.parents for root in LEDGER_OWNERS
         ):
             continue
@@ -408,12 +416,36 @@ def ledger_violations(files):
         yield from ledger_source_violations(file, source)
 
 
+def storage_import_offsets(file, source, line_starts):
+    def text_offset(node):
+        start = line_starts[node.lineno - 1]
+        end = line_starts[node.lineno] if node.lineno < len(line_starts) else len(source)
+        # Python AST columns count UTF-8 bytes.
+        return start + len(source[start:end].encode()[: node.col_offset].decode())
+
+    for node in ast.walk(ast.parse(source, filename=str(file))):
+        if not isinstance(node, ast.ImportFrom) or node.level or not node.module:
+            continue
+        if node.module == "roami_agent.storage":
+            for alias in node.names:
+                if alias.name in LEDGER_STORAGE_MODULES:
+                    yield text_offset(alias)
+        else:
+            package, _, module = node.module.rpartition(".")
+            if package == "roami_agent.storage" and module in LEDGER_STORAGE_MODULES:
+                offset = source.find(module, text_offset(node), text_offset(node.names[0]))
+                if offset != -1:
+                    yield offset
+
+
 def ledger_source_violations(file, source):
-    sql, joins, removed = join_sql_literals(source)
+    # A literal escape must delimit SQL tokens without moving their source positions.
+    view = SOURCE_ESCAPE.sub(lambda match: " " * len(match[0]), source)
+    sql, joins, removed = join_sql_literals(view)
     writes = list(LEDGER_WRITE.finditer(sql))
-    raw_references = list(LEDGER_REFERENCE.finditer(source))
+    source_references = list(LEDGER_REFERENCE.finditer(view))
     joined_references = list(LEDGER_REFERENCE.finditer(sql))
-    if not writes and not raw_references and not joined_references:
+    if not writes and not source_references and not joined_references:
         return
 
     line_starts = [0, *(match.end() for match in re.finditer("\n", source))]
@@ -424,15 +456,9 @@ def ledger_source_violations(file, source):
     if file != WHEEL_SCHEMA_PROBE:
         imports = set()
         if AGENT_SOURCE in file.parents and file.suffix in {".py", ".pyi"}:
-            for node in ast.walk(ast.parse(source, filename=str(file))):
-                if not isinstance(node, ast.ImportFrom):
-                    continue
-                start = line_starts[node.lineno - 1]
-                end = line_starts[node.lineno] if node.lineno < len(line_starts) else len(source)
-                if match := STORAGE_IMPORT.match(source[start:end]):
-                    imports.add(start + match.start(match.lastgroup))
+            imports.update(storage_import_offsets(file, source, line_starts))
         references = {
-            (match.start(), match.group()) for match in raw_references
+            (match.start(), match.group()) for match in source_references
         } | {
             (original_offset(match.start()), match.group()) for match in joined_references
         }

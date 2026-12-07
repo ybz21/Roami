@@ -114,18 +114,79 @@ def test_red_l1_business_symbol(audit_fixture):
     ]
 
 
+def test_red_escaped_ledger_references_and_writes(audit_fixture):
+    python = f"{AGENT}/dispatch/escaped_ledger.py"
+    go = "internal/agent/execution/escaped_ledger.go"
+    result = audit_fixture(
+        {
+            python: r"""update = "UPDATE\nswarm_goal_pulse SET state='paused'"
+insert = "INSERT INTO\tswarm_pulse_events VALUES (?)"
+delete = "DELETE FROM\x20approval_gate_claims"
+table = "\nswarm_goal_pulse"
+unicode_space = "UPDATE\u0020swarm_member_health SET idle_rounds=0"
+joined = ("DELETE " +
+    "FROM\U00000020context_rollover_" +
+    "checkpoints"
+)
+""",
+            go: r"""package execution
+const insert = "INSERT INTO\nswarm_goal_pulse VALUES (?)"
+const remove = "DELETE FROM\tswarm_pulse_events"
+""",
+        }
+    )
+    assert result.returncode == 1, result.stdout
+    writes = [
+        (python, 1, "swarm_goal_pulse"),
+        (python, 2, "swarm_pulse_events"),
+        (python, 3, "approval_gate_claims"),
+        (python, 5, "swarm_member_health"),
+        (go, 2, "swarm_goal_pulse"),
+        (go, 3, "swarm_pulse_events"),
+    ]
+    references = [
+        *writes,
+        (python, 4, "swarm_goal_pulse"),
+        (python, 7, "context_rollover_checkpoints"),
+    ]
+    writes.append((python, 6, "context_rollover_checkpoints"))
+    assert set(result.stderr.splitlines()) == {
+        *(
+            f"{path}:{line}: persistent goal ledger write to {table} requires a storage or migration owner"
+            for path, line, table in writes
+        ),
+        *(
+            f"{path}:{line}: persistent goal ledger table {table} is private to storage"
+            for path, line, table in references
+        ),
+    }
+
+
 def test_red_storage_import_exception_does_not_hide_other_references(audit_fixture):
     path = f"{AGENT}/dispatch/driver.py"
     result = audit_fixture(
         {
-            path: '"""Example:\nfrom roami_agent.storage import approval_gate_events as events\n"""\n'
-            "from roami_agent.storage import swarm_goal_pulse as pulse  # swarm_member_health\n",
+            path: '''"""Example:
+from roami_agent.storage import approval_gate_events as events
+"""
+from roami_agent.storage import swarm_goal_pulse  # workspace_reservations
+from roami_agent.storage import (  # approval_gate_claims
+    swarm_member_health as health,
+); query = "UPDATE swarm_member_health SET idle_rounds=0"
+团队 = 1; from roami_agent.storage.swarm_goal_pulse import recover; table = "swarm_goal_pulse"
+from roami_agent.storage import approval_gate as approval_gate_events
+''',
         }
     )
     assert result.returncode == 1
     assert result.stderr.splitlines() == [
         f"{path}:2: persistent goal ledger table approval_gate_events is private to storage",
-        f"{path}:4: persistent goal ledger table swarm_member_health is private to storage",
+        f"{path}:4: persistent goal ledger table workspace_reservations is private to storage",
+        f"{path}:5: persistent goal ledger table approval_gate_claims is private to storage",
+        f"{path}:7: persistent goal ledger table swarm_member_health is private to storage",
+        f"{path}:8: persistent goal ledger table swarm_goal_pulse is private to storage",
+        f"{path}:9: persistent goal ledger table approval_gate_events is private to storage",
+        f"{path}:7: persistent goal ledger write to swarm_member_health requires a storage or migration owner",
     ]
 
 
@@ -161,7 +222,13 @@ def test_green_allows_storage_contract_and_isolated_schema_checks(audit_fixture)
         {
             "agent-runtime/migrations/0001_ledger.sql": "CREATE TABLE swarm_goal_pulse (id TEXT);",
             f"{AGENT}/storage/ledger.py": 'QUERY = "INSERT INTO swarm_goal_pulse VALUES(?)"\n',
-            f"{AGENT}/dispatch/driver.py": "from roami_agent.storage import swarm_goal_pulse as pulse\n",
+            f"{AGENT}/dispatch/driver.py": """from roami_agent.storage import swarm_goal_pulse
+from roami_agent.storage import (
+    swarm_member_health as health,
+    workspace_reservations,
+)
+团队 = 1; from roami_agent.storage.swarm_goal_pulse import recover
+""",
             "scripts/dev/quality/agent-wheel-check.sh": 'db.execute("PRAGMA table_info(swarm_goal_pulse)")\n',
             "agent-runtime/tests/test_swarm_goal_pulse.py": 'db.execute("UPDATE swarm_goal_pulse SET id=1")\n',
             f"{LOCALES}/zh-CN/okr.ts": "const key = 'okr.status'\n",
