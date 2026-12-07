@@ -37,7 +37,7 @@ func runCommand(ctx context.Context, rt runtime.Runtime, args []string, w io.Wri
 		}
 		if arg == "--help" || arg == "-h" {
 			topic := []string{command}
-			if command == "member" && len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+			if (command == "member" || command == "schedule") && len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 				topic = append(topic, args[0])
 			}
 			return showHelp(w, topic)
@@ -45,6 +45,9 @@ func runCommand(ctx context.Context, rt runtime.Runtime, args []string, w io.Wri
 	}
 	if command == "--help" || command == "-h" {
 		return showHelp(w, nil)
+	}
+	if command == "schedule" {
+		return runSchedule(ctx, rt, args, w)
 	}
 	if command == "member" {
 		if len(args) == 0 {

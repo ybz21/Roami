@@ -4,6 +4,7 @@ import json
 from collections import Counter
 
 from roami_agent.storage import approval_gate, swarm_goal_pulse, swarm_member_health
+from roami_agent.storage import swarm_goal_schedules as schedules
 from roami_agent.storage.database import row, rows
 from roami_agent.storage.external_action_reconciliation import unresolved_action_count
 from roami_agent.storage.swarm_repository import group, team_conversations
@@ -81,6 +82,7 @@ def snapshot(db, owner, sid):
         }
         if goal
         else None,
+        "schedule": schedules.summary(db, sid),
         "history": history,
         "members": member_views,
         "approvals": approvals,

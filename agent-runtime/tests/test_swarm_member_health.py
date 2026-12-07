@@ -266,6 +266,9 @@ async def test_upgrade_preserves_health_and_shared_posts(tmp_path, monkeypatch, 
     with monkeypatch.context() as old:
         old.setattr(migrations, "SCHEMA_VERSION", version)
         old.setattr(database, "SCHEMA_VERSION", version)
+        old.setattr(
+            "roami_agent.storage.swarm_goal_schedules.pulse_interval", lambda db, sid: 900_000
+        )
         previous = Database(path, tmp_path, managed=False)
         await previous.open()
         runtime = Runtime(previous, ConversationModel())
@@ -289,7 +292,7 @@ async def test_upgrade_preserves_health_and_shared_posts(tmp_path, monkeypatch, 
             lambda db: [
                 entry[0] for entry in db.execute("SELECT version FROM schema_meta ORDER BY version")
             ]
-        ) == list(range(1, 51))
+        ) == list(range(1, migrations.SCHEMA_VERSION + 1))
         assert await upgraded.call(
             lambda db: row(
                 db, "SELECT intake_paused FROM swarm_members WHERE id=?", (member["id"],)

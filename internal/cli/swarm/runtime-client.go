@@ -129,6 +129,10 @@ func requestHuman(ctx context.Context, path string, body any) (json.RawMessage, 
 }
 
 func requestHumanWithTimeout(ctx context.Context, path string, body any, timeout time.Duration) (json.RawMessage, error) {
+	return requestHumanMethod(ctx, http.MethodPost, path, body, timeout)
+}
+
+func requestHumanMethod(ctx context.Context, method, path string, body any, timeout time.Duration) (json.RawMessage, error) {
 	web, err := webclient.ConnectFresh("")
 	if err != nil {
 		return nil, err
@@ -136,12 +140,12 @@ func requestHumanWithTimeout(ctx context.Context, path string, body any, timeout
 	defer web.Client.CloseIdleConnections()
 	web.Client.Timeout = timeout
 	endpoint := web.Origin + "/api/agent" + strings.TrimPrefix(path, "/v1")
-	raw, err := readResponse(openRequest(ctx, web.Client, "POST", endpoint, body, false, ""))
+	raw, err := readResponse(openRequest(ctx, web.Client, method, endpoint, body, false, ""))
 	if rejected, ok := err.(*runtimeError); ok && rejected.status == http.StatusUnauthorized {
 		if err = web.LoginInteractive(); err != nil {
 			return nil, err
 		}
-		return readResponse(openRequest(ctx, web.Client, "POST", endpoint, body, false, ""))
+		return readResponse(openRequest(ctx, web.Client, method, endpoint, body, false, ""))
 	}
 	return raw, err
 }

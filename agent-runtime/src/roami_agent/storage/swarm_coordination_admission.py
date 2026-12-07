@@ -3,6 +3,7 @@
 import json
 
 from roami_agent.protocol.errors import DomainError
+from roami_agent.protocol.identity import now_ms
 from roami_agent.storage.database import row
 from roami_agent.storage.swarm_delegations import current_delegation
 from roami_agent.storage.swarm_goal_pulse import authorize as authorize_pulse
@@ -58,9 +59,22 @@ def batch_context(db, owner, turn_id, *, lease_epoch=None, allow_paused=False):
             started_retry = value["lease_epoch"] > 0 and type(retry) is int and retry > 0
             if marker.get("delegationId") != delegation["id"]:
                 raise DomainError("SWARM_COORDINATION_SCOPE_CONFLICT", 409)
-            check_trigger = getattr(db, "check_schedule_trigger", None)
-            if not started_retry and check_trigger and check_trigger(marker):
-                raise DomainError("SWARM_WAKE_EXPIRED", 409)
+            if not started_retry:
+                from roami_agent.storage.swarm_goal_schedules import NATIVE_KIND, trigger_check
+
+                if marker.get("kind") == NATIVE_KIND:
+                    team = row(db, "SELECT * FROM swarm_groups WHERE id=?", (value["swarm_id"],))
+                    if reason := trigger_check(db, marker, team, delegation, now_ms()):
+                        raise DomainError(
+                            "SWARM_WAKE_EXPIRED"
+                            if reason == "expired_schedule_date"
+                            else "SWARM_SCHEDULE_NOT_CURRENT",
+                            409,
+                        )
+                elif (
+                    check_trigger := getattr(db, "check_schedule_trigger", None)
+                ) and check_trigger(marker):
+                    raise DomainError("SWARM_WAKE_EXPIRED", 409)
     return {**value, **(pulse or {}), "delegation": delegation}
 
 

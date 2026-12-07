@@ -64,6 +64,8 @@ func TestAgentRoutesUseExistingAuthAndDoNotExposeLocalCallbacks(t *testing.T) {
 		{"POST", "/api/agent/swarms/probe/execution-migrations"},
 		{"POST", "/api/agent/swarms/probe/recovery/run"},
 		{"GET", "/api/agent/swarms/probe/pulse"},
+		{"GET", "/api/agent/swarms/probe/schedule"},
+		{"PUT", "/api/agent/swarms/probe/schedule"},
 		{"GET", "/api/agent/swarms/probe/approvals"},
 		{"POST", "/api/agent/swarms/probe/approvals/intent/decision"},
 		{"GET", "/api/agent/conversations/probe/execution"},
@@ -148,7 +150,7 @@ func TestRuntimeCapabilitySettingsCoexistWithSessionCapabilityGuide(t *testing.T
 	}
 }
 
-func TestSwarmPulseAndDecisionForwardAuthenticatedRequests(t *testing.T) {
+func TestSwarmPulseScheduleAndDecisionForwardAuthenticatedRequests(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	data := t.TempDir()
 	t.Setenv("ROAMI_HOME", data)
@@ -175,12 +177,22 @@ func TestSwarmPulseAndDecisionForwardAuthenticatedRequests(t *testing.T) {
 	}
 	const payload = `{"baseVersionId":"version","decision":"approved"}`
 	const pulse = `{"data":{"state":"stalled","recovery":{"unresolvedCount":1,"blocked":true}}}`
+	const schedule = `{"data":{"enabled":false,"configEpoch":1,"recent":[]}}`
+	const scheduleUpdate = `{"enabled":false,"expectedConfigEpoch":0}`
 	runtime := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("X-Roami-Owner") != "local" || r.Header.Get("X-Roami-Member-Credential") != "" || r.Header.Get("Cookie") != "" {
 			t.Error("runtime received an untrusted identity header")
 		}
 		if r.Method == http.MethodGet && r.URL.Path == "/v1/swarms/team/pulse" {
 			_, _ = io.WriteString(w, pulse)
+			return
+		}
+		if r.URL.Path == "/v1/swarms/team/schedule" {
+			body, err := io.ReadAll(r.Body)
+			if err != nil || (r.Method == http.MethodPut && string(body) != scheduleUpdate) {
+				t.Errorf("unexpected schedule update: %s %v", body, err)
+			}
+			_, _ = io.WriteString(w, schedule)
 			return
 		}
 		body, err := io.ReadAll(r.Body)
@@ -210,6 +222,8 @@ func TestSwarmPulseAndDecisionForwardAuthenticatedRequests(t *testing.T) {
 		status                          int
 	}{
 		{http.MethodGet, "/pulse", "", pulse, http.StatusOK},
+		{http.MethodGet, "/schedule", "", schedule, http.StatusOK},
+		{http.MethodPut, "/schedule", scheduleUpdate, schedule, http.StatusOK},
 		{http.MethodPost, "/approvals/intent/decision", payload, `{"error":{"code":"ACTION_VERSION_SUPERSEDED"}}`, http.StatusConflict},
 	} {
 		req, err := http.NewRequest(check.method, proxy.URL+"/api/agent/swarms/team"+check.path, strings.NewReader(check.request))

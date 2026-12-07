@@ -9,6 +9,7 @@ from roami_agent.protocol.identity import now_ms
 from roami_agent.replies.notifications import Notifications
 from roami_agent.storage import approval_gate
 from roami_agent.storage import swarm_goal_pulse as pulse
+from roami_agent.storage import swarm_goal_schedules as schedules
 from roami_agent.storage import swarm_member_health as member_health
 from roami_agent.storage.database import row
 from roami_agent.storage.runtime_retention import archived_record
@@ -121,7 +122,9 @@ class GoalReconciler:
     async def tick(self):
         def tick(db):
             stamp = now_ms()
-            return pulse.queue_due(db, stamp) + queue_ready(db, stamp)
+            return (
+                pulse.queue_due(db, stamp) + schedules.queue_due(db, stamp) + queue_ready(db, stamp)
+            )
 
         if await self.db.call(tick, write=True):
             self.wakeup.set()

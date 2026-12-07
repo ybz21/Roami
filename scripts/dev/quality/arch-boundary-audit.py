@@ -57,6 +57,8 @@ BUSINESS_TERMS = re.compile(
 LEDGER_OWNERS = (Path("agent-runtime/migrations"), AGENT_SOURCE / "storage")
 LEDGER_TABLES = (
     "swarm_goal_pulse",
+    "swarm_goal_schedules",
+    "swarm_schedule_occurrences",
     "swarm_pulse_events",
     "swarm_pulse_admissions",
     "tool_call_reconciliations",
@@ -72,6 +74,7 @@ LEDGER_NAME = r"\b(?:" + "|".join(LEDGER_TABLES) + r")\b"
 LEDGER_REFERENCE = re.compile(LEDGER_NAME, re.IGNORECASE)
 LEDGER_STORAGE_MODULES = {
     "swarm_goal_pulse",
+    "swarm_goal_schedules",
     "swarm_member_health",
     "swarm_recovery_attempts",
     "workspace_reservations",
@@ -88,6 +91,7 @@ LEDGER_TESTS = {
         "preflight_gate",
         "swarm_context_rollover",
         "swarm_goal_pulse",
+        "swarm_goal_schedules",
         "swarm_member_health",
         "swarm_pulse_view",
     )

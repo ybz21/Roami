@@ -1,4 +1,7 @@
 export default {
+  'common.edit': "编辑",
+  'common.save': "保存",
+  'common.saving': "正在保存…",
   'common.create': '新建',
   'common.cancel': '取消',
   'common.copy': '复制',

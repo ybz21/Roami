@@ -1,0 +1,16 @@
+:root {
+  color-scheme: light dark;
+  font-family: system-ui, sans-serif;
+  line-height: 1.6;
+}
+body { margin: 0; }
+main { max-inline-size: 72ch; margin-inline: auto; padding: 1rem; }
+a { text-underline-offset: .15em; }
+pre { overflow: auto; }
+section { border-block-start: 1px solid GrayText; padding-block: 1rem; }
+section h2 { margin-block-start: 0; }
+dl { display: grid; gap: .25rem 1rem; grid-template-columns: auto 1fr; }
+dd { margin: 0; }
+summary { cursor: pointer; }
+fieldset { display: flex; flex-wrap: wrap; gap: .75rem; margin-block: .75rem; }
+label { display: grid; align-content: start; gap: .25rem; }

@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>团队定时节拍 · 技术设计</title>
+  <link rel="stylesheet" href="cadence.css">
+</head>
+<body>
+  <main>
+    <nav aria-label="设计文档"><a href="index.html">设计总览</a> · <a href="product.html">产品设计与原型</a></nav>
+    <h1>技术设计</h1>
+    <section>
+      <h2>配置和时间</h2>
+      <p>Schema v51 增加团队配置与槽位回执两张表。保存请求以配置版本做乐观并发检查。一次成功保存推进版本，并以保存时刻起算下一拍。同一事务同步当前委托的健康脉搏间隔，后续新委托也读取团队保存的间隔。</p>
+      <p>槽位按 IANA 时区和 ISO 星期判断，统一存 UTC 毫秒。静默时段起点包含、终点排除，可跨午夜。下次触发仅展示可运行的槽位。春季跳过消失的墙上时刻，秋季采用第一次出现的重复时刻。同一绝对时刻有多个槽位时，槽位 ID 按字典序最后一个触发。</p>
+    </section>
+    <section>
+      <h2>调度和派发</h2>
+      <ol>
+        <li><code>GoalReconciler</code> 每秒读取到期索引。逐日遍历游标之后的槽位，按顺序写入更早的合并回执。停机覆盖静默槽位时也记录该槽位，最新槽位落在静默时段时跳过本次唤醒。</li>
+        <li>最新槽位检查归档、暂停、当前委托、完成状态及熔断。通过检查后用配置版本、槽位和日期构成稳定触发身份，经 <code>swarm.goal.wake</code> 入队。回执、游标和队列写入同一事务。</li>
+        <li>派发沿用 <code>PreflightGate</code>。队列推进和未启动 Main 轮次的准入都会核对日期及配置版本。Main 的上下文冻结槽位提示并沿用原授权。现有后台健康通知记录失败与受阻。</li>
+      </ol>
+    </section>
+    <section>
+      <h2>接口和兼容</h2>
+      <p>GET 返回配置与最近十条回执。保存经过 Web 认证和宿主授权。团队脉搏快照同时返回节拍摘要，桌面与 Android 共用一套内联表单和工作区草稿。</p>
+      <p><code>swarm_goal_wait</code> 对所有团队注册。宿主从当前配置生成下一拍证据，在持久化等待和最终回复时再次核对。已有项目仅在宿主节拍未启用时读取旧日程。项目就绪检查使用当前委托和配置版本的真实唤醒回执。</p>
+    </section>
+  </main>
+</body>
+</html>

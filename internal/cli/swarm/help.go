@@ -35,25 +35,28 @@ type helpSpec struct {
 }
 
 var helpSpecs = map[string]helpSpec{
-	"migrate":         {"迁移已停止成员的执行器与模型", "SWARM_ID --file JSON|- [--json]", "roami swarm migrate SWARM_ID --file migration.json", []string{"须先暂停并取得成员停止证明；保留身份和历史，不自动派发。"}},
-	"new":             {"创建团队", "NAME --key KEY --goal TEXT [--main-conversation ID] [--dir PATH]", `roami swarm new review --key review-1 --goal "检查项目"`, []string{"默认复用节点 Main；成员由受管任务执行。团队管理命令通过 Roami Web 登录验证。"}},
-	"ls":              {"列出团队", "[--archived] [--json]", "roami swarm ls --json", nil},
-	"status":          {"查看团队状态与计划修订", "SWARM_ID [--follow] [--json]", "roami swarm status SWARM_ID --follow", nil},
-	"show":            {"查看团队详情", "SWARM_ID [--json]", "roami swarm show SWARM_ID --json", nil},
-	"members":         {"查看成员与任务修订", "SWARM_ID [--json]", "roami swarm members SWARM_ID --json", nil},
-	"board":           {"查看看板", "SWARM_ID [--follow] [--json]", "roami swarm board SWARM_ID --follow", []string{"结果经独立验收，不能手动移到完成。"}},
-	"work":            {"查看成员或工作项", "SWARM_ID MEMBER|WORK_ID [--json]", "roami swarm work SWARM_ID api --json", nil},
-	"collect":         {"收集成员结果", "SWARM_ID [--json]", "roami swarm collect SWARM_ID --json", nil},
-	"chat":            {"查看最近讨论与结果", "SWARM_ID [--limit N] [--follow] [--json]", "roami swarm chat SWARM_ID --follow", []string{"--follow 不保证补齐超出快照窗口的历史。"}},
-	"inbox":           {"查看待处理消息", "SWARM_ID [--member ID] [--before N] [--limit N] [--json]\n  roami swarm inbox SWARM_ID --task ID --run ID --task-revision N [--json]", "roami swarm inbox SWARM_ID --limit 20", []string{"普通查看不冒充 Main 已读；绑定成员读取只记录获取，不表示已解决或任务完成。"}},
-	"pulse":           {"查看团队健康、最近脉搏与待处理事项", "SWARM_ID [--json]", "roami swarm pulse SWARM_ID --json", []string{"读取宿主账本；--json 返回完整脉搏快照。"}},
-	"recover":         {"检查并恢复团队", "SWARM_ID [--json]", "roami swarm recover SWARM_ID", []string{"须验证 Roami Web 登录。返回逐项回执。"}},
-	"wake":            {"从外部唤醒持续目标", "SWARM_ID --delegation ID --key KEY [--dry-run] [--json]", "roami swarm wake SWARM_ID --delegation DELEGATION_ID --key OCCURRENCE_ID --dry-run", []string{"同一次触发沿用同一个 key。accepted 表示触发已保存。"}},
-	"say":             {"给 Main 或成员补充需求", `SWARM_ID TEXT --key KEY [--to MEMBER --task-revision N] [--json]`, `roami swarm say SWARM_ID "补充测试" --to api --task-revision 1 --key revise-1`, []string{"须在终端验证 Roami Web 登录。指定成员时继续原任务；未知结果保持原 key、文本、接收人与任务修订。"}},
-	"post":            {"回传成员讨论与进展", "SWARM_ID TEXT --key KEY --task ID --run ID --task-revision N [选项]", `roami swarm post SWARM_ID "接口已就绪，待验收" --key note-1 --task TASK_ID --run RUN_ID --task-revision 1`, []string{"可选 --kind progress|question|blocker|handoff|reply、--message-key KEY、--reply-to ID、--recipient-member ID。", "question / blocker / handoff 持久等待原 Main 处理；不会自动唤醒模型或注入终端。"}},
-	"plan":            {"更新团队计划", "SWARM_ID --file JSON|- [--json]", "roami swarm plan SWARM_ID --file plan.json", []string{`JSON 示例：{"commandKey":"plan-1","expectedRevision":1,"items":[{"member":"api","executor":"codex","title":"接口实现","goal":"实现接口","acceptance":"接口测试通过"}]}`, "计划使用 expectedRevision；结果需独立验收。"}},
-	"member add":      {"派发成员任务", "SWARM_ID NAME --executor EXECUTOR --goal TEXT --acceptance TEXT --key KEY --revision N [选项]", `roami swarm member add SWARM_ID api --executor codex --goal "实现接口" --acceptance "测试通过" --key api-1 --revision 1`, []string{"可选 --member-id ID、--title TEXT、--depends-on '成员@修订#产物ID'、--integration。", "登记后的成员必须传 --member-id，不按新名字创建替代成员。"}},
-	"member register": {"登记成员职责", "SWARM_ID NAME --executor EXECUTOR --duty TEXT --key KEY --revision N", `roami swarm member register SWARM_ID api --executor codex --duty "接口开发" --key api-role-1 --revision 1`, []string{"只登记职责，不派发任务、不创建运行实例；后续计划须传 memberId。"}},
+	"migrate":          {"迁移已停止成员的执行器与模型", "SWARM_ID --file JSON|- [--json]", "roami swarm migrate SWARM_ID --file migration.json", []string{"须先暂停并取得成员停止证明；保留身份和历史，不自动派发。"}},
+	"new":              {"创建团队", "NAME --key KEY --goal TEXT [--main-conversation ID] [--dir PATH]", `roami swarm new review --key review-1 --goal "检查项目"`, []string{"默认复用节点 Main；成员由受管任务执行。团队管理命令通过 Roami Web 登录验证。"}},
+	"ls":               {"列出团队", "[--archived] [--json]", "roami swarm ls --json", nil},
+	"status":           {"查看团队状态与计划修订", "SWARM_ID [--follow] [--json]", "roami swarm status SWARM_ID --follow", nil},
+	"show":             {"查看团队详情", "SWARM_ID [--json]", "roami swarm show SWARM_ID --json", nil},
+	"members":          {"查看成员与任务修订", "SWARM_ID [--json]", "roami swarm members SWARM_ID --json", nil},
+	"board":            {"查看看板", "SWARM_ID [--follow] [--json]", "roami swarm board SWARM_ID --follow", []string{"结果经独立验收，不能手动移到完成。"}},
+	"work":             {"查看成员或工作项", "SWARM_ID MEMBER|WORK_ID [--json]", "roami swarm work SWARM_ID api --json", nil},
+	"collect":          {"收集成员结果", "SWARM_ID [--json]", "roami swarm collect SWARM_ID --json", nil},
+	"chat":             {"查看最近讨论与结果", "SWARM_ID [--limit N] [--follow] [--json]", "roami swarm chat SWARM_ID --follow", []string{"--follow 不保证补齐超出快照窗口的历史。"}},
+	"inbox":            {"查看待处理消息", "SWARM_ID [--member ID] [--before N] [--limit N] [--json]\n  roami swarm inbox SWARM_ID --task ID --run ID --task-revision N [--json]", "roami swarm inbox SWARM_ID --limit 20", []string{"普通查看不冒充 Main 已读；绑定成员读取只记录获取，不表示已解决或任务完成。"}},
+	"schedule show":    {"查看团队定时节拍", "SWARM_ID [--json]", "roami swarm schedule show SWARM_ID", nil},
+	"schedule set":     {"保存团队定时节拍", "SWARM_ID --tz IANA --slots HH:MM=slot[,...] [--weekdays 1-5|1,2,3,4,5] [--quiet HH:MM-HH:MM | --clear-quiet] [--pulse-minutes N] [--disable] [--json]", "roami swarm schedule set SWARM_ID --tz Asia/Shanghai --slots 09:00=morning,15:00=afternoon --weekdays 1-5", []string{"须验证 Roami Web 登录。新槽位默认每天运行；--weekdays 同时应用到所有槽位。"}},
+	"schedule disable": {"停用团队定时节拍", "SWARM_ID [--json]", "roami swarm schedule disable SWARM_ID", []string{"保留槽位和健康脉搏配置。须验证 Roami Web 登录。"}},
+	"pulse":            {"查看团队健康、最近脉搏与待处理事项", "SWARM_ID [--json]", "roami swarm pulse SWARM_ID --json", []string{"读取宿主账本；--json 返回完整脉搏快照。"}},
+	"recover":          {"检查并恢复团队", "SWARM_ID [--json]", "roami swarm recover SWARM_ID", []string{"须验证 Roami Web 登录。返回逐项回执。"}},
+	"wake":             {"从外部唤醒持续目标", "SWARM_ID --delegation ID --key KEY [--dry-run] [--json]", "roami swarm wake SWARM_ID --delegation DELEGATION_ID --key OCCURRENCE_ID --dry-run", []string{"同一次触发沿用同一个 key。accepted 表示触发已保存。"}},
+	"say":              {"给 Main 或成员补充需求", `SWARM_ID TEXT --key KEY [--to MEMBER --task-revision N] [--json]`, `roami swarm say SWARM_ID "补充测试" --to api --task-revision 1 --key revise-1`, []string{"须在终端验证 Roami Web 登录。指定成员时继续原任务；未知结果保持原 key、文本、接收人与任务修订。"}},
+	"post":             {"回传成员讨论与进展", "SWARM_ID TEXT --key KEY --task ID --run ID --task-revision N [选项]", `roami swarm post SWARM_ID "接口已就绪，待验收" --key note-1 --task TASK_ID --run RUN_ID --task-revision 1`, []string{"可选 --kind progress|question|blocker|handoff|reply、--message-key KEY、--reply-to ID、--recipient-member ID。", "question / blocker / handoff 持久等待原 Main 处理；不会自动唤醒模型或注入终端。"}},
+	"plan":             {"更新团队计划", "SWARM_ID --file JSON|- [--json]", "roami swarm plan SWARM_ID --file plan.json", []string{`JSON 示例：{"commandKey":"plan-1","expectedRevision":1,"items":[{"member":"api","executor":"codex","title":"接口实现","goal":"实现接口","acceptance":"接口测试通过"}]}`, "计划使用 expectedRevision；结果需独立验收。"}},
+	"member add":       {"派发成员任务", "SWARM_ID NAME --executor EXECUTOR --goal TEXT --acceptance TEXT --key KEY --revision N [选项]", `roami swarm member add SWARM_ID api --executor codex --goal "实现接口" --acceptance "测试通过" --key api-1 --revision 1`, []string{"可选 --member-id ID、--title TEXT、--depends-on '成员@修订#产物ID'、--integration。", "登记后的成员必须传 --member-id，不按新名字创建替代成员。"}},
+	"member register":  {"登记成员职责", "SWARM_ID NAME --executor EXECUTOR --duty TEXT --key KEY --revision N", `roami swarm member register SWARM_ID api --executor codex --duty "接口开发" --key api-role-1 --revision 1`, []string{"只登记职责，不派发任务、不创建运行实例；后续计划须传 memberId。"}},
 	"member rollover": {"给已停止的成员切换上下文", "SWARM_ID MEMBER_ID --file JSON|- [--json]", "roami swarm member rollover SWARM_ID MEMBER_ID --file rollover.json", []string{
 		`{"commandKey":"rollover-1","taskId":"TASK_ID","expectedGeneration":1,"expectedTaskRevision":1,"expectedRunId":"RUN_ID","expectedModel":"MODEL","preparedLaunchKey":"PREPARED_KEY"}`,
 		"先在相同目录准备同执行器、同模型的新会话。切换保留工作项与原任务，下轮由原任务继续。",
@@ -92,24 +95,32 @@ func showHelp(w io.Writer, topics []string) error {
 		}
 		p.More = "roami swarm --help"
 	} else {
-		if name != "" && name != "member" {
+		if name != "" && name != "member" && name != "schedule" {
 			return fmt.Errorf("未知团队帮助主题 %q；使用 roami swarm --help 查看命令", name)
 		}
 		var rows []clihelp.Entry
-		for command, spec := range specs {
-			if name == "member" && strings.HasPrefix(command, "member ") {
-				rows = append(rows, clihelp.Entry{Name: strings.TrimPrefix(command, "member "), Description: spec.summary})
-			} else if name != "member" && !strings.Contains(command, " ") {
-				rows = append(rows, clihelp.Entry{Name: command, Description: spec.summary})
+		if name != "" {
+			prefix := name + " "
+			for command, spec := range specs {
+				if action, ok := strings.CutPrefix(command, prefix); ok {
+					rows = append(rows, clihelp.Entry{Name: action, Description: spec.summary})
+				}
 			}
-		}
-		if name == "member" {
-			p.Command += " member"
-			p.Summary = "登记、调整与查看成员"
-			p.Usage = []string{"roami swarm member <命令> [参数]"}
-			p.More = "roami swarm member <命令> -h"
+			summary := map[string]string{"member": "登记、调整与查看成员", "schedule": "查看和配置团队定时节拍"}
+			p.Command += " " + name
+			p.Summary = summary[name]
+			p.Usage = []string{p.Command + " <命令> [参数]"}
+			p.More = p.Command + " <命令> -h"
 		} else {
-			rows = append(rows, clihelp.Entry{Name: "member", Description: "登记、调整与查看成员"})
+			for command, spec := range specs {
+				if !strings.Contains(command, " ") {
+					rows = append(rows, clihelp.Entry{Name: command, Description: spec.summary})
+				}
+			}
+			rows = append(rows,
+				clihelp.Entry{Name: "member", Description: "登记、调整与查看成员"},
+				clihelp.Entry{Name: "schedule", Description: "查看和配置团队定时节拍"},
+			)
 		}
 		if name == "" {
 			seen := map[string]bool{}
@@ -139,5 +150,5 @@ func NativeHelpTopic(topics []string) bool {
 	if _, ok := helpSpecs[name]; ok {
 		return true
 	}
-	return slices.Contains([]string{"", "member", "create", "list", "feed", "member-add", "member-register", "member-lifecycle", "member lifecycle", "member-inspect", "member list", "pause", "resume", "stop", "archive"}, name)
+	return slices.Contains([]string{"", "member", "schedule", "create", "list", "feed", "member-add", "member-register", "member-lifecycle", "member lifecycle", "member-inspect", "member list", "pause", "resume", "stop", "archive"}, name)
 }

@@ -4,6 +4,7 @@ import json
 
 from roami_agent.protocol.errors import DomainError, GoalWorkUnsettled
 from roami_agent.protocol.identity import now_ms
+from roami_agent.storage import swarm_goal_schedules as schedules
 from roami_agent.storage.database import row, rows
 from roami_agent.storage.swarm_goal_checkpoint import (
     active_next_steps,
@@ -130,11 +131,22 @@ def proposal(db, binding):
     return stored_checkpoint(db, binding, value, PREFIX)
 
 
+def check_evidence(db, scope, schedule):
+    actual = schedules.schedule_evidence(db, scope, now_ms())
+    if actual is None and schedule.get("kind") != schedules.SOURCE_KIND:
+        return
+    if actual is None or {k: v for k, v in actual.items() if k != "observedAtMs"} != {
+        k: v for k, v in schedule.items() if k != "observedAtMs"
+    }:
+        raise DomainError("GOAL_SCHEDULE_CHANGED", 409)
+
+
 def save_wait(db, binding, context, reason, schedule):
     if schedule["nextDueMs"] <= now_ms():
         raise DomainError("GOAL_SCHEDULE_NOT_FUTURE", 409)
     if wait_context(db, binding) != context:
         raise DomainError("SWARM_GOAL_CHECKPOINT_CHANGED", 409)
+    check_evidence(db, context["scope"], schedule)
     payload = {**context, "reason": reason, "schedule": schedule}
     return receipt(
         db,
@@ -152,3 +164,4 @@ def check_wait(db, binding, previous):
         raise DomainError("SWARM_GOAL_CHECKPOINT_CHANGED", 409)
     if previous["schedule"]["nextDueMs"] <= now_ms():
         raise DomainError("GOAL_SCHEDULE_NOT_FUTURE", 409)
+    check_evidence(db, context["scope"], previous["schedule"])

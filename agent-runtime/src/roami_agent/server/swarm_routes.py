@@ -18,6 +18,7 @@ from roami_agent.server.swarm_stream import SwarmStreams
 from roami_agent.spi import ScheduleTrigger, current_delegation, queue_schedule_trigger
 from roami_agent.storage import approval_gate, swarm_pulse_view
 from roami_agent.storage import swarm_goal_pulse as pulse
+from roami_agent.storage import swarm_goal_schedules as schedules
 from roami_agent.storage.swarm_repository import group
 
 Owner = Annotated[str, Header(alias="X-Roami-Owner", min_length=1, max_length=200)]
@@ -261,6 +262,16 @@ def mount_swarm_routes(app, runtime, *, socket_auth=None):
     @app.get("/v1/swarms/{sid}/pulse")
     async def swarm_pulse(sid: str, owner: Owner):
         return {"data": await runtime.db.call(lambda db: swarm_pulse_view.snapshot(db, owner, sid))}
+
+    @app.get("/v1/swarms/{sid}/schedule")
+    async def swarm_schedule(sid: str, owner: Owner):
+        return {"data": await runtime.db.call(lambda db: schedules.view(db, owner, sid))}
+
+    @app.put("/v1/swarms/{sid}/schedule")
+    async def save_swarm_schedule(sid: str, body: dict, owner: HostOwner):
+        saved = await runtime.db.call(lambda db: schedules.save(db, owner, sid, body), write=True)
+        runtime.wakeup.set()
+        return {"data": saved}
 
     @app.post("/v1/swarms/{sid}/recovery/run")
     async def recover_swarm(sid: str, owner: HostOwner):

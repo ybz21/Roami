@@ -36,6 +36,7 @@ def enqueue(
     limit=20,
     initial_goal_id=None,
     schedule_trigger=None,
+    schedule_focus=None,
     result_redelivery=False,
     pulse_occurrence=None,
     approval_resume=None,
@@ -118,6 +119,7 @@ def enqueue(
                     **({"resultRedelivery": True} if result_redelivery else {}),
                     **({"initialGoalId": initial_goal_id} if initial_goal_id else {}),
                     **({"approvalResume": approval_resume} if approval_resume else {}),
+                    **({"scheduleFocus": schedule_focus} if schedule_focus else {}),
                     **(
                         {"scheduleTrigger": schedule_trigger}
                         if schedule_trigger is not None
@@ -158,6 +160,7 @@ def admitted_batch(db, owner, turn_id, *, lease_epoch=None, repair=False):
     tick = row(
         db,
         "SELECT json_extract(payload_json,'$.scheduleTrigger') AS slot, "
+        "json_extract(payload_json,'$.scheduleFocus') AS focus, "
         "json_extract(payload_json,'$.resultRedelivery') AS redelivery, "
         "json_extract(payload_json,'$.approvalResume') AS approval_resume FROM jobs "
         "WHERE kind='turn.run' AND aggregate_id=?",
@@ -172,6 +175,7 @@ def admitted_batch(db, owner, turn_id, *, lease_epoch=None, repair=False):
         **({"resultRedelivery": True} if tick and tick["redelivery"] else {}),
         **({"initialGoal": True} if start else {}),
         **({"scheduleTrigger": json.loads(tick["slot"])} if tick and tick["slot"] else {}),
+        **({"scheduleFocus": json.loads(tick["focus"])} if tick and tick["focus"] else {}),
         **(
             {"approvalResume": json.loads(tick["approval_resume"])}
             if tick and tick["approval_resume"]

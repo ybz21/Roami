@@ -553,7 +553,7 @@ class Scheduler:
             scheduled_admission_failed,
         )
         from roami_agent.storage.swarm_delegations import current_delegation
-        from roami_agent.storage.swarm_schedule_trigger import advance
+        from roami_agent.storage.swarm_schedule_trigger import advance, check
 
         def finish(db, code=None, fence=None):
             return advance(
@@ -574,12 +574,12 @@ class Scheduler:
 
             def select(db):
                 try:
-                    current_delegation(db, owner, sid, marker["delegationId"])
+                    goal = current_delegation(db, owner, sid, marker["delegationId"])
                 except DomainError as exc:
                     if exc.status >= 500:
                         raise
                     return None
-                if self.check_schedule_trigger and self.check_schedule_trigger(marker):
+                if check(db, payload, goal, self.check_schedule_trigger):
                     return None
                 return pulse.breaker_open(db, marker["delegationId"], due_only=True)
 

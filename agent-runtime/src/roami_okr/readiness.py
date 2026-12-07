@@ -19,8 +19,9 @@ def queue_verification(db, wake_job):
 
 
 class ProjectReadiness:
-    def __init__(self, runtime, schedule):
+    def __init__(self, runtime, schedule, *, native_schedule=None):
         self.runtime, self.schedule, self.db = runtime, schedule, runtime.db
+        self.native_schedule = native_schedule
 
     @staticmethod
     def scope(db, owner, cid):
@@ -87,6 +88,16 @@ class ProjectReadiness:
             return await self.reconcile(owner, *args)
 
         try:
+            if (
+                self.native_schedule
+                and (native := await self.native_schedule(scope, include_receipt=True)) is not None
+            ):
+                job_id = native.pop("lastQueuedJobId", None)
+                return {
+                    **native,
+                    "verifiedScheduledTrigger": bool(job_id),
+                    **({"scheduledTriggerJobId": job_id} if job_id else {}),
+                }
             return await self.schedule.read(scope, reconcile=reconcile)
         except (DomainError, OSError, TimeoutError) as exc:
             return {

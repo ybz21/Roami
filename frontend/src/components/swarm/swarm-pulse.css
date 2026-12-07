@@ -88,3 +88,79 @@ dl.swarm-pulse-meta { display:grid; grid-template-columns:auto minmax(0,1fr); }
 .swarm-pulse-summary > span { width:var(--sp-2); height:var(--sp-2); border-radius:var(--r-pill); background:var(--pulse-color,var(--warn)); }
 html[data-pointer="coarse"] .swarm-pulse-panel :is(button,summary) { min-height:var(--tap); }
 html[data-pointer="coarse"] .swarm-pulse-panel summary { line-height:var(--tap); }
+
+.swarm-schedule-heading {
+  display:flex;
+  justify-content:space-between;
+  align-items:center;
+  gap:var(--sp-3);
+}
+.swarm-schedule-heading h3 { margin:0; }
+.swarm-schedule-summary {
+  margin:var(--sp-2) 0 0;
+  row-gap:var(--sp-1);
+}
+
+.swarm-schedule-form {
+  display:grid;
+  gap:var(--sp-3);
+  margin-top:var(--sp-3);
+  max-width:var(--content-form);
+}
+.swarm-schedule-form fieldset {
+  display:grid;
+  gap:var(--sp-2);
+  min-width:0;
+  padding:0;
+  margin:0;
+  border:0;
+}
+.swarm-schedule-fields {
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,calc(var(--sp-5) * 6)),1fr));
+  gap:var(--sp-2) var(--sp-3);
+}
+.swarm-schedule-form label {
+  display:grid;
+  gap:var(--sp-1);
+  min-width:0;
+  color:var(--text-dim);
+  font-size:var(--fs-sm);
+}
+.swarm-schedule-form :is(input:not([type="checkbox"]),select,textarea) {
+  box-sizing:border-box;
+  width:100%;
+  min-width:0;
+  padding:var(--sp-2);
+  font:inherit;
+  color:var(--text-bright);
+  background:var(--bg-base);
+  border:1px solid var(--border);
+  border-radius:var(--r-xs);
+}
+.swarm-schedule-form textarea { resize:vertical; }
+.swarm-schedule-form .swarm-schedule-toggle {
+  display:flex;
+  align-items:center;
+  gap:var(--sp-2);
+  width:fit-content;
+  color:var(--text-bright);
+}
+.swarm-schedule-toggle input { accent-color:var(--accent-solid); margin:0; }
+.swarm-schedule-slots {
+  display:grid;
+  gap:var(--sp-2);
+  padding-block:var(--sp-2);
+}
+.swarm-schedule-form .swarm-schedule-slot {
+  border-top:1px solid var(--border-subtle);
+  padding-block:var(--sp-2);
+}
+.swarm-schedule-slot legend {
+  padding:0 var(--sp-2) 0 0;
+  color:var(--text-dim);
+  font-size:var(--fs-sm);
+}
+html[data-pointer="coarse"] .swarm-schedule-form :is(.swarm-schedule-toggle,input:not([type="checkbox"]),select,textarea) {
+  min-height:var(--tap);
+}

@@ -98,6 +98,7 @@ from roami_agent.storage.artifact_store import ArtifactStore
 from roami_agent.storage.database import Database
 from roami_agent.storage.native_sessions import NativeSessions
 from roami_agent.storage.swarm_goal_pulse import KIND as GOAL_PULSE_JOB
+from roami_agent.storage.swarm_goal_schedules import HostGoalScheduleSource
 from roami_agent.storage.swarm_members import MEMBER_MODEL_JOB
 from roami_agent.storage.task_deliverables import TaskDeliverables
 from roami_agent.storage.turn_journal import TurnJournal
@@ -266,11 +267,13 @@ class Runtime:
         self.goal_continuation = GoalContinuation(
             database, lambda: self.reply_review, self.settings.memory_timezone
         )
-        goal_schedule = None
-        if plugin.schedule_source:
-            source = plugin.schedule_source(self.settings, targets, self.files, self.tools)
-            goal_schedule = GoalSchedule(database, source)
-            self.goal_continuation.schedule = goal_schedule
+        fallback = (
+            plugin.schedule_source(self.settings, targets, self.files, self.tools)
+            if plugin.schedule_source
+            else None
+        )
+        goal_schedule = GoalSchedule(database, HostGoalScheduleSource(database, fallback))
+        self.goal_continuation.schedule = goal_schedule
         self.tasks.revisions.project_workspace = targets.project_workspace
         if isinstance(self.executor, CodingExecutor):
             self.executor.project_workspace = targets.project_workspace
@@ -345,8 +348,7 @@ class Runtime:
         )
         register_swarm_goal_tools(self.tools, database, self.wakeup)
         register_research_tools(self.tools, self.tasks)
-        if goal_schedule:
-            register_schedule_wait(self.tools, goal_schedule)
+        register_schedule_wait(self.tools, goal_schedule)
         register_foundations(self.tools, self.settings)
         coordination = SwarmCoordinationPolicy(database, scopes, plugin.tools)
         self.tools.admission = FileScope(scopes, coordination).admit
