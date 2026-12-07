@@ -122,6 +122,35 @@ func normalizeSize(cols, rows uint16) (uint16, uint16) {
 	return cols, rows
 }
 
+// FilterInheritedEnv removes caller state before starting a host or pane.
+func FilterInheritedEnv(env []string) []string {
+	out := make([]string, 0, len(env))
+	for _, entry := range env {
+		key, value, _ := strings.Cut(entry, "=")
+		if runtime.GOOS == "windows" {
+			key = strings.ToUpper(key)
+		}
+		switch key {
+		case "TMUX", "TMUX_PANE", "TMUX_BIN", "TMUX_TMPDIR", "ROAMI_ISOLATED_TMUX",
+			"NO_COLOR", "TTMUX_NO_COLOR", "CI", "CODEX_CI",
+			"CODEX_SESSION_ID", "CODEX_THREAD_ID", "CODEX_TOOL_CALL_ID", "CODEX_MANAGED_BY_NPM",
+			"CODEX_MANAGED_PACKAGE_ROOT", "CODEX_VERSION", "CODEX_APPLY_PATCH_PRESERVE_LINE_ENDINGS",
+			"CODEX_SANDBOX", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "ROAMI_SESSION", "ROAMI_PANE":
+			continue
+		case "TERM":
+			if value == "" || value == "dumb" {
+				continue
+			}
+		case "COLORTERM":
+			if value == "" {
+				continue
+			}
+		}
+		out = append(out, entry)
+	}
+	return out
+}
+
 func mergeEnv(base, extra []string) []string {
 	out := make([]string, 0, len(base)+len(extra)+2)
 	index := make(map[string]int, len(base)+len(extra))
@@ -145,14 +174,20 @@ func mergeEnv(base, extra []string) []string {
 		index[key] = len(out)
 		out = append(out, kv)
 	}
-	for _, kv := range base {
+	for _, kv := range FilterInheritedEnv(base) {
 		put(kv)
+	}
+	// Set COLORTERM before applying overrides so an explicit empty value survives.
+	if _, ok := index["COLORTERM"]; !ok && runtime.GOOS != "windows" {
+		put("COLORTERM=truecolor")
 	}
 	for _, kv := range extra {
 		put(kv)
 	}
-	if _, hasTerm := index["TERM"]; !hasTerm && runtime.GOOS != "windows" {
-		put("TERM=xterm-256color")
+	if runtime.GOOS != "windows" {
+		if pos, ok := index["TERM"]; !ok || out[pos] == "TERM=" || out[pos] == "TERM=dumb" {
+			put("TERM=xterm-256color")
+		}
 	}
 	return out
 }

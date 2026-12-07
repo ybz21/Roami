@@ -178,6 +178,34 @@ func TestEmulatorQueriesScrollbackAndLastRealCol(t *testing.T) {
 	}
 }
 
+func TestEmulatorColonSGRColorsSurviveSnapshot(t *testing.T) {
+	em := NewEmulator(40, 4, 100)
+	em.Feed([]byte("\x1b[1;38:5:244;48:2::11:12:13mA\x1b[38:2::20:30:40;48:5:125mB\x1b[4:3;48:2::1:2mC\x1b[mD"))
+	snap := em.SnapshotANSI()
+	for _, want := range []string{"\x1b[0;1;38;5;244;48;2;11;12;13mA", "\x1b[0;1;38;2;20;30;40;48;5;125mBC"} {
+		if !strings.Contains(string(snap), want) {
+			t.Errorf("snapshot missing %q: %q", want, snap)
+		}
+	}
+	for name, vt := range map[string]*Emulator{"original": em, "replayed": NewEmulator(40, 4, 100)} {
+		if name == "replayed" {
+			vt.Feed(snap)
+		}
+		row := vt.cur.grid[0]
+		want := []vtCell{
+			{ch: 'A', width: 1, bold: true, gray: true, fg: "38;5;244", bg: "48;2;11;12;13"},
+			{ch: 'B', width: 1, bold: true, fg: "38;2;20;30;40", bg: "48;5;125"},
+			{ch: 'C', width: 1, bold: true, fg: "38;2;20;30;40", bg: "48;5;125"},
+			{ch: 'D', width: 1},
+		}
+		for i, cell := range want {
+			if row[i] != cell {
+				t.Errorf("%s cell %d = %+v, want %+v", name, i, row[i], cell)
+			}
+		}
+	}
+}
+
 func TestEmulatorResizePreservesBottomAndSupportsAgySequences(t *testing.T) {
 	// Desktop-tall normal-screen session (10 rows) shrinking to mobile height (4 rows) must keep bottom rows & push top to scrollback.
 	em := NewEmulator(20, 10, 100)
