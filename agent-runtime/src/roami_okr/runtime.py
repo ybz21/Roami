@@ -30,7 +30,8 @@ def Runtime(database, model, **options):
 
     def controls(runtime):
         nonlocal readiness
-        readiness = ProjectReadiness(runtime, runtime.goal_continuation.schedule.source)
+        source = runtime.goal_continuation.schedule.source
+        readiness = ProjectReadiness(runtime, source.fallback, native_schedule=source.read_native)
         return {JOB_KIND: readiness.advance}
 
     def mount(app, runtime):

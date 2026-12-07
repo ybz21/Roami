@@ -7,6 +7,7 @@ from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import identity, now_ms
 from roami_agent.protocol.serialization import encoded
 from roami_agent.storage import swarm_goal_pulse as pulse
+from roami_agent.storage import swarm_goal_schedules as schedules
 from roami_agent.storage.database import event, row
 from roami_agent.storage.swarm_coordination import enqueue
 from roami_agent.storage.swarm_delegations import current_delegation
@@ -17,7 +18,7 @@ MAX_BLOCKED_ATTEMPTS = 12
 MAX_BACKOFF_MS = 5 * 60 * 1000
 
 
-def queue(db, owner, swarm_id, delegation_id, trigger):
+def queue(db, owner, swarm_id, delegation_id, trigger, *, stamp=None):
     goal = current_delegation(db, owner, swarm_id, delegation_id, allow_paused=True)
     marker = trigger.marker()
     if marker.get("delegationId") != goal["id"]:
@@ -30,13 +31,21 @@ def queue(db, owner, swarm_id, delegation_id, trigger):
         return {"jobId": existing["id"], **saved}
     payload = {"swarmId": swarm_id, "ownerId": owner, "scheduleTrigger": marker}
     job_id = identity()
-    stamp = now_ms()
+    stamp = now_ms() if stamp is None else stamp
     db.execute(
         "INSERT INTO jobs(id,kind,aggregate_id,dedupe_key,payload_json,state,available_ms) "
         "VALUES(?,?,?,?,?,'queued',?)",
         (job_id, KIND, swarm_id, key, encoded(payload | {"acceptedMs": stamp}), stamp),
     )
     return {"jobId": job_id, **payload}
+
+
+def check(db, payload, goal, plugin_check=None):
+    marker = payload["scheduleTrigger"]
+    if marker.get("kind") == schedules.NATIVE_KIND:
+        team = row(db, "SELECT * FROM swarm_groups WHERE id=?", (payload["swarmId"],))
+        return schedules.trigger_check(db, marker, team, goal, now_ms())
+    return plugin_check(marker) if plugin_check else None
 
 
 def advance(
@@ -72,8 +81,11 @@ def advance(
     circuit_open = False
     try:
         marker = payload["scheduleTrigger"]
-        current_delegation(db, payload["ownerId"], payload["swarmId"], marker["delegationId"])
-        if check_trigger and (reason := check_trigger(marker)):
+        native = marker.get("kind") == schedules.NATIVE_KIND
+        goal = current_delegation(
+            db, payload["ownerId"], payload["swarmId"], marker["delegationId"], allow_paused=native
+        )
+        if reason := check(db, payload, goal, check_trigger):
             return finish(skipped=reason)
         existing = row(
             db,
@@ -107,7 +119,13 @@ def advance(
                 )
         if code:
             raise DomainError(code, 409)
-        batch = enqueue(db, payload["ownerId"], payload["swarmId"], schedule_trigger=marker)
+        batch = enqueue(
+            db,
+            payload["ownerId"],
+            payload["swarmId"],
+            schedule_trigger=marker,
+            schedule_focus=schedules.trigger_focus(db, marker) if native else None,
+        )
     except DomainError as exc:
         if (preflight is None or preflight[0] != exc.code) and exc.code not in {
             "MAIN_BUSY",

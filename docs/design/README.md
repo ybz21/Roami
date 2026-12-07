@@ -8,6 +8,7 @@
 
 | 主题 | 设计入口 | 内容 |
 | --- | --- | --- |
+| 团队定时节拍 | [20261207-native-team-cadence](20261207-native-team-cadence/README.md) | Schema v51、宿主日历调度、团队脉搏配置与验收 |
 | 持久目标驱动团队持续运转 | [20261206-persistent-goal-runtime](20261206-persistent-goal-runtime/README.md) | L0/L1/L2 外围框架架构、控制循环、健康脉搏看板原型与 8 个原子 Issue 拆解（PR #1327 已合入 main 04ef7c36） |
 | 团队管理与聊天调整 | [20261204-swarm-management-chat](20261204-swarm-management-chat/README.md) | 启停与恢复守卫、模型回执、项目 Main 调整与桌面及手机原型 |
 | 网络与传输当前链路 | [20261203-网络与传输状态](20261203-网络与传输状态/README.md) | 设置页显示本次 STUN、实时上下行与带宽口径；含可交互原型、打洞原理图与技术方案 |

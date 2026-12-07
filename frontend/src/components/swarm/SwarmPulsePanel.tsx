@@ -4,6 +4,7 @@ import { nodeApi } from '../cluster/node-url'
 import { useI18n } from '../../i18n'
 import { useViewState } from '../../view-state'
 import type { ViewStateScope } from '../../workspace-state'
+import SwarmScheduleSection from './SwarmScheduleSection'
 import { swarmStateToken } from './swarm-protocol'
 import type { MemberPulseState, PulseApproval, SwarmPulse } from './swarm-pulse'
 import './swarm-pulse.css'
@@ -162,6 +163,7 @@ export default function SwarmPulsePanel({ pulse, failed, refresh, draftScope }: 
       </div>}
       {feedback && <p className="swarm-pulse-feedback" role="status">{t(feedback)}</p>}
     </section>
+    {pulse.schedule && <SwarmScheduleSection schedule={pulse.schedule} path={path} disabled={disabled} refresh={refresh} draftScope={draftScope} />}
     {actionableRecovery && <section>
       <h3>{t('swarm.pulse.recovery')}</h3>
       {recovery.blocked ? <p className="swarm-pulse-warning" role="status">{t('swarm.pulse.evidenceBlocked', { count: number.format(recovery.unresolvedCount) })}</p>

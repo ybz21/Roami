@@ -33,7 +33,11 @@ def pulse_key(goal_id, config_epoch, occurrence_window):
     return f"{KIND}:{goal_id}:{config_epoch}:{occurrence_window}"
 
 
-def configure(db, swarm_id, delegation_id, interval_ms=DEFAULT_INTERVAL_MS, *, stamp=None):
+def configure(db, swarm_id, delegation_id, interval_ms=None, *, stamp=None):
+    if interval_ms is None:
+        from roami_agent.storage.swarm_goal_schedules import pulse_interval
+
+        interval_ms = pulse_interval(db, swarm_id)
     if type(interval_ms) is not int or interval_ms <= 0:
         raise DomainError("INVALID_SWARM_PULSE_INTERVAL")
     stamp = now_ms() if stamp is None else stamp

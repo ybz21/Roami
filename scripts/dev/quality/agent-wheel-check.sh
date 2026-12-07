@@ -73,9 +73,9 @@ import sys
 from roami_agent.storage.migrations import SCHEMA_VERSION
 
 with sqlite3.connect(sys.argv[1]) as db:
-    assert SCHEMA_VERSION == 50
+    assert SCHEMA_VERSION == 51
     assert db.execute("SELECT version FROM schema_meta ORDER BY version").fetchall() == [
-        (version,) for version in range(1, 51)
+        (version,) for version in range(1, SCHEMA_VERSION + 1)
     ]
     assert db.execute("PRAGMA table_info(tool_call_reconciliations)").fetchall()
     assert db.execute("PRAGMA table_info(context_rollover_checkpoints)").fetchall()
@@ -87,6 +87,9 @@ with sqlite3.connect(sys.argv[1]) as db:
         column[1] for column in db.execute("PRAGMA table_info(swarm_posts)")
     }
     assert "intake_paused" in {column[1] for column in db.execute("PRAGMA table_info(swarm_members)")}
+    assert db.execute("PRAGMA table_info(swarm_goal_schedules)").fetchall()
+    assert db.execute("PRAGMA table_info(swarm_schedule_occurrences)").fetchall()
+    assert db.execute("PRAGMA quick_check").fetchall() == [("ok",)]
     assert db.execute("PRAGMA foreign_key_check").fetchall() == []
 print(f"roami-agent --initialize: schema v{SCHEMA_VERSION}")
 PY

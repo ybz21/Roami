@@ -18,8 +18,9 @@ func readPulse(ctx context.Context, client *runtimeClient, path string, w io.Wri
 		return writeJSON(w, raw)
 	}
 	var pulse struct {
-		State string
-		Goal  *struct {
+		State    string
+		Schedule *teamSchedule
+		Goal     *struct {
 			NextDueMs *int64
 		}
 		History []struct {
@@ -62,6 +63,7 @@ func readPulse(ctx context.Context, client *runtimeClient, path string, w io.Wri
 	if pulse.Goal != nil && pulse.Goal.NextDueMs != nil {
 		fmt.Fprintln(&out, "下一拍", pulseTime(*pulse.Goal.NextDueMs))
 	}
+	printNextSchedule(&out, pulse.Schedule)
 	for _, member := range pulse.Members {
 		name := member.Name
 		if member.ID == "main" {

@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>团队定时节拍 · 产品设计</title>
+  <link rel="stylesheet" href="cadence.css">
+</head>
+<body>
+  <main>
+    <nav aria-label="设计文档"><a href="index.html">设计总览</a> · <a href="tech.html">技术设计</a></nav>
+    <h1>产品设计</h1>
+    <ul>
+      <li>作为团队所有者，我能在团队脉搏查看下一次触发时间、健康巡检间隔和最近结果。</li>
+      <li>作为团队所有者，我能原位编辑时区、时间、重复日、聚焦说明和静默时段。切到其他标签或手机页面再返回时，草稿仍在。</li>
+      <li>作为原 Main，我处理本轮有权执行的工作，并在原有工作和收件箱结清后用 <code>swarm_goal_wait</code> 提交可核验的等待决定。</li>
+    </ul>
+    <section aria-labelledby="cadence">
+      <h2 id="cadence">定时节拍</h2>
+      <p>以下配置用于演示展示态和内联编辑的布局。</p>
+      <dl>
+        <dt>状态</dt><dd>已启用</dd>
+        <dt>时区</dt><dd>Asia/Shanghai</dd>
+        <dt>健康脉搏间隔</dt><dd>每 15 分钟</dd>
+        <dt>触发时间</dt><dd>09:00 · 15:00 · 21:00</dd>
+        <dt>静默时段</dt><dd>23:00–08:00</dd>
+        <dt>下次触发</dt><dd>12 月 8 日 09:00 · morning</dd>
+        <dt>最近结果</dt><dd>12 月 7 日 21:00 · evening · 已入队</dd>
+      </dl>
+      <details>
+        <summary>编辑示例</summary>
+        <fieldset>
+          <legend>团队设置</legend>
+          <label>启用定时节拍 <input type="checkbox" checked></label>
+          <label>时区 <input value="Asia/Shanghai"></label>
+          <label>健康脉搏间隔 <select><option>每 5 分钟</option><option selected>每 15 分钟</option><option>每 30 分钟</option><option>每 60 分钟</option></select></label>
+        </fieldset>
+        <fieldset>
+          <legend>槽位 1</legend>
+          <label>时间 <input type="time" value="09:00"></label>
+          <label>槽位 ID <input value="morning"></label>
+          <label>重复 <select><option>每天</option><option selected>周一至周五</option></select></label>
+          <label>聚焦说明（可选） <textarea rows="2">检查交付证据。</textarea></label>
+        </fieldset>
+      </details>
+    </section>
+    <h2>CLI</h2>
+    <pre><code>roami swarm schedule show TEAM_ID
+roami swarm schedule set TEAM_ID --tz Asia/Shanghai \
+  --slots 09:00=morning,15:00=afternoon,21:00=evening \
+  --weekdays 1-5 --quiet 23:00-08:00 --pulse-minutes 15
+roami swarm schedule disable TEAM_ID</code></pre>
+  </main>
+</body>
+</html>

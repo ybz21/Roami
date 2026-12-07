@@ -42,5 +42,7 @@ def check_trigger(marker, *, clock=None):
         marker["delegationId"], timezone=marker["timezone"], slot=marker["slot"], clock=clock
     )["date"]
     if marker["date"] != today:
+        if marker.get("kind") == "native_schedule":
+            return "expired_schedule_date"
         return "date_slot_expired" if marker["date"] < today else "date_slot_future"
     return None

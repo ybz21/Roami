@@ -1,4 +1,7 @@
 export default {
+  'common.edit': "Edit",
+  'common.save': "Save",
+  'common.saving': "Saving…",
   'common.create': 'New',
   'common.cancel': 'Cancel',
   'common.copy': 'Copy',
