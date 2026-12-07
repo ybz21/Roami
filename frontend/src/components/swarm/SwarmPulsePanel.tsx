@@ -149,7 +149,7 @@ export default function SwarmPulsePanel({ pulse, failed, refresh, draftScope }: 
     return action === 'retire' ? 'swarm.pulse.retired' : 'swarm.pulse.restored'
   })
 
-  return <div className="swarm-pulse-panel" aria-label={t('swarm.pulse.title')}>
+  return <div className="swarm-pulse-panel" role="region" aria-label={t('swarm.pulse.title')}>
     {failed && <p className="swarm-pulse-stale" role="status">{t('swarm.pulse.staleHint')}</p>}
     <section className="swarm-pulse-overview">
       <div className="swarm-pulse-line">

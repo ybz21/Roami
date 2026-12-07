@@ -43,15 +43,23 @@ async def finish(runtime, turn, *, question=None):
     )
 
 
-async def create_goal(runtime, *, with_work=False):
+async def create_goal(
+    runtime, *, with_work=False, names=("Verifier",), name="Release", target=None
+):
     conversation = await runtime.conversations.create(OWNER)
     cid = conversation["id"]
-    source = await runtime.conversations.accept(OWNER, cid, "original", GOAL)
+    source = await runtime.conversations.accept(OWNER, cid, "original-" + name, GOAL)
     turn = await claim(runtime, source["turnId"])
     binding = {"conversation": cid, "turnId": turn["id"], "leaseEpoch": turn["lease_epoch"]}
     team = await runtime.swarms.create(
         OWNER,
-        {"commandKey": "create", "name": "Release", "goal": GOAL, "mainConversationId": cid},
+        {
+            "commandKey": "create-" + name,
+            "name": name,
+            "goal": GOAL,
+            "mainConversationId": cid,
+            **({"target": target} if target else {}),
+        },
         binding=binding,
     )
     sid = team["id"]
@@ -59,22 +67,22 @@ async def create_goal(runtime, *, with_work=False):
         OWNER,
         sid,
         {
-            "commandKey": "members",
+            "commandKey": "members-" + name,
             "expectedRevision": 1,
             "members": [
-                {"name": "Verifier", "executor": "codex", "duty": "Check the release."},
+                {"name": role, "executor": "codex", "duty": "Check the release."} for role in names
             ],
         },
     )
-    member = members["members"][0]["id"]
+    member_ids = [member["id"] for member in members["members"]]
     enabled = await SwarmDelegations(runtime.db).enable(
         OWNER,
         sid,
         {
-            "commandKey": "delegate",
+            "commandKey": "delegate-" + name,
             "expectedDelegationRevision": 0,
             "sourceQuote": GOAL,
-            "memberIds": [member],
+            "memberIds": member_ids,
         },
         binding=binding,
     )
@@ -84,17 +92,18 @@ async def create_goal(runtime, *, with_work=False):
             OWNER,
             sid,
             {
-                "commandKey": "plan",
+                "commandKey": "plan-" + name,
                 "expectedRevision": 2,
                 "items": [
                     {
-                        "memberId": member,
-                        "member": "Verifier",
+                        "memberId": member["id"],
+                        "member": member["name"],
                         "executor": "codex",
                         "title": "Verify",
                         "goal": "Verify release files",
                         "acceptance": "Record checks",
-                    },
+                    }
+                    for member in members["members"]
                 ],
             },
         )

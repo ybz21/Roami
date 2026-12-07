@@ -83,6 +83,7 @@ LEDGER_TESTS = {
         "approval_gate",
         "context_rollover",
         "external_action_reconciliation",
+        "persistent_goal_north_star",
         "persistent_goal_redlines",
         "preflight_gate",
         "swarm_context_rollover",
@@ -105,7 +106,7 @@ SQL_LITERAL_JOIN = re.compile(
     r"""(?:[fFrRuUbB]{0,2})(?:'''|\"\"\"|['"\x60])|[ \t\r\n]+[fFrRuUbB]{0,2}(?P=quote))"""
 )
 SOURCE_ESCAPE = re.compile(
-    r"\\(?:[nrtbfv0]|x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8})"
+    r"\\(?:[nrtbfv]|[0-7]{1,3}|x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8})"
 )
 SQL_GAP = r"(?:\s|/\*.*?\*/|--[^\n]*\n)+"
 SQL_CONFLICT = rf"(?:OR{SQL_GAP}(?:ABORT|FAIL|IGNORE|REPLACE|ROLLBACK){SQL_GAP})?"

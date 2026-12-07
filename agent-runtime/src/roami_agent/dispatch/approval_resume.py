@@ -1,6 +1,7 @@
 """Readmit prepared approvals through preflight and the original Main scheduler."""
 
 import json
+import logging
 
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import identity, now_ms
@@ -15,13 +16,17 @@ from roami_agent.storage.swarm_work_pause import active_pause
 
 KIND = "swarm.approval.resume"
 RETRY_MS = 30_000
+log = logging.getLogger(__name__)
 
 
 def queue_ready(db, stamp):
     queued = 0
     ready, escalated = approval_gate.scan(db, stamp, notify_escalation)
     for owner, sid in escalated:
-        pulse.refresh_approval_state(db, group(db, owner, sid))
+        try:
+            pulse.refresh_approval_state(db, group(db, owner, sid))
+        except Exception:
+            log.exception("Could not refresh approval health for swarm %s", sid)
     for intent, version in ready:
         if intent["resume_run_id"] and row(
             db,
