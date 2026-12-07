@@ -841,6 +841,130 @@ async def test_member_intake_preserves_settlement_and_accepted_steering(team, st
     assert detail["rounds"]["items"][0]["request_text"] == direct["text"]
 
 
+async def test_retiring_undispatched_work_requires_a_new_plan_after_restore(team):
+    runtime, group = team
+    await assigned(runtime, group)
+    sid = group["id"]
+    editor = (
+        await runtime.swarms.register_members(
+            "alice",
+            sid,
+            {
+                "expectedRevision": 3,
+                "commandKey": "register-editor",
+                "members": [{"name": "editor", "executor": "native", "duty": "Edit references"}],
+            },
+        )
+    )["members"][0]
+    item = {
+        "memberId": editor["id"],
+        "member": editor["name"],
+        "executor": "native",
+        "title": "Edit references",
+        "goal": "Edit approved references",
+        "acceptance": "Check the edits",
+        "dependencies": [{"member": "research"}],
+    }
+    await runtime.swarms.plan(
+        "alice", sid, {"expectedRevision": 4, "commandKey": "waiting-plan", "items": [item]}
+    )
+
+    async def work():
+        snapshot = await runtime.swarms.snapshot("alice", sid)
+        return next(value for value in snapshot["work"] if value["member_name"] == "editor")
+
+    async def advance():
+        await runtime.swarms.advance({"id": "advance", "aggregate_id": sid})
+        return await work()
+
+    async def lifecycle(action, revision):
+        return await runtime.swarms.change_members(
+            "alice",
+            sid,
+            {
+                "action": action,
+                "memberIds": [editor["id"]],
+                "expectedRevision": revision,
+                "commandKey": action,
+            },
+        )
+
+    pending = await advance()
+    assert pending["dependencies"] and pending["task_id"] is None
+    assert pending["dispatch_error"] is None
+    assert (await lifecycle("retire", 5))["members"][0]["retiredAtMs"] is not None
+    retired = await advance()
+    assert retired["task_id"] is None and retired["dispatch_error"] == "SWARM_MEMBER_RETIRED"
+    await lifecycle("restore", 6)
+    with pytest.raises(DomainError, match="SWARM_MEMBER_REASSIGN_REQUIRED"):
+        await runtime.swarms.dependencies(
+            "alice",
+            sid,
+            {"expectedRevision": 7, "commandKey": "clear-old-dependency", "workId": pending["id"]},
+        )
+    assert (await advance())["dispatch_error"] == "SWARM_MEMBER_RETIRED"
+    await runtime.swarms.plan(
+        "alice",
+        sid,
+        {
+            "expectedRevision": 7,
+            "commandKey": "replacement-plan",
+            "items": [{**item, "goal": "Edit the newly selected references", "dependencies": []}],
+        },
+    )
+
+    await lifecycle("pause_intake", 8)
+    assert (await advance())["task_id"] is None
+    await lifecycle("resume_intake", 9)
+    replacement = await advance()
+    assert replacement["id"] == pending["id"] and replacement["task_id"]
+    assert replacement["goal"] == "Edit the newly selected references"
+    assert replacement["dispatch_error"] is None and replacement["dependencies"] == []
+
+
+@pytest.mark.parametrize(
+    ("state", "started", "finished", "outcome", "retirable"),
+    [
+        ("failed", 1, 2, {"executionStarted": False}, True),
+        ("cancelled", None, 2, {}, True),
+        ("failed", 1, 2, {"executionStarted": True}, False),
+        ("cancelled", 1, 2, {}, False),
+        ("failed", None, 2, {}, False),
+        ("failed", 1, None, {"executionStarted": False}, False),
+        ("failed", 1, 2, {"executionStarted": False, "inputStopped": False}, False),
+        ("cancelled", None, 2, {"outcomeKnown": False}, False),
+    ],
+)
+async def test_retirement_requires_terminal_stop_or_proof_of_no_execution(
+    team, store, state, started, finished, outcome, retirable
+):
+    runtime, group = team
+    member, work = await assigned(runtime, group)
+    tid = work["task_id"]
+
+    def settle(db):
+        db.execute("UPDATE tasks SET state=? WHERE id=?", (state, tid))
+        db.execute("UPDATE jobs SET state='done' WHERE aggregate_id=?", (tid,))
+        db.execute(
+            "UPDATE task_attempts SET state=?,started_ms=?,finished_ms=?,result_json=? WHERE task_id=?",
+            (state, started, finished, json.dumps(outcome), tid),
+        )
+
+    await store.call(settle, write=True)
+    spec = {
+        "action": "retire",
+        "memberIds": [member["id"]],
+        "expectedRevision": 3,
+        "commandKey": "retire-settled-member",
+    }
+    if retirable:
+        receipt = await runtime.swarms.change_members("alice", group["id"], spec)
+        assert receipt["members"][0]["retiredAtMs"] is not None
+    else:
+        with pytest.raises(DomainError, match="SWARM_MEMBER_STOP_UNCONFIRMED"):
+            await runtime.swarms.change_members("alice", group["id"], spec)
+
+
 async def test_retirement_is_atomic_and_rejects_unknown_execution(team, store):
     runtime, group = team
     member, work = await assigned(runtime, group)

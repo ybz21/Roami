@@ -158,11 +158,12 @@ export default function SwarmTeamSettings({ data, members, refresh, section = 'a
       {members.map(member => {
         const work = member.work, registered = member.registered, provider = registered?.provider
         const model = registered?.model || provider?.model
+        const running = Boolean(work?.task_id && ['queued', 'preparing', 'running', 'cancelling', 'verifying'].includes(work.state))
         if (!model && registered && member.executor !== 'native') {
-          const stopped = !work || ['succeeded', 'failed', 'interrupted', 'waiting_user', 'cancelled', 'blocked'].includes(work.state)
+          const stopped = !work?.task_id || ['succeeded', 'failed', 'interrupted', 'waiting_user', 'cancelled', 'blocked'].includes(work.state)
           const mainBusy = ['queued', 'running'].includes(data.mainState || '')
           const canMigrate = data.paused && !mainBusy && stopped && !data.archived
-          const disabledReason = !data.paused ? 'swarm.settings.pauseRequired' : mainBusy ? 'swarm.settings.mainBusy' : !stopped ? 'swarm.settings.runtimeHint' : ''
+          const disabledReason = !data.paused ? 'swarm.settings.pauseRequired' : mainBusy ? 'swarm.settings.mainBusy' : running ? 'swarm.settings.runtimeHint' : !stopped ? 'swarm.workspace.retireBlocked' : ''
           return <div key={member.id}>
             {row(member.id, 'execution', member.name, undefined, ['migration', data.revision, member.executor], canMigrate,
               next => modelWrite(swarmPath + '/execution-migrations', 'POST', { expectedRevision: data.revision, members: [{ memberId: member.id, executor: member.executor, model: next }] }), member.executor, undefined, data.archived || !canMigrate)}
@@ -171,13 +172,16 @@ export default function SwarmTeamSettings({ data, members, refresh, section = 'a
         }
         const mutable = !!(member.executor === 'claude' && work?.task_id && work.revision && work.attempt?.runId
           && provider?.generation && registered?.model && ['succeeded', 'failed', 'interrupted', 'waiting_user'].includes(work.state))
-        return row(member.id, 'execution', member.name, model, [work?.task_id, work?.revision, work?.attempt?.runId, provider?.generation, member.executor], mutable, (next, allowMetered) =>
+        const modelRow = row(member.id, 'execution', member.name, model, [work?.task_id, work?.revision, work?.attempt?.runId, provider?.generation, member.executor], mutable, (next, allowMetered) =>
           modelWrite(swarmPath + '/members/' + encodeURIComponent(member.id) + '/model', 'POST', {
             model: next, allowMetered, taskId: work!.task_id, expectedGeneration: provider!.generation,
             expectedTaskRevision: work!.revision, expectedRunId: work!.attempt!.runId, expectedModel: registered!.model,
           }), member.executor, awaitingModel(registered?.modelSelection))
+        return <div key={member.id}>
+          {modelRow}
+          {!data.archived && member.executor === 'claude' && running && <small className="swarm-note">{t('swarm.settings.runtimeHint')}</small>}
+        </div>
       })}
-      <p className="swarm-note">{t('swarm.settings.runtimeHint')}</p>
     </section>}
   </div>
 }

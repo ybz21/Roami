@@ -46,6 +46,12 @@ def change_members(db, owner, sid, spec):
             elif (member["retired_ms"] is not None) != retire:
                 if retire:
                     require_retirement_ready(db, owner, team, member)
+                    db.execute(
+                        "UPDATE swarm_work_items SET dispatch_error='SWARM_MEMBER_RETIRED' "
+                        "WHERE id IN (SELECT work_id FROM swarm_member_work WHERE member_id=?) "
+                        "AND task_id IS NULL AND dispatch_error IS NULL",
+                        (ident,),
+                    )
                 db.execute("UPDATE swarm_members SET retired_ms=? WHERE id=?", (stamp, ident))
                 if not retire:
                     reset_after_restore(db, ident, now_ms())
@@ -78,13 +84,6 @@ def require_retirement_ready(db, owner, team, member):
         (team["id"], member["id"]),
     ):
         raise DomainError("SWARM_MEMBER_DELEGATION_ACTIVE", 409)
-    if row(
-        db,
-        "SELECT 1 FROM swarm_member_work b JOIN swarm_work_items w ON b.work_id=w.id "
-        "WHERE b.member_id=? AND w.task_id IS NULL AND w.dispatch_error IS NULL LIMIT 1",
-        (member["id"],),
-    ):
-        raise DomainError("SWARM_MEMBER_STOP_REQUIRED", 409)
     for task in rows(
         db,
         "SELECT t.* FROM tasks t WHERE t.id IN ("

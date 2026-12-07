@@ -104,6 +104,26 @@ it('confirms retirement, then restores the member against the revised roster', a
   })
 })
 
+it.each([
+  ['SWARM_MEMBER_DELEGATION_ACTIVE', 'swarm.error.delegationActive'],
+  ['SWARM_MEMBER_STOP_REQUIRED', 'swarm.error.memberStopRequired'],
+  ['SWARM_MEMBER_STOP_UNCONFIRMED', 'swarm.error.memberStopUnconfirmed'],
+  ['SWARM_PLAN_CHANGED', 'swarm.error.revisionConflict'],
+  ['SWARM_REVISION_CONFLICT', 'swarm.error.revisionConflict'],
+  ['SWARM_MEMBER_RETIRED', 'swarm.error.memberRetired'],
+  ['SWARM_MEMBER_INTAKE_PAUSED', 'swarm.error.memberIntakePaused'],
+  ['UNKNOWN_CONFLICT', 'swarm.pulse.actionConflict'],
+])('shows the rejection %s when retiring from the pulse panel', async (code, key) => {
+  vi.mocked(api).mockRejectedValueOnce({ status: 409, apiError: { code } })
+  const refresh = vi.fn().mockResolvedValue(undefined)
+  render(<SwarmPulsePanel pulse={pulse} failed={false} refresh={refresh} />)
+  fireEvent.click(button('retire'))
+  fireEvent.click(button('confirmRetire'))
+  await screen.findByText(key)
+  expect(refresh).toHaveBeenCalledTimes(1)
+  expect(screen.queryByText('swarm.pulse.retired')).toBeNull()
+})
+
 it('keeps the last successful snapshot visible and disables its actions during an outage', () => {
   render(<SwarmPulsePanel pulse={pulse} failed refresh={vi.fn()} />)
   expect(screen.getByText('swarm.pulse.staleHint')).toBeTruthy()

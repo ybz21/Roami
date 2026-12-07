@@ -1023,6 +1023,76 @@ it('lists retired members and restores one at the current revision', async () =>
   await waitFor(() => expect(test.api).toHaveBeenCalledWith('POST', '/agent/swarms/sw-one/members/lifecycle', expect.objectContaining({ action: 'restore', memberIds: ['old'], expectedRevision: 2 })))
 })
 
+it('retires a member whose task is waiting for dispatch and leaves the runtime hint hidden', async () => {
+  registeredTeam()
+  Object.assign(test.data!.work[0], { task_id: null, revision: null, attempt: null, state: 'waiting_dependencies' })
+  Object.assign(test.data!.members![0], { taskId: null, taskRevision: null, state: 'waiting_dependencies' })
+  render(<ManagedSwarm id="sw-one" embedded onBack={vi.fn()} openTerm={vi.fn()} />)
+  openMemberSettings('role')
+  expect(screen.queryByText('swarm.settings.runtimeHint')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'swarm.workspace.retire' }))
+  confirmAction()
+  await waitFor(() => expect(test.refresh).toHaveBeenCalled())
+  expect(test.api).toHaveBeenCalledWith('POST', '/agent/swarms/sw-one/members/lifecycle', expect.objectContaining({ action: 'retire', memberIds: ['role'], expectedRevision: 2 }))
+})
+
+it('pauses and resumes member intake against the refreshed roster', async () => {
+  registeredTeam()
+  test.data!.members![0].intakePaused = false
+  const workspace = <ManagedSwarm id="sw-one" embedded onBack={vi.fn()} openTerm={vi.fn()} />
+  const { rerender } = render(workspace)
+  openMemberSettings('role')
+  fireEvent.click(screen.getByRole('button', { name: 'swarm.workspace.pauseIntake' }))
+  confirmAction()
+  await waitFor(() => expect(test.refresh).toHaveBeenCalledTimes(1))
+  expect(test.api).toHaveBeenCalledWith('POST', '/agent/swarms/sw-one/members/lifecycle', expect.objectContaining({ action: 'pause_intake', memberIds: ['role'], expectedRevision: 2 }))
+  test.data = { ...test.data!, revision: 3, members: [{ ...test.data!.members![0], intakePaused: true }] }
+  rerender(<ManagedSwarm id="sw-one" embedded onBack={vi.fn()} openTerm={vi.fn()} />)
+  fireEvent.click(screen.getByRole('button', { name: 'swarm.workspace.resumeIntake' }))
+  confirmAction()
+  await waitFor(() => expect(test.refresh).toHaveBeenCalledTimes(2))
+  expect(test.api).toHaveBeenLastCalledWith('POST', '/agent/swarms/sw-one/members/lifecycle', expect.objectContaining({ action: 'resume_intake', memberIds: ['role'], expectedRevision: 3 }))
+})
+
+it.each([
+  ['SWARM_MEMBER_DELEGATION_ACTIVE', 'swarm.error.delegationActive'],
+  ['SWARM_MEMBER_STOP_REQUIRED', 'swarm.error.memberStopRequired'],
+  ['SWARM_MEMBER_STOP_UNCONFIRMED', 'swarm.error.memberStopUnconfirmed'],
+  ['SWARM_PLAN_CHANGED', 'swarm.error.revisionConflict'],
+  ['SWARM_REVISION_CONFLICT', 'swarm.error.revisionConflict'],
+  ['SWARM_MEMBER_RETIRED', 'swarm.error.memberRetired'],
+  ['SWARM_MEMBER_INTAKE_PAUSED', 'swarm.error.memberIntakePaused'],
+])('shows the retirement rejection %s and refreshes the roster', async (code, key) => {
+  registeredTeam()
+  test.api.mockRejectedValueOnce({ status: 409, apiError: { code } })
+  render(<ManagedSwarm id="sw-one" embedded onBack={vi.fn()} openTerm={vi.fn()} />)
+  openMemberSettings('role')
+  fireEvent.click(screen.getByRole('button', { name: 'swarm.workspace.retire' }))
+  confirmAction()
+  await waitFor(() => expect(test.error).toHaveBeenCalledWith(key))
+  expect(test.refresh).toHaveBeenCalledTimes(1)
+})
+
+it.each([
+  ['swarm.managed.pause', false, 'SWARM_PLAN_CHANGED', 'swarm.error.revisionConflict'],
+  ['swarm.managed.resume', true, 'SWARM_WORK_ALREADY_PAUSED', 'swarm.error.workAlreadyPaused'],
+  ['swarm.work.pause', false, 'SWARM_ARCHIVED', 'swarm.managed.archived'],
+  ['swarm.managed.stop', false, 'SWARM_WORK_ALREADY_PAUSED', 'swarm.error.workAlreadyPaused'],
+  ['swarm.archive', false, 'SWARM_PLAN_CHANGED', 'swarm.error.revisionConflict'],
+])('shows the reason %s was rejected', async (action, paused, code, key) => {
+  test.data!.paused = paused
+  test.api.mockRejectedValueOnce({ status: 409, apiError: { code } })
+  render(<ManagedSwarm id="sw-one" embedded onBack={vi.fn()} openTerm={vi.fn()} />)
+  if (action === 'swarm.managed.stop' || action === 'swarm.archive') openTeamAction(action)
+  else {
+    openTeamSettings()
+    fireEvent.click(screen.getByRole('button', { name: action }))
+  }
+  if (test.confirm.mock.calls.length) confirmAction()
+  await waitFor(() => expect(test.error).toHaveBeenCalledWith(key))
+  expect(test.refresh).toHaveBeenCalledTimes(1)
+})
+
 it('confirms before archiving and sends the archive control on approval', async () => {
   render(<ManagedSwarm id="sw-one" onBack={vi.fn()} openTerm={vi.fn()} />)
   openTeamAction('swarm.archive')

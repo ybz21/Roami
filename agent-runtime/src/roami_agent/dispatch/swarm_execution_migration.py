@@ -74,7 +74,9 @@ def migrate_members(db, owner, sid, spec, *, prepared=None, check_reserved_provi
                 raise DomainError("SWARM_PREPARATION_UNCONFIRMED", 409)
             if work:
                 db.execute(
-                    "UPDATE swarm_work_items SET executor=?,model=?,task_id=NULL,dispatch_error='SWARM_MEMBER_REASSIGN_REQUIRED',required_task_revision=1,execution_generation=? WHERE id=?",
+                    "UPDATE swarm_work_items SET executor=?,model=?,task_id=NULL,"
+                    "dispatch_error=CASE WHEN dispatch_error='SWARM_MEMBER_RETIRED' THEN dispatch_error "
+                    "ELSE 'SWARM_MEMBER_REASSIGN_REQUIRED' END,required_task_revision=1,execution_generation=? WHERE id=?",
                     (executor, model, generation, work["id"]),
                 )
             db.execute(
