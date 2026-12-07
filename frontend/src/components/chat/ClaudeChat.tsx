@@ -14,7 +14,7 @@ import { groupClaudeLocalRecords, isClaudeLocalRecord } from './claude-local-rec
 import type { NativeMainTurn } from './types'
 
 // memo：父层（TerminalPane）任何 setState 都会重渲，N 个常驻对话不该跟着一起重算
-export default memo(function ClaudeChat({ name, sessionIdentity, file, onOpenFile, onOpenGit, active, mainTurn, onSend, onCommand, blockedReason }: { name: string; sessionIdentity?: string; file?: string; onOpenFile?: (path: string, line?: number) => void; onOpenGit?: () => void; active?: boolean; mainTurn?: NativeMainTurn | null; blockedReason?: string; onSend?: (text: string) => Promise<void>; onCommand?: (text: string) => Promise<void> }) {
+export default memo(function ClaudeChat({ name, sessionIdentity, file, onOpenFile, onOpenGit, active, mainTurn, onSend, onCommand, onShowTerminal, blockedReason }: { name: string; sessionIdentity?: string; file?: string; onOpenFile?: (path: string, line?: number) => void; onOpenGit?: () => void; active?: boolean; mainTurn?: NativeMainTurn | null; blockedReason?: string; onSend?: (text: string) => Promise<void>; onCommand?: (text: string) => Promise<void>; onShowTerminal?: () => void }) {
   const { t } = useI18n()
   const label = useSessionLabel(name)
   const { msgs, err, status: raw, hasEarlier, loadEarlier, refresh, resolvedFile } = useTranscript(name, undefined, 'transcript', { identity: sessionIdentity, active, source: file, busy: mainTurn ? true : undefined })
@@ -29,10 +29,14 @@ export default memo(function ClaudeChat({ name, sessionIdentity, file, onOpenFil
   // 失败数与时长后端给不了（它只增量扫新行），前端手里是完整消息流，数一遍就有
   const derived = useMemo(() => deriveFromMessages(view), [view])
   const status = useMemo(() => ({ ...toAgentStatus(raw, tasks), errors: derived.errors, elapsed: derived.elapsed }), [raw, tasks, derived])
+  const emptyHint = resolvedFile !== undefined && view.length === 0 && !err ? <>
+    <span role="status">{t('chat.noTranscriptYet')}</span>
+    {onShowTerminal && <button type="button" className="tt-act" onClick={onShowTerminal}>{t('chat.switchToTerminal')}</button>}
+  </> : undefined
 
   return (
     <ChatShell
-      emptyHint={resolvedFile !== undefined && msgs.length === 0 ? t('chat.noTranscriptYet') : undefined}
+      emptyHint={emptyHint}
       name={name} sessionIdentity={sessionIdentity} accent="var(--accent)" error={err} onOpenFile={onOpenFile} tasks={tasks} status={status} onOpenGit={onOpenGit} lastErrorId={derived.lastErrorId}
       placeholder={t('chat.sendTo', { name: label })} agent="claude"
       messages={view} results={results} hasEarlier={hasEarlier} onLoadEarlier={loadEarlier} onTranscriptRefresh={refresh}

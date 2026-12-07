@@ -14,6 +14,11 @@ import (
 )
 
 func TestUnixTerminalContract(t *testing.T) {
+	for k, v := range map[string]string{
+		"NO_COLOR": "1", "TTMUX_NO_COLOR": "1", "CI": "1", "CODEX_CI": "1", "FORCE_COLOR": "0", "CLICOLOR": "0", "TERM": "dumb", "COLORTERM": "",
+	} {
+		t.Setenv(k, v)
+	}
 	b := NewBackend()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -58,7 +63,10 @@ func TestUnixTerminalContract(t *testing.T) {
 	if err := term.Resize(132, 32); err != nil {
 		t.Fatalf("Resize failed: %v", err)
 	}
-	cmds := "test -t 0 && echo IS_TTY; stty size; echo ENV=$ROAMI_TEST_ENV; exit 7\n"
+	cmds := `test -t 0 && echo IS_TTY; stty size; echo ENV=$ROAMI_TEST_ENV
+printf 'COLOR_ENV=%s/%s\nCOLOR_FLAGS=%s/%s/%s/%s/%s/%s\n' "$TERM" "$COLORTERM" "${NO_COLOR-unset}" "${TTMUX_NO_COLOR-unset}" "${CI-unset}" "${CODEX_CI-unset}" "${FORCE_COLOR-unset}" "${CLICOLOR-unset}"
+exit 7
+`
 	if _, err := term.Write([]byte(cmds)); err != nil {
 		t.Fatalf("Write failed: %v", err)
 	}
@@ -78,7 +86,7 @@ func TestUnixTerminalContract(t *testing.T) {
 	}
 
 	got := out.String()
-	for _, want := range []string{"IS_TTY", "32 132", "ENV=你好跨端"} {
+	for _, want := range []string{"IS_TTY", "32 132", "ENV=你好跨端", "COLOR_ENV=xterm-256color/truecolor", "COLOR_FLAGS=unset/unset/unset/unset/unset/unset"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("output missing %q; full output:\n%s", want, got)
 		}

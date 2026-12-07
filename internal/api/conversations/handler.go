@@ -31,6 +31,7 @@ func FindRunningAgent(root int) (string, int) {
 	})
 }
 
-func FindClaudeProcessTranscript(p AgentProcess) string {
-	return pickTranscript(projectDirFor(p.Dir), procArgvOf(p.Pid), procStartOf(p.Pid))
+func FindClaudeSessionTranscript(observed sessionbackend.SessionState, p AgentProcess) string {
+	provider, managed := terminalTranscriptProvider(observed, "claude")
+	return claudeTranscriptSource(p, provider, func() bool { return !managed && uniqueTranscriptProcess(p, procChildren()) })
 }

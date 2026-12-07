@@ -245,12 +245,8 @@ func (a *Handler) SessionEventLoop() {
 			k := fileKey{name, p.Pid}
 			file, cached := files[k]
 			if !cached {
-				var managed bool
 				if observed, ok := a.NativeSession(context.Background(), name); ok {
-					file, managed = conversations.TerminalTranscriptBinding(observed, "claude")
-				}
-				if !managed {
-					file = conversations.FindClaudeProcessTranscript(p)
+					file = conversations.FindClaudeSessionTranscript(observed, p)
 				}
 				if file != "" {
 					files[k] = file

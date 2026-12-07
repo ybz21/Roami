@@ -2,10 +2,7 @@ package conversations
 
 import (
 	"database/sql"
-	"encoding/json"
 	"os"
-	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -142,9 +139,8 @@ func activityTranscriptFile(name string, p AgentProcess, uniqueCodexDir bool, bi
 }
 
 func nativeActivityTranscriptFile(p AgentProcess, uniqueCodexDir bool) string {
-	argv := processArgv(p.Pid)
 	if p.Kind == "codex" {
-		id := codexResumeID(argv)
+		id := codexResumeID(processArgv(p.Pid))
 		if id != "" {
 			if file := codexActivityFile(id, "", time.Time{}); file != "" {
 				return file
@@ -158,43 +154,7 @@ func nativeActivityTranscriptFile(p AgentProcess, uniqueCodexDir bool) string {
 		}
 		return ""
 	}
-	id := claudeProcessSession(p.Pid)
-	if id == "" {
-		id = argvSessionID(argv)
-	}
-	if id != "" {
-		return findTranscript(claudeTranscriptRoot(), projectDirFor(p.Dir), id)
-	}
-	return ""
-}
-
-func claudeProcessSession(pid int) string {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return ""
-	}
-	raw, err := os.ReadFile(filepath.Join(home, ".claude", "sessions", strconv.Itoa(pid)+".json"))
-	if err != nil {
-		return ""
-	}
-	var record struct {
-		PID       int    `json:"pid"`
-		ProcStart string `json:"procStart"`
-		SessionID string `json:"sessionId"`
-	}
-	if json.Unmarshal(raw, &record) != nil || record.PID != pid || record.ProcStart == "" || !uuidLike.MatchString(record.SessionID) {
-		return ""
-	}
-	stat, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat"))
-	end := strings.LastIndexByte(string(stat), ')')
-	if err != nil || end == -1 {
-		return ""
-	}
-	fields := strings.Fields(string(stat[end+1:]))
-	if len(fields) < 20 || fields[19] != record.ProcStart {
-		return ""
-	}
-	return record.SessionID
+	return claudeTranscriptSource(p, "", nil)
 }
 
 func codexActivityFile(id, dir string, started time.Time) string {

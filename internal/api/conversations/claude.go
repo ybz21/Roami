@@ -146,7 +146,14 @@ func agentExcluded(argv []string, marks ...string) bool {
 
 // argvIsClaude / argvIsCodex：判定只看启动段，测试直接喂 argv。
 func argvIsClaude(argv []string) bool {
-	return strings.Contains(agentLaunchArgs(argv), "claude") && !agentExcluded(argv, "claude-code-webui")
+	if len(argv) == 0 {
+		return false
+	}
+	if jsRuntime(argv[0]) && len(argv) > 1 && !strings.HasPrefix(argv[1], "-") {
+		argv = argv[1:]
+	}
+	return !agentExcluded(argv, "claude-code-webui") &&
+		(agent.MatchesProcess(agent.Get("claude"), argv) || strings.Contains(filepath.Base(argv[0]), "claude"))
 }
 
 func argvIsCodex(argv []string) bool {
@@ -263,6 +270,11 @@ func AgentProcesses(panes []Pane, includeAlternatives bool, agentPanes map[strin
 			continue
 		}
 		proc := AgentProcess{Kind: kind, Dir: pane.Dir, Pid: found}
+		if found != pane.PID && (kind == "claude" || kind == "codex") {
+			if cwd := processDirectory(found); cwd != "" {
+				proc.Dir = cwd
+			}
+		}
 		if agentPanes != nil {
 			agentPanes[pane.ID] = proc
 		}
@@ -282,19 +294,12 @@ func newestJSONL(dir string) string { return newestJSONLSince(dir, time.Time{}) 
 func (a *Handler) ClaudeStatus(c *gin.Context) {
 	name := a.Sessions.SessionTarget(c)
 	ctx := c.Request.Context()
-	dir, pid, _ := a.paneToolProc(ctx, name, cmdlineHasClaude, nil)
-	if dir == "" {
+	proc, file := a.claudeSessionTranscript(ctx, name, true)
+	if proc.Pid == 0 {
 		c.JSON(http.StatusOK, gin.H{"data": gin.H{"running": false}})
 		return
 	}
-	home, _ := os.UserHomeDir()
-	pdir := filepath.Join(home, ".claude", "projects", encodeProject(dir))
-	// 按这个进程自己的命令行和启动时刻挑文件：新开的 claude 不认上一段的旧文件（claude-transcript-pick.go）
-	file := pickTranscript(pdir, processArgv(pid), processStart(pid))
-	if bound, managed := a.terminalTranscriptBinding(ctx, name, "claude"); managed {
-		file = bound
-	}
-	c.JSON(http.StatusOK, gin.H{"data": gin.H{"running": true, "dir": dir, "file": file}})
+	c.JSON(http.StatusOK, gin.H{"data": gin.H{"running": true, "dir": proc.Dir, "file": file}})
 }
 
 // ── JSONL → 可渲染对话 ──
@@ -594,31 +599,27 @@ func scanStatus(line string, st cStatus) cStatus {
 	return st
 }
 
-func claudeTranscriptRoot() string {
+func claudeConfigDir() string {
 	config := os.Getenv("CLAUDE_CONFIG_DIR")
 	if config == "" {
 		home, _ := os.UserHomeDir()
 		config = filepath.Join(home, ".claude")
 	}
-	return filepath.Join(config, "projects")
+	return config
 }
+
+func claudeTranscriptRoot() string { return filepath.Join(claudeConfigDir(), "projects") }
 
 // ClaudeTranscript GET /sessions/:name/transcript?file=...&offset=N
 // 解析 JSONL 为对话；offset 为已消费的物理行数，仅返回其后的新内容（供前端增量轮询）。
 func (a *Handler) ClaudeTranscript(c *gin.Context) {
-	file := c.Query("file")
+	hint := c.Query("file")
 	root := claudeTranscriptRoot()
-	if file != "" && !transcriptFileWithin(root, file) {
+	if hint != "" && !transcriptFileWithin(root, hint) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_FILE"}})
 		return
 	}
-	if bound, managed := a.terminalTranscriptBinding(c.Request.Context(), a.Sessions.SessionTarget(c), "claude"); managed {
-		file = bound
-	} else if file == "" { // 未传则按会话现场定位
-		if dir, pid, _ := a.paneToolProc(c.Request.Context(), a.Sessions.SessionTarget(c), cmdlineHasClaude, nil); dir != "" {
-			file = pickTranscript(filepath.Join(root, encodeProject(dir)), processArgv(pid), processStart(pid))
-		}
-	}
+	_, file := a.claudeSessionTranscript(c.Request.Context(), a.Sessions.SessionTarget(c), false)
 	// agent 刚起、一句没说（比如还卡在启动的信任确认上）时转录文件根本不存在。
 	// 这是正常起步态，不是坏请求：回 400 的话前端会在输入框上方挂一行红字 BAD_FILE，
 	// 而且它只在轮询出错时写、成功时不擦，于是那行红字一直挂着。
@@ -635,6 +636,9 @@ func (a *Handler) ClaudeTranscript(c *gin.Context) {
 	// 一次请求就分配一整个文件 —— 见 transcript-read.go 顶上的实测）
 	offset, _ := strconv.ParseInt(c.Query("offset"), 10, 64)
 	before, _ := strconv.ParseInt(c.Query("before"), 10, 64)
+	if hint != "" && filepath.Clean(hint) != file {
+		offset, before = 0, 0
+	}
 	if before > 0 {
 		offset = 0
 	}
