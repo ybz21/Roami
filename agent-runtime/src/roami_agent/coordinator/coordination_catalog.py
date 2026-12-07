@@ -5,6 +5,7 @@ from dataclasses import replace
 
 SWARM_READS = {"swarm_status", "swarm_member", "swarm_inbox_read", "swarm_memory_read"}
 SWARM_WRITES = {
+    "swarm_action_approval",
     "swarm_goal_wait",
     "swarm_goal_checkpoint",
     "swarm_post",

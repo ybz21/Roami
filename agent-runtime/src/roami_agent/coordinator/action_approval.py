@@ -38,9 +38,6 @@ def _context(db, binding):
     if batch is None:
         raise DomainError("ACTION_COORDINATION_REQUIRED", 403)
     delegation = batch["delegation"]
-    project = delegation.get("projectId")
-    if not project:
-        raise DomainError("ACTION_PROJECT_REQUIRED", 409)
     assistant = binding.get("assistantMessageId")
     lease = binding.get("leaseEpoch")
     if not ActionApprovalLedger.active_review_turn(
@@ -49,7 +46,7 @@ def _context(db, binding):
         raise DomainError("ACTION_CALL_REQUIRED", 403)
     return {
         "owner": batch["owner_id"],
-        "scope": ("project", project),
+        "scope": delegation["scope"],
         "swarm": batch["swarm_id"],
         "conversation": batch["conversation_id"],
         "delegation": delegation,
@@ -224,7 +221,7 @@ def _receipt(db, ctx, intent):
 
 
 def _legacy_intents(db, ctx, kind, key):
-    return legacy_intents(db, ctx["owner"], ctx["scope"], kind, key)
+    return legacy_intents(db, ctx["owner"], ctx["scope"], kind, key, swarm=ctx["swarm"])
 
 
 def _legacy_recovery(db, ctx, args):

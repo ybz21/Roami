@@ -139,6 +139,7 @@ export function useSwarmSnapshot(id: string, includePulse = false) {
 
 function useSwarmPulse(path: string | null, team: SwarmSnapshot | null) {
   const scope = path ? agentDataKey(path) : ''
+  const archived = team?.archived
   const [state, setState] = useState<{ scope: string; pulse?: SwarmPulse; failed: boolean }>()
   const poll = useRef<ReturnType<typeof pollWhileVisible> | null>(null)
   const force = useRef<{ scope: string; run: () => Promise<void> } | null>(null)
@@ -159,6 +160,12 @@ function useSwarmPulse(path: string | null, team: SwarmSnapshot | null) {
         }
       }
     }
+    // Keep the final snapshot available, without cadence or error retries in history.
+    if (archived) {
+      invalidateAgentData(scope)
+      void read().catch(() => {})
+      return () => { stopped = true }
+    }
     const loop = pollWhileVisible(read, 15_000)
     poll.current = loop
     force.current = { scope, run: async () => {
@@ -168,7 +175,7 @@ function useSwarmPulse(path: string | null, team: SwarmSnapshot | null) {
       await read().catch(() => {})
     } }
     return () => { stopped = true; loop.stop(); poll.current = null; force.current = null }
-  }, [path, scope, team?.id])
+  }, [path, scope, team?.id, archived])
 
   // Configuration and work-state deltas can change health before the next cadence read.
   const workStatus = team?.work?.map(work => work.id + ':' + work.state).join(',')
