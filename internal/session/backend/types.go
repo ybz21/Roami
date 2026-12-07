@@ -177,6 +177,7 @@ type CapabilitySet struct {
 type AttachOpts struct {
 	LastSeq  uint64 `json:"lastSeq,omitempty"`
 	ReadOnly bool   `json:"readOnly,omitempty"`
+	ExitOnly bool   `json:"exitOnly,omitempty"`
 	ClientID string `json:"clientId,omitempty"`
 }
 

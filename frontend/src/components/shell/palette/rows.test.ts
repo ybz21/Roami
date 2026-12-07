@@ -55,6 +55,15 @@ describe('remoteRows', () => {
     expect(a.openFile).toHaveBeenCalledWith('/x/a.go')
   })
 
+  it('keeps the native cron route as the only scheduled tasks result', () => {
+    const shortcut: PaletteItem = { key: 'page:cron', group: 'Pages', title: 'Scheduled tasks', keywords: 'roam.cron', run: vi.fn() }
+    const legacy = hit({ kind: 'plugin', id: 'roam.cron', title: 'Scheduled tasks' })
+    expect(remoteRows([legacy], [...items, shortcut], actions())).toEqual([])
+    const [row] = localRows('roam.cron', [shortcut])
+    row.run()
+    expect(shortcut.run).toHaveBeenCalled()
+  })
+
   it('老后端没给 action 时按 path / projectKey 兜底', () => {
     const a = actions()
     remoteRows([hit({ kind: 'file', id: '/x/a.go', path: '/x/a.go', title: 'a.go' })], items, a)[0].run()

@@ -1,0 +1,86 @@
+.tt-cron-page {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  background: var(--bg-base);
+}
+.tt-cron-toolbar,
+.tt-cron-page > .tt-cron-detail-title {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  flex: none;
+  padding: var(--sp-3) var(--pad-page);
+  border-bottom: 1px solid var(--border-subtle);
+}
+.tt-cron-toolbar { justify-content: space-between; }
+.tt-cron-scheduler { display: grid; gap: var(--sp-1); min-width: 0; }
+.tt-cron-scheduler-label { display: flex; align-items: center; gap: var(--sp-2); font-weight: 600; }
+.tt-cron-scheduler-label svg { flex: none; color: var(--accent); }
+.tt-cron-meta { font-size: var(--fs-meta); color: var(--text-dim); overflow-wrap: anywhere; }
+.tt-cron-scroll { flex: 1; min-height: 0; overflow: auto; padding: var(--sp-3) var(--pad-page) var(--sp-5); }
+.tt-cron-jobs, .tt-cron-history { margin: 0; padding: 0; list-style: none; }
+.tt-cron-job {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-3) 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.tt-cron-identity, .tt-cron-next, .tt-cron-schedule { display: grid; justify-items: start; gap: var(--sp-1); min-width: 0; }
+.tt-cron-name {
+  position: relative;
+  display: block;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-weight: 600;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  text-align: start;
+  cursor: pointer;
+}
+:where(html[data-pointer="fine"]) .tt-cron-name:hover { text-decoration: underline; }
+.tt-cron-name:focus-visible { outline: 1px solid var(--accent); outline-offset: var(--sp-1); }
+.tt-cron-row-actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: center; }
+.tt-cron-row-actions > :disabled { opacity: .55; cursor: default; }
+.tt-cron-next time, .tt-cron-run-header time { font-variant-numeric: tabular-nums; }
+.tt-cron-page code, .tt-cron-artifact code, .tt-cron-run-details pre { overflow-wrap: anywhere; }
+.tt-cron-form { max-width: var(--content-overview); }
+.tt-cron-editor-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-5); }
+.tt-cron-editor-fields .ant-form-item { margin: 0 0 var(--sp-3); }
+.tt-cron-editor-fields .ant-form-item-extra { color: var(--text-dim); font-size: var(--fs-meta); }
+.tt-cron-editor-fields .ant-select { width: 100%; }
+.tt-cron-delivery { border-top: 1px solid var(--border-subtle); margin-top: var(--sp-3); padding-top: var(--sp-3); }
+.tt-cron-editor-actions { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-3) 0; }
+.tt-cron-editor-actions > span { flex: 1; }
+.tt-cron-code { font-family: var(--mono); }
+.tt-cron-preview { color: var(--text-dim); font-size: var(--fs-meta); }
+.tt-cron-preview ul { margin: var(--sp-1) 0; padding-inline-start: var(--sp-5); }
+.tt-cron-history-row { padding: var(--sp-3) 0; border-bottom: 1px solid var(--border-subtle); }
+.tt-cron-run-header, .tt-cron-artifact { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--sp-2); }
+.tt-cron-artifact, .tt-cron-history-row > button { margin-top: var(--sp-2); }
+.tt-cron-run-header .is-error { color: var(--danger); }
+.tt-cron-run-details summary { cursor: pointer; padding: var(--sp-2) 0; color: var(--text-dim); }
+.tt-cron-run-details pre { white-space: pre-wrap; margin: var(--sp-2) 0; }
+html:is([data-size="compact"], [data-size="medium"]) .tt-cron-job { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+html:is([data-size="compact"], [data-size="medium"]) :is(.tt-cron-identity, .tt-cron-row-actions) { grid-column: 1 / -1; }
+html:is([data-size="compact"], [data-size="medium"]) .tt-cron-editor-grid { grid-template-columns: minmax(0, 1fr); gap: var(--sp-3); }
+html[data-pointer="coarse"] .tt-cron-row-actions { padding-block: var(--sp-1); row-gap: var(--sp-2); }
+html[data-pointer="coarse"] .tt-cron-name::after { content: ''; position: absolute; inset: calc(var(--sp-3) * -1) calc(var(--sp-1) * -1); }
+html[data-pointer="coarse"] :is(.tt-cron-toolbar, .tt-cron-form) .ant-btn,
+html[data-pointer="coarse"] .tt-cron-form .ant-checkbox-wrapper { position: relative; }
+html[data-pointer="coarse"] :is(.tt-cron-toolbar, .tt-cron-form) .ant-btn::after,
+html[data-pointer="coarse"] .tt-cron-form .ant-checkbox-wrapper::after {
+  content: '';
+  position: absolute;
+  inset: calc(var(--sp-3) * -1) calc(var(--sp-1) * -1);
+}
+html[data-pointer="coarse"] .tt-cron-form .ant-input { min-height: var(--tap); }
+html[data-pointer="coarse"] .tt-cron-form .ant-select { height: var(--tap); }
+html[data-pointer="coarse"] .tt-cron-run-details summary { min-height: var(--tap); }

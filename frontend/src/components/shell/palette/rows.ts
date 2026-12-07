@@ -39,8 +39,10 @@ export function runAction(hit: SearchHit, actions: PaletteActions): () => void {
 /** 后端结果 → 行。已经开着的会话交给本地那一路，这里去掉，免得同一个东西出现两次。 */
 export function remoteRows(hits: SearchHit[], items: PaletteItem[], actions: PaletteActions): PaletteRow[] {
   const open = new Set(items.filter((i) => i.key.startsWith(TERM_PREFIX)).map((i) => i.key.slice(TERM_PREFIX.length)))
+  const hasCron = items.some(item => item.key === 'page:cron')
   return hits
-    .filter((h) => !(h.kind === 'session' && open.has(h.id)))
+    .filter(h => !(h.kind === 'session' && open.has(h.id)) &&
+      !(hasCron && h.kind === 'plugin' && h.id === 'roam.cron'))
     .map((h) => ({
       key: `${h.kind}:${h.id}`,
       kind: h.kind,

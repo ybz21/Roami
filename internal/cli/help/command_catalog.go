@@ -14,6 +14,16 @@ type commandGuide struct {
 }
 
 var commandGuides = map[string]commandGuide{
+	"cron status":                        {"查看内置调度器及下次触发", "[--json]", "roami cron status --json", "json", nil},
+	"cron ls":                            {"列出定时任务（别名 list）", "[--json]", "roami cron ls", "json", nil},
+	"cron add":                           {"创建或更新定时任务", "--name NAME --cron EXPR [--tz IANA] [--action agent|exec] [--provider NAME] [--prompt TEXT] [--workdir PATH] [--interactive] [--command SHELL] [--notify] [--artifact PATH] [--disabled] [--json]", "roami cron add --name daily --cron '0 9 * * *' --action exec --command 'date'", "name cron tz action provider prompt workdir interactive command notify artifact disabled json", nil},
+	"cron rm":                            {"删除任务和运行记录（别名 remove）", "NAME [--json]", "roami cron rm daily", "json", nil},
+	"cron enable":                        {"启用任务并推进过期排期", "NAME [--json]", "roami cron enable daily", "json", nil},
+	"cron disable":                       {"停用任务", "NAME [--json]", "roami cron disable daily", "json", nil},
+	"cron run":                           {"立即运行一次，保留排期", "NAME [--json]", "roami cron run daily --json", "json", nil},
+	"cron runs":                          {"查看任务运行记录", "NAME [--limit N] [--json]", "roami cron runs daily --limit 10", "limit json", nil},
+	"cron preview":                       {"预览接下来的触发时间", "EXPR [--tz IANA] [--count N] [--json]", "roami cron preview '0 9 * * *' --tz Asia/Shanghai", "tz count json", nil},
+	"cron tick":                          {"立即巡检到期任务", "[--names A,B] [--json]", "roami cron tick --names daily,weekly", "names json", nil},
 	"model list":                         {"列出模型与能力", "[--json] [--all] [--refresh] [--enabled] [--route ID] [--free] [--capability NAME]", "roami model list --enabled --free --json", "json all refresh enabled route free capability", []string{"默认读取缓存；--refresh 显式读取上游目录，--all 包含尚未接入的模型。", "--route 接受保存的路由 ID、别名或网关模型 ID。", "--free 列出已确认免费的单模型与仅免费聚合池；advertised-zero 是上游标价，不代表路由保证。"}},
 	"version":                            {"查看版本", "", "roami version", "", nil},
 	"completion":                         {"输出 Shell 补全脚本", "", "roami completion", "", []string{"输出 bash/zsh 补全脚本；会话补全安装使用 roami session completion。"}},

@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>全局定时任务 · 技术设计</title>
+<style>
+  body { max-width: 78ch; margin: 2rem auto; padding: 0 1rem; font: 1rem/1.65 system-ui, sans-serif; color-scheme: light dark; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { padding: .5rem; border-bottom: 1px solid GrayText; text-align: start; vertical-align: top; }
+  code { overflow-wrap: anywhere; }
+</style>
+<main>
+  <p><a href="index.html">全局定时任务</a></p>
+  <h1>技术设计</h1>
+  <h2>数据与迁移</h2>
+  <p>meta.db Step 16 添加 <code>cron_jobs</code>、<code>cron_runs</code> 和 <code>cron_meta</code>。首次检测到旧 KV 文件时，迁移在同一事务内导入新任务及其记录，并写入 <code>legacy_roam_cron_imported</code>。同名任务保留现有配置和历史，源文件原样留存。每项任务保留最近 50 条运行记录，删除任务时级联清理。</p>
+  <p>运行记录保存触发时的命令摘要与通知选择。任务改动后，旧运行仍带有原命令摘要，已经启动的动作按触发时的配置收尾。</p>
+  <h2>排期与执行</h2>
+  <p><code>internal/cron</code> 负责解析五段表达式、推进排期、启动动作和记录结果。空时区使用服务器时区。夏令时跳过不存在的墙钟时间，回拨时重复墙钟时刻可以各自匹配。日和星期都受限时沿用旧版的 OR 语义。</p>
+  <p>服务启动先巡检，随后每 15 秒写入心跳并检查到期任务。实例内互斥和 <code>locks/cron.lock</code> 保护到期认领。事务同时推进排期、增加计数和登记本次运行。提交后才启动动作。一段停机只合并为一次到期触发。若进程在提交后崩溃，保留已经认领的记录并等下一排期。</p>
+  <p>Exec 通过 <code>sh -lc</code> 运行，默认超时十分钟。输出仅保存末段，产物摘要按需读取文件末段。Agent 复用宿主创建原生会话的路径，按稳定会话 ID 订阅退出事件，也能核对已退出会话。完成状态和收件箱通知在同一事务提交。</p>
+  <h2>入口</h2>
+  <table>
+    <thead><tr><th>入口</th><th>行为</th></tr></thead>
+    <tbody>
+      <tr><td><code>roami cron</code></td><td>以实例租约访问本地数据库。支持 status、ls、add、rm、enable、disable、run、runs、preview、tick 和 JSON 输出。</td></tr>
+      <tr><td><code>roami plugin run roam.cron:*</code></td><td>兼容命令经保留的内置宿主调用访问同一服务。历史 JSON 名称数组和单任务巡检参数仍可用。</td></tr>
+      <tr><td><code>GET /api/cron/status</code>、<code>GET /api/cron/jobs</code></td><td>读取调度状态与任务列表。</td></tr>
+      <tr><td><code>POST /api/cron/jobs</code>、<code>PUT /api/cron/jobs/:name</code>、<code>DELETE /api/cron/jobs/:name</code></td><td>创建、编辑和删除。</td></tr>
+      <tr><td><code>POST /api/cron/jobs/:name/{enable,disable,run}</code>、<code>GET /api/cron/jobs/:name/runs</code></td><td>启停、手动触发和查看运行记录。</td></tr>
+      <tr><td><code>POST /api/cron/{preview,tick}</code></td><td>预览排期或巡检到期任务，巡检可携带任务名范围。</td></tr>
+    </tbody>
+  </table>
+  <p>所有 Web 入口使用节点鉴权。运行目录、数据库和文件锁由目标实例的配置确定。已有 systemd 轮询可以继续调用兼容命令，内置常驻调度也能独立工作。</p>
+</main>
+</html>

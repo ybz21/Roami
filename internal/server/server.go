@@ -22,6 +22,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/ybz21/Roami/internal/api"
+	cronapi "github.com/ybz21/Roami/internal/api/cron"
 	"github.com/ybz21/Roami/internal/cluster/node"
 	"github.com/ybz21/Roami/internal/remote/browser"
 	"github.com/ybz21/Roami/internal/remote/p2p"
@@ -38,7 +39,7 @@ import (
 var fallbackHTML []byte
 
 type Config struct {
-	// Lifecycle cancels background OKR collection; nil requires Close when the engine ends.
+	// Lifecycle cancels background workers; nil requires Close when the engine ends.
 	Lifecycle    context.Context
 	LogsDir      string
 	FrontendDir  string // frontend/dist 的路径；为空或不存在时用内嵌回退页
@@ -82,7 +83,7 @@ func New(cfg Config) *gin.Engine {
 	a := auth.New(cfg.Password, cfg.TOTPSecret, cfg.TOTPState, cfg.LockAfter, cfg.LockSecs, cfg.SavePassword)
 	h := api.New(cfg.BrowserHome, cfg.DataDir)
 	h.NativeBackend = cfg.NativeSessionBackend
-	startProjectOKRCollector(r, h, cfg.Lifecycle)
+	cronService := startBackgroundWorkers(r, h, cfg)
 	go h.SyncLoop()                 // 后台兜底远端同步（10 §3 第三档），失败静默
 	go h.AgentLinkLoop()            // 会话 ↔ claude 对话 id 对账、归属跟着 worktree 走（api/session-home-sync.go）
 	go h.SessionEventLoop()         // 「会话在等你」→ 收件箱 + Web Push（api/session-events.go）
@@ -105,6 +106,7 @@ func New(cfg Config) *gin.Engine {
 	// → 不刷新。统一禁缓存，兜底前端的 cache:no-store。
 	g.Use(func(c *gin.Context) { c.Header("Cache-Control", "no-store") })
 	mountAgentRuntime(g, cfg)
+	cronapi.Mount(g, cronService)
 	go agentDeliveryLoop(context.Background(), cfg, h)
 	{
 		g.GET("/cluster/config", cl.Get) // 当前角色 + 接入状态 + 本机局域网地址

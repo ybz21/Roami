@@ -22,6 +22,7 @@ func TestIndexedSubcommandHelpDoesNotInitializeResources(t *testing.T) {
 		"session ls", "session capture", "session fork", "session rename", "session resolve", "session send",
 		"chrome tabs", "chrome goto", "chrome screenshot", "chrome click", "chrome fill", "chrome eval", "chrome record", "chrome record start", "chrome record stop", "swarm status",
 		"project ls", "project show", "agent capability list", "agent capability show",
+		"cron", "cron status", "cron add", "cron runs", "cron tick",
 	} {
 		t.Run(command, func(t *testing.T) {
 			root := filepath.Join(t.TempDir(), "uninitialized")

@@ -8,12 +8,6 @@ import (
 
 func init() { sdk.RegisterBuiltin(Manifest(), Activate) }
 
-// Manifest declares the plugin (docs/design/plugin/05-manifest.md).
-//
-// 定位:v1 的 watcher 调度器(manifest watchers + onSchedule)尚未落地,本插件
-// 用「常驻会话跑调度循环」的既有形态(同 review-mesh.watch / im.listen)自带
-// 一个 cron 调度器——用户在 storage 里登记若干定时任务,由 cron.serve 常驻
-// 会话按点触发,或让系统 crontab 周期性调 cron.tick 无常驻触发。
 func Manifest() manifest.Manifest {
 	return manifest.Manifest{
 		ManifestVersion: 1,
@@ -21,22 +15,12 @@ func Manifest() manifest.Manifest {
 		Publisher:       "roam",
 		Name:            "cron",
 		DisplayName:     manifest.LocaleText{"zh-CN": "定时任务", "en-US": "Cron"},
-		Version:         "0.1.0",
+		Version:         "0.2.0",
 		Description: manifest.LocaleText{
-			"zh-CN": "定时任务调度:按「每隔 N」或「每天 HH:MM」触发——定时启动已注册 Agent 按 prompt 干活,或跑一条 shell 命令;常驻 cron.serve 巡检,也可让系统 crontab 调 cron.tick",
-			"en-US": "Scheduled tasks: fire on an interval or a daily time to launch a registered agent with a prompt, or run a shell command; run cron.serve resident, or drive cron.tick from system crontab",
+			"zh-CN": "兼容旧版定时任务命令。排期由 Roami 内置调度器管理。",
+			"en-US": "Compatibility commands for the built-in Roami scheduler.",
 		},
 		Runtime: manifest.Runtime{Kind: "builtin"},
-		Permissions: manifest.Perms{
-			// agent 拉 Agent 会话;exec 跑 shell 命令(失败时还会发一条通知)。
-			Notifications: []string{"publish"},
-			Agents:        []string{"spawn"},
-			// exec 动作经 `sh -lc <命令>` 跑,故白名单放行该前缀。注意:这等于把
-			// 「定时跑任意本机命令」的能力交给了本插件(前缀白名单对 sh -lc 之后
-			// 的命令无从收窄),是应用户「要能定时跑纯 shell 命令」的显式诉求而开;
-			// 只想让 cc 干活、不想要这层能力的话,把 exec 动作的任务删掉即可。
-			Commands: manifest.CommandPerms{Allow: []string{"sh -lc"}},
-		},
 		ActivationEvents: []string{
 			"onCommand:cron.add", "onCommand:cron.list", "onCommand:cron.remove",
 			"onCommand:cron.enable", "onCommand:cron.disable",

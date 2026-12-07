@@ -245,6 +245,12 @@ func (c *Client) Attach(ctx context.Context, target sessionbackend.Target, opts 
 	if err != nil {
 		return nil, err
 	}
+	// Only the attach handshake has a deadline. The caller owns the stream lifetime.
+	deadline := time.Now().Add(5 * time.Second)
+	if limit, ok := ctx.Deadline(); ok && limit.Before(deadline) {
+		deadline = limit
+	}
+	_ = stream.SetDeadline(deadline)
 	payload, _ := json.Marshal(attachReq{Target: target, Opts: opts})
 	if err := writeJSONFrame(stream, rpcRequest{Method: "attach", Payload: payload}); err != nil {
 		_ = stream.Close()
@@ -260,6 +266,7 @@ func (c *Client) Attach(ctx context.Context, target sessionbackend.Target, opts 
 		return nil, decodeError(resp.Code, resp.Error)
 	}
 
+	_ = stream.SetDeadline(time.Time{})
 	ps := &ipcPaneStream{
 		stream: stream,
 		ch:     make(chan sessionbackend.StreamEvent, 128),

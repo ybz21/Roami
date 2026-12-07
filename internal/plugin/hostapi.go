@@ -20,7 +20,6 @@ import (
 	"github.com/ybz21/Roami/internal/session/backend"
 	"github.com/ybz21/Roami/internal/session/ipc"
 	"github.com/ybz21/Roami/internal/session/store"
-	"github.com/ybz21/Roami/internal/terminal/tmux"
 	"github.com/ybz21/Roami/pkg/plugin/rpc"
 )
 
@@ -64,6 +63,8 @@ func (h *HostAPI) Handle(method string, params json.RawMessage) (any, error) {
 		return h.sessionListAll(params)
 	case "roam/session.send":
 		return h.sessionSend(params)
+	case "roam/builtin.cron":
+		return h.builtinCron(params)
 	case "roam/storage.get":
 		return h.storageGet(params)
 	case "roam/storage.set":
@@ -187,73 +188,28 @@ func (h *HostAPI) agentSpawn(params json.RawMessage) (any, error) {
 	if req.SessionName == "" || req.Prompt == "" {
 		return nil, fmt.Errorf("agent.spawn: sessionName and prompt are required")
 	}
-	rt := h.Env.RT
-	// req.SessionName 现在是**展示名**：会话本身叫 id，名字写进 @roam_name。
-	// 同名判定因此按展示名来（插件的幂等约定不变）。
 	if alive, err := h.Env.sessionAlive(req.SessionName); err != nil {
 		return nil, err
 	} else if alive {
 		return nil, fmt.Errorf("session already exists: %s", req.SessionName)
 	}
-	if err := rt.EnsureDirs(); err != nil {
-		return nil, err
-	}
-	workdir := orDefault(req.Workdir, h.Workdir)
-	ac := spawn.DefaultAgentConfig(workdir)
-	if req.Provider != "" {
-		if agent.Get(req.Provider) == nil {
-			return nil, fmt.Errorf("unknown agent provider: %s", req.Provider)
-		}
-		ac.Kind = req.Provider
-	}
-	ac.Interactive = req.Interactive
-	prepared, preparationError := ac.PrepareInteractive(rt)
-	if preparationError != nil {
-		h.audit("agent.lifecycle", req.SessionName, "unavailable", preparationError.Error())
-	}
-	ac = prepared
 	sess := id.New()
-	promptFile := filepath.Join(rt.LogsDir, sess+".prompt")
-	if err := os.WriteFile(promptFile, []byte(req.Prompt), 0o600); err != nil {
-		return nil, err
-	}
-	launch := ac.CommandFromPromptFile(promptFile)
-	if req.Interactive {
-		launch = ac.InteractiveFromPromptFile(promptFile)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
-	defer cancel()
-	ref, err := h.Env.StartTerminal(ctx, sessionbackend.CreateSpec{
-		SessionID: sess, Label: runtime.SanitizeLabel(req.SessionName), Dir: workdir,
-		Cols: 220, Rows: 50, Exe: "/bin/sh", Args: []string{"-c", launch},
-	}, false)
+	ref, provider, err := spawn.LaunchAgentSession(context.Background(), h.Env.RT, spawn.AgentSession{
+		ID: sess, Label: req.SessionName, Workdir: orDefault(req.Workdir, h.Workdir),
+		Provider: req.Provider, Prompt: req.Prompt, Interactive: req.Interactive,
+		CreatedBy: "plugin", Source: "plugin:" + h.Plugin.Manifest.ID,
+	}, func(ctx context.Context, spec sessionbackend.CreateSpec) (sessionbackend.SessionRef, error) {
+		return h.Env.StartTerminal(ctx, spec, false)
+	}, h.Env.StopSession, func() error {
+		return h.Store.AddSession(SessionRow{Session: sess, Plugin: h.Plugin.Manifest.ID, Job: req.Job, Labels: req.Labels})
+	}, func(err error) {
+		h.audit("agent.lifecycle", req.SessionName, "unavailable", err.Error())
+	})
 	if err != nil {
-		_ = os.Remove(promptFile)
 		return nil, err
 	}
-	meta := sessmeta.New(rt.HomeDir)
-	meta.DataDir = rt.DataDir
-	if err := meta.Put(sessmeta.Row{
-		Session: sess, Label: ref.Label, InitialCwd: workdir, CreatedBy: "plugin",
-		Backend: string(ref.Backend), HostInstanceID: ref.HostInstanceID,
-	}); err != nil {
-		_ = h.Env.StopSession(sess)
-		_ = os.Remove(promptFile)
-		return nil, err
-	}
-	spawn.RecordAgentSession(rt, sess, ac)
-	_ = rt.WriteTaskMeta(sess, "agent", "plugin:"+h.Plugin.Manifest.ID, workdir, req.SessionName)
-	if err := h.Store.AddSession(SessionRow{Session: sess, Plugin: h.Plugin.Manifest.ID, Job: req.Job, Labels: req.Labels}); err != nil {
-		_ = h.Env.StopSession(sess)
-		_ = meta.OnKill(sess)
-		_ = os.Remove(promptFile)
-		return nil, err
-	}
-	if req.Interactive && ac.Kind == "claude" {
-		spawn.LaunchNativeAutoconfirm(ref)
-	}
-	h.audit("agent.spawn", sess, "allowed", "provider="+ac.Kind)
-	return map[string]string{"session": sess, "label": runtime.SanitizeLabel(req.SessionName), "provider": ac.Kind}, nil
+	h.audit("agent.spawn", sess, "allowed", "provider="+provider)
+	return map[string]string{"session": sess, "label": ref.Label, "provider": provider}, nil
 }
 
 // agentRun executes a one-shot agent (claude -p / codex exec) as a blocking

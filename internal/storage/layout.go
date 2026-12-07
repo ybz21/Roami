@@ -70,7 +70,7 @@ func ResolvePaths(home, data string) (Paths, error) {
 		home = firstPath(os.Getenv("ROAMI_HOME"), os.Getenv("ROAM_HOME"), os.Getenv("TTMUX_HOME"), filepath.Join(u, ".roami"))
 	}
 	if data == "" {
-		data = firstPath(envPath("ROAMI_DATA", "ROAM_DATA", "TTMUX_DATA"), home)
+		data = firstPath(envPath("ROAMI_DATA", "ROAMI_DATA_DIR", "ROAM_DATA", "TTMUX_DATA"), home)
 	}
 	p := Paths{Home: home, Data: data}
 	cfg := firstPath(envPath("ROAMI_CONFIG", "ROAM_CONFIG"), filepath.Join(home, "config.yaml"))
@@ -81,7 +81,7 @@ func ResolvePaths(home, data string) (Paths, error) {
 			Backup   string `yaml:"backup_dir"`
 		} `yaml:"storage"`
 	}
-	if envPath("ROAMI_DATA") == "" || envPath("ROAMI_DATABASE_DIR") == "" || envPath("ROAMI_BACKUP_DIR") == "" {
+	if envPath("ROAMI_DATA", "ROAMI_DATA_DIR") == "" || envPath("ROAMI_DATABASE_DIR") == "" || envPath("ROAMI_BACKUP_DIR") == "" {
 		if b, e := os.ReadFile(cfg); e == nil {
 			if e = yaml.Unmarshal(b, &c); e != nil {
 				return p, e
@@ -96,7 +96,7 @@ func ResolvePaths(home, data string) (Paths, error) {
 		}
 		return s
 	}
-	if data == home && envPath("ROAMI_DATA", "ROAM_DATA", "TTMUX_DATA") == "" && c.Storage.Data != "" {
+	if data == home && envPath("ROAMI_DATA", "ROAMI_DATA_DIR", "ROAM_DATA", "TTMUX_DATA") == "" && c.Storage.Data != "" {
 		p.Data = configPath(c.Storage.Data)
 	}
 	p.Database = firstPath(envPath("ROAMI_DATABASE_DIR"), configPath(c.Storage.Database), filepath.Join(p.Data, "database"))

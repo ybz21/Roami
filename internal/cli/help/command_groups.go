@@ -19,7 +19,7 @@ var helpGroups = map[string]string{
 	"agent execution": "查看与管理执行器任务", "agent gateway": "管理模型网关配置与用量",
 	"agent mcp": "管理独立 MCP 服务", "speech": "使用节点语音服务",
 	"chrome": "操作浏览器标签页与页面", "chrome record": "录制浏览器画面",
-	"plugin": "管理插件",
+	"plugin": "管理插件", "cron": "管理全局定时任务",
 }
 
 func GroupPage(name string) Page {

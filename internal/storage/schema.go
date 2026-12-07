@@ -31,6 +31,7 @@ var mainSteps = []Step{
 	{Version: 15, Name: "archive-legacy-swarms", SQL: `
 		ALTER TABLE swarms ADD COLUMN legacy_status TEXT;
 		UPDATE swarms SET legacy_status=status, status='archived' WHERE status IS NOT 'archived';`},
+	{Version: 16, Name: "cron-jobs", SQL: cronTables},
 }
 
 func addSessionProject(tx *sql.Tx, _ Options) error {
@@ -502,3 +503,51 @@ func sqlList(items []string) (string, []any) {
 	}
 	return strings.TrimSuffix(strings.Repeat("?,", len(items)), ","), args
 }
+
+const cronTables = `
+CREATE TABLE cron_jobs (
+	name TEXT PRIMARY KEY,
+	cron TEXT NOT NULL,
+	timezone TEXT NOT NULL DEFAULT '',
+	action TEXT NOT NULL CHECK(action IN ('agent','exec')),
+	enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),
+	provider TEXT NOT NULL DEFAULT '',
+	prompt TEXT NOT NULL DEFAULT '',
+	workdir TEXT NOT NULL DEFAULT '',
+	interactive INTEGER NOT NULL DEFAULT 0 CHECK(interactive IN (0,1)),
+	command TEXT NOT NULL DEFAULT '',
+	notify INTEGER NOT NULL DEFAULT 0 CHECK(notify IN (0,1)),
+	artifact TEXT NOT NULL DEFAULT '',
+	next_run INTEGER NOT NULL DEFAULT 0,
+	last_run INTEGER NOT NULL DEFAULT 0,
+	runs INTEGER NOT NULL DEFAULT 0,
+	created_at INTEGER NOT NULL,
+	updated_at INTEGER NOT NULL
+);
+CREATE TABLE cron_runs (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	job_name TEXT NOT NULL,
+	at INTEGER NOT NULL,
+	trigger TEXT NOT NULL CHECK(trigger IN ('schedule','manual')),
+	action TEXT NOT NULL CHECK(action IN ('agent','exec')),
+	ok INTEGER NOT NULL CHECK(ok IN (0,1)),
+	error TEXT NOT NULL DEFAULT '',
+	session TEXT NOT NULL DEFAULT '',
+	interactive INTEGER NOT NULL DEFAULT 0,
+	exit_code INTEGER,
+	output TEXT NOT NULL DEFAULT '',
+	done_at INTEGER NOT NULL DEFAULT 0,
+	took_sec INTEGER NOT NULL DEFAULT 0,
+	artifact TEXT NOT NULL DEFAULT '',
+	artifact_size INTEGER NOT NULL DEFAULT 0,
+	command_sha256 TEXT NOT NULL DEFAULT '',
+	notify INTEGER NOT NULL DEFAULT 0 CHECK(notify IN (0,1)),
+	FOREIGN KEY(job_name) REFERENCES cron_jobs(name) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS cron_runs_job_at ON cron_runs(job_name, at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS cron_runs_session ON cron_runs(session) WHERE session <> '' AND done_at = 0;
+CREATE TABLE cron_meta (
+	key TEXT PRIMARY KEY,
+	value TEXT NOT NULL,
+	updated_at INTEGER NOT NULL
+);`

@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>全局定时任务 · 产品设计</title>
+<style>
+  body { max-width: 74ch; margin: 2rem auto; padding: 0 1rem; font: 1rem/1.65 system-ui, sans-serif; color-scheme: light dark; }
+  .example { border-block: 1px solid GrayText; padding: 1rem 0; }
+  label, summary { display: block; margin-block: .5rem; }
+  summary { display: list-item; cursor: pointer; }
+  button, input { font: inherit; }
+</style>
+<main>
+  <p><a href="index.html">全局定时任务</a></p>
+  <h1>产品设计</h1>
+  <ul>
+    <li>维护者从「能力」或全局搜索进入定时任务，查看调度状态、下一项任务和触发时间。</li>
+    <li>手机用户从「工具」直达。新增、编辑和运行记录各有一个返回栏和一个内部滚动区。</li>
+    <li>用户可以用排期预设填写五段表达式，用 IANA 时区预览未来三次触发。工作目录适用于命令和 Agent。</li>
+    <li>任务可立即运行、启停及删除。运行详情显示触发来源、退出结果、产物和输出，并提供关联 Agent 会话入口。</li>
+    <li>打开旧插件详情时可跳转到内置定时任务。用户可勾选完成通知，消息点击后打开该任务的运行记录。</li>
+  </ul>
+  <h2>交互原型</h2>
+  <p>示例展示从核对排期到检查执行结果的路径。以下时间和输出为演示数据。</p>
+  <div class="example">
+    <p><strong>调度器运行中</strong> · 下一项 日报，09:00</p>
+    <details>
+      <summary>编辑日报</summary>
+      <label>任务名 <input value="日报" readonly></label>
+      <label>Cron 表达式 <input value="0 9 * * 1-5" readonly></label>
+      <label>时区 <input value="Asia/Shanghai" readonly></label>
+      <p>接下来的触发时间为周一、周二、周三 09:00。</p>
+    </details>
+    <details>
+      <summary>日报的运行记录</summary>
+      <p><strong>成功</strong> · 定时触发 · 09:00</p>
+      <details><summary>执行详情</summary><code>Exit 0 · report.md</code></details>
+    </details>
+  </div>
+</main>
+</html>

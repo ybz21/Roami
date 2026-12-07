@@ -1,3 +1,4 @@
+import { ClockIcon } from '../icons'
 import { Layout } from 'antd'
 import { useEffect, useRef, useState } from 'react'
 import { useAgentKindInventory } from '../agent-kind'
@@ -128,6 +129,8 @@ function AppShellContent({ routing, logout }: AppShellProps) {
       key: `page:${n.key}`, group: t('workspace.groupPages'), title: t(n.labelKey),
       keywords: n.key, icon: ICONS[n.key], run: () => selectPage(n.key),
     })),
+    { key: 'page:cron', group: t('workspace.groupPages'), title: t('capabilities.tab.cron'), keywords: 'cron roam.cron',
+      icon: <ClockIcon size={18} />, run: () => go('capabilities/cron') },
     ...terms.map((name) => ({
       key: `term:${name}`, group: t('workspace.groupSessions'),
       title: sessionDisplay(name), desc: name === active ? t('workspace.current') : undefined,
@@ -263,7 +266,8 @@ function AppShellContent({ routing, logout }: AppShellProps) {
             </div>
           )}
         </Layout>
-        <MobilePullRefresh enabled={isMobile && ['home', 'projects', 'sessions', 'tools', 'settings', 'install'].includes(tab)} />
+        <MobilePullRefresh enabled={isMobile && (['home', 'projects', 'sessions', 'tools', 'settings', 'install'].includes(tab) ||
+          routing.route === 'capabilities/cron' || routing.route.startsWith('capabilities/cron/runs/'))} />
 
         {hasSider && (() => {
           const loose = activeTask ? isLooseTask(activeTask) : false

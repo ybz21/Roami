@@ -330,3 +330,35 @@ func TestLegacySwarmArchiveAdoptsVersion14RowsInPlace(t *testing.T) {
 		}
 	}
 }
+
+func TestStep16PreservesExistingLedger(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "before-cron.db")
+	db, err := OpenFile(path, mainSteps[:15], Options{HomeDir: dir, DataDir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if HasTable(db.DB, "cron_jobs") {
+		t.Fatal("cron appeared before Step 16")
+	}
+	if _, err := db.Exec("INSERT INTO plugin_notifications (type,title) VALUES ('fixture','old notification')"); err != nil {
+		t.Fatal(err)
+	}
+	if err := Discard(path); err != nil {
+		t.Fatal(err)
+	}
+	db, err = OpenFile(path, mainSteps, Options{HomeDir: dir, DataDir: dir, BackupDir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer Discard(path)
+	for _, table := range []string{"cron_jobs", "cron_runs", "cron_meta"} {
+		if !HasTable(db.DB, table) {
+			t.Errorf("missing table %s", table)
+		}
+	}
+	var count int
+	if err := db.QueryRow("SELECT COUNT(*) FROM plugin_notifications WHERE type='fixture'").Scan(&count); err != nil || count != 1 {
+		t.Fatalf("existing data lost: %d %v", count, err)
+	}
+}

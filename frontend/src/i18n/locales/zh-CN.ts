@@ -18,6 +18,7 @@ import models from './zh-CN/models'
 import gateway from './zh-CN/gateway'
 import settings from './zh-CN/settings'
 import plugins from './zh-CN/plugins'
+import cron from './zh-CN/cron'
 import nodes from './zh-CN/nodes'
 import mirrors from './zh-CN/mirrors'
 import onboarding from './zh-CN/onboarding'
@@ -43,6 +44,7 @@ const zhCN = {
   ...gateway,
   ...settings,
   ...plugins,
+  ...cron,
   ...nodes,
   ...mirrors,
   ...onboarding,
