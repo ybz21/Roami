@@ -672,6 +672,10 @@ func (e *Emulator) execCSI(raw string, final byte) []byte {
 		private = raw[0]
 		raw = raw[1:]
 	}
+	if final == 'm' && private == 0 {
+		e.applySGR(raw)
+		return nil
+	}
 	params := parseCSIParams(raw)
 	arg := func(idx, def int) int {
 		if idx < len(params) && params[idx] > 0 {
@@ -883,19 +887,26 @@ func (e *Emulator) execCSI(raw string, final byte) []byte {
 	case 'u':
 		e.cur.cx, e.cur.cy = clampInt(e.cur.savedX, 0, e.cur.cols-1), clampInt(e.cur.savedY, 0, e.cur.rows-1)
 		e.cur.pendingWrap = false
-	case 'm':
-		e.applySGR(params)
 	}
 	return nil
 }
 
-func (e *Emulator) applySGR(ps []int) {
-	if len(ps) == 0 {
-		e.dim, e.gray, e.bold, e.inv, e.fg, e.bg = false, false, false, false, "", ""
-		return
-	}
-	for i := 0; i < len(ps); i++ {
-		n := ps[i]
+func (e *Emulator) applySGR(raw string) {
+	params := strings.Split(raw, ";")
+	for i := 0; i < len(params); i++ {
+		code, subparams, grouped := strings.Cut(params[i], ":")
+		n, _ := strconv.Atoi(code)
+		if n == 38 || n == 48 {
+			if grouped {
+				e.applySGRColor(n, strings.Split(subparams, ":"), true)
+			} else {
+				i += e.applySGRColor(n, params[i+1:], false)
+			}
+			continue
+		}
+		if grouped {
+			continue
+		}
 		switch {
 		case n == 0:
 			e.dim, e.gray, e.bold, e.inv, e.fg, e.bg = false, false, false, false, "", ""
@@ -919,28 +930,59 @@ func (e *Emulator) applySGR(ps []int) {
 			e.fg, e.gray = strconv.Itoa(n), false
 		case (n >= 40 && n <= 47) || (n >= 100 && n <= 107):
 			e.bg = strconv.Itoa(n)
-		case n == 38 && i+1 < len(ps):
-			if ps[i+1] == 5 && i+2 < len(ps) {
-				c := ps[i+2]
-				e.fg = fmt.Sprintf("38;5;%d", c)
-				e.gray = c == 8 || (c >= 232 && c <= 250)
-				i += 2
-			} else if ps[i+1] == 2 && i+4 < len(ps) {
-				r, g, b := ps[i+2], ps[i+3], ps[i+4]
-				e.fg = fmt.Sprintf("38;2;%d;%d;%d", r, g, b)
-				e.gray = r == g && g == b && r <= 0xa0
-				i += 4
-			}
-		case n == 48 && i+1 < len(ps):
-			if ps[i+1] == 5 && i+2 < len(ps) {
-				e.bg = fmt.Sprintf("48;5;%d", ps[i+2])
-				i += 2
-			} else if ps[i+1] == 2 && i+4 < len(ps) {
-				e.bg = fmt.Sprintf("48;2;%d;%d;%d", ps[i+2], ps[i+3], ps[i+4])
-				i += 4
-			}
 		}
 	}
+}
+
+func (e *Emulator) applySGRColor(code int, args []string, grouped bool) int {
+	if len(args) == 0 {
+		return 0
+	}
+	mode, _ := strconv.Atoi(args[0])
+	components := args[1:]
+	var count int
+	switch mode {
+	case 5:
+		count = 1
+	case 2:
+		count = 3
+		if grouped && len(components) == 4 {
+			components = components[1:] // Optional color space ID.
+		}
+	default:
+		return 0
+	}
+	if len(components) < count || (grouped && len(components) != count) {
+		return 0
+	}
+	var values [3]int
+	for i, component := range components[:count] {
+		if component == "" && !grouped {
+			continue
+		}
+		value, err := strconv.Atoi(component)
+		if err != nil {
+			return 0
+		}
+		values[i] = value
+	}
+	var color string
+	var gray bool
+	if mode == 5 {
+		c := values[0]
+		color = fmt.Sprintf("%d;5;%d", code, c)
+		gray = c == 8 || (c >= 232 && c <= 250)
+	} else {
+		r, g, b := values[0], values[1], values[2]
+		color = fmt.Sprintf("%d;2;%d;%d;%d", code, r, g, b)
+		gray = r == g && g == b && r <= 0xa0
+	}
+	if code == 38 {
+		e.fg, e.gray = color, gray
+	} else {
+		e.bg = color
+	}
+	return count + 1
 }
 
 func (e *Emulator) execOSC(raw string) {

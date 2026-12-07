@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -27,6 +28,14 @@ func TestManagerOnDemandSpawnAndRouter(t *testing.T) {
 		t.Fatalf("build roami-term failed: %v\n%s", err, string(out))
 	}
 
+	polluted := map[string]string{
+		"NO_COLOR": "1", "TERM": "dumb", "COLORTERM": "", "CODEX_CI": "1",
+		"CODEX_THREAD_ID": "stale", "ROAMI_SESSION": "stale",
+	}
+	for key, value := range polluted {
+		t.Setenv(key, value)
+	}
+
 	root := t.TempDir()
 	mgr := NewManager(root, bin, "")
 	defer mgr.Close()
@@ -39,11 +48,23 @@ func TestManagerOnDemandSpawnAndRouter(t *testing.T) {
 	if err != nil || ptr.CurrentHost == "" {
 		t.Fatalf("ConnectActive failed: ptr=%+v err=%v", ptr, err)
 	}
-	t.Cleanup(func() {
-		if desc, err := ReadEndpointDescriptor(filepath.Join(root, "hosts", ptr.CurrentHost+".json")); err == nil && desc.PID > 0 {
-			_ = syscall.Kill(desc.PID, syscall.SIGKILL)
+	desc, err := ReadEndpointDescriptor(filepath.Join(root, "hosts", ptr.CurrentHost+".json"))
+	if err != nil || desc.PID <= 0 {
+		t.Fatalf("missing spawned host PID: %v", err)
+	}
+	t.Cleanup(func() { _ = syscall.Kill(desc.PID, syscall.SIGKILL) })
+	if runtime.GOOS == "linux" {
+		env, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(desc.PID), "environ"))
+		if err != nil {
+			t.Fatal(err)
 		}
-	})
+		for _, entry := range strings.Split(string(env), "\x00") {
+			key, _, _ := strings.Cut(entry, "=")
+			if _, exists := polluted[key]; exists {
+				t.Errorf("spawned host inherited %s", key)
+			}
+		}
+	}
 
 	ref, err := router.Create(ctx, sessionbackend.CreateSpec{
 		Label: "auto-spawned",
@@ -53,22 +74,26 @@ func TestManagerOnDemandSpawnAndRouter(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Create via router failed: %v", err)
 	}
-	if err := router.WriteInput(ctx, sessionbackend.Target{SessionID: ref.SessionID}, 0, []byte("echo AUTO_$ROAMI_AUTO\n")); err != nil {
+	defer cli.Close(ctx, ref.SessionID)
+	target := sessionbackend.Target{SessionID: ref.SessionID}
+	const probe = `printf 'AUTO_%s\nTERM=%s\nCOLORTERM=%s\nNO_COLOR=%s\nCODEX_CI=%s\nCODEX_THREAD_ID=%s\nROAMI_SESSION=%s\n' "$ROAMI_AUTO" "$TERM" "$COLORTERM" "${NO_COLOR-unset}" "${CODEX_CI-unset}" "${CODEX_THREAD_ID-unset}" "$ROAMI_SESSION"`
+	if err := router.WriteInput(ctx, target, 0, []byte(probe+"\n")); err != nil {
 		t.Fatal(err)
 	}
+	want := "AUTO_ok\nTERM=xterm-256color\nCOLORTERM=truecolor\nNO_COLOR=unset\nCODEX_CI=unset\nCODEX_THREAD_ID=unset\nROAMI_SESSION=" + ref.SessionID
+	var captured string
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		capRes, err := router.Capture(ctx, sessionbackend.Target{SessionID: ref.SessionID}, sessionbackend.CaptureOpts{Lines: 20})
-		if err == nil && strings.Contains(capRes.Text, "AUTO_ok") {
-			break
+		capRes, err := router.Capture(ctx, target, sessionbackend.CaptureOpts{Lines: 20})
+		if err == nil {
+			captured = capRes.Text
+			if strings.Contains(captured, want) {
+				return
+			}
 		}
 		time.Sleep(30 * time.Millisecond)
 	}
-	capRes, _ := router.Capture(ctx, sessionbackend.Target{SessionID: ref.SessionID}, sessionbackend.CaptureOpts{Lines: 20})
-	if !strings.Contains(capRes.Text, "AUTO_ok") {
-		t.Fatalf("expected AUTO_ok in capture, got %q", capRes.Text)
-	}
-	_ = cli.Close(ctx, ref.SessionID)
+	t.Fatalf("pane capture missing environment %q; got %q", want, captured)
 }
 
 func TestManagerDeduplicatesAndStopsUnregisteredHost(t *testing.T) {
