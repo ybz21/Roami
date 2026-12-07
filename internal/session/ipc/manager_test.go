@@ -5,6 +5,7 @@ package sessionipc
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/ybz21/Roami/internal/session/backend"
+	"github.com/ybz21/Roami/internal/session/coord"
 )
 
 func TestManagerOnDemandSpawnAndRouter(t *testing.T) {
@@ -29,7 +31,7 @@ func TestManagerOnDemandSpawnAndRouter(t *testing.T) {
 	}
 
 	polluted := map[string]string{
-		"NO_COLOR": "1", "TERM": "dumb", "COLORTERM": "", "CODEX_CI": "1",
+		"NO_COLOR": "1", "TERM": "dumb", "COLORTERM": "", "CODEX_CI": "1", "FORCE_COLOR": "false", "CLICOLOR": "0",
 		"CODEX_THREAD_ID": "stale", "ROAMI_SESSION": "stale",
 	}
 	for key, value := range polluted {
@@ -58,8 +60,15 @@ func TestManagerOnDemandSpawnAndRouter(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, entry := range strings.Split(string(env), "\x00") {
+		entries := strings.Split(string(env), "\x00")
+		if !strings.Contains(string(env), "TERM=xterm-256color\x00") || !strings.Contains(string(env), "COLORTERM=truecolor\x00") {
+			t.Fatal("host started without terminal color defaults")
+		}
+		for _, entry := range entries {
 			key, _, _ := strings.Cut(entry, "=")
+			if key == "TERM" || key == "COLORTERM" {
+				continue
+			}
 			if _, exists := polluted[key]; exists {
 				t.Errorf("spawned host inherited %s", key)
 			}
@@ -76,11 +85,16 @@ func TestManagerOnDemandSpawnAndRouter(t *testing.T) {
 	}
 	defer cli.Close(ctx, ref.SessionID)
 	target := sessionbackend.Target{SessionID: ref.SessionID}
-	const probe = `printf 'AUTO_%s\nTERM=%s\nCOLORTERM=%s\nNO_COLOR=%s\nCODEX_CI=%s\nCODEX_THREAD_ID=%s\nROAMI_SESSION=%s\n' "$ROAMI_AUTO" "$TERM" "$COLORTERM" "${NO_COLOR-unset}" "${CODEX_CI-unset}" "${CODEX_THREAD_ID-unset}" "$ROAMI_SESSION"`
+	const probe = `printf 'AUTO_%s\nTERM=%s\nCOLORTERM=%s\nNO_COLOR=%s\nCODEX_CI=%s\nCODEX_THREAD_ID=%s\nFORCE_COLOR=%s\nCLICOLOR=%s\nROAMI_SESSION=%s\n' "$ROAMI_AUTO" "$TERM" "$COLORTERM" "${NO_COLOR-unset}" "${CODEX_CI-unset}" "${CODEX_THREAD_ID-unset}" "${FORCE_COLOR-unset}" "${CLICOLOR-unset}" "$ROAMI_SESSION"`
 	if err := router.WriteInput(ctx, target, 0, []byte(probe+"\n")); err != nil {
 		t.Fatal(err)
 	}
-	want := "AUTO_ok\nTERM=xterm-256color\nCOLORTERM=truecolor\nNO_COLOR=unset\nCODEX_CI=unset\nCODEX_THREAD_ID=unset\nROAMI_SESSION=" + ref.SessionID
+	want := "AUTO_ok\nTERM=xterm-256color\nCOLORTERM=truecolor\nNO_COLOR=unset\nCODEX_CI=unset\nCODEX_THREAD_ID=unset\nFORCE_COLOR=unset\nCLICOLOR=unset\nROAMI_SESSION=" + ref.SessionID
+	awaitPaneText(t, ctx, router, target, want)
+}
+
+func awaitPaneText(t *testing.T, ctx context.Context, router *sessionbackend.Router, target sessionbackend.Target, want string) {
+	t.Helper()
 	var captured string
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
@@ -93,7 +107,118 @@ func TestManagerOnDemandSpawnAndRouter(t *testing.T) {
 		}
 		time.Sleep(30 * time.Millisecond)
 	}
-	t.Fatalf("pane capture missing environment %q; got %q", want, captured)
+	t.Fatalf("pane capture missing %q; got %q", want, captured)
+}
+
+func TestManagerActivatesChangedBinaryWithoutInterruptingSessions(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	oldBin := filepath.Join(t.TempDir(), "roami-term")
+	if out, err := exec.CommandContext(ctx, "go", "build", "-o", oldBin, "../../../cmd/roami-term").CombinedOutput(); err != nil {
+		t.Fatalf("build host: %v\n%s", err, out)
+	}
+	root := t.TempDir()
+	registry, err := sessioncoord.Open(filepath.Join(root, "session-host.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer registry.Close()
+	old := NewManager(root, oldBin, "")
+	defer old.Close()
+	oldClient, previous, err := old.ConnectActive(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = syscall.Kill(oldClient.desc.PID, syscall.SIGTERM) })
+	oldRef, err := oldClient.Create(ctx, sessionbackend.CreateSpec{Exe: "/bin/sh", SessionID: "before-upgrade"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer oldClient.Close(ctx, oldRef.SessionID)
+	target := sessionbackend.Target{SessionID: oldRef.SessionID, PaneID: oldRef.PaneID}
+	attachment, err := oldClient.Attach(ctx, target, sessionbackend.AttachOpts{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer attachment.Close()
+
+	alias := filepath.Join(t.TempDir(), "current")
+	if err := os.Symlink(oldBin, alias); err != nil {
+		t.Fatal(err)
+	}
+	aliasManager := NewManager(root, alias, "")
+	defer aliasManager.Close()
+	if _, ptr, err := aliasManager.ConnectActive(ctx); err != nil || ptr != previous {
+		t.Fatalf("equivalent executable changed the pointer: %+v %v", ptr, err)
+	}
+
+	newBin := filepath.Join(t.TempDir(), "roami-term")
+	source, err := os.Open(oldBin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer source.Close()
+	copyBin, err := os.OpenFile(newBin, os.O_CREATE|os.O_WRONLY, 0700)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, copyErr := io.Copy(copyBin, source)
+	if err := errors.Join(copyErr, copyBin.Close()); err != nil {
+		t.Fatal(err)
+	}
+	// Linux legacy hosts have no executable metadata in their endpoint descriptor.
+	if runtime.GOOS == "linux" {
+		desc := oldClient.desc
+		desc.Executable = nil
+		if err := WriteEndpointDescriptor(filepath.Join(root, "hosts", previous.CurrentHost+".json"), desc); err != nil {
+			t.Fatal(err)
+		}
+	}
+	upgraded := NewManager(root, newBin, "")
+	defer upgraded.Close()
+	if _, ptr, err := upgraded.ConnectExisting(ctx); err != nil || ptr != previous {
+		t.Fatalf("ConnectExisting upgraded the host: %+v %v", ptr, err)
+	}
+	router, err := upgraded.Router(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newClient, current, err := upgraded.ConnectActive(ctx)
+	if err != nil || current.CurrentHost == previous.CurrentHost || current.Generation != previous.Generation+1 {
+		t.Fatalf("new binary was not activated exactly once: %+v %v", current, err)
+	}
+	t.Cleanup(func() { _ = syscall.Kill(newClient.desc.PID, syscall.SIGTERM) })
+	oldHost, err := registry.Host(previous.CurrentHost)
+	if err != nil || oldHost.State != sessioncoord.HostStateDraining {
+		t.Fatalf("old host %+v: %v", oldHost, err)
+	}
+	newRef, err := router.Create(ctx, sessionbackend.CreateSpec{Exe: "/bin/sh", OperationID: "post-upgrade"})
+	if err != nil || newRef.HostInstanceID != current.CurrentHost {
+		t.Fatalf("new session routed to the wrong host: %+v %v", newRef, err)
+	}
+	defer router.Close(ctx, newRef.SessionID)
+	if state, err := router.Observe(ctx, oldRef.SessionID); err != nil || state.ProcessID != oldRef.ProcessID || state.PID != oldRef.PID {
+		t.Fatalf("old session process changed: %+v %v", state, err)
+	}
+	if err := router.WriteInput(ctx, target, 0, []byte("printf 'old-%s\\n' pane-alive\n")); err != nil {
+		t.Fatal(err)
+	}
+	awaitPaneText(t, ctx, router, target, "old-pane-alive")
+	deadline := time.After(3 * time.Second)
+	var output strings.Builder
+	for !strings.Contains(output.String(), "old-pane-alive") {
+		select {
+		case event, ok := <-attachment.Events():
+			if !ok || event.Kind == sessionbackend.EventExited {
+				t.Fatal("existing attachment was interrupted by the upgrade")
+			}
+			if event.Kind == sessionbackend.EventOutput {
+				output.Write(event.Data)
+			}
+		case <-deadline:
+			t.Fatalf("existing attachment lost post-upgrade output: %q", output.String())
+		}
+	}
 }
 
 func TestManagerDeduplicatesAndStopsUnregisteredHost(t *testing.T) {

@@ -45,6 +45,7 @@ func NewServer(host HostService, instanceRoot string) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	exe, _ := os.Executable()
 	desc := EndpointDescriptor{
 		HostID:      host.HostID(),
 		Network:     network,
@@ -53,6 +54,7 @@ func NewServer(host HostService, instanceRoot string) (*Server, error) {
 		ProtocolMin: ProtocolVersion,
 		ProtocolMax: ProtocolVersion,
 		PID:         os.Getpid(),
+		Executable:  executableIdentity(exe),
 	}
 	return &Server{
 		host:       host,

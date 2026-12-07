@@ -20,12 +20,9 @@ func (a *Handler) terminalTranscriptBinding(ctx context.Context, name, executor 
 }
 
 func TerminalTranscriptBinding(observed sessionbackend.SessionState, executor string) (string, bool) {
-	provider, managed, err := agentlifecycle.SessionTranscriptProvider(runtime.NewReadOnly().DataDir, observed, executor)
-	if !managed {
-		return "", false
-	}
-	if err != nil || !codexSessionID.MatchString(provider) {
-		return "", true
+	provider, managed := terminalTranscriptProvider(observed, executor)
+	if provider == "" {
+		return "", managed
 	}
 	root, suffix := codexSessionsRoot(), "-"+provider+".jsonl"
 	if executor == "claude" {
@@ -40,6 +37,14 @@ func TerminalTranscriptBinding(observed sessionbackend.SessionState, executor st
 		}
 	}
 	return file, true
+}
+
+func terminalTranscriptProvider(observed sessionbackend.SessionState, executor string) (string, bool) {
+	provider, managed, err := agentlifecycle.SessionTranscriptProvider(runtime.NewReadOnly().DataDir, observed, executor)
+	if err != nil || !codexSessionID.MatchString(provider) || executor == "claude" && !uuidLike.MatchString(provider) {
+		return "", managed
+	}
+	return provider, managed
 }
 
 func providerTranscriptFile(root, suffix string, exact bool) string {

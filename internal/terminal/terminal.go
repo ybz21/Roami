@@ -145,11 +145,22 @@ func FilterInheritedEnv(env []string) []string {
 			if value == "" {
 				continue
 			}
+		case "FORCE_COLOR":
+			if value == "0" || strings.EqualFold(value, "false") {
+				continue
+			}
+		case "CLICOLOR":
+			if value == "0" {
+				continue
+			}
 		}
 		out = append(out, entry)
 	}
 	return out
 }
+
+// HostEnvironment supplies the same terminal defaults as a pane without overrides.
+func HostEnvironment(env []string) []string { return mergeEnv(env, nil) }
 
 func mergeEnv(base, extra []string) []string {
 	out := make([]string, 0, len(base)+len(extra)+2)
@@ -178,14 +189,17 @@ func mergeEnv(base, extra []string) []string {
 		put(kv)
 	}
 	// Set COLORTERM before applying overrides so an explicit empty value survives.
-	if _, ok := index["COLORTERM"]; !ok && runtime.GOOS != "windows" {
+	if _, ok := index["COLORTERM"]; !ok {
 		put("COLORTERM=truecolor")
 	}
 	for _, kv := range extra {
 		put(kv)
 	}
-	if runtime.GOOS != "windows" {
-		if pos, ok := index["TERM"]; !ok || out[pos] == "TERM=" || out[pos] == "TERM=dumb" {
+	if _, ok := index["TERM"]; !ok {
+		put("TERM=xterm-256color")
+	} else {
+		_, value, _ := strings.Cut(out[index["TERM"]], "=")
+		if value == "" || value == "dumb" {
 			put("TERM=xterm-256color")
 		}
 	}

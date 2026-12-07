@@ -45,7 +45,7 @@ func (f *linkFixture) run(l *Linker, procs map[string]AgentProcess) {
 	procArgvOf = func(pid int) []string { return f.argv[pid] }
 	procStartOf = func(pid int) time.Time { return f.start[pid] }
 	defer func() { projectDirFor, procArgvOf, procStartOf = o1, o2, o3 }()
-	l.Reconcile(procs, func(sess, uuid, _ string) { f.got[sess] = uuid })
+	l.Reconcile(procs, nil, func(sess, uuid, _ string) { f.got[sess] = uuid })
 }
 
 const u1, u2, u3 = "11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222", "33333333-3333-3333-3333-333333333333"

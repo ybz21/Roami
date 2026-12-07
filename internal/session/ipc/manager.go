@@ -86,7 +86,7 @@ func (m *Manager) ConnectExisting(ctx context.Context) (*Client, sessioncoord.Ho
 }
 
 // ConnectActive returns a live IPC client to the current active host, spawning one on demand
-// when termBin is configured and no active host is reachable.
+// when termBin is configured and the active host is unreachable or superseded.
 func (m *Manager) ConnectActive(ctx context.Context) (*Client, sessioncoord.HostPointer, error) {
 	coord, err := sessioncoord.OpenContext(ctx, filepath.Join(m.instanceRoot, "session-host.db"))
 	if err != nil {
@@ -98,10 +98,8 @@ func (m *Manager) ConnectActive(ctx context.Context) (*Client, sessioncoord.Host
 	if err != nil {
 		return nil, sessioncoord.HostPointer{}, err
 	}
-	if ptr.CurrentHost != "" {
-		if cli, err := m.dialHost(ctx, coord, ptr.CurrentHost); err == nil {
-			return cli, ptr, nil
-		}
+	if cli := m.connectMatchingHost(ctx, coord, ptr); cli != nil {
+		return cli, ptr, nil
 	}
 	if m.termBin == "" {
 		return nil, ptr, fmt.Errorf("sessionipc: no active roami-term for %s", m.instanceRoot)
@@ -116,15 +114,24 @@ func (m *Manager) ConnectActive(ctx context.Context) (*Client, sessioncoord.Host
 	if err != nil {
 		return nil, ptr, err
 	}
-	if ptr.CurrentHost != "" {
-		if cli, err := m.dialHost(ctx, coord, ptr.CurrentHost); err == nil {
-			return cli, ptr, nil
-		}
+	if cli := m.connectMatchingHost(ctx, coord, ptr); cli != nil {
+		return cli, ptr, nil
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, ptr, err
 	}
 	return m.startHost(ctx, coord, ptr)
+}
+
+func (m *Manager) connectMatchingHost(ctx context.Context, coord *sessioncoord.DB, ptr sessioncoord.HostPointer) *Client {
+	if ptr.CurrentHost == "" {
+		return nil
+	}
+	cli, err := m.dialHost(ctx, coord, ptr.CurrentHost)
+	if err != nil || !executableIdentity(m.termBin).matches(cli.desc) {
+		return nil
+	}
+	return cli
 }
 
 var ErrTerminalStarting = errors.New("sessionipc: terminal host startup in progress")
@@ -153,7 +160,7 @@ func (m *Manager) startHost(ctx context.Context, coord *sessioncoord.DB, ptr ses
 	hostID := fmt.Sprintf("host-%d-%d", os.Getpid(), time.Now().UnixNano())
 	cmd := exec.Command(m.termBin, "--instance-root", m.instanceRoot, "--host-id", hostID, "--activate=false")
 	cmd.Env = m.hostEnv
-	cmd.Env = terminal.FilterInheritedEnv(cmd.Environ())
+	cmd.Env = terminal.HostEnvironment(cmd.Environ())
 	if m.configPath != "" {
 		cmd.Env = append(cmd.Env, "ROAMI_CONFIG="+m.configPath)
 	}
@@ -198,7 +205,7 @@ func (m *Manager) startHost(ctx context.Context, coord *sessioncoord.DB, ptr ses
 	if err := ready.Err(); err != nil {
 		return nil, ptr, err
 	}
-	nextPtr, err := coord.SwitchHost(hostID, ptr.CurrentHost, ptr.Generation, sessioncoord.DefaultMaxDrainingHosts)
+	nextPtr, err := coord.ActivateReplacement(hostID, ptr)
 	if err == nil {
 		activated = true
 		return cli, nextPtr, nil

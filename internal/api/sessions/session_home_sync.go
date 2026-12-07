@@ -15,6 +15,7 @@ import (
 
 	"github.com/ybz21/Roami/internal/api/command"
 	"github.com/ybz21/Roami/internal/api/conversations"
+	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
 	"github.com/ybz21/Roami/internal/worktree"
 )
 
@@ -27,7 +28,9 @@ func (a *Handler) AgentLinkLoop() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		panes := a.NativeAgentPanes(ctx, a.ListNativeSummaries(ctx))
 		procs, _ := conversations.AgentProcesses(panes, false, nil)
-		a.agentLink.Reconcile(procs, a.linkAgentSession)
+		a.agentLink.Reconcile(procs, func(name string) (sessionbackend.SessionState, bool) {
+			return a.NativeSession(ctx, name)
+		}, a.linkAgentSession)
 		a.syncSessionHomes(a.WT.Annotations(ctx))
 		cancel()
 		<-t.C

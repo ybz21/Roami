@@ -3,4 +3,4 @@
 .executor-session-actions > .tt-act { margin-left:auto; }
 .executor-session-view { position:relative; display:flex; flex:1; min-width:0; min-height:0; overflow:hidden; }
 .executor-session-view > .session-chat-shell { flex:1; min-width:0; min-height:0; width:100%; height:auto; }
-.executor-session-terminal { position:absolute; inset:0; }
+.executor-session-terminal { position:absolute; inset:0; isolation:isolate; }

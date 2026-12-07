@@ -45,8 +45,10 @@ func pickTranscript(pdir string, argv []string, start time.Time) string {
 
 // findTranscript 先看 pdir，再扫 ~/.claude/projects 下所有项目夹找 <id>.jsonl。
 func findTranscript(root, pdir, id string) string {
-	if p := filepath.Join(pdir, id+".jsonl"); fileExists(p) {
-		return p
+	if pdir != "" {
+		if p := filepath.Join(pdir, id+".jsonl"); fileExists(p) {
+			return p
+		}
 	}
 	ents, err := os.ReadDir(root)
 	if err != nil {

@@ -156,7 +156,7 @@ it('backs off and resumes the same cursor for two visible views of one conversat
   expect(state.api).toHaveBeenCalledTimes(5)
   const query = new URL('http://fixture' + state.api.mock.calls[4][1]).searchParams
   expect(query.get('offset')).toBe('120')
-  expect(query.has('file')).toBe(false)
+  expect(query.get('file')).toBe(file)
   expect(hook.result.current.workbench.msgs.map(msg => msg.id)).toEqual(['one'])
 })
 

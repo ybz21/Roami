@@ -25,13 +25,14 @@ const (
 
 // EndpointDescriptor is persisted in a 0600 file so local clients can discover and authenticate to a host.
 type EndpointDescriptor struct {
-	HostID      string `json:"hostId"`
-	Network     string `json:"network"` // "unix" or "tcp"
-	Address     string `json:"address"`
-	Token       string `json:"token"`
-	ProtocolMin int    `json:"protocolMin"`
-	ProtocolMax int    `json:"protocolMax"`
-	PID         int    `json:"pid"`
+	HostID      string          `json:"hostId"`
+	Network     string          `json:"network"` // "unix" or "tcp"
+	Address     string          `json:"address"`
+	Token       string          `json:"token"`
+	ProtocolMin int             `json:"protocolMin"`
+	ProtocolMax int             `json:"protocolMax"`
+	PID         int             `json:"pid"`
+	Executable  *hostExecutable `json:"executable,omitempty"`
 }
 
 func GenerateToken() (string, error) {

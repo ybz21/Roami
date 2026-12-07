@@ -114,19 +114,19 @@ func codexResumeID(argv []string) string {
 
 // Codex 可以在同一目录开多个会话；按 cwd 取最新会把旧会话的模型和消息串到新会话。
 func codexRollout(cwd string, pid int, capture string) string {
+	resumeID := codexResumeID(processArgv(pid))
+	if resumeID != "" {
+		return nativeActivityTranscriptFile(AgentProcess{Kind: "codex", Pid: pid}, false)
+	}
+	if !uniqueTranscriptProcess(AgentProcess{Pid: pid}, procChildren()) {
+		return ""
+	}
 	files := listRollouts()
 	if len(files) == 0 {
 		return ""
 	}
-	resumeID := ""
-	started := time.Time{}
-	if pid != 0 {
-		resumeID = codexResumeID(processArgv(pid))
-		if info, err := os.Stat(filepath.Join("/proc", strconv.Itoa(pid))); err == nil {
-			started = info.ModTime()
-		}
-	}
-	file := pickCodexRolloutWithHistory(files, cwd, resumeID, started, strings.Contains(capture, "Worked for "))
+	started := processStart(pid)
+	file := pickCodexRolloutWithHistory(files, cwd, "", started, strings.Contains(capture, "Worked for "))
 	if file == "" {
 		file = codexStateRollout(cwd, started)
 	}

@@ -221,6 +221,15 @@ func (c *DB) SwitchHost(targetHostID, expectedHost string, expectedGen int64, ma
 	if maxDraining <= 0 {
 		maxDraining = DefaultMaxDrainingHosts
 	}
+	return c.switchHost(targetHostID, HostPointer{CurrentHost: expectedHost, Generation: expectedGen}, maxDraining)
+}
+
+// ActivateReplacement leaves every prior host routable even across repeated upgrades.
+func (c *DB) ActivateReplacement(targetHostID string, previous HostPointer) (HostPointer, error) {
+	return c.switchHost(targetHostID, previous, 0)
+}
+
+func (c *DB) switchHost(targetHostID string, expected HostPointer, maxDraining int) (HostPointer, error) {
 	now := c.now().UnixMilli()
 	var next HostPointer
 	err := c.tx(func(tx *sql.Tx) error {
@@ -229,7 +238,7 @@ func (c *DB) SwitchHost(targetHostID, expectedHost string, expectedGen int64, ma
 		if err := tx.QueryRow(`SELECT current_host, generation FROM host_pointer WHERE slot=1`).Scan(&curHost, &curGen); err != nil {
 			return err
 		}
-		if curGen != expectedGen || (expectedHost != "" && curHost != expectedHost) {
+		if curGen != expected.Generation || (expected.CurrentHost != "" && curHost != expected.CurrentHost) {
 			return sessionbackend.ErrStaleGeneration
 		}
 		var targetState string
@@ -241,12 +250,14 @@ func (c *DB) SwitchHost(targetHostID, expectedHost string, expectedGen int64, ma
 		}
 
 		if curHost != "" && curHost != targetHostID {
-			var draining int
-			if err := tx.QueryRow(`SELECT count(*) FROM host_registry WHERE state=? AND host_id<>?`, HostStateDraining, targetHostID).Scan(&draining); err != nil {
-				return err
-			}
-			if draining+1 > maxDraining {
-				return sessionbackend.ErrDrainingCap
+			if maxDraining > 0 {
+				var draining int
+				if err := tx.QueryRow(`SELECT count(*) FROM host_registry WHERE state=? AND host_id<>?`, HostStateDraining, targetHostID).Scan(&draining); err != nil {
+					return err
+				}
+				if draining+1 > maxDraining {
+					return sessionbackend.ErrDrainingCap
+				}
 			}
 			if _, err := tx.Exec(`UPDATE host_registry SET state=?, draining_since=CASE WHEN draining_since=0 THEN ? ELSE draining_since END, updated_at=? WHERE host_id=?`,
 				HostStateDraining, now, now, curHost); err != nil {

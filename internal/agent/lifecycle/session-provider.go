@@ -67,12 +67,12 @@ func sessionProvider(root string, observed sessionbackend.SessionState, executor
 		return "", true, err
 	}
 	b := state.Binding
-	if state.Executor != executor || b.ProviderID == "" || SessionResourceID(b.Name, b.NativeProcess, b.Created, b.Server, b.Pane) != key ||
+	if state.Executor != executor || SessionResourceID(b.Name, b.NativeProcess, b.Created, b.Server, b.Pane) != key ||
 		b.PID != pane.PID || b.Directory != directory || b.HostProof == "" || b.HostProof != HostProof() ||
 		b.DirectoryProof == "" || b.DirectoryProof != DirectoryProof(directory) {
 		return "", true, fmt.Errorf("SESSION_PROVIDER_IDENTITY_CHANGED")
 	}
-	if requireReady && state.State != "idle" && state.State != "busy" && state.State != "submitting" {
+	if requireReady && (b.ProviderID == "" || state.State != "idle" && state.State != "busy" && state.State != "submitting") {
 		return "", true, fmt.Errorf("SESSION_PROVIDER_UNAVAILABLE")
 	}
 	if prefix := "linux:" + strconv.Itoa(pane.PID) + ":"; strings.HasPrefix(pane.ProcessID, prefix) {

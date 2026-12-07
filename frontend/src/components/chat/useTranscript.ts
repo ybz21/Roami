@@ -92,7 +92,7 @@ function createFeed(scope: ViewStateScope, node: string | null, name: string, pa
     if (currentNodeId() !== node) return
     const requestRevision = revision, snapshot = current
     const cursor = snapshot.offset
-    const requestedFile = validate && !liveBinding ? file : snapshot.resolvedFile || file
+    const requestedFile = validate && !liveBinding && path !== 'transcript' ? file : snapshot.resolvedFile || file
     const query = new URLSearchParams({ offset: String(cursor), boff: '1' })
     // liveBinding 重校验：file 哈希一变后端就 replace 整窗。tail 必须盖住已加载的窗口（含 before
     // 翻来的更早页），否则后台生成期间切回，重校验把历史覆盖回 tail-50、锚点失配落顶。换绑由
