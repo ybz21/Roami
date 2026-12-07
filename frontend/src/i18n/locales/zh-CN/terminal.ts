@@ -67,6 +67,8 @@ export default {
   'terminal.status.idle': '空闲中',
   'terminal.status.connecting': '连接中',
   'terminal.status.disconnected': '已断开',
+  'terminal.status.exited': '会话已结束',
+  'terminal.status.gone': '会话已不存在',
   'terminal.mobileInputPlaceholder': '输入文字，回车 / 发送 → 终端',
   'terminal.dropToMention': '松手插入为 @文件引用',
   'terminal.openInNewTabTitle': '在新浏览器标签全屏打开此会话',

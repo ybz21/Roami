@@ -22,12 +22,14 @@ import { synchronizeTerminalAtlas } from './terminal-atlas'
 import { createTerminalRenderer, disposeTerminalWebgl } from './terminal-renderer'
 import { bindTerminalInput, clearTerminalInputContext } from './terminal-ime'
 import { isTerminalPasteShortcut, forwardAuthorizationPaste } from './terminal-paste'
+import { useI18n } from '../../i18n'
 import { useLayout } from '../../layout'
 
 export type TermStatus = 'connecting' | 'connected' | 'closed'
 
-/** 与后端 pty.closeSessionGone 对齐：会话已不存在，重连没有意义 */
+// Terminal attach close codes from internal/terminal/pty.
 const CLOSE_SESSION_GONE = 4404
+const CLOSE_SESSION_EXITED = 4405
 const RETRY_BASE_MS = 1200
 const RETRY_MAX_MS = 10000
 export interface TermHandle {
@@ -230,6 +232,7 @@ const Term = forwardRef<TermHandle, {
   onImagePaste?: (files: File[]) => void // 粘贴事件含图片时回调（绕过键盘拦截时的兜底）
 }>(function Term({ name, paneId, fontSize, active, viewportActive, showLatest, focused, preferWebgl = true, restore = true, startupAuthorization = false, onStatus, onLayoutChange, onRevived, onContextMenu, onSelectionMenu, onPaste, onImagePaste }, ref) {
   const { coarse } = useLayout()
+  const { t } = useI18n()
   const elRef = useRef<HTMLDivElement>(null)
   const handoffCanvasRef = useRef<HTMLCanvasElement>(null)
   const restoredFrameRef = useRef<HTMLImageElement>(null)
@@ -632,13 +635,19 @@ const Term = forwardRef<TermHandle, {
       })
     }
     ws.onclose = (e) => {
+      if (unmounted.current || wsRef.current !== ws) return
       acknowledgeConnection()
+      if (e.code === CLOSE_SESSION_GONE || e.code === CLOSE_SESSION_EXITED) {
+        onStatus?.('closed')
+        const status = e.code === CLOSE_SESSION_EXITED ? t('terminal.status.exited') : t('terminal.status.gone')
+        t0?.write(`\r\n[${status}]\r\n`, () => {
+          t0.scrollToBottom()
+          hideVisualHandoff()
+        })
+        return
+      }
       const reconnectImmediately = silentReconnect.current
       if (!reconnectImmediately) onStatus?.('closed')
-      if (unmounted.current) return
-      // 后端明说「这个会话不存在」（4404）：不重连。标签是从 URL 恢复的，昨天被 kill 的
-      // 会话今天还在标签条上，重连只会让它永远停在「连接中」。要回来走工具栏「重连」。
-      if (e.code === CLOSE_SESSION_GONE) return
       const wait = reconnectImmediately ? 0 : retryDelay.current
       if (!reconnectImmediately) retryDelay.current = Math.min(retryDelay.current * 2, RETRY_MAX_MS)
       retry.current = setTimeout(connect, wait) // 探测失败立即接管；普通断线退避后重试
