@@ -26,7 +26,7 @@ func (a *Handler) WorktreeCreate(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_REQUEST"}})
 		return
 	}
-	ctx, cancel := respond.WorktreeContext(c)
+	ctx, cancel := respond.WorktreeRemoteContext(c)
 	defer cancel()
 	resp, err := a.WT.Create(ctx, b)
 	if err != nil {

@@ -49,7 +49,7 @@ func (a *Handler) lifecycleSteps(o life.Operation) []life.Step {
 	}
 	steps := []life.Step{
 		// Remote resolution and two fetch attempts share the stage with checkout.
-		{Name: "workspace", Timeout: 3 * time.Minute, Run: a.lifecyclePrepareWorkspace},
+		{Name: "workspace", Timeout: 6 * time.Minute, Run: a.lifecyclePrepareWorkspace},
 		{Name: "session", Run: a.lifecyclePrepareSession},
 		{Name: "track", Run: a.lifecycleTrack},
 	}

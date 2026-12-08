@@ -19,6 +19,11 @@ import (
 // snapshot across race contestants without accepting an OID from the HTTP client.
 type PreparedBase struct{ repo, base, remote, remoteBranch, oid string }
 
+var (
+	remoteHeadTimeouts  = [2]time.Duration{45 * time.Second, 45 * time.Second}
+	remoteFetchTimeouts = [2]time.Duration{120 * time.Second, 120 * time.Second}
+)
+
 func (s *Service) PrepareBase(ctx context.Context, dir, base, remote string) (PreparedBase, error) {
 	repo, e := s.ResolveRepo(ctx, dir)
 	if e != nil {
@@ -86,7 +91,7 @@ func (s *Service) freshBase(ctx context.Context, repo Repo, base, remote string)
 		return PreparedBase{}, errf("BAD_BASE", "invalid remote")
 	}
 	if base == "" {
-		out, e := gitRemote(ctx, repo.Root, remote+"/HEAD", [2]time.Duration{10 * time.Second, 10 * time.Second},
+		out, e := gitRemote(ctx, repo.Root, remote+"/HEAD", remoteHeadTimeouts,
 			"ls-remote", "--symref", "--", remote, "HEAD")
 		if e != nil {
 			return PreparedBase{}, errf("FETCH_FAILED", "cannot resolve %s/HEAD: %v", remote, e)
@@ -119,7 +124,7 @@ func (s *Service) freshBase(ctx context.Context, repo Repo, base, remote string)
 		defer cancel()
 		_, _ = git(cleanup, repo.Root, "update-ref", "-d", ref)
 	}()
-	_, e := gitRemote(ctx, repo.Root, remote+"/"+base, [2]time.Duration{75 * time.Second, 75 * time.Second},
+	_, e := gitRemote(ctx, repo.Root, remote+"/"+base, remoteFetchTimeouts,
 		"fetch", "--progress", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--no-auto-maintenance", "--", remote, "+refs/heads/"+base+":"+ref)
 	if e != nil {
 		return PreparedBase{}, errf("FETCH_FAILED", "cannot refresh %s/%s: %v", remote, base, e)
@@ -200,7 +205,7 @@ func transientGitRemoteError(detail string, err error) bool {
 	detail = strings.ToLower(detail)
 	for _, reason := range []string{"early eof", "unexpected disconnect", "remote end hung up unexpectedly",
 		"connection reset", "connection timed out", "operation timed out", "temporary failure in name resolution",
-		"connection closed by", "broken pipe", "curl 18", "curl 28", "curl 56", "curl 92", "returned error: 502",
+		"connection closed by", "broken pipe", "gnutls_handshake", "curl 18", "curl 28", "curl 56", "curl 92", "returned error: 502",
 		"returned error: 503", "returned error: 504"} {
 		if strings.Contains(detail, reason) {
 			return true
