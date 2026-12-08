@@ -9,7 +9,7 @@ import (
 )
 
 func TestStableHookExecutable(t *testing.T) {
-	for _, candidate := range []string{"current", "different binary", "no stable path", "home bin", "path"} {
+	for _, candidate := range []string{"current", "different binary", "no stable path", "home bin", "path", "group-writable path", "world-writable path"} {
 		t.Run(candidate, func(t *testing.T) {
 			root := t.TempDir()
 			home := filepath.Join(root, "home")
@@ -37,6 +37,15 @@ func TestStableHookExecutable(t *testing.T) {
 			case "path":
 				want = filepath.Join(path, "roami")
 				linkHookExecutable(t, executable, want)
+			case "group-writable path", "world-writable path":
+				linkHookExecutable(t, executable, filepath.Join(path, "roami"))
+				mode := os.FileMode(0720)
+				if candidate == "world-writable path" {
+					mode = 0702
+				}
+				if err := os.Chmod(path, mode); err != nil {
+					t.Fatal(err)
+				}
 			}
 			if got := stableHookExecutable(executable); got != want {
 				t.Fatalf("stableHookExecutable = %q, want %q", got, want)

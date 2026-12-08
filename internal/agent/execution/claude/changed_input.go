@@ -61,6 +61,8 @@ func readClaudeChangedInputStop(input io.Reader, state record.Lifecycle, since i
 	pending, completed := map[string]bool{}, map[string]bool{}
 	var stop claudeChangedInputStop
 	var lastResultMS int64
+	var changed bool
+	queued := 0
 	active := ""
 	latest := time.Now().Add(time.Second)
 	for lines.Scan() {
@@ -68,10 +70,14 @@ func readClaudeChangedInputStop(input io.Reader, state record.Lifecycle, since i
 		if len(line) == 0 {
 			continue
 		}
-		var r claudeCompletionRecord
-		if json.Unmarshal(line, &r) != nil || r.Sidechain {
+		var row struct {
+			claudeCompletionRecord
+			Operation string `json:"operation"`
+		}
+		if json.Unmarshal(line, &row) != nil || row.Sidechain {
 			return 0
 		}
+		r := row.claudeCompletionRecord
 		var blocks []claudeInterruptedBlock
 		if content := bytes.TrimSpace(r.Message.Content); (r.Type == "user" || r.Type == "assistant") &&
 			len(content) > 0 && content[0] == '[' && json.Unmarshal(content, &blocks) != nil {
@@ -95,9 +101,10 @@ func readClaudeChangedInputStop(input io.Reader, state record.Lifecycle, since i
 			}
 			stamp, err := time.Parse(time.RFC3339Nano, r.Timestamp)
 			_, owned := reportDirectory(binding.Directory, r.Cwd)
+			text := claudeReportText(r.Message.Content)
 			if r.SessionID != binding.ProviderID || !filepath.IsAbs(r.Cwd) || !owned || r.UUID == "" ||
 				err != nil || stamp.UnixMilli() < since || stamp.After(latest) ||
-				ClaudeInputHash(claudeReportText(r.Message.Content), state.PromptHash) != state.PromptHash {
+				ClaudeInputHash(text, state.PromptHash) != state.PromptHash {
 				return 0
 			}
 			for _, block := range blocks {
@@ -105,6 +112,7 @@ func readClaudeChangedInputStop(input io.Reader, state record.Lifecycle, since i
 					return 0
 				}
 			}
+			changed = record.Hash(text) != state.PromptHash
 			active = r.UUID
 			branches[r.UUID] = active
 			continue
@@ -124,26 +132,37 @@ func readClaudeChangedInputStop(input io.Reader, state record.Lifecycle, since i
 		}
 		switch r.Type {
 		case "cost-state", "ai-title", "last-prompt", "mode", "permission-mode", "atis-latch",
-			"tools-used", "file-history-snapshot", "file-history-delta", "queue-operation":
+			"tools-used", "file-history-snapshot", "file-history-delta":
+			continue
+		case "queue-operation":
+			switch row.Operation {
+			case "enqueue":
+				queued++
+				stop = claudeChangedInputStop{}
+			case "dequeue", "remove":
+				queued = max(0, queued-1)
+			case "popAll":
+				queued = 0
+			default:
+				return 0
+			}
 			continue
 		case "attachment":
-			if r.Attachment.Type == "queued_command" {
+			if stop.finishedMS != 0 || r.Attachment.Type == "queued_command" {
 				stop = claudeChangedInputStop{}
 			}
 		case "system":
 			switch r.Subtype {
 			case "compact_boundary":
-				if r.UUID == "" || r.SessionID != binding.ProviderID ||
-					(branch == "" && (r.Parent != "" || r.LogicalParent != "")) {
+				if r.UUID == "" || r.SessionID != binding.ProviderID || branch == "" || len(pending) != 0 {
 					return 0
 				}
-				// Compaction can restart the parent chain while earlier tool obligations persist.
 				clear(branches)
 				active, branch = r.UUID, r.UUID
 				stop = claudeChangedInputStop{}
 			case "stop_hook_summary":
 				if stop.final == "" || r.Parent != stop.final || stop.hook != "" ||
-					r.PreventedContinuation != nil && *r.PreventedContinuation ||
+					r.PreventedContinuation == nil || *r.PreventedContinuation ||
 					r.AddedContext != nil && len(*r.AddedContext) != 0 {
 					stop = claudeChangedInputStop{}
 				} else {
@@ -180,6 +199,7 @@ func readClaudeChangedInputStop(input io.Reader, state record.Lifecycle, since i
 					}
 				}
 				if prompt && !r.Meta && !r.Compact && !r.VisibleOnly {
+					changed = changed || r.PromptID != "" && r.PromptID != state.TurnID
 					active, branch = r.UUID, r.UUID
 				}
 				companions.accept(r, r.PromptID)
@@ -216,7 +236,7 @@ func readClaudeChangedInputStop(input io.Reader, state record.Lifecycle, since i
 		}
 		companions.observe(r, blocks)
 	}
-	if lines.Err() != nil || stop.finishedMS < lastResultMS || len(pending) != 0 || !companions.settled() {
+	if lines.Err() != nil || !changed || queued > 0 || stop.finishedMS < lastResultMS || len(pending) != 0 || !companions.settled() {
 		return 0
 	}
 	for tool := range state.Tools {

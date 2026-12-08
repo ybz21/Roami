@@ -18,6 +18,7 @@ import (
 	"github.com/ybz21/Roami/internal/agent/execution/journal"
 	"github.com/ybz21/Roami/internal/agent/execution/process"
 	execrecord "github.com/ybz21/Roami/internal/agent/execution/record"
+	"github.com/ybz21/Roami/internal/fsguard"
 )
 
 type claudeCompletionRecord struct {
@@ -321,7 +322,7 @@ func OwnedClaudePromptTurn(binding execrecord.SessionBinding, promptHash string,
 	if info == nil {
 		return ""
 	}
-	file, err := os.Open(path)
+	file, err := fsguard.OpenReadNoFollow(path)
 	if err != nil {
 		return ""
 	}

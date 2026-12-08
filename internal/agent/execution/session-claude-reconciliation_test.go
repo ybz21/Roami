@@ -67,7 +67,10 @@ func TestClaudeExplicitReconciliationRejectsLiveProcess(t *testing.T) {
 }
 
 func TestPreparedClaudeReconcilesChangedInputWithPendingToolHooks(t *testing.T) {
-	for _, scenario := range []string{"complete", "unlimited", "failed stop hook", "missing result", "unseen tool", "missing duration", "unlinked duration", "later input", "live process"} {
+	for _, scenario := range []string{
+		"folded original only", "unlimited", "failed stop hook", "plain original only",
+		"missing result", "unseen tool", "missing duration", "unlinked duration", "later input", "live process",
+	} {
 		t.Run(scenario, func(t *testing.T) {
 			ctx := context.Background()
 			s, binding, spec, transcript, _ := rejectedClaudeTask(t)
@@ -121,7 +124,11 @@ func TestPreparedClaudeReconcilesChangedInputWithPendingToolHooks(t *testing.T) 
 				t.Fatal(err)
 			}
 
-			rows := fixture.ClaudeDeniedCompletionTrace(binding, record.SessionPrompt(dir, spec), since)
+			prompt := record.SessionPrompt(dir, spec)
+			if scenario != "plain original only" {
+				prompt = "\n\n<pasted_content id=\"transport\">\n" + prompt + "\n</pasted_content id=\"transport\">\n"
+			}
+			rows := fixture.ClaudeDeniedCompletionTrace(binding, prompt, since)
 			stop := rows[4]
 			duration := map[string]any{
 				"type": "system", "subtype": "turn_duration", "durationMs": 4,
@@ -162,7 +169,7 @@ func TestPreparedClaudeReconcilesChangedInputWithPendingToolHooks(t *testing.T) 
 				t.Fatal(errRoot)
 			}
 			fence := s.workspaceWriterReady(root)
-			if scenario != "complete" && scenario != "unlimited" && scenario != "failed stop hook" {
+			if scenario != "folded original only" && scenario != "unlimited" && scenario != "failed stop hook" {
 				if err == nil || err.Error() != "SESSION_RECONCILIATION_STOP_UNCONFIRMED" || status.Result != nil {
 					t.Fatalf("unconfirmed work reconciled: %+v %v", status, err)
 				}
@@ -232,8 +239,7 @@ func TestPreparedClaudeReconcilesManualTurnsAcrossCompaction(t *testing.T) {
 			if scenario == "wrong original input" {
 				prompt += "\nchanged"
 			}
-			wrapped := "\n\n<pasted_content id=\"transport\">\n" + prompt + "\n</pasted_content id=\"transport\">\n"
-			rows := fixture.ClaudeDeniedCompletionTrace(binding, wrapped, since)[:4]
+			rows := fixture.ClaudeDeniedCompletionTrace(binding, prompt, since)[:4]
 			entry := func(kind, id, parent string, offset int64) map[string]any {
 				return map[string]any{"type": kind, "uuid": id, "parentUuid": parent, "sessionId": binding.ProviderID,
 					"cwd": binding.Directory, "timestamp": time.UnixMilli(since + offset).UTC().Format(time.RFC3339Nano)}
@@ -257,6 +263,7 @@ func TestPreparedClaudeReconcilesManualTurnsAcrossCompaction(t *testing.T) {
 			caveat["isMeta"] = true
 			boundary := entry("system", "compact", "", 8)
 			boundary["subtype"], boundary["parentUuid"] = "compact_boundary", nil
+			boundary["logicalParentUuid"] = "compact-caveat"
 			summary := user("compact-summary", "compact", "compact", 9, "This session is being continued from a previous conversation.")
 			summary["isCompactSummary"], summary["isVisibleInTranscriptOnly"] = true, true
 			command := user("compact-command", "compact-summary", "compact", 10, "<command-name>/compact</command-name>\n<command-message>compact</command-message>\n<command-args></command-args>")
@@ -279,6 +286,7 @@ func TestPreparedClaudeReconcilesManualTurnsAcrossCompaction(t *testing.T) {
 			final["message"] = map[string]any{"stop_reason": "end_turn", "content": "已完成"}
 			hook := entry("system", "stop", "final-answer", 16)
 			hook["subtype"], hook["hookErrors"] = "stop_hook_summary", []string{"roami: not found"}
+			hook["preventedContinuation"], hook["failedHookErrorIndexes"] = false, []int{0}
 			end := duration("final-duration", "stop", 17)
 			rows = append(rows, final, hook, end, map[string]any{"type": "last-prompt", "sessionId": binding.ProviderID})
 			switch scenario {
