@@ -34,6 +34,7 @@ type codexConfiguration struct {
 }
 
 func HookConfiguration(executable, executor string) (map[string]any, error) {
+	executable = stableHookExecutable(executable)
 	if executor == "claude" {
 		return claudeHooks(shellQuote(executable) + " agent execution event --executor claude --file -"), nil
 	}
@@ -75,6 +76,7 @@ func PrepareCodex(ctx context.Context, options SessionOptions) ([]string, error)
 		return nil, fmt.Errorf("CODEX_LIFECYCLE_DISABLED")
 	}
 
+	options.Executable = stableHookExecutable(options.Executable)
 	hookArgs := append(callbackArguments(options, "codex", "event"), "--file", "-")
 	quotedHook := make([]string, len(hookArgs))
 	for index, arg := range hookArgs {

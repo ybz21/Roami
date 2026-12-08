@@ -36,7 +36,7 @@ func claudeToolFailureRecoveryProven(state execrecord.Lifecycle, dir string, spe
 		return false
 	}
 	return verifyClaudeRecoveryPrefix(state, result, func(input io.Reader) bool {
-		refusal, _ := readClaudeTerminalOutcome(state.Binding, state.TurnID, state.PromptHash, since, "", true, input)
+		refusal, _ := readClaudeTerminalOutcome(state.Binding, state.TurnID, state.PromptHash, since, "", claudeToolCompletion, input)
 		return refusal != nil && refusal.State == result.State && refusal.ErrorCode == result.ErrorCode &&
 			refusal.Summary == result.Summary && refusal.FinishedMS == result.FinishedMS
 	})
@@ -62,7 +62,7 @@ func claudeSuccessfulRecoveryProven(state execrecord.Lifecycle, dir string, spec
 		return false
 	}
 	return verifyClaudeRecoveryTranscriptPrefix(state, result, func(input io.Reader) bool {
-		finished, _ := readClaudeTerminalOutcome(state.Binding, state.TurnID, state.PromptHash, since, "", false, input)
+		finished, _ := readClaudeTerminalOutcome(state.Binding, state.TurnID, state.PromptHash, since, "", claudeStopHook, input)
 		return finished != nil && finished.State == result.State && finished.FinishedMS == result.FinishedMS &&
 			execoutput.Truncate(finished.Summary, 32000) == result.Summary
 	})

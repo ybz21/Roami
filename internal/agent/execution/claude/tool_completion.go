@@ -20,7 +20,7 @@ func (s Session) reconcileClaudeToolCompletion(ctx context.Context, key, dir, pa
 		return record.Status{}, err
 	}
 	return s.settleClaudeObservedOutcome(ctx, key, dir, path, receipt, state, state.TurnID, state.PromptHash, func() (*record.Result, string, map[string]int64) {
-		return claudeTerminalEvidence(state.Binding, state.TurnID, state.PromptHash, since, "", true)
+		return claudeTerminalEvidence(state.Binding, state.TurnID, state.PromptHash, since, "", claudeToolCompletion)
 	})
 }
 

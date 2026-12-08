@@ -18,6 +18,7 @@ import (
 	"github.com/ybz21/Roami/internal/agent/execution/journal"
 	"github.com/ybz21/Roami/internal/agent/execution/process"
 	execrecord "github.com/ybz21/Roami/internal/agent/execution/record"
+	"github.com/ybz21/Roami/internal/fsguard"
 )
 
 type claudeCompletionRecord struct {
@@ -25,6 +26,7 @@ type claudeCompletionRecord struct {
 	TurnCompanion   bool            `json:"turnCompanion"`
 	OwnNote         bool            `json:"ownNote"`
 	ToolUseResult   json.RawMessage `json:"toolUseResult"`
+	DurationMS      *int64          `json:"durationMs"`
 	claudeInterruptedRecord
 	SnakeSessionID        string             `json:"session_id"`
 	PreventedContinuation *bool              `json:"preventedContinuation"`
@@ -46,15 +48,22 @@ const ClaudeToolPermissionDenied = "CLAUDE_TOOL_PERMISSION_DENIED"
 
 const claudeNoVisibleResponseNote = "[Your previous response had no visible output. Please continue and produce a user-visible response.]"
 
+type claudeTerminalMode int
+
+const (
+	claudeStopHook claudeTerminalMode = iota
+	claudeToolCompletion
+)
+
 func claudeCompletedEvidence(binding execrecord.SessionBinding, turn, promptHash string, since int64) (*execrecord.Result, string, map[string]int64) {
 	return claudeCompletedEvidenceForModel(binding, turn, promptHash, since, "")
 }
 
 func claudeCompletedEvidenceForModel(binding execrecord.SessionBinding, turn, promptHash string, since int64, model string) (*execrecord.Result, string, map[string]int64) {
-	return claudeTerminalEvidence(binding, turn, promptHash, since, model, false)
+	return claudeTerminalEvidence(binding, turn, promptHash, since, model, claudeStopHook)
 }
 
-func claudeTerminalEvidence(binding execrecord.SessionBinding, turn, promptHash string, since int64, model string, allowFailureAfterTools bool) (*execrecord.Result, string, map[string]int64) {
+func claudeTerminalEvidence(binding execrecord.SessionBinding, turn, promptHash string, since int64, model string, mode claudeTerminalMode) (*execrecord.Result, string, map[string]int64) {
 	path, info := ownedClaudeTranscriptPath(binding)
 	if info == nil || turn == "" || promptHash == "" || since <= 0 {
 		return nil, "", nil
@@ -69,15 +78,14 @@ func claudeTerminalEvidence(binding execrecord.SessionBinding, turn, promptHash 
 		return nil, "", nil
 	}
 	digest := sha256.New()
-	result, completed := readClaudeTerminalOutcome(binding, turn, promptHash, since, model, allowFailureAfterTools, io.TeeReader(file, digest))
-	after, err := file.Stat()
-	if result == nil || err != nil || !sameClaudeInputFile(info, after) {
+	result, completed := readClaudeTerminalOutcome(binding, turn, promptHash, since, model, mode, io.TeeReader(file, digest))
+	if result == nil || !stableClaudeTranscript(path, file, info) {
 		return nil, "", nil
 	}
 	return result, hex.EncodeToString(digest.Sum(nil)), completed
 }
 
-func readClaudeTerminalOutcome(binding execrecord.SessionBinding, turn, promptHash string, since int64, model string, allowFailureAfterTools bool, input io.Reader) (*execrecord.Result, map[string]int64) {
+func readClaudeTerminalOutcome(binding execrecord.SessionBinding, turn, promptHash string, since int64, model string, mode claudeTerminalMode, input io.Reader) (*execrecord.Result, map[string]int64) {
 	// Bound each record so long-lived sessions can retain their original proof.
 	scanner := bufio.NewScanner(input)
 	scanner.Buffer(make([]byte, 64<<10), 64<<20)
@@ -150,6 +158,12 @@ func readClaudeTerminalOutcome(binding execrecord.SessionBinding, turn, promptHa
 			}
 			return nil, nil
 		}
+		if record.Type == "api-request-route" {
+			if finalText != "" {
+				return nil, nil
+			}
+			continue
+		}
 		linked := reachable[record.Parent] || reachable[record.LogicalParent]
 		if record.UUID != "" && linked {
 			if reachable[record.UUID] {
@@ -190,7 +204,7 @@ func readClaudeTerminalOutcome(binding execrecord.SessionBinding, turn, promptHa
 			return nil, nil
 		}
 		if record.Type == "assistant" {
-			if allowFailureAfterTools && record.APIError {
+			if mode == claudeToolCompletion && record.APIError {
 				if finalText != "" || compact || len(pending) != 0 || len(completed) == 0 || !companions.settled() || stamp.UnixMilli() < since || stamp.After(time.Now().Add(time.Second)) {
 					return nil, nil
 				}
@@ -252,7 +266,7 @@ func readClaudeTerminalOutcome(binding execrecord.SessionBinding, turn, promptHa
 			unseenResponse = ""
 			continue
 		}
-		if allowFailureAfterTools && text == "[Request interrupted by user for tool use]" {
+		if mode == claudeToolCompletion && text == "[Request interrupted by user for tool use]" {
 			if permissionDenial == "" || record.Parent != permissionDenial || record.Meta ||
 				record.RowSource != "harness" || record.Cwd != binding.Directory ||
 				finalText != "" || compact || len(pending) != 0 || !companions.settled() ||
@@ -272,7 +286,7 @@ func readClaudeTerminalOutcome(binding execrecord.SessionBinding, turn, promptHa
 			if block.Type != "tool_result" || toolParent == "" || stamp.UnixMilli() > time.Now().Add(time.Second).UnixMilli() {
 				return nil, nil
 			}
-			if allowFailureAfterTools && len(blocks) == 1 && block.IsError && !record.Meta &&
+			if mode == claudeToolCompletion && len(blocks) == 1 && block.IsError && !record.Meta &&
 				record.ToolDenialBeforeRun && record.ToolDenialKind == "user-rejected" &&
 				record.SourceToolAssistant == toolParent && record.Parent == toolParent &&
 				record.Cwd == binding.Directory && string(record.ToolUseResult) == `"User rejected tool use"` &&
@@ -308,7 +322,7 @@ func OwnedClaudePromptTurn(binding execrecord.SessionBinding, promptHash string,
 	if info == nil {
 		return ""
 	}
-	file, err := os.Open(path)
+	file, err := fsguard.OpenReadNoFollow(path)
 	if err != nil {
 		return ""
 	}
