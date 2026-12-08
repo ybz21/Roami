@@ -17,6 +17,7 @@ func TestClaudeChangedInputStopRequiresSettledTranscript(t *testing.T) {
 		"removed queue", "dequeued queue", "cleared queue", "pending queue", "unknown queue operation",
 		"enqueue after duration", "attachment after duration", "anchored compaction", "unanchored compaction",
 		"compaction with pending tool", "missing continuation flag", "blocked continuation",
+		"route and stop hook attachments", "non-stop hook attachment", "route after duration", "new API request",
 	} {
 		t.Run(scenario, func(t *testing.T) {
 			since := time.Now().Add(-time.Second).UnixMilli()
@@ -41,16 +42,22 @@ func TestClaudeChangedInputStopRequiresSettledTranscript(t *testing.T) {
 			queue := func(operation string) map[string]any {
 				return map[string]any{"type": "queue-operation", "operation": operation, "sessionId": binding.ProviderID}
 			}
+			hookAttachment := func(kind, event, id, parent string, offset int64) map[string]any {
+				r := row("attachment", id, parent, offset)
+				r["attachment"] = map[string]any{"type": kind, "hookEvent": event}
+				return r
+			}
 			original := fixture.ClaudeDeniedCompletionTrace(binding, input, since)[:4]
 			original = append(original, duration("original-duration", "owned-final", 5))
 			followup := row("user", "followup", "owned-final", 6)
 			followup["promptId"], followup["message"] = "next", map[string]any{"content": "Continue"}
 			final := row("assistant", "final", "followup", 10)
 			final["message"] = map[string]any{"stop_reason": "end_turn", "content": "Finished"}
-			stop := row("system", "stop", "final", 11)
+			stop := row("system", "stop", "final", 13)
 			stop["subtype"], stop["preventedContinuation"] = "stop_hook_summary", false
 			stop["hookErrors"], stop["failedHookErrorIndexes"] = []string{"roami: not found"}, []int{0}
-			tail := []map[string]any{final, stop, duration("final-duration", "stop", 12)}
+			finished := duration("final-duration", "stop", 14)
+			tail := []map[string]any{final, stop, finished}
 			rows := append(original, followup)
 			switch scenario {
 			case "plain original only", "folded original only":
@@ -78,7 +85,7 @@ func TestClaudeChangedInputStopRequiresSettledTranscript(t *testing.T) {
 			case "enqueue after duration":
 				tail = append(tail, queue("enqueue"), queue("remove"))
 			case "attachment after duration":
-				attachment := row("attachment", "late-attachment", "final-duration", 13)
+				attachment := row("attachment", "late-attachment", "final-duration", 15)
 				attachment["attachment"] = map[string]any{"type": "file"}
 				tail = append(tail, attachment)
 			case "anchored compaction", "unanchored compaction", "compaction with pending tool":
@@ -103,13 +110,32 @@ func TestClaudeChangedInputStopRequiresSettledTranscript(t *testing.T) {
 				delete(stop, "preventedContinuation")
 			case "blocked continuation":
 				stop["preventedContinuation"] = true
+			case "route and stop hook attachments":
+				stop["parentUuid"] = "hook-success"
+				tail = []map[string]any{
+					final,
+					{"type": "api-request-route", "sessionId": binding.ProviderID},
+					hookAttachment("hook_non_blocking_error", "Stop", "hook-error", "final", 11),
+					hookAttachment("hook_success", "Stop", "hook-success", "hook-error", 12),
+					stop, finished,
+				}
+			case "non-stop hook attachment":
+				stop["parentUuid"] = "other-hook"
+				tail = []map[string]any{
+					final, hookAttachment("hook_success", "PostToolUse", "other-hook", "final", 11), stop, finished,
+				}
+			case "route after duration":
+				tail = append(tail, map[string]any{"type": "api-request-route", "sessionId": binding.ProviderID})
+			case "new API request":
+				tail = []map[string]any{final, {"type": "api-request-shape", "sessionId": binding.ProviderID}, stop, finished}
 			}
 			var want int64
 			switch scenario {
 			case "folded original only":
 				want = since + 5
-			case "changed prompt", "removed queue", "dequeued queue", "cleared queue", "anchored compaction":
-				want = since + 12
+			case "changed prompt", "removed queue", "dequeued queue", "cleared queue", "anchored compaction",
+				"route and stop hook attachments":
+				want = since + 14
 			}
 			var transcript bytes.Buffer
 			encoder := json.NewEncoder(&transcript)
