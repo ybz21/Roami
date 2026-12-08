@@ -360,6 +360,7 @@ func TestManagerRetiresOnlyIdleHostsBeforeReplacement(t *testing.T) {
 		managers = append(managers, NewManager(root, path, ""))
 	}
 	var pointers []sessioncoord.HostPointer
+	var drainingSession string
 	for i, manager := range managers[:3] {
 		defer manager.Close()
 		cli, ptr, err := manager.ConnectActive(ctx)
@@ -393,13 +394,25 @@ func TestManagerRetiresOnlyIdleHostsBeforeReplacement(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			drainingSession = ref.SessionID
 			defer cli.Close(ctx, ref.SessionID)
 		}
 	}
 	last := managers[3]
 	defer last.Close()
-	if _, _, err := last.ConnectActive(ctx); !errors.Is(err, sessionbackend.ErrDrainingCap) {
-		t.Fatalf("replacement started while both draining hosts were busy: %v", err)
+	router, err := last.Router(ctx)
+	if err != nil {
+		t.Fatalf("router unavailable while both draining hosts were busy: %v", err)
+	}
+	if state, err := router.Observe(ctx, drainingSession); err != nil || state.Status != sessionbackend.StatusAlive {
+		t.Fatalf("existing session on draining host unavailable: %+v %v", state, err)
+	}
+	ref, err := router.Create(ctx, sessionbackend.CreateSpec{Exe: "/bin/sh"})
+	if err != nil || ref.HostInstanceID != pointers[2].CurrentHost {
+		t.Fatalf("create did not use the active host at capacity: %+v %v", ref, err)
+	}
+	if err := router.Close(ctx, ref.SessionID); err != nil {
+		t.Fatal(err)
 	}
 	if records, err := registry.ListHosts(); err != nil || len(records) != 3 {
 		t.Fatalf("capacity check spawned another host: %v %v", records, err)
