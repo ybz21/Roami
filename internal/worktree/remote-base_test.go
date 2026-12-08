@@ -194,6 +194,25 @@ func TestGitRemoteTimeoutStopsTransportChildren(t *testing.T) {
 	}
 }
 
+func TestRemoteTimeoutBudgetsAndTransientTLSRetry(t *testing.T) {
+	if remoteHeadTimeouts[0] < 45*time.Second || remoteHeadTimeouts[1] < 45*time.Second {
+		t.Fatalf("remoteHeadTimeouts=%v want >=45s per attempt", remoteHeadTimeouts)
+	}
+	if remoteFetchTimeouts[0] < 120*time.Second || remoteFetchTimeouts[1] < 120*time.Second {
+		t.Fatalf("remoteFetchTimeouts=%v want >=120s per attempt", remoteFetchTimeouts)
+	}
+	if syncTimeout < 45*time.Second {
+		t.Fatalf("syncTimeout=%v want >=45s", syncTimeout)
+	}
+	total := remoteHeadTimeouts[0] + remoteHeadTimeouts[1] + remoteFetchTimeouts[0] + remoteFetchTimeouts[1]
+	if total >= 6*time.Minute {
+		t.Fatalf("total remote timeout=%v must fit inside 6m workspace step", total)
+	}
+	if !transientGitRemoteError("fatal: unable to access '<remote URL>': gnutls_handshake() failed", errors.New("exit 128")) {
+		t.Fatal("expected gnutls_handshake failure to be classified as transient")
+	}
+}
+
 func fakeRemoteGit(t *testing.T, script string) {
 	t.Helper()
 	if runtime.GOOS == "windows" {

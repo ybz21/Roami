@@ -783,7 +783,7 @@ type SyncResult struct {
 	NoRemote bool   `json:"noRemote,omitempty"` // 无 origin：纯本地仓库，无需同步
 }
 
-const syncTimeout = 10 * time.Second
+const syncTimeout = 45 * time.Second
 
 // Sync 轻量同步远端：一次 ls-remote 观测远端分支集合（S3 branch-gone 的数据源），
 // 再 fetch 各 worktree 的合并目标分支（更新 origin/<base>，S1/S2 的对比对象）。

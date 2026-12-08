@@ -37,6 +37,10 @@ func WorktreeContext(c *gin.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(c.Request.Context(), 60*time.Second)
 }
 
+func WorktreeRemoteContext(c *gin.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(c.Request.Context(), 6*time.Minute)
+}
+
 // WorktreeError 把领域错误映射为结构化 JSON（保留 code + extra）。
 func WorktreeError(c *gin.Context, err error) {
 	if we, ok := err.(*worktree.Err); ok {

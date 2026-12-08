@@ -49,7 +49,7 @@ func (a *Handler) RaceCreate(c *gin.Context) {
 		return
 	}
 	b.Name = SanitizeSessionName(b.Name)
-	ctx, cancel := respond.WorktreeContext(c)
+	ctx, cancel := respond.WorktreeRemoteContext(c)
 	defer cancel()
 
 	prepared, err := a.WT.PrepareBase(ctx, b.Dir, b.Base, "")
