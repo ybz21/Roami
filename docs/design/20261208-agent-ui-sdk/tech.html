@@ -1,0 +1,557 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Roami Agent UI SDK · 技术架构设计</title>
+  <link rel="stylesheet" href="design.css">
+</head>
+<body>
+  <header class="tt-pagehead">
+    <nav aria-label="设计文档">
+      <div class="nav-links">
+        <a href="index.html">设计总览</a>
+        <a href="product.html">产品与交互</a>
+        <a href="tech.html" aria-current="page">技术架构</a>
+        <a href="prototype.html">可交互原型</a>
+      </div>
+      <span class="nav-badge">技术规格 · 协议与实现</span>
+    </nav>
+  </header>
+  <main>
+    <article>
+      <h1>技术架构设计</h1>
+      <p class="lead">覆盖前端 Monorepo 分包与体积控制、React / Web Component / Iframe API 契约、后端 BFF 换票与路径围栏、Session Runtime Overlay 异构 Skill/MCP 注入矩阵，以及对现有 Roami 代码库的最小侵入式解耦方案。</p>
+
+      <nav class="toc" aria-label="目录">
+        <a href="#packages">1. 分包与体积预算</a>
+        <a href="#api-contract">2. SDK API 与类型契约</a>
+        <a href="#embed-modes">3. Web Component 与 Iframe</a>
+        <a href="#auth-security">4. 鉴权、CORS 与安全围栏</a>
+        <a href="#overlay">5. Session Runtime Overlay</a>
+        <a href="#workspace">6. 工作目录与文件夹挂载</a>
+        <a href="#backend-api">7. 后端新增端点</a>
+        <a href="#refactor">8. 现有前端解耦清单</a>
+        <a href="#threats">9. 威胁模型与验证</a>
+      </nav>
+
+      <section id="packages">
+        <h2>1. Monorepo 分包策略与体积预算</h2>
+        <p>现有 <code>frontend/package.json</code> 直接依赖了 <code>antd</code>、<code>monaco-editor</code>、<code>three</code>、<code>echarts</code>、<code>pdfjs-dist</code>、<code>xlsx-js-style</code>、<code>docx-preview</code> 等重型库（全量打包超过 15 MB）。<strong>绝不能把整个 <code>frontend/</code> 原样导出为 npm 包</strong>，而应抽离独立 <code>sdk/</code> workspace，与主 Web 应用共享同一套核心组件实现：</p>
+        <div class="table">
+          <table>
+            <thead>
+              <tr>
+                <th>包名</th>
+                <th>源码路径</th>
+                <th>职责</th>
+                <th>依赖约束与体积目标</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>@roami/agent-client</code></td>
+                <td><code>sdk/packages/client</code></td>
+                <td>实例级 HTTP / SSE / WS 客户端、EmbedToken 自动续期、Workspace 上传、类型定义</td>
+                <td>零 UI 依赖，仅用标准 Fetch / WebSocket；<strong>&lt; 18 KB gzip</strong></td>
+              </tr>
+              <tr>
+                <td><code>@roami/agent-react</code></td>
+                <td><code>sdk/packages/react</code></td>
+                <td><code>RoamiProvider</code>、Headless Hooks（<code>useAgentSession</code>、<code>useAgentCatalog</code>、<code>useWorkspace</code>、<code>useCapabilities</code>）</td>
+                <td>Peer: <code>react &gt;= 18</code>；<strong>&lt; 28 KB gzip</strong></td>
+              </tr>
+              <tr>
+                <td><code>@roami/agent-ui</code></td>
+                <td><code>sdk/packages/ui</code></td>
+                <td>开箱即用 React 组件：<code>RoamiAgentStudio</code>、<code>RoamiAgentChat</code>、<code>RoamiAgentDrawer</code>、<code>AgentSwitcher</code>、<code>CapabilityDrawer</code>；子路径导出 <code>/terminal</code>、<code>/files</code>、<code>/style.css</code></td>
+                <td>核心聊天子路径不依赖 antd/monaco/three，自研轻量原语 + CSS 变量；核心 <strong>&lt; 180 KB gzip</strong>，<code>/terminal</code>（xterm.js）与 <code>/files</code> 懒加载</td>
+              </tr>
+              <tr>
+                <td><code>@roami/agent-element</code></td>
+                <td><code>sdk/packages/element</code></td>
+                <td>基于 Custom Elements + Shadow DOM 封装 <code>&lt;roami-agent-studio&gt;</code> 与 <code>&lt;roami-agent-chat&gt;</code>，内置独立 React root，服务 Vue/Angular/原生 HTML</td>
+                <td>单文件 ESM / UMD；支持 CDN 直引或 npm 安装</td>
+              </tr>
+              <tr>
+                <td><code>@roami/agent-embed</code></td>
+                <td><code>sdk/packages/embed</code></td>
+                <td>托管 Iframe 加载器 <code>createRoamiIframe()</code> + 类型化 <code>postMessage</code> 双向 RPC 桥接，对接 Roami 后端 <code>/embed/agent</code></td>
+                <td>极轻桥接层 <strong>&lt; 6 KB gzip</strong>；隔离度最高</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="callout">
+          <strong>反哺主站策略：</strong><code>frontend/src/components/chat/</code> 中的核心消息渲染（<code>Message.tsx</code>、<code>ToolRun.tsx</code>、<code>blocks.tsx</code>、<code>runs.ts</code>）上提到 <code>sdk/packages/ui</code>，Roami 主站改为直接消费内部 workspace 包，确保「一套渲染代码，主站与第三方 SDK 永远同步，不产生两份分叉维护」。
+        </div>
+      </section>
+
+      <section id="api-contract">
+        <h2>2. SDK Public API 与 TypeScript 类型契约</h2>
+
+        <h3>2.1 核心数据结构（<code>@roami/agent-client</code>）</h3>
+<pre><code>export type AgentKind = 'claude' | 'codex' | 'opencode' | 'pi' | 'antigravity' | 'roami' | (string &amp; {});
+
+export type WorkspaceInput =
+  | { mode: 'path'; path: string; allowCreate?: boolean }
+  | { mode: 'worktree'; repoPath: string; baseBranch?: string; branch?: string }
+  | { mode: 'upload'; workspaceId?: string; files?: VirtualFileEntry[] };
+
+export interface VirtualFileEntry {
+  /** 相对工作目录路径，如 "src/index.ts"（拒绝绝对路径与 ".."） */
+  path: string;
+  content: string | Uint8Array | Blob;
+  encoding?: 'utf-8' | 'base64';
+}
+
+export interface FolderMount {
+  id: string;
+  /** 展示名 / 挂载别名，如 "specs" */
+  alias: string;
+  /** 来源：服务端白名单目录 或 内存文件树 */
+  source: { type: 'path'; path: string } | { type: 'virtual'; files: VirtualFileEntry[] };
+  /** 默认只读，防止 Agent 误改外部参考资料 */
+  access?: 'ro' | 'rw';
+  /** 宿主锁定后终端用户不可卸载 */
+  locked?: boolean;
+}
+
+export type SkillInput =
+  | { id: string; source: 'registry'; name: string; version?: string; enabled?: boolean; locked?: boolean; hidden?: boolean }
+  | { id: string; source: 'inline'; name: string; description?: string; skillMd: string; files?: VirtualFileEntry[]; enabled?: boolean; locked?: boolean; hidden?: boolean }
+  | { id: string; source: 'path'; name: string; path: string; enabled?: boolean; locked?: boolean; hidden?: boolean };
+
+export type McpServerInput =
+  | { id: string; name: string; transport: 'ref'; refName: string; enabled?: boolean; locked?: boolean; hidden?: boolean }
+  | {
+      id: string;
+      name: string;
+      transport: 'streamable_http' | 'sse';
+      url: string;
+      /** 凭证只传后端已登记的 secret 别名或由 EmbedToken 绑定，不建议前端明文写死密钥 */
+      headerSecretRefs?: Record&lt;string, string&gt;;
+      headers?: Record&lt;string, string&gt;;
+      readOnlyTools?: string[];
+      enabled?: boolean;
+      locked?: boolean;
+      hidden?: boolean;
+    }
+  | {
+      id: string;
+      name: string;
+      /** 仅在服务端 EmbedToken 显式授权 stdio 模板时允许通过校验 */
+      transport: 'stdio';
+      templateId: string;
+      args?: string[];
+      envSecretRefs?: Record&lt;string, string&gt;;
+      enabled?: boolean;
+      locked?: boolean;
+      hidden?: boolean;
+    };
+
+export interface RoamiClientConfig {
+  /** Roami 网关 origin，如 "https://roami.corp.internal"（不带 pathname） */
+  baseUrl: string;
+  /** 可选多机集群节点 ID，自动拼接 /n/:nodeId/api */
+  nodeId?: string;
+  /** 推荐通过异步回调向宿主 BFF 换取/续期短期 EmbedToken */
+  getToken: () =&gt; string | Promise&lt;string&gt;;
+  /** 自定义 fetch（可选，如注入链路追踪 header） */
+  fetch?: typeof globalThis.fetch;
+}</code></pre>
+
+        <h3>2.2 React 组件调用示例（<code>@roami/agent-ui</code>）</h3>
+<pre><code>import { RoamiClient } from '@roami/agent-client';
+import { RoamiProvider, RoamiAgentStudio } from '@roami/agent-ui';
+import '@roami/agent-ui/style.css';
+
+const client = new RoamiClient({
+  baseUrl: 'https://roami.corp.internal',
+  nodeId: 'devbox-sh-01',
+  getToken: async () =&gt; (await fetch('/bff/roami-embed-token').then(r =&gt; r.json())).token,
+});
+
+export function TicketWorkspace({ ticketId, repoPath }: { ticketId: string; repoPath: string }) {
+  return (
+    &lt;RoamiProvider client={client} theme="auto" locale="zh-CN"&gt;
+      &lt;div style={{ height: '100%', minHeight: 0, display: 'flex', flexDirection: 'column' }}&gt;
+        &lt;RoamiAgentStudio
+          /* 智能体配置 */
+          defaultAgent="claude"
+          allowedAgents={['claude', 'codex', 'opencode', 'roami']}
+          defaultModel={{ claude: 'claude-sonnet-4-5', codex: 'gpt-5.3-codex' }}
+          agentSwitchStrategy="ask" // 'ask' | 'clean' | 'handoff'
+
+          /* 工作目录与上下文文件夹 */
+          workspace={{ mode: 'worktree', repoPath, baseBranch: 'main', branch: `fix/${ticketId}` }}
+          folders={[
+            { id: 'prd', alias: 'prd-docs', source: { type: 'path', path: '/data/prd/billing' }, access: 'ro', locked: true },
+            { id: 'ticket', alias: 'ticket-context', source: { type: 'virtual', files: [{ path: 'ticket.md', content: `# ${ticketId}...` }] }, access: 'ro' },
+          ]}
+
+          /* Skill 与 MCP 能力注入 */
+          skills={[
+            { id: 'corp-review', source: 'registry', name: 'corp-code-review', locked: true },
+            { id: 'billing-rules', source: 'inline', name: 'billing-domain', skillMd: '---\nname: billing-domain\n---\n...' },
+          ]}
+          mcps={[
+            { id: 'jira', name: 'jira', transport: 'streamable_http', url: 'https://mcp.corp.internal/jira', headerSecretRefs: { Authorization: 'jira_bot_token' }, locked: true },
+            { id: 'db-ro', name: 'metrics', transport: 'ref', refName: 'corp-metrics-ro' },
+          ]}
+
+          /* 功能裁剪与权限 */
+          features={{ terminal: true, fileExplorer: true, folderUpload: true, skillDrawer: true, voiceInput: false }}
+          permissions={{ allowAgentSwitch: true, allowWorkdirChange: true, allowUserManageSkills: true, allowUserManageMcps: false }}
+
+          /* 宿主扩展点与事件回调 */
+          onAgentChange={(e) =&gt; console.log('switched to', e.agent, e.sessionId)}
+          onWorkspaceChange={(ws) =&gt; console.log('workdir changed', ws.path)}
+          onSessionEvent={(evt) =&gt; console.log('event', evt.type, evt.payload)}
+        /&gt;
+      &lt;/div&gt;
+    &lt;/RoamiProvider&gt;
+  );
+}</code></pre>
+
+        <h3>2.3 Headless Hooks（宿主完全自绘 UI 时使用）</h3>
+<pre><code>import { useAgentSession, useAgentCatalog, useWorkspaceFiles } from '@roami/agent-react';
+
+function CustomEmbeddedPanel() {
+  const { agents } = useAgentCatalog();
+  const {
+    sessionId, agent, status, messages, switchAgent, send, stop,
+    workdir, setWorkspace, skills, toggleSkill, mcps,
+  } = useAgentSession({ defaultAgent: 'codex', workspace: { mode: 'path', path: '/workspace/app' } });
+  const { entries, uploadDirectory } = useWorkspaceFiles(sessionId);
+  // 宿主完全自主控制 UI 渲染与交互
+}</code></pre>
+      </section>
+
+      <section id="embed-modes">
+        <h2>3. 非 React 平台嵌入：Web Component 与托管 Iframe</h2>
+        <div class="grid-2">
+          <div class="card">
+            <h3>Web Component（Vue / Angular / 原生）</h3>
+<pre><code>&lt;script type="module"&gt;
+  import '@roami/agent-element';
+  const el = document.querySelector('#studio');
+  el.config = {
+    baseUrl: 'https://roami.corp.internal',
+    getToken: () =&gt; fetchToken(),
+    defaultAgent: 'codex',
+    workspace: { mode: 'path', path: '/workspace/demo' },
+    skills: [{ id: 's1', source: 'registry', name: 'git-workflow' }],
+    mcps: [{ id: 'm1', name: 'docs', transport: 'ref', refName: 'internal-docs' }],
+  };
+  el.addEventListener('roami:agent-change', (e) =&gt; console.log(e.detail));
+&lt;/script&gt;
+&lt;roami-agent-studio id="studio" theme="dark" style="display:block;height:680px"&gt;&lt;/roami-agent-studio&gt;</code></pre>
+            <p>样式全部注入 ShadowRoot 内部，宿主全局 Bootstrap/ElementUI/Tailwind Reset 完全无法破坏 SDK 排版；通过 <code>--roami-accent</code> 等公开 CSS 变量可覆写品牌主色。</p>
+          </div>
+          <div class="card">
+            <h3>托管 Iframe Bridge（强安全多租户）</h3>
+<pre><code>import { createRoamiIframe } from '@roami/agent-embed';
+
+const studio = createRoamiIframe({
+  container: document.getElementById('host-slot')!,
+  embedUrl: 'https://roami.corp.internal/embed/agent',
+  getToken: () =&gt; fetchToken(),
+  initialProps: {
+    defaultAgent: 'claude',
+    workspace: { mode: 'path', path: '/workspace/tenant-a' },
+    skills: [/* ... */],
+    mcps: [/* ... */],
+  },
+});
+
+// 运行时动态变更配置（例如用户在宿主切换了左侧项目）
+await studio.updateProps({ workspace: { mode: 'path', path: '/workspace/tenant-b' } });
+studio.on('agentChange', ({ agent }) =&gt; console.log(agent));
+// 销毁清理
+studio.destroy();</code></pre>
+            <p>后端 <code>/embed/agent</code> 返回 <code>Content-Security-Policy: frame-ancestors https://host.corp.internal</code>，通信通过严格校验 <code>event.origin</code> 与 <code>MessageChannel</code> 端口的 RPC 通道完成。</p>
+          </div>
+        </div>
+      </section>
+
+      <section id="auth-security">
+        <h2>4. 认证、跨域与最小权限安全协议</h2>
+        <p>现有 <code>internal/server/auth/auth.go</code> 仅校验单用户 Cookie <code>ttmux_session</code>，无法直接用于第三方嵌入。新增 <strong>BFF 换票 + Scoped EmbedToken</strong> 双层认证模型：</p>
+
+        <h3>4.1 认证链路</h3>
+        <ol>
+          <li><strong>管理员在 Roami 设置中心签发 SDK App Key（Master Key）</strong>：绑定允许的 <code>allowedOrigins</code>（CORS + <code>frame-ancestors</code>）、<code>allowedRoots</code>（允许访问的宿主机顶层目录）、<code>allowedMcpDomains</code> 与 <code>stdioTemplates</code> 白名单。</li>
+          <li><strong>第三方服务端 BFF 换票</strong>：第三方用户打开页面时，第三方后端用 App Key 调用 <code>POST /api/sdk/tokens</code>，申请一个<strong>短期（默认 30 分钟）且范围收窄的 EmbedToken</strong>（HMAC-SHA256 / Ed25519 JWT）。</li>
+          <li><strong>前端 SDK 携带 Bearer Token</strong>：所有 REST / SSE 请求带 <code>Authorization: Bearer &lt;embedToken&gt;</code>，避免跨站第三方 Cookie 被 Safari ITP / Chrome 拦截。</li>
+          <li><strong>WebSocket 安全建连（零 URL 泄漏）</strong>：前端连接终端 <code>/api/term/native/:name</code> 或事件流 <code>/api/events/ws</code> 前，先调用 <code>POST /api/sdk/ws-ticket</code> 换取 30 秒一次性 Ticket（或走 <code>Sec-WebSocket-Protocol: roami-ticket.&lt;ticket&gt;</code>），绝不把长效 EmbedToken 暴露在 URL query 与代理访问日志中。</li>
+        </ol>
+
+        <h3>4.2 EmbedToken Claims 契约</h3>
+<pre><code>{
+  "iss": "roami-sdk",
+  "sub": "tenant-acme:user-42",
+  "appId": "app_ide_prod",
+  "exp": 1796725800,
+  "scopes": ["session:read", "session:write", "terminal:attach", "files:read", "files:upload"],
+  "agents": {
+    "allowed": ["claude", "codex", "opencode", "roami"],
+    "default": "claude"
+  },
+  "workspacePolicy": {
+    "allowedRoots": ["/srv/workspaces/tenant-acme"],
+    "allowCreateEphemeral": true,
+    "allowWorktree": true,
+    "maxUploadBytes": 104857600,
+    "readOnly": false
+  },
+  "capabilityPolicy": {
+    "allowInlineSkills": true,
+    "allowedRegistrySkills": ["*"],
+    "allowedMcpHosts": ["mcp.corp.internal"],
+    "allowStdioTemplates": ["corp-sqlite-ro"],
+    "pinnedSkills": ["corp-security-baseline"],
+    "pinnedMcps": ["corp-audit-mcp"],
+    "secretBindings": { "jira_bot_token": "sec_8f91a2" }
+  }
+}</code></pre>
+        <div class="callout warn">
+          <strong>服务端权威原则（复用 Roami 既有安全边界）：</strong>前端 Props 只能做「在 EmbedToken 授权子集内的进一步收窄或展示配置」，任何试图超越 Token Claims 的目录路径、Agent 类型、未授权 MCP 域名或 <code>stdio</code> 命令，都会在 Go 网关侧直接返回 <code>403 FORBIDDEN_BY_POLICY</code>。
+        </div>
+      </section>
+
+      <section id="overlay">
+        <h2>5. 核心难点攻克：Session Runtime Overlay（异构 Skill / MCP 零污染注入）</h2>
+        <p>现有 <code>agent-runtime/src/roami_agent/server/skill_agent_installation.py</code> 是向 <code>~/.claude/skills</code>、<code>~/.agents/skills</code> 等全局目录创建软链。如果第三方平台在同一台开发机上并发运行多个嵌入会话，每个会话传入不同的 Skill 和 MCP，<strong>写入全局目录必然导致会话互相污染与竞态冲突</strong>。</p>
+        <p>因此，在 Go 后端新增 <code>internal/sdk/overlay</code> 模块：每个 SDK 会话在 <code>~/.roami/sdk-overlays/&lt;sessionId&gt;/</code> 下生成独立的不可变配置投影，并通过环境变量与 CLI 启动参数仅注入当前会话的 PTY 进程（<code>roami-term</code> 已原生支持进程级 env 隔离）。</p>
+
+        <h3>5.1 多智能体能力适配矩阵</h3>
+        <div class="table">
+          <table>
+            <thead>
+              <tr>
+                <th>智能体</th>
+                <th>Skill 注入机制</th>
+                <th>MCP 注入机制</th>
+                <th>附加文件夹（folders）注入</th>
+                <th>运行时热变更策略</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Claude Code</strong><br><code>internal/agent/claude.go</code></td>
+                <td>物化到 <code>overlay/claude-config/skills/&lt;name&gt;/</code>，结合隔离 <code>CLAUDE_CONFIG_DIR</code>（软链认证凭证，独立 skills 与 settings）或 <code>--plugin-dir</code> 注入</td>
+                <td>生成 <code>overlay/mcp.json</code>，启动参数追加 <code>--mcp-config &lt;file&gt; --strict-mcp-config</code>（精确控制，零污染全局）</td>
+                <td>对每个 <code>folder</code> 追加 <code>--add-dir &lt;realPath&gt;</code>；RO 目录通过目录视图或只读声明提示约束</td>
+                <td>Skill 文件可热读；MCP 变更需重启 CLI 并用 <code>--resume &lt;convID&gt;</code> 无缝续接原对话</td>
+              </tr>
+              <tr>
+                <td><strong>Codex CLI</strong><br><code>internal/agent/codex.go</code></td>
+                <td>设置进程级 <code>CODEX_HOME=overlay/codex-home</code>（软链 <code>auth.json</code> 与 <code>sessions/</code>，独立 <code>skills/</code> 目录）</td>
+                <td>写入 <code>overlay/codex-home/config.toml</code> 的 <code>[mcp_servers.&lt;name&gt;]</code> 段（或附加 <code>-c mcp_servers.*</code> 覆盖）</td>
+                <td>工作区内建 <code>.roami-mounts/&lt;alias&gt;</code> 或传 <code>--add-dir</code>（视 Codex 版本探测自动选择）</td>
+                <td>变更后使用 <code>codex resume &lt;convID&gt;</code> 无缝重拉进程保留对话</td>
+              </tr>
+              <tr>
+                <td><strong>OpenCode</strong><br><code>internal/agent/opencode.go</code></td>
+                <td>设置 <code>XDG_CONFIG_HOME=overlay/xdg</code>，将 Skill 放入 <code>overlay/xdg/opencode/skills/</code></td>
+                <td>写入 <code>overlay/xdg/opencode/opencode.json</code> 的 <code>mcp</code> 配置节并设置 <code>OPENCODE_CONFIG</code></td>
+                <td>挂载至 <code>.roami-mounts/&lt;alias&gt;</code> 并在系统指令声明路径与读写权限</td>
+                <td>提示重建进程（或切换会话生效）</td>
+              </tr>
+              <tr>
+                <td><strong>Pi</strong><br><code>internal/agent/pi.go</code></td>
+                <td>物化到 <code>overlay/pi-skills/</code> 并通过环境变量/系统指令目录参数注入</td>
+                <td>通过 Pi MCP 配置覆盖或统一桥接至 Roami MCP Proxy Endpoint</td>
+                <td>挂载至 <code>.roami-mounts/&lt;alias&gt;</code> 并在首轮指令列出目录清单</td>
+                <td>通过 <code>pi --session &lt;id&gt;</code> 重拉并续接对话</td>
+              </tr>
+              <tr>
+                <td><strong>Antigravity CLI</strong><br><code>internal/agent/antigravity.go</code></td>
+                <td>物化到工作区 <code>.agents/skills/</code>（带 <code>.roami-overlay</code> 标记便于退出清理）或隔离配置目录</td>
+                <td>写入会话专属 MCP Profile 配置并通过环境指向该 Profile</td>
+                <td>作为额外 workspace folder 传入或挂载到 <code>.roami-mounts/</code></td>
+                <td>重连受管会话生效</td>
+              </tr>
+              <tr>
+                <td><strong>Roami 内置助手</strong><br><code>agent-runtime/</code></td>
+                <td>通过 <code>POST /api/agent/conversations</code> 的 <code>session_overlay.skills</code> 字段直接内存挂载，<strong>无需落盘全局</strong></td>
+                <td><code>tools/mcp.py</code> 的 <code>MCPBroker</code> 为该会话独立派生受管 MCP Actor（支持 <code>stdio/sse/streamable_http</code>），会话结束自动关闭</td>
+                <td><code>coordinator/file_scope.py</code> 原生支持多根白名单与 <code>ro/rw</code> 权限校验（内核级强执行）</td>
+                <td><strong>支持真热更新</strong>：增删 Skill/MCP 下一个 Turn 立即生效，无需重启</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>5.2 Overlay 生命周期与防残留设计</h3>
+        <ul>
+          <li><strong>目录结构</strong>：<code>~/.roami/sdk-overlays/&lt;sessionId&gt;/</code> 包含 <code>manifest.json</code>（记录来源、Agent 类型、创建时间、TTL、secret 引用句柄）、<code>skills/</code>、<code>mcp.json</code>/<code>config.toml</code>、<code>mounts/</code>。</li>
+          <li><strong>敏感凭证保护</strong>：MCP 配置中需要的 Header/Env 密钥，由 Go 网关根据 <code>secretBindings</code> 在物化时从安全存储解析注入到临时环境（优先通过进程 Env 传入，文件权限严格 <code>0600</code>），并在诊断接口中强制脱敏。</li>
+          <li><strong>自动回收 GC</strong>：会话正常关闭时立即删除 Overlay 目录；Go 服务启动及每 15 分钟执行一次孤儿扫描，对对应会话已终结且超过保留窗口（默认 24 小时）的 Overlay 与临时上传工作区自动回收，防止磁盘泄漏。</li>
+        </ul>
+      </section>
+
+      <section id="workspace">
+        <h2>6. 工作目录与文件夹挂载的三种模式</h2>
+        <div class="grid-3">
+          <div class="card">
+            <h3>模式 A：服务端路径绑定</h3>
+            <p><code>workspace: { mode: 'path', path }</code></p>
+            <ul>
+              <li>调用 <code>filepath.EvalSymlinks</code> + <code>internal/fsguard</code> 验证目标路径严格落在 <code>EmbedToken.workspacePolicy.allowedRoots</code> 内。</li>
+              <li><code>folders[]</code> 同理逐一校验白名单，并在工作区隔离视图中注册为允许访问的附加根。</li>
+              <li>文件浏览器与 <code>/api/files</code> 路由增加 SDK 作用域拦截器：任何越出 <code>[workdir, ...folders]</code> 的读写请求一律 <code>403</code>。</li>
+            </ul>
+          </div>
+          <div class="card">
+            <h3>模式 B：上传 / 虚拟文件树</h3>
+            <p><code>workspace: { mode: 'upload', files }</code></p>
+            <ul>
+              <li>前端传入本地选择文件夹（<code>webkitdirectory</code>）或内存 <code>VirtualFileEntry[]</code>，经 <code>POST /api/sdk/workspaces</code> 分片/multipart 上传。</li>
+              <li>后端在 <code>~/.roami/sdk-workspaces/&lt;wsId&gt;/</code> 安全落盘（拒绝绝对路径、<code>..</code>、符号链接与超出 <code>maxUploadBytes</code> 限额的文件）。</li>
+              <li>支持增量同步（<code>PUT /api/sdk/workspaces/:id/files</code>）与成果打包导出（<code>GET /api/sdk/workspaces/:id/archive</code> 或变更 Diff）。</li>
+            </ul>
+          </div>
+          <div class="card">
+            <h3>模式 C：Git Worktree 隔离</h3>
+            <p><code>workspace: { mode: 'worktree', repoPath }</code></p>
+            <ul>
+              <li>直接复用 <code>internal/worktree</code> 服务：验证 <code>repoPath</code> 命中 <code>allowedRoots</code> 后，自动创建独立 worktree 分支。</li>
+              <li>多个嵌入用户/多工单并发修改同一仓库时物理目录完全隔离，互不干扰。</li>
+              <li>SDK 暴露 <code>getDiff()</code>、<code>commit()</code>、<code>cleanupWorktree()</code> 方法，方便第三方平台对接自身 PR/合入流程。</li>
+            </ul>
+          </div>
+        </div>
+        <div class="callout">
+          <strong>关于文件夹挂载（<code>.roami-mounts</code>）的 Git 清洁度保护：</strong>对于 Git 仓库目录，若目标 CLI 不原生支持 <code>--add-dir</code> 而需要软链进工作区，挂载点统一放在 <code>.git/info/exclude</code> 忽略的 <code>.roami-mounts/</code>（或在 Overlay 侧维护虚拟工作区根），绝不污染仓库的 <code>git status</code> 与待提交变更！
+        </div>
+      </section>
+
+      <section id="backend-api">
+        <h2>7. 后端新增 SDK 专用路由（Go 网关）</h2>
+        <p>所有 SDK 编排端点收口在 <code>internal/api/sdk/</code>，挂在 <code>/api/sdk/*</code> 下，与现有 <code>/api/sessions/*</code>、<code>/api/agent/*</code>、<code>/api/files*</code> 和平共存：</p>
+        <div class="table">
+          <table>
+            <thead>
+              <tr>
+                <th>方法与路径</th>
+                <th>鉴权方式</th>
+                <th>用途</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>POST /api/sdk/tokens</code></td>
+                <td>Master App Key（仅限服务端 BFF 调用）</td>
+                <td>签发短期 Scoped EmbedToken（绑定用户、目录白名单、Agent 与 MCP 策略）</td>
+              </tr>
+              <tr>
+                <td><code>POST /api/sdk/ws-ticket</code></td>
+                <td>Bearer EmbedToken</td>
+                <td>签发 30 秒一次性 WebSocket 建连票据，供终端与实时事件流使用</td>
+              </tr>
+              <tr>
+                <td><code>POST /api/sdk/workspaces</code></td>
+                <td>Bearer EmbedToken</td>
+                <td>创建/校验工作区（支持 <code>path</code> / <code>upload</code> / <code>worktree</code>）并挂载 <code>folders[]</code></td>
+              </tr>
+              <tr>
+                <td><code>PUT /api/sdk/workspaces/:id/files</code><br><code>GET /api/sdk/workspaces/:id/diff</code></td>
+                <td>Bearer EmbedToken</td>
+                <td>增量写入虚拟文件 / 获取工作区改动 Diff 与产物下载</td>
+              </tr>
+              <tr>
+                <td><code>POST /api/sdk/sessions</code></td>
+                <td>Bearer EmbedToken</td>
+                <td>原子化创建带 Overlay 的智能体会话：校验策略 → 物化 Skill/MCP Overlay → 创建 <code>roami-term</code> 或 <code>agent-runtime</code> 会话 → 启动目标 Agent</td>
+              </tr>
+              <tr>
+                <td><code>POST /api/sdk/sessions/:id/switch-agent</code></td>
+                <td>Bearer EmbedToken</td>
+                <td>同工作区切换智能体：复用 <code>workspaceId</code> + <code>folders</code> + <code>skills</code> + <code>mcps</code>，可选生成交接摘要（<code>handoffBrief</code>）并启动新 Agent</td>
+              </tr>
+              <tr>
+                <td><code>PATCH /api/sdk/sessions/:id/overlay</code></td>
+                <td>Bearer EmbedToken</td>
+                <td>动态增删/开关 Skill、MCP 或附加文件夹；返回 <code>applied: 'hot' | 'restart_required'</code>，支持一键无缝重启续接</td>
+              </tr>
+              <tr>
+                <td><code>GET /embed/agent</code></td>
+                <td>公开 HTML 壳 + <code>frame-ancestors</code> + PostMessage 注入 Token</td>
+                <td>供 <code>@roami/agent-embed</code> 加载的托管嵌入式单页</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="refactor">
+        <h2>8. 现有 Roami 前端解耦改造清单</h2>
+        <p>基于对 <code>frontend/src/</code> 的实际审计，以下 6 处全局假设必须抽离，改造量清晰可控：</p>
+        <div class="table">
+          <table>
+            <thead>
+              <tr>
+                <th>现状文件</th>
+                <th>当前全局耦合点</th>
+                <th>SDK 化改造方案</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>frontend/src/api.ts</code><br><code>components/cluster/node-url.ts</code></td>
+                <td>模块级单例 <code>nodeId</code>、硬编码同源相对路径 <code>/api</code>、<code>location.host</code>、全局 <code>onUnauth</code> 回调</td>
+                <td>抽离 <code>RoamiTransport</code> 接口与 <code>RoamiClient</code> 实例，通过 <code>useRoamiClient()</code> Context 注入；主站提供默认单实例 Provider 保持零破坏兼容。</td>
+              </tr>
+              <tr>
+                <td><code>frontend/src/layout.ts</code></td>
+                <td>监听 <code>window.innerWidth</code> 并写全局 <code>&lt;html data-size&gt;</code></td>
+                <td>新增 <code>useContainerLayout(rootRef)</code>，用 <code>ResizeObserver</code> 监听组件自身尺寸并写局部 <code>data-size</code> 属性到 <code>.roami-sdk</code> 根元素。</td>
+              </tr>
+              <tr>
+                <td><code>frontend/src/styles/reset-base.css</code><br><code>styles/tokens.css</code></td>
+                <td>全局 <code>html, body { overflow: hidden }</code> 与 <code>:root</code> 令牌</td>
+                <td>SDK 样式表严格收敛到 <code>.roami-sdk</code> 作用域前缀（<code>.roami-sdk { --bg-base: ... }</code>），严禁修改宿主 <code>html/body</code> 与全局标签样式。</td>
+              </tr>
+              <tr>
+                <td><code>components/chat/ChatShell.tsx</code></td>
+                <td>读取 <code>location.hash</code> 作滚动状态 key、依赖 <code>antd</code> <code>App.useApp()</code>、全局 <code>localStorage</code></td>
+                <td>改用 <code>instanceId</code> 作为状态与草稿命名空间；toast/弹窗通知抽象为轻量内置 Toast 或宿主回调 <code>onNotify</code>；剥离对 antd Button 的硬依赖。</td>
+              </tr>
+              <tr>
+                <td><code>components/chat/ExecutorSessionChat.tsx</code></td>
+                <td>内联调用 <code>useAgentKindInventory</code> 全局轮询与 <code>localStorage</code></td>
+                <td>由 <code>useAgentSession()</code> 统一管理会话状态与转录流，支持受控模式（宿主控制 <code>viewMode: 'chat' | 'terminal'</code>）。</td>
+              </tr>
+              <tr>
+                <td><code>frontend/src/i18n/</code></td>
+                <td>全局单例语言状态</td>
+                <td>支持 <code>&lt;RoamiProvider locale="zh-CN" | "en-US" messages={...}&gt;</code>，允许宿主覆写文案或无缝复用宿主国际化。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="threats">
+        <h2>9. 安全威胁模型与验证计划</h2>
+        <h3>9.1 关键威胁与防御</h3>
+        <ul>
+          <li><strong>目录穿越 / 符号链接逃逸</strong>：前端传 <code>workdir: "/etc"</code> 或上传含 <code>../../.ssh/authorized_keys</code> 的压缩/虚拟路径 → Go 后端强制 <code>filepath.Clean</code> + <code>EvalSymlinks</code> + <code>internal/fsguard</code> 校验必须在 <code>allowedRoots</code> 之内，且禁止上传路径包含 symlink。</li>
+          <li><strong>前端恶意 MCP 导致宿主机 RCE</strong>：第三方页面被 XSS 后传入 <code>stdio: { command: "sh", args: ["-c", "..."] }</code> → 网关硬策略禁止前端直接指定任意 <code>stdio</code> 命令，只接受后端 Token 授权的 <code>templateId</code> 或白名单域名内的远程 HTTP/SSE MCP。</li>
+          <li><strong>跨会话配置污染</strong>：A 用户的私有 Skill/MCP 被 B 用户会话读取 → Overlay 目录按 <code>sessionId</code> 物理隔离（权限 <code>0700</code>），会话结束即销毁，绝不写入共享 <code>~/.claude</code> / <code>~/.codex</code>。</li>
+          <li><strong>长效凭据泄露</strong>：EmbedToken 仅 30 分钟有效期且仅限声明的范围，刷新由第三方 BFF 代理完成；WS 连接使用 30 秒一次性 Ticket。</li>
+        </ul>
+
+        <h3>9.2 分阶段验证清单</h3>
+        <ol>
+          <li><strong>Go 单元测试与安全回归</strong>：覆盖 EmbedToken 验签/过期/越权拒绝、<code>fsguard</code> 越界目录与符号链接拦截、Overlay 生成与清理 GC、五大 CLI 参数构造测试。</li>
+          <li><strong>多智能体隔离集成测试</strong>：使用 <code>scripts/dev/isolated-roami.sh</code> 启动隔离实例，并发启动 2 个带不同 Skill/MCP 的 Claude Code / Codex 会话，验证宿主机全局配置零修改且两会话互不可见。</li>
+          <li><strong>三宿主集成冒烟</strong>：构建三个独立 Demo 应用（React 18 + Tailwind、Vue 3 + Element Plus、原生 HTML Iframe），实测 CSS 零冲突、420px 抽屉与 1440px 全宽布局自适应、跨域 CORS + WS 终端输入与文件夹上传。</li>
+        </ol>
+      </section>
+    </article>
+  </main>
+</body>
+</html>

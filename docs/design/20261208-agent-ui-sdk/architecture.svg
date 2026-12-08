@@ -1,0 +1,156 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 650" fill="none">
+  <defs>
+    <style>
+      .bg { fill: #0d1117; }
+      .panel { fill: #161b22; stroke: #30363d; stroke-width: 1.2; rx: 12; }
+      .sub { fill: #1b222b; stroke: #30363d; stroke-width: 1; rx: 8; }
+      .sub-accent { fill: rgba(31,111,235,0.14); stroke: rgba(88,166,255,0.45); stroke-width: 1.2; rx: 8; }
+      .sub-ok { fill: rgba(63,185,80,0.12); stroke: rgba(63,185,80,0.45); stroke-width: 1.2; rx: 8; }
+      .sub-warn { fill: rgba(210,153,34,0.12); stroke: rgba(210,153,34,0.45); stroke-width: 1.2; rx: 8; }
+      .sub-swarm { fill: rgba(163,113,247,0.12); stroke: rgba(163,113,247,0.45); stroke-width: 1.2; rx: 8; }
+      .t-title { fill: #e6edf3; font: 700 15px system-ui, -apple-system, sans-serif; }
+      .t-sec { fill: #58a6ff; font: 600 12px system-ui, -apple-system, sans-serif; letter-spacing: 0.04em; }
+      .t-h { fill: #e6edf3; font: 600 13px system-ui, -apple-system, sans-serif; }
+      .t-m { fill: #8b949e; font: 400 11.5px system-ui, -apple-system, sans-serif; }
+      .t-code { fill: #a5d6ff; font: 500 11px ui-monospace, SFMono-Regular, monospace; }
+      .arrow { stroke: #58a6ff; stroke-width: 1.6; fill: none; marker-end: url(#ah); }
+      .arrow-ok { stroke: #3fb950; stroke-width: 1.6; fill: none; marker-end: url(#ah-ok); }
+      .arrow-dim { stroke: #6e7681; stroke-width: 1.3; stroke-dasharray: 4 3; fill: none; marker-end: url(#ah-dim); }
+    </style>
+    <marker id="ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#58a6ff"/>
+    </marker>
+    <marker id="ah-ok" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#3fb950"/>
+    </marker>
+    <marker id="ah-dim" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#6e7681"/>
+    </marker>
+  </defs>
+
+  <rect width="1080" height="650" class="bg" rx="12"/>
+
+  <!-- Layer 1: Third-Party Host -->
+  <rect x="24" y="20" width="1032" height="122" class="panel"/>
+  <text x="42" y="44" class="t-sec">LAYER 1 · 第三方宿主平台（IDE / 内部研发平台 / 低代码 / SaaS 控制台）</text>
+
+  <rect x="42" y="58" width="230" height="68" class="sub"/>
+  <text x="56" y="79" class="t-h">宿主前端（React / Vue / 原生）</text>
+  <text x="56" y="98" class="t-m">传入 agent / workdir / folders</text>
+  <text x="56" y="114" class="t-m">传入 skills[] / mcps[] / theme</text>
+
+  <rect x="292" y="58" width="246" height="68" class="sub-accent"/>
+  <text x="306" y="79" class="t-h">L2 UI SDK · 三种嵌入形态</text>
+  <text x="306" y="98" class="t-code">&lt;RoamiAgentStudio /&gt; (React)</text>
+  <text x="306" y="114" class="t-code">&lt;roami-agent-studio&gt; · Iframe</text>
+
+  <rect x="558" y="58" width="224" height="68" class="sub"/>
+  <text x="572" y="79" class="t-h">L1 Headless + L0 Client</text>
+  <text x="572" y="98" class="t-code">useAgentSession / useWorkspace</text>
+  <text x="572" y="114" class="t-code">RoamiClient (REST/SSE/WS)</text>
+
+  <rect x="802" y="58" width="236" height="68" class="sub-warn"/>
+  <text x="816" y="79" class="t-h">第三方服务端 BFF（安全换票）</text>
+  <text x="816" y="98" class="t-m">持有 Master Key，签发短期 Token</text>
+  <text x="816" y="114" class="t-m">声明 allowedRoots / MCP 策略</text>
+
+  <path d="M 272 92 L 292 92" class="arrow"/>
+  <path d="M 538 92 L 558 92" class="arrow"/>
+  <path d="M 802 92 L 782 92" class="arrow-dim"/>
+
+  <!-- Connectors Layer 1 -> Layer 2 -->
+  <path d="M 380 142 L 380 178" class="arrow"/>
+  <text x="389" y="164" class="t-code">Bearer EmbedToken + CORS</text>
+  <path d="M 635 142 L 635 178" class="arrow"/>
+  <text x="644" y="164" class="t-code">WS Ticket / SSE / Upload</text>
+  <path d="M 880 142 L 880 178" class="arrow-ok"/>
+  <text x="889" y="164" class="t-code">POST /api/sdk/tokens</text>
+
+  <!-- Layer 2: Roami SDK Gateway & Control Plane -->
+  <rect x="24" y="178" width="1032" height="172" class="panel"/>
+  <text x="42" y="202" class="t-sec">LAYER 2 · ROAMI GO 网关与 SDK 编排层（internal/server + internal/api/sdk）</text>
+
+  <rect x="42" y="216" width="236" height="118" class="sub-warn"/>
+  <text x="56" y="238" class="t-h">安全鉴权与边界围栏</text>
+  <text x="56" y="258" class="t-m">• Scoped EmbedToken (JWT/HMAC)</text>
+  <text x="56" y="276" class="t-m">• CORS 白名单 + frame-ancestors</text>
+  <text x="56" y="294" class="t-m">• fsguard 路径围栏（防 symlink）</text>
+  <text x="56" y="312" class="t-m">• MCP 策略门禁（禁前端任意 stdio）</text>
+
+  <rect x="296" y="216" width="244" height="118" class="sub-accent"/>
+  <text x="310" y="238" class="t-h">Workspace &amp; Folder 编排器</text>
+  <text x="310" y="258" class="t-m">• 模式 A：绑定宿主机白名单目录</text>
+  <text x="310" y="276" class="t-m">• 模式 B：上传/虚拟文件树物化</text>
+  <text x="310" y="294" class="t-m">• 模式 C：Git Worktree 隔离创建</text>
+  <text x="310" y="312" class="t-m">• 附加 folders[] 软链/add-dir 挂载</text>
+
+  <rect x="558" y="216" width="256" height="118" class="sub-swarm"/>
+  <text x="572" y="238" class="t-h">Session Runtime Overlay</text>
+  <text x="572" y="258" class="t-m">• 会话专属临时目录，零全局污染</text>
+  <text x="572" y="276" class="t-m">• 物化 skills[]（引用/内联/包）</text>
+  <text x="572" y="294" class="t-m">• 渲染各 Agent 专属 MCP 配置</text>
+  <text x="572" y="312" class="t-m">• 切换 Agent 自动重物化 + 回收</text>
+
+  <rect x="832" y="216" width="206" height="118" class="sub-ok"/>
+  <text x="846" y="238" class="t-h">实时传输与多机路由</text>
+  <text x="846" y="258" class="t-m">• /api/term/native/:id (WS)</text>
+  <text x="846" y="276" class="t-m">• /api/sessions/*/transcript</text>
+  <text x="846" y="294" class="t-m">• /api/agent/conversations/*</text>
+  <text x="846" y="312" class="t-m">• /n/:nodeId/* Hub 集群透传</text>
+
+  <!-- Connectors Layer 2 -> Layer 3 -->
+  <path d="M 418 350 L 418 390" class="arrow"/>
+  <path d="M 686 350 L 686 390" class="arrow"/>
+  <path d="M 935 350 L 935 390" class="arrow-ok"/>
+
+  <!-- Layer 3: Agent Adapter Matrix & Runtime -->
+  <rect x="24" y="390" width="1032" height="238" class="panel"/>
+  <text x="42" y="414" class="t-sec">LAYER 3 · 多智能体适配矩阵与宿主执行底座（roami-term + agent-runtime）</text>
+
+  <!-- 5 Agent Cards -->
+  <rect x="42" y="430" width="190" height="112" class="sub"/>
+  <circle cx="58" cy="448" r="5" fill="#d97757"/>
+  <text x="70" y="452" class="t-h">Claude Code</text>
+  <text x="54" y="472" class="t-code">--mcp-config overlay.json</text>
+  <text x="54" y="490" class="t-code">--add-dir &lt;folders&gt;</text>
+  <text x="54" y="508" class="t-code">CLAUDE_CONFIG_DIR</text>
+  <text x="54" y="528" class="t-m">对话渲染 + 终端双模</text>
+
+  <rect x="244" y="430" width="190" height="112" class="sub"/>
+  <circle cx="260" cy="448" r="5" fill="#e6edf3"/>
+  <text x="272" y="452" class="t-h">Codex CLI</text>
+  <text x="256" y="472" class="t-code">CODEX_HOME=overlay/</text>
+  <text x="256" y="490" class="t-code">-c mcp_servers.*</text>
+  <text x="256" y="508" class="t-code">overlay/skills + --add-dir</text>
+  <text x="256" y="528" class="t-m">对话渲染 + 终端双模</text>
+
+  <rect x="446" y="430" width="190" height="112" class="sub"/>
+  <circle cx="462" cy="448" r="5" fill="#58a6ff"/>
+  <text x="474" y="452" class="t-h">OpenCode / Pi</text>
+  <text x="458" y="472" class="t-code">OPENCODE_CONFIG</text>
+  <text x="458" y="490" class="t-code">XDG_CONFIG_HOME</text>
+  <text x="458" y="508" class="t-code">skills/ + --session-id</text>
+  <text x="458" y="528" class="t-m">对话渲染 + 终端双模</text>
+
+  <rect x="648" y="430" width="190" height="112" class="sub"/>
+  <circle cx="664" cy="448" r="5" fill="#a371f7"/>
+  <text x="676" y="452" class="t-h">Antigravity CLI</text>
+  <text x="660" y="472" class="t-code">.agents/skills 挂载</text>
+  <text x="660" y="490" class="t-code">MCP Profile Overlay</text>
+  <text x="660" y="508" class="t-code">受管/终端降级自动识别</text>
+  <text x="660" y="528" class="t-m">受管对话 / 终端视图</text>
+
+  <rect x="850" y="430" width="188" height="112" class="sub-ok"/>
+  <circle cx="866" cy="448" r="5" fill="#3fb950"/>
+  <text x="878" y="452" class="t-h">Roami 内置助手</text>
+  <text x="862" y="472" class="t-code">agent-runtime (Python)</text>
+  <text x="862" y="490" class="t-code">per-session MCP Actor</text>
+  <text x="862" y="508" class="t-code">按需加载 Skill Bundle</text>
+  <text x="862" y="528" class="t-m">原生结构化对话 + 工具</text>
+
+  <!-- Bottom infrastructure bar -->
+  <rect x="42" y="558" width="996" height="52" class="sub"/>
+  <text x="58" y="581" class="t-h">持久化执行底座：</text>
+  <text x="174" y="581" class="t-m">roami-term 原生 PTY 宿主（断线保活）  ·  internal/worktree（Git 隔离）  ·  internal/fsguard（文件围栏）  ·  SQLite 台账</text>
+  <text x="58" y="599" class="t-code">~/.roami/sdk-overlays/&lt;sessionId&gt;/   +   ~/.roami/sdk-workspaces/&lt;wsId&gt;/   （会话结束自动清理，不污染用户全局配置）</text>
+</svg>
