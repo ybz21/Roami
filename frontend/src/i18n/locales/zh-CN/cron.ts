@@ -1,7 +1,6 @@
 export default {
   'capabilities.tab.cron': '定时任务',
   'mobile.tools.cron': '按排期运行命令或启动 Agent',
-  'cron.openBuiltin': '打开定时任务',
   'cron.empty': '暂无定时任务',
   'cron.add': '新增任务',
   'cron.colNext': '下次触发',

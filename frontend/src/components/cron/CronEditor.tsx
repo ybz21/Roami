@@ -3,7 +3,7 @@ import { Alert, Button, Checkbox, Form, Input, Select } from 'antd'
 import { useI18n } from '../../i18n'
 import { discoverAgents, type RegisteredAgent } from '../../agent-registry'
 import { usePageEffect } from '../../page-activity'
-import { useViewRetention, useViewScope, useViewState } from '../../view-state'
+import { useViewRetention, useViewScope } from '../../view-state'
 import { cronApi, cronError, formatCronTime, type CronConfig, type CronJob } from './cron-api'
 
 const presets = [
@@ -27,9 +27,8 @@ export default function CronEditor({ job, onSaved, onCancel, onRemove }: {
   const { t } = useI18n()
   const parent = useViewScope()
   const scope = useMemo(() => job ? parent.child('cron-editor', 'job', job.name) : parent.child('cron-editor', 'new'), [parent, job?.name])
-  const [draft, setDraft] = useViewState<CronConfig | null>('config', null, {
-    scope, policy: value => value ? 'draft' : 'view',
-  })
+  const [draft] = useState(() => scope.get<CronConfig>('config'))
+  const setDraft = (value: CronConfig) => scope.set('config', value, 'draft')
   const retain = useViewRetention()
   const [form] = Form.useForm<CronConfig>()
   const [busy, setBusy] = useState(false)

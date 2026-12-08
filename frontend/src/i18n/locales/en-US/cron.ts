@@ -1,7 +1,6 @@
 export default {
   'capabilities.tab.cron': 'Scheduled tasks',
   'mobile.tools.cron': 'Run commands or agents on a schedule',
-  'cron.openBuiltin': 'Open scheduled tasks',
   'cron.empty': 'No scheduled tasks yet',
   'cron.add': 'Add task',
   'cron.colNext': 'Next run',

@@ -76,7 +76,9 @@ it('merges old model-source links into the unified model page', () => {
   expect(normalizeRoute('capabilities/models/sources/source/upstream')).toBe('capabilities/models/catalog/source/upstream')
 })
 
-it('resolves cron aliases to the native capability and keeps encoded job names', () => {
-  expect(normalizeRoute('cron')).toBe('capabilities/cron')
-  expect(normalizeRoute('cron/runs/a%2Fb?node=example')).toBe('capabilities/cron/runs/a%2Fb')
+it.each(['cron', 'capabilities/cron'])('resolves %s to the cron plugin and keeps encoded job names', alias => {
+  expect(normalizeRoute(alias)).toBe('capabilities/plugins/roam.cron')
+  expect(normalizeRoute(alias + '/new')).toBe('capabilities/plugins/roam.cron/new')
+  expect(normalizeRoute(alias + '/runs/a%2Fb?node=example')).toBe('capabilities/plugins/roam.cron/runs/a%2Fb')
+  expect(normalizeRoute(alias + '/edit/a%252Fb')).toBe('capabilities/plugins/roam.cron/edit/a%252Fb')
 })

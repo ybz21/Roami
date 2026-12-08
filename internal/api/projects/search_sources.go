@@ -223,7 +223,7 @@ func (a *SearchHandler) pluginSource() search.Source {
 			}
 			target := "#/plugins"
 			if m.ID == "roam.cron" {
-				target = "#/capabilities/cron"
+				target = "#/capabilities/plugins/roam.cron"
 			}
 			docs = append(docs, search.Doc{
 				ID: m.ID, Title: title, Subtitle: clipLine(sub), Aliases: aliases,

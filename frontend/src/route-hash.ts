@@ -1,6 +1,8 @@
 // hash 路由的读写：整站只有这一处碰 location.hash 的格式。
 // 工作区标签由后台维护；terms/active 只用于首次导入旧链接。
 
+export const cronPluginId = 'roam.cron'
+export const cronRoute = 'capabilities/plugins/' + cronPluginId
 
 // 旧链接兼容：/#/env → /#/settings，/#/overview → /#/projects（概览并进项目页，18 设计）
 export function normalizeRoute(raw: string): string {
@@ -17,7 +19,8 @@ export function normalizeRoute(raw: string): string {
   if (route === 'settings/ui/keys/more') return 'settings/ui/keys'
   if (route === 'settings/agent/bin') return 'capabilities/agents'
   if (route.startsWith('settings/agent/bin/')) return 'capabilities/agents/' + route.slice('settings/agent/bin/'.length)
-  if (route === 'cron' || route.startsWith('cron/')) return 'capabilities/' + route
+  const legacyCron = /^(?:capabilities\/)?cron(?=\/|$)/.exec(route)
+  if (legacyCron) return cronRoute + route.slice(legacyCron[0].length)
   if (route === 'plugins') return 'capabilities/plugins'
   if (route.startsWith('plugins/')) return 'capabilities/plugins/' + route.slice(8)
   if (/^settings\/agent\/(capabilities|skills|mcp|cli|tools)$/.test(route)) return 'capabilities/' + (route.split('/')[2] === 'capabilities' ? 'skills' : route.split('/')[2])

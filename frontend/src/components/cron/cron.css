@@ -21,6 +21,9 @@
 .tt-cron-scheduler-label svg { flex: none; color: var(--accent); }
 .tt-cron-meta { font-size: var(--fs-meta); color: var(--text-dim); overflow-wrap: anywhere; }
 .tt-cron-scroll { flex: 1; min-height: 0; overflow: auto; padding: var(--sp-3) var(--pad-page) var(--sp-5); }
+.tt-cron-page.is-embedded { height: auto; background: transparent; }
+.tt-cron-page.is-embedded > :is(.tt-cron-toolbar, .tt-cron-detail-title, .tt-cron-scroll) { padding-inline: 0; }
+.tt-cron-page.is-embedded > .tt-cron-scroll { overflow: visible; padding-bottom: 0; }
 .tt-cron-jobs, .tt-cron-history { margin: 0; padding: 0; list-style: none; }
 .tt-cron-job {
   display: grid;

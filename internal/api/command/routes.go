@@ -55,6 +55,10 @@ func firstLine(s string) string {
 // text 返回写操作的纯文本结果（去 ANSI）
 func (a *Handler) Text(c *gin.Context, args ...string) {
 	out, err := a.CLI.Run(args...)
+	writeTextResult(c, out, err)
+}
+
+func writeTextResult(c *gin.Context, out string, err error) {
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "COMMAND_FAILED", "message": StripANSI(out)}})
 		return

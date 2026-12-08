@@ -46,16 +46,16 @@ describe('remoteRows', () => {
       hit({ kind: 'session', id: 's1', title: 'sess', action: { type: 'session', target: 's1' } }),
       hit({ kind: 'file', id: '/x/a.go', title: 'a.go', action: { type: 'file', target: '/x/a.go' } }),
       // 后端新加的数据源：前端没为它写过任何分支，照样能打开
-      hit({ kind: 'plugin', id: 'roam.cron', title: '定时任务', action: { type: 'route', target: '#/plugins' } }),
+      hit({ kind: 'plugin', id: 'roam.cron', title: '定时任务', action: { type: 'route', target: '#/capabilities/plugins/roam.cron' } }),
     ], items, a)
     rows.forEach((r) => r.run())
     expect(a.openRoute).toHaveBeenCalledWith('#/projects/p1')
-    expect(a.openRoute).toHaveBeenCalledWith('#/plugins')
+    expect(a.openRoute).toHaveBeenCalledWith('#/capabilities/plugins/roam.cron')
     expect(a.openSession).toHaveBeenCalledWith('s1')
     expect(a.openFile).toHaveBeenCalledWith('/x/a.go')
   })
 
-  it('keeps the native cron route as the only scheduled tasks result', () => {
+  it('deduplicates the scheduled tasks shortcut and its plugin search hit', () => {
     const shortcut: PaletteItem = { key: 'page:cron', group: 'Pages', title: 'Scheduled tasks', keywords: 'roam.cron', run: vi.fn() }
     const legacy = hit({ kind: 'plugin', id: 'roam.cron', title: 'Scheduled tasks' })
     expect(remoteRows([legacy], [...items, shortcut], actions())).toEqual([])

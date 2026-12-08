@@ -13,7 +13,7 @@ func RegisterBuiltinManifest(m Manifest) {
 func SyncBuiltins(s *Store) error {
 	s.migrateRenamedBuiltins()
 	// Agent discovery is now part of native agent settings.
-	if err := s.Remove("roam.agent-discovery"); err != nil {
+	if err := s.remove("roam.agent-discovery", deletePluginRow, false); err != nil {
 		return err
 	}
 	for _, m := range builtinManifests {

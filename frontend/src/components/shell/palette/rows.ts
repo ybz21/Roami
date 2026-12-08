@@ -1,5 +1,6 @@
 // 三路结果 → 一张列表的纯函数（无 React、无网络，行为都钉在 rows.test.ts）。
 import { dedupeByKey, rankLocal, sortByKind, type SearchHit } from '../../search'
+import { cronPluginId } from '../../../route-hash'
 import type { PaletteActions, PaletteItem, PaletteRow } from './types'
 
 /** 已打开的会话在本地那一路的 key 前缀（见 App.tsx 的 paletteItems） */
@@ -42,7 +43,7 @@ export function remoteRows(hits: SearchHit[], items: PaletteItem[], actions: Pal
   const hasCron = items.some(item => item.key === 'page:cron')
   return hits
     .filter(h => !(h.kind === 'session' && open.has(h.id)) &&
-      !(hasCron && h.kind === 'plugin' && h.id === 'roam.cron'))
+      !(hasCron && h.kind === 'plugin' && h.id === cronPluginId))
     .map((h) => ({
       key: `${h.kind}:${h.id}`,
       kind: h.kind,

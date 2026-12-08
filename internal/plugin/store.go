@@ -2,7 +2,9 @@ package plugin
 
 import (
 	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -78,6 +80,8 @@ func (s *Store) now() string { return s.env.RT.Now().Format(time.RFC3339) }
 
 // ── registry ──
 
+var ErrBuiltinPluginProtected = errors.New("built-in plugin is protected")
+
 // RegisteredPlugin is a registry row joined with its parsed manifest.
 type RegisteredPlugin struct {
 	Manifest    Manifest `json:"manifest"`
@@ -86,22 +90,16 @@ type RegisteredPlugin struct {
 	InstallPath string   `json:"installPath,omitempty"` // 外部插件的文件位置(builtin 为空)
 }
 
-// SyncBuiltin upserts a builtin manifest into the registry. Builtin 官方插件
-// 默认启用(信任层级 Built-in,见 02-product 治理分层)。
+// SyncBuiltin upserts a builtin manifest and clears legacy disable and removal flags.
 func (s *Store) SyncBuiltin(m Manifest) error {
 	raw, err := json.Marshal(m)
 	if err != nil {
 		return err
 	}
-	res, err := s.db.Exec(`UPDATE plugins SET version=?, kind=?, manifest=? WHERE id=?`,
-		m.Version, m.Runtime.Kind, string(raw), m.ID)
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		_, err = s.db.Exec(`INSERT INTO plugins (id, version, kind, enabled, manifest, installed) VALUES (?,?,?,1,?,?)`,
-			m.ID, m.Version, m.Runtime.Kind, string(raw), s.now())
-	}
+	_, err = s.db.Exec(`INSERT INTO plugins (id, version, kind, enabled, removed, manifest, installed)
+		VALUES (?,?,?,1,0,?,?) ON CONFLICT(id) DO UPDATE SET version=excluded.version,
+		kind=excluded.kind, manifest=excluded.manifest, enabled=1, removed=0`,
+		m.ID, m.Version, m.Runtime.Kind, string(raw), s.now())
 	return err
 }
 
@@ -139,45 +137,41 @@ func (s *Store) migrateRenamedBuiltins() {
 	_, _ = s.db.Exec(`UPDATE plugin_sessions SET plugin=? WHERE plugin=?`, newID, oldID)
 }
 
-// Remove deletes a plugin's registry row plus its owned rows in the session/
-// finding/notification tables —— 卸载后不留孤儿数据(会话表按 plugin、通知表
-// 按 source 归属)。安装文件与 storage 目录由调用方处理(见 uninstall)。
-// 仅用于外部插件;内置插件走 SoftRemove(见其注释)。
+const deletePluginRow = `DELETE FROM plugins WHERE id=?`
+
+// Remove deletes an external plugin's registry and owned rows.
 func (s *Store) Remove(id string) error {
-	tx, err := s.db.Begin()
-	if err != nil {
-		return err
-	}
-	for _, q := range []string{
-		`DELETE FROM plugins WHERE id=?`,
-		`DELETE FROM plugin_sessions WHERE plugin=?`,
-		`DELETE FROM plugin_findings WHERE plugin=?`,
-		`DELETE FROM plugin_notifications WHERE source=?`,
-	} {
-		if _, err := tx.Exec(q, id); err != nil {
-			_ = tx.Rollback()
-			return err
-		}
-	}
-	return tx.Commit()
+	return s.remove(id, deletePluginRow, true)
 }
 
-// SoftRemove tombstones a built-in plugin: 保留注册行(否则每次命令的
-// SyncBuiltins 会把它 upsert 回来并重新启用),置 removed=1 + 禁用,并清掉
-// 其名下的会话/finding/通知孤儿行。恢复见 Restore。
+// SoftRemove marks an external plugin removed and deletes its owned rows.
 func (s *Store) SoftRemove(id string) error {
+	return s.remove(id, `UPDATE plugins SET removed=1, enabled=0 WHERE id=?`, true)
+}
+
+func (s *Store) remove(id, registryQuery string, protectBuiltin bool) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
+	defer tx.Rollback()
+	if protectBuiltin {
+		var kind string
+		err := tx.QueryRow(`SELECT kind FROM plugins WHERE id=?`, id).Scan(&kind)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if kind == "builtin" {
+			return fmt.Errorf("%w: cannot uninstall %s", ErrBuiltinPluginProtected, id)
+		}
+	}
 	for _, q := range []string{
-		`UPDATE plugins SET removed=1, enabled=0 WHERE id=?`,
+		registryQuery,
 		`DELETE FROM plugin_sessions WHERE plugin=?`,
 		`DELETE FROM plugin_findings WHERE plugin=?`,
 		`DELETE FROM plugin_notifications WHERE source=?`,
 	} {
 		if _, err := tx.Exec(q, id); err != nil {
-			_ = tx.Rollback()
 			return err
 		}
 	}
@@ -243,11 +237,10 @@ func (s *Store) SetEnabled(id string, enabled bool) error {
 	if err != nil {
 		return err
 	}
-	v := 0
-	if enabled {
-		v = 1
+	if !enabled && p.Manifest.Runtime.Kind == "builtin" {
+		return fmt.Errorf("%w: cannot disable %s", ErrBuiltinPluginProtected, p.Manifest.ID)
 	}
-	_, err = s.db.Exec(`UPDATE plugins SET enabled=? WHERE id=?`, v, p.Manifest.ID)
+	_, err = s.db.Exec(`UPDATE plugins SET enabled=? WHERE id=? AND (kind!='builtin' OR ?)`, enabled, p.Manifest.ID, enabled)
 	return err
 }
 

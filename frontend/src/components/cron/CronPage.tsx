@@ -9,8 +9,7 @@ import { useViewScope } from '../../view-state'
 import BackButton from '../BackButton'
 import MobileSubPage from '../MobileSubPage'
 import CronEditor from './CronEditor'
-import { cronApi, cronError, cronJobRoute, cronRoute, formatCronTime, type CronJob, type CronRun } from './cron-api'
-import { decodeRouteSegment } from '../../route-hash'
+import { cronApi, cronError, cronJobRoute, cronRoute, cronView, formatCronTime, type CronJob, type CronRun } from './cron-api'
 import './cron.css'
 
 type Load<T> = (signal: AbortSignal) => Promise<T>
@@ -38,15 +37,17 @@ const hasUnconfirmedRun = (run: CronRun) => !run.ok && !run.doneAt && Date.now()
 const isPendingRun = (runs: CronRun[]) => runs.some(run => !run.doneAt && !hasUnconfirmedRun(run))
 const loadOnce = () => false
 
-export default function CronPage({ path, onNav, onOpenSession }: {
+export default function CronPage({ path, onNav, onOpenSession, embedded = false }: {
   path: string[]
   onNav: (route: string) => void
   onOpenSession?: (name: string) => void
+  embedded?: boolean
 }) {
   const { t, locale } = useI18n()
   const { phone } = useLayout()
   const scope = useViewScope()
-  const [mode, name = ''] = path.map(decodeRouteSegment)
+  const { mode, name, title } = cronView(path, t)
+  const pageClass = 'tt-cron-page' + (embedded ? ' is-embedded' : '')
   const jobs = useCronData(cronApi.list, mode === 'edit' ? loadOnce : undefined, !mode || mode === 'edit')
   const status = useCronData(cronApi.status, undefined, !mode)
   const [busy, setBusy] = useState<Set<string>>(() => new Set())
@@ -68,10 +69,8 @@ export default function CronPage({ path, onNav, onOpenSession }: {
   }
   const saved = () => { jobs.refresh(); status.refresh(); back() }
 
-  if (mode === 'new' || mode === 'edit' || mode === 'runs') {
-    const title = mode === 'new' ? t('cron.addTitle') : mode === 'runs'
-      ? t('cron.runsTitle', { name }) : t('cron.editNamed', { name })
-    return <CronDetail title={title} onBack={back} phone={phone}>
+  if (title) {
+    return <CronDetail title={title} onBack={back} phone={phone} embedded={embedded} pageClass={pageClass}>
       {mode === 'runs' ? <History key={name} name={name} onOpenSession={onOpenSession} />
         : mode === 'edit' && !current
           ? jobs.error ? <Retry onClick={jobs.refresh} /> : jobs.data ? <Empty description={t('cron.jobMissing')} /> : <Skeleton active />
@@ -91,7 +90,7 @@ export default function CronPage({ path, onNav, onOpenSession }: {
     </CronDetail>
   }
 
-  return <section className="tt-cron-page">
+  return <section className={pageClass}>
     <div className="tt-cron-toolbar">
       <div className="tt-cron-scheduler">
         <div className="tt-cron-scheduler-label">
@@ -143,14 +142,16 @@ export default function CronPage({ path, onNav, onOpenSession }: {
   </section>
 }
 
-function CronDetail({ title, phone, onBack, children }: { title: string; phone: boolean; onBack: () => void; children: ReactNode }) {
+function CronDetail({ title, phone, embedded, pageClass, onBack, children }: {
+  title: string; phone: boolean; embedded: boolean; pageClass: string; onBack: () => void; children: ReactNode
+}) {
   const body = <div className="tt-cron-scroll">{children}</div>
-  if (phone) return <MobileSubPage title={title} onBack={onBack} manageHistory={false} keepBottomNav>{body}</MobileSubPage>
-  return <section className="tt-cron-page">
-    <div className="tt-pagehead tt-cron-detail-title">
+  if (phone && !embedded) return <MobileSubPage title={title} onBack={onBack} manageHistory={false} keepBottomNav>{body}</MobileSubPage>
+  return <section className={pageClass}>
+    {!phone && <div className="tt-pagehead tt-cron-detail-title">
       <BackButton onClick={onBack} />
       <div className="ttl"><h2>{title}</h2></div>
-    </div>
+    </div>}
     {body}
   </section>
 }
