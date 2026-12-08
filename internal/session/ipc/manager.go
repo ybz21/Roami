@@ -140,7 +140,7 @@ func (m *Manager) ConnectActive(ctx context.Context) (*Client, sessioncoord.Host
 				next, err = coord.SwitchHost(host.HostID, ptr.CurrentHost, ptr.Generation, sessioncoord.DefaultMaxDrainingHosts)
 			}
 			if err != nil {
-				return nil, ptr, err
+				return m.activeAtCapacity(ctx, coord, ptr, err)
 			}
 			return cli, next, nil
 		}
@@ -150,9 +150,23 @@ func (m *Manager) ConnectActive(ctx context.Context) (*Client, sessioncoord.Host
 		return nil, ptr, err
 	}
 	if err := coord.CheckReplacementCapacity(ptr); err != nil {
-		return nil, ptr, err
+		return m.activeAtCapacity(ctx, coord, ptr, err)
 	}
-	return m.startHost(ctx, coord, ptr)
+	cli, next, err := m.startHost(ctx, coord, ptr)
+	if err != nil {
+		return m.activeAtCapacity(ctx, coord, ptr, err)
+	}
+	return cli, next, nil
+}
+
+func (m *Manager) activeAtCapacity(ctx context.Context, coord *sessioncoord.DB, ptr sessioncoord.HostPointer, err error) (*Client, sessioncoord.HostPointer, error) {
+	if errors.Is(err, sessionbackend.ErrDrainingCap) && ptr.CurrentHost != "" {
+		// A blocked upgrade must keep serving sessions on the healthy active host.
+		if cli, health := m.probeHost(ctx, coord, ptr.CurrentHost); cli != nil && !health.Draining {
+			return cli, ptr, nil
+		}
+	}
+	return nil, ptr, err
 }
 
 func (m *Manager) connectMatchingHost(ctx context.Context, coord *sessioncoord.DB, ptr sessioncoord.HostPointer) *Client {
