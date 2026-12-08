@@ -83,10 +83,22 @@ type Cluster struct {
 	EnrollTTLMin int `yaml:"enroll_ttl_min"`
 }
 
+// SDK 对应 config.yaml 里的 sdk: 段，用于第三方前端 SDK / 远程客户端接入。
+type SDK struct {
+	Enabled         bool     `yaml:"enabled"`
+	APIKey          string   `yaml:"api_key"`
+	AllowedOrigins  []string `yaml:"allowed_origins"`
+	FrameAncestors  []string `yaml:"frame_ancestors"`
+	AllowedRoots    []string `yaml:"allowed_roots"`
+	AllowedMCPHosts []string `yaml:"allowed_mcp_hosts"`
+	MaxUploadBytes  int64    `yaml:"max_upload_bytes"`
+}
+
 // Config 是解析后的配置（env 覆盖已叠加，默认值已填充）。
 type Config struct {
 	Web     Web
 	Cluster Cluster
+	SDK     SDK
 	Storage terminallog.Policy
 	Path    string // 实际配置文件路径（供 SavePassword 落盘）
 }
@@ -134,6 +146,7 @@ func Parse(b []byte, path string) (*Config, error) {
 	var file struct {
 		Web     Web     `yaml:"web"`
 		Cluster Cluster `yaml:"cluster"`
+		SDK     SDK     `yaml:"sdk"`
 	}
 	storage, err := parseTerminalLogPolicy(b)
 	if err != nil {
@@ -165,7 +178,7 @@ func Parse(b []byte, path string) (*Config, error) {
 	if file.Cluster.Hub == "" {
 		file.Cluster.Hub = legacy.Cluster.Broker
 	}
-	c := &Config{Web: file.Web, Cluster: file.Cluster, Storage: storage, Path: path}
+	c := &Config{Web: file.Web, Cluster: file.Cluster, SDK: file.SDK, Storage: storage, Path: path}
 	c.applyDefaults()
 	c.applyEnv()
 	return c, nil
@@ -215,6 +228,9 @@ func (c *Config) applyDefaults() {
 	}
 	if c.Cluster.Mode == "cloud" {
 		c.Cluster.Mode = "hub" // 旧值：这个模式一度叫 cloud，但中心完全可以是家里的一台小主机
+	}
+	if c.SDK.MaxUploadBytes <= 0 {
+		c.SDK.MaxUploadBytes = 100 << 20 // 100 MiB
 	}
 }
 
@@ -286,6 +302,24 @@ func (c *Config) applyEnv() {
 	}
 	if v := firstEnv("ROAM_CLUSTER_PUBLIC_URL"); v != "" {
 		c.Cluster.PublicURL = v
+	}
+	if v := firstEnv("ROAMI_SDK_ENABLED", "ROAM_SDK_ENABLED"); v != "" {
+		c.SDK.Enabled = truthy(v)
+	}
+	if v := firstEnv("ROAMI_SDK_API_KEY", "ROAM_SDK_API_KEY"); v != "" {
+		c.SDK.APIKey = v
+	}
+	if v := firstEnv("ROAMI_SDK_ALLOWED_ORIGINS", "ROAM_SDK_ALLOWED_ORIGINS"); v != "" {
+		c.SDK.AllowedOrigins = splitCSV(v)
+	}
+	if v := firstEnv("ROAMI_SDK_FRAME_ANCESTORS", "ROAM_SDK_FRAME_ANCESTORS"); v != "" {
+		c.SDK.FrameAncestors = splitCSV(v)
+	}
+	if v := firstEnv("ROAMI_SDK_ALLOWED_ROOTS", "ROAM_SDK_ALLOWED_ROOTS"); v != "" {
+		c.SDK.AllowedRoots = splitCSV(v)
+	}
+	if v := firstEnv("ROAMI_SDK_ALLOWED_MCP_HOSTS", "ROAM_SDK_ALLOWED_MCP_HOSTS"); v != "" {
+		c.SDK.AllowedMCPHosts = splitCSV(v)
 	}
 }
 

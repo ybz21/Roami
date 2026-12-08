@@ -1,0 +1,499 @@
+/* Scoped Roami Agent UI SDK stylesheet — never mutates host html/body styles. */
+.roami-sdk {
+  --bg-base: #0d1117;
+  --bg-container: #161b22;
+  --bg-elevated: #1b222b;
+  --bg-term: #0b0f14;
+  --border: #30363d;
+  --border-subtle: #21262d;
+  --text-bright: #e6edf3;
+  --text-dim: #8b949e;
+  --text-dimmer: #6e7681;
+  --accent: #58a6ff;
+  --accent-solid: #1f6feb;
+  --accent-soft: rgba(31, 111, 235, 0.16);
+  --accent-border: rgba(88, 166, 255, 0.45);
+  --ok: #3fb950;
+  --ok-soft: rgba(63, 185, 80, 0.14);
+  --ok-border: rgba(63, 185, 80, 0.42);
+  --warn: #d29922;
+  --warn-soft: rgba(210, 153, 34, 0.14);
+  --warn-border: rgba(210, 153, 34, 0.4);
+  --danger: #f85149;
+  --danger-soft: rgba(248, 81, 73, 0.16);
+  --danger-border: rgba(248, 81, 73, 0.45);
+  --swarm: #a371f7;
+  --swarm-soft: rgba(163, 113, 247, 0.14);
+  --sel-bg: rgba(255, 255, 255, 0.065);
+  --brand-claude: #d97757;
+  --brand-codex: #e6edf3;
+  --fs-micro: 11px;
+  --fs-meta: 12px;
+  --fs-sm: 13px;
+  --fs-body: 14px;
+  --r-xs: 6px;
+  --r-sm: 10px;
+  --r-card: 14px;
+  --r-pill: 999px;
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  width: 100%;
+  background: var(--bg-base);
+  color: var(--text-bright);
+  font: var(--fs-body)/1.5 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
+  position: relative;
+  overflow: hidden;
+}
+
+.roami-sdk *,
+.roami-sdk *::before,
+.roami-sdk *::after {
+  box-sizing: border-box;
+}
+
+.roami-sdk[data-theme="light"] {
+  --bg-base: #f6f8fa;
+  --bg-container: #ffffff;
+  --bg-elevated: #ffffff;
+  --border: #d0d7de;
+  --border-subtle: #d8dee4;
+  --text-bright: #1f2328;
+  --text-dim: #57606a;
+  --text-dimmer: #6e7781;
+  --accent: #0969da;
+  --accent-solid: #0969da;
+  --accent-soft: rgba(9, 105, 218, 0.1);
+  --accent-border: rgba(9, 105, 218, 0.4);
+  --ok: #1a7f37;
+  --ok-soft: rgba(26, 127, 55, 0.1);
+  --ok-border: rgba(26, 127, 55, 0.35);
+  --warn: #9a6700;
+  --warn-soft: rgba(154, 103, 0, 0.1);
+  --warn-border: rgba(154, 103, 0, 0.35);
+  --danger: #cf222e;
+  --danger-soft: rgba(207, 34, 46, 0.1);
+  --danger-border: rgba(207, 34, 46, 0.35);
+  --swarm: #8250df;
+  --swarm-soft: rgba(130, 80, 223, 0.1);
+  --sel-bg: rgba(0, 0, 0, 0.05);
+  --brand-codex: #1f2328;
+}
+
+.roami-sdk button {
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+
+.roami-sdk button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.roami-sdk-icon { width: 15px; height: 15px; flex-shrink: 0; display: inline-block; }
+.roami-sdk-icon-sm { width: 13px; height: 13px; flex-shrink: 0; display: inline-block; }
+
+.roami-sdk-topbar {
+  height: 44px;
+  padding: 0 var(--sp-3);
+  border-bottom: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  flex-shrink: 0;
+}
+
+.roami-sdk-bar-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.roami-sdk-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 9px;
+  border-radius: var(--r-xs);
+  border: 1px solid var(--border);
+  background: var(--bg-container);
+  font-size: var(--fs-meta);
+  color: var(--text-bright);
+  white-space: nowrap;
+}
+
+:where(.roami-sdk[data-pointer="fine"]) .roami-sdk-btn:hover:not(:disabled) {
+  border-color: var(--accent-border);
+  color: var(--accent);
+}
+
+.roami-sdk-btn.active {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent);
+}
+
+.roami-sdk-btn-primary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: var(--r-xs);
+  background: var(--accent-solid);
+  color: #ffffff;
+  font-size: var(--fs-meta);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.roami-sdk-seg {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: var(--r-xs);
+  overflow: hidden;
+  background: var(--bg-container);
+}
+
+.roami-sdk-seg button {
+  height: 28px;
+  padding: 0 9px;
+  font-size: var(--fs-meta);
+  color: var(--text-dim);
+  border-right: 1px solid var(--border-subtle);
+}
+
+.roami-sdk-seg button:last-child { border-right: 0; }
+.roami-sdk-seg button.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+
+.roami-sdk-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--text-dimmer);
+}
+.roami-sdk-dot.ok { background: var(--ok); }
+.roami-sdk-dot.warn { background: var(--warn); }
+.roami-sdk-dot.danger { background: var(--danger); }
+
+.roami-sdk-path {
+  max-width: 210px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.roami-sdk-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  position: relative;
+  overflow: hidden;
+}
+
+.roami-sdk-files {
+  width: 244px;
+  flex-shrink: 0;
+  border-right: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--bg-base);
+}
+
+.roami-sdk-drawer {
+  width: 312px;
+  flex-shrink: 0;
+  border-left: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--bg-base);
+}
+
+.roami-sdk[data-size="compact"] .roami-sdk-files,
+.roami-sdk[data-size="medium"] .roami-sdk-files {
+  position: absolute;
+  inset: 0 auto 0 0;
+  z-index: 25;
+  width: min(280px, 92%);
+  border-right: 1px solid var(--border);
+}
+
+.roami-sdk[data-size="compact"] .roami-sdk-drawer,
+.roami-sdk[data-size="medium"] .roami-sdk-drawer {
+  position: absolute;
+  inset: 0 0 0 auto;
+  z-index: 25;
+  width: min(320px, 95%);
+  border-left: 1px solid var(--border);
+}
+
+.roami-sdk[data-size="compact"] .roami-sdk-path { max-width: 96px; }
+.roami-sdk[data-size="compact"] .roami-sdk-hide-compact { display: none; }
+
+.roami-sdk-pane-head {
+  height: 36px;
+  padding: 0 var(--sp-3);
+  border-bottom: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: var(--fs-meta);
+  font-weight: 600;
+  color: var(--text-dim);
+  flex-shrink: 0;
+}
+
+.roami-sdk-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--sp-2);
+}
+
+.roami-sdk-stage {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.roami-sdk-error {
+  padding: 8px 12px;
+  background: var(--danger-soft);
+  border-bottom: 1px solid var(--danger-border);
+  color: var(--danger);
+  font-size: var(--fs-meta);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.roami-sdk-messages {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--sp-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
+.roami-sdk-msg {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: 820px;
+}
+.roami-sdk-msg.user { align-self: flex-end; max-width: 85%; }
+.roami-sdk-msg-meta { font-size: var(--fs-micro); color: var(--text-dim); display: flex; align-items: center; gap: 6px; }
+.roami-sdk-msg-bubble {
+  padding: 10px 12px;
+  border-radius: var(--r-card);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-container);
+  font-size: var(--fs-sm);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.roami-sdk-msg.user .roami-sdk-msg-bubble { background: var(--accent-soft); border-color: var(--accent-border); }
+.roami-sdk-msg.system .roami-sdk-msg-bubble { background: var(--bg-base); border-style: dashed; color: var(--text-dim); font-size: var(--fs-meta); }
+
+.roami-sdk-terminal {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-term);
+  color: #e6edf3;
+  font: 12.5px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.roami-sdk-term-log {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--sp-3);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.roami-sdk-composer {
+  border-top: 1px solid var(--border-subtle);
+  padding: 10px var(--sp-3);
+  flex-shrink: 0;
+}
+
+.roami-sdk-composer-box {
+  border: 1px solid var(--border);
+  border-radius: var(--r-card);
+  background: var(--bg-container);
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.roami-sdk-composer-box textarea {
+  width: 100%;
+  resize: none;
+  border: 0;
+  background: transparent;
+  color: var(--text-bright);
+  font: var(--fs-sm)/1.5 inherit;
+  min-height: 44px;
+  max-height: 120px;
+  outline: none;
+}
+
+.roami-sdk-composer-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.roami-sdk-chips { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.roami-sdk-chip {
+  padding: 2px 7px;
+  border-radius: var(--r-xs);
+  border: 1px solid var(--border-subtle);
+  font-size: var(--fs-micro);
+  color: var(--text-dim);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.roami-sdk-popover {
+  position: absolute;
+  top: 46px;
+  left: 10px;
+  z-index: 40;
+  width: min(380px, calc(100% - 20px));
+  border: 1px solid var(--border);
+  border-radius: var(--r-card);
+  background: var(--bg-elevated);
+  padding: 10px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+}
+
+.roami-sdk-popover.right { left: auto; right: 10px; }
+
+.roami-sdk-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 8px;
+  font-size: var(--fs-meta);
+  color: var(--text-dim);
+}
+
+.roami-sdk-field input,
+.roami-sdk-field textarea,
+.roami-sdk-field select {
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: var(--r-xs);
+  border: 1px solid var(--border);
+  background: var(--bg-base);
+  color: var(--text-bright);
+  font: var(--fs-meta)/1.4 inherit;
+}
+
+.roami-sdk-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: var(--r-xs);
+  font-size: var(--fs-meta);
+}
+
+:where(.roami-sdk[data-pointer="fine"]) .roami-sdk-row:hover { background: var(--sel-bg); }
+.roami-sdk-row.selected { background: var(--accent-soft); }
+
+.roami-sdk-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--r-pill);
+  font-size: var(--fs-micro);
+  border: 1px solid var(--border);
+  color: var(--text-dim);
+}
+.roami-sdk-badge.ok { color: var(--ok); background: var(--ok-soft); border-color: var(--ok-border); }
+.roami-sdk-badge.warn { color: var(--warn); background: var(--warn-soft); border-color: var(--warn-border); }
+.roami-sdk-badge.accent { color: var(--accent); background: var(--accent-soft); border-color: var(--accent-border); }
+
+.roami-sdk-card {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-sm);
+  background: var(--bg-container);
+  padding: 8px 10px;
+  margin-bottom: 8px;
+}
+
+.roami-sdk-tabs {
+  display: flex;
+  border-bottom: 1px solid var(--border-subtle);
+  padding: 0 8px;
+  gap: 4px;
+}
+
+.roami-sdk-tabs button {
+  padding: 8px 10px;
+  font-size: var(--fs-meta);
+  color: var(--text-dim);
+  border-bottom: 2px solid transparent;
+}
+.roami-sdk-tabs button.active { color: var(--text-bright); font-weight: 600; border-bottom-color: var(--accent); }
+
+.roami-sdk-pre {
+  margin: 0;
+  padding: 8px;
+  border-radius: var(--r-xs);
+  background: var(--bg-container);
+  border: 1px solid var(--border-subtle);
+  font: 11.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.roami-sdk-modal-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 50;
+  background: rgba(0, 0, 0, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.roami-sdk-modal {
+  width: min(400px, 100%);
+  border: 1px solid var(--border);
+  border-radius: var(--r-card);
+  background: var(--bg-elevated);
+  padding: 16px;
+}

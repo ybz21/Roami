@@ -1,0 +1,140 @@
+package sdk
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestValidatePathWithinRootsRejectsTraversalAndSymlinkEscape(t *testing.T) {
+	tmp := t.TempDir()
+	allowed := filepath.Join(tmp, "allowed")
+	outside := filepath.Join(tmp, "outside")
+	if err := os.MkdirAll(allowed, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(outside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	insideDir := filepath.Join(allowed, "proj-a")
+	if err := os.MkdirAll(insideDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ValidatePathWithinRoots(insideDir, []string{allowed}); err != nil {
+		t.Fatalf("expected valid inside path, got %v", err)
+	}
+	if _, err := ValidatePathWithinRoots(filepath.Join(allowed, "..", "outside"), []string{allowed}); err == nil {
+		t.Fatal("expected traversal path to be rejected")
+	}
+
+	link := filepath.Join(allowed, "escape-link")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ValidatePathWithinRoots(link, []string{allowed}); err == nil {
+		t.Fatal("expected symlink escaping allowed root to be rejected")
+	}
+}
+
+func TestValidateMCPBlocksBrowserStdioAndUnlistedHosts(t *testing.T) {
+	policy := Policy{
+		AllowedMCPHosts:       []string{"mcp.corp.internal", "*.trusted.dev"},
+		AllowedStdioTemplates: []string{"approved-sqlite"},
+	}
+
+	if err := ValidateMCP(MCPServerInput{Name: "jira", Transport: "streamable_http", URL: "https://mcp.corp.internal/jira"}, policy); err != nil {
+		t.Fatalf("expected allowed https mcp, got %v", err)
+	}
+	if err := ValidateMCP(MCPServerInput{Name: "sub", Transport: "sse", URL: "https://api.trusted.dev/sse"}, policy); err != nil {
+		t.Fatalf("expected wildcard host allowed, got %v", err)
+	}
+	if err := ValidateMCP(MCPServerInput{Name: "evil", Transport: "streamable_http", URL: "https://evil.example.com/mcp"}, policy); err == nil {
+		t.Fatal("expected unlisted host to fail")
+	}
+	if err := ValidateMCP(MCPServerInput{Name: "shell", Transport: "stdio", TemplateID: "unapproved"}, policy); err == nil {
+		t.Fatal("expected unapproved stdio template to fail")
+	}
+	if err := ValidateMCP(MCPServerInput{Name: "sql", Transport: "stdio", TemplateID: "approved-sqlite"}, policy); err != nil {
+		t.Fatalf("expected approved stdio template to pass, got %v", err)
+	}
+}
+
+func TestMaterializeOverlayPerAgentIsolation(t *testing.T) {
+	dataDir := t.TempDir()
+	folderDir := filepath.Join(dataDir, "ref-docs")
+	_ = os.MkdirAll(folderDir, 0o755)
+
+	skills := []SkillInput{{
+		Source:  "inline",
+		Name:    "corp-review",
+		SkillMD: "---\nname: corp-review\n---\nAlways run unit tests.\n",
+	}}
+	mcps := []MCPServerInput{{
+		Name:             "jira",
+		Transport:        "streamable_http",
+		URL:              "https://mcp.corp.internal/jira",
+		HeaderSecretRefs: map[string]string{"Authorization": "jira_secret"},
+	}}
+	folders := []FolderMount{{Alias: "docs", Type: "path", RealDir: folderDir, Access: "ro"}}
+	secrets := map[string]string{"jira_secret": "Bearer super-secret-value"}
+
+	claudeOverlay, err := Materialize(dataDir, OverlaySpec{
+		SessionID: "sess-claude-1",
+		Agent:     "claude",
+		Workdir:   dataDir,
+		Folders:   folders,
+		Skills:    skills,
+		MCPs:      mcps,
+	}, secrets)
+	if err != nil {
+		t.Fatalf("claude materialize failed: %v", err)
+	}
+	if !strings.Contains(claudeOverlay.EnvPreview["CLAUDE_CONFIG_DIR"], "sess-claude-1") {
+		t.Fatalf("unexpected CLAUDE_CONFIG_DIR: %v", claudeOverlay.EnvPreview)
+	}
+	if strings.Contains(claudeOverlay.LaunchPreview, "super-secret-value") {
+		t.Fatal("secret leaked into launch preview")
+	}
+	if _, err := os.Stat(filepath.Join(claudeOverlay.OverlayDir, "claude-config", "skills", "corp-review", "SKILL.md")); err != nil {
+		t.Fatalf("expected claude inline skill file: %v", err)
+	}
+
+	codexOverlay, err := Materialize(dataDir, OverlaySpec{
+		SessionID: "sess-codex-1",
+		Agent:     "codex",
+		Workdir:   dataDir,
+		Folders:   folders,
+		Skills:    skills,
+		MCPs:      mcps,
+	}, secrets)
+	if err != nil {
+		t.Fatalf("codex materialize failed: %v", err)
+	}
+	if !strings.Contains(codexOverlay.EnvPreview["CODEX_HOME"], "sess-codex-1") {
+		t.Fatalf("unexpected CODEX_HOME: %v", codexOverlay.EnvPreview)
+	}
+	cfgBytes, err := os.ReadFile(filepath.Join(codexOverlay.OverlayDir, "codex-home", "config.toml"))
+	if err != nil || !strings.Contains(string(cfgBytes), "[mcp_servers.jira]") {
+		t.Fatalf("expected codex config.toml with mcp server, got err=%v content=%s", err, string(cfgBytes))
+	}
+
+	roamiOverlay, err := Materialize(dataDir, OverlaySpec{
+		SessionID: "sess-roami-1",
+		Agent:     "roami",
+		Workdir:   dataDir,
+		Skills:    skills,
+		MCPs:      mcps,
+	}, secrets)
+	if err != nil || !roamiOverlay.HotReloadable {
+		t.Fatalf("expected roami overlay hotReloadable=true, err=%v", err)
+	}
+
+	if err := Cleanup(dataDir, "sess-claude-1"); err != nil {
+		t.Fatalf("cleanup failed: %v", err)
+	}
+	if _, err := os.Stat(claudeOverlay.OverlayDir); !os.IsNotExist(err) {
+		t.Fatal("expected overlay dir removed after cleanup")
+	}
+}

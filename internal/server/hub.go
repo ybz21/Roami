@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	sdkapi "github.com/ybz21/Roami/internal/api/sdk"
 	"github.com/ybz21/Roami/internal/cluster/hub"
 	"github.com/ybz21/Roami/internal/server/auth"
 )
@@ -20,8 +21,11 @@ func NewHub(cfg Config) *gin.Engine {
 	r := gin.New()
 	r.UseRawPath = true
 	r.Use(gin.Recovery())
+	r.Use(sdkCORSMiddleware(cfg.SDK))
 
 	a := auth.New(cfg.Password, cfg.TOTPSecret, cfg.TOTPState, cfg.LockAfter, cfg.LockSecs, cfg.SavePassword)
+	a.SetSDKAPIKey(cfg.SDK.APIKey)
+	sdkHandler := sdkapi.NewHandler(a, cfg.SDK, cfg.DataDir, cfg.Version, nil, nil)
 	brk := hub.New(filepath.Join(cfg.DataDir, "cluster"))
 	brk.SetPublicURL(cfg.Cluster.PublicURL)
 	brk.SetEnrollTTL(time.Duration(cfg.Cluster.EnrollTTLMin) * time.Minute)
@@ -32,6 +36,9 @@ func NewHub(cfg Config) *gin.Engine {
 
 	// 公开端点（与单机一致：登录 / 首次设置 / 版本 / 证书 / 导航页）
 	mountPublic(r, a, cfg)
+	r.GET("/api/sdk/health", sdkHandler.Health)
+	r.POST("/api/sdk/tokens", sdkHandler.IssueToken)
+	r.GET("/embed/agent", sdkEmbedPage(cfg.SDK))
 
 	// 节点出站隧道接入（token 鉴权，非用户会话）。
 	r.GET("/cluster/tunnel", brk.HandleTunnel)

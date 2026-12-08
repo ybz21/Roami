@@ -71,3 +71,19 @@ storage:
   # 当前段和最近一段分别受此大小限制，满额后轮转。
   # 已超限的旧日志保留到过期，重新打开写入时按新上限轮转。
   terminal_log_max_file_mib: 10
+
+# 第三方前端 UI SDK 远程接入配置（供远程客户端连接本机 Roami 服务）。
+# 环境变量覆盖：ROAMI_SDK_ENABLED / ROAMI_SDK_API_KEY / ROAMI_SDK_ALLOWED_ORIGINS /
+# ROAMI_SDK_ALLOWED_ROOTS / ROAMI_SDK_ALLOWED_MCP_HOSTS / ROAMI_SDK_FRAME_ANCESTORS
+# sdk:
+#   enabled: true
+#   api_key: ""                                # 第三方服务端 BFF 换取短期 EmbedToken 用的 Master Key
+#   allowed_origins:                           # 允许跨域访问与 WebSocket 建连的第三方前端来源
+#     - https://app.example.com
+#   frame_ancestors:                           # 允许 /embed/agent 被 Iframe 嵌入的宿主来源
+#     - https://app.example.com
+#   allowed_roots:                             # 允许 SDK 访问的宿主机工作目录白名单
+#     - /srv/workspaces
+#   allowed_mcp_hosts:                         # 允许前端动态接入的远程 MCP 域名白名单
+#     - mcp.example.com
+#   max_upload_bytes: 104857600                # 单工作区文件夹上传上限（默认 100 MiB）

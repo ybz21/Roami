@@ -14,6 +14,21 @@
 4. **三种工作目录与文件夹接入模式**：同时支持宿主机白名单路径绑定、浏览器/内存文件树上传物化、Git Worktree 隔离工作区，以及多上下文文件夹（RO/RW）挂载与 `@path` 引用。
 5. **分层发布与体积控制**：拆分 L0 Client / L1 Headless Hooks / L2 UI 组件 / Web Component / Iframe Bridge，将基础聊天核心包控制在 `< 180 KB gzip`，重型终端与文件预览按需懒加载。
 
+## 实现落地进度
+
+已完成核心后端远程接入控制面与可独立发布的 `@roami/agent-sdk` 前端 SDK 包（支持配置远程 Roami 地址 `serverUrl` + 可选 Hub `nodeId` + 运行时重连/切服）：
+
+- **后端远程接入与安全围栏**：
+  - `internal/server/config/config.go` + `config.yaml.template`：新增 `sdk:` 配置段与 `ROAMI_SDK_*` 环境变量（`api_key`、`allowed_origins`、`frame_ancestors`、`allowed_roots`、`allowed_mcp_hosts`、`max_upload_bytes`）。
+  - `internal/server/auth/sdk_token.go` + `auth.go`：支持 BFF 签发短期 `Scoped EmbedToken`（Bearer）、30 秒一次性 WebSocket Ticket 与策略 Claims 上下文透传。
+  - `internal/server/sdk_cors.go` + `server.go` + `hub.go` + `internal/terminal/pty/pty.go`：单机与 Hub 均支持远程来源 CORS 预检、远程 WebSocket Origin 白名单与 `/embed/agent` `frame-ancestors`。
+  - `internal/sdk/{policy,overlay,workspace}.go` + `internal/api/sdk/handler.go`：实现目录与符号链接围栏、禁止前端任意 `stdio` MCP、六类 Agent 隔离 `Session Runtime Overlay`、三模式工作区（`path`/`upload`/`worktree`）与 `/api/sdk/{health,tokens,ws-ticket,agents,workspaces,sessions}` 完整端点。
+- **前端可发布 UI SDK 包（`frontend/sdk/`，`@roami/agent-sdk`）**：
+  - `@roami/agent-sdk/client`：`RoamiClient` 支持远程 `serverUrl`、多机 Hub `nodeId`、运行时 `setEndpoint()`、`/api/sdk/health` 延迟探测、BFF `mintEmbedToken()`、浏览器文件夹上传与远程 `wss://` 终端建连。
+  - `@roami/agent-sdk/react`：`RoamiProvider`、`useRemoteConnection`、`useAgentSession` Headless Hooks。
+  - `@roami/agent-sdk/ui`：`<RoamiAgentStudio />` 与 `<RoamiAgentChat />`，内建远程 Roami 地址配置与探活弹层、智能体切换与交接确认、工作目录与挂载文件夹面板、Skill/MCP 覆盖层抽屉与对话/终端双模视图（作用域 `.roami-sdk` CSS 零全局污染，核心包 ~16 KB gzip）。
+  - `@roami/agent-sdk/element` & `@roami/agent-sdk/embed`：Shadow DOM Web Component（`<roami-agent-studio>`）与 Hosted Iframe Bridge（`createRoamiIframe`）。
+
 ## 文档导航
 
 - [设计总览（index.html）](index.html) — 可行性评估、整体架构图、三层 SDK 形态对比、现有资产复用盘点与分阶段 Roadmap
