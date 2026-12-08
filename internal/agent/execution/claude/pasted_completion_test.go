@@ -125,6 +125,32 @@ func TestWrappedClaudeCompletionRequiresUnblockedStopAndAllToolResults(t *testin
 	}
 }
 
+func TestClaudeSingleTurnEvidenceAcceptsRouteTelemetryDuringTheTurn(t *testing.T) {
+	binding, path, _, prompt := fixture.ReportFixture(t)
+	since := time.Now().Add(-time.Second).UnixMilli()
+	route := map[string]any{"type": "api-request-route", "sessionId": binding.ProviderID}
+	for _, test := range []struct {
+		name  string
+		index int
+	}{
+		{"before the assistant", 1},
+		{"after the final answer", 4},
+		{"after the stop", 5},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			rows := fixture.ClaudeDeniedCompletionTrace(binding, prompt, since)
+			rows = append(rows[:test.index:test.index], append([]map[string]any{route}, rows[test.index:]...)...)
+			fixture.WriteReportRecords(t, path, rows)
+			for _, mode := range []claudeTerminalMode{claudeStopHook, claudeToolCompletion} {
+				result, _, _ := claudeTerminalEvidence(binding, "prompt", execrecord.Hash(prompt), since, "", mode)
+				if (result != nil) != (test.index == 1) {
+					t.Fatalf("mode %v accepted route at row %d: %+v", mode, test.index, result)
+				}
+			}
+		})
+	}
+}
+
 func TestClaudeGatewayRefusalAfterToolsPreservesKnownPartialOutcome(t *testing.T) {
 	for _, scenario := range []string{"settled tools", "pending tool", "foreign provider", "new request", "untyped refusal", "settled HTTP 400", "HTTP 400 without tool marker", "HTTP 400 reported new tools", "HTTP 400 untyped", "HTTP 400 pending tool"} {
 		t.Run(scenario, func(t *testing.T) {

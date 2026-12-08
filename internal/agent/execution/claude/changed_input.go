@@ -1,0 +1,228 @@
+package claude
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/ybz21/Roami/internal/agent/execution/record"
+	"github.com/ybz21/Roami/internal/fsguard"
+)
+
+func claudeChangedInputEvidence(state record.Lifecycle, since int64) (*record.Result, string) {
+	path, info := ownedClaudeTranscriptPath(state.Binding)
+	if info == nil || state.TurnID == "" || state.PromptHash == "" || since <= 0 {
+		return nil, ""
+	}
+	file, err := fsguard.OpenReadNoFollow(path)
+	if err != nil {
+		return nil, ""
+	}
+	defer file.Close()
+	opened, err := file.Stat()
+	if err != nil || !sameClaudeInputFile(info, opened) {
+		return nil, ""
+	}
+	digest := sha256.New()
+	input := io.TeeReader(io.NewSectionReader(file, 0, info.Size()), digest)
+	finished := readClaudeChangedInputStop(input, state, since)
+	if finished == 0 || !stableClaudeTranscript(path, file, info) {
+		return nil, ""
+	}
+	return &record.Result{FinishedMS: finished}, hex.EncodeToString(digest.Sum(nil))
+}
+
+type claudeChangedInputStop struct {
+	final, hook string
+	answeredAt  time.Time
+	finishedMS  int64
+}
+
+func (s claudeChangedInputStop) duration(r claudeCompletionRecord, provider string, latest time.Time) int64 {
+	stamp, err := time.Parse(time.RFC3339Nano, r.Timestamp)
+	if s.final == "" || (r.Parent != s.final && (s.hook == "" || r.Parent != s.hook)) ||
+		r.SessionID != provider || r.DurationMS == nil || *r.DurationMS < 0 ||
+		err != nil || stamp.Before(s.answeredAt) || stamp.After(latest) {
+		return 0
+	}
+	return stamp.UnixMilli()
+}
+
+func readClaudeChangedInputStop(input io.Reader, state record.Lifecycle, since int64) int64 {
+	binding := state.Binding
+	lines := transcriptLines(input)
+	companions := newClaudeCompanions(binding)
+	branches := map[string]string{}
+	pending, completed := map[string]bool{}, map[string]bool{}
+	var stop claudeChangedInputStop
+	var lastResultMS int64
+	active := ""
+	latest := time.Now().Add(time.Second)
+	for lines.Scan() {
+		line := bytes.TrimSpace(lines.Bytes())
+		if len(line) == 0 {
+			continue
+		}
+		var r claudeCompletionRecord
+		if json.Unmarshal(line, &r) != nil || r.Sidechain {
+			return 0
+		}
+		var blocks []claudeInterruptedBlock
+		if content := bytes.TrimSpace(r.Message.Content); (r.Type == "user" || r.Type == "assistant") &&
+			len(content) > 0 && content[0] == '[' && json.Unmarshal(content, &blocks) != nil {
+			return 0
+		}
+		if r.Type == "assistant" {
+			for _, block := range blocks {
+				if !companions.call(block) {
+					return 0
+				}
+			}
+		}
+		if active == "" {
+			// A tool companion can outlive the prompt that started it.
+			companions.observe(r, blocks)
+			if r.Type == "user" && r.Meta {
+				companions.accept(r, r.PromptID)
+			}
+			if r.Type != "user" || r.Meta || r.Compact || r.VisibleOnly || r.PromptID != state.TurnID {
+				continue
+			}
+			stamp, err := time.Parse(time.RFC3339Nano, r.Timestamp)
+			_, owned := reportDirectory(binding.Directory, r.Cwd)
+			if r.SessionID != binding.ProviderID || !filepath.IsAbs(r.Cwd) || !owned || r.UUID == "" ||
+				err != nil || stamp.UnixMilli() < since || stamp.After(latest) ||
+				ClaudeInputHash(claudeReportText(r.Message.Content), state.PromptHash) != state.PromptHash {
+				return 0
+			}
+			for _, block := range blocks {
+				if block.Type == "tool_result" || block.Type == "tool_use" {
+					return 0
+				}
+			}
+			active = r.UUID
+			branches[r.UUID] = active
+			continue
+		}
+		if r.SessionID != "" && r.SessionID != binding.ProviderID || r.SnakeSessionID != "" && r.SnakeSessionID != binding.ProviderID {
+			return 0
+		}
+		if r.Cwd != "" {
+			if _, owned := reportDirectory(binding.Directory, r.Cwd); !owned || !filepath.IsAbs(r.Cwd) {
+				return 0
+			}
+		}
+
+		branch := branches[r.Parent]
+		if branch == "" {
+			branch = branches[r.LogicalParent]
+		}
+		switch r.Type {
+		case "cost-state", "ai-title", "last-prompt", "mode", "permission-mode", "atis-latch",
+			"tools-used", "file-history-snapshot", "file-history-delta", "queue-operation":
+			continue
+		case "attachment":
+			if r.Attachment.Type == "queued_command" {
+				stop = claudeChangedInputStop{}
+			}
+		case "system":
+			switch r.Subtype {
+			case "compact_boundary":
+				if r.UUID == "" || r.SessionID != binding.ProviderID ||
+					(branch == "" && (r.Parent != "" || r.LogicalParent != "")) {
+					return 0
+				}
+				// Compaction can restart the parent chain while earlier tool obligations persist.
+				clear(branches)
+				active, branch = r.UUID, r.UUID
+				stop = claudeChangedInputStop{}
+			case "stop_hook_summary":
+				if stop.final == "" || r.Parent != stop.final || stop.hook != "" ||
+					r.PreventedContinuation != nil && *r.PreventedContinuation ||
+					r.AddedContext != nil && len(*r.AddedContext) != 0 {
+					stop = claudeChangedInputStop{}
+				} else {
+					stop.hook = r.UUID
+				}
+			case "turn_duration":
+				stop = claudeChangedInputStop{finishedMS: stop.duration(r, binding.ProviderID, latest)}
+			default:
+				return 0
+			}
+		case "user", "assistant":
+			stamp, err := time.Parse(time.RFC3339Nano, r.Timestamp)
+			if branch == "" || r.UUID == "" || r.SessionID != binding.ProviderID ||
+				err != nil || stamp.UnixMilli() < since || stamp.After(latest) {
+				return 0
+			}
+			stop = claudeChangedInputStop{}
+			text := claudeReportText(r.Message.Content)
+			if r.Type == "user" {
+				prompt := text != ""
+				for _, block := range blocks {
+					switch block.Type {
+					case "tool_use":
+						return 0
+					case "tool_result":
+						if !pending[block.ToolUseID] {
+							return 0
+						}
+						delete(pending, block.ToolUseID)
+						completed[block.ToolUseID] = true
+						lastResultMS = max(lastResultMS, stamp.UnixMilli())
+					default:
+						prompt = true
+					}
+				}
+				if prompt && !r.Meta && !r.Compact && !r.VisibleOnly {
+					active, branch = r.UUID, r.UUID
+				}
+				companions.accept(r, r.PromptID)
+			} else {
+				for _, block := range blocks {
+					switch block.Type {
+					case "text", "thinking", "redacted_thinking":
+					case "tool_use":
+						if block.ID == "" || pending[block.ID] || completed[block.ID] {
+							return 0
+						}
+						pending[block.ID] = true
+					default:
+						return 0
+					}
+				}
+				if branch == active && !r.APIError && r.Message.StopReason == "end_turn" &&
+					strings.TrimSpace(text) != "" && len(pending) == 0 {
+					stop = claudeChangedInputStop{final: r.UUID, answeredAt: stamp}
+				}
+			}
+		default:
+			if r.Type != "api-request" && !strings.HasPrefix(r.Type, "api-request-") {
+				return 0
+			}
+			stop = claudeChangedInputStop{}
+			continue
+		}
+		if branch != "" && r.UUID != "" {
+			if branches[r.UUID] != "" {
+				return 0
+			}
+			branches[r.UUID] = branch
+		}
+		companions.observe(r, blocks)
+	}
+	if lines.Err() != nil || stop.finishedMS < lastResultMS || len(pending) != 0 || !companions.settled() {
+		return 0
+	}
+	for tool := range state.Tools {
+		if !completed[tool] {
+			return 0
+		}
+	}
+	return stop.finishedMS
+}

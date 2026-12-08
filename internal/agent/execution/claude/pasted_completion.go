@@ -52,7 +52,6 @@ type claudeTerminalMode int
 const (
 	claudeStopHook claudeTerminalMode = iota
 	claudeToolCompletion
-	claudeChangedInput
 )
 
 func claudeCompletedEvidence(binding execrecord.SessionBinding, turn, promptHash string, since int64) (*execrecord.Result, string, map[string]int64) {
@@ -89,9 +88,6 @@ func readClaudeTerminalOutcome(binding execrecord.SessionBinding, turn, promptHa
 	// Bound each record so long-lived sessions can retain their original proof.
 	scanner := bufio.NewScanner(input)
 	scanner.Buffer(make([]byte, 64<<10), 64<<20)
-	if mode == claudeChangedInput {
-		scanner = transcriptLines(input)
-	}
 	matched, terminal, compact := false, false, false
 	companions := newClaudeCompanions(binding)
 	reachable := map[string]bool{}
@@ -101,8 +97,6 @@ func readClaudeTerminalOutcome(binding execrecord.SessionBinding, turn, promptHa
 	var denialAt int64
 	finished := int64(0)
 	finalText, failureCode, refusal, unseenResponse := "", "", "", ""
-	var finalAt time.Time
-	var finalUUID, stopHookUUID string
 	for scanner.Scan() {
 		line := bytes.TrimSpace(scanner.Bytes())
 		if len(line) == 0 {
@@ -158,10 +152,16 @@ func readClaudeTerminalOutcome(binding execrecord.SessionBinding, turn, promptHa
 			case "cost-state", "ai-title", "last-prompt", "mode", "permission-mode", "atis-latch", "tools-used", "file-history-snapshot", "file-history-delta":
 				continue
 			}
-			if mode != claudeChangedInput && record.Type == "system" && record.Subtype == "turn_duration" {
+			if record.Type == "system" && record.Subtype == "turn_duration" {
 				continue
 			}
 			return nil, nil
+		}
+		if record.Type == "api-request-route" {
+			if finalText != "" {
+				return nil, nil
+			}
+			continue
 		}
 		linked := reachable[record.Parent] || reachable[record.LogicalParent]
 		if record.UUID != "" && linked {
@@ -173,29 +173,6 @@ func readClaudeTerminalOutcome(binding execrecord.SessionBinding, turn, promptHa
 		if !normal {
 			switch record.Type {
 			case "system":
-				// Claude can record turn_duration after a command hook fails.
-				if mode == claudeChangedInput && (record.Subtype == "turn_duration" || record.Subtype == "stop_hook_summary") {
-					linkedFinal := record.Parent == finalUUID || record.LogicalParent == finalUUID
-					linkedStop := stopHookUUID != "" && (record.Parent == stopHookUUID || record.LogicalParent == stopHookUUID)
-					if finalText == "" || compact || len(pending) != 0 || !companions.settled() || (!linkedFinal && !linkedStop) ||
-						record.PromptID != "" && record.PromptID != turn {
-						return nil, nil
-					}
-					if record.Subtype == "stop_hook_summary" {
-						if record.PreventedContinuation != nil && *record.PreventedContinuation || record.AddedContext != nil && len(*record.AddedContext) != 0 {
-							return nil, nil
-						}
-						stopHookUUID = record.UUID
-						continue
-					}
-					stamp, err := time.Parse(time.RFC3339Nano, record.Timestamp)
-					if err != nil || stamp.Before(finalAt) || stamp.After(time.Now().Add(time.Second)) ||
-						record.SessionID != binding.ProviderID || !filepath.IsAbs(record.Cwd) || record.DurationMS == nil || *record.DurationMS < 0 {
-						return nil, nil
-					}
-					terminal, finished = true, stamp.UnixMilli()
-					continue
-				}
 				if record.Subtype == "stop_hook_summary" {
 					if !linked || finalText == "" || len(pending) != 0 || !companions.settled() || record.SnakeSessionID != binding.ProviderID || record.PreventedContinuation == nil || *record.PreventedContinuation || record.HookErrors == nil || len(*record.HookErrors) != 0 || record.FailedHooks == nil || len(*record.FailedHooks) != 0 || record.AddedContext == nil || len(*record.AddedContext) != 0 {
 						return nil, nil
@@ -212,11 +189,7 @@ func readClaudeTerminalOutcome(binding execrecord.SessionBinding, turn, promptHa
 					}
 					compact = true
 				}
-			case "api-request-blob", "api-request", "api-request-shape":
-				if mode == claudeChangedInput && finalText != "" {
-					return nil, nil
-				}
-			case "attachment", "last-prompt", "mode", "permission-mode", "atis-latch", "tools-used", "file-history-snapshot", "file-history-delta", "cost-state", "ai-title":
+			case "attachment", "last-prompt", "mode", "permission-mode", "atis-latch", "tools-used", "api-request-blob", "api-request", "api-request-shape", "file-history-snapshot", "file-history-delta", "cost-state", "ai-title":
 			default:
 				return nil, nil
 			}
@@ -230,9 +203,6 @@ func readClaudeTerminalOutcome(binding execrecord.SessionBinding, turn, promptHa
 			return nil, nil
 		}
 		if record.Type == "assistant" {
-			if mode == claudeChangedInput && record.APIError {
-				return nil, nil
-			}
 			if mode == claudeToolCompletion && record.APIError {
 				if finalText != "" || compact || len(pending) != 0 || len(completed) == 0 || !companions.settled() || stamp.UnixMilli() < since || stamp.After(time.Now().Add(time.Second)) {
 					return nil, nil
@@ -268,10 +238,6 @@ func readClaudeTerminalOutcome(binding execrecord.SessionBinding, turn, promptHa
 			}
 			if record.Message.StopReason == "end_turn" && len(pending) == 0 {
 				finalText = text
-				finalAt, finalUUID = stamp, record.UUID
-				if mode == claudeChangedInput && stamp.UnixMilli() < since {
-					return nil, nil
-				}
 				if thinkingOnly {
 					unseenResponse = record.UUID
 				}
@@ -316,7 +282,7 @@ func readClaudeTerminalOutcome(binding execrecord.SessionBinding, turn, promptHa
 		permissionDenial = ""
 		for _, block := range blocks {
 			toolParent := pending[block.ToolUseID]
-			if block.Type != "tool_result" || toolParent == "" || stamp.UnixMilli() > time.Now().Add(time.Second).UnixMilli() || mode == claudeChangedInput && stamp.UnixMilli() < since {
+			if block.Type != "tool_result" || toolParent == "" || stamp.UnixMilli() > time.Now().Add(time.Second).UnixMilli() {
 				return nil, nil
 			}
 			if mode == claudeToolCompletion && len(blocks) == 1 && block.IsError && !record.Meta &&

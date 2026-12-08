@@ -16,13 +16,17 @@ import (
 // Changed input is reconciled explicitly as failure, never as the old task's success.
 func (s Session) reconcileClaudeChangedInput(ctx context.Context, key, dir, statePath string, spec record.Spec, receipt record.Receipt, binding record.SessionBinding, state *record.Lifecycle, previous record.Result, hasResult bool) (record.Status, error) {
 	empty := record.Status{}
-	if state.Executor != "claude" || state.Structured || state.State != "unknown" || (state.UnknownReason != "SESSION_PROMPT_MISMATCH" && state.UnknownReason != "") || state.ProviderConflict != nil || state.LaunchKey != key || state.Binding.ProviderID != receipt.Binding.ProviderID || state.Binding.ResourceID() != binding.ResourceID() || state.Binding.PID != binding.PID || state.Binding.Directory != binding.Directory || state.PromptHash != record.Hash(record.SessionPrompt(dir, spec)) {
+	if receipt.Binding == nil || state.Executor != "claude" || state.Structured || state.State != "unknown" || (state.UnknownReason != "SESSION_PROMPT_MISMATCH" && state.UnknownReason != "") || state.ProviderConflict != nil || state.LaunchKey != key || state.Binding.ProviderID != receipt.Binding.ProviderID || state.Binding.ResourceID() != binding.ResourceID() || state.Binding.PID != binding.PID || state.Binding.Directory != binding.Directory || state.PromptHash != record.Hash(record.SessionPrompt(dir, spec)) {
 		return empty, fmt.Errorf("SESSION_RECONCILIATION_SCOPE_REQUIRED")
 	}
 	observe := func() (*record.Result, string) {
+		if len(state.Tools) != 0 {
+			return nil, ""
+		}
 		return claudeRejectedWindow(state.Binding, state.TurnID, state.PromptHash, true)
 	}
-	if len(state.Tools) != 0 {
+	result, digest := observe()
+	if result == nil && (state.UnknownReason == "SESSION_PROMPT_MISMATCH" || len(state.Tools) != 0) {
 		if state.UnknownReason != "SESSION_PROMPT_MISMATCH" || state.EndedIdle || !reflect.DeepEqual(state.Binding, *receipt.Binding) {
 			return empty, fmt.Errorf("SESSION_RECONCILIATION_SCOPE_REQUIRED")
 		}
@@ -31,16 +35,10 @@ func (s Session) reconcileClaudeChangedInput(ctx context.Context, key, dir, stat
 			return empty, err
 		}
 		observe = func() (*record.Result, string) {
-			result, digest, completed := claudeTerminalEvidence(state.Binding, state.TurnID, state.PromptHash, since, "", claudeChangedInput)
-			for tool := range state.Tools {
-				if completed[tool] == 0 {
-					return nil, ""
-				}
-			}
-			return result, digest
+			return claudeChangedInputEvidence(*state, since)
 		}
+		result, digest = observe()
 	}
-	result, digest := observe()
 	if result == nil || !process.Stopped(state.Binding) {
 		return empty, fmt.Errorf("SESSION_RECONCILIATION_STOP_UNCONFIRMED")
 	}
@@ -93,12 +91,10 @@ func (s Session) Reconcile(ctx context.Context, key, dir, path string, spec reco
 		return s.reconcileClaudeMissedSubmit(ctx, key, dir, path, spec, receipt, state)
 	}
 	if state.UnknownReason == "SESSION_PROMPT_MISMATCH" && state.LaunchKey == key {
-		if len(state.Tools) > 0 {
-			return s.reconcileClaudeChangedInput(ctx, key, dir, path, spec, receipt, binding, state, previous, hasResult)
-		}
-		if spec.PreparedFrom != "" {
+		if len(state.Tools) == 0 && spec.PreparedFrom != "" && state.PromptHash != record.Hash(record.SessionPrompt(dir, spec)) {
 			return s.reconcileClaudePastedCompletion(ctx, key, dir, path, spec, receipt, state)
 		}
+		return s.reconcileClaudeChangedInput(ctx, key, dir, path, spec, receipt, binding, state, previous, hasResult)
 	}
 	status := record.Status{Receipt: receipt}
 	if recovered, ok, problem := s.ReconcileClaudeCompletion(key, status, state, path, true); ok || problem != nil {
