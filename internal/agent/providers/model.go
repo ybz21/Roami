@@ -30,6 +30,9 @@ type Profile struct {
 	ReasoningEffort string        `json:"reasoningEffort,omitempty"`
 	APIKey          string        `json:"apiKey,omitempty"`
 	Models          []ModelOption `json:"models,omitempty"`
+
+	// Nil identifies gateway profiles saved before window metadata was checked.
+	ClaudeAutoCompactWindow *int `json:"claudeAutoCompactWindow,omitempty"`
 }
 
 type ProfileInput struct {
@@ -43,6 +46,8 @@ type ProfileInput struct {
 	ReasoningEffort string        `json:"reasoningEffort"`
 	APIKey          *string       `json:"apiKey"`
 	Models          []ModelOption `json:"models,omitempty"`
+
+	ClaudeAutoCompactWindow *int `json:"-"`
 }
 
 type ProfileSummary struct {
@@ -93,6 +98,8 @@ type kindState struct {
 	ProfileDigest string    `json:"profileDigest,omitempty"`
 	NativeDigest  string    `json:"nativeDigest,omitempty"`
 	Paths         []string  `json:"paths,omitempty"`
+
+	ClaudeManagedWindow *field `json:"claudeManagedWindow,omitempty"`
 }
 
 type catalog struct {
@@ -123,11 +130,15 @@ func validateKind(kind string) error {
 
 func profileFromInput(kind, id string, input ProfileInput, previous *Profile) (Profile, error) {
 	p := Profile{ID: id, Name: strings.TrimSpace(input.Name), BaseURL: strings.TrimSpace(input.BaseURL), Model: strings.TrimSpace(input.Model), ModelName: strings.TrimSpace(input.ModelName),
-		Protocol: input.Protocol, AuthMode: input.AuthMode, KeyEnv: strings.TrimSpace(input.KeyEnv), ReasoningEffort: input.ReasoningEffort, Models: input.Models}
+		Protocol: input.Protocol, AuthMode: input.AuthMode, KeyEnv: strings.TrimSpace(input.KeyEnv), ReasoningEffort: input.ReasoningEffort, Models: input.Models,
+		ClaudeAutoCompactWindow: input.ClaudeAutoCompactWindow}
 	if previous != nil {
 		p.APIKey = previous.APIKey
 		if p.ModelName == "" && p.Model == previous.Model && p.BaseURL == previous.BaseURL {
 			p.ModelName = previous.ModelName
+		}
+		if p.ClaudeAutoCompactWindow == nil && p.Name == previous.Name && p.Model == previous.Model && p.BaseURL == previous.BaseURL {
+			p.ClaudeAutoCompactWindow = previous.ClaudeAutoCompactWindow
 		}
 	}
 	if input.APIKey != nil && *input.APIKey != "" {
