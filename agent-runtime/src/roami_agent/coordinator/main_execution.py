@@ -139,6 +139,9 @@ class MainExecutions:
     async def configure(self, owner, cid, spec):
         project = spec.get("projectId")
         provider_source = spec.get("recoverProviderFromLaunchKey")
+        replace_source = spec.get("replaceStoppedLaunchKey")
+        if replace_source and (provider_source or spec.get("recoverFromLaunchKey")):
+            raise DomainError("PROJECT_MAIN_REPLACEMENT_REQUIRES_STOP", 409)
         if provider_source and spec.get("recoverFromLaunchKey"):
             raise DomainError("PROJECT_MAIN_PROVIDER_RECOVERY_UNCONFIRMED", 409)
 
@@ -175,10 +178,12 @@ class MainExecutions:
         if not directory:
             raise DomainError("SWARM_PREPARATION_UNCONFIRMED", 409)
         validate_prepared_member(spec, proof, directory)
-        original = recovery = provider_turn = None
-        if provider_source or spec.get("recoverFromLaunchKey"):
+        original = recovery = provider_turn = replaced_turn_id = None
+        if replace_source or provider_source or spec.get("recoverFromLaunchKey"):
             original = await self.db.call(lambda db: main_binding(db, owner, cid))
-        if provider_source:
+        if replace_source:
+            replaced_turn_id = await self.stopped_replacement(original, spec, proof)
+        elif provider_source:
             provider_turn = await self.provider_recovery(original, spec, proof)
         elif proof.get("recoveredFrom"):
             raise DomainError("PROJECT_MAIN_PROVIDER_RECOVERY_UNCONFIRMED", 409)
@@ -208,8 +213,34 @@ class MainExecutions:
                 generation = current["generation"] if current else 0
                 if generation != spec["expectedGeneration"]:
                     raise DomainError("PROJECT_MAIN_GENERATION_CHANGED", 409)
-                if current and (not (recovery or provider_source) or original != current):
+                if current and (
+                    not (recovery or provider_source or replace_source) or original != current
+                ):
                     raise DomainError("PROJECT_MAIN_REPLACEMENT_REQUIRES_STOP", 409)
+                if replace_source:
+                    if row(
+                        db,
+                        "SELECT 1 FROM turns WHERE conversation_id=? AND state IN ('queued','running') LIMIT 1",
+                        (cid,),
+                    ):
+                        raise DomainError("MAIN_BUSY", 409)
+                    assert_revival_safe(db, cid, original["session_id"])
+                    if replaced_turn_id is not None:
+                        if not row(
+                            db,
+                            "SELECT 1 FROM turns t WHERE t.id=? AND t.conversation_id=? AND t.branch_id=? "
+                            "AND t.state IN ('completed','failed','interrupted','cancelled') "
+                            "AND NOT EXISTS (SELECT 1 FROM turns newer WHERE newer.conversation_id=t.conversation_id "
+                            "AND (newer.created_ms,newer.rowid)>(t.created_ms,t.rowid))",
+                            (replaced_turn_id, cid, conversation["active_branch_id"]),
+                        ):
+                            raise DomainError("PROJECT_MAIN_REPLACEMENT_REQUIRES_STOP", 409)
+                    elif row(
+                        db,
+                        "SELECT 1 FROM turns WHERE conversation_id=? AND (created_ms>=? OR finished_ms>?)",
+                        (cid, original["created_ms"], original["created_ms"]),
+                    ):
+                        raise DomainError("PROJECT_MAIN_REPLACEMENT_REQUIRES_STOP", 409)
                 resume_route_wait = False
                 if provider_turn:
                     source_turn, retry_generation, result = provider_turn
@@ -275,6 +306,8 @@ class MainExecutions:
                     details["previousContextRejection"] = recovery[1]
                 if provider_source:
                     details["recoveredFrom"] = provider_source
+                if replace_source:
+                    details["replacedFrom"] = replace_source
                 event(
                     db,
                     cid,
@@ -293,6 +326,53 @@ class MainExecutions:
             )
 
         return await self.db.call(write, write=True)
+
+    async def stopped_replacement(self, original, spec, proof):
+        code = "PROJECT_MAIN_REPLACEMENT_REQUIRES_STOP"
+        source_key = spec["replaceStoppedLaunchKey"]
+        if (
+            not original
+            or spec["expectedGeneration"] < 1
+            or original["generation"] != spec["expectedGeneration"]
+            or proof.get("recoveredFrom")
+            or proof["sessionId"] == original["session_id"]
+            or proof["sessionBinding"]["providerConversationId"] == original["provider_id"]
+        ):
+            raise DomainError(code, 409)
+        native = NativeMain(native_binding(original), {}, self.executor.command)
+
+        async def settled_status(key):
+            try:
+                status = await self.executor.command("status", "--key", key)
+                if not isinstance(status, dict) or not isinstance(
+                    status.get("sessionBinding"), dict
+                ):
+                    raise DomainError(code, 409)
+                native.verify(status)
+            except (DomainError, OSError, TimeoutError) as exc:
+                raise DomainError(code, 409) from exc
+            result = status.get("result")
+            if (
+                not isinstance(result, dict)
+                or result.get("state") not in ("succeeded", "failed", "cancelled")
+                or result.get("state") != status.get("state")
+                or result.get("inputStopped") is not True
+                or result.get("outcomeKnown") is not True
+            ):
+                raise DomainError(code, 409)
+            return status
+
+        origin = await settled_status(original["launch_key"])
+        latest_key = origin.get("closedCompletedKey") or original["launch_key"]
+        if origin.get("sessionClosed") is not True or source_key != latest_key:
+            raise DomainError(code, 409)
+        if latest_key == original["launch_key"]:
+            return None
+        launch = MAIN_LAUNCH_KEY.fullmatch(latest_key)
+        if not launch:
+            raise DomainError(code, 409)
+        await settled_status(latest_key)
+        return launch[1]
 
     async def provider_recovery(self, original, spec, proof):
         source_key = spec["recoverProviderFromLaunchKey"]

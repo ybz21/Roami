@@ -113,6 +113,11 @@ func (s Service) PreparedSession(key string) (PreparedSession, error) {
 	if journal.Read(path, &state) != nil {
 		return PreparedSession{}, fmt.Errorf("SESSION_LIFECYCLE_UNAVAILABLE")
 	}
+	if binding.PID != state.Binding.PID || binding.Directory != state.Binding.Directory ||
+		binding.HostProof == "" || binding.HostProof != state.Binding.HostProof ||
+		binding.DirectoryProof == "" || binding.DirectoryProof != state.Binding.DirectoryProof {
+		return PreparedSession{}, fmt.Errorf("SESSION_BINDING_UNAVAILABLE")
+	}
 	if state.ModelSelection != nil {
 		return PreparedSession{}, fmt.Errorf("SESSION_MODEL_SELECTION_PENDING")
 	}
@@ -142,7 +147,8 @@ func (s Service) PreparedSession(key string) (PreparedSession, error) {
 		return PreparedSession{}, fmt.Errorf("SESSION_NOT_IDLE")
 	}
 	again, err := s.paneBinding(receipt.Session, false)
-	if err != nil || again.ResourceID() != binding.ResourceID() || again.PID != binding.PID || again.Directory != binding.Directory {
+	if err != nil || again.ResourceID() != binding.ResourceID() || again.PID != binding.PID || again.Directory != binding.Directory ||
+		again.HostProof != binding.HostProof || again.DirectoryProof != binding.DirectoryProof {
 		return PreparedSession{}, fmt.Errorf("SESSION_BINDING_UNAVAILABLE")
 	}
 	return selected, nil

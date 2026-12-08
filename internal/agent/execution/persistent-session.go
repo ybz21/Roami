@@ -2,6 +2,7 @@ package agentexecution
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -190,21 +191,14 @@ func (s Service) CloseSession(ctx context.Context, key string) (Status, error) {
 	if err = journal.Read(filepath.Join(dir, "receipt.json"), &receipt); err != nil {
 		return Status{}, err
 	}
-	var closed Status
-	if journal.Read(filepath.Join(dir, "closed.json"), &closed) == nil {
-		return closed, nil
+	closedPath := filepath.Join(dir, "closed.json")
+	if closed, err := readSessionClosure(closedPath); !errors.Is(err, os.ErrNotExist) {
+		return closed, err
 	}
 	if receipt.Binding == nil {
 		return Status{}, fmt.Errorf("SESSION_LIFECYCLE_UNAVAILABLE")
 	}
-	binding, err := s.paneBinding(receipt.Session, false)
-	if err != nil {
-		return Status{}, fmt.Errorf("SESSION_TARGET_NOT_FOUND")
-	}
-	if binding.ResourceID() != receipt.Binding.ResourceID() || binding.Directory != receipt.Binding.Directory {
-		return Status{}, fmt.Errorf("SESSION_BINDING_CONFLICT")
-	}
-	path, err := s.lifecycleFile(binding)
+	path, err := s.lifecycleFile(*receipt.Binding)
 	if err != nil {
 		return Status{}, err
 	}
@@ -213,36 +207,81 @@ func (s Service) CloseSession(ctx context.Context, key string) (Status, error) {
 		return Status{}, err
 	}
 	defer unlock()
+	if closed, err := readSessionClosure(closedPath); !errors.Is(err, os.ErrNotExist) {
+		return closed, err
+	}
 	var state record.Lifecycle
-	if journal.Read(path, &state) != nil || state.Binding.ProviderID != receipt.Binding.ProviderID {
+	if journal.Read(path, &state) != nil || state.Binding.ResourceID() != receipt.Binding.ResourceID() ||
+		state.Binding.PID != receipt.Binding.PID || state.Binding.Directory != receipt.Binding.Directory ||
+		state.Binding.ProviderID != receipt.Binding.ProviderID || state.Binding.HostProof != receipt.Binding.HostProof {
 		return Status{}, fmt.Errorf("SESSION_BINDING_CONFLICT")
 	}
-	if state.State != "idle" || state.LaunchKey != "" || len(state.Tools) != 0 {
+	binding, err := s.observePaneBinding(receipt.Session, false, state.Binding.Directory)
+	missing := err != nil
+	if missing {
+		if err.Error() != "SESSION_TARGET_NOT_FOUND" {
+			if resolveErr := s.resolveExecutionSession(receipt.Session); resolveErr == nil || resolveErr.Error() != "SESSION_TARGET_NOT_FOUND" {
+				return Status{}, err
+			}
+		}
+	} else if binding.ResourceID() != state.Binding.ResourceID() || binding.PID != state.Binding.PID ||
+		binding.Directory != state.Binding.Directory || binding.HostProof == "" || binding.HostProof != state.Binding.HostProof {
+		// Explicit closure also applies to a pane whose workspace inode was replaced.
+		return Status{}, fmt.Errorf("SESSION_BINDING_CONFLICT")
+	}
+	idle := state.State == "idle" && state.UnknownReason == "" && (missing || !state.EndedIdle)
+	if missing && state.State == "unknown" && state.EndedIdle && state.UnknownReason == "SESSION_INTERRUPTED" {
+		idle = true
+	}
+	if !idle || state.LaunchKey != "" || len(state.Tools) != 0 || state.ProviderConflict != nil || state.ModelSelection != nil {
 		return Status{}, fmt.Errorf("SESSION_NOT_IDLE")
 	}
-	if !process.Stopped(*receipt.Binding) {
+	completedKey := state.CompletedKey
+	completedDir, err := s.directory(completedKey)
+	var result Result
+	if err != nil || journal.Read(filepath.Join(completedDir, "result.json"), &result) != nil ||
+		(result.State != "succeeded" && result.State != "failed" && result.State != "cancelled") ||
+		result.InputStopped == nil || !*result.InputStopped || result.OutcomeKnown == nil || !*result.OutcomeKnown {
+		return Status{}, fmt.Errorf("SESSION_PREPARATION_UNCONFIRMED")
+	}
+	if missing && !providerStopped(state.Binding) || !missing && !process.Stopped(state.Binding) {
 		return Status{}, fmt.Errorf("SESSION_NOT_IDLE")
 	}
-	meta := sessmeta.New(s.Runtime.HomeDir)
-	meta.DataDir = s.Runtime.DataDir
-	if err = os.MkdirAll(filepath.Join(s.Runtime.DataDir, "agents", "closed-sessions"), 0700); err != nil {
+	closedDir := filepath.Join(s.Runtime.DataDir, "agents", "closed-sessions")
+	if err = os.MkdirAll(closedDir, 0700); err != nil {
 		return Status{}, err
 	}
-	if binding.NativeProcess != "" {
-		err = s.closeNativeExecution(ctx, binding)
-	} else {
-		err = application.NewSessions(s.Runtime, meta, nil).Kill(ctx, binding.ID, false)
+	if !missing {
+		if binding.NativeProcess != "" {
+			err = s.closeNativeExecution(ctx, binding)
+		} else {
+			meta := sessmeta.New(s.Runtime.HomeDir)
+			meta.DataDir = s.Runtime.DataDir
+			err = application.NewSessions(s.Runtime, meta, nil).Kill(ctx, binding.ID, false)
+		}
+		if err != nil {
+			return Status{}, err
+		}
 	}
-	if err != nil {
-		return Status{}, err
-	}
-	closed = Status{Receipt: receipt}
+	closed := Status{Receipt: receipt, SessionClosed: true, ClosedCompletedKey: completedKey}
 	closed.State = "closed"
-	if err = journal.Write(filepath.Join(s.Runtime.DataDir, "agents", "closed-sessions", binding.ResourceID()+".json"), closed); err != nil {
+	if err = journal.Write(filepath.Join(closedDir, state.Binding.ResourceID()+".json"), closed); err != nil {
 		return Status{}, err
 	}
-	if err = journal.Write(filepath.Join(dir, "closed.json"), closed); err != nil {
+	if err = journal.Write(closedPath, closed); err != nil {
 		return Status{}, err
 	}
+	return closed, nil
+}
+
+func readSessionClosure(path string) (Status, error) {
+	var closed Status
+	if err := journal.Read(path, &closed); err != nil {
+		return Status{}, err
+	}
+	if closed.State != "closed" {
+		return Status{}, fmt.Errorf("SESSION_LIFECYCLE_UNAVAILABLE")
+	}
+	closed.SessionClosed = true
 	return closed, nil
 }

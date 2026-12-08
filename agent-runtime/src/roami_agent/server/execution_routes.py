@@ -20,6 +20,7 @@ class MainExecution(Payload):
     preparedLaunchKey: str = Field(min_length=1, max_length=200)
     recoverFromLaunchKey: str | None = Field(default=None, min_length=1, max_length=200)
     recoverProviderFromLaunchKey: str | None = Field(default=None, min_length=1, max_length=200)
+    replaceStoppedLaunchKey: str | None = Field(default=None, min_length=1, max_length=200)
 
 
 class MainModelSelection(Payload):

@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/ybz21/Roami/internal/agent/execution/record"
 	"github.com/ybz21/Roami/internal/memguard"
 	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
 	"github.com/ybz21/Roami/internal/session/ipc"
@@ -89,7 +88,7 @@ func (s Service) startNativeExecution(ctx context.Context, dir string, spec Spec
 	return s.Status(spec.Key)
 }
 
-func (s Service) nativePaneBinding(session, pane string) (SessionBinding, error) {
+func (s Service) nativePaneBinding(session, pane, missingDirectory string) (SessionBinding, error) {
 	router, ctx, cancel, err := s.nativeTerminal()
 	defer cancel()
 	if errors.Is(err, sessionipc.ErrNoActiveHost) {
@@ -115,7 +114,7 @@ func (s Service) nativePaneBinding(session, pane string) (SessionBinding, error)
 	if !ok || pane != state.ActivePaneID || proc.PID < 1 || proc.ProcessID == "" || !filepath.IsAbs(state.Cwd) {
 		return SessionBinding{}, fmt.Errorf("SESSION_OBSERVATION_FAILED")
 	}
-	directory, err := record.CanonicalDirectory(state.Cwd)
+	directory, err := paneBindingDirectory(state.Cwd, missingDirectory, proc.PID)
 	if err != nil {
 		return SessionBinding{}, err
 	}
@@ -165,7 +164,7 @@ func (s Service) executionAttached(binding SessionBinding) (bool, error) {
 
 func (s Service) resolveExecutionSession(id string) error {
 	if s.Terminal != nil {
-		_, err := s.nativePaneBinding(id, "")
+		_, err := s.nativePaneBinding(id, "", "")
 		if err == nil || err.Error() != "SESSION_TARGET_NOT_FOUND" || strings.HasPrefix(id, executionSessionPrefix) || s.Runtime.TmuxBin == "" {
 			return err
 		}

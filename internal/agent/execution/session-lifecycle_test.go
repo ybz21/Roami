@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ybz21/Roami/internal/agent/execution/record"
 	"github.com/ybz21/Roami/internal/memguard"
 	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
 	sessionipc "github.com/ybz21/Roami/internal/session/ipc"
@@ -27,6 +28,7 @@ func sessionFixture(t *testing.T) (Service, SessionBinding) {
 	s := testService(t)
 	directory := t.TempDir()
 	binding := SessionBinding{Name: "2026-1017-0900-0001", ID: "2026-1017-0900-0001", TmuxID: "$1", Created: "1792200000", Server: "fixture-server", Pane: "%3", PID: os.Getpid(), Directory: directory}
+	binding.HostProof, binding.DirectoryProof = sessionHostProof(), sessionDirectoryProof(directory)
 	identity := fmt.Sprintf("%s\t%s\t%s\t%s\t%s\t%d\t%s\n", binding.Name, binding.TmuxID, binding.Created, binding.Server, binding.Pane, binding.PID, binding.Directory)
 	if err := os.WriteFile(filepath.Join(s.Runtime.DataDir, "identity"), []byte(identity), 0600); err != nil {
 		t.Fatal(err)
@@ -58,6 +60,37 @@ func seedSession(t *testing.T, s Service, binding SessionBinding) {
 	}
 	if err := s.applySessionEvent("codex", binding, SessionEvent{Type: "agent-turn-complete", ThreadID: "provider-thread", NotificationTurn: "seed-turn", Inputs: []string{"manual question"}, LastAssistant: "Ready"}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestSessionContinuationRejectsReplacedWorkspace(t *testing.T) {
+	s, binding := preparedNativePane(t)
+	const origin = "prepared-main"
+	known := true
+	state := record.Lifecycle{State: "idle", Binding: binding, Executor: "codex", Model: "free", CompletedKey: origin}
+	writeSettledSession(t, s, origin, state, Result{State: "succeeded", InputStopped: &known, OutcomeKnown: &known})
+	path, err := s.lifecycleFile(binding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacePaneWorkspace(t, binding)
+	spec := Spec{Key: "stale-continuation", Executor: "codex", SessionID: binding.ID, Prompt: "Continue work"}
+	if status, err := s.Launch(context.Background(), spec); err == nil || err.Error() != "SESSION_BINDING_UNAVAILABLE" {
+		t.Fatalf("stale continuation: %+v %v", status, err)
+	}
+	dir, _ := s.directory(spec.Key)
+	for _, name := range []string{"spec.json", "receipt.json"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); !os.IsNotExist(err) {
+			t.Fatalf("unexpected %s after rejected continuation: %v", name, err)
+		}
+	}
+	after, err := os.ReadFile(path)
+	if err != nil || string(after) != string(before) {
+		t.Fatalf("lifecycle changed after rejected continuation: %v\nbefore: %s\nafter: %s", err, before, after)
 	}
 }
 
