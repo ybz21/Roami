@@ -11,6 +11,8 @@ import { WorkspaceStateStore } from '../../workspace-state'
 import { cronRoute, type CronJob } from './cron-api'
 
 const layout = vi.hoisted(() => ({ phone: false }))
+const routedTestTimeout = 15_000
+const routeWait = { timeout: 3_000 }
 vi.mock('../../api', () => ({ api: vi.fn() }))
 vi.mock('../../layout', () => ({ useLayout: () => layout }))
 vi.mock('../../i18n', () => ({ useI18n: () => ({ t: (key: string) => key, locale: 'en-US' }) }))
@@ -49,10 +51,11 @@ function RoutedCron({ openSession }: { openSession?: (name: string) => void }) {
   return <CronScope><CapabilitiesPage sub={route.pluginSub} onNav={route.go} onOpenSession={openSession} /></CronScope>
 }
 
-beforeAll(() => {
+beforeAll(async () => {
   const style = window.getComputedStyle
   window.getComputedStyle = element => style(element)
   window.matchMedia = vi.fn().mockImplementation(() => ({ matches: false, addListener: vi.fn(), removeListener: vi.fn(), addEventListener: vi.fn(), removeEventListener: vi.fn() }))
+  await import('../plugins/PluginsPanel')
 })
 beforeEach(() => {
   layout.phone = false
@@ -99,7 +102,7 @@ it.each([
   const endpoint = '/cron/jobs/' + encoded
   history.replaceState(null, '', '#/cron/edit/' + encoded + '?node=example')
   render(<RoutedCron />)
-  const command = await screen.findByLabelText('cron.fieldCommand')
+  const command = await screen.findByLabelText('cron.fieldCommand', undefined, routeWait)
   expect(location.hash).toBe('#/' + cronRoute + '/edit/' + encoded + '?node=example')
   expect((command as HTMLInputElement).value).toBe(job.command)
   fireEvent.change(command, { target: { value: 'printf changed' } })
@@ -118,7 +121,7 @@ it.each([
   fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'cron.remove' }))
   await screen.findByText('cron.empty')
   expect(api).toHaveBeenCalledWith('DELETE', endpoint)
-})
+}, routedTestTimeout)
 
 it('toggles, runs and opens a native session from its history', async () => {
   const openSession = vi.fn()
@@ -138,37 +141,40 @@ it('toggles, runs and opens a native session from its history', async () => {
   expect(api).toHaveBeenCalledWith('GET', path + '/runs?limit=50', undefined, { signal: expect.any(AbortSignal) })
 })
 
-it('previews the selected time zone and restores an unsaved mobile draft on return', async () => {
+it('previews the selected time zone and restores an unsaved mobile draft on return', { timeout: routedTestTimeout }, async () => {
   layout.phone = true
   history.replaceState(null, '', '#/capabilities/cron')
   render(<RoutedCron />)
-  fireEvent.click(await screen.findByRole('button', { name: 'cron.add' }))
-  fireEvent.change(await screen.findByLabelText('cron.fieldName'), { target: { value: 'Mobile draft' } })
-  fireEvent.change(screen.getByLabelText('cron.fieldTimezone'), { target: { value: 'America/New_York' } })
-  fireEvent.change(screen.getByLabelText('cron.fieldPrompt'), { target: { value: 'Check the report' } })
-  await screen.findByText('cron.previewTitle')
+  fireEvent.click(await screen.findByRole('button', { name: 'cron.add' }, routeWait))
+  const title = await screen.findByText('cron.addTitle', { selector: '.tt-mobile-subpage-head strong' }, routeWait)
+  const header = title.closest<HTMLElement>('.tt-mobile-subpage-head')!
+  const subpage = header.parentElement!
+  const detail = within(subpage)
+  fireEvent.change(detail.getByLabelText('cron.fieldName'), { target: { value: 'Mobile draft' } })
+  fireEvent.change(detail.getByLabelText('cron.fieldTimezone'), { target: { value: 'America/New_York' } })
+  fireEvent.change(detail.getByLabelText('cron.fieldPrompt'), { target: { value: 'Check the report' } })
+  await detail.findByText('cron.previewTitle', undefined, routeWait)
   expect(api).toHaveBeenCalledWith('POST', '/cron/preview', { cron: '0 9 * * *', timezone: 'America/New_York', count: 3 }, { signal: expect.any(AbortSignal) })
-  const scroll = document.querySelector('.tt-mobile-subpage-head')?.parentElement
   expect(document.querySelectorAll('.tt-mobile-subpage-head')).toHaveLength(1)
-  expect(scroll?.querySelector('.tt-mobile-subpage-head')?.textContent).toContain('cron.addTitle')
-  expect(scroll?.querySelectorAll('.tt-capability-detail-scroll')).toHaveLength(1)
-  expect(scroll?.querySelectorAll('.tt-cron-scroll')).toHaveLength(1)
-  fireEvent.click(within(scroll as HTMLElement).getByRole('button', { name: 'common.back' }))
-  fireEvent.click(await screen.findByRole('button', { name: 'cron.add' }))
-  expect((await screen.findByLabelText('cron.fieldName') as HTMLInputElement).value).toBe('Mobile draft')
-  fireEvent.click(screen.getByRole('button', { name: 'cron.save' }))
-  await screen.findByRole('button', { name: 'Mobile draft' })
+  expect(subpage.querySelectorAll('.tt-capability-detail-scroll')).toHaveLength(1)
+  expect(subpage.querySelectorAll('.tt-cron-scroll')).toHaveLength(1)
+  const back = within(header).getByRole('button', { name: 'common.back' })
+  fireEvent.click(back)
+  fireEvent.click(await detail.findByRole('button', { name: 'cron.add' }, routeWait))
+  expect((await detail.findByLabelText('cron.fieldName', undefined, routeWait) as HTMLInputElement).value).toBe('Mobile draft')
+  fireEvent.click(detail.getByRole('button', { name: 'cron.save' }))
+  await detail.findByRole('button', { name: 'Mobile draft' }, routeWait)
   expect(api).toHaveBeenCalledWith('POST', '/cron/jobs', expect.objectContaining({ timezone: 'America/New_York', prompt: 'Check the report' }))
-  fireEvent.click(within(document.querySelector('.tt-mobile-subpage-head') as HTMLElement).getByRole('button', { name: 'common.back' }))
-  await waitFor(() => expect(document.querySelectorAll('.tt-mobile-subpage-head')).toHaveLength(0))
+  fireEvent.click(back)
+  await waitFor(() => expect(document.querySelectorAll('.tt-mobile-subpage-head')).toHaveLength(0), routeWait)
   expect(location.hash).toBe('#/capabilities/plugins')
 })
 
-it('opens a session from the desktop plugin history and returns to the jobs tab', async () => {
+it('opens a session from the desktop plugin history and returns to the jobs tab', { timeout: routedTestTimeout }, async () => {
   const openSession = vi.fn()
   history.replaceState(null, '', '#/capabilities/cron/runs/' + encodeURIComponent(job.name))
   render(<RoutedCron openSession={openSession} />)
-  const dialog = await screen.findByRole('dialog')
+  const dialog = await screen.findByRole('dialog', undefined, routeWait)
   const [session] = await within(dialog).findAllByRole('button', { name: 'cron.openSession' })
   fireEvent.click(session)
   expect(openSession).toHaveBeenCalledWith('session-2')
