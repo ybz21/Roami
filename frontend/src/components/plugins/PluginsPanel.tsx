@@ -9,15 +9,17 @@ import { api } from '../../api'
 import { useI18n } from '../../i18n'
 import HostMonitorPanel from './HostMonitorPanel'
 import KeepalivePanel from './KeepalivePanel'
+import CronPage from '../cron/CronPage'
+import { cronView } from '../cron/cron-api'
 import MobileSubPage from '../MobileSubPage'
 import { useLayout } from '../../layout'
 import { pollWhileVisible } from '../../visible-poll'
 import { GearIcon, PlugIcon, SearchIcon, UploadIcon } from '../../icons'
+import { cronPluginId, cronRoute } from '../../route-hash'
 import './plugins.css'
 
 // 有宿主侧内置面板的插件(v1 插件无自定义前端,面板由宿主按 id 挂载)
 const HOST_MONITOR_ID = 'roam.host-monitor'
-const CRON_ID = 'roam.cron'
 const KEEPALIVE_ID = 'roam.keepalive'
 
 type LocaleText = Record<string, string> | undefined
@@ -56,6 +58,8 @@ type Manifest = {
 
 type RegisteredPlugin = { manifest: Manifest; enabled: boolean; installed: string }
 
+const isBuiltin = (p: RegisteredPlugin) => (p.manifest.runtime?.kind || 'builtin') === 'builtin'
+
 type AuditEntry = {
   time: string; plugin: string; actor: string; action: string
   target?: string; decision: string; result?: string
@@ -66,9 +70,11 @@ function lt(text: LocaleText, locale: string): string {
   return text[locale] || text['zh-CN'] || Object.values(text)[0] || ''
 }
 
-export default function PluginsPanel({ initialId, onSelect, onOpenCron }: {
-  initialId?: string; onSelect?: (id: string) => void; onOpenCron?: () => void
-} = {}) {
+type PluginNavigation = { onNav: (route: string) => void; onOpenSession?: (name: string) => void }
+
+export default function PluginsPanel({ initialId, onSelect, subPath = [], onNav, onOpenSession }: PluginNavigation & {
+  initialId?: string; onSelect?: (id: string) => void; subPath?: string[]
+}) {
   const { t, locale } = useI18n()
   const { phone } = useLayout()
   const [plugins, setPlugins] = useState<RegisteredPlugin[]>([])
@@ -124,8 +130,10 @@ export default function PluginsPanel({ initialId, onSelect, onOpenCron }: {
       setSaving('')
     }
   }
+  const isCron = current?.manifest.id === cronPluginId
+  const cronTitle = isCron ? cronView(subPath, t).title : undefined
   const detail = current && <PluginDetail key={`${current.manifest.id}/${detailTab || ''}`} plugin={current} initialTab={detailTab} locale={locale} t={t}
-    onOpenCron={onOpenCron}
+    cronSubPath={subPath} cronDetail={!!cronTitle} onNav={onNav} onOpenSession={onOpenSession}
     onChanged={() => { close(); void reload() }} />
 
   return (
@@ -146,9 +154,9 @@ export default function PluginsPanel({ initialId, onSelect, onOpenCron }: {
             {filtered.map(plugin => <article className="tt-capability-row" key={plugin.manifest.id} aria-label={name(plugin)}>
               <div className="tt-capability-cardhead">
                 <span className="tt-capability-icon"><PlugIcon size={22} /></span>
-                <span className="tt-capability-source">{t('capabilities.source.' + ((plugin.manifest.runtime?.kind || 'builtin') === 'builtin' ? 'builtin' : 'managed'))}</span>
-                <div className="tt-capability-state"><Switch size="small" aria-label={t('agent.capabilities.enable', { name: name(plugin) })}
-                  checked={plugin.enabled} disabled={!!saving} loading={saving === plugin.manifest.id} onChange={enabled => { void toggle(plugin, enabled) }} /></div>
+                <span className="tt-capability-source">{t(isBuiltin(plugin) ? 'capabilities.source.builtin' : 'capabilities.source.managed')}</span>
+                {!isBuiltin(plugin) && <div className="tt-capability-state"><Switch size="small" aria-label={t('agent.capabilities.enable', { name: name(plugin) })}
+                  checked={plugin.enabled} disabled={!!saving} loading={saving === plugin.manifest.id} onChange={enabled => { void toggle(plugin, enabled) }} /></div>}
               </div>
               <div className="tt-plugin-cardname"><button type="button" className="tt-capability-open" onClick={() => open(plugin.manifest.id)}><strong>{name(plugin)}</strong></button><span>{plugin.manifest.version}</span></div>
               <p className="tt-capability-description">{lt(plugin.manifest.description, locale)}</p>
@@ -158,10 +166,11 @@ export default function PluginsPanel({ initialId, onSelect, onOpenCron }: {
               </div>
             </article>)}
           </div>}
-      {phone ? current && <MobileSubPage title={name(current)} onBack={close} manageHistory={!onSelect} search={false}>
-        <div className="tt-capability-detail-scroll">{detail}</div>
+      {phone ? current && <MobileSubPage title={cronTitle ?? name(current)} onBack={cronTitle ? () => onNav(cronRoute) : close}
+        manageHistory={!onSelect} search={isCron ? undefined : false} keepBottomNav={isCron}>
+        <div className="tt-capability-detail-scroll" key={isCron ? subPath.join('/') : current.manifest.id}>{detail}</div>
       </MobileSubPage> : <Modal open={!!current} title={current ? name(current) : ''} onCancel={close} footer={null}
-        width="var(--content-form)" className="tt-capability-modal tt-plugin-detail-modal" destroyOnClose>{detail}</Modal>}
+        width="var(--content-form)" className="tt-capability-modal tt-plugin-detail-modal" destroyOnHidden>{detail}</Modal>}
       <InstallModal open={installOpen} locale={locale} t={t} onClose={() => setInstallOpen(false)}
         onDone={() => { setInstallOpen(false); void reload() }} />
     </section>
@@ -175,26 +184,6 @@ function InstallModal({ open, onClose, onDone, locale, t }: {
 }) {
   const [path, setPath] = useState('')
   const [busy, setBusy] = useState(false)
-  const [removed, setRemoved] = useState<RegisteredPlugin[]>([])
-
-  // 打开弹窗时拉取「已卸载的内置插件」,供一键恢复(内置编译在二进制里,不能重传包)
-  useEffect(() => {
-    if (!open) return
-    api('GET', '/plugin/removed').then((r) => setRemoved(r || [])).catch(() => setRemoved([]))
-  }, [open])
-
-  const restore = async (id: string) => {
-    setBusy(true)
-    try {
-      await api('POST', `/plugins/${encodeURIComponent(id)}/restore`)
-      message.success(t('plugins.restored'))
-      onDone()
-    } catch (e: any) {
-      message.error(e.message)
-    } finally {
-      setBusy(false)
-    }
-  }
 
   const finish = () => {
     message.success(t('plugins.installedOk'))
@@ -232,7 +221,7 @@ function InstallModal({ open, onClose, onDone, locale, t }: {
   }
 
   return (
-    <Modal open={open} onCancel={onClose} footer={null} title={t('plugins.installTitle')} destroyOnClose>
+    <Modal open={open} onCancel={onClose} footer={null} title={t('plugins.installTitle')} destroyOnHidden>
       <Spin spinning={busy}>
         <Upload.Dragger className="tt-capability-dropzone" accept=".tgz,.tar.gz" showUploadList={false} disabled={busy}
           beforeUpload={(f) => { uploadPkg(f as unknown as File); return false }}>
@@ -245,33 +234,22 @@ function InstallModal({ open, onClose, onDone, locale, t }: {
             onChange={(e) => setPath(e.target.value)} onPressEnter={installPath} />
           <Button type="primary" disabled={!path.trim()} onClick={installPath}>{t('plugins.installFromPath')}</Button>
         </Space.Compact>
-        {removed.length > 0 && (
-          <>
-            <Divider plain style={{ fontSize: 'var(--fs-meta)' }}>{t('plugins.restoreBuiltin')}</Divider>
-            <List size="small" dataSource={removed}
-              renderItem={(p) => (
-                <List.Item actions={[
-                  <Button key="r" size="small" onClick={() => restore(p.manifest.id)}>{t('plugins.restore')}</Button>,
-                ]}>
-                  <List.Item.Meta
-                    title={lt(p.manifest.displayName, locale) || p.manifest.name}
-                    description={<Typography.Text type="secondary" ellipsis={{ tooltip: true }} style={{ fontSize: 'var(--fs-meta)' }}>
-                      {lt(p.manifest.description, locale)}</Typography.Text>}
-                  />
-                </List.Item>
-              )} />
-          </>
-        )}
       </Spin>
     </Modal>
   )
 }
 
-function PluginDetail({ plugin, initialTab, locale, t, onChanged, onOpenCron }: {
-  plugin: RegisteredPlugin; initialTab?: string; locale: string; onChanged: () => void; onOpenCron?: () => void
+function PluginDetail({ plugin, initialTab, locale, t, onChanged, cronSubPath, cronDetail, onNav, onOpenSession }: PluginNavigation & {
+  plugin: RegisteredPlugin; initialTab?: string; locale: string; onChanged: () => void
+  cronSubPath: string[]; cronDetail: boolean
   t: (k: string, vars?: Record<string, string | number>) => string
 }) {
   const m = plugin.manifest
+  const builtin = isBuiltin(plugin)
+  const isCron = m.id === cronPluginId
+  const [tab, setTab] = useState(isCron ? 'jobs' : initialTab)
+  const activeTab = cronDetail ? 'jobs' : tab
+  useEffect(() => { if (cronDetail) setTab('jobs') }, [cronDetail])
   const fields = m.contributes?.configFields || []
   const commands = m.contributes?.commands || []
   const [purge, setPurge] = useState(false)
@@ -286,28 +264,30 @@ function PluginDetail({ plugin, initialTab, locale, t, onChanged, onOpenCron }: 
   }
   return (
     <div className="tt-plugin-detail">
-      <div className="tt-plugin-detail-meta">
-        <Space wrap><Tag>{t(plugin.enabled ? 'plugins.stateEnabled' : 'plugins.stateDisabled')}</Tag>
-          <Tag>{m.version}</Tag><Typography.Text type="secondary">{m.id}</Typography.Text></Space>
-        <Popconfirm
-          title={m.runtime?.kind === 'builtin' ? t('plugins.uninstallConfirmBuiltin') : t('plugins.uninstallConfirm')}
-          description={
-            <Checkbox checked={purge} onChange={(e) => setPurge(e.target.checked)}>
-              {t('plugins.uninstallPurge')}
-            </Checkbox>
-          }
-          onConfirm={uninstall}
-          onOpenChange={(open) => { if (!open) setPurge(false) }}
-        >
-          <Button size="small" danger>{t('plugins.uninstall')}</Button>
-        </Popconfirm>
-      </div>
-      <Typography.Paragraph type="secondary" style={{ marginBottom: 'var(--sp-3)' }}>
-        {lt(m.description, locale)}
-      </Typography.Paragraph>
-      {m.id === CRON_ID && <Button onClick={onOpenCron || (() => { location.hash = '#/capabilities/cron' })}>{t('cron.openBuiltin')}</Button>}
-      <Tabs defaultActiveKey={initialTab === 'jobs' ? 'commands' : initialTab}
+      {!cronDetail && <>
+        <div className="tt-plugin-detail-meta">
+          <Space wrap>
+            {builtin && <Tag>{t('capabilities.source.builtin')}</Tag>}
+            <Tag>{t(plugin.enabled ? 'plugins.stateEnabled' : 'plugins.stateDisabled')}</Tag>
+            <Tag>{m.version}</Tag>
+            <Tag>{m.id}</Tag>
+          </Space>
+          {!builtin && <Popconfirm title={t('plugins.uninstallConfirm')}
+            description={<Checkbox checked={purge} onChange={e => setPurge(e.target.checked)}>{t('plugins.uninstallPurge')}</Checkbox>}
+            onConfirm={uninstall} onOpenChange={open => { if (!open) setPurge(false) }}>
+            <Button size="small" danger>{t('plugins.uninstall')}</Button>
+          </Popconfirm>}
+        </div>
+        {!isCron && <Typography.Paragraph type="secondary" style={{ marginBottom: 'var(--sp-3)' }}>
+          {lt(m.description, locale)}
+        </Typography.Paragraph>}
+      </>}
+      <Tabs activeKey={activeTab} onChange={setTab} renderTabBar={cronDetail ? () => <></> : undefined}
         items={[
+          ...(isCron ? [{
+            key: 'jobs', label: t('capabilities.tab.cron'),
+            children: activeTab === 'jobs' && <CronPage path={cronSubPath} onNav={onNav} onOpenSession={onOpenSession} embedded />,
+          }] : []),
           ...(m.id === HOST_MONITOR_ID ? [{
             key: 'monitor', label: t('plugins.monitor.tab'),
             children: <HostMonitorPanel pluginId={m.id} enabled={plugin.enabled} t={t} />,

@@ -17,8 +17,8 @@ func Manifest() manifest.Manifest {
 		DisplayName:     manifest.LocaleText{"zh-CN": "定时任务", "en-US": "Cron"},
 		Version:         "0.2.0",
 		Description: manifest.LocaleText{
-			"zh-CN": "兼容旧版定时任务命令。排期由 Roami 内置调度器管理。",
-			"en-US": "Compatibility commands for the built-in Roami scheduler.",
+			"zh-CN": "内置定时任务：按 cron 排期自动执行命令或启动 Agent，内置常驻调度器随 Roami 自动运行。",
+			"en-US": "Run commands or launch agents on a cron schedule. The built-in scheduler runs automatically with Roami.",
 		},
 		Runtime: manifest.Runtime{Kind: "builtin"},
 		ActivationEvents: []string{

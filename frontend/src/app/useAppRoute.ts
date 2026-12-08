@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { readAgentPage } from '../components/agent/workspace/agent-page-route'
-import { getHashParams, normalizeRoute } from '../route-hash'
+import { cronRoute, getHashParams, normalizeRoute } from '../route-hash'
 
 export function useAppRoute() {
   const [route, setRoute] = useState(() => normalizeRoute(location.hash.replace(/^#\/?/, '') || 'home'))
@@ -29,7 +29,15 @@ export function useAppRoute() {
     location.hash = '#/' + next + (params ? '?' + params : '')
   }, [])
   useEffect(() => {
-    const apply = () => setRoute(normalizeRoute(location.hash.replace(/^#\/?/, '') || 'home'))
+    const apply = () => {
+      const raw = location.hash.replace(/^#\/?/, '') || 'home'
+      const next = normalizeRoute(raw)
+      const [path] = raw.split('?')
+      if (path !== next && (next === cronRoute || next.startsWith(cronRoute + '/'))) {
+        history.replaceState(history.state, '', '#/' + next + raw.slice(path.length))
+      }
+      setRoute(next)
+    }
     apply()
     window.addEventListener('hashchange', apply)
     return () => window.removeEventListener('hashchange', apply)

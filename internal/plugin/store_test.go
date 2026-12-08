@@ -1,6 +1,7 @@
 package plugin
 
 import (
+	"errors"
 	"path/filepath"
 	"testing"
 	"time"
@@ -11,6 +12,8 @@ import (
 func testStore(t *testing.T) *Store {
 	t.Helper()
 	tmp := t.TempDir()
+	t.Setenv("ROAMI_DATABASE_DIR", filepath.Join(tmp, "database"))
+	t.Setenv("ROAMI_BACKUP_DIR", filepath.Join(tmp, "backups"))
 	rt := runtime.Runtime{
 		HomeDir: filepath.Join(tmp, "home"),
 		DataDir: filepath.Join(tmp, "data"),
@@ -22,6 +25,47 @@ func testStore(t *testing.T) *Store {
 	}
 	t.Cleanup(func() { s.Close() })
 	return s
+}
+
+func TestBuiltinLifecycleProtectionAndRecovery(t *testing.T) {
+	s := testStore(t)
+	m := Manifest{ManifestVersion: 1, ID: "roam.fixture", Publisher: "roam", Name: "fixture", Version: "1.0.0", Runtime: Runtime{Kind: "builtin"}}
+	original := builtinManifests
+	builtinManifests = []Manifest{m}
+	t.Cleanup(func() { builtinManifests = original })
+	if err := SyncBuiltins(s); err != nil {
+		t.Fatal(err)
+	}
+	for _, removed := range []int{0, 1} {
+		if _, err := s.db.Exec(`UPDATE plugins SET enabled=0, removed=? WHERE id=?`, removed, m.ID); err != nil {
+			t.Fatal(err)
+		}
+		if err := SyncBuiltins(s); err != nil {
+			t.Fatal(err)
+		}
+		list, err := s.List()
+		if err != nil || len(list) != 1 || list[0].Manifest.ID != m.ID || !list[0].Enabled {
+			t.Fatalf("sync with removed=%d: %+v (%v)", removed, list, err)
+		}
+	}
+	if err := s.AddSession(SessionRow{Session: "fixture-session", Plugin: m.ID}); err != nil {
+		t.Fatal(err)
+	}
+	for action, err := range map[string]error{
+		"disable": s.SetEnabled(m.Name, false), "remove": s.Remove(m.ID), "soft remove": s.SoftRemove(m.ID),
+	} {
+		if !errors.Is(err, ErrBuiltinPluginProtected) {
+			t.Errorf("%s: got %v, want builtin protection", action, err)
+		}
+	}
+	list, err := s.List()
+	if err != nil || len(list) != 1 || !list[0].Enabled {
+		t.Fatalf("builtin state changed: %+v (%v)", list, err)
+	}
+	sessions, err := s.Sessions(m.ID, "running")
+	if err != nil || len(sessions) != 1 {
+		t.Fatalf("builtin session changed: %+v (%v)", sessions, err)
+	}
 }
 
 func TestSyncBuiltinsRetiresAgentDiscovery(t *testing.T) {

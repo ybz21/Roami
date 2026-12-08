@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
-import PluginsPanel from './PluginsPanel'
+import type { ComponentProps } from 'react'
+import Panel from './PluginsPanel'
 import { api } from '../../api'
 import { useAppRoute } from '../../app/useAppRoute'
 import CapabilitiesPage from '../capabilities/market/CapabilitiesPage'
@@ -22,6 +23,13 @@ const monitor = {
   enabled: true, installed: '2026-10-21',
 }
 const archive = { manifest: { id: 'external.archive', name: 'archive', version: '2.0.0', displayName: { 'en-US': 'Delivery archive' }, description: { 'en-US': 'Organize deliverables' }, runtime: { kind: 'exec' } }, enabled: false, installed: '2026-10-21' }
+const cron = {
+  ...monitor, manifest: { ...monitor.manifest, id: 'roam.cron', name: 'cron', displayName: { 'en-US': 'Scheduled tasks' }, contributes: {} },
+}
+
+function PluginsPanel(props: Omit<ComponentProps<typeof Panel>, 'onNav'>) {
+  return <Panel {...props} onNav={vi.fn()} />
+}
 
 beforeAll(() => {
   const style = window.getComputedStyle
@@ -69,14 +77,18 @@ it('keeps plugin details closed until requested and searches names, descriptions
 
 it('persists a card switch and keeps its last saved value when a later request fails', async () => {
   render(<PluginsPanel />)
-  const card = await screen.findByRole('article', { name: 'Host monitor' })
+  const card = await screen.findByRole('article', { name: 'Delivery archive' })
   const toggle = within(card).getByRole('switch')
   fireEvent.click(toggle)
+  await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('true'))
+  expect(api).toHaveBeenCalledWith('POST', '/plugins/external.archive/enable')
+  fireEvent.click(toggle)
   await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('false'))
-  expect(api).toHaveBeenCalledWith('POST', '/plugins/roam.host-monitor/disable')
+  expect(api).toHaveBeenCalledWith('POST', '/plugins/external.archive/disable')
+  vi.mocked(api).mockClear()
   vi.mocked(api).mockRejectedValueOnce(new Error('offline'))
   fireEvent.click(toggle)
-  await waitFor(() => expect(api).toHaveBeenCalledWith('POST', '/plugins/roam.host-monitor/enable'))
+  await waitFor(() => expect(api).toHaveBeenCalledWith('POST', '/plugins/external.archive/enable'))
   await screen.findByText('offline')
   expect(toggle.getAttribute('aria-checked')).toBe('false')
   expect(screen.queryByRole('dialog')).toBeNull()
@@ -122,13 +134,13 @@ it('retries an initial catalog failure without offering a permanent refresh acti
   expect(screen.queryByRole('button', { name: 'agent.retry' })).toBeNull()
 })
 
-it('uninstalls the selected plugin with the explicit purge option and closes its details', async () => {
-  render(<PluginsPanel initialId="roam.host-monitor" />)
+it('uninstalls an external plugin with the explicit purge option and closes its details', async () => {
+  render(<PluginsPanel initialId="external.archive" />)
   const dialog = await screen.findByRole('dialog')
   fireEvent.click(within(dialog).getByRole('button', { name: 'plugins.uninstall' }))
   fireEvent.click(await screen.findByRole('checkbox', { name: 'plugins.uninstallPurge' }))
   fireEvent.click(screen.getByRole('button', { name: 'OK' }))
-  await waitFor(() => expect(api).toHaveBeenCalledWith('DELETE', '/plugins/roam.host-monitor?purge=1'))
+  await waitFor(() => expect(api).toHaveBeenCalledWith('DELETE', '/plugins/external.archive?purge=1'))
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
 })
 
@@ -155,20 +167,27 @@ it('blocks editing after a configuration load failure and recovers without submi
   expect((screen.getByLabelText('Token') as HTMLInputElement).value).toBe('********')
 })
 
-it('links the legacy cron plugin to native scheduled tasks', async () => {
-  const openCron = vi.fn()
-  vi.mocked(api).mockImplementation(async (_method, path) => path === '/plugins' ? [{
-    ...monitor,
-    manifest: {
-      ...monitor.manifest, id: 'roam.cron', name: 'cron',
-      displayName: { 'en-US': 'Scheduled tasks' },
-      description: { 'en-US': 'Compatibility commands for the built-in Roami scheduler.' },
-      contributes: {},
-    },
-  }] : [])
-  render(<PluginsPanel initialId="roam.cron" onOpenCron={openCron} />)
+it.each([monitor.manifest.runtime, undefined])('hides lifecycle actions for builtin runtime %j', async runtime => {
+  vi.mocked(api).mockResolvedValueOnce([{ ...monitor, manifest: { ...monitor.manifest, runtime } }, archive])
+  render(<PluginsPanel />)
+  const card = await screen.findByRole('article', { name: 'Host monitor' })
+  expect(within(card).queryByRole('switch')).toBeNull()
+  fireEvent.click(within(card).getByRole('button', { name: 'Host monitor' }))
   const dialog = await screen.findByRole('dialog')
-  fireEvent.click(within(dialog).getByRole('button', { name: 'cron.openBuiltin' }))
-  expect(openCron).toHaveBeenCalledOnce()
+  expect(within(dialog).queryByRole('button', { name: 'plugins.uninstall' })).toBeNull()
+  for (const value of ['capabilities.source.builtin', 'plugins.stateEnabled', '1.2.0', 'roam.host-monitor']) {
+    expect(within(dialog).getByText(value)).toBeTruthy()
+  }
+})
+
+it('opens the embedded jobs tab from the plugins category', async () => {
+  vi.mocked(api).mockResolvedValueOnce([cron, archive])
+  const onNav = vi.fn()
+  render(<CapabilitiesPage sub="plugins/roam.cron" onNav={onNav} />)
+  const dialog = await screen.findByRole('dialog')
+  expect(screen.queryByRole('tab', { name: 'capabilities.tab.cron' })).toBe(within(dialog).getByRole('tab', { name: 'capabilities.tab.cron' }))
+  expect(within(dialog).getAllByRole('tab')[0].getAttribute('aria-selected')).toBe('true')
+  fireEvent.click(within(dialog).getByRole('button', { name: 'cron.add' }))
+  expect(onNav).toHaveBeenCalledWith('capabilities/plugins/roam.cron/new')
   expect(vi.mocked(api).mock.calls.some(([, route]) => route === '/plugins/roam.cron/run')).toBe(false)
 })

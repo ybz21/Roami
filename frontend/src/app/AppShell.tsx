@@ -33,6 +33,7 @@ import { useLayout } from '../layout'
 import { startControlLink, stopControlLink } from '../p2p/transport'
 import { useLinkStatus } from '../p2p/use-link-status'
 import { usePreferences } from '../preferences'
+import { cronRoute } from '../route-hash'
 import { useThemeMode } from '../theme'
 
 import { WorkspaceStateProvider } from '../view-state'
@@ -130,7 +131,7 @@ function AppShellContent({ routing, logout }: AppShellProps) {
       keywords: n.key, icon: ICONS[n.key], run: () => selectPage(n.key),
     })),
     { key: 'page:cron', group: t('workspace.groupPages'), title: t('capabilities.tab.cron'), keywords: 'cron roam.cron',
-      icon: <ClockIcon size={18} />, run: () => go('capabilities/cron') },
+      icon: <ClockIcon size={18} />, run: () => go(cronRoute) },
     ...terms.map((name) => ({
       key: `term:${name}`, group: t('workspace.groupSessions'),
       title: sessionDisplay(name), desc: name === active ? t('workspace.current') : undefined,
@@ -267,7 +268,7 @@ function AppShellContent({ routing, logout }: AppShellProps) {
           )}
         </Layout>
         <MobilePullRefresh enabled={isMobile && (['home', 'projects', 'sessions', 'tools', 'settings', 'install'].includes(tab) ||
-          routing.route === 'capabilities/cron' || routing.route.startsWith('capabilities/cron/runs/'))} />
+          routing.route === cronRoute || routing.route.startsWith(cronRoute + '/runs/'))} />
 
         {hasSider && (() => {
           const loose = activeTask ? isLooseTask(activeTask) : false

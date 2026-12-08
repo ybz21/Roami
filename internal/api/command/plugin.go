@@ -4,11 +4,13 @@
 package command
 
 import (
+	"errors"
 	"net/http"
 	"os"
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/ybz21/Roami/internal/plugin"
 )
 
 // GET /api/plugins —— 插件列表(含 manifest、贡献点、配置字段声明)
@@ -58,14 +60,13 @@ func (a *Handler) PluginInstall(c *gin.Context) {
 	a.Text(c, "plugin", "install", b.Path)
 }
 
-// DELETE /api/plugins/:id —— 卸载插件。外部插件删文件;内置插件由 CLI 软删
-// (tombstone,从列表隐藏、可经恢复入口找回)。?purge=1 连同清除 storage/config。
+// DELETE /api/plugins/:id —— 卸载外部插件。?purge=1 连同清除 storage/config。
 func (a *Handler) PluginUninstall(c *gin.Context) {
 	args := []string{"plugin", "uninstall", c.Param("id")}
 	if p := c.Query("purge"); p == "1" || p == "true" {
 		args = append(args, "--purge")
 	}
-	a.Text(c, args...)
+	a.pluginLifecycle(c, args...)
 }
 
 // GET /api/plugin/removed —— 已卸载待恢复的内置插件(恢复入口列表)
@@ -111,7 +112,16 @@ func (a *Handler) PluginSetEnabled(c *gin.Context, enable bool) {
 	if enable {
 		verb = "enable"
 	}
-	a.Text(c, "plugin", verb, c.Param("id"))
+	a.pluginLifecycle(c, "plugin", verb, c.Param("id"))
+}
+
+func (a *Handler) pluginLifecycle(c *gin.Context, args ...string) {
+	out, err := a.CLI.Run(args...)
+	if errors.Is(err, plugin.ErrBuiltinPluginProtected) {
+		c.JSON(http.StatusForbidden, gin.H{"error": gin.H{"code": "BUILTIN_PLUGIN_PROTECTED", "message": err.Error()}})
+		return
+	}
+	writeTextResult(c, out, err)
 }
 
 // GET /api/plugins/:id/config —— 配置(secret 字段由 CLI 打码)

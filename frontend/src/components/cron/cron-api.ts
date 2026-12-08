@@ -1,6 +1,16 @@
 import { api } from '../../api'
+import type { useI18n } from '../../i18n'
+import { cronRoute, decodeRouteSegment } from '../../route-hash'
 
-export const cronRoute = 'capabilities/cron'
+export { cronRoute }
+
+export function cronView(path: string[], t: ReturnType<typeof useI18n>['t']) {
+  const [mode, encodedName = ''] = path
+  const name = decodeRouteSegment(encodedName)
+  const title = mode === 'new' ? t('cron.addTitle') : mode === 'runs' ? t('cron.runsTitle', { name })
+    : mode === 'edit' ? t('cron.editNamed', { name }) : undefined
+  return { mode: title ? mode : undefined, name, title }
+}
 
 export type CronConfig = {
   name: string

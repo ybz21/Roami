@@ -158,14 +158,14 @@ it('translates runtime notice codes and keeps legacy summaries as the fallback',
 it('opens a native scheduled task notice from the node inbox', async () => {
   vi.mocked(api).mockImplementation(async (_method, path) => ({
     data: path.includes('scope=cron')
-      ? { items: [{ id: 7, type: 'cron.done', label: 'Nightly report', body: 'report.md', at: 1796640000, read: false }] }
+      ? { items: [{ id: 7, type: 'cron.done', label: 'Nightly / 100% report', body: 'report.md', at: 1796640000, read: false }] }
       : path.includes('/summary') ? { conversationId: 'main', unread: 0, cursor: 0 }
         : { items: [], nextCursor: null },
   }))
   const close = vi.fn()
   render(<AgentInbox includeScheduled inbox={inbox()} select={vi.fn()} onNavigate={close} />)
   fireEvent.click(await screen.findByRole('button', { name: /cron.noticeDone/ }))
-  expect(location.hash).toContain('#/capabilities/cron/runs/Nightly%20report')
+  expect(location.hash).toContain('#/capabilities/plugins/roam.cron/runs/Nightly%20%2F%20100%25%20report')
   expect(close).toHaveBeenCalled()
   expect(api).toHaveBeenCalledWith('POST', '/inbox/read', { ids: [7] })
   history.replaceState(history.state, '', location.pathname)
