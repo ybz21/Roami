@@ -176,7 +176,7 @@ func TestClaudeGatewayRefusalAfterToolsPreservesKnownPartialOutcome(t *testing.T
 				delete(failure, "apiErrorType")
 			}
 			fixture.WriteReportRecords(t, path, rows)
-			result, digest, completed := claudeTerminalEvidence(binding, "owned", execrecord.Hash("owned task"), since, "", true)
+			result, digest, completed := claudeTerminalEvidence(binding, "owned", execrecord.Hash("owned task"), since, "", claudeToolCompletion)
 			if scenario != "settled tools" && scenario != "settled HTTP 400" {
 				if result != nil {
 					t.Fatalf("unsafe partial outcome accepted: %+v", result)
@@ -265,7 +265,7 @@ func TestClaudePermissionDenialSettlesOriginalTurnAsFailure(t *testing.T) {
 			}
 			fixture.WriteReportRecords(t, path, rows)
 			hash := execrecord.Hash("owned task")
-			result, digest, completed := claudeTerminalEvidence(binding, "owned", hash, since, "", true)
+			result, digest, completed := claudeTerminalEvidence(binding, "owned", hash, since, "", claudeToolCompletion)
 			if scenario != "confirmed denial" {
 				if result != nil {
 					t.Fatalf("unconfirmed denial settled: %+v", result)

@@ -45,6 +45,7 @@ func PrepareClaude(ctx context.Context, options SessionOptions) ([]string, error
 	if command.Run() != nil || !bytes.Contains(output.data, []byte("--settings")) {
 		return nil, fmt.Errorf("CLAUDE_LIFECYCLE_UNAVAILABLE")
 	}
+	options.Executable = stableHookExecutable(options.Executable)
 	args := append(callbackArguments(options, "claude", "event"), "--file", "-")
 	quoted := make([]string, len(args))
 	for index, arg := range args {
