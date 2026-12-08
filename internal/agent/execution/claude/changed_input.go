@@ -38,14 +38,14 @@ func claudeChangedInputEvidence(state record.Lifecycle, since int64) (*record.Re
 }
 
 type claudeChangedInputStop struct {
-	final, hook string
-	answeredAt  time.Time
-	finishedMS  int64
+	anchor, hook string
+	answeredAt   time.Time
+	finishedMS   int64
 }
 
 func (s claudeChangedInputStop) duration(r claudeCompletionRecord, provider string, latest time.Time) int64 {
 	stamp, err := time.Parse(time.RFC3339Nano, r.Timestamp)
-	if s.final == "" || (r.Parent != s.final && (s.hook == "" || r.Parent != s.hook)) ||
+	if s.anchor == "" || (r.Parent != s.anchor && (s.hook == "" || r.Parent != s.hook)) ||
 		r.SessionID != provider || r.DurationMS == nil || *r.DurationMS < 0 ||
 		err != nil || stamp.Before(s.answeredAt) || stamp.After(latest) {
 		return 0
@@ -72,12 +72,17 @@ func readClaudeChangedInputStop(input io.Reader, state record.Lifecycle, since i
 		}
 		var row struct {
 			claudeCompletionRecord
-			Operation string `json:"operation"`
+			Operation  string `json:"operation"`
+			Attachment struct {
+				Type      string `json:"type"`
+				HookEvent string `json:"hookEvent"`
+			} `json:"attachment"`
 		}
 		if json.Unmarshal(line, &row) != nil || row.Sidechain {
 			return 0
 		}
 		r := row.claudeCompletionRecord
+		r.Attachment.Type = row.Attachment.Type
 		var blocks []claudeInterruptedBlock
 		if content := bytes.TrimSpace(r.Message.Content); (r.Type == "user" || r.Type == "assistant") &&
 			len(content) > 0 && content[0] == '[' && json.Unmarshal(content, &blocks) != nil {
@@ -134,6 +139,11 @@ func readClaudeChangedInputStop(input io.Reader, state record.Lifecycle, since i
 		case "cost-state", "ai-title", "last-prompt", "mode", "permission-mode", "atis-latch",
 			"tools-used", "file-history-snapshot", "file-history-delta":
 			continue
+		case "api-request-route":
+			if stop.finishedMS != 0 {
+				stop = claudeChangedInputStop{}
+			}
+			continue
 		case "queue-operation":
 			switch row.Operation {
 			case "enqueue":
@@ -150,6 +160,10 @@ func readClaudeChangedInputStop(input io.Reader, state record.Lifecycle, since i
 		case "attachment":
 			if stop.finishedMS != 0 || r.Attachment.Type == "queued_command" {
 				stop = claudeChangedInputStop{}
+			} else if stop.anchor != "" && stop.hook == "" && r.UUID != "" && r.Parent == stop.anchor &&
+				row.Attachment.HookEvent == "Stop" &&
+				(r.Attachment.Type == "hook_success" || r.Attachment.Type == "hook_non_blocking_error") {
+				stop.anchor = r.UUID
 			}
 		case "system":
 			switch r.Subtype {
@@ -161,7 +175,7 @@ func readClaudeChangedInputStop(input io.Reader, state record.Lifecycle, since i
 				active, branch = r.UUID, r.UUID
 				stop = claudeChangedInputStop{}
 			case "stop_hook_summary":
-				if stop.final == "" || r.Parent != stop.final || stop.hook != "" ||
+				if stop.anchor == "" || r.Parent != stop.anchor || stop.hook != "" ||
 					r.PreventedContinuation == nil || *r.PreventedContinuation ||
 					r.AddedContext != nil && len(*r.AddedContext) != 0 {
 					stop = claudeChangedInputStop{}
@@ -218,7 +232,7 @@ func readClaudeChangedInputStop(input io.Reader, state record.Lifecycle, since i
 				}
 				if branch == active && !r.APIError && r.Message.StopReason == "end_turn" &&
 					strings.TrimSpace(text) != "" && len(pending) == 0 {
-					stop = claudeChangedInputStop{final: r.UUID, answeredAt: stamp}
+					stop = claudeChangedInputStop{anchor: r.UUID, answeredAt: stamp}
 				}
 			}
 		default:
