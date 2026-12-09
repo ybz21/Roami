@@ -99,7 +99,7 @@ func (l *antigravityConversationLog) monitor(pid int) {
 	inspector := terminal.UnixBackend{}
 	identity, err := inspector.ProcessIdentity(pid)
 	observer, observerErr := inspector.ProcessIdentity(os.Getpid())
-	home, homeErr := os.UserHomeDir()
+	home, homeErr := agent.AntigravityUserHomeDir()
 	// Agy can replace its executable between the version probe and launch.
 	binary, binaryErr := os.Stat(filepath.Join("/proc", strconv.Itoa(pid), "exe"))
 	if err != nil || observerErr != nil || homeErr != nil || !filepath.IsAbs(home) || binaryErr != nil || !os.SameFile(l.binary, binary) {
@@ -261,7 +261,7 @@ func readAntigravityConversation(lockDir string, pid int) (AntigravityConversati
 	raw, err := io.ReadAll(io.LimitReader(f, 4097))
 	_ = f.Close()
 	var binding AntigravityConversation
-	home, homeErr := os.UserHomeDir()
+	home, homeErr := agent.AntigravityUserHomeDir()
 	current, currentErr := inspector.ProcessIdentity(pid)
 	if err != nil || len(raw) > 4096 || json.Unmarshal(raw, &binding) != nil ||
 		binding.Process != token || currentErr != nil || current != token || homeErr != nil || binding.Home != home ||
@@ -275,14 +275,36 @@ func readAntigravityConversation(lockDir string, pid int) (AntigravityConversati
 // OpenAntigravityTranscript walks the fixed vendor layout by descriptor.
 // A symlink can never substitute a conversation or another user's file.
 func OpenAntigravityTranscript(binding AntigravityConversation) (*AntigravityTranscriptFile, error) {
-	if !agent.ValidAntigravityConversationID(binding.ID) {
+	if !agent.ValidAntigravityConversationID(binding.ID) || !filepath.IsAbs(binding.Home) {
 		return nil, os.ErrInvalid
 	}
-	dir, err := unix.Open(binding.Home, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	parts := []string{".gemini", "antigravity-cli", "brain", binding.ID, ".system_generated", "logs"}
+	return openAntigravityTranscriptWalk(binding.Home, parts)
+}
+
+// OpenAntigravityTranscriptInProviderHome opens transcript.jsonl rooted at a canonical
+// ProviderHome (<home>/.gemini/antigravity-cli), enforcing owner, O_NOFOLLOW, 0022, and Nlink == 1
+// at every directory level and on the opened transcript descriptor.
+func OpenAntigravityTranscriptInProviderHome(providerHome, conversationID string) (*AntigravityTranscriptFile, error) {
+	if !agent.ValidAntigravityConversationID(conversationID) || !filepath.IsAbs(providerHome) {
+		return nil, os.ErrInvalid
+	}
+	resolved, err := filepath.EvalSymlinks(providerHome)
+	if err != nil || resolved != filepath.Clean(providerHome) {
+		return nil, os.ErrPermission
+	}
+	if filepath.Base(resolved) == "antigravity-cli" && filepath.Base(filepath.Dir(resolved)) == ".gemini" {
+		userHome := filepath.Dir(filepath.Dir(resolved))
+		return openAntigravityTranscriptWalk(userHome, []string{".gemini", "antigravity-cli", "brain", conversationID, ".system_generated", "logs"})
+	}
+	return openAntigravityTranscriptWalk(resolved, []string{"brain", conversationID, ".system_generated", "logs"})
+}
+
+func openAntigravityTranscriptWalk(root string, parts []string) (*AntigravityTranscriptFile, error) {
+	dir, err := unix.Open(root, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return nil, err
 	}
-	parts := []string{".gemini", "antigravity-cli", "brain", binding.ID, ".system_generated", "logs"}
 	for i := 0; ; i++ {
 		var st unix.Stat_t
 		if unix.Fstat(dir, &st) != nil || st.Uid != uint32(os.Geteuid()) || st.Mode&0022 != 0 {

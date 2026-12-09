@@ -11,7 +11,10 @@ import (
 
 func Args(spec record.Spec, provider string) []string {
 	args := agent.AntigravityOptions(agent.StartOpts{Model: spec.Model, Permission: spec.Permission})
-	args = append(args, "--settings", agent.AntigravityAPIKeySettings, "--input-format", "stream-json",
+	if agent.AntigravityUseAPIKey() {
+		args = append(args, "--settings", agent.AntigravityAPIKeySettings)
+	}
+	args = append(args, "--input-format", "stream-json",
 		"--output-format", "stream-json", "--disable-slash-commands")
 	if provider != "" {
 		args = append(args, "--conversation", provider)
