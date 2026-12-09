@@ -46,6 +46,7 @@
   display: grid; place-items: center; border-radius: 9px;
   background: var(--accent-solid); color: #fff; font: 600 var(--fs-micro)/1 ui-monospace, monospace;
 }
+.tt-chat-overlay { position: absolute; inset: 0; z-index: var(--z-sticky); }
 .tt-terminal-only { color: var(--text-dim); font-size: var(--fs-sm); }
 .tt-terminal-only-bar {
   flex: 0 0 auto; padding: var(--sp-1) var(--sp-3);

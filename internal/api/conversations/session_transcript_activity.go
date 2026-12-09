@@ -7,7 +7,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ybz21/Roami/internal/agent"
 	agentstartup "github.com/ybz21/Roami/internal/agent/startup"
+	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
 )
 
 type activityTranscriptKey struct {
@@ -70,18 +72,28 @@ func (previous ActivityTranscripts) Sample(
 	now time.Time,
 	binding func(string, string) (string, bool),
 	antigravityLockDir string,
+	observe func(string) (sessionbackend.SessionState, bool),
 ) ActivityTranscripts {
 	next := previous.sample(panes, now, binding)
-	if antigravityLockDir == "" {
+	if observe == nil {
 		return next
 	}
 	for i := range panes {
 		pane := &panes[i]
-		if pane.Agent.Kind != "antigravity" || pane.PID <= 0 {
+		if pane.Agent.Kind != "antigravity" || pane.PID <= 0 || !IsNativeIdentity(pane.Identity) {
 			continue
 		}
-		conv, ok := agentstartup.FindAntigravityConversation(antigravityLockDir, pane.PID)
-		if !ok || conv.ID == "" {
+		observed, hasObserved := observe(pane.Session)
+		if !hasObserved ||
+			observed.Status != sessionbackend.StatusAlive ||
+			observed.HostInstanceID == "" ||
+			observed.ActivePaneID == "" ||
+			observed.PID != pane.PID ||
+			NativeIdentity(observed.HostInstanceID, observed.SessionID) != pane.Identity {
+			continue
+		}
+		conv, ok := ResolvePaneAntigravityConversation(antigravityLockDir, pane.PID, observed, true)
+		if !ok || !agent.ValidAntigravityConversationID(conv.ID) {
 			continue
 		}
 		if at := antigravityTranscriptActivity(conv, now); at > 0 {

@@ -176,63 +176,28 @@ func ownsAntigravityProcess(procDir string) bool {
 // FindAntigravityConversation walks the selected pane's children, including
 // children spawned by other threads. Ambiguous panes have no rendered binding.
 func FindAntigravityConversation(lockDir string, panePID int) (AntigravityConversation, bool) {
-	if panePID <= 0 || lockDir == "" {
-		return AntigravityConversation{}, false
-	}
-	pids := []int{panePID}
-	seen := map[int]bool{panePID: true}
-	found := 0
-	for i := 0; i < len(pids); i++ {
-		pid := pids[i]
-		procDir := filepath.Join("/proc", strconv.Itoa(pid))
-		if !ownsAntigravityProcess(procDir) {
-			continue
-		}
-		raw, err := os.ReadFile(filepath.Join(procDir, "stat"))
-		end := bytes.LastIndexByte(raw, ')')
-		if err != nil || end+2 >= len(raw) || end < 0 {
-			continue
-		}
-		switch raw[end+2] {
-		case 'T', 't', 'Z', 'X':
-			continue
-		}
-		args, _ := os.ReadFile(filepath.Join(procDir, "cmdline"))
-		if cmd, _, ok := bytes.Cut(args, []byte{0}); ok && filepath.Base(string(cmd)) == "agy" {
-			if found != 0 {
-				return AntigravityConversation{}, false
-			}
-			found = pid
-			continue
-		}
-		taskDir := filepath.Join(procDir, "task")
-		threads, _ := os.ReadDir(taskDir)
-		for _, thread := range threads {
-			children, _ := os.ReadFile(filepath.Join(taskDir, thread.Name(), "children"))
-			for _, child := range bytes.Fields(children) {
-				childPID, err := strconv.Atoi(string(child))
-				if err != nil || childPID <= 0 || seen[childPID] {
-					continue
-				}
-				if len(pids) == 128 {
-					return AntigravityConversation{}, false
-				}
-				seen[childPID] = true
-				pids = append(pids, childPID)
-			}
-		}
-	}
-	return readAntigravityConversation(lockDir, found)
+	return ResolveAntigravityConversation(lockDir, panePID, AntigravityResolveOptions{})
 }
 
 // The provider's arguments and logs are never exposed.
 func readAntigravityConversation(lockDir string, pid int) (AntigravityConversation, bool) {
+	return readAntigravityConversationWithIdentity(lockDir, pid, "")
+}
+
+func readAntigravityConversationForRef(lockDir string, proc antigravityProcessRef) (AntigravityConversation, bool) {
+	if proc.pid <= 0 || proc.identity == "" {
+		return AntigravityConversation{}, false
+	}
+	return readAntigravityConversationWithIdentity(lockDir, proc.pid, proc.identity)
+}
+
+func readAntigravityConversationWithIdentity(lockDir string, pid int, expectedIdentity string) (AntigravityConversation, bool) {
 	if pid <= 0 || lockDir == "" {
 		return AntigravityConversation{}, false
 	}
 	inspector := terminal.UnixBackend{}
 	token, err := inspector.ProcessIdentity(pid)
-	if err != nil {
+	if err != nil || (expectedIdentity != "" && token != expectedIdentity) {
 		return AntigravityConversation{}, false
 	}
 	procDir := filepath.Join("/proc", strconv.Itoa(pid))
@@ -301,26 +266,9 @@ func OpenAntigravityTranscriptInProviderHome(providerHome, conversationID string
 }
 
 func openAntigravityTranscriptWalk(root string, parts []string) (*AntigravityTranscriptFile, error) {
-	dir, err := unix.Open(root, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	dir, err := openSafeAntigravityDir(root, parts...)
 	if err != nil {
 		return nil, err
-	}
-	for i := 0; ; i++ {
-		var st unix.Stat_t
-		if unix.Fstat(dir, &st) != nil || st.Uid != uint32(os.Geteuid()) || st.Mode&0022 != 0 {
-			_ = unix.Close(dir)
-			return nil, os.ErrPermission
-		}
-		if i == len(parts) {
-			break
-		}
-		part := parts[i]
-		next, err := unix.Openat(dir, part, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-		_ = unix.Close(dir)
-		if err != nil {
-			return nil, err
-		}
-		dir = next
 	}
 	defer unix.Close(dir)
 	fd, err := unix.Openat(dir, "transcript.jsonl", unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
