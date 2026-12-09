@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -26,6 +25,13 @@ const (
 	readTimeout  = 600 * time.Millisecond
 	maxStoreSize = 512 << 20
 	maxMessage   = 512 << 10
+	maxMsgID     = 160
+	maxRole      = 32
+	maxTurnID    = 70
+	maxStatus    = 32
+	maxHistory   = 160
+	maxDirectory = 4096
+	maxDisplay   = 4 << 20
 )
 
 func DefaultHome() string {
@@ -35,7 +41,13 @@ func DefaultHome() string {
 	return profileHome(os.Getenv("HOME"), os.Getenv("MINIMAX_PROFILE"))
 }
 
-var profileName = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
+var profileName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+var reservedProfile = regexp.MustCompile(`(?i)^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$`)
+
+func validProfile(profile string) bool {
+	return profileName.MatchString(profile) && !strings.Contains(profile, "..") &&
+		!strings.HasSuffix(profile, ".") && !reservedProfile.MatchString(profile)
+}
 
 func profileHome(home, profile string) string {
 	if !filepath.IsAbs(home) {
@@ -44,7 +56,7 @@ func profileHome(home, profile string) string {
 	if profile == "" || profile == "default" {
 		return filepath.Join(home, ".minimax")
 	}
-	if profileName.MatchString(profile) {
+	if validProfile(profile) {
 		return filepath.Join(home, ".minimax-"+profile)
 	}
 	return ""
@@ -71,27 +83,10 @@ func openPrivate(root *os.Root, name string) (*os.File, error) {
 	return file, nil
 }
 
-func openHome(home string) (*os.Root, error) {
-	if !filepath.IsAbs(home) || filepath.Clean(home) != home {
+func ReadPrivateFile(home, name string, limit int64) ([]byte, error) {
+	if filepath.Base(name) != name || limit < 1 {
 		return nil, os.ErrInvalid
 	}
-	canonical, err := filepath.EvalSymlinks(home)
-	if err != nil || canonical != home {
-		return nil, os.ErrPermission
-	}
-	root, err := os.OpenRoot(home)
-	if err != nil {
-		return nil, err
-	}
-	info, err := root.Stat(".")
-	if err != nil || !info.IsDir() || info.Mode().Perm()&0002 != 0 || !fsguard.OwnedByCurrentUser(info) {
-		root.Close()
-		return nil, os.ErrPermission
-	}
-	return root, nil
-}
-
-func ReadPrivateFile(home, name string, limit int64) ([]byte, error) {
 	root, err := openHome(home)
 	if err != nil {
 		return nil, err
@@ -107,61 +102,6 @@ func ReadPrivateFile(home, name string, limit int64) ([]byte, error) {
 		return nil, os.ErrInvalid
 	}
 	return raw, err
-}
-
-func withDB(home string, read func(context.Context, *sql.DB) error) error {
-	root, err := openHome(home)
-	if err != nil {
-		return err
-	}
-	defer root.Close()
-	// SQLite opens sidecars internally. Keep their directory private and verify every existing inode.
-	for _, dir := range []string{"v2", "v2/sqlite"} {
-		info, err := root.Lstat(dir)
-		if err != nil || !info.IsDir() || info.Mode().Perm()&0002 != 0 || !fsguard.OwnedByCurrentUser(info) ||
-			dir == "v2/sqlite" && info.Mode().Perm()&0022 != 0 {
-			return os.ErrPermission
-		}
-	}
-	files := map[string]os.FileInfo{}
-	for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
-		f, err := openPrivate(root, databasePath+suffix)
-		if suffix != "" && errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		defer f.Close()
-		info, err := f.Stat()
-		if err != nil || info.Size() > maxStoreSize {
-			return os.ErrInvalid
-		}
-		files[suffix] = info
-	}
-	u := url.URL{Scheme: "file", Path: filepath.Join(home, databasePath), RawQuery: "mode=ro&_pragma=query_only(ON)&_pragma=trusted_schema(OFF)&_pragma=busy_timeout(150)"}
-	db, err := sql.Open("sqlite", u.String())
-	if err != nil {
-		return err
-	}
-	defer db.Close()
-	db.SetMaxOpenConns(1)
-	ctx, cancel := context.WithTimeout(context.Background(), readTimeout)
-	defer cancel()
-	if err := read(ctx, db); err != nil {
-		return err
-	}
-	for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
-		info, err := root.Lstat(databasePath + suffix)
-		old := files[suffix]
-		if old == nil && errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		if err != nil || !privateFile(info) || !os.SameFile(info, old) {
-			return os.ErrPermission
-		}
-	}
-	return nil
 }
 
 type Session struct {
@@ -184,12 +124,22 @@ func lookup(ctx context.Context, db *sql.DB, id string) (session Session, err er
 	session.ID = id
 	err = db.QueryRowContext(ctx, `SELECT workspace_dir, status, history_relative_dir, created_at_ms, updated_at_ms
 		FROM local_runtime_sessions WHERE session_id = ? AND parent_session_id IS NULL AND archived = 0
-		AND session_kind = 'conversation' AND length(workspace_dir) <= 4096 AND length(history_relative_dir) <= 160`, id).
+		AND session_kind = 'conversation'
+		AND typeof(workspace_dir) = 'text' AND length(CAST(workspace_dir AS BLOB)) <= ?
+		AND typeof(status) = 'text' AND length(CAST(status AS BLOB)) <= ?
+		AND typeof(history_relative_dir) = 'text' AND length(CAST(history_relative_dir AS BLOB)) <= ?
+		AND typeof(created_at_ms) = 'integer' AND typeof(updated_at_ms) = 'integer'`, id, maxDirectory, maxStatus, maxHistory).
 		Scan(&session.Directory, &session.Status, &session.History, &session.CreatedMS, &session.UpdatedMS)
-	if err == nil && (!filepath.IsAbs(session.Directory) || session.CreatedMS <= 0 || !validHistory(session)) {
+	if err == nil && (!filepath.IsAbs(session.Directory) || !boundedText(session.Directory, maxDirectory) ||
+		!boundedText(session.Status, maxStatus) || !boundedText(session.History, maxHistory) ||
+		session.CreatedMS <= 0 || session.UpdatedMS < session.CreatedMS || !validHistory(session)) {
 		err = os.ErrInvalid
 	}
 	return session, err
+}
+
+func boundedText(text string, limit int) bool {
+	return text != "" && len(text) <= limit && !strings.ContainsRune(text, 0)
 }
 
 var datedHistory = regexp.MustCompile(`^[0-9]{4}/[0-9]{2}/[0-9]{2}/[0-9]{2}-[0-9]{2}-[0-9]{2}-[0-9]{3}-session_[A-Za-z0-9_-]+$`)
@@ -214,10 +164,15 @@ func Display(home, id string, offset, before int64, limit int) (messages []Displ
 		if offset == 0 {
 			order = "DESC"
 		}
-		rows, err := db.QueryContext(ctx, `SELECT id, msg_id, role, COALESCE(turn_id,''), created_at_ms,
-			CASE WHEN length(CAST(data_json AS BLOB)) <= ? THEN data_json ELSE '' END
+		rows, err := db.QueryContext(ctx, `SELECT
+			CASE WHEN typeof(id) = 'integer' THEN id END,
+			CASE WHEN typeof(msg_id) = 'text' AND length(CAST(msg_id AS BLOB)) <= ? THEN msg_id END,
+			CASE WHEN typeof(role) = 'text' AND length(CAST(role AS BLOB)) <= ? THEN role END,
+			CASE WHEN turn_id IS NULL THEN '' WHEN typeof(turn_id) = 'text' AND length(CAST(turn_id AS BLOB)) <= ? THEN turn_id END,
+			CASE WHEN typeof(created_at_ms) = 'integer' THEN created_at_ms END,
+			CASE WHEN typeof(data_json) = 'text' AND length(CAST(data_json AS BLOB)) <= ? THEN data_json END
 			FROM local_runtime_message_rows WHERE session_id = ? AND id >= ? AND (? = 0 OR id < ?)
-			ORDER BY id `+order+" LIMIT ?", maxMessage, id, offset, before, before, limit+1)
+			ORDER BY id `+order+" LIMIT ?", maxMsgID, maxRole, maxTurnID, maxMessage, id, offset, before, before, limit+1)
 		if err != nil {
 			return err
 		}
@@ -229,8 +184,12 @@ func Display(home, id string, offset, before int64, limit int) (messages []Displ
 			if err := rows.Scan(&m.Row, &m.ID, &m.Role, &m.Turn, &m.Time, &raw); err != nil {
 				return err
 			}
-			total += len(raw)
-			if len(messages) == limit || total > 4<<20 {
+			if !boundedText(m.ID, maxMsgID) || !boundedText(m.Role, maxRole) ||
+				m.Turn != "" && !ValidTurnID(m.Turn) || m.Row <= 0 || m.Time <= 0 || len(raw) > maxMessage {
+				return os.ErrInvalid
+			}
+			total += len(raw) + len(m.ID) + len(m.Role) + len(m.Turn) + 16
+			if len(messages) == limit || total > maxDisplay {
 				more = true
 				break
 			}
@@ -239,6 +198,9 @@ func Display(home, id string, offset, before int64, limit int) (messages []Displ
 		}
 		return rows.Err()
 	})
+	if err != nil {
+		return nil, false, err
+	}
 	if offset == 0 {
 		for i, j := 0, len(messages)-1; i < j; i, j = i+1, j-1 {
 			messages[i], messages[j] = messages[j], messages[i]
@@ -250,25 +212,31 @@ func Display(home, id string, offset, before int64, limit int) (messages []Displ
 type Turn struct {
 	Prompt, Answer, Reason, Ingress string
 	FinishedMS                      int64
+	FailureEvent                    string `json:",omitempty"`
 }
 
 func ObserveTurn(home, id, directory, turn string) (result Turn, err error) {
 	if !ValidConversationID(id) || !ValidTurnID(turn) {
 		return result, os.ErrInvalid
 	}
-	err = withDB(home, func(ctx context.Context, db *sql.DB) error {
+	err = withStore(home, func(ctx context.Context, db *sql.DB, root *os.Root) error {
 		session, err := lookup(ctx, db, id)
-		if err != nil || session.Directory != directory || session.Status != "idle" && session.Status != "aborted" {
+		if err != nil || session.Directory != directory || session.Status != "idle" && session.Status != "aborted" && session.Status != "error" {
 			return fmt.Errorf("MCODE_SESSION_NOT_IDLE")
 		}
 		if err := db.QueryRowContext(ctx, `SELECT completed_at_ms, status FROM local_runtime_turn_ingress
-			WHERE session_id = ? AND turn_id = ? AND status IN ('completed', 'aborted') AND typeof(completed_at_ms) = 'integer'`, id, turn).
-			Scan(&result.FinishedMS, &result.Ingress); err != nil || result.FinishedMS <= 0 {
+			WHERE session_id = ? AND turn_id = ? AND status IN ('completed', 'aborted', 'failed')
+			AND typeof(status) = 'text' AND length(CAST(status AS BLOB)) <= ? AND typeof(completed_at_ms) = 'integer'`, id, turn, maxStatus).
+			Scan(&result.FinishedMS, &result.Ingress); err != nil || result.FinishedMS <= 0 || !boundedText(result.Ingress, maxStatus) {
 			return fmt.Errorf("MCODE_TURN_NOT_COMPLETE")
 		}
 		var raw string
 		if err := db.QueryRowContext(ctx, `SELECT data_json FROM local_runtime_message_rows WHERE session_id = ? AND turn_id = ?
-			AND role = 'user' AND length(CAST(data_json AS BLOB)) <= ? ORDER BY id LIMIT 1`, id, turn, maxMessage).Scan(&raw); err != nil {
+			AND role = 'user' AND typeof(data_json) = 'text' AND length(CAST(data_json AS BLOB)) <= ?
+			ORDER BY id LIMIT 1`, id, turn, maxMessage).Scan(&raw); err != nil || len(raw) > maxMessage {
+			if err == nil {
+				return os.ErrInvalid
+			}
 			return err
 		}
 		var prompt struct {
@@ -279,9 +247,16 @@ func ObserveTurn(home, id, directory, turn string) (result Turn, err error) {
 			return os.ErrInvalid
 		}
 		result.Prompt = prompt.Text
-		result.Answer, result.Reason, err = observedMessages(ctx, home, session, turn)
+		result.Answer, result.Reason, err = observedMessages(ctx, root, session, turn)
+		if err == nil && result.Reason == "" && result.Ingress == "failed" && session.Status == "error" {
+			result.FailureEvent, err = projectedFailure(ctx, db, id, turn, result.FinishedMS)
+			if err == nil {
+				result.Reason = "error"
+			}
+		}
 		if err == nil && !(result.Ingress == "completed" && session.Status == "idle" && result.Reason == "stop" && strings.TrimSpace(result.Answer) != "" ||
-			result.Ingress == "aborted" && result.Reason == "aborted") {
+			result.Ingress == "aborted" && result.Reason == "aborted" ||
+			result.Ingress == "failed" && (session.Status == "idle" || session.Status == "error") && result.Reason == "error") {
 			err = os.ErrInvalid
 		}
 		return err
@@ -289,23 +264,37 @@ func ObserveTurn(home, id, directory, turn string) (result Turn, err error) {
 	return result, err
 }
 
-func observedMessages(ctx context.Context, home string, session Session, turn string) (answer, reason string, err error) {
-	root, err := openHome(home)
+// MCode can rewind failed assistant rows while retaining the same turn's terminal projection.
+func projectedFailure(ctx context.Context, db *sql.DB, session, turn string, completed int64) (string, error) {
+	var event string
+	err := db.QueryRowContext(ctx, `SELECT a.event_id
+		FROM local_runtime_session_agent_state a
+		JOIN local_runtime_turn_ingress i ON i.session_id=a.session_id AND i.turn_id=a.turn_id
+		WHERE a.session_id=? AND a.turn_id=? AND a.terminal_outcome='failed'
+		AND typeof(a.event_id)='text' AND length(CAST(a.event_id AS BLOB)) <= 160
+		AND typeof(a.turn_sequence)='integer' AND typeof(i.accepted_sequence)='integer'
+		AND a.turn_sequence=i.accepted_sequence AND a.turn_sequence > 0
+		AND typeof(a.updated_at_ms)='integer' AND typeof(i.accepted_at_ms)='integer'
+		AND i.accepted_at_ms > 0 AND a.updated_at_ms BETWEEN i.accepted_at_ms AND ?
+		AND NOT EXISTS (SELECT 1 FROM local_runtime_session_locks l WHERE l.session_id=a.session_id)`,
+		session, turn, completed).Scan(&event)
+	suffix, matches := strings.CutPrefix(event, "evt_"+turn+"_")
+	if err != nil || !boundedText(event, 160) || !matches || !failureEventSuffix.MatchString(suffix) {
+		return "", os.ErrInvalid
+	}
+	return event, nil
+}
+
+var failureEventSuffix = regexp.MustCompile(`^[a-z0-9_]+_[0-9]+$`)
+
+func observedMessages(ctx context.Context, root *os.Root, session Session, turn string) (answer, reason string, err error) {
+	directory := filepath.Join("v2/sessions", session.History)
+	parent, err := storeDirectory(root, directory)
 	if err != nil {
 		return "", "", err
 	}
-	defer root.Close()
-	name := filepath.Join("v2/sessions", session.History, "messages.jsonl")
-	if relative, err := filepath.EvalSymlinks(filepath.Join(home, name)); err != nil || relative != filepath.Join(home, name) {
-		return "", "", os.ErrPermission
-	}
-	for parent := filepath.Dir(name); parent != "."; parent = filepath.Dir(parent) {
-		info, err := root.Lstat(parent)
-		if err != nil || !info.IsDir() || info.Mode().Perm()&0002 != 0 || !fsguard.OwnedByCurrentUser(info) {
-			return "", "", os.ErrPermission
-		}
-	}
-	file, err := openPrivate(root, name)
+	defer parent.Close()
+	file, err := openPrivate(parent, "messages.jsonl")
 	if err != nil {
 		return "", "", err
 	}
@@ -370,9 +359,19 @@ func observedMessages(ctx context.Context, home string, session Session, turn st
 	if err := scanner.Err(); err != nil {
 		return "", "", err
 	}
-	current, err := root.Lstat(name)
+	latest, err := storeDirectory(root, directory)
+	if err != nil {
+		return "", "", err
+	}
+	defer latest.Close()
+	oldDir, err := parent.Stat(".")
+	newDir, newErr := latest.Stat(".")
+	if err != nil || newErr != nil || !os.SameFile(oldDir, newDir) {
+		return "", "", os.ErrInvalid
+	}
+	current, err := latest.Lstat("messages.jsonl")
 	if err != nil || !privateFile(current) || !os.SameFile(info, current) || current.Size() != info.Size() ||
-		!current.ModTime().Equal(info.ModTime()) || users != 1 || len(tools) != 0 || reason == "" {
+		!current.ModTime().Equal(info.ModTime()) || users != 1 || len(tools) != 0 {
 		return "", "", os.ErrInvalid
 	}
 	return answer, reason, nil
@@ -383,8 +382,9 @@ func LastTurn(home, id string) (turn string, err error) {
 		return "", os.ErrInvalid
 	}
 	err = withDB(home, func(ctx context.Context, db *sql.DB) error {
-		return db.QueryRowContext(ctx, `SELECT turn_id FROM local_runtime_turn_ingress WHERE session_id = ?
-			AND typeof(accepted_sequence) = 'integer' ORDER BY accepted_sequence DESC LIMIT 1`, id).Scan(&turn)
+		return db.QueryRowContext(ctx, `SELECT CASE WHEN typeof(turn_id) = 'text' AND length(CAST(turn_id AS BLOB)) <= ?
+			AND typeof(accepted_sequence) = 'integer' AND accepted_sequence > 0 THEN turn_id END
+			FROM local_runtime_turn_ingress WHERE session_id = ? ORDER BY accepted_sequence DESC LIMIT 1`, maxTurnID, id).Scan(&turn)
 	})
 	if err != nil || !ValidTurnID(turn) {
 		return "", os.ErrInvalid
@@ -404,9 +404,10 @@ func Follows(home, id, current, previous string) bool {
 			return os.ErrInvalid
 		}
 		var observed string
-		err := db.QueryRowContext(ctx, `SELECT turn_id FROM local_runtime_turn_ingress
-			WHERE session_id = ? AND accepted_sequence < ? ORDER BY accepted_sequence DESC LIMIT 1`, id, sequence).Scan(&observed)
-		if previous == "" && errors.Is(err, sql.ErrNoRows) || err == nil && observed == previous {
+		err := db.QueryRowContext(ctx, `SELECT CASE WHEN typeof(turn_id) = 'text' AND length(CAST(turn_id AS BLOB)) <= ?
+			AND typeof(accepted_sequence) = 'integer' THEN turn_id END FROM local_runtime_turn_ingress
+			WHERE session_id = ? AND accepted_sequence < ? ORDER BY accepted_sequence DESC LIMIT 1`, maxTurnID, id, sequence).Scan(&observed)
+		if previous == "" && errors.Is(err, sql.ErrNoRows) || err == nil && ValidTurnID(observed) && observed == previous {
 			return nil
 		}
 		return os.ErrInvalid
@@ -419,7 +420,7 @@ func LastActivity(home, id string) (at int64) {
 		return 0
 	}
 	if withDB(home, func(ctx context.Context, db *sql.DB) error {
-		return db.QueryRowContext(ctx, `SELECT created_at_ms FROM local_runtime_message_rows
+		return db.QueryRowContext(ctx, `SELECT CASE WHEN typeof(created_at_ms) = 'integer' THEN created_at_ms END FROM local_runtime_message_rows
 			WHERE session_id = ? AND role IN ('user', 'assistant') ORDER BY id DESC LIMIT 1`, id).Scan(&at)
 	}) != nil {
 		return 0

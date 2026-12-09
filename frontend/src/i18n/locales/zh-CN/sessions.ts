@@ -444,6 +444,7 @@ export default {
   'session.lifecycle.error.LIFECYCLE_REVIEW_NOT_READY': '审查 Agent 尚未就绪。检查安装、登录或工作区信任确认后重试。',
   'session.lifecycle.error.LIFECYCLE_REVIEW_REPOSITORY': '互审需要一个已有提交的 Git 工作区。',
   'session.lifecycle.error.LIFECYCLE_REVIEW_INVALID': '请选择可用的审查 Agent 和交审方式。',
+  'session.lifecycle.error.LIFECYCLE_MCODE_INVALID_COMMAND': '请检查 MiniMax Code 启动命令。只支持程序的绝对路径或 mcode，以及可选的 --model。',
   'session.lifecycle.error.LIFECYCLE_REVIEW_WORKSPACE': '请保留工作区，或先关闭关联的审查会话再清理。',
   'session.review.toggle': '互审',
   'session.review.reviewer': '审查者',

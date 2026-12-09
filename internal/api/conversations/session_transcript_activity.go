@@ -89,9 +89,12 @@ func (previous ActivityTranscripts) Sample(
 				entry.at = 0
 				if observed, ok := observe(pane.Session); ok && IsNativeIdentity(pane.Identity) &&
 					observed.PID == pane.PID && NativeIdentity(observed.HostInstanceID, observed.SessionID) == pane.Identity {
-					home, session := mcodeConversation(observed, pane.Agent.Pid)
-					if at := mcode.LastActivity(home, session.ID); at > 0 && at <= now.UnixMilli() {
-						entry.at = at / 1000
+					if binding, ok := mcodeConversation(observed, pane.Agent.Pid); ok {
+						at := mcode.LastActivity(binding.Home, binding.Session.ID)
+						if latest, alive := observe(pane.Session); alive && at > 0 && at <= now.UnixMilli() &&
+							recheckMCodeConversation(binding, observed, latest, pane.Agent.Pid) {
+							entry.at = at / 1000
+						}
 					}
 				}
 			}

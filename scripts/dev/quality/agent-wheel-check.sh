@@ -19,7 +19,7 @@ for bundle in standard product; do
         application=(--application roami_okr.runtime)
         tests=(test_context_rollover.py test_swarm_context_rollover.py test_swarm_goal_pulse.py test_swarm_member_health.py test_swarm_daily_http.py test_okr_development_skill.py)
     fi
-    tests+=(test_external_action_reconciliation.py test_preflight_gate.py test_local_go_gateway.py)
+    tests+=(test_external_action_reconciliation.py test_preflight_gate.py test_local_go_gateway.py test_executor_eligibility.py)
     ROAMI_AGENT_PRODUCT_BUNDLE="$bundled" uv build --wheel "$runtime" --out-dir "$folder"
     uv venv --python 3.12 "$folder/venv" --quiet
     uv pip sync --python "$folder/venv/bin/python" "$workspace/requirements.txt" --quiet

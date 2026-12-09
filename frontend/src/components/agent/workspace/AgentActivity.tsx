@@ -12,6 +12,7 @@ const toolNames: Record<string, string> = { session_send: 'send', target_search:
 const reasons: Record<string, string> = { USE_REGISTERED_CLI_CAPABILITY: 'commandUnavailable', INVALID_CLI_ARGUMENTS: 'commandArguments', INVALID_TOOL_ARGUMENTS: 'invalidArguments', MODEL_DEADLINE: 'modelTimeout', AGENT_TURN_DEADLINE: 'turnTimeout', COMMAND_EXIT_NONZERO: 'commandFailed', CODING_SESSION_TARGET_CONFLICT: 'targetConflict', SESSION_LIFECYCLE_UNAVAILABLE: 'callbacksMissing', SESSION_NOT_IDLE: 'sessionBusy', SESSION_TARGET_NOT_FOUND: 'sessionMissing', TOOL_OUTCOME_UNKNOWN: 'unknownReason', SESSION_TARGET_AMBIGUOUS: 'ambiguous', REMOTE_REQUIRED: 'remoteRequired', CONTEXT_TOO_LARGE: 'contextFull', ROAMI_CLI_AUTH_REQUIRED: 'authRequired', TASK_CONTINUATION_REQUIRED: 'continueTask', TASK_TARGET_REVIEW_REQUIRED: 'directoryReview', EXECUTION_DIRECTORY_UNAVAILABLE: 'directoryUnavailable', INVALID_EXECUTION_DIRECTORY: 'directoryInvalid' }
 
 export function activityReason(code: string | null | undefined, t: (key: string) => string, fallback = 'agent.activity.failedReason') {
+  if (code === 'MCODE_DRAFT_PENDING') return t('agent.task.failure.mcodeDraftPending')
   if (modelProxyFailureKey(code)) return t(modelProxyFailureKey(code)!)
   return t(code && reasons[code] ? 'agent.activity.' + reasons[code] : fallback)
 }

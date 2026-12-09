@@ -112,7 +112,7 @@ func (mcodeResidentTUIAdapter) BindUnmanaged(s Service, binding *SessionBinding,
 	if err != nil || observed.Directory != binding.Directory {
 		return fmt.Errorf("MCODE_SESSION_BINDING_UNAVAILABLE")
 	}
-	_, scope, processes, err := process.PaneSnapshot(binding.PID)
+	snapshot, scope, processes, err := process.PaneSnapshot(binding.PID)
 	if err != nil || processes[binding.PID] == "" {
 		return fmt.Errorf("SESSION_PROCESS_OBSERVATION_UNAVAILABLE")
 	}
@@ -120,13 +120,24 @@ func (mcodeResidentTUIAdapter) BindUnmanaged(s Service, binding *SessionBinding,
 	binding.ProviderID, binding.ProviderHome = id, home
 	binding.ProviderHomeProof, binding.ProviderHomeExplicit = sessionDirectoryProof(home), &explicit
 	binding.Scope, binding.Processes = scope, processes
+	binding.ForeignProcesses = map[int]string{}
+	descendants := process.Descendants(snapshot, binding.PID)
+	for pid, token := range processes {
+		if descendants[pid] == "" {
+			binding.ForeignProcesses[pid] = token
+		}
+	}
+	if !mcodesession.LiveStore(*binding) {
+		return fmt.Errorf("SESSION_PROCESS_IDENTITY_CHANGED")
+	}
 	return nil
 }
 
 func (mcodeResidentTUIAdapter) VerifySubmittedTurn(s Service, state record.Lifecycle, event SessionEvent) bool {
 	home := agentlifecycle.MCodeProfile(s.Runtime.DataDir)
 	if os.Getenv(mcode.DataDirEnv) != home ||
-		!state.InitialLaunch && (state.Binding.ProviderHome != home || state.Binding.ProviderHomeProof != sessionDirectoryProof(home)) {
+		!state.InitialLaunch && (state.Binding.ProviderHome != home || state.Binding.ProviderHomeProof != sessionDirectoryProof(home) ||
+			!mcodesession.LiveStore(state.Binding)) {
 		return false
 	}
 	return mcode.Follows(home, event.ProviderID, event.TurnID, state.TurnID)

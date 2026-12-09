@@ -281,7 +281,7 @@ export default function SoloTerminal({ name }: { name: string }) {
             tabEnd={tabEnd}
             {...runtime}
             sendKey={(seq) => runtime.termRefs.current[name]?.send(seq)}
-            agentKinds={agentKinds} antigravityChat={inventory.value.antigravityChat}
+            agentKinds={agentKinds} antigravityChat={inventory.value.antigravityChat} mcodeChat={inventory.value.mcodeChat}
             sessionVisible={!activeFile}
             onCollapse={hasSider ? undefined : () => { location.hash = '#/home' }}
             onOpenSession={paletteActions.openSession}

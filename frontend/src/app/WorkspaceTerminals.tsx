@@ -29,11 +29,12 @@ type WorkspaceTerminalsProps = {
   sessionVisible: boolean
   agentKinds: ReturnType<typeof useAgentKinds>
   antigravityChat?: Record<string, string>
+  mcodeChat?: Record<string, string>
   activeTaskLabel: string
   taskDir: string
   actions: TerminalActions
 }
-export default function WorkspaceTerminals({ workspace, runtime, inspector, pages, routing, hasSider, sessionVisible, agentKinds, antigravityChat, activeTaskLabel, taskDir, actions }: WorkspaceTerminalsProps) {
+export default function WorkspaceTerminals({ workspace, runtime, inspector, pages, routing, hasSider, sessionVisible, agentKinds, antigravityChat, mcodeChat, activeTaskLabel, taskDir, actions }: WorkspaceTerminalsProps) {
   const { t } = useI18n()
   const keys = useKeybindings()
   const { terms, active, taskView, space, activateSession, setOverlay, fileTabs, curFile, closeFileTab, pinFileTab, setFileMode, reveal, openFileTab, reorderTerm } = workspace
@@ -53,7 +54,7 @@ export default function WorkspaceTerminals({ workspace, runtime, inspector, page
       activityMap={activityMap}
       termRefs={termRefs} sendKey={sendKey}
       claudeMap={claudeMap} codexMap={codexMap} openCodeMap={openCodeMap}
-      agentKinds={agentKinds} antigravityChat={antigravityChat}
+      agentKinds={agentKinds} antigravityChat={antigravityChat} mcodeChat={mcodeChat}
       onRename={renameOpenTerm}
       onCollapse={hasSider ? undefined : () => { setOverlay(false); space.setDockOpen(false) }}
       onReorder={reorderTerm}

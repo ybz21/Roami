@@ -442,6 +442,7 @@ export default {
   'session.lifecycle.error.LIFECYCLE_REVIEW_NOT_READY': 'The reviewer is not ready. Check installation, sign-in, or workspace trust, then retry.',
   'session.lifecycle.error.LIFECYCLE_REVIEW_REPOSITORY': 'Peer review requires a Git workspace with an existing commit.',
   'session.lifecycle.error.LIFECYCLE_REVIEW_INVALID': 'Choose a review agent and trigger.',
+  'session.lifecycle.error.LIFECYCLE_MCODE_INVALID_COMMAND': 'Check the MiniMax Code launch command. Use mcode or an absolute executable path, with an optional --model.',
   'session.lifecycle.error.LIFECYCLE_REVIEW_WORKSPACE': 'Keep the worktree or close the associated review session before cleaning up.',
   'session.review.toggle': 'Peer review',
   'session.review.reviewer': 'Reviewer',

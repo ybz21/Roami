@@ -40,6 +40,9 @@ func (a *Handler) lifecycleReview(ctx context.Context, o life.Operation) (any, e
 	if spec == nil {
 		return nil, a.stopLifecycleReview(ctx, o)
 	}
+	if spec.Agent == "mcode" {
+		return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_REVIEW_INVALID"))
+	}
 	prepared, err := life.Result[lifecycleWorkspace](o, "workspace")
 	if err != nil {
 		return nil, err

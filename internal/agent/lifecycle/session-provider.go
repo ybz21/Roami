@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/ybz21/Roami/internal/agent/mcode"
 	"github.com/ybz21/Roami/internal/session/backend"
 )
 
@@ -17,25 +18,30 @@ func SessionResourceID(name, process, created, server, pane string) string {
 }
 
 type providerBinding struct {
-	Name              string         `json:"name"`
-	NativeProcess     string         `json:"nativeProcessIdentity"`
-	Created           string         `json:"created"`
-	Server            string         `json:"server"`
-	Pane              string         `json:"pane"`
-	PID               int            `json:"pid"`
-	Directory         string         `json:"directory"`
-	ProviderID        string         `json:"providerConversationId"`
-	HostProof         string         `json:"hostProof"`
-	DirectoryProof    string         `json:"directoryProof"`
-	ProviderHome      string         `json:"providerHome"`
-	ProviderHomeProof string         `json:"providerHomeProof"`
-	Processes         map[int]string `json:"processes"`
+	Name                 string         `json:"name"`
+	NativeProcess        string         `json:"nativeProcessIdentity"`
+	Created              string         `json:"created"`
+	Server               string         `json:"server"`
+	Pane                 string         `json:"pane"`
+	PID                  int            `json:"pid"`
+	Directory            string         `json:"directory"`
+	ProviderID           string         `json:"providerConversationId"`
+	HostProof            string         `json:"hostProof"`
+	DirectoryProof       string         `json:"directoryProof"`
+	ProviderHome         string         `json:"providerHome"`
+	ProviderHomeProof    string         `json:"providerHomeProof"`
+	Processes            map[int]string `json:"processes"`
+	ForeignProcesses     map[int]string `json:"foreignProcesses"`
+	Scope                string         `json:"scope"`
+	ProviderHomeExplicit *bool          `json:"providerHomeExplicit"`
+	ID                   string         `json:"id"`
 }
 
 // TranscriptBinding carries the identity-verified conversation and profile home for a managed session.
 type TranscriptBinding struct {
 	ProviderID   string
 	ProviderHome string
+	MCodeProcess mcode.PaneProcessProof
 }
 
 // SessionProvider reads the existing binding for a ready managed run.
@@ -70,9 +76,12 @@ func sessionProvider(root string, observed sessionbackend.SessionState, executor
 		return TranscriptBinding{}, true, err
 	}
 	var state struct {
-		Executor string          `json:"executor"`
-		State    string          `json:"state"`
-		Binding  providerBinding `json:"binding"`
+		Executor         string          `json:"executor"`
+		State            string          `json:"state"`
+		Binding          providerBinding `json:"binding"`
+		ProviderConflict *struct{}       `json:"providerConflict"`
+		InitialLaunch    bool            `json:"initialLaunch"`
+		Structured       bool            `json:"structured"`
 	}
 	if err := json.Unmarshal(data, &state); err != nil {
 		return TranscriptBinding{}, true, err
@@ -104,5 +113,16 @@ func sessionProvider(root string, observed sessionbackend.SessionState, executor
 			return TranscriptBinding{}, true, fmt.Errorf("SESSION_PROCESS_IDENTITY_CHANGED")
 		}
 	}
-	return TranscriptBinding{ProviderID: b.ProviderID, ProviderHome: b.ProviderHome}, true, nil
+	result := TranscriptBinding{ProviderID: b.ProviderID, ProviderHome: b.ProviderHome}
+	if executor == "mcode" {
+		token := b.Processes[pane.PID]
+		if state.ProviderConflict != nil || state.InitialLaunch || state.Structured || !mcode.ValidConversationID(b.ProviderID) ||
+			b.ID != observed.SessionID || b.NativeProcess != "linux:"+strconv.Itoa(pane.PID)+":"+token ||
+			b.ProviderHomeExplicit == nil || !*b.ProviderHomeExplicit ||
+			b.Scope == "" || token == "" || b.ForeignProcesses[pane.PID] == token {
+			return TranscriptBinding{}, true, fmt.Errorf("SESSION_PROVIDER_IDENTITY_CHANGED")
+		}
+		result.MCodeProcess = mcode.PaneProcessProof{RootPID: b.PID, Scope: b.Scope, Processes: b.Processes, ForeignProcesses: b.ForeignProcesses}
+	}
+	return result, true, nil
 }

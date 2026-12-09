@@ -223,8 +223,14 @@ func (a *Handler) SessionAgents(c *gin.Context) {
 	procs, alternatives := AgentProcesses(panes, true, nil)
 	kinds := make(map[string]string, len(procs))
 	antigravityChat := map[string]string{}
+	mcodeChat := map[string]string{}
 	for name, proc := range procs {
 		kinds[name] = proc.Kind
+		if proc.Kind == "mcode" || slices.Contains(alternatives[name], "mcode") {
+			if capability := a.mcodeChatCapability(ctx, name); capability != "" {
+				mcodeChat[name] = capability
+			}
+		}
 	}
 	for name, pane := range activeAntigravityPanes(panes) {
 		if kinds[name] != "antigravity" && !slices.Contains(alternatives[name], "antigravity") {
@@ -244,7 +250,7 @@ func (a *Handler) SessionAgents(c *gin.Context) {
 			kinds[name] = "antigravity"
 		}
 	}
-	c.JSON(http.StatusOK, gin.H{"data": kinds, "alternatives": alternatives, "antigravityChat": antigravityChat})
+	c.JSON(http.StatusOK, gin.H{"data": kinds, "alternatives": alternatives, "antigravityChat": antigravityChat, "mcodeChat": mcodeChat})
 }
 
 func AgentProcesses(panes []Pane, includeAlternatives bool, agentPanes map[string]AgentProcess) (map[string]AgentProcess, map[string][]string) {

@@ -16,7 +16,15 @@ type Host interface {
 }
 
 type Session struct {
-	Host Host
+	Host    Host
+	stopped func(record.SessionBinding) bool
+}
+
+func (s Session) stopConfirmed(binding record.SessionBinding) bool {
+	if s.stopped != nil {
+		return s.stopped(binding)
+	}
+	return LiveStore(binding) && process.Stopped(binding)
 }
 
 func bindingValid(b record.SessionBinding) bool {
@@ -31,18 +39,19 @@ func bindingsMatch(a, b record.SessionBinding) bool {
 	return bindingValid(a) && reflect.DeepEqual(a, b)
 }
 
-func liveStore(b record.SessionBinding) bool {
+func LiveStore(b record.SessionBinding) bool {
 	snapshot, scope, peers, err := process.PaneSnapshot(b.PID)
 	if err != nil || scope != b.Scope || peers[b.PID] != b.Processes[b.PID] {
 		return false
 	}
 	found := false
+	proof := provider.PaneProcessProof{RootPID: b.PID, Scope: b.Scope, Processes: b.Processes, ForeignProcesses: b.ForeignProcesses}
 	for pid, token := range process.Descendants(snapshot, b.PID) {
 		if peers[pid] != token {
 			continue
 		}
 		if provider.MatchesProcess(provider.ProcessArgv(pid)) {
-			if found || !provider.LiveStore(pid, b.ProviderHome) {
+			if found || !proof.Matches(pid, b.ProviderHome) {
 				return false
 			}
 			found = true

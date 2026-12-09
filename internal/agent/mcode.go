@@ -1,8 +1,41 @@
 package agent
 
 import (
+	"fmt"
+	"path/filepath"
+	"regexp"
+	"strings"
+
 	"github.com/ybz21/Roami/internal/agent/mcode"
 )
+
+var mcodeModel = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/+@-]{0,255}$`)
+
+func MCodeInvocation(command string) (binary, model string, err error) {
+	invalid := fmt.Errorf("LIFECYCLE_MCODE_INVALID_COMMAND")
+	words := literalCommand(command)
+	if len(words) == 0 || strings.ContainsAny(words[0], "\x00\r\n$\x60;|&<>") {
+		return "", "", invalid
+	}
+	binary = words[0]
+	if binary != "mcode" && (!filepath.IsAbs(binary) || filepath.Clean(binary) != binary || filepath.Base(binary) == ".") {
+		return "", "", invalid
+	}
+	switch {
+	case len(words) == 1:
+		return binary, "", nil
+	case len(words) == 2 && strings.HasPrefix(words[1], "--model="):
+		model = strings.TrimPrefix(words[1], "--model=")
+	case len(words) == 3 && (words[1] == "--model" || words[1] == "-m"):
+		model = words[2]
+	default:
+		return "", "", invalid
+	}
+	if !mcodeModel.MatchString(model) {
+		return "", "", invalid
+	}
+	return binary, model, nil
+}
 
 type mcodeAgent struct{}
 

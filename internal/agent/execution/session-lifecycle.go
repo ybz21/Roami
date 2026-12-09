@@ -14,9 +14,11 @@ import (
 	"time"
 
 	"github.com/ybz21/Roami/internal/agent/execution/journal"
+	mcodesession "github.com/ybz21/Roami/internal/agent/execution/mcode"
 	execoutput "github.com/ybz21/Roami/internal/agent/execution/output"
 	"github.com/ybz21/Roami/internal/agent/execution/process"
 	"github.com/ybz21/Roami/internal/agent/execution/record"
+	"github.com/ybz21/Roami/internal/agent/mcode"
 	sessmeta "github.com/ybz21/Roami/internal/session/store"
 	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
 )
@@ -439,6 +441,14 @@ func (s Service) continueSession(ctx context.Context, spec Spec) (Status, error)
 	binding.ProviderID = state.Binding.ProviderID
 	binding.ProviderHome, binding.ProviderHomeProof = state.Binding.ProviderHome, state.Binding.ProviderHomeProof
 	binding.ProviderHomeExplicit = state.Binding.ProviderHomeExplicit
+	if spec.Executor == "mcode" {
+		if !mcodesession.LiveStore(state.Binding) || !mcodesession.LiveStore(binding) {
+			return Status{}, fmt.Errorf("SESSION_PROCESS_IDENTITY_CHANGED")
+		}
+		if draft, err := mcode.HasDraft(binding.ProviderHome, binding.Directory, binding.ProviderID); err != nil || draft {
+			return Status{}, fmt.Errorf("MCODE_DRAFT_PENDING")
+		}
+	}
 	var workspace Workspace
 	if state.Workspace != nil {
 		workspace, err = s.recoveryWorkspace(ctx, *state.Workspace)

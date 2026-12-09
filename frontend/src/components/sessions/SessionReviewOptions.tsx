@@ -12,13 +12,14 @@ export function useReviewDraft(author: string, agents: AgentDefinition[], eligib
   const [enabled, setEnabled] = useState(false)
   const [choice, setChoice] = useState('')
   const [trigger, setTrigger] = useState<ReviewIntent['trigger']>('submit')
-  const suggested = agents.find(item => item.kind === (author === 'codex' ? 'claude' : 'codex'))
-    || agents.find(item => item.kind !== author) || agents[0]
-  const selected = agents.find(item => item.kind === choice) || suggested
+  const reviewers = agents.filter(item => item.kind !== 'mcode')
+  const suggested = reviewers.find(item => item.kind === (author === 'codex' ? 'claude' : 'codex'))
+    || reviewers.find(item => item.kind !== author) || reviewers[0]
+  const selected = reviewers.find(item => item.kind === choice) || suggested
   const available = eligible && author !== 'none' && author !== 'native' && !!selected
   const open = available && enabled
   return {
-    agents, available, open, selected, trigger, setTrigger, setChoice,
+    agents: reviewers, available, open, selected, trigger, setTrigger, setChoice,
     toggle: () => setEnabled(value => !value),
     reset: () => { setEnabled(false); setChoice(''); setTrigger('submit') },
     intent: (prefs: Preferences): ReviewIntent | undefined => open && selected

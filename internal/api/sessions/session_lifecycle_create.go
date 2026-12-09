@@ -395,8 +395,16 @@ func (a *Handler) lifecycleLaunch(ctx context.Context, o life.Operation) (any, e
 		mcodePrompt = prompt
 	}
 	if launch.Agent == "mcode" {
+		binary, model, err := agent.MCodeInvocation(launch.Command)
+		if err != nil {
+			return nil, lifecycleFailure(err)
+		}
 		cfg := spawn.DefaultAgentConfig(prepared.Path)
 		cfg.Kind, cfg.Interactive = "mcode", true
+		if binary != "mcode" {
+			cfg.MCodeBin = binary
+		}
+		cfg.Model = model
 		cfg, err = cfg.PrepareInteractive(rt)
 		if err != nil {
 			return nil, lifecycleFailure(err)

@@ -8,11 +8,13 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/ybz21/Roami/internal/fsguard"
+	"github.com/ybz21/Roami/internal/memguard"
 )
 
 func MatchesProcess(argv []string) bool {
@@ -75,17 +77,77 @@ func procEnvironment(pid int) (map[string]string, error) {
 	return env, nil
 }
 
-func parent(pid int) (int, error) {
+func processIdentity(pid int) (int, string, error) {
 	raw, err := procFile(pid, "stat", 8192)
 	if err != nil {
-		return 0, err
+		return 0, "", err
 	}
 	end := strings.LastIndexByte(string(raw), ')')
 	fields := strings.Fields(string(raw[end+1:]))
-	if end < 0 || len(fields) < 2 {
-		return 0, os.ErrInvalid
+	if end < 0 || len(fields) < 20 || fields[19] == "" {
+		return 0, "", os.ErrInvalid
 	}
-	return strconv.Atoi(fields[1])
+	parent, err := strconv.Atoi(fields[1])
+	return parent, fields[19], err
+}
+
+func StartToken(pid int) string {
+	_, token, err := processIdentity(pid)
+	if err != nil {
+		return ""
+	}
+	return token
+}
+
+func WithinPane(pid, root int, rootToken string) bool {
+	if root <= 1 || rootToken == "" {
+		return false
+	}
+	for depth := 0; pid > 1 && depth < 32; depth++ {
+		parent, token, err := processIdentity(pid)
+		if err != nil {
+			return false
+		}
+		if pid == root {
+			return token == rootToken
+		}
+		pid = parent
+	}
+	return false
+}
+
+// PaneProcessProof pins the original in-pane provider and its ancestry.
+type PaneProcessProof struct {
+	RootPID                     int
+	Scope                       string
+	Processes, ForeignProcesses map[int]string
+}
+
+func (b PaneProcessProof) contains(pid int, read func(int) (int, string, error), scoped func(int) (string, []int, error)) bool {
+	if b.RootPID <= 1 || b.Scope == "" || b.Processes[b.RootPID] == "" || b.Processes[pid] == "" {
+		return false
+	}
+	scope, peers, err := scoped(b.RootPID)
+	if err != nil || scope != b.Scope || !slices.Contains(peers, b.RootPID) || !slices.Contains(peers, pid) {
+		return false
+	}
+	for depth := 0; pid > 1 && depth < 32; depth++ {
+		parent, token, err := read(pid)
+		if err != nil || token == "" || b.Processes[pid] != token || b.ForeignProcesses[pid] == token || !slices.Contains(peers, pid) {
+			return false
+		}
+		if pid == b.RootPID {
+			return true
+		}
+		pid = parent
+	}
+	return false
+}
+
+func (b PaneProcessProof) Matches(pid int, home string) bool {
+	check := func() bool { return b.contains(pid, processIdentity, memguard.ScopeProcesses) }
+	env, err := procEnvironment(pid)
+	return err == nil && env[DataDirEnv] == home && check() && LiveStore(pid, home) && check()
 }
 
 // The native hook runner retains a small environment; recover the pane from its MCode parent.
@@ -99,7 +161,7 @@ func HookPane(pid int, home string) (session, pane string) {
 			return env["ROAMI_SESSION"], env["ROAMI_PANE"]
 		}
 		var err error
-		if pid, err = parent(pid); err != nil {
+		if pid, _, err = processIdentity(pid); err != nil {
 			return "", ""
 		}
 	}
@@ -114,12 +176,30 @@ func LiveStore(pid int, home string) bool {
 	if err != nil || env[DataDirEnv] != "" && env[DataDirEnv] != home {
 		return false
 	}
-	path := filepath.Join(home, databasePath)
-	current, err := os.Lstat(path)
-	if err != nil || !privateFile(current) {
+	root, err := openHome(home)
+	if err != nil {
 		return false
 	}
-	dir, err := os.Open(filepath.Join("/proc", strconv.Itoa(pid), "fd"))
+	defer root.Close()
+	source, err := storeDirectory(root, filepath.Dir(databasePath))
+	if err != nil {
+		return false
+	}
+	defer source.Close()
+	file, err := openPrivate(source, filepath.Base(databasePath))
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	current, err := file.Stat()
+	if err != nil {
+		return false
+	}
+	return liveStoreFD(filepath.Join("/proc", strconv.Itoa(pid), "fd"), filepath.Join(home, databasePath), current)
+}
+
+func liveStoreFD(dirPath, path string, current os.FileInfo) bool {
+	dir, err := os.Open(dirPath)
 	if err != nil {
 		return false
 	}
@@ -150,7 +230,7 @@ func LiveStore(pid int, home string) bool {
 }
 
 func Discover(pid int, directory string, started time.Time) (home, id string) {
-	if pid <= 1 || started.IsZero() || !filepath.IsAbs(directory) {
+	if pid <= 1 || started.IsZero() || !filepath.IsAbs(directory) || !InteractiveProcess(pid) {
 		return "", ""
 	}
 	argv := ProcessArgv(pid)
@@ -158,16 +238,23 @@ func Discover(pid int, directory string, started time.Time) (home, id string) {
 	if err != nil || !MatchesProcess(argv) {
 		return "", ""
 	}
+	explicit, ok := profileArg(argv)
+	if !ok {
+		return "", ""
+	}
 	home = env[DataDirEnv]
 	if home == "" {
-		profile := env["MINIMAX_PROFILE"]
-		for i := 1; i+1 < len(argv); i++ {
-			if argv[i] == "--profile" {
-				profile = argv[i+1]
-				break
-			}
+		profile := explicit
+		if profile == "" {
+			profile = env["MINIMAX_PROFILE"]
 		}
 		home = profileHome(env["HOME"], profile)
+		if home == "" {
+			return "", ""
+		}
+		if explicit == "" && !LiveStore(pid, home) {
+			home = profileFromFD(pid, env["HOME"])
+		}
 	}
 	if !LiveStore(pid, home) {
 		return "", ""
@@ -182,10 +269,11 @@ func Discover(pid int, directory string, started time.Time) (home, id string) {
 	// The TUI replaces argv with its process title. Only a recorded turn owner can
 	// identify a manually opened conversation after the original argv is lost.
 	err = withDB(home, func(ctx context.Context, db *sql.DB) error {
-		rows, err := db.QueryContext(ctx, `SELECT DISTINCT s.session_id
+		rows, err := db.QueryContext(ctx, `SELECT DISTINCT
+			CASE WHEN typeof(s.session_id) = 'text' AND length(CAST(s.session_id AS BLOB)) = 36 THEN s.session_id END
 			FROM local_runtime_turn_ingress i JOIN local_runtime_sessions s ON s.session_id = i.session_id
 			WHERE i.accepted_at_ms >= ? AND s.workspace_dir = ? AND s.parent_session_id IS NULL
-			AND s.archived = 0 AND s.session_kind = 'conversation' AND length(i.input_metadata_json) <= 16384
+			AND s.archived = 0 AND s.session_kind = 'conversation' AND length(CAST(i.input_metadata_json AS BLOB)) <= 16384
 			AND CASE WHEN json_valid(i.input_metadata_json) THEN
 				json_extract(i.input_metadata_json,'$.pluginHookSession.ownership.claimId') LIKE ? END
 			LIMIT 2`, started.UnixMilli(), directory, fmt.Sprintf("turn-lease:%d:%%", pid))
@@ -206,4 +294,42 @@ func Discover(pid int, directory string, started time.Time) (home, id string) {
 		return "", ""
 	}
 	return home, id
+}
+
+func profileFromFD(pid int, userHome string) string {
+	if !filepath.IsAbs(userHome) {
+		return ""
+	}
+	dir, err := os.Open(filepath.Join("/proc", strconv.Itoa(pid), "fd"))
+	if err != nil {
+		return ""
+	}
+	defer dir.Close()
+	fds, err := dir.Readdirnames(1025)
+	if err != nil && !errors.Is(err, io.EOF) || len(fds) > 1024 {
+		return ""
+	}
+	var home string
+	for _, fd := range fds {
+		target, err := os.Readlink(filepath.Join(dir.Name(), fd))
+		if err != nil {
+			return ""
+		}
+		candidate := strings.TrimSuffix(target, "/"+databasePath)
+		base := filepath.Base(candidate)
+		profile, named := strings.CutPrefix(base, ".minimax-")
+		if base == ".minimax" {
+			profile = "default"
+		} else if !named || !validProfile(profile) {
+			continue
+		}
+		if candidate == target || profileHome(userHome, profile) != candidate {
+			continue
+		}
+		if home != "" && candidate != home {
+			return ""
+		}
+		home = candidate
+	}
+	return home
 }

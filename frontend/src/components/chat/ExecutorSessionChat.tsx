@@ -20,17 +20,19 @@ export default function ExecutorSessionChat({ sessionId, sessionIdentity, execut
   onSend: (text: string) => Promise<void>; onCommand?: (text: string) => Promise<void>; onSession?: (id: string) => void
 }) {
   const { t } = useI18n()
-  const inventory = useAgentKindInventory(executor === 'antigravity')
+  const inventory = useAgentKindInventory(executor === 'antigravity' || executor === 'mcode')
   const antigravityIdentity = executor === 'antigravity' ? inventory.value.antigravityChat?.[sessionId] : undefined
-  const canRenderChat = hasRenderedChat(executor) || !!antigravityIdentity
+  const mcodeIdentity = executor === 'mcode' ? inventory.value.mcodeChat?.[sessionId] : undefined
+  const canRenderChat = hasRenderedChat(executor) || !!antigravityIdentity || !!mcodeIdentity
   const viewKey = storageKey || 'roami.executor.view:' + nodeApi('/sessions/' + encodeURIComponent(sessionId))
   const wantsChat = () => { try { return localStorage.getItem(viewKey) !== 'terminal' } catch { return true } }
   const [chat, setChat] = useState(() => canRenderChat && wantsChat())
   const [terminalOpened, setTerminalOpened] = useState(!chat)
+  const showChat = canRenderChat && chat
   useEffect(() => {
     if (!canRenderChat) { setChat(false); setTerminalOpened(true) }
-    else if (antigravityIdentity && wantsChat()) setChat(true)
-  }, [canRenderChat, antigravityIdentity]) // eslint-disable-line react-hooks/exhaustive-deps
+    else if ((antigravityIdentity || mcodeIdentity) && wantsChat()) setChat(true)
+  }, [canRenderChat, antigravityIdentity, mcodeIdentity]) // eslint-disable-line react-hooks/exhaustive-deps
   const selectView = useCallback((rendered: boolean) => {
     setChat(rendered)
     if (!rendered) setTerminalOpened(true)
@@ -40,7 +42,7 @@ export default function ExecutorSessionChat({ sessionId, sessionIdentity, execut
   }, [actionsContainer, viewKey])
   const showTerminal = useCallback(() => selectView(false), [selectView])
   const actions = <div className="executor-session-actions">
-      {canRenderChat && <AgentViewToggle agent={executor} chat={chat} onToggle={() => selectView(!chat)} />}
+      {canRenderChat && <AgentViewToggle agent={executor} chat={showChat} onToggle={() => selectView(!showChat)} />}
       {executor === 'antigravity' && inventory.loaded && !canRenderChat && <span className="tt-terminal-only" role="status">{t('chat.antigravityTerminalOnly')}</span>}
       {onSession && <button type="button" className="tt-act" onClick={() => onSession(sessionId)}>{t('agent.openSession')}</button>}
       {extraActions}
@@ -48,15 +50,15 @@ export default function ExecutorSessionChat({ sessionId, sessionIdentity, execut
   return <div className="executor-session-chat">
     {actionsContainer === undefined ? actions : actionsContainer && createPortal(actions, actionsContainer)}
     <div className="executor-session-view">
-      {terminalOpened && <div className="executor-session-terminal" style={{ visibility: chat ? 'hidden' : 'visible', pointerEvents: chat ? 'none' : 'auto' }} aria-hidden={chat}>
-        <Term name={sessionId} fontSize={Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--fs-sm'))} active={!chat} restore={false} />
+      {(terminalOpened || !canRenderChat) && <div className="executor-session-terminal" style={{ visibility: showChat ? 'hidden' : 'visible', pointerEvents: showChat ? 'none' : 'auto' }} aria-hidden={showChat}>
+        <Term name={sessionId} fontSize={Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--fs-sm'))} active={!showChat} restore={false} />
       </div>}
-      {chat && (executor === 'antigravity' && antigravityIdentity
+      {showChat && (executor === 'antigravity' && antigravityIdentity
         ? <AntigravityChat name={sessionId} identity={antigravityIdentity} sessionIdentity={sessionIdentity} active onSend={onSend} />
         : executor === 'codex' ? <CodexChat name={sessionId} sessionIdentity={sessionIdentity} mainTurn={mainTurn} onSend={onSend} onCommand={onCommand} blockedReason={blockedReason} />
         : executor === 'claude' ? <ClaudeChat name={sessionId} sessionIdentity={sessionIdentity} mainTurn={mainTurn} onSend={onSend} onCommand={onCommand} onShowTerminal={showTerminal} blockedReason={blockedReason} />
         : executor === 'pi' ? <PiChat name={sessionId} sessionIdentity={sessionIdentity} onSend={onSend} />
-        : executor === 'mcode' ? <MCodeChat name={sessionId} sessionIdentity={sessionIdentity} onSend={onSend} />
+        : executor === 'mcode' ? <MCodeChat key={mcodeIdentity} name={sessionId} sessionIdentity={sessionIdentity} onSend={onSend} />
         : <OpenCodeChat name={sessionId} sessionIdentity={sessionIdentity} onSend={onSend} />)}
     </div>
   </div>

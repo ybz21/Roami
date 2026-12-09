@@ -99,6 +99,7 @@ export default function TerminalPane(props: {
   claudeMap: Record<string, ClaudeInfo>; codexMap: Record<string, ClaudeInfo>; openCodeMap: Record<string, ClaudeInfo>
   agentKinds: Record<string, AgentKind>
   antigravityChat?: Record<string, string>
+  mcodeChat?: Record<string, string>
   onRename: (oldName: string, newName: string) => void
   /** 标签拖拽排序；不传就不可拖（独立单终端页没有多标签） */
   onReorder?: (name: string, to: number) => void
@@ -133,7 +134,7 @@ export default function TerminalPane(props: {
 }) {
   const registeredAgents = useRegisteredAgents()
   const node = useCurrentNodeId()
-  const { terms, active, setActive, closeTerm, pageTabs, activePage, onPageTab, onClosePage, onClosePages, tabBarHost, tabLead, tabEnd, fontSize, setFontSize, statusMap, setStatus, activityMap, termRefs, sendKey, onCollapse, claudeMap, codexMap, openCodeMap, agentKinds, antigravityChat, onRename, onReorder, sessionVisible = true, focus, onNew, onOpenSession, inspector, onOpenFile, onOpenGit, fileTabs, activeFile, taskDir, sessionTask, onReturnToSession, onFileTab, onCloseFile, onPinFile, onFileMode, reveal } = props
+  const { terms, active, setActive, closeTerm, pageTabs, activePage, onPageTab, onClosePage, onClosePages, tabBarHost, tabLead, tabEnd, fontSize, setFontSize, statusMap, setStatus, activityMap, termRefs, sendKey, onCollapse, claudeMap, codexMap, openCodeMap, agentKinds, antigravityChat, mcodeChat, onRename, onReorder, sessionVisible = true, focus, onNew, onOpenSession, inspector, onOpenFile, onOpenGit, fileTabs, activeFile, taskDir, sessionTask, onReturnToSession, onFileTab, onCloseFile, onPinFile, onFileMode, reveal } = props
   const activeProject = useSessionProject(active)
   const activeLabel = useSessionLabel(active)
   const opaqueLabel = !!activeProject && (activeLabel === active || /^\d{4}-\d{4}-\d{4}-\d{4}(?:-[a-z0-9]+)?$/i.test(activeLabel))
@@ -344,7 +345,8 @@ export default function TerminalPane(props: {
   const chatProbes = { claude: claudeMap, codex: codexMap, opencode: openCodeMap }
   const canShowChat = (name: string, agent: ChatAgent) => {
     if (agent === 'antigravity') return canShowAntigravity(name)
-    if (agent === 'pi' || agent === 'mcode') return agentKinds[name] === agent
+    if (agent === 'mcode') return !!mcodeChat?.[name]
+    if (agent === 'pi') return agentKinds[name] === agent
     return chatProbes[agent][name]?.running ?? (isPhone && agentKinds[name] === agent)
   }
   const chatAgentsFor = (name: string) => nativeSessionId(name) || preparingSession(name)
@@ -1358,7 +1360,7 @@ export default function TerminalPane(props: {
             )}
             {renderedChat === 'mcode' && (
               <div className="tt-chat-overlay">
-                <MCodeChat key={JSON.stringify([node, activityMap?.[termName]?.identity])} name={termName} sessionIdentity={activityMap?.[termName]?.identity} onOpenFile={openFileFromChat} onOpenGit={openGitFromChat} active={termName === visibleSession} />
+                <MCodeChat key={JSON.stringify([node, mcodeChat?.[termName]])} name={termName} sessionIdentity={activityMap?.[termName]?.identity} onOpenFile={openFileFromChat} onOpenGit={openGitFromChat} active={termName === visibleSession} />
               </div>
             )}
             {renderedChat === 'opencode' && (

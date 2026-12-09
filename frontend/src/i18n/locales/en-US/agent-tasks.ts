@@ -160,6 +160,7 @@ export default {
   'agent.task.sessionClosed': 'Session removed. Task records and files are kept.',
   'agent.task.sessionCloseUnknown': 'Closure is unconfirmed. Check the original session.',
   'agent.task.sessionBusy': 'The session is still working. Stop the current turn before closing.',
+  'agent.task.failure.mcodeDraftPending': 'MiniMax Code kept a draft. Open its terminal and clear the draft before retrying.',
   'agent.task.sessionUnavailable': 'The original session is unavailable. Check that session; the agent will not be replaced.',
   'agent.task.enterSession': 'Enter session',
   'agent.task.project': 'Project',

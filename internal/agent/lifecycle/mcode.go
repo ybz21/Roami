@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -13,7 +12,6 @@ import (
 	"time"
 
 	"github.com/ybz21/Roami/internal/agent/mcode"
-	"github.com/ybz21/Roami/internal/fsguard"
 )
 
 type mcodePreparer struct{}
@@ -89,16 +87,6 @@ func (mcodePreparer) PrepareInteractiveConfig(ctx context.Context, opt SessionOp
 		return nil, nil, fmt.Errorf("MCODE_LIFECYCLE_UNAVAILABLE")
 	}
 	home := MCodeProfile(opt.DataDir)
-	if err := os.MkdirAll(home, 0700); err != nil {
-		return nil, nil, err
-	}
-	info, err := os.Lstat(home)
-	if err != nil || !info.IsDir() || !fsguard.OwnedByCurrentUser(info) || info.Mode().Perm()&0077 != 0 {
-		return nil, nil, fmt.Errorf("INVALID_MCODE_LIFECYCLE_PATH")
-	}
-	if resolved, err := filepath.EvalSymlinks(home); err != nil || resolved != home {
-		return nil, nil, fmt.Errorf("INVALID_MCODE_LIFECYCLE_PATH")
-	}
 	opt.Executable = stableHookExecutable(opt.Executable)
 	if strings.ContainsAny(opt.Executable, "\r\n\x00$") {
 		return nil, nil, fmt.Errorf("INVALID_MCODE_LIFECYCLE_PATH")
@@ -116,20 +104,8 @@ func (mcodePreparer) PrepareInteractiveConfig(ctx context.Context, opt SessionOp
 	if err != nil {
 		return nil, nil, err
 	}
-	file, err := os.CreateTemp(home, ".hooks-*")
-	if err != nil {
-		return nil, nil, err
-	}
-	defer os.Remove(file.Name())
-	_, writeErr := file.Write(body)
-	if err := file.Close(); err != nil {
-		return nil, nil, err
-	}
-	if writeErr != nil {
-		return nil, nil, writeErr
-	}
-	if err := os.Rename(file.Name(), filepath.Join(home, "hooks.json")); err != nil {
-		return nil, nil, err
+	if err := mcode.WriteScopedHooks(opt.DataDir, body); err != nil {
+		return nil, nil, fmt.Errorf("INVALID_MCODE_LIFECYCLE_PATH: %w", err)
 	}
 	return []string{"--tui-mode", "fullscreen"}, mcodeConfig{home, body}, nil
 }

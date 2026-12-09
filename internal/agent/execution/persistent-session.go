@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ybz21/Roami/internal/agent/execution/journal"
+	mcodesession "github.com/ybz21/Roami/internal/agent/execution/mcode"
 	"github.com/ybz21/Roami/internal/agent/execution/process"
 	"github.com/ybz21/Roami/internal/agent/execution/record"
 	agentlifecycle "github.com/ybz21/Roami/internal/agent/lifecycle"
@@ -196,6 +197,9 @@ func (s Service) bindInitialSession(dir string, state *record.Lifecycle, binding
 		if descendants[pid] == "" {
 			binding.ForeignProcesses[pid] = token
 		}
+	}
+	if state.Executor == "mcode" && !mcodesession.LiveStore(binding) {
+		return fmt.Errorf("SESSION_PROCESS_IDENTITY_CHANGED")
 	}
 	var receipt Receipt
 	if err = journal.Read(filepath.Join(dir, "receipt.json"), &receipt); err != nil {

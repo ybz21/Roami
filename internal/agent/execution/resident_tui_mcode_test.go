@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 
+	"github.com/ybz21/Roami/internal/agent/execution/journal"
+	"github.com/ybz21/Roami/internal/agent/execution/record"
 	agentlifecycle "github.com/ybz21/Roami/internal/agent/lifecycle"
 )
 
@@ -31,11 +33,41 @@ func TestMCodeResidentTUIContract(t *testing.T) {
 	}
 	_, completed, ignored := adapter.NormalizeEvent(SessionEvent{Hook: "Stop", ProviderID: mcodeTestID, TurnID: "turn_mxgaujhw_tey21k", StopAssistant: "reply"})
 	if completed || ignored {
-		t.Fatal("Stop must record a foreign-session conflict without proving completion")
+		t.Fatal("Stop cannot prove completion")
 	}
 	decoded, _, _ := adapter.NormalizeEvent(SessionEvent{Hook: "UserPromptSubmit", ProviderID: mcodeTestID, TurnID: "turn_bad/format"})
 	if decoded.TurnID != "" {
 		t.Fatal("invalid turn identity was retained")
+	}
+}
+
+func TestMCodeForeignStopInvalidatesState(t *testing.T) {
+	service, binding := fakePaneService(t)
+	binding.ProviderID = mcodeTestID
+	path, err := service.lifecycleFile(binding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const foreign = "mvs_521813f393244ed09bfa34fc8eeac235"
+	state := record.Lifecycle{
+		Executor: "mcode", Binding: binding, State: "busy", LaunchKey: "local-turn",
+		TurnID: "turn_mxgaujhw_tey21k",
+	}
+	if err := journal.Write(path, state); err != nil {
+		t.Fatal(err)
+	}
+	err = service.ObserveSessionEvent(context.Background(), "mcode", binding.Pane, SessionEvent{
+		Hook: "Stop", ProviderID: foreign, TurnID: "turn_mxgaujhw_foreign", StopAssistant: "foreign output",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.Read(path, &state); err != nil {
+		t.Fatal(err)
+	}
+	if state.State != "unknown" || state.UnknownReason != "SESSION_PROVIDER_CHANGED" || state.ProviderConflict == nil ||
+		state.ProviderConflict.ProviderID != foreign || state.Binding.ProviderID != mcodeTestID {
+		t.Fatalf("foreign Stop did not fence the original turn: %+v", state)
 	}
 }
 

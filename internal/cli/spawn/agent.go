@@ -21,6 +21,7 @@ import (
 type AgentConfig struct {
 	ClaudeBin             string
 	CodexBin              string
+	MCodeBin              string
 	Kind                  string // agent registry kind
 	Interactive           bool   // resident TUI member (vs one-shot task)
 	Permission            string
@@ -87,6 +88,10 @@ func (c AgentConfig) bin(a agent.Agent) string {
 		return orDefault(c.ClaudeBin, a.Bin())
 	case "codex":
 		return orDefault(c.CodexBin, a.Bin())
+	case "mcode":
+		if c.MCodeBin != "" {
+			return c.MCodeBin
+		}
 	}
 	if path, err := agent.ResolveBinary(a.Kind()); err == nil {
 		return path
@@ -305,6 +310,9 @@ func (c AgentConfig) Command(task string) string {
 			return cmd + " " + shellWord(flag) + " " + shellQuote(task)
 		}
 		if c.Kind == "mcode" {
+			if task == "" {
+				return cmd
+			}
 			cmd += " --"
 		}
 		return cmd + " " + shellQuote(task)

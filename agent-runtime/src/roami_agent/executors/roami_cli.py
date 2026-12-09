@@ -40,6 +40,7 @@ from roami_agent.tools.process import execute
 log = logging.getLogger(__name__)
 
 SESSION_REJECTIONS = {
+    "MCODE_DRAFT_PENDING",
     "ROLLOVER_SOURCE_CHANGED",
     "ROLLOVER_TRANSCRIPT_UNAVAILABLE",
     "ROLLOVER_STOP_UNCONFIRMED",

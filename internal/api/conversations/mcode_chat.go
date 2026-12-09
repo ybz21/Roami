@@ -1,11 +1,14 @@
 package conversations
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -18,45 +21,95 @@ import (
 
 var mcodeManagedSessionName = regexp.MustCompile(`^exec-[0-9a-f]{24}$`)
 
-func mcodeConversation(observed sessionbackend.SessionState, pid int) (string, mcode.Session) {
-	if observed.Status != sessionbackend.StatusAlive || !filepath.IsAbs(observed.Cwd) {
-		return "", mcode.Session{}
+type mcodeConversationBinding struct {
+	Home    string
+	Session mcode.Session
+	Token   string
+	Process mcode.PaneProcessProof
+}
+
+func mcodeConversation(observed sessionbackend.SessionState, pid int) (mcodeConversationBinding, bool) {
+	var result mcodeConversationBinding
+	if observed.Status != sessionbackend.StatusAlive || !filepath.IsAbs(observed.Cwd) || !mcode.InteractiveProcess(pid) {
+		return result, false
 	}
+	pane, ok := observed.ProcessForPane(observed.ActivePaneID)
+	rootToken, native := strings.CutPrefix(pane.ProcessID, "linux:"+strconv.Itoa(pane.PID)+":")
+	if !ok || !native || !mcode.WithinPane(pid, pane.PID, rootToken) {
+		return result, false
+	}
+	result.Token = mcode.StartToken(pid)
 	dir := processDirectory(pid)
-	if dir == "" {
-		return "", mcode.Session{}
+	if result.Token == "" || dir == "" {
+		return result, false
 	}
 	rt := runtime.NewReadOnly()
 	binding, managed, err := agentlifecycle.SessionTranscriptBinding(rt.DataDir, observed, "mcode")
-	if err != nil && managed {
-		return "", mcode.Session{}
+	if err != nil {
+		return result, false
 	}
 	home, id := binding.ProviderHome, binding.ProviderID
-	if !managed {
+	if managed {
+		result.Process = binding.MCodeProcess
+		if !result.Process.Matches(pid, home) {
+			return result, false
+		}
+	} else {
 		if mcodeManagedSessionName.MatchString(observed.SessionID) {
-			return "", mcode.Session{}
+			return result, false
 		}
 		meta := sessmeta.New(rt.HomeDir)
 		meta.DataDir = rt.DataDir
 		if row, ok := meta.Get(observed.SessionID); ok && row.CreatedBy == "agent-execution" {
-			return "", mcode.Session{}
+			return result, false
 		}
-	}
-	if managed {
-		if home == "" || !mcode.ValidConversationID(id) || !mcode.LiveStore(pid, home) {
-			return "", mcode.Session{}
-		}
-	} else {
 		home, id = mcode.Discover(pid, dir, processStart(pid))
 	}
 	if home == "" || id == "" {
-		return "", mcode.Session{}
+		return result, false
 	}
 	session, err := mcode.Lookup(home, id)
-	if err != nil || session.Directory != dir {
-		return "", mcode.Session{}
+	if err != nil || session.Directory != dir || mcode.StartToken(pid) != result.Token ||
+		!mcode.WithinPane(pid, pane.PID, rootToken) || !mcode.InteractiveProcess(pid) {
+		return result, false
 	}
-	return home, session
+	result.Home, result.Session = home, session
+	return result, true
+}
+
+func sameMCodeConversation(a, b mcodeConversationBinding) bool {
+	return a.Home == b.Home && a.Session.ID == b.Session.ID && a.Session.Directory == b.Session.Directory &&
+		a.Token == b.Token && reflect.DeepEqual(a.Process, b.Process)
+}
+
+func recheckMCodeConversation(before mcodeConversationBinding, observed, latest sessionbackend.SessionState, pid int) bool {
+	if !sameMCodePane(observed, latest) {
+		return false
+	}
+	current, ok := mcodeConversation(latest, pid)
+	return ok && sameMCodeConversation(before, current)
+}
+
+func (a *Handler) mcodePaneConversation(ctx context.Context, name string) (sessionbackend.SessionState, int, mcodeConversationBinding, bool) {
+	observed, ok := a.Sessions.NativeSession(ctx, name)
+	if !ok {
+		return observed, 0, mcodeConversationBinding{}, false
+	}
+	_, pid, _ := a.paneToolProc(ctx, name, mcode.InteractiveProcess, nil)
+	conversation, ok := mcodeConversation(observed, pid)
+	return observed, pid, conversation, ok
+}
+
+func (a *Handler) mcodeChatCapability(ctx context.Context, name string) string {
+	observed, pid, conversation, ok := a.mcodePaneConversation(ctx, name)
+	if !ok {
+		return ""
+	}
+	latest, ok := a.Sessions.NativeSession(ctx, name)
+	if !ok || !recheckMCodeConversation(conversation, observed, latest, pid) {
+		return ""
+	}
+	return strconv.Itoa(pid) + ":" + conversation.Token + ":" + conversation.Session.ID
 }
 
 func (a *Handler) MCodeTranscript(c *gin.Context) {
@@ -64,19 +117,11 @@ func (a *Handler) MCodeTranscript(c *gin.Context) {
 	ctx := c.Request.Context()
 	data := gin.H{"messages": []cMsg{}, "nextOffset": 0, "file": ""}
 	defer func() { c.JSON(http.StatusOK, gin.H{"data": data}) }()
-	observed, ok := a.Sessions.NativeSession(ctx, name)
+	observed, pid, binding, ok := a.mcodePaneConversation(ctx, name)
 	if !ok {
 		return
 	}
-	_, pid, _ := a.paneToolProc(ctx, name, func(pid int) bool { return mcode.MatchesProcess(mcode.ProcessArgv(pid)) }, nil)
-	if pid == 0 {
-		return
-	}
-	start := processStart(pid)
-	home, session := mcodeConversation(observed, pid)
-	if session.ID == "" || start.IsZero() {
-		return
-	}
+	home, session := binding.Home, binding.Session
 	offset, _ := strconv.ParseInt(c.Query("offset"), 10, 64)
 	before, _ := strconv.ParseInt(c.Query("before"), 10, 64)
 	if file := c.Query("file"); file != "" && file != session.ID {
@@ -96,7 +141,7 @@ func (a *Handler) MCodeTranscript(c *gin.Context) {
 	}
 	rows, more, err := mcode.Display(home, session.ID, offset, before, limit)
 	latest, alive := a.Sessions.NativeSession(ctx, name)
-	if err != nil || !alive || !sameMCodePane(observed, latest) || !processStart(pid).Equal(start) {
+	if err != nil || !alive || !recheckMCodeConversation(binding, observed, latest, pid) {
 		return
 	}
 	out := make([]cMsg, 0, len(rows))
@@ -118,9 +163,11 @@ func (a *Handler) MCodeTranscript(c *gin.Context) {
 }
 
 func sameMCodePane(a, b sessionbackend.SessionState) bool {
+	left, leftOK := a.ProcessForPane(a.ActivePaneID)
+	right, rightOK := b.ProcessForPane(b.ActivePaneID)
 	return a.Status == sessionbackend.StatusAlive && b.Status == a.Status && a.PID == b.PID &&
 		a.ActivePaneID != "" && a.ActivePaneID == b.ActivePaneID && a.HostInstanceID == b.HostInstanceID &&
-		a.SessionID == b.SessionID && a.CreatedAt.Equal(b.CreatedAt)
+		a.SessionID == b.SessionID && a.CreatedAt.Equal(b.CreatedAt) && leftOK && rightOK && left == right && a.Cwd == b.Cwd
 }
 
 func mcodeMessage(row mcode.DisplayMessage) (cMsg, bool) {

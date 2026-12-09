@@ -13,6 +13,7 @@ const reasons: Record<string, string> = {
   INVALID_EXECUTION_DIRECTORY: 'directory', EXECUTION_DIRECTORY_UNAVAILABLE: 'directory',
   WORKSPACE_BUSY: 'workspaceBusy',
   SESSION_EXECUTION_MISSING: 'unknown',
+  MCODE_DRAFT_PENDING: 'mcodeDraftPending',
 }
 
 export function taskFailureKey(code: unknown): string | undefined {

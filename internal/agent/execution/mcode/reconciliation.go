@@ -11,7 +11,6 @@ import (
 
 	"github.com/ybz21/Roami/internal/agent/execution/journal"
 	"github.com/ybz21/Roami/internal/agent/execution/output"
-	"github.com/ybz21/Roami/internal/agent/execution/process"
 	"github.com/ybz21/Roami/internal/agent/execution/record"
 )
 
@@ -35,7 +34,7 @@ func (s Session) ReconcileStatus(key string, status record.Status, state *record
 	if spec.Key != key || spec.Executor != "mcode" || record.Hash(record.SessionPrompt(dir, spec)) != state.PromptHash {
 		return status, false, nil
 	}
-	return settle(key, dir, status, state, path)
+	return s.settle(key, dir, status, state, path)
 }
 
 func (s Session) Reconcile(ctx context.Context, key, dir, path string, spec record.Spec, receipt record.Receipt, binding record.SessionBinding, state *record.Lifecycle, hasResult bool) (record.Status, error) {
@@ -63,16 +62,16 @@ func (s Session) Reconcile(ctx context.Context, key, dir, path string, spec reco
 	if err := ctx.Err(); err != nil {
 		return record.Status{}, err
 	}
-	status, settled, err := settle(key, dir, record.Status{Receipt: receipt}, state, path)
+	status, settled, err := s.settle(key, dir, record.Status{Receipt: receipt}, state, path)
 	if err == nil && !settled {
 		err = fmt.Errorf("SESSION_RECONCILIATION_STOP_UNCONFIRMED")
 	}
 	return status, err
 }
 
-func settle(key, dir string, status record.Status, state *record.Lifecycle, path string) (record.Status, bool, error) {
+func (s Session) settle(key, dir string, status record.Status, state *record.Lifecycle, path string) (record.Status, bool, error) {
 	outcome, ok := Observe(state.Binding, state.TurnID, state.PromptHash)
-	if !ok || !liveStore(state.Binding) || !process.Stopped(state.Binding) {
+	if !ok || !s.stopConfirmed(state.Binding) {
 		return status, false, nil
 	}
 	release, err := journal.Lock(filepath.Join(dir, "cancel.lock"))
@@ -87,7 +86,7 @@ func settle(key, dir string, status record.Status, state *record.Lifecycle, path
 	}
 	// Revalidate after acquiring the same lock used to publish a cancellation.
 	checked, ok := Observe(state.Binding, state.TurnID, state.PromptHash)
-	if !ok || checked != outcome || !liveStore(state.Binding) || !process.Stopped(state.Binding) {
+	if !ok || checked != outcome || !s.stopConfirmed(state.Binding) {
 		return status, false, nil
 	}
 	proof, err := json.Marshal(outcome)
@@ -100,6 +99,9 @@ func settle(key, dir string, status record.Status, state *record.Lifecycle, path
 		InputStopped: &stopped, OutcomeKnown: &stopped, StopEvidence: evidence}
 	if outcome.Reason == "aborted" {
 		result.State, result.Summary = "failed", "MCODE_TURN_ABORTED"
+	}
+	if outcome.Reason == "error" {
+		result.State, result.Summary = "failed", "MCODE_TURN_FAILED"
 	}
 	if info != nil {
 		result.State, result.Summary = "cancelled", "Session task stopped after cancellation request"
@@ -139,7 +141,7 @@ func Verify(b record.SessionBinding, state record.Lifecycle, dir string, result 
 	}
 	outcome, ok := Observe(b, source.TurnID, state.PromptHash)
 	if !ok || result.State != "cancelled" && !(result.State == "succeeded" && outcome.Reason == "stop" ||
-		result.State == "failed" && outcome.Reason == "aborted") {
+		result.State == "failed" && (outcome.Reason == "aborted" || outcome.Reason == "error")) {
 		return false
 	}
 	raw, err := json.Marshal(outcome)

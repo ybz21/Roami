@@ -1,33 +1,39 @@
-"""Verify all 5 resident CLI executors are eligible for Main, team members, revival, and reconciliation."""
+"""Verify all six resident CLI executors are eligible for Main, team members, revival, and reconciliation."""
 
 import copy
 import json
+from importlib.util import find_spec
 from types import SimpleNamespace
 
 import httpx
 import pytest
 from swarm_socket_fixtures import host_transport
 from test_native_main import fixture_binding, stopped
-from test_project_main_execution import setup_main
 from test_swarm_provider_generations import prepared
 
 from roami_agent.app import create_app as create_agent_app
 from roami_agent.executors.roami_cli import CodingExecutor
 from roami_agent.protocol.errors import DomainError
 from roami_agent.providers.native_revival import prepare_rebuild, prepare_revival
-from roami_okr.runtime import create_app as create_okr_app
 
-pytest_plugins = ["test_project_main_wakeup", "test_swarm_delegations"]
+has_product = find_spec("roami_okr") is not None
+pytest_plugins = ["test_project_main_wakeup", "test_swarm_delegations"] if has_product else []
+requires_product = pytest.mark.skipif(not has_product, reason="requires the product wheel")
 
-ALL_CLI_EXECUTORS = ("claude", "codex", "antigravity", "pi", "opencode")
+ALL_CLI_EXECUTORS = ("claude", "codex", "antigravity", "pi", "opencode", "mcode")
 
 
+@requires_product
 @pytest.mark.parametrize("executor", ALL_CLI_EXECUTORS)
-async def test_project_main_http_accepts_all_five_cli_executors(
-    wake_runtime, monkeypatch, executor
-):
+async def test_project_main_http_accepts_all_six_cli_executors(wake_runtime, monkeypatch, executor):
+    from test_project_main_execution import setup_main
+
+    from roami_okr.runtime import create_app as create_okr_app
+
     runtime, main, spec, proof, _ = await setup_main(wake_runtime, monkeypatch)
     proof["executor"] = executor
+    if executor == "mcode":
+        proof["sessionBinding"]["providerConversationId"] = "mvs_" + "a" * 32
     spec["executor"] = executor
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=create_okr_app(runtime)),
@@ -40,8 +46,13 @@ async def test_project_main_http_accepts_all_five_cli_executors(
         assert response.json()["data"]["executor"] == executor
 
 
+@requires_product
 @pytest.mark.parametrize("invalid", ["shell", "terminal", "roami", "native", "auto", "INVALID", ""])
 async def test_project_main_http_rejects_invalid_executors(wake_runtime, monkeypatch, invalid):
+    from test_project_main_execution import setup_main
+
+    from roami_okr.runtime import create_app as create_okr_app
+
     runtime, main, spec, _, _ = await setup_main(wake_runtime, monkeypatch)
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=create_okr_app(runtime)),
@@ -53,8 +64,9 @@ async def test_project_main_http_rejects_invalid_executors(wake_runtime, monkeyp
         assert response.status_code == 422, response.text
 
 
+@requires_product
 @pytest.mark.parametrize("executor", (*ALL_CLI_EXECUTORS, "native"))
-async def test_team_member_registration_accepts_all_five_cli_and_native(delegated_team, executor):
+async def test_team_member_registration_accepts_all_six_cli_and_native(delegated_team, executor):
     runtime, _, team, _, _, _, _ = delegated_team
     snapshot = await runtime.swarms.snapshot("alice", team["id"], include_memory=False)
     async with httpx.AsyncClient(
@@ -75,6 +87,7 @@ async def test_team_member_registration_accepts_all_five_cli_and_native(delegate
         assert len(added) == 1 and added[0]["executor"] == executor
 
 
+@requires_product
 @pytest.mark.parametrize("invalid", ["shell", "terminal", "roami", "auto", "INVALID"])
 async def test_team_member_registration_rejects_invalid_executors(delegated_team, invalid):
     runtime, _, team, _, _, _, _ = delegated_team
@@ -95,17 +108,19 @@ async def test_team_member_registration_rejects_invalid_executors(delegated_team
         assert response.status_code in {400, 422}, response.text
 
 
-@pytest.mark.parametrize("executor", ("antigravity", "pi", "opencode"))
+@pytest.mark.parametrize("executor", ("antigravity", "pi", "opencode", "mcode"))
 async def test_native_revival_and_rebuild_support_new_cli_executors(executor):
     original = fixture_binding()
     original["executor"] = executor
+    if executor == "mcode":
+        original["provider_id"] = original["binding"]["providerConversationId"] = "mvs_" + "a" * 32
     original["binding"].update(
         {
             "hostProof": "host-proof-a",
             "directoryProof": "dir-proof-a",
             "providerHome": "/home/test",
             "providerHomeProof": "home-proof-a",
-            "providerHomeExplicit": False,
+            "providerHomeExplicit": executor == "mcode",
         }
     )
     original["binding_json"] = json.dumps(original["binding"])
@@ -156,7 +171,9 @@ async def test_native_revival_and_rebuild_support_new_cli_executors(executor):
     rebuilt = prepared("native-rebuild-key", session="rebuilt-session", model=original["model"])
     rebuilt["executor"] = executor
     rebuilt["sessionBinding"]["nativeProcessIdentity"] = "linux:23:100"
-    rebuilt["sessionBinding"]["providerConversationId"] = "fresh-provider-id"
+    rebuilt["sessionBinding"]["providerConversationId"] = (
+        "mvs_" + "b" * 32 if executor == "mcode" else "fresh-provider-id"
+    )
     rebuilt["sessionBinding"]["hostProof"] = original["binding"]["hostProof"]
     rebuilt["sessionBinding"]["directory"] = original["binding"]["directory"]
     rebuilt["sessionBinding"]["directoryProof"] = original["binding"]["directoryProof"]
@@ -211,7 +228,7 @@ async def test_native_revival_rejects_non_cli_executors(invalid):
         await prepare_rebuild(forbidden, original, fence="fence-1")
 
 
-@pytest.mark.parametrize("executor", ("antigravity", "pi", "opencode"))
+@pytest.mark.parametrize("executor", ("antigravity", "pi", "opencode", "mcode"))
 async def test_reconcile_observation_runs_for_all_cli_executors(store, monkeypatch, executor):
     settings = SimpleNamespace(
         cli_bin="roami", launch_timeout_seconds=30, provider_key_environments=lambda: set()
@@ -247,6 +264,22 @@ async def test_reconcile_observation_runs_for_all_cli_executors(store, monkeypat
     checked = await runner.reconcile_observation(task, run, {"state": "unknown"})
     assert reconciled == [("reconcile-session", ("--key", "launch-1"))]
     assert checked["state"] == "succeeded"
+
+
+async def test_mcode_preserves_draft_as_admission_rejection(store, monkeypatch):
+    from roami_agent.executors import roami_cli
+
+    async def reject_draft(*args, **kwargs):
+        return {"exitCode": 1, "stderr": "MCODE_DRAFT_PENDING\n"}
+
+    monkeypatch.setattr(roami_cli, "execute", reject_draft)
+    settings = SimpleNamespace(
+        cli_bin="roami", launch_timeout_seconds=30, provider_key_environments=lambda: set()
+    )
+    with pytest.raises(DomainError, match="MCODE_DRAFT_PENDING"):
+        await CodingExecutor(store, settings).command(
+            "launch", "--file", "-", spec={"executor": "mcode"}
+        )
 
 
 async def test_migration_0052_upgrades_coordinator_providers_executor_constraint(
@@ -357,6 +390,7 @@ async def test_mcode_provider_id_rejects_embedded_nul(store):
         )
 
 
+@requires_product
 async def test_swarm_list_session_owners_separates_no_work_member_generations_from_main(
     delegated_team,
 ):

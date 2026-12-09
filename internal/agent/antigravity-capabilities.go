@@ -30,6 +30,14 @@ func AntigravityInvocation(command string) (bin string, args []string, ok bool) 
 	if runtime.GOOS == "windows" {
 		return "", nil, false
 	}
+	words := literalCommand(command)
+	if len(words) == 0 || filepath.Base(words[0]) != "agy" {
+		return "", nil, false
+	}
+	return words[0], words[1:], true
+}
+
+func literalCommand(command string) []string {
 	var words []string
 	for command = strings.Trim(command, " \t"); command != ""; command = strings.Trim(command, " \t") {
 		var word strings.Builder
@@ -39,7 +47,7 @@ func AntigravityInvocation(command string) (bin string, args []string, ok bool) 
 			case c == '\'' || c == '"':
 				before, after, found := strings.Cut(command[1:], string(c))
 				if !found || (c == '"' && strings.ContainsAny(before, "$`\\\n\r")) {
-					return "", nil, false
+					return nil
 				}
 				word.WriteString(before)
 				command = after
@@ -47,15 +55,12 @@ func AntigravityInvocation(command string) (bin string, args []string, ok bool) 
 				word.WriteByte(c)
 				command = command[1:]
 			default:
-				return "", nil, false
+				return nil
 			}
 		}
 		words = append(words, word.String())
 	}
-	if len(words) == 0 || filepath.Base(words[0]) != "agy" {
-		return "", nil, false
-	}
-	return words[0], words[1:], true
+	return words
 }
 
 func AntigravityHasModelArg(args []string) bool {
