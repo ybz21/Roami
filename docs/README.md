@@ -7,6 +7,7 @@
 | [功能列表](./features.zh-CN.md) · [English](./features.md) | 按能力查找产品功能 |
 | [中文路线图](../ROADMAP.zh-CN.md) · [Roadmap](../ROADMAP.md) | RSI 自进化、SuperWork 数字分身与 OKR 自动执行 |
 | [安装与部署](./install/README.md) | CLI 安装、Web 控制台、远程访问与故障排查 |
+| [Agent UI SDK 第三方集成指南](./sdk-integration.md) | 远程 Roami 地址接入、BFF 换票、React / Web Component / Iframe 嵌入与 Skill / MCP / 工作目录注入 |
 | [手机与 Android App](./deploy/mobile.md) | 安装、签名、通知与构建 |
 | [产品演进](./product-evolution/README.md) | 产品各阶段的关键提交与版本依据 |
 

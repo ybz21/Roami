@@ -23,6 +23,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/ybz21/Roami/internal/api"
 	cronapi "github.com/ybz21/Roami/internal/api/cron"
+	sdkapi "github.com/ybz21/Roami/internal/api/sdk"
 	"github.com/ybz21/Roami/internal/cluster/node"
 	"github.com/ybz21/Roami/internal/remote/browser"
 	"github.com/ybz21/Roami/internal/remote/p2p"
@@ -66,6 +67,7 @@ type Config struct {
 	// 那个隧道客户端（用来报接入状态）。单机时后两者为零值，设置页照样显示得出来。
 	ConfigPath string
 	Cluster    config.Cluster
+	SDK        config.SDK
 	NodeClient *node.Client
 	Bind       string
 	TLSEnabled bool
@@ -79,10 +81,14 @@ func New(cfg Config) *gin.Engine {
 	r := gin.New()
 	r.UseRawPath = true
 	r.Use(gin.Recovery())
+	r.Use(sdkCORSMiddleware(cfg.SDK))
 
 	a := auth.New(cfg.Password, cfg.TOTPSecret, cfg.TOTPState, cfg.LockAfter, cfg.LockSecs, cfg.SavePassword)
+	a.SetSDKAPIKey(cfg.SDK.APIKey)
+	pty.SetAllowedOrigins(cfg.SDK.AllowedOrigins)
 	h := api.New(cfg.BrowserHome, cfg.DataDir)
 	h.NativeBackend = cfg.NativeSessionBackend
+	sdkHandler := sdkapi.NewHandler(a, cfg.SDK, cfg.DataDir, cfg.Version, h.WT, cfg.NativeSessionBackend)
 	cronService := startBackgroundWorkers(r, h, cfg)
 	go h.SyncLoop()                 // 后台兜底远端同步（10 §3 第三档），失败静默
 	go h.AgentLinkLoop()            // 会话 ↔ claude 对话 id 对账、归属跟着 worktree 走（api/session-home-sync.go）
@@ -93,6 +99,9 @@ func New(cfg Config) *gin.Engine {
 
 	// 公开端点（登录 / 首次设置 / 版本 / 证书 / 导航页）——与中心 共用
 	mountPublic(r, a, cfg)
+	r.GET("/api/sdk/health", sdkHandler.Health)
+	r.POST("/api/sdk/tokens", sdkHandler.IssueToken)
+	r.GET("/embed/agent", sdkEmbedPage(cfg.SDK))
 
 	// 多机设置（设置页 › 多机）。**单机也挂**：用户就是从这一页把自己接到中心上的，
 	// 没接之前它当然也得在。
@@ -115,6 +124,17 @@ func New(cfg Config) *gin.Engine {
 
 		g.GET("/me", h.Me)
 		g.GET("/info", h.Info)
+		g.POST("/sdk/ws-ticket", sdkHandler.IssueWSTicket)
+		g.GET("/sdk/agents", sdkHandler.Agents)
+		g.POST("/sdk/workspaces", sdkHandler.CreateWorkspace)
+		g.GET("/sdk/workspaces/:id/files", sdkHandler.ListWorkspaceFiles)
+		g.PUT("/sdk/workspaces/:id/files", sdkHandler.PutWorkspaceFiles)
+		g.POST("/sdk/sessions", sdkHandler.CreateSession)
+		g.GET("/sdk/sessions/:id", sdkHandler.GetSession)
+		g.POST("/sdk/sessions/:id/messages", sdkHandler.SendMessage)
+		g.POST("/sdk/sessions/:id/switch-agent", sdkHandler.SwitchAgent)
+		g.PATCH("/sdk/sessions/:id/overlay", sdkHandler.UpdateOverlay)
+		g.DELETE("/sdk/sessions/:id", sdkHandler.DeleteSession)
 		g.POST("/session-lifecycle/operations", h.LifecycleAccept)
 		g.GET("/session-lifecycle/operations", h.LifecycleList)
 		g.GET("/session-lifecycle/events", h.LifecycleEvents)

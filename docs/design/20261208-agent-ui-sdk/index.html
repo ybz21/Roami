@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Roami Agent UI SDK · 设计总览</title>
+  <link rel="stylesheet" href="design.css">
+</head>
+<body>
+  <header class="tt-pagehead">
+    <nav aria-label="设计文档">
+      <div class="nav-links">
+        <a href="index.html" aria-current="page">设计总览</a>
+        <a href="product.html">产品与交互</a>
+        <a href="tech.html">技术架构</a>
+        <a href="prototype.html">可交互原型</a>
+      </div>
+      <span class="nav-badge">20261208-agent-ui-sdk · 提案</span>
+    </nav>
+  </header>
+  <main>
+    <article>
+      <h1>Roami Agent UI SDK 设计方案</h1>
+      <p class="lead">将 Roami 的多智能体控制台封装为可独立发布、可跨域嵌入的前端 UI SDK 与配套服务端契约，让第三方平台用几行代码接入 Claude Code、Codex、OpenCode、Pi、Antigravity 与 Roami 内置助手，并动态注入 Skill、MCP、上下文文件夹与工作目录。</p>
+      <div class="meta">
+        <span>日期：2026-12-08</span>
+        <span class="pill ok">可行性：高（现有底座复用 ~70%）</span>
+        <span class="pill accent">React / Web Component / Iframe</span>
+        <span class="pill swarm">Session Runtime Overlay</span>
+      </div>
+
+      <div class="callout ok">
+        <strong>核心结论：完全可行，且应走「一套协议内核 + 三层前端封装 + 会话级能力覆盖层」路线。</strong>
+        Roami 已经拥有业内稀缺的多 CLI Agent 统一执行与双模渲染底座（结构化对话视图 + xterm.js 原生终端）。将它产品化为第三方 UI SDK 的核心工作不是重画聊天界面，而是<strong>解耦全局状态、建立最小权限安全围栏、以及实现零全局污染的会话级 Skill / MCP / 工作区动态注入</strong>。
+      </div>
+
+      <div class="kpi-row">
+        <div class="kpi">
+          <div class="kpi-val">6 类智能体</div>
+          <div class="kpi-label">Claude Code / Codex / OpenCode / Pi / Antigravity / Roami 助手</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-val">3 种嵌入形态</div>
+          <div class="kpi-label">React SDK · Shadow DOM Web Component · 托管 Iframe</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-val">&lt; 180 KB</div>
+          <div class="kpi-label">核心聊天 SDK gzip 体积目标（终端与文件树懒加载）</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-val">0 全局污染</div>
+          <div class="kpi-label">会话专属 Overlay 隔离 Skill / MCP，退出自动回收</div>
+        </div>
+      </div>
+
+      <section aria-labelledby="arch">
+        <h2 id="arch">整体分层架构</h2>
+        <p>方案从上到下划分为三层：<strong>第三方宿主集成层</strong>（多形态 SDK + BFF 换票）、<strong>Roami Go 网关与 SDK 编排层</strong>（安全围栏 + 工作区编排 + Session Runtime Overlay）、以及<strong>多智能体适配与持久执行底座</strong>（复用 <code>roami-term</code> 与 <code>agent-runtime</code>）。</p>
+        <figure class="figure">
+          <img src="architecture.svg" alt="Roami Agent UI SDK 三层整体架构图">
+          <figcaption>图 1：第三方平台通过 BFF 换取受限 EmbedToken，前端 SDK 通过统一协议接入 Roami 网关；网关在启动会话前通过 Session Runtime Overlay 把宿主传入的 skills / mcps / folders / workdir 物化为各 Agent 原生可识别的隔离运行环境。</figcaption>
+        </figure>
+      </section>
+
+      <section aria-labelledby="forms">
+        <h2 id="forms">三种前端嵌入形态对比</h2>
+        <p>不同第三方平台的技术栈、样式控制力与安全隔离要求差异很大。SDK 以同一个 <code>@roami/agent-client</code> 协议内核为基础，对外发布三种等价形态，API Props 完全对齐：</p>
+        <div class="table">
+          <table>
+            <thead>
+              <tr>
+                <th>嵌入形态</th>
+                <th>发布包 / 入口</th>
+                <th>适用场景</th>
+                <th>样式与 DOM 隔离</th>
+                <th>自定义能力</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>React 组件 SDK（推荐）</strong></td>
+                <td><code>@roami/agent-ui</code><br><code>@roami/agent-react</code></td>
+                <td>React 18/19 宿主应用（研发平台、云 IDE、AI 工作台）</td>
+                <td><code>.roami-sdk</code> 作用域 CSS 变量 + 容器查询，不污染宿主 <code>html/body</code></td>
+                <td>最高：支持 <code>classNames</code>、<code>components</code> 插槽、<code>renderers.tool</code> 与 Headless Hooks</td>
+              </tr>
+              <tr>
+                <td><strong>Web Component</strong></td>
+                <td><code>@roami/agent-element</code><br><code>&lt;roami-agent-studio&gt;</code></td>
+                <td>Vue / Angular / Svelte / 低代码平台 / 多框架微前端</td>
+                <td>原生 Shadow DOM 完整隔离 CSS，仅通过 CSS Custom Properties 渗透主题色</td>
+                <td>中：支持标准属性、JS Property 传复杂对象、CustomEvent 回调与具名 <code>slot</code></td>
+              </tr>
+              <tr>
+                <td><strong>托管 Iframe Bridge</strong></td>
+                <td><code>@roami/agent-embed</code><br><code>createRoamiIframe()</code></td>
+                <td>强安全隔离多租户、严格 CSP、零构建脚本接入或老旧系统</td>
+                <td>浏览器进程级/源级隔离（<code>frame-ancestors</code> 白名单 + Sandbox）</td>
+                <td>标准：通过类型化 <code>postMessage</code> 双向 RPC 动态下发配置与接收事件</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section aria-labelledby="capabilities">
+        <h2 id="capabilities">四大核心需求如何落地</h2>
+        <div class="grid-2">
+          <div class="card">
+            <h3>1. 智能体切换（Codex / Claude Code 等）</h3>
+            <p>顶部内建统一的 <strong>Agent Switcher</strong>，动态拉取后端 <code>/api/agent/registry</code> 与 <code>/api/agent/professional</code>，按宿主允许列表过滤展示：</p>
+            <ul>
+              <li>展示官方品牌标（<code>--brand-claude</code> / <code>--brand-codex</code>）、安装与登录状态、可用模型档位。</li>
+              <li><strong>同工作区切换</strong>：切换智能体保持当前 <code>workdir</code>、<code>folders</code>、<code>skills</code>、<code>mcps</code> 不变，自动按目标 Agent 重新物化运行时覆盖层。</li>
+              <li>支持「干净新建」或「带入当前进度摘要交接（Handoff Brief）」，历史会话保留在下拉列表可随时切回。</li>
+            </ul>
+          </div>
+          <div class="card">
+            <h3>2. 动态传入 Skill（零全局污染）</h3>
+            <p>支持 4 种 Skill 传入方式：<code>ref</code>（引用 Roami 已有 Skill 名）、<code>inline</code>（直接传 <code>SKILL.md</code> 与附带文件）、<code>archive/git</code>（受控包地址）、<code>path</code>（白名单目录路径）。</p>
+            <ul>
+              <li>不再写入用户全局 <code>~/.claude/skills</code> 或 <code>~/.agents/skills</code>。</li>
+              <li>后端为每个会话创建临时 <code>overlay/skills/</code>，按 Agent 类型通过隔离配置目录、工作区挂载或提示词索引注入。</li>
+              <li>支持宿主标记 <code>locked: true</code>（强制开启不可被终端用户关闭）或允许用户在 UI 能力抽屉中按需开关。</li>
+            </ul>
+          </div>
+          <div class="card">
+            <h3>3. 动态传入 MCP（安全可控）</h3>
+            <p>统一使用标准 MCP 描述结构，支持 <code>streamable_http</code>、<code>sse</code>、<code>stdio</code>（受策略门禁）以及 <code>ref</code>（引用服务端已注册 MCP）。</p>
+            <ul>
+              <li><strong>安全红线</strong>：前端 Props 默认只允许传远程 HTTP/SSE（命中服务端域名白名单）或服务端 MCP 引用；<code>stdio</code> 本地命令只能由后端签发的 <code>EmbedToken</code> 声明，杜绝浏览器侧任意命令注入（RCE）。</li>
+              <li>认证密钥走 <code>secretRef</code> 或服务端换票注入，不把敏感 API Key 暴露在前端 JS 里。</li>
+              <li>启动前由 <strong>Agent Adapter</strong> 转换为各 CLI 原生格式（如 Claude <code>--mcp-config</code>、Codex <code>config.toml</code>、OpenCode <code>opencode.json</code>、Roami <code>MCPBroker</code>）。</li>
+            </ul>
+          </div>
+          <div class="card">
+            <h3>4. 文件夹传入 &amp; 工作目录设置</h3>
+            <p>覆盖三类真实第三方平台的目录来源，统一受 <code>EmbedToken.workspacePolicy</code> 与 <code>internal/fsguard</code> 路径围栏保护：</p>
+            <ul>
+              <li><strong>模式 A（服务端路径绑定）</strong>：直接指定宿主机白名单内目录 <code>workdir</code>，挂载多个只读/读写附加 <code>folders[]</code>。</li>
+              <li><strong>模式 B（浏览器/虚拟文件树上传）</strong>：用户拖拽本地文件夹（<code>webkitdirectory</code>）或宿主 JS 传内存文件树，后端物化到隔离目录 <code>~/.roami/sdk-workspaces/&lt;id&gt;</code>。</li>
+              <li><strong>模式 C（Git Worktree）</strong>：传入仓库路径与基线分支，复用 <code>internal/worktree</code> 为当前会话拉出独立 worktree。</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <section aria-labelledby="reuse">
+        <h2 id="reuse">Roami 现有代码资产复用盘点</h2>
+        <div class="table">
+          <table>
+            <thead>
+              <tr>
+                <th>能力域</th>
+                <th>仓库现有实现</th>
+                <th>复用度</th>
+                <th>SDK 化所需改造</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>多智能体注册与启动</td>
+                <td><code>internal/agent/{descriptor,claude,codex,opencode,pi,antigravity}.go</code></td>
+                <td><span class="pill ok">85% 复用</span></td>
+                <td>在 <code>Agent</code> 接口新增 <code>MaterializeOverlay(spec)</code> 扩展点，支持注入会话级 Skill/MCP/AddDirs。</td>
+              </tr>
+              <tr>
+                <td>对话渲染与双模切换</td>
+                <td><code>frontend/src/components/chat/{ExecutorSessionChat,ChatShell,*Chat}.tsx</code><br><code>frontend/src/components/agent/chat/AgentConversation.tsx</code></td>
+                <td><span class="pill ok">80% 复用</span></td>
+                <td>将硬编码的 <code>api()</code> / <code>nodeApi()</code> / <code>location.hash</code> / <code>useLayout()</code> 替换为 Context 注入与容器查询。</td>
+              </tr>
+              <tr>
+                <td>终端直连与持久宿主</td>
+                <td><code>internal/terminal/pty</code> + <code>roami-term</code> + <code>frontend/src/components/terminal/Terminal.tsx</code></td>
+                <td><span class="pill ok">90% 复用</span></td>
+                <td>支持 WS Ticket 鉴权；将 xterm 拆为独立懒加载子包 <code>@roami/agent-ui/terminal</code>。</td>
+              </tr>
+              <tr>
+                <td>文件浏览与文件夹上传</td>
+                <td><code>frontend/src/components/files/FileBrowser.tsx</code><br><code>internal/api/files_routes.go</code> + <code>internal/fsguard</code></td>
+                <td><span class="pill warn">70% 复用</span></td>
+                <td>对 SDK 请求强制应用 <code>EmbedToken</code> 路径围栏，禁止访问工作区与挂载目录以外的路径；抽出轻量文件树子包。</td>
+              </tr>
+              <tr>
+                <td>Skill 与 MCP 管线</td>
+                <td><code>agent-runtime/src/roami_agent/tools/mcp.py</code><br><code>agent-runtime/src/roami_agent/server/skill_agent_installation.py</code></td>
+                <td><span class="pill warn">55% 复用</span></td>
+                <td>把全局安装模式升级为支持「会话级临时 Overlay」，并在 Go 网关侧为 CLI Agent 统一编排。</td>
+              </tr>
+              <tr>
+                <td>鉴权与跨域安全</td>
+                <td><code>internal/server/auth/auth.go</code> + <code>internal/server/server.go</code></td>
+                <td><span class="pill danger">20% 复用</span></td>
+                <td>全新补齐 Master Key 换票、Scoped EmbedToken、CORS 白名单、<code>frame-ancestors</code> 与 WS Ticket。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section aria-labelledby="roadmap">
+        <h2 id="roadmap">分阶段落地路线</h2>
+        <div class="phase-list">
+          <div class="phase">
+            <div class="phase-head">
+              <span class="pill accent">Phase 1 · MVP 闭环（2–3 周）</span>
+              <span class="phase-title">安全鉴权 + 前端解耦 + React SDK 首发</span>
+            </div>
+            <ul>
+              <li>后端落地 <code>POST /api/sdk/tokens</code>（Scoped EmbedToken）、Bearer 鉴权中间件、CORS 白名单、<code>fsguard</code> 路径围栏与 WS Ticket。</li>
+              <li>前端建立 <code>packages/agent-client</code> 与 <code>packages/agent-ui</code>，将 <code>api.ts</code> / <code>node-url.ts</code> / <code>useLayout()</code> 抽象为实例级 Provider + 容器查询，发布 <code>&lt;RoamiAgentStudio /&gt;</code> 与 <code>&lt;RoamiAgentChat /&gt;</code>。</li>
+              <li>支持 Claude Code、Codex 与 Roami 内置助手切换，支持工作目录绑定（模式 A）与基础对话/终端双模视图。</li>
+            </ul>
+          </div>
+          <div class="phase">
+            <div class="phase-head">
+              <span class="pill swarm">Phase 2 · 能力注入（2–3 周）</span>
+              <span class="phase-title">Session Runtime Overlay + 文件夹挂载 + 浏览器上传</span>
+            </div>
+            <ul>
+              <li>实现 Go 侧 <code>internal/sdk/overlay</code> 与五大 CLI + Roami 助手的 Skill/MCP 适配矩阵（含清理 GC 与会话退出回收）。</li>
+              <li>实现模式 B（浏览器文件夹拖拽 / JS 内存文件树物化）与模式 C（Git Worktree 隔离会话），补齐只读/读写多文件夹挂载与 <code>@path</code> 引用。</li>
+              <li>实现智能体切换时的「携带进度摘要交接（Handoff Brief）」与能力透明预览面板。</li>
+            </ul>
+          </div>
+          <div class="phase">
+            <div class="phase-head">
+              <span class="pill ok">Phase 3 · 生态扩展（1–2 周）</span>
+              <span class="phase-title">Web Component + Iframe Bridge + 体积瘦身与文档站</span>
+            </div>
+            <ul>
+              <li>发布 <code>@roami/agent-element</code>（Shadow DOM Custom Element）与 <code>@roami/agent-embed</code>（Hosted Iframe + <code>/embed/agent</code> 路由 + PostMessage RPC）。</li>
+              <li>剥离核心包对 Ant Design 全量包、Monaco、Three.js、ECharts 的直接依赖，达成核心包 &lt; 180 KB gzip，终端与文件预览动态按需加载。</li>
+              <li>提供 React / Vue / 原生 HTML 三个官方集成模板与 CI 契约回归测试。</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <section aria-labelledby="next">
+        <h2 id="next">继续阅读</h2>
+        <div class="grid-3">
+          <div class="card">
+            <h3><a href="product.html">产品与交互设计</a></h3>
+            <p>详细拆解 4 类典型嵌入场景、组件视觉分区、切换智能体与上下文交接 UX、Skill/MCP/目录控制面板与响应式布局策略。</p>
+          </div>
+          <div class="card">
+            <h3><a href="tech.html">技术架构设计</a></h3>
+            <p>包含完整 TypeScript SDK API 契约、后端 REST/WS 协议、Embed Token 权限结构、各 Agent Skill/MCP 注入表与安全威胁模型。</p>
+          </div>
+          <div class="card">
+            <h3><a href="prototype.html">高保真可交互原型</a></h3>
+            <p>直接在浏览器体验第三方平台嵌入效果：切换 Agent、调整工作目录、挂载文件夹、开关 Skill/MCP、查看实时事件流与集成代码。</p>
+          </div>
+        </div>
+      </section>
+    </article>
+  </main>
+</body>
+</html>

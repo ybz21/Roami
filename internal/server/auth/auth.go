@@ -31,9 +31,11 @@ type Auth struct {
 	lockAfter int
 	lockSecs  int
 	ttl       time.Duration
-	savePW    func(string) error // 把口令落盘到 config.yaml（首次设置/改密）
+	savePW    func(string) error // 把口令落盘到 config.yaml（首次设置/改密用）
+	wsTickets *wsTicketStore
 
 	mu          sync.Mutex
+	sdkAPIKey   string
 	password    string // 登录口令（明文，常量时间比较）；为空表示尚未设置，需首次设置
 	totpSecret  string // 两步验证密钥（base32）
 	totpOn      bool   // 是否启用两步验证（UI 可切换，持久化）
@@ -50,6 +52,7 @@ func New(password, totpSecret, statePath string, lockAfter, lockSecs int, savePW
 		lockSecs:  lockSecs,
 		ttl:       7 * 24 * time.Hour,
 		savePW:    savePW,
+		wsTickets: newWSTicketStore(),
 	}
 	// 初始种子来自环境变量；若存在状态文件（UI 曾操作过）则以文件为准
 	a.totpSecret = strings.TrimSpace(totpSecret)
@@ -140,7 +143,7 @@ func (a *Auth) verify(tok string) bool {
 	return err == nil && time.Now().Unix() < exp
 }
 
-// Middleware 校验签名 Cookie；失败返回 401。
+// Middleware 校验签名 Cookie、Scoped SDK Bearer Token 或一次性 WS Ticket；失败返回 401。
 func (a *Auth) Middleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		// 来自已认证隧道的进程内请求（中心 已校验用户会话）直接放行，
@@ -148,6 +151,22 @@ func (a *Auth) Middleware() gin.HandlerFunc {
 		if IsInternal(c.Request) {
 			c.Next()
 			return
+		}
+		if bearer := extractBearerToken(c.Request); bearer != "" {
+			if claims, err := a.VerifySDKToken(bearer); err == nil {
+				c.Request = WithSDKClaims(c.Request, claims)
+				c.Next()
+				return
+			}
+		}
+		if ticket := extractWSTicket(c.Request); ticket != "" {
+			if claims, ok := a.ConsumeWSTicket(ticket); ok {
+				if claims != nil {
+					c.Request = WithSDKClaims(c.Request, claims)
+				}
+				c.Next()
+				return
+			}
 		}
 		tok, err := c.Cookie(CookieName)
 		if err != nil || !a.verify(tok) {

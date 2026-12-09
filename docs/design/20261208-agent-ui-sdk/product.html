@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Roami Agent UI SDK · 产品与交互设计</title>
+  <link rel="stylesheet" href="design.css">
+</head>
+<body>
+  <header class="tt-pagehead">
+    <nav aria-label="设计文档">
+      <div class="nav-links">
+        <a href="index.html">设计总览</a>
+        <a href="product.html" aria-current="page">产品与交互</a>
+        <a href="tech.html">技术架构</a>
+        <a href="prototype.html">可交互原型</a>
+      </div>
+      <span class="nav-badge">产品规格 · UX 规范</span>
+    </nav>
+  </header>
+  <main>
+    <article>
+      <h1>产品与交互设计</h1>
+      <p class="lead">围绕「把整个多智能体工作台无摩擦嵌入第三方平台」的目标，明确目标接入场景、组件信息架构、核心交互流与容器自适应规范。</p>
+
+      <nav class="toc" aria-label="目录">
+        <a href="#scenarios">典型接入场景</a>
+        <a href="#anatomy">组件信息架构</a>
+        <a href="#agent-switch">智能体切换与交接</a>
+        <a href="#capabilities-ux">Skill 与 MCP 面板</a>
+        <a href="#workspace-ux">工作目录与文件夹</a>
+        <a href="#responsive">容器尺寸自适应</a>
+        <a href="#host-control">宿主控制边界</a>
+      </nav>
+
+      <section id="scenarios">
+        <h2>1. 典型第三方接入场景与用户故事</h2>
+        <div class="grid-2">
+          <div class="card">
+            <h3>场景 A：内部研发平台 / 需求工单系统</h3>
+            <p><span class="pill accent">模式：内嵌工作台 + Git Worktree</span></p>
+            <p>研发打开一个缺陷单或需求单，页面右侧直接嵌入 <code>&lt;RoamiAgentStudio /&gt;</code>。平台自动传入该仓库的 <code>workdir</code>、创建独立 Worktree、注入团队编码规范 Skill 与 Jira/GitLab MCP。工程师可先用 Claude Code 分析架构，再切到 Codex 快速修单测，产出直接形成 Diff 与 PR。</p>
+          </div>
+          <div class="card">
+            <h3>场景 B：低代码 / 数据分析 / 文档 SaaS</h3>
+            <p><span class="pill ok">模式：右侧抽屉 + 虚拟文件树上传</span></p>
+            <p>用户在 SaaS 平台编辑表单 Schema 或报表 SQL，点击右上角「AI 助手」拉出 440px 抽屉。宿主把当前项目 JSON/Schema 作为内存文件夹传给 SDK，并注入业务域 MCP（查指标/校验配置）与领域 Skill。抽屉自动折叠为紧凑模式，只保留 Agent 切换器、对话流与能力徽标。</p>
+          </div>
+          <div class="card">
+            <h3>场景 C：云 IDE / 运维与测试平台</h3>
+            <p><span class="pill swarm">模式：全宽工作区 + 对话/终端双模</span></p>
+            <p>测试平台将测试用例目录设为 <code>workdir</code>，同时把日志目录、契约文档目录作为只读 <code>folders</code> 挂载给 Agent。遇到需要交互式确认或查看完整 CLI 输出时，用户一键从「对话视图」切到「终端视图」，无需跳出第三方平台。</p>
+          </div>
+          <div class="card">
+            <h3>场景 D：多租户安全受限后台</h3>
+            <p><span class="pill warn">模式：Hosted Iframe + 锁定能力集</span></p>
+            <p>外部合作伙伴门户不信任前端直接改配置：通过 BFF 签发只允许访问特定项目目录、仅开放指定 2 个 Skill 与 1 个只读 MCP 的 EmbedToken，并以 <code>locked</code> 模式隐藏目录修改与终端入口，终端用户只能专注于对话与结果审阅。</p>
+          </div>
+        </div>
+      </section>
+
+      <section id="anatomy">
+        <h2>2. 组件解剖：一套组件，三种预设壳层</h2>
+        <p>遵循 Roami「Keep UI Minimal」原则：采用 <code>--bg-base</code> 底色、直角边缘、1px <code>--border-subtle</code> 分隔线，不套多余外框与阴影，让组件像原生模块一样融入宿主页面。</p>
+        <div class="table">
+          <table>
+            <thead>
+              <tr>
+                <th>区域</th>
+                <th>承载内容</th>
+                <th>Studio（完整工作台）</th>
+                <th>Chat（嵌入式面板）</th>
+                <th>Drawer（侧边抽屉）</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>① 顶栏（Toolbar，40px）</strong></td>
+                <td>智能体切换器（品牌标 + 名称 + 模型）、工作目录胶囊、能力徽标（Skill/MCP 计数）、对话/终端切换、会话历史入口</td>
+                <td>完整展开（单行）</td>
+                <td>精简展开（隐藏终端切换或按需开）</td>
+                <td>紧凑排列（目录收进二级弹层）</td>
+              </tr>
+              <tr>
+                <td><strong>② 左侧栏（Files Pane，可折叠）</strong></td>
+                <td>工作目录树 + 挂载的附加文件夹列表（标明 <code>RO</code>/<code>RW</code>）+ 拖拽上传区 + 单击 <code>@</code> 引用到输入框</td>
+                <td>宽容器默认展开（240px），可拖拽调整/收起</td>
+                <td>默认收起，通过顶栏图标按需弹出</td>
+                <td>转为覆盖抽屉（Overlay Drawer）</td>
+              </tr>
+              <tr>
+                <td><strong>③ 主内容区（Stage）</strong></td>
+                <td>结构化对话流（Markdown、折叠工具调用组、代码 Diff、审批/确认卡）或原生 xterm.js 终端画布</td>
+                <td>占满剩余全部宽高</td>
+                <td>占满全部宽高</td>
+                <td>占满全部宽高</td>
+              </tr>
+              <tr>
+                <td><strong>④ 右侧能力抽屉（Overlay Inspector）</strong></td>
+                <td>当前会话生效的 Skill 列表、MCP 连接状态与工具清单、底层注入预览、新增/开关控制</td>
+                <td>按需展开（300px），不占空列</td>
+                <td>弹层/抽屉覆盖显示</td>
+                <td>抽屉内二级视图（带左置返回键）</td>
+              </tr>
+              <tr>
+                <td><strong>⑤ 底部输入区（Composer）</strong></td>
+                <td>多行输入框、<code>/</code> Skill 快捷唤起、<code>@</code> 文件/文件夹引用、附件/文件夹上传、语音（可选）、发送/停止、上下文用量指示</td>
+                <td>完整输入栏</td>
+                <td>精简输入栏</td>
+                <td>紧凑竖排输入栏</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="agent-switch">
+        <h2>3. 智能体切换与上下文交接体验</h2>
+        <p>在 UI 上自由选择 <strong>Claude Code、Codex、OpenCode、Pi、Antigravity、Roami 内置助手</strong> 是本 SDK 的核心差异化体验。交互设计遵循三个原则：</p>
+        <ol>
+          <li><strong>真实能力透明展示</strong>：下拉选择器按宿主配置的 <code>allowedAgents</code> 列出智能体，每行显示官方 SVG 品牌标、名称、当前可用状态（就绪 / 未登录 / 未安装）、支持的视图模式（对话+终端 / 仅终端），以及对当前已传入 Skill/MCP 的兼容度指示（<span class="pill ok">原生注入</span> / <span class="pill accent">Overlay 隔离</span> / <span class="pill warn">提示词降级</span>）。</li>
+          <li><strong>切换时保留环境，不丢配置</strong>：从 Claude Code 切到 Codex 时，当前 <code>workdir</code>、已挂载的 <code>folders</code>、已启用的 <code>skills</code> 与 <code>mcps</code> <strong>自动继承</strong>，后台通过 Codex Adapter 重新物化会话覆盖层并启动新进程。</li>
+          <li><strong>显式交接策略（防静默丢上下文）</strong>：
+            <ul>
+              <li>若当前会话尚未发过消息：直接无缝切换，不弹窗打扰。</li>
+              <li>若当前会话已有对话记录：弹出轻确认卡片，提供两个清晰选项——<strong>「新建干净会话」</strong>（旧会话保留在顶部会话切换器中，随时可切回）或<strong>「携带进度摘要交接（推荐）」</strong>（自动汇总已完成改动、关键文件与待办事项作为新 Agent 首轮上下文）。</li>
+            </ul>
+          </li>
+        </ol>
+      </section>
+
+      <section id="capabilities-ux">
+        <h2>4. Skill 与 MCP 配置面板交互</h2>
+        <p>顶栏右侧展示一枚紧凑的能力胶囊（例如 <code>Skills 3 · MCP 2</code>，若存在 MCP 断连则显示警示点），点击展开右侧能力检查器（Inspector）：</p>
+        <div class="grid-2">
+          <div class="card">
+            <h3>Skill 列表与来源标记</h3>
+            <ul>
+              <li>每条 Skill 清晰标明来源：<strong>宿主注入</strong>（Host Prop）、<strong>Roami 仓库</strong>（Registry）或<strong>用户临时添加</strong>。</li>
+              <li>宿主声明 <code>locked: true</code> 的 Skill 开关置灰并标「宿主锁定」，确保企业规范 Skill 不可被绕过。</li>
+              <li>点击单条 Skill 可直接预览 <code>SKILL.md</code> 摘要与生效路径；输入框输入 <code>/</code> 时自动联想已启用的 Skill 名称。</li>
+              <li>当 <code>allowUserManageSkills</code> 开启时，支持用户在抽屉内从目录导入、粘贴 <code>SKILL.md</code> 或从 Roami 能力列表勾选。</li>
+            </ul>
+          </div>
+          <div class="card">
+            <h3>MCP 状态、工具数与安全提示</h3>
+            <ul>
+              <li>展示每条 MCP 的名称、传输协议（<code>Streamable HTTP</code> / <code>SSE</code> / <code>Stdio</code>）、连接状态与暴露工具数。</li>
+              <li>对正在运行的会话增删 MCP 时，给出明确生效提示：<strong>Roami 助手支持热重载立即生效</strong>；<strong>CLI 智能体（Claude/Codex 等）提示「应用并重启当前 Agent（保留对话历史）」</strong>，避免用户以为已生效却没加载的错觉。</li>
+              <li>提供可折叠的「注入诊断（Debug）」区块，展示当前 Agent 实际挂载的临时配置文件结构（敏感凭证自动脱敏），极大降低第三方开发者联调成本。</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <section id="workspace-ux">
+        <h2>5. 工作目录设置与文件夹传入交互</h2>
+        <ul>
+          <li><strong>顶栏工作目录胶囊</strong>：始终以紧凑路径显示当前 <code>workdir</code>（如 <code>~/workspace/billing-api</code> + Git 分支徽标）。点击打开工作目录面板，按宿主权限开放以下选项卡：
+            <ul>
+              <li><strong>选择目录</strong>：在 EmbedToken 允许的 <code>allowedRoots</code> 范围内浏览并切换目录，越界路径后端拒绝且 UI 不暴露目录树以外节点。</li>
+              <li><strong>新建工作区 / Worktree</strong>：基于当前 Git 仓库新建隔离分支 Worktree，或创建空白临时工作目录。</li>
+              <li><strong>上传本地文件夹</strong>：支持点击选择文件夹（<code>webkitdirectory</code>）或直接把操作系统文件夹拖入文件侧栏，自动保留相对目录结构上传并设为工作目录或附加文件夹。</li>
+            </ul>
+          </li>
+          <li><strong>附加文件夹（Context Folders）</strong>：在左侧文件树中独立分区显示宿主或用户挂载的额外文件夹（如 <code>specs/ [RO]</code>、<code>shared-types/ [RO]</code>），每项带只读/读写徽标与「<code>@</code> 引用」按钮，一键将路径插进输入框。</li>
+          <li><strong>更改工作目录的保护</strong>：若当前 Agent 正在执行任务，更改 <code>workdir</code> 会提示「将开启新会话并在新目录启动，当前运行会话保持后台运行」，绝不粗暴杀掉正在写代码的进程。</li>
+        </ul>
+      </section>
+
+      <section id="responsive">
+        <h2>6. 容器尺寸自适应（Container-First）</h2>
+        <p>第三方组件可能被放在 1920px 全屏页的 380px 右侧边栏里，因此<strong>严禁使用 <code>window.innerWidth</code></strong>，全部基于组件根容器的 <code>ResizeObserver</code> 宽度档位切换：</p>
+        <div class="table">
+          <table>
+            <thead>
+              <tr>
+                <th>容器宽度档位</th>
+                <th>布局形态</th>
+                <th>侧栏与抽屉行为</th>
+                <th>输入区与交互</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Wide（≥ 960px）</strong></td>
+                <td>三栏按需展开（文件树 ｜ 对话/终端 ｜ 能力抽屉）</td>
+                <td>文件树与能力抽屉作为 Flex 邻接面板展开，关闭时宽度 100% 归还主内容区</td>
+                <td>单行完整顶栏 + 单行工具按钮输入栏</td>
+              </tr>
+              <tr>
+                <td><strong>Medium（560px – 959px）</strong></td>
+                <td>单主栏 + 浮层侧栏</td>
+                <td>文件树与能力抽屉以悬浮侧滑面板覆盖主内容区，避免挤压对话宽度</td>
+                <td>顶栏目录路径自动截断保留末两级</td>
+              </tr>
+              <tr>
+                <td><strong>Compact（&lt; 560px / 手机）</strong></td>
+                <td>极简抽屉/移动视图</td>
+                <td>文件树、能力抽屉与目录选择均以容器内全屏二级页打开（左置 Chevron 返回键）</td>
+                <td>输入区切换为「文本框独占行 + 底部操作行」；触控指针下命中区 ≥ 44px，隐藏仅悬停提示</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="host-control">
+        <h2>7. 宿主控制权限矩阵（受控 vs 自由）</h2>
+        <p>第三方平台既可能需要「全功能研发工作台」，也可能需要「高度受限的业务 AI 窗口」。SDK 通过声明式 <code>permissions</code> 与受控 Props 让宿主精细裁剪 UI：</p>
+        <ul>
+          <li><code>agent</code> + <code>allowAgentSwitch: false</code>：锁定单一智能体，顶栏仅展示品牌徽标而隐藏下拉箭头。</li>
+          <li><code>workdir</code> + <code>allowWorkdirChange: false</code>：锁定工作目录，仅展示只读路径标签。</li>
+          <li><code>features.terminal: false</code>：隐藏终端切换按钮，只呈现结构化对话界面（适合非研发用户）。</li>
+          <li><code>features.fileExplorer: false</code>：隐藏文件侧栏，仅允许宿主通过代码静默传入文件夹上下文。</li>
+          <li><code>skills / mcps</code> 单项支持 <code>locked: true</code> 与 <code>hidden: true</code>：可向 Agent 静默注入企业合规 Skill/MCP 而不在前端界面打扰终端用户。</li>
+        </ul>
+      </section>
+    </article>
+  </main>
+</body>
+</html>

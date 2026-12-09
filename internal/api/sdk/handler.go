@@ -1,0 +1,765 @@
+// Package sdkapi exposes the HTTP control plane for remote Roami Agent UI SDK clients.
+package sdkapi
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/ybz21/Roami/internal/agent"
+	"github.com/ybz21/Roami/internal/sdk"
+	"github.com/ybz21/Roami/internal/server/auth"
+	"github.com/ybz21/Roami/internal/server/config"
+	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
+	"github.com/ybz21/Roami/internal/worktree"
+)
+
+type SessionRecord struct {
+	ID            string                   `json:"sessionId"`
+	WorkspaceID   string                   `json:"workspaceId"`
+	Agent         string                   `json:"agent"`
+	Model         string                   `json:"model,omitempty"`
+	Workdir       string                   `json:"workdir"`
+	Branch        string                   `json:"branch,omitempty"`
+	Folders       []sdk.FolderMount        `json:"folders"`
+	Skills        []sdk.SkillInput         `json:"skills"`
+	MCPs          []sdk.MCPServerInput     `json:"mcps"`
+	Overlay       *sdk.MaterializedOverlay `json:"overlay"`
+	NativeSession bool                     `json:"nativeSession"`
+	CreatedAt     time.Time                `json:"createdAt"`
+}
+
+// Handler serves /api/sdk/* endpoints for remote third-party UI SDKs.
+type Handler struct {
+	Auth          *auth.Auth
+	Config        config.SDK
+	DataDir       string
+	Version       string
+	Workspaces    *sdk.WorkspaceStore
+	Worktree      *worktree.Service
+	NativeBackend sessionbackend.SessionBackend
+
+	mu       sync.RWMutex
+	sessions map[string]*SessionRecord
+}
+
+func NewHandler(a *auth.Auth, cfg config.SDK, dataDir, version string, wt *worktree.Service, native sessionbackend.SessionBackend) *Handler {
+	return &Handler{
+		Auth:          a,
+		Config:        cfg,
+		DataDir:       dataDir,
+		Version:       version,
+		Workspaces:    sdk.NewWorkspaceStore(dataDir),
+		Worktree:      wt,
+		NativeBackend: native,
+		sessions:      make(map[string]*SessionRecord),
+	}
+}
+
+// Health GET /api/sdk/health — allows a remote SDK client to probe server URL reachability and capabilities.
+func (h *Handler) Health(c *gin.Context) {
+	c.JSON(http.StatusOK, gin.H{"data": gin.H{
+		"ok":             true,
+		"sdkVersion":     "1.0.0",
+		"roamiVersion":   h.Version,
+		"nativeTerminal": h.NativeBackend != nil,
+		"agents":         len(agent.Descriptors()) + 1,
+		"serverTime":     time.Now().UTC().Format(time.RFC3339),
+	}})
+}
+
+// IssueToken POST /api/sdk/tokens — called by a third-party BFF (with Master SDK API Key)
+// or by an already-authenticated admin session to mint a scoped EmbedToken.
+func (h *Handler) IssueToken(c *gin.Context) {
+	authedByKey := false
+	if key := strings.TrimSpace(c.GetHeader("X-Roami-SDK-Key")); key != "" && h.Auth.VerifySDKAPIKey(key) {
+		authedByKey = true
+	} else if raw := strings.TrimSpace(c.GetHeader("Authorization")); len(raw) > 7 && strings.EqualFold(raw[:7], "Bearer ") {
+		if h.Auth.VerifySDKAPIKey(raw[7:]) {
+			authedByKey = true
+		}
+	}
+	authedByAdmin := auth.IsInternal(c.Request)
+	if !authedByKey && !authedByAdmin {
+		if tok, err := c.Cookie(auth.CookieName); err == nil && tok != "" {
+			// Verify via a lightweight helper check: delegate to VerifyAdminCookie if needed.
+			authedByAdmin = h.Auth.VerifyCookieToken(tok)
+		}
+	}
+	if !authedByKey && !authedByAdmin {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": gin.H{"code": "UNAUTHORIZED", "message": "valid SDK API key or admin session required"}})
+		return
+	}
+
+	var req struct {
+		Subject              string            `json:"subject"`
+		AppID                string            `json:"appId"`
+		TTLSeconds           int               `json:"ttlSeconds"`
+		Scopes               []string          `json:"scopes"`
+		AllowedAgents        []string          `json:"allowedAgents"`
+		DefaultAgent         string            `json:"defaultAgent"`
+		AllowedRoots         []string          `json:"allowedRoots"`
+		AllowCreateEphemeral *bool             `json:"allowCreateEphemeral"`
+		AllowWorktree        *bool             `json:"allowWorktree"`
+		MaxUploadBytes       int64             `json:"maxUploadBytes"`
+		ReadOnly             bool              `json:"readOnly"`
+		AllowInlineSkills    *bool             `json:"allowInlineSkills"`
+		AllowedMCPHosts      []string          `json:"allowedMcpHosts"`
+		AllowedStdioTemplate []string          `json:"allowedStdioTemplates"`
+		PinnedSkills         []string          `json:"pinnedSkills"`
+		PinnedMCPs           []string          `json:"pinnedMcps"`
+		SecretBindings       map[string]string `json:"secretBindings"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_REQUEST", "message": err.Error()}})
+		return
+	}
+
+	// Narrow requested roots against server-configured AllowedRoots if set.
+	roots := req.AllowedRoots
+	if len(roots) == 0 {
+		roots = append([]string(nil), h.Config.AllowedRoots...)
+	} else if len(h.Config.AllowedRoots) > 0 {
+		for _, r := range roots {
+			if _, err := sdk.ValidatePathWithinRoots(r, h.Config.AllowedRoots); err != nil {
+				c.JSON(http.StatusForbidden, gin.H{"error": gin.H{"code": "FORBIDDEN_BY_POLICY", "message": "requested root exceeds server allowed_roots"}})
+				return
+			}
+		}
+	}
+
+	mcpHosts := req.AllowedMCPHosts
+	if len(mcpHosts) == 0 {
+		mcpHosts = append([]string(nil), h.Config.AllowedMCPHosts...)
+	}
+	maxUpload := req.MaxUploadBytes
+	if maxUpload <= 0 || (h.Config.MaxUploadBytes > 0 && maxUpload > h.Config.MaxUploadBytes) {
+		maxUpload = h.Config.MaxUploadBytes
+	}
+	allowEphemeral := true
+	if req.AllowCreateEphemeral != nil {
+		allowEphemeral = *req.AllowCreateEphemeral
+	}
+	allowWorktree := true
+	if req.AllowWorktree != nil {
+		allowWorktree = *req.AllowWorktree
+	}
+	allowInlineSkills := true
+	if req.AllowInlineSkills != nil {
+		allowInlineSkills = *req.AllowInlineSkills
+	}
+
+	claims := auth.SDKClaims{
+		Subject:              req.Subject,
+		AppID:                req.AppID,
+		Scopes:               req.Scopes,
+		AllowedAgents:        req.AllowedAgents,
+		DefaultAgent:         req.DefaultAgent,
+		AllowedRoots:         roots,
+		AllowCreateEphemeral: allowEphemeral,
+		AllowWorktree:        allowWorktree,
+		MaxUploadBytes:       maxUpload,
+		ReadOnly:             req.ReadOnly,
+		AllowInlineSkills:    allowInlineSkills,
+		AllowedMCPHosts:      mcpHosts,
+		AllowedStdioTemplate: req.AllowedStdioTemplate,
+		PinnedSkills:         req.PinnedSkills,
+		PinnedMCPs:           req.PinnedMCPs,
+		SecretBindings:       req.SecretBindings,
+	}
+	ttl := time.Duration(req.TTLSeconds) * time.Second
+	token, exp, err := h.Auth.IssueSDKToken(claims, ttl)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "TOKEN_ISSUE_FAILED", "message": err.Error()}})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": gin.H{
+		"token":     token,
+		"expiresAt": exp,
+	}})
+}
+
+// IssueWSTicket POST /api/sdk/ws-ticket — mints a 30s single-use WebSocket ticket for remote terminal connections.
+func (h *Handler) IssueWSTicket(c *gin.Context) {
+	claims, _ := auth.SDKClaimsFromContext(c.Request.Context())
+	if claims != nil && !claims.HasScope("terminal:attach") {
+		c.JSON(http.StatusForbidden, gin.H{"error": gin.H{"code": "FORBIDDEN_BY_POLICY", "message": "missing terminal:attach scope"}})
+		return
+	}
+	ticket := h.Auth.IssueWSTicket(claims, 30*time.Second)
+	c.JSON(http.StatusOK, gin.H{"data": gin.H{
+		"ticket":    ticket,
+		"expiresIn": 30,
+	}})
+}
+
+// Agents GET /api/sdk/agents — returns available agents filtered by EmbedToken policy.
+func (h *Handler) Agents(c *gin.Context) {
+	claims, _ := auth.SDKClaimsFromContext(c.Request.Context())
+	type agentInfo struct {
+		Kind          string `json:"kind"`
+		DisplayName   string `json:"displayName"`
+		Command       string `json:"command,omitempty"`
+		Interactive   bool   `json:"interactive"`
+		Models        bool   `json:"models"`
+		RenderedChat  bool   `json:"renderedChat"`
+		HotReloadable bool   `json:"hotReloadable"`
+		OverlayMode   string `json:"overlayMode"`
+	}
+	overlayModes := map[string]string{
+		"claude":      "CLAUDE_CONFIG_DIR + --mcp-config + --add-dir",
+		"codex":       "CODEX_HOME + config.toml + --add-dir",
+		"opencode":    "XDG_CONFIG_HOME + OPENCODE_CONFIG",
+		"pi":          "PI_CODING_AGENT_DIR + skills/",
+		"antigravity": "ANTIGRAVITY_SKILLS_DIR + MCP Profile",
+		"roami":       "agent-runtime per-session hot reload",
+	}
+	list := make([]agentInfo, 0, 8)
+	for _, d := range agent.Descriptors() {
+		if !claims.AllowsAgent(d.Kind) {
+			continue
+		}
+		list = append(list, agentInfo{
+			Kind:         d.Kind,
+			DisplayName:  d.DisplayName,
+			Command:      d.Command,
+			Interactive:  d.Interactive,
+			Models:       d.Models,
+			RenderedChat: d.Kind == "claude" || d.Kind == "codex" || d.Kind == "opencode" || d.Kind == "pi",
+			OverlayMode:  overlayModes[d.Kind],
+		})
+	}
+	if claims.AllowsAgent("roami") {
+		list = append(list, agentInfo{
+			Kind:          "roami",
+			DisplayName:   "Roami",
+			Interactive:   true,
+			Models:        true,
+			RenderedChat:  true,
+			HotReloadable: true,
+			OverlayMode:   overlayModes["roami"],
+		})
+	}
+	c.JSON(http.StatusOK, gin.H{"data": gin.H{"agents": list}})
+}
+
+func (h *Handler) effectivePolicy(c *gin.Context) sdk.Policy {
+	claims, ok := auth.SDKClaimsFromContext(c.Request.Context())
+	if !ok {
+		// Authenticated via admin cookie: derive defaults from server SDK config.
+		roots := h.Config.AllowedRoots
+		if len(roots) == 0 {
+			roots = []string{"*"}
+		}
+		return sdk.Policy{
+			AllowedRoots:         roots,
+			AllowCreateEphemeral: true,
+			AllowWorktree:        true,
+			MaxUploadBytes:       h.Config.MaxUploadBytes,
+			AllowInlineSkills:    true,
+			AllowedMCPHosts:      h.Config.AllowedMCPHosts,
+		}
+	}
+	return sdk.Policy{
+		AllowedRoots:          claims.AllowedRoots,
+		AllowCreateEphemeral:  claims.AllowCreateEphemeral,
+		AllowWorktree:         claims.AllowWorktree,
+		MaxUploadBytes:        claims.MaxUploadBytes,
+		ReadOnly:              claims.ReadOnly,
+		AllowInlineSkills:     claims.AllowInlineSkills,
+		AllowedMCPHosts:       claims.AllowedMCPHosts,
+		AllowedStdioTemplates: claims.AllowedStdioTemplate,
+		SecretBindings:        claims.SecretBindings,
+	}
+}
+
+func writePolicyError(c *gin.Context, err error) {
+	switch {
+	case errors.Is(err, sdk.ErrForbiddenPath):
+		c.JSON(http.StatusForbidden, gin.H{"error": gin.H{"code": "FORBIDDEN_BY_POLICY", "message": err.Error()}})
+	case errors.Is(err, sdk.ErrMCPStdioForbidden):
+		c.JSON(http.StatusForbidden, gin.H{"error": gin.H{"code": "MCP_STDIO_FORBIDDEN", "message": err.Error()}})
+	case errors.Is(err, sdk.ErrMCPHostForbidden):
+		c.JSON(http.StatusForbidden, gin.H{"error": gin.H{"code": "MCP_HOST_FORBIDDEN", "message": err.Error()}})
+	case errors.Is(err, sdk.ErrReadOnlyWorkspace):
+		c.JSON(http.StatusForbidden, gin.H{"error": gin.H{"code": "WORKSPACE_READ_ONLY", "message": err.Error()}})
+	case errors.Is(err, sdk.ErrUploadTooLarge):
+		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": gin.H{"code": "UPLOAD_TOO_LARGE", "message": err.Error()}})
+	case errors.Is(err, sdk.ErrWorkspaceNotFound):
+		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "WORKSPACE_NOT_FOUND", "message": err.Error()}})
+	default:
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_REQUEST", "message": err.Error()}})
+	}
+}
+
+// CreateWorkspace POST /api/sdk/workspaces — binds a host directory, materializes uploaded files,
+// or creates an isolated Git worktree, along with mounted context folders.
+func (h *Handler) CreateWorkspace(c *gin.Context) {
+	var req sdk.WorkspaceRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_REQUEST", "message": err.Error()}})
+		return
+	}
+	policy := h.effectivePolicy(c)
+	rec, err := h.Workspaces.Create(req, policy)
+	if err != nil {
+		writePolicyError(c, err)
+		return
+	}
+	// If worktree mode and worktree service is wired, materialize a real git worktree.
+	if rec.Mode == "worktree" && h.Worktree != nil {
+		branch := req.Branch
+		if branch == "" {
+			branch = "sdk/" + rec.ID
+		}
+		if wtResp, wtErr := h.Worktree.Create(c.Request.Context(), worktree.CreateReq{
+			Dir:     rec.Workdir,
+			Branch:  branch,
+			Base:    req.BaseBranch,
+			Dirname: rec.ID,
+		}); wtErr == nil && wtResp.Path != "" {
+			rec.Workdir = wtResp.Path
+			rec.Branch = wtResp.Branch
+		}
+	}
+	files, _ := h.Workspaces.ListFiles(rec.ID)
+	c.JSON(http.StatusOK, gin.H{"data": gin.H{
+		"workspace": rec,
+		"files":     files,
+	}})
+}
+
+// ListWorkspaceFiles GET /api/sdk/workspaces/:id/files
+func (h *Handler) ListWorkspaceFiles(c *gin.Context) {
+	id := c.Param("id")
+	rec, ok := h.Workspaces.Get(id)
+	if !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "WORKSPACE_NOT_FOUND"}})
+		return
+	}
+	files, err := h.Workspaces.ListFiles(id)
+	if err != nil {
+		writePolicyError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": gin.H{
+		"workspace": rec,
+		"files":     files,
+	}})
+}
+
+// PutWorkspaceFiles PUT /api/sdk/workspaces/:id/files — uploads additional files into a workspace.
+func (h *Handler) PutWorkspaceFiles(c *gin.Context) {
+	id := c.Param("id")
+	var req struct {
+		Files []sdk.VirtualFileEntry `json:"files"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_REQUEST", "message": err.Error()}})
+		return
+	}
+	policy := h.effectivePolicy(c)
+	written, err := h.Workspaces.PutFiles(id, req.Files, policy.MaxUploadBytes)
+	if err != nil {
+		writePolicyError(c, err)
+		return
+	}
+	files, _ := h.Workspaces.ListFiles(id)
+	c.JSON(http.StatusOK, gin.H{"data": gin.H{
+		"writtenBytes": written,
+		"files":        files,
+	}})
+}
+
+type createSessionRequest struct {
+	Agent       string                `json:"agent"`
+	Model       string                `json:"model,omitempty"`
+	WorkspaceID string                `json:"workspaceId,omitempty"`
+	Workspace   *sdk.WorkspaceRequest `json:"workspace,omitempty"`
+	Folders     []sdk.FolderMount     `json:"folders,omitempty"`
+	Skills      []sdk.SkillInput      `json:"skills,omitempty"`
+	MCPs        []sdk.MCPServerInput  `json:"mcps,omitempty"`
+	Label       string                `json:"label,omitempty"`
+	Prompt      string                `json:"prompt,omitempty"`
+}
+
+func newSDKSessionID() string {
+	b := make([]byte, 6)
+	_, _ = rand.Read(b)
+	return "sdk_" + hex.EncodeToString(b)
+}
+
+// CreateSession POST /api/sdk/sessions — atomically validates policy, materializes overlay,
+// and starts the selected agent in an isolated session.
+func (h *Handler) CreateSession(c *gin.Context) {
+	var req createSessionRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_REQUEST", "message": err.Error()}})
+		return
+	}
+	claims, _ := auth.SDKClaimsFromContext(c.Request.Context())
+	agentKind := strings.TrimSpace(req.Agent)
+	if agentKind == "" {
+		if claims != nil && claims.DefaultAgent != "" {
+			agentKind = claims.DefaultAgent
+		} else {
+			agentKind = "claude"
+		}
+	}
+	if !claims.AllowsAgent(agentKind) {
+		c.JSON(http.StatusForbidden, gin.H{"error": gin.H{"code": "FORBIDDEN_BY_POLICY", "message": fmt.Sprintf("agent %q not allowed", agentKind)}})
+		return
+	}
+	policy := h.effectivePolicy(c)
+	for _, s := range req.Skills {
+		if err := sdk.ValidateSkill(s, policy); err != nil {
+			writePolicyError(c, err)
+			return
+		}
+	}
+	for _, m := range req.MCPs {
+		if err := sdk.ValidateMCP(m, policy); err != nil {
+			writePolicyError(c, err)
+			return
+		}
+	}
+
+	var ws *sdk.WorkspaceRecord
+	if req.WorkspaceID != "" {
+		var ok bool
+		ws, ok = h.Workspaces.Get(req.WorkspaceID)
+		if !ok {
+			c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "WORKSPACE_NOT_FOUND"}})
+			return
+		}
+	} else {
+		wsReq := sdk.WorkspaceRequest{Mode: "upload", Folders: req.Folders}
+		if req.Workspace != nil {
+			wsReq = *req.Workspace
+			if len(wsReq.Folders) == 0 && len(req.Folders) > 0 {
+				wsReq.Folders = req.Folders
+			}
+		}
+		var err error
+		ws, err = h.Workspaces.Create(wsReq, policy)
+		if err != nil {
+			writePolicyError(c, err)
+			return
+		}
+	}
+
+	sessID := newSDKSessionID()
+	overlay, err := sdk.Materialize(h.DataDir, sdk.OverlaySpec{
+		SessionID: sessID,
+		Agent:     agentKind,
+		Model:     req.Model,
+		Workdir:   ws.Workdir,
+		Folders:   ws.Folders,
+		Skills:    req.Skills,
+		MCPs:      req.MCPs,
+	}, policy.SecretBindings)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "OVERLAY_FAILED", "message": err.Error()}})
+		return
+	}
+
+	nativeStarted := false
+	if h.NativeBackend != nil && agentKind != "roami" {
+		label := strings.TrimSpace(req.Label)
+		if label == "" {
+			label = fmt.Sprintf("sdk:%s", agentKind)
+		}
+		_, err := h.NativeBackend.Create(c.Request.Context(), sessionbackend.CreateSpec{
+			SessionID:  sessID,
+			Label:      label,
+			Dir:        ws.Workdir,
+			Env:        overlay.Env,
+			LoginShell: true,
+		})
+		if err == nil {
+			nativeStarted = true
+			h.launchAgentInNativePane(c.Request.Context(), sessID, agentKind, req.Model, overlay, req.Prompt)
+		}
+	}
+
+	rec := &SessionRecord{
+		ID:            sessID,
+		WorkspaceID:   ws.ID,
+		Agent:         agentKind,
+		Model:         req.Model,
+		Workdir:       ws.Workdir,
+		Branch:        ws.Branch,
+		Folders:       ws.Folders,
+		Skills:        req.Skills,
+		MCPs:          req.MCPs,
+		Overlay:       overlay,
+		NativeSession: nativeStarted,
+		CreatedAt:     time.Now().UTC(),
+	}
+	h.mu.Lock()
+	h.sessions[sessID] = rec
+	h.mu.Unlock()
+
+	c.JSON(http.StatusOK, gin.H{"data": rec})
+}
+
+func (h *Handler) launchAgentInNativePane(ctx context.Context, sessionID, kind, model string, overlay *sdk.MaterializedOverlay, prompt string) {
+	a := agent.Get(kind)
+	if a == nil {
+		return
+	}
+	args := a.InteractiveArgs(agent.StartOpts{Model: model})
+	args = append(args, overlay.LaunchArgs...)
+	parts := append([]string{a.Bin()}, args...)
+	if strings.TrimSpace(prompt) != "" {
+		parts = append(parts, shellSingleQuote(prompt))
+	}
+	cmd := strings.Join(parts, " ")
+	_, _ = h.NativeBackend.Submit(ctx, sessionbackend.Target{SessionID: sessionID}, sessionbackend.SubmitReq{
+		RequestID:   "launch-" + sessionID,
+		Payload:     cmd,
+		SubmitEnter: true,
+	})
+}
+
+// SendMessage POST /api/sdk/sessions/:id/messages — delivers a user prompt to the active SDK session.
+func (h *Handler) SendMessage(c *gin.Context) {
+	id := c.Param("id")
+	h.mu.RLock()
+	rec, ok := h.sessions[id]
+	h.mu.RUnlock()
+	if !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "SESSION_NOT_FOUND"}})
+		return
+	}
+	var req struct {
+		Text      string `json:"text"`
+		RequestID string `json:"requestId,omitempty"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil || strings.TrimSpace(req.Text) == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_REQUEST", "message": "text is required"}})
+		return
+	}
+	reqID := strings.TrimSpace(req.RequestID)
+	if reqID == "" {
+		reqID = fmt.Sprintf("msg-%d", time.Now().UnixNano())
+	}
+	delivered := false
+	if rec.NativeSession && h.NativeBackend != nil {
+		if _, err := h.NativeBackend.Submit(c.Request.Context(), sessionbackend.Target{SessionID: rec.ID}, sessionbackend.SubmitReq{
+			RequestID:      reqID,
+			Payload:        req.Text,
+			SubmitEnter:    true,
+			BracketedPaste: strings.Contains(req.Text, "\n"),
+		}); err == nil {
+			delivered = true
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{"data": gin.H{
+		"sessionId": rec.ID,
+		"requestId": reqID,
+		"delivered": delivered,
+		"agent":     rec.Agent,
+	}})
+}
+
+func shellSingleQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'"
+}
+
+// GetSession GET /api/sdk/sessions/:id
+func (h *Handler) GetSession(c *gin.Context) {
+	id := c.Param("id")
+	h.mu.RLock()
+	rec, ok := h.sessions[id]
+	h.mu.RUnlock()
+	if !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "SESSION_NOT_FOUND"}})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": rec})
+}
+
+// SwitchAgent POST /api/sdk/sessions/:id/switch-agent — switches to a new agent while keeping
+// the same workspace, folders, skills, and MCPs.
+func (h *Handler) SwitchAgent(c *gin.Context) {
+	prevID := c.Param("id")
+	h.mu.RLock()
+	prev, ok := h.sessions[prevID]
+	h.mu.RUnlock()
+	if !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "SESSION_NOT_FOUND"}})
+		return
+	}
+	var req struct {
+		Agent        string `json:"agent"`
+		Model        string `json:"model,omitempty"`
+		Strategy     string `json:"strategy,omitempty"` // "clean" | "handoff"
+		HandoffBrief string `json:"handoffBrief,omitempty"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil || strings.TrimSpace(req.Agent) == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_REQUEST", "message": "agent is required"}})
+		return
+	}
+	claims, _ := auth.SDKClaimsFromContext(c.Request.Context())
+	if !claims.AllowsAgent(req.Agent) {
+		c.JSON(http.StatusForbidden, gin.H{"error": gin.H{"code": "FORBIDDEN_BY_POLICY", "message": "agent not allowed"}})
+		return
+	}
+	policy := h.effectivePolicy(c)
+	newID := newSDKSessionID()
+	overlay, err := sdk.Materialize(h.DataDir, sdk.OverlaySpec{
+		SessionID: newID,
+		Agent:     req.Agent,
+		Model:     req.Model,
+		Workdir:   prev.Workdir,
+		Folders:   prev.Folders,
+		Skills:    prev.Skills,
+		MCPs:      prev.MCPs,
+	}, policy.SecretBindings)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "OVERLAY_FAILED", "message": err.Error()}})
+		return
+	}
+
+	nativeStarted := false
+	if h.NativeBackend != nil && req.Agent != "roami" {
+		_, err := h.NativeBackend.Create(c.Request.Context(), sessionbackend.CreateSpec{
+			SessionID:  newID,
+			Label:      fmt.Sprintf("sdk:%s", req.Agent),
+			Dir:        prev.Workdir,
+			Env:        overlay.Env,
+			LoginShell: true,
+		})
+		if err == nil {
+			nativeStarted = true
+			prompt := ""
+			if req.Strategy == "handoff" && strings.TrimSpace(req.HandoffBrief) != "" {
+				prompt = req.HandoffBrief
+			}
+			h.launchAgentInNativePane(c.Request.Context(), newID, req.Agent, req.Model, overlay, prompt)
+		}
+	}
+
+	rec := &SessionRecord{
+		ID:            newID,
+		WorkspaceID:   prev.WorkspaceID,
+		Agent:         req.Agent,
+		Model:         req.Model,
+		Workdir:       prev.Workdir,
+		Branch:        prev.Branch,
+		Folders:       prev.Folders,
+		Skills:        prev.Skills,
+		MCPs:          prev.MCPs,
+		Overlay:       overlay,
+		NativeSession: nativeStarted,
+		CreatedAt:     time.Now().UTC(),
+	}
+	h.mu.Lock()
+	h.sessions[newID] = rec
+	h.mu.Unlock()
+
+	c.JSON(http.StatusOK, gin.H{"data": gin.H{
+		"session":           rec,
+		"previousSessionId": prevID,
+		"strategy":          req.Strategy,
+	}})
+}
+
+// UpdateOverlay PATCH /api/sdk/sessions/:id/overlay — dynamically updates session skills/MCPs/folders.
+func (h *Handler) UpdateOverlay(c *gin.Context) {
+	id := c.Param("id")
+	h.mu.RLock()
+	rec, ok := h.sessions[id]
+	h.mu.RUnlock()
+	if !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "SESSION_NOT_FOUND"}})
+		return
+	}
+	var req struct {
+		Skills []sdk.SkillInput     `json:"skills,omitempty"`
+		MCPs   []sdk.MCPServerInput `json:"mcps,omitempty"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_REQUEST", "message": err.Error()}})
+		return
+	}
+	policy := h.effectivePolicy(c)
+	skills := rec.Skills
+	if req.Skills != nil {
+		for _, s := range req.Skills {
+			if err := sdk.ValidateSkill(s, policy); err != nil {
+				writePolicyError(c, err)
+				return
+			}
+		}
+		skills = req.Skills
+	}
+	mcps := rec.MCPs
+	if req.MCPs != nil {
+		for _, m := range req.MCPs {
+			if err := sdk.ValidateMCP(m, policy); err != nil {
+				writePolicyError(c, err)
+				return
+			}
+		}
+		mcps = req.MCPs
+	}
+
+	overlay, err := sdk.Materialize(h.DataDir, sdk.OverlaySpec{
+		SessionID: rec.ID,
+		Agent:     rec.Agent,
+		Model:     rec.Model,
+		Workdir:   rec.Workdir,
+		Folders:   rec.Folders,
+		Skills:    skills,
+		MCPs:      mcps,
+	}, policy.SecretBindings)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "OVERLAY_FAILED", "message": err.Error()}})
+		return
+	}
+
+	h.mu.Lock()
+	rec.Skills = skills
+	rec.MCPs = mcps
+	rec.Overlay = overlay
+	h.mu.Unlock()
+
+	applied := "restart_required"
+	if overlay.HotReloadable {
+		applied = "hot"
+	}
+	c.JSON(http.StatusOK, gin.H{"data": gin.H{
+		"applied": applied,
+		"overlay": overlay,
+		"session": rec,
+	}})
+}
+
+// DeleteSession DELETE /api/sdk/sessions/:id — kills the native session and removes its overlay.
+func (h *Handler) DeleteSession(c *gin.Context) {
+	id := c.Param("id")
+	h.mu.Lock()
+	rec, ok := h.sessions[id]
+	if ok {
+		delete(h.sessions, id)
+	}
+	h.mu.Unlock()
+	if !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "SESSION_NOT_FOUND"}})
+		return
+	}
+	if rec.NativeSession && h.NativeBackend != nil {
+		_ = h.NativeBackend.Close(c.Request.Context(), rec.ID)
+	}
+	_ = sdk.Cleanup(h.DataDir, rec.ID)
+	c.JSON(http.StatusOK, gin.H{"data": gin.H{"deleted": true, "sessionId": id}})
+}

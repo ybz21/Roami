@@ -1,0 +1,1667 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Roami Agent UI SDK · 可交互原型</title>
+  <style>
+    :root {
+      --bg-base: #0d1117;
+      --bg-container: #161b22;
+      --bg-elevated: #1b222b;
+      --bg-term: #0b0f14;
+      --border: #30363d;
+      --border-subtle: #21262d;
+      --text-bright: #e6edf3;
+      --text-dim: #8b949e;
+      --text-dimmer: #6e7681;
+      --accent: #58a6ff;
+      --accent-solid: #1f6feb;
+      --accent-soft: rgba(31, 111, 235, 0.16);
+      --accent-border: rgba(88, 166, 255, 0.45);
+      --ok: #3fb950;
+      --ok-soft: rgba(63, 185, 80, 0.14);
+      --ok-border: rgba(63, 185, 80, 0.42);
+      --warn: #d29922;
+      --warn-soft: rgba(210, 153, 34, 0.14);
+      --warn-border: rgba(210, 153, 34, 0.40);
+      --danger: #f85149;
+      --danger-soft: rgba(248, 81, 73, 0.16);
+      --danger-border: rgba(248, 81, 73, 0.45);
+      --swarm: #a371f7;
+      --swarm-soft: rgba(163, 113, 247, 0.14);
+      --sel-bg: rgba(255, 255, 255, 0.065);
+      --brand-claude: #d97757;
+      --brand-codex: #e6edf3;
+      --host-bg: #090c10;
+      --fs-micro: 11px;
+      --fs-meta: 12px;
+      --fs-sm: 13px;
+      --fs-body: 14px;
+      --r-xs: 6px;
+      --r-sm: 10px;
+      --r-card: 12px;
+      --r-pill: 999px;
+      --sp-1: 4px;
+      --sp-2: 8px;
+      --sp-3: 12px;
+      --sp-4: 16px;
+    }
+
+    html[data-theme="light"] {
+      --bg-base: #f6f8fa;
+      --bg-container: #ffffff;
+      --bg-elevated: #ffffff;
+      --bg-term: #0d1117;
+      --border: #d0d7de;
+      --border-subtle: #d8dee4;
+      --text-bright: #1f2328;
+      --text-dim: #57606a;
+      --text-dimmer: #6e7781;
+      --accent: #0969da;
+      --accent-solid: #0969da;
+      --accent-soft: rgba(9, 105, 218, 0.10);
+      --accent-border: rgba(9, 105, 218, 0.40);
+      --ok: #1a7f37;
+      --ok-soft: rgba(26, 127, 55, 0.10);
+      --ok-border: rgba(26, 127, 55, 0.35);
+      --warn: #9a6700;
+      --warn-soft: rgba(154, 103, 0, 0.10);
+      --warn-border: rgba(154, 103, 0, 0.35);
+      --danger: #cf222e;
+      --danger-soft: rgba(207, 34, 46, 0.10);
+      --danger-border: rgba(207, 34, 46, 0.35);
+      --swarm: #8250df;
+      --swarm-soft: rgba(130, 80, 223, 0.10);
+      --sel-bg: rgba(0, 0, 0, 0.05);
+      --brand-codex: #1f2328;
+      --host-bg: #eaeef2;
+    }
+
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; overflow: hidden; }
+    body {
+      background: var(--host-bg);
+      color: var(--text-bright);
+      font: var(--fs-body)/1.5 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
+      display: flex;
+      flex-direction: column;
+    }
+
+    button {
+      font: inherit;
+      color: inherit;
+      background: transparent;
+      border: 0;
+      cursor: pointer;
+    }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 1px;
+    }
+
+    .icon { width: 15px; height: 15px; flex-shrink: 0; display: inline-block; vertical-align: middle; }
+    .icon-sm { width: 13px; height: 13px; flex-shrink: 0; }
+
+    /* Top doc nav + host simulator bar */
+    .doc-bar {
+      height: 40px;
+      padding: 0 14px;
+      background: var(--bg-base);
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-shrink: 0;
+      overflow-x: auto;
+    }
+    .doc-nav { display: flex; align-items: center; gap: 14px; white-space: nowrap; }
+    .doc-nav a {
+      text-decoration: none;
+      color: var(--text-dim);
+      font-size: var(--fs-sm);
+      height: 40px;
+      display: inline-flex;
+      align-items: center;
+    }
+    .doc-nav a[aria-current="page"] {
+      color: var(--text-bright);
+      font-weight: 600;
+      box-shadow: inset 0 -2px var(--accent);
+    }
+    .sim-controls { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+    .seg {
+      display: inline-flex;
+      border: 1px solid var(--border);
+      border-radius: var(--r-xs);
+      overflow: hidden;
+      background: var(--bg-container);
+    }
+    .seg button {
+      padding: 4px 9px;
+      font-size: var(--fs-meta);
+      color: var(--text-dim);
+      border-right: 1px solid var(--border-subtle);
+    }
+    .seg button:last-child { border-right: 0; }
+    .seg button.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+
+    .btn-ghost {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 9px;
+      border-radius: var(--r-xs);
+      border: 1px solid var(--border);
+      background: var(--bg-container);
+      font-size: var(--fs-meta);
+      color: var(--text-bright);
+    }
+    .btn-ghost:hover:not(:disabled) { border-color: var(--accent-border); color: var(--accent); }
+    .btn-ghost.active { background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent); }
+
+    .btn-primary {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 5px 12px;
+      border-radius: var(--r-xs);
+      background: var(--accent-solid);
+      color: #ffffff;
+      font-size: var(--fs-meta);
+      font-weight: 500;
+    }
+    .btn-primary:hover:not(:disabled) { filter: brightness(1.08); }
+
+    /* Simulated Third-Party Host Shell */
+    .host-stage {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      overflow: hidden;
+    }
+
+    .host-platform-content {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      background: var(--host-bg);
+      padding: 16px;
+      overflow: auto;
+      gap: 12px;
+    }
+    .host-platform-content.hidden { display: none; }
+    .host-banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 14px;
+      border: 1px dashed var(--border);
+      border-radius: var(--r-sm);
+      background: var(--bg-container);
+      font-size: var(--fs-meta);
+      color: var(--text-dim);
+    }
+    .host-ticket {
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--r-card);
+      background: var(--bg-container);
+      padding: 16px;
+    }
+    .host-ticket h2 { margin: 0 0 8px; font-size: 16px; }
+    .host-ticket p { margin: 0 0 10px; font-size: var(--fs-sm); color: var(--text-dim); }
+    .host-kv { display: flex; flex-wrap: wrap; gap: 8px; font-size: var(--fs-meta); }
+    .host-kv span {
+      padding: 2px 8px;
+      border-radius: var(--r-pill);
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-base);
+      color: var(--text-dim);
+    }
+
+    /* SDK Mount Wrapper */
+    .sdk-mount-shell {
+      flex: 1;
+      min-width: 0;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      background: var(--bg-base);
+      position: relative;
+    }
+    .sdk-mount-shell.mode-drawer {
+      flex: 0 0 460px;
+      width: 460px;
+      border-left: 1px solid var(--border);
+    }
+    .sdk-mount-shell.mode-compact {
+      flex: 0 0 385px;
+      width: 385px;
+      border-left: 1px solid var(--border);
+    }
+
+    /* Inside .roami-sdk scoped root */
+    .roami-sdk {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      background: var(--bg-base);
+      color: var(--text-bright);
+      position: relative;
+    }
+
+    .sdk-topbar {
+      height: 44px;
+      padding: 0 10px;
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-shrink: 0;
+      background: var(--bg-base);
+    }
+    .sdk-topbar-left, .sdk-topbar-right {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+    }
+
+    .agent-trigger {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      height: 30px;
+      padding: 0 10px;
+      border-radius: var(--r-xs);
+      border: 1px solid var(--border);
+      background: var(--bg-container);
+      font-size: var(--fs-sm);
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .agent-trigger:hover { border-color: var(--accent-border); }
+
+    .workdir-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 30px;
+      padding: 0 9px;
+      border-radius: var(--r-xs);
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-container);
+      font-size: var(--fs-meta);
+      color: var(--text-dim);
+      max-width: 240px;
+      overflow: hidden;
+    }
+    .workdir-pill:hover { border-color: var(--accent-border); color: var(--text-bright); }
+    .workdir-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+
+    .cap-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 30px;
+      padding: 0 9px;
+      border-radius: var(--r-xs);
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-container);
+      font-size: var(--fs-meta);
+      color: var(--text-dim);
+      white-space: nowrap;
+    }
+    .cap-pill:hover, .cap-pill.active { border-color: var(--accent-border); color: var(--accent); background: var(--accent-soft); }
+
+    .dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
+    .dot.ok { background: var(--ok); }
+    .dot.warn { background: var(--warn); }
+    .dot.accent { background: var(--accent); }
+
+    .sdk-body {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      position: relative;
+      overflow: hidden;
+    }
+
+    /* Files & Folders left pane */
+    .files-pane {
+      width: 248px;
+      flex-shrink: 0;
+      border-right: 1px solid var(--border-subtle);
+      display: flex;
+      flex-direction: column;
+      background: var(--bg-base);
+      min-height: 0;
+    }
+    .files-pane.hidden { display: none; }
+    .roami-sdk[data-size="compact"] .files-pane,
+    .roami-sdk[data-size="medium"] .files-pane {
+      position: absolute;
+      inset: 0 auto 0 0;
+      z-index: 30;
+      width: 270px;
+      box-shadow: 12px 0 32px rgba(0, 0, 0, 0.45);
+      border-right: 1px solid var(--border);
+    }
+
+    .pane-head {
+      height: 36px;
+      padding: 0 10px;
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: var(--fs-meta);
+      font-weight: 600;
+      color: var(--text-dim);
+      flex-shrink: 0;
+    }
+    .pane-scroll { flex: 1; min-height: 0; overflow: auto; padding: 8px; }
+    .section-label {
+      font-size: var(--fs-micro);
+      color: var(--text-dimmer);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      padding: 6px 6px 4px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .tree-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 5px 6px;
+      border-radius: var(--r-xs);
+      font-size: var(--fs-meta);
+      color: var(--text-bright);
+    }
+    .tree-row:hover { background: var(--sel-bg); }
+    .tree-left { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; }
+    .tree-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .tree-at {
+      font-size: var(--fs-micro);
+      padding: 1px 5px;
+      border-radius: 4px;
+      border: 1px solid var(--border-subtle);
+      color: var(--text-dim);
+      flex-shrink: 0;
+    }
+    .tree-at:hover { border-color: var(--accent-border); color: var(--accent); background: var(--accent-soft); }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 1px 6px;
+      border-radius: var(--r-pill);
+      font-size: var(--fs-micro);
+      border: 1px solid var(--border);
+      color: var(--text-dim);
+      white-space: nowrap;
+    }
+    .badge.ok { color: var(--ok); background: var(--ok-soft); border-color: var(--ok-border); }
+    .badge.accent { color: var(--accent); background: var(--accent-soft); border-color: var(--accent-border); }
+    .badge.warn { color: var(--warn); background: var(--warn-soft); border-color: var(--warn-border); }
+    .badge.swarm { color: var(--swarm); background: var(--swarm-soft); border-color: rgba(163, 113, 247, 0.38); }
+
+    /* Center Stage: Chat + Terminal */
+    .stage-pane {
+      flex: 1;
+      min-width: 0;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      background: var(--bg-base);
+    }
+
+    .context-strip {
+      padding: 6px 12px;
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      font-size: var(--fs-micro);
+      color: var(--text-dim);
+      flex-shrink: 0;
+    }
+
+    .messages-scroll {
+      flex: 1;
+      min-height: 0;
+      overflow: auto;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .msg {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      max-width: 820px;
+    }
+    .msg.user { align-self: flex-end; max-width: 85%; }
+    .msg-meta {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: var(--fs-micro);
+      color: var(--text-dim);
+    }
+    .msg.user .msg-meta { justify-content: flex-end; }
+    .msg-bubble {
+      padding: 10px 13px;
+      border-radius: var(--r-card);
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-container);
+      font-size: var(--fs-sm);
+      line-height: 1.6;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .msg.user .msg-bubble {
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
+    }
+    .msg.system-note .msg-bubble {
+      background: var(--bg-base);
+      border-style: dashed;
+      color: var(--text-dim);
+      font-size: var(--fs-meta);
+    }
+
+    .tool-card {
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--r-xs);
+      background: var(--bg-base);
+      padding: 7px 10px;
+      font-size: var(--fs-meta);
+      color: var(--text-dim);
+      margin-top: 4px;
+    }
+    .tool-card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      color: var(--text-bright);
+      font-weight: 500;
+    }
+    .tool-card code {
+      display: block;
+      margin-top: 5px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11.5px;
+      color: var(--accent);
+      overflow-x: auto;
+    }
+
+    /* Terminal View */
+    .terminal-view {
+      flex: 1;
+      min-height: 0;
+      background: var(--bg-term);
+      color: #e6edf3;
+      font: 12.5px/1.55 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      padding: 14px;
+      overflow: auto;
+      display: none;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .terminal-view.active { display: flex; }
+    .term-dim { color: #8b949e; }
+    .term-ok { color: #3fb950; }
+    .term-accent { color: #58a6ff; }
+    .term-claude { color: #d97757; }
+
+    /* Composer */
+    .composer-wrap {
+      border-top: 1px solid var(--border-subtle);
+      padding: 10px 12px;
+      background: var(--bg-base);
+      flex-shrink: 0;
+    }
+    .composer-box {
+      border: 1px solid var(--border);
+      border-radius: var(--r-card);
+      background: var(--bg-container);
+      padding: 8px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .composer-box:focus-within { border-color: var(--accent-border); }
+    .composer-box textarea {
+      width: 100%;
+      resize: none;
+      border: 0;
+      background: transparent;
+      color: var(--text-bright);
+      font: var(--fs-sm)/1.5 inherit;
+      min-height: 44px;
+      max-height: 120px;
+      outline: none;
+    }
+    .composer-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .composer-chips { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .quick-chip {
+      padding: 2px 7px;
+      border-radius: var(--r-xs);
+      border: 1px solid var(--border-subtle);
+      font-size: var(--fs-micro);
+      color: var(--text-dim);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    .quick-chip:hover { border-color: var(--accent-border); color: var(--accent); background: var(--accent-soft); }
+
+    /* Right Capability Drawer */
+    .cap-drawer {
+      width: 316px;
+      flex-shrink: 0;
+      border-left: 1px solid var(--border-subtle);
+      background: var(--bg-base);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+    .cap-drawer.hidden { display: none; }
+    .roami-sdk[data-size="compact"] .cap-drawer,
+    .roami-sdk[data-size="medium"] .cap-drawer {
+      position: absolute;
+      inset: 0 0 0 auto;
+      z-index: 30;
+      width: min(320px, 100%);
+      box-shadow: -12px 0 32px rgba(0, 0, 0, 0.45);
+      border-left: 1px solid var(--border);
+    }
+
+    .tabs-row {
+      display: flex;
+      border-bottom: 1px solid var(--border-subtle);
+      padding: 0 8px;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+    .tab-btn {
+      padding: 8px 10px;
+      font-size: var(--fs-meta);
+      color: var(--text-dim);
+      border-bottom: 2px solid transparent;
+    }
+    .tab-btn.active { color: var(--text-bright); font-weight: 600; border-bottom-color: var(--accent); }
+
+    .cap-item {
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--r-sm);
+      background: var(--bg-container);
+      padding: 9px 10px;
+      margin-bottom: 8px;
+    }
+    .cap-item-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 4px;
+    }
+    .cap-title { font-size: var(--fs-sm); font-weight: 600; display: flex; align-items: center; gap: 6px; }
+    .cap-desc { font-size: var(--fs-micro); color: var(--text-dim); line-height: 1.45; }
+
+    .switch {
+      width: 32px;
+      height: 18px;
+      border-radius: var(--r-pill);
+      background: var(--border);
+      position: relative;
+      transition: background 0.15s;
+      flex-shrink: 0;
+    }
+    .switch::after {
+      content: "";
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: #ffffff;
+      transition: transform 0.15s;
+    }
+    .switch.on { background: var(--ok); }
+    .switch.on::after { transform: translateX(14px); }
+
+    .inline-form {
+      border: 1px dashed var(--border);
+      border-radius: var(--r-sm);
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      margin-top: 8px;
+    }
+    .inline-form input, .inline-form textarea, .inline-form select {
+      width: 100%;
+      padding: 6px 8px;
+      border-radius: var(--r-xs);
+      border: 1px solid var(--border);
+      background: var(--bg-base);
+      color: var(--text-bright);
+      font: var(--fs-meta)/1.4 inherit;
+    }
+
+    /* Popover / Modal inside SDK */
+    .popover {
+      position: absolute;
+      top: 46px;
+      left: 10px;
+      z-index: 40;
+      width: min(340px, calc(100% - 20px));
+      border: 1px solid var(--border);
+      border-radius: var(--r-card);
+      background: var(--bg-elevated);
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+      padding: 8px;
+      display: none;
+    }
+    .popover.open { display: block; }
+    .pop-item {
+      width: 100%;
+      text-align: left;
+      padding: 8px 9px;
+      border-radius: var(--r-xs);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .pop-item:hover { background: var(--sel-bg); }
+    .pop-item.selected { background: var(--accent-soft); }
+
+    .handoff-modal {
+      position: absolute;
+      inset: 0;
+      z-index: 50;
+      background: rgba(0, 0, 0, 0.55);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+    .handoff-modal.open { display: flex; }
+    .handoff-card {
+      width: min(400px, 100%);
+      border: 1px solid var(--border);
+      border-radius: var(--r-card);
+      background: var(--bg-elevated);
+      padding: 16px;
+      box-shadow: 0 20px 48px rgba(0, 0, 0, 0.55);
+    }
+    .handoff-card h3 { margin: 0 0 8px; font-size: 15px; }
+    .handoff-card p { margin: 0 0 12px; font-size: var(--fs-sm); color: var(--text-dim); }
+    .handoff-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+
+    /* Host SDK Inspector (Bottom/Right dev panel) */
+    .dev-inspector {
+      width: 340px;
+      flex-shrink: 0;
+      border-left: 1px solid var(--border);
+      background: var(--bg-base);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+    .dev-inspector.hidden { display: none; }
+    .code-pre {
+      margin: 0;
+      padding: 10px;
+      font: 11.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+      color: var(--text-bright);
+      background: var(--bg-container);
+      border-radius: var(--r-xs);
+      border: 1px solid var(--border-subtle);
+      overflow: auto;
+      white-space: pre;
+    }
+    .event-log {
+      font: 11.5px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .event-row {
+      padding: 6px 8px;
+      border-radius: var(--r-xs);
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-container);
+    }
+    .event-type { color: var(--accent); font-weight: 600; }
+    .event-time { color: var(--text-dimmer); margin-right: 6px; }
+    .toast-bar {
+      position: absolute;
+      bottom: 84px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 60;
+      padding: 7px 12px;
+      border-radius: var(--r-pill);
+      border: 1px solid var(--border);
+      background: var(--bg-elevated);
+      font-size: var(--fs-meta);
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.4);
+      display: none;
+      max-width: 90%;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .toast-bar.show { display: block; }
+    .toast-bar.err { border-color: var(--danger-border); color: var(--danger); }
+    .toast-bar.ok { border-color: var(--ok-border); color: var(--ok); }
+
+    .roami-sdk[data-size="compact"] .workdir-pill { max-width: 110px; }
+    .roami-sdk[data-size="compact"] .hide-compact { display: none; }
+  </style>
+</head>
+<body>
+  <!-- Top Documentation & Host Simulator Bar -->
+  <header class="doc-bar">
+    <nav class="doc-nav" aria-label="设计文档">
+      <a href="index.html">设计总览</a>
+      <a href="product.html">产品与交互</a>
+      <a href="tech.html">技术架构</a>
+      <a href="prototype.html" aria-current="page">可交互原型</a>
+    </nav>
+    <div class="sim-controls">
+      <div class="seg" role="group" aria-label="嵌入容器模式">
+        <button type="button" class="active" data-layout="studio">全宽内嵌</button>
+        <button type="button" data-layout="drawer">右侧抽屉 (460px)</button>
+        <button type="button" data-layout="compact">窄栏/手机 (385px)</button>
+      </div>
+      <button type="button" class="btn-ghost" id="btn-theme">切换亮色</button>
+      <button type="button" class="btn-ghost active" id="btn-dev">SDK 代码与事件</button>
+    </div>
+  </header>
+
+  <div class="host-stage">
+    <!-- Simulated Third-Party Host Platform Page (visible in drawer/compact modes) -->
+    <section class="host-platform-content hidden" id="host-backdrop" aria-label="模拟第三方宿主页面">
+      <div class="host-banner">
+        <span><strong>第三方宿主平台：</strong>Acme 研发协同工作台（Vue 3 / React 宿主）</span>
+        <span class="badge accent">已挂载 &lt;RoamiAgentStudio /&gt;</span>
+      </div>
+      <div class="host-ticket">
+        <h2>工单 #TICKET-408 · 账单聚合接口超时与并发重试修复</h2>
+        <p>宿主平台在打开本工单时，自动通过 BFF 换取受限 EmbedToken，并将仓库 <code>billing-api</code> 的独立 Worktree、PRD 只读目录、企业代码评审 Skill 及 Jira MCP 注入右侧 Roami Agent SDK 组件。</p>
+        <div class="host-kv">
+          <span>allowedRoots: /srv/workspaces/billing-api</span>
+          <span>pinnedSkill: corp-code-review</span>
+          <span>pinnedMcp: jira (Streamable HTTP)</span>
+        </div>
+      </div>
+      <div class="host-ticket">
+        <h2>宿主与 SDK 联动演示</h2>
+        <p>点击下方按钮模拟「第三方平台代码在运行时动态更新 Props」：</p>
+        <div style="display:flex;flex-wrap:wrap;gap:8px">
+          <button type="button" class="btn-ghost" id="host-push-folder">宿主下发：挂载热修复日志文件夹</button>
+          <button type="button" class="btn-ghost" id="host-push-skill">宿主下发：注入数据库迁移 Skill</button>
+          <button type="button" class="btn-ghost" id="host-switch-codex">宿主指令：切换至 Codex</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Mounted SDK Container -->
+    <div class="sdk-mount-shell" id="sdk-mount">
+      <div class="roami-sdk" id="roami-sdk" data-size="wide">
+        <!-- SDK Topbar -->
+        <div class="sdk-topbar">
+          <div class="sdk-topbar-left">
+            <button type="button" class="btn-ghost" id="btn-toggle-files" aria-label="切换文件与文件夹面板" title="文件与挂载文件夹">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h6l2 2h10v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6z"/></svg>
+            </button>
+            <button type="button" class="agent-trigger" id="btn-agent-menu" aria-haspopup="menu" aria-expanded="false">
+              <span id="active-agent-icon"></span>
+              <span id="active-agent-name">Claude Code</span>
+              <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+            </button>
+            <button type="button" class="workdir-pill" id="btn-workdir-menu" title="设置工作目录">
+              <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+              <span class="workdir-text" id="active-workdir-text">/srv/workspaces/billing-api</span>
+            </button>
+          </div>
+          <div class="sdk-topbar-right">
+            <div class="seg" role="group" aria-label="视图模式">
+              <button type="button" class="active" data-view="chat">对话</button>
+              <button type="button" data-view="terminal">终端</button>
+            </div>
+            <button type="button" class="cap-pill" id="btn-toggle-caps">
+              <span class="dot ok"></span>
+              <span id="cap-counter">Skills 2 · MCP 2</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Agent Switcher Popover -->
+        <div class="popover" id="pop-agents" role="menu" aria-label="选择智能体">
+          <div class="section-label">
+            <span>选择智能体（EmbedToken 授权）</span>
+            <span>模型与注入</span>
+          </div>
+          <div id="agent-options"></div>
+        </div>
+
+        <!-- Workdir Selector Popover -->
+        <div class="popover" id="pop-workdir" style="left: 140px; width: min(380px, calc(100% - 20px));">
+          <div class="section-label">
+            <span>工作目录设置（白名单围栏内）</span>
+            <span class="badge ok">fsguard</span>
+          </div>
+          <div id="workdir-presets"></div>
+          <div class="inline-form">
+            <input type="text" id="input-custom-workdir" placeholder="输入目录路径，试试 /etc 验证安全拦截">
+            <div style="display:flex;gap:6px;justify-content:flex-end">
+              <button type="button" class="btn-ghost" id="btn-test-escape">测试越界 /etc</button>
+              <button type="button" class="btn-primary" id="btn-apply-workdir">应用目录</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- SDK Main Body -->
+        <div class="sdk-body">
+          <!-- Left: Files & Mounted Folders -->
+          <aside class="files-pane" id="files-pane" aria-label="工作目录与挂载文件夹">
+            <div class="pane-head">
+              <span>工作区与文件夹</span>
+              <button type="button" class="tree-at" id="btn-upload-folder" title="模拟上传本地文件夹">上传文件夹</button>
+            </div>
+            <div class="pane-scroll">
+              <div class="section-label">
+                <span>工作目录 (RW)</span>
+                <span id="ws-mode-badge" class="badge accent">worktree</span>
+              </div>
+              <div id="workdir-tree"></div>
+
+              <div class="section-label" style="margin-top:10px">
+                <span>挂载文件夹 (folders[])</span>
+                <button type="button" class="tree-at" id="btn-add-folder">+ 挂载</button>
+              </div>
+              <div id="folders-tree"></div>
+            </div>
+          </aside>
+
+          <!-- Center: Chat & Terminal -->
+          <div class="stage-pane">
+            <div class="context-strip" id="context-strip"></div>
+
+            <div class="messages-scroll" id="chat-messages"></div>
+
+            <div class="terminal-view" id="terminal-view" aria-label="原生终端视图"></div>
+
+            <div class="composer-wrap" id="composer-wrap">
+              <div class="composer-box">
+                <textarea id="composer-input" placeholder="输入指令，使用 / 唤起已注入 Skill，@ 引用工作区文件或挂载文件夹（Ctrl/Cmd+Enter 发送）"></textarea>
+                <div class="composer-foot">
+                  <div class="composer-chips" id="composer-quick-chips"></div>
+                  <button type="button" class="btn-primary" id="btn-send">
+                    <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+                    <span>发送</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right: Capabilities Drawer (Skills / MCP / Overlay Debug) -->
+          <aside class="cap-drawer hidden" id="cap-drawer" aria-label="Skill 与 MCP 能力配置">
+            <div class="pane-head">
+              <span>会话能力覆盖层</span>
+              <button type="button" class="tree-at" id="btn-close-caps" aria-label="关闭能力面板">关闭</button>
+            </div>
+            <div class="tabs-row" role="tablist">
+              <button type="button" class="tab-btn active" data-cap-tab="skills">Skills</button>
+              <button type="button" class="tab-btn" data-cap-tab="mcps">MCP</button>
+              <button type="button" class="tab-btn" data-cap-tab="overlay">注入预览</button>
+            </div>
+            <div class="pane-scroll" id="cap-tab-body"></div>
+          </aside>
+        </div>
+
+        <!-- Agent Switch Handoff Dialog -->
+        <div class="handoff-modal" id="handoff-modal" role="dialog" aria-modal="true" aria-labelledby="handoff-title">
+          <div class="handoff-card">
+            <h3 id="handoff-title">切换智能体</h3>
+            <p id="handoff-desc"></p>
+            <div class="handoff-actions">
+              <button type="button" class="btn-ghost" id="btn-handoff-cancel">取消</button>
+              <button type="button" class="btn-ghost" id="btn-handoff-clean">新建干净会话</button>
+              <button type="button" class="btn-primary" id="btn-handoff-brief">携带进度摘要交接</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="toast-bar" id="toast-bar" role="status"></div>
+      </div>
+    </div>
+
+    <!-- Right Developer Inspector: Generated SDK Snippet + Live Event Bus -->
+    <aside class="dev-inspector" id="dev-inspector" aria-label="第三方集成代码与事件流">
+      <div class="pane-head">
+        <span>第三方宿主联调面板</span>
+        <div class="seg" role="group" aria-label="代码格式">
+          <button type="button" class="active" data-lang="react">React</button>
+          <button type="button" data-lang="wc">WebComp</button>
+          <button type="button" data-lang="iframe">Iframe</button>
+        </div>
+      </div>
+      <div class="pane-scroll" style="display:flex;flex-direction:column;gap:12px">
+        <div>
+          <div class="section-label"><span>实时生成 SDK 集成代码</span></div>
+          <pre class="code-pre" id="live-snippet"></pre>
+        </div>
+        <div>
+          <div class="section-label">
+            <span>SDK Event Bus 回调流</span>
+            <button type="button" class="tree-at" id="btn-clear-events">清空</button>
+          </div>
+          <div class="event-log" id="event-log"></div>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <script>
+    const AGENTS = [
+      { id: 'claude', name: 'Claude Code', model: 'claude-sonnet-4-5', color: 'var(--brand-claude)', injectMode: '原生 --mcp-config + CLAUDE_CONFIG_DIR', supportsChat: true },
+      { id: 'codex', name: 'Codex', model: 'gpt-5.3-codex', color: 'var(--brand-codex)', injectMode: '隔离 CODEX_HOME + config.toml', supportsChat: true },
+      { id: 'opencode', name: 'OpenCode', model: 'claude-sonnet-4-5', color: 'var(--accent)', injectMode: 'XDG_CONFIG_HOME + opencode.json', supportsChat: true },
+      { id: 'pi', name: 'Pi', model: 'claude-sonnet-4-5', color: 'var(--ok)', injectMode: 'Overlay skills + MCP Proxy', supportsChat: true },
+      { id: 'antigravity', name: 'Antigravity', model: 'gemini-2.5-pro', color: 'var(--swarm)', injectMode: '.agents/skills + MCP Profile', supportsChat: true },
+      { id: 'roami', name: 'Roami 内置助手', model: 'gateway/default', color: 'var(--ok)', injectMode: 'agent-runtime 真热重载', supportsChat: true }
+    ];
+
+    const WORKDIR_PRESETS = [
+      { mode: 'worktree', path: '/srv/workspaces/billing-api/.worktrees/fix-ticket-408', branch: 'fix/ticket-408', label: 'billing-api (Git Worktree)' },
+      { mode: 'path', path: '/srv/workspaces/billing-api', branch: 'main', label: 'billing-api (主工作目录)' },
+      { mode: 'upload', path: '~/.roami/sdk-workspaces/ws_upload_9f2a', branch: '', label: '临时上传工作区 (模式 B)' }
+    ];
+
+    const state = {
+      layout: 'studio',
+      theme: 'dark',
+      view: 'chat',
+      showFiles: true,
+      showCaps: false,
+      showDev: true,
+      capTab: 'skills',
+      codeLang: 'react',
+      agent: 'claude',
+      pendingAgent: null,
+      workdir: WORKDIR_PRESETS[0],
+      worktreeFiles: [
+        'src/billing/aggregator.go',
+        'src/billing/retry_policy.go',
+        'src/billing/aggregator_test.go',
+        'go.mod'
+      ],
+      folders: [
+        { id: 'prd', alias: 'prd-docs', path: '/data/prd/billing', access: 'ro', locked: true, files: ['billing-v3-spec.md', 'sla-thresholds.yaml'] },
+        { id: 'ticket', alias: 'ticket-context', path: 'virtual://ticket-408', access: 'ro', locked: false, files: ['TICKET-408.md', 'timeout-trace.json'] }
+      ],
+      skills: [
+        { id: 'corp-review', name: 'corp-code-review', source: 'registry', desc: '企业 Go 服务编码规范、并发锁检查与单测门禁', enabled: true, locked: true },
+        { id: 'billing-rules', name: 'billing-domain', source: 'inline', desc: '账单幂等键规则与重试退避约束（宿主内联 SKILL.md）', enabled: true, locked: false },
+        { id: 'perf-bench', name: 'go-pprof-audit', source: 'registry', desc: 'CPU / Goroutine 泄漏排查工作流', enabled: false, locked: false }
+      ],
+      mcps: [
+        { id: 'jira', name: 'jira', transport: 'streamable_http', url: 'https://mcp.corp.internal/jira', tools: 8, enabled: true, locked: true },
+        { id: 'metrics', name: 'corp-metrics-ro', transport: 'ref', url: 'registry://corp-metrics-ro', tools: 5, enabled: true, locked: false }
+      ],
+      messages: [
+        {
+          role: 'assistant',
+          agent: 'claude',
+          text: '已加载工作区 `/srv/workspaces/billing-api/.worktrees/fix-ticket-408`（分支 `fix/ticket-408`），并注入 2 个 Skill（`corp-code-review`、`billing-domain`）、2 个 MCP（`jira`、`corp-metrics-ro`）及 2 个只读文件夹（`@prd-docs`、`@ticket-context`）。\n\n我已经检查了 `src/billing/aggregator.go`，发现批量拉取账单明细时未对下游超时做分级退避，导致并发请求雪崩。要我直接给出修复补丁并跑单测吗？',
+          tool: { name: 'Read + MCP(jira.get_issue)', detail: 'Read src/billing/aggregator.go · jira.get_issue("TICKET-408") -> 200 OK' }
+        }
+      ],
+      events: []
+    };
+
+    function agentIconSvg(id) {
+      const a = AGENTS.find(x => x.id === id) || AGENTS[0];
+      return `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="${a.color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3" fill="${a.color}"/></svg>`;
+    }
+
+    function logEvent(type, payload) {
+      const now = new Date().toTimeString().slice(0, 8);
+      state.events.unshift({ time: now, type, payload });
+      if (state.events.length > 20) state.events.pop();
+      renderEvents();
+    }
+
+    let toastTimer;
+    function showToast(msg, kind = 'ok') {
+      const el = document.getElementById('toast-bar');
+      el.textContent = msg;
+      el.className = `toast-bar show ${kind}`;
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.remove('show'), 3200);
+    }
+
+    function escapeHtml(s) {
+      return String(s).replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+    }
+
+    function buildOverlayPreview() {
+      const activeSkills = state.skills.filter(s => s.enabled);
+      const activeMcps = state.mcps.filter(m => m.enabled);
+      const sessionId = 'sdk_sess_20261208_a91f';
+      const overlayRoot = `~/.roami/sdk-overlays/${sessionId}`;
+      if (state.agent === 'claude') {
+        return `# Claude Code 进程级隔离启动参数\nexport CLAUDE_CONFIG_DIR="${overlayRoot}/claude-config"\n\nclaude \\\n  --model ${AGENTS[0].model} \\\n  --mcp-config ${overlayRoot}/mcp.json \\\n  --strict-mcp-config \\\n  ${state.folders.map(f => `--add-dir "${f.path}"`).join(' \\\n  ')}\n\n# ${overlayRoot}/mcp.json (自动脱敏)\n${JSON.stringify({ mcpServers: Object.fromEntries(activeMcps.map(m => [m.name, { type: m.transport, url: m.url, headers: { Authorization: '<secretRef:resolved>' } }])) }, null, 2)}\n\n# 物化 Skills (${activeSkills.length}):\n${activeSkills.map(s => `- ${overlayRoot}/claude-config/skills/${s.name}/SKILL.md`).join('\n')}`;
+      }
+      if (state.agent === 'codex') {
+        return `# Codex CLI 进程级隔离环境\nexport CODEX_HOME="${overlayRoot}/codex-home"\n\ncodex -m gpt-5.3-codex\n\n# ${overlayRoot}/codex-home/config.toml\n${activeMcps.map(m => `[mcp_servers.${m.name}]\nurl = "${m.url}"\n# headers injected via secretRef`).join('\n\n')}\n\n# 独立 skills 目录 (软链 auth.json，不污染 ~/.codex)\n${activeSkills.map(s => `- ${overlayRoot}/codex-home/skills/${s.name}/SKILL.md`).join('\n')}`;
+      }
+      if (state.agent === 'roami') {
+        return `# Roami agent-runtime 会话级热加载 Payload\nPOST /api/agent/conversations\n${JSON.stringify({
+          workdir: state.workdir.path,
+          fileScope: state.folders.map(f => ({ alias: f.alias, path: f.path, access: f.access })),
+          sessionOverlay: {
+            hotReload: true,
+            skills: activeSkills.map(s => ({ name: s.name, source: s.source })),
+            mcps: activeMcps.map(m => ({ name: m.name, transport: m.transport, url: m.url }))
+          }
+        }, null, 2)}`;
+      }
+      const cur = AGENTS.find(a => a.id === state.agent);
+      return `# ${cur.name} Session Runtime Overlay\noverlay_dir = "${overlayRoot}"\ninjection   = "${cur.injectMode}"\nworkdir     = "${state.workdir.path}"\nskills      = [${activeSkills.map(s => `"${s.name}"`).join(', ')}]\nmcps        = [${activeMcps.map(m => `"${m.name}"`).join(', ')}]\nfolders     = [${state.folders.map(f => `"${f.alias}:${f.access}"`).join(', ')}]`;
+    }
+
+    function renderAll() {
+      const sdkRoot = document.getElementById('roami-sdk');
+      const mount = document.getElementById('sdk-mount');
+      const hostBackdrop = document.getElementById('host-backdrop');
+
+      mount.className = 'sdk-mount-shell' + (state.layout === 'drawer' ? ' mode-drawer' : state.layout === 'compact' ? ' mode-compact' : '');
+      hostBackdrop.classList.toggle('hidden', state.layout === 'studio');
+      sdkRoot.setAttribute('data-size', state.layout === 'studio' ? 'wide' : state.layout === 'drawer' ? 'medium' : 'compact');
+
+      const curAgent = AGENTS.find(a => a.id === state.agent);
+      document.getElementById('active-agent-icon').innerHTML = agentIconSvg(curAgent.id);
+      document.getElementById('active-agent-name').textContent = curAgent.name;
+      document.getElementById('active-workdir-text').textContent = state.workdir.path;
+
+      const enabledSkills = state.skills.filter(s => s.enabled);
+      const enabledMcps = state.mcps.filter(m => m.enabled);
+      document.getElementById('cap-counter').textContent = `Skills ${enabledSkills.length} · MCP ${enabledMcps.length}`;
+      document.getElementById('btn-toggle-caps').classList.toggle('active', state.showCaps);
+      document.getElementById('btn-toggle-files').classList.toggle('active', state.showFiles);
+      document.getElementById('files-pane').classList.toggle('hidden', !state.showFiles);
+      document.getElementById('cap-drawer').classList.toggle('hidden', !state.showCaps);
+      document.getElementById('dev-inspector').classList.toggle('hidden', !state.showDev);
+
+      // Render Agent menu options
+      document.getElementById('agent-options').innerHTML = AGENTS.map(a => `
+        <button type="button" class="pop-item ${a.id === state.agent ? 'selected' : ''}" data-pick-agent="${a.id}">
+          <span style="display:flex;align-items:center;gap:8px;min-width:0">
+            ${agentIconSvg(a.id)}
+            <span style="display:flex;flex-direction:column;min-width:0">
+              <strong style="font-size:13px">${escapeHtml(a.name)}</strong>
+              <span style="font-size:11px;color:var(--text-dim)">${escapeHtml(a.injectMode)}</span>
+            </span>
+          </span>
+          <span class="badge ${a.id === state.agent ? 'accent' : 'ok'}">${a.id === state.agent ? '当前' : '就绪'}</span>
+        </button>
+      `).join('');
+
+      // Render Workdir presets
+      document.getElementById('workdir-presets').innerHTML = WORKDIR_PRESETS.map((w, idx) => `
+        <button type="button" class="pop-item ${state.workdir.path === w.path ? 'selected' : ''}" data-pick-workdir="${idx}">
+          <span style="display:flex;flex-direction:column;min-width:0">
+            <strong style="font-size:12.5px">${escapeHtml(w.label)}</strong>
+            <span style="font-size:11px;color:var(--text-dim);font-family:ui-monospace,monospace;overflow:hidden;text-overflow:ellipsis">${escapeHtml(w.path)}</span>
+          </span>
+          <span class="badge accent">${escapeHtml(w.mode)}</span>
+        </button>
+      `).join('');
+
+      // Render Left Files & Folders
+      document.getElementById('ws-mode-badge').textContent = state.workdir.mode;
+      document.getElementById('workdir-tree').innerHTML = state.worktreeFiles.map(f => `
+        <div class="tree-row">
+          <span class="tree-left">
+            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="var(--text-dim)" stroke-width="1.8"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+            <span class="tree-name" title="${escapeHtml(f)}">${escapeHtml(f)}</span>
+          </span>
+          <button type="button" class="tree-at" data-mention="${escapeHtml(state.workdir.path + '/' + f)}">@</button>
+        </div>
+      `).join('');
+
+      document.getElementById('folders-tree').innerHTML = state.folders.map(fl => `
+        <div class="tree-row">
+          <span class="tree-left">
+            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="1.8"><path d="M3 6h6l2 2h10v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6z"/></svg>
+            <span class="tree-name" title="${escapeHtml(fl.path)}">${escapeHtml(fl.alias)}/</span>
+          </span>
+          <span style="display:flex;align-items:center;gap:4px">
+            <span class="badge ${fl.access === 'rw' ? 'warn' : ''}">${fl.access.toUpperCase()}</span>
+            <button type="button" class="tree-at" data-mention="@${escapeHtml(fl.alias)}/">@</button>
+          </span>
+        </div>
+      `).join('');
+
+      // Context Strip
+      document.getElementById('context-strip').innerHTML = `
+        <span class="badge accent">${escapeHtml(curAgent.model)}</span>
+        ${state.workdir.branch ? `<span class="badge ok">branch: ${escapeHtml(state.workdir.branch)}</span>` : ''}
+        <span class="badge">${escapeHtml(curAgent.injectMode)}</span>
+        <span class="badge swarm">挂载目录 ${state.folders.length}</span>
+      `;
+
+      // Messages vs Terminal
+      const msgEl = document.getElementById('chat-messages');
+      const termEl = document.getElementById('terminal-view');
+      const compEl = document.getElementById('composer-wrap');
+      msgEl.style.display = state.view === 'chat' ? 'flex' : 'none';
+      compEl.style.display = state.view === 'chat' ? 'block' : 'none';
+      termEl.classList.toggle('active', state.view === 'terminal');
+
+      msgEl.innerHTML = state.messages.map(m => {
+        if (m.role === 'system') {
+          return `<div class="msg system-note"><div class="msg-bubble">${escapeHtml(m.text)}</div></div>`;
+        }
+        const a = AGENTS.find(x => x.id === m.agent);
+        return `
+          <div class="msg ${m.role}">
+            <div class="msg-meta">
+              ${m.role === 'assistant' ? agentIconSvg(m.agent) + `<span>${escapeHtml(a ? a.name : m.agent)}</span>` : '<span>你（第三方宿主用户）</span>'}
+            </div>
+            <div class="msg-bubble">${escapeHtml(m.text)}${m.tool ? `<div class="tool-card"><div class="tool-card-head"><span>${escapeHtml(m.tool.name)}</span><span class="badge ok">已完成</span></div><code>${escapeHtml(m.tool.detail)}</code></div>` : ''}</div>
+          </div>
+        `;
+      }).join('');
+      msgEl.scrollTop = msgEl.scrollHeight;
+
+      termEl.innerHTML = `
+        <div class="term-dim"># roami-term native PTY · session=sdk_sess_20261208_a91f · isolated overlay</div>
+        <div class="term-ok">$ cd ${escapeHtml(state.workdir.path)}</div>
+        <div class="term-accent">$ # Overlay injected (${escapeHtml(curAgent.injectMode)})</div>
+        <div class="term-claude">&gt; ${escapeHtml(curAgent.name)} (${escapeHtml(curAgent.model)}) ready</div>
+        <div>Active Skills: ${escapeHtml(enabledSkills.map(s => s.name).join(', ') || 'none')}</div>
+        <div>Active MCPs:   ${escapeHtml(enabledMcps.map(m => m.name + '(' + m.tools + ' tools)').join(', ') || 'none')}</div>
+        <div>Add Dirs:      ${escapeHtml(state.folders.map(f => f.alias + '[' + f.access + ']').join(', '))}</div>
+        <div class="term-dim" style="margin-top:10px">提示：完整实现中此画布由懒加载的 @roami/agent-ui/terminal (xterm.js + WebGL) 直连 /api/term/native/:name 渲染，支持全屏 TUI 与断线保活。</div>
+      `;
+
+      // Quick skill chips in composer
+      document.getElementById('composer-quick-chips').innerHTML = enabledSkills.map(s =>
+        `<button type="button" class="quick-chip" data-slash="/${escapeHtml(s.name)}">/${escapeHtml(s.name)}</button>`
+      ).join('');
+
+      // Capability Drawer Content
+      renderCapDrawer();
+      renderLiveSnippet();
+      renderEvents();
+    }
+
+    function renderCapDrawer() {
+      const body = document.getElementById('cap-tab-body');
+      if (state.capTab === 'skills') {
+        body.innerHTML = state.skills.map(s => `
+          <div class="cap-item">
+            <div class="cap-item-top">
+              <div class="cap-title">
+                <span>${escapeHtml(s.name)}</span>
+                <span class="badge ${s.locked ? 'warn' : ''}">${s.locked ? '宿主锁定' : s.source}</span>
+              </div>
+              <button type="button" class="switch ${s.enabled ? 'on' : ''}" data-toggle-skill="${s.id}" ${s.locked ? 'disabled title="宿主已锁定此 Skill"' : ''} aria-label="开关 ${escapeHtml(s.name)}"></button>
+            </div>
+            <div class="cap-desc">${escapeHtml(s.desc)}</div>
+          </div>
+        `).join('') + `
+          <div class="inline-form">
+            <strong style="font-size:12px">动态注入内联 Skill</strong>
+            <input type="text" id="new-skill-name" placeholder="Skill 名称，如 sql-safety-check">
+            <textarea id="new-skill-md" rows="2" placeholder="SKILL.md 指令内容..."></textarea>
+            <button type="button" class="btn-primary" id="btn-add-inline-skill">注入当前会话</button>
+          </div>
+        `;
+      } else if (state.capTab === 'mcps') {
+        body.innerHTML = state.mcps.map(m => `
+          <div class="cap-item">
+            <div class="cap-item-top">
+              <div class="cap-title">
+                <span class="dot ${m.enabled ? 'ok' : 'warn'}"></span>
+                <span>${escapeHtml(m.name)}</span>
+                <span class="badge ${m.locked ? 'warn' : 'accent'}">${m.locked ? '宿主锁定' : m.transport}</span>
+              </div>
+              <button type="button" class="switch ${m.enabled ? 'on' : ''}" data-toggle-mcp="${m.id}" ${m.locked ? 'disabled title="宿主已锁定此 MCP"' : ''} aria-label="开关 ${escapeHtml(m.name)}"></button>
+            </div>
+            <div class="cap-desc">${escapeHtml(m.url)} · ${m.tools} tools</div>
+          </div>
+        `).join('') + `
+          <div class="inline-form">
+            <strong style="font-size:12px">接入远程 MCP / 验证安全门禁</strong>
+            <input type="text" id="new-mcp-name" placeholder="名称，如 sentry-mcp">
+            <select id="new-mcp-transport">
+              <option value="streamable_http">streamable_http（允许白名单域名）</option>
+              <option value="stdio">stdio（测试：前端直传任意命令将被拒绝）</option>
+            </select>
+            <input type="text" id="new-mcp-url" value="https://mcp.corp.internal/sentry" placeholder="URL 或命令">
+            <button type="button" class="btn-primary" id="btn-add-mcp">挂载 MCP</button>
+          </div>
+        `;
+      } else {
+        body.innerHTML = `
+          <p style="font-size:12px;color:var(--text-dim);margin:0 0 8px">当前智能体实时物化的会话级 Overlay 配置（零全局污染，关闭会话自动回收）：</p>
+          <pre class="code-pre">${escapeHtml(buildOverlayPreview())}</pre>
+        `;
+      }
+    }
+
+    function renderLiveSnippet() {
+      const activeSkills = state.skills.filter(s => s.enabled).map(s => `{ id: '${s.id}', source: '${s.source}', name: '${s.name}'${s.locked ? ', locked: true' : ''} }`).join(',\n    ');
+      const activeMcps = state.mcps.filter(m => m.enabled).map(m => `{ id: '${m.id}', name: '${m.name}', transport: '${m.transport}'${m.locked ? ', locked: true' : ''} }`).join(',\n    ');
+      const folders = state.folders.map(f => `{ id: '${f.id}', alias: '${f.alias}', access: '${f.access}' }`).join(',\n    ');
+      let code = '';
+      if (state.codeLang === 'react') {
+        code = `<RoamiAgentStudio
+  defaultAgent="${state.agent}"
+  allowedAgents={['claude','codex','opencode','pi','antigravity','roami']}
+  workspace={{
+    mode: '${state.workdir.mode}',
+    path: '${state.workdir.path}'
+  }}
+  folders={[
+    ${folders}
+  ]}
+  skills={[
+    ${activeSkills}
+  ]}
+  mcps={[
+    ${activeMcps}
+  ]}
+  theme="${state.theme}"
+/>`;
+      } else if (state.codeLang === 'wc') {
+        code = `<roami-agent-studio
+  theme="${state.theme}"
+  default-agent="${state.agent}"
+  workdir="${state.workdir.path}"
+></roami-agent-studio>
+<script type="module">
+  import '@roami/agent-element';
+  el.config = {
+    skills: [${state.skills.filter(s => s.enabled).map(s => `'${s.name}'`).join(', ')}],
+    mcps: [${state.mcps.filter(m => m.enabled).map(m => `'${m.name}'`).join(', ')}],
+    folders: [${state.folders.map(f => `'${f.alias}'`).join(', ')}]
+  };
+<\/script>`;
+      } else {
+        code = `const studio = createRoamiIframe({
+  container: '#host-slot',
+  embedUrl: 'https://roami.corp/embed/agent',
+  getToken: () => fetch('/bff/roami-token'),
+  initialProps: {
+    defaultAgent: '${state.agent}',
+    workspace: { mode: '${state.workdir.mode}', path: '${state.workdir.path}' },
+    skills: [${state.skills.filter(s => s.enabled).map(s => `'${s.name}'`).join(', ')}],
+    mcps: [${state.mcps.filter(m => m.enabled).map(m => `'${m.name}'`).join(', ')}]
+  }
+});`;
+      }
+      document.getElementById('live-snippet').textContent = code;
+    }
+
+    function renderEvents() {
+      const el = document.getElementById('event-log');
+      if (!state.events.length) {
+        el.innerHTML = '<div class="event-row" style="color:var(--text-dim)">等待 SDK 交互事件...</div>';
+        return;
+      }
+      el.innerHTML = state.events.map(e => `
+        <div class="event-row">
+          <span class="event-time">${e.time}</span>
+          <span class="event-type">${escapeHtml(e.type)}</span>
+          <div style="color:var(--text-dim);margin-top:2px;word-break:break-all">${escapeHtml(JSON.stringify(e.payload))}</div>
+        </div>
+      `).join('');
+    }
+
+    function closePopovers() {
+      document.getElementById('pop-agents').classList.remove('open');
+      document.getElementById('pop-workdir').classList.remove('open');
+      document.getElementById('btn-agent-menu').setAttribute('aria-expanded', 'false');
+    }
+
+    function requestAgentSwitch(targetId) {
+      closePopovers();
+      if (targetId === state.agent) return;
+      state.pendingAgent = targetId;
+      const target = AGENTS.find(a => a.id === targetId);
+      const from = AGENTS.find(a => a.id === state.agent);
+      document.getElementById('handoff-title').textContent = `从 ${from.name} 切换到 ${target.name}`;
+      document.getElementById('handoff-desc').textContent =
+        `工作目录（${state.workdir.path}）、${state.folders.length} 个挂载文件夹、${state.skills.filter(s => s.enabled).length} 个 Skill 与 ${state.mcps.filter(m => m.enabled).length} 个 MCP 将自动按「${target.injectMode}」重新物化。`;
+      document.getElementById('handoff-modal').classList.add('open');
+    }
+
+    function completeAgentSwitch(withBrief) {
+      const targetId = state.pendingAgent;
+      if (!targetId) return;
+      const from = AGENTS.find(a => a.id === state.agent);
+      const to = AGENTS.find(a => a.id === targetId);
+      state.agent = targetId;
+      state.pendingAgent = null;
+      document.getElementById('handoff-modal').classList.remove('open');
+      if (withBrief) {
+        state.messages.push({
+          role: 'system',
+          text: `已切换到 ${to.name}，并自动携带来自 ${from.name} 的进度交接简报（保留工作目录与全部 Skill/MCP 覆盖层）。`
+        });
+      } else {
+        state.messages = [{
+          role: 'system',
+          text: `已为 ${to.name} 在 ${state.workdir.path} 启动全新会话（旧 ${from.name} 会话保留在历史中）。`
+        }];
+      }
+      logEvent('onAgentChange', { from: from.id, to: to.id, strategy: withBrief ? 'handoff' : 'clean', workdir: state.workdir.path });
+      showToast(`已切换至 ${to.name}`, 'ok');
+      renderAll();
+    }
+
+    function sendMessage() {
+      const input = document.getElementById('composer-input');
+      const text = input.value.trim();
+      if (!text) return;
+      input.value = '';
+      state.messages.push({ role: 'user', text });
+      logEvent('onMessageSend', { agent: state.agent, length: text.length });
+      renderAll();
+
+      const cur = AGENTS.find(a => a.id === state.agent);
+      const activeSkills = state.skills.filter(s => s.enabled).map(s => s.name);
+      const activeMcps = state.mcps.filter(m => m.enabled).map(m => m.name);
+      setTimeout(() => {
+        state.messages.push({
+          role: 'assistant',
+          agent: cur.id,
+          text: `收到指令。已在工作目录 \`${state.workdir.path}\` 内基于当前生效的 Skill（${activeSkills.join('、') || '无'}）与 MCP（${activeMcps.join('、') || '无'}）完成分析与修改。\n\n已完成：\n1. 为批量聚合查询增加带抖动的指数退避与上下文取消透传；\n2. 参照 \`@prd-docs/sla-thresholds.yaml\` 收紧单批次超时至 800ms；\n3. 运行 \`go test ./src/billing/...\` 全部通过。`,
+          tool: { name: `${cur.name} · Edit + Bash`, detail: `Edit src/billing/retry_policy.go (+28 -6) · go test ./src/billing/... PASS (0.42s)` }
+        });
+        logEvent('onSessionEvent', { type: 'turn_completed', agent: cur.id, modifiedFiles: ['src/billing/retry_policy.go'] });
+        renderAll();
+      }, 420);
+    }
+
+    function applyWorkdirPath(rawPath) {
+      const p = rawPath.trim();
+      if (!p) return;
+      if (!p.startsWith('/srv/workspaces/') && !p.startsWith('~/.roami/sdk-workspaces/')) {
+        logEvent('onPolicyBlocked', { code: 'FORBIDDEN_BY_POLICY', field: 'workdir', attempted: p, allowedRoots: ['/srv/workspaces/billing-api'] });
+        showToast('403 FORBIDDEN_BY_POLICY：路径超出 EmbedToken allowedRoots 白名单', 'err');
+        return;
+      }
+      state.workdir = { mode: 'path', path: p, branch: 'main', label: p };
+      closePopovers();
+      logEvent('onWorkspaceChange', { mode: 'path', path: p });
+      showToast(`工作目录已切换至 ${p}`, 'ok');
+      renderAll();
+    }
+
+    // Event Delegation
+    document.addEventListener('click', (e) => {
+      const layoutBtn = e.target.closest('[data-layout]');
+      if (layoutBtn) {
+        state.layout = layoutBtn.dataset.layout;
+        document.querySelectorAll('[data-layout]').forEach(b => b.classList.toggle('active', b === layoutBtn));
+        if (state.layout !== 'studio') { state.showFiles = false; state.showCaps = false; }
+        else { state.showFiles = true; }
+        renderAll();
+        return;
+      }
+
+      const viewBtn = e.target.closest('[data-view]');
+      if (viewBtn) {
+        state.view = viewBtn.dataset.view;
+        document.querySelectorAll('[data-view]').forEach(b => b.classList.toggle('active', b === viewBtn));
+        logEvent('onViewModeChange', { view: state.view });
+        renderAll();
+        return;
+      }
+
+      const langBtn = e.target.closest('[data-lang]');
+      if (langBtn) {
+        state.codeLang = langBtn.dataset.lang;
+        document.querySelectorAll('[data-lang]').forEach(b => b.classList.toggle('active', b === langBtn));
+        renderLiveSnippet();
+        return;
+      }
+
+      const capTabBtn = e.target.closest('[data-cap-tab]');
+      if (capTabBtn) {
+        state.capTab = capTabBtn.dataset.capTab;
+        document.querySelectorAll('[data-cap-tab]').forEach(b => b.classList.toggle('active', b === capTabBtn));
+        renderCapDrawer();
+        return;
+      }
+
+      const pickAgent = e.target.closest('[data-pick-agent]');
+      if (pickAgent) {
+        requestAgentSwitch(pickAgent.dataset.pickAgent);
+        return;
+      }
+
+      const pickWorkdir = e.target.closest('[data-pick-workdir]');
+      if (pickWorkdir) {
+        state.workdir = WORKDIR_PRESETS[Number(pickWorkdir.dataset.pickWorkdir)];
+        closePopovers();
+        logEvent('onWorkspaceChange', state.workdir);
+        showToast(`已切换工作目录：${state.workdir.label}`, 'ok');
+        renderAll();
+        return;
+      }
+
+      const mentionBtn = e.target.closest('[data-mention]');
+      if (mentionBtn) {
+        const input = document.getElementById('composer-input');
+        input.value = (input.value ? input.value.trimEnd() + ' ' : '') + mentionBtn.dataset.mention + ' ';
+        input.focus();
+        return;
+      }
+
+      const slashBtn = e.target.closest('[data-slash]');
+      if (slashBtn) {
+        const input = document.getElementById('composer-input');
+        input.value = (input.value ? input.value.trimEnd() + ' ' : '') + slashBtn.dataset.slash + ' ';
+        input.focus();
+        return;
+      }
+
+      const toggleSkill = e.target.closest('[data-toggle-skill]');
+      if (toggleSkill && !toggleSkill.disabled) {
+        const s = state.skills.find(x => x.id === toggleSkill.dataset.toggleSkill);
+        s.enabled = !s.enabled;
+        logEvent('onSkillToggle', { id: s.id, name: s.name, enabled: s.enabled });
+        showToast(`${s.name} 已${s.enabled ? '启用' : '停用'}（Overlay 已更新）`, 'ok');
+        renderAll();
+        return;
+      }
+
+      const toggleMcp = e.target.closest('[data-toggle-mcp]');
+      if (toggleMcp && !toggleMcp.disabled) {
+        const m = state.mcps.find(x => x.id === toggleMcp.dataset.toggleMcp);
+        m.enabled = !m.enabled;
+        const hot = state.agent === 'roami';
+        logEvent('onMcpToggle', { id: m.id, name: m.name, enabled: m.enabled, applied: hot ? 'hot' : 'restart_required' });
+        showToast(hot ? `${m.name} 已热更新生效` : `${m.name} 已更新，已通过 resume 无缝重载 ${state.agent}`, 'ok');
+        renderAll();
+        return;
+      }
+
+      if (e.target.id === 'btn-add-inline-skill') {
+        const name = document.getElementById('new-skill-name').value.trim();
+        const md = document.getElementById('new-skill-md').value.trim();
+        if (!name) { showToast('请填写 Skill 名称', 'err'); return; }
+        state.skills.push({ id: 'sk_' + Date.now(), name, source: 'inline', desc: md || '用户临时注入内联 Skill', enabled: true, locked: false });
+        logEvent('onSkillAdd', { name, source: 'inline' });
+        showToast(`已动态注入 Skill：${name}`, 'ok');
+        renderAll();
+        return;
+      }
+
+      if (e.target.id === 'btn-add-mcp') {
+        const name = document.getElementById('new-mcp-name').value.trim();
+        const transport = document.getElementById('new-mcp-transport').value;
+        const url = document.getElementById('new-mcp-url').value.trim();
+        if (!name) { showToast('请填写 MCP 名称', 'err'); return; }
+        if (transport === 'stdio') {
+          logEvent('onPolicyBlocked', { code: 'MCP_STDIO_FORBIDDEN', name, reason: 'Browser SDK cannot declare arbitrary stdio commands' });
+          showToast('403 安全拦截：禁止前端直接声明任意 stdio 命令（需服务端模板授权）', 'err');
+          return;
+        }
+        state.mcps.push({ id: 'mcp_' + Date.now(), name, transport, url: url || 'https://mcp.corp.internal/' + name, tools: 4, enabled: true, locked: false });
+        logEvent('onMcpAdd', { name, transport, url });
+        showToast(`已挂载远程 MCP：${name}`, 'ok');
+        renderAll();
+        return;
+      }
+
+      if (!e.target.closest('.popover') && !e.target.closest('#btn-agent-menu') && !e.target.closest('#btn-workdir-menu')) {
+        closePopovers();
+      }
+    });
+
+    document.getElementById('btn-theme').addEventListener('click', (e) => {
+      state.theme = state.theme === 'dark' ? 'light' : 'dark';
+      document.documentElement.setAttribute('data-theme', state.theme);
+      e.currentTarget.textContent = state.theme === 'dark' ? '切换亮色' : '切换暗色';
+      renderLiveSnippet();
+    });
+
+    document.getElementById('btn-dev').addEventListener('click', (e) => {
+      state.showDev = !state.showDev;
+      e.currentTarget.classList.toggle('active', state.showDev);
+      renderAll();
+    });
+
+    document.getElementById('btn-toggle-files').addEventListener('click', () => {
+      state.showFiles = !state.showFiles;
+      renderAll();
+    });
+
+    document.getElementById('btn-toggle-caps').addEventListener('click', () => {
+      state.showCaps = !state.showCaps;
+      renderAll();
+    });
+    document.getElementById('btn-close-caps').addEventListener('click', () => {
+      state.showCaps = false;
+      renderAll();
+    });
+
+    document.getElementById('btn-agent-menu').addEventListener('click', (e) => {
+      const pop = document.getElementById('pop-agents');
+      const willOpen = !pop.classList.contains('open');
+      closePopovers();
+      if (willOpen) {
+        pop.classList.add('open');
+        e.currentTarget.setAttribute('aria-expanded', 'true');
+      }
+    });
+
+    document.getElementById('btn-workdir-menu').addEventListener('click', () => {
+      const pop = document.getElementById('pop-workdir');
+      const willOpen = !pop.classList.contains('open');
+      closePopovers();
+      if (willOpen) pop.classList.add('open');
+    });
+
+    document.getElementById('btn-apply-workdir').addEventListener('click', () => {
+      applyWorkdirPath(document.getElementById('input-custom-workdir').value);
+    });
+    document.getElementById('btn-test-escape').addEventListener('click', () => {
+      document.getElementById('input-custom-workdir').value = '/etc';
+      applyWorkdirPath('/etc');
+    });
+
+    document.getElementById('btn-upload-folder').addEventListener('click', () => {
+      state.workdir = WORKDIR_PRESETS[2];
+      state.worktreeFiles = ['package.json', 'src/schema.json', 'src/report-query.sql', 'README.md'];
+      logEvent('onFolderUpload', { mode: 'upload', filesCount: 4, workspacePath: state.workdir.path });
+      showToast('已模拟上传本地文件夹并物化至临时隔离工作区', 'ok');
+      renderAll();
+    });
+
+    document.getElementById('btn-add-folder').addEventListener('click', () => {
+      const idx = state.folders.length + 1;
+      const fl = { id: 'f_' + idx, alias: `shared-proto-${idx}`, path: `/srv/workspaces/shared/proto-${idx}`, access: 'ro', locked: false, files: ['api.proto'] };
+      state.folders.push(fl);
+      logEvent('onFolderMount', fl);
+      showToast(`已挂载只读文件夹 @${fl.alias}/`, 'ok');
+      renderAll();
+    });
+
+    document.getElementById('host-push-folder').addEventListener('click', () => {
+      const fl = { id: 'hotfix_logs', alias: 'prod-logs', path: '/srv/workspaces/billing-api/logs', access: 'ro', locked: true, files: ['error.log'] };
+      if (!state.folders.some(f => f.id === fl.id)) state.folders.push(fl);
+      logEvent('host.updateProps', { foldersAdded: fl.alias });
+      showToast('宿主动态下发：已挂载只读目录 @prod-logs/', 'ok');
+      renderAll();
+    });
+
+    document.getElementById('host-push-skill').addEventListener('click', () => {
+      if (!state.skills.some(s => s.id === 'db-mig')) {
+        state.skills.push({ id: 'db-mig', name: 'db-migration-guard', source: 'inline', desc: '宿主动态注入：禁止无索引全表锁表 DDL', enabled: true, locked: true });
+      }
+      logEvent('host.updateProps', { skillInjected: 'db-migration-guard' });
+      showToast('宿主动态下发：已注入锁定 Skill db-migration-guard', 'ok');
+      renderAll();
+    });
+
+    document.getElementById('host-switch-codex').addEventListener('click', () => requestAgentSwitch('codex'));
+
+    document.getElementById('btn-handoff-cancel').addEventListener('click', () => {
+      state.pendingAgent = null;
+      document.getElementById('handoff-modal').classList.remove('open');
+    });
+    document.getElementById('btn-handoff-clean').addEventListener('click', () => completeAgentSwitch(false));
+    document.getElementById('btn-handoff-brief').addEventListener('click', () => completeAgentSwitch(true));
+
+    document.getElementById('btn-send').addEventListener('click', sendMessage);
+    document.getElementById('composer-input').addEventListener('keydown', (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+        e.preventDefault();
+        sendMessage();
+      }
+    });
+
+    document.getElementById('btn-clear-events').addEventListener('click', () => {
+      state.events = [];
+      renderEvents();
+    });
+
+    logEvent('onReady', { sdkVersion: '0.1.0-design', agent: 'claude', workdir: state.workdir.path });
+    renderAll();
+  </script>
+</body>
+</html>

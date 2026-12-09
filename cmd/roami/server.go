@@ -125,6 +125,7 @@ func runServer() {
 		P2PMDNS:       conf.Web.P2PMDNS,
 		ConfigPath:    cfgPath,
 		Cluster:       conf.Cluster,
+		SDK:           conf.SDK,
 		Bind:          bind,
 		TLSEnabled:    tlsOn,
 	}
