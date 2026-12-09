@@ -80,13 +80,15 @@ func (a *Handler) submitNativeInput(ctx context.Context, name, payload string, e
 		inputVersion = capture.InputVersion
 	}
 	_, err = a.NativeBackend.Submit(subCtx, target, sessionbackend.SubmitReq{
-		RequestID:            "api-" + uuid.NewString(),
-		Payload:              payload,
-		SubmitEnter:          enter,
-		BracketedPaste:       false,
-		ExpectedInputVersion: inputVersion,
+		RequestID:                    "api-" + uuid.NewString(),
+		Payload:                      payload,
+		SubmitEnter:                  enter,
+		BracketedPaste:               false,
+		ExpectedInputVersion:         inputVersion,
+		RequireForegroundApplication: requireApplication,
 	})
-	if requireApplication && errors.Is(err, sessionbackend.ErrInputChanged) {
+	if requireApplication && (errors.Is(err, sessionbackend.ErrInputChanged) ||
+		errors.Is(err, sessionbackend.ErrForegroundApplicationRequired) || errors.Is(err, sessionbackend.ErrUnsupported)) {
 		return errors.New("LIFECYCLE_MCODE_SCOPED_LAUNCH_REQUIRED")
 	}
 	return err

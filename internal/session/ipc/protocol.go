@@ -139,6 +139,8 @@ func errorCode(err error) string {
 		return "STALE_CONTROL_GENERATION"
 	case errors.Is(err, sessionbackend.ErrInputChanged):
 		return "PANE_INPUT_CHANGED"
+	case errors.Is(err, sessionbackend.ErrForegroundApplicationRequired):
+		return "PANE_FOREGROUND_APPLICATION_REQUIRED"
 	case errors.Is(err, sessionbackend.ErrLayoutConflict):
 		return "LAYOUT_VERSION_CONFLICT"
 	case errors.Is(err, sessionbackend.ErrPaneTooSmall):
@@ -166,6 +168,8 @@ func decodeError(code, msg string) error {
 		return sessionbackend.ErrStaleControl
 	case "PANE_INPUT_CHANGED":
 		return sessionbackend.ErrInputChanged
+	case "PANE_FOREGROUND_APPLICATION_REQUIRED":
+		return sessionbackend.ErrForegroundApplicationRequired
 	case "LAYOUT_VERSION_CONFLICT":
 		return sessionbackend.ErrLayoutConflict
 	case "PANE_TOO_SMALL":

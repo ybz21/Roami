@@ -267,10 +267,13 @@ func (s *Server) dispatch(ctx context.Context, method string, payload json.RawMe
 			return nil, err
 		}
 		return nil, s.host.WriteInput(ctx, r.Target, r.ControlGen, r.Data)
-	case "submit":
+	case "submit", "submit_foreground":
 		var r submitReq
 		if err := json.Unmarshal(payload, &r); err != nil {
 			return nil, err
+		}
+		if method == "submit_foreground" {
+			r.Req.RequireForegroundApplication = true
 		}
 		return s.host.Submit(ctx, r.Target, r.Req)
 	case "resize":

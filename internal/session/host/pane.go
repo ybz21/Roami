@@ -452,28 +452,36 @@ func (p *managedPane) submit(req sessionbackend.SubmitReq) (sessionbackend.Submi
 		return sessionbackend.SubmitReceipt{}, sessionbackend.ErrInputChanged
 	}
 
-	p.mu.Lock()
-	mode := p.vt.Mode()
-	p.lastInputAt = time.Now()
-	p.mu.Unlock()
-
 	payload := []byte(req.Payload)
-	if len(payload) != 0 || req.SubmitEnter {
-		p.inputVersion++
-	}
-	if req.BracketedPaste && mode.BracketedPaste {
+	p.mu.Lock()
+	if req.BracketedPaste && p.vt.Mode().BracketedPaste {
 		wrapped := make([]byte, 0, len(payload)+12)
 		wrapped = append(wrapped, "\x1b[200~"...)
 		wrapped = append(wrapped, payload...)
 		wrapped = append(wrapped, "\x1b[201~"...)
 		payload = wrapped
 	}
+	if req.RequireForegroundApplication {
+		// Deliver guarded text and Enter together, without a settle interval.
+		if req.SubmitEnter {
+			payload = append(payload, '\r')
+		}
+		if !terminal.HasForegroundApplication(p.term.PID(), p.processID) {
+			p.mu.Unlock()
+			return sessionbackend.SubmitReceipt{}, sessionbackend.ErrForegroundApplicationRequired
+		}
+	}
+	p.lastInputAt = time.Now()
+	p.mu.Unlock()
+	if len(req.Payload) != 0 || req.SubmitEnter {
+		p.inputVersion++
+	}
 	if len(payload) > 0 {
 		if _, err := p.term.Write(payload); err != nil {
 			return sessionbackend.SubmitReceipt{}, err
 		}
 	}
-	if req.SubmitEnter {
+	if req.SubmitEnter && !req.RequireForegroundApplication {
 		// Brief settle so bracketed-paste TUI apps commit the pasted text before Enter submits.
 		time.Sleep(15 * time.Millisecond)
 		if _, err := p.term.Write([]byte{'\r'}); err != nil {

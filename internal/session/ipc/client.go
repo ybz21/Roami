@@ -202,7 +202,12 @@ func (c *Client) WriteInput(ctx context.Context, target sessionbackend.Target, c
 
 func (c *Client) Submit(ctx context.Context, target sessionbackend.Target, req sessionbackend.SubmitReq) (sessionbackend.SubmitReceipt, error) {
 	var rec sessionbackend.SubmitReceipt
-	err := c.call(ctx, "submit", submitReq{Target: target, Req: req}, &rec)
+	method := "submit"
+	if req.RequireForegroundApplication {
+		// Older hosts reject this method instead of ignoring the required guard.
+		method = "submit_foreground"
+	}
+	err := c.call(ctx, method, submitReq{Target: target, Req: req}, &rec)
 	return rec, err
 }
 

@@ -36,6 +36,32 @@ func TestIsMCodeCommandWithEnvOptions(t *testing.T) {
 	}
 }
 
+func TestIsMCodeCommandWithCombinedShellOptions(t *testing.T) {
+	for _, tc := range []struct {
+		command string
+		want    bool
+	}{
+		{"exec -la worker /opt/mcode", true},
+		{"exec -ca worker /opt/mcode", true},
+		{"exec -cl /opt/mcode", true},
+		{"exec -laworker -- /opt/minimax-code", true},
+		{"exec -a -- /opt/mcode", true},
+		{"command -pp /opt/mcode", true},
+		{"command -pp -p -- /opt/mcode", true},
+		{"exec -la mcode /opt/codex", false},
+		{"exec -lamcode /opt/codex", false},
+		{"exec -la mcode", false},
+		{"exec -x /opt/mcode", false},
+		{"command -pv /opt/mcode", false},
+		{"command -pV /opt/mcode", false},
+		{"command -pp echo /opt/mcode", false},
+	} {
+		if got := IsMCodeCommand(tc.command); got != tc.want {
+			t.Errorf("IsMCodeCommand(%q) = %t, want %t", tc.command, got, tc.want)
+		}
+	}
+}
+
 func TestMCodeInvocationAllowsOnlyLiteralBinaryAndSingleModel(t *testing.T) {
 	for _, tc := range []struct{ command, binary, model string }{
 		{"mcode", "mcode", ""},

@@ -9,17 +9,18 @@ import (
 )
 
 var (
-	ErrSessionNotFound  = errors.New("sessionbackend: session not found")
-	ErrWindowNotFound   = errors.New("sessionbackend: window not found")
-	ErrPaneNotFound     = errors.New("sessionbackend: pane not found")
-	ErrUnsupported      = errors.New("sessionbackend: capability unsupported")
-	ErrStaleGeneration  = errors.New("STALE_GENERATION")
-	ErrStaleControl     = errors.New("STALE_CONTROL_GENERATION")
-	ErrInputChanged     = errors.New("PANE_INPUT_CHANGED")
-	ErrLayoutConflict   = errors.New("LAYOUT_VERSION_CONFLICT")
-	ErrPaneTooSmall     = errors.New("PANE_TOO_SMALL")
-	ErrDrainingCap      = errors.New("DRAINING_GENERATION_LIMIT")
-	ErrSessionUncertain = errors.New("SESSION_STATE_UNCERTAIN")
+	ErrSessionNotFound               = errors.New("sessionbackend: session not found")
+	ErrWindowNotFound                = errors.New("sessionbackend: window not found")
+	ErrPaneNotFound                  = errors.New("sessionbackend: pane not found")
+	ErrUnsupported                   = errors.New("sessionbackend: capability unsupported")
+	ErrStaleGeneration               = errors.New("STALE_GENERATION")
+	ErrStaleControl                  = errors.New("STALE_CONTROL_GENERATION")
+	ErrInputChanged                  = errors.New("PANE_INPUT_CHANGED")
+	ErrForegroundApplicationRequired = errors.New("PANE_FOREGROUND_APPLICATION_REQUIRED")
+	ErrLayoutConflict                = errors.New("LAYOUT_VERSION_CONFLICT")
+	ErrPaneTooSmall                  = errors.New("PANE_TOO_SMALL")
+	ErrDrainingCap                   = errors.New("DRAINING_GENERATION_LIMIT")
+	ErrSessionUncertain              = errors.New("SESSION_STATE_UNCERTAIN")
 )
 
 type BackendKind string
@@ -157,11 +158,12 @@ type InputVersion struct {
 
 // SubmitReq is a managed, idempotent prompt/command delivery request.
 type SubmitReq struct {
-	RequestID            string        `json:"requestId"`
-	Payload              string        `json:"payload"`
-	SubmitEnter          bool          `json:"submitEnter"`
-	BracketedPaste       bool          `json:"bracketedPaste"`
-	ExpectedInputVersion *InputVersion `json:"expectedInputVersion,omitempty"`
+	RequestID                    string        `json:"requestId"`
+	Payload                      string        `json:"payload"`
+	SubmitEnter                  bool          `json:"submitEnter"`
+	BracketedPaste               bool          `json:"bracketedPaste"`
+	ExpectedInputVersion         *InputVersion `json:"expectedInputVersion,omitempty"`
+	RequireForegroundApplication bool          `json:"requireForegroundApplication,omitempty"`
 }
 
 // SubmitReceipt records the durable outcome of a managed submission.

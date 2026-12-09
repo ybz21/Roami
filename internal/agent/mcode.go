@@ -23,23 +23,11 @@ func IsMCodeCommand(command string) bool {
 		if launchAssignment.MatchString(word) {
 			continue
 		}
-		switch filepath.Base(word) {
+		switch name := filepath.Base(word); name {
 		case "env":
 			words = envCommand(words)
-		case "exec":
-			for len(words) > 0 && (words[0] == "-c" || words[0] == "-l" || words[0] == "-a") {
-				option := words[0]
-				words = words[1:]
-				if option == "-a" && len(words) > 0 {
-					words = words[1:]
-				}
-			}
-			words = skipLaunchOptionDelimiter(words)
-		case "command":
-			if len(words) > 0 && words[0] == "-p" {
-				words = words[1:]
-			}
-			words = skipLaunchOptionDelimiter(words)
+		case "exec", "command":
+			words = shellBuiltinOperands(words, name)
 		case "nohup":
 			words = skipLaunchOptionDelimiter(words)
 		case "mcode", "minimax-code":
@@ -49,6 +37,40 @@ func IsMCodeCommand(command string) bool {
 		}
 	}
 	return false
+}
+
+func shellBuiltinOperands(words []string, builtin string) []string {
+	for len(words) > 0 && len(words[0]) > 1 && words[0][0] == '-' {
+		if words[0] == "--" {
+			return words[1:]
+		}
+		options := words[0][1:]
+		words = words[1:]
+		for options != "" {
+			flag := options[0]
+			options = options[1:]
+			if builtin == "command" {
+				if flag != 'p' {
+					return nil
+				}
+				continue
+			}
+			switch flag {
+			case 'c', 'l':
+			case 'a':
+				if options == "" {
+					if len(words) == 0 {
+						return nil
+					}
+					words = words[1:]
+				}
+				options = ""
+			default:
+				return nil
+			}
+		}
+	}
+	return words
 }
 
 func skipLaunchOptionDelimiter(words []string) []string {
