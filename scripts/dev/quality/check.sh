@@ -41,6 +41,7 @@ bash scripts/dev/selftest/install-antigravity-cli.sh
 bash scripts/dev/selftest/retired-session-entries.sh
 bash scripts/dev/selftest/python-check-scope.sh
 node --test scripts/dev/selftest/python-check-plan.test.mjs
+node --test scripts/dev/selftest/design-index.test.mjs
 
 section "Architecture boundary audit"
 python3 scripts/dev/quality/arch-boundary-audit.py

@@ -49,7 +49,7 @@ function select(path) {
     return
   }
   if (/^skills\/(?:roami-session|cc-swarm|dev)\/.*\.(?:md|sh)$/.test(path)
-    || ['skills/README.md', 'skills/sync-skills.sh', 'scripts/dev/selftest/retired-session-entries.sh'].includes(path)) return
+    || ['skills/README.md', 'skills/sync-skills.sh', 'scripts/dev/selftest/retired-session-entries.sh', 'scripts/dev/design-index.mjs', 'scripts/dev/selftest/design-index.test.mjs', '.gitattributes'].includes(path)) return
   if (path.startsWith('internal/okr/skills/okr-development/')) {
     if (/\.(?:pyc|pyo)$/.test(path)) all()
     else { plan.runtime = true; plan.go = true }

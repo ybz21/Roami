@@ -2,16 +2,17 @@
 
 [Roami 文档索引](../README.md)提供现行架构和开发规范。这里收录设计提案、交互原型、修订与验收记录，按主题的建档日期从新到旧排列。
 
-新主题使用 `YYYYMMDD-topic/`，在主题的 `README.md` 中链接设计、原型和验收记录，再把主题入口加入本索引。
+新主题使用 `YYYYMMDD-topic/`，在主题的 `README.md` 中链接设计、原型和验收记录即可；**无需在业务 PR 中手工修改下方表格首行**（避免并行 PR 在索引顶部冲突）。需要同步索引时运行 `node scripts/dev/design-index.mjs --write`（可选在主题 `README.md` 中添加 `<!-- design-summary: 一句话摘要 -->` 自定义「内容」列）。
 
 ## 按日期归档
 
+<!-- BEGIN:DESIGN-INDEX -->
 | 主题 | 设计入口 | 内容 |
 | --- | --- | --- |
 | 工作区远端同步与本地基线恢复 | [20261209-worktree-remote](20261209-worktree-remote/README.md) | #1360 的超时预算、并发拉取、失败诊断与显式恢复 |
 | Agent UI SDK 第三方嵌入方案 | [20261208-agent-ui-sdk](20261208-agent-ui-sdk/README.md) | 多智能体切换（Claude/Codex/OpenCode/Pi/Antigravity/Roami）、React/Web Component/Iframe 三形态 SDK、EmbedToken 安全围栏与会话级 Skill/MCP/文件夹/工作目录注入（含可交互原型） |
-| 全局定时任务 | [20261207-global-builtin-cron](20261207-global-builtin-cron/README.md) | 原生调度、兼容迁移、全局 CLI 与桌面和手机界面 |
 | 团队定时节拍 | [20261207-native-team-cadence](20261207-native-team-cadence/README.md) | Schema v51、宿主日历调度、团队脉搏配置与验收 |
+| 全局定时任务 | [20261207-global-builtin-cron](20261207-global-builtin-cron/README.md) | 原生调度、兼容迁移、全局 CLI 与桌面和手机界面 |
 | 持久目标驱动团队持续运转 | [20261206-persistent-goal-runtime](20261206-persistent-goal-runtime/README.md) | L0/L1/L2 外围框架架构、控制循环、健康脉搏看板原型与 8 个原子 Issue 拆解（PR #1327 已合入 main 04ef7c36） |
 | 团队管理与聊天调整 | [20261204-swarm-management-chat](20261204-swarm-management-chat/README.md) | 启停与恢复守卫、模型回执、项目 Main 调整与桌面及手机原型 |
 | 网络与传输当前链路 | [20261203-网络与传输状态](20261203-网络与传输状态/README.md) | 设置页显示本次 STUN、实时上下行与带宽口径；含可交互原型、打洞原理图与技术方案 |
@@ -117,6 +118,7 @@
 | Agent机制对照 | [20261018-Agent机制对照](20261018-Agent机制对照/README.md) | |
 | agent框架设计 | [20261017-agent框架设计](20261017-agent框架设计/README.md) | |
 | CLI统一设计 | [20261017-CLI统一设计](20261017-CLI统一设计/README.md) | |
+<!-- END:DESIGN-INDEX -->
 
 ## 按主题组织的设计资料
 
