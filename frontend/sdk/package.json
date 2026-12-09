@@ -41,7 +41,9 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "build": "tsc --emitDeclarationOnly --declaration --outDir dist && vite build"
+    "build": "tsc --emitDeclarationOnly --declaration --outDir dist && vite build",
+    "demo": "vite --config examples/third-party-demo/vite.config.ts",
+    "build:demo": "vite build --config examples/third-party-demo/vite.config.ts"
   },
   "peerDependencies": {
     "react": ">=18.0.0",

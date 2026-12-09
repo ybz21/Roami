@@ -7,6 +7,7 @@
 关联资料：
 - [设计方案与交互原型](./design/20261208-agent-ui-sdk/README.md)
 - [SDK 包源码与导出清单](../frontend/sdk/README.md)
+- [第三方集成可运行 Demo](../frontend/sdk/examples/third-party-demo/README.md)（`cd frontend/sdk && npm run demo`）
 
 ---
 

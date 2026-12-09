@@ -166,6 +166,7 @@
   border-radius: var(--r-xs);
   overflow: hidden;
   background: var(--bg-container);
+  flex-shrink: 0;
 }
 
 .roami-sdk-seg button {
@@ -174,6 +175,7 @@
   font-size: var(--fs-meta);
   color: var(--text-dim);
   border-right: 1px solid var(--border-subtle);
+  white-space: nowrap;
 }
 
 .roami-sdk-seg button:last-child { border-right: 0; }
@@ -244,8 +246,10 @@
   border-left: 1px solid var(--border);
 }
 
-.roami-sdk[data-size="compact"] .roami-sdk-path { max-width: 96px; }
+.roami-sdk[data-size="compact"] .roami-sdk-path { display: none; }
 .roami-sdk[data-size="compact"] .roami-sdk-hide-compact { display: none; }
+.roami-sdk[data-size="compact"] .roami-sdk-btn { padding: 0 7px; }
+.roami-sdk[data-size="compact"] .roami-sdk-seg button { padding: 0 7px; }
 
 .roami-sdk-pane-head {
   height: 36px;

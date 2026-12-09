@@ -104,9 +104,14 @@ export function RoamiAgentStudio(props: RoamiAgentStudioProps) {
     const el = rootRef.current
     if (!el || typeof ResizeObserver === 'undefined') return
     const update = (w: number) => {
-      if (w < 560) setSize('compact')
-      else if (w < 960) setSize('medium')
-      else setSize('wide')
+      if (w < 560) {
+        setSize('compact')
+        setShowFiles(false)
+      } else if (w < 960) {
+        setSize('medium')
+      } else {
+        setSize('wide')
+      }
     }
     update(el.getBoundingClientRect().width || 1024)
     const ro = new ResizeObserver((entries) => {
@@ -218,7 +223,13 @@ export function RoamiAgentStudio(props: RoamiAgentStudioProps) {
               type="button"
               className={`roami-sdk-btn ${showFiles ? 'active' : ''}`}
               aria-label={zh ? '切换工作区文件面板' : 'Toggle workspace files'}
-              onClick={() => setShowFiles((v) => !v)}
+              onClick={() => {
+                setShowFiles((v) => {
+                  const next = !v
+                  if (next && size !== 'wide') setShowCaps(false)
+                  return next
+                })
+              }}
             >
               <FolderIcon />
             </button>
@@ -287,7 +298,13 @@ export function RoamiAgentStudio(props: RoamiAgentStudioProps) {
             <button
               type="button"
               className={`roami-sdk-btn ${showCaps ? 'active' : ''}`}
-              onClick={() => setShowCaps((v) => !v)}
+              onClick={() => {
+                setShowCaps((v) => {
+                  const next = !v
+                  if (next && size !== 'wide') setShowFiles(false)
+                  return next
+                })
+              }}
             >
               <span className="roami-sdk-dot ok" />
               <span>{`Skills ${enabledSkills.length} · MCP ${enabledMcps.length}`}</span>

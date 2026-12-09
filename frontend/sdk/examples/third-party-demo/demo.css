@@ -1,0 +1,215 @@
+:root {
+  --demo-bg: #090c10;
+  --demo-surface: #161b22;
+  --demo-border: #30363d;
+  --demo-border-subtle: #21262d;
+  --demo-text: #e6edf3;
+  --demo-dim: #8b949e;
+  --demo-accent: #58a6ff;
+  --demo-accent-solid: #1f6feb;
+  --demo-accent-soft: rgba(31, 111, 235, 0.16);
+  --demo-ok: #3fb950;
+}
+
+html[data-demo-theme="light"] {
+  --demo-bg: #eaeef2;
+  --demo-surface: #ffffff;
+  --demo-border: #d0d7de;
+  --demo-border-subtle: #d8dee4;
+  --demo-text: #1f2328;
+  --demo-dim: #57606a;
+  --demo-accent: #0969da;
+  --demo-accent-solid: #0969da;
+  --demo-accent-soft: rgba(9, 105, 218, 0.1);
+  --demo-ok: #1a7f37;
+}
+
+* { box-sizing: border-box; }
+html, body, #root { height: 100%; margin: 0; overflow: hidden; }
+body {
+  background: var(--demo-bg);
+  color: var(--demo-text);
+  font: 14px/1.5 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
+}
+
+.demo-shell {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.demo-header {
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--demo-border-subtle);
+  background: var(--demo-surface);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  flex-shrink: 0;
+}
+
+.demo-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.demo-tag {
+  font-size: 11px;
+  font-weight: 500;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--demo-border);
+  color: var(--demo-dim);
+}
+.demo-tag.ok {
+  color: var(--demo-ok);
+  border-color: rgba(63, 185, 80, 0.45);
+}
+
+.demo-bar-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.demo-connect-bar {
+  padding: 7px 14px;
+  border-bottom: 1px solid var(--demo-border-subtle);
+  background: var(--demo-bg);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.demo-input {
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--demo-border);
+  background: var(--demo-surface);
+  color: var(--demo-text);
+  font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.demo-seg {
+  display: inline-flex;
+  border: 1px solid var(--demo-border);
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--demo-surface);
+}
+
+.demo-seg button {
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-right: 1px solid var(--demo-border-subtle);
+  background: transparent;
+  color: var(--demo-dim);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.demo-seg button:last-child { border-right: 0; }
+.demo-seg button.active {
+  background: var(--demo-accent-soft);
+  color: var(--demo-accent);
+  font-weight: 600;
+}
+
+.demo-btn {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid var(--demo-border);
+  background: var(--demo-surface);
+  color: var(--demo-text);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.demo-btn-primary {
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 6px;
+  border: 0;
+  background: var(--demo-accent-solid);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.demo-main {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+
+.demo-host-page {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.demo-host-card {
+  border: 1px solid var(--demo-border-subtle);
+  border-radius: 10px;
+  background: var(--demo-surface);
+  padding: 14px 16px;
+}
+
+.demo-host-card h2 {
+  margin: 0 0 8px;
+  font-size: 15px;
+}
+
+.demo-host-card p {
+  margin: 0 0 10px;
+  font-size: 13px;
+  color: var(--demo-dim);
+}
+
+.demo-events {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font: 11.5px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.demo-event-row {
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--demo-border-subtle);
+  background: var(--demo-bg);
+  word-break: break-all;
+}
+
+.demo-sdk-slot {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.demo-sdk-slot.drawer {
+  flex: 0 0 460px;
+  width: 460px;
+  border-left: 1px solid var(--demo-border);
+}
