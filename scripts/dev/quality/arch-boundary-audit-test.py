@@ -523,6 +523,45 @@ import (
             ],
         )
 
+    def test_blocks_transitive_api_driver_imports(self):
+        self.write(
+            "internal/cli/spawn/spawn.go",
+            f'package spawn\nimport "{GO_MODULE}/internal/terminal/tmux"\n',
+        )
+        self.write(
+            "internal/application/sessions.go",
+            f'package application\nimport "{GO_MODULE}/internal/terminal"\n',
+        )
+        self.write(
+            "internal/midpkg/bridge.go",
+            f'package midpkg\nimport "{GO_MODULE}/internal/terminal/pty"\n',
+        )
+        self.write(
+            "internal/session/driver/api/single_hop.go",
+            f'package api\nimport "{GO_MODULE}/internal/cli/spawn"\n',
+        )
+        self.write(
+            "internal/session/driver/api/aliased_and_grouped.go",
+            f"""package api
+import (
+    app "{GO_MODULE}/internal/application"
+    _ "{GO_MODULE}/internal/midpkg"
+    execpkg "{GO_MODULE}/internal/agent/execution"
+)
+""",
+        )
+        result = self.audit()
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(
+            result.stderr.splitlines(),
+            [
+                f"internal/session/driver/api/aliased_and_grouped.go:5: internal/session/driver/api cannot import {GO_MODULE}/internal/agent/execution",
+                "internal/session/driver/api/aliased_and_grouped.go:3: internal/session/driver/api transitively imports forbidden package via internal/session/driver/api -> internal/application -> internal/terminal",
+                "internal/session/driver/api/aliased_and_grouped.go:4: internal/session/driver/api transitively imports forbidden package via internal/session/driver/api -> internal/midpkg -> internal/terminal/pty",
+                "internal/session/driver/api/single_hop.go:2: internal/session/driver/api transitively imports forbidden package via internal/session/driver/api -> internal/cli/spawn -> internal/terminal/tmux",
+            ],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -6,7 +6,6 @@ package term
 import (
 	"context"
 
-	"github.com/ybz21/Roami/internal/agent"
 	agentexecution "github.com/ybz21/Roami/internal/agent/execution"
 	"github.com/ybz21/Roami/internal/session/driver"
 )
@@ -15,6 +14,8 @@ import (
 type Driver struct {
 	service agentexecution.Service
 }
+
+var _ driver.SessionDriver = (*Driver)(nil)
 
 // New creates a terminal-backed session driver over service.
 func New(service agentexecution.Service) *Driver {
@@ -28,26 +29,8 @@ func (d *Driver) Service() agentexecution.Service {
 
 func (*Driver) Mode() driver.Mode { return driver.ModeTerm }
 
-func (*Driver) Capabilities() driver.Capabilities {
-	return driver.Capabilities{
-		Interactive:       true,
-		Persistent:        true,
-		ResidentTUI:       true,
-		GatewayRouted:     false,
-		Managed:           true,
-		RequiresTerminal:  true,
-		SupportsModelLoop: false,
-	}
-}
-
-func (d *Driver) Descriptor() driver.DriverDescriptor {
-	return driver.DriverDescriptor{
-		Mode:         driver.ModeTerm,
-		Name:         "roami-term",
-		DisplayName:  "Roami Terminal Resident TUI",
-		Executors:    d.Adapters(),
-		Capabilities: d.Capabilities(),
-	}
+func (*Driver) Descriptor() driver.DriverDescriptor {
+	return agentexecution.TermDriverDescriptor()
 }
 
 // Adapters returns the sorted CLI executor kinds registered on the resident TUI substrate.
@@ -60,30 +43,7 @@ func (*Driver) SupportsExecutor(kind string) bool {
 }
 
 func (*Driver) Executors() []driver.ExecutorDescriptor {
-	kinds := agent.Kinds()
-	out := make([]driver.ExecutorDescriptor, 0, len(kinds))
-	for _, kind := range kinds {
-		_, err := agent.ResolveBinary(kind)
-		desc := agent.Describe(agent.Get(kind))
-		resident := agentexecution.SupportsResidentTUI(kind)
-		out = append(out, driver.ExecutorDescriptor{
-			Kind:        kind,
-			DisplayName: desc.DisplayName,
-			DriverMode:  driver.ModeTerm,
-			Installed:   err == nil,
-			Tracked:     desc.Managed && resident,
-			Capabilities: driver.Capabilities{
-				Interactive:       desc.Interactive,
-				Persistent:        resident && desc.Interactive,
-				ResidentTUI:       resident,
-				GatewayRouted:     desc.Models,
-				Managed:           desc.Managed,
-				RequiresTerminal:  true,
-				SupportsModelLoop: false,
-			},
-		})
-	}
-	return out
+	return agentexecution.TermExecutorDescriptors()
 }
 
 func (d *Driver) Launch(ctx context.Context, spec agentexecution.Spec) (agentexecution.Status, error) {

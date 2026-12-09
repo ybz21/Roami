@@ -1,7 +1,10 @@
 package driver
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"sync"
 	"testing"
 )
@@ -40,6 +43,18 @@ func (s *stubDriver) Executors() []ExecutorDescriptor {
 	return out
 }
 
+type stubAPIDriver struct {
+	stubDriver
+}
+
+func (*stubAPIDriver) Hold(context.Context, NativeHoldSpec, *json.Decoder, io.Writer) error {
+	return nil
+}
+
+func (*stubAPIDriver) Reconcile(context.Context, string, NativeStopConfirmation) (NativeReconciliation, error) {
+	return NativeReconciliation{Released: true, InputStopped: true}, nil
+}
+
 func TestRegistryContractAndConcurrency(t *testing.T) {
 	if !ModeTerm.Valid() || !ModeAPI.Valid() || Mode("other").Valid() {
 		t.Fatal("unexpected mode validation")
@@ -57,7 +72,7 @@ func TestRegistryContractAndConcurrency(t *testing.T) {
 		t.Fatalf("invalid mode accepted: %v", err)
 	}
 
-	apiStub := &stubDriver{mode: ModeAPI, name: "roami-native", executors: []string{"native"}}
+	apiStub := &stubAPIDriver{stubDriver{mode: ModeAPI, name: "roami-native", executors: []string{"native"}}}
 	termStub := &stubDriver{mode: ModeTerm, name: "roami-term", executors: []string{"codex", "claude"}}
 	if err := reg.Register(termStub); err != nil {
 		t.Fatal(err)
@@ -76,6 +91,12 @@ func TestRegistryContractAndConcurrency(t *testing.T) {
 	mode, err = reg.ModeForExecutor("native")
 	if err != nil || mode != ModeAPI {
 		t.Fatalf("native resolved to %q, %v", mode, err)
+	}
+	if _, err := reg.ResolveAPI("native"); err != nil {
+		t.Fatalf("ResolveAPI(native) failed: %v", err)
+	}
+	if _, err := reg.ResolveAPI("claude"); !errors.Is(err, ErrInvalidDriver) {
+		t.Fatalf("ResolveAPI(claude) should fail with ErrInvalidDriver: %v", err)
 	}
 	if _, err := reg.ModeForExecutor("unknown"); !errors.Is(err, ErrExecutorNotFound) {
 		t.Fatalf("unknown executor returned %v", err)
@@ -96,6 +117,7 @@ func TestRegistryContractAndConcurrency(t *testing.T) {
 			defer wg.Done()
 			_, _ = reg.Get(ModeTerm)
 			_, _ = reg.ModeForExecutor("native")
+			_, _ = reg.ResolveAPI("native")
 			_ = reg.Descriptors()
 			_ = reg.Executors()
 		}()

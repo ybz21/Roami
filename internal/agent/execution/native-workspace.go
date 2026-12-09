@@ -3,97 +3,119 @@ package agentexecution
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
-	"os"
-	"path/filepath"
-	"time"
 
-	"github.com/ybz21/Roami/internal/agent/execution/journal"
-	"github.com/ybz21/Roami/internal/agent/execution/process"
+	sessiondriver "github.com/ybz21/Roami/internal/session/driver"
+	apidriver "github.com/ybz21/Roami/internal/session/driver/api"
 )
+
+// NativeWorkspacePort exposes the host workspace preparation, leasing, and
+// receipt-lock adapter injected into Layer 1's built-in API session driver.
+func (s Service) NativeWorkspacePort() apidriver.WorkspacePort {
+	return nativeWorkspacePort{s}
+}
+
+func (s Service) apiDriver() *apidriver.Driver {
+	return apidriver.New(apidriver.Options{
+		HomeDir:   s.Runtime.HomeDir,
+		DataDir:   s.Runtime.DataDir,
+		Workspace: s.NativeWorkspacePort(),
+	})
+}
+
+type nativeWorkspacePort struct{ Service }
+
+func (p nativeWorkspacePort) PrepareWorkspace(ctx context.Context, spec sessiondriver.NativeHoldSpec, launchHash string) (apidriver.Workspace, error) {
+	ws, err := p.prepareWorkspace(ctx, specFromNativeHold(spec), launchHash)
+	if err != nil {
+		return apidriver.Workspace{}, err
+	}
+	return apidriver.Workspace{
+		ID:        ws.ID,
+		ProjectID: ws.ProjectID,
+		Directory: ws.Directory,
+		Branch:    ws.Branch,
+		Base:      ws.Base,
+		StartOID:  ws.StartOID,
+	}, nil
+}
+
+func (nativeWorkspacePort) PreparationCode(err error) string {
+	return preparationCode(err)
+}
+
+func (p nativeWorkspacePort) ClaimWorkspace(ctx context.Context, directory, launchKey string) (func(), error) {
+	return p.claimWorkspace(ctx, directory, launchKey)
+}
+
+func (nativeWorkspacePort) WorkspaceClaimResult(err error) any {
+	return workspaceClaimResult(err)
+}
+
+func (p nativeWorkspacePort) LockWorkspaceWriter(ctx context.Context, directory string) (string, func(), error) {
+	return p.lockWorkspaceWriter(ctx, directory)
+}
+
+func (p nativeWorkspacePort) WriteReceipt(dir string, receipt any) error {
+	return p.writeExecutionReceipt(dir, receipt)
+}
+
+// ToNativeHoldSpec converts an execution Spec into the Layer 1 API driver hold spec.
+func ToNativeHoldSpec(spec Spec) sessiondriver.NativeHoldSpec {
+	return sessiondriver.NativeHoldSpec{
+		Persistent:          spec.Persistent,
+		Key:                 spec.Key,
+		Executor:            spec.Executor,
+		Directory:           spec.Directory,
+		ProjectID:           spec.ProjectID,
+		WorkspaceID:         spec.WorkspaceID,
+		SessionID:           spec.SessionID,
+		PreparedFrom:        spec.PreparedFrom,
+		ResumeFrom:          spec.ResumeFrom,
+		RestoreBinding:      spec.RestoreBinding,
+		ResumeProvider:      spec.ResumeProvider,
+		Base:                spec.Base,
+		Remote:              spec.Remote,
+		Prompt:              spec.Prompt,
+		PromptFormat:        spec.PromptFormat,
+		ShortExecutionLabel: spec.ShortExecutionLabel,
+		Title:               spec.Title,
+		Model:               spec.Model,
+		ClassifierModel:     spec.ClassifierModel,
+		AllowMetered:        spec.AllowMetered,
+		Permission:          spec.Permission,
+		TimeoutSeconds:      spec.TimeoutSeconds,
+	}
+}
+
+func specFromNativeHold(spec sessiondriver.NativeHoldSpec) Spec {
+	return Spec{
+		Persistent:          spec.Persistent,
+		Key:                 spec.Key,
+		Executor:            spec.Executor,
+		Directory:           spec.Directory,
+		ProjectID:           spec.ProjectID,
+		WorkspaceID:         spec.WorkspaceID,
+		SessionID:           spec.SessionID,
+		PreparedFrom:        spec.PreparedFrom,
+		ResumeFrom:          spec.ResumeFrom,
+		RestoreBinding:      spec.RestoreBinding,
+		ResumeProvider:      spec.ResumeProvider,
+		Base:                spec.Base,
+		Remote:              spec.Remote,
+		Prompt:              spec.Prompt,
+		PromptFormat:        spec.PromptFormat,
+		ShortExecutionLabel: spec.ShortExecutionLabel,
+		Title:               spec.Title,
+		Model:               spec.Model,
+		ClassifierModel:     spec.ClassifierModel,
+		AllowMetered:        spec.AllowMetered,
+		Permission:          spec.Permission,
+		TimeoutSeconds:      spec.TimeoutSeconds,
+	}
+}
 
 // HoldNative prepares through Go and keeps the shared writer lease until explicit stop confirmation.
 func (s Service) HoldNative(ctx context.Context, spec Spec, input *json.Decoder, output io.Writer) error {
-	if spec.Executor != "native" || spec.SessionID != "" || !validExecutionTimeout(spec.TimeoutSeconds) || (spec.ProjectID == "" && !filepath.IsAbs(spec.Directory)) || (spec.ProjectID != "" && spec.Directory != "") || (spec.ProjectID == "" && (spec.WorkspaceID != "" || spec.Base != "" || spec.Remote != "")) || (spec.WorkspaceID != "" && (spec.Base != "" || spec.Remote != "")) {
-		return fmt.Errorf("INVALID_NATIVE_WORKSPACE_SPEC")
-	}
-	dir, err := s.directory(spec.Key)
-	if err != nil {
-		return err
-	}
-	if err = os.MkdirAll(dir, 0700); err != nil {
-		return err
-	}
-	unlock, err := journal.Lock(filepath.Join(dir, "launch.lock"))
-	if err != nil {
-		return err
-	}
-	defer func() { unlock() }()
-	if _, err = os.Stat(filepath.Join(dir, "spec.json")); !os.IsNotExist(err) {
-		return fmt.Errorf("NATIVE_WORKSPACE_ALREADY_USED")
-	}
-	if err = journal.Write(filepath.Join(dir, "spec.json"), spec); err != nil {
-		return err
-	}
-	deadline := executionDeadline(spec.TimeoutSeconds)
-	ctx, cancel := process.Context(ctx, deadline)
-	defer cancel()
-	receipt := Receipt{State: "preparing", DeadlineMS: deadline}
-	if err = s.writeExecutionReceipt(dir, receipt); err != nil {
-		return err
-	}
-	workspace, err := s.prepareWorkspace(ctx, spec, filepath.Base(dir))
-	if err != nil {
-		_ = json.NewEncoder(output).Encode(map[string]string{"state": "failed", "errorCode": preparationCode(err)})
-		return err
-	}
-	lease, err := s.claimWorkspace(ctx, workspace.Directory, spec.Key)
-	if err != nil {
-		result := workspaceClaimResult(err)
-		if problem := journal.Write(filepath.Join(dir, "result.json"), result); problem != nil {
-			return problem
-		}
-		if problem := json.NewEncoder(output).Encode(result); problem != nil {
-			return problem
-		}
-		return err
-	}
-	defer lease()
-	if err = os.WriteFile(filepath.Join(dir, "started"), nil, 0600); err != nil {
-		return err
-	}
-	receipt.Workspace, receipt.State = &workspace, "native_running"
-	if err = s.writeExecutionReceipt(dir, receipt); err != nil {
-		return err
-	}
-	unlock()
-	unlock = func() {}
-	encoder := json.NewEncoder(output)
-	if err = encoder.Encode(receipt); err != nil {
-		return err
-	}
-	type confirmation struct {
-		State   string `json:"state"`
-		Stopped bool   `json:"stopped"`
-	}
-	type received struct {
-		frame confirmation
-		err   error
-	}
-	finished := make(chan received, 1)
-	go func() { var frame confirmation; err := input.Decode(&frame); finished <- received{frame, err} }()
-	select {
-	case <-ctx.Done():
-		return fmt.Errorf("NATIVE_WORKSPACE_OUTCOME_UNKNOWN")
-	case value := <-finished:
-		if value.err != nil || !value.frame.Stopped || (value.frame.State != "succeeded" && value.frame.State != "failed" && value.frame.State != "cancelled") {
-			return fmt.Errorf("NATIVE_WORKSPACE_OUTCOME_UNKNOWN")
-		}
-		result := Result{State: value.frame.State, Summary: "NATIVE_TOOLS_STOPPED", FinishedMS: time.Now().UnixMilli()}
-		if err = journal.Write(filepath.Join(dir, "result.json"), result); err != nil {
-			return err
-		}
-		return encoder.Encode(map[string]bool{"released": true})
-	}
+	return s.apiDriver().Hold(ctx, ToNativeHoldSpec(spec), input, output)
 }

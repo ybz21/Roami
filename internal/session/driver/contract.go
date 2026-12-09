@@ -4,8 +4,11 @@
 package driver
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"reflect"
 	"sort"
 	"sync"
@@ -63,6 +66,51 @@ type ExecutorDescriptor struct {
 	Capabilities Capabilities `json:"capabilities"`
 }
 
+// NativeHoldSpec carries the workspace and lifecycle parameters for a built-in
+// native API execution hold.
+type NativeHoldSpec struct {
+	Persistent          bool   `json:"persistent,omitempty"`
+	Key                 string `json:"key"`
+	Executor            string `json:"executor"`
+	Directory           string `json:"directory,omitempty"`
+	ProjectID           string `json:"projectId,omitempty"`
+	WorkspaceID         string `json:"workspaceId,omitempty"`
+	SessionID           string `json:"sessionId,omitempty"`
+	PreparedFrom        string `json:"preparedFrom,omitempty"`
+	ResumeFrom          string `json:"resumeFrom,omitempty"`
+	RestoreBinding      bool   `json:"restoreBinding,omitempty"`
+	ResumeProvider      string `json:"resumeProviderId,omitempty"`
+	Base                string `json:"base,omitempty"`
+	Remote              string `json:"remote,omitempty"`
+	Prompt              string `json:"prompt"`
+	PromptFormat        string `json:"promptFormat,omitempty"`
+	ShortExecutionLabel bool   `json:"shortExecutionLabel,omitempty"`
+	Title               string `json:"title,omitempty"`
+	Model               string `json:"model,omitempty"`
+	ClassifierModel     string `json:"classifierModel,omitempty"`
+	AllowMetered        bool   `json:"allowMetered,omitempty"`
+	Permission          string `json:"permission,omitempty"`
+	TimeoutSeconds      int    `json:"timeoutSeconds"`
+}
+
+// NativeStopConfirmation carries trusted local stop evidence for reconciling an
+// interrupted built-in API execution.
+type NativeStopConfirmation struct {
+	Stopped        bool   `json:"stopped"`
+	EvidenceSHA256 string `json:"evidenceSha256"`
+}
+
+// NativeReconciliation reports the idempotent workspace release receipt after
+// verifying local stop evidence.
+type NativeReconciliation struct {
+	Released       bool   `json:"released"`
+	InputStopped   bool   `json:"inputStopped"`
+	LaunchKey      string `json:"launchKey"`
+	WorkspaceID    string `json:"workspaceId"`
+	EvidenceSHA256 string `json:"evidenceSha256"`
+	Reused         bool   `json:"reused"`
+}
+
 // SessionDriver is the unified Layer 1 driver contract implemented by
 // driver/term (roami-term resident TUI) and driver/api (built-in native API loop).
 type SessionDriver interface {
@@ -70,6 +118,14 @@ type SessionDriver interface {
 	Descriptor() DriverDescriptor
 	SupportsExecutor(kind string) bool
 	Executors() []ExecutorDescriptor
+}
+
+// APIDriver extends SessionDriver with the execution hold and stop-reconciliation
+// operations owned by Roami's built-in model API loop ("api").
+type APIDriver interface {
+	SessionDriver
+	Hold(ctx context.Context, spec NativeHoldSpec, input *json.Decoder, output io.Writer) error
+	Reconcile(ctx context.Context, key string, proof NativeStopConfirmation) (NativeReconciliation, error)
 }
 
 // Registry maintains a deterministic, concurrency-safe mapping of session drivers.
@@ -170,6 +226,22 @@ func (r *Registry) ModeForExecutor(kind string) (Mode, error) {
 		return "", err
 	}
 	return d.Mode(), nil
+}
+
+// ResolveAPI resolves executor kind and returns its APIDriver when owned by ModeAPI.
+func (r *Registry) ResolveAPI(kind string) (APIDriver, error) {
+	d, err := r.ResolveExecutor(kind)
+	if err != nil {
+		return nil, err
+	}
+	if d.Mode() != ModeAPI {
+		return nil, fmt.Errorf("%w: executor %q uses mode %q", ErrInvalidDriver, kind, d.Mode())
+	}
+	apiDriver, ok := d.(APIDriver)
+	if !ok {
+		return nil, fmt.Errorf("%w: mode %q driver does not implement APIDriver", ErrInvalidDriver, d.Mode())
+	}
+	return apiDriver, nil
 }
 
 // Descriptors returns all registered driver descriptors sorted by mode.

@@ -34,6 +34,64 @@ type ExecutorCatalog struct {
 	CommandAvailability map[string]bool                  `json:"commandAvailability,omitempty"`
 }
 
+// TermDriverDescriptor is the single source of truth for the Layer 1 "term"
+// driver's capabilities and registered resident TUI CLI adapters.
+func TermDriverDescriptor() sessiondriver.DriverDescriptor {
+	return sessiondriver.DriverDescriptor{
+		Mode:        sessiondriver.ModeTerm,
+		Name:        "roami-term",
+		DisplayName: "Roami Terminal Resident TUI",
+		Executors:   ResidentTUIAdapterKinds(),
+		Capabilities: sessiondriver.Capabilities{
+			Interactive:       true,
+			Persistent:        true,
+			ResidentTUI:       true,
+			GatewayRouted:     false,
+			Managed:           true,
+			RequiresTerminal:  true,
+			SupportsModelLoop: false,
+		},
+	}
+}
+
+// TermExecutorDescriptors is the single source of truth for all terminal-backed
+// CLI executor descriptors. Discovery never invokes providers or infers auth.
+func TermExecutorDescriptors() []sessiondriver.ExecutorDescriptor {
+	kinds := agent.Kinds()
+	out := make([]sessiondriver.ExecutorDescriptor, 0, len(kinds))
+	for _, kind := range kinds {
+		_, err := agent.ResolveBinary(kind)
+		desc := agent.Describe(agent.Get(kind))
+		resident := supportsResidentTUI(kind)
+		out = append(out, sessiondriver.ExecutorDescriptor{
+			Kind:        kind,
+			DisplayName: desc.DisplayName,
+			DriverMode:  sessiondriver.ModeTerm,
+			Installed:   err == nil,
+			Tracked:     desc.Managed && resident,
+			Capabilities: sessiondriver.Capabilities{
+				Interactive:       desc.Interactive,
+				Persistent:        resident && desc.Interactive,
+				ResidentTUI:       resident,
+				GatewayRouted:     desc.Models,
+				Managed:           desc.Managed,
+				RequiresTerminal:  true,
+				SupportsModelLoop: false,
+			},
+		})
+	}
+	return out
+}
+
+type catalogTermDriver struct{}
+
+func (catalogTermDriver) Mode() sessiondriver.Mode                   { return sessiondriver.ModeTerm }
+func (catalogTermDriver) Descriptor() sessiondriver.DriverDescriptor { return TermDriverDescriptor() }
+func (catalogTermDriver) SupportsExecutor(kind string) bool          { return supportsResidentTUI(kind) }
+func (catalogTermDriver) Executors() []sessiondriver.ExecutorDescriptor {
+	return TermExecutorDescriptors()
+}
+
 func candidateFromDescriptor(item sessiondriver.ExecutorDescriptor) ExecutorCandidate {
 	return ExecutorCandidate{
 		Interactive:    item.Capabilities.Interactive,
@@ -50,8 +108,9 @@ func candidateFromDescriptor(item sessiondriver.ExecutorDescriptor) ExecutorCand
 	}
 }
 
-// DiscoverExecutorsFromRegistry builds the executor catalog directly from the
-// unified Layer 1 SessionDriver registry ("term" + "api").
+// DiscoverExecutorsFromRegistry builds the executor catalog from a Layer 1
+// SessionDriver registry ("term" + "api"). This is the single canonical catalog
+// construction path.
 func DiscoverExecutorsFromRegistry(registry *sessiondriver.Registry) ExecutorCatalog {
 	if registry == nil {
 		return DiscoverExecutors()
@@ -71,49 +130,13 @@ func DiscoverExecutorsFromRegistry(registry *sessiondriver.Registry) ExecutorCat
 	return result
 }
 
-// Discovery never invokes providers or treats installation as authentication.
+// DiscoverExecutors builds the default "term" + "api" driver registry and
+// delegates to DiscoverExecutorsFromRegistry.
 func DiscoverExecutors() ExecutorCatalog {
-	api := apidriver.New()
-	termDescriptor := sessiondriver.DriverDescriptor{
-		Mode:        sessiondriver.ModeTerm,
-		Name:        "roami-term",
-		DisplayName: "Roami Terminal Resident TUI",
-		Executors:   ResidentTUIAdapterKinds(),
-		Capabilities: sessiondriver.Capabilities{
-			Interactive:       true,
-			Persistent:        true,
-			ResidentTUI:       true,
-			GatewayRouted:     false,
-			Managed:           true,
-			RequiresTerminal:  true,
-			SupportsModelLoop: false,
-		},
-	}
-	result := ExecutorCatalog{
-		Version:    1,
-		ObservedMS: time.Now().UnixMilli(),
-		Drivers:    []sessiondriver.DriverDescriptor{api.Descriptor(), termDescriptor},
-		Candidates: []ExecutorCandidate{},
-	}
-	for _, item := range api.Executors() {
-		result.Candidates = append(result.Candidates, candidateFromDescriptor(item))
-	}
-	for _, kind := range agent.Kinds() {
-		_, err := agent.ResolveBinary(kind)
-		descriptor := agent.Describe(agent.Get(kind))
-		resident := supportsResidentTUI(kind)
-		result.Candidates = append(result.Candidates, ExecutorCandidate{
-			Interactive: descriptor.Interactive, Persistent: resident && descriptor.Interactive, ResidentTUI: resident,
-			GatewayRouted: descriptor.Models,
-			DisplayName:   descriptor.DisplayName, Kind: kind, DriverMode: string(sessiondriver.ModeTerm),
-			Installed: err == nil, Tracked: descriptor.Managed && resident,
-			Authentication: "unknown", Usage: "unknown",
-		})
-	}
-	if preferred := agent.Default(); preferred != nil {
-		result.DefaultExecutor = preferred.Kind()
-	}
-	return result
+	registry := sessiondriver.NewRegistry()
+	registry.MustRegister(catalogTermDriver{})
+	registry.MustRegister(apidriver.New())
+	return DiscoverExecutorsFromRegistry(registry)
 }
 
 func (c *ExecutorCatalog) ProbeCommands(commands []string) error {

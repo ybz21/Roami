@@ -1,6 +1,8 @@
 // Package api implements the Layer 1 built-in Roami ("native") model API loop
-// session driver. It is strictly decoupled from PTYs, terminal hosts, IPC,
-// term drivers, and CLI agent adapters.
+// session driver. It owns native workspace hold/reconciliation orchestration
+// and runtime UDS readiness probing while remaining strictly decoupled (both
+// directly and transitively) from PTYs, terminal hosts, IPC, term drivers,
+// execution internals, and CLI agent adapters.
 package api
 
 import (
@@ -16,14 +18,17 @@ const (
 
 // Options configures the built-in model API loop driver.
 type Options struct {
-	HomeDir string
-	DataDir string
+	HomeDir   string
+	DataDir   string
+	Workspace WorkspacePort
 }
 
-// Driver implements driver.SessionDriver for Roami's built-in API loop.
+// Driver implements driver.APIDriver for Roami's built-in API loop.
 type Driver struct {
 	options Options
 }
+
+var _ driver.APIDriver = (*Driver)(nil)
 
 // New creates a built-in API session driver.
 func New(opts ...Options) *Driver {

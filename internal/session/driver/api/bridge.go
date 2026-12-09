@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 
 	agentruntime "github.com/ybz21/Roami/internal/agent/runtime"
@@ -18,12 +17,7 @@ type RuntimeBridge struct {
 // ResolveRuntime resolves the agent-runtime socket/database paths and builds
 // an HTTP-over-UDS transport for the built-in model API loop.
 func (d *Driver) ResolveRuntime() (RuntimeBridge, error) {
-	return ResolveRuntime(d.options.HomeDir, d.options.DataDir)
-}
-
-// ResolveRuntime resolves the agent-runtime bridge for explicit home/data dirs.
-func ResolveRuntime(homeDir, dataDir string) (RuntimeBridge, error) {
-	paths, err := agentruntime.Resolve(homeDir, dataDir)
+	paths, err := agentruntime.Resolve(d.options.HomeDir, d.options.DataDir)
 	if err != nil {
 		return RuntimeBridge{}, err
 	}
@@ -33,26 +27,23 @@ func ResolveRuntime(homeDir, dataDir string) (RuntimeBridge, error) {
 	}, nil
 }
 
-// ProbeHealth performs a read-only health check against the built-in
-// agent-runtime Unix socket over HTTP.
-func ProbeHealth(ctx context.Context, socket string) error {
+// ProbeReady checks whether the built-in agent-runtime HTTP service is ready on
+// its Unix domain socket using the local owner status endpoint.
+func ProbeReady(ctx context.Context, socket string) bool {
 	if socket == "" {
-		return fmt.Errorf("AGENT_RUNTIME_SOCKET_REQUIRED")
+		return false
 	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://roami-agent/v1/status", nil)
+	if err != nil {
+		return false
+	}
+	req.Header.Set("X-Roami-Owner", "local")
 	transport := agentruntime.Transport(socket)
 	defer transport.CloseIdleConnections()
-	client := &http.Client{Transport: transport}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://agent-runtime/health", nil)
+	resp, err := (&http.Client{Transport: transport}).Do(req)
 	if err != nil {
-		return err
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return err
+		return false
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("AGENT_RUNTIME_UNHEALTHY: %d", resp.StatusCode)
-	}
-	return nil
+	return resp.StatusCode == http.StatusOK
 }

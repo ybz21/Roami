@@ -4,15 +4,14 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"net/http"
 	"os"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 
-	agentruntime "github.com/ybz21/Roami/internal/agent/runtime"
 	"github.com/ybz21/Roami/internal/modelgateway"
+	apidriver "github.com/ybz21/Roami/internal/session/driver/api"
 )
 
 func agentEnvironment() []string {
@@ -31,16 +30,7 @@ func agentEnvironment() []string {
 func agentReady(socket string) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	req, _ := http.NewRequestWithContext(ctx, "GET", "http://roami-agent/v1/status", nil)
-	req.Header.Set("X-Roami-Owner", "local")
-	transport := agentruntime.Transport(socket)
-	defer transport.CloseIdleConnections()
-	response, err := (&http.Client{Transport: transport}).Do(req)
-	if err != nil {
-		return false
-	}
-	defer response.Body.Close()
-	return response.StatusCode == http.StatusOK
+	return apidriver.ProbeReady(ctx, socket)
 }
 
 // The pipe belongs only to this web process; EOF also shuts down Python after a crash.
@@ -49,10 +39,11 @@ func (build Build) StartSupervisor() (func(), error) {
 	if err != nil {
 		return func() {}, err
 	}
-	paths, err := agentruntime.Resolve("", "")
+	bridge, err := apidriver.New().ResolveRuntime()
 	if err != nil {
 		return func() {}, err
 	}
+	paths := bridge.Paths
 	if agentReady(paths.Socket) {
 		return func() {}, nil // A manually managed runtime retains its own lifecycle.
 	}

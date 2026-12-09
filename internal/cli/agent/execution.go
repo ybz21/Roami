@@ -31,13 +31,17 @@ func agentExecutionService(executable string) (agentexecution.Service, func()) {
 	return agentexecution.Service{Runtime: rt, Executable: executable, Terminal: host}, host.Close
 }
 
-func agentSessionDrivers(service agentexecution.Service) (*sessiondriver.Registry, *termdriver.Driver, *apidriver.Driver) {
+func agentSessionDrivers(service agentexecution.Service) (*sessiondriver.Registry, *termdriver.Driver) {
 	td := termdriver.New(service)
-	ad := apidriver.New(apidriver.Options{HomeDir: service.Runtime.HomeDir, DataDir: service.Runtime.DataDir})
+	ad := apidriver.New(apidriver.Options{
+		HomeDir:   service.Runtime.HomeDir,
+		DataDir:   service.Runtime.DataDir,
+		Workspace: service.NativeWorkspacePort(),
+	})
 	registry := sessiondriver.NewRegistry()
 	registry.MustRegister(td)
 	registry.MustRegister(ad)
-	return registry, td, ad
+	return registry, td
 }
 
 func runAgentExecution(args []string) int {
@@ -80,7 +84,7 @@ func runAgentExecution(args []string) int {
 			}
 			return 2
 		}
-		registry, _, _ := agentSessionDrivers(agentexecution.Service{})
+		registry, _ := agentSessionDrivers(agentexecution.Service{})
 		catalog := agentexecution.DiscoverExecutorsFromRegistry(registry)
 		if *commands != "" {
 			if err := catalog.ProbeCommands(strings.Split(*commands, ",")); err != nil {
@@ -154,7 +158,7 @@ func runAgentExecution(args []string) int {
 	}
 	service, closeHost := agentExecutionService(exe)
 	defer closeHost()
-	_, termDriver, _ := agentSessionDrivers(service)
+	registry, termDriver := agentSessionDrivers(service)
 	var status agentexecution.Status
 	switch sub {
 	case "capability-input":
@@ -256,7 +260,11 @@ func runAgentExecution(args []string) int {
 		if err = json.Unmarshal(content, &proof); err != nil {
 			return fail(err)
 		}
-		result, err := service.ReconcileNative(context.Background(), *key, proof)
+		apiDriver, err := registry.ResolveAPI(apidriver.KindNative)
+		if err != nil {
+			return fail(err)
+		}
+		result, err := apiDriver.Reconcile(context.Background(), *key, proof)
 		if err != nil {
 			return fail(err)
 		}
@@ -273,9 +281,13 @@ func runAgentExecution(args []string) int {
 		if err = decoder.Decode(&spec); err != nil {
 			return fail(err)
 		}
+		apiDriver, err := registry.ResolveAPI(spec.Executor)
+		if err != nil {
+			return fail(fmt.Errorf("INVALID_NATIVE_WORKSPACE_SPEC"))
+		}
 		runCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 		defer stop()
-		if err = service.HoldNative(runCtx, spec, decoder, os.Stdout); err != nil {
+		if err = apiDriver.Hold(runCtx, agentexecution.ToNativeHoldSpec(spec), decoder, os.Stdout); err != nil {
 			return fail(err)
 		}
 		return 0
@@ -290,6 +302,9 @@ func runAgentExecution(args []string) int {
 		var spec agentexecution.Spec
 		if err = json.Unmarshal(content, &spec); err != nil {
 			return fail(err)
+		}
+		if mode, modeErr := registry.ModeForExecutor(spec.Executor); modeErr == nil && mode == sessiondriver.ModeAPI {
+			return fail(fmt.Errorf("INVALID_EXECUTOR"))
 		}
 		status, err = termDriver.Launch(context.Background(), spec)
 		if err != nil {
