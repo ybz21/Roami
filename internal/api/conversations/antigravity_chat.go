@@ -17,7 +17,6 @@ import (
 	agentlifecycle "github.com/ybz21/Roami/internal/agent/lifecycle"
 	agentstartup "github.com/ybz21/Roami/internal/agent/startup"
 	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
-	sessmeta "github.com/ybz21/Roami/internal/session/store"
 	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
 )
 
@@ -65,29 +64,25 @@ func antigravityResolveOptions(observed sessionbackend.SessionState, hasObserved
 	}
 	if provider != "" && agent.ValidAntigravityConversationID(provider) {
 		opts.ManagedID = provider
-		return opts
-	}
-	meta := sessmeta.New(rt.HomeDir)
-	meta.DataDir = rt.DataDir
-	if row, ok := meta.Get(observed.SessionID); ok &&
-		row.Status == "live" &&
-		row.HostInstanceID != "" && row.HostInstanceID == observed.HostInstanceID &&
-		row.AgentKind == "antigravity" &&
-		agent.ValidAntigravityConversationID(row.AgentUUID) {
-		opts.MetadataID = row.AgentUUID
 	}
 	return opts
 }
 
 // ResolvePaneAntigravityConversation resolves the active Antigravity conversation binding
-// for a live pane using the unified relay -> lifecycle/metadata -> CLI -> process-FD chain.
+// for a live pane using process-level proofs only:
+// relay -> unique live process FD -> host-verified lifecycle binding -> explicit CLI resume UUID.
+// Only bindings carrying a valid non-empty canonical conversation UUID are considered active.
 func ResolvePaneAntigravityConversation(
 	lockDir string,
 	panePID int,
 	observed sessionbackend.SessionState,
 	hasObserved bool,
 ) (agentstartup.AntigravityConversation, bool) {
-	return agentstartup.ResolveAntigravityConversation(lockDir, panePID, antigravityResolveOptions(observed, hasObserved))
+	binding, ok := agentstartup.ResolveAntigravityConversation(lockDir, panePID, antigravityResolveOptions(observed, hasObserved))
+	if !ok || !agent.ValidAntigravityConversationID(binding.ID) {
+		return agentstartup.AntigravityConversation{}, false
+	}
+	return binding, true
 }
 
 func (a *Handler) paneAntigravityConversation(ctx context.Context, name string, pane antigravityPane) (agentstartup.AntigravityConversation, bool) {

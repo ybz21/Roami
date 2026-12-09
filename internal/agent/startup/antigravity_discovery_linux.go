@@ -4,22 +4,78 @@ package agentstartup
 
 import (
 	"bytes"
-	"database/sql"
-	"encoding/json"
 	"errors"
 	"io/fs"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"time"
+	"syscall"
 
 	"github.com/ybz21/Roami/internal/agent"
 	"github.com/ybz21/Roami/internal/terminal"
 	"golang.org/x/sys/unix"
-	_ "modernc.org/sqlite"
 )
+
+type antigravityProcessRef struct {
+	pid          int
+	identity     string
+	panePID      int
+	paneIdentity string
+	pidfd        int
+}
+
+func (r *antigravityProcessRef) close() {
+	if r.pidfd >= 0 {
+		_ = unix.Close(r.pidfd)
+		r.pidfd = -1
+	}
+}
+
+type antigravityProcFS struct {
+	processIdentity func(pid int) (string, error)
+	pidfdOpen       func(pid int) (int, error)
+	pidfdAlive      func(fd int) bool
+	ownsProc        func(procDir string) (bool, error)
+	readFile        func(path string) ([]byte, error)
+	readDir         func(path string) ([]os.DirEntry, error)
+	readlink        func(path string) (string, error)
+	openSafeDir     func(home string, parts ...string) (int, error)
+	statSafeFile    func(dirFD int, name string) (unix.Stat_t, error)
+	userHomeDir     func() (string, error)
+	readRelay       func(lockDir string, proc antigravityProcessRef) (AntigravityConversation, bool)
+}
+
+func defaultAntigravityProcFS() antigravityProcFS {
+	inspector := terminal.UnixBackend{}
+	return antigravityProcFS{
+		processIdentity: inspector.ProcessIdentity,
+		pidfdOpen: func(pid int) (int, error) {
+			return unix.PidfdOpen(pid, 0)
+		},
+		pidfdAlive: func(fd int) bool {
+			return unix.PidfdSendSignal(fd, 0, nil, 0) == nil
+		},
+		ownsProc: func(procDir string) (bool, error) {
+			st, err := os.Stat(procDir)
+			if err != nil {
+				return false, err
+			}
+			owner, ok := st.Sys().(*syscall.Stat_t)
+			if !ok {
+				return false, os.ErrInvalid
+			}
+			return owner.Uid == uint32(os.Geteuid()), nil
+		},
+		readFile:     os.ReadFile,
+		readDir:      os.ReadDir,
+		readlink:     os.Readlink,
+		openSafeDir:  openSafeAntigravityDir,
+		statSafeFile: statSafeAntigravityRegularFile,
+		userHomeDir:  agent.AntigravityUserHomeDir,
+		readRelay:    readAntigravityConversationForRef,
+	}
+}
 
 func openSafeAntigravityDir(home string, parts ...string) (int, error) {
 	if !filepath.IsAbs(home) {
@@ -61,9 +117,24 @@ func statSafeAntigravityRegularFile(dirFD int, name string) (unix.Stat_t, error)
 	return st, nil
 }
 
-func readProcessArgv(procDir string) ([]string, bool) {
-	raw, err := os.ReadFile(filepath.Join(procDir, "cmdline"))
-	if err != nil || len(raw) == 0 {
+func parseProcStatStateAndPPID(raw []byte) (byte, int, bool) {
+	end := bytes.LastIndexByte(raw, ')')
+	if end < 0 || end+2 >= len(raw) {
+		return 0, 0, false
+	}
+	fields := bytes.Fields(raw[end+1:])
+	if len(fields) < 2 || len(fields[0]) == 0 {
+		return 0, 0, false
+	}
+	ppid, err := strconv.Atoi(string(fields[1]))
+	if err != nil {
+		return 0, 0, false
+	}
+	return fields[0][0], ppid, true
+}
+
+func parseCmdlineBytes(raw []byte) ([]string, bool) {
+	if len(raw) == 0 {
 		return nil, false
 	}
 	trimmed := bytes.TrimRight(raw, "\x00")
@@ -78,40 +149,231 @@ func readProcessArgv(procDir string) ([]string, bool) {
 	return args, true
 }
 
-// ResolveAntigravityConversation unifies conversation discovery for all live interactive agy panes:
-//  1. --log-file FIFO relay binding (existing highest-trust path)
-//  2. Host-verified lifecycle provider binding or non-contradicted session metadata UUID
-//  3. Explicit CLI --conversation / --resume / -r / --conversation-id UUID
-//  4. Live process FD proof (exclusive FLOCK on presence/<uuid>.lock, then open conversations/<uuid>.db),
-//     falling back to sole-process workspace summary matching only when unambiguous.
+func procDisappeared(pfs antigravityProcFS, procDir string) bool {
+	_, err := pfs.ownsProc(procDir)
+	return errors.Is(err, fs.ErrNotExist)
+}
+
+func procMatchesRef(pfs antigravityProcFS, proc antigravityProcessRef) bool {
+	if proc.pid <= 0 || proc.identity == "" {
+		return false
+	}
+	if proc.pidfd >= 0 && !pfs.pidfdAlive(proc.pidfd) {
+		return false
+	}
+	current, err := pfs.processIdentity(proc.pid)
+	return err == nil && current == proc.identity
+}
+
+func verifyAntigravityLineage(pfs antigravityProcFS, proc antigravityProcessRef) bool {
+	if !procMatchesRef(pfs, proc) {
+		return false
+	}
+	if proc.panePID <= 0 || proc.paneIdentity == "" {
+		return false
+	}
+	paneCurrent, err := pfs.processIdentity(proc.panePID)
+	if err != nil || paneCurrent != proc.paneIdentity {
+		return false
+	}
+	if proc.pid == proc.panePID {
+		return true
+	}
+	cur := proc.pid
+	seen := map[int]bool{cur: true}
+	for depth := 0; depth < 64; depth++ {
+		raw, err := pfs.readFile(filepath.Join("/proc", strconv.Itoa(cur), "stat"))
+		if err != nil {
+			return false
+		}
+		_, ppid, ok := parseProcStatStateAndPPID(raw)
+		if !ok || ppid <= 1 {
+			return false
+		}
+		if ppid == proc.panePID {
+			paneCurrent, err = pfs.processIdentity(proc.panePID)
+			return err == nil && paneCurrent == proc.paneIdentity && procMatchesRef(pfs, proc)
+		}
+		if seen[ppid] {
+			return false
+		}
+		seen[ppid] = true
+		cur = ppid
+	}
+	return false
+}
+
+// findUniqueAntigravityProcess walks panePID's process tree with strict completeness:
+// - captures and locks expected ProcessIdentity (+ pidfd when supported) at match time,
+// - verifies parent lineage back to panePID/paneIdentity before returning,
+// - treats any completeness-affecting /proc read error as unknown (fail-closed).
+func findUniqueAntigravityProcess(pfs antigravityProcFS, panePID int) (antigravityProcessRef, antigravityDiscoveryState) {
+	if panePID <= 0 {
+		return antigravityProcessRef{pidfd: -1}, antigravityDiscoveryUnknown
+	}
+	paneIdentity, err := pfs.processIdentity(panePID)
+	if err != nil || paneIdentity == "" {
+		return antigravityProcessRef{pidfd: -1}, antigravityDiscoveryUnknown
+	}
+	pids := []int{panePID}
+	seen := map[int]bool{panePID: true}
+	found := antigravityProcessRef{pidfd: -1}
+	fail := func(state antigravityDiscoveryState) (antigravityProcessRef, antigravityDiscoveryState) {
+		found.close()
+		return antigravityProcessRef{pidfd: -1}, state
+	}
+
+	for i := 0; i < len(pids); i++ {
+		pid := pids[i]
+		procDir := filepath.Join("/proc", strconv.Itoa(pid))
+		owned, err := pfs.ownsProc(procDir)
+		if err != nil {
+			if pid != panePID && errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			return fail(antigravityDiscoveryUnknown)
+		}
+		if !owned {
+			if pid == panePID {
+				return fail(antigravityDiscoveryUnknown)
+			}
+			continue
+		}
+		pidIdentity, err := pfs.processIdentity(pid)
+		if err != nil || pidIdentity == "" {
+			if pid != panePID && procDisappeared(pfs, procDir) {
+				continue
+			}
+			return fail(antigravityDiscoveryUnknown)
+		}
+		rawStat, err := pfs.readFile(filepath.Join(procDir, "stat"))
+		if err != nil {
+			if pid != panePID && procDisappeared(pfs, procDir) {
+				continue
+			}
+			return fail(antigravityDiscoveryUnknown)
+		}
+		state, _, ok := parseProcStatStateAndPPID(rawStat)
+		if !ok {
+			return fail(antigravityDiscoveryUnknown)
+		}
+		switch state {
+		case 'T', 't', 'Z', 'X':
+			continue
+		}
+		rawArgs, err := pfs.readFile(filepath.Join(procDir, "cmdline"))
+		if err != nil {
+			if pid != panePID && procDisappeared(pfs, procDir) {
+				continue
+			}
+			return fail(antigravityDiscoveryUnknown)
+		}
+		if cmd, _, ok := bytes.Cut(rawArgs, []byte{0}); ok && filepath.Base(string(cmd)) == "agy" {
+			if found.pid != 0 {
+				return fail(antigravityDiscoveryAmbiguous)
+			}
+			pidfd := -1
+			if pfs.pidfdOpen != nil {
+				fd, fdErr := pfs.pidfdOpen(pid)
+				if fdErr == nil {
+					pidfd = fd
+				} else if !errors.Is(fdErr, unix.ENOSYS) && !errors.Is(fdErr, unix.EPERM) {
+					return fail(antigravityDiscoveryUnknown)
+				}
+			}
+			ref := antigravityProcessRef{
+				pid:          pid,
+				identity:     pidIdentity,
+				panePID:      panePID,
+				paneIdentity: paneIdentity,
+				pidfd:        pidfd,
+			}
+			if !procMatchesRef(pfs, ref) {
+				ref.close()
+				return fail(antigravityDiscoveryUnknown)
+			}
+			found = ref
+			continue
+		}
+		taskDir := filepath.Join(procDir, "task")
+		threads, err := pfs.readDir(taskDir)
+		if err != nil {
+			if pid != panePID && procDisappeared(pfs, procDir) {
+				continue
+			}
+			return fail(antigravityDiscoveryUnknown)
+		}
+		for _, thread := range threads {
+			children, err := pfs.readFile(filepath.Join(taskDir, thread.Name(), "children"))
+			if err != nil {
+				if pid != panePID && procDisappeared(pfs, procDir) {
+					break
+				}
+				return fail(antigravityDiscoveryUnknown)
+			}
+			for _, child := range bytes.Fields(children) {
+				childPID, err := strconv.Atoi(string(child))
+				if err != nil || childPID <= 0 || seen[childPID] {
+					continue
+				}
+				if len(pids) == 128 {
+					return fail(antigravityDiscoveryUnknown)
+				}
+				seen[childPID] = true
+				pids = append(pids, childPID)
+			}
+		}
+	}
+	if found.pid == 0 {
+		return antigravityProcessRef{pidfd: -1}, antigravityDiscoveryResolved
+	}
+	if !verifyAntigravityLineage(pfs, found) {
+		return fail(antigravityDiscoveryUnknown)
+	}
+	return found, antigravityDiscoveryResolved
+}
+
+// ResolveAntigravityConversation unifies conversation discovery for live interactive agy panes
+// using process-level proofs only (no write-once metadata or time-based summary guessing):
+//  1. --log-file FIFO relay binding (when launched via _antigravity-start)
+//  2. Verified unique live process FD proof (exclusive FLOCK on presence/<uuid>.lock, then open conversations/<uuid>.db)
+//  3. Host-verified lifecycle provider binding (when no live FD proof exists and CLI args do not conflict)
+//  4. Explicit, unambiguous CLI --conversation / --resume / -r / --conversation-id UUID (when no live FD proof exists)
 func ResolveAntigravityConversation(lockDir string, panePID int, opts AntigravityResolveOptions) (AntigravityConversation, bool) {
-	pid, ok := findUniqueAntigravityPID(panePID)
-	if !ok {
+	return resolveAntigravityConversationWithFS(defaultAntigravityProcFS(), lockDir, panePID, opts)
+}
+
+func resolveAntigravityConversationWithFS(pfs antigravityProcFS, lockDir string, panePID int, opts AntigravityResolveOptions) (AntigravityConversation, bool) {
+	proc, state := findUniqueAntigravityProcess(pfs, panePID)
+	if state != antigravityDiscoveryResolved || proc.pid == 0 {
 		return AntigravityConversation{}, false
 	}
+	defer proc.close()
+
 	// Priority 1: --log-file FIFO relay binding.
-	if lockDir != "" {
-		if binding, ok := readAntigravityConversation(lockDir, pid); ok {
+	if lockDir != "" && pfs.readRelay != nil {
+		if binding, ok := pfs.readRelay(lockDir, proc); ok {
+			if !verifyAntigravityLineage(pfs, proc) {
+				return AntigravityConversation{}, false
+			}
 			return binding, true
 		}
 	}
 	if opts.ManagedFailed {
 		return AntigravityConversation{}, false
 	}
-	inspector := terminal.UnixBackend{}
-	token, err := inspector.ProcessIdentity(pid)
-	if err != nil {
-		return AntigravityConversation{}, false
-	}
-	home, err := agent.AntigravityUserHomeDir()
+	home, err := pfs.userHomeDir()
 	if err != nil || !filepath.IsAbs(home) {
 		return AntigravityConversation{}, false
 	}
-	procDir := filepath.Join("/proc", strconv.Itoa(pid))
-	if !ownsAntigravityProcess(procDir) {
+	if !procMatchesRef(pfs, proc) {
 		return AntigravityConversation{}, false
 	}
-	args, ok := readProcessArgv(procDir)
+	rawArgs, err := pfs.readFile(filepath.Join("/proc", strconv.Itoa(proc.pid), "cmdline"))
+	if err != nil {
+		return AntigravityConversation{}, false
+	}
+	args, ok := parseCmdlineBytes(rawArgs)
 	if !ok {
 		return AntigravityConversation{}, false
 	}
@@ -119,52 +381,47 @@ func ResolveAntigravityConversation(lockDir string, panePID int, opts Antigravit
 	if !parsed.interactive {
 		return AntigravityConversation{}, false
 	}
-	fdID, fdUnsafe := detectAntigravityFDConversation(pid, home)
-	if fdUnsafe {
-		return AntigravityConversation{}, false
-	}
-	current, err := inspector.ProcessIdentity(pid)
-	if err != nil || current != token {
+
+	fdID, fdState := detectAntigravityFDConversation(pfs, proc.pid, home)
+	if fdState != antigravityDiscoveryResolved || !procMatchesRef(pfs, proc) {
 		return AntigravityConversation{}, false
 	}
 
 	convID := ""
 	switch {
+	case fdID != "":
+		// Live verified kernel presence lock / open DB always takes precedence over earlier ManagedID or startup --resume.
+		convID = fdID
 	case opts.ManagedID != "":
-		if !agent.ValidAntigravityConversationID(opts.ManagedID) {
+		if !agent.ValidAntigravityConversationID(opts.ManagedID) ||
+			parsed.resumeInvalid ||
+			(parsed.resumeID != "" && parsed.resumeID != opts.ManagedID) {
 			return AntigravityConversation{}, false
 		}
 		convID = opts.ManagedID
-	case opts.MetadataID != "" && agent.ValidAntigravityConversationID(opts.MetadataID) &&
-		(parsed.resumeID == "" || parsed.resumeID == opts.MetadataID) &&
-		(fdID == "" || fdID == opts.MetadataID):
-		convID = opts.MetadataID
-	case fdID != "":
-		// Live kernel presence lock reflects the currently active conversation even after /new or /resume in TUI.
-		convID = fdID
 	case parsed.resumeID != "" && !parsed.resumeInvalid:
 		convID = parsed.resumeID
-	case !opts.Managed && !parsed.resumeInvalid:
-		convID = detectAntigravityWorkspaceConversation(pid, home)
+	default:
+		// Without a process-level conversation proof, fail closed instead of guessing.
+		return AntigravityConversation{}, false
 	}
 
-	current, err = inspector.ProcessIdentity(pid)
-	if err != nil || current != token {
+	if !verifyAntigravityLineage(pfs, proc) {
 		return AntigravityConversation{}, false
 	}
 	return AntigravityConversation{
-		Process:    token,
+		Process:    proc.identity,
 		Home:       home,
 		ID:         convID,
 		Generation: 1,
 	}, true
 }
 
-func detectAntigravityFDConversation(pid int, home string) (id string, failClosed bool) {
+func detectAntigravityFDConversation(pfs antigravityProcFS, pid int, home string) (string, antigravityDiscoveryState) {
 	fdDir := filepath.Join("/proc", strconv.Itoa(pid), "fd")
-	entries, err := os.ReadDir(fdDir)
+	entries, err := pfs.readDir(fdDir)
 	if err != nil {
-		return "", false
+		return "", antigravityDiscoveryUnknown
 	}
 	presenceDir := filepath.Join(home, ".gemini", "antigravity-cli", "presence")
 	convDir := filepath.Join(home, ".gemini", "antigravity-cli", "conversations")
@@ -175,9 +432,10 @@ func detectAntigravityFDConversation(pid int, home string) (id string, failClose
 	var presenceCandidates []candidate
 	var convCandidates []candidate
 	for _, entry := range entries {
-		target, err := os.Readlink(filepath.Join(fdDir, entry.Name()))
+		target, err := pfs.readlink(filepath.Join(fdDir, entry.Name()))
 		if err != nil {
-			continue
+			// Any unreadable FD prevents proving uniqueness -> unknown (fail-closed).
+			return "", antigravityDiscoveryUnknown
 		}
 		dir := filepath.Dir(target)
 		base := filepath.Base(target)
@@ -193,70 +451,68 @@ func detectAntigravityFDConversation(pid int, home string) (id string, failClose
 		}
 	}
 
-	// Priority 4a: exclusive FLOCK ADVISORY WRITE on presence/<uuid>.lock.
+	// Priority 2a: exclusive FLOCK ADVISORY WRITE on presence/<uuid>.lock.
 	if len(presenceCandidates) > 0 {
-		dirFD, err := openSafeAntigravityDir(home, ".gemini", "antigravity-cli", "presence")
+		dirFD, err := pfs.openSafeDir(home, ".gemini", "antigravity-cli", "presence")
 		if err != nil {
-			return "", errors.Is(err, fs.ErrPermission) || errors.Is(err, unix.ELOOP)
+			return "", antigravityDiscoveryUnknown
 		}
-		defer unix.Close(dirFD)
+		if dirFD >= 0 {
+			defer unix.Close(dirFD)
+		}
 		locked := map[string]struct{}{}
 		for _, cand := range presenceCandidates {
-			st, err := statSafeAntigravityRegularFile(dirFD, cand.id+".lock")
+			st, err := pfs.statSafeFile(dirFD, cand.id+".lock")
 			if err != nil {
-				if errors.Is(err, fs.ErrPermission) || errors.Is(err, unix.ELOOP) {
-					return "", true
-				}
-				continue
+				return "", antigravityDiscoveryUnknown
 			}
-			info, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "fdinfo", cand.fd))
+			info, err := pfs.readFile(filepath.Join("/proc", strconv.Itoa(pid), "fdinfo", cand.fd))
 			if err != nil {
-				continue
+				return "", antigravityDiscoveryUnknown
 			}
 			if fdInfoMatchesPresenceLock(info, pid, uint64(st.Ino)) {
 				locked[cand.id] = struct{}{}
 			}
 		}
 		if len(locked) > 1 {
-			return "", true
+			return "", antigravityDiscoveryAmbiguous
 		}
 		for only := range locked {
-			return only, false
+			return only, antigravityDiscoveryResolved
 		}
 	}
 
-	// Priority 4b: unique open conversations/<uuid>.db FD when no presence lock is held.
+	// Priority 2b: unique open conversations/<uuid>.db FD when no presence lock is held.
 	if len(convCandidates) > 0 {
-		dirFD, err := openSafeAntigravityDir(home, ".gemini", "antigravity-cli", "conversations")
+		dirFD, err := pfs.openSafeDir(home, ".gemini", "antigravity-cli", "conversations")
 		if err != nil {
-			return "", errors.Is(err, fs.ErrPermission) || errors.Is(err, unix.ELOOP)
+			return "", antigravityDiscoveryUnknown
 		}
-		defer unix.Close(dirFD)
+		if dirFD >= 0 {
+			defer unix.Close(dirFD)
+		}
 		opened := map[string]struct{}{}
 		for _, cand := range convCandidates {
-			st, err := statSafeAntigravityRegularFile(dirFD, cand.id+".db")
+			st, err := pfs.statSafeFile(dirFD, cand.id+".db")
 			if err != nil {
-				if errors.Is(err, fs.ErrPermission) || errors.Is(err, unix.ELOOP) {
-					return "", true
-				}
-				continue
+				return "", antigravityDiscoveryUnknown
 			}
-			info, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "fdinfo", cand.fd))
+			info, err := pfs.readFile(filepath.Join("/proc", strconv.Itoa(pid), "fdinfo", cand.fd))
 			if err != nil {
-				continue
+				return "", antigravityDiscoveryUnknown
 			}
 			if fdInfoMatchesInode(info, uint64(st.Ino)) {
 				opened[cand.id] = struct{}{}
 			}
 		}
 		if len(opened) > 1 {
-			return "", true
+			return "", antigravityDiscoveryAmbiguous
 		}
 		for only := range opened {
-			return only, false
+			return only, antigravityDiscoveryResolved
 		}
 	}
-	return "", false
+	return "", antigravityDiscoveryResolved
 }
 
 func fdInfoMatchesInode(raw []byte, inode uint64) bool {
@@ -291,176 +547,4 @@ func fdInfoMatchesPresenceLock(raw []byte, pid int, inode uint64) bool {
 		}
 	}
 	return false
-}
-
-func normalizeDir(dir string) string {
-	if dir == "" || !filepath.IsAbs(dir) || strings.HasSuffix(dir, " (deleted)") {
-		return ""
-	}
-	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
-		return filepath.Clean(resolved)
-	}
-	return filepath.Clean(dir)
-}
-
-func soleLiveAntigravityInDir(pid int, dir string) bool {
-	if dir == "" {
-		return false
-	}
-	entries, err := os.ReadDir("/proc")
-	if err != nil {
-		return false
-	}
-	for _, entry := range entries {
-		other, err := strconv.Atoi(entry.Name())
-		if err != nil || other <= 0 || other == pid {
-			continue
-		}
-		procDir := filepath.Join("/proc", entry.Name())
-		if !ownsAntigravityProcess(procDir) {
-			continue
-		}
-		raw, err := os.ReadFile(filepath.Join(procDir, "stat"))
-		end := bytes.LastIndexByte(raw, ')')
-		if err != nil || end < 0 || end+2 >= len(raw) {
-			continue
-		}
-		switch raw[end+2] {
-		case 'T', 't', 'Z', 'X':
-			continue
-		}
-		args, ok := readProcessArgv(procDir)
-		if !ok || filepath.Base(args[0]) != "agy" || !parseAntigravityArgs(args).interactive {
-			continue
-		}
-		otherCwd, err := os.Readlink(filepath.Join(procDir, "cwd"))
-		if err != nil {
-			// Cannot prove the sibling agy is in a different directory -> fail-closed.
-			return false
-		}
-		if normalizeDir(otherCwd) == dir {
-			return false
-		}
-	}
-	return true
-}
-
-func detectAntigravityWorkspaceConversation(pid int, home string) string {
-	rawCwd, err := os.Readlink(filepath.Join("/proc", strconv.Itoa(pid), "cwd"))
-	if err != nil {
-		return ""
-	}
-	cwd := normalizeDir(rawCwd)
-	if cwd == "" || !soleLiveAntigravityInDir(pid, cwd) {
-		return ""
-	}
-	procInfo, err := os.Stat(filepath.Join("/proc", strconv.Itoa(pid)))
-	if err != nil {
-		return ""
-	}
-	started := procInfo.ModTime()
-	cliDirFD, err := openSafeAntigravityDir(home, ".gemini", "antigravity-cli")
-	if err != nil {
-		return ""
-	}
-	defer unix.Close(cliDirFD)
-	if _, err := statSafeAntigravityRegularFile(cliDirFD, "conversation_summaries.db"); err != nil {
-		return ""
-	}
-	for _, sidecar := range []string{"conversation_summaries.db-wal", "conversation_summaries.db-shm"} {
-		if _, err := statSafeAntigravityRegularFile(cliDirFD, sidecar); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return ""
-		}
-	}
-	dbPath := filepath.Join(home, ".gemini", "antigravity-cli", "conversation_summaries.db")
-	dsn := (&url.URL{Scheme: "file", Path: dbPath, RawQuery: "mode=ro&_pragma=busy_timeout(200)"}).String()
-	db, err := sql.Open("sqlite", dsn)
-	if err != nil {
-		return ""
-	}
-	defer db.Close()
-	rows, err := db.Query(`SELECT conversation_id, workspace_uris, last_modified_time
-		FROM conversation_summaries
-		WHERE parent_conversation_id = '' AND killed = 0`)
-	if err != nil {
-		return ""
-	}
-	defer rows.Close()
-	cutoff := started.Add(-3 * time.Second)
-	found := ""
-	for rows.Next() {
-		var convID, urisRaw string
-		var modifiedRaw any
-		if rows.Scan(&convID, &urisRaw, &modifiedRaw) != nil {
-			continue
-		}
-		if !agent.ValidAntigravityConversationID(convID) || !workspaceURIsMatchDir(urisRaw, cwd) {
-			continue
-		}
-		modified, ok := parseAntigravitySummaryTime(modifiedRaw)
-		if !ok || modified.Before(cutoff) {
-			continue
-		}
-		tf, err := OpenAntigravityTranscript(AntigravityConversation{Home: home, ID: convID})
-		if err != nil {
-			continue
-		}
-		_ = tf.Close()
-		if found != "" && found != convID {
-			return ""
-		}
-		found = convID
-	}
-	if rows.Err() != nil {
-		return ""
-	}
-	return found
-}
-
-func workspaceURIsMatchDir(raw, cwd string) bool {
-	if raw == "" || cwd == "" {
-		return false
-	}
-	var uris []string
-	if json.Unmarshal([]byte(raw), &uris) != nil {
-		return false
-	}
-	for _, item := range uris {
-		u, err := url.Parse(item)
-		if err != nil || u.Scheme != "file" || (u.Host != "" && u.Host != "localhost") {
-			continue
-		}
-		if normalizeDir(u.Path) == cwd {
-			return true
-		}
-	}
-	return false
-}
-
-func parseAntigravitySummaryTime(raw any) (time.Time, bool) {
-	switch v := raw.(type) {
-	case time.Time:
-		return v, !v.IsZero()
-	case []byte:
-		return parseAntigravitySummaryTime(string(v))
-	case string:
-		s := strings.TrimSpace(v)
-		if s == "" {
-			return time.Time{}, false
-		}
-		for _, layout := range []string{
-			time.RFC3339Nano,
-			time.RFC3339,
-			"2006-01-02 15:04:05.999999999Z07:00",
-			"2006-01-02 15:04:05Z07:00",
-			"2006-01-02 15:04:05.999999999 -0700 MST",
-			"2006-01-02 15:04:05.999999999",
-			"2006-01-02 15:04:05",
-		} {
-			if t, err := time.Parse(layout, s); err == nil {
-				return t, true
-			}
-		}
-	}
-	return time.Time{}, false
 }

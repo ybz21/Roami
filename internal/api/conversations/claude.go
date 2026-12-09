@@ -230,7 +230,7 @@ func (a *Handler) SessionAgents(c *gin.Context) {
 		if kinds[name] != "antigravity" && !slices.Contains(alternatives[name], "antigravity") {
 			continue
 		}
-		if binding, ok := a.paneAntigravityConversation(ctx, name, pane); ok {
+		if binding, ok := a.paneAntigravityConversation(ctx, name, pane); ok && agent.ValidAntigravityConversationID(binding.ID) {
 			if IsNativeIdentity(pane.identity) {
 				current := a.currentAntigravityPane(ctx, name)
 				if current.pid != pane.pid || current.identity != pane.identity {

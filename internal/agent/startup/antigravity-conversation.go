@@ -26,14 +26,21 @@ type AntigravityConversation struct {
 	Generation uint64 `json:"generation"`
 }
 
-// AntigravityResolveOptions carries optional host-verified session bindings
+// AntigravityResolveOptions carries optional host-verified lifecycle bindings
 // used when an Antigravity process was not launched through the --log-file relay.
 type AntigravityResolveOptions struct {
 	Managed       bool
 	ManagedFailed bool
 	ManagedID     string
-	MetadataID    string
 }
+
+type antigravityDiscoveryState int
+
+const (
+	antigravityDiscoveryResolved antigravityDiscoveryState = iota
+	antigravityDiscoveryAmbiguous
+	antigravityDiscoveryUnknown
+)
 
 type antigravityParsedArgs struct {
 	interactive   bool

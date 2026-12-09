@@ -179,64 +179,25 @@ func FindAntigravityConversation(lockDir string, panePID int) (AntigravityConver
 	return ResolveAntigravityConversation(lockDir, panePID, AntigravityResolveOptions{})
 }
 
-func findUniqueAntigravityPID(panePID int) (int, bool) {
-	if panePID <= 0 {
-		return 0, false
-	}
-	pids := []int{panePID}
-	seen := map[int]bool{panePID: true}
-	found := 0
-	for i := 0; i < len(pids); i++ {
-		pid := pids[i]
-		procDir := filepath.Join("/proc", strconv.Itoa(pid))
-		if !ownsAntigravityProcess(procDir) {
-			continue
-		}
-		raw, err := os.ReadFile(filepath.Join(procDir, "stat"))
-		end := bytes.LastIndexByte(raw, ')')
-		if err != nil || end+2 >= len(raw) || end < 0 {
-			continue
-		}
-		switch raw[end+2] {
-		case 'T', 't', 'Z', 'X':
-			continue
-		}
-		args, _ := os.ReadFile(filepath.Join(procDir, "cmdline"))
-		if cmd, _, ok := bytes.Cut(args, []byte{0}); ok && filepath.Base(string(cmd)) == "agy" {
-			if found != 0 {
-				return 0, false
-			}
-			found = pid
-			continue
-		}
-		taskDir := filepath.Join(procDir, "task")
-		threads, _ := os.ReadDir(taskDir)
-		for _, thread := range threads {
-			children, _ := os.ReadFile(filepath.Join(taskDir, thread.Name(), "children"))
-			for _, child := range bytes.Fields(children) {
-				childPID, err := strconv.Atoi(string(child))
-				if err != nil || childPID <= 0 || seen[childPID] {
-					continue
-				}
-				if len(pids) == 128 {
-					return 0, false
-				}
-				seen[childPID] = true
-				pids = append(pids, childPID)
-			}
-		}
-	}
-	return found, found > 0
-}
-
 // The provider's arguments and logs are never exposed.
 func readAntigravityConversation(lockDir string, pid int) (AntigravityConversation, bool) {
+	return readAntigravityConversationWithIdentity(lockDir, pid, "")
+}
+
+func readAntigravityConversationForRef(lockDir string, proc antigravityProcessRef) (AntigravityConversation, bool) {
+	if proc.pid <= 0 || proc.identity == "" {
+		return AntigravityConversation{}, false
+	}
+	return readAntigravityConversationWithIdentity(lockDir, proc.pid, proc.identity)
+}
+
+func readAntigravityConversationWithIdentity(lockDir string, pid int, expectedIdentity string) (AntigravityConversation, bool) {
 	if pid <= 0 || lockDir == "" {
 		return AntigravityConversation{}, false
 	}
 	inspector := terminal.UnixBackend{}
 	token, err := inspector.ProcessIdentity(pid)
-	if err != nil {
+	if err != nil || (expectedIdentity != "" && token != expectedIdentity) {
 		return AntigravityConversation{}, false
 	}
 	procDir := filepath.Join("/proc", strconv.Itoa(pid))

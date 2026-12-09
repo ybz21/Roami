@@ -1346,24 +1346,24 @@ export default function TerminalPane(props: {
               onImagePaste={(files) => { setActive(termName); pasteImage(termName, files) }} />}
             {!preparingSession(termName) && <SessionLifecycleDraftNotice name={termName} />}
             {renderedChat === 'claude' && (
-              <div style={{ position: 'absolute', inset: 0, zIndex: 3 }}>
+              <div className="tt-chat-overlay">
                 <ClaudeChat key={JSON.stringify([node, activityMap?.[termName]?.identity])} name={termName} sessionIdentity={activityMap?.[termName]?.identity} file={claudeMap[termName]?.file} onOpenFile={openFileFromChat} onOpenGit={openGitFromChat} active={termName === visibleSession} />
               </div>
             )}
             {renderedChat === 'codex' && (
-              <div style={{ position: 'absolute', inset: 0, zIndex: 3 }}>
+              <div className="tt-chat-overlay">
                 <CodexChat key={JSON.stringify([node, activityMap?.[termName]?.identity])} name={termName} sessionIdentity={activityMap?.[termName]?.identity} file={codexMap[termName]?.file} onOpenFile={openFileFromChat} onOpenGit={openGitFromChat} active={termName === visibleSession} />
               </div>
             )}
             {renderedChat === 'opencode' && (
-              <div style={{ position: 'absolute', inset: 0, zIndex: 3 }}>
+              <div className="tt-chat-overlay">
                 <OpenCodeChat key={JSON.stringify([node, activityMap?.[termName]?.identity])} name={termName} sessionIdentity={activityMap?.[termName]?.identity} file={openCodeMap[termName]?.file} onOpenFile={openFileFromChat} onOpenGit={openGitFromChat} active={termName === visibleSession} />
               </div>
             )}
-            {renderedChat === 'pi' && <div style={{ position: 'absolute', inset: 0, zIndex: 3 }}>
+            {renderedChat === 'pi' && <div className="tt-chat-overlay">
               <PiChat key={JSON.stringify([node, activityMap?.[termName]?.identity])} name={termName} sessionIdentity={activityMap?.[termName]?.identity} onOpenFile={openFileFromChat} onOpenGit={openGitFromChat} active={termName === visibleSession} />
             </div>}
-            {renderedChat === 'antigravity' && <div style={{ position: 'absolute', inset: 0, zIndex: 3 }}>
+            {renderedChat === 'antigravity' && <div className="tt-chat-overlay">
               <AntigravityChat key={JSON.stringify([node, antigravityChat![termName]])} name={termName} identity={antigravityChat![termName]} sessionIdentity={activityMap?.[termName]?.identity} onOpenFile={openFileFromChat} onOpenGit={openGitFromChat} active={termName === visibleSession} />
             </div>}
             {/* 悬浮话筒只留给手机：桌面的在工具条上（重命名旁边） */}

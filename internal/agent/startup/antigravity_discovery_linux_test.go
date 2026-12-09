@@ -5,12 +5,16 @@ package agentstartup
 import (
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"io/fs"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -62,7 +66,7 @@ func runTestAgyHelper() {
 		}
 	}
 	if ready := os.Getenv("ROAMI_TEST_AGY_READY_FILE"); ready != "" {
-		_ = os.WriteFile(ready, []byte("ready"), 0600)
+		_ = os.WriteFile(ready, []byte(strconv.Itoa(os.Getpid())), 0600)
 	}
 	// Block until parent closes stdin or kills the helper.
 	buf := make([]byte, 1)
@@ -254,27 +258,31 @@ func TestResolveAntigravityConversationRelayPriority(t *testing.T) {
 	}
 
 	got, ok := ResolveAntigravityConversation(lockDir, proc.cmd.Process.Pid, AntigravityResolveOptions{
-		ManagedID:  otherID,
-		MetadataID: otherID,
+		ManagedID: otherID,
 	})
 	if !ok || got != want {
 		t.Fatalf("relay priority got (%+v, %t), want (%+v, true)", got, ok, want)
 	}
 }
 
-func TestResolveAntigravityConversationLifecycleMetadataAndResume(t *testing.T) {
+func TestResolveAntigravityConversationManagedVsLiveFDAndResumeConflicts(t *testing.T) {
 	home := setupSafeAntigravityHome(t)
 	bin := makeAgyHelperLink(t)
 	const managedID = "11111111-1111-4111-8111-111111111111"
-	const metaID = "22222222-2222-4222-8222-222222222222"
 	const resumeID = "33333333-3333-4333-8333-333333333333"
 	const liveLockID = "44444444-4444-4444-8444-444444444444"
 
 	bare := startFakeAgy(t, bin, t.TempDir(), nil, nil, nil)
+
+	// Without any relay/FD/managed/resume proof, a bare agy fails closed (no empty-ID binding).
+	if got, ok := ResolveAntigravityConversation("", bare.cmd.Process.Pid, AntigravityResolveOptions{}); ok {
+		t.Fatalf("expected bare agy without conversation proof to fail closed, got %+v", got)
+	}
+
+	// Host-verified ManagedID binds when there is no live FD and no conflicting CLI arg.
 	got, ok := ResolveAntigravityConversation("", bare.cmd.Process.Pid, AntigravityResolveOptions{
-		Managed:    true,
-		ManagedID:  managedID,
-		MetadataID: metaID,
+		Managed:   true,
+		ManagedID: managedID,
 	})
 	if !ok || got.ID != managedID || got.Home != home {
 		t.Fatalf("managed binding got (%+v, %t), want ID %q", got, ok, managedID)
@@ -284,41 +292,39 @@ func TestResolveAntigravityConversationLifecycleMetadataAndResume(t *testing.T) 
 	if _, ok := ResolveAntigravityConversation("", bare.cmd.Process.Pid, AntigravityResolveOptions{
 		Managed:       true,
 		ManagedFailed: true,
-		MetadataID:    metaID,
 	}); ok {
 		t.Fatal("expected managed failure to fail closed")
 	}
 
-	// Non-contradicted sessmeta metadata binding succeeds.
-	got, ok = ResolveAntigravityConversation("", bare.cmd.Process.Pid, AntigravityResolveOptions{
-		MetadataID: metaID,
-	})
-	if !ok || got.ID != metaID {
-		t.Fatalf("metadata binding got (%+v, %t), want ID %q", got, ok, metaID)
-	}
-
-	// Explicit --resume overrides stale write-once metadata.
+	// Explicit --resume binds when no live FD exists and ManagedID is absent.
 	resumed := startFakeAgy(t, bin, t.TempDir(), []string{"--resume", resumeID}, nil, nil)
-	got, ok = ResolveAntigravityConversation("", resumed.cmd.Process.Pid, AntigravityResolveOptions{
-		MetadataID: metaID,
-	})
+	got, ok = ResolveAntigravityConversation("", resumed.cmd.Process.Pid, AntigravityResolveOptions{})
 	if !ok || got.ID != resumeID {
 		t.Fatalf("resume binding got (%+v, %t), want ID %q", got, ok, resumeID)
 	}
 
-	// Active presence FLOCK overrides stale --resume when user switches conversation in TUI.
+	// ManagedID conflicting with explicit --resume (and no live FD to arbitrate) must fail closed.
+	if got, ok := ResolveAntigravityConversation("", resumed.cmd.Process.Pid, AntigravityResolveOptions{
+		Managed:   true,
+		ManagedID: managedID,
+	}); ok {
+		t.Fatalf("expected ManagedID vs --resume conflict to fail closed, got %+v", got)
+	}
+
+	// Active presence FLOCK overrides BOTH stale ManagedID and stale startup --conversation.
 	lockPath := filepath.Join(home, ".gemini", "antigravity-cli", "presence", liveLockID+".lock")
 	switched := startFakeAgy(t, bin, t.TempDir(), []string{"--conversation", resumeID}, []string{lockPath}, nil)
 	got, ok = ResolveAntigravityConversation("", switched.cmd.Process.Pid, AntigravityResolveOptions{
-		MetadataID: metaID,
+		Managed:   true,
+		ManagedID: managedID,
 	})
 	if !ok || got.ID != liveLockID {
-		t.Fatalf("live lock override got (%+v, %t), want ID %q", got, ok, liveLockID)
+		t.Fatalf("live lock must win over stale ManagedID/--conversation: got (%+v, %t), want ID %q", got, ok, liveLockID)
 	}
 
 	// Non-interactive agy invocations must fail closed.
 	printProc := startFakeAgy(t, bin, t.TempDir(), []string{"--print", "hi"}, nil, nil)
-	if _, ok := ResolveAntigravityConversation("", printProc.cmd.Process.Pid, AntigravityResolveOptions{}); ok {
+	if _, ok := ResolveAntigravityConversation("", printProc.cmd.Process.Pid, AntigravityResolveOptions{ManagedID: managedID}); ok {
 		t.Fatal("expected non-interactive --print process to fail closed")
 	}
 }
@@ -382,7 +388,7 @@ func TestResolveAntigravityConversationPresenceLockIsolationAndSafety(t *testing
 		t.Fatal(err)
 	}
 
-	// Symlinked presence directory must not resolve a conversation ID.
+	// Symlinked presence directory must fail closed.
 	movedPresence := filepath.Join(home, ".gemini", "antigravity-cli", "presence-real")
 	if err := os.Rename(presenceDir, movedPresence); err != nil {
 		t.Fatal(err)
@@ -390,9 +396,8 @@ func TestResolveAntigravityConversationPresenceLockIsolationAndSafety(t *testing
 	if err := os.Symlink(movedPresence, presenceDir); err != nil {
 		t.Fatal(err)
 	}
-	gotSymlink, okSymlink := FindAntigravityConversation("", procA.cmd.Process.Pid)
-	if okSymlink && gotSymlink.ID != "" {
-		t.Fatalf("expected symlinked presence directory to never bind ID: got (%+v, %t)", gotSymlink, okSymlink)
+	if gotSymlink, okSymlink := FindAntigravityConversation("", procA.cmd.Process.Pid); okSymlink {
+		t.Fatalf("expected symlinked presence directory to fail closed: got %+v", gotSymlink)
 	}
 	if err := os.Remove(presenceDir); err != nil {
 		t.Fatal(err)
@@ -422,15 +427,13 @@ func TestResolveAntigravityConversationOpenDBFallback(t *testing.T) {
 	}
 }
 
-func TestResolveAntigravityConversationWorkspaceSummaryAndFailClosedMultiProc(t *testing.T) {
+func TestResolveAntigravityConversationDoesNotGuessFromWorkspaceSummary(t *testing.T) {
 	home := setupSafeAntigravityHome(t)
 	bin := makeAgyHelperLink(t)
 	workDir := t.TempDir()
 	const convID = "55555555-5555-4555-8555-555555555555"
-	const secondID = "66666666-6666-4666-8666-666666666666"
 
-	transcript := writeTestTranscript(t, home, convID, `{"step_index":0,"type":"USER_INPUT","status":"DONE","content":"hi"}`+"\n")
-	writeTestTranscript(t, home, secondID, `{"step_index":0,"type":"USER_INPUT","status":"DONE","content":"hi2"}`+"\n")
+	writeTestTranscript(t, home, convID, `{"step_index":0,"type":"USER_INPUT","status":"DONE","content":"hi"}`+"\n")
 
 	dbPath := filepath.Join(home, ".gemini", "antigravity-cli", "conversation_summaries.db")
 	db, err := sql.Open("sqlite", dbPath)
@@ -457,71 +460,350 @@ func TestResolveAntigravityConversationWorkspaceSummaryAndFailClosedMultiProc(t 
 		t.Fatal(err)
 	}
 
-	// Sole agy in workDir resolves uniquely via workspace_uris + start time + safe transcript.
-	proc1 := startFakeAgy(t, bin, workDir, nil, nil, nil)
-	got, ok := FindAntigravityConversation("", proc1.cmd.Process.Pid)
-	if !ok || got.ID != convID {
-		t.Fatalf("sole workspace summary got (%+v, %t), want %q", got, ok, convID)
-	}
-
-	// Unsafe group-writable transcript must not be bound by summary fallback.
-	if err := os.Chmod(transcript, 0664); err != nil {
-		t.Fatal(err)
-	}
-	got, ok = FindAntigravityConversation("", proc1.cmd.Process.Pid)
-	if !ok || got.ID != "" {
-		t.Fatalf("group-writable transcript should not bind ID: got (%+v, %t)", got, ok)
-	}
-	if err := os.Chmod(transcript, 0644); err != nil {
-		t.Fatal(err)
-	}
-
-	// Starting a SECOND concurrent agy in the SAME workDir must fail closed on ID (no cross-binding!).
-	proc2 := startFakeAgy(t, bin, workDir, nil, nil, nil)
-	got1, ok1 := FindAntigravityConversation("", proc1.cmd.Process.Pid)
-	got2, ok2 := FindAntigravityConversation("", proc2.cmd.Process.Pid)
-	if !ok1 || got1.ID != "" || !ok2 || got2.ID != "" {
-		t.Fatalf("concurrent same-dir agy must not bind summary ID: got1=(%+v,%t) got2=(%+v,%t)", got1, ok1, got2, ok2)
-	}
-	_ = proc2.stdin.Close()
-	_ = proc2.cmd.Process.Kill()
-	_ = proc2.cmd.Wait()
-
-	// Two matching summaries for the same dir must also fail closed on ID.
-	if _, err := db.Exec(`INSERT INTO conversation_summaries (conversation_id, workspace_uris, last_modified_time) VALUES (?, ?, ?)`,
-		secondID, uri, now); err != nil {
-		t.Fatal(err)
-	}
-	got, ok = FindAntigravityConversation("", proc1.cmd.Process.Pid)
-	if !ok || got.ID != "" {
-		t.Fatalf("ambiguous summaries must not bind ID: got (%+v, %t)", got, ok)
+	// Even with a single agy in workDir and a matching recent summary row, discovery must NEVER guess from summary DB.
+	proc := startFakeAgy(t, bin, workDir, nil, nil, nil)
+	if got, ok := FindAntigravityConversation("", proc.cmd.Process.Pid); ok {
+		t.Fatalf("expected summary-only bare agy to fail closed without guessing, got %+v", got)
 	}
 }
 
 func TestResolveAntigravityConversationRejectsMultipleAgyInSamePane(t *testing.T) {
 	setupSafeAntigravityHome(t)
 	bin := makeAgyHelperLink(t)
-	// Spawn a shell parent that forks two live agy children in the same pane tree.
-	ready := filepath.Join(t.TempDir(), "ready")
-	script := fmt.Sprintf(`ROAMI_TEST_AGY_HELPER=1 %q & ROAMI_TEST_AGY_HELPER=1 %q & touch %q; wait`, bin, bin, ready)
-	cmd := exec.Command("sh", "-c", script)
-	if err := cmd.Start(); err != nil {
+	readyDir := t.TempDir()
+	ready1 := filepath.Join(readyDir, "ready1")
+	ready2 := filepath.Join(readyDir, "ready2")
+
+	// Keep-alive pipe prevents either child agy from hitting EOF and exiting before the check runs.
+	pr, pw, err := os.Pipe()
+	if err != nil {
 		t.Fatal(err)
 	}
+	script := fmt.Sprintf(
+		`ROAMI_TEST_AGY_HELPER=1 ROAMI_TEST_AGY_READY_FILE=%q %q <&3 &
+ROAMI_TEST_AGY_HELPER=1 ROAMI_TEST_AGY_READY_FILE=%q %q <&3 &
+wait`,
+		ready1, bin, ready2, bin,
+	)
+	cmd := exec.Command("sh", "-c", script)
+	cmd.ExtraFiles = []*os.File{pr}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		_ = pr.Close()
+		_ = pw.Close()
+		t.Fatal(err)
+	}
+	_ = pr.Close()
+	pgid := cmd.Process.Pid
 	t.Cleanup(func() {
-		_ = cmd.Process.Kill()
+		_ = pw.Close()
+		_ = unix.Kill(-pgid, unix.SIGKILL)
 		_ = cmd.Wait()
 	})
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		if _, err := os.Stat(ready); err == nil {
-			break
+
+	waitReadyPID := func(path string) int {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			if raw, err := os.ReadFile(path); err == nil && len(raw) > 0 {
+				pid, convErr := strconv.Atoi(strings.TrimSpace(string(raw)))
+				if convErr == nil && pid > 0 {
+					return pid
+				}
+			}
+			time.Sleep(10 * time.Millisecond)
 		}
-		time.Sleep(10 * time.Millisecond)
+		t.Fatalf("helper did not become ready: %s", path)
+		return 0
 	}
-	// Wait briefly until both children are exec'd as agy.
-	time.Sleep(100 * time.Millisecond)
-	if _, ok := FindAntigravityConversation("", cmd.Process.Pid); ok {
-		t.Fatal("expected pane with two agy processes to fail closed")
+	pid1 := waitReadyPID(ready1)
+	pid2 := waitReadyPID(ready2)
+	if unix.Kill(pid1, 0) != nil || unix.Kill(pid2, 0) != nil {
+		t.Fatalf("expected both agy helpers (%d, %d) alive simultaneously", pid1, pid2)
 	}
+	if got, ok := FindAntigravityConversation("", cmd.Process.Pid); ok {
+		t.Fatalf("expected pane with two live agy processes to fail closed, got %+v", got)
+	}
+}
+
+type fakeDirEntry string
+
+func (e fakeDirEntry) Name() string               { return string(e) }
+func (e fakeDirEntry) IsDir() bool                { return false }
+func (e fakeDirEntry) Type() fs.FileMode          { return 0 }
+func (e fakeDirEntry) Info() (fs.FileInfo, error) { return nil, os.ErrInvalid }
+
+func makeSyntheticProcFS(home, convID string) antigravityProcFS {
+	const panePID = 100
+	const agyPID = 200
+	const lockIno uint64 = 424242
+	lockTarget := filepath.Join(home, ".gemini", "antigravity-cli", "presence", convID+".lock")
+	fdinfo := fmt.Sprintf("pos:\t0\nino:\t%d\nlock:\t1: FLOCK  ADVISORY  WRITE %d 103:02:%d 0 EOF\n", lockIno, agyPID, lockIno)
+
+	return antigravityProcFS{
+		processIdentity: func(pid int) (string, error) {
+			switch pid {
+			case panePID:
+				return "linux:100:1000", nil
+			case agyPID:
+				return "linux:200:2000", nil
+			default:
+				return "", os.ErrNotExist
+			}
+		},
+		pidfdOpen:  func(int) (int, error) { return -1, unix.ENOSYS },
+		pidfdAlive: func(int) bool { return true },
+		ownsProc: func(procDir string) (bool, error) {
+			if procDir == "/proc/100" || procDir == "/proc/200" {
+				return true, nil
+			}
+			return false, os.ErrNotExist
+		},
+		readFile: func(path string) ([]byte, error) {
+			switch path {
+			case "/proc/100/stat":
+				return []byte("100 (bash) S 1 0 0\n"), nil
+			case "/proc/100/cmdline":
+				return []byte("/bin/bash\x00"), nil
+			case "/proc/100/task/100/children":
+				return []byte("200\n"), nil
+			case "/proc/200/stat":
+				return []byte("200 (agy) S 100 0 0\n"), nil
+			case "/proc/200/cmdline":
+				return []byte("/home/ai/.local/bin/agy\x00"), nil
+			case "/proc/200/fdinfo/7":
+				return []byte(fdinfo), nil
+			default:
+				return nil, os.ErrNotExist
+			}
+		},
+		readDir: func(path string) ([]os.DirEntry, error) {
+			switch path {
+			case "/proc/100/task":
+				return []os.DirEntry{fakeDirEntry("100")}, nil
+			case "/proc/200/fd":
+				return []os.DirEntry{fakeDirEntry("7")}, nil
+			default:
+				return nil, os.ErrNotExist
+			}
+		},
+		readlink: func(path string) (string, error) {
+			if path == "/proc/200/fd/7" {
+				return lockTarget, nil
+			}
+			return "", os.ErrNotExist
+		},
+		openSafeDir: func(string, ...string) (int, error) { return -1, nil },
+		statSafeFile: func(_ int, name string) (unix.Stat_t, error) {
+			if name == convID+".lock" {
+				return unix.Stat_t{Ino: lockIno}, nil
+			}
+			return unix.Stat_t{}, os.ErrNotExist
+		},
+		userHomeDir: func() (string, error) { return home, nil },
+	}
+}
+
+func TestResolveAntigravityConversationRejectsPIDReuseAndLineageDrift(t *testing.T) {
+	const home = "/home/test-user"
+	const convID = "88a9e8ea-c52c-4a89-82c2-66ab5c93acdb"
+
+	// Baseline synthetic procfs resolves cleanly.
+	base := makeSyntheticProcFS(home, convID)
+	got, ok := resolveAntigravityConversationWithFS(base, "", 100, AntigravityResolveOptions{})
+	if !ok || got.ID != convID || got.Process != "linux:200:2000" {
+		t.Fatalf("baseline synthetic resolve got (%+v, %t), want ID %q", got, ok, convID)
+	}
+
+	t.Run("PID reused after tree discovery", func(t *testing.T) {
+		pfs := makeSyntheticProcFS(home, convID)
+		agyCalls := 0
+		pfs.processIdentity = func(pid int) (string, error) {
+			if pid == 100 {
+				return "linux:100:1000", nil
+			}
+			if pid == 200 {
+				agyCalls++
+				// Original agy exits and PID 200 is recycled by another session's agy before FD scan finishes.
+				if agyCalls >= 4 {
+					return "linux:200:9999", nil
+				}
+				return "linux:200:2000", nil
+			}
+			return "", os.ErrNotExist
+		}
+		if got, ok := resolveAntigravityConversationWithFS(pfs, "", 100, AntigravityResolveOptions{}); ok {
+			t.Fatalf("expected PID reuse to fail closed, got %+v", got)
+		}
+	})
+
+	t.Run("parent lineage broken after discovery", func(t *testing.T) {
+		pfs := makeSyntheticProcFS(home, convID)
+		statReads := 0
+		origRead := pfs.readFile
+		pfs.readFile = func(path string) ([]byte, error) {
+			if path == "/proc/200/stat" {
+				statReads++
+				if statReads >= 2 {
+					// PID 200 now belongs to a different parent session 999.
+					return []byte("200 (agy) S 999 0 0\n"), nil
+				}
+			}
+			return origRead(path)
+		}
+		if got, ok := resolveAntigravityConversationWithFS(pfs, "", 100, AntigravityResolveOptions{}); ok {
+			t.Fatalf("expected broken parent lineage to fail closed, got %+v", got)
+		}
+	})
+
+	t.Run("pidfd reports process reaped", func(t *testing.T) {
+		pfs := makeSyntheticProcFS(home, convID)
+		aliveChecks := 0
+		pfs.pidfdOpen = func(int) (int, error) { return 999, nil }
+		pfs.pidfdAlive = func(int) bool {
+			aliveChecks++
+			return aliveChecks == 1
+		}
+		// Prevent closing synthetic fd 999 by overriding close behavior via pidfd=-1? No, test with a real pipe fd!
+		pr, pw, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = pw.Close()
+		fdNum := int(pr.Fd())
+		dupFD, err := unix.Dup(fdNum)
+		_ = pr.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		pfs.pidfdOpen = func(int) (int, error) { return dupFD, nil }
+		if got, ok := resolveAntigravityConversationWithFS(pfs, "", 100, AntigravityResolveOptions{}); ok {
+			t.Fatalf("expected dead pidfd to fail closed, got %+v", got)
+		}
+	})
+}
+
+func TestResolveAntigravityConversationProcAndFDFaultInjectionFailClosed(t *testing.T) {
+	const home = "/home/test-user"
+	const convA = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+	const convB = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+	ioErr := errors.New("injected proc I/O error")
+
+	t.Run("sibling cmdline read error fails closed", func(t *testing.T) {
+		pfs := makeSyntheticProcFS(home, convA)
+		origOwns := pfs.ownsProc
+		pfs.ownsProc = func(dir string) (bool, error) {
+			if dir == "/proc/201" {
+				return true, nil
+			}
+			return origOwns(dir)
+		}
+		origID := pfs.processIdentity
+		pfs.processIdentity = func(pid int) (string, error) {
+			if pid == 201 {
+				return "linux:201:2010", nil
+			}
+			return origID(pid)
+		}
+		origRead := pfs.readFile
+		pfs.readFile = func(path string) ([]byte, error) {
+			switch path {
+			case "/proc/100/task/100/children":
+				return []byte("200 201\n"), nil
+			case "/proc/201/stat":
+				return []byte("201 (unknown) S 100 0 0\n"), nil
+			case "/proc/201/cmdline":
+				return nil, ioErr
+			default:
+				return origRead(path)
+			}
+		}
+		if got, ok := resolveAntigravityConversationWithFS(pfs, "", 100, AntigravityResolveOptions{ManagedID: convA}); ok {
+			t.Fatalf("expected sibling cmdline error to fail closed without fallback, got %+v", got)
+		}
+	})
+
+	t.Run("task children read error fails closed", func(t *testing.T) {
+		pfs := makeSyntheticProcFS(home, convA)
+		origRead := pfs.readFile
+		pfs.readFile = func(path string) ([]byte, error) {
+			if path == "/proc/100/task/100/children" {
+				return nil, ioErr
+			}
+			return origRead(path)
+		}
+		if got, ok := resolveAntigravityConversationWithFS(pfs, "", 100, AntigravityResolveOptions{ManagedID: convA}); ok {
+			t.Fatalf("expected task children error to fail closed, got %+v", got)
+		}
+	})
+
+	t.Run("fd ReadDir error fails closed without falling back to ManagedID", func(t *testing.T) {
+		pfs := makeSyntheticProcFS(home, convA)
+		origReadDir := pfs.readDir
+		pfs.readDir = func(path string) ([]os.DirEntry, error) {
+			if path == "/proc/200/fd" {
+				return nil, ioErr
+			}
+			return origReadDir(path)
+		}
+		if got, ok := resolveAntigravityConversationWithFS(pfs, "", 100, AntigravityResolveOptions{Managed: true, ManagedID: convA}); ok {
+			t.Fatalf("expected fd ReadDir error to fail closed without ManagedID fallback, got %+v", got)
+		}
+	})
+
+	t.Run("single unreadable fd readlink prevents false-unique lock", func(t *testing.T) {
+		pfs := makeSyntheticProcFS(home, convA)
+		origReadDir := pfs.readDir
+		pfs.readDir = func(path string) ([]os.DirEntry, error) {
+			if path == "/proc/200/fd" {
+				return []os.DirEntry{fakeDirEntry("7"), fakeDirEntry("8")}, nil
+			}
+			return origReadDir(path)
+		}
+		origLink := pfs.readlink
+		pfs.readlink = func(path string) (string, error) {
+			if path == "/proc/200/fd/8" {
+				return "", os.ErrPermission
+			}
+			return origLink(path)
+		}
+		if got, ok := resolveAntigravityConversationWithFS(pfs, "", 100, AntigravityResolveOptions{ManagedID: convA}); ok {
+			t.Fatalf("expected unreadable sibling fd readlink to fail closed, got %+v", got)
+		}
+	})
+
+	t.Run("second presence lock fdinfo error prevents false-unique lock", func(t *testing.T) {
+		pfs := makeSyntheticProcFS(home, convA)
+		origReadDir := pfs.readDir
+		pfs.readDir = func(path string) ([]os.DirEntry, error) {
+			if path == "/proc/200/fd" {
+				return []os.DirEntry{fakeDirEntry("7"), fakeDirEntry("8")}, nil
+			}
+			return origReadDir(path)
+		}
+		origLink := pfs.readlink
+		pfs.readlink = func(path string) (string, error) {
+			if path == "/proc/200/fd/8" {
+				return filepath.Join(home, ".gemini", "antigravity-cli", "presence", convB+".lock"), nil
+			}
+			return origLink(path)
+		}
+		origStat := pfs.statSafeFile
+		pfs.statSafeFile = func(fd int, name string) (unix.Stat_t, error) {
+			if name == convB+".lock" {
+				return unix.Stat_t{Ino: 535353}, nil
+			}
+			return origStat(fd, name)
+		}
+		origRead := pfs.readFile
+		pfs.readFile = func(path string) ([]byte, error) {
+			if path == "/proc/200/fdinfo/8" {
+				return nil, ioErr
+			}
+			return origRead(path)
+		}
+		if got, ok := resolveAntigravityConversationWithFS(pfs, "", 100, AntigravityResolveOptions{ManagedID: convA}); ok {
+			t.Fatalf("expected second lock fdinfo error to fail closed, got %+v", got)
+		}
+	})
 }

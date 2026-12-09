@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ybz21/Roami/internal/agent"
 	agentstartup "github.com/ybz21/Roami/internal/agent/startup"
 	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
 )
@@ -71,34 +72,28 @@ func (previous ActivityTranscripts) Sample(
 	now time.Time,
 	binding func(string, string) (string, bool),
 	antigravityLockDir string,
-	observe ...func(string) (sessionbackend.SessionState, bool),
+	observe func(string) (sessionbackend.SessionState, bool),
 ) ActivityTranscripts {
 	next := previous.sample(panes, now, binding)
-	var observeSession func(string) (sessionbackend.SessionState, bool)
-	if len(observe) > 0 {
-		observeSession = observe[0]
+	if observe == nil {
+		return next
 	}
 	for i := range panes {
 		pane := &panes[i]
-		if pane.Agent.Kind != "antigravity" || pane.PID <= 0 {
+		if pane.Agent.Kind != "antigravity" || pane.PID <= 0 || !IsNativeIdentity(pane.Identity) {
 			continue
 		}
-		var observed sessionbackend.SessionState
-		hasObserved := false
-		if observeSession != nil {
-			observed, hasObserved = observeSession(pane.Session)
-			if IsNativeIdentity(pane.Identity) && !hasObserved {
-				continue
-			}
-			if hasObserved && (observed.Status != sessionbackend.StatusAlive ||
-				observed.HostInstanceID == "" ||
-				observed.PID != pane.PID ||
-				(IsNativeIdentity(pane.Identity) && NativeIdentity(observed.HostInstanceID, observed.SessionID) != pane.Identity)) {
-				continue
-			}
+		observed, hasObserved := observe(pane.Session)
+		if !hasObserved ||
+			observed.Status != sessionbackend.StatusAlive ||
+			observed.HostInstanceID == "" ||
+			observed.ActivePaneID == "" ||
+			observed.PID != pane.PID ||
+			NativeIdentity(observed.HostInstanceID, observed.SessionID) != pane.Identity {
+			continue
 		}
-		conv, ok := ResolvePaneAntigravityConversation(antigravityLockDir, pane.PID, observed, hasObserved)
-		if !ok || conv.ID == "" {
+		conv, ok := ResolvePaneAntigravityConversation(antigravityLockDir, pane.PID, observed, true)
+		if !ok || !agent.ValidAntigravityConversationID(conv.ID) {
 			continue
 		}
 		if at := antigravityTranscriptActivity(conv, now); at > 0 {
