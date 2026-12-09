@@ -8,7 +8,7 @@ import { CloseIcon, ClockIcon } from '../../icons'
 import { useLifecycleDraft } from './lifecycle-draft'
 import AdaptivePanel from '../shell/AdaptivePanel'
 import { sendSessionPrompt } from './session-actions'
-import { blockingLifecycle, lifecycleAction, lifecycleEnded, lifecycleStartupPrompt, useSessionLifecycle, type LifecycleOperation } from './session-lifecycle'
+import { blockingLifecycle, lifecycleAction, lifecycleEnded, lifecycleRequestError, lifecycleStartupPrompt, useSessionLifecycle, type LifecycleAction, type LifecycleOperation } from './session-lifecycle'
 import './session-lifecycle.css'
 import { useNativeSessionList } from './native-session-list'
 import { nativeSessionName } from './session-record'
@@ -34,13 +34,13 @@ export function LifecycleOperationView({ op, onOpen }: { op: LifecycleOperation;
   const draftId = useId()
   const { draft, setDraft } = useLifecycleDraft(op.resourceId)
   const ready = op.kind === 'create' && op.state === 'succeeded'
-  const act = async (action: 'retry' | 'cancel' | 'dismiss' | 'retain' | 'retain-branch' | 'continue-without-review') => {
+  const act = async (action: LifecycleAction) => {
     setBusy(true)
     try {
       await lifecycleAction(op, action)
       setConfirmDelete(false)
-    } catch {
-      message.error(t('session.lifecycle.actionFailed'))
+    } catch (error) {
+      message.error(action === 'continue-with-local-base' ? lifecycleRequestError(error, t) : t('session.lifecycle.actionFailed'))
     } finally {
       setBusy(false)
     }
@@ -53,13 +53,21 @@ export function LifecycleOperationView({ op, onOpen }: { op: LifecycleOperation;
   const stageKey = 'session.lifecycle.stage.' + op.stage
   const legacyFetchFailure = op.stage === 'workspace' && op.errorCode === 'LIFECYCLE_STEP_FAILED' && op.errorDetail?.startsWith('FETCH_FAILED:')
   const errorKey = 'session.lifecycle.error.' + (legacyFetchFailure ? 'LIFECYCLE_WORKSPACE_FETCH_FAILED' : op.errorCode)
+  const workspaceFailure = op.receipts['workspace-failure']
+  const remote = workspaceFailure?.remote
+  const canContinueLocally = op.kind === 'create' && op.state === 'attention' && op.stage === 'workspace' &&
+    op.errorCode === 'LIFECYCLE_WORKSPACE_FETCH_FAILED' && !op.cancelRequested && op.intent.worktree && !op.intent.existing
+  const localBase = canContinueLocally ? workspaceFailure?.localBase : undefined
+  const workspace = op.receipts.workspace?.result
+  const phase = remote?.phase === 'ls-remote' ? 'session.lifecycle.remote.head' : 'session.lifecycle.remote.fetch'
+  const remoteReason = 'session.lifecycle.remote.' + remote?.kind
   const reviewSession = op.stage === 'review' && !op.cancelRequested ? op.receipts['review-endpoint-intent']?.session : undefined
   const openReview = reviewSession && onOpen && <Button onClick={() => onOpen(reviewSession)}>{t('session.review.openReviewer')}</Button>
   const preparing = op.kind === 'create' && !lifecycleEnded(op) && op.state !== 'attention'
   const failedCreation = op.kind === 'create' && op.state === 'attention'
   const records = <details><summary>{t(failedCreation ? 'session.lifecycle.startupLogs' : 'session.lifecycle.records')}</summary><dl>
     <dt>{t('session.lifecycle.operation')}</dt><dd>{op.operationId}</dd>
-    {Object.entries(op.receipts).filter(([stage]) => !stage.endsWith('-intent')).map(([stage, receipt]) => <div key={stage}><dt>{t('session.lifecycle.stage.' + stage)}</dt><dd>{new Intl.NumberFormat(locale).format(receipt.durationMs)} ms</dd></div>)}
+    {Object.entries(op.receipts).map(([stage, receipt]) => stage.endsWith('-intent') || receipt?.durationMs === undefined ? null : <div key={stage}><dt>{t('session.lifecycle.stage.' + stage)}</dt><dd>{new Intl.NumberFormat(locale).format(receipt.durationMs)} ms</dd></div>)}
     {op.errorDetail && <><dt>{t('session.lifecycle.errorDetail')}</dt><dd className="tt-lifecycle-error-detail">{op.errorDetail}</dd></>}
   </dl></details>
   if (preparing) return <div className="tt-lifecycle-wait">
@@ -91,10 +99,16 @@ export function LifecycleOperationView({ op, onOpen }: { op: LifecycleOperation;
       <span className="tt-lifecycle-path">{op.receipts.workspace?.result?.path || op.intent.path || op.intent.dir}</span>
       <span>{new Intl.DateTimeFormat(locale, { dateStyle: 'short', timeStyle: 'short' }).format(op.acceptedAt)}</span>
     </div>
-    {op.errorCode && <p role="alert">{t(errorKey) === errorKey ? t('session.lifecycle.error.generic') : t(errorKey)}</p>}
+    {op.errorCode && <p role="alert">{remote && t(remoteReason) !== remoteReason
+      ? t('session.lifecycle.remote.diagnosis', { phase: t(phase), reason: t(remoteReason) })
+      : t(errorKey) === errorKey ? t('session.lifecycle.error.generic') : t(errorKey)}</p>}
+    {localBase && <p className="tt-lifecycle-base">{t('session.lifecycle.localBaseAvailable', { ref: localBase.baseRef, oid: localBase.startOid.slice(0, 12) })}</p>}
+    {canContinueLocally && workspaceFailure && !localBase && <p className="tt-lifecycle-base">{t('session.lifecycle.localBaseMissing')}</p>}
+    {workspace?.staleRemote && <p className="tt-lifecycle-base">{t('session.lifecycle.localBaseUsed', { ref: workspace.baseRef, oid: workspace.startOid.slice(0, 12) })}</p>}
     <div className="tt-lifecycle-actions">
       {openReview}
       {op.state === 'attention' && !op.cancelRequested && op.errorCode !== 'LIFECYCLE_RESULT_UNKNOWN' && <Button loading={busy} onClick={() => void act('retry')}>{t('session.lifecycle.retry')}</Button>}
+      {localBase && <Button loading={busy} onClick={() => void act('continue-with-local-base')}>{t('session.lifecycle.continueWithLocalBase')}</Button>}
       {failedCreation && op.stage === 'review' && op.intent.review && !op.cancelRequested &&
         <Button loading={busy} onClick={() => void act('continue-without-review')}>{t('session.review.continueWithout')}</Button>}
       {failedCreation && <Button className="tt-lifecycle-delete" danger disabled={busy} onClick={() => setConfirmDelete(true)}>{t('session.lifecycle.delete')}</Button>}

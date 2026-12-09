@@ -53,8 +53,9 @@ func (s *Store) Acquire(ctx context.Context, key string, shared bool) (func(), e
 }
 
 type Failure struct {
-	Code string
-	Err  error
+	Code    string
+	Err     error
+	Receipt any
 }
 
 func (f *Failure) Error() string {
@@ -171,6 +172,14 @@ func (w *Worker) RunOne(ctx context.Context, id string) error {
 				o.State = "attention"
 				o.ErrorCode = code
 				o.ErrorDetail = e.Error()
+				delete(o.Receipts, step.Name+"-failure")
+				if failure != nil && failure.Receipt != nil {
+					data, err := json.Marshal(failure.Receipt)
+					if err != nil {
+						return err
+					}
+					o.Receipts[step.Name+"-failure"] = data
+				}
 				return nil
 			})
 			return err
@@ -181,6 +190,7 @@ func (w *Worker) RunOne(ctx context.Context, id string) error {
 		}{result, time.Since(started).Milliseconds()})
 		o, err = w.checkpoint(o, func(o *Operation) error {
 			o.Receipts[step.Name] = receipt
+			delete(o.Receipts, step.Name+"-failure")
 			o.ErrorCode = ""
 			o.ErrorDetail = ""
 			return nil

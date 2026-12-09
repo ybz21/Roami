@@ -236,7 +236,7 @@ func (a *Handler) WorktreeSync(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_REQUEST"}})
 		return
 	}
-	ctx, cancel := respond.WorktreeContext(c)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), worktree.DefaultRemoteBudget().SyncRequestTimeout())
 	defer cancel()
 	res, err := a.WT.Sync(ctx, filepath.Clean(b.Dir))
 	if err != nil {
@@ -254,7 +254,7 @@ func (a *Handler) SyncLoop() {
 	defer t.Stop()
 	for range t.C {
 		for _, e := range a.Projects.Entries() {
-			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), worktree.DefaultRemoteBudget().SyncRequestTimeout())
 			_, _ = a.WT.Sync(ctx, e.Dir)
 			cancel()
 		}

@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/ybz21/Roami/internal/agent"
 	agentapi "github.com/ybz21/Roami/internal/api/agent"
@@ -43,13 +42,46 @@ type lifecycleWorkspaceIntent struct {
 	Path string `json:"path"`
 }
 
+const (
+	workspaceFailureReceipt  = "workspace-failure"
+	workspaceLocalBaseIntent = "workspace-local-base-intent"
+	workspaceRefreshIntent   = "workspace-refresh-head-intent"
+	localBaseChanged         = "LIFECYCLE_WORKSPACE_LOCAL_BASE_CHANGED"
+)
+
+type lifecycleWorkspaceFailure struct {
+	Remote    worktree.RemoteFailure `json:"remote"`
+	LocalBase *worktree.LocalBase    `json:"localBase,omitempty"`
+}
+
+func canContinueWithLocalBase(o *life.Operation) bool {
+	return o.Kind == "create" && o.State == "attention" && o.Stage == "workspace" &&
+		o.ErrorCode == life.WorkspaceFetchFailed && o.Intent.Worktree && !o.Intent.Existing && !o.CancelRequested && !o.Has("workspace")
+}
+
+func (a *Handler) lifecycleLocalBase(ctx context.Context, o life.Operation) (worktree.LocalBase, error) {
+	var previous lifecycleWorkspaceFailure
+	if o.Has(workspaceFailureReceipt) {
+		if err := o.Receipt(workspaceFailureReceipt, &previous); err != nil {
+			return worktree.LocalBase{}, err
+		}
+	}
+	base, err := a.WT.FindLocalBase(ctx, o.Intent.Dir, o.Intent.Base, o.Intent.Remote, previous.Remote)
+	if err != nil {
+		return base, errors.New(worktree.LocalBaseUnavailable)
+	}
+	if previous.LocalBase != nil && base != *previous.LocalBase {
+		return base, errors.New(localBaseChanged)
+	}
+	return base, nil
+}
+
 func (a *Handler) lifecycleSteps(o life.Operation) []life.Step {
 	if o.Kind == "close" {
 		return a.lifecycleCloseSteps()
 	}
 	steps := []life.Step{
-		// Remote resolution and two fetch attempts share the stage with checkout.
-		{Name: "workspace", Timeout: 6 * time.Minute, Run: a.lifecyclePrepareWorkspace},
+		{Name: "workspace", Timeout: worktree.DefaultRemoteBudget().WorkspaceTimeout(), Run: a.lifecyclePrepareWorkspace},
 		{Name: "session", Run: a.lifecyclePrepareSession},
 		{Name: "track", Run: a.lifecycleTrack},
 	}
@@ -103,11 +135,27 @@ func (a *Handler) lifecyclePrepareWorkspace(ctx context.Context, o life.Operatio
 		if branch == "" {
 			branch = o.ResourceID
 		}
-		prepared.CreateResp, err = a.WT.Create(ctx, worktree.CreateReq{Dir: o.Intent.Dir, Branch: branch, Base: o.Intent.Base, Remote: o.Intent.Remote, Dirname: o.ResourceID, Existing: o.Intent.Existing, OperationID: o.ID, ExpectedPath: planned.Path})
+		req := worktree.CreateReq{Dir: o.Intent.Dir, Branch: branch, Base: o.Intent.Base, Remote: o.Intent.Remote,
+			Dirname: o.ResourceID, Existing: o.Intent.Existing, OperationID: o.ID, ExpectedPath: planned.Path,
+			RefreshRemoteHead: o.Has(workspaceRefreshIntent)}
+		if o.Has(workspaceLocalBaseIntent) {
+			var base worktree.LocalBase
+			if err := o.Receipt(workspaceLocalBaseIntent, &base); err != nil {
+				return nil, err
+			}
+			prepared.CreateResp, err = a.WT.CreateFromLocalBase(ctx, req, base)
+		} else {
+			prepared.CreateResp, err = a.WT.Create(ctx, req)
+		}
 		if err != nil {
 			var gitErr *worktree.Err
 			if errors.As(err, &gitErr) && gitErr.Code == "FETCH_FAILED" {
-				return nil, &life.Failure{Code: life.WorkspaceFetchFailed, Err: err}
+				remote, _ := gitErr.Extra["remoteFailure"].(worktree.RemoteFailure)
+				failure := lifecycleWorkspaceFailure{Remote: remote}
+				if base, e := a.WT.FindLocalBase(ctx, req.Dir, req.Base, req.Remote, remote); e == nil {
+					failure.LocalBase = &base
+				}
+				return nil, &life.Failure{Code: life.WorkspaceFetchFailed, Err: err, Receipt: failure}
 			}
 			return nil, lifecycleFailure(err)
 		}

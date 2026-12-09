@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/ybz21/Roami/internal/agent"
 	"github.com/ybz21/Roami/internal/api/respond"
+	"github.com/ybz21/Roami/internal/worktree"
 
 	agentstartup "github.com/ybz21/Roami/internal/agent/startup"
 	"github.com/ybz21/Roami/internal/id"
@@ -153,7 +155,26 @@ func (a *Handler) LifecycleAction(c *gin.Context) {
 		return
 	}
 	action := c.Param("action")
-	o, err := a.Lifecycle.Action(c.Param("operation"), b.RequestKey, action, b.Revision, func(o *life.Operation) error {
+	id := c.Param("operation")
+	var localBase json.RawMessage
+	var localBaseErr error
+	if action == "continue-with-local-base" {
+		current, err := a.Lifecycle.Get(id)
+		if err != nil {
+			respond.LifecycleError(c, err)
+			return
+		}
+		if current.Revision == b.Revision && canContinueWithLocalBase(&current) {
+			ctx, cancel := context.WithTimeout(c.Request.Context(), worktree.DefaultRemoteBudget().LocalOverhead)
+			base, err := a.lifecycleLocalBase(ctx, current)
+			cancel()
+			localBaseErr = err
+			if err == nil {
+				localBase, localBaseErr = json.Marshal(base)
+			}
+		}
+	}
+	o, err := a.Lifecycle.Action(id, b.RequestKey, action, b.Revision, func(o *life.Operation) error {
 		if o.Terminal() {
 			return life.ErrConflict
 		}
@@ -163,6 +184,19 @@ func (a *Handler) LifecycleAction(c *gin.Context) {
 				return life.ErrConflict
 			}
 			o.Intent.Review = nil
+			o.State, o.ErrorCode, o.ErrorDetail = "queued", "", ""
+		case "continue-with-local-base":
+			if !canContinueWithLocalBase(o) {
+				return life.ErrConflict
+			}
+			if localBaseErr != nil {
+				return localBaseErr
+			}
+			if len(localBase) == 0 {
+				return life.ErrConflict
+			}
+			o.Receipts[workspaceLocalBaseIntent] = localBase
+			delete(o.Receipts, workspaceFailureReceipt)
 			o.State, o.ErrorCode, o.ErrorDetail = "queued", "", ""
 		case "retry":
 			if o.State != "attention" || o.ErrorCode == "LIFECYCLE_RESULT_UNKNOWN" {
@@ -175,9 +209,13 @@ func (a *Handler) LifecycleAction(c *gin.Context) {
 				delete(o.Receipts, "launch-intent")
 				delete(o.Receipts, agentstartup.AntigravityAuthorizationReceipt)
 			}
-			o.State = "queued"
-			o.ErrorCode = ""
-			o.ErrorDetail = ""
+			if o.Stage == "workspace" && (o.ErrorCode == life.WorkspaceFetchFailed || o.ErrorCode == worktree.LocalBaseUnavailable ||
+				strings.HasPrefix(o.ErrorDetail, "FETCH_FAILED:")) {
+				delete(o.Receipts, workspaceFailureReceipt)
+				delete(o.Receipts, workspaceLocalBaseIntent)
+				o.Receipts[workspaceRefreshIntent] = json.RawMessage(`true`)
+			}
+			o.State, o.ErrorCode, o.ErrorDetail = "queued", "", ""
 		case "cancel":
 			if o.Kind != "create" {
 				return life.ErrConflict

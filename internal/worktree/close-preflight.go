@@ -11,10 +11,10 @@ func (s *Service) ClosePreflight(ctx context.Context, path string) (Worktree, er
 	if _, err := git(ctx, path, "remote", "get-url", "origin"); err != nil {
 		return w, nil
 	}
-	nctx, cancel := context.WithTimeout(ctx, syncTimeout)
-	defer cancel()
+	timeout := DefaultRemoteBudget().SyncTimeout
 	// No branch enumeration or sibling worktree inspection is needed to verify this base.
-	_, _ = git(nctx, path, "fetch", "--no-tags", "origin", "+refs/heads/"+w.Base+":refs/remotes/origin/"+w.Base)
+	_, _ = gitRemote(ctx, path, "origin", w.Base, 1, timeout, "fetch", "--no-tags", "--no-write-fetch-head",
+		"--no-recurse-submodules", "--no-auto-maintenance", "--refmap=", "origin", "+refs/heads/"+w.Base+":refs/remotes/origin/"+w.Base)
 	if repo, err := s.ResolveRepo(ctx, path); err == nil {
 		s.invalidate(repo)
 	}
