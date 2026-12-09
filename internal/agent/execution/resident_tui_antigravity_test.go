@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -782,6 +783,154 @@ func TestAntigravityPersistentRunHelperProcess(t *testing.T) {
 	}
 	if err := s.Run(context.Background(), spec.Key, io.Discard, io.Discard); err != nil {
 		t.Fatalf("Service.Run(%s): %v", mode, err)
+	}
+}
+
+func TestAntigravityConcurrentCancelNeverOverwrittenBySucceeded(t *testing.T) {
+	const convID = "a1b2c3d4-1234-5678-9abc-0123456789ab"
+	s, binding := sessionFixture(t)
+	snapshot, scope, scoped, err := process.PaneSnapshot(binding.PID)
+	if err != nil {
+		t.Skipf("pane process snapshot unavailable in environment: %v", err)
+	}
+	_, providerHome := makePrivateAntigravityHome(t)
+	binding.ProviderID = convID
+	binding.HostProof = sessionHostProof()
+	binding.DirectoryProof = sessionDirectoryProof(binding.Directory)
+	binding.ProviderHome = providerHome
+	binding.ProviderHomeProof = sessionDirectoryProof(providerHome)
+	binding.Scope = scope
+	binding.Processes = scoped
+	binding.ForeignProcesses = map[int]string{}
+	descendants := process.Descendants(snapshot, binding.PID)
+	for pid, token := range scoped {
+		if descendants[pid] == "" {
+			binding.ForeignProcesses[pid] = token
+		}
+	}
+	workspace, err := s.rememberWorkspace(Workspace{Directory: binding.Directory})
+	if err != nil {
+		t.Fatal(err)
+	}
+	statePath, err := s.lifecycleFile(binding)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, mode := range []string{"busy", "unknown"} {
+		t.Run(mode, func(t *testing.T) {
+			for round := range 20 {
+				key := fmt.Sprintf("agy-race-%s-%d", mode, round)
+				dir, err := s.directory(key)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.MkdirAll(dir, 0700); err != nil {
+					t.Fatal(err)
+				}
+				spec := Spec{Key: key, Executor: "antigravity", Persistent: true, Directory: workspace.Directory, Prompt: fmt.Sprintf("race %s %d", mode, round)}
+				prompt := record.SessionPrompt(dir, spec)
+				if err := journal.Write(filepath.Join(dir, "spec.json"), spec); err != nil {
+					t.Fatal(err)
+				}
+				receipt := Receipt{State: "running", Session: binding.ID, Workspace: &workspace, Binding: &binding}
+				if err := s.writeExecutionReceipt(dir, receipt); err != nil {
+					t.Fatal(err)
+				}
+				writeAntigravityExecutionTranscript(t, providerHome, convID, []string{
+					`{"step_index":0,"type":"USER_INPUT","status":"DONE","created_at":"2026-12-09T10:30:00Z","content":"<USER_REQUEST>\n` + escapeJSONContent(prompt) + `\n</USER_REQUEST>"}`,
+					`{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-09T10:30:02Z","content":"Finished answer."}`,
+				})
+				if mode == "unknown" {
+					writerRoot, unlockWriter, err := s.lockWorkspaceWriter(context.Background(), workspace.Directory)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err := recordWorkspaceWriter(writerRoot, key); err != nil {
+						unlockWriter()
+						t.Fatal(err)
+					}
+					unlockWriter()
+				}
+				state := record.Lifecycle{
+					Binding: binding, Executor: "antigravity", Workspace: &workspace, State: mode,
+					LaunchKey: key, TurnID: "step-0", PromptHash: record.Hash(prompt), Tools: map[string]bool{},
+					UpdatedMS: time.Now().UnixMilli(),
+				}
+				if mode == "unknown" {
+					state.UnknownReason = "SESSION_INTERRUPTED"
+				}
+				if err := journal.Write(statePath, state); err != nil {
+					t.Fatal(err)
+				}
+
+				start := make(chan struct{})
+				var wg sync.WaitGroup
+				var cancelStatus Status
+				var cancelErr error
+				var reconcileErr error
+
+				wg.Add(2)
+				go func() {
+					defer wg.Done()
+					<-start
+					if mode == "busy" {
+						_, reconcileErr = s.Status(key)
+					} else {
+						_, reconcileErr = s.ReconcileSession(context.Background(), key)
+					}
+				}()
+				go func() {
+					defer wg.Done()
+					<-start
+					initial := Status{Receipt: receipt}
+					if mode == "busy" {
+						initial.State = "running"
+					} else {
+						initial.State = "unknown"
+					}
+					cancelStatus, cancelErr = s.cancelSession(key, initial)
+				}()
+				close(start)
+				wg.Wait()
+
+				if cancelErr != nil {
+					t.Fatalf("round %d cancelSession err=%v", round, cancelErr)
+				}
+				if reconcileErr != nil && reconcileErr.Error() != "SESSION_RECONCILIATION_EVIDENCE_CHANGED" {
+					t.Fatalf("round %d unexpected reconcile err=%v", round, reconcileErr)
+				}
+				_, cancelStatErr := os.Stat(filepath.Join(dir, "cancel.json"))
+				hasCancel := cancelStatErr == nil
+				var res Result
+				hasResult := journal.Read(filepath.Join(dir, "result.json"), &res) == nil
+
+				if hasCancel && hasResult && res.State == "succeeded" {
+					t.Fatalf("round %d (%s): succeeded result overwrote concurrent cancel.json", round, mode)
+				}
+				if hasResult && res.State == "succeeded" {
+					if hasCancel {
+						t.Fatalf("round %d (%s): cancel.json coexists with succeeded result", round, mode)
+					}
+					if cancelStatus.Result == nil || cancelStatus.Result.State != "succeeded" {
+						t.Fatalf("round %d (%s): cancelSession after settled result returned %+v", round, mode, cancelStatus)
+					}
+				}
+				if hasCancel && !hasResult {
+					// Subsequent settle must observe cancel.json and settle as cancelled.
+					var settled Status
+					var err error
+					if mode == "busy" {
+						settled, err = s.Status(key)
+					} else {
+						settled, err = s.ReconcileSession(context.Background(), key)
+					}
+					if err != nil || settled.Result == nil || settled.Result.State != "cancelled" {
+						t.Fatalf("round %d (%s): follow-up settle after cancel=%+v err=%v", round, mode, settled, err)
+					}
+				}
+			}
+		})
 	}
 }
 

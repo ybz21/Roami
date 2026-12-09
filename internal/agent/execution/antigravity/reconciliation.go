@@ -28,6 +28,13 @@ func checkCancelMarker(dir string) (bool, error) {
 	return true, nil
 }
 
+func boolPtrEqual(a, b *bool) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
 // bindingsMatch verifies all security identity fields between two recorded session bindings.
 func bindingsMatch(a, b record.SessionBinding) bool {
 	if a.Name != b.Name || a.ID != b.ID || a.TmuxID != b.TmuxID || a.NativeProcess != b.NativeProcess ||
@@ -38,6 +45,7 @@ func bindingsMatch(a, b record.SessionBinding) bool {
 		a.DirectoryProof == "" || a.DirectoryProof != b.DirectoryProof ||
 		a.ProviderHome == "" || a.ProviderHome != b.ProviderHome ||
 		a.ProviderHomeProof == "" || a.ProviderHomeProof != b.ProviderHomeProof ||
+		!boolPtrEqual(a.ProviderHomeExplicit, b.ProviderHomeExplicit) ||
 		a.Scope == "" || a.Scope != b.Scope ||
 		a.ResourceID() != b.ResourceID() {
 		return false
@@ -74,16 +82,19 @@ func (s Session) ReconcileCompletion(key string, status record.Status, state *re
 	if result == nil || !process.Stopped(state.Binding) {
 		return status, false, nil
 	}
-	// Re-check cancel marker under the held lifecycle lock immediately before publishing terminal state.
-	cancelledNow, err := checkCancelMarker(dir)
+	// Serialize final cancel check and terminal publication against cancelSession via leaf cancel.lock.
+	cancelUnlock, err := journal.Lock(filepath.Join(dir, "cancel.lock"))
 	if err != nil {
 		return status, false, err
 	}
+	cancelledNow, err := checkCancelMarker(dir)
+	if err != nil {
+		cancelUnlock()
+		return status, false, err
+	}
 	if cancelledNow != cancelled {
-		result, evidence = TranscriptOutcome(state.Binding, state.TurnID, state.PromptHash, cancelledNow)
-		if result == nil || !process.Stopped(state.Binding) {
-			return status, false, nil
-		}
+		cancelUnlock()
+		return status, false, nil
 	}
 	stopped := true
 	result.InputStopped, result.OutcomeKnown, result.StopEvidence = &stopped, &stopped, evidence
@@ -97,16 +108,21 @@ func (s Session) ReconcileCompletion(key string, status record.Status, state *re
 	var prior record.CompletionSource
 	if err := journal.Read(proofPath, &prior); errors.Is(err, os.ErrNotExist) {
 		if err := journal.Write(proofPath, proof); err != nil {
+			cancelUnlock()
 			return status, false, err
 		}
 	} else if err != nil {
+		cancelUnlock()
 		return status, false, err
 	} else if prior != proof {
+		cancelUnlock()
 		return status, false, fmt.Errorf("SESSION_COMPLETION_EVIDENCE_CHANGED")
 	}
 	if err := journal.Write(filepath.Join(dir, "result.json"), result); err != nil {
+		cancelUnlock()
 		return status, false, err
 	}
+	cancelUnlock()
 	state.State, state.LaunchKey, state.Tools = "idle", "", map[string]bool{}
 	state.CompletedKey, state.EndedIdle = key, false
 	state.UpdatedMS = time.Now().UnixMilli()
@@ -162,25 +178,34 @@ func (s Session) Reconcile(ctx context.Context, key, dir, statePath string, spec
 	if journal.Read(filepath.Join(root, "writer.json"), &writer) != nil || !hasResult && writer.Key != key {
 		return empty, fmt.Errorf("SESSION_RECONCILIATION_WORKSPACE_CHANGED")
 	}
-	cancelledNow, err := checkCancelMarker(dir)
-	if err != nil {
-		return empty, err
-	}
-	if cancelledNow != cancelled {
-		return empty, fmt.Errorf("SESSION_RECONCILIATION_EVIDENCE_CHANGED")
-	}
-	checked, latest := observe(cancelledNow)
+	// Finish all transcript and stop verification before acquiring leaf cancel.lock.
+	checked, latest := observe(cancelled)
 	if checked == nil || latest != evidence || !process.Stopped(state.Binding) {
 		return empty, fmt.Errorf("SESSION_RECONCILIATION_EVIDENCE_CHANGED")
 	}
 	if err = ctx.Err(); err != nil {
 		return empty, err
 	}
+	cancelUnlock, err := journal.Lock(filepath.Join(dir, "cancel.lock"))
+	if err != nil {
+		return empty, err
+	}
+	cancelledNow, err := checkCancelMarker(dir)
+	if err != nil {
+		cancelUnlock()
+		return empty, err
+	}
+	if cancelledNow != cancelled {
+		cancelUnlock()
+		return empty, fmt.Errorf("SESSION_RECONCILIATION_EVIDENCE_CHANGED")
+	}
 	stopped := true
 	result.InputStopped, result.OutcomeKnown, result.StopEvidence = &stopped, &stopped, evidence
 	if err = journal.Write(filepath.Join(dir, "result.json"), result); err != nil {
+		cancelUnlock()
 		return empty, err
 	}
+	cancelUnlock()
 	state.State, state.UnknownReason, state.LaunchKey = "idle", "", ""
 	state.CompletedKey, state.Tools, state.EndedIdle = key, map[string]bool{}, false
 	state.UpdatedMS = time.Now().UnixMilli()

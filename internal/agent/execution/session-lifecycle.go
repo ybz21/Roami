@@ -285,10 +285,16 @@ func (s Service) applySessionEvent(executor string, binding SessionBinding, even
 			} else {
 				stopped := true
 				result := Result{State: "succeeded", Summary: execoutput.Truncate(event.LastAssistant, 32000), FinishedMS: time.Now().UnixMilli(), InputStopped: &stopped, OutcomeKnown: &stopped}
+				cancelUnlock, lockErr := journal.Lock(filepath.Join(dir, "cancel.lock"))
+				if lockErr != nil {
+					return lockErr
+				}
 				if _, cancelErr := os.Stat(filepath.Join(dir, "cancel.json")); cancelErr == nil {
 					result.State, result.Summary = "cancelled", "Session task stopped after cancellation request"
 				}
-				if err = journal.Write(filepath.Join(dir, "result.json"), result); err != nil {
+				err = journal.Write(filepath.Join(dir, "result.json"), result)
+				cancelUnlock()
+				if err != nil {
 					return err
 				}
 				state.CompletedKey = state.LaunchKey

@@ -314,8 +314,7 @@ func (h stubReconcileHost) LockWorkspaceWriter(context.Context, string) (string,
 }
 
 func TestReconcileCancelErrorsBindingMismatchAndConcurrentCancel(t *testing.T) {
-	snapshot, scope, scoped, err := process.PaneSnapshot(os.Getpid())
-	if err != nil {
+	if _, _, _, err := process.PaneSnapshot(os.Getpid()); err != nil {
 		t.Skip("pane process snapshot unavailable in current environment")
 	}
 	const convID = "a1b2c3d4-1234-5678-9abc-0123456789ab"
@@ -324,19 +323,28 @@ func TestReconcileCancelErrorsBindingMismatchAndConcurrentCancel(t *testing.T) {
 	execDir := t.TempDir()
 	statePath := filepath.Join(t.TempDir(), "state.json")
 
-	binding := record.SessionBinding{
-		Name: "s1", ID: "s1", TmuxID: "$1", Created: "1792200000", Server: "srv", Pane: "%1",
-		PID: os.Getpid(), Directory: workdir, ProviderID: convID,
-		HostProof: agentlifecycle.HostProof(), DirectoryProof: agentlifecycle.DirectoryProof(workdir),
-		ProviderHome: providerHome, ProviderHomeProof: agentlifecycle.DirectoryProof(providerHome),
-		Scope: scope, Processes: scoped, ForeignProcesses: map[int]string{},
-	}
-	descendants := process.Descendants(snapshot, binding.PID)
-	for pid, token := range scoped {
-		if descendants[pid] == "" {
-			binding.ForeignProcesses[pid] = token
+	freshBinding := func(t *testing.T) record.SessionBinding {
+		t.Helper()
+		snapshot, scope, scoped, err := process.PaneSnapshot(os.Getpid())
+		if err != nil {
+			t.Fatal(err)
 		}
+		b := record.SessionBinding{
+			Name: "s1", ID: "s1", TmuxID: "$1", Created: "1792200000", Server: "srv", Pane: "%1",
+			PID: os.Getpid(), Directory: workdir, ProviderID: convID,
+			HostProof: agentlifecycle.HostProof(), DirectoryProof: agentlifecycle.DirectoryProof(workdir),
+			ProviderHome: providerHome, ProviderHomeProof: agentlifecycle.DirectoryProof(providerHome),
+			Scope: scope, Processes: scoped, ForeignProcesses: map[int]string{},
+		}
+		descendants := process.Descendants(snapshot, b.PID)
+		for pid, token := range scoped {
+			if descendants[pid] == "" {
+				b.ForeignProcesses[pid] = token
+			}
+		}
+		return b
 	}
+	binding := freshBinding(t)
 
 	spec := record.Spec{Key: "k1", Executor: "antigravity", Persistent: true, Directory: workdir, Prompt: "do work"}
 	prompt := record.SessionPrompt(execDir, spec)
@@ -356,31 +364,73 @@ func TestReconcileCancelErrorsBindingMismatchAndConcurrentCancel(t *testing.T) {
 		}
 	}
 
-	t.Run("ReconcileCompletion rejects any mismatched security binding field", func(t *testing.T) {
+	t.Run("bindingsMatch rejects any mismatched security binding field on busy and unknown paths", func(t *testing.T) {
 		_, otherHome := makePrivateProviderHome(t)
-		cases := map[string]func(*record.SessionBinding){
-			"ProviderHome":      func(b *record.SessionBinding) { b.ProviderHome = otherHome },
-			"ProviderHomeProof": func(b *record.SessionBinding) { b.ProviderHomeProof = agentlifecycle.DirectoryProof(otherHome) },
-			"HostProof":         func(b *record.SessionBinding) { b.HostProof = "other-host" },
-			"DirectoryProof":    func(b *record.SessionBinding) { b.DirectoryProof = "other-dir-proof" },
-			"Scope":             func(b *record.SessionBinding) { b.Scope = "/other/scope" },
-			"Processes": func(b *record.SessionBinding) {
+		boolPtr := func(v bool) *bool { return &v }
+		cases := []struct {
+			name   string
+			base   func(*record.SessionBinding)
+			mutate func(*record.SessionBinding)
+		}{
+			{name: "ProviderHome", mutate: func(b *record.SessionBinding) { b.ProviderHome = otherHome }},
+			{name: "ProviderHomeProof", mutate: func(b *record.SessionBinding) { b.ProviderHomeProof = agentlifecycle.DirectoryProof(otherHome) }},
+			{name: "ProviderHomeExplicit nil vs false", mutate: func(b *record.SessionBinding) { b.ProviderHomeExplicit = boolPtr(false) }},
+			{name: "ProviderHomeExplicit nil vs true", mutate: func(b *record.SessionBinding) { b.ProviderHomeExplicit = boolPtr(true) }},
+			{name: "ProviderHomeExplicit false vs nil", base: func(b *record.SessionBinding) { b.ProviderHomeExplicit = boolPtr(false) }, mutate: func(b *record.SessionBinding) { b.ProviderHomeExplicit = nil }},
+			{name: "ProviderHomeExplicit true vs nil", base: func(b *record.SessionBinding) { b.ProviderHomeExplicit = boolPtr(true) }, mutate: func(b *record.SessionBinding) { b.ProviderHomeExplicit = nil }},
+			{name: "ProviderHomeExplicit false vs true", base: func(b *record.SessionBinding) { b.ProviderHomeExplicit = boolPtr(false) }, mutate: func(b *record.SessionBinding) { b.ProviderHomeExplicit = boolPtr(true) }},
+			{name: "ProviderHomeExplicit true vs false", base: func(b *record.SessionBinding) { b.ProviderHomeExplicit = boolPtr(true) }, mutate: func(b *record.SessionBinding) { b.ProviderHomeExplicit = boolPtr(false) }},
+			{name: "HostProof", mutate: func(b *record.SessionBinding) { b.HostProof = "other-host" }},
+			{name: "DirectoryProof", mutate: func(b *record.SessionBinding) { b.DirectoryProof = "other-dir-proof" }},
+			{name: "Scope", mutate: func(b *record.SessionBinding) { b.Scope = "/other/scope" }},
+			{name: "Processes", mutate: func(b *record.SessionBinding) {
 				cp := map[int]string{}
 				for k, v := range b.Processes {
 					cp[k] = v
 				}
 				cp[b.PID] = "tampered-token"
 				b.Processes = cp
-			},
+			}},
 		}
-		sess := Session{Host: stubReconcileHost{dir: execDir}}
-		for name, mutate := range cases {
-			mismatched := binding
-			mutate(&mismatched)
-			st := baseState("busy")
-			_, settled, err := sess.ReconcileCompletion("k1", record.Status{Receipt: record.Receipt{Binding: &mismatched}}, &st, statePath)
-			if err != nil || settled {
-				t.Fatalf("mismatched %s should fail closed without settling: settled=%v err=%v", name, settled, err)
+		writerRoot := t.TempDir()
+		if err := journal.Write(filepath.Join(writerRoot, "writer.json"), map[string]string{"key": "k1"}); err != nil {
+			t.Fatal(err)
+		}
+		sess := Session{Host: stubReconcileHost{dir: execDir, writerRoot: writerRoot}}
+		ws := record.Workspace{Directory: workdir}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				expected := binding
+				if tc.base != nil {
+					tc.base(&expected)
+				}
+				mismatched := expected
+				tc.mutate(&mismatched)
+
+				busyState := baseState("busy")
+				busyState.Binding = expected
+				_, settled, err := sess.ReconcileCompletion("k1", record.Status{Receipt: record.Receipt{Binding: &mismatched}}, &busyState, statePath)
+				if err != nil || settled {
+					t.Fatalf("busy mismatched %s should fail closed without settling: settled=%v err=%v", tc.name, settled, err)
+				}
+
+				unknownState := baseState("unknown")
+				unknownState.Binding = expected
+				receipt := record.Receipt{Binding: &mismatched, Workspace: &ws}
+				if _, err := sess.Reconcile(context.Background(), "k1", execDir, statePath, spec, receipt, expected, &unknownState, record.Result{}, false); err == nil || err.Error() != "SESSION_RECONCILIATION_SCOPE_REQUIRED" {
+					t.Fatalf("unknown mismatched %s err=%v, want SESSION_RECONCILIATION_SCOPE_REQUIRED", tc.name, err)
+				}
+			})
+		}
+		// Distinct *bool pointers with matching values must match.
+		for _, val := range []*bool{nil, boolPtr(false), boolPtr(true)} {
+			a, b := binding, binding
+			if val != nil {
+				a.ProviderHomeExplicit = boolPtr(*val)
+				b.ProviderHomeExplicit = boolPtr(*val)
+			}
+			if !bindingsMatch(a, b) {
+				t.Fatalf("bindingsMatch rejected equal ProviderHomeExplicit=%v", val)
 			}
 		}
 	})
@@ -417,7 +467,71 @@ func TestReconcileCancelErrorsBindingMismatchAndConcurrentCancel(t *testing.T) {
 		}
 	})
 
-	t.Run("concurrent cancel during Reconcile aborts instead of writing succeeded", func(t *testing.T) {
+	t.Run("concurrent cancel during ReconcileCompletion aborts via cancel.lock instead of writing succeeded", func(t *testing.T) {
+		raceBinding := freshBinding(t)
+		raceDir := t.TempDir()
+		if err := journal.Write(filepath.Join(raceDir, "spec.json"), spec); err != nil {
+			t.Fatal(err)
+		}
+		racePrompt := record.SessionPrompt(raceDir, spec)
+		writeAntigravityTranscript(t, providerHome, convID, []string{
+			`{"step_index":0,"type":"USER_INPUT","status":"DONE","created_at":"2026-12-09T10:30:00Z","content":"<USER_REQUEST>\n` + escapeJSONForTest(racePrompt) + `\n</USER_REQUEST>"}`,
+			`{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-09T10:30:02Z","content":"done"}`,
+		})
+		// Hold cancel.lock while ReconcileCompletion completes initial cancel check + transcript scan.
+		cancelUnlock, err := journal.Lock(filepath.Join(raceDir, "cancel.lock"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		sess := Session{Host: stubReconcileHost{dir: raceDir}}
+		st := baseState("busy")
+		st.Binding = raceBinding
+		st.PromptHash = record.Hash(racePrompt)
+		done := make(chan struct {
+			settled bool
+			err     error
+		}, 1)
+		go func() {
+			_, settled, err := sess.ReconcileCompletion("k1", record.Status{Receipt: record.Receipt{Binding: &raceBinding}}, &st, statePath)
+			done <- struct {
+				settled bool
+				err     error
+			}{settled: settled, err: err}
+		}()
+		// Allow ReconcileCompletion to pass initial checkCancelMarker(false) + TranscriptOutcome and block on cancel.lock.
+		time.Sleep(40 * time.Millisecond)
+		select {
+		case res := <-done:
+			cancelUnlock()
+			t.Fatalf("ReconcileCompletion bypassed cancel.lock: %+v", res)
+		default:
+		}
+		if err := journal.Write(filepath.Join(raceDir, "cancel.json"), map[string]bool{"cancel": true}); err != nil {
+			cancelUnlock()
+			t.Fatal(err)
+		}
+		cancelUnlock()
+		res := <-done
+		if res.err != nil || res.settled {
+			t.Fatalf("ReconcileCompletion must abort when cancel.json arrives before cancel.lock: settled=%v err=%v", res.settled, res.err)
+		}
+		if _, statErr := os.Stat(filepath.Join(raceDir, "result.json")); !os.IsNotExist(statErr) {
+			t.Fatal("ReconcileCompletion wrote result.json despite concurrent cancel")
+		}
+		if _, statErr := os.Stat(filepath.Join(raceDir, "completion-source.json")); !os.IsNotExist(statErr) {
+			t.Fatal("ReconcileCompletion wrote completion-source.json despite concurrent cancel")
+		}
+		// Subsequent ReconcileCompletion observes cancel.json from the start and settles as cancelled.
+		fresh := freshBinding(t)
+		st.Binding = fresh
+		got, settled, err := sess.ReconcileCompletion("k1", record.Status{Receipt: record.Receipt{Binding: &fresh}}, &st, statePath)
+		if err != nil || !settled || got.Result == nil || got.Result.State != "cancelled" {
+			t.Fatalf("second ReconcileCompletion after cancel: status=%+v settled=%v err=%v", got, settled, err)
+		}
+	})
+
+	t.Run("concurrent cancel during Reconcile aborts via cancel.lock instead of writing succeeded", func(t *testing.T) {
+		raceBinding := freshBinding(t)
 		raceDir := t.TempDir()
 		writerRoot := t.TempDir()
 		if err := journal.Write(filepath.Join(raceDir, "spec.json"), spec); err != nil {
@@ -431,29 +545,55 @@ func TestReconcileCancelErrorsBindingMismatchAndConcurrentCancel(t *testing.T) {
 			`{"step_index":0,"type":"USER_INPUT","status":"DONE","created_at":"2026-12-09T10:30:00Z","content":"<USER_REQUEST>\n` + escapeJSONForTest(racePrompt) + `\n</USER_REQUEST>"}`,
 			`{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-09T10:30:02Z","content":"done"}`,
 		})
+		// Hold cancel.lock before Reconcile enters its final cancel check + publication section.
+		cancelUnlock, err := journal.Lock(filepath.Join(raceDir, "cancel.lock"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		enteredWriterLock := make(chan struct{})
 		var once sync.Once
 		sess := Session{Host: stubReconcileHost{
 			dir:        raceDir,
 			writerRoot: writerRoot,
 			onLock: func() {
-				// Simulate concurrent Cancel() landing right before result.json write.
-				once.Do(func() {
-					_ = journal.Write(filepath.Join(raceDir, "cancel.json"), map[string]bool{"cancel": true})
-				})
+				once.Do(func() { close(enteredWriterLock) })
 			},
 		}}
 		st := baseState("unknown")
+		st.Binding = raceBinding
 		st.PromptHash = record.Hash(racePrompt)
 		ws := record.Workspace{Directory: workdir}
-		receipt := record.Receipt{Binding: &binding, Workspace: &ws}
-		if _, err := sess.Reconcile(context.Background(), "k1", raceDir, statePath, spec, receipt, binding, &st, record.Result{}, false); err == nil || err.Error() != "SESSION_RECONCILIATION_EVIDENCE_CHANGED" {
+		receipt := record.Receipt{Binding: &raceBinding, Workspace: &ws}
+		done := make(chan error, 1)
+		go func() {
+			_, err := sess.Reconcile(context.Background(), "k1", raceDir, statePath, spec, receipt, raceBinding, &st, record.Result{}, false)
+			done <- err
+		}()
+		<-enteredWriterLock
+		// Let Reconcile finish the second transcript observation and block on cancel.lock.
+		time.Sleep(40 * time.Millisecond)
+		select {
+		case err := <-done:
+			cancelUnlock()
+			t.Fatalf("Reconcile bypassed cancel.lock: %v", err)
+		default:
+		}
+		if err := journal.Write(filepath.Join(raceDir, "cancel.json"), map[string]bool{"cancel": true}); err != nil {
+			cancelUnlock()
+			t.Fatal(err)
+		}
+		cancelUnlock()
+		if err := <-done; err == nil || err.Error() != "SESSION_RECONCILIATION_EVIDENCE_CHANGED" {
 			t.Fatalf("concurrent cancel during Reconcile err=%v, want SESSION_RECONCILIATION_EVIDENCE_CHANGED", err)
 		}
 		if _, statErr := os.Stat(filepath.Join(raceDir, "result.json")); !os.IsNotExist(statErr) {
 			t.Fatal("Reconcile wrote result.json despite concurrent cancel")
 		}
 		// Subsequent reconcile observes cancel.json and settles cleanly as cancelled.
-		got, err := sess.Reconcile(context.Background(), "k1", raceDir, statePath, spec, receipt, binding, &st, record.Result{}, false)
+		fresh := freshBinding(t)
+		st.Binding = fresh
+		receipt.Binding = &fresh
+		got, err := sess.Reconcile(context.Background(), "k1", raceDir, statePath, spec, receipt, fresh, &st, record.Result{}, false)
 		if err != nil || got.Result == nil || got.Result.State != "cancelled" {
 			t.Fatalf("second Reconcile after cancel=%+v err=%v", got, err)
 		}

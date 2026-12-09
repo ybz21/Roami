@@ -14,9 +14,25 @@ import (
 
 func (s Service) cancelSession(key string, status Status) (Status, error) {
 	dir, _ := s.directory(key)
-	if err := journal.Write(filepath.Join(dir, "cancel.json"), map[string]bool{"cancel": true}); err != nil {
+	// Serialize cancel.json publication against terminal result publication via leaf cancel.lock.
+	cancelUnlock, err := journal.Lock(filepath.Join(dir, "cancel.lock"))
+	if err != nil {
 		return status, err
 	}
+	var existing Result
+	if readErr := journal.Read(filepath.Join(dir, "result.json"), &existing); readErr == nil {
+		cancelUnlock()
+		status.State, status.Result = existing.State, &existing
+		return status, nil
+	} else if !errors.Is(readErr, os.ErrNotExist) {
+		cancelUnlock()
+		return status, readErr
+	}
+	if err := journal.Write(filepath.Join(dir, "cancel.json"), map[string]bool{"cancel": true}); err != nil {
+		cancelUnlock()
+		return status, err
+	}
+	cancelUnlock()
 	if status.State == "unknown" {
 		if adapter, ok := s.adapterForKey(key); ok {
 			if reconciler, ok := adapter.(ExtendedReconciler); ok {
