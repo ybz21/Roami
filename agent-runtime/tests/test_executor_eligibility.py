@@ -328,6 +328,35 @@ async def test_migration_0052_upgrades_coordinator_providers_executor_constraint
         await upgraded.close()
 
 
+async def test_mcode_provider_id_rejects_embedded_nul(store):
+    import sqlite3
+
+    from roami_agent.conversation.transcript import Conversations
+
+    conv = await Conversations(store).create("alice", title="Main")
+    valid = "mvs_" + "a" * 32
+    invalid = valid + "\0tail"
+
+    def insert(db, provider_id):
+        db.execute(
+            "INSERT INTO coordinator_providers VALUES("
+            "'alice',?,1,'mcode','free','lk-mcode','s-mcode',?,'{}',1)",
+            (conv["id"], provider_id),
+        )
+
+    with pytest.raises(sqlite3.IntegrityError, match="INVALID_MCODE_CONVERSATION_ID"):
+        await store.call(lambda db: insert(db, invalid), write=True)
+    await store.call(lambda db: insert(db, valid), write=True)
+    with pytest.raises(sqlite3.IntegrityError, match="INVALID_MCODE_CONVERSATION_ID"):
+        await store.call(
+            lambda db: db.execute(
+                "UPDATE coordinator_providers SET provider_id=? WHERE conversation_id=?",
+                (invalid, conv["id"]),
+            ),
+            write=True,
+        )
+
+
 async def test_swarm_list_session_owners_separates_no_work_member_generations_from_main(
     delegated_team,
 ):
