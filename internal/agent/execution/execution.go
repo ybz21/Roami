@@ -180,6 +180,25 @@ func (s Service) Status(key string) (status Status, err error) {
 		}
 		return status, err
 	}
+	var spec Spec
+	if journal.Read(filepath.Join(dir, "spec.json"), &spec) == nil && spec.Key == key {
+		allowMetered := spec.AllowMetered
+		status.SpecAllowMetered = &allowMetered
+		if spec.RestoreBinding {
+			if status.Binding != nil {
+				if path, lerr := s.lifecycleFile(*status.Binding); lerr == nil {
+					var state record.Lifecycle
+					if journal.Read(path, &state) == nil {
+						perm := state.Permission
+						status.SpecPermission = &perm
+					}
+				}
+			}
+		} else {
+			perm := spec.Permission
+			status.SpecPermission = &perm
+		}
+	}
 	var result Result
 	if err = journal.Read(filepath.Join(dir, "result.json"), &result); err == nil {
 		status.State = result.State

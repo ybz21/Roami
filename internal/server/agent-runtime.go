@@ -1,14 +1,192 @@
 package server
 
 import (
+	"context"
+	"errors"
+	"io"
+	"net"
 	"net/http"
+	"net/http/httptrace"
+	"net/http/httputil"
+	"os"
+	"strings"
 	"sync"
+	"sync/atomic"
+	"syscall"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/ybz21/Roami/internal/agent/runtime"
+	"github.com/ybz21/Roami/internal/modelgateway"
 	"github.com/ybz21/Roami/internal/server/agentproxy"
 	"github.com/ybz21/Roami/internal/server/config"
 )
+
+const agentProxyRetryWindow = 2500 * time.Millisecond
+
+var agentProxyRetryBackoffs = []time.Duration{
+	150 * time.Millisecond,
+	300 * time.Millisecond,
+	600 * time.Millisecond,
+	1200 * time.Millisecond,
+}
+
+type trackingReadCloser struct {
+	rc   io.ReadCloser
+	read atomic.Bool
+}
+
+func (t *trackingReadCloser) Read(p []byte) (int, error) {
+	t.read.Store(true)
+	return t.rc.Read(p)
+}
+
+// Close is deferred to agentRetryTransport.RoundTrip so pre-dial retries keep the unread body.
+func (t *trackingReadCloser) Close() error { return nil }
+
+type agentNonIdempotentTransport struct {
+	standard, marketplace, models, recovery *http.Transport
+}
+
+func newAgentNonIdempotentTransport(socket string) http.RoundTripper {
+	noKeepAlive := func(sock string, headerTimeout time.Duration) *http.Transport {
+		tr := agentruntime.Transport(sock)
+		tr.ResponseHeaderTimeout = headerTimeout
+		// Disable keep-alives so net/http never internally replays empty-body idempotency-keyed writes on a reused socket.
+		tr.DisableKeepAlives = true
+		return tr
+	}
+	return agentNonIdempotentTransport{
+		standard:    noKeepAlive(socket, 15*time.Second),
+		marketplace: noKeepAlive(socket, 100*time.Second),
+		models:      noKeepAlive(modelgateway.Socket(socket), 100*time.Second),
+		recovery:    noKeepAlive(socket, 0),
+	}
+}
+
+func (t agentNonIdempotentTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if strings.HasPrefix(r.URL.Path, "/v1/model-gateway/") {
+		return t.models.RoundTrip(r)
+	}
+	if r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/v1/swarms/") &&
+		strings.HasSuffix(r.URL.Path, "/recovery/run") && strings.Count(r.URL.Path, "/") == 5 {
+		return t.recovery.RoundTrip(r)
+	}
+	if r.URL.Path == "/v1/model-settings/verify" || strings.HasPrefix(r.URL.Path, "/v1/capability-markets") ||
+		(strings.HasPrefix(r.URL.Path, "/v1/capability-imports/mcp/") && strings.HasSuffix(r.URL.Path, "/connect")) {
+		return t.marketplace.RoundTrip(r)
+	}
+	return t.standard.RoundTrip(r)
+}
+
+type agentRetryTransport struct {
+	base          http.RoundTripper
+	nonIdempotent http.RoundTripper
+	backoffs      []time.Duration
+	maxWindow     time.Duration
+}
+
+func wrapAgentRuntimeProxy(handler http.Handler, socket string) http.Handler {
+	rp, ok := handler.(*httputil.ReverseProxy)
+	if !ok || rp.Transport == nil {
+		return handler
+	}
+	rp.Transport = &agentRetryTransport{
+		base:          rp.Transport,
+		nonIdempotent: newAgentNonIdempotentTransport(socket),
+		backoffs:      agentProxyRetryBackoffs,
+		maxWindow:     agentProxyRetryWindow,
+	}
+	return rp
+}
+
+func isIdempotentAgentMethod(method string) bool {
+	return method == http.MethodGet || method == http.MethodHead || method == http.MethodOptions
+}
+
+func isAgentDialError(err error) bool {
+	var opErr *net.OpError
+	if !errors.As(err, &opErr) || opErr.Op != "dial" {
+		return false
+	}
+	return errors.Is(err, syscall.ECONNREFUSED) ||
+		errors.Is(err, syscall.ENOENT) ||
+		errors.Is(err, os.ErrNotExist) ||
+		errors.Is(err, syscall.EAGAIN) ||
+		errors.Is(err, syscall.ECONNRESET) ||
+		errors.Is(err, syscall.EPIPE)
+}
+
+func isTransientAgentConnError(err error) bool {
+	return isAgentDialError(err) ||
+		errors.Is(err, io.EOF) ||
+		errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, syscall.ECONNRESET) ||
+		errors.Is(err, syscall.EPIPE) ||
+		errors.Is(err, syscall.ECONNABORTED)
+}
+
+func canRetryAgentProxyError(method string, err error, gotConn, wroteHeaders, wroteRequest, bodyRead bool) bool {
+	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	if bodyRead {
+		return false
+	}
+	if isAgentDialError(err) && !gotConn && !wroteHeaders && !wroteRequest {
+		return true
+	}
+	return isIdempotentAgentMethod(method) && isTransientAgentConnError(err)
+}
+
+func (t *agentRetryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	var tracked *trackingReadCloser
+	if req.Body != nil && req.Body != http.NoBody {
+		origBody := req.Body
+		defer origBody.Close()
+		tracked = &trackingReadCloser{rc: origBody}
+	}
+	deadline := time.Now().Add(t.maxWindow)
+	for attempt := 0; ; attempt++ {
+		var gotConn, wroteHeaders, wroteRequest atomic.Bool
+		trace := &httptrace.ClientTrace{
+			GotConn:      func(httptrace.GotConnInfo) { gotConn.Store(true) },
+			WroteHeaders: func() { wroteHeaders.Store(true) },
+			WroteRequest: func(httptrace.WroteRequestInfo) { wroteRequest.Store(true) },
+		}
+		attemptReq := req.Clone(httptrace.WithClientTrace(req.Context(), trace))
+		if tracked != nil {
+			attemptReq.Body = tracked
+		}
+		upstream := t.base
+		if !isIdempotentAgentMethod(req.Method) && t.nonIdempotent != nil {
+			upstream = t.nonIdempotent
+		}
+		resp, err := upstream.RoundTrip(attemptReq)
+		if err == nil {
+			return resp, nil
+		}
+		if attempt >= len(t.backoffs) || req.Context().Err() != nil {
+			return nil, err
+		}
+		bodyRead := tracked != nil && tracked.read.Load()
+		if !canRetryAgentProxyError(req.Method, err, gotConn.Load(), wroteHeaders.Load(), wroteRequest.Load(), bodyRead) {
+			return nil, err
+		}
+		remaining := time.Until(deadline)
+		delay := t.backoffs[attempt]
+		if remaining <= 0 || delay > remaining {
+			return nil, err
+		}
+		timer := time.NewTimer(delay)
+		select {
+		case <-timer.C:
+		case <-req.Context().Done():
+			timer.Stop()
+			return nil, req.Context().Err()
+		}
+	}
+}
 
 func mountAgentRuntime(g *gin.RouterGroup, cfg Config) {
 	var mu sync.Mutex
@@ -22,7 +200,7 @@ func mountAgentRuntime(g *gin.RouterGroup, cfg Config) {
 				c.JSON(http.StatusServiceUnavailable, gin.H{"error": gin.H{"code": "AGENT_RUNTIME_UNAVAILABLE"}})
 				return
 			}
-			handler = agentproxy.Proxy(paths.Socket)
+			handler = wrapAgentRuntimeProxy(agentproxy.Proxy(paths.Socket), paths.Socket)
 		}
 		h := handler
 		mu.Unlock()

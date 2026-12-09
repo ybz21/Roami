@@ -2,6 +2,7 @@ package agentexecution
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
@@ -307,5 +308,73 @@ func TestUnconfirmedNativeIdentityIsNotPublishedAsASessionBinding(t *testing.T) 
 	status, err = s.Status("pending-provider")
 	if err != nil || status.Binding == nil || status.Binding.ProviderID != "confirmed" {
 		t.Fatal(status, err)
+	}
+}
+
+func TestStatusPublishesSpecPermissionAndAllowMeteredExplicitly(t *testing.T) {
+	s := testService(t)
+	cases := []struct {
+		name         string
+		writeSpec    bool
+		permission   string
+		allowMetered bool
+	}{
+		{name: "empty-permission-free", writeSpec: true, permission: "", allowMetered: false},
+		{name: "plan-permission-metered", writeSpec: true, permission: "plan", allowMetered: true},
+		{name: "missing-spec-omitted", writeSpec: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			key := "spec-contract-" + tc.name
+			dir, err := s.directory(key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if tc.writeSpec {
+				spec := Spec{Key: key, Executor: "claude", Permission: tc.permission, AllowMetered: tc.allowMetered}
+				if err := journal.Write(filepath.Join(dir, "spec.json"), spec); err != nil {
+					t.Fatal(err)
+				}
+			}
+			receipt := Receipt{State: "succeeded", Session: "s1", Binding: &SessionBinding{ID: "s1", ProviderID: "p1"}}
+			if err := journal.Write(filepath.Join(dir, "receipt.json"), receipt); err != nil {
+				t.Fatal(err)
+			}
+			if err := journal.Write(filepath.Join(dir, "result.json"), Result{State: "succeeded"}); err != nil {
+				t.Fatal(err)
+			}
+			status, err := s.Status(key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := json.Marshal(status)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var decoded map[string]any
+			if err := json.Unmarshal(raw, &decoded); err != nil {
+				t.Fatal(err)
+			}
+			if !tc.writeSpec {
+				if _, ok := decoded["specPermission"]; ok {
+					t.Fatalf("missing spec must omit specPermission: %s", raw)
+				}
+				if _, ok := decoded["specAllowMetered"]; ok {
+					t.Fatalf("missing spec must omit specAllowMetered: %s", raw)
+				}
+				return
+			}
+			perm, ok := decoded["specPermission"].(string)
+			if !ok || perm != tc.permission {
+				t.Fatalf("unexpected specPermission in %s: want %q", raw, tc.permission)
+			}
+			metered, ok := decoded["specAllowMetered"].(bool)
+			if !ok || metered != tc.allowMetered {
+				t.Fatalf("unexpected specAllowMetered in %s: want %v", raw, tc.allowMetered)
+			}
+		})
 	}
 }

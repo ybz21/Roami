@@ -127,11 +127,13 @@ def advance(
             schedule_focus=schedules.trigger_focus(db, marker) if native else None,
         )
     except DomainError as exc:
-        if (preflight is None or preflight[0] != exc.code) and exc.code not in {
-            "MAIN_BUSY",
-            "MAIN_WAITING_USER",
-            "SWARM_COORDINATION_PAUSED",
-        }:
+        if (preflight is None or preflight[0] != exc.code) and exc.code not in (
+            pulse.RETRYABLE
+            | {
+                "MAIN_WAITING_USER",
+                "SWARM_COORDINATION_PAUSED",
+            }
+        ):
             if on_failure:
                 on_failure(db, job_id, payload, exc.code)
             return finish(skipped=exc.code)
@@ -152,7 +154,11 @@ def advance(
             db.execute("UPDATE jobs SET attempts=? WHERE id=?", (attempts, job_id))
             details = {"recoveryFence": preflight[1]} if preflight else {}
             return finish(skipped=exc.code, circuit="open", attempts=attempts, **details)
-        delay = min(MAX_BACKOFF_MS, 1000 * 2 ** (attempts - 1))
+        delay = (
+            pulse.transient_backoff_ms(attempts)
+            if exc.code in pulse.TRANSIENT_RETRYABLE
+            else min(MAX_BACKOFF_MS, 1000 * 2 ** (attempts - 1))
+        )
         db.execute(
             "UPDATE jobs SET state='queued',attempts=?,available_ms=? WHERE id=?",
             (attempts, now_ms() + delay, job_id),

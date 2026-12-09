@@ -4,6 +4,11 @@ from roami_agent.protocol.identity import now_ms
 from roami_agent.protocol.serialization import encoded
 from roami_agent.storage.database import row
 
+SELF_HEAL_WINDOW_MS = 15 * 60 * 1000
+SELF_HEAL_MAX_ATTEMPTS = 2
+REBUILD_STARTED_STEP = "session_rebuild_started"
+REBUILD_STEP = "session_rebuild"
+
 
 def latest(db, sid):
     return row(
@@ -14,8 +19,19 @@ def latest(db, sid):
     )
 
 
-def record(db, sid, fence, step, status, **detail):
-    stamp = now_ms()
+def recent_rebuild_count(db, sid, target, since_ms):
+    saved = row(
+        db,
+        "SELECT COUNT(*) AS count FROM swarm_recovery_attempts "
+        "WHERE swarm_id=? AND step=? AND created_ms>=? "
+        "AND json_extract(detail_json,'$.target')=?",
+        (sid, REBUILD_STARTED_STEP, since_ms, target),
+    )
+    return int(saved["count"]) if saved else 0
+
+
+def record(db, sid, fence, step, status, *, stamp=None, **detail):
+    stamp = now_ms() if stamp is None else stamp
     db.execute(
         "INSERT INTO swarm_recovery_attempts(swarm_id,fence_token,step,status,detail_json,created_ms) "
         "VALUES(?,?,?,?,?,?)",

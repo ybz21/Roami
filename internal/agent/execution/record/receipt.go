@@ -57,6 +57,8 @@ type Status struct {
 	Receipt
 	SessionClosed        bool                `json:"sessionClosed,omitempty"`
 	ClosedCompletedKey   string              `json:"closedCompletedKey,omitempty"`
+	SpecPermission       *string             `json:"specPermission,omitempty"`
+	SpecAllowMetered     *bool               `json:"specAllowMetered,omitempty"`
 	Result               *Result             `json:"result,omitempty"`
 	Progress             *ReportedProgress   `json:"progress,omitempty"`
 	ReportedToolError    *ReportedToolError  `json:"reportedToolError,omitempty"`
