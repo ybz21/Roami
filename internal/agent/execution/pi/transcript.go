@@ -435,10 +435,10 @@ func observedTerminal(binding execrecord.SessionBinding, turnID, promptHash stri
 			}
 			if msg.NestedCalls != nil {
 				for _, nested := range msg.NestedCalls.Calls {
-					if nested.Status == "unfinished" {
+					if nested.Status != "ok" && nested.Status != "error" {
 						return nil, "", nil
 					}
-					if nested.ID != "" && (nested.Status == "ok" || nested.Status == "error") && ts > 0 {
+					if msg.NestedCalls.Complete && nested.ID != "" && ts > 0 {
 						toolCompletedAt[nested.ID] = ts
 						toolCompletedAt["nested:"+msg.ToolCallID+":"+nested.ID] = ts
 					}
@@ -559,21 +559,10 @@ func observedTerminal(binding execrecord.SessionBinding, turnID, promptHash stri
 }
 
 func ownedTranscriptPath(binding execrecord.SessionBinding) (string, os.FileInfo) {
-	if !ValidConversationID(binding.ProviderID) {
+	if !ValidConversationID(binding.ProviderID) || binding.ProviderHome == "" || !filepath.IsAbs(binding.ProviderHome) {
 		return "", nil
 	}
-	home := binding.ProviderHome
-	if home == "" {
-		home = strings.TrimSpace(os.Getenv("PI_CODING_AGENT_DIR"))
-	}
-	if home == "" {
-		userHome, err := os.UserHomeDir()
-		if err != nil {
-			return "", nil
-		}
-		home = filepath.Join(userHome, ".pi", "agent")
-	}
-	root, err := filepath.EvalSymlinks(filepath.Join(home, "sessions"))
+	root, err := filepath.EvalSymlinks(filepath.Join(binding.ProviderHome, "sessions"))
 	if err != nil {
 		return "", nil
 	}

@@ -427,6 +427,43 @@ func TestPiAdapterStatusAndSessionReconciliationAndTail(t *testing.T) {
 		t.Fatalf("StoppedTranscriptTail = %+v err=%v", tail, err)
 	}
 
+	// Case 2b (Round-2 P1-1): nestedCalls.complete == false with dropped child and lost PostToolUse
+	// must fail closed and never settle as succeeded.
+	keyTrunc := "pi-nested-incomplete-key"
+	specTrunc := Spec{Key: keyTrunc, Executor: "pi", Persistent: true, Directory: binding.Directory, Prompt: "Run large codemode batch"}
+	dirTrunc, _ := s.directory(keyTrunc)
+	if err := os.MkdirAll(dirTrunc, 0700); err != nil {
+		t.Fatal(err)
+	}
+	promptTrunc := record.SessionPrompt(dirTrunc, specTrunc)
+	bindingTrunc := binding
+	bindingTrunc.ProviderID = "pi-reconcile-nested-incomplete"
+	writePiTranscriptEntries(t, piHome, binding.Directory, bindingTrunc.ProviderID, []any{
+		map[string]any{"type": "session", "version": 3, "id": bindingTrunc.ProviderID, "cwd": canonicalDir},
+		map[string]any{"type": "message", "id": "u1", "parentId": nil, "timestamp": "2026-12-09T10:00:01.000Z", "message": map[string]any{"role": "user", "content": promptTrunc}},
+		map[string]any{"type": "message", "id": "a1", "parentId": "u1", "timestamp": "2026-12-09T10:00:02.000Z", "message": map[string]any{"role": "assistant", "stopReason": "toolUse", "content": []map[string]any{{"type": "toolCall", "id": "call-1", "name": "codemode"}}}},
+		map[string]any{"type": "message", "id": "r1", "parentId": "a1", "timestamp": "2026-12-09T10:00:03.000Z", "message": map[string]any{
+			"role": "toolResult", "toolCallId": "call-1", "content": "ok",
+			"nestedCalls": map[string]any{"complete": false, "calls": []map[string]any{{"id": "call-1/1", "status": "ok"}}},
+		}},
+		map[string]any{"type": "message", "id": "a2", "parentId": "r1", "timestamp": "2026-12-09T10:00:04.000Z", "message": map[string]any{"role": "assistant", "stopReason": "stop", "content": []map[string]any{{"type": "text", "text": "All done"}}}},
+		map[string]any{"type": "custom", "customType": pi.SettlementEntryType, "id": "s1", "parentId": "a2", "timestamp": "2026-12-09T10:00:05.000Z", "data": map[string]any{
+			"version": 1, "sessionId": bindingTrunc.ProviderID, "turnId": "turn-trunc", "aborted": false, "stopReason": "stop", "outcome": "succeeded",
+		}},
+	})
+	_ = journal.Write(filepath.Join(dirTrunc, "spec.json"), specTrunc)
+	_ = journal.Write(filepath.Join(dirTrunc, "receipt.json"), Receipt{State: "running", Session: binding.ID, Workspace: &workspace, Binding: &bindingTrunc})
+	_ = journal.Write(path, record.Lifecycle{
+		Binding: bindingTrunc, Executor: "pi", Workspace: &workspace,
+		State: "unknown", UnknownReason: "SESSION_COMPLETION_MISMATCH",
+		LaunchKey: keyTrunc, TurnID: "turn-trunc", PromptHash: record.Hash(promptTrunc),
+		Tools: map[string]bool{"nested:call-1:call-1/257": true},
+	})
+	stTrunc, err := s.Status(keyTrunc)
+	if err != nil || stTrunc.State != "unknown" || stTrunc.Result != nil {
+		t.Fatalf("incomplete nestedCalls settled pending dropped child as succeeded: %+v err=%v", stTrunc, err)
+	}
+
 	// Case 3 (P1-2): length stopReason settles cleanly via Status() with PI_OUTPUT_LIMIT_REACHED.
 	keyLen := "pi-length-key"
 	specLen := Spec{Key: keyLen, Executor: "pi", Persistent: true, Directory: binding.Directory, Prompt: "Write essay"}

@@ -188,9 +188,12 @@ func TestPiTranscriptRequiresSettlementMarkerAndVerifiesTail(t *testing.T) {
 	}
 	if !toolCompletedBefore("call-1", result.FinishedMS, tools) ||
 		!toolCompletedBefore("nested:call-1:call-1/1", result.FinishedMS, tools) ||
-		!toolCompletedBefore("nested:call-1:call-1/999", result.FinishedMS, tools) ||
 		!toolCompletedBefore("call-1/1", result.FinishedMS, tools) {
 		t.Fatalf("nested/parent tool completion not recognized: tools=%v finished=%d", tools, result.FinishedMS)
+	}
+	if toolCompletedBefore("nested:call-1:call-1/999", result.FinishedMS, tools) ||
+		toolCompletedBefore("call-1/999", result.FinishedMS, tools) {
+		t.Fatalf("unlisted nested tool wrongly satisfied by parent completion: tools=%v", tools)
 	}
 
 	tail, err := TranscriptTail(binding)
@@ -280,6 +283,66 @@ func TestPiTranscriptFailsClosedOnUnresolvedOrUnfinishedNestedToolsAndSymlinks(t
 	writePiSessionFile(t, piHome, "", convID, []string{string(header), string(userMsg), string(openTool), string(unfinishedNested), string(done), settledDone})
 	if res, _, _ := observedTerminal(binding, turnID, promptHash, false, false); res != nil {
 		t.Fatalf("accepted transcript with unfinished nested tool call: %+v", res)
+	}
+
+	// Incomplete nestedCalls summary (complete=false after >256 calls) must NOT grant blanket completion
+	// to dropped or pending nested tools whose PostToolUse was lost.
+	incompleteNested, _ := json.Marshal(map[string]any{
+		"type":      "message",
+		"id":        "r1",
+		"parentId":  "a1",
+		"timestamp": "2026-12-09T10:00:03.000Z",
+		"message": map[string]any{
+			"role":       "toolResult",
+			"toolCallId": "call-open",
+			"content":    "done",
+			"nestedCalls": map[string]any{
+				"complete": false,
+				"calls":    []map[string]any{{"id": "call-open/1", "status": "ok"}},
+			},
+		},
+	})
+	writePiSessionFile(t, piHome, "", convID, []string{string(header), string(userMsg), string(openTool), string(incompleteNested), string(done), settledDone})
+	resIncomplete, _, toolsIncomplete := observedTerminal(binding, turnID, promptHash, false, false)
+	if resIncomplete == nil {
+		t.Fatal("observedTerminal rejected complete top-level result with no unfinished nested calls")
+	}
+	if toolCompletedBefore("nested:call-open:call-open/257", resIncomplete.FinishedMS, toolsIncomplete) ||
+		toolCompletedBefore("call-open/257", resIncomplete.FinishedMS, toolsIncomplete) ||
+		toolCompletedBefore("nested:call-open:call-open/1", resIncomplete.FinishedMS, toolsIncomplete) {
+		t.Fatalf("complete=false nestedCalls granted completion to pending nested tool: tools=%v", toolsIncomplete)
+	}
+	// Incomplete nestedCalls with an unfinished nested entry also fails closed at observedTerminal.
+	incompleteUnfinished, _ := json.Marshal(map[string]any{
+		"type":      "message",
+		"id":        "r1",
+		"parentId":  "a1",
+		"timestamp": "2026-12-09T10:00:03.000Z",
+		"message": map[string]any{
+			"role":       "toolResult",
+			"toolCallId": "call-open",
+			"content":    "done",
+			"nestedCalls": map[string]any{
+				"complete": false,
+				"calls":    []map[string]any{{"id": "call-open/1", "status": "unfinished"}},
+			},
+		},
+	})
+	writePiSessionFile(t, piHome, "", convID, []string{string(header), string(userMsg), string(openTool), string(incompleteUnfinished), string(done), settledDone})
+	if res, _, _ := observedTerminal(binding, turnID, promptHash, false, false); res != nil {
+		t.Fatalf("accepted complete=false transcript with unfinished nested call: %+v", res)
+	}
+
+	// Empty ProviderHome must fail closed even if PI_CODING_AGENT_DIR holds a matching session ID.
+	t.Setenv("PI_CODING_AGENT_DIR", piHome)
+	emptyHomeBinding := binding
+	emptyHomeBinding.ProviderHome = ""
+	writePiSessionFile(t, piHome, "", convID, []string{string(header), string(userMsg), string(openTool), string(incompleteNested), string(done), settledDone})
+	if res, _, _ := observedTerminal(emptyHomeBinding, turnID, promptHash, false, false); res != nil {
+		t.Fatalf("empty ProviderHome fell back to PI_CODING_AGENT_DIR: %+v", res)
+	}
+	if _, err := TranscriptTail(emptyHomeBinding); err == nil {
+		t.Fatal("TranscriptTail with empty ProviderHome fell back to PI_CODING_AGENT_DIR")
 	}
 
 	// Complete the nested call cleanly -> passes; then check cwd mismatch & symlink escape.

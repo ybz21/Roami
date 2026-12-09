@@ -30,10 +30,10 @@ func TerminalTranscriptBinding(observed sessionbackend.SessionState, executor st
 	if executor == "claude" {
 		root, suffix = claudeTranscriptRoot(), provider+".jsonl"
 	} else if executor == "pi" {
-		root, suffix = piSessionsRoot(), "_"+provider+".jsonl"
-		if binding.ProviderHome != "" {
-			root = filepath.Join(binding.ProviderHome, "sessions")
+		if binding.ProviderHome == "" {
+			return "", true
 		}
+		root, suffix = filepath.Join(binding.ProviderHome, "sessions"), "_"+provider+".jsonl"
 	}
 	file := providerTranscriptFile(root, suffix, executor == "claude")
 	if executor == "pi" {

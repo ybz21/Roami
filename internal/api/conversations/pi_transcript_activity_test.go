@@ -244,4 +244,16 @@ func TestManagedPiTranscriptUsesBoundProviderHomeAcrossProfileChanges(t *testing
 	if file, managed := TerminalTranscriptBinding(observed, "pi"); !managed || file != "" {
 		t.Fatalf("tampered ProviderHomeProof returned %q managed=%v", file, managed)
 	}
+
+	// Empty ProviderHome on a managed Pi binding must fail closed and never fall back to PI_CODING_AGENT_DIR
+	// even when a colliding same-ID transcript exists in otherEnvHome.
+	writeState("", "")
+	if file, managed := TerminalTranscriptBinding(observed, "pi"); !managed || file != "" {
+		t.Fatalf("empty ProviderHome fell back to env/default home: %q managed=%v", file, managed)
+	}
+	wEmpty := httptest.NewRecorder()
+	r.ServeHTTP(wEmpty, httptest.NewRequest(http.MethodGet, "/sessions/"+name+"/pi-transcript", nil))
+	if wEmpty.Code != http.StatusOK || strings.Contains(wEmpty.Body.String(), "Wrong") || strings.Contains(wEmpty.Body.String(), "From bound ProviderHome") {
+		t.Fatalf("managed Pi with empty ProviderHome leaked colliding transcript: %d %s", wEmpty.Code, wEmpty.Body.String())
+	}
 }

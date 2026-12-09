@@ -156,25 +156,11 @@ func (s Session) Reconcile(ctx context.Context, key, dir, path string, spec reco
 	return record.Status{Receipt: receipt, Result: result}, nil
 }
 
-// Nested tool calls do not create top-level toolResult rows in Pi JSONL; completion of the parent
-// toolResult (whose nestedCalls already rejected any "unfinished" entry) proves their finish.
+// Top-level tools complete via their own toolResult; nested tool calls complete only when
+// explicitly recorded as ok/error in a complete parent nestedCalls summary.
 func toolCompletedBefore(tool string, finishedMS int64, toolCompletedAt map[string]int64) bool {
-	if ts := toolCompletedAt[tool]; ts > 0 && ts <= finishedMS {
-		return true
-	}
-	if rest, ok := strings.CutPrefix(tool, "nested:"); ok {
-		if parent, _, hasChild := strings.Cut(rest, ":"); hasChild && parent != "" {
-			if ts := toolCompletedAt[parent]; ts > 0 && ts <= finishedMS {
-				return true
-			}
-		}
-	}
-	if parent, _, hasSlash := strings.Cut(tool, "/"); hasSlash && parent != "" {
-		if ts := toolCompletedAt[parent]; ts > 0 && ts <= finishedMS {
-			return true
-		}
-	}
-	return false
+	ts := toolCompletedAt[tool]
+	return ts > 0 && ts <= finishedMS
 }
 
 func toolsStopped(dir string, binding record.SessionBinding, state record.Lifecycle, result *record.Result, toolCompletedAt map[string]int64) bool {
