@@ -23,7 +23,7 @@ func RecordAgentSession(rt runtime.Runtime, sess string, ac AgentConfig) {
 	// 不记的话这一列永远是空，「按类型分派」就是一段永远走不到的代码。
 	_ = meta.SetAgentKind(sess, ac.Kind)
 	// 对话 id 由**这一型自己**说怎么来：能在启动时指定的（claude 的 --session-id）
-	// 直接记我们指定的那个；Codex 等可信生命周期回报，不用旧 rollout 猜新会话。
+	// 直接记我们指定的那个；Codex / OpenCode 等可信生命周期回报，不用同目录旧记录猜新会话。
 	if a := agent.Get(ac.Kind); a != nil {
 		if a.PinsConversationID() {
 			_ = meta.SetAgentSession(sess, ac.SessionUUID)
@@ -47,7 +47,7 @@ func repoRootOf(dir string) string {
 }
 
 func observedConversationID(provider agent.Agent, directory string) string {
-	if provider.Kind() == "codex" {
+	if provider.Kind() == "codex" || provider.Kind() == "opencode" {
 		return ""
 	}
 	return provider.DetectConversationID(directory)

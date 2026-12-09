@@ -22,10 +22,20 @@ func init() {
 
 type opencodeInteractivePreparer struct{}
 
+var _ InteractiveConfigPreparer = opencodeInteractivePreparer{}
+
 func (opencodeInteractivePreparer) Kind() string { return "opencode" }
 
 func (opencodeInteractivePreparer) PrepareInteractive(ctx context.Context, options SessionOptions) ([]string, error) {
 	return PrepareOpenCode(ctx, options)
+}
+
+func (opencodeInteractivePreparer) PrepareInteractiveConfig(ctx context.Context, options SessionOptions) ([]string, InteractiveEnvBuilder, error) {
+	prepared, err := PrepareOpenCodeConfig(ctx, options)
+	if err != nil {
+		return nil, nil, err
+	}
+	return prepared.Args, prepared, nil
 }
 
 func (opencodeInteractivePreparer) ResumeArgs(conversation string) ([]string, bool) {
@@ -41,8 +51,13 @@ type OpenCodePreparedConfig struct {
 
 // ConfigContent encodes OPENCODE_CONFIG_CONTENT JSON for a single private --standalone invocation.
 func (c OpenCodePreparedConfig) ConfigContent(model string) (string, error) {
-	if c.PluginDir == "" || len(c.Callback) == 0 {
+	if !filepath.IsAbs(c.PluginDir) || len(c.Callback) == 0 {
 		return "", fmt.Errorf("OPENCODE_LIFECYCLE_UNAVAILABLE")
+	}
+	for _, arg := range c.Callback {
+		if arg == "" {
+			return "", fmt.Errorf("OPENCODE_LIFECYCLE_UNAVAILABLE")
+		}
 	}
 	payload := map[string]any{
 		"plugins": []any{
@@ -64,14 +79,36 @@ func (c OpenCodePreparedConfig) ConfigContent(model string) (string, error) {
 	return string(encoded), nil
 }
 
-// OpenCodeHookConfiguration returns printable OpenCode v2 plugin configuration using the stable binary symlink.
-func OpenCodeHookConfiguration(executable string) (map[string]any, error) {
+// Env implements InteractiveEnvBuilder so spawn and execution share one scoped env encoder.
+func (c OpenCodePreparedConfig) Env(model string) (map[string]string, error) {
+	content, err := c.ConfigContent(model)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]string{"OPENCODE_CONFIG_CONTENT": content}, nil
+}
+
+// OpenCodeHookConfiguration fails closed when no prepared plugin directory is available;
+// OpenCode v2 local plugins require a real absolute directory path, not an npm package placeholder.
+func OpenCodeHookConfiguration(_ string) (map[string]any, error) {
+	return nil, fmt.Errorf("OPENCODE_SCOPED_PLUGIN_REQUIRES_PREPARE")
+}
+
+// OpenCodeHookConfigurationForDataDir prints OpenCode v2 plugin config referencing the prepared absolute PluginDir.
+func OpenCodeHookConfigurationForDataDir(executable, dataDir string) (map[string]any, error) {
+	if !filepath.IsAbs(executable) || !filepath.IsAbs(dataDir) {
+		return nil, fmt.Errorf("INVALID_OPENCODE_LIFECYCLE_PATH")
+	}
+	pluginDir := filepath.Join(dataDir, "agents", "opencode-lifecycle-plugin")
+	if info, err := os.Stat(filepath.Join(pluginDir, "index.js")); err != nil || !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("OPENCODE_LIFECYCLE_UNAVAILABLE")
+	}
 	executable = stableHookExecutable(executable)
 	callback := []string{executable, "agent", "execution", "event", "--executor", "opencode", "--file", "-"}
 	return map[string]any{
 		"plugins": []any{
 			map[string]any{
-				"package": "roami-opencode-lifecycle",
+				"package": pluginDir,
 				"options": map[string]any{
 					"callback": callback,
 				},
@@ -140,8 +177,7 @@ func buildOpenCodePreparedConfig(options SessionOptions, pluginDir string) OpenC
 	return OpenCodePreparedConfig{
 		PluginDir: pluginDir,
 		Callback:  callback,
-		// Leading empty string satisfies opencode's trailing --prompt in spawn.AgentConfig.ResumeInteractive.
-		Args: []string{"", "--standalone"},
+		Args:      []string{"--standalone"},
 	}
 }
 

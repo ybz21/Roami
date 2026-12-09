@@ -83,6 +83,11 @@ type DirectIdleObserver interface {
 	ReconcileDirectCompletion(ctx context.Context, s Service, binding SessionBinding, state *record.Lifecycle, statePath string, preparedContinuation bool) error
 }
 
+// ValidatedCommandBuilder lets an adapter reject missing or unencodable launch config fail-closed before exec.
+type ValidatedCommandBuilder interface {
+	ValidateLaunchConfig(ac spawn.AgentConfig, conversation string) error
+}
+
 // LaunchConfigurer is an optional capability for provider-specific launch and recovery route policy.
 type LaunchConfigurer interface {
 	ValidateLaunch(spec Spec) error

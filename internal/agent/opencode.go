@@ -23,13 +23,10 @@ func (opencode) DisplayName() string      { return "OpenCode" }
 func (opencode) Bin() string              { return "opencode" }
 func (opencode) PinsConversationID() bool { return false }
 func (opencode) OneShotPromptArg() bool   { return true }
+
+// Root `opencode` rejects `--model` on CLI (passed via OPENCODE_CONFIG_CONTENT) and takes `--prompt` via PromptFlag.
 func (opencode) InteractiveArgs(opt StartOpts) []string {
-	var args []string
-	if opt.Model != "" {
-		args = append(args, "--model", opt.Model)
-	}
-	args = append(args, openCodePermissionArgs(opt.Permission)...)
-	return append(args, "--prompt")
+	return openCodePermissionArgs(opt.Permission)
 }
 func (opencode) OneShotArgs(opt StartOpts) []string {
 	args := []string{"run"}

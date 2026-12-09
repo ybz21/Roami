@@ -16,6 +16,7 @@ import (
 	"github.com/ybz21/Roami/internal/agent/execution/process"
 	"github.com/ybz21/Roami/internal/agent/execution/record"
 	"github.com/ybz21/Roami/internal/cli/spawn"
+	sessmeta "github.com/ybz21/Roami/internal/session/store"
 	_ "modernc.org/sqlite"
 )
 
@@ -121,6 +122,9 @@ func TestOpenCodeResidentTUIAdapterRegistrationAndContract(t *testing.T) {
 	if _, ok := adapter.(EventConversationIDValidator); !ok {
 		t.Fatal("opencode adapter must implement EventConversationIDValidator")
 	}
+	if _, ok := adapter.(ValidatedCommandBuilder); !ok {
+		t.Fatal("opencode adapter must implement ValidatedCommandBuilder")
+	}
 	if _, ok := adapter.(ForeignCompletionExemptor); ok {
 		t.Fatal("opencode adapter must never implement ForeignCompletionExemptor")
 	}
@@ -132,27 +136,9 @@ func TestOpenCodeResidentTUIAdapterRegistrationAndContract(t *testing.T) {
 		t.Fatalf("StrictInitialBinding=%v AllowsRecoveryModelChange=%v", adapter.StrictInitialBinding(), adapter.AllowsRecoveryModelChange())
 	}
 
-	// HookConfiguration must preserve the stable current/bin/roami symlink.
-	root := t.TempDir()
-	releaseBin := filepath.Join(root, "releases", "2026-1209", "bin")
-	if err := os.MkdirAll(releaseBin, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	releaseExe := filepath.Join(releaseBin, "roami")
-	if err := os.WriteFile(releaseExe, []byte("#!/bin/sh\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(filepath.Join(root, "releases", "2026-1209"), filepath.Join(root, "current")); err != nil {
-		t.Fatal(err)
-	}
-	stableExe := filepath.Join(root, "current", "bin", "roami")
-	cfg, err := HookConfiguration(releaseExe, "opencode")
-	if err != nil {
-		t.Fatalf("HookConfiguration(opencode): %v", err)
-	}
-	raw, _ := json.Marshal(cfg)
-	if !strings.Contains(string(raw), stableExe) {
-		t.Fatalf("opencode HookConfiguration missed stable symlink %q: %s", stableExe, raw)
+	// HookConfiguration without a prepared DataDir must fail closed instead of emitting a fake npm package name.
+	if _, err := HookConfiguration("/usr/local/bin/roami", "opencode"); err == nil || err.Error() != "OPENCODE_SCOPED_PLUGIN_REQUIRES_PREPARE" {
+		t.Fatalf("HookConfiguration(opencode) err=%v want OPENCODE_SCOPED_PLUGIN_REQUIRES_PREPARE", err)
 	}
 }
 
@@ -210,7 +196,7 @@ func TestOpenCodePrepareInteractiveBuildLaunchAndBuildResume(t *testing.T) {
 	}
 
 	launchArgv, launchCfg := runAndDecode(adapter.BuildLaunch(prepared, promptFile))
-	wantLaunch := []string{"--standalone", "--auto", "--prompt", promptBody}
+	wantLaunch := []string{"--auto", "--standalone", "--prompt", promptBody}
 	if !slices.Equal(launchArgv, wantLaunch) {
 		t.Fatalf("BuildLaunch argv=%q want %q", launchArgv, wantLaunch)
 	}
@@ -219,12 +205,100 @@ func TestOpenCodePrepareInteractiveBuildLaunchAndBuildResume(t *testing.T) {
 	}
 
 	resumeArgv, resumeCfg := runAndDecode(adapter.BuildResume(prepared, "ses_resume_01", promptFile))
-	wantResume := []string{"--standalone", "--auto", "--session", "ses_resume_01", "--prompt", promptBody}
+	wantResume := []string{"--auto", "--standalone", "--session", "ses_resume_01", "--prompt", promptBody}
 	if !slices.Equal(resumeArgv, wantResume) {
 		t.Fatalf("BuildResume argv=%q want %q", resumeArgv, wantResume)
 	}
 	if resumeCfg["model"] != "provider/model-v2" || resumeCfg["plugins"] == nil {
 		t.Fatalf("BuildResume OPENCODE_CONFIG_CONTENT=%v", resumeCfg)
+	}
+}
+
+func TestOpenCodeResidentAdapterFailsClosedWhenConfigMissingOrInvalid(t *testing.T) {
+	s := testService(t)
+	adapter, ok := residentTUIAdapter("opencode")
+	if !ok {
+		t.Fatal("opencode adapter missing")
+	}
+	validator := adapter.(ValidatedCommandBuilder)
+
+	// Unprepared AgentConfig must fail closed instead of silently launching without lifecycle hooks.
+	unprepared := spawn.DefaultAgentConfig(t.TempDir())
+	unprepared.Kind, unprepared.Interactive, unprepared.Model = "opencode", true, "provider/model-x"
+	if err := validator.ValidateLaunchConfig(unprepared, ""); err == nil || err.Error() != "OPENCODE_LIFECYCLE_CONFIG_MISSING" {
+		t.Fatalf("unprepared ValidateLaunchConfig err=%v", err)
+	}
+	if cmd := adapter.BuildLaunch(unprepared, "/tmp/p.txt"); cmd != "" {
+		t.Fatalf("unprepared BuildLaunch silently returned %q", cmd)
+	}
+	if cmd := adapter.BuildResume(unprepared, "ses_valid_01", "/tmp/p.txt"); cmd != "" {
+		t.Fatalf("unprepared BuildResume silently returned %q", cmd)
+	}
+	spec := Spec{Key: "fail-closed-opencode", Executor: "opencode", Persistent: true, Model: "provider/model-x"}
+	if err := s.validatePersistentCommand(context.Background(), adapter, spec, unprepared, ""); err == nil || err.Error() != "OPENCODE_LIFECYCLE_CONFIG_MISSING" {
+		t.Fatalf("validatePersistentCommand(unprepared) err=%v", err)
+	}
+
+	// Prepared config with invalid conversation ID must also fail closed on resume.
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	binDir := filepath.Join(home, ".opencode", "bin")
+	if err := os.MkdirAll(binDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFakeOpenCodeForExecTest(t, binDir)
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	prepared, hasHooks, err := adapter.PrepareInteractive(s.Runtime, unprepared)
+	if err != nil || !hasHooks {
+		t.Fatalf("PrepareInteractive: hasHooks=%v err=%v", hasHooks, err)
+	}
+	if err := validator.ValidateLaunchConfig(prepared, "../bad-id"); err == nil || err.Error() != "INVALID_OPENCODE_CONVERSATION_ID" {
+		t.Fatalf("invalid conversation ValidateLaunchConfig err=%v", err)
+	}
+	if cmd := adapter.BuildResume(prepared, "../bad-id", "/tmp/p.txt"); cmd != "" {
+		t.Fatalf("invalid conversation BuildResume returned %q", cmd)
+	}
+}
+
+func TestOpenCodeNewSessionBindsHookIDNotStaleDBSession(t *testing.T) {
+	s, binding := fakePaneService(t)
+	xdgData := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", xdgData)
+
+	// Seed an older OpenCode session in the exact same working directory.
+	seedOpenCodeSQLite(t, xdgData, "ses_old_same_dir", binding.Directory, 1600, 1100, "succeeded", []openCodeTestMsg{
+		{id: "msg_old_1", kind: "user", seq: 1, created: 1100, updated: 1100, data: map[string]any{"text": "old work", "time": map[string]any{"created": 1100}}},
+	})
+
+	meta := sessmeta.New(s.Runtime.HomeDir)
+	meta.DataDir = s.Runtime.DataDir
+	if err := meta.Put(sessmeta.Row{Session: binding.Name, Label: "new-oc", InitialCwd: binding.Directory}); err != nil {
+		t.Fatal(err)
+	}
+	ac := spawn.DefaultAgentConfig(binding.Directory)
+	ac.Kind, ac.Interactive = "opencode", true
+	spawn.RecordAgentSession(s.Runtime, binding.Name, ac)
+
+	before, ok := meta.Get(binding.Name)
+	if !ok || before.AgentKind != "opencode" || before.AgentUUID != "" {
+		t.Fatalf("RecordAgentSession must leave AgentUUID empty before hook: %+v", before)
+	}
+
+	const freshID = "ses_fresh_hook_01"
+	if err := s.ObserveSessionEvent(context.Background(), "opencode", binding.Pane, SessionEvent{
+		Hook: "SessionStart", ProviderID: freshID,
+	}); err != nil {
+		t.Fatalf("SessionStart: %v", err)
+	}
+	if err := s.ObserveSessionEvent(context.Background(), "opencode", binding.Pane, SessionEvent{
+		Hook: "UserPromptSubmit", ProviderID: freshID, TurnID: "msg_fresh_1", Prompt: "new task",
+	}); err != nil {
+		t.Fatalf("UserPromptSubmit: %v", err)
+	}
+
+	after, ok := meta.Get(binding.Name)
+	if !ok || after.AgentUUID != freshID {
+		t.Fatalf("expected hook to bind %q instead of stale DB session, got %+v", freshID, after)
 	}
 }
 
@@ -353,7 +427,7 @@ func TestOpenCodeProviderRecoveryAndPersistentLaunchPlanning(t *testing.T) {
 		t.Fatalf("initial preparePersistentLaunch: hasHooks=%v err=%v", ac.HasLifecycleHooks(), err)
 	}
 	initCmd := s.buildPersistentCommand(context.Background(), adapter, initSpec, ac, recoveryModel, "/tmp/init.txt")
-	if !strings.Contains(initCmd, "OPENCODE_CONFIG_CONTENT=") || !strings.Contains(initCmd, "--standalone --auto --prompt") || strings.Contains(initCmd, " --model ") {
+	if !strings.Contains(initCmd, "OPENCODE_CONFIG_CONTENT=") || !strings.Contains(initCmd, "--auto '--standalone' --prompt") || strings.Contains(initCmd, " --model ") {
 		t.Fatalf("unexpected initial command: %s", initCmd)
 	}
 

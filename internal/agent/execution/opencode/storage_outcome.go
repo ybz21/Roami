@@ -1,6 +1,7 @@
 package opencode
 
 import (
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/ybz21/Roami/internal/agent"
 	"github.com/ybz21/Roami/internal/agent/execution/output"
@@ -20,8 +22,15 @@ import (
 )
 
 const (
-	maxOpenCodeDBBytes = 2 << 30
-	maxOpenCodeRows    = 50_000
+	maxOpenCodeDBBytes   = 2 << 30
+	maxOpenCodeRows      = 50_000
+	openCodeQueryTimeout = 5 * time.Second
+)
+
+// Variables allow unit tests to verify row and cumulative evidence byte caps without allocating gigabytes.
+var (
+	maxOpenCodeRowBytes      int64 = 4 << 20
+	maxOpenCodeEvidenceBytes int64 = 64 << 20
 )
 
 type dbSessionRow struct {
@@ -99,12 +108,19 @@ func observedTerminal(binding execrecord.SessionBinding, turn, promptHash string
 	}
 	defer db.Close()
 
-	sess, ok := loadVerifiedSession(db, binding)
+	ctx, cancel := context.WithTimeout(context.Background(), openCodeQueryTimeout)
+	defer cancel()
+
+	sess, ok := loadVerifiedSession(ctx, db, binding)
 	if !ok {
 		return nil, "", nil
 	}
+	if !sessionMessageBudgetAllowed(ctx, db, binding.ProviderID) {
+		return nil, "", nil
+	}
 
-	rows, err := db.Query(
+	rows, err := db.QueryContext(
+		ctx,
 		`SELECT id, type, seq, time_created, time_updated, data FROM session_message WHERE session_id = ? ORDER BY seq ASC LIMIT ?`,
 		binding.ProviderID, maxOpenCodeRows+1,
 	)
@@ -126,6 +142,7 @@ func observedTerminal(binding execrecord.SessionBinding, turn, promptHash string
 	var idle *idleRecord
 	var maxSeq int64
 	rowCount := 0
+	var scannedBytes int64
 
 	for rows.Next() {
 		rowCount++
@@ -135,6 +152,14 @@ func observedTerminal(binding execrecord.SessionBinding, turn, promptHash string
 		var id, kind, data string
 		var seq, created, updated int64
 		if rows.Scan(&id, &kind, &seq, &created, &updated, &data) != nil {
+			return nil, "", nil
+		}
+		rowBytes := int64(len(data))
+		if rowBytes > maxOpenCodeRowBytes {
+			return nil, "", nil
+		}
+		scannedBytes += rowBytes
+		if scannedBytes > maxOpenCodeEvidenceBytes {
 			return nil, "", nil
 		}
 		if seq > maxSeq {
@@ -240,7 +265,7 @@ func observedTerminal(binding execrecord.SessionBinding, turn, promptHash string
 	if sess.TimeIdle < idle.FinishedMS || sess.IdleOutcome != idle.Outcome {
 		return nil, "", nil
 	}
-	if !sessionSnapshotStable(db, dbPath, info, sess, maxSeq) {
+	if !sessionSnapshotStable(ctx, db, dbPath, info, sess, maxSeq) {
 		return nil, "", nil
 	}
 
@@ -294,9 +319,21 @@ func observedTerminal(binding execrecord.SessionBinding, turn, promptHash string
 	}
 }
 
-func loadVerifiedSession(db *sql.DB, binding execrecord.SessionBinding) (dbSessionRow, bool) {
+// Reject sessions whose row count, largest payload, or cumulative payload exceeds bounded memory budgets.
+func sessionMessageBudgetAllowed(ctx context.Context, db *sql.DB, sessionID string) bool {
+	var count, maxRow, totalBytes int64
+	err := db.QueryRowContext(
+		ctx,
+		`SELECT COUNT(*), COALESCE(MAX(LENGTH(CAST(data AS BLOB))), 0), COALESCE(SUM(LENGTH(CAST(data AS BLOB))), 0) FROM session_message WHERE session_id = ?`,
+		sessionID,
+	).Scan(&count, &maxRow, &totalBytes)
+	return err == nil && count <= maxOpenCodeRows && maxRow <= maxOpenCodeRowBytes && totalBytes <= maxOpenCodeEvidenceBytes
+}
+
+func loadVerifiedSession(ctx context.Context, db *sql.DB, binding execrecord.SessionBinding) (dbSessionRow, bool) {
 	var row dbSessionRow
-	err := db.QueryRow(
+	err := db.QueryRowContext(
+		ctx,
 		`SELECT id, directory, parent_id, time_created, time_updated, COALESCE(time_idle, 0), COALESCE(idle_outcome, ''), COALESCE(time_busy, 0) FROM session_v2 WHERE id = ?`,
 		binding.ProviderID,
 	).Scan(&row.ID, &row.Directory, &row.ParentID, &row.TimeCreated, &row.TimeUpdated, &row.TimeIdle, &row.IdleOutcome, &row.TimeBusy)
@@ -316,14 +353,15 @@ func loadVerifiedSession(db *sql.DB, binding execrecord.SessionBinding) (dbSessi
 	return row, true
 }
 
-func sessionSnapshotStable(db *sql.DB, dbPath string, info os.FileInfo, before dbSessionRow, maxSeq int64) bool {
+func sessionSnapshotStable(ctx context.Context, db *sql.DB, dbPath string, info os.FileInfo, before dbSessionRow, maxSeq int64) bool {
 	current, err := os.Lstat(dbPath)
 	if err != nil || !os.SameFile(info, current) || !current.Mode().IsRegular() || current.Mode().Perm()&0002 != 0 || !fsguard.OwnedByCurrentUser(current) {
 		return false
 	}
 	var updated, idle, busy, latestSeq int64
 	var outcome string
-	err = db.QueryRow(
+	err = db.QueryRowContext(
+		ctx,
 		`SELECT time_updated, COALESCE(time_idle, 0), COALESCE(idle_outcome, ''), COALESCE(time_busy, 0), COALESCE((SELECT MAX(seq) FROM session_message WHERE session_id = ?), 0) FROM session_v2 WHERE id = ?`,
 		before.ID, before.ID,
 	).Scan(&updated, &idle, &outcome, &busy, &latestSeq)

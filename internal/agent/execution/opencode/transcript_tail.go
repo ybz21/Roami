@@ -1,6 +1,7 @@
 package opencode
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -25,17 +26,30 @@ func TranscriptTail(binding execrecord.SessionBinding) (execrecord.TranscriptTai
 	}
 	defer db.Close()
 
-	sess, ok := loadVerifiedSession(db, binding)
+	ctx, cancel := context.WithTimeout(context.Background(), openCodeQueryTimeout)
+	defer cancel()
+
+	sess, ok := loadVerifiedSession(ctx, db, binding)
 	if !ok {
 		return execrecord.TranscriptTail{}, unavailable
 	}
 
 	var maxSeq int64
-	if err := db.QueryRow(`SELECT COALESCE(MAX(seq), 0) FROM session_message WHERE session_id = ?`, binding.ProviderID).Scan(&maxSeq); err != nil {
+	if err := db.QueryRowContext(ctx, `SELECT COALESCE(MAX(seq), 0) FROM session_message WHERE session_id = ?`, binding.ProviderID).Scan(&maxSeq); err != nil {
 		return execrecord.TranscriptTail{}, unavailable
 	}
 
-	rows, err := db.Query(
+	var maxRow, totalBytes int64
+	if err := db.QueryRowContext(
+		ctx,
+		`SELECT COALESCE(MAX(LENGTH(CAST(data AS BLOB))), 0), COALESCE(SUM(LENGTH(CAST(data AS BLOB))), 0) FROM (SELECT data FROM session_message WHERE session_id = ? AND type = 'assistant' ORDER BY seq DESC LIMIT 20)`,
+		binding.ProviderID,
+	).Scan(&maxRow, &totalBytes); err != nil || maxRow > maxOpenCodeRowBytes || totalBytes > maxOpenCodeEvidenceBytes {
+		return execrecord.TranscriptTail{}, unavailable
+	}
+
+	rows, err := db.QueryContext(
+		ctx,
 		`SELECT id, seq, data FROM session_message WHERE session_id = ? AND type = 'assistant' ORDER BY seq DESC LIMIT 20`,
 		binding.ProviderID,
 	)
@@ -51,10 +65,19 @@ func TranscriptTail(binding execrecord.SessionBinding) (execrecord.TranscriptTai
 		text string
 	}
 	var collected []rowItem
+	var scannedBytes int64
 	for rows.Next() && len(collected) < 6 {
 		var id, data string
 		var seq int64
 		if rows.Scan(&id, &seq, &data) != nil {
+			return execrecord.TranscriptTail{}, unavailable
+		}
+		rowBytes := int64(len(data))
+		if rowBytes > maxOpenCodeRowBytes {
+			return execrecord.TranscriptTail{}, unavailable
+		}
+		scannedBytes += rowBytes
+		if scannedBytes > maxOpenCodeEvidenceBytes {
 			return execrecord.TranscriptTail{}, unavailable
 		}
 		var msg dbAssistantMessage
@@ -81,7 +104,7 @@ func TranscriptTail(binding execrecord.SessionBinding) (execrecord.TranscriptTai
 	if rows.Err() != nil || len(collected) == 0 {
 		return execrecord.TranscriptTail{}, unavailable
 	}
-	if !sessionSnapshotStable(db, dbPath, info, sess, maxSeq) {
+	if !sessionSnapshotStable(ctx, db, dbPath, info, sess, maxSeq) {
 		return execrecord.TranscriptTail{}, unavailable
 	}
 

@@ -3,6 +3,8 @@ import { spawnSync } from "node:child_process";
 const SUBSCRIBED_EVENTS = [
   "session.created",
   "session.inbox.enqueued",
+  "session.inbox.delivered",
+  "session.inbox.cancelled",
   "session.tool.called",
   "session.tool.success",
   "session.tool.failed",
@@ -46,7 +48,13 @@ export default {
     const ensureSession = (sessionID) => {
       let state = sessions.get(sessionID);
       if (!state) {
-        state = { turnID: "", prompt: "", assistantID: "", textParts: [] };
+        state = {
+          turnID: "",
+          prompt: "",
+          assistantID: "",
+          textParts: [],
+          pendingInbox: new Map(),
+        };
         sessions.set(sessionID, state);
       }
       return state;
@@ -80,12 +88,27 @@ export default {
 
       switch (type) {
         case "session.inbox.enqueued": {
+          // Buffer queued user inputs until delivery so an in-flight turn is never overwritten.
           if (data.item?.type !== "user" || typeof data.inboxID !== "string" || !data.inboxID) {
             return;
           }
           const state = ensureSession(sessionID);
+          const prompt = typeof data.item?.payload?.text === "string" ? data.item.payload.text : "";
+          state.pendingInbox.set(data.inboxID, { prompt });
+          return;
+        }
+        case "session.inbox.delivered": {
+          if (typeof data.inboxID !== "string" || !data.inboxID) {
+            return;
+          }
+          const state = sessions.get(sessionID);
+          const pending = state?.pendingInbox.get(data.inboxID);
+          if (!pending) {
+            return;
+          }
+          state.pendingInbox.delete(data.inboxID);
           state.turnID = data.inboxID;
-          state.prompt = typeof data.item?.payload?.text === "string" ? data.item.payload.text : "";
+          state.prompt = pending.prompt;
           state.assistantID = "";
           state.textParts = [];
           emit({
@@ -94,6 +117,13 @@ export default {
             turn_id: state.turnID,
             prompt: state.prompt,
           });
+          return;
+        }
+        case "session.inbox.cancelled": {
+          if (typeof data.inboxID !== "string" || !data.inboxID) {
+            return;
+          }
+          sessions.get(sessionID)?.pendingInbox.delete(data.inboxID);
           return;
         }
         case "session.tool.called": {

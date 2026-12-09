@@ -2,18 +2,14 @@ package agentexecution
 
 import (
 	"context"
-	"encoding/json"
-	"os"
+	"fmt"
 	"path/filepath"
-	"strings"
-	"sync"
 
 	"github.com/ybz21/Roami/internal/agent"
 	"github.com/ybz21/Roami/internal/agent/execution/opencode"
 	"github.com/ybz21/Roami/internal/agent/execution/record"
 	agentlifecycle "github.com/ybz21/Roami/internal/agent/lifecycle"
 	"github.com/ybz21/Roami/internal/cli/spawn"
-	metadb "github.com/ybz21/Roami/internal/storage"
 	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
 )
 
@@ -22,52 +18,11 @@ type opencodeResidentTUIAdapter struct{}
 var (
 	_ ResidentTUIAdapter           = opencodeResidentTUIAdapter{}
 	_ EventConversationIDValidator = opencodeResidentTUIAdapter{}
+	_ ValidatedCommandBuilder      = opencodeResidentTUIAdapter{}
 )
 
 func init() {
 	mustRegisterResidentTUIAdapter(opencodeResidentTUIAdapter{})
-}
-
-type openCodePreparedKey struct {
-	workdir     string
-	sessionUUID string
-}
-
-var (
-	openCodePreparedMu    sync.RWMutex
-	openCodePreparedOrder []openCodePreparedKey
-	openCodePreparedMap   = map[openCodePreparedKey]agentlifecycle.OpenCodePreparedConfig{}
-)
-
-const maxCachedOpenCodePrepared = 64
-
-func rememberOpenCodePreparedConfig(workdir, sessionUUID string, cfg agentlifecycle.OpenCodePreparedConfig) {
-	key := openCodePreparedKey{workdir: workdir, sessionUUID: sessionUUID}
-	openCodePreparedMu.Lock()
-	defer openCodePreparedMu.Unlock()
-	if _, exists := openCodePreparedMap[key]; !exists {
-		if len(openCodePreparedOrder) >= maxCachedOpenCodePrepared {
-			evict := openCodePreparedOrder[0]
-			openCodePreparedOrder = openCodePreparedOrder[1:]
-			delete(openCodePreparedMap, evict)
-		}
-		openCodePreparedOrder = append(openCodePreparedOrder, key)
-	}
-	openCodePreparedMap[key] = cfg
-}
-
-func lookupOpenCodePreparedConfig(workdir, sessionUUID string) (agentlifecycle.OpenCodePreparedConfig, bool) {
-	openCodePreparedMu.RLock()
-	defer openCodePreparedMu.RUnlock()
-	if cfg, ok := openCodePreparedMap[openCodePreparedKey{workdir: workdir, sessionUUID: sessionUUID}]; ok {
-		return cfg, true
-	}
-	if sessionUUID != "" {
-		if cfg, ok := openCodePreparedMap[openCodePreparedKey{workdir: workdir}]; ok {
-			return cfg, true
-		}
-	}
-	return agentlifecycle.OpenCodePreparedConfig{}, false
 }
 
 func (s Service) opencode() opencode.Session {
@@ -86,78 +41,44 @@ func (opencodeResidentTUIAdapter) HookConfig(executable string) (map[string]any,
 
 func (opencodeResidentTUIAdapter) PrepareInteractive(rt runtime.Runtime, ac spawn.AgentConfig) (prepared spawn.AgentConfig, hasLifecycleHooks bool, err error) {
 	prepared, err = ac.PrepareInteractive(rt)
-	if err != nil || !prepared.HasLifecycleHooks() {
-		return prepared, false, err
-	}
-	executable, err := os.Executable()
 	if err != nil {
 		return prepared, false, err
 	}
-	paths, err := metadb.ResolvePaths(rt.HomeDir, rt.DataDir)
-	if err != nil {
+	if !prepared.HasLifecycleHooks() {
+		return prepared, false, nil
+	}
+	if err = prepared.ValidateInteractiveLaunch(); err != nil {
 		return prepared, false, err
 	}
-	cfg, err := agentlifecycle.OpenCodePreparedConfigFor(agentlifecycle.SessionOptions{
-		Executable: executable, Directory: prepared.Workdir,
-		HomeDir: paths.Home, DataDir: paths.Data, DatabaseDir: paths.Database, BackupDir: paths.Backup,
-	})
-	if err != nil {
-		return prepared, false, err
-	}
-	rememberOpenCodePreparedConfig(prepared.Workdir, prepared.SessionUUID, cfg)
 	return prepared, true, nil
 }
 
-func (opencodeResidentTUIAdapter) BuildLaunch(ac spawn.AgentConfig, promptFile string) string {
-	return buildOpenCodeResidentCommand(ac, "", promptFile)
+// ValidateLaunchConfig fails closed before exec if scoped lifecycle config is missing or cannot encode.
+func (opencodeResidentTUIAdapter) ValidateLaunchConfig(ac spawn.AgentConfig, conversation string) error {
+	if !ac.HasLifecycleHooks() {
+		return fmt.Errorf("OPENCODE_LIFECYCLE_CONFIG_MISSING")
+	}
+	if err := ac.ValidateInteractiveLaunch(); err != nil {
+		return err
+	}
+	if conversation != "" && !agent.ValidOpenCodeConversationID(conversation) {
+		return fmt.Errorf("INVALID_OPENCODE_CONVERSATION_ID")
+	}
+	return nil
 }
 
-func (opencodeResidentTUIAdapter) BuildResume(ac spawn.AgentConfig, conversation, promptFile string) string {
-	return buildOpenCodeResidentCommand(ac, conversation, promptFile)
+func (a opencodeResidentTUIAdapter) BuildLaunch(ac spawn.AgentConfig, promptFile string) string {
+	if a.ValidateLaunchConfig(ac, "") != nil {
+		return ""
+	}
+	return ac.InteractiveFromPromptFile(promptFile)
 }
 
-func buildOpenCodeResidentCommand(ac spawn.AgentConfig, conversation, promptFile string) string {
-	bin := "opencode"
-	if resolved, err := agent.ResolveBinary("opencode"); err == nil && resolved != "" {
-		bin = resolved
+func (a opencodeResidentTUIAdapter) BuildResume(ac spawn.AgentConfig, conversation, promptFile string) string {
+	if conversation == "" || a.ValidateLaunchConfig(ac, conversation) != nil {
+		return ""
 	}
-	var configContent string
-	if ac.HasLifecycleHooks() {
-		if cfg, ok := lookupOpenCodePreparedConfig(ac.Workdir, ac.SessionUUID); ok {
-			if encoded, err := cfg.ConfigContent(ac.Model); err == nil {
-				configContent = encoded
-			}
-		}
-	}
-	// Root `opencode` rejects `--model`; model selection is supplied via OPENCODE_CONFIG_CONTENT.
-	if configContent == "" && ac.Model != "" {
-		if encoded, err := json.Marshal(map[string]any{"model": ac.Model}); err == nil {
-			configContent = string(encoded)
-		}
-	}
-
-	var b strings.Builder
-	b.WriteString("cd ")
-	b.WriteString(quote(ac.Workdir))
-	b.WriteString(" && ")
-	if configContent != "" {
-		b.WriteString("OPENCODE_CONFIG_CONTENT=")
-		b.WriteString(quote(configContent))
-		b.WriteByte(' ')
-	}
-	b.WriteString(quote(bin))
-	b.WriteString(" --standalone")
-	if ac.Permission == "auto" || ac.Permission == "dangerously-skip-permissions" {
-		b.WriteString(" --auto")
-	}
-	if conversation != "" {
-		b.WriteString(" --session ")
-		b.WriteString(quote(conversation))
-	}
-	b.WriteString(` --prompt "$(cat `)
-	b.WriteString(quote(promptFile))
-	b.WriteString(`)"`)
-	return b.String()
+	return ac.ResumeInteractiveFromPromptFile(conversation, promptFile)
 }
 
 func (opencodeResidentTUIAdapter) NormalizeEvent(event SessionEvent) (SessionEvent, bool, bool) {

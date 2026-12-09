@@ -76,14 +76,36 @@ func HasInteractivePreparer(kind string) bool {
 	return ok
 }
 
+// InteractiveEnvBuilder encodes scoped environment variables for an interactive launch with the resolved model.
+type InteractiveEnvBuilder interface {
+	Env(model string) (map[string]string, error)
+}
+
+// InteractiveConfigPreparer is an optional extension of InteractivePreparer for providers
+// that inject scoped lifecycle callbacks via environment variables alongside CLI flags.
+type InteractiveConfigPreparer interface {
+	InteractivePreparer
+	PrepareInteractiveConfig(ctx context.Context, options SessionOptions) (args []string, env InteractiveEnvBuilder, err error)
+}
+
 // PrepareInteractive builds scoped lifecycle arguments when kind has a registered preparer.
 func PrepareInteractive(ctx context.Context, kind string, options SessionOptions) (args []string, supported bool, err error) {
+	args, _, supported, err = PrepareInteractiveConfig(ctx, kind, options)
+	return args, supported, err
+}
+
+// PrepareInteractiveConfig builds scoped lifecycle arguments and optional env builder for a registered preparer.
+func PrepareInteractiveConfig(ctx context.Context, kind string, options SessionOptions) (args []string, env InteractiveEnvBuilder, supported bool, err error) {
 	preparer, ok := lookupInteractivePreparer(kind)
 	if !ok {
-		return nil, false, nil
+		return nil, nil, false, nil
+	}
+	if configPreparer, ok := preparer.(InteractiveConfigPreparer); ok {
+		args, env, err = configPreparer.PrepareInteractiveConfig(ctx, options)
+		return args, env, true, err
 	}
 	args, err = preparer.PrepareInteractive(ctx, options)
-	return args, true, err
+	return args, nil, true, err
 }
 
 // ResumeInteractiveArgs returns the resume arguments and whether SessionUUID must be cleared before prefixing.

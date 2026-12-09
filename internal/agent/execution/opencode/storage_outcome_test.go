@@ -308,3 +308,61 @@ func TestOpenCodeTranscriptTailReadsChronologicalExcerptsAndFailsClosed(t *testi
 		t.Fatalf("busy session tail err=%v", err)
 	}
 }
+
+func TestOpenCodeStorageRejectsOversizedRowAndCumulativeBudget(t *testing.T) {
+	const (
+		sessionID = "ses_budget_verify_01"
+		turnID    = "msg_budget_turn_1"
+		prompt    = "check budgets"
+	)
+	promptHash := execrecord.Hash(prompt)
+
+	origRowCap := maxOpenCodeRowBytes
+	origEvidenceCap := maxOpenCodeEvidenceBytes
+	t.Cleanup(func() {
+		maxOpenCodeRowBytes = origRowCap
+		maxOpenCodeEvidenceBytes = origEvidenceCap
+	})
+
+	t.Run("single row exceeds maxOpenCodeRowBytes", func(t *testing.T) {
+		maxOpenCodeRowBytes = 256
+		maxOpenCodeEvidenceBytes = 4096
+		home := t.TempDir()
+		dir := t.TempDir()
+		createOpenCodeFixtureDB(t, home, sessionID, dir, nil, 1600, 1100, "succeeded", []dbFixtureMessage{
+			{ID: turnID, Kind: "user", Seq: 1, Created: 1100, Updated: 1100, Data: map[string]any{"text": prompt, "time": map[string]any{"created": 1100}}},
+			{ID: "msg_big_asst", Kind: "assistant", Seq: 2, Created: 1200, Updated: 1500, Data: map[string]any{
+				"finish": "stop", "time": map[string]any{"created": 1200, "completed": 1500},
+				"content": []any{map[string]any{"type": "text", "text": strings.Repeat("X", 512)}},
+			}},
+			{ID: "msg_idle", Kind: "idle", Seq: 3, Created: 1600, Updated: 1600, Data: map[string]any{"outcome": "succeeded", "time": map[string]any{"created": 1600}}},
+		})
+		binding := execrecord.SessionBinding{ProviderID: sessionID, Directory: dir, ProviderHome: home}
+		if res, _ := ObservedOutcome(binding, turnID, promptHash, false); res != nil {
+			t.Fatalf("oversized single row must fail closed: %+v", res)
+		}
+		if _, err := TranscriptTail(binding); err == nil || err.Error() != "ROLLOVER_TRANSCRIPT_UNAVAILABLE" {
+			t.Fatalf("oversized single row tail err=%v", err)
+		}
+	})
+
+	t.Run("cumulative rows exceed maxOpenCodeEvidenceBytes", func(t *testing.T) {
+		maxOpenCodeRowBytes = 1024
+		maxOpenCodeEvidenceBytes = 400
+		home := t.TempDir()
+		dir := t.TempDir()
+		createOpenCodeFixtureDB(t, home, sessionID, dir, nil, 1600, 1100, "succeeded", []dbFixtureMessage{
+			{ID: "msg_filler_1", Kind: "assistant", Seq: 1, Created: 900, Updated: 900, Data: map[string]any{"finish": "stop", "content": []any{map[string]any{"type": "text", "text": strings.Repeat("A", 180)}}}},
+			{ID: turnID, Kind: "user", Seq: 2, Created: 1100, Updated: 1100, Data: map[string]any{"text": prompt, "time": map[string]any{"created": 1100}}},
+			{ID: "msg_asst_ok", Kind: "assistant", Seq: 3, Created: 1200, Updated: 1500, Data: map[string]any{
+				"finish": "stop", "time": map[string]any{"created": 1200, "completed": 1500},
+				"content": []any{map[string]any{"type": "text", "text": strings.Repeat("B", 180)}},
+			}},
+			{ID: "msg_idle", Kind: "idle", Seq: 4, Created: 1600, Updated: 1600, Data: map[string]any{"outcome": "succeeded", "time": map[string]any{"created": 1600}}},
+		})
+		binding := execrecord.SessionBinding{ProviderID: sessionID, Directory: dir, ProviderHome: home}
+		if res, _ := ObservedOutcome(binding, turnID, promptHash, false); res != nil {
+			t.Fatalf("cumulative evidence over budget must fail closed: %+v", res)
+		}
+	})
+}
