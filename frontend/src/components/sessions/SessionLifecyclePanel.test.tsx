@@ -183,3 +183,33 @@ it('offers Remove record for a failed close operation in attention', async () =>
   fireEvent.click(screen.getByRole('button', { name: 'Remove record' }))
   await waitFor(() => expect(lifecycleAction).toHaveBeenCalledWith(failedClose, 'dismiss'))
 })
+
+it('offers the verified local snapshot with an explicit action and keeps Git output in the log', async () => {
+  const failure: LifecycleOperation = {
+    ...op, state: 'attention', intent: { ...op.intent, worktree: true },
+    errorCode: 'LIFECYCLE_WORKSPACE_FETCH_FAILED', errorDetail: 'fatal: Could not resolve host: example.invalid',
+    receipts: { 'workspace-failure': {
+      remote: { phase: 'ls-remote', kind: 'dns' },
+      localBase: { baseRef: 'refs/remotes/origin/main', startOid: '0123456789abcdef' },
+    } },
+  }
+  const view = render(content(failure))
+  expect(screen.getByRole('alert').textContent).toContain('Reading the remote default branch failed.')
+  expect(screen.getByRole('alert').textContent).toContain('Check DNS on the node')
+  expect(screen.getByText(/Local snapshot refs\/remotes\/origin\/main \(0123456789ab\)/)).toBeTruthy()
+  const stderr = screen.getByText(failure.errorDetail!)
+  expect(stderr.closest('details')?.open).toBe(false)
+  expect(lifecycleAction).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: 'Continue with local snapshot' }))
+  await waitFor(() => expect(lifecycleAction).toHaveBeenCalledWith(failure, 'continue-with-local-base'))
+
+  view.rerender(content({ ...failure, receipts: { 'workspace-failure': { remote: { phase: 'fetch', kind: 'auth' } } } }))
+  expect(screen.queryByRole('button', { name: 'Continue with local snapshot' })).toBeNull()
+  expect(screen.getByRole('alert').textContent).toContain('Fetching the remote branch failed.')
+  expect(screen.getByText('No local snapshot is available.')).toBeTruthy()
+
+  view.rerender(content({ ...failure, state: 'succeeded', errorCode: undefined, receipts: {
+    workspace: { durationMs: 10, result: { baseRef: 'refs/remotes/origin/main', startOid: '0123456789abcdef', staleRemote: true } },
+  } }))
+  expect(screen.getByText(/The remote was not synced/)).toBeTruthy()
+})

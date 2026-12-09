@@ -4,7 +4,7 @@
 // HTTP handler 只做薄转发，编排（建 worktree→建会话→失败补偿）在上层组合 API。
 //
 // 硬规则（评审 P0/P1）：
-//   - 仓库身份 = canonical git-common-dir；所有写操作持 common-dir 级 flock。
+//   - 仓库身份 = canonical git-common-dir；工作区写操作持 common-dir 级 flock，远端 refs 由 Git 原子更新。
 //   - base 真相源写 worktree-local config（roam.baseref/startoid/createdby/createdat），
 //     外部 worktree 无字段即 base=unknown，禁止一键合并。
 //   - 最终 branch/path 在锁内分配；ref 输入过 check-ref-format / rev-parse --verify。
@@ -33,6 +33,7 @@ import (
 	"github.com/ybz21/Roami/internal/session/backend"
 	"github.com/ybz21/Roami/internal/session/lifecycle"
 	"golang.org/x/sync/errgroup"
+	"golang.org/x/sync/singleflight"
 )
 
 // ── 错误模型 ──────────────────────────────────────────────
@@ -52,13 +53,15 @@ func errf(code, format string, a ...any) *Err {
 // ── 服务与仓库解析 ────────────────────────────────────────
 
 type Service struct {
-	lifecycle      *sessionlifecycle.Store
-	mu             sync.Mutex
-	cache          map[string]*listCache // key: commonDir
-	onInvalidate   func()
-	remote         map[string]remoteState // key: commonDir（Sync 的远端观测，进程内缓存）
-	homes          *homeStore             // session → 钉死的归属目录（见 sessionhome.go）
-	nativeSessions func(context.Context) []sessionbackend.SessionSummary
+	remoteHeads                    map[remoteHeadKey]*remoteHeadEntry
+	remoteHeadReads, remoteFetches singleflight.Group
+	lifecycle                      *sessionlifecycle.Store
+	mu                             sync.Mutex
+	cache                          map[string]*listCache // key: commonDir
+	onInvalidate                   func()
+	remote                         map[string]remoteState // key: commonDir（Sync 的远端观测，进程内缓存）
+	homes                          *homeStore             // session → 钉死的归属目录（见 sessionhome.go）
+	nativeSessions                 func(context.Context) []sessionbackend.SessionSummary
 }
 
 type listCache struct {
@@ -84,7 +87,7 @@ func New(dataDir string, db *metadb.DB) *Service {
 	if db.OK() {
 		lifecycle = sessionlifecycle.New(db, db.Info().Path)
 	}
-	return &Service{cache: map[string]*listCache{}, remote: map[string]remoteState{}, homes: newHomeStore(dataDir, db), lifecycle: lifecycle}
+	return &Service{remoteHeads: map[remoteHeadKey]*remoteHeadEntry{}, cache: map[string]*listCache{}, remote: map[string]remoteState{}, homes: newHomeStore(dataDir, db), lifecycle: lifecycle}
 }
 
 const (
@@ -284,12 +287,14 @@ type Worktree struct {
 // ── Create ───────────────────────────────────────────────
 
 type CreateReq struct {
-	ExpectedPath string `json:"-"`
-	OperationID  string `json:"-"`
-	Dir          string `json:"dir"`
-	Branch       string `json:"branch"` // 空 = 旧时间戳行为（兼容）
-	Base         string `json:"base"`   // 空 = 仓库默认分支
-	Remote       string `json:"remote"` // 非空则先 fetch remote base
+	localBase         *LocalBase
+	RefreshRemoteHead bool   `json:"-"`
+	ExpectedPath      string `json:"-"`
+	OperationID       string `json:"-"`
+	Dir               string `json:"dir"`
+	Branch            string `json:"branch"` // 空 = 旧时间戳行为（兼容）
+	Base              string `json:"base"`   // 空 = 仓库默认分支
+	Remote            string `json:"remote"` // 非空则先 fetch remote base
 	// Dirname keeps session worktree paths stable across branch renames.
 	Dirname string `json:"dirname"`
 	// Existing = Branch 指的是一条**已存在的本地分支**：检出它，不新建分支。
@@ -298,10 +303,13 @@ type CreateReq struct {
 }
 
 type CreateResp struct {
-	Path     string `json:"path"`
-	Branch   string `json:"branch"`
-	Base     string `json:"base"`
-	StartOid string `json:"startOid"`
+	Path        string `json:"path"`
+	Branch      string `json:"branch"`
+	Base        string `json:"base"`
+	StartOid    string `json:"startOid"`
+	BaseSource  string `json:"baseSource,omitempty"`
+	BaseRef     string `json:"baseRef,omitempty"`
+	StaleRemote bool   `json:"staleRemote,omitempty"`
 }
 
 var slugRe = regexp.MustCompile(`[^a-zA-Z0-9._-]+`)
@@ -356,49 +364,59 @@ func (s *Service) create(ctx context.Context, req CreateReq, prepared *PreparedB
 			return CreateResp{}, errf("BASE_UNRESOLVED", "cannot determine existing branch base")
 		}
 	}
+	reserved := filepath.Join(repo.Root, ".worktrees", pathSlug(req.Dirname))
+	if req.ExpectedPath != "" && canonical(req.ExpectedPath) != canonical(reserved) {
+		return CreateResp{}, errf("LIFECYCLE_IDENTITY_CHANGED", "reserved workspace moved")
+	}
+	// Reconcile a completed checkout even if the remote is now offline.
+	if req.OperationID != "" && pathExists(reserved) {
+		unlock, err := s.lock(ctx, repo)
+		if err != nil {
+			return CreateResp{}, err
+		}
+		result, err := recoverCreation(ctx, reserved, req.OperationID)
+		unlock()
+		if err != nil || result.Path != "" {
+			return result, err
+		}
+	}
+
+	var startOid string
+	var chosen PreparedBase
+	if !req.Existing {
+		switch {
+		case req.localBase != nil:
+			snapshot := req.localBase
+			oid, e := commitOID(ctx, repo, snapshot.StartOid)
+			if e != nil || oid == "" || oid != snapshot.StartOid || snapshot.BaseRef == "" {
+				return CreateResp{}, errf(LocalBaseUnavailable, "the approved local commit is unavailable")
+			}
+			chosen = PreparedBase{repo: repo.CommonDir, base: snapshot.Base, remote: snapshot.Remote,
+				remoteBranch: snapshot.RemoteBranch, oid: oid, localRef: snapshot.BaseRef}
+		case prepared != nil:
+			if prepared.repo != repo.CommonDir || prepared.oid == "" {
+				return CreateResp{}, errf("BAD_BASE", "prepared base belongs to another repository")
+			}
+			chosen = *prepared
+		default:
+			chosen, err = s.freshBase(ctx, repo, base, strings.TrimSpace(req.Remote), req.RefreshRemoteHead)
+			if err != nil {
+				return CreateResp{}, err
+			}
+		}
+		startOid, base = chosen.oid, chosen.base
+	}
+
 	unlock, err := s.lock(ctx, repo)
 	if err != nil {
 		return CreateResp{}, err
 	}
 	defer unlock()
 	defer s.invalidate(repo)
-	if req.ExpectedPath != "" && canonical(req.ExpectedPath) != canonical(filepath.Join(repo.Root, ".worktrees", pathSlug(req.Dirname))) {
-		return CreateResp{}, errf("LIFECYCLE_IDENTITY_CHANGED", "reserved workspace moved")
-	}
 	if req.OperationID != "" {
-		path := filepath.Join(repo.Root, ".worktrees", pathSlug(req.Dirname))
-		if pathExists(path) {
-			owner, e := git(ctx, path, "config", "--worktree", "--get", "roam.lifecycle-operation")
-			if e != nil || strings.TrimSpace(owner) != req.OperationID {
-				return CreateResp{}, errf("LIFECYCLE_IDENTITY_CHANGED", "reserved worktree path is already occupied")
-			}
-			branch, e := git(ctx, path, "symbolic-ref", "--short", "HEAD")
-			if e != nil {
-				return CreateResp{}, e
-			}
-			base, _ := git(ctx, path, "config", "--worktree", "--get", "roam.baseref")
-			start, _ := git(ctx, path, "config", "--worktree", "--get", "roam.startoid")
-			if base == "" || start == "" {
-				return CreateResp{}, errf("LIFECYCLE_RESULT_UNKNOWN", "worktree preparation was interrupted")
-			}
-			return CreateResp{Path: path, Branch: strings.TrimSpace(branch), Base: strings.TrimSpace(base), StartOid: strings.TrimSpace(start)}, nil
+		if result, err := recoverCreation(ctx, reserved, req.OperationID); err != nil || result.Path != "" {
+			return result, err
 		}
-	}
-	var startOid string
-	var chosen PreparedBase
-	if !req.Existing {
-		if prepared != nil {
-			if prepared.repo != repo.Root || prepared.oid == "" {
-				return CreateResp{}, errf("BAD_BASE", "prepared base belongs to another repository")
-			}
-			chosen = *prepared
-		} else {
-			chosen, err = s.freshBase(ctx, repo, base, strings.TrimSpace(req.Remote))
-			if err != nil {
-				return CreateResp{}, err
-			}
-		}
-		startOid, base = chosen.oid, chosen.base
 	}
 
 	branch := strings.TrimSpace(req.Branch)
@@ -479,8 +497,10 @@ func (s *Service) create(ctx context.Context, req CreateReq, prepared *PreparedB
 		"roam.createdby": "roam",
 		"roam.createdat": time.Now().Format(time.RFC3339),
 	}
-	if req.OperationID != "" {
-		ident["roam.lifecycle-operation"] = req.OperationID
+	result := CreateResp{Path: path, Branch: finalBranch, Base: base, StartOid: startOid}
+	if chosen.localRef != "" {
+		result.BaseSource, result.BaseRef, result.StaleRemote = "local-cache", chosen.localRef, true
+		ident["roam.local-baseref"] = chosen.localRef
 	}
 	if !req.Existing {
 		ident["roam.baseremote"] = chosen.remote
@@ -489,19 +509,55 @@ func (s *Service) create(ctx context.Context, req CreateReq, prepared *PreparedB
 	if req.Existing {
 		ident["roam.adopted"] = "1" // 分支不是我们建的：收尾时别顺手删掉它
 	}
-	for k, v := range ident {
-		if out, e := git(ctx, path, "config", "--worktree", k, v); e != nil {
-			// 写身份失败视为创建失败：反向补偿，绝不留下无身份的"roam worktree"。
-			// 收养来的分支是用户自己的，补偿只拆 worktree，不许删分支。
-			_, _ = git(ctx, repo.Root, "worktree", "remove", "--force", "--", path)
-			if !req.Existing {
-				_, _ = git(ctx, repo.Root, "branch", "-D", "--", finalBranch)
+	writeIdentity := func() error {
+		for k, v := range ident {
+			if out, err := git(ctx, path, "config", "--worktree", k, v); err != nil {
+				return errf("CONFIG_FAILED", "git config --worktree %s: %s", k, out)
 			}
-			return CreateResp{}, errf("CONFIG_FAILED", "git config --worktree %s: %s", k, out)
 		}
+		// A replay can trust the owner marker only after all provenance has been written.
+		if req.OperationID != "" {
+			if out, err := git(ctx, path, "config", "--worktree", "roam.lifecycle-operation", req.OperationID); err != nil {
+				return errf("CONFIG_FAILED", "git config lifecycle owner: %s", out)
+			}
+		}
+		return nil
+	}
+	if err := writeIdentity(); err != nil {
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), DefaultRemoteBudget().LocalOverhead)
+		defer cancel()
+		_, _ = git(cleanup, repo.Root, "worktree", "remove", "--force", "--", path)
+		if !req.Existing {
+			_, _ = git(cleanup, repo.Root, "branch", "-D", "--", finalBranch)
+		}
+		return CreateResp{}, err
 	}
 	s.ensureExclude(repo)
-	return CreateResp{Path: path, Branch: finalBranch, Base: base, StartOid: startOid}, nil
+	return result, nil
+}
+
+func recoverCreation(ctx context.Context, path, operationID string) (CreateResp, error) {
+	if !pathExists(path) {
+		return CreateResp{}, nil
+	}
+	owner, err := git(ctx, path, "config", "--worktree", "--get", "roam.lifecycle-operation")
+	if err != nil || owner != operationID {
+		return CreateResp{}, errf("LIFECYCLE_IDENTITY_CHANGED", "reserved worktree path is already occupied")
+	}
+	branch, err := git(ctx, path, "symbolic-ref", "--short", "HEAD")
+	if err != nil {
+		return CreateResp{}, err
+	}
+	base, _ := git(ctx, path, "config", "--worktree", "--get", "roam.baseref")
+	start, _ := git(ctx, path, "config", "--worktree", "--get", "roam.startoid")
+	if base == "" || start == "" {
+		return CreateResp{}, errf("LIFECYCLE_RESULT_UNKNOWN", "worktree preparation was interrupted")
+	}
+	result := CreateResp{Path: path, Branch: branch, Base: base, StartOid: start}
+	if ref, _ := git(ctx, path, "config", "--worktree", "--get", "roam.local-baseref"); ref != "" {
+		result.BaseSource, result.BaseRef, result.StaleRemote = "local-cache", ref, true
+	}
+	return result, nil
 }
 
 func branchExists(ctx context.Context, repo Repo, name string) bool {
@@ -783,8 +839,6 @@ type SyncResult struct {
 	NoRemote bool   `json:"noRemote,omitempty"` // 无 origin：纯本地仓库，无需同步
 }
 
-const syncTimeout = 45 * time.Second
-
 // Sync 轻量同步远端：一次 ls-remote 观测远端分支集合（S3 branch-gone 的数据源），
 // 再 fetch 各 worktree 的合并目标分支（更新 origin/<base>，S1/S2 的对比对象）。
 // 失败静默退化：保留上次观测、只记错误，绝不阻塞/弹凭据提示（GIT_TERMINAL_PROMPT=0
@@ -799,7 +853,8 @@ func (s *Service) Sync(ctx context.Context, dir string) (SyncResult, error) {
 	if _, e := git(ctx, repo.Root, "remote", "get-url", "origin"); e != nil {
 		return SyncResult{NoRemote: true}, nil
 	}
-	nctx, cancel := context.WithTimeout(ctx, syncTimeout)
+	timeout := DefaultRemoteBudget().SyncTimeout
+	nctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	prev := func() remoteState { s.mu.Lock(); defer s.mu.Unlock(); return s.remote[repo.CommonDir] }()
@@ -814,9 +869,9 @@ func (s *Service) Sync(ctx context.Context, dir string) (SyncResult, error) {
 		return SyncResult{SyncedAt: at, Error: msg}
 	}
 
-	out, e := git(nctx, repo.Root, "ls-remote", "--heads", "origin")
+	out, e := gitRemote(nctx, repo.Root, "origin", "", 1, timeout, "ls-remote", "--heads", "origin")
 	if e != nil {
-		return fail(strings.TrimSpace(out)), nil
+		return fail(e.Error()), nil
 	}
 	heads := map[string]bool{}
 	for _, line := range strings.Split(out, "\n") {
@@ -832,7 +887,7 @@ func (s *Service) Sync(ctx context.Context, dir string) (SyncResult, error) {
 	if b := s.defaultBase(nctx, repo); b != "" {
 		bases[b] = true
 	}
-	if list, e := s.List(ctx, dir); e == nil {
+	if list, e := s.List(nctx, dir); e == nil {
 		for _, w := range list {
 			if !w.IsMain && !w.External && w.Base != "" {
 				bases[w.Base] = true
@@ -847,8 +902,9 @@ func (s *Service) Sync(ctx context.Context, dir string) (SyncResult, error) {
 	}
 	sort.Strings(refspecs)
 	if len(refspecs) > 0 {
-		if out, e := git(nctx, repo.Root, append([]string{"fetch", "--no-tags", "origin"}, refspecs...)...); e != nil {
-			return fail(strings.TrimSpace(out)), nil
+		args := append([]string{"fetch", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--no-auto-maintenance", "--refmap=", "origin"}, refspecs...)
+		if _, e := gitRemote(nctx, repo.Root, "origin", "", 1, timeout, args...); e != nil {
+			return fail(e.Error()), nil
 		}
 	}
 

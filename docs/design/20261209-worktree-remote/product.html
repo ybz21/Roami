@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>工作区远端同步与本地基线恢复｜产品设计</title>
+</head>
+<body>
+  <main>
+    <p><a href="index.html">设计总览</a></p>
+    <h1>产品设计</h1>
+    <p>在代理、DNS、TLS、SSH、鉴权或远端分支异常时，用户需要知道失败发生在查询默认分支还是拉取分支，以及下一步如何处理。</p>
+    <ol>
+      <li>会话停在「准备工作区」。详情显示故障原因与行动建议，展开「启动日志」可查看 Git stderr。</li>
+      <li>有可用快照时，详情显示完整 ref、短提交 ID 和可能落后于远端的提示。选择「基于本地快照继续」后，后台在原操作中检出并继续启动会话。</li>
+      <li>快照不存在时，详情说明情况，保留重试和删除入口。快照在点击前发生变化时，界面提示重试以重新检查基线。</li>
+      <li>恢复后的操作详情标记实际使用的本地 ref、提交和未同步远端状态。</li>
+    </ol>
+    <p><a href="tech.html">技术设计</a></p>
+  </main>
+</body>
+</html>

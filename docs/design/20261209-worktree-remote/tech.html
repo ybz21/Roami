@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>工作区远端同步与本地基线恢复｜技术设计</title>
+</head>
+<body>
+  <main>
+    <p><a href="index.html">设计总览</a></p>
+    <h1>技术设计</h1>
+    <h2>基线解析与仓库锁</h2>
+    <p>远端 HEAD 查询和分支拉取在仓库锁外执行。按 canonical Git common dir、远端和 ref 合并并发请求，远端有效 URL 变化时使用新的请求键。HEAD 符号引用成功后缓存 30 秒。失败不缓存，显式重试可刷新缓存，已在运行的查询仍可共享。每次新拉取用独立临时 ref 解析提交，按旧值更新跟踪 ref，避免覆盖期间发生的并行更新。短持仓库锁完成路径分配、工作区创建和身份写入。</p>
+    <h2>预算</h2>
+    <ul>
+      <li>HEAD 查询最多两次，每次 45 秒。</li>
+      <li>分支拉取最多两次，每次 120 秒。</li>
+      <li>工作区阶段和远端 HTTP 请求至少覆盖上述 330 秒加 30 秒本地操作开销。</li>
+      <li>独立同步最多 45 秒，外层另留本地开销。单个等待方取消后可立即返回，共享 Git 请求继续受自身预算约束。</li>
+    </ul>
+    <h2>生命周期校验与回执</h2>
+    <p><code>POST /api/session-lifecycle/operations/:operation/continue-with-local-base</code> 校验操作版本、幂等请求键、工作区失败状态和本地快照可用性。快照优先采用目标分支的远端跟踪 ref，其次使用同一基线的本地分支。操作保存已校验的 ref 和固定提交供后台恢复，前端只发送操作版本和请求键。</p>
+    <p>失败回执提供 <code>remote.phase</code>、<code>remote.kind</code> 和可用的 <code>localBase</code>。Git stderr 经 URL 脱敏后保留在操作的启动日志。成功的 <code>workspace</code> 回执记录 <code>baseSource: local-cache</code>、<code>baseRef</code>、<code>startOid</code>、<code>staleRemote: true</code>。已写入身份的工作区可在进程重启后恢复其基线来源。</p>
+    <p>创建请求继续强制获取远端基线。已有显式恢复动作和重试入口足以表达本次选择，暂不增加通用 <code>remotePolicy</code> 参数。</p>
+    <p><a href="product.html">产品设计</a></p>
+  </main>
+</body>
+</html>

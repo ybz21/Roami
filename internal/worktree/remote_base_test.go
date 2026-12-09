@@ -173,9 +173,8 @@ printf "fatal: %s for 'https://user:private-pass@example.invalid/repo?credential
 exit 128
 `)
 	ctx := context.Background()
-	timeouts := [2]time.Duration{time.Second, time.Second}
 	for _, remote := range []string{"origin", "denied"} {
-		_, err := gitRemote(ctx, ".", remote+"/main", timeouts, "fetch", remote)
+		_, err := gitRemote(ctx, ".", remote, "main", 2, time.Second, "fetch", remote)
 		if err == nil || !strings.Contains(err.Error(), "attempt 1") || strings.Contains(err.Error(), "private-") {
 			t.Fatalf("expected redacted first attempt, got %v", err)
 		}
@@ -188,25 +187,23 @@ exit 128
 func TestGitRemoteTimeoutStopsTransportChildren(t *testing.T) {
 	fakeRemoteGit(t, "sleep 10 &\nwait\n")
 	started := time.Now()
-	_, err := runGitRemote(context.Background(), ".", 50*time.Millisecond, "fetch")
+	_, _, err := runGitRemote(context.Background(), ".", 50*time.Millisecond, "fetch")
 	if !errors.Is(err, context.DeadlineExceeded) || time.Since(started) > 900*time.Millisecond {
 		t.Fatalf("remote command elapsed=%s err=%v", time.Since(started), err)
 	}
 }
 
 func TestRemoteTimeoutBudgetsAndTransientTLSRetry(t *testing.T) {
-	if remoteHeadTimeouts[0] < 45*time.Second || remoteHeadTimeouts[1] < 45*time.Second {
-		t.Fatalf("remoteHeadTimeouts=%v want >=45s per attempt", remoteHeadTimeouts)
+	budget := DefaultRemoteBudget()
+	remote := budget.HeadAttemptTimeout*time.Duration(budget.HeadAttempts) +
+		budget.FetchAttemptTimeout*time.Duration(budget.FetchAttempts)
+	for name, timeout := range map[string]time.Duration{"workspace": budget.WorkspaceTimeout(), "HTTP": budget.HTTPTimeout()} {
+		if timeout < remote+budget.LocalOverhead {
+			t.Fatalf("%s timeout %v does not cover %v of Git I/O and %v of local work", name, timeout, remote, budget.LocalOverhead)
+		}
 	}
-	if remoteFetchTimeouts[0] < 120*time.Second || remoteFetchTimeouts[1] < 120*time.Second {
-		t.Fatalf("remoteFetchTimeouts=%v want >=120s per attempt", remoteFetchTimeouts)
-	}
-	if syncTimeout < 45*time.Second {
-		t.Fatalf("syncTimeout=%v want >=45s", syncTimeout)
-	}
-	total := remoteHeadTimeouts[0] + remoteHeadTimeouts[1] + remoteFetchTimeouts[0] + remoteFetchTimeouts[1]
-	if total >= 6*time.Minute {
-		t.Fatalf("total remote timeout=%v must fit inside 6m workspace step", total)
+	if budget.HTTPTimeout() < budget.SyncRequestTimeout() || budget.SyncRequestTimeout() < budget.SyncTimeout+budget.LocalOverhead {
+		t.Fatal("HTTP timeout does not cover the sync budget")
 	}
 	if !transientGitRemoteError("fatal: unable to access '<remote URL>': gnutls_handshake() failed", errors.New("exit 128")) {
 		t.Fatal("expected gnutls_handshake failure to be classified as transient")
@@ -228,4 +225,157 @@ func fakeRemoteGit(t *testing.T, script string) {
 	}
 	t.Setenv("ROAMI_TEST_REAL_GIT", git)
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+func TestConcurrentRemoteCreateLeavesRepositoryLockFree(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	repo := mkRepo(t)
+	run := func(args ...string) {
+		t.Helper()
+		if out, err := git(ctx, repo, args...); err != nil {
+			t.Fatalf("git %v: %s: %v", args, out, err)
+		}
+	}
+	remote := filepath.Join(t.TempDir(), "remote.git")
+	run("clone", "--bare", repo, remote)
+	run("remote", "set-url", "origin", remote)
+	run("branch", "local-task")
+	barrier := t.TempDir()
+	t.Setenv("ROAMI_TEST_BARRIER", barrier)
+	fakeRemoteGit(t, `
+if [ "$5" = fetch ]; then
+  printf 'fetch\n' >> "$ROAMI_TEST_BARRIER/fetch"
+  while [ ! -e "$ROAMI_TEST_BARRIER/release" ]; do sleep 0.01; done
+fi
+exec "$ROAMI_TEST_REAL_GIT" "$@"
+`)
+	release := func() {
+		if err := os.WriteFile(filepath.Join(barrier, "release"), nil, 0600); err != nil {
+			t.Error(err)
+		}
+	}
+	defer release()
+
+	s := New("", nil)
+	type outcome struct {
+		result CreateResp
+		err    error
+	}
+	creates := make(chan outcome, 2)
+	start := func(name string) {
+		go func() {
+			result, err := s.Create(ctx, CreateReq{Dir: repo, Branch: name, Base: "main"})
+			creates <- outcome{result, err}
+		}()
+	}
+	start("first")
+	for !pathExists(filepath.Join(barrier, "fetch")) {
+		select {
+		case <-ctx.Done():
+			t.Fatal("fetch did not start")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+
+	// A local write must finish while the remote transport is still blocked.
+	start("second")
+	localCtx, stop := context.WithTimeout(ctx, 3*time.Second)
+	defer stop()
+	local, err := s.Create(localCtx, CreateReq{Dir: repo, Branch: "local-task", Base: "main", Existing: true})
+	if err != nil {
+		t.Fatalf("slow fetch blocked independent local checkout: %v", err)
+	}
+	// Join the fetch flight directly as a barrier before releasing the transport.
+	// The second create must return the same commit and run no extra fetch.
+	key := remoteHeadKey{commonDir: filepath.Join(repo, ".git"), remote: "origin", url: remote}
+	observer := s.remoteFetches.DoChan(key.flightKey()+"\x00main", func() (any, error) {
+		return nil, errors.New("the running fetch was not joined")
+	})
+	release()
+	if shared := <-observer; !shared.Shared || shared.Err != nil {
+		t.Fatalf("shared fetch: %+v", shared)
+	}
+	for range 2 {
+		got := <-creates
+		if got.err != nil || got.result.StartOid != local.StartOid {
+			t.Fatalf("remote checkout: %+v", got)
+		}
+	}
+	if got, err := os.ReadFile(filepath.Join(barrier, "fetch")); err != nil || string(got) != "fetch\n" {
+		t.Fatalf("transport calls=%q: %v", got, err)
+	}
+}
+
+func TestRemoteHeadCacheSuccessExpiryAndRefresh(t *testing.T) {
+	ctx := context.Background()
+	repoPath := mkRepo(t)
+	barrier := t.TempDir()
+	t.Setenv("ROAMI_TEST_BARRIER", barrier)
+	fakeRemoteGit(t, `
+if [ "$5" = ls-remote ]; then
+  printf 'head\n' >> "$ROAMI_TEST_BARRIER/calls"
+  if [ ! -e "$ROAMI_TEST_BARRIER/branch" ]; then
+    printf 'fatal: Could not resolve host: fixture.invalid\n' >&2
+    exit 128
+  fi
+  printf 'ref: refs/heads/%s\tHEAD\n' "$(cat "$ROAMI_TEST_BARRIER/branch")"
+  exit 0
+fi
+exec "$ROAMI_TEST_REAL_GIT" "$@"
+`)
+	s := New("", nil)
+	repo, err := s.ResolveRepo(ctx, repoPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := remoteHeadKey{commonDir: repo.CommonDir, remote: "origin", url: "fixture"}
+	if _, err := s.remoteHead(ctx, repo, key, false); err == nil {
+		t.Fatal("expected DNS failure")
+	}
+	setBranch := func(branch string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(barrier, "branch"), []byte(branch), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	expect := func(refresh bool, want string) {
+		t.Helper()
+		if got, err := s.remoteHead(ctx, repo, key, refresh); err != nil || got != want {
+			t.Fatalf("remote HEAD = %q, %v; want %q", got, err, want)
+		}
+	}
+	setBranch("main")
+	expect(false, "main")
+	setBranch("new-default")
+	expect(false, "main")
+	expect(true, "new-default")
+	s.mu.Lock()
+	s.remoteHeads[key].expires = time.Now().Add(-time.Second)
+	s.mu.Unlock()
+	setBranch("after-expiry")
+	expect(false, "after-expiry")
+	if got, err := os.ReadFile(filepath.Join(barrier, "calls")); err != nil || string(got) != strings.Repeat("head\n", 4) {
+		t.Fatalf("HEAD observations=%q: %v", got, err)
+	}
+}
+
+func TestGitRemoteDiagnosticKinds(t *testing.T) {
+	for _, tc := range []struct{ stderr, kind string }{
+		{"fatal: unable to access 'https://repo.invalid/': Could not resolve proxy: proxy.invalid", "proxy"},
+		{"fatal: unable to access 'https://proxy.example/': Could not resolve host: proxy.example", "dns"},
+		{"fatal: unable to access 'https://repo.invalid/': gnutls_handshake() failed", "tls"},
+		{"ssh: connect to host repo.invalid port 22: Connection timed out", "ssh"},
+		{"git@repo.invalid: Permission denied (publickey).", "auth"},
+		{"fatal: couldn't find remote ref refs/heads/main", "remote_ref"},
+		{"fatal: unable to access 'https://repo.invalid/': Operation timed out", "timeout"},
+		{"fatal: unexpected disconnect", "unknown"},
+	} {
+		if got := gitRemoteKind(tc.stderr, errors.New("exit 128")); got != tc.kind {
+			t.Errorf("kind=%s want=%s for %q", got, tc.kind, tc.stderr)
+		}
+	}
+	if got := gitRemoteKind("", context.DeadlineExceeded); got != "timeout" {
+		t.Fatalf("context timeout classified as %q", got)
+	}
 }
