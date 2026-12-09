@@ -38,8 +38,8 @@
 ```yaml
 sdk:
   enabled: true
-  # 供第三方服务端 BFF 换取 EmbedToken 的 Master Key，请使用高熵随机串
-  api_key: "replace-with-strong-random-key"
+  # 供第三方服务端 BFF 换取 EmbedToken 的 Master Key（建议通过环境变量 ROAMI_SDK_API_KEY 注入）
+  api_key: ""
   # 允许跨域调用 API 与建立终端 WebSocket 的第三方前端来源
   allowed_origins:
     - https://platform.example.com
@@ -63,7 +63,7 @@ sdk:
 | 环境变量 | 对应配置 | 示例 |
 | --- | --- | --- |
 | `ROAMI_SDK_ENABLED` | `sdk.enabled` | `true` |
-| `ROAMI_SDK_API_KEY` | `sdk.api_key` | `replace-with-strong-random-key` |
+| `ROAMI_SDK_API_KEY` | `sdk.api_key` | `<your-random-key>` |
 | `ROAMI_SDK_ALLOWED_ORIGINS` | `sdk.allowed_origins` | `https://platform.example.com,http://localhost:5173` |
 | `ROAMI_SDK_FRAME_ANCESTORS` | `sdk.frame_ancestors` | `https://platform.example.com` |
 | `ROAMI_SDK_ALLOWED_ROOTS` | `sdk.allowed_roots` | `/srv/workspaces,/data/repos` |
@@ -133,7 +133,7 @@ export async function issueUserEmbedToken(userId: string, teamRepoRoot: string) 
 ```bash
 curl -sS -X POST https://roami.example.com:13579/api/sdk/tokens \
   -H 'Content-Type: application/json' \
-  -H 'X-Roami-SDK-Key: replace-with-strong-random-key' \
+  -H "X-Roami-SDK-Key: ${ROAMI_SDK_API_KEY}" \
   -d '{
     "subject": "tenant-1:alice",
     "ttlSeconds": 1800,

@@ -9,7 +9,7 @@
 ```yaml
 sdk:
   enabled: true
-  api_key: "your-master-sdk-key"
+  api_key: "" # 建议通过环境变量 ROAMI_SDK_API_KEY 注入
   allowed_origins:
     - https://your-platform.example.com
   frame_ancestors:
