@@ -9,8 +9,6 @@ import (
 	"reflect"
 
 	"github.com/ybz21/Roami/internal/agent"
-	"github.com/ybz21/Roami/internal/agent/execution/claude"
-	"github.com/ybz21/Roami/internal/agent/execution/codex"
 	"github.com/ybz21/Roami/internal/agent/execution/journal"
 	"github.com/ybz21/Roami/internal/agent/execution/process"
 	"github.com/ybz21/Roami/internal/agent/execution/record"
@@ -87,13 +85,11 @@ func (s Service) restoreProviderSession(ctx context.Context, dir string, spec Sp
 		spec.AllowMetered = source.Spec.AllowMetered
 	}
 	routes := recoveryRoutes(spec, source)
-	if routes.ClassifierModel != "" {
-		if _, err = s.claude().LaunchRoutes(ctx, routes, *source.Receipt.Binding); err != nil {
-			return Status{}, err
-		}
-	} else if routes.Executor == "claude" && routes.Model != "" {
-		if _, err = s.claude().RecoveryGateway(ctx, routes.Model); err != nil {
-			return Status{}, err
+	if adapter, ok := residentTUIAdapter(routes.Executor); ok {
+		if configurer, ok := adapter.(LaunchConfigurer); ok {
+			if err = configurer.ValidateRecoveryRoutes(ctx, s, routes, *source.Receipt.Binding); err != nil {
+				return Status{}, err
+			}
 		}
 	}
 	claim := filepath.Join(filepath.Dir(path), "recovery-claim.json")
@@ -406,17 +402,18 @@ func (s Service) providerRecoveryTerminalSource(source providerRecoverySource) (
 // The caller holds the original lifecycle lock until it records the recovery claim.
 func (s Service) providerRecovery(ctx context.Context, spec Spec, source providerRecoverySource) (Workspace, error) {
 	prior, receipt, state := source.Spec, source.Receipt, source.Lifecycle
+	adapter, adapterOK := residentTUIAdapter(spec.Executor)
 	if state.ModelSelection != nil {
 		return Workspace{}, fmt.Errorf("SESSION_MODEL_SELECTION_PENDING")
 	}
 	if spec.RestoreBinding && (spec.Model != state.ConfiguredModel() || spec.ClassifierModel != state.ClassifierModel) ||
-		spec.Executor == "codex" && spec.Model != "" && spec.Model != state.ConfiguredModel() {
+		adapterOK && !adapter.AllowsRecoveryModelChange() && spec.Model != "" && spec.Model != state.ConfiguredModel() {
 		return Workspace{}, fmt.Errorf("SESSION_RECOVERY_BINDING_CONFLICT")
 	}
 	if state.ClassifierModel != "" && spec.ClassifierModel == "" {
 		return Workspace{}, fmt.Errorf("SESSION_RECOVERY_CLASSIFIER_REQUIRED")
 	}
-	if spec.ResumeFrom == "" || spec.ResumeFrom == spec.Key || prior.Key != spec.ResumeFrom || !spec.Persistent || !prior.Persistent || prior.Executor != spec.Executor || (spec.Executor != "codex" && spec.Executor != "claude") || receipt.Binding == nil || receipt.Workspace == nil || spec.SessionID != receipt.Session || receipt.Binding.ID != receipt.Session || !record.ConversationID.MatchString(spec.ResumeProvider) || receipt.Binding.ProviderID != spec.ResumeProvider {
+	if spec.ResumeFrom == "" || spec.ResumeFrom == spec.Key || prior.Key != spec.ResumeFrom || !spec.Persistent || !prior.Persistent || prior.Executor != spec.Executor || !adapterOK || receipt.Binding == nil || receipt.Workspace == nil || spec.SessionID != receipt.Session || receipt.Binding.ID != receipt.Session || !record.ConversationID.MatchString(spec.ResumeProvider) || receipt.Binding.ProviderID != spec.ResumeProvider {
 		return Workspace{}, fmt.Errorf("SESSION_RECOVERY_BINDING_CONFLICT")
 	}
 	terminal, err := s.providerRecoveryTerminalSource(source)
@@ -434,7 +431,12 @@ func (s Service) providerRecovery(ctx context.Context, spec Spec, source provide
 	}
 	var result Result
 	resultErr := journal.Read(filepath.Join(dir, "result.json"), &result)
-	localModelOnly := resultErr == nil && spec.Executor == "claude" && result.ErrorCode == claude.ClaudeUnsubmittedModelCode
+	localModelOnly := false
+	if resultErr == nil {
+		if configurer, ok := adapter.(LaunchConfigurer); ok {
+			localModelOnly = configurer.SkipRecoveryPromptHash(result)
+		}
+	}
 	if !localModelOnly && state.PromptHash != record.Hash(record.SessionPrompt(dir, prior)) {
 		return Workspace{}, fmt.Errorf("SESSION_RECOVERY_SOURCE_CHANGED")
 	}
@@ -450,11 +452,9 @@ func (s Service) providerRecovery(ctx context.Context, spec Spec, source provide
 	if binding.ProviderHome == "" || binding.ProviderHomeProof == "" || sessionDirectoryProof(binding.ProviderHome) != binding.ProviderHomeProof {
 		return Workspace{}, fmt.Errorf("SESSION_RECOVERY_TRANSCRIPT_UNAVAILABLE")
 	}
-	if spec.Executor == "codex" {
-		if result, _ := codex.CodexOutcome(binding, state.TurnID, state.PromptHash, result.State == "cancelled"); result == nil {
-			return Workspace{}, fmt.Errorf("SESSION_RECOVERY_TRANSCRIPT_UNAVAILABLE")
-		}
-	} else if !s.claude().RecoveryTranscriptValid(dir, spec, prior, receipt, state, result, localModelOnly) {
+	if !adapter.VerifyRecoveryTranscript(s, RecoveryTranscriptCheck{
+		Dir: dir, Spec: spec, Prior: prior, Receipt: receipt, Lifecycle: state, Result: result, LocalModelOnly: localModelOnly,
+	}) {
 		return Workspace{}, fmt.Errorf("SESSION_RECOVERY_TRANSCRIPT_UNAVAILABLE")
 	}
 	return s.recoveryWorkspace(ctx, *receipt.Workspace)

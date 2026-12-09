@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/ybz21/Roami/internal/agent/execution/claude"
 	"github.com/ybz21/Roami/internal/agent/execution/journal"
 	"github.com/ybz21/Roami/internal/agent/execution/record"
 )
@@ -26,14 +25,20 @@ func (s Service) ReconcileSession(ctx context.Context, key string) (Status, erro
 	defer unlock()
 	var spec Spec
 	var receipt Receipt
-	if journal.Read(filepath.Join(dir, "spec.json"), &spec) != nil || spec.Key != key || (spec.Executor != "codex" && spec.Executor != "claude") || journal.Read(filepath.Join(dir, "receipt.json"), &receipt) != nil || receipt.Binding == nil || receipt.Binding.ProviderID == "" {
+	if journal.Read(filepath.Join(dir, "spec.json"), &spec) != nil || spec.Key != key || journal.Read(filepath.Join(dir, "receipt.json"), &receipt) != nil || receipt.Binding == nil || receipt.Binding.ProviderID == "" {
+		return empty, fmt.Errorf("SESSION_RECONCILIATION_BINDING_REQUIRED")
+	}
+	adapter, ok := residentTUIAdapter(spec.Executor)
+	if !ok {
 		return empty, fmt.Errorf("SESSION_RECONCILIATION_BINDING_REQUIRED")
 	}
 	var previous Result
 	hasResult := false
 	if err = journal.Read(filepath.Join(dir, "result.json"), &previous); err == nil {
-		if spec.Executor == "claude" && claude.ClaudeModelIdleResult(previous) {
-			return s.claude().ReconcileClaudeModelIdle(ctx, key, receipt, previous)
+		if controllable, ok := adapter.(ModelControllableAdapter); ok {
+			if status, handled, err := controllable.ReconcileModelIdleResult(ctx, s, key, receipt, previous); handled || err != nil {
+				return status, err
+			}
 		}
 		if previous.Summary != "SESSION_SCOPE_CHANGED_STOPPED" || previous.InputStopped == nil || !*previous.InputStopped || previous.OutcomeKnown == nil || !*previous.OutcomeKnown || previous.State != "failed" || !record.EvidenceDigest.MatchString(previous.StopEvidence) {
 			return empty, fmt.Errorf("SESSION_RECONCILIATION_RESULT_CONFLICT")
@@ -44,8 +49,10 @@ func (s Service) ReconcileSession(ctx context.Context, key string) (Status, erro
 	}
 	binding, err := s.paneBinding(receipt.Binding.Name, false)
 	if err != nil || binding.ResourceID() != receipt.Binding.ResourceID() || binding.PID != receipt.Binding.PID || binding.Directory != receipt.Binding.Directory {
-		if spec.Executor == "claude" && s.sessionExecutionMissing(*receipt.Binding) {
-			return s.claude().ReconcileMissingClaudeExecution(ctx, key, dir, spec, receipt, previous, hasResult)
+		if reconciler, ok := adapter.(ExtendedReconciler); ok {
+			if status, handled, err := reconciler.ReconcileMissingExecution(ctx, s, key, dir, spec, receipt, previous, hasResult); handled || err != nil {
+				return status, err
+			}
 		}
 		return empty, fmt.Errorf("SESSION_RECONCILIATION_BINDING_CHANGED")
 	}
@@ -66,8 +73,8 @@ func (s Service) ReconcileSession(ctx context.Context, key string) (Status, erro
 		receipt.State = "failed"
 		return Status{Receipt: receipt, Result: &previous}, nil
 	}
-	if spec.Executor == "claude" {
-		return s.claude().Reconcile(ctx, key, dir, path, spec, receipt, binding, &state, previous, hasResult)
-	}
-	return s.codex().Reconcile(ctx, key, dir, path, spec, receipt, binding, &state, previous, hasResult)
+	return adapter.ReconcileSession(ctx, s, SessionReconciliationRequest{
+		Key: key, Dir: dir, StatePath: path, Spec: spec, Receipt: receipt,
+		Binding: binding, State: &state, Previous: previous, HasResult: hasResult,
+	})
 }

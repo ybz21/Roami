@@ -6,7 +6,6 @@ import (
 	"reflect"
 	"regexp"
 
-	"github.com/ybz21/Roami/internal/agent/execution/claude"
 	"github.com/ybz21/Roami/internal/agent/execution/journal"
 	"github.com/ybz21/Roami/internal/agent/execution/process"
 	"github.com/ybz21/Roami/internal/agent/execution/record"
@@ -66,18 +65,10 @@ func preparedSelection(key string, spec Spec, receipt Receipt, state record.Life
 		return PreparedSession{}, fmt.Errorf("SESSION_PREPARATION_UNCONFIRMED")
 	}
 	selected := PreparedSession{LaunchKey: key, SessionID: receipt.Session, Executor: spec.Executor, ConfiguredModel: state.ConfiguredModel(), ClassifierModel: state.ClassifierModel, Binding: state.Binding, Workspace: *receipt.Workspace, Ready: true, RecoveredFrom: receipt.RecoveredFrom, CompletedKey: settledKey}
-	if spec.Executor == "claude" && settledKey != key && settledKey != "" && later[0].Spec.Persistent &&
-		later[0].Spec.PreparedFrom == key {
-		r := later[0].Result
-		if r.State == "failed" && r.FinishedMS > 0 && routeRefusalDigest.MatchString(r.StopEvidence) {
-			proof := &PreparedRefusal{LaunchKey: settledKey, Code: r.ErrorCode, FinishedMS: r.FinishedMS, StopEvidence: r.StopEvidence}
-			switch r.ErrorCode {
-			case "MODEL_ROUTE_NO_AVAILABLE_MEMBER", "CLAUDE_COMPACTION_FAILED":
-				if projectMainLaunchKey.MatchString(settledKey) {
-					selected.RouteRefusal = proof
-				}
-			case "CLAUDE_COMPACTION_INPUT_REJECTED":
-				selected.ContextRejection = proof
+	if len(later) == 1 {
+		if adapter, ok := residentTUIAdapter(spec.Executor); ok {
+			if classifier, ok := adapter.(PreparedRefusalAdapter); ok {
+				classifier.ClassifyPreparedRefusal(key, settledKey, later[0], &selected)
 			}
 		}
 	}
@@ -121,12 +112,17 @@ func (s Service) PreparedSession(key string) (PreparedSession, error) {
 	if state.ModelSelection != nil {
 		return PreparedSession{}, fmt.Errorf("SESSION_MODEL_SELECTION_PENDING")
 	}
-	if normalized, _, ok := s.claude().ProvenClaudeModelIdle(state); ok {
-		state = normalized
+	adapter, _ := residentTUIAdapter(state.Executor)
+	if controllable, ok := adapter.(ModelControllableAdapter); ok {
+		if normalized, ok := controllable.NormalizeModelIdle(s, state); ok {
+			state = normalized
+		}
 	}
 	var later []preparedTurnProof
-	if state.CompletedKey == "" && (claude.ProvenClaudeNativeIdle(state) || claude.ConfirmedDirectClaudeIdle(binding, state, path)) {
-		later = append(later, preparedTurnProof{NativeIdle: true})
+	if state.CompletedKey == "" {
+		if observer, ok := adapter.(DirectIdleObserver); ok && observer.ObserveIdle(s, binding, state, path) {
+			later = append(later, preparedTurnProof{NativeIdle: true})
+		}
 	}
 	if state.CompletedKey != key && state.CompletedKey != "" {
 		latestDir, problem := s.directory(state.CompletedKey)

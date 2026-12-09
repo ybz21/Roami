@@ -18,8 +18,12 @@ func (s Service) cancelSession(key string, status Status) (Status, error) {
 		return status, err
 	}
 	if status.State == "unknown" {
-		if cancelled, handled, err := s.claude().CancelRejected(key, status); handled || err != nil {
-			return cancelled, err
+		if adapter, ok := s.adapterForKey(key); ok {
+			if reconciler, ok := adapter.(ExtendedReconciler); ok {
+				if cancelled, handled, err := reconciler.CancelRejected(s, key, status); handled || err != nil {
+					return cancelled, err
+				}
+			}
 		}
 	}
 	// An elapsed observation deadline does not make the still-bound turn uninterruptible.
@@ -51,7 +55,7 @@ func (s Service) cancelSession(key string, status Status) (Status, error) {
 	if state.Structured {
 		return status, nil
 	}
-	if spec.Executor != "codex" && spec.Executor != "claude" {
+	if !supportsResidentTUI(spec.Executor) {
 		return status, nil
 	}
 	if state.LaunchKey != key || state.State != "busy" || state.TurnID == "" || state.Executor != spec.Executor || state.Binding.ProviderID != status.Binding.ProviderID || state.Binding.ResourceID() != binding.ResourceID() || state.Binding.PID != binding.PID || state.Binding.Directory != binding.Directory || record.Hash(record.SessionPrompt(dir, spec)) != state.PromptHash {

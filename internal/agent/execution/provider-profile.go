@@ -6,14 +6,21 @@ import (
 )
 
 func providerHomeKey(executor string) string {
-	if executor == "claude" {
-		return "CLAUDE_CONFIG_DIR"
+	if adapter, ok := residentTUIAdapter(executor); ok {
+		key, _ := adapter.HomeProfile()
+		return key
 	}
-	return "CODEX_HOME"
+	return ""
 }
 
 func restoreProviderHome(executor string, binding SessionBinding) error {
 	key := providerHomeKey(executor)
+	if key == "" {
+		if binding.ProviderHome != "" && providerHome(executor) != binding.ProviderHome {
+			return fmt.Errorf("SESSION_RECOVERY_PROFILE_CHANGED")
+		}
+		return nil
+	}
 	var err error
 	if binding.ProviderHomeExplicit != nil && !*binding.ProviderHomeExplicit {
 		// Claude's default ~/.claude uses ~/.claude.json; an explicit directory does not.

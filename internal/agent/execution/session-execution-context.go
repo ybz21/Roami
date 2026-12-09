@@ -77,7 +77,7 @@ func (s Service) currentNativeContext(pane string, caller int, launchKey string)
 		return empty, fmt.Errorf("SESSION_LIFECYCLE_UNAVAILABLE")
 	}
 	structuredPeer := launchKey != "" && state.Structured
-	if !structuredPeer && state.Executor != "codex" && state.Executor != "claude" {
+	if !structuredPeer && !supportsResidentTUI(state.Executor) {
 		return empty, fmt.Errorf("NATIVE_CONTEXT_PROVIDER_UNSUPPORTED")
 	}
 	if state.State != "busy" || state.EndedIdle || state.LaunchKey == "" ||

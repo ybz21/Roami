@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/ybz21/Roami/internal/agent"
-	"github.com/ybz21/Roami/internal/agent/execution/claude"
 	"github.com/ybz21/Roami/internal/agent/execution/journal"
 	execoutput "github.com/ybz21/Roami/internal/agent/execution/output"
 	"github.com/ybz21/Roami/internal/agent/execution/process"
@@ -45,7 +44,7 @@ func (s Service) directory(key string) (string, error) {
 
 // Launch journals intent before starting tmux. An uncertain launch is reconciled, never replayed.
 func (s Service) Launch(ctx context.Context, spec Spec) (Status, error) {
-	if err := claude.ValidateClassifierLaunch(spec); err != nil {
+	if err := validateResidentLaunch(spec); err != nil {
 		return Status{}, err
 	}
 	if spec.PromptFormat != "" && spec.PromptFormat != "markdown" && spec.PromptFormat != "markdown-session" {
@@ -199,8 +198,12 @@ func (s Service) Status(key string) (status Status, err error) {
 	if status.Binding != nil {
 		return s.sessionExecutionStatus(key, status)
 	}
-	if recovered, ok, problem := s.codex().ReconcileInitial(key, status); ok || problem != nil {
-		return recovered, problem
+	if adapter, ok := s.adapterForKey(key); ok {
+		if initial, ok := adapter.(InitialLaunchController); ok {
+			if recovered, handled, problem := initial.ReconcileInitial(s, key, status); handled || problem != nil {
+				return recovered, problem
+			}
+		}
 	}
 	if strings.HasPrefix(status.Session, executionSessionPrefix) {
 		router, ctx, cancel, err := s.nativeTerminal()
@@ -263,8 +266,12 @@ func (s Service) Cancel(key string) (Status, error) {
 	if status.State != "running" {
 		return status, fmt.Errorf("EXECUTION_STATE_UNKNOWN")
 	}
-	if cancelled, ok, problem := s.codex().CancelInitial(key, status); ok || problem != nil {
-		return cancelled, problem
+	if adapter, ok := s.adapterForKey(key); ok {
+		if initial, ok := adapter.(InitialLaunchController); ok {
+			if cancelled, handled, problem := initial.CancelInitial(s, key, status); handled || problem != nil {
+				return cancelled, problem
+			}
+		}
 	}
 	dir, _ := s.directory(key)
 	if err = journal.Write(filepath.Join(dir, "cancel.json"), map[string]bool{"cancel": true}); err != nil {
@@ -315,7 +322,7 @@ func (s Service) Run(ctx context.Context, key string, stdout, stderr io.Writer) 
 		return fmt.Errorf("SESSION_RUNNER_UNSUPPORTED")
 	}
 	if spec.Persistent {
-		if structured.Supports(spec.Executor) {
+		if structured.Supports(spec.Executor) && !supportsResidentTUI(spec.Executor) {
 			return s.runStructuredSession(ctx, dir, spec, stdout, stderr)
 		}
 		return s.runPersistent(ctx, dir, spec)
