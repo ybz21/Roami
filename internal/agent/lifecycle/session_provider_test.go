@@ -61,9 +61,50 @@ func TestSessionTranscriptProviderDistinguishesUnboundRecoveryFromIdentityMismat
 	if got, managed, err := SessionTranscriptProvider(root, observed, "claude"); got != binding.ProviderID || !managed || err != nil {
 		t.Fatalf("history should be readable after binding: %q %v %v", got, managed, err)
 	}
+	providerHome, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding.ProviderHome = providerHome
+	binding.ProviderHomeProof = DirectoryProof(providerHome)
+	write(binding)
+	if tb, managed, err := SessionTranscriptBinding(root, observed, "claude"); err != nil || !managed || tb.ProviderID != binding.ProviderID || tb.ProviderHome != providerHome {
+		t.Fatalf("verified providerHome binding = %+v %v %v", tb, managed, err)
+	}
+	binding.ProviderHomeProof = "tampered-proof"
+	write(binding)
+	if tb, managed, err := SessionTranscriptBinding(root, observed, "claude"); err == nil || !managed || tb.ProviderID != "" {
+		t.Fatalf("tampered providerHomeProof was accepted: %+v %v %v", tb, managed, err)
+	}
+	binding.ProviderHome, binding.ProviderHomeProof = "", ""
 	binding.Processes = map[int]string{pid: "reused-pid"}
 	write(binding)
 	if got, managed, err := SessionTranscriptProvider(root, observed, "claude"); got != "" || !managed || err == nil {
 		t.Fatalf("stale process was accepted: %q %v %v", got, managed, err)
+	}
+
+	// Managed Pi must require a non-empty, proof-verified ProviderHome and never accept empty ProviderHome.
+	writePi := func(b providerBinding) {
+		t.Helper()
+		raw, err := json.Marshal(map[string]any{"executor": "pi", "state": "idle", "binding": b})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	binding.Processes = map[int]string{pid: token}
+	binding.ProviderID = "pi-session-1"
+	binding.ProviderHome, binding.ProviderHomeProof = "", ""
+	writePi(binding)
+	if tb, managed, err := SessionTranscriptBinding(root, observed, "pi"); err == nil || !managed || tb.ProviderID != "" {
+		t.Fatalf("managed pi with empty ProviderHome was accepted: %+v %v %v", tb, managed, err)
+	}
+	binding.ProviderHome = providerHome
+	binding.ProviderHomeProof = DirectoryProof(providerHome)
+	writePi(binding)
+	if tb, managed, err := SessionTranscriptBinding(root, observed, "pi"); err != nil || !managed || tb.ProviderID != binding.ProviderID || tb.ProviderHome != providerHome {
+		t.Fatalf("managed pi with verified ProviderHome failed: %+v %v %v", tb, managed, err)
 	}
 }

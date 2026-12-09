@@ -14,6 +14,9 @@ import (
 )
 
 func piSessionsRoot() string {
+	if dir := strings.TrimSpace(os.Getenv("PI_CODING_AGENT_DIR")); dir != "" && filepath.IsAbs(dir) {
+		return filepath.Join(filepath.Clean(dir), "sessions")
+	}
 	home, _ := os.UserHomeDir()
 	return filepath.Join(home, ".pi", "agent", "sessions")
 }

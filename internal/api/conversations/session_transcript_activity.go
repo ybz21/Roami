@@ -24,7 +24,9 @@ type activityTranscript struct {
 	offset    int64
 }
 
-func UsesTranscriptActivity(kind string) bool { return kind == "codex" || kind == "claude" }
+func UsesTranscriptActivity(kind string) bool {
+	return kind == "codex" || kind == "claude" || kind == "pi"
+}
 
 func (previous activityTranscripts) sample(panes []Pane, now time.Time, binding func(string, string) (string, bool)) activityTranscripts {
 	next := make(activityTranscripts)
@@ -186,6 +188,8 @@ func transcriptMessageTime(kind, text string, now time.Time) int64 {
 		message = parseCodexLine(text)
 	case "claude":
 		message = parseLine(text)
+	case "pi":
+		message = parsePiActivityLine(text)
 	}
 	if message == nil || (message.Role != "user" && message.Role != "assistant") {
 		return 0
@@ -211,7 +215,8 @@ func activityTranscriptFile(name string, p AgentProcess, uniqueCodexDir bool, bi
 }
 
 func nativeActivityTranscriptFile(p AgentProcess, uniqueCodexDir bool) string {
-	if p.Kind == "codex" {
+	switch p.Kind {
+	case "codex":
 		id := codexResumeID(processArgv(p.Pid))
 		if id != "" {
 			if file := codexActivityFile(id, "", time.Time{}); file != "" {
@@ -225,8 +230,11 @@ func nativeActivityTranscriptFile(p AgentProcess, uniqueCodexDir bool) string {
 			}
 		}
 		return ""
+	case "pi":
+		return piActivityTranscriptFile(p)
+	default:
+		return claudeTranscriptSource(p, "", nil)
 	}
-	return claudeTranscriptSource(p, "", nil)
 }
 
 func codexActivityFile(id, dir string, started time.Time) string {
