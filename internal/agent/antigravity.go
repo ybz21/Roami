@@ -2,15 +2,59 @@ package agent
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/google/uuid"
 )
 
-const AntigravityAPIKeySettings = `{"modelProvider":"gemini"}`
+const (
+	AntigravityAPIKeySettings   = `{"modelProvider":"gemini"}`
+	AntigravityHomeEnvKey       = "ANTIGRAVITY_HOME"
+	antigravityOAuthTokenFile   = "antigravity-oauth-token"
+	maxAntigravityOAuthFileSize = 1 << 20
+)
+
+// AntigravityHomeDir returns the active Antigravity CLI home directory.
+func AntigravityHomeDir() string {
+	if explicit := strings.TrimSpace(os.Getenv(AntigravityHomeEnvKey)); explicit != "" {
+		return explicit
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return ""
+	}
+	return filepath.Join(home, ".gemini", "antigravity-cli")
+}
+
+// AntigravityHasAPIKey reports whether GEMINI_API_KEY is configured in the environment.
+func AntigravityHasAPIKey() bool {
+	return strings.TrimSpace(os.Getenv("GEMINI_API_KEY")) != ""
+}
+
+// AntigravityHasOAuthToken reports whether a non-empty local OAuth token file is present.
+func AntigravityHasOAuthToken() bool {
+	home := AntigravityHomeDir()
+	if home == "" {
+		return false
+	}
+	path := filepath.Join(home, antigravityOAuthTokenFile)
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 || info.Size() > maxAntigravityOAuthFileSize {
+		return false
+	}
+	data, err := os.ReadFile(path)
+	return err == nil && strings.TrimSpace(string(data)) != ""
+}
+
+// AntigravityUseAPIKey reports whether managed launches should route through GEMINI_API_KEY
+// instead of preserving the user's OAuth login state.
+func AntigravityUseAPIKey() bool {
+	return AntigravityHasAPIKey()
+}
 
 func AntigravityManagedConfigured() bool {
-	return strings.TrimSpace(os.Getenv("GEMINI_API_KEY")) != ""
+	return AntigravityHasAPIKey() || AntigravityHasOAuthToken()
 }
 
 func init() { Register(antigravity{}) }
