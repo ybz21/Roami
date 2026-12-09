@@ -55,6 +55,8 @@ type Result struct {
 
 type Status struct {
 	Receipt
+	SessionClosed        bool                `json:"sessionClosed,omitempty"`
+	ClosedCompletedKey   string              `json:"closedCompletedKey,omitempty"`
 	Result               *Result             `json:"result,omitempty"`
 	Progress             *ReportedProgress   `json:"progress,omitempty"`
 	ReportedToolError    *ReportedToolError  `json:"reportedToolError,omitempty"`

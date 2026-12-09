@@ -185,6 +185,13 @@ func (s Service) Status(key string) (status Status, err error) {
 	if err = journal.Read(filepath.Join(dir, "result.json"), &result); err == nil {
 		status.State = result.State
 		status.Result = &result
+		var closed Status
+		if err := journal.Read(filepath.Join(dir, "closed.json"), &closed); err == nil && closed.State == "closed" {
+			status.SessionClosed = true
+			status.ClosedCompletedKey = closed.ClosedCompletedKey
+		} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return status, err
+		}
 		return status, nil
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return status, err

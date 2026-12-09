@@ -27,11 +27,15 @@ import (
 const paneIdentityFormat = "#{session_name}\t#{session_id}\t#{session_created}\t#{pid}\t#{pane_id}\t#{pane_pid}\t#{pane_current_path}"
 
 func (s Service) paneBinding(target string, pane bool) (SessionBinding, error) {
+	return s.observePaneBinding(target, pane, "")
+}
+
+func (s Service) observePaneBinding(target string, pane bool, missingDirectory string) (SessionBinding, error) {
 	if pane && strings.HasPrefix(target, "p-") && os.Getenv("ROAMI_SESSION") != "" {
-		return s.nativePaneBinding(os.Getenv("ROAMI_SESSION"), target)
+		return s.nativePaneBinding(os.Getenv("ROAMI_SESSION"), target, missingDirectory)
 	}
 	if !pane && s.Terminal != nil {
-		binding, err := s.nativePaneBinding(target, "")
+		binding, err := s.nativePaneBinding(target, "", missingDirectory)
 		if err == nil || err.Error() != "SESSION_TARGET_NOT_FOUND" || strings.HasPrefix(target, executionSessionPrefix) || s.Runtime.TmuxBin == "" {
 			return binding, err
 		}
@@ -65,7 +69,7 @@ func (s Service) paneBinding(target string, pane bool) (SessionBinding, error) {
 	if err != nil || pid < 1 || !strings.HasPrefix(fields[4], "%") || !filepath.IsAbs(fields[6]) {
 		return SessionBinding{}, fmt.Errorf("SESSION_OBSERVATION_FAILED")
 	}
-	directory, err := record.CanonicalDirectory(fields[6])
+	directory, err := paneBindingDirectory(fields[6], missingDirectory, pid)
 	if err != nil {
 		return SessionBinding{}, err
 	}
@@ -75,6 +79,21 @@ func (s Service) paneBinding(target string, pane bool) (SessionBinding, error) {
 	}
 	row := runtime.SessionRow{Name: fields[0], TmuxID: fields[1], Created: created}
 	return SessionBinding{Name: fields[0], ID: row.ID(), TmuxID: fields[1], Created: fields[2], Server: fields[3], Pane: fields[4], PID: pid, Directory: directory, HostProof: sessionHostProof(), DirectoryProof: sessionDirectoryProof(directory)}, nil
+}
+
+func paneBindingDirectory(directory, missingDirectory string, pid int) (string, error) {
+	canonical, err := record.CanonicalDirectory(directory)
+	if missingDirectory != "" && errors.Is(err, os.ErrNotExist) {
+		if directory == missingDirectory {
+			return missingDirectory, nil
+		}
+		if directory == missingDirectory+" (deleted)" {
+			if cwd, err := os.Readlink(filepath.Join("/proc", strconv.Itoa(pid), "cwd")); err == nil && cwd == directory {
+				return missingDirectory, nil
+			}
+		}
+	}
+	return canonical, err
 }
 
 func (s Service) lifecycleFile(binding SessionBinding) (string, error) {
@@ -364,6 +383,10 @@ func (s Service) continueSession(ctx context.Context, spec Spec) (Status, error)
 	var state record.Lifecycle
 	if journal.Read(path, &state) != nil || state.Executor != spec.Executor || state.Binding.ProviderID == "" {
 		return Status{}, fmt.Errorf("SESSION_LIFECYCLE_UNAVAILABLE")
+	}
+	if state.Binding.HostProof == "" || state.Binding.HostProof != binding.HostProof ||
+		state.Binding.DirectoryProof == "" || state.Binding.DirectoryProof != binding.DirectoryProof {
+		return Status{}, fmt.Errorf("SESSION_BINDING_UNAVAILABLE")
 	}
 	if state.ModelSelection != nil {
 		return Status{}, fmt.Errorf("SESSION_MODEL_SELECTION_PENDING")

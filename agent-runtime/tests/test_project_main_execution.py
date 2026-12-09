@@ -1,5 +1,6 @@
 import asyncio
 import copy
+import json
 import sqlite3
 from types import SimpleNamespace
 
@@ -231,6 +232,308 @@ async def test_main_execution_http_keeps_owner_and_project_boundaries(wake_runti
         assert response.json()["data"]["executor"] == "claude"
         assert (await client.put(url, json={**spec, "executor": "shell"})).status_code == 422
         assert (await client.get(url, headers={"X-Roami-Owner": "bob"})).status_code == 404
+
+
+async def record_stopped_main_turn(runtime, store, cid, request_key, created_ms):
+    turn = await runtime.chat.submit("alice", cid, request_key, "Continue Main work")
+    turn_id = turn["turnId"]
+    await store.call(
+        lambda db: (
+            db.execute(
+                "UPDATE turns SET state='completed',created_ms=?,finished_ms=? WHERE id=?",
+                (created_ms, created_ms, turn_id),
+            ),
+            db.execute("UPDATE jobs SET state='done' WHERE aggregate_id=?", (turn_id,)),
+        ),
+        write=True,
+    )
+    return turn_id
+
+
+async def setup_stopped_replacement(wake_runtime, store, monkeypatch, *, latest_turn):
+    runtime, main, spec, original, _ = await setup_main(wake_runtime, monkeypatch)
+    cid = main["id"]
+    await runtime.main_executions.configure("alice", cid, spec)
+    previous = await store.call(lambda db: main_binding(db, "alice", cid))
+    origin_key = original["launchKey"]
+    turn_id = None
+    if latest_turn:
+        turn_id = await record_stopped_main_turn(
+            runtime, store, cid, "last-main-turn", previous["created_ms"] + 1
+        )
+    latest_key = f"project-main:{turn_id}:{'a' * 24}:retry-1" if turn_id else origin_key
+    original_binding = {"session_id": original["sessionId"], "binding": original["sessionBinding"]}
+    status = {
+        origin_key: {
+            **stopped(original_binding),
+            "state": "succeeded",
+            "sessionClosed": True,
+            "closedCompletedKey": latest_key,
+        }
+    }
+    if turn_id:
+        status[latest_key] = {**stopped(original_binding, state="cancelled"), "state": "cancelled"}
+    proof = prepared("replacement-main", session="replacement-session")
+    proof["sessionBinding"]["directoryProof"] = "replacement-inode"
+    launches = []
+
+    async def command(sub, *args, **kwargs):
+        if sub == "prepared":
+            assert args == ("--key", proof["launchKey"])
+            return copy.deepcopy(proof)
+        if sub == "status":
+            assert args[0] == "--key"
+            return copy.deepcopy(status[args[1]])
+        assert sub == "launch"
+        launches.append(kwargs["spec"])
+        return stopped({"session_id": proof["sessionId"], "binding": proof["sessionBinding"]})
+
+    runtime.main_executions.executor.command = command
+    return SimpleNamespace(
+        runtime=runtime,
+        cid=cid,
+        previous=previous,
+        proof=proof,
+        origin_status=status[origin_key],
+        latest_status=status[latest_key],
+        turn_id=turn_id,
+        launches=launches,
+        request={
+            **spec,
+            "commandKey": "replace-stopped-main",
+            "expectedGeneration": 1,
+            "preparedLaunchKey": proof["launchKey"],
+            "replaceStoppedLaunchKey": latest_key,
+        },
+    )
+
+
+async def create_main_swarm(runtime, cid, monkeypatch):
+    with monkeypatch.context() as patch:
+        patch.setattr(runtime.swarms, "chat", None)
+        return await runtime.swarms.create(
+            "alice",
+            {
+                "commandKey": "replacement-team",
+                "name": "Original team",
+                "goal": "Coordinate the project",
+                "mainConversationId": cid,
+                "target": {"kind": "project", "projectId": "project"},
+            },
+        )
+
+
+@pytest.mark.parametrize("seal", ["prepared", "latest-turn", "legacy"])
+async def test_main_replaces_stopped_session_after_workspace_replacement(
+    wake_runtime, store, monkeypatch, seal
+):
+    case = await setup_stopped_replacement(
+        wake_runtime, store, monkeypatch, latest_turn=seal == "latest-turn"
+    )
+    runtime, cid = case.runtime, case.cid
+    if seal == "legacy":
+        del case.origin_status["closedCompletedKey"]
+    swarm = await create_main_swarm(runtime, cid, monkeypatch)
+    await runtime.swarms.control(
+        "alice",
+        swarm["id"],
+        {
+            "commandKey": "pause-replacement",
+            "expectedRevision": swarm["revision"],
+            "action": "pause",
+        },
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=create_app(runtime)),
+        base_url="http://agent",
+        headers={"X-Roami-Owner": "alice"},
+    ) as client:
+        url = f"/v1/conversations/{cid}/execution"
+        configure = client.patch if seal == "latest-turn" else client.put
+        response = await configure(url, json=case.request)
+        assert response.status_code == 200, response.text
+        assert response.json()["data"] == {
+            "conversationId": cid,
+            "projectId": "project",
+            "generation": 2,
+            "executor": "claude",
+            "model": "free",
+            "sessionId": case.proof["sessionId"],
+        }
+        assert (await configure(url, json=case.request)).json() == response.json()
+    binding, events = await store.call(
+        lambda db: (
+            main_binding(db, "alice", cid),
+            [
+                json.loads(item[0])
+                for item in db.execute(
+                    "SELECT payload_json FROM events WHERE conversation_id=? "
+                    "AND kind='project.main.execution.changed' ORDER BY id",
+                    (cid,),
+                )
+            ],
+        )
+    )
+    assert json.loads(binding["binding_json"])["directoryProof"] == "replacement-inode"
+    assert [event["generation"] for event in events] == [1, 2]
+    assert events[-1]["replacedFrom"] == case.request["replaceStoppedLaunchKey"]
+    await runtime.start()
+    follow = await runtime.chat.submit("alice", cid, "after-replacement", "Continue the project")
+    await until(
+        store,
+        lambda db: row(
+            db, "SELECT id FROM turns WHERE id=? AND state='completed'", (follow["turnId"],)
+        ),
+    )
+    [sent] = case.launches
+    assert follow["turnId"] in sent["key"]
+    assert sent["sessionId"] == case.proof["sessionId"]
+    assert sent["preparedFrom"] == case.proof["launchKey"]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "missing seal",
+        "false seal",
+        "stale key",
+        "origin identity",
+        "origin result state",
+        "latest identity",
+        "latest input running",
+        "latest outcome unknown",
+        "invalid latest key",
+        "old session",
+        "old provider",
+        "recovered proof",
+        "context recovery flag",
+        "provider recovery flag",
+        "both recovery flags",
+    ],
+)
+async def test_main_replacement_requires_the_latest_closed_launch(
+    wake_runtime, store, monkeypatch, change
+):
+    case = await setup_stopped_replacement(wake_runtime, store, monkeypatch, latest_turn=True)
+    if change == "missing seal":
+        del case.origin_status["sessionClosed"]
+    elif change == "false seal":
+        case.origin_status["sessionClosed"] = False
+    elif change == "stale key":
+        case.request["replaceStoppedLaunchKey"] = case.previous["launch_key"]
+    elif change == "origin identity":
+        case.origin_status["session"] = "other-session"
+    elif change == "origin result state":
+        case.origin_status["state"] = "failed"
+    elif change == "latest identity":
+        case.latest_status["sessionBinding"] = {
+            **case.latest_status["sessionBinding"],
+            "directoryProof": "other-inode",
+        }
+    elif change == "latest input running":
+        case.latest_status["result"]["inputStopped"] = False
+    elif change == "latest outcome unknown":
+        del case.latest_status["result"]["outcomeKnown"]
+    elif change == "invalid latest key":
+        case.origin_status["closedCompletedKey"] = case.request["replaceStoppedLaunchKey"] = "other"
+    elif change == "old session":
+        session = case.previous["session_id"]
+        case.proof["sessionId"] = session
+        case.proof["sessionBinding"].update(id=session, name=session)
+    elif change == "old provider":
+        case.proof["sessionBinding"]["providerConversationId"] = case.previous["provider_id"]
+    elif change == "recovered proof":
+        case.proof["recoveredFrom"] = case.previous["launch_key"]
+    elif change == "context recovery flag":
+        case.request["recoverFromLaunchKey"] = case.previous["launch_key"]
+    elif change == "provider recovery flag":
+        case.request["recoverProviderFromLaunchKey"] = case.previous["launch_key"]
+    elif change == "both recovery flags":
+        case.request["recoverFromLaunchKey"] = case.previous["launch_key"]
+        case.request["recoverProviderFromLaunchKey"] = case.previous["launch_key"]
+    with pytest.raises(DomainError, match="PROJECT_MAIN_REPLACEMENT_REQUIRES_STOP"):
+        await case.runtime.main_executions.configure("alice", case.cid, case.request)
+    assert await store.call(lambda db: main_binding(db, "alice", case.cid)) == case.previous
+
+
+@pytest.mark.parametrize(
+    ("blocker", "error"),
+    [
+        ("unpaused", "SWARM_MIGRATION_REQUIRES_PAUSE"),
+        ("queued", "MAIN_BUSY"),
+        ("dispatch", "SESSION_RECOVERY_OUTCOME_UNRESOLVED"),
+        ("running write", "SESSION_RECOVERY_OUTCOME_UNRESOLVED"),
+        ("newer turn", "PROJECT_MAIN_REPLACEMENT_REQUIRES_STOP"),
+        ("turn after preparation", "PROJECT_MAIN_REPLACEMENT_REQUIRES_STOP"),
+    ],
+)
+async def test_stopped_main_replacement_checks_conversation_at_commit(
+    wake_runtime, store, monkeypatch, blocker, error
+):
+    case = await setup_stopped_replacement(
+        wake_runtime, store, monkeypatch, latest_turn=blocker != "turn after preparation"
+    )
+    runtime, cid, turn_id = case.runtime, case.cid, case.turn_id
+    if blocker == "unpaused":
+        await create_main_swarm(runtime, cid, monkeypatch)
+    elif blocker == "queued":
+        await runtime.chat.submit("alice", cid, "queued-work", "Wait for Main")
+    elif blocker == "dispatch":
+        await store.call(
+            lambda db: db.execute(
+                "INSERT INTO session_dispatches(id,owner_id,request_key,request_digest,conversation_id,"
+                "branch_id,turn_id,origin_message_id,session_id,prompt,created_ms,updated_ms) "
+                "SELECT 'dispatch','alice','dispatch','digest',t.conversation_id,t.branch_id,"
+                "t.id,m.id,?,'do work',1,1 FROM turns t JOIN messages m ON m.turn_id=t.id "
+                "WHERE t.id=? AND m.role='user'",
+                (case.previous["session_id"], turn_id),
+            ),
+            write=True,
+        )
+    elif blocker == "running write":
+        await store.call(
+            lambda db: db.execute(
+                "INSERT INTO tool_calls(id,turn_id,assistant_message_id,tool_name,arguments_json,"
+                "effect,state,idempotency_key,created_ms,updated_ms) "
+                "SELECT 'write',turn_id,id,'write_file','{}','write','running','write',1,1 "
+                "FROM messages WHERE turn_id=? AND role='user'",
+                (turn_id,),
+            ),
+            write=True,
+        )
+    else:
+        await record_stopped_main_turn(
+            runtime, store, cid, "later-work", case.previous["created_ms"] + 1
+        )
+    with pytest.raises(DomainError, match=error):
+        await runtime.main_executions.configure("alice", cid, case.request)
+    assert await store.call(lambda db: main_binding(db, "alice", cid)) == case.previous
+
+
+@pytest.mark.parametrize("state", ["queued", "running"])
+async def test_stopped_main_replacement_rejects_busy_inactive_branch(
+    wake_runtime, store, monkeypatch, state
+):
+    case = await setup_stopped_replacement(wake_runtime, store, monkeypatch, latest_turn=True)
+    runtime, cid = case.runtime, case.cid
+    created_ms = case.previous["created_ms"]
+    turn_id = await record_stopped_main_turn(runtime, store, cid, "inactive-work", created_ms)
+
+    def move_to_inactive_branch(db):
+        db.execute(
+            "INSERT INTO branches(id,conversation_id,created_ms) VALUES('inactive',?,?)",
+            (cid, created_ms),
+        )
+        db.execute("UPDATE messages SET branch_id='inactive' WHERE turn_id=?", (turn_id,))
+        db.execute(
+            "UPDATE turns SET branch_id='inactive',state=?,finished_ms=NULL WHERE id=?",
+            (state, turn_id),
+        )
+
+    await store.call(move_to_inactive_branch, write=True)
+    with pytest.raises(DomainError, match="MAIN_BUSY"):
+        await runtime.main_executions.configure("alice", cid, case.request)
+    assert await store.call(lambda db: main_binding(db, "alice", cid)) == case.previous
 
 
 @pytest.mark.parametrize("proof_change", [None, "unrelated", "route", "digest", "provider", "time"])

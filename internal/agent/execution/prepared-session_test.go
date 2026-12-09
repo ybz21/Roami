@@ -1,11 +1,54 @@
 package agentexecution
 
 import (
+	"context"
 	"strings"
 	"testing"
 
 	"github.com/ybz21/Roami/internal/agent/execution/record"
 )
+
+func TestPreparedSessionRejectsReplacedWorkspace(t *testing.T) {
+	s, binding := preparedNativePane(t)
+	const key = "prepared-main"
+	known := true
+	state := record.Lifecycle{State: "idle", Binding: binding, Executor: "codex", Model: "free", CompletedKey: key}
+	writeSettledSession(t, s, key, state, Result{State: "succeeded", InputStopped: &known, OutcomeKnown: &known})
+	if binding.Scope != "" {
+		if prepared, err := s.PreparedSession(key); err != nil || !prepared.Ready {
+			t.Fatalf("original workspace is not ready: %+v %v", prepared, err)
+		}
+	}
+	replacePaneWorkspace(t, binding)
+	if prepared, err := s.PreparedSession(key); err == nil || err.Error() != "SESSION_BINDING_UNAVAILABLE" {
+		t.Fatalf("stale prepared session: %+v %v", prepared, err)
+	}
+	if observation, err := s.ObserveRecovery(context.Background(), key); err == nil || err.Error() != "SESSION_BINDING_UNAVAILABLE" {
+		t.Fatalf("stale recovery observation: %+v %v", observation, err)
+	}
+}
+
+func TestPreparedSessionRejectsMismatchedLifecyclePane(t *testing.T) {
+	s, binding := preparedNativePane(t)
+	const key = "prepared-main"
+	known := true
+	state := record.Lifecycle{State: "idle", Binding: binding, Executor: "codex", Model: "free", CompletedKey: key}
+	result := Result{State: "succeeded", InputStopped: &known, OutcomeKnown: &known}
+	for _, field := range []string{"pid", "directory"} {
+		t.Run(field, func(t *testing.T) {
+			stale := state
+			if field == "pid" {
+				stale.Binding.PID++
+			} else {
+				stale.Binding.Directory = t.TempDir()
+			}
+			writeSettledSession(t, s, key, stale, result)
+			if prepared, err := s.PreparedSession(key); err == nil || err.Error() != "SESSION_BINDING_UNAVAILABLE" {
+				t.Fatalf("mismatched lifecycle pane: %+v %v", prepared, err)
+			}
+		})
+	}
+}
 
 func TestPreparedSessionExposesOnlySettledRouteRefusalFromSamePreparedMain(t *testing.T) {
 	yes := true
