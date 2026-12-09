@@ -16,6 +16,38 @@ from roami_agent.storage.workspace_reservations import WAIT_REASON
 KIND = "swarm.goal.pulse"
 DEFAULT_INTERVAL_MS = 900_000
 MAX_BUSY_PULSES = 12
+HALF_OPEN_COOLDOWN_MS = 15 * 60 * 1000
+BASE_TRANSIENT_BACKOFF_MS = 15_000
+MAX_TRANSIENT_BACKOFF_MS = 5 * 60 * 1000
+EVIDENCE_PENDING = "SWARM_RECOVERY_EVIDENCE_PENDING"
+
+# L1 transient faults record observation/backoff without tripping the team circuit breaker.
+TRANSIENT_RETRYABLE = frozenset(
+    {
+        "SESSION_NOT_IDLE",
+        "WORKSPACE_BUSY",
+        "SESSION_WORKSPACE_OCCUPIED",
+        WAIT_REASON,
+        "MODEL_ROUTE_NO_AVAILABLE_MEMBER",
+        "MODEL_GATEWAY_PREFLIGHT_FAILED",
+        "MODEL_GATEWAY_PREFLIGHT_UNCONFIRMED",
+        "MODEL_GATEWAY_UNAVAILABLE",
+        "MODEL_GATEWAY_TIMEOUT",
+        "MODEL_GATEWAY_RATE_LIMITED",
+        "MODEL_GATEWAY_ROUTE_CHANGED",
+        "MODEL_PROVIDER_UNAVAILABLE",
+        "MODEL_RATE_LIMITED",
+        "MODEL_TIMEOUT",
+        "MODEL_HTTP_429",
+        "MODEL_HTTP_502",
+        "MODEL_HTTP_503",
+        "MODEL_HTTP_504",
+        "AGENT_RUNTIME_UNAVAILABLE",
+        "CODING_EXECUTOR_UNAVAILABLE",
+        "CODING_EXECUTOR_TIMEOUT",
+    }
+)
+RETRYABLE = TRANSIENT_RETRYABLE | {"MAIN_BUSY"}
 
 
 class PulseOccurrence(NamedTuple):
@@ -128,17 +160,44 @@ def recoverable_goal(db, swarm_id):
         db,
         "SELECT p.delegation_id FROM swarm_goal_pulse p JOIN swarm_goal_delegations d "
         "ON d.id=p.delegation_id WHERE p.swarm_id=? AND p.next_due_ms IS NOT NULL "
-        "AND p.breaker_attempts>0 AND d.revoked_ms IS NULL",
+        "AND (p.breaker_attempts>0 OR p.breaker_opened_ms IS NOT NULL) AND d.revoked_ms IS NULL",
         (swarm_id,),
     )
 
 
-def reset_breaker(db, delegation_id, state, fence):
+def _heal_actions(goal):
+    raw = goal.get("heal_actions_json") if goal else None
+    if not raw:
+        return {}
+    try:
+        parsed = json.loads(raw)
+    except (ValueError, TypeError):
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+def half_open_due(goal, stamp, *, paused=False):
+    if paused or not goal or goal["breaker_opened_ms"] is None:
+        return False
+    if goal["stall_reason"] == EVIDENCE_PENDING:
+        return False
+    probe = _heal_actions(goal).get("halfOpenProbe")
+    last_probe_ms = (
+        probe.get("atMs") if isinstance(probe, dict) and type(probe.get("atMs")) is int else 0
+    )
+    return (stamp - max(goal["breaker_opened_ms"], last_probe_ms)) >= HALF_OPEN_COOLDOWN_MS
+
+
+def reset_breaker(db, delegation_id, state, fence, *, half_open=False, stamp=None):
+    stamp = now_ms() if stamp is None else stamp
+    payload = {"fenceToken": fence}
+    if half_open:
+        payload["halfOpenRecoveredAtMs"] = stamp
     db.execute(
         "UPDATE swarm_goal_pulse SET breaker_attempts=0,breaker_opened_ms=NULL,"
         "stall_reason=NULL,stall_since_ms=NULL,state=?,heal_actions_json=?,updated_ms=? "
         "WHERE id=?",
-        (state, encoded({"fenceToken": fence}), now_ms(), delegation_id),
+        (state, encoded(payload), stamp, delegation_id),
     )
 
 
@@ -270,14 +329,34 @@ def refresh_approval_state(db, team):
             )
 
 
+def _transient_heal_actions(goal, stamp, reason, fence):
+    prev = _heal_actions(goal)
+    prior_count = prev.get("transientFailures", 0)
+    count = prior_count + 1 if type(prior_count) is int and prior_count >= 0 else 1
+    backoff_ms = min(
+        MAX_TRANSIENT_BACKOFF_MS,
+        BASE_TRANSIENT_BACKOFF_MS * (2 ** min(count - 1, 6)),
+    )
+    payload = {
+        "tier": "L1",
+        "transientCode": reason,
+        "transientFailures": count,
+        "lastTransientMs": stamp,
+        "backoffMs": backoff_ms,
+    }
+    if fence:
+        payload["fenceToken"] = fence
+    return encoded(payload)
+
+
 def breaker_state(goal, stamp, reason, preflight):
     if goal["breaker_opened_ms"] is not None:
         return goal["breaker_attempts"], goal["breaker_opened_ms"], goal["stall_reason"]
-    if reason == WAIT_REASON:
+    if reason in TRANSIENT_RETRYABLE:
         return goal["breaker_attempts"], None, None
-    if reason == "MAIN_BUSY" or preflight and reason:
+    if reason == "MAIN_BUSY" or (preflight and reason):
         attempts = goal["breaker_attempts"] + 1
-        severe = preflight and preflight[1]
+        severe = bool(preflight and preflight[1])
         if severe or attempts >= MAX_BUSY_PULSES:
             return attempts, stamp, reason
         return attempts, None, None
@@ -295,7 +374,26 @@ def scheduled_breaker(db, delegation_id, stamp, reason, preflight):
     if goal["breaker_opened_ms"] is not None:
         return True
     attempts, breaker, stall_reason = breaker_state(goal, stamp, reason, preflight)
-    if not attempts and not goal["breaker_attempts"]:
+    prev_transient = _heal_actions(goal).get("transientFailures", 0)
+    if reason in TRANSIENT_RETRYABLE:
+        if reason == WAIT_REASON:
+            return False
+        heal_actions = _transient_heal_actions(
+            goal, stamp, reason, preflight[0] if preflight else None
+        )
+        state = health_state(
+            paused=goal["state"] == "paused",
+            breaker_open=False,
+            waiting=False,
+            degraded=True,
+        )
+        db.execute(
+            "UPDATE swarm_goal_pulse SET state=?,heal_actions_json=?,updated_ms=? "
+            "WHERE id=? AND config_epoch=?",
+            (state, heal_actions, stamp, delegation_id, goal["config_epoch"]),
+        )
+        return False
+    if not attempts and not goal["breaker_attempts"] and not prev_transient:
         return False
     state = (
         goal["state"]
@@ -303,9 +401,14 @@ def scheduled_breaker(db, delegation_id, stamp, reason, preflight):
         else health_state(
             paused=goal["state"] == "paused",
             breaker_open=breaker is not None,
-            waiting=reason == "SWARM_RECOVERY_EVIDENCE_PENDING",
+            waiting=reason == EVIDENCE_PENDING,
             degraded=True,
         )
+    )
+    heal_actions = (
+        encoded({"fenceToken": preflight[0]})
+        if preflight
+        else (encoded({}) if not reason and prev_transient else None)
     )
     db.execute(
         "UPDATE swarm_goal_pulse SET breaker_attempts=?,breaker_opened_ms=?,stall_reason=?,"
@@ -317,7 +420,7 @@ def scheduled_breaker(db, delegation_id, stamp, reason, preflight):
             stall_reason,
             breaker,
             state,
-            encoded({"fenceToken": preflight[0]}) if preflight else None,
+            heal_actions,
             stamp,
             delegation_id,
             goal["config_epoch"],
@@ -340,6 +443,8 @@ def complete(
     waiting=False,
     degraded=False,
     preflight=None,
+    half_open_probe=None,
+    half_open_recovered=False,
     observe_members=None,
 ):
     job = row(db, "SELECT * FROM jobs WHERE id=?", (job["id"],))
@@ -348,7 +453,26 @@ def complete(
         return payload
     occurrence = occurrence_for_job(job)
     attempts, breaker, stall_reason = breaker_state(goal, stamp, reason, preflight)
-    heal_actions = encoded({"fenceToken": preflight[0]}) if preflight else None
+    if half_open_probe is not None:
+        probe_fence, probe_code = half_open_probe
+        heal_actions = encoded(
+            {
+                "fenceToken": probe_fence,
+                "halfOpenProbe": {"status": "blocked", "code": probe_code, "atMs": stamp},
+            }
+        )
+    elif half_open_recovered and preflight:
+        heal_actions = encoded({"fenceToken": preflight[0], "halfOpenRecoveredAtMs": stamp})
+    elif reason in TRANSIENT_RETRYABLE and reason != WAIT_REASON:
+        heal_actions = _transient_heal_actions(
+            goal, stamp, reason, preflight[0] if preflight else None
+        )
+    elif preflight:
+        heal_actions = encoded({"fenceToken": preflight[0]})
+    elif not reason and _heal_actions(goal).get("transientFailures"):
+        heal_actions = encoded({})
+    else:
+        heal_actions = None
     state = health_state(
         paused=paused, breaker_open=breaker is not None, waiting=waiting, degraded=degraded
     )
@@ -386,6 +510,8 @@ def complete(
         result["reason"] = reason
     if changed and preflight:
         result["recoveryFence"] = preflight[0]
+    if changed and half_open_recovered:
+        result["halfOpenRecovered"] = True
     if changed and state != goal["state"]:
         result.update(previousState=goal["state"], state=state)
     detail = {"pulseId": occurrence.pulse_id, **result}

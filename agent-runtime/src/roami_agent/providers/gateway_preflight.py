@@ -50,6 +50,16 @@ async def check_route(settings, route):
                 raise ValueError
         if len(evidence) == 2 or (len(evidence) == 1 and evidence[0]["status"] != "blocked"):
             raise ValueError
+    except httpx.TimeoutException as exc:
+        raise DomainError("MODEL_GATEWAY_TIMEOUT", 503) from exc
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code == 429:
+            raise DomainError("MODEL_GATEWAY_RATE_LIMITED", 429) from exc
+        if exc.response.status_code in {502, 503, 504}:
+            raise DomainError("MODEL_GATEWAY_UNAVAILABLE", 503) from exc
+        raise DomainError("MODEL_GATEWAY_PREFLIGHT_FAILED", 503) from exc
+    except (httpx.ConnectError, httpx.NetworkError, httpx.RemoteProtocolError) as exc:
+        raise DomainError("MODEL_GATEWAY_UNAVAILABLE", 503) from exc
     except (httpx.HTTPError, ValueError, TypeError, KeyError) as exc:
         raise DomainError("MODEL_GATEWAY_PREFLIGHT_UNCONFIRMED", 503) from exc
     return evidence

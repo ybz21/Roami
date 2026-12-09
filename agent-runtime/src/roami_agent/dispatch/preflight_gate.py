@@ -20,7 +20,11 @@ from roami_agent.protocol.errors import DomainError, public_error_code
 from roami_agent.protocol.identity import identity, now_ms
 from roami_agent.protocol.serialization import encoded
 from roami_agent.providers.gateway_preflight import check_route, configured_route
-from roami_agent.providers.native_revival import assert_revival_safe, prepare_revival
+from roami_agent.providers.native_revival import (
+    assert_revival_safe,
+    prepare_rebuild,
+    prepare_revival,
+)
 from roami_agent.storage import approval_gate
 from roami_agent.storage import swarm_goal_pulse as pulse
 from roami_agent.storage import swarm_recovery_attempts as attempts
@@ -37,17 +41,30 @@ from roami_agent.storage.task_session_closures import assert_session_open
 from roami_agent.storage.transcript_repository import pending_question
 
 log = logging.getLogger(__name__)
-EVIDENCE_PENDING = "SWARM_RECOVERY_EVIDENCE_PENDING"
+EVIDENCE_PENDING = pulse.EVIDENCE_PENDING
 BINDING_CHANGED = "SESSION_RECOVERY_BINDING_CONFLICT"
 UNCONFIRMED = "SWARM_PREFLIGHT_UNCONFIRMED"
-RETRYABLE = {
-    "MAIN_BUSY",
-    "SESSION_NOT_IDLE",
-    "WORKSPACE_BUSY",
-    leases.WAIT_REASON,
-    "MODEL_ROUTE_NO_AVAILABLE_MEMBER",
-    "MODEL_GATEWAY_PREFLIGHT_FAILED",
-}
+SELF_HEAL_EXHAUSTED = "SWARM_SELF_HEAL_EXHAUSTED"
+RETRYABLE = pulse.RETRYABLE
+REBUILDABLE_BINDING_CODES = frozenset(
+    {
+        "SESSION_BINDING_UNAVAILABLE",
+        "SESSION_RECOVERY_STOP_UNCONFIRMED",
+        "SESSION_RECOVERY_EXPLICITLY_CLOSED",
+        "SESSION_RECOVERY_WORKSPACE_CHANGED",
+        "SESSION_RECOVERY_HOOKS_UNAVAILABLE",
+        "SESSION_RECOVERY_TRANSCRIPT_UNAVAILABLE",
+        "SESSION_DIRECTORY_CHANGED",
+    }
+)
+
+
+def classify_fault(code):
+    if code in RETRYABLE:
+        return "L1"
+    if code in REBUILDABLE_BINDING_CODES:
+        return "L2"
+    return "L3"
 
 
 def _evidence(db, team, *, reconcile=False):
@@ -101,7 +118,7 @@ def _check_binding(db, team, binding):
     assert_revival_safe(db, cid, binding["session_id"], task_id=binding.get("task_id"))
 
 
-def _bind(db, team, original, proof):
+def _bind(db, team, original, proof, *, rebuilt=False):
     owner, cid = team["owner_id"], team["conversation_id"]
     generation = original["generation"] + 1
     if member := original.get("member_id"):
@@ -146,9 +163,24 @@ def _bind(db, team, original, proof):
         db.execute("UPDATE swarm_groups SET revision=revision+1 WHERE id=?", (team["id"],))
         changed(db, {**team, "revision": team["revision"] + 1}, "swarm.member_provider_recovered")
     else:
-        require_member_provider_available(
-            db, proof["sessionId"], original["provider_id"], launch_key=proof["launchKey"]
+        provider_id = (
+            (proof.get("sessionBinding") or {}).get("providerConversationId")
+            if rebuilt
+            else original["provider_id"]
         )
+        if not provider_id:
+            raise DomainError(BINDING_CHANGED, 409)
+        require_member_provider_available(
+            db, proof["sessionId"], provider_id, launch_key=proof["launchKey"]
+        )
+        if rebuilt:
+            require_project_provider_available(db, proof["sessionId"], provider_id)
+        elif row(
+            db,
+            "SELECT 1 FROM coordinator_providers WHERE session_id=? OR launch_key=?",
+            (proof["sessionId"], proof["launchKey"]),
+        ):
+            raise DomainError("SWARM_PROVIDER_ALREADY_BOUND", 409)
         db.execute(
             "INSERT INTO coordinator_providers VALUES(?,?,?,?,?,?,?,?,?,?)",
             (
@@ -159,12 +191,15 @@ def _bind(db, team, original, proof):
                 original["model"],
                 proof["launchKey"],
                 proof["sessionId"],
-                original["provider_id"],
+                provider_id,
                 encoded(proof["sessionBinding"]),
                 now_ms(),
             ),
         )
-        event(db, cid, "project.main.execution.changed", main_configuration(db, owner, cid))
+        details = main_configuration(db, owner, cid)
+        if rebuilt:
+            details = {**details, "replacedFrom": original["launch_key"]}
+        event(db, cid, "project.main.execution.changed", details)
 
 
 def _workspace_available(db, team, bindings):
@@ -210,13 +245,13 @@ class PreflightGate:
             task.add_done_callback(settled)
         return await asyncio.shield(self.manual[key])
 
-    async def run(self, owner, sid, *, dispatch=None, reset=False, observe=False):
+    async def run(self, owner, sid, *, dispatch=None, reset=False, observe=False, half_open=False):
         key = (owner, sid)
         lock = self.locks.setdefault(key, asyncio.Lock())
         async with lock:
-            return await self._run(owner, sid, dispatch, reset, observe)
+            return await self._run(owner, sid, dispatch, reset, observe, half_open)
 
-    async def _run(self, owner, sid, dispatch, reset, observe):
+    async def _run(self, owner, sid, dispatch, reset, observe, half_open=False):
         def start(db):
             team = group(db, owner, sid)
             last = attempts.latest(db, sid)
@@ -236,7 +271,10 @@ class PreflightGate:
         async def record(step, status="ok", **detail):
             receipts.append(
                 await self.db.call(
-                    lambda db: attempts.record(db, sid, fence, step, status, **detail), write=True
+                    lambda db: attempts.record(
+                        db, sid, fence, step, status, stamp=now_ms(), **detail
+                    ),
+                    write=True,
                 )
             )
 
@@ -281,7 +319,20 @@ class PreflightGate:
             for binding in bindings:
                 if self.command is None:
                     raise DomainError(UNCONFIRMED, 409)
-                proof = await self.command("recovery-status", "--key", binding["launch_key"])
+                try:
+                    proof = await self.command("recovery-status", "--key", binding["launch_key"])
+                except DomainError as exc:
+                    if exc.code in REBUILDABLE_BINDING_CODES:
+                        observations.append(
+                            {
+                                "state": "rebuild_required",
+                                "code": exc.code,
+                                "sessionId": binding["session_id"],
+                                "allowMetered": False,
+                            }
+                        )
+                        continue
+                    raise
                 if (
                     proof.get("state") not in {"ready", "missing"}
                     or proof.get("sessionId") != binding["session_id"]
@@ -295,20 +346,53 @@ class PreflightGate:
             await record(
                 step,
                 sessions=[
-                    {"sessionId": item["sessionId"], "state": item["state"]}
+                    {
+                        "sessionId": item["sessionId"],
+                        "state": item["state"],
+                        **({"code": item["code"]} if item.get("code") else {}),
+                    }
                     for item in observations
                 ],
             )
 
             step = "revival"
-            for index, (binding, observation) in enumerate(
-                zip(bindings, observations, strict=True)
-            ):
-                if observation["state"] != "missing":
+            for index in range(len(observations)):
+                binding = bindings[index]
+                observation = observations[index]
+                if observation["state"] == "ready":
                     continue
-                recovery, team, bindings = await self._revive(team, bindings, binding, fence)
-                receipts.append(recovery)
-                observations[index] = {**observation, "state": "ready"}
+                if observation["state"] == "missing":
+                    try:
+                        recovery, team, bindings = await self._revive(
+                            team, bindings, binding, fence
+                        )
+                    except DomainError as exc:
+                        if exc.code not in REBUILDABLE_BINDING_CODES:
+                            raise
+                        recovery, team, bindings, refreshed = await self._rebuild(
+                            team,
+                            bindings,
+                            binding,
+                            fence,
+                            reason=exc.code,
+                            observation=observation,
+                        )
+                        receipts.append(recovery)
+                        observations[index] = refreshed
+                    else:
+                        receipts.append(recovery)
+                        observations[index] = {**observation, "state": "ready"}
+                elif observation["state"] == "rebuild_required":
+                    recovery, team, bindings, refreshed = await self._rebuild(
+                        team,
+                        bindings,
+                        binding,
+                        fence,
+                        reason=observation["code"],
+                        observation=observation,
+                    )
+                    receipts.append(recovery)
+                    observations[index] = refreshed
             await record(step)
 
             step = "workspace"
@@ -367,6 +451,8 @@ class PreflightGate:
                 if snapshot(db) != bindings:
                     raise DomainError(BINDING_CHANGED, 409)
                 _workspace_available(db, team, bindings)
+                stamp = now_ms()
+                extra_receipts = []
                 if reset:
                     goal = pulse.recoverable_goal(db, sid)
                     if goal:
@@ -385,13 +471,40 @@ class PreflightGate:
                             or approval_gate.waiting(db, sid, delegation["id"]),
                             degraded=pulse.degraded_member(db, delegation),
                         )
-                        pulse.reset_breaker(db, goal["delegation_id"], state, fence)
-                receipt = attempts.record(db, sid, fence, step, "ok")
+                        pulse.reset_breaker(
+                            db,
+                            goal["delegation_id"],
+                            state,
+                            fence,
+                            half_open=half_open,
+                            stamp=stamp,
+                        )
+                        if half_open:
+                            extra_receipts.append(
+                                attempts.record(
+                                    db,
+                                    sid,
+                                    fence,
+                                    "half_open_probe",
+                                    "ok",
+                                    stamp=stamp,
+                                    state=state,
+                                )
+                            )
+                receipt = attempts.record(
+                    db,
+                    sid,
+                    fence,
+                    step,
+                    "ok",
+                    stamp=stamp,
+                    **({"halfOpen": True} if half_open else {}),
+                )
                 if dispatch:
                     dispatch(db, None, fence)
-                return receipt
+                return [*extra_receipts, receipt]
 
-            receipts.append(await self.db.call(complete, write=True))
+            receipts.extend(await self.db.call(complete, write=True))
             self.wakeup.set()
             return {"swarmId": sid, "fenceToken": fence, "status": "ok", "steps": receipts}
         except Exception as exc:
@@ -400,7 +513,17 @@ class PreflightGate:
                 log.exception("Team preflight could not verify %s", step)
 
             def blocked(db):
-                receipt = attempts.record(db, sid, fence, step, "blocked", code=code)
+                receipt = attempts.record(
+                    db,
+                    sid,
+                    fence,
+                    step,
+                    "blocked",
+                    stamp=now_ms(),
+                    code=code,
+                    tier=classify_fault(code),
+                    **({"halfOpen": True} if half_open else {}),
+                )
                 if dispatch:
                     dispatch(db, code, fence)
                 return receipt
@@ -449,9 +572,125 @@ class PreflightGate:
                 if not leases.held(db, reservation, now_ms()):
                     raise DomainError(leases.WAIT_REASON, 409)
                 _bind(db, team, binding, proof)
-                receipt = attempts.record(db, sid, fence, "recovery_claim", "ok", **detail)
+                receipt = attempts.record(
+                    db, sid, fence, "recovery_claim", "ok", stamp=now_ms(), **detail
+                )
                 current = group(db, owner, sid)
                 return receipt, current, _bindings(db, current)
+
+            return await self.db.call(commit, write=True)
+        finally:
+            await self.db.call(lambda db: leases.release(db, reservation), write=True)
+
+    async def _rebuild(self, team, bindings, binding, fence, *, reason, observation=None):
+        owner, sid, cid = team["owner_id"], team["id"], team["conversation_id"]
+        target = f"member:{binding['member_id']}" if binding.get("member_id") else "main"
+        reservation = identity()
+        directory = directory_key({"native_binding_json": binding["binding_json"]})
+        if directory is None:
+            raise DomainError(UNCONFIRMED, 409)
+
+        def check(db):
+            if group(db, owner, sid) != team or _bindings(db, team) != bindings:
+                raise DomainError(BINDING_CHANGED, 409)
+            if _evidence(db, team):
+                raise DomainError(EVIDENCE_PENDING, 409)
+            _check_binding(db, team, binding)
+            if binding.get("task_id"):
+                assert_session_open(db, binding["task_id"])
+
+        def claim(db):
+            check(db)
+            stamp = now_ms()
+            recent = attempts.recent_rebuild_count(
+                db, sid, target, stamp - attempts.SELF_HEAL_WINDOW_MS
+            )
+            if recent >= attempts.SELF_HEAL_MAX_ATTEMPTS:
+                attempts.record(
+                    db,
+                    sid,
+                    fence,
+                    attempts.REBUILD_STEP,
+                    "blocked",
+                    stamp=stamp,
+                    target=target,
+                    reason=reason,
+                    code=SELF_HEAL_EXHAUSTED,
+                    recentAttempts=recent,
+                    windowMs=attempts.SELF_HEAL_WINDOW_MS,
+                    limit=attempts.SELF_HEAL_MAX_ATTEMPTS,
+                )
+                raise DomainError(SELF_HEAL_EXHAUSTED, 409)
+            if not leases.claim(
+                db,
+                leases.directory_digest(directory),
+                "swarm.recovery",
+                sid,
+                cid,
+                reservation,
+                stamp,
+                lease_ms=120_000,
+            ):
+                raise DomainError(leases.WAIT_REASON, 409)
+
+        try:
+            await self.db.call(claim, write=True)
+            detail = {}
+            try:
+                proof = await prepare_rebuild(
+                    self.command,
+                    binding,
+                    fence=fence,
+                    observation=observation,
+                    recovery_receipt=detail,
+                )
+            except Exception as exc:
+                err_code = public_error_code(getattr(exc, "code", None)) or UNCONFIRMED
+                if err_code not in RETRYABLE:
+                    await self.db.call(
+                        lambda db: attempts.record(
+                            db,
+                            sid,
+                            fence,
+                            attempts.REBUILD_STEP,
+                            "blocked",
+                            stamp=now_ms(),
+                            target=target,
+                            reason=reason,
+                            code=err_code,
+                        ),
+                        write=True,
+                    )
+                raise
+
+            def commit(db):
+                check(db)
+                stamp = now_ms()
+                if not leases.held(db, reservation, stamp):
+                    raise DomainError(leases.WAIT_REASON, 409)
+                _bind(db, team, binding, proof, rebuilt=True)
+                receipt = attempts.record(
+                    db,
+                    sid,
+                    fence,
+                    attempts.REBUILD_STEP,
+                    "ok",
+                    stamp=stamp,
+                    target=target,
+                    reason=reason,
+                    **detail,
+                )
+                current = group(db, owner, sid)
+                refreshed = {
+                    "state": "ready",
+                    "sessionId": proof["sessionId"],
+                    "providerId": (proof.get("sessionBinding") or {}).get("providerConversationId"),
+                    "executor": proof["executor"],
+                    "configuredModel": proof["configuredModel"],
+                    "classifierModel": proof.get("classifierModel"),
+                    "allowMetered": bool(detail.get("allowMetered")),
+                }
+                return receipt, current, _bindings(db, current), refreshed
 
             return await self.db.call(commit, write=True)
         finally:

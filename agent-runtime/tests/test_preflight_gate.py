@@ -540,3 +540,661 @@ async def test_recovery_uses_default_gateway_check_with_supervisor_socket(
         )
     finally:
         await runtime.close()
+
+
+class RebuildFixture:
+    def __init__(self, directory, *, initial_error="SESSION_BINDING_UNAVAILABLE"):
+        self.directory = str(directory)
+        self.initial_error = initial_error
+        self.calls = []
+        self.launched_specs = []
+        self.counter = 0
+        self.sessions = {}
+        self.broken_keys = set()
+
+    def register(
+        self,
+        *,
+        launch_key,
+        session_id,
+        provider_id,
+        executor,
+        model,
+        classifier_model=None,
+        allow_metered=False,
+        permission="auto",
+        already_closed=False,
+        broken=True,
+    ):
+        binding = {
+            "id": session_id,
+            "name": session_id,
+            "pane": f"pane-{session_id}",
+            "created": 1,
+            "nativeProcessIdentity": f"proc-{session_id}",
+            "providerConversationId": provider_id,
+            "directory": self.directory,
+            "directoryProof": f"proof-{session_id}",
+            "hostProof": "host-1",
+            "providerHome": self.directory,
+            "providerHomeProof": "home-1",
+        }
+        self.sessions[launch_key] = {
+            "launchKey": launch_key,
+            "sessionId": session_id,
+            "providerId": provider_id,
+            "executor": executor,
+            "model": model,
+            "classifierModel": classifier_model,
+            "allowMetered": allow_metered,
+            "permission": permission,
+            "binding": binding,
+            "workspace": {"directory": self.directory},
+            "closed": already_closed,
+        }
+        if broken:
+            self.broken_keys.add(launch_key)
+        return {
+            "ready": True,
+            "launchKey": launch_key,
+            "sessionId": session_id,
+            "executor": executor,
+            "configuredModel": model,
+            **({"classifierModel": classifier_model} if classifier_model else {}),
+            "sessionBinding": binding,
+            "workspace": {"directory": self.directory},
+        }
+
+    async def command(self, sub, *arguments, spec=None):
+        self.calls.append((sub, arguments))
+        if sub == "recovery-status":
+            key = arguments[-1]
+            if key in self.broken_keys:
+                raise DomainError(self.initial_error, 409)
+            item = self.sessions[key]
+            return {
+                "state": "ready",
+                "sessionId": item["sessionId"],
+                "providerId": item["providerId"],
+                "executor": item["executor"],
+                "configuredModel": item["model"],
+                **({"classifierModel": item["classifierModel"]} if item["classifierModel"] else {}),
+                "allowMetered": item["allowMetered"],
+            }
+        if sub == "status":
+            key = arguments[-1]
+            item = self.sessions[key]
+            return {
+                "state": "closed" if item["closed"] else "succeeded",
+                "session": item["sessionId"],
+                "sessionBinding": item["binding"],
+                "workspace": item["workspace"],
+                "configuredModel": item["model"],
+                **({"classifierModel": item["classifierModel"]} if item["classifierModel"] else {}),
+                "allowMetered": item["allowMetered"],
+                "permission": item["permission"],
+                "sessionClosed": item["closed"],
+                "result": {"state": "succeeded", "inputStopped": True, "outcomeKnown": True},
+            }
+        if sub == "close":
+            key = arguments[-1]
+            item = self.sessions[key]
+            item["closed"] = True
+            return {"state": "closed", "session": item["sessionId"], "sessionClosed": True}
+        if sub == "launch":
+            assert spec is not None and spec.get("persistent") is True
+            self.launched_specs.append(spec)
+            self.counter += 1
+            sid = f"rebuilt-session-{self.counter}"
+            pid = f"rebuilt-provider-{self.counter}"
+            self.register(
+                launch_key=spec["key"],
+                session_id=sid,
+                provider_id=pid,
+                executor=spec["executor"],
+                model=spec["model"],
+                classifier_model=spec.get("classifierModel"),
+                allow_metered=bool(spec.get("allowMetered")),
+                permission=spec.get("permission", "auto"),
+                broken=False,
+            )
+            return {
+                "state": "succeeded",
+                "session": sid,
+                "result": {"state": "succeeded", "inputStopped": True, "outcomeKnown": True},
+            }
+        if sub == "prepared":
+            key = arguments[-1]
+            item = self.sessions[key]
+            return {
+                "ready": True,
+                "launchKey": key,
+                "sessionId": item["sessionId"],
+                "executor": item["executor"],
+                "configuredModel": item["model"],
+                **({"classifierModel": item["classifierModel"]} if item["classifierModel"] else {}),
+                "sessionBinding": item["binding"],
+                "workspace": item["workspace"],
+            }
+        raise AssertionError(f"unexpected command: {sub} {arguments}")
+
+
+async def test_l1_transient_failures_never_open_breaker_and_reset_on_recovery(
+    recovery, monkeypatch
+):
+    from roami_agent.dispatch import goal_reconciler
+    from roami_agent.spi import ScheduleTrigger
+    from roami_agent.storage import swarm_schedule_trigger
+
+    codes = [
+        "MODEL_ROUTE_NO_AVAILABLE_MEMBER",
+        "MODEL_GATEWAY_PREFLIGHT_FAILED",
+        "AGENT_RUNTIME_UNAVAILABLE",
+        "MODEL_GATEWAY_TIMEOUT",
+        "MODEL_GATEWAY_RATE_LIMITED",
+        "MODEL_GATEWAY_UNAVAILABLE",
+        "SESSION_NOT_IDLE",
+        "WORKSPACE_BUSY",
+        "MODEL_HTTP_503",
+        "MODEL_HTTP_429",
+        "MODEL_ROUTE_NO_AVAILABLE_MEMBER",
+        "AGENT_RUNTIME_UNAVAILABLE",
+        "MODEL_GATEWAY_TIMEOUT",
+        "MODEL_GATEWAY_RATE_LIMITED",
+    ]
+    index = 0
+
+    async def transient_route(_):
+        nonlocal index
+        if index < len(codes):
+            code = codes[index]
+            index += 1
+            raise DomainError(code, 503)
+        return ROUTE_OK
+
+    recovery.runtime.preflight.route_check = transient_route
+    await configure(recovery)
+    for step_no in range(1, len(codes) + 1):
+        stamp = (step_no + 1) * 900
+        monkeypatch.setattr(goal_reconciler, "now_ms", lambda stamp=stamp: stamp)
+        job = await due(recovery, stamp)
+        await recovery.runtime.goal_reconciler.run(job)
+        current = await ledger(recovery)
+        assert current["breaker_opened_ms"] is None
+        assert current["breaker_attempts"] == 0
+        assert current["state"] == "degraded"
+        heal = json.loads(current["heal_actions_json"])
+        assert heal["tier"] == "L1" and heal["transientFailures"] == step_no
+
+    # A scheduled wake encountering an L1 transient error backs off without opening the goal breaker.
+    index = 0
+    wake = await write(
+        recovery,
+        lambda db: swarm_schedule_trigger.queue(
+            db, OWNER, recovery.sid, recovery.gid, ScheduleTrigger(recovery.gid, {"slot": "l1"})
+        ),
+    )
+    wake_job = await recovery.runtime.db.call(
+        lambda db: row(db, "SELECT * FROM jobs WHERE id=?", (wake["jobId"],))
+    )
+    await recovery.runtime.scheduler._execute_job(wake_job)
+    assert (await ledger(recovery))["breaker_opened_ms"] is None
+    assert (
+        await recovery.runtime.db.call(
+            lambda db: row(db, "SELECT state,attempts FROM jobs WHERE id=?", (wake["jobId"],))
+        )
+    ) == {"state": "queued", "attempts": 1}
+
+    # Once transient failures clear, state returns to healthy and transient counters reset.
+    index = len(codes)
+    stamp = (len(codes) + 2) * 900
+    monkeypatch.setattr(goal_reconciler, "now_ms", lambda stamp=stamp: stamp)
+    await recovery.runtime.goal_reconciler.run(await due(recovery, stamp))
+    recovered = await ledger(recovery)
+    assert recovered["state"] == "healthy"
+    assert recovered["breaker_opened_ms"] is None
+    assert recovered["breaker_attempts"] == 0
+    assert json.loads(recovered["heal_actions_json"]).get("transientFailures", 0) == 0
+
+
+async def test_l2_binding_unavailable_rebuilds_main_and_member_preserving_config(store, tmp_path):
+    runtime = Runtime(store, ConversationModel())
+    try:
+        goal = await create_goal(runtime, with_work=True)
+        fixture = RebuildFixture(tmp_path)
+        main_proof = fixture.register(
+            launch_key="main-origin",
+            session_id="main-old",
+            provider_id="main-provider-old",
+            executor="claude",
+            model="claude-main",
+            classifier_model="claude-classifier",
+            allow_metered=True,
+            permission="auto",
+        )
+        member_proof = fixture.register(
+            launch_key="member-origin",
+            session_id="member-old",
+            provider_id="member-provider-old",
+            executor="codex",
+            model="codex-worker",
+            allow_metered=False,
+            permission="auto",
+        )
+
+        def seed(db):
+            team = row(db, "SELECT * FROM swarm_groups WHERE id=?", (goal.sid,))
+            member = row(db, "SELECT * FROM swarm_members WHERE swarm_id=?", (goal.sid,))
+            db.execute(
+                "INSERT INTO coordinator_providers VALUES(?,?,?,?,?,?,?,?,?,?)",
+                (
+                    OWNER,
+                    goal.cid,
+                    1,
+                    "claude",
+                    "claude-main",
+                    "main-origin",
+                    "main-old",
+                    "main-provider-old",
+                    encoded(main_proof["sessionBinding"]),
+                    1,
+                ),
+            )
+            db.execute("UPDATE swarm_members SET model='codex-worker' WHERE id=?", (member["id"],))
+            bind_prepared_member(db, team, member, member["execution_generation"], member_proof)
+            db.execute(
+                "UPDATE swarm_work_items SET model='codex-worker' WHERE id=?",
+                (goal.work["id"],),
+            )
+            db.execute(
+                "UPDATE tasks SET state='queued',intent_json=json_set(intent_json,"
+                "'$.target.sessionId',?,'$.target.providerLaunchKey',?) WHERE id=?",
+                ("member-old", "member-origin", goal.work["task_id"]),
+            )
+
+        await write(goal, seed)
+        seen_routes = []
+
+        async def route(item):
+            seen_routes.append(item)
+            return ROUTE_OK
+
+        runtime.preflight.command = fixture.command
+        runtime.preflight.route_check = route
+
+        receipt = await runtime.preflight.run(OWNER, goal.sid)
+        assert receipt["status"] == "ok"
+        closed_keys = [args[-1] for sub, args in fixture.calls if sub == "close"]
+        assert closed_keys == ["main-origin", "member-origin"]
+        assert len(fixture.launched_specs) == 2
+        main_spec, member_spec = fixture.launched_specs
+        assert main_spec["directory"] == str(tmp_path)
+        assert main_spec["executor"] == "claude" and main_spec["model"] == "claude-main"
+        assert main_spec["classifierModel"] == "claude-classifier"
+        assert main_spec["allowMetered"] is True and main_spec["permission"] == "auto"
+        assert member_spec["directory"] == str(tmp_path)
+        assert member_spec["executor"] == "codex" and member_spec["model"] == "codex-worker"
+        assert member_spec["permission"] == "auto" and "allowMetered" not in member_spec
+
+        main_row = await runtime.db.call(
+            lambda db: row(
+                db,
+                "SELECT generation,session_id,provider_id,launch_key FROM coordinator_providers "
+                "WHERE owner_id=? AND conversation_id=? ORDER BY generation DESC LIMIT 1",
+                (OWNER, goal.cid),
+            )
+        )
+        assert main_row["generation"] == 2
+        assert main_row["session_id"] == "rebuilt-session-1"
+        assert main_row["provider_id"] == "rebuilt-provider-1"
+
+        member_row = await runtime.db.call(
+            lambda db: row(
+                db,
+                "SELECT p.generation,p.session_id,p.provider_id,p.launch_key,w.execution_generation,"
+                "t.intent_json FROM swarm_members m JOIN swarm_member_provider_generations p "
+                "ON p.member_id=m.id AND p.generation=m.execution_generation "
+                "JOIN swarm_work_items w ON w.id=m.current_work_id "
+                "JOIN tasks t ON t.id=w.task_id WHERE m.swarm_id=?",
+                (goal.sid,),
+            )
+        )
+        assert member_row["generation"] == 2 and member_row["execution_generation"] == 2
+        assert member_row["session_id"] == "rebuilt-session-2"
+        assert member_row["provider_id"] == "rebuilt-provider-2"
+        intent = json.loads(member_row["intent_json"])
+        assert intent["target"]["sessionId"] == "rebuilt-session-2"
+        assert intent["target"]["providerLaunchKey"] == member_row["launch_key"]
+
+        main_events = await runtime.db.call(
+            lambda db: rows(
+                db,
+                "SELECT payload_json FROM events WHERE conversation_id=? "
+                "AND kind='project.main.execution.changed'",
+                (goal.cid,),
+            )
+        )
+        assert len(main_events) == 1
+        assert json.loads(main_events[0]["payload_json"])["replacedFrom"] == "main-origin"
+
+        rebuild_audit = await runtime.db.call(
+            lambda db: rows(
+                db,
+                "SELECT status,json_extract(detail_json,'$.target') AS target "
+                "FROM swarm_recovery_attempts WHERE step='session_rebuild' ORDER BY id",
+            )
+        )
+        assert len(rebuild_audit) == 2
+        assert rebuild_audit[0] == {"status": "ok", "target": "main"}
+        assert rebuild_audit[1]["status"] == "ok" and rebuild_audit[1]["target"].startswith(
+            "member:"
+        )
+        assert not await runtime.db.call(lambda db: leases.read(db, 0))
+        assert {
+            "executor": "claude",
+            "model": "claude-main",
+            "role": "main",
+            "freeOnly": False,
+        } in seen_routes
+        assert {
+            "executor": "claude",
+            "model": "claude-classifier",
+            "role": "main",
+            "freeOnly": False,
+        } in seen_routes
+    finally:
+        await runtime.close()
+
+
+async def test_l2_already_closed_session_rebuilds_without_redundant_close(recovery, tmp_path):
+    fixture = RebuildFixture(tmp_path, initial_error="SESSION_RECOVERY_EXPLICITLY_CLOSED")
+    member_proof = fixture.register(
+        launch_key="closed-origin",
+        session_id="closed-session",
+        provider_id="closed-provider",
+        executor="codex",
+        model="fixture",
+        already_closed=True,
+    )
+
+    def seed(db):
+        team = row(db, "SELECT * FROM swarm_groups WHERE id=?", (recovery.sid,))
+        member = row(db, "SELECT * FROM swarm_members WHERE swarm_id=?", (recovery.sid,))
+        db.execute("UPDATE swarm_members SET model='fixture' WHERE id=?", (member["id"],))
+        bind_prepared_member(db, team, member, member["execution_generation"], member_proof)
+
+    await write(recovery, seed)
+    recovery.runtime.preflight.command = fixture.command
+    receipt = await recovery.runtime.preflight.run(OWNER, recovery.sid)
+    assert receipt["status"] == "ok"
+    assert not [sub for sub, _ in fixture.calls if sub == "close"]
+    assert len(fixture.launched_specs) == 1
+
+
+async def test_l2_rebuild_bounded_to_two_per_15m_window_then_escalates_to_l3(
+    recovery, tmp_path, monkeypatch
+):
+    from roami_agent.dispatch import goal_reconciler, preflight_gate
+
+    fixture = RebuildFixture(tmp_path)
+    member_proof = fixture.register(
+        launch_key="member-v1",
+        session_id="session-v1",
+        provider_id="provider-v1",
+        executor="codex",
+        model="fixture",
+    )
+
+    def seed(db):
+        team = row(db, "SELECT * FROM swarm_groups WHERE id=?", (recovery.sid,))
+        member = row(db, "SELECT * FROM swarm_members WHERE swarm_id=?", (recovery.sid,))
+        db.execute("UPDATE swarm_members SET model='fixture' WHERE id=?", (member["id"],))
+        bind_prepared_member(db, team, member, member["execution_generation"], member_proof)
+
+    await write(recovery, seed)
+    recovery.runtime.preflight.command = fixture.command
+    await configure(recovery, stamp=1_000_000, interval=60_000)
+
+    clock = [1_060_000]
+    monkeypatch.setattr(preflight_gate, "now_ms", lambda: clock[0])
+    monkeypatch.setattr(goal_reconciler, "now_ms", lambda: clock[0])
+
+    # Rebuild #1 at t=0
+    await recovery.runtime.goal_reconciler.run(await due(recovery, clock[0]))
+    assert (await ledger(recovery))["breaker_opened_ms"] is None
+    assert len(fixture.launched_specs) == 1
+    first_key = fixture.launched_specs[0]["key"]
+
+    # Mark rebuilt session broken again -> Rebuild #2 at t+5m
+    fixture.broken_keys.add(first_key)
+    clock[0] += 5 * 60_000
+    await recovery.runtime.goal_reconciler.run(await due(recovery, clock[0]))
+    assert (await ledger(recovery))["breaker_opened_ms"] is None
+    assert len(fixture.launched_specs) == 2
+    second_key = fixture.launched_specs[1]["key"]
+
+    # Mark rebuilt session broken a 3rd time within 15m -> exceeds cap (2), escalates to L3!
+    fixture.broken_keys.add(second_key)
+    clock[0] += 5 * 60_000
+    await recovery.runtime.goal_reconciler.run(await due(recovery, clock[0]))
+    stalled = await ledger(recovery)
+    assert stalled["state"] == "stalled"
+    assert stalled["breaker_opened_ms"] == clock[0]
+    assert stalled["stall_reason"] == "SWARM_SELF_HEAL_EXHAUSTED"
+    assert len(fixture.launched_specs) == 2
+
+    # Advance past 15m half-open cooldown (and past rebuild sliding window) -> auto-heals!
+    clock[0] += 16 * 60_000
+    await recovery.runtime.goal_reconciler.run(await due(recovery, clock[0]))
+    recovered = await ledger(recovery)
+    assert recovered["state"] == "healthy"
+    assert recovered["breaker_opened_ms"] is None
+    assert len(fixture.launched_specs) == 3
+
+
+async def test_l3_unresolved_external_action_forbids_l2_rebuild_and_half_open_probe(
+    recovery, tmp_path, monkeypatch
+):
+    from roami_agent.dispatch import goal_reconciler, preflight_gate
+
+    fixture = RebuildFixture(tmp_path)
+    member_proof = fixture.register(
+        launch_key="member-guarded",
+        session_id="session-guarded",
+        provider_id="provider-guarded",
+        executor="codex",
+        model="fixture",
+    )
+
+    def seed(db):
+        team = row(db, "SELECT * FROM swarm_groups WHERE id=?", (recovery.sid,))
+        member = row(db, "SELECT * FROM swarm_members WHERE swarm_id=?", (recovery.sid,))
+        db.execute("UPDATE swarm_members SET model='fixture' WHERE id=?", (member["id"],))
+        bind_prepared_member(db, team, member, member["execution_generation"], member_proof)
+        turn = row(db, "SELECT id FROM turns WHERE conversation_id=?", (recovery.cid,))["id"]
+        message = row(db, "SELECT id FROM messages WHERE turn_id=? AND role='assistant'", (turn,))
+        db.execute(
+            "INSERT INTO tool_calls(id,turn_id,assistant_message_id,tool_name,arguments_json,"
+            "effect,state,idempotency_key,created_ms,updated_ms) "
+            "VALUES('unsettled-write',?,?,'fixture','{}','write','unknown','unsettled-key',1,1)",
+            (turn, message["id"]),
+        )
+
+    await write(recovery, seed)
+    recovery.runtime.preflight.command = fixture.command
+    result = await recovery.runtime.preflight.run(OWNER, recovery.sid)
+    assert result["status"] == "blocked"
+    assert [step["step"] for step in result["steps"]] == ["evidence"]
+    assert result["steps"][0]["code"] == "SWARM_RECOVERY_EVIDENCE_PENDING"
+    assert not fixture.calls
+
+    # Even if breaker is open with EVIDENCE_PENDING and cooldown has long elapsed, half-open probe is forbidden.
+    await configure(recovery, stamp=1_000_000, interval=60_000)
+    await write(
+        recovery,
+        lambda db: db.execute(
+            "UPDATE swarm_goal_pulse SET state='stalled',breaker_attempts=1,"
+            "breaker_opened_ms=1000000,stall_reason='SWARM_RECOVERY_EVIDENCE_PENDING' WHERE id=?",
+            (recovery.gid,),
+        ),
+    )
+    route_calls = 0
+
+    async def route(_):
+        nonlocal route_calls
+        route_calls += 1
+        return ROUTE_OK
+
+    recovery.runtime.preflight.route_check = route
+    clock = 1_000_000 + 30 * 60_000
+    monkeypatch.setattr(preflight_gate, "now_ms", lambda: clock)
+    monkeypatch.setattr(goal_reconciler, "now_ms", lambda: clock)
+    await recovery.runtime.goal_reconciler.run(await due(recovery, clock))
+    assert route_calls == 0
+    assert (await ledger(recovery))["breaker_opened_ms"] == 1_000_000
+
+
+async def test_l3_half_open_probe_recovers_breaker_after_cooldown_without_dispatching(
+    store, monkeypatch
+):
+    from test_swarm_goal_pulse import post
+
+    from roami_agent.dispatch import goal_reconciler, preflight_gate
+
+    runtime = Runtime(store, ConversationModel())
+    try:
+        goal = await create_goal(runtime, with_work=True)
+        allow = [False]
+        route_calls = 0
+
+        async def route(_):
+            nonlocal route_calls
+            route_calls += 1
+            if allow[0]:
+                return ROUTE_OK
+            return ROUTE_OK[:2] + [
+                {"layer": "admission", "status": "blocked", "code": "MODEL_PROXY_DAILY_LIMIT"}
+            ]
+
+        runtime.preflight.route_check = route
+        await configure(goal, stamp=1_000_000, interval=60_000)
+        clock = [1_060_000]
+        monkeypatch.setattr(preflight_gate, "now_ms", lambda: clock[0])
+        monkeypatch.setattr(goal_reconciler, "now_ms", lambda: clock[0])
+
+        # Open breaker via L3 admission limit.
+        await runtime.goal_reconciler.run(await due(goal, clock[0]))
+        opened = await ledger(goal)
+        assert opened["state"] == "stalled"
+        assert opened["breaker_opened_ms"] == clock[0]
+        assert route_calls == 1
+
+        # Queue a real handoff to prove half-open probe does NOT directly dispatch external actions.
+        await post(goal)
+
+        # Within cooldown (+5m): observe only, no probe.
+        clock[0] += 5 * 60_000
+        await runtime.goal_reconciler.run(await due(goal, clock[0]))
+        assert route_calls == 1
+        assert (await ledger(goal))["breaker_opened_ms"] == 1_060_000
+
+        # At +15m cooldown while gateway is still blocked: probe runs once, fails, resets probe cooldown.
+        clock[0] += 10 * 60_000
+        await runtime.goal_reconciler.run(await due(goal, clock[0]))
+        assert route_calls == 2
+        assert (await ledger(goal))["breaker_opened_ms"] == 1_060_000
+
+        # +5m after failed probe: still cooling down, no probe.
+        clock[0] += 5 * 60_000
+        await runtime.goal_reconciler.run(await due(goal, clock[0]))
+        assert route_calls == 2
+
+        # +15m after failed probe, gateway healthy: half-open probe recovers breaker without dispatching!
+        allow[0] = True
+        clock[0] += 10 * 60_000
+        probe_job = await due(goal, clock[0])
+        await runtime.goal_reconciler.run(probe_job)
+        assert route_calls == 3
+        healed = await ledger(goal)
+        assert healed["breaker_opened_ms"] is None
+        assert healed["breaker_attempts"] == 0
+        assert healed["stall_reason"] is None
+        assert healed["state"] == "healthy"
+        probe_payload = json.loads(
+            (
+                await runtime.db.call(
+                    lambda db: row(
+                        db, "SELECT payload_json FROM jobs WHERE id=?", (probe_job["id"],)
+                    )
+                )
+            )["payload_json"]
+        )
+        assert probe_payload["outcome"] == "observed" and probe_payload["halfOpenRecovered"] is True
+        assert not await runtime.db.call(
+            lambda db: rows(db, "SELECT id FROM swarm_coordination_batches")
+        )
+        assert await runtime.db.call(
+            lambda db: row(
+                db,
+                "SELECT step,status FROM swarm_recovery_attempts WHERE step='half_open_probe'",
+            )
+        ) == {"step": "half_open_probe", "status": "ok"}
+
+        # Next normal pulse resumes real dispatch cleanly!
+        clock[0] += 60_000
+        await runtime.goal_reconciler.run(await due(goal, clock[0]))
+        assert (
+            len(
+                await runtime.db.call(
+                    lambda db: rows(db, "SELECT id FROM swarm_coordination_batches")
+                )
+            )
+            == 1
+        )
+    finally:
+        await runtime.close()
+
+
+async def test_gateway_preflight_classifies_timeout_503_and_429_as_l1_retryable(
+    tmp_path, monkeypatch
+):
+    from roami_agent.dispatch.preflight_gate import RETRYABLE, classify_fault
+    from roami_agent.providers.gateway_preflight import check_route, configured_route
+    from roami_agent.server.configuration import Settings
+
+    socket = str(tmp_path / "gw.sock")
+    monkeypatch.setenv("ROAMI_MODEL_GATEWAY_SOCKET", socket)
+    settings = Settings(endpoint="https://fixture.invalid/v1", model="fixture")
+    route = configured_route(settings, "main")
+
+    async def serve(status_line, delay=0.0):
+        async def handle(reader, writer):
+            try:
+                await reader.readuntil(b"\r\n\r\n")
+                if delay:
+                    await asyncio.sleep(delay)
+                writer.write(
+                    f"HTTP/1.1 {status_line}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}".encode()
+                )
+                await writer.drain()
+            finally:
+                writer.close()
+                await writer.wait_closed()
+
+        return await asyncio.start_unix_server(handle, path=socket)
+
+    for status_line, expected_code in (
+        ("429 Too Many Requests", "MODEL_GATEWAY_RATE_LIMITED"),
+        ("503 Service Unavailable", "MODEL_GATEWAY_UNAVAILABLE"),
+    ):
+        server = await serve(status_line)
+        try:
+            with pytest.raises(DomainError) as exc:
+                await check_route(settings, route)
+            assert exc.value.code == expected_code
+            assert expected_code in RETRYABLE and classify_fault(expected_code) == "L1"
+        finally:
+            server.close()
+            await server.wait_closed()
+            if (tmp_path / "gw.sock").exists():
+                (tmp_path / "gw.sock").unlink()

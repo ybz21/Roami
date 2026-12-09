@@ -21,7 +21,7 @@ from roami_agent.storage.workspace_reservations import WAIT_REASON
 SCAN_INTERVAL_SECONDS = 1
 
 
-def advance(db, job_id, *, preflight=None):
+def advance(db, job_id, *, preflight=None, half_open=False):
     job = row(db, "SELECT * FROM jobs WHERE id=? AND kind=?", (job_id, pulse.KIND))
     if not job:
         archived = archived_record(db, "jobs", job_id)
@@ -87,8 +87,14 @@ def advance(db, job_id, *, preflight=None):
     if batch:
         return finish("advanced", batch=batch, **signals)
     code, fence = preflight or (None, None)
-    if paused or goal["breaker_opened_ms"] is not None:
+    if paused:
         return finish("observed", **signals, **({"reason": code} if code else {}))
+    if goal["breaker_opened_ms"] is not None:
+        if half_open and code:
+            return finish("observed", reason=code, half_open_probe=(fence, code), **signals)
+        return finish("observed", **signals, **({"reason": code} if code else {}))
+    if half_open and not code:
+        return finish("observed", preflight=(fence, False), half_open_recovered=True, **signals)
     if code == WAIT_REASON:
         return finish("observed", reason=code, preflight=(fence, False), **signals)
     if code:
@@ -150,20 +156,24 @@ class GoalReconciler:
                 if exc.status >= 500:
                     raise
                 return None
-            return team, bool(
-                team["paused"]
-                or active_pause(db, team["id"])
-                or goal["breaker_opened_ms"] is not None
-            )
+            paused = bool(team["paused"] or active_pause(db, team["id"]))
+            breaker_open = goal["breaker_opened_ms"] is not None
+            half_open = breaker_open and pulse.half_open_due(goal, now_ms(), paused=paused)
+            observe = paused or (breaker_open and not half_open)
+            return team, observe, half_open
 
         selected = await self.db.call(select) if self.preflight else None
         if selected:
-            team, observe = selected
+            team, observe, half_open = selected
             await self.preflight.run(
                 team["owner_id"],
                 team["id"],
+                reset=half_open,
                 observe=observe,
-                dispatch=lambda db, code, fence: advance(db, job["id"], preflight=(code, fence)),
+                half_open=half_open,
+                dispatch=lambda db, code, fence: advance(
+                    db, job["id"], preflight=(code, fence), half_open=half_open
+                ),
             )
         else:
             await self.db.call(lambda db: advance(db, job["id"]), write=True)
