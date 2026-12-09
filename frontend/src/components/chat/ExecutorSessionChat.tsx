@@ -40,7 +40,7 @@ export default function ExecutorSessionChat({ sessionId, sessionIdentity, execut
   const showTerminal = useCallback(() => selectView(false), [selectView])
   const actions = <div className="executor-session-actions">
       {canRenderChat && <AgentViewToggle agent={executor} chat={chat} onToggle={() => selectView(!chat)} />}
-      {executor === 'antigravity' && !canRenderChat && <span className="tt-terminal-only" role="status">{t('chat.antigravityTerminalOnly')}</span>}
+      {executor === 'antigravity' && inventory.loaded && !canRenderChat && <span className="tt-terminal-only" role="status">{t('chat.antigravityTerminalOnly')}</span>}
       {onSession && <button type="button" className="tt-act" onClick={() => onSession(sessionId)}>{t('agent.openSession')}</button>}
       {extraActions}
     </div>

@@ -26,6 +26,93 @@ type AntigravityConversation struct {
 	Generation uint64 `json:"generation"`
 }
 
+// AntigravityResolveOptions carries optional host-verified session bindings
+// used when an Antigravity process was not launched through the --log-file relay.
+type AntigravityResolveOptions struct {
+	Managed       bool
+	ManagedFailed bool
+	ManagedID     string
+	MetadataID    string
+}
+
+type antigravityParsedArgs struct {
+	interactive   bool
+	resumeID      string
+	resumeInvalid bool
+}
+
+func isAntigravitySubcommand(arg string) bool {
+	switch arg {
+	case "acp", "agent", "agents", "changelog", "conversations", "help",
+		"install", "mcp", "mic-serve", "models", "plugin", "plugins",
+		"remote-control", "update", "usage":
+		return true
+	}
+	return false
+}
+
+// parseAntigravityArgs inspects agy's argv without letting prompt text spoof flags.
+func parseAntigravityArgs(args []string) antigravityParsedArgs {
+	if len(args) == 0 || filepath.Base(args[0]) != "agy" {
+		return antigravityParsedArgs{}
+	}
+	parsed := antigravityParsedArgs{interactive: true}
+	seenPositional := false
+	for i := 1; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			break
+		}
+		if !strings.HasPrefix(arg, "-") || arg == "-" {
+			if !seenPositional {
+				seenPositional = true
+				if isAntigravitySubcommand(arg) {
+					parsed.interactive = false
+				}
+			}
+			continue
+		}
+		name, value, hasEq := strings.Cut(arg, "=")
+		flag := strings.TrimPrefix(strings.TrimPrefix(name, "-"), "-")
+		switch flag {
+		case "h", "help", "version":
+			parsed.interactive = false
+		case "p", "print", "prompt", "input-format", "output-format", "print-timeout", "json-schema":
+			parsed.interactive = false
+			if !hasEq && i+1 < len(args) {
+				i++
+			}
+		case "conversation", "conversation-id", "resume", "r":
+			if !hasEq {
+				if i+1 >= len(args) {
+					parsed.resumeInvalid = true
+					continue
+				}
+				i++
+				value = args[i]
+			}
+			if !agent.ValidAntigravityConversationID(value) {
+				parsed.resumeInvalid = true
+				parsed.resumeID = ""
+				continue
+			}
+			if parsed.resumeID != "" && parsed.resumeID != value {
+				parsed.resumeInvalid = true
+				parsed.resumeID = ""
+				continue
+			}
+			if !parsed.resumeInvalid {
+				parsed.resumeID = value
+			}
+		case "add-dir", "agent", "effort", "i", "prompt-interactive", "log-file", "mode", "model", "project", "settings":
+			if !hasEq && i+1 < len(args) {
+				i++
+			}
+		}
+	}
+	return parsed
+}
+
 type AntigravityTranscriptFile struct {
 	*os.File
 	Device, Inode uint64

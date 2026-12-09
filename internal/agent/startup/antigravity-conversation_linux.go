@@ -176,8 +176,12 @@ func ownsAntigravityProcess(procDir string) bool {
 // FindAntigravityConversation walks the selected pane's children, including
 // children spawned by other threads. Ambiguous panes have no rendered binding.
 func FindAntigravityConversation(lockDir string, panePID int) (AntigravityConversation, bool) {
-	if panePID <= 0 || lockDir == "" {
-		return AntigravityConversation{}, false
+	return ResolveAntigravityConversation(lockDir, panePID, AntigravityResolveOptions{})
+}
+
+func findUniqueAntigravityPID(panePID int) (int, bool) {
+	if panePID <= 0 {
+		return 0, false
 	}
 	pids := []int{panePID}
 	seen := map[int]bool{panePID: true}
@@ -200,7 +204,7 @@ func FindAntigravityConversation(lockDir string, panePID int) (AntigravityConver
 		args, _ := os.ReadFile(filepath.Join(procDir, "cmdline"))
 		if cmd, _, ok := bytes.Cut(args, []byte{0}); ok && filepath.Base(string(cmd)) == "agy" {
 			if found != 0 {
-				return AntigravityConversation{}, false
+				return 0, false
 			}
 			found = pid
 			continue
@@ -215,14 +219,14 @@ func FindAntigravityConversation(lockDir string, panePID int) (AntigravityConver
 					continue
 				}
 				if len(pids) == 128 {
-					return AntigravityConversation{}, false
+					return 0, false
 				}
 				seen[childPID] = true
 				pids = append(pids, childPID)
 			}
 		}
 	}
-	return readAntigravityConversation(lockDir, found)
+	return found, found > 0
 }
 
 // The provider's arguments and logs are never exposed.
@@ -301,26 +305,9 @@ func OpenAntigravityTranscriptInProviderHome(providerHome, conversationID string
 }
 
 func openAntigravityTranscriptWalk(root string, parts []string) (*AntigravityTranscriptFile, error) {
-	dir, err := unix.Open(root, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	dir, err := openSafeAntigravityDir(root, parts...)
 	if err != nil {
 		return nil, err
-	}
-	for i := 0; ; i++ {
-		var st unix.Stat_t
-		if unix.Fstat(dir, &st) != nil || st.Uid != uint32(os.Geteuid()) || st.Mode&0022 != 0 {
-			_ = unix.Close(dir)
-			return nil, os.ErrPermission
-		}
-		if i == len(parts) {
-			break
-		}
-		part := parts[i]
-		next, err := unix.Openat(dir, part, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-		_ = unix.Close(dir)
-		if err != nil {
-			return nil, err
-		}
-		dir = next
 	}
 	defer unix.Close(dir)
 	fd, err := unix.Openat(dir, "transcript.jsonl", unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)

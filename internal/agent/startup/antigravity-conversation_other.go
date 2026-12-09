@@ -20,6 +20,10 @@ func FindAntigravityConversation(string, int) (AntigravityConversation, bool) {
 	return AntigravityConversation{}, false
 }
 
+func ResolveAntigravityConversation(string, int, AntigravityResolveOptions) (AntigravityConversation, bool) {
+	return AntigravityConversation{}, false
+}
+
 func OpenAntigravityTranscript(AntigravityConversation) (*AntigravityTranscriptFile, error) {
 	return nil, os.ErrNotExist
 }

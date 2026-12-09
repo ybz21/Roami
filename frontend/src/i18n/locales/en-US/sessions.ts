@@ -316,7 +316,7 @@ export default {
   'chat.switchToRendered': 'Switch to {name} chat',
   'chat.antigravityHistoryUnavailable': 'Conversation history is unavailable. Open the terminal to continue.',
   'chat.antigravityHistoryPermissions': 'Can’t read conversation history. Check the ownership and write permissions of ~/.gemini and its conversation folders on the node.',
-  'chat.antigravityTerminalOnly': 'Antigravity is only available in the terminal.',
+  'chat.antigravityTerminalOnly': 'Unable to safely bind this Antigravity conversation; using terminal view.',
   'chat.switchToClaude': 'Switch to Claude Code chat view',
   'chat.switchToCodex': 'Switch to Codex chat view',
   'chat.switchToOpenCode': 'Switch to OpenCode chat view',

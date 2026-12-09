@@ -239,12 +239,15 @@ func (a *Handler) SessionEventLoop() {
 		if a.Lifecycle != nil {
 			lockDir = a.Lifecycle.LockDir
 		}
+		observe := func(name string) (sessionbackend.SessionState, bool) {
+			return a.NativeSession(context.Background(), name)
+		}
 		activities = activities.Sample(panes, now, func(name, kind string) (string, bool) {
-			if observed, ok := a.NativeSession(context.Background(), name); ok {
+			if observed, ok := observe(name); ok {
 				return conversations.TerminalTranscriptBinding(observed, kind)
 			}
 			return "", false
-		}, lockDir)
+		}, lockDir, observe)
 		if time.Since(openCodeAt) >= 10*time.Second {
 			openCodeActive = conversations.ScanOpenCodeActive(procs, openCodeDirs)
 			openCodeAt = time.Now()

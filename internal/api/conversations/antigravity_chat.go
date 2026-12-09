@@ -13,8 +13,12 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/ybz21/Roami/internal/agent"
+	agentlifecycle "github.com/ybz21/Roami/internal/agent/lifecycle"
 	agentstartup "github.com/ybz21/Roami/internal/agent/startup"
 	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
+	sessmeta "github.com/ybz21/Roami/internal/session/store"
+	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
 )
 
 type antigravityPane struct {
@@ -47,11 +51,69 @@ func (a *Handler) currentAntigravityPane(ctx context.Context, name string) antig
 	return antigravityPane{}
 }
 
-func (a *Handler) paneAntigravityConversation(pane antigravityPane) (agentstartup.AntigravityConversation, bool) {
-	if a.Lifecycle == nil {
+func antigravityResolveOptions(observed sessionbackend.SessionState, hasObserved bool) agentstartup.AntigravityResolveOptions {
+	if !hasObserved || observed.Status != sessionbackend.StatusAlive || observed.HostInstanceID == "" {
+		return agentstartup.AntigravityResolveOptions{}
+	}
+	var opts agentstartup.AntigravityResolveOptions
+	rt := runtime.NewReadOnly()
+	provider, managed, err := agentlifecycle.SessionTranscriptProvider(rt.DataDir, observed, "antigravity")
+	opts.Managed = managed
+	if managed && err != nil {
+		opts.ManagedFailed = true
+		return opts
+	}
+	if provider != "" && agent.ValidAntigravityConversationID(provider) {
+		opts.ManagedID = provider
+		return opts
+	}
+	meta := sessmeta.New(rt.HomeDir)
+	meta.DataDir = rt.DataDir
+	if row, ok := meta.Get(observed.SessionID); ok &&
+		row.Status == "live" &&
+		row.HostInstanceID != "" && row.HostInstanceID == observed.HostInstanceID &&
+		row.AgentKind == "antigravity" &&
+		agent.ValidAntigravityConversationID(row.AgentUUID) {
+		opts.MetadataID = row.AgentUUID
+	}
+	return opts
+}
+
+// ResolvePaneAntigravityConversation resolves the active Antigravity conversation binding
+// for a live pane using the unified relay -> lifecycle/metadata -> CLI -> process-FD chain.
+func ResolvePaneAntigravityConversation(
+	lockDir string,
+	panePID int,
+	observed sessionbackend.SessionState,
+	hasObserved bool,
+) (agentstartup.AntigravityConversation, bool) {
+	return agentstartup.ResolveAntigravityConversation(lockDir, panePID, antigravityResolveOptions(observed, hasObserved))
+}
+
+func (a *Handler) paneAntigravityConversation(ctx context.Context, name string, pane antigravityPane) (agentstartup.AntigravityConversation, bool) {
+	if pane.pid <= 0 {
 		return agentstartup.AntigravityConversation{}, false
 	}
-	return agentstartup.FindAntigravityConversation(a.Lifecycle.LockDir, pane.pid)
+	lockDir := ""
+	if a.Lifecycle != nil {
+		lockDir = a.Lifecycle.LockDir
+	}
+	var observed sessionbackend.SessionState
+	hasObserved := false
+	if name != "" && a.Sessions != nil {
+		observed, hasObserved = a.Sessions.NativeSession(ctx, name)
+		if IsNativeIdentity(pane.identity) && !hasObserved {
+			return agentstartup.AntigravityConversation{}, false
+		}
+		if hasObserved && (observed.Status != sessionbackend.StatusAlive ||
+			observed.HostInstanceID == "" ||
+			observed.ActivePaneID == "" ||
+			observed.PID != pane.pid ||
+			(IsNativeIdentity(pane.identity) && NativeIdentity(observed.HostInstanceID, observed.SessionID) != pane.identity)) {
+			return agentstartup.AntigravityConversation{}, false
+		}
+	}
+	return ResolvePaneAntigravityConversation(lockDir, pane.pid, observed, hasObserved)
 }
 
 type antigravityToolCall struct {
@@ -468,7 +530,7 @@ func (a *Handler) AntigravityTranscript(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"data": gin.H{"messages": []cMsg{}, "nextOffset": 0, "file": "", "replace": true}})
 	}
 	pane := a.currentAntigravityPane(ctx, name)
-	binding, ok := a.paneAntigravityConversation(pane)
+	binding, ok := a.paneAntigravityConversation(ctx, name, pane)
 	if !ok || binding.ID == "" || c.Query("binding") != binding.Process {
 		empty()
 		return
@@ -526,7 +588,7 @@ func (a *Handler) AntigravityTranscript(c *gin.Context) {
 		}
 	}
 	currentPane := a.currentAntigravityPane(ctx, name)
-	current, live := a.paneAntigravityConversation(currentPane)
+	current, live := a.paneAntigravityConversation(ctx, name, currentPane)
 	if currentPane != pane || !live || current != binding {
 		empty()
 		return

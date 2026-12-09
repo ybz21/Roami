@@ -229,7 +229,7 @@ describe('SoloTerminal', () => {
     const brand = container.querySelector<HTMLAnchorElement>('.tt-solo-brand')
     expect(brand?.getAttribute('href')).toBe('#/home')
     expect(container.querySelector('.tt-session-toolbar')).not.toBeNull()
-    expect(screen.getByText('Antigravity 仅支持终端视图。')).toBeTruthy()
+    expect(screen.getByText('暂无法安全绑定当前 Antigravity 对话，已保留终端视图。')).toBeTruthy()
     expect(container.querySelector('.tt-statusbar')).not.toBeNull()
     await waitFor(() => {
       expect(container.querySelector('.tt-statusbar')?.textContent).toContain('feat/demo')
@@ -248,7 +248,7 @@ describe('SoloTerminal', () => {
     const content = within(await screen.findByRole('group', { name: /的对话和文件$/ }))
     expect(content.getByRole('button', { name: second }).getAttribute('aria-current')).toBe('page')
     expect(container.querySelector('.tt-global-tabs .tt-tab-file')).toBeNull()
-    expect(screen.queryByText('Antigravity 仅支持终端视图。')).toBeNull()
+    expect(screen.queryByText('暂无法安全绑定当前 Antigravity 对话，已保留终端视图。')).toBeNull()
 
     fireEvent.click(content.getByRole('button', { name: first }))
     expect(content.getByRole('button', { name: first }).getAttribute('aria-current')).toBe('page')
@@ -280,7 +280,7 @@ describe('SoloTerminal', () => {
     expect(screen.queryByTestId('solo-inspector')).toBeNull()
     expect(container.querySelector('.tt-solo-brand')).toBeNull()
     expect(container.querySelector('.tt-statusbar')).toBeNull()
-    expect(screen.getByText('Antigravity 仅支持终端视图。')).toBeTruthy()
+    expect(screen.getByText('暂无法安全绑定当前 Antigravity 对话，已保留终端视图。')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '更多' }))
     const menu = within(screen.getByRole('dialog', { name: '更多' }))
     expect(menu.queryByRole('button', { name: /切换到/ })).toBeNull()
@@ -347,6 +347,17 @@ describe('SoloTerminal', () => {
   it('omits the Antigravity notice for a different terminal', async () => {
     renderSolo('shell')
     expect(await screen.findByTestId('xterm-canvas')).toBeTruthy()
-    expect(screen.queryByText('Antigravity 仅支持终端视图。')).toBeNull()
+    expect(screen.queryByText('暂无法安全绑定当前 Antigravity 对话，已保留终端视图。')).toBeNull()
+  })
+
+  it('shows the Antigravity CLI toggle and rendered chat view on desktop once bound', async () => {
+    mocks.agent = 'antigravity'
+    mocks.antigravityChat = 'linux:42:99'
+    renderSolo()
+    expect(screen.queryByText('暂无法安全绑定当前 Antigravity 对话，已保留终端视图。')).toBeNull()
+    const toggle = screen.getByRole('button', { name: /切换到 Antigravity CLI 对话/ })
+    expect(toggle.getAttribute('aria-pressed')).toBe('false')
+    fireEvent.click(toggle)
+    expect(await screen.findByTestId('rendered-chat')).toBeTruthy()
   })
 })
