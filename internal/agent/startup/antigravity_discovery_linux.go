@@ -441,10 +441,16 @@ func detectAntigravityFDConversation(pfs antigravityProcFS, pid int, home string
 		base := filepath.Base(target)
 		switch dir {
 		case presenceDir:
+			if strings.HasSuffix(base, " (deleted)") {
+				return "", antigravityDiscoveryUnknown
+			}
 			if cand, ok := strings.CutSuffix(base, ".lock"); ok && agent.ValidAntigravityConversationID(cand) {
 				presenceCandidates = append(presenceCandidates, candidate{fd: entry.Name(), id: cand})
 			}
 		case convDir:
+			if strings.HasSuffix(base, " (deleted)") {
+				return "", antigravityDiscoveryUnknown
+			}
 			if cand, ok := strings.CutSuffix(base, ".db"); ok && agent.ValidAntigravityConversationID(cand) {
 				convCandidates = append(convCandidates, candidate{fd: entry.Name(), id: cand})
 			}

@@ -807,3 +807,144 @@ func TestResolveAntigravityConversationProcAndFDFaultInjectionFailClosed(t *test
 		}
 	})
 }
+
+func TestResolveAntigravityConversationDeletedFDFailClosed(t *testing.T) {
+	home := t.TempDir()
+	const convA = "77777777-7777-4777-8777-777777777771"
+	const convB = "77777777-7777-4777-8777-777777777772"
+	presenceDir := filepath.Join(home, ".gemini", "antigravity-cli", "presence")
+	convDir := filepath.Join(home, ".gemini", "antigravity-cli", "conversations")
+
+	t.Run("live lock A with deleted lock B fails closed as unknown", func(t *testing.T) {
+		pfs := makeSyntheticProcFS(home, convA)
+		origReadDir := pfs.readDir
+		pfs.readDir = func(path string) ([]os.DirEntry, error) {
+			if path == "/proc/200/fd" {
+				return []os.DirEntry{fakeDirEntry("7"), fakeDirEntry("8")}, nil
+			}
+			return origReadDir(path)
+		}
+		origLink := pfs.readlink
+		pfs.readlink = func(path string) (string, error) {
+			if path == "/proc/200/fd/8" {
+				return filepath.Join(presenceDir, convB+".lock (deleted)"), nil
+			}
+			return origLink(path)
+		}
+		if id, state := detectAntigravityFDConversation(pfs, 200, home); state != antigravityDiscoveryUnknown || id != "" {
+			t.Fatalf("expected unknown state for live lock A + deleted lock B, got (%q, %v)", id, state)
+		}
+		if got, ok := resolveAntigravityConversationWithFS(pfs, "", 100, AntigravityResolveOptions{}); ok {
+			t.Fatalf("expected live lock A + deleted lock B to fail closed, got %+v", got)
+		}
+	})
+
+	t.Run("live conversation DB A with deleted conversation DB B fails closed as unknown", func(t *testing.T) {
+		pfs := makeSyntheticProcFS(home, convA)
+		origReadDir := pfs.readDir
+		pfs.readDir = func(path string) ([]os.DirEntry, error) {
+			if path == "/proc/200/fd" {
+				return []os.DirEntry{fakeDirEntry("7"), fakeDirEntry("8")}, nil
+			}
+			return origReadDir(path)
+		}
+		pfs.readlink = func(path string) (string, error) {
+			switch path {
+			case "/proc/200/fd/7":
+				return filepath.Join(convDir, convA+".db"), nil
+			case "/proc/200/fd/8":
+				return filepath.Join(convDir, convB+".db (deleted)"), nil
+			default:
+				return "", os.ErrNotExist
+			}
+		}
+		pfs.statSafeFile = func(_ int, name string) (unix.Stat_t, error) {
+			if name == convA+".db" {
+				return unix.Stat_t{Ino: 424242}, nil
+			}
+			return unix.Stat_t{}, os.ErrNotExist
+		}
+		if id, state := detectAntigravityFDConversation(pfs, 200, home); state != antigravityDiscoveryUnknown || id != "" {
+			t.Fatalf("expected unknown state for live DB A + deleted DB B, got (%q, %v)", id, state)
+		}
+		if got, ok := resolveAntigravityConversationWithFS(pfs, "", 100, AntigravityResolveOptions{}); ok {
+			t.Fatalf("expected live DB A + deleted DB B to fail closed, got %+v", got)
+		}
+	})
+
+	t.Run("live lock A with deleted conversation DB B fails closed as unknown", func(t *testing.T) {
+		pfs := makeSyntheticProcFS(home, convA)
+		origReadDir := pfs.readDir
+		pfs.readDir = func(path string) ([]os.DirEntry, error) {
+			if path == "/proc/200/fd" {
+				return []os.DirEntry{fakeDirEntry("7"), fakeDirEntry("8")}, nil
+			}
+			return origReadDir(path)
+		}
+		origLink := pfs.readlink
+		pfs.readlink = func(path string) (string, error) {
+			if path == "/proc/200/fd/8" {
+				return filepath.Join(convDir, convB+".db (deleted)"), nil
+			}
+			return origLink(path)
+		}
+		if id, state := detectAntigravityFDConversation(pfs, 200, home); state != antigravityDiscoveryUnknown || id != "" {
+			t.Fatalf("expected unknown state for live lock A + deleted DB B, got (%q, %v)", id, state)
+		}
+		if got, ok := resolveAntigravityConversationWithFS(pfs, "", 100, AntigravityResolveOptions{}); ok {
+			t.Fatalf("expected live lock A + deleted DB B to fail closed, got %+v", got)
+		}
+	})
+
+	t.Run("deleted lock B does not fall back to ManagedID or --resume A", func(t *testing.T) {
+		pfs := makeSyntheticProcFS(home, convA)
+		pfs.readlink = func(path string) (string, error) {
+			if path == "/proc/200/fd/7" {
+				return filepath.Join(presenceDir, convB+".lock (deleted)"), nil
+			}
+			return "", os.ErrNotExist
+		}
+		origRead := pfs.readFile
+		pfs.readFile = func(path string) ([]byte, error) {
+			if path == "/proc/200/cmdline" {
+				return []byte("/home/ai/.local/bin/agy\x00--resume\x00" + convA + "\x00"), nil
+			}
+			return origRead(path)
+		}
+		if id, state := detectAntigravityFDConversation(pfs, 200, home); state != antigravityDiscoveryUnknown || id != "" {
+			t.Fatalf("expected unknown state for deleted lock B, got (%q, %v)", id, state)
+		}
+		if got, ok := resolveAntigravityConversationWithFS(pfs, "", 100, AntigravityResolveOptions{Managed: true, ManagedID: convA}); ok {
+			t.Fatalf("expected deleted lock B not to fall back to ManagedID A, got %+v", got)
+		}
+		if got, ok := resolveAntigravityConversationWithFS(pfs, "", 100, AntigravityResolveOptions{}); ok {
+			t.Fatalf("expected deleted lock B not to fall back to --resume A, got %+v", got)
+		}
+	})
+
+	t.Run("deleted conversation DB B does not fall back to ManagedID or --resume A", func(t *testing.T) {
+		pfs := makeSyntheticProcFS(home, convA)
+		pfs.readlink = func(path string) (string, error) {
+			if path == "/proc/200/fd/7" {
+				return filepath.Join(convDir, convB+".db (deleted)"), nil
+			}
+			return "", os.ErrNotExist
+		}
+		origRead := pfs.readFile
+		pfs.readFile = func(path string) ([]byte, error) {
+			if path == "/proc/200/cmdline" {
+				return []byte("/home/ai/.local/bin/agy\x00--resume\x00" + convA + "\x00"), nil
+			}
+			return origRead(path)
+		}
+		if id, state := detectAntigravityFDConversation(pfs, 200, home); state != antigravityDiscoveryUnknown || id != "" {
+			t.Fatalf("expected unknown state for deleted DB B, got (%q, %v)", id, state)
+		}
+		if got, ok := resolveAntigravityConversationWithFS(pfs, "", 100, AntigravityResolveOptions{Managed: true, ManagedID: convA}); ok {
+			t.Fatalf("expected deleted DB B not to fall back to ManagedID A, got %+v", got)
+		}
+		if got, ok := resolveAntigravityConversationWithFS(pfs, "", 100, AntigravityResolveOptions{}); ok {
+			t.Fatalf("expected deleted DB B not to fall back to --resume A, got %+v", got)
+		}
+	})
+}
