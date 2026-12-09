@@ -37,13 +37,6 @@ export function FilePathBar({ path, root, mode, onMode, onBack, onClose }: {
 }) {
   const { t } = useI18n()
   const crumbs = crumbsOf(path, root)
-  const previewable = canPreview(path)
-  const seg = (m: FileTabMode, icon: React.ReactNode, label: string, disabled = false) => (
-    <button key={m} type="button" className={`tt-tbtn${mode === m ? ' on' : ''}`} disabled={disabled}
-      aria-pressed={mode === m} onClick={() => !disabled && onMode(m)} title={label}>
-      {icon}<span>{label}</span>
-    </button>
-  )
   return (
     <div className="tt-tbar tt-pathbar">
       {onBack && <BackButton label={t('tabs.returnToSession')} onClick={onBack} />}
@@ -56,13 +49,24 @@ export function FilePathBar({ path, root, mode, onMode, onBack, onClose }: {
       </span>
       {onClose && <button type="button" className="tt-act ico" aria-label={t('tabs.closeFile', { name: path.split('/').pop() || path })} onClick={onClose}><CloseIcon /></button>}
       <span className="tt-spacer" />
-      <span className="tt-tgroup">
-        {seg('source', <CodeIcon size={14} />, t('pathbar.source'))}
-        {seg('preview', <PreviewIcon />, t('pathbar.preview'), !previewable)}
-        {seg('changes', <DiffIcon size={14} />, t('pathbar.changes'))}
-      </span>
+      <FileModeButtons path={path} mode={mode} onMode={onMode} />
     </div>
   )
+}
+
+export function FileModeButtons({ path, mode, onMode }: { path: string; mode: FileTabMode; onMode: (mode: FileTabMode) => void }) {
+  const { t } = useI18n()
+  const seg = (value: FileTabMode, icon: React.ReactNode, label: string, disabled = false) => (
+    <button type="button" className={`tt-tbtn${mode === value ? ' on' : ''}`} disabled={disabled}
+      aria-pressed={mode === value} aria-label={label} onClick={() => onMode(value)} title={label}>
+      {icon}<span>{label}</span>
+    </button>
+  )
+  return <span className="tt-tgroup">
+    {seg('source', <CodeIcon size={14} />, t('pathbar.source'))}
+    {seg('preview', <PreviewIcon />, t('pathbar.preview'), !canPreview(path))}
+    {seg('changes', <DiffIcon size={14} />, t('pathbar.changes'))}
+  </span>
 }
 
 /** 「改动」视图：这个文件对 HEAD 的未提交 diff，就地替换编辑器 */

@@ -115,6 +115,7 @@ vi.mock('../shell/InspectorPanels', () => ({
   InspectorPanels: ({ open, dir, scope, onOpenFile }: any) => open ? (
     <div data-testid="solo-inspector" data-dir={dir} data-scope={scope}>
       <button type="button" onClick={() => onOpenFile?.('/repo/.worktrees/task-a/acceptance.md')}>open-file</button>
+      <button type="button" onClick={() => onOpenFile?.('/repo/.worktrees/task-a/docs/acceptance.md')}>open-other-file</button>
     </div>
   ) : null,
 }))
@@ -216,7 +217,7 @@ afterEach(() => {
 })
 
 describe('SoloTerminal', () => {
-  it('uses the main workspace tab bar, session label/project hydration, file path bar, and right inspector on desktop', async () => {
+  it('switches between the session and open files in the content bar on desktop', async () => {
     const { container } = renderSolo()
 
     await waitFor(() => {
@@ -240,16 +241,30 @@ describe('SoloTerminal', () => {
     fireEvent.click(screen.getByRole('button', { name: '右栏' }))
     expect(mocks.setInspectorCollapsed).toHaveBeenCalledWith(true)
 
+    const first = '/repo/.worktrees/task-a/acceptance.md'
+    const second = '/repo/.worktrees/task-a/docs/acceptance.md'
     fireEvent.click(screen.getByRole('button', { name: 'open-file' }))
-    await waitFor(() => {
-      expect(screen.getByTestId('solo-file-view').textContent).toBe('/repo/.worktrees/task-a/acceptance.md')
-      expect(container.querySelector('.tt-pathbar')).not.toBeNull()
-      expect(screen.queryByText('Antigravity 仅支持终端视图。')).toBeNull()
-    })
+    fireEvent.click(screen.getByRole('button', { name: 'open-other-file' }))
+    const content = within(await screen.findByRole('group', { name: /的对话和文件$/ }))
+    expect(content.getByRole('button', { name: second }).getAttribute('aria-current')).toBe('page')
+    expect(container.querySelector('.tt-global-tabs .tt-tab-file')).toBeNull()
+    expect(screen.queryByText('Antigravity 仅支持终端视图。')).toBeNull()
 
-    fireEvent.click(screen.getByRole('button', { name: '返回来源会话' }))
+    fireEvent.click(content.getByRole('button', { name: first }))
+    expect(content.getByRole('button', { name: first }).getAttribute('aria-current')).toBe('page')
+    fireEvent.click(screen.getByRole('button', { name: '源码' }))
+    expect(screen.getByRole('button', { name: '源码' }).getAttribute('aria-pressed')).toBe('true')
+
+    fireEvent.click(content.getByRole('button', { name: '对话' }))
+    expect(content.getByRole('button', { name: '对话' }).getAttribute('aria-current')).toBe('page')
+    expect(container.querySelector('.tt-session-toolbar')).not.toBeNull()
+
+    fireEvent.click(content.getByRole('button', { name: second }))
+    fireEvent.click(content.getByRole('button', { name: `关闭${second}` }))
+    expect(content.getByRole('button', { name: 'acceptance.md' }).getAttribute('aria-current')).toBe('page')
+    fireEvent.click(content.getByRole('button', { name: '关闭acceptance.md' }))
     await waitFor(() => {
-      expect(container.querySelector('.tt-pathbar')).toBeNull()
+      expect(screen.queryByRole('group', { name: /的对话和文件$/ })).toBeNull()
       expect(container.querySelector('.tt-session-toolbar')).not.toBeNull()
     })
   })
