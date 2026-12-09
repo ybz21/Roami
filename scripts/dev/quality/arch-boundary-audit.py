@@ -10,6 +10,8 @@ from os import fsdecode
 from pathlib import Path
 
 GO_MODULE = "github.com/ybz21/Roami/"
+GO_MODULE_ROOT = GO_MODULE.rstrip("/")
+GO_SKIP_DIRS = {"vendor", "dist", "node_modules", "backend"}
 PYTHON_ROOT = Path("agent-runtime/src")
 AGENT_SOURCE = PYTHON_ROOT / "roami_agent"
 SHARED_UI_ROOTS = (
@@ -250,15 +252,33 @@ def go_session_layer_violations(file, line, local_target, target):
         yield f"{location}: internal/session/recovery cannot import {target}"
 
 
+def local_go_package(target):
+    if target == GO_MODULE_ROOT:
+        return "."
+    if target.startswith(GO_MODULE):
+        return target.removeprefix(GO_MODULE)
+    return None
+
+
+def is_auditable_go_file(file):
+    if file.suffix != ".go":
+        return False
+    return not any(
+        part in GO_SKIP_DIRS or part.startswith(".")
+        for part in file.parts[:-1]
+    )
+
+
 def api_driver_transitive_violations(entries):
-    # Build directed package graph from non-test Go files to mirror compiler transitive reachability.
+    # Build directed package graph across all repository Go packages (including module root '.')
+    # from non-test Go files to mirror compiler transitive reachability.
     graph = {}
     api_edges = []
     for entry in entries:
         file, line, target = entry["file"], entry["line"], entry["path"]
-        if not target.startswith(GO_MODULE):
+        local_target = local_go_package(target)
+        if local_target is None:
             continue
-        local_target = target.removeprefix(GO_MODULE)
         source_pkg = Path(file).parent.as_posix()
         if not file.endswith("_test.go"):
             graph.setdefault(source_pkg, set()).add(local_target)
@@ -293,12 +313,7 @@ def go_violations(files):
     for file in files:
         if file.suffix == ".go" and file.parts[0] == "backend":
             yield f"{file}: backend/ is reserved for build output"
-    candidates = [
-        file
-        for file in files
-        if file.suffix == ".go"
-        and file.parts[0] in {"cmd", "internal", "pkg", "plugins"}
-    ]
+    candidates = [file for file in files if is_auditable_go_file(file)]
     if not candidates:
         return
     reader = Path(__file__).resolve().with_name("arch-boundary-go.go")
@@ -310,11 +325,12 @@ def go_violations(files):
     entries = [json.loads(raw) for raw in output.splitlines()]
     for entry in entries:
         file, line, target = entry["file"], entry["line"], entry["path"]
-        if not target.startswith(GO_MODULE):
+        local_target = local_go_package(target)
+        if local_target is None:
             continue
-        local_target = target.removeprefix(GO_MODULE)
         target_layer = local_target.split("/")[0]
-        layer = Path(file).parts[0]
+        parts = Path(file).parts
+        layer = parts[0] if len(parts) > 1 else "."
         location = f"{file}:{line}"
         if (
             layer in {"pkg", "plugins"}

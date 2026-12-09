@@ -562,6 +562,34 @@ import (
             ],
         )
 
+    def test_blocks_transitive_api_driver_imports_via_prompts_and_module_root(self):
+        self.write(
+            "prompts/bridge.go",
+            f'package prompts\nimport "{GO_MODULE}/internal/terminal"\n',
+        )
+        self.write(
+            "root_bridge.go",
+            f'package roami\nimport "{GO_MODULE}/internal/terminal/pty"\n',
+        )
+        self.write(
+            "internal/session/driver/api/via_non_core_pkgs.go",
+            f"""package api
+import (
+    "{GO_MODULE}/prompts"
+    rootpkg "{GO_MODULE}"
+)
+""",
+        )
+        result = self.audit()
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(
+            result.stderr.splitlines(),
+            [
+                "internal/session/driver/api/via_non_core_pkgs.go:3: internal/session/driver/api transitively imports forbidden package via internal/session/driver/api -> prompts -> internal/terminal",
+                "internal/session/driver/api/via_non_core_pkgs.go:4: internal/session/driver/api transitively imports forbidden package via internal/session/driver/api -> . -> internal/terminal/pty",
+            ],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
