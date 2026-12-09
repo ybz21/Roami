@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 const CALLBACK_ARGV = __ROAMI_PI_CALLBACK_ARGV__;
 const CALLBACK_TIMEOUT_MS = 5000;
 const MAX_ASSISTANT_SUMMARY_CHARS = 32000;
+const SETTLEMENT_ENTRY_TYPE = "roami.settlement";
 
 function sessionIdOf(ctx) {
   const id = ctx?.sessionManager?.getSessionId?.();
@@ -34,6 +35,54 @@ function truncateText(text, limit) {
     return text || "";
   }
   return text.slice(0, limit);
+}
+
+function classifySettlement(abortedField, lastStopReason) {
+  // Only an explicit boolean false from Pi >= 1.1.0 can qualify as non-aborted.
+  if (typeof abortedField !== "boolean") {
+    return {
+      aborted: null,
+      stopReason: lastStopReason || "unknown",
+      outcome: "unknown",
+      eventSource: "invalid_aborted",
+      notificationType: "missing_aborted",
+    };
+  }
+  if (abortedField === true) {
+    return {
+      aborted: true,
+      stopReason: "aborted",
+      outcome: "aborted",
+      eventSource: "aborted",
+      notificationType: "aborted",
+    };
+  }
+  const stopReason = lastStopReason || "unknown";
+  let outcome = "unknown";
+  switch (stopReason) {
+    case "stop":
+      outcome = "succeeded";
+      break;
+    case "error":
+      outcome = "failed";
+      break;
+    case "length":
+      outcome = "length";
+      break;
+    case "deferred":
+      outcome = "deferred";
+      break;
+    case "aborted":
+      outcome = "aborted";
+      break;
+  }
+  return {
+    aborted: false,
+    stopReason,
+    outcome,
+    eventSource: stopReason,
+    notificationType: outcome,
+  };
 }
 
 function sendEvent(payload) {
@@ -124,9 +173,12 @@ export default function (pi) {
       return;
     }
     const toolCallId = typeof event?.toolCallId === "string" ? event.toolCallId : "";
+    const parentToolCallId =
+      typeof event?.parentToolCallId === "string" ? event.parentToolCallId : "";
     const response = sendEvent({
       type: "tool_call",
       hook_event_name: "PreToolUse",
+      source: parentToolCallId,
       session_id: sessionId,
       turn_id: activeRun.turnId,
       tool_use_id: toolCallId,
@@ -149,9 +201,12 @@ export default function (pi) {
       return;
     }
     const toolCallId = typeof event?.toolCallId === "string" ? event.toolCallId : "";
+    const parentToolCallId =
+      typeof event?.parentToolCallId === "string" ? event.parentToolCallId : "";
     sendEvent({
       type: "tool_execution_end",
       hook_event_name: "PostToolUse",
+      source: parentToolCallId,
       session_id: sessionId,
       turn_id: activeRun.turnId,
       tool_use_id: toolCallId,
@@ -188,13 +243,27 @@ export default function (pi) {
     if (!sessionId || !run) {
       return;
     }
-    const aborted = Boolean(event?.aborted);
-    const stopReason = aborted ? "aborted" : run.lastStopReason || "unknown";
+    const settled = classifySettlement(event?.aborted, run.lastStopReason);
+    // Persist settlement proof on the active branch before firing the callback so lost callbacks remain reconcilable.
+    try {
+      if (typeof pi.appendEntry === "function") {
+        pi.appendEntry(SETTLEMENT_ENTRY_TYPE, {
+          version: 1,
+          sessionId,
+          turnId: run.turnId,
+          aborted: settled.aborted,
+          stopReason: settled.stopReason,
+          outcome: settled.outcome,
+        });
+      }
+    } catch {
+      // Fail closed on transcript reconciliation if persistence fails.
+    }
     sendEvent({
       type: "agent_settled",
       hook_event_name: "agent_settled",
-      source: stopReason,
-      notification_type: aborted ? "aborted" : stopReason,
+      source: settled.eventSource,
+      notification_type: settled.notificationType,
       session_id: sessionId,
       turn_id: run.turnId,
       "input-messages": [run.prompt],

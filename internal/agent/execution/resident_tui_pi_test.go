@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/ybz21/Roami/internal/agent/execution/journal"
+	"github.com/ybz21/Roami/internal/agent/execution/pi"
 	"github.com/ybz21/Roami/internal/agent/execution/process"
 	"github.com/ybz21/Roami/internal/agent/execution/record"
 	"github.com/ybz21/Roami/internal/cli/spawn"
@@ -26,6 +27,9 @@ func fakePiBinary(t *testing.T, markerPath string) string {
 import json, os, sys
 if sys.argv[1:] == ["--help"]:
     print("Usage: pi [options]\n  --extension, -e <path>\n  --session-dir <dir>")
+    sys.exit(0)
+if sys.argv[1:] == ["--version"]:
+    print("1.5.2")
     sys.exit(0)
 marker = os.environ.get("ROAMI_PI_EXEC_MARKER", ` + jsonString(markerPath) + `)
 if marker:
@@ -44,7 +48,7 @@ func jsonString(value string) string {
 	return string(b)
 }
 
-func writePiTranscriptFixture(t *testing.T, piHome, workdir, convID, prompt, reply string) string {
+func writePiTranscriptEntries(t *testing.T, piHome, workdir, convID string, entries []any) string {
 	t.Helper()
 	canonicalDir, err := record.CanonicalDirectory(workdir)
 	if err != nil {
@@ -55,13 +59,8 @@ func writePiTranscriptFixture(t *testing.T, piHome, workdir, convID, prompt, rep
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	lines := []any{
-		map[string]any{"type": "session", "version": 3, "id": convID, "timestamp": "2026-12-09T10:00:00.000Z", "cwd": canonicalDir},
-		map[string]any{"type": "message", "id": "u1", "parentId": nil, "timestamp": "2026-12-09T10:00:01.000Z", "message": map[string]any{"role": "user", "content": prompt}},
-		map[string]any{"type": "message", "id": "a1", "parentId": "u1", "timestamp": "2026-12-09T10:00:02.000Z", "message": map[string]any{"role": "assistant", "stopReason": "stop", "content": []map[string]any{{"type": "text", "text": reply}}}},
-	}
 	var out strings.Builder
-	for _, item := range lines {
+	for _, item := range entries {
 		raw, _ := json.Marshal(item)
 		out.Write(raw)
 		out.WriteByte('\n')
@@ -71,6 +70,22 @@ func writePiTranscriptFixture(t *testing.T, piHome, workdir, convID, prompt, rep
 		t.Fatal(err)
 	}
 	return path
+}
+
+func writePiTranscriptFixture(t *testing.T, piHome, workdir, convID, turnID, prompt, reply string) string {
+	t.Helper()
+	canonicalDir, err := record.CanonicalDirectory(workdir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return writePiTranscriptEntries(t, piHome, workdir, convID, []any{
+		map[string]any{"type": "session", "version": 3, "id": convID, "timestamp": "2026-12-09T10:00:00.000Z", "cwd": canonicalDir},
+		map[string]any{"type": "message", "id": "u1", "parentId": nil, "timestamp": "2026-12-09T10:00:01.000Z", "message": map[string]any{"role": "user", "content": prompt}},
+		map[string]any{"type": "message", "id": "a1", "parentId": "u1", "timestamp": "2026-12-09T10:00:02.000Z", "message": map[string]any{"role": "assistant", "stopReason": "stop", "content": []map[string]any{{"type": "text", "text": reply}}}},
+		map[string]any{"type": "custom", "customType": pi.SettlementEntryType, "id": "s1", "parentId": "a1", "timestamp": "2026-12-09T10:00:03.000Z", "data": map[string]any{
+			"version": 1, "sessionId": convID, "turnId": turnID, "aborted": false, "stopReason": "stop", "outcome": "succeeded",
+		}},
+	})
 }
 
 func TestPiResidentTUIAdapterRegistrationAndCapabilities(t *testing.T) {
@@ -172,7 +187,7 @@ func TestPiAdapterPrepareInteractiveBuildLaunchAndResume(t *testing.T) {
 	}
 }
 
-func TestPiAdapterNormalizeEventsForeignCompletionAndValidIDs(t *testing.T) {
+func TestPiAdapterNormalizeEventsNestedToolsCancelDenialAndForeignCompletion(t *testing.T) {
 	s, binding := fakePaneService(t)
 	adapter, _ := residentTUIAdapter("pi")
 
@@ -196,11 +211,14 @@ func TestPiAdapterNormalizeEventsForeignCompletionAndValidIDs(t *testing.T) {
 		}
 	}
 
-	// Aborted/error agent_settled becomes Interrupt, never completed.
+	// Aborted/error/length/deferred/missing-aborted agent_settled becomes Interrupt, never completed.
 	for _, tc := range []struct{ source, notif string }{
 		{"aborted", "aborted"},
-		{"error", "error"},
+		{"error", "failed"},
 		{"length", "length"},
+		{"deferred", "deferred"},
+		{"invalid_aborted", "missing_aborted"},
+		{"stop", "missing_aborted"},
 		{"", ""},
 	} {
 		norm, completed, ignore := adapter.NormalizeEvent(SessionEvent{
@@ -212,28 +230,72 @@ func TestPiAdapterNormalizeEventsForeignCompletionAndValidIDs(t *testing.T) {
 		}
 	}
 
-	// Full happy lifecycle + foreign completion rejection (no ForeignCompletionExemptor).
+	// Only explicit stop + succeeded completes.
+	if _, completed, ignore := adapter.NormalizeEvent(SessionEvent{
+		Type: "agent_settled", Source: "stop", NotificationType: "succeeded",
+		ProviderID: "pi-1", TurnID: "t1",
+	}); !completed || ignore {
+		t.Fatal("explicit non-aborted stop did not complete")
+	}
+
+	// Full lifecycle with nested tool tracking + cancel denial + foreign completion rejection.
+	key := "pi-nested-cancel"
+	dir, _ := s.directory(key)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	spec := Spec{Key: key, Executor: "pi", Persistent: true, Directory: binding.Directory, Prompt: "hello pi"}
+	prompt := record.SessionPrompt(dir, spec)
+	if err := journal.Write(filepath.Join(dir, "spec.json"), spec); err != nil {
+		t.Fatal(err)
+	}
+
 	path, err := s.lifecycleFile(binding)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := journal.Write(path, record.Lifecycle{
-		Binding: binding, Executor: "pi", State: "submitting", InitialLaunch: true, Tools: map[string]bool{},
+		Binding: binding, Executor: "pi", State: "submitting", LaunchKey: key, Tools: map[string]bool{},
 	}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.ObserveSessionEvent(context.Background(), "pi", binding.Pane, SessionEvent{
-		Type: "session_start", Source: "startup", ProviderID: "pi-root-1",
+		Type: "before_agent_start", ProviderID: "pi-root-1", TurnID: "turn-1", Prompt: prompt,
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.ObserveSessionEvent(context.Background(), "pi", binding.Pane, SessionEvent{
-		Type: "before_agent_start", ProviderID: "pi-root-1", TurnID: "turn-1", Prompt: "hello pi",
-	}); err != nil {
-		t.Fatal(err)
-	}
+	// Top-level tool and nested child tool.
 	if err := s.ObserveSessionEvent(context.Background(), "pi", binding.Pane, SessionEvent{
 		Type: "tool_call", ProviderID: "pi-root-1", TurnID: "turn-1", ToolID: "call-1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ObserveSessionEvent(context.Background(), "pi", binding.Pane, SessionEvent{
+		Type: "tool_call", Source: "call-1", ProviderID: "pi-root-1", TurnID: "turn-1", ToolID: "call-1/1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var state record.Lifecycle
+	if err := journal.Read(path, &state); err != nil {
+		t.Fatal(err)
+	}
+	if !state.Tools["call-1"] || !state.Tools["nested:call-1:call-1/1"] {
+		t.Fatalf("nested tool ID not tracked with parent scope: %+v", state.Tools)
+	}
+
+	// Cancel request must deny a new nested tool call with SESSION_TASK_CANCEL_REQUESTED.
+	if err := journal.Write(filepath.Join(dir, "cancel.json"), map[string]bool{"cancel": true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ObserveSessionEvent(context.Background(), "pi", binding.Pane, SessionEvent{
+		Type: "tool_call", Source: "call-1", ProviderID: "pi-root-1", TurnID: "turn-1", ToolID: "call-1/2",
+	}); err == nil || err.Error() != "SESSION_TASK_CANCEL_REQUESTED" {
+		t.Fatalf("nested tool call was not denied on cancel: %v", err)
+	}
+	_ = os.Remove(filepath.Join(dir, "cancel.json"))
+
+	if err := s.ObserveSessionEvent(context.Background(), "pi", binding.Pane, SessionEvent{
+		Type: "tool_execution_end", Source: "call-1", ProviderID: "pi-root-1", TurnID: "turn-1", ToolID: "call-1/1",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -245,13 +307,12 @@ func TestPiAdapterNormalizeEventsForeignCompletionAndValidIDs(t *testing.T) {
 
 	// Foreign completion must invalidate session with SESSION_PROVIDER_CHANGED (not exempted).
 	if err := s.ObserveSessionEvent(context.Background(), "pi", binding.Pane, SessionEvent{
-		Type: "agent_settled", Source: "stop", NotificationType: "stop",
+		Type: "agent_settled", Source: "stop", NotificationType: "succeeded",
 		ProviderID: "pi-foreign-2", TurnID: "turn-9",
-		Inputs: []string{"hello pi"}, LastAssistant: "spoofed",
+		Inputs: []string{prompt}, LastAssistant: "spoofed",
 	}); err != nil {
 		t.Fatal(err)
 	}
-	var state record.Lifecycle
 	if err := journal.Read(path, &state); err != nil {
 		t.Fatal(err)
 	}
@@ -288,7 +349,39 @@ func TestPiAdapterStatusAndSessionReconciliationAndTail(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	canonicalDir, _ := record.CanonicalDirectory(binding.Directory)
 
+	// Case 1 (P0-1): busy state with assistant stopReason="stop" but NO roami.settlement marker must stay running.
+	keyBusy := "pi-busy-no-marker"
+	specBusy := Spec{Key: keyBusy, Executor: "pi", Persistent: true, Directory: binding.Directory, Prompt: "Wait for settle"}
+	dirBusy, _ := s.directory(keyBusy)
+	if err := os.MkdirAll(dirBusy, 0700); err != nil {
+		t.Fatal(err)
+	}
+	promptBusy := record.SessionPrompt(dirBusy, specBusy)
+	writePiTranscriptEntries(t, piHome, binding.Directory, binding.ProviderID, []any{
+		map[string]any{"type": "session", "version": 3, "id": binding.ProviderID, "cwd": canonicalDir},
+		map[string]any{"type": "message", "id": "u1", "parentId": nil, "timestamp": "2026-12-09T10:00:01.000Z", "message": map[string]any{"role": "user", "content": promptBusy}},
+		map[string]any{"type": "message", "id": "a1", "parentId": "u1", "timestamp": "2026-12-09T10:00:02.000Z", "message": map[string]any{"role": "assistant", "stopReason": "stop", "content": "Not settled yet"}},
+	})
+	receiptBusy := Receipt{State: "running", Session: binding.ID, Workspace: &workspace, Binding: &binding}
+	_ = journal.Write(filepath.Join(dirBusy, "spec.json"), specBusy)
+	_ = journal.Write(filepath.Join(dirBusy, "receipt.json"), receiptBusy)
+	path, err := s.lifecycleFile(binding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = journal.Write(path, record.Lifecycle{
+		Binding: binding, Executor: "pi", Workspace: &workspace,
+		State: "busy", LaunchKey: keyBusy, TurnID: "turn-busy", PromptHash: record.Hash(promptBusy),
+		Tools: map[string]bool{},
+	})
+	stBusy, err := s.Status(keyBusy)
+	if err != nil || stBusy.State != "running" || stBusy.Result != nil {
+		t.Fatalf("busy run settled before roami.settlement marker: %+v err=%v", stBusy, err)
+	}
+
+	// Case 2 (P1-1): lost nested PostToolUse reconciles cleanly once parent toolResult + roami.settlement exist.
 	key := "pi-reconcile-key"
 	spec := Spec{Key: key, Executor: "pi", Persistent: true, Directory: binding.Directory, Prompt: "Fix bug"}
 	dir, _ := s.directory(key)
@@ -296,32 +389,34 @@ func TestPiAdapterStatusAndSessionReconciliationAndTail(t *testing.T) {
 		t.Fatal(err)
 	}
 	prompt := record.SessionPrompt(dir, spec)
-	writePiTranscriptFixture(t, piHome, binding.Directory, binding.ProviderID, prompt, "Bug fixed cleanly")
+	writePiTranscriptEntries(t, piHome, binding.Directory, binding.ProviderID, []any{
+		map[string]any{"type": "session", "version": 3, "id": binding.ProviderID, "cwd": canonicalDir},
+		map[string]any{"type": "message", "id": "u1", "parentId": nil, "timestamp": "2026-12-09T10:00:01.000Z", "message": map[string]any{"role": "user", "content": prompt}},
+		map[string]any{"type": "message", "id": "a1", "parentId": "u1", "timestamp": "2026-12-09T10:00:02.000Z", "message": map[string]any{"role": "assistant", "stopReason": "toolUse", "content": []map[string]any{{"type": "toolCall", "id": "call-1", "name": "codemode"}}}},
+		map[string]any{"type": "message", "id": "r1", "parentId": "a1", "timestamp": "2026-12-09T10:00:03.000Z", "message": map[string]any{
+			"role": "toolResult", "toolCallId": "call-1", "content": "ok",
+			"nestedCalls": map[string]any{"complete": true, "calls": []map[string]any{{"id": "call-1/1", "status": "ok"}}},
+		}},
+		map[string]any{"type": "message", "id": "a2", "parentId": "r1", "timestamp": "2026-12-09T10:00:04.000Z", "message": map[string]any{"role": "assistant", "stopReason": "stop", "content": []map[string]any{{"type": "text", "text": "Bug fixed cleanly"}}}},
+		map[string]any{"type": "custom", "customType": pi.SettlementEntryType, "id": "s1", "parentId": "a2", "timestamp": "2026-12-09T10:00:05.000Z", "data": map[string]any{
+			"version": 1, "sessionId": binding.ProviderID, "turnId": "turn-1", "aborted": false, "stopReason": "stop", "outcome": "succeeded",
+		}},
+	})
 
 	receipt := Receipt{State: "running", Session: binding.ID, Workspace: &workspace, Binding: &binding}
-	if err := journal.Write(filepath.Join(dir, "spec.json"), spec); err != nil {
-		t.Fatal(err)
-	}
-	if err := journal.Write(filepath.Join(dir, "receipt.json"), receipt); err != nil {
-		t.Fatal(err)
-	}
-	path, err := s.lifecycleFile(binding)
-	if err != nil {
-		t.Fatal(err)
-	}
+	_ = journal.Write(filepath.Join(dir, "spec.json"), spec)
+	_ = journal.Write(filepath.Join(dir, "receipt.json"), receipt)
 	state := record.Lifecycle{
 		Binding: binding, Executor: "pi", Workspace: &workspace,
-		State: "unknown", UnknownReason: "SESSION_STOP_UNCONFIRMED",
+		State: "unknown", UnknownReason: "SESSION_COMPLETION_MISMATCH",
 		LaunchKey: key, TurnID: "turn-1", PromptHash: record.Hash(prompt),
-		Tools: map[string]bool{},
+		Tools: map[string]bool{"nested:call-1:call-1/1": true},
 	}
-	if err := journal.Write(path, state); err != nil {
-		t.Fatal(err)
-	}
+	_ = journal.Write(path, state)
 
 	status, err := s.Status(key)
 	if err != nil || status.State != "succeeded" || status.Result == nil || status.Result.Summary != "Bug fixed cleanly" {
-		t.Fatalf("Status reconciliation = %+v err=%v", status, err)
+		t.Fatalf("Status reconciliation (lost nested PostToolUse) = %+v err=%v", status, err)
 	}
 	if status.Result.InputStopped == nil || !*status.Result.InputStopped || status.Result.OutcomeKnown == nil || !*status.Result.OutcomeKnown {
 		t.Fatalf("missing stop proofs: %+v", status.Result)
@@ -332,7 +427,110 @@ func TestPiAdapterStatusAndSessionReconciliationAndTail(t *testing.T) {
 		t.Fatalf("StoppedTranscriptTail = %+v err=%v", tail, err)
 	}
 
-	// Verify explicit ReconcileSession after SESSION_PROMPT_MISMATCH settles as SESSION_SCOPE_CHANGED_STOPPED.
+	// Case 3 (P1-2): length stopReason settles cleanly via Status() with PI_OUTPUT_LIMIT_REACHED.
+	keyLen := "pi-length-key"
+	specLen := Spec{Key: keyLen, Executor: "pi", Persistent: true, Directory: binding.Directory, Prompt: "Write essay"}
+	dirLen, _ := s.directory(keyLen)
+	if err := os.MkdirAll(dirLen, 0700); err != nil {
+		t.Fatal(err)
+	}
+	promptLen := record.SessionPrompt(dirLen, specLen)
+	bindingLen := binding
+	bindingLen.ProviderID = "pi-reconcile-length"
+	writePiTranscriptEntries(t, piHome, binding.Directory, bindingLen.ProviderID, []any{
+		map[string]any{"type": "session", "version": 3, "id": bindingLen.ProviderID, "cwd": canonicalDir},
+		map[string]any{"type": "message", "id": "u1", "parentId": nil, "timestamp": "2026-12-09T10:00:01.000Z", "message": map[string]any{"role": "user", "content": promptLen}},
+		map[string]any{"type": "message", "id": "a1", "parentId": "u1", "timestamp": "2026-12-09T10:00:02.000Z", "message": map[string]any{"role": "assistant", "stopReason": "length", "content": "partial essay"}},
+		map[string]any{"type": "custom", "customType": pi.SettlementEntryType, "id": "s1", "parentId": "a1", "timestamp": "2026-12-09T10:00:03.000Z", "data": map[string]any{
+			"version": 1, "sessionId": bindingLen.ProviderID, "turnId": "turn-len", "aborted": false, "stopReason": "length", "outcome": "length",
+		}},
+	})
+	_ = journal.Write(filepath.Join(dirLen, "spec.json"), specLen)
+	_ = journal.Write(filepath.Join(dirLen, "receipt.json"), Receipt{State: "running", Session: binding.ID, Workspace: &workspace, Binding: &bindingLen})
+	_ = journal.Write(path, record.Lifecycle{
+		Binding: bindingLen, Executor: "pi", Workspace: &workspace,
+		State: "unknown", UnknownReason: "SESSION_INTERRUPTED",
+		LaunchKey: keyLen, TurnID: "turn-len", PromptHash: record.Hash(promptLen),
+		Tools: map[string]bool{},
+	})
+	stLen, err := s.Status(keyLen)
+	if err != nil || stLen.State != "failed" || stLen.Result == nil || stLen.Result.ErrorCode != "PI_OUTPUT_LIMIT_REACHED" {
+		t.Fatalf("length reconciliation = %+v err=%v", stLen, err)
+	}
+
+	// Case 3b (P1-2): deferred stopReason settles cleanly via ReconcileSession with PI_RESPONSE_DEFERRED.
+	keyDef := "pi-deferred-key"
+	specDef := Spec{Key: keyDef, Executor: "pi", Persistent: true, Directory: binding.Directory, Prompt: "Run async batch"}
+	dirDef, _ := s.directory(keyDef)
+	if err := os.MkdirAll(dirDef, 0700); err != nil {
+		t.Fatal(err)
+	}
+	promptDef := record.SessionPrompt(dirDef, specDef)
+	bindingDef := binding
+	bindingDef.ProviderID = "pi-reconcile-deferred"
+	writePiTranscriptEntries(t, piHome, binding.Directory, bindingDef.ProviderID, []any{
+		map[string]any{"type": "session", "version": 3, "id": bindingDef.ProviderID, "cwd": canonicalDir},
+		map[string]any{"type": "message", "id": "u1", "parentId": nil, "timestamp": "2026-12-09T10:00:01.000Z", "message": map[string]any{"role": "user", "content": promptDef}},
+		map[string]any{"type": "message", "id": "a1", "parentId": "u1", "timestamp": "2026-12-09T10:00:02.000Z", "message": map[string]any{"role": "assistant", "stopReason": "deferred", "content": []any{}}},
+		map[string]any{"type": "custom", "customType": pi.SettlementEntryType, "id": "s1", "parentId": "a1", "timestamp": "2026-12-09T10:00:03.000Z", "data": map[string]any{
+			"version": 1, "sessionId": bindingDef.ProviderID, "turnId": "turn-def", "aborted": false, "stopReason": "deferred", "outcome": "deferred",
+		}},
+	})
+	leaseDef, err := s.claimWorkspace(context.Background(), binding.Directory, keyDef)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaseDef()
+	_ = journal.Write(filepath.Join(dirDef, "spec.json"), specDef)
+	_ = journal.Write(filepath.Join(dirDef, "receipt.json"), Receipt{State: "running", Session: binding.ID, Workspace: &workspace, Binding: &bindingDef})
+	_ = journal.Write(path, record.Lifecycle{
+		Binding: bindingDef, Executor: "pi", Workspace: &workspace,
+		State: "unknown", UnknownReason: "SESSION_INTERRUPTED",
+		LaunchKey: keyDef, TurnID: "turn-def", PromptHash: record.Hash(promptDef),
+		Tools: map[string]bool{},
+	})
+	stDef, err := s.ReconcileSession(context.Background(), keyDef)
+	if err != nil || stDef.Result == nil || stDef.Result.State != "failed" || stDef.Result.ErrorCode != "PI_RESPONSE_DEFERRED" {
+		t.Fatalf("deferred ReconcileSession = %+v err=%v", stDef, err)
+	}
+
+	// Case 3c (P0-2): original turn-1 aborted, later same prompt turn-2 succeeded; Status(key1) must NOT settle as succeeded.
+	keyDup := "pi-same-prompt-dup"
+	specDup := Spec{Key: keyDup, Executor: "pi", Persistent: true, Directory: binding.Directory, Prompt: "Repeated command"}
+	dirDup, _ := s.directory(keyDup)
+	if err := os.MkdirAll(dirDup, 0700); err != nil {
+		t.Fatal(err)
+	}
+	promptDup := record.SessionPrompt(dirDup, specDup)
+	bindingDup := binding
+	bindingDup.ProviderID = "pi-reconcile-dup"
+	writePiTranscriptEntries(t, piHome, binding.Directory, bindingDup.ProviderID, []any{
+		map[string]any{"type": "session", "version": 3, "id": bindingDup.ProviderID, "cwd": canonicalDir},
+		map[string]any{"type": "message", "id": "u1", "parentId": nil, "timestamp": "2026-12-09T10:00:01.000Z", "message": map[string]any{"role": "user", "content": promptDup}},
+		map[string]any{"type": "message", "id": "a1", "parentId": "u1", "timestamp": "2026-12-09T10:00:02.000Z", "message": map[string]any{"role": "assistant", "stopReason": "aborted", "content": []any{}}},
+		map[string]any{"type": "custom", "customType": pi.SettlementEntryType, "id": "s1", "parentId": "a1", "timestamp": "2026-12-09T10:00:03.000Z", "data": map[string]any{
+			"version": 1, "sessionId": bindingDup.ProviderID, "turnId": "turn-orig", "aborted": true, "stopReason": "aborted", "outcome": "aborted",
+		}},
+		map[string]any{"type": "message", "id": "u2", "parentId": "s1", "timestamp": "2026-12-09T10:00:04.000Z", "message": map[string]any{"role": "user", "content": promptDup}},
+		map[string]any{"type": "message", "id": "a2", "parentId": "u2", "timestamp": "2026-12-09T10:00:05.000Z", "message": map[string]any{"role": "assistant", "stopReason": "stop", "content": "Retry succeeded"}},
+		map[string]any{"type": "custom", "customType": pi.SettlementEntryType, "id": "s2", "parentId": "a2", "timestamp": "2026-12-09T10:00:06.000Z", "data": map[string]any{
+			"version": 1, "sessionId": bindingDup.ProviderID, "turnId": "turn-retry", "aborted": false, "stopReason": "stop", "outcome": "succeeded",
+		}},
+	})
+	_ = journal.Write(filepath.Join(dirDup, "spec.json"), specDup)
+	_ = journal.Write(filepath.Join(dirDup, "receipt.json"), Receipt{State: "running", Session: binding.ID, Workspace: &workspace, Binding: &bindingDup})
+	_ = journal.Write(path, record.Lifecycle{
+		Binding: bindingDup, Executor: "pi", Workspace: &workspace,
+		State: "unknown", UnknownReason: "SESSION_INTERRUPTED",
+		LaunchKey: keyDup, TurnID: "turn-orig", PromptHash: record.Hash(promptDup),
+		Tools: map[string]bool{},
+	})
+	stDup, err := s.Status(keyDup)
+	if err != nil || stDup.State != "unknown" || stDup.Result != nil {
+		t.Fatalf("original aborted turn wrongly settled from later identical prompt: %+v err=%v", stDup, err)
+	}
+
+	// Case 4: explicit ReconcileSession after SESSION_PROMPT_MISMATCH settles as SESSION_SCOPE_CHANGED_STOPPED.
 	key2 := "pi-scope-reconcile"
 	spec2 := Spec{Key: key2, Executor: "pi", Persistent: true, Directory: binding.Directory, Prompt: "Original task"}
 	dir2, _ := s.directory(key2)
@@ -343,49 +541,30 @@ func TestPiAdapterStatusAndSessionReconciliationAndTail(t *testing.T) {
 	binding2 := binding
 	binding2.ProviderID = "pi-reconcile-2"
 
-	canonicalDir, _ := record.CanonicalDirectory(binding.Directory)
-	encoded := "--" + strings.NewReplacer("/", "-", "\\", "-", ":", "-").Replace(strings.TrimLeft(canonicalDir, "/\\")) + "--"
-	tDir := filepath.Join(piHome, "sessions", encoded)
-	if err := os.MkdirAll(tDir, 0700); err != nil {
-		t.Fatal(err)
-	}
-	entries := []any{
+	writePiTranscriptEntries(t, piHome, binding.Directory, binding2.ProviderID, []any{
 		map[string]any{"type": "session", "version": 3, "id": binding2.ProviderID, "cwd": canonicalDir},
 		map[string]any{"type": "message", "id": "u1", "parentId": nil, "timestamp": "2026-12-09T10:00:01.000Z", "message": map[string]any{"role": "user", "content": prompt2}},
 		map[string]any{"type": "message", "id": "a1", "parentId": "u1", "timestamp": "2026-12-09T10:00:02.000Z", "message": map[string]any{"role": "assistant", "stopReason": "stop", "content": "partial"}},
 		map[string]any{"type": "message", "id": "u2", "parentId": "a1", "timestamp": "2026-12-09T10:00:03.000Z", "message": map[string]any{"role": "user", "content": "user override"}},
 		map[string]any{"type": "message", "id": "a2", "parentId": "u2", "timestamp": "2026-12-09T10:00:04.000Z", "message": map[string]any{"role": "assistant", "stopReason": "stop", "content": "done override"}},
-	}
-	var sb strings.Builder
-	for _, e := range entries {
-		raw, _ := json.Marshal(e)
-		sb.Write(raw)
-		sb.WriteByte('\n')
-	}
-	if err := os.WriteFile(filepath.Join(tDir, "2026-12-09T10-00-00-000Z_"+binding2.ProviderID+".jsonl"), []byte(sb.String()), 0600); err != nil {
-		t.Fatal(err)
-	}
+		map[string]any{"type": "custom", "customType": pi.SettlementEntryType, "id": "s1", "parentId": "a2", "timestamp": "2026-12-09T10:00:05.000Z", "data": map[string]any{
+			"version": 1, "sessionId": binding2.ProviderID, "turnId": "turn-2", "aborted": false, "stopReason": "stop", "outcome": "succeeded",
+		}},
+	})
 	lease, err := s.claimWorkspace(context.Background(), binding.Directory, key2)
 	if err != nil {
 		t.Fatal(err)
 	}
 	lease()
 	receipt2 := Receipt{State: "running", Session: binding.ID, Workspace: &workspace, Binding: &binding2}
-	if err := journal.Write(filepath.Join(dir2, "spec.json"), spec2); err != nil {
-		t.Fatal(err)
-	}
-	if err := journal.Write(filepath.Join(dir2, "receipt.json"), receipt2); err != nil {
-		t.Fatal(err)
-	}
-	state2 := record.Lifecycle{
+	_ = journal.Write(filepath.Join(dir2, "spec.json"), spec2)
+	_ = journal.Write(filepath.Join(dir2, "receipt.json"), receipt2)
+	_ = journal.Write(path, record.Lifecycle{
 		Binding: binding2, Executor: "pi", Workspace: &workspace,
 		State: "unknown", UnknownReason: "SESSION_PROMPT_MISMATCH",
 		LaunchKey: key2, TurnID: "turn-2", PromptHash: record.Hash(prompt2),
 		Tools: map[string]bool{},
-	}
-	if err := journal.Write(path, state2); err != nil {
-		t.Fatal(err)
-	}
+	})
 	reconciled, err := s.ReconcileSession(context.Background(), key2)
 	if err != nil || reconciled.Result == nil || reconciled.Result.State != "failed" || reconciled.Result.Summary != "SESSION_SCOPE_CHANGED_STOPPED" {
 		t.Fatalf("ReconcileSession = %+v err=%v", reconciled, err)
@@ -422,7 +601,6 @@ func TestPiAdapterPersistentLaunchPlanningAndRecovery(t *testing.T) {
 		t.Fatalf("unexpected initial command: %s", initCmd)
 	}
 
-	// Verify providerRecovery verifies real Pi JSONL transcript and rejects model changes or missing transcript.
 	const convID = "pi-recovery-conv-1"
 	stoppedBinding := SessionBinding{
 		ID: "old-pi-plan", Name: "old-pi-plan", PID: 1073741824, ProviderID: convID,
@@ -478,8 +656,8 @@ func TestPiAdapterPersistentLaunchPlanningAndRecovery(t *testing.T) {
 		t.Fatalf("missing Pi transcript err=%v", err)
 	}
 
-	// Write valid transcript -> recovery passes; changing model still fails closed.
-	writePiTranscriptFixture(t, piHome, workspace.Directory, convID, priorPrompt, "settled prior reply")
+	// Write valid settled transcript -> recovery passes; changing model still fails closed.
+	writePiTranscriptFixture(t, piHome, workspace.Directory, convID, "turn-1", priorPrompt, "settled prior reply")
 	if got, err := s.providerRecovery(context.Background(), resumeSpec, source); err != nil || got != workspace {
 		t.Fatalf("valid Pi recovery: %+v %v", got, err)
 	}
@@ -489,7 +667,6 @@ func TestPiAdapterPersistentLaunchPlanningAndRecovery(t *testing.T) {
 		t.Fatalf("disallowed Pi model change err=%v", err)
 	}
 
-	// Verify preparePersistentLaunch + buildPersistentCommand on resume.
 	if err := journal.Write(filepath.Join(filepath.Dir(priorLifecycle), "recovery-claim.json"), resumeSpec); err != nil {
 		t.Fatal(err)
 	}
@@ -599,7 +776,7 @@ func TestPiPersistentRunHelperProcess(t *testing.T) {
 			t.Fatal(err)
 		}
 		priorPrompt := record.SessionPrompt(priorDir, priorSpec)
-		writePiTranscriptFixture(t, piHome, workspace.Directory, priorConv, priorPrompt, "prior settled")
+		writePiTranscriptFixture(t, piHome, workspace.Directory, priorConv, "turn-1", priorPrompt, "prior settled")
 
 		stopped := true
 		priorReceipt := Receipt{Session: stoppedBinding.ID, Workspace: &workspace, Binding: &stoppedBinding}

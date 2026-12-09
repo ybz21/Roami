@@ -14,10 +14,11 @@ import (
 	"github.com/ybz21/Roami/internal/agent/execution/record"
 )
 
-// ReconcileCompletion settles a lost callback or interrupted turn when the Pi JSONL proves stop.
+// ReconcileCompletion settles a lost callback or interrupted turn when the Pi JSONL settlement marker proves stop.
 func (s Session) ReconcileCompletion(key string, status record.Status, state *record.Lifecycle, path string) (record.Status, bool, error) {
 	if state.Structured || state.Executor != "pi" || (state.State != "unknown" && state.State != "busy") ||
-		state.LaunchKey != key || state.Binding.ProviderID != status.Binding.ProviderID || state.ProviderConflict != nil {
+		state.LaunchKey != key || state.TurnID == "" || state.Binding.ProviderID != status.Binding.ProviderID ||
+		state.ProviderConflict != nil {
 		return status, false, nil
 	}
 	dir, err := s.Host.Directory(key)
@@ -39,7 +40,7 @@ func (s Session) ReconcileCompletion(key string, status record.Status, state *re
 	_, cancelErr := os.Stat(filepath.Join(dir, "cancel.json"))
 	cancelled := cancelErr == nil
 
-	result, evidence, toolCompletedAt := observedTerminal(*status.Binding, state.PromptHash, cancelled, false)
+	result, evidence, toolCompletedAt := observedTerminal(*status.Binding, state.TurnID, state.PromptHash, cancelled, false)
 	if result == nil || !process.Stopped(*status.Binding) {
 		return status, false, nil
 	}
@@ -50,7 +51,7 @@ func (s Session) ReconcileCompletion(key string, status record.Status, state *re
 	stopped := true
 	result.InputStopped, result.OutcomeKnown = &stopped, &stopped
 	if cancelled {
-		result.State, result.Summary = "cancelled", "Session task stopped after cancellation request"
+		result.State, result.ErrorCode, result.Summary = "cancelled", "", "Session task stopped after cancellation request"
 	}
 	proof := record.CompletionSource{
 		ProviderID:       state.Binding.ProviderID,
@@ -82,11 +83,11 @@ func (s Session) ReconcileCompletion(key string, status record.Status, state *re
 	return status, true, nil
 }
 
-// Reconcile explicitly resolves an uncertain Pi session after proving transcript and process stop.
+// Reconcile explicitly resolves an uncertain Pi session after proving transcript settlement and process stop.
 func (s Session) Reconcile(ctx context.Context, key, dir, path string, spec record.Spec, receipt record.Receipt, binding record.SessionBinding, state *record.Lifecycle, previous record.Result, hasResult bool) (record.Status, error) {
 	empty := record.Status{}
 	if state.Structured || state.Executor != "pi" || state.State != "unknown" || state.LaunchKey != key ||
-		state.ProviderConflict != nil || state.Binding.ProviderID != receipt.Binding.ProviderID ||
+		state.TurnID == "" || state.ProviderConflict != nil || state.Binding.ProviderID != receipt.Binding.ProviderID ||
 		state.Binding.ResourceID() != binding.ResourceID() || state.Binding.PID != binding.PID ||
 		state.Binding.Directory != binding.Directory ||
 		state.PromptHash != record.Hash(record.SessionPrompt(dir, spec)) {
@@ -107,7 +108,7 @@ func (s Session) Reconcile(ctx context.Context, key, dir, path string, spec reco
 	cancelled := !reconcileInput && cancelErr == nil
 
 	observe := func() (*record.Result, string, map[string]int64) {
-		return observedTerminal(state.Binding, state.PromptHash, cancelled, reconcileInput)
+		return observedTerminal(state.Binding, state.TurnID, state.PromptHash, cancelled, reconcileInput)
 	}
 	result, evidence, toolCompletedAt := observe()
 	if result == nil || !process.Stopped(state.Binding) {
@@ -155,6 +156,27 @@ func (s Session) Reconcile(ctx context.Context, key, dir, path string, spec reco
 	return record.Status{Receipt: receipt, Result: result}, nil
 }
 
+// Nested tool calls do not create top-level toolResult rows in Pi JSONL; completion of the parent
+// toolResult (whose nestedCalls already rejected any "unfinished" entry) proves their finish.
+func toolCompletedBefore(tool string, finishedMS int64, toolCompletedAt map[string]int64) bool {
+	if ts := toolCompletedAt[tool]; ts > 0 && ts <= finishedMS {
+		return true
+	}
+	if rest, ok := strings.CutPrefix(tool, "nested:"); ok {
+		if parent, _, hasChild := strings.Cut(rest, ":"); hasChild && parent != "" {
+			if ts := toolCompletedAt[parent]; ts > 0 && ts <= finishedMS {
+				return true
+			}
+		}
+	}
+	if parent, _, hasSlash := strings.Cut(tool, "/"); hasSlash && parent != "" {
+		if ts := toolCompletedAt[parent]; ts > 0 && ts <= finishedMS {
+			return true
+		}
+	}
+	return false
+}
+
 func toolsStopped(dir string, binding record.SessionBinding, state record.Lifecycle, result *record.Result, toolCompletedAt map[string]int64) bool {
 	if len(state.Tools) == 0 {
 		return true
@@ -164,7 +186,7 @@ func toolsStopped(dir string, binding record.SessionBinding, state record.Lifecy
 		if strings.HasPrefix(tool, "subagent:") {
 			return false
 		}
-		if toolCompletedAt[tool] <= 0 || toolCompletedAt[tool] > result.FinishedMS {
+		if !toolCompletedBefore(tool, result.FinishedMS, toolCompletedAt) {
 			completed = false
 		}
 	}

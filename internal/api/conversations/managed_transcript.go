@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/ybz21/Roami/internal/agent/execution/pi"
 	agentlifecycle "github.com/ybz21/Roami/internal/agent/lifecycle"
 	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
 	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
@@ -20,15 +21,19 @@ func (a *Handler) terminalTranscriptBinding(ctx context.Context, name, executor 
 }
 
 func TerminalTranscriptBinding(observed sessionbackend.SessionState, executor string) (string, bool) {
-	provider, managed := terminalTranscriptProvider(observed, executor)
-	if provider == "" {
+	binding, managed := terminalTranscriptProviderBinding(observed, executor)
+	if binding.ProviderID == "" {
 		return "", managed
 	}
+	provider := binding.ProviderID
 	root, suffix := codexSessionsRoot(), "-"+provider+".jsonl"
 	if executor == "claude" {
 		root, suffix = claudeTranscriptRoot(), provider+".jsonl"
 	} else if executor == "pi" {
 		root, suffix = piSessionsRoot(), "_"+provider+".jsonl"
+		if binding.ProviderHome != "" {
+			root = filepath.Join(binding.ProviderHome, "sessions")
+		}
 	}
 	file := providerTranscriptFile(root, suffix, executor == "claude")
 	if executor == "pi" {
@@ -39,12 +44,26 @@ func TerminalTranscriptBinding(observed sessionbackend.SessionState, executor st
 	return file, true
 }
 
-func terminalTranscriptProvider(observed sessionbackend.SessionState, executor string) (string, bool) {
-	provider, managed, err := agentlifecycle.SessionTranscriptProvider(runtime.NewReadOnly().DataDir, observed, executor)
-	if err != nil || !codexSessionID.MatchString(provider) || executor == "claude" && !uuidLike.MatchString(provider) {
-		return "", managed
+func terminalTranscriptProviderBinding(observed sessionbackend.SessionState, executor string) (agentlifecycle.TranscriptBinding, bool) {
+	binding, managed, err := agentlifecycle.SessionTranscriptBinding(runtime.NewReadOnly().DataDir, observed, executor)
+	if err != nil {
+		return agentlifecycle.TranscriptBinding{}, managed
 	}
-	return provider, managed
+	validID := codexSessionID.MatchString(binding.ProviderID)
+	if executor == "claude" {
+		validID = uuidLike.MatchString(binding.ProviderID)
+	} else if executor == "pi" {
+		validID = pi.ValidConversationID(binding.ProviderID)
+	}
+	if !validID {
+		return agentlifecycle.TranscriptBinding{}, managed
+	}
+	return binding, managed
+}
+
+func terminalTranscriptProvider(observed sessionbackend.SessionState, executor string) (string, bool) {
+	binding, managed := terminalTranscriptProviderBinding(observed, executor)
+	return binding.ProviderID, managed
 }
 
 func providerTranscriptFile(root, suffix string, exact bool) string {

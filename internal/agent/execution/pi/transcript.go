@@ -2,6 +2,7 @@ package pi
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -18,7 +19,11 @@ import (
 	"github.com/ybz21/Roami/internal/fsguard"
 )
 
-const maxPiTranscriptBytes = 256 << 20
+const (
+	maxPiTranscriptBytes = 256 << 20
+	tailPrecheckBytes    = 256 << 10
+	SettlementEntryType  = "roami.settlement"
+)
 
 // Pi CLI accepts alphanumeric start/end with internal letters, numbers, '.', '_', and '-'.
 var conversationIDPattern = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,126}[A-Za-z0-9])?$`)
@@ -29,21 +34,43 @@ func ValidConversationID(id string) bool {
 }
 
 type transcriptEntry struct {
-	Type      string          `json:"type"`
-	ID        string          `json:"id"`
-	ParentID  string          `json:"parentId"`
-	Timestamp string          `json:"timestamp"`
-	Cwd       string          `json:"cwd"`
-	Message   json.RawMessage `json:"message"`
+	Type       string          `json:"type"`
+	ID         string          `json:"id"`
+	ParentID   string          `json:"parentId"`
+	Timestamp  string          `json:"timestamp"`
+	Cwd        string          `json:"cwd"`
+	CustomType string          `json:"customType"`
+	Data       json.RawMessage `json:"data"`
+	Message    json.RawMessage `json:"message"`
+}
+
+type settlementData struct {
+	Version    int    `json:"version"`
+	SessionID  string `json:"sessionId"`
+	TurnID     string `json:"turnId"`
+	Aborted    *bool  `json:"aborted"`
+	StopReason string `json:"stopReason"`
+	Outcome    string `json:"outcome"`
+}
+
+type nestedToolCallRecord struct {
+	ID     string `json:"id"`
+	Status string `json:"status"`
+}
+
+type nestedToolCalls struct {
+	Calls    []nestedToolCallRecord `json:"calls"`
+	Complete bool                   `json:"complete"`
 }
 
 type transcriptMessage struct {
-	Role         string          `json:"role"`
-	Content      json.RawMessage `json:"content"`
-	ToolCallID   string          `json:"toolCallId"`
-	StopReason   string          `json:"stopReason"`
-	ErrorMessage string          `json:"errorMessage"`
-	Timestamp    int64           `json:"timestamp"`
+	Role         string           `json:"role"`
+	Content      json.RawMessage  `json:"content"`
+	ToolCallID   string           `json:"toolCallId"`
+	NestedCalls  *nestedToolCalls `json:"nestedCalls"`
+	StopReason   string           `json:"stopReason"`
+	ErrorMessage string           `json:"errorMessage"`
+	Timestamp    int64            `json:"timestamp"`
 }
 
 type messagePart struct {
@@ -102,22 +129,22 @@ func TranscriptTail(binding execrecord.SessionBinding) (execrecord.TranscriptTai
 }
 
 // VerifyRecoveryTranscript confirms the persisted Pi session JSONL proves the recorded stopped outcome.
-func VerifyRecoveryTranscript(binding *execrecord.SessionBinding, promptHash, resultState string) bool {
-	if binding == nil || promptHash == "" {
+func VerifyRecoveryTranscript(binding *execrecord.SessionBinding, turnID, promptHash, resultState string) bool {
+	if binding == nil || turnID == "" || promptHash == "" {
 		return false
 	}
 	switch resultState {
 	case "succeeded":
-		result, _, _ := observedTerminal(*binding, promptHash, false, false)
+		result, _, _ := observedTerminal(*binding, turnID, promptHash, false, false)
 		return result != nil && result.State == "succeeded"
 	case "cancelled":
-		result, _, _ := observedTerminal(*binding, promptHash, true, false)
+		result, _, _ := observedTerminal(*binding, turnID, promptHash, true, false)
 		return result != nil
 	case "failed":
-		if result, _, _ := observedTerminal(*binding, promptHash, false, false); result != nil && result.State == "failed" {
+		if result, _, _ := observedTerminal(*binding, turnID, promptHash, false, false); result != nil && result.State == "failed" {
 			return true
 		}
-		result, _, _ := observedTerminal(*binding, promptHash, false, true)
+		result, _, _ := observedTerminal(*binding, turnID, promptHash, false, true)
 		return result != nil && result.State == "failed"
 	default:
 		return false
@@ -136,8 +163,58 @@ func entryTimestampMS(entryTS string, messageMS int64) int64 {
 	return 0
 }
 
-func observedTerminal(binding execrecord.SessionBinding, promptHash string, cancelled, reconcileInput bool) (*execrecord.Result, string, map[string]int64) {
-	if !ValidConversationID(binding.ProviderID) || promptHash == "" {
+func parseSettlementEntry(entry transcriptEntry) (settlementData, bool) {
+	if entry.Type != "custom" || entry.CustomType != SettlementEntryType {
+		return settlementData{}, false
+	}
+	var data settlementData
+	if json.Unmarshal(entry.Data, &data) != nil {
+		return settlementData{}, false
+	}
+	if data.Version != 1 || data.SessionID == "" || data.TurnID == "" || data.Aborted == nil {
+		return settlementData{}, false
+	}
+	return data, true
+}
+
+// tailHasSettlementMarker avoids full-file scans while Pi is actively streaming non-settled records.
+func tailHasSettlementMarker(file *os.File, size int64, sessionID, turnID string, reconcileInput bool) bool {
+	if size <= 0 {
+		return false
+	}
+	n := min(size, tailPrecheckBytes)
+	tail := make([]byte, n)
+	if _, err := file.ReadAt(tail, size-n); err != nil || tail[len(tail)-1] != '\n' {
+		return false
+	}
+	trimmed := bytes.TrimRight(tail, " \t\r\n")
+	if len(trimmed) == 0 {
+		return false
+	}
+	line := trimmed[bytes.LastIndexByte(trimmed, '\n')+1:]
+	var last transcriptEntry
+	if json.Unmarshal(line, &last) != nil {
+		return false
+	}
+	data, ok := parseSettlementEntry(last)
+	if !ok || data.SessionID != sessionID {
+		return false
+	}
+	if !reconcileInput && data.TurnID != turnID {
+		return false
+	}
+	return true
+}
+
+func summaryOr(fallback, candidate string) string {
+	if strings.TrimSpace(candidate) != "" {
+		return output.Truncate(candidate, 32000)
+	}
+	return fallback
+}
+
+func observedTerminal(binding execrecord.SessionBinding, turnID, promptHash string, cancelled, reconcileInput bool) (*execrecord.Result, string, map[string]int64) {
+	if !ValidConversationID(binding.ProviderID) || turnID == "" || promptHash == "" {
 		return nil, "", nil
 	}
 	path, info := ownedTranscriptPath(binding)
@@ -151,6 +228,12 @@ func observedTerminal(binding execrecord.SessionBinding, promptHash string, canc
 	defer file.Close()
 	opened, err := file.Stat()
 	if err != nil || !os.SameFile(info, opened) {
+		return nil, "", nil
+	}
+	if !tailHasSettlementMarker(file, info.Size(), binding.ProviderID, turnID, reconcileInput) {
+		return nil, "", nil
+	}
+	if _, err = file.Seek(0, io.SeekStart); err != nil {
 		return nil, "", nil
 	}
 
@@ -236,26 +319,64 @@ func observedTerminal(binding execrecord.SessionBinding, promptHash string, canc
 		branch[i], branch[j] = branch[j], branch[i]
 	}
 
-	matchedIndex := -1
-	var matchedUserMS int64
+	finalIdx := len(branch) - 1
+	finalSettlement, ok := parseSettlementEntry(branch[finalIdx])
+	if !ok || finalSettlement.SessionID != binding.ProviderID {
+		return nil, "", nil
+	}
+
+	// Bind strictly to the unique settlement marker carrying turnID on the active branch.
+	targetIdx := -1
+	var targetSettlement settlementData
+	prevSettlementIdx := -1
 	for i, entry := range branch {
-		if entry.Type != "message" {
+		if entry.Type != "custom" || entry.CustomType != SettlementEntryType {
+			continue
+		}
+		data, valid := parseSettlementEntry(entry)
+		if !valid {
+			return nil, "", nil
+		}
+		if data.SessionID == binding.ProviderID && data.TurnID == turnID {
+			if targetIdx >= 0 {
+				return nil, "", nil
+			}
+			targetIdx = i
+			targetSettlement = data
+		} else if targetIdx < 0 {
+			prevSettlementIdx = i
+		}
+	}
+	if targetIdx < 0 {
+		return nil, "", nil
+	}
+	if !reconcileInput && targetIdx != finalIdx {
+		return nil, "", nil
+	}
+
+	// Locate the initial user message of this bound turn and verify it against promptHash.
+	userIdx := -1
+	var matchedUserMS int64
+	for i := prevSettlementIdx + 1; i < targetIdx; i++ {
+		if branch[i].Type != "message" {
 			continue
 		}
 		var msg transcriptMessage
-		if json.Unmarshal(entry.Message, &msg) != nil || msg.Role != "user" {
+		if json.Unmarshal(branch[i].Message, &msg) != nil || msg.Role != "user" {
 			continue
 		}
-		text, _, ok := extractMessageTextAndToolCalls(msg.Content)
-		if !ok {
+		text, _, textOK := extractMessageTextAndToolCalls(msg.Content)
+		if !textOK {
 			return nil, "", nil
 		}
-		if execrecord.Hash(text) == promptHash {
-			matchedIndex = i
-			matchedUserMS = entryTimestampMS(entry.Timestamp, msg.Timestamp)
+		if execrecord.Hash(text) != promptHash {
+			return nil, "", nil
 		}
+		userIdx = i
+		matchedUserMS = entryTimestampMS(branch[i].Timestamp, msg.Timestamp)
+		break
 	}
-	if matchedIndex < 0 {
+	if userIdx < 0 {
 		return nil, "", nil
 	}
 
@@ -268,7 +389,7 @@ func observedTerminal(binding execrecord.SessionBinding, promptHash string, canc
 	errorMessage := ""
 	var finishedMS int64
 
-	for _, entry := range branch[matchedIndex+1:] {
+	for _, entry := range branch[userIdx+1 : finalIdx] {
 		if entry.Type != "message" {
 			continue
 		}
@@ -284,8 +405,8 @@ func observedTerminal(binding execrecord.SessionBinding, promptHash string, canc
 			followups++
 			hasAssistant, assistantText, stopReason, errorMessage, finishedMS = false, "", "", "", 0
 		case "assistant":
-			text, toolCallIDs, ok := extractMessageTextAndToolCalls(msg.Content)
-			if !ok {
+			text, toolCallIDs, textOK := extractMessageTextAndToolCalls(msg.Content)
+			if !textOK {
 				return nil, "", nil
 			}
 			for _, id := range toolCallIDs {
@@ -308,8 +429,20 @@ func observedTerminal(binding execrecord.SessionBinding, promptHash string, canc
 				return nil, "", nil
 			}
 			delete(calls, msg.ToolCallID)
-			if ts := entryTimestampMS(entry.Timestamp, msg.Timestamp); ts > 0 {
+			ts := entryTimestampMS(entry.Timestamp, msg.Timestamp)
+			if ts > 0 {
 				toolCompletedAt[msg.ToolCallID] = ts
+			}
+			if msg.NestedCalls != nil {
+				for _, nested := range msg.NestedCalls.Calls {
+					if nested.Status == "unfinished" {
+						return nil, "", nil
+					}
+					if nested.ID != "" && (nested.Status == "ok" || nested.Status == "error") && ts > 0 {
+						toolCompletedAt[nested.ID] = ts
+						toolCompletedAt["nested:"+msg.ToolCallID+":"+nested.ID] = ts
+					}
+				}
 			}
 		}
 	}
@@ -318,42 +451,97 @@ func observedTerminal(binding execrecord.SessionBinding, promptHash string, canc
 		return nil, "", nil
 	}
 
+	settledMS := max(finishedMS, entryTimestampMS(branch[finalIdx].Timestamp, 0))
+	if settledMS <= 0 {
+		settledMS = matchedUserMS
+	}
+	if settledMS <= 0 {
+		return nil, "", nil
+	}
+
 	var result *execrecord.Result
 	switch {
 	case reconcileInput:
-		if followups == 0 || !hasAssistant {
+		if followups == 0 {
 			return nil, "", nil
 		}
-		if stopReason != "stop" && stopReason != "error" && stopReason != "aborted" {
-			return nil, "", nil
+		if !*finalSettlement.Aborted {
+			if !hasAssistant || stopReason != finalSettlement.StopReason {
+				return nil, "", nil
+			}
+			switch stopReason {
+			case "stop", "error", "aborted", "length", "deferred":
+			default:
+				return nil, "", nil
+			}
 		}
 		// A changed input settles as a failed execution, never the original task's success.
-		result = &execrecord.Result{State: "failed", Summary: "SESSION_SCOPE_CHANGED_STOPPED", FinishedMS: finishedMS}
+		result = &execrecord.Result{
+			State:      "failed",
+			ErrorCode:  "SESSION_SCOPE_CHANGED_STOPPED",
+			Summary:    "SESSION_SCOPE_CHANGED_STOPPED",
+			FinishedMS: settledMS,
+		}
 	case cancelled:
-		switch {
-		case hasAssistant && (stopReason == "aborted" || stopReason == "stop" || stopReason == "error"):
-			result = &execrecord.Result{State: "cancelled", Summary: "Session task stopped after cancellation request", FinishedMS: finishedMS}
-		case !hasAssistant && matchedUserMS > 0:
-			result = &execrecord.Result{State: "cancelled", Summary: "Session task stopped after cancellation request", FinishedMS: matchedUserMS}
-		default:
-			return nil, "", nil
+		if !*targetSettlement.Aborted {
+			if hasAssistant && stopReason != targetSettlement.StopReason {
+				return nil, "", nil
+			}
+			switch targetSettlement.StopReason {
+			case "aborted", "stop", "error", "length", "deferred":
+			default:
+				return nil, "", nil
+			}
+		}
+		result = &execrecord.Result{
+			State:      "cancelled",
+			Summary:    "Session task stopped after cancellation request",
+			FinishedMS: settledMS,
 		}
 	default:
-		if !hasAssistant {
+		if *targetSettlement.Aborted || !hasAssistant || stopReason != targetSettlement.StopReason {
 			return nil, "", nil
 		}
 		switch stopReason {
 		case "stop":
-			if strings.TrimSpace(assistantText) == "" {
+			if targetSettlement.Outcome != "succeeded" || strings.TrimSpace(assistantText) == "" {
 				return nil, "", nil
 			}
-			result = &execrecord.Result{State: "succeeded", Summary: output.Truncate(assistantText, 32000), FinishedMS: finishedMS}
-		case "error":
-			summary := "PI_TURN_ERROR"
-			if strings.TrimSpace(errorMessage) != "" {
-				summary = output.Truncate(errorMessage, 32000)
+			result = &execrecord.Result{
+				State:      "succeeded",
+				Summary:    output.Truncate(assistantText, 32000),
+				FinishedMS: settledMS,
 			}
-			result = &execrecord.Result{State: "failed", Summary: summary, FinishedMS: finishedMS}
+		case "error":
+			if targetSettlement.Outcome != "failed" {
+				return nil, "", nil
+			}
+			result = &execrecord.Result{
+				State:      "failed",
+				ErrorCode:  "PI_TURN_ERROR",
+				Summary:    summaryOr("PI_TURN_ERROR", errorMessage),
+				FinishedMS: settledMS,
+			}
+		case "length":
+			if targetSettlement.Outcome != "length" {
+				return nil, "", nil
+			}
+			result = &execrecord.Result{
+				State:      "failed",
+				ErrorCode:  "PI_OUTPUT_LIMIT_REACHED",
+				Summary:    summaryOr("PI_OUTPUT_LIMIT_REACHED", assistantText),
+				FinishedMS: settledMS,
+			}
+		case "deferred":
+			if targetSettlement.Outcome != "deferred" {
+				return nil, "", nil
+			}
+			result = &execrecord.Result{
+				State:      "failed",
+				ErrorCode:  "PI_RESPONSE_DEFERRED",
+				Summary:    "PI_RESPONSE_DEFERRED",
+				FinishedMS: settledMS,
+			}
 		default:
 			return nil, "", nil
 		}

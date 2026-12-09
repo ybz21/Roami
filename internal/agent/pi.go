@@ -1,14 +1,17 @@
 package agent
 
 import (
-	"bufio"
+	"bytes"
 	"encoding/json"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 )
+
+const maxPiHeaderBytes = 64 << 10
 
 func init() { Register(pi{}) }
 
@@ -83,8 +86,13 @@ func (pi) ConversationDir(convID string) string {
 		return ""
 	}
 	defer f.Close()
-	line, err := bufio.NewReader(f).ReadBytes('\n')
-	if len(line) == 0 && err != nil {
+	buf, err := io.ReadAll(io.LimitReader(f, maxPiHeaderBytes+1))
+	if err != nil || len(buf) == 0 {
+		return ""
+	}
+	if nl := bytes.IndexByte(buf, '\n'); nl >= 0 {
+		buf = buf[:nl]
+	} else if len(buf) > maxPiHeaderBytes {
 		return ""
 	}
 	var header struct {
@@ -92,7 +100,7 @@ func (pi) ConversationDir(convID string) string {
 		ID   string `json:"id"`
 		Cwd  string `json:"cwd"`
 	}
-	if json.Unmarshal(line, &header) != nil || header.Type != "session" || header.ID != convID {
+	if json.Unmarshal(buf, &header) != nil || header.Type != "session" || header.ID != convID {
 		return ""
 	}
 	return header.Cwd

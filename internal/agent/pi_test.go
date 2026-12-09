@@ -43,4 +43,14 @@ func TestPiConversationDirResolvesUniqueHeaderAndRejectsUnsafeIDs(t *testing.T) 
 			t.Fatalf("unsafe ConversationDirFor(pi, %q) = %q", unsafe, got)
 		}
 	}
+
+	// Oversized first-line header (> 64 KiB) is rejected without unbounded allocation.
+	oversizedID := "pi-oversized-1"
+	huge := `{"type":"session","id":"` + oversizedID + `","cwd":"/tmp/proj","pad":"` + string(make([]byte, maxPiHeaderBytes+1024)) + "\"}\n"
+	if err := os.WriteFile(filepath.Join(projectDir, "2026-12-09T10-02-00-000Z_"+oversizedID+".jsonl"), []byte(huge), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got := ConversationDirFor("pi", oversizedID); got != "" {
+		t.Fatalf("oversized header ConversationDirFor(pi) = %q, want empty", got)
+	}
 }

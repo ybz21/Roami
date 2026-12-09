@@ -12,6 +12,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -20,6 +22,8 @@ import (
 var piLifecycleExtensionTemplate string
 
 const piCallbackPlaceholder = "__ROAMI_PI_CALLBACK_ARGV__"
+
+var piSemverPattern = regexp.MustCompile(`(?:^|\s)v?([0-9]+)\.([0-9]+)(?:\.([0-9]+))?(?:[-+][^\s]*)?(?:\s|$)`)
 
 func init() {
 	mustRegisterInteractivePreparer(piInteractivePreparer{})
@@ -77,6 +81,9 @@ func PreparePi(ctx context.Context, options SessionOptions) ([]string, error) {
 	output := &boundedOutput{limit: 256_000}
 	command.Stdout, command.Stderr, command.WaitDelay = output, io.Discard, time.Second
 	if command.Run() != nil || !bytes.Contains(output.data, []byte("--extension")) || !bytes.Contains(output.data, []byte("--session-dir")) {
+		return nil, fmt.Errorf("PI_LIFECYCLE_UNAVAILABLE")
+	}
+	if !piVersionSupported(probeContext, options.Binary, options.Directory) {
 		return nil, fmt.Errorf("PI_LIFECYCLE_UNAVAILABLE")
 	}
 
@@ -187,4 +194,29 @@ func piSessionDirectory(directory string) (string, error) {
 	trimmed := strings.TrimLeft(canonicalDir, "/\\")
 	encoded := strings.NewReplacer("/", "-", "\\", "-", ":", "-").Replace(trimmed)
 	return filepath.Join(filepath.Clean(piHome), "sessions", "--"+encoded+"--"), nil
+}
+
+// Pi 1.1.0 introduced agent_settled.aborted; reject older binaries so runs cannot settle ambiguously.
+func piVersionSupported(ctx context.Context, binary, directory string) bool {
+	versionCmd := exec.CommandContext(ctx, binary, "--version")
+	versionCmd.Dir = directory
+	output := &boundedOutput{limit: 16_384}
+	versionCmd.Stdout, versionCmd.Stderr, versionCmd.WaitDelay = output, io.Discard, time.Second
+	if versionCmd.Run() != nil {
+		return false
+	}
+	return piVersionAtLeast(string(output.data), 1, 1)
+}
+
+func piVersionAtLeast(raw string, minMajor, minMinor int) bool {
+	match := piSemverPattern.FindStringSubmatch(strings.TrimSpace(raw))
+	if len(match) < 3 {
+		return false
+	}
+	major, errMajor := strconv.Atoi(match[1])
+	minor, errMinor := strconv.Atoi(match[2])
+	if errMajor != nil || errMinor != nil {
+		return false
+	}
+	return major > minMajor || (major == minMajor && minor >= minMinor)
 }

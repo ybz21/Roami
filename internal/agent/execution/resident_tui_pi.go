@@ -24,7 +24,7 @@ func init() {
 }
 
 func (s Service) pi() pi.Session {
-	return pi.Session{Host: providerHost{s}, HomeDir: s.Runtime.HomeDir, DataDir: s.Runtime.DataDir}
+	return pi.Session{Host: providerHost{s}}
 }
 
 func (piResidentTUIAdapter) Kind() string              { return "pi" }
@@ -55,6 +55,16 @@ func (piResidentTUIAdapter) BuildResume(ac spawn.AgentConfig, conversation, prom
 	return ac.ResumeInteractive(conversation) + ` -- "$(cat ` + quote(promptFile) + `)"`
 }
 
+func normalizePiToolID(event SessionEvent) string {
+	if event.ToolID == "" {
+		return ""
+	}
+	if event.Source != "" {
+		return "nested:" + event.Source + ":" + event.ToolID
+	}
+	return event.ToolID
+}
+
 func (piResidentTUIAdapter) NormalizeEvent(event SessionEvent) (SessionEvent, bool, bool) {
 	kind := event.Hook
 	if kind == "" {
@@ -69,19 +79,18 @@ func (piResidentTUIAdapter) NormalizeEvent(event SessionEvent) (SessionEvent, bo
 		return event, false, false
 	case "tool_call", "tool_execution_start", "PreToolUse":
 		event.Hook = "PreToolUse"
+		event.ToolID = normalizePiToolID(event)
 		return event, false, false
 	case "tool_execution_end", "tool_result", "PostToolUse":
 		event.Hook = "PostToolUse"
+		event.ToolID = normalizePiToolID(event)
 		return event, false, false
 	case "turn_start", "turn_end", "agent_start", "agent_end":
 		// Low-level Pi loop boundaries can auto-retry or compact; wait for agent_settled.
 		return event, false, true
 	case "agent_settled":
-		stopReason := event.Source
-		if stopReason == "" {
-			stopReason = event.NotificationType
-		}
-		if stopReason == "stop" && event.NotificationType != "aborted" {
+		// Require explicit non-aborted stop proof from Pi >= 1.1.0; missing/non-boolean aborted fails closed.
+		if event.Source == "stop" && event.NotificationType == "succeeded" {
 			event.Hook = ""
 			return event, true, false
 		}
@@ -114,7 +123,7 @@ func (piResidentTUIAdapter) StrictInitialBinding() bool      { return false }
 func (piResidentTUIAdapter) AllowsRecoveryModelChange() bool { return false }
 
 func (piResidentTUIAdapter) VerifyRecoveryTranscript(_ Service, check RecoveryTranscriptCheck) bool {
-	return pi.VerifyRecoveryTranscript(check.Receipt.Binding, check.Lifecycle.PromptHash, check.Result.State)
+	return pi.VerifyRecoveryTranscript(check.Receipt.Binding, check.Lifecycle.TurnID, check.Lifecycle.PromptHash, check.Result.State)
 }
 
 func (piResidentTUIAdapter) StoppedTranscriptTail(binding SessionBinding) (record.TranscriptTail, error) {
