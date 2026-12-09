@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { swarmSessionMembership } from './swarm-session-membership'
+import { managedSessionLabelMap, swarmSessionMembership } from './swarm-session-membership'
 import type { SwarmSnapshot, SwarmWork } from './swarm-protocol'
 
 it('uses actual attempt sessions and stable group IDs, excluding archived groups and pending work with no session', () => {
@@ -37,5 +37,44 @@ it('uses recorded Main and previous session IDs and counts pending work for the 
   expect(swarmSessionMembership(groups)).toEqual({
     sessions: { 'main-session': team, 'roami:member-session': team, 'previous-generation': team },
     pending: { 'sw-team': 1, 'sw-missing': 0 },
+  })
+})
+
+it('attributes no-work member historical generations and Main generations strictly from explicit ownership', () => {
+  const groups = [
+    {
+      id: 'sw-team',
+      name: 'Alpha Team',
+      archived: false,
+      sessionIds: ['main-gen-1', 'main-gen-2', 'member-gen-1', 'member-gen-2', 'unattributed-session'],
+      sessionOwners: {
+        'main-gen-1': { role: 'main' },
+        'main-gen-2': { role: 'main' },
+        'member-gen-1': { role: 'member', memberId: 'm-1', memberName: 'Researcher' },
+        'member-gen-2': { role: 'member', memberId: 'm-1', memberName: 'Researcher' },
+      },
+      members: [
+        { id: 'm-1', name: 'Researcher', provider: { generation: 2, model: 'free', sessionId: 'member-gen-2' } },
+      ],
+      work: [],
+    },
+    {
+      id: 'sw-legacy',
+      name: 'Legacy Team',
+      archived: false,
+      sessionIds: ['legacy-member-old-gen', 'legacy-member-cur-gen'],
+      members: [
+        { id: 'm-2', name: 'Reviewer', provider: { generation: 2, model: 'free', sessionId: 'legacy-member-cur-gen' } },
+      ],
+      work: [],
+    },
+  ] as unknown as SwarmSnapshot[]
+
+  expect(managedSessionLabelMap(groups)).toEqual({
+    'main-gen-1': 'Alpha Team · Main',
+    'main-gen-2': 'Alpha Team · Main',
+    'member-gen-1': 'Alpha Team · Researcher',
+    'member-gen-2': 'Alpha Team · Researcher',
+    'legacy-member-cur-gen': 'Legacy Team · Reviewer',
   })
 })

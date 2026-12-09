@@ -14,8 +14,8 @@ func TestAntigravityManagedAuthSupportsAPIKeyAndOAuth(t *testing.T) {
 		if AntigravityManagedConfigured() || AntigravityHasAPIKey() || AntigravityHasOAuthToken() || AntigravityUseAPIKey() {
 			t.Fatal("unconfigured environment reported managed antigravity")
 		}
-		if Describe(Get("antigravity")).Managed {
-			t.Fatal("descriptor reported managed=true without credentials")
+		if !Describe(Get("antigravity")).Managed {
+			t.Fatal("descriptor must advertise managed capability independent of runtime credentials")
 		}
 	})
 

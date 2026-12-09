@@ -6,6 +6,7 @@ import { api } from '../../api'
 import { closeSession, renameSession, stopSession } from '../sessions/session-actions'
 import { refreshSessionLists } from '../sessions/native-session-list'
 import { setSessionLabels } from '../sessions/session-label'
+import { publishLocale } from '../../i18n/locale-store'
 import type { ProjectSwarm } from '../projects/okr/okr-directory'
 
 const scope = vi.hoisted(() => ({ node: 0 }))
@@ -15,7 +16,8 @@ beforeEach(() => { scope.node++ })
 const ui = vi.hoisted(() => ({ confirm: vi.fn(), error: vi.fn(), success: vi.fn() }))
 vi.mock('../../api', () => ({ api: vi.fn() }))
 vi.mock('../sessions/SessionLifecyclePanel', () => ({ SessionLifecycleInbox: () => null }))
-vi.mock('../../i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
+const i18nState = vi.hoisted(() => ({ locale: 'zh-CN' as 'zh-CN' | 'en-US' }))
+vi.mock('../../i18n', () => ({ useI18n: () => ({ t: (key: string) => key, locale: i18nState.locale }) }))
 vi.mock('../sessions/session-actions', () => ({ closeSession: vi.fn(), renameSession: vi.fn(), stopSession: vi.fn() }))
 vi.mock('../sessions/native-session-list', () => ({ refreshSessionLists: vi.fn(), useNativeSessionList: () => ({ failed: false, value: [{ nativeSessionId: 'native', taskId: 'task', title: 'Roami chat', taskState: 'running', lastActivity: 200, projectId: 'project' }] }) }))
 vi.mock('../swarm/swarm-directory', () => ({ loadSwarmDirectory: async () => [] }))
@@ -30,7 +32,7 @@ vi.mock('antd', () => ({
   Spin: () => null,
   Modal: ({ open, title, children, onOk, okText, okButtonProps }: any) => open ? <div role="dialog">{title}{children}<button onClick={onOk} disabled={okButtonProps?.disabled}>{okText}</button></div> : null,
 }))
-afterEach(() => { cleanup(); setSessionLabels({}); localStorage.clear(); vi.resetAllMocks(); vi.useRealTimers() })
+afterEach(() => { cleanup(); i18nState.locale = 'zh-CN'; publishLocale('zh-CN'); setSessionLabels({}); localStorage.clear(); vi.resetAllMocks(); vi.useRealTimers() })
 
 const mount = (worktreeStatus?: Record<string, unknown>, projectSwarms?: ProjectSwarm[], managedSwarmSessions?: ReadonlySet<string>) => {
   setSessionLabels({ codex: 'Codex chat' })
@@ -132,4 +134,23 @@ it('advances relative activity time while an unchanged shared overview keeps its
   await act(async () => { await vi.advanceTimersByTimeAsync(61000) })
   expect(time()).toBe('time.minutesAgo')
   expect(vi.mocked(api).mock.calls.filter(([, path]) => path === '/sessions/overview').length).toBeLessThan(15)
+})
+
+it('re-renders system session labels immediately when switching between zh-CN and en-US', async () => {
+  i18nState.locale = 'zh-CN'
+  publishLocale('zh-CN')
+  vi.mocked(api).mockImplementation(async (_method, path) => ({
+    data: path === '/projects'
+      ? { projects: [{ key: 'project', name: 'Project', dir: '/work', unfinished: 0 }] }
+      : { items: [{ name: 'prep-1', label: 'swarm.session.prepare', createdBy: 'agent-execution', agent: 'antigravity', lastActivity: 300, running: false, waiting: false, dormant: false, projectKey: 'project', project: 'Project', projectDir: '/work' }] },
+  }))
+  const view = render(<MobileSessions onOpen={vi.fn()} onNewTask={vi.fn()} onNewInWorktree={vi.fn()} />)
+  expect(await screen.findByRole('button', { name: /准备团队会话/ })).toBeTruthy()
+
+  await act(async () => {
+    i18nState.locale = 'en-US'
+    publishLocale('en-US')
+    view.rerender(<MobileSessions onOpen={vi.fn()} onNewTask={vi.fn()} onNewInWorktree={vi.fn()} />)
+  })
+  expect(await screen.findByRole('button', { name: /Prepare team session/ })).toBeTruthy()
 })

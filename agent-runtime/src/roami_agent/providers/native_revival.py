@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 from roami_agent.protocol.errors import DomainError, public_error_code
+from roami_agent.protocol.executor_kind import is_cli_executor
 from roami_agent.protocol.serialization import encoded
 from roami_agent.protocol.turn_progress import turn_progress
 from roami_agent.replies.background_health import background_outcome
@@ -64,7 +65,7 @@ async def prepare_revival(command, binding, *, recovery_receipt=None):
     original = json.loads(binding["binding_json"])
     source = binding["launch_key"]
     provider_id = binding["provider_id"]
-    if not provider_id or binding["executor"] not in {"claude", "codex"}:
+    if not provider_id or not is_cli_executor(binding["executor"]):
         raise DomainError("SESSION_RECOVERY_BINDING_CONFLICT", 409)
     origin = await command("status", "--key", source)
     result = origin.get("result") or {}
@@ -174,7 +175,7 @@ async def prepare_rebuild(command, binding, *, fence, observation=None, recovery
     source = binding["launch_key"]
     provider_id = binding["provider_id"]
     if (
-        binding["executor"] not in {"claude", "codex"}
+        not is_cli_executor(binding["executor"])
         or not binding["model"]
         or any(
             not original.get(field) for field in ("hostProof", "providerHome", "providerHomeProof")

@@ -43,6 +43,16 @@ it('renders the existing native provider but sends through the original Main que
   expect(state.api.mock.calls.some(call => call[1] === '/agent/conversations')).toBe(false)
 })
 
+it.each(['claude', 'codex', 'antigravity', 'pi', 'opencode'])('accepts %s as a bound Project Main executor', async executor => {
+  state.sessions = [{ name: 'original-provider', agent: executor, projectKey: 'project', dormant: false }]
+  const base = state.api.getMockImplementation()!
+  state.api.mockImplementation(async (method, path) => path.endsWith('/execution')
+    ? { data: { ...configuration(), executor } }
+    : base(method, path))
+  render(<OkrMainChat {...props()} />)
+  expect(await screen.findByText(`native:${executor}:original-provider`)).toBeTruthy()
+})
+
 it.each(['home_main', 'member', 'foreign_project'])('refuses a %s identity from the team snapshot without trying to create a Main', async kind => {
   const base = state.api.getMockImplementation()!
   state.api.mockImplementation(async (method, path) => path.endsWith('/identity')

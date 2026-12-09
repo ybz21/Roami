@@ -1,13 +1,12 @@
 """Authenticated project Main execution configuration."""
 
-from typing import Literal
-
 from fastapi import Query
-from pydantic import Field, StrictBool
+from pydantic import Field, StrictBool, field_validator
 
 from roami_agent.coordinator.main_execution import main_configuration
 from roami_agent.coordinator.main_review_model import configure_review_model
 from roami_agent.coordinator.model_recovery import retry_after_model_change
+from roami_agent.protocol.executor_kind import EXECUTOR_PATTERN, is_cli_executor
 from roami_agent.protocol.http import Owner, Payload
 
 
@@ -15,12 +14,19 @@ class MainExecution(Payload):
     commandKey: str = Field(min_length=1, max_length=200)
     projectId: str | None = Field(default=None, min_length=1, max_length=200)
     expectedGeneration: int = Field(ge=0)
-    executor: Literal["claude", "codex"]
+    executor: str = Field(pattern=EXECUTOR_PATTERN)
     model: str = Field(min_length=1, max_length=300)
     preparedLaunchKey: str = Field(min_length=1, max_length=200)
     recoverFromLaunchKey: str | None = Field(default=None, min_length=1, max_length=200)
     recoverProviderFromLaunchKey: str | None = Field(default=None, min_length=1, max_length=200)
     replaceStoppedLaunchKey: str | None = Field(default=None, min_length=1, max_length=200)
+
+    @field_validator("executor")
+    @classmethod
+    def validate_executor(cls, value: str) -> str:
+        if not is_cli_executor(value):
+            raise ValueError("INVALID_EXECUTOR")
+        return value
 
 
 class MainModelSelection(Payload):

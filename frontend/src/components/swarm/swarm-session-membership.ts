@@ -24,6 +24,34 @@ export function navigationSessionIds(group: SwarmSnapshot): string[] {
   return group.sessionIds ?? (group.work ?? []).flatMap(work => work.attempt?.sessionId ? [work.attempt.sessionId] : [])
 }
 
+export function managedSessionLabelMap(groups: SwarmSnapshot[]): Record<string, string> {
+  const labels: Record<string, string> = {}
+  for (const group of groups) {
+    const teamName = group.name?.trim()
+    const formatRole = (role: string) => (teamName ? `${teamName} · ${role}` : role)
+    for (const [sid, owner] of Object.entries(group.sessionOwners || {})) {
+      if (owner.role === 'main') {
+        labels[sid] = formatRole('Main')
+      } else if (owner.role === 'member' && owner.memberName) {
+        labels[sid] = formatRole(owner.memberName)
+      }
+    }
+    for (const member of [...(group.members || []), ...(group.retiredMembers || [])]) {
+      const sid = member.provider?.sessionId
+      if (sid && !labels[sid]) {
+        labels[sid] = formatRole(member.name)
+      }
+    }
+    for (const work of group.work || []) {
+      const sid = work.attempt?.sessionId
+      if (sid && !labels[sid]) {
+        labels[sid] = formatRole(work.member_name)
+      }
+    }
+  }
+  return labels
+}
+
 export function useSwarmSessionMembership() {
   const node = useCurrentNodeId()
   const [snapshot, setSnapshot] = useState<{ node: typeof node; membership: Membership }>()

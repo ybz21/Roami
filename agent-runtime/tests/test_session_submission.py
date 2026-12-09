@@ -9,6 +9,7 @@ from test_runtime import ConversationModel
 from roami_agent.app import Runtime
 from roami_agent.executors.roami_cli import CodingExecutor
 from roami_agent.protocol.errors import DomainError
+from roami_agent.protocol.executor_kind import is_cli_executor
 from roami_agent.protocol.identity import now_ms
 from roami_agent.server.configuration import Settings
 from roami_agent.storage.database import row, rows
@@ -241,7 +242,7 @@ async def test_uncertain_submission_is_observed_instead_of_retried(store, follow
     await executor.poll(runtime.tasks)
     await executor.poll(runtime.tasks)
     expected = ["launch", "status"]
-    if json.loads(task["intent_json"])["executor"] in {"codex", "claude"}:
+    if is_cli_executor(json.loads(task["intent_json"])["executor"]):
         expected.append("reconcile-session")
     assert calls == [*expected, "status"]
     assert (await latest_job(store))["state"] == "done"

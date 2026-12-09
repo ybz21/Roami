@@ -51,3 +51,26 @@ func TestRoutePreflightCacheNeverSubstitutesForActualAdmission(t *testing.T) {
 		t.Fatalf("cache masked route failure: %+v calls=%d", warm, calls.Load())
 	}
 }
+
+func TestRoutePreflightSupportsPiAndOpenCodeChatCompletions(t *testing.T) {
+	for _, kind := range []string{"pi", "opencode"} {
+		t.Run(kind, func(t *testing.T) {
+			var calls atomic.Int64
+			upstream := func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				responseFixture(w, r)
+			}
+			h := aggregateFixture(t, upstream, upstream)
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, routePreflightPath,
+				strings.NewReader(`{"role":"worker","executor":"`+kind+`","model":"coding-main"}`)))
+			var result struct{ Data []preflightReceipt }
+			if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &result) != nil {
+				t.Fatalf("invalid receipt for %s: %d %s", kind, w.Code, w.Body)
+			}
+			if len(result.Data) != 3 || result.Data[0].Status != "ok" || result.Data[2].Status != "ok" || calls.Load() != 1 {
+				t.Fatalf("unexpected preflight for %s: %+v calls=%d", kind, result.Data, calls.Load())
+			}
+		})
+	}
+}

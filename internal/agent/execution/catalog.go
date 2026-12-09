@@ -11,6 +11,9 @@ import (
 
 type ExecutorCandidate struct {
 	Interactive    bool   `json:"interactive"`
+	Persistent     bool   `json:"persistent"`
+	ResidentTUI    bool   `json:"residentTui"`
+	GatewayRouted  bool   `json:"gatewayRouted"`
 	DisplayName    string `json:"displayName"`
 	Kind           string `json:"kind"`
 	Installed      bool   `json:"installed"`
@@ -33,8 +36,11 @@ func DiscoverExecutors() ExecutorCatalog {
 	for _, kind := range agent.Kinds() {
 		_, err := agent.ResolveBinary(kind)
 		descriptor := agent.Describe(agent.Get(kind))
+		resident := supportsResidentTUI(kind)
 		result.Candidates = append(result.Candidates, ExecutorCandidate{
-			Interactive: descriptor.Interactive, DisplayName: descriptor.DisplayName, Kind: kind, Installed: err == nil, Tracked: descriptor.Managed,
+			Interactive: descriptor.Interactive, Persistent: resident && descriptor.Interactive, ResidentTUI: resident,
+			GatewayRouted: descriptor.Models,
+			DisplayName:   descriptor.DisplayName, Kind: kind, Installed: err == nil, Tracked: descriptor.Managed && resident,
 			Authentication: "unknown", Usage: "unknown",
 		})
 	}

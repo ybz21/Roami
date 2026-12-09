@@ -23,6 +23,7 @@ from roami_agent.protocol.errors import (
     ToolPreflightError,
     public_error_code,
 )
+from roami_agent.protocol.executor_kind import is_cli_executor
 from roami_agent.protocol.identity import now_ms
 from roami_agent.protocol.serialization import encoded
 from roami_agent.storage.database import row, rows
@@ -106,7 +107,7 @@ class CodingExecutor:
         if (
             receipt.get("result") is not None
             or receipt.get("state") not in {"unknown", "cancelling"}
-            or json.loads(task["intent_json"]).get("executor") not in {"codex", "claude"}
+            or not is_cli_executor(json.loads(task["intent_json"]).get("executor"))
         ):
             self._reconciliation_retries.pop(run["id"], None)
             return receipt

@@ -633,6 +633,7 @@ class RebuildFixture:
                 "configuredModel": item["model"],
                 **({"classifierModel": item["classifierModel"]} if item["classifierModel"] else {}),
                 "allowMetered": item["allowMetered"],
+                "gatewayRouted": item["executor"] != "antigravity",
             }
         if sub == "status":
             if self.on_status is not None:
@@ -715,6 +716,7 @@ class RebuildFixture:
                 "executor": item["executor"],
                 "configuredModel": item["model"],
                 **({"classifierModel": item["classifierModel"]} if item["classifierModel"] else {}),
+                "gatewayRouted": item["executor"] != "antigravity",
                 "sessionBinding": binding,
                 "workspace": item["workspace"],
             }
@@ -1925,3 +1927,104 @@ async def test_gateway_preflight_classifies_transient_and_l3_http_statuses(
     finally:
         server.close()
         await server.wait_closed()
+
+
+@pytest.mark.parametrize("trigger", ["rebuild_required", "missing_fallback"])
+async def test_antigravity_rebuild_preserves_gateway_routed_false_and_skips_route_check(
+    store, tmp_path, trigger
+):
+    runtime = Runtime(store, ConversationModel())
+    try:
+        goal = await create_goal(runtime, with_work=True)
+        fixture = RebuildFixture(tmp_path)
+        main_proof = fixture.register(
+            launch_key="agy-main-origin",
+            session_id="agy-main-old",
+            provider_id="a1b2c3d4-1234-5678-9abc-012345678901",
+            executor="antigravity",
+            model="gemini-3-pro",
+            allow_metered=False,
+            permission="auto",
+            provider_home_explicit=True,
+        )
+        member_proof = fixture.register(
+            launch_key="agy-member-origin",
+            session_id="agy-member-old",
+            provider_id="a1b2c3d4-1234-5678-9abc-012345678902",
+            executor="antigravity",
+            model="gemini-3-pro",
+            allow_metered=False,
+            permission="auto",
+            provider_home_explicit=True,
+        )
+
+        def seed(db):
+            team = row(db, "SELECT * FROM swarm_groups WHERE id=?", (goal.sid,))
+            member = row(db, "SELECT * FROM swarm_members WHERE swarm_id=?", (goal.sid,))
+            db.execute(
+                "INSERT INTO coordinator_providers VALUES(?,?,?,?,?,?,?,?,?,?)",
+                (
+                    OWNER,
+                    goal.cid,
+                    1,
+                    "antigravity",
+                    "gemini-3-pro",
+                    "agy-main-origin",
+                    "agy-main-old",
+                    "a1b2c3d4-1234-5678-9abc-012345678901",
+                    encoded(main_proof["sessionBinding"]),
+                    1,
+                ),
+            )
+            db.execute(
+                "UPDATE swarm_members SET executor='antigravity',model='gemini-3-pro' WHERE id=?",
+                (member["id"],),
+            )
+            bind_prepared_member(db, team, member, member["execution_generation"], member_proof)
+            db.execute(
+                "UPDATE swarm_work_items SET executor='antigravity',model='gemini-3-pro' WHERE id=?",
+                (goal.work["id"],),
+            )
+            db.execute(
+                "UPDATE tasks SET state='queued',intent_json=json_set(intent_json,"
+                "'$.executor','antigravity','$.target.sessionId',?,'$.target.providerLaunchKey',?) "
+                "WHERE id=?",
+                ("agy-member-old", "agy-member-origin", goal.work["task_id"]),
+            )
+
+        await write(goal, seed)
+
+        async def command(sub, *arguments, spec=None):
+            if trigger == "missing_fallback":
+                if sub == "recovery-status":
+                    key = arguments[-1]
+                    item = fixture.sessions[key]
+                    return {
+                        "state": "missing",
+                        "sessionId": item["sessionId"],
+                        "providerId": item["providerId"],
+                        "executor": item["executor"],
+                        "configuredModel": item["model"],
+                        "allowMetered": item["allowMetered"],
+                        "gatewayRouted": False,
+                    }
+                if sub == "launch" and spec and spec.get("key", "").startswith("native-restore:"):
+                    raise DomainError("SESSION_RECOVERY_TRANSCRIPT_UNAVAILABLE", 409)
+            return await fixture.command(sub, *arguments, spec=spec)
+
+        seen_routes = []
+
+        async def route(item):
+            seen_routes.append(item)
+            raise AssertionError(f"gateway route_check must never run for antigravity: {item}")
+
+        runtime.preflight.command = command
+        runtime.preflight.route_check = route
+
+        receipt = await runtime.preflight.run(OWNER, goal.sid)
+        assert receipt["status"] == "ok", receipt
+        assert seen_routes == []
+        rebuilt_steps = [step for step in receipt["steps"] if step.get("step") == "session_rebuild"]
+        assert len(rebuilt_steps) == 2
+    finally:
+        await runtime.close()

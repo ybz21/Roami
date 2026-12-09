@@ -72,3 +72,43 @@ func TestNativeOpenCodeExecutorDiscovery(t *testing.T) {
 		t.Fatalf("bare command outside PATH reported available: %+v, %v", catalog.CommandAvailability, err)
 	}
 }
+
+func TestExecutorCatalogAdvertisesAllFiveResidentTUIExecutors(t *testing.T) {
+	home := t.TempDir()
+	binDir := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("GEMINI_API_KEY", "")
+	t.Setenv("PATH", binDir)
+	for _, bin := range []string{"claude", "agy"} {
+		if err := os.WriteFile(filepath.Join(binDir, bin), []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	catalog := DiscoverExecutors()
+	byKind := map[string]ExecutorCandidate{}
+	for _, candidate := range catalog.Candidates {
+		byKind[candidate.Kind] = candidate
+	}
+	wantInstalled := map[string]bool{
+		"claude":      true,
+		"codex":       false,
+		"antigravity": true,
+		"pi":          false,
+		"opencode":    false,
+	}
+	for kind, installed := range wantInstalled {
+		candidate, ok := byKind[kind]
+		if !ok {
+			t.Fatalf("missing registered executor %q in catalog: %+v", kind, catalog.Candidates)
+		}
+		if !candidate.Interactive || !candidate.Persistent || !candidate.ResidentTUI || !candidate.Tracked {
+			t.Fatalf("executor %q missing resident TUI managed capability: %+v", kind, candidate)
+		}
+		if candidate.Installed != installed {
+			t.Fatalf("executor %q installed=%v want %v", kind, candidate.Installed, installed)
+		}
+		if candidate.Authentication != "unknown" || candidate.Usage != "unknown" {
+			t.Fatalf("executor %q inferred auth/usage: %+v", kind, candidate)
+		}
+	}
+}

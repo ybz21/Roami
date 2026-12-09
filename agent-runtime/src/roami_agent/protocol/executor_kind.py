@@ -13,6 +13,10 @@ def is_executor(value):
     )
 
 
+def is_cli_executor(value):
+    return is_executor(value) and value != "native"
+
+
 def executor_schema():
     return {
         "type": "string",

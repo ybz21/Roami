@@ -76,13 +76,12 @@ func (s Service) currentNativeContext(pane string, caller int, launchKey string)
 	if err != nil || json.Unmarshal(raw, &state) != nil {
 		return empty, fmt.Errorf("SESSION_LIFECYCLE_UNAVAILABLE")
 	}
-	structuredPeer := launchKey != "" && state.Structured
-	if !structuredPeer && !supportsResidentTUI(state.Executor) {
+	if state.Structured || !supportsResidentTUI(state.Executor) {
 		return empty, fmt.Errorf("NATIVE_CONTEXT_PROVIDER_UNSUPPORTED")
 	}
 	if state.State != "busy" || state.EndedIdle || state.LaunchKey == "" ||
 		launchKey != "" && state.LaunchKey != launchKey ||
-		!structuredPeer && (state.TurnID == "" || state.Binding.ProviderID == "") {
+		state.TurnID == "" || state.Binding.ProviderID == "" {
 		return empty, fmt.Errorf("NATIVE_EXECUTION_CONTEXT_REQUIRED")
 	}
 	if state.Binding.ResourceID() != binding.ResourceID() || state.Binding.PID != binding.PID || state.Binding.Directory != binding.Directory || state.Binding.HostProof != binding.HostProof || state.Binding.DirectoryProof != binding.DirectoryProof {
@@ -111,7 +110,7 @@ func (s Service) currentNativeContext(pane string, caller int, launchKey string)
 	if err != nil || json.Unmarshal(receiptRaw, &receipt) != nil || receipt.Binding == nil || receipt.Workspace == nil || (receipt.State != "running" && receipt.State != "submitting") || spec.Key != state.LaunchKey || spec.Executor != state.Executor || receipt.Session != binding.ID || receipt.Binding.ResourceID() != binding.ResourceID() || receipt.Binding.PID != binding.PID || receipt.Binding.ProviderID != state.Binding.ProviderID || receipt.Workspace.Directory != binding.Directory {
 		return empty, fmt.Errorf("NATIVE_EXECUTION_CONTEXT_CHANGED")
 	}
-	if !structuredPeer && state.PromptHash != record.Hash(record.SessionPrompt(dir, spec)) {
+	if state.PromptHash != record.Hash(record.SessionPrompt(dir, spec)) {
 		return empty, fmt.Errorf("NATIVE_EXECUTION_CONTEXT_CHANGED")
 	}
 	if _, err := os.Stat(filepath.Join(dir, "result.json")); !errors.Is(err, os.ErrNotExist) {

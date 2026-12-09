@@ -17,7 +17,6 @@ import (
 	execoutput "github.com/ybz21/Roami/internal/agent/execution/output"
 	"github.com/ybz21/Roami/internal/agent/execution/process"
 	"github.com/ybz21/Roami/internal/agent/execution/record"
-	"github.com/ybz21/Roami/internal/agent/execution/structured"
 	sessmeta "github.com/ybz21/Roami/internal/session/store"
 	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
 )
@@ -322,7 +321,7 @@ func (s Service) applySessionEvent(executor string, binding SessionBinding, even
 func (s Service) continueSession(ctx context.Context, spec Spec) (Status, error) {
 	adapter, isResident := residentTUIAdapter(spec.Executor)
 	modelOverride := spec.Model != "" && (!isResident || (!adapter.AllowsRecoveryModelChange() && !spec.RestoreBinding) || spec.ResumeFrom == "" || spec.ResumeProvider == "")
-	if (!isResident && !structured.Supports(spec.Executor)) || spec.Directory != "" || spec.ProjectID != "" || spec.WorkspaceID != "" || spec.Base != "" || spec.Remote != "" || modelOverride || spec.Permission != "" || strings.TrimSpace(spec.Prompt) == "" || !validExecutionTimeout(spec.TimeoutSeconds) {
+	if !isResident || spec.Directory != "" || spec.ProjectID != "" || spec.WorkspaceID != "" || spec.Base != "" || spec.Remote != "" || modelOverride || spec.Permission != "" || strings.TrimSpace(spec.Prompt) == "" || !validExecutionTimeout(spec.TimeoutSeconds) {
 		return Status{}, fmt.Errorf("INVALID_SESSION_EXECUTION_SPEC")
 	}
 	dir, err := s.directory(spec.Key)
@@ -369,7 +368,7 @@ func (s Service) continueSession(ctx context.Context, spec Spec) (Status, error)
 	}
 	defer func() { stateUnlock() }()
 	var state record.Lifecycle
-	if journal.Read(path, &state) != nil || state.Executor != spec.Executor || state.Binding.ProviderID == "" {
+	if journal.Read(path, &state) != nil || state.Structured || state.Executor != spec.Executor || state.Binding.ProviderID == "" {
 		return Status{}, fmt.Errorf("SESSION_LIFECYCLE_UNAVAILABLE")
 	}
 	if state.Binding.HostProof == "" || state.Binding.HostProof != binding.HostProof ||
@@ -400,9 +399,6 @@ func (s Service) continueSession(ctx context.Context, spec Spec) (Status, error)
 		if err = observer.ReconcileDirectCompletion(ctx, s, binding, &state, path, false); err != nil {
 			return Status{}, err
 		}
-	}
-	if structured.Supports(spec.Executor) && !isResident && (!state.Structured || !process.Stopped(state.Binding)) {
-		return Status{}, fmt.Errorf("SESSION_NOT_IDLE")
 	}
 	if state.State != "idle" || state.LaunchKey != "" || len(state.Tools) != 0 {
 		return Status{}, fmt.Errorf("SESSION_NOT_IDLE")
@@ -486,13 +482,6 @@ func (s Service) continueSession(ctx context.Context, spec Spec) (Status, error)
 	if err = journal.Write(path, state); err != nil {
 		return Status{}, err
 	}
-	if state.Structured {
-		// The resident runner consumes this journal entry exactly once.
-		lease()
-		stateUnlock()
-		stateUnlock = func() {}
-		return s.Status(spec.Key)
-	}
 	s.Runtime = rt
 	if err = s.submitExecutionPane(binding, record.SessionPrompt(dir, spec), true); err != nil {
 		return Status{}, fmt.Errorf("SESSION_SUBMISSION_UNKNOWN")
@@ -542,7 +531,7 @@ func (s Service) sessionExecutionStatus(key string, status Status) (Status, erro
 	if hasObserver {
 		status.Progress, status.ReportedToolError, status.NativeToolActivity = observer.ReportProgress(key, state, binding, status, dir)
 	}
-	if state.LaunchKey != key || (state.State != "busy" && !(state.Structured && state.State == "submitting")) {
+	if state.LaunchKey != key || state.State != "busy" {
 		status.State, status.ObservationErrorCode = "unknown", state.UnknownReason
 		if status.ObservationErrorCode == "" {
 			if hasObserver {

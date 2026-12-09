@@ -60,6 +60,7 @@ func runAgentExecution(args []string) int {
 	if len(args) > 0 && args[0] == "catalog" {
 		flags := clihelp.NewCommandFlags("agent execution catalog")
 		commands := flags.String("commands", "", "comma-separated executable names to observe without running")
+		flags.Bool("json", false, "output executor catalog as JSON")
 		if err := flags.Parse(args[1:]); err != nil || flags.NArg() != 0 {
 			if err == flag.ErrHelp {
 				return 0

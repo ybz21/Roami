@@ -75,7 +75,9 @@ def recovery_source(db, owner, sid, mid, spec):
 
 def verify_recovery(spec, original, source, proof, status):
     binding = json.loads(original["binding_json"])
-    validate_prepared_member({**spec, "executor": "claude"}, proof, binding["directory"])
+    validate_prepared_member(
+        {**spec, "executor": original["executor"]}, proof, binding["directory"]
+    )
     prepared = proof["sessionBinding"]
     if (
         proof.get("recoveredFrom") != source

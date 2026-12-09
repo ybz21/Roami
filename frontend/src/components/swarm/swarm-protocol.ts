@@ -34,6 +34,10 @@ export type SwarmPost = {
 export type SwarmPostPage = { posts: SwarmPost[]; hasMore: boolean }
 export type SwarmLogo = 'initial' | 'swarm' | 'broadcast' | 'target'
 
+export type SwarmSessionOwner =
+  | { role: 'main' }
+  | { role: 'member'; memberId?: string; memberName?: string }
+
 export type SwarmSnapshot = {
   logo?: SwarmLogo
   id: string; name: string; goal: string; mainConversationId: string; revision: number; sequence: number
@@ -42,6 +46,7 @@ export type SwarmSnapshot = {
   mainState?: string; paused: boolean; archived: boolean; state: SwarmState; target: { kind?: string; projectId?: string; directory?: string }
   scope?: { kind: 'project'; projectId: string } | { kind: 'general' | 'unbound' }
   sessionIds?: string[]
+  sessionOwners?: Record<string, SwarmSessionOwner>
   currentMemberIds?: string[] | null
   currentWorkIds?: string[] | null
   teamMemory?: { available: boolean; content?: string; sha256?: string; source: string; updatedMs?: number | null; author?: string | null; errorCode?: string }

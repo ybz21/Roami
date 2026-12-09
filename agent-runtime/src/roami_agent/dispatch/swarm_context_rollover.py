@@ -35,7 +35,7 @@ from roami_agent.storage.swarm_scopes import require_scope
 from roami_agent.storage.task_session_closures import assert_session_open
 from roami_agent.storage.transcript_repository import owned
 
-NATIVE_TRANSCRIPT = {"claude", "codex"}
+NATIVE_TRANSCRIPT = {"claude", "codex", "antigravity", "pi", "opencode"}
 
 
 def current_binding(db, owner, sid, mid, spec):

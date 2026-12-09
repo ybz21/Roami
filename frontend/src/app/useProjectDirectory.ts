@@ -5,7 +5,8 @@ import { useCurrentNodeId } from '../components/cluster/node-url'
 import { loadOkrDirectory, projectSwarmDirectory, type ProjectSwarm } from '../components/projects/okr/okr-directory'
 import { type OkrOverview } from '../components/projects/okr/okr-workspace'
 import { loadSwarmDirectory, standaloneSwarms, SWARM_PROFILE_CHANGED } from '../components/swarm/swarm-directory'
-import { navigationSessionIds } from '../components/swarm/swarm-session-membership'
+import { managedSessionLabelMap, navigationSessionIds } from '../components/swarm/swarm-session-membership'
+import { setManagedSessionLabels } from '../components/sessions/session-label'
 import { matchesSwarmProject, type SwarmSnapshot } from '../components/swarm/swarm-protocol'
 import { buildSessionProjects, setSessionProjects, type SessionProject } from '../components/sessions/session-project'
 import { loadTreeSrc, saveTreeSrc, type TreeSrc } from '../components/shell/task-tree-snapshot'
@@ -131,6 +132,7 @@ export function useProjectDirectory(hasSider: boolean, gitDir: string, sessions:
         void swP.then(sw => {
           if (stop || !sw) return
           setSwarmCount(standaloneSwarms(sw).length)
+          setManagedSessionLabels(managedSessionLabelMap(sw))
           const ids = new Set(sw.filter(group => !group.archived).flatMap(navigationSessionIds))
           setSessionIndex(prior => prior?.node === node && prior.ids.size === ids.size && [...ids].every(id => prior.ids.has(id)) ? prior : { node, ids })
         })

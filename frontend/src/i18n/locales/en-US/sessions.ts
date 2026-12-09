@@ -149,6 +149,7 @@ export default {
   'activity.failed': 'Could not load activity.',
   'activity.unavailable': 'Activity is temporarily unavailable.',
   'tree.loose': 'Loose sessions',
+  'tree.managed': 'Managed sessions',
   'tree.unfinished': 'Unfinished ↑{n}',
   'tree.noTasks': 'No tasks yet — start one from the project page',
   'tree.empty': 'No projects yet',

@@ -73,10 +73,15 @@ import sys
 from roami_agent.storage.migrations import SCHEMA_VERSION
 
 with sqlite3.connect(sys.argv[1]) as db:
-    assert SCHEMA_VERSION == 51
+    assert SCHEMA_VERSION == 52
     assert db.execute("SELECT version FROM schema_meta ORDER BY version").fetchall() == [
         (version,) for version in range(1, SCHEMA_VERSION + 1)
     ]
+    provider_ddl = db.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='coordinator_providers'"
+    ).fetchone()[0]
+    assert "IN ('claude','codex')" not in provider_ddl
+    assert "NOT IN ('auto','unknown','none','shell','terminal','roami','native')" in provider_ddl
     assert db.execute("PRAGMA table_info(tool_call_reconciliations)").fetchall()
     assert db.execute("PRAGMA table_info(context_rollover_checkpoints)").fetchall()
     assert db.execute("PRAGMA table_info(swarm_recovery_attempts)").fetchall()

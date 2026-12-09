@@ -259,7 +259,6 @@ export default {
   'capabilities.agents.openTerminal': "打开终端",
   'capabilities.agents.loginHint': "在 Agent 终端中完成登录和模型选择，各 Agent 沿用自己的账户与配置。",
   'capabilities.agents.antigravityLoginHint': "在 Antigravity CLI 终端中登录。",
-  'capabilities.agents.antigravityManagedHint': "受管任务需要在 Roami 节点配置 API 密钥。",
   'capabilities.agents.command': "启动命令",
   'capabilities.agents.commandHint': "用于新建会话，可包含模型和启动参数；保存后对新会话生效。",
   'capabilities.tab.plugins': "插件",

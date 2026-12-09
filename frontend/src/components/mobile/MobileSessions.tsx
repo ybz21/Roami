@@ -27,6 +27,7 @@ import { projectPath } from '../projects/okr/okr-workspace'
 import type { ProjectSwarm } from '../projects/okr/okr-directory'
 import { getHashParams, setHashParams } from '../../route-hash'
 import { useSessionOverview } from '../../session-overview'
+import { formatSessionLabel, useSessionLabelRevision } from '../sessions/session-label'
 import { SessionPauseButton } from '../sessions/SessionMemoryControl'
 import { MemBar } from '../sessions/session-memory'
 export type { OverviewItem } from './mobile-overview-cache'
@@ -42,7 +43,8 @@ export default function MobileSessions({ onOpen, onNewTask, onNewInWorktree, ope
   onNewInWorktree: (kind: string, path: string) => void
   searchNonce?: number
 }) {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
+  const labelRevision = useSessionLabelRevision()
   const overview = useSessionOverview()
   const [items, setItems] = useState<OverviewItem[] | null>(() => readMobileOverview())
   const [, setActivityTick] = useState(0)
@@ -57,7 +59,11 @@ export default function MobileSessions({ onOpen, onNewTask, onNewInWorktree, ope
     const record = nativeSessionRecord(session), project = projects?.find(project => project.key === session.projectId)
     return { ...record, project: project?.name, projectDir: project?.dir }
   })].filter(session => !managedSwarmSessions?.has(session.name))
-    .sort((a, b) => b.lastActivity - a.lastActivity || a.name.localeCompare(b.name)), [items, native.value, projects, managedSwarmSessions])
+    .map(session => ({
+      ...session,
+      label: formatSessionLabel(session.label, { createdBy: 'createdBy' in session ? session.createdBy : undefined, agent: session.agent || undefined, name: session.name }) || session.name,
+    }))
+    .sort((a, b) => b.lastActivity - a.lastActivity || a.name.localeCompare(b.name)), [items, native.value, projects, managedSwarmSessions, locale, labelRevision])
   const loadError = overview.failed
   const [q, setQ] = useState('')
   const [searchOpen, setSearchOpen] = useState(false)

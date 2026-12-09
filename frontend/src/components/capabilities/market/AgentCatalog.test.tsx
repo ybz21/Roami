@@ -227,3 +227,19 @@ it.each(['batch-harness', 'future-harness'])('hydrates %s from host metadata wit
   fireEvent.click(screen.getByRole('button', { name: 'capabilities.saveChanges' }))
   await waitFor(() => expect(state.save).toHaveBeenCalledWith({ agentCommands: { [kind]: 'registered-cli --task' } }))
 })
+
+it('enables Antigravity verification with standard hint without legacy API-key-only copy', async () => {
+  vi.mocked(discoverAgents).mockResolvedValue([{
+    ...snapshot,
+    kind: 'antigravity',
+    displayName: 'Antigravity CLI',
+    command: 'agy',
+    installed: true,
+    managed: true,
+  }])
+  render(<AgentCatalog initialKind="antigravity" onSelect={vi.fn()} onLaunch={vi.fn()} />)
+  const verify = await screen.findByRole<HTMLButtonElement>('button', { name: 'onboarding.verify' })
+  expect(verify.disabled).toBe(false)
+  expect(screen.getByText('onboarding.verifyHint')).toBeTruthy()
+  expect(screen.queryByText('capabilities.agents.antigravityManagedHint')).toBeNull()
+})

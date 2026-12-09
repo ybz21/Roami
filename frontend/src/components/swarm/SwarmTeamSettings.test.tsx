@@ -9,6 +9,16 @@ import { WorkspaceStateProvider } from '../../view-state'
 const test = vi.hoisted(() => ({ api: vi.fn(), refresh: vi.fn(), generation: 7, pending: null as { state: string; model: string } | null }))
 vi.mock('../../i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 vi.mock('../../api', () => ({ api: test.api }))
+vi.mock('../../agent-registry', () => ({
+  useRegisteredAgents: () => [
+    { kind: 'claude', displayName: 'Claude Code', interactive: true, managed: true },
+    { kind: 'codex', displayName: 'Codex', interactive: true, managed: true },
+    { kind: 'antigravity', displayName: 'Antigravity CLI', interactive: true, managed: true },
+    { kind: 'pi', displayName: 'Pi', interactive: true, managed: true },
+    { kind: 'opencode', displayName: 'OpenCode', interactive: true, managed: true },
+  ],
+  agentDefinition: () => undefined,
+}))
 vi.mock('../cluster/node-url', () => ({ currentNodeId: () => null, useCurrentNodeId: () => null }))
 vi.mock('../agent/workspace/useAgentData', () => ({ useAgentData: (path: string | null) => ({
   value: path?.endsWith('/execution')
@@ -247,4 +257,19 @@ it('explains why NULL-model migration waits for a running Main turn', () => {
   render(<SwarmTeamSettings data={{ ...swarm, paused: true, mainState: 'running' }} members={[member]} refresh={test.refresh} />)
   expect(screen.getByRole<HTMLSelectElement>('combobox', { name: 'no-model' }).disabled).toBe(true)
   expect(screen.getByText('swarm.settings.mainBusy')).toBeTruthy()
+})
+
+it('exposes all five CLI executors and native when adding a team member', async () => {
+  test.api.mockResolvedValueOnce({ data: {} })
+  render(<SwarmTeamSettings data={swarm} members={[]} refresh={test.refresh} />)
+  const picker = screen.getByRole<HTMLSelectElement>('combobox', { name: 'swarm.settings.executor' })
+  expect(Array.from(picker.options, option => option.value)).toEqual(['claude', 'codex', 'antigravity', 'pi', 'opencode', 'native'])
+  fireEvent.change(screen.getByLabelText('swarm.settings.memberName'), { target: { value: 'agy-role' } })
+  fireEvent.change(screen.getByLabelText('swarm.settings.memberDuty'), { target: { value: 'Review design' } })
+  fireEvent.change(picker, { target: { value: 'antigravity' } })
+  fireEvent.click(screen.getByRole('button', { name: 'swarm.settings.addMember' }))
+  await waitFor(() => expect(test.api).toHaveBeenCalledWith('POST', '/agent/swarms/team/members', {
+    commandKey: expect.any(String), expectedRevision: 1,
+    members: [{ name: 'agy-role', executor: 'antigravity', duty: 'Review design' }],
+  }))
 })

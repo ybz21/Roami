@@ -23,8 +23,15 @@ def mock_executor_catalog(monkeypatch):
         return {
             "version": 1,
             "candidates": [
-                {"kind": kind, "installed": True, "tracked": True, "interactive": True}
-                for kind in ("codex", "claude", "opencode", "pi")
+                {
+                    "kind": kind,
+                    "installed": True,
+                    "tracked": True,
+                    "interactive": True,
+                    "persistent": True,
+                    "residentTui": True,
+                }
+                for kind in ("codex", "claude", "antigravity", "opencode", "pi")
             ],
         }
 
