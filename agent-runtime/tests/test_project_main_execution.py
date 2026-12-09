@@ -15,7 +15,9 @@ from roami_agent.coordinator.main_execution import main_binding
 from roami_agent.executors.targets import TargetDirectory
 from roami_agent.protocol.errors import DomainError
 from roami_agent.storage.database import event, row
+from roami_agent.storage.external_action_reconciliation import DONE, reconcile_tool
 from roami_agent.storage.migrations import schema_file
+from roami_agent.storage.runtime_retention import RETENTION_MS, collect_runtime_history
 from roami_agent.storage.transcript_repository import message
 from roami_okr.intake import wake_project
 from roami_okr.runtime import create_app
@@ -258,6 +260,31 @@ def record_main_prompt_manifest(db, turn_id, parts):
         "SELECT id,id,1,'claude','free','v1','digest',0,?,created_ms FROM turns WHERE id=?",
         (json.dumps(parts), turn_id),
     )
+
+
+def record_main_reconciliation(db, cid, turn_id):
+    branch = row(db, "SELECT branch_id FROM turns WHERE id=?", (turn_id,))["branch_id"]
+    assistant = message(db, cid, branch, "assistant", {"text": ""}, turn_id=turn_id)
+    result = message(
+        db,
+        cid,
+        branch,
+        "tool",
+        {"text": '{"ok":true}', "tool_call_id": "call"},
+        turn_id=turn_id,
+    )
+    db.execute(
+        "INSERT INTO tool_calls(id,turn_id,assistant_message_id,result_message_id,tool_name,"
+        "arguments_json,effect,state,idempotency_key,created_ms,updated_ms) "
+        "VALUES('call',?,?,?,'write_file','{}','write','succeeded',?,1,1)",
+        (turn_id, assistant, result, turn_id + ":call"),
+    )
+    saved = reconcile_tool(db, "call", uncertain=True)
+    assert saved["outcome"] == DONE
+    # Leave the reconciliation as the only evidence that work reached execution.
+    db.execute("DELETE FROM tool_calls WHERE id='call'")
+    db.execute("DELETE FROM messages WHERE id IN (?,?)", (assistant, result))
+    return saved["decided_ms"]
 
 
 async def setup_stopped_replacement(wake_runtime, store, monkeypatch, *, latest_turn):
@@ -703,20 +730,12 @@ async def test_main_replacement_rejects_newer_turns_with_possible_execution(
                 "FROM turns t JOIN messages m ON m.turn_id=t.id WHERE t.id=? AND m.role='user'",
                 (case.previous["session_id"], turn_id),
             )
-        elif evidence == "reconciliation":
-            db.execute(
-                "INSERT INTO tool_call_reconciliations(id,tool_call_id,turn_id,lease_epoch,owner_id,"
-                "prompt_id,intent_id,task_revision,outcome,evidence_key,decided_ms) "
-                "VALUES('reconciled','call',?,1,'alice','prompt','intent',1,'confirmed_done','proof',1)",
-                (turn_id,),
-            )
-        elif evidence == "archived reconciliation":
-            db.execute(
-                "INSERT INTO runtime_history VALUES('tool_call_reconciliations','reconciled',1,?)",
-                (json.dumps({"turn_id": turn_id, "outcome": "confirmed_done"}),),
-            )
+        elif evidence in {"reconciliation", "archived reconciliation"}:
+            return record_main_reconciliation(db, case.cid, turn_id)
 
-    await store.call(record, write=True)
+    decided_ms = await store.call(record, write=True)
+    if evidence == "archived reconciliation":
+        assert await collect_runtime_history(store, stamp=decided_ms + RETENTION_MS + 1) == 1
     with pytest.raises(DomainError, match="PROJECT_MAIN_REPLACEMENT_REQUIRES_STOP"):
         await case.runtime.main_executions.configure("alice", case.cid, case.request)
     assert await store.call(lambda db: main_binding(db, "alice", case.cid)) == case.previous

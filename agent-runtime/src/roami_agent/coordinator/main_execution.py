@@ -34,6 +34,7 @@ from roami_agent.providers.native_revival import (
     revival_notice,
 )
 from roami_agent.storage.database import event, row, rows
+from roami_agent.storage.external_action_reconciliation import turn_has_reconciliation_evidence
 from roami_agent.storage.swarm_repository import receipt
 from roami_agent.storage.transcript_repository import owned
 
@@ -71,10 +72,36 @@ _BLOCKS_STOPPED_REPLACEMENT = f"""(
     OR EXISTS (SELECT 1 FROM action_intents i WHERE i.created_turn_id=newer.id)
     OR EXISTS (SELECT 1 FROM action_versions v WHERE v.created_turn_id=newer.id)
     OR EXISTS (SELECT 1 FROM action_reviews r WHERE r.turn_id=newer.id)
-    OR EXISTS (SELECT 1 FROM tool_call_reconciliations r WHERE r.turn_id=newer.id)
-    OR EXISTS (SELECT 1 FROM runtime_history h WHERE h.source='tool_call_reconciliations'
-        AND json_extract(h.record_json,'$.turn_id')=newer.id)
 )"""
+
+
+def _assert_stopped_replacement_turns(
+    db, conversation, binding, replaced_turn_id, *, has_completed_key_seal
+):
+    cid = conversation["id"]
+    if replaced_turn_id is not None:
+        replaced = row(
+            db,
+            "SELECT created_ms,rowid FROM turns WHERE id=? AND conversation_id=? AND branch_id=? "
+            "AND state IN ('completed','failed','interrupted','cancelled')",
+            (replaced_turn_id, cid, conversation["active_branch_id"]),
+        )
+        if not replaced:
+            raise DomainError("PROJECT_MAIN_REPLACEMENT_REQUIRES_STOP", 409)
+        newer_turns = "(newer.created_ms,newer.rowid)>(?,?)"
+        cutoff = (replaced["created_ms"], replaced["rowid"])
+    else:
+        newer_turns = "(newer.created_ms>=? OR newer.finished_ms>?)"
+        cutoff = (binding["created_ms"], binding["created_ms"])
+
+    blocks = _BLOCKS_STOPPED_REPLACEMENT if has_completed_key_seal else "1"
+    for turn in db.execute(
+        f"SELECT newer.id,{blocks} AS blocks_replacement FROM turns newer "
+        f"WHERE newer.conversation_id=? AND {newer_turns}",
+        (cid, *cutoff),
+    ):
+        if turn["blocks_replacement"] or turn_has_reconciliation_evidence(db, turn["id"]):
+            raise DomainError("PROJECT_MAIN_REPLACEMENT_REQUIRES_STOP", 409)
 
 
 class NeedMainPreparation(Exception):
@@ -258,28 +285,13 @@ class MainExecutions:
                 ):
                     raise DomainError("PROJECT_MAIN_REPLACEMENT_REQUIRES_STOP", 409)
                 if replace_source:
-                    newer_turn_filter = (
-                        f" AND {_BLOCKS_STOPPED_REPLACEMENT}" if has_completed_key_seal else ""
-                    )
-                    if replaced_turn_id is not None:
-                        if not row(
-                            db,
-                            "SELECT 1 FROM turns t WHERE t.id=? AND t.conversation_id=? AND t.branch_id=? "
-                            "AND t.state IN ('completed','failed','interrupted','cancelled') "
-                            "AND NOT EXISTS (SELECT 1 FROM turns newer WHERE newer.conversation_id=t.conversation_id "
-                            "AND (newer.created_ms,newer.rowid)>(t.created_ms,t.rowid)"
-                            f"{newer_turn_filter})",
-                            (replaced_turn_id, cid, conversation["active_branch_id"]),
-                        ):
-                            raise DomainError("PROJECT_MAIN_REPLACEMENT_REQUIRES_STOP", 409)
-                    elif row(
+                    _assert_stopped_replacement_turns(
                         db,
-                        "SELECT 1 FROM turns newer WHERE newer.conversation_id=? "
-                        "AND (newer.created_ms>=? OR newer.finished_ms>?)"
-                        f"{newer_turn_filter}",
-                        (cid, original["created_ms"], original["created_ms"]),
-                    ):
-                        raise DomainError("PROJECT_MAIN_REPLACEMENT_REQUIRES_STOP", 409)
+                        conversation,
+                        original,
+                        replaced_turn_id,
+                        has_completed_key_seal=has_completed_key_seal,
+                    )
                     assert_main_idle(db, conversation)
                     if row(
                         db,
