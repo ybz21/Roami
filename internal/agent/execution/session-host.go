@@ -5,12 +5,12 @@ import (
 	"path/filepath"
 
 	"github.com/ybz21/Roami/internal/agent/execution/record"
-	agentlifecycle "github.com/ybz21/Roami/internal/agent/lifecycle"
+	sessionrecovery "github.com/ybz21/Roami/internal/session/recovery"
 )
 
-func sessionHostProof() string { return agentlifecycle.HostProof() }
+func sessionHostProof() string { return sessionrecovery.HostProof() }
 
-func sessionDirectoryProof(directory string) string { return agentlifecycle.DirectoryProof(directory) }
+func sessionDirectoryProof(directory string) string { return sessionrecovery.DirectoryProof(directory) }
 
 func providerHome(executor string) string {
 	adapter, ok := residentTUIAdapter(executor)

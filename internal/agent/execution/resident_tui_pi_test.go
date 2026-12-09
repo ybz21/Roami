@@ -12,9 +12,9 @@ import (
 	"testing"
 
 	"github.com/ybz21/Roami/internal/agent/execution/journal"
-	"github.com/ybz21/Roami/internal/agent/execution/pi"
 	"github.com/ybz21/Roami/internal/agent/execution/process"
 	"github.com/ybz21/Roami/internal/agent/execution/record"
+	"github.com/ybz21/Roami/internal/agents/pi"
 	"github.com/ybz21/Roami/internal/cli/spawn"
 	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
 )

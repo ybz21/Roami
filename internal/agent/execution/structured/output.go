@@ -1,10 +1,10 @@
 package structured
 
 import (
-	"github.com/ybz21/Roami/internal/agent/execution/antigravity"
-	"github.com/ybz21/Roami/internal/agent/execution/opencode"
 	"github.com/ybz21/Roami/internal/agent/execution/output"
-	"github.com/ybz21/Roami/internal/agent/execution/pi"
+	"github.com/ybz21/Roami/internal/agents/antigravity"
+	"github.com/ybz21/Roami/internal/agents/opencode"
+	"github.com/ybz21/Roami/internal/agents/pi"
 )
 
 func Supports(kind string) bool {

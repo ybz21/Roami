@@ -5,9 +5,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/ybz21/Roami/internal/agent/execution/pi"
 	"github.com/ybz21/Roami/internal/agent/execution/record"
 	agentlifecycle "github.com/ybz21/Roami/internal/agent/lifecycle"
+	"github.com/ybz21/Roami/internal/agents/pi"
 	"github.com/ybz21/Roami/internal/cli/spawn"
 	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
 )

@@ -5,10 +5,10 @@ import (
 	"errors"
 	"time"
 
-	"github.com/ybz21/Roami/internal/agent/execution/claude"
 	"github.com/ybz21/Roami/internal/agent/execution/record"
 	agentlifecycle "github.com/ybz21/Roami/internal/agent/lifecycle"
 	agentproviders "github.com/ybz21/Roami/internal/agent/providers"
+	"github.com/ybz21/Roami/internal/agents/claude"
 	"github.com/ybz21/Roami/internal/cli/spawn"
 	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
 )

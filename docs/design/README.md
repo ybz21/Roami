@@ -9,6 +9,7 @@
 <!-- BEGIN:DESIGN-INDEX -->
 | 主题 | 设计入口 | 内容 |
 | --- | --- | --- |
+| 三层会话驱动架构与单向边界门禁 | [20261210-session-driver-architecture](20261210-session-driver-architecture/README.md) | #1366 Phase 4 三层目录显性化（driver/{term,api} 分叉、session/recovery、terminal 底座、6 类独立 CLI agents）、catalog 暴露 driverMode 与单向静态边界门禁 |
 | 工作区远端同步与本地基线恢复 | [20261209-worktree-remote](20261209-worktree-remote/README.md) | #1360 的超时预算、并发拉取、失败诊断与显式恢复 |
 | Agent UI SDK 第三方嵌入方案 | [20261208-agent-ui-sdk](20261208-agent-ui-sdk/README.md) | 多智能体切换（Claude/Codex/OpenCode/Pi/Antigravity/Roami）、React/Web Component/Iframe 三形态 SDK、EmbedToken 安全围栏与会话级 Skill/MCP/文件夹/工作目录注入（含可交互原型） |
 | 团队定时节拍 | [20261207-native-team-cadence](20261207-native-team-cadence/README.md) | Schema v51、宿主日历调度、团队脉搏配置与验收 |

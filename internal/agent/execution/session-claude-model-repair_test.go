@@ -13,12 +13,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ybz21/Roami/internal/agent/execution/claude"
-	"github.com/ybz21/Roami/internal/agent/execution/internal/fixture"
+	"github.com/ybz21/Roami/internal/agent/execution/fixture"
 	"github.com/ybz21/Roami/internal/agent/execution/journal"
 	"github.com/ybz21/Roami/internal/agent/execution/process"
 	execrecord "github.com/ybz21/Roami/internal/agent/execution/record"
 	agentruntime "github.com/ybz21/Roami/internal/agent/runtime"
+	"github.com/ybz21/Roami/internal/agents/claude"
 	"github.com/ybz21/Roami/internal/modelgateway/httpapi"
 )
 

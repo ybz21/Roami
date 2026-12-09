@@ -4,10 +4,10 @@ import (
 	"context"
 	"path/filepath"
 
-	"github.com/ybz21/Roami/internal/agent/execution/codex"
 	"github.com/ybz21/Roami/internal/agent/execution/journal"
 	"github.com/ybz21/Roami/internal/agent/execution/record"
 	agentlifecycle "github.com/ybz21/Roami/internal/agent/lifecycle"
+	"github.com/ybz21/Roami/internal/agents/codex"
 	"github.com/ybz21/Roami/internal/cli/spawn"
 	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
 )

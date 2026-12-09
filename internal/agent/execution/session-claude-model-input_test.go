@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	execfixture "github.com/ybz21/Roami/internal/agent/execution/internal/fixture"
+	execfixture "github.com/ybz21/Roami/internal/agent/execution/fixture"
 	"github.com/ybz21/Roami/internal/agent/execution/journal"
 	"github.com/ybz21/Roami/internal/agent/execution/process"
 	execrecord "github.com/ybz21/Roami/internal/agent/execution/record"

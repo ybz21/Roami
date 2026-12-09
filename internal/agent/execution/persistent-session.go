@@ -11,14 +11,15 @@ import (
 	"time"
 
 	"github.com/ybz21/Roami/internal/agent/execution/journal"
-	mcodesession "github.com/ybz21/Roami/internal/agent/execution/mcode"
 	"github.com/ybz21/Roami/internal/agent/execution/process"
 	"github.com/ybz21/Roami/internal/agent/execution/record"
 	agentlifecycle "github.com/ybz21/Roami/internal/agent/lifecycle"
 	"github.com/ybz21/Roami/internal/agent/mcode"
+	mcodesession "github.com/ybz21/Roami/internal/agents/mcode"
 	"github.com/ybz21/Roami/internal/application"
 	"github.com/ybz21/Roami/internal/cli/spawn"
 	"github.com/ybz21/Roami/internal/gitcontext"
+	sessionrecovery "github.com/ybz21/Roami/internal/session/recovery"
 	sessmeta "github.com/ybz21/Roami/internal/session/store"
 )
 
@@ -268,26 +269,21 @@ func (s Service) CloseSession(ctx context.Context, key string) (Status, error) {
 		// Explicit closure also applies to a pane whose workspace inode was replaced.
 		return Status{}, fmt.Errorf("SESSION_BINDING_CONFLICT")
 	}
-	idle := state.State == "idle" && state.UnknownReason == "" && (missing || !state.EndedIdle)
-	if missing && state.State == "unknown" && state.EndedIdle && state.UnknownReason == "SESSION_INTERRUPTED" {
-		idle = true
-	}
-	if !idle || state.LaunchKey != "" || len(state.Tools) != 0 || state.ProviderConflict != nil || state.ModelSelection != nil {
+	if !sessionrecovery.CanSealIdleSession(state.State, state.UnknownReason, state.EndedIdle, missing, state.LaunchKey, len(state.Tools), state.ProviderConflict != nil, state.ModelSelection != nil) {
 		return Status{}, fmt.Errorf("SESSION_NOT_IDLE")
 	}
 	completedKey := state.CompletedKey
 	completedDir, err := s.directory(completedKey)
 	var result Result
 	if err != nil || journal.Read(filepath.Join(completedDir, "result.json"), &result) != nil ||
-		(result.State != "succeeded" && result.State != "failed" && result.State != "cancelled") ||
-		result.InputStopped == nil || !*result.InputStopped || result.OutcomeKnown == nil || !*result.OutcomeKnown {
+		!sessionrecovery.IsSettledOutcome(result.State, result.InputStopped, result.OutcomeKnown) {
 		return Status{}, fmt.Errorf("SESSION_PREPARATION_UNCONFIRMED")
 	}
 	if missing && !providerStopped(state.Binding) || !missing && !process.Stopped(state.Binding) {
 		return Status{}, fmt.Errorf("SESSION_NOT_IDLE")
 	}
-	closedDir := filepath.Join(s.Runtime.DataDir, "agents", "closed-sessions")
-	if err = os.MkdirAll(closedDir, 0700); err != nil {
+	closureMarker := sessionrecovery.ClosureMarkerPath(s.Runtime.DataDir, state.Binding.ResourceID())
+	if err = os.MkdirAll(filepath.Dir(closureMarker), 0700); err != nil {
 		return Status{}, err
 	}
 	if !missing {
@@ -303,8 +299,8 @@ func (s Service) CloseSession(ctx context.Context, key string) (Status, error) {
 		}
 	}
 	closed := Status{Receipt: receipt, SessionClosed: true, ClosedCompletedKey: completedKey}
-	closed.State = "closed"
-	if err = journal.Write(filepath.Join(closedDir, state.Binding.ResourceID()+".json"), closed); err != nil {
+	closed.State = sessionrecovery.ClosureState
+	if err = journal.Write(closureMarker, closed); err != nil {
 		return Status{}, err
 	}
 	if err = journal.Write(closedPath, closed); err != nil {
@@ -318,8 +314,8 @@ func readSessionClosure(path string) (Status, error) {
 	if err := journal.Read(path, &closed); err != nil {
 		return Status{}, err
 	}
-	if closed.State != "closed" {
-		return Status{}, fmt.Errorf("SESSION_LIFECYCLE_UNAVAILABLE")
+	if err := sessionrecovery.ValidateClosureState(closed.State); err != nil {
+		return Status{}, err
 	}
 	closed.SessionClosed = true
 	return closed, nil

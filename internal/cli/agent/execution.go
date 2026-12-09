@@ -18,6 +18,9 @@ import (
 	"github.com/ybz21/Roami/internal/cli/instance"
 	"github.com/ybz21/Roami/internal/memguard"
 	"github.com/ybz21/Roami/internal/server/config"
+	sessiondriver "github.com/ybz21/Roami/internal/session/driver"
+	apidriver "github.com/ybz21/Roami/internal/session/driver/api"
+	termdriver "github.com/ybz21/Roami/internal/session/driver/term"
 	sessionipc "github.com/ybz21/Roami/internal/session/ipc"
 	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
 )
@@ -26,6 +29,15 @@ func agentExecutionService(executable string) (agentexecution.Service, func()) {
 	rt := runtime.New()
 	host := sessionipc.NewManager(rt.DataDir, sessionipc.ResolveTerminalBinary(executable), config.ResolvePath(), memguard.EnvMax, memguard.EnvHigh, memguard.EnvSwap)
 	return agentexecution.Service{Runtime: rt, Executable: executable, Terminal: host}, host.Close
+}
+
+func agentSessionDrivers(service agentexecution.Service) (*sessiondriver.Registry, *termdriver.Driver, *apidriver.Driver) {
+	td := termdriver.New(service)
+	ad := apidriver.New(apidriver.Options{HomeDir: service.Runtime.HomeDir, DataDir: service.Runtime.DataDir})
+	registry := sessiondriver.NewRegistry()
+	registry.MustRegister(td)
+	registry.MustRegister(ad)
+	return registry, td, ad
 }
 
 func runAgentExecution(args []string) int {
@@ -68,7 +80,8 @@ func runAgentExecution(args []string) int {
 			}
 			return 2
 		}
-		catalog := agentexecution.DiscoverExecutors()
+		registry, _, _ := agentSessionDrivers(agentexecution.Service{})
+		catalog := agentexecution.DiscoverExecutorsFromRegistry(registry)
 		if *commands != "" {
 			if err := catalog.ProbeCommands(strings.Split(*commands, ",")); err != nil {
 				fmt.Fprintln(os.Stderr, err)
@@ -141,6 +154,7 @@ func runAgentExecution(args []string) int {
 	}
 	service, closeHost := agentExecutionService(exe)
 	defer closeHost()
+	_, termDriver, _ := agentSessionDrivers(service)
 	var status agentexecution.Status
 	switch sub {
 	case "capability-input":
@@ -167,7 +181,7 @@ func runAgentExecution(args []string) int {
 		if e = json.Unmarshal(content, &spec); e != nil {
 			return fail(e)
 		}
-		receipt, e := service.SendMessage(spec)
+		receipt, e := termDriver.SendMessage(spec)
 		if e != nil {
 			return fail(e)
 		}
@@ -222,7 +236,7 @@ func runAgentExecution(args []string) int {
 		if *key == "" || *file != "" {
 			return fail(fmt.Errorf("reconcile-session requires --key only"))
 		}
-		result, err := service.ReconcileSession(context.Background(), *key)
+		result, err := termDriver.Reconcile(context.Background(), *key)
 		if err != nil {
 			return fail(err)
 		}
@@ -277,7 +291,7 @@ func runAgentExecution(args []string) int {
 		if err = json.Unmarshal(content, &spec); err != nil {
 			return fail(err)
 		}
-		status, err = service.Launch(context.Background(), spec)
+		status, err = termDriver.Launch(context.Background(), spec)
 		if err != nil {
 			return fail(err)
 		}
@@ -308,7 +322,7 @@ func runAgentExecution(args []string) int {
 		}
 		return 0
 	case "recovery-status":
-		result, err := service.ObserveRecovery(context.Background(), *key)
+		result, err := termDriver.ObserveRecovery(context.Background(), *key)
 		if err != nil {
 			return fail(err)
 		}
@@ -331,7 +345,7 @@ func runAgentExecution(args []string) int {
 		}
 		return 0
 	case "status":
-		status, err = service.Status(*key)
+		status, err = termDriver.Status(*key)
 		if err == nil && contextTail {
 			tail, problem := service.StoppedTranscriptTail(*key, status)
 			err = problem
@@ -340,9 +354,9 @@ func runAgentExecution(args []string) int {
 			}
 		}
 	case "cancel":
-		status, err = service.Cancel(*key)
+		status, err = termDriver.Cancel(*key)
 	case "close":
-		status, err = service.CloseSession(context.Background(), *key)
+		status, err = termDriver.Close(context.Background(), *key)
 	case "cleanup":
 		result, err := service.CleanupWorkspace(context.Background(), *key)
 		if err != nil {

@@ -1,3 +1,5 @@
+// Package structured runs non-interactive one-shot CLI executions that emit
+// structured event streams (antigravity, opencode, pi).
 package structured
 
 import (
@@ -11,17 +13,17 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/ybz21/Roami/internal/agent"
-	"github.com/ybz21/Roami/internal/agent/execution/antigravity"
-	"github.com/ybz21/Roami/internal/agent/execution/opencode"
 	execoutput "github.com/ybz21/Roami/internal/agent/execution/output"
-	"github.com/ybz21/Roami/internal/agent/execution/pi"
 	"github.com/ybz21/Roami/internal/agent/execution/process"
 	"github.com/ybz21/Roami/internal/agent/execution/record"
+	"github.com/ybz21/Roami/internal/agents/antigravity"
+	"github.com/ybz21/Roami/internal/agents/opencode"
+	"github.com/ybz21/Roami/internal/agents/pi"
 	"github.com/ybz21/Roami/internal/gitcontext"
 	"github.com/ybz21/Roami/internal/procctl"
 )
 
-func Args(spec record.Spec, provider string) []string {
+func oneShotArgs(spec record.Spec, provider string) []string {
 	switch spec.Executor {
 	case "antigravity":
 		return antigravity.Args(spec, provider)
@@ -32,7 +34,9 @@ func Args(spec record.Spec, provider string) []string {
 	}
 }
 
-func Run(ctx context.Context, dir string, spec record.Spec, receipt record.Receipt, provider string, stdout, stderr io.Writer) (record.Result, string) {
+// Run executes a single non-interactive structured one-shot turn and returns
+// the verified terminal result.
+func Run(ctx context.Context, dir string, spec record.Spec, receipt record.Receipt, stdout, stderr io.Writer) record.Result {
 	if spec.PromptFormat == "markdown-session" {
 		spec.Prompt = record.SessionPrompt(dir, spec)
 	}
@@ -40,14 +44,10 @@ func Run(ctx context.Context, dir string, spec record.Spec, receipt record.Recei
 	if spec.Executor == "antigravity" && !agent.AntigravityManagedConfigured() {
 		result.Summary = "EXECUTOR_AUTH_REQUIRED"
 		result.FinishedMS = time.Now().UnixMilli()
-		return result, provider
+		return result
 	}
-	if spec.Executor == "antigravity" && provider != "" && !agent.ValidAntigravityConversationID(provider) {
-		result.Summary = "INVALID_EXECUTOR_EVENT_STREAM"
-		result.FinishedMS = time.Now().UnixMilli()
-		return result, ""
-	}
-	if provider == "" && spec.Executor == "pi" {
+	provider := ""
+	if spec.Executor == "pi" {
 		provider = uuid.NewString()
 	}
 	parsed := newOutput(spec.Executor, provider)
@@ -56,11 +56,11 @@ func Run(ctx context.Context, dir string, spec record.Spec, receipt record.Recei
 	if err != nil {
 		result.Summary = "EXECUTOR_BINARY_UNAVAILABLE"
 		result.FinishedMS = time.Now().UnixMilli()
-		return result, provider
+		return result
 	}
 	runCtx, cancel := process.Context(ctx, receipt.DeadlineMS)
 	defer cancel()
-	cmd := exec.CommandContext(runCtx, bin, Args(spec, provider)...)
+	cmd := exec.CommandContext(runCtx, bin, oneShotArgs(spec, provider)...)
 	cmd.Dir = receipt.Workspace.Directory
 	cmd.Env = gitcontext.ForDirectory(os.Environ())
 	if spec.Executor == "opencode" {
@@ -144,8 +144,5 @@ func Run(ctx context.Context, dir string, spec record.Spec, receipt record.Recei
 			result.Summary = "Execution cancelled"
 		}
 	}
-	if parsed.Invalid {
-		return result, ""
-	}
-	return result, parsed.Provider
+	return result
 }

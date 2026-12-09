@@ -111,8 +111,21 @@ func TestExecutorCatalogAdvertisesAllSixResidentTUIExecutors(t *testing.T) {
 		if candidate.Authentication != "unknown" || candidate.Usage != "unknown" {
 			t.Fatalf("executor %q inferred auth/usage: %+v", kind, candidate)
 		}
+		if candidate.DriverMode != "term" {
+			t.Fatalf("executor %q driverMode=%q want %q", kind, candidate.DriverMode, "term")
+		}
 		if candidate.GatewayRouted != (kind != "antigravity" && kind != "mcode") {
 			t.Fatalf("executor %q has unexpected gateway routing: %+v", kind, candidate)
 		}
+	}
+	native, ok := byKind["native"]
+	if !ok {
+		t.Fatalf("missing built-in native API executor in catalog: %+v", catalog.Candidates)
+	}
+	if native.DriverMode != "api" || native.ResidentTUI || native.Interactive || !native.Persistent || !native.GatewayRouted || !native.Installed || !native.Tracked {
+		t.Fatalf("unexpected built-in native API candidate: %+v", native)
+	}
+	if len(catalog.Drivers) != 2 || catalog.Drivers[0].Mode != "api" || catalog.Drivers[1].Mode != "term" {
+		t.Fatalf("unexpected catalog drivers: %+v", catalog.Drivers)
 	}
 }

@@ -11,10 +11,10 @@ import (
 	"time"
 
 	"github.com/ybz21/Roami/internal/agent"
-	antigravityexec "github.com/ybz21/Roami/internal/agent/execution/antigravity"
 	"github.com/ybz21/Roami/internal/agent/execution/record"
 	agentlifecycle "github.com/ybz21/Roami/internal/agent/lifecycle"
 	agentstartup "github.com/ybz21/Roami/internal/agent/startup"
+	antigravityexec "github.com/ybz21/Roami/internal/agents/antigravity"
 	"github.com/ybz21/Roami/internal/cli/spawn"
 	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
 )

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ybz21/Roami/internal/agent/execution/internal/fixture"
+	"github.com/ybz21/Roami/internal/agent/execution/fixture"
 	execrecord "github.com/ybz21/Roami/internal/agent/execution/record"
 )
 

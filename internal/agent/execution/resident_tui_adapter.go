@@ -206,6 +206,11 @@ func supportsResidentTUI(executor string) bool {
 	return ok
 }
 
+// SupportsResidentTUI reports whether executor has a registered resident TUI adapter.
+func SupportsResidentTUI(executor string) bool {
+	return supportsResidentTUI(executor)
+}
+
 // ResidentTUIAdapterKinds returns sorted executor kinds that support resident TUI execution.
 func ResidentTUIAdapterKinds() []string {
 	type entry struct {

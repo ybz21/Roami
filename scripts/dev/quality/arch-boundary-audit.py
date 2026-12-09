@@ -35,6 +35,9 @@ FRAMEWORK_ROOTS = (
     AGENT_SOURCE,
     Path("internal/cli/swarm"),
     Path("internal/agent/execution"),
+    Path("internal/agents"),
+    Path("internal/session/driver"),
+    Path("internal/session/recovery"),
 )
 FRAMEWORK_PROXY = Path("internal/server/agent-runtime.go")
 PROMOTION_TERMS = re.compile(r"roami_publication|bilibili|x_channel", re.IGNORECASE)
@@ -169,6 +172,76 @@ def repository_entries():
     )
 
 
+def matches_go_package(target, prefix):
+    return target == prefix or target.startswith(prefix + "/")
+
+
+def go_session_layer_violations(file, line, local_target, target):
+    source_pkg = Path(file).parent.as_posix()
+    location = f"{file}:{line}"
+
+    # 1. Layer 1 driver contract must stay independent of concrete drivers and Layer 3 agents.
+    if source_pkg == "internal/session/driver" and any(
+        matches_go_package(local_target, forbidden)
+        for forbidden in (
+            "internal/session/driver/term",
+            "internal/session/driver/api",
+            "internal/agents",
+        )
+    ):
+        yield f"{location}: internal/session/driver contract cannot import {target}"
+
+    # 2. Layer 1 built-in API driver must have zero PTY/terminal/term-driver/CLI-agent coupling.
+    if matches_go_package(source_pkg, "internal/session/driver/api") and any(
+        matches_go_package(local_target, forbidden)
+        for forbidden in (
+            "internal/terminal",
+            "internal/session/host",
+            "internal/session/ipc",
+            "internal/session/driver/term",
+            "internal/agents",
+        )
+    ):
+        yield f"{location}: internal/session/driver/api cannot import {target}"
+
+    # 3. Layer 3 concrete agent packages are strictly isolated from peer agents and upper/API layers.
+    if source_pkg.startswith("internal/agents/"):
+        agent_kind = source_pkg.split("/")[2]
+        cross_agent = local_target == "internal/agents" or (
+            local_target.startswith("internal/agents/")
+            and local_target.split("/")[2] != agent_kind
+        )
+        if cross_agent or any(
+            matches_go_package(local_target, forbidden)
+            for forbidden in (
+                "internal/server",
+                "internal/api",
+                "internal/session/driver/api",
+            )
+        ):
+            yield f"{location}: internal/agents/{agent_kind} cannot import {target}"
+
+    # 4. Layer 2 terminal substrate cannot depend upward on Layer 3 agents or Layer 1 drivers.
+    if matches_go_package(source_pkg, "internal/terminal") and any(
+        matches_go_package(local_target, forbidden)
+        for forbidden in (
+            "internal/agents",
+            "internal/session/driver",
+        )
+    ):
+        yield f"{location}: internal/terminal cannot import {target}"
+
+    # 5. Layer 1 recovery primitives cannot depend upward on server or HTTP API packages.
+    if matches_go_package(source_pkg, "internal/session/recovery") and any(
+        matches_go_package(local_target, forbidden)
+        for forbidden in (
+            "internal/server",
+            "internal/api",
+        )
+    ):
+        yield f"{location}: internal/session/recovery cannot import {target}"
+
+
 def go_violations(files):
     for file in files:
         if file.suffix == ".go" and file.parts[0] == "backend":
@@ -203,6 +276,7 @@ def go_violations(files):
             yield f"{location}: {layer}/ cannot import {target}"
         if target_layer == "backend":
             yield f"{location}: {layer}/ cannot import {target}"
+        yield from go_session_layer_violations(file, line, local_target, target)
 
 
 def python_imports(file):
