@@ -19,7 +19,7 @@ const response = (path: string) => {
 const controller = { saved: settings, draft: gatewayDraft(settings), usageVersion: 0, saving: false, error: '', notice: null, retry: vi.fn(), discard: vi.fn(), save: vi.fn(), setDraft: vi.fn(), openReconcile: vi.fn() } as unknown as GatewaySettingsController
 function Harness() {
  const [mode, setMode] = useState<'overview' | 'audit'>('overview')
- return <><button type="button" onClick={() => setMode('overview')}>Overview test</button><button type="button" onClick={() => setMode('audit')}>Audit test</button><ModelUsageWorkspace mode={mode} controller={controller} sources={[{ id: 'a', name: 'Source A', baseUrl: '', protocol: 'openai-responses', authMode: 'api_key' }, { id: 'b', name: 'Source B', baseUrl: '', protocol: 'openai-responses', authMode: 'api_key' }]} onAudit={() => setMode('audit')} /></>
+ return <><button type="button" onClick={() => setMode('overview')}>Overview test</button><button type="button" onClick={() => setMode('audit')}>Audit test</button><ModelUsageWorkspace mode={mode} controller={controller} sources={[{ id: 'a', name: 'Source A', sourceKey: 'gateway-a', baseUrl: '', protocol: 'openai-responses', authMode: 'api_key' }, { id: 'b', name: 'Source B', sourceKey: 'gateway-b', baseUrl: '', protocol: 'openai-responses', authMode: 'api_key' }]} onAudit={() => setMode('audit')} /></>
 }
 beforeEach(() => {
  vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
@@ -27,6 +27,28 @@ beforeEach(() => {
  vi.mocked(api).mockImplementation(async (_method, path) => ({ data: response(path) }))
 })
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.clearAllMocks() })
+
+it('shows source-qualified gateway names and keeps both filters when opening audit', async () => {
+ const { container } = render(<Harness />)
+ const chart = await screen.findByTestId('chart-data')
+ const hourly = JSON.parse(chart.textContent!)
+ expect(hourly.series.map((series: { label: string }) => series.label)).toEqual(['gateway-a/fixture', 'gateway-b/fixture'])
+ expect(hourly.points[10].values).toEqual([30, 10])
+ expect(container.querySelector('.model-usage-distribution')?.textContent).toContain('gateway-b/fixture · 25%')
+
+ fireEvent.click(screen.getByRole('radio', { name: 'agent.usage.range.7' }))
+ const entry = await screen.findByRole('button', { name: 'gateway-b/fixture 10' })
+ fireEvent.click(entry)
+ expect(entry.getAttribute('aria-pressed')).toBe('true')
+ fireEvent.click(screen.getByRole('button', { name: 'modelUsage.openAudit' }))
+ await screen.findByRole('button', { name: 'modelUsage.inspectCall call-1' })
+ const audit = vi.mocked(api).mock.calls.find(call => call[1].includes('view=audit'))![1]
+ const params = new URL(audit, location.origin).searchParams
+ expect(params.get('days')).toBe('7')
+ expect(params.get('model')).toBe('fixture')
+ expect(params.get('sourceId')).toBe('b')
+})
+
 it('shows model requests without overview tables and sends the focused hour to audit',async()=>{
  const {container}=render(<Harness/>)
  await screen.findByTestId('chart-data')
