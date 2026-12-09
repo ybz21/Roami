@@ -22,6 +22,7 @@
 .tt-mobile-session-open .project-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tt-mobile-session-open .island-status { color: var(--warn); flex-shrink: 0; }
 .tt-tab-session.pinned .tt-tab-session-open > i { display: none; }
+.tt-tabs-wrap.tt-session-content-tabs { height: var(--ctl-h); flex-basis: var(--ctl-h); }
 .tt-session-content-tabs .tt-tabs { touch-action: pan-x; }
 .tt-session-content-tabs .tt-content-session { min-width: max-content; order: -1; }
 .tt-content-session .tt-tab-page-open > span,
