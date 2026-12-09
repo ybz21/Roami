@@ -139,4 +139,65 @@ describe('NativeSplitWorkspace', () => {
     expect(getByTestId('mock-term-p-1')).toBeTruthy()
     expect(queryAllByRole('tab')).toHaveLength(0)
   })
+
+  it('defers mounting fallback Terminal while initial native layout is loading', () => {
+    const { queryByTestId, container, rerender } = render(
+      <I18nProvider>
+        <NativeSplitWorkspace name="dev" fontSize={13} active layoutState={null} layoutLoading />
+      </I18nProvider>,
+    )
+
+    expect(queryByTestId('mock-term-single')).toBeNull()
+    expect(container.querySelector('[data-layout-loading="true"]')).toBeTruthy()
+
+    rerender(
+      <I18nProvider>
+        <NativeSplitWorkspace
+          name="dev"
+          fontSize={13}
+          active
+          layoutLoading={false}
+          layoutState={{
+            backend: 'native',
+            activeWindowId: 'w-1',
+            activePaneId: 'p-1',
+            panesInWindow: 1,
+            windows: [
+              { id: 'w-1', index: 1, name: 'main', active: true, panes: 1, activePaneId: 'p-1', version: 1, layout: { id: 'n-1', kind: 'pane', paneId: 'p-1' } },
+            ],
+          }}
+        />
+      </I18nProvider>,
+    )
+
+    expect(queryByTestId('mock-term-single')).toBeNull()
+    expect(queryByTestId('mock-term-p-1')).toBeTruthy()
+  })
+
+  it('keeps inactive native windows mounted with visibility hidden so window switches do not reload', () => {
+    const { getByTestId, container } = render(
+      <I18nProvider>
+        <NativeSplitWorkspace
+          name="dev"
+          fontSize={13}
+          active
+          layoutState={{
+            backend: 'native',
+            activeWindowId: 'w-1',
+            activePaneId: 'p-1',
+            panesInWindow: 1,
+            windows: [
+              { id: 'w-1', index: 1, name: 'main', active: true, panes: 1, activePaneId: 'p-1', version: 1, layout: { id: 'n-1', kind: 'pane', paneId: 'p-1' } },
+              { id: 'w-2', index: 2, name: 'logs', active: false, panes: 1, activePaneId: 'p-2', version: 1, layout: { id: 'n-2', kind: 'pane', paneId: 'p-2' } },
+            ],
+          }}
+        />
+      </I18nProvider>,
+    )
+
+    expect(getByTestId('mock-term-p-1').getAttribute('data-focused')).toBe('true')
+    expect(getByTestId('mock-term-p-2').getAttribute('data-focused')).toBe('false')
+    expect((container.querySelector('[data-window-id="w-1"]') as HTMLElement).style.visibility).toBe('visible')
+    expect((container.querySelector('[data-window-id="w-2"]') as HTMLElement).style.visibility).toBe('hidden')
+  })
 })

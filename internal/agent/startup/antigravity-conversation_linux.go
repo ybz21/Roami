@@ -53,15 +53,14 @@ func openAntigravityConversationLog(ctx context.Context, path, binary string, ar
 	if statErr != nil || err != nil || string(magic[:]) != "\x7fELF" {
 		return nil
 	}
-	check, cancel := context.WithTimeout(ctx, time.Second)
+	check, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	version, err := exec.CommandContext(check, binary, "--version").Output()
-	if err != nil {
+	if err != nil || !antigravityVersionSupportsLogFile(string(version)) {
 		return nil
 	}
-	switch strings.TrimSpace(string(version)) {
-	case "1.5.18", "1.5.20":
-	default:
+	helpOut, helpErr := exec.CommandContext(check, binary, "--help").CombinedOutput()
+	if helpErr != nil || !bytes.Contains(helpOut, []byte("--log-file")) {
 		return nil
 	}
 	current, err := os.Stat(binary)

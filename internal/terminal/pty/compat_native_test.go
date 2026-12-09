@@ -230,3 +230,70 @@ func TestTerminalAttachReplaysExitedSession(t *testing.T) {
 	}
 	t.Log("Exited session and pane replay scrollback read-only; missing pane closes without replay")
 }
+
+func TestNativeSinglePanePassiveAttachDoesNotResizeUntilFocus(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix shell integration test")
+	}
+	gin.SetMode(gin.TestMode)
+	host := sessionhost.NewHost(sessionhost.Config{HostID: "test-host-passive", LogsDir: t.TempDir()})
+	t.Cleanup(func() { host.Shutdown(context.Background()) })
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	ref, err := host.Create(ctx, sessionbackend.CreateSpec{
+		SessionID: "passive-ws",
+		Exe:       "/bin/sh",
+		Cols:      80,
+		Rows:      24,
+	})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	r := gin.New()
+	r.GET("/api/term/:name", HandlerWithNative(host))
+	srv := httptest.NewServer(r)
+	defer srv.Close()
+
+	// Background tab attaches passively with different dimensions; PTY stays 80x24.
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/api/term/" + ref.SessionID + "?pane=" + ref.PaneID + "&cols=120&rows=40&passive=1"
+	conn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	if err != nil {
+		t.Fatalf("dial passive ws: %v", err)
+	}
+	defer conn.Close()
+
+	// Read initial snapshot frame to confirm stream is attached.
+	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	if mt, _, err := conn.ReadMessage(); err != nil || mt != websocket.BinaryMessage {
+		t.Fatalf("expected snapshot binary frame, got mt=%d err=%v", mt, err)
+	}
+
+	capBefore, err := host.Capture(ctx, sessionbackend.Target{SessionID: ref.SessionID, PaneID: ref.PaneID}, sessionbackend.CaptureOpts{})
+	if err != nil {
+		t.Fatalf("Capture before focus: %v", err)
+	}
+	if capBefore.Mode.Cols != 80 || capBefore.Mode.Rows != 24 {
+		t.Fatalf("passive attach unexpectedly resized pane to %dx%d, want 80x24", capBefore.Mode.Cols, capBefore.Mode.Rows)
+	}
+
+	// Focusing the tab reclaims control and applies its viewport size.
+	if err := conn.WriteMessage(websocket.TextMessage, []byte(`{"type":"focus","cols":120,"rows":40}`)); err != nil {
+		t.Fatalf("write focus: %v", err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		capAfter, err := host.Capture(ctx, sessionbackend.Target{SessionID: ref.SessionID, PaneID: ref.PaneID}, sessionbackend.CaptureOpts{})
+		if err != nil {
+			t.Fatalf("Capture after focus: %v", err)
+		}
+		if capAfter.Mode.Cols == 120 && capAfter.Mode.Rows == 40 {
+			return
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	capAfter, _ := host.Capture(ctx, sessionbackend.Target{SessionID: ref.SessionID, PaneID: ref.PaneID}, sessionbackend.CaptureOpts{})
+	t.Fatalf("pane did not resize on focus: got %dx%d, want 120x40", capAfter.Mode.Cols, capAfter.Mode.Rows)
+}

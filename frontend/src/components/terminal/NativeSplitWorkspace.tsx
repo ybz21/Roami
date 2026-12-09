@@ -23,6 +23,7 @@ export interface NativeSplitWorkspaceProps {
   viewportActive?: boolean
   showLatest?: boolean
   layoutState?: SessionWindowsState | null
+  layoutLoading?: boolean
   onLayoutRefresh?: () => void
   onFocusPane?: (windowId: string, paneId: string) => void
   onResizeSplit?: (windowId: string, nodeId: string, ratio: number, expectedVersion: number) => void
@@ -48,6 +49,7 @@ const NativeSplitWorkspace = forwardRef<NativeSplitWorkspaceHandle, NativeSplitW
       viewportActive,
       showLatest,
       layoutState,
+      layoutLoading = false,
       onLayoutRefresh,
       onFocusPane,
       onResizeSplit,
@@ -67,27 +69,35 @@ const NativeSplitWorkspace = forwardRef<NativeSplitWorkspaceHandle, NativeSplitW
     const singleRef = useRef<TermHandle | null>(null)
     const layoutDebounceRef = useRef<ReturnType<typeof setTimeout>>()
 
-    const nativeWindow = useMemo<WindowLayout | null>(() => {
-      if (layoutState?.backend !== 'native' || !layoutState.windows?.length) return null
-      const activeWin =
-        layoutState.windows.find((w) => w.id === layoutState.activeWindowId) ||
-        layoutState.windows.find((w) => w.active) ||
-        layoutState.windows[0]
-      if (!activeWin?.layout) return null
-      const paneIds = collectPaneIds(activeWin.layout)
-      const activePaneId =
-        (activeWin.activePaneId && paneIds.includes(activeWin.activePaneId) && activeWin.activePaneId) ||
-        (layoutState.activePaneId && paneIds.includes(layoutState.activePaneId) && layoutState.activePaneId) ||
-        paneIds[0] ||
-        ''
-      return {
-        id: activeWin.id,
-        name: activeWin.name,
-        activePaneId,
-        version: activeWin.version ?? 1,
-        layout: activeWin.layout,
-      }
+    const nativeWindows = useMemo<WindowLayout[]>(() => {
+      if (layoutState?.backend !== 'native' || !layoutState.windows?.length) return []
+      return layoutState.windows
+        .filter((w) => !!w?.layout)
+        .map((w) => {
+          const paneIds = collectPaneIds(w.layout!)
+          const activePaneId =
+            (w.activePaneId && paneIds.includes(w.activePaneId) && w.activePaneId) ||
+            (w.id === layoutState.activeWindowId && layoutState.activePaneId && paneIds.includes(layoutState.activePaneId) && layoutState.activePaneId) ||
+            paneIds[0] ||
+            ''
+          return {
+            id: w.id,
+            name: w.name,
+            activePaneId,
+            version: w.version ?? 1,
+            layout: w.layout!,
+          }
+        })
     }, [layoutState])
+
+    const nativeWindow = useMemo<WindowLayout | null>(() => {
+      if (!nativeWindows.length) return null
+      return (
+        nativeWindows.find((w) => w.id === layoutState?.activeWindowId) ||
+        nativeWindows.find((w) => layoutState?.windows?.some((raw) => raw.id === w.id && raw.active)) ||
+        nativeWindows[0]
+      )
+    }, [nativeWindows, layoutState])
 
     const [focusedPaneId, setFocusedPaneId] = useState('')
     const [recentPanes, setRecentPanes] = useState<string[]>([])
@@ -185,6 +195,11 @@ const NativeSplitWorkspace = forwardRef<NativeSplitWorkspaceHandle, NativeSplitW
     }))
 
     if (!nativeWindow) {
+      // Wait for initial /windows layout lookup so native sessions mount directly into SplitTree
+      // instead of spinning up a fallback single-pane WebSocket just to unmount it milliseconds later.
+      if (layoutLoading) {
+        return <div className="tt-native-pane-slot" data-layout-loading="true" style={{ background: 'var(--xterm-bg)' }} />
+      }
       return (
         <div className="tt-native-pane-slot">
           <Term
@@ -192,6 +207,8 @@ const NativeSplitWorkspace = forwardRef<NativeSplitWorkspaceHandle, NativeSplitW
             name={name}
             fontSize={fontSize}
             active={active}
+            viewportActive={viewportActive}
+            showLatest={showLatest}
             onStatus={onStatus}
             onLayoutChange={scheduleLayoutRefresh}
             onRevived={onRevived}
@@ -205,11 +222,6 @@ const NativeSplitWorkspace = forwardRef<NativeSplitWorkspaceHandle, NativeSplitW
     }
 
     const windows = layoutState?.windows ?? []
-    const paneCount = collectPaneIds(nativeWindow.layout).length
-    const effectiveWindow: WindowLayout = {
-      ...nativeWindow,
-      activePaneId: currentPaneId || nativeWindow.activePaneId,
-    }
 
     return (
       <div className="tt-native-split-workspace">
@@ -242,54 +254,75 @@ const NativeSplitWorkspace = forwardRef<NativeSplitWorkspaceHandle, NativeSplitW
           </div>
         )}
         <div className="tt-native-split-body">
-          <SplitTree
-            window={effectiveWindow}
-            onFocusPane={handleFocusPane}
-            onResizeSplit={(nodeId, ratio, expectedVersion) =>
-              onResizeSplit?.(nativeWindow.id, nodeId, ratio, expectedVersion)
-            }
-            renderPane={(paneId, isFocused) => {
-              const preferWebgl = paneCount <= MAX_WEBGL_PANES || isFocused || recentPanes.includes(paneId)
-              return (
-                <div className="tt-native-pane-slot">
-                  <Term
-                    key={paneId}
-                    ref={(h) => {
-                      if (h) paneRefs.current[paneId] = h
-                      else delete paneRefs.current[paneId]
-                    }}
-                    name={name}
-                    paneId={paneId}
-                    fontSize={fontSize}
-                    active={active}
-                    viewportActive={viewportActive}
-                    showLatest={showLatest}
-                    focused={active && isFocused}
-                    preferWebgl={preferWebgl}
-                    onStatus={isFocused ? onStatus : undefined}
-                    onLayoutChange={scheduleLayoutRefresh}
-                    onRevived={onRevived}
-                    onContextMenu={(e) => {
-                      handleFocusPane(paneId)
-                      onContextMenu?.({ ...e, paneId })
-                    }}
-                    onSelectionMenu={(e) => {
-                      handleFocusPane(paneId)
-                      onSelectionMenu?.({ ...e, paneId })
-                    }}
-                    onPaste={() => {
-                      handleFocusPane(paneId)
-                      onPaste?.(paneId)
-                    }}
-                    onImagePaste={(files) => {
-                      handleFocusPane(paneId)
-                      onImagePaste?.(files, paneId)
-                    }}
-                  />
-                </div>
-              )
-            }}
-          />
+          {nativeWindows.map((win) => {
+            const isCurrent = win.id === nativeWindow.id
+            const winPaneCount = collectPaneIds(win.layout).length
+            const effectiveWin: WindowLayout = isCurrent
+              ? { ...win, activePaneId: currentPaneId || win.activePaneId }
+              : win
+            return (
+              <div
+                key={win.id}
+                data-window-id={win.id}
+                style={{
+                  position: 'absolute',
+                  inset: 0,
+                  visibility: isCurrent ? 'visible' : 'hidden',
+                  pointerEvents: isCurrent ? 'auto' : 'none',
+                  zIndex: isCurrent ? 1 : 0,
+                }}
+              >
+                <SplitTree
+                  window={effectiveWin}
+                  onFocusPane={handleFocusPane}
+                  onResizeSplit={(nodeId, ratio, expectedVersion) =>
+                    onResizeSplit?.(win.id, nodeId, ratio, expectedVersion)
+                  }
+                  renderPane={(paneId, isFocused) => {
+                    const preferWebgl = winPaneCount <= MAX_WEBGL_PANES || isFocused || recentPanes.includes(paneId)
+                    return (
+                      <div className="tt-native-pane-slot">
+                        <Term
+                          key={paneId}
+                          ref={(h) => {
+                            if (h) paneRefs.current[paneId] = h
+                            else delete paneRefs.current[paneId]
+                          }}
+                          name={name}
+                          paneId={paneId}
+                          fontSize={fontSize}
+                          active={active && isCurrent}
+                          viewportActive={(viewportActive ?? active) && isCurrent}
+                          showLatest={!!showLatest && isCurrent}
+                          focused={active && isCurrent && isFocused}
+                          preferWebgl={preferWebgl}
+                          onStatus={isCurrent && isFocused ? onStatus : undefined}
+                          onLayoutChange={scheduleLayoutRefresh}
+                          onRevived={onRevived}
+                          onContextMenu={(e) => {
+                            handleFocusPane(paneId)
+                            onContextMenu?.({ ...e, paneId })
+                          }}
+                          onSelectionMenu={(e) => {
+                            handleFocusPane(paneId)
+                            onSelectionMenu?.({ ...e, paneId })
+                          }}
+                          onPaste={() => {
+                            handleFocusPane(paneId)
+                            onPaste?.(paneId)
+                          }}
+                          onImagePaste={(files) => {
+                            handleFocusPane(paneId)
+                            onImagePaste?.(files, paneId)
+                          }}
+                        />
+                      </div>
+                    )
+                  }}
+                />
+              </div>
+            )
+          })}
         </div>
       </div>
     )

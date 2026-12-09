@@ -122,3 +122,65 @@ func TestSessionActivityProjectionPreservesTreeFields(t *testing.T) {
 		t.Fatalf("wrong projected tree: %s", live.projectSessionActivity([]byte(body)))
 	}
 }
+
+func TestNativeSessionActivityIgnoresRedrawsAndProjectsRoster(t *testing.T) {
+	row := RosterItem{
+		Name:           "2026-1209-1032-dk6c",
+		HostInstanceID: "host-1",
+		Created:        "100",
+		LastActivity:   json.RawMessage(`"999"`),
+	}
+	if got := row.identity(); got == "" {
+		t.Fatal("native RosterItem produced empty identity")
+	}
+	if got := row.activityBaseline(); got != 100 {
+		t.Fatalf("native activityBaseline = %d, want created 100 (not raw last_activity 999)", got)
+	}
+
+	pane := conversations.Pane{ID: "p-1", Activity: 999, Width: 120, Height: 40, Agent: conversations.AgentProcess{Kind: "antigravity"}}
+	screen := "Result ready\n⠋ Running command...\n▸ alt+m to send immediately"
+	capture := func(string) (string, bool) { return screen, true }
+
+	activity := (sessionActivity{}).observe(row, []conversations.Pane{pane}, 1000, capture)
+	if activity.at != 100 {
+		t.Fatalf("initial native activity = %d, want 100", activity.at)
+	}
+
+	// Identical content with spinner/hint tick must not bump activity to "just now".
+	pane.Activity = 1005
+	screen = "Result ready\n⠙ Running command...\n▸ alt+m to send immediately"
+	activity = activity.observe(row, []conversations.Pane{pane}, 1006, capture)
+	if activity.at != 100 {
+		t.Fatalf("agy chrome redraw advanced activity to %d, want 100", activity.at)
+	}
+
+	// Real screen content change advances activity.
+	pane.Activity = 1020
+	screen = "Result ready\nAll checks passed\n▸ alt+m to send immediately"
+	activity = activity.observe(row, []conversations.Pane{pane}, 1021, capture)
+	if activity.at != 1020 {
+		t.Fatalf("real output did not advance activity: got %d, want 1020", activity.at)
+	}
+
+	// Bound Antigravity transcript timestamp overrides screen polling.
+	pane.ConfirmedAt = 1050
+	pane.Activity = 1090
+	activity = activity.observe(row, []conversations.Pane{pane}, 1095, func(string) (string, bool) {
+		t.Fatal("bound antigravity pane should use transcript timestamp without screen capture")
+		return "", false
+	})
+	if activity.at != 1050 {
+		t.Fatalf("bound antigravity activity = %d, want 1050", activity.at)
+	}
+
+	var live LiveState
+	live.set(row.Name, liveSnap{Activity: activity})
+	const body = `[{"name":"2026-1209-1032-dk6c","hostInstanceId":"host-1","created":"100","last_activity":"1090"}]`
+	var projected []map[string]json.RawMessage
+	if err := json.Unmarshal(live.projectSessionActivity([]byte(body)), &projected); err != nil {
+		t.Fatal(err)
+	}
+	if len(projected) != 1 || string(projected[0]["last_activity"]) != `"1050"` {
+		t.Fatalf("projected native roster = %s, want last_activity \"1050\"", live.projectSessionActivity([]byte(body)))
+	}
+}

@@ -44,3 +44,26 @@ func TestAntigravityReadyWithModelOnShortcutLine(t *testing.T) {
 		}
 	}
 }
+
+func TestAntigravityVersionSupportsLogFile(t *testing.T) {
+	for _, tc := range []struct {
+		raw  string
+		want bool
+	}{
+		{"1.5.15", false},
+		{"1.5.17", false},
+		{"1.5.18", true},
+		{"1.5.20", true},
+		{"1.5.27\n", true},
+		{"v1.5.27-rc1", true},
+		{"1.6.0", true},
+		{"2.0.0", true},
+		{"0.9.99", false},
+		{"", false},
+		{"dev", false},
+	} {
+		if got := antigravityVersionSupportsLogFile(tc.raw); got != tc.want {
+			t.Fatalf("antigravityVersionSupportsLogFile(%q) = %v, want %v", tc.raw, got, tc.want)
+		}
+	}
+}

@@ -19,7 +19,8 @@ import { RESUME_RESYNC_MS, resumeHealFor, shouldJiggleAfterAttach } from './term
 import type { ResumeHeal, TerminalDimensions } from './terminal-resize'
 import { parseTerminalPong, parseTerminalRevived } from './terminal-lifecycle'
 import { synchronizeTerminalAtlas } from './terminal-atlas'
-import { createTerminalRenderer, disposeTerminalWebgl } from './terminal-renderer'
+import { createTerminalRenderer, disposeTerminalWebgl, sharedTerminalRendererPool } from './terminal-renderer'
+import { createTerminalOutputBatcher, type TerminalOutputBatcher } from './terminal-output-batcher'
 import { bindTerminalInput, clearTerminalInputContext } from './terminal-ime'
 import { isTerminalPasteShortcut, forwardAuthorizationPaste } from './terminal-paste'
 import { useI18n } from '../../i18n'
@@ -250,10 +251,14 @@ const Term = forwardRef<TermHandle, {
   const isFocused = focused ?? active
   const activeRef = useRef(active)
   activeRef.current = active
+  const viewportActiveRef = useRef(viewportActive ?? active)
+  viewportActiveRef.current = viewportActive ?? active
   const showLatestRef = useRef(showLatest)
   showLatestRef.current = showLatest
   const followLatest = useRef(false)
   const latestScrollFrame = useRef<number>()
+  const outputBatcherRef = useRef<TerminalOutputBatcher>()
+  const connectIfNeededRef = useRef<() => void>()
   const focusedRef = useRef(isFocused)
   focusedRef.current = isFocused
   const preferWebglRef = useRef(preferWebgl)
@@ -318,13 +323,18 @@ const Term = forwardRef<TermHandle, {
   const lastSent = useRef({ cols: 0, rows: 0 })
   const resizeTimer = useRef<any>()
 
-  // 唯一的“测量 → 本地 fit → 必要时通知 tmux”入口。所有普通布局来源都只能直接或防抖后走这里。
+  // 唯一的“测量 → 本地 fit → 必要时通知后端”入口。所有普通布局来源都只能直接或防抖后走这里。
   const applyResize = (): TerminalDimensions | null => {
     const t = termRef.current, ws = wsRef.current, fit = fitRef.current, el = elRef.current
     if (!t || !fit || !el) return null
     // 尚未布局（例如整个停靠栏收起）时 fit 拿不到真实宽度，会让终端停在默认 80 列，
-    // tmux 便渲染成左侧窄条。此时跳过，等容器恢复布局后再由 ResizeObserver / active effect 适配。
+    // 后端便渲染成左侧窄条。此时跳过，等容器恢复布局后再由 ResizeObserver / active effect 适配。
     if (el.offsetParent === null || el.clientWidth === 0 || el.clientHeight === 0) return null
+    // 隐藏标签已就绪时不再随外层瞬时变化（文件标签/通知条）重排或上报 resize，切回前台时再同步。
+    const canResizeBackend = viewportActiveRef.current
+    if (!canResizeBackend && hasServerFrame.current && ws?.readyState === WebSocket.OPEN) {
+      return t.cols > 0 && t.rows > 0 ? { cols: t.cols, rows: t.rows } : null
+    }
     try {
       const dims = fit.proposeDimensions()
       if (!dims || !isFinite(dims.cols) || !isFinite(dims.rows) || dims.cols < 2 || dims.rows < 2) return null
@@ -333,7 +343,7 @@ const Term = forwardRef<TermHandle, {
       fit.fit()
       const current = { cols: t.cols, rows: t.rows }
       let sentResize = false
-      if (ws?.readyState === 1 && (current.cols !== lastSent.current.cols || current.rows !== lastSent.current.rows)) {
+      if (canResizeBackend && ws?.readyState === 1 && (current.cols !== lastSent.current.cols || current.rows !== lastSent.current.rows)) {
         lastSent.current = current
         ws.send(JSON.stringify({ type: 'resize', ...current }))
         sentResize = true
@@ -368,12 +378,17 @@ const Term = forwardRef<TermHandle, {
     if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'scroll', dir, lines }))
   }
 
+  const pinLatestNow = (term: Terminal) => {
+    if (!showLatestRef.current || !followLatest.current) return
+    const buffer = term.buffer.active
+    if (buffer.type === 'normal' && buffer.viewportY !== buffer.baseY) term.scrollToBottom()
+  }
+
   const keepLatestVisible = (term: Terminal) => {
     if (!showLatestRef.current || !followLatest.current || latestScrollFrame.current !== undefined) return
     latestScrollFrame.current = requestAnimationFrame(() => {
       latestScrollFrame.current = undefined
-      const buffer = term.buffer.active
-      if (showLatestRef.current && followLatest.current && termRef.current === term && buffer.type === 'normal' && buffer.viewportY !== buffer.baseY) term.scrollToBottom()
+      if (termRef.current === term) pinLatestNow(term)
     })
   }
   // 应用的鼠标模式（从显示流里记的），全屏 TUI 的滚轮走这条：直接写鼠标序列
@@ -558,18 +573,35 @@ const Term = forwardRef<TermHandle, {
   const connect = () => {
     if (unmounted.current) return
     onStatus?.('connecting')
-    const proto = location.protocol === 'https:' ? 'wss' : 'ws'
-    // 带上当前尺寸：后端据此建 pty，tmux attach 首帧就按真实尺寸画，省掉「先按 80x24 画完再跳一次」
+    // 带上当前尺寸：后端据此建 pty，首帧就按真实尺寸画，省掉「先按 80x24 画完再跳一次」
     const t0 = termRef.current
     const requested = t0 && t0.cols > 1 && t0.rows > 1 ? { cols: t0.cols, rows: t0.rows } : null
     const query = new URLSearchParams(requested ? { cols: String(requested.cols), rows: String(requested.rows) } : {})
+    const passiveConnect = !!paneId && !viewportActiveRef.current
     if (paneId) query.set('pane', paneId)
+    if (passiveConnect) query.set('passive', '1')
     if (!restore) query.set('restore', '0')
     if (startupAuthorization) query.set('startupAuthorization', '1')
     const q = query.size ? '?' + query.toString() : ''
     const ws = new WebSocket(nodeWs(`/term/${encodeURIComponent(name)}${q}`))
     ws.binaryType = 'arraybuffer'
     wsRef.current = ws
+    outputBatcherRef.current?.dispose()
+    const writeAtomicFrame = (raw: Uint8Array) => {
+      const t = termRef.current
+      if (!t || unmounted.current || wsRef.current !== ws) return
+      const firstFrame = !hasServerFrame.current
+      hasServerFrame.current = true
+      const data = stripMouseEnableBytes(raw, mouseMode.current)
+      t.write(data, () => {
+        if (firstFrame && paneId && t.buffer.active.type !== 'alternate') t.scrollToBottom()
+        if (paneId) pinLatestNow(t)
+        releaseVisualHandoff()
+      })
+    }
+    const batcher = createTerminalOutputBatcher(writeAtomicFrame)
+    outputBatcherRef.current = batcher
+    const utf8Encoder = new TextEncoder()
     ws.onopen = () => {
       if (t0) clearTerminalInputContext(t0)
       silentReconnect.current = false
@@ -579,12 +611,15 @@ const Term = forwardRef<TermHandle, {
       // query 已经决定了新 pty 的尺寸，把它记为“已同步”。若连接建立期间布局又变了，
       // applyResize 会只补发最终的新尺寸；没有变化则不再发送一次重复 resize。
       lastSent.current = requested || { cols: 0, rows: 0 }
-      applyResize()
+      const currentDims = applyResize()
+      if (passiveConnect && viewportActiveRef.current && currentDims && !document.hidden) {
+        ws.send(JSON.stringify({ type: 'focus', cols: currentDims.cols, rows: currentDims.rows }))
+      }
       // 首次 attach 已在 URL query 里带真实尺寸，不再自动 cols-1 → cols 抖两次：刷新页面时
       // 那两次 SIGWINCH 正是稳定复现的闪屏。仅真实尺寸变化或久置恢复的强制重同步才 jiggle。
       setTimeout(() => {
         const t = termRef.current
-        if (!t) return
+        if (!t || !viewportActiveRef.current) return
         const prev = lastAttach.current
         const forced = forceRepaint.current
         forceRepaint.current = false
@@ -621,20 +656,17 @@ const Term = forwardRef<TermHandle, {
           } catch {}
         }
       }
-      // 收到任何 PTY 数据都足以证明连接存活；写入解析完成后再让新帧接管旧帧。
+      // 收到任何 PTY 数据都足以证明连接存活；按完整帧合并后再交给 xterm 原子写入。
       acknowledgeConnection()
-      const firstFrame = !hasServerFrame.current
-      hasServerFrame.current = true
-      const data = typeof e.data === 'string'
-        ? stripMouseEnableStr(e.data, mouseMode.current)
-        : stripMouseEnableBytes(new Uint8Array(e.data as ArrayBuffer), mouseMode.current)
-      t.write(data, () => {
-        if (firstFrame && paneId && t.buffer.active.type !== 'alternate') t.scrollToBottom()
-        if (paneId) keepLatestVisible(t)
-        releaseVisualHandoff()
-      })
+      const bytes = typeof e.data === 'string'
+        ? utf8Encoder.encode(stripMouseEnableStr(e.data, mouseMode.current))
+        : new Uint8Array(e.data as ArrayBuffer)
+      batcher.push(bytes)
     }
     ws.onclose = (e) => {
+      batcher.flush()
+      batcher.dispose()
+      if (outputBatcherRef.current === batcher) outputBatcherRef.current = undefined
       if (unmounted.current || wsRef.current !== ws) return
       acknowledgeConnection()
       if (e.code === CLOSE_SESSION_GONE || e.code === CLOSE_SESSION_EXITED) {
@@ -786,9 +818,13 @@ const Term = forwardRef<TermHandle, {
           disposeTerminalWebgl(webgl)
         }
       }
-    }, () => { try { term.refresh(0, term.rows - 1) } catch {} })
+    }, () => { try { term.refresh(0, term.rows - 1) } catch {} }, { pool: sharedTerminalRendererPool })
     rendererActivationRef.current = renderer.setActive
+    sharedTerminalRendererPool.setLimit(coarse ? 2 : 6)
     renderer.setActive(activeRef.current && preferWebglRef.current)
+    if (!activeRef.current && preferWebglRef.current && !coarse) {
+      renderer.warm()
+    }
 
     // 渲染器就地重建：拆掉 WebGL addon 再挂一个新的，纹理图集/画布随之重建，然后整屏重画。
     // 不重连、不动后端，只修「本地画丢了」这一类故障。
@@ -962,20 +998,35 @@ const Term = forwardRef<TermHandle, {
       const ws = wsRef.current
       if (ws?.readyState === WebSocket.OPEN) ws.send(data)
     })
-    // 首次恢复标签时外层 Content 会执行 200ms 宽度过渡。过去 connect() 立即拿到过渡首帧的
-    // 309 列，稍后又 resize 到 181 列；现在等待 ResizeObserver 安静 250ms，再按最终尺寸 attach。
+    // 首次恢复标签时外层 Content 可能执行 200ms 宽度过渡：尺寸正在变化时等过渡结束（220ms），
+    // 容器已稳定时 50ms 内立即 attach，避免新标签空等；容器为 0x0 时等待 ResizeObserver 唤醒。
     let initialConnectTimer: ReturnType<typeof setTimeout> | undefined
-    const connectAfterLayoutSettles = () => {
+    let lastObservedW = elRef.current?.clientWidth || 0
+    let lastObservedH = elRef.current?.clientHeight || 0
+    const connectAfterLayoutSettles = (delay = 50) => {
       clearTimeout(initialConnectTimer)
+      const host = elRef.current
+      if (!host || host.clientWidth === 0 || host.clientHeight === 0) return
       initialConnectTimer = setTimeout(() => {
         if (unmounted.current || wsRef.current) return
-        if (!applyResize()) { connectAfterLayoutSettles(); return }
+        if (!applyResize()) return
         connect()
-      }, 250)
+      }, delay)
+    }
+    connectIfNeededRef.current = () => {
+      if (!wsRef.current) connectAfterLayoutSettles(30)
     }
     const onViewportChange = () => {
       scheduleResize()
-      if (!wsRef.current) connectAfterLayoutSettles()
+      if (!wsRef.current) {
+        const host = elRef.current
+        const w = host?.clientWidth || 0
+        const h = host?.clientHeight || 0
+        const changed = w !== lastObservedW || h !== lastObservedH
+        lastObservedW = w
+        lastObservedH = h
+        connectAfterLayoutSettles(changed ? 220 : 50)
+      }
     }
     const ro = new ResizeObserver(onViewportChange)
     if (elRef.current) ro.observe(elRef.current)
@@ -1243,6 +1294,9 @@ const Term = forwardRef<TermHandle, {
       viewport?.removeEventListener('scroll', onViewportScroll)
       viewport?.removeEventListener('pointerdown', onScrollbarPress)
       liveTerms.delete(diagEntry)
+      outputBatcherRef.current?.dispose()
+      outputBatcherRef.current = undefined
+      connectIfNeededRef.current = undefined
       try { wsRef.current?.close() } catch {}
       // 拆终端务必吞异常：这里是 React 的 effect cleanup，抛出去会顺着卸载流程把整棵树炸掉
       // （整页黑屏，而不只是这一个标签坏掉）。xterm 的 WebGL addon 就踩过——它按新版内核的
@@ -1264,18 +1318,27 @@ const Term = forwardRef<TermHandle, {
   }, [fontSize])
 
   useEffect(() => {
+    sharedTerminalRendererPool.setLimit(coarse ? 2 : 6)
+  }, [coarse])
+
+  useEffect(() => {
     const term = termRef.current
     followLatest.current = !!showLatest && !!paneId
-    if (term) keepLatestVisible(term)
+    if (term) {
+      pinLatestNow(term)
+      keepLatestVisible(term)
+    }
   }, [showLatest, paneId])
 
   useEffect(() => {
     if (!paneId || !viewportActive || !isFocused) return
+    connectIfNeededRef.current?.()
     // A different client can resize the PTY while our local grid stays unchanged.
     const syncViewport = () => {
       const ws = wsRef.current
-      if (document.hidden || !document.hasFocus() || ws?.readyState !== WebSocket.OPEN || !applyResize()) return
-      ws.send(JSON.stringify({ type: 'focus' }))
+      const dims = applyResize()
+      if (document.hidden || !document.hasFocus() || ws?.readyState !== WebSocket.OPEN || !dims) return
+      ws.send(JSON.stringify({ type: 'focus', cols: dims.cols, rows: dims.rows }))
     }
     syncViewport()
     window.addEventListener('focus', syncViewport)
@@ -1287,10 +1350,11 @@ const Term = forwardRef<TermHandle, {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [paneId, viewportActive, isFocused])
 
-  // 隐藏标签保留布局与终端缓冲，切回时恢复 GPU 渲染并按 focused 决定是否抢键盘焦点。
+  // 隐藏标签保留布局与终端缓冲，近期标签保留 GPU 渲染池，切回时零重建并按 focused 恢复焦点。
   useEffect(() => {
     rendererActivationRef.current?.(active && preferWebgl)
     if (!active) return
+    connectIfNeededRef.current?.()
     if (resumeHealPending.current !== 'none') {
       const heal = resumeHealPending.current
       resumeHealPending.current = 'none'

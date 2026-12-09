@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { WebglAddon } from '@xterm/addon-webgl'
-import { createTerminalRenderer, disposeTerminalWebgl } from './terminal-renderer'
+import { createTerminalRenderer, createTerminalRendererPool, disposeTerminalWebgl, type TerminalRendererPool } from './terminal-renderer'
 
-function fixture() {
+function fixture(pool?: TerminalRendererPool) {
   const releases: ReturnType<typeof vi.fn>[] = []
   const losses: (() => void)[] = []
   const create = vi.fn((lost: () => void) => {
@@ -12,12 +12,12 @@ function fixture() {
     return release
   })
   const refresh = vi.fn()
-  return { renderer: createTerminalRenderer(create, refresh), create, refresh, releases, losses }
+  return { renderer: createTerminalRenderer(create, refresh, pool ? { pool } : undefined), create, refresh, releases, losses }
 }
 
 describe('terminal renderer lifetime', () => {
   it('allocates only the visible renderer among 32 open terminals', () => {
-    const terminals = Array.from({ length: 32 }, fixture)
+    const terminals = Array.from({ length: 32 }, () => fixture())
     terminals.forEach((t, i) => t.renderer.setActive(i === 0))
     expect(terminals.reduce((n, t) => n + t.create.mock.calls.length, 0)).toBe(1)
     terminals[0].renderer.setActive(false)
@@ -92,5 +92,73 @@ describe('eager WebGL reclamation', () => {
     expect(dispose).toHaveBeenCalledTimes(1)
     expect(loseContext).toHaveBeenCalledTimes(1)
     expect(dispose.mock.invocationCallOrder[0]).toBeLessThan(loseContext.mock.invocationCallOrder[0])
+  })
+})
+
+describe('bounded LRU WebGL pool', () => {
+  it('keeps recent hidden tabs warm across tab switches and evicts LRU beyond capacity', () => {
+    const pool = createTerminalRendererPool(3)
+    const tabs = Array.from({ length: 5 }, () => fixture(pool))
+
+    // Visit tabs 0, 1, 2: all stay warm within capacity 3.
+    tabs[0].renderer.setActive(true)
+    tabs[0].renderer.setActive(false)
+    tabs[1].renderer.setActive(true)
+    tabs[1].renderer.setActive(false)
+    tabs[2].renderer.setActive(true)
+    expect(pool.size()).toBe(3)
+    expect(tabs[0].releases[0]).not.toHaveBeenCalled()
+    expect(tabs[1].releases[0]).not.toHaveBeenCalled()
+
+    // Switching back to tab 0 reuses its warm WebGL context with zero reallocations.
+    tabs[2].renderer.setActive(false)
+    tabs[0].renderer.setActive(true)
+    expect(tabs[0].create).toHaveBeenCalledTimes(1)
+    expect(tabs[0].releases[0]).not.toHaveBeenCalled()
+
+    // Opening tab 3 evicts LRU inactive tab 1 (tab 0 was touched more recently).
+    tabs[0].renderer.setActive(false)
+    tabs[3].renderer.setActive(true)
+    expect(pool.size()).toBe(3)
+    expect(tabs[1].releases[0]).toHaveBeenCalledTimes(1)
+    expect(tabs[0].releases[0]).not.toHaveBeenCalled()
+    expect(tabs[2].releases[0]).not.toHaveBeenCalled()
+
+    // Never evicts active renderers even when multiple split panes exceed limit.
+    tabs[4].renderer.setActive(true)
+    expect(pool.size()).toBe(3)
+    expect(tabs[2].releases[0]).toHaveBeenCalledTimes(1)
+    expect(tabs[3].releases[0]).not.toHaveBeenCalled()
+    expect(tabs[4].releases[0]).not.toHaveBeenCalled()
+
+    // Lowering the limit evicts oldest inactive immediately.
+    pool.setLimit(2)
+    expect(pool.size()).toBe(2)
+    expect(tabs[0].releases[0]).toHaveBeenCalledTimes(1)
+
+    tabs.forEach(t => t.renderer.dispose())
+    expect(pool.size()).toBe(0)
+  })
+
+  it('prewarms inactive tabs only while pool has spare capacity and never evicts existing entries', () => {
+    const pool = createTerminalRendererPool(2)
+    const tabs = Array.from({ length: 4 }, () => fixture(pool))
+
+    tabs[0].renderer.setActive(true)
+    tabs[1].renderer.warm()
+    tabs[2].renderer.warm() // pool is full (2/2), so tab 2 stays on DOM without evicting tab 0 or 1
+    expect(pool.size()).toBe(2)
+    expect(tabs[0].create).toHaveBeenCalledTimes(1)
+    expect(tabs[1].create).toHaveBeenCalledTimes(1)
+    expect(tabs[2].create).not.toHaveBeenCalled()
+    expect(tabs[0].releases[0]).not.toHaveBeenCalled()
+    expect(tabs[1].releases[0]).not.toHaveBeenCalled()
+
+    // Activating tab 1 reuses its prewarmed WebGL context immediately.
+    tabs[0].renderer.setActive(false)
+    tabs[1].renderer.setActive(true)
+    expect(tabs[1].create).toHaveBeenCalledTimes(1)
+
+    tabs.forEach(t => t.renderer.dispose())
   })
 })

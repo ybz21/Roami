@@ -282,7 +282,7 @@ func serveNativeCompatWS(c *gin.Context, backend sessionbackend.SessionBackend, 
 
 	paneID := c.Query("pane")
 	if paneID != "" {
-		serveNativeSinglePaneWS(ctx, cancel, conn, backend, name, paneID, c.Query("clientId"), c.ClientIP(), c.Query("cols"), c.Query("rows"))
+		serveNativeSinglePaneWS(ctx, cancel, conn, backend, name, paneID, c.Query("clientId"), c.ClientIP(), c.Query("cols"), c.Query("rows"), c.Query("passive") == "1")
 		return
 	}
 	paneID = initial.ActivePaneID
@@ -450,6 +450,7 @@ func serveNativeSinglePaneWS(
 	conn *websocket.Conn,
 	backend sessionbackend.SessionBackend,
 	sessionID, paneID, clientID, clientIP, colsQ, rowsQ string,
+	passive bool,
 ) {
 	if clientID == "" {
 		clientID = fmt.Sprintf("web-%s-%s-%d", clientIP, paneID, time.Now().UnixNano())
@@ -470,17 +471,21 @@ func serveNativeSinglePaneWS(
 	}
 
 	target := sessionbackend.Target{SessionID: sessionID, PaneID: paneID}
-	lease, err := backend.ClaimControl(ctx, target, clientID)
-	if err != nil {
-		_ = writeMessage(websocket.CloseMessage, websocket.FormatCloseMessage(closeSessionGone, "pane gone"))
-		return
-	}
 	var ctrlMu sync.Mutex
-	controlGen := lease.ControlGen
-	controlLost := false
+	var controlGen uint64
+	controlLost := passive
 	lastCols, lastRows := cols, rows
 	var lastMode atomic.Value
 	lastMode.Store(sessionbackend.TerminalMode{})
+
+	if !passive {
+		lease, err := backend.ClaimControl(ctx, target, clientID)
+		if err != nil {
+			_ = writeMessage(websocket.CloseMessage, websocket.FormatCloseMessage(closeSessionGone, "pane gone"))
+			return
+		}
+		controlGen = lease.ControlGen
+	}
 
 	defer func() {
 		ctrlMu.Lock()
@@ -491,7 +496,9 @@ func serveNativeSinglePaneWS(
 		}
 	}()
 
-	_ = backend.Resize(ctx, target, controlGen, cols, rows)
+	if !passive {
+		_ = backend.Resize(ctx, target, controlGen, cols, rows)
+	}
 	stream, err := backend.Attach(ctx, target, sessionbackend.AttachOpts{ClientID: clientID})
 	if err != nil {
 		_ = writeMessage(websocket.CloseMessage, websocket.FormatCloseMessage(closeSessionGone, "pane gone"))
@@ -658,6 +665,9 @@ func serveNativeSinglePaneWS(
 					continue
 				case "select-pane", "focus":
 					ctrlMu.Lock()
+					if ctrl.Cols >= minCols && ctrl.Rows >= minRows {
+						lastCols, lastRows = ctrl.Cols, ctrl.Rows
+					}
 					lost := controlLost
 					c, r := lastCols, lastRows
 					ctrlMu.Unlock()

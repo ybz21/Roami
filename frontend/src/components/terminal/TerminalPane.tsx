@@ -1,4 +1,4 @@
-import { usePageEffect } from '../../page-activity'
+import { PageActivityProvider, usePageEffect } from '../../page-activity'
 import { SessionProcesses } from '../sessions/SessionProcesses'
 import { TBtn, TI } from './terminal-toolbar'
 import { useSessionLifecycle, blockingLifecycle, lifecycleStartupPrompt } from '../sessions/session-lifecycle'
@@ -64,6 +64,14 @@ import { readPersisted, writePersisted } from '../../workspace-state'
 const CHAT_AGENTS = ['claude', 'codex', 'opencode', 'pi', 'antigravity'] as const
 type ChatAgent = typeof CHAT_AGENTS[number]
 type SessionView = ChatAgent | 'terminal'
+
+const MAX_MOBILE_RETAINED_TABS = 3
+
+function sameWindowsLayout(a: SessionWindowsState | null | undefined, b: SessionWindowsState | null | undefined): boolean {
+  if (a === b) return true
+  if (!a || !b) return false
+  return JSON.stringify(a) === JSON.stringify(b)
+}
 
 const sessionViewKey = (node: string | null, session: string) => 'roami.session.view:' + JSON.stringify([node, session])
 
@@ -199,24 +207,68 @@ export default function TerminalPane(props: {
   const [paneCloseBusy, setPaneCloseBusy] = useState(false)
   const [paneCloseError, setPaneCloseError] = useState<string>()
   const splitRefs = useRef<Record<string, NativeSplitWorkspaceHandle | null>>({})
-  const [sessionLayouts, setSessionLayouts] = useState<Record<string, SessionWindowsState>>({})
+  const [layoutNode, setLayoutNode] = useState(node)
+  const [sessionLayouts, setSessionLayouts] = useState<Record<string, SessionWindowsState | null>>({})
+  const layoutPendingRef = useRef<Set<string>>(new Set())
+  if (layoutNode !== node) {
+    setLayoutNode(node)
+    setSessionLayouts({})
+    layoutPendingRef.current.clear()
+  }
   const layoutMenuState = active ? sessionLayouts[active] ?? null : null
   const refreshLayoutMenuState = useCallback(async (sessionName?: string) => {
     const target = sessionName || active
     if (!target || nativeSessionId(target) || preparingSession(target)) return
+    const reqKey = `${node || 'local'}:${target}`
+    if (layoutPendingRef.current.has(reqKey)) return
+    layoutPendingRef.current.add(reqKey)
     try {
       const r = await api('GET', `/sessions/${encodeURIComponent(target)}/windows`)
-      if (r?.data) {
-        setSessionLayouts((prev) => ({ ...prev, [target]: r.data }))
-      }
+      if (currentNodeId() !== node) return
+      const next: SessionWindowsState | null = r?.data?.backend === 'native' && Array.isArray(r.data.windows) && r.data.windows.length > 0 ? r.data : null
+      setSessionLayouts((prev) => {
+        if (target in prev && sameWindowsLayout(prev[target], next)) return prev
+        return { ...prev, [target]: next }
+      })
     } catch {
-      // Ignore transient probe errors when opening menu; actions remain available.
+      if (currentNodeId() !== node) return
+      // Mark non-native / dormant sessions as resolved(null) so fallback Term can handle lazy revive.
+      setSessionLayouts((prev) => (target in prev ? prev : { ...prev, [target]: null }))
+    } finally {
+      layoutPendingRef.current.delete(reqKey)
     }
-  }, [active])
+  }, [active, node, lifecycle.value])
+
+  // Prefetch window layouts for all mounted session tabs so switching tabs never tears down
+  // a fallback <Term> to remount <SplitTree><Term paneId={...} /></SplitTree>.
+  useEffect(() => {
+    for (const termName of terms) {
+      if (nativeSessionId(termName) || preparingSession(termName)) continue
+      if (!(termName in sessionLayouts)) void refreshLayoutMenuState(termName)
+    }
+    setSessionLayouts((prev) => {
+      const keys = Object.keys(prev)
+      if (keys.every((k) => terms.includes(k))) return prev
+      const next: Record<string, SessionWindowsState | null> = {}
+      for (const k of keys) if (terms.includes(k)) next[k] = prev[k]
+      return next
+    })
+  }, [terms, node, lifecycle.value, sessionLayouts, refreshLayoutMenuState])
+
   useEffect(() => {
     if (!active || nativeSessionId(active) || preparingSession(active)) return
     void refreshLayoutMenuState(active)
   }, [active, node, refreshLayoutMenuState])
+
+  const [recentMobileTerms, setRecentMobileTerms] = useState<string[]>(() => (active ? [active] : []))
+  useEffect(() => {
+    setRecentMobileTerms((prev) => {
+      const kept = prev.filter((name) => terms.includes(name) && name !== active)
+      const next = active && terms.includes(active) ? [active, ...kept].slice(0, MAX_MOBILE_RETAINED_TABS) : kept.slice(0, MAX_MOBILE_RETAINED_TABS)
+      if (next.length === prev.length && next.every((v, i) => v === prev[i])) return prev
+      return next
+    })
+  }, [active, terms])
   const openPaneCloseConfirm = async (targetPaneId?: string) => {
     if (!active) return
     try {
@@ -1205,37 +1257,63 @@ export default function TerminalPane(props: {
         {!active && !curFile && onNew && (
           <div className="tt-tabs-empty">{t('tabs.empty')}<small>{t('tabs.emptyHint')}</small></div>
         )}
-        {(isPhone ? terms.filter(name => name === active) : terms).map((termName) => {
+        {(isPhone ? terms.filter(name => name === active || recentMobileTerms.includes(name)) : terms).map((termName) => {
           const prompt = startupPrompt(termName)
           const renderedChat = termName === active ? activeChat : selectedChat(termName, chatAgentsFor(termName))
-          const padding = nativeSessionId(termName) || sessionLayouts[termName]?.backend === 'native' ? 0 : 6
+          const hasLayoutEntry = termName in sessionLayouts
+          const layoutEntry = sessionLayouts[termName]
+          const padding = nativeSessionId(termName) || !hasLayoutEntry || layoutEntry?.backend === 'native' ? 0 : 6
+          const isVisibleTab = termName === active && !curFile
           // 非当前终端不能用 display:none：xterm 会暂停渲染且容器尺寸归零，切换或关闭当前标签时
           // 下一张 WebGL 画布要经过“重新量尺寸 → 清画布 → 重画”，中间会露出 1~2 帧黑屏。
           // visibility:hidden 保留真实尺寸并让后台画布保持就绪；pointerEvents/zIndex 隔离交互与层叠。
-          return <div key={termName} style={{
-            position: 'absolute', inset: 0, paddingTop: padding, paddingInline: padding,
-            visibility: termName === active && !curFile ? 'visible' : 'hidden',
-            pointerEvents: termName === active && !curFile ? 'auto' : 'none',
-            zIndex: termName === active && !curFile ? 1 : 0,
+          // 单会话通知条放在各会话独立 flex 列内，避免切换不同会话时改变兄弟终端高度触发 SIGWINCH。
+          return <div key={termName} aria-hidden={!isVisibleTab} style={{
+            position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column',
+            visibility: isVisibleTab ? 'visible' : 'hidden',
+            pointerEvents: isVisibleTab ? 'auto' : 'none',
+            zIndex: isVisibleTab ? 1 : 0,
           }}>
+            {!curFile && (
+              <>
+                <SessionReviewStatus name={termName} open={onOpenSession} />
+                <SessionMemoryBanner name={termName} />
+                {!renderedChat && !preparingSession(termName) && agentKinds[termName] === 'antigravity' && !canShowAntigravity(termName) && (
+                  <div className="tt-terminal-only tt-terminal-only-bar" role={isVisibleTab ? 'status' : undefined}>
+                    {t('chat.antigravityTerminalOnly')}
+                  </div>
+                )}
+                {isPhone && termName === active && reconnectFailure && (
+                  <button type="button" className="tt-recovery-alert" onClick={() => { void openRecovery() }}>
+                    <span>{t('terminal.recoveryAlert')}</span><strong>{t('terminal.recoveryAction')}</strong>
+                  </button>
+                )}
+              </>
+            )}
+            <div style={{ flex: 1, minHeight: 0, position: 'relative', paddingTop: padding, paddingInline: padding }}>
             {prompt ? <div className="tt-lifecycle-authorization">
               <span role="status">{t(prompt)}</span>
               <div className="tt-lifecycle-authorization-terminal">
-                <Term key={prompt} ref={h => { termRefs.current[termName] = h }} name={termName} fontSize={fontSize} active={termName === active && !curFile} preferWebgl={false} restore={false} startupAuthorization />
+                <Term key={prompt} ref={h => { termRefs.current[termName] = h }} name={termName} fontSize={fontSize} active={isVisibleTab} preferWebgl={false} restore={false} startupAuthorization />
               </div>
               {prompt === 'session.lifecycle.antigravityTrust' && <div className="tt-lifecycle-actions tt-lifecycle-startup-keys">
                 <Button icon={<ChevronUp />} aria-label={t('prompt.up')} onClick={() => termRefs.current[termName]?.send('\x1b[A', true)} />
                 <Button icon={<ChevronDown />} aria-label={t('prompt.down')} onClick={() => termRefs.current[termName]?.send('\x1b[B', true)} />
                 <Button onClick={() => termRefs.current[termName]?.send('\r', true)}>{t('mobile.dpadEnter')}</Button>
               </div>}
-            </div> : preparingSession(termName) ? <PendingSessionLifecycle name={termName} onOpen={onOpenSession} /> : nativeSessionId(termName) ? (termName === active && !curFile && <NativeSession embedded id={nativeSessionId(termName)!} node={currentNodeId()} projects={[]} onChanged={refreshSessionLists} onSession={onOpenSession} />) : <NativeSplitWorkspace
+            </div> : preparingSession(termName) ? <PendingSessionLifecycle name={termName} onOpen={onOpenSession} /> : nativeSessionId(termName) ? (
+              <PageActivityProvider active={termName === visibleSession}>
+                <NativeSession embedded id={nativeSessionId(termName)!} node={node} projects={[]} onChanged={refreshSessionLists} onSession={onOpenSession} />
+              </PageActivityProvider>
+            ) : <NativeSplitWorkspace
               ref={(h) => { termRefs.current[termName] = h; splitRefs.current[termName] = h }}
               name={termName}
               fontSize={fontSize}
               active={termName === active}
-              viewportActive={termName === visibleSession && !inChat}
+              viewportActive={termName === visibleSession && !renderedChat}
               showLatest={termName === visibleSession && agentKinds[termName] === 'antigravity' && !renderedChat}
-              layoutState={sessionLayouts[termName] ?? null}
+              layoutState={layoutEntry ?? null}
+              layoutLoading={!hasLayoutEntry}
               onLayoutRefresh={() => { void refreshLayoutMenuState(termName) }}
               onFocusPane={(windowId, paneId) => { void runTerminalAction(termName, { action: 'focus-pane', windowId, paneId }) }}
               onResizeSplit={(windowId, nodeId, ratio, expectedVersion) => { void runTerminalAction(termName, { action: 'resize-split', windowId, nodeId, ratio, expectedVersion }) }}
@@ -1273,6 +1351,7 @@ export default function TerminalPane(props: {
             {!prompt && !nativeSessionId(termName) && showVoice && isPhone && !renderedChat && (
               <VoiceInput accent="var(--accent)" onResult={(text) => { api('POST', `/sessions/${encodeURIComponent(termName)}/type`, { text }).catch((e: any) => message.error(e.message)) }} />
             )}
+            </div>
           </div>
         })}
         {/* 文件层（22 设计 §3.3）：每个文件标签一层，只有当前那层显示；FileView 的 active 只给当前，
@@ -1387,13 +1466,6 @@ export default function TerminalPane(props: {
             ? <FilePathBar path={curFile} root={taskDir || ''} mode={(fileTabs || []).find((f) => f.path === curFile)?.mode || 'source'} onMode={(m) => onFileMode?.(curFile, m)}
                 onBack={isPhone ? undefined : onReturnToSession} onClose={() => closeFile(curFile)} />
             : !phoneChrome && sessionToolbar}
-          {active && !curFile && <><SessionReviewStatus name={active} open={onOpenSession} /><SessionMemoryBanner name={active} /></>}
-          {active && !curFile && !inChat && !preparingSession(active) && agentKinds[active] === 'antigravity' && !canShowAntigravity(active) &&
-            <div className="tt-terminal-only tt-terminal-only-bar" role="status">{t('chat.antigravityTerminalOnly')}</div>}
-          {isPhone && active && reconnectFailure && !curFile &&
-            <button type="button" className="tt-recovery-alert" onClick={() => { void openRecovery() }}>
-              <span>{t('terminal.recoveryAlert')}</span><strong>{t('terminal.recoveryAction')}</strong>
-            </button>}
           {terminalArea}
           {!curFile && sessionBottom}
         </div>

@@ -177,22 +177,27 @@ func (a *Handler) NativeAgentPanes(ctx context.Context, rows []sessionbackend.Se
 			}
 			pid, dir, pane = st.PID, st.Cwd, st.ActivePaneID
 		}
-		panes = append(panes, conversations.Pane{Session: row.ID, Dir: dir, ID: pane, Identity: conversations.NativeIdentity(row.HostInstanceID, row.ID), PID: pid, Active: true})
+		panes = append(panes, conversations.Pane{Session: row.ID, Dir: dir, ID: pane, Identity: conversations.NativeIdentity(row.HostInstanceID, row.ID), PID: pid, Activity: row.LastActivityAt.Unix(), Active: true})
 	}
 	return panes
 }
 
 func (a *Handler) CaptureAgentScreen(ctx context.Context, name string, lines int, native bool) string {
+	text, _, _, _ := a.CaptureAgentScreenWithSize(ctx, name, lines, native)
+	return text
+}
+
+func (a *Handler) CaptureAgentScreenWithSize(ctx context.Context, name string, lines int, native bool) (string, int, int, bool) {
 	if !native || a.NativeBackend == nil {
-		return ""
+		return "", 0, 0, false
 	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	result, err := a.NativeBackend.Capture(ctx, sessionbackend.Target{SessionID: name}, sessionbackend.CaptureOpts{Lines: lines})
 	if err != nil {
-		return ""
+		return "", 0, 0, false
 	}
-	return result.Text
+	return result.Text, int(result.Mode.Cols), int(result.Mode.Rows), true
 }
 
 // mergeNativeSessionsJSON merges native roami-term sessions into /api/sessions JSON output
