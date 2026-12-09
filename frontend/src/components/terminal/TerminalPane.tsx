@@ -55,7 +55,7 @@ import { MobileSheet, SheetRow, SheetSection } from '../shell/MobileSheet'
 import { MobileSessionSwitch } from '../mobile/MobileSessionSwitch'
 import { tabCloseTargets, type TabCloseScope } from '../shell/tab-actions'
 import { Button, Dropdown, Input, Modal, Spin, Tooltip, App as AntApp } from 'antd'
-import { AgentLogo, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CopyIcon, PlusIcon, StopIcon, TabsIcon, TerminalIcon, PanelRightIcon } from '../../icons'
+import { AgentLogo, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CopyIcon, PlusIcon, RoamiLogo, StopIcon, TabsIcon, TerminalIcon, PanelRightIcon } from '../../icons'
 import { useRegisteredAgents } from '../../agent-registry'
 import { agentName, type AgentKind } from '../../agent-kind'
 import { useViewState, useWorkspaceStateStore } from '../../view-state'
@@ -832,9 +832,9 @@ export default function TerminalPane(props: {
     <i style={{ width: size, height: size, borderRadius: '50%', flex: `0 0 ${size}px`, background: color, boxShadow: `0 0 0 3px ${color}26` }} />
   )
   // 标签内的会话标记：官方品牌标，跟状态点同一行且同一光学尺寸（颜色由标自己带，见 AgentLogo）
-  const agentMarks = (name: string) => {
+  const agentMarks = (name: string, fallback = <TerminalIcon size={13} />) => {
     const kind = nativeSessionId(name) ? 'native' : agentKinds[name] || (claudeMap[name]?.running ? 'claude' : codexMap[name]?.running ? 'codex' : undefined)
-    return kind ? <span title={agentName(kind)} style={{ display: 'inline-flex' }}><AgentLogo kind={kind} /></span> : <TerminalIcon size={13} />
+    return kind ? <span title={agentName(kind)} style={{ display: 'inline-flex' }}><AgentLogo kind={kind} /></span> : fallback
   }
   const fileName = (path: string) => path.split('/').pop() || path
   const renderFileTab = (file: FileTab, selected: boolean, owner?: string) => {
@@ -868,7 +868,7 @@ export default function TerminalPane(props: {
       <span className={`tt-tab tt-tab-page tt-content-session${curFile ? '' : ' on'}`}>
         <button type="button" className="tt-tab-page-open" aria-current={curFile ? undefined : 'page'}
           onClick={() => setActive(contentSession)}>
-          {agentMarks(contentSession)}
+          {agentMarks(contentSession, <RoamiLogo />)}
           {t(nativeSessionId(contentSession) || agentKinds[contentSession] || claudeMap[contentSession]?.running || codexMap[contentSession]?.running || openCodeMap[contentSession]?.running
             ? 'tabs.conversation' : 'tabs.session')}
         </button>
