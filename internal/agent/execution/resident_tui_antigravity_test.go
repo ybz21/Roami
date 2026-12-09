@@ -2,6 +2,7 @@ package agentexecution
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -9,10 +10,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/ybz21/Roami/internal/agent"
 	"github.com/ybz21/Roami/internal/agent/execution/journal"
 	"github.com/ybz21/Roami/internal/agent/execution/process"
 	"github.com/ybz21/Roami/internal/agent/execution/record"
@@ -21,9 +24,22 @@ import (
 	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
 )
 
-func writeAntigravityExecutionTranscript(t *testing.T, home, convID string, lines []string) string {
+func makePrivateAntigravityHome(t *testing.T) (userHome, providerHome string) {
 	t.Helper()
-	dir := filepath.Join(home, "brain", convID, ".system_generated", "logs")
+	userHome = t.TempDir()
+	if err := os.Chmod(userHome, 0700); err != nil {
+		t.Fatal(err)
+	}
+	providerHome = filepath.Join(userHome, ".gemini", "antigravity-cli")
+	if err := os.MkdirAll(providerHome, 0700); err != nil {
+		t.Fatal(err)
+	}
+	return userHome, providerHome
+}
+
+func writeAntigravityExecutionTranscript(t *testing.T, providerHome, convID string, lines []string) string {
+	t.Helper()
+	dir := filepath.Join(providerHome, "brain", convID, ".system_generated", "logs")
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +56,7 @@ func fakeAntigravityBinary(t *testing.T, dir string) string {
 	script := `#!/usr/bin/env python3
 import json, os, sys
 if sys.argv[1:] == ["--help"]:
-    print("--settings --add-dir --conversation --log-file --prompt-interactive")
+    print("--settings --add-dir --conversation --log-file --prompt-interactive", file=sys.stderr)
     sys.exit(0)
 marker = os.environ.get("ROAMI_AGY_EXEC_MARKER")
 if marker:
@@ -63,6 +79,9 @@ func TestAntigravityResidentTUIAdapterRegistryAndCapabilities(t *testing.T) {
 	adapter, ok := residentTUIAdapter("antigravity")
 	if !ok || adapter.Kind() != "antigravity" || !adapter.SupportsResidentTUI() {
 		t.Fatalf("residentTUIAdapter(antigravity)=%v,%v", adapter, ok)
+	}
+	if envKey, fallback := adapter.HomeProfile(); envKey != "" || fallback != filepath.Join(".gemini", "antigravity-cli") {
+		t.Fatalf("HomeProfile()=%q,%q want empty envKey and .gemini/antigravity-cli", envKey, fallback)
 	}
 	if _, ok := adapter.(EventConversationIDValidator); !ok {
 		t.Fatal("antigravity adapter must implement EventConversationIDValidator")
@@ -96,7 +115,31 @@ func TestAntigravityResidentTUIAdapterRegistryAndCapabilities(t *testing.T) {
 	}
 }
 
-func TestAntigravityPrepareBuildLaunchAndResumeCommands(t *testing.T) {
+func TestAntigravityCanonicalProviderHomeContract(t *testing.T) {
+	realHome, wantProviderHome := makePrivateAntigravityHome(t)
+	linkHome := filepath.Join(t.TempDir(), "home-symlink")
+	if err := os.Symlink(realHome, linkHome); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", linkHome)
+
+	if got := providerHome("antigravity"); got != wantProviderHome {
+		t.Fatalf("providerHome(antigravity)=%q want %q", got, wantProviderHome)
+	}
+	if got := agent.AntigravityHomeDir(); got != wantProviderHome {
+		t.Fatalf("AntigravityHomeDir()=%q want %q", got, wantProviderHome)
+	}
+	if err := restoreProviderHome("antigravity", SessionBinding{ProviderHome: wantProviderHome}); err != nil {
+		t.Fatalf("restoreProviderHome(matching canonical home): %v", err)
+	}
+
+	_, otherProviderHome := makePrivateAntigravityHome(t)
+	if err := restoreProviderHome("antigravity", SessionBinding{ProviderHome: otherProviderHome}); err == nil || err.Error() != "SESSION_RECOVERY_PROFILE_CHANGED" {
+		t.Fatalf("restoreProviderHome(mismatched home) err=%v", err)
+	}
+}
+
+func TestAntigravityPrepareBuildLaunchResumeAndRelayContract(t *testing.T) {
 	t.Setenv("GEMINI_API_KEY", "")
 	root := t.TempDir()
 	binDir := filepath.Join(root, "bin")
@@ -159,7 +202,7 @@ func TestAntigravityPrepareBuildLaunchAndResumeCommands(t *testing.T) {
 		t.Fatalf("resume flag ordering broken: %q", resumeArgs)
 	}
 
-	// Verify _antigravity-start --log-file relay is attached when launch metadata points to roami.
+	// Verify _antigravity-start relay arguments, 32-hex attempt ID (FIFO stem), private 0700 dir, and future deadline.
 	hookDir := resumeArgs[slices.Index(resumeArgs, "--add-dir")+3]
 	metaFile := filepath.Join(hookDir, "launch.json")
 	roamiBin := filepath.Join(root, "roami")
@@ -169,12 +212,45 @@ func TestAntigravityPrepareBuildLaunchAndResumeCommands(t *testing.T) {
 		t.Fatal(err)
 	}
 	wrappedCmd := adapter.BuildResume(prepared, convID, promptFile)
-	if !strings.Contains(wrappedCmd, agentstartup.CommandName) || !strings.Contains(wrappedCmd, filepath.Join(lockDir, "antigravity")) {
-		t.Fatalf("expected _antigravity-start --log-file relay wrapper, got: %s", wrappedCmd)
+	thenPart, _, found := strings.Cut(wrappedCmd, "; else exec ")
+	if !found {
+		t.Fatalf("expected TTY relay branch, got: %s", wrappedCmd)
+	}
+	_, relayCmd, found := strings.Cut(thenPart, "if [ -t 0 ]; then exec ")
+	if !found {
+		t.Fatalf("missing relay exec prefix: %s", wrappedCmd)
+	}
+	if !strings.HasPrefix(relayCmd, quote(roamiBin)+" "+agentstartup.CommandName+" ") {
+		t.Fatalf("relay exec mismatch: %s", relayCmd)
+	}
+	rest := strings.TrimPrefix(relayCmd, quote(roamiBin)+" "+agentstartup.CommandName+" ")
+	quotedOutcome, afterOutcome, ok := strings.Cut(rest, " ")
+	if !ok {
+		t.Fatalf("missing outcome path in relay command: %s", relayCmd)
+	}
+	outcomePath := strings.Trim(quotedOutcome, "'")
+	wantDir := filepath.Join(lockDir, "antigravity")
+	if filepath.Dir(outcomePath) != wantDir {
+		t.Fatalf("outcome dir=%q want %q", filepath.Dir(outcomePath), wantDir)
+	}
+	attemptID := filepath.Base(outcomePath)
+	if len(attemptID) != 32 {
+		t.Fatalf("attempt ID len=%d want 32 (%q)", len(attemptID), attemptID)
+	}
+	if _, err := hex.DecodeString(attemptID); err != nil {
+		t.Fatalf("attempt ID not hex (%q): %v", attemptID, err)
+	}
+	if info, err := os.Lstat(wantDir); err != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 {
+		t.Fatalf("antigravity lock dir must be private 0700: %v %v", info, err)
+	}
+	deadlineWord, _, _ := strings.Cut(afterOutcome, " ")
+	deadlineMS, err := strconv.ParseInt(deadlineWord, 10, 64)
+	if err != nil || time.Until(time.UnixMilli(deadlineMS)) <= 0 {
+		t.Fatalf("invalid relay deadline %q (%v)", deadlineWord, err)
 	}
 }
 
-func TestAntigravityNormalizeEventAndForeignCompletionRejection(t *testing.T) {
+func TestAntigravityNormalizeEventStrictStopAndForeignCompletionRejection(t *testing.T) {
 	adapter, _ := residentTUIAdapter("antigravity")
 	const convID = "a1b2c3d4-1234-5678-9abc-0123456789ab"
 	const foreignID = "b1b2c3d4-1234-5678-9abc-0123456789ab"
@@ -191,17 +267,82 @@ func TestAntigravityNormalizeEventAndForeignCompletionRejection(t *testing.T) {
 	if _, _, ignore := adapter.NormalizeEvent(SessionEvent{Hook: "Stop", ProviderID: convID, AgentID: foreignID}); !ignore {
 		t.Fatal("subagent event with AgentID must be ignored")
 	}
-	if ev, completed, ignore := adapter.NormalizeEvent(SessionEvent{Hook: "Stop", Source: "NO_TOOL_CALL", ProviderID: convID, TurnID: "step-0", Prompt: "hi", StopAssistant: "done"}); !completed || ignore || len(ev.Inputs) != 1 || ev.Inputs[0] != "hi" || ev.LastAssistant != "done" {
+	// Only explicit NO_TOOL_CALL + explicit fully_idle may complete.
+	if ev, completed, ignore := adapter.NormalizeEvent(SessionEvent{
+		Hook: "Stop", Source: "NO_TOOL_CALL", NotificationType: "fully_idle",
+		ProviderID: convID, TurnID: "step-0", Prompt: "hi", StopAssistant: "done",
+	}); !completed || ignore || len(ev.Inputs) != 1 || ev.Inputs[0] != "hi" || ev.LastAssistant != "done" {
 		t.Fatalf("normal Stop normalize=%+v completed=%v ignore=%v", ev, completed, ignore)
 	}
-	for _, abnormal := range []string{"ERROR", "USER_CANCELED", "MAX_INVOCATIONS", "TERMINAL_CUSTOM_HOOK"} {
-		ev, completed, ignore := adapter.NormalizeEvent(SessionEvent{Hook: "Stop", Source: abnormal, ProviderID: convID, TurnID: "step-0", Prompt: "hi"})
+	// Missing terminationReason, unknown terminationReason, and abnormal reasons all fail closed.
+	for _, reason := range []string{"", "MISSING_TERMINATION_REASON", "UNKNOWN_REASON", "ERROR", "USER_CANCELED", "MAX_INVOCATIONS", "TERMINAL_CUSTOM_HOOK"} {
+		ev, completed, ignore := adapter.NormalizeEvent(SessionEvent{
+			Hook: "Stop", Source: reason, NotificationType: "fully_idle",
+			ProviderID: convID, TurnID: "step-0", Prompt: "hi",
+		})
 		if completed || ignore || ev.Hook != "Interrupt" {
-			t.Fatalf("abnormal Stop(%s) must map to Interrupt: %+v completed=%v ignore=%v", abnormal, ev, completed, ignore)
+			t.Fatalf("Stop(reason=%q) must fail closed to Interrupt: %+v completed=%v ignore=%v", reason, ev, completed, ignore)
 		}
 	}
-	if _, completed, ignore := adapter.NormalizeEvent(SessionEvent{Hook: "Stop", Source: "NO_TOOL_CALL", ProviderID: convID, TurnID: "step-0", BackgroundTasks: []json.RawMessage{json.RawMessage(`{}`)}}); completed || !ignore {
-		t.Fatal("Stop with running background tasks must not complete")
+	// Missing or non-bool fullyIdle fails closed to Interrupt.
+	for _, nt := range []string{"", "missing_fully_idle", "unknown"} {
+		ev, completed, ignore := adapter.NormalizeEvent(SessionEvent{
+			Hook: "Stop", Source: "NO_TOOL_CALL", NotificationType: nt,
+			ProviderID: convID, TurnID: "step-0", Prompt: "hi",
+		})
+		if completed || ignore || ev.Hook != "Interrupt" {
+			t.Fatalf("Stop(notification_type=%q) must fail closed to Interrupt: %+v completed=%v ignore=%v", nt, ev, completed, ignore)
+		}
+	}
+	// Explicit fullyIdle=false / running background tasks must not complete.
+	if _, completed, ignore := adapter.NormalizeEvent(SessionEvent{
+		Hook: "Stop", Source: "NO_TOOL_CALL", NotificationType: "not_fully_idle",
+		ProviderID: convID, TurnID: "step-0", BackgroundTasks: []json.RawMessage{json.RawMessage(`{}`)},
+	}); completed || !ignore {
+		t.Fatal("Stop with fullyIdle=false / background tasks must not complete")
+	}
+
+	// End-to-end ObserveSessionEvent negative tests: missing terminationReason, missing fullyIdle, fullyIdle=false.
+	for _, tc := range []struct {
+		name      string
+		stopEvent SessionEvent
+		wantState string
+	}{
+		{
+			name:      "missing terminationReason",
+			stopEvent: SessionEvent{Hook: "Stop", Source: "", NotificationType: "fully_idle", ProviderID: convID, TurnID: "step-0", Inputs: []string{"root work"}, LastAssistant: "nope"},
+			wantState: "unknown",
+		},
+		{
+			name:      "missing fullyIdle",
+			stopEvent: SessionEvent{Hook: "Stop", Source: "NO_TOOL_CALL", NotificationType: "", ProviderID: convID, TurnID: "step-0", Inputs: []string{"root work"}, LastAssistant: "nope"},
+			wantState: "unknown",
+		},
+		{
+			name:      "fullyIdle false",
+			stopEvent: SessionEvent{Hook: "Stop", Source: "NO_TOOL_CALL", NotificationType: "not_fully_idle", BackgroundTasks: []json.RawMessage{json.RawMessage(`{}`)}, ProviderID: convID, TurnID: "step-0", Inputs: []string{"root work"}, LastAssistant: "nope"},
+			wantState: "busy",
+		},
+	} {
+		t.Run("e2e_"+tc.name, func(t *testing.T) {
+			s, binding := fakePaneService(t)
+			if err := s.ObserveSessionEvent(context.Background(), "antigravity", binding.Pane, SessionEvent{
+				Hook: "UserPromptSubmit", ProviderID: convID, TurnID: "step-0", Prompt: "root work",
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.ObserveSessionEvent(context.Background(), "antigravity", binding.Pane, tc.stopEvent); err != nil {
+				t.Fatal(err)
+			}
+			path, _ := s.lifecycleFile(binding)
+			var state record.Lifecycle
+			if err := journal.Read(path, &state); err != nil {
+				t.Fatal(err)
+			}
+			if state.State != tc.wantState {
+				t.Fatalf("%s: state=%q want %q (%+v)", tc.name, state.State, tc.wantState, state)
+			}
+		})
 	}
 
 	// End-to-end ObserveSessionEvent: UUID check, turn lifecycle, and foreign completion rejection.
@@ -229,7 +370,8 @@ func TestAntigravityNormalizeEventAndForeignCompletionRejection(t *testing.T) {
 	}
 	// Foreign Stop must record ProviderConflict and transition to unknown (SESSION_PROVIDER_CHANGED).
 	if err := s.ObserveSessionEvent(context.Background(), "antigravity", binding.Pane, SessionEvent{
-		Hook: "Stop", Source: "NO_TOOL_CALL", ProviderID: foreignID, TurnID: "step-0", Inputs: []string{"root work"}, LastAssistant: "hijack",
+		Hook: "Stop", Source: "NO_TOOL_CALL", NotificationType: "fully_idle",
+		ProviderID: foreignID, TurnID: "step-0", Inputs: []string{"root work"}, LastAssistant: "hijack",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -256,8 +398,8 @@ func TestAntigravityStoppedTranscriptTailAndProviderRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	home := t.TempDir()
-	t.Setenv("ANTIGRAVITY_HOME", home)
+	userHome, providerHome := makePrivateAntigravityHome(t)
+	t.Setenv("HOME", userHome)
 	t.Setenv("GEMINI_API_KEY", "")
 
 	const convID = "a1b2c3d4-1234-5678-9abc-0123456789ab"
@@ -279,7 +421,7 @@ func TestAntigravityStoppedTranscriptTailAndProviderRecovery(t *testing.T) {
 	if err := journal.Write(filepath.Join(dir, "result.json"), priorResult); err != nil {
 		t.Fatal(err)
 	}
-	writeAntigravityExecutionTranscript(t, home, convID, []string{
+	writeAntigravityExecutionTranscript(t, providerHome, convID, []string{
 		`{"step_index":0,"type":"USER_INPUT","status":"DONE","created_at":"2026-12-09T10:30:00Z","content":"<USER_REQUEST>\n` + escapeJSONContent(priorPrompt) + `\n</USER_REQUEST>"}`,
 		`{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-09T10:30:05Z","content":"Origin answer ready."}`,
 	})
@@ -287,7 +429,7 @@ func TestAntigravityStoppedTranscriptTailAndProviderRecovery(t *testing.T) {
 	stoppedBinding := SessionBinding{
 		ID: "old-agy", Name: "old-agy", PID: 1073741824, ProviderID: convID,
 		Directory: workspace.Directory, HostProof: sessionHostProof(), DirectoryProof: sessionDirectoryProof(workspace.Directory),
-		ProviderHome: home, ProviderHomeProof: sessionDirectoryProof(home),
+		ProviderHome: providerHome, ProviderHomeProof: sessionDirectoryProof(providerHome),
 		Scope:     "/sys/fs/cgroup/roami-disposable-proof/tmux-spawn-00000000-0000-4000-8000-000000000009.scope",
 		Processes: map[int]string{1073741824: "fixture-token"},
 	}
@@ -327,7 +469,7 @@ func TestAntigravityStoppedTranscriptTailAndProviderRecovery(t *testing.T) {
 	}
 
 	// Corrupt transcript into an unfinished turn -> recovery must fail closed.
-	writeAntigravityExecutionTranscript(t, home, convID, []string{
+	writeAntigravityExecutionTranscript(t, providerHome, convID, []string{
 		`{"step_index":0,"type":"USER_INPUT","status":"DONE","created_at":"2026-12-09T10:30:00Z","content":"<USER_REQUEST>\n` + escapeJSONContent(priorPrompt) + `\n</USER_REQUEST>"}`,
 		`{"step_index":1,"type":"PLANNER_RESPONSE","status":"RUNNING","content":"incomplete"}`,
 	})
@@ -346,12 +488,12 @@ func TestAntigravityTranscriptTailReconcileAndRecovery(t *testing.T) {
 		t.Skip("pane snapshot unavailable")
 	}
 	const convID = "a1b2c3d4-1234-5678-9abc-0123456789ab"
-	home := t.TempDir()
-	t.Setenv("ANTIGRAVITY_HOME", home)
+	userHome, providerHome := makePrivateAntigravityHome(t)
+	t.Setenv("HOME", userHome)
 
 	binding.ProviderID = convID
-	binding.ProviderHome = home
-	binding.ProviderHomeProof = sessionDirectoryProof(home)
+	binding.ProviderHome = providerHome
+	binding.ProviderHomeProof = sessionDirectoryProof(providerHome)
 	binding.Scope, binding.Processes = scope, scoped
 	binding.ForeignProcesses = map[int]string{}
 	descendants := process.Descendants(snapshot, binding.PID)
@@ -385,7 +527,7 @@ func TestAntigravityTranscriptTailReconcileAndRecovery(t *testing.T) {
 	}
 
 	// Incomplete transcript must fail closed in Status (keeps running).
-	writeAntigravityExecutionTranscript(t, home, convID, []string{
+	writeAntigravityExecutionTranscript(t, providerHome, convID, []string{
 		`{"step_index":0,"type":"USER_INPUT","status":"DONE","content":"<USER_REQUEST>\n` + escapeJSONContent(prompt) + `\n</USER_REQUEST>"}`,
 		`{"step_index":1,"type":"PLANNER_RESPONSE","status":"RUNNING","content":"working"}`,
 	})
@@ -407,7 +549,7 @@ func TestAntigravityTranscriptTailReconcileAndRecovery(t *testing.T) {
 	}
 
 	// Settled transcript reconciles lost Stop callback via ReconcileStatus.
-	writeAntigravityExecutionTranscript(t, home, convID, []string{
+	writeAntigravityExecutionTranscript(t, providerHome, convID, []string{
 		`{"step_index":0,"type":"USER_INPUT","status":"DONE","created_at":"2026-12-09T10:30:00Z","content":"<USER_REQUEST>\n` + escapeJSONContent(prompt) + `\n</USER_REQUEST>"}`,
 		`{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-09T10:30:02Z","content":"Reconciled answer."}`,
 	})
@@ -448,7 +590,7 @@ func TestAntigravityTranscriptTailReconcileAndRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	unlockWriter()
-	writeAntigravityExecutionTranscript(t, home, convID, []string{
+	writeAntigravityExecutionTranscript(t, providerHome, convID, []string{
 		`{"step_index":0,"type":"USER_INPUT","status":"DONE","created_at":"2026-12-09T10:30:00Z","content":"<USER_REQUEST>\n` + escapeJSONContent(prompt) + `\n</USER_REQUEST>"}`,
 		`{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-09T10:30:02Z","content":"Reconciled answer."}`,
 		`{"step_index":2,"type":"USER_INPUT","status":"DONE","created_at":"2026-12-09T10:31:00Z","content":"<USER_REQUEST>\n` + escapeJSONContent(reconcilePrompt) + `\n</USER_REQUEST>"}`,
@@ -471,7 +613,7 @@ func TestAntigravityTranscriptTailReconcileAndRecovery(t *testing.T) {
 	stoppedBinding := SessionBinding{
 		ID: "old-agy", Name: "old-agy", PID: 1073741824, ProviderID: convID,
 		Directory: workspace.Directory, HostProof: sessionHostProof(), DirectoryProof: sessionDirectoryProof(workspace.Directory),
-		ProviderHome: home, ProviderHomeProof: sessionDirectoryProof(home),
+		ProviderHome: providerHome, ProviderHomeProof: sessionDirectoryProof(providerHome),
 		Scope:     "/sys/fs/cgroup/roami-disposable-proof/tmux-spawn-00000000-0000-4000-8000-000000000009.scope",
 		Processes: map[int]string{1073741824: "fixture-token"},
 	}
@@ -555,10 +697,10 @@ func TestAntigravityPersistentRunHelperProcess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	home := t.TempDir()
-	t.Setenv("ANTIGRAVITY_HOME", home)
+	userHome, providerHome := makePrivateAntigravityHome(t)
+	t.Setenv("HOME", userHome)
 	t.Setenv("GEMINI_API_KEY", "")
-	if err := os.WriteFile(filepath.Join(home, "antigravity-oauth-token"), []byte("oauth-ready"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(providerHome, "antigravity-oauth-token"), []byte("oauth-ready"), 0600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -573,7 +715,7 @@ func TestAntigravityPersistentRunHelperProcess(t *testing.T) {
 		stoppedBinding := SessionBinding{
 			ID: "old-agy-session", Name: "old-agy-session", PID: 1073741824, ProviderID: convID,
 			Directory: workspace.Directory, HostProof: sessionHostProof(), DirectoryProof: sessionDirectoryProof(workspace.Directory),
-			ProviderHome: home, ProviderHomeProof: sessionDirectoryProof(home),
+			ProviderHome: providerHome, ProviderHomeProof: sessionDirectoryProof(providerHome),
 			Scope:     "/sys/fs/cgroup/roami-disposable-proof/tmux-spawn-00000000-0000-4000-8000-000000000010.scope",
 			Processes: map[int]string{1073741824: "fixture-token"},
 		}
@@ -583,7 +725,7 @@ func TestAntigravityPersistentRunHelperProcess(t *testing.T) {
 			t.Fatal(err)
 		}
 		priorPrompt := record.SessionPrompt(priorDir, priorSpec)
-		writeAntigravityExecutionTranscript(t, home, convID, []string{
+		writeAntigravityExecutionTranscript(t, providerHome, convID, []string{
 			`{"step_index":0,"type":"USER_INPUT","status":"DONE","created_at":"2026-12-09T10:30:00Z","content":"<USER_REQUEST>\n` + escapeJSONContent(priorPrompt) + `\n</USER_REQUEST>"}`,
 			`{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-09T10:30:05Z","content":"prior done"}`,
 		})

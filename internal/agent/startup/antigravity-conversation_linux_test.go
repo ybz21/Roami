@@ -134,3 +134,73 @@ func TestOpenAntigravityTranscriptRejectsUnsafePaths(t *testing.T) {
 	}
 	reject()
 }
+
+func TestOpenAntigravityTranscriptInProviderHomeEnforcesStrictWalk(t *testing.T) {
+	const convID = "88a9e8ea-c52c-4a89-82c2-66ab5c93acdb"
+	userHome := t.TempDir()
+	if err := os.Chmod(userHome, 0700); err != nil {
+		t.Fatal(err)
+	}
+	providerHome := filepath.Join(userHome, ".gemini", "antigravity-cli")
+	logs := filepath.Join(providerHome, "brain", convID, ".system_generated", "logs")
+	if err := os.MkdirAll(logs, 0700); err != nil {
+		t.Fatal(err)
+	}
+	transcript := filepath.Join(logs, "transcript.jsonl")
+	if err := os.WriteFile(transcript, []byte("{}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	f, err := OpenAntigravityTranscriptInProviderHome(providerHome, convID)
+	if err != nil {
+		t.Fatalf("valid ProviderHome rejected: %v", err)
+	}
+	_ = f.Close()
+
+	// Symlinked ProviderHome must be rejected.
+	linkHome := filepath.Join(t.TempDir(), "linked-provider")
+	if err := os.Symlink(providerHome, linkHome); err != nil {
+		t.Fatal(err)
+	}
+	if bad, err := OpenAntigravityTranscriptInProviderHome(linkHome, convID); err == nil {
+		_ = bad.Close()
+		t.Fatal("symlinked ProviderHome accepted")
+	}
+
+	// Group-writable transcript (0664, 0620) must be rejected.
+	for _, perm := range []os.FileMode{0664, 0620} {
+		if err := os.Chmod(transcript, perm); err != nil {
+			t.Fatal(err)
+		}
+		if bad, err := OpenAntigravityTranscriptInProviderHome(providerHome, convID); err == nil {
+			_ = bad.Close()
+			t.Fatalf("group-writable transcript (%#o) accepted", perm)
+		}
+	}
+	if err := os.Chmod(transcript, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Group-writable parent directory (.gemini) must be rejected.
+	geminiDir := filepath.Join(userHome, ".gemini")
+	if err := os.Chmod(geminiDir, 0775); err != nil {
+		t.Fatal(err)
+	}
+	if bad, err := OpenAntigravityTranscriptInProviderHome(providerHome, convID); err == nil {
+		_ = bad.Close()
+		t.Fatal("group-writable .gemini dir accepted")
+	}
+	if err := os.Chmod(geminiDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+
+	// Hardlink (Nlink > 1) must be rejected.
+	hardlink := filepath.Join(logs, "hardlink.jsonl")
+	if err := os.Link(transcript, hardlink); err != nil {
+		t.Fatal(err)
+	}
+	if bad, err := OpenAntigravityTranscriptInProviderHome(providerHome, convID); err == nil {
+		_ = bad.Close()
+		t.Fatal("hardlinked transcript accepted")
+	}
+}

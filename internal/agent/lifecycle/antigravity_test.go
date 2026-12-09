@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func antigravityFixtureOptions(t *testing.T) (SessionOptions, string) {
@@ -27,7 +28,7 @@ func antigravityFixtureOptions(t *testing.T) (SessionOptions, string) {
 	stableExe := filepath.Join(root, "current", "bin", "roami")
 
 	agyBin := filepath.Join(root, "agy")
-	script := "#!/bin/sh\nif [ \"$1\" = \"--help\" ]; then\n  printf '%s\\n' '--settings' '--add-dir' '--prompt-interactive' '--conversation' '--log-file'\n  exit 0\nfi\nexit 1\n"
+	script := "#!/bin/sh\nif [ \"$1\" = \"--help\" ]; then\n  printf '%s\\n' '--settings' '--add-dir' '--prompt-interactive' '--conversation' '--log-file' >&2\n  exit 0\nfi\nexit 1\n"
 	if err := os.WriteFile(agyBin, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -139,22 +140,66 @@ func TestPrepareAntigravityScopesHooksAndRespectsOAuthVsAPIKey(t *testing.T) {
 	})
 }
 
-func TestAntigravityHookConfigurationPreservesStableSymlink(t *testing.T) {
+func TestAntigravityHookConfigurationUsesBridgeAndStableSymlink(t *testing.T) {
 	options, stableExe := antigravityFixtureOptions(t)
 	cfg, err := AntigravityHookConfiguration(options.Executable)
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, err := json.Marshal(cfg)
+	spec := cfg["roami-lifecycle"].(map[string]any)
+	command := spec["Stop"].([]any)[0].(map[string]any)["command"].(string)
+	if !strings.Contains(command, stableExe) || !strings.Contains(command, `"--executor","antigravity"`) {
+		t.Fatalf("hook config did not preserve stable symlink or bridge callback: %s", command)
+	}
+
+	// Execute the emitted hook-config command against a mock roami to prove camelCase -> SessionEvent translation.
+	captureFile := filepath.Join(t.TempDir(), "captured.json")
+	mockRoami := filepath.Join(t.TempDir(), "roami")
+	mockScript := `#!/usr/bin/env python3
+import sys
+with open(` + jsonStringLiteral(captureFile) + `, "w", encoding="utf-8") as fh:
+    fh.write(sys.stdin.read())
+print("{}")
+`
+	if err := os.WriteFile(mockRoami, []byte(mockScript), 0700); err != nil {
+		t.Fatal(err)
+	}
+	manualCfg, err := AntigravityHookConfiguration(mockRoami)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(raw), stableExe) || !strings.Contains(string(raw), "--executor antigravity --file -") {
-		t.Fatalf("hook config did not preserve stable symlink: %s", raw)
+	manualSpec := manualCfg["roami-lifecycle"].(map[string]any)
+	stopCmd := manualSpec["Stop"].([]any)[0].(map[string]any)["command"].(string)
+
+	const convID = "a1b2c3d4-1234-5678-9abc-0123456789ab"
+	payload, _ := json.Marshal(map[string]any{
+		"hookEventName":      "Stop",
+		"conversationId":     convID,
+		"rootConversationId": convID,
+		"lastUserInput":      "hello manual hook",
+		"terminationReason":  "NO_TOOL_CALL",
+		"fullyIdle":          true,
+	})
+	cmd := exec.Command("/bin/sh", "-c", stopCmd)
+	cmd.Stdin = strings.NewReader(string(payload))
+	out, err := cmd.CombinedOutput()
+	if err != nil || strings.TrimSpace(string(out)) != "{}" {
+		t.Fatalf("manual hook command failed: %v (%s)", err, out)
+	}
+	capturedRaw, err := os.ReadFile(captureFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(capturedRaw, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got["hook_event_name"] != "Stop" || got["session_id"] != convID || got["source"] != "NO_TOOL_CALL" || got["notification_type"] != "fully_idle" {
+		t.Fatalf("manual hook did not translate camelCase payload: %+v", got)
 	}
 }
 
-func TestAntigravityHookBridgeTranslatesEventsAndCancelDeny(t *testing.T) {
+func TestAntigravityHookBridgeTranslatesEventsStrictStopAndLargeTranscript(t *testing.T) {
 	t.Setenv("GEMINI_API_KEY", "")
 	options, _ := antigravityFixtureOptions(t)
 	captureFile := filepath.Join(t.TempDir(), "captured.json")
@@ -179,26 +224,33 @@ else:
 	}
 	bridgePath := filepath.Join(args[5], "roami_hook_bridge.py")
 
-	transcript := filepath.Join(t.TempDir(), "transcript_full.jsonl")
-	transcriptLines := strings.Join([]string{
-		`{"step_index":4,"type":"USER_INPUT","status":"DONE","content":"<USER_REQUEST>\nfix bug\n</USER_REQUEST>"}`,
-		`{"step_index":5,"type":"PLANNER_RESPONSE","status":"DONE","tool_calls":[{"name":"run_command"}]}`,
-		`{"step_index":6,"type":"GENERIC","status":"DONE","content":"ok"}`,
-		`{"step_index":7,"type":"PLANNER_RESPONSE","status":"DONE","content":"Fixed cleanly."}`,
-	}, "\n") + "\n"
-	if err := os.WriteFile(transcript, []byte(transcriptLines), 0600); err != nil {
+	// Build a large (> 4 MiB) transcript so any full-file scan on tool/start hooks would be exposed,
+	// and verify Stop extracts the final answer via bounded reverse tail read.
+	largeTranscript := filepath.Join(t.TempDir(), "transcript_full.jsonl")
+	var b strings.Builder
+	filler := strings.Repeat("x", 4096)
+	for i := 0; i < 1100; i++ {
+		b.WriteString(`{"step_index":0,"type":"GENERIC","status":"DONE","content":"` + filler + `"}` + "\n")
+	}
+	b.WriteString(`{"step_index":4,"type":"USER_INPUT","status":"DONE","content":"<USER_REQUEST>\nfix bug\n</USER_REQUEST>"}` + "\n")
+	b.WriteString(`{"step_index":5,"type":"PLANNER_RESPONSE","status":"DONE","tool_calls":[{"name":"run_command"}]}` + "\n")
+	b.WriteString(`{"step_index":6,"type":"GENERIC","status":"DONE","content":"ok"}` + "\n")
+	b.WriteString(`{"step_index":7,"type":"PLANNER_RESPONSE","status":"DONE","content":"Fixed cleanly."}` + "\n")
+	if err := os.WriteFile(largeTranscript, []byte(b.String()), 0600); err != nil {
 		t.Fatal(err)
 	}
 
 	const convID = "a1b2c3d4-1234-5678-9abc-0123456789ab"
-	runBridge := func(payload map[string]any, env ...string) (string, map[string]any) {
+	runBridge := func(payload map[string]any, env ...string) (string, map[string]any, time.Duration) {
 		t.Helper()
 		_ = os.Remove(captureFile)
 		raw, _ := json.Marshal(payload)
+		start := time.Now()
 		cmd := exec.Command("python3", bridgePath)
 		cmd.Stdin = strings.NewReader(string(raw))
 		cmd.Env = append(os.Environ(), env...)
 		out, err := cmd.CombinedOutput()
+		elapsed := time.Since(start)
 		if err != nil {
 			t.Fatalf("bridge failed: %v (%s)", err, out)
 		}
@@ -206,25 +258,36 @@ else:
 		if rawCap, readErr := os.ReadFile(captureFile); readErr == nil {
 			_ = json.Unmarshal(rawCap, &captured)
 		}
-		return strings.TrimSpace(string(out)), captured
+		return strings.TrimSpace(string(out)), captured, elapsed
 	}
 
-	// PreInvocation invocationNum=0 maps to UserPromptSubmit with step-4 turn_id.
-	out, got := runBridge(map[string]any{
+	// SessionStart never touches transcriptPath (use nonexistent path to prove it).
+	out, got, _ := runBridge(map[string]any{
+		"hookEventName":      "SessionStart",
+		"conversationId":     convID,
+		"rootConversationId": convID,
+		"transcriptPath":     "/nonexistent/should/not/be/opened.jsonl",
+	})
+	if out != "{}" || got["hook_event_name"] != "SessionStart" || got["session_id"] != convID {
+		t.Fatalf("SessionStart out=%q captured=%+v", out, got)
+	}
+
+	// PreInvocation invocationNum=0 maps to UserPromptSubmit and persists turn_id=step-4 in O(1).
+	out, got, _ = runBridge(map[string]any{
 		"hookEventName":      "PreInvocation",
 		"conversationId":     convID,
 		"rootConversationId": convID,
 		"invocationNum":      0,
 		"initialNumSteps":    5,
 		"lastUserInput":      "fix bug",
-		"transcriptPath":     transcript,
+		"transcriptPath":     "/nonexistent/should/not/be/opened.jsonl",
 	})
 	if out != "{}" || got["hook_event_name"] != "UserPromptSubmit" || got["session_id"] != convID || got["turn_id"] != "step-4" || got["prompt"] != "fix bug" {
 		t.Fatalf("PreInvocation inv=0 out=%q captured=%+v", out, got)
 	}
 
 	// Follow-up PreInvocation (invocationNum=1) is a no-op.
-	out, got = runBridge(map[string]any{
+	out, got, _ = runBridge(map[string]any{
 		"hookEventName":  "PreInvocation",
 		"conversationId": convID,
 		"invocationNum":  1,
@@ -234,36 +297,103 @@ else:
 		t.Fatalf("PreInvocation inv=1 should be ignored: out=%q captured=%+v", out, got)
 	}
 
-	// PreToolUse translates cancel deny into strict agy protojson.
-	out, got = runBridge(map[string]any{
-		"hookEventName":      "PreToolUse",
+	// PreToolUse cancel-deny reads turn_id from O(1) turn state without opening transcriptPath.
+	for i := 0; i < 5; i++ {
+		out, got, elapsed := runBridge(map[string]any{
+			"hookEventName":      "PreToolUse",
+			"conversationId":     convID,
+			"rootConversationId": convID,
+			"toolCall":           map[string]any{"id": "toolu_42", "name": "run_command"},
+			"transcriptPath":     largeTranscript,
+		}, "ROAMI_MOCK_DENY=1")
+		var deny map[string]any
+		if json.Unmarshal([]byte(out), &deny) != nil || deny["decision"] != "deny" || got["tool_use_id"] != "toolu_42" || got["turn_id"] != "step-4" {
+			t.Fatalf("PreToolUse deny #%d out=%q captured=%+v", i, out, got)
+		}
+		if elapsed > 2*time.Second {
+			t.Fatalf("PreToolUse cancel-deny too slow (%v), likely scanning transcript", elapsed)
+		}
+	}
+
+	// PostToolUse also reuses persisted turn_id without scanning transcriptPath.
+	out, got, _ = runBridge(map[string]any{
+		"hookEventName":      "PostToolUse",
 		"conversationId":     convID,
 		"rootConversationId": convID,
 		"toolCall":           map[string]any{"id": "toolu_42", "name": "run_command"},
-		"transcriptPath":     transcript,
-	}, "ROAMI_MOCK_DENY=1")
-	var deny map[string]any
-	if json.Unmarshal([]byte(out), &deny) != nil || deny["decision"] != "deny" || got["tool_use_id"] != "toolu_42" || got["turn_id"] != "step-4" {
-		t.Fatalf("PreToolUse deny out=%q captured=%+v", out, got)
+		"transcriptPath":     "/nonexistent/should/not/be/opened.jsonl",
+	})
+	if out != "{}" || got["hook_event_name"] != "PostToolUse" || got["turn_id"] != "step-4" || got["tool_use_id"] != "toolu_42" {
+		t.Fatalf("PostToolUse out=%q captured=%+v", out, got)
 	}
 
-	// Stop extracts final assistant response, prompt inputs, and terminationReason.
-	out, got = runBridge(map[string]any{
+	// Stop extracts final assistant response from >4 MiB transcript via bounded tail read and sets explicit fully_idle.
+	out, got, elapsed := runBridge(map[string]any{
 		"hookEventName":      "Stop",
 		"conversationId":     convID,
 		"rootConversationId": convID,
 		"lastUserInput":      "fix bug",
 		"terminationReason":  "NO_TOOL_CALL",
 		"fullyIdle":          true,
-		"transcriptPath":     transcript,
+		"transcriptPath":     largeTranscript,
 	})
-	if out != "{}" || got["hook_event_name"] != "Stop" || got["turn_id"] != "step-4" || got["source"] != "NO_TOOL_CALL" || got["last-assistant-message"] != "Fixed cleanly." {
+	if out != "{}" || got["hook_event_name"] != "Stop" || got["turn_id"] != "step-4" || got["source"] != "NO_TOOL_CALL" || got["notification_type"] != "fully_idle" || got["last-assistant-message"] != "Fixed cleanly." {
 		t.Fatalf("Stop out=%q captured=%+v", out, got)
+	}
+	if elapsed > 2*time.Second {
+		t.Fatalf("Stop bounded tail read too slow: %v", elapsed)
+	}
+
+	// Missing terminationReason, missing fullyIdle, non-bool fullyIdle, and fullyIdle=false all fail closed.
+	_, missingReason, _ := runBridge(map[string]any{
+		"hookEventName":      "Stop",
+		"conversationId":     convID,
+		"rootConversationId": convID,
+		"lastUserInput":      "fix bug",
+		"fullyIdle":          true,
+	})
+	if missingReason["source"] != "MISSING_TERMINATION_REASON" {
+		t.Fatalf("missing terminationReason=%+v", missingReason)
+	}
+
+	_, missingIdle, _ := runBridge(map[string]any{
+		"hookEventName":      "Stop",
+		"conversationId":     convID,
+		"rootConversationId": convID,
+		"lastUserInput":      "fix bug",
+		"terminationReason":  "NO_TOOL_CALL",
+	})
+	if missingIdle["notification_type"] != "missing_fully_idle" {
+		t.Fatalf("missing fullyIdle=%+v", missingIdle)
+	}
+
+	_, nonBoolIdle, _ := runBridge(map[string]any{
+		"hookEventName":      "Stop",
+		"conversationId":     convID,
+		"rootConversationId": convID,
+		"lastUserInput":      "fix bug",
+		"terminationReason":  "NO_TOOL_CALL",
+		"fullyIdle":          "true",
+	})
+	if nonBoolIdle["notification_type"] != "missing_fully_idle" {
+		t.Fatalf("non-bool fullyIdle=%+v", nonBoolIdle)
+	}
+
+	_, falseIdle, _ := runBridge(map[string]any{
+		"hookEventName":      "Stop",
+		"conversationId":     convID,
+		"rootConversationId": convID,
+		"lastUserInput":      "fix bug",
+		"terminationReason":  "NO_TOOL_CALL",
+		"fullyIdle":          false,
+	})
+	if falseIdle["notification_type"] != "not_fully_idle" || falseIdle["background_tasks"] == nil {
+		t.Fatalf("fullyIdle=false=%+v", falseIdle)
 	}
 
 	// Subagent event sets agent_id so root turn ignores it.
 	const childID = "b1b2c3d4-1234-5678-9abc-0123456789ab"
-	out, got = runBridge(map[string]any{
+	out, got, _ = runBridge(map[string]any{
 		"hookEventName":      "Stop",
 		"conversationId":     childID,
 		"rootConversationId": convID,

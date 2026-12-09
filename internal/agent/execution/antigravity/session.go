@@ -11,6 +11,5 @@ type Host interface {
 }
 
 type Session struct {
-	Host             Host
-	HomeDir, DataDir string
+	Host Host
 }

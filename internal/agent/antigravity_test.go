@@ -10,7 +10,6 @@ func TestAntigravityManagedAuthSupportsAPIKeyAndOAuth(t *testing.T) {
 	t.Run("unconfigured", func(t *testing.T) {
 		home := t.TempDir()
 		t.Setenv("HOME", home)
-		t.Setenv(AntigravityHomeEnvKey, "")
 		t.Setenv("GEMINI_API_KEY", "")
 		if AntigravityManagedConfigured() || AntigravityHasAPIKey() || AntigravityHasOAuthToken() || AntigravityUseAPIKey() {
 			t.Fatal("unconfigured environment reported managed antigravity")
@@ -23,7 +22,6 @@ func TestAntigravityManagedAuthSupportsAPIKeyAndOAuth(t *testing.T) {
 	t.Run("api key only", func(t *testing.T) {
 		home := t.TempDir()
 		t.Setenv("HOME", home)
-		t.Setenv(AntigravityHomeEnvKey, "")
 		t.Setenv("GEMINI_API_KEY", "test-key")
 		if !AntigravityManagedConfigured() || !AntigravityHasAPIKey() || AntigravityHasOAuthToken() || !AntigravityUseAPIKey() {
 			t.Fatal("API key auth not detected")
@@ -36,7 +34,6 @@ func TestAntigravityManagedAuthSupportsAPIKeyAndOAuth(t *testing.T) {
 	t.Run("default home oauth token", func(t *testing.T) {
 		home := t.TempDir()
 		t.Setenv("HOME", home)
-		t.Setenv(AntigravityHomeEnvKey, "")
 		t.Setenv("GEMINI_API_KEY", "")
 		agyDir := filepath.Join(home, ".gemini", "antigravity-cli")
 		if err := os.MkdirAll(agyDir, 0700); err != nil {
@@ -54,25 +51,52 @@ func TestAntigravityManagedAuthSupportsAPIKeyAndOAuth(t *testing.T) {
 		}
 	})
 
-	t.Run("explicit home oauth token", func(t *testing.T) {
-		explicit := t.TempDir()
-		t.Setenv("HOME", t.TempDir())
-		t.Setenv(AntigravityHomeEnvKey, explicit)
-		t.Setenv("GEMINI_API_KEY", "")
-		if err := os.WriteFile(filepath.Join(explicit, "antigravity-oauth-token"), []byte(`{"access_token":"x"}`), 0600); err != nil {
+	t.Run("canonical symlinked home and ignored unsupported env", func(t *testing.T) {
+		realHome := t.TempDir()
+		linkParent := t.TempDir()
+		linkHome := filepath.Join(linkParent, "home-link")
+		if err := os.Symlink(realHome, linkHome); err != nil {
 			t.Fatal(err)
 		}
-		if !AntigravityManagedConfigured() || !AntigravityHasOAuthToken() || AntigravityUseAPIKey() {
-			t.Fatal("explicit ANTIGRAVITY_HOME OAuth token not detected")
+		ignored := t.TempDir()
+		if err := os.WriteFile(filepath.Join(ignored, "antigravity-oauth-token"), []byte("ignored-token"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("HOME", linkHome)
+		t.Setenv("ANTIGRAVITY_HOME", ignored)
+		t.Setenv("GEMINI_API_KEY", "")
+
+		gotUserHome, err := AntigravityUserHomeDir()
+		if err != nil || gotUserHome != realHome {
+			t.Fatalf("AntigravityUserHomeDir()=%q,%v want %q", gotUserHome, err, realHome)
+		}
+		wantHome := filepath.Join(realHome, ".gemini", "antigravity-cli")
+		if got := AntigravityHomeDir(); got != wantHome {
+			t.Fatalf("AntigravityHomeDir()=%q want %q", got, wantHome)
+		}
+		if AntigravityHasOAuthToken() {
+			t.Fatal("unsupported ANTIGRAVITY_HOME env var must not be honored")
+		}
+		if err := os.MkdirAll(wantHome, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(wantHome, "antigravity-oauth-token"), []byte("real-oauth"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if !AntigravityHasOAuthToken() || !AntigravityManagedConfigured() {
+			t.Fatal("symlinked HOME canonical OAuth token not detected")
 		}
 	})
 
 	t.Run("empty or directory oauth token rejected", func(t *testing.T) {
-		explicit := t.TempDir()
-		t.Setenv("HOME", t.TempDir())
-		t.Setenv(AntigravityHomeEnvKey, explicit)
+		home := t.TempDir()
+		t.Setenv("HOME", home)
 		t.Setenv("GEMINI_API_KEY", "")
-		tokenPath := filepath.Join(explicit, "antigravity-oauth-token")
+		agyDir := filepath.Join(home, ".gemini", "antigravity-cli")
+		if err := os.MkdirAll(agyDir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		tokenPath := filepath.Join(agyDir, "antigravity-oauth-token")
 		if err := os.WriteFile(tokenPath, []byte("   \n"), 0600); err != nil {
 			t.Fatal(err)
 		}

@@ -23,3 +23,7 @@ func FindAntigravityConversation(string, int) (AntigravityConversation, bool) {
 func OpenAntigravityTranscript(AntigravityConversation) (*AntigravityTranscriptFile, error) {
 	return nil, os.ErrNotExist
 }
+
+func OpenAntigravityTranscriptInProviderHome(string, string) (*AntigravityTranscriptFile, error) {
+	return nil, os.ErrNotExist
+}

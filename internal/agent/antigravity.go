@@ -10,21 +10,35 @@ import (
 
 const (
 	AntigravityAPIKeySettings   = `{"modelProvider":"gemini"}`
-	AntigravityHomeEnvKey       = "ANTIGRAVITY_HOME"
 	antigravityOAuthTokenFile   = "antigravity-oauth-token"
 	maxAntigravityOAuthFileSize = 1 << 20
 )
 
-// AntigravityHomeDir returns the active Antigravity CLI home directory.
-func AntigravityHomeDir() string {
-	if explicit := strings.TrimSpace(os.Getenv(AntigravityHomeEnvKey)); explicit != "" {
-		return explicit
-	}
+// AntigravityUserHomeDir returns the canonical user home directory used by agy.
+// agy 1.5.x always anchors its state at <user-home>/.gemini/antigravity-cli.
+func AntigravityUserHomeDir() (string, error) {
 	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
+	if err != nil || home == "" || !filepath.IsAbs(home) {
+		return "", os.ErrNotExist
+	}
+	resolved, err := filepath.EvalSymlinks(home)
+	if err != nil || !filepath.IsAbs(resolved) {
+		return "", os.ErrNotExist
+	}
+	return filepath.Clean(resolved), nil
+}
+
+// AntigravityHomeDir returns the canonical Antigravity CLI home directory (<home>/.gemini/antigravity-cli).
+func AntigravityHomeDir() string {
+	userHome, err := AntigravityUserHomeDir()
+	if err != nil {
 		return ""
 	}
-	return filepath.Join(home, ".gemini", "antigravity-cli")
+	dir := filepath.Join(userHome, ".gemini", "antigravity-cli")
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil && filepath.IsAbs(resolved) {
+		return filepath.Clean(resolved)
+	}
+	return dir
 }
 
 // AntigravityHasAPIKey reports whether GEMINI_API_KEY is configured in the environment.

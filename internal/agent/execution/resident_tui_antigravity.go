@@ -31,14 +31,14 @@ func init() {
 }
 
 func (s Service) antigravity() antigravityexec.Session {
-	return antigravityexec.Session{Host: providerHost{s}, HomeDir: s.Runtime.HomeDir, DataDir: s.Runtime.DataDir}
+	return antigravityexec.Session{Host: providerHost{s}}
 }
 
 func (antigravityResidentTUIAdapter) Kind() string              { return "antigravity" }
 func (antigravityResidentTUIAdapter) SupportsResidentTUI() bool { return true }
 
 func (antigravityResidentTUIAdapter) HomeProfile() (string, string) {
-	return agent.AntigravityHomeEnvKey, filepath.Join(".gemini", "antigravity-cli")
+	return "", filepath.Join(".gemini", "antigravity-cli")
 }
 
 func (antigravityResidentTUIAdapter) HookConfig(executable string) (map[string]any, error) {
@@ -84,11 +84,17 @@ func (antigravityResidentTUIAdapter) NormalizeEvent(event SessionEvent) (Session
 	case "PostInvocation":
 		return event, false, true
 	case "Stop":
-		if len(event.BackgroundTasks) > 0 || event.Source == "not_fully_idle" {
+		// Require explicit normal termination reason; missing or abnormal reasons fail closed.
+		if event.Source != "NO_TOOL_CALL" {
+			event.Hook = "Interrupt"
+			return event, false, false
+		}
+		// Explicitly non-idle Stop (background tasks still running) must not complete.
+		if len(event.BackgroundTasks) > 0 || event.NotificationType == "not_fully_idle" {
 			return event, false, true
 		}
-		// Non-normal stop reasons (ERROR, USER_CANCELED, MAX_INVOCATIONS, etc.) must fail closed.
-		if event.Source != "" && event.Source != "NO_TOOL_CALL" {
+		// Missing or non-boolean fullyIdle proof must fail closed rather than silently succeeding.
+		if event.NotificationType != "fully_idle" {
 			event.Hook = "Interrupt"
 			return event, false, false
 		}

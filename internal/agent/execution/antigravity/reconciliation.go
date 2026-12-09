@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"time"
@@ -13,14 +14,47 @@ import (
 	"github.com/ybz21/Roami/internal/agent/execution/record"
 )
 
+func checkCancelMarker(dir string) (bool, error) {
+	info, err := os.Stat(filepath.Join(dir, "cancel.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("SESSION_CANCEL_CHECK_FAILED: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return false, fmt.Errorf("SESSION_CANCEL_CHECK_FAILED")
+	}
+	return true, nil
+}
+
+// bindingsMatch verifies all security identity fields between two recorded session bindings.
+func bindingsMatch(a, b record.SessionBinding) bool {
+	if a.Name != b.Name || a.ID != b.ID || a.TmuxID != b.TmuxID || a.NativeProcess != b.NativeProcess ||
+		a.Created != b.Created || a.Server != b.Server || a.Pane != b.Pane || a.PID <= 0 || a.PID != b.PID ||
+		a.Directory == "" || a.Directory != b.Directory ||
+		a.ProviderID == "" || a.ProviderID != b.ProviderID ||
+		a.HostProof == "" || a.HostProof != b.HostProof ||
+		a.DirectoryProof == "" || a.DirectoryProof != b.DirectoryProof ||
+		a.ProviderHome == "" || a.ProviderHome != b.ProviderHome ||
+		a.ProviderHomeProof == "" || a.ProviderHomeProof != b.ProviderHomeProof ||
+		a.Scope == "" || a.Scope != b.Scope ||
+		a.ResourceID() != b.ResourceID() {
+		return false
+	}
+	if a.Processes[a.PID] == "" || !maps.Equal(a.Processes, b.Processes) || !maps.Equal(a.ForeignProcesses, b.ForeignProcesses) {
+		return false
+	}
+	return true
+}
+
 // ReconcileCompletion settles a busy Antigravity turn when a Stop callback was lost,
-// requiring both process stop proof and verified transcript completion.
+// requiring full binding identity equality, process stop proof, fail-closed cancel checks,
+// and verified transcript completion.
 func (s Session) ReconcileCompletion(key string, status record.Status, state *record.Lifecycle, statePath string) (record.Status, bool, error) {
 	if status.Binding == nil || state.Executor != "antigravity" || state.LaunchKey != key || state.State != "busy" ||
 		state.TurnID == "" || state.PromptHash == "" || len(state.Tools) != 0 || state.ProviderConflict != nil ||
-		state.Binding.ProviderID == "" || state.Binding.ProviderID != status.Binding.ProviderID ||
-		state.Binding.ResourceID() != status.Binding.ResourceID() || state.Binding.PID != status.Binding.PID ||
-		state.Binding.Directory != status.Binding.Directory {
+		!bindingsMatch(state.Binding, *status.Binding) {
 		return status, false, nil
 	}
 	dir, err := s.Host.Directory(key)
@@ -32,11 +66,24 @@ func (s Session) ReconcileCompletion(key string, status record.Status, state *re
 		record.Hash(record.SessionPrompt(dir, spec)) != state.PromptHash {
 		return status, false, nil
 	}
-	_, cancelErr := os.Stat(filepath.Join(dir, "cancel.json"))
-	cancelled := cancelErr == nil
-	result, evidence := TranscriptOutcome(*status.Binding, state.TurnID, state.PromptHash, cancelled)
-	if result == nil || !process.Stopped(*status.Binding) {
+	cancelled, err := checkCancelMarker(dir)
+	if err != nil {
+		return status, false, err
+	}
+	result, evidence := TranscriptOutcome(state.Binding, state.TurnID, state.PromptHash, cancelled)
+	if result == nil || !process.Stopped(state.Binding) {
 		return status, false, nil
+	}
+	// Re-check cancel marker under the held lifecycle lock immediately before publishing terminal state.
+	cancelledNow, err := checkCancelMarker(dir)
+	if err != nil {
+		return status, false, err
+	}
+	if cancelledNow != cancelled {
+		result, evidence = TranscriptOutcome(state.Binding, state.TurnID, state.PromptHash, cancelledNow)
+		if result == nil || !process.Stopped(state.Binding) {
+			return status, false, nil
+		}
 	}
 	stopped := true
 	result.InputStopped, result.OutcomeKnown, result.StopEvidence = &stopped, &stopped, evidence
@@ -70,27 +117,31 @@ func (s Session) ReconcileCompletion(key string, status record.Status, state *re
 	return status, true, nil
 }
 
-// Reconcile settles an unknown Antigravity execution only after double-checking stop proof,
-// transcript evidence stability, and workspace writer ownership.
+// Reconcile settles an unknown Antigravity execution only after double-checking binding equality,
+// stop proof, transcript evidence stability, fail-closed cancel status, and workspace writer ownership.
 func (s Session) Reconcile(ctx context.Context, key, dir, statePath string, spec record.Spec, receipt record.Receipt, binding record.SessionBinding, state *record.Lifecycle, previous record.Result, hasResult bool) (record.Status, error) {
 	empty := record.Status{}
 	if state.Executor != "antigravity" || state.State != "unknown" || state.LaunchKey != key ||
 		state.ProviderConflict != nil || state.TurnID == "" || len(state.Tools) != 0 ||
-		receipt.Binding == nil || state.Binding.ProviderID != receipt.Binding.ProviderID ||
+		receipt.Binding == nil || !bindingsMatch(state.Binding, *receipt.Binding) ||
 		state.Binding.ResourceID() != binding.ResourceID() || state.Binding.PID != binding.PID ||
 		state.Binding.Directory != binding.Directory ||
+		state.Binding.HostProof != binding.HostProof ||
+		state.Binding.DirectoryProof != binding.DirectoryProof ||
 		state.PromptHash != record.Hash(record.SessionPrompt(dir, spec)) {
 		return empty, fmt.Errorf("SESSION_RECONCILIATION_SCOPE_REQUIRED")
 	}
 	if err := ctx.Err(); err != nil {
 		return empty, err
 	}
-	_, cancelErr := os.Stat(filepath.Join(dir, "cancel.json"))
-	cancelled := cancelErr == nil
-	observe := func() (*record.Result, string) {
-		return TranscriptOutcome(state.Binding, state.TurnID, state.PromptHash, cancelled)
+	cancelled, err := checkCancelMarker(dir)
+	if err != nil {
+		return empty, err
 	}
-	result, evidence := observe()
+	observe := func(wantCancelled bool) (*record.Result, string) {
+		return TranscriptOutcome(state.Binding, state.TurnID, state.PromptHash, wantCancelled)
+	}
+	result, evidence := observe(cancelled)
 	if result == nil || !process.Stopped(state.Binding) {
 		return empty, fmt.Errorf("SESSION_RECONCILIATION_STOP_UNCONFIRMED")
 	}
@@ -111,7 +162,14 @@ func (s Session) Reconcile(ctx context.Context, key, dir, statePath string, spec
 	if journal.Read(filepath.Join(root, "writer.json"), &writer) != nil || !hasResult && writer.Key != key {
 		return empty, fmt.Errorf("SESSION_RECONCILIATION_WORKSPACE_CHANGED")
 	}
-	checked, latest := observe()
+	cancelledNow, err := checkCancelMarker(dir)
+	if err != nil {
+		return empty, err
+	}
+	if cancelledNow != cancelled {
+		return empty, fmt.Errorf("SESSION_RECONCILIATION_EVIDENCE_CHANGED")
+	}
+	checked, latest := observe(cancelledNow)
 	if checked == nil || latest != evidence || !process.Stopped(state.Binding) {
 		return empty, fmt.Errorf("SESSION_RECONCILIATION_EVIDENCE_CHANGED")
 	}

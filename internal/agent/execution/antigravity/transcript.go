@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -18,7 +19,7 @@ import (
 	"github.com/ybz21/Roami/internal/agent/execution/output"
 	"github.com/ybz21/Roami/internal/agent/execution/record"
 	agentlifecycle "github.com/ybz21/Roami/internal/agent/lifecycle"
-	"github.com/ybz21/Roami/internal/fsguard"
+	agentstartup "github.com/ybz21/Roami/internal/agent/startup"
 )
 
 const maxAntigravityTranscriptBytes = 256 << 20
@@ -36,37 +37,44 @@ type antigravityStep struct {
 	} `json:"tool_calls"`
 }
 
-func ownedTranscriptPath(binding record.SessionBinding) (string, os.FileInfo) {
+// openVerifiedTranscript enforces mandatory canonical ProviderHome + ProviderHomeProof
+// and opens transcript.jsonl through the shared descriptor-walk primitive (NOFOLLOW, owner, 0022, Nlink==1).
+func openVerifiedTranscript(binding record.SessionBinding) (*agentstartup.AntigravityTranscriptFile, os.FileInfo, error) {
 	if !agent.ValidAntigravityConversationID(binding.ProviderID) {
-		return "", nil
+		return nil, nil, os.ErrInvalid
 	}
-	home := binding.ProviderHome
-	if home != "" && binding.ProviderHomeProof != "" && agentlifecycle.DirectoryProof(home) != binding.ProviderHomeProof {
-		return "", nil
+	if binding.ProviderHome == "" || !filepath.IsAbs(binding.ProviderHome) || binding.ProviderHomeProof == "" {
+		return nil, nil, os.ErrPermission
 	}
-	if home == "" {
-		home = agent.AntigravityHomeDir()
+	canonical, err := record.CanonicalDirectory(binding.ProviderHome)
+	if err != nil || canonical != binding.ProviderHome {
+		return nil, nil, os.ErrPermission
 	}
-	if home == "" {
-		return "", nil
+	if agentlifecycle.DirectoryProof(binding.ProviderHome) != binding.ProviderHomeProof {
+		return nil, nil, os.ErrPermission
 	}
-	brainRoot, err := filepath.EvalSymlinks(filepath.Join(home, "brain"))
+	tf, err := agentstartup.OpenAntigravityTranscriptInProviderHome(binding.ProviderHome, binding.ProviderID)
 	if err != nil {
-		return "", nil
+		return nil, nil, err
 	}
-	path := filepath.Join(brainRoot, binding.ProviderID, ".system_generated", "logs", "transcript.jsonl")
-	resolved, err := filepath.EvalSymlinks(path)
-	if err != nil || resolved != path {
-		return "", nil
+	info, err := tf.Stat()
+	if err != nil || info.Size() <= 0 || info.Size() > maxAntigravityTranscriptBytes {
+		_ = tf.Close()
+		return nil, nil, os.ErrPermission
 	}
-	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0002 != 0 || info.Size() == 0 || info.Size() > maxAntigravityTranscriptBytes {
-		return "", nil
+	return tf, info, nil
+}
+
+func transcriptUnchanged(binding record.SessionBinding, original *agentstartup.AntigravityTranscriptFile, info os.FileInfo) bool {
+	latest, latestInfo, err := openVerifiedTranscript(binding)
+	if err != nil {
+		return false
 	}
-	if !fsguard.OwnedByCurrentUser(info) {
-		return "", nil
-	}
-	return path, info
+	_ = latest.Close()
+	return latest.Device == original.Device &&
+		latest.Inode == original.Inode &&
+		latestInfo.Size() == info.Size() &&
+		latestInfo.ModTime().Equal(info.ModTime())
 }
 
 func stripUserRequest(content string) string {
@@ -91,48 +99,77 @@ func parseStepTurnID(turnID string) (int, bool) {
 	return n, true
 }
 
-// TranscriptTail reads the bounded assistant tail from a stopped Antigravity transcript.
+// TranscriptTail reads the bounded assistant tail from a stopped Antigravity transcript
+// using the same verified descriptor-walk and mandatory ProviderHomeProof checks.
 func TranscriptTail(binding record.SessionBinding) (record.TranscriptTail, error) {
-	path, info := ownedTranscriptPath(binding)
-	return record.ReadTranscriptTail(path, info, func(line []byte) string {
-		var step antigravityStep
-		if json.Unmarshal(line, &step) != nil || step.Type != "PLANNER_RESPONSE" || step.Status != "DONE" {
-			return ""
+	unavailable := fmt.Errorf("ROLLOVER_TRANSCRIPT_UNAVAILABLE")
+	tf, info, err := openVerifiedTranscript(binding)
+	if err != nil {
+		return record.TranscriptTail{}, unavailable
+	}
+	defer tf.Close()
+
+	end := info.Size()
+	start := max(int64(0), end-(256<<10))
+	data := make([]byte, end-start)
+	if _, err := tf.ReadAt(data, start); err != nil || len(data) == 0 || data[len(data)-1] != '\n' {
+		return record.TranscriptTail{}, unavailable
+	}
+	if start > 0 {
+		cut := bytes.IndexByte(data, '\n') + 1
+		if cut <= 0 || cut > len(data) {
+			return record.TranscriptTail{}, unavailable
 		}
-		return step.Content
-	})
+		start += int64(cut)
+		data = data[cut:]
+	}
+	if !transcriptUnchanged(binding, tf, info) {
+		return record.TranscriptTail{}, unavailable
+	}
+	lines := bytes.Split(data, []byte{'\n'})
+	var excerpts []string
+	for i := len(lines) - 1; i >= 0 && len(excerpts) < 6; i-- {
+		var step antigravityStep
+		if json.Unmarshal(lines[i], &step) != nil || step.Type != "PLANNER_RESPONSE" || step.Status != "DONE" {
+			continue
+		}
+		if text := strings.TrimSpace(step.Content); text != "" {
+			excerpts = append(excerpts, output.Truncate(text, 550))
+		}
+	}
+	if len(excerpts) == 0 {
+		return record.TranscriptTail{}, unavailable
+	}
+	for i, j := 0, len(excerpts)-1; i < j; i, j = i+1, j-1 {
+		excerpts[i], excerpts[j] = excerpts[j], excerpts[i]
+	}
+	return record.TranscriptTail{SHA256: record.Hash(string(data)), Start: start, End: end, Text: strings.Join(excerpts, "\n\n")}, nil
 }
 
 // TranscriptOutcome verifies read-only turn completion evidence from agy's transcript.jsonl.
-// Any incomplete write, running step, pending tool call, or subsequent user turn fails closed.
+// Any missing proof, unsafe permissions, incomplete write, running step, pending tool call,
+// or subsequent user turn fails closed.
 func TranscriptOutcome(binding record.SessionBinding, turnID, promptHash string, cancelled bool) (*record.Result, string) {
 	if !agent.ValidAntigravityConversationID(binding.ProviderID) || turnID == "" || promptHash == "" {
 		return nil, ""
 	}
-	path, info := ownedTranscriptPath(binding)
-	if info == nil {
-		return nil, ""
-	}
-	file, err := os.Open(path)
+	tf, info, err := openVerifiedTranscript(binding)
 	if err != nil {
 		return nil, ""
 	}
-	defer file.Close()
-	opened, err := file.Stat()
-	if err != nil || !os.SameFile(info, opened) || opened.Size() != info.Size() {
-		return nil, ""
-	}
+	defer tf.Close()
+
 	var tailByte [1]byte
-	if _, err := file.ReadAt(tailByte[:], info.Size()-1); err != nil || tailByte[0] != '\n' {
+	if _, err := tf.ReadAt(tailByte[:], info.Size()-1); err != nil || tailByte[0] != '\n' {
 		return nil, ""
 	}
-	if _, err := file.Seek(0, io.SeekStart); err != nil {
+	if _, err := tf.Seek(0, io.SeekStart); err != nil {
 		return nil, ""
 	}
 
 	wantStep, hasStepTurn := parseStepTurnID(turnID)
 	hash := sha256.New()
-	limited := &io.LimitedReader{R: io.TeeReader(file, hash), N: maxAntigravityTranscriptBytes + 1}
+	limited := &io.LimitedReader{R: io.TeeReader(tf.File, hash), N: maxAntigravityTranscriptBytes + 1}
 	reader := bufio.NewReaderSize(limited, 64<<10)
 
 	matched := false
@@ -273,8 +310,7 @@ func TranscriptOutcome(binding record.SessionBinding, turnID, promptHash string,
 	if limited.N == 0 {
 		return nil, ""
 	}
-	current, err := os.Lstat(path)
-	if err != nil || !os.SameFile(info, current) || current.Size() != info.Size() || !current.ModTime().Equal(info.ModTime()) {
+	if !transcriptUnchanged(binding, tf, info) {
 		return nil, ""
 	}
 	if !matched || followedByLaterTurn || running || pendingTools != 0 {
