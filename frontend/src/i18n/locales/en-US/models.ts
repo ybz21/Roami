@@ -50,7 +50,6 @@ export default {
   'modelUsage.by.sourceId': "By source",
   'modelUsage.by.agentKind': "By agent",
   'modelUsage.by.model': "By model",
-  'modelUsage.modelAndSource': "{model} · {source}",
   'modelUsage.share': "Share",
   'modelUsage.inspectGroup': "Audit requests for {name}",
   'modelUsage.openAudit': "Open audit",

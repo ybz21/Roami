@@ -7,10 +7,7 @@ import { gatewayDraft } from '../../settings/local-model-gateway'
 import type { GatewaySettingsController } from '../../settings/gateway-settings'
 import ModelUsageWorkspace from './ModelUsageWorkspace'
 vi.mock('../../../api', () => ({ api: vi.fn() }))
-vi.mock('../../../i18n', () => ({ useI18n: () => ({ t: (key: string, args?: Record<string, string>) => {
- if (key === 'modelUsage.modelAndSource') return `${args?.model} · ${args?.source}`
- return args?.timezone ? `${key} ${args.timezone}` : args?.name ? `${key} ${args.name}` : args?.id ? `${key} ${args.id}` : key
-}, locale: 'en-US' }) }))
+vi.mock('../../../i18n', () => ({ useI18n: () => ({ t: (key: string, args?: Record<string, string>) => args?.timezone ? `${key} ${args.timezone}` : args?.name ? `${key} ${args.name}` : args?.id ? `${key} ${args.id}` : key, locale: 'en-US' }) }))
 vi.mock('../../../layout', () => ({ useLayout: () => ({ phone: false }) }))
 vi.mock('../../settings/model-usage-chart', () => ({ ModelUsageChart: ({ onSelect,points,series }: {onSelect:(key:string)=>void;points:{key:string;values:number[]}[];series:{label:string}[]}) => <><div data-testid="chart-data">{JSON.stringify({points,series})}</div><button type="button" onClick={()=>onSelect(points[0]?.key==='0'?'10':'2026-11-10')}>Select interval</button></> }))
 const settings = { currency: 'USD', timezone: 'UTC', dailyLimit: 10, pricing: { default: { input_per_million: 1, output_per_million: 2, cache_read_per_million: 0.5 }, models: {} } }
@@ -22,7 +19,7 @@ const response = (path: string) => {
 const controller = { saved: settings, draft: gatewayDraft(settings), usageVersion: 0, saving: false, error: '', notice: null, retry: vi.fn(), discard: vi.fn(), save: vi.fn(), setDraft: vi.fn(), openReconcile: vi.fn() } as unknown as GatewaySettingsController
 function Harness() {
  const [mode, setMode] = useState<'overview' | 'audit'>('overview')
- return <><button type="button" onClick={() => setMode('overview')}>Overview test</button><button type="button" onClick={() => setMode('audit')}>Audit test</button><ModelUsageWorkspace mode={mode} controller={controller} sources={[{ id: 'a', name: 'Source A', baseUrl: '', protocol: 'openai-responses', authMode: 'api_key' }, { id: 'b', name: 'Source B', baseUrl: '', protocol: 'openai-responses', authMode: 'api_key' }]} onAudit={() => setMode('audit')} /></>
+ return <><button type="button" onClick={() => setMode('overview')}>Overview test</button><button type="button" onClick={() => setMode('audit')}>Audit test</button><ModelUsageWorkspace mode={mode} controller={controller} sources={[{ id: 'a', name: 'Source A', sourceKey: 'gateway-a', baseUrl: '', protocol: 'openai-responses', authMode: 'api_key' }, { id: 'b', name: 'Source B', sourceKey: 'gateway-b', baseUrl: '', protocol: 'openai-responses', authMode: 'api_key' }]} onAudit={() => setMode('audit')} /></>
 }
 beforeEach(() => {
  vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
@@ -31,16 +28,16 @@ beforeEach(() => {
 })
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.clearAllMocks() })
 
-it('separates same-named models by source and keeps both filters when opening audit', async () => {
+it('shows source-qualified gateway names and keeps both filters when opening audit', async () => {
  const { container } = render(<Harness />)
  const chart = await screen.findByTestId('chart-data')
  const hourly = JSON.parse(chart.textContent!)
- expect(hourly.series.map((series: { label: string }) => series.label)).toEqual(['fixture · Source A', 'fixture · Source B'])
+ expect(hourly.series.map((series: { label: string }) => series.label)).toEqual(['gateway-a/fixture', 'gateway-b/fixture'])
  expect(hourly.points[10].values).toEqual([30, 10])
- expect(container.querySelector('.model-usage-distribution')?.textContent).toContain('fixture · Source B · 25%')
+ expect(container.querySelector('.model-usage-distribution')?.textContent).toContain('gateway-b/fixture · 25%')
 
  fireEvent.click(screen.getByRole('radio', { name: 'agent.usage.range.7' }))
- const entry = await screen.findByRole('button', { name: 'fixture · Source B 10' })
+ const entry = await screen.findByRole('button', { name: 'gateway-b/fixture 10' })
  fireEvent.click(entry)
  expect(entry.getAttribute('aria-pressed')).toBe('true')
  fireEvent.click(screen.getByRole('button', { name: 'modelUsage.openAudit' }))

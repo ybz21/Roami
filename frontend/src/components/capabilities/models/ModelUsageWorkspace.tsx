@@ -11,7 +11,7 @@ import { gatewayTotals, gatewayUsage, type GatewayGroup } from '../../settings/l
 import { ModelUsageChart } from '../../settings/model-usage-chart'
 import type { GatewaySettingsController } from '../../settings/gateway-settings'
 import { initialUsageFilters, usageFilterQuery, useUsageWorkspace, type UsageFilters, type UsageWorkspaceData } from './model-usage-workspace-state'
-import type { ModelSource } from './model-hub-api'
+import { sourceModelName, type ModelSource } from './model-hub-api'
 import ModelUsageQuota from './ModelUsageQuota'
 import './model-usage-workspace.css'
 
@@ -79,7 +79,10 @@ export default function ModelUsageWorkspace({ mode, controller: c, sources, onAu
   const sortValue = (row: Totals) => sort === 'metric' ? metricValue(row) : row[sort as 'totalTokens']
   groups.sort((a, b) => (sortValue(b) - sortValue(a)) * (descending ? 1 : -1) || a.key.localeCompare(b.key))
   const groupName = ({ key, model, sourceId }: typeof groups[number]) => {
-    if (groupByModelAndSource) return t('modelUsage.modelAndSource', { model, source: sourceName(sourceId) })
+    if (groupByModelAndSource) {
+      const source = sources.find(source => source.id === sourceId)
+      return sourceModelName(source ?? { id: sourceId || t('modelUsage.unattributed') }, model)
+    }
     return group === 'sourceId' ? sourceName(key) : group === 'agentKind' ? agentName(key) : group === 'total' ? t('modelUsage.by.total') : key
   }
   const incomplete = (row: Totals) => row.pending > 0 || row.unknown > 0
