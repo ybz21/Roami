@@ -7,6 +7,7 @@ export default {
   'tabs.sessionResources': 'Conversation and files for {name}',
   'tabs.openSession': 'Open session {name}',
   'tabs.conversation': 'Conversation',
+  'tabs.session': 'Session',
   'tabs.closeFile': 'Close {name}',
   'tabs.returnToSession': 'Return to source session',
   'tabs.allFiles': 'Files',

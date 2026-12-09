@@ -870,7 +870,7 @@ export default function TerminalPane(props: {
           onClick={() => setActive(contentSession)}>
           {agentMarks(contentSession)}
           {t(nativeSessionId(contentSession) || agentKinds[contentSession] || claudeMap[contentSession]?.running || codexMap[contentSession]?.running || openCodeMap[contentSession]?.running
-            ? 'tabs.conversation' : 'common.terminal')}
+            ? 'tabs.conversation' : 'tabs.session')}
         </button>
       </span>
       {contentFiles.map(file => renderFileTab(file, file.path === curFile, contentSession))}
