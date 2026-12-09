@@ -8,7 +8,7 @@
 //	codex    不支持（只能事后认）             codex resume <id>
 //	pi       --session-id <uuid>（我们指定）  pi --session <id>
 //	antigravity 不支持                        agy --conversation <id>
-//	opencode 不支持                        不支持
+//	opencode 不支持（由可信插件回报）       opencode --session <id>
 //
 // 从前这些差异散成一串 `if kind == "codex"`（spawn/agent.go、revive、collect
 // 各判一次），加一型就得把这些地方全找一遍，漏一处就是那一型在某条路上悄悄失效——

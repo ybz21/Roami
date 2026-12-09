@@ -58,6 +58,18 @@ func (s Service) preparePersistentLaunch(ctx context.Context, dir string, spec S
 	return ac, binding, recoveryModel, nil
 }
 
+func (s Service) validatePersistentCommand(ctx context.Context, adapter ResidentTUIAdapter, spec Spec, ac spawn.AgentConfig, recoveryModel string) error {
+	if recoveryModel != "" {
+		ac.Model = recoveryModel
+	} else {
+		ac.Model = s.nativeModelID(ctx, spec.Executor, ac.Model)
+	}
+	if validator, ok := adapter.(ValidatedCommandBuilder); ok {
+		return validator.ValidateLaunchConfig(ac, spec.ResumeProvider)
+	}
+	return nil
+}
+
 func (s Service) buildPersistentCommand(ctx context.Context, adapter ResidentTUIAdapter, spec Spec, ac spawn.AgentConfig, recoveryModel, promptFile string) string {
 	if recoveryModel != "" {
 		ac.Model = recoveryModel
@@ -122,7 +134,13 @@ func (s Service) runPersistent(ctx context.Context, dir string, spec Spec) error
 	spawn.RecordAgentSession(s.Runtime, receipt.Session, ac)
 	lease()
 	// The TUI owns the pane and remains alive after each completion callback.
+	if err = s.validatePersistentCommand(ctx, adapter, spec, ac, recoveryModel); err != nil {
+		return s.failPersistent(dir, err)
+	}
 	command := s.buildPersistentCommand(ctx, adapter, spec, ac, recoveryModel, promptFile)
+	if strings.TrimSpace(command) == "" {
+		return s.failPersistent(dir, fmt.Errorf("SESSION_LAUNCH_COMMAND_UNAVAILABLE"))
+	}
 	if err = syscall.Exec("/bin/sh", []string{"sh", "-c", command}, gitcontext.ForDirectory(os.Environ())); err != nil {
 		return s.failPersistent(dir, err)
 	}

@@ -2,9 +2,12 @@ package spawn
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"regexp"
+	"sort"
 	"strings"
 
 	"github.com/ybz21/Roami/internal/agent"
@@ -33,6 +36,7 @@ type AgentConfig struct {
 	// 台账把它记下来，M3 的「重开并接回原对话」才有依据。codex 没有对应参数，忽略。
 	SessionUUID   string
 	lifecycleArgs []string
+	lifecycleEnv  agentlifecycle.InteractiveEnvBuilder
 }
 
 // DefaultAgentConfig mirrors _agent_defaults.
@@ -99,8 +103,43 @@ func (c AgentConfig) startOpts() agent.StartOpts {
 	}
 }
 
-// prefix 拼出 `cd '<工作目录>' && <bin> <参数…>`，参数由这一型自述。
+// prefix 拼出 `cd '<工作目录>' && [ENV=...] <bin> <参数…>`，参数由这一型自述。
 func (c AgentConfig) prefix(interactive bool) string {
+	cmd, err := c.prefixStrict(interactive)
+	if err != nil {
+		return ""
+	}
+	return cmd
+}
+
+func (c AgentConfig) interactiveEnvVars() (map[string]string, error) {
+	a := c.resolve()
+	if c.lifecycleEnv != nil {
+		env, err := c.lifecycleEnv.Env(c.Model)
+		if err != nil {
+			return nil, err
+		}
+		if a != nil && a.Kind() == "opencode" && env["OPENCODE_CONFIG_CONTENT"] == "" {
+			return nil, fmt.Errorf("OPENCODE_LIFECYCLE_CONFIG_MISSING")
+		}
+		return env, nil
+	}
+	if a != nil && a.Kind() == "opencode" {
+		if len(c.lifecycleArgs) > 0 {
+			return nil, fmt.Errorf("OPENCODE_LIFECYCLE_CONFIG_MISSING")
+		}
+		if c.Model != "" {
+			encoded, err := json.Marshal(map[string]any{"model": c.Model})
+			if err != nil {
+				return nil, err
+			}
+			return map[string]string{"OPENCODE_CONFIG_CONTENT": string(encoded)}, nil
+		}
+	}
+	return nil, nil
+}
+
+func (c AgentConfig) prefixStrict(interactive bool) (string, error) {
 	a := c.resolve()
 	var args []string
 	if a != nil {
@@ -110,7 +149,24 @@ func (c AgentConfig) prefix(interactive bool) string {
 			args = a.OneShotArgs(c.startOpts())
 		}
 	}
-	b := "cd " + shellQuote(c.Workdir) + " && " + shellWord(c.bin(a))
+	b := "cd " + shellQuote(c.Workdir) + " && "
+	if interactive {
+		env, err := c.interactiveEnvVars()
+		if err != nil {
+			return "", err
+		}
+		if len(env) > 0 {
+			keys := make([]string, 0, len(env))
+			for k := range env {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			for _, k := range keys {
+				b += k + "=" + shellQuote(env[k]) + " "
+			}
+		}
+	}
+	b += shellWord(c.bin(a))
 	if len(args) > 0 {
 		for _, arg := range args {
 			b += " " + shellWord(arg)
@@ -121,7 +177,29 @@ func (c AgentConfig) prefix(interactive bool) string {
 			b += " " + shellQuote(arg)
 		}
 	}
-	return b
+	return b, nil
+}
+
+// ValidateInteractiveLaunch verifies that any attached scoped lifecycle environment encodes cleanly.
+func (c AgentConfig) ValidateInteractiveLaunch() error {
+	_, err := c.interactiveEnvVars()
+	return err
+}
+
+func (c AgentConfig) interactivePromptFlag() string {
+	a := c.resolve()
+	if a == nil {
+		return ""
+	}
+	pf, ok := a.(interface{ PromptFlag() string })
+	if !ok || pf.PromptFlag() == "" {
+		return ""
+	}
+	args := a.InteractiveArgs(c.startOpts())
+	if len(args) > 0 && args[len(args)-1] == pf.PromptFlag() {
+		return ""
+	}
+	return pf.PromptFlag()
 }
 
 // PrepareInteractive keeps unsupported vendor versions usable without claiming continuation readiness.
@@ -142,7 +220,7 @@ func (c AgentConfig) PrepareInteractive(rt runtime.Runtime) (AgentConfig, error)
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	args, supported, err := agentlifecycle.PrepareInteractive(ctx, a.Kind(), agentlifecycle.SessionOptions{
+	args, env, supported, err := agentlifecycle.PrepareInteractiveConfig(ctx, a.Kind(), agentlifecycle.SessionOptions{
 		Binary: c.bin(a), Executable: executable, Directory: c.Workdir,
 		HomeDir: paths.Home, DataDir: paths.Data, DatabaseDir: paths.Database, BackupDir: paths.Backup,
 		ClaudeClassifierModel: c.ClaudeClassifierModel,
@@ -153,6 +231,7 @@ func (c AgentConfig) PrepareInteractive(rt runtime.Runtime) (AgentConfig, error)
 		return c, err
 	}
 	c.lifecycleArgs = args
+	c.lifecycleEnv = env
 	return c, nil
 }
 
@@ -163,7 +242,10 @@ func (c AgentConfig) ResumeInteractive(conversation string) string {
 			if clearUUID {
 				c.SessionUUID = ""
 			}
-			cmd := c.prefix(true)
+			cmd, err := c.prefixStrict(true)
+			if err != nil {
+				return ""
+			}
 			for i, arg := range args {
 				if i == len(args)-1 && arg == conversation {
 					cmd += " " + shellQuote(arg)
@@ -174,20 +256,43 @@ func (c AgentConfig) ResumeInteractive(conversation string) string {
 			return cmd
 		}
 	}
-	return c.prefix(true) + " resume " + shellQuote(conversation)
+	cmd, err := c.prefixStrict(true)
+	if err != nil {
+		return ""
+	}
+	return cmd + " resume " + shellQuote(conversation)
 }
 
 func (c AgentConfig) ResumeInteractiveFromPromptFile(conversation, path string) string {
-	return c.ResumeInteractive(conversation) + ` "$(cat ` + shellQuote(path) + `)"`
+	cmd := c.ResumeInteractive(conversation)
+	if cmd == "" {
+		return ""
+	}
+	if flag := c.interactivePromptFlag(); flag != "" {
+		return cmd + " " + shellWord(flag) + ` "$(cat ` + shellQuote(path) + `)"`
+	}
+	return cmd + ` "$(cat ` + shellQuote(path) + `)"`
 }
 
-func (c AgentConfig) HasLifecycleHooks() bool { return len(c.lifecycleArgs) > 0 }
+func (c AgentConfig) HasLifecycleHooks() bool {
+	if a := c.resolve(); a != nil && a.Kind() == "opencode" {
+		return len(c.lifecycleArgs) > 0 && c.lifecycleEnv != nil
+	}
+	return len(c.lifecycleArgs) > 0
+}
 
 // Command builds the shell command line that launches the agent, mirroring
 // _agent_cmd → _agent_claude_cmd / _agent_codex_cmd.
 func (c AgentConfig) Command(task string) string {
 	if c.Interactive {
-		return c.prefix(true) + " " + shellQuote(task)
+		cmd, err := c.prefixStrict(true)
+		if err != nil {
+			return ""
+		}
+		if flag := c.interactivePromptFlag(); flag != "" {
+			return cmd + " " + shellWord(flag) + " " + shellQuote(task)
+		}
+		return cmd + " " + shellQuote(task)
 	}
 	if a, ok := c.resolve().(interface{ OneShotPromptArg() bool }); ok && a.OneShotPromptArg() {
 		return c.prefix(false) + " " + shellQuote(task)
@@ -209,7 +314,14 @@ func (c AgentConfig) CommandFromPromptFile(path string) string {
 // initial prompt read from a file("$(cat …)" 注入,同 swarm members 的手法:
 // 多行 prompt 内联会被 send-keys 的换行当回车拆碎)。
 func (c AgentConfig) InteractiveFromPromptFile(path string) string {
-	return c.prefix(true) + ` "$(cat ` + shellQuote(path) + `)"`
+	cmd, err := c.prefixStrict(true)
+	if err != nil {
+		return ""
+	}
+	if flag := c.interactivePromptFlag(); flag != "" {
+		return cmd + " " + shellWord(flag) + ` "$(cat ` + shellQuote(path) + `)"`
+	}
+	return cmd + ` "$(cat ` + shellQuote(path) + `)"`
 }
 
 // heredoc appends a `<<'TTMUX_TASK_EOF'` block carrying the task verbatim,
