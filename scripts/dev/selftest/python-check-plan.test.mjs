@@ -41,7 +41,7 @@ for (const [name, selected] of [
   ['skills/catalog/presentation-design/SKILL.md', ['presentation']],
   ['skills/catalog/market-series-report/scripts/main.py', ['market']], ['skills/catalog/video-assembly/pyproject.toml', ['video']],
   ['agent-runtime/uv.lock', suites], ['requirements-dev.txt', suites], ['pytest.ini', suites], ['cases/case-99/input.csv', suites],
-  ['scripts/dev/selftest/retired-session-entries.sh', []], ['skills/sync-skills.sh', []], ['internal/okr/skills/okr-development/scripts/wake.py', ['runtime']],
+  ['scripts/dev/selftest/retired-session-entries.sh', []], ['scripts/dev/design-index.mjs', []], ['scripts/dev/selftest/design-index.test.mjs', []], ['.gitattributes', []], ['skills/sync-skills.sh', []], ['internal/okr/skills/okr-development/scripts/wake.py', ['runtime']],
   ['skills/README.md', []], ['skills/roami-session/SKILL.md', []], ['skills/cc-swarm/SKILL.md', []],
   ['skills/dev/babysit-pr/wait-codex-review.sh', []], ['skills/dev/dev-roles/SKILL.md', []],
   ['skills/dev/dev-roles/scripts/new.py', suites],

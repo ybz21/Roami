@@ -1,0 +1,2 @@
+# Combine parallel table-row additions cleanly; run `node scripts/dev/design-index.mjs --write` to restore canonical order.
+docs/design/README.md merge=union

@@ -213,7 +213,10 @@ For substantial requirements, keep these HTML files together in the topic direct
 - `tech.html` covers the implementation design, including code and module architecture.
 
 Link `index.html` from the topic's `README.md`. Use relative links between HTML pages and their
-assets. Record acceptance evidence in the matching design directory.
+assets. Record acceptance evidence in the matching design directory. Do not hand-edit the dated
+table in `docs/design/README.md` in feature PRs; regenerate it deterministically with
+`node scripts/dev/design-index.mjs --write` when syncing the archive (optional
+`<!-- design-summary: ... -->` comment in the topic's `README.md` sets the summary column).
 
 `AGENTS.md` contains durable repository rules only. Do not append design proposals, prototypes,
 acceptance logs, task status, or command output here. Link to the relevant document instead.
