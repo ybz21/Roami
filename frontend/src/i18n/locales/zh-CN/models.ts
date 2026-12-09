@@ -50,6 +50,7 @@ export default {
   'modelUsage.by.sourceId': "按模型源",
   'modelUsage.by.agentKind': "按智能体",
   'modelUsage.by.model': "按模型",
+  'modelUsage.modelAndSource': "{model} · {source}",
   'modelUsage.share': "占比",
   'modelUsage.inspectGroup': "查看 {name} 的审计记录",
   'modelUsage.openAudit': "进入审计",

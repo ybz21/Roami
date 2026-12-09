@@ -22,7 +22,7 @@ export default function ModelUsageWorkspace({ mode, controller: c, sources, onAu
   const gatewayAgentNames = useGatewayAgentNames(active)
   const [overviewFilters, setOverviewFilters] = useState(initialUsageFilters), [auditFilters,setAuditFilters]=useState(initialUsageFilters), [search, setSearch] = useState(() => initialUsageFilters().search)
   const filters = mode==='audit'?auditFilters:overviewFilters, setFilters = mode==='audit'?setAuditFilters:setOverviewFilters
-  const [grain,setGrain]=useState('hour'),[point,setPoint]=useState(''),[focus,setFocus]=useState<string|null>(null)
+  const [grain,setGrain]=useState('hour'),[point,setPoint]=useState(''),[focusedKey,setFocus]=useState<string|null>(null)
   const [group, setGroup] = useState<'sourceId' | 'agentKind' | 'model' | 'total'>('model'), [metric, setMetric] = useState('requests')
   const [sort, setSort] = useState('requests'), [descending, setDescending] = useState(true), [filtersOpen, setFiltersOpen] = useState(false)
   const scroll = useRef<HTMLDivElement>(null)
@@ -57,17 +57,40 @@ export default function ModelUsageWorkspace({ mode, controller: c, sources, onAu
   type Totals = ReturnType<typeof gatewayTotals>
   const metricValue = (value: Totals) => currencies.includes(activeMetric) ? Number(value.charges.find(charge => charge.currency === activeMetric)?.amount || 0) : value[activeMetric as 'totalTokens']
   const metricText = (value: number) => currencies.includes(activeMetric) ? new Intl.NumberFormat(locale, { style: 'currency', currency: activeMetric }).format(value) : short(value)
-  const groupKey=(row:GatewayGroup)=>group==='total'?'total':row[group]||''
+  const groupByModelAndSource = mode === 'overview' && group === 'model'
+  const groupKey = (row: GatewayGroup) => {
+    if (groupByModelAndSource) return JSON.stringify([row.model, row.sourceId || ''])
+    return group === 'total' ? 'total' : row[group] || ''
+  }
   const analysisRows=mode==='overview'&&grain==='hour'?(data?.hourly||[]):data?.groups||[]
-  const groups = [...new Set(analysisRows.map(groupKey))].map(key => ({ key, ...gatewayTotals(analysisRows.filter(row => groupKey(row) === key)) }))
+  const rowsByGroup = new Map<string, GatewayGroup[]>()
+  for (const row of analysisRows) {
+    const key = groupKey(row)
+    const rows = rowsByGroup.get(key)
+    if (rows) rows.push(row)
+    else rowsByGroup.set(key, [row])
+  }
+  const groups = [...rowsByGroup].map(([key, rows]) => {
+    const { model, sourceId = '' } = rows[0]
+    return { key, model, sourceId, ...gatewayTotals(rows) }
+  })
+  const focusedGroup = groups.find(row => row.key === focusedKey)
+  const focus = focusedGroup?.key ?? null
   const sortValue = (row: Totals) => sort === 'metric' ? metricValue(row) : row[sort as 'totalTokens']
   groups.sort((a, b) => (sortValue(b) - sortValue(a)) * (descending ? 1 : -1) || a.key.localeCompare(b.key))
-  const groupName = (key: string) => group === 'sourceId' ? sourceName(key) : group === 'agentKind' ? agentName(key) : group==='total'?t('modelUsage.by.total'):key
+  const groupName = ({ key, model, sourceId }: typeof groups[number]) => {
+    if (groupByModelAndSource) return t('modelUsage.modelAndSource', { model, source: sourceName(sourceId) })
+    return group === 'sourceId' ? sourceName(key) : group === 'agentKind' ? agentName(key) : group === 'total' ? t('modelUsage.by.total') : key
+  }
   const incomplete = (row: Totals) => row.pending > 0 || row.unknown > 0
   const tokens = (row: Totals) => row.missingUsage + row.pending > 0 ? t('agent.usage.knownTokens', { count: count(row.totalTokens) }) : count(row.totalTokens)
   const fees = (row: Totals) => <ModelCharges charges={row.charges} estimatedCharges={[]} incomplete={incomplete(row)} />
   const drill = (patch: Partial<UsageFilters>) => { const next={...overviewFilters,...patch,state:'',search:'',page:1};setAuditFilters(next);setSearch('');onAudit(usageFilterQuery(next)) }
-  const groupFilter = (key: string|null):Partial<UsageFilters> => key===null||group==='total'?{}:group==='sourceId'?{sourceId:sourceValue(key)}:{[group]:key}
+  const groupFilter = (): Partial<UsageFilters> => {
+    if (!focusedGroup || group === 'total') return {}
+    if (groupByModelAndSource) return { model: focusedGroup.model, sourceId: sourceValue(focusedGroup.sourceId) }
+    return group === 'sourceId' ? { sourceId: sourceValue(focusedGroup.key) } : { [group]: focusedGroup.key }
+  }
     const activeFilters = [filters.sourceId, filters.agentKind, filters.model, filters.source].filter(Boolean).length
   const select = (name: string, value: string, options: { value: string; label: string }[], onChange: (value: string) => void) => <label className="model-usage-field"><span>{name}</span><Select virtual={false} aria-label={name} value={value} options={options} onChange={onChange} /></label>
   const withCurrent = (options: string[], value: string) => [...new Set([...options, ...(value ? [value] : [])])]
@@ -106,7 +129,7 @@ export default function ModelUsageWorkspace({ mode, controller: c, sources, onAu
   const ranked=[...groups].sort((a,b)=>metricValue(b)-metricValue(a)||a.key.localeCompare(b.key))
   const shown=focus===null?ranked.slice(0,4):ranked.filter(row=>row.key===focus)
   const hasOther=focus===null&&ranked.length>4
-  const series=[...shown.map(row=>({label:groupName(row.key),color:colors[Math.min(ranked.findIndex(item=>item.key===row.key),4)]})),...(hasOther?[{label:t('agent.usage.otherModels'),color:colors[4]}]:[])]
+  const series=[...shown.map(row=>({label:groupName(row),color:colors[Math.min(ranked.findIndex(item=>item.key===row.key),4)]})),...(hasOther?[{label:t('agent.usage.otherModels'),color:colors[4]}]:[])]
   const selectedDay=filters.day||data?.hourlyDay||data?.to||''
   const days:string[]=[]
   if(data){for(let date=new Date(data.from+'T00:00:00Z');date.toISOString().slice(0,10)<=data.to;date.setUTCDate(date.getUTCDate()+1))days.push(date.toISOString().slice(0,10))}
@@ -118,10 +141,10 @@ export default function ModelUsageWorkspace({ mode, controller: c, sources, onAu
   })
   const selectedRows=point?pointRows(point):analysisRows.filter(row=>focus===null||groupKey(row)===focus)
   const selectedTotals=gatewayTotals(selectedRows)
-  const openAudit=()=>drill({...groupFilter(focus),...(point?(grain==='hour'?{days:-1,start:selectedDay,end:selectedDay,day:selectedDay,hour:point}:{days:-1,start:point,end:point,day:point,hour:''}):grain==='hour'?{days:-1,start:selectedDay,end:selectedDay,day:selectedDay,hour:''}:{day:'',hour:''})})
+  const openAudit=()=>drill({...groupFilter(),...(point?(grain==='hour'?{days:-1,start:selectedDay,end:selectedDay,day:selectedDay,hour:point}:{days:-1,start:point,end:point,day:point,hour:''}):grain==='hour'?{days:-1,start:selectedDay,end:selectedDay,day:selectedDay,hour:''}:{day:'',hour:''})})
   const groupControls=select(t('modelUsage.groupBy'),group,['model','sourceId','agentKind','total'].map(value=>({value,label:t('modelUsage.by.'+value)})),value=>{setGroup(value as typeof group);setFocus(null);setPoint('')})
   const breakdown=<section className="model-usage-breakdown"><div className="model-usage-heading"><h3>{t('modelUsage.breakdown')}</h3>{groupControls}</div>
-    {groups.length ? <><div className="model-usage-table-wrap"><table className="model-usage-group-table"><thead><tr><th>{t('modelUsage.by.' + group)}</th>{sortHeader('totalTokens', label('totalTokens'))}{sortHeader('requests', label('requests'))}{sortHeader('inputTokens', label('inputTokens'))}{sortHeader('outputTokens', label('outputTokens'))}{sortHeader('cacheReadTokens', label('cacheReadTokens'))}<th>{t('agent.usage.cost')}</th><th>{t('modelUsage.share')}</th></tr></thead><tbody>{groups.map(row=><tr key={row.key}><td>{groupName(row.key)}</td><td>{tokens(row)}</td><td>{count(row.requests)}</td><td>{count(row.inputTokens)}</td><td>{count(row.outputTokens)}</td><td>{count(row.cacheReadTokens)}</td><td>{fees(row)}</td><td>{new Intl.NumberFormat(locale,{style:'percent',maximumFractionDigits:1}).format(metricValue(totals)?metricValue(row)/metricValue(totals):0)}</td></tr>)}</tbody></table></div><div className="model-usage-group-cards">{groups.map(row=><div key={row.key}><strong>{groupName(row.key)}</strong><span>{tokens(row)} · {count(row.requests)} {t('agent.proxy.requests')}</span>{fees(row)}</div>)}</div></>:<p className="agent-settings-hint">{t('agent.usage.empty')}</p>}
+    {groups.length ? <><div className="model-usage-table-wrap"><table className="model-usage-group-table"><thead><tr><th>{t('modelUsage.by.' + group)}</th>{sortHeader('totalTokens', label('totalTokens'))}{sortHeader('requests', label('requests'))}{sortHeader('inputTokens', label('inputTokens'))}{sortHeader('outputTokens', label('outputTokens'))}{sortHeader('cacheReadTokens', label('cacheReadTokens'))}<th>{t('agent.usage.cost')}</th><th>{t('modelUsage.share')}</th></tr></thead><tbody>{groups.map(row=><tr key={row.key}><td>{groupName(row)}</td><td>{tokens(row)}</td><td>{count(row.requests)}</td><td>{count(row.inputTokens)}</td><td>{count(row.outputTokens)}</td><td>{count(row.cacheReadTokens)}</td><td>{fees(row)}</td><td>{new Intl.NumberFormat(locale,{style:'percent',maximumFractionDigits:1}).format(metricValue(totals)?metricValue(row)/metricValue(totals):0)}</td></tr>)}</tbody></table></div><div className="model-usage-group-cards">{groups.map(row=><div key={row.key}><strong>{groupName(row)}</strong><span>{tokens(row)} · {count(row.requests)} {t('agent.proxy.requests')}</span>{fees(row)}</div>)}</div></>:<p className="agent-settings-hint">{t('agent.usage.empty')}</p>}
   </section>
 
   const requestAuditAction = mode === 'audit' && onRequestAudit && <Button onClick={onRequestAudit}>{t('gatewayTrace.audit')}</Button>
@@ -135,7 +158,7 @@ export default function ModelUsageWorkspace({ mode, controller: c, sources, onAu
     {data && (mode === 'overview' ? <><div className="agent-proxy-totals model-usage-totals"><div><span>{t('agent.usage.totalRequests')}</span><strong>{count(totals.requests)}</strong></div><div><span>{t('agent.usage.totalTokens')}</span><strong>{tokens(totals)}</strong></div><div><span>{t('agent.usage.totalCost')}</span><strong>{fees(totals)}</strong></div></div>
     {(totals.missingUsage > 0 || incomplete(totals)) && <p className="agent-settings-hint">{t('modelUsage.incomplete', { missing: count(totals.missingUsage), unknown: count(totals.unknown), pending: count(totals.pending) })}</p>}
     <ModelUsageQuota controller={c} today={data ? today : undefined} totals={totals} timezone={data?.accountingTimezone} /><section className="model-usage-trend"><div className="model-usage-heading"><h3>{t('modelUsage.trend')}</h3><div className="model-usage-chart-controls">{groupControls}{select(t('agent.usage.chartMetric'),activeMetric,metrics.map(value=>({value,label:currencies.includes(value)?t('agent.usage.cost')+' · '+value:label(value)})),setMetric)}{select(t('modelUsage.grain'),grain,['hour','day'].map(value=>({value,label:t('modelUsage.grain.'+value)})),value=>{setGrain(value);setPoint('')})}{grain==='hour'&&select(t('modelUsage.hourDate'),selectedDay,days.map(value=>({value,label:day(value)})),value=>update({day:value,hour:''}))}</div></div>
-    {grain==='hour'&&data.dailyAggregated?<p className="agent-settings-hint" role="status">{t('modelUsage.hourArchived')} <Button onClick={()=>{setGrain('day');setPoint('')}}>{t('modelUsage.grain.day')}</Button></p>:<><div className="model-usage-legend" aria-label={t('modelUsage.legend')}>{ranked.map((row,index)=><button type="button" key={row.key} aria-pressed={focus===row.key} onClick={()=>{setFocus(focus===row.key?null:row.key);setPoint('')}}><i style={{background:'var('+colors[Math.min(index,4)]+')'}}/><span>{groupName(row.key)}</span><strong>{metricText(metricValue(row))}</strong></button>)}</div><div className="model-usage-chart-scroll"><div className={grain==='hour'?'model-usage-hourly-chart':''}><ModelUsageChart points={chartPoints} series={series} selected={point} label={metricLabel} integer={activeMetric==='requests'} onSelect={value=>setPoint(value===point?'':value)} format={metricText}/></div></div><div className="model-usage-interval"><div>{select(t('modelUsage.interval'),point,[{value:'',label:t('modelUsage.entirePeriod')},...chartPoints.map(item=>({value:item.key,label:item.label}))],setPoint)}<strong>{count(selectedTotals.requests)} {t('agent.proxy.requests')}</strong>{point&&<Button type="text" onClick={()=>setPoint('')}>{t('modelUsage.entirePeriod')}</Button>}</div><Button onClick={openAudit}>{t('modelUsage.openAudit')}</Button></div><div className="model-usage-distribution" aria-label={t('modelUsage.distribution')}>{ranked.map((row,index)=>{const value=metricValue(gatewayTotals(selectedRows.filter(item=>groupKey(item)===row.key))),total=metricValue(selectedTotals);return value>0?<span key={row.key} style={{flex:value,borderColor:'var('+colors[Math.min(index,4)]+')'}}>{groupName(row.key)} · {new Intl.NumberFormat(locale,{style:'percent',maximumFractionDigits:1}).format(total?value/total:0)}</span>:null})}</div></>}
+    {grain==='hour'&&data.dailyAggregated?<p className="agent-settings-hint" role="status">{t('modelUsage.hourArchived')} <Button onClick={()=>{setGrain('day');setPoint('')}}>{t('modelUsage.grain.day')}</Button></p>:<><div className="model-usage-legend" aria-label={t('modelUsage.legend')}>{ranked.map((row,index)=><button type="button" key={row.key} aria-pressed={focus===row.key} onClick={()=>{setFocus(focus===row.key?null:row.key);setPoint('')}}><i style={{background:'var('+colors[Math.min(index,4)]+')'}}/><span>{groupName(row)}</span><strong>{metricText(metricValue(row))}</strong></button>)}</div><div className="model-usage-chart-scroll"><div className={grain==='hour'?'model-usage-hourly-chart':''}><ModelUsageChart points={chartPoints} series={series} selected={point} label={metricLabel} integer={activeMetric==='requests'} onSelect={value=>setPoint(value===point?'':value)} format={metricText}/></div></div><div className="model-usage-interval"><div>{select(t('modelUsage.interval'),point,[{value:'',label:t('modelUsage.entirePeriod')},...chartPoints.map(item=>({value:item.key,label:item.label}))],setPoint)}<strong>{count(selectedTotals.requests)} {t('agent.proxy.requests')}</strong>{point&&<Button type="text" onClick={()=>setPoint('')}>{t('modelUsage.entirePeriod')}</Button>}</div><Button onClick={openAudit}>{t('modelUsage.openAudit')}</Button></div><div className="model-usage-distribution" aria-label={t('modelUsage.distribution')}>{ranked.map((row,index)=>{const value=metricValue(gatewayTotals(selectedRows.filter(item=>groupKey(item)===row.key))),total=metricValue(selectedTotals);return value>0?<span key={row.key} style={{flex:value,borderColor:'var('+colors[Math.min(index,4)]+')'}}>{groupName(row)} · {new Intl.NumberFormat(locale,{style:'percent',maximumFractionDigits:1}).format(total?value/total:0)}</span>:null})}</div></>}
     </section><p className="agent-settings-hint">{t('modelUsage.hourRetention',{hours:data.detailRetentionHours||48})}</p><p className="agent-settings-hint">{t('agent.usage.accountingHint')}</p></> : <section className="model-usage-audit"><details className="model-usage-audit-groups"><summary>{t('modelUsage.breakdown')}</summary>{breakdown}</details>{filters.hour!==''&&<p className="agent-settings-hint">{filters.day} · {filters.hour.padStart(2,'0')}:00</p>}
       {data.total > 0 && <p className="agent-settings-hint">{t('modelUsage.results', { count: count(data.total) })}</p>}
       <div className="model-usage-table-wrap"><table className="model-usage-audit-table"><thead><tr>{['agent.usage.time', 'modelUsage.source', 'hub.billing.agent', 'modelUsage.model', 'agent.usage.totalTokens', 'agent.usage.cost', 'modelUsage.state'].map(key => <th key={key}>{t(key)}</th>)}<th /></tr></thead><tbody>{data.recent.map(call => <tr key={call.id} className={selected?.id === call.id ? 'is-selected' : ''}><td>{dateTime(call.startedMs)}</td><td>{sourceName(call.sourceId || '')}</td><td>{agentName(call.agentKind || '')}</td><td>{call.model}</td><td>{call.inputTokens === null || call.outputTokens === null ? t('agent.gateway.tokenUnknown') : count(call.inputTokens + call.outputTokens)}</td><td>{callFees(call)}</td><td><span className={'model-usage-state ' + call.state}>{stateText(call)}</span></td><td><button type="button" className="tt-act" aria-label={t('modelUsage.inspectCall', { id: call.id })} onClick={event => { lastButton.current = event.currentTarget; setSelected(call) }}><ChevronRight size={18} /></button></td></tr>)}</tbody></table></div>

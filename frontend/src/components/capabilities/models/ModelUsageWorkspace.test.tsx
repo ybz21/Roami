@@ -7,7 +7,10 @@ import { gatewayDraft } from '../../settings/local-model-gateway'
 import type { GatewaySettingsController } from '../../settings/gateway-settings'
 import ModelUsageWorkspace from './ModelUsageWorkspace'
 vi.mock('../../../api', () => ({ api: vi.fn() }))
-vi.mock('../../../i18n', () => ({ useI18n: () => ({ t: (key: string, args?: Record<string, string>) => args?.timezone ? `${key} ${args.timezone}` : args?.name ? `${key} ${args.name}` : args?.id ? `${key} ${args.id}` : key, locale: 'en-US' }) }))
+vi.mock('../../../i18n', () => ({ useI18n: () => ({ t: (key: string, args?: Record<string, string>) => {
+ if (key === 'modelUsage.modelAndSource') return `${args?.model} · ${args?.source}`
+ return args?.timezone ? `${key} ${args.timezone}` : args?.name ? `${key} ${args.name}` : args?.id ? `${key} ${args.id}` : key
+}, locale: 'en-US' }) }))
 vi.mock('../../../layout', () => ({ useLayout: () => ({ phone: false }) }))
 vi.mock('../../settings/model-usage-chart', () => ({ ModelUsageChart: ({ onSelect,points,series }: {onSelect:(key:string)=>void;points:{key:string;values:number[]}[];series:{label:string}[]}) => <><div data-testid="chart-data">{JSON.stringify({points,series})}</div><button type="button" onClick={()=>onSelect(points[0]?.key==='0'?'10':'2026-11-10')}>Select interval</button></> }))
 const settings = { currency: 'USD', timezone: 'UTC', dailyLimit: 10, pricing: { default: { input_per_million: 1, output_per_million: 2, cache_read_per_million: 0.5 }, models: {} } }
@@ -27,6 +30,28 @@ beforeEach(() => {
  vi.mocked(api).mockImplementation(async (_method, path) => ({ data: response(path) }))
 })
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.clearAllMocks() })
+
+it('separates same-named models by source and keeps both filters when opening audit', async () => {
+ const { container } = render(<Harness />)
+ const chart = await screen.findByTestId('chart-data')
+ const hourly = JSON.parse(chart.textContent!)
+ expect(hourly.series.map((series: { label: string }) => series.label)).toEqual(['fixture · Source A', 'fixture · Source B'])
+ expect(hourly.points[10].values).toEqual([30, 10])
+ expect(container.querySelector('.model-usage-distribution')?.textContent).toContain('fixture · Source B · 25%')
+
+ fireEvent.click(screen.getByRole('radio', { name: 'agent.usage.range.7' }))
+ const entry = await screen.findByRole('button', { name: 'fixture · Source B 10' })
+ fireEvent.click(entry)
+ expect(entry.getAttribute('aria-pressed')).toBe('true')
+ fireEvent.click(screen.getByRole('button', { name: 'modelUsage.openAudit' }))
+ await screen.findByRole('button', { name: 'modelUsage.inspectCall call-1' })
+ const audit = vi.mocked(api).mock.calls.find(call => call[1].includes('view=audit'))![1]
+ const params = new URL(audit, location.origin).searchParams
+ expect(params.get('days')).toBe('7')
+ expect(params.get('model')).toBe('fixture')
+ expect(params.get('sourceId')).toBe('b')
+})
+
 it('shows model requests without overview tables and sends the focused hour to audit',async()=>{
  const {container}=render(<Harness/>)
  await screen.findByTestId('chart-data')
