@@ -110,7 +110,8 @@ func TestUnsupportedOrCancelledCodexKeepsOriginalLaunch(t *testing.T) {
 			t.Fatal("failed preparation changed launch")
 		}
 	}
-	config := AgentConfig{Kind: "pi", Interactive: true, Workdir: t.TempDir()}
+	agent.Register(customSpawnAgent{kind: "unprepared-provider", bin: "/bin/false"})
+	config := AgentConfig{Kind: "unprepared-provider", Interactive: true, Workdir: t.TempDir()}
 	if _, err := config.PrepareInteractive(runtime.Runtime{}); err != nil {
 		t.Fatal("unrelated provider probed")
 	}
