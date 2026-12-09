@@ -8,7 +8,7 @@ import type { AgentKind } from '../../agent-kind'
 import { AgentLogo, ChevronDown, CloseIcon, HomeIcon, MoreIcon, OpenInIcon, PencilIcon, PlusIcon, TerminalIcon, TrashIcon } from '../../icons'
 import type { ProjectSwarm } from '../projects/okr/okr-directory'
 import SwarmMark from '../swarm/SwarmMark'
-import { formatSessionLabel } from '../sessions/session-label'
+import { formatSessionLabel, useSessionLabelRevision } from '../sessions/session-label'
 import { isLooseTask, taskKeyOf, type TaskKey } from '../sessions/task-key'
 import { sessionBranches, type SessionBranch } from './session-lineage'
 import type { TaskTree, TreeSession } from './task-tree'
@@ -67,6 +67,7 @@ export function ProjectTree({ tree, activeTask, activeSession, projectSwarms, ma
 }) {
   const agents = useRegisteredAgents()
   const { t } = useI18n()
+  useSessionLabelRevision()
   const [closed, setClosed] = useState<Set<string>>(readClosed)
   const [, tick] = useReducer((n: number) => n + 1, 0)
   useEffect(() => {

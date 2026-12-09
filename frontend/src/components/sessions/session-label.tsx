@@ -8,7 +8,7 @@
 // 文件区、对话页都要显示名字，它们分散在各处，但数据源只有会话列表那一份轮询。
 import { useSyncExternalStore } from 'react'
 import { agentName } from '../../agent-kind'
-import { subscribeLocale, translate } from '../../i18n/locale-store'
+import { currentLocale, subscribeLocale, translate } from '../../i18n/locale-store'
 import { useSessionProject } from './session-project'
 
 const SYSTEM_SESSION_TITLES = new Set([
@@ -33,9 +33,11 @@ export type SessionLabelMeta = {
 let labels: Record<string, string> = {}
 let metaByName: Record<string, SessionLabelMeta> = {}
 let managedLabels: Record<string, string> = {}
+let labelRevision = 0
 const listeners = new Set<() => void>()
 
 function emit() {
+  labelRevision += 1
   listeners.forEach((fn) => fn())
 }
 
@@ -145,6 +147,11 @@ function subscribe(fn: () => void) {
 
 export function useSessionLabel(name?: string | null): string {
   return useSyncExternalStore(subscribe, () => sessionLabel(name), () => sessionLabel(name))
+}
+
+export function useSessionLabelRevision(): string {
+  const snapshot = () => `${labelRevision}:${currentLocale()}`
+  return useSyncExternalStore(subscribe, snapshot, snapshot)
 }
 
 /**

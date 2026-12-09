@@ -326,3 +326,50 @@ async def test_migration_0052_upgrades_coordinator_providers_executor_constraint
         ]
     finally:
         await upgraded.close()
+
+
+async def test_swarm_list_session_owners_separates_no_work_member_generations_from_main(
+    delegated_team,
+):
+    runtime, _, team, _, _, _, _ = delegated_team
+    snapshot = await runtime.swarms.snapshot("alice", team["id"], include_memory=False)
+    member = snapshot["members"][0]
+    conv_id = snapshot["mainConversationId"]
+
+    def seed(db):
+        db.execute("UPDATE swarm_members SET model='free' WHERE id=?", (member["id"],))
+        for gen, sid in ((1, "main-gen-1"), (2, "main-gen-2")):
+            db.execute(
+                "INSERT INTO coordinator_providers VALUES("
+                "'alice',?,?,'claude','free',?,?,'main-provider','{}',?)",
+                (conv_id, gen, f"main-lk-{gen}", sid, gen),
+            )
+        for gen, sid in ((1, "member-gen-1"), (2, "member-gen-2")):
+            db.execute(
+                "UPDATE swarm_members SET execution_generation=? WHERE id=?",
+                (gen, member["id"]),
+            )
+            db.execute(
+                "INSERT INTO swarm_member_provider_generations("
+                "swarm_id,member_id,owner_id,generation,executor,model,launch_key,session_id,"
+                "provider_id,binding_json,workspace_json,created_ms"
+                ") VALUES(?,?,'alice',?,?,'free',?,?,'member-provider','{}','{}',?)",
+                (team["id"], member["id"], gen, member["executor"], f"mem-lk-{gen}", sid, gen),
+            )
+
+    await runtime.db.call(seed, write=True)
+    listed = next(item for item in await runtime.swarms.list("alice") if item["id"] == team["id"])
+    owners = listed["sessionOwners"]
+    assert owners["main-gen-1"] == {"role": "main"}
+    assert owners["main-gen-2"] == {"role": "main"}
+    assert owners["member-gen-1"] == {
+        "role": "member",
+        "memberId": member["id"],
+        "memberName": member["name"],
+    }
+    assert owners["member-gen-2"] == {
+        "role": "member",
+        "memberId": member["id"],
+        "memberName": member["name"],
+    }
+    assert {"main-gen-1", "main-gen-2", "member-gen-1", "member-gen-2"} <= set(listed["sessionIds"])

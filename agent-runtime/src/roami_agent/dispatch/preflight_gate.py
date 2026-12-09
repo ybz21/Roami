@@ -67,6 +67,13 @@ def classify_fault(code):
     return "L3"
 
 
+def _gateway_routed(executor, *sources):
+    for source in sources:
+        if isinstance(source, dict) and type(source.get("gatewayRouted")) is bool:
+            return source["gatewayRouted"]
+    return executor != "antigravity"
+
+
 def _evidence(db, team, *, reconcile=False):
     conversations = team_conversations(db, team)
     scope = encoded(conversations)
@@ -329,6 +336,7 @@ class PreflightGate:
                                 "code": exc.code,
                                 "sessionId": binding["session_id"],
                                 "allowMetered": None,
+                                "gatewayRouted": _gateway_routed(binding["executor"]),
                             }
                         )
                         continue
@@ -411,7 +419,7 @@ class PreflightGate:
             for binding, observation in zip(bindings, observations, strict=True):
                 if not binding["model"]:
                     raise DomainError("MODEL_NOT_CONFIGURED", 409)
-                if observation.get("gatewayRouted") is False:
+                if not _gateway_routed(binding["executor"], observation):
                     continue
                 for model in (binding["model"], observation.get("classifierModel")):
                     if model:
@@ -712,6 +720,7 @@ class PreflightGate:
                     "configuredModel": proof["configuredModel"],
                     "classifierModel": proof.get("classifierModel"),
                     "allowMetered": bool(detail.get("allowMetered")),
+                    "gatewayRouted": _gateway_routed(proof["executor"], proof, observation),
                 }
                 return receipt, current, _bindings(db, current), refreshed
 

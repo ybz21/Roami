@@ -19,7 +19,7 @@ import { nativeSessionRecord } from '../sessions/session-record'
 import { useSessionOverview } from '../../session-overview'
 import { pollWhileVisible } from '../../visible-poll'
 import SessionHierarchy from '../sessions/SessionHierarchy'
-import { formatSessionLabel } from '../sessions/session-label'
+import { formatSessionLabel, useSessionLabelRevision } from '../sessions/session-label'
 import SessionLocation from '../sessions/SessionLocation'
 import { absTime, relTime } from '../../time-format'
 import { canCleanupMergedWorktree, MergedWorktreeCleanupButton, useMergedWorktreeCleanup } from '../projects/merged-worktree-cleanup'
@@ -43,6 +43,7 @@ export default function MobileProjectDetail({ projectId, dir, swarm, managedSwar
 }) {
   const agents = useRegisteredAgents()
   const { t } = useI18n()
+  useSessionLabelRevision()
   const { message, modal } = AntApp.useApp()
   const node = useCurrentNodeId()
   const [loaded, setLoaded] = useState<{ dir: string; node: typeof node; worktrees: Wt[] } | null>(null)

@@ -28,24 +28,24 @@ export function managedSessionLabelMap(groups: SwarmSnapshot[]): Record<string, 
   const labels: Record<string, string> = {}
   for (const group of groups) {
     const teamName = group.name?.trim()
-    const memberSessions = new Set<string>()
+    const formatRole = (role: string) => (teamName ? `${teamName} · ${role}` : role)
+    for (const [sid, owner] of Object.entries(group.sessionOwners || {})) {
+      if (owner.role === 'main') {
+        labels[sid] = formatRole('Main')
+      } else if (owner.role === 'member' && owner.memberName) {
+        labels[sid] = formatRole(owner.memberName)
+      }
+    }
     for (const member of [...(group.members || []), ...(group.retiredMembers || [])]) {
       const sid = member.provider?.sessionId
-      if (sid) {
-        memberSessions.add(sid)
-        labels[sid] = teamName ? `${teamName} · ${member.name}` : member.name
+      if (sid && !labels[sid]) {
+        labels[sid] = formatRole(member.name)
       }
     }
     for (const work of group.work || []) {
       const sid = work.attempt?.sessionId
       if (sid && !labels[sid]) {
-        memberSessions.add(sid)
-        labels[sid] = teamName ? `${teamName} · ${work.member_name}` : work.member_name
-      }
-    }
-    for (const sid of group.sessionIds || []) {
-      if (!memberSessions.has(sid) && !labels[sid] && !sid.startsWith('roami:')) {
-        labels[sid] = teamName ? `${teamName} · Main` : 'Main'
+        labels[sid] = formatRole(work.member_name)
       }
     }
   }

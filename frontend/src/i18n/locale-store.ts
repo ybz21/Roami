@@ -37,6 +37,10 @@ function interpolate(template: string, vars?: Record<string, string | number>) {
 let activeLocale: Locale = detectLocale()
 const localeListeners = new Set<() => void>()
 
+export function currentLocale(): Locale {
+  return activeLocale
+}
+
 export function publishLocale(next: Locale) {
   if (activeLocale === next) return
   activeLocale = next

@@ -61,6 +61,9 @@ func (s Service) ObserveRecovery(ctx context.Context, key string) (RecoveryObser
 		if journal.Read(path, &source.Lifecycle) != nil {
 			return RecoveryObservation{}, errors.New("SESSION_LIFECYCLE_UNAVAILABLE")
 		}
+		if source.Lifecycle.Structured {
+			return RecoveryObservation{}, errors.New("SESSION_LIFECYCLE_UNAVAILABLE")
+		}
 		out.ConfiguredModel, out.ClassifierModel = source.Lifecycle.ConfiguredModel(), source.Lifecycle.ClassifierModel
 		spec := Spec{
 			Key: "recovery-observation", ResumeFrom: key, SessionID: binding.ID, ResumeProvider: binding.ProviderID,

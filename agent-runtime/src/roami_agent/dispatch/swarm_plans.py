@@ -238,7 +238,9 @@ class SwarmPlans:
             result = []
             for item in ids:
                 value = snapshot(db, owner, item["id"], work_pause_view=work_pause_view)
-                value["sessionIds"] = self.navigation_sessions(db, owner, value)
+                value["sessionIds"], value["sessionOwners"] = self.navigation_session_attribution(
+                    db, owner, value
+                )
                 result.append(value)
             return result
 
@@ -277,25 +279,54 @@ class SwarmPlans:
             apply_current_work(value, roster["members"])
 
     def navigation_sessions(self, db, owner, value):
+        session_ids, _ = self.navigation_session_attribution(db, owner, value)
+        return session_ids
+
+    def navigation_session_attribution(self, db, owner, value):
         sid = value["id"]
-        sessions = {
-            entry["session_id"]
-            for entry in rows(
-                db,
-                "SELECT a.session_id FROM task_attempts a JOIN tasks t ON t.id=a.task_id "
-                "JOIN swarm_work_items w ON w.task_id=t.id WHERE w.swarm_id=? AND t.owner_id=? "
-                "AND t.origin_conversation_id=? AND a.session_id IS NOT NULL "
-                "UNION SELECT session_id FROM swarm_member_provider_generations "
-                "WHERE swarm_id=? AND owner_id=? AND session_id IS NOT NULL",
-                (sid, owner, value["mainConversationId"], sid, owner),
-            )
+        member_names = {
+            member["id"]: member["name"] for member in (*value["members"], *value["retiredMembers"])
         }
+        owners = {}
+        if self.coordinator_sessions:
+            for session_id in self.coordinator_sessions(db, owner, value):
+                owners[session_id] = {"role": "main"}
+        for entry in rows(
+            db,
+            "SELECT member_id, session_id FROM swarm_member_provider_generations "
+            "WHERE swarm_id=? AND owner_id=? AND session_id IS NOT NULL",
+            (sid, owner),
+        ):
+            member_id = entry["member_id"]
+            member_name = member_names.get(member_id)
+            owners[entry["session_id"]] = {
+                "role": "member",
+                "memberId": member_id,
+                **({"memberName": member_name} if member_name else {}),
+            }
+        for entry in rows(
+            db,
+            "SELECT a.session_id, w.member_name FROM task_attempts a "
+            "JOIN tasks t ON t.id=a.task_id JOIN swarm_work_items w ON w.task_id=t.id "
+            "WHERE w.swarm_id=? AND t.owner_id=? AND t.origin_conversation_id=? "
+            "AND a.session_id IS NOT NULL",
+            (sid, owner, value["mainConversationId"]),
+        ):
+            session_id = entry["session_id"]
+            if session_id not in owners:
+                member_name = entry["member_name"]
+                owners[session_id] = {
+                    "role": "member",
+                    **({"memberName": member_name} if member_name else {}),
+                }
         for member in (*value["members"], *value["retiredMembers"]):
             if native := (member.get("instance") or {}).get("nativeSessionId"):
-                sessions.add("roami:" + native)
-        if self.coordinator_sessions:
-            sessions.update(self.coordinator_sessions(db, owner, value))
-        return sorted(sessions)
+                owners["roami:" + native] = {
+                    "role": "member",
+                    "memberId": member["id"],
+                    "memberName": member["name"],
+                }
+        return sorted(owners), owners
 
     async def identity(self, owner, sid):
         def read(db):

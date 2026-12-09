@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"regexp"
 
+	"github.com/ybz21/Roami/internal/agent"
 	"github.com/ybz21/Roami/internal/agent/execution/journal"
 	"github.com/ybz21/Roami/internal/agent/execution/process"
 	"github.com/ybz21/Roami/internal/agent/execution/record"
@@ -20,6 +21,7 @@ type PreparedSession struct {
 	Binding          SessionBinding   `json:"sessionBinding"`
 	Workspace        Workspace        `json:"workspace"`
 	Ready            bool             `json:"ready"`
+	GatewayRouted    *bool            `json:"gatewayRouted,omitempty"`
 	RouteRefusal     *PreparedRefusal `json:"routeRefusal,omitempty"`
 	ContextRejection *PreparedRefusal `json:"contextRejection,omitempty"`
 	RecoveredFrom    string           `json:"recoveredFrom,omitempty"`
@@ -66,13 +68,17 @@ func preparedSelection(key string, spec Spec, receipt Receipt, state record.Life
 		settledKey = state.CompletedKey
 	}
 
-	if spec.Key != key || !spec.Persistent || !preparedModelOriginAllowed(spec, receipt) || spec.Executor == "" || receipt.Binding == nil || receipt.Workspace == nil || receipt.Session != state.Binding.ID || state.State != "idle" || state.LaunchKey != "" || state.CompletedKey != settledKey || state.UnknownReason != "" || state.ProviderConflict != nil || state.EndedIdle || len(state.Tools) != 0 || state.Executor != spec.Executor || state.Model != spec.Model || !record.SamePreparedProvider(*receipt.Binding, state.Binding) || receipt.Workspace.Directory != state.Binding.Directory || result.State != "succeeded" || result.InputStopped == nil || !*result.InputStopped || result.OutcomeKnown == nil || !*result.OutcomeKnown {
+	if spec.Key != key || !spec.Persistent || !preparedModelOriginAllowed(spec, receipt) || spec.Executor == "" || receipt.Binding == nil || receipt.Workspace == nil || receipt.Session != state.Binding.ID || state.Structured || state.State != "idle" || state.LaunchKey != "" || state.CompletedKey != settledKey || state.UnknownReason != "" || state.ProviderConflict != nil || state.EndedIdle || len(state.Tools) != 0 || state.Executor != spec.Executor || state.Model != spec.Model || !record.SamePreparedProvider(*receipt.Binding, state.Binding) || receipt.Workspace.Directory != state.Binding.Directory || result.State != "succeeded" || result.InputStopped == nil || !*result.InputStopped || result.OutcomeKnown == nil || !*result.OutcomeKnown {
 		return PreparedSession{}, fmt.Errorf("SESSION_PREPARATION_UNCONFIRMED")
 	}
 	if state.ClassifierModel != spec.ClassifierModel || receipt.ClassifierModel != spec.ClassifierModel {
 		return PreparedSession{}, fmt.Errorf("SESSION_PREPARATION_UNCONFIRMED")
 	}
 	selected := PreparedSession{LaunchKey: key, SessionID: receipt.Session, Executor: spec.Executor, ConfiguredModel: state.ConfiguredModel(), ClassifierModel: state.ClassifierModel, Binding: state.Binding, Workspace: *receipt.Workspace, Ready: true, RecoveredFrom: receipt.RecoveredFrom, CompletedKey: settledKey}
+	if runner := agent.Get(spec.Executor); runner != nil {
+		routed := agent.Describe(runner).Models
+		selected.GatewayRouted = &routed
+	}
 	if len(later) == 1 {
 		if adapter, ok := residentTUIAdapter(spec.Executor); ok {
 			if classifier, ok := adapter.(PreparedRefusalAdapter); ok {
@@ -110,6 +116,9 @@ func (s Service) PreparedSession(key string) (PreparedSession, error) {
 	defer unlock()
 	var state record.Lifecycle
 	if journal.Read(path, &state) != nil {
+		return PreparedSession{}, fmt.Errorf("SESSION_LIFECYCLE_UNAVAILABLE")
+	}
+	if state.Structured {
 		return PreparedSession{}, fmt.Errorf("SESSION_LIFECYCLE_UNAVAILABLE")
 	}
 	if binding.PID != state.Binding.PID || binding.Directory != state.Binding.Directory ||
