@@ -483,4 +483,6 @@ export default {
   'swarm.settings.mainBusy': 'Main has a queued or running turn. Configure the member after it finishes.',
   'swarm.settings.modelApplied': 'Model updated. Resume the team to continue work.',
   'swarm.settings.migrateFailed': 'Model not saved: {reason}',
+  'swarm.session.restore': 'Restore team session',
+  'swarm.session.rebuild': 'Rebuild team session',
 }

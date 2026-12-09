@@ -7,10 +7,18 @@
 // 用一张模块级小表 + useSyncExternalStore 而不是层层传 props：终端标签、页头、
 // 文件区、对话页都要显示名字，它们分散在各处，但数据源只有会话列表那一份轮询。
 import { useSyncExternalStore } from 'react'
+import { subscribeLocale, translate } from '../../i18n/locale-store'
 import { useSessionProject } from './session-project'
+
+const SYSTEM_SESSION_TITLES = new Set(['swarm.session.restore', 'swarm.session.rebuild'])
 
 let labels: Record<string, string> = {}
 const listeners = new Set<() => void>()
+
+export function formatSessionLabel(raw?: string | null): string {
+  if (!raw) return ''
+  return SYSTEM_SESSION_TITLES.has(raw) ? translate(raw) : raw
+}
 
 /** 用最新的会话列表刷新展示名表（{会话名: 展示名}）。内容没变就不触发重渲染。 */
 export function setSessionLabels(next: Record<string, string>) {
@@ -30,7 +38,7 @@ export function updateSessionLabel(name: string, label: string) {
 /** 会话的展示名；没登记过（列表还没回来/裸 tmux 建的）就退回会话名本身。 */
 export function sessionLabel(name?: string | null): string {
   if (!name) return ''
-  return labels[name] || name
+  return formatSessionLabel(labels[name]) || name
 }
 
 /** 展示口径「名字（id）」的纯文本形式（document.title、tooltip、确认框文案用）。 */
@@ -42,7 +50,11 @@ export function sessionDisplay(name?: string | null): string {
 
 function subscribe(fn: () => void) {
   listeners.add(fn)
-  return () => listeners.delete(fn)
+  const unsubscribeLocale = subscribeLocale(fn)
+  return () => {
+    listeners.delete(fn)
+    unsubscribeLocale()
+  }
 }
 
 export function useSessionLabel(name?: string | null): string {

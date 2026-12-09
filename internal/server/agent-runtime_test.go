@@ -466,3 +466,73 @@ func TestAgentProxyRetryRespectsRequestContextCancellation(t *testing.T) {
 		t.Fatalf("retry did not stop promptly on context cancel: elapsed=%v", elapsed)
 	}
 }
+
+func TestAgentProxyNeverReplaysEmptyBodyIdempotencyKeyedWritesOnReusedConnection(t *testing.T) {
+	socket, proxy, cookie := setupAgentProxyTestServer(t)
+	var writeHits atomic.Int32
+
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			_, _ = io.WriteString(w, `{"data":{"warmed":true}}`)
+			return
+		}
+		writeHits.Add(1)
+		_, _ = io.ReadAll(r.Body)
+		if hj, ok := w.(http.Hijacker); ok {
+			conn, _, err := hj.Hijack()
+			if err == nil {
+				_ = conn.Close()
+				return
+			}
+		}
+	})}
+	go func() { _ = srv.Serve(listener) }()
+	t.Cleanup(func() { _ = srv.Close() })
+
+	// Warm up the upstream keep-alive pool before issuing non-idempotent requests.
+	warmReq, _ := http.NewRequest(http.MethodGet, proxy.URL+"/api/agent/swarms/team/pulse", nil)
+	warmReq.AddCookie(cookie)
+	warmResp, err := proxy.Client().Do(warmReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.ReadAll(warmResp.Body)
+	_ = warmResp.Body.Close()
+	if warmResp.StatusCode != http.StatusOK {
+		t.Fatalf("warm-up GET failed: %d", warmResp.StatusCode)
+	}
+
+	cases := []struct {
+		method, path, headerName, headerVal string
+	}{
+		{http.MethodPost, "/api/agent/tasks/t1/cancel", "Idempotency-Key", "idem-post-1"},
+		{http.MethodPost, "/api/agent/tasks/t1/cancel", "X-Idempotency-Key", "idem-post-2"},
+		{http.MethodDelete, "/api/agent/conversations/c1/messages/m1", "Idempotency-Key", "idem-del-1"},
+		{http.MethodDelete, "/api/agent/conversations/c1/messages/m1", "X-Idempotency-Key", "idem-del-2"},
+	}
+	for _, tc := range cases {
+		before := writeHits.Load()
+		req, err := http.NewRequest(tc.method, proxy.URL+tc.path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.AddCookie(cookie)
+		req.Header.Set(tc.headerName, tc.headerVal)
+		resp, err := proxy.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusServiceUnavailable || !strings.Contains(string(body), "AGENT_RUNTIME_UNAVAILABLE") {
+			t.Fatalf("%s (%s): expected 503 AGENT_RUNTIME_UNAVAILABLE, got %d %s", tc.method, tc.headerName, resp.StatusCode, body)
+		}
+		if got := writeHits.Load() - before; got != 1 {
+			t.Fatalf("%s (%s): empty-body write replayed across dropped connection: hits=%d, want 1", tc.method, tc.headerName, got)
+		}
+	}
+}

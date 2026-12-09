@@ -322,13 +322,13 @@ class PreflightGate:
                 try:
                     proof = await self.command("recovery-status", "--key", binding["launch_key"])
                 except DomainError as exc:
-                    if exc.code in REBUILDABLE_BINDING_CODES:
+                    if not half_open and exc.code in REBUILDABLE_BINDING_CODES:
                         observations.append(
                             {
                                 "state": "rebuild_required",
                                 "code": exc.code,
                                 "sessionId": binding["session_id"],
-                                "allowMetered": False,
+                                "allowMetered": None,
                             }
                         )
                         continue
@@ -342,6 +342,8 @@ class PreflightGate:
                     or type(proof.get("allowMetered")) is not bool
                 ):
                     raise DomainError(BINDING_CHANGED, 409)
+                if half_open and proof.get("state") != "ready":
+                    raise DomainError("SESSION_TARGET_NOT_FOUND", 409)
                 observations.append(proof)
             await record(
                 step,
@@ -356,43 +358,44 @@ class PreflightGate:
             )
 
             step = "revival"
-            for index in range(len(observations)):
-                binding = bindings[index]
-                observation = observations[index]
-                if observation["state"] == "ready":
-                    continue
-                if observation["state"] == "missing":
-                    try:
-                        recovery, team, bindings = await self._revive(
-                            team, bindings, binding, fence
-                        )
-                    except DomainError as exc:
-                        if exc.code not in REBUILDABLE_BINDING_CODES:
-                            raise
+            if not half_open:
+                for index in range(len(observations)):
+                    binding = bindings[index]
+                    observation = observations[index]
+                    if observation["state"] == "ready":
+                        continue
+                    if observation["state"] == "missing":
+                        try:
+                            recovery, team, bindings = await self._revive(
+                                team, bindings, binding, fence
+                            )
+                        except DomainError as exc:
+                            if exc.code not in REBUILDABLE_BINDING_CODES:
+                                raise
+                            recovery, team, bindings, refreshed = await self._rebuild(
+                                team,
+                                bindings,
+                                binding,
+                                fence,
+                                reason=exc.code,
+                                observation=observation,
+                            )
+                            receipts.append(recovery)
+                            observations[index] = refreshed
+                        else:
+                            receipts.append(recovery)
+                            observations[index] = {**observation, "state": "ready"}
+                    elif observation["state"] == "rebuild_required":
                         recovery, team, bindings, refreshed = await self._rebuild(
                             team,
                             bindings,
                             binding,
                             fence,
-                            reason=exc.code,
+                            reason=observation["code"],
                             observation=observation,
                         )
                         receipts.append(recovery)
                         observations[index] = refreshed
-                    else:
-                        receipts.append(recovery)
-                        observations[index] = {**observation, "state": "ready"}
-                elif observation["state"] == "rebuild_required":
-                    recovery, team, bindings, refreshed = await self._rebuild(
-                        team,
-                        bindings,
-                        binding,
-                        fence,
-                        reason=observation["code"],
-                        observation=observation,
-                    )
-                    receipts.append(recovery)
-                    observations[index] = refreshed
             await record(step)
 
             step = "workspace"
@@ -606,6 +609,7 @@ class PreflightGate:
                 db, sid, target, stamp - attempts.SELF_HEAL_WINDOW_MS
             )
             if recent >= attempts.SELF_HEAL_MAX_ATTEMPTS:
+                # Commit the exhaustion receipt before raising so the write transaction is not rolled back.
                 attempts.record(
                     db,
                     sid,
@@ -620,7 +624,7 @@ class PreflightGate:
                     windowMs=attempts.SELF_HEAL_WINDOW_MS,
                     limit=attempts.SELF_HEAL_MAX_ATTEMPTS,
                 )
-                raise DomainError(SELF_HEAL_EXHAUSTED, 409)
+                return True
             if not leases.claim(
                 db,
                 leases.directory_digest(directory),
@@ -632,9 +636,27 @@ class PreflightGate:
                 lease_ms=120_000,
             ):
                 raise DomainError(leases.WAIT_REASON, 409)
+            # Persist the started attempt atomically with the lease before any external close/launch.
+            attempts.record(
+                db,
+                sid,
+                fence,
+                attempts.REBUILD_STARTED_STEP,
+                "ok",
+                stamp=stamp,
+                target=target,
+                reason=reason,
+                sourceKey=binding["launch_key"],
+                previousSessionId=binding["session_id"],
+            )
+            return False
 
+        lease_claimed = False
         try:
-            await self.db.call(claim, write=True)
+            exhausted = await self.db.call(claim, write=True)
+            if exhausted:
+                raise DomainError(SELF_HEAL_EXHAUSTED, 409)
+            lease_claimed = True
             detail = {}
             try:
                 proof = await prepare_rebuild(
@@ -646,21 +668,20 @@ class PreflightGate:
                 )
             except Exception as exc:
                 err_code = public_error_code(getattr(exc, "code", None)) or UNCONFIRMED
-                if err_code not in RETRYABLE:
-                    await self.db.call(
-                        lambda db: attempts.record(
-                            db,
-                            sid,
-                            fence,
-                            attempts.REBUILD_STEP,
-                            "blocked",
-                            stamp=now_ms(),
-                            target=target,
-                            reason=reason,
-                            code=err_code,
-                        ),
-                        write=True,
-                    )
+                await self.db.call(
+                    lambda db: attempts.record(
+                        db,
+                        sid,
+                        fence,
+                        attempts.REBUILD_STEP,
+                        "blocked",
+                        stamp=now_ms(),
+                        target=target,
+                        reason=reason,
+                        code=err_code,
+                    ),
+                    write=True,
+                )
                 raise
 
             def commit(db):
@@ -694,4 +715,5 @@ class PreflightGate:
 
             return await self.db.call(commit, write=True)
         finally:
-            await self.db.call(lambda db: leases.release(db, reservation), write=True)
+            if lease_claimed:
+                await self.db.call(lambda db: leases.release(db, reservation), write=True)

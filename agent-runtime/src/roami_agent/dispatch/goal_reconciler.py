@@ -91,12 +91,52 @@ def advance(db, job_id, *, preflight=None, half_open=False):
         return finish("observed", **signals, **({"reason": code} if code else {}))
     if goal["breaker_opened_ms"] is not None:
         if half_open and code:
-            return finish("observed", reason=code, half_open_probe=(fence, code), **signals)
+            if code in pulse.TRANSIENT_RETRYABLE and code != WAIT_REASON:
+                deferred = pulse.defer_transient(
+                    db,
+                    job,
+                    goal,
+                    now_ms(),
+                    code,
+                    paused=paused,
+                    waiting=waiting,
+                    preflight=(fence, False),
+                    half_open=True,
+                    observe_members=observe_members,
+                )
+                if deferred is not None:
+                    return deferred
+            return finish(
+                "observed",
+                reason=code,
+                half_open_probe=(fence, code),
+                **(signals | {"waiting": waiting or code == EVIDENCE_PENDING}),
+            )
         return finish("observed", **signals, **({"reason": code} if code else {}))
     if half_open and not code:
         return finish("observed", preflight=(fence, False), half_open_recovered=True, **signals)
     if code == WAIT_REASON:
         return finish("observed", reason=code, preflight=(fence, False), **signals)
+    if code in pulse.TRANSIENT_RETRYABLE:
+        deferred = pulse.defer_transient(
+            db,
+            job,
+            goal,
+            now_ms(),
+            code,
+            paused=paused,
+            waiting=waiting,
+            preflight=(fence, False),
+            observe_members=observe_members,
+        )
+        if deferred is not None:
+            return deferred
+        return finish(
+            "blocked",
+            reason=code,
+            preflight=(fence, False),
+            **(signals | {"degraded": True}),
+        )
     if code:
         severe = code != EVIDENCE_PENDING and code not in RETRYABLE
         return finish(

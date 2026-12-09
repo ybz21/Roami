@@ -13,6 +13,8 @@ from roami_agent.storage.database import row
 from roami_agent.storage.external_action_reconciliation import has_unresolved_actions
 
 MISSING = "SESSION_TARGET_NOT_FOUND"
+RESTORE_SESSION_TITLE = "swarm.session.restore"
+REBUILD_SESSION_TITLE = "swarm.session.rebuild"
 
 
 def assert_revival_safe(db, conversation_id, session_id, *, task_id=None, run_id=None):
@@ -79,7 +81,7 @@ async def prepare_revival(command, binding, *, recovery_receipt=None):
     )
     spec = {
         "key": key,
-        "title": "恢复团队会话",
+        "title": RESTORE_SESSION_TITLE,
         "executor": binding["executor"],
         "sessionId": binding["session_id"],
         "resumeFrom": source,
@@ -171,12 +173,30 @@ async def prepare_rebuild(command, binding, *, fence, observation=None, recovery
     original = json.loads(binding["binding_json"])
     source = binding["launch_key"]
     provider_id = binding["provider_id"]
-    if binding["executor"] not in {"claude", "codex"} or not binding["model"]:
+    if (
+        binding["executor"] not in {"claude", "codex"}
+        or not binding["model"]
+        or any(
+            not original.get(field) for field in ("hostProof", "providerHome", "providerHomeProof")
+        )
+    ):
         raise DomainError("SESSION_RECOVERY_BINDING_CONFLICT", 409)
     origin = await command("status", "--key", source)
     origin_binding = origin.get("sessionBinding") or {}
     if origin.get("session") != binding["session_id"] or (
         provider_id and origin_binding.get("providerConversationId") != provider_id
+    ):
+        raise DomainError("SESSION_RECOVERY_BINDING_CONFLICT", 409)
+    # Require authoritative persisted permission and metering policy before closing the old session.
+    spec_permission = origin.get("specPermission")
+    spec_allow_metered = origin.get("specAllowMetered")
+    if not isinstance(spec_permission, str) or type(spec_allow_metered) is not bool:
+        raise DomainError("SESSION_RECOVERY_BINDING_CONFLICT", 409)
+    directory = original.get("directory") or (origin.get("workspace") or {}).get("directory")
+    if (
+        not isinstance(directory, str)
+        or not Path(directory).is_absolute()
+        or Path(directory) == Path("/")
     ):
         raise DomainError("SESSION_RECOVERY_BINDING_CONFLICT", 409)
     already_closed = origin.get("sessionClosed") is True
@@ -198,14 +218,6 @@ async def prepare_rebuild(command, binding, *, fence, observation=None, recovery
     ):
         raise DomainError("SESSION_RECOVERY_OUTCOME_UNRESOLVED", 409)
 
-    directory = original.get("directory") or (origin.get("workspace") or {}).get("directory")
-    if (
-        not isinstance(directory, str)
-        or not Path(directory).is_absolute()
-        or Path(directory) == Path("/")
-    ):
-        raise DomainError("SESSION_RECOVERY_BINDING_CONFLICT", 409)
-
     key = (
         "native-rebuild:"
         + hashlib.sha256(
@@ -213,27 +225,24 @@ async def prepare_rebuild(command, binding, *, fence, observation=None, recovery
         ).hexdigest()
     )
     classifier = origin.get("classifierModel") or (observation or {}).get("classifierModel")
-    allow_metered = origin.get("allowMetered")
-    if type(allow_metered) is not bool:
-        allow_metered = (observation or {}).get("allowMetered")
-    allow_metered = allow_metered is True
     spec = {
         "key": key,
-        "title": "重建团队会话",
+        "title": REBUILD_SESSION_TITLE,
         "executor": binding["executor"],
         "directory": directory,
         "persistent": True,
         "model": binding["model"],
-        "permission": origin.get("permission") or "auto",
         "prompt": (
             "Prepare this replacement persistent session and confirm readiness with READY. "
             "Take no actions, call no tools, and await the next turn."
         ),
         "timeoutSeconds": 60,
     }
+    if spec_permission:
+        spec["permission"] = spec_permission
     if classifier:
         spec["classifierModel"] = classifier
-    if allow_metered:
+    if spec_allow_metered:
         spec["allowMetered"] = True
 
     progress = turn_progress.get()
@@ -274,8 +283,12 @@ async def prepare_rebuild(command, binding, *, fence, observation=None, recovery
         or not new_provider_id
         or new_provider_id == provider_id
         or not process_identity
-        or not prepared.get("hostProof")
         or not prepared.get("directoryProof")
+        or any(
+            prepared.get(field) != original[field]
+            for field in ("hostProof", "providerHome", "providerHomeProof")
+        )
+        or prepared.get("providerHomeExplicit") != original.get("providerHomeExplicit")
         or prepared.get("directory") != directory
         or workspace.get("directory") != directory
     ):
@@ -291,6 +304,7 @@ async def prepare_rebuild(command, binding, *, fence, observation=None, recovery
             providerId=new_provider_id,
             closedSource=not already_closed,
             rebuilt=True,
-            allowMetered=allow_metered,
+            allowMetered=spec_allow_metered,
+            permission=spec_permission,
         )
     return proof

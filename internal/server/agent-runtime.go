@@ -9,6 +9,7 @@ import (
 	"net/http/httptrace"
 	"net/http/httputil"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/ybz21/Roami/internal/agent/runtime"
+	"github.com/ybz21/Roami/internal/modelgateway"
 	"github.com/ybz21/Roami/internal/server/agentproxy"
 	"github.com/ybz21/Roami/internal/server/config"
 )
@@ -42,21 +44,58 @@ func (t *trackingReadCloser) Read(p []byte) (int, error) {
 // Close is deferred to agentRetryTransport.RoundTrip so pre-dial retries keep the unread body.
 func (t *trackingReadCloser) Close() error { return nil }
 
-type agentRetryTransport struct {
-	base      http.RoundTripper
-	backoffs  []time.Duration
-	maxWindow time.Duration
+type agentNonIdempotentTransport struct {
+	standard, marketplace, models, recovery *http.Transport
 }
 
-func wrapAgentRuntimeProxy(handler http.Handler) http.Handler {
+func newAgentNonIdempotentTransport(socket string) http.RoundTripper {
+	noKeepAlive := func(sock string, headerTimeout time.Duration) *http.Transport {
+		tr := agentruntime.Transport(sock)
+		tr.ResponseHeaderTimeout = headerTimeout
+		// Disable keep-alives so net/http never internally replays empty-body idempotency-keyed writes on a reused socket.
+		tr.DisableKeepAlives = true
+		return tr
+	}
+	return agentNonIdempotentTransport{
+		standard:    noKeepAlive(socket, 15*time.Second),
+		marketplace: noKeepAlive(socket, 100*time.Second),
+		models:      noKeepAlive(modelgateway.Socket(socket), 100*time.Second),
+		recovery:    noKeepAlive(socket, 0),
+	}
+}
+
+func (t agentNonIdempotentTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if strings.HasPrefix(r.URL.Path, "/v1/model-gateway/") {
+		return t.models.RoundTrip(r)
+	}
+	if r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/v1/swarms/") &&
+		strings.HasSuffix(r.URL.Path, "/recovery/run") && strings.Count(r.URL.Path, "/") == 5 {
+		return t.recovery.RoundTrip(r)
+	}
+	if r.URL.Path == "/v1/model-settings/verify" || strings.HasPrefix(r.URL.Path, "/v1/capability-markets") ||
+		(strings.HasPrefix(r.URL.Path, "/v1/capability-imports/mcp/") && strings.HasSuffix(r.URL.Path, "/connect")) {
+		return t.marketplace.RoundTrip(r)
+	}
+	return t.standard.RoundTrip(r)
+}
+
+type agentRetryTransport struct {
+	base          http.RoundTripper
+	nonIdempotent http.RoundTripper
+	backoffs      []time.Duration
+	maxWindow     time.Duration
+}
+
+func wrapAgentRuntimeProxy(handler http.Handler, socket string) http.Handler {
 	rp, ok := handler.(*httputil.ReverseProxy)
 	if !ok || rp.Transport == nil {
 		return handler
 	}
 	rp.Transport = &agentRetryTransport{
-		base:      rp.Transport,
-		backoffs:  agentProxyRetryBackoffs,
-		maxWindow: agentProxyRetryWindow,
+		base:          rp.Transport,
+		nonIdempotent: newAgentNonIdempotentTransport(socket),
+		backoffs:      agentProxyRetryBackoffs,
+		maxWindow:     agentProxyRetryWindow,
 	}
 	return rp
 }
@@ -119,7 +158,11 @@ func (t *agentRetryTransport) RoundTrip(req *http.Request) (*http.Response, erro
 		if tracked != nil {
 			attemptReq.Body = tracked
 		}
-		resp, err := t.base.RoundTrip(attemptReq)
+		upstream := t.base
+		if !isIdempotentAgentMethod(req.Method) && t.nonIdempotent != nil {
+			upstream = t.nonIdempotent
+		}
+		resp, err := upstream.RoundTrip(attemptReq)
 		if err == nil {
 			return resp, nil
 		}
@@ -157,7 +200,7 @@ func mountAgentRuntime(g *gin.RouterGroup, cfg Config) {
 				c.JSON(http.StatusServiceUnavailable, gin.H{"error": gin.H{"code": "AGENT_RUNTIME_UNAVAILABLE"}})
 				return
 			}
-			handler = wrapAgentRuntimeProxy(agentproxy.Proxy(paths.Socket))
+			handler = wrapAgentRuntimeProxy(agentproxy.Proxy(paths.Socket), paths.Socket)
 		}
 		h := handler
 		mu.Unlock()

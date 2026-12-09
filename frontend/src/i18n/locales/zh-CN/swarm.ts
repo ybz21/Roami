@@ -483,4 +483,6 @@ export default {
   'swarm.settings.mainBusy': 'Main 当前有排队或运行中的回合，结束后再配置。',
   'swarm.settings.modelApplied': '模型已更新，可恢复团队后继续派工',
   'swarm.settings.migrateFailed': '模型未保存：{reason}',
+  'swarm.session.restore': '恢复团队会话',
+  'swarm.session.rebuild': '重建团队会话',
 }

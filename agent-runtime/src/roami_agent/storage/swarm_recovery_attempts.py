@@ -6,6 +6,7 @@ from roami_agent.storage.database import row
 
 SELF_HEAL_WINDOW_MS = 15 * 60 * 1000
 SELF_HEAL_MAX_ATTEMPTS = 2
+REBUILD_STARTED_STEP = "session_rebuild_started"
 REBUILD_STEP = "session_rebuild"
 
 
@@ -24,7 +25,7 @@ def recent_rebuild_count(db, sid, target, since_ms):
         "SELECT COUNT(*) AS count FROM swarm_recovery_attempts "
         "WHERE swarm_id=? AND step=? AND created_ms>=? "
         "AND json_extract(detail_json,'$.target')=?",
-        (sid, REBUILD_STEP, since_ms, target),
+        (sid, REBUILD_STARTED_STEP, since_ms, target),
     )
     return int(saved["count"]) if saved else 0
 
