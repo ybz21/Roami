@@ -3,7 +3,9 @@ package agentexecution
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"sync"
 	"time"
@@ -44,11 +46,18 @@ type ResidentTUIAdapter interface {
 	SupportsResidentTUI() bool
 	HomeProfile() (envKey, defaultDir string)
 	HookConfig(executable string) (map[string]any, error)
-	PrepareInteractive(rt runtime.Runtime, ac spawn.AgentConfig) (spawn.AgentConfig, bool, error)
+
+	// PrepareInteractive prepares interactive launch flags (such as scoped lifecycle hooks).
+	// hasLifecycleHooks must be true when scoped lifecycle callbacks are installed; recovery
+	// launches (ResumeFrom != "") reject false with SESSION_RECOVERY_HOOKS_UNAVAILABLE.
+	// When err != nil, callers ignore hasLifecycleHooks.
+	PrepareInteractive(rt runtime.Runtime, ac spawn.AgentConfig) (prepared spawn.AgentConfig, hasLifecycleHooks bool, err error)
+
 	BuildLaunch(ac spawn.AgentConfig, promptFile string) string
 	BuildResume(ac spawn.AgentConfig, conversation, promptFile string) string
 	NormalizeEvent(event SessionEvent) (normalized SessionEvent, completed, ignore bool)
 	PromptHash(prompt, expectedHash string) string
+	ValidConversationID(id string) bool
 	StrictInitialBinding() bool
 	AllowsRecoveryModelChange() bool
 	VerifyRecoveryTranscript(s Service, check RecoveryTranscriptCheck) bool
@@ -57,13 +66,15 @@ type ResidentTUIAdapter interface {
 	ReconcileSession(ctx context.Context, s Service, req SessionReconciliationRequest) (Status, error)
 }
 
-// ModelControllableAdapter is an optional capability for executors supporting dynamic model control.
-type ModelControllableAdapter interface {
-	SelectModel(ctx context.Context, s Service, spec ModelSelectionSpec) (ClaudeModelSelection, error)
-	ObserveModel(ctx context.Context, s Service, spec ModelSelectionSpec) (ClaudeModelSelection, error)
+// NativeModelResolver maps logical Roami model IDs to provider-native model identifiers.
+type NativeModelResolver interface {
+	NativeModelID(ctx context.Context, s Service, model string) string
+}
+
+// ModelIdleReconciler normalizes and reconciles local model-picker turns that settled without user input.
+type ModelIdleReconciler interface {
 	NormalizeModelIdle(s Service, state record.Lifecycle) (record.Lifecycle, bool)
 	ReconcileModelIdleResult(ctx context.Context, s Service, key string, receipt Receipt, previous Result) (Status, bool, error)
-	NativeModelID(ctx context.Context, s Service, model string) string
 }
 
 // DirectIdleObserver is an optional capability for confirming idle state or direct turn completion.
@@ -94,6 +105,17 @@ type EventLifecycleAdapter interface {
 	AcceptCompactionStart(state record.Lifecycle, event SessionEvent) bool
 }
 
+// EventConversationIDValidator lets an adapter enforce its conversation ID format during event observation.
+type EventConversationIDValidator interface {
+	ValidEventConversationID(id string) bool
+}
+
+// ForeignCompletionExemptor is an optional capability for executors whose internal child threads
+// inherit completion notifications that should record a conflict without invalidating the root turn.
+type ForeignCompletionExemptor interface {
+	ExemptsForeignCompletion(event SessionEvent) bool
+}
+
 // ContinuationInputGuard is an optional capability for verifying pane input readiness before continuation.
 type ContinuationInputGuard interface {
 	RequiresContinuationInputReady(spec Spec) bool
@@ -109,7 +131,7 @@ type StatusObservationAdapter interface {
 
 // PreparedRefusalAdapter is an optional capability for attaching structured refusal evidence to prepared sessions.
 type PreparedRefusalAdapter interface {
-	ClassifyPreparedRefusal(key, settledKey string, later preparedTurnProof, selected *PreparedSession)
+	ClassifyPreparedRefusal(key, settledKey string, later PreparedTurnProof, selected *PreparedSession)
 }
 
 // ExtendedReconciler is an optional capability for rejection cancellation and missing-execution reconciliation.
@@ -123,14 +145,42 @@ var (
 	residentTUIAdapters   = map[string]ResidentTUIAdapter{}
 )
 
+func isNilResidentTUIAdapter(adapter ResidentTUIAdapter) bool {
+	if adapter == nil {
+		return true
+	}
+	v := reflect.ValueOf(adapter)
+	switch v.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
+		return v.IsNil()
+	default:
+		return false
+	}
+}
+
 // RegisterResidentTUIAdapter registers a resident TUI adapter under its exact Kind().
-func RegisterResidentTUIAdapter(adapter ResidentTUIAdapter) {
-	if adapter == nil || adapter.Kind() == "" {
-		return
+// Duplicate kinds and nil/typed-nil adapters are rejected to prevent silent policy replacement.
+func RegisterResidentTUIAdapter(adapter ResidentTUIAdapter) error {
+	if isNilResidentTUIAdapter(adapter) {
+		return fmt.Errorf("INVALID_RESIDENT_TUI_ADAPTER")
+	}
+	kind := adapter.Kind()
+	if kind == "" {
+		return fmt.Errorf("INVALID_RESIDENT_TUI_ADAPTER")
 	}
 	residentTUIAdaptersMu.Lock()
 	defer residentTUIAdaptersMu.Unlock()
-	residentTUIAdapters[adapter.Kind()] = adapter
+	if _, exists := residentTUIAdapters[kind]; exists {
+		return fmt.Errorf("RESIDENT_TUI_ADAPTER_ALREADY_REGISTERED: %s", kind)
+	}
+	residentTUIAdapters[kind] = adapter
+	return nil
+}
+
+func mustRegisterResidentTUIAdapter(adapter ResidentTUIAdapter) {
+	if err := RegisterResidentTUIAdapter(adapter); err != nil {
+		panic(err)
+	}
 }
 
 func residentTUIAdapter(executor string) (ResidentTUIAdapter, bool) {
@@ -140,7 +190,7 @@ func residentTUIAdapter(executor string) (ResidentTUIAdapter, bool) {
 	residentTUIAdaptersMu.RLock()
 	adapter, ok := residentTUIAdapters[executor]
 	residentTUIAdaptersMu.RUnlock()
-	if !ok || adapter == nil || adapter.Kind() != executor || !adapter.SupportsResidentTUI() {
+	if !ok || isNilResidentTUIAdapter(adapter) || adapter.Kind() != executor || !adapter.SupportsResidentTUI() {
 		return nil, false
 	}
 	return adapter, true
@@ -153,12 +203,21 @@ func supportsResidentTUI(executor string) bool {
 
 // ResidentTUIAdapterKinds returns sorted executor kinds that support resident TUI execution.
 func ResidentTUIAdapterKinds() []string {
+	type entry struct {
+		kind    string
+		adapter ResidentTUIAdapter
+	}
 	residentTUIAdaptersMu.RLock()
-	defer residentTUIAdaptersMu.RUnlock()
-	kinds := make([]string, 0, len(residentTUIAdapters))
+	snapshot := make([]entry, 0, len(residentTUIAdapters))
 	for kind, adapter := range residentTUIAdapters {
-		if adapter != nil && adapter.Kind() == kind && adapter.SupportsResidentTUI() {
-			kinds = append(kinds, kind)
+		snapshot = append(snapshot, entry{kind: kind, adapter: adapter})
+	}
+	residentTUIAdaptersMu.RUnlock()
+
+	kinds := make([]string, 0, len(snapshot))
+	for _, item := range snapshot {
+		if !isNilResidentTUIAdapter(item.adapter) && item.adapter.Kind() == item.kind && item.adapter.SupportsResidentTUI() {
+			kinds = append(kinds, item.kind)
 		}
 	}
 	sort.Strings(kinds)
@@ -187,4 +246,14 @@ func validateResidentLaunch(spec Spec) error {
 		return errors.New("INVALID_CLAUDE_CLASSIFIER_LAUNCH")
 	}
 	return nil
+}
+
+func validSessionEventProviderID(adapter ResidentTUIAdapter, id string) bool {
+	if id == "" || len(id) > 300 {
+		return false
+	}
+	if validator, ok := adapter.(EventConversationIDValidator); ok {
+		return validator.ValidEventConversationID(id)
+	}
+	return true
 }

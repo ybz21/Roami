@@ -37,19 +37,27 @@ var projectMainLaunchKey = regexp.MustCompile(`^project-main:[a-f0-9]{32}:[a-f0-
 
 var routeRefusalDigest = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
-type preparedTurnProof struct {
+// PreparedTurnProof carries the recorded spec, receipt, and result of a settled turn on a prepared session.
+type PreparedTurnProof struct {
 	Spec       Spec
 	Receipt    Receipt
 	Result     Result
 	NativeIdle bool
 }
 
-func preparedTurnMatches(state record.Lifecycle, proof preparedTurnProof) bool {
+func preparedModelOriginAllowed(spec Spec, receipt Receipt) bool {
+	if !record.PreparedModelOrigin(spec, receipt) {
+		return false
+	}
+	return spec.SessionID == "" || supportsResidentTUI(spec.Executor)
+}
+
+func preparedTurnMatches(state record.Lifecycle, proof PreparedTurnProof) bool {
 	r := proof.Result
 	return state.CompletedKey != "" && proof.Spec.Key == state.CompletedKey && proof.Spec.SessionID == state.Binding.ID && proof.Spec.Executor == state.Executor && proof.Spec.Model == "" && proof.Receipt.Session == state.Binding.ID && proof.Receipt.Binding != nil && reflect.DeepEqual(*proof.Receipt.Binding, state.Binding) && proof.Receipt.Workspace != nil && proof.Receipt.Workspace.Directory == state.Binding.Directory && (r.State == "succeeded" || r.State == "failed" || r.State == "cancelled") && r.InputStopped != nil && *r.InputStopped && r.OutcomeKnown != nil && *r.OutcomeKnown
 }
 
-func preparedSelection(key string, spec Spec, receipt Receipt, state record.Lifecycle, result Result, later ...preparedTurnProof) (PreparedSession, error) {
+func preparedSelection(key string, spec Spec, receipt Receipt, state record.Lifecycle, result Result, later ...PreparedTurnProof) (PreparedSession, error) {
 	settledKey := key
 	if state.CompletedKey != key {
 		if len(later) != 1 || !(state.CompletedKey == "" && later[0].NativeIdle || preparedTurnMatches(state, later[0])) {
@@ -58,7 +66,7 @@ func preparedSelection(key string, spec Spec, receipt Receipt, state record.Life
 		settledKey = state.CompletedKey
 	}
 
-	if spec.Key != key || !spec.Persistent || !record.PreparedModelOrigin(spec, receipt) || spec.Executor == "" || receipt.Binding == nil || receipt.Workspace == nil || receipt.Session != state.Binding.ID || state.State != "idle" || state.LaunchKey != "" || state.CompletedKey != settledKey || state.UnknownReason != "" || state.ProviderConflict != nil || state.EndedIdle || len(state.Tools) != 0 || state.Executor != spec.Executor || state.Model != spec.Model || !record.SamePreparedProvider(*receipt.Binding, state.Binding) || receipt.Workspace.Directory != state.Binding.Directory || result.State != "succeeded" || result.InputStopped == nil || !*result.InputStopped || result.OutcomeKnown == nil || !*result.OutcomeKnown {
+	if spec.Key != key || !spec.Persistent || !preparedModelOriginAllowed(spec, receipt) || spec.Executor == "" || receipt.Binding == nil || receipt.Workspace == nil || receipt.Session != state.Binding.ID || state.State != "idle" || state.LaunchKey != "" || state.CompletedKey != settledKey || state.UnknownReason != "" || state.ProviderConflict != nil || state.EndedIdle || len(state.Tools) != 0 || state.Executor != spec.Executor || state.Model != spec.Model || !record.SamePreparedProvider(*receipt.Binding, state.Binding) || receipt.Workspace.Directory != state.Binding.Directory || result.State != "succeeded" || result.InputStopped == nil || !*result.InputStopped || result.OutcomeKnown == nil || !*result.OutcomeKnown {
 		return PreparedSession{}, fmt.Errorf("SESSION_PREPARATION_UNCONFIRMED")
 	}
 	if state.ClassifierModel != spec.ClassifierModel || receipt.ClassifierModel != spec.ClassifierModel {
@@ -113,15 +121,15 @@ func (s Service) PreparedSession(key string) (PreparedSession, error) {
 		return PreparedSession{}, fmt.Errorf("SESSION_MODEL_SELECTION_PENDING")
 	}
 	adapter, _ := residentTUIAdapter(state.Executor)
-	if controllable, ok := adapter.(ModelControllableAdapter); ok {
-		if normalized, ok := controllable.NormalizeModelIdle(s, state); ok {
+	if reconciler, ok := adapter.(ModelIdleReconciler); ok {
+		if normalized, ok := reconciler.NormalizeModelIdle(s, state); ok {
 			state = normalized
 		}
 	}
-	var later []preparedTurnProof
+	var later []PreparedTurnProof
 	if state.CompletedKey == "" {
 		if observer, ok := adapter.(DirectIdleObserver); ok && observer.ObserveIdle(s, binding, state, path) {
-			later = append(later, preparedTurnProof{NativeIdle: true})
+			later = append(later, PreparedTurnProof{NativeIdle: true})
 		}
 	}
 	if state.CompletedKey != key && state.CompletedKey != "" {
@@ -129,7 +137,7 @@ func (s Service) PreparedSession(key string) (PreparedSession, error) {
 		if problem != nil {
 			return PreparedSession{}, fmt.Errorf("SESSION_PREPARATION_UNCONFIRMED")
 		}
-		var current preparedTurnProof
+		var current PreparedTurnProof
 		if journal.Read(filepath.Join(latestDir, "spec.json"), &current.Spec) != nil || journal.Read(filepath.Join(latestDir, "receipt.json"), &current.Receipt) != nil || journal.Read(filepath.Join(latestDir, "result.json"), &current.Result) != nil {
 			return PreparedSession{}, fmt.Errorf("SESSION_PREPARATION_UNCONFIRMED")
 		}
@@ -159,7 +167,7 @@ func (s Service) preparedContinuation(current Spec, state record.Lifecycle) erro
 	var initial Spec
 	var receipt Receipt
 	var result Result
-	if journal.Read(filepath.Join(dir, "spec.json"), &initial) != nil || journal.Read(filepath.Join(dir, "receipt.json"), &receipt) != nil || journal.Read(filepath.Join(dir, "result.json"), &result) != nil || !record.PreparedOriginMatches(current, state, initial, receipt, result) {
+	if journal.Read(filepath.Join(dir, "spec.json"), &initial) != nil || journal.Read(filepath.Join(dir, "receipt.json"), &receipt) != nil || journal.Read(filepath.Join(dir, "result.json"), &result) != nil || !preparedModelOriginAllowed(initial, receipt) || !record.PreparedOriginMatches(current, state, initial, receipt, result) {
 		return fmt.Errorf("SESSION_PROVIDER_BINDING_CHANGED")
 	}
 	return nil

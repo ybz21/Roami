@@ -61,7 +61,7 @@ func TestPreparedSessionExposesOnlySettledRouteRefusalFromSamePreparedMain(t *te
 	for _, scenario := range []string{"compaction", "route", "retry", "context rejected", "unknown", "wrong prepared", "different launch", "invalid retry", "missing digest"} {
 		t.Run(scenario, func(t *testing.T) {
 			state := record.Lifecycle{Executor: "claude", Model: "free", Binding: binding, State: "idle", CompletedKey: key}
-			later := preparedTurnProof{
+			later := PreparedTurnProof{
 				Spec:    Spec{Key: key, Executor: "claude", SessionID: binding.ID, PreparedFrom: initial.Key, Persistent: true},
 				Receipt: receipt,
 				Result:  Result{State: "failed", ErrorCode: "CLAUDE_COMPACTION_FAILED", InputStopped: &yes, OutcomeKnown: &yes, FinishedMS: 2, StopEvidence: digest},
@@ -225,7 +225,7 @@ func TestPreparedSelectionAcceptsSettledHandoffWithoutReplacingOriginalInstance(
 	receipt := Receipt{Session: "session", Binding: &b, Workspace: &Workspace{Directory: "/project"}}
 	state := record.Lifecycle{Executor: "claude", Model: "free", Binding: b, State: "idle", CompletedKey: "handoff"}
 	done := Result{State: "succeeded", InputStopped: &yes, OutcomeKnown: &yes}
-	proof := preparedTurnProof{Spec: Spec{Key: "handoff", Executor: "claude", SessionID: "session"}, Receipt: receipt, Result: done}
+	proof := PreparedTurnProof{Spec: Spec{Key: "handoff", Executor: "claude", SessionID: "session"}, Receipt: receipt, Result: done}
 	state.Binding.Processes = map[int]string{11: "root", 12: "stdio-host"}
 	currentBinding := state.Binding
 	proof.Receipt.Binding = &currentBinding

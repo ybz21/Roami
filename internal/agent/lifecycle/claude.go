@@ -12,6 +12,22 @@ import (
 	"time"
 )
 
+func init() {
+	mustRegisterInteractivePreparer(claudeInteractivePreparer{})
+}
+
+type claudeInteractivePreparer struct{}
+
+func (claudeInteractivePreparer) Kind() string { return "claude" }
+
+func (claudeInteractivePreparer) PrepareInteractive(ctx context.Context, options SessionOptions) ([]string, error) {
+	return PrepareClaude(ctx, options)
+}
+
+func (claudeInteractivePreparer) ResumeArgs(conversation string) ([]string, bool) {
+	return []string{"--resume", conversation}, true
+}
+
 func claudeHooks(command string) map[string]any {
 	hooks := map[string]any{}
 	for _, event := range []string{"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "SubagentStart", "SubagentStop", "Stop", "StopFailure", "SessionEnd", "Notification"} {

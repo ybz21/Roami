@@ -15,13 +15,14 @@ import (
 type codexResidentTUIAdapter struct{}
 
 var (
-	_ ResidentTUIAdapter      = codexResidentTUIAdapter{}
-	_ DirectIdleObserver      = codexResidentTUIAdapter{}
-	_ InitialLaunchController = codexResidentTUIAdapter{}
+	_ ResidentTUIAdapter        = codexResidentTUIAdapter{}
+	_ DirectIdleObserver        = codexResidentTUIAdapter{}
+	_ InitialLaunchController   = codexResidentTUIAdapter{}
+	_ ForeignCompletionExemptor = codexResidentTUIAdapter{}
 )
 
 func init() {
-	RegisterResidentTUIAdapter(codexResidentTUIAdapter{})
+	mustRegisterResidentTUIAdapter(codexResidentTUIAdapter{})
 }
 
 func (codexResidentTUIAdapter) Kind() string              { return "codex" }
@@ -34,8 +35,8 @@ func (codexResidentTUIAdapter) HookConfig(executable string) (map[string]any, er
 	return agentlifecycle.HookConfiguration(executable, "codex")
 }
 
-func (codexResidentTUIAdapter) PrepareInteractive(rt runtime.Runtime, ac spawn.AgentConfig) (spawn.AgentConfig, bool, error) {
-	prepared, err := ac.PrepareInteractive(rt)
+func (codexResidentTUIAdapter) PrepareInteractive(rt runtime.Runtime, ac spawn.AgentConfig) (prepared spawn.AgentConfig, hasLifecycleHooks bool, err error) {
+	prepared, err = ac.PrepareInteractive(rt)
 	return prepared, prepared.HasLifecycleHooks(), err
 }
 
@@ -55,8 +56,17 @@ func (codexResidentTUIAdapter) NormalizeEvent(event SessionEvent) (SessionEvent,
 	return event, false, false
 }
 
+// Internal Codex child threads inherit notify; their completion says nothing about this root turn.
+func (codexResidentTUIAdapter) ExemptsForeignCompletion(event SessionEvent) bool {
+	return event.Type == "agent-turn-complete"
+}
+
 func (codexResidentTUIAdapter) PromptHash(prompt, _ string) string {
 	return record.Hash(prompt)
+}
+
+func (codexResidentTUIAdapter) ValidConversationID(id string) bool {
+	return record.ConversationID.MatchString(id)
 }
 
 func (codexResidentTUIAdapter) StrictInitialBinding() bool      { return true }

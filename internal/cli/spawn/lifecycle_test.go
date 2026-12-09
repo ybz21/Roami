@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ybz21/Roami/internal/agent"
+	agentlifecycle "github.com/ybz21/Roami/internal/agent/lifecycle"
 	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
 )
 
@@ -159,5 +161,64 @@ func TestClaudeScopedSettingsAndResumeKeepExactShellArguments(t *testing.T) {
 	}
 	if args[len(args)-2] != "--resume" || args[len(args)-1] != "original-session" {
 		t.Fatal("lost original conversation")
+	}
+}
+
+type customSpawnAgent struct {
+	kind string
+	bin  string
+}
+
+func (a customSpawnAgent) Kind() string                         { return a.kind }
+func (a customSpawnAgent) DisplayName() string                  { return "Custom Spawn Agent" }
+func (a customSpawnAgent) Bin() string                          { return a.bin }
+func (a customSpawnAgent) PinsConversationID() bool             { return true }
+func (a customSpawnAgent) OneShotArgs(agent.StartOpts) []string { return nil }
+func (a customSpawnAgent) ResumeCommand(id string) string       { return a.bin + " --conversation " + id }
+func (a customSpawnAgent) DetectConversationID(string) string   { return "" }
+func (a customSpawnAgent) ConversationDir(string) string        { return "" }
+func (a customSpawnAgent) InteractiveArgs(opt agent.StartOpts) []string {
+	if opt.ConvID != "" {
+		return []string{"--session-id", opt.ConvID}
+	}
+	return nil
+}
+
+type customSpawnPreparer struct {
+	kind string
+}
+
+func (p customSpawnPreparer) Kind() string { return p.kind }
+
+func (p customSpawnPreparer) PrepareInteractive(_ context.Context, _ agentlifecycle.SessionOptions) ([]string, error) {
+	return []string{"--scoped-hook", "enabled"}, nil
+}
+
+func (p customSpawnPreparer) ResumeArgs(conversation string) ([]string, bool) {
+	return []string{"--conversation", conversation}, true
+}
+
+func TestRegisteredCustomInteractivePreparerFlowsThroughSpawn(t *testing.T) {
+	const kind = "custom-spawn-preparer"
+	root := t.TempDir()
+	agent.Register(customSpawnAgent{kind: kind, bin: "custom-cli"})
+	if err := agentlifecycle.RegisterInteractivePreparer(customSpawnPreparer{kind: kind}); err != nil {
+		t.Fatal(err)
+	}
+	cfg := AgentConfig{Kind: kind, Interactive: true, Workdir: root, SessionUUID: "initial-conv"}
+	prepared, err := cfg.PrepareInteractive(runtime.Runtime{HomeDir: root, DataDir: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !prepared.HasLifecycleHooks() {
+		t.Fatal("custom preparer lifecycle hooks not installed")
+	}
+	launch := prepared.InteractiveFromPromptFile(filepath.Join(root, "p.txt"))
+	if !strings.Contains(launch, "'--scoped-hook' 'enabled'") || !strings.Contains(launch, "--session-id initial-conv") {
+		t.Fatalf("unexpected custom launch: %s", launch)
+	}
+	resume := prepared.ResumeInteractive("conv-99")
+	if strings.Contains(resume, "--session-id") || !strings.Contains(resume, "--conversation 'conv-99'") || !strings.Contains(resume, "'--scoped-hook' 'enabled'") {
+		t.Fatalf("unexpected custom resume: %s", resume)
 	}
 }

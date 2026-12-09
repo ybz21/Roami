@@ -171,6 +171,7 @@ func (s Service) recoveryClaimMatches(prior, next Spec) bool {
 	dir, err := s.directory(first.Spec.Key)
 	var result Result
 	return err == nil && journal.Read(filepath.Join(dir, "result.json"), &result) == nil &&
+		preparedModelOriginAllowed(first.Spec, first.Receipt) &&
 		record.PreparedOriginMatches(second.Spec, record.Lifecycle{
 			Binding: *second.Receipt.Binding, Executor: first.Spec.Executor,
 			Model: first.Spec.Model, ClassifierModel: first.Spec.ClassifierModel,
@@ -370,7 +371,7 @@ func (s Service) providerRecoveryTerminalSource(source providerRecoverySource) (
 	}
 	changed := fmt.Errorf("SESSION_RECOVERY_SOURCE_CHANGED")
 	if source.Receipt.Binding == nil || source.Receipt.Workspace == nil ||
-		!record.PreparedModelOrigin(source.Spec, source.Receipt) || state.CompletedKey == "" {
+		!preparedModelOriginAllowed(source.Spec, source.Receipt) || state.CompletedKey == "" {
 		return providerRecoverySource{}, changed
 	}
 	dir, err := s.directory(source.Spec.Key)
@@ -385,7 +386,7 @@ func (s Service) providerRecoveryTerminalSource(source providerRecoverySource) (
 		return providerRecoverySource{}, changed
 	}
 	var initial Result
-	var proof preparedTurnProof
+	var proof PreparedTurnProof
 	if journal.Read(filepath.Join(dir, "result.json"), &initial) != nil ||
 		journal.Read(filepath.Join(latest, "spec.json"), &proof.Spec) != nil ||
 		journal.Read(filepath.Join(latest, "receipt.json"), &proof.Receipt) != nil ||
@@ -413,7 +414,7 @@ func (s Service) providerRecovery(ctx context.Context, spec Spec, source provide
 	if state.ClassifierModel != "" && spec.ClassifierModel == "" {
 		return Workspace{}, fmt.Errorf("SESSION_RECOVERY_CLASSIFIER_REQUIRED")
 	}
-	if spec.ResumeFrom == "" || spec.ResumeFrom == spec.Key || prior.Key != spec.ResumeFrom || !spec.Persistent || !prior.Persistent || prior.Executor != spec.Executor || !adapterOK || receipt.Binding == nil || receipt.Workspace == nil || spec.SessionID != receipt.Session || receipt.Binding.ID != receipt.Session || !record.ConversationID.MatchString(spec.ResumeProvider) || receipt.Binding.ProviderID != spec.ResumeProvider {
+	if spec.ResumeFrom == "" || spec.ResumeFrom == spec.Key || prior.Key != spec.ResumeFrom || !spec.Persistent || !prior.Persistent || prior.Executor != spec.Executor || !adapterOK || receipt.Binding == nil || receipt.Workspace == nil || spec.SessionID != receipt.Session || receipt.Binding.ID != receipt.Session || !adapter.ValidConversationID(spec.ResumeProvider) || receipt.Binding.ProviderID != spec.ResumeProvider {
 		return Workspace{}, fmt.Errorf("SESSION_RECOVERY_BINDING_CONFLICT")
 	}
 	terminal, err := s.providerRecoveryTerminalSource(source)

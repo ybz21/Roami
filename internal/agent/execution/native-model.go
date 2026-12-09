@@ -10,8 +10,8 @@ func (s Service) nativeModelID(ctx context.Context, kind, model string) string {
 	if !ok {
 		return model
 	}
-	if controllable, ok := adapter.(ModelControllableAdapter); ok {
-		return controllable.NativeModelID(ctx, s, model)
+	if resolver, ok := adapter.(NativeModelResolver); ok {
+		return resolver.NativeModelID(ctx, s, model)
 	}
 	return model
 }

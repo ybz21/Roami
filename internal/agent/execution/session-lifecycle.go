@@ -138,7 +138,7 @@ func (s Service) applySessionEvent(executor string, binding SessionBinding, even
 	if ignore {
 		return nil
 	}
-	if event.ProviderID == "" || len(event.ProviderID) > 300 {
+	if !validSessionEventProviderID(adapter, event.ProviderID) {
 		return fmt.Errorf("INVALID_SESSION_EVENT")
 	}
 	path, err := s.lifecycleFile(binding)
@@ -177,8 +177,13 @@ func (s Service) applySessionEvent(executor string, binding SessionBinding, even
 		if state.ProviderConflict == nil {
 			state.ProviderConflict = &record.ProviderConflict{Executor: executor, ProviderID: event.ProviderID, TurnID: execoutput.Truncate(event.TurnID, 300), Hook: execoutput.Truncate(event.Hook, 100), Type: execoutput.Truncate(event.Type, 100)}
 		}
-		// Internal Codex threads inherit notify; their completion says nothing about this turn.
-		if !completed || state.Executor != executor {
+		exemptForeignCompletion := false
+		if state.Executor == executor {
+			if exemptor, ok := adapter.(ForeignCompletionExemptor); ok {
+				exemptForeignCompletion = exemptor.ExemptsForeignCompletion(event)
+			}
+		}
+		if !exemptForeignCompletion {
 			markSessionUnknown(&state, "SESSION_PROVIDER_CHANGED")
 		}
 		state.UpdatedMS = time.Now().UnixMilli()
@@ -369,8 +374,8 @@ func (s Service) continueSession(ctx context.Context, spec Spec) (Status, error)
 		return Status{}, fmt.Errorf("SESSION_MODEL_SELECTION_PENDING")
 	}
 	if spec.PreparedFrom != "" {
-		if controllable, ok := adapter.(ModelControllableAdapter); ok {
-			if normalized, ok := controllable.NormalizeModelIdle(s, state); ok {
+		if reconciler, ok := adapter.(ModelIdleReconciler); ok {
+			if normalized, ok := reconciler.NormalizeModelIdle(s, state); ok {
 				state = normalized
 			}
 		}

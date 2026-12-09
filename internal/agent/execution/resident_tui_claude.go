@@ -16,7 +16,8 @@ type claudeResidentTUIAdapter struct{}
 
 var (
 	_ ResidentTUIAdapter       = claudeResidentTUIAdapter{}
-	_ ModelControllableAdapter = claudeResidentTUIAdapter{}
+	_ NativeModelResolver      = claudeResidentTUIAdapter{}
+	_ ModelIdleReconciler      = claudeResidentTUIAdapter{}
 	_ DirectIdleObserver       = claudeResidentTUIAdapter{}
 	_ LaunchConfigurer         = claudeResidentTUIAdapter{}
 	_ EventLifecycleAdapter    = claudeResidentTUIAdapter{}
@@ -27,7 +28,7 @@ var (
 )
 
 func init() {
-	RegisterResidentTUIAdapter(claudeResidentTUIAdapter{})
+	mustRegisterResidentTUIAdapter(claudeResidentTUIAdapter{})
 }
 
 func (claudeResidentTUIAdapter) Kind() string              { return "claude" }
@@ -40,8 +41,8 @@ func (claudeResidentTUIAdapter) HookConfig(executable string) (map[string]any, e
 	return agentlifecycle.HookConfiguration(executable, "claude")
 }
 
-func (claudeResidentTUIAdapter) PrepareInteractive(rt runtime.Runtime, ac spawn.AgentConfig) (spawn.AgentConfig, bool, error) {
-	prepared, err := ac.PrepareInteractive(rt)
+func (claudeResidentTUIAdapter) PrepareInteractive(rt runtime.Runtime, ac spawn.AgentConfig) (prepared spawn.AgentConfig, hasLifecycleHooks bool, err error) {
+	prepared, err = ac.PrepareInteractive(rt)
 	return prepared, prepared.HasLifecycleHooks(), err
 }
 
@@ -68,6 +69,10 @@ func (claudeResidentTUIAdapter) PromptHash(prompt, expectedHash string) string {
 	return claude.ClaudeInputHash(prompt, expectedHash)
 }
 
+func (claudeResidentTUIAdapter) ValidConversationID(id string) bool {
+	return record.ConversationID.MatchString(id)
+}
+
 func (claudeResidentTUIAdapter) StrictInitialBinding() bool      { return false }
 func (claudeResidentTUIAdapter) AllowsRecoveryModelChange() bool { return true }
 
@@ -90,12 +95,15 @@ func (claudeResidentTUIAdapter) ReconcileSession(ctx context.Context, s Service,
 	return s.claude().Reconcile(ctx, req.Key, req.Dir, req.StatePath, req.Spec, req.Receipt, req.Binding, req.State, req.Previous, req.HasResult)
 }
 
-func (claudeResidentTUIAdapter) SelectModel(ctx context.Context, s Service, spec ModelSelectionSpec) (ClaudeModelSelection, error) {
-	return s.claude().SelectClaudeModel(ctx, spec)
-}
-
-func (claudeResidentTUIAdapter) ObserveModel(ctx context.Context, s Service, spec ModelSelectionSpec) (ClaudeModelSelection, error) {
-	return s.claude().ObserveClaudeModel(ctx, spec)
+func (claudeResidentTUIAdapter) NativeModelID(ctx context.Context, s Service, model string) string {
+	if model == "" {
+		return model
+	}
+	view, err := agentproviders.NewStore(s.Runtime.DataDir).View(ctx, "claude")
+	if err != nil {
+		return model
+	}
+	return agentproviders.NativeModelID("claude", model, view)
 }
 
 func (claudeResidentTUIAdapter) NormalizeModelIdle(s Service, state record.Lifecycle) (record.Lifecycle, bool) {
@@ -109,17 +117,6 @@ func (claudeResidentTUIAdapter) ReconcileModelIdleResult(ctx context.Context, s 
 	}
 	status, err := s.claude().ReconcileClaudeModelIdle(ctx, key, receipt, previous)
 	return status, true, err
-}
-
-func (claudeResidentTUIAdapter) NativeModelID(ctx context.Context, s Service, model string) string {
-	if model == "" {
-		return model
-	}
-	view, err := agentproviders.NewStore(s.Runtime.DataDir).View(ctx, "claude")
-	if err != nil {
-		return model
-	}
-	return agentproviders.NativeModelID("claude", model, view)
 }
 
 func (claudeResidentTUIAdapter) ObserveIdle(_ Service, binding SessionBinding, state record.Lifecycle, statePath string) bool {
@@ -234,7 +231,7 @@ func (claudeResidentTUIAdapter) ObserveInteraction(s Service, state record.Lifec
 	return s.claude().NativeInteractionFor(state, binding, recorded, now)
 }
 
-func (claudeResidentTUIAdapter) ClassifyPreparedRefusal(key, settledKey string, later preparedTurnProof, selected *PreparedSession) {
+func (claudeResidentTUIAdapter) ClassifyPreparedRefusal(key, settledKey string, later PreparedTurnProof, selected *PreparedSession) {
 	if settledKey == key || settledKey == "" || !later.Spec.Persistent || later.Spec.PreparedFrom != key {
 		return
 	}

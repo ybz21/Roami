@@ -35,8 +35,8 @@ func (s Service) ReconcileSession(ctx context.Context, key string) (Status, erro
 	var previous Result
 	hasResult := false
 	if err = journal.Read(filepath.Join(dir, "result.json"), &previous); err == nil {
-		if controllable, ok := adapter.(ModelControllableAdapter); ok {
-			if status, handled, err := controllable.ReconcileModelIdleResult(ctx, s, key, receipt, previous); handled || err != nil {
+		if reconciler, ok := adapter.(ModelIdleReconciler); ok {
+			if status, handled, err := reconciler.ReconcileModelIdleResult(ctx, s, key, receipt, previous); handled || err != nil {
 				return status, err
 			}
 		}

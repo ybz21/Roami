@@ -19,6 +19,57 @@ import (
 	sessmeta "github.com/ybz21/Roami/internal/session/store"
 )
 
+func (s Service) preparePersistentLaunch(ctx context.Context, dir string, spec Spec, adapter ResidentTUIAdapter, binding SessionBinding, workdir string) (spawn.AgentConfig, SessionBinding, string, error) {
+	ac := spawn.DefaultAgentConfig(workdir)
+	ac.Kind, ac.Interactive, ac.Model, ac.Permission = spec.Executor, true, spec.Model, spec.Permission
+	var recoveryModel string
+	routeSpec := spec
+	if spec.ResumeFrom != "" {
+		source, problem := s.recheckProviderRecovery(ctx, dir, spec)
+		if problem != nil {
+			return ac, binding, "", problem
+		}
+		routeSpec = recoveryRoutes(spec, source)
+		ac.Model, ac.Permission = source.Lifecycle.Model, source.Lifecycle.Permission
+		ac.SessionUUID = spec.ResumeProvider
+		binding.ProviderID = spec.ResumeProvider
+		binding.ProviderHome, binding.ProviderHomeProof = source.Receipt.Binding.ProviderHome, source.Receipt.Binding.ProviderHomeProof
+		binding.ProviderHomeExplicit = source.Receipt.Binding.ProviderHomeExplicit
+		// Run is a dedicated process that becomes this provider; retain its original profile.
+		if err := restoreProviderHome(spec.Executor, binding); err != nil {
+			return ac, binding, "", err
+		}
+	}
+	var err error
+	if configurer, ok := adapter.(LaunchConfigurer); ok {
+		recoveryModel, err = configurer.ConfigureLaunchRoutes(ctx, s, spec, routeSpec, binding, &ac)
+		if err != nil {
+			return ac, binding, "", err
+		}
+	}
+	var hasLifecycleHooks bool
+	ac, hasLifecycleHooks, err = adapter.PrepareInteractive(s.Runtime, ac)
+	if err != nil {
+		return ac, binding, "", err
+	}
+	if spec.ResumeFrom != "" && !hasLifecycleHooks {
+		return ac, binding, "", fmt.Errorf("SESSION_RECOVERY_HOOKS_UNAVAILABLE")
+	}
+	return ac, binding, recoveryModel, nil
+}
+
+func (s Service) buildPersistentCommand(ctx context.Context, adapter ResidentTUIAdapter, spec Spec, ac spawn.AgentConfig, recoveryModel, promptFile string) string {
+	if recoveryModel != "" {
+		ac.Model = recoveryModel
+	} else {
+		ac.Model = s.nativeModelID(ctx, spec.Executor, ac.Model)
+	}
+	if spec.ResumeFrom != "" {
+		return adapter.BuildResume(ac, spec.ResumeProvider, promptFile)
+	}
+	return adapter.BuildLaunch(ac, promptFile)
+}
+
 func (s Service) runPersistent(ctx context.Context, dir string, spec Spec) error {
 	var receipt Receipt
 	if err := journal.Read(filepath.Join(dir, "receipt.json"), &receipt); err != nil {
@@ -35,39 +86,9 @@ func (s Service) runPersistent(ctx context.Context, dir string, spec Spec) error
 	if err != nil {
 		return s.failPersistent(dir, err)
 	}
-	ac := spawn.DefaultAgentConfig(receipt.Workspace.Directory)
-	ac.Kind, ac.Interactive, ac.Model, ac.Permission = spec.Executor, true, spec.Model, spec.Permission
-	var recoveryModel string
-	routeSpec := spec
-	if spec.ResumeFrom != "" {
-		source, problem := s.recheckProviderRecovery(ctx, dir, spec)
-		if problem != nil {
-			return s.failPersistent(dir, problem)
-		}
-		routeSpec = recoveryRoutes(spec, source)
-		ac.Model, ac.Permission = source.Lifecycle.Model, source.Lifecycle.Permission
-		ac.SessionUUID = spec.ResumeProvider
-		binding.ProviderID = spec.ResumeProvider
-		binding.ProviderHome, binding.ProviderHomeProof = source.Receipt.Binding.ProviderHome, source.Receipt.Binding.ProviderHomeProof
-		binding.ProviderHomeExplicit = source.Receipt.Binding.ProviderHomeExplicit
-		// Run is a dedicated process that becomes this provider; retain its original profile.
-		if err := restoreProviderHome(spec.Executor, binding); err != nil {
-			return s.failPersistent(dir, err)
-		}
-	}
-	if configurer, ok := adapter.(LaunchConfigurer); ok {
-		recoveryModel, err = configurer.ConfigureLaunchRoutes(ctx, s, spec, routeSpec, binding, &ac)
-		if err != nil {
-			return s.failPersistent(dir, err)
-		}
-	}
-	var hasLifecycleHooks bool
-	ac, hasLifecycleHooks, err = adapter.PrepareInteractive(s.Runtime, ac)
+	ac, binding, recoveryModel, err := s.preparePersistentLaunch(ctx, dir, spec, adapter, binding, receipt.Workspace.Directory)
 	if err != nil {
 		return s.failPersistent(dir, err)
-	}
-	if spec.ResumeFrom != "" && !hasLifecycleHooks {
-		return s.failPersistent(dir, fmt.Errorf("SESSION_RECOVERY_HOOKS_UNAVAILABLE"))
 	}
 	lease, err := s.claimWorkspace(ctx, binding.Directory, spec.Key)
 	if err != nil {
@@ -101,15 +122,7 @@ func (s Service) runPersistent(ctx context.Context, dir string, spec Spec) error
 	spawn.RecordAgentSession(s.Runtime, receipt.Session, ac)
 	lease()
 	// The TUI owns the pane and remains alive after each completion callback.
-	if recoveryModel != "" {
-		ac.Model = recoveryModel
-	} else {
-		ac.Model = s.nativeModelID(ctx, spec.Executor, ac.Model)
-	}
-	command := adapter.BuildLaunch(ac, promptFile)
-	if state.Resuming {
-		command = adapter.BuildResume(ac, spec.ResumeProvider, promptFile)
-	}
+	command := s.buildPersistentCommand(ctx, adapter, spec, ac, recoveryModel, promptFile)
 	if err = syscall.Exec("/bin/sh", []string{"sh", "-c", command}, gitcontext.ForDirectory(os.Environ())); err != nil {
 		return s.failPersistent(dir, err)
 	}
