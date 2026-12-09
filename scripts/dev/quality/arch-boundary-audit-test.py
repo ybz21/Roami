@@ -401,6 +401,195 @@ from roami_agent.storage.swarm_recovery_attempts import latest
             ],
         )
 
+    def test_allows_valid_three_layer_session_driver_architecture(self):
+        self.write(
+            "internal/session/driver/contract.go",
+            "package driver\nimport \"sync\"\nvar _ sync.Mutex\n",
+        )
+        self.write(
+            "internal/session/driver/api/driver.go",
+            f"""package api
+import (
+    "{GO_MODULE}/internal/agent/runtime"
+    "{GO_MODULE}/internal/session/driver"
+)
+""",
+        )
+        self.write(
+            "internal/session/driver/term/driver.go",
+            f"""package term
+import (
+    "{GO_MODULE}/internal/agent/execution"
+    "{GO_MODULE}/internal/session/driver"
+)
+""",
+        )
+        self.write(
+            "internal/session/recovery/proof.go",
+            f'package recovery\nimport "{GO_MODULE}/internal/fsguard"\n',
+        )
+        self.write(
+            "internal/terminal/pty/native.go",
+            f'package pty\nimport "{GO_MODULE}/internal/session/backend"\n',
+        )
+        self.write(
+            "internal/agents/claude/session.go",
+            f"""package claude
+import (
+    "{GO_MODULE}/internal/agent/execution/record"
+    "{GO_MODULE}/internal/agents/claude/sub"
+    "{GO_MODULE}/internal/session/recovery"
+)
+""",
+        )
+        result = self.audit()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_blocks_three_layer_session_driver_boundary_violations(self):
+        self.write(
+            "internal/session/driver/contract.go",
+            f"""package driver
+import (
+    "{GO_MODULE}/internal/session/driver/term"
+    "{GO_MODULE}/internal/session/driver/api"
+    "{GO_MODULE}/internal/agents/claude"
+)
+""",
+        )
+        self.write(
+            "internal/session/driver/api/bridge.go",
+            f"""package api
+import (
+    "{GO_MODULE}/internal/terminal/pty"
+    "{GO_MODULE}/internal/session/host"
+    "{GO_MODULE}/internal/session/ipc"
+    "{GO_MODULE}/internal/session/driver/term"
+    "{GO_MODULE}/internal/agents/codex"
+)
+""",
+        )
+        self.write(
+            "internal/agents/claude/reconciliation.go",
+            f"""package claude
+import (
+    "{GO_MODULE}/internal/agents/codex"
+    "{GO_MODULE}/internal/server"
+    "{GO_MODULE}/internal/api/sessions"
+    "{GO_MODULE}/internal/session/driver/api"
+)
+""",
+        )
+        self.write(
+            "internal/terminal/tmux/backend.go",
+            f"""package tmux
+import (
+    "{GO_MODULE}/internal/agents/mcode"
+    "{GO_MODULE}/internal/session/driver"
+    "{GO_MODULE}/internal/session/driver/term"
+)
+""",
+        )
+        self.write(
+            "internal/session/recovery/closure.go",
+            f"""package recovery
+import (
+    "{GO_MODULE}/internal/server/config"
+    "{GO_MODULE}/internal/api/agent"
+)
+""",
+        )
+        result = self.audit()
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(
+            result.stderr.splitlines(),
+            [
+                f"internal/agents/claude/reconciliation.go:3: internal/agents/claude cannot import {GO_MODULE}/internal/agents/codex",
+                f"internal/agents/claude/reconciliation.go:4: internal/agents/claude cannot import {GO_MODULE}/internal/server",
+                f"internal/agents/claude/reconciliation.go:5: internal/agents/claude cannot import {GO_MODULE}/internal/api/sessions",
+                f"internal/agents/claude/reconciliation.go:6: internal/agents/claude cannot import {GO_MODULE}/internal/session/driver/api",
+                f"internal/session/driver/api/bridge.go:3: internal/session/driver/api cannot import {GO_MODULE}/internal/terminal/pty",
+                f"internal/session/driver/api/bridge.go:4: internal/session/driver/api cannot import {GO_MODULE}/internal/session/host",
+                f"internal/session/driver/api/bridge.go:5: internal/session/driver/api cannot import {GO_MODULE}/internal/session/ipc",
+                f"internal/session/driver/api/bridge.go:6: internal/session/driver/api cannot import {GO_MODULE}/internal/session/driver/term",
+                f"internal/session/driver/api/bridge.go:7: internal/session/driver/api cannot import {GO_MODULE}/internal/agents/codex",
+                f"internal/session/driver/contract.go:3: internal/session/driver contract cannot import {GO_MODULE}/internal/session/driver/term",
+                f"internal/session/driver/contract.go:4: internal/session/driver contract cannot import {GO_MODULE}/internal/session/driver/api",
+                f"internal/session/driver/contract.go:5: internal/session/driver contract cannot import {GO_MODULE}/internal/agents/claude",
+                f"internal/session/recovery/closure.go:3: internal/session/recovery cannot import {GO_MODULE}/internal/server/config",
+                f"internal/session/recovery/closure.go:4: internal/session/recovery cannot import {GO_MODULE}/internal/api/agent",
+                f"internal/terminal/tmux/backend.go:3: internal/terminal cannot import {GO_MODULE}/internal/agents/mcode",
+                f"internal/terminal/tmux/backend.go:4: internal/terminal cannot import {GO_MODULE}/internal/session/driver",
+                f"internal/terminal/tmux/backend.go:5: internal/terminal cannot import {GO_MODULE}/internal/session/driver/term",
+            ],
+        )
+
+    def test_blocks_transitive_api_driver_imports(self):
+        self.write(
+            "internal/cli/spawn/spawn.go",
+            f'package spawn\nimport "{GO_MODULE}/internal/terminal/tmux"\n',
+        )
+        self.write(
+            "internal/application/sessions.go",
+            f'package application\nimport "{GO_MODULE}/internal/terminal"\n',
+        )
+        self.write(
+            "internal/midpkg/bridge.go",
+            f'package midpkg\nimport "{GO_MODULE}/internal/terminal/pty"\n',
+        )
+        self.write(
+            "internal/session/driver/api/single_hop.go",
+            f'package api\nimport "{GO_MODULE}/internal/cli/spawn"\n',
+        )
+        self.write(
+            "internal/session/driver/api/aliased_and_grouped.go",
+            f"""package api
+import (
+    app "{GO_MODULE}/internal/application"
+    _ "{GO_MODULE}/internal/midpkg"
+    execpkg "{GO_MODULE}/internal/agent/execution"
+)
+""",
+        )
+        result = self.audit()
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(
+            result.stderr.splitlines(),
+            [
+                f"internal/session/driver/api/aliased_and_grouped.go:5: internal/session/driver/api cannot import {GO_MODULE}/internal/agent/execution",
+                "internal/session/driver/api/aliased_and_grouped.go:3: internal/session/driver/api transitively imports forbidden package via internal/session/driver/api -> internal/application -> internal/terminal",
+                "internal/session/driver/api/aliased_and_grouped.go:4: internal/session/driver/api transitively imports forbidden package via internal/session/driver/api -> internal/midpkg -> internal/terminal/pty",
+                "internal/session/driver/api/single_hop.go:2: internal/session/driver/api transitively imports forbidden package via internal/session/driver/api -> internal/cli/spawn -> internal/terminal/tmux",
+            ],
+        )
+
+    def test_blocks_transitive_api_driver_imports_via_prompts_and_module_root(self):
+        self.write(
+            "prompts/bridge.go",
+            f'package prompts\nimport "{GO_MODULE}/internal/terminal"\n',
+        )
+        self.write(
+            "root_bridge.go",
+            f'package roami\nimport "{GO_MODULE}/internal/terminal/pty"\n',
+        )
+        self.write(
+            "internal/session/driver/api/via_non_core_pkgs.go",
+            f"""package api
+import (
+    "{GO_MODULE}/prompts"
+    rootpkg "{GO_MODULE}"
+)
+""",
+        )
+        result = self.audit()
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(
+            result.stderr.splitlines(),
+            [
+                "internal/session/driver/api/via_non_core_pkgs.go:3: internal/session/driver/api transitively imports forbidden package via internal/session/driver/api -> prompts -> internal/terminal",
+                "internal/session/driver/api/via_non_core_pkgs.go:4: internal/session/driver/api transitively imports forbidden package via internal/session/driver/api -> . -> internal/terminal/pty",
+            ],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

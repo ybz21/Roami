@@ -4,12 +4,14 @@ import re
 import subprocess
 import sys
 from bisect import bisect_right
-from collections import Counter
+from collections import Counter, deque
 from importlib.util import resolve_name
 from os import fsdecode
 from pathlib import Path
 
 GO_MODULE = "github.com/ybz21/Roami/"
+GO_MODULE_ROOT = GO_MODULE.rstrip("/")
+GO_SKIP_DIRS = {"vendor", "dist", "node_modules", "backend"}
 PYTHON_ROOT = Path("agent-runtime/src")
 AGENT_SOURCE = PYTHON_ROOT / "roami_agent"
 SHARED_UI_ROOTS = (
@@ -35,6 +37,9 @@ FRAMEWORK_ROOTS = (
     AGENT_SOURCE,
     Path("internal/cli/swarm"),
     Path("internal/agent/execution"),
+    Path("internal/agents"),
+    Path("internal/session/driver"),
+    Path("internal/session/recovery"),
 )
 FRAMEWORK_PROXY = Path("internal/server/agent-runtime.go")
 PROMOTION_TERMS = re.compile(r"roami_publication|bilibili|x_channel", re.IGNORECASE)
@@ -169,16 +174,146 @@ def repository_entries():
     )
 
 
+API_DRIVER_FORBIDDEN = (
+    "internal/terminal",
+    "internal/session/host",
+    "internal/session/ipc",
+    "internal/session/driver/term",
+    "internal/agents",
+    "internal/agent/execution",
+)
+
+
+def matches_go_package(target, prefix):
+    return target == prefix or target.startswith(prefix + "/")
+
+
+def is_api_driver_forbidden(local_target):
+    return any(
+        matches_go_package(local_target, forbidden)
+        for forbidden in API_DRIVER_FORBIDDEN
+    )
+
+
+def go_session_layer_violations(file, line, local_target, target):
+    source_pkg = Path(file).parent.as_posix()
+    location = f"{file}:{line}"
+
+    # 1. Layer 1 driver contract must stay independent of concrete drivers and Layer 3 agents.
+    if source_pkg == "internal/session/driver" and any(
+        matches_go_package(local_target, forbidden)
+        for forbidden in (
+            "internal/session/driver/term",
+            "internal/session/driver/api",
+            "internal/agents",
+        )
+    ):
+        yield f"{location}: internal/session/driver contract cannot import {target}"
+
+    # 2. Layer 1 built-in API driver must have zero PTY/terminal/term-driver/execution/CLI-agent coupling.
+    if matches_go_package(source_pkg, "internal/session/driver/api") and is_api_driver_forbidden(local_target):
+        yield f"{location}: internal/session/driver/api cannot import {target}"
+
+    # 3. Layer 3 concrete agent packages are strictly isolated from peer agents and upper/API layers.
+    if source_pkg.startswith("internal/agents/"):
+        agent_kind = source_pkg.split("/")[2]
+        cross_agent = local_target == "internal/agents" or (
+            local_target.startswith("internal/agents/")
+            and local_target.split("/")[2] != agent_kind
+        )
+        if cross_agent or any(
+            matches_go_package(local_target, forbidden)
+            for forbidden in (
+                "internal/server",
+                "internal/api",
+                "internal/session/driver/api",
+            )
+        ):
+            yield f"{location}: internal/agents/{agent_kind} cannot import {target}"
+
+    # 4. Layer 2 terminal substrate cannot depend upward on Layer 3 agents or Layer 1 drivers.
+    if matches_go_package(source_pkg, "internal/terminal") and any(
+        matches_go_package(local_target, forbidden)
+        for forbidden in (
+            "internal/agents",
+            "internal/session/driver",
+        )
+    ):
+        yield f"{location}: internal/terminal cannot import {target}"
+
+    # 5. Layer 1 recovery primitives cannot depend upward on server or HTTP API packages.
+    if matches_go_package(source_pkg, "internal/session/recovery") and any(
+        matches_go_package(local_target, forbidden)
+        for forbidden in (
+            "internal/server",
+            "internal/api",
+        )
+    ):
+        yield f"{location}: internal/session/recovery cannot import {target}"
+
+
+def local_go_package(target):
+    if target == GO_MODULE_ROOT:
+        return "."
+    if target.startswith(GO_MODULE):
+        return target.removeprefix(GO_MODULE)
+    return None
+
+
+def is_auditable_go_file(file):
+    if file.suffix != ".go":
+        return False
+    return not any(
+        part in GO_SKIP_DIRS or part.startswith(".")
+        for part in file.parts[:-1]
+    )
+
+
+def api_driver_transitive_violations(entries):
+    # Build directed package graph across all repository Go packages (including module root '.')
+    # from non-test Go files to mirror compiler transitive reachability.
+    graph = {}
+    api_edges = []
+    for entry in entries:
+        file, line, target = entry["file"], entry["line"], entry["path"]
+        local_target = local_go_package(target)
+        if local_target is None:
+            continue
+        source_pkg = Path(file).parent.as_posix()
+        if not file.endswith("_test.go"):
+            graph.setdefault(source_pkg, set()).add(local_target)
+        if matches_go_package(source_pkg, "internal/session/driver/api") and not is_api_driver_forbidden(local_target):
+            api_edges.append((file, line, source_pkg, local_target))
+
+    ordered_graph = {pkg: sorted(deps) for pkg, deps in graph.items()}
+    for file, line, source_pkg, first_hop in api_edges:
+        visited = {source_pkg, first_hop}
+        queue = deque([[source_pkg, first_hop]])
+        while queue:
+            chain = queue.popleft()
+            current = chain[-1]
+            found = False
+            for neighbor in ordered_graph.get(current, ()):
+                next_chain = [*chain, neighbor]
+                if is_api_driver_forbidden(neighbor):
+                    yield (
+                        f"{file}:{line}: internal/session/driver/api transitively imports "
+                        f"forbidden package via {' -> '.join(next_chain)}"
+                    )
+                    found = True
+                    break
+                if neighbor not in visited:
+                    visited.add(neighbor)
+                    queue.append(next_chain)
+            if found:
+                break
+
+
 def go_violations(files):
     for file in files:
         if file.suffix == ".go" and file.parts[0] == "backend":
             yield f"{file}: backend/ is reserved for build output"
-    candidates = [
-        file
-        for file in files
-        if file.suffix == ".go"
-        and file.parts[0] in {"cmd", "internal", "pkg", "plugins"}
-    ]
+    candidates = [file for file in files if is_auditable_go_file(file)]
     if not candidates:
         return
     reader = Path(__file__).resolve().with_name("arch-boundary-go.go")
@@ -187,13 +322,15 @@ def go_violations(files):
         input=json.dumps([str(file) for file in candidates]),
         text=True,
     )
-    for entry in map(json.loads, output.splitlines()):
+    entries = [json.loads(raw) for raw in output.splitlines()]
+    for entry in entries:
         file, line, target = entry["file"], entry["line"], entry["path"]
-        if not target.startswith(GO_MODULE):
+        local_target = local_go_package(target)
+        if local_target is None:
             continue
-        local_target = target.removeprefix(GO_MODULE)
         target_layer = local_target.split("/")[0]
-        layer = Path(file).parts[0]
+        parts = Path(file).parts
+        layer = parts[0] if len(parts) > 1 else "."
         location = f"{file}:{line}"
         if (
             layer in {"pkg", "plugins"}
@@ -203,6 +340,8 @@ def go_violations(files):
             yield f"{location}: {layer}/ cannot import {target}"
         if target_layer == "backend":
             yield f"{location}: {layer}/ cannot import {target}"
+        yield from go_session_layer_violations(file, line, local_target, target)
+    yield from api_driver_transitive_violations(entries)
 
 
 def python_imports(file):

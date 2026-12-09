@@ -18,6 +18,7 @@ import (
 	"github.com/ybz21/Roami/internal/agent/execution/process"
 	"github.com/ybz21/Roami/internal/agent/execution/record"
 	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
+	sessionrecovery "github.com/ybz21/Roami/internal/session/recovery"
 	sessmeta "github.com/ybz21/Roami/internal/session/store"
 	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
 )
@@ -122,10 +123,7 @@ func (s Service) ObserveSessionEvent(ctx context.Context, executor, pane string,
 
 func markSessionUnknown(state *record.Lifecycle, reason string) {
 	state.EndedIdle = false
-	if state.State != "unknown" || state.UnknownReason == "" {
-		state.UnknownReason = reason
-	}
-	state.State = "unknown"
+	state.State, state.UnknownReason = sessionrecovery.MarkUnknown(state.State, state.UnknownReason, reason)
 }
 
 func (s Service) applySessionEvent(executor string, binding SessionBinding, event SessionEvent) error {

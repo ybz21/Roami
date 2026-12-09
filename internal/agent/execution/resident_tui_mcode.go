@@ -8,9 +8,9 @@ import (
 	"github.com/ybz21/Roami/internal/agent/execution/process"
 	agentlifecycle "github.com/ybz21/Roami/internal/agent/lifecycle"
 
-	mcodesession "github.com/ybz21/Roami/internal/agent/execution/mcode"
 	"github.com/ybz21/Roami/internal/agent/execution/record"
 	"github.com/ybz21/Roami/internal/agent/mcode"
+	mcodesession "github.com/ybz21/Roami/internal/agents/mcode"
 	"github.com/ybz21/Roami/internal/cli/spawn"
 	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
 )

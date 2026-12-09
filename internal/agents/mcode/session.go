@@ -6,8 +6,8 @@ import (
 
 	"github.com/ybz21/Roami/internal/agent/execution/process"
 	"github.com/ybz21/Roami/internal/agent/execution/record"
-	lifecycle "github.com/ybz21/Roami/internal/agent/lifecycle"
 	provider "github.com/ybz21/Roami/internal/agent/mcode"
+	sessionrecovery "github.com/ybz21/Roami/internal/session/recovery"
 )
 
 type Host interface {
@@ -29,10 +29,9 @@ func (s Session) stopConfirmed(binding record.SessionBinding) bool {
 
 func bindingValid(b record.SessionBinding) bool {
 	return b.Name != "" && b.ID != "" && b.Created != "" && b.Server != "" && b.Pane != "" && b.PID > 0 && b.Processes[b.PID] != "" && b.Scope != "" &&
-		provider.ValidConversationID(b.ProviderID) && b.HostProof != "" && b.HostProof == lifecycle.HostProof() &&
-		b.DirectoryProof != "" && b.DirectoryProof == lifecycle.DirectoryProof(b.Directory) &&
+		provider.ValidConversationID(b.ProviderID) && sessionrecovery.VerifyProofs(b.HostProof, b.Directory, b.DirectoryProof) &&
 		b.ProviderHomeExplicit != nil && *b.ProviderHomeExplicit &&
-		b.ProviderHome != "" && b.ProviderHomeProof != "" && b.ProviderHomeProof == lifecycle.DirectoryProof(b.ProviderHome)
+		b.ProviderHome != "" && b.ProviderHomeProof != "" && b.ProviderHomeProof == sessionrecovery.DirectoryProof(b.ProviderHome)
 }
 
 func bindingsMatch(a, b record.SessionBinding) bool {

@@ -13,6 +13,7 @@ import (
 	"github.com/ybz21/Roami/internal/agent/execution/process"
 	"github.com/ybz21/Roami/internal/agent/execution/record"
 	"github.com/ybz21/Roami/internal/memguard"
+	sessionrecovery "github.com/ybz21/Roami/internal/session/recovery"
 )
 
 type providerRecoverySource struct {
@@ -444,7 +445,7 @@ func (s Service) providerRecovery(ctx context.Context, spec Spec, source provide
 	if _, err := os.Stat(filepath.Join(dir, "closed.json")); !os.IsNotExist(err) || s.recoverySessionClosed(binding) {
 		return Workspace{}, fmt.Errorf("SESSION_RECOVERY_EXPLICITLY_CLOSED")
 	}
-	if resultErr != nil || result.InputStopped == nil || !*result.InputStopped || result.OutcomeKnown == nil || !*result.OutcomeKnown || (result.State != "succeeded" && result.State != "failed" && result.State != "cancelled") {
+	if resultErr != nil || sessionrecovery.ClassifyOutcome(result.State, result.InputStopped, result.OutcomeKnown, false) != sessionrecovery.LevelSettled {
 		return Workspace{}, fmt.Errorf("SESSION_RECOVERY_OUTCOME_UNRESOLVED")
 	}
 	if binding.DirectoryProof == "" || sessionDirectoryProof(binding.Directory) != binding.DirectoryProof || binding.Directory != receipt.Workspace.Directory || !providerStopped(binding) {

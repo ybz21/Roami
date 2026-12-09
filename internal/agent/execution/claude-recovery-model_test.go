@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/ybz21/Roami/internal/agent/execution/internal/fixture"
+	"github.com/ybz21/Roami/internal/agent/execution/fixture"
 )
 
 func TestModelOverrideRequiresClaudeProviderRecovery(t *testing.T) {

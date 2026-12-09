@@ -22,6 +22,6 @@ func (s Service) runStructuredOnce(ctx context.Context, dir string, spec Spec, s
 		return s.failWorkspaceClaim(dir, err)
 	}
 	defer lease()
-	result, _ := structured.Run(ctx, dir, spec, receipt, "", stdout, stderr)
+	result := structured.Run(ctx, dir, spec, receipt, stdout, stderr)
 	return journal.Write(filepath.Join(dir, "result.json"), result)
 }

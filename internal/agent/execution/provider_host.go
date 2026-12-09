@@ -4,9 +4,9 @@ import (
 	"context"
 	"strings"
 
-	"github.com/ybz21/Roami/internal/agent/execution/claude"
-	"github.com/ybz21/Roami/internal/agent/execution/codex"
 	"github.com/ybz21/Roami/internal/agent/execution/record"
+	"github.com/ybz21/Roami/internal/agents/claude"
+	"github.com/ybz21/Roami/internal/agents/codex"
 	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
 )
 

@@ -3,8 +3,8 @@ package agentexecution
 import (
 	"context"
 
-	"github.com/ybz21/Roami/internal/agent/execution/claude"
 	"github.com/ybz21/Roami/internal/agent/execution/record"
+	"github.com/ybz21/Roami/internal/agents/claude"
 )
 
 type (

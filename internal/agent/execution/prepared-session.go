@@ -10,6 +10,7 @@ import (
 	"github.com/ybz21/Roami/internal/agent/execution/journal"
 	"github.com/ybz21/Roami/internal/agent/execution/process"
 	"github.com/ybz21/Roami/internal/agent/execution/record"
+	sessionrecovery "github.com/ybz21/Roami/internal/session/recovery"
 )
 
 type PreparedSession struct {
@@ -56,7 +57,7 @@ func preparedModelOriginAllowed(spec Spec, receipt Receipt) bool {
 
 func preparedTurnMatches(state record.Lifecycle, proof PreparedTurnProof) bool {
 	r := proof.Result
-	return state.CompletedKey != "" && proof.Spec.Key == state.CompletedKey && proof.Spec.SessionID == state.Binding.ID && proof.Spec.Executor == state.Executor && proof.Spec.Model == "" && proof.Receipt.Session == state.Binding.ID && proof.Receipt.Binding != nil && reflect.DeepEqual(*proof.Receipt.Binding, state.Binding) && proof.Receipt.Workspace != nil && proof.Receipt.Workspace.Directory == state.Binding.Directory && (r.State == "succeeded" || r.State == "failed" || r.State == "cancelled") && r.InputStopped != nil && *r.InputStopped && r.OutcomeKnown != nil && *r.OutcomeKnown
+	return state.CompletedKey != "" && proof.Spec.Key == state.CompletedKey && proof.Spec.SessionID == state.Binding.ID && proof.Spec.Executor == state.Executor && proof.Spec.Model == "" && proof.Receipt.Session == state.Binding.ID && proof.Receipt.Binding != nil && reflect.DeepEqual(*proof.Receipt.Binding, state.Binding) && proof.Receipt.Workspace != nil && proof.Receipt.Workspace.Directory == state.Binding.Directory && sessionrecovery.ClassifyOutcome(r.State, r.InputStopped, r.OutcomeKnown, false) == sessionrecovery.LevelSettled
 }
 
 func preparedSelection(key string, spec Spec, receipt Receipt, state record.Lifecycle, result Result, later ...PreparedTurnProof) (PreparedSession, error) {
@@ -68,7 +69,7 @@ func preparedSelection(key string, spec Spec, receipt Receipt, state record.Life
 		settledKey = state.CompletedKey
 	}
 
-	if spec.Key != key || !spec.Persistent || !preparedModelOriginAllowed(spec, receipt) || spec.Executor == "" || receipt.Binding == nil || receipt.Workspace == nil || receipt.Session != state.Binding.ID || state.Structured || state.State != "idle" || state.LaunchKey != "" || state.CompletedKey != settledKey || state.UnknownReason != "" || state.ProviderConflict != nil || state.EndedIdle || len(state.Tools) != 0 || state.Executor != spec.Executor || state.Model != spec.Model || !record.SamePreparedProvider(*receipt.Binding, state.Binding) || receipt.Workspace.Directory != state.Binding.Directory || result.State != "succeeded" || result.InputStopped == nil || !*result.InputStopped || result.OutcomeKnown == nil || !*result.OutcomeKnown {
+	if spec.Key != key || !spec.Persistent || !preparedModelOriginAllowed(spec, receipt) || spec.Executor == "" || receipt.Binding == nil || receipt.Workspace == nil || receipt.Session != state.Binding.ID || state.Structured || state.State != "idle" || state.LaunchKey != "" || state.CompletedKey != settledKey || state.UnknownReason != "" || state.ProviderConflict != nil || state.EndedIdle || len(state.Tools) != 0 || state.Executor != spec.Executor || state.Model != spec.Model || !record.SamePreparedProvider(*receipt.Binding, state.Binding) || receipt.Workspace.Directory != state.Binding.Directory || result.State != "succeeded" || sessionrecovery.ClassifyOutcome(result.State, result.InputStopped, result.OutcomeKnown, false) != sessionrecovery.LevelSettled {
 		return PreparedSession{}, fmt.Errorf("SESSION_PREPARATION_UNCONFIRMED")
 	}
 	if state.ClassifierModel != spec.ClassifierModel || receipt.ClassifierModel != spec.ClassifierModel {

@@ -30,14 +30,14 @@ func TestStructuredCLIExitAndCancelOverrideOptimisticEvents(t *testing.T) {
 			t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 			spec := record.Spec{Executor: kind, Prompt: "test", TimeoutSeconds: 10}
 			receipt := record.Receipt{Workspace: &record.Workspace{Directory: dir}, DeadlineMS: time.Now().Add(10 * time.Second).UnixMilli()}
-			r, _ := Run(context.Background(), dir, spec, receipt, "", io.Discard, io.Discard)
+			r := Run(context.Background(), dir, spec, receipt, io.Discard, io.Discard)
 			if r.State != "failed" || r.ExitCode != 7 {
 				t.Fatalf("%+v", r)
 			}
 			if err := journal.Write(filepath.Join(dir, "cancel.json"), map[string]bool{"cancel": true}); err != nil {
 				t.Fatal(err)
 			}
-			r, _ = Run(context.Background(), dir, spec, receipt, "", io.Discard, io.Discard)
+			r = Run(context.Background(), dir, spec, receipt, io.Discard, io.Discard)
 			if r.State != "cancelled" {
 				t.Fatalf("%+v", r)
 			}
@@ -64,7 +64,7 @@ func TestStructuredInterruptionReasons(t *testing.T) {
 			} else {
 				cancel()
 			}
-			r, _ := Run(ctx, dir, record.Spec{Executor: "pi", Prompt: "test"}, receipt, "", io.Discard, io.Discard)
+			r := Run(ctx, dir, record.Spec{Executor: "pi", Prompt: "test"}, receipt, io.Discard, io.Discard)
 			if r.State != "failed" || r.Summary != expected {
 				t.Fatalf("unexpected interruption: %+v", r)
 			}

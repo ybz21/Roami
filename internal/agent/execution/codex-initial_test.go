@@ -13,11 +13,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ybz21/Roami/internal/agent/execution/codex"
-	"github.com/ybz21/Roami/internal/agent/execution/internal/fixture"
+	"github.com/ybz21/Roami/internal/agent/execution/fixture"
 	"github.com/ybz21/Roami/internal/agent/execution/journal"
 	"github.com/ybz21/Roami/internal/agent/execution/process"
 	execrecord "github.com/ybz21/Roami/internal/agent/execution/record"
+	"github.com/ybz21/Roami/internal/agents/codex"
 	"github.com/ybz21/Roami/internal/id"
 	"github.com/ybz21/Roami/internal/memguard"
 	sessionbackend "github.com/ybz21/Roami/internal/session/backend"

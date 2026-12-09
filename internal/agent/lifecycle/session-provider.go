@@ -11,10 +11,11 @@ import (
 
 	"github.com/ybz21/Roami/internal/agent/mcode"
 	"github.com/ybz21/Roami/internal/session/backend"
+	sessionrecovery "github.com/ybz21/Roami/internal/session/recovery"
 )
 
 func SessionResourceID(name, process, created, server, pane string) string {
-	return identityHash(strings.Join([]string{name, process, created, server, pane}, "\x00"))
+	return sessionrecovery.IdentityHash(strings.Join([]string{name, process, created, server, pane}, "\x00"))
 }
 
 type providerBinding struct {
