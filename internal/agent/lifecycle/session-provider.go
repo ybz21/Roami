@@ -87,7 +87,7 @@ func sessionProvider(root string, observed sessionbackend.SessionState, executor
 		b.DirectoryProof == "" || b.DirectoryProof != DirectoryProof(directory) {
 		return TranscriptBinding{}, true, fmt.Errorf("SESSION_PROVIDER_IDENTITY_CHANGED")
 	}
-	if executor == "pi" || b.ProviderHome != "" {
+	if executor == "pi" || executor == "mcode" || b.ProviderHome != "" {
 		if b.ProviderHome == "" || !filepath.IsAbs(b.ProviderHome) || b.ProviderHomeProof == "" || b.ProviderHomeProof != DirectoryProof(b.ProviderHome) {
 			return TranscriptBinding{}, true, fmt.Errorf("SESSION_PROVIDER_IDENTITY_CHANGED")
 		}

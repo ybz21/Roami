@@ -163,7 +163,7 @@ function createFeed(scope: ViewStateScope, node: string | null, name: string, pa
           winBefore = beforeCursor
         }
       } else {
-        msgs = mergeMessages(previous.msgs, messages, path === 'opencode-transcript')
+        msgs = mergeMessages(previous.msgs, messages, path === 'opencode-transcript' || path === 'mcode-transcript')
       }
       const offset = typeof d.nextOffset === 'number' ? d.nextOffset : previous.offset
       const pending = typeof d.pending === 'boolean' ? d.pending : previous.serverPending

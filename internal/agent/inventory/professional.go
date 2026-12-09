@@ -18,6 +18,9 @@ import (
 //go:embed install-antigravity-cli.sh
 var antigravityInstaller string
 
+//go:embed install-mcode.sh
+var mcodeInstaller string
+
 // MaintenanceError keeps a stable code for the UI plus the last meaningful
 // output line; without the detail an install failure is unexplainable to users.
 type MaintenanceError struct {
@@ -154,6 +157,8 @@ func InstallProfessionalAgent(ctx context.Context, kind string) error {
 		newCommand = func() *exec.Cmd {
 			return exec.CommandContext(ctx, "bash", "-c", antigravityInstaller, "install-antigravity-cli.sh", filepath.Join(home, ".local", "bin"))
 		}
+	} else if kind == "mcode" {
+		newCommand = func() *exec.Cmd { return exec.CommandContext(ctx, "bash", "-c", mcodeInstaller, "install-mcode.sh") }
 	} else {
 		args, err := ProfessionalInstallArgs(kind)
 		if err != nil {

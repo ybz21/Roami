@@ -12,6 +12,7 @@ import (
 
 	"github.com/ybz21/Roami/internal/agent"
 	agentlifecycle "github.com/ybz21/Roami/internal/agent/lifecycle"
+	"github.com/ybz21/Roami/internal/agent/mcode"
 	"github.com/ybz21/Roami/internal/cli/spawn"
 	"github.com/ybz21/Roami/internal/id"
 	"github.com/ybz21/Roami/internal/session/backend"
@@ -153,6 +154,12 @@ func reviveWithBackend(rt runtime.Runtime, meta *sessmeta.Store, name string, au
 	if cmd, uuid := resumeCommand(row); cmd != "" {
 		// 对话文件自己记的目录和重开的目录对不上：这段对话不是这个目录里的，不接——
 		// 接了就是拿别处的记忆冒充这里的。壳照开，人要接可以自己 claude --resume
+		if row.AgentKind == "mcode" {
+			provider, err := mcode.Lookup(agentlifecycle.MCodeProfile(rt.DataDir), uuid)
+			if err != nil || provider.Directory != dir {
+				return res, nil
+			}
+		}
 		if cd := agent.ConversationDirFor(row.AgentKind, uuid); cd != "" && cd != dir {
 			return res, nil
 		}
@@ -165,7 +172,12 @@ func reviveWithBackend(rt runtime.Runtime, meta *sessmeta.Store, name string, au
 			config.SessionUUID, config.Permission = "", ""
 			if prepared, err := config.PrepareInteractive(rt); err == nil {
 				cmd = prepared.ResumeInteractive(uuid)
+			} else if row.AgentKind == "mcode" {
+				return res, err
 			}
+		}
+		if cmd == "" {
+			return res, nil
 		}
 		if _, err := backend.Submit(ctx, sessionbackend.Target{SessionID: sess, PaneID: ref.PaneID}, sessionbackend.SubmitReq{Payload: cmd, BracketedPaste: true}); err != nil {
 			return res, err

@@ -197,6 +197,15 @@ func (s Service) applySessionEvent(executor string, binding SessionBinding, even
 		}
 		return fmt.Errorf("INVALID_SESSION_EVENT")
 	}
+	if state.LaunchKey == "" && state.Binding.ProviderHome == "" {
+		if binder, ok := adapter.(interface {
+			BindUnmanaged(Service, *SessionBinding, string) error
+		}); ok {
+			if err := binder.BindUnmanaged(s, &state.Binding, event.ProviderID); err != nil {
+				return err
+			}
+		}
+	}
 	state.Binding.ProviderID, state.Executor = event.ProviderID, executor
 	state.UpdatedMS = time.Now().UnixMilli()
 	stopHandled, inputVerified := false, false
@@ -232,6 +241,12 @@ func (s Service) applySessionEvent(executor string, binding SessionBinding, even
 			promptHash = adapter.PromptHash(event.Prompt, expected)
 			if specError != nil || promptHash != expected || state.State != "submitting" {
 				markSessionUnknown(&state, "SESSION_PROMPT_MISMATCH")
+				return journal.Write(path, state)
+			}
+			if verifier, ok := adapter.(interface {
+				VerifySubmittedTurn(Service, record.Lifecycle, SessionEvent) bool
+			}); ok && !verifier.VerifySubmittedTurn(s, state, event) {
+				markSessionUnknown(&state, "SESSION_TURN_ADMISSION_UNVERIFIED")
 				return journal.Write(path, state)
 			}
 			if state.InitialLaunch {

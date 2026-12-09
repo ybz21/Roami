@@ -28,7 +28,7 @@ func ProfessionalUpgradePlan(kind string) (UpgradePlan, error) {
 	if kind == "opencode" {
 		return UpgradePlan{Method: "native", Program: path, Args: []string{"upgrade"}}, nil
 	}
-	if kind == "antigravity" {
+	if kind == "antigravity" || kind == "mcode" {
 		return UpgradePlan{Method: "native", Program: path, Args: []string{"update"}}, nil
 	}
 	installation, ok := agent.InstallPackage(kind)

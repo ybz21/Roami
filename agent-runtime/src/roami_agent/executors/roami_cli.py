@@ -241,7 +241,7 @@ class CodingExecutor:
             raise DomainError("CODING_CHECKPOINT_FORK_NOT_IMPLEMENTED")
         if (deadline := json.loads(task["budget_json"]).get("deadlineMs")) and deadline <= now_ms():
             raise DomainError("TASK_BUDGET_EXCEEDED")
-        persistent = self.persistent
+        persistent = self.persistent or spec["executor"] == "mcode"
         if self.catalog:
             catalog = await self.catalog()
             candidate = next(

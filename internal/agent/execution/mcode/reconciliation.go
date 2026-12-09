@@ -1,0 +1,147 @@
+package mcode
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/ybz21/Roami/internal/agent/execution/journal"
+	"github.com/ybz21/Roami/internal/agent/execution/output"
+	"github.com/ybz21/Roami/internal/agent/execution/process"
+	"github.com/ybz21/Roami/internal/agent/execution/record"
+)
+
+func eligible(key string, state *record.Lifecycle, binding *record.SessionBinding) bool {
+	return state.Executor == "mcode" && state.LaunchKey == key && !state.Structured &&
+		state.ProviderConflict == nil && len(state.Tools) == 0 && binding != nil && bindingsMatch(state.Binding, *binding)
+}
+
+func (s Session) ReconcileStatus(key string, status record.Status, state *record.Lifecycle, path string) (record.Status, bool, error) {
+	if state.State != "busy" || !eligible(key, state, status.Binding) {
+		return status, false, nil
+	}
+	dir, err := s.Host.Directory(key)
+	if err != nil {
+		return status, false, err
+	}
+	var spec record.Spec
+	if err := journal.Read(filepath.Join(dir, "spec.json"), &spec); err != nil {
+		return status, false, err
+	}
+	if spec.Key != key || spec.Executor != "mcode" || record.Hash(record.SessionPrompt(dir, spec)) != state.PromptHash {
+		return status, false, nil
+	}
+	return settle(key, dir, status, state, path)
+}
+
+func (s Session) Reconcile(ctx context.Context, key, dir, path string, spec record.Spec, receipt record.Receipt, binding record.SessionBinding, state *record.Lifecycle, hasResult bool) (record.Status, error) {
+	if hasResult || state.State != "unknown" || !eligible(key, state, receipt.Binding) ||
+		binding.ResourceID() != state.Binding.ResourceID() || binding.PID != state.Binding.PID ||
+		binding.Directory != state.Binding.Directory || binding.HostProof != state.Binding.HostProof ||
+		binding.DirectoryProof != state.Binding.DirectoryProof ||
+		spec.Key != key || spec.Executor != "mcode" || record.Hash(record.SessionPrompt(dir, spec)) != state.PromptHash {
+		return record.Status{}, fmt.Errorf("SESSION_RECONCILIATION_SCOPE_REQUIRED")
+	}
+	if receipt.Workspace == nil || receipt.Workspace.Directory != binding.Directory {
+		return record.Status{}, fmt.Errorf("SESSION_RECONCILIATION_WORKSPACE_REQUIRED")
+	}
+	root, release, err := s.Host.LockWorkspaceWriter(ctx, binding.Directory)
+	if err != nil {
+		return record.Status{}, err
+	}
+	defer release()
+	var writer struct {
+		Key string `json:"key"`
+	}
+	if journal.Read(filepath.Join(root, "writer.json"), &writer) != nil || writer.Key != key {
+		return record.Status{}, fmt.Errorf("SESSION_RECONCILIATION_WORKSPACE_CHANGED")
+	}
+	if err := ctx.Err(); err != nil {
+		return record.Status{}, err
+	}
+	status, settled, err := settle(key, dir, record.Status{Receipt: receipt}, state, path)
+	if err == nil && !settled {
+		err = fmt.Errorf("SESSION_RECONCILIATION_STOP_UNCONFIRMED")
+	}
+	return status, err
+}
+
+func settle(key, dir string, status record.Status, state *record.Lifecycle, path string) (record.Status, bool, error) {
+	outcome, ok := Observe(state.Binding, state.TurnID, state.PromptHash)
+	if !ok || !liveStore(state.Binding) || !process.Stopped(state.Binding) {
+		return status, false, nil
+	}
+	release, err := journal.Lock(filepath.Join(dir, "cancel.lock"))
+	if err != nil {
+		return status, false, err
+	}
+	defer release()
+	cancelPath := filepath.Join(dir, "cancel.json")
+	info, err := os.Lstat(cancelPath)
+	if err != nil && !errors.Is(err, os.ErrNotExist) || err == nil && !info.Mode().IsRegular() {
+		return status, false, fmt.Errorf("SESSION_CANCEL_CHECK_FAILED")
+	}
+	// Revalidate after acquiring the same lock used to publish a cancellation.
+	checked, ok := Observe(state.Binding, state.TurnID, state.PromptHash)
+	if !ok || checked != outcome || !liveStore(state.Binding) || !process.Stopped(state.Binding) {
+		return status, false, nil
+	}
+	proof, err := json.Marshal(outcome)
+	if err != nil {
+		return status, false, err
+	}
+	evidence := record.Hash(state.Binding.ProviderID + "\x00" + state.TurnID + "\x00" + string(proof))
+	stopped := true
+	result := &record.Result{State: "succeeded", Summary: output.Truncate(outcome.Answer, 32000), FinishedMS: outcome.FinishedMS,
+		InputStopped: &stopped, OutcomeKnown: &stopped, StopEvidence: evidence}
+	if outcome.Reason == "aborted" {
+		result.State, result.Summary = "failed", "MCODE_TURN_ABORTED"
+	}
+	if info != nil {
+		result.State, result.Summary = "cancelled", "Session task stopped after cancellation request"
+	}
+	source := record.CompletionSource{ProviderID: state.Binding.ProviderID, TurnID: state.TurnID, TranscriptSHA256: evidence, FinishedMS: outcome.FinishedMS}
+	sourcePath := filepath.Join(dir, "completion-source.json")
+	var previous record.CompletionSource
+	err = journal.Read(sourcePath, &previous)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		if err := journal.Write(sourcePath, source); err != nil {
+			return status, false, err
+		}
+	case err != nil:
+		return status, false, err
+	case previous != source:
+		return status, false, fmt.Errorf("SESSION_COMPLETION_EVIDENCE_CHANGED")
+	}
+	if err := journal.Write(filepath.Join(dir, "result.json"), result); err != nil {
+		return status, false, err
+	}
+	state.State, state.UnknownReason, state.LaunchKey = "idle", "", ""
+	state.CompletedKey, state.EndedIdle, state.UpdatedMS = key, false, time.Now().UnixMilli()
+	if err := journal.Write(path, *state); err != nil {
+		return status, false, err
+	}
+	status.State, status.Result = result.State, result
+	return status, true, nil
+}
+
+func Verify(b record.SessionBinding, state record.Lifecycle, dir string, result record.Result) bool {
+	var source record.CompletionSource
+	if !bindingsMatch(b, state.Binding) || journal.Read(filepath.Join(dir, "completion-source.json"), &source) != nil ||
+		source.ProviderID != b.ProviderID || source.TurnID != state.TurnID ||
+		source.TranscriptSHA256 != result.StopEvidence || source.FinishedMS != result.FinishedMS {
+		return false
+	}
+	outcome, ok := Observe(b, source.TurnID, state.PromptHash)
+	if !ok || result.State != "cancelled" && !(result.State == "succeeded" && outcome.Reason == "stop" ||
+		result.State == "failed" && outcome.Reason == "aborted") {
+		return false
+	}
+	raw, err := json.Marshal(outcome)
+	return err == nil && record.Hash(b.ProviderID+"\x00"+source.TurnID+"\x00"+string(raw)) == result.StopEvidence
+}

@@ -15,6 +15,7 @@ import { refreshSessionLists } from '../sessions/native-session-list'
 import { stopSession, sendSessionPrompt, sessionActionError } from '../sessions/session-actions'
 import ClaudeChat from '../chat/ClaudeChat'
 import CodexChat from '../chat/CodexChat'
+import MCodeChat from '../chat/MCodeChat'
 import OpenCodeChat from '../chat/OpenCodeChat'
 import PiChat from '../chat/PiChat'
 import AntigravityChat from '../chat/AntigravityChat'
@@ -61,7 +62,7 @@ import { agentName, type AgentKind } from '../../agent-kind'
 import { useViewState, useWorkspaceStateStore } from '../../view-state'
 import { readPersisted, writePersisted } from '../../workspace-state'
 
-const CHAT_AGENTS = ['claude', 'codex', 'opencode', 'pi', 'antigravity'] as const
+const CHAT_AGENTS = ['claude', 'codex', 'opencode', 'pi', 'antigravity', 'mcode'] as const
 type ChatAgent = typeof CHAT_AGENTS[number]
 type SessionView = ChatAgent | 'terminal'
 
@@ -343,7 +344,7 @@ export default function TerminalPane(props: {
   const chatProbes = { claude: claudeMap, codex: codexMap, opencode: openCodeMap }
   const canShowChat = (name: string, agent: ChatAgent) => {
     if (agent === 'antigravity') return canShowAntigravity(name)
-    if (agent === 'pi') return agentKinds[name] === 'pi'
+    if (agent === 'pi' || agent === 'mcode') return agentKinds[name] === agent
     return chatProbes[agent][name]?.running ?? (isPhone && agentKinds[name] === agent)
   }
   const chatAgentsFor = (name: string) => nativeSessionId(name) || preparingSession(name)
@@ -1353,6 +1354,11 @@ export default function TerminalPane(props: {
             {renderedChat === 'codex' && (
               <div className="tt-chat-overlay">
                 <CodexChat key={JSON.stringify([node, activityMap?.[termName]?.identity])} name={termName} sessionIdentity={activityMap?.[termName]?.identity} file={codexMap[termName]?.file} onOpenFile={openFileFromChat} onOpenGit={openGitFromChat} active={termName === visibleSession} />
+              </div>
+            )}
+            {renderedChat === 'mcode' && (
+              <div className="tt-chat-overlay">
+                <MCodeChat key={JSON.stringify([node, activityMap?.[termName]?.identity])} name={termName} sessionIdentity={activityMap?.[termName]?.identity} onOpenFile={openFileFromChat} onOpenGit={openGitFromChat} active={termName === visibleSession} />
               </div>
             )}
             {renderedChat === 'opencode' && (

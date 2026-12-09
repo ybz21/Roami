@@ -8,6 +8,7 @@ import AgentViewToggle from '../terminal/AgentViewToggle'
 import AntigravityChat from './AntigravityChat'
 import ClaudeChat from './ClaudeChat'
 import CodexChat from './CodexChat'
+import MCodeChat from './MCodeChat'
 import OpenCodeChat from './OpenCodeChat'
 import PiChat from './PiChat'
 import type { NativeMainTurn } from './types'
@@ -55,6 +56,7 @@ export default function ExecutorSessionChat({ sessionId, sessionIdentity, execut
         : executor === 'codex' ? <CodexChat name={sessionId} sessionIdentity={sessionIdentity} mainTurn={mainTurn} onSend={onSend} onCommand={onCommand} blockedReason={blockedReason} />
         : executor === 'claude' ? <ClaudeChat name={sessionId} sessionIdentity={sessionIdentity} mainTurn={mainTurn} onSend={onSend} onCommand={onCommand} onShowTerminal={showTerminal} blockedReason={blockedReason} />
         : executor === 'pi' ? <PiChat name={sessionId} sessionIdentity={sessionIdentity} onSend={onSend} />
+        : executor === 'mcode' ? <MCodeChat name={sessionId} sessionIdentity={sessionIdentity} onSend={onSend} />
         : <OpenCodeChat name={sessionId} sessionIdentity={sessionIdentity} onSend={onSend} />)}
     </div>
   </div>

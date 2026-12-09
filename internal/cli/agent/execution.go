@@ -13,6 +13,7 @@ import (
 
 	agentexecution "github.com/ybz21/Roami/internal/agent/execution"
 	agentlifecycle "github.com/ybz21/Roami/internal/agent/lifecycle"
+	"github.com/ybz21/Roami/internal/agent/mcode"
 	clihelp "github.com/ybz21/Roami/internal/cli/help"
 	"github.com/ybz21/Roami/internal/cli/instance"
 	"github.com/ybz21/Roami/internal/memguard"
@@ -191,8 +192,21 @@ func runAgentExecution(args []string) int {
 		if err != nil {
 			return fail(err)
 		}
-		if err = service.ObserveSessionEvent(context.Background(), *executor, agentexecution.CurrentPane(), event); err != nil {
+		pane := agentexecution.CurrentPane()
+		if *executor == "mcode" {
+			session, observedPane := mcode.HookPane(os.Getppid(), os.Getenv(mcode.DataDirEnv))
+			if session == "" || observedPane == "" {
+				return fail(fmt.Errorf("MCODE_HOOK_PARENT_UNAVAILABLE"))
+			}
+			_ = os.Setenv("ROAMI_SESSION", session)
+			pane = observedPane
+		}
+		if err = service.ObserveSessionEvent(context.Background(), *executor, pane, event); err != nil {
 			if err.Error() == "SESSION_TASK_CANCEL_REQUESTED" {
+				if *executor == "mcode" {
+					_ = json.NewEncoder(os.Stdout).Encode(map[string]string{"decision": "block", "reason": "The Roami task was cancelled."})
+					return 0
+				}
 				_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"hookSpecificOutput": map[string]string{"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "The Roami task was cancelled; finish without starting another tool."}})
 				return 0
 			}

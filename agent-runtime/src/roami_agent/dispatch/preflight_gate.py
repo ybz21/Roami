@@ -71,7 +71,7 @@ def _gateway_routed(executor, *sources):
     for source in sources:
         if isinstance(source, dict) and type(source.get("gatewayRouted")) is bool:
             return source["gatewayRouted"]
-    return executor != "antigravity"
+    return executor not in {"antigravity", "mcode"}
 
 
 def _evidence(db, team, *, reconcile=False):
