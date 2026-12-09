@@ -3,11 +3,13 @@ package sessions
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/ybz21/Roami/internal/agent"
 	"github.com/ybz21/Roami/internal/api/command"
 	"github.com/ybz21/Roami/internal/api/respond"
 	"github.com/ybz21/Roami/internal/id"
@@ -261,6 +263,10 @@ func (a *Handler) Send(c *gin.Context) {
 	}
 	if err := c.ShouldBindJSON(&b); err != nil || b.Sess == "" || b.Msg == "" || (b.Activity != "" && b.Activity != "dialogue" && b.Activity != "task") {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_REQUEST"}})
+		return
+	}
+	if b.Activity == "task" && agent.IsMCodeCommand(b.Msg) {
+		respond.LifecycleError(c, fmt.Errorf("LIFECYCLE_MCODE_SCOPED_LAUNCH_REQUIRED"))
 		return
 	}
 	b.Sess = a.resolveSession(SanitizeSessionName(b.Sess))

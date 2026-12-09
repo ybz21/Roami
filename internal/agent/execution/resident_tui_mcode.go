@@ -17,6 +17,8 @@ import (
 
 type mcodeResidentTUIAdapter struct{}
 
+var _ ContinuationInputGuard = mcodeResidentTUIAdapter{}
+
 func init() { mustRegisterResidentTUIAdapter(mcodeResidentTUIAdapter{}) }
 
 func (mcodeResidentTUIAdapter) Kind() string              { return "mcode" }
@@ -86,6 +88,25 @@ func (mcodeResidentTUIAdapter) ValidEventConversationID(id string) bool {
 }
 func (mcodeResidentTUIAdapter) StrictInitialBinding() bool      { return true }
 func (mcodeResidentTUIAdapter) AllowsRecoveryModelChange() bool { return false }
+
+func (mcodeResidentTUIAdapter) RequiresContinuationInputReady(Spec) bool { return true }
+
+func (mcodeResidentTUIAdapter) CheckContinuationInput(s Service, recorded, current SessionBinding) error {
+	fresh, err := s.paneBinding(current.Name, false)
+	if err != nil || fresh.ResourceID() != current.ResourceID() || fresh.ID != current.ID ||
+		fresh.PID != current.PID || fresh.Directory != current.Directory ||
+		fresh.HostProof != current.HostProof || fresh.DirectoryProof != current.DirectoryProof ||
+		current.ProviderHome != agentlifecycle.MCodeProfile(s.Runtime.DataDir) ||
+		current.ProviderHomeExplicit == nil || !*current.ProviderHomeExplicit ||
+		current.ProviderHomeProof == "" || current.ProviderHomeProof != sessionDirectoryProof(current.ProviderHome) ||
+		!mcodesession.LiveStore(recorded) || !mcodesession.LiveStore(current) {
+		return fmt.Errorf("SESSION_PROCESS_IDENTITY_CHANGED")
+	}
+	if draft, err := mcode.HasDraft(current.ProviderHome, current.Directory, current.ProviderID); err != nil || draft {
+		return fmt.Errorf("MCODE_DRAFT_PENDING")
+	}
+	return nil
+}
 
 func (mcodeResidentTUIAdapter) VerifyRecoveryTranscript(_ Service, check RecoveryTranscriptCheck) bool {
 	return check.Receipt.Binding != nil && mcodesession.Verify(*check.Receipt.Binding, check.Lifecycle, check.Dir, check.Result)

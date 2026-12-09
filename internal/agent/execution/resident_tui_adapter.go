@@ -124,7 +124,7 @@ type ForeignCompletionExemptor interface {
 // ContinuationInputGuard is an optional capability for verifying pane input readiness before continuation.
 type ContinuationInputGuard interface {
 	RequiresContinuationInputReady(spec Spec) bool
-	ContinuationInputReady(screen string) bool
+	CheckContinuationInput(s Service, recorded, current SessionBinding) error
 }
 
 // StatusObservationAdapter is an optional capability for live progress and interaction reporting.

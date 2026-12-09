@@ -923,7 +923,7 @@ function ProjectHome({ proj, allProjects, loaded, openTerm, closeTerm, refresh, 
       const actual = res.name || name
       if (kind !== 'shell') {
         const cmd = agentCommand(kind, prefs)
-        await api('POST', '/tasks/_/send', { sess: actual, msg: cmd })
+        await api('POST', '/tasks/_/send', { sess: actual, msg: cmd, activity: 'task' })
       }
       message.success(t('session.created')); openTerm(actual); refresh()
     } catch (e: any) { message.error(lifecycleRequestError(e, t)) }

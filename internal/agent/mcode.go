@@ -10,6 +10,32 @@ import (
 )
 
 var mcodeModel = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/+@-]{0,255}$`)
+var launchWord = regexp.MustCompile(`^(?:'[^']*'|"[^"]*"|[^ \t\n\r;|&<>'"])+`)
+
+// IsMCodeCommand recognizes a direct MCode launch in legacy command fields.
+func IsMCodeCommand(command string) bool {
+	for command = strings.TrimSpace(command); command != ""; command = strings.TrimSpace(command) {
+		token := launchWord.FindString(command)
+		if token == "" {
+			return false
+		}
+		word := strings.NewReplacer("'", "", `"`, "").Replace(token)
+		command = command[len(token):]
+		if word == "--" || word == "exec" || word == "command" || filepath.Base(word) == "env" {
+			continue
+		}
+		if name, _, assignment := strings.Cut(word, "="); assignment && name != "" && !strings.ContainsAny(name, "/ .") {
+			continue
+		}
+		switch filepath.Base(word) {
+		case "mcode", "minimax-code":
+			return true
+		default:
+			return false
+		}
+	}
+	return false
+}
 
 func MCodeInvocation(command string) (binary, model string, err error) {
 	invalid := fmt.Errorf("LIFECYCLE_MCODE_INVALID_COMMAND")

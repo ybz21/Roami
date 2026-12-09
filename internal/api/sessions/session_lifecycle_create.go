@@ -327,6 +327,9 @@ func (a *Handler) lifecycleLaunch(ctx context.Context, o life.Operation) (any, e
 		return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_IDENTITY_CHANGED"))
 	}
 	launch := o.Intent.Launch
+	if err := validateScopedLaunch(launch); err != nil {
+		return nil, lifecycleFailure(err)
+	}
 	if o.Has("launch-intent") {
 		if launch.Agent == "antigravity" {
 			return a.waitAntigravityLaunch(ctx, o)

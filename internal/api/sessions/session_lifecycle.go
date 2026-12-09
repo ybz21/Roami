@@ -72,8 +72,8 @@ func (a *Handler) LifecycleAccept(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_REQUEST"}})
 			return
 		}
-		if launch := b.Intent.Launch; launch != nil && launch.Agent == "mcode" {
-			if _, _, err := agent.MCodeInvocation(launch.Command); err != nil {
+		if launch := b.Intent.Launch; launch != nil {
+			if err := validateScopedLaunch(launch); err != nil {
 				respond.LifecycleError(c, err)
 				return
 			}
@@ -81,7 +81,7 @@ func (a *Handler) LifecycleAccept(c *gin.Context) {
 		if review := b.Intent.Review; review != nil {
 			launch := b.Intent.Launch
 			if launch == nil || agent.Get(launch.Agent) == nil || strings.TrimSpace(launch.Command) == "" || strings.TrimSpace(launch.Task) == "" ||
-				agent.Get(review.Agent) == nil || review.Agent == "mcode" || strings.TrimSpace(review.Command) == "" || len(review.Command) > 8192 ||
+				agent.Get(review.Agent) == nil || review.Agent == "mcode" || agent.IsMCodeCommand(review.Command) || strings.TrimSpace(review.Command) == "" || len(review.Command) > 8192 ||
 				(review.Trigger != "submit" && review.Trigger != "idle") || launch.AutoReview {
 				respond.LifecycleError(c, fmt.Errorf("LIFECYCLE_REVIEW_INVALID"))
 				return
@@ -110,6 +110,17 @@ func (a *Handler) LifecycleAccept(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusAccepted, gin.H{"data": operation})
+}
+
+func validateScopedLaunch(launch *life.Launch) error {
+	if launch.Agent == "mcode" {
+		_, _, err := agent.MCodeInvocation(launch.Command)
+		return err
+	}
+	if agent.IsMCodeCommand(launch.Command) {
+		return fmt.Errorf("LIFECYCLE_MCODE_SCOPED_LAUNCH_REQUIRED")
+	}
+	return nil
 }
 
 func (a *Handler) LifecycleList(c *gin.Context) {

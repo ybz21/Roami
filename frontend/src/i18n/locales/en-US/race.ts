@@ -6,6 +6,7 @@ export default {
   'race.strategy.merge': 'Merge commit',
   'race.strategy.rebase': 'Rebase merge',
   'race.createFailed': 'Could not start the race. Check the repository and prompt, then retry.',
+  'race.mcodeUnavailable': 'Choose a different agent for the race. MiniMax Code requires a managed session.',
   'race.cleanupFailed': 'Cleanup failed. Check the session and repository state, then retry.',
   'race.crownFailed': 'Merge failed. Check the branch state and retry.',
   'race.loadFailed': 'Team data is temporarily unavailable.',

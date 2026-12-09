@@ -72,8 +72,9 @@ type managedPane struct {
 	doneCh        chan struct{}
 
 	// Serializes writes/submits so managed paste+Enter is never interleaved with interactive input.
-	inputMu  sync.Mutex
-	receipts map[string]sessionbackend.SubmitReceipt
+	inputMu      sync.Mutex
+	inputVersion uint64
+	receipts     map[string]sessionbackend.SubmitReceipt
 
 	outputLog io.WriteCloser
 }
@@ -432,6 +433,7 @@ func (p *managedPane) writeInput(controlGen uint64, data []byte) error {
 
 	p.inputMu.Lock()
 	defer p.inputMu.Unlock()
+	p.inputVersion++
 	_, err := p.term.Write(data)
 	return err
 }
@@ -446,6 +448,9 @@ func (p *managedPane) submit(req sessionbackend.SubmitReq) (sessionbackend.Submi
 			return prev, nil
 		}
 	}
+	if req.ExpectedInputVersion != nil && (req.ExpectedInputVersion.PaneGen != p.paneGen || req.ExpectedInputVersion.Sequence != p.inputVersion) {
+		return sessionbackend.SubmitReceipt{}, sessionbackend.ErrInputChanged
+	}
 
 	p.mu.Lock()
 	mode := p.vt.Mode()
@@ -453,6 +458,9 @@ func (p *managedPane) submit(req sessionbackend.SubmitReq) (sessionbackend.Submi
 	p.mu.Unlock()
 
 	payload := []byte(req.Payload)
+	if len(payload) != 0 || req.SubmitEnter {
+		p.inputVersion++
+	}
 	if req.BracketedPaste && mode.BracketedPaste {
 		wrapped := make([]byte, 0, len(payload)+12)
 		wrapped = append(wrapped, "\x1b[200~"...)
@@ -574,11 +582,18 @@ func (p *managedPane) moveCursor(controlGen uint64, col, row int) error {
 	}
 	p.inputMu.Lock()
 	defer p.inputMu.Unlock()
+	p.inputVersion++
 	_, err := p.term.Write([]byte(seq))
 	return err
 }
 
 func (p *managedPane) capture(opts sessionbackend.CaptureOpts) sessionbackend.CaptureResult {
+	var version *sessionbackend.InputVersion
+	if opts.IncludeInputVersion {
+		p.inputMu.Lock()
+		defer p.inputMu.Unlock()
+		version = &sessionbackend.InputVersion{PaneGen: p.paneGen, Sequence: p.inputVersion}
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	lines := opts.Lines
@@ -586,9 +601,10 @@ func (p *managedPane) capture(opts sessionbackend.CaptureOpts) sessionbackend.Ca
 		lines = 200
 	}
 	return sessionbackend.CaptureResult{
-		Text:    p.vt.CaptureText(lines, opts.IncludeHistory),
-		PaneGen: p.paneGen,
-		Mode:    p.vt.Mode(),
+		Text:         p.vt.CaptureText(lines, opts.IncludeHistory),
+		PaneGen:      p.paneGen,
+		Mode:         p.vt.Mode(),
+		InputVersion: version,
 	}
 }
 
