@@ -13,12 +13,19 @@ func sessionHostProof() string { return agentlifecycle.HostProof() }
 func sessionDirectoryProof(directory string) string { return agentlifecycle.DirectoryProof(directory) }
 
 func providerHome(executor string) string {
-	key, fallback := "CODEX_HOME", ".codex"
-	if executor == "claude" {
-		key, fallback = "CLAUDE_CONFIG_DIR", ".claude"
+	adapter, ok := residentTUIAdapter(executor)
+	if !ok {
+		return ""
 	}
-	home := os.Getenv(key)
+	key, fallback := adapter.HomeProfile()
+	var home string
+	if key != "" {
+		home = os.Getenv(key)
+	}
 	if home == "" {
+		if fallback == "" {
+			return ""
+		}
 		user, err := os.UserHomeDir()
 		if err != nil {
 			return ""

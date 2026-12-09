@@ -1,18 +1,17 @@
 package agentexecution
 
-import (
-	"context"
-
-	agentproviders "github.com/ybz21/Roami/internal/agent/providers"
-)
+import "context"
 
 func (s Service) nativeModelID(ctx context.Context, kind, model string) string {
-	if kind != "claude" || model == "" {
+	if model == "" {
 		return model
 	}
-	view, err := agentproviders.NewStore(s.Runtime.DataDir).View(ctx, kind)
-	if err != nil {
+	adapter, ok := residentTUIAdapter(kind)
+	if !ok {
 		return model
 	}
-	return agentproviders.NativeModelID(kind, model, view)
+	if resolver, ok := adapter.(NativeModelResolver); ok {
+		return resolver.NativeModelID(ctx, s, model)
+	}
+	return model
 }

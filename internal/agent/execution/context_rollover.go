@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"path/filepath"
 
-	"github.com/ybz21/Roami/internal/agent/execution/claude"
-	"github.com/ybz21/Roami/internal/agent/execution/codex"
 	"github.com/ybz21/Roami/internal/agent/execution/journal"
 	"github.com/ybz21/Roami/internal/agent/execution/record"
 )
@@ -25,14 +23,11 @@ func (s Service) StoppedTranscriptTail(key string, status Status) (record.Transc
 	if journal.Read(filepath.Join(dir, "spec.json"), &spec) != nil || spec.Key != key {
 		return record.TranscriptTail{}, fmt.Errorf("ROLLOVER_STOP_UNCONFIRMED")
 	}
-	switch spec.Executor {
-	case "claude":
-		return claude.TranscriptTail(*b)
-	case "codex":
-		return codex.TranscriptTail(*b)
-	default:
+	adapter, ok := residentTUIAdapter(spec.Executor)
+	if !ok {
 		return record.TranscriptTail{}, fmt.Errorf("ROLLOVER_TRANSCRIPT_UNAVAILABLE")
 	}
+	return adapter.StoppedTranscriptTail(*b)
 }
 
 func (s Service) CheckPreparedWorkspace(ctx context.Context, prepared PreparedSession) error {

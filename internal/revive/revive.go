@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ybz21/Roami/internal/agent"
+	agentlifecycle "github.com/ybz21/Roami/internal/agent/lifecycle"
 	"github.com/ybz21/Roami/internal/cli/spawn"
 	"github.com/ybz21/Roami/internal/id"
 	"github.com/ybz21/Roami/internal/session/backend"
@@ -158,7 +159,7 @@ func reviveWithBackend(rt runtime.Runtime, meta *sessmeta.Store, name string, au
 		// 只把命令**填在命令行上**，不替人回车：接不接、什么时候接由人定——
 		// 一次点开十几个会话同时 resume 会把机器卡住，而且有的只是想看看目录
 		_ = meta.SetAgentSession(sess, uuid)
-		if row.AgentKind == "codex" || row.AgentKind == "claude" {
+		if agentlifecycle.HasInteractivePreparer(row.AgentKind) {
 			config := spawn.DefaultAgentConfig(dir)
 			config.Kind, config.Interactive = row.AgentKind, true
 			config.SessionUUID, config.Permission = "", ""

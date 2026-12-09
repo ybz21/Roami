@@ -13,13 +13,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ybz21/Roami/internal/agent/execution/claude"
 	"github.com/ybz21/Roami/internal/agent/execution/journal"
 	execoutput "github.com/ybz21/Roami/internal/agent/execution/output"
 	"github.com/ybz21/Roami/internal/agent/execution/process"
 	"github.com/ybz21/Roami/internal/agent/execution/record"
 	"github.com/ybz21/Roami/internal/agent/execution/structured"
-	agentlifecycle "github.com/ybz21/Roami/internal/agent/lifecycle"
 	sessmeta "github.com/ybz21/Roami/internal/session/store"
 	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
 )
@@ -106,7 +104,7 @@ func (s Service) lifecycleFile(binding SessionBinding) (string, error) {
 
 // ObserveSessionEvent consumes trusted local lifecycle callbacks, never screen text.
 func (s Service) ObserveSessionEvent(ctx context.Context, executor, pane string, event SessionEvent) error {
-	if executor != "codex" && executor != "claude" {
+	if !supportsResidentTUI(executor) {
 		return fmt.Errorf("INVALID_EXECUTOR")
 	}
 	if err := ctx.Err(); err != nil {
@@ -131,20 +129,16 @@ func markSessionUnknown(state *record.Lifecycle, reason string) {
 }
 
 func (s Service) applySessionEvent(executor string, binding SessionBinding, event SessionEvent) error {
-	if executor == "claude" {
-		if event.AgentID != "" && event.Hook != "SubagentStart" && event.Hook != "SubagentStop" {
-			return nil
-		}
-		event.TurnID = event.PromptID
-		if event.Hook == "PostToolUseFailure" {
-			event.Hook = "PostToolUse"
-		}
+	adapter, ok := residentTUIAdapter(executor)
+	if !ok {
+		return fmt.Errorf("INVALID_EXECUTOR")
 	}
-	completed := executor == "codex" && event.Type == "agent-turn-complete"
-	if completed {
-		event.ProviderID, event.TurnID = event.ThreadID, event.NotificationTurn
+	var completed, ignore bool
+	event, completed, ignore = adapter.NormalizeEvent(event)
+	if ignore {
+		return nil
 	}
-	if event.ProviderID == "" || len(event.ProviderID) > 300 {
+	if !validSessionEventProviderID(adapter, event.ProviderID) {
 		return fmt.Errorf("INVALID_SESSION_EVENT")
 	}
 	path, err := s.lifecycleFile(binding)
@@ -163,33 +157,19 @@ func (s Service) applySessionEvent(executor string, binding SessionBinding, even
 	if state.Tools == nil {
 		state.Tools = map[string]bool{}
 	}
-	if executor == "codex" && state.Executor == "codex" && state.InitialLaunch && state.TurnID == "" && state.PromptHash == "" {
-		// SessionStart can belong to an internal thread; only assigned input authenticates a root.
-		if event.Hook != "UserPromptSubmit" {
-			return nil
-		}
-		dir, _ := s.directory(state.LaunchKey)
-		var spec Spec
-		var receipt Receipt
-		if journal.Read(filepath.Join(dir, "spec.json"), &spec) != nil || spec.Executor != "codex" || !spec.Persistent || (spec.SessionID != "" && spec.ResumeFrom == "") || spec.Key != state.LaunchKey || journal.Read(filepath.Join(dir, "receipt.json"), &receipt) != nil || receipt.Binding != nil || record.Hash(event.Prompt) != record.Hash(record.SessionPrompt(dir, spec)) || event.TurnID == "" {
-			return nil
-		}
-		if state.Resuming {
-			if spec.ResumeFrom == "" || state.Binding.ProviderID != spec.ResumeProvider || state.State != "submitting" {
+	if initial, ok := adapter.(InitialLaunchController); ok && initial.AuthenticateInitialEvent(s, &state, event) {
+		return nil
+	}
+	eventAdapter, hasEventAdapter := adapter.(EventLifecycleAdapter)
+	if event.Hook == "UserPromptSubmit" {
+		if hasEventAdapter {
+			if handled, dirty := eventAdapter.HandleTaskNotification(&state, event); handled {
+				if dirty {
+					state.UpdatedMS = time.Now().UnixMilli()
+					return journal.Write(path, state)
+				}
 				return nil
 			}
-		} else {
-			state.Binding.ProviderID, state.State = "", "submitting"
-		}
-	}
-	if event.Hook == "UserPromptSubmit" {
-		if executor == "claude" && claude.ClaudeTaskNotification(state, event) {
-			if state.ClaudeStop != nil {
-				state.ClaudeStop = nil
-				state.UpdatedMS = time.Now().UnixMilli()
-				return journal.Write(path, state)
-			}
-			return nil
 		}
 		state.CompletedKey, state.EndedIdle = "", false
 	}
@@ -197,8 +177,13 @@ func (s Service) applySessionEvent(executor string, binding SessionBinding, even
 		if state.ProviderConflict == nil {
 			state.ProviderConflict = &record.ProviderConflict{Executor: executor, ProviderID: event.ProviderID, TurnID: execoutput.Truncate(event.TurnID, 300), Hook: execoutput.Truncate(event.Hook, 100), Type: execoutput.Truncate(event.Type, 100)}
 		}
-		// Internal Codex threads inherit notify; their completion says nothing about this turn.
-		if !completed || state.Executor != executor {
+		exemptForeignCompletion := false
+		if state.Executor == executor {
+			if exemptor, ok := adapter.(ForeignCompletionExemptor); ok {
+				exemptForeignCompletion = exemptor.ExemptsForeignCompletion(event)
+			}
+		}
+		if !exemptForeignCompletion {
 			markSessionUnknown(&state, "SESSION_PROVIDER_CHANGED")
 		}
 		state.UpdatedMS = time.Now().UnixMilli()
@@ -215,16 +200,19 @@ func (s Service) applySessionEvent(executor string, binding SessionBinding, even
 	}
 	state.Binding.ProviderID, state.Executor = event.ProviderID, executor
 	state.UpdatedMS = time.Now().UnixMilli()
-	claudeHandled, claudeCompleted := false, false
-	if executor == "claude" {
-		claudeHandled, claudeCompleted = claude.ObserveClaudeStop(&state, &event)
-		completed = claudeCompleted
+	stopHandled, inputVerified := false, false
+	if hasEventAdapter {
+		var stopCompleted bool
+		stopHandled, stopCompleted, inputVerified = eventAdapter.ObserveStopEvent(&state, &event)
+		if stopCompleted {
+			completed = true
+		}
 	}
 	switch {
-	case claudeHandled:
+	case stopHandled:
 	case event.Hook == "SessionStart":
 		// Compaction keeps the authenticated turn, but invalidates an earlier Stop candidate.
-		if executor == "claude" && event.Source == "compact" && !state.InitialLaunch && (state.State == "busy" || state.State == "idle") && state.TurnID != "" && state.PromptHash != "" && (event.TurnID == "" || event.TurnID == state.TurnID) {
+		if hasEventAdapter && eventAdapter.AcceptCompactionStart(state, event) {
 			break
 		}
 		if state.InitialLaunch {
@@ -233,10 +221,7 @@ func (s Service) applySessionEvent(executor string, binding SessionBinding, even
 			markSessionUnknown(&state, "SESSION_START_UNTRACKED")
 		}
 	case event.Hook == "UserPromptSubmit":
-		promptHash := record.Hash(event.Prompt)
-		if executor == "claude" {
-			promptHash = claude.ClaudeInputHash(event.Prompt, state.PromptHash)
-		}
+		promptHash := adapter.PromptHash(event.Prompt, state.PromptHash)
 		if state.State == "busy" && state.TurnID == event.TurnID && state.PromptHash == promptHash {
 			return nil
 		}
@@ -245,9 +230,7 @@ func (s Service) applySessionEvent(executor string, binding SessionBinding, even
 			var spec Spec
 			specError := journal.Read(filepath.Join(dir, "spec.json"), &spec)
 			expected := record.Hash(record.SessionPrompt(dir, spec))
-			if executor == "claude" {
-				promptHash = claude.ClaudeInputHash(event.Prompt, expected)
-			}
+			promptHash = adapter.PromptHash(event.Prompt, expected)
 			if specError != nil || promptHash != expected || state.State != "submitting" {
 				markSessionUnknown(&state, "SESSION_PROMPT_MISMATCH")
 				return journal.Write(path, state)
@@ -285,7 +268,7 @@ func (s Service) applySessionEvent(executor string, binding SessionBinding, even
 		markSessionUnknown(&state, "SESSION_INTERRUPTED")
 		state.EndedIdle = endedIdle
 	case completed:
-		inputMatches := claudeCompleted
+		inputMatches := inputVerified
 		for _, input := range event.Inputs {
 			inputMatches = inputMatches || record.Hash(input) == state.PromptHash
 		}
@@ -322,19 +305,18 @@ func (s Service) applySessionEvent(executor string, binding SessionBinding, even
 	if err := journal.Write(path, state); err != nil {
 		return err
 	}
-	if executor == "codex" || executor == "claude" {
-		meta := sessmeta.New(s.Runtime.HomeDir)
-		meta.DataDir = s.Runtime.DataDir
-		if row, ok := meta.Get(binding.Name); ok && row.AgentKind == executor {
-			return meta.SetAgentSession(binding.Name, event.ProviderID)
-		}
+	meta := sessmeta.New(s.Runtime.HomeDir)
+	meta.DataDir = s.Runtime.DataDir
+	if row, ok := meta.Get(binding.Name); ok && row.AgentKind == executor {
+		return meta.SetAgentSession(binding.Name, event.ProviderID)
 	}
 	return nil
 }
 
 func (s Service) continueSession(ctx context.Context, spec Spec) (Status, error) {
-	modelOverride := spec.Model != "" && ((spec.Executor != "claude" && !(spec.Executor == "codex" && spec.RestoreBinding)) || spec.ResumeFrom == "" || spec.ResumeProvider == "")
-	if (spec.Executor != "codex" && spec.Executor != "claude" && !structured.Supports(spec.Executor)) || spec.Directory != "" || spec.ProjectID != "" || spec.WorkspaceID != "" || spec.Base != "" || spec.Remote != "" || modelOverride || spec.Permission != "" || strings.TrimSpace(spec.Prompt) == "" || !validExecutionTimeout(spec.TimeoutSeconds) {
+	adapter, isResident := residentTUIAdapter(spec.Executor)
+	modelOverride := spec.Model != "" && (!isResident || (!adapter.AllowsRecoveryModelChange() && !spec.RestoreBinding) || spec.ResumeFrom == "" || spec.ResumeProvider == "")
+	if (!isResident && !structured.Supports(spec.Executor)) || spec.Directory != "" || spec.ProjectID != "" || spec.WorkspaceID != "" || spec.Base != "" || spec.Remote != "" || modelOverride || spec.Permission != "" || strings.TrimSpace(spec.Prompt) == "" || !validExecutionTimeout(spec.TimeoutSeconds) {
 		return Status{}, fmt.Errorf("INVALID_SESSION_EXECUTION_SPEC")
 	}
 	dir, err := s.directory(spec.Key)
@@ -392,24 +374,29 @@ func (s Service) continueSession(ctx context.Context, spec Spec) (Status, error)
 		return Status{}, fmt.Errorf("SESSION_MODEL_SELECTION_PENDING")
 	}
 	if spec.PreparedFrom != "" {
-		if normalized, _, ok := s.claude().ProvenClaudeModelIdle(state); ok {
-			state = normalized
+		if reconciler, ok := adapter.(ModelIdleReconciler); ok {
+			if normalized, ok := reconciler.NormalizeModelIdle(s, state); ok {
+				state = normalized
+			}
 		}
 		if err = s.preparedContinuation(spec, state); err != nil {
 			return Status{}, err
 		}
-		if _, err = claude.ReconcileDirectClaudeCompletion(ctx, binding, &state, path); err != nil {
-			return Status{}, err
+		if observer, ok := adapter.(DirectIdleObserver); ok {
+			if err = observer.ReconcileDirectCompletion(ctx, s, binding, &state, path, true); err != nil {
+				return Status{}, err
+			}
 		}
 		if !process.Stopped(state.Binding) {
 			return Status{}, fmt.Errorf("SESSION_NOT_IDLE")
 		}
+	} else if observer, ok := adapter.(DirectIdleObserver); ok {
+		if err = observer.ReconcileDirectCompletion(ctx, s, binding, &state, path, false); err != nil {
+			return Status{}, err
+		}
 	}
-	if structured.Supports(spec.Executor) && (!state.Structured || !process.Stopped(state.Binding)) {
+	if structured.Supports(spec.Executor) && !isResident && (!state.Structured || !process.Stopped(state.Binding)) {
 		return Status{}, fmt.Errorf("SESSION_NOT_IDLE")
-	}
-	if err = s.codex().ReconcileDirectCompletion(binding, &state, path); err != nil {
-		return Status{}, err
 	}
 	if state.State != "idle" || state.LaunchKey != "" || len(state.Tools) != 0 {
 		return Status{}, fmt.Errorf("SESSION_NOT_IDLE")
@@ -460,7 +447,7 @@ func (s Service) continueSession(ctx context.Context, spec Spec) (Status, error)
 	}
 	rt := s.Runtime
 	rt.Context = ctx
-	if spec.Executor == "claude" && spec.PreparedFrom != "" {
+	if guard, ok := adapter.(ContinuationInputGuard); ok && guard.RequiresContinuationInputReady(spec) {
 		var releaseInput func()
 		rt, releaseInput, err = rt.ExclusivePaneInput(binding.Name, binding.Pane)
 		if err != nil {
@@ -469,7 +456,7 @@ func (s Service) continueSession(ctx context.Context, spec Spec) (Status, error)
 		defer releaseInput()
 		s.Runtime = rt
 		screen, err := s.captureExecutionPane(binding, true, false)
-		if err != nil || !claude.ClaudeContinuationInputReady(screen) {
+		if err != nil || !guard.ContinuationInputReady(screen) {
 			return Status{}, fmt.Errorf("SESSION_NOT_IDLE")
 		}
 	}
@@ -539,27 +526,23 @@ func (s Service) sessionExecutionStatus(key string, status Status) (Status, erro
 		status.State, status.ObservationErrorCode = "unknown", "SESSION_LIFECYCLE_UNAVAILABLE"
 		return status, nil
 	}
-	if recovered, ok, problem := s.codex().ReconcileCompletion(key, status, &state, path); ok || problem != nil {
-		return recovered, problem
+	adapter, _ := residentTUIAdapter(state.Executor)
+	if adapter != nil {
+		if recovered, ok, problem := adapter.ReconcileStatus(s, key, status, &state, path); ok || problem != nil {
+			return recovered, problem
+		}
 	}
-	if recovered, ok, problem := s.claude().ReconcileClaudeRejection(key, status, &state, path); ok || problem != nil {
-		return recovered, problem
-	}
-	if recovered, ok, problem := s.claude().ReconcileClaudeCompletion(key, status, &state, path, false); ok || problem != nil {
-		return recovered, problem
-	}
-	if state.LaunchKey == key && state.Executor == "claude" && state.Binding.ProviderID == status.Binding.ProviderID && state.Binding.ResourceID() == binding.ResourceID() {
-		status.Progress, status.ReportedToolError, status.NativeToolActivity = claude.ClaudeReport(state.Binding, state.TurnID, state.PromptHash, dir)
+	observer, hasObserver := adapter.(StatusObservationAdapter)
+	if hasObserver {
+		status.Progress, status.ReportedToolError, status.NativeToolActivity = observer.ReportProgress(key, state, binding, status, dir)
 	}
 	if state.LaunchKey != key || (state.State != "busy" && !(state.Structured && state.State == "submitting")) {
 		status.State, status.ObservationErrorCode = "unknown", state.UnknownReason
 		if status.ObservationErrorCode == "" {
-			if state.Executor == "claude" && state.State == "submitting" && !state.Structured && !state.InitialLaunch &&
-				state.Binding.ProviderID != "" &&
-				state.Binding.ProviderID == status.Binding.ProviderID && state.Binding.PID == binding.PID &&
-				state.Binding.ResourceID() == binding.ResourceID() && state.Binding.Directory == binding.Directory {
-				status.ObservationErrorCode = "SESSION_SUBMISSION_UNCONFIRMED"
-			} else {
+			if hasObserver {
+				status.ObservationErrorCode = observer.UnconfirmedSubmissionCode(state, binding, status)
+			}
+			if status.ObservationErrorCode == "" {
 				status.ObservationErrorCode = "SESSION_LIFECYCLE_UNKNOWN"
 			}
 		}
@@ -576,15 +559,19 @@ func (s Service) sessionExecutionStatus(key string, status Status) (Status, erro
 	if status.State != "cancelling" && status.DeadlineMS != 0 && now.UnixMilli() >= status.DeadlineMS {
 		status.State, status.ObservationErrorCode = "unknown", "EXECUTION_DEADLINE"
 	}
-	if status.State == "running" {
-		status.NativeInteraction = s.claude().NativeInteractionFor(state, binding, *status.Binding, now)
+	if status.State == "running" && hasObserver {
+		status.NativeInteraction = observer.ObserveInteraction(s, state, binding, *status.Binding, now)
 	}
 	return status, nil
 }
 
 // HookConfiguration only prints configuration; it never rewrites the user's hooks.
 func HookConfiguration(executable, executor string) (map[string]any, error) {
-	return agentlifecycle.HookConfiguration(executable, executor)
+	adapter, ok := residentTUIAdapter(executor)
+	if !ok {
+		return nil, fmt.Errorf("SESSION_COMPLETION_ADAPTER_UNAVAILABLE")
+	}
+	return adapter.HookConfig(executable)
 }
 
 func DecodeSessionEvent(content []byte) (SessionEvent, error) {

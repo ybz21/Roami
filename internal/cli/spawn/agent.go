@@ -126,8 +126,8 @@ func (c AgentConfig) prefix(interactive bool) string {
 
 // PrepareInteractive keeps unsupported vendor versions usable without claiming continuation readiness.
 func (c AgentConfig) PrepareInteractive(rt runtime.Runtime) (AgentConfig, error) {
-	kind := c.resolve().Kind()
-	if !c.Interactive || (kind != "codex" && kind != "claude") {
+	a := c.resolve()
+	if !c.Interactive || a == nil || !agentlifecycle.HasInteractivePreparer(a.Kind()) {
 		return c, nil
 	}
 	executable, err := os.Executable()
@@ -142,18 +142,14 @@ func (c AgentConfig) PrepareInteractive(rt runtime.Runtime) (AgentConfig, error)
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	prepare := agentlifecycle.PrepareCodex
-	if kind == "claude" {
-		prepare = agentlifecycle.PrepareClaude
-	}
-	args, err := prepare(ctx, agentlifecycle.SessionOptions{
-		Binary: c.bin(c.resolve()), Executable: executable, Directory: c.Workdir,
+	args, supported, err := agentlifecycle.PrepareInteractive(ctx, a.Kind(), agentlifecycle.SessionOptions{
+		Binary: c.bin(a), Executable: executable, Directory: c.Workdir,
 		HomeDir: paths.Home, DataDir: paths.Data, DatabaseDir: paths.Database, BackupDir: paths.Backup,
 		ClaudeClassifierModel: c.ClaudeClassifierModel,
 		ClaudeCompactWindows:  c.ClaudeCompactWindows,
 		ClaudeGatewayURL:      c.ClaudeGatewayURL,
 	})
-	if err != nil {
+	if !supported || err != nil {
 		return c, err
 	}
 	c.lifecycleArgs = args
@@ -162,9 +158,21 @@ func (c AgentConfig) PrepareInteractive(rt runtime.Runtime) (AgentConfig, error)
 
 // ResumeInteractive preserves the original conversation while using scoped callbacks.
 func (c AgentConfig) ResumeInteractive(conversation string) string {
-	if c.resolve().Kind() == "claude" {
-		c.SessionUUID = ""
-		return c.prefix(true) + " --resume " + shellQuote(conversation)
+	if a := c.resolve(); a != nil {
+		if args, clearUUID, ok := agentlifecycle.ResumeInteractiveArgs(a.Kind(), conversation); ok && len(args) > 0 {
+			if clearUUID {
+				c.SessionUUID = ""
+			}
+			cmd := c.prefix(true)
+			for i, arg := range args {
+				if i == len(args)-1 && arg == conversation {
+					cmd += " " + shellQuote(arg)
+				} else {
+					cmd += " " + shellWord(arg)
+				}
+			}
+			return cmd
+		}
 	}
 	return c.prefix(true) + " resume " + shellQuote(conversation)
 }

@@ -25,7 +25,7 @@ func PreparedModelOrigin(spec Spec, receipt Receipt) bool {
 	if spec.SessionID == "" {
 		return spec.ResumeFrom == "" && receipt.RecoveredFrom == ""
 	}
-	return (spec.Executor == "claude" || spec.Executor == "codex") && spec.ResumeFrom != "" && spec.ResumeFrom == receipt.RecoveredFrom &&
+	return spec.Executor != "" && spec.ResumeFrom != "" && spec.ResumeFrom == receipt.RecoveredFrom &&
 		receipt.ConfiguredModel == spec.Model && receipt.Binding != nil &&
 		spec.ResumeProvider == receipt.Binding.ProviderID && spec.SessionID != receipt.Session
 }

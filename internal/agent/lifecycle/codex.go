@@ -12,6 +12,22 @@ import (
 	"time"
 )
 
+func init() {
+	mustRegisterInteractivePreparer(codexInteractivePreparer{})
+}
+
+type codexInteractivePreparer struct{}
+
+func (codexInteractivePreparer) Kind() string { return "codex" }
+
+func (codexInteractivePreparer) PrepareInteractive(ctx context.Context, options SessionOptions) ([]string, error) {
+	return PrepareCodex(ctx, options)
+}
+
+func (codexInteractivePreparer) ResumeArgs(conversation string) ([]string, bool) {
+	return []string{"resume", conversation}, false
+}
+
 type SessionOptions struct {
 	Binary                string
 	Executable            string
