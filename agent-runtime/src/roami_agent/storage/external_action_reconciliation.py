@@ -253,6 +253,20 @@ def _reconcile_result(db, call, evidence_key, *, prompt_mismatch=False):
     return _record(db, call, NEEDS_HUMAN, evidence_key)
 
 
+def turn_has_reconciliation_evidence(db, turn_id):
+    return (
+        row(
+            db,
+            "SELECT 1 FROM turns t WHERE t.id=? AND ("
+            "EXISTS (SELECT 1 FROM tool_call_reconciliations r WHERE r.turn_id=t.id) "
+            "OR EXISTS (SELECT 1 FROM runtime_history h WHERE h.source='tool_call_reconciliations' "
+            "AND json_extract(h.record_json,'$.turn_id')=t.id))",
+            (turn_id,),
+        )
+        is not None
+    )
+
+
 def has_unresolved_actions(db, conversation_id):
     return (
         row(

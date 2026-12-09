@@ -34,6 +34,7 @@ from roami_agent.providers.native_revival import (
     revival_notice,
 )
 from roami_agent.storage.database import event, row, rows
+from roami_agent.storage.external_action_reconciliation import turn_has_reconciliation_evidence
 from roami_agent.storage.swarm_repository import receipt
 from roami_agent.storage.transcript_repository import owned
 
@@ -41,6 +42,66 @@ log = logging.getLogger(__name__)
 MAIN_LAUNCH_KEY = re.compile(
     r"project-main:([a-f0-9]{32}):[a-f0-9]{24}(?::retry-([1-9][0-9]{0,18}))?"
 )
+
+_UNSUBMITTED_FAILURE_CODES = (
+    "('CODING_EXECUTOR_UNAVAILABLE','SESSION_RECOVERY_EXPLICITLY_CLOSED',"
+    "'SESSION_BINDING_UNAVAILABLE')"
+)
+
+# Only proven pre-launch failures can be skipped when replacing a sealed session.
+_BLOCKS_STOPPED_REPLACEMENT = f"""(
+    newer.state != 'failed' OR newer.finished_ms IS NULL
+    OR NOT EXISTS (SELECT 1 FROM events e WHERE e.turn_id=newer.id AND e.kind='turn.failed'
+        AND json_extract(e.payload_json,'$.error') IN {_UNSUBMITTED_FAILURE_CODES})
+    OR EXISTS (SELECT 1 FROM events e WHERE e.turn_id=newer.id AND (
+        e.kind IN ('turn.native_delivery','capability.started','capability.completed',
+            'turn.deferred','turn.completed','turn.interrupted')
+        OR (e.kind='turn.failed' AND COALESCE(json_extract(e.payload_json,'$.error'),'')
+            NOT IN {_UNSUBMITTED_FAILURE_CODES})
+    ))
+    OR EXISTS (SELECT 1 FROM messages m WHERE m.turn_id=newer.id AND m.role!='user'
+        AND NOT (m.role='assistant' AND m.content_json='{{"text":""}}'))
+    OR EXISTS (SELECT 1 FROM prompt_manifests p WHERE p.turn_id=newer.id AND (
+        json_extract(p.parts_json,'$.timing.firstTextMs') IS NOT NULL
+        OR json_extract(p.parts_json,'$.responseMessageId') IS NOT NULL
+        OR (json_type(p.parts_json,'$.timing.providerEvents')='array'
+            AND json_array_length(json_extract(p.parts_json,'$.timing.providerEvents'))>0)
+    ))
+    OR EXISTS (SELECT 1 FROM tool_calls x WHERE x.turn_id=newer.id)
+    OR EXISTS (SELECT 1 FROM session_dispatches d WHERE d.turn_id=newer.id)
+    OR EXISTS (SELECT 1 FROM action_intents i WHERE i.created_turn_id=newer.id)
+    OR EXISTS (SELECT 1 FROM action_versions v WHERE v.created_turn_id=newer.id)
+    OR EXISTS (SELECT 1 FROM action_reviews r WHERE r.turn_id=newer.id)
+)"""
+
+
+def _assert_stopped_replacement_turns(
+    db, conversation, binding, replaced_turn_id, *, has_completed_key_seal
+):
+    cid = conversation["id"]
+    if replaced_turn_id is not None:
+        replaced = row(
+            db,
+            "SELECT created_ms,rowid FROM turns WHERE id=? AND conversation_id=? AND branch_id=? "
+            "AND state IN ('completed','failed','interrupted','cancelled')",
+            (replaced_turn_id, cid, conversation["active_branch_id"]),
+        )
+        if not replaced:
+            raise DomainError("PROJECT_MAIN_REPLACEMENT_REQUIRES_STOP", 409)
+        newer_turns = "(newer.created_ms,newer.rowid)>(?,?)"
+        cutoff = (replaced["created_ms"], replaced["rowid"])
+    else:
+        newer_turns = "(newer.created_ms>=? OR newer.finished_ms>?)"
+        cutoff = (binding["created_ms"], binding["created_ms"])
+
+    blocks = _BLOCKS_STOPPED_REPLACEMENT if has_completed_key_seal else "1"
+    for turn in db.execute(
+        f"SELECT newer.id,{blocks} AS blocks_replacement FROM turns newer "
+        f"WHERE newer.conversation_id=? AND {newer_turns}",
+        (cid, *cutoff),
+    ):
+        if turn["blocks_replacement"] or turn_has_reconciliation_evidence(db, turn["id"]):
+            raise DomainError("PROJECT_MAIN_REPLACEMENT_REQUIRES_STOP", 409)
 
 
 class NeedMainPreparation(Exception):
@@ -179,10 +240,13 @@ class MainExecutions:
             raise DomainError("SWARM_PREPARATION_UNCONFIRMED", 409)
         validate_prepared_member(spec, proof, directory)
         original = recovery = provider_turn = replaced_turn_id = None
+        has_completed_key_seal = False
         if replace_source or provider_source or spec.get("recoverFromLaunchKey"):
             original = await self.db.call(lambda db: main_binding(db, owner, cid))
         if replace_source:
-            replaced_turn_id = await self.stopped_replacement(original, spec, proof)
+            replaced_turn_id, has_completed_key_seal = await self.stopped_replacement(
+                original, spec, proof
+            )
         elif provider_source:
             provider_turn = await self.provider_recovery(original, spec, proof)
         elif proof.get("recoveredFrom"):
@@ -198,7 +262,10 @@ class MainExecutions:
                 if pending_model_selection(db, cid):
                     raise DomainError("PROJECT_MAIN_MODEL_SELECTION_PENDING", 409)
                 # Queued turns resolve the provider after admission; running turns already own it.
-                assert_main_idle(db, conversation, allow_queued=bool(recovery or provider_source))
+                if not replace_source:
+                    assert_main_idle(
+                        db, conversation, allow_queued=bool(recovery or provider_source)
+                    )
                 if (
                     not provider_source
                     and spec["expectedGeneration"]
@@ -218,6 +285,14 @@ class MainExecutions:
                 ):
                     raise DomainError("PROJECT_MAIN_REPLACEMENT_REQUIRES_STOP", 409)
                 if replace_source:
+                    _assert_stopped_replacement_turns(
+                        db,
+                        conversation,
+                        original,
+                        replaced_turn_id,
+                        has_completed_key_seal=has_completed_key_seal,
+                    )
+                    assert_main_idle(db, conversation)
                     if row(
                         db,
                         "SELECT 1 FROM turns WHERE conversation_id=? AND state IN ('queued','running') LIMIT 1",
@@ -225,22 +300,6 @@ class MainExecutions:
                     ):
                         raise DomainError("MAIN_BUSY", 409)
                     assert_revival_safe(db, cid, original["session_id"])
-                    if replaced_turn_id is not None:
-                        if not row(
-                            db,
-                            "SELECT 1 FROM turns t WHERE t.id=? AND t.conversation_id=? AND t.branch_id=? "
-                            "AND t.state IN ('completed','failed','interrupted','cancelled') "
-                            "AND NOT EXISTS (SELECT 1 FROM turns newer WHERE newer.conversation_id=t.conversation_id "
-                            "AND (newer.created_ms,newer.rowid)>(t.created_ms,t.rowid))",
-                            (replaced_turn_id, cid, conversation["active_branch_id"]),
-                        ):
-                            raise DomainError("PROJECT_MAIN_REPLACEMENT_REQUIRES_STOP", 409)
-                    elif row(
-                        db,
-                        "SELECT 1 FROM turns WHERE conversation_id=? AND (created_ms>=? OR finished_ms>?)",
-                        (cid, original["created_ms"], original["created_ms"]),
-                    ):
-                        raise DomainError("PROJECT_MAIN_REPLACEMENT_REQUIRES_STOP", 409)
                 resume_route_wait = False
                 if provider_turn:
                     source_turn, retry_generation, result = provider_turn
@@ -327,7 +386,7 @@ class MainExecutions:
 
         return await self.db.call(write, write=True)
 
-    async def stopped_replacement(self, original, spec, proof):
+    async def stopped_replacement(self, original, spec, proof) -> tuple[str | None, bool]:
         code = "PROJECT_MAIN_REPLACEMENT_REQUIRES_STOP"
         source_key = spec["replaceStoppedLaunchKey"]
         if (
@@ -362,17 +421,18 @@ class MainExecutions:
                 raise DomainError(code, 409)
             return status
 
-        origin = await settled_status(original["launch_key"])
-        latest_key = origin.get("closedCompletedKey") or original["launch_key"]
-        if origin.get("sessionClosed") is not True or source_key != latest_key:
+        origin_status = await settled_status(original["launch_key"])
+        has_completed_key_seal = bool(origin_status.get("closedCompletedKey"))
+        latest_key = origin_status.get("closedCompletedKey") or original["launch_key"]
+        if origin_status.get("sessionClosed") is not True or source_key != latest_key:
             raise DomainError(code, 409)
         if latest_key == original["launch_key"]:
-            return None
+            return None, has_completed_key_seal
         launch = MAIN_LAUNCH_KEY.fullmatch(latest_key)
         if not launch:
             raise DomainError(code, 409)
         await settled_status(latest_key)
-        return launch[1]
+        return launch[1], has_completed_key_seal
 
     async def provider_recovery(self, original, spec, proof):
         source_key = spec["recoverProviderFromLaunchKey"]
