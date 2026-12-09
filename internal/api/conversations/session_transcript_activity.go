@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ybz21/Roami/internal/agent"
+	"github.com/ybz21/Roami/internal/agent/mcode"
 	agentstartup "github.com/ybz21/Roami/internal/agent/startup"
 	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
 )
@@ -27,7 +28,7 @@ type activityTranscript struct {
 }
 
 func UsesTranscriptActivity(kind string) bool {
-	return kind == "codex" || kind == "claude" || kind == "pi"
+	return kind == "codex" || kind == "claude" || kind == "pi" || kind == "mcode"
 }
 
 func (previous activityTranscripts) sample(panes []Pane, now time.Time, binding func(string, string) (string, bool)) activityTranscripts {
@@ -43,7 +44,7 @@ func (previous activityTranscripts) sample(panes []Pane, now time.Time, binding 
 	}
 	for i := range panes {
 		pane := &panes[i]
-		if !UsesTranscriptActivity(pane.Agent.Kind) {
+		if !UsesTranscriptActivity(pane.Agent.Kind) || pane.Agent.Kind == "mcode" {
 			continue
 		}
 		key := activityTranscriptKey{pane.Session, pane.Identity, pane.ID, pane.Agent}
@@ -80,6 +81,27 @@ func (previous ActivityTranscripts) Sample(
 	}
 	for i := range panes {
 		pane := &panes[i]
+		if pane.Agent.Kind == "mcode" && pane.Agent.Pid > 0 {
+			key := activityTranscriptKey{pane.Session, pane.Identity, pane.ID, pane.Agent}
+			entry := previous[key]
+			if !now.Before(entry.recheckAt) {
+				entry.recheckAt = now.Add(5 * time.Second)
+				entry.at = 0
+				if observed, ok := observe(pane.Session); ok && IsNativeIdentity(pane.Identity) &&
+					observed.PID == pane.PID && NativeIdentity(observed.HostInstanceID, observed.SessionID) == pane.Identity {
+					if binding, ok := mcodeConversation(observed, pane.Agent.Pid); ok {
+						at := mcode.LastActivity(binding.Home, binding.Session.ID)
+						if latest, alive := observe(pane.Session); alive && at > 0 && at <= now.UnixMilli() &&
+							recheckMCodeConversation(binding, observed, latest, pane.Agent.Pid) {
+							entry.at = at / 1000
+						}
+					}
+				}
+			}
+			pane.ConfirmedAt = entry.at
+			next[key] = entry
+			continue
+		}
 		if pane.Agent.Kind != "antigravity" || pane.PID <= 0 || !IsNativeIdentity(pane.Identity) {
 			continue
 		}

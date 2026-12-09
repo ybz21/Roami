@@ -195,6 +195,24 @@ func (s Service) captureExecutionPane(binding SessionBinding, styled, join bool)
 }
 
 func (s Service) submitExecutionPane(binding SessionBinding, text string, enter bool) error {
+	return s.submitExecutionPaneVersion(binding, text, enter, nil)
+}
+
+func (s Service) executionInputVersion(binding SessionBinding) (*sessionbackend.InputVersion, error) {
+	router, ctx, cancel, err := s.nativeTerminal()
+	defer cancel()
+	if err != nil {
+		return nil, err
+	}
+	capture, err := router.Capture(ctx, sessionbackend.Target{SessionID: binding.ID, PaneID: binding.Pane},
+		sessionbackend.CaptureOpts{IncludeInputVersion: true, Lines: 1})
+	if err != nil || capture.InputVersion == nil {
+		return nil, fmt.Errorf("SESSION_PROCESS_IDENTITY_CHANGED")
+	}
+	return capture.InputVersion, nil
+}
+
+func (s Service) submitExecutionPaneVersion(binding SessionBinding, text string, enter bool, version *sessionbackend.InputVersion) error {
 	if binding.NativeProcess != "" {
 		router, ctx, cancel, err := s.nativeTerminal()
 		defer cancel()
@@ -202,7 +220,7 @@ func (s Service) submitExecutionPane(binding SessionBinding, text string, enter 
 			return err
 		}
 		_, err = router.Submit(ctx, sessionbackend.Target{SessionID: binding.ID, PaneID: binding.Pane},
-			sessionbackend.SubmitReq{RequestID: uuid.NewString(), Payload: text, BracketedPaste: true, SubmitEnter: enter})
+			sessionbackend.SubmitReq{RequestID: uuid.NewString(), Payload: text, BracketedPaste: true, SubmitEnter: enter, ExpectedInputVersion: version})
 		return err
 	}
 	if enter {

@@ -19,6 +19,8 @@ func ResolveBinary(kind string) (string, error) {
 	}
 	var localBin string
 	switch a.Kind() {
+	case "mcode":
+		localBin = filepath.Join(".minimax-code", "bin")
 	case "opencode":
 		localBin = filepath.Join(".opencode", "bin")
 	case "antigravity":

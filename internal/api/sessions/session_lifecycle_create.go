@@ -13,6 +13,7 @@ import (
 	"github.com/ybz21/Roami/internal/agent"
 	agentapi "github.com/ybz21/Roami/internal/api/agent"
 	"github.com/ybz21/Roami/internal/api/conversations"
+	"github.com/ybz21/Roami/internal/cli/spawn"
 
 	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
 
@@ -326,6 +327,9 @@ func (a *Handler) lifecycleLaunch(ctx context.Context, o life.Operation) (any, e
 		return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_IDENTITY_CHANGED"))
 	}
 	launch := o.Intent.Launch
+	if err := validateScopedLaunch(launch); err != nil {
+		return nil, lifecycleFailure(err)
+	}
 	if o.Has("launch-intent") {
 		if launch.Agent == "antigravity" {
 			return a.waitAntigravityLaunch(ctx, o)
@@ -354,6 +358,7 @@ func (a *Handler) lifecycleLaunch(ctx context.Context, o life.Operation) (any, e
 		command = a.antigravityNodeCommand(launch)
 		bin, args, _ = agent.AntigravityInvocation(command)
 	}
+	var mcodePrompt string
 	if strings.TrimSpace(launch.Task) != "" {
 		guide, err := agentapi.ReadCapabilities()
 		if err != nil {
@@ -390,6 +395,27 @@ func (a *Handler) lifecycleLaunch(ctx context.Context, o life.Operation) (any, e
 		}
 		command += " " + shellQuote(prompt)
 		args = append(args, prompt)
+		mcodePrompt = prompt
+	}
+	if launch.Agent == "mcode" {
+		binary, model, err := agent.MCodeInvocation(launch.Command)
+		if err != nil {
+			return nil, lifecycleFailure(err)
+		}
+		cfg := spawn.DefaultAgentConfig(prepared.Path)
+		cfg.Kind, cfg.Interactive = "mcode", true
+		if binary != "mcode" {
+			cfg.MCodeBin = binary
+		}
+		cfg.Model = model
+		cfg, err = cfg.PrepareInteractive(rt)
+		if err != nil {
+			return nil, lifecycleFailure(err)
+		}
+		command = cfg.Command(mcodePrompt)
+		if command == "" {
+			return nil, lifecycleFailure(fmt.Errorf("MCODE_LIFECYCLE_CONFIG_MISSING"))
+		}
 	}
 	if bin != "" {
 		return a.lifecycleLaunchAntigravity(ctx, o, pane, bin, args)

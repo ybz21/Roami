@@ -21,6 +21,7 @@ import (
 type AgentConfig struct {
 	ClaudeBin             string
 	CodexBin              string
+	MCodeBin              string
 	Kind                  string // agent registry kind
 	Interactive           bool   // resident TUI member (vs one-shot task)
 	Permission            string
@@ -87,6 +88,10 @@ func (c AgentConfig) bin(a agent.Agent) string {
 		return orDefault(c.ClaudeBin, a.Bin())
 	case "codex":
 		return orDefault(c.CodexBin, a.Bin())
+	case "mcode":
+		if c.MCodeBin != "" {
+			return c.MCodeBin
+		}
 	}
 	if path, err := agent.ResolveBinary(a.Kind()); err == nil {
 		return path
@@ -119,10 +124,16 @@ func (c AgentConfig) interactiveEnvVars() (map[string]string, error) {
 		if err != nil {
 			return nil, err
 		}
+		if a != nil && a.Kind() == "mcode" && env["MINIMAX_DATA_DIR"] == "" {
+			return nil, fmt.Errorf("MCODE_LIFECYCLE_CONFIG_MISSING")
+		}
 		if a != nil && a.Kind() == "opencode" && env["OPENCODE_CONFIG_CONTENT"] == "" {
 			return nil, fmt.Errorf("OPENCODE_LIFECYCLE_CONFIG_MISSING")
 		}
 		return env, nil
+	}
+	if a != nil && a.Kind() == "mcode" {
+		return nil, fmt.Errorf("MCODE_LIFECYCLE_CONFIG_MISSING")
 	}
 	if a != nil && a.Kind() == "opencode" {
 		if len(c.lifecycleArgs) > 0 {
@@ -238,6 +249,9 @@ func (c AgentConfig) PrepareInteractive(rt runtime.Runtime) (AgentConfig, error)
 // ResumeInteractive preserves the original conversation while using scoped callbacks.
 func (c AgentConfig) ResumeInteractive(conversation string) string {
 	if a := c.resolve(); a != nil {
+		if a.Kind() == "mcode" && a.ResumeCommand(conversation) == "" {
+			return ""
+		}
 		if args, clearUUID, ok := agentlifecycle.ResumeInteractiveArgs(a.Kind(), conversation); ok && len(args) > 0 {
 			if clearUUID {
 				c.SessionUUID = ""
@@ -271,11 +285,14 @@ func (c AgentConfig) ResumeInteractiveFromPromptFile(conversation, path string) 
 	if flag := c.interactivePromptFlag(); flag != "" {
 		return cmd + " " + shellWord(flag) + ` "$(cat ` + shellQuote(path) + `)"`
 	}
+	if c.Kind == "mcode" {
+		cmd += " --"
+	}
 	return cmd + ` "$(cat ` + shellQuote(path) + `)"`
 }
 
 func (c AgentConfig) HasLifecycleHooks() bool {
-	if a := c.resolve(); a != nil && a.Kind() == "opencode" {
+	if a := c.resolve(); a != nil && (a.Kind() == "opencode" || a.Kind() == "mcode") {
 		return len(c.lifecycleArgs) > 0 && c.lifecycleEnv != nil
 	}
 	return len(c.lifecycleArgs) > 0
@@ -291,6 +308,12 @@ func (c AgentConfig) Command(task string) string {
 		}
 		if flag := c.interactivePromptFlag(); flag != "" {
 			return cmd + " " + shellWord(flag) + " " + shellQuote(task)
+		}
+		if c.Kind == "mcode" {
+			if task == "" {
+				return cmd
+			}
+			cmd += " --"
 		}
 		return cmd + " " + shellQuote(task)
 	}
@@ -320,6 +343,9 @@ func (c AgentConfig) InteractiveFromPromptFile(path string) string {
 	}
 	if flag := c.interactivePromptFlag(); flag != "" {
 		return cmd + " " + shellWord(flag) + ` "$(cat ` + shellQuote(path) + `)"`
+	}
+	if c.Kind == "mcode" {
+		cmd += " --"
 	}
 	return cmd + ` "$(cat ` + shellQuote(path) + `)"`
 }

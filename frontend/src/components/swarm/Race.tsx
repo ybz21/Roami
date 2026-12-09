@@ -71,7 +71,7 @@ export function RaceCreateModal({ open, onClose, onDone }: {
   const [branches, setBranches] = useState<string[]>([])
   const [defBranch, setDefBranch] = useState('')
   const [prompt, setPrompt] = useState('')
-  const registered = useRegisteredAgents(open)
+  const registered = useRegisteredAgents(open).filter(agent => agent.kind !== 'mcode')
   const [agents, setAgents] = useState<string[]>(['claude', 'codex'])
   const [creating, setCreating] = useState(false)
   const { message } = AntApp.useApp()
@@ -121,7 +121,9 @@ export function RaceCreateModal({ open, onClose, onDone }: {
       if (failed > 0) message.warning(t('race.someFailed', { count: failed }))
       else message.success(t('race.created'))
       onClose(); onDone(race)
-    } catch { message.error(t('race.createFailed')) }
+    } catch (error: any) {
+      message.error(t(error.apiError?.code === 'RACE_MCODE_UNAVAILABLE' ? 'race.mcodeUnavailable' : 'race.createFailed'))
+    }
     finally { setCreating(false) }
   }
 

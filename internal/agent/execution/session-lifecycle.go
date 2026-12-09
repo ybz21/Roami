@@ -17,6 +17,7 @@ import (
 	execoutput "github.com/ybz21/Roami/internal/agent/execution/output"
 	"github.com/ybz21/Roami/internal/agent/execution/process"
 	"github.com/ybz21/Roami/internal/agent/execution/record"
+	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
 	sessmeta "github.com/ybz21/Roami/internal/session/store"
 	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
 )
@@ -197,6 +198,15 @@ func (s Service) applySessionEvent(executor string, binding SessionBinding, even
 		}
 		return fmt.Errorf("INVALID_SESSION_EVENT")
 	}
+	if state.LaunchKey == "" && state.Binding.ProviderHome == "" {
+		if binder, ok := adapter.(interface {
+			BindUnmanaged(Service, *SessionBinding, string) error
+		}); ok {
+			if err := binder.BindUnmanaged(s, &state.Binding, event.ProviderID); err != nil {
+				return err
+			}
+		}
+	}
 	state.Binding.ProviderID, state.Executor = event.ProviderID, executor
 	state.UpdatedMS = time.Now().UnixMilli()
 	stopHandled, inputVerified := false, false
@@ -232,6 +242,12 @@ func (s Service) applySessionEvent(executor string, binding SessionBinding, even
 			promptHash = adapter.PromptHash(event.Prompt, expected)
 			if specError != nil || promptHash != expected || state.State != "submitting" {
 				markSessionUnknown(&state, "SESSION_PROMPT_MISMATCH")
+				return journal.Write(path, state)
+			}
+			if verifier, ok := adapter.(interface {
+				VerifySubmittedTurn(Service, record.Lifecycle, SessionEvent) bool
+			}); ok && !verifier.VerifySubmittedTurn(s, state, event) {
+				markSessionUnknown(&state, "SESSION_TURN_ADMISSION_UNVERIFIED")
 				return journal.Write(path, state)
 			}
 			if state.InitialLaunch {
@@ -424,6 +440,24 @@ func (s Service) continueSession(ctx context.Context, spec Spec) (Status, error)
 	binding.ProviderID = state.Binding.ProviderID
 	binding.ProviderHome, binding.ProviderHomeProof = state.Binding.ProviderHome, state.Binding.ProviderHomeProof
 	binding.ProviderHomeExplicit = state.Binding.ProviderHomeExplicit
+	guard, guarded := adapter.(ContinuationInputGuard)
+	guarded = guarded && guard.RequiresContinuationInputReady(spec)
+	var inputVersion *sessionbackend.InputVersion
+	if spec.Executor == "mcode" {
+		if !guarded {
+			return Status{}, fmt.Errorf("SESSION_PROCESS_IDENTITY_CHANGED")
+		}
+		if binding.NativeProcess != "" {
+			s.Runtime.Context = ctx
+			inputVersion, err = s.executionInputVersion(binding)
+			if err != nil {
+				return Status{}, err
+			}
+		}
+		if err := guard.CheckContinuationInput(s, state.Binding, binding); err != nil {
+			return Status{}, err
+		}
+	}
 	var workspace Workspace
 	if state.Workspace != nil {
 		workspace, err = s.recoveryWorkspace(ctx, *state.Workspace)
@@ -449,7 +483,7 @@ func (s Service) continueSession(ctx context.Context, spec Spec) (Status, error)
 	}
 	rt := s.Runtime
 	rt.Context = ctx
-	if guard, ok := adapter.(ContinuationInputGuard); ok && guard.RequiresContinuationInputReady(spec) {
+	if guarded {
 		var releaseInput func()
 		rt, releaseInput, err = rt.ExclusivePaneInput(binding.Name, binding.Pane)
 		if err != nil {
@@ -457,9 +491,10 @@ func (s Service) continueSession(ctx context.Context, spec Spec) (Status, error)
 		}
 		defer releaseInput()
 		s.Runtime = rt
-		screen, err := s.captureExecutionPane(binding, true, false)
-		if err != nil || !guard.ContinuationInputReady(screen) {
-			return Status{}, fmt.Errorf("SESSION_NOT_IDLE")
+		if spec.Executor != "mcode" {
+			if err := guard.CheckContinuationInput(s, state.Binding, binding); err != nil {
+				return Status{}, err
+			}
 		}
 	}
 	if err = journal.Write(filepath.Join(dir, "spec.json"), spec); err != nil {
@@ -478,18 +513,39 @@ func (s Service) continueSession(ctx context.Context, spec Spec) (Status, error)
 		}
 		return s.Status(spec.Key)
 	}
+	previousState := state
 	state.Binding, state.LaunchKey, state.State, state.Workspace = binding, spec.Key, "submitting", &workspace
 	if err = journal.Write(path, state); err != nil {
 		return Status{}, err
 	}
 	s.Runtime = rt
-	if err = s.submitExecutionPane(binding, record.SessionPrompt(dir, spec), true); err != nil {
+	if spec.Executor == "mcode" {
+		if err := guard.CheckContinuationInput(s, previousState.Binding, binding); err != nil {
+			return Status{}, rejectContinuation(dir, path, previousState, err)
+		}
+	}
+	if err = s.submitExecutionPaneVersion(binding, record.SessionPrompt(dir, spec), true, inputVersion); err != nil {
+		if errors.Is(err, sessionbackend.ErrInputChanged) {
+			return Status{}, rejectContinuation(dir, path, previousState, errors.New("MCODE_DRAFT_PENDING"))
+		}
 		return Status{}, fmt.Errorf("SESSION_SUBMISSION_UNKNOWN")
 	}
 	// A hook can now advance the durable state; never overwrite it after sending.
 	stateUnlock()
 	stateUnlock = func() {}
 	return s.Status(spec.Key)
+}
+
+func rejectContinuation(dir, path string, previous record.Lifecycle, reason error) error {
+	started, confirmed := false, true
+	result := Result{
+		State: "failed", Summary: reason.Error(), ErrorCode: reason.Error(), ExitCode: -1,
+		ExitCodeSource: "not_started", ExecutionStarted: &started, InputStopped: &confirmed,
+		OutcomeKnown: &confirmed, FinishedMS: time.Now().UnixMilli(),
+	}
+	resultErr := journal.Write(filepath.Join(dir, "result.json"), result)
+	stateErr := journal.Write(path, previous)
+	return errors.Join(reason, resultErr, stateErr)
 }
 
 func (s Service) sessionExecutionStatus(key string, status Status) (Status, error) {

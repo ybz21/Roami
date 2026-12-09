@@ -258,6 +258,7 @@ export default {
   'capabilities.agents.binary': "Executable",
   'capabilities.agents.openTerminal': "Open terminal",
   'capabilities.agents.loginHint': "Sign in and choose a model in the agent terminal. Each agent uses its own account and configuration.",
+  'capabilities.agents.mcodeLoginHint': "Run /login in a MiniMax Code terminal opened by Roami to sign in for this instance.",
   'capabilities.agents.antigravityLoginHint': "Sign in from the Antigravity CLI terminal.",
   'capabilities.agents.command': "Launch command",
   'capabilities.agents.commandHint': "Used for new sessions. Include model and launch options here; changes apply to new sessions.",

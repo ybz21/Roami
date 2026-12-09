@@ -3,10 +3,15 @@ package agent
 import (
 	"path/filepath"
 	"strings"
+
+	"github.com/ybz21/Roami/internal/agent/mcode"
 )
 
 // MatchesProcess inspects executable paths only; prompt text cannot select a harness.
 func MatchesProcess(a Agent, argv []string) bool {
+	if a != nil && a.Kind() == "mcode" {
+		return mcode.MatchesProcess(argv)
+	}
 	if len(argv) == 0 {
 		return false
 	}

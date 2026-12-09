@@ -9,16 +9,18 @@ import (
 )
 
 var (
-	ErrSessionNotFound  = errors.New("sessionbackend: session not found")
-	ErrWindowNotFound   = errors.New("sessionbackend: window not found")
-	ErrPaneNotFound     = errors.New("sessionbackend: pane not found")
-	ErrUnsupported      = errors.New("sessionbackend: capability unsupported")
-	ErrStaleGeneration  = errors.New("STALE_GENERATION")
-	ErrStaleControl     = errors.New("STALE_CONTROL_GENERATION")
-	ErrLayoutConflict   = errors.New("LAYOUT_VERSION_CONFLICT")
-	ErrPaneTooSmall     = errors.New("PANE_TOO_SMALL")
-	ErrDrainingCap      = errors.New("DRAINING_GENERATION_LIMIT")
-	ErrSessionUncertain = errors.New("SESSION_STATE_UNCERTAIN")
+	ErrSessionNotFound               = errors.New("sessionbackend: session not found")
+	ErrWindowNotFound                = errors.New("sessionbackend: window not found")
+	ErrPaneNotFound                  = errors.New("sessionbackend: pane not found")
+	ErrUnsupported                   = errors.New("sessionbackend: capability unsupported")
+	ErrStaleGeneration               = errors.New("STALE_GENERATION")
+	ErrStaleControl                  = errors.New("STALE_CONTROL_GENERATION")
+	ErrInputChanged                  = errors.New("PANE_INPUT_CHANGED")
+	ErrForegroundApplicationRequired = errors.New("PANE_FOREGROUND_APPLICATION_REQUIRED")
+	ErrLayoutConflict                = errors.New("LAYOUT_VERSION_CONFLICT")
+	ErrPaneTooSmall                  = errors.New("PANE_TOO_SMALL")
+	ErrDrainingCap                   = errors.New("DRAINING_GENERATION_LIMIT")
+	ErrSessionUncertain              = errors.New("SESSION_STATE_UNCERTAIN")
 )
 
 type BackendKind string
@@ -133,25 +135,35 @@ type TerminalMode struct {
 
 // CaptureOpts configures screen capture behavior.
 type CaptureOpts struct {
-	Lines          int  `json:"lines,omitempty"`
-	IncludeHistory bool `json:"includeHistory,omitempty"`
-	IncludeStyles  bool `json:"includeStyles,omitempty"`
+	IncludeInputVersion bool `json:"includeInputVersion,omitempty"`
+	Lines               int  `json:"lines,omitempty"`
+	IncludeHistory      bool `json:"includeHistory,omitempty"`
+	IncludeStyles       bool `json:"includeStyles,omitempty"`
 }
 
 // CaptureResult holds plain text screen content and optional styling metadata.
 type CaptureResult struct {
-	Text      string       `json:"text"`
-	PaneGen   int64        `json:"paneGen"`
-	Mode      TerminalMode `json:"mode"`
-	Truncated bool         `json:"truncated,omitempty"`
+	Text         string        `json:"text"`
+	PaneGen      int64         `json:"paneGen"`
+	Mode         TerminalMode  `json:"mode"`
+	Truncated    bool          `json:"truncated,omitempty"`
+	InputVersion *InputVersion `json:"inputVersion,omitempty"`
+}
+
+// InputVersion identifies a pane generation and the writes delivered to it.
+type InputVersion struct {
+	PaneGen  int64  `json:"paneGen"`
+	Sequence uint64 `json:"sequence"`
 }
 
 // SubmitReq is a managed, idempotent prompt/command delivery request.
 type SubmitReq struct {
-	RequestID      string `json:"requestId"`
-	Payload        string `json:"payload"`
-	SubmitEnter    bool   `json:"submitEnter"`
-	BracketedPaste bool   `json:"bracketedPaste"`
+	RequestID                    string        `json:"requestId"`
+	Payload                      string        `json:"payload"`
+	SubmitEnter                  bool          `json:"submitEnter"`
+	BracketedPaste               bool          `json:"bracketedPaste"`
+	ExpectedInputVersion         *InputVersion `json:"expectedInputVersion,omitempty"`
+	RequireForegroundApplication bool          `json:"requireForegroundApplication,omitempty"`
 }
 
 // SubmitReceipt records the durable outcome of a managed submission.

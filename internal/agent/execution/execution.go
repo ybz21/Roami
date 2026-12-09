@@ -44,6 +44,9 @@ func (s Service) directory(key string) (string, error) {
 
 // Launch journals intent before starting tmux. An uncertain launch is reconciled, never replayed.
 func (s Service) Launch(ctx context.Context, spec Spec) (Status, error) {
+	if spec.Executor == "mcode" && !spec.Persistent {
+		return Status{}, fmt.Errorf("MCODE_RESIDENT_TUI_REQUIRED")
+	}
 	if err := validateResidentLaunch(spec); err != nil {
 		return Status{}, err
 	}

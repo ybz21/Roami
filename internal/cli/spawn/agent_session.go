@@ -40,8 +40,13 @@ func LaunchAgentSession(ctx context.Context, rt rtmux.Runtime, req AgentSession,
 	}
 	ac.Interactive = req.Interactive
 	ac, err := ac.PrepareInteractive(rt)
-	if err != nil && preparationWarning != nil {
-		preparationWarning(err)
+	if err != nil {
+		if ac.Kind == "mcode" {
+			return ref, "", err
+		}
+		if preparationWarning != nil {
+			preparationWarning(err)
+		}
 	}
 	promptFile := filepath.Join(rt.LogsDir, req.ID+".prompt")
 	if err := os.WriteFile(promptFile, []byte(req.Prompt), 0o600); err != nil {

@@ -113,7 +113,7 @@ function AppShellContent({ routing, logout }: AppShellProps) {
   const { tree, openTerm, closeTerm, renameOpenTerm, onTreeProject, newTerminalInTask, newTerminalAt, activeTaskLabel } = projectActions
   const keys = useWorkspaceShortcuts({ hasSider, workspace, inspector, tree, activeProject, newTerminalInTask, closeTerm, setNewTaskDir: projectActions.setNewTaskDir })
   const termPane = <WorkspaceTerminals workspace={workspace} runtime={runtime} inspector={inspector} pages={pageTabsState}
-    routing={routing} hasSider={hasSider} sessionVisible={sessionVisible} agentKinds={agentKinds} antigravityChat={inventory.value.antigravityChat} activeTaskLabel={activeTaskLabel}
+    routing={routing} hasSider={hasSider} sessionVisible={sessionVisible} agentKinds={agentKinds} antigravityChat={inventory.value.antigravityChat} mcodeChat={inventory.value.mcodeChat} activeTaskLabel={activeTaskLabel}
     taskDir={activeTask && !isLooseTask(activeTask) ? activeTask : (activeProject?.dir || '')}
     actions={{ openTerm, closeTerm, renameOpenTerm, newTerminalInTask }} />
   openTermRef.current = (n) => openTerm(n)

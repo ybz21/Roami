@@ -2,6 +2,7 @@ package agentexecution
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/ybz21/Roami/internal/agent/execution/claude"
@@ -206,8 +207,12 @@ func (claudeResidentTUIAdapter) RequiresContinuationInputReady(spec Spec) bool {
 	return spec.PreparedFrom != ""
 }
 
-func (claudeResidentTUIAdapter) ContinuationInputReady(screen string) bool {
-	return claude.ClaudeContinuationInputReady(screen)
+func (claudeResidentTUIAdapter) CheckContinuationInput(s Service, _, binding SessionBinding) error {
+	screen, err := s.captureExecutionPane(binding, true, false)
+	if err != nil || !claude.ClaudeContinuationInputReady(screen) {
+		return errors.New("SESSION_NOT_IDLE")
+	}
+	return nil
 }
 
 func (claudeResidentTUIAdapter) ReportProgress(key string, state record.Lifecycle, binding SessionBinding, status Status, dir string) (*ReportedProgress, *ReportedToolError, *NativeToolActivity) {

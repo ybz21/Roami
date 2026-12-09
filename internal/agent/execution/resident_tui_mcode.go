@@ -1,0 +1,165 @@
+package agentexecution
+
+import (
+	"context"
+	"fmt"
+	"os"
+
+	"github.com/ybz21/Roami/internal/agent/execution/process"
+	agentlifecycle "github.com/ybz21/Roami/internal/agent/lifecycle"
+
+	mcodesession "github.com/ybz21/Roami/internal/agent/execution/mcode"
+	"github.com/ybz21/Roami/internal/agent/execution/record"
+	"github.com/ybz21/Roami/internal/agent/mcode"
+	"github.com/ybz21/Roami/internal/cli/spawn"
+	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
+)
+
+type mcodeResidentTUIAdapter struct{}
+
+var _ ContinuationInputGuard = mcodeResidentTUIAdapter{}
+
+func init() { mustRegisterResidentTUIAdapter(mcodeResidentTUIAdapter{}) }
+
+func (mcodeResidentTUIAdapter) Kind() string              { return "mcode" }
+func (mcodeResidentTUIAdapter) SupportsResidentTUI() bool { return true }
+func (mcodeResidentTUIAdapter) HomeProfile() (string, string) {
+	return mcode.DataDirEnv, ".minimax"
+}
+
+func (mcodeResidentTUIAdapter) HookConfig(string) (map[string]any, error) {
+	return nil, fmt.Errorf("MCODE_SCOPED_HOOKS_REQUIRE_PREPARE")
+}
+
+func (a mcodeResidentTUIAdapter) PrepareInteractive(rt runtime.Runtime, ac spawn.AgentConfig) (spawn.AgentConfig, bool, error) {
+	prepared, err := ac.PrepareInteractive(rt)
+	if err != nil {
+		return prepared, false, err
+	}
+	err = a.ValidateLaunchConfig(prepared, "")
+	return prepared, err == nil, err
+}
+
+func (mcodeResidentTUIAdapter) ValidateLaunchConfig(ac spawn.AgentConfig, id string) error {
+	if !ac.HasLifecycleHooks() {
+		return fmt.Errorf("MCODE_LIFECYCLE_CONFIG_MISSING")
+	}
+	if id != "" && !mcode.ValidConversationID(id) {
+		return fmt.Errorf("INVALID_MCODE_CONVERSATION_ID")
+	}
+	return ac.ValidateInteractiveLaunch()
+}
+
+func (a mcodeResidentTUIAdapter) BuildLaunch(ac spawn.AgentConfig, promptFile string) string {
+	if a.ValidateLaunchConfig(ac, "") != nil {
+		return ""
+	}
+	return ac.InteractiveFromPromptFile(promptFile)
+}
+
+func (a mcodeResidentTUIAdapter) BuildResume(ac spawn.AgentConfig, id, promptFile string) string {
+	if id == "" || a.ValidateLaunchConfig(ac, id) != nil {
+		return ""
+	}
+	return ac.ResumeInteractiveFromPromptFile(id, promptFile)
+}
+
+func (mcodeResidentTUIAdapter) NormalizeEvent(event SessionEvent) (SessionEvent, bool, bool) {
+	switch event.Hook {
+	case "SessionStart", "SessionEnd":
+		return event, false, false
+	case "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop":
+		// Stop does not carry a termination reason. It cannot settle a turn.
+		if !mcode.ValidTurnID(event.TurnID) {
+			event.TurnID = ""
+		}
+		return event, false, false
+	default:
+		return event, false, true
+	}
+}
+
+func (mcodeResidentTUIAdapter) PromptHash(prompt, _ string) string { return record.Hash(prompt) }
+func (mcodeResidentTUIAdapter) ValidConversationID(id string) bool {
+	return mcode.ValidConversationID(id)
+}
+func (mcodeResidentTUIAdapter) ValidEventConversationID(id string) bool {
+	return mcode.ValidConversationID(id)
+}
+func (mcodeResidentTUIAdapter) StrictInitialBinding() bool      { return true }
+func (mcodeResidentTUIAdapter) AllowsRecoveryModelChange() bool { return false }
+
+func (mcodeResidentTUIAdapter) RequiresContinuationInputReady(Spec) bool { return true }
+
+func (mcodeResidentTUIAdapter) CheckContinuationInput(s Service, recorded, current SessionBinding) error {
+	fresh, err := s.paneBinding(current.Name, false)
+	if err != nil || fresh.ResourceID() != current.ResourceID() || fresh.ID != current.ID ||
+		fresh.PID != current.PID || fresh.Directory != current.Directory ||
+		fresh.HostProof != current.HostProof || fresh.DirectoryProof != current.DirectoryProof ||
+		current.ProviderHome != agentlifecycle.MCodeProfile(s.Runtime.DataDir) ||
+		current.ProviderHomeExplicit == nil || !*current.ProviderHomeExplicit ||
+		current.ProviderHomeProof == "" || current.ProviderHomeProof != sessionDirectoryProof(current.ProviderHome) ||
+		!mcodesession.LiveStore(recorded) || !mcodesession.LiveStore(current) {
+		return fmt.Errorf("SESSION_PROCESS_IDENTITY_CHANGED")
+	}
+	if draft, err := mcode.HasDraft(current.ProviderHome, current.Directory, current.ProviderID); err != nil || draft {
+		return fmt.Errorf("MCODE_DRAFT_PENDING")
+	}
+	return nil
+}
+
+func (mcodeResidentTUIAdapter) VerifyRecoveryTranscript(_ Service, check RecoveryTranscriptCheck) bool {
+	return check.Receipt.Binding != nil && mcodesession.Verify(*check.Receipt.Binding, check.Lifecycle, check.Dir, check.Result)
+}
+
+func (mcodeResidentTUIAdapter) StoppedTranscriptTail(binding SessionBinding) (record.TranscriptTail, error) {
+	return mcodesession.TranscriptTail(binding)
+}
+
+func (mcodeResidentTUIAdapter) ReconcileStatus(s Service, key string, status Status, state *record.Lifecycle, path string) (Status, bool, error) {
+	return (mcodesession.Session{Host: providerHost{s}}).ReconcileStatus(key, status, state, path)
+}
+
+func (mcodeResidentTUIAdapter) ReconcileSession(ctx context.Context, s Service, req SessionReconciliationRequest) (Status, error) {
+	return (mcodesession.Session{Host: providerHost{s}}).Reconcile(ctx, req.Key, req.Dir, req.StatePath, req.Spec, req.Receipt, req.Binding, req.State, req.HasResult)
+}
+
+func (mcodeResidentTUIAdapter) BindUnmanaged(s Service, binding *SessionBinding, id string) error {
+	home := agentlifecycle.MCodeProfile(s.Runtime.DataDir)
+	if os.Getenv(mcode.DataDirEnv) != home {
+		return fmt.Errorf("MCODE_LIFECYCLE_PROFILE_CHANGED")
+	}
+	observed, err := mcode.Lookup(home, id)
+	if err != nil || observed.Directory != binding.Directory {
+		return fmt.Errorf("MCODE_SESSION_BINDING_UNAVAILABLE")
+	}
+	snapshot, scope, processes, err := process.PaneSnapshot(binding.PID)
+	if err != nil || processes[binding.PID] == "" {
+		return fmt.Errorf("SESSION_PROCESS_OBSERVATION_UNAVAILABLE")
+	}
+	explicit := true
+	binding.ProviderID, binding.ProviderHome = id, home
+	binding.ProviderHomeProof, binding.ProviderHomeExplicit = sessionDirectoryProof(home), &explicit
+	binding.Scope, binding.Processes = scope, processes
+	binding.ForeignProcesses = map[int]string{}
+	descendants := process.Descendants(snapshot, binding.PID)
+	for pid, token := range processes {
+		if descendants[pid] == "" {
+			binding.ForeignProcesses[pid] = token
+		}
+	}
+	if !mcodesession.LiveStore(*binding) {
+		return fmt.Errorf("SESSION_PROCESS_IDENTITY_CHANGED")
+	}
+	return nil
+}
+
+func (mcodeResidentTUIAdapter) VerifySubmittedTurn(s Service, state record.Lifecycle, event SessionEvent) bool {
+	home := agentlifecycle.MCodeProfile(s.Runtime.DataDir)
+	if os.Getenv(mcode.DataDirEnv) != home ||
+		!state.InitialLaunch && (state.Binding.ProviderHome != home || state.Binding.ProviderHomeProof != sessionDirectoryProof(home) ||
+			!mcodesession.LiveStore(state.Binding)) {
+		return false
+	}
+	return mcode.Follows(home, event.ProviderID, event.TurnID, state.TurnID)
+}

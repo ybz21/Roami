@@ -2,6 +2,7 @@ package sessionipc
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -73,8 +74,26 @@ func TestIPCClientServerEndToEndAndSplit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	before, err := client.Capture(ctx, target, sessionbackend.CaptureOpts{IncludeInputVersion: true})
+	if err != nil || before.InputVersion == nil {
+		t.Fatalf("missing input version: %+v %v", before, err)
+	}
 	if err := client.WriteInput(ctx, target, lease.ControlGen, []byte("echo IPC_$ROAMI_IPC_TEST\n")); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := client.Submit(ctx, target, sessionbackend.SubmitReq{
+		RequestID: "guarded", Payload: "echo GUARDED", SubmitEnter: true, ExpectedInputVersion: before.InputVersion,
+	}); !errors.Is(err, sessionbackend.ErrInputChanged) {
+		t.Fatalf("accepted guarded submission after interactive input: %v", err)
+	}
+	current, err := client.Capture(ctx, target, sessionbackend.CaptureOpts{IncludeInputVersion: true})
+	if err != nil || current.InputVersion == nil {
+		t.Fatalf("missing refreshed input version: %+v %v", current, err)
+	}
+	if receipt, err := client.Submit(ctx, target, sessionbackend.SubmitReq{
+		RequestID: "guarded", ExpectedInputVersion: current.InputVersion,
+	}); err != nil || !receipt.Accepted || receipt.Duplicate {
+		t.Fatalf("a rejected submission created a receipt or poisoned the request: %+v %v", receipt, err)
 	}
 
 	deadline := time.Now().Add(3 * time.Second)

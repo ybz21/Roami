@@ -63,7 +63,7 @@ function ProfessionalAgentCatalog({ initialKind, initialSection, onSelect, onLau
   const current = rows.find(row => row.kind === initialKind)?.kind || null
   const modelsOpen = initialSection === 'models' && rows.some(row => row.kind === current && row.models !== false)
   const selected = rows.find(row => row.kind === current)
-  const loginHint = current === 'antigravity' ? 'capabilities.agents.antigravityLoginHint' : selected?.interactive === false ? 'capabilities.agents.headlessHint' : 'capabilities.agents.loginHint'
+  const loginHint = current === 'mcode' ? 'capabilities.agents.mcodeLoginHint' : current === 'antigravity' ? 'capabilities.agents.antigravityLoginHint' : selected?.interactive === false ? 'capabilities.agents.headlessHint' : 'capabilities.agents.loginHint'
   const close = () => onSelect('')
   const check = async (kind: AgentKind) => {
     if (busy) return

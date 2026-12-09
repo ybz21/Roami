@@ -11,8 +11,11 @@ import (
 	"time"
 
 	"github.com/ybz21/Roami/internal/agent/execution/journal"
+	mcodesession "github.com/ybz21/Roami/internal/agent/execution/mcode"
 	"github.com/ybz21/Roami/internal/agent/execution/process"
 	"github.com/ybz21/Roami/internal/agent/execution/record"
+	agentlifecycle "github.com/ybz21/Roami/internal/agent/lifecycle"
+	"github.com/ybz21/Roami/internal/agent/mcode"
 	"github.com/ybz21/Roami/internal/application"
 	"github.com/ybz21/Roami/internal/cli/spawn"
 	"github.com/ybz21/Roami/internal/gitcontext"
@@ -124,6 +127,12 @@ func (s Service) runPersistent(ctx context.Context, dir string, spec Spec) error
 	}
 	state := record.Lifecycle{Binding: binding, Executor: spec.Executor, Model: ac.Model, ClassifierModel: spec.ClassifierModel, Permission: ac.Permission, Workspace: receipt.Workspace, State: "submitting", LaunchKey: spec.Key, InitialLaunch: true, Tools: map[string]bool{}, UpdatedMS: time.Now().UnixMilli()}
 	state.Resuming = spec.ResumeFrom != ""
+	if state.Resuming && spec.Executor == "mcode" {
+		state.TurnID, err = mcode.LastTurn(binding.ProviderHome, binding.ProviderID)
+		if err != nil {
+			return s.failPersistent(dir, fmt.Errorf("MCODE_TURN_ADMISSION_UNVERIFIED: %w", err))
+		}
+	}
 	if err = journal.Write(path, state); err != nil {
 		return err
 	}
@@ -166,6 +175,9 @@ func (s Service) bindInitialSession(dir string, state *record.Lifecycle, binding
 		explicit = os.Getenv(key) != ""
 	}
 	binding.ProviderHomeExplicit = &explicit
+	if state.Executor == "mcode" && (!explicit || binding.ProviderHome != agentlifecycle.MCodeProfile(s.Runtime.DataDir) || binding.ProviderHomeProof == "") {
+		return fmt.Errorf("MCODE_LIFECYCLE_PROFILE_CHANGED")
+	}
 	if state.Resuming && (binding.ProviderHome == "" || binding.ProviderHome != state.Binding.ProviderHome || binding.ProviderHomeProof != state.Binding.ProviderHomeProof) {
 		return fmt.Errorf("SESSION_BINDING_CONFLICT")
 	}
@@ -185,6 +197,9 @@ func (s Service) bindInitialSession(dir string, state *record.Lifecycle, binding
 		if descendants[pid] == "" {
 			binding.ForeignProcesses[pid] = token
 		}
+	}
+	if state.Executor == "mcode" && !mcodesession.LiveStore(binding) {
+		return fmt.Errorf("SESSION_PROCESS_IDENTITY_CHANGED")
 	}
 	var receipt Receipt
 	if err = journal.Read(filepath.Join(dir, "receipt.json"), &receipt); err != nil {

@@ -18,6 +18,8 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/ybz21/Roami/internal/agent"
 	agentinventory "github.com/ybz21/Roami/internal/agent/inventory"
+	agentlifecycle "github.com/ybz21/Roami/internal/agent/lifecycle"
+	"github.com/ybz21/Roami/internal/agent/mcode"
 	"github.com/ybz21/Roami/internal/gitcontext"
 	"github.com/ybz21/Roami/internal/procctl"
 )
@@ -75,6 +77,8 @@ func (a *Handler) verificationSignature(ctx context.Context, row agentinventory.
 		paths = []string{filepath.Join(configRoot("PI_CODING_AGENT_DIR", filepath.Join(home, ".pi", "agent")), "auth.json")}
 	case "opencode":
 		paths = []string{filepath.Join(configRoot("XDG_DATA_HOME", filepath.Join(home, ".local", "share")), "opencode", "auth.json")}
+	case "mcode":
+		paths = []string{filepath.Join(agentlifecycle.MCodeProfile(a.AgentVerification.root), "config.yaml")}
 	case "antigravity":
 		agyHome := agent.AntigravityHomeDir()
 		if agyHome == "" {
@@ -187,6 +191,9 @@ func (a *Handler) VerifyProfessionalAgent(c *gin.Context) {
 	cmd.Dir = directory
 	cmd.Stdin = strings.NewReader(prompt)
 	cmd.Env = gitcontext.ForDirectory(os.Environ())
+	if kind == "mcode" {
+		cmd.Env = append(cmd.Env, mcode.DataDirEnv+"="+agentlifecycle.MCodeProfile(store.root), "MINIMAX_PROFILE=")
+	}
 	procctl.SetProcessGroup(cmd)
 	cmd.Cancel = func() error {
 		if cmd.Process == nil {

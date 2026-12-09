@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/ybz21/Roami/internal/agent"
 	"github.com/ybz21/Roami/internal/api/command"
 	"github.com/ybz21/Roami/internal/api/respond"
 	"github.com/ybz21/Roami/internal/id"
@@ -265,7 +266,7 @@ func (a *Handler) Send(c *gin.Context) {
 	}
 	b.Sess = a.resolveSession(SanitizeSessionName(b.Sess))
 	if _, ok := a.NativeSession(c.Request.Context(), b.Sess); ok {
-		if err := a.submitNativeText(c.Request.Context(), b.Sess, b.Msg, true); err != nil {
+		if err := a.submitNativeInput(c.Request.Context(), b.Sess, b.Msg, true, agent.IsMCodeCommand(b.Msg)); err != nil {
 			sessionInputError(c, err)
 			return
 		}

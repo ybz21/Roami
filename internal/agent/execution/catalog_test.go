@@ -73,13 +73,13 @@ func TestNativeOpenCodeExecutorDiscovery(t *testing.T) {
 	}
 }
 
-func TestExecutorCatalogAdvertisesAllFiveResidentTUIExecutors(t *testing.T) {
+func TestExecutorCatalogAdvertisesAllSixResidentTUIExecutors(t *testing.T) {
 	home := t.TempDir()
 	binDir := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("GEMINI_API_KEY", "")
 	t.Setenv("PATH", binDir)
-	for _, bin := range []string{"claude", "agy"} {
+	for _, bin := range []string{"claude", "agy", "mcode"} {
 		if err := os.WriteFile(filepath.Join(binDir, bin), []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
 			t.Fatal(err)
 		}
@@ -95,6 +95,7 @@ func TestExecutorCatalogAdvertisesAllFiveResidentTUIExecutors(t *testing.T) {
 		"antigravity": true,
 		"pi":          false,
 		"opencode":    false,
+		"mcode":       true,
 	}
 	for kind, installed := range wantInstalled {
 		candidate, ok := byKind[kind]
@@ -109,6 +110,9 @@ func TestExecutorCatalogAdvertisesAllFiveResidentTUIExecutors(t *testing.T) {
 		}
 		if candidate.Authentication != "unknown" || candidate.Usage != "unknown" {
 			t.Fatalf("executor %q inferred auth/usage: %+v", kind, candidate)
+		}
+		if candidate.GatewayRouted != (kind != "antigravity" && kind != "mcode") {
+			t.Fatalf("executor %q has unexpected gateway routing: %+v", kind, candidate)
 		}
 	}
 }

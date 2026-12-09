@@ -11,6 +11,7 @@ import { pollWhileVisible } from '../../visible-poll'
 import { useSettingsDraft } from '../settings/settings-draft'
 import { useNativeSessionList } from '../sessions/native-session-list'
 import { closeSession, sendSessionPrompt, sessionActionError } from '../sessions/session-actions'
+import { lifecycleLaunchIntent, lifecycleRequestError, submitLifecycle } from '../sessions/session-lifecycle'
 import { refreshSessionLists } from '../sessions/native-session-list'
 import { independentProjectSessions, mergeProjectSessions, mergeWorktreeSessions } from './project-list/project-sessions'
 import { nativeSessionId, nativeSessionRecord } from '../sessions/session-record'
@@ -910,14 +911,22 @@ function ProjectHome({ proj, allProjects, loaded, openTerm, closeTerm, refresh, 
     const base = (w.branch || 'wt').replace(/[^a-zA-Z0-9_.-]+/g, '-')
     const name = `${base}-${kind === 'shell' ? 'sh' : kind}`
     try {
+      if (kind === 'mcode') {
+        const op = await submitLifecycle('create', {
+          name, dir: w.path, projectId: proj?.key,
+          launch: lifecycleLaunchIntent(kind, prefs, '', 'plain', false, t),
+        })
+        openTerm(op.resourceId); refresh()
+        return
+      }
       const res = await api('POST', '/sessions', { name, dir: w.path })
       const actual = res.name || name
       if (kind !== 'shell') {
         const cmd = agentCommand(kind, prefs)
-        await api('POST', '/tasks/_/send', { sess: actual, msg: cmd })
+        await api('POST', '/tasks/_/send', { sess: actual, msg: cmd, activity: 'task' })
       }
       message.success(t('session.created')); openTerm(actual); refresh()
-    } catch (e: any) { message.error(e.message) }
+    } catch (e: any) { message.error(lifecycleRequestError(e, t)) }
   }
   // 纯命令行：项目目录里开一个裸 shell 会话（同名已存在则直接进入，不重复建）
   // ＋命令行：每次都开一个新命令行会话（一个项目可有多个）；名字冲突就递增后缀。

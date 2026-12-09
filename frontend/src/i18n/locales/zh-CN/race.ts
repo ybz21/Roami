@@ -6,6 +6,7 @@ export default {
   'race.strategy.merge': '普通合并',
   'race.strategy.rebase': '变基合并',
   'race.createFailed': '竞赛创建失败，请检查仓库与任务内容后重试。',
+  'race.mcodeUnavailable': '请为竞赛选择其他智能体。MiniMax Code 需要受管会话。',
   'race.cleanupFailed': '清理失败，请检查会话与仓库状态后重试。',
   'race.crownFailed': '合并失败，请检查分支状态后重试。',
   'race.loadFailed': '暂时读不到竞赛数据。',

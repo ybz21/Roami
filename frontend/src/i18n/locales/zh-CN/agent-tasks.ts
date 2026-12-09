@@ -160,6 +160,7 @@ export default {
   'agent.task.sessionClosed': '会话已移除，任务记录和文件已保留。',
   'agent.task.sessionCloseUnknown': '关闭状态未确认，请检查原会话。',
   'agent.task.sessionBusy': '会话仍在工作，请先停止本轮再关闭。',
+  'agent.task.failure.mcodeDraftPending': 'MiniMax Code 保留了草稿。请打开终端，清空草稿后重试。',
   'agent.task.sessionUnavailable': '原会话不可用，请检查原会话；不会自动更换智能体。',
   'agent.task.enterSession': '进入会话',
   'agent.task.project': '项目',

@@ -48,6 +48,12 @@ func (a *Handler) RaceCreate(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_REQUEST", "message": "name/dir/prompt/contestants(1..5) required"}})
 		return
 	}
+	for _, contestant := range b.Contestants {
+		if contestant.Agent == "mcode" || agent.IsMCodeCommand(contestant.Cmd) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "RACE_MCODE_UNAVAILABLE"}})
+			return
+		}
+	}
 	b.Name = SanitizeSessionName(b.Name)
 	ctx, cancel := respond.WorktreeRemoteContext(c)
 	defer cancel()
