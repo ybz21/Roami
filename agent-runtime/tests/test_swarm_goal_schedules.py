@@ -115,7 +115,10 @@ async def test_v50_upgrade_preserves_goal_pulse_and_passes_integrity_checks(tmp_
     try:
 
         def inspect(db):
-            assert db.execute("SELECT max(version) FROM schema_meta").fetchone()[0] == 51
+            assert (
+                db.execute("SELECT max(version) FROM schema_meta").fetchone()[0]
+                == migrations.SCHEMA_VERSION
+            )
             assert db.execute("PRAGMA quick_check").fetchone()[0] == "ok"
             assert not db.execute("PRAGMA foreign_key_check").fetchall()
             assert row(db, "SELECT * FROM swarm_goal_pulse WHERE id=?", (team.gid,)) == pulse

@@ -38,6 +38,41 @@ func TestExecutionTitleUsesTaskTopicBeforeInfrastructurePrompt(t *testing.T) {
 	if got := executionTitle(spec); got != spec.Prompt {
 		t.Fatalf("legacy launch must retain its topic without executor prefix: %q", got)
 	}
+	for _, tc := range []struct {
+		name string
+		spec Spec
+		want string
+	}{
+		{
+			name: "restore-readiness",
+			spec: Spec{Key: "native-restore:abc", Prompt: "Restore this conversation and confirm readiness with READY. Take no actions, call no tools, and await the next turn."},
+			want: "swarm.session.restore",
+		},
+		{
+			name: "rebuild-readiness",
+			spec: Spec{Key: "native-rebuild:abc", Prompt: "Prepare this replacement persistent session and confirm readiness with READY. Take no actions."},
+			want: "swarm.session.rebuild",
+		},
+		{
+			name: "prepare-readiness",
+			spec: Spec{Key: "prep-1", Prompt: "Prepare this persistent session and confirm readiness with READY. Take no actions."},
+			want: "swarm.session.prepare",
+		},
+		{
+			name: "markdown-task-heading",
+			spec: Spec{Key: "task-1", Prompt: "# 任务：\n\n修复支付回调超时\n\n# 开工准备\n\n细节"},
+			want: "修复支付回调超时",
+		},
+		{
+			name: "json-system-payload",
+			spec: Spec{Key: "task-2", Prompt: `{"messages":[{"role":"system","content":"raw"}]}`},
+			want: "execution.session.managed",
+		},
+	} {
+		if got := executionTitle(tc.spec); got != tc.want {
+			t.Fatalf("%s: executionTitle=%q want %q", tc.name, got, tc.want)
+		}
+	}
 }
 
 func TestUnknownLaunchNeverExecutesAgain(t *testing.T) {

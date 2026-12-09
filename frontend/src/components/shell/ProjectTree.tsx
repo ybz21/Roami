@@ -8,6 +8,7 @@ import type { AgentKind } from '../../agent-kind'
 import { AgentLogo, ChevronDown, CloseIcon, HomeIcon, MoreIcon, OpenInIcon, PencilIcon, PlusIcon, TerminalIcon, TrashIcon } from '../../icons'
 import type { ProjectSwarm } from '../projects/okr/okr-directory'
 import SwarmMark from '../swarm/SwarmMark'
+import { formatSessionLabel } from '../sessions/session-label'
 import { isLooseTask, taskKeyOf, type TaskKey } from '../sessions/task-key'
 import { sessionBranches, type SessionBranch } from './session-lineage'
 import type { TaskTree, TreeSession } from './task-tree'
@@ -104,21 +105,28 @@ export function ProjectTree({ tree, activeTask, activeSession, projectSwarms, ma
 
   // 互审陪跑那一行：缩进半格挂在被审会话下面，名字写「互审 · 被审的是谁」——
   // 它自己的会话名是一串 id（<被审id>-review），照原样印出来没人认得出这是什么。
-  const rowLabel = (s: TreeSession) => (s.reviewOf ? t('tree.reviewOf', { name: s.reviewOf }) : s.label)
-
-  const sessionRow = (task: TaskKey, s: TreeSession) => (
-    <Dropdown key={s.name} trigger={['contextMenu']} menu={sessionMenu(task, s)}>
-      <button type="button"
-        className={`tt-nav-item tt-tree-row${activeTask === task && activeSession === s.name ? ' on' : ''}${s.dormant ? ' dormant' : ''}`}
-        onClick={() => onSession(task, s.name)} title={s.dormant ? t('session.dormant.hint') : s.name} onDoubleClick={onRename ? () => onRename(s.name) : undefined}
-        aria-current={activeTask === task && activeSession === s.name ? 'true' : undefined}>
-        <span className="ic">{s.agent ? <AgentLogo kind={s.agent} size={15} /> : <TerminalIcon size={15} />}</span>
-        <span className="nm">{rowLabel(s)}</span>
-        {s.dormant ? <span className="dot sleep" role="img" aria-label={t('tree.dormant')} /> : dot(s, t(s.waiting ? 'mobile.st.waiting' : 'mobile.st.running'))}
-        {s.review?.role === 'reviewer' ? <span className="tm">{t(`session.review.phase.${s.review.phase}`)}</span> : s.at ? <span className="tm" title={absTime(s.at)}>{ago(s.at, t)}</span> : null}
-      </button>
-    </Dropdown>
+  const rowLabel = (s: TreeSession) => (
+    s.reviewOf
+      ? t('tree.reviewOf', { name: s.reviewOf })
+      : formatSessionLabel(s.label, { createdBy: s.createdBy, agent: s.agent, name: s.name }) || s.name
   )
+
+  const sessionRow = (task: TaskKey, s: TreeSession) => {
+    const label = rowLabel(s)
+    return (
+      <Dropdown key={s.name} trigger={['contextMenu']} menu={sessionMenu(task, s)}>
+        <button type="button"
+          className={`tt-nav-item tt-tree-row${activeTask === task && activeSession === s.name ? ' on' : ''}${s.dormant ? ' dormant' : ''}`}
+          onClick={() => onSession(task, s.name)} title={s.dormant ? t('session.dormant.hint') : s.name} onDoubleClick={onRename ? () => onRename(s.name) : undefined}
+          aria-current={activeTask === task && activeSession === s.name ? 'true' : undefined}>
+          <span className="ic">{s.agent ? <AgentLogo kind={s.agent} size={15} /> : <TerminalIcon size={15} />}</span>
+          <span className="nm">{label}</span>
+          {s.dormant ? <span className="dot sleep" role="img" aria-label={t('tree.dormant')} /> : dot(s, t(s.waiting ? 'mobile.st.waiting' : 'mobile.st.running'))}
+          {s.review?.role === 'reviewer' ? <span className="tm">{t(`session.review.phase.${s.review.phase}`)}</span> : s.at ? <span className="tm" title={absTime(s.at)}>{ago(s.at, t)}</span> : null}
+        </button>
+      </Dropdown>
+    )
+  }
 
   // 派生关系按整份会话名单解析，蜂群成员只在渲染时隐去行本身：
   // 早先是先过滤再分组，父会话一旦被 managedSwarmSessions 摘掉，它的子会话就找不到父、
@@ -130,9 +138,24 @@ export function ProjectTree({ tree, activeTask, activeSession, projectSwarms, ma
     return (
       <div key={branch.session.name} className="tt-tree-session-branch">
         {sessionRow(branch.task?.key || taskKeyOf(branch.session.name), branch.session)}
-        {branch.children.length > 0 && <div className="tt-tree-children" role="group" aria-label={t('session.fork.childOf', { parent: branch.session.label })}>{branch.children.map(branchRows)}</div>}
+        {branch.children.length > 0 && <div className="tt-tree-children" role="group" aria-label={t('session.fork.childOf', { parent: rowLabel(branch.session) })}>{branch.children.map(branchRows)}</div>}
       </div>
     )
+  }
+
+  const partitionManaged = (branches: SessionBranch[]) => {
+    const regular: SessionBranch[] = []
+    const managed: SessionBranch[] = []
+    const walk = (branch: SessionBranch) => {
+      if (managedSwarmSessions?.has(branch.session.name)) {
+        branch.children.forEach(walk)
+        return
+      }
+      if (branch.session.createdBy === 'agent-execution') managed.push(branch)
+      else regular.push(branch)
+    }
+    branches.forEach(walk)
+    return { regular, managed }
   }
 
   return (
@@ -150,6 +173,7 @@ export function ProjectTree({ tree, activeTask, activeSession, projectSwarms, ma
         const open = !closed.has(p.key)
         const swarm = projectSwarms?.find(team => team.projectId === p.key)
         const branches = sessionBranches(p.tasks.flatMap(task => task.sessions.map(session => ({ session, task }))))
+        const { regular, managed } = partitionManaged(branches)
         return (
           <div key={p.key} className="tt-tree-proj">
             {/* 项目展开状态本地保留；项目主页从菜单进入。 */}
@@ -176,18 +200,35 @@ export function ProjectTree({ tree, activeTask, activeSession, projectSwarms, ma
                 aria-current={activeSwarmProject === p.key ? 'page' : undefined} onClick={() => onSwarm(p.key)}>
                 <span className="ic"><SwarmMark name={swarm.name} logo={swarm.logo} compact /></span><span className="nm">{swarm.name}</span>
               </button>}
-              {branches.map(branch => branchRows(branch))}
+              {regular.map(branch => branchRows(branch))}
+              {managed.length > 0 && (
+                <div className="tt-tree-managed" role="group" aria-label={t('tree.managed')}>
+                  <div className="tt-tree-subgl">{t('tree.managed')}</div>
+                  {managed.map(branch => branchRows(branch))}
+                </div>
+              )}
             </div>}
           </div>
         )
       })}
 
-      {tree.loose.some(session => !managedSwarmSessions?.has(session.name)) && (
-        <div className="tt-tree-proj loose">
-          <div className="gl">{t('tree.loose')}</div>
-          <div className="tt-tree-sessions tt-tree-roots">{sessionBranches(tree.loose.map(session => ({ session, task: null }))).map(branch => branchRows(branch))}</div>
-        </div>
-      )}
+      {tree.loose.some(session => !managedSwarmSessions?.has(session.name)) && (() => {
+        const { regular, managed } = partitionManaged(sessionBranches(tree.loose.map(session => ({ session, task: null }))))
+        return (
+          <div className="tt-tree-proj loose">
+            <div className="gl">{t('tree.loose')}</div>
+            <div className="tt-tree-sessions tt-tree-roots">
+              {regular.map(branch => branchRows(branch))}
+              {managed.length > 0 && (
+                <div className="tt-tree-managed" role="group" aria-label={t('tree.managed')}>
+                  <div className="tt-tree-subgl">{t('tree.managed')}</div>
+                  {managed.map(branch => branchRows(branch))}
+                </div>
+              )}
+            </div>
+          </div>
+        )
+      })()}
 
       {!tree.projects.length && !tree.loose.length && (
         <div className="tt-tree-empty">{t('tree.empty')}</div>

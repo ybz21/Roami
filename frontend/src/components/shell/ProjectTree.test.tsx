@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { I18nProvider } from '../../i18n'
 import antigravityLogo from '../../assets/agents/antigravity.svg'
+import { setManagedSessionLabels } from '../sessions/session-label'
 import { ProjectTree } from './ProjectTree'
 import type { TreeTask } from './task-tree'
 
@@ -11,7 +12,7 @@ vi.mock('../../agent-registry', () => ({
   useRegisteredAgents: () => [{ kind: 'antigravity', displayName: 'Antigravity CLI', interactive: true }],
 }))
 
-afterEach(cleanup)
+afterEach(() => { setManagedSessionLabels({}); cleanup() })
 const task = (path: string, name: string, sessions: TreeTask['sessions']): TreeTask => ({ key: `wt:${path}`, path, name, branch: 'fix/rsi', ahead: 0, unfinished: false, sessions })
 
 it('handles the first close menu click without opening the session row', async () => {
@@ -131,4 +132,23 @@ it('keeps a child indented when its parent is hidden as a managed swarm session'
   const leader = screen.getByText('仓库代码结构梳理报告').closest('.tt-tree-session-branch')!
   const rev = screen.getByText('review').closest('.tt-tree-session-branch')!
   expect(leader.querySelector('.tt-tree-children')?.contains(rev)).toBe(true)
+})
+
+it('groups managed agent-execution sessions and replaces raw readiness prompts with readable labels', () => {
+  const open = vi.fn()
+  setManagedSessionLabels({ 'exec-main': 'Alpha Team · Main' })
+  const worktree = task('/repo', 'Workspace', [
+    { name: 'user-1', label: 'Interactive work', agent: 'claude' },
+    { name: 'exec-main', label: 'Restore this conversation and confirm readiness with READY. Take no actions.', agent: 'antigravity', createdBy: 'agent-execution' },
+    { name: 'exec-prep', label: 'Prepare this persistent session and confirm readiness with READY.', agent: 'pi', createdBy: 'agent-execution' },
+  ])
+  render(<I18nProvider><ProjectTree tree={{ projects: [{ key: 'p', name: 'Roami', dir: '/repo', needs: 0, tasks: [worktree] }], loose: [] }}
+    activeTask={null} activeSession={null} onProject={vi.fn()} onSession={open} /></I18nProvider>)
+  expect(screen.queryByText(/confirm readiness with READY/i)).toBeNull()
+  const managedGroup = screen.getByRole('group', { name: /受管会话|Managed sessions/ })
+  expect(managedGroup.contains(screen.getByText('Alpha Team · Main'))).toBe(true)
+  expect(managedGroup.contains(screen.getByText(/准备团队会话|Prepare team session/))).toBe(true)
+  expect(managedGroup.contains(screen.getByText('Interactive work'))).toBe(false)
+  fireEvent.click(screen.getByRole('button', { name: 'Alpha Team · Main' }))
+  expect(open).toHaveBeenCalledWith('wt:/repo', 'exec-main')
 })

@@ -18,7 +18,9 @@ from roami_agent.storage.database import row
 pytest_plugins = ["test_swarm_delegations"]
 
 
-@pytest.mark.parametrize("executor", ["claude", "codex", "opencode"])
+@pytest.mark.parametrize(
+    "executor", ["claude", "codex", "antigravity", "pi", "opencode", "custom-cli"]
+)
 async def test_handoff_rejects_inflight_fenced_and_stale_bindings_then_cas(
     delegated_team, monkeypatch, executor
 ):
@@ -46,7 +48,7 @@ async def test_handoff_rejects_inflight_fenced_and_stale_bindings_then_cas(
         return run, original
 
     run, original = await runtime.db.call(fixture, write=True)
-    native = executor != "opencode"
+    native = executor != "custom-cli"
     fresh = prepared("fresh-role", session="new-session")
     fresh.update(completedLaunchKey="fresh-role", executor=executor)
     fresh["sessionBinding"]["providerConversationId"] = "new-provider"

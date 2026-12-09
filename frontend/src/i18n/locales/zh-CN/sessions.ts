@@ -149,6 +149,7 @@ export default {
   'activity.failed': '活动数据加载失败。',
   'activity.unavailable': '暂时无法读取活动数据。',
   'tree.loose': '散会话',
+  'tree.managed': '受管会话',
   'tree.unfinished': '待收尾 ↑{n}',
   'tree.noTasks': '还没有任务，去项目主页开一个',
   'tree.empty': '还没有项目',

@@ -259,7 +259,6 @@ export default {
   'capabilities.agents.openTerminal': "Open terminal",
   'capabilities.agents.loginHint': "Sign in and choose a model in the agent terminal. Each agent uses its own account and configuration.",
   'capabilities.agents.antigravityLoginHint': "Sign in from the Antigravity CLI terminal.",
-  'capabilities.agents.antigravityManagedHint': "Managed tasks require an API key on the Roami node.",
   'capabilities.agents.command': "Launch command",
   'capabilities.agents.commandHint': "Used for new sessions. Include model and launch options here; changes apply to new sessions.",
   'capabilities.tab.plugins': "Plugins",

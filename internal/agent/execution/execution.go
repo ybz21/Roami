@@ -86,7 +86,7 @@ func (s Service) Launch(ctx context.Context, spec Spec) (Status, error) {
 	if !descriptor.Managed {
 		return Status{}, fmt.Errorf("EXECUTOR_AUTH_REQUIRED")
 	}
-	if spec.Persistent && !descriptor.Interactive {
+	if spec.Persistent && (!descriptor.Interactive || !supportsResidentTUI(spec.Executor)) {
 		return Status{}, fmt.Errorf("EXECUTOR_PERSISTENCE_UNSUPPORTED")
 	}
 	invalidTarget := (spec.ProjectID == "" && !filepath.IsAbs(spec.Directory)) ||
@@ -153,11 +153,61 @@ func (s Service) startExecutionSession(ctx context.Context, dir string, spec Spe
 }
 
 func executionTitle(spec Spec) string {
-	title := strings.Join(strings.Fields(spec.Title), " ")
-	if title == "" {
-		title = strings.Join(strings.Fields(spec.Prompt), " ")
+	if title := strings.Join(strings.Fields(spec.Title), " "); title != "" {
+		return execoutput.Truncate(title, 80)
 	}
-	return execoutput.Truncate(title, 80)
+	if spec.ResumeFrom != "" || spec.RestoreBinding || strings.HasPrefix(spec.Key, "native-restore:") {
+		return "swarm.session.restore"
+	}
+	if strings.HasPrefix(spec.Key, "native-rebuild:") {
+		return "swarm.session.rebuild"
+	}
+	return executionPromptTitle(spec.Prompt)
+}
+
+func executionPromptTitle(prompt string) string {
+	trimmed := strings.TrimSpace(prompt)
+	if trimmed == "" {
+		return "execution.session.managed"
+	}
+	flat := strings.Join(strings.Fields(trimmed), " ")
+	lower := strings.ToLower(flat)
+	switch {
+	case strings.Contains(lower, "restore this conversation") && strings.Contains(lower, "readiness"):
+		return "swarm.session.restore"
+	case strings.Contains(lower, "replacement persistent session") && strings.Contains(lower, "readiness"):
+		return "swarm.session.rebuild"
+	case strings.Contains(lower, "confirm readiness with ready"),
+		strings.Contains(lower, "reply with exactly roami_ready"),
+		strings.Contains(lower, "replying with roami_ready"),
+		strings.Contains(lower, "reply with ready"),
+		strings.Contains(lower, "replying with ready"):
+		return "swarm.session.prepare"
+	case strings.HasPrefix(lower, "continue the bound conversation."),
+		strings.HasPrefix(lower, "roami delegated task ["),
+		strings.HasPrefix(trimmed, "{"):
+		return "execution.session.managed"
+	}
+	for _, line := range strings.Split(trimmed, "\n") {
+		candidate := strings.TrimSpace(line)
+		if candidate == "" {
+			continue
+		}
+		lowerLine := strings.ToLower(candidate)
+		if candidate == "# 任务：" || candidate == "# 任务:" || lowerLine == "# task:" {
+			continue
+		}
+		for _, prefix := range []string{"# 任务：", "# 任务:", "# Task:", "# task:"} {
+			if strings.HasPrefix(candidate, prefix) {
+				candidate = strings.TrimSpace(strings.TrimPrefix(candidate, prefix))
+				break
+			}
+		}
+		if candidate != "" {
+			return execoutput.Truncate(strings.Join(strings.Fields(candidate), " "), 80)
+		}
+	}
+	return execoutput.Truncate(flat, 80)
 }
 
 func (s Service) Status(key string) (status Status, err error) {
@@ -341,9 +391,6 @@ func (s Service) Run(ctx context.Context, key string, stdout, stderr io.Writer) 
 		return fmt.Errorf("SESSION_RUNNER_UNSUPPORTED")
 	}
 	if spec.Persistent {
-		if structured.Supports(spec.Executor) && !supportsResidentTUI(spec.Executor) {
-			return s.runStructuredSession(ctx, dir, spec, stdout, stderr)
-		}
 		return s.runPersistent(ctx, dir, spec)
 	}
 	if structured.Supports(spec.Executor) {

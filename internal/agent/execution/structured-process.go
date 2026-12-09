@@ -2,9 +2,7 @@ package agentexecution
 
 import (
 	"context"
-	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 
 	"github.com/ybz21/Roami/internal/agent/execution/journal"
@@ -26,13 +24,4 @@ func (s Service) runStructuredOnce(ctx context.Context, dir string, spec Spec, s
 	defer lease()
 	result, _ := structured.Run(ctx, dir, spec, receipt, "", stdout, stderr)
 	return journal.Write(filepath.Join(dir, "result.json"), result)
-}
-
-func markStructuredStarted(dir string) error {
-	f, err := os.OpenFile(filepath.Join(dir, "started"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if err != nil {
-		return fmt.Errorf("EXECUTION_ALREADY_STARTED: %w", err)
-	}
-	defer f.Close()
-	return f.Sync()
 }

@@ -11,7 +11,7 @@ export function useSessionDirectory() {
   const [cliIds, setSessIds] = useState<{ byId: Record<string, string>; byName: Record<string, string> } | null>(null)
   const native = useNativeSessionList()
   const overview = useSessionOverview()
-  const [cliSessions, setSessList] = useState<{ name: string; label?: string; lastActivity?: number; agent?: AgentKind; parent?: string; projectKey?: string; cwd?: string; state?: string }[]>([])
+  const [cliSessions, setSessList] = useState<{ name: string; label?: string; lastActivity?: number; agent?: AgentKind; parent?: string; createdBy?: string; projectKey?: string; cwd?: string; state?: string }[]>([])
   const [sessListLoaded, setSessListLoaded] = useState(false)
   const sessReload = useRef<(() => void) | null>(null)
   useEffect(() => {
@@ -35,13 +35,14 @@ export function useSessionDirectory() {
           if (s?.name) names.push({
             name: s.name, label: s.label || undefined, lastActivity: Number(s.last_activity) || undefined,
             agent: isAgentKind(s.agent) ? s.agent : undefined, parent: s.parent || undefined,
+            createdBy: typeof s.created_by === 'string' && s.created_by ? s.created_by : undefined,
             projectKey: s.project_id || undefined, cwd: s.dir || undefined, state: s.state || undefined,
           })
         }
         const ids = Object.keys(byId)
         setSessIds(current => current && ids.length === Object.keys(current.byId).length && ids.every(id => current.byId[id] === byId[id]) ? current : { byId, byName })
         setSessListLoaded(true)
-        setSessList((cur) => (cur.length === names.length && cur.every((x, i) => x.name === names[i].name && x.label === names[i].label && x.lastActivity === names[i].lastActivity && x.agent === names[i].agent && x.parent === names[i].parent && x.projectKey === names[i].projectKey && x.cwd === names[i].cwd && x.state === names[i].state) ? cur : names))
+        setSessList((cur) => (cur.length === names.length && cur.every((x, i) => x.name === names[i].name && x.label === names[i].label && x.lastActivity === names[i].lastActivity && x.agent === names[i].agent && x.parent === names[i].parent && x.createdBy === names[i].createdBy && x.projectKey === names[i].projectKey && x.cwd === names[i].cwd && x.state === names[i].state) ? cur : names))
       }).catch(() => { if (!stop) setSessIds((m) => m || { byId: {}, byName: {} }) }) // 拉不到也要放行还原，别把标签卡在空白
         .finally(() => {
           inFlight = null
@@ -75,10 +76,15 @@ export function useSessionDirectory() {
     const pending = overview.value.filter(item => item.lifecycle && !cliSessions.some(session => session.name === item.name)).map(item => ({ ...item, agent: item.agent || undefined }))
     return [...pending, ...cliSessions.filter(session => !overview.closingNames?.has(session.name)).map(session => {
       const location = locations.get(session.name)
-      return { ...session, parent: session.parent || location?.parent, projectKey: location?.projectKey || session.projectKey, cwd: location?.cwd || session.cwd, worktree: location?.worktree, branch: location?.branch, review: location?.review, lifecycle: location?.lifecycle }
+      return { ...session, parent: session.parent || location?.parent, createdBy: session.createdBy || location?.createdBy, projectKey: location?.projectKey || session.projectKey, cwd: location?.cwd || session.cwd, worktree: location?.worktree, branch: location?.branch, review: location?.review, lifecycle: location?.lifecycle }
     }), ...native.value.map(nativeSessionRecord)]
   }, [cliSessions, native.value, overview.value, overview.closingNames])
-  useEffect(() => { setSessionLabels(Object.fromEntries(sessList.map(session => [session.name, session.label || session.name]))) }, [sessList])
+  useEffect(() => {
+    setSessionLabels(
+      Object.fromEntries(sessList.map(session => [session.name, session.label || session.name])),
+      Object.fromEntries(sessList.map(session => [session.name, { name: session.name, createdBy: 'createdBy' in session ? session.createdBy : undefined, agent: session.agent }])),
+    )
+  }, [sessList])
   const rename = (oldName: string, newName: string) => setSessIds((m) => {
     const id = m?.byName[oldName]
     if (!m || !id) return m

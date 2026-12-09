@@ -260,7 +260,7 @@ async def test_running_or_unsupported_executions_do_not_get_extra_checks(monitor
     if state == "unknown":
         await runtime.db.call(
             lambda db: db.execute(
-                "UPDATE tasks SET intent_json=json_set(intent_json,'$.executor','opencode') WHERE id=?",
+                "UPDATE tasks SET intent_json=json_set(intent_json,'$.executor','native') WHERE id=?",
                 (task["id"],),
             ),
             write=True,

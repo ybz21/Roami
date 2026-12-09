@@ -409,6 +409,10 @@ class PreflightGate:
             if not bindings or bindings[0].get("member_id"):
                 routes.append(configured_route(self.settings, "main"))
             for binding, observation in zip(bindings, observations, strict=True):
+                if not binding["model"]:
+                    raise DomainError("MODEL_NOT_CONFIGURED", 409)
+                if observation.get("gatewayRouted") is False:
+                    continue
                 for model in (binding["model"], observation.get("classifierModel")):
                     if model:
                         route = {
@@ -420,8 +424,6 @@ class PreflightGate:
                         }
                         if route not in routes:
                             routes.append(route)
-                if not binding["model"]:
-                    raise DomainError("MODEL_NOT_CONFIGURED", 409)
             for route in routes:
                 evidence = await self.route_check(route)
                 for receipt in evidence:

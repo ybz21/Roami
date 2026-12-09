@@ -485,4 +485,7 @@ export default {
   'swarm.settings.migrateFailed': 'Model not saved: {reason}',
   'swarm.session.restore': 'Restore team session',
   'swarm.session.rebuild': 'Rebuild team session',
+  'swarm.session.prepare': 'Prepare team session',
+  'execution.session.managed': 'Managed execution session',
+  'execution.session.managedBy': '{name} managed session',
 }

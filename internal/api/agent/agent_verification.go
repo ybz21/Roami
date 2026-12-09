@@ -76,7 +76,14 @@ func (a *Handler) verificationSignature(ctx context.Context, row agentinventory.
 	case "opencode":
 		paths = []string{filepath.Join(configRoot("XDG_DATA_HOME", filepath.Join(home, ".local", "share")), "opencode", "auth.json")}
 	case "antigravity":
-		paths = []string{filepath.Join(home, ".gemini", "antigravity-cli", "settings.json")}
+		agyHome := agent.AntigravityHomeDir()
+		if agyHome == "" {
+			agyHome = filepath.Join(home, ".gemini", "antigravity-cli")
+		}
+		paths = []string{
+			filepath.Join(agyHome, "settings.json"),
+			filepath.Join(agyHome, "antigravity-oauth-token"),
+		}
 	}
 	material := fmt.Sprintf("%s:%s:%d:%d:%s", row.Kind, row.Binary, info.Size(), info.ModTime().UnixNano(), revision)
 	if row.Kind == "antigravity" {
@@ -170,7 +177,7 @@ func (a *Handler) VerifyProfessionalAgent(c *gin.Context) {
 	defer cancel()
 	prompt := "Reply with exactly ROAMI_READY. Do not call tools, read files, or modify anything."
 	args := runner.OneShotArgs(agent.StartOpts{MaxTurns: "1"})
-	if kind == "antigravity" {
+	if kind == "antigravity" && agent.AntigravityUseAPIKey() {
 		args = append([]string{"--settings", agent.AntigravityAPIKeySettings}, args...)
 	}
 	if positional, ok := runner.(interface{ OneShotPromptArg() bool }); ok && positional.OneShotPromptArg() {

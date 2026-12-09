@@ -86,6 +86,7 @@ type SessionBinding struct {
 }
 
 type Lifecycle struct {
+	// Legacy read-only field for decoding historical structured lifecycle records.
 	Structured       bool                  `json:"structured,omitempty"`
 	Model            string                `json:"model,omitempty"`
 	ClassifierModel  string                `json:"classifierModel,omitempty"`

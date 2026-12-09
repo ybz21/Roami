@@ -485,4 +485,7 @@ export default {
   'swarm.settings.migrateFailed': '模型未保存：{reason}',
   'swarm.session.restore': '恢复团队会话',
   'swarm.session.rebuild': '重建团队会话',
+  'swarm.session.prepare': '准备团队会话',
+  'execution.session.managed': '受管执行会话',
+  'execution.session.managedBy': '{name} 受管会话',
 }

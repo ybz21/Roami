@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { App, Button, Spin } from 'antd'
 import { api } from '../../../api'
+import { isAgentKind, type AgentKind } from '../../../agent-kind'
 import { useI18n } from '../../../i18n'
 import { useLayout } from '../../../layout'
 import { CloseIcon } from '../../../icons'
@@ -29,7 +30,7 @@ export default function OkrMainChat(props: Props) {
 function OkrMainInstance({ embedded = false, expectedConversationId, reference: sourceReference, onClearReference, projectId, draft, workspace, onClose, onUpdated, onSession, actionsContainer, workPaused }: Props) {
   const { t } = useI18n()
   const { message } = App.useApp()
-  const [execution, setExecution] = useState<{ executor: 'claude' | 'codex'; model: string; sessionId: string; generation: number } | null>()
+  const [execution, setExecution] = useState<{ executor: AgentKind; model: string; sessionId: string; generation: number } | null>()
   const sessions = useSessionOverview(!!execution)
   const nativePending = useRef<Record<string, NativeMainRequest>>({})
   const { phone, size } = useLayout()
@@ -93,7 +94,7 @@ function OkrMainInstance({ embedded = false, expectedConversationId, reference: 
         const value = response.data
         if (value.executor === 'roami') setExecution(null)
         else {
-          if (!['claude', 'codex'].includes(value.executor) || value.projectId !== projectId || typeof value.sessionId !== 'string' || !value.sessionId || typeof value.model !== 'string' || !value.model || !Number.isInteger(value.generation) || value.generation < 1) throw new Error('Project Main unavailable')
+          if (!isAgentKind(value.executor) || value.projectId !== projectId || typeof value.sessionId !== 'string' || !value.sessionId || typeof value.model !== 'string' || !value.model || !Number.isInteger(value.generation) || value.generation < 1) throw new Error('Project Main unavailable')
           transferMainDraft(draftKey, value.sessionId)
           setExecution(value)
         }

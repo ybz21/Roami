@@ -79,6 +79,7 @@ type overviewItem struct {
 	Name         string                `json:"name"`
 	Label        string                `json:"label"`
 	Parent       string                `json:"parent,omitempty"`
+	CreatedBy    string                `json:"createdBy,omitempty"`
 	Cwd          string                `json:"cwd,omitempty"`
 	LastActivity int64                 `json:"lastActivity"`
 	Dormant      bool                  `json:"dormant"`
@@ -139,7 +140,7 @@ func (a *Handler) SessionsOverview(c *gin.Context) {
 		if strings.HasPrefix(s.Name, "_ttmux-") {
 			continue
 		}
-		it := overviewItem{Name: s.Name, Label: s.Label, Parent: s.Parent, Cwd: s.Dir, LastActivity: a.Live.SessionActivity(s), Dormant: s.State == "dormant"}
+		it := overviewItem{Name: s.Name, Label: s.Label, Parent: s.Parent, CreatedBy: s.CreatedBy, Cwd: s.Dir, LastActivity: a.Live.SessionActivity(s), Dormant: s.State == "dormant"}
 		it.Identity = s.identity()
 		if nid, ok := nativeByID[s.Name]; ok {
 			it.Identity = nid

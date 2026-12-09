@@ -19,6 +19,7 @@ import { nativeSessionRecord } from '../sessions/session-record'
 import { useSessionOverview } from '../../session-overview'
 import { pollWhileVisible } from '../../visible-poll'
 import SessionHierarchy from '../sessions/SessionHierarchy'
+import { formatSessionLabel } from '../sessions/session-label'
 import SessionLocation from '../sessions/SessionLocation'
 import { absTime, relTime } from '../../time-format'
 import { canCleanupMergedWorktree, MergedWorktreeCleanupButton, useMergedWorktreeCleanup } from '../projects/merged-worktree-cleanup'
@@ -155,7 +156,7 @@ export default function MobileProjectDetail({ projectId, dir, swarm, managedSwar
             return (
               <button key={s.session} type="button" className={`tt-msess-row sub${o?.waiting ? ' wait' : ''}${s.dormant || o?.dormant ? ' dormant' : ''}`} onClick={() => onOpenSession(s.session)}>
                 <span className="ic">{o?.agent ? <AgentLogo kind={o.agent} size={16} /> : <TerminalIcon size={16} />}</span>
-                <span className="t"><b>{o?.label || s.session}</b><span className="st"><i>{status(o, s.dormant)}</i>{o && (o.waiting || o.running) && o.tail ? <span className="tail"> · {o.tail}</span> : null}</span></span>
+                <span className="t"><b>{formatSessionLabel(o?.label || s.session, { name: s.session, agent: o?.agent, createdBy: o?.createdBy })}</b><span className="st"><i>{status(o, s.dormant)}</i>{o && (o.waiting || o.running) && o.tail ? <span className="tail"> · {o.tail}</span> : null}</span></span>
                 <em title={absTime(o?.lastActivity)}>{relTime(o?.lastActivity, t)}</em><ChevronRight size={14} />
               </button>
             )

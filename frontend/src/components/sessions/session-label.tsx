@@ -7,38 +7,124 @@
 // 用一张模块级小表 + useSyncExternalStore 而不是层层传 props：终端标签、页头、
 // 文件区、对话页都要显示名字，它们分散在各处，但数据源只有会话列表那一份轮询。
 import { useSyncExternalStore } from 'react'
+import { agentName } from '../../agent-kind'
 import { subscribeLocale, translate } from '../../i18n/locale-store'
 import { useSessionProject } from './session-project'
 
-const SYSTEM_SESSION_TITLES = new Set(['swarm.session.restore', 'swarm.session.rebuild'])
+const SYSTEM_SESSION_TITLES = new Set([
+  'swarm.session.restore',
+  'swarm.session.rebuild',
+  'swarm.session.prepare',
+  'execution.session.managed',
+])
+
+const RESTORE_PROMPT_RE = /restore this conversation.*readiness/i
+const REBUILD_PROMPT_RE = /replacement persistent session.*readiness/i
+const PREPARE_PROMPT_RE = /confirm readiness with ready|reply(?:ing)? with(?: exactly)? (?:roami_)?ready|prepare this persistent session/i
+const SYSTEM_PROMPT_RE = /^(?:continue the bound conversation\.|roami delegated task \[|\{)/i
+const TASK_HEADING_RE = /^#\s*(?:任务|task)\s*[:：]\s*(.*)$/i
+
+export type SessionLabelMeta = {
+  createdBy?: string
+  agent?: string
+  name?: string
+}
 
 let labels: Record<string, string> = {}
+let metaByName: Record<string, SessionLabelMeta> = {}
+let managedLabels: Record<string, string> = {}
 const listeners = new Set<() => void>()
 
-export function formatSessionLabel(raw?: string | null): string {
-  if (!raw) return ''
-  return SYSTEM_SESSION_TITLES.has(raw) ? translate(raw) : raw
+function emit() {
+  listeners.forEach((fn) => fn())
+}
+
+function isSyntheticLabel(raw?: string | null, name?: string): boolean {
+  if (!raw) return true
+  const trimmed = raw.trim()
+  if (!trimmed || (name && trimmed === name)) return true
+  return (
+    SYSTEM_SESSION_TITLES.has(trimmed) ||
+    RESTORE_PROMPT_RE.test(trimmed) ||
+    REBUILD_PROMPT_RE.test(trimmed) ||
+    PREPARE_PROMPT_RE.test(trimmed) ||
+    SYSTEM_PROMPT_RE.test(trimmed) ||
+    TASK_HEADING_RE.test(trimmed)
+  )
+}
+
+export function formatSessionLabel(raw?: string | null, meta?: SessionLabelMeta): string {
+  const name = meta?.name
+  const semantic = name ? managedLabels[name] : undefined
+  if (semantic && isSyntheticLabel(raw, name)) return semantic
+  const trimmed = (raw || '').trim()
+  if (!trimmed) {
+    if (meta?.createdBy === 'agent-execution') {
+      return meta.agent
+        ? translate('execution.session.managedBy', { name: agentName(meta.agent) })
+        : translate('execution.session.managed')
+    }
+    return ''
+  }
+  if (SYSTEM_SESSION_TITLES.has(trimmed)) return translate(trimmed)
+  if (RESTORE_PROMPT_RE.test(trimmed)) return translate('swarm.session.restore')
+  if (REBUILD_PROMPT_RE.test(trimmed)) return translate('swarm.session.rebuild')
+  if (PREPARE_PROMPT_RE.test(trimmed)) return translate('swarm.session.prepare')
+  if (SYSTEM_PROMPT_RE.test(trimmed)) {
+    return meta?.agent
+      ? translate('execution.session.managedBy', { name: agentName(meta.agent) })
+      : translate('execution.session.managed')
+  }
+  const heading = trimmed.match(TASK_HEADING_RE)
+  if (heading) {
+    const rest = heading[1].split('\n')[0].trim()
+    if (rest) return rest
+  }
+  if (name && trimmed === name && meta?.createdBy === 'agent-execution') {
+    return meta.agent
+      ? translate('execution.session.managedBy', { name: agentName(meta.agent) })
+      : translate('execution.session.managed')
+  }
+  return trimmed
 }
 
 /** 用最新的会话列表刷新展示名表（{会话名: 展示名}）。内容没变就不触发重渲染。 */
-export function setSessionLabels(next: Record<string, string>) {
+export function setSessionLabels(next: Record<string, string>, nextMeta?: Record<string, SessionLabelMeta>) {
   const keys = Object.keys(next)
-  if (keys.length === Object.keys(labels).length && keys.every((k) => labels[k] === next[k])) return
+  const labelsSame = keys.length === Object.keys(labels).length && keys.every((k) => labels[k] === next[k])
+  const metaKeys = nextMeta ? Object.keys(nextMeta) : []
+  const metaSame = !nextMeta
+    ? Object.keys(metaByName).length === 0
+    : metaKeys.length === Object.keys(metaByName).length && metaKeys.every((k) => {
+      const a = metaByName[k], b = nextMeta[k]
+      return a?.createdBy === b?.createdBy && a?.agent === b?.agent && a?.name === b?.name
+    })
+  if (labelsSame && metaSame) return
   labels = next
-  listeners.forEach((fn) => fn())
+  metaByName = nextMeta || {}
+  emit()
+}
+
+/** 用团队目录补充受管会话（Main / 成员）的语义角色名。 */
+export function setManagedSessionLabels(next: Record<string, string>) {
+  const keys = Object.keys(next)
+  if (keys.length === Object.keys(managedLabels).length && keys.every((k) => managedLabels[k] === next[k])) return
+  managedLabels = next
+  emit()
 }
 
 /** 就地改一个会话的展示名（改名后立刻生效，不等下一轮列表轮询）。 */
 export function updateSessionLabel(name: string, label: string) {
   if (!name || labels[name] === label) return
   labels = { ...labels, [name]: label }
-  listeners.forEach((fn) => fn())
+  emit()
 }
 
 /** 会话的展示名；没登记过（列表还没回来/裸 tmux 建的）就退回会话名本身。 */
 export function sessionLabel(name?: string | null): string {
   if (!name) return ''
-  return formatSessionLabel(labels[name]) || name
+  const meta = metaByName[name] ? { ...metaByName[name], name } : { name }
+  return formatSessionLabel(labels[name], meta) || name
 }
 
 /** 展示口径「名字（id）」的纯文本形式（document.title、tooltip、确认框文案用）。 */

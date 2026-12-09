@@ -2,7 +2,8 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'rea
 import { App, Button, Checkbox, Input, Select } from 'antd'
 import { api } from '../../api'
 import { AgentLogo } from '../../icons'
-import { isAgentKind } from '../../agent-kind'
+import { agentName, isAgentKind } from '../../agent-kind'
+import { useRegisteredAgents } from '../../agent-registry'
 import { useViewState, useWorkspaceStateStore } from '../../view-state'
 import type { ViewStateScope } from '../../workspace-state'
 import { useI18n } from '../../i18n'
@@ -186,11 +187,26 @@ export default function SwarmTeamSettings({ data, members, refresh, section = 'a
   </div>
 }
 
+const FALLBACK_CLI_EXECUTORS = ['claude', 'codex', 'antigravity', 'pi', 'opencode'] as const
+
 export function SwarmAddMember({ data, refresh, scope, onAdded }: {
   data: SwarmSnapshot; refresh: () => Promise<void>; scope?: ViewStateScope; onAdded?: (id: string) => void
 }) {
   const { t } = useI18n()
   const node = useCurrentNodeId()
+  const registeredAgents = useRegisteredAgents()
+  const executorOptions = useMemo(() => {
+    const cli = registeredAgents.length
+      ? registeredAgents.filter(agent => agent.managed !== false).map(agent => ({
+        value: agent.kind,
+        label: agent.displayName || (agent.kind === 'claude' ? 'Claude Code' : agentName(agent.kind)),
+      }))
+      : FALLBACK_CLI_EXECUTORS.map(kind => ({
+        value: kind,
+        label: kind === 'claude' ? 'Claude Code' : agentName(kind),
+      }))
+    return [...cli, { value: 'native', label: agentName('native') }]
+  }, [registeredAgents])
   const [draft, setDraft] = useViewState('swarm.add:' + data.id, { name: '', duty: '', executor: 'claude' }, {
     scope, policy: value => value.name || value.duty ? 'draft' : 'view',
   })
@@ -227,7 +243,7 @@ export function SwarmAddMember({ data, refresh, scope, onAdded }: {
     <form className="swarm-settings-member-form" onSubmit={event => { event.preventDefault(); void add() }}>
       <Input value={draft.name} aria-label={t('swarm.settings.memberName')} placeholder={t('swarm.settings.memberName')} maxLength={80} disabled={disabled} onChange={event => { const name = event.target.value; setDraft(value => ({ ...value, name })) }} />
       <Input value={draft.duty} aria-label={t('swarm.settings.memberDuty')} placeholder={t('swarm.settings.memberDuty')} maxLength={200} disabled={disabled} onChange={event => { const duty = event.target.value; setDraft(value => ({ ...value, duty })) }} />
-      <Select aria-label={t('swarm.settings.executor')} value={draft.executor} disabled={disabled} onChange={executor => setDraft(value => ({ ...value, executor }))} options={['claude', 'codex', 'native'].map(value => ({ value, label: value }))} />
+      <Select aria-label={t('swarm.settings.executor')} value={draft.executor} disabled={disabled} onChange={executor => setDraft(value => ({ ...value, executor }))} options={executorOptions} />
       <Button htmlType="submit" loading={adding} disabled={disabled || !valid}>{t('swarm.settings.addMember')}</Button>
     </form>
     {error && <p className="swarm-note" role="alert">{t('swarm.settings.addMemberFailedReason', { reason: error })}</p>}

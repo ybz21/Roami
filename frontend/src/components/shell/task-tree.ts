@@ -22,6 +22,8 @@ export type TreeSession = {
   waiting?: boolean
   /** 记录的父会话；工作区归属独立于派生关系。 */
   parent?: string
+  /** 创建来源（如 agent-execution 表示受管执行创建的常驻会话）。 */
+  createdBy?: string
   cwd?: string
   worktree?: string
   branch?: string
@@ -60,7 +62,7 @@ type ProjIn = {
   needs?: { name: string; label?: string; running?: boolean; waiting?: boolean; agent?: AgentKind; state?: string }[] | null
 }
 type WtIn = { path: string; branch: string; isMain: boolean; committedAhead?: number; dirty?: number; untracked?: number; behind?: number; mergedInto?: string; pushed?: boolean; sessions?: { session: string; dormant?: boolean }[] | null }
-type SessIn = { name: string; label?: string; lastActivity?: number; agent?: AgentKind; parent?: string; projectKey?: string; cwd?: string; worktree?: string; branch?: string; review?: SessionReview }
+type SessIn = { name: string; label?: string; lastActivity?: number; agent?: AgentKind; parent?: string; createdBy?: string; projectKey?: string; cwd?: string; worktree?: string; branch?: string; review?: SessionReview }
 
 export function buildTaskTree(o: {
   projects: ProjIn[]
@@ -89,6 +91,7 @@ export function buildTaskTree(o: {
       label: s.label || cur.label,
       at: s.lastActivity || cur.at,
       parent: s.parent ?? cur.parent,
+      createdBy: s.createdBy ?? cur.createdBy,
       review: s.review ?? cur.review,
       cwd: s.cwd ?? cur.cwd,
       worktree: s.worktree ?? cur.worktree,

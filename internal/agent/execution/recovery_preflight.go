@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 
+	"github.com/ybz21/Roami/internal/agent"
 	"github.com/ybz21/Roami/internal/agent/execution/journal"
 )
 
@@ -17,6 +18,7 @@ type RecoveryObservation struct {
 	ConfiguredModel string `json:"configuredModel"`
 	ClassifierModel string `json:"classifierModel,omitempty"`
 	AllowMetered    bool   `json:"allowMetered"`
+	GatewayRouted   *bool  `json:"gatewayRouted,omitempty"`
 }
 
 func (s Service) ObserveRecovery(ctx context.Context, key string) (RecoveryObservation, error) {
@@ -34,6 +36,10 @@ func (s Service) ObserveRecovery(ctx context.Context, key string) (RecoveryObser
 	out := RecoveryObservation{
 		SessionID: binding.ID, ProviderID: binding.ProviderID, Executor: source.Spec.Executor,
 		AllowMetered: source.Spec.AllowMetered,
+	}
+	if runner := agent.Get(out.Executor); runner != nil {
+		routed := agent.Describe(runner).Models
+		out.GatewayRouted = &routed
 	}
 	switch err := s.resolveExecutionSession(binding.ID); {
 	case err == nil:

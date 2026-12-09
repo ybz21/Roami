@@ -33,7 +33,7 @@ func Describe(a Agent) Descriptor {
 	}
 	_, npm := InstallPackage(a.Kind())
 	d.CanInstall = d.CanInstall || npm
-	d.Managed = a.Kind() != "antigravity" || AntigravityManagedConfigured()
+	d.Managed = true
 	return d
 }
 

@@ -79,12 +79,15 @@ func (h *Handler) checkRoute(ctx context.Context, input preflightRequest) []pref
 				return errors.New("MODEL_GATEWAY_ROUTE_CHANGED")
 			}
 			direct = h.Catalog == nil || route.Endpoint != h.Catalog.baseURL+"/v1"
-		case "claude", "codex":
+		case "claude", "codex", "pi", "opencode":
 			kind = input.Executor
-			if kind == "claude" {
+			switch kind {
+			case "claude":
 				wire, path = "anthropic-messages", "/v1/messages"
-			} else {
+			case "codex":
 				wire, path = "openai-responses", "/v1/responses"
+			default:
+				wire, path = "openai-completions", "/v1/chat/completions"
 			}
 		default:
 			return errors.New("INVALID_MODEL_CONFIG")

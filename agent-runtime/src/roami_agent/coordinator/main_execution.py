@@ -26,6 +26,7 @@ from roami_agent.dispatch.swarm_provider_generations import (
 )
 from roami_agent.executors.targets import TargetDirectory
 from roami_agent.protocol.errors import DomainError
+from roami_agent.protocol.executor_kind import is_cli_executor
 from roami_agent.protocol.identity import now_ms
 from roami_agent.protocol.serialization import encoded
 from roami_agent.providers.native_revival import (
@@ -198,6 +199,8 @@ class MainExecutions:
         self.scope_provider = scope_provider
 
     async def configure(self, owner, cid, spec):
+        if not is_cli_executor(spec.get("executor")):
+            raise DomainError("INVALID_EXECUTOR")
         project = spec.get("projectId")
         provider_source = spec.get("recoverProviderFromLaunchKey")
         replace_source = spec.get("replaceStoppedLaunchKey")
@@ -439,8 +442,8 @@ class MainExecutions:
         if (
             not original
             or original["generation"] != spec["expectedGeneration"]
-            or original["executor"] != "claude"
-            or spec["executor"] != "claude"
+            or not is_cli_executor(original["executor"])
+            or original["executor"] != spec["executor"]
             or proof.get("recoveredFrom") != source_key
             or proof["sessionId"] == original["session_id"]
         ):
