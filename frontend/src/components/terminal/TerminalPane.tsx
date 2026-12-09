@@ -22,13 +22,13 @@ import AgentViewToggle from './AgentViewToggle'
 import FileBrowser from '../files/FileBrowser'
 import { FileView } from '../files/fileview'
 import { FileTypeIcon } from '../files/file-icons'
-import { ChangesView, FilePathBar, type FileTabMode } from '../files/FilePathBar'
+import { ChangesView, FileModeButtons, FilePathBar, type FileTabMode } from '../files/FilePathBar'
 import type { FileTab } from './term-tabs-store'
 import GitPanel from '../git/GitPanel'
 import MobileSubPage from '../MobileSubPage'
 import { PaneCloseConfirm, type PaneCloseTarget } from './PaneCloseConfirm'
 import { TabContextMenu } from './TabContextMenu'
-import SessionResourceMenu from './SessionResourceMenu'
+import SessionContentTabs from './SessionContentTabs'
 import { taskKeyOf } from '../sessions/task-key'
 import Term, { type TermHandle, type TermStatus } from './Terminal'
 import NativeSplitWorkspace, { type NativeSplitWorkspaceHandle } from './NativeSplitWorkspace'
@@ -115,7 +115,7 @@ export default function TerminalPane(props: {
   onOpenFile?: (path: string, line?: number) => void
   /** 对话里点「Git」→ 右栏切到 Git 面板 */
   onOpenGit?: () => void
-  /** 全局文件标签；关联会话的文件通过资源菜单访问。 */
+  /** 全局文件标签，按任务显示在对应会话中。 */
   fileTabs?: FileTab[]
   /** 当前标签是哪个文件；空 = 当前标签是会话 */
   activeFile?: string
@@ -140,10 +140,13 @@ export default function TerminalPane(props: {
   const islandDetail = opaqueLabel ? activeLabel.match(/\d{4}(?:-[a-z0-9]+)?$/i)?.[0] : activeProject?.name
   const tabs = terms
   const curFile = activeFile || ''
-  const sessionButtons = useRef<Record<string, HTMLButtonElement | null>>({})
   const taskOf = (name: string) => sessionTask?.(name) || taskKeyOf(name, sessionProject(name)?.worktree)
-  const resourcesOf = (name: string) => (fileTabs || []).filter(file => file.task === taskOf(name))
-  const ungroupedFiles = (fileTabs || []).filter(file => !terms.some(name => file.task === taskOf(name)))
+  const sessionTasks = new Set(terms.map(taskOf))
+  const currentFile = fileTabs?.find(file => file.path === curFile)
+  const contentSession = active && terms.includes(active) && (!currentFile || currentFile.task === taskOf(active))
+    ? active : currentFile && terms.find(name => currentFile.task === taskOf(name))
+  const contentFiles = contentSession ? (fileTabs || []).filter(file => file.task === taskOf(contentSession)) : []
+  const ungroupedFiles = (fileTabs || []).filter(file => !sessionTasks.has(file.task))
   // 文件标签的脏标记：FileView 报上来，关标签前问一句（FileWorkspace 同款）
   const [dirtyFiles, setDirtyFiles] = useState<Set<string>>(() => new Set())
   const setFileDirty = (p: string, dirty: boolean) => setDirtyFiles((prev) => {
@@ -171,12 +174,13 @@ export default function TerminalPane(props: {
   useEffect(() => {
     try { localStorage.setItem('roam.workspace.pinnedTabs', JSON.stringify([...pinnedTabIds])) } catch { /* 当前页仍可固定 */ }
   }, [pinnedTabIds])
-  const allTabIds = [
+  const orderedTabIds = (ids: string[]) => [...ids.filter(id => pinnedTabIds.has(id)), ...ids.filter(id => !pinnedTabIds.has(id))]
+  const topTabIds = orderedTabIds([
     ...(pageTabs || []).map((p) => `page:${p.key}`),
     ...terms.map((n) => `term:${n}`),
-    ...(fileTabs || []).map((f) => `file:${f.path}`),
-  ]
-  const visualTabIds = [...allTabIds.filter((id) => pinnedTabIds.has(id)), ...allTabIds.filter((id) => !pinnedTabIds.has(id))]
+    ...ungroupedFiles.map((f) => `file:${f.path}`),
+  ])
+  const contentFileIds = orderedTabIds(contentFiles.map(file => `file:${file.path}`))
   const togglePin = (id: string) => setPinnedTabIds((current) => {
     const next = new Set(current)
     if (next.has(id)) next.delete(id); else next.add(id)
@@ -189,8 +193,8 @@ export default function TerminalPane(props: {
     ids.filter((id) => id.startsWith('term:')).forEach((id) => closeTerm(id.slice(5)))
     ids.filter((id) => id.startsWith('file:')).forEach((id) => closeFile(id.slice(5)))
   }
-  const tabMenu = (id: string, closeOne: () => void) => {
-    const targets = (scope: TabCloseScope) => tabCloseTargets(visualTabIds, pinnedTabIds, id, scope)
+  const tabMenu = (id: string, closeOne: () => void, ids = topTabIds) => {
+    const targets = (scope: TabCloseScope) => tabCloseTargets(ids, pinnedTabIds, id, scope)
     return { onClick: ({ domEvent }: { domEvent: { stopPropagation: () => void } }) => domEvent.stopPropagation(), items: [
       { key: 'pin', label: t(pinnedTabIds.has(id) ? 'tabs.unpin' : 'tabs.pin'), onClick: () => togglePin(id) },
       { type: 'divider' as const },
@@ -832,11 +836,46 @@ export default function TerminalPane(props: {
     const kind = nativeSessionId(name) ? 'native' : agentKinds[name] || (claudeMap[name]?.running ? 'claude' : codexMap[name]?.running ? 'codex' : undefined)
     return kind ? <span title={agentName(kind)} style={{ display: 'inline-flex' }}><AgentLogo kind={kind} /></span> : <TerminalIcon size={13} />
   }
-  const resourceMenu = (name: string, selected: boolean) => <SessionResourceMenu session={name} label={sessionLabel(name) || name}
-    sessionViewLabel={t(nativeSessionId(name) || agentKinds[name] || claudeMap[name]?.running || codexMap[name]?.running || openCodeMap[name]?.running ? 'tabs.conversation' : 'common.terminal')}
-    icon={agentMarks(name)} files={resourcesOf(name)} active={selected} activeFile={curFile} dirtyFiles={dirtyFiles}
-    sessionButton={{ get current() { return sessionButtons.current[name] || null } }}
-    onSession={() => setActive(name)} onFile={path => onFileTab?.(path, name)} onCloseFile={closeFile} />
+  const fileName = (path: string) => path.split('/').pop() || path
+  const renderFileTab = (file: FileTab, selected: boolean, owner?: string) => {
+    const id = `file:${file.path}`
+    const name = fileName(file.path)
+    const siblings = owner ? contentFiles : ungroupedFiles
+    const duplicateName = siblings.some(other => other.path !== file.path && fileName(other.path) === name)
+    const pinned = pinnedTabIds.has(id)
+    const dirty = dirtyFiles.has(file.path)
+    return <TabContextMenu key={id} menu={tabMenu(id, () => closeFile(file.path), owner ? contentFileIds : topTabIds)}>
+      <span ref={!owner && selected ? activeTabRef : undefined}
+        style={{ order: pinned ? 0 : 1 }}
+        className={`tt-tab tt-tab-file tt-tab-page${selected ? ' on' : ''}${pinned ? ' pinned' : ''}${file.preview ? ' prev' : ''}`}>
+        <button type="button" className="tt-tab-page-open" aria-current={selected ? 'page' : undefined}
+          aria-label={duplicateName ? file.path : name} title={file.path}
+          onClick={() => onFileTab?.(file.path, owner)} onDoubleClick={() => onPinFile?.(file.path)}>
+          <span className="tt-tab-fi"><FileTypeIcon name={name} /></span>
+          <span className="tt-tab-nm">{name}{duplicateName && <span className="tt-file-tab-directory"> {file.path.slice(0, -(name.length + 1))}</span>}</span>
+        </button>
+        <button type="button" className="tt-x" aria-label={t('tabs.closeFile', { name: duplicateName ? file.path : name })}
+          title={dirty ? t('file.unsaved') : t('tabs.closeFile', { name })} onClick={() => closeFile(file.path)}>
+          {dirty ? <span className="tt-tab-dirty" role="img" aria-label={t('file.unsaved')} /> : TI.close}
+        </button>
+      </span>
+    </TabContextMenu>
+  }
+  const changeFileMode = (mode: FileTabMode) => onFileMode?.(curFile, mode)
+  const contentTabs = contentSession && contentFiles.length > 0 && (
+    <SessionContentTabs name={sessionLabel(contentSession) || contentSession} selected={curFile}
+      actions={currentFile && <FileModeButtons path={curFile} mode={currentFile.mode} onMode={changeFileMode} />}>
+      <span className={`tt-tab tt-tab-page tt-content-session${curFile ? '' : ' on'}`}>
+        <button type="button" className="tt-tab-page-open" aria-current={curFile ? undefined : 'page'}
+          onClick={() => setActive(contentSession)}>
+          {agentMarks(contentSession)}
+          {t(nativeSessionId(contentSession) || agentKinds[contentSession] || claudeMap[contentSession]?.running || codexMap[contentSession]?.running || openCodeMap[contentSession]?.running
+            ? 'tabs.conversation' : 'common.terminal')}
+        </button>
+      </span>
+      {contentFiles.map(file => renderFileTab(file, file.path === curFile, contentSession))}
+    </SessionContentTabs>
+  )
   // 标签条：左侧「收起」固定不滚，标签区独立横滚（14 §7.1）。
   // 收起按钮原来跟着标签一起滚，会话一多它就滑出视口——那是常驻动作，不该跟着内容跑。
   const tabStrip = (
@@ -875,7 +914,7 @@ export default function TerminalPane(props: {
           </span></TabContextMenu>
         ))}
         {tabs.map((termName, i) => {
-          const on = !activePage && termName === active && (!curFile || resourcesOf(termName).some(file => file.path === curFile))
+          const on = !activePage && (curFile ? termName === contentSession : termName === active)
           const waiting = activityMap?.[termName]?.waiting
           const proj = sessionProject(termName)
           // 分支进 Tooltip，不占标签宽度（14 §6.3.2）
@@ -929,14 +968,13 @@ export default function TerminalPane(props: {
                 setDragTab(null); setDropAt(null)
               }}
               onDragEnd={() => { setDragTab(null); setDropAt(null); setDropPeer('') }}>
-              <button type="button" className="tt-tab-session-open" ref={element => { sessionButtons.current[termName] = element }}
+              <button type="button" className="tt-tab-session-open"
                 aria-label={t('tabs.openSession', { name: sessionLabel(termName) || termName })}
-                aria-current={on && !curFile ? 'page' : undefined} onClick={() => setActive(termName)}>
+                aria-current={on ? 'page' : undefined} onClick={() => setActive(termName)}>
                 {statusDot(dotOf(termName))}
                 {waiting && <span className="tt-wait" title={t('prompt.confirmRequired')}>{t('session.waiting')}</span>}
                 {agentMarks(termName)}<TabName name={termName} />
               </button>
-              {resourceMenu(termName, on)}
               <button type="button" className="tt-x" aria-label={t('common.close')} title={t('common.close')}
                 onClick={(e) => { e.stopPropagation(); closeTerm(termName) }}>{TI.close}</button>
             </span>
@@ -954,25 +992,7 @@ export default function TerminalPane(props: {
           )
         })}
         {/* 没有可见会话的文件保留独立入口，避免收起最后一个会话后文件失联。 */}
-        {ungroupedFiles.map((f) => {
-          const on = !activePage && curFile === f.path
-          const name = f.path.split('/').pop() || f.path
-          const dirty = dirtyFiles.has(f.path)
-          return (
-            <TabContextMenu key={'file:' + f.path}
-              menu={tabMenu(`file:${f.path}`, () => closeFile(f.path))}>
-            <span ref={on ? activeTabRef : undefined}
-              style={{ order: pinnedTabIds.has(`file:${f.path}`) ? 0 : 1 }}
-              className={`tt-tab tt-tab-file${on ? ' on' : ''}${pinnedTabIds.has(`file:${f.path}`) ? ' pinned' : ''}${f.preview ? ' prev' : ''}${dirty ? ' dirty' : ''}`}
-              title={f.path} onClick={() => onFileTab?.(f.path)} onDoubleClick={() => onPinFile?.(f.path)}>
-              <span className="tt-tab-fi"><FileTypeIcon name={name} /></span>
-              <span className="tt-tab-nm">{name}</span>
-              <button type="button" className="tt-x" aria-label={dirty ? t('file.unsaved') : t('common.close')}
-                title={dirty ? t('file.unsaved') : t('common.close')}
-                onClick={(e) => { e.stopPropagation(); closeFile(f.path) }}>{dirty ? <span className="tt-tab-dirty" /> : TI.close}</button>
-            </span></TabContextMenu>
-          )
-        })}
+        {ungroupedFiles.map(file => renderFileTab(file, !activePage && curFile === file.path))}
         {/* 拖到最右侧：最后一个标签的右半边已经给出 i+1，这里只补"空白区也能落" */}
         {dragTab && (
           <span className="tt-tab-tail" style={{ order: 2 }}
@@ -994,7 +1014,7 @@ export default function TerminalPane(props: {
           一屏 8–10 行，比横着翻快一个数量级——标签条本身再怎么滑，也只能同时露出两三枚。 */}
       {(fadeL || fadeR) && (
         <Dropdown trigger={['click']} placement="bottomRight" menu={{
-          selectedKeys: [activePage ? 'page:' + activePage : curFile ? 'file:' + curFile : 'term:' + active],
+          selectedKeys: [activePage ? 'page:' + activePage : curFile && !contentSession ? 'file:' + curFile : 'term:' + (contentSession || active)],
           items: [
             ...((pageTabs || []).length ? [{ type: 'group' as const, key: 'g-page', label: t('workspace.groupPages'),
               children: (pageTabs || []).map((page) => ({
@@ -1009,8 +1029,8 @@ export default function TerminalPane(props: {
                   <button type="button" className="tt-x" aria-label={t('common.close')} title={t('common.close')} onClick={(e) => { e.stopPropagation(); closeTerm(n) }}>{TI.close}</button></span>,
                 onClick: () => setActive(n),
               })) }] : []),
-            ...((fileTabs || []).length ? [{ type: 'group' as const, key: 'g-file', label: t('tabs.allFiles'),
-              children: (fileTabs || []).map((f) => ({
+            ...(ungroupedFiles.length ? [{ type: 'group' as const, key: 'g-file', label: t('tabs.allFiles'),
+              children: ungroupedFiles.map((f) => ({
                 key: 'file:' + f.path,
                 icon: <FileTypeIcon name={f.path.split('/').pop() || f.path} />,
                 label: <span className="tt-tabmenu-row" title={f.path}><span className="nm">{f.path.split('/').pop() || f.path}</span>
@@ -1020,7 +1040,7 @@ export default function TerminalPane(props: {
           ],
         }}>
           <button type="button" className="tt-tabs-nav wide" aria-label={t('tabs.all')} title={t('tabs.all')}>
-            <TabsIcon size={15} /><b>{tabs.length + (fileTabs || []).length + (pageTabs || []).length}</b>
+            <TabsIcon size={15} /><b>{topTabIds.length}</b>
           </button>
         </Dropdown>
       )}
@@ -1059,14 +1079,13 @@ export default function TerminalPane(props: {
           {TI.back}
         </button>
         <div className="tt-mobile-session-group">
-          <button type="button" className="tt-mobile-session-open" ref={element => { if (active) sessionButtons.current[active] = element }}
+          <button type="button" className="tt-mobile-session-open"
             disabled={!active} aria-label={t('tabs.openSession', { name: islandTitle || '' })} onClick={() => active && setActive(active)}>
             {active && agentMarks(active)}
             <span className="tt-island-label"><span className="island-title">{islandTitle || curFile.split('/').pop()}</span>
               {(islandDetail || activeNeedsInput) && <span className="project-row">{islandDetail && <span className="project-name">{islandDetail}</span>}{activeNeedsInput && <span className="island-status">{t('session.waiting')}</span>}</span>}
             </span>
           </button>
-          {active && resourceMenu(active, true)}
         </div>
         <div className="actions">
           <button type="button" className="ic" aria-label={t('mobile.switchSession')} onClick={() => setSwitchOpen(true)}><TabsIcon size={18} /></button>
@@ -1462,10 +1481,10 @@ export default function TerminalPane(props: {
       <div ref={phoneRootRef} style={{ flex: 1, minHeight: 0, display: 'flex' }}>
         <div style={{ flex: 1, minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
           {phoneChrome || (tabBarHost ? createPortal(tabStrip, tabBarHost) : tabStrip)}
-          {curFile
-            ? <FilePathBar path={curFile} root={taskDir || ''} mode={(fileTabs || []).find((f) => f.path === curFile)?.mode || 'source'} onMode={(m) => onFileMode?.(curFile, m)}
-                onBack={isPhone ? undefined : onReturnToSession} onClose={() => closeFile(curFile)} />
-            : !phoneChrome && sessionToolbar}
+          {contentTabs}
+          {curFile && !contentTabs && <FilePathBar path={curFile} root={taskDir || ''} mode={currentFile?.mode || 'source'} onMode={changeFileMode}
+            onBack={isPhone ? undefined : onReturnToSession} onClose={() => closeFile(curFile)} />}
+          {!curFile && !phoneChrome && sessionToolbar}
           {terminalArea}
           {!curFile && sessionBottom}
         </div>

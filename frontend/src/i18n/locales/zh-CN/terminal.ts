@@ -7,7 +7,6 @@ export default {
   'tabs.sessionResources': '{name}的对话和文件',
   'tabs.openSession': '打开会话{name}',
   'tabs.conversation': '对话',
-  'tabs.openedFiles': '已打开文件',
   'tabs.closeFile': '关闭{name}',
   'tabs.returnToSession': '返回来源会话',
   'tabs.allFiles': '文件',
