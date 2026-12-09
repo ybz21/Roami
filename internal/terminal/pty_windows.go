@@ -61,6 +61,9 @@ func (WindowsBackend) ProcessIdentity(pid int) (string, error) {
 
 func (WindowsBackend) CurrentDir(_ int) (string, error) { return "", ErrUnsupported }
 
+// ConPTY does not expose a foreground process group.
+func HasForegroundApplication(_ int, _ string) bool { return false }
+
 func (WindowsBackend) Start(ctx context.Context, spec LaunchSpec) (Terminal, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err

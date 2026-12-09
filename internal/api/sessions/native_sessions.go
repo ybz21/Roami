@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/ybz21/Roami/internal/api/conversations"
 	"github.com/ybz21/Roami/internal/session"
+	"github.com/ybz21/Roami/internal/terminal"
 
 	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
 
@@ -48,6 +49,10 @@ func (a *Handler) observeSessionIdentity(ctx context.Context, name string, inclu
 }
 
 func (a *Handler) submitNativeText(ctx context.Context, name, payload string, enter bool) error {
+	return a.submitNativeInput(ctx, name, payload, enter, false)
+}
+
+func (a *Handler) submitNativeInput(ctx context.Context, name, payload string, enter, requireApplication bool) error {
 	if a.NativeBackend == nil {
 		return fmt.Errorf("native terminal backend unavailable")
 	}
@@ -58,12 +63,32 @@ func (a *Handler) submitNativeText(ctx context.Context, name, payload string, en
 	defer unlock()
 	subCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	_, err = a.NativeBackend.Submit(subCtx, sessionbackend.Target{SessionID: name}, sessionbackend.SubmitReq{
-		RequestID:      "api-" + uuid.NewString(),
-		Payload:        payload,
-		SubmitEnter:    enter,
-		BracketedPaste: false,
+	target := sessionbackend.Target{SessionID: name}
+	var inputVersion *sessionbackend.InputVersion
+	if requireApplication {
+		blocked := errors.New("LIFECYCLE_MCODE_SCOPED_LAUNCH_REQUIRED")
+		st, err := a.NativeBackend.Observe(subCtx, name)
+		pane, ok := st.ProcessForPane(st.ActivePaneID)
+		if err != nil || st.Status != sessionbackend.StatusAlive || !ok {
+			return blocked
+		}
+		target.PaneID = pane.PaneID
+		capture, err := a.NativeBackend.Capture(subCtx, target, sessionbackend.CaptureOpts{IncludeInputVersion: true, Lines: 1})
+		if err != nil || capture.InputVersion == nil || !terminal.HasForegroundApplication(pane.PID, pane.ProcessID) {
+			return blocked
+		}
+		inputVersion = capture.InputVersion
+	}
+	_, err = a.NativeBackend.Submit(subCtx, target, sessionbackend.SubmitReq{
+		RequestID:            "api-" + uuid.NewString(),
+		Payload:              payload,
+		SubmitEnter:          enter,
+		BracketedPaste:       false,
+		ExpectedInputVersion: inputVersion,
 	})
+	if requireApplication && errors.Is(err, sessionbackend.ErrInputChanged) {
+		return errors.New("LIFECYCLE_MCODE_SCOPED_LAUNCH_REQUIRED")
+	}
 	return err
 }
 

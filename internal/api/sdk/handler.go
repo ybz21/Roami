@@ -14,6 +14,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/ybz21/Roami/internal/agent"
+	"github.com/ybz21/Roami/internal/api/respond"
 	"github.com/ybz21/Roami/internal/sdk"
 	"github.com/ybz21/Roami/internal/server/auth"
 	"github.com/ybz21/Roami/internal/server/config"
@@ -70,9 +71,32 @@ func (h *Handler) Health(c *gin.Context) {
 		"sdkVersion":     "1.0.0",
 		"roamiVersion":   h.Version,
 		"nativeTerminal": h.NativeBackend != nil,
-		"agents":         len(agent.Descriptors()) + 1,
+		"agents":         len(sdkAgentDescriptors()) + 1,
 		"serverTime":     time.Now().UTC().Format(time.RFC3339),
 	}})
+}
+
+func sdkSupportsAgent(kind string) bool {
+	return !strings.EqualFold(strings.TrimSpace(kind), "mcode")
+}
+
+func sdkAgentDescriptors() []agent.Descriptor {
+	descriptors := agent.Descriptors()
+	available := descriptors[:0]
+	for _, descriptor := range descriptors {
+		if sdkSupportsAgent(descriptor.Kind) {
+			available = append(available, descriptor)
+		}
+	}
+	return available
+}
+
+func requireSDKAgent(c *gin.Context, kind string) bool {
+	if sdkSupportsAgent(kind) {
+		return true
+	}
+	respond.LifecycleError(c, errors.New("LIFECYCLE_MCODE_SCOPED_LAUNCH_REQUIRED"))
+	return false
 }
 
 // IssueToken POST /api/sdk/tokens — called by a third-party BFF (with Master SDK API Key)
@@ -222,7 +246,7 @@ func (h *Handler) Agents(c *gin.Context) {
 		"roami":       "agent-runtime per-session hot reload",
 	}
 	list := make([]agentInfo, 0, 8)
-	for _, d := range agent.Descriptors() {
+	for _, d := range sdkAgentDescriptors() {
 		if !claims.AllowsAgent(d.Kind) {
 			continue
 		}
@@ -417,6 +441,9 @@ func (h *Handler) CreateSession(c *gin.Context) {
 		c.JSON(http.StatusForbidden, gin.H{"error": gin.H{"code": "FORBIDDEN_BY_POLICY", "message": fmt.Sprintf("agent %q not allowed", agentKind)}})
 		return
 	}
+	if !requireSDKAgent(c, agentKind) {
+		return
+	}
 	policy := h.effectivePolicy(c)
 	for _, s := range req.Skills {
 		if err := sdk.ValidateSkill(s, policy); err != nil {
@@ -511,6 +538,9 @@ func (h *Handler) CreateSession(c *gin.Context) {
 }
 
 func (h *Handler) launchAgentInNativePane(ctx context.Context, sessionID, kind, model string, overlay *sdk.MaterializedOverlay, prompt string) {
+	if !sdkSupportsAgent(kind) {
+		return
+	}
 	a := agent.Get(kind)
 	if a == nil {
 		return
@@ -519,7 +549,10 @@ func (h *Handler) launchAgentInNativePane(ctx context.Context, sessionID, kind, 
 	args = append(args, overlay.LaunchArgs...)
 	parts := append([]string{a.Bin()}, args...)
 	if strings.TrimSpace(prompt) != "" {
-		parts = append(parts, shellSingleQuote(prompt))
+		parts = append(parts, prompt)
+	}
+	for i, arg := range parts {
+		parts[i] = shellSingleQuote(arg)
 	}
 	cmd := strings.Join(parts, " ")
 	_, _ = h.NativeBackend.Submit(ctx, sessionbackend.Target{SessionID: sessionID}, sessionbackend.SubmitReq{
@@ -611,6 +644,9 @@ func (h *Handler) SwitchAgent(c *gin.Context) {
 	claims, _ := auth.SDKClaimsFromContext(c.Request.Context())
 	if !claims.AllowsAgent(req.Agent) {
 		c.JSON(http.StatusForbidden, gin.H{"error": gin.H{"code": "FORBIDDEN_BY_POLICY", "message": "agent not allowed"}})
+		return
+	}
+	if !requireSDKAgent(c, req.Agent) {
 		return
 	}
 	policy := h.effectivePolicy(c)

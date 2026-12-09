@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
@@ -104,6 +105,18 @@ func DefaultShell() string {
 		return "/bin/zsh"
 	}
 	return "/bin/bash"
+}
+
+func isShellProcess(name string) bool {
+	name = strings.TrimPrefix(filepath.Base(name), "-")
+	if name == filepath.Base(DefaultShell()) {
+		return true
+	}
+	switch name {
+	case "sh", "bash", "dash", "zsh", "fish", "ash", "ksh", "mksh", "csh", "tcsh", "nu", "elvish", "xonsh", "pwsh":
+		return true
+	}
+	return false
 }
 
 func normalizeSize(cols, rows uint16) (uint16, uint16) {

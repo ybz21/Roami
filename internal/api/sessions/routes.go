@@ -3,7 +3,6 @@ package sessions
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -265,13 +264,9 @@ func (a *Handler) Send(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_REQUEST"}})
 		return
 	}
-	if b.Activity == "task" && agent.IsMCodeCommand(b.Msg) {
-		respond.LifecycleError(c, fmt.Errorf("LIFECYCLE_MCODE_SCOPED_LAUNCH_REQUIRED"))
-		return
-	}
 	b.Sess = a.resolveSession(SanitizeSessionName(b.Sess))
 	if _, ok := a.NativeSession(c.Request.Context(), b.Sess); ok {
-		if err := a.submitNativeText(c.Request.Context(), b.Sess, b.Msg, true); err != nil {
+		if err := a.submitNativeInput(c.Request.Context(), b.Sess, b.Msg, true, agent.IsMCodeCommand(b.Msg)); err != nil {
 			sessionInputError(c, err)
 			return
 		}

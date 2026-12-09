@@ -2,6 +2,40 @@ package agent
 
 import "testing"
 
+func TestIsMCodeCommandWithEnvOptions(t *testing.T) {
+	for _, input := range []string{
+		"env -i HOME=/home/user PATH=/usr/bin /opt/mcode",
+		"env -u FOO -- /opt/mcode",
+		"env -iuFOO -C /work -- /opt/mcode",
+		"env --ignore-environment --unset=FOO --chdir=/work -- /opt/mcode",
+		"env -0 mcode",
+		"env --null minimax-code",
+		`env -S 'HOME="/home/my user" "/opt/bin dir/mcode" --model test'`,
+		`env --split-string='-i nohup -- /opt/minimax-code' --model test`,
+		`exec -- command -- nohup -- /usr/bin/env -i PATH=/usr/bin /opt/mco\de`,
+		`exec -l -a "agent worker" command -p -- mcode`,
+		`env --ignore-signal=PIPE -- /opt/mcode`,
+	} {
+		if !IsMCodeCommand(input) {
+			t.Errorf("missed MCode launch %q", input)
+		}
+	}
+	for _, input := range []string{
+		"env -u mcode -- codex",
+		"env --chdir=/opt/mcode codex",
+		"env --split-string='printf %s' mcode",
+		"env -u mcode",
+		"nohup echo mcode",
+		"command -v mcode",
+		"codex --model mcode",
+		"Discuss mcode",
+	} {
+		if IsMCodeCommand(input) {
+			t.Errorf("mistook %q for an MCode launch", input)
+		}
+	}
+}
+
 func TestMCodeInvocationAllowsOnlyLiteralBinaryAndSingleModel(t *testing.T) {
 	for _, tc := range []struct{ command, binary, model string }{
 		{"mcode", "mcode", ""},
