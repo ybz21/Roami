@@ -548,11 +548,14 @@ class RebuildFixture:
         self.initial_error = initial_error
         self.calls = []
         self.launched_specs = []
+        self.launched_specs_by_key = {}
+        self.actual_launches = 0
         self.counter = 0
         self.sessions = {}
         self.broken_keys = set()
         self.prepared_overrides = {}
         self.launch_error = None
+        self.on_status = None
         self.on_prepared = None
 
     def register(
@@ -632,6 +635,10 @@ class RebuildFixture:
                 "allowMetered": item["allowMetered"],
             }
         if sub == "status":
+            if self.on_status is not None:
+                cb = self.on_status
+                self.on_status = None
+                await cb()
             key = arguments[-1]
             item = self.sessions[key]
             payload = {
@@ -661,6 +668,17 @@ class RebuildFixture:
                 err = self.launch_error
                 self.launch_error = None
                 raise err
+            # Mirror Go Service.Launch idempotency: same launch key + identical spec reuses the prior session.
+            if spec["key"] in self.sessions:
+                assert self.launched_specs_by_key[spec["key"]] == spec
+                existing = self.sessions[spec["key"]]
+                return {
+                    "state": "succeeded",
+                    "session": existing["sessionId"],
+                    "result": {"state": "succeeded", "inputStopped": True, "outcomeKnown": True},
+                }
+            self.launched_specs_by_key[spec["key"]] = spec
+            self.actual_launches += 1
             self.counter += 1
             sid = f"rebuilt-session-{self.counter}"
             pid = f"rebuilt-provider-{self.counter}"
@@ -1363,6 +1381,219 @@ async def test_l2_window_counts_started_attempts_across_transient_failure_commit
     detail = json.loads(exhausted_row["detail_json"])
     assert detail["recentAttempts"] == 2 and detail["limit"] == 2
     assert detail["windowMs"] == 15 * 60 * 1000 and detail["target"].startswith("member:")
+
+
+async def test_l2_crash_after_started_before_close_still_counts_across_db_reopen(
+    tmp_path, monkeypatch
+):
+    from roami_agent.dispatch import preflight_gate
+    from roami_agent.storage.database import Database
+
+    db_path = tmp_path / "runtime.db"
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    fixture = RebuildFixture(workspace)
+    member_proof = fixture.register(
+        launch_key="crash-pre-close-origin",
+        session_id="crash-pre-close-session",
+        provider_id="crash-pre-close-provider",
+        executor="codex",
+        model="fixture",
+    )
+
+    async def route(_):
+        return ROUTE_OK
+
+    clock = [10_000_000]
+    monkeypatch.setattr(preflight_gate, "now_ms", lambda: clock[0])
+
+    db1 = Database(db_path, tmp_path, managed=False)
+    await db1.open()
+    rt1 = Runtime(db1, ConversationModel())
+    try:
+        goal = await create_goal(rt1)
+
+        def seed(db):
+            team = row(db, "SELECT * FROM swarm_groups WHERE id=?", (goal.sid,))
+            member = row(db, "SELECT * FROM swarm_members WHERE swarm_id=?", (goal.sid,))
+            db.execute("UPDATE swarm_members SET model='fixture' WHERE id=?", (member["id"],))
+            bind_prepared_member(db, team, member, member["execution_generation"], member_proof)
+
+        await db1.call(seed, write=True)
+        rt1.preflight.command = fixture.command
+        rt1.preflight.route_check = route
+
+        async def crash_before_close():
+            raise asyncio.CancelledError
+
+        fixture.on_status = crash_before_close
+        with pytest.raises(asyncio.CancelledError):
+            await rt1.preflight.run(OWNER, goal.sid)
+        assert not [sub for sub, _ in fixture.calls if sub == "close"]
+        assert fixture.actual_launches == 0
+    finally:
+        await rt1.close()
+        await db1.close()
+
+    # Reopen on a fresh Database/Runtime and verify the pre-close started receipt still consumes 1 slot.
+    db2 = Database(db_path, tmp_path, managed=False)
+    await db2.open()
+    rt2 = Runtime(db2, ConversationModel())
+    try:
+        rt2.preflight.command = fixture.command
+        rt2.preflight.route_check = route
+        started_after_reopen = await db2.call(
+            lambda db: rows(
+                db,
+                "SELECT fence_token,step FROM swarm_recovery_attempts WHERE step='session_rebuild_started'",
+            )
+        )
+        assert len(started_after_reopen) == 1
+
+        clock[0] += 60_000
+        recovered = await rt2.preflight.run(OWNER, goal.sid)
+        assert recovered["status"] == "ok"
+        assert recovered["fenceToken"] == started_after_reopen[0]["fence_token"]
+        assert fixture.actual_launches == 1
+
+        rebuilt_key = fixture.launched_specs[-1]["key"]
+        fixture.broken_keys.add(rebuilt_key)
+        clock[0] += 60_000
+        exhausted = await rt2.preflight.run(OWNER, goal.sid)
+        assert exhausted["status"] == "blocked"
+        assert exhausted["steps"][-1]["code"] == "SWARM_SELF_HEAL_EXHAUSTED"
+        assert fixture.actual_launches == 1
+        assert [sub for sub, _ in fixture.calls if sub == "close"] == ["close"]
+        exhausted_row = await db2.call(
+            lambda db: row(
+                db,
+                "SELECT status,detail_json FROM swarm_recovery_attempts "
+                "WHERE step='session_rebuild' AND json_extract(detail_json,'$.code')='SWARM_SELF_HEAL_EXHAUSTED'",
+            )
+        )
+        assert exhausted_row is not None and exhausted_row["status"] == "blocked"
+        assert json.loads(exhausted_row["detail_json"])["recentAttempts"] == 2
+    finally:
+        await rt2.close()
+        await db2.close()
+
+
+async def test_l2_crash_after_close_and_launch_before_commit_resumes_idempotently_across_db_reopen(
+    tmp_path, monkeypatch
+):
+    from roami_agent.dispatch import preflight_gate
+    from roami_agent.storage.database import Database
+
+    db_path = tmp_path / "runtime.db"
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    fixture = RebuildFixture(workspace)
+    member_proof = fixture.register(
+        launch_key="crash-post-close-origin",
+        session_id="crash-post-close-session",
+        provider_id="crash-post-close-provider",
+        executor="codex",
+        model="fixture",
+    )
+
+    async def route(_):
+        return ROUTE_OK
+
+    clock = [20_000_000]
+    monkeypatch.setattr(preflight_gate, "now_ms", lambda: clock[0])
+
+    db1 = Database(db_path, tmp_path, managed=False)
+    await db1.open()
+    rt1 = Runtime(db1, ConversationModel())
+    try:
+        goal = await create_goal(rt1)
+
+        def seed(db):
+            team = row(db, "SELECT * FROM swarm_groups WHERE id=?", (goal.sid,))
+            member = row(db, "SELECT * FROM swarm_members WHERE swarm_id=?", (goal.sid,))
+            db.execute("UPDATE swarm_members SET model='fixture' WHERE id=?", (member["id"],))
+            bind_prepared_member(db, team, member, member["execution_generation"], member_proof)
+
+        await db1.call(seed, write=True)
+        rt1.preflight.command = fixture.command
+        rt1.preflight.route_check = route
+
+        async def crash_before_commit():
+            raise asyncio.CancelledError
+
+        fixture.on_prepared = crash_before_commit
+        with pytest.raises(asyncio.CancelledError):
+            await rt1.preflight.run(OWNER, goal.sid)
+        assert [sub for sub, _ in fixture.calls if sub == "close"] == ["close"]
+        assert fixture.actual_launches == 1
+        first_launch_key = fixture.launched_specs[0]["key"]
+        assert await db1.call(
+            lambda db: row(
+                db, "SELECT execution_generation FROM swarm_members WHERE swarm_id=?", (goal.sid,)
+            )
+        ) == {"execution_generation": 1}
+    finally:
+        await rt1.close()
+        await db1.close()
+
+    # Reopen on a fresh Database/Runtime: resume reuses persisted fence, launch key and closed state.
+    db2 = Database(db_path, tmp_path, managed=False)
+    await db2.open()
+    rt2 = Runtime(db2, ConversationModel())
+    try:
+        rt2.preflight.command = fixture.command
+        rt2.preflight.route_check = route
+        prior_started = await db2.call(
+            lambda db: row(
+                db,
+                "SELECT fence_token FROM swarm_recovery_attempts WHERE step='session_rebuild_started'",
+            )
+        )
+        assert prior_started is not None
+
+        clock[0] += 60_000
+        resumed = await rt2.preflight.run(OWNER, goal.sid)
+        assert resumed["status"] == "ok"
+        assert resumed["fenceToken"] == prior_started["fence_token"]
+        assert [sub for sub, _ in fixture.calls if sub == "close"] == ["close"]
+        assert fixture.actual_launches == 1
+        assert fixture.launched_specs[-1]["key"] == first_launch_key
+        bound = await db2.call(
+            lambda db: row(
+                db,
+                "SELECT p.generation,p.launch_key,p.session_id FROM swarm_members m "
+                "JOIN swarm_member_provider_generations p "
+                "ON p.member_id=m.id AND p.generation=m.execution_generation WHERE m.swarm_id=?",
+                (goal.sid,),
+            )
+        )
+        assert bound == {
+            "generation": 2,
+            "launch_key": first_launch_key,
+            "session_id": "rebuilt-session-1",
+        }
+
+        # A 3rd attempt within 15m is blocked by the exhaustion cap and persists its audit receipt.
+        fixture.broken_keys.add(first_launch_key)
+        clock[0] += 60_000
+        third = await rt2.preflight.run(OWNER, goal.sid)
+        assert third["status"] == "blocked"
+        assert third["steps"][-1]["code"] == "SWARM_SELF_HEAL_EXHAUSTED"
+        assert [sub for sub, _ in fixture.calls if sub == "close"] == ["close"]
+        assert fixture.actual_launches == 1
+        exhausted_row = await db2.call(
+            lambda db: row(
+                db,
+                "SELECT status,detail_json FROM swarm_recovery_attempts "
+                "WHERE step='session_rebuild' AND json_extract(detail_json,'$.code')='SWARM_SELF_HEAL_EXHAUSTED'",
+            )
+        )
+        assert exhausted_row is not None and exhausted_row["status"] == "blocked"
+        detail = json.loads(exhausted_row["detail_json"])
+        assert detail["recentAttempts"] == 2 and detail["limit"] == 2
+    finally:
+        await rt2.close()
+        await db2.close()
 
 
 async def test_l3_unresolved_external_action_forbids_l2_rebuild_and_half_open_probe(
