@@ -2,9 +2,12 @@ package conversations
 
 import (
 	"database/sql"
+	"encoding/json"
 	"os"
 	"strings"
 	"time"
+
+	agentstartup "github.com/ybz21/Roami/internal/agent/startup"
 )
 
 type activityTranscriptKey struct {
@@ -54,6 +57,75 @@ func (previous activityTranscripts) sample(panes []Pane, now time.Time, binding 
 		next[key] = record
 	}
 	return next
+}
+
+// ActivityTranscripts caches per-pane transcript message timestamps across event-loop ticks.
+type ActivityTranscripts = activityTranscripts
+
+// Sample refreshes confirmed transcript activity timestamps for Claude, Codex, and bound Antigravity panes.
+func (previous ActivityTranscripts) Sample(
+	panes []Pane,
+	now time.Time,
+	binding func(string, string) (string, bool),
+	antigravityLockDir string,
+) ActivityTranscripts {
+	next := previous.sample(panes, now, binding)
+	if antigravityLockDir == "" {
+		return next
+	}
+	for i := range panes {
+		pane := &panes[i]
+		if pane.Agent.Kind != "antigravity" || pane.PID <= 0 {
+			continue
+		}
+		conv, ok := agentstartup.FindAntigravityConversation(antigravityLockDir, pane.PID)
+		if !ok || conv.ID == "" {
+			continue
+		}
+		if at := antigravityTranscriptActivity(conv, now); at > 0 {
+			pane.ConfirmedAt = at
+		}
+	}
+	return next
+}
+
+func antigravityTranscriptActivity(conv agentstartup.AntigravityConversation, now time.Time) int64 {
+	tf, err := agentstartup.OpenAntigravityTranscript(conv)
+	if err != nil {
+		return 0
+	}
+	defer tf.Close()
+	info, err := tf.Stat()
+	if err != nil || info.Size() <= 0 {
+		return 0
+	}
+	const pageLines = 64
+	end := info.Size()
+	for end > 0 {
+		lines, _, _, err := readTailBefore(tf.File, pageLines, end)
+		if err != nil || len(lines) == 0 {
+			break
+		}
+		for i := len(lines) - 1; i >= 0; i-- {
+			var step struct {
+				Type    string `json:"type"`
+				Created string `json:"created_at"`
+			}
+			if json.Unmarshal(lines[i].Text, &step) != nil {
+				continue
+			}
+			if step.Type != "USER_INPUT" && step.Type != "PLANNER_RESPONSE" {
+				continue
+			}
+			at, err := time.Parse(time.RFC3339Nano, step.Created)
+			if err != nil || at.IsZero() || at.After(now) {
+				continue
+			}
+			return at.Unix()
+		}
+		end = lines[0].At
+	}
+	return 0
 }
 
 type activityTranscripts map[activityTranscriptKey]activityTranscript

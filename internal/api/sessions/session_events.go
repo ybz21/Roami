@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -193,6 +194,7 @@ func (a *Handler) SessionEventLoop() {
 		pid  int
 	}
 	files := map[fileKey]string{}
+	var activities conversations.ActivityTranscripts
 	rt := lifecycleRuntime(context.Background())
 	meta := sessmeta.New(rt.HomeDir)
 	meta.DataDir = rt.DataDir
@@ -202,6 +204,7 @@ func (a *Handler) SessionEventLoop() {
 			continue
 		}
 		sessions := make(map[string]string, len(nativeRows))
+		rows := make(map[string]RosterItem, len(nativeRows))
 		reviewAuthors := make(map[string]bool, len(nativeRows))
 		lineage := meta.Lineage()
 		for _, row := range nativeRows {
@@ -213,13 +216,35 @@ func (a *Handler) SessionEventLoop() {
 				label = row.ID
 			}
 			sessions[row.ID] = label
+			rows[row.ID] = RosterItem{
+				Name:           row.ID,
+				Label:          label,
+				HostInstanceID: row.HostInstanceID,
+				Created:        strconv.FormatInt(row.CreatedAt.Unix(), 10),
+				LastActivity:   json.RawMessage(strconv.FormatInt(row.LastActivityAt.Unix(), 10)),
+			}
 			reviewAuthors[row.ID] = true
 			if parent := lineage[row.ID].Parent; parent != "" {
 				reviewAuthors[parent] = true
 			}
 		}
 		panes := a.NativeAgentPanes(context.Background(), nativeRows)
-		procs, _ := conversations.AgentProcesses(panes, false, nil)
+		agentPanes := make(map[string]conversations.AgentProcess, len(panes))
+		procs, _ := conversations.AgentProcesses(panes, false, agentPanes)
+		for i := range panes {
+			panes[i].Agent = agentPanes[panes[i].ID]
+		}
+		now := time.Now()
+		lockDir := ""
+		if a.Lifecycle != nil {
+			lockDir = a.Lifecycle.LockDir
+		}
+		activities = activities.Sample(panes, now, func(name, kind string) (string, bool) {
+			if observed, ok := a.NativeSession(context.Background(), name); ok {
+				return conversations.TerminalTranscriptBinding(observed, kind)
+			}
+			return "", false
+		}, lockDir)
 		if time.Since(openCodeAt) >= 10*time.Second {
 			openCodeActive = conversations.ScanOpenCodeActive(procs, openCodeDirs)
 			openCodeAt = time.Now()
@@ -228,15 +253,25 @@ func (a *Handler) SessionEventLoop() {
 		for name, p := range procs {
 			agents[name] = p.Kind != ""
 		}
-		caps := make(map[string]string, len(sessions))
-		capture := func(name string) string {
-			screen, ok := caps[name]
-			if !ok {
-				screen = a.CaptureAgentScreen(context.Background(), name, 60, true)
-				caps[name] = screen
-			}
-			return screen
+		type screenCap struct {
+			text          string
+			width, height int
+			ok            bool
 		}
+		caps := make(map[string]screenCap, len(sessions))
+		captureFull := func(name string) screenCap {
+			if c, ok := caps[name]; ok {
+				return c
+			}
+			text, width, height, ok := a.CaptureAgentScreenWithSize(context.Background(), name, 60, true)
+			c := screenCap{text: text, width: width, height: height, ok: ok}
+			caps[name] = c
+			return c
+		}
+		capture := func(name string) string {
+			return captureFull(name).text
+		}
+		observedAt := now.Unix()
 		lastTurn := func(name string) lastTurnInfo {
 			p, ok := procs[name]
 			if !ok || p.Kind != "claude" {
@@ -259,10 +294,29 @@ func (a *Handler) SessionEventLoop() {
 				a.PublishEvent(p)
 			}
 		}
-		now := time.Now()
+		panesBySession := make(map[string][]conversations.Pane, len(sessions))
+		paneSession := make(map[string]string, len(panes))
+		for _, pane := range panes {
+			if c, ok := caps[pane.Session]; ok && c.ok {
+				pane.Width, pane.Height = c.width, c.height
+			}
+			panesBySession[pane.Session] = append(panesBySession[pane.Session], pane)
+			paneSession[pane.ID] = pane.Session
+		}
+		capturePane := func(paneID string) (string, bool) {
+			name, ok := paneSession[paneID]
+			if !ok {
+				return "", false
+			}
+			c := captureFull(name)
+			return c.text, c.ok
+		}
+		now = time.Now()
 		for name := range sessions {
 			cap := capture(name)
-			snap := liveSnap{Waiting: SessionWaiting(cap), At: now}
+			prior, _ := a.Live.get(name)
+			activity := prior.Activity.observe(rows[name], panesBySession[name], observedAt, capturePane)
+			snap := liveSnap{Waiting: SessionWaiting(cap), At: now, Activity: activity}
 			if p, ok := procs[name]; ok && p.Kind != "" {
 				snap.Agent = p.Kind
 				snap.Busy = screenBusy(cap) || (p.Kind == "opencode" && openCodeActive[name])

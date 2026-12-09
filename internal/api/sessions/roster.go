@@ -4,18 +4,20 @@ import (
 	"encoding/json"
 	"strconv"
 
+	"github.com/ybz21/Roami/internal/api/conversations"
 	memrelief "github.com/ybz21/Roami/internal/memguard/relief"
 )
 
 // RosterItem 兼容解析 roami session ls --json（数值字段 CLI 可能给字符串）。
 type RosterItem struct {
-	TmuxID       string          `json:"tmux_id"`
-	Created      string          `json:"created"`
-	Name         string          `json:"name"`
-	Label        string          `json:"label"`
-	Parent       string          `json:"parent,omitempty"`
-	Attached     json.RawMessage `json:"attached"`
-	LastActivity json.RawMessage `json:"last_activity"`
+	TmuxID         string          `json:"tmux_id"`
+	HostInstanceID string          `json:"hostInstanceId,omitempty"`
+	Created        string          `json:"created"`
+	Name           string          `json:"name"`
+	Label          string          `json:"label"`
+	Parent         string          `json:"parent,omitempty"`
+	Attached       json.RawMessage `json:"attached"`
+	LastActivity   json.RawMessage `json:"last_activity"`
 	// State: live | dormant。dormant = 机器重启带走了，点开即恢复（懒恢复，见 R2 设计稿）。
 	State string `json:"state,omitempty"`
 	// Mem 此刻吃了多少（cgroup 读数，含子进程全部后代）。休眠会话没有进程，为 nil。
@@ -60,10 +62,16 @@ func ParseRosterInt(r json.RawMessage) int64 {
 }
 
 func (s RosterItem) identity() string {
-	if s.TmuxID == "" || s.Created == "" {
-		return ""
+	if s.TmuxID != "" && s.Created != "" {
+		return s.TmuxID + ":" + s.Created
 	}
-	return s.TmuxID + ":" + s.Created
+	if s.HostInstanceID != "" && s.Name != "" {
+		if s.Created != "" {
+			return conversations.NativeIdentity(s.HostInstanceID, s.Name) + ":" + s.Created
+		}
+		return conversations.NativeIdentity(s.HostInstanceID, s.Name)
+	}
+	return ""
 }
 
 func (s RosterItem) activityBaseline() int64 {

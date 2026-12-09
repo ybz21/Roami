@@ -33,7 +33,7 @@ func (s sessionActivity) observe(row RosterItem, panes []conversations.Pane, now
 
 	next := make(map[string]paneActivity, len(panes))
 	for _, pane := range panes {
-		if conversations.UsesTranscriptActivity(pane.Agent.Kind) {
+		if conversations.UsesTranscriptActivity(pane.Agent.Kind) || (pane.Agent.Kind == "antigravity" && pane.ConfirmedAt > 0) {
 			s.confirm(pane.ConfirmedAt)
 			continue
 		}
@@ -86,7 +86,10 @@ func (l *LiveState) SessionActivity(row RosterItem) int64 {
 	if at, ok := l.observedActivity(row); ok {
 		return at
 	}
-	return row.activityBaseline()
+	if row.TmuxID != "" {
+		return row.activityBaseline()
+	}
+	return ParseRosterInt(row.LastActivity)
 }
 
 func (l *LiveState) observedActivity(row RosterItem) (int64, bool) {

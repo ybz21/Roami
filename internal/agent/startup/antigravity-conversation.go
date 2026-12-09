@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/ybz21/Roami/internal/agent"
@@ -33,6 +34,33 @@ type AntigravityTranscriptFile struct {
 func validAntigravityAttemptName(name string) bool {
 	_, err := hex.DecodeString(name)
 	return len(name) == 32 && err == nil
+}
+
+// antigravityVersionSupportsLogFile accepts Antigravity CLI >= 1.5.18 so automatic CLI updates
+// (e.g. 1.5.20 -> 1.5.27 -> 1.6.x) keep conversation transcript binding working.
+func antigravityVersionSupportsLogFile(raw string) bool {
+	s := strings.TrimSpace(raw)
+	s = strings.TrimPrefix(s, "v")
+	if idx := strings.IndexAny(s, " \t\r\n-+"); idx >= 0 {
+		s = s[:idx]
+	}
+	parts := strings.Split(s, ".")
+	if len(parts) < 3 {
+		return false
+	}
+	major, err1 := strconv.Atoi(parts[0])
+	minor, err2 := strconv.Atoi(parts[1])
+	patch, err3 := strconv.Atoi(parts[2])
+	if err1 != nil || err2 != nil || err3 != nil || major < 0 || minor < 0 || patch < 0 {
+		return false
+	}
+	if major != 1 {
+		return major > 1
+	}
+	if minor != 5 {
+		return minor > 5
+	}
+	return patch >= 18
 }
 
 var antigravityLogLine = regexp.MustCompile(`^I[0-9]{4} [0-9:.]+ +[0-9]+ ([a-z_]+[.]go):[0-9]+\] (.*)$`)
