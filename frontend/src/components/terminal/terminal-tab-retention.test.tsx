@@ -25,7 +25,7 @@ vi.mock('../../preferences', () => ({ usePreferences: () => [{ workspace: {}, qu
 vi.mock('../../agent-registry', () => ({ useRegisteredAgents: () => [], agentDefinition: () => undefined }))
 vi.mock('../cluster/node-url', () => ({ currentNodeId: () => null, useCurrentNodeId: () => null }))
 vi.mock('../sessions/session-lifecycle', () => ({ useSessionLifecycle: () => ({ value: [] }), blockingLifecycle: () => undefined, lifecycleStartupPrompt: () => undefined }))
-vi.mock('../sessions/SessionLifecyclePanel', () => ({ PendingSessionLifecycle: () => null, SessionLifecycleDraftNotice: () => null }))
+vi.mock('../sessions/SessionLifecyclePanel', () => ({ PendingSessionLifecycle: () => null, SessionInitialTaskBanner: () => null, SessionLifecycleDraftNotice: () => null }))
 vi.mock('../sessions/SessionReviewStatus', () => ({ default: () => null }))
 vi.mock('../sessions/SessionMemoryControl', () => ({ SessionMemoryBanner: () => null }))
 vi.mock('../sessions/session-label', () => ({ TabName: ({ name }: { name: string }) => <span>{name}</span>, sessionDisplay: (n: string) => n, sessionLabel: (n: string) => n, useSessionLabel: (n: string | null) => n || '' }))

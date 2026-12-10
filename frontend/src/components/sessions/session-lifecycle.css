@@ -27,10 +27,42 @@
 .tt-lifecycle-row > span { color:var(--text-dim); font-size:var(--fs-sm); }
 :where(html[data-pointer="fine"]) .tt-lifecycle-row:hover { background:var(--bg-hover); }
 .tt-lifecycle-guard { position:absolute; inset:0; overflow:auto; background:var(--bg-base); z-index:2; }
-.tt-lifecycle-detail summary { cursor:pointer; padding-block:var(--sp-3); }
-:where(html[data-pointer="coarse"]) .tt-lifecycle-detail summary { min-height:var(--tap); box-sizing:border-box; }
+.tt-lifecycle-detail summary,.tt-lifecycle-recent summary { cursor:pointer; padding-block:var(--sp-3); }
+.tt-lifecycle-recent summary { padding-inline:var(--sp-4); }
+:where(html[data-pointer="coarse"]) :is(.tt-lifecycle-detail summary, .tt-lifecycle-recent summary, .tt-lifecycle-recent .tt-lifecycle-row) { min-height:var(--tap); box-sizing:border-box; }
 
 .tt-lifecycle-draft-notice { position:absolute; right:var(--sp-3); bottom:var(--sp-3); z-index:2; }
+
+.tt-lifecycle-handoff {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  flex: 0 0 auto;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-base);
+  color: var(--text-bright);
+  font-size: var(--fs-sm);
+}
+.tt-lifecycle-handoff .copy { flex: 1; min-width: 0; }
+.tt-lifecycle-handoff-task {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-dim);
+  font-size: var(--fs-meta);
+}
+.tt-lifecycle-handoff .actions { display: flex; flex: 0 0 auto; align-items: center; gap: var(--sp-2); }
+html:is([data-size="compact"], [data-size="medium"]) .tt-lifecycle-handoff { flex-wrap: wrap; }
+html:is([data-size="compact"], [data-size="medium"]) .tt-lifecycle-handoff .copy { flex-basis: 100%; }
+html:is([data-size="compact"], [data-size="medium"]) .tt-lifecycle-handoff .actions { margin-inline-start: auto; }
+html[data-pointer="coarse"] .tt-lifecycle-handoff .actions > button { position: relative; min-width: var(--tap); min-height: var(--tap); }
+html[data-pointer="coarse"] .tt-lifecycle-handoff .actions > button::after {
+  content: '';
+  position: absolute;
+  inset: 0 calc(-1 * var(--sp-1));
+}
 
 .tt-lifecycle-draft { max-width:var(--content-form); }
 

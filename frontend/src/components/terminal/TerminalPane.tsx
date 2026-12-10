@@ -2,7 +2,7 @@ import { PageActivityProvider, usePageEffect } from '../../page-activity'
 import { SessionProcesses } from '../sessions/SessionProcesses'
 import { TBtn, TI } from './terminal-toolbar'
 import { useSessionLifecycle, blockingLifecycle, lifecycleStartupPrompt } from '../sessions/session-lifecycle'
-import { PendingSessionLifecycle, SessionLifecycleDraftNotice } from '../sessions/SessionLifecyclePanel'
+import { PendingSessionLifecycle, SessionInitialTaskBanner, SessionLifecycleDraftNotice } from '../sessions/SessionLifecyclePanel'
 import SessionReviewStatus from '../sessions/SessionReviewStatus'
 import { SessionMemoryBanner } from '../sessions/SessionMemoryControl'
 import { atPath, atPaths } from '../../agent-paths'
@@ -1300,6 +1300,7 @@ export default function TerminalPane(props: {
               <>
                 <SessionReviewStatus name={termName} open={onOpenSession} />
                 <SessionMemoryBanner name={termName} />
+                <SessionInitialTaskBanner name={termName} />
                 {!renderedChat && !preparingSession(termName) && agentKinds[termName] === 'antigravity' && !canShowAntigravity(termName) && (
                   <div className="tt-terminal-only tt-terminal-only-bar" role={isVisibleTab ? 'status' : undefined}>
                     {t('chat.antigravityTerminalOnly')}
