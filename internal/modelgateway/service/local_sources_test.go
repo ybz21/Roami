@@ -90,7 +90,7 @@ func TestLocalImportEnvironmentMissingDynamicAndRecursiveCredentials(t *testing.
 }
 
 func TestImportedAnthropicSourceUsesNativeAPIKeyHeader(t *testing.T) {
-	for _, kind := range []string{"opencode-v1", "opencode-v2", "pi"} {
+	for _, kind := range []string{"opencode-v1", "opencode-v2", "pi", "mcode"} {
 		t.Run(kind, func(t *testing.T) {
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Header.Get("X-Api-Key") != "fixture-anthropic-key" || r.Header.Get("Authorization") != "" {
@@ -111,6 +111,16 @@ func TestImportedAnthropicSourceUsesNativeAPIKeyHeader(t *testing.T) {
 				path, native = os.Getenv("OPENCODE_CONFIG"), fmt.Sprintf(`{"providers":{"work":{"package":"@opencode/ai/providers/anthropic-compatible","settings":{"baseURL":%q,"apiKey":"fixture-anthropic-key"}}}}`, upstream.URL)
 			case "pi":
 				path, native = filepath.Join(os.Getenv("PI_CODING_AGENT_DIR"), "models.json"), fmt.Sprintf(`{"providers":{"work":{"api":"anthropic-messages","baseUrl":%q,"apiKey":"fixture-anthropic-key"}}}`, upstream.URL)
+			case "mcode":
+				path = filepath.Join(h.state.paths.Data, "agents", "mcode", "config.yaml")
+				t.Setenv("MCODE_IMPORT_KEY", "fixture-anthropic-key")
+				native = fmt.Sprintf(`custom_provider:
+  work:
+    api: anthropic-messages
+    options:
+      baseURL: %q
+      apiKey: '${MCODE_IMPORT_KEY}'
+`, upstream.URL)
 			}
 			_ = os.MkdirAll(filepath.Dir(path), 0700)
 			_ = os.WriteFile(path, []byte(native), 0600)

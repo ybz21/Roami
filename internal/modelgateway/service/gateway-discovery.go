@@ -193,7 +193,7 @@ func (s *CatalogStore) writeGatewayDiscovery(w http.ResponseWriter, catalog Mode
 	}
 	data := make([]openRouterModel, 0, len(catalog.Models)+1)
 	defaultID := catalog.identity.defaultName()
-	if kind == "codex" || kind == "pi" || kind == "opencode" {
+	if kind == "codex" || kind == "pi" || kind == "opencode" || kind == "mcode" {
 		defaultID = gatewayDefaultModel
 	}
 	if (requested == "" || requested == defaultID || requested == catalog.identity.defaultName()) && catalogProtocol(kind, "openai-completions") && s.defaultModel(catalog) != nil {

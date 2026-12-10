@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/ybz21/Roami/internal/agent/inventory"
+	"github.com/ybz21/Roami/internal/agent/lifecycle"
 	modelcatalog "github.com/ybz21/Roami/internal/modelgateway/catalog"
 )
 
@@ -27,6 +28,7 @@ type document struct {
 	Data   []byte `json:"data"`
 	Exists bool   `json:"exists"`
 	IsTOML bool   `json:"isToml"`
+	IsYAML bool   `json:"isYaml,omitempty"`
 }
 
 type nativeConfig struct {
@@ -45,19 +47,25 @@ func configDirectory(environment string, fallback string) (string, error) {
 	return filepath.Clean(path), nil
 }
 
-func loadNative(ctx context.Context, kind string) (nativeConfig, error) {
-	return readNative(ctx, kind, true)
+func (s *Store) loadNative(ctx context.Context, kind string) (nativeConfig, error) {
+	return s.readNative(ctx, kind, true)
 }
 
-func readNative(ctx context.Context, kind string, checkVersion bool) (nativeConfig, error) {
-	home, err := os.UserHomeDir()
-	if err != nil || !filepath.IsAbs(home) {
-		return nativeConfig{}, fmt.Errorf("AGENT_CONFIG_PATH_INVALID")
+func (s *Store) readNative(ctx context.Context, kind string, checkVersion bool) (nativeConfig, error) {
+	var home string
+	var err error
+	if kind != "mcode" {
+		home, err = os.UserHomeDir()
+		if err != nil || !filepath.IsAbs(home) {
+			return nativeConfig{}, fmt.Errorf("AGENT_CONFIG_PATH_INVALID")
+		}
 	}
 	var docs []document
 	var dir string
 	major := 0
 	switch kind {
+	case "mcode":
+		docs = []document{{Name: "config", Path: filepath.Join(agentlifecycle.MCodeProfile(s.dataRoot), "config.yaml"), IsYAML: true}}
 	case "claude":
 		dir, err = configDirectory("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
 		docs = []document{{Name: "settings", Path: filepath.Join(dir, "settings.json")}}
@@ -169,6 +177,9 @@ func (doc document) values() (map[string]any, error) {
 	if doc.IsTOML {
 		return tomlDocument(doc.Data)
 	}
+	if doc.IsYAML {
+		return yamlDocument(doc.Data)
+	}
 	return jsonDocument(doc.Data)
 }
 
@@ -234,6 +245,8 @@ func defaultFields(kind string) []field {
 		}
 	case "opencode":
 		paths = [][]string{{"model"}, {"small_model"}}
+	case "mcode":
+		paths = [][]string{{"defaultModel"}}
 	case "pi":
 		doc = "settings"
 		paths = [][]string{{"defaultProvider"}, {"defaultModel"}}
@@ -279,6 +292,11 @@ func (config nativeConfig) connectionMode(kind string) string {
 			if provider != "" && provider != "openai" || textAt(values, "model_providers", "openai", "base_url") != "" {
 				return "custom"
 			}
+		case "mcode":
+			provider, _ := splitMCodeModel(textAt(values, "defaultModel"))
+			if provider != "" && (strings.HasPrefix(provider, "roami_") || textAt(values, "custom_provider", provider, "options", "baseURL") != "") {
+				return "custom"
+			}
 		case "opencode", "pi":
 			provider := config.current(kind).Provider
 			if strings.HasPrefix(provider, "roami_") || textAt(values, "providers", provider, "settings", "baseURL") != "" || textAt(values, "provider", provider, "options", "baseURL") != "" || textAt(values, "providers", provider, "baseUrl") != "" {
@@ -316,6 +334,13 @@ func (config nativeConfig) current(kind string) CurrentModel {
 		case "codex":
 			provider := textAt(values, "model_provider")
 			return CurrentModel{Provider: provider, Model: textAt(values, "model"), BaseURL: currentEndpoint(textAt(values, "model_providers", provider, "base_url"))}
+		case "mcode":
+			ref := textAt(values, "defaultModel")
+			provider, model := splitMCodeModel(ref)
+			if provider == "" {
+				return CurrentModel{Model: ref}
+			}
+			return CurrentModel{Provider: provider, Model: model, BaseURL: currentEndpoint(textAt(values, "custom_provider", provider, "options", "baseURL"))}
 		case "opencode":
 			ref := textAt(values, "model")
 			provider, model, found := strings.Cut(ref, "/")
@@ -355,6 +380,8 @@ func (config nativeConfig) render(fields []field) (nativeConfig, error) {
 			var err error
 			if doc.IsTOML {
 				doc.Data, err = patchTOML(doc.Data, item.Path, item.Value)
+			} else if doc.IsYAML {
+				doc.Data, err = patchYAML(doc.Data, item.Path, item.Value)
 			} else {
 				doc.Data, err = patchJSON(doc.Data, item.Path, item.Value)
 			}
@@ -381,7 +408,7 @@ func profileFields(kind string, profile Profile, major int) ([]field, error) {
 			}
 		case "opencode":
 			key = "{env:" + profile.KeyEnv + "}"
-		case "pi":
+		case "pi", "mcode":
 			key = "${" + profile.KeyEnv + "}"
 		}
 	}
@@ -465,6 +492,13 @@ func profileFields(kind string, profile Profile, major int) ([]field, error) {
 			packages = map[string]string{"openai-responses": "@ai-sdk/openai", "openai-completions": "@ai-sdk/openai-compatible", "anthropic-messages": "@ai-sdk/anthropic"}
 			add("config", map[string]any{"name": profile.Name, "npm": packages[profile.Protocol], "options": settings, "models": nativeGatewayModels(kind, profile)}, "provider", provider)
 		}
+	case "mcode":
+		add("config", "custom_provider:"+provider+"/"+profile.Model, "defaultModel")
+		add("config", map[string]any{
+			"name": profile.Name, "api": profile.Protocol, "enabled": true,
+			"options": map[string]any{"baseURL": profile.BaseURL, "apiKey": key},
+			"models":  nativeGatewayModels(kind, profile),
+		}, "custom_provider", provider)
 	case "pi":
 		add("settings", provider, "defaultProvider")
 		add("settings", profile.Model, "defaultModel")

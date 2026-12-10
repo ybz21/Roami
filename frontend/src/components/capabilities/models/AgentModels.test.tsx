@@ -90,7 +90,7 @@ it('restores the original configuration explicitly and prevents deleting the act
   expect(deleteAgentModel).not.toHaveBeenCalled()
 })
 
-for (const kind of ['claude', 'codex', 'opencode', 'pi'] as const) {
+for (const kind of ['claude', 'codex', 'opencode', 'pi', 'mcode'] as const) {
   it(`offers searchable model choices and loads models with the stored credential for ${kind}`, async () => {
     vi.mocked(agentModelOptions).mockResolvedValue(['remote-model-a', 'remote-model-b'])
     render(<AgentModels kind={kind} />)

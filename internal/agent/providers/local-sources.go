@@ -46,7 +46,7 @@ func (s *Store) LocalSources(ctx context.Context, kind string) ([]LocalSource, e
 	}
 	result := []LocalSource{}
 	err := s.locked(func(state *catalog) error {
-		config, err := readNative(ctx, kind, false)
+		config, err := s.readNative(ctx, kind, false)
 		if err != nil {
 			return err
 		}
@@ -112,6 +112,22 @@ func (s *Store) LocalSources(ctx context.Context, kind string) ([]LocalSource, e
 						}
 						add("native:"+group+":"+id, Profile{Name: id, BaseURL: textAt(values, group, id, options, "baseURL"), APIKey: textAt(values, group, id, options, "apiKey"), Model: model, Protocol: protocol, AuthMode: "api_key"}, supported)
 					}
+				}
+			case "mcode":
+				current := config.current(kind)
+				providers, _ := values["custom_provider"].(map[string]any)
+				for id, row := range providers {
+					provider, _ := row.(map[string]any)
+					if provider["enabled"] == false || textAt(provider, "kind") == "oauth" || textAt(provider, "options", "authMode") == "oauth" {
+						continue
+					}
+					model := ""
+					if current.Provider == id {
+						model = current.Model
+					}
+					protocol := textAt(provider, "api")
+					add("native:"+id, Profile{Name: textAt(provider, "name"), BaseURL: textAt(provider, "options", "baseURL"),
+						APIKey: textAt(provider, "options", "apiKey"), Model: model, Protocol: protocol, AuthMode: "api_key"}, containsProtocol(protocol))
 				}
 			case "pi":
 				if doc.Name != "models" {

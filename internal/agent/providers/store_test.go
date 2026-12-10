@@ -42,7 +42,7 @@ func TestProviderPresetsApplyRestoreAndDoNotExposeCredentials(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			store, home := isolatedProviderStore(t)
 			ctx := context.Background()
-			config, err := loadNative(ctx, kind)
+			config, err := store.loadNative(ctx, kind)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -60,12 +60,12 @@ func TestProviderPresetsApplyRestoreAndDoNotExposeCredentials(t *testing.T) {
 			if err := writePrivate(filepath.Join(home, ".codex", "auth.json"), []byte(`{"existingLogin":"preserve"}`)); err != nil {
 				t.Fatal(err)
 			}
-			before, _ := loadNative(ctx, kind)
+			before, _ := store.loadNative(ctx, kind)
 			p, err := store.Save(ctx, kind, "", modelInput(kind))
 			if err != nil {
 				t.Fatal(err)
 			}
-			config, _ = loadNative(ctx, kind)
+			config, _ = store.loadNative(ctx, kind)
 			if before.revision() != config.revision() {
 				t.Fatal("saving a preset changed the native configuration")
 			}
@@ -102,7 +102,7 @@ func TestProviderPresetsApplyRestoreAndDoNotExposeCredentials(t *testing.T) {
 			if err != nil || view.ActiveID != "" || view.Profiles[0].Applied {
 				t.Fatalf("restore failed: %+v, %v", view, err)
 			}
-			after, _ := loadNative(ctx, kind)
+			after, _ := store.loadNative(ctx, kind)
 			originalFields, _ := before.capture(defaultFields(kind))
 			restoredFields, _ := after.capture(defaultFields(kind))
 			if digest(originalFields) != digest(restoredFields) {
@@ -133,7 +133,7 @@ func TestExternalNativeChangesRequireFreshRevision(t *testing.T) {
 	ctx := context.Background()
 	p, _ := store.Save(ctx, "claude", "", modelInput("claude"))
 	view, _ := store.View(ctx, "claude")
-	config, _ := loadNative(ctx, "claude")
+	config, _ := store.loadNative(ctx, "claude")
 	path := config.Documents[0].Path
 	if err := writePrivate(path, []byte(`{"model":"external-model","theme":"light"}`)); err != nil {
 		t.Fatal(err)
@@ -208,7 +208,7 @@ func TestMultiFileWriteFailureRollsBackAndPreservesPreset(t *testing.T) {
 	}
 	store, home := isolatedProviderStore(t)
 	ctx := context.Background()
-	config, _ := loadNative(ctx, "pi")
+	config, _ := store.loadNative(ctx, "pi")
 	original := []byte(`{"defaultProvider":"original","defaultModel":"original-model"}`)
 	if err := writePrivate(config.Documents[0].Path, original); err != nil {
 		t.Fatal(err)
@@ -283,7 +283,7 @@ func TestClaudeDefaultsAndCredentialsFollowSelectedModelAndRestore(t *testing.T)
 			if err := writePrivate(path, original); err != nil {
 				t.Fatal(err)
 			}
-			before, _ := loadNative(ctx, "claude")
+			before, _ := store.loadNative(ctx, "claude")
 			beforeFields, _ := before.capture(defaultFields("claude"))
 			if legacy {
 				err := store.locked(func(state *catalog) error {
@@ -326,7 +326,7 @@ func TestClaudeDefaultsAndCredentialsFollowSelectedModelAndRestore(t *testing.T)
 			if _, err = store.Restore(ctx, "claude", view.Revision); err != nil {
 				t.Fatal(err)
 			}
-			restored, _ := loadNative(ctx, "claude")
+			restored, _ := store.loadNative(ctx, "claude")
 			afterFields, _ := restored.capture(defaultFields("claude"))
 			if digest(beforeFields) != digest(afterFields) {
 				t.Fatal("did not restore model aliases, helper and picker")
@@ -381,7 +381,7 @@ func TestClaudeGatewayKeepsPickerSelectionAcrossLaunchesAndRestoresDefaults(t *t
 	if !applied.Profiles[0].Applied {
 		t.Fatal("the updated gateway setup is not marked applied")
 	}
-	config, _ := loadNative(ctx, "claude")
+	config, _ := store.loadNative(ctx, "claude")
 	values, _ := config.Documents[0].values()
 	if textAt(values, "env", "ANTHROPIC_MODEL") != "" || textAt(values, "env", "ANTHROPIC_DEFAULT_MODEL") != input.Model {
 		t.Fatal("gateway overrides the model chosen in Claude's picker")
@@ -400,7 +400,7 @@ func TestClaudeGatewayKeepsPickerSelectionAcrossLaunchesAndRestoresDefaults(t *t
 	if err != nil {
 		t.Fatal(err)
 	}
-	config, _ = loadNative(ctx, "claude")
+	config, _ = store.loadNative(ctx, "claude")
 	values, _ = config.Documents[0].values()
 	if string(valueAt(values, []string{"availableModels"})) != `["sonnet"]` {
 		t.Fatal("switching away from the gateway did not restore the original allowlist")
@@ -408,7 +408,7 @@ func TestClaudeGatewayKeepsPickerSelectionAcrossLaunchesAndRestoresDefaults(t *t
 	if _, err := store.Restore(ctx, "claude", official.Revision); err != nil {
 		t.Fatal(err)
 	}
-	restored, _ := loadNative(ctx, "claude")
+	restored, _ := store.loadNative(ctx, "claude")
 	values, _ = restored.Documents[0].values()
 	if textAt(values, "env", "ANTHROPIC_MODEL") != "old" || textAt(values, "env", "ANTHROPIC_DEFAULT_MODEL") != "old-default" || textAt(values, "env", "ANTHROPIC_DEFAULT_FABLE_MODEL") != "old-fable" {
 		t.Fatal("gateway did not restore the original defaults")
@@ -433,7 +433,7 @@ func TestCodexGatewayUsesRemoteCatalogAndRestoresLocalCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	config, _ := loadNative(ctx, "codex")
+	config, _ := store.loadNative(ctx, "codex")
 	values, _ := config.Documents[0].values()
 	provider := textAt(values, "model_provider")
 	if textAt(values, "model_catalog_json") != "" || textAt(values, "model_providers", provider, "model_catalog_url") != input.BaseURL+"/models" {
@@ -442,7 +442,7 @@ func TestCodexGatewayUsesRemoteCatalogAndRestoresLocalCatalog(t *testing.T) {
 	if _, err := store.Restore(ctx, "codex", applied.Revision); err != nil {
 		t.Fatal(err)
 	}
-	config, _ = loadNative(ctx, "codex")
+	config, _ = store.loadNative(ctx, "codex")
 	values, _ = config.Documents[0].values()
 	if textAt(values, "model_catalog_json") != "/original/models.json" {
 		t.Fatal("original local catalog was not restored")
@@ -463,7 +463,7 @@ func TestGatewayModelRefreshPreservesNativeSelectionAndProviderEdits(t *testing.
 	if _, err := store.Apply(ctx, "pi", profile.ID, before.Revision); err != nil {
 		t.Fatal(err)
 	}
-	config, _ := loadNative(ctx, "pi")
+	config, _ := store.loadNative(ctx, "pi")
 	update, err := config.render([]field{{Document: "settings", Path: []string{"defaultModel"}, Value: jsonValue("chosen")}})
 	if err != nil {
 		t.Fatal(err)
@@ -479,7 +479,7 @@ func TestGatewayModelRefreshPreservesNativeSelectionAndProviderEdits(t *testing.
 	if view.Current.Model != "chosen" || !view.Changed || len(view.Profiles[0].Models) != 3 {
 		t.Fatalf("refresh did not preserve the changed native default: %+v", view)
 	}
-	config, _ = loadNative(ctx, "pi")
+	config, _ = store.loadNative(ctx, "pi")
 	update, err = config.render([]field{{Document: "models", Path: []string{"providers", providerID(Profile{ID: profile.ID}), "name"}, Value: jsonValue("Edited by user")}})
 	if err != nil {
 		t.Fatal(err)
@@ -502,7 +502,7 @@ func TestFactoryModeClearsCustomConnectionAndKeepsOriginalBackup(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			store, home := isolatedProviderStore(t)
 			ctx := context.Background()
-			config, err := loadNative(ctx, kind)
+			config, err := store.loadNative(ctx, kind)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -521,7 +521,7 @@ func TestFactoryModeClearsCustomConnectionAndKeepsOriginalBackup(t *testing.T) {
 			if err := writePrivate(loginPath, []byte(`{"account":"keep"}`)); err != nil {
 				t.Fatal(err)
 			}
-			before, _ := loadNative(ctx, kind)
+			before, _ := store.loadNative(ctx, kind)
 			original, _ := before.capture(defaultFields(kind))
 			profile, err := store.Save(ctx, kind, "", modelInput(kind))
 			if err != nil {
@@ -538,7 +538,7 @@ func TestFactoryModeClearsCustomConnectionAndKeepsOriginalBackup(t *testing.T) {
 			if official.Mode != "official" || official.ActiveID != "" || official.Profiles[0].Applied || !official.CanRestore {
 				t.Fatalf("factory mode state: %+v", official)
 			}
-			cfg, _ := loadNative(ctx, kind)
+			cfg, _ := store.loadNative(ctx, kind)
 			if cfg.current(kind).Model != "" {
 				t.Fatal("factory mode kept custom model")
 			}
@@ -579,7 +579,7 @@ func TestFactoryModeClearsCustomConnectionAndKeepsOriginalBackup(t *testing.T) {
 			if _, err := store.Restore(ctx, kind, v.Revision); err != nil {
 				t.Fatal(err)
 			}
-			restored, _ := loadNative(ctx, kind)
+			restored, _ := store.loadNative(ctx, kind)
 			fields, _ := restored.capture(defaultFields(kind))
 			if digest(original) != digest(fields) {
 				t.Fatal("factory switch replaced the original recovery backup")
@@ -595,7 +595,7 @@ func TestFactoryModeClearsCustomConnectionAndKeepsOriginalBackup(t *testing.T) {
 func TestExistingOpenCodeConnectionIsShownAsCustom(t *testing.T) {
 	store, _ := isolatedProviderStore(t)
 	ctx := context.Background()
-	cfg, err := loadNative(ctx, "opencode")
+	cfg, err := store.loadNative(ctx, "opencode")
 	if err != nil {
 		t.Fatal(err)
 	}

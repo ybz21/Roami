@@ -12,7 +12,7 @@ func TestInterruptedApplyRecovery(t *testing.T) {
 		t.Run(scenario, func(t *testing.T) {
 			store, _ := isolatedProviderStore(t)
 			ctx := context.Background()
-			before, err := loadNative(ctx, "pi")
+			before, err := store.loadNative(ctx, "pi")
 			if err != nil {
 				t.Fatal(err)
 			}

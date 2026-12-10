@@ -6,7 +6,7 @@ import { AgentLogo, RoamiLogo, GearIcon, SearchIcon } from '../../../icons'
 import RoamiAgentModels from '../models/RoamiAgentModels'
 import RoamiAgentMemory from '../models/RoamiAgentMemory'
 import { type AgentKind, agentName } from '../../../agent-kind'
-import { agentCommand } from '../../../agent-command'
+import { agentCommand, agentCommandKeys } from '../../../agent-command'
 import { checkAgent, discoverAgents, installAgent, upgradeAgent, verifyAgent, type RegisteredAgent } from '../../../agent-registry'
 import { useI18n } from '../../../i18n'
 import { useLayout } from '../../../layout'
@@ -20,7 +20,6 @@ import './capabilities.css'
 import './agents.css'
 
 const intervals = [30, 60, 300]
-const commandKeys: Partial<Record<string, keyof Preferences>> = { claude: 'claudeCommand', codex: 'codexCommand', opencode: 'opencodeCommand', pi: 'piCommand' }
 
 type AgentCatalogProps = { embedded?: boolean; mainVerified?: boolean; initialKind?: string; initialSection?: string; onSelect: (kind: string) => void; onLaunch?: (kind: AgentKind) => Promise<void> }
 export function AgentCatalog(props: AgentCatalogProps) {
@@ -187,7 +186,7 @@ function AgentCommandForm({ kind, defaultCommand }: { kind: AgentKind; defaultCo
   const [draft, setDraft] = useState(''), [baseline, setBaseline] = useState('')
   const [ready, setReady] = useState(false), [saving, setSaving] = useState(false), [failed, setFailed] = useState(false)
   const hydrated = useRef(false)
-  const key = commandKeys[kind]
+  const key = agentCommandKeys[kind]
   useEffect(() => {
     if (hydrated.current || !preferencesLoaded()) return
     const command = agentCommand(kind, prefs, defaultCommand)
@@ -205,7 +204,7 @@ function AgentCommandForm({ kind, defaultCommand }: { kind: AgentKind; defaultCo
   }
   return <form className="tt-agent-command" onSubmit={event => { event.preventDefault(); void save() }}>
     <label>{t('capabilities.agents.command')}<Input aria-label={t('capabilities.agents.command')} value={draft} placeholder={kind} disabled={!ready || saving} autoComplete="off" onChange={event => setDraft(event.target.value)} /></label>
-    <p>{t('capabilities.agents.commandHint')}</p>
+    <p>{t(kind === 'mcode' ? 'capabilities.agents.mcodeCommandHint' : 'capabilities.agents.commandHint')}</p>
     {failed && <Alert type="error" showIcon message={t('settings.preference.failed')} />}
     <Button type="primary" htmlType="submit" disabled={!ready || draft === baseline} loading={saving}>{t('capabilities.saveChanges')}</Button>
   </form>

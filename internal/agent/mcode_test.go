@@ -2,6 +2,12 @@ package agent
 
 import "testing"
 
+func TestMCodeModelConfiguration(t *testing.T) {
+	if !Describe(Get("mcode")).Models || Describe(Get("antigravity")).Models {
+		t.Fatal("wrong native model configuration capability")
+	}
+}
+
 func TestIsMCodeCommandWithEnvOptions(t *testing.T) {
 	for _, input := range []string{
 		"env -i HOME=/home/user PATH=/usr/bin /opt/mcode",

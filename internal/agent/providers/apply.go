@@ -35,7 +35,7 @@ func (s *Store) apply(ctx context.Context, kind, profileID, revision string, res
 	var result View
 	err := s.locked(func(state *catalog) error {
 		current := stateFor(state, kind)
-		config, err := loadNative(ctx, kind)
+		config, err := s.loadNative(ctx, kind)
 		if err != nil {
 			return err
 		}

@@ -13,10 +13,11 @@ import (
 	"testing"
 
 	"github.com/ybz21/Roami/internal/agent/providers"
+	"gopkg.in/yaml.v3"
 )
 
 func TestNativeAgentDefaultsAndCompleteModelCatalogs(t *testing.T) {
-	for _, kind := range []string{"pi", "opencode", "codex"} {
+	for _, kind := range []string{"pi", "opencode", "codex", "mcode"} {
 		t.Run(kind, func(t *testing.T) {
 			var got string
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -69,6 +70,23 @@ func TestNativeAgentDefaultsAndCompleteModelCatalogs(t *testing.T) {
 				if len(provider["models"].(map[string]any)) != 3 {
 					t.Fatal("OpenCode cannot select all routes and default")
 				}
+			case "mcode":
+				var config struct {
+					Default   string `yaml:"defaultModel"`
+					Providers map[string]struct {
+						API    string                           `yaml:"api"`
+						Models map[string]struct{ Name string } `yaml:"models"`
+					} `yaml:"custom_provider"`
+				}
+				raw, err := os.ReadFile(view.ConfigPaths[0])
+				if err != nil || yaml.Unmarshal(raw, &config) != nil || !strings.HasSuffix(config.Default, "/"+gatewayDefaultModel) || len(config.Providers) != 1 {
+					t.Fatal("invalid MiniMax Code default or provider")
+				}
+				for _, provider := range config.Providers {
+					if provider.API != "openai-completions" || len(provider.Models) != 3 || provider.Models[gatewayDefaultModel].Name != "Roami Default" {
+						t.Fatal("MiniMax Code cannot select all routes and default")
+					}
+				}
 			case "codex":
 				raw, _ := os.ReadFile(filepath.Join(os.Getenv("CODEX_HOME"), "config.toml"))
 				if !strings.Contains(string(raw), `"model_catalog_url" = "`+s.baseURL+`/v1/models"`) {
@@ -101,7 +119,7 @@ func TestNativeAgentDefaultsAndCompleteModelCatalogs(t *testing.T) {
 				t.Fatalf("key rotation failed: %d %s", w.Code, w.Body)
 			}
 			view, _ = s.agents.View(context.Background(), kind)
-			if (kind == "pi" || kind == "opencode") && len(view.Profiles[0].Models) != 3 {
+			if kind != "codex" && len(view.Profiles[0].Models) != 3 {
 				t.Fatal("key rotation lost the native model catalog")
 			}
 			path, payload := "/v1/chat/completions", `{"model":"roami-default","messages":[{"role":"user","content":"hi"}]}`
@@ -130,7 +148,7 @@ func TestNativeGatewayInventoriesFollowCatalogChanges(t *testing.T) {
 	ctx := context.Background()
 	h := catalogHandler(t, "https://upstream.example/v1", "openai-completions")
 	s := h.Catalog
-	for _, kind := range []string{"pi", "opencode"} {
+	for _, kind := range []string{"pi", "opencode", "mcode"} {
 		view, err := s.agents.View(ctx, kind)
 		if err != nil {
 			t.Fatal(err)
@@ -151,7 +169,7 @@ func TestNativeGatewayInventoriesFollowCatalogChanges(t *testing.T) {
 		if err := s.update(ctx, catalog); err != nil {
 			t.Fatal(err)
 		}
-		for _, kind := range []string{"pi", "opencode"} {
+		for _, kind := range []string{"pi", "opencode", "mcode"} {
 			view, err := s.agents.View(ctx, kind)
 			if err != nil || len(view.Profiles) != 1 || !view.Profiles[0].Applied || view.Current.Model != want[0].ID || !slices.Equal(view.Profiles[0].Models, want) {
 				t.Fatalf("%s default or inventory mismatch: %+v, %v", kind, view, err)

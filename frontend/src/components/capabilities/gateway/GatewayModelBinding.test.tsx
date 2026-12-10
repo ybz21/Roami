@@ -41,7 +41,7 @@ it('marks a matching gateway profile as applied', async () => {
   expect(screen.queryByText('hub.directConnection')).toBeNull()
   expect(screen.getByText('hub.gatewayCurrent')).toBeTruthy()
 })
-it.each(['pi', 'opencode'] as const)('recognizes a published model ID already applied to %s', async kind => {
+it.each(['pi', 'opencode', 'mcode'] as const)('recognizes a published model ID already applied to %s', async kind => {
   const publishedModelIds = { 'model-a': 'roami.gateway/rack-03/compute-01/inference/route/coding-main', 'model-b': 'roami.gateway/rack-03/compute-01/inference/route/model-b' }
   const profile = {
     ...view.profiles[0],
@@ -61,7 +61,7 @@ it.each(['upstream-a', 'model-a'])('does not match a direct preset to a differen
   expect(api).not.toHaveBeenCalledWith('POST', '/agent/model-gateway/catalog/source-models', expect.anything(), expect.anything())
 })
 
-it.each(['claude', 'codex', 'opencode', 'pi'] as const)('applies the gateway default to %s without selecting or fetching a source', async kind => {
+it.each(['claude', 'codex', 'opencode', 'pi', 'mcode'] as const)('applies the gateway default to %s without selecting or fetching a source', async kind => {
   vi.mocked(api).mockResolvedValue({ data: { revision: 'catalog-r1', sources, models, drafts: [], uses: {}, baseUrl: view.profiles[0].baseUrl, defaultModel: 'model-b' } })
   render(<App><GatewayModelBinding kind={kind} view={{ ...view, ...official }} onChanged={async () => {}} /></App>)
   fireEvent.click(screen.getByRole('radio', { name: 'hub.mode.custom' }))
@@ -132,7 +132,7 @@ it('shows an empty state until the gateway has a selectable model', async () => 
   expect(screen.getByRole('link', { name: 'hub.manageSources' })).toBeTruthy()
 })
 
-it.each(['claude', 'codex', 'opencode', 'pi'])('applies a published Chat Completions model by route ID to %s', async kind => {
+it.each(['claude', 'codex', 'opencode', 'pi', 'mcode'])('applies a published Chat Completions model by route ID to %s', async kind => {
   const alias = 'coding-gateway'
   vi.mocked(api).mockResolvedValue({ data: { ...catalog, models: [{ ...models[0], protocol: 'openai-completions', gatewayAlias: alias }] } })
   render(<App><GatewayModelBinding kind={kind} view={{ ...view, ...official }} onChanged={async () => {}} /></App>)
@@ -150,7 +150,7 @@ it.each(['claude', 'codex', 'opencode', 'pi'])('applies a published Chat Complet
   await waitFor(() => expect(api).toHaveBeenCalledWith('POST', '/agent/model-gateway/catalog/apply', { kind, model: 'model-a', revision: 'native-r1', catalogRevision: 'catalog-r1' }))
 })
 
-it.each(['pi', 'opencode'] as const)('allows syncing a changed gateway catalog to %s without losing the current model', async kind => {
+it.each(['pi', 'opencode', 'mcode'] as const)('allows syncing a changed gateway catalog to %s without losing the current model', async kind => {
   const profile = { ...view.profiles[0], models: models.map(model => ({ id: model.id, name: model.name })) }
   vi.mocked(api).mockResolvedValue({ data: { revision: 'catalog-r1', sources, models, baseUrl: profile.baseUrl } })
   const mounted = render(<App><GatewayModelBinding kind={kind} view={{ ...view, profiles: [profile] }} onChanged={async () => {}} /></App>)
@@ -177,7 +177,7 @@ it('recognizes a Claude routing group alias and preserves the gateway default en
   fireEvent.click(within(await screen.findByRole('tooltip')).getByRole('button', { name: 'capabilities.models.apply' }))
   await waitFor(() => expect(api).toHaveBeenCalledWith('POST', '/agent/model-gateway/catalog/apply', { kind: 'claude', model: 'roami-default', revision: 'native-r1', catalogRevision: 'catalog-r1' }))
 })
-it.each(['pi', 'opencode'] as const)('excludes disabled groups when checking the synced %s catalog', async kind => {
+it.each(['pi', 'opencode', 'mcode'] as const)('excludes disabled groups when checking the synced %s catalog', async kind => {
   const group = { ...models[0], id: 'free-pool', name: 'Free pool', aggregate: true, strategy: 'smart' }
   const active = [...models, group], disabled = { ...group, id: 'disabled-pool', enabled: false }
   const profile = { ...view.profiles[0], models: [{ id: 'roami-default', name: 'Roami Default' }, ...active.map(({ id, name }) => ({ id, name }))] }

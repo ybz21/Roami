@@ -4,7 +4,7 @@ import type { Preferences } from './preferences'
 
 const prefs = {
   claudeCommand: 'claude', codexCommand: 'codex',
-  piCommand: '/opt/bin/pi', opencodeCommand: 'opencode',
+  piCommand: '/opt/bin/pi', opencodeCommand: 'opencode', mcodeCommand: '/opt/bin/mcode --model custom_provider:demo/vendor/model',
 } as Preferences
 
 describe('agent launch command', () => {
@@ -13,6 +13,9 @@ describe('agent launch command', () => {
     expect(agentCommand('codex', prefs)).toBe('codex')
     expect(agentCommand('pi', prefs)).toBe('/opt/bin/pi')
     expect(agentCommand('opencode', prefs)).toBe('opencode')
+    expect(agentLaunch('mcode', prefs)).toBe('/opt/bin/mcode --model custom_provider:demo/vendor/model')
+    expect(agentCommand('mcode', { ...prefs, mcodeCommand: ' ' })).toBe('mcode')
+    expect(agentCommand('mcode', { ...prefs, agentCommands: { mcode: 'mcode --model official/model' } })).toBe('mcode --model official/model')
   })
 
   it('keeps the initial task inside the interactive OpenCode session', () => {
