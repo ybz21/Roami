@@ -20,7 +20,7 @@ vi.mock('./useSwarmPrivateMessages', () => ({
 vi.mock('../agent/workspace/useAgentData', () => ({ useAgentData: () => ({ value: test.nativeSessions, failed: false, refresh: test.refresh }) }))
 vi.mock('../../api', () => ({ api: (...args: unknown[]) => test.api(...args) }))
 vi.mock('../../layout', () => ({ useLayout: () => ({ phone: test.phone }) }))
-vi.mock('../../i18n', () => ({ useI18n: () => ({ t: (key: string) => key === 'swarm.conversation.main' ? 'Main' : key, locale: 'en-US' }) }))
+vi.mock('../../i18n', () => ({ useI18n: () => ({ t: (key: string) => ({ 'swarm.conversation.main': 'Main', 'swarm.chat.mainAuthor': 'Roami Main' })[key] || key, locale: 'en-US' }) }))
 vi.mock('./useSwarmSnapshot', () => ({ useSwarmSnapshot: test.snapshot }))
 vi.mock('../cluster/node-url', () => ({ nodeApi: (path: string) => path, currentNodeId: () => null, useCurrentNodeId: () => null }))
 vi.mock('../agent/workspace/agent-page-route', () => ({ openAgentPage: (...args: unknown[]) => test.openTask(...args) }))
@@ -114,6 +114,41 @@ it('does not broadcast private or foreign Main failures to the group', () => {
   chooseConversation('group')
   expect(screen.queryByRole('alert')).toBeNull()
   expect(screen.queryByRole('button', { name: 'swarm.chat.viewMain' })).toBeNull()
+})
+it('renders the bridged Main reply once with its group quote', () => {
+  test.data = { ...test.data!, posts: [
+    { id: 2, author: 'human', text: 'Which checks passed?', createdMs: 5 },
+    { id: 3, author: 'main', authorKind: 'main', kind: 'reply', replyTo: 2, text: 'The browser checks passed.', createdMs: 10 },
+  ], mainMessages: [{ id: 'reply', role: 'assistant', text: 'The browser checks passed.', createdMs: 10 }] }
+  render(<ManagedSwarm id="sw-one" onBack={vi.fn()} openTerm={vi.fn()} />)
+  chooseConversation('group')
+  const log = within(screen.getByRole('log'))
+  expect(log.getAllByText('The browser checks passed.')).toHaveLength(1)
+  const reply = log.getByText('The browser checks passed.').closest('article')!
+  expect(within(reply).getByRole('button', { name: 'Roami Main' })).toBeTruthy()
+  expect(reply.querySelector('blockquote')?.textContent).toBe('Which checks passed?')
+})
+it('runs recovery from the failed delivery once and refreshes without sending another message', async () => {
+  test.data = { ...test.data!, posts: [{ id: 2, author: 'human', text: 'Check the result', createdMs: 5, mainTurn: { id: 'shared-turn', conversationId: 'main', state: 'failed' } }] }
+  let resolve!: (result: { data: { status: string } }) => void
+  test.api.mockReturnValueOnce(new Promise(done => { resolve = done }))
+  const view = render(<ManagedSwarm id="sw-one" onBack={vi.fn()} openTerm={vi.fn()} />)
+  chooseConversation('group')
+  const recovery = screen.getByRole<HTMLButtonElement>('button', { name: 'swarm.sessionRecovery.action' })
+  fireEvent.click(recovery)
+  expect(recovery.disabled).toBe(true)
+  expect(recovery.getAttribute('aria-busy')).toBe('true')
+  expect(recovery.textContent).toBe('swarm.sessionRecovery.working')
+  fireEvent.click(recovery)
+  expect(test.api.mock.calls).toEqual([['POST', '/agent/swarms/sw-one/recovery/run']])
+  resolve({ data: { status: 'ok' } })
+  await waitFor(() => expect(recovery.disabled).toBe(false))
+  expect(test.refresh).toHaveBeenCalled()
+  expect(screen.getByText('swarm.pulse.recoveryOk')).toBeTruthy()
+  test.data = { ...test.data!, archived: true }
+  view.rerender(<ManagedSwarm id="sw-one" onBack={vi.fn()} openTerm={vi.fn()} />)
+  expect(screen.queryByRole('button', { name: 'swarm.sessionRecovery.action' })).toBeNull()
+  expect(screen.getByRole('button', { name: 'swarm.chat.viewMain' })).toBeTruthy()
 })
 it('keeps a reported task in review and opens the original task outputs', () => {
   render(<ManagedSwarm id="sw-one" onBack={vi.fn()} openTerm={vi.fn()} />)

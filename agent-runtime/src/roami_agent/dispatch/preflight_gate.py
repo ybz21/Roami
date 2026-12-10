@@ -21,6 +21,7 @@ from roami_agent.protocol.identity import identity, now_ms
 from roami_agent.protocol.serialization import encoded
 from roami_agent.providers.gateway_preflight import check_route, configured_route
 from roami_agent.providers.native_revival import (
+    REBUILDABLE_BINDING_CODES,
     assert_revival_safe,
     prepare_rebuild,
     prepare_revival,
@@ -30,12 +31,9 @@ from roami_agent.storage import swarm_goal_pulse as pulse
 from roami_agent.storage import swarm_recovery_attempts as attempts
 from roami_agent.storage import workspace_reservations as leases
 from roami_agent.storage.database import event, row, rows
-from roami_agent.storage.external_action_reconciliation import (
-    recover_unsettled_actions,
-    unresolved_action_count,
-)
 from roami_agent.storage.swarm_delegations import current_delegation
-from roami_agent.storage.swarm_repository import changed, group, team_conversations
+from roami_agent.storage.swarm_recovery_evidence import pending as recovery_evidence_pending
+from roami_agent.storage.swarm_repository import changed, group
 from roami_agent.storage.swarm_work_pause import active_pause
 from roami_agent.storage.task_session_closures import assert_session_open
 from roami_agent.storage.transcript_repository import pending_question
@@ -46,18 +44,6 @@ BINDING_CHANGED = "SESSION_RECOVERY_BINDING_CONFLICT"
 UNCONFIRMED = "SWARM_PREFLIGHT_UNCONFIRMED"
 SELF_HEAL_EXHAUSTED = pulse.SELF_HEAL_EXHAUSTED
 RETRYABLE = pulse.RETRYABLE
-REBUILDABLE_BINDING_CODES = frozenset(
-    {
-        "SESSION_BINDING_UNAVAILABLE",
-        "SESSION_TARGET_NOT_FOUND",
-        "SESSION_RECOVERY_STOP_UNCONFIRMED",
-        "SESSION_RECOVERY_EXPLICITLY_CLOSED",
-        "SESSION_RECOVERY_WORKSPACE_CHANGED",
-        "SESSION_RECOVERY_HOOKS_UNAVAILABLE",
-        "SESSION_RECOVERY_TRANSCRIPT_UNAVAILABLE",
-        "SESSION_DIRECTORY_CHANGED",
-    }
-)
 
 
 def classify_fault(code):
@@ -76,27 +62,7 @@ def _gateway_routed(executor, *sources):
 
 
 def _evidence(db, team, *, reconcile=False):
-    conversations = team_conversations(db, team)
-    scope = encoded(conversations)
-    if reconcile:
-        recover_unsettled_actions(db, scope)
-    if unresolved_action_count(db, team["owner_id"], conversations) or row(
-        db,
-        "SELECT 1 FROM tool_calls x JOIN turns t ON t.id=x.turn_id "
-        "WHERE t.conversation_id IN (SELECT value FROM json_each(?)) "
-        "AND x.effect='write' AND x.state IN ('running','unknown','planned') "
-        "UNION ALL SELECT 1 FROM session_dispatches d "
-        "WHERE d.conversation_id IN (SELECT value FROM json_each(?)) "
-        "AND (d.delivery_state IN ('unknown','prepared') OR "
-        "(d.delivery_state='delivered' AND d.final_status IS NULL)) "
-        "UNION ALL SELECT 1 FROM swarm_work_items w JOIN task_attempts a ON a.task_id=w.task_id "
-        "WHERE w.swarm_id=? AND (a.state='unknown' OR "
-        "json_extract(native_content(a.result_json),'$.outcomeKnown')=0 OR "
-        "json_extract(native_content(a.result_json),'$.inputStopped')=0) LIMIT 1",
-        (scope, scope, team["id"]),
-    ):
-        return EVIDENCE_PENDING
-    return None
+    return EVIDENCE_PENDING if recovery_evidence_pending(db, team, reconcile=reconcile) else None
 
 
 def _bindings(db, team):

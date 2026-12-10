@@ -347,9 +347,12 @@ def mount_swarm_routes(app, runtime, *, socket_auth=None):
         sid: str,
         owner: Owner,
         before: int | None = Query(None, ge=1),
+        after: int | None = Query(None, ge=1),
         limit: int = Query(50, ge=1, le=100),
     ):
-        return {"data": await runtime.swarms.posts(owner, sid, before=before, limit=limit)}
+        return {
+            "data": await runtime.swarms.posts(owner, sid, before=before, after=after, limit=limit)
+        }
 
     @app.get("/v1/swarms/{sid}/inbox")
     async def swarm_inbox(

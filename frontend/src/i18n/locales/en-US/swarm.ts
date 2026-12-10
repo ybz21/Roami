@@ -369,6 +369,7 @@ export default {
   'swarm.managed.state.idle': 'Idle',
   'swarm.managed.deliveryPending': 'Awaiting delivery confirmation',
   'swarm.chat.mainReplyFailed': 'Main could not finish processing this message.',
+  'swarm.chat.mainAuthor': 'Roami Main',
   'swarm.chat.mainModelWait': 'Main is waiting for the model. Retrying at {time}.',
   'swarm.chat.viewMain': 'View Main',
   'swarm.managed.filter': 'Filter swarms',

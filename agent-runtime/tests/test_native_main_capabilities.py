@@ -267,6 +267,20 @@ async def test_native_main_uses_actual_registry_gateway_and_original_team(native
         await runtime.main_capabilities.call("swarm_memory_read", payload, "alice")
 
 
+async def test_signed_main_can_read_paged_group_chat(native_main):
+    runtime, main, turn, context = native_main
+    group = await group_for(runtime, main, turn)
+    post = await runtime.swarms.post(
+        "alice", group["id"], {"commandKey": "group-post", "text": "Team check-in"}
+    )
+    result = await runtime.main_capabilities.call(
+        "swarm_chat_read", request(context, {"swarmId": group["id"], "limit": 1}), "alice"
+    )
+    assert result["state"] == "succeeded"
+    assert result["result"]["latestId"] == post["id"]
+    assert result["result"]["posts"][0]["text"] == "Team check-in"
+
+
 @pytest.mark.parametrize("retry_suffix", ["", ":retry-1"])
 async def test_claude_input_uses_signed_registered_capability_launch(
     native_main, monkeypatch, retry_suffix

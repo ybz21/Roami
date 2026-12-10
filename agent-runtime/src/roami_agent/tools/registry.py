@@ -208,6 +208,8 @@ class Tools:
                     "memberYieldSupported",
                 }
             )
+        elif tool.name == "swarm_chat_read":
+            essential_keys.update({"swarmId", "oldestId", "latestId", "hasMore"})
         essential = {
             key: item
             for key, item in (value.items() if isinstance(value, dict) else ())

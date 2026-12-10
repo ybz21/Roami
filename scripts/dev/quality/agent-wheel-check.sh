@@ -73,7 +73,7 @@ import sys
 from roami_agent.storage.migrations import SCHEMA_VERSION
 
 with sqlite3.connect(sys.argv[1]) as db:
-    assert SCHEMA_VERSION == 53
+    assert SCHEMA_VERSION == 54
     assert db.execute("SELECT version FROM schema_meta ORDER BY version").fetchall() == [
         (version,) for version in range(1, SCHEMA_VERSION + 1)
     ]

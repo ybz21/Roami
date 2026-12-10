@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -282,30 +283,40 @@ func TestInvalidInputsNeverReachRuntime(t *testing.T) {
 func TestSSEFollowUsesSequenceAndExitsOnCancellation(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
+	var published atomic.Bool
 	rt := fixtureRuntime(t, func(w http.ResponseWriter, r *http.Request) {
-		if !strings.HasSuffix(r.URL.Path, "/events") {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/posts"):
+			if published.Load() {
+				if r.URL.Query().Get("after") != "1" {
+					t.Error("lost post cursor", r.URL.String())
+				}
+				apiReply(w, chatPage{SwarmID: fixtureID, Posts: []chatPost{{ID: 2, Author: "main", Kind: "reply", Text: "NEW_MESSAGE"}}, OldestID: 2, LatestID: 2})
+			} else {
+				apiReply(w, chatPage{SwarmID: fixtureID, Posts: []chatPost{{ID: 1, Author: "human", Text: "ORIGINAL_MESSAGE"}}, OldestID: 1, LatestID: 1})
+			}
+		case strings.HasSuffix(r.URL.Path, "/events"):
+			if r.URL.Query().Get("after") != "10" || r.Header.Get("Accept") != "text/event-stream" {
+				t.Error("lost sequence", r.URL.String())
+			}
+			published.Store(true)
+			raw, _ := json.Marshal(collaborationFixture())
+			event, _ := json.Marshal(snapshotEvent{ID: 11, Kind: "swarm.snapshot", Payload: raw})
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprintf(w, "data: %s\n\ndata: %s\n\n", event, event)
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+		default:
 			apiReply(w, collaborationFixture())
-			return
 		}
-		if r.URL.Query().Get("after") != "10" || r.Header.Get("Accept") != "text/event-stream" {
-			t.Error("lost sequence", r.URL.String())
-		}
-		value := collaborationFixture()
-		value.Sequence = 11
-		value.Posts = append(value.Posts, post{ID: 2, Author: "main", Text: "NEW_MESSAGE", CreatedMS: 22})
-		raw, _ := json.Marshal(value)
-		event, _ := json.Marshal(snapshotEvent{ID: 11, Kind: "swarm.snapshot", Payload: raw})
-		w.Header().Set("Content-Type", "text/event-stream")
-		fmt.Fprintf(w, "data: %s\n\ndata: %s\n\n", event, event)
-		w.(http.Flusher).Flush()
-		<-r.Context().Done()
 	})
 	writer := &cancelWriter{cancel: cancel, marker: "NEW_MESSAGE"}
 	err := runCommand(ctx, rt, []string{"chat", fixtureID, "--follow", "--json"}, writer, strings.NewReader(""))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Count(writer.String(), "NEW_MESSAGE") != 1 || !strings.Contains(writer.String(), "VERIFIED_RESULT") {
+	if strings.Count(writer.String(), "NEW_MESSAGE") != 1 ||
+		!strings.Contains(writer.String(), "ORIGINAL_MESSAGE") || strings.Contains(writer.String(), "VERIFIED_RESULT") {
 		t.Fatal(writer.String())
 	}
 }
@@ -343,35 +354,48 @@ func TestSSEReconnectPreservesCursorAndDeduplicatesMessages(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 	queries := make(chan string, 10)
+	var published atomic.Int64
 	rt := fixtureRuntime(t, func(w http.ResponseWriter, r *http.Request) {
-		if !strings.HasSuffix(r.URL.Path, "/events") {
-			apiReply(w, collaborationFixture())
-			return
-		}
 		after := r.URL.Query().Get("after")
-		queries <- after
-		w.Header().Set("Content-Type", "text/event-stream")
-		value := collaborationFixture()
-		value.Posts = append(value.Posts, post{ID: 2, Author: "main", Text: "FIRST_DELIVERY", CreatedMS: 22})
-		emit := func(id int64) {
-			raw, _ := json.Marshal(value)
-			event, _ := json.Marshal(snapshotEvent{ID: id, Kind: "swarm.snapshot", Payload: raw})
-			fmt.Fprintf(w, "data: %s\n\n", event)
-			w.(http.Flusher).Flush()
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/posts"):
+			page := chatPage{SwarmID: fixtureID, Posts: []chatPost{}}
+			if after == "1" && published.Load() >= 2 {
+				page.Posts = append(page.Posts, chatPost{ID: 2, Author: "main", Text: "FIRST_DELIVERY"})
+				page.OldestID, page.LatestID = 2, 2
+			}
+			if after == "2" && published.Load() >= 3 {
+				page.Posts = append(page.Posts, chatPost{ID: 3, Author: "main", Text: "AFTER_RECONNECT"})
+				page.OldestID, page.LatestID = 3, 3
+			}
+			apiReply(w, page)
+		case strings.HasSuffix(r.URL.Path, "/events"):
+			queries <- after
+			w.Header().Set("Content-Type", "text/event-stream")
+			emit := func(id int64) {
+				raw, _ := json.Marshal(collaborationFixture())
+				event, _ := json.Marshal(snapshotEvent{ID: id, Kind: "swarm.snapshot", Payload: raw})
+				fmt.Fprintf(w, "data: %s\n\n", event)
+				w.(http.Flusher).Flush()
+			}
+			if after == "10" {
+				published.Store(2)
+				emit(11)
+				return
+			}
+			if after != "11" {
+				t.Error("lost reconnect cursor", after)
+			}
+			published.Store(3)
+			emit(11)
+			emit(12)
+			<-r.Context().Done()
+		default:
+			apiReply(w, collaborationFixture())
 		}
-		emit(11)
-		if after == "10" {
-			return
-		}
-		if after != "11" {
-			t.Error("lost reconnect cursor", after)
-		}
-		value.Posts = append(value.Posts, post{ID: 3, Author: "main", Text: "AFTER_RECONNECT", CreatedMS: 23})
-		emit(12)
-		<-r.Context().Done()
 	})
 	writer := &cancelWriter{cancel: cancel, marker: "AFTER_RECONNECT"}
-	if err := runCommand(ctx, rt, []string{"chat", fixtureID, "--follow", "--json"}, writer, strings.NewReader("")); err != nil {
+	if err := runCommand(ctx, rt, []string{"chat", fixtureID, "--after", "1", "--follow", "--json"}, writer, strings.NewReader("")); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Count(writer.String(), "FIRST_DELIVERY") != 1 || strings.Count(writer.String(), "AFTER_RECONNECT") != 1 {
@@ -384,6 +408,7 @@ func TestSSEReconnectPreservesCursorAndDeduplicatesMessages(t *testing.T) {
 		t.Fatal("cursor not retained")
 	}
 }
+
 func TestPrivateMemberPostFlagsCarryActualRunBinding(t *testing.T) {
 	rt := fixtureRuntime(t, func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasSuffix(r.URL.Path, "/member-posts") {

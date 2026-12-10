@@ -134,7 +134,7 @@ def record_post(db, group, spec, author, task_id, binding, delivery_key):
         require_member_intake(target)
     post_id = db.execute(
         "INSERT INTO swarm_posts(swarm_id,author,text,task_id,created_ms,delivery_key,"
-        "private_member_id,private_work_id,private_task_revision) VALUES(?,?,?,?,?,?,?,?,?)",
+        "private_member_id,private_work_id,private_task_revision,turn_id) VALUES(?,?,?,?,?,?,?,?,?,?)",
         (
             group["id"],
             author,
@@ -145,6 +145,7 @@ def record_post(db, group, spec, author, task_id, binding, delivery_key):
             recipient if spec.get("audience") else None,
             spec["workId"] if spec.get("audience") else None,
             spec["taskRevision"] if spec.get("audience") else None,
+            binding.get("turnId") if author_kind == "main" else None,
         ),
     ).lastrowid
     db.execute(

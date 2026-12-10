@@ -3,7 +3,13 @@
 from copy import deepcopy
 from dataclasses import replace
 
-SWARM_READS = {"swarm_status", "swarm_member", "swarm_inbox_read", "swarm_memory_read"}
+SWARM_READS = {
+    "swarm_status",
+    "swarm_member",
+    "swarm_chat_read",
+    "swarm_inbox_read",
+    "swarm_memory_read",
+}
 SWARM_WRITES = {
     "swarm_action_approval",
     "swarm_goal_wait",
@@ -45,6 +51,11 @@ def operation(tool):
             "use its compact reviewEvidence to select retained artifact IDs and fully read those "
             "artifacts in this turn. Use includeResult=true only when the full executor report "
             "or execution receipt is needed."
+        )
+    elif tool.name == "swarm_chat_read":
+        description = (
+            "Read public group discussion from this batch's bound team. Use after=latestId or "
+            "before=oldestId to page. Use swarm_inbox_read to find replies admitted for this batch."
         )
     elif tool.name == "swarm_inbox_read":
         description = (

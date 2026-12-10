@@ -2,19 +2,25 @@
 
 import asyncio
 import json
+from types import SimpleNamespace
 
 import httpx
 import pytest
 from swarm_socket_fixtures import peer_transport
-from test_runtime import ConversationModel
-from test_swarm_goal_pulse import OWNER, configure, create_goal, due, ledger, write
+from test_native_main import stopped
+from test_runtime import ConversationModel, until
+from test_swarm_goal_pulse import OWNER, claim, configure, create_goal, due, ledger, write
 
 from roami_agent.app import Runtime
-from roami_agent.dispatch.swarm_provider_generations import bind_prepared_member
+from roami_agent.coordinator.main_execution import main_binding
+from roami_agent.dispatch.swarm_provider_generations import bind_prepared_member, provider_for_work
+from roami_agent.executors.roami_cli import CodingExecutor
 from roami_agent.protocol.errors import DomainError
+from roami_agent.protocol.identity import now_ms
 from roami_agent.protocol.serialization import encoded
 from roami_agent.server.http import create_app
 from roami_agent.server.swarm_socket_auth import SwarmSocketAuth
+from roami_agent.storage import swarm_recovery_attempts as recovery_attempts
 from roami_agent.storage import workspace_reservations as leases
 from roami_agent.storage.database import row, rows
 from roami_agent.storage.external_action_reconciliation import has_unresolved_actions
@@ -2238,5 +2244,218 @@ async def test_native_rebuild_preserves_gateway_routed_false_and_skips_route_che
             observation = await fixture.command("recovery-status", "--key", key)
             assert observation["executor"] == executor
             assert observation["gatewayRouted"] is False
+    finally:
+        await runtime.close()
+
+
+@pytest.mark.parametrize("role", ["main", "member"])
+@pytest.mark.parametrize("case", ["closed", "binding", "direct-binding", "unresolved", "budget"])
+async def test_turn_l2_rebuild_keeps_original_turn_or_task(store, tmp_path, role, case):
+    runtime = Runtime(store, ConversationModel())
+    try:
+        goal = await create_goal(runtime, with_work=role == "member")
+        failure = (
+            "SESSION_BINDING_UNAVAILABLE"
+            if case in {"binding", "direct-binding"}
+            else "SESSION_RECOVERY_EXPLICITLY_CLOSED"
+        )
+        native = RebuildFixture(tmp_path, initial_error=failure)
+        proof = native.register(
+            launch_key="prepared-source",
+            session_id="old-session",
+            provider_id="old-provider",
+            executor="codex",
+            model="test-model",
+            already_closed=case not in {"binding", "direct-binding"},
+        )
+        submitted = []
+
+        async def command(sub, *args, spec=None):
+            if sub == "launch" and spec.get("restoreBinding"):
+                raise DomainError(failure, 409)
+            if sub == "launch" and spec.get("preparedFrom"):
+                if spec["preparedFrom"] == "prepared-source":
+                    raise DomainError(
+                        failure if case == "direct-binding" else "SESSION_TARGET_NOT_FOUND", 409
+                    )
+                submitted.append(spec)
+                binding = native.sessions[spec["preparedFrom"]]
+                return stopped({"session_id": binding["sessionId"], "binding": binding["binding"]})
+            return await native.command(sub, *args, spec=spec)
+
+        def seed(db):
+            member = row(db, "SELECT * FROM swarm_members WHERE swarm_id=?", (goal.sid,))
+            target = "main" if role == "main" else f"member:{member['id']}"
+            if role == "main":
+                db.execute(
+                    "INSERT INTO coordinator_providers VALUES(?,?,?,?,?,?,?,?,?,?)",
+                    (
+                        OWNER,
+                        goal.cid,
+                        1,
+                        "codex",
+                        "test-model",
+                        proof["launchKey"],
+                        proof["sessionId"],
+                        "old-provider",
+                        encoded(proof["sessionBinding"]),
+                        1,
+                    ),
+                )
+            else:
+                team = row(db, "SELECT * FROM swarm_groups WHERE id=?", (goal.sid,))
+                db.execute(
+                    "UPDATE swarm_members SET model='test-model' WHERE id=?", (member["id"],)
+                )
+                bind_prepared_member(db, team, member, member["execution_generation"], proof)
+                db.execute(
+                    "UPDATE swarm_work_items SET model='test-model' WHERE id=?", (goal.work["id"],)
+                )
+                db.execute(
+                    "UPDATE tasks SET state='preparing',intent_json=json_set(intent_json,"
+                    "'$.target.kind','session','$.target.sessionId',?,'$.target.providerLaunchKey',?) WHERE id=?",
+                    (proof["sessionId"], proof["launchKey"], goal.work["task_id"]),
+                )
+            if case == "budget":
+                for index in range(recovery_attempts.SELF_HEAL_MAX_ATTEMPTS):
+                    recovery_attempts.record(
+                        db,
+                        goal.sid,
+                        f"preflight-{index}",
+                        recovery_attempts.REBUILD_STARTED_STEP,
+                        "ok",
+                        stamp=now_ms(),
+                        target=target,
+                    )
+            if case == "unresolved":
+                assistant = row(
+                    db,
+                    "SELECT id,turn_id FROM messages WHERE conversation_id=? AND role='assistant'",
+                    (goal.cid,),
+                )
+                db.execute(
+                    "INSERT INTO tool_calls(id,turn_id,assistant_message_id,tool_name,arguments_json,"
+                    "effect,state,idempotency_key,created_ms,updated_ms) "
+                    "VALUES('unsettled-write',?,?,'fixture','{}','write','unknown','unsettled-key',1,1)",
+                    (assistant["turn_id"], assistant["id"]),
+                )
+            return target
+
+        target = await store.call(seed, write=True)
+        blocked = {
+            "unresolved": "SESSION_RECOVERY_OUTCOME_UNRESOLVED",
+            "budget": "SWARM_SELF_HEAL_EXHAUSTED",
+        }.get(case)
+        if role == "main":
+            accepted = await runtime.swarms.send(
+                OWNER, goal.sid, {"commandKey": "status", "text": "What's the status?"}
+            )
+            runtime.main_executions.executor = SimpleNamespace(command=command)
+            if blocked:
+                turn = await claim(runtime, accepted["turnId"])
+                original = await store.call(lambda db: main_binding(db, OWNER, goal.cid))
+                with pytest.raises(DomainError, match=blocked):
+                    await runtime.main_executions.revive(original, turn)
+            else:
+                await runtime.start()
+                await until(
+                    store,
+                    lambda db: row(
+                        db,
+                        "SELECT 1 FROM turns WHERE id=? AND state='completed'",
+                        (accepted["turnId"],),
+                    ),
+                )
+                posts = (await runtime.swarms.posts(OWNER, goal.sid))["posts"]
+                assert posts[-1]["replyTo"] == posts[-2]["id"]
+                assert posts[-1]["text"] == "Actual native answer"
+                assert (
+                    goal.sid in submitted[0]["prompt"]
+                    and "groupChatPostId" in submitted[0]["prompt"]
+                )
+            current = await store.call(lambda db: main_binding(db, OWNER, goal.cid))
+        else:
+            task, run = await store.call(
+                lambda db: (
+                    row(db, "SELECT * FROM tasks WHERE id=?", (goal.work["task_id"],)),
+                    row(
+                        db,
+                        "SELECT * FROM task_attempts WHERE task_id=? ORDER BY attempt_no DESC LIMIT 1",
+                        (goal.work["task_id"],),
+                    ),
+                )
+            )
+            executor = SimpleNamespace(
+                command=command,
+                db=store,
+                project_workspace=None,
+                check_reserved_provider=None,
+            )
+            launch = {
+                "executor": "codex",
+                "sessionId": proof["sessionId"],
+                "preparedFrom": proof["launchKey"],
+                "key": run["launch_id"],
+                "persistent": True,
+                "prompt": "Continue the member's task.",
+            }
+            if blocked:
+                with pytest.raises(DomainError, match=blocked):
+                    await CodingExecutor.launch(executor, task, run, launch)
+            else:
+                await CodingExecutor.launch(executor, task, run, launch)
+                assert submitted[0]["key"] == run["launch_id"]
+                bound = await store.call(
+                    lambda db: row(
+                        db,
+                        "SELECT t.intent_json,w.execution_generation FROM tasks t "
+                        "JOIN swarm_work_items w ON w.task_id=t.id WHERE t.id=?",
+                        (task["id"],),
+                    )
+                )
+                destination = json.loads(bound["intent_json"])["target"]
+                assert bound["execution_generation"] == 2
+                assert destination["sessionId"] == submitted[0]["sessionId"]
+                assert destination["providerLaunchKey"] == submitted[0]["preparedFrom"]
+            current = await store.call(lambda db: provider_for_work(db, goal.work["id"]))
+
+        started, latest = await store.call(
+            lambda db: (
+                recovery_attempts.recent_attempt_count(
+                    db, goal.sid, target, recovery_attempts.REBUILD_STARTED_STEP, now_ms(), None
+                ),
+                recovery_attempts.latest(db, goal.sid),
+            )
+        )
+        if blocked:
+            assert not submitted and not native.launched_specs
+            assert current["generation"] == 1
+            if case == "budget":
+                assert started == recovery_attempts.SELF_HEAL_MAX_ATTEMPTS
+                assert (latest["step"], latest["status"]) == (
+                    recovery_attempts.REBUILD_STEP,
+                    "blocked",
+                )
+            else:
+                assert started == 0 and latest is None
+        else:
+            assert len(submitted) == len(native.launched_specs) == 1
+            assert current["generation"] == 2 and current["provider_id"] == "rebuilt-provider-1"
+            assert submitted[0]["sessionId"] == current["session_id"]
+            assert started == 1
+            assert (latest["step"], latest["status"]) == (recovery_attempts.REBUILD_STEP, "ok")
+            assert any(sub == "close" for sub, _ in native.calls) == (
+                case in {"binding", "direct-binding"}
+            )
+            if role == "main":
+                event = await store.call(
+                    lambda db: row(
+                        db,
+                        "SELECT payload_json FROM events WHERE kind='project.main.execution.changed' "
+                        "AND conversation_id=? ORDER BY id DESC LIMIT 1",
+                        (goal.cid,),
+                    )
+                )
+                assert json.loads(event["payload_json"])["replacedFrom"] == "prepared-source"
     finally:
         await runtime.close()

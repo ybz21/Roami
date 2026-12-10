@@ -23,6 +23,7 @@ import SwarmWorkspaceDivider, { useSwarmWorkspaceWidth } from './SwarmWorkspaceD
 import SwarmConversations from './SwarmConversations'
 import SwarmMainChat from './SwarmMainChat'
 import SwarmMemberChat from './SwarmMemberChat'
+import SwarmSessionRecovery from './SwarmSessionRecovery'
 import { useSwarmConversationSelection } from './swarm-conversation-selection'
 import { matchesSwarmTaskFilter, swarmTaskFilters, type SwarmTaskFilter } from './swarm-task-filter'
 import ConversationComposer from '../chat/ConversationComposer'
@@ -461,7 +462,7 @@ function SwarmChat({ data, members, currentMembers, recipient, selected, legacyS
   const recipientName = (id?: string | null) => memberFor(id)?.name || t('swarm.conversation.members')
   const identity = (item: (typeof messages)[number]) => {
     if (item.authorKind === 'human' || item.author === 'human') return { name: t('swarm.chat.you'), kind: 'human', role: '' }
-    if (item.authorKind === 'main' || item.author === 'main') return { name: t('swarm.conversation.main'), kind: 'main', role: t('swarm.conversation.mainRole') }
+    if (item.authorKind === 'main' || item.author === 'main') return { name: t('swarm.chat.mainAuthor'), kind: 'main', role: t('swarm.conversation.mainRole') }
     const member = members.find(entry => entry.name === item.author || entry.registered?.name === item.author)
     return { name: member?.name || item.author, kind: 'member', role: member?.executor || '' }
   }
@@ -569,7 +570,10 @@ function SwarmChat({ data, members, currentMembers, recipient, selected, legacyS
         {item.pending && <span className="swarm-note">{t('swarm.managed.deliveryPending')}</span>}
         {item.result && item.text === 'SESSION_TARGET_NOT_FOUND' && <p role="status">{t('swarm.chat.sessionMissing')}</p>}
         {item.result ? <details><summary>{t('swarm.managed.report')}</summary><Markdown>{redact(item.text)}</Markdown></details> : <Markdown>{redact(item.text)}</Markdown>}
-        {scope === 'group' && item.mainTurn?.state === 'failed' && <div className="swarm-chat-delivery-failed" role="alert"><span>{t('swarm.chat.mainReplyFailed')}</span><button type="button" className="tt-act" onClick={() => chooseRecipient('main')}>{t('swarm.chat.viewMain')}</button></div>}
+        {scope === 'group' && item.mainTurn?.state === 'failed' && <SwarmSessionRecovery inline status="swarm.chat.mainReplyFailed"
+          swarmId={data.archived ? undefined : data.id} refresh={data.archived ? undefined : onSent}>
+          <button type="button" className="tt-act" onClick={() => chooseRecipient('main')}>{t('swarm.chat.viewMain')}</button>
+        </SwarmSessionRecovery>}
         {scope === 'group' && item.work && <div className="swarm-chat-task-actions"><button type="button" className="tt-act" onClick={() => onWork(item.work!)}>{t('swarm.managed.openTask')}</button>{currentMembers.some(member => member.work?.id === item.work?.id) && <button type="button" className="tt-act" onClick={() => chooseRecipient(item.work!.id)}>{t('swarm.managed.replyMember')}</button>}</div>}
       </article>
     })}
