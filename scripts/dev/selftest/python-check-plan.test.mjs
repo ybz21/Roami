@@ -41,6 +41,7 @@ for (const [name, selected] of [
   ['skills/catalog/presentation-design/SKILL.md', ['presentation']],
   ['skills/catalog/market-series-report/scripts/main.py', ['market']], ['skills/catalog/video-assembly/pyproject.toml', ['video']],
   ['agent-runtime/uv.lock', suites], ['requirements-dev.txt', suites], ['pytest.ini', suites], ['cases/case-99/input.csv', suites],
+  ['scripts/build/daily-release-tag.sh', []], ['scripts/dev/selftest/daily-release-tag.sh', []],
   ['scripts/dev/selftest/retired-session-entries.sh', []], ['scripts/dev/design-index.mjs', []], ['scripts/dev/selftest/design-index.test.mjs', []], ['.gitattributes', []], ['skills/sync-skills.sh', []], ['internal/okr/skills/okr-development/scripts/wake.py', ['runtime']],
   ['skills/README.md', []], ['skills/roami-session/SKILL.md', []], ['skills/cc-swarm/SKILL.md', []],
   ['skills/dev/babysit-pr/wait-codex-review.sh', []], ['skills/dev/dev-roles/SKILL.md', []],
@@ -52,7 +53,7 @@ for (const [name, selected] of [
     expect(f.plan('quick'), selected); expect(f.plan('full'), selected)
   })
 }
-for (const name of ['.github/workflows/quality.yml', 'scripts/dev/quality/check.sh', 'scripts/dev/selftest/python-check-plan.test.mjs']) {
+for (const name of ['.github/workflows/quality.yml', '.github/workflows/release.yml', 'scripts/dev/quality/check.sh', 'scripts/dev/selftest/python-check-plan.test.mjs']) {
   test('quick validates dispatch fixtures; full exercises pipeline changes: ' + name, t => {
     const f = fixture(t); f.write(name); f.git('add', '--', name)
     expect(f.plan('quick'), []); expect(f.plan('full'), suites)

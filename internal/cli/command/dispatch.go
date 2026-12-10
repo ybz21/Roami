@@ -226,10 +226,9 @@ func legacySessionCommand(word string) bool {
 	return false
 }
 
-// displayVersion 保证只有一个 v：注入的 tag 本身就带（v0.1.0-rc.2-…），
-// 开发构建是裸的 "dev"。
+// displayVersion 保留发布标签，兼容无前缀的本地版本。
 func (d Dispatcher) displayVersion() string {
-	if strings.HasPrefix(d.Build.Version, "v") {
+	if strings.HasPrefix(d.Build.Version, "v") || strings.HasPrefix(d.Build.Version, "dev-") {
 		return d.Build.Version
 	}
 	return "v" + d.Build.Version
