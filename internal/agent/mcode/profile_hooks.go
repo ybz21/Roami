@@ -10,52 +10,60 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func ownedProfileDirectory(root *os.Root, info os.FileInfo) bool {
+func ownedProfileDirectory(root *os.Root, info os.FileInfo, privateParent bool) bool {
 	stat, ok := info.Sys().(*syscall.Stat_t)
-	return ok && fsguard.OwnedByCurrentUser(info) && info.Mode().Perm()&0002 == 0 &&
-		directoryHasNoPOSIXACL(root) && (info.Mode().Perm()&0020 == 0 || soleUserPrivateGroup(stat.Gid))
+	perm := info.Mode().Perm()
+	return ok && fsguard.OwnedByCurrentUser(info) && perm&0002 == 0 && directoryHasNoPOSIXACL(root) &&
+		(perm&0020 == 0 || privateParent || soleUserPrivateGroup(stat.Gid))
 }
 
-func makeProfileDirectory(parent *os.Root, name string, tighten bool) (*os.Root, error) {
+func openProfileDirectory(parent *os.Root, name string, privateParent bool) (*os.Root, os.FileInfo, error) {
+	return openDirectory(parent, name, func(root *os.Root, info os.FileInfo) bool {
+		return ownedProfileDirectory(root, info, privateParent)
+	})
+}
+
+func makeProfileDirectory(parent *os.Root, name string, tighten, privateParent bool) (*os.Root, bool, error) {
 	if err := parent.Mkdir(name, 0700); err != nil && !errors.Is(err, os.ErrExist) {
-		return nil, err
+		return nil, false, err
 	}
-	root, info, err := openDirectory(parent, name, ownedProfileDirectory)
+	root, info, err := openProfileDirectory(parent, name, privateParent)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if tighten || info.Mode().Perm()&0020 != 0 {
-		if err := tightenProfileDirectory(root, info); err != nil {
+		info, err = tightenProfileDirectory(root, info)
+		if err != nil {
 			root.Close()
-			return nil, err
+			return nil, false, err
 		}
 	}
-	return root, nil
+	return root, privateParent || privateParentDirectory(root, info), nil
 }
 
-func tightenProfileDirectory(root *os.Root, info os.FileInfo) error {
+func tightenProfileDirectory(root *os.Root, info os.FileInfo) (os.FileInfo, error) {
 	const privateMode = os.ModeDir | 0700
 	dir, err := root.Open(".")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer dir.Close()
 	current, err := dir.Stat()
 	if err != nil || !sameDirectory(info, current) || current.Mode() != info.Mode() && current.Mode() != privateMode ||
 		!fileHasNoPOSIXACL(dir) {
-		return os.ErrPermission
+		return nil, os.ErrPermission
 	}
 	if current.Mode() == privateMode {
-		return nil
+		return current, nil
 	}
 	if err := unix.Fchmod(int(dir.Fd()), 0700); err != nil {
-		return err
+		return nil, err
 	}
 	current, err = dir.Stat()
 	if err != nil || !sameDirectory(info, current) || current.Mode() != privateMode || !fileHasNoPOSIXACL(dir) {
-		return os.ErrPermission
+		return nil, os.ErrPermission
 	}
-	return nil
+	return current, nil
 }
 
 // EnsureScopedProfile prepares private directories before MCode can create them with its umask.
@@ -68,21 +76,21 @@ func EnsureScopedProfile(dataDir string) error {
 }
 
 func prepareScopedProfile(dataDir string) (*os.Root, error) {
-	data, err := openAncestors(dataDir)
+	data, privateParent, err := openAncestorsWithPrivacy(dataDir)
 	if err != nil {
 		return nil, err
 	}
 	defer data.Close()
-	agents, err := makeProfileDirectory(data, "agents", false)
+	agents, privateParent, err := makeProfileDirectory(data, "agents", false, privateParent)
 	if err != nil {
 		return nil, err
 	}
 	defer agents.Close()
-	profile, err := makeProfileDirectory(agents, "mcode", true)
+	profile, privateParent, err := makeProfileDirectory(agents, "mcode", true, privateParent)
 	if err != nil {
 		return nil, err
 	}
-	store, err := makeProfileDirectory(profile, "v2", true)
+	store, _, err := makeProfileDirectory(profile, "v2", true, privateParent)
 	if err != nil {
 		profile.Close()
 		return nil, err

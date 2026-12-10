@@ -92,6 +92,42 @@ func accountRecords(r io.Reader, count int, check func([]string) bool) bool {
 	return scan.Err() == nil
 }
 
+const nssWhitespace = " \t\r\n\v\f"
+
+func cutNSSWord(line string) (word, rest string) {
+	if end := strings.IndexAny(line, nssWhitespace+"["); end >= 0 {
+		return line[:end], strings.TrimLeft(line[end:], nssWhitespace)
+	}
+	return line, ""
+}
+
+func validNSSActions(actions string) bool {
+	actions = strings.Trim(actions, nssWhitespace)
+	if actions == "" {
+		return false
+	}
+	for actions != "" {
+		status, rest, ok := strings.Cut(actions, "=")
+		if !ok {
+			return false
+		}
+		status = strings.TrimPrefix(strings.TrimRight(status, nssWhitespace), "!")
+		switch strings.ToLower(status) {
+		case "success", "notfound", "unavail", "tryagain":
+		default:
+			return false
+		}
+		action, rest := cutNSSWord(strings.TrimLeft(rest, nssWhitespace))
+		switch strings.ToLower(action) {
+		case "return", "continue", "merge":
+		default:
+			return false
+		}
+		actions = rest
+	}
+	return true
+}
+
 func localAccountSources(nss io.Reader, gid uint32, sssSocket func() error, localUserDB func() bool) bool {
 	scan := bufio.NewScanner(nss)
 	seen := map[string]bool{}
@@ -107,7 +143,9 @@ func localAccountSources(nss io.Reader, gid uint32, sssSocket func() error, loca
 			return false
 		}
 		local := false
-		for _, source := range strings.Fields(sources) {
+		sources = strings.TrimLeft(sources, nssWhitespace)
+		for sources != "" {
+			source, rest := cutNSSWord(sources)
 			switch source {
 			case "files", "compat":
 				local = true
@@ -118,6 +156,14 @@ func localAccountSources(nss io.Reader, gid uint32, sssSocket func() error, loca
 			default:
 				return false
 			}
+			if bracket, ok := strings.CutPrefix(rest, "["); ok {
+				actions, after, closed := strings.Cut(bracket, "]")
+				if !closed || !validNSSActions(actions) {
+					return false
+				}
+				rest = strings.TrimLeft(after, nssWhitespace)
+			}
+			sources = rest
 		}
 		if !local {
 			return false

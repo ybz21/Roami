@@ -3,6 +3,7 @@ package mcode
 import (
 	"cmp"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"strings"
@@ -80,7 +81,7 @@ func TestVerifyPrivateGroup(t *testing.T) {
 			}
 		})
 	}
-	for _, source := range []string{"ldap", "nis", "nisplus", "winbind", "hesiod", "db", "unknown"} {
+	for _, source := range []string{"ldap", "nis", "nisplus", "winbind", "hesiod", "mymachines", "db", "unknown"} {
 		t.Run(source, func(t *testing.T) {
 			if verifyPrivateGroup(1000, 1000, 1000, strings.NewReader(accounts), strings.NewReader(group), nil,
 				strings.NewReader("passwd: files\ngroup: files "+source+"\n"), func() error { return os.ErrNotExist }, func() bool { return true }) {
@@ -100,6 +101,39 @@ func TestVerifyPrivateGroup(t *testing.T) {
 	}
 }
 
+func TestLocalAccountSourceActions(t *testing.T) {
+	for _, tc := range []struct {
+		name, passwd, group string
+		valid               bool
+	}{
+		{"merge group", "files", "files [SUCCESS=merge] systemd", true},
+		{"multiple actions", "files [NOTFOUND=return UNAVAIL=continue] sss", "files", true},
+		{"actions on separate sources", "files sss [NOTFOUND=return]", "files [SUCCESS=merge] systemd [UNAVAIL=return] sss", true},
+		{"mixed case and negation", "files[ !TryAgain\t=\tCoNtInUe ]sss", "compat", true},
+		{"unclosed bracket", "files [", "files", false},
+		{"unclosed action", "files [SUCCESS=merge", "files", false},
+		{"stray closing bracket", "files ]", "files", false},
+		{"empty bracket", "files []", "files", false},
+		{"whitespace only", "files [ \t ]", "files", false},
+		{"invalid status", "files [BOGUS=return]", "files", false},
+		{"invalid action", "files [SUCCESS=bogus]", "files", false},
+		{"invalid second action", "files [SUCCESS=return UNAVAIL]", "files", false},
+		{"nested brackets", "files [[SUCCESS=return]]", "files", false},
+		{"multiple brackets for one source", "files [SUCCESS=return] [UNAVAIL=continue]", "files", false},
+		{"leading bracket", "[SUCCESS=merge] files", "files", false},
+		{"remote after bracket", "files", "files [SUCCESS=merge] ldap", false},
+		{"remote before bracket", "files", "ldap [SUCCESS=merge] files", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			nss := strings.NewReader(fmt.Sprintf("passwd: %s\ngroup: %s\n", tc.passwd, tc.group))
+			got := localAccountSources(nss, 1000, func() error { return os.ErrNotExist }, func() bool { return true })
+			if got != tc.valid {
+				t.Fatalf("local sources = %t, want %t", got, tc.valid)
+			}
+		})
+	}
+}
+
 func TestSystemdAccountSources(t *testing.T) {
 	const local = "passwd: files\ngroup: files\n"
 	for _, tc := range []struct {
@@ -111,10 +145,10 @@ func TestSystemdAccountSources(t *testing.T) {
 	}{
 		{"files only with high GID", local, 60000, false, true},
 		{"local initgroups userdb", local + "initgroups: files systemd\n", 59999, true, true},
-		{"reserved boundary", local + "initgroups: files systemd\n", 60000, true, false},
+		{"reserved boundary", local + "initgroups: files [SUCCESS=merge] systemd\n", 60000, true, false},
 		{"homed GID", "passwd: files systemd\ngroup: files\n", 60001, true, false},
 		{"dynamic GID", "passwd: files\ngroup: files systemd\n", 61184, true, false},
-		{"non-local group userdb", "passwd: files\ngroup: files systemd\n", 1000, false, false},
+		{"non-local group userdb", "passwd: files\ngroup: files [SUCCESS=merge] systemd\n", 1000, false, false},
 		{"non-local initgroups userdb", local + "initgroups: files systemd\n", 1000, false, false},
 		{"inactive initgroups SSSD", local + "initgroups: files sss\n", 1000, false, true},
 	} {
@@ -125,7 +159,7 @@ func TestSystemdAccountSources(t *testing.T) {
 			}
 		})
 	}
-	if localAccountSources(strings.NewReader(local+"initgroups: files sss\n"), 1000, func() error { return nil }, func() bool { return true }) {
+	if localAccountSources(strings.NewReader(local+"initgroups: files sss [NOTFOUND=return]\n"), 1000, func() error { return nil }, func() bool { return true }) {
 		t.Fatal("accepted active SSSD in initgroups")
 	}
 }

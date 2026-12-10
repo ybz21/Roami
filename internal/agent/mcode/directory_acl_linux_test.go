@@ -101,7 +101,7 @@ func TestPOSIXACLPreventsPrivateDirectoryTrust(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := tightenProfileDirectory(root, info); !errors.Is(err, os.ErrPermission) {
+			if _, err := tightenProfileDirectory(root, info); !errors.Is(err, os.ErrPermission) {
 				t.Fatalf("profile with ACL was eligible for chmod: %v", err)
 			}
 			requireDirectoryMode(t, path, 0755)
