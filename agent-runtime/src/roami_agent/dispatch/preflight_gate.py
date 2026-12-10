@@ -44,11 +44,12 @@ log = logging.getLogger(__name__)
 EVIDENCE_PENDING = pulse.EVIDENCE_PENDING
 BINDING_CHANGED = "SESSION_RECOVERY_BINDING_CONFLICT"
 UNCONFIRMED = "SWARM_PREFLIGHT_UNCONFIRMED"
-SELF_HEAL_EXHAUSTED = "SWARM_SELF_HEAL_EXHAUSTED"
+SELF_HEAL_EXHAUSTED = pulse.SELF_HEAL_EXHAUSTED
 RETRYABLE = pulse.RETRYABLE
 REBUILDABLE_BINDING_CODES = frozenset(
     {
         "SESSION_BINDING_UNAVAILABLE",
+        "SESSION_TARGET_NOT_FOUND",
         "SESSION_RECOVERY_STOP_UNCONFIRMED",
         "SESSION_RECOVERY_EXPLICITLY_CLOSED",
         "SESSION_RECOVERY_WORKSPACE_CHANGED",
@@ -268,11 +269,18 @@ class PreflightGate:
                 else identity()
             )
             error = _evidence(db, team, reconcile=True)
+            goal = pulse.recoverable_goal(db, sid) if half_open else None
+            if goal and goal["stall_reason"] == EVIDENCE_PENDING:
+                error = EVIDENCE_PENDING
             if team["archived"]:
                 error = "SWARM_TEAM_UNAVAILABLE"
-            return team, fence, error
+            return team, fence, error, goal
 
-        team, fence, error = await self.db.call(start, write=True)
+        team, fence, error, goal = await self.db.call(start, write=True)
+        opened_ms = goal["breaker_opened_ms"] if goal else None
+        can_heal = not half_open or (
+            opened_ms is not None and goal["stall_reason"] != SELF_HEAL_EXHAUSTED
+        )
         receipts = []
 
         async def record(step, status="ok", **detail):
@@ -329,7 +337,7 @@ class PreflightGate:
                 try:
                     proof = await self.command("recovery-status", "--key", binding["launch_key"])
                 except DomainError as exc:
-                    if not half_open and exc.code in REBUILDABLE_BINDING_CODES:
+                    if can_heal and exc.code in REBUILDABLE_BINDING_CODES:
                         observations.append(
                             {
                                 "state": "rebuild_required",
@@ -350,7 +358,7 @@ class PreflightGate:
                     or type(proof.get("allowMetered")) is not bool
                 ):
                     raise DomainError(BINDING_CHANGED, 409)
-                if half_open and proof.get("state") != "ready":
+                if not can_heal and proof.get("state") != "ready":
                     raise DomainError("SESSION_TARGET_NOT_FOUND", 409)
                 observations.append(proof)
             await record(
@@ -366,7 +374,7 @@ class PreflightGate:
             )
 
             step = "revival"
-            if not half_open:
+            if can_heal:
                 for index in range(len(observations)):
                     binding = bindings[index]
                     observation = observations[index]
@@ -387,6 +395,7 @@ class PreflightGate:
                                 fence,
                                 reason=exc.code,
                                 observation=observation,
+                                opened_ms=opened_ms,
                             )
                             receipts.append(recovery)
                             observations[index] = refreshed
@@ -401,6 +410,7 @@ class PreflightGate:
                             fence,
                             reason=observation["code"],
                             observation=observation,
+                            opened_ms=opened_ms,
                         )
                         receipts.append(recovery)
                         observations[index] = refreshed
@@ -595,7 +605,9 @@ class PreflightGate:
         finally:
             await self.db.call(lambda db: leases.release(db, reservation), write=True)
 
-    async def _rebuild(self, team, bindings, binding, fence, *, reason, observation=None):
+    async def _rebuild(
+        self, team, bindings, binding, fence, *, reason, observation=None, opened_ms=None
+    ):
         owner, sid, cid = team["owner_id"], team["id"], team["conversation_id"]
         target = f"member:{binding['member_id']}" if binding.get("member_id") else "main"
         reservation = identity()
@@ -615,9 +627,11 @@ class PreflightGate:
         def claim(db):
             check(db)
             stamp = now_ms()
-            recent = attempts.recent_rebuild_count(
-                db, sid, target, stamp - attempts.SELF_HEAL_WINDOW_MS
-            )
+            since = stamp - attempts.SELF_HEAL_WINDOW_MS
+            # The probe cooldown must not replenish attempts while the same breaker is open.
+            if opened_ms is not None:
+                since = min(since, opened_ms)
+            recent = attempts.recent_rebuild_count(db, sid, target, since)
             if recent >= attempts.SELF_HEAL_MAX_ATTEMPTS:
                 # Commit the exhaustion receipt before raising so the write transaction is not rolled back.
                 attempts.record(
@@ -634,7 +648,7 @@ class PreflightGate:
                     windowMs=attempts.SELF_HEAL_WINDOW_MS,
                     limit=attempts.SELF_HEAL_MAX_ATTEMPTS,
                 )
-                return True
+                return None
             if not leases.claim(
                 db,
                 leases.directory_digest(directory),
@@ -659,12 +673,12 @@ class PreflightGate:
                 sourceKey=binding["launch_key"],
                 previousSessionId=binding["session_id"],
             )
-            return False
+            return recent + 1
 
         lease_claimed = False
         try:
-            exhausted = await self.db.call(claim, write=True)
-            if exhausted:
+            attempt = await self.db.call(claim, write=True)
+            if attempt is None:
                 raise DomainError(SELF_HEAL_EXHAUSTED, 409)
             lease_claimed = True
             detail = {}
@@ -692,6 +706,8 @@ class PreflightGate:
                     ),
                     write=True,
                 )
+                if opened_ms is not None and attempt >= attempts.SELF_HEAL_MAX_ATTEMPTS:
+                    raise DomainError(SELF_HEAL_EXHAUSTED, 409) from exc
                 raise
 
             def commit(db):

@@ -4,6 +4,8 @@
 .swarm-page-identity h2 { margin:0; font-size:var(--fs-title); }
 .swarm-state,.swarm-note { font-size:var(--fs-meta); }
 .swarm-note { color:var(--text-dim); }
+.swarm-session-recovery { padding:var(--sp-3) var(--sp-4); }
+.swarm-session-recovery p { margin:0 0 var(--sp-2); }
 p.swarm-note { padding:var(--sp-3) var(--sp-4); margin:0; }
 .swarm-state { white-space:nowrap; }
 .swarm-main-area { height:100%; min-height:0; min-width:0; overflow:auto; }

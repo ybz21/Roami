@@ -16,7 +16,7 @@ import (
 )
 
 func TestMissingClaudeUnsubmittedModelSelectionRequiresPriorStopAndLocalOnlySuffix(t *testing.T) {
-	for _, mode := range []string{"confirmed", "ended", "later model request", "stale selection", "foreign directory", "unverified prefix", "pending tool", "changed proof"} {
+	for _, mode := range []string{"confirmed", "metered binding restore", "ended", "later model request", "stale selection", "foreign directory", "unverified prefix", "pending tool", "changed proof"} {
 		t.Run(mode, func(t *testing.T) {
 			s, spec, receipt, transcript := missingClaudeRejection(t)
 			binding := *receipt.Binding
@@ -104,7 +104,7 @@ func TestMissingClaudeUnsubmittedModelSelectionRequiresPriorStopAndLocalOnlySuff
 			}
 			status, err := s.ReconcileSession(context.Background(), spec.Key)
 			switch mode {
-			case "confirmed", "ended", "changed proof":
+			case "confirmed", "metered binding restore", "ended", "changed proof":
 			default:
 				if err == nil || status.Result != nil {
 					t.Fatalf("uncertain input was settled: %+v %v", status, err)
@@ -121,6 +121,15 @@ func TestMissingClaudeUnsubmittedModelSelectionRequiresPriorStopAndLocalOnlySuff
 			}
 			next := Spec{Key: "same-provider", Executor: "claude", SessionID: binding.ID, Persistent: true,
 				ResumeFrom: spec.Key, ResumeProvider: binding.ProviderID, Model: "free"}
+			if mode == "metered binding restore" {
+				next.AllowMetered = true
+				state.SelectedModel = &record.ClaudeModelSelection{ModelSelectionSpec: record.ModelSelectionSpec{Model: "free", AllowMetered: true}}
+				source := providerRecoverySource{Spec: spec, Receipt: receipt, Lifecycle: state}
+				if _, err := s.providerRecovery(context.Background(), next, source); err == nil || err.Error() != "SESSION_RECOVERY_TRANSCRIPT_UNAVAILABLE" {
+					t.Fatalf("metered model override accepted: %v", err)
+				}
+				next.RestoreBinding = true
+			}
 			source := providerRecoverySource{Spec: spec, Receipt: receipt, Lifecycle: state}
 			if mode == "changed proof" {
 				records = append(records, map[string]any{"type": "api-request"})

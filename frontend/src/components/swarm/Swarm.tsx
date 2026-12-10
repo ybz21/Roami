@@ -15,7 +15,7 @@ import { swarmStateToken, type SwarmSnapshot } from './swarm-protocol'
 import './swarm.css'
 export { NewSwarmModal } from './NewSwarmModal'
 
-export default function Swarm({ openTerm, initialSwarm, onNav, embedded = false, projectId, legacyPath, identityKind, onManage, renderMain, mainRequest, onRecipientChange, roles }: { openTerm: (id: string) => void; initialSwarm?: string; onNav?: (id: string | null) => void; embedded?: boolean; projectId?: string; legacyPath?: string; identityKind?: string; onManage?: () => void; renderMain?: (id: string, actions?: HTMLElement | null, workPaused?: boolean) => ReactNode; mainRequest?: string; onRecipientChange?: (recipient: string) => void; roles?: SwarmRoleBinding[] }) {
+export default function Swarm({ openTerm, initialSwarm, onNav, embedded = false, projectId, legacyPath, identityKind, onManage, renderMain, mainRequest, onRecipientChange, roles }: { openTerm: (id: string) => void; initialSwarm?: string; onNav?: (id: string | null) => void; embedded?: boolean; projectId?: string; legacyPath?: string; identityKind?: string; onManage?: () => void; renderMain?: (id: string, actions?: HTMLElement | null, workPaused?: boolean, recovery?: { swarmId: string; onRecovered: () => Promise<void> }) => ReactNode; mainRequest?: string; onRecipientChange?: (recipient: string) => void; roles?: SwarmRoleBinding[] }) {
   const { t } = useI18n(), { phone } = useLayout()
   const scope = nodeApi('/agent/swarms')
   const [directory, setDirectory] = useState<{ scope: string; list: SwarmSnapshot[] | null }>(() => ({ scope, list: null }))

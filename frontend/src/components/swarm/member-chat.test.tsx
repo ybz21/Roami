@@ -33,6 +33,41 @@ const props = { onMain: vi.fn(), onSession: vi.fn(), onChanged: vi.fn() }
 function view(data: SwarmSnapshot) { return <SwarmMemberChat data={data} member={swarmMembers(data)[0]} {...props} /> }
 beforeEach(() => { localStorage.clear(); state.failed = false; state.privateSupported = true; state.antigravityChat = {}; state.sessions = [{ name: 'original', agent: 'codex', dormant: false, projectKey: 'project' }]; state.api.mockReset().mockResolvedValue({ data: detail() }); vi.clearAllMocks() })
 afterEach(cleanup)
+
+it('recovers the unavailable member and refreshes the task and session overview', async () => {
+  state.sessions = []
+  const refresh = vi.fn()
+  window.addEventListener('roami:sessions-changed', refresh, { once: true })
+  state.api.mockImplementation(async (method) => {
+    if (method !== 'POST') return { data: detail() }
+    state.sessions = [{ name: 'original', agent: 'codex', dormant: false, projectKey: 'project' }]
+    return { data: { status: 'ok' } }
+  })
+  render(view(snapshot()))
+  fireEvent.click(await screen.findByRole('button', { name: 'swarm.sessionRecovery.action' }))
+  await screen.findByText('codex:original')
+  expect(state.api).toHaveBeenCalledWith('POST', '/agent/swarms/swarm/recovery/run')
+  expect(state.api.mock.calls.filter(call => call[1] === '/agent/tasks/task')).toHaveLength(2)
+  expect(refresh).toHaveBeenCalledOnce()
+  expect(props.onChanged).toHaveBeenCalledOnce()
+})
+
+it('disables repeat recovery while pending and shows localized evidence feedback', async () => {
+  state.sessions = []
+  let complete!: (value: unknown) => void
+  state.api.mockImplementation(async (method) => method === 'POST'
+    ? new Promise(resolve => { complete = resolve })
+    : { data: detail() })
+  render(view(snapshot()))
+  fireEvent.click(await screen.findByRole('button', { name: 'swarm.sessionRecovery.action' }))
+  const working = screen.getByRole<HTMLButtonElement>('button', { name: 'swarm.sessionRecovery.working' })
+  expect(working.disabled).toBe(true)
+  await act(async () => complete({ data: { status: 'blocked', steps: [{ code: 'SWARM_RECOVERY_EVIDENCE_PENDING' }] } }))
+  expect(await screen.findByText('swarm.sessionRecovery.evidencePending')).toBeTruthy()
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'swarm.sessionRecovery.action' }).disabled).toBe(false)
+  expect(props.onChanged).toHaveBeenCalledOnce()
+})
+
 it.each(['codex', 'claude', 'opencode', 'pi', 'native'])('embeds the original %s conversation after exact identity verification', async executor => {
   state.sessions[0].agent = executor; state.api.mockResolvedValue({ data: detail(executor) })
   render(view(snapshot(executor)))

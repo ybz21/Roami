@@ -12,7 +12,8 @@ func (s Session) RecoveryTranscriptValid(dir string, spec, prior record.Spec, re
 	binding := *receipt.Binding
 	if localModelOnly {
 		var anchor ClaudeUnsubmittedModelSource
-		if !state.EndedIdle || spec.Model == "" || spec.AllowMetered || result.ExecutionStarted == nil || *result.ExecutionStarted ||
+		if !state.EndedIdle || spec.Model == "" || spec.AllowMetered && !spec.RestoreBinding ||
+			result.ExecutionStarted == nil || *result.ExecutionStarted ||
 			!record.EvidenceDigest.MatchString(result.StopEvidence) ||
 			journal.Read(filepath.Join(dir, ClaudeUnsubmittedModelSourceFile), &anchor) != nil ||
 			s.unsubmittedModelEvidence(dir, prior, receipt, state, anchor) != result.StopEvidence {

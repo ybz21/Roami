@@ -16,6 +16,7 @@ import type { SwarmSnapshot } from './swarm-protocol'
 import { useSwarmPrivateMessages } from './useSwarmPrivateMessages'
 import { memberDraft, transferMemberDraft } from './swarm-member-draft'
 import { memberSession, memberSessionIdentity } from './swarm-member-session'
+import SwarmSessionRecovery from './SwarmSessionRecovery'
 
 type PendingDelivery = { text: string; revision: number | null; key: string; workId: string; taskId?: string }
 type MemberPending = PendingDelivery & (
@@ -145,7 +146,15 @@ export default function SwarmMemberChat({ data, member, onMain, onGroup, onSessi
     </div>}
     {recordsPane}
     <div hidden={showRecords} className="swarm-member-transcript">
-      {loading ? <Spin /> : !target ? <div className="swarm-note" role="status"><p>{t(taskId ? 'swarm.member.sessionUnavailable' : 'swarm.member.unassigned')}</p><div className="swarm-detail-actions">{taskId && <><button type="button" className="tt-act" onClick={() => setRetry(value => value + 1)}>{t('agent.retry')}</button><button type="button" className="tt-act" onClick={() => openAgentPage('tasks', taskId)}>{t('swarm.managed.openTask')}</button></>}<button type="button" className="tt-act" onClick={onMain}>{t('swarm.relations.adjustMain')}</button></div></div> :
+      {loading ? <Spin /> : !target ? <SwarmSessionRecovery
+        key={identity}
+        status={taskId ? 'swarm.member.sessionUnavailable' : 'swarm.member.unassigned'}
+        swarmId={!data.archived ? data.id : undefined}
+        refresh={taskId && !data.archived ? async () => { setRetry(value => value + 1); await onChanged() } : undefined}
+      >
+        {taskId && <button type="button" className="tt-act" onClick={() => openAgentPage('tasks', taskId)}>{t('swarm.managed.openTask')}</button>}
+        <button type="button" className="tt-act" onClick={onMain}>{t('swarm.relations.adjustMain')}</button>
+      </SwarmSessionRecovery> :
         target.kind === 'native' ? <NativeSession key={target.id} id={target.id} node={node} projects={[]} embedded expectedTask={{ id: target.taskId, projectId: target.projectId, conversationId: member.registered!.instance!.conversationId, branchId: member.registered!.instance!.branchId, revision: member.work!.revision! }} onChanged={onChanged} onSession={onSession} onManagedSend={send} blockedReason={blockedReason} /> :
           <MemberCLIChat key={identity} swarmId={data.id} member={member} sessionId={target.id} sessionIdentity={sessions.value.find(session => session.name === target.id)?.identity} executor={target.kind} onSend={send} onSession={onSession} actionsContainer={actionsContainer} extraActions={recordsAction} blockedReason={blockedReason} />}
     </div>

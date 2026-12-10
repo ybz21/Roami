@@ -41,7 +41,7 @@ function State({ state }: { state: string }) {
   const { t } = useI18n()
   return <span className="swarm-state" style={{ color: `var(${swarmStateToken(state)})` }}>{t(`swarm.managed.state.${state}`)}</span>
 }
-export default function ManagedSwarm({ id, onBack, openTerm, embedded = false, projectId, legacyPath, identityKind, onManage, renderMain, mainRequest, onRecipientChange, roles }: { id: string; onBack: () => void; openTerm: (id: string) => void; embedded?: boolean; projectId?: string; legacyPath?: string; identityKind?: string; onManage?: () => void; renderMain?: (id: string, actions?: HTMLElement | null, workPaused?: boolean) => ReactNode; mainRequest?: string; onRecipientChange?: (recipient: string) => void; roles?: SwarmRoleBinding[] }) {
+export default function ManagedSwarm({ id, onBack, openTerm, embedded = false, projectId, legacyPath, identityKind, onManage, renderMain, mainRequest, onRecipientChange, roles }: { id: string; onBack: () => void; openTerm: (id: string) => void; embedded?: boolean; projectId?: string; legacyPath?: string; identityKind?: string; onManage?: () => void; renderMain?: (id: string, actions?: HTMLElement | null, workPaused?: boolean, recovery?: { swarmId: string; onRecovered: () => Promise<void> }) => ReactNode; mainRequest?: string; onRecipientChange?: (recipient: string) => void; roles?: SwarmRoleBinding[] }) {
   const { data, error, missing, refresh, pulse, pulseFailed, refreshPulse } = useSwarmSnapshot(id, true), { t, locale } = useI18n(), { phone } = useLayout(), { message, modal } = App.useApp()
   const [panel, setPanel] = useState<'settings' | 'add' | 'memory' | 'member' | ''>('')
   const [rosterOpen, setRosterOpen] = useState(false)
@@ -298,7 +298,7 @@ export default function ManagedSwarm({ id, onBack, openTerm, embedded = false, p
         {data.archived && <p className="swarm-note" role="status">{t('swarm.managed.archived')}</p>}
         {data.workPause && recipient !== 'group' && <p className="swarm-work-status" role="status">{dispatchStatus}</p>}
         {retryAt && (recipient === 'main' || recipient === 'group') && <div className="swarm-work-status" role="status">{t('swarm.chat.mainModelWait', { time: new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit', second: '2-digit' }).format(retryAt) })}</div>}
-        {recipient === 'main' ? data.mainConversationId ? renderMain ? renderMain(data.mainConversationId, chatActions, Boolean(data.workPause)) :
+        {recipient === 'main' ? data.mainConversationId ? renderMain ? renderMain(data.mainConversationId, chatActions, Boolean(data.workPause), data.archived ? undefined : { swarmId: data.id, onRecovered: refresh }) :
           <SwarmMainChat key={nodeApi('/agent/conversations/' + data.mainConversationId)} conversationId={data.mainConversationId} projectId={data.target?.projectId} identityKind={identityKind} workPaused={Boolean(data.workPause)} onSent={refresh} /> :
           <p role="alert" className="swarm-note">{t('swarm.relations.mainUnavailable')}</p> :
           currentMember?.registered ? <SwarmMemberChat key={panelKey + ':' + currentMember.id} data={data} member={currentMember} onMain={() => openChat('main')} onGroup={() => openChat('group')} onSession={openTerm} onChanged={refresh} actionsContainer={chatActions} /> :

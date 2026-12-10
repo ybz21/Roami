@@ -41,8 +41,8 @@ type claudeGatewayProfile struct {
 	} `json:"modelSettings"`
 }
 
-func (s Session) RecoveryGateway(ctx context.Context, model string) (string, error) {
-	gateway, err := s.claudeGateway(ctx, model, false)
+func (s Session) RecoveryGateway(ctx context.Context, model string, allowMetered bool) (string, error) {
+	gateway, err := s.claudeGateway(ctx, model, allowMetered)
 	return strings.TrimRight(gateway.BaseURL, "/"), err
 }
 
@@ -128,7 +128,8 @@ func ValidateClassifierLaunch(spec record.Spec) error {
 		return nil
 	}
 	if spec.Executor != "claude" || !spec.Persistent || !catalog.ValidID(spec.Model) ||
-		!catalog.ValidID(spec.ClassifierModel) || spec.SessionID != "" && (spec.ResumeFrom == "" || spec.ResumeProvider == "") {
+		spec.ClassifierModel != "" && !catalog.ValidID(spec.ClassifierModel) ||
+		spec.SessionID != "" && (spec.ResumeFrom == "" || spec.ResumeProvider == "") {
 		return errors.New("INVALID_CLAUDE_CLASSIFIER_LAUNCH")
 	}
 	return nil
@@ -210,8 +211,8 @@ func recoveryGatewayRead(ctx context.Context, client *http.Client, path string, 
 	return nil
 }
 
-func (s Session) RecoveryModel(ctx context.Context, model string, binding record.SessionBinding) (ScopedRoutes, error) {
-	gateway, err := s.claudeGatewayRoutes(ctx, false, true, model)
+func (s Session) RecoveryModel(ctx context.Context, model string, binding record.SessionBinding, allowMetered bool) (ScopedRoutes, error) {
+	gateway, err := s.claudeGatewayRoutes(ctx, allowMetered, true, model)
 	if err != nil {
 		return ScopedRoutes{}, err
 	}
@@ -222,11 +223,15 @@ func (s Session) RecoveryModel(ctx context.Context, model string, binding record
 	if err != nil || strings.TrimRight(view.Current.BaseURL, "/") != base || !matchesClaudeGatewayOverride(override, base) || nativeModel != agentproviders.ClaudeGatewayModelID(model) {
 		return ScopedRoutes{}, errors.New("SESSION_RECOVERY_GATEWAY_PROFILE_REQUIRED")
 	}
-	routes := ScopedRoutes{Primary: nativeModel, GatewayURL: claudeGatewayURL(base, false)}
+	models := claudePickerModels(gateway)
+	if selected := models[model]; selected.NativeID != "" {
+		nativeModel = selected.NativeID
+	}
+	routes := ScopedRoutes{Primary: nativeModel, GatewayURL: claudeGatewayURL(base, allowMetered)}
 	var profile claudeGatewayProfile
 	if json.Unmarshal(readClaudeModelSettings(binding), &profile) == nil &&
 		strings.TrimRight(profile.Environment["ANTHROPIC_BASE_URL"], "/") == base {
-		routes.CompactWindows = profile.compactWindows(gateway, claudePickerModels(gateway))
+		routes.CompactWindows = profile.compactWindows(gateway, models)
 	}
 	return routes, nil
 }

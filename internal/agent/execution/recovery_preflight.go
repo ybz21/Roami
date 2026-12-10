@@ -35,7 +35,6 @@ func (s Service) ObserveRecovery(ctx context.Context, key string) (RecoveryObser
 	binding := *source.Receipt.Binding
 	out := RecoveryObservation{
 		SessionID: binding.ID, ProviderID: binding.ProviderID, Executor: source.Spec.Executor,
-		AllowMetered: source.Spec.AllowMetered,
 	}
 	if runner := agent.Get(out.Executor); runner != nil {
 		routed := usesManagedGatewayRoute(runner)
@@ -48,6 +47,7 @@ func (s Service) ObserveRecovery(ctx context.Context, key string) (RecoveryObser
 			return RecoveryObservation{}, err
 		}
 		out.State, out.ConfiguredModel, out.ClassifierModel = "ready", proof.ConfiguredModel, proof.ClassifierModel
+		out.AllowMetered = proof.AllowMetered
 	case err.Error() == "SESSION_TARGET_NOT_FOUND":
 		path, err := s.lifecycleFile(binding)
 		if err != nil {
@@ -65,10 +65,11 @@ func (s Service) ObserveRecovery(ctx context.Context, key string) (RecoveryObser
 			return RecoveryObservation{}, errors.New("SESSION_LIFECYCLE_UNAVAILABLE")
 		}
 		out.ConfiguredModel, out.ClassifierModel = source.Lifecycle.ConfiguredModel(), source.Lifecycle.ClassifierModel
+		out.AllowMetered = source.Lifecycle.EffectiveAllowMetered(source.Spec.AllowMetered)
 		spec := Spec{
 			Key: "recovery-observation", ResumeFrom: key, SessionID: binding.ID, ResumeProvider: binding.ProviderID,
 			Executor: out.Executor, Persistent: true, RestoreBinding: true,
-			Model: out.ConfiguredModel, ClassifierModel: out.ClassifierModel,
+			Model: out.ConfiguredModel, ClassifierModel: out.ClassifierModel, AllowMetered: out.AllowMetered,
 		}
 		if _, err = s.providerRecovery(ctx, spec, source); err != nil {
 			return RecoveryObservation{}, err
