@@ -1,13 +1,26 @@
 import { useEffect, useRef, useState } from 'react'
-import type { AgentKind, FolderMount, McpServerInput, SkillInput, WorkspaceInput } from '../client'
+import type { AgentKind, FolderMount, McpServerInput, SkillInput, TranscriptBlock, WorkspaceInput } from '../client'
 import { useAgentSession, useRemoteConnection, useRoamiContext } from '../react'
-import { AgentBrandMark, ChevronDownIcon, FileIcon, FolderIcon, SendIcon, ServerIcon } from './icons'
+import {
+  AgentBrandMark,
+  ChevronDownIcon,
+  FileIcon,
+  FolderIcon,
+  MicIcon,
+  PaperclipIcon,
+  SendIcon,
+  ServerIcon,
+} from './icons'
+import { SdkTerminalPane, type SdkTerminalHandle } from './SdkTerminalPane'
+import { startBrowserSpeechFallback, startWavRecording, type ActiveRecording } from './voice-recorder'
 import './studio.css'
 
 export interface RoamiAgentStudioFeatures {
   terminal?: boolean
   fileExplorer?: boolean
   folderUpload?: boolean
+  fileUpload?: boolean
+  voiceInput?: boolean
   skillDrawer?: boolean
   serverConfig?: boolean
 }
@@ -24,6 +37,7 @@ export interface RoamiAgentStudioProps {
   defaultAgent?: AgentKind
   allowedAgents?: AgentKind[]
   defaultModel?: Partial<Record<string, string>>
+  defaultView?: 'terminal' | 'chat'
   agentSwitchStrategy?: 'ask' | 'clean' | 'handoff'
   workspace?: WorkspaceInput
   folders?: FolderMount[]
@@ -40,6 +54,52 @@ export interface RoamiAgentStudioProps {
 
 type ContainerSize = 'wide' | 'medium' | 'compact'
 
+function renderMessageBlocks(blocks: TranscriptBlock[] | undefined, fallbackText: string, zh: boolean) {
+  if (!blocks || blocks.length === 0) {
+    return <div className="roami-sdk-msg-bubble">{fallbackText}</div>
+  }
+  return (
+    <div className="roami-sdk-msg-blocks">
+      {blocks.map((block, idx) => {
+        if (block.kind === 'text') {
+          if (!block.text?.trim()) return null
+          return (
+            <div key={idx} className="roami-sdk-msg-bubble">
+              {block.text}
+            </div>
+          )
+        }
+        if (block.kind === 'thinking') {
+          if (!block.text?.trim()) return null
+          return (
+            <details key={idx} className="roami-sdk-thinking">
+              <summary>{zh ? '思考过程' : 'Thinking'}</summary>
+              <pre className="roami-sdk-thinking-body">{block.text}</pre>
+            </details>
+          )
+        }
+        if (block.kind === 'tool_use') {
+          return (
+            <details key={idx} className="roami-sdk-tool">
+              <summary>{`${zh ? '调用工具' : 'Tool'}: ${block.name || 'tool'}`}</summary>
+              {block.input && <pre className="roami-sdk-tool-body">{block.input}</pre>}
+            </details>
+          )
+        }
+        if (block.kind === 'tool_result') {
+          return (
+            <details key={idx} className={`roami-sdk-tool ${block.isError ? 'is-error' : ''}`}>
+              <summary>{block.isError ? (zh ? '工具执行失败' : 'Tool error') : zh ? '工具结果' : 'Tool result'}</summary>
+              {block.text && <pre className="roami-sdk-tool-body">{block.text}</pre>}
+            </details>
+          )
+        }
+        return null
+      })}
+    </div>
+  )
+}
+
 export function RoamiAgentStudio(props: RoamiAgentStudioProps) {
   const { client, theme, locale } = useRoamiContext()
   const zh = locale !== 'en-US'
@@ -48,6 +108,8 @@ export function RoamiAgentStudio(props: RoamiAgentStudioProps) {
     terminal: props.features?.terminal ?? true,
     fileExplorer: props.features?.fileExplorer ?? true,
     folderUpload: props.features?.folderUpload ?? true,
+    fileUpload: props.features?.fileUpload ?? true,
+    voiceInput: props.features?.voiceInput ?? true,
     skillDrawer: props.features?.skillDrawer ?? true,
     serverConfig: props.features?.serverConfig ?? true,
   }
@@ -61,14 +123,24 @@ export function RoamiAgentStudio(props: RoamiAgentStudioProps) {
 
   const rootRef = useRef<HTMLDivElement>(null)
   const dirInputRef = useRef<HTMLInputElement>(null)
+  const fileInputRef = useRef<HTMLInputElement>(null)
+  const messagesEndRef = useRef<HTMLDivElement>(null)
+  const termApiRef = useRef<SdkTerminalHandle | null>(null)
+  const activeRecordingRef = useRef<ActiveRecording | null>(null)
+
   const [size, setSize] = useState<ContainerSize>('wide')
-  const [view, setView] = useState<'chat' | 'terminal'>('chat')
+  const [view, setView] = useState<'chat' | 'terminal'>(
+    props.defaultView ?? (features.terminal ? 'terminal' : 'chat'),
+  )
   const [showFiles, setShowFiles] = useState(features.fileExplorer)
   const [showCaps, setShowCaps] = useState(false)
   const [capTab, setCapTab] = useState<'skills' | 'mcps' | 'overlay'>('skills')
   const [openMenu, setOpenMenu] = useState<'none' | 'agent' | 'workdir' | 'server'>('none')
   const [pendingSwitch, setPendingSwitch] = useState<AgentKind | null>(null)
   const [draft, setDraft] = useState('')
+  const [recording, setRecording] = useState(false)
+  const [transcribing, setTranscribing] = useState(false)
+  const [voiceNote, setVoiceNote] = useState<string | null>(null)
 
   // Remote server config form state
   const remote = useRemoteConnection(props.autoConnect !== false)
@@ -83,7 +155,6 @@ export function RoamiAgentStudio(props: RoamiAgentStudioProps) {
   const [mcpName, setMcpName] = useState('')
   const [mcpUrl, setMcpUrl] = useState('')
   const [mcpTransport, setMcpTransport] = useState<'streamable_http' | 'sse'>('streamable_http')
-  const [termLines, setTermLines] = useState<string[]>([])
 
   const sessionState = useAgentSession({
     defaultAgent: props.defaultAgent,
@@ -94,10 +165,33 @@ export function RoamiAgentStudio(props: RoamiAgentStudioProps) {
     skills: props.skills,
     mcps: props.mcps,
     autoConnect: props.autoConnect,
+    pollTranscript: view === 'chat',
     onAgentChange: props.onAgentChange,
     onWorkspaceChange: props.onWorkspaceChange,
     onError: props.onError,
   })
+
+  // Fall back to rendered chat automatically if the connected agent has no PTY terminal.
+  useEffect(() => {
+    if (sessionState.session && !sessionState.session.nativeSession && view === 'terminal') {
+      setView('chat')
+    }
+  }, [sessionState.session, view])
+
+  // Auto-scroll rendered conversation on new turns.
+  useEffect(() => {
+    if (view === 'chat') {
+      messagesEndRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'end' })
+    }
+  }, [sessionState.messages.length, sessionState.awaitingReply, view])
+
+  // Release microphone resources on unmount.
+  useEffect(() => {
+    return () => {
+      activeRecordingRef.current?.cancel()
+      activeRecordingRef.current = null
+    }
+  }, [])
 
   // Container-first responsive sizing (never reads window.innerWidth)
   useEffect(() => {
@@ -121,48 +215,6 @@ export function RoamiAgentStudio(props: RoamiAgentStudioProps) {
     ro.observe(el)
     return () => ro.disconnect()
   }, [])
-
-  // Remote WebSocket terminal preview connection when terminal tab is open
-  useEffect(() => {
-    if (view !== 'terminal' || !sessionState.session) return
-    let closed = false
-    let ws: WebSocket | null = null
-    const sess = sessionState.session
-    setTermLines([
-      `# Connected remote Roami: ${remote.endpoint.serverUrl}${remote.endpoint.nodeId ? ` (node: ${remote.endpoint.nodeId})` : ''}`,
-      `# Session: ${sess.sessionId} · Agent: ${sess.agent} · Workdir: ${sess.workdir}`,
-    ])
-    if (!sess.nativeSession || typeof WebSocket === 'undefined') return
-    void client
-      .getTerminalWsUrl(sess.sessionId)
-      .then((wsUrl) => {
-        if (closed) return
-        ws = new WebSocket(wsUrl)
-        ws.binaryType = 'arraybuffer'
-        ws.onmessage = (ev) => {
-          if (typeof ev.data === 'string') {
-            try {
-              const parsed = JSON.parse(ev.data)
-              if (parsed.type === 'snapshot' && parsed.data) {
-                setTermLines((prev) => [...prev, String(parsed.data)])
-              }
-            } catch {
-              setTermLines((prev) => [...prev, ev.data])
-            }
-          } else if (ev.data instanceof ArrayBuffer && ev.data.byteLength > 8) {
-            const text = new TextDecoder().decode(new Uint8Array(ev.data, 8))
-            setTermLines((prev) => [...prev, text])
-          }
-        }
-      })
-      .catch((err) => {
-        if (!closed) setTermLines((prev) => [...prev, `[terminal error] ${String(err)}`])
-      })
-    return () => {
-      closed = true
-      ws?.close()
-    }
-  }, [client, remote.endpoint.nodeId, remote.endpoint.serverUrl, sessionState.session, view])
 
   const activeAgentInfo = sessionState.agents.find((a) => a.kind === sessionState.agent)
   const enabledSkills = sessionState.skills.filter((s) => s.enabled !== false)
@@ -188,7 +240,69 @@ export function RoamiAgentStudio(props: RoamiAgentStudioProps) {
   }
 
   const insertToken = (token: string) => {
+    if (view === 'terminal' && termApiRef.current) {
+      termApiRef.current.sendInput(token + ' ')
+      return
+    }
     setDraft((prev) => (prev ? prev.trimEnd() + ' ' : '') + token + ' ')
+  }
+
+  const handleFilePick = async (files: FileList | null) => {
+    if (!files?.length) return
+    try {
+      const res = await sessionState.uploadFiles(files)
+      const tokens = (res.uploadedPaths || []).map((p) => `@${p}`).join(' ')
+      if (tokens) insertToken(tokens)
+    } catch {
+      // Error surfaced via sessionState.error
+    }
+  }
+
+  const handleVoiceToggle = async () => {
+    setVoiceNote(null)
+    if (recording && activeRecordingRef.current) {
+      setRecording(false)
+      setTranscribing(true)
+      const rec = activeRecordingRef.current
+      activeRecordingRef.current = null
+      try {
+        const wav = await rec.stop()
+        const text = await sessionState.transcribeVoice(wav)
+        if (text) {
+          setDraft((prev) => (prev ? prev.trimEnd() + ' ' : '') + text)
+        } else {
+          setVoiceNote(zh ? '未识别到语音内容' : 'No speech detected')
+        }
+      } catch (err) {
+        // Fallback to browser SpeechRecognition if remote ASR is unconfigured
+        try {
+          const text = await startBrowserSpeechFallback(locale || 'zh-CN')
+          if (text) setDraft((prev) => (prev ? prev.trimEnd() + ' ' : '') + text)
+        } catch {
+          setVoiceNote(err instanceof Error ? err.message : String(err))
+        }
+      } finally {
+        setTranscribing(false)
+      }
+      return
+    }
+
+    try {
+      const rec = await startWavRecording()
+      activeRecordingRef.current = rec
+      setRecording(true)
+    } catch (err) {
+      // Fallback to browser SpeechRecognition when MediaDevices/AudioContext isn't available
+      setTranscribing(true)
+      try {
+        const text = await startBrowserSpeechFallback(locale || 'zh-CN')
+        if (text) setDraft((prev) => (prev ? prev.trimEnd() + ' ' : '') + text)
+      } catch {
+        setVoiceNote(err instanceof Error ? err.message : String(err))
+      } finally {
+        setTranscribing(false)
+      }
+    }
   }
 
   const handleServerSave = async () => {
@@ -285,11 +399,11 @@ export function RoamiAgentStudio(props: RoamiAgentStudioProps) {
 
           {features.terminal && (
             <div className="roami-sdk-seg" role="group" aria-label={zh ? '视图模式' : 'View mode'}>
-              <button type="button" className={view === 'chat' ? 'active' : ''} onClick={() => setView('chat')}>
-                {zh ? '对话' : 'Chat'}
-              </button>
               <button type="button" className={view === 'terminal' ? 'active' : ''} onClick={() => setView('terminal')}>
                 {zh ? '终端' : 'Terminal'}
+              </button>
+              <button type="button" className={view === 'chat' ? 'active' : ''} onClick={() => setView('chat')}>
+                {zh ? '渲染' : 'Rendered'}
               </button>
             </div>
           )}
@@ -298,6 +412,7 @@ export function RoamiAgentStudio(props: RoamiAgentStudioProps) {
             <button
               type="button"
               className={`roami-sdk-btn ${showCaps ? 'active' : ''}`}
+              aria-label={`Skills ${enabledSkills.length} · MCP ${enabledMcps.length}`}
               onClick={() => {
                 setShowCaps((v) => {
                   const next = !v
@@ -307,7 +422,8 @@ export function RoamiAgentStudio(props: RoamiAgentStudioProps) {
               }}
             >
               <span className="roami-sdk-dot ok" />
-              <span>{`Skills ${enabledSkills.length} · MCP ${enabledMcps.length}`}</span>
+              <span className="roami-sdk-hide-compact">{`Skills ${enabledSkills.length} · MCP ${enabledMcps.length}`}</span>
+              <span className="roami-sdk-show-compact">{`${zh ? '能力' : 'Caps'} ${enabledSkills.length + enabledMcps.length}`}</span>
             </button>
           )}
         </div>
@@ -473,9 +589,9 @@ export function RoamiAgentStudio(props: RoamiAgentStudioProps) {
               ) : (
                 sessionState.files.map((f) => (
                   <div key={f.path} className="roami-sdk-row">
-                    <span className="roami-sdk-bar-group" style={{ overflow: 'hidden' }}>
-                      <FileIcon />
-                      <span className="roami-sdk-path" style={{ maxWidth: 150 }}>{f.path}</span>
+                    <span className="roami-sdk-row-label">
+                      {f.isDir ? <FolderIcon /> : <FileIcon />}
+                      <span className="roami-sdk-path" title={f.path}>{f.path}</span>
                     </span>
                     <button
                       type="button"
@@ -494,9 +610,9 @@ export function RoamiAgentStudio(props: RoamiAgentStudioProps) {
               </div>
               {sessionState.folders.map((fl) => (
                 <div key={fl.id || fl.alias} className="roami-sdk-row">
-                  <span className="roami-sdk-bar-group" style={{ overflow: 'hidden' }}>
+                  <span className="roami-sdk-row-label">
                     <FolderIcon />
-                    <span className="roami-sdk-path" style={{ maxWidth: 115 }}>{fl.alias}/</span>
+                    <span className="roami-sdk-path" title={`${fl.alias}/`}>{fl.alias}/</span>
                   </span>
                   <span className="roami-sdk-bar-group">
                     <span className="roami-sdk-badge">{(fl.access || 'ro').toUpperCase()}</span>
@@ -532,8 +648,8 @@ export function RoamiAgentStudio(props: RoamiAgentStudioProps) {
                   <div className="roami-sdk-msg system">
                     <div className="roami-sdk-msg-bubble">
                       {zh
-                        ? `已连接到远程 Roami（${remote.endpoint.serverUrl}）· 当前智能体：${activeAgentInfo?.displayName || sessionState.agent}。直接输入任务，或使用 / 唤起已注入 Skill、@ 引用文件。`
-                        : `Connected to remote Roami (${remote.endpoint.serverUrl}) · Agent: ${activeAgentInfo?.displayName || sessionState.agent}.`}
+                        ? `当前智能体：${activeAgentInfo?.displayName || sessionState.agent}。直接发送消息、上传文件或使用语音输入；也可切到「终端」查看实时 TUI。`
+                        : `Agent: ${activeAgentInfo?.displayName || sessionState.agent}. Send a message, attach files, or use voice input; switch to Terminal for live TUI.`}
                     </div>
                   </div>
                 ) : (
@@ -545,10 +661,17 @@ export function RoamiAgentStudio(props: RoamiAgentStudioProps) {
                           <span>{m.role === 'user' ? (zh ? '你' : 'You') : m.agent || sessionState.agent}</span>
                         </div>
                       )}
-                      <div className="roami-sdk-msg-bubble">{m.text}</div>
+                      {renderMessageBlocks(m.blocks, m.text, zh)}
                     </div>
                   ))
                 )}
+                {sessionState.awaitingReply && (
+                  <div className="roami-sdk-typing" role="status">
+                    <span className="roami-sdk-dot warn" />
+                    <span>{zh ? '智能体正在处理…' : 'Agent is working…'}</span>
+                  </div>
+                )}
+                <div ref={messagesEndRef} />
               </div>
 
               <div className="roami-sdk-composer">
@@ -564,6 +687,9 @@ export function RoamiAgentStudio(props: RoamiAgentStudioProps) {
                       }
                     }}
                   />
+                  {voiceNote && (
+                    <div style={{ fontSize: 12, color: 'var(--warn)' }}>{voiceNote}</div>
+                  )}
                   <div className="roami-sdk-composer-foot">
                     <div className="roami-sdk-chips">
                       {enabledSkills.map((s) => (
@@ -577,22 +703,78 @@ export function RoamiAgentStudio(props: RoamiAgentStudioProps) {
                         </button>
                       ))}
                     </div>
-                    <button
-                      type="button"
-                      className="roami-sdk-btn-primary"
-                      disabled={sessionState.busy || !draft.trim()}
-                      onClick={handleSend}
-                    >
-                      <SendIcon />
-                      <span>{zh ? '发送' : 'Send'}</span>
-                    </button>
+                    <div className="roami-sdk-composer-actions">
+                      {features.fileUpload && (
+                        <>
+                          <input
+                            ref={fileInputRef}
+                            type="file"
+                            multiple
+                            style={{ display: 'none' }}
+                            onChange={(e) => {
+                              void handleFilePick(e.target.files)
+                              e.target.value = ''
+                            }}
+                          />
+                          <button
+                            type="button"
+                            className="roami-sdk-icon-btn"
+                            disabled={sessionState.busy}
+                            aria-label={zh ? '上传文件' : 'Upload files'}
+                            onClick={() => fileInputRef.current?.click()}
+                          >
+                            <PaperclipIcon />
+                          </button>
+                        </>
+                      )}
+                      {features.voiceInput && (
+                        <button
+                          type="button"
+                          className={`roami-sdk-icon-btn ${recording ? 'recording' : ''}`}
+                          disabled={transcribing}
+                          aria-label={
+                            recording
+                              ? zh ? '停止语音输入' : 'Stop voice input'
+                              : zh ? '语音输入' : 'Voice input'
+                          }
+                          aria-pressed={recording}
+                          onClick={() => void handleVoiceToggle()}
+                        >
+                          <MicIcon />
+                          {(recording || transcribing) && (
+                            <span>{recording ? (zh ? '录音中' : 'Rec') : zh ? '识别中' : '…'}</span>
+                          )}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="roami-sdk-btn-primary"
+                        disabled={sessionState.busy || !draft.trim()}
+                        onClick={handleSend}
+                      >
+                        <SendIcon />
+                        <span>{zh ? '发送' : 'Send'}</span>
+                      </button>
+                    </div>
                   </div>
                 </div>
               </div>
             </>
+          ) : sessionState.session ? (
+            <SdkTerminalPane
+              client={client}
+              sessionId={sessionState.session.sessionId}
+              nativeSession={sessionState.session.nativeSession}
+              theme={resolvedTheme}
+              locale={locale}
+              apiRef={termApiRef}
+            />
           ) : (
-            <div className="roami-sdk-terminal" aria-label={zh ? '远程终端视图' : 'Remote terminal'}>
-              <div className="roami-sdk-term-log">{termLines.join('\n')}</div>
+            <div className="roami-sdk-terminal" aria-label={zh ? '远程实时终端' : 'Remote live terminal'}>
+              <div className="roami-sdk-term-banner">
+                <span className="roami-sdk-dot warn" />
+                <span>{zh ? '正在启动远程智能体会话…' : 'Starting remote agent session…'}</span>
+              </div>
             </div>
           )}
         </div>

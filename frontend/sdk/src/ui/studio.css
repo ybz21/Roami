@@ -63,6 +63,7 @@
   --bg-base: #f6f8fa;
   --bg-container: #ffffff;
   --bg-elevated: #ffffff;
+  --bg-term: #ffffff;
   --border: #d0d7de;
   --border-subtle: #d8dee4;
   --text-bright: #1f2328;
@@ -246,10 +247,36 @@
   border-left: 1px solid var(--border);
 }
 
-.roami-sdk[data-size="compact"] .roami-sdk-path { display: none; }
+.roami-sdk-show-compact { display: none; }
+.roami-sdk[data-size="compact"] .roami-sdk-topbar { padding: 0 var(--sp-2); gap: var(--sp-1); }
+.roami-sdk[data-size="compact"] .roami-sdk-bar-group { gap: var(--sp-1); }
+.roami-sdk[data-size="compact"] .roami-sdk-topbar .roami-sdk-path { display: none; }
 .roami-sdk[data-size="compact"] .roami-sdk-hide-compact { display: none; }
+.roami-sdk[data-size="compact"] .roami-sdk-show-compact { display: inline; }
 .roami-sdk[data-size="compact"] .roami-sdk-btn { padding: 0 7px; }
 .roami-sdk[data-size="compact"] .roami-sdk-seg button { padding: 0 7px; }
+
+.roami-sdk-files .roami-sdk-row {
+  min-width: 0;
+}
+
+.roami-sdk-files .roami-sdk-row-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.roami-sdk-files .roami-sdk-path {
+  display: block;
+  flex: 1;
+  min-width: 0;
+  max-width: none;
+  color: var(--text-bright);
+  font-size: var(--fs-meta);
+}
 
 .roami-sdk-pane-head {
   height: 36px;
@@ -321,23 +348,122 @@
 .roami-sdk-msg.user .roami-sdk-msg-bubble { background: var(--accent-soft); border-color: var(--accent-border); }
 .roami-sdk-msg.system .roami-sdk-msg-bubble { background: var(--bg-base); border-style: dashed; color: var(--text-dim); font-size: var(--fs-meta); }
 
+.roami-sdk-msg-blocks {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.roami-sdk-thinking,
+.roami-sdk-tool {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-xs);
+  background: var(--bg-base);
+  font-size: var(--fs-meta);
+  color: var(--text-dim);
+}
+
+.roami-sdk-thinking summary,
+.roami-sdk-tool summary {
+  padding: 5px 8px;
+  cursor: pointer;
+  user-select: none;
+  font-weight: 500;
+}
+
+.roami-sdk-thinking-body,
+.roami-sdk-tool-body {
+  margin: 0;
+  padding: 6px 8px;
+  border-top: 1px solid var(--border-subtle);
+  font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 200px;
+  overflow: auto;
+  color: var(--text-dim);
+}
+
+.roami-sdk-tool.is-error {
+  border-color: var(--danger-border);
+  color: var(--danger);
+}
+
+.roami-sdk-typing {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  font-size: var(--fs-meta);
+  color: var(--text-dim);
+}
+
 .roami-sdk-terminal {
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
   background: var(--bg-term);
-  color: #e6edf3;
-  font: 12.5px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--text-bright);
+  position: relative;
+  overflow: hidden;
 }
 
-.roami-sdk-term-log {
+.roami-sdk-term-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-container);
+  color: var(--text-dim);
+  font-size: var(--fs-meta);
+  flex-shrink: 0;
+}
+
+.roami-sdk-xterm-host {
   flex: 1;
   min-height: 0;
-  overflow: auto;
-  padding: var(--sp-3);
-  white-space: pre-wrap;
-  word-break: break-word;
+  width: 100%;
+  padding: 6px 8px;
+  overflow: hidden;
+}
+
+.roami-sdk-xterm-host .xterm {
+  height: 100%;
+}
+
+.roami-sdk-composer-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.roami-sdk-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 30px;
+  min-width: 30px;
+  padding: 0 7px;
+  border-radius: var(--r-xs);
+  border: 1px solid var(--border);
+  background: var(--bg-base);
+  color: var(--text-dim);
+  font-size: var(--fs-meta);
+}
+
+:where(.roami-sdk[data-pointer="fine"]) .roami-sdk-icon-btn:hover:not(:disabled) {
+  border-color: var(--accent-border);
+  color: var(--accent);
+}
+
+.roami-sdk-icon-btn.recording {
+  border-color: var(--danger-border);
+  background: var(--danger-soft);
+  color: var(--danger);
 }
 
 .roami-sdk-composer {

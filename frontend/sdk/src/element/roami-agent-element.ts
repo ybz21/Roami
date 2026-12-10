@@ -4,6 +4,7 @@ import type { RemoteEndpoint } from '../client'
 import { RoamiProvider, type SdkLocale, type SdkTheme } from '../react'
 import { RoamiAgentStudio, type RoamiAgentStudioProps } from '../ui'
 import studioCss from '../ui/studio.css?inline'
+import xtermCss from '@xterm/xterm/css/xterm.css?inline'
 
 export interface RoamiElementConfig extends RemoteEndpoint, Omit<RoamiAgentStudioProps, 'onAgentChange' | 'onWorkspaceChange' | 'onError'> {
   theme?: SdkTheme
@@ -17,7 +18,7 @@ export interface RoamiElementConfig extends RemoteEndpoint, Omit<RoamiAgentStudi
  */
 export class RoamiAgentStudioElement extends HTMLElement {
   static get observedAttributes() {
-    return ['server-url', 'node-id', 'token', 'agent', 'workdir', 'theme', 'locale']
+    return ['server-url', 'node-id', 'token', 'agent', 'workdir', 'theme', 'locale', 'default-view']
   }
 
   private shadow: ShadowRoot
@@ -29,7 +30,7 @@ export class RoamiAgentStudioElement extends HTMLElement {
     super()
     this.shadow = this.attachShadow({ mode: 'open' })
     const style = document.createElement('style')
-    style.textContent = `:host { display: block; height: 100%; min-height: 0; }\n${studioCss}`
+    style.textContent = `:host { display: block; height: 100%; min-height: 0; }\n${xtermCss}\n${studioCss}`
     this.mountNode = document.createElement('div')
     this.mountNode.style.height = '100%'
     this.mountNode.style.display = 'flex'
@@ -71,6 +72,9 @@ export class RoamiAgentStudioElement extends HTMLElement {
       nodeId: this._config.nodeId ?? (this.getAttribute('node-id') || undefined),
       token: this._config.token ?? (this.getAttribute('token') || undefined),
       defaultAgent: this._config.defaultAgent ?? (this.getAttribute('agent') || undefined),
+      defaultView:
+        this._config.defaultView ??
+        ((this.getAttribute('default-view') as 'terminal' | 'chat' | null) || undefined),
       workspace: this._config.workspace ?? (workdirAttr ? { mode: 'path', path: workdirAttr } : undefined),
       theme: (this._config.theme ?? (this.getAttribute('theme') as SdkTheme | null) ?? 'dark'),
       locale: (this._config.locale ?? (this.getAttribute('locale') as SdkLocale | null) ?? 'zh-CN'),

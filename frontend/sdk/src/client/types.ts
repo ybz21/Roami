@@ -180,6 +180,31 @@ export interface MintTokenRequest {
   secretBindings?: Record<string, string>
 }
 
+export interface TranscriptBlock {
+  kind: 'text' | 'thinking' | 'tool_use' | 'tool_result' | string
+  text?: string
+  name?: string
+  input?: string
+  id?: string
+  toolUseId?: string
+  isError?: boolean
+}
+
+export interface TranscriptMessage {
+  id?: string
+  role: 'user' | 'assistant' | 'tool' | 'system' | string
+  blocks: TranscriptBlock[]
+  ts?: string
+  final?: boolean
+}
+
+export interface TranscriptPage {
+  messages: TranscriptMessage[]
+  nextOffset: number
+  file: string
+  more?: boolean
+}
+
 export class RoamiApiError extends Error {
   readonly code: string
   readonly status: number

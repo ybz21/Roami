@@ -38,6 +38,16 @@ type SessionRecord struct {
 	CreatedAt     time.Time                `json:"createdAt"`
 }
 
+// TranscriptDelegate resolves real agent conversation transcripts for an SDK session.
+type TranscriptDelegate interface {
+	ClaudeTranscript(c *gin.Context)
+	CodexTranscript(c *gin.Context)
+	OpenCodeTranscript(c *gin.Context)
+	PiTranscript(c *gin.Context)
+	MCodeTranscript(c *gin.Context)
+	AntigravityTranscript(c *gin.Context)
+}
+
 // Handler serves /api/sdk/* endpoints for remote third-party UI SDKs.
 type Handler struct {
 	Auth          *auth.Auth
@@ -47,6 +57,7 @@ type Handler struct {
 	Workspaces    *sdk.WorkspaceStore
 	Worktree      *worktree.Service
 	NativeBackend sessionbackend.SessionBackend
+	Transcripts   TranscriptDelegate
 
 	cfgMu    sync.RWMutex
 	mu       sync.RWMutex
@@ -621,6 +632,41 @@ func (h *Handler) GetSession(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"data": rec})
+}
+
+// Transcript GET /api/sdk/sessions/:id/transcript — delegates to the host's live transcript reader
+// for the active agent kind so SDK rendered mode displays real conversation turns instead of echoes.
+func (h *Handler) Transcript(c *gin.Context) {
+	id := c.Param("id")
+	h.mu.RLock()
+	rec, ok := h.sessions[id]
+	h.mu.RUnlock()
+	if !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "SESSION_NOT_FOUND"}})
+		return
+	}
+	if h.Transcripts == nil || !rec.NativeSession {
+		c.JSON(http.StatusOK, gin.H{"data": gin.H{"messages": []any{}, "nextOffset": 0, "file": ""}})
+		return
+	}
+	// Host transcript handlers read c.Param("name"); bind it to the SDK native session ID.
+	c.Params = append(c.Params, gin.Param{Key: "name", Value: rec.ID})
+	switch normalizeAgentKind(rec.Agent) {
+	case "claude":
+		h.Transcripts.ClaudeTranscript(c)
+	case "codex":
+		h.Transcripts.CodexTranscript(c)
+	case "opencode":
+		h.Transcripts.OpenCodeTranscript(c)
+	case "pi":
+		h.Transcripts.PiTranscript(c)
+	case "mcode":
+		h.Transcripts.MCodeTranscript(c)
+	case "antigravity":
+		h.Transcripts.AntigravityTranscript(c)
+	default:
+		c.JSON(http.StatusOK, gin.H{"data": gin.H{"messages": []any{}, "nextOffset": 0, "file": ""}})
+	}
 }
 
 // SwitchAgent POST /api/sdk/sessions/:id/switch-agent — switches to a new agent while keeping

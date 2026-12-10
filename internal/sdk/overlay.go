@@ -334,11 +334,20 @@ func materializeClaude(root string, spec OverlaySpec, skills []SkillInput, mcps 
 	if err := materializeSkillsInto(filepath.Join(cfgDir, "skills"), skills); err != nil {
 		return err
 	}
-	// Preserve existing login credentials by symlinking into isolated CLAUDE_CONFIG_DIR.
+	// Preserve existing login, onboarding & PID-to-session tracking by symlinking into isolated CLAUDE_CONFIG_DIR.
 	if home, err := os.UserHomeDir(); err == nil {
 		srcClaude := filepath.Join(home, ".claude")
-		for _, keep := range []string{".credentials.json", "settings.json", "projects"} {
+		if _, err := os.Stat(srcClaude); err == nil {
+			_ = os.MkdirAll(filepath.Join(srcClaude, "sessions"), 0o700)
+		}
+		for _, keep := range []string{".credentials.json", "settings.json", "projects", "sessions"} {
 			symlinkUserFileIfExists(filepath.Join(srcClaude, keep), filepath.Join(cfgDir, keep))
+		}
+		// Claude Code reads onboarding/trust state from $CLAUDE_CONFIG_DIR/.claude.json when CLAUDE_CONFIG_DIR is set.
+		if _, err := os.Stat(filepath.Join(home, ".claude.json")); err == nil {
+			symlinkUserFileIfExists(filepath.Join(home, ".claude.json"), filepath.Join(cfgDir, ".claude.json"))
+		} else {
+			symlinkUserFileIfExists(filepath.Join(srcClaude, ".claude.json"), filepath.Join(cfgDir, ".claude.json"))
 		}
 	}
 	mcpPath := filepath.Join(root, "mcp.json")

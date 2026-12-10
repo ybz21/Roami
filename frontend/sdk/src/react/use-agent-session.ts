@@ -6,6 +6,8 @@ import type {
   McpServerInput,
   SessionRecord,
   SkillInput,
+  TranscriptBlock,
+  TranscriptMessage,
   WorkspaceFileInfo,
   WorkspaceInput,
 } from '../client'
@@ -16,7 +18,9 @@ export interface ChatTimelineItem {
   role: 'user' | 'assistant' | 'system'
   agent?: AgentKind
   text: string
+  blocks?: TranscriptBlock[]
   timestamp: string
+  source?: 'transcript' | 'optimistic' | 'system'
 }
 
 export interface UseAgentSessionOptions {
@@ -28,9 +32,40 @@ export interface UseAgentSessionOptions {
   skills?: SkillInput[]
   mcps?: McpServerInput[]
   autoConnect?: boolean
+  pollTranscript?: boolean
   onAgentChange?: (event: { from?: AgentKind; to: AgentKind; sessionId: string; strategy: 'init' | 'clean' | 'handoff' }) => void
   onWorkspaceChange?: (workdir: string, workspaceId: string) => void
   onError?: (err: Error) => void
+}
+
+function extractPlainText(blocks: TranscriptBlock[] | undefined): string {
+  if (!Array.isArray(blocks) || blocks.length === 0) return ''
+  return blocks
+    .filter((b) => b.kind === 'text' && typeof b.text === 'string' && b.text.trim())
+    .map((b) => b.text!.trim())
+    .join('\n\n')
+}
+
+function normalizeTranscriptTurn(
+  msg: TranscriptMessage,
+  agent: AgentKind,
+  index: number,
+  fileKey: string,
+): ChatTimelineItem | null {
+  const blocks = Array.isArray(msg.blocks) ? msg.blocks : []
+  const text = extractPlainText(blocks)
+  if (!text && blocks.length === 0) return null
+  const role: ChatTimelineItem['role'] =
+    msg.role === 'user' ? 'user' : msg.role === 'system' ? 'system' : 'assistant'
+  return {
+    id: msg.id ? `tr_${msg.id}` : `tr_${fileKey}_${index}_${role}_${msg.ts || ''}`,
+    role,
+    agent: role === 'assistant' ? agent : undefined,
+    text,
+    blocks,
+    timestamp: msg.ts || new Date().toISOString(),
+    source: 'transcript',
+  }
 }
 
 function buildSeedAgents(allowedAgents?: AgentKind[], defaultAgent?: AgentKind): AgentDescriptor[] {
@@ -70,8 +105,17 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const [session, setSession] = useState<SessionRecord | null>(null)
   const [files, setFiles] = useState<WorkspaceFileInfo[]>([])
   const [messages, setMessages] = useState<ChatTimelineItem[]>([])
+  const [awaitingReply, setAwaitingReply] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+
+  const transcriptCursorRef = useRef<{ sessionId: string; offset: number; file: string; turnCount: number }>({
+    sessionId: '',
+    offset: 0,
+    file: '',
+    turnCount: 0,
+  })
+  const transcriptInFlightRef = useRef(false)
 
   const latestCallbacks = useRef({
     onAgentChange: opts.onAgentChange,
@@ -138,6 +182,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           skills: targetSkills,
           mcps: targetMcps,
         })
+        transcriptCursorRef.current = { sessionId: created.sessionId, offset: 0, file: '', turnCount: 0 }
+        setMessages([])
+        setAwaitingReply(false)
         setSession(created)
         setAgent(created.agent)
         setFolders(created.folders || targetFolders)
@@ -165,6 +212,107 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [endpoint.serverUrl, endpoint.nodeId])
 
+  const fetchTranscript = useCallback(
+    async (targetSession: SessionRecord, signal?: AbortSignal) => {
+      if (transcriptInFlightRef.current) return
+      transcriptInFlightRef.current = true
+      try {
+        const cur = transcriptCursorRef.current
+        if (cur.sessionId !== targetSession.sessionId) {
+          cur.sessionId = targetSession.sessionId
+          cur.offset = 0
+          cur.file = ''
+          cur.turnCount = 0
+        }
+        const page = await client.getTranscript(
+          targetSession.sessionId,
+          cur.offset > 0 ? { offset: cur.offset, file: cur.file } : undefined,
+          signal,
+        )
+        if (signal?.aborted) return
+
+        // Reset cursor if backend rotated to a new transcript file.
+        const fileChanged = Boolean(cur.file && page.file && cur.file !== page.file)
+        if (fileChanged) {
+          cur.turnCount = 0
+        }
+        if (page.file) cur.file = page.file
+        if (typeof page.nextOffset === 'number' && page.nextOffset >= 0) {
+          cur.offset = page.nextOffset
+        }
+
+        if (!page.messages.length) return
+
+        const baseIdx = cur.turnCount
+        const incoming: ChatTimelineItem[] = []
+        for (let i = 0; i < page.messages.length; i++) {
+          const item = normalizeTranscriptTurn(page.messages[i], targetSession.agent, baseIdx + i, cur.file || targetSession.sessionId)
+          if (item) incoming.push(item)
+        }
+        cur.turnCount += page.messages.length
+        if (!incoming.length) return
+
+        let sawAssistant = false
+        for (const item of incoming) {
+          if (item.role === 'assistant') sawAssistant = true
+        }
+        if (sawAssistant) setAwaitingReply(false)
+
+        setMessages((prev) => {
+          const base = fileChanged ? prev.filter((m) => m.source === 'system') : [...prev]
+          const existingIds = new Set(base.map((m) => m.id))
+          for (const item of incoming) {
+            if (existingIds.has(item.id)) continue
+            if (item.role === 'user') {
+              // Replace matching optimistic user bubble with confirmed transcript turn.
+              const optIdx = base.findIndex(
+                (m) => m.source === 'optimistic' && m.role === 'user' && m.text.trim() === item.text.trim(),
+              )
+              if (optIdx >= 0) {
+                base[optIdx] = item
+                existingIds.add(item.id)
+                continue
+              }
+            }
+            base.push(item)
+            existingIds.add(item.id)
+          }
+          return base
+        })
+      } catch {
+        // Transcript file may not exist yet before the first turn is written by the agent.
+      } finally {
+        transcriptInFlightRef.current = false
+      }
+    },
+    [client],
+  )
+
+  // Poll real session transcripts while Rendered chat view is active and tab is visible.
+  useEffect(() => {
+    if (!opts.pollTranscript || !session) return
+    const ac = new AbortController()
+    const run = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+      void fetchTranscript(session, ac.signal)
+    }
+    run()
+    const timer = setInterval(run, 1500)
+    const onVis = () => {
+      if (document.visibilityState === 'visible') run()
+    }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVis)
+    }
+    return () => {
+      ac.abort()
+      clearInterval(timer)
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVis)
+      }
+    }
+  }, [fetchTranscript, opts.pollTranscript, session])
+
   const switchAgent = useCallback(
     async (nextAgent: AgentKind, strategy: 'clean' | 'handoff' = 'clean', handoffBrief?: string) => {
       if (!session) {
@@ -180,6 +328,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           strategy,
           handoffBrief,
         })
+        transcriptCursorRef.current = { sessionId: res.session.sessionId, offset: 0, file: '', turnCount: 0 }
+        setAwaitingReply(false)
         setSession(res.session)
         setAgent(res.session.agent)
         setMessages((prev) =>
@@ -188,6 +338,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
                 {
                   id: `sys_${Date.now()}`,
                   role: 'system',
+                  source: 'system',
                   text: `Switched to ${res.session.agent} in ${res.session.workdir} (clean session).`,
                   timestamp: new Date().toISOString(),
                 },
@@ -197,6 +348,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
                 {
                   id: `sys_${Date.now()}`,
                   role: 'system',
+                  source: 'system',
                   text: `Switched from ${prevAgent} to ${res.session.agent} with handoff brief.`,
                   timestamp: new Date().toISOString(),
                 },
@@ -235,9 +387,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         if (!active) {
           active = await startSession({ workspace: { mode: 'upload', files: [] } })
         }
-        const res = await client.uploadDirectoryFiles(active.workspaceId, fileList)
+        const items = Array.from(fileList)
+        const uploadedPaths = items.map((f) =>
+          ((f as File & { webkitRelativePath?: string }).webkitRelativePath || f.name).replace(/^\/+/, ''),
+        )
+        const res = await client.uploadDirectoryFiles(active.workspaceId, items)
         setFiles(res.files)
-        return res
+        return { ...res, uploadedPaths }
       } catch (err) {
         throw reportError(err)
       } finally {
@@ -245,6 +401,17 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       }
     },
     [client, reportError, session, startSession],
+  )
+
+  const transcribeVoice = useCallback(
+    async (audio: Blob) => {
+      try {
+        return await client.transcribeSpeech(audio)
+      } catch (err) {
+        throw reportError(err)
+      }
+    },
+    [client, reportError],
   )
 
   const mountFolder = useCallback(
@@ -325,32 +492,29 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       }
       setMessages((prev) => [
         ...prev,
-        { id: `u_${Date.now()}`, role: 'user', text: trimmed, timestamp: new Date().toISOString() },
+        {
+          id: `u_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          role: 'user',
+          source: 'optimistic',
+          text: trimmed,
+          timestamp: new Date().toISOString(),
+        },
       ])
+      setAwaitingReply(true)
       setBusy(true)
       setError(null)
       try {
         const receipt = await client.sendMessage(active.sessionId, trimmed)
-        setMessages((prev) => [
-          ...prev,
-          {
-            id: `a_${Date.now()}`,
-            role: 'assistant',
-            agent: active!.agent,
-            text: receipt.delivered
-              ? `[${active!.agent}] Dispatched to remote Roami session ${active!.sessionId} (workdir: ${active!.workdir}).`
-              : `[${active!.agent}] Accepted by remote Roami SDK endpoint (${active!.sessionId}). Switch to Terminal view for live PTY output.`,
-            timestamp: new Date().toISOString(),
-          },
-        ])
+        void fetchTranscript(active)
         return receipt
       } catch (err) {
+        setAwaitingReply(false)
         throw reportError(err)
       } finally {
         setBusy(false)
       }
     },
-    [client, reportError, session, startSession],
+    [client, fetchTranscript, reportError, session, startSession],
   )
 
   return {
@@ -365,6 +529,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     skills,
     mcps,
     messages,
+    awaitingReply,
     busy,
     error,
     clearError: () => setError(null),
@@ -372,6 +537,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     switchAgent,
     setWorkdir,
     uploadDirectory,
+    uploadFiles: uploadDirectory,
+    transcribeVoice,
     mountFolder,
     toggleSkill,
     addSkill,

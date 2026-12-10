@@ -255,6 +255,63 @@ export class RoamiClient {
   async deleteSession(sessionId: string): Promise<{ deleted: boolean; sessionId: string }> {
     return this.request('DELETE', `/sdk/sessions/${encodeURIComponent(sessionId)}`)
   }
+
+  /** Fetches real incremental conversation transcript turns for rendered chat mode. */
+  async getTranscript(
+    sessionId: string,
+    opts?: { offset?: number; file?: string; limit?: number },
+    signal?: AbortSignal,
+  ): Promise<import('./types').TranscriptPage> {
+    const q = new URLSearchParams()
+    if (opts?.offset && opts.offset > 0) {
+      q.set('offset', String(opts.offset))
+      q.set('boff', '1')
+    }
+    if (opts?.file) q.set('file', opts.file)
+    if (opts?.limit && opts.limit > 0) q.set('limit', String(opts.limit))
+    const suffix = q.toString() ? `?${q.toString()}` : ''
+    const data = await this.request<import('./types').TranscriptPage>(
+      'GET',
+      `/sdk/sessions/${encodeURIComponent(sessionId)}/transcript${suffix}`,
+      undefined,
+      { signal },
+    )
+    return {
+      messages: Array.isArray(data?.messages) ? data.messages : [],
+      nextOffset: typeof data?.nextOffset === 'number' ? data.nextOffset : 0,
+      file: typeof data?.file === 'string' ? data.file : '',
+      more: Boolean(data?.more),
+    }
+  }
+
+  /** Sends recorded WAV audio to Roami's configured ASR endpoint (/api/sdk/speech/transcribe). */
+  async transcribeSpeech(audio: Blob, filename = 'voice.wav', signal?: AbortSignal): Promise<string> {
+    const token = await this.resolveToken()
+    const headers: Record<string, string> = {}
+    if (token) headers.Authorization = `Bearer ${token}`
+    const form = new FormData()
+    form.append('audio', audio, filename)
+    const res = await this.fetchImpl(this.apiUrl('/sdk/speech/transcribe'), {
+      method: 'POST',
+      headers,
+      body: form,
+      credentials: this.credentials,
+      signal,
+    })
+    const raw = await res.text()
+    let payload: any = null
+    try {
+      payload = raw ? JSON.parse(raw) : null
+    } catch {
+      payload = null
+    }
+    if (!res.ok) {
+      const code = payload?.error?.code || `HTTP_${res.status}`
+      const msg = payload?.error?.message || res.statusText || code
+      throw new RoamiApiError(code, msg, res.status)
+    }
+    return String(payload?.data?.text || payload?.text || '').trim()
+  }
 }
 
 function arrayBufferToBase64(buf: ArrayBuffer): string {
