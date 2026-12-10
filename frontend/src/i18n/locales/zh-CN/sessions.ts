@@ -71,6 +71,7 @@ export default {
   'session.lifecycle.error.LIFECYCLE_ANTIGRAVITY_MODEL_MISSING': 'Antigravity 缺少可用的模型。请在节点上选好模型，再重试。',
   'session.lifecycle.error.LIFECYCLE_ANTIGRAVITY_MODEL_UNSUPPORTED': '当前 Antigravity CLI 无法使用启动命令中的模型选项。请升级 CLI 或调整节点的启动命令，再重试。',
   'session.lifecycle.error.LIFECYCLE_ANTIGRAVITY_START_FAILED': 'Antigravity CLI 未能启动。请检查节点上的安装和启动命令，再重试。',
+  'session.lifecycle.error.LIFECYCLE_CLI_START_FAILED': 'CLI 启动后立即退出。请查看启动日志和启动命令，再重试。',
   'session.lifecycle.error.LIFECYCLE_ANTIGRAVITY_TRUST_TIMEOUT': '等待确认工作区信任已超时。重试可重新打开确认界面。',
   'session.lifecycle.error.LIFECYCLE_RESULT_UNKNOWN': "执行结果未能确认。请先核对会话和工作区，避免重复开工或合并。",
   'session.lifecycle.error.LIFECYCLE_WORKSPACE_CHANGED': "工作区有新变化，已暂停删除；请保留并检查文件。",

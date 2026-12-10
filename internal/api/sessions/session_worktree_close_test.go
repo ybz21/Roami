@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	agentstartup "github.com/ybz21/Roami/internal/agent/startup"
 	"github.com/ybz21/Roami/internal/api/conversations"
 	"github.com/ybz21/Roami/internal/api/internal/apitest"
 
@@ -295,10 +296,11 @@ func TestLifecycleDismissAttentionOperation(t *testing.T) {
 
 type fakeNativeReviewBackend struct {
 	sessionbackend.SessionBackend
-	hostID    string
-	sessions  map[string]sessionbackend.SessionState
-	closed    []string
-	submitted sessionbackend.Target
+	hostID         string
+	sessions       map[string]sessionbackend.SessionState
+	closed         []string
+	submitted      sessionbackend.Target
+	completeLaunch func() error
 }
 
 func (f *fakeNativeReviewBackend) Kind() sessionbackend.BackendKind {
@@ -342,6 +344,11 @@ func (f *fakeNativeReviewBackend) Observe(_ context.Context, sessionID string) (
 
 func (f *fakeNativeReviewBackend) Submit(_ context.Context, target sessionbackend.Target, req sessionbackend.SubmitReq) (sessionbackend.SubmitReceipt, error) {
 	f.submitted = target
+	if f.completeLaunch != nil {
+		if err := f.completeLaunch(); err != nil {
+			return sessionbackend.SubmitReceipt{}, err
+		}
+	}
 	return sessionbackend.SubmitReceipt{RequestID: req.RequestID, Accepted: true}, nil
 }
 
@@ -453,6 +460,16 @@ func TestLifecycleNativeReviewEndpointAndCancelCleanup(t *testing.T) {
 	o, err = a.Lifecycle.Mutate(o.ID, o.Revision, func(op *life.Operation) error { op.Receipts["review"] = reviewRaw; return nil })
 	if err != nil {
 		t.Fatal(err)
+	}
+	fake.completeLaunch = func() error {
+		current, err := a.Lifecycle.Get(o.ID)
+		if err != nil {
+			return err
+		}
+		if attempt, ok := agentstartup.DecodeCLIAttempt(current.Receipts["launch-intent"]); ok {
+			return os.WriteFile(attempt.OutcomePath(a.Lifecycle.LockDir), []byte(`{"state":"alive"}`), 0600)
+		}
+		return nil
 	}
 	if _, err := a.lifecycleLaunch(ctx, o); err != nil {
 		t.Fatalf("launch review author: %v", err)

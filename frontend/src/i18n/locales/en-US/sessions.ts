@@ -71,6 +71,7 @@ export default {
   'session.lifecycle.error.LIFECYCLE_ANTIGRAVITY_MODEL_MISSING': 'Antigravity needs an available model. Select a model on the node, then retry.',
   'session.lifecycle.error.LIFECYCLE_ANTIGRAVITY_MODEL_UNSUPPORTED': 'This Antigravity CLI cannot use the model option in the launch command. Upgrade the CLI or edit the node’s launch command, then retry.',
   'session.lifecycle.error.LIFECYCLE_ANTIGRAVITY_START_FAILED': 'Antigravity CLI could not start. Check the installation and launch command on the node, then retry.',
+  'session.lifecycle.error.LIFECYCLE_CLI_START_FAILED': 'The CLI exited immediately on startup. Check the startup log and launch command, then retry.',
   'session.lifecycle.error.LIFECYCLE_ANTIGRAVITY_TRUST_TIMEOUT': 'Workspace trust confirmation timed out. Retry to open the prompt again.',
   'session.lifecycle.error.LIFECYCLE_RESULT_UNKNOWN': "The result could not be confirmed. Inspect the session and workspace before repeating a launch or merge.",
   'session.lifecycle.error.LIFECYCLE_WORKSPACE_CHANGED': "The workspace changed. Deletion is paused. Keep it and inspect the files.",

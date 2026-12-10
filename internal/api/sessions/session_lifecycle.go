@@ -220,7 +220,7 @@ func (a *Handler) LifecycleAction(c *gin.Context) {
 				return life.ErrConflict
 			}
 			if o.Kind == "create" && o.Stage == "launch" && o.Has("launch-intent") {
-				if !a.canRetryAntigravityLaunch(o) {
+				if !a.canRetryAntigravityLaunch(o) && !a.canRetryCLILaunch(o) {
 					return life.ErrConflict
 				}
 				delete(o.Receipts, "launch-intent")

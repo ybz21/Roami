@@ -460,9 +460,9 @@ func TestSessionLifecycleIsolatedE2E(t *testing.T) {
 	if mergeDone.State != "succeeded" || mergeCalls != 1 || git("rev-parse", "HEAD") != mergedHead {
 		t.Fatalf("merge replayed on retry: %s %s calls=%d", mergeDone.State, mergeDone.ErrorDetail, mergeCalls)
 	}
-	// A launch side effect without a checkpoint is observed as unknown, never submitted twice.
+	// A legacy launch without an outcome receipt cannot be replayed.
 	ambiguousMarker := filepath.Join(repo, "ambiguous-launch")
-	ambiguousIntent := life.Intent{Name: "ambiguous-fixture", Dir: repo, Worktree: true, Launch: &life.Launch{Command: "python3 -c " + shellQuote("import pathlib;pathlib.Path("+fmt.Sprintf("%q", ambiguousMarker)+").open('a').write('launched\\n')"), Agent: "codex"}}
+	ambiguousIntent := life.Intent{Name: "ambiguous-fixture", Dir: repo, Worktree: true, Launch: &life.Launch{Command: "python3 -c " + shellQuote("import pathlib;pathlib.Path("+fmt.Sprintf("%q", ambiguousMarker)+").open('a').write('launched\\n')")}}
 	acceptedAmbiguous := call("POST", "/operations", map[string]any{"kind": "create", "requestKey": "ambiguous-fixture", "intent": ambiguousIntent})
 	if acceptedAmbiguous.Code != http.StatusAccepted {
 		t.Fatal(acceptedAmbiguous.Body.String())

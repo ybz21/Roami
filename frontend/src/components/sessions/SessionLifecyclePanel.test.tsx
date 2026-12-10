@@ -119,6 +119,21 @@ it('retries the original operation revision without reopening the session', asyn
   expect(sendSessionPrompt).not.toHaveBeenCalled()
 })
 
+it.each([
+  ['en-US', 'The CLI exited immediately on startup. Check the startup log and launch command, then retry.', 'Retry this step'],
+  ['zh-CN', 'CLI 启动后立即退出。请查看启动日志和启动命令，再重试。', '重试当前步骤'],
+])('shows the CLI startup failure and Retry in %s', async (locale, message, retry) => {
+  state.preferences.locale = locale
+  const failure: LifecycleOperation = {
+    ...op, state: 'attention', stage: 'launch', errorCode: 'LIFECYCLE_CLI_START_FAILED', errorDetail: 'exit 2: bad flag',
+  }
+  render(content(failure))
+  expect(screen.getByRole('alert').textContent).toBe(message)
+  expect(screen.getByText('exit 2: bad flag').closest('details')?.open).toBe(false)
+  fireEvent.click(screen.getByRole('button', { name: retry }))
+  await waitFor(() => expect(lifecycleAction).toHaveBeenCalledWith(failure, 'retry'))
+})
+
 it('offers branch retention rather than claiming a removed workspace can be kept', () => {
   render(content({ ...op, kind: 'close', state: 'attention', intent: { mode: 'discard' }, receipts: { stop: { result: true, durationMs: 2 }, remove: { result: true, durationMs: 2 } } }))
   expect(screen.queryByRole('button', { name: 'Keep workspace' })).toBeNull()
