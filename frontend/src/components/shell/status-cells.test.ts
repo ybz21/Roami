@@ -196,6 +196,11 @@ describe('版本号只留标签那一截', () => {
       expect(shortVersion('v2.0.0')).toBe('v2.0.0')
     })
   })
+  it('每日预发布显示完整日期标签', async () => {
+    const { shortVersion } = await import('./status-system')
+    expect(shortVersion('dev-20261210')).toBe('dev-20261210')
+    expect(shortVersion('dev-20261210-2-gabc1234')).toBe('dev-20261210')
+  })
 })
 
 // 长分支名不该把右边的版本挤掉：条是一行，装不下就按档位丢格，而右半先于左半被丢。

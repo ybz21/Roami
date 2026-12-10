@@ -2,11 +2,42 @@ name: release
 on:
   push:
     tags: ['v*']
+  schedule:
+    - cron: '40 23 * * *'
+      timezone: Asia/Shanghai
   workflow_dispatch:
 permissions:
-  contents: write
+  contents: read
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        if: github.event_name == 'schedule'
+      - name: Select build version
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || github.sha }}
+        run: |
+          version="$REF_VERSION"
+          if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then
+            started_at="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at)"
+            tag="$(TZ=Asia/Shanghai date --date="$started_at" +dev-%Y%m%d)"
+            version="$(bash scripts/build/daily-release-tag.sh "$tag" "$GITHUB_SHA")"
+          fi
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
   frontend:
+    needs: plan
+    if: needs.plan.outputs.version != ''
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -22,7 +53,7 @@ jobs:
           name: frontend
           path: frontend/dist
   bundle:
-    needs: frontend
+    needs: [plan, frontend]
     strategy:
       fail-fast: false
       matrix:
@@ -54,27 +85,31 @@ jobs:
       - name: Build native binary and complete Python runtime
         env:
           SKIP_FRONTEND: '1'
-          ROAMI_BUILD_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || github.sha }}
+          ROAMI_BUILD_VERSION: ${{ needs.plan.outputs.version }}
         run: |
           test "$(go env GOOS)-$(go env GOARCH)" = '${{ matrix.target }}'
           bash scripts/build/build-roami.sh
           bash scripts/build/build-agent-bundle.sh
       - name: Install and exercise the published package
         env:
-          ROAMI_TEST_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || github.sha }}
+          ROAMI_TEST_VERSION: ${{ needs.plan.outputs.version }}
         run: bash scripts/dev/selftest/agent-install.sh backend/dist/roami-${{ matrix.target }}.tar.gz
       - uses: actions/upload-artifact@v4
         with:
           name: release-${{ matrix.target }}
           path: backend/dist/roami-*
   android:
+    needs: plan
+    if: needs.plan.outputs.version != ''
     uses: ./.github/workflows/android-apk.yml
     with:
-      release: ${{ github.ref_type == 'tag' }}
+      release: ${{ github.ref_type == 'tag' || github.event_name == 'schedule' }}
     secrets: inherit
   publish:
-    if: startsWith(github.ref, 'refs/tags/')
-    needs: [bundle, android]
+    if: github.ref_type == 'tag' || github.event_name == 'schedule'
+    needs: [plan, bundle, android]
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -84,7 +119,19 @@ jobs:
           merge-multiple: true
           path: dist
       - run: bash scripts/build/build-chrome.sh dist/chrome
+      - name: Publish daily prerelease
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.plan.outputs.version }}
+        run: |
+          tag="$(bash scripts/build/daily-release-tag.sh "$TAG" "$GITHUB_SHA")"
+          if [[ -n "$tag" ]]; then
+            gh release create "$tag" dist/* --target "$GITHUB_SHA" --title "$tag" \
+              --prerelease --latest=false --generate-notes
+          fi
       - uses: softprops/action-gh-release@v2
+        if: github.ref_type == 'tag'
         with:
           files: dist/*
           fail_on_unmatched_files: true

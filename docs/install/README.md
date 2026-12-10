@@ -99,7 +99,7 @@ curl -fsSL https://raw.githubusercontent.com/ybz21/Roam/main/install.sh | bash
 
 `install.sh` 是**常驻安装器**（适合 24 小时运行的机器）：检测 OS/架构 → 下载 `roami-<os>-<arch>` 到 `~/.local/bin/roami` → 注册 **systemd** 服务并启动。环境开关：
 
-- `ROAMI_VERSION=vX.Y.Z` —— 指定版本（默认 latest）。
+- `ROAMI_VERSION` —— 指定 GitHub Release 标签，例如 `v0.2.0-rc.2` 或 `dev-20261210`。默认优先安装最新正式版，只有预发布时会回退到最新预发布。
 - `ROAMI_BIN_DIR=DIR` —— 安装目录（默认 `~/.local/bin`）。
 - `ROAMI_SYSTEM=1` —— 注册**系统级** systemd 服务（`/etc/systemd/system`，需 root/sudo）。
 - `ROAMI_NO_SERVICE=1` —— 只装二进制，不注册服务。
@@ -108,6 +108,8 @@ curl -fsSL https://raw.githubusercontent.com/ybz21/Roam/main/install.sh | bash
 - `ROAMI_NO_ZRAM=1` —— 跳过 Linux 压缩交换区配置；默认在运行 systemd 的 Linux 上自动尝试启用。
 - `ROAMI_ZRAM_SIZE=16G` —— 压缩交换区逻辑容量，默认物理内存的一半。
 - `ROAMI_ZRAM_MEMORY_LIMIT=4G` —— 压缩区实际内存上限，默认物理内存的 1/8。
+
+[GitHub Releases](https://github.com/ybz21/Roami/releases) 每天北京时间 23:40 检查 `main`。首次运行或有新提交时发布 `dev-YYYYMMDD` 预发布，同一天最多发布一次。RC 仍由维护者推送 `vX.Y.Z-rc.N` 标签触发。
 
 从源码部署并启用 Antigravity CLI：
 

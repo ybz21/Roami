@@ -53,7 +53,7 @@ const SLOW_MS = 300
  */
 export function shortVersion(v: string): string {
   const bare = v.replace(/^v/, '').replace(/-\d+-g[0-9a-f]+(-dirty)?$/i, '').replace(/-dirty$/i, '')
-  return 'v' + bare
+  return /^dev-\d{8}$/.test(bare) ? bare : 'v' + bare
 }
 
 /** 子链路（镜像 / 文件）在悬停里的一句话；空闲就不提它。 */
