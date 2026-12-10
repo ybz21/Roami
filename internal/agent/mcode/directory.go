@@ -1,0 +1,110 @@
+package mcode
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+
+	"github.com/ybz21/Roami/internal/fsguard"
+)
+
+func strictDirectory(_ *os.Root, info os.FileInfo) bool {
+	return fsguard.OwnedByCurrentUser(info) && info.Mode().Perm()&0022 == 0
+}
+
+func ancestorDirectory(root *os.Root, info os.FileInfo, privateParent bool) bool {
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return false
+	}
+	perm := info.Mode().Perm()
+	if stat.Uid == 0 {
+		// In a system sticky directory like /tmp, other users cannot replace our entries.
+		return perm&0022 == 0 || info.Mode()&os.ModeSticky != 0
+	}
+	return fsguard.OwnedByCurrentUser(info) && perm&0002 == 0 &&
+		(perm&0020 == 0 || privateParent || privateGroupDirectory(root, stat.Gid))
+}
+
+func sameDirectory(before, after os.FileInfo) bool {
+	a, aOK := before.Sys().(*syscall.Stat_t)
+	b, bOK := after.Sys().(*syscall.Stat_t)
+	return aOK && bOK && a.Uid == b.Uid && a.Gid == b.Gid && os.SameFile(before, after)
+}
+
+func openDirectory(parent *os.Root, part string, allowed func(*os.Root, os.FileInfo) bool) (*os.Root, os.FileInfo, error) {
+	info, err := parent.Lstat(part)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !info.IsDir() {
+		return nil, nil, fmt.Errorf("unsafe MCode directory %q: %w", part, os.ErrPermission)
+	}
+	next, err := parent.OpenRoot(part)
+	if err != nil {
+		return nil, nil, err
+	}
+	opened, err := next.Stat(".")
+	if err != nil || !sameDirectory(info, opened) || opened.Mode() != info.Mode() {
+		next.Close()
+		return nil, nil, fmt.Errorf("MCode directory changed opening %q: %w", part, os.ErrPermission)
+	}
+	if !allowed(next, opened) {
+		next.Close()
+		return nil, nil, fmt.Errorf("unsafe MCode directory %q: %w", part, os.ErrPermission)
+	}
+	return next, opened, nil
+}
+
+func openHome(home string) (*os.Root, error) {
+	return walkDirectory(home, false)
+}
+
+func openAncestors(home string) (*os.Root, error) {
+	return walkDirectory(home, true)
+}
+
+func walkDirectory(path string, ancestorsOnly bool) (*os.Root, error) {
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path || path == "/" {
+		return nil, os.ErrInvalid
+	}
+	root, err := os.OpenRoot("/")
+	if err != nil {
+		return nil, err
+	}
+	privateParent := false
+	ancestor := func(root *os.Root, info os.FileInfo) bool { return ancestorDirectory(root, info, privateParent) }
+	parts := strings.Split(strings.TrimPrefix(path, "/"), "/")
+	for i, part := range parts {
+		allowed := strictDirectory
+		if ancestorsOnly || i < len(parts)-1 {
+			allowed = ancestor
+		}
+		next, info, err := openDirectory(root, part, allowed)
+		root.Close()
+		if err != nil {
+			return nil, err
+		}
+		privateParent = privateParent || fsguard.OwnedByCurrentUser(info) && info.Mode().Perm()&0077 == 0
+		root = next
+	}
+	return root, nil
+}
+
+func storeDirectory(root *os.Root, name string) (*os.Root, error) {
+	base, err := root.OpenRoot(".")
+	if err != nil {
+		return nil, err
+	}
+	for _, component := range strings.Split(name, string(filepath.Separator)) {
+		next, _, err := openDirectory(base, component, strictDirectory)
+		base.Close()
+		if err != nil {
+			return nil, err
+		}
+		base = next
+	}
+	return base, nil
+}

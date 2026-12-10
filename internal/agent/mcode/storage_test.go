@@ -15,10 +15,17 @@ const sampleTurnID = "turn_mxgaujhw_tey21k"
 
 func mcodeStore(t *testing.T, lines string) (home, workspace, transcript string) {
 	t.Helper()
-	home, workspace = t.TempDir(), t.TempDir()
+	home = t.TempDir()
 	if err := os.Chmod(home, 0700); err != nil {
 		t.Fatal(err)
 	}
+	workspace, transcript = mcodeStoreAt(t, home, lines)
+	return home, workspace, transcript
+}
+
+func mcodeStoreAt(t *testing.T, home, lines string) (workspace, transcript string) {
+	t.Helper()
+	workspace = t.TempDir()
 	history := "2026/12/09/15-31-21-884-session_" + base64.RawURLEncoding.EncodeToString([]byte(sampleSessionID))
 	transcript = filepath.Join(home, "v2/sessions", history, "messages.jsonl")
 	for _, dir := range []string{filepath.Dir(transcript), filepath.Join(home, "v2/sqlite")} {
@@ -60,7 +67,7 @@ func mcodeStore(t *testing.T, lines string) (home, workspace, transcript string)
 	if err = os.Chmod(path, 0600); err != nil {
 		t.Fatal(err)
 	}
-	return home, workspace, transcript
+	return workspace, transcript
 }
 
 func updateMCodeStore(t *testing.T, home, query string, args ...any) {
