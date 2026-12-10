@@ -9,6 +9,7 @@ var agyConfigWarning = regexp.MustCompile(`(?m)^(?:[we][0-9]{4}[^\n]*\] )?aicode
 
 type antigravityScreen struct {
 	fetchFailed bool
+	bannerSeen  bool
 }
 
 func (s *antigravityScreen) classify(screen string) (failure Outcome, ready bool, interaction Outcome) {
@@ -18,13 +19,14 @@ func (s *antigravityScreen) classify(screen string) (failure Outcome, ready bool
 	}
 	visible := strings.Join(lines, "\n")
 	s.fetchFailed = s.fetchFailed || agyConfigWarning.MatchString(visible)
-	var dialog, banner, prompt, trustQuestion, trustOption bool
+	var dialog, banner, prompt, running, trustQuestion, trustOption bool
 	for i, line := range lines {
 		dialog = dialog || line == "press any key to go back" || line == "press any key to go back."
 		ready = ready || strings.HasSuffix(line, "? for shortcuts") ||
 			strings.HasPrefix(line, "? for shortcuts  ") ||
 			strings.HasSuffix(line, "(shift+tab to cycle)")
 		banner = banner || strings.Contains(line, "antigravity cli ")
+		running = running || strings.HasPrefix(line, "esc to cancel")
 		if line == ">" && i > 0 && i+1 < len(lines) {
 			prompt = prompt || antigravityPromptRule(lines[i-1]) && antigravityPromptRule(lines[i+1])
 		}
@@ -36,10 +38,11 @@ func (s *antigravityScreen) classify(screen string) (failure Outcome, ready bool
 			interaction = Authorizing
 		}
 	}
+	s.bannerSeen = s.bannerSeen || banner
 	if trustQuestion && trustOption {
 		return Pending, false, AwaitingTrust
 	}
-	ready = ready || banner && prompt
+	ready = ready || ((banner || s.bannerSeen || running) && prompt)
 	for i, line := range lines {
 		switch {
 		case dialog && (strings.HasPrefix(line, "got an error: token exchange failed") ||

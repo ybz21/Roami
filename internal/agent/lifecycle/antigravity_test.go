@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -427,30 +428,45 @@ func TestPrepareAntigravityRejectsInvalidPathsAndUnavailableCLI(t *testing.T) {
 }
 
 func TestAntigravityTrustedWorkspaceArgs(t *testing.T) {
-	root := t.TempDir()
-	binary := filepath.Join(root, "agy")
-	script := "#!/bin/sh\nif [ \"$1\" = \"--help\" ]; then printf '%s\\n' '--settings'; exit 0; fi\nexit 1\n"
+	home := t.TempDir()
+	localBin := filepath.Join(home, ".local", "bin")
+	if err := os.MkdirAll(localBin, 0700); err != nil {
+		t.Fatal(err)
+	}
+	binary := filepath.Join(localBin, "agy")
+	script := "#!/bin/sh\nif [ \"$1\" = \"--help\" ]; then printf '%s\\n' '--settings' >&2; exit 1; fi\nexit 2\n"
 	if err := os.WriteFile(binary, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
-	workspace := filepath.Join(root, "workspace")
-	if err := os.Mkdir(workspace, 0700); err != nil {
+	workspace, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("PATH", root+string(os.PathListSeparator)+os.Getenv("PATH"))
+	link := filepath.Join(home, "workspace-link")
+	if err := os.Symlink(workspace, link); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", t.TempDir())
+	t.Setenv("GEMINI_API_KEY", "fixture-key")
 
-	args, err := AntigravityTrustedWorkspaceArgs(context.Background(), "agy", workspace)
+	args, err := AntigravityTrustedWorkspaceArgs(context.Background(), "agy", link)
 	if err != nil || len(args) != 2 || args[0] != "--settings" {
 		t.Fatalf("trusted workspace args = %q, %v", args, err)
 	}
-	var settings struct {
-		TrustedWorkspaces []string `json:"trustedWorkspaces"`
-	}
+	var settings map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(args[1]), &settings); err != nil {
 		t.Fatal(err)
 	}
-	if len(settings.TrustedWorkspaces) != 1 || settings.TrustedWorkspaces[0] != workspace {
-		t.Fatalf("trustedWorkspaces = %q, want [%q]", settings.TrustedWorkspaces, workspace)
+	if _, exists := settings["modelProvider"]; exists {
+		t.Fatalf("interactive settings changed the model provider: %s", args[1])
+	}
+	var trusted []string
+	if err := json.Unmarshal(settings["trustedWorkspaces"], &trusted); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{link, workspace}; !slices.Equal(trusted, want) {
+		t.Fatalf("trustedWorkspaces = %q, want %q", trusted, want)
 	}
 }
 
@@ -463,6 +479,123 @@ func TestAntigravityTrustedWorkspaceArgsRequiresSettingsFlag(t *testing.T) {
 	}
 	if args, err := AntigravityTrustedWorkspaceArgs(context.Background(), binary, root); err == nil || len(args) != 0 {
 		t.Fatalf("unsupported settings returned %q, %v", args, err)
+	}
+}
+
+func TestMergeAntigravityTrustedWorkspaceArgs(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	workspace := filepath.Join(t.TempDir(), "workspace-link")
+	if err := os.Symlink(root, workspace); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(root, "settings.json")
+	fileSettings := `{"theme":"dark","trustedWorkspaces":["existing",` + jsonStringLiteral(workspace) + `,"existing"],"limits":{"count":9007199254740993}}`
+	if err := os.WriteFile(file, []byte(fileSettings), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name  string
+		args  []string
+		index int
+		trust []string
+		other map[string]string
+	}{
+		{"inline", []string{"--settings", ` {"modelProvider":"gemini"}`}, 1,
+			[]string{workspace, root}, map[string]string{"modelProvider": `"gemini"`}},
+		{"last inline with equals", []string{"--settings", `{ignored`, "--settings=" + `{"theme":"dark"}`, "-i", "--settings={ignored", "--", "--settings={ignored"}, 2,
+			[]string{workspace, root}, map[string]string{"theme": `"dark"`}},
+		{"absolute file", []string{"--settings", file}, 1,
+			[]string{"existing", workspace, root}, map[string]string{"theme": `"dark"`, "limits": `{"count":9007199254740993}`}},
+		{"workspace-relative file", []string{"--settings=" + filepath.Base(file)}, 0,
+			[]string{"existing", workspace, root}, map[string]string{"theme": `"dark"`, "limits": `{"count":9007199254740993}`}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			original := slices.Clone(tc.args)
+			merged, err := MergeAntigravityTrustedWorkspaceArgs(context.Background(), "unused", workspace, tc.args)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(tc.args, original) {
+				t.Fatalf("caller args changed: %q", tc.args)
+			}
+			if len(merged) != len(original) || !slices.Equal(merged[:tc.index], original[:tc.index]) ||
+				!slices.Equal(merged[tc.index+1:], original[tc.index+1:]) {
+				t.Fatalf("args outside the effective settings value changed: %q", merged)
+			}
+			value := merged[tc.index]
+			if strings.HasPrefix(original[tc.index], "--settings=") {
+				var ok bool
+				value, ok = strings.CutPrefix(value, "--settings=")
+				if !ok {
+					t.Fatalf("settings flag form changed: %q", merged)
+				}
+			}
+			var settings map[string]json.RawMessage
+			if err := json.Unmarshal([]byte(value), &settings); err != nil {
+				t.Fatal(err)
+			}
+			var trusted []string
+			if err := json.Unmarshal(settings["trustedWorkspaces"], &trusted); err != nil || !slices.Equal(trusted, tc.trust) {
+				t.Fatalf("trustedWorkspaces = %q (%v), want %q", trusted, err, tc.trust)
+			}
+			for key, want := range tc.other {
+				if got := string(settings[key]); got != want {
+					t.Errorf("settings[%q] = %s, want %s", key, got, want)
+				}
+			}
+		})
+	}
+	if got, err := os.ReadFile(file); err != nil || string(got) != fileSettings {
+		t.Fatalf("settings file changed: %q (%v)", got, err)
+	}
+}
+
+func TestMergeAntigravityTrustedWorkspaceArgsPrependsBeforeUserArgs(t *testing.T) {
+	options, _ := antigravityFixtureOptions(t)
+	args := []string{
+		"--add-dir", "--settings", "--agent", "--settings", "--conversation", "--settings",
+		"--conversation-id", "--settings", "--effort", "--settings", "-i", "--settings",
+		"--input-format", "--settings", "--json-schema", "--settings", "--log-file", "--settings",
+		"--mode", "--settings", "--model", "--settings", "--output-format", "--settings",
+		"-p", "--settings", "--print", "--settings", "--print-timeout", "--settings",
+		"--project", "--settings", "--prompt", "--settings", "--prompt-interactive", "--settings",
+		"-r", "--settings", "--resume", "--settings", "--", "--settings={ignored",
+	}
+	original := slices.Clone(args)
+	merged, err := MergeAntigravityTrustedWorkspaceArgs(context.Background(), options.Binary, options.Directory, args)
+	if err != nil || len(merged) != len(args)+2 || merged[0] != "--settings" || !slices.Equal(merged[2:], original) {
+		t.Fatalf("settings were not prepended: %q (%v)", merged, err)
+	}
+	if !slices.Equal(args, original) {
+		t.Fatalf("caller args changed: %q", args)
+	}
+}
+
+func TestMergeAntigravityTrustedWorkspaceArgsRejectsInvalidSettings(t *testing.T) {
+	workspace := t.TempDir()
+	oversize := filepath.Join(workspace, "oversize.json")
+	if err := os.WriteFile(oversize, []byte("{}"+strings.Repeat(" ", 1<<20)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	invalidFile := filepath.Join(workspace, "invalid.json")
+	if err := os.WriteFile(invalidFile, []byte(`null`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"--settings"}, {"--settings", "{invalid"}, {"--settings", invalidFile}, {"--settings", oversize},
+		{`--settings={"trustedWorkspaces":"existing"}`}, {`--settings={"trustedWorkspaces":null}`},
+		{`--settings={"trustedWorkspaces":["existing",null]}`}, {`--settings={"trustedWorkspaces":[42]}`},
+	} {
+		original := slices.Clone(args)
+		if merged, err := MergeAntigravityTrustedWorkspaceArgs(context.Background(), "unused", workspace, args); err == nil || merged != nil {
+			t.Errorf("invalid args %q returned %q (%v)", args, merged, err)
+		}
+		if !slices.Equal(args, original) {
+			t.Errorf("caller args changed: %q, want %q", args, original)
+		}
 	}
 }
 

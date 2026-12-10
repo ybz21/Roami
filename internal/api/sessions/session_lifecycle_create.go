@@ -359,6 +359,13 @@ func (a *Handler) lifecycleLaunch(ctx context.Context, o life.Operation) (any, e
 	if launch.Agent == "antigravity" {
 		command = a.antigravityNodeCommand(launch)
 		bin, args, _ = agent.AntigravityInvocation(command)
+		if bin != "" {
+			if merged, err := agentlifecycle.MergeAntigravityTrustedWorkspaceArgs(ctx, bin, prepared.Path, args); err == nil {
+				args = merged
+			} else {
+				log.Printf("antigravity trust settings unavailable: %v", err)
+			}
+		}
 	}
 	var mcodePrompt string
 	if strings.TrimSpace(launch.Task) != "" {
@@ -420,14 +427,6 @@ func (a *Handler) lifecycleLaunch(ctx context.Context, o life.Operation) (any, e
 		}
 	}
 	if bin != "" {
-		// A fresh worktree is not in agy's saved trust list; trust only this launch.
-		if !agent.AntigravityHasSettingsArg(args) {
-			if settings, err := agentlifecycle.AntigravityTrustedWorkspaceArgs(ctx, bin, prepared.Path); err == nil {
-				args = append(settings, args...)
-			} else {
-				log.Printf("antigravity trust settings unavailable: %v", err)
-			}
-		}
 		return a.lifecycleLaunchAntigravity(ctx, o, pane, bin, args)
 	}
 	_, err = a.Lifecycle.Mutate(o.ID, o.Revision, func(o *life.Operation) error { o.Receipts["launch-intent"] = json.RawMessage(`true`); return nil })
