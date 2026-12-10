@@ -88,6 +88,22 @@ type InteractiveConfigPreparer interface {
 	PrepareInteractiveConfig(ctx context.Context, options SessionOptions) (args []string, env InteractiveEnvBuilder, err error)
 }
 
+// StrictScopedLauncher can be implemented by an InteractivePreparer whose agent
+// must fail closed rather than falling back to an unscoped bare launch.
+type StrictScopedLauncher interface {
+	RequiresScopedLaunch() bool
+}
+
+// RequiresScopedLaunch reports whether kind forbids falling back to an unscoped bare launch.
+func RequiresScopedLaunch(kind string) bool {
+	preparer, ok := lookupInteractivePreparer(kind)
+	if !ok {
+		return false
+	}
+	strict, ok := preparer.(StrictScopedLauncher)
+	return ok && strict.RequiresScopedLaunch()
+}
+
 // PrepareInteractive builds scoped lifecycle arguments when kind has a registered preparer.
 func PrepareInteractive(ctx context.Context, kind string, options SessionOptions) (args []string, supported bool, err error) {
 	args, _, supported, err = PrepareInteractiveConfig(ctx, kind, options)

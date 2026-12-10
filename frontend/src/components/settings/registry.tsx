@@ -10,6 +10,7 @@ import { EnvVarsSettings } from './env-vars'
 import { MemoryGuardSettings } from './memory-settings'
 import { QuickCommandsSettings } from './quick-commands'
 import { ChangePasswordSettings, TwoFactorSettings, CertDownloadButton } from './security-settings'
+import { SdkSettings } from './sdk-settings'
 import { AboutSettings } from './about-settings'
 import { ClusterSettings } from '../cluster/ClusterSettings'
 import { AgentMessageSettings } from './agent-message-settings'
@@ -246,6 +247,13 @@ export function buildSettings(deps: {
       }],
     },
     {
+      id: 'sdk', name: t('set.pageSdk'), scope: 'node',
+      items: [{
+        id: 'sdkConfig', label: t('set.pageSdk'), bare: true, control: { kind: 'custom', node: <SdkSettings /> },
+        keywords: 'sdk embed token api key cors origins roots mcp 第三方 嵌入 密钥 跨域',
+      }],
+    },
+    {
       id: 'sec', name: t('set.pageSecurity'), scope: 'node',
       items: [
         { id: 'password', label: t('password.title'), desc: t('set.passwordHelp'), control: { kind: 'custom', node: <ChangePasswordSettings /> }, keywords: '口令 密码 password' },
@@ -276,7 +284,7 @@ export function buildSettings(deps: {
     ...(deps.developmentRsi ? [{ title: t('set.groupAgent'), pages: ['experiments.rsi'] }] : []),
     { title: t('set.groupNotifications'), pages: ['agent.messages'] },
     { title: t('set.groupDevices'), pages: ['node.browser', 'node.phone', 'node.p2p', 'cluster'] },
-    { title: t('set.groupSystem'), pages: ['node.env', 'sec', 'about'] },
+    { title: t('set.groupSystem'), pages: ['node.env', 'sdk', 'sec', 'about'] },
   ]
   for (const group of groups) for (const id of group.pages) byId[id].parent = group.title
   const order = groups.flatMap(group => group.pages)

@@ -33,23 +33,34 @@ export interface UseAgentSessionOptions {
   onError?: (err: Error) => void
 }
 
-const FALLBACK_AGENTS: AgentDescriptor[] = [
-  { kind: 'claude', displayName: 'Claude Code', interactive: true, models: true, renderedChat: true, hotReloadable: false, overlayMode: 'CLAUDE_CONFIG_DIR + --mcp-config' },
-  { kind: 'codex', displayName: 'Codex', interactive: true, models: true, renderedChat: true, hotReloadable: false, overlayMode: 'CODEX_HOME + config.toml' },
-  { kind: 'opencode', displayName: 'OpenCode', interactive: true, models: true, renderedChat: true, hotReloadable: false, overlayMode: 'XDG_CONFIG_HOME + OPENCODE_CONFIG' },
-  { kind: 'pi', displayName: 'Pi', interactive: true, models: true, renderedChat: true, hotReloadable: false, overlayMode: 'PI_CODING_AGENT_DIR' },
-  { kind: 'antigravity', displayName: 'Antigravity', interactive: true, models: true, renderedChat: true, hotReloadable: false, overlayMode: 'ANTIGRAVITY_SKILLS_DIR' },
-  { kind: 'roami', displayName: 'Roami', interactive: true, models: true, renderedChat: true, hotReloadable: true, overlayMode: 'agent-runtime hot reload' },
-]
+function buildSeedAgents(allowedAgents?: AgentKind[], defaultAgent?: AgentKind): AgentDescriptor[] {
+  const kinds = new Set<string>()
+  for (const kind of allowedAgents || []) {
+    const trimmed = kind.trim()
+    if (trimmed) kinds.add(trimmed)
+  }
+  if (defaultAgent?.trim() && (!allowedAgents?.length || kinds.has(defaultAgent.trim()))) {
+    kinds.add(defaultAgent.trim())
+  }
+  return Array.from(kinds).map((kind) => ({
+    kind,
+    displayName: kind,
+    interactive: true,
+    models: true,
+    renderedChat: true,
+    hotReloadable: kind === 'roami',
+  }))
+}
 
 export function useAgentSession(opts: UseAgentSessionOptions) {
   const { client, endpoint } = useRoamiContext()
   const [agents, setAgents] = useState<AgentDescriptor[]>(() =>
-    opts.allowedAgents?.length
-      ? FALLBACK_AGENTS.filter((a) => opts.allowedAgents!.includes(a.kind))
-      : FALLBACK_AGENTS,
+    buildSeedAgents(opts.allowedAgents, opts.defaultAgent),
   )
-  const [agent, setAgent] = useState<AgentKind>(opts.defaultAgent || 'claude')
+  const [agentsLoaded, setAgentsLoaded] = useState(false)
+  const [agent, setAgent] = useState<AgentKind>(
+    opts.defaultAgent || opts.allowedAgents?.[0] || '',
+  )
   const [workspace, setWorkspaceState] = useState<WorkspaceInput>(
     opts.workspace || { mode: 'upload', files: [] },
   )
@@ -80,20 +91,24 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     return e
   }, [])
 
-  // Refresh available agents whenever remote endpoint changes.
+  // Dynamically discover available agents from the remote server registry whenever endpoint changes.
   useEffect(() => {
     const ac = new AbortController()
+    setAgentsLoaded(false)
     client
       .listAgents(ac.signal)
       .then((rows) => {
-        if (!rows.length) return
         const filtered = opts.allowedAgents?.length
           ? rows.filter((r) => opts.allowedAgents!.includes(r.kind))
           : rows
-        if (filtered.length) setAgents(filtered)
+        setAgents(filtered)
+        setAgentsLoaded(true)
+        if (filtered.length) {
+          setAgent((prev) => (prev && filtered.some((r) => r.kind === prev) ? prev : filtered[0].kind))
+        }
       })
       .catch(() => {
-        // Keep fallback catalog until authenticated/reachable.
+        setAgentsLoaded(true)
       })
     return () => ac.abort()
   }, [client, endpoint.serverUrl, endpoint.nodeId, opts.allowedAgents])
@@ -116,8 +131,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       setError(null)
       try {
         const created = await client.createSession({
-          agent: targetAgent,
-          model: opts.defaultModel?.[targetAgent],
+          ...(targetAgent ? { agent: targetAgent } : {}),
+          model: targetAgent ? opts.defaultModel?.[targetAgent] : undefined,
           workspace: targetWs,
           folders: targetFolders,
           skills: targetSkills,
@@ -340,6 +355,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
 
   return {
     agents,
+    agentsLoaded,
     agent,
     session,
     workspace,

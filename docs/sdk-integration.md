@@ -1,6 +1,6 @@
 # Roami Agent UI SDK 第三方集成指南
 
-本指南面向需要将 Roami 多智能体控制台（Claude Code、Codex、OpenCode、Pi、Antigravity、Roami 内置助手）嵌入第三方平台的开发者。
+本指南面向需要将 Roami 多智能体控制台嵌入第三方平台的开发者。SDK 通过远端宿主的统一注册表（`GET /api/sdk/agents`）动态发现全部已注册智能体（如 Claude Code、Codex、OpenCode、Pi、Antigravity、MiniMax Code `mcode`、Roami 内置助手及未来扩展的任意 CLI 智能体），无需在前端写死列表。
 
 核心场景：**Roami 部署在远端开发机或中心集群（Hub），第三方平台作为独立客户端，通过配置远程地址（`serverUrl` + 可选 `nodeId`）安全接入**，并在 UI 中切换智能体、传入 Skill / MCP / 上下文文件夹与设置工作目录。
 

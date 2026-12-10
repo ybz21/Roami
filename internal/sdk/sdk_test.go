@@ -138,3 +138,26 @@ func TestMaterializeOverlayPerAgentIsolation(t *testing.T) {
 		t.Fatal("expected overlay dir removed after cleanup")
 	}
 }
+
+func TestOverlayRegistrySupportsGenericFallbackAndCustomAdapters(t *testing.T) {
+	dataDir := t.TempDir()
+	// Unknown future agent automatically falls back to generic overlay without registration.
+	if mode := OverlayModeFor("brand-new-agent"); !strings.Contains(mode, "ROAMI_SDK_OVERLAY_DIR") {
+		t.Fatalf("expected generic overlay mode fallback, got %q", mode)
+	}
+	if mode := OverlayModeFor("mcode"); !strings.Contains(mode, "MINIMAX_DATA_DIR") {
+		t.Fatalf("expected mcode overlay mode, got %q", mode)
+	}
+	ov, err := Materialize(dataDir, OverlaySpec{
+		SessionID: "sess-future-1",
+		Agent:     "brand-new-agent",
+		Workdir:   dataDir,
+		Skills:    []SkillInput{{Source: "inline", Name: "s1", SkillMD: "# S1\n"}},
+	}, nil)
+	if err != nil {
+		t.Fatalf("generic materialize failed: %v", err)
+	}
+	if ov.EnvPreview["ROAMI_SDK_OVERLAY_DIR"] == "" {
+		t.Fatalf("expected ROAMI_SDK_OVERLAY_DIR in env preview: %+v", ov.EnvPreview)
+	}
+}

@@ -9,29 +9,29 @@ import (
 )
 
 // sdkCORSMiddleware allows configured remote origins to call Roami APIs using Bearer EmbedTokens.
-func sdkCORSMiddleware(cfg config.SDK) gin.HandlerFunc {
-	allowed := make([]string, 0, len(cfg.AllowedOrigins))
-	for _, o := range cfg.AllowedOrigins {
-		o = strings.TrimRight(strings.TrimSpace(o), "/")
-		if o != "" {
-			allowed = append(allowed, o)
-		}
-	}
+// Reads live SDK config on each request so changes saved via /api/sdk/config hot-reload immediately.
+func sdkCORSMiddleware(getCfg func() config.SDK) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		origin := strings.TrimRight(strings.TrimSpace(c.GetHeader("Origin")), "/")
-		if origin == "" || len(allowed) == 0 {
+		if origin == "" {
+			c.Next()
+			return
+		}
+		cfg := getCfg()
+		allowed := make([]string, 0, len(cfg.AllowedOrigins))
+		for _, o := range cfg.AllowedOrigins {
+			o = strings.TrimRight(strings.TrimSpace(o), "/")
+			if o != "" {
+				allowed = append(allowed, o)
+			}
+		}
+		if len(allowed) == 0 {
 			c.Next()
 			return
 		}
 		matched := false
-		allowWildcard := false
 		for _, entry := range allowed {
-			if entry == "*" {
-				matched = true
-				allowWildcard = true
-				break
-			}
-			if strings.EqualFold(entry, origin) {
+			if entry == "*" || strings.EqualFold(entry, origin) {
 				matched = true
 				break
 			}
@@ -46,11 +46,7 @@ func sdkCORSMiddleware(cfg config.SDK) gin.HandlerFunc {
 		}
 
 		c.Header("Vary", "Origin")
-		if allowWildcard {
-			c.Header("Access-Control-Allow-Origin", origin)
-		} else {
-			c.Header("Access-Control-Allow-Origin", origin)
-		}
+		c.Header("Access-Control-Allow-Origin", origin)
 		c.Header("Access-Control-Allow-Credentials", "true")
 		c.Header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 		c.Header("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Roami-SDK-Key, X-Roami-Node")
@@ -79,8 +75,7 @@ func sdkEmbedFrameCSP(ancestors []string) string {
 }
 
 // sdkEmbedPage serves a lightweight hosted iframe shell that communicates with @roami/agent-sdk/embed via postMessage.
-func sdkEmbedPage(cfg config.SDK) gin.HandlerFunc {
-	csp := sdkEmbedFrameCSP(cfg.FrameAncestors)
+func sdkEmbedPage(getCfg func() config.SDK) gin.HandlerFunc {
 	const html = `<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -128,7 +123,7 @@ func sdkEmbedPage(cfg config.SDK) gin.HandlerFunc {
 </body>
 </html>`
 	return func(c *gin.Context) {
-		c.Header("Content-Security-Policy", csp)
+		c.Header("Content-Security-Policy", sdkEmbedFrameCSP(getCfg().FrameAncestors))
 		c.Header("Cache-Control", "no-store")
 		c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(html))
 	}

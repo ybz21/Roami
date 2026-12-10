@@ -122,7 +122,6 @@ export function App() {
       nodeId: nodeId.trim() || undefined,
       token: embedToken.trim() || undefined,
       defaultAgent: 'codex',
-      allowedAgents: ['claude', 'codex', 'opencode', 'pi', 'antigravity', 'roami'],
       workspace: { mode: 'path', path: '/srv/workspaces/billing-api' },
       folders: INITIAL_FOLDERS,
       skills: INITIAL_SKILLS,
@@ -271,7 +270,6 @@ export function App() {
               {variant === 'studio' ? (
                 <RoamiAgentStudio
                   defaultAgent="claude"
-                  allowedAgents={['claude', 'codex', 'opencode', 'pi', 'antigravity', 'roami']}
                   workspace={{ mode: 'path', path: '/srv/workspaces/billing-api' }}
                   folders={INITIAL_FOLDERS}
                   skills={INITIAL_SKILLS}
@@ -283,7 +281,6 @@ export function App() {
               ) : (
                 <RoamiAgentChat
                   defaultAgent="codex"
-                  allowedAgents={['claude', 'codex', 'opencode', 'pi', 'antigravity', 'roami']}
                   workspace={{ mode: 'path', path: '/srv/workspaces/billing-api' }}
                   folders={INITIAL_FOLDERS}
                   skills={INITIAL_SKILLS}

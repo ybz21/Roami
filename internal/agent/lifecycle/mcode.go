@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -18,7 +19,8 @@ type mcodePreparer struct{}
 
 func init() { mustRegisterInteractivePreparer(mcodePreparer{}) }
 
-func (mcodePreparer) Kind() string { return "mcode" }
+func (mcodePreparer) Kind() string               { return "mcode" }
+func (mcodePreparer) RequiresScopedLaunch() bool { return true }
 
 func (mcodePreparer) PrepareInteractive(ctx context.Context, opt SessionOptions) ([]string, error) {
 	args, _, err := mcodePreparer{}.PrepareInteractiveConfig(ctx, opt)
@@ -51,11 +53,18 @@ func (c mcodeConfig) Env(string) (map[string]string, error) {
 var mcodeVersion = regexp.MustCompile(`^0\.([0-9]{1,3})\.([0-9]{1,3})$`)
 
 func supportsMCode(ctx context.Context, bin, dir string) bool {
+	probeHome, err := os.MkdirTemp("", "roami-mcode-probe-*")
+	if err != nil {
+		return false
+	}
+	defer os.RemoveAll(probeHome)
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
 	probe := func(arg string, limit int) string {
 		cmd := exec.CommandContext(ctx, bin, arg)
 		cmd.Dir, cmd.WaitDelay = dir, time.Second
+		// Isolate probe HOME and data dir so --version/--help can never mutate user profiles.
+		cmd.Env = append(os.Environ(), "HOME="+probeHome, mcode.DataDirEnv+"="+filepath.Join(probeHome, "data"), "MINIMAX_PROFILE=")
 		out := &boundedOutput{limit: limit}
 		cmd.Stdout = out
 		if cmd.Run() != nil {

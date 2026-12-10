@@ -243,7 +243,7 @@ export function RoamiAgentStudio(props: RoamiAgentStudioProps) {
             onClick={() => setOpenMenu((m) => (m === 'agent' ? 'none' : 'agent'))}
           >
             <AgentBrandMark kind={sessionState.agent} />
-            <strong>{activeAgentInfo?.displayName || sessionState.agent}</strong>
+            <strong>{activeAgentInfo?.displayName || sessionState.agent || (zh ? '默认智能体' : 'Default agent')}</strong>
             {perms.allowAgentSwitch && <ChevronDownIcon />}
           </button>
 
@@ -316,26 +316,38 @@ export function RoamiAgentStudio(props: RoamiAgentStudioProps) {
       {/* Popover: Agent Switcher */}
       {openMenu === 'agent' && (
         <div className="roami-sdk-popover" role="menu" aria-label={zh ? '智能体列表' : 'Agents'}>
-          {sessionState.agents.map((item) => (
-            <button
-              key={item.kind}
-              type="button"
-              className={`roami-sdk-row ${item.kind === sessionState.agent ? 'selected' : ''}`}
-              style={{ width: '100%' }}
-              onClick={() => handleAgentPick(item.kind)}
-            >
-              <span className="roami-sdk-bar-group">
-                <AgentBrandMark kind={item.kind} />
-                <span style={{ textAlign: 'left' }}>
-                  <div style={{ fontWeight: 600 }}>{item.displayName}</div>
-                  <div style={{ fontSize: 11, color: 'var(--text-dim)' }}>{item.overlayMode || item.kind}</div>
+          {sessionState.agents.length === 0 ? (
+            <div style={{ padding: '8px 10px', fontSize: 12, color: 'var(--text-dim)' }}>
+              {sessionState.agentsLoaded
+                ? zh
+                  ? '暂无可用智能体，请检查远程连接或 Token 权限'
+                  : 'No agents available; check remote server or token policy'
+                : zh
+                  ? '正在从远程服务加载智能体列表…'
+                  : 'Loading agents from remote server…'}
+            </div>
+          ) : (
+            sessionState.agents.map((item) => (
+              <button
+                key={item.kind}
+                type="button"
+                className={`roami-sdk-row ${item.kind === sessionState.agent ? 'selected' : ''}`}
+                style={{ width: '100%' }}
+                onClick={() => handleAgentPick(item.kind)}
+              >
+                <span className="roami-sdk-bar-group">
+                  <AgentBrandMark kind={item.kind} />
+                  <span style={{ textAlign: 'left' }}>
+                    <div style={{ fontWeight: 600 }}>{item.displayName}</div>
+                    <div style={{ fontSize: 11, color: 'var(--text-dim)' }}>{item.overlayMode || item.kind}</div>
+                  </span>
                 </span>
-              </span>
-              <span className={`roami-sdk-badge ${item.kind === sessionState.agent ? 'accent' : 'ok'}`}>
-                {item.kind === sessionState.agent ? (zh ? '当前' : 'Active') : (zh ? '就绪' : 'Ready')}
-              </span>
-            </button>
-          ))}
+                <span className={`roami-sdk-badge ${item.kind === sessionState.agent ? 'accent' : 'ok'}`}>
+                  {item.kind === sessionState.agent ? (zh ? '当前' : 'Active') : (zh ? '就绪' : 'Ready')}
+                </span>
+              </button>
+            ))
+          )}
         </div>
       )}
 

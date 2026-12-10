@@ -22,9 +22,9 @@ it('keeps device and account settings while removing migrated agent pages from n
     { title: 'set.groupPreferences', pages: ['ui.look', 'ui.layout', 'ui.keys', 'agent.new'] },
     { title: 'set.groupNotifications', pages: ['agent.messages'] },
     { title: 'set.groupDevices', pages: ['node.browser', 'node.phone', 'node.p2p', 'cluster'] },
-    { title: 'set.groupSystem', pages: ['node.env', 'sec', 'about'] },
+    { title: 'set.groupSystem', pages: ['node.env', 'sdk', 'sec', 'about'] },
   ])
-  expect(new Set(model.order).size).toBe(12)
+  expect(new Set(model.order).size).toBe(13)
   expect(model.pages['agent.runtime']).toBeUndefined()
   expect(model.pages['agent.memory']).toBeUndefined()
   for (const id of model.order) expect(model.pages[id].parent).toBe(model.groups.find(group => group.pages.includes(id))!.title)
