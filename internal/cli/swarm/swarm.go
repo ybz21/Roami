@@ -80,7 +80,7 @@ func runCommand(ctx context.Context, rt runtime.Runtime, args []string, w io.Wri
 		switchFlags = "follow"
 	case "members", "work", "collect", "recover", "pulse":
 	case "chat", "feed":
-		valueFlags = "limit"
+		valueFlags = "after before limit"
 		switchFlags = "follow"
 	case "inbox":
 		valueFlags = "member before limit task run task-revision"
@@ -139,7 +139,14 @@ func runCommand(ctx context.Context, rt runtime.Runtime, args []string, w io.Wri
 		return renderDirectory(w, values, options.switches["archived"])
 	}
 	min, max := 1, 1
+	isChat := command == "chat" || command == "feed"
 	switch command {
+	case "chat", "feed", "inbox":
+		if len(options.args) == 0 {
+			if id := os.Getenv("ROAMI_SWARM_ID"); id != "" {
+				options.args = []string{id}
+			}
+		}
 	case "member-add", "member-register":
 		if options.value("file") == "" {
 			min, max = 2, 2
@@ -171,6 +178,18 @@ func runCommand(ctx context.Context, rt runtime.Runtime, args []string, w io.Wri
 	if isMutation(command) {
 		return mutateSwarm(ctx, rt, command, path, options, w, input, jsonOutput)
 	}
+	if isChat {
+		query, err := chatQuery(options)
+		if err != nil {
+			return err
+		}
+		client, err := newRuntimeClient(rt)
+		if err != nil {
+			return err
+		}
+		defer client.close()
+		return runChat(ctx, client, path, query, options.switches["follow"], w, jsonOutput)
+	}
 	client, err := newRuntimeClient(rt)
 	if err != nil {
 		return err
@@ -191,29 +210,6 @@ func runCommand(ctx context.Context, rt runtime.Runtime, args []string, w io.Wri
 	}
 	if command == "work" {
 		return showWork(ctx, client, value, options.args[1], w, jsonOutput)
-	}
-	if command == "chat" || command == "feed" {
-		limit := 50
-		if options.value("limit") != "" {
-			limit, err = options.positive("limit")
-			if err != nil {
-				return err
-			}
-			if limit > 200 {
-				return fmt.Errorf("--limit must be 1..200")
-			}
-		}
-		if options.switches["follow"] {
-			return followChat(ctx, client, path, value, limit, w, jsonOutput)
-		}
-		messages := chatMessages(value)
-		if len(messages) > limit {
-			messages = messages[len(messages)-limit:]
-		}
-		if jsonOutput {
-			return writeJSON(w, map[string]any{"data": messages})
-		}
-		return renderChat(w, messages)
 	}
 	if options.switches["follow"] {
 		return followView(ctx, client, path, value, command, w, jsonOutput)

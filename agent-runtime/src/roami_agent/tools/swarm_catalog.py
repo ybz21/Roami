@@ -91,6 +91,16 @@ def register_swarm_tools(
                     item["canRecoverReply"] = True
         return result
 
+    async def chat_read(args, binding):
+        return await swarms.posts(
+            binding["owner"],
+            args["swarmId"],
+            after=args.get("after"),
+            before=args.get("before"),
+            limit=args.get("limit", 20),
+            binding=binding,
+        )
+
     async def control(args, binding):
         await main(binding, args["swarmId"])
         return await swarms.control(
@@ -379,6 +389,22 @@ def register_swarm_tools(
             post,
             True,
             "write",
+        ),
+        (
+            "swarm_chat_read",
+            "Read the group chat for your bound team. Use after=latestId for newer posts or before=oldestId for earlier posts. Use a post id as replyTo when posting a reply.",
+            object_schema(
+                {
+                    "swarmId": string,
+                    "after": {"type": "integer", "minimum": 1},
+                    "before": {"type": "integer", "minimum": 1},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 100},
+                },
+                ["swarmId"],
+            ),
+            chat_read,
+            True,
+            "read",
         ),
         (
             "swarm_inbox_read",

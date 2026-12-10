@@ -63,6 +63,27 @@ def swarm_handoff(cli, swarm, task, run):
             shlex.join([cli, "swarm", "post", swarm["swarm_id"], "--file", "MESSAGE.json"]),
         )
         .replace(
+            "{{CHAT_COMMAND}}",
+            shlex.join([cli, "swarm", "chat", swarm["swarm_id"], "--limit", "20"]),
+        )
+        .replace(
+            "{{INBOX_COMMAND}}",
+            shlex.join(
+                [
+                    cli,
+                    "swarm",
+                    "inbox",
+                    swarm["swarm_id"],
+                    "--task",
+                    task["id"],
+                    "--run",
+                    run["id"],
+                    "--task-revision",
+                    str(run["task_revision"]),
+                ]
+            ),
+        )
+        .replace(
             "{{STATUS_COMMAND}}", shlex.join([cli, "swarm", "status", swarm["swarm_id"], "--json"])
         )
         + "\n\nIf the current task must wait for Main, check memberYieldSupported in the actual "

@@ -13,10 +13,10 @@ from roami_agent.protocol.errors import (
 from roami_agent.protocol.models import ModelEvent
 from roami_agent.protocol.serialization import encoded
 from roami_agent.protocol.turn_progress import turn_progress
-from roami_agent.providers.native_revival import MISSING
+from roami_agent.providers.native_revival import TURN_BINDING_REJECTIONS
 
 
-class MissingLaunchTarget(DomainError):
+class LaunchBindingRejected(DomainError):
     pass
 
 
@@ -92,10 +92,13 @@ class NativeConversation:
             async for part in self._stream(messages, tools):
                 yield part
             return
-        except MissingLaunchTarget:
+        except LaunchBindingRejected as error:
             if self.revive is None:
                 raise
-        self.binding = await self.revive(self.binding)
+            self.binding = await self.revive(self.binding, error.code)
+        self.provider_key = (
+            "native-cli:" + self.binding["executor"] + ":" + self.binding["provider_id"]
+        )
         self.settings_hash = hashlib.sha256(encoded(self.binding).encode()).hexdigest()
         self.stream_count -= 1
         async for part in self._stream(messages, tools):
@@ -172,10 +175,10 @@ class NativeConversation:
                     receipt = await self.command("launch", "--file", "-", spec=spec)
                     break
                 except DomainError as error:
-                    if error.code == MISSING:
+                    if error.code in TURN_BINDING_REJECTIONS:
                         if progress:
                             progress.native_stop = "not_submitted"
-                        raise MissingLaunchTarget(error.code, error.status) from error
+                        raise LaunchBindingRejected(error.code, error.status) from error
                     if error.code not in NATIVE_ADMISSION_DEFERRED:
                         raise
                     # Go rejects this before writing the launch spec or submitting input.

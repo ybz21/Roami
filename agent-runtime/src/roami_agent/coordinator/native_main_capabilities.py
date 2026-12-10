@@ -25,6 +25,7 @@ COORDINATION_STARTER_TOOLS = (
     "swarm_memory_read",
     "task_status",
     "swarm_inbox_read",
+    "swarm_chat_read",
     "swarm_verify",
     "swarm_post",
     "task_steer",

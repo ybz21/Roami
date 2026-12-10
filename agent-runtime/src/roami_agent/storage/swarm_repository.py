@@ -253,11 +253,14 @@ def unavailable_current_work(value):
     value.update(state="unknown", currentMemberIds=None, currentWorkIds=None)
 
 
-def post_rows(db, conversation_id, swarm_id, *, before=None, limit=100):
-    before_clause = "AND p.id < ?" if before is not None else ""
+def post_rows(db, conversation_id, swarm_id, *, before=None, after=None, limit=100):
+    cursor_clause = (
+        "AND p.id > ?" if after is not None else "AND p.id < ?" if before is not None else ""
+    )
+    order = "ASC" if after is not None else "DESC"
     params = [conversation_id, swarm_id]
-    if before is not None:
-        params.append(before)
+    if cursor_clause:
+        params.append(after if after is not None else before)
     params.append(limit)
     posts = rows(
         db,
@@ -271,19 +274,19 @@ def post_rows(db, conversation_id, swarm_id, *, before=None, limit=100):
         "AND p.author='human' AND p.task_id IS NULL "
         "AND json_extract(CASE WHEN json_valid(p.delivery_json) THEN p.delivery_json ELSE '{}' END,'$.kind')='message' "
         "WHERE p.swarm_id=? AND p.private_member_id IS NULL "
-        + before_clause
-        + " ORDER BY p.id DESC LIMIT ?",
+        + cursor_clause
+        + f" ORDER BY p.id {order} LIMIT ?",
         params,
-    )[::-1]
+    )
+    if after is None:
+        posts.reverse()
     deliveries = {}
     for item in rows(
         db,
         "SELECT i.post_id AS postId,i.main_conversation_id AS mainConversationId,i.member_id AS memberId,"
         "i.read_ms AS readMs,i.handled_post_id AS replyPostId FROM swarm_inbox i "
-        "WHERE i.post_id IN (SELECT id FROM swarm_posts WHERE swarm_id=? AND private_member_id IS NULL "
-        + ("AND id < ?" if before is not None else "")
-        + " ORDER BY id DESC LIMIT ?)",
-        [swarm_id] + ([before] if before is not None else []) + [limit],
+        "WHERE i.post_id IN (SELECT value FROM json_each(?))",
+        (encoded([post["id"] for post in posts]),),
     ):
         deliveries.setdefault(item.pop("postId"), []).append(item)
     for post in posts:
@@ -300,14 +303,21 @@ def post_rows(db, conversation_id, swarm_id, *, before=None, limit=100):
     return posts
 
 
-def post_page(db, owner, swarm_id, *, before=None, limit=50):
-    value = group(db, owner, swarm_id)
-    posts = post_rows(db, value["conversation_id"], swarm_id, before=before, limit=limit + 1)
+def post_page(db, team, *, before=None, after=None, limit=50):
+    swarm_id = team["id"]
+    posts = post_rows(
+        db, team["conversation_id"], swarm_id, before=before, after=after, limit=limit + 1
+    )
     has_more = len(posts) > limit
     if has_more:
-        posts = posts[-limit:]
-    oldest = posts[0]["id"] if posts else None
-    return {"posts": posts, "hasMore": has_more, "oldestId": oldest}
+        posts = posts[:limit] if after is not None else posts[-limit:]
+    return {
+        "swarmId": swarm_id,
+        "posts": posts,
+        "hasMore": has_more,
+        "oldestId": posts[0]["id"] if posts else None,
+        "latestId": posts[-1]["id"] if posts else None,
+    }
 
 
 def snapshot(db, owner, swarm_id, *, work_pause_view):
@@ -419,7 +429,8 @@ def snapshot(db, owner, swarm_id, *, work_pause_view):
         "WHERE j.aggregate_id=m.turn_id AND j.kind='turn.run' AND json_type(j.payload_json,'$.completion')='object' "
         "ORDER BY j.rowid LIMIT 1) AS completion FROM messages m "
         "WHERE m.turn_id IN (SELECT turn_id FROM swarm_posts WHERE swarm_id=? AND turn_id IS NOT NULL "
-        "AND private_member_id IS NULL UNION SELECT j.aggregate_id FROM jobs j WHERE j.kind='turn.run' "
+        "AND author='human' AND task_id IS NULL AND private_member_id IS NULL "
+        "UNION SELECT j.aggregate_id FROM jobs j WHERE j.kind='turn.run' "
         "AND json_extract(j.payload_json,'$.completion.taskId') IN (SELECT task_id FROM swarm_work_items WHERE swarm_id=?)) "
         "AND m.role='assistant' AND m.deleted_ms IS NULL ORDER BY m.created_ms DESC LIMIT 50",
         (swarm_id, swarm_id),

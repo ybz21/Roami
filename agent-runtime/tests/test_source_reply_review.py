@@ -303,7 +303,10 @@ async def test_streamed_final_rejection_requires_main_correction(store):
         await until(
             store,
             lambda db: row(
-                db, "SELECT id FROM turns WHERE id=? AND state='completed'", (receipt["turnId"],)
+                db,
+                "SELECT t.id FROM turns t JOIN jobs j ON j.aggregate_id=t.id AND j.kind='turn.run' "
+                "WHERE t.id=? AND t.state='completed' AND j.state='done'",
+                (receipt["turnId"],),
             ),
         )
         snapshot = await runtime.conversations.messages("alice", c["id"])

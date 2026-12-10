@@ -369,6 +369,7 @@ export default {
   'swarm.managed.state.idle': '空闲',
   'swarm.managed.deliveryPending': '等待投递确认',
   'swarm.chat.mainReplyFailed': 'Main 未能完成这条消息的处理。',
+  'swarm.chat.mainAuthor': 'Roami Main',
   'swarm.chat.mainModelWait': 'Main 正在等待模型，将于 {time} 自动重试。',
   'swarm.chat.viewMain': '查看 Main',
   'swarm.managed.filter': '筛选团队',

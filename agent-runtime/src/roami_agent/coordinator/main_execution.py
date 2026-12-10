@@ -24,19 +24,22 @@ from roami_agent.dispatch.swarm_provider_generations import (
     require_member_provider_available,
     validate_prepared_member,
 )
+from roami_agent.dispatch.turn_binding_recovery import recover_turn_binding
 from roami_agent.executors.targets import TargetDirectory
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.executor_kind import is_cli_executor
 from roami_agent.protocol.identity import now_ms
 from roami_agent.protocol.serialization import encoded
 from roami_agent.providers.native_revival import (
+    MISSING,
     assert_revival_safe,
-    prepare_revival,
     revival_notice,
 )
+from roami_agent.storage.context_admission import assert_context_admitted
 from roami_agent.storage.database import event, row, rows
 from roami_agent.storage.external_action_reconciliation import turn_has_reconciliation_evidence
-from roami_agent.storage.swarm_repository import receipt
+from roami_agent.storage.swarm_group_replies import sources as group_chat_sources
+from roami_agent.storage.swarm_repository import group, receipt
 from roami_agent.storage.transcript_repository import owned
 
 log = logging.getLogger(__name__)
@@ -512,7 +515,7 @@ class MainExecutions:
             raise DomainError("PROJECT_MAIN_CONTEXT_REJECTION_UNCONFIRMED", 409)
         return launch[1], refusal
 
-    async def revive(self, original, turn):
+    async def revive(self, original, turn, reason=MISSING):
         owner, cid = turn["owner_id"], turn["conversation_id"]
 
         def check(db):
@@ -526,14 +529,26 @@ class MainExecutions:
             current = main_binding(db, owner, cid)
             if not active or current != original or pending_model_selection(db, cid):
                 raise DomainError("SESSION_RECOVERY_BINDING_CONFLICT", 409)
+            assert_context_admitted(db, turn)
             assert_revival_safe(db, cid, original["session_id"])
+            return [
+                group(db, owner, item["id"])
+                for item in rows(
+                    db,
+                    "SELECT id FROM swarm_groups WHERE owner_id=? AND conversation_id=? "
+                    "AND archived=0 ORDER BY id",
+                    (owner, cid),
+                )
+            ]
 
-        def bind(db):
-            check(db)
+        def bind(db, proof, _teams, *, rebuilt):
             session, binding = proof["sessionId"], proof["sessionBinding"]
+            provider_id = binding["providerConversationId"]
             require_member_provider_available(
-                db, session, original["provider_id"], launch_key=proof["launchKey"]
+                db, session, provider_id, launch_key=proof["launchKey"]
             )
+            if rebuilt:
+                require_project_provider_available(db, session, provider_id)
             db.execute(
                 "INSERT INTO coordinator_providers VALUES(?,?,?,?,?,?,?,?,?,?)",
                 (
@@ -544,18 +559,27 @@ class MainExecutions:
                     original["model"],
                     proof["launchKey"],
                     session,
-                    original["provider_id"],
+                    provider_id,
                     encoded(binding),
                     now_ms(),
                 ),
             )
-            event(db, cid, "project.main.execution.changed", main_configuration(db, owner, cid))
+            configuration = main_configuration(db, owner, cid)
+            if rebuilt:
+                configuration["replacedFrom"] = original["launch_key"]
+            event(db, cid, "project.main.execution.changed", configuration)
             return main_binding(db, owner, cid)
 
         try:
-            await self.db.call(check)
-            proof = await prepare_revival(self.executor.command, original)
-            current = await self.db.call(bind, write=True)
+            current = await recover_turn_binding(
+                self.db,
+                self.executor.command,
+                original,
+                check=check,
+                bind=bind,
+                target="main",
+                reason=reason,
+            )
         except (DomainError, OSError, TimeoutError) as exc:
             code = getattr(exc, "code", "SESSION_RECOVERY_UNAVAILABLE")
 
@@ -582,9 +606,23 @@ class MainExecutions:
         original = binding
         binding = native_binding(binding)
 
-        async def revive(_binding):
+        def chat_context(db):
+            posts = group_chat_sources(db, turn)
+            if len(posts) == 1:
+                return {"swarmId": posts[0]["swarm_id"], "groupChatPostId": posts[0]["id"]}
+            teams = rows(
+                db,
+                "SELECT id FROM swarm_groups WHERE owner_id=? AND conversation_id=? "
+                "AND archived=0 LIMIT 2",
+                (owner, cid),
+            )
+            return {"swarmId": teams[0]["id"]} if len(teams) == 1 else {}
+
+        chat = await self.db.call(chat_context)
+
+        async def revive(_binding, reason):
             nonlocal binding, original
-            original = await self.revive(original, turn)
+            original = await self.revive(original, turn, reason)
             binding = native_binding(original)
             return binding
 
@@ -618,7 +656,7 @@ class MainExecutions:
 
         selected.model = NativeMain(
             binding,
-            turn,
+            {**turn, **chat},
             self.executor.command,
             capabilities=self.capabilities,
             delivery=observe_delivery,

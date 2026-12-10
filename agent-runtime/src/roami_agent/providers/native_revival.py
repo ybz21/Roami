@@ -14,8 +14,23 @@ from roami_agent.storage.database import row
 from roami_agent.storage.external_action_reconciliation import has_unresolved_actions
 
 MISSING = "SESSION_TARGET_NOT_FOUND"
+TURN_BINDING_REJECTIONS = frozenset(
+    {MISSING, "SESSION_BINDING_UNAVAILABLE", "SESSION_RECOVERY_EXPLICITLY_CLOSED"}
+)
 RESTORE_SESSION_TITLE = "swarm.session.restore"
 REBUILD_SESSION_TITLE = "swarm.session.rebuild"
+REBUILDABLE_BINDING_CODES = frozenset(
+    {
+        MISSING,
+        "SESSION_BINDING_UNAVAILABLE",
+        "SESSION_RECOVERY_STOP_UNCONFIRMED",
+        "SESSION_RECOVERY_EXPLICITLY_CLOSED",
+        "SESSION_RECOVERY_WORKSPACE_CHANGED",
+        "SESSION_RECOVERY_HOOKS_UNAVAILABLE",
+        "SESSION_RECOVERY_TRANSCRIPT_UNAVAILABLE",
+        "SESSION_DIRECTORY_CHANGED",
+    }
+)
 
 
 def assert_revival_safe(db, conversation_id, session_id, *, task_id=None, run_id=None):

@@ -10,6 +10,7 @@ from roami_agent.storage.database import event, row, rows
 from roami_agent.storage.reply_previews import assert_preview_current, clear_reply_previews
 from roami_agent.storage.swarm_coordination import origin as coordination_origin
 from roami_agent.storage.swarm_goal_checkpoint import validate_final_checkpoint
+from roami_agent.storage.swarm_group_replies import bridge as bridge_group_reply
 from roami_agent.storage.swarm_model_wait import defer_native_route
 from roami_agent.storage.transcript_repository import message
 
@@ -232,6 +233,14 @@ class TurnJournal:
         self, turn, mid, text, calls, usage, attempt, *, final, completion, question=None
     ):
         def write(db):
+            if final:
+                current = row(db, "SELECT lease_epoch,state FROM turns WHERE id=?", (turn["id"],))
+                if (
+                    not current
+                    or current["state"] != "running"
+                    or current["lease_epoch"] != turn.get("lease_epoch", current["lease_epoch"])
+                ):
+                    return
             assert_context_admitted(db, turn)
             delivery = text
             if final:
@@ -316,6 +325,7 @@ class TurnJournal:
                 )
                 if self.scheduled_outcome:
                     self.scheduled_outcome(db, turn, None)
+                bridge_group_reply(db, turn, delivery)
                 for binding in rows(
                     db,
                     "SELECT id,json_extract(route_json,'$.kind') AS kind FROM channel_bindings WHERE conversation_id=? AND enabled=1",

@@ -349,15 +349,28 @@ class SwarmPlans:
             value["teamMemory"] = await self.memory_read(owner, sid)
         return value
 
-    async def posts(self, owner, sid, *, before=None, limit=50):
+    async def posts(self, owner, sid, *, before=None, after=None, limit=50, binding=None):
+        from roami_agent.dispatch.swarm_message_binding import bound_member
+
+        if before is not None and after is not None:
+            raise DomainError("INVALID_SWARM_QUERY", 400)
         if (
             type(limit) is not int
             or not 1 <= limit <= 100
-            or before is not None
-            and (type(before) is not int or before < 1)
+            or any(
+                cursor is not None and (type(cursor) is not int or not 1 <= cursor <= 2**63 - 1)
+                for cursor in (before, after)
+            )
         ):
             raise DomainError("INVALID_SWARM_POST_PAGE")
-        return await self.db.call(lambda db: post_page(db, owner, sid, before=before, limit=limit))
+
+        def read(db):
+            team = group(db, owner, sid)
+            if binding is not None:
+                bound_member(db, team, binding)
+            return post_page(db, team, before=before, after=after, limit=limit)
+
+        return await self.db.call(read)
 
     async def register_members(self, owner, sid, spec):
         items = spec.get("members")
@@ -539,6 +552,8 @@ class SwarmPlans:
             return await write_memory(self, owner, sid, spec)
 
     async def context(self, turn):
+        from roami_agent.storage.swarm_group_replies import sources
+
         batch = (
             await self.db.call(lambda db: for_turn(db, turn))
             if turn.get("native_team_main")
@@ -570,11 +585,22 @@ class SwarmPlans:
             )
         )
         values = []
+        group_posts = {
+            post["swarm_id"]: post["id"]
+            for post in await self.db.call(lambda db: sources(db, turn))
+        }
         for value in groups:
             memory = page_memory(await self.memory_read(turn["owner_id"], value["id"]), value["id"])
             if batch and self.memory_backend is not None:
                 memory = self.memory_backend.references(memory)
-            values.append({"swarmId": value["id"], "teamMemory": memory})
+            sid = value["id"]
+            values.append(
+                {
+                    "swarmId": sid,
+                    "teamMemory": memory,
+                    **({"groupChatPostId": group_posts[sid]} if sid in group_posts else {}),
+                }
+            )
         return values
 
     async def plan(self, owner, sid, spec):
@@ -1119,7 +1145,7 @@ class SwarmPlans:
                         + sid
                         + "; member: "
                         + item["member_name"]
-                        + ". Share coordination through swarm_post when available. Never claim verification from your own success report."
+                        + ". Read group chat with swarm_chat_read, read pending messages with swarm_inbox_read, and share updates or replies through swarm_post. Never claim verification from your own success report."
                     )
                     if member_identity:
                         goal += (

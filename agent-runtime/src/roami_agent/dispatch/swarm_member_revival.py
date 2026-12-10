@@ -1,11 +1,11 @@
 """Advance a persistent member's provider generation after a proven missing session."""
 
 from roami_agent.dispatch.swarm_provider_generations import bind_prepared_member, provider_for_work
+from roami_agent.dispatch.turn_binding_recovery import recover_turn_binding
 from roami_agent.protocol.errors import DomainError
 from roami_agent.providers.native_revival import (
     MISSING,
     assert_revival_safe,
-    prepare_revival,
     revival_notice,
 )
 from roami_agent.storage.database import row
@@ -14,7 +14,7 @@ from roami_agent.storage.swarm_repository import changed
 from roami_agent.storage.task_session_closures import assert_session_open
 
 
-async def revive_member(executor, task, run, launch):
+async def revive_member(executor, task, run, launch, reason=MISSING):
     owner, cid = task["owner_id"], task["origin_conversation_id"]
 
     def snapshot(db):
@@ -71,10 +71,10 @@ async def revive_member(executor, task, run, launch):
         assert_session_open(db, task["id"])
         assert_dispatch_authorized(db, task, run)
         assert_revival_safe(db, cid, original["session_id"], task_id=task["id"], run_id=run["id"])
-        return team
+        return (team,)
 
-    def bind(db):
-        team = check(db)
+    def bind(db, proof, scope, *, rebuilt):
+        (team,) = scope
         generation = original["generation"] + 1
         db.execute(
             "UPDATE swarm_members SET execution_generation=? WHERE id=? AND execution_generation=?",
@@ -100,12 +100,19 @@ async def revive_member(executor, task, run, launch):
         db.execute("UPDATE swarm_groups SET revision=revision+1 WHERE id=?", (team["id"],))
         team["revision"] += 1
         changed(db, team, "swarm.member_provider_recovered")
+        return proof
 
     work, original = await executor.db.call(snapshot)
     try:
-        await executor.db.call(check)
-        proof = await prepare_revival(executor.command, original)
-        await executor.db.call(bind, write=True)
+        proof = await recover_turn_binding(
+            executor.db,
+            executor.command,
+            original,
+            check=check,
+            bind=bind,
+            target=f"member:{original['member_id']}",
+            reason=reason,
+        )
     except (DomainError, OSError, TimeoutError) as exc:
         code = getattr(exc, "code", "SESSION_RECOVERY_UNAVAILABLE")
 

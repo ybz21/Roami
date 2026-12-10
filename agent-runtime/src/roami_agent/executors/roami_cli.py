@@ -26,6 +26,7 @@ from roami_agent.protocol.errors import (
 from roami_agent.protocol.executor_kind import is_cli_executor
 from roami_agent.protocol.identity import now_ms
 from roami_agent.protocol.serialization import encoded
+from roami_agent.providers.native_revival import MISSING, TURN_BINDING_REJECTIONS
 from roami_agent.storage.database import row, rows
 from roami_agent.storage.native_interaction import retain_native_interaction
 from roami_agent.storage.native_tool_observations import (
@@ -45,6 +46,7 @@ SESSION_REJECTIONS = {
     "ROLLOVER_TRANSCRIPT_UNAVAILABLE",
     "ROLLOVER_STOP_UNCONFIRMED",
     "SESSION_PROVIDER_BINDING_CHANGED",
+    "SESSION_BINDING_UNAVAILABLE",
     "SESSION_LIFECYCLE_UNAVAILABLE",
     "SESSION_DIRECTORY_CHANGED",
     "SESSION_TARGET_AMBIGUOUS",
@@ -369,14 +371,16 @@ class CodingExecutor:
         try:
             return await self.command("launch", "--file", "-", spec=launch)
         except DomainError as exc:
-            if exc.code != "SESSION_TARGET_NOT_FOUND" or not launch.get("sessionId"):
+            if not launch.get("sessionId"):
                 raise
-            if launch.get("preparedFrom"):
+            if launch.get("preparedFrom") and exc.code in TURN_BINDING_REJECTIONS:
                 from roami_agent.dispatch.swarm_member_revival import revive_member
 
-                rebound = await revive_member(self, task, run, launch)
+                rebound = await revive_member(self, task, run, launch, exc.code)
                 await prepared_authority(self.db, task, run, self.project_workspace)
                 return await self.command("launch", "--file", "-", spec=rebound)
+            if exc.code != MISSING:
+                raise
             source = await self.recovery_source(task, run, launch["sessionId"])
             if not source:
                 raise

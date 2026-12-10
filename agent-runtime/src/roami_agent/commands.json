@@ -100,6 +100,7 @@
     "new"
   ],
   "swarm_inbox_read": ["swarm", "inbox"],
+  "swarm_chat_read": ["swarm", "chat"],
   "swarm_goal_status": ["swarm", "goal", "status"],
   "swarm_goal_checkpoint": ["swarm", "goal", "checkpoint"],
   "swarm_goal_enable": ["swarm", "goal", "enable"],
