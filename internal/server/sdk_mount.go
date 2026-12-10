@@ -66,6 +66,9 @@ func (m *sdkModule) Prepare(ctx MountContext) {
 		wt,
 		nativeBackend,
 	)
+	if ctx.Mode == ModeStandalone && ctx.API != nil {
+		m.handler.Transcripts = ctx.API
+	}
 }
 
 func (m *sdkModule) Middleware(_ MountContext) []gin.HandlerFunc {
@@ -99,10 +102,14 @@ func (m *sdkModule) MountProtected(g *gin.RouterGroup, ctx MountContext) {
 	g.PUT("/sdk/workspaces/:id/files", m.handler.PutWorkspaceFiles)
 	g.POST("/sdk/sessions", m.handler.CreateSession)
 	g.GET("/sdk/sessions/:id", m.handler.GetSession)
+	g.GET("/sdk/sessions/:id/transcript", m.handler.Transcript)
 	g.POST("/sdk/sessions/:id/messages", m.handler.SendMessage)
 	g.POST("/sdk/sessions/:id/switch-agent", m.handler.SwitchAgent)
 	g.PATCH("/sdk/sessions/:id/overlay", m.handler.UpdateOverlay)
 	g.DELETE("/sdk/sessions/:id", m.handler.DeleteSession)
+	if ctx.API != nil {
+		g.POST("/sdk/speech/transcribe", ctx.API.SpeechTranscribe)
+	}
 }
 
 type sdkConfigView struct {

@@ -230,8 +230,11 @@ func (s *WorkspaceStore) ListFiles(id string) ([]WorkspaceFileInfo, error) {
 			return nil
 		}
 		name := d.Name()
-		if d.IsDir() && (name == ".git" || name == "node_modules" || name == ".roami-mounts") {
-			return filepath.SkipDir
+		if d.IsDir() {
+			switch name {
+			case ".git", "node_modules", ".roami-mounts", ".venv", "venv", ".pytest_cache", "__pycache__", ".mypy_cache", ".ruff_cache", ".cache", "dist", ".next":
+				return filepath.SkipDir
+			}
 		}
 		rel, err := filepath.Rel(rec.Workdir, p)
 		if err != nil {
