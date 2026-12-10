@@ -34,7 +34,15 @@
 
 ## 第一步：配置远端 Roami 服务端
 
-在部署 Roami 的主机上编辑 `~/.roami/config.yaml`，开启 `sdk:` 段并重启 Roami：
+### 方式 A：通过 Roami Web 设置页一键配置（推荐，保存即热生效）
+
+打开 Roami Web 界面，进入 **设置 › Agent UI SDK**：
+1. 打开 **启用 SDK** 开关；
+2. 点击 **生成密钥**（会生成专用 `rsk_...` Master SDK Key，**不要**把 Roami 管理员登录密码当成 SDK Key）；
+3. 填写 **允许来源（Allowed Origins）**（如 `https://platform.example.com`）与 **允许访问的工作目录（Allowed Roots）**；
+4. 点击 **保存** — 配置立即写入 `~/.roami/config.yaml` 并热生效，**无需重启 Roami**。
+
+### 方式 B：编辑 `~/.roami/config.yaml` 或环境变量
 
 ```yaml
 sdk:
@@ -108,18 +116,20 @@ const bffClient = new RoamiClient({
 })
 
 // 暴露给你的前端的 BFF 接口，如 GET /bff/roami-token
-export async function issueUserEmbedToken(userId: string, teamRepoRoot: string) {
+// 多用户平台务必传入真实唯一的 appId + tenantId + subject（userId），Roami 据此强制做多用户会话/历史/能力库隔离！
+export async function issueUserEmbedToken(tenantId: string, userId: string, teamRepoRoot: string) {
   return bffClient.mintEmbedToken({
-    subject: `user:${userId}`,
     appId: 'corp-dev-portal',
+    tenantId,
+    subject: `user:${userId}`,
     ttlSeconds: 1800,
     scopes: ['session:read', 'session:write', 'terminal:attach', 'files:read', 'files:upload'],
-    allowedAgents: ['claude', 'codex', 'opencode', 'pi', 'antigravity', 'roami'],
+    allowedAgents: ['claude', 'codex', 'opencode', 'pi', 'antigravity', 'mcode', 'roami'],
     defaultAgent: 'claude',
     allowedRoots: [teamRepoRoot], // 必须落在服务端 sdk.allowed_roots 之内
     allowCreateEphemeral: true,
     allowWorktree: true,
-    allowInlineSkills: true,
+    allowInlineSkills: true, // 允许用户上传 Skill 包/目录与内联 Skill
     allowedMcpHosts: ['mcp.example.com'],
     // 敏感 MCP 凭证留在服务端映射，前端只传 secretRef 名称
     secretBindings: {
@@ -136,9 +146,11 @@ curl -sS -X POST https://roami.example.com:13579/api/sdk/tokens \
   -H 'Content-Type: application/json' \
   -H "X-Roami-SDK-Key: ${ROAMI_SDK_API_KEY}" \
   -d '{
-    "subject": "tenant-1:alice",
+    "appId": "corp-dev-portal",
+    "tenantId": "org-a",
+    "subject": "alice",
     "ttlSeconds": 1800,
-    "allowedAgents": ["claude", "codex", "roami"],
+    "allowedAgents": ["claude", "codex", "mcode", "roami"],
     "defaultAgent": "claude",
     "allowedRoots": ["/srv/workspaces/team-a"],
     "allowedMcpHosts": ["mcp.example.com"]
@@ -195,8 +207,12 @@ export function AgentWorkbench() {
       {/* 外层容器需有明确高度且 minHeight: 0 */}
       <div style={{ height: '100vh', minHeight: 0, display: 'flex', flexDirection: 'column' }}>
         <RoamiAgentStudio
+          // 默认 'multi'：自动恢复当前用户最近活跃会话 + 顶栏「会话列表 / 清空 / + 新建」
+          // 如需按业务实体绑定，设为 sessionMode="bound" + scopeKey={`plan:${planId}`}
+          sessionMode="multi"
+          defaultView="chat"
           defaultAgent="claude"
-          allowedAgents={['claude', 'codex', 'opencode', 'pi', 'antigravity', 'roami']}
+          allowedAgents={['claude', 'codex', 'opencode', 'pi', 'antigravity', 'mcode', 'roami']}
           defaultModel={{ claude: 'claude-sonnet-4-5', codex: 'gpt-5.3-codex' }}
           agentSwitchStrategy="ask"
           workspace={{ mode: 'path', path: '/srv/workspaces/team-a/billing-api' }}
@@ -234,11 +250,16 @@ export function AgentWorkbench() {
             },
           ]}
           features={{
-            terminal: true,
-            fileExplorer: true,
-            folderUpload: true,
-            skillDrawer: true,
-            serverConfig: true, // 顶栏展示远程地址状态与可编辑弹层
+            terminal: true,         // 顶栏「对话 | 终端」实时 xterm.js 终端
+            liveTerminalTail: true, // 对话视图底部可折叠「实时输出（终端）」小窗
+            fileExplorer: true,     // 右侧可折叠文件工作区（支持在线预览与 @ 引用）
+            folderUpload: true,     // 工作区上传文件 / 目录
+            fileUpload: true,       // 对话输入区上传附件并自动插入 @path
+            voiceInput: true,       // 对话输入区语音输入（走 /api/sdk/speech/transcribe）
+            skillDrawer: true,      // 右侧 Skill/MCP 抽屉（含上传 Skill 包/目录与导入 mcp.json）
+            sessionHistory: true,   // 顶栏会话列表与 + 新建会话
+            sessionReset: true,     // 顶栏清空当前会话（保留工作区文件与能力）
+            serverConfig: true,     // 顶栏远程地址状态与可编辑弹层
           }}
           permissions={{
             allowAgentSwitch: true,
@@ -247,6 +268,7 @@ export function AgentWorkbench() {
             allowUserManageMcps: true,
             allowServerConfig: true,
           }}
+          onSessionChange={(sess) => console.log('Active session:', sess.sessionId)}
           onAgentChange={(evt) => console.log('Agent switched:', evt)}
           onWorkspaceChange={(workdir, wsId) => console.log('Workdir changed:', workdir, wsId)}
         />
@@ -256,14 +278,17 @@ export function AgentWorkbench() {
 }
 ```
 
-如果只需要嵌入侧边栏或精简对话窗口，直接使用 `<RoamiAgentChat />`（默认隐藏文件树与终端切换）：
+> **集成最佳实践**：如果你的业务页面有「精简对话 / 完整工作台」这类视图切换按钮，请始终渲染**同一个 `<RoamiAgentStudio />` 实例**，只通过切换 `features.fileExplorer` / `permissions.allowWorkdirChange` 控制布局，不要条件卸载替换组件——这样切布局时正在执行的会话和对话流完全不会闪烁或断开。
+
+如果只需要嵌入极简侧边栏，也可使用 `<RoamiAgentChat />`（默认收起右侧文件树，保留对话/实时终端、会话列表、文件上传与语音输入）：
 
 ```tsx
 import { RoamiAgentChat } from '@roami/agent-sdk/ui'
 
 <RoamiAgentChat
+  sessionMode="multi"
   defaultAgent="codex"
-  workspace={{ mode: 'upload', files: [{ path: 'schema.json', content: '{}' }] }}
+  workspace={{ mode: 'managed', files: [{ path: 'schema.json', content: '{}' }] }}
 />
 ```
 
@@ -274,18 +299,25 @@ import { useRemoteConnection, useAgentSession } from '@roami/agent-sdk/react'
 
 function CustomAgentPanel() {
   const { endpoint, status, probe, configure } = useRemoteConnection()
-  const { agents, agent, switchAgent, workdir, setWorkdir, skills, toggleSkill, messages, send } =
-    useAgentSession({
-      defaultAgent: 'claude',
-      workspace: { mode: 'path', path: '/srv/workspaces/team-a/app' },
-    })
+  const {
+    agents, agent, switchAgent,
+    sessions, session, selectSession, newSession, resetSession, interruptSession, deleteSession,
+    workdir, setWorkdir, files, readFile,
+    skills, userSkills, uploadSkill, userMcps, importMcps,
+    messages, awaitingReply, send,
+  } = useAgentSession({
+    sessionMode: 'multi',
+    defaultAgent: 'claude',
+    workspace: { mode: 'path', path: '/srv/workspaces/team-a/app' },
+    pollTranscript: true,
+  })
 
   // 运行时切换远程 Roami 地址：
   // await configure({ serverUrl: 'https://roami-bj.example.com:13579', nodeId: 'gpu-02', token: newToken })
   return (
     <div>
       <div>远程状态：{status}（{endpoint.serverUrl}，{probe?.latencyMs ?? '-'}ms）</div>
-      {/* 自行渲染智能体列表、消息与输入框 */}
+      {/* 自行渲染会话列表、智能体列表、消息、文件预览与 Skill/MCP 上传 */}
     </div>
   )
 }
@@ -366,29 +398,54 @@ await handle.updateProps({
 - **运行时动态切服**：调用 `client.setEndpoint({ serverUrl, nodeId, token })`（或在 UI 顶栏点击远程连接按钮修改），所有已订阅的 React 组件会自动重连并刷新智能体列表。
 - **HTTPS 与自签证书**：生产建议通过反向代理配置受信任 HTTPS 证书；开发机使用 Roami 默认自签证书时，需先在浏览器访问一次 `https://<roami-host>:13579` 或安装 `/cert.crt` 根证书，否则跨域 `fetch` 与 `wss://` 会被浏览器拦截。
 
-### 2. 工作目录（`workspace`）与上下文文件夹（`folders`）
+### 2. 会话管理（持久化、会话列表、清空与新建）与多用户隔离
 
-支持三种工作目录接入模式：
+后端在 `<dataDir>/sdk-state.db`（SQLite WAL）中持久化全部逻辑会话、工作区与用户能力库，重启 Roami 后会话记录和渲染对话历史自动恢复。
+
+**四种 `sessionMode`：**
+
+| 模式 | 行为 | 适用场景 |
+| --- | --- | --- |
+| **`multi`（默认）** | 打开/刷新页面自动调用 `POST /api/sdk/sessions/ensure` 恢复当前用户最近活跃会话（仅 0 条时新建第 1 条）；顶栏内置「会话列表」「清空」「+ 新建」 | 绝大多数业务工作台与 AI 侧边栏 |
+| **`bound`** | 配合 `scopeKey`（如 `plan:SITest3`）幂等绑定业务对象，切换业务实体自动切到专属会话 | 按方案/工单/项目隔离对话的平台 |
+| **`single`** | 隐藏会话列表，每用户固定 1 条持久会话，保留「清空当前（Reset）」 | 极简助手浮窗 |
+| **`controlled`** | 完全由上层传 `sessionId` 控制，SDK 绝不隐式建会话 | 上层自建左侧会话导航栏 |
+
+**多用户与多租户隔离（由 BFF 签发的 `EmbedToken` 强制执行）：**
+- 每个请求的属主由不可伪造的四元组 `(appId, tenantId, subject)` 确定；跨用户访问任何会话、工作区、文件或 Skill/MCP 库一律返回 `404`。
+- 每个用户的 Agent 对话历史（`projects/`、`sessions/`）、托管工作区与上传的 Skill 库全部物理隔离在 `<dataDir>/sdk-tenants/<appId>/<tenantId>/<userId>/` 下，**绝不写入或软链宿主机 `~/.claude/projects` 与 `~/.codex/sessions`**；Claude 会话启动时显式绑定唯一 `--session-id <uuid>`（唤醒时自动 `--resume <uuid>`），杜绝同目录多会话串台。
+- 单用户活跃 PTY 并发超上限（默认 4）时，服务端自动 LRU 休眠最早空闲会话（保留完整历史，下次发消息无感唤醒）。
+
+### 3. 工作目录（`workspace`）与上下文文件夹（`folders`）
+
+支持四种工作目录接入模式：
 
 | 模式 | 配置示例 | 说明 |
 | --- | --- | --- |
-| **模式 A：服务端路径** | `{ mode: 'path', path: '/srv/workspaces/app', allowCreate: false }` | 绑定远端宿主机目录，强制校验落在 `allowedRoots` 内 |
-| **模式 B：上传 / 虚拟文件树** | `{ mode: 'upload', files: [{ path: 'src/app.ts', content: '...' }] }` | 后端物化到 `~/.roami/sdk-workspaces/<wsId>/workdir`，支持 UI 拖拽/选择本地文件夹（`webkitdirectory`）增量上传 |
-| **模式 C：Git Worktree** | `{ mode: 'worktree', repoPath: '/srv/workspaces/repo', baseBranch: 'main', branch: 'fix/408' }` | 复用 Roami `internal/worktree` 为当前会话拉出独立分支工作区 |
+| **模式 A：托管用户沙箱（多用户推荐）** | `{ mode: 'managed', files: [...] }` | 在 `sdk-tenants/<app>/<tenant>/<user>/workspaces/<wsId>/workdir` 为当前用户创建独立持久工作目录 |
+| **模式 B：服务端路径** | `{ mode: 'path', path: '/srv/workspaces/app', allowCreate: false }` | 绑定远端宿主机目录，强制校验落在 `allowedRoots` 内 |
+| **模式 C：临时上传 / 虚拟文件树** | `{ mode: 'upload', files: [{ path: 'src/app.ts', content: '...' }] }` | 在当前用户隔离根下物化临时目录，支持右侧文件区增量上传文件与本地文件夹（`webkitdirectory`） |
+| **模式 D：Git Worktree** | `{ mode: 'worktree', repoPath: '/srv/workspaces/repo', baseBranch: 'main', branch: 'fix/408' }` | 复用 Roami `internal/worktree` 为当前会话拉出独立分支工作区 |
 
-附加文件夹 `folders[]` 支持 `type: 'path'`（宿主机白名单目录）与 `type: 'virtual'`（内存文件数组），默认 `access: 'ro'` 只读，可通过 `locked: true` 禁止终端用户卸载。
+附加文件夹 `folders[]` 支持 `type: 'path'`（宿主机白名单目录）与 `type: 'virtual'`（内存文件数组），默认 `access: 'ro'` 只读，可通过 `locked: true` 禁止终端用户卸载。右侧文件工作区支持在线预览文本/代码/Markdown 文件并一键 `@` 插入对话或终端。
 
-### 3. Skill 与 MCP 会话级隔离注入
+### 4. Skill / MCP 注入与用户自上传能力库
+
+除宿主通过 Props 注入外，SDK 还提供按 `(appId, tenantId, userId)` 隔离持久化的**用户能力库**（点击顶栏「Skills · MCP / 能力」抽屉即可管理）：
+- **上传 Skill**：支持上传 `.zip` / `.tar.gz` Skill 压缩包（自动防 Zip Slip / Zip Bomb、禁止符号链接、自动解析 `SKILL.md` Frontmatter）、上传本地 Skill 目录（`webkitdirectory`）或单文件 `SKILL.md`；上传一次，默认跨该用户的所有新会话自动生效。
+- **上传 / 导入 MCP**：支持上传或粘贴标准 `mcp.json`（兼容 Claude / Cursor `{"mcpServers": {...}}` 格式批量导入），逐条校验 `allowedMcpHosts` 并自动拦截未经授权的本地 `stdio` 命令，返回详细的 `imported` / `rejected` 明细。
+- **合并优先级**：`宿主锁定（locked: true） > 当前会话显式传入 > 用户能力库默认启用`。
 
 每个 SDK 会话启动前，后端在 `~/.roami/sdk-overlays/<sessionId>/` 物化独立运行视图，**绝不写入宿主机全局 `~/.claude` / `~/.codex` / `~/.agents`**，会话关闭即自动清理：
 
 | 智能体 | Skill / MCP 隔离注入机制 | 变更生效方式 |
 | --- | --- | --- |
-| **Claude Code** | `CLAUDE_CONFIG_DIR` 隔离 `skills/` + `--mcp-config --strict-mcp-config` + `--add-dir` | 重载生效 |
-| **Codex CLI** | 隔离 `CODEX_HOME`（软链认证，独立 `skills/` 与 `config.toml` `[mcp_servers.*]`）+ `--add-dir` | 重载生效 |
+| **Claude Code** | `CLAUDE_CONFIG_DIR`（隔离 `skills/` + 用户独立 `projects/`/`sessions/`）+ `--session-id` / `--resume` + `--mcp-config --strict-mcp-config` + `--add-dir` | 重载生效 |
+| **Codex CLI** | 隔离 `CODEX_HOME`（用户独立 `sessions/` + `skills/` + `config.toml` `[mcp_servers.*]`）+ `--add-dir` | 重载生效 |
 | **OpenCode** | `XDG_CONFIG_HOME` + `OPENCODE_CONFIG`（`opencode.json`） | 重载生效 |
 | **Pi** | `PI_CODING_AGENT_DIR` + 独立 `skills/` 与 `mcp.json` | 重载生效 |
 | **Antigravity** | `ANTIGRAVITY_SKILLS_DIR` + `ANTIGRAVITY_MCP_CONFIG` | 重载生效 |
+| **MiniMax Code (`mcode`)** | 隔离 `MINIMAX_DATA_DIR`（受 `StrictScopedLauncher` 保护）+ `skills/` + `mcp.json` | 重载生效 |
 | **Roami 内置助手** | `agent-runtime` 会话级 Overlay | **真热重载** |
 
 **MCP 安全约束：**
@@ -402,17 +459,34 @@ await handle.updateProps({
 | 端点 | 鉴权 | 用途 |
 | --- | --- | --- |
 | `GET /api/sdk/health` | 公开 | 探测远端 Roami 可达性、版本与支持能力 |
-| `POST /api/sdk/tokens` | `X-Roami-SDK-Key` 或管理员 Cookie | BFF 签发短期 `Scoped EmbedToken` |
+| `GET/PUT /api/sdk/config` | 管理员 Cookie | 读取/保存并热重载 SDK 服务端配置（Web 设置页使用） |
+| `POST /api/sdk/tokens` | `X-Roami-SDK-Key` 或管理员 Cookie | BFF 签发短期 `Scoped EmbedToken`（支持 `appId`/`tenantId`/`subject`） |
 | `POST /api/sdk/ws-ticket` | `Bearer EmbedToken` | 签发 30 秒一次性 WebSocket Ticket |
-| `GET /api/sdk/agents` | `Bearer EmbedToken` | 获取当前 Token 授权的可用智能体列表 |
-| `POST /api/sdk/workspaces` | `Bearer EmbedToken` | 创建/校验工作区并挂载 `folders[]` |
-| `GET /api/sdk/workspaces/:id/files` | `Bearer EmbedToken` | 列出工作区内文件（受围栏限制） |
+| `GET /api/sdk/agents` | `Bearer EmbedToken` | 动态获取当前 Token 授权的可用智能体列表 |
+| `POST /api/sdk/workspaces` | `Bearer EmbedToken` | 创建/校验工作区（`managed`/`path`/`upload`/`worktree`）并挂载 `folders[]` |
+| `GET /api/sdk/workspaces/:id/files` | `Bearer EmbedToken` | 列出工作区内文件（自动过滤 `.git`/`.worktrees`/`.venv`/`node_modules`） |
 | `PUT /api/sdk/workspaces/:id/files` | `Bearer EmbedToken` | 增量上传虚拟文件或本地文件夹 |
-| `POST /api/sdk/sessions` | `Bearer EmbedToken` | 物化 Overlay 并启动指定智能体会话 |
-| `POST /api/sdk/sessions/:id/messages` | `Bearer EmbedToken` | 向活动会话发送用户指令 |
+| `GET /api/sdk/workspaces/:id/file?path=...` | `Bearer EmbedToken` | 预览工作区内单个文件内容（带路径围栏与 512KB 预览上限） |
+| `GET /api/sdk/sessions` | `Bearer EmbedToken` | 列出当前用户的持久化会话列表（按最近活跃排序） |
+| `POST /api/sdk/sessions/ensure` | `Bearer EmbedToken` | 按 `scopeKey` 幂等恢复已有会话，0 条时初始化 1 条 |
+| `POST /api/sdk/sessions` | `Bearer EmbedToken` | 显式新建一条智能体会话 |
+| `GET /api/sdk/sessions/:id` | `Bearer EmbedToken` | 获取单个会话状态（强制属主校验） |
+| `PATCH /api/sdk/sessions/:id` | `Bearer EmbedToken` | 重命名会话标题、更新 `contextEnvelope` 或归档 |
+| `POST /api/sdk/sessions/:id/reset` | `Bearer EmbedToken` | 清空当前对话上下文（旋转 `providerSessionId`，保留工作区与能力） |
+| `POST /api/sdk/sessions/:id/interrupt` | `Bearer EmbedToken` | 向运行中智能体发送 `Ctrl+C` 中止当前轮次 |
+| `GET /api/sdk/sessions/:id/transcript` | `Bearer EmbedToken` | 增量读取该会话隔离目录的真实对话记录（休眠后仍可读） |
+| `GET /api/sdk/sessions/:id/tail` | `Bearer EmbedToken` | 获取最近终端输出行（用于底部折叠「实时输出（终端）」小窗） |
+| `POST /api/sdk/sessions/:id/messages` | `Bearer EmbedToken` | 发送用户指令（休眠会话自动 `--resume` 唤醒，首条自动生成标题） |
 | `POST /api/sdk/sessions/:id/switch-agent` | `Bearer EmbedToken` | 同工作区切换智能体（支持 `clean` / `handoff`） |
 | `PATCH /api/sdk/sessions/:id/overlay` | `Bearer EmbedToken` | 动态更新会话 Skill / MCP 配置 |
-| `DELETE /api/sdk/sessions/:id` | `Bearer EmbedToken` | 结束会话并自动清理 Overlay 目录 |
+| `DELETE /api/sdk/sessions/:id` | `Bearer EmbedToken` | 结束并删除会话，清理 Overlay 目录 |
+| `GET /api/sdk/skills` | `Bearer EmbedToken` | 列出当前用户的上传 Skill 库 |
+| `POST /api/sdk/skills/upload` | `Bearer EmbedToken` | 上传 `.zip`/`.tar.gz`/本地目录/`SKILL.md` 到当前用户 Skill 库 |
+| `PATCH / DELETE /api/sdk/skills/:id` | `Bearer EmbedToken` | 开关默认启用或删除用户上传的 Skill |
+| `GET /api/sdk/mcps` | `Bearer EmbedToken` | 列出当前用户的 MCP 库（鉴权头脱敏） |
+| `POST /api/sdk/mcps/import` | `Bearer EmbedToken` | 上传 `mcp.json` 或 JSON Body 批量导入 MCP（带 Host/Stdio 安全校验） |
+| `PATCH / DELETE /api/sdk/mcps/:id` | `Bearer EmbedToken` | 开关默认启用或删除用户 MCP |
+| `POST /api/sdk/speech/transcribe` | `Bearer EmbedToken` | 上传 16kHz 单声道 WAV 语音进行 ASR 转写 |
 | `GET /api/term/native/:id?ws_ticket=...` | 一次性 `ws_ticket` | 建立远程原生终端 WebSocket 实时流 |
 | `GET /embed/agent` | 公开壳 + `frame-ancestors` | Hosted Iframe 宿主页面 |
 
