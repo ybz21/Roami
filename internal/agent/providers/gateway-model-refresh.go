@@ -53,6 +53,9 @@ func (s *Store) refreshGatewayModels(ctx context.Context, state *catalog, kind, 
 			digest(previous) != current.ProfileDigest || slices.Equal(previous.Models, models) {
 			continue
 		}
+		if err := s.prepareNativeWrite(kind); err != nil {
+			return err
+		}
 		config, err := s.readNative(ctx, kind, false)
 		if err != nil || !reflect.DeepEqual(current.Paths, configPaths(config)) || config.current(kind).Provider != providerID(previous) {
 			return err

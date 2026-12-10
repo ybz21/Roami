@@ -208,3 +208,29 @@ custom_provider:
 		t.Fatal("profile remained or leaked its credential")
 	}
 }
+
+func TestMCodeApplyKeepsCommentOnlyConfigHeader(t *testing.T) {
+	ctx := context.Background()
+	store := NewStore(t.TempDir())
+	const header = "\uFEFF# First comment\n\n# Second comment\n"
+	if err := writePrivate(store.mcodeConfigPath(), []byte(header)); err != nil {
+		t.Fatal(err)
+	}
+	initial, err := store.View(ctx, "mcode")
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := modelInput("mcode")
+	profile, err := store.Save(ctx, "mcode", "", input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	applied, err := store.Apply(ctx, "mcode", profile.ID, initial.Revision)
+	if err != nil || applied.Current.Model != input.Model {
+		t.Fatalf("apply: %+v, %v", applied, err)
+	}
+	raw, err := os.ReadFile(store.mcodeConfigPath())
+	if err != nil || !bytes.HasPrefix(raw, []byte(strings.TrimPrefix(header, "\uFEFF"))) {
+		t.Fatalf("comment header missing: %s (%v)", raw, err)
+	}
+}

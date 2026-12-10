@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/url"
@@ -14,9 +15,11 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"syscall"
 
 	"github.com/ybz21/Roami/internal/agent/inventory"
 	"github.com/ybz21/Roami/internal/agent/lifecycle"
+	"github.com/ybz21/Roami/internal/agent/mcode"
 	modelcatalog "github.com/ybz21/Roami/internal/modelgateway/catalog"
 )
 
@@ -34,6 +37,19 @@ type document struct {
 type nativeConfig struct {
 	Documents []document
 	Major     int
+}
+
+var errConfigPathInvalid = errors.New("AGENT_CONFIG_PATH_INVALID")
+
+func (s *Store) mcodeConfigPath() string {
+	return filepath.Join(agentlifecycle.MCodeProfile(s.dataRoot), "config.yaml")
+}
+
+func (s *Store) prepareNativeWrite(kind string) error {
+	if kind == "mcode" && mcode.EnsureScopedProfile(s.dataRoot) != nil {
+		return errConfigPathInvalid
+	}
+	return nil
 }
 
 func configDirectory(environment string, fallback string) (string, error) {
@@ -65,7 +81,7 @@ func (s *Store) readNative(ctx context.Context, kind string, checkVersion bool) 
 	major := 0
 	switch kind {
 	case "mcode":
-		docs = []document{{Name: "config", Path: filepath.Join(agentlifecycle.MCodeProfile(s.dataRoot), "config.yaml"), IsYAML: true}}
+		docs = []document{{Name: "config", Path: s.mcodeConfigPath(), IsYAML: true}}
 	case "claude":
 		dir, err = configDirectory("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
 		docs = []document{{Name: "settings", Path: filepath.Join(dir, "settings.json")}}
@@ -108,7 +124,7 @@ func (s *Store) readNative(ctx context.Context, kind string, checkVersion bool) 
 		return nativeConfig{}, err
 	}
 	for i := range docs {
-		docs[i], err = readDocument(docs[i])
+		docs[i], err = s.readDocument(docs[i])
 		if err != nil {
 			return nativeConfig{}, err
 		}
@@ -143,16 +159,28 @@ func canonicalConfigPath(path string) (string, error) {
 	}
 }
 
-func readDocument(doc document) (document, error) {
+func (s *Store) readDocument(doc document) (document, error) {
 	if !filepath.IsAbs(doc.Path) {
-		return document{}, fmt.Errorf("AGENT_CONFIG_PATH_INVALID")
+		return document{}, errConfigPathInvalid
 	}
-	resolved, err := canonicalConfigPath(doc.Path)
-	if err != nil {
-		return document{}, err
+	var f *os.File
+	var err error
+	if doc.IsYAML {
+		if doc.Path != s.mcodeConfigPath() {
+			return document{}, errConfigPathInvalid
+		}
+		f, err = mcode.OpenScopedConfig(s.dataRoot)
+		if errors.Is(err, os.ErrPermission) || errors.Is(err, os.ErrInvalid) || errors.Is(err, syscall.ELOOP) {
+			return document{}, errConfigPathInvalid
+		}
+	} else {
+		resolved, pathErr := canonicalConfigPath(doc.Path)
+		if pathErr != nil {
+			return document{}, pathErr
+		}
+		doc.Path = resolved
+		f, err = os.Open(doc.Path)
 	}
-	doc.Path = resolved
-	f, err := os.Open(doc.Path)
 	if os.IsNotExist(err) {
 		doc.Exists, doc.Data = false, nil
 		return doc, nil
@@ -171,6 +199,19 @@ func readDocument(doc document) (document, error) {
 	}
 	doc.Exists = true
 	return doc, nil
+}
+
+func (s *Store) writeDocument(doc document) error {
+	if doc.IsYAML {
+		if doc.Path != s.mcodeConfigPath() {
+			return errConfigPathInvalid
+		}
+		return mcode.WriteScopedConfig(s.dataRoot, doc.Data, doc.Exists)
+	}
+	if !doc.Exists {
+		return os.Remove(doc.Path)
+	}
+	return writePrivate(doc.Path, doc.Data)
 }
 
 func (doc document) values() (map[string]any, error) {

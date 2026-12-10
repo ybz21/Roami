@@ -1,6 +1,7 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	agentproviders "github.com/ybz21/Roami/internal/agent/providers"
 	"github.com/ybz21/Roami/internal/modelgateway/storage"
 	metadb "github.com/ybz21/Roami/internal/storage"
 )
@@ -132,6 +134,58 @@ func TestAgentKeyRotationNativeConfigAndImmutableBilling(t *testing.T) {
 		t.Fatal("key did not survive restart")
 	}
 }
+
+func TestAgentKeyRotationRejectsUnappliedPresetEdits(t *testing.T) {
+	h := catalogHandler(t, "https://upstream.example/v1", "openai-completions")
+	s := h.Catalog
+	ctx := context.Background()
+	const kind = "mcode"
+	view, err := s.agents.View(ctx, kind)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input, _ := json.Marshal(map[string]string{"kind": kind, "model": "coding-main", "revision": view.Revision, "catalogRevision": s.value.Revision})
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("POST", "/v1/model-gateway/catalog/apply", bytes.NewReader(input)))
+	if w.Code != http.StatusOK {
+		t.Fatalf("apply: %d %s", w.Code, w.Body)
+	}
+	view, err = s.agents.View(ctx, kind)
+	if err != nil || len(view.Profiles) != 1 || !view.Profiles[0].Applied {
+		t.Fatalf("missing applied profile: %+v, %v", view, err)
+	}
+	path := view.ConfigPaths[0]
+	original, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldKey := s.credential(kind)
+	active := view.Profiles[0]
+	const newModel = "provider/saved-model"
+	if _, err := s.agents.Save(ctx, kind, active.ID, agentproviders.ProfileInput{
+		Name: active.Name, BaseURL: active.BaseURL, Model: newModel, Protocol: active.Protocol, AuthMode: active.AuthMode,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	row := s.keyView(ctx, kind)
+	if !row.Connected || row.ConfigChanged || row.Unavailable {
+		t.Fatalf("expected native config to be unchanged and connected: %+v", row)
+	}
+	if w = keyAction(t, h, kind, "rotate"); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "AGENT_CONFIG_CHANGED") {
+		t.Fatalf("expected a config conflict: %d %s", w.Code, w.Body)
+	}
+	if current, err := os.ReadFile(path); err != nil || !bytes.Equal(current, original) {
+		t.Fatalf("rotation modified native model or credentials: %v", err)
+	}
+	reloaded, err := s.agents.View(ctx, kind)
+	if err != nil || reloaded.Current.Model != view.Current.Model || reloaded.Profiles[0].Model != newModel || reloaded.Profiles[0].Applied {
+		t.Fatalf("active model or saved edit was changed: %+v, %v", reloaded, err)
+	}
+	if s.credential(kind) != oldKey || s.value.AgentKeys[kind].Pending {
+		t.Fatal("failed rotation changed the active gateway key")
+	}
+}
+
 func TestAgentKeySummaryPrivateAndRevisionProtected(t *testing.T) {
 	h := catalogHandler(t, "https://upstream.example", "openai-responses")
 	s := h.Catalog

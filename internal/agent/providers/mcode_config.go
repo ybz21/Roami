@@ -24,7 +24,7 @@ func splitMCodeModel(ref string) (provider, model string) {
 	return provider, model
 }
 
-func yamlMapping(data []byte) (*yaml.Node, error) {
+func parseYAMLDocument(data []byte) (*yaml.Node, error) {
 	if len(data) > maxFileSize {
 		return nil, errInvalidYAMLConfig
 	}
@@ -32,13 +32,17 @@ func yamlMapping(data []byte) (*yaml.Node, error) {
 	var doc yaml.Node
 	err := decoder.Decode(&doc)
 	if err == io.EOF {
-		return &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}, nil
+		header := strings.TrimSpace(strings.TrimPrefix(string(data), "\uFEFF"))
+		return &yaml.Node{
+			Kind: yaml.DocumentNode, HeadComment: header,
+			Content: []*yaml.Node{{Kind: yaml.MappingNode, Tag: "!!map"}},
+		}, nil
 	}
 	if err != nil || len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode ||
 		decoder.Decode(new(yaml.Node)) != io.EOF || !validYAMLNode(doc.Content[0]) {
 		return nil, errInvalidYAMLConfig
 	}
-	return doc.Content[0], nil
+	return &doc, nil
 }
 
 func validYAMLNode(node *yaml.Node) bool {
@@ -64,12 +68,12 @@ func validYAMLNode(node *yaml.Node) bool {
 }
 
 func yamlDocument(data []byte) (map[string]any, error) {
-	mapping, err := yamlMapping(data)
+	doc, err := parseYAMLDocument(data)
 	if err != nil {
 		return nil, err
 	}
 	var values map[string]any
-	if err := mapping.Decode(&values); err != nil {
+	if err := doc.Decode(&values); err != nil {
 		return nil, errInvalidYAMLConfig
 	}
 	return values, nil
@@ -79,11 +83,11 @@ func patchYAML(data []byte, path []string, next json.RawMessage) ([]byte, error)
 	if len(path) == 0 {
 		return nil, errInvalidYAMLConfig
 	}
-	root, err := yamlMapping(data)
+	doc, err := parseYAMLDocument(data)
 	if err != nil {
 		return nil, err
 	}
-	mapping := root
+	mapping := doc.Content[0]
 	for _, key := range path[:len(path)-1] {
 		index := yamlKeyIndex(mapping, key)
 		if index == -1 {
@@ -131,7 +135,7 @@ func patchYAML(data []byte, path []string, next json.RawMessage) ([]byte, error)
 	var buf bytes.Buffer
 	encoder := yaml.NewEncoder(&buf)
 	encoder.SetIndent(2)
-	if err := encoder.Encode(root); err != nil {
+	if err := encoder.Encode(doc); err != nil {
 		return nil, errInvalidYAMLConfig
 	}
 	return buf.Bytes(), nil
