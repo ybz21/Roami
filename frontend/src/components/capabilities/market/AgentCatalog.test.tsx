@@ -82,7 +82,10 @@ it.each([false, true])('lets MiniMax Code users manage models and save a launch 
   vi.mocked(discoverAgentCatalog).mockResolvedValue({ agents: [{ kind: 'mcode', displayName: 'MiniMax Code', installed: true, command: 'mcode', models: true, quota: { state: 'unknown' } }] })
   render(<AgentCatalog embedded initialKind="mcode" onSelect={select} />)
   const field = await screen.findByRole('textbox', { name: 'capabilities.agents.command' }) as HTMLInputElement
-  expect(field.value).toBe('mcode')
+  await waitFor(() => {
+    expect(field.disabled).toBe(false)
+    expect(field.value).toBe('mcode')
+  })
   expect(screen.getByText('capabilities.agents.mcodeCommandHint')).toBeTruthy()
   const command = '/opt/mcode --model custom_provider:demo/vendor/model'
   fireEvent.change(field, { target: { value: command } })
