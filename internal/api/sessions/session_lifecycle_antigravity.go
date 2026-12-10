@@ -14,10 +14,6 @@ import (
 	life "github.com/ybz21/Roami/internal/session/lifecycle"
 )
 
-type antigravityLaunchResult struct {
-	HandedOff bool `json:"handedOff,omitempty"`
-}
-
 func (a *Handler) antigravityNodeCommand(launch *life.Launch) string {
 	if a.Prefs != nil && (launch.NodeCommand || launch.Command == "agy") {
 		commands, _ := a.Prefs.Get()["agentCommands"].(map[string]any)
@@ -32,7 +28,7 @@ func (a *Handler) antigravityNodeCommand(launch *life.Launch) string {
 // returned and released its tty. Retrying can then submit to that same shell.
 const antigravityLaunchScript = `receipt=$1; shift; "$@"; status=$?; if [ "$status" -ne 0 ]; then umask 077; printf '%s' "$status" > "$receipt.pending" && mv -f "$receipt.pending" "$receipt"; fi`
 
-func (a *Handler) lifecycleLaunchAntigravity(ctx context.Context, o life.Operation, pane, bin string, args []string) (any, error) {
+func (a *Handler) lifecycleLaunchAntigravity(ctx context.Context, o life.Operation, pane, bin string, args []string, deferred bool) (any, error) {
 	executable, err := os.Executable()
 	if err != nil {
 		return nil, err
@@ -69,10 +65,10 @@ func (a *Handler) lifecycleLaunchAntigravity(ctx context.Context, o life.Operati
 	if err = a.submitLifecycleLaunch(ctx, o.ResourceID, pane, attempt.ID, strings.Join(words, " ")); err != nil {
 		return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_RESULT_UNKNOWN"))
 	}
-	return a.waitAntigravityLaunch(ctx, o)
+	return a.waitAntigravityLaunch(ctx, o, deferred)
 }
 
-func (a *Handler) waitAntigravityLaunch(ctx context.Context, o life.Operation) (any, error) {
+func (a *Handler) waitAntigravityLaunch(ctx context.Context, o life.Operation, deferred bool) (any, error) {
 	attempt, ok := agentstartup.DecodeAntigravityAttempt(o.Receipts["launch-intent"])
 	if !ok {
 		return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_RESULT_UNKNOWN"))
@@ -86,11 +82,11 @@ func (a *Handler) waitAntigravityLaunch(ctx context.Context, o life.Operation) (
 	path := attempt.OutcomePath(a.Lifecycle.LockDir)
 	for {
 		outcome, err := agentstartup.ReadOutcome(path)
+		if err == nil && (outcome == agentstartup.HandedOff || (deferred && outcome == agentstartup.Ready)) {
+			return lifecycleLaunchResult{HandedOff: true}, nil
+		}
 		if err == nil && outcome == agentstartup.Ready {
 			return true, nil
-		}
-		if err == nil && outcome == agentstartup.HandedOff {
-			return antigravityLaunchResult{HandedOff: true}, nil
 		}
 		if code := outcome.FailureCode(); err == nil && code != "" {
 			return nil, &life.Failure{Code: code}

@@ -40,6 +40,9 @@ type lifecycleSession struct {
 	Identity string                      `json:"identity"`
 	Pane     *sessionbackend.PaneProcess `json:"pane,omitempty"`
 }
+type lifecycleLaunchResult struct {
+	HandedOff bool `json:"handedOff,omitempty"`
+}
 
 type lifecycleWorkspaceIntent struct {
 	Path string `json:"path"`
@@ -332,9 +335,15 @@ func (a *Handler) lifecycleLaunch(ctx context.Context, o life.Operation) (any, e
 	if err := validateScopedLaunch(launch); err != nil {
 		return nil, lifecycleFailure(err)
 	}
+	task := strings.TrimSpace(launch.Task)
+	var descriptor agent.Descriptor
+	if runner := agent.Get(launch.Agent); task != "" && runner != nil {
+		descriptor = agent.Describe(runner)
+	}
+	deferred := descriptor.InitialPromptMode == agent.InitialPromptDeferred
 	if o.Has("launch-intent") {
 		if launch.Agent == "antigravity" {
-			return a.waitAntigravityLaunch(ctx, o)
+			return a.waitAntigravityLaunch(ctx, o, deferred)
 		}
 		return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_RESULT_UNKNOWN"))
 	}
@@ -368,7 +377,7 @@ func (a *Handler) lifecycleLaunch(ctx context.Context, o life.Operation) (any, e
 		}
 	}
 	var mcodePrompt string
-	if strings.TrimSpace(launch.Task) != "" {
+	if task != "" {
 		guide, err := agentapi.ReadCapabilities()
 		if err != nil {
 			return nil, err
@@ -384,7 +393,7 @@ func (a *Handler) lifecycleLaunch(ctx context.Context, o life.Operation) (any, e
 		}
 		guide = strings.NewReplacer("{{FILE_BASE}}", fileBase, "{{FILE_RAW_BASE}}", fileBase+"/raw", "{{FILE_SERVE_BASE}}", fileBase+"/serve").Replace(guide)
 		preamble := strings.NewReplacer("{{PATH}}", prepared.Path, "{{BASE}}", prepared.Base, "{{BRANCH}}", prepared.Branch, "{{SESSION}}", o.ResourceID).Replace(launch.Preamble)
-		prompt := launch.TaskHeading + "\n\n" + strings.TrimSpace(launch.Task) + "\n\n" + launch.SetupHeading + "\n\n" + preamble + "\n\n" + strings.TrimSpace(guide)
+		prompt := launch.TaskHeading + "\n\n" + task + "\n\n" + launch.SetupHeading + "\n\n" + preamble + "\n\n" + strings.TrimSpace(guide)
 		if o.Intent.Review != nil {
 			reviewer, err := life.Result[sessionreview.Endpoint](o, "review")
 			if err != nil || reviewer.Session == "" {
@@ -396,15 +405,15 @@ func (a *Handler) lifecycleLaunch(ctx context.Context, o life.Operation) (any, e
 			prompt += authorReviewAppendix(reviewer.Session, o.Intent.Review.Trigger)
 			command = reviewAgentCommand(ctx, launch.Agent, command)
 		}
-		if runner := agent.Get(launch.Agent); runner != nil {
-			if flag := agent.Describe(runner).PromptFlag; flag != "" {
+		if !deferred {
+			if flag := descriptor.PromptFlag; descriptor.InitialPromptMode == agent.InitialPromptFlag && flag != "" {
 				command += " " + flag
 				args = append(args, flag)
 			}
+			command += " " + shellQuote(prompt)
+			args = append(args, prompt)
+			mcodePrompt = prompt
 		}
-		command += " " + shellQuote(prompt)
-		args = append(args, prompt)
-		mcodePrompt = prompt
 	}
 	if launch.Agent == "mcode" {
 		binary, model, err := agent.MCodeInvocation(launch.Command)
@@ -427,7 +436,7 @@ func (a *Handler) lifecycleLaunch(ctx context.Context, o life.Operation) (any, e
 		}
 	}
 	if bin != "" {
-		return a.lifecycleLaunchAntigravity(ctx, o, pane, bin, args)
+		return a.lifecycleLaunchAntigravity(ctx, o, pane, bin, args, deferred)
 	}
 	_, err = a.Lifecycle.Mutate(o.ID, o.Revision, func(o *life.Operation) error { o.Receipts["launch-intent"] = json.RawMessage(`true`); return nil })
 	if err != nil {
@@ -435,6 +444,9 @@ func (a *Handler) lifecycleLaunch(ctx context.Context, o life.Operation) (any, e
 	}
 	if err := a.submitLifecycleLaunch(ctx, o.ResourceID, pane, o.ID, command); err != nil {
 		return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_RESULT_UNKNOWN: %w", err))
+	}
+	if deferred {
+		return lifecycleLaunchResult{HandedOff: true}, nil
 	}
 	return true, nil
 }

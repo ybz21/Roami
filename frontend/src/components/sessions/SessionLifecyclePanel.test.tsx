@@ -7,11 +7,11 @@ import { LifecycleOperationView, SessionInitialTaskBanner, SessionLifecycleInbox
 import { lifecycleAction, type LifecycleOperation } from './session-lifecycle'
 import { sendSessionPrompt } from './session-actions'
 
-const state = vi.hoisted(() => ({ operations: [] as any[], native: [] as any[] }))
+const state = vi.hoisted(() => ({ operations: [] as any[], native: [] as any[], preferences: { locale: 'en-US' } }))
 vi.mock('../../layout', () => ({ useLayout: () => ({ phone: true }) }))
 vi.mock('./native-session-list', () => ({ useNativeSessionList: () => ({ value: state.native }) }))
 vi.mock('./session-lifecycle', async importOriginal => ({ ...(await importOriginal<typeof import('./session-lifecycle')>()), lifecycleAction: vi.fn(), useSessionLifecycle: () => ({ value: state.operations, loaded: true }), blockingLifecycle: () => undefined, lifecycleEnded: (op: LifecycleOperation) => ['succeeded', 'cancelled'].includes(op.state) }))
-vi.mock('../../preferences', () => { const prefs = { locale: 'en-US' }; return { usePreferences: () => [prefs], savePreferences: vi.fn() } })
+vi.mock('../../preferences', () => ({ usePreferences: () => [state.preferences], savePreferences: vi.fn() }))
 vi.mock('./session-actions', () => ({ sendSessionPrompt: vi.fn() }))
 const op: LifecycleOperation = { operationId: 'operation', resourceId: 'session', requestKey: 'key', kind: 'create', intent: { name: 'My task', launch: { command: 'codex', agent: 'codex', task: 'Original request', preamble: '', taskHeading: '', setupHeading: '', fileBase: '/api/file', autoReview: false } }, state: 'queued', stage: 'workspace', revision: 7, cancelRequested: false, receipts: {}, acceptedAt: 100, updatedAt: 100 }
 const handedOff: LifecycleOperation = {
@@ -20,7 +20,9 @@ const handedOff: LifecycleOperation = {
   receipts: { launch: { result: { handedOff: true } } },
 }
 const content = (value: LifecycleOperation) => <I18nProvider><AntApp><LifecycleOperationView op={value} /></AntApp></I18nProvider>
-beforeEach(() => { state.operations = []; state.native = []; localStorage.clear(); localStorage.setItem('ttmux-locale', 'en-US'); vi.mocked(lifecycleAction).mockReset(); vi.mocked(sendSessionPrompt).mockReset(); vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} }); vi.stubGlobal('matchMedia', () => ({ matches: false, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {} })) })
+const agentNotRunning = { apiError: { code: 'LIFECYCLE_AGENT_NOT_RUNNING' } }
+const agentNotRunningMessage = 'The CLI is no longer running in this terminal. Restart the CLI, then try sending again.'
+beforeEach(() => { state.operations = []; state.native = []; state.preferences.locale = 'en-US'; localStorage.clear(); localStorage.setItem('ttmux-locale', 'en-US'); vi.mocked(lifecycleAction).mockReset(); vi.mocked(sendSessionPrompt).mockReset(); vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} }); vi.stubGlobal('matchMedia', () => ({ matches: false, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {} })) })
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 it.each(['running', 'attention'] as const)('opens the exact review session during %s', state => {
@@ -87,8 +89,25 @@ it('saves drafts across navigation and never sends while preparing', async () =>
   expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('Follow-up draft')
   restored.rerender(content({ ...op, state: 'succeeded' }))
   fireEvent.click(screen.getByRole('button', { name: 'Send follow-up' }))
-  await waitFor(() => expect(sendSessionPrompt).toHaveBeenCalledWith('session', 'Follow-up draft'))
+  await waitFor(() => expect(sendSessionPrompt).toHaveBeenCalledWith('session', 'Follow-up draft', { requireApplication: true }))
   await waitFor(() => expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe(''))
+})
+
+it('sends a plain shell draft without requiring a foreground application', async () => {
+  render(content({ ...op, state: 'succeeded', intent: { name: 'Shell' } }))
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'pwd' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Send follow-up' }))
+  await waitFor(() => expect(sendSessionPrompt).toHaveBeenCalledWith('session', 'pwd', undefined))
+})
+
+it('keeps the follow-up draft if the agent has exited', async () => {
+  vi.mocked(sendSessionPrompt).mockRejectedValueOnce(agentNotRunning)
+  render(content(handedOff))
+  const draft = screen.getByRole('textbox') as HTMLTextAreaElement
+  fireEvent.change(draft, { target: { value: 'Keep this follow-up' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Send follow-up' }))
+  await screen.findByText(agentNotRunningMessage)
+  expect(draft.value).toBe('Keep this follow-up')
 })
 
 it('retries the original operation revision without reopening the session', async () => {
@@ -117,15 +136,15 @@ it.each([true, { handedOff: false }])('hides the initial task banner for normal 
   expect(screen.queryByRole('status')).toBeNull()
 })
 
-it('sends the original task after handoff and dismisses the banner on success', async () => {
-  state.operations = [handedOff]
+it.each(['antigravity', 'deferred-test'])('dismisses the %s handoff banner after sending the original task', async agent => {
+  state.operations = [{ ...handedOff, intent: { ...handedOff.intent, launch: { ...handedOff.intent.launch!, agent } } }]
   render(<I18nProvider><AntApp><SessionInitialTaskBanner name="session" /></AntApp></I18nProvider>)
   const banner = screen.getByRole('status')
   expect(banner.textContent).toContain('CLI opened in terminal. Send the initial task once ready.')
   expect(within(banner).getByText('Original request')).toBeTruthy()
   fireEvent.click(within(banner).getByRole('button', { name: 'Send initial task' }))
   await screen.findByText('Initial task sent')
-  expect(sendSessionPrompt).toHaveBeenCalledWith('session', 'Original request')
+  expect(sendSessionPrompt).toHaveBeenCalledWith('session', 'Original request', { requireApplication: true })
   expect(screen.queryByRole('button', { name: 'Send initial task' })).toBeNull()
 })
 
@@ -136,6 +155,20 @@ it('keeps the handoff task available after a failed send', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Send initial task' }))
   await screen.findByText('Could not send. Try again.')
   expect(screen.getByRole('button', { name: 'Send initial task' })).toBeTruthy()
+  expect(screen.getByText('Original request')).toBeTruthy()
+})
+
+it.each([
+  ['en-US', 'Send initial task', agentNotRunningMessage],
+  ['zh-CN', '发送初始任务', '终端里的 CLI 已不在运行。请先重新启动 CLI，再重新发送。'],
+])('keeps the banner and explains that the CLI has exited in %s', async (locale, label, message) => {
+  state.preferences.locale = locale
+  state.operations = [handedOff]
+  vi.mocked(sendSessionPrompt).mockRejectedValueOnce(agentNotRunning)
+  render(<I18nProvider><AntApp><SessionInitialTaskBanner name="session" /></AntApp></I18nProvider>)
+  fireEvent.click(screen.getByRole('button', { name: label }))
+  await screen.findByText(message)
+  expect(screen.getByRole('button', { name: label })).toBeTruthy()
   expect(screen.getByText('Original request')).toBeTruthy()
 })
 
@@ -166,7 +199,7 @@ it('opens the editor with the original task and sends the edited draft', async (
   fireEvent.change(draft, { target: { value: 'Edited request' } })
   fireEvent.click(screen.getByRole('button', { name: 'Send follow-up' }))
   await waitFor(() => expect(screen.queryByRole('textbox')).toBeNull())
-  expect(sendSessionPrompt).toHaveBeenCalledWith('session', 'Edited request')
+  expect(sendSessionPrompt).toHaveBeenCalledWith('session', 'Edited request', { requireApplication: true })
 })
 
 it('resends a completed CLI session’s original task from its lifecycle details', async () => {
@@ -180,8 +213,18 @@ it('resends a completed CLI session’s original task from its lifecycle details
   fireEvent.click(summary)
   fireEvent.click(within(summary.parentElement!).getByRole('button', { name: 'Resend initial task' }))
   await waitFor(() => expect(onOpen).toHaveBeenCalledWith('session'))
-  expect(sendSessionPrompt).toHaveBeenCalledWith('session', 'Original request')
+  expect(sendSessionPrompt).toHaveBeenCalledWith('session', 'Original request', { requireApplication: true })
   await screen.findByText('Initial task sent')
+})
+
+it('keeps the original task available to resend when the agent has exited', async () => {
+  vi.mocked(sendSessionPrompt).mockRejectedValueOnce(agentNotRunning)
+  render(content(handedOff))
+  fireEvent.click(screen.getByText('Original request', { selector: 'summary' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Resend initial task' }))
+  await screen.findByText(agentNotRunningMessage)
+  expect(screen.getByRole('button', { name: 'Resend initial task' })).toBeTruthy()
+  expect(screen.getByText('Original request', { selector: 'p' })).toBeTruthy()
 })
 
 it('rearms phone Back after returning from an operation to the list', async () => {

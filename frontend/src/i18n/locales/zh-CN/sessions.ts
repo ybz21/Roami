@@ -453,6 +453,7 @@ export default {
   'session.lifecycle.error.LIFECYCLE_REVIEW_INVALID': '请选择可用的审查 Agent 和交审方式。',
   'session.lifecycle.error.LIFECYCLE_MCODE_INVALID_COMMAND': '请检查 MiniMax Code 启动命令。只支持程序的绝对路径或 mcode，以及可选的 --model。',
   'session.lifecycle.error.LIFECYCLE_MCODE_SCOPED_LAUNCH_REQUIRED': '请通过受管会话打开 MiniMax Code。',
+  'session.lifecycle.error.LIFECYCLE_AGENT_NOT_RUNNING': '终端里的 CLI 已不在运行。请先重新启动 CLI，再重新发送。',
   'session.lifecycle.error.LIFECYCLE_REVIEW_WORKSPACE': '请保留工作区，或先关闭关联的审查会话再清理。',
   'session.review.toggle': '互审',
   'session.review.reviewer': '审查者',

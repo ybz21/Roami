@@ -59,3 +59,12 @@ it('delivers a peer introduction to a Roami chat through its current task bindin
   await sendSessionPrompt('roami:native-one', 'Peer introduction')
   expect(api).toHaveBeenLastCalledWith('POST', '/agent/tasks/task-one/steer', { text: 'Peer introduction', revision: 4, requestKey: expect.any(String) })
 })
+
+it('adds the foreground requirement to the send request only when enabled', async () => {
+  await sendSessionPrompt('cli-session', 'Review this change', { requireApplication: true })
+  await sendSessionPrompt('shell-session', 'pwd', { requireApplication: false })
+  expect(vi.mocked(api).mock.calls).toEqual([
+    ['POST', '/tasks/_/send', { sess: 'cli-session', msg: 'Review this change', requireApplication: true }],
+    ['POST', '/tasks/_/send', { sess: 'shell-session', msg: 'pwd' }],
+  ])
+})

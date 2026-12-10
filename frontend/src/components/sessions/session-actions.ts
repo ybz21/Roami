@@ -51,8 +51,8 @@ export function sessionActionError(error: any, t: (key: string) => string) {
 }
 
 
-export async function sendSessionPrompt(name: string, text: string) {
-  if (!nativeSessionId(name)) return api('POST', '/tasks/_/send', { sess: name, msg: text })
+export async function sendSessionPrompt(name: string, text: string, options?: { requireApplication?: boolean }) {
+  if (!nativeSessionId(name)) return api('POST', '/tasks/_/send', { sess: name, msg: text, ...(options?.requireApplication ? { requireApplication: true } : {}) })
   const { path, detail } = await nativeTask(name)
   await api('POST', path + '/steer', { text, revision: detail.task.revision, requestKey: crypto.randomUUID() })
   refreshTask(detail.task.id)

@@ -49,11 +49,15 @@ func (a *Handler) observeSessionIdentity(ctx context.Context, name string, inclu
 }
 
 func (a *Handler) submitNativeText(ctx context.Context, name, payload string, enter bool) error {
-	return a.submitNativeInput(ctx, name, payload, enter, false)
+	return a.submitNativeInput(ctx, name, payload, enter, "")
 }
 
-func (a *Handler) submitNativeInput(ctx context.Context, name, payload string, enter, requireApplication bool) error {
+func (a *Handler) submitNativeInput(ctx context.Context, name, payload string, enter bool, requireAppErrCode string) error {
+	requireApplication := requireAppErrCode != ""
 	if a.NativeBackend == nil {
+		if requireApplication {
+			return errors.New(requireAppErrCode)
+		}
 		return fmt.Errorf("native terminal backend unavailable")
 	}
 	unlock, err := lifecycleRuntime(ctx).InputLease("=" + name)
@@ -66,16 +70,15 @@ func (a *Handler) submitNativeInput(ctx context.Context, name, payload string, e
 	target := sessionbackend.Target{SessionID: name}
 	var inputVersion *sessionbackend.InputVersion
 	if requireApplication {
-		blocked := errors.New("LIFECYCLE_MCODE_SCOPED_LAUNCH_REQUIRED")
 		st, err := a.NativeBackend.Observe(subCtx, name)
 		pane, ok := st.ProcessForPane(st.ActivePaneID)
-		if err != nil || st.Status != sessionbackend.StatusAlive || !ok {
-			return blocked
+		if err != nil || st.Backend != sessionbackend.BackendNative || st.Status != sessionbackend.StatusAlive || !ok {
+			return errors.New(requireAppErrCode)
 		}
 		target.PaneID = pane.PaneID
 		capture, err := a.NativeBackend.Capture(subCtx, target, sessionbackend.CaptureOpts{IncludeInputVersion: true, Lines: 1})
 		if err != nil || capture.InputVersion == nil || !terminal.HasForegroundApplication(pane.PID, pane.ProcessID) {
-			return blocked
+			return errors.New(requireAppErrCode)
 		}
 		inputVersion = capture.InputVersion
 	}
@@ -88,8 +91,9 @@ func (a *Handler) submitNativeInput(ctx context.Context, name, payload string, e
 		RequireForegroundApplication: requireApplication,
 	})
 	if requireApplication && (errors.Is(err, sessionbackend.ErrInputChanged) ||
-		errors.Is(err, sessionbackend.ErrForegroundApplicationRequired) || errors.Is(err, sessionbackend.ErrUnsupported)) {
-		return errors.New("LIFECYCLE_MCODE_SCOPED_LAUNCH_REQUIRED")
+		errors.Is(err, sessionbackend.ErrForegroundApplicationRequired) || errors.Is(err, sessionbackend.ErrUnsupported) ||
+		errors.Is(err, sessionbackend.ErrSessionNotFound) || errors.Is(err, sessionbackend.ErrPaneNotFound)) {
+		return errors.New(requireAppErrCode)
 	}
 	return err
 }
