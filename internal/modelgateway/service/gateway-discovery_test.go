@@ -194,7 +194,7 @@ func TestOpenAIClientDiscoverySharesOpenRouterContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	publishedID := s.value.gatewayNames().published[catalog.Models[0].ID].ID
-	for _, kind := range []string{"pi", "opencode", "roami", "codex"} {
+	for _, kind := range []string{"pi", "opencode", "roami", "codex", "mcode"} {
 		t.Run(kind, func(t *testing.T) {
 			key := s.credential(kind)
 			r := httptest.NewRequest(http.MethodGet, "/v1/models", nil)

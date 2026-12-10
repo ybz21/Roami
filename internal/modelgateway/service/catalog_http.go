@@ -199,7 +199,7 @@ func (h *Handler) catalogManagement(w http.ResponseWriter, r *http.Request) bool
 		if input.Kind == "claude" {
 			claudeAutoCompactWindow = &claudeWindow
 		}
-		if input.Kind == "pi" || input.Kind == "opencode" {
+		if input.Kind == "pi" || input.Kind == "opencode" || input.Kind == "mcode" {
 			options = s.modelOptions(s.value)
 		}
 		profile, e := s.agents.Save(r.Context(), input.Kind, profileID, agentproviders.ProfileInput{

@@ -3,15 +3,16 @@ import type { AgentKind } from './agent-kind'
 import type { Preferences } from './preferences'
 import { shellQuote } from './shell-quote'
 
-const COMMAND_KEYS: Partial<Record<string, keyof Preferences>> = {
+export const agentCommandKeys: Partial<Record<string, keyof Preferences>> = {
   claude: 'claudeCommand',
   codex: 'codexCommand',
   pi: 'piCommand',
+  mcode: 'mcodeCommand',
   opencode: 'opencodeCommand',
 }
 
 export function agentCommand(kind: AgentKind, prefs: Preferences, defaultCommand?: string): string {
-  const key = COMMAND_KEYS[kind]
+  const key = agentCommandKeys[kind]
   return prefs.agentCommands?.[kind]?.trim() || (key ? String(prefs[key] || '').trim() : '') || defaultCommand || agentDefinition(kind)?.command || kind
 }
 

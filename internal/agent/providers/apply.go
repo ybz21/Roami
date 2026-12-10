@@ -34,8 +34,11 @@ func (s *Store) apply(ctx context.Context, kind, profileID, revision string, res
 	}
 	var result View
 	err := s.locked(func(state *catalog) error {
+		if err := s.prepareNativeWrite(kind); err != nil {
+			return err
+		}
 		current := stateFor(state, kind)
-		config, err := loadNative(ctx, kind)
+		config, err := s.loadNative(ctx, kind)
 		if err != nil {
 			return err
 		}
@@ -73,7 +76,7 @@ func (s *Store) apply(ctx context.Context, kind, profileID, revision string, res
 				}
 				if len(keyChanges) > 0 {
 					change := keyChanges[0]
-					if selected.BaseURL != change.base && selected.BaseURL != change.base+"/v1" {
+					if digest(selected) != current.ProfileDigest || (selected.BaseURL != change.base && selected.BaseURL != change.base+"/v1") {
 						return fmt.Errorf("AGENT_CONFIG_CHANGED")
 					}
 					selected.APIKey, selected.KeyEnv = change.key, ""
@@ -177,11 +180,11 @@ func (s *Store) commitNative(ctx context.Context, state *catalog, before, after 
 		if digest(doc) == digest(before.Documents[i]) {
 			continue
 		}
-		existing, readErr := readDocument(before.Documents[i])
+		existing, readErr := s.readDocument(before.Documents[i])
 		if readErr != nil || digest(existing) != digest(before.Documents[i]) {
 			return rollback("AGENT_CONFIG_CHANGED")
 		}
-		if writePrivate(doc.Path, doc.Data) != nil {
+		if s.writeDocument(doc) != nil {
 			return rollback("AGENT_CONFIG_WRITE_FAILED")
 		}
 	}
@@ -215,10 +218,10 @@ func (s *Store) recoverPending(state *catalog) error {
 	}
 	for i := len(journal.Before) - 1; i >= 0; i-- {
 		before, after := journal.Before[i], journal.After[i]
-		if !filepath.IsAbs(before.Path) || before.Path != after.Path {
+		if !filepath.IsAbs(before.Path) || before.Path != after.Path || before.IsYAML != after.IsYAML {
 			return fmt.Errorf("AGENT_CONFIG_RECOVERY_REQUIRED")
 		}
-		current, readErr := readDocument(before)
+		current, readErr := s.readDocument(before)
 		if readErr != nil {
 			return fmt.Errorf("AGENT_CONFIG_RECOVERY_REQUIRED")
 		}
@@ -228,12 +231,7 @@ func (s *Store) recoverPending(state *catalog) error {
 		if digest(current) != digest(after) {
 			return fmt.Errorf("AGENT_CONFIG_RECOVERY_REQUIRED")
 		}
-		if before.Exists {
-			err = writePrivate(before.Path, before.Data)
-		} else {
-			err = os.Remove(before.Path)
-		}
-		if err != nil {
+		if err := s.writeDocument(before); err != nil {
 			return fmt.Errorf("AGENT_CONFIG_RECOVERY_REQUIRED")
 		}
 	}

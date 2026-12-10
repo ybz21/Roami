@@ -198,6 +198,7 @@ func init() { Register(mcodeAgent{}) }
 func (mcodeAgent) Kind() string             { return "mcode" }
 func (mcodeAgent) DisplayName() string      { return "MiniMax Code" }
 func (mcodeAgent) Bin() string              { return "mcode" }
+func (mcodeAgent) ModelConfiguration()      {}
 func (mcodeAgent) PinsConversationID() bool { return false }
 func (mcodeAgent) Descriptor() Descriptor {
 	return Descriptor{Command: "mcode", SetupCommand: "mcode login", Interactive: true, CanInstall: true}

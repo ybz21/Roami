@@ -14,17 +14,22 @@ import (
 )
 
 type Store struct {
-	root string
-	mu   sync.Mutex
+	dataRoot string
+	root     string
+	mu       sync.Mutex
 }
 
 func NewStore(dataRoot string) *Store {
-	return &Store{root: filepath.Join(dataRoot, "agents", "professional")}
+	return &Store{dataRoot: dataRoot, root: filepath.Join(dataRoot, "agents", "professional")}
 }
 
 func (s *Store) locked(run func(*catalog) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// The model catalog shares the instance-owned agents directory with the scoped mcode profile.
+	if info, err := os.Lstat(filepath.Dir(s.root)); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		return errConfigPathInvalid
+	}
 	if err := os.MkdirAll(s.root, 0700); err != nil {
 		return fmt.Errorf("MODEL_STORE_WRITE_FAILED")
 	}
@@ -112,7 +117,7 @@ func (s *Store) View(ctx context.Context, kind string) (View, error) {
 	}
 	var view View
 	err := s.locked(func(state *catalog) error {
-		config, err := loadNative(ctx, kind)
+		config, err := s.loadNative(ctx, kind)
 		if err != nil {
 			return err
 		}
@@ -130,7 +135,7 @@ func (s *Store) Observations(ctx context.Context) map[string]string {
 			if current == nil || current.ActiveID == "" || validateKind(kind) != nil {
 				continue
 			}
-			config, err := readNative(ctx, kind, false)
+			config, err := s.readNative(ctx, kind, false)
 			if err != nil {
 				continue
 			}
@@ -214,7 +219,7 @@ func (s *Store) Delete(ctx context.Context, kind, profileID string) error {
 	}
 	return s.locked(func(state *catalog) error {
 		current := stateFor(state, kind)
-		config, err := loadNative(ctx, kind)
+		config, err := s.loadNative(ctx, kind)
 		if err != nil {
 			return err
 		}

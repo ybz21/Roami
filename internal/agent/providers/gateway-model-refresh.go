@@ -13,7 +13,7 @@ func nativeGatewayModels(kind string, profile Profile) any {
 	if name == "" {
 		name = profile.Model
 	}
-	if kind == "opencode" {
+	if kind == "opencode" || kind == "mcode" {
 		models := map[string]any{profile.Model: map[string]any{"name": name}}
 		for _, model := range profile.Models {
 			models[model.ID] = map[string]any{"name": model.Name}
@@ -34,7 +34,7 @@ func nativeGatewayModels(kind string, profile Profile) any {
 // user-edited providers remain under the client's ownership.
 func (s *Store) RefreshGatewayModels(ctx context.Context, baseURL string, models []ModelOption) error {
 	var refreshErr error
-	for _, kind := range []string{"pi", "opencode"} {
+	for _, kind := range []string{"pi", "opencode", "mcode"} {
 		err := s.locked(func(state *catalog) error {
 			return s.refreshGatewayModels(ctx, state, kind, baseURL, models)
 		})
@@ -53,7 +53,10 @@ func (s *Store) refreshGatewayModels(ctx context.Context, state *catalog, kind, 
 			digest(previous) != current.ProfileDigest || slices.Equal(previous.Models, models) {
 			continue
 		}
-		config, err := readNative(ctx, kind, false)
+		if err := s.prepareNativeWrite(kind); err != nil {
+			return err
+		}
+		config, err := s.readNative(ctx, kind, false)
 		if err != nil || !reflect.DeepEqual(current.Paths, configPaths(config)) || config.current(kind).Provider != providerID(previous) {
 			return err
 		}
@@ -66,7 +69,7 @@ func (s *Store) refreshGatewayModels(ctx context.Context, state *catalog, kind, 
 			return nil
 		}
 		index := slices.IndexFunc(current.AppliedFields, func(f field) bool {
-			return len(f.Path) == 2 && (f.Path[0] == "providers" || f.Path[0] == "provider") && f.Path[1] == providerID(previous)
+			return len(f.Path) == 2 && (f.Path[0] == "providers" || f.Path[0] == "provider" || f.Path[0] == "custom_provider") && f.Path[1] == providerID(previous)
 		})
 		if index < 0 || digest(captured[index].Value) != digest(current.AppliedFields[index].Value) {
 			return nil

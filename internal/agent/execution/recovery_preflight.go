@@ -38,7 +38,7 @@ func (s Service) ObserveRecovery(ctx context.Context, key string) (RecoveryObser
 		AllowMetered: source.Spec.AllowMetered,
 	}
 	if runner := agent.Get(out.Executor); runner != nil {
-		routed := agent.Describe(runner).Models
+		routed := usesManagedGatewayRoute(runner)
 		out.GatewayRouted = &routed
 	}
 	switch err := s.resolveExecutionSession(binding.ID); {

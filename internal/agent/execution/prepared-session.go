@@ -77,7 +77,7 @@ func preparedSelection(key string, spec Spec, receipt Receipt, state record.Life
 	}
 	selected := PreparedSession{LaunchKey: key, SessionID: receipt.Session, Executor: spec.Executor, ConfiguredModel: state.ConfiguredModel(), ClassifierModel: state.ClassifierModel, Binding: state.Binding, Workspace: *receipt.Workspace, Ready: true, RecoveredFrom: receipt.RecoveredFrom, CompletedKey: settledKey}
 	if runner := agent.Get(spec.Executor); runner != nil {
-		routed := agent.Describe(runner).Models
+		routed := usesManagedGatewayRoute(runner)
 		selected.GatewayRouted = &routed
 	}
 	if len(later) == 1 {

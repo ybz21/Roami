@@ -15,6 +15,7 @@ export interface Preferences {
   claudeCommand: string
   codexCommand: string
   piCommand: string
+  mcodeCommand: string
   opencodeCommand: string
   quickCommands: string[]
   showVoiceButton: boolean
@@ -94,6 +95,7 @@ const DEFAULTS: Preferences = {
   claudeCommand: 'claude',
   codexCommand: 'codex',
   piCommand: 'pi',
+  mcodeCommand: 'mcode',
   opencodeCommand: 'opencode',
   quickCommands: [],
   showVoiceButton: true,

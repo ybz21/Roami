@@ -98,20 +98,31 @@ func WriteScopedHooks(dataDir string, contents []byte) error {
 		return err
 	}
 	defer profile.Close()
+	return writeProfileFile(profile, "hooks.json", contents)
+}
+
+func writeProfileFile(profile *os.Root, target string, contents []byte) error {
 	dir, err := profile.Open(".")
 	if err != nil {
 		return err
 	}
 	defer dir.Close()
-	name := ".hooks-" + rand.Text()
+	name := ".roami-" + rand.Text()
 	file, err := profile.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return err
 	}
 	defer profile.Remove(name)
 	_, writeErr := file.Write(contents)
+	if writeErr == nil {
+		writeErr = file.Sync()
+	}
 	if err := errors.Join(writeErr, file.Close()); err != nil {
 		return err
 	}
-	return unix.Renameat(int(dir.Fd()), name, int(dir.Fd()), "hooks.json")
+	if err := unix.Renameat(int(dir.Fd()), name, int(dir.Fd()), target); err != nil {
+		return err
+	}
+	_ = dir.Sync()
+	return nil
 }

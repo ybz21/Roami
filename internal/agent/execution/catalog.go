@@ -61,7 +61,8 @@ func TermExecutorDescriptors() []sessiondriver.ExecutorDescriptor {
 	out := make([]sessiondriver.ExecutorDescriptor, 0, len(kinds))
 	for _, kind := range kinds {
 		_, err := agent.ResolveBinary(kind)
-		desc := agent.Describe(agent.Get(kind))
+		runner := agent.Get(kind)
+		desc := agent.Describe(runner)
 		resident := supportsResidentTUI(kind)
 		out = append(out, sessiondriver.ExecutorDescriptor{
 			Kind:        kind,
@@ -73,7 +74,7 @@ func TermExecutorDescriptors() []sessiondriver.ExecutorDescriptor {
 				Interactive:       desc.Interactive,
 				Persistent:        resident && desc.Interactive,
 				ResidentTUI:       resident,
-				GatewayRouted:     desc.Models,
+				GatewayRouted:     usesManagedGatewayRoute(runner),
 				Managed:           desc.Managed,
 				RequiresTerminal:  true,
 				SupportsModelLoop: false,
@@ -81,6 +82,11 @@ func TermExecutorDescriptors() []sessiondriver.ExecutorDescriptor {
 		})
 	}
 	return out
+}
+
+// MiniMax Code resolves its native profile without a managed route preflight.
+func usesManagedGatewayRoute(runner agent.Agent) bool {
+	return runner.Kind() != "mcode" && agent.Describe(runner).Models
 }
 
 type catalogTermDriver struct{}

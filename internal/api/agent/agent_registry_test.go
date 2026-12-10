@@ -28,11 +28,14 @@ func TestAgentRegistryIncludesUninstalledHarnessesWithoutProbes(t *testing.T) {
 		if row.Kind == "deepseek" || row.Kind == "gemini" {
 			t.Fatal("removed Harness still advertised")
 		}
+		if row.Kind == "mcode" && !row.Models {
+			t.Fatalf("MiniMax Code model management missing: %+v", row)
+		}
 		if row.Kind == "antigravity" && (row.Command != "agy" || row.DisplayName != "Antigravity CLI" || !row.Interactive || !row.CanInstall) {
 			t.Fatalf("invalid Antigravity descriptor: %+v", row)
 		}
 	}
-	for _, kind := range []string{"claude", "codex", "antigravity", "opencode", "pi"} {
+	for _, kind := range []string{"claude", "codex", "antigravity", "opencode", "pi", "mcode"} {
 		if !found[kind] {
 			t.Fatalf("uninstalled agent %s omitted", kind)
 		}

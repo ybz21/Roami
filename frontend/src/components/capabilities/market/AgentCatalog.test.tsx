@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
+import { message } from 'antd'
 import { AgentCatalog } from './AgentCatalog'
 import { AgentBalance } from './AgentBalance'
 import { checkAgent, discoverAgents, installAgent, upgradeAgent } from '../../../agent-registry'
 import { useBackDismiss } from '../../shell/useBackDismiss'
 
 const state = vi.hoisted(() => ({
-  prefs: { agentBalanceRefreshSeconds: 60, codexCommand: 'codex --model configured', claudeCommand: 'claude', piCommand: 'pi', opencodeCommand: 'opencode' },
+  prefs: { agentBalanceRefreshSeconds: 60, codexCommand: 'codex --model configured', claudeCommand: 'claude', piCommand: 'pi', opencodeCommand: 'opencode', mcodeCommand: 'mcode' },
   loaded: true, phone: false, save: vi.fn(), polls: [] as Array<(signal: AbortSignal) => Promise<unknown>>, stop: vi.fn(),
 }))
 vi.mock('../models/AgentModels', () => ({ default: ({ setup }: { setup?: import('react').ReactNode }) => <div>{setup}</div> }))
@@ -30,7 +31,7 @@ beforeAll(() => {
   window.matchMedia = vi.fn().mockImplementation(() => ({ matches: false, addListener: vi.fn(), removeListener: vi.fn(), addEventListener: vi.fn(), removeEventListener: vi.fn() }))
 })
 beforeEach(() => { vi.mocked(discoverAgents).mockResolvedValue([{ kind: 'claude', displayName: 'Claude Code', installed: false, quota: { state: 'unknown' } }, snapshot, { kind: 'opencode', installed: false, quota: { state: 'unknown' } }, { kind: 'pi', installed: false, quota: { state: 'unknown' } }]); state.save.mockResolvedValue(true) })
-afterEach(() => { cleanup(); vi.clearAllMocks(); state.polls = []; state.loaded = true; state.phone = false; state.prefs = { agentBalanceRefreshSeconds: 60, codexCommand: 'codex --model configured', claudeCommand: 'claude', piCommand: 'pi', opencodeCommand: 'opencode' } })
+afterEach(() => { cleanup(); act(() => message.destroy()); vi.clearAllMocks(); state.polls = []; state.loaded = true; state.phone = false; state.prefs = { agentBalanceRefreshSeconds: 60, codexCommand: 'codex --model configured', claudeCommand: 'claude', piCommand: 'pi', opencodeCommand: 'opencode', mcodeCommand: 'mcode' } })
 
 it('keeps Roami model configuration separate from professional agent polling', () => {
   render(<AgentCatalog initialKind="roami" onSelect={vi.fn()} />)
@@ -73,6 +74,23 @@ it('embeds the existing executor details without a second mobile return bar', as
   expect(await screen.findByRole('textbox', { name: 'capabilities.agents.command' })).toBeTruthy()
   expect(screen.queryByRole('dialog')).toBeNull()
   expect(screen.queryByRole('button', { name: 'common.back' })).toBeNull()
+})
+
+it.each([false, true])('lets MiniMax Code users manage models and save a launch command on phone=%s', async phone => {
+  state.phone = phone
+  const select = vi.fn()
+  vi.mocked(discoverAgents).mockResolvedValue([{ kind: 'mcode', displayName: 'MiniMax Code', installed: true, command: 'mcode', models: true, quota: { state: 'unknown' } }])
+  render(<AgentCatalog embedded initialKind="mcode" onSelect={select} />)
+  const field = await screen.findByRole('textbox', { name: 'capabilities.agents.command' }) as HTMLInputElement
+  expect(field.value).toBe('mcode')
+  expect(screen.getByText('capabilities.agents.mcodeCommandHint')).toBeTruthy()
+  const command = '/opt/mcode --model custom_provider:demo/vendor/model'
+  fireEvent.change(field, { target: { value: command } })
+  fireEvent.click(screen.getByRole('button', { name: 'capabilities.saveChanges' }))
+  await screen.findByText('capabilities.agents.saved')
+  expect(state.save).toHaveBeenCalledWith({ agentCommands: { mcode: command }, mcodeCommand: command })
+  fireEvent.click(screen.getByRole('button', { name: 'capabilities.models.manage' }))
+  expect(select).toHaveBeenCalledWith('mcode/models')
 })
 
 it('shows exhausted and weekly balances and hides expired snapshots', () => {
