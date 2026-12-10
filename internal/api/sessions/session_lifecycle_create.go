@@ -435,6 +435,9 @@ func (a *Handler) lifecycleLaunch(ctx context.Context, o life.Operation) (any, e
 			return nil, lifecycleFailure(fmt.Errorf("MCODE_LIFECYCLE_CONFIG_MISSING"))
 		}
 	}
+	if launch.Agent == "claude" && o.Intent.Worktree && prepared.Owned && prepared.Path != "" {
+		a.inheritClaudeWorktreeTrust(ctx, o, prepared.Path)
+	}
 	if bin != "" {
 		return a.lifecycleLaunchAntigravity(ctx, o, pane, bin, args, deferred)
 	}
@@ -449,6 +452,29 @@ func (a *Handler) lifecycleLaunch(ctx context.Context, o life.Operation) (any, e
 		return lifecycleLaunchResult{HandedOff: true}, nil
 	}
 	return true, nil
+}
+
+func (a *Handler) inheritClaudeWorktreeTrust(ctx context.Context, o life.Operation, path string) {
+	if owner, err := a.WT.LifecycleOwner(ctx, path); err != nil || owner != o.ID {
+		return
+	}
+	repoDir := o.Intent.Dir
+	if repo, err := a.WT.ResolveRepo(ctx, o.Intent.Dir); err == nil && repo.Root != "" {
+		repoDir = repo.Root
+	}
+	// A changed source directory cannot supply trust for the checkout recorded at preparation.
+	if filepath.Dir(path) != filepath.Join(repoDir, ".worktrees") {
+		return
+	}
+	if err := agentlifecycle.InheritClaudeWorktreeTrust(repoDir, path); err != nil {
+		log.Printf("claude worktree trust inheritance skipped: %v", err)
+		return
+	}
+	if o.Intent.Dir != repoDir {
+		if err := agentlifecycle.InheritClaudeWorktreeTrust(o.Intent.Dir, path); err != nil {
+			log.Printf("claude worktree trust inheritance skipped: %v", err)
+		}
+	}
 }
 
 func (a *Handler) submitLifecycleLaunch(ctx context.Context, resource, pane, request, command string) error {
