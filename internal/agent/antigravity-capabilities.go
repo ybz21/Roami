@@ -64,11 +64,19 @@ func literalCommand(command string) []string {
 }
 
 func AntigravityHasModelArg(args []string) bool {
+	return antigravityHasFlag(args, "--model")
+}
+
+func AntigravityHasSettingsArg(args []string) bool {
+	return antigravityHasFlag(args, "--settings")
+}
+
+func antigravityHasFlag(args []string, name string) bool {
 	for _, arg := range args {
 		switch {
 		case arg == "--":
 			return false
-		case arg == "--model", strings.HasPrefix(arg, "--model="):
+		case arg == name, strings.HasPrefix(arg, name+"="):
 			return true
 		}
 	}

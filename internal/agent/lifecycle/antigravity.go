@@ -142,9 +142,33 @@ func PrepareAntigravity(ctx context.Context, options SessionOptions) ([]string, 
 		return nil, err
 	}
 
-	settings := map[string]any{
-		"trustedWorkspaces": []string{options.Directory, hookDir},
+	settingsArgs, err := antigravitySettingsArgs([]string{options.Directory, hookDir})
+	if err != nil {
+		return nil, err
 	}
+	return append(settingsArgs, "--add-dir", options.Directory, "--add-dir", hookDir), nil
+}
+
+// AntigravityTrustedWorkspaceArgs pre-trusts one workspace for an interactive session,
+// so a freshly created worktree does not wait on a trust prompt that nobody answers.
+func AntigravityTrustedWorkspaceArgs(ctx context.Context, binary, directory string) ([]string, error) {
+	if strings.TrimSpace(binary) == "" || !filepath.IsAbs(directory) {
+		return nil, fmt.Errorf("INVALID_ANTIGRAVITY_LIFECYCLE_PATH")
+	}
+	probeContext, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	command := exec.CommandContext(probeContext, binary, "--help")
+	command.Dir = directory
+	output := &boundedOutput{limit: 256_000}
+	command.Stdout, command.Stderr, command.WaitDelay = output, output, time.Second
+	if command.Run() != nil || !bytes.Contains(output.data, []byte("--settings")) {
+		return nil, fmt.Errorf("ANTIGRAVITY_LIFECYCLE_UNAVAILABLE")
+	}
+	return antigravitySettingsArgs([]string{directory})
+}
+
+func antigravitySettingsArgs(trusted []string) ([]string, error) {
+	settings := map[string]any{"trustedWorkspaces": trusted}
 	// Only override modelProvider when routing via GEMINI_API_KEY; preserve OAuth login state otherwise.
 	if agent.AntigravityUseAPIKey() {
 		settings["modelProvider"] = "gemini"
@@ -153,7 +177,7 @@ func PrepareAntigravity(ctx context.Context, options SessionOptions) ([]string, 
 	if err != nil {
 		return nil, fmt.Errorf("ANTIGRAVITY_LIFECYCLE_UNAVAILABLE")
 	}
-	return []string{"--settings", string(encodedSettings), "--add-dir", options.Directory, "--add-dir", hookDir}, nil
+	return []string{"--settings", string(encodedSettings)}, nil
 }
 
 func storeAntigravityHookBundle(dataDir string, callbackArgs []string, meta AntigravityLaunchMetadata) (string, error) {

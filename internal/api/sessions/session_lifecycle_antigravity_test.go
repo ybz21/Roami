@@ -107,6 +107,7 @@ func TestAntigravityLifecycleIsolated(t *testing.T) {
 				{"late-oauth", "OAUTH_NETWORK", false},
 				{"authorized", "", false},
 				{"trust", "", false},
+				{"trusted", "", false},
 				{"trust-timeout", "TRUST_TIMEOUT", false},
 				{"silent", "UNKNOWN", false},
 				{"clean-exit", "UNKNOWN", false},
@@ -306,16 +307,34 @@ const agyStartupFixture = `#!/bin/sh
 mode=$(cat "$0.mode")
 if [ "${1:-}" = --help ]; then
   if [ "$mode" = old ]; then printf '  --model-provider  Backend\n'; else printf '  --model  Session model\n'; fi
-  exit 1
+  printf '  --settings  Settings\n  --add-dir  Add dir\n  --prompt-interactive  Prompt\n'
+  exit 0
 fi
 printf 'launched\n' >> "$0.calls"
 printf '%s\n' "$@" > "$0.argv"
+trusted=0
+previous=
+for arg in "$@"; do
+  if [ "$previous" = "--settings" ]; then
+    case "$arg" in *"$PWD"*) trusted=1 ;; esac
+  fi
+  previous="$arg"
+done
 case "$mode" in
   trust|trust-timeout)
     printf '\033[?1049hAccessing workspace:\nDo you trust the contents of this project?\n> Yes, I trust this folder\n  No, exit\n'
     IFS= read -r input
     printf '%s' "$input" > "$0.authorized"
     printf '\033[2J\033[H> \n? for shortcuts\n'
+    IFS= read -r input
+    ;;
+  trusted)
+    if [ "$trusted" = 1 ]; then
+      printf '\033[2J\033[H> \n? for shortcuts\n'
+    else
+      printf '\033[?1049hAccessing workspace:\nDo you trust the contents of this project?\n> Yes, I trust this folder\n  No, exit\n'
+      IFS= read -r input
+    fi
     IFS= read -r input
     ;;
   delayed|authorized|late-oauth)

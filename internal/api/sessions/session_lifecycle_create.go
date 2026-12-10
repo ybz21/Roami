@@ -6,11 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/ybz21/Roami/internal/agent"
+	agentlifecycle "github.com/ybz21/Roami/internal/agent/lifecycle"
 	agentapi "github.com/ybz21/Roami/internal/api/agent"
 	"github.com/ybz21/Roami/internal/api/conversations"
 	"github.com/ybz21/Roami/internal/cli/spawn"
@@ -418,6 +420,14 @@ func (a *Handler) lifecycleLaunch(ctx context.Context, o life.Operation) (any, e
 		}
 	}
 	if bin != "" {
+		// A fresh worktree is not in agy's saved trust list; trust only this launch.
+		if !agent.AntigravityHasSettingsArg(args) {
+			if settings, err := agentlifecycle.AntigravityTrustedWorkspaceArgs(ctx, bin, prepared.Path); err == nil {
+				args = append(settings, args...)
+			} else {
+				log.Printf("antigravity trust settings unavailable: %v", err)
+			}
+		}
 		return a.lifecycleLaunchAntigravity(ctx, o, pane, bin, args)
 	}
 	_, err = a.Lifecycle.Mutate(o.ID, o.Revision, func(o *life.Operation) error { o.Receipts["launch-intent"] = json.RawMessage(`true`); return nil })

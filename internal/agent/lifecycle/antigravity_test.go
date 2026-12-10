@@ -426,6 +426,46 @@ func TestPrepareAntigravityRejectsInvalidPathsAndUnavailableCLI(t *testing.T) {
 	}
 }
 
+func TestAntigravityTrustedWorkspaceArgs(t *testing.T) {
+	root := t.TempDir()
+	binary := filepath.Join(root, "agy")
+	script := "#!/bin/sh\nif [ \"$1\" = \"--help\" ]; then printf '%s\\n' '--settings'; exit 0; fi\nexit 1\n"
+	if err := os.WriteFile(binary, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	workspace := filepath.Join(root, "workspace")
+	if err := os.Mkdir(workspace, 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", root+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	args, err := AntigravityTrustedWorkspaceArgs(context.Background(), "agy", workspace)
+	if err != nil || len(args) != 2 || args[0] != "--settings" {
+		t.Fatalf("trusted workspace args = %q, %v", args, err)
+	}
+	var settings struct {
+		TrustedWorkspaces []string `json:"trustedWorkspaces"`
+	}
+	if err := json.Unmarshal([]byte(args[1]), &settings); err != nil {
+		t.Fatal(err)
+	}
+	if len(settings.TrustedWorkspaces) != 1 || settings.TrustedWorkspaces[0] != workspace {
+		t.Fatalf("trustedWorkspaces = %q, want [%q]", settings.TrustedWorkspaces, workspace)
+	}
+}
+
+func TestAntigravityTrustedWorkspaceArgsRequiresSettingsFlag(t *testing.T) {
+	root := t.TempDir()
+	binary := filepath.Join(root, "agy")
+	script := "#!/bin/sh\nif [ \"$1\" = \"--help\" ]; then printf '%s\\n' '--add-dir'; exit 0; fi\nexit 1\n"
+	if err := os.WriteFile(binary, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if args, err := AntigravityTrustedWorkspaceArgs(context.Background(), binary, root); err == nil || len(args) != 0 {
+		t.Fatalf("unsupported settings returned %q, %v", args, err)
+	}
+}
+
 func TestInstalledAntigravityReadOnlyHelpContract(t *testing.T) {
 	if os.Getenv("ROAMI_TEST_INSTALLED_ANTIGRAVITY") != "1" {
 		t.Skip("explicit opt-in for installed Antigravity CLI help inspection")
