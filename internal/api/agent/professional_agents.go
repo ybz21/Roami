@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/ybz21/Roami/internal/agent"
 	agentinventory "github.com/ybz21/Roami/internal/agent/inventory"
+	agentproviders "github.com/ybz21/Roami/internal/agent/providers"
 )
 
 // A claude-code platform tarball is ~94 MB; on slow mirrors 5 minutes never finishes.
@@ -42,22 +44,43 @@ func agentMaintenanceResponse(err error) (int, gin.H) {
 
 func (a *Handler) ProfessionalAgents(c *gin.Context) {
 	rows := agentinventory.DiscoverProfessionalAgents(c.Request.Context())
-	a.annotateProfessionalPresets(c.Request.Context(), rows)
+	a.annotateProfessionalQuotas(c.Request.Context(), rows)
 	a.annotateAgentVerification(c.Request.Context(), rows)
 	c.JSON(http.StatusOK, gin.H{"agents": rows})
 }
 
-func (a *Handler) annotateProfessionalPresets(ctx context.Context, rows []agentinventory.ProfessionalAgent) {
-	if a.AgentProviders == nil {
-		return
-	}
-	presets := a.AgentProviders.Observations(ctx)
-	for i := range rows {
-		if name := presets[rows[i].Kind]; name != "" {
-			rows[i].ModelPreset = name
-			rows[i].Quota = agentinventory.AgentQuota{State: "unknown", Reason: "provider_managed"}
+func (a *Handler) annotateProfessionalQuotas(ctx context.Context, rows []agentinventory.ProfessionalAgent) {
+	var kinds []string
+	for _, row := range rows {
+		if row.Models {
+			kinds = append(kinds, row.Kind)
 		}
 	}
+	var connections map[string]agentproviders.QuotaObservation
+	if a.AgentProviders != nil {
+		connections = a.AgentProviders.QuotaConnections(ctx, kinds)
+	}
+	var pending sync.WaitGroup
+	for i := range rows {
+		row := &rows[i]
+		observation := connections[row.Kind]
+		row.ModelPreset = observation.Preset
+		if !row.Installed {
+			continue
+		}
+		pending.Add(1)
+		go func() {
+			defer pending.Done()
+			row.Quota = agentinventory.ReadQuota(ctx, *row, observation.Connection)
+			switch row.Quota.Reason {
+			case "login_required":
+				row.Authentication = "required"
+			case "login_expired":
+				row.Authentication = "expired"
+			}
+		}()
+	}
+	pending.Wait()
 }
 
 func (a *Handler) InstallProfessionalAgent(c *gin.Context) {
@@ -84,7 +107,7 @@ func (a *Handler) CheckProfessionalAgent(c *gin.Context) {
 		return
 	}
 	rows := []agentinventory.ProfessionalAgent{row}
-	a.annotateProfessionalPresets(c.Request.Context(), rows)
+	a.annotateProfessionalQuotas(c.Request.Context(), rows)
 	a.annotateAgentVerification(c.Request.Context(), rows)
 	c.JSON(http.StatusOK, gin.H{"agent": rows[0]})
 }
@@ -99,7 +122,7 @@ func (a *Handler) UpgradeProfessionalAgent(c *gin.Context) {
 		return
 	}
 	rows := []agentinventory.ProfessionalAgent{row}
-	a.annotateProfessionalPresets(c.Request.Context(), rows)
+	a.annotateProfessionalQuotas(c.Request.Context(), rows)
 	a.annotateAgentVerification(c.Request.Context(), rows)
 	c.JSON(http.StatusOK, gin.H{"agent": rows[0]})
 }

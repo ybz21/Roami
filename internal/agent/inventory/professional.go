@@ -61,29 +61,12 @@ func DiscoverProfessionalAgents(ctx context.Context) []ProfessionalAgent {
 	return rows
 }
 
-func discoverProfessionalAgent(ctx context.Context, kind string) ProfessionalAgent {
+func discoverProfessionalAgent(_ context.Context, kind string) ProfessionalAgent {
 	path, err := agent.ResolveBinary(kind)
 	installed := err == nil
-	q := AgentQuota{State: "unknown", Reason: "provider_managed"}
-	if installed {
-		switch kind {
-		case "codex":
-			q = codexQuota()
-			if q.State == "unknown" {
-				q.Reason = "no_snapshot"
-			}
-		case "claude":
-			q = claudeQuota(ctx)
-		}
-	}
-	authentication := "unknown"
-	if q.Reason == "login_required" {
-		authentication = "required"
-	}
-	if q.Reason == "login_expired" {
-		authentication = "expired"
-	}
-	row := ProfessionalAgent{Descriptor: agent.Describe(agent.Get(kind)), Kind: kind, Installed: installed, Binary: path, Authentication: authentication, Quota: q}
+	row := ProfessionalAgent{Descriptor: agent.Describe(agent.Get(kind)), Kind: kind, Installed: installed, Binary: path,
+		Authentication: "unknown", Quota: unavailableQuota("provider_managed")}
+
 	if installed {
 		if plan, err := ProfessionalUpgradePlan(kind); err == nil {
 			row.CanUpgrade, row.UpgradeMethod = true, plan.Method

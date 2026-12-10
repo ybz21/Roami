@@ -10,6 +10,15 @@ import (
 )
 
 func ServeAccounting(w http.ResponseWriter, r *http.Request, ledger *accounting.Ledger, notify func()) bool {
+	if r.Method == http.MethodGet && r.URL.Path == "/v1/model-gateway/allowance" {
+		value, err := ledger.DailyAllowance()
+		if err != nil {
+			Reject(w, 503, "MODEL_GATEWAY_STORAGE_FAILED")
+		} else {
+			WriteJSON(w, 200, map[string]any{"data": value})
+		}
+		return true
+	}
 	if r.URL.Path == "/v1/model-gateway/settings" {
 		switch r.Method {
 		case "GET":

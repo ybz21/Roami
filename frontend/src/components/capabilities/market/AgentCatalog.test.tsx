@@ -4,7 +4,7 @@ import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { message } from 'antd'
 import { AgentCatalog } from './AgentCatalog'
 import { AgentBalance } from './AgentBalance'
-import { checkAgent, discoverAgents, installAgent, upgradeAgent } from '../../../agent-registry'
+import { checkAgent, discoverAgentCatalog, installAgent, upgradeAgent } from '../../../agent-registry'
 import { useBackDismiss } from '../../shell/useBackDismiss'
 
 const state = vi.hoisted(() => ({
@@ -14,7 +14,7 @@ const state = vi.hoisted(() => ({
 vi.mock('../models/AgentModels', () => ({ default: ({ setup }: { setup?: import('react').ReactNode }) => <div>{setup}</div> }))
 vi.mock('../models/RoamiAgentModels', () => ({ default: ({ onMemory }: { onMemory?: () => void }) => <div>roami-models<button onClick={onMemory}>memory</button></div> }))
 vi.mock('../models/RoamiAgentMemory', () => ({ default: ({ onBack }: { onBack: () => void }) => <button onClick={onBack}>memory-back</button> }))
-vi.mock('../../../agent-registry', async importOriginal => ({ ...(await importOriginal<typeof import('../../../agent-registry')>()), discoverAgents: vi.fn(), installAgent: vi.fn(), checkAgent: vi.fn(), upgradeAgent: vi.fn() }))
+vi.mock('../../../agent-registry', async importOriginal => ({ ...(await importOriginal<typeof import('../../../agent-registry')>()), discoverAgentCatalog: vi.fn(), installAgent: vi.fn(), checkAgent: vi.fn(), upgradeAgent: vi.fn() }))
 vi.mock('../../../preferences', () => ({ usePreferences: () => [state.prefs, state.save], preferencesLoaded: () => state.loaded }))
 vi.mock('../../../layout', () => ({ useLayout: () => ({ phone: state.phone }) }))
 vi.mock('../../../visible-poll', () => ({ pollWhileVisible: (load: (signal: AbortSignal) => Promise<unknown>) => {
@@ -30,13 +30,13 @@ beforeAll(() => {
   const style = window.getComputedStyle; window.getComputedStyle = element => style(element)
   window.matchMedia = vi.fn().mockImplementation(() => ({ matches: false, addListener: vi.fn(), removeListener: vi.fn(), addEventListener: vi.fn(), removeEventListener: vi.fn() }))
 })
-beforeEach(() => { vi.mocked(discoverAgents).mockResolvedValue([{ kind: 'claude', displayName: 'Claude Code', installed: false, quota: { state: 'unknown' } }, snapshot, { kind: 'opencode', installed: false, quota: { state: 'unknown' } }, { kind: 'pi', installed: false, quota: { state: 'unknown' } }]); state.save.mockResolvedValue(true) })
+beforeEach(() => { vi.mocked(discoverAgentCatalog).mockResolvedValue({ agents: [{ kind: 'claude', displayName: 'Claude Code', installed: false, quota: { state: 'unknown' } }, snapshot, { kind: 'opencode', installed: false, quota: { state: 'unknown' } }, { kind: 'pi', installed: false, quota: { state: 'unknown' } }] }); state.save.mockResolvedValue(true) })
 afterEach(() => { cleanup(); act(() => message.destroy()); vi.clearAllMocks(); state.polls = []; state.loaded = true; state.phone = false; state.prefs = { agentBalanceRefreshSeconds: 60, codexCommand: 'codex --model configured', claudeCommand: 'claude', piCommand: 'pi', opencodeCommand: 'opencode', mcodeCommand: 'mcode' } })
 
 it('keeps Roami model configuration separate from professional agent polling', () => {
   render(<AgentCatalog initialKind="roami" onSelect={vi.fn()} />)
   expect(screen.getByText('roami-models')).toBeTruthy()
-  expect(discoverAgents).not.toHaveBeenCalled()
+  expect(discoverAgentCatalog).not.toHaveBeenCalled()
   expect(state.polls).toHaveLength(0)
 })
 
@@ -48,7 +48,7 @@ it('opens unified memory under Roami and returns to Roami configuration', () => 
   view.rerender(<AgentCatalog initialKind="roami" initialSection="memory" onSelect={select} />)
   fireEvent.click(screen.getByRole('button', { name: 'memory-back' }))
   expect(select).toHaveBeenLastCalledWith('roami')
-  expect(discoverAgents).not.toHaveBeenCalled()
+  expect(discoverAgentCatalog).not.toHaveBeenCalled()
 })
 
 it('embeds the full agent catalog without hiding executors or existing controls', async () => {
@@ -79,7 +79,7 @@ it('embeds the existing executor details without a second mobile return bar', as
 it.each([false, true])('lets MiniMax Code users manage models and save a launch command on phone=%s', async phone => {
   state.phone = phone
   const select = vi.fn()
-  vi.mocked(discoverAgents).mockResolvedValue([{ kind: 'mcode', displayName: 'MiniMax Code', installed: true, command: 'mcode', models: true, quota: { state: 'unknown' } }])
+  vi.mocked(discoverAgentCatalog).mockResolvedValue({ agents: [{ kind: 'mcode', displayName: 'MiniMax Code', installed: true, command: 'mcode', models: true, quota: { state: 'unknown' } }] })
   render(<AgentCatalog embedded initialKind="mcode" onSelect={select} />)
   const field = await screen.findByRole('textbox', { name: 'capabilities.agents.command' }) as HTMLInputElement
   expect(field.value).toBe('mcode')
@@ -141,11 +141,11 @@ it('accepts newer versions from automatic snapshots and preserves data after dis
   fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'capabilities.agents.check' }))
   await within(card).findByText('codex-cli 1.2.3')
   expect(checkAgent).toHaveBeenCalledWith('codex')
-  vi.mocked(discoverAgents).mockResolvedValue([{ ...snapshot, version: 'codex-cli 2.0.0', versionState: 'available' }])
+  vi.mocked(discoverAgentCatalog).mockResolvedValue({ agents: [{ ...snapshot, version: 'codex-cli 2.0.0', versionState: 'available' }] })
   await act(() => state.polls[0](new AbortController().signal))
   expect(within(card).getByText('codex-cli 2.0.0')).toBeTruthy()
   expect(screen.queryByText('codex-cli 1.2.3')).toBeNull()
-  vi.mocked(discoverAgents).mockRejectedValueOnce(new Error('offline'))
+  vi.mocked(discoverAgentCatalog).mockRejectedValueOnce(new Error('offline'))
   await act(async () => { try { await state.polls[0](new AbortController().signal) } catch {} })
   expect(screen.getByText('agent.professional.loadFailed')).toBeTruthy()
   expect(within(card).getByText('codex-cli 2.0.0')).toBeTruthy()
@@ -172,10 +172,10 @@ it('opens the agent model route directly from its card', async () => {
 })
 
 it('shows all installed versions on entry without explicit checks and marks unreadable versions', async () => {
-  vi.mocked(discoverAgents).mockResolvedValue([
+  vi.mocked(discoverAgentCatalog).mockResolvedValue({ agents: [
     ...['claude', 'codex', 'opencode'].map(kind => ({ ...snapshot, kind, version: kind + ' 1.0', versionState: 'available' as const })),
     { ...snapshot, kind: 'pi', versionState: 'unavailable' },
-  ])
+  ] })
   render(<AgentCatalog onSelect={vi.fn()} />)
   for (const kind of ['claude', 'codex', 'opencode']) expect(await screen.findByText(kind + ' 1.0')).toBeTruthy()
   expect(within(screen.getByRole('article', { name: 'Pi' })).getByText('capabilities.agents.versionUnknown')).toBeTruthy()
@@ -183,7 +183,7 @@ it('shows all installed versions on entry without explicit checks and marks unre
 })
 
 it('uses the installation endpoint only after confirming a missing agent installation', async () => {
-  vi.mocked(discoverAgents).mockResolvedValue([snapshot, { kind: 'pi', installed: false, quota: { state: 'unknown' } }])
+  vi.mocked(discoverAgentCatalog).mockResolvedValue({ agents: [snapshot, { kind: 'pi', installed: false, quota: { state: 'unknown' } }] })
   vi.mocked(installAgent).mockResolvedValue()
   render(<AgentCatalog onSelect={vi.fn()} />)
   const card = await screen.findByRole('article', { name: 'Pi' })
@@ -194,7 +194,7 @@ it('uses the installation endpoint only after confirming a missing agent install
 })
 
 it('shows the server-reported reason when an installation fails', async () => {
-  vi.mocked(discoverAgents).mockResolvedValue([snapshot, { kind: 'pi', installed: false, quota: { state: 'unknown' } }])
+  vi.mocked(discoverAgentCatalog).mockResolvedValue({ agents: [snapshot, { kind: 'pi', installed: false, quota: { state: 'unknown' } }] })
   vi.mocked(installAgent).mockRejectedValue(Object.assign(new Error('code ENOTEMPTY'), { status: 500, apiError: { code: 'AGENT_INSTALL_FAILED', message: 'code ENOTEMPTY' } }))
   render(<AgentCatalog onSelect={vi.fn()} />)
   const card = await screen.findByRole('article', { name: 'Pi' })
@@ -223,7 +223,7 @@ it('keeps mobile details in URL history and returns to the agent catalog', async
 })
 
 it('installs Claude Code directly from its model settings page', async () => {
-  vi.mocked(discoverAgents).mockResolvedValue([{ kind: 'claude', installed: false, quota: { state: 'unknown' } }])
+  vi.mocked(discoverAgentCatalog).mockResolvedValue({ agents: [{ kind: 'claude', installed: false, quota: { state: 'unknown' } }] })
   vi.mocked(installAgent).mockResolvedValue()
   render(<AgentCatalog initialKind="claude" initialSection="models" onSelect={vi.fn()} />)
   const dialog = await screen.findByRole('dialog')
@@ -234,7 +234,7 @@ it('installs Claude Code directly from its model settings page', async () => {
 })
 
 it.each(['batch-harness', 'future-harness'])('hydrates %s from host metadata without an existing registry cache', async kind => {
-  vi.mocked(discoverAgents).mockResolvedValue([{ ...snapshot, kind, displayName: 'Registered Harness', command: 'registered-cli --task', interactive: false, models: false, canInstall: true }])
+  vi.mocked(discoverAgentCatalog).mockResolvedValue({ agents: [{ ...snapshot, kind, displayName: 'Registered Harness', command: 'registered-cli --task', interactive: false, models: false, canInstall: true }] })
   render(<AgentCatalog initialKind={kind} onSelect={vi.fn()} onLaunch={vi.fn()} />)
   const field = await screen.findByRole('textbox', { name: 'capabilities.agents.command' }) as HTMLInputElement
   await waitFor(() => expect(field.value).toBe('registered-cli --task'))
@@ -247,14 +247,14 @@ it.each(['batch-harness', 'future-harness'])('hydrates %s from host metadata wit
 })
 
 it('enables Antigravity verification with standard hint without legacy API-key-only copy', async () => {
-  vi.mocked(discoverAgents).mockResolvedValue([{
+  vi.mocked(discoverAgentCatalog).mockResolvedValue({ agents: [{
     ...snapshot,
     kind: 'antigravity',
     displayName: 'Antigravity CLI',
     command: 'agy',
     installed: true,
     managed: true,
-  }])
+  }] })
   render(<AgentCatalog initialKind="antigravity" onSelect={vi.fn()} onLaunch={vi.fn()} />)
   const verify = await screen.findByRole<HTMLButtonElement>('button', { name: 'onboarding.verify' })
   expect(verify.disabled).toBe(false)

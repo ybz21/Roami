@@ -1,20 +1,22 @@
 package agentinventory
 
 import (
-	"bufio"
+	"bytes"
+	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"io"
+	"net/http"
 	"os"
-	"path/filepath"
-	"sort"
-	"strings"
+	"os/exec"
+	"sync"
 	"time"
+
+	"golang.org/x/sync/singleflight"
 )
 
 type AgentQuota struct {
 	Reason     string        `json:"reason,omitempty"`
-	Remaining  *float64      `json:"remainingPercent,omitempty"`
-	WindowMin  int           `json:"windowMinutes,omitempty"`
-	ResetsAt   int64         `json:"resetsAt,omitempty"`
 	ObservedAt string        `json:"observedAt,omitempty"`
 	Source     string        `json:"source,omitempty"`
 	State      string        `json:"state"`
@@ -23,111 +25,171 @@ type AgentQuota struct {
 
 type quotaWindow struct {
 	Remaining float64 `json:"remainingPercent"`
-	WindowMin int     `json:"windowMinutes"`
+	WindowMin int     `json:"windowMinutes,omitempty"`
 	ResetsAt  int64   `json:"resetsAt,omitempty"`
+	Label     string  `json:"label,omitempty"`
 }
 
-// Codex writes rate-limit snapshots into local session events. A stale snapshot is not a live quota.
-func codexQuota() AgentQuota {
-	unknown := AgentQuota{State: "unknown"}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return unknown
-	}
-	root := filepath.Join(home, ".codex", "sessions")
-	if custom := os.Getenv("CODEX_HOME"); custom != "" {
-		root = filepath.Join(custom, "sessions")
-	}
-	type candidate struct {
-		path string
-		mod  time.Time
-	}
-	var files []candidate
-	_ = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".jsonl") {
-			return nil
-		}
-		info, err := d.Info()
-		if err == nil && time.Since(info.ModTime()) <= 24*time.Hour {
-			files = append(files, candidate{path, info.ModTime()})
-		}
-		return nil
-	})
-	sort.Slice(files, func(i, j int) bool { return files[i].mod.After(files[j].mod) })
-	for i, file := range files {
-		if i == 8 {
-			break
-		}
-		if q := quotaFromFile(file.path); q.State == "available" {
-			return q
-		}
-	}
-	return unknown
+type QuotaConnection struct {
+	Provider, BaseURL, Key string
+	Custom, Gateway        bool
 }
 
-func quotaFromFile(path string) AgentQuota {
-	unknown := AgentQuota{State: "unknown"}
-	f, err := os.Open(path)
+func ReadQuota(ctx context.Context, row ProfessionalAgent, connection QuotaConnection) AgentQuota {
+	if connection.Gateway {
+		return unavailableQuota("gateway")
+	}
+	switch row.Kind {
+	case "antigravity":
+		return antigravityQuota(ctx, row.Binary)
+	case "codex":
+		return codexQuota(ctx, row.Binary, connection)
+	case "claude":
+		return claudeQuota(ctx, connection)
+	case "mcode":
+		return miniMaxQuota(ctx, connection)
+	case "opencode":
+		return openCodeQuota(ctx, row.Binary, row.Version, connection)
+	case "pi":
+		return piQuota(ctx, connection)
+	default:
+		return unavailableQuota("provider_managed")
+	}
+}
+
+func unavailableQuota(reason string) AgentQuota { return AgentQuota{State: "unknown", Reason: reason} }
+
+func quotaWithWindows(source string, windows []quotaWindow) AgentQuota {
+	if len(windows) == 0 {
+		return unavailableQuota("no_snapshot")
+	}
+	return AgentQuota{State: "available", Source: source, Windows: windows, ObservedAt: time.Now().UTC().Format(time.RFC3339)}
+}
+
+func appendQuotaWindow(windows []quotaWindow, remaining float64, minutes int, reset int64, label string) []quotaWindow {
+	if reset > 0 && reset <= time.Now().Unix() || remaining < 0 || remaining > 100 {
+		return windows
+	}
+	return append(windows, quotaWindow{Remaining: remaining, WindowMin: minutes, ResetsAt: reset, Label: label})
+}
+
+func resetTime(value string) int64 {
+	reset, err := time.Parse(time.RFC3339Nano, value)
 	if err != nil {
-		return unknown
+		return 0
 	}
-	defer f.Close()
-	info, err := f.Stat()
+	return reset.Unix()
+}
+
+const quotaOutputLimit = 1 << 20
+
+func readQuotaJSON(path string, result any) error {
+	file, err := os.Open(path)
 	if err != nil {
-		return unknown
+		return err
 	}
-	reader := bufio.NewReader(f)
-	if info.Size() > 2<<20 {
-		_, _ = f.Seek(info.Size()-(2<<20), 0)
-		_, _ = reader.ReadString('\n')
+	defer file.Close()
+	return json.NewDecoder(io.LimitReader(file, quotaOutputLimit)).Decode(result)
+}
+
+type quotaOutput struct{ bytes.Buffer }
+
+func (out *quotaOutput) Write(data []byte) (int, error) {
+	if out.Len()+len(data) > quotaOutputLimit {
+		return 0, io.ErrShortWrite
 	}
-	s := bufio.NewScanner(reader)
-	s.Buffer(make([]byte, 4096), 2<<20)
-	var found AgentQuota = unknown
-	for s.Scan() {
-		if !strings.Contains(s.Text(), `"rate_limits"`) {
-			continue
+	return out.Buffer.Write(data)
+}
+
+func quotaCommand(ctx context.Context, binary string, args ...string) ([]byte, error) {
+	command := exec.CommandContext(ctx, binary, args...)
+	command.Dir, _ = os.UserHomeDir()
+	command.WaitDelay = time.Second
+	var output quotaOutput
+	command.Stdout = &output
+	err := command.Run()
+	return output.Bytes(), err
+}
+
+func requestQuota(ctx context.Context, client *http.Client, endpoint, key string, headers map[string]string, result any) string {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return "request_failed"
+	}
+	req.Header.Set("Authorization", "Bearer "+key)
+	for name, value := range headers {
+		req.Header.Set(name, value)
+	}
+	guarded := *client
+	guarded.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	res, err := guarded.Do(req)
+	if err != nil {
+		return "request_failed"
+	}
+	defer res.Body.Close()
+	switch res.StatusCode {
+	case http.StatusUnauthorized:
+		return "login_expired"
+	case http.StatusForbidden:
+		return "plan_unavailable"
+	case http.StatusTooManyRequests:
+		return "rate_limited"
+	case http.StatusOK:
+		if json.NewDecoder(io.LimitReader(res.Body, quotaOutputLimit)).Decode(result) == nil {
+			return ""
 		}
-		var event struct {
-			Timestamp string `json:"timestamp"`
-			Payload   struct {
-				RateLimits struct {
-					Primary *struct {
-						Used   float64 `json:"used_percent"`
-						Window int     `json:"window_minutes"`
-						Reset  int64   `json:"resets_at"`
-					} `json:"primary"`
-					Secondary *struct {
-						Used   float64 `json:"used_percent"`
-						Window int     `json:"window_minutes"`
-						Reset  int64   `json:"resets_at"`
-					} `json:"secondary"`
-				} `json:"rate_limits"`
-			} `json:"payload"`
+	}
+	return "request_failed"
+}
+
+var quotaProbes singleflight.Group
+
+var quotaResults = struct {
+	sync.Mutex
+	entries map[[32]byte]quotaResult
+}{entries: make(map[[32]byte]quotaResult)}
+
+type quotaResult struct {
+	quota AgentQuota
+	until time.Time
+}
+
+func cachedQuota(ctx context.Context, identity string, ttl time.Duration, query func(context.Context) AgentQuota) AgentQuota {
+	key := sha256.Sum256([]byte(identity))
+	ch := quotaProbes.DoChan(string(key[:]), func() (any, error) {
+		now := time.Now()
+		quotaResults.Lock()
+		entry, ok := quotaResults.entries[key]
+		quotaResults.Unlock()
+		if ok && now.Before(entry.until) {
+			return entry.quota, nil
 		}
-		if json.Unmarshal(s.Bytes(), &event) != nil {
-			continue
+		probe, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+		defer cancel()
+		q := query(probe)
+		if q.State != "available" && q.Reason != "rate_limited" {
+			ttl = min(ttl, 30*time.Second)
 		}
-		observed, err := time.Parse(time.RFC3339Nano, event.Timestamp)
-		if err != nil || time.Since(observed) > 24*time.Hour {
-			continue
-		}
-		var windows []quotaWindow
-		for _, p := range []*struct {
-			Used   float64 `json:"used_percent"`
-			Window int     `json:"window_minutes"`
-			Reset  int64   `json:"resets_at"`
-		}{event.Payload.RateLimits.Primary, event.Payload.RateLimits.Secondary} {
-			if p == nil || (p.Reset != 0 && p.Reset < time.Now().Unix()) {
-				continue
+		until := time.Now().Add(ttl)
+		for _, window := range q.Windows {
+			if window.ResetsAt > 0 && time.Unix(window.ResetsAt, 0).Before(until) {
+				until = time.Unix(window.ResetsAt, 0)
 			}
-			windows = append(windows, quotaWindow{Remaining: max(0, 100-p.Used), WindowMin: p.Window, ResetsAt: p.Reset})
 		}
-		if len(windows) == 0 {
-			continue
+		quotaResults.Lock()
+		for id, result := range quotaResults.entries {
+			if !now.Before(result.until) {
+				delete(quotaResults.entries, id)
+			}
 		}
-		remaining := windows[0].Remaining
-		found = AgentQuota{Remaining: &remaining, WindowMin: windows[0].WindowMin, ResetsAt: windows[0].ResetsAt, ObservedAt: event.Timestamp, Source: "Codex local session", State: "available", Windows: windows}
+		quotaResults.entries[key] = quotaResult{q, until}
+		quotaResults.Unlock()
+		return q, nil
+	})
+	select {
+	case result := <-ch:
+		return result.Val.(AgentQuota)
+	case <-ctx.Done():
+		return unavailableQuota("request_failed")
 	}
-	return found
 }

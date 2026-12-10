@@ -144,28 +144,40 @@ func (output *boundedOutput) Write(data []byte) (int, error) {
 
 func readCodexConfiguration(ctx context.Context, binary, directory string, overrides ...string) (codexConfiguration, error) {
 	var config codexConfiguration
+	var response struct {
+		Config json.RawMessage `json:"config"`
+	}
+	err := ReadCodexAppServer(ctx, binary, directory, "config/read", map[string]any{"cwd": directory, "includeLayers": false}, &response, overrides...)
+	if err != nil || len(response.Config) == 0 || json.Unmarshal(response.Config, &config) != nil {
+		return config, fmt.Errorf("CODEX_CONFIGURATION_UNAVAILABLE")
+	}
+	return config, nil
+}
+
+func ReadCodexAppServer(ctx context.Context, binary, directory, method string, params, result any, overrides ...string) error {
 	command := exec.CommandContext(ctx, binary, append(overrides, "app-server", "--stdio")...)
 	command.Dir = directory
 	command.Stderr = io.Discard
 	command.WaitDelay = time.Second
 	input, err := command.StdinPipe()
 	if err != nil {
-		return config, fmt.Errorf("CODEX_CONFIGURATION_UNAVAILABLE")
+		return fmt.Errorf("CODEX_APP_SERVER_UNAVAILABLE")
 	}
 	output, err := command.StdoutPipe()
 	if err != nil {
 		input.Close()
-		return config, fmt.Errorf("CODEX_CONFIGURATION_UNAVAILABLE")
+		return fmt.Errorf("CODEX_APP_SERVER_UNAVAILABLE")
 	}
 	if err = command.Start(); err != nil {
 		input.Close()
 		output.Close()
-		return config, fmt.Errorf("CODEX_CONFIGURATION_UNAVAILABLE")
+		return fmt.Errorf("CODEX_APP_SERVER_UNAVAILABLE")
 	}
 	done := make(chan error, 1)
-	go func() { done <- command.Wait() }()
 	defer func() {
 		input.Close()
+		output.Close()
+		go func() { done <- command.Wait() }()
 		select {
 		case <-done:
 		case <-time.After(time.Second):
@@ -198,18 +210,12 @@ func readCodexConfiguration(ctx context.Context, binary, directory string, overr
 		return fmt.Errorf("CODEX_CONFIGURATION_UNAVAILABLE")
 	}
 	if send(1, "initialize", map[string]any{"clientInfo": map[string]string{"name": "roami_lifecycle", "version": "1"}}) != nil || receive(1, &map[string]any{}) != nil {
-		return config, fmt.Errorf("CODEX_CONFIGURATION_UNAVAILABLE")
+		return fmt.Errorf("CODEX_APP_SERVER_UNAVAILABLE")
 	}
-	if encoder.Encode(map[string]any{"method": "initialized", "params": map[string]any{}}) != nil || send(2, "config/read", map[string]any{"cwd": directory, "includeLayers": false}) != nil {
-		return config, fmt.Errorf("CODEX_CONFIGURATION_UNAVAILABLE")
+	if encoder.Encode(map[string]any{"method": "initialized", "params": map[string]any{}}) != nil || send(2, method, params) != nil {
+		return fmt.Errorf("CODEX_APP_SERVER_UNAVAILABLE")
 	}
-	var response struct {
-		Config json.RawMessage `json:"config"`
-	}
-	if receive(2, &response) != nil || len(response.Config) == 0 || json.Unmarshal(response.Config, &config) != nil {
-		return config, fmt.Errorf("CODEX_CONFIGURATION_UNAVAILABLE")
-	}
-	return config, nil
+	return receive(2, result)
 }
 
 func shellQuote(value string) string {

@@ -15,14 +15,14 @@ func TestClaudeQuotaRequiresValidLocalLogin(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("CLAUDE_CONFIG_DIR", dir)
 	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "")
-	if q := claudeQuota(context.Background()); q.Reason != "login_required" {
+	if q := claudeQuota(context.Background(), QuotaConnection{}); q.Reason != "login_required" {
 		t.Fatalf("missing credentials: %+v", q)
 	}
 	data := fmt.Sprintf(`{"claudeAiOauth":{"accessToken":"expired","expiresAt":%d}}`, time.Now().Add(-time.Hour).UnixMilli())
 	if err := os.WriteFile(filepath.Join(dir, ".credentials.json"), []byte(data), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if q := claudeQuota(context.Background()); q.Reason != "login_expired" {
+	if q := claudeQuota(context.Background(), QuotaConnection{}); q.Reason != "login_expired" {
 		t.Fatalf("expired credentials: %+v", q)
 	}
 }

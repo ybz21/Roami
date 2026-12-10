@@ -1,4 +1,3 @@
-.agent-balance { margin-left:calc(var(--sp-5) + var(--sp-3)); margin-right:calc(var(--sp-4) + var(--sp-3)); }
 .agent-balance { display:flex; flex-direction:column; gap:var(--sp-3); min-width:0; }
 .agent-balance-window { display:flex; flex-direction:column; gap:var(--sp-2); min-width:0; font-size:var(--fs-meta); color:var(--text-dim); }
 .agent-balance-values { display:flex; align-items:baseline; justify-content:space-between; gap:var(--sp-3); }
@@ -7,7 +6,7 @@
 .agent-balance-meter::-webkit-progress-bar { background:var(--border-subtle); border-radius:var(--r-pill); }
 .agent-balance-meter::-webkit-progress-value { background:var(--accent); border-radius:var(--r-pill); }
 .agent-balance-meter::-moz-progress-bar { background:var(--accent); border-radius:var(--r-pill); }
-.agent-balance-reset,.agent-balance-unavailable { color:var(--text-dimmer); font-size:var(--fs-meta); overflow-wrap:anywhere; }
+.agent-balance-reset,.agent-balance-unavailable { color:var(--text-dim); font-size:var(--fs-meta); overflow-wrap:anywhere; }
 
 .tt-agent-cardhead .tt-agentmark { display:flex; align-items:center; margin-right:var(--sp-2); }
 .tt-agent-cardhead .tt-capability-connection { margin-left:auto; }
@@ -69,3 +68,12 @@ html:is([data-size="compact"],[data-size="medium"]) .tt-agent-model-options .rc-
 
 html[data-pointer="coarse"] .tt-agent-model-picker > .ant-select { height:var(--tap); }
 html[data-pointer="coarse"] .tt-agent-model-picker .ant-input-affix-wrapper > .ant-input { min-height:0; }
+.agent-balance-values > span { overflow-wrap:anywhere; }
+.agent-balance-values > strong { flex-shrink:0; text-align:end; }
+.agent-balance-action { align-self:flex-start; }
+:where(html[data-pointer="coarse"]) .agent-balance-action { min-height:var(--tap); }
+.agent-balance-values .agent-balance-amount { flex:0 1 auto; overflow-wrap:anywhere; }
+.tt-capability-catalog[data-kind="agents"] :is(.tt-capability-toolbar,.tt-capability-list,.tt-agent-cadence) { max-width:none; }
+.tt-capability-catalog[data-kind="agents"][data-filtered="false"] .tt-capability-list {
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,calc(var(--sp-5) * 13)),1fr));
+}

@@ -7,13 +7,13 @@ import RoamiAgentModels from '../models/RoamiAgentModels'
 import RoamiAgentMemory from '../models/RoamiAgentMemory'
 import { type AgentKind, agentName } from '../../../agent-kind'
 import { agentCommand, agentCommandKeys } from '../../../agent-command'
-import { checkAgent, discoverAgents, installAgent, upgradeAgent, verifyAgent, type RegisteredAgent } from '../../../agent-registry'
+import { checkAgent, discoverAgentCatalog, installAgent, upgradeAgent, verifyAgent, type RegisteredAgent, type GatewayDailyQuota } from '../../../agent-registry'
 import { useI18n } from '../../../i18n'
 import { useLayout } from '../../../layout'
 import { preferencesLoaded, usePreferences, type Preferences } from '../../../preferences'
 import { pollWhileVisible } from '../../../visible-poll'
 import MobileSubPage from '../../MobileSubPage'
-import { AgentBalance } from './AgentBalance'
+import { AgentBalance, GatewayBalance } from './AgentBalance'
 import AgentModels from '../models/AgentModels'
 import { onboardingChanged } from '../../onboarding/onboarding-state'
 import './capabilities.css'
@@ -35,6 +35,7 @@ function ProfessionalAgentCatalog({ initialKind, initialSection, onSelect, onLau
   const [prefs, savePrefs] = usePreferences()
   const interval = intervals.includes(prefs.agentBalanceRefreshSeconds || 0) ? prefs.agentBalanceRefreshSeconds! : 60
   const [agents, setAgents] = useState<RegisteredAgent[] | null>(null)
+  const [gatewayQuota, setGatewayQuota] = useState<GatewayDailyQuota>()
   const [failed, setFailed] = useState(false), [version, setVersion] = useState(0)
   const [query, setQuery] = useState(''), [busy, setBusy] = useState('')
   const [launching, setLaunching] = useState(false)
@@ -46,8 +47,8 @@ function ProfessionalAgentCatalog({ initialKind, initialSection, onSelect, onLau
   usePageEffect(() => {
     const poll = pollWhileVisible(async signal => {
       try {
-        const rows = await discoverAgents(signal)
-        if (!signal.aborted) { setAgents(rows); setFailed(false) }
+        const catalog = await discoverAgentCatalog(signal)
+        if (!signal.aborted) { setAgents(catalog.agents); setGatewayQuota(catalog.gatewayQuota); setFailed(false) }
       } catch (error) { if (!signal.aborted) setFailed(true); throw error }
     }, interval * 1000)
     return poll.stop
@@ -141,17 +142,18 @@ function ProfessionalAgentCatalog({ initialKind, initialSection, onSelect, onLau
     <p>{t(loginHint, { command: selected?.setupCommand || selected?.command || current })}</p>
     <p>{t('onboarding.verifyHint')}</p>
     {selected && <AgentCommandForm key={current} kind={current} defaultCommand={selected.command} />}
-    {selected?.installed && <AgentBalance agent={selected} detail />}
+    {selected?.installed && <AgentBalance agent={selected} gateway={gatewayQuota} detail />}
+    {selected?.installed && selected.kind === 'mcode' && selected.quota.reason === 'login_required' && <p className="agent-settings-hint">{t('agent.professional.miniMaxQuotaHint')}</p>}
   </div>
   const models = current && selected?.models !== false && <AgentModels key={current} kind={current} installed={selected?.installed === true} setup={<div className="tt-agent-model-toolbar"><span>{installation(selected)}{selected?.version && ' · ' + selected.version}</span><div className="tt-agent-detail-actions">{installAction(current, selected)}{onLaunch && selected?.interactive !== false && <Button disabled={!selected?.installed || !!busy || !preferencesLoaded()} loading={launching} onClick={() => { void launch() }}>{t('capabilities.agents.openTerminal')}</Button>}</div></div>} />
   const filtered = kinds.filter(kind => `${names[kind]} ${description(kind)}`.toLowerCase().includes(query.trim().toLowerCase()))
   if (embedded && current) return <section className="onboarding-agent-detail">{!phone && <BackButton onClick={close} />}{modelsOpen ? models : detail}</section>
-  return <section className="tt-capability-catalog" data-kind="agents">
+  return <section className="tt-capability-catalog" data-kind="agents" data-filtered={!!query}>
     <div className="tt-capability-toolbar"><Input prefix={<SearchIcon size={16} />} aria-label={t('capabilities.agents.search')} placeholder={t('capabilities.agents.search')} value={query} onChange={event => setQuery(event.target.value)} allowClear /></div>
     {failed && <Alert type="error" className="tt-capability-alert" showIcon message={t('agent.professional.loadFailed')} action={<Button onClick={() => setVersion(value => value + 1)}>{t('agent.retry')}</Button>} />}
     {!agents && !failed && <Spin />}
     {agents && !filtered.length && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('capabilities.agents.empty')} />}
-    <div className="tt-capability-list">{!query && <article className="tt-capability-row" aria-label={t('hub.roamiModels')}><div className="tt-capability-cardhead"><span className="tt-agentmark"><RoamiLogo size={32} /></span><strong>Roami</strong></div><p className="tt-capability-description">{t('hub.roamiModels')}</p>{mainVerified !== undefined && <span role="status">{t(mainVerified ? 'onboarding.verified' : 'onboarding.pending')}</span>}<button type="button" className="tt-act" onClick={() => onSelect('roami')}>{t('capabilities.agents.manage')}</button></article>}{filtered.map(kind => {
+    <div className="tt-capability-list">{!query && <article className="tt-capability-row" aria-label={t('hub.roamiModels')}><div className="tt-capability-cardhead"><span className="tt-agentmark"><RoamiLogo size={32} /></span><strong>Roami</strong></div><p className="tt-capability-description">{t('hub.roamiModels')}</p>{mainVerified !== undefined && <span role="status">{t(mainVerified ? 'onboarding.verified' : 'onboarding.pending')}</span>}<GatewayBalance quota={gatewayQuota} /><button type="button" className="tt-act" onClick={() => onSelect('roami')}>{t('capabilities.agents.manage')}</button></article>}{filtered.map(kind => {
       const row = rows.find(row => row.kind === kind)
       return <article className="tt-capability-row" key={kind} aria-label={names[kind]}>
         <div className="tt-capability-cardhead tt-agent-cardhead"><span className="tt-agentmark"><AgentLogo kind={kind} size={32} /></span>
@@ -162,7 +164,7 @@ function ProfessionalAgentCatalog({ initialKind, initialSection, onSelect, onLau
         </div>
         <p className="tt-capability-description">{description(kind)}</p>
         <div className="tt-agent-meta"><span>{row?.verified ? t('onboarding.verified') : authentication(row)}</span></div>
-        {row?.installed && <AgentBalance agent={row} />}
+        {row?.installed && <AgentBalance agent={row} gateway={gatewayQuota} onDetails={() => onSelect(kind)} />}
         <div className="tt-capability-cardfooter"><div><button type="button" className="tt-act" onClick={() => onSelect(kind)}><GearIcon size={14} />{t('capabilities.agents.manage')}</button>
           {row?.models !== false && <button type="button" className="tt-act" onClick={() => onSelect(kind + '/models')}>{t('capabilities.models.manage')}</button>}</div>
           <div>{installAction(kind, row)}</div>
