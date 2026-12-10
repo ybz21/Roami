@@ -61,10 +61,12 @@ export function SdkSettings() {
   const save = async (extra?: { generateApiKey?: boolean; clearApiKey?: boolean }) => {
     setBusy(true)
     try {
+      const origins = parseLines(originsDraft)
+      const ancestors = parseLines(ancestorsDraft)
       const payload: Record<string, unknown> = {
         enabled: extra?.generateApiKey ? true : enabled,
-        allowedOrigins: parseLines(originsDraft),
-        frameAncestors: parseLines(ancestorsDraft),
+        allowedOrigins: origins,
+        frameAncestors: ancestors,
         allowedRoots: parseLines(rootsDraft),
         allowedMcpHosts: parseLines(mcpHostsDraft),
       }
@@ -111,12 +113,10 @@ export function SdkSettings() {
     .map(([key]) => key)
 
   return (
-    <Space direction="vertical" size="middle" style={{ width: '100%', maxWidth: 640 }}>
-      <Alert
-        type="info"
-        showIcon
-        message={t('sdk.separateKeyNote')}
-      />
+    <Space direction="vertical" size="middle" style={{ width: '100%', maxWidth: 560 }}>
+      <div style={{ color: 'var(--text-dim)', fontSize: 'var(--fs-sm)' }}>
+        {t('sdk.separateKeyNote')}
+      </div>
 
       {envBlockedKeys.length > 0 && (
         <Alert
@@ -127,42 +127,22 @@ export function SdkSettings() {
       )}
 
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--sp-3)' }}>
-        <div>
-          <div style={{ fontWeight: 500 }}>{t('sdk.enabledLabel')}</div>
-          <div style={{ color: 'var(--text-dim)', fontSize: 'var(--fs-sm)' }}>{t('sdk.enabledHelp')}</div>
-        </div>
+        <span style={{ fontWeight: 500 }}>{t('sdk.enabledLabel')}</span>
         <Switch checked={enabled} onChange={setEnabled} aria-label={t('sdk.enabledLabel')} />
       </div>
 
-      <div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', marginBottom: 'var(--sp-2)' }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
+        <Space size="small">
           <span style={{ fontWeight: 500 }}>{t('sdk.apiKeyLabel')}</span>
           <Tag color={data?.hasApiKey ? 'green' : 'default'}>
             {data?.hasApiKey
               ? t('sdk.apiKeyConfigured', { hint: data.apiKeyHint || '****' })
               : t('sdk.apiKeyUnset')}
           </Tag>
-        </div>
-        <div style={{ color: 'var(--text-dim)', fontSize: 'var(--fs-sm)', marginBottom: 'var(--sp-2)' }}>
-          {t('sdk.apiKeyHelp')}
-        </div>
-        <Space wrap style={{ width: '100%' }}>
-          <Input.Password
-            style={{ width: 320 }}
-            value={apiKeyDraft}
-            onChange={(e) => setApiKeyDraft(e.target.value)}
-            placeholder={data?.hasApiKey ? t('sdk.apiKeyKeepPlaceholder') : t('sdk.apiKeySetPlaceholder')}
-            aria-label={t('sdk.apiKeyLabel')}
-          />
-          <Button disabled={busy} onClick={() => void save({ generateApiKey: true })}>
-            {t('sdk.generateKey')}
-          </Button>
-          {data?.hasApiKey && (
-            <Button danger disabled={busy} onClick={() => void save({ clearApiKey: true })}>
-              {t('sdk.clearKey')}
-            </Button>
-          )}
         </Space>
+        <Button disabled={busy} onClick={() => void save({ generateApiKey: true })}>
+          {t('sdk.generateKey')}
+        </Button>
       </div>
 
       {generatedKey && (
@@ -185,27 +165,11 @@ export function SdkSettings() {
         <label htmlFor="sdk-allowed-origins" style={{ display: 'block', fontWeight: 500, marginBottom: 'var(--sp-1)' }}>
           {t('sdk.allowedOriginsLabel')}
         </label>
-        <div style={{ color: 'var(--text-dim)', fontSize: 'var(--fs-sm)', marginBottom: 'var(--sp-1)' }}>
-          {t('sdk.allowedOriginsHelp')}
-        </div>
         <Input.TextArea
           id="sdk-allowed-origins"
-          rows={3}
+          rows={2}
           value={originsDraft}
           onChange={(e) => setOriginsDraft(e.target.value)}
-          placeholder={t('sdk.allowedOriginsPlaceholder')}
-        />
-      </div>
-
-      <div>
-        <label htmlFor="sdk-frame-ancestors" style={{ display: 'block', fontWeight: 500, marginBottom: 'var(--sp-1)' }}>
-          {t('sdk.frameAncestorsLabel')}
-        </label>
-        <Input.TextArea
-          id="sdk-frame-ancestors"
-          rows={2}
-          value={ancestorsDraft}
-          onChange={(e) => setAncestorsDraft(e.target.value)}
           placeholder={t('sdk.allowedOriginsPlaceholder')}
         />
       </div>
@@ -214,9 +178,6 @@ export function SdkSettings() {
         <label htmlFor="sdk-allowed-roots" style={{ display: 'block', fontWeight: 500, marginBottom: 'var(--sp-1)' }}>
           {t('sdk.allowedRootsLabel')}
         </label>
-        <div style={{ color: 'var(--text-dim)', fontSize: 'var(--fs-sm)', marginBottom: 'var(--sp-1)' }}>
-          {t('sdk.allowedRootsHelp')}
-        </div>
         <Input.TextArea
           id="sdk-allowed-roots"
           rows={2}
@@ -226,24 +187,64 @@ export function SdkSettings() {
         />
       </div>
 
-      <div>
-        <label htmlFor="sdk-allowed-mcp-hosts" style={{ display: 'block', fontWeight: 500, marginBottom: 'var(--sp-1)' }}>
-          {t('sdk.allowedMcpHostsLabel')}
-        </label>
-        <Input.TextArea
-          id="sdk-allowed-mcp-hosts"
-          rows={2}
-          value={mcpHostsDraft}
-          onChange={(e) => setMcpHostsDraft(e.target.value)}
-          placeholder={t('sdk.allowedMcpHostsPlaceholder')}
-        />
-      </div>
+      <details>
+        <summary style={{ cursor: 'pointer', color: 'var(--text-dim)', fontSize: 'var(--fs-sm)' }}>
+          {t('sdk.advancedTitle')}
+        </summary>
+        <Space direction="vertical" size="middle" style={{ width: '100%', marginTop: 'var(--sp-3)' }}>
+          <div>
+            <label htmlFor="sdk-custom-key" style={{ display: 'block', fontWeight: 500, marginBottom: 'var(--sp-1)' }}>
+              {t('sdk.customKeyLabel')}
+            </label>
+            <Space wrap>
+              <Input.Password
+                id="sdk-custom-key"
+                style={{ width: 280 }}
+                value={apiKeyDraft}
+                onChange={(e) => setApiKeyDraft(e.target.value)}
+                placeholder={t('sdk.apiKeyKeepPlaceholder')}
+              />
+              {data?.hasApiKey && (
+                <Button danger disabled={busy} onClick={() => void save({ clearApiKey: true })}>
+                  {t('sdk.clearKey')}
+                </Button>
+              )}
+            </Space>
+          </div>
 
-      <Space>
+          <div>
+            <label htmlFor="sdk-frame-ancestors" style={{ display: 'block', fontWeight: 500, marginBottom: 'var(--sp-1)' }}>
+              {t('sdk.frameAncestorsLabel')}
+            </label>
+            <Input.TextArea
+              id="sdk-frame-ancestors"
+              rows={2}
+              value={ancestorsDraft}
+              onChange={(e) => setAncestorsDraft(e.target.value)}
+              placeholder={t('sdk.allowedOriginsPlaceholder')}
+            />
+          </div>
+
+          <div>
+            <label htmlFor="sdk-allowed-mcp-hosts" style={{ display: 'block', fontWeight: 500, marginBottom: 'var(--sp-1)' }}>
+              {t('sdk.allowedMcpHostsLabel')}
+            </label>
+            <Input.TextArea
+              id="sdk-allowed-mcp-hosts"
+              rows={2}
+              value={mcpHostsDraft}
+              onChange={(e) => setMcpHostsDraft(e.target.value)}
+              placeholder={t('sdk.allowedMcpHostsPlaceholder')}
+            />
+          </div>
+        </Space>
+      </details>
+
+      <div>
         <Button type="primary" loading={busy} onClick={() => void save()}>
           {t('sdk.saveAndApply')}
         </Button>
-      </Space>
+      </div>
     </Space>
   )
 }
