@@ -383,7 +383,12 @@ class PreflightGate:
                     if observation["state"] == "missing":
                         try:
                             recovery, team, bindings = await self._revive(
-                                team, bindings, binding, fence
+                                team,
+                                bindings,
+                                binding,
+                                fence,
+                                automatic=dispatch is not None or half_open,
+                                opened_ms=opened_ms,
                             )
                         except DomainError as exc:
                             if exc.code not in REBUILDABLE_BINDING_CODES:
@@ -555,8 +560,9 @@ class PreflightGate:
             self.wakeup.set()
             return {"swarmId": sid, "fenceToken": fence, "status": "blocked", "steps": receipts}
 
-    async def _revive(self, team, bindings, binding, fence):
+    async def _revive(self, team, bindings, binding, fence, *, automatic, opened_ms):
         owner, sid, cid = team["owner_id"], team["id"], team["conversation_id"]
+        target = f"member:{binding['member_id']}" if binding.get("member_id") else "main"
         reservation = identity()
         directory = directory_key({"native_binding_json": binding["binding_json"]})
         if directory is None:
@@ -571,8 +577,33 @@ class PreflightGate:
             if binding.get("task_id"):
                 assert_session_open(db, binding["task_id"])
 
+        def record_exhaustion(db, stamp, count, **detail):
+            attempts.record(
+                db,
+                sid,
+                fence,
+                attempts.REVIVAL_STEP,
+                "blocked",
+                stamp=stamp,
+                target=target,
+                code=SELF_HEAL_EXHAUSTED,
+                recentAttempts=count,
+                windowMs=attempts.SELF_HEAL_WINDOW_MS,
+                limit=attempts.SELF_HEAL_MAX_ATTEMPTS,
+                **detail,
+            )
+
         def claim(db):
             check(db)
+            stamp = now_ms()
+            recent = 0
+            if automatic:
+                recent = attempts.recent_attempt_count(
+                    db, sid, target, attempts.REVIVAL_STARTED_STEP, stamp, opened_ms
+                )
+                if recent >= attempts.SELF_HEAL_MAX_ATTEMPTS:
+                    record_exhaustion(db, stamp, recent)
+                    return None
             if not leases.claim(
                 db,
                 leases.directory_digest(directory),
@@ -580,15 +611,47 @@ class PreflightGate:
                 sid,
                 cid,
                 reservation,
-                now_ms(),
+                stamp,
                 lease_ms=120_000,
             ):
                 raise DomainError(leases.WAIT_REASON, 409)
+            if automatic:
+                attempts.record(
+                    db,
+                    sid,
+                    fence,
+                    attempts.REVIVAL_STARTED_STEP,
+                    "ok",
+                    stamp=stamp,
+                    target=target,
+                    sourceKey=binding["launch_key"],
+                    previousSessionId=binding["session_id"],
+                )
+            return recent + 1
 
+        lease_claimed = False
         try:
-            await self.db.call(claim, write=True)
+            attempt = await self.db.call(claim, write=True)
+            if attempt is None:
+                raise DomainError(SELF_HEAL_EXHAUSTED, 409)
+            lease_claimed = True
             detail = {}
-            proof = await prepare_revival(self.command, binding, recovery_receipt=detail)
+            try:
+                proof = await prepare_revival(self.command, binding, recovery_receipt=detail)
+            except Exception as exc:
+                code = public_error_code(getattr(exc, "code", None)) or UNCONFIRMED
+                if (
+                    automatic
+                    and attempt >= attempts.SELF_HEAL_MAX_ATTEMPTS
+                    and code not in REBUILDABLE_BINDING_CODES
+                    and code != EVIDENCE_PENDING
+                ):
+                    await self.db.call(
+                        lambda db: record_exhaustion(db, now_ms(), attempt, lastError=code),
+                        write=True,
+                    )
+                    raise DomainError(SELF_HEAL_EXHAUSTED, 409) from exc
+                raise
 
             def commit(db):
                 check(db)
@@ -603,7 +666,8 @@ class PreflightGate:
 
             return await self.db.call(commit, write=True)
         finally:
-            await self.db.call(lambda db: leases.release(db, reservation), write=True)
+            if lease_claimed:
+                await self.db.call(lambda db: leases.release(db, reservation), write=True)
 
     async def _rebuild(
         self, team, bindings, binding, fence, *, reason, observation=None, opened_ms=None
@@ -627,11 +691,9 @@ class PreflightGate:
         def claim(db):
             check(db)
             stamp = now_ms()
-            since = stamp - attempts.SELF_HEAL_WINDOW_MS
-            # The probe cooldown must not replenish attempts while the same breaker is open.
-            if opened_ms is not None:
-                since = min(since, opened_ms)
-            recent = attempts.recent_rebuild_count(db, sid, target, since)
+            recent = attempts.recent_attempt_count(
+                db, sid, target, attempts.REBUILD_STARTED_STEP, stamp, opened_ms
+            )
             if recent >= attempts.SELF_HEAL_MAX_ATTEMPTS:
                 # Commit the exhaustion receipt before raising so the write transaction is not rolled back.
                 attempts.record(

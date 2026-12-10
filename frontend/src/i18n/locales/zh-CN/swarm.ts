@@ -439,6 +439,8 @@ export default {
   'swarm.sessionRecovery.working': '正在恢复…',
   'swarm.sessionRecovery.evidencePending': '请先核实待确认的外部操作，再恢复会话。',
   'swarm.sessionRecovery.failed': '会话恢复失败，请重试。',
+  'swarm.sessionRecovery.refreshAfterRecovery': '会话已恢复，请重试刷新。',
+  'swarm.sessionRecovery.refreshFailed': '会话刷新失败，请重试。',
   'swarm.member.unassigned': '尚未派工，可联系 Main 安排',
   'swarm.managed.state.unassigned': '待派工',
   'swarm.managed.state.closing': '正在关闭',

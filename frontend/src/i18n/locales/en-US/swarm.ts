@@ -439,6 +439,8 @@ export default {
   'swarm.sessionRecovery.working': 'Recovering…',
   'swarm.sessionRecovery.evidencePending': 'Reconcile outstanding external actions before recovering.',
   'swarm.sessionRecovery.failed': 'Could not recover the session. Try again.',
+  'swarm.sessionRecovery.refreshAfterRecovery': 'Recovery succeeded. Retry refreshing the session.',
+  'swarm.sessionRecovery.refreshFailed': 'Could not refresh the session. Try again.',
   'swarm.member.unassigned': 'No work assigned. Ask Main to coordinate',
   'swarm.managed.state.unassigned': 'Unassigned',
   'swarm.managed.state.closing': 'Closing',

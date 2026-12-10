@@ -13,6 +13,35 @@ import (
 	sessmeta "github.com/ybz21/Roami/internal/session/store"
 )
 
+func TestPreparedSelectionReportsSelectedMetering(t *testing.T) {
+	const key = "prepared-metering"
+	known := true
+	result := Result{State: "succeeded", InputStopped: &known, OutcomeKnown: &known}
+	for _, scope := range []struct{ name, path string }{
+		{name: "without-scope"},
+		{name: "with-scope", path: "/sys/fs/cgroup/fixture.scope"},
+	} {
+		t.Run(scope.name, func(t *testing.T) {
+			binding := SessionBinding{
+				ID: "session", ProviderID: "provider", Directory: "/project",
+				PID: 11, Processes: map[int]string{11: "start"}, Scope: scope.path,
+			}
+			receipt := Receipt{Session: binding.ID, Binding: &binding, Workspace: &Workspace{Directory: binding.Directory}}
+			for _, allow := range []bool{true, false} {
+				state := record.Lifecycle{
+					State: "idle", Binding: binding, Executor: "claude", Model: "original", CompletedKey: key,
+					SelectedModel: &record.ClaudeModelSelection{ModelSelectionSpec: record.ModelSelectionSpec{Model: "selected", AllowMetered: allow}},
+				}
+				spec := Spec{Key: key, Executor: state.Executor, Model: state.Model, Persistent: true, AllowMetered: !allow}
+				proof, err := preparedSelection(key, spec, receipt, state, result)
+				if err != nil || !proof.Ready || proof.ConfiguredModel != "selected" || proof.AllowMetered != allow {
+					t.Fatalf("prepared selection = %+v, want allowMetered=%v (%v)", proof, allow, err)
+				}
+			}
+		})
+	}
+}
+
 func TestPreparedSessionReportsSelectedMetering(t *testing.T) {
 	s, binding := preparedNativePane(t)
 	ctx := context.Background()
@@ -20,35 +49,39 @@ func TestPreparedSessionReportsSelectedMetering(t *testing.T) {
 	dir, _ := s.directory(key)
 	known := true
 	result := Result{State: "succeeded", InputStopped: &known, OutcomeKnown: &known}
-	for _, allow := range []bool{true, false} {
-		state := record.Lifecycle{
-			State: "idle", Binding: binding, Executor: "codex", Model: "original", CompletedKey: key,
-			SelectedModel: &record.ClaudeModelSelection{ModelSelectionSpec: record.ModelSelectionSpec{Model: "selected", AllowMetered: allow}},
-		}
-		writeSettledSession(t, s, key, state, result)
-		spec := Spec{Key: key, Executor: state.Executor, Model: state.Model, Persistent: true, AllowMetered: !allow}
-		if err := journal.Write(filepath.Join(dir, "spec.json"), spec); err != nil {
-			t.Fatal(err)
-		}
-		status, err := s.Status(key)
-		if err != nil || status.SpecAllowMetered == nil || *status.SpecAllowMetered != allow {
-			t.Fatalf("status metering = %v, want %v (%v)", status.SpecAllowMetered, allow, err)
-		}
-		receipt := Receipt{Session: binding.ID, Binding: &binding, Workspace: &Workspace{Directory: binding.Directory}}
-		proof, err := preparedSelection(key, spec, receipt, state, result)
-		if err != nil || proof.ConfiguredModel != "selected" || proof.AllowMetered != allow {
-			t.Fatalf("prepared selection = %+v (%v)", proof, err)
-		}
-		if binding.Scope != "" {
-			proof, err := s.PreparedSession(key)
-			if err != nil || proof.ConfiguredModel != "selected" || proof.AllowMetered != allow {
-				t.Fatalf("prepared session = %+v (%v)", proof, err)
+	for _, tc := range []struct {
+		name  string
+		allow bool
+	}{{"metered", true}, {"free", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			allow := tc.allow
+			state := record.Lifecycle{
+				State: "idle", Binding: binding, Executor: "codex", Model: "original", CompletedKey: key,
+				SelectedModel: &record.ClaudeModelSelection{ModelSelectionSpec: record.ModelSelectionSpec{Model: "selected", AllowMetered: allow}},
 			}
-			observation, err := s.ObserveRecovery(ctx, key)
-			if err != nil || observation.State != "ready" || observation.AllowMetered != allow {
-				t.Fatalf("ready observation = %+v (%v)", observation, err)
+			writeSettledSession(t, s, key, state, result)
+			spec := Spec{Key: key, Executor: state.Executor, Model: state.Model, Persistent: true, AllowMetered: !allow}
+			if err := journal.Write(filepath.Join(dir, "spec.json"), spec); err != nil {
+				t.Fatal(err)
 			}
-		}
+			status, err := s.Status(key)
+			if err != nil || status.SpecAllowMetered == nil || *status.SpecAllowMetered != allow {
+				t.Fatalf("status metering = %v, want %v (%v)", status.SpecAllowMetered, allow, err)
+			}
+			t.Run("live-readiness", func(t *testing.T) {
+				if binding.Scope == "" {
+					t.Skip("native pane scope unavailable")
+				}
+				proof, err := s.PreparedSession(key)
+				if err != nil || proof.ConfiguredModel != "selected" || proof.AllowMetered != allow {
+					t.Fatalf("prepared session = %+v (%v)", proof, err)
+				}
+				observation, err := s.ObserveRecovery(ctx, key)
+				if err != nil || observation.State != "ready" || observation.AllowMetered != allow {
+					t.Fatalf("ready observation = %+v (%v)", observation, err)
+				}
+			})
+		})
 	}
 }
 

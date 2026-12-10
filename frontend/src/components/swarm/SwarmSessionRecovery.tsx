@@ -10,15 +10,19 @@ export default function SwarmSessionRecovery({ swarmId, status, refresh, childre
   const { t } = useI18n(), node = useCurrentNodeId()
   const [busy, setBusy] = useState(false)
   const [feedback, setFeedback] = useState('')
+  const [refreshPending, setRefreshPending] = useState(false)
+  const recoverySwarm = refreshPending ? undefined : swarmId
   const recover = async () => {
     if (busy || currentNodeId() !== node) return
     setBusy(true)
     setFeedback('')
     let result = ''
+    let recovered = refreshPending
     try {
-      if (swarmId) {
-        const { data } = await api('POST', '/agent/swarms/' + encodeURIComponent(swarmId) + '/recovery/run')
-        if (data.status !== 'ok') {
+      if (recoverySwarm) {
+        const { data } = await api('POST', '/agent/swarms/' + encodeURIComponent(recoverySwarm) + '/recovery/run')
+        recovered = data.status === 'ok'
+        if (!recovered) {
           result = Array.isArray(data.steps) && data.steps.some(step => step?.code === 'SWARM_RECOVERY_EVIDENCE_PENDING')
             ? 'swarm.sessionRecovery.evidencePending' : 'swarm.pulse.recoveryBlocked'
         }
@@ -26,15 +30,18 @@ export default function SwarmSessionRecovery({ swarmId, status, refresh, childre
     } catch {
       result = 'swarm.sessionRecovery.failed'
     }
+    let refreshFailed = false
     try {
       if (currentNodeId() === node) {
         refreshSessionLists()
         await refresh?.()
       }
     } catch {
-      result ||= 'swarm.sessionRecovery.failed'
+      refreshFailed = true
+      result ||= recovered ? 'swarm.sessionRecovery.refreshAfterRecovery' : 'swarm.sessionRecovery.refreshFailed'
     } finally {
-      setFeedback(result)
+      setRefreshPending(recovered && refreshFailed)
+      setFeedback(result || (recovered ? 'swarm.pulse.recoveryOk' : ''))
       setBusy(false)
     }
   }
@@ -42,7 +49,7 @@ export default function SwarmSessionRecovery({ swarmId, status, refresh, childre
     <p role="status">{t(feedback || status)}</p>
     <div className="swarm-detail-actions">
       {refresh && <button type="button" className="tt-act" disabled={busy} onClick={() => void recover()}>
-        {t(busy ? 'swarm.sessionRecovery.working' : swarmId ? 'swarm.sessionRecovery.action' : 'agent.retry')}
+        {t(recoverySwarm ? (busy ? 'swarm.sessionRecovery.working' : 'swarm.sessionRecovery.action') : (busy ? 'common.loading' : 'agent.retry'))}
       </button>}
       {children}
     </div>

@@ -1316,6 +1316,67 @@ async def test_half_open_revives_missing_session_after_gateway_failure(
     assert (await ledger(recovery))["breaker_opened_ms"] is None
 
 
+async def test_failed_half_open_revives_latch_exhaustion_and_allow_manual_recovery(
+    recovery, tmp_path, monkeypatch
+):
+    from roami_agent.storage import swarm_recovery_attempts as attempts
+    from roami_agent.storage.swarm_goal_pulse import HALF_OPEN_COOLDOWN_MS
+
+    native = await setup_member(recovery, tmp_path)
+    clock = await open_recovery_breaker(recovery, monkeypatch, "SESSION_TARGET_NOT_FOUND")
+    launches = 0
+
+    async def command(sub, *args, spec=None):
+        nonlocal launches
+        if sub == "launch":
+            launches += 1
+            assert spec["restoreBinding"] is True
+            recorded, reservations = await recovery.runtime.db.call(
+                lambda db: (
+                    rows(
+                        db,
+                        "SELECT id FROM swarm_recovery_attempts WHERE swarm_id=? AND step=?",
+                        (recovery.sid, attempts.REVIVAL_STARTED_STEP),
+                    ),
+                    leases.read(db, clock[0]),
+                )
+            )
+            assert len(recorded) == launches and len(reservations) == 1
+            raise DomainError("SESSION_RECOVERY_UNCONFIRMED", 409)
+        return await native.command(sub, *args, spec=spec)
+
+    recovery.runtime.preflight.command = command
+    for expected in (
+        "SESSION_RECOVERY_UNCONFIRMED",
+        "SWARM_SELF_HEAL_EXHAUSTED",
+        "SWARM_SELF_HEAL_EXHAUSTED",
+    ):
+        await recovery.runtime.goal_reconciler.run(await due(recovery, clock[0]))
+        assert (await ledger(recovery))["stall_reason"] == expected
+        clock[0] += HALF_OPEN_COOLDOWN_MS + 60_000
+    assert launches == 2
+    assert native.commands.count("status") == 2
+    assert await recovery.runtime.db.call(
+        lambda db: row(
+            db,
+            "SELECT status,json_extract(detail_json,'$.code') AS code,"
+            "json_extract(detail_json,'$.lastError') AS cause FROM swarm_recovery_attempts "
+            "WHERE swarm_id=? AND step=?",
+            (recovery.sid, attempts.REVIVAL_STEP),
+        )
+    ) == {
+        "status": "blocked",
+        "code": "SWARM_SELF_HEAL_EXHAUSTED",
+        "cause": "SESSION_RECOVERY_UNCONFIRMED",
+    }
+
+    recovery.runtime.preflight.command = native.command
+    manual = await recovery.runtime.preflight.recover(OWNER, recovery.sid)
+    assert manual["status"] == "ok"
+    assert native.recovered
+    assert (await ledger(recovery))["breaker_opened_ms"] is None
+
+
 async def test_failed_half_open_rebuilds_latch_exhaustion_across_cooldowns(
     recovery, tmp_path, monkeypatch
 ):
