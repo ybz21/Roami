@@ -22,7 +22,7 @@ import (
 
 const (
 	CommandName                     = "_antigravity-start"
-	StartupWait                     = 90 * time.Second
+	StartupWait                     = 12 * time.Second
 	AntigravityExchangeWait         = 20 * time.Second
 	AntigravityFinalizeWait         = 8 * time.Second
 	AntigravityAttemptVersion       = 2
@@ -53,6 +53,7 @@ const (
 	Ready         Outcome = 1
 	Authorizing   Outcome = 2
 	AwaitingTrust Outcome = 3
+	HandedOff     Outcome = 4
 
 	OAuthNetwork     Outcome = 80
 	OAuthFailed      Outcome = 81
@@ -230,7 +231,7 @@ func runAntigravityTerminal(ctx context.Context, path string, observeUntil time.
 	var drain <-chan time.Time
 	var exit terminal.ExitResult
 	var lastFailure Outcome
-	var lastInteraction, visibleInteraction Outcome
+	var lastInteraction Outcome
 	var readySince time.Time
 	var failureSince time.Time
 	var closeAuthorization func()
@@ -279,7 +280,6 @@ func runAntigravityTerminal(ctx context.Context, path string, observeUntil time.
 			if vt != nil {
 				vt.Feed(data)
 				failure, ready, interaction := screen.classify(vt.CaptureText(0, false))
-				visibleInteraction = interaction
 				if interaction.AcceptsStartupInput() && interaction != lastInteraction && observed != nil {
 					if closeAuthorization == nil {
 						closeAuthorization, err = openAntigravityAuthorization(path, input)
@@ -322,12 +322,12 @@ func runAntigravityTerminal(ctx context.Context, path string, observeUntil time.
 				timer.Reset(remaining)
 				continue
 			}
-			if observed != nil && visibleInteraction == AwaitingTrust {
+			if observed != nil && lastFailure != Pending {
 				closeAuthorizationInput()
-				return stopAntigravityTerminal(term, TrustTimeout, proof)
+				return stopAntigravityTerminal(term, lastFailure, proof)
 			}
 			deadline = nil
-			if observed != nil && finishObservation(Unknown) != nil {
+			if observed != nil && finishObservation(HandedOff) != nil {
 				return stopAntigravityTerminal(term, Unknown, proof)
 			}
 		}

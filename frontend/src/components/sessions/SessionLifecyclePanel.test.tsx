@@ -3,7 +3,7 @@ import { App as AntApp } from 'antd'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { I18nProvider } from '../../i18n'
-import { LifecycleOperationView, SessionLifecycleInbox } from './SessionLifecyclePanel'
+import { LifecycleOperationView, SessionInitialTaskBanner, SessionLifecycleInbox } from './SessionLifecyclePanel'
 import { lifecycleAction, type LifecycleOperation } from './session-lifecycle'
 import { sendSessionPrompt } from './session-actions'
 
@@ -14,6 +14,11 @@ vi.mock('./session-lifecycle', async importOriginal => ({ ...(await importOrigin
 vi.mock('../../preferences', () => { const prefs = { locale: 'en-US' }; return { usePreferences: () => [prefs], savePreferences: vi.fn() } })
 vi.mock('./session-actions', () => ({ sendSessionPrompt: vi.fn() }))
 const op: LifecycleOperation = { operationId: 'operation', resourceId: 'session', requestKey: 'key', kind: 'create', intent: { name: 'My task', launch: { command: 'codex', agent: 'codex', task: 'Original request', preamble: '', taskHeading: '', setupHeading: '', fileBase: '/api/file', autoReview: false } }, state: 'queued', stage: 'workspace', revision: 7, cancelRequested: false, receipts: {}, acceptedAt: 100, updatedAt: 100 }
+const handedOff: LifecycleOperation = {
+  ...op, state: 'succeeded', stage: 'launch',
+  intent: { ...op.intent, task: 'Session description', launch: { ...op.intent.launch!, agent: 'antigravity', task: '  Original request  ' } },
+  receipts: { launch: { result: { handedOff: true } } },
+}
 const content = (value: LifecycleOperation) => <I18nProvider><AntApp><LifecycleOperationView op={value} /></AntApp></I18nProvider>
 beforeEach(() => { state.operations = []; state.native = []; localStorage.clear(); localStorage.setItem('ttmux-locale', 'en-US'); vi.mocked(lifecycleAction).mockReset(); vi.mocked(sendSessionPrompt).mockReset(); vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} }); vi.stubGlobal('matchMedia', () => ({ matches: false, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {} })) })
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
@@ -104,6 +109,79 @@ it('offers branch retention rather than claiming a removed workspace can be kept
 it('keeps the original request visible when no agent was selected', () => {
   render(content({ ...op, state: 'attention', intent: { task: 'Saved without an agent' } }))
   expect(screen.getByText('Saved without an agent')).toBeTruthy()
+})
+
+it.each([true, { handedOff: false }])('hides the initial task banner for normal launch receipt %j', result => {
+  state.operations = [{ ...handedOff, receipts: { launch: { result } } }]
+  render(<I18nProvider><AntApp><SessionInitialTaskBanner name="session" /></AntApp></I18nProvider>)
+  expect(screen.queryByRole('status')).toBeNull()
+})
+
+it('sends the original task after handoff and dismisses the banner on success', async () => {
+  state.operations = [handedOff]
+  render(<I18nProvider><AntApp><SessionInitialTaskBanner name="session" /></AntApp></I18nProvider>)
+  const banner = screen.getByRole('status')
+  expect(banner.textContent).toContain('CLI opened in terminal. Send the initial task once ready.')
+  expect(within(banner).getByText('Original request')).toBeTruthy()
+  fireEvent.click(within(banner).getByRole('button', { name: 'Send initial task' }))
+  await screen.findByText('Initial task sent')
+  expect(sendSessionPrompt).toHaveBeenCalledWith('session', 'Original request')
+  expect(screen.queryByRole('button', { name: 'Send initial task' })).toBeNull()
+})
+
+it('keeps the handoff task available after a failed send', async () => {
+  state.operations = [handedOff]
+  vi.mocked(sendSessionPrompt).mockRejectedValueOnce(new Error('send failed'))
+  render(<I18nProvider><AntApp><SessionInitialTaskBanner name="session" /></AntApp></I18nProvider>)
+  fireEvent.click(screen.getByRole('button', { name: 'Send initial task' }))
+  await screen.findByText('Could not send. Try again.')
+  expect(screen.getByRole('button', { name: 'Send initial task' })).toBeTruthy()
+  expect(screen.getByText('Original request')).toBeTruthy()
+})
+
+it('shares dismissal across mounts and remembers it for the same operation', () => {
+  state.operations = [handedOff]
+  const banner = <I18nProvider><AntApp><SessionInitialTaskBanner name="session" /></AntApp></I18nProvider>
+  const first = render(banner)
+  const second = render(banner)
+  fireEvent.click(within(first.container).getByRole('button', { name: 'Close' }))
+  expect(screen.queryByRole('button', { name: 'Send initial task' })).toBeNull()
+  first.unmount()
+  second.unmount()
+  const remounted = render(banner)
+  expect(screen.queryByRole('button', { name: 'Send initial task' })).toBeNull()
+  state.operations = [{ ...handedOff, operationId: 'next' }]
+  remounted.rerender(<I18nProvider><AntApp><SessionInitialTaskBanner name="session" /></AntApp></I18nProvider>)
+  expect(screen.getByRole('button', { name: 'Send initial task' })).toBeTruthy()
+})
+
+it('opens the editor with the original task and sends the edited draft', async () => {
+  state.operations = [handedOff]
+  render(<I18nProvider><AntApp><SessionInitialTaskBanner name="session" /></AntApp></I18nProvider>)
+  fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+  const draft = screen.getByRole('textbox', { name: 'Follow-up draft' }) as HTMLTextAreaElement
+  expect(draft.value).toBe('Original request')
+  expect(screen.queryByRole('button', { name: 'Send initial task' })).toBeNull()
+  expect(sendSessionPrompt).not.toHaveBeenCalled()
+  fireEvent.change(draft, { target: { value: 'Edited request' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Send follow-up' }))
+  await waitFor(() => expect(screen.queryByRole('textbox')).toBeNull())
+  expect(sendSessionPrompt).toHaveBeenCalledWith('session', 'Edited request')
+})
+
+it('resends a completed CLI session’s original task from its lifecycle details', async () => {
+  const onOpen = vi.fn()
+  state.operations = [{ ...op, state: 'succeeded', receipts: { launch: { result: true } } }]
+  render(<I18nProvider><AntApp><SessionLifecycleInbox onOpen={onOpen} /></AntApp></I18nProvider>)
+  fireEvent.click(screen.getByRole('button', { name: 'Background work' }))
+  fireEvent.click(screen.getByText('Recent sessions'))
+  fireEvent.click(screen.getByRole('button', { name: 'My task' }))
+  const summary = screen.getByText('Original request', { selector: 'summary' })
+  fireEvent.click(summary)
+  fireEvent.click(within(summary.parentElement!).getByRole('button', { name: 'Resend initial task' }))
+  await waitFor(() => expect(onOpen).toHaveBeenCalledWith('session'))
+  expect(sendSessionPrompt).toHaveBeenCalledWith('session', 'Original request')
+  await screen.findByText('Initial task sent')
 })
 
 it('rearms phone Back after returning from an operation to the list', async () => {

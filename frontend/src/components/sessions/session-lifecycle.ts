@@ -138,6 +138,14 @@ export function lifecycleStartupPrompt(op?: LifecycleOperation) {
   if (receipt) return receipt === 'trust' ? 'session.lifecycle.antigravityTrust' : 'session.lifecycle.antigravityAuthorizing'
 }
 
+export function lifecycleInitialTask(op?: LifecycleOperation): string {
+  return (op?.intent.launch?.task || op?.intent.task || '').trim()
+}
+
+export function lifecycleHandedOff(op?: LifecycleOperation): boolean {
+  return op?.kind === 'create' && op.state === 'succeeded' && !!op.receipts.launch?.result?.handedOff
+}
+
 export function blockingLifecycle(ops: LifecycleOperation[], name: string) {
   const op = ops.find(op => op.resourceId === name)
   return op && (op.kind === 'close' || op.state !== 'succeeded') ? op : undefined

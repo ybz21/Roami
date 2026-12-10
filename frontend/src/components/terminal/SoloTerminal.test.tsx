@@ -77,6 +77,7 @@ vi.mock('../sessions/native-session-list', () => ({
 vi.mock('../sessions/session-lifecycle', () => ({
   useSessionLifecycle: () => ({ value: [] }),
   blockingLifecycle: () => null,
+  lifecycleInitialTask: () => '',
   lifecycleStartupPrompt: () => undefined,
 }))
 vi.mock('../sessions/SessionMemoryControl', () => ({

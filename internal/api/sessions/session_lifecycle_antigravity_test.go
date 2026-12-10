@@ -18,12 +18,10 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
-	"github.com/ybz21/Roami/internal/api/settings"
-
 	agentstartup "github.com/ybz21/Roami/internal/agent/startup"
-
+	"github.com/ybz21/Roami/internal/api/settings"
+	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
 	sessionhost "github.com/ybz21/Roami/internal/session/host"
-
 	life "github.com/ybz21/Roami/internal/session/lifecycle"
 	"github.com/ybz21/Roami/internal/terminal/pty"
 )
@@ -47,7 +45,8 @@ func TestAntigravityLifecycleIsolated(t *testing.T) {
 			router.GET("/terminal/:name", pty.HandlerWithNative(a.NativeBackend))
 			worker := life.Worker{Store: a.Lifecycle, Steps: func(o life.Operation) []life.Step {
 				steps := a.lifecycleSteps(o)
-				if o.Intent.Name == "silent" || o.Intent.Name == "late-oauth" || o.Intent.Name == "trust-timeout" {
+				switch o.Intent.Name {
+				case "trust-timeout", "silent", "onboarding", "late-oauth":
 					for i, step := range steps {
 						if step.Name == "launch" {
 							steps[i].Run = func(ctx context.Context, o life.Operation) (any, error) {
@@ -90,6 +89,13 @@ func TestAntigravityLifecycleIsolated(t *testing.T) {
 				}
 				return check(t, o, state, code)
 			}
+			checkReady := func(t *testing.T, o life.Operation) {
+				t.Helper()
+				ready, err := life.Result[bool](o, "launch")
+				if err != nil || !ready {
+					t.Fatalf("launch did not reach ready: %s (%v)", o.Receipts["launch"], err)
+				}
+			}
 
 			for _, tc := range []struct {
 				mode, code string
@@ -108,8 +114,9 @@ func TestAntigravityLifecycleIsolated(t *testing.T) {
 				{"trust", "", false},
 				{"trusted", "", false},
 				{"trusted-custom-settings", "", false},
-				{"trust-timeout", "TRUST_TIMEOUT", false},
-				{"silent", "UNKNOWN", false},
+				{"trust-timeout", "", false},
+				{"silent", "", false},
+				{"onboarding", "", false},
 				{"clean-exit", "UNKNOWN", false},
 				{"escaped", "UNKNOWN", false},
 			} {
@@ -220,7 +227,7 @@ func TestAntigravityLifecycleIsolated(t *testing.T) {
 							t.Fatal("OAuth failure was not observed after authorization input")
 						}
 						if tc.mode == "authorized" || tc.mode == "trust" {
-							check(t, o, "succeeded", "")
+							checkReady(t, check(t, o, "succeeded", ""))
 						} else {
 							check(t, o, "attention", "LIFECYCLE_ANTIGRAVITY_OAUTH_NETWORK")
 						}
@@ -263,7 +270,26 @@ func TestAntigravityLifecycleIsolated(t *testing.T) {
 						return
 					}
 					if tc.code == "" {
-						run(ctx, t, o, "succeeded", "")
+						o = run(ctx, t, o, "succeeded", "")
+						switch tc.mode {
+						case "trust-timeout", "silent", "onboarding":
+							result, err := life.Result[antigravityLaunchResult](o, "launch")
+							if err != nil || !result.HandedOff {
+								t.Fatalf("launch did not hand off: %+v (%v)", result, err)
+							}
+							_, err = a.NativeBackend.Submit(ctx, sessionbackend.Target{SessionID: o.ResourceID}, sessionbackend.SubmitReq{
+								RequestID: o.ID + "-after-handoff", SubmitEnter: true,
+							})
+							if err != nil {
+								t.Fatal(err)
+							}
+							eventuallyAntigravity(t, 3*time.Second, func() bool {
+								_, err := os.Stat(bin + ".authorized")
+								return err == nil
+							})
+						default:
+							checkReady(t, o)
+						}
 					} else {
 						o = run(ctx, t, o, "attention", "LIFECYCLE_ANTIGRAVITY_"+tc.code)
 						if tc.mode == "old" {
@@ -285,7 +311,7 @@ func TestAntigravityLifecycleIsolated(t *testing.T) {
 						if queued.ResourceID != o.ResourceID || queued.Has("launch-intent") || !queued.Has("session") {
 							t.Fatal("retry lost its session or kept the old dispatch marker")
 						}
-						run(ctx, t, queued, "succeeded", "")
+						checkReady(t, run(ctx, t, queued, "succeeded", ""))
 					}
 					got, err := os.ReadFile(bin + ".argv")
 					if err != nil || !strings.Contains(string(got), "--prompt-interactive\n") || !strings.Contains(string(got), intent.Launch.Task) {
@@ -378,7 +404,14 @@ case "$mode" in
     fi
     IFS= read -r input
     ;;
-  silent) IFS= read -r input ;;
+  silent|onboarding)
+    if [ "$mode" = onboarding ]; then
+      printf '\033[?1049hWelcome to Antigravity CLI!\nChoose your color scheme:\n> terminal\n  dark\n'
+    fi
+    IFS= read -r input
+    printf '%s' "$input" > "$0.authorized"
+    IFS= read -r input
+    ;;
   clean-exit) exit 0 ;;
   escaped)
     setsid sh -c '

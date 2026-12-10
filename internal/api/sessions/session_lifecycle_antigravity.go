@@ -14,6 +14,10 @@ import (
 	life "github.com/ybz21/Roami/internal/session/lifecycle"
 )
 
+type antigravityLaunchResult struct {
+	HandedOff bool `json:"handedOff,omitempty"`
+}
+
 func (a *Handler) antigravityNodeCommand(launch *life.Launch) string {
 	if a.Prefs != nil && (launch.NodeCommand || launch.Command == "agy") {
 		commands, _ := a.Prefs.Get()["agentCommands"].(map[string]any)
@@ -84,6 +88,9 @@ func (a *Handler) waitAntigravityLaunch(ctx context.Context, o life.Operation) (
 		outcome, err := agentstartup.ReadOutcome(path)
 		if err == nil && outcome == agentstartup.Ready {
 			return true, nil
+		}
+		if err == nil && outcome == agentstartup.HandedOff {
+			return antigravityLaunchResult{HandedOff: true}, nil
 		}
 		if code := outcome.FailureCode(); err == nil && code != "" {
 			return nil, &life.Failure{Code: code}

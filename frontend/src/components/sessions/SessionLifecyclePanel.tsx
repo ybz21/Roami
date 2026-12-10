@@ -1,5 +1,5 @@
 import BackButton from '../BackButton'
-import { useId, useState } from 'react'
+import { useCallback, useId, useState, useSyncExternalStore } from 'react'
 import { App as AntApp, Button, Input, Modal, Spin } from 'antd'
 import { useI18n } from '../../i18n'
 import { useLayout } from '../../layout'
@@ -8,15 +8,17 @@ import { CloseIcon, ClockIcon } from '../../icons'
 import { useLifecycleDraft } from './lifecycle-draft'
 import AdaptivePanel from '../shell/AdaptivePanel'
 import { sendSessionPrompt } from './session-actions'
-import { blockingLifecycle, lifecycleAction, lifecycleEnded, lifecycleRequestError, lifecycleStartupPrompt, useSessionLifecycle, type LifecycleAction, type LifecycleOperation } from './session-lifecycle'
+import { blockingLifecycle, lifecycleAction, lifecycleEnded, lifecycleHandedOff, lifecycleInitialTask, lifecycleRequestError, lifecycleStartupPrompt, useSessionLifecycle, type LifecycleAction, type LifecycleOperation } from './session-lifecycle'
 import './session-lifecycle.css'
 import { useNativeSessionList } from './native-session-list'
-import { nativeSessionName } from './session-record'
+import { nativeSessionId, nativeSessionName } from './session-record'
 import { taskNameFromPrompt } from './task-name'
+import { nodeApi } from '../cluster/node-url'
 
 export function lifecycleStatus(op: LifecycleOperation, t: (key: string) => string) {
   const startupPrompt = lifecycleStartupPrompt(op)
   if (startupPrompt) return t(startupPrompt)
+  if (lifecycleHandedOff(op)) return t('session.lifecycle.handedOff')
   if (op.state === 'attention' && op.errorCode?.startsWith('LIFECYCLE_ANTIGRAVITY_')) return t('session.lifecycle.antigravityStartFailed')
   if (op.state === 'attention') return t(op.kind === 'close' && op.receipts.stop ? 'session.lifecycle.cleanupFailed' : 'session.lifecycle.attention')
   if (op.state === 'cancelled') return t(op.receipts.compensate?.result?.retained ? 'session.lifecycle.cancelledRetained' : 'session.lifecycle.cancelled')
@@ -34,6 +36,7 @@ export function LifecycleOperationView({ op, onOpen }: { op: LifecycleOperation;
   const draftId = useId()
   const { draft, setDraft } = useLifecycleDraft(op.resourceId)
   const ready = op.kind === 'create' && op.state === 'succeeded'
+  const originalTask = lifecycleInitialTask(op)
   const act = async (action: LifecycleAction) => {
     setBusy(true)
     try {
@@ -48,7 +51,21 @@ export function LifecycleOperationView({ op, onOpen }: { op: LifecycleOperation;
   const send = async () => {
     setBusy(true)
     try { await sendSessionPrompt(op.resourceId, draft); setDraft(''); onOpen?.(op.resourceId) }
-    catch { message.error(t('session.lifecycle.sendFailed')) } finally { setBusy(false) }
+    catch { message.error(t('session.lifecycle.draftSendFailed')) } finally { setBusy(false) }
+  }
+  const resendInitial = async () => {
+    const storageKey = lifecycleHandedOff(op) ? initialTaskDismissalKey(op) : undefined
+    setBusy(true)
+    try {
+      await sendSessionPrompt(op.resourceId, originalTask)
+      if (storageKey) dismissInitialTask(storageKey)
+      message.success(t('session.lifecycle.initialTaskSent'))
+      onOpen?.(op.resourceId)
+    } catch {
+      message.error(t('session.lifecycle.sendFailed'))
+    } finally {
+      setBusy(false)
+    }
   }
   const stageKey = 'session.lifecycle.stage.' + op.stage
   const legacyFetchFailure = op.stage === 'workspace' && op.errorCode === 'LIFECYCLE_STEP_FAILED' && op.errorDetail?.startsWith('FETCH_FAILED:')
@@ -131,11 +148,17 @@ export function LifecycleOperationView({ op, onOpen }: { op: LifecycleOperation;
       <p>{t('session.lifecycle.deleteHint')}</p>
     </Modal>}
     {op.kind === 'close' && op.receipts.stop && <p>{t('session.lifecycle.stopConfirmed')}</p>}
-    {(op.intent.task || op.intent.launch?.task) && <details><summary>{t('session.lifecycle.originalTask')}</summary><p className="tt-lifecycle-task">{op.intent.task || op.intent.launch?.task}</p></details>}
+    {originalTask && <details>
+      <summary>{t('session.lifecycle.originalTask')}</summary>
+      <p className="tt-lifecycle-task">{originalTask}</p>
+      {ready && <div className="tt-lifecycle-actions">
+        <Button size="small" loading={busy} onClick={resendInitial}>{t('session.lifecycle.resendInitialTask')}</Button>
+      </div>}
+    </details>}
     {op.kind === 'create' && op.state !== 'cancelled' && <div className="tt-lifecycle-draft">
       <label htmlFor={draftId}>{t('session.lifecycle.draft')}</label>
       <Input.TextArea id={draftId} value={draft} autoSize={{ minRows: 3, maxRows: 8 }} onChange={e => setDraft(e.target.value)} />
-      <span>{t(ready ? 'session.lifecycle.draftReady' : 'session.lifecycle.draftHint')}</span>
+      {!lifecycleHandedOff(op) && <span>{t(ready ? 'session.lifecycle.draftReady' : 'session.lifecycle.draftHint')}</span>}
       {ready && <Button type="primary" disabled={!draft.trim()} loading={busy} onClick={() => void send()}>{t('session.lifecycle.sendDraft')}</Button>}
     </div>}
     {!failedCreation && records}
@@ -152,6 +175,7 @@ export function SessionLifecycleInbox({ onOpen, compact = false }: { onOpen: (na
   const [selected, setSelected] = useState<string | null>(null)
   const op = operations.value.find(o => o.operationId === selected && (o.kind === 'create' || o.state === 'attention'))
   const active = operations.value.filter(o => !lifecycleEnded(o) && (o.kind === 'create' || o.state === 'attention'))
+  const recent = operations.value.filter(o => o.kind === 'create' && o.state === 'succeeded' && lifecycleInitialTask(o))
   const pendingCount = active.length + nativeClosures.length
   const show = () => { if (!phone) revealInspector(); setOpen(true) }
   const close = () => { if (selected) setSelected(null); else setOpen(false) }
@@ -168,6 +192,12 @@ export function SessionLifecycleInbox({ onOpen, compact = false }: { onOpen: (na
           {!op && nativeClosures.map(record => <button type="button" className="tt-lifecycle-row" key={record.nativeSessionId} onClick={() => { setOpen(false); onOpen(nativeSessionName(record.nativeSessionId)) }}>
             <strong>{record.title}</strong><span>{t(record.closureError ? 'session.lifecycle.attention' : record.lifecycle === 'closed' ? 'session.lifecycle.nativeClosed' : 'session.lifecycle.closing')}</span>
           </button>)}
+          {!op && recent.length > 0 && <details className="tt-lifecycle-recent">
+            <summary>{t('session.lifecycle.recentSessions')}</summary>
+            {recent.map(o => <button type="button" className="tt-lifecycle-row" key={o.operationId} onClick={() => setSelected(o.operationId)}>
+              <strong>{o.intent.name || taskNameFromPrompt(lifecycleInitialTask(o)) || o.resourceId}</strong>
+            </button>)}
+          </details>}
         </div>
       </div>
     </AdaptivePanel>
@@ -190,8 +220,90 @@ export function SessionLifecycleDraftNotice({ name }: { name: string }) {
   if (!op || !draft) return null
   return <>
     <Button className="tt-lifecycle-draft-notice" onClick={() => { if (!phone) revealInspector(); setOpen(true) }}>{t('session.lifecycle.savedDraft')}</Button>
-    <AdaptivePanel open={open} title={t('session.lifecycle.draft')} onClose={() => setOpen(false)} layer="session" desktopHeader={<div className="tt-lifecycle-head"><strong>{t('session.lifecycle.draft')}</strong><button type="button" className="tt-act" aria-label={t('common.close')} onClick={() => setOpen(false)}><CloseIcon size={16} /></button></div>}>
-      <div className="tt-lifecycle-scroll"><LifecycleOperationView key={op.operationId} op={op} onOpen={() => setOpen(false)} /></div>
-    </AdaptivePanel>
+    <LifecycleDraftPanel op={op} open={open} onClose={() => setOpen(false)} />
+  </>
+}
+
+function LifecycleDraftPanel({ op, open, onClose }: { op: LifecycleOperation; open: boolean; onClose: () => void }) {
+  const { t } = useI18n()
+  return <AdaptivePanel open={open} title={t('session.lifecycle.draft')} onClose={onClose} layer="session" desktopHeader={<div className="tt-lifecycle-head"><strong>{t('session.lifecycle.draft')}</strong><button type="button" className="tt-act" aria-label={t('common.close')} onClick={onClose}><CloseIcon size={16} /></button></div>}>
+    <div className="tt-lifecycle-scroll"><LifecycleOperationView key={op.operationId} op={op} onOpen={onClose} /></div>
+  </AdaptivePanel>
+}
+
+export function SessionInitialTaskBanner({ name }: { name: string }) {
+  const native = nativeSessionId(name)
+  const { value } = useSessionLifecycle(!native)
+  const op = !native ? value.find(item => item.resourceId === name && lifecycleHandedOff(item)) : undefined
+  const task = lifecycleInitialTask(op)
+  if (!op || !task) return null
+  const storageKey = initialTaskDismissalKey(op)
+  return <InitialTaskHandoff key={storageKey} op={op} task={task} storageKey={storageKey} />
+}
+
+const dismissListeners = new Map<string, Set<() => void>>()
+
+function initialTaskDismissalKey(op: LifecycleOperation) {
+  return nodeApi('/sessions/' + op.resourceId) + ':initial-task-dismissed:' + op.operationId
+}
+
+function dismissInitialTask(key: string) {
+  localStorage.setItem(key, '1')
+  dismissListeners.get(key)?.forEach(listener => listener())
+}
+
+function InitialTaskHandoff({ op, task, storageKey }: { op: LifecycleOperation; task: string; storageKey: string }) {
+  const { t } = useI18n()
+  const { phone } = useLayout()
+  const { message } = AntApp.useApp()
+  const { draft, setDraft } = useLifecycleDraft(op.resourceId)
+  const [busy, setBusy] = useState(false)
+  const [editing, setEditing] = useState(false)
+  const subscribe = useCallback((listener: () => void) => {
+    const subscribers = dismissListeners.get(storageKey) || new Set<() => void>()
+    dismissListeners.set(storageKey, subscribers); subscribers.add(listener)
+    const storage = (event: StorageEvent) => {
+      if (event.key === storageKey || event.key === null) listener()
+    }
+    window.addEventListener('storage', storage)
+    return () => {
+      subscribers.delete(listener)
+      if (!subscribers.size) dismissListeners.delete(storageKey)
+      window.removeEventListener('storage', storage)
+    }
+  }, [storageKey])
+  const dismissed = useSyncExternalStore(subscribe, () => localStorage.getItem(storageKey) === '1', () => false)
+  const dismiss = () => dismissInitialTask(storageKey)
+  const send = async () => {
+    setBusy(true)
+    try {
+      await sendSessionPrompt(op.resourceId, task)
+      dismiss()
+      message.success(t('session.lifecycle.initialTaskSent'))
+    } catch {
+      message.error(t('session.lifecycle.sendFailed'))
+    } finally {
+      setBusy(false)
+    }
+  }
+  const edit = () => {
+    if (!draft.trim()) setDraft(task)
+    if (!phone) revealInspector()
+    setEditing(true)
+    dismiss()
+  }
+  return <>
+    {!dismissed && <div className="tt-lifecycle-handoff" role="status">
+      <div className="copy">
+        <span>{t('session.lifecycle.handoffNotice')}</span>
+        <span className="tt-lifecycle-handoff-task">{task}</span>
+      </div>
+      <div className="actions">
+        <Button size="small" type="primary" loading={busy} onClick={send}>{t('session.lifecycle.sendInitialTask')}</Button>
+        <button type="button" className="tt-act" disabled={busy} onClick={edit}>{t('common.edit')}</button>
+        <button type="button" className="tt-act" aria-label={t('common.close')} disabled={busy} onClick={dismiss}><CloseIcon size={14} /></button>
+      </div>
+    </div>}
+    {editing && <LifecycleDraftPanel op={op} open={editing} onClose={() => setEditing(false)} />}
   </>
 }
