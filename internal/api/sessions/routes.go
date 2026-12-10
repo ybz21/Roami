@@ -256,27 +256,36 @@ func (a *Handler) SessionType(c *gin.Context) {
 
 func (a *Handler) Send(c *gin.Context) {
 	var b struct {
-		Sess     string `json:"sess"`
-		Msg      string `json:"msg"`
-		Activity string `json:"activity"`
+		Sess               string `json:"sess"`
+		Msg                string `json:"msg"`
+		Activity           string `json:"activity"`
+		RequireApplication bool   `json:"requireApplication"`
 	}
 	if err := c.ShouldBindJSON(&b); err != nil || b.Sess == "" || b.Msg == "" || (b.Activity != "" && b.Activity != "dialogue" && b.Activity != "task") {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_REQUEST"}})
 		return
 	}
 	b.Sess = a.resolveSession(SanitizeSessionName(b.Sess))
-	if _, ok := a.NativeSession(c.Request.Context(), b.Sess); ok {
-		if err := a.submitNativeInput(c.Request.Context(), b.Sess, b.Msg, true, agent.IsMCodeCommand(b.Msg)); err != nil {
-			sessionInputError(c, err)
+	var requireAppErrCode string
+	if agent.IsMCodeCommand(b.Msg) {
+		requireAppErrCode = "LIFECYCLE_MCODE_SCOPED_LAUNCH_REQUIRED"
+	} else if b.RequireApplication {
+		requireAppErrCode = "LIFECYCLE_AGENT_NOT_RUNNING"
+	}
+	if requireAppErrCode == "" {
+		if _, ok := a.NativeSession(c.Request.Context(), b.Sess); !ok {
+			c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "SESSION_NOT_FOUND"}})
 			return
 		}
-		if a.Footprints != nil {
-			a.Footprints.Record(b.Activity, 1)
-		}
-		c.JSON(http.StatusOK, gin.H{"data": "ok"})
+	}
+	if err := a.submitNativeInput(c.Request.Context(), b.Sess, b.Msg, true, requireAppErrCode); err != nil {
+		sessionInputError(c, err)
 		return
 	}
-	c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "SESSION_NOT_FOUND"}})
+	if a.Footprints != nil {
+		a.Footprints.Record(b.Activity, 1)
+	}
+	c.JSON(http.StatusOK, gin.H{"data": "ok"})
 }
 
 func sessionInputError(c *gin.Context, err error) {

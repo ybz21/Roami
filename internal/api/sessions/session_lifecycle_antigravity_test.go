@@ -273,7 +273,7 @@ func TestAntigravityLifecycleIsolated(t *testing.T) {
 						o = run(ctx, t, o, "succeeded", "")
 						switch tc.mode {
 						case "trust-timeout", "silent", "onboarding":
-							result, err := life.Result[antigravityLaunchResult](o, "launch")
+							result, err := life.Result[lifecycleLaunchResult](o, "launch")
 							if err != nil || !result.HandedOff {
 								t.Fatalf("launch did not hand off: %+v (%v)", result, err)
 							}

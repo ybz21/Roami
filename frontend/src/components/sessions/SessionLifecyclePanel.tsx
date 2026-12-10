@@ -28,6 +28,11 @@ export function lifecycleStatus(op: LifecycleOperation, t: (key: string) => stri
   return t(op.cancelRequested ? 'session.lifecycle.cancelling' : op.kind === 'create' ? 'session.lifecycle.preparing' : op.receipts.stop ? 'session.lifecycle.cleaning' : 'session.lifecycle.closing')
 }
 
+function promptSendError(error: unknown, t: (key: string) => string, fallback: string) {
+  const code = (error as { apiError?: { code?: string } } | null)?.apiError?.code
+  return code === 'LIFECYCLE_AGENT_NOT_RUNNING' ? lifecycleRequestError(error, t) : t(fallback)
+}
+
 export function LifecycleOperationView({ op, onOpen }: { op: LifecycleOperation; onOpen?: (name: string) => void }) {
   const { t, locale } = useI18n()
   const { message } = AntApp.useApp()
@@ -37,6 +42,7 @@ export function LifecycleOperationView({ op, onOpen }: { op: LifecycleOperation;
   const { draft, setDraft } = useLifecycleDraft(op.resourceId)
   const ready = op.kind === 'create' && op.state === 'succeeded'
   const originalTask = lifecycleInitialTask(op)
+  const promptOptions = op.intent.launch ? { requireApplication: true } : undefined
   const act = async (action: LifecycleAction) => {
     setBusy(true)
     try {
@@ -50,19 +56,26 @@ export function LifecycleOperationView({ op, onOpen }: { op: LifecycleOperation;
   }
   const send = async () => {
     setBusy(true)
-    try { await sendSessionPrompt(op.resourceId, draft); setDraft(''); onOpen?.(op.resourceId) }
-    catch { message.error(t('session.lifecycle.draftSendFailed')) } finally { setBusy(false) }
+    try {
+      await sendSessionPrompt(op.resourceId, draft, promptOptions)
+      setDraft('')
+      onOpen?.(op.resourceId)
+    } catch (error) {
+      message.error(promptSendError(error, t, 'session.lifecycle.draftSendFailed'))
+    } finally {
+      setBusy(false)
+    }
   }
   const resendInitial = async () => {
     const storageKey = lifecycleHandedOff(op) ? initialTaskDismissalKey(op) : undefined
     setBusy(true)
     try {
-      await sendSessionPrompt(op.resourceId, originalTask)
+      await sendSessionPrompt(op.resourceId, originalTask, promptOptions)
       if (storageKey) dismissInitialTask(storageKey)
       message.success(t('session.lifecycle.initialTaskSent'))
       onOpen?.(op.resourceId)
-    } catch {
-      message.error(t('session.lifecycle.sendFailed'))
+    } catch (error) {
+      message.error(promptSendError(error, t, 'session.lifecycle.sendFailed'))
     } finally {
       setBusy(false)
     }
@@ -277,11 +290,11 @@ function InitialTaskHandoff({ op, task, storageKey }: { op: LifecycleOperation; 
   const send = async () => {
     setBusy(true)
     try {
-      await sendSessionPrompt(op.resourceId, task)
+      await sendSessionPrompt(op.resourceId, task, { requireApplication: true })
       dismiss()
       message.success(t('session.lifecycle.initialTaskSent'))
-    } catch {
-      message.error(t('session.lifecycle.sendFailed'))
+    } catch (error) {
+      message.error(promptSendError(error, t, 'session.lifecycle.sendFailed'))
     } finally {
       setBusy(false)
     }

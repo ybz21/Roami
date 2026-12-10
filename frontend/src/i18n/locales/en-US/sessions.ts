@@ -451,6 +451,7 @@ export default {
   'session.lifecycle.error.LIFECYCLE_REVIEW_INVALID': 'Choose a review agent and trigger.',
   'session.lifecycle.error.LIFECYCLE_MCODE_INVALID_COMMAND': 'Check the MiniMax Code launch command. Use mcode or an absolute executable path, with an optional --model.',
   'session.lifecycle.error.LIFECYCLE_MCODE_SCOPED_LAUNCH_REQUIRED': 'Open MiniMax Code as a managed session.',
+  'session.lifecycle.error.LIFECYCLE_AGENT_NOT_RUNNING': 'The CLI is no longer running in this terminal. Restart the CLI, then try sending again.',
   'session.lifecycle.error.LIFECYCLE_REVIEW_WORKSPACE': 'Keep the worktree or close the associated review session before cleaning up.',
   'session.review.toggle': 'Peer review',
   'session.review.reviewer': 'Reviewer',

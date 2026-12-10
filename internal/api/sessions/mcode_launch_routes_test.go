@@ -82,6 +82,12 @@ func TestMCodeLegacySendAndRaceRejectUnscopedLaunch(t *testing.T) {
 			t.Fatalf("%s: got %d %s; want %d %s", path, response.Code, response.Body.String(), want, code)
 		}
 	}
+	post("/tasks/_/send", map[string]any{
+		"sess": shell.SessionID, "msg": "Please review this change.", "requireApplication": true,
+	}, http.StatusConflict, "LIFECYCLE_AGENT_NOT_RUNNING")
+	post("/tasks/_/send", map[string]any{
+		"sess": "missing-session", "msg": "Please review this change.", "requireApplication": true,
+	}, http.StatusConflict, "LIFECYCLE_AGENT_NOT_RUNNING")
 	commands := []string{
 		"mcode",
 		shellQuote(binary) + " 'Read the file'",
@@ -98,7 +104,7 @@ func TestMCodeLegacySendAndRaceRejectUnscopedLaunch(t *testing.T) {
 			post("/tasks/_/send", map[string]string{"sess": shell.SessionID, "activity": activity, "msg": command},
 				http.StatusConflict, "LIFECYCLE_MCODE_SCOPED_LAUNCH_REQUIRED")
 		}
-		post("/tasks/_/send", map[string]string{"sess": shell.SessionID, "msg": command},
+		post("/tasks/_/send", map[string]any{"sess": shell.SessionID, "msg": command, "requireApplication": true},
 			http.StatusConflict, "LIFECYCLE_MCODE_SCOPED_LAUNCH_REQUIRED")
 		post("/races", map[string]any{
 			"name": "reject-mcode", "dir": repo, "prompt": "Read this file",
@@ -238,7 +244,7 @@ func TestMCodeDialogueRejectsShellRestoredBeforeSubmit(t *testing.T) {
 	}
 }
 
-func TestMCodeDialogueReachesForegroundApplication(t *testing.T) {
+func TestSendReachesForegroundApplication(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("ConPTY has no foreground process group")
 	}
@@ -257,10 +263,6 @@ func TestMCodeDialogueReachesForegroundApplication(t *testing.T) {
 	a.NativeBackend = host
 	router := gin.New()
 	router.POST("/tasks/_/send", a.Send)
-	body, err := json.Marshal(map[string]string{"sess": app.SessionID, "msg": "mcode", "activity": "dialogue"})
-	if err != nil {
-		t.Fatal(err)
-	}
 	deadline := time.Now().Add(3 * time.Second)
 	for {
 		capture, err := host.Capture(ctx, target, sessionbackend.CaptureOpts{Lines: 1})
@@ -275,22 +277,39 @@ func TestMCodeDialogueReachesForegroundApplication(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	response := httptest.NewRecorder()
-	router.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/tasks/_/send", bytes.NewReader(body)))
-	if response.Code != http.StatusOK {
-		t.Fatalf("foreground application did not accept dialogue: %d %s", response.Code, response.Body.String())
-	}
-	for {
-		capture, err := host.Capture(ctx, target, sessionbackend.CaptureOpts{Lines: 30})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if strings.HasSuffix(strings.TrimRight(capture.Text, "\n"), "\nmcode") {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("foreground application did not receive literal dialogue: %q", capture.Text)
-		}
-		time.Sleep(10 * time.Millisecond)
+	for _, tc := range []struct {
+		msg                string
+		requireApplication bool
+	}{
+		{msg: "mcode"},
+		{msg: "Please review this change.", requireApplication: true},
+	} {
+		t.Run(tc.msg, func(t *testing.T) {
+			body, err := json.Marshal(map[string]any{
+				"sess": app.SessionID, "msg": tc.msg, "activity": "dialogue", "requireApplication": tc.requireApplication,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			response := httptest.NewRecorder()
+			router.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/tasks/_/send", bytes.NewReader(body)))
+			if response.Code != http.StatusOK {
+				t.Fatalf("foreground application did not accept dialogue: %d %s", response.Code, response.Body.String())
+			}
+			deadline := time.Now().Add(3 * time.Second)
+			for {
+				capture, err := host.Capture(ctx, target, sessionbackend.CaptureOpts{Lines: 30})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if strings.HasSuffix(strings.TrimRight(capture.Text, "\n"), "\n"+tc.msg) {
+					return
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("foreground application did not receive literal dialogue: %q", capture.Text)
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+		})
 	}
 }
