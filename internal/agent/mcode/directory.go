@@ -10,8 +10,8 @@ import (
 	"github.com/ybz21/Roami/internal/fsguard"
 )
 
-func strictDirectory(_ *os.Root, info os.FileInfo) bool {
-	return fsguard.OwnedByCurrentUser(info) && info.Mode().Perm()&0022 == 0
+func strictDirectory(root *os.Root, info os.FileInfo) bool {
+	return fsguard.OwnedByCurrentUser(info) && info.Mode().Perm()&0022 == 0 && directoryHasNoPOSIXACL(root)
 }
 
 func ancestorDirectory(root *os.Root, info os.FileInfo, privateParent bool) bool {
@@ -87,7 +87,7 @@ func walkDirectory(path string, ancestorsOnly bool) (*os.Root, error) {
 		if err != nil {
 			return nil, err
 		}
-		privateParent = privateParent || fsguard.OwnedByCurrentUser(info) && info.Mode().Perm()&0077 == 0
+		privateParent = privateParent || privateParentDirectory(next, info)
 		root = next
 	}
 	return root, nil

@@ -9,18 +9,19 @@ import (
 	"strings"
 )
 
-func verifyPrivateGroup(uid, egid, gid uint32, passwd, group, nss io.Reader, sssSocket func() error) bool {
-	if gid == 0 || gid != egid || !localAccountSources(nss, sssSocket) {
+func verifyPrivateGroup(uid, egid, gid uint32, passwd, group, gshadow, nss io.Reader, sssSocket func() error, localUserDB func() bool) bool {
+	if gid == 0 || gid != egid || !localAccountSources(nss, gid, sssSocket, localUserDB) {
 		return false
 	}
 
 	var user string
-	if !accountRecords(passwd, 7, func(fields []string, id uint32) bool {
-		primary, err := strconv.ParseUint(fields[3], 10, 32)
-		if err != nil {
+	if !accountRecords(passwd, 7, func(fields []string) bool {
+		id, idErr := strconv.ParseUint(fields[2], 10, 32)
+		primary, primaryErr := strconv.ParseUint(fields[3], 10, 32)
+		if idErr != nil || primaryErr != nil {
 			return false
 		}
-		if id != uid {
+		if uint32(id) != uid {
 			return uint32(primary) != gid
 		}
 		if uint32(primary) != gid || user != "" {
@@ -33,19 +34,40 @@ func verifyPrivateGroup(uid, egid, gid uint32, passwd, group, nss io.Reader, sss
 	}
 
 	found := false
-	return accountRecords(group, 4, func(fields []string, id uint32) bool {
-		if id != gid && fields[0] != user {
+	if !accountRecords(group, 4, func(fields []string) bool {
+		id, err := strconv.ParseUint(fields[2], 10, 32)
+		if err != nil {
+			return false
+		}
+		if uint32(id) != gid && fields[0] != user {
 			return true
 		}
-		if found || id != gid || fields[0] != user || fields[3] != "" && fields[3] != user {
+		if found || uint32(id) != gid || fields[0] != user || fields[3] != "" && fields[3] != user {
+			return false
+		}
+		if fields[1] != "x" && !disabledGroupPassword(fields[1]) {
 			return false
 		}
 		found = true
 		return true
-	}) && found
+	}) || !found {
+		return false
+	}
+	return gshadow == nil || accountRecords(gshadow, 4, func(fields []string) bool {
+		return fields[0] != user || disabledGroupPassword(fields[1]) &&
+			(fields[2] == "" || fields[2] == user) && (fields[3] == "" || fields[3] == user)
+	})
 }
 
-func accountRecords(r io.Reader, count int, check func([]string, uint32) bool) bool {
+func disabledGroupPassword(value string) bool {
+	switch value {
+	case "", "!", "!!", "*":
+		return true
+	}
+	return false
+}
+
+func accountRecords(r io.Reader, count int, check func([]string) bool) bool {
 	scan := bufio.NewScanner(r)
 	names := map[string]bool{}
 	for scan.Scan() {
@@ -63,23 +85,22 @@ func accountRecords(r io.Reader, count int, check func([]string, uint32) bool) b
 			return false
 		}
 		names[name] = true
-		id, err := strconv.ParseUint(fields[2], 10, 32)
-		if err != nil || !check(fields, uint32(id)) {
+		if !check(fields) {
 			return false
 		}
 	}
 	return scan.Err() == nil
 }
 
-func localAccountSources(nss io.Reader, sssSocket func() error) bool {
+func localAccountSources(nss io.Reader, gid uint32, sssSocket func() error, localUserDB func() bool) bool {
 	scan := bufio.NewScanner(nss)
 	seen := map[string]bool{}
+	var usesSSS, usesSystemd bool
 	for scan.Scan() {
 		line, _, _ := strings.Cut(scan.Text(), "#")
 		database, sources, ok := strings.Cut(line, ":")
 		database = strings.TrimSpace(database)
-		// A remote passwd user could also have the group's GID as its primary GID.
-		if database != "group" && database != "passwd" {
+		if database != "group" && database != "passwd" && database != "initgroups" {
 			continue
 		}
 		if !ok || seen[database] {
@@ -91,10 +112,9 @@ func localAccountSources(nss io.Reader, sssSocket func() error) bool {
 			case "files", "compat":
 				local = true
 			case "systemd":
+				usesSystemd = true
 			case "sss":
-				if !errors.Is(sssSocket(), os.ErrNotExist) {
-					return false
-				}
+				usesSSS = true
 			default:
 				return false
 			}
@@ -104,5 +124,7 @@ func localAccountSources(nss io.Reader, sssSocket func() error) bool {
 		}
 		seen[database] = true
 	}
-	return seen["group"] && scan.Err() == nil
+	return scan.Err() == nil && seen["passwd"] && seen["group"] &&
+		(!usesSSS || errors.Is(sssSocket(), os.ErrNotExist)) &&
+		(!usesSystemd || gid < 60000 && localUserDB())
 }

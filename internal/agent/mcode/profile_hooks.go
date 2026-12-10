@@ -13,7 +13,7 @@ import (
 func ownedProfileDirectory(root *os.Root, info os.FileInfo) bool {
 	stat, ok := info.Sys().(*syscall.Stat_t)
 	return ok && fsguard.OwnedByCurrentUser(info) && info.Mode().Perm()&0002 == 0 &&
-		(info.Mode().Perm()&0020 == 0 || privateGroupDirectory(root, stat.Gid))
+		directoryHasNoPOSIXACL(root) && (info.Mode().Perm()&0020 == 0 || soleUserPrivateGroup(stat.Gid))
 }
 
 func makeProfileDirectory(parent *os.Root, name string, tighten bool) (*os.Root, error) {
@@ -24,7 +24,7 @@ func makeProfileDirectory(parent *os.Root, name string, tighten bool) (*os.Root,
 	if err != nil {
 		return nil, err
 	}
-	if tighten {
+	if tighten || info.Mode().Perm()&0020 != 0 {
 		if err := tightenProfileDirectory(root, info); err != nil {
 			root.Close()
 			return nil, err
@@ -35,23 +35,24 @@ func makeProfileDirectory(parent *os.Root, name string, tighten bool) (*os.Root,
 
 func tightenProfileDirectory(root *os.Root, info os.FileInfo) error {
 	const privateMode = os.ModeDir | 0700
-	if info.Mode() == privateMode {
-		return nil
-	}
 	dir, err := root.Open(".")
 	if err != nil {
 		return err
 	}
 	defer dir.Close()
 	current, err := dir.Stat()
-	if err != nil || !sameDirectory(info, current) || current.Mode() != info.Mode() && current.Mode() != privateMode {
+	if err != nil || !sameDirectory(info, current) || current.Mode() != info.Mode() && current.Mode() != privateMode ||
+		!fileHasNoPOSIXACL(dir) {
 		return os.ErrPermission
+	}
+	if current.Mode() == privateMode {
+		return nil
 	}
 	if err := unix.Fchmod(int(dir.Fd()), 0700); err != nil {
 		return err
 	}
 	current, err = dir.Stat()
-	if err != nil || !sameDirectory(info, current) || current.Mode() != privateMode {
+	if err != nil || !sameDirectory(info, current) || current.Mode() != privateMode || !fileHasNoPOSIXACL(dir) {
 		return os.ErrPermission
 	}
 	return nil

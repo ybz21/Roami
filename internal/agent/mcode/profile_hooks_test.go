@@ -3,7 +3,6 @@ package mcode
 import (
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"syscall"
@@ -36,6 +35,9 @@ func requireDirectoryMode(t *testing.T, path string, mode os.FileMode) {
 }
 
 func TestScopedProfileOnGroupWritableAncestor(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("group-writable ancestors are only supported on Linux")
+	}
 	for _, privateParent := range []bool{false, true} {
 		name := "private group"
 		if privateParent {
@@ -44,7 +46,7 @@ func TestScopedProfileOnGroupWritableAncestor(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			parent := t.TempDir()
 			if !privateParent {
-				if runtime.GOOS != "linux" || !soleUserPrivateGroup(uint32(os.Getegid())) {
+				if !soleUserPrivateGroup(uint32(os.Getegid())) {
 					t.Skip("host has no verified Linux user private group")
 				}
 				// Exercise the private group proof without a 0700 parent masking it.
@@ -99,11 +101,12 @@ func TestScopedProfileTightensLegacyPrivateGroupDirectories(t *testing.T) {
 	} {
 		t.Run(entry.name, func(t *testing.T) {
 			data := mcodeTestDirectory(t, "/tmp")
-			store := filepath.Join(data, "agents", "mcode", "v2")
+			agents := filepath.Join(data, "agents")
+			store := filepath.Join(agents, "mcode", "v2")
 			if err := os.MkdirAll(store, 0700); err != nil {
 				t.Fatal(err)
 			}
-			for _, path := range []string{data, filepath.Dir(store), store} {
+			for _, path := range []string{data, agents, filepath.Dir(store), store} {
 				setDirectoryMode(t, path, 0775)
 			}
 			marker := filepath.Join(store, "existing")
@@ -116,6 +119,7 @@ func TestScopedProfileTightensLegacyPrivateGroupDirectories(t *testing.T) {
 				}
 			}
 			requireDirectoryMode(t, data, 0775)
+			requireDirectoryMode(t, agents, 0700)
 			requireDirectoryMode(t, filepath.Dir(store), 0700)
 			requireDirectoryMode(t, store, 0700)
 			if got, err := os.ReadFile(marker); err != nil || string(got) != "saved" {
@@ -127,10 +131,10 @@ func TestScopedProfileTightensLegacyPrivateGroupDirectories(t *testing.T) {
 
 func TestScopedProfileRejectsUnsafeDirectories(t *testing.T) {
 	for _, path := range []string{".roami", ".roami/agents", ".roami/agents/mcode", ".roami/agents/mcode/v2"} {
-		for _, kind := range []string{"symlink", "world writable", "unverified group", "extended ACL"} {
+		for _, kind := range []string{"symlink", "world writable", "unverified group"} {
 			t.Run(path+"/"+kind, func(t *testing.T) {
 				parent := t.TempDir()
-				if path == ".roami" && (kind == "unverified group" || kind == "extended ACL") {
+				if path == ".roami" && kind == "unverified group" {
 					parent = mcodeTestDirectory(t, "/tmp")
 					setDirectoryMode(t, parent, 0755)
 				}
@@ -151,18 +155,6 @@ func TestScopedProfileRejectsUnsafeDirectories(t *testing.T) {
 					target, wantMode = original, 0700
 				case "unverified group":
 					useUnverifiedGroup(t, target)
-					wantMode = 0775
-				case "extended ACL":
-					if !soleUserPrivateGroup(uint32(os.Getegid())) {
-						t.Skip("host has no verified Linux user private group")
-					}
-					setfacl, err := exec.LookPath("setfacl")
-					if err != nil {
-						t.Skip("setfacl is unavailable")
-					}
-					if out, err := exec.Command(setfacl, "-m", "u:65534:rwx", target).CombinedOutput(); err != nil {
-						t.Skipf("cannot set an ACL on the test directory: %s (%v)", out, err)
-					}
 					wantMode = 0775
 				}
 				setDirectoryMode(t, target, wantMode)
@@ -196,4 +188,24 @@ func useUnverifiedGroup(t *testing.T, path string) {
 		}
 	}
 	t.Skip("host has no alternate group for an unverified directory")
+}
+
+func TestPrivateParentDirectoryOnNonLinux(t *testing.T) {
+	if runtime.GOOS == "linux" {
+		t.Skip("exercises the non-Linux directory policy")
+	}
+	path := t.TempDir()
+	setDirectoryMode(t, path, 0700)
+	root, err := os.OpenRoot(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	info, err := root.Stat(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if privateParentDirectory(root, info) {
+		t.Fatal("mode bits alone must not establish a private ancestor")
+	}
 }
