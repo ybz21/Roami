@@ -179,6 +179,13 @@ func (state Lifecycle) ConfiguredModel() string {
 	return state.Model
 }
 
+func (state Lifecycle) EffectiveAllowMetered(specAllowMetered bool) bool {
+	if state.SelectedModel != nil && state.SelectedModel.Model != "" {
+		return state.SelectedModel.AllowMetered
+	}
+	return specAllowMetered
+}
+
 func (state Lifecycle) ClaudeTranscriptModel() string {
 	if state.SelectedModel != nil {
 		return state.SelectedModel.NativeID

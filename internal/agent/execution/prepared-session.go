@@ -18,6 +18,7 @@ type PreparedSession struct {
 	SessionID        string           `json:"sessionId"`
 	Executor         string           `json:"executor"`
 	ConfiguredModel  string           `json:"configuredModel"`
+	AllowMetered     bool             `json:"allowMetered"`
 	ClassifierModel  string           `json:"classifierModel,omitempty"`
 	Binding          SessionBinding   `json:"sessionBinding"`
 	Workspace        Workspace        `json:"workspace"`
@@ -76,6 +77,7 @@ func preparedSelection(key string, spec Spec, receipt Receipt, state record.Life
 		return PreparedSession{}, fmt.Errorf("SESSION_PREPARATION_UNCONFIRMED")
 	}
 	selected := PreparedSession{LaunchKey: key, SessionID: receipt.Session, Executor: spec.Executor, ConfiguredModel: state.ConfiguredModel(), ClassifierModel: state.ClassifierModel, Binding: state.Binding, Workspace: *receipt.Workspace, Ready: true, RecoveredFrom: receipt.RecoveredFrom, CompletedKey: settledKey}
+	selected.AllowMetered = state.EffectiveAllowMetered(spec.AllowMetered)
 	if runner := agent.Get(spec.Executor); runner != nil {
 		routed := usesManagedGatewayRoute(runner)
 		selected.GatewayRouted = &routed

@@ -16,6 +16,7 @@ import type { SwarmSnapshot } from './swarm-protocol'
 import { useSwarmPrivateMessages } from './useSwarmPrivateMessages'
 import { memberDraft, transferMemberDraft } from './swarm-member-draft'
 import { memberSession, memberSessionIdentity } from './swarm-member-session'
+import SwarmSessionRecovery from './SwarmSessionRecovery'
 
 type PendingDelivery = { text: string; revision: number | null; key: string; workId: string; taskId?: string }
 type MemberPending = PendingDelivery & (
@@ -42,7 +43,7 @@ function seedPending(data: SwarmSnapshot, member: SwarmTeamMember, key: string):
   return readPending({ text: old.body.text, revision: old.body.taskRevision, key: old.key, workId: old.body.workId }, member.id)
 }
 
-export default function SwarmMemberChat({ data, member, onMain, onGroup, onSession, onChanged, actionsContainer }: { data: SwarmSnapshot; member: SwarmTeamMember; onMain: () => void; onGroup?: () => void; onSession: (id: string) => void; onChanged: () => void; actionsContainer?: HTMLElement | null }) {
+export default function SwarmMemberChat({ data, member, onMain, onGroup, onSession, onChanged, actionsContainer }: { data: SwarmSnapshot; member: SwarmTeamMember; onMain: () => void; onGroup?: () => void; onSession: (id: string) => void; onChanged: () => void | Promise<void>; actionsContainer?: HTMLElement | null }) {
   const { t } = useI18n(), node = useCurrentNodeId(), sessions = useSessionOverview(!data.archived)
   const identity = nodeApi('/agent/swarms/' + data.id) + ':' + memberSessionIdentity(data, member)
   const [loaded, setLoaded] = useState<{ identity: string; detail?: TaskDetail }>({ identity: '' })
@@ -119,8 +120,9 @@ export default function SwarmMemberChat({ data, member, onMain, onGroup, onSessi
     }).catch(() => { if (!controller.signal.aborted) setLoaded({ identity }) })
     return () => controller.abort()
   }, [identity, retry, data.archived])
-  const target = loaded.identity === identity && loaded.detail ? memberSession(data, member, loaded.detail, sessions.failed ? [] : sessions.value) : null
   const loading = loaded.identity !== identity
+  const { target, recoverable } = memberSession(data, member, loading ? undefined : loaded.detail, sessions.failed ? [] : sessions.value)
+  const canRecover = recoverable && sessions.loaded && !sessions.failed
   const recordsAction = <button type="button" className="tt-act" aria-pressed={showRecords} onClick={() => setShowRecords(value => !value)}>{t('swarm.workspace.privateRecords')}</button>
   const nativeAction = target?.kind === 'native' && <button type="button" className="tt-act" onClick={() => openAgentPage('session', target.id)}>{t('swarm.managed.openSession')}</button>
   const actions = <>{nativeAction}{recordsAction}</>
@@ -145,7 +147,15 @@ export default function SwarmMemberChat({ data, member, onMain, onGroup, onSessi
     </div>}
     {recordsPane}
     <div hidden={showRecords} className="swarm-member-transcript">
-      {loading ? <Spin /> : !target ? <div className="swarm-note" role="status"><p>{t(taskId ? 'swarm.member.sessionUnavailable' : 'swarm.member.unassigned')}</p><div className="swarm-detail-actions">{taskId && <><button type="button" className="tt-act" onClick={() => setRetry(value => value + 1)}>{t('agent.retry')}</button><button type="button" className="tt-act" onClick={() => openAgentPage('tasks', taskId)}>{t('swarm.managed.openTask')}</button></>}<button type="button" className="tt-act" onClick={onMain}>{t('swarm.relations.adjustMain')}</button></div></div> :
+      {loading ? <Spin /> : !target ? <SwarmSessionRecovery
+        key={identity}
+        status={taskId ? 'swarm.member.sessionUnavailable' : 'swarm.member.unassigned'}
+        swarmId={canRecover ? data.id : undefined}
+        refresh={(taskId || member.registered?.provider) && !data.archived ? async () => { setRetry(value => value + 1); await onChanged() } : undefined}
+      >
+        {taskId && <button type="button" className="tt-act" onClick={() => openAgentPage('tasks', taskId)}>{t('swarm.managed.openTask')}</button>}
+        <button type="button" className="tt-act" onClick={onMain}>{t('swarm.relations.adjustMain')}</button>
+      </SwarmSessionRecovery> :
         target.kind === 'native' ? <NativeSession key={target.id} id={target.id} node={node} projects={[]} embedded expectedTask={{ id: target.taskId, projectId: target.projectId, conversationId: member.registered!.instance!.conversationId, branchId: member.registered!.instance!.branchId, revision: member.work!.revision! }} onChanged={onChanged} onSession={onSession} onManagedSend={send} blockedReason={blockedReason} /> :
           <MemberCLIChat key={identity} swarmId={data.id} member={member} sessionId={target.id} sessionIdentity={sessions.value.find(session => session.name === target.id)?.identity} executor={target.kind} onSend={send} onSession={onSession} actionsContainer={actionsContainer} extraActions={recordsAction} blockedReason={blockedReason} />}
     </div>

@@ -237,19 +237,20 @@ func (s Service) Status(key string) (status Status, err error) {
 	if journal.Read(filepath.Join(dir, "spec.json"), &spec) == nil && spec.Key == key {
 		allowMetered := spec.AllowMetered
 		status.SpecAllowMetered = &allowMetered
-		if spec.RestoreBinding {
-			if status.Binding != nil {
-				if path, lerr := s.lifecycleFile(*status.Binding); lerr == nil {
-					var state record.Lifecycle
-					if journal.Read(path, &state) == nil {
+		if !spec.RestoreBinding {
+			status.SpecPermission = &spec.Permission
+		}
+		if status.Binding != nil {
+			if path, lerr := s.lifecycleFile(*status.Binding); lerr == nil {
+				var state record.Lifecycle
+				if journal.Read(path, &state) == nil {
+					allowMetered = state.EffectiveAllowMetered(spec.AllowMetered)
+					if spec.RestoreBinding {
 						perm := state.Permission
 						status.SpecPermission = &perm
 					}
 				}
 			}
-		} else {
-			perm := spec.Permission
-			status.SpecPermission = &perm
 		}
 	}
 	var result Result

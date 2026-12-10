@@ -12,9 +12,11 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/ybz21/Roami/internal/memguard"
+	"github.com/ybz21/Roami/internal/project"
 	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
 	"github.com/ybz21/Roami/internal/session/ipc"
 	sessmeta "github.com/ybz21/Roami/internal/session/store"
+	"github.com/ybz21/Roami/internal/worktree"
 )
 
 const executionSessionPrefix = "exec-"
@@ -45,6 +47,7 @@ func (s Service) startNativeExecution(ctx context.Context, dir string, spec Spec
 		return Status{}, err
 	}
 	defer release()
+	projectID := s.nativeExecutionProject(ctx, workspace)
 	receipt.Session = nativeExecutionSession(dir)
 	if err := s.writeExecutionReceipt(dir, receipt); err != nil {
 		return Status{}, err
@@ -67,7 +70,7 @@ func (s Service) startNativeExecution(ctx context.Context, dir string, spec Spec
 	meta := sessmeta.New(s.Runtime.HomeDir)
 	meta.DataDir = s.Runtime.DataDir
 	if err := meta.Put(sessmeta.Row{Session: ref.SessionID, Label: executionTitle(spec), InitialCwd: workspace.Directory, Home: workspace.Directory,
-		CreatedBy: "agent-execution", ProjectID: workspace.ProjectID, Backend: "native", HostInstanceID: ref.HostInstanceID}); err != nil {
+		CreatedBy: "agent-execution", ProjectID: projectID, Backend: "native", HostInstanceID: ref.HostInstanceID}); err != nil {
 		_ = router.Close(ctx, ref.SessionID)
 		return Status{}, err
 	}
@@ -86,6 +89,19 @@ func (s Service) startNativeExecution(ctx context.Context, dir string, spec Spec
 		return Status{}, err
 	}
 	return s.Status(spec.Key)
+}
+
+func (s Service) nativeExecutionProject(ctx context.Context, workspace Workspace) string {
+	if workspace.ProjectID != "" {
+		return workspace.ProjectID
+	}
+	db, err := s.platform(ctx)
+	if err != nil {
+		return ""
+	}
+	repo, _ := worktree.New(s.Runtime.DataDir, db).ResolveRepo(ctx, workspace.Directory)
+	id, _ := project.NewStore(s.Runtime.DataDir, db).MatchDir(workspace.Directory, repo.Root)
+	return id
 }
 
 func (s Service) nativePaneBinding(session, pane, missingDirectory string) (SessionBinding, error) {

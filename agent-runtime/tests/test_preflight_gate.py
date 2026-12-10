@@ -1221,6 +1221,199 @@ async def test_l2_already_closed_session_rebuilds_without_redundant_close(recove
     assert len(fixture.launched_specs) == 1
 
 
+async def open_recovery_breaker(goal, monkeypatch, reason):
+    from roami_agent.dispatch import goal_reconciler, preflight_gate
+    from roami_agent.storage.swarm_goal_pulse import HALF_OPEN_COOLDOWN_MS
+
+    opened = 1_000_000
+    await configure(goal, stamp=opened, interval=60_000)
+    await write(
+        goal,
+        lambda db: db.execute(
+            "UPDATE swarm_goal_pulse SET breaker_opened_ms=?,stall_reason=?,state='stalled' "
+            "WHERE swarm_id=?",
+            (opened, reason, goal.sid),
+        ),
+    )
+    clock = [opened + HALF_OPEN_COOLDOWN_MS]
+    monkeypatch.setattr(preflight_gate, "now_ms", lambda: clock[0])
+    monkeypatch.setattr(goal_reconciler, "now_ms", lambda: clock[0])
+    return clock
+
+
+@pytest.mark.parametrize(
+    "reason", ["SESSION_RECOVERY_EXPLICITLY_CLOSED", "SESSION_BINDING_UNAVAILABLE"]
+)
+async def test_half_open_rebuilds_broken_binding_and_preserves_metered_selection(
+    recovery, tmp_path, monkeypatch, reason
+):
+    model = "8262b57d-14d7-46c6-a394-97ecdd0c0d21"
+    native = RebuildFixture(tmp_path, initial_error=reason)
+    proof = native.register(
+        launch_key="origin",
+        session_id="original",
+        provider_id="provider",
+        executor="claude",
+        model=model,
+        allow_metered=True,
+        already_closed=reason == "SESSION_RECOVERY_EXPLICITLY_CLOSED",
+    )
+
+    def seed(db):
+        team = row(db, "SELECT * FROM swarm_groups WHERE id=?", (recovery.sid,))
+        member = row(db, "SELECT * FROM swarm_members WHERE swarm_id=?", (recovery.sid,))
+        db.execute(
+            "UPDATE swarm_members SET model=?,executor='claude' WHERE id=?", (model, member["id"])
+        )
+        bind_prepared_member(db, team, member, member["execution_generation"], proof)
+
+    async def command(sub, *args, spec=None):
+        response = await native.command(sub, *args, spec=spec)
+        if sub == "status" and args[-1] == "origin":
+            response["configuredModel"] = "free-launch-model"
+        return response
+
+    routes = []
+
+    async def check_route(route):
+        routes.append(route)
+        return ROUTE_OK
+
+    await write(recovery, seed)
+    recovery.runtime.preflight.command = command
+    recovery.runtime.preflight.route_check = check_route
+    clock = await open_recovery_breaker(recovery, monkeypatch, reason)
+    await recovery.runtime.goal_reconciler.run(await due(recovery, clock[0]))
+
+    state = await ledger(recovery)
+    assert state["state"] == "healthy" and state["breaker_opened_ms"] is None
+    assert state["stall_reason"] is None
+    assert len(native.launched_specs) == 1
+    assert native.launched_specs[0]["allowMetered"] is True
+    assert native.launched_specs[0]["model"] == model
+    assert native.launched_specs[0]["directory"] == str(tmp_path)
+    assert {"executor": "claude", "model": model, "role": "worker", "freeOnly": False} in routes
+    receipts = await recovery.runtime.db.call(
+        lambda db: rows(
+            db,
+            "SELECT step,status FROM swarm_recovery_attempts "
+            "WHERE step IN ('session_rebuild','half_open_probe') ORDER BY id",
+        )
+    )
+    assert receipts == [
+        {"step": "session_rebuild", "status": "ok"},
+        {"step": "half_open_probe", "status": "ok"},
+    ]
+
+
+async def test_half_open_revives_missing_session_after_gateway_failure(
+    recovery, tmp_path, monkeypatch
+):
+    native = await setup_member(recovery, tmp_path)
+    clock = await open_recovery_breaker(recovery, monkeypatch, "MODEL_GATEWAY_UNAVAILABLE")
+    await recovery.runtime.goal_reconciler.run(await due(recovery, clock[0]))
+    assert native.recovered
+    assert (await ledger(recovery))["breaker_opened_ms"] is None
+
+
+async def test_failed_half_open_revives_latch_exhaustion_and_allow_manual_recovery(
+    recovery, tmp_path, monkeypatch
+):
+    from roami_agent.storage import swarm_recovery_attempts as attempts
+    from roami_agent.storage.swarm_goal_pulse import HALF_OPEN_COOLDOWN_MS
+
+    native = await setup_member(recovery, tmp_path)
+    clock = await open_recovery_breaker(recovery, monkeypatch, "SESSION_TARGET_NOT_FOUND")
+    launches = 0
+
+    async def command(sub, *args, spec=None):
+        nonlocal launches
+        if sub == "launch":
+            launches += 1
+            assert spec["restoreBinding"] is True
+            recorded, reservations = await recovery.runtime.db.call(
+                lambda db: (
+                    rows(
+                        db,
+                        "SELECT id FROM swarm_recovery_attempts WHERE swarm_id=? AND step=?",
+                        (recovery.sid, attempts.REVIVAL_STARTED_STEP),
+                    ),
+                    leases.read(db, clock[0]),
+                )
+            )
+            assert len(recorded) == launches and len(reservations) == 1
+            raise DomainError("SESSION_RECOVERY_UNCONFIRMED", 409)
+        return await native.command(sub, *args, spec=spec)
+
+    recovery.runtime.preflight.command = command
+    for expected in (
+        "SESSION_RECOVERY_UNCONFIRMED",
+        "SWARM_SELF_HEAL_EXHAUSTED",
+        "SWARM_SELF_HEAL_EXHAUSTED",
+    ):
+        await recovery.runtime.goal_reconciler.run(await due(recovery, clock[0]))
+        assert (await ledger(recovery))["stall_reason"] == expected
+        clock[0] += HALF_OPEN_COOLDOWN_MS + 60_000
+    assert launches == 2
+    assert native.commands.count("status") == 2
+    assert await recovery.runtime.db.call(
+        lambda db: row(
+            db,
+            "SELECT status,json_extract(detail_json,'$.code') AS code,"
+            "json_extract(detail_json,'$.lastError') AS cause FROM swarm_recovery_attempts "
+            "WHERE swarm_id=? AND step=?",
+            (recovery.sid, attempts.REVIVAL_STEP),
+        )
+    ) == {
+        "status": "blocked",
+        "code": "SWARM_SELF_HEAL_EXHAUSTED",
+        "cause": "SESSION_RECOVERY_UNCONFIRMED",
+    }
+
+    recovery.runtime.preflight.command = native.command
+    manual = await recovery.runtime.preflight.recover(OWNER, recovery.sid)
+    assert manual["status"] == "ok"
+    assert native.recovered
+    assert (await ledger(recovery))["breaker_opened_ms"] is None
+
+
+async def test_failed_half_open_rebuilds_latch_exhaustion_across_cooldowns(
+    recovery, tmp_path, monkeypatch
+):
+    from roami_agent.storage.swarm_goal_pulse import HALF_OPEN_COOLDOWN_MS
+
+    native = await setup_member(recovery, tmp_path)
+    launches = []
+
+    async def command(sub, *args, spec=None):
+        if sub == "recovery-status":
+            raise DomainError("SESSION_BINDING_UNAVAILABLE", 409)
+        if sub == "status":
+            return {
+                "session": "original",
+                "sessionBinding": native.original,
+                "sessionClosed": True,
+                "specPermission": "",
+                "specAllowMetered": False,
+            }
+        assert sub == "launch"
+        launches.append(spec)
+        raise DomainError("SESSION_PREPARATION_UNCONFIRMED", 409)
+
+    recovery.runtime.preflight.command = command
+    clock = await open_recovery_breaker(recovery, monkeypatch, "SESSION_BINDING_UNAVAILABLE")
+    for expected in (
+        "SESSION_PREPARATION_UNCONFIRMED",
+        "SWARM_SELF_HEAL_EXHAUSTED",
+        "SWARM_SELF_HEAL_EXHAUSTED",
+        "SWARM_SELF_HEAL_EXHAUSTED",
+    ):
+        await recovery.runtime.goal_reconciler.run(await due(recovery, clock[0]))
+        assert (await ledger(recovery))["stall_reason"] == expected
+        clock[0] += HALF_OPEN_COOLDOWN_MS + 60_000
+    assert len(launches) == 2
+
+
 async def test_l2_rebuild_bounded_to_two_per_15m_window_and_half_open_stays_read_only(
     recovery, tmp_path, monkeypatch
 ):

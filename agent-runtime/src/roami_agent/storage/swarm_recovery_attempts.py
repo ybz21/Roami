@@ -8,6 +8,8 @@ SELF_HEAL_WINDOW_MS = 15 * 60 * 1000
 SELF_HEAL_MAX_ATTEMPTS = 2
 REBUILD_STARTED_STEP = "session_rebuild_started"
 REBUILD_STEP = "session_rebuild"
+REVIVAL_STARTED_STEP = "session_revival_started"
+REVIVAL_STEP = "session_revival"
 
 
 def latest(db, sid):
@@ -19,13 +21,17 @@ def latest(db, sid):
     )
 
 
-def recent_rebuild_count(db, sid, target, since_ms):
+def recent_attempt_count(db, sid, target, step, stamp, opened_ms):
+    since_ms = stamp - SELF_HEAL_WINDOW_MS
+    # A half-open cooldown does not replenish attempts for the same breaker.
+    if opened_ms is not None:
+        since_ms = min(since_ms, opened_ms)
     saved = row(
         db,
         "SELECT COUNT(*) AS count FROM swarm_recovery_attempts "
         "WHERE swarm_id=? AND step=? AND created_ms>=? "
         "AND json_extract(detail_json,'$.target')=?",
-        (sid, REBUILD_STARTED_STEP, since_ms, target),
+        (sid, step, since_ms, target),
     )
     return int(saved["count"]) if saved else 0
 

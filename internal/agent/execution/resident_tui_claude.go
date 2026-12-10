@@ -142,7 +142,7 @@ func (claudeResidentTUIAdapter) ValidateRecoveryRoutes(ctx context.Context, s Se
 		return err
 	}
 	if routes.Model != "" {
-		_, err := s.claude().RecoveryGateway(ctx, routes.Model)
+		_, err := s.claude().RecoveryGateway(ctx, routes.Model, routes.AllowMetered)
 		return err
 	}
 	return nil
@@ -150,8 +150,8 @@ func (claudeResidentTUIAdapter) ValidateRecoveryRoutes(ctx context.Context, s Se
 
 func (claudeResidentTUIAdapter) ConfigureLaunchRoutes(ctx context.Context, s Service, spec, routeSpec Spec, binding SessionBinding, ac *spawn.AgentConfig) (string, error) {
 	var recoveryModel string
-	if spec.ResumeFrom != "" && routeSpec.Model != "" && routeSpec.ClassifierModel == "" {
-		routes, err := s.claude().RecoveryModel(ctx, spec.Model, binding)
+	if routeSpec.ClassifierModel == "" && (spec.ResumeFrom != "" && routeSpec.Model != "" || spec.AllowMetered) {
+		routes, err := s.claude().RecoveryModel(ctx, spec.Model, binding, routeSpec.AllowMetered)
 		if err != nil {
 			return "", err
 		}

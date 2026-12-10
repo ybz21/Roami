@@ -94,8 +94,70 @@ it('immediately drops a closed or foreign live session and never opens homepage 
   state.sessions = [{ ...state.sessions[0], projectKey: 'foreign' }]
   view.rerender(<OkrMainChat {...props()} />)
   expect(screen.queryByText(/^native:/)).toBeNull()
-  expect(screen.getByText('swarm.member.sessionUnavailable')).toBeTruthy()
+  expect(screen.getByText('swarm.sessionRecovery.unavailable')).toBeTruthy()
   expect(state.api.mock.calls.some(call => call[1] === '/agent/main-conversation')).toBe(false)
+})
+
+it('recovers Main through its team and reloads the replacement execution', async () => {
+  const base = state.api.getMockImplementation()!
+  const onRecovered = vi.fn()
+  const refresh = vi.fn()
+  window.addEventListener('roami:sessions-changed', refresh, { once: true })
+  state.sessions = []
+  state.api.mockImplementation(async (method, path) => {
+    if (path.endsWith('/recovery/run')) {
+      state.sessions = [{ name: 'replacement', agent: 'claude', projectKey: 'project', dormant: false }]
+      return { data: { status: 'ok' } }
+    }
+    if (path.endsWith('/execution') && state.sessions.length) {
+      return { data: { ...configuration(), generation: 2, sessionId: 'replacement' } }
+    }
+    return base(method, path)
+  })
+  render(<OkrMainChat {...props()} swarmId="sw-team" onRecovered={onRecovered} />)
+  fireEvent.click(await screen.findByRole('button', { name: 'swarm.sessionRecovery.action' }))
+  await screen.findByText('native:claude:replacement')
+  expect(state.api).toHaveBeenCalledWith('POST', '/agent/swarms/sw-team/recovery/run')
+  expect(state.api.mock.calls.filter(call => call[1].endsWith('/execution'))).toHaveLength(2)
+  expect(onRecovered).toHaveBeenCalledOnce()
+  expect(refresh).toHaveBeenCalledOnce()
+})
+
+it('refreshes Main execution without requesting team recovery when there is no team', async () => {
+  state.sessions = []
+  render(<OkrMainChat {...props()} />)
+  fireEvent.click(await screen.findByRole('button', { name: 'agent.retry' }))
+  await waitFor(() => expect(state.api.mock.calls.filter(call => call[1].endsWith('/execution'))).toHaveLength(2))
+  expect(state.api.mock.calls.every(call => call[0] === 'GET')).toBe(true)
+})
+
+it('retries only the refresh when Main recovery succeeded but reloading failed', async () => {
+  const base = state.api.getMockImplementation()!
+  let recovered = false
+  let failRefresh = true
+  state.sessions = []
+  state.api.mockImplementation(async (method, path) => {
+    if (path.endsWith('/recovery/run')) {
+      recovered = true
+      return { data: { status: 'ok' } }
+    }
+    if (path.endsWith('/execution') && recovered) {
+      if (failRefresh) throw new Error('request timed out')
+      state.sessions = [{ name: 'replacement', agent: 'claude', projectKey: 'project', dormant: false }]
+      return { data: { ...configuration(), generation: 2, sessionId: 'replacement' } }
+    }
+    return base(method, path)
+  })
+  render(<OkrMainChat {...props()} swarmId="sw-team" />)
+  fireEvent.click(await screen.findByRole('button', { name: 'swarm.sessionRecovery.action' }))
+  await screen.findByText('swarm.sessionRecovery.refreshAfterRecovery')
+  expect(screen.queryByText('swarm.sessionRecovery.failed')).toBeNull()
+  failRefresh = false
+  fireEvent.click(screen.getByRole('button', { name: 'agent.retry' }))
+  await screen.findByText('native:claude:replacement')
+  expect(state.api.mock.calls.filter(([method]) => method === 'POST')).toEqual([
+    ['POST', '/agent/swarms/sw-team/recovery/run'],
+  ])
 })
 
 it('retains an ambiguous send key through remount and uses the same Main', async () => {

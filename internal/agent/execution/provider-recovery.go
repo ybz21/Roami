@@ -44,6 +44,9 @@ func (s Service) recheckProviderRecovery(ctx context.Context, dir string, spec S
 	if journal.Read(filepath.Join(filepath.Dir(path), "recovery-claim.json"), &claim) != nil || claim != spec || journal.Read(filepath.Join(priorDir, "spec.json"), &current.Spec) != nil || journal.Read(filepath.Join(priorDir, "receipt.json"), &current.Receipt) != nil || journal.Read(path, &current.Lifecycle) != nil || !reflect.DeepEqual(current, saved) {
 		return saved, fmt.Errorf("SESSION_RECOVERY_SOURCE_CHANGED")
 	}
+	if spec.RestoreBinding && spec.AllowMetered != current.Lifecycle.EffectiveAllowMetered(current.Spec.AllowMetered) {
+		return saved, fmt.Errorf("SESSION_RECOVERY_SOURCE_CHANGED")
+	}
 	if err := s.resolveExecutionSession(spec.SessionID); err == nil || err.Error() != "SESSION_TARGET_NOT_FOUND" {
 		return saved, fmt.Errorf("SESSION_RECOVERY_TARGET_OBSERVATION_FAILED")
 	}
@@ -78,12 +81,12 @@ func (s Service) restoreProviderSession(ctx context.Context, dir string, spec Sp
 	if journal.Read(path, &source.Lifecycle) != nil {
 		return Status{}, fmt.Errorf("SESSION_LIFECYCLE_UNAVAILABLE")
 	}
+	if spec.RestoreBinding {
+		spec.AllowMetered = source.Lifecycle.EffectiveAllowMetered(source.Spec.AllowMetered)
+	}
 	workspace, err := s.providerRecovery(ctx, spec, source)
 	if err != nil {
 		return Status{}, err
-	}
-	if spec.RestoreBinding {
-		spec.AllowMetered = source.Spec.AllowMetered
 	}
 	routes := recoveryRoutes(spec, source)
 	if adapter, ok := residentTUIAdapter(routes.Executor); ok {
@@ -138,7 +141,8 @@ func (s Service) restoreProviderSession(ctx context.Context, dir string, spec Sp
 
 func recoveryRoutes(spec Spec, source providerRecoverySource) Spec {
 	if spec.RestoreBinding {
-		if spec.ClassifierModel == "" && spec.Model == source.Lifecycle.Model {
+		if spec.ClassifierModel == "" && spec.Model == source.Lifecycle.Model &&
+			(source.Lifecycle.SelectedModel == nil || source.Lifecycle.SelectedModel.Model == "") {
 			spec.Model = ""
 		}
 	}
@@ -194,7 +198,7 @@ func (s Service) recoverySource(spec Spec) (providerRecoverySource, bool) {
 func (s Service) adoptedRecovery(spec, prior Spec, source providerRecoverySource) (*Status, error) {
 	if spec.Prompt != recoveryReadinessPrompt || spec.PromptFormat != "" || spec.Permission != "" ||
 		!spec.Persistent || spec.Directory != "" || spec.ProjectID != "" || spec.WorkspaceID != "" ||
-		spec.Base != "" || spec.Remote != "" || prior.AllowMetered != source.Spec.AllowMetered ||
+		spec.Base != "" || spec.Remote != "" ||
 		!validExecutionTimeout(spec.TimeoutSeconds) {
 		return nil, fmt.Errorf("SESSION_RECOVERY_ALREADY_CLAIMED")
 	}
@@ -210,7 +214,8 @@ func (s Service) adoptedRecovery(spec, prior Spec, source providerRecoverySource
 	actual, ok := s.recoverySource(prior)
 	if !ok || journal.Read(filepath.Join(dir, "spec.json"), &stored) != nil || stored != prior ||
 		journal.Read(filepath.Join(dir, "provider-restore-source.json"), &saved) != nil ||
-		saved.Spec != actual.Spec || !reflect.DeepEqual(saved.Receipt, actual.Receipt) {
+		saved.Spec != actual.Spec || !reflect.DeepEqual(saved.Receipt, actual.Receipt) ||
+		prior.AllowMetered != saved.Lifecycle.EffectiveAllowMetered(saved.Spec.AllowMetered) {
 		return nil, fmt.Errorf("SESSION_RECOVERY_ALREADY_CLAIMED")
 	}
 	proof, err := s.PreparedSession(prior.Key)

@@ -15,11 +15,13 @@ import { useSessionOverview } from '../../../session-overview'
 import { nativeMainRequest, transferMainDraft, type NativeMainRequest } from './okr-main-native-draft'
 import MobileSubPage from '../../MobileSubPage'
 import type { SwarmSnapshot } from '../../swarm/swarm-protocol'
+import SwarmSessionRecovery from '../../swarm/SwarmSessionRecovery'
 import type { Configuration, Workspace } from './okr-workspace'
 import { displayOkrMessage, prepareOkrContext } from './okr-conversation-context'
 
 type Props = {
   embedded?: boolean; expectedConversationId?: string; actionsContainer?: HTMLElement | null; workPaused?: boolean
+  swarmId?: string; onRecovered?: () => void | Promise<void>
   reference?: OkrMessageReference; onClearReference?: () => void; onSession?: (id: string) => void
   projectId: string; projectDir?: string; draft: Configuration; workspace: Workspace | null; onClose: () => void; onUpdated?: () => void
 }
@@ -27,7 +29,7 @@ export default function OkrMainChat(props: Props) {
   const node = useCurrentNodeId()
   return <OkrMainInstance key={`${node}:${props.projectId}:${props.reference?.conversationId || ''}:${props.expectedConversationId || ''}`} {...props} />
 }
-function OkrMainInstance({ embedded = false, expectedConversationId, reference: sourceReference, onClearReference, projectId, draft, workspace, onClose, onUpdated, onSession, actionsContainer, workPaused }: Props) {
+function OkrMainInstance({ embedded = false, expectedConversationId, reference: sourceReference, onClearReference, projectId, draft, workspace, onClose, onUpdated, onSession, actionsContainer, workPaused, swarmId, onRecovered }: Props) {
   const { t } = useI18n()
   const { message } = App.useApp()
   const [execution, setExecution] = useState<{ executor: AgentKind; model: string; sessionId: string; generation: number } | null>()
@@ -51,6 +53,17 @@ function OkrMainInstance({ embedded = false, expectedConversationId, reference: 
   const conversation = useRef('')
   const acquiring = useRef<Promise<string> | null>(null)
   const alive = useRef(true)
+  const refreshExecution = async (id: string) => {
+    const response = await api('GET', '/agent/conversations/' + encodeURIComponent(id) + '/execution')
+    if (!current() || response.data?.conversationId !== id) throw new Error('Project Main changed')
+    const value = response.data
+    if (value.executor === 'roami') setExecution(null)
+    else {
+      if (!isAgentKind(value.executor) || value.projectId !== projectId || typeof value.sessionId !== 'string' || !value.sessionId || typeof value.model !== 'string' || !value.model || !Number.isInteger(value.generation) || value.generation < 1) throw new Error('Project Main unavailable')
+      transferMainDraft(draftKey, value.sessionId)
+      setExecution(value)
+    }
+  }
   const acquire = useCallback(() => {
     if (conversation.current) return Promise.resolve(conversation.current)
     if (acquiring.current) return acquiring.current
@@ -88,17 +101,8 @@ function OkrMainInstance({ embedded = false, expectedConversationId, reference: 
         throw new Error('Project Main upgrade required')
       }
       if (!id || !current() || expectedConversationId && id !== expectedConversationId) throw new Error('Project Main unavailable')
-      if (status.data?.projectMainExecution === true) {
-        const response = await api('GET', '/agent/conversations/' + encodeURIComponent(id) + '/execution')
-        if (!current() || response.data?.conversationId !== id) throw new Error('Project Main changed')
-        const value = response.data
-        if (value.executor === 'roami') setExecution(null)
-        else {
-          if (!isAgentKind(value.executor) || value.projectId !== projectId || typeof value.sessionId !== 'string' || !value.sessionId || typeof value.model !== 'string' || !value.model || !Number.isInteger(value.generation) || value.generation < 1) throw new Error('Project Main unavailable')
-          transferMainDraft(draftKey, value.sessionId)
-          setExecution(value)
-        }
-      } else setExecution(null)
+      if (status.data?.projectMainExecution === true) await refreshExecution(id)
+      else setExecution(null)
       conversation.current = id; setCID(id)
       return id
     })().finally(() => { acquiring.current = null })
@@ -151,7 +155,12 @@ function OkrMainInstance({ embedded = false, expectedConversationId, reference: 
     {execution && !reference?.messageId ? nativeReady ? <ExecutorSessionChat key={execution.sessionId + ":" + execution.generation} sessionId={execution.sessionId} sessionIdentity={nativeSession?.[0]?.identity} executor={execution.executor} mainTurn={mainTurn} actionsContainer={actionsContainer} blockedReason={workPaused ? t('swarm.work.paused') : undefined} onSend={sendNative} onCommand={async command => {
       if (!['/model', '/status', '/stop', '/help', '/tasks', '/memory'].includes(command)) throw new Error(t('okr.nativeCommand'))
       await sendNative(command, true)
-    }} onSession={onSession} /> : !sessions.loaded ? <Spin /> : <p role="status">{t('swarm.member.sessionUnavailable')}</p> : <AgentConversation cid={cid} branch={reference?.branchId || ''} focusMessage={reference?.messageId || ''} node={node} onSession={onSession} select={(conversationId, branchId = '', messageId = '') => { if (conversationId === cid) setLocalReference({ conversationId, branchId, messageId }) }} project={{
+    }} onSession={onSession} /> : !sessions.loaded && !sessions.failed ? <Spin /> : <SwarmSessionRecovery
+      key={identity}
+      swarmId={swarmId}
+      status="swarm.sessionRecovery.unavailable"
+      refresh={async () => { if (current()) await Promise.all([refreshExecution(cid), onRecovered?.()]) }}
+    /> : <AgentConversation cid={cid} branch={reference?.branchId || ''} focusMessage={reference?.messageId || ''} node={node} onSession={onSession} select={(conversationId, branchId = '', messageId = '') => { if (conversationId === cid) setLocalReference({ conversationId, branchId, messageId }) }} project={{
       nativeModel: execution?.model, modelControlsDisabled: execution === undefined, blockedReason: workPaused ? t('swarm.work.paused') : undefined,
       draftKey, ensureConversation: acquire, isCurrent: current,
       prepareContext: text => { if (workPaused) throw new Error(t('swarm.work.paused')); return prepareOkrMessage(text, draft, workspace, contextSupported.current) }, revivePending: reviveOkrPending, displayText: displayOkrMessage,

@@ -86,7 +86,7 @@ func TestClaudeRecoveryUsesSavedFreeModelWithoutWritingProviderSettings(t *testi
 	t.Cleanup(func() { server.Close() })
 	ctx := context.Background()
 	for _, model := range []string{"metered", "quota-model", "unknown", "unconfigured", "hidden", "disabled", "roami-claude/" + selected} {
-		if _, err := service.RecoveryGateway(ctx, model); err == nil || err.Error() != "SESSION_RECOVERY_MODEL_NOT_AVAILABLE" {
+		if _, err := service.RecoveryGateway(ctx, model, false); err == nil || err.Error() != "SESSION_RECOVERY_MODEL_NOT_AVAILABLE" {
 			t.Fatalf("%s: %v", model, err)
 		}
 	}
@@ -124,10 +124,14 @@ func TestClaudeRecoveryUsesSavedFreeModelWithoutWritingProviderSettings(t *testi
 		t.Fatal(err)
 	}
 	binding := record.SessionBinding{ProviderHome: profileHome}
-	if got, err := service.RecoveryModel(ctx, selected, binding); err != nil ||
+	if got, err := service.RecoveryModel(ctx, selected, binding, false); err != nil ||
 		got.Primary != "roami-claude/"+selected || got.CompactWindows[got.Primary] != 262144 ||
 		got.GatewayURL != gateway+httpapi.ClaudeFreeOnlyPath {
 		t.Fatalf("startup routes = %+v, %v", got, err)
+	}
+	if routes, err := service.RecoveryModel(ctx, "quota-model", binding, true); err != nil ||
+		routes.Primary != "roami-claude/workbuddy/approval" || routes.GatewayURL != gateway {
+		t.Fatalf("metered recovery routes = %+v, %v", routes, err)
 	}
 	spec := record.Spec{Executor: "claude", Persistent: true, Model: selected, ClassifierModel: "quota-model"}
 	if _, err := service.LaunchRoutes(ctx, spec, binding); err == nil {
@@ -166,7 +170,7 @@ func TestClaudeRecoveryUsesSavedFreeModelWithoutWritingProviderSettings(t *testi
 		t.Fatalf("explicit smaller context was discarded: %+v (%v)", updated, err)
 	}
 	t.Setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:19148")
-	if _, err := service.RecoveryModel(ctx, selected, binding); err == nil || err.Error() != "SESSION_RECOVERY_GATEWAY_PROFILE_REQUIRED" {
+	if _, err := service.RecoveryModel(ctx, selected, binding, false); err == nil || err.Error() != "SESSION_RECOVERY_GATEWAY_PROFILE_REQUIRED" {
 		t.Fatalf("different gateway accepted: %v", err)
 	}
 	if _, err := service.LaunchRoutes(ctx, spec, binding); err == nil || err.Error() != "SESSION_RECOVERY_GATEWAY_PROFILE_REQUIRED" {
@@ -179,11 +183,14 @@ func TestClaudeClassifierOptionRequiresManagedLaunch(t *testing.T) {
 		{Executor: "codex", Persistent: true, Model: "main", ClassifierModel: "approval"},
 		{Executor: "claude", Model: "main", ClassifierModel: "approval"},
 		{Executor: "claude", Persistent: true, ClassifierModel: "approval"},
-		{Executor: "claude", Persistent: true, Model: "main", AllowMetered: true},
+		{Executor: "claude", Model: "main", AllowMetered: true},
 		{Executor: "claude", Persistent: true, Model: "main", ClassifierModel: "approval", SessionID: "existing"},
 	} {
 		if err := ValidateClassifierLaunch(spec); err == nil {
 			t.Fatalf("unexpected classifier launch: %+v", spec)
 		}
+	}
+	if err := ValidateClassifierLaunch(record.Spec{Executor: "claude", Persistent: true, Model: "quota-model", AllowMetered: true}); err != nil {
+		t.Fatalf("metered launch without classifier: %v", err)
 	}
 }

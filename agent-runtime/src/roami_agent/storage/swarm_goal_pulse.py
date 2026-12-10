@@ -19,6 +19,7 @@ MAX_BUSY_PULSES = 12
 HALF_OPEN_COOLDOWN_MS = 15 * 60 * 1000
 TRANSIENT_BACKOFF_SCHEDULE_MS = (30_000, 120_000, 300_000)
 EVIDENCE_PENDING = "SWARM_RECOVERY_EVIDENCE_PENDING"
+SELF_HEAL_EXHAUSTED = "SWARM_SELF_HEAL_EXHAUSTED"
 
 # L1 transient faults record observation/backoff without tripping the team circuit breaker.
 TRANSIENT_RETRYABLE = frozenset(
@@ -157,7 +158,8 @@ def breaker_open(db, delegation_id, *, due_only=False):
 def recoverable_goal(db, swarm_id):
     return row(
         db,
-        "SELECT p.delegation_id FROM swarm_goal_pulse p JOIN swarm_goal_delegations d "
+        "SELECT p.delegation_id,p.stall_reason,p.breaker_opened_ms "
+        "FROM swarm_goal_pulse p JOIN swarm_goal_delegations d "
         "ON d.id=p.delegation_id WHERE p.swarm_id=? AND p.next_due_ms IS NOT NULL "
         "AND (p.breaker_attempts>0 OR p.breaker_opened_ms IS NOT NULL) AND d.revoked_ms IS NULL",
         (swarm_id,),
@@ -593,7 +595,8 @@ def complete(
                 goal, stamp, probe_code, probe_fence
             )
         else:
-            stall_reason = probe_code
+            if stall_reason != SELF_HEAL_EXHAUSTED or probe_code == EVIDENCE_PENDING:
+                stall_reason = probe_code
             if probe_code == EVIDENCE_PENDING:
                 waiting = True
             heal_actions = encoded(
