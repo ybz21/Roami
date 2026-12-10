@@ -1,14 +1,28 @@
 package server
 
 import (
+	"crypto/rand"
+	"encoding/hex"
+	"net/http"
+	"os"
+	"strings"
+	"sync"
+
 	"github.com/gin-gonic/gin"
 	sdkapi "github.com/ybz21/Roami/internal/api/sdk"
-	"github.com/ybz21/Roami/internal/session/backend"
+	"github.com/ybz21/Roami/internal/server/auth"
+	"github.com/ybz21/Roami/internal/server/config"
+	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
 	"github.com/ybz21/Roami/internal/terminal/pty"
 	"github.com/ybz21/Roami/internal/worktree"
 )
 
 type sdkModule struct {
+	mu      sync.RWMutex
+	cfg     config.SDK
+	cfgPath string
+	mode    ServerMode
+	auth    *auth.Auth
 	handler *sdkapi.Handler
 }
 
@@ -18,7 +32,20 @@ func newSDKModule() ServerModule {
 
 func (m *sdkModule) Name() string { return "sdk" }
 
+func (m *sdkModule) currentConfig() config.SDK {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.cfg
+}
+
 func (m *sdkModule) Prepare(ctx MountContext) {
+	m.mu.Lock()
+	m.cfg = ctx.Config.SDK
+	m.cfgPath = ctx.Config.ConfigPath
+	m.mode = ctx.Mode
+	m.auth = ctx.Auth
+	m.mu.Unlock()
+
 	if ctx.Auth != nil {
 		ctx.Auth.SetSDKAPIKey(ctx.Config.SDK.APIKey)
 	}
@@ -41,21 +68,28 @@ func (m *sdkModule) Prepare(ctx MountContext) {
 	)
 }
 
-func (m *sdkModule) Middleware(ctx MountContext) []gin.HandlerFunc {
-	return []gin.HandlerFunc{sdkCORSMiddleware(ctx.Config.SDK)}
+func (m *sdkModule) Middleware(_ MountContext) []gin.HandlerFunc {
+	return []gin.HandlerFunc{sdkCORSMiddleware(m.currentConfig)}
 }
 
-func (m *sdkModule) MountPublic(r *gin.Engine, ctx MountContext) {
+func (m *sdkModule) MountPublic(r *gin.Engine, _ MountContext) {
 	if m.handler == nil {
 		return
 	}
 	r.GET("/api/sdk/health", m.handler.Health)
 	r.POST("/api/sdk/tokens", m.handler.IssueToken)
-	r.GET("/embed/agent", sdkEmbedPage(ctx.Config.SDK))
+	r.GET("/embed/agent", sdkEmbedPage(m.currentConfig))
 }
 
 func (m *sdkModule) MountProtected(g *gin.RouterGroup, ctx MountContext) {
-	if m.handler == nil || ctx.Mode != ModeStandalone {
+	if m.handler == nil {
+		return
+	}
+	// Admin-only SDK configuration management (hot-reloads in memory on save).
+	g.GET("/sdk/config", m.getConfig)
+	g.PUT("/sdk/config", m.putConfig)
+
+	if ctx.Mode != ModeStandalone {
 		return
 	}
 	g.POST("/sdk/ws-ticket", m.handler.IssueWSTicket)
@@ -69,4 +103,190 @@ func (m *sdkModule) MountProtected(g *gin.RouterGroup, ctx MountContext) {
 	g.POST("/sdk/sessions/:id/switch-agent", m.handler.SwitchAgent)
 	g.PATCH("/sdk/sessions/:id/overlay", m.handler.UpdateOverlay)
 	g.DELETE("/sdk/sessions/:id", m.handler.DeleteSession)
+}
+
+type sdkConfigView struct {
+	Enabled         bool            `json:"enabled"`
+	HasAPIKey       bool            `json:"hasApiKey"`
+	APIKeyHint      string          `json:"apiKeyHint,omitempty"`
+	AllowedOrigins  []string        `json:"allowedOrigins"`
+	FrameAncestors  []string        `json:"frameAncestors"`
+	AllowedRoots    []string        `json:"allowedRoots"`
+	AllowedMCPHosts []string        `json:"allowedMcpHosts"`
+	MaxUploadBytes  int64           `json:"maxUploadBytes"`
+	ConfigPath      string          `json:"configPath,omitempty"`
+	EnvOverrides    map[string]bool `json:"envOverrides"`
+}
+
+func requireAdminForSDKConfig(c *gin.Context) bool {
+	if _, isEmbedToken := auth.SDKClaimsFromContext(c.Request.Context()); isEmbedToken {
+		c.JSON(http.StatusForbidden, gin.H{"error": gin.H{"code": "ADMIN_SESSION_REQUIRED", "message": "SDK configuration requires a Roami admin session"}})
+		return false
+	}
+	return true
+}
+
+func maskAPIKeyHint(key string) string {
+	k := strings.TrimSpace(key)
+	if k == "" {
+		return ""
+	}
+	if len(k) <= 8 {
+		return "****"
+	}
+	return k[:6] + "…" + k[len(k)-4:]
+}
+
+func envPresent(keys ...string) bool {
+	for _, k := range keys {
+		if strings.TrimSpace(os.Getenv(k)) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *sdkModule) buildView(cfg config.SDK, cfgPath string) sdkConfigView {
+	ensureSlice := func(in []string) []string {
+		if in == nil {
+			return []string{}
+		}
+		return in
+	}
+	return sdkConfigView{
+		Enabled:         cfg.Enabled,
+		HasAPIKey:       strings.TrimSpace(cfg.APIKey) != "",
+		APIKeyHint:      maskAPIKeyHint(cfg.APIKey),
+		AllowedOrigins:  ensureSlice(cfg.AllowedOrigins),
+		FrameAncestors:  ensureSlice(cfg.FrameAncestors),
+		AllowedRoots:    ensureSlice(cfg.AllowedRoots),
+		AllowedMCPHosts: ensureSlice(cfg.AllowedMCPHosts),
+		MaxUploadBytes:  cfg.MaxUploadBytes,
+		ConfigPath:      cfgPath,
+		EnvOverrides: map[string]bool{
+			"enabled":         envPresent("ROAMI_SDK_ENABLED", "ROAM_SDK_ENABLED"),
+			"apiKey":          envPresent("ROAMI_SDK_API_KEY", "ROAM_SDK_API_KEY"),
+			"allowedOrigins":  envPresent("ROAMI_SDK_ALLOWED_ORIGINS", "ROAM_SDK_ALLOWED_ORIGINS"),
+			"frameAncestors":  envPresent("ROAMI_SDK_FRAME_ANCESTORS", "ROAM_SDK_FRAME_ANCESTORS"),
+			"allowedRoots":    envPresent("ROAMI_SDK_ALLOWED_ROOTS", "ROAM_SDK_ALLOWED_ROOTS"),
+			"allowedMcpHosts": envPresent("ROAMI_SDK_ALLOWED_MCP_HOSTS", "ROAM_SDK_ALLOWED_MCP_HOSTS"),
+		},
+	}
+}
+
+func (m *sdkModule) getConfig(c *gin.Context) {
+	if !requireAdminForSDKConfig(c) {
+		return
+	}
+	m.mu.RLock()
+	cfg, cfgPath := m.cfg, m.cfgPath
+	m.mu.RUnlock()
+	c.JSON(http.StatusOK, gin.H{"data": m.buildView(cfg, cfgPath)})
+}
+
+func generateSDKAPIKey() (string, error) {
+	b := make([]byte, 24)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return "rsk_" + hex.EncodeToString(b), nil
+}
+
+func (m *sdkModule) putConfig(c *gin.Context) {
+	if !requireAdminForSDKConfig(c) {
+		return
+	}
+	var body struct {
+		Enabled         *bool    `json:"enabled"`
+		APIKey          *string  `json:"apiKey"`
+		GenerateAPIKey  bool     `json:"generateApiKey"`
+		ClearAPIKey     bool     `json:"clearApiKey"`
+		AllowedOrigins  []string `json:"allowedOrigins"`
+		FrameAncestors  []string `json:"frameAncestors"`
+		AllowedRoots    []string `json:"allowedRoots"`
+		AllowedMCPHosts []string `json:"allowedMcpHosts"`
+		MaxUploadBytes  *int64   `json:"maxUploadBytes"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_REQUEST", "message": err.Error()}})
+		return
+	}
+
+	m.mu.RLock()
+	next := m.cfg
+	cfgPath := m.cfgPath
+	mode := m.mode
+	authSvc := m.auth
+	m.mu.RUnlock()
+
+	if body.Enabled != nil {
+		next.Enabled = *body.Enabled
+	}
+	var generatedKey string
+	switch {
+	case body.GenerateAPIKey:
+		k, err := generateSDKAPIKey()
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "KEY_GENERATION_FAILED", "message": err.Error()}})
+			return
+		}
+		generatedKey = k
+		next.APIKey = k
+	case body.ClearAPIKey:
+		next.APIKey = ""
+	case body.APIKey != nil:
+		trimmed := strings.TrimSpace(*body.APIKey)
+		if trimmed != "" {
+			next.APIKey = trimmed
+		}
+	}
+	if body.AllowedOrigins != nil {
+		next.AllowedOrigins = config.CleanStringList(body.AllowedOrigins)
+	}
+	if body.FrameAncestors != nil {
+		next.FrameAncestors = config.CleanStringList(body.FrameAncestors)
+	}
+	if body.AllowedRoots != nil {
+		next.AllowedRoots = config.CleanStringList(body.AllowedRoots)
+	}
+	if body.AllowedMCPHosts != nil {
+		next.AllowedMCPHosts = config.CleanStringList(body.AllowedMCPHosts)
+	}
+	if body.MaxUploadBytes != nil && *body.MaxUploadBytes > 0 {
+		next.MaxUploadBytes = *body.MaxUploadBytes
+	}
+	if next.MaxUploadBytes <= 0 {
+		next.MaxUploadBytes = 100 << 20
+	}
+
+	if cfgPath != "" {
+		if err := config.SaveSDK(cfgPath, next); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "SAVE_FAILED", "message": err.Error()}})
+			return
+		}
+	}
+
+	// Hot-reload live auth, CORS/CSP, handler policy, and PTY allowed origins without restart.
+	m.mu.Lock()
+	m.cfg = next
+	m.mu.Unlock()
+	if authSvc != nil {
+		authSvc.SetSDKAPIKey(next.APIKey)
+	}
+	if m.handler != nil {
+		m.handler.UpdateConfig(next)
+	}
+	if mode == ModeStandalone {
+		pty.SetAllowedOrigins(next.AllowedOrigins)
+	}
+
+	resp := gin.H{
+		"saved":       true,
+		"hotReloaded": true,
+		"config":      m.buildView(next, cfgPath),
+	}
+	if generatedKey != "" {
+		resp["generatedApiKey"] = generatedKey
+	}
+	c.JSON(http.StatusOK, gin.H{"data": resp})
 }

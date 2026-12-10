@@ -1,4 +1,4 @@
-export type AgentKind = 'claude' | 'codex' | 'opencode' | 'pi' | 'antigravity' | 'roami' | (string & {})
+export type AgentKind = string
 
 export type TokenProvider = string | (() => string | Promise<string>)
 
@@ -40,6 +40,7 @@ export interface AgentDescriptor {
   models: boolean
   renderedChat: boolean
   hotReloadable: boolean
+  requiresScopedLaunch?: boolean
   overlayMode?: string
 }
 

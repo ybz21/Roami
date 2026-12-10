@@ -103,8 +103,51 @@ type overlayManifest struct {
 	MCPs      []string  `json:"mcps"`
 }
 
+func init() {
+	RegisterOverlayAdapter(funcOverlayAdapter{
+		kind:        "claude",
+		mode:        "CLAUDE_CONFIG_DIR + --mcp-config + --add-dir",
+		materialize: materializeClaude,
+	})
+	RegisterOverlayAdapter(funcOverlayAdapter{
+		kind:        "codex",
+		mode:        "CODEX_HOME + config.toml + --add-dir",
+		materialize: materializeCodex,
+	})
+	RegisterOverlayAdapter(funcOverlayAdapter{
+		kind:        "opencode",
+		mode:        "XDG_CONFIG_HOME + OPENCODE_CONFIG",
+		materialize: materializeOpenCode,
+	})
+	RegisterOverlayAdapter(funcOverlayAdapter{
+		kind:        "pi",
+		mode:        "PI_CODING_AGENT_DIR + skills/",
+		materialize: materializePi,
+	})
+	RegisterOverlayAdapter(funcOverlayAdapter{
+		kind:        "antigravity",
+		mode:        "ANTIGRAVITY_SKILLS_DIR + MCP Profile",
+		materialize: materializeAntigravity,
+	})
+	RegisterOverlayAdapter(funcOverlayAdapter{
+		kind:        "mcode",
+		mode:        "MINIMAX_DATA_DIR (scoped) + skills/ + mcp.json",
+		materialize: materializeGeneric,
+	})
+	for _, nativeKind := range []string{"roami", "native"} {
+		RegisterOverlayAdapter(funcOverlayAdapter{
+			kind:          nativeKind,
+			mode:          "agent-runtime per-session hot reload",
+			hotReloadable: true,
+			materialize: func(root string, spec OverlaySpec, skills []SkillInput, mcps []MCPServerInput, _ map[string]string, res *MaterializedOverlay) error {
+				return materializeRoamiNative(root, spec, skills, mcps, res)
+			},
+		})
+	}
+}
+
 // Materialize builds an isolated per-session overlay under <dataDir>/sdk-overlays/<sessionId>.
-// It never writes to user-global ~/.claude, ~/.codex, or ~/.agents directories.
+// It never writes to user-global agent configuration directories.
 func Materialize(dataDir string, spec OverlaySpec, secrets map[string]string) (*MaterializedOverlay, error) {
 	if !ValidateName(spec.SessionID) {
 		return nil, fmt.Errorf("invalid session id %q", spec.SessionID)
@@ -142,36 +185,10 @@ func Materialize(dataDir string, spec OverlaySpec, secrets map[string]string) (*
 		MCPNames:   mcpNames,
 	}
 
-	switch strings.ToLower(spec.Agent) {
-	case "claude":
-		if err := materializeClaude(root, spec, activeSkills, activeMCPs, secrets, res); err != nil {
-			return nil, err
-		}
-	case "codex":
-		if err := materializeCodex(root, spec, activeSkills, activeMCPs, secrets, res); err != nil {
-			return nil, err
-		}
-	case "opencode":
-		if err := materializeOpenCode(root, spec, activeSkills, activeMCPs, secrets, res); err != nil {
-			return nil, err
-		}
-	case "pi":
-		if err := materializePi(root, spec, activeSkills, activeMCPs, secrets, res); err != nil {
-			return nil, err
-		}
-	case "antigravity":
-		if err := materializeAntigravity(root, spec, activeSkills, activeMCPs, secrets, res); err != nil {
-			return nil, err
-		}
-	case "roami", "native":
-		res.HotReloadable = true
-		if err := materializeRoamiNative(root, spec, activeSkills, activeMCPs, res); err != nil {
-			return nil, err
-		}
-	default:
-		if err := materializeGeneric(root, spec, activeSkills, activeMCPs, secrets, res); err != nil {
-			return nil, err
-		}
+	adapter := LookupOverlayAdapter(spec.Agent)
+	res.HotReloadable = adapter.HotReloadable()
+	if err := adapter.Materialize(root, spec, activeSkills, activeMCPs, secrets, res); err != nil {
+		return nil, err
 	}
 
 	manifestBytes, _ := json.MarshalIndent(overlayManifest{

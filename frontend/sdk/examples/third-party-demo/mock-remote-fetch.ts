@@ -14,6 +14,7 @@ const DEMO_AGENTS: AgentDescriptor[] = [
   { kind: 'opencode', displayName: 'OpenCode', interactive: true, models: true, renderedChat: true, hotReloadable: false, overlayMode: 'XDG_CONFIG_HOME + OPENCODE_CONFIG' },
   { kind: 'pi', displayName: 'Pi', interactive: true, models: true, renderedChat: true, hotReloadable: false, overlayMode: 'PI_CODING_AGENT_DIR + skills/' },
   { kind: 'antigravity', displayName: 'Antigravity', interactive: true, models: true, renderedChat: true, hotReloadable: false, overlayMode: 'ANTIGRAVITY_SKILLS_DIR + MCP Profile' },
+  { kind: 'mcode', displayName: 'MiniMax Code', interactive: true, models: true, renderedChat: true, hotReloadable: false, requiresScopedLaunch: true, overlayMode: 'MINIMAX_DATA_DIR (scoped) + skills/ + mcp.json' },
   { kind: 'roami', displayName: 'Roami 助手', interactive: true, models: true, renderedChat: true, hotReloadable: true, overlayMode: 'agent-runtime per-session 热重载' },
 ]
 

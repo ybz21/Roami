@@ -138,4 +138,89 @@ describe('<RoamiAgentStudio /> remote embedding', () => {
       expect(client.getEndpoint().serverUrl).toBe('https://roami-bj.example.com:13579')
     })
   })
+
+  it('dynamically discovers and switches to newly registered server agents without SDK hardcoding', async () => {
+    let activeAgent = 'claude'
+    const dynamicFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const method = init?.method || 'GET'
+      const json = (data: unknown) =>
+        new Response(JSON.stringify({ data }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+      if (url.includes('/api/sdk/health')) {
+        return json({ ok: true, roamiVersion: '2.6.0', agents: 3, nativeTerminal: true })
+      }
+      if (url.includes('/api/sdk/agents')) {
+        return json({
+          agents: [
+            { kind: 'claude', displayName: 'Claude Code', interactive: true, models: true, renderedChat: true, hotReloadable: false, overlayMode: 'CLAUDE_CONFIG_DIR + --mcp-config' },
+            { kind: 'mcode', displayName: 'MiniMax Code', interactive: true, models: true, renderedChat: true, hotReloadable: false, requiresScopedLaunch: true, overlayMode: 'MINIMAX_DATA_DIR (scoped) + skills/ + mcp.json' },
+            { kind: 'future-harness', displayName: 'Future Harness', interactive: true, models: true, renderedChat: true, hotReloadable: false, overlayMode: 'ROAMI_SDK_OVERLAY_DIR + skills/ + mcp.json' },
+          ],
+        })
+      }
+      if (url.includes('/api/sdk/sessions') && method === 'POST' && !url.includes('/switch-agent')) {
+        const body = JSON.parse(String(init?.body || '{}'))
+        activeAgent = body.agent || 'claude'
+        return json({
+          sessionId: 'sdk_dyn_1',
+          workspaceId: 'ws_dyn_1',
+          agent: activeAgent,
+          workdir: '/srv/workspaces/demo',
+          folders: [],
+          skills: [],
+          mcps: [],
+          nativeSession: false,
+          createdAt: new Date().toISOString(),
+        })
+      }
+      if (url.includes('/switch-agent')) {
+        const body = JSON.parse(String(init?.body || '{}'))
+        activeAgent = body.agent
+        return json({
+          previousSessionId: 'sdk_dyn_1',
+          strategy: body.strategy,
+          session: {
+            sessionId: 'sdk_dyn_2',
+            workspaceId: 'ws_dyn_1',
+            agent: activeAgent,
+            workdir: '/srv/workspaces/demo',
+            folders: [],
+            skills: [],
+            mcps: [],
+            nativeSession: false,
+            createdAt: new Date().toISOString(),
+          },
+        })
+      }
+      if (url.includes('/files')) {
+        return json({ workspace: { id: 'ws_dyn_1', mode: 'path', workdir: '/srv/workspaces/demo', ephemeral: false, readOnly: false, folders: [], createdAt: '', totalBytes: 0 }, files: [] })
+      }
+      return json({})
+    })
+
+    const client = new RoamiClient({
+      serverUrl: 'https://roami-remote.example.com:13579',
+      fetch: dynamicFetch as typeof globalThis.fetch,
+    })
+
+    render(
+      <RoamiProvider client={client} locale="zh-CN">
+        <RoamiAgentStudio workspace={{ mode: 'path', path: '/srv/workspaces/demo' }} />
+      </RoamiProvider>,
+    )
+
+    fireEvent.click(screen.getByLabelText('选择智能体'))
+    await waitFor(() => {
+      expect(screen.getByText('MiniMax Code')).toBeTruthy()
+      expect(screen.getByText('Future Harness')).toBeTruthy()
+    })
+
+    fireEvent.click(screen.getByText('Future Harness'))
+    await waitFor(() => {
+      expect(screen.getByLabelText('选择智能体').textContent).toContain('Future Harness')
+    })
+  })
 })

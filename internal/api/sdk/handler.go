@@ -14,6 +14,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/ybz21/Roami/internal/agent"
+	agentlifecycle "github.com/ybz21/Roami/internal/agent/lifecycle"
 	"github.com/ybz21/Roami/internal/api/respond"
 	"github.com/ybz21/Roami/internal/sdk"
 	"github.com/ybz21/Roami/internal/server/auth"
@@ -47,8 +48,23 @@ type Handler struct {
 	Worktree      *worktree.Service
 	NativeBackend sessionbackend.SessionBackend
 
+	cfgMu    sync.RWMutex
 	mu       sync.RWMutex
 	sessions map[string]*SessionRecord
+}
+
+// CurrentConfig returns a snapshot of the live SDK configuration.
+func (h *Handler) CurrentConfig() config.SDK {
+	h.cfgMu.RLock()
+	defer h.cfgMu.RUnlock()
+	return h.Config
+}
+
+// UpdateConfig hot-reloads the live SDK configuration in memory.
+func (h *Handler) UpdateConfig(next config.SDK) {
+	h.cfgMu.Lock()
+	h.Config = next
+	h.cfgMu.Unlock()
 }
 
 func NewHandler(a *auth.Auth, cfg config.SDK, dataDir, version string, wt *worktree.Service, native sessionbackend.SessionBackend) *Handler {
@@ -71,32 +87,9 @@ func (h *Handler) Health(c *gin.Context) {
 		"sdkVersion":     "1.0.0",
 		"roamiVersion":   h.Version,
 		"nativeTerminal": h.NativeBackend != nil,
-		"agents":         len(sdkAgentDescriptors()) + 1,
+		"agents":         len(agent.Descriptors()) + 1,
 		"serverTime":     time.Now().UTC().Format(time.RFC3339),
 	}})
-}
-
-func sdkSupportsAgent(kind string) bool {
-	return !strings.EqualFold(strings.TrimSpace(kind), "mcode")
-}
-
-func sdkAgentDescriptors() []agent.Descriptor {
-	descriptors := agent.Descriptors()
-	available := descriptors[:0]
-	for _, descriptor := range descriptors {
-		if sdkSupportsAgent(descriptor.Kind) {
-			available = append(available, descriptor)
-		}
-	}
-	return available
-}
-
-func requireSDKAgent(c *gin.Context, kind string) bool {
-	if sdkSupportsAgent(kind) {
-		return true
-	}
-	respond.LifecycleError(c, errors.New("LIFECYCLE_MCODE_SCOPED_LAUNCH_REQUIRED"))
-	return false
 }
 
 // IssueToken POST /api/sdk/tokens — called by a third-party BFF (with Master SDK API Key)
@@ -117,8 +110,13 @@ func (h *Handler) IssueToken(c *gin.Context) {
 			authedByAdmin = h.Auth.VerifyCookieToken(tok)
 		}
 	}
+	cfg := h.CurrentConfig()
 	if !authedByKey && !authedByAdmin {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": gin.H{"code": "UNAUTHORIZED", "message": "valid SDK API key or admin session required"}})
+		msg := "valid SDK API key or admin session required"
+		if strings.TrimSpace(cfg.APIKey) == "" {
+			msg = "SDK API key is not configured on this Roami server; configure sdk.api_key in Settings > Agent UI SDK or config.yaml"
+		}
+		c.JSON(http.StatusUnauthorized, gin.H{"error": gin.H{"code": "UNAUTHORIZED", "message": msg}})
 		return
 	}
 
@@ -149,10 +147,10 @@ func (h *Handler) IssueToken(c *gin.Context) {
 	// Narrow requested roots against server-configured AllowedRoots if set.
 	roots := req.AllowedRoots
 	if len(roots) == 0 {
-		roots = append([]string(nil), h.Config.AllowedRoots...)
-	} else if len(h.Config.AllowedRoots) > 0 {
+		roots = append([]string(nil), cfg.AllowedRoots...)
+	} else if len(cfg.AllowedRoots) > 0 {
 		for _, r := range roots {
-			if _, err := sdk.ValidatePathWithinRoots(r, h.Config.AllowedRoots); err != nil {
+			if _, err := sdk.ValidatePathWithinRoots(r, cfg.AllowedRoots); err != nil {
 				c.JSON(http.StatusForbidden, gin.H{"error": gin.H{"code": "FORBIDDEN_BY_POLICY", "message": "requested root exceeds server allowed_roots"}})
 				return
 			}
@@ -161,11 +159,11 @@ func (h *Handler) IssueToken(c *gin.Context) {
 
 	mcpHosts := req.AllowedMCPHosts
 	if len(mcpHosts) == 0 {
-		mcpHosts = append([]string(nil), h.Config.AllowedMCPHosts...)
+		mcpHosts = append([]string(nil), cfg.AllowedMCPHosts...)
 	}
 	maxUpload := req.MaxUploadBytes
-	if maxUpload <= 0 || (h.Config.MaxUploadBytes > 0 && maxUpload > h.Config.MaxUploadBytes) {
-		maxUpload = h.Config.MaxUploadBytes
+	if maxUpload <= 0 || (cfg.MaxUploadBytes > 0 && maxUpload > cfg.MaxUploadBytes) {
+		maxUpload = cfg.MaxUploadBytes
 	}
 	allowEphemeral := true
 	if req.AllowCreateEphemeral != nil {
@@ -224,51 +222,47 @@ func (h *Handler) IssueWSTicket(c *gin.Context) {
 	}})
 }
 
-// Agents GET /api/sdk/agents — returns available agents filtered by EmbedToken policy.
+// Agents GET /api/sdk/agents — dynamically exposes all host-registered agents filtered by EmbedToken policy.
 func (h *Handler) Agents(c *gin.Context) {
 	claims, _ := auth.SDKClaimsFromContext(c.Request.Context())
 	type agentInfo struct {
-		Kind          string `json:"kind"`
-		DisplayName   string `json:"displayName"`
-		Command       string `json:"command,omitempty"`
-		Interactive   bool   `json:"interactive"`
-		Models        bool   `json:"models"`
-		RenderedChat  bool   `json:"renderedChat"`
-		HotReloadable bool   `json:"hotReloadable"`
-		OverlayMode   string `json:"overlayMode"`
+		Kind                 string `json:"kind"`
+		DisplayName          string `json:"displayName"`
+		Command              string `json:"command,omitempty"`
+		Interactive          bool   `json:"interactive"`
+		Models               bool   `json:"models"`
+		RenderedChat         bool   `json:"renderedChat"`
+		HotReloadable        bool   `json:"hotReloadable"`
+		RequiresScopedLaunch bool   `json:"requiresScopedLaunch,omitempty"`
+		OverlayMode          string `json:"overlayMode"`
 	}
-	overlayModes := map[string]string{
-		"claude":      "CLAUDE_CONFIG_DIR + --mcp-config + --add-dir",
-		"codex":       "CODEX_HOME + config.toml + --add-dir",
-		"opencode":    "XDG_CONFIG_HOME + OPENCODE_CONFIG",
-		"pi":          "PI_CODING_AGENT_DIR + skills/",
-		"antigravity": "ANTIGRAVITY_SKILLS_DIR + MCP Profile",
-		"roami":       "agent-runtime per-session hot reload",
-	}
-	list := make([]agentInfo, 0, 8)
-	for _, d := range sdkAgentDescriptors() {
+	descriptors := agent.Descriptors()
+	list := make([]agentInfo, 0, len(descriptors)+1)
+	for _, d := range descriptors {
 		if !claims.AllowsAgent(d.Kind) {
 			continue
 		}
 		list = append(list, agentInfo{
-			Kind:         d.Kind,
-			DisplayName:  d.DisplayName,
-			Command:      d.Command,
-			Interactive:  d.Interactive,
-			Models:       d.Models,
-			RenderedChat: d.Kind == "claude" || d.Kind == "codex" || d.Kind == "opencode" || d.Kind == "pi",
-			OverlayMode:  overlayModes[d.Kind],
+			Kind:                 d.Kind,
+			DisplayName:          d.DisplayName,
+			Command:              d.Command,
+			Interactive:          d.Interactive,
+			Models:               d.Models,
+			RenderedChat:         d.Interactive,
+			HotReloadable:        sdk.IsHotReloadable(d.Kind),
+			RequiresScopedLaunch: agentlifecycle.RequiresScopedLaunch(d.Kind),
+			OverlayMode:          sdk.OverlayModeFor(d.Kind),
 		})
 	}
-	if claims.AllowsAgent("roami") {
+	if claims.AllowsAgent(nativeRuntimeAgentKind) {
 		list = append(list, agentInfo{
-			Kind:          "roami",
+			Kind:          nativeRuntimeAgentKind,
 			DisplayName:   "Roami",
 			Interactive:   true,
 			Models:        true,
 			RenderedChat:  true,
-			HotReloadable: true,
-			OverlayMode:   overlayModes["roami"],
+			HotReloadable: sdk.IsHotReloadable(nativeRuntimeAgentKind),
+			OverlayMode:   sdk.OverlayModeFor(nativeRuntimeAgentKind),
 		})
 	}
 	c.JSON(http.StatusOK, gin.H{"data": gin.H{"agents": list}})
@@ -277,8 +271,9 @@ func (h *Handler) Agents(c *gin.Context) {
 func (h *Handler) effectivePolicy(c *gin.Context) sdk.Policy {
 	claims, ok := auth.SDKClaimsFromContext(c.Request.Context())
 	if !ok {
+		cfg := h.CurrentConfig()
 		// Authenticated via admin cookie: derive defaults from server SDK config.
-		roots := h.Config.AllowedRoots
+		roots := cfg.AllowedRoots
 		if len(roots) == 0 {
 			roots = []string{"*"}
 		}
@@ -286,9 +281,9 @@ func (h *Handler) effectivePolicy(c *gin.Context) sdk.Policy {
 			AllowedRoots:         roots,
 			AllowCreateEphemeral: true,
 			AllowWorktree:        true,
-			MaxUploadBytes:       h.Config.MaxUploadBytes,
+			MaxUploadBytes:       cfg.MaxUploadBytes,
 			AllowInlineSkills:    true,
-			AllowedMCPHosts:      h.Config.AllowedMCPHosts,
+			AllowedMCPHosts:      cfg.AllowedMCPHosts,
 		}
 	}
 	return sdk.Policy{
@@ -429,19 +424,20 @@ func (h *Handler) CreateSession(c *gin.Context) {
 		return
 	}
 	claims, _ := auth.SDKClaimsFromContext(c.Request.Context())
-	agentKind := strings.TrimSpace(req.Agent)
+	agentKind := normalizeAgentKind(req.Agent)
 	if agentKind == "" {
-		if claims != nil && claims.DefaultAgent != "" {
-			agentKind = claims.DefaultAgent
+		if claims != nil && strings.TrimSpace(claims.DefaultAgent) != "" {
+			agentKind = normalizeAgentKind(claims.DefaultAgent)
 		} else {
-			agentKind = "claude"
+			agentKind = defaultSDKAgentKind()
 		}
+	}
+	if !isRegisteredAgent(agentKind) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "UNKNOWN_AGENT_KIND", "message": fmt.Sprintf("agent %q is not registered", agentKind)}})
+		return
 	}
 	if !claims.AllowsAgent(agentKind) {
 		c.JSON(http.StatusForbidden, gin.H{"error": gin.H{"code": "FORBIDDEN_BY_POLICY", "message": fmt.Sprintf("agent %q not allowed", agentKind)}})
-		return
-	}
-	if !requireSDKAgent(c, agentKind) {
 		return
 	}
 	policy := h.effectivePolicy(c)
@@ -454,6 +450,16 @@ func (h *Handler) CreateSession(c *gin.Context) {
 	for _, m := range req.MCPs {
 		if err := sdk.ValidateMCP(m, policy); err != nil {
 			writePolicyError(c, err)
+			return
+		}
+	}
+
+	var launchPlan *preparedNativeLaunch
+	if h.NativeBackend != nil && agentKind != nativeRuntimeAgentKind && agentlifecycle.RequiresScopedLaunch(agentKind) {
+		var prepErr error
+		launchPlan, prepErr = h.prepareNativeLaunch(c.Request.Context(), agentKind, req.Model, h.DataDir)
+		if prepErr != nil {
+			respond.LifecycleError(c, prepErr)
 			return
 		}
 	}
@@ -498,21 +504,31 @@ func (h *Handler) CreateSession(c *gin.Context) {
 	}
 
 	nativeStarted := false
-	if h.NativeBackend != nil && agentKind != "roami" {
+	if h.NativeBackend != nil && agentKind != nativeRuntimeAgentKind {
+		if launchPlan == nil {
+			var prepErr error
+			launchPlan, prepErr = h.prepareNativeLaunch(c.Request.Context(), agentKind, req.Model, ws.Workdir)
+			if prepErr != nil {
+				_ = sdk.Cleanup(h.DataDir, sessID)
+				respond.LifecycleError(c, prepErr)
+				return
+			}
+		}
 		label := strings.TrimSpace(req.Label)
 		if label == "" {
 			label = fmt.Sprintf("sdk:%s", agentKind)
 		}
+		paneEnv := mergeLaunchEnv(overlay, launchPlan.scopedEnv)
 		_, err := h.NativeBackend.Create(c.Request.Context(), sessionbackend.CreateSpec{
 			SessionID:  sessID,
 			Label:      label,
 			Dir:        ws.Workdir,
-			Env:        overlay.Env,
+			Env:        paneEnv,
 			LoginShell: true,
 		})
 		if err == nil {
 			nativeStarted = true
-			h.launchAgentInNativePane(c.Request.Context(), sessID, agentKind, req.Model, overlay, req.Prompt)
+			h.launchAgentInNativePane(c.Request.Context(), sessID, launchPlan, req.Model, overlay, req.Prompt)
 		}
 	}
 
@@ -537,24 +553,11 @@ func (h *Handler) CreateSession(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"data": rec})
 }
 
-func (h *Handler) launchAgentInNativePane(ctx context.Context, sessionID, kind, model string, overlay *sdk.MaterializedOverlay, prompt string) {
-	if !sdkSupportsAgent(kind) {
+func (h *Handler) launchAgentInNativePane(ctx context.Context, sessionID string, plan *preparedNativeLaunch, model string, overlay *sdk.MaterializedOverlay, prompt string) {
+	cmd := buildNativeLaunchCommand(plan, model, overlay, prompt)
+	if cmd == "" {
 		return
 	}
-	a := agent.Get(kind)
-	if a == nil {
-		return
-	}
-	args := a.InteractiveArgs(agent.StartOpts{Model: model})
-	args = append(args, overlay.LaunchArgs...)
-	parts := append([]string{a.Bin()}, args...)
-	if strings.TrimSpace(prompt) != "" {
-		parts = append(parts, prompt)
-	}
-	for i, arg := range parts {
-		parts[i] = shellSingleQuote(arg)
-	}
-	cmd := strings.Join(parts, " ")
 	_, _ = h.NativeBackend.Submit(ctx, sessionbackend.Target{SessionID: sessionID}, sessionbackend.SubmitReq{
 		RequestID:   "launch-" + sessionID,
 		Payload:     cmd,
@@ -641,19 +644,30 @@ func (h *Handler) SwitchAgent(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_REQUEST", "message": "agent is required"}})
 		return
 	}
+	targetAgent := normalizeAgentKind(req.Agent)
+	if !isRegisteredAgent(targetAgent) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "UNKNOWN_AGENT_KIND", "message": fmt.Sprintf("agent %q is not registered", targetAgent)}})
+		return
+	}
 	claims, _ := auth.SDKClaimsFromContext(c.Request.Context())
-	if !claims.AllowsAgent(req.Agent) {
+	if !claims.AllowsAgent(targetAgent) {
 		c.JSON(http.StatusForbidden, gin.H{"error": gin.H{"code": "FORBIDDEN_BY_POLICY", "message": "agent not allowed"}})
 		return
 	}
-	if !requireSDKAgent(c, req.Agent) {
-		return
+	var launchPlan *preparedNativeLaunch
+	if h.NativeBackend != nil && targetAgent != nativeRuntimeAgentKind {
+		var prepErr error
+		launchPlan, prepErr = h.prepareNativeLaunch(c.Request.Context(), targetAgent, req.Model, prev.Workdir)
+		if prepErr != nil {
+			respond.LifecycleError(c, prepErr)
+			return
+		}
 	}
 	policy := h.effectivePolicy(c)
 	newID := newSDKSessionID()
 	overlay, err := sdk.Materialize(h.DataDir, sdk.OverlaySpec{
 		SessionID: newID,
-		Agent:     req.Agent,
+		Agent:     targetAgent,
 		Model:     req.Model,
 		Workdir:   prev.Workdir,
 		Folders:   prev.Folders,
@@ -666,12 +680,13 @@ func (h *Handler) SwitchAgent(c *gin.Context) {
 	}
 
 	nativeStarted := false
-	if h.NativeBackend != nil && req.Agent != "roami" {
+	if h.NativeBackend != nil && targetAgent != nativeRuntimeAgentKind {
+		paneEnv := mergeLaunchEnv(overlay, launchPlan.scopedEnv)
 		_, err := h.NativeBackend.Create(c.Request.Context(), sessionbackend.CreateSpec{
 			SessionID:  newID,
-			Label:      fmt.Sprintf("sdk:%s", req.Agent),
+			Label:      fmt.Sprintf("sdk:%s", targetAgent),
 			Dir:        prev.Workdir,
-			Env:        overlay.Env,
+			Env:        paneEnv,
 			LoginShell: true,
 		})
 		if err == nil {
@@ -680,14 +695,14 @@ func (h *Handler) SwitchAgent(c *gin.Context) {
 			if req.Strategy == "handoff" && strings.TrimSpace(req.HandoffBrief) != "" {
 				prompt = req.HandoffBrief
 			}
-			h.launchAgentInNativePane(c.Request.Context(), newID, req.Agent, req.Model, overlay, prompt)
+			h.launchAgentInNativePane(c.Request.Context(), newID, launchPlan, req.Model, overlay, prompt)
 		}
 	}
 
 	rec := &SessionRecord{
 		ID:            newID,
 		WorkspaceID:   prev.WorkspaceID,
-		Agent:         req.Agent,
+		Agent:         targetAgent,
 		Model:         req.Model,
 		Workdir:       prev.Workdir,
 		Branch:        prev.Branch,
