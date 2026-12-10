@@ -126,9 +126,13 @@ export interface MaterializedOverlay {
   mcpNames: string[]
 }
 
+export type SessionMode = 'multi' | 'bound' | 'single' | 'controlled'
+
 export interface SessionRecord {
   sessionId: string
   workspaceId: string
+  scopeKey?: string
+  title?: string
   agent: AgentKind
   model?: string
   workdir: string
@@ -136,21 +140,88 @@ export interface SessionRecord {
   folders: FolderMount[]
   skills: SkillInput[]
   mcps: McpServerInput[]
+  contextEnvelope?: Record<string, unknown>
+  generation?: number
+  providerSessionId?: string
+  state?: 'created' | 'running' | 'hibernated' | 'archived' | 'deleted' | string
   overlay?: MaterializedOverlay
   nativeSession: boolean
+  lastActiveAt?: string
   createdAt: string
 }
 
 export interface CreateSessionInput {
   agent?: AgentKind
   model?: string
+  scopeKey?: string
+  title?: string
   workspaceId?: string
   workspace?: WorkspaceInput
   folders?: FolderMount[]
   skills?: SkillInput[]
   mcps?: McpServerInput[]
+  contextEnvelope?: Record<string, unknown>
   label?: string
   prompt?: string
+}
+
+export interface EnsureSessionResult {
+  session: SessionRecord
+  resumed: boolean
+}
+
+export interface ResetSessionResult {
+  session: SessionRecord
+  reset: boolean
+}
+
+export interface SessionTailResult {
+  lines: string[]
+  running: boolean
+}
+
+export interface WorkspaceFileContent {
+  path: string
+  size: number
+  truncated: boolean
+  isBinary: boolean
+  content: string
+}
+
+export interface UserSkillRecord {
+  id: string
+  name: string
+  description?: string
+  source: 'upload_archive' | 'upload_dir' | 'inline' | string
+  fileCount: number
+  totalBytes: number
+  enabledDefault: boolean
+  createdAt: string
+  updatedAt: string
+}
+
+export interface UserMCPRecord {
+  id: string
+  name: string
+  transport: 'streamable_http' | 'sse' | 'stdio_template' | string
+  url?: string
+  templateId?: string
+  headerKeys?: string[]
+  headerSecretRefs?: Record<string, string>
+  enabledDefault: boolean
+  createdAt: string
+  updatedAt: string
+}
+
+export interface MCPImportRejection {
+  name: string
+  code: string
+  reason: string
+}
+
+export interface MCPImportResult {
+  imported: UserMCPRecord[]
+  rejected: MCPImportRejection[]
 }
 
 export interface SwitchAgentInput {
@@ -163,6 +234,7 @@ export interface SwitchAgentInput {
 export interface MintTokenRequest {
   subject?: string
   appId?: string
+  tenantId?: string
   ttlSeconds?: number
   scopes?: string[]
   allowedAgents?: AgentKind[]

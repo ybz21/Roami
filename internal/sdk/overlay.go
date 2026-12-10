@@ -43,6 +43,7 @@ type MCPServerInput struct {
 	Transport        string            `json:"transport"` // "ref" | "streamable_http" | "sse" | "stdio"
 	RefName          string            `json:"refName,omitempty"`
 	URL              string            `json:"url,omitempty"`
+	Command          string            `json:"command,omitempty"`
 	TemplateID       string            `json:"templateId,omitempty"`
 	Args             []string          `json:"args,omitempty"`
 	Headers          map[string]string `json:"headers,omitempty"`
@@ -71,27 +72,33 @@ type FolderMount struct {
 
 // OverlaySpec captures all per-session capabilities to materialize before agent launch.
 type OverlaySpec struct {
-	SessionID string
-	Agent     string
-	Model     string
-	Workdir   string
-	Folders   []FolderMount
-	Skills    []SkillInput
-	MCPs      []MCPServerInput
+	SessionID         string
+	Owner             Principal
+	DataDir           string
+	ProviderSessionID string
+	Resume            bool
+	Agent             string
+	Model             string
+	Workdir           string
+	Folders           []FolderMount
+	Skills            []SkillInput
+	MCPs              []MCPServerInput
 }
 
 // MaterializedOverlay holds the isolated directory, process-scoped env, and launch args.
 type MaterializedOverlay struct {
-	SessionID     string            `json:"sessionId"`
-	Agent         string            `json:"agent"`
-	OverlayDir    string            `json:"overlayDir"`
-	Env           []string          `json:"-"`
-	EnvPreview    map[string]string `json:"envPreview"`
-	LaunchArgs    []string          `json:"launchArgs"`
-	LaunchPreview string            `json:"launchPreview"`
-	HotReloadable bool              `json:"hotReloadable"`
-	SkillNames    []string          `json:"skillNames"`
-	MCPNames      []string          `json:"mcpNames"`
+	SessionID         string            `json:"sessionId"`
+	Agent             string            `json:"agent"`
+	OverlayDir        string            `json:"overlayDir"`
+	TranscriptRoot    string            `json:"transcriptRoot,omitempty"`
+	ProviderSessionID string            `json:"providerSessionId,omitempty"`
+	Env               []string          `json:"-"`
+	EnvPreview        map[string]string `json:"envPreview"`
+	LaunchArgs        []string          `json:"launchArgs"`
+	LaunchPreview     string            `json:"launchPreview"`
+	HotReloadable     bool              `json:"hotReloadable"`
+	SkillNames        []string          `json:"skillNames"`
+	MCPNames          []string          `json:"mcpNames"`
 }
 
 type overlayManifest struct {
@@ -176,13 +183,18 @@ func Materialize(dataDir string, spec OverlaySpec, secrets map[string]string) (*
 		}
 	}
 
+	if spec.DataDir == "" {
+		spec.DataDir = dataDir
+	}
+	spec.Owner = spec.Owner.Normalize()
 	res := &MaterializedOverlay{
-		SessionID:  spec.SessionID,
-		Agent:      spec.Agent,
-		OverlayDir: root,
-		EnvPreview: make(map[string]string),
-		SkillNames: skillNames,
-		MCPNames:   mcpNames,
+		SessionID:         spec.SessionID,
+		Agent:             spec.Agent,
+		OverlayDir:        root,
+		ProviderSessionID: strings.TrimSpace(spec.ProviderSessionID),
+		EnvPreview:        make(map[string]string),
+		SkillNames:        skillNames,
+		MCPNames:          mcpNames,
 	}
 
 	adapter := LookupOverlayAdapter(spec.Agent)
@@ -334,16 +346,27 @@ func materializeClaude(root string, spec OverlaySpec, skills []SkillInput, mcps 
 	if err := materializeSkillsInto(filepath.Join(cfgDir, "skills"), skills); err != nil {
 		return err
 	}
-	// Preserve existing login, onboarding & PID-to-session tracking by symlinking into isolated CLAUDE_CONFIG_DIR.
+	// Isolate per-user projects/ and sessions/ under sdk-tenants/<app>/<tenant>/<user>/agent-state/claude
+	// so multi-user histories, memories, and /resume NEVER mix with each other or with host ~/.claude.
+	userClaudeState := spec.Owner.AgentStateDir(spec.DataDir, "claude")
+	isolatedProjects := filepath.Join(userClaudeState, "projects")
+	isolatedSessions := filepath.Join(userClaudeState, "sessions")
+	if err := os.MkdirAll(isolatedProjects, 0o700); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(isolatedSessions, 0o700); err != nil {
+		return err
+	}
+	_ = os.Symlink(isolatedProjects, filepath.Join(cfgDir, "projects"))
+	_ = os.Symlink(isolatedSessions, filepath.Join(cfgDir, "sessions"))
+	res.TranscriptRoot = isolatedProjects
+
+	// Link read-only auth/model settings so Claude launches without onboarding prompts.
 	if home, err := os.UserHomeDir(); err == nil {
 		srcClaude := filepath.Join(home, ".claude")
-		if _, err := os.Stat(srcClaude); err == nil {
-			_ = os.MkdirAll(filepath.Join(srcClaude, "sessions"), 0o700)
-		}
-		for _, keep := range []string{".credentials.json", "settings.json", "projects", "sessions"} {
+		for _, keep := range []string{".credentials.json", "settings.json"} {
 			symlinkUserFileIfExists(filepath.Join(srcClaude, keep), filepath.Join(cfgDir, keep))
 		}
-		// Claude Code reads onboarding/trust state from $CLAUDE_CONFIG_DIR/.claude.json when CLAUDE_CONFIG_DIR is set.
 		if _, err := os.Stat(filepath.Join(home, ".claude.json")); err == nil {
 			symlinkUserFileIfExists(filepath.Join(home, ".claude.json"), filepath.Join(cfgDir, ".claude.json"))
 		} else {
@@ -359,6 +382,13 @@ func materializeClaude(root string, spec OverlaySpec, skills []SkillInput, mcps 
 
 	res.Env = append(res.Env, "CLAUDE_CONFIG_DIR="+cfgDir)
 	res.EnvPreview["CLAUDE_CONFIG_DIR"] = cfgDir
+	if pid := strings.TrimSpace(spec.ProviderSessionID); pid != "" {
+		if spec.Resume {
+			res.LaunchArgs = append(res.LaunchArgs, "--resume", pid)
+		} else {
+			res.LaunchArgs = append(res.LaunchArgs, "--session-id", pid)
+		}
+	}
 	if len(mcps) > 0 {
 		res.LaunchArgs = append(res.LaunchArgs, "--mcp-config", mcpPath, "--strict-mcp-config")
 	}
@@ -377,11 +407,17 @@ func materializeCodex(root string, spec OverlaySpec, skills []SkillInput, mcps [
 	if err := materializeSkillsInto(filepath.Join(codexHome, "skills"), skills); err != nil {
 		return err
 	}
+	// Isolate per-user Codex sessions under sdk-tenants/<app>/<tenant>/<user>/agent-state/codex/sessions.
+	isolatedSessions := filepath.Join(spec.Owner.AgentStateDir(spec.DataDir, "codex"), "sessions")
+	if err := os.MkdirAll(isolatedSessions, 0o700); err != nil {
+		return err
+	}
+	_ = os.Symlink(isolatedSessions, filepath.Join(codexHome, "sessions"))
+	res.TranscriptRoot = isolatedSessions
+
 	if home, err := os.UserHomeDir(); err == nil {
 		srcCodex := filepath.Join(home, ".codex")
-		for _, keep := range []string{"auth.json", "sessions"} {
-			symlinkUserFileIfExists(filepath.Join(srcCodex, keep), filepath.Join(codexHome, keep))
-		}
+		symlinkUserFileIfExists(filepath.Join(srcCodex, "auth.json"), filepath.Join(codexHome, "auth.json"))
 	}
 	var tomlBuf, redactedBuf strings.Builder
 	for _, m := range mcps {

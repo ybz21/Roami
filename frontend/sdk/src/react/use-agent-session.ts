@@ -3,11 +3,16 @@ import type {
   AgentDescriptor,
   AgentKind,
   FolderMount,
+  MCPImportResult,
   McpServerInput,
+  SessionMode,
   SessionRecord,
   SkillInput,
   TranscriptBlock,
   TranscriptMessage,
+  UserMCPRecord,
+  UserSkillRecord,
+  WorkspaceFileContent,
   WorkspaceFileInfo,
   WorkspaceInput,
 } from '../client'
@@ -15,11 +20,12 @@ import { useRoamiContext } from './provider'
 
 export interface ChatTimelineItem {
   id: string
-  role: 'user' | 'assistant' | 'system'
+  role: 'user' | 'assistant' | 'tool' | 'system'
   agent?: AgentKind
   text: string
   blocks?: TranscriptBlock[]
   timestamp: string
+  final?: boolean
   source?: 'transcript' | 'optimistic' | 'system'
 }
 
@@ -27,14 +33,20 @@ export interface UseAgentSessionOptions {
   defaultAgent?: AgentKind
   allowedAgents?: AgentKind[]
   defaultModel?: Partial<Record<string, string>>
+  sessionMode?: SessionMode
+  scopeKey?: string
+  sessionId?: string
   workspace?: WorkspaceInput
   folders?: FolderMount[]
   skills?: SkillInput[]
   mcps?: McpServerInput[]
+  contextEnvelope?: Record<string, unknown>
   autoConnect?: boolean
   pollTranscript?: boolean
+  pollTail?: boolean
   onAgentChange?: (event: { from?: AgentKind; to: AgentKind; sessionId: string; strategy: 'init' | 'clean' | 'handoff' }) => void
   onWorkspaceChange?: (workdir: string, workspaceId: string) => void
+  onSessionChange?: (session: SessionRecord) => void
   onError?: (err: Error) => void
 }
 
@@ -56,13 +68,20 @@ function normalizeTranscriptTurn(
   const text = extractPlainText(blocks)
   if (!text && blocks.length === 0) return null
   const role: ChatTimelineItem['role'] =
-    msg.role === 'user' ? 'user' : msg.role === 'system' ? 'system' : 'assistant'
+    msg.role === 'user'
+      ? 'user'
+      : msg.role === 'tool'
+        ? 'tool'
+        : msg.role === 'system'
+          ? 'system'
+          : 'assistant'
   return {
     id: msg.id ? `tr_${msg.id}` : `tr_${fileKey}_${index}_${role}_${msg.ts || ''}`,
     role,
     agent: role === 'assistant' ? agent : undefined,
     text,
     blocks,
+    final: msg.final,
     timestamp: msg.ts || new Date().toISOString(),
     source: 'transcript',
   }
@@ -89,6 +108,14 @@ function buildSeedAgents(allowedAgents?: AgentKind[], defaultAgent?: AgentKind):
 
 export function useAgentSession(opts: UseAgentSessionOptions) {
   const { client, endpoint } = useRoamiContext()
+  const sessionMode: SessionMode = opts.sessionMode || 'multi'
+  const effectiveScopeKey =
+    sessionMode === 'bound'
+      ? opts.scopeKey || 'default'
+      : sessionMode === 'single'
+        ? opts.scopeKey || 'single'
+        : opts.scopeKey || ''
+
   const [agents, setAgents] = useState<AgentDescriptor[]>(() =>
     buildSeedAgents(opts.allowedAgents, opts.defaultAgent),
   )
@@ -102,15 +129,21 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const [folders, setFolders] = useState<FolderMount[]>(opts.folders || [])
   const [skills, setSkills] = useState<SkillInput[]>(opts.skills || [])
   const [mcps, setMcps] = useState<McpServerInput[]>(opts.mcps || [])
+  const [userSkills, setUserSkills] = useState<UserSkillRecord[]>([])
+  const [userMcps, setUserMcps] = useState<UserMCPRecord[]>([])
+  const [sessions, setSessions] = useState<SessionRecord[]>([])
   const [session, setSession] = useState<SessionRecord | null>(null)
   const [files, setFiles] = useState<WorkspaceFileInfo[]>([])
   const [messages, setMessages] = useState<ChatTimelineItem[]>([])
   const [awaitingReply, setAwaitingReply] = useState(false)
+  const [tailLines, setTailLines] = useState<string[]>([])
+  const [tailRunning, setTailRunning] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  const transcriptCursorRef = useRef<{ sessionId: string; offset: number; file: string; turnCount: number }>({
+  const transcriptCursorRef = useRef<{ sessionId: string; generation: number; offset: number; file: string; turnCount: number }>({
     sessionId: '',
+    generation: 0,
     offset: 0,
     file: '',
     turnCount: 0,
@@ -120,11 +153,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const latestCallbacks = useRef({
     onAgentChange: opts.onAgentChange,
     onWorkspaceChange: opts.onWorkspaceChange,
+    onSessionChange: opts.onSessionChange,
     onError: opts.onError,
   })
   latestCallbacks.current = {
     onAgentChange: opts.onAgentChange,
     onWorkspaceChange: opts.onWorkspaceChange,
+    onSessionChange: opts.onSessionChange,
     onError: opts.onError,
   }
 
@@ -134,6 +169,61 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     latestCallbacks.current.onError?.(e)
     return e
   }, [])
+
+  const activateSession = useCallback(
+    async (rec: SessionRecord, strategy: 'init' | 'clean' | 'handoff' = 'init', prevAgent?: AgentKind) => {
+      transcriptCursorRef.current = {
+        sessionId: rec.sessionId,
+        generation: rec.generation || 1,
+        offset: 0,
+        file: '',
+        turnCount: 0,
+      }
+      setMessages([])
+      setAwaitingReply(false)
+      setTailLines([])
+      setSession(rec)
+      setAgent(rec.agent)
+      if (rec.folders?.length) setFolders(rec.folders)
+      setSessions((prev) => {
+        const rest = prev.filter((item) => item.sessionId !== rec.sessionId)
+        return [rec, ...rest]
+      })
+      const listing = await client.listWorkspaceFiles(rec.workspaceId).catch(() => null)
+      if (listing) setFiles(listing.files || [])
+      latestCallbacks.current.onSessionChange?.(rec)
+      latestCallbacks.current.onAgentChange?.({
+        from: prevAgent,
+        to: rec.agent,
+        sessionId: rec.sessionId,
+        strategy,
+      })
+      latestCallbacks.current.onWorkspaceChange?.(rec.workdir, rec.workspaceId)
+      return rec
+    },
+    [client],
+  )
+
+  const refreshSessions = useCallback(async () => {
+    try {
+      const list = await client.listSessions(
+        sessionMode === 'bound' && effectiveScopeKey ? { scopeKey: effectiveScopeKey } : undefined,
+      )
+      setSessions(list)
+      return list
+    } catch {
+      return []
+    }
+  }, [client, effectiveScopeKey, sessionMode])
+
+  const refreshLibrary = useCallback(async () => {
+    const [sk, mc] = await Promise.all([
+      client.listUserSkills().catch(() => null),
+      client.listUserMCPs().catch(() => null),
+    ])
+    if (sk) setUserSkills(sk)
+    if (mc) setUserMcps(mc)
+  }, [client])
 
   // Dynamically discover available agents from the remote server registry whenever endpoint changes.
   useEffect(() => {
@@ -154,48 +244,52 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       .catch(() => {
         setAgentsLoaded(true)
       })
+    void refreshLibrary()
     return () => ac.abort()
-  }, [client, endpoint.serverUrl, endpoint.nodeId, opts.allowedAgents])
+  }, [client, endpoint.serverUrl, endpoint.nodeId, opts.allowedAgents, refreshLibrary])
 
-  const startSession = useCallback(
+  const buildSessionPayload = useCallback(
+    (override?: {
+      agent?: AgentKind
+      workspace?: WorkspaceInput
+      folders?: FolderMount[]
+      skills?: SkillInput[]
+      mcps?: McpServerInput[]
+      scopeKey?: string
+      title?: string
+    }) => {
+      const targetAgent = override?.agent || agent
+      return {
+        ...(targetAgent ? { agent: targetAgent } : {}),
+        model: targetAgent ? opts.defaultModel?.[targetAgent] : undefined,
+        scopeKey: override?.scopeKey ?? effectiveScopeKey,
+        title: override?.title,
+        workspace: override?.workspace || workspace,
+        folders: override?.folders || folders,
+        skills: override?.skills || skills,
+        mcps: override?.mcps || mcps,
+        contextEnvelope: opts.contextEnvelope,
+      }
+    },
+    [agent, effectiveScopeKey, folders, mcps, opts.contextEnvelope, opts.defaultModel, skills, workspace],
+  )
+
+  // Explicit new session creation (triggered by "+ 新建" or setWorkdir).
+  const newSession = useCallback(
     async (override?: {
       agent?: AgentKind
       workspace?: WorkspaceInput
       folders?: FolderMount[]
       skills?: SkillInput[]
       mcps?: McpServerInput[]
+      title?: string
     }) => {
-      const targetAgent = override?.agent || agent
-      const targetWs = override?.workspace || workspace
-      const targetFolders = override?.folders || folders
-      const targetSkills = override?.skills || skills
-      const targetMcps = override?.mcps || mcps
-
       setBusy(true)
       setError(null)
       try {
-        const created = await client.createSession({
-          ...(targetAgent ? { agent: targetAgent } : {}),
-          model: targetAgent ? opts.defaultModel?.[targetAgent] : undefined,
-          workspace: targetWs,
-          folders: targetFolders,
-          skills: targetSkills,
-          mcps: targetMcps,
-        })
-        transcriptCursorRef.current = { sessionId: created.sessionId, offset: 0, file: '', turnCount: 0 }
-        setMessages([])
-        setAwaitingReply(false)
-        setSession(created)
-        setAgent(created.agent)
-        setFolders(created.folders || targetFolders)
-        const listing = await client.listWorkspaceFiles(created.workspaceId).catch(() => null)
-        if (listing) setFiles(listing.files || [])
-        latestCallbacks.current.onAgentChange?.({
-          to: created.agent,
-          sessionId: created.sessionId,
-          strategy: 'init',
-        })
-        latestCallbacks.current.onWorkspaceChange?.(created.workdir, created.workspaceId)
+        const created = await client.createSession(buildSessionPayload(override))
+        await activateSession(created, 'init')
+        void refreshSessions()
         return created
       } catch (err) {
         throw reportError(err)
@@ -203,14 +297,155 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         setBusy(false)
       }
     },
-    [agent, client, folders, mcps, opts.defaultModel, reportError, skills, workspace],
+    [activateSession, buildSessionPayload, client, refreshSessions, reportError],
   )
+
+  // Idempotent ensure: resumes an existing active session on mount/remount/layout-switch instead of spawning duplicates.
+  const ensureOrResumeSession = useCallback(async () => {
+    setBusy(true)
+    setError(null)
+    try {
+      if (sessionMode === 'controlled') {
+        if (!opts.sessionId) return null
+        const loaded = await client.getSession(opts.sessionId)
+        await activateSession(loaded, 'init')
+        return loaded
+      }
+
+      if (opts.sessionId) {
+        try {
+          const loaded = await client.getSession(opts.sessionId)
+          await activateSession(loaded, 'init')
+          void refreshSessions()
+          return loaded
+        } catch {
+          // Fall through to ensure
+        }
+      }
+
+      try {
+        const ensured = await client.ensureSession(buildSessionPayload())
+        if (ensured?.session?.sessionId) {
+          await activateSession(ensured.session, 'init')
+          void refreshSessions()
+          return ensured.session
+        }
+      } catch {
+        // Fallback to createSession for older servers / unit test mocks that don't mock /sessions/ensure.
+      }
+      const created = await client.createSession(buildSessionPayload())
+      await activateSession(created, 'init')
+      void refreshSessions()
+      return created
+    } catch (err) {
+      throw reportError(err)
+    } finally {
+      setBusy(false)
+    }
+  }, [activateSession, buildSessionPayload, client, opts.sessionId, refreshSessions, reportError, sessionMode])
 
   useEffect(() => {
     if (opts.autoConnect === false) return
-    void startSession().catch(() => {})
+    void ensureOrResumeSession().catch(() => {})
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [endpoint.serverUrl, endpoint.nodeId])
+  }, [endpoint.serverUrl, endpoint.nodeId, effectiveScopeKey, opts.sessionId])
+
+  const selectSession = useCallback(
+    async (sessionId: string) => {
+      if (!sessionId || session?.sessionId === sessionId) return session
+      setBusy(true)
+      setError(null)
+      try {
+        const loaded = await client.getSession(sessionId)
+        return await activateSession(loaded, 'init', session?.agent)
+      } catch (err) {
+        throw reportError(err)
+      } finally {
+        setBusy(false)
+      }
+    },
+    [activateSession, client, reportError, session],
+  )
+
+  const resetSession = useCallback(async () => {
+    if (!session) return null
+    setBusy(true)
+    setError(null)
+    try {
+      const res = await client.resetSession(session.sessionId)
+      const next = res?.session || session
+      transcriptCursorRef.current = {
+        sessionId: next.sessionId,
+        generation: next.generation || (session.generation || 1) + 1,
+        offset: 0,
+        file: '',
+        turnCount: 0,
+      }
+      setMessages([])
+      setAwaitingReply(false)
+      setTailLines([])
+      setSession(next)
+      setSessions((prev) => prev.map((s) => (s.sessionId === next.sessionId ? next : s)))
+      return next
+    } catch (err) {
+      throw reportError(err)
+    } finally {
+      setBusy(false)
+    }
+  }, [client, reportError, session])
+
+  const interruptSession = useCallback(async () => {
+    if (!session) return null
+    try {
+      const res = await client.interruptSession(session.sessionId)
+      setAwaitingReply(false)
+      return res
+    } catch (err) {
+      throw reportError(err)
+    }
+  }, [client, reportError, session])
+
+  const renameSession = useCallback(
+    async (sessionId: string, title: string) => {
+      const trimmed = title.trim()
+      if (!trimmed) return null
+      try {
+        const updated = await client.patchSession(sessionId, { title: trimmed })
+        if (session?.sessionId === sessionId) setSession(updated)
+        setSessions((prev) => prev.map((s) => (s.sessionId === sessionId ? updated : s)))
+        return updated
+      } catch (err) {
+        throw reportError(err)
+      }
+    },
+    [client, reportError, session],
+  )
+
+  const deleteSession = useCallback(
+    async (sessionId: string) => {
+      setBusy(true)
+      setError(null)
+      try {
+        await client.deleteSession(sessionId)
+        const remaining = sessions.filter((s) => s.sessionId !== sessionId)
+        setSessions(remaining)
+        if (session?.sessionId === sessionId) {
+          if (remaining.length > 0) {
+            await activateSession(remaining[0], 'init', session.agent)
+          } else {
+            setSession(null)
+            setMessages([])
+            setFiles([])
+          }
+        }
+      } catch (err) {
+        throw reportError(err)
+      } finally {
+        setBusy(false)
+      }
+    },
+    [activateSession, client, reportError, session, sessions],
+  )
 
   const fetchTranscript = useCallback(
     async (targetSession: SessionRecord, signal?: AbortSignal) => {
@@ -218,8 +453,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       transcriptInFlightRef.current = true
       try {
         const cur = transcriptCursorRef.current
-        if (cur.sessionId !== targetSession.sessionId) {
+        const targetGen = targetSession.generation || 1
+        if (cur.sessionId !== targetSession.sessionId || cur.generation !== targetGen) {
           cur.sessionId = targetSession.sessionId
+          cur.generation = targetGen
           cur.offset = 0
           cur.file = ''
           cur.turnCount = 0
@@ -231,7 +468,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         )
         if (signal?.aborted) return
 
-        // Reset cursor if backend rotated to a new transcript file.
         const fileChanged = Boolean(cur.file && page.file && cur.file !== page.file)
         if (fileChanged) {
           cur.turnCount = 0
@@ -246,17 +482,24 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         const baseIdx = cur.turnCount
         const incoming: ChatTimelineItem[] = []
         for (let i = 0; i < page.messages.length; i++) {
-          const item = normalizeTranscriptTurn(page.messages[i], targetSession.agent, baseIdx + i, cur.file || targetSession.sessionId)
+          const item = normalizeTranscriptTurn(
+            page.messages[i],
+            targetSession.agent,
+            baseIdx + i,
+            cur.file || targetSession.sessionId,
+          )
           if (item) incoming.push(item)
         }
         cur.turnCount += page.messages.length
         if (!incoming.length) return
 
-        let sawAssistant = false
+        let sawFinalAssistant = false
         for (const item of incoming) {
-          if (item.role === 'assistant') sawAssistant = true
+          if (item.role === 'assistant' && (item.final || item.text.trim().length > 0)) {
+            sawFinalAssistant = true
+          }
         }
-        if (sawAssistant) setAwaitingReply(false)
+        if (sawFinalAssistant) setAwaitingReply(false)
 
         setMessages((prev) => {
           const base = fileChanged ? prev.filter((m) => m.source === 'system') : [...prev]
@@ -264,7 +507,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           for (const item of incoming) {
             if (existingIds.has(item.id)) continue
             if (item.role === 'user') {
-              // Replace matching optimistic user bubble with confirmed transcript turn.
               const optIdx = base.findIndex(
                 (m) => m.source === 'optimistic' && m.role === 'user' && m.text.trim() === item.text.trim(),
               )
@@ -280,7 +522,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           return base
         })
       } catch {
-        // Transcript file may not exist yet before the first turn is written by the agent.
+        // Transcript file may not exist yet before the first turn is written.
       } finally {
         transcriptInFlightRef.current = false
       }
@@ -313,10 +555,33 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     }
   }, [fetchTranscript, opts.pollTranscript, session])
 
+  // Poll compact LiveTail lines when requested in rendered chat view.
+  useEffect(() => {
+    if (!opts.pollTail || !session || !session.nativeSession) return
+    const ac = new AbortController()
+    const run = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+      void client
+        .getSessionTail(session.sessionId, ac.signal)
+        .then((res) => {
+          if (ac.signal.aborted) return
+          setTailLines(res.lines)
+          setTailRunning(res.running)
+        })
+        .catch(() => {})
+    }
+    run()
+    const timer = setInterval(run, 2500)
+    return () => {
+      ac.abort()
+      clearInterval(timer)
+    }
+  }, [client, opts.pollTail, session])
+
   const switchAgent = useCallback(
     async (nextAgent: AgentKind, strategy: 'clean' | 'handoff' = 'clean', handoffBrief?: string) => {
       if (!session) {
-        return startSession({ agent: nextAgent })
+        return newSession({ agent: nextAgent })
       }
       setBusy(true)
       setError(null)
@@ -328,38 +593,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           strategy,
           handoffBrief,
         })
-        transcriptCursorRef.current = { sessionId: res.session.sessionId, offset: 0, file: '', turnCount: 0 }
-        setAwaitingReply(false)
-        setSession(res.session)
-        setAgent(res.session.agent)
-        setMessages((prev) =>
-          strategy === 'clean'
-            ? [
-                {
-                  id: `sys_${Date.now()}`,
-                  role: 'system',
-                  source: 'system',
-                  text: `Switched to ${res.session.agent} in ${res.session.workdir} (clean session).`,
-                  timestamp: new Date().toISOString(),
-                },
-              ]
-            : [
-                ...prev,
-                {
-                  id: `sys_${Date.now()}`,
-                  role: 'system',
-                  source: 'system',
-                  text: `Switched from ${prevAgent} to ${res.session.agent} with handoff brief.`,
-                  timestamp: new Date().toISOString(),
-                },
-              ],
-        )
-        latestCallbacks.current.onAgentChange?.({
-          from: prevAgent,
-          to: res.session.agent,
-          sessionId: res.session.sessionId,
-          strategy,
-        })
+        await activateSession(res.session, strategy, prevAgent)
+        void refreshSessions()
         return res.session
       } catch (err) {
         throw reportError(err)
@@ -367,15 +602,15 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         setBusy(false)
       }
     },
-    [client, opts.defaultModel, reportError, session, startSession],
+    [activateSession, client, newSession, opts.defaultModel, refreshSessions, reportError, session],
   )
 
   const setWorkdir = useCallback(
     async (nextWorkspace: WorkspaceInput) => {
       setWorkspaceState(nextWorkspace)
-      return startSession({ workspace: nextWorkspace })
+      return newSession({ workspace: nextWorkspace })
     },
-    [startSession],
+    [newSession],
   )
 
   const uploadDirectory = useCallback(
@@ -385,7 +620,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       try {
         let active = session
         if (!active) {
-          active = await startSession({ workspace: { mode: 'upload', files: [] } })
+          active = await newSession({ workspace: { mode: 'upload', files: [] } })
         }
         const items = Array.from(fileList)
         const uploadedPaths = items.map((f) =>
@@ -400,7 +635,25 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         setBusy(false)
       }
     },
-    [client, reportError, session, startSession],
+    [client, newSession, reportError, session],
+  )
+
+  const refreshFiles = useCallback(async () => {
+    if (!session) return []
+    const listing = await client.listWorkspaceFiles(session.workspaceId).catch(() => null)
+    if (listing) {
+      setFiles(listing.files || [])
+      return listing.files || []
+    }
+    return files
+  }, [client, files, session])
+
+  const readFile = useCallback(
+    async (path: string): Promise<WorkspaceFileContent> => {
+      if (!session) throw new Error('No active session')
+      return client.readWorkspaceFile(session.workspaceId, path)
+    },
+    [client, session],
   )
 
   const transcribeVoice = useCallback(
@@ -419,10 +672,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       const next = [...folders, folder]
       setFolders(next)
       if (session) {
-        await startSession({ folders: next })
+        await newSession({ folders: next })
       }
     },
-    [folders, session, startSession],
+    [folders, newSession, session],
   )
 
   const syncOverlay = useCallback(
@@ -482,14 +735,112 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     [mcps, skills, syncOverlay],
   )
 
+  // Per-user uploaded Skill & imported MCP library actions
+  const uploadSkill = useCallback(
+    async (fileList: FileList | File[]) => {
+      setBusy(true)
+      setError(null)
+      try {
+        const created = await client.uploadSkillFiles(fileList, true)
+        await refreshLibrary()
+        if (session) {
+          await client.updateOverlay(session.sessionId, { skills, mcps }).catch(() => {})
+        }
+        return created
+      } catch (err) {
+        throw reportError(err)
+      } finally {
+        setBusy(false)
+      }
+    },
+    [client, mcps, refreshLibrary, reportError, session, skills],
+  )
+
+  const toggleUserSkill = useCallback(
+    async (id: string, enabledDefault: boolean) => {
+      try {
+        const updated = await client.patchUserSkill(id, enabledDefault)
+        setUserSkills((prev) => prev.map((s) => (s.id === id ? updated : s)))
+        if (session) {
+          await client.updateOverlay(session.sessionId, { skills, mcps }).catch(() => {})
+        }
+        return updated
+      } catch (err) {
+        throw reportError(err)
+      }
+    },
+    [client, mcps, reportError, session, skills],
+  )
+
+  const deleteUserSkill = useCallback(
+    async (id: string) => {
+      try {
+        await client.deleteUserSkill(id)
+        setUserSkills((prev) => prev.filter((s) => s.id !== id))
+      } catch (err) {
+        throw reportError(err)
+      }
+    },
+    [client, reportError],
+  )
+
+  const importMcps = useCallback(
+    async (input: File | Record<string, unknown>): Promise<MCPImportResult> => {
+      setBusy(true)
+      setError(null)
+      try {
+        const res = input instanceof File ? await client.importMCPFile(input) : await client.importMCPJSON(input)
+        await refreshLibrary()
+        if (session) {
+          await client.updateOverlay(session.sessionId, { skills, mcps }).catch(() => {})
+        }
+        return res
+      } catch (err) {
+        throw reportError(err)
+      } finally {
+        setBusy(false)
+      }
+    },
+    [client, mcps, refreshLibrary, reportError, session, skills],
+  )
+
+  const toggleUserMcp = useCallback(
+    async (id: string, enabledDefault: boolean) => {
+      try {
+        const updated = await client.patchUserMCP(id, enabledDefault)
+        setUserMcps((prev) => prev.map((m) => (m.id === id ? updated : m)))
+        if (session) {
+          await client.updateOverlay(session.sessionId, { skills, mcps }).catch(() => {})
+        }
+        return updated
+      } catch (err) {
+        throw reportError(err)
+      }
+    },
+    [client, mcps, reportError, session, skills],
+  )
+
+  const deleteUserMcp = useCallback(
+    async (id: string) => {
+      try {
+        await client.deleteUserMCP(id)
+        setUserMcps((prev) => prev.filter((m) => m.id !== id))
+      } catch (err) {
+        throw reportError(err)
+      }
+    },
+    [client, reportError],
+  )
+
   const send = useCallback(
     async (text: string) => {
       const trimmed = text.trim()
       if (!trimmed) return
       let active = session
       if (!active) {
-        active = await startSession()
+        active = await ensureOrResumeSession()
       }
+      if (!active) return
       setMessages((prev) => [
         ...prev,
         {
@@ -505,6 +856,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       setError(null)
       try {
         const receipt = await client.sendMessage(active.sessionId, trimmed)
+        if (receipt.title && active.title !== receipt.title) {
+          const updated = { ...active, title: receipt.title }
+          setSession(updated)
+          setSessions((prev) => prev.map((s) => (s.sessionId === updated.sessionId ? updated : s)))
+        }
         void fetchTranscript(active)
         return receipt
       } catch (err) {
@@ -514,13 +870,14 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         setBusy(false)
       }
     },
-    [client, fetchTranscript, reportError, session, startSession],
+    [client, ensureOrResumeSession, fetchTranscript, reportError, session],
   )
 
   return {
     agents,
     agentsLoaded,
     agent,
+    sessions,
     session,
     workspace,
     workdir: session?.workdir || (workspace.mode === 'path' ? workspace.path : ''),
@@ -528,22 +885,42 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     folders,
     skills,
     mcps,
+    userSkills,
+    userMcps,
     messages,
     awaitingReply,
+    tailLines,
+    tailRunning,
     busy,
     error,
     clearError: () => setError(null),
-    startSession,
+    startSession: newSession,
+    newSession,
+    ensureOrResumeSession,
+    refreshSessions,
+    selectSession,
+    resetSession,
+    interruptSession,
+    renameSession,
+    deleteSession,
     switchAgent,
     setWorkdir,
     uploadDirectory,
     uploadFiles: uploadDirectory,
+    refreshFiles,
+    readFile,
     transcribeVoice,
     mountFolder,
     toggleSkill,
     addSkill,
     toggleMcp,
     addMcp,
+    uploadSkill,
+    toggleUserSkill,
+    deleteUserSkill,
+    importMcps,
+    toggleUserMcp,
+    deleteUserMcp,
     send,
   }
 }

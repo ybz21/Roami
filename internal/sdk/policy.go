@@ -182,9 +182,9 @@ func ValidateMCP(mcp MCPServerInput, policy Policy) error {
 			return fmt.Errorf("%w: host %q not in allowlist", ErrMCPHostForbidden, host)
 		}
 		return nil
-	case "stdio":
+	case "stdio", "stdio_template":
 		// Browser SDK cannot supply arbitrary stdio shell commands; only pre-approved template IDs are allowed.
-		if strings.TrimSpace(mcp.TemplateID) == "" || len(policy.AllowedStdioTemplates) == 0 {
+		if strings.TrimSpace(mcp.Command) != "" || strings.TrimSpace(mcp.TemplateID) == "" || len(policy.AllowedStdioTemplates) == 0 {
 			return fmt.Errorf("%w: stdio mcp requires server-authorized templateId", ErrMCPStdioForbidden)
 		}
 		for _, tpl := range policy.AllowedStdioTemplates {
