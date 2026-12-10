@@ -9,10 +9,12 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 
 	"github.com/ybz21/Roami/internal/agent"
 	agentlifecycle "github.com/ybz21/Roami/internal/agent/lifecycle"
+	agentstartup "github.com/ybz21/Roami/internal/agent/startup"
 	agentapi "github.com/ybz21/Roami/internal/api/agent"
 	"github.com/ybz21/Roami/internal/api/conversations"
 	"github.com/ybz21/Roami/internal/cli/spawn"
@@ -345,6 +347,9 @@ func (a *Handler) lifecycleLaunch(ctx context.Context, o life.Operation) (any, e
 		if launch.Agent == "antigravity" {
 			return a.waitAntigravityLaunch(ctx, o, deferred)
 		}
+		if _, ok := agentstartup.DecodeCLIAttempt(o.Receipts["launch-intent"]); ok {
+			return a.waitCLILaunch(ctx, o, deferred)
+		}
 		return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_RESULT_UNKNOWN"))
 	}
 	var pane string
@@ -437,6 +442,11 @@ func (a *Handler) lifecycleLaunch(ctx context.Context, o life.Operation) (any, e
 	}
 	if bin != "" {
 		return a.lifecycleLaunchAntigravity(ctx, o, pane, bin, args, deferred)
+	}
+	if launch.Agent != "" && launch.Agent != "antigravity" && goruntime.GOOS != "windows" {
+		if executable, err := os.Executable(); err == nil {
+			return a.lifecycleLaunchCLI(ctx, o, pane, executable, command, deferred)
+		}
 	}
 	_, err = a.Lifecycle.Mutate(o.ID, o.Revision, func(o *life.Operation) error { o.Receipts["launch-intent"] = json.RawMessage(`true`); return nil })
 	if err != nil {

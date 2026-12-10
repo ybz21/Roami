@@ -165,6 +165,8 @@ func (d Dispatcher) Run(args []string) (handled bool, code int) {
 		return true, d.Build.Run(rest)
 	case agentstartup.CommandName:
 		return true, agentstartup.RunAntigravity(rest)
+	case agentstartup.CLICommandName:
+		return true, agentstartup.RunCLIStart(rest)
 	case "db":
 		return true, d.runDatabase(rest)
 	case "__terminal-log":

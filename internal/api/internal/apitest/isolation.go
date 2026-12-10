@@ -11,8 +11,13 @@ import (
 )
 
 func RunIsolated(m *testing.M) {
-	if len(os.Args) > 1 && os.Args[1] == agentstartup.CommandName {
-		os.Exit(agentstartup.RunAntigravity(os.Args[2:]))
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case agentstartup.CommandName:
+			os.Exit(agentstartup.RunAntigravity(os.Args[2:]))
+		case agentstartup.CLICommandName:
+			os.Exit(agentstartup.RunCLIStart(os.Args[2:]))
+		}
 	}
 	if os.Getenv("ROAMI_API_TEST_ISOLATED") == "1" {
 		os.Exit(m.Run())
