@@ -210,9 +210,9 @@
 }
 
 .roami-sdk-files {
-  width: 244px;
+  width: 268px;
   flex-shrink: 0;
-  border-right: 1px solid var(--border-subtle);
+  border-left: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -232,10 +232,10 @@
 .roami-sdk[data-size="compact"] .roami-sdk-files,
 .roami-sdk[data-size="medium"] .roami-sdk-files {
   position: absolute;
-  inset: 0 auto 0 0;
+  inset: 0 0 0 auto;
   z-index: 25;
-  width: min(280px, 92%);
-  border-right: 1px solid var(--border);
+  width: min(300px, 94%);
+  border-left: 1px solid var(--border);
 }
 
 .roami-sdk[data-size="compact"] .roami-sdk-drawer,
@@ -267,6 +267,8 @@
   flex: 1;
   min-width: 0;
   overflow: hidden;
+  text-align: left;
+  padding: 0;
 }
 
 .roami-sdk-files .roami-sdk-path {
@@ -464,6 +466,342 @@
   border-color: var(--danger-border);
   background: var(--danger-soft);
   color: var(--danger);
+}
+
+.roami-sdk-btn-stop {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: var(--r-xs);
+  background: var(--danger-soft);
+  border: 1px solid var(--danger-border);
+  color: var(--danger);
+  font-size: var(--fs-meta);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.roami-sdk-back-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--r-xs);
+  color: var(--text-dim);
+  flex-shrink: 0;
+}
+:where(.roami-sdk[data-pointer="fine"]) .roami-sdk-back-btn:hover {
+  background: var(--sel-bg);
+  color: var(--text-bright);
+}
+
+.roami-sdk-session-title {
+  max-width: 110px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.roami-sdk[data-size="compact"] .roami-sdk-session-title {
+  display: none;
+}
+
+.roami-sdk-count {
+  font-size: var(--fs-micro);
+  color: var(--text-dim);
+  padding: 0 4px;
+  border-radius: var(--r-pill);
+  background: var(--bg-base);
+  border: 1px solid var(--border-subtle);
+}
+
+.roami-sdk-popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 8px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: var(--fs-sm);
+}
+
+.roami-sdk-session-list {
+  max-height: 300px;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.roami-sdk-session-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  padding: 2px 0;
+}
+
+.roami-sdk-session-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.roami-sdk-session-name {
+  font-size: var(--fs-meta);
+  font-weight: 500;
+  color: var(--text-bright);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.roami-sdk-session-sub {
+  font-size: var(--fs-micro);
+  color: var(--text-dim);
+}
+
+.roami-sdk-section-label {
+  font-size: var(--fs-micro);
+  color: var(--text-dimmer);
+  padding: 4px 6px;
+  font-weight: 600;
+}
+
+.roami-sdk-empty-hint {
+  font-size: var(--fs-meta);
+  color: var(--text-dim);
+  padding: 8px;
+}
+
+.roami-sdk-empty-stage {
+  margin: auto;
+  text-align: center;
+  max-width: 380px;
+  padding: 24px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.roami-sdk-empty-title {
+  font-size: var(--fs-body);
+  font-weight: 600;
+  color: var(--text-bright);
+}
+
+.roami-sdk-empty-desc {
+  font-size: var(--fs-meta);
+  color: var(--text-dim);
+}
+
+/* Native Roami-style rendered turn blocks */
+.roami-sdk-msg.assistant {
+  max-width: 100%;
+  width: 100%;
+}
+
+.roami-sdk-turn-blocks {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+}
+
+.roami-sdk-msg-time {
+  font-size: var(--fs-micro);
+  color: var(--text-dimmer);
+  padding: 0 2px;
+}
+
+.roami-sdk-thinking {
+  border: 0;
+  border-radius: var(--r-xs);
+  background: transparent;
+  font-size: var(--fs-meta);
+  color: var(--text-dim);
+}
+
+.roami-sdk-thinking > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 4px;
+  cursor: pointer;
+  list-style: none;
+  color: var(--text-dim);
+}
+.roami-sdk-thinking > summary::-webkit-details-marker { display: none; }
+
+.roami-sdk-toolcard {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-xs);
+  background: var(--bg-container);
+  overflow: hidden;
+}
+
+.roami-sdk-toolcard.is-error {
+  border-color: var(--danger-border);
+}
+
+.roami-sdk-toolcard-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  font-size: var(--fs-meta);
+  color: var(--text-bright);
+  text-align: left;
+  min-width: 0;
+}
+:where(.roami-sdk[data-pointer="fine"]) .roami-sdk-toolcard-head:hover {
+  background: var(--sel-bg);
+}
+
+.roami-sdk-toolcard-chev { color: var(--text-dimmer); flex-shrink: 0; display: inline-flex; }
+.roami-sdk-toolcard-ico { color: var(--accent); flex-shrink: 0; display: inline-flex; }
+.roami-sdk-toolcard.is-bash .roami-sdk-toolcard-ico { color: var(--ok); }
+.roami-sdk-toolcard.is-error .roami-sdk-toolcard-ico { color: var(--danger); }
+
+.roami-sdk-toolcard-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+}
+
+.roami-sdk-toolcard-open {
+  font-size: var(--fs-micro);
+  color: var(--accent);
+  padding: 1px 6px;
+  border-radius: var(--r-xs);
+  border: 1px solid var(--accent-border);
+  background: var(--accent-soft);
+  flex-shrink: 0;
+}
+
+.roami-sdk-toolcard-meta {
+  font-size: var(--fs-micro);
+  color: var(--text-dim);
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+.roami-sdk-toolcard-meta.is-error { color: var(--danger); }
+
+.roami-sdk-toolcard-sub {
+  padding: 0 10px 6px 32px;
+  font-size: var(--fs-micro);
+  color: var(--text-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.roami-sdk-toolcard-body {
+  border-top: 1px solid var(--border-subtle);
+  background: var(--bg-base);
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.roami-sdk-toolcard-pre {
+  margin: 0;
+  font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--text-dim);
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 240px;
+  overflow: auto;
+}
+.roami-sdk-toolcard-pre.is-error { color: var(--danger); }
+.roami-sdk-toolcard-empty { font-size: var(--fs-micro); color: var(--text-dimmer); }
+
+.roami-sdk-prose {
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+  color: var(--text-bright);
+  padding: 4px 2px;
+  word-break: break-word;
+}
+.roami-sdk-md-p { margin: 0 0 4px; }
+.roami-sdk-md-gap { height: 6px; }
+.roami-sdk-md-h { margin: 8px 0 4px; font-weight: 600; color: var(--text-bright); font-size: var(--fs-body); }
+.roami-sdk-md-li { display: flex; align-items: flex-start; gap: 8px; margin: 2px 0; }
+.roami-sdk-md-bullet { width: 5px; height: 5px; border-radius: 50%; background: var(--text-dim); margin-top: 8px; flex-shrink: 0; }
+.roami-sdk-inline-code {
+  font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+  background: var(--bg-container);
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  padding: 0 4px;
+}
+.roami-sdk-md-code {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-xs);
+  background: var(--bg-term);
+  overflow: hidden;
+  margin: 6px 0;
+}
+.roami-sdk-md-lang {
+  padding: 3px 8px;
+  font-size: var(--fs-micro);
+  color: var(--text-dim);
+  border-bottom: 1px solid var(--border-subtle);
+}
+.roami-sdk-md-code pre {
+  margin: 0;
+  padding: 8px 10px;
+  font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+  overflow: auto;
+}
+
+/* Collapsible Live Terminal Tail above composer */
+.roami-sdk-livetail {
+  border-top: 1px solid var(--border-subtle);
+  background: var(--bg-container);
+  flex-shrink: 0;
+}
+.roami-sdk-livetail-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px var(--sp-3);
+}
+.roami-sdk-livetail-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-meta);
+  color: var(--text-dim);
+}
+.roami-sdk-livetail-pre {
+  margin: 0;
+  padding: 8px var(--sp-3);
+  border-top: 1px solid var(--border-subtle);
+  background: var(--bg-term);
+  color: var(--text-dim);
+  font: 11.5px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+  max-height: 150px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.roami-sdk-voice-note {
+  font-size: var(--fs-meta);
+  color: var(--warn);
 }
 
 .roami-sdk-composer {

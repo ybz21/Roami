@@ -1,0 +1,685 @@
+package sdkapi
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"fmt"
+	"net/http"
+	"regexp"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/gin-gonic/gin"
+	agentlifecycle "github.com/ybz21/Roami/internal/agent/lifecycle"
+	"github.com/ybz21/Roami/internal/api/respond"
+	"github.com/ybz21/Roami/internal/sdk"
+	"github.com/ybz21/Roami/internal/server/auth"
+	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
+)
+
+const defaultMaxActiveSessionsPerUser = 4
+
+var ansiEscapeRe = regexp.MustCompile(`\x1b(?:\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])`)
+
+// newProviderUUID generates a standards-compliant RFC 4122 UUIDv4 for Claude/Codex session IDs.
+func newProviderUUID() string {
+	b := make([]byte, 16)
+	_, _ = rand.Read(b)
+	b[6] = (b[6] & 0x0f) | 0x40
+	b[8] = (b[8] & 0x3f) | 0x80
+	return fmt.Sprintf("%s-%s-%s-%s-%s",
+		hex.EncodeToString(b[0:4]),
+		hex.EncodeToString(b[4:6]),
+		hex.EncodeToString(b[6:8]),
+		hex.EncodeToString(b[8:10]),
+		hex.EncodeToString(b[10:16]),
+	)
+}
+
+func (h *Handler) requestPrincipal(c *gin.Context) sdk.Principal {
+	if claims, ok := auth.SDKClaimsFromContext(c.Request.Context()); ok && claims != nil {
+		return sdk.Principal{
+			AppID:    claims.AppID,
+			TenantID: claims.TenantID,
+			UserID:   claims.Subject,
+		}.Normalize()
+	}
+	return sdk.Principal{AppID: "default", TenantID: "default", UserID: "admin"}
+}
+
+func deriveSessionTitle(prompt string) string {
+	clean := strings.TrimSpace(strings.ReplaceAll(prompt, "\n", " "))
+	if clean == "" {
+		return "新对话"
+	}
+	runes := []rune(clean)
+	if len(runes) > 28 {
+		return string(runes[:28]) + "…"
+	}
+	return clean
+}
+
+func (h *Handler) toPersistedSession(rec *SessionRecord) *sdk.PersistedSession {
+	return &sdk.PersistedSession{
+		ID:                rec.ID,
+		Owner:             rec.Owner.Normalize(),
+		ScopeKey:          rec.ScopeKey,
+		Title:             rec.Title,
+		Agent:             rec.Agent,
+		Model:             rec.Model,
+		WorkspaceID:       rec.WorkspaceID,
+		Workdir:           rec.Workdir,
+		Branch:            rec.Branch,
+		Folders:           rec.Folders,
+		Skills:            rec.Skills,
+		MCPs:              rec.MCPs,
+		ContextEnvelope:   rec.ContextEnvelope,
+		Generation:        rec.Generation,
+		ProviderSessionID: rec.ProviderSessionID,
+		RuntimePaneID:     rec.ID,
+		TranscriptRoot:    rec.TranscriptRoot,
+		State:             rec.State,
+		LastActiveAt:      rec.LastActiveAt,
+		CreatedAt:         rec.CreatedAt,
+	}
+}
+
+func fromPersistedSession(p *sdk.PersistedSession) *SessionRecord {
+	if p == nil {
+		return nil
+	}
+	return &SessionRecord{
+		ID:                p.ID,
+		Owner:             p.Owner.Normalize(),
+		ScopeKey:          p.ScopeKey,
+		Title:             p.Title,
+		WorkspaceID:       p.WorkspaceID,
+		Agent:             p.Agent,
+		Model:             p.Model,
+		Workdir:           p.Workdir,
+		Branch:            p.Branch,
+		Folders:           p.Folders,
+		Skills:            p.Skills,
+		MCPs:              p.MCPs,
+		ContextEnvelope:   p.ContextEnvelope,
+		Generation:        p.Generation,
+		ProviderSessionID: p.ProviderSessionID,
+		TranscriptRoot:    p.TranscriptRoot,
+		State:             p.State,
+		NativeSession:     p.State == "running",
+		LastActiveAt:      p.LastActiveAt,
+		CreatedAt:         p.CreatedAt,
+	}
+}
+
+func (h *Handler) persistSession(rec *SessionRecord) {
+	if h.Store == nil || rec == nil {
+		return
+	}
+	_ = h.Store.SaveSession(h.toPersistedSession(rec))
+}
+
+func (h *Handler) loadSessionForOwner(owner sdk.Principal, id string) (*SessionRecord, bool) {
+	owner = owner.Normalize()
+	h.mu.RLock()
+	rec, ok := h.sessions[id]
+	h.mu.RUnlock()
+	if ok {
+		if !rec.Owner.Equals(owner) {
+			return nil, false
+		}
+		return rec, true
+	}
+	if h.Store == nil {
+		return nil, false
+	}
+	persisted, err := h.Store.GetSession(owner, id)
+	if err != nil || persisted == nil {
+		return nil, false
+	}
+	loaded := fromPersistedSession(persisted)
+	h.mu.Lock()
+	h.sessions[id] = loaded
+	h.mu.Unlock()
+	return loaded, true
+}
+
+func (h *Handler) mergeWithUserLibrary(owner sdk.Principal, sessionSkills []sdk.SkillInput, sessionMCPs []sdk.MCPServerInput) ([]sdk.SkillInput, []sdk.MCPServerInput) {
+	if h.Store == nil {
+		return sessionSkills, sessionMCPs
+	}
+	userSkills, _ := h.Store.ListUserSkills(owner)
+	userMCPs, _ := h.Store.ListUserMCPs(owner)
+	return sdk.MergeOverlayCapabilities(sessionSkills, userSkills, sessionMCPs, userMCPs)
+}
+
+func (h *Handler) refreshRuntimeState(ctx context.Context, rec *SessionRecord) {
+	if rec == nil || h.NativeBackend == nil || normalizeAgentKind(rec.Agent) == nativeRuntimeAgentKind {
+		return
+	}
+	st, err := h.NativeBackend.Observe(ctx, rec.ID)
+	alive := err == nil && st.Status == sessionbackend.StatusAlive
+	h.mu.Lock()
+	rec.NativeSession = alive
+	if alive {
+		rec.State = "running"
+	} else if rec.State == "running" {
+		rec.State = "hibernated"
+	}
+	h.mu.Unlock()
+}
+
+func (h *Handler) ensureRuntimeRunning(ctx context.Context, rec *SessionRecord, policy sdk.Policy, resume bool) {
+	if rec == nil || h.NativeBackend == nil || normalizeAgentKind(rec.Agent) == nativeRuntimeAgentKind {
+		return
+	}
+	if st, err := h.NativeBackend.Observe(ctx, rec.ID); err == nil && st.Status == sessionbackend.StatusAlive {
+		h.mu.Lock()
+		rec.NativeSession = true
+		rec.State = "running"
+		h.mu.Unlock()
+		return
+	}
+
+	plan, err := h.prepareNativeLaunch(ctx, rec.Agent, rec.Model, rec.Workdir)
+	if err != nil {
+		return
+	}
+	mergedSkills, mergedMCPs := h.mergeWithUserLibrary(rec.Owner, rec.Skills, rec.MCPs)
+	overlay, err := sdk.Materialize(h.DataDir, sdk.OverlaySpec{
+		SessionID:         rec.ID,
+		Owner:             rec.Owner,
+		DataDir:           h.DataDir,
+		ProviderSessionID: rec.ProviderSessionID,
+		Resume:            resume && rec.ProviderSessionID != "",
+		Agent:             rec.Agent,
+		Model:             rec.Model,
+		Workdir:           rec.Workdir,
+		Folders:           rec.Folders,
+		Skills:            mergedSkills,
+		MCPs:              mergedMCPs,
+	}, policy.SecretBindings)
+	if err != nil {
+		return
+	}
+	paneEnv := mergeLaunchEnv(overlay, plan.scopedEnv)
+	label := rec.Title
+	if strings.TrimSpace(label) == "" {
+		label = fmt.Sprintf("sdk:%s", rec.Agent)
+	}
+	if _, err := h.NativeBackend.Create(ctx, sessionbackend.CreateSpec{
+		SessionID:  rec.ID,
+		Label:      label,
+		Dir:        rec.Workdir,
+		Env:        paneEnv,
+		LoginShell: true,
+	}); err == nil {
+		h.launchAgentInNativePane(ctx, rec.ID, plan, rec.Model, overlay, "")
+		h.mu.Lock()
+		rec.Overlay = overlay
+		rec.TranscriptRoot = overlay.TranscriptRoot
+		rec.NativeSession = true
+		rec.State = "running"
+		rec.LastActiveAt = time.Now().UTC()
+		h.mu.Unlock()
+		h.persistSession(rec)
+		h.enforcePerUserActiveLimit(ctx, rec.Owner, rec.ID)
+	}
+}
+
+func (h *Handler) enforcePerUserActiveLimit(ctx context.Context, owner sdk.Principal, keepID string) {
+	if h.Store == nil || h.NativeBackend == nil {
+		return
+	}
+	running, err := h.Store.ListRunningByOwner(owner)
+	if err != nil || len(running) <= defaultMaxActiveSessionsPerUser {
+		return
+	}
+	excess := len(running) - defaultMaxActiveSessionsPerUser
+	for _, item := range running {
+		if excess <= 0 {
+			break
+		}
+		if item.ID == keepID {
+			continue
+		}
+		_ = h.NativeBackend.Close(ctx, item.ID)
+		item.State = "hibernated"
+		_ = h.Store.SaveSession(item)
+		h.mu.Lock()
+		if cached, ok := h.sessions[item.ID]; ok {
+			cached.State = "hibernated"
+			cached.NativeSession = false
+		}
+		h.mu.Unlock()
+		excess--
+	}
+}
+
+func (h *Handler) createOwnedSession(c *gin.Context, req createSessionRequest) (*SessionRecord, bool) {
+	owner := h.requestPrincipal(c)
+	claims, _ := auth.SDKClaimsFromContext(c.Request.Context())
+	agentKind := normalizeAgentKind(req.Agent)
+	if agentKind == "" {
+		if claims != nil && strings.TrimSpace(claims.DefaultAgent) != "" {
+			agentKind = normalizeAgentKind(claims.DefaultAgent)
+		} else {
+			agentKind = defaultSDKAgentKind()
+		}
+	}
+	if !isRegisteredAgent(agentKind) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "UNKNOWN_AGENT_KIND", "message": fmt.Sprintf("agent %q is not registered", agentKind)}})
+		return nil, false
+	}
+	if !claims.AllowsAgent(agentKind) {
+		c.JSON(http.StatusForbidden, gin.H{"error": gin.H{"code": "FORBIDDEN_BY_POLICY", "message": fmt.Sprintf("agent %q not allowed", agentKind)}})
+		return nil, false
+	}
+	policy := h.effectivePolicy(c)
+	for _, s := range req.Skills {
+		if err := sdk.ValidateSkill(s, policy); err != nil {
+			writePolicyError(c, err)
+			return nil, false
+		}
+	}
+	for _, m := range req.MCPs {
+		if err := sdk.ValidateMCP(m, policy); err != nil {
+			writePolicyError(c, err)
+			return nil, false
+		}
+	}
+
+	var launchPlan *preparedNativeLaunch
+	if h.NativeBackend != nil && agentKind != nativeRuntimeAgentKind && agentlifecycle.RequiresScopedLaunch(agentKind) {
+		var prepErr error
+		launchPlan, prepErr = h.prepareNativeLaunch(c.Request.Context(), agentKind, req.Model, h.DataDir)
+		if prepErr != nil {
+			respond.LifecycleError(c, prepErr)
+			return nil, false
+		}
+	}
+
+	var ws *sdk.WorkspaceRecord
+	if req.WorkspaceID != "" {
+		var ok bool
+		ws, ok = h.Workspaces.GetForOwner(owner, req.WorkspaceID)
+		if !ok {
+			c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "WORKSPACE_NOT_FOUND"}})
+			return nil, false
+		}
+	} else {
+		wsReq := sdk.WorkspaceRequest{Mode: "managed", Folders: req.Folders}
+		if req.Workspace != nil {
+			wsReq = *req.Workspace
+			if len(wsReq.Folders) == 0 && len(req.Folders) > 0 {
+				wsReq.Folders = req.Folders
+			}
+		}
+		var err error
+		ws, err = h.Workspaces.CreateForOwner(owner, wsReq, policy)
+		if err != nil {
+			writePolicyError(c, err)
+			return nil, false
+		}
+	}
+
+	sessID := newSDKSessionID()
+	providerID := newProviderUUID()
+	mergedSkills, mergedMCPs := h.mergeWithUserLibrary(owner, req.Skills, req.MCPs)
+	overlay, err := sdk.Materialize(h.DataDir, sdk.OverlaySpec{
+		SessionID:         sessID,
+		Owner:             owner,
+		DataDir:           h.DataDir,
+		ProviderSessionID: providerID,
+		Agent:             agentKind,
+		Model:             req.Model,
+		Workdir:           ws.Workdir,
+		Folders:           ws.Folders,
+		Skills:            mergedSkills,
+		MCPs:              mergedMCPs,
+	}, policy.SecretBindings)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "OVERLAY_FAILED", "message": err.Error()}})
+		return nil, false
+	}
+
+	title := strings.TrimSpace(req.Title)
+	if title == "" {
+		title = strings.TrimSpace(req.Label)
+	}
+	if title == "" && strings.TrimSpace(req.Prompt) != "" {
+		title = deriveSessionTitle(req.Prompt)
+	}
+	if title == "" {
+		title = "新对话"
+	}
+
+	nativeStarted := false
+	if h.NativeBackend != nil && agentKind != nativeRuntimeAgentKind {
+		if launchPlan == nil {
+			var prepErr error
+			launchPlan, prepErr = h.prepareNativeLaunch(c.Request.Context(), agentKind, req.Model, ws.Workdir)
+			if prepErr != nil {
+				_ = sdk.Cleanup(h.DataDir, sessID)
+				respond.LifecycleError(c, prepErr)
+				return nil, false
+			}
+		}
+		paneEnv := mergeLaunchEnv(overlay, launchPlan.scopedEnv)
+		_, err := h.NativeBackend.Create(c.Request.Context(), sessionbackend.CreateSpec{
+			SessionID:  sessID,
+			Label:      fmt.Sprintf("sdk:%s", agentKind),
+			Dir:        ws.Workdir,
+			Env:        paneEnv,
+			LoginShell: true,
+		})
+		if err == nil {
+			nativeStarted = true
+			h.launchAgentInNativePane(c.Request.Context(), sessID, launchPlan, req.Model, overlay, req.Prompt)
+		}
+	}
+
+	now := time.Now().UTC()
+	state := "created"
+	if nativeStarted {
+		state = "running"
+	}
+	rec := &SessionRecord{
+		ID:                sessID,
+		Owner:             owner,
+		ScopeKey:          strings.TrimSpace(req.ScopeKey),
+		Title:             title,
+		WorkspaceID:       ws.ID,
+		Agent:             agentKind,
+		Model:             req.Model,
+		Workdir:           ws.Workdir,
+		Branch:            ws.Branch,
+		Folders:           ws.Folders,
+		Skills:            req.Skills,
+		MCPs:              req.MCPs,
+		ContextEnvelope:   req.ContextEnvelope,
+		Generation:        1,
+		ProviderSessionID: providerID,
+		TranscriptRoot:    overlay.TranscriptRoot,
+		State:             state,
+		Overlay:           overlay,
+		NativeSession:     nativeStarted,
+		LastActiveAt:      now,
+		CreatedAt:         now,
+	}
+	h.mu.Lock()
+	h.sessions[sessID] = rec
+	h.mu.Unlock()
+	h.persistSession(rec)
+	h.enforcePerUserActiveLimit(c.Request.Context(), owner, sessID)
+	return rec, true
+}
+
+// EnsureSession POST /api/sdk/sessions/ensure — idempotently resumes an existing active session
+// for (owner, scopeKey) or the user's most recent session, creating one only if none exists.
+func (h *Handler) EnsureSession(c *gin.Context) {
+	var req createSessionRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_REQUEST", "message": err.Error()}})
+		return
+	}
+	owner := h.requestPrincipal(c)
+	if h.Store != nil {
+		if existing, err := h.Store.FindActiveByScope(owner, req.ScopeKey); err == nil && existing != nil {
+			rec, ok := h.loadSessionForOwner(owner, existing.ID)
+			if ok {
+				h.refreshRuntimeState(c.Request.Context(), rec)
+				// Ensure the workspace & runtime are ready when resuming.
+				if !rec.NativeSession && normalizeAgentKind(rec.Agent) != nativeRuntimeAgentKind {
+					h.ensureRuntimeRunning(c.Request.Context(), rec, h.effectivePolicy(c), true)
+				}
+				c.JSON(http.StatusOK, gin.H{"data": gin.H{
+					"session": rec,
+					"resumed": true,
+				}})
+				return
+			}
+		}
+	}
+	rec, ok := h.createOwnedSession(c, req)
+	if !ok {
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": gin.H{
+		"session": rec,
+		"resumed": false,
+	}})
+}
+
+// ListSessions GET /api/sdk/sessions — lists sessions owned exclusively by the caller.
+func (h *Handler) ListSessions(c *gin.Context) {
+	owner := h.requestPrincipal(c)
+	scopeKey := strings.TrimSpace(c.Query("scopeKey"))
+	includeArchived := c.Query("includeArchived") == "1" || c.Query("includeArchived") == "true"
+
+	if h.Store == nil {
+		h.mu.RLock()
+		out := make([]*SessionRecord, 0, len(h.sessions))
+		for _, rec := range h.sessions {
+			if !rec.Owner.Equals(owner) {
+				continue
+			}
+			if scopeKey != "" && rec.ScopeKey != scopeKey {
+				continue
+			}
+			out = append(out, rec)
+		}
+		h.mu.RUnlock()
+		c.JSON(http.StatusOK, gin.H{"data": gin.H{"sessions": out}})
+		return
+	}
+
+	rows, err := h.Store.ListSessions(owner, scopeKey, includeArchived)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "LIST_FAILED", "message": err.Error()}})
+		return
+	}
+	out := make([]*SessionRecord, 0, len(rows))
+	for _, row := range rows {
+		rec := fromPersistedSession(row)
+		h.refreshRuntimeState(c.Request.Context(), rec)
+		out = append(out, rec)
+	}
+	c.JSON(http.StatusOK, gin.H{"data": gin.H{"sessions": out}})
+}
+
+// ResetSession POST /api/sdk/sessions/:id/reset — clears conversation context (new provider_session_id
+// & fresh agent process) while preserving workspace files, skills, MCPs, and scopeKey binding.
+func (h *Handler) ResetSession(c *gin.Context) {
+	owner := h.requestPrincipal(c)
+	rec, ok := h.loadSessionForOwner(owner, c.Param("id"))
+	if !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "SESSION_NOT_FOUND"}})
+		return
+	}
+	if h.NativeBackend != nil && rec.NativeSession {
+		_ = h.NativeBackend.Close(c.Request.Context(), rec.ID)
+	}
+	_ = sdk.Cleanup(h.DataDir, rec.ID)
+
+	policy := h.effectivePolicy(c)
+	newProviderID := newProviderUUID()
+	mergedSkills, mergedMCPs := h.mergeWithUserLibrary(owner, rec.Skills, rec.MCPs)
+	overlay, err := sdk.Materialize(h.DataDir, sdk.OverlaySpec{
+		SessionID:         rec.ID,
+		Owner:             owner,
+		DataDir:           h.DataDir,
+		ProviderSessionID: newProviderID,
+		Resume:            false,
+		Agent:             rec.Agent,
+		Model:             rec.Model,
+		Workdir:           rec.Workdir,
+		Folders:           rec.Folders,
+		Skills:            mergedSkills,
+		MCPs:              mergedMCPs,
+	}, policy.SecretBindings)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "OVERLAY_FAILED", "message": err.Error()}})
+		return
+	}
+
+	nativeStarted := false
+	if h.NativeBackend != nil && normalizeAgentKind(rec.Agent) != nativeRuntimeAgentKind {
+		if plan, prepErr := h.prepareNativeLaunch(c.Request.Context(), rec.Agent, rec.Model, rec.Workdir); prepErr == nil {
+			paneEnv := mergeLaunchEnv(overlay, plan.scopedEnv)
+			if _, err := h.NativeBackend.Create(c.Request.Context(), sessionbackend.CreateSpec{
+				SessionID:  rec.ID,
+				Label:      fmt.Sprintf("sdk:%s", rec.Agent),
+				Dir:        rec.Workdir,
+				Env:        paneEnv,
+				LoginShell: true,
+			}); err == nil {
+				nativeStarted = true
+				h.launchAgentInNativePane(c.Request.Context(), rec.ID, plan, rec.Model, overlay, "")
+			}
+		}
+	}
+
+	h.mu.Lock()
+	rec.Generation++
+	rec.ProviderSessionID = newProviderID
+	rec.TranscriptRoot = overlay.TranscriptRoot
+	rec.Overlay = overlay
+	rec.NativeSession = nativeStarted
+	if nativeStarted {
+		rec.State = "running"
+	} else {
+		rec.State = "created"
+	}
+	rec.LastActiveAt = time.Now().UTC()
+	h.mu.Unlock()
+	h.persistSession(rec)
+
+	c.JSON(http.StatusOK, gin.H{"data": gin.H{
+		"session": rec,
+		"reset":   true,
+	}})
+}
+
+// InterruptSession POST /api/sdk/sessions/:id/interrupt — sends Ctrl+C (0x03) to stop an active agent turn.
+func (h *Handler) InterruptSession(c *gin.Context) {
+	owner := h.requestPrincipal(c)
+	rec, ok := h.loadSessionForOwner(owner, c.Param("id"))
+	if !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "SESSION_NOT_FOUND"}})
+		return
+	}
+	interrupted := false
+	if h.NativeBackend != nil && rec.NativeSession {
+		target := sessionbackend.Target{SessionID: rec.ID}
+		clientID := fmt.Sprintf("sdk-int-%d", time.Now().UnixNano())
+		if lease, err := h.NativeBackend.ClaimControl(c.Request.Context(), target, clientID); err == nil {
+			if err := h.NativeBackend.WriteInput(c.Request.Context(), target, lease.ControlGen, []byte{0x03}); err == nil {
+				interrupted = true
+			}
+			_ = h.NativeBackend.ReleaseControl(c.Request.Context(), target, clientID, lease.ControlGen)
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{"data": gin.H{"sessionId": rec.ID, "interrupted": interrupted}})
+}
+
+// PatchSession PATCH /api/sdk/sessions/:id — renames title, updates contextEnvelope, or archives a session.
+func (h *Handler) PatchSession(c *gin.Context) {
+	owner := h.requestPrincipal(c)
+	rec, ok := h.loadSessionForOwner(owner, c.Param("id"))
+	if !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "SESSION_NOT_FOUND"}})
+		return
+	}
+	var req struct {
+		Title           *string        `json:"title,omitempty"`
+		Archived        *bool          `json:"archived,omitempty"`
+		ContextEnvelope map[string]any `json:"contextEnvelope,omitempty"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_REQUEST", "message": err.Error()}})
+		return
+	}
+	h.mu.Lock()
+	if req.Title != nil {
+		rec.Title = strings.TrimSpace(*req.Title)
+	}
+	if req.ContextEnvelope != nil {
+		rec.ContextEnvelope = req.ContextEnvelope
+	}
+	if req.Archived != nil && *req.Archived {
+		rec.State = "archived"
+		if h.NativeBackend != nil && rec.NativeSession {
+			_ = h.NativeBackend.Close(c.Request.Context(), rec.ID)
+			rec.NativeSession = false
+		}
+	}
+	rec.LastActiveAt = time.Now().UTC()
+	h.mu.Unlock()
+	h.persistSession(rec)
+	c.JSON(http.StatusOK, gin.H{"data": rec})
+}
+
+// TailSession GET /api/sdk/sessions/:id/tail — returns cleaned recent PTY output lines for LiveTail preview.
+func (h *Handler) TailSession(c *gin.Context) {
+	owner := h.requestPrincipal(c)
+	rec, ok := h.loadSessionForOwner(owner, c.Param("id"))
+	if !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "SESSION_NOT_FOUND"}})
+		return
+	}
+	h.refreshRuntimeState(c.Request.Context(), rec)
+	if !rec.NativeSession || h.NativeBackend == nil {
+		c.JSON(http.StatusOK, gin.H{"data": gin.H{"lines": []string{}, "running": false}})
+		return
+	}
+	res, err := h.NativeBackend.Capture(c.Request.Context(), sessionbackend.Target{SessionID: rec.ID}, sessionbackend.CaptureOpts{Lines: 40})
+	if err != nil {
+		c.JSON(http.StatusOK, gin.H{"data": gin.H{"lines": []string{}, "running": rec.NativeSession}})
+		return
+	}
+	cleaned := ansiEscapeRe.ReplaceAllString(res.Text, "")
+	cleaned = strings.ReplaceAll(cleaned, "\r\n", "\n")
+	cleaned = strings.ReplaceAll(cleaned, "\r", "\n")
+	rawLines := strings.Split(cleaned, "\n")
+	lines := make([]string, 0, len(rawLines))
+	for _, ln := range rawLines {
+		if strings.TrimSpace(ln) != "" {
+			lines = append(lines, strings.TrimRight(ln, " \t"))
+		}
+	}
+	if len(lines) > 24 {
+		lines = lines[len(lines)-24:]
+	}
+	c.JSON(http.StatusOK, gin.H{"data": gin.H{"lines": lines, "running": true}})
+}
+
+// ReadWorkspaceFile GET /api/sdk/workspaces/:id/file?path=... — previews a workspace file safely.
+func (h *Handler) ReadWorkspaceFile(c *gin.Context) {
+	owner := h.requestPrincipal(c)
+	wsID := c.Param("id")
+	relPath := strings.TrimSpace(c.Query("path"))
+	if relPath == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_REQUEST", "message": "path query param is required"}})
+		return
+	}
+	data, truncated, err := h.Workspaces.ReadFileForOwner(owner, wsID, relPath, 512<<10)
+	if err != nil {
+		writePolicyError(c, err)
+		return
+	}
+	isBinary := !utf8.Valid(data) || strings.ContainsRune(string(data), 0)
+	content := ""
+	if !isBinary {
+		content = string(data)
+	}
+	c.JSON(http.StatusOK, gin.H{"data": gin.H{
+		"path":      relPath,
+		"size":      len(data),
+		"truncated": truncated,
+		"isBinary":  isBinary,
+		"content":   content,
+	}})
+}

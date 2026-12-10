@@ -130,24 +130,34 @@
       </section>
 
       <section id="capabilities-ux">
-        <h2>4. Skill 与 MCP 配置面板交互</h2>
-        <p>顶栏右侧展示一枚紧凑的能力胶囊（例如 <code>Skills 3 · MCP 2</code>，若存在 MCP 断连则显示警示点），点击展开右侧能力检查器（Inspector）：</p>
+        <h2>4. Skill 与 MCP 配置、上传与导入交互</h2>
+        <p>顶栏右侧展示一枚紧凑的能力胶囊（宽屏显示 <code>Skills 3 · MCP 2</code>，窄侧边栏自动收敛为 <code>能力 5</code>，存在 MCP 断连时亮警示点），点击展开能力管理抽屉（Inspector），支持<strong>宿主注入 + 用户上传持久化能力库</strong>双轨共存：</p>
         <div class="grid-2">
           <div class="card">
-            <h3>Skill 列表与来源标记</h3>
+            <h3>Skill 上传与用户 Skill 库</h3>
             <ul>
-              <li>每条 Skill 清晰标明来源：<strong>宿主注入</strong>（Host Prop）、<strong>Roami 仓库</strong>（Registry）或<strong>用户临时添加</strong>。</li>
-              <li>宿主声明 <code>locked: true</code> 的 Skill 开关置灰并标「宿主锁定」，确保企业规范 Skill 不可被绕过。</li>
-              <li>点击单条 Skill 可直接预览 <code>SKILL.md</code> 摘要与生效路径；输入框输入 <code>/</code> 时自动联想已启用的 Skill 名称。</li>
-              <li>当 <code>allowUserManageSkills</code> 开启时，支持用户在抽屉内从目录导入、粘贴 <code>SKILL.md</code> 或从 Roami 能力列表勾选。</li>
+              <li><strong>三种上传/添加入口</strong>（需 <code>allowUserManageSkills: true</code>）：
+                <ol>
+                  <li><strong>上传 Skill 压缩包</strong>：支持拖拽或选择 <code>.zip</code> / <code>.tar.gz</code>（标准结构含根目录 <code>SKILL.md</code> 及可选 <code>scripts/</code>、<code>references/</code>、<code>assets/</code>），上传后自动解析 Frontmatter 的 <code>name</code> / <code>description</code> 预览并入库。</li>
+                  <li><strong>上传 Skill 目录 / 单文件</strong>：支持浏览器选择本地文件夹（<code>webkitdirectory</code>）或直接上传单个 <code>SKILL.md</code>。</li>
+                  <li><strong>在线新建 / 编辑</strong>：表单编写或微调内联 <code>SKILL.md</code> 内容。</li>
+                </ol>
+              </li>
+              <li>每条 Skill 标明来源：<strong>宿主锁定</strong>（<code>locked: true</code> 不可关闭）、<strong>用户上传库</strong>（按当前用户持久化，跨会话复用，可设为默认启用）或<strong>当前会话临时启用</strong>。</li>
+              <li>点击单条 Skill 可查看 <code>SKILL.md</code> 与附带文件列表，支持下载、删除；输入框输入 <code>/</code> 自动联想已启用 Skill。</li>
             </ul>
           </div>
           <div class="card">
-            <h3>MCP 状态、工具数与安全提示</h3>
+            <h3>MCP 上传/导入与安全状态</h3>
             <ul>
-              <li>展示每条 MCP 的名称、传输协议（<code>Streamable HTTP</code> / <code>SSE</code> / <code>Stdio</code>）、连接状态与暴露工具数。</li>
-              <li>对正在运行的会话增删 MCP 时，给出明确生效提示：<strong>Roami 助手支持热重载立即生效</strong>；<strong>CLI 智能体（Claude/Codex 等）提示「应用并重启当前 Agent（保留对话历史）」</strong>，避免用户以为已生效却没加载的错觉。</li>
-              <li>提供可折叠的「注入诊断（Debug）」区块，展示当前 Agent 实际挂载的临时配置文件结构（敏感凭证自动脱敏），极大降低第三方开发者联调成本。</li>
+              <li><strong>三种导入/配置入口</strong>（需 <code>allowUserManageMcps: true</code>）：
+                <ol>
+                  <li><strong>上传 / 导入 <code>mcp.json</code></strong>：支持上传 <code>.json</code> 文件或粘贴标准 <code>{"mcpServers": {...}}</code>（兼容 Claude Desktop / Cursor / Claude Code 格式），导入前展示解析校验清单（标出通过项、域名拦截项、被拒绝的非法 <code>stdio</code> 项）。</li>
+                  <li><strong>表单添加远程 MCP</strong>：填写名称、传输协议（<code>streamable_http</code> / <code>sse</code>）、URL 及请求头（鉴权 Token 支持绑定 <code>SecretRef</code> 或密文录入，界面永不明文回显）。</li>
+                  <li><strong>选用宿主托管模板</strong>：若宿主开放了白名单 <code>stdio</code> 模板（<code>allowedStdioTemplates</code>），用户可直接勾选启用并填入必要参数。</li>
+                </ol>
+              </li>
+              <li>展示每条 MCP 的连接状态、暴露工具数与生效提示（Roami 助手热生效；CLI Agent 提示「应用并重启当前 Agent，保留对话历史」），并提供脱敏「注入预览」与 <code>mcp.json</code> 导出。</li>
             </ul>
           </div>
         </div>
@@ -215,6 +225,134 @@
           <li><code>features.fileExplorer: false</code>：隐藏文件侧栏，仅允许宿主通过代码静默传入文件夹上下文。</li>
           <li><code>skills / mcps</code> 单项支持 <code>locked: true</code> 与 <code>hidden: true</code>：可向 Agent 静默注入企业合规 Skill/MCP 而不在前端界面打扰终端用户。</li>
         </ul>
+      </section>
+      <section id="v2-workbench">
+        <h2>8. v2 生产形态：Roami 原生对话框 + 右侧文件区 + 基础能力契约</h2>
+        <p>SDK 的核心工作台（<code>&lt;RoamiAgentWorkbench /&gt;</code>）直接复用 Roami 主前端的真实渲染对话体验，而不是外挂简化气泡壳——本质就是<strong>左侧对话主舞台（含折叠推理、合并工具卡、底部可折叠「实时输出（终端）」小窗与完整输入区）加右侧可折叠文件工作区</strong>：</p>
+        <div class="card" style="padding:0;overflow:hidden;margin:14px 0;">
+          <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:8px 12px;border-bottom:1px solid var(--border-subtle);font-size:12px;">
+            <span><strong>● 已连接</strong> · <strong>Claude Code ▾</strong>（切换智能体 / 切原生终端）· <code>SITest3 方案验证</code></span>
+            <span><strong>[会话列表 ▾]</strong> · <strong>[+ 新建]</strong> · <strong>[清空]</strong> · <strong>[能力 2]</strong> · <strong>[右侧文件]</strong></span>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 240px;">
+            <div style="border-right:1px solid var(--border-subtle);display:flex;flex-direction:column;">
+              <div style="padding:12px;display:flex;flex-direction:column;gap:8px;font-size:12px;">
+                <div style="padding:6px 10px;border:1px solid var(--border-subtle);border-radius:6px;color:var(--text-dim);">&gt; 推理（默认折叠，点击展开）</div>
+                <div style="padding:6px 10px;border:1px solid var(--border-subtle);border-radius:6px;font-family:monospace;">read_file <code>backend/solver/furnace.py</code> <span style="float:right;color:var(--ok);">+142</span></div>
+                <div style="padding:6px 10px;border:1px solid var(--border-subtle);border-radius:6px;font-family:monospace;">$ pytest tests/test_thermal_balance.py <span style="float:right;color:var(--text-dim);">11 行</span></div>
+                <div style="padding:8px 10px;border:1px solid var(--accent-border);border-radius:6px;"><strong>Markdown 助手回复</strong>：热平衡校验已完成，峰值壁温 498°C，详情见右侧 <code>reports/summary.md</code>。</div>
+              </div>
+              <div style="padding:8px 12px;border-top:1px solid var(--border-subtle);background:var(--bg-code);font:12px/1.45 monospace;color:var(--text-dim);">
+                ▾ ● 实时输出（终端） · 运行中 1m 12s &nbsp; [展开全屏终端]
+              </div>
+              <div style="padding:10px 12px;border-top:1px solid var(--border-subtle);font-size:12px;">
+                <div style="color:var(--text-dim);margin-bottom:6px;">给当前会话发消息…（支持粘贴截图、拖拽文件、<code>/</code> Skill、<code>@</code> 引用）</div>
+                <div style="display:flex;justify-content:space-between;">
+                  <span><strong>[+]</strong> 上传 · <strong>模型选择 ▾</strong> · <code>/chem-copilot</code></span>
+                  <span><strong>[语音]</strong> · <strong>[发送 / 停止 ■]</strong></span>
+                </div>
+              </div>
+            </div>
+            <div style="padding:10px;font-size:12px;display:flex;flex-direction:column;gap:6px;">
+              <div style="display:flex;justify-content:space-between;font-weight:600;color:var(--text-dim);"><span>右侧文件工作区</span><span>[上传]</span></div>
+              <div style="padding:4px 6px;border:1px solid var(--border-subtle);border-radius:6px;font-family:monospace;">backend/ <span style="float:right;">@</span></div>
+              <div style="padding:4px 6px;border:1px solid var(--border-subtle);border-radius:6px;font-family:monospace;">reports/summary.md <span style="float:right;">@</span></div>
+              <div style="padding:4px 6px;border:1px solid var(--border-subtle);border-radius:6px;font-family:monospace;">SITest3.fr5 <span style="float:right;">@</span></div>
+              <div style="margin-top:6px;color:var(--text-dim);font-weight:600;">挂载目录</div>
+              <div style="padding:4px 6px;border:1px solid var(--border-subtle);border-radius:6px;font-family:monospace;">specs/ [RO] <span style="float:right;">@</span></div>
+            </div>
+          </div>
+        </div>
+
+        <h3>上层基础能力契约（6 大能力域）</h3>
+        <div class="table">
+          <table>
+            <thead>
+              <tr>
+                <th>能力域</th>
+                <th>为上层提供的核心能力</th>
+                <th>上层命令式 / 声明式控制</th>
+                <th>可观测事件</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>会话管理</strong></td>
+                <td>会话列表、自动恢复最近会话、新建、清空（Reset）、按 <code>scopeKey</code> 幂等绑定、重命名、归档、删除</td>
+                <td><code>sessionMode</code>、<code>scopeKey</code>、<code>controller.newSession()</code> / <code>reset()</code></td>
+                <td><code>onSessionReady</code> / <code>onSessionChange</code> / <code>onSessionReset</code></td>
+              </tr>
+              <tr>
+                <td><strong>对话与执行</strong></td>
+                <td>原生渲染流（折叠推理+合并工具卡+Markdown）、底部实时终端小窗、全屏终端、发送/中止、语音 ASR</td>
+                <td><code>controller.send()</code> / <code>interrupt()</code> / <code>setView()</code></td>
+                <td><code>onTurnStart</code> / <code>onToolCall</code> / <code>onTurnEnd</code></td>
+              </tr>
+              <tr>
+                <td><strong>智能体与模型</strong></td>
+                <td>动态发现宿主已注册 Agent（含 <code>mcode</code> 及未来新智能体）、切换智能体（干净/交接）、选择模型</td>
+                <td><code>allowedAgents</code>、<code>defaultModel</code>、<code>controller.switchAgent()</code> / <code>setModel()</code></td>
+                <td><code>onAgentChange</code> / <code>onModelChange</code></td>
+              </tr>
+              <tr>
+                <td><strong>Skill / MCP 能力库</strong></td>
+                <td>宿主静态/锁定注入 + <strong>用户上传 Skill（zip/tar.gz/目录/SKILL.md）</strong> + <strong>上传/导入 MCP（mcp.json/远程表单）</strong> + <code>contextEnvelope</code> 热更新</td>
+                <td><code>skills</code>、<code>mcps</code>、<code>contextEnvelope</code>、<code>controller.uploadSkill()</code> / <code>importMcps()</code></td>
+                <td><code>onOverlayUpdated</code> / <code>onLibraryChanged</code></td>
+              </tr>
+              <tr>
+                <td><strong>右侧文件工作区</strong></td>
+                <td>目录树（过滤 <code>.git</code>/<code>.venv</code>/<code>node_modules</code>）、代码/Markdown/图片预览、上传文件与文件夹、下载、<code>@path</code> 插入</td>
+                <td><code>workspace</code>、<code>folders</code>、<code>controller.openFile()</code> / <code>uploadFiles()</code></td>
+                <td><code>onFileChanged</code> / <code>onFileOpen</code></td>
+              </tr>
+              <tr>
+                <td><strong>身份与多租户连接</strong></td>
+                <td>远程 <code>serverUrl</code> + Hub <code>nodeId</code>、短期 <code>EmbedToken</code> 自动续期、<code>(appId, tenantId, userId)</code> 强隔离</td>
+                <td><code>RoamiProvider</code> 配置、<code>token</code> 异步刷新函数</td>
+                <td><code>onConnectionChange</code> / <code>onAuthExpired</code> / <code>onError</code></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="v2-session-ux">
+        <h2>9. v2 会话管理与会话列表交互（彻底消灭“一切就新建”）</h2>
+        <p>针对真实场景中“切一下「精简对话 ↔ 完整工作台」或刷新页面就把正在跑的任务弄丢、连会话列表都没有”的致命缺陷，v2 引入四种明确的 <code>sessionMode</code>，并默认启用<strong>会话列表 + 自动恢复</strong>：</p>
+        <div class="grid-2">
+          <div class="card">
+            <h3><code>multi</code>（默认推荐 · 自动恢复 + 内置会话列表）</h3>
+            <ul>
+              <li>初始化、刷新、关开抽屉或切换视图布局时，<strong>自动恢复当前用户最近活跃的已有会话</strong>；仅当该用户 0 条会话时才初始化第 1 条。</li>
+              <li>顶栏常驻<strong>「会话列表」</strong>下拉/抽屉（显示标题、运行状态点、Agent 图标、最后活跃时间），随时切回正在执行的会话，并提供<strong>「+ 新建会话」</strong>、<strong>「清空对话（Reset）」</strong>、重命名与删除。</li>
+              <li>切换「精简对话 / 完整工作台」只改变布局 Props（如是否展开右侧文件栏），底层绑定同一条 <code>sessionId</code>，绝不卸载重建。</li>
+            </ul>
+          </div>
+          <div class="card">
+            <h3><code>bound</code>（按业务实体幂等绑定）</h3>
+            <ul>
+              <li>上层传入 <code>scopeKey={`plan:${planId}`}</code>，切换业务方案自动恢复该方案专属会话，旧方案空闲自动休眠。</li>
+              <li>会话列表仍可浏览和切换其他方案的会话；点击「清空对话」只清空上下文，保留绑定关系与文件。</li>
+            </ul>
+          </div>
+          <div class="card">
+            <h3><code>single</code>（极简单会话）</h3>
+            <ul>
+              <li>适合单任务浮窗：每个用户固定 1 条持久会话，隐藏历史列表，仅暴露<strong>「清空对话（Reset）」</strong>。</li>
+            </ul>
+          </div>
+          <div class="card">
+            <h3><code>controlled</code>（上层完全接管）</h3>
+            <ul>
+              <li>完全由上层通过 <code>sessionId</code> 与 <code>controllerRef</code> 控制增删切换，SDK 绝不擅自建会话。</li>
+            </ul>
+          </div>
+        </div>
+        <div class="callout accent">
+          <strong>「清空（Reset）」vs「新建（New）」vs「删除（Delete）」</strong>：
+          <strong>清空</strong>保留同一工作区文件、Skills/MCP 与业务绑定，仅终止旧进程并开启全新干净上下文；<strong>新建</strong>把当前会话保留在列表中（空闲自动休眠），切到一条新会话；<strong>删除</strong>终止进程并清理该会话记录（不删外部宿主机业务目录）。
+        </div>
       </section>
     </article>
   </main>

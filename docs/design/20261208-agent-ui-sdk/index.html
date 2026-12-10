@@ -23,15 +23,15 @@
       <h1>Roami Agent UI SDK 设计方案</h1>
       <p class="lead">将 Roami 的多智能体控制台封装为可独立发布、可跨域嵌入的前端 UI SDK 与配套服务端契约，让第三方平台用几行代码接入 Claude Code、Codex、OpenCode、Pi、Antigravity 与 Roami 内置助手，并动态注入 Skill、MCP、上下文文件夹与工作目录。</p>
       <div class="meta">
-        <span>日期：2026-12-08</span>
-        <span class="pill ok">可行性：高（现有底座复用 ~70%）</span>
-        <span class="pill accent">React / Web Component / Iframe</span>
-        <span class="pill swarm">Session Runtime Overlay</span>
+        <span>初稿：2026-12-08 · v2 演进更新：2026-12-10</span>
+        <span class="pill ok">复用 Roami 原生对话 + 右侧文件内核</span>
+        <span class="pill accent">持久化会话列表 + 四层多用户隔离</span>
+        <span class="pill swarm">支持上传 Skill 压缩包/目录与导入 MCP</span>
       </div>
 
       <div class="callout ok">
-        <strong>核心结论：完全可行，且应走「一套协议内核 + 三层前端封装 + 会话级能力覆盖层」路线。</strong>
-        Roami 已经拥有业内稀缺的多 CLI Agent 统一执行与双模渲染底座（结构化对话视图 + xterm.js 原生终端）。将它产品化为第三方 UI SDK 的核心工作不是重画聊天界面，而是<strong>解耦全局状态、建立最小权限安全围栏、以及实现零全局污染的会话级 Skill / MCP / 工作区动态注入</strong>。
+        <strong>v2 核心定位：本质是「Roami 原生对话框 + 右侧文件区」基础能力底座 + 生产级会话管理 + 多用户隔离。</strong>
+        在真实平台（ChemMind）联调中，v1 暴露了三个结构性致命问题：① SDK 内手搓极简气泡壳而非复用 Roami 原生对话组件；② 每次 mount/切换视图即新建一次性内存会话且无会话列表；③ 软链宿主机 <code>~/.claude</code> 导致多用户历史串台与零隔离。v2 围绕<strong>原生内核复用、持久化会话列表与清空/新建、四层多用户隔离、以及用户上传 Skill / 导入 MCP</strong>四条主线完成全面重构。
       </div>
 
       <div class="kpi-row">
@@ -199,40 +199,68 @@
         </div>
       </section>
 
+      <section aria-labelledby="v2-pillars">
+        <h2 id="v2-pillars">v2 架构升级：四大生产级支柱（2026-12-10 合并演进）</h2>
+        <div class="grid-2">
+          <div class="card">
+            <span class="pill accent">支柱 1 · 基础能力与原生复用</span>
+            <h3>复用 Roami 原生对话壳 + 右侧文件区</h3>
+            <p>不再维护简陋玩具壳。通过抽离 <code>AgentUiTransport</code>，直接复用主前端 <code>ChatShell</code> + <code>groupRuns</code>/<code>ToolRun</code> + 底部折叠「实时输出（终端）」<code>LiveTail</code> + 模型选择/语音/中止输入区 + 右侧文件工作区，并对上层开放 Headless 引擎、事件总线与 <code>controllerRef</code>。</p>
+            <p><a href="product.html#v2-workbench">查看对话框+右侧文件解剖 →</a></p>
+          </div>
+          <div class="card">
+            <span class="pill ok">支柱 2 · 持久化会话与会话列表</span>
+            <h3>逻辑会话与进程解耦，绝不“一切就新建”</h3>
+            <p>会话元数据落 SQLite（<code>sdk_sessions</code>/<code>sdk_workspaces</code>），支持按需拉起、空闲 15 分钟休眠与 <code>--resume</code> 无感唤醒。默认 <code>multi</code> 模式自动恢复最近活跃会话，顶栏常驻<strong>会话列表</strong>、<strong>+ 新建</strong>、<strong>清空（Reset）</strong>与删除。</p>
+            <p><a href="tech.html#v2-session-lifecycle">查看状态机与 SQLite 设计 →</a></p>
+          </div>
+          <div class="card">
+            <span class="pill warn">支柱 3 · 四层多用户多租户隔离</span>
+            <h3>告别宿主机软链串台，纵深防御</h3>
+            <p>① <code>(appId, tenantId, userId, scopeKey)</code> 强制属主鉴权；② 独立 Per-User <code>agent-state</code> + 显式 <code>--session-id</code> + Go Gateway 代理凭证（禁止软链 <code>~/.claude</code>）；③ <code>managed</code>/<code>worktree</code>/<code>RO+Scratch</code> 工作区 + Linux <code>bwrap</code> Tier 2 沙箱；④ 单用户并发 PTY 上限与 Gateway 统一计费限流。</p>
+            <p><a href="tech.html#v2-isolation">查看四层隔离架构 →</a></p>
+          </div>
+          <div class="card">
+            <span class="pill swarm">支柱 4 · 上传 Skill 与导入 MCP</span>
+            <h3>支持用户上传 Skill 包/目录与 mcp.json</h3>
+            <p>支持上传 <code>.zip</code>/<code>.tar.gz</code> Skill 压缩包、本地 Skill 目录或 <code>SKILL.md</code>，以及上传/导入标准 <code>mcp.json</code> 或表单添加远程 MCP。按用户隔离持久化到能力库，防 Zip Slip/SSRF/任意 <code>stdio</code> RCE，按「宿主锁定 &gt; 会话注入 &gt; 用户库启用」合并生效。</p>
+            <p><a href="tech.html#v2-upload-cap">查看上传协议与安全校验 →</a></p>
+          </div>
+        </div>
+      </section>
+
       <section aria-labelledby="roadmap">
-        <h2 id="roadmap">分阶段落地路线</h2>
+        <h2 id="roadmap">v2 分阶段演进落地路线（P0 → P1 → P2）</h2>
         <div class="phase-list">
           <div class="phase">
             <div class="phase-head">
-              <span class="pill accent">Phase 1 · MVP 闭环（2–3 周）</span>
-              <span class="phase-title">安全鉴权 + 前端解耦 + React SDK 首发</span>
+              <span class="pill danger">P0 · 止血与隔离底座（1 周）</span>
+              <span class="phase-title">持久化会话列表 + 多用户隔离 + Skill/MCP 上传库</span>
             </div>
             <ul>
-              <li>后端落地 <code>POST /api/sdk/tokens</code>（Scoped EmbedToken）、Bearer 鉴权中间件、CORS 白名单、<code>fsguard</code> 路径围栏与 WS Ticket。</li>
-              <li>前端建立 <code>packages/agent-client</code> 与 <code>packages/agent-ui</code>，将 <code>api.ts</code> / <code>node-url.ts</code> / <code>useLayout()</code> 抽象为实例级 Provider + 容器查询，发布 <code>&lt;RoamiAgentStudio /&gt;</code> 与 <code>&lt;RoamiAgentChat /&gt;</code>。</li>
-              <li>支持 Claude Code、Codex 与 Roami 内置助手切换，支持工作目录绑定（模式 A）与基础对话/终端双模视图。</li>
+              <li>SQLite 持久化 <code>sdk_sessions</code> / <code>sdk_workspaces</code> / <code>sdk_user_skills</code> / <code>sdk_user_mcps</code>，补齐 <code>ensure</code> / <code>list</code> / <code>reset</code> / <code>interrupt</code> / <code>delete</code> 接口。</li>
+              <li>强制 <code>(appId, tenantId, userId)</code> 属主校验；废除宿主机 <code>~/.claude/{projects,sessions}</code> 软链，落地 Per-User <code>agent-state</code> + 显式 <code>--session-id</code> + Gateway 代理凭证。</li>
+              <li>上线 <code>POST /api/sdk/skills/upload</code>（zip/tar.gz/目录/SKILL.md）与 <code>POST /api/sdk/mcps/import</code>（mcp.json/远程 MCP）及前端顶栏「会话列表 + 新建 + 清空」。</li>
             </ul>
           </div>
           <div class="phase">
             <div class="phase-head">
-              <span class="pill swarm">Phase 2 · 能力注入（2–3 周）</span>
-              <span class="phase-title">Session Runtime Overlay + 文件夹挂载 + 浏览器上传</span>
+              <span class="pill accent">P1 · 真体验对齐（1–2 周）</span>
+              <span class="phase-title">复用 Roami 原生对话组件 + 右侧文件预览 + 自动休眠唤醒</span>
             </div>
             <ul>
-              <li>实现 Go 侧 <code>internal/sdk/overlay</code> 与五大 CLI + Roami 助手的 Skill/MCP 适配矩阵（含清理 GC 与会话退出回收）。</li>
-              <li>实现模式 B（浏览器文件夹拖拽 / JS 内存文件树物化）与模式 C（Git Worktree 隔离会话），补齐只读/读写多文件夹挂载与 <code>@path</code> 引用。</li>
-              <li>实现智能体切换时的「携带进度摘要交接（Handoff Brief）」与能力透明预览面板。</li>
+              <li>抽离 <code>AgentUiTransport</code>，把 Roami 主前端 <code>ChatShell</code> + <code>groupRuns</code>/<code>ToolRun</code> + <code>LiveTail</code> + <code>ConversationComposer</code> + <code>VoiceInput</code> 完整接入 SDK。</li>
+              <li>右侧文件区升级为目录树 + 代码/Markdown/图片预览 + 上传/下载 + <code>@</code> 引用；实现空闲 15 分钟自动 Hibernate、<code>--resume</code> 唤醒与单用户活跃 PTY 并发上限。</li>
             </ul>
           </div>
           <div class="phase">
             <div class="phase-head">
-              <span class="pill ok">Phase 3 · 生态扩展（1–2 周）</span>
-              <span class="phase-title">Web Component + Iframe Bridge + 体积瘦身与文档站</span>
+              <span class="pill ok">P2 · 强沙箱与多租户治理（按需）</span>
+              <span class="phase-title">Linux bwrap Tier 2 沙箱 + Worktree + Gateway 租户配额报表</span>
             </div>
             <ul>
-              <li>发布 <code>@roami/agent-element</code>（Shadow DOM Custom Element）与 <code>@roami/agent-embed</code>（Hosted Iframe + <code>/embed/agent</code> 路由 + PostMessage RPC）。</li>
-              <li>剥离核心包对 Ant Design 全量包、Monaco、Three.js、ECharts 的直接依赖，达成核心包 &lt; 180 KB gzip，终端与文件预览动态按需加载。</li>
-              <li>提供 React / Vue / 原生 HTML 三个官方集成模板与 CI 契约回归测试。</li>
+              <li>为多用户同机部署启用 <code>bwrap</code> mount/user namespace 执行沙箱，保证 Agent 内 <code>bash</code> 物理不可见宿主机与其他用户目录。</li>
+              <li>支持共享 Git 仓按用户自动检出 <code>worktree</code>，并在 Roami Go Gateway 开放按 <code>appId/tenantId/userId</code> 维度的配额准入与用量看板。</li>
             </ul>
           </div>
         </div>

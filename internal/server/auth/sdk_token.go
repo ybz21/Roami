@@ -22,6 +22,7 @@ const sdkTokenPrefix = "sdk1."
 type SDKClaims struct {
 	Subject              string            `json:"sub"`
 	AppID                string            `json:"appId,omitempty"`
+	TenantID             string            `json:"tenantId,omitempty"`
 	ExpiresAt            int64             `json:"exp"`
 	Scopes               []string          `json:"scopes,omitempty"`
 	AllowedAgents        []string          `json:"allowedAgents,omitempty"`

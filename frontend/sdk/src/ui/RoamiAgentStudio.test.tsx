@@ -315,11 +315,15 @@ describe('<RoamiAgentStudio /> remote embedding', () => {
       expect(screen.getByText('README.md')).toBeTruthy()
     })
 
-    // Verify rendered mode controls exist: upload file + voice input + send
+    // Verify rendered mode controls exist: upload file + voice input + live terminal tail + session list + reset + new
     expect(screen.getByLabelText('上传文件')).toBeTruthy()
     expect(screen.getByLabelText('语音输入')).toBeTruthy()
+    expect(screen.getByLabelText('会话列表')).toBeTruthy()
+    expect(screen.getByLabelText('清空当前会话')).toBeTruthy()
+    expect(screen.getByLabelText('新建会话')).toBeTruthy()
+    expect(screen.getByText('实时输出（终端）')).toBeTruthy()
 
-    const textarea = screen.getByPlaceholderText('输入指令（Ctrl/Cmd+Enter 发送）')
+    const textarea = screen.getByPlaceholderText(/发消息/)
     fireEvent.change(textarea, { target: { value: '帮我看一下 README' } })
     fireEvent.click(screen.getByText('发送'))
 
@@ -328,7 +332,13 @@ describe('<RoamiAgentStudio /> remote embedding', () => {
     })
     // Ensure zero fake dispatch echo ever appears
     expect(screen.queryByText(/Dispatched to remote Roami session/)).toBeNull()
-    expect(screen.getByText('思考过程')).toBeTruthy()
-    expect(screen.getByText('调用工具: Read')).toBeTruthy()
+    expect(screen.getByText('推理')).toBeTruthy()
+    expect(screen.getByText('read README.md')).toBeTruthy()
+
+    // Open capability drawer and verify Upload Skill + Upload mcp.json controls
+    fireEvent.click(screen.getByLabelText('Skills 0 · MCP 0'))
+    expect(screen.getByText('上传包 / SKILL.md')).toBeTruthy()
+    fireEvent.click(screen.getByText('MCP'))
+    expect(screen.getByText('上传 mcp.json')).toBeTruthy()
   })
 })
