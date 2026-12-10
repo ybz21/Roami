@@ -59,20 +59,21 @@ func openDirectory(parent *os.Root, part string, allowed func(*os.Root, os.FileI
 }
 
 func openHome(home string) (*os.Root, error) {
-	return walkDirectory(home, false)
+	root, _, err := walkDirectory(home, false)
+	return root, err
 }
 
-func openAncestors(home string) (*os.Root, error) {
-	return walkDirectory(home, true)
+func openAncestorsWithPrivacy(path string) (*os.Root, bool, error) {
+	return walkDirectory(path, true)
 }
 
-func walkDirectory(path string, ancestorsOnly bool) (*os.Root, error) {
+func walkDirectory(path string, ancestorsOnly bool) (*os.Root, bool, error) {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path || path == "/" {
-		return nil, os.ErrInvalid
+		return nil, false, os.ErrInvalid
 	}
 	root, err := os.OpenRoot("/")
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	privateParent := false
 	ancestor := func(root *os.Root, info os.FileInfo) bool { return ancestorDirectory(root, info, privateParent) }
@@ -85,12 +86,12 @@ func walkDirectory(path string, ancestorsOnly bool) (*os.Root, error) {
 		next, info, err := openDirectory(root, part, allowed)
 		root.Close()
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		privateParent = privateParent || privateParentDirectory(next, info)
 		root = next
 	}
-	return root, nil
+	return root, privateParent, nil
 }
 
 func storeDirectory(root *os.Root, name string) (*os.Root, error) {

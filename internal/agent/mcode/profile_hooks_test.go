@@ -2,6 +2,7 @@ package mcode
 
 import (
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -129,14 +130,84 @@ func TestScopedProfileTightensLegacyPrivateGroupDirectories(t *testing.T) {
 	}
 }
 
+func TestScopedProfileTightensDirectoriesUnderPrivateParent(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("private ancestors are only supported on Linux")
+	}
+	for _, tc := range []struct {
+		name                          string
+		parent, data, agents, profile os.FileMode
+		wantAgents                    os.FileMode
+	}{
+		{"private data directory", 0755, 0700, 0775, 0775, 0700},
+		{"private data ancestor", 0700, 0755, 0775, 0775, 0700},
+		{"private agents directory", 0755, 0755, 0700, 0775, 0700},
+		{"tightened profile directory", 0755, 0755, 0755, 0755, 0755},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, entry := range []struct {
+				name    string
+				prepare func(string) error
+			}{
+				{"verification", EnsureScopedProfile},
+				{"hooks", func(data string) error { return WriteScopedHooks(data, []byte("fixture")) }},
+			} {
+				t.Run(entry.name, func(t *testing.T) {
+					parent := mcodeTestDirectory(t, "/tmp")
+					data := filepath.Join(parent, ".roami")
+					agents := filepath.Join(data, "agents")
+					profile := filepath.Join(agents, "mcode")
+					store := filepath.Join(profile, "v2")
+					if err := os.MkdirAll(store, 0700); err != nil {
+						t.Fatal(err)
+					}
+					for _, path := range []string{agents, profile, store} {
+						useUnverifiedGroup(t, path)
+					}
+					setDirectoryMode(t, parent, tc.parent)
+					setDirectoryMode(t, data, tc.data)
+					setDirectoryMode(t, agents, tc.agents)
+					setDirectoryMode(t, profile, tc.profile)
+					setDirectoryMode(t, store, 0775)
+					if err := os.WriteFile(filepath.Join(profile, "config.yaml"), []byte("model: fixture\n"), 0600); err != nil {
+						t.Fatal(err)
+					}
+					config, err := OpenScopedConfig(data)
+					if err != nil {
+						t.Fatal(err)
+					}
+					contents, err := io.ReadAll(config)
+					config.Close()
+					if err != nil || string(contents) != "model: fixture\n" {
+						t.Fatalf("config = %q, %v", contents, err)
+					}
+					requireDirectoryMode(t, agents, tc.agents)
+					requireDirectoryMode(t, profile, tc.profile)
+					if err := entry.prepare(data); err != nil {
+						t.Fatal(err)
+					}
+					requireDirectoryMode(t, data, tc.data)
+					requireDirectoryMode(t, agents, tc.wantAgents)
+					requireDirectoryMode(t, profile, 0700)
+					requireDirectoryMode(t, store, 0700)
+				})
+			}
+		})
+	}
+}
+
 func TestScopedProfileRejectsUnsafeDirectories(t *testing.T) {
+	const unverifiedGroup = "unverified group without a private parent"
 	for _, path := range []string{".roami", ".roami/agents", ".roami/agents/mcode", ".roami/agents/mcode/v2"} {
-		for _, kind := range []string{"symlink", "world writable", "unverified group"} {
+		kinds := []string{"symlink", "world writable"}
+		if path != ".roami/agents/mcode/v2" {
+			kinds = append(kinds, unverifiedGroup)
+		}
+		for _, kind := range kinds {
 			t.Run(path+"/"+kind, func(t *testing.T) {
 				parent := t.TempDir()
-				if path == ".roami" && kind == "unverified group" {
+				if kind == unverifiedGroup {
 					parent = mcodeTestDirectory(t, "/tmp")
-					setDirectoryMode(t, parent, 0755)
 				}
 				data, target := filepath.Join(parent, ".roami"), filepath.Join(parent, path)
 				if err := os.MkdirAll(filepath.Join(data, "agents", "mcode", "v2"), 0700); err != nil {
@@ -153,7 +224,10 @@ func TestScopedProfileRejectsUnsafeDirectories(t *testing.T) {
 						t.Fatal(err)
 					}
 					target, wantMode = original, 0700
-				case "unverified group":
+				case unverifiedGroup:
+					for dir := filepath.Dir(target); dir != filepath.Dir(parent); dir = filepath.Dir(dir) {
+						setDirectoryMode(t, dir, 0755)
+					}
 					useUnverifiedGroup(t, target)
 					wantMode = 0775
 				}

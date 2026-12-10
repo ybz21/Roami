@@ -9,17 +9,18 @@ import (
 
 // OpenScopedConfig accepts legacy profile modes so configuration can be viewed before applying a preset.
 func OpenScopedConfig(dataDir string) (*os.File, error) {
-	data, err := openAncestors(dataDir)
+	data, privateParent, err := openAncestorsWithPrivacy(dataDir)
 	if err != nil {
 		return nil, err
 	}
 	defer data.Close()
-	agents, _, err := openDirectory(data, "agents", ownedProfileDirectory)
+	agents, info, err := openProfileDirectory(data, "agents", privateParent)
 	if err != nil {
 		return nil, err
 	}
 	defer agents.Close()
-	profile, _, err := openDirectory(agents, "mcode", ownedProfileDirectory)
+	privateParent = privateParent || privateParentDirectory(agents, info)
+	profile, _, err := openProfileDirectory(agents, "mcode", privateParent)
 	if err != nil {
 		return nil, err
 	}
