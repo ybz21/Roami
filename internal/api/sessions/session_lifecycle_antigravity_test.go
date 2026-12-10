@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -44,8 +45,6 @@ func TestAntigravityLifecycleIsolated(t *testing.T) {
 			router.POST("/operations", a.LifecycleAccept)
 			router.POST("/operations/:operation/:action", a.LifecycleAction)
 			router.GET("/terminal/:name", pty.HandlerWithNative(a.NativeBackend))
-			server := httptest.NewServer(router)
-			defer server.Close()
 			worker := life.Worker{Store: a.Lifecycle, Steps: func(o life.Operation) []life.Step {
 				steps := a.lifecycleSteps(o)
 				if o.Intent.Name == "silent" || o.Intent.Name == "late-oauth" || o.Intent.Name == "trust-timeout" {
@@ -107,12 +106,18 @@ func TestAntigravityLifecycleIsolated(t *testing.T) {
 				{"late-oauth", "OAUTH_NETWORK", false},
 				{"authorized", "", false},
 				{"trust", "", false},
+				{"trusted", "", false},
+				{"trusted-custom-settings", "", false},
 				{"trust-timeout", "TRUST_TIMEOUT", false},
 				{"silent", "UNKNOWN", false},
 				{"clean-exit", "UNKNOWN", false},
 				{"escaped", "UNKNOWN", false},
 			} {
 				t.Run(tc.mode, func(t *testing.T) {
+					checkTrustedSettings := tc.mode == "trusted" || tc.mode == "trusted-custom-settings"
+					if checkTrustedSettings {
+						t.Setenv("GEMINI_API_KEY", "fixture-key")
+					}
 					ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 					defer cancel()
 					dir := t.TempDir()
@@ -132,6 +137,9 @@ func TestAntigravityLifecycleIsolated(t *testing.T) {
 						command := shellQuote(bin)
 						if withModel {
 							command += " --model=" + shellQuote(model)
+						}
+						if tc.mode == "trusted-custom-settings" {
+							command += " --settings " + shellQuote(`{"theme":"dark"}`)
 						}
 						saved, _ := json.Marshal(map[string]any{"agentCommands": map[string]string{"antigravity": command}})
 						if err := a.Prefs.(*settings.PreferencesStore).Set(saved); err != nil {
@@ -156,6 +164,8 @@ func TestAntigravityLifecycleIsolated(t *testing.T) {
 						})
 					}
 					if tc.mode == "delayed" || tc.mode == "authorized" || tc.mode == "late-oauth" || tc.mode == "trust" {
+						server := httptest.NewServer(router)
+						defer server.Close()
 						interaction := agentstartup.Authorizing
 						prompt, input := "Enter the authorization code:", "fixture-code"
 						if tc.mode == "trust" {
@@ -285,6 +295,26 @@ func TestAntigravityLifecycleIsolated(t *testing.T) {
 					if hasModel != (tc.mode == "oauth") {
 						t.Fatalf("unexpected model argument: %t", hasModel)
 					}
+					if checkTrustedSettings {
+						argv := strings.SplitN(string(got), "\n", 4)
+						if len(argv) != 4 || argv[0] != "--settings" || argv[2] != "--prompt-interactive" {
+							t.Fatalf("settings must precede the prompt: %q", argv)
+						}
+						var settings map[string]json.RawMessage
+						if err := json.Unmarshal([]byte(argv[1]), &settings); err != nil {
+							t.Fatal(err)
+						}
+						if _, exists := settings["modelProvider"]; exists {
+							t.Fatalf("interactive settings changed the model provider: %s", argv[1])
+						}
+						if tc.mode == "trusted-custom-settings" && string(settings["theme"]) != `"dark"` {
+							t.Fatalf("custom theme was lost: %s", argv[1])
+						}
+						var trusted []string
+						if err := json.Unmarshal(settings["trustedWorkspaces"], &trusted); err != nil || !slices.Contains(trusted, dir) {
+							t.Fatalf("trustedWorkspaces = %q (%v), want path %q", trusted, err, dir)
+						}
+					}
 				})
 			}
 		})
@@ -306,16 +336,34 @@ const agyStartupFixture = `#!/bin/sh
 mode=$(cat "$0.mode")
 if [ "${1:-}" = --help ]; then
   if [ "$mode" = old ]; then printf '  --model-provider  Backend\n'; else printf '  --model  Session model\n'; fi
-  exit 1
+  printf '  --settings  Settings\n  --add-dir  Add dir\n  --prompt-interactive  Prompt\n'
+  exit 0
 fi
 printf 'launched\n' >> "$0.calls"
 printf '%s\n' "$@" > "$0.argv"
+trusted=0
+previous=
+for arg in "$@"; do
+  if [ "$previous" = "--settings" ]; then
+    case "$arg" in *"$PWD"*) trusted=1 ;; esac
+  fi
+  previous="$arg"
+done
 case "$mode" in
   trust|trust-timeout)
     printf '\033[?1049hAccessing workspace:\nDo you trust the contents of this project?\n> Yes, I trust this folder\n  No, exit\n'
     IFS= read -r input
     printf '%s' "$input" > "$0.authorized"
     printf '\033[2J\033[H> \n? for shortcuts\n'
+    IFS= read -r input
+    ;;
+  trusted|trusted-custom-settings)
+    if [ "$trusted" = 1 ]; then
+      printf '\033[2J\033[H> \n? for shortcuts\n'
+    else
+      printf '\033[?1049hAccessing workspace:\nDo you trust the contents of this project?\n> Yes, I trust this folder\n  No, exit\n'
+      IFS= read -r input
+    fi
     IFS= read -r input
     ;;
   delayed|authorized|late-oauth)

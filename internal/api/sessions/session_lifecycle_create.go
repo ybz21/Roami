@@ -6,11 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/ybz21/Roami/internal/agent"
+	agentlifecycle "github.com/ybz21/Roami/internal/agent/lifecycle"
 	agentapi "github.com/ybz21/Roami/internal/api/agent"
 	"github.com/ybz21/Roami/internal/api/conversations"
 	"github.com/ybz21/Roami/internal/cli/spawn"
@@ -357,6 +359,13 @@ func (a *Handler) lifecycleLaunch(ctx context.Context, o life.Operation) (any, e
 	if launch.Agent == "antigravity" {
 		command = a.antigravityNodeCommand(launch)
 		bin, args, _ = agent.AntigravityInvocation(command)
+		if bin != "" {
+			if merged, err := agentlifecycle.MergeAntigravityTrustedWorkspaceArgs(ctx, bin, prepared.Path, args); err == nil {
+				args = merged
+			} else {
+				log.Printf("antigravity trust settings unavailable: %v", err)
+			}
+		}
 	}
 	var mcodePrompt string
 	if strings.TrimSpace(launch.Task) != "" {

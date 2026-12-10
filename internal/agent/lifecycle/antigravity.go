@@ -7,9 +7,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -142,9 +144,159 @@ func PrepareAntigravity(ctx context.Context, options SessionOptions) ([]string, 
 		return nil, err
 	}
 
-	settings := map[string]any{
-		"trustedWorkspaces": []string{options.Directory, hookDir},
+	settingsArgs, err := antigravitySettingsArgs([]string{options.Directory, hookDir})
+	if err != nil {
+		return nil, err
 	}
+	return append(settingsArgs, "--add-dir", options.Directory, "--add-dir", hookDir), nil
+}
+
+// AntigravityTrustedWorkspaceArgs pre-trusts one workspace for an interactive session,
+// so a freshly created worktree does not wait on a trust prompt that nobody answers.
+func AntigravityTrustedWorkspaceArgs(ctx context.Context, binary, directory string) ([]string, error) {
+	if strings.TrimSpace(binary) == "" || !filepath.IsAbs(directory) {
+		return nil, fmt.Errorf("INVALID_ANTIGRAVITY_LIFECYCLE_PATH")
+	}
+	if binary == "agy" {
+		var err error
+		binary, err = agent.ResolveBinary("antigravity")
+		if err != nil {
+			return nil, err
+		}
+	}
+	probeContext, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	command := exec.CommandContext(probeContext, binary, "--help")
+	command.Dir = directory
+	output := &boundedOutput{limit: 256_000}
+	command.Stdout, command.Stderr, command.WaitDelay = output, output, time.Second
+	err := command.Run()
+	if probeContext.Err() != nil || (err != nil && command.ProcessState.ExitCode() != 1) ||
+		!bytes.Contains(output.data, []byte("--settings")) {
+		return nil, fmt.Errorf("ANTIGRAVITY_LIFECYCLE_UNAVAILABLE")
+	}
+	settings := map[string]any{"trustedWorkspaces": antigravityTrustedWorkspaces(directory)}
+	encoded, err := json.Marshal(settings)
+	if err != nil {
+		return nil, err
+	}
+	return []string{"--settings", string(encoded)}, nil
+}
+
+func antigravityTrustedWorkspaces(directory string) []string {
+	paths := []string{directory}
+	if resolved, err := filepath.EvalSymlinks(directory); err == nil && filepath.IsAbs(resolved) && resolved != directory {
+		paths = append(paths, resolved)
+	}
+	return paths
+}
+
+// MergeAntigravityTrustedWorkspaceArgs adds trust to the effective settings for this launch.
+func MergeAntigravityTrustedWorkspaceArgs(ctx context.Context, binary, directory string, args []string) ([]string, error) {
+	index := agent.AntigravityLastFlagArg(args, "--settings")
+	if index < 0 {
+		settings, err := AntigravityTrustedWorkspaceArgs(ctx, binary, directory)
+		if err != nil {
+			return nil, err
+		}
+		return append(settings, args...), nil
+	}
+	if !filepath.IsAbs(directory) {
+		return nil, fmt.Errorf("INVALID_ANTIGRAVITY_LIFECYCLE_PATH")
+	}
+	_, value, inline := strings.Cut(args[index], "=")
+	if !inline {
+		index++
+		if index == len(args) {
+			return nil, fmt.Errorf("missing Antigravity --settings value")
+		}
+		value = args[index]
+	}
+	settings, err := readAntigravitySettings(directory, value)
+	if err != nil {
+		return nil, err
+	}
+	trusted := make([]string, 0)
+	if raw, exists := settings["trustedWorkspaces"]; exists {
+		var entries []*string
+		if err := json.Unmarshal(raw, &entries); err != nil || entries == nil {
+			return nil, fmt.Errorf("Antigravity trustedWorkspaces must be an array of strings")
+		}
+		for _, entry := range entries {
+			if entry == nil {
+				return nil, fmt.Errorf("Antigravity trustedWorkspaces must be an array of strings")
+			}
+			trusted = append(trusted, *entry)
+		}
+	}
+	seen := make(map[string]bool)
+	unique := trusted[:0]
+	for _, path := range append(trusted, antigravityTrustedWorkspaces(directory)...) {
+		if !seen[path] {
+			seen[path] = true
+			unique = append(unique, path)
+		}
+	}
+	settings["trustedWorkspaces"], err = json.Marshal(unique)
+	if err != nil {
+		return nil, err
+	}
+	encoded, err := json.Marshal(settings)
+	if err != nil {
+		return nil, err
+	}
+	merged := slices.Clone(args)
+	merged[index] = string(encoded)
+	if inline {
+		merged[index] = "--settings=" + merged[index]
+	}
+	return merged, nil
+}
+
+func readAntigravitySettings(directory, value string) (map[string]json.RawMessage, error) {
+	trimmed := strings.TrimSpace(value)
+	data := []byte(trimmed)
+	if !strings.HasPrefix(trimmed, "{") {
+		const maxSize = 1 << 20
+		path := value
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(directory, path)
+		}
+		info, err := os.Stat(path)
+		if err != nil || !info.Mode().IsRegular() {
+			return nil, fmt.Errorf("Antigravity --settings must be a JSON object or a regular file")
+		}
+		if info.Size() > maxSize {
+			return nil, fmt.Errorf("Antigravity settings file exceeds 1 MiB")
+		}
+		file, err := os.Open(path)
+		if err != nil {
+			return nil, fmt.Errorf("cannot open Antigravity settings file")
+		}
+		defer file.Close()
+		data, err = io.ReadAll(io.LimitReader(file, maxSize))
+		if err != nil {
+			return nil, fmt.Errorf("cannot read Antigravity settings file")
+		}
+		if len(data) == maxSize {
+			info, err := file.Stat()
+			if err != nil {
+				return nil, fmt.Errorf("cannot stat Antigravity settings file")
+			}
+			if info.Size() > maxSize {
+				return nil, fmt.Errorf("Antigravity settings file exceeds 1 MiB")
+			}
+		}
+	}
+	var settings map[string]json.RawMessage
+	if err := json.Unmarshal(data, &settings); err != nil || settings == nil {
+		return nil, fmt.Errorf("Antigravity settings must contain a valid JSON object")
+	}
+	return settings, nil
+}
+
+func antigravitySettingsArgs(trusted []string) ([]string, error) {
+	settings := map[string]any{"trustedWorkspaces": trusted}
 	// Only override modelProvider when routing via GEMINI_API_KEY; preserve OAuth login state otherwise.
 	if agent.AntigravityUseAPIKey() {
 		settings["modelProvider"] = "gemini"
@@ -153,7 +305,7 @@ func PrepareAntigravity(ctx context.Context, options SessionOptions) ([]string, 
 	if err != nil {
 		return nil, fmt.Errorf("ANTIGRAVITY_LIFECYCLE_UNAVAILABLE")
 	}
-	return []string{"--settings", string(encodedSettings), "--add-dir", options.Directory, "--add-dir", hookDir}, nil
+	return []string{"--settings", string(encodedSettings)}, nil
 }
 
 func storeAntigravityHookBundle(dataDir string, callbackArgs []string, meta AntigravityLaunchMetadata) (string, error) {

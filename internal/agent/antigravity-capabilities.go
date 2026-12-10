@@ -64,13 +64,38 @@ func literalCommand(command string) []string {
 }
 
 func AntigravityHasModelArg(args []string) bool {
-	for _, arg := range args {
-		switch {
-		case arg == "--":
-			return false
-		case arg == "--model", strings.HasPrefix(arg, "--model="):
-			return true
+	return antigravityHasFlag(args, "--model")
+}
+
+func AntigravityHasSettingsArg(args []string) bool {
+	return antigravityHasFlag(args, "--settings")
+}
+
+func antigravityHasFlag(args []string, name string) bool {
+	return AntigravityLastFlagArg(args, name) >= 0
+}
+
+// AntigravityLastFlagArg returns the index of the effective flag, or -1 if absent.
+func AntigravityLastFlagArg(args []string, name string) int {
+	last := -1
+	for i := 0; i < len(args); i++ {
+		if args[i] == "--" {
+			break
+		}
+		flag, _, inline := strings.Cut(args[i], "=")
+		if flag == name {
+			last = i
+		}
+		if inline {
+			continue
+		}
+		switch flag {
+		case "--add-dir", "--agent", "--conversation", "--conversation-id", "--effort", "-i",
+			"--input-format", "--json-schema", "--log-file", "--mode", "--model", "--output-format",
+			"-p", "--print", "--print-timeout", "--project", "--prompt", "--prompt-interactive",
+			"-r", "--resume", "--settings":
+			i++
 		}
 	}
-	return false
+	return last
 }
