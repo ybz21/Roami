@@ -165,6 +165,12 @@ func (a *Handler) VerifyProfessionalAgent(c *gin.Context) {
 	store.mu.Unlock()
 	defer func() { store.mu.Lock(); delete(store.running, kind); store.mu.Unlock() }()
 	row, err := agentinventory.CheckProfessionalAgent(c.Request.Context(), kind)
+	if err == nil && row.Installed && kind == "mcode" {
+		if err := mcode.EnsureScopedProfile(store.root); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "AGENT_VERIFICATION_FAILED"}})
+			return
+		}
+	}
 	signature, e := a.verificationSignature(c.Request.Context(), row)
 	if err != nil || e != nil {
 		c.JSON(409, gin.H{"error": gin.H{"code": "AGENT_NOT_INSTALLED"}})

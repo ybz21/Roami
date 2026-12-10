@@ -8,71 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"strings"
-	"syscall"
-
-	"github.com/ybz21/Roami/internal/fsguard"
 )
-
-func openDirectory(parent *os.Root, part string, ancestor bool) (*os.Root, error) {
-	info, err := parent.Lstat(part)
-	if err != nil {
-		return nil, err
-	}
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	// System sticky directories can contain a private profile without letting another user replace it.
-	systemSticky := ancestor && ok && stat.Uid == 0 && info.Mode()&os.ModeSticky != 0
-	if !info.IsDir() || !ok || (!ancestor || stat.Uid != 0) && !fsguard.OwnedByCurrentUser(info) ||
-		info.Mode().Perm()&0022 != 0 && !systemSticky {
-		return nil, fmt.Errorf("unsafe MCode directory %q: %w", part, os.ErrPermission)
-	}
-	next, err := parent.OpenRoot(part)
-	if err != nil {
-		return nil, err
-	}
-	opened, err := next.Stat(".")
-	if err != nil || !os.SameFile(info, opened) || opened.Mode() != info.Mode() {
-		next.Close()
-		return nil, fmt.Errorf("MCode directory changed opening %q: %w", part, os.ErrPermission)
-	}
-	return next, nil
-}
-
-func openHome(home string) (*os.Root, error) {
-	if !filepath.IsAbs(home) || filepath.Clean(home) != home || home == "/" {
-		return nil, os.ErrInvalid
-	}
-	root, err := os.OpenRoot("/")
-	if err != nil {
-		return nil, err
-	}
-	parts := strings.Split(strings.TrimPrefix(home, "/"), "/")
-	for i, part := range parts {
-		next, err := openDirectory(root, part, i < len(parts)-1)
-		root.Close()
-		if err != nil {
-			return nil, err
-		}
-		root = next
-	}
-	return root, nil
-}
-
-func storeDirectory(root *os.Root, name string) (*os.Root, error) {
-	base, err := root.OpenRoot(".")
-	if err != nil {
-		return nil, err
-	}
-	for _, component := range strings.Split(name, string(filepath.Separator)) {
-		next, err := openDirectory(base, component, false)
-		base.Close()
-		if err != nil {
-			return nil, err
-		}
-		base = next
-	}
-	return base, nil
-}
 
 var storeSuffixes = [...]string{"", "-wal", "-shm", "-journal"}
 

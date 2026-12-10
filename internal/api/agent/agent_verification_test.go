@@ -9,8 +9,59 @@ import (
 
 	"github.com/gin-gonic/gin"
 	agentinventory "github.com/ybz21/Roami/internal/agent/inventory"
+	agentlifecycle "github.com/ybz21/Roami/internal/agent/lifecycle"
 	agentproviders "github.com/ybz21/Roami/internal/agent/providers"
 )
+
+func TestMCodeVerificationPreparesPrivateProfileBeforeProbe(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("HOME", root)
+	t.Setenv("PATH", root+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("MINIMAX_PROFILE", "global")
+	binary := filepath.Join(root, "mcode")
+	const script = `#!/bin/sh
+set -eu
+if [ "$1" = --version ]; then echo 0.8.7; exit 0; fi
+test -z "$MINIMAX_PROFILE"
+for dir in "$MINIMAX_DATA_DIR" "$MINIMAX_DATA_DIR/v2"; do
+  test "$(find "$dir" -prune -type d -perm 0700 -print)" = "$dir"
+done
+touch "$MINIMAX_DATA_DIR/probed"
+echo ROAMI_READY
+`
+	if err := os.WriteFile(binary, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	a := &Handler{AgentVerification: NewAgentVerificationStore(root)}
+	router := gin.New()
+	router.POST("/verify/:kind", a.VerifyProfessionalAgent)
+	verify := func() *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest("POST", "/verify/mcode", nil))
+		return w
+	}
+	if response := verify(); response.Code != 200 || !strings.Contains(response.Body.String(), `"verified":true`) {
+		t.Fatalf("verification: %d %s", response.Code, response.Body)
+	}
+	profile := agentlifecycle.MCodeProfile(root)
+	marker := filepath.Join(profile, "probed")
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+	store := filepath.Join(profile, "v2")
+	if err := os.Chmod(store, 0777); err != nil {
+		t.Fatal(err)
+	}
+	if response := verify(); response.Code != 500 || !strings.Contains(response.Body.String(), "AGENT_VERIFICATION_FAILED") {
+		t.Fatalf("unsafe profile verification: %d %s", response.Code, response.Body)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("unsafe profile launched the probe: %v", err)
+	}
+	if info, err := os.Stat(store); err != nil || info.Mode().Perm() != 0777 {
+		t.Fatalf("unsafe profile was changed: %v %v", info, err)
+	}
+}
 
 func TestAgentVerificationRequiresSuccessfulReplyAndInvalidatesChangedBinary(t *testing.T) {
 	root := t.TempDir()
