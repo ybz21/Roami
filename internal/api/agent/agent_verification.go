@@ -247,7 +247,7 @@ func (a *Handler) VerifyProfessionalAgent(c *gin.Context) {
 		return
 	}
 	rows := []agentinventory.ProfessionalAgent{row}
-	a.annotateProfessionalPresets(ctx, rows)
+	a.annotateProfessionalQuotas(ctx, rows)
 	a.annotateAgentVerification(ctx, rows)
 	c.JSON(200, gin.H{"agent": rows[0]})
 }

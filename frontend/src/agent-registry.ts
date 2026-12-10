@@ -39,28 +39,46 @@ export type RegisteredAgent = Partial<AgentDefinition> & {
   modelPreset?: string
   quota: {
     state: 'available' | 'unknown'
-    reason?: 'provider_managed' | 'login_required' | 'login_expired' | 'no_snapshot' | 'request_failed' | 'rate_limited'
+    reason?: 'gateway' | 'plan_unavailable' | 'provider_managed' | 'login_required' | 'login_expired' | 'no_snapshot' | 'request_failed' | 'rate_limited'
     remainingPercent?: number
     windowMinutes?: number
     resetsAt?: number
     observedAt?: string
     source?: string
-    windows?: { remainingPercent: number; windowMinutes: number; resetsAt?: number }[]
+    windows?: { remainingPercent: number; windowMinutes?: number; resetsAt?: number; label?: string }[]
   }
 }
+
+export type GatewayDailyQuota = {
+  currency: string
+  limit: number | null
+  remaining?: number
+  resetsAt: number
+  observedAt: string
+}
+
+type AgentCatalogData = { agents: RegisteredAgent[]; gatewayQuota?: GatewayDailyQuota }
 
 const discoveryRequests = new Map<string, Promise<RegisteredAgent[]>>()
 export async function discoverAgents(signal?: AbortSignal): Promise<RegisteredAgent[]> {
   const scope = nodeApi('/agent/professional')
   let request = discoveryRequests.get(scope)
   if (!request) {
-    const abort = new AbortController(), timeout = setTimeout(() => abort.abort(), 15_000)
+    const abort = new AbortController(), timeout = setTimeout(() => abort.abort(), 22_000)
     request = api('GET', '/agent/professional', undefined, { signal: abort.signal }).then(result => result?.agents || []).finally(() => { clearTimeout(timeout); discoveryRequests.delete(scope) })
     discoveryRequests.set(scope, request)
   }
   const rows = await request
   if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
   return rows
+}
+
+export async function discoverAgentCatalog(signal?: AbortSignal): Promise<AgentCatalogData> {
+  const [agents, gatewayQuota] = await Promise.all([
+    discoverAgents(signal),
+    api('GET', '/agent/model-gateway/allowance', undefined, { signal }).then(result => result?.data).catch(() => undefined),
+  ])
+  return { agents, gatewayQuota }
 }
 
 export async function installAgent(kind: string): Promise<void> {
