@@ -1,12 +1,14 @@
 """Host-owned goal cadence, pulse outcomes and coordination identities."""
 
 import json
+import os
 from typing import NamedTuple
 
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import identity, now_ms
 from roami_agent.protocol.serialization import encoded
 from roami_agent.storage import approval_gate
+from roami_agent.storage import swarm_recovery_attempts as recovery_attempts
 from roami_agent.storage.database import row, rows
 from roami_agent.storage.external_action_reconciliation import has_unresolved_actions
 from roami_agent.storage.runtime_retention import archived_job_key
@@ -17,6 +19,7 @@ KIND = "swarm.goal.pulse"
 DEFAULT_INTERVAL_MS = 900_000
 MAX_BUSY_PULSES = 12
 HALF_OPEN_COOLDOWN_MS = 15 * 60 * 1000
+EXHAUSTED_REPROBE_COOLDOWN_MS = 6 * 60 * 60 * 1000
 TRANSIENT_BACKOFF_SCHEDULE_MS = (30_000, 120_000, 300_000)
 EVIDENCE_PENDING = "SWARM_RECOVERY_EVIDENCE_PENDING"
 SELF_HEAL_EXHAUSTED = "SWARM_SELF_HEAL_EXHAUSTED"
@@ -155,15 +158,39 @@ def breaker_open(db, delegation_id, *, due_only=False):
     )
 
 
+def current_runtime_version():
+    return (os.environ.get("ROAMI_AGENT_VERSION") or "").strip()
+
+
 def recoverable_goal(db, swarm_id):
     return row(
         db,
-        "SELECT p.delegation_id,p.stall_reason,p.breaker_opened_ms "
+        "SELECT p.swarm_id,p.delegation_id,p.stall_reason,p.breaker_opened_ms,p.heal_actions_json "
         "FROM swarm_goal_pulse p JOIN swarm_goal_delegations d "
         "ON d.id=p.delegation_id WHERE p.swarm_id=? AND p.next_due_ms IS NOT NULL "
         "AND (p.breaker_attempts>0 OR p.breaker_opened_ms IS NOT NULL) AND d.revoked_ms IS NULL",
         (swarm_id,),
     )
+
+
+def exhausted_reprobe_reason(db, goal, stamp, *, runtime_version=None):
+    if not goal or goal["breaker_opened_ms"] is None or goal["stall_reason"] != SELF_HEAL_EXHAUSTED:
+        return None
+    opened_ms = goal["breaker_opened_ms"]
+    version = current_runtime_version() if runtime_version is None else runtime_version.strip()
+    last_reprobe = recovery_attempts.latest_exhausted_reprobe(db, goal["swarm_id"], opened_ms)
+    recorded_version = (
+        (last_reprobe["runtime_version"] or "")
+        if last_reprobe
+        else (_heal_actions(goal).get("exhaustedVersion") or "")
+    )
+    if version and version != recorded_version:
+        return "runtime_version_changed"
+    last_activity_ms = recovery_attempts.latest_heal_activity_ms(db, goal["swarm_id"], opened_ms)
+    anchor_ms = max(opened_ms, last_activity_ms or 0)
+    if stamp - anchor_ms >= EXHAUSTED_REPROBE_COOLDOWN_MS:
+        return "cooldown_elapsed"
+    return None
 
 
 def _heal_actions(goal):
@@ -357,7 +384,8 @@ def _transient_heal_actions(goal, stamp, reason, fence, *, next_retry_ms=None):
 
 
 def _half_open_transient_actions(goal, stamp, reason, fence, *, next_retry_ms=None):
-    prev_probe = _heal_actions(goal).get("halfOpenProbe")
+    prev_actions = _heal_actions(goal)
+    prev_probe = prev_actions.get("halfOpenProbe")
     prior_count = prev_probe.get("transientFailures", 0) if isinstance(prev_probe, dict) else 0
     count = prior_count + 1 if type(prior_count) is int and prior_count >= 0 else 1
     backoff_ms = transient_backoff_ms(count)
@@ -373,6 +401,8 @@ def _half_open_transient_actions(goal, stamp, reason, fence, *, next_retry_ms=No
             "nextRetryMs": retry_at,
         }
     }
+    if prev_actions.get("exhaustedVersion"):
+        payload["exhaustedVersion"] = prev_actions["exhaustedVersion"]
     if fence:
         payload["fenceToken"] = fence
     return encoded(payload), count, backoff_ms, retry_at
@@ -599,6 +629,12 @@ def complete(
                 stall_reason = probe_code
             if probe_code == EVIDENCE_PENDING:
                 waiting = True
+            exhausted_version = None
+            if stall_reason == SELF_HEAL_EXHAUSTED:
+                # Stamp runtime version only on first exhaustion latch; later observe probes preserve it.
+                exhausted_version = _heal_actions(goal).get("exhaustedVersion") or (
+                    current_runtime_version() if goal["stall_reason"] != SELF_HEAL_EXHAUSTED else ""
+                )
             heal_actions = encoded(
                 {
                     "fenceToken": probe_fence,
@@ -608,6 +644,7 @@ def complete(
                         "atMs": stamp,
                         **({"evidencePending": True} if probe_code == EVIDENCE_PENDING else {}),
                     },
+                    **({"exhaustedVersion": exhausted_version} if exhausted_version else {}),
                 }
             )
     elif half_open_recovered and preflight:
@@ -617,7 +654,17 @@ def complete(
             goal, stamp, reason, preflight[0] if preflight else None
         )
     elif preflight:
-        heal_actions = encoded({"fenceToken": preflight[0]})
+        exhausted_version = None
+        if breaker is not None and stall_reason == SELF_HEAL_EXHAUSTED:
+            exhausted_version = _heal_actions(goal).get("exhaustedVersion") or (
+                current_runtime_version() if goal["stall_reason"] != SELF_HEAL_EXHAUSTED else ""
+            )
+        heal_actions = encoded(
+            {
+                "fenceToken": preflight[0],
+                **({"exhaustedVersion": exhausted_version} if exhausted_version else {}),
+            }
+        )
     elif not reason and _heal_actions(goal).get("transientFailures"):
         heal_actions = encoded({})
     else:
