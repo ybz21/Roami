@@ -127,6 +127,23 @@ func (s *Store) View(ctx context.Context, kind string) (View, error) {
 	return view, err
 }
 
+// VerificationRevision reads native revision and active model without spawning version probes.
+func (s *Store) VerificationRevision(ctx context.Context, kind string) (revision, model string, err error) {
+	if err := validateKind(kind); err != nil {
+		return "", "", err
+	}
+	err = s.locked(func(_ *catalog) error {
+		config, err := s.readNative(ctx, kind, false)
+		if err != nil {
+			return err
+		}
+		revision = config.revision()
+		model = config.current(kind).Model
+		return nil
+	})
+	return revision, model, err
+}
+
 // Observations reuse the applied fields; status polling does not start another CLI.
 func (s *Store) Observations(ctx context.Context) map[string]string {
 	result := map[string]string{}

@@ -601,6 +601,7 @@ export default {
   'agent.professional.reason.login_required': 'Sign in to view quota',
   'agent.professional.reason.login_expired': 'Sign-in expired',
   'agent.professional.reason.no_snapshot': 'No quota recorded yet',
+  'agent.professional.reason.loading': 'Checking quota…',
   'agent.professional.reason.request_failed': 'Quota temporarily unavailable',
   'agent.professional.reason.rate_limited': 'Rate limited; retrying automatically',
   'agent.professional.claudeHelp': 'Claude subscription quota is queried every 5 minutes. Run /login in Claude Code if sign-in has expired. For API accounts, check your provider’s billing page.',

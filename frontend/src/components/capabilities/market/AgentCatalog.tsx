@@ -12,6 +12,7 @@ import { useI18n } from '../../../i18n'
 import { useLayout } from '../../../layout'
 import { preferencesLoaded, usePreferences, type Preferences } from '../../../preferences'
 import { pollWhileVisible } from '../../../visible-poll'
+import { useViewState } from '../../../view-state'
 import MobileSubPage from '../../MobileSubPage'
 import { AgentBalance, GatewayBalance } from './AgentBalance'
 import AgentModels from '../models/AgentModels'
@@ -34,11 +35,13 @@ function ProfessionalAgentCatalog({ initialKind, initialSection, onSelect, onLau
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
   const [prefs, savePrefs] = usePreferences()
   const interval = intervals.includes(prefs.agentBalanceRefreshSeconds || 0) ? prefs.agentBalanceRefreshSeconds! : 60
-  const [agents, setAgents] = useState<RegisteredAgent[] | null>(null)
-  const [gatewayQuota, setGatewayQuota] = useState<GatewayDailyQuota>()
+  const [agents, setAgents] = useViewState<RegisteredAgent[] | null>('agentCatalog.agents', null, { policy: 'cache' })
+  const [gatewayQuota, setGatewayQuota] = useViewState<GatewayDailyQuota | undefined>('agentCatalog.gatewayQuota', undefined, { policy: 'cache' })
   const [failed, setFailed] = useState(false), [version, setVersion] = useState(0)
   const [query, setQuery] = useState(''), [busy, setBusy] = useState('')
   const [launching, setLaunching] = useState(false)
+  const refreshingRef = useRef(false)
+  refreshingRef.current = !!agents?.some(row => row.quota?.refreshing)
   usePageEffect(() => {
     const changed = () => setVersion(value => value + 1)
     window.addEventListener('roam:agent-models-changed', changed)
@@ -48,9 +51,14 @@ function ProfessionalAgentCatalog({ initialKind, initialSection, onSelect, onLau
     const poll = pollWhileVisible(async signal => {
       try {
         const catalog = await discoverAgentCatalog(signal)
-        if (!signal.aborted) { setAgents(catalog.agents); setGatewayQuota(catalog.gatewayQuota); setFailed(false) }
+        if (!signal.aborted) {
+          refreshingRef.current = catalog.agents.some(row => row.quota?.refreshing)
+          setAgents(catalog.agents)
+          setGatewayQuota(catalog.gatewayQuota)
+          setFailed(false)
+        }
       } catch (error) { if (!signal.aborted) setFailed(true); throw error }
-    }, interval * 1000)
+    }, () => refreshingRef.current ? 1500 : interval * 1000)
     return poll.stop
   }, [interval, version])
   const rows = agents || []

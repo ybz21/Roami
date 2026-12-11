@@ -39,7 +39,8 @@ export type RegisteredAgent = Partial<AgentDefinition> & {
   modelPreset?: string
   quota: {
     state: 'available' | 'unknown'
-    reason?: 'gateway' | 'plan_unavailable' | 'provider_managed' | 'login_required' | 'login_expired' | 'no_snapshot' | 'request_failed' | 'rate_limited'
+    reason?: 'gateway' | 'plan_unavailable' | 'provider_managed' | 'login_required' | 'login_expired' | 'no_snapshot' | 'request_failed' | 'rate_limited' | 'loading'
+    refreshing?: boolean
     remainingPercent?: number
     windowMinutes?: number
     resetsAt?: number

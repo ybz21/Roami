@@ -4,12 +4,14 @@ import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { message } from 'antd'
 import { AgentCatalog } from './AgentCatalog'
 import { AgentBalance } from './AgentBalance'
-import { checkAgent, discoverAgentCatalog, installAgent, upgradeAgent } from '../../../agent-registry'
+import { checkAgent, discoverAgentCatalog, installAgent, upgradeAgent, type RegisteredAgent } from '../../../agent-registry'
+import { ViewStateProvider, WorkspaceStateProvider } from '../../../view-state'
+import { WorkspaceStateStore } from '../../../workspace-state'
 import { useBackDismiss } from '../../shell/useBackDismiss'
 
 const state = vi.hoisted(() => ({
   prefs: { agentBalanceRefreshSeconds: 60, codexCommand: 'codex --model configured', claudeCommand: 'claude', piCommand: 'pi', opencodeCommand: 'opencode', mcodeCommand: 'mcode' },
-  loaded: true, phone: false, save: vi.fn(), polls: [] as Array<(signal: AbortSignal) => Promise<unknown>>, stop: vi.fn(),
+  loaded: true, phone: false, save: vi.fn(), polls: [] as Array<(signal: AbortSignal) => Promise<unknown>>, intervals: [] as Array<number | (() => number)>, stop: vi.fn(),
 }))
 vi.mock('../models/AgentModels', () => ({ default: ({ setup }: { setup?: import('react').ReactNode }) => <div>{setup}</div> }))
 vi.mock('../models/RoamiAgentModels', () => ({ default: ({ onMemory }: { onMemory?: () => void }) => <div>roami-models<button onClick={onMemory}>memory</button></div> }))
@@ -17,8 +19,8 @@ vi.mock('../models/RoamiAgentMemory', () => ({ default: ({ onBack }: { onBack: (
 vi.mock('../../../agent-registry', async importOriginal => ({ ...(await importOriginal<typeof import('../../../agent-registry')>()), discoverAgentCatalog: vi.fn(), installAgent: vi.fn(), checkAgent: vi.fn(), upgradeAgent: vi.fn() }))
 vi.mock('../../../preferences', () => ({ usePreferences: () => [state.prefs, state.save], preferencesLoaded: () => state.loaded }))
 vi.mock('../../../layout', () => ({ useLayout: () => ({ phone: state.phone }) }))
-vi.mock('../../../visible-poll', () => ({ pollWhileVisible: (load: (signal: AbortSignal) => Promise<unknown>) => {
-  state.polls.push(load); void load(new AbortController().signal).catch(() => {}); return { stop: state.stop }
+vi.mock('../../../visible-poll', () => ({ pollWhileVisible: (load: (signal: AbortSignal) => Promise<unknown>, interval: number | (() => number)) => {
+  state.polls.push(load); state.intervals.push(interval); void load(new AbortController().signal).catch(() => {}); return { stop: state.stop }
 } }))
 vi.mock('../../shell/useBackDismiss', () => ({ useBackDismiss: vi.fn() }))
 vi.mock('../../../i18n', () => ({ useI18n: () => ({ locale: 'en-US', t: (key: string, vars?: unknown) => key + (vars ? JSON.stringify(vars) : '') }) }))
@@ -31,7 +33,7 @@ beforeAll(() => {
   window.matchMedia = vi.fn().mockImplementation(() => ({ matches: false, addListener: vi.fn(), removeListener: vi.fn(), addEventListener: vi.fn(), removeEventListener: vi.fn() }))
 })
 beforeEach(() => { vi.mocked(discoverAgentCatalog).mockResolvedValue({ agents: [{ kind: 'claude', displayName: 'Claude Code', installed: false, quota: { state: 'unknown' } }, snapshot, { kind: 'opencode', installed: false, quota: { state: 'unknown' } }, { kind: 'pi', installed: false, quota: { state: 'unknown' } }] }); state.save.mockResolvedValue(true) })
-afterEach(() => { cleanup(); act(() => message.destroy()); vi.clearAllMocks(); state.polls = []; state.loaded = true; state.phone = false; state.prefs = { agentBalanceRefreshSeconds: 60, codexCommand: 'codex --model configured', claudeCommand: 'claude', piCommand: 'pi', opencodeCommand: 'opencode', mcodeCommand: 'mcode' } })
+afterEach(() => { cleanup(); act(() => message.destroy()); vi.clearAllMocks(); state.polls = []; state.intervals = []; state.loaded = true; state.phone = false; state.prefs = { agentBalanceRefreshSeconds: 60, codexCommand: 'codex --model configured', claudeCommand: 'claude', piCommand: 'pi', opencodeCommand: 'opencode', mcodeCommand: 'mcode' } })
 
 it('keeps Roami model configuration separate from professional agent polling', () => {
   render(<AgentCatalog initialKind="roami" onSelect={vi.fn()} />)
@@ -263,4 +265,32 @@ it('enables Antigravity verification with standard hint without legacy API-key-o
   expect(verify.disabled).toBe(false)
   expect(screen.getByText('onboarding.verifyHint')).toBeTruthy()
   expect(screen.queryByText('capabilities.agents.antigravityManagedHint')).toBeNull()
+})
+
+it('uses fast follow-up polling while quotas refresh and reuses cached cards across remounts', async () => {
+  vi.mocked(discoverAgentCatalog).mockResolvedValueOnce({
+    agents: [{ kind: 'antigravity', displayName: 'Antigravity CLI', installed: true, version: '1.5.29', quota: { state: 'unknown', reason: 'loading', refreshing: true } }],
+  })
+  const store = new WorkspaceStateStore()
+  const scope = store.scope('page', 'local:capabilities')
+  const view = render(<WorkspaceStateProvider store={store}><ViewStateProvider scope={scope}><AgentCatalog onSelect={vi.fn()} /></ViewStateProvider></WorkspaceStateProvider>)
+  expect(await screen.findByText('agent.professional.reason.loading')).toBeTruthy()
+  const intervalArg = state.intervals[0]
+  expect(typeof intervalArg === 'function' ? intervalArg() : intervalArg).toBe(1500)
+
+  vi.mocked(discoverAgentCatalog).mockResolvedValueOnce({
+    agents: [{ ...snapshot, kind: 'antigravity', displayName: 'Antigravity CLI', version: '1.5.29' }],
+  })
+  await act(() => state.polls[0](new AbortController().signal))
+  expect(screen.getByText('agent.professional.remaining{"percent":75}')).toBeTruthy()
+  expect(typeof intervalArg === 'function' ? intervalArg() : intervalArg).toBe(60_000)
+
+  // Remounting inside the same ViewState scope paints the cached card immediately without waiting for network.
+  view.unmount()
+  let resolveSlow!: (value: { agents: RegisteredAgent[] }) => void
+  vi.mocked(discoverAgentCatalog).mockImplementationOnce(() => new Promise(resolve => { resolveSlow = resolve }))
+  render(<WorkspaceStateProvider store={store}><ViewStateProvider scope={scope}><AgentCatalog onSelect={vi.fn()} /></ViewStateProvider></WorkspaceStateProvider>)
+  expect(screen.getByRole('article', { name: 'Antigravity CLI' })).toBeTruthy()
+  expect(screen.getByText('agent.professional.remaining{"percent":75}')).toBeTruthy()
+  await act(async () => { resolveSlow({ agents: [{ ...snapshot, kind: 'antigravity', displayName: 'Antigravity CLI', version: '1.5.29' }] }) })
 })

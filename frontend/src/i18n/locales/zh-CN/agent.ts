@@ -601,6 +601,7 @@ export default {
   'agent.professional.reason.login_required': '登录后查看额度',
   'agent.professional.reason.login_expired': '登录已过期',
   'agent.professional.reason.no_snapshot': '暂无额度记录',
+  'agent.professional.reason.loading': '正在查询额度…',
   'agent.professional.reason.request_failed': '额度暂时不可用',
   'agent.professional.reason.rate_limited': '查询频繁，稍后自动重试',
   'agent.professional.claudeHelp': 'Claude 订阅额度每 5 分钟查询一次。登录失效时，请在 Claude Code 中运行 /login。API 账户余额请在服务商平台查看。',

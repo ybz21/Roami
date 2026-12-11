@@ -22,21 +22,28 @@ func openCodeQuota(ctx context.Context, binary, version string, connection Quota
 	if dir == "" {
 		dir = filepath.Join(home, ".local", "share")
 	}
-	key := ""
 	if openCodeHasIntegrationStore(version) {
-		probe, cancel := context.WithTimeout(ctx, 3*time.Second)
-		defer cancel()
-		output, err := quotaCommand(probe, binary, "auth", "export", "opencode-go")
-		if err != nil {
-			return unavailableQuota("request_failed")
-		}
-		key, err = openCodeGoCredential(output)
-		if err != nil {
-			return unavailableQuota("request_failed")
-		}
-	} else {
-		key = localQuotaCredentials(filepath.Join(dir, "opencode", "auth.json"), "opencode-go").Key
+		return cachedQuota(ctx, "opencode-go-cli\x00"+binary+"\x00"+version, time.Minute, func(ctx context.Context) AgentQuota {
+			probe, cancel := context.WithTimeout(ctx, 3*time.Second)
+			defer cancel()
+			output, err := quotaCommand(probe, binary, "auth", "export", "opencode-go")
+			if err != nil {
+				return unavailableQuota("request_failed")
+			}
+			key, err := openCodeGoCredential(output)
+			if err != nil {
+				return unavailableQuota("request_failed")
+			}
+			if key == "" {
+				key = os.Getenv("OPENCODE_API_KEY")
+			}
+			if key == "" {
+				return unavailableQuota("login_required")
+			}
+			return fetchOpenCodeGoQuota(ctx, http.DefaultClient, openCodeGoUsageURL, key)
+		})
 	}
+	key := localQuotaCredentials(filepath.Join(dir, "opencode", "auth.json"), "opencode-go").Key
 	if key == "" {
 		key = os.Getenv("OPENCODE_API_KEY")
 	}

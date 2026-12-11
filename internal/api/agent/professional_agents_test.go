@@ -6,8 +6,10 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 )
@@ -68,4 +70,89 @@ func TestInstallFailureResponseCarriesReason(t *testing.T) {
 	if body.Error.Code != "AGENT_INSTALL_FAILED" || !strings.Contains(body.Error.Message, "E404") {
 		t.Fatalf("reason lost: %+v", body.Error)
 	}
+}
+
+func TestProfessionalAgentsDoesNotBlockOnSlowQuotaProbe(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires Unix shell stub")
+	}
+	home := t.TempDir()
+	bin := t.TempDir()
+	script := `#!/bin/sh
+if [ "$1" = "--version" ]; then
+  echo "1.5.29"
+  exit 0
+fi
+if [ "$1" = "usage" ]; then
+  sleep 0.6
+  printf '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"window":"5h","remaining_fraction":0.84}]}]}}}'
+  exit 0
+fi
+exit 1
+`
+	if err := os.WriteFile(filepath.Join(bin, "agy"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", bin+":/bin:/usr/bin")
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
+	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "")
+	router := gin.New()
+	a := &Handler{}
+	router.GET("/agent/professional", a.ProfessionalAgents)
+
+	type agentRow struct {
+		Kind      string `json:"kind"`
+		Installed bool   `json:"installed"`
+		Version   string `json:"version"`
+		Quota     struct {
+			State      string `json:"state"`
+			Reason     string `json:"reason"`
+			Refreshing bool   `json:"refreshing"`
+			Windows    []struct {
+				Remaining float64 `json:"remainingPercent"`
+			} `json:"windows"`
+		} `json:"quota"`
+	}
+	fetch := func() (agentRow, time.Duration) {
+		t.Helper()
+		start := time.Now()
+		r := httptest.NewRecorder()
+		router.ServeHTTP(r, httptest.NewRequest(http.MethodGet, "/agent/professional", nil))
+		elapsed := time.Since(start)
+		if r.Code != http.StatusOK {
+			t.Fatalf("status=%d body=%s", r.Code, r.Body.String())
+		}
+		var body struct {
+			Agents []agentRow `json:"agents"`
+		}
+		if err := json.Unmarshal(r.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range body.Agents {
+			if row.Kind == "antigravity" {
+				return row, elapsed
+			}
+		}
+		t.Fatalf("antigravity row missing")
+		return agentRow{}, elapsed
+	}
+
+	first, elapsed := fetch()
+	if elapsed > 450*time.Millisecond {
+		t.Fatalf("GET /agent/professional blocked for %v on slow agy usage probe", elapsed)
+	}
+	if !first.Installed || first.Version != "1.5.29" || first.Quota.Reason != "loading" || !first.Quota.Refreshing {
+		t.Fatalf("expected fast loading quota response, got %+v", first)
+	}
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		next, _ := fetch()
+		if next.Quota.State == "available" && !next.Quota.Refreshing && len(next.Quota.Windows) == 1 && next.Quota.Windows[0].Remaining == 84 {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatal("background antigravity quota probe never populated cache")
 }

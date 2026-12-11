@@ -2,10 +2,12 @@ package agentinventory
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -75,5 +77,91 @@ func TestOpenCodeGoCredentialUsesActiveIntegration(t *testing.T) {
 	]`))
 	if err != nil || key != "current" || !openCodeHasIntegrationStore("opencode v2.2.7") || openCodeHasIntegrationStore("1.2.0") {
 		t.Fatalf("unexpected OpenCode credential selection: %q %v", key, err)
+	}
+}
+
+func TestCachedQuotaNonBlockingColdMissAndSWR(t *testing.T) {
+	prevGrace := nonBlockingQuotaGrace
+	nonBlockingQuotaGrace = 40 * time.Millisecond
+	t.Cleanup(func() { nonBlockingQuotaGrace = prevGrace })
+
+	identity := fmt.Sprintf("swr-test-%d", time.Now().UnixNano())
+	key := sha256.Sum256([]byte(identity))
+	t.Cleanup(func() {
+		quotaResults.Lock()
+		delete(quotaResults.entries, key)
+		quotaResults.Unlock()
+	})
+
+	var calls atomic.Int32
+	gate := make(chan struct{})
+	query := func(context.Context) AgentQuota {
+		n := calls.Add(1)
+		if n == 1 {
+			<-gate
+			return quotaWithWindows("Test", []quotaWindow{{Remaining: 80, WindowMin: 300}})
+		}
+		<-gate
+		return quotaWithWindows("Test", []quotaWindow{{Remaining: 55, WindowMin: 300}})
+	}
+
+	// Cold miss returns promptly with loading+refreshing instead of blocking on slow probe.
+	start := time.Now()
+	first := cachedQuota(withNonBlockingQuota(context.Background()), identity, time.Minute, query)
+	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+		t.Fatalf("cold non-blocking quota stalled for %v", elapsed)
+	}
+	if first.State != "unknown" || first.Reason != "loading" || !first.Refreshing {
+		t.Fatalf("cold miss quota = %+v, want loading+refreshing", first)
+	}
+
+	// Complete background probe 1 and verify warm hit.
+	gate <- struct{}{}
+	deadline := time.Now().Add(2 * time.Second)
+	var warm AgentQuota
+	for time.Now().Before(deadline) {
+		warm = cachedQuota(withNonBlockingQuota(context.Background()), identity, time.Minute, query)
+		if warm.State == "available" {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if warm.State != "available" || warm.Refreshing || len(warm.Windows) != 1 || warm.Windows[0].Remaining != 80 {
+		t.Fatalf("warm hit = %+v, want 80%% available", warm)
+	}
+
+	// Expire freshUntil while keeping staleUntil valid: SWR returns stale value immediately and refreshes asynchronously.
+	quotaResults.Lock()
+	entry := quotaResults.entries[key]
+	entry.freshUntil = time.Now().Add(-time.Second)
+	entry.staleUntil = time.Now().Add(time.Minute)
+	quotaResults.entries[key] = entry
+	quotaResults.Unlock()
+
+	swrStart := time.Now()
+	stale := cachedQuota(withNonBlockingQuota(context.Background()), identity, time.Minute, query)
+	if elapsed := time.Since(swrStart); elapsed > 100*time.Millisecond {
+		t.Fatalf("SWR hit stalled for %v", elapsed)
+	}
+	if stale.State != "available" || !stale.Refreshing || len(stale.Windows) != 1 || stale.Windows[0].Remaining != 80 {
+		t.Fatalf("SWR hit = %+v, want stale 80%% with refreshing=true", stale)
+	}
+
+	// Complete background probe 2 and verify updated cache.
+	gate <- struct{}{}
+	deadline = time.Now().Add(2 * time.Second)
+	var refreshed AgentQuota
+	for time.Now().Before(deadline) {
+		refreshed = cachedQuota(withNonBlockingQuota(context.Background()), identity, time.Minute, query)
+		if refreshed.State == "available" && !refreshed.Refreshing && len(refreshed.Windows) == 1 && refreshed.Windows[0].Remaining == 55 {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if refreshed.State != "available" || refreshed.Refreshing || len(refreshed.Windows) != 1 || refreshed.Windows[0].Remaining != 55 {
+		t.Fatalf("post-SWR quota = %+v, want 55%% available", refreshed)
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("expected exactly 2 singleflight probes, got %d", calls.Load())
 	}
 }

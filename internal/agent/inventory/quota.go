@@ -20,6 +20,7 @@ type AgentQuota struct {
 	ObservedAt string        `json:"observedAt,omitempty"`
 	Source     string        `json:"source,omitempty"`
 	State      string        `json:"state"`
+	Refreshing bool          `json:"refreshing,omitempty"`
 	Windows    []quotaWindow `json:"windows,omitempty"`
 }
 
@@ -33,6 +34,23 @@ type quotaWindow struct {
 type QuotaConnection struct {
 	Provider, BaseURL, Key string
 	Custom, Gateway        bool
+}
+
+type nonBlockingQuotaKey struct{}
+
+func withNonBlockingQuota(ctx context.Context) context.Context {
+	return context.WithValue(ctx, nonBlockingQuotaKey{}, true)
+}
+
+func isNonBlockingQuota(ctx context.Context) bool {
+	enabled, _ := ctx.Value(nonBlockingQuotaKey{}).(bool)
+	return enabled
+}
+
+// ReadQuotaFast returns cached or stale quota immediately and caps cold-miss waits
+// so list endpoints never stall behind slow external CLI probes.
+func ReadQuotaFast(ctx context.Context, row ProfessionalAgent, connection QuotaConnection) AgentQuota {
+	return ReadQuota(withNonBlockingQuota(ctx), row, connection)
 }
 
 func ReadQuota(ctx context.Context, row ProfessionalAgent, connection QuotaConnection) AgentQuota {
@@ -142,7 +160,11 @@ func requestQuota(ctx context.Context, client *http.Client, endpoint, key string
 	return "request_failed"
 }
 
-var quotaProbes singleflight.Group
+var (
+	quotaProbes           singleflight.Group
+	nonBlockingQuotaGrace = 150 * time.Millisecond
+	quotaStaleWindow      = 15 * time.Minute
+)
 
 var quotaResults = struct {
 	sync.Mutex
@@ -150,42 +172,81 @@ var quotaResults = struct {
 }{entries: make(map[[32]byte]quotaResult)}
 
 type quotaResult struct {
-	quota AgentQuota
-	until time.Time
+	quota      AgentQuota
+	freshUntil time.Time
+	staleUntil time.Time
 }
 
 func cachedQuota(ctx context.Context, identity string, ttl time.Duration, query func(context.Context) AgentQuota) AgentQuota {
 	key := sha256.Sum256([]byte(identity))
+	now := time.Now()
+	quotaResults.Lock()
+	entry, ok := quotaResults.entries[key]
+	quotaResults.Unlock()
+	if ok && now.Before(entry.freshUntil) {
+		return entry.quota
+	}
+
 	ch := quotaProbes.DoChan(string(key[:]), func() (any, error) {
-		now := time.Now()
+		start := time.Now()
 		quotaResults.Lock()
-		entry, ok := quotaResults.entries[key]
+		cached, exists := quotaResults.entries[key]
 		quotaResults.Unlock()
-		if ok && now.Before(entry.until) {
-			return entry.quota, nil
+		if exists && start.Before(cached.freshUntil) {
+			return cached.quota, nil
 		}
 		probe, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 		defer cancel()
 		q := query(probe)
+		effectiveTTL := ttl
 		if q.State != "available" && q.Reason != "rate_limited" {
-			ttl = min(ttl, 30*time.Second)
+			effectiveTTL = min(effectiveTTL, 30*time.Second)
 		}
-		until := time.Now().Add(ttl)
+		doneAt := time.Now()
+		freshUntil := doneAt.Add(effectiveTTL)
 		for _, window := range q.Windows {
-			if window.ResetsAt > 0 && time.Unix(window.ResetsAt, 0).Before(until) {
-				until = time.Unix(window.ResetsAt, 0)
+			if window.ResetsAt > 0 && time.Unix(window.ResetsAt, 0).Before(freshUntil) {
+				freshUntil = time.Unix(window.ResetsAt, 0)
 			}
+		}
+		staleUntil := doneAt.Add(quotaStaleWindow)
+		if candidate := freshUntil.Add(quotaStaleWindow); candidate.After(staleUntil) {
+			staleUntil = candidate
 		}
 		quotaResults.Lock()
 		for id, result := range quotaResults.entries {
-			if !now.Before(result.until) {
+			if !doneAt.Before(result.staleUntil) {
 				delete(quotaResults.entries, id)
 			}
 		}
-		quotaResults.entries[key] = quotaResult{q, until}
+		quotaResults.entries[key] = quotaResult{quota: q, freshUntil: freshUntil, staleUntil: staleUntil}
 		quotaResults.Unlock()
 		return q, nil
 	})
+
+	if isNonBlockingQuota(ctx) {
+		if ok && now.Before(entry.staleUntil) {
+			select {
+			case result := <-ch:
+				return result.Val.(AgentQuota)
+			default:
+				stale := entry.quota
+				stale.Refreshing = true
+				return stale
+			}
+		}
+		timer := time.NewTimer(nonBlockingQuotaGrace)
+		defer timer.Stop()
+		select {
+		case result := <-ch:
+			return result.Val.(AgentQuota)
+		case <-timer.C:
+			return AgentQuota{State: "unknown", Reason: "loading", Refreshing: true}
+		case <-ctx.Done():
+			return unavailableQuota("request_failed")
+		}
+	}
+
 	select {
 	case result := <-ch:
 		return result.Val.(AgentQuota)
