@@ -12,9 +12,15 @@ from test_native_main import fixture_binding, stopped
 from test_swarm_provider_generations import prepared
 
 from roami_agent.app import create_app as create_agent_app
+from roami_agent.executors import roami_cli
 from roami_agent.executors.roami_cli import CodingExecutor
 from roami_agent.protocol.errors import DomainError
-from roami_agent.providers.native_revival import prepare_rebuild, prepare_revival
+from roami_agent.providers.native_revival import (
+    REBUILD_SESSION_TITLE,
+    RESTORE_SESSION_TITLE,
+    prepare_rebuild,
+    prepare_revival,
+)
 
 has_product = find_spec("roami_okr") is not None
 pytest_plugins = ["test_project_main_wakeup", "test_swarm_delegations"] if has_product else []
@@ -167,6 +173,7 @@ async def test_native_revival_and_rebuild_support_new_cli_executors(executor):
     proof = await prepare_revival(revival_cmd, original)
     assert proof["executor"] == executor
     assert seen_launch[0]["executor"] == executor
+    assert seen_launch[0]["timeoutSeconds"] == 120
 
     rebuilt = prepared("native-rebuild-key", session="rebuilt-session", model=original["model"])
     rebuilt["executor"] = executor
@@ -198,6 +205,7 @@ async def test_native_revival_and_rebuild_support_new_cli_executors(executor):
                 "result": {"state": "succeeded", "inputStopped": True, "outcomeKnown": True},
             }
         if sub == "launch":
+            assert spec["timeoutSeconds"] == 120
             rebuilt["launchKey"] = spec["key"]
             return {
                 "state": "succeeded",
@@ -266,9 +274,49 @@ async def test_reconcile_observation_runs_for_all_cli_executors(store, monkeypat
     assert checked["state"] == "succeeded"
 
 
-async def test_mcode_preserves_draft_as_admission_rejection(store, monkeypatch):
-    from roami_agent.executors import roami_cli
+@pytest.mark.parametrize(
+    ("sub", "args", "title", "stderr", "expected"),
+    [
+        ("close", ("--key", "origin"), None, "SESSION_NOT_IDLE", "SESSION_NOT_IDLE"),
+        (
+            "launch",
+            ("--file", "-"),
+            REBUILD_SESSION_TITLE,
+            "LAUNCH_KEY_CONFLICT",
+            "LAUNCH_KEY_CONFLICT",
+        ),
+        (
+            "launch",
+            ("--file", "-"),
+            RESTORE_SESSION_TITLE,
+            "LAUNCH_KEY_CONFLICT",
+            "LAUNCH_KEY_CONFLICT",
+        ),
+        (
+            "launch",
+            ("--file", "-"),
+            "regular task",
+            "LAUNCH_KEY_CONFLICT",
+            "CODING_EXECUTOR_UNAVAILABLE",
+        ),
+    ],
+)
+async def test_cli_maps_recovery_stderr(monkeypatch, sub, args, title, stderr, expected):
+    async def rejected(*_args, **_kwargs):
+        return {"exitCode": 1, "stderr": stderr + "\n"}
 
+    monkeypatch.setattr(roami_cli, "execute", rejected)
+    settings = SimpleNamespace(
+        cli_bin="roami", launch_timeout_seconds=30, provider_key_environments=lambda: set()
+    )
+    with pytest.raises(DomainError) as exc:
+        await CodingExecutor(None, settings).command(
+            sub, *args, spec={"title": title} if title else None
+        )
+    assert exc.value.code == expected
+
+
+async def test_mcode_preserves_draft_as_admission_rejection(store, monkeypatch):
     async def reject_draft(*args, **kwargs):
         return {"exitCode": 1, "stderr": "MCODE_DRAFT_PENDING\n"}
 

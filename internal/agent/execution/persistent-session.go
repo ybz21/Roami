@@ -269,6 +269,12 @@ func (s Service) CloseSession(ctx context.Context, key string) (Status, error) {
 		// Explicit closure also applies to a pane whose workspace inode was replaced.
 		return Status{}, fmt.Errorf("SESSION_BINDING_CONFLICT")
 	}
+	adapter, _ := residentTUIAdapter(state.Executor)
+	if reconciler, ok := adapter.(ModelIdleReconciler); ok {
+		if normalized, ok := reconciler.NormalizeModelIdle(s, state); ok {
+			state = normalized
+		}
+	}
 	if !sessionrecovery.CanSealIdleSession(state.State, state.UnknownReason, state.EndedIdle, missing, state.LaunchKey, len(state.Tools), state.ProviderConflict != nil, state.ModelSelection != nil) {
 		return Status{}, fmt.Errorf("SESSION_NOT_IDLE")
 	}

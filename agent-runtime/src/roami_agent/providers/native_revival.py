@@ -19,6 +19,8 @@ TURN_BINDING_REJECTIONS = frozenset(
 )
 RESTORE_SESSION_TITLE = "swarm.session.restore"
 REBUILD_SESSION_TITLE = "swarm.session.rebuild"
+READINESS_TIMEOUT_SECONDS = 120
+RECOVERY_TIMEOUT_SECONDS = 130
 REBUILDABLE_BINDING_CODES = frozenset(
     {
         MISSING,
@@ -31,6 +33,10 @@ REBUILDABLE_BINDING_CODES = frozenset(
         "SESSION_DIRECTORY_CHANGED",
     }
 )
+
+
+class RebuildCloseRefused(DomainError):
+    """The original session refused to close before any replacement could launch."""
 
 
 def assert_revival_safe(db, conversation_id, session_id, *, task_id=None, run_id=None):
@@ -76,6 +82,16 @@ def revival_notice(db, owner, conversation_id, binding, code):
     )
 
 
+async def _launch_recovery(command, spec):
+    try:
+        return await command("launch", "--file", "-", spec=spec)
+    except DomainError as exc:
+        if exc.code != "LAUNCH_KEY_CONFLICT":
+            raise
+        # Match the journaled spec for recoveries started before the timeout increase.
+        return await command("launch", "--file", "-", spec={**spec, "timeoutSeconds": 60})
+
+
 async def prepare_revival(command, binding, *, recovery_receipt=None):
     original = json.loads(binding["binding_json"])
     source = binding["launch_key"]
@@ -107,16 +123,16 @@ async def prepare_revival(command, binding, *, recovery_receipt=None):
         "model": binding["model"],
         "prompt": "Restore this conversation and confirm readiness with READY. Take no actions, "
         "call no tools, and await the next turn.",
-        "timeoutSeconds": 60,
+        "timeoutSeconds": READINESS_TIMEOUT_SECONDS,
     }
     if classifier := origin.get("classifierModel"):
         spec["classifierModel"] = classifier
     progress = turn_progress.get()
     try:
-        async with asyncio.timeout(65):
+        async with asyncio.timeout(RECOVERY_TIMEOUT_SECONDS):
             if progress:
                 progress.start_native(key)
-            status = await command("launch", "--file", "-", spec=spec)
+            status = await _launch_recovery(command, spec)
             adopted = status.get("recoveryAdopted") is True
             key = status.get("recoveryLaunchKey", key)
             recovered_from = status.get("recoverySourceKey", source)
@@ -225,7 +241,12 @@ async def prepare_rebuild(command, binding, *, fence, observation=None, recovery
             or result.get("outcomeKnown") is not True
         ):
             raise DomainError("SESSION_RECOVERY_OUTCOME_UNRESOLVED", 409)
-        closed = await command("close", "--key", source)
+        try:
+            closed = await command("close", "--key", source)
+        except DomainError as exc:
+            if exc.code == "SESSION_NOT_IDLE":
+                raise RebuildCloseRefused(exc.code, exc.status) from exc
+            raise
         if closed.get("sessionClosed") is not True and closed.get("state") != "closed":
             raise DomainError("SESSION_RECOVERY_UNCONFIRMED", 409)
     elif isinstance(origin_result, dict) and (
@@ -252,7 +273,7 @@ async def prepare_rebuild(command, binding, *, fence, observation=None, recovery
             "Prepare this replacement persistent session and confirm readiness with READY. "
             "Take no actions, call no tools, and await the next turn."
         ),
-        "timeoutSeconds": 60,
+        "timeoutSeconds": READINESS_TIMEOUT_SECONDS,
     }
     if spec_permission:
         spec["permission"] = spec_permission
@@ -263,10 +284,10 @@ async def prepare_rebuild(command, binding, *, fence, observation=None, recovery
 
     progress = turn_progress.get()
     try:
-        async with asyncio.timeout(65):
+        async with asyncio.timeout(RECOVERY_TIMEOUT_SECONDS):
             if progress:
                 progress.start_native(key)
-            status = await command("launch", "--file", "-", spec=spec)
+            status = await _launch_recovery(command, spec)
             while not status.get("result"):
                 await asyncio.sleep(0.5)
                 status = await command("status", "--key", key)

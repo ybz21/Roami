@@ -26,7 +26,12 @@ from roami_agent.protocol.errors import (
 from roami_agent.protocol.executor_kind import is_cli_executor
 from roami_agent.protocol.identity import now_ms
 from roami_agent.protocol.serialization import encoded
-from roami_agent.providers.native_revival import MISSING, TURN_BINDING_REJECTIONS
+from roami_agent.providers.native_revival import (
+    MISSING,
+    REBUILD_SESSION_TITLE,
+    RESTORE_SESSION_TITLE,
+    TURN_BINDING_REJECTIONS,
+)
 from roami_agent.storage.database import row, rows
 from roami_agent.storage.native_interaction import retain_native_interaction
 from roami_agent.storage.native_tool_observations import (
@@ -208,6 +213,13 @@ class CodingExecutor:
                 }:
                     raise DomainError(code, 409)
                 raise DomainError("SESSION_RECOVERY_UNCONFIRMED", 409)
+            if (
+                sub == "launch"
+                and spec
+                and spec.get("title") in (REBUILD_SESSION_TITLE, RESTORE_SESSION_TITLE)
+                and response["stderr"].strip() == "LAUNCH_KEY_CONFLICT"
+            ):
+                raise DomainError("LAUNCH_KEY_CONFLICT", 409)
             if sub in {"launch", "close", "cleanup"} and response[
                 "stderr"
             ].strip() in SESSION_REJECTIONS | {

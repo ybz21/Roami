@@ -1,6 +1,7 @@
 """Fault injection at the durable goal recovery and scheduler boundaries."""
 
 import asyncio
+import hashlib
 import json
 from types import SimpleNamespace
 
@@ -18,6 +19,7 @@ from roami_agent.executors.roami_cli import CodingExecutor
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import now_ms
 from roami_agent.protocol.serialization import encoded
+from roami_agent.providers.native_revival import prepare_revival
 from roami_agent.server.http import create_app
 from roami_agent.server.swarm_socket_auth import SwarmSocketAuth
 from roami_agent.storage import swarm_recovery_attempts as recovery_attempts
@@ -159,6 +161,44 @@ async def test_dormant_missing_member_adopts_confirmed_claim(recovery, tmp_path)
             "JOIN swarm_members m ON m.id=p.member_id AND m.execution_generation=p.generation",
         )
     ) == {"session_id": "restored", "generation": 2}
+
+
+async def test_revival_adopts_pre_upgrade_launch_with_its_original_timeout(tmp_path):
+    native = NativeFixture(tmp_path)
+    binding = {
+        "binding_json": encoded(native.original),
+        "launch_key": "origin",
+        "session_id": "original",
+        "provider_id": "provider",
+        "executor": "codex",
+        "model": "fixture",
+    }
+    native.claim = (
+        "native-restore:"
+        + hashlib.sha256(encoded(["origin", "original", "provider"]).encode()).hexdigest()
+    )
+    launches = []
+
+    async def command(sub, *args, spec=None):
+        if sub == "launch":
+            launches.append(spec)
+            assert spec["key"] == native.claim
+            if spec["timeoutSeconds"] != 60:
+                raise DomainError("LAUNCH_KEY_CONFLICT", 409)
+        return await native.command(sub, *args, spec=spec)
+
+    receipt = {}
+    proof = await prepare_revival(command, binding, recovery_receipt=receipt)
+    first, retry = launches
+    assert first["timeoutSeconds"] == 120
+    assert retry == {**first, "timeoutSeconds": 60}
+    assert proof == native.prepared(current=True)
+    assert receipt == {
+        "launchKey": native.claim,
+        "sourceKey": "origin",
+        "sessionId": "restored",
+        "adopted": True,
+    }
 
 
 async def test_unknown_session_runs_evidence_check_without_revival(recovery, tmp_path):
@@ -677,7 +717,8 @@ class RebuildFixture:
                 raise err
             # Mirror Go Service.Launch idempotency: same launch key + identical spec reuses the prior session.
             if spec["key"] in self.sessions:
-                assert self.launched_specs_by_key[spec["key"]] == spec
+                if self.launched_specs_by_key[spec["key"]] != spec:
+                    raise DomainError("LAUNCH_KEY_CONFLICT", 409)
                 existing = self.sessions[spec["key"]]
                 return {
                     "state": "succeeded",
@@ -1227,12 +1268,12 @@ async def test_l2_already_closed_session_rebuilds_without_redundant_close(recove
     assert len(fixture.launched_specs) == 1
 
 
-async def open_recovery_breaker(goal, monkeypatch, reason):
+async def open_recovery_breaker(goal, monkeypatch, reason, *, interval=60_000):
     from roami_agent.dispatch import goal_reconciler, preflight_gate
     from roami_agent.storage.swarm_goal_pulse import HALF_OPEN_COOLDOWN_MS
 
     opened = 1_000_000
-    await configure(goal, stamp=opened, interval=60_000)
+    await configure(goal, stamp=opened, interval=interval)
     await write(
         goal,
         lambda db: db.execute(
@@ -1274,6 +1315,9 @@ async def test_half_open_rebuilds_broken_binding_and_preserves_metered_selection
         bind_prepared_member(db, team, member, member["execution_generation"], proof)
 
     async def command(sub, *args, spec=None):
+        if sub == "launch":
+            reservations = await recovery.runtime.db.call(lambda db: leases.read(db, clock[0]))
+            assert [lease["lease_until_ms"] for lease in reservations] == [clock[0] + 180_000]
         response = await native.command(sub, *args, spec=spec)
         if sub == "status" and args[-1] == "origin":
             response["configuredModel"] = "free-launch-model"
@@ -1348,6 +1392,7 @@ async def test_failed_half_open_revives_latch_exhaustion_and_allow_manual_recove
                 )
             )
             assert len(recorded) == launches and len(reservations) == 1
+            assert reservations[0]["lease_until_ms"] == clock[0] + 180_000
             raise DomainError("SESSION_RECOVERY_UNCONFIRMED", 409)
         return await native.command(sub, *args, spec=spec)
 
@@ -1383,8 +1428,11 @@ async def test_failed_half_open_revives_latch_exhaustion_and_allow_manual_recove
     assert (await ledger(recovery))["breaker_opened_ms"] is None
 
 
+@pytest.mark.parametrize(
+    "second_error", ("SESSION_PREPARATION_UNCONFIRMED", "CODING_EXECUTOR_UNAVAILABLE")
+)
 async def test_failed_half_open_rebuilds_latch_exhaustion_across_cooldowns(
-    recovery, tmp_path, monkeypatch
+    recovery, tmp_path, monkeypatch, second_error
 ):
     from roami_agent.storage.swarm_goal_pulse import HALF_OPEN_COOLDOWN_MS
 
@@ -1404,20 +1452,203 @@ async def test_failed_half_open_rebuilds_latch_exhaustion_across_cooldowns(
             }
         assert sub == "launch"
         launches.append(spec)
-        raise DomainError("SESSION_PREPARATION_UNCONFIRMED", 409)
+        raise DomainError(
+            second_error if len(launches) == 2 else "SESSION_PREPARATION_UNCONFIRMED", 409
+        )
 
     recovery.runtime.preflight.command = command
     clock = await open_recovery_breaker(recovery, monkeypatch, "SESSION_BINDING_UNAVAILABLE")
-    for expected in (
-        "SESSION_PREPARATION_UNCONFIRMED",
-        "SWARM_SELF_HEAL_EXHAUSTED",
-        "SWARM_SELF_HEAL_EXHAUSTED",
-        "SWARM_SELF_HEAL_EXHAUSTED",
+    for probe_code, stall_reason in (
+        ("SESSION_PREPARATION_UNCONFIRMED", "SESSION_PREPARATION_UNCONFIRMED"),
+        (
+            ("CODING_EXECUTOR_UNAVAILABLE", "SESSION_PREPARATION_UNCONFIRMED")
+            if second_error == "CODING_EXECUTOR_UNAVAILABLE"
+            else ("SWARM_SELF_HEAL_EXHAUSTED", "SWARM_SELF_HEAL_EXHAUSTED")
+        ),
+        (None, "SWARM_SELF_HEAL_EXHAUSTED"),
+        (None, "SWARM_SELF_HEAL_EXHAUSTED"),
     ):
         await recovery.runtime.goal_reconciler.run(await due(recovery, clock[0]))
-        assert (await ledger(recovery))["stall_reason"] == expected
+        stalled = await ledger(recovery)
+        assert stalled["stall_reason"] == stall_reason
+        if probe_code:
+            assert json.loads(stalled["heal_actions_json"])["halfOpenProbe"]["code"] == probe_code
         clock[0] += HALF_OPEN_COOLDOWN_MS + 60_000
     assert len(launches) == 2
+
+
+@pytest.mark.parametrize(
+    "failure_codes,expected",
+    [
+        (("SESSION_NOT_IDLE",), "SESSION_NOT_IDLE"),
+        (("SWARM_SELF_HEAL_EXHAUSTED", "SESSION_NOT_IDLE"), "SESSION_NOT_IDLE"),
+        (("SWARM_SELF_HEAL_EXHAUSTED", "SWARM_SELF_HEAL_EXHAUSTED"), "SWARM_SELF_HEAL_EXHAUSTED"),
+        (
+            ("SESSION_NOT_IDLE", "SWARM_RECOVERY_EVIDENCE_PENDING"),
+            "SWARM_RECOVERY_EVIDENCE_PENDING",
+        ),
+        (("SESSION_RECOVERY_BINDING_CONFLICT",), "SESSION_RECOVERY_BINDING_CONFLICT"),
+        (("SWARM_TEAM_UNAVAILABLE",), "SWARM_TEAM_UNAVAILABLE"),
+        (("MAIN_BUSY",), "MAIN_BUSY"),
+        ((leases.WAIT_REASON,), leases.WAIT_REASON),
+    ],
+)
+async def test_rebuild_isolates_target_failures_and_stops_on_safety_errors(
+    store, tmp_path, monkeypatch, failure_codes, expected
+):
+    runtime = Runtime(store, ConversationModel())
+    try:
+        goal = await create_goal(runtime, names=("First", "Second", "Third"))
+        native = RebuildFixture(tmp_path)
+        clock = await open_recovery_breaker(goal, monkeypatch, "SESSION_BINDING_UNAVAILABLE")
+
+        def seed(db):
+            team = row(db, "SELECT * FROM swarm_groups WHERE id=?", (goal.sid,))
+            members = rows(
+                db, "SELECT * FROM swarm_members WHERE swarm_id=? ORDER BY id", (goal.sid,)
+            )
+            for index, member in enumerate(members):
+                proof = native.register(
+                    launch_key=f"origin-{index}",
+                    session_id=f"session-{index}",
+                    provider_id=f"provider-{index}",
+                    executor="codex",
+                    model="fixture",
+                    already_closed=index >= len(failure_codes),
+                )
+                db.execute("UPDATE swarm_members SET model='fixture' WHERE id=?", (member["id"],))
+                bind_prepared_member(db, team, member, member["execution_generation"], proof)
+                if (
+                    index < len(failure_codes)
+                    and failure_codes[index] == "SWARM_SELF_HEAL_EXHAUSTED"
+                ):
+                    for _ in range(2):
+                        recovery_attempts.record(
+                            db,
+                            goal.sid,
+                            "previous",
+                            recovery_attempts.REBUILD_STARTED_STEP,
+                            "ok",
+                            target=f"member:{member['id']}",
+                            stamp=clock[0] - 1,
+                        )
+
+        async def command(sub, *args, spec=None):
+            if sub == "close":
+                index = int(args[-1].removeprefix("origin-"))
+                raise DomainError(failure_codes[index], 409)
+            return await native.command(sub, *args, spec=spec)
+
+        await write(goal, seed)
+        runtime.preflight.command = command
+        result = await runtime.preflight.run(OWNER, goal.sid, reset=True, half_open=True)
+        assert result["status"] == "blocked"
+        assert result["steps"][-1]["code"] == expected
+        assert (await ledger(goal))["breaker_opened_ms"] is not None
+        generations = await runtime.db.call(
+            lambda db: rows(
+                db,
+                "SELECT p.session_id,p.generation FROM swarm_members m "
+                "JOIN swarm_member_provider_generations p ON p.member_id=m.id "
+                "AND p.generation=m.execution_generation WHERE m.swarm_id=? ORDER BY m.id",
+                (goal.sid,),
+            )
+        )
+        if expected in {"SESSION_NOT_IDLE", "SWARM_SELF_HEAL_EXHAUSTED"}:
+            assert result["steps"][-1]["failedSessions"] == [
+                {"sessionId": f"session-{index}", "code": code}
+                for index, code in enumerate(failure_codes)
+            ]
+            assert generations == [
+                {"session_id": f"session-{index}", "generation": 1}
+                for index in range(len(failure_codes))
+            ] + [
+                {"session_id": f"rebuilt-session-{index}", "generation": 2}
+                for index in range(1, 4 - len(failure_codes))
+            ]
+        else:
+            assert native.actual_launches == 0
+            assert all(item["generation"] == 1 for item in generations)
+    finally:
+        await runtime.close()
+
+
+async def setup_rebuild_member(recovery, tmp_path, *, already_closed=False):
+    rebuild = RebuildFixture(tmp_path)
+    proof = rebuild.register(
+        launch_key="origin",
+        session_id="original",
+        provider_id="provider",
+        executor="codex",
+        model="fixture",
+        already_closed=already_closed,
+    )
+
+    def seed(db):
+        team = row(db, "SELECT * FROM swarm_groups WHERE id=?", (recovery.sid,))
+        member = row(db, "SELECT * FROM swarm_members WHERE swarm_id=?", (recovery.sid,))
+        db.execute("UPDATE swarm_members SET model='fixture' WHERE id=?", (member["id"],))
+        bind_prepared_member(db, team, member, member["execution_generation"], proof)
+
+    await write(recovery, seed)
+    return rebuild
+
+
+async def test_half_open_close_refusals_back_off_without_consuming_rebuild_budget(
+    recovery, tmp_path, monkeypatch
+):
+    rebuild = await setup_rebuild_member(recovery, tmp_path)
+    clock = await open_recovery_breaker(
+        recovery, monkeypatch, "SESSION_BINDING_UNAVAILABLE", interval=1_200_000
+    )
+    refusals = 3
+
+    async def command(sub, *args, spec=None):
+        nonlocal refusals
+        if sub == "close" and refusals:
+            refusals -= 1
+            raise DomainError("SESSION_NOT_IDLE", 409)
+        return await rebuild.command(sub, *args, spec=spec)
+
+    recovery.runtime.preflight.command = command
+    job = await due(recovery, clock[0])
+    for delay in (30_000, 120_000, 300_000):
+        await recovery.runtime.goal_reconciler.run(job)
+        stalled = await ledger(recovery)
+        assert stalled["stall_reason"] == "SESSION_BINDING_UNAVAILABLE"
+        probe = json.loads(stalled["heal_actions_json"])["halfOpenProbe"]
+        assert probe["code"] == "SESSION_NOT_IDLE"
+        assert probe["nextRetryMs"] == clock[0] + delay
+        assert rebuild.actual_launches == 0
+        clock[0] += delay
+
+    await recovery.runtime.goal_reconciler.run(job)
+    assert rebuild.actual_launches == 1
+    assert (await ledger(recovery))["breaker_opened_ms"] is None
+
+
+async def test_rebuild_adopts_pre_upgrade_launch_with_its_original_timeout(recovery, tmp_path):
+    rebuild = await setup_rebuild_member(recovery, tmp_path, already_closed=True)
+
+    async def old_command(sub, *args, spec=None):
+        if sub == "launch":
+            spec = {**spec, "timeoutSeconds": 60}
+        return await rebuild.command(sub, *args, spec=spec)
+
+    async def interrupted_preparation():
+        raise DomainError("SESSION_PREPARATION_UNCONFIRMED", 409)
+
+    gate = recovery.runtime.preflight
+    rebuild.on_prepared = interrupted_preparation
+    gate.command = old_command
+    first = await gate.run(OWNER, recovery.sid)
+    assert first["status"] == "blocked"
+    gate.command = rebuild.command
+    second = await gate.run(OWNER, recovery.sid)
+    assert second["status"] == "ok"
+    assert second["fenceToken"] == first["fenceToken"]
+    assert rebuild.actual_launches == 1
+    assert [spec["timeoutSeconds"] for spec in rebuild.launched_specs] == [60, 120, 60]
 
 
 async def test_l2_rebuild_bounded_to_two_per_15m_window_and_half_open_stays_read_only(

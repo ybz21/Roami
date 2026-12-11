@@ -10,10 +10,13 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/ybz21/Roami/internal/agent/execution/fixture"
 	"github.com/ybz21/Roami/internal/agent/execution/journal"
 	"github.com/ybz21/Roami/internal/agent/execution/process"
 	"github.com/ybz21/Roami/internal/agent/execution/record"
+	"github.com/ybz21/Roami/internal/agents/claude"
 	"github.com/ybz21/Roami/internal/memguard"
 	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
 	sessionipc "github.com/ybz21/Roami/internal/session/ipc"
@@ -164,6 +167,89 @@ func TestCloseSessionAfterWorkspaceReplacement(t *testing.T) {
 	assertSessionClosed(t, s, key, key, binding)
 	if err := s.resolveExecutionSession(binding.ID); err == nil || err.Error() != "SESSION_TARGET_NOT_FOUND" {
 		t.Fatalf("closed pane is still reachable: %v", err)
+	}
+}
+
+func TestCloseSessionClaudeModelIdle(t *testing.T) {
+	for _, scenario := range []struct {
+		name, wantErr    string
+		replaceWorkspace bool
+	}{
+		{name: "proven idle"},
+		{name: "workspace replaced", replaceWorkspace: true},
+		{name: "missing transcript", wantErr: "SESSION_NOT_IDLE"},
+		{name: "later user prompt", wantErr: "SESSION_NOT_IDLE"},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			s, binding := preparedNativePane(t)
+			if binding.Scope == "" && scenario.name != "missing transcript" {
+				t.Skip("Claude model idle proof requires a delegated pane scope")
+			}
+			binding.ProviderID = fixture.ReportProviderID
+			binding.ProviderHome = t.TempDir()
+			binding.ProviderHomeProof = sessionDirectoryProof(binding.ProviderHome)
+			const key = "prepared-claude-model-idle"
+			const model = "configured-free"
+			dir, err := s.directory(key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			prompt := record.SessionPrompt(dir, Spec{Key: key, Executor: "claude", Model: model, Persistent: true})
+			state := record.Lifecycle{
+				State: "unknown", Binding: binding, Executor: "claude", Model: model,
+				CompletedKey: key, TurnID: "initial", PromptHash: record.Hash(prompt),
+				SelectedModel: &record.ClaudeModelSelection{NativeID: "mapped-model", NativeDisplay: "workbuddy"},
+			}
+			known := true
+			now := time.Now().UTC()
+			result := Result{State: "succeeded", Summary: "READY", InputStopped: &known, OutcomeKnown: &known, FinishedMS: now.UnixMilli()}
+			writeSettledSession(t, s, key, state, result)
+
+			if scenario.name != "missing transcript" {
+				projects := filepath.Join(binding.ProviderHome, "projects", "workspace")
+				if err := os.MkdirAll(projects, 0700); err != nil {
+					t.Fatal(err)
+				}
+				line := func(kind, turn, content string, meta bool) map[string]any {
+					return map[string]any{
+						"type": kind, "promptId": turn, "sessionId": binding.ProviderID, "cwd": binding.Directory,
+						"timestamp": now.Add(-time.Second).Format(time.RFC3339Nano), "isMeta": meta,
+						"message": map[string]string{"content": content},
+					}
+				}
+				lines := []map[string]any{line("user", state.TurnID, prompt, false), line("assistant", state.TurnID, result.Summary, false)}
+				for _, picker := range []string{"picker-first", "picker-second"} {
+					lines = append(lines,
+						line("user", picker, claude.ClaudeLocalCommandCaveat, true),
+						line("user", picker, "<command-name>/model</command-name>\n <command-message>model</command-message>\n <command-args></command-args>", false),
+						line("user", picker, "<local-command-stdout>Set model to `workbuddy`</local-command-stdout>", false),
+					)
+				}
+				if scenario.name == "later user prompt" {
+					lines = append(lines, line("user", "next", "Start new work", false))
+				}
+				fixture.WriteReportRecords(t, filepath.Join(projects, binding.ProviderID+".jsonl"), lines)
+			}
+			if scenario.replaceWorkspace {
+				replacePaneWorkspace(t, binding)
+				if _, err := s.PreparedSession(key); err == nil || err.Error() != "SESSION_BINDING_UNAVAILABLE" {
+					t.Fatalf("prepared session accepted replaced workspace: %v", err)
+				}
+			}
+			if scenario.wantErr != "" {
+				if status, err := s.CloseSession(context.Background(), key); err == nil || err.Error() != scenario.wantErr || status.SessionClosed {
+					t.Fatalf("close: %+v %v, want %s", status, err, scenario.wantErr)
+				}
+				if err := s.resolveExecutionSession(binding.ID); err != nil {
+					t.Fatalf("live pane became unavailable: %v", err)
+				}
+				return
+			}
+			assertSessionClosed(t, s, key, key, binding)
+			if err := s.resolveExecutionSession(binding.ID); err == nil || err.Error() != "SESSION_TARGET_NOT_FOUND" {
+				t.Fatalf("closed pane is still reachable: %v", err)
+			}
+		})
 	}
 }
 
