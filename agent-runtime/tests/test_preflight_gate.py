@@ -2690,3 +2690,332 @@ async def test_turn_l2_rebuild_keeps_original_turn_or_task(store, tmp_path, role
                 assert json.loads(event["payload_json"])["replacedFrom"] == "prepared-source"
     finally:
         await runtime.close()
+
+
+async def test_exhausted_breaker_reprobes_after_six_hour_cooldown_and_recovers(
+    recovery, tmp_path, monkeypatch
+):
+    from roami_agent.storage.swarm_goal_pulse import (
+        EXHAUSTED_REPROBE_COOLDOWN_MS,
+        HALF_OPEN_COOLDOWN_MS,
+    )
+
+    monkeypatch.delenv("ROAMI_AGENT_VERSION", raising=False)
+    fixture = await setup_rebuild_member(recovery, tmp_path, already_closed=True)
+    launches = 0
+    fail_launches = True
+
+    async def command(sub, *args, spec=None):
+        nonlocal launches
+        if sub == "recovery-status" and fail_launches:
+            raise DomainError("SESSION_BINDING_UNAVAILABLE", 409)
+        if sub == "launch":
+            launches += 1
+            if fail_launches:
+                raise DomainError("SESSION_PREPARATION_UNCONFIRMED", 409)
+        return await fixture.command(sub, *args, spec=spec)
+
+    recovery.runtime.preflight.command = command
+    clock = await open_recovery_breaker(recovery, monkeypatch, "SESSION_BINDING_UNAVAILABLE")
+
+    for expected in (
+        "SESSION_PREPARATION_UNCONFIRMED",
+        "SWARM_SELF_HEAL_EXHAUSTED",
+        "SWARM_SELF_HEAL_EXHAUSTED",
+    ):
+        await recovery.runtime.goal_reconciler.run(await due(recovery, clock[0]))
+        assert (await ledger(recovery))["stall_reason"] == expected
+        clock[0] += HALF_OPEN_COOLDOWN_MS + 60_000
+    assert launches == 2
+
+    fail_launches = False
+    clock[0] += EXHAUSTED_REPROBE_COOLDOWN_MS
+    await recovery.runtime.goal_reconciler.run(await due(recovery, clock[0]))
+    recovered = await ledger(recovery)
+    assert recovered["breaker_opened_ms"] is None
+    assert recovered["stall_reason"] is None
+    assert launches == 3
+    receipt = await recovery.runtime.db.call(
+        lambda db: row(
+            db,
+            "SELECT status,json_extract(detail_json,'$.reason') AS reason "
+            "FROM swarm_recovery_attempts WHERE swarm_id=? AND step=? ORDER BY id DESC LIMIT 1",
+            (recovery.sid, recovery_attempts.EXHAUSTED_REPROBE_STEP),
+        )
+    )
+    assert receipt == {"status": "ok", "reason": "cooldown_elapsed"}
+
+
+async def test_exhausted_breaker_reprobes_once_after_runtime_version_upgrade_without_thrashing(
+    recovery, tmp_path, monkeypatch
+):
+    from roami_agent.storage.swarm_goal_pulse import HALF_OPEN_COOLDOWN_MS
+
+    monkeypatch.setenv("ROAMI_AGENT_VERSION", "local-old")
+    fixture = await setup_rebuild_member(recovery, tmp_path, already_closed=True)
+    launches = 0
+    fail_launches = True
+
+    async def command(sub, *args, spec=None):
+        nonlocal launches
+        if sub == "recovery-status" and fail_launches:
+            raise DomainError("SESSION_BINDING_UNAVAILABLE", 409)
+        if sub == "launch":
+            launches += 1
+            if fail_launches:
+                raise DomainError("SESSION_PREPARATION_UNCONFIRMED", 409)
+        return await fixture.command(sub, *args, spec=spec)
+
+    recovery.runtime.preflight.command = command
+    clock = await open_recovery_breaker(recovery, monkeypatch, "SESSION_BINDING_UNAVAILABLE")
+
+    for expected in (
+        "SESSION_PREPARATION_UNCONFIRMED",
+        "SWARM_SELF_HEAL_EXHAUSTED",
+        "SWARM_SELF_HEAL_EXHAUSTED",
+    ):
+        await recovery.runtime.goal_reconciler.run(await due(recovery, clock[0]))
+        stalled = await ledger(recovery)
+        assert stalled["stall_reason"] == expected
+        clock[0] += HALF_OPEN_COOLDOWN_MS + 60_000
+    assert launches == 2
+    assert (
+        json.loads((await ledger(recovery))["heal_actions_json"])["exhaustedVersion"] == "local-old"
+    )
+
+    monkeypatch.setenv("ROAMI_AGENT_VERSION", "local-new")
+    await recovery.runtime.goal_reconciler.run(await due(recovery, clock[0]))
+    assert launches == 3
+    assert (await ledger(recovery))["stall_reason"] == "SWARM_SELF_HEAL_EXHAUSTED"
+
+    # Same runtime version must not thrash on the next 15-minute half-open probe.
+    clock[0] += HALF_OPEN_COOLDOWN_MS + 60_000
+    await recovery.runtime.goal_reconciler.run(await due(recovery, clock[0]))
+    assert launches == 3
+    assert (await ledger(recovery))["stall_reason"] == "SWARM_SELF_HEAL_EXHAUSTED"
+
+    monkeypatch.setenv("ROAMI_AGENT_VERSION", "local-fixed")
+    fail_launches = False
+    clock[0] += HALF_OPEN_COOLDOWN_MS + 60_000
+    await recovery.runtime.goal_reconciler.run(await due(recovery, clock[0]))
+    assert launches == 4
+    recovered = await ledger(recovery)
+    assert recovered["breaker_opened_ms"] is None
+    assert recovered["stall_reason"] is None
+    reprobes = await recovery.runtime.db.call(
+        lambda db: rows(
+            db,
+            "SELECT json_extract(detail_json,'$.reason') AS reason,"
+            "json_extract(detail_json,'$.runtimeVersion') AS version "
+            "FROM swarm_recovery_attempts WHERE swarm_id=? AND step=? ORDER BY id",
+            (recovery.sid, recovery_attempts.EXHAUSTED_REPROBE_STEP),
+        )
+    )
+    assert reprobes == [
+        {"reason": "runtime_version_changed", "version": "local-new"},
+        {"reason": "runtime_version_changed", "version": "local-fixed"},
+    ]
+
+
+async def test_pre_upgrade_exhausted_breaker_without_version_reprobes_once_on_new_version(
+    recovery, tmp_path, monkeypatch
+):
+    from roami_agent.storage.swarm_goal_pulse import HALF_OPEN_COOLDOWN_MS
+
+    fixture = await setup_rebuild_member(recovery, tmp_path, already_closed=True)
+    recovery.runtime.preflight.command = fixture.command
+    clock = await open_recovery_breaker(recovery, monkeypatch, "SESSION_BINDING_UNAVAILABLE")
+
+    def seed_pre_upgrade_exhausted(db):
+        db.execute(
+            "UPDATE swarm_goal_pulse SET stall_reason='SWARM_SELF_HEAL_EXHAUSTED',"
+            "heal_actions_json=? WHERE id=?",
+            (
+                encoded(
+                    {
+                        "fenceToken": "old-fence",
+                        "halfOpenProbe": {
+                            "atMs": clock[0] - 60_000,
+                            "code": "SESSION_BINDING_UNAVAILABLE",
+                            "status": "blocked",
+                        },
+                    }
+                ),
+                recovery.gid,
+            ),
+        )
+
+    await write(recovery, seed_pre_upgrade_exhausted)
+    monkeypatch.setenv("ROAMI_AGENT_VERSION", "local-fixed")
+
+    # An observe-only pulse before half-open cooldown must not swallow the version-change reprobe.
+    await recovery.runtime.goal_reconciler.run(await due(recovery, clock[0]))
+    observed = await ledger(recovery)
+    assert observed["stall_reason"] == "SWARM_SELF_HEAL_EXHAUSTED"
+    assert "exhaustedVersion" not in json.loads(observed["heal_actions_json"])
+
+    clock[0] += HALF_OPEN_COOLDOWN_MS + 60_000
+    await recovery.runtime.goal_reconciler.run(await due(recovery, clock[0]))
+    recovered = await ledger(recovery)
+    assert recovered["breaker_opened_ms"] is None
+    assert recovered["stall_reason"] is None
+    assert len(fixture.launched_specs) == 1
+
+
+async def test_exhausted_reprobe_never_bypasses_evidence_pending(recovery, tmp_path, monkeypatch):
+    from roami_agent.storage.swarm_goal_pulse import (
+        EXHAUSTED_REPROBE_COOLDOWN_MS,
+        HALF_OPEN_COOLDOWN_MS,
+    )
+
+    native = await setup_member(recovery, tmp_path)
+    launches = 0
+
+    async def command(sub, *args, spec=None):
+        nonlocal launches
+        if sub == "launch":
+            launches += 1
+        return await native.command(sub, *args, spec=spec)
+
+    recovery.runtime.preflight.command = command
+    clock = await open_recovery_breaker(recovery, monkeypatch, "SESSION_BINDING_UNAVAILABLE")
+
+    def seed_exhausted_with_evidence_pending(db):
+        db.execute(
+            "UPDATE swarm_goal_pulse SET stall_reason='SWARM_SELF_HEAL_EXHAUSTED' WHERE id=?",
+            (recovery.gid,),
+        )
+        turn = row(db, "SELECT id FROM turns WHERE conversation_id=?", (recovery.cid,))["id"]
+        message = row(db, "SELECT id FROM messages WHERE turn_id=? AND role='assistant'", (turn,))
+        db.execute(
+            "INSERT INTO tool_calls(id,turn_id,assistant_message_id,tool_name,arguments_json,"
+            "effect,state,idempotency_key,created_ms,updated_ms) "
+            "VALUES('unknown-exhausted',?,?,'fixture','{}','write','unknown','exhausted-key',1,1)",
+            (turn, message["id"]),
+        )
+
+    await write(recovery, seed_exhausted_with_evidence_pending)
+    monkeypatch.setenv("ROAMI_AGENT_VERSION", "local-new")
+    clock[0] += EXHAUSTED_REPROBE_COOLDOWN_MS + HALF_OPEN_COOLDOWN_MS
+
+    await recovery.runtime.goal_reconciler.run(await due(recovery, clock[0]))
+    stalled = await ledger(recovery)
+    assert stalled["stall_reason"] == "SWARM_RECOVERY_EVIDENCE_PENDING"
+    assert launches == 0
+    reprobe = await recovery.runtime.db.call(
+        lambda db: row(
+            db,
+            "SELECT 1 FROM swarm_recovery_attempts WHERE swarm_id=? AND step=?",
+            (recovery.sid, recovery_attempts.EXHAUSTED_REPROBE_STEP),
+        )
+    )
+    assert reprobe is None
+
+
+async def test_exhausted_reprobe_not_consumed_by_pre_launch_close_refusal(
+    recovery, tmp_path, monkeypatch
+):
+    from roami_agent.storage.swarm_goal_pulse import HALF_OPEN_COOLDOWN_MS
+
+    monkeypatch.setenv("ROAMI_AGENT_VERSION", "local-old")
+    fixture = await setup_rebuild_member(recovery, tmp_path, already_closed=False)
+    launches = 0
+    refuse_close = True
+    fail_launches = True
+
+    async def command(sub, *args, spec=None):
+        nonlocal launches
+        if sub == "recovery-status" and fail_launches:
+            raise DomainError("SESSION_BINDING_UNAVAILABLE", 409)
+        if sub == "close" and refuse_close:
+            raise DomainError("SESSION_NOT_IDLE", 409)
+        if sub == "launch":
+            launches += 1
+            if fail_launches:
+                raise DomainError("SESSION_PREPARATION_UNCONFIRMED", 409)
+        return await fixture.command(sub, *args, spec=spec)
+
+    recovery.runtime.preflight.command = command
+    clock = await open_recovery_breaker(recovery, monkeypatch, "SESSION_BINDING_UNAVAILABLE")
+
+    # Exhaust on local-old with close allowed so launches actually fail twice.
+    refuse_close = False
+    for expected in ("SESSION_PREPARATION_UNCONFIRMED", "SWARM_SELF_HEAL_EXHAUSTED"):
+        await recovery.runtime.goal_reconciler.run(await due(recovery, clock[0]))
+        assert (await ledger(recovery))["stall_reason"] == expected
+        clock[0] += HALF_OPEN_COOLDOWN_MS + 60_000
+    assert launches == 2
+
+    # Upgrade to local-new, but first reprobe hits pre-launch SESSION_NOT_IDLE close refusal.
+    monkeypatch.setenv("ROAMI_AGENT_VERSION", "local-new")
+    fixture.sessions["origin"]["closed"] = False
+    refuse_close = True
+    fail_launches = False
+    await recovery.runtime.goal_reconciler.run(await due(recovery, clock[0]))
+    assert launches == 2
+    assert (await ledger(recovery))["stall_reason"] == "SWARM_SELF_HEAL_EXHAUSTED"
+
+    # Once the pane becomes idle, the same version's one-shot reprobe was NOT forfeited and succeeds.
+    refuse_close = False
+    clock[0] += HALF_OPEN_COOLDOWN_MS + 60_000
+    await recovery.runtime.goal_reconciler.run(await due(recovery, clock[0]))
+    recovered = await ledger(recovery)
+    assert recovered["breaker_opened_ms"] is None
+    assert recovered["stall_reason"] is None
+    assert launches == 3
+
+
+async def test_exhausted_version_preserved_across_transient_defer(recovery, tmp_path, monkeypatch):
+    from roami_agent.storage.swarm_goal_pulse import HALF_OPEN_COOLDOWN_MS
+
+    monkeypatch.setenv("ROAMI_AGENT_VERSION", "local-old")
+    fixture = await setup_rebuild_member(recovery, tmp_path, already_closed=True)
+    launches = 0
+    fail_launches = True
+    transient_route_failure = False
+
+    async def command(sub, *args, spec=None):
+        nonlocal launches
+        if sub == "recovery-status":
+            if transient_route_failure:
+                raise DomainError("MODEL_GATEWAY_UNAVAILABLE", 409)
+            if fail_launches:
+                raise DomainError("SESSION_BINDING_UNAVAILABLE", 409)
+        if sub == "launch":
+            launches += 1
+            if fail_launches:
+                raise DomainError("SESSION_PREPARATION_UNCONFIRMED", 409)
+        return await fixture.command(sub, *args, spec=spec)
+
+    recovery.runtime.preflight.command = command
+    clock = await open_recovery_breaker(recovery, monkeypatch, "SESSION_BINDING_UNAVAILABLE")
+
+    for expected in ("SESSION_PREPARATION_UNCONFIRMED", "SWARM_SELF_HEAL_EXHAUSTED"):
+        await recovery.runtime.goal_reconciler.run(await due(recovery, clock[0]))
+        assert (await ledger(recovery))["stall_reason"] == expected
+        clock[0] += HALF_OPEN_COOLDOWN_MS + 60_000
+    assert launches == 2
+
+    # A transient L1 defer must preserve exhaustedVersion and not trigger a same-version reprobe.
+    transient_route_failure = True
+    await recovery.runtime.goal_reconciler.run(await due(recovery, clock[0]))
+    deferred = await ledger(recovery)
+    assert deferred["stall_reason"] == "SWARM_SELF_HEAL_EXHAUSTED"
+    assert json.loads(deferred["heal_actions_json"])["exhaustedVersion"] == "local-old"
+    assert launches == 2
+
+    # Even after the transient resolves on the same version, anti-thrash stays closed.
+    transient_route_failure = False
+    clock[0] += HALF_OPEN_COOLDOWN_MS + 60_000
+    await recovery.runtime.goal_reconciler.run(await due(recovery, clock[0]))
+    assert launches == 2
+
+    # Upgrading runtime version after the transient defer triggers one reprobe and recovers.
+    monkeypatch.setenv("ROAMI_AGENT_VERSION", "local-new")
+    fail_launches = False
+    clock[0] += HALF_OPEN_COOLDOWN_MS + 60_000
+    await recovery.runtime.goal_reconciler.run(await due(recovery, clock[0]))
+    recovered = await ledger(recovery)
+    assert recovered["breaker_opened_ms"] is None
+    assert recovered["stall_reason"] is None
+    assert launches == 3

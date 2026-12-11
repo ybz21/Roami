@@ -245,15 +245,22 @@ class PreflightGate:
                 error = EVIDENCE_PENDING
             if team["archived"]:
                 error = "SWARM_TEAM_UNAVAILABLE"
-            return team, fence, error, goal
+            reprobe_reason = (
+                pulse.exhausted_reprobe_reason(db, goal, now_ms())
+                if half_open and not observe and not error and goal
+                else None
+            )
+            return team, fence, error, goal, reprobe_reason
 
-        team, fence, error, goal = await self.db.call(start, write=True)
+        team, fence, error, goal, reprobe_reason = await self.db.call(start, write=True)
         opened_ms = goal["breaker_opened_ms"] if goal else None
         can_heal = not half_open or (
-            opened_ms is not None and goal["stall_reason"] != SELF_HEAL_EXHAUSTED
+            opened_ms is not None
+            and (goal["stall_reason"] != SELF_HEAL_EXHAUSTED or reprobe_reason is not None)
         )
         receipts = []
         recovery_failures = []
+        reprobe_after_id = None
 
         async def record(step, status="ok", **detail):
             receipts.append(
@@ -347,6 +354,24 @@ class PreflightGate:
 
             step = "revival"
             if can_heal:
+                if reprobe_reason is not None and any(
+                    item["state"] != "ready" for item in observations
+                ):
+                    reprobe_version = pulse.current_runtime_version()
+                    reprobe_receipt, reprobe_after_id = await self.db.call(
+                        lambda db: attempts.record_with_id(
+                            db,
+                            sid,
+                            fence,
+                            attempts.EXHAUSTED_REPROBE_STEP,
+                            "ok",
+                            stamp=now_ms(),
+                            reason=reprobe_reason,
+                            **({"runtimeVersion": reprobe_version} if reprobe_version else {}),
+                        ),
+                        write=True,
+                    )
+                    receipts.append(reprobe_receipt)
                 failure = None
                 for index, observation in enumerate(observations):
                     binding = bindings[index]
@@ -362,6 +387,7 @@ class PreflightGate:
                                     fence,
                                     automatic=dispatch is not None or half_open,
                                     opened_ms=opened_ms,
+                                    reprobe_after_id=reprobe_after_id,
                                 )
                             except DomainError as exc:
                                 if exc.code not in REBUILDABLE_BINDING_CODES:
@@ -381,6 +407,7 @@ class PreflightGate:
                             reason=reason,
                             observation=observation,
                             opened_ms=opened_ms,
+                            reprobe_after_id=reprobe_after_id,
                         )
                     except DomainError as exc:
                         if exc.code in RECOVERY_ABORT_CODES:
@@ -542,9 +569,20 @@ class PreflightGate:
             self.wakeup.set()
             return {"swarmId": sid, "fenceToken": fence, "status": "blocked", "steps": receipts}
 
-    async def _revive(self, team, bindings, binding, fence, *, automatic, opened_ms):
+    async def _revive(
+        self,
+        team,
+        bindings,
+        binding,
+        fence,
+        *,
+        automatic,
+        opened_ms,
+        reprobe_after_id=None,
+    ):
         owner, sid, cid = team["owner_id"], team["id"], team["conversation_id"]
         target = f"member:{binding['member_id']}" if binding.get("member_id") else "main"
+        max_attempts = 1 if reprobe_after_id is not None else attempts.SELF_HEAL_MAX_ATTEMPTS
         reservation = identity()
         directory = directory_key({"native_binding_json": binding["binding_json"]})
         if directory is None:
@@ -571,7 +609,7 @@ class PreflightGate:
                 code=SELF_HEAL_EXHAUSTED,
                 recentAttempts=count,
                 windowMs=attempts.SELF_HEAL_WINDOW_MS,
-                limit=attempts.SELF_HEAL_MAX_ATTEMPTS,
+                limit=max_attempts,
                 **detail,
             )
 
@@ -581,9 +619,15 @@ class PreflightGate:
             recent = 0
             if automatic:
                 recent = attempts.recent_attempt_count(
-                    db, sid, target, attempts.REVIVAL_STARTED_STEP, stamp, opened_ms
+                    db,
+                    sid,
+                    target,
+                    attempts.REVIVAL_STARTED_STEP,
+                    stamp,
+                    opened_ms,
+                    after_id=reprobe_after_id,
                 )
-                if recent >= attempts.SELF_HEAL_MAX_ATTEMPTS:
+                if recent >= max_attempts:
                     record_exhaustion(db, stamp, recent)
                     return None
             if not leases.claim(
@@ -624,7 +668,7 @@ class PreflightGate:
                 code = public_error_code(getattr(exc, "code", None)) or UNCONFIRMED
                 if (
                     automatic
-                    and attempt >= attempts.SELF_HEAL_MAX_ATTEMPTS
+                    and attempt >= max_attempts
                     and code not in REBUILDABLE_BINDING_CODES
                     and code not in RECOVERY_ABORT_CODES
                 ):
@@ -652,10 +696,20 @@ class PreflightGate:
                 await self.db.call(lambda db: leases.release(db, reservation), write=True)
 
     async def _rebuild(
-        self, team, bindings, binding, fence, *, reason, observation=None, opened_ms=None
+        self,
+        team,
+        bindings,
+        binding,
+        fence,
+        *,
+        reason,
+        observation=None,
+        opened_ms=None,
+        reprobe_after_id=None,
     ):
         owner, sid, cid = team["owner_id"], team["id"], team["conversation_id"]
         target = f"member:{binding['member_id']}" if binding.get("member_id") else "main"
+        max_attempts = 1 if reprobe_after_id is not None else attempts.SELF_HEAL_MAX_ATTEMPTS
         reservation = identity()
         directory = directory_key({"native_binding_json": binding["binding_json"]})
         if directory is None:
@@ -674,9 +728,15 @@ class PreflightGate:
             check(db)
             stamp = now_ms()
             recent = attempts.recent_attempt_count(
-                db, sid, target, attempts.REBUILD_STARTED_STEP, stamp, opened_ms
+                db,
+                sid,
+                target,
+                attempts.REBUILD_STARTED_STEP,
+                stamp,
+                opened_ms,
+                after_id=reprobe_after_id,
             )
-            if recent >= attempts.SELF_HEAL_MAX_ATTEMPTS:
+            if recent >= max_attempts:
                 # Commit the exhaustion receipt before raising so the write transaction is not rolled back.
                 attempts.record(
                     db,
@@ -690,7 +750,7 @@ class PreflightGate:
                     code=SELF_HEAL_EXHAUSTED,
                     recentAttempts=recent,
                     windowMs=attempts.SELF_HEAL_WINDOW_MS,
-                    limit=attempts.SELF_HEAL_MAX_ATTEMPTS,
+                    limit=max_attempts,
                 )
                 return None
             if not leases.claim(
@@ -759,7 +819,7 @@ class PreflightGate:
                 )
                 if (
                     opened_ms is not None
-                    and attempt >= attempts.SELF_HEAL_MAX_ATTEMPTS
+                    and attempt >= max_attempts
                     and err_code not in pulse.TRANSIENT_RETRYABLE
                     and err_code not in RECOVERY_ABORT_CODES
                 ):
