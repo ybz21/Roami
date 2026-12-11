@@ -45,6 +45,10 @@
     "demo": "vite --config examples/third-party-demo/vite.config.ts",
     "build:demo": "vite build --config examples/third-party-demo/vite.config.ts"
   },
+  "dependencies": {
+    "@xterm/addon-fit": "^0.10.0",
+    "@xterm/xterm": "^5.5.0"
+  },
   "peerDependencies": {
     "react": ">=18.0.0",
     "react-dom": ">=18.0.0"

@@ -223,4 +223,122 @@ describe('<RoamiAgentStudio /> remote embedding', () => {
       expect(screen.getByLabelText('选择智能体').textContent).toContain('Future Harness')
     })
   })
+
+  it('renders real transcript turns without fake dispatch echoes and provides file upload & voice buttons in rendered mode', async () => {
+    let sentMessages: string[] = []
+    const renderedFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const method = init?.method || 'GET'
+      const json = (data: unknown) =>
+        new Response(JSON.stringify({ data }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+      if (url.includes('/api/sdk/health')) {
+        return json({ ok: true, roamiVersion: '2.6.0', agents: 2, nativeTerminal: true })
+      }
+      if (url.includes('/api/sdk/agents')) {
+        return json({
+          agents: [
+            { kind: 'claude', displayName: 'Claude Code', interactive: true, models: true, renderedChat: true, hotReloadable: false },
+          ],
+        })
+      }
+      if (url.includes('/api/sdk/sessions') && method === 'POST' && !url.includes('/messages')) {
+        return json({
+          sessionId: 'sdk_chat_1',
+          workspaceId: 'ws_chat_1',
+          agent: 'claude',
+          workdir: '/srv/workspaces/demo',
+          folders: [],
+          skills: [],
+          mcps: [],
+          nativeSession: true,
+          createdAt: new Date().toISOString(),
+        })
+      }
+      if (url.includes('/api/sdk/sessions/sdk_chat_1/messages') && method === 'POST') {
+        const body = JSON.parse(String(init?.body || '{}'))
+        sentMessages.push(body.text)
+        return json({ sessionId: 'sdk_chat_1', requestId: 'req_1', delivered: true, agent: 'claude' })
+      }
+      if (url.includes('/api/sdk/sessions/sdk_chat_1/transcript')) {
+        if (sentMessages.length === 0) {
+          return json({ messages: [], nextOffset: 0, file: 'session.jsonl', more: false })
+        }
+        return json({
+          messages: [
+            { id: 'm1', role: 'user', blocks: [{ kind: 'text', text: sentMessages[0] }], ts: '2026-12-10T10:00:00Z' },
+            {
+              id: 'm2',
+              role: 'assistant',
+              blocks: [
+                { kind: 'thinking', text: 'Checking directory structure' },
+                { kind: 'tool_use', name: 'Read', input: '{"path":"README.md"}' },
+                { kind: 'text', text: '这里是来自真实 Claude 会话的回复。' },
+              ],
+              ts: '2026-12-10T10:00:02Z',
+              final: true,
+            },
+          ],
+          nextOffset: 512,
+          file: 'session.jsonl',
+          more: false,
+        })
+      }
+      if (url.includes('/api/sdk/workspaces/ws_chat_1/files')) {
+        return json({
+          workspace: { id: 'ws_chat_1', mode: 'path', workdir: '/srv/workspaces/demo', ephemeral: false, readOnly: false, folders: [], createdAt: '', totalBytes: 0 },
+          files: [{ path: 'README.md', isDir: false, size: 42 }],
+        })
+      }
+      return json({})
+    })
+
+    const client = new RoamiClient({
+      serverUrl: 'https://roami-remote.example.com:13579',
+      fetch: renderedFetch as typeof globalThis.fetch,
+    })
+
+    render(
+      <RoamiProvider client={client} locale="zh-CN">
+        <RoamiAgentStudio
+          defaultAgent="claude"
+          defaultView="chat"
+          workspace={{ mode: 'path', path: '/srv/workspaces/demo' }}
+        />
+      </RoamiProvider>,
+    )
+
+    // Wait for initial session + file listing so composer is ready
+    await waitFor(() => {
+      expect(screen.getByText('README.md')).toBeTruthy()
+    })
+
+    // Verify rendered mode controls exist: upload file + voice input + live terminal tail + session list + reset + new
+    expect(screen.getByLabelText('上传文件')).toBeTruthy()
+    expect(screen.getByLabelText('语音输入')).toBeTruthy()
+    expect(screen.getByLabelText('会话列表')).toBeTruthy()
+    expect(screen.getByLabelText('清空当前会话')).toBeTruthy()
+    expect(screen.getByLabelText('新建会话')).toBeTruthy()
+    expect(screen.getByText('实时输出（终端）')).toBeTruthy()
+
+    const textarea = screen.getByPlaceholderText(/发消息/)
+    fireEvent.change(textarea, { target: { value: '帮我看一下 README' } })
+    fireEvent.click(screen.getByText('发送'))
+
+    await waitFor(() => {
+      expect(screen.getByText('这里是来自真实 Claude 会话的回复。')).toBeTruthy()
+    })
+    // Ensure zero fake dispatch echo ever appears
+    expect(screen.queryByText(/Dispatched to remote Roami session/)).toBeNull()
+    expect(screen.getByText('推理')).toBeTruthy()
+    expect(screen.getByText('read README.md')).toBeTruthy()
+
+    // Open capability drawer and verify Upload Skill + Upload mcp.json controls
+    fireEvent.click(screen.getByLabelText('Skills 0 · MCP 0'))
+    expect(screen.getByText('上传包 / SKILL.md')).toBeTruthy()
+    fireEvent.click(screen.getByText('MCP'))
+    expect(screen.getByText('上传 mcp.json')).toBeTruthy()
+  })
 })

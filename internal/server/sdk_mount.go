@@ -66,6 +66,9 @@ func (m *sdkModule) Prepare(ctx MountContext) {
 		wt,
 		nativeBackend,
 	)
+	if ctx.Mode == ModeStandalone && ctx.API != nil {
+		m.handler.Transcripts = ctx.API
+	}
 }
 
 func (m *sdkModule) Middleware(_ MountContext) []gin.HandlerFunc {
@@ -97,12 +100,36 @@ func (m *sdkModule) MountProtected(g *gin.RouterGroup, ctx MountContext) {
 	g.POST("/sdk/workspaces", m.handler.CreateWorkspace)
 	g.GET("/sdk/workspaces/:id/files", m.handler.ListWorkspaceFiles)
 	g.PUT("/sdk/workspaces/:id/files", m.handler.PutWorkspaceFiles)
+	g.GET("/sdk/workspaces/:id/file", m.handler.ReadWorkspaceFile)
+
+	// Persistent session lifecycle & live inspection
+	g.GET("/sdk/sessions", m.handler.ListSessions)
 	g.POST("/sdk/sessions", m.handler.CreateSession)
+	g.POST("/sdk/sessions/ensure", m.handler.EnsureSession)
 	g.GET("/sdk/sessions/:id", m.handler.GetSession)
+	g.PATCH("/sdk/sessions/:id", m.handler.PatchSession)
+	g.GET("/sdk/sessions/:id/transcript", m.handler.Transcript)
+	g.GET("/sdk/sessions/:id/tail", m.handler.TailSession)
 	g.POST("/sdk/sessions/:id/messages", m.handler.SendMessage)
+	g.POST("/sdk/sessions/:id/reset", m.handler.ResetSession)
+	g.POST("/sdk/sessions/:id/interrupt", m.handler.InterruptSession)
 	g.POST("/sdk/sessions/:id/switch-agent", m.handler.SwitchAgent)
 	g.PATCH("/sdk/sessions/:id/overlay", m.handler.UpdateOverlay)
 	g.DELETE("/sdk/sessions/:id", m.handler.DeleteSession)
+
+	// Per-user uploaded Skill & imported MCP capability library
+	g.GET("/sdk/skills", m.handler.ListSkills)
+	g.POST("/sdk/skills/upload", m.handler.UploadSkill)
+	g.PATCH("/sdk/skills/:id", m.handler.PatchSkill)
+	g.DELETE("/sdk/skills/:id", m.handler.DeleteSkill)
+	g.GET("/sdk/mcps", m.handler.ListMCPs)
+	g.POST("/sdk/mcps/import", m.handler.ImportMCPs)
+	g.PATCH("/sdk/mcps/:id", m.handler.PatchMCP)
+	g.DELETE("/sdk/mcps/:id", m.handler.DeleteMCP)
+
+	if ctx.API != nil {
+		g.POST("/sdk/speech/transcribe", ctx.API.SpeechTranscribe)
+	}
 }
 
 type sdkConfigView struct {

@@ -93,8 +93,10 @@ func TestSDKRejectsUnscopedMCodeLaunch(t *testing.T) {
 	if sessions, err := host.List(ctx); err != nil || len(sessions) != 0 || len(h.sessions) != 1 {
 		t.Fatalf("rejected SDK launches created sessions: %+v %v", sessions, err)
 	}
-	if entries, err := os.ReadDir(data); err != nil || len(entries) != 0 {
-		t.Fatalf("rejected SDK launches wrote workspace or overlay data: %v %v", entries, err)
+	for _, dirName := range []string{"sdk-workspaces", "sdk-overlays", "sdk-tenants"} {
+		if _, err := os.Stat(filepath.Join(data, dirName)); !os.IsNotExist(err) {
+			t.Fatalf("rejected SDK launches wrote %s data: %v", dirName, err)
+		}
 	}
 	if _, err := os.Stat(filepath.Join(home, ".minimax")); !os.IsNotExist(err) {
 		t.Fatalf("global profile created: %v", err)

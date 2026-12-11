@@ -551,6 +551,269 @@ studio.destroy();</code></pre>
           <li><strong>三宿主集成冒烟</strong>：构建三个独立 Demo 应用（React 18 + Tailwind、Vue 3 + Element Plus、原生 HTML Iframe），实测 CSS 零冲突、420px 抽屉与 1440px 全宽布局自适应、跨域 CORS + WS 终端输入与文件夹上传。</li>
         </ol>
       </section>
+
+      <section id="v2-ui-reuse">
+        <h2>10. v2 演进：复用 Roami 原生对话/文件内核（<code>AgentUiTransport</code>）</h2>
+        <p>
+          v1 在 SDK 内部手搓了 <code>renderMessageBlocks()</code>，把每条 JSONL 原样吐成重复的 <code>◉ claude / ▶ 调用工具 / ▶ 工具结果</code>，完全丢失了 Roami 主前端 <code>frontend/src/components/chat/</code>（<code>ChatShell</code>、<code>Message</code>、<code>runs.ts</code> 的 <code>groupRuns</code> 工具归并、<code>ToolRun</code> + <code>tool-render.tsx</code> 命令与 diff 卡片、<code>LiveTail</code> 底部实时终端小窗、<code>ConversationComposer</code>、<code>VoiceInput</code>、<code>useTranscript</code>）的成熟体验。
+        </p>
+        <p>v2 抽离统一的 <code>AgentUiTransport</code> 适配器，由主站注入 <code>HostTransport</code>、由 SDK 注入 <code>SdkTransport</code>，两处共用同一套对话与文件渲染内核：</p>
+        <pre><code>export interface AgentUiTransport {
+  // 会话与对话流
+  getTranscript(sessionId: string, cursor?: { offset?: number; before?: number; file?: string }): Promise&lt;TranscriptPage&gt;
+  sendMessage(sessionId: string, text: string, opts?: { requestId?: string; attachments?: string[] }): Promise&lt;SendReceipt&gt;
+  interrupt(sessionId: string): Promise&lt;void&gt;
+  getTerminalWsUrl(sessionId: string): Promise&lt;string&gt;
+  // 模型与语音
+  listModels(agent: string): Promise&lt;ModelOption[]&gt;
+  setModel(sessionId: string, model: string): Promise&lt;void&gt;
+  transcribeSpeech(wav: Blob): Promise&lt;string&gt;
+  // 右侧文件工作区
+  listFiles(workspaceId: string, dir?: string): Promise&lt;FileEntry[]&gt;
+  readFile(workspaceId: string, path: string): Promise&lt;FileContent&gt;
+  writeFile(workspaceId: string, path: string, content: string): Promise&lt;void&gt;
+  uploadFiles(workspaceId: string, files: FileList | File[], targetDir?: string): Promise&lt;UploadResult&gt;
+  getDownloadUrl(workspaceId: string, path: string): Promise&lt;string&gt;
+}</code></pre>
+      </section>
+
+      <section id="v2-session-lifecycle">
+        <h2>11. v2 演进：持久化会话管理与状态机（Logical Session ≠ Runtime Process）</h2>
+        <p>彻底废除“前端 mount 即创建 + 后端纯内存 map”，把<strong>持久化逻辑会话</strong>与<strong>可休眠的底层 PTY/Agent 进程</strong>解耦：</p>
+        <ul>
+          <li><strong>状态机</strong>：<code>created</code>（仅落库，未起进程）→ <code>running</code>（首条消息或展开终端时 Lazy Spawn）↔ <code>hibernated</code>（空闲 15 分钟或超单用户并发上限时 LRU 优雅停进程，保留 transcript 与 <code>provider_session_id</code>；下次发消息自动 <code>--resume</code> 唤醒）→ <code>archived</code> / <code>deleted</code>。</li>
+          <li><strong>Reset（清空对话）</strong>：停止当前进程、<code>generation++</code>、生成全新 <code>provider_session_id</code> 并清空对话流，完整保留 <code>workspace_id</code>、文件、Skills/MCP 与 <code>scope_key</code>。</li>
+          <li><strong>Interrupt（中止）</strong>：调用 <code>POST /api/sdk/sessions/:id/interrupt</code>，向活跃 PTY 发送 <code>Ctrl+C / SIGINT</code> 或取消内置 runtime context。</li>
+        </ul>
+
+        <h3>11.1 SQLite 持久化表结构</h3>
+        <pre><code>CREATE TABLE sdk_workspaces (
+  id              TEXT PRIMARY KEY,          -- ws_xxxx
+  app_id          TEXT NOT NULL,
+  tenant_id       TEXT NOT NULL,
+  user_id         TEXT NOT NULL,
+  mode            TEXT NOT NULL,             -- managed | path | worktree
+  workdir         TEXT NOT NULL,
+  read_only       INTEGER NOT NULL DEFAULT 0,
+  folders_json    TEXT NOT NULL DEFAULT '[]',
+  total_bytes     INTEGER NOT NULL DEFAULT 0,
+  created_at      DATETIME NOT NULL,
+  updated_at      DATETIME NOT NULL
+);
+CREATE INDEX idx_sdk_ws_owner ON sdk_workspaces(app_id, tenant_id, user_id);
+
+CREATE TABLE sdk_sessions (
+  id                  TEXT PRIMARY KEY,      -- sdk_xxxx
+  app_id              TEXT NOT NULL,
+  tenant_id           TEXT NOT NULL,
+  user_id             TEXT NOT NULL,
+  scope_key           TEXT NOT NULL DEFAULT '', -- 如 "plan:SITest3" 或 "default"
+  title               TEXT NOT NULL DEFAULT '',
+  agent               TEXT NOT NULL,
+  model               TEXT NOT NULL DEFAULT '',
+  workspace_id        TEXT NOT NULL REFERENCES sdk_workspaces(id),
+  skills_json         TEXT NOT NULL DEFAULT '[]',
+  mcps_json           TEXT NOT NULL DEFAULT '[]',
+  context_json        TEXT NOT NULL DEFAULT '{}',
+  generation          INTEGER NOT NULL DEFAULT 1,
+  provider_session_id TEXT NOT NULL DEFAULT '', -- 显式 --session-id / --resume UUID
+  runtime_pane_id     TEXT NOT NULL DEFAULT '',
+  state               TEXT NOT NULL,            -- created | running | hibernated | archived | deleted
+  last_active_at      DATETIME NOT NULL,
+  created_at          DATETIME NOT NULL,
+  updated_at          DATETIME NOT NULL
+);
+CREATE INDEX idx_sdk_sess_owner ON sdk_sessions(app_id, tenant_id, user_id, state, last_active_at DESC);
+CREATE UNIQUE INDEX idx_sdk_sess_scope_active
+  ON sdk_sessions(app_id, tenant_id, user_id, scope_key)
+  WHERE scope_key != '' AND state IN ('created', 'running', 'hibernated');</code></pre>
+
+        <h3>11.2 新增会话管理接口</h3>
+        <div class="table">
+          <table>
+            <thead>
+              <tr>
+                <th>端点</th>
+                <th>语义</th>
+                <th>核心行为</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>POST /api/sdk/sessions/ensure</code></td>
+                <td>按 <code>scopeKey</code> 幂等恢复或初始化</td>
+                <td>存在活跃会话直接返回，不新建；0 条时创建 1 条</td>
+              </tr>
+              <tr>
+                <td><code>GET /api/sdk/sessions</code></td>
+                <td>列出当前用户会话列表</td>
+                <td>按 <code>(appId, tenantId, userId)</code> 强过滤，按 <code>last_active_at DESC</code> 排序</td>
+              </tr>
+              <tr>
+                <td><code>POST /api/sdk/sessions/:id/reset</code></td>
+                <td>清空当前会话</td>
+                <td>停旧进程 + <code>generation++</code> + 新 UUID，保留 workspace 与能力</td>
+              </tr>
+              <tr>
+                <td><code>POST /api/sdk/sessions/:id/interrupt</code></td>
+                <td>中止当前生成</td>
+                <td>向活跃进程发送中断信号</td>
+              </tr>
+              <tr>
+                <td><code>PATCH /api/sdk/sessions/:id</code></td>
+                <td>重命名 / 切模型 / 归档 / 更新上下文</td>
+                <td>更新标题、模型、<code>contextEnvelope</code> 或 Overlay</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="v2-isolation">
+        <h2>12. v2 演进：四层多用户与多租户隔离架构</h2>
+        <div class="callout warn">
+          <strong>关键纠偏：彻底废除软链宿主机 <code>~/.claude/{projects,sessions}</code> 与 <code>~/.codex/sessions</code></strong>
+          多用户场景下严禁让 SDK 会话读写宿主机全局 Agent 状态目录，否则不同用户的对话历史、记忆与 <code>/resume</code> 会直接串台，并暴露宿主机个人会话与原始 API Key。
+        </div>
+
+        <div class="table">
+          <table>
+            <thead>
+              <tr>
+                <th>隔离层</th>
+                <th>机制与落点</th>
+                <th>防护目标</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>L1 身份与属主围栏</strong></td>
+                <td>BFF 签发短期 <code>EmbedToken</code> 携带 <code>Principal = (appId, tenantId, userId, scopeKey)</code>；所有 HTTP API 与 30s 一次性 WS Ticket 强制属主过滤，越权统一返回 <code>404</code></td>
+                <td>彻底杜绝跨用户访问会话、终端、文件与能力库（BOLA/IDOR）</td>
+              </tr>
+              <tr>
+                <td><strong>L2 隔离 Agent 运行态</strong></td>
+                <td>
+                  每用户独立状态根 <code>&lt;dataDir&gt;/sdk-tenants/&lt;appId&gt;/&lt;tenantId&gt;/&lt;userId&gt;/agent-state/{claude,codex,mcode}/</code> 与独立 <code>HOME</code>；
+                  模型请求不放宿主机真 Key，统一注入指向 <strong>Roami Go Gateway</strong> 的 per-user 短效代理凭证；
+                  启动时传显式 <code>--session-id &lt;uuid&gt;</code>，Transcript Reader 按会话隔离目录 + UUID 精确读取（休眠后依然可读）
+                </td>
+                <td>杜绝多用户对话串台、<code>/resume</code> 互看历史、宿主机凭据泄露</td>
+              </tr>
+              <tr>
+                <td><strong>L3 工作区与执行沙箱</strong></td>
+                <td>
+                  工作区支持 <code>managed</code>（用户独享目录，默认）/ <code>worktree</code>（共享仓自动分支）/ <code>path + RO 挂载</code>；
+                  执行隔离分三档：<strong>Tier 1</strong> 独立目录+<code>HOME</code> 围栏；<strong>Tier 2</strong> Linux <code>bwrap</code>（无 root，<code>--unshare-all --share-net</code> 仅 bind 挂载当前用户工作区与 state，启动 &lt; 20ms）；<strong>Tier 3</strong> Per-Tenant 容器/远端 Roami Node
+                </td>
+                <td>杜绝多用户互相覆盖文件及 Agent 经 <code>bash</code> 穿透读取宿主机目录</td>
+              </tr>
+              <tr>
+                <td><strong>L4 资源配额与网关治理</strong></td>
+                <td>单用户活跃 PTY 上限（默认 <code>2</code>，超限 LRU 自动休眠）、15min 空闲休眠、磁盘上传配额；模型限流与 Token 计费统一由 <strong>Roami Go Gateway</strong> 按 <code>(appId, tenantId, userId)</code> 准入统计</td>
+                <td>防止多用户打爆内存/磁盘，满足多租户成本分摊与限额</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="v2-upload-cap">
+        <h2>13. v2 演进：上传 Skill 与上传/导入 MCP 技术设计</h2>
+        <p>除宿主代码传入外，v2 为每个用户提供隔离持久化的<strong>能力库（Skill / MCP Library）</strong>，支持前端上传 Skill 压缩包/目录与导入 <code>mcp.json</code>，并自动合并物化进会话 Overlay。</p>
+
+        <h3>13.1 隔离存储结构（SQLite + Per-User 文件根）</h3>
+        <pre><code>-- 磁盘目录：&lt;dataDir&gt;/sdk-tenants/&lt;appId&gt;/&lt;tenantId&gt;/&lt;userId&gt;/library/skills/&lt;skillId&gt;/
+--   ├── SKILL.md
+--   ├── scripts/...
+--   └── references/...
+
+CREATE TABLE sdk_user_skills (
+  id              TEXT PRIMARY KEY,          -- skl_xxxx
+  app_id          TEXT NOT NULL,
+  tenant_id       TEXT NOT NULL,
+  user_id         TEXT NOT NULL,
+  name            TEXT NOT NULL,             -- 与 SKILL.md frontmatter name 对齐，ValidateName 校验
+  description     TEXT NOT NULL DEFAULT '',
+  source          TEXT NOT NULL,             -- upload_archive | upload_dir | inline
+  storage_dir     TEXT NOT NULL,             -- 指向上述隔离目录
+  file_count      INTEGER NOT NULL DEFAULT 0,
+  total_bytes     INTEGER NOT NULL DEFAULT 0,
+  enabled_default INTEGER NOT NULL DEFAULT 1,-- 新建会话默认启用
+  created_at      DATETIME NOT NULL,
+  updated_at      DATETIME NOT NULL,
+  UNIQUE(app_id, tenant_id, user_id, name)
+);
+
+CREATE TABLE sdk_user_mcps (
+  id              TEXT PRIMARY KEY,          -- mcp_xxxx
+  app_id          TEXT NOT NULL,
+  tenant_id       TEXT NOT NULL,
+  user_id         TEXT NOT NULL,
+  name            TEXT NOT NULL,
+  transport       TEXT NOT NULL,             -- streamable_http | sse | stdio_template
+  url             TEXT NOT NULL DEFAULT '',
+  template_id     TEXT NOT NULL DEFAULT '',
+  headers_enc     TEXT NOT NULL DEFAULT '',  -- AES-GCM 加密存储或 secretRef 映射，列表接口只返回脱敏占位
+  enabled_default INTEGER NOT NULL DEFAULT 1,
+  created_at      DATETIME NOT NULL,
+  updated_at      DATETIME NOT NULL,
+  UNIQUE(app_id, tenant_id, user_id, name)
+);</code></pre>
+
+        <h3>13.2 上传与管理 REST 接口</h3>
+        <div class="table">
+          <table>
+            <thead>
+              <tr>
+                <th>端点</th>
+                <th>输入格式</th>
+                <th>处理逻辑与安全围栏</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>POST /api/sdk/skills/upload</code></td>
+                <td><code>multipart/form-data</code>（支持 <code>archive</code> 字段上传 <code>.zip</code>/<code>.tar.gz</code>、或 <code>files[]</code>+<code>paths[]</code> 上传本地目录/单 <code>SKILL.md</code>）</td>
+                <td>
+                  1. 校验 <code>EmbedToken</code> 允许上传 Skill 且在单用户配额内（默认单包 &le; 10MB、&le; 200 文件）；<br>
+                  2. 解压严格防 <strong>Zip Slip</strong>（<code>SanitizeVirtualPath</code>）、防 <strong>Zip Bomb</strong>（逐文件流式限额读取）、<strong>拒绝任何符号链接与设备文件</strong>；<br>
+                  3. 校验根目录存在有效 <code>SKILL.md</code> 并解析 YAML Frontmatter（提取 <code>name</code>、<code>description</code>，校验 <code>ValidateName</code>）；<br>
+                  4. 原子写入用户隔离目录 <code>library/skills/&lt;skillId&gt;/</code> 并落库，可选立即挂载到指定 <code>sessionId</code>
+                </td>
+              </tr>
+              <tr>
+                <td><code>GET / PATCH / DELETE /api/sdk/skills/:id</code></td>
+                <td>JSON</td>
+                <td>列出用户已上传 Skill、预览 <code>SKILL.md</code> 与文件清单、开关 <code>enabledDefault</code>、删除（同步清理磁盘目录）</td>
+              </tr>
+              <tr>
+                <td><code>POST /api/sdk/mcps/import</code></td>
+                <td><code>multipart/form-data</code>（上传 <code>mcp.json</code>）或 JSON Body（支持标准 <code>{"mcpServers": {...}}</code>）</td>
+                <td>
+                  1. 逐条解析 <code>mcpServers</code>；<br>
+                  2. <strong>安全拦截</strong>：若条目包含 <code>command</code>/<code>args</code>（本地 <code>stdio</code>）且未命中宿主白名单 <code>allowedStdioTemplates</code>，直接拒绝并在返回报告中标明 <code>MCP_STDIO_FORBIDDEN</code>；<br>
+                  3. 远程 <code>streamable_http</code> / <code>sse</code> 必须命中 <code>allowedMcpHosts</code> 并拒绝私网/回环地址（防 SSRF，除非显式白名单放行）；<br>
+                  4. 请求头敏感值加密落库，API 响应仅返回脱敏摘要与导入结果明细（<code>imported[]</code> / <code>rejected[]</code>）
+                </td>
+              </tr>
+              <tr>
+                <td><code>GET / PATCH / DELETE /api/sdk/mcps/:id</code></td>
+                <td>JSON</td>
+                <td>管理用户 MCP 库、启停默认挂载、测试连通性（<code>POST /api/sdk/mcps/:id/probe</code>）、导出脱敏 <code>mcp.json</code></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>13.3 会话物化优先级（Overlay Merge Order）</h3>
+        <p>当会话启动或调用 <code>PATCH /api/sdk/sessions/:id/overlay</code> 时，服务端按以下优先级合并生成最终只读/隔离的 Overlay（高优先级覆盖同名低优先级）：</p>
+        <ol>
+          <li><strong>宿主锁定项（Host <code>locked: true</code>）</strong>：最高优先级，不可被用户上传或前端开关覆盖/关闭；</li>
+          <li><strong>当前会话显式传入项</strong>：上层 Props 或当前会话抽屉中单独启停的 Skill/MCP；</li>
+          <li><strong>用户能力库默认启用项（<code>sdk_user_skills</code> / <code>sdk_user_mcps</code> 中 <code>enabled_default=1</code>）</strong>：自动注入该用户的全部新会话，实现“上传一次，所有会话直接可用”。</li>
+        </ol>
+      </section>
     </article>
   </main>
 </body>
