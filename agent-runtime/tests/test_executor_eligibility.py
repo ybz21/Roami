@@ -167,6 +167,7 @@ async def test_native_revival_and_rebuild_support_new_cli_executors(executor):
     proof = await prepare_revival(revival_cmd, original)
     assert proof["executor"] == executor
     assert seen_launch[0]["executor"] == executor
+    assert seen_launch[0]["timeoutSeconds"] == 120
 
     rebuilt = prepared("native-rebuild-key", session="rebuilt-session", model=original["model"])
     rebuilt["executor"] = executor
@@ -198,6 +199,7 @@ async def test_native_revival_and_rebuild_support_new_cli_executors(executor):
                 "result": {"state": "succeeded", "inputStopped": True, "outcomeKnown": True},
             }
         if sub == "launch":
+            assert spec["timeoutSeconds"] == 120
             rebuilt["launchKey"] = spec["key"]
             return {
                 "state": "succeeded",

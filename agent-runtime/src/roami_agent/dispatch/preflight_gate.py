@@ -22,6 +22,7 @@ from roami_agent.protocol.serialization import encoded
 from roami_agent.providers.gateway_preflight import check_route, configured_route
 from roami_agent.providers.native_revival import (
     REBUILDABLE_BINDING_CODES,
+    RebuildCloseRefused,
     assert_revival_safe,
     prepare_rebuild,
     prepare_revival,
@@ -44,6 +45,10 @@ BINDING_CHANGED = "SESSION_RECOVERY_BINDING_CONFLICT"
 UNCONFIRMED = "SWARM_PREFLIGHT_UNCONFIRMED"
 SELF_HEAL_EXHAUSTED = pulse.SELF_HEAL_EXHAUSTED
 RETRYABLE = pulse.RETRYABLE
+RECOVERY_ABORT_CODES = frozenset(
+    {EVIDENCE_PENDING, BINDING_CHANGED, "SWARM_TEAM_UNAVAILABLE", "MAIN_BUSY", leases.WAIT_REASON}
+)
+RECOVERY_LEASE_MS = 180_000
 
 
 def classify_fault(code):
@@ -248,6 +253,7 @@ class PreflightGate:
             opened_ms is not None and goal["stall_reason"] != SELF_HEAL_EXHAUSTED
         )
         receipts = []
+        recovery_failures = []
 
         async def record(step, status="ok", **detail):
             receipts.append(
@@ -341,50 +347,59 @@ class PreflightGate:
 
             step = "revival"
             if can_heal:
-                for index in range(len(observations)):
+                failure = None
+                for index, observation in enumerate(observations):
                     binding = bindings[index]
-                    observation = observations[index]
                     if observation["state"] == "ready":
                         continue
-                    if observation["state"] == "missing":
-                        try:
-                            recovery, team, bindings = await self._revive(
-                                team,
-                                bindings,
-                                binding,
-                                fence,
-                                automatic=dispatch is not None or half_open,
-                                opened_ms=opened_ms,
-                            )
-                        except DomainError as exc:
-                            if exc.code not in REBUILDABLE_BINDING_CODES:
-                                raise
-                            recovery, team, bindings, refreshed = await self._rebuild(
-                                team,
-                                bindings,
-                                binding,
-                                fence,
-                                reason=exc.code,
-                                observation=observation,
-                                opened_ms=opened_ms,
-                            )
-                            receipts.append(recovery)
-                            observations[index] = refreshed
+                    try:
+                        if observation["state"] == "missing":
+                            try:
+                                recovery, team, bindings = await self._revive(
+                                    team,
+                                    bindings,
+                                    binding,
+                                    fence,
+                                    automatic=dispatch is not None or half_open,
+                                    opened_ms=opened_ms,
+                                )
+                            except DomainError as exc:
+                                if exc.code not in REBUILDABLE_BINDING_CODES:
+                                    raise
+                                reason = exc.code
+                            else:
+                                receipts.append(recovery)
+                                observations[index] = {**observation, "state": "ready"}
+                                continue
                         else:
-                            receipts.append(recovery)
-                            observations[index] = {**observation, "state": "ready"}
-                    elif observation["state"] == "rebuild_required":
+                            reason = observation["code"]
                         recovery, team, bindings, refreshed = await self._rebuild(
                             team,
                             bindings,
                             binding,
                             fence,
-                            reason=observation["code"],
+                            reason=reason,
                             observation=observation,
                             opened_ms=opened_ms,
                         )
+                    except DomainError as exc:
+                        if exc.code in RECOVERY_ABORT_CODES:
+                            raise
+                        recovery_failures.append(
+                            {
+                                "sessionId": binding["session_id"],
+                                "code": public_error_code(exc.code) or UNCONFIRMED,
+                            }
+                        )
+                        if failure is None or (
+                            failure.code == SELF_HEAL_EXHAUSTED and exc.code != SELF_HEAL_EXHAUSTED
+                        ):
+                            failure = exc
+                    else:
                         receipts.append(recovery)
                         observations[index] = refreshed
+                if failure is not None:
+                    raise failure
             await record(step)
 
             step = "workspace"
@@ -516,6 +531,7 @@ class PreflightGate:
                     stamp=now_ms(),
                     code=code,
                     tier=classify_fault(code),
+                    **({"failedSessions": recovery_failures} if recovery_failures else {}),
                     **({"halfOpen": True} if half_open else {}),
                 )
                 if dispatch:
@@ -578,7 +594,7 @@ class PreflightGate:
                 cid,
                 reservation,
                 stamp,
-                lease_ms=120_000,
+                lease_ms=RECOVERY_LEASE_MS,
             ):
                 raise DomainError(leases.WAIT_REASON, 409)
             if automatic:
@@ -610,7 +626,7 @@ class PreflightGate:
                     automatic
                     and attempt >= attempts.SELF_HEAL_MAX_ATTEMPTS
                     and code not in REBUILDABLE_BINDING_CODES
-                    and code != EVIDENCE_PENDING
+                    and code not in RECOVERY_ABORT_CODES
                 ):
                     await self.db.call(
                         lambda db: record_exhaustion(db, now_ms(), attempt, lastError=code),
@@ -685,7 +701,7 @@ class PreflightGate:
                 cid,
                 reservation,
                 stamp,
-                lease_ms=120_000,
+                lease_ms=RECOVERY_LEASE_MS,
             ):
                 raise DomainError(leases.WAIT_REASON, 409)
             # Persist the started attempt atomically with the lease before any external close/launch.
@@ -700,6 +716,7 @@ class PreflightGate:
                 reason=reason,
                 sourceKey=binding["launch_key"],
                 previousSessionId=binding["session_id"],
+                attemptId=reservation,
             )
             return recent + 1
 
@@ -720,6 +737,11 @@ class PreflightGate:
                 )
             except Exception as exc:
                 err_code = public_error_code(getattr(exc, "code", None)) or UNCONFIRMED
+                refusal = (
+                    {"refusedAttemptId": reservation}
+                    if isinstance(exc, RebuildCloseRefused)
+                    else {}
+                )
                 await self.db.call(
                     lambda db: attempts.record(
                         db,
@@ -731,10 +753,16 @@ class PreflightGate:
                         target=target,
                         reason=reason,
                         code=err_code,
+                        **refusal,
                     ),
                     write=True,
                 )
-                if opened_ms is not None and attempt >= attempts.SELF_HEAL_MAX_ATTEMPTS:
+                if (
+                    opened_ms is not None
+                    and attempt >= attempts.SELF_HEAL_MAX_ATTEMPTS
+                    and err_code not in pulse.TRANSIENT_RETRYABLE
+                    and err_code not in RECOVERY_ABORT_CODES
+                ):
                     raise DomainError(SELF_HEAL_EXHAUSTED, 409) from exc
                 raise
 

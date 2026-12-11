@@ -26,12 +26,18 @@ def recent_attempt_count(db, sid, target, step, stamp, opened_ms):
     # A half-open cooldown does not replenish attempts for the same breaker.
     if opened_ms is not None:
         since_ms = min(since_ms, opened_ms)
+    # Only a confirmed refusal before launch releases a recorded attempt from the budget.
     saved = row(
         db,
-        "SELECT COUNT(*) AS count FROM swarm_recovery_attempts "
-        "WHERE swarm_id=? AND step=? AND created_ms>=? "
-        "AND json_extract(detail_json,'$.target')=?",
-        (sid, step, since_ms, target),
+        "SELECT COUNT(*) AS count FROM swarm_recovery_attempts started "
+        "WHERE started.swarm_id=? AND started.step=? AND started.created_ms>=? "
+        "AND json_extract(started.detail_json,'$.target')=? AND NOT EXISTS("
+        "SELECT 1 FROM swarm_recovery_attempts refused "
+        "WHERE refused.swarm_id=started.swarm_id AND refused.fence_token=started.fence_token "
+        "AND refused.id>started.id AND refused.step=? "
+        "AND json_extract(refused.detail_json,'$.refusedAttemptId')="
+        "json_extract(started.detail_json,'$.attemptId'))",
+        (sid, step, since_ms, target, REBUILD_STEP),
     )
     return int(saved["count"]) if saved else 0
 
