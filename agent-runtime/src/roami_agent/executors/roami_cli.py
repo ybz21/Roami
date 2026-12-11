@@ -29,6 +29,7 @@ from roami_agent.protocol.serialization import encoded
 from roami_agent.providers.native_revival import (
     MISSING,
     REBUILD_SESSION_TITLE,
+    RESTORE_SESSION_TITLE,
     TURN_BINDING_REJECTIONS,
 )
 from roami_agent.storage.database import row, rows
@@ -215,7 +216,7 @@ class CodingExecutor:
             if (
                 sub == "launch"
                 and spec
-                and spec.get("title") == REBUILD_SESSION_TITLE
+                and spec.get("title") in (REBUILD_SESSION_TITLE, RESTORE_SESSION_TITLE)
                 and response["stderr"].strip() == "LAUNCH_KEY_CONFLICT"
             ):
                 raise DomainError("LAUNCH_KEY_CONFLICT", 409)

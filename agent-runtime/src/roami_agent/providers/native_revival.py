@@ -82,6 +82,16 @@ def revival_notice(db, owner, conversation_id, binding, code):
     )
 
 
+async def _launch_recovery(command, spec):
+    try:
+        return await command("launch", "--file", "-", spec=spec)
+    except DomainError as exc:
+        if exc.code != "LAUNCH_KEY_CONFLICT":
+            raise
+        # Match the journaled spec for recoveries started before the timeout increase.
+        return await command("launch", "--file", "-", spec={**spec, "timeoutSeconds": 60})
+
+
 async def prepare_revival(command, binding, *, recovery_receipt=None):
     original = json.loads(binding["binding_json"])
     source = binding["launch_key"]
@@ -122,7 +132,7 @@ async def prepare_revival(command, binding, *, recovery_receipt=None):
         async with asyncio.timeout(RECOVERY_TIMEOUT_SECONDS):
             if progress:
                 progress.start_native(key)
-            status = await command("launch", "--file", "-", spec=spec)
+            status = await _launch_recovery(command, spec)
             adopted = status.get("recoveryAdopted") is True
             key = status.get("recoveryLaunchKey", key)
             recovered_from = status.get("recoverySourceKey", source)
@@ -277,13 +287,7 @@ async def prepare_rebuild(command, binding, *, fence, observation=None, recovery
         async with asyncio.timeout(RECOVERY_TIMEOUT_SECONDS):
             if progress:
                 progress.start_native(key)
-            try:
-                status = await command("launch", "--file", "-", spec=spec)
-            except DomainError as exc:
-                if exc.code != "LAUNCH_KEY_CONFLICT":
-                    raise
-                # Reuse pre-upgrade rebuilds only if the original launch spec still matches.
-                status = await command("launch", "--file", "-", spec={**spec, "timeoutSeconds": 60})
+            status = await _launch_recovery(command, spec)
             while not status.get("result"):
                 await asyncio.sleep(0.5)
                 status = await command("status", "--key", key)

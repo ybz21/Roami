@@ -1,6 +1,7 @@
 """Fault injection at the durable goal recovery and scheduler boundaries."""
 
 import asyncio
+import hashlib
 import json
 from types import SimpleNamespace
 
@@ -18,6 +19,7 @@ from roami_agent.executors.roami_cli import CodingExecutor
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import now_ms
 from roami_agent.protocol.serialization import encoded
+from roami_agent.providers.native_revival import prepare_revival
 from roami_agent.server.http import create_app
 from roami_agent.server.swarm_socket_auth import SwarmSocketAuth
 from roami_agent.storage import swarm_recovery_attempts as recovery_attempts
@@ -159,6 +161,44 @@ async def test_dormant_missing_member_adopts_confirmed_claim(recovery, tmp_path)
             "JOIN swarm_members m ON m.id=p.member_id AND m.execution_generation=p.generation",
         )
     ) == {"session_id": "restored", "generation": 2}
+
+
+async def test_revival_adopts_pre_upgrade_launch_with_its_original_timeout(tmp_path):
+    native = NativeFixture(tmp_path)
+    binding = {
+        "binding_json": encoded(native.original),
+        "launch_key": "origin",
+        "session_id": "original",
+        "provider_id": "provider",
+        "executor": "codex",
+        "model": "fixture",
+    }
+    native.claim = (
+        "native-restore:"
+        + hashlib.sha256(encoded(["origin", "original", "provider"]).encode()).hexdigest()
+    )
+    launches = []
+
+    async def command(sub, *args, spec=None):
+        if sub == "launch":
+            launches.append(spec)
+            assert spec["key"] == native.claim
+            if spec["timeoutSeconds"] != 60:
+                raise DomainError("LAUNCH_KEY_CONFLICT", 409)
+        return await native.command(sub, *args, spec=spec)
+
+    receipt = {}
+    proof = await prepare_revival(command, binding, recovery_receipt=receipt)
+    first, retry = launches
+    assert first["timeoutSeconds"] == 120
+    assert retry == {**first, "timeoutSeconds": 60}
+    assert proof == native.prepared(current=True)
+    assert receipt == {
+        "launchKey": native.claim,
+        "sourceKey": "origin",
+        "sessionId": "restored",
+        "adopted": True,
+    }
 
 
 async def test_unknown_session_runs_evidence_check_without_revival(recovery, tmp_path):
