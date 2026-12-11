@@ -50,12 +50,11 @@ func (a *Handler) verificationSignature(ctx context.Context, row agentinventory.
 	}
 	revision, model := "", ""
 	if a.AgentProviders != nil && agent.Describe(agent.Get(row.Kind)).Models {
-		view, e := a.AgentProviders.View(ctx, row.Kind)
+		var e error
+		revision, model, e = a.AgentProviders.VerificationRevision(ctx, row.Kind)
 		if e != nil {
 			return "", e
 		}
-		revision = view.Revision
-		model = view.Current.Model
 	}
 	// Account and native-config changes invalidate a successful probe without exposing their contents.
 	home, _ := os.UserHomeDir()
@@ -247,7 +246,7 @@ func (a *Handler) VerifyProfessionalAgent(c *gin.Context) {
 		return
 	}
 	rows := []agentinventory.ProfessionalAgent{row}
-	a.annotateProfessionalQuotas(ctx, rows)
+	a.annotateProfessionalQuotas(ctx, rows, true)
 	a.annotateAgentVerification(ctx, rows)
 	c.JSON(200, gin.H{"agent": rows[0]})
 }

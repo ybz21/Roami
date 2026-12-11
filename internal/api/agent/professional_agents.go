@@ -44,12 +44,12 @@ func agentMaintenanceResponse(err error) (int, gin.H) {
 
 func (a *Handler) ProfessionalAgents(c *gin.Context) {
 	rows := agentinventory.DiscoverProfessionalAgents(c.Request.Context())
-	a.annotateProfessionalQuotas(c.Request.Context(), rows)
+	a.annotateProfessionalQuotas(c.Request.Context(), rows, true)
 	a.annotateAgentVerification(c.Request.Context(), rows)
 	c.JSON(http.StatusOK, gin.H{"agents": rows})
 }
 
-func (a *Handler) annotateProfessionalQuotas(ctx context.Context, rows []agentinventory.ProfessionalAgent) {
+func (a *Handler) annotateProfessionalQuotas(ctx context.Context, rows []agentinventory.ProfessionalAgent, fast bool) {
 	var kinds []string
 	for _, row := range rows {
 		if row.Models {
@@ -71,7 +71,11 @@ func (a *Handler) annotateProfessionalQuotas(ctx context.Context, rows []agentin
 		pending.Add(1)
 		go func() {
 			defer pending.Done()
-			row.Quota = agentinventory.ReadQuota(ctx, *row, observation.Connection)
+			if fast {
+				row.Quota = agentinventory.ReadQuotaFast(ctx, *row, observation.Connection)
+			} else {
+				row.Quota = agentinventory.ReadQuota(ctx, *row, observation.Connection)
+			}
 			switch row.Quota.Reason {
 			case "login_required":
 				row.Authentication = "required"
@@ -107,7 +111,7 @@ func (a *Handler) CheckProfessionalAgent(c *gin.Context) {
 		return
 	}
 	rows := []agentinventory.ProfessionalAgent{row}
-	a.annotateProfessionalQuotas(c.Request.Context(), rows)
+	a.annotateProfessionalQuotas(c.Request.Context(), rows, false)
 	a.annotateAgentVerification(c.Request.Context(), rows)
 	c.JSON(http.StatusOK, gin.H{"agent": rows[0]})
 }
@@ -122,7 +126,7 @@ func (a *Handler) UpgradeProfessionalAgent(c *gin.Context) {
 		return
 	}
 	rows := []agentinventory.ProfessionalAgent{row}
-	a.annotateProfessionalQuotas(c.Request.Context(), rows)
+	a.annotateProfessionalQuotas(c.Request.Context(), rows, false)
 	a.annotateAgentVerification(c.Request.Context(), rows)
 	c.JSON(http.StatusOK, gin.H{"agent": rows[0]})
 }
