@@ -16,38 +16,101 @@ func IsTerminal(fd uintptr) bool {
 	return windows.GetConsoleMode(windows.Handle(fd), &mode) == nil
 }
 
-func MakeRaw(fd uintptr) (func(), error) {
+// RawGuard owns raw-mode state for one console descriptor.
+type RawGuard struct {
+	inHandle  windows.Handle
+	outHandle windows.Handle
+	oldIn     uint32
+	rawIn     uint32
+	oldOut    uint32
+	rawOut    uint32
+	hasOut    bool
+	mu        sync.Mutex
+	active    bool
+}
+
+func EnterRaw(fd uintptr) (*RawGuard, error) {
 	inHandle := windows.Handle(fd)
 	var oldIn uint32
 	if err := windows.GetConsoleMode(inHandle, &oldIn); err != nil {
-		return func() {}, err
+		return nil, err
 	}
 	rawIn := oldIn
 	rawIn &^= windows.ENABLE_ECHO_INPUT | windows.ENABLE_PROCESSED_INPUT | windows.ENABLE_LINE_INPUT | windows.ENABLE_PROCESSED_OUTPUT
 	rawIn |= windows.ENABLE_VIRTUAL_TERMINAL_INPUT
 	if err := windows.SetConsoleMode(inHandle, rawIn); err != nil {
-		return func() {}, err
+		return nil, err
 	}
 
 	outHandle, outErr := windows.GetStdHandle(windows.STD_OUTPUT_HANDLE)
-	var oldOut uint32
+	var oldOut, rawOut uint32
 	hasOut := outErr == nil && windows.GetConsoleMode(outHandle, &oldOut) == nil
 	if hasOut {
-		rawOut := oldOut | windows.ENABLE_VIRTUAL_TERMINAL_PROCESSING | windows.DISABLE_NEWLINE_AUTO_RETURN
+		rawOut = oldOut | windows.ENABLE_VIRTUAL_TERMINAL_PROCESSING | windows.DISABLE_NEWLINE_AUTO_RETURN
 		_ = windows.SetConsoleMode(outHandle, rawOut)
 	}
-
-	var once sync.Once
-	restore := func() {
-		once.Do(func() {
-			_ = windows.SetConsoleMode(inHandle, oldIn)
-			if hasOut {
-				_ = windows.SetConsoleMode(outHandle, oldOut)
-			}
-		})
-	}
-	return restore, nil
+	return &RawGuard{
+		inHandle:  inHandle,
+		outHandle: outHandle,
+		oldIn:     oldIn,
+		rawIn:     rawIn,
+		oldOut:    oldOut,
+		rawOut:    rawOut,
+		hasOut:    hasOut,
+		active:    true,
+	}, nil
 }
+
+func (g *RawGuard) Suspend() {
+	if g == nil {
+		return
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if !g.active {
+		return
+	}
+	_ = windows.SetConsoleMode(g.inHandle, g.oldIn)
+	if g.hasOut {
+		_ = windows.SetConsoleMode(g.outHandle, g.oldOut)
+	}
+	g.active = false
+}
+
+func (g *RawGuard) Resume() error {
+	if g == nil {
+		return nil
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.active {
+		return nil
+	}
+	if err := windows.SetConsoleMode(g.inHandle, g.rawIn); err != nil {
+		return err
+	}
+	if g.hasOut {
+		_ = windows.SetConsoleMode(g.outHandle, g.rawOut)
+	}
+	g.active = true
+	return nil
+}
+
+func (g *RawGuard) Restore() {
+	g.Suspend()
+}
+
+func MakeRaw(fd uintptr) (func(), error) {
+	guard, err := EnterRaw(fd)
+	if err != nil {
+		return func() {}, err
+	}
+	return guard.Restore, nil
+}
+
+func ReadLineDiscipline(uintptr) (LineDiscipline, bool) { return LineDiscipline{}, false }
+
+func ForegroundPgrp(uintptr) (int, bool) { return 0, false }
 
 func Size(fd uintptr) (cols, rows uint16, err error) {
 	handle, err := windows.GetStdHandle(windows.STD_OUTPUT_HANDLE)
