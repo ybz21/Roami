@@ -109,12 +109,18 @@ func readClaudeAdmissionRejection(binding record.SessionBinding, turn, hash stri
 			result = &record.Result{State: "failed", ErrorCode: code, Summary: code, ExitCode: -1, FinishedMS: stamp.UnixMilli()}
 		case "attachment":
 			if result != nil || r.UUID == "" || r.ParentUUID != parent ||
-				r.SessionID != binding.ProviderID || r.Cwd == "" ||
-				(r.Attachment.Type != "date" && r.Attachment.Type != "model") {
+				r.SessionID != binding.ProviderID || r.Cwd == "" {
+				return nil
+			}
+			switch r.Attachment.Type {
+			case "environment", "model", "deferred_tools_delta", "mcp_instructions_delta",
+				"agent_listing_delta", "skill_listing", "auto_mode", "instructions",
+				"session_context", "date", "remote_session_change", "prompt_snapshot":
+			default:
 				return nil
 			}
 			parent = r.UUID
-		case "api-request", "api-request-blob", "api-request-shape", "file-history-snapshot":
+		case "api-request", "api-request-blob", "api-request-shape", "api-request-route", "file-history-snapshot":
 			if result != nil {
 				return nil
 			}
@@ -167,7 +173,10 @@ func claudeGatewayAdmissionCode(record claudeFailureRecord, text string) string 
 }
 
 func (s Session) reconcileClaudeAdmissionRejection(ctx context.Context, key, dir, path string, spec record.Spec, receipt record.Receipt, state *record.Lifecycle) (record.Status, bool, error) {
-	if !spec.Persistent || spec.SessionID == "" || spec.TimeoutSeconds < 0 || receipt.Binding == nil || receipt.Workspace == nil || state.Executor != "claude" || state.Structured || state.State != "unknown" || state.UnknownReason != "" || state.LaunchKey != key || state.ProviderConflict != nil || state.EndedIdle || len(state.Tools) != 0 || state.TurnID == "" || !reflect.DeepEqual(state.Binding, *receipt.Binding) || receipt.Workspace.Directory != state.Binding.Directory || state.PromptHash != record.Hash(record.SessionPrompt(dir, spec)) {
+	if !spec.Persistent ||
+		(spec.SessionID == "" && (receipt.Session == "" || receipt.Binding == nil || receipt.Binding.ID != receipt.Session)) ||
+		(spec.SessionID != "" && receipt.Session != "" && spec.SessionID != receipt.Session) ||
+		spec.TimeoutSeconds < 0 || receipt.Binding == nil || receipt.Workspace == nil || state.Executor != "claude" || state.Structured || state.State != "unknown" || state.UnknownReason != "" || state.LaunchKey != key || state.ProviderConflict != nil || state.EndedIdle || len(state.Tools) != 0 || state.TurnID == "" || !reflect.DeepEqual(state.Binding, *receipt.Binding) || receipt.Workspace.Directory != state.Binding.Directory || state.PromptHash != record.Hash(record.SessionPrompt(dir, spec)) {
 		return record.Status{}, false, nil
 	}
 	if spec.PreparedFrom != "" {

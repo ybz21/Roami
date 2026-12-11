@@ -18,7 +18,8 @@ func TestPreparedClaudeQuotaRefusalRequiresOwnedZeroWorkEvidence(t *testing.T) {
 	for _, scenario := range []string{
 		"complete", "gateway input rejected", "untyped 400", "wrong 400 code", "gateway rate limit",
 		"untyped 429", "compaction refusal",
-		"compaction input rejected", "unowned attachment", "route exhausted", "untyped 503",
+		"compaction input rejected", "unowned attachment", "route exhausted", "fresh rebuild route exhausted",
+		"fresh rebuild unknown attachment", "fresh rebuild later route", "untyped 503",
 		"wrong route code", "prior history", "owned child", "cancelled", "existing session",
 		"nonpersistent", "changed model", "wrong hash", "wrong parent", "wrong provider", "stale input",
 		"ordinary assistant", "not api error", "missing no-tool flag", "input usage", "output usage",
@@ -55,6 +56,10 @@ func TestPreparedClaudeQuotaRefusalRequiresOwnedZeroWorkEvidence(t *testing.T) {
 			}
 			if scenario == "existing session" {
 				spec.PreparedFrom, spec.Model = "", ""
+			}
+			if scenario == "fresh rebuild route exhausted" || scenario == "fresh rebuild unknown attachment" || scenario == "fresh rebuild later route" {
+				spec.SessionID, spec.PreparedFrom = "", ""
+				spec.TimeoutSeconds = 120
 			}
 			if scenario == "nonpersistent" {
 				spec.Persistent = false
@@ -120,7 +125,7 @@ func TestPreparedClaudeQuotaRefusalRequiresOwnedZeroWorkEvidence(t *testing.T) {
 				delete(records[1], "failedResponseHadNoToolCall")
 				records[1]["error"] = "invalid_request"
 				message["content"] = []any{map[string]any{"type": "text", "text": `Prompt is too long · automatic compaction failed: API Error: 503 {"error":{"code":"MODEL_ROUTE_NO_AVAILABLE_MEMBER"}}. This is a server-side issue.`}}
-			case "route exhausted", "untyped 503", "wrong route code":
+			case "route exhausted", "fresh rebuild route exhausted", "fresh rebuild unknown attachment", "fresh rebuild later route", "untyped 503", "wrong route code":
 				records[1]["apiErrorStatus"] = 503
 				records[1]["error"] = "server_error"
 				refusal := `API Error: 503 {"error":{"code":"MODEL_ROUTE_NO_AVAILABLE_MEMBER"}}. This is a server-side issue, usually temporary — try again in a moment.`
@@ -131,6 +136,39 @@ func TestPreparedClaudeQuotaRefusalRequiresOwnedZeroWorkEvidence(t *testing.T) {
 					refusal = strings.Replace(refusal, "MODEL_ROUTE_NO_AVAILABLE_MEMBER", "MODEL_ROUTE_UNAVAILABLE", 1)
 				}
 				message["content"] = []any{map[string]any{"type": "text", "text": refusal}}
+				if strings.HasPrefix(scenario, "fresh rebuild ") {
+					types := []string{
+						"environment", "model", "deferred_tools_delta", "mcp_instructions_delta",
+						"agent_listing_delta", "skill_listing", "auto_mode", "instructions",
+						"session_context", "date", "remote_session_change", "prompt_snapshot",
+					}
+					if scenario == "fresh rebuild unknown attachment" {
+						types = append(types, "hook_additional_context")
+					}
+					chain := []map[string]any{records[0]}
+					parent := "quota-user"
+					for _, kind := range types {
+						id := "att-" + kind
+						chain = append(chain, map[string]any{
+							"type": "attachment", "uuid": id, "parentUuid": parent,
+							"sessionId": binding.ProviderID, "cwd": binding.Directory,
+							"attachment": map[string]string{"type": kind},
+						})
+						parent = id
+					}
+					chain = append(chain,
+						map[string]any{"type": "atis-latch"},
+						map[string]any{"type": "api-request-shape"},
+						map[string]any{"type": "api-request-route"},
+						map[string]any{"type": "api-request"},
+					)
+					records[1]["parentUuid"] = parent
+					chain = append(chain, records[1])
+					if scenario == "fresh rebuild later route" {
+						chain = append(chain, map[string]any{"type": "api-request-route"})
+					}
+					records = chain
+				}
 			case "prior history":
 				records = append([]map[string]any{{"type": "user", "promptId": "prior", "message": map[string]any{"content": "prior completed work"}}, {"type": "assistant", "message": map[string]any{"content": "prior result"}}}, records...)
 			case "owned child":
@@ -218,7 +256,7 @@ func TestPreparedClaudeQuotaRefusalRequiresOwnedZeroWorkEvidence(t *testing.T) {
 				code = "CLAUDE_COMPACTION_FAILED"
 			case "compaction input rejected":
 				code = "CLAUDE_COMPACTION_INPUT_REJECTED"
-			case "route exhausted":
+			case "route exhausted", "fresh rebuild route exhausted":
 				code = "MODEL_ROUTE_NO_AVAILABLE_MEMBER"
 			}
 			if code == "" {
