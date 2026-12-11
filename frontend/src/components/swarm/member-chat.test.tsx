@@ -8,6 +8,7 @@ import { swarmMembers } from './swarm-members'
 const state = vi.hoisted(() => ({ api: vi.fn(), sessions: [{ name: 'original', agent: 'codex', dormant: false, projectKey: 'project' }], failed: false, antigravityChat: {} as Record<string, string>, privateSupported: true, privateRefresh: vi.fn() }))
 vi.mock('../../api', () => ({ api: (...args: unknown[]) => state.api(...args) }))
 vi.mock('../../i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
+vi.mock('../../layout', () => ({ useLayout: () => ({ phone: false, landscape: false }) }))
 vi.mock('./useSwarmPrivateMessages', () => ({
   useSwarmPrivateMessages: () => ({ supported: state.privateSupported, records: [], refresh: state.privateRefresh }),
 }))
@@ -149,9 +150,11 @@ it.each(['project', 'revision', 'run', 'closure', 'native identity', 'instance M
   if (kind === 'live executor') state.sessions[0].agent = 'claude'
   if (kind === 'live missing') state.sessions = []
   state.api.mockResolvedValue({ data: result }); render(view(data))
-  expect(await screen.findByText('swarm.member.sessionUnavailable')).toBeTruthy()
+  expect(await screen.findByText(kind === 'live missing' ? 'swarm.member.dormantWake' : 'swarm.member.sessionUnavailable')).toBeTruthy()
   expect(screen.getByRole('button', { name: kind === 'live missing' ? 'swarm.sessionRecovery.action' : 'agent.retry' })).toBeTruthy()
   expect(screen.queryByText('codex:original')).toBeNull(); expect(screen.queryByText(/^native:/)).toBeNull()
+  if (kind === 'live missing') expect(screen.getByPlaceholderText('swarm.member.wakePlaceholder')).toBeTruthy()
+  else expect(screen.queryByPlaceholderText('swarm.member.wakePlaceholder')).toBeNull()
   expect(state.api.mock.calls.every(call => call[0] === 'GET')).toBe(true)
 })
 it('discards a deferred old-run response when the member advances, and immediately drops a removed live session', async () => {
@@ -165,7 +168,7 @@ it('discards a deferred old-run response when the member advances, and immediate
   expect(screen.getByText('codex:original')).toBeTruthy()
   state.sessions = []; mounted.rerender(view(next))
   expect(screen.queryByText('codex:original')).toBeNull()
-  expect(screen.getByText('swarm.member.sessionUnavailable')).toBeTruthy()
+  expect(screen.getByText('swarm.member.dormantWake')).toBeTruthy()
 })
 it('steers the original member and preserves an uncertain command key through remount', async () => {
   const data = snapshot(), first = render(view(data))
@@ -252,7 +255,7 @@ it.each(['codex', 'claude', 'opencode', 'pi'])('toggles %s on the same live inst
   expect(state.api.mock.calls.every(call => call[0] === 'GET')).toBe(true)
   state.sessions = []; next.rerender(view(data))
   expect(screen.queryByTestId('terminal')).toBeNull()
-  expect(screen.getByText('swarm.member.sessionUnavailable')).toBeTruthy()
+  expect(screen.getByText('swarm.member.dormantWake')).toBeTruthy()
 })
 
 it.each(['paused member', 'paused team', 'no private endpoint'])('keeps member delivery closed for %s', async reason => {
@@ -275,4 +278,68 @@ it('refreshes authority after the host rejects a new continuation for paused int
   expect(state.privateRefresh).not.toHaveBeenCalled()
   expect(state.api.mock.calls.filter(call => call[0] === 'POST')).toHaveLength(1)
   mounted.unmount()
+})
+
+it('sends a wake message directly to a dormant recoverable member and reuses its command key on retry', async () => {
+  state.sessions = []
+  const data = snapshot('claude')
+  data.work[0].state = 'failed'
+  data.members![0].provider = { generation: 2, model: 'fixture', sessionId: 'original' }
+  state.api.mockImplementation(async (method) => {
+    if (method === 'GET') return { data: { ...detail('claude'), attempts: [{ ...detail('claude').attempts[0], state: 'failed' }] } }
+    return { data: { ok: true } }
+  })
+  render(view(data))
+  const input = await screen.findByPlaceholderText<HTMLTextAreaElement>('swarm.member.wakePlaceholder')
+  expect(screen.getByText('swarm.member.dormantWake')).toBeTruthy()
+  fireEvent.change(input, { target: { value: 'Wake up and continue' } })
+  state.api.mockRejectedValueOnce(new Error('network'))
+  fireEvent.click(screen.getByRole('button', { name: 'common.send' }))
+  expect(await screen.findByRole('alert')).toHaveProperty('textContent', 'network')
+  expect(input.value).toBe('Wake up and continue')
+
+  fireEvent.click(screen.getByRole('button', { name: 'common.send' }))
+  await waitFor(() => expect(state.api.mock.calls.filter(call => call[0] === 'POST')).toHaveLength(2))
+  const posts = state.api.mock.calls.filter(call => call[0] === 'POST')
+  expect(posts[1]).toEqual(posts[0])
+  expect(posts[1]).toEqual([
+    'POST',
+    '/agent/swarms/swarm/messages',
+    expect.objectContaining({
+      audience: 'member',
+      recipientMemberId: 'member',
+      workId: 'work',
+      taskRevision: 2,
+      text: 'Wake up and continue',
+      commandKey: expect.any(String),
+    }),
+  ])
+  await waitFor(() => expect(input.value).toBe(''))
+  expect(screen.getByText('swarm.member.wakeSent')).toBeTruthy()
+  expect(state.privateRefresh).toHaveBeenCalledOnce()
+})
+
+it.each(['unknown attempt', 'unknown outcome'])('withholds wake composer when the member has %s', async kind => {
+  state.sessions = []
+  const data = snapshot('claude')
+  data.members![0].provider = { generation: 2, model: 'fixture', sessionId: 'original' }
+  const attempt = kind === 'unknown attempt'
+    ? { ...detail('claude').attempts[0], state: 'unknown' }
+    : { ...detail('claude').attempts[0], state: 'failed', result: { outcomeKnown: false } }
+  state.api.mockResolvedValue({ data: { ...detail('claude'), attempts: [attempt] } })
+  render(view(data))
+  expect(await screen.findByText('swarm.member.sessionUnavailable')).toBeTruthy()
+  expect(screen.queryByPlaceholderText('swarm.member.wakePlaceholder')).toBeNull()
+})
+
+it('disables the wake composer while member intake is paused', async () => {
+  state.sessions = []
+  const data = snapshot('claude')
+  data.members![0].intakePaused = true
+  data.members![0].provider = { generation: 2, model: 'fixture', sessionId: 'original' }
+  state.api.mockResolvedValue({ data: detail('claude') })
+  render(view(data))
+  const input = await screen.findByPlaceholderText<HTMLTextAreaElement>('swarm.member.wakePlaceholder')
+  expect(input.disabled).toBe(true)
+  expect(screen.getByText('swarm.workspace.intakePaused')).toBeTruthy()
 })

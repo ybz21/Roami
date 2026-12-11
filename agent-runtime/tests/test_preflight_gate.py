@@ -1539,8 +1539,12 @@ async def test_rebuild_isolates_target_failures_and_stops_on_safety_errors(
                 raise DomainError(failure_codes[index], 409)
             return await native.command(sub, *args, spec=spec)
 
+        async def route(_):
+            return ROUTE_OK
+
         await write(goal, seed)
         runtime.preflight.command = command
+        runtime.preflight.route_check = route
         result = await runtime.preflight.run(OWNER, goal.sid, reset=True, half_open=True)
         assert result["status"] == "blocked"
         assert result["steps"][-1]["code"] == expected
@@ -1573,21 +1577,27 @@ async def test_rebuild_isolates_target_failures_and_stops_on_safety_errors(
         await runtime.close()
 
 
-async def setup_rebuild_member(recovery, tmp_path, *, already_closed=False):
+async def setup_rebuild_member(
+    recovery, tmp_path, *, already_closed=False, executor="codex", allow_metered=False
+):
     rebuild = RebuildFixture(tmp_path)
     proof = rebuild.register(
         launch_key="origin",
         session_id="original",
         provider_id="provider",
-        executor="codex",
+        executor=executor,
         model="fixture",
         already_closed=already_closed,
+        allow_metered=allow_metered,
     )
 
     def seed(db):
         team = row(db, "SELECT * FROM swarm_groups WHERE id=?", (recovery.sid,))
         member = row(db, "SELECT * FROM swarm_members WHERE swarm_id=?", (recovery.sid,))
-        db.execute("UPDATE swarm_members SET model='fixture' WHERE id=?", (member["id"],))
+        db.execute(
+            "UPDATE swarm_members SET executor=?,model='fixture' WHERE id=?",
+            (executor, member["id"]),
+        )
         bind_prepared_member(db, team, member, member["execution_generation"], proof)
 
     await write(recovery, seed)
@@ -3019,3 +3029,123 @@ async def test_exhausted_version_preserved_across_transient_defer(recovery, tmp_
     assert recovered["breaker_opened_ms"] is None
     assert recovered["stall_reason"] is None
     assert launches == 3
+
+
+async def test_pre_revival_route_outage_blocks_without_closing_launching_or_burning_reprobe(
+    recovery, tmp_path, monkeypatch
+):
+    from roami_agent.storage.swarm_goal_pulse import HALF_OPEN_COOLDOWN_MS
+
+    monkeypatch.setenv("ROAMI_AGENT_VERSION", "local-old")
+    fixture = await setup_rebuild_member(
+        recovery, tmp_path, executor="claude", already_closed=False, allow_metered=True
+    )
+    closes = 0
+    launches = 0
+    fail_launches = True
+    route_blocked = False
+
+    async def command(sub, *args, spec=None):
+        nonlocal closes, launches
+        if sub == "close":
+            closes += 1
+        if sub == "launch":
+            launches += 1
+            if fail_launches:
+                raise DomainError("SESSION_PREPARATION_UNCONFIRMED", 409)
+        return await fixture.command(sub, *args, spec=spec)
+
+    async def route(_):
+        if route_blocked:
+            return ROUTE_OK[:2] + [
+                {
+                    "layer": "admission",
+                    "status": "blocked",
+                    "code": "MODEL_ROUTE_NO_AVAILABLE_MEMBER",
+                }
+            ]
+        return ROUTE_OK
+
+    recovery.runtime.preflight.command = command
+    recovery.runtime.preflight.route_check = route
+    clock = await open_recovery_breaker(recovery, monkeypatch, "SESSION_BINDING_UNAVAILABLE")
+
+    for expected in ("SESSION_PREPARATION_UNCONFIRMED", "SWARM_SELF_HEAL_EXHAUSTED"):
+        await recovery.runtime.goal_reconciler.run(await due(recovery, clock[0]))
+        assert (await ledger(recovery))["stall_reason"] == expected
+        clock[0] += HALF_OPEN_COOLDOWN_MS + 60_000
+    assert launches == 2
+
+    # Upgrade version while upstream route is returning 503 MODEL_ROUTE_NO_AVAILABLE_MEMBER.
+    monkeypatch.setenv("ROAMI_AGENT_VERSION", "local-new")
+    fixture.sessions["origin"]["closed"] = False
+    closes_before = closes
+    fail_launches = False
+    route_blocked = True
+    await recovery.runtime.goal_reconciler.run(await due(recovery, clock[0]))
+    assert closes == closes_before
+    assert launches == 2
+    state = await ledger(recovery)
+    assert state["stall_reason"] == "SWARM_SELF_HEAL_EXHAUSTED"
+    assert json.loads(state["heal_actions_json"])["exhaustedVersion"] == "local-old"
+    reprobes = await recovery.runtime.db.call(
+        lambda db: rows(db, "SELECT id FROM swarm_recovery_attempts WHERE step='exhausted_reprobe'")
+    )
+    assert reprobes == []
+
+    # Once the route recovers, the local-new reprobe is still intact and succeeds.
+    route_blocked = False
+    clock[0] += HALF_OPEN_COOLDOWN_MS + 60_000
+    await recovery.runtime.goal_reconciler.run(await due(recovery, clock[0]))
+    recovered = await ledger(recovery)
+    assert recovered["breaker_opened_ms"] is None
+    assert recovered["stall_reason"] is None
+    assert launches == 3
+
+
+async def test_prepare_rebuild_reconciles_unknown_status_into_typed_gateway_error(tmp_path):
+    from roami_agent.providers.native_revival import prepare_rebuild
+
+    fixture = RebuildFixture(tmp_path)
+    proof = fixture.register(
+        launch_key="origin",
+        session_id="session-old",
+        provider_id="provider-old",
+        executor="claude",
+        model="workbuddy",
+        already_closed=True,
+    )
+    binding = {
+        "launch_key": "origin",
+        "session_id": "session-old",
+        "provider_id": "provider-old",
+        "executor": "claude",
+        "model": "workbuddy",
+        "generation": 1,
+        "binding_json": json.dumps(proof["sessionBinding"]),
+    }
+    reconciled_keys = []
+
+    async def command(sub, *args, spec=None):
+        if sub == "launch":
+            return {"session": "exec-rebuilt", "state": "unknown"}
+        if sub == "reconcile-session":
+            key = args[-1]
+            reconciled_keys.append(key)
+            return {
+                "session": "exec-rebuilt",
+                "state": "failed",
+                "result": {
+                    "state": "failed",
+                    "errorCode": "MODEL_ROUTE_NO_AVAILABLE_MEMBER",
+                    "inputStopped": True,
+                    "outcomeKnown": True,
+                },
+            }
+        return await fixture.command(sub, *args, spec=spec)
+
+    with pytest.raises(DomainError) as exc:
+        await prepare_rebuild(command, binding, fence="fence-1")
+    assert exc.value.code == "MODEL_ROUTE_NO_AVAILABLE_MEMBER"
+    assert len(reconciled_keys) == 1
+    assert reconciled_keys[0].startswith("native-rebuild:")

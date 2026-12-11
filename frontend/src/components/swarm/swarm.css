@@ -400,6 +400,10 @@ html[data-pointer="coarse"] .swarm-studio-label::after { content:''; position:ab
 .swarm-private-records time { color:var(--text-dim); font-size:var(--fs-meta); }
 .swarm-member-panel[hidden],.swarm-member-panel-body[hidden],.swarm-member-transcript[hidden] { display:none; }
 .swarm-member-transcript > :is(.executor-session-chat,.native-session) { flex:1; min-height:0; }
+.swarm-member-wake { display:flex; flex:1; flex-direction:column; min-width:0; min-height:0; overflow:hidden; }
+.swarm-member-wake-head { flex-shrink:0; border-bottom:1px solid var(--border-subtle); }
+.swarm-member-wake-log { flex:1; min-height:0; overflow:auto; }
+.swarm-member-wake-error { margin:0; padding:var(--sp-2) var(--sp-4); color:var(--danger); font-size:var(--fs-meta); }
 .swarm-workbench-head .swarm-tabs button { flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 html:is([data-size="compact"],[data-size="medium"]) .swarm-workbench-head { padding-inline:var(--sp-2); }
 html:is([data-size="compact"],[data-size="medium"]) .swarm-workbench-head > .swarm-tabs { gap:var(--sp-1); }

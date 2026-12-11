@@ -82,6 +82,15 @@ def revival_notice(db, owner, conversation_id, binding, code):
     )
 
 
+async def _reconcile_unknown_recovery(command, key):
+    try:
+        async with asyncio.timeout(10):
+            settled = await command("reconcile-session", "--key", key)
+    except (DomainError, OSError, TimeoutError):
+        return None
+    return settled if isinstance(settled, dict) and settled.get("result") else None
+
+
 async def _launch_recovery(command, spec):
     try:
         return await command("launch", "--file", "-", spec=spec)
@@ -146,11 +155,22 @@ async def prepare_revival(command, binding, *, recovery_receipt=None):
                 raise DomainError("SESSION_RECOVERY_BINDING_CONFLICT", 409)
             if progress:
                 progress.start_native(key)
+            reconciled_unknown = False
             while not status.get("result"):
+                if status.get("state") == "unknown" and not reconciled_unknown:
+                    reconciled_unknown = True
+                    settled = await _reconcile_unknown_recovery(command, key)
+                    if settled is not None:
+                        status = settled
+                        break
                 await asyncio.sleep(0.5)
                 status = await command("status", "--key", key)
     except (TimeoutError, OSError) as exc:
-        raise DomainError("SESSION_RECOVERY_UNCONFIRMED", 409) from exc
+        settled = await _reconcile_unknown_recovery(command, key)
+        if settled is not None:
+            status = settled
+        else:
+            raise DomainError("SESSION_RECOVERY_UNCONFIRMED", 409) from exc
 
     result = status["result"]
     if (
@@ -288,11 +308,22 @@ async def prepare_rebuild(command, binding, *, fence, observation=None, recovery
             if progress:
                 progress.start_native(key)
             status = await _launch_recovery(command, spec)
+            reconciled_unknown = False
             while not status.get("result"):
+                if status.get("state") == "unknown" and not reconciled_unknown:
+                    reconciled_unknown = True
+                    settled = await _reconcile_unknown_recovery(command, key)
+                    if settled is not None:
+                        status = settled
+                        break
                 await asyncio.sleep(0.5)
                 status = await command("status", "--key", key)
     except (TimeoutError, OSError) as exc:
-        raise DomainError("SESSION_RECOVERY_UNCONFIRMED", 409) from exc
+        settled = await _reconcile_unknown_recovery(command, key)
+        if settled is not None:
+            status = settled
+        else:
+            raise DomainError("SESSION_RECOVERY_UNCONFIRMED", 409) from exc
 
     result = status["result"]
     if (
