@@ -156,3 +156,64 @@ exit 1
 	}
 	t.Fatal("background antigravity quota probe never populated cache")
 }
+
+func TestProfessionalAgentsPropagatesGlobalEnvProxyToAntigravityQuota(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires Unix shell stub")
+	}
+	home := t.TempDir()
+	bin := t.TempDir()
+	script := `#!/bin/sh
+if [ "$1" = "--version" ]; then
+  echo "1.5.29"
+  exit 0
+fi
+if [ "$1" = "usage" ]; then
+  if [ "$https_proxy" != "http://127.0.0.1:7890" ]; then
+    echo "Error: timed out waiting for authentication" >&2
+    exit 1
+  fi
+  printf '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"window":"weekly","remaining_fraction":0.63}]}]}}}'
+  exit 0
+fi
+exit 1
+`
+	if err := os.WriteFile(filepath.Join(bin, "agy"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", bin+":/bin:/usr/bin")
+	for _, key := range []string{"http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY", "no_proxy", "NO_PROXY"} {
+		t.Setenv(key, "")
+	}
+
+	router := gin.New()
+	a := &Handler{EnvPairs: func() []string {
+		return []string{"http_proxy=http://127.0.0.1:7890", "https_proxy=http://127.0.0.1:7890", "no_proxy=localhost,127.0.0.1"}
+	}}
+	router.POST("/agent/professional/:kind/check", a.CheckProfessionalAgent)
+
+	r := httptest.NewRecorder()
+	router.ServeHTTP(r, httptest.NewRequest(http.MethodPost, "/agent/professional/antigravity/check", nil))
+	if r.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", r.Code, r.Body.String())
+	}
+	var body struct {
+		Agent struct {
+			Kind  string `json:"kind"`
+			Quota struct {
+				State   string `json:"state"`
+				Reason  string `json:"reason"`
+				Windows []struct {
+					Remaining float64 `json:"remainingPercent"`
+				} `json:"windows"`
+			} `json:"quota"`
+		} `json:"agent"`
+	}
+	if err := json.Unmarshal(r.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Agent.Quota.State != "available" || len(body.Agent.Quota.Windows) != 1 || body.Agent.Quota.Windows[0].Remaining != 63 {
+		t.Fatalf("antigravity quota did not receive global env proxy: %+v", body.Agent)
+	}
+}

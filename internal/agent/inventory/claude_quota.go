@@ -9,13 +9,13 @@ import (
 )
 
 func claudeQuota(ctx context.Context, connection QuotaConnection) AgentQuota {
-	if connection.Custom || os.Getenv("ANTHROPIC_BASE_URL") != "" && os.Getenv("ANTHROPIC_BASE_URL") != "https://api.anthropic.com" {
+	if connection.Custom || quotaEnvValue(ctx, "ANTHROPIC_BASE_URL") != "" && quotaEnvValue(ctx, "ANTHROPIC_BASE_URL") != "https://api.anthropic.com" {
 		return providerQuota(ctx, connection)
 	}
-	if os.Getenv("ANTHROPIC_API_KEY") != "" || os.Getenv("ANTHROPIC_AUTH_TOKEN") != "" {
+	if quotaEnvValue(ctx, "ANTHROPIC_API_KEY") != "" || quotaEnvValue(ctx, "ANTHROPIC_AUTH_TOKEN") != "" {
 		return unavailableQuota("provider_managed")
 	}
-	token := os.Getenv("CLAUDE_CODE_OAUTH_TOKEN")
+	token := quotaEnvValue(ctx, "CLAUDE_CODE_OAUTH_TOKEN")
 	if token == "" {
 		home, _ := os.UserHomeDir()
 		dir := os.Getenv("CLAUDE_CONFIG_DIR")

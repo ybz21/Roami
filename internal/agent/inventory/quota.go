@@ -2,16 +2,20 @@ package agentinventory
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
+	"strings"
 	"sync"
 	"time"
 
+	"golang.org/x/net/http/httpproxy"
 	"golang.org/x/sync/singleflight"
 )
 
@@ -37,6 +41,7 @@ type QuotaConnection struct {
 }
 
 type nonBlockingQuotaKey struct{}
+type quotaEnvKey struct{}
 
 func withNonBlockingQuota(ctx context.Context) context.Context {
 	return context.WithValue(ctx, nonBlockingQuotaKey{}, true)
@@ -45,6 +50,86 @@ func withNonBlockingQuota(ctx context.Context) context.Context {
 func isNonBlockingQuota(ctx context.Context) bool {
 	enabled, _ := ctx.Value(nonBlockingQuotaKey{}).(bool)
 	return enabled
+}
+
+// WithQuotaEnv attaches Roami's global env pairs (e.g. ~/.roami/env proxy settings)
+// so background service quota probes reach external APIs even when systemd omits shell aliases.
+func WithQuotaEnv(ctx context.Context, pairs []string) context.Context {
+	if len(pairs) == 0 {
+		return ctx
+	}
+	cloned := append([]string(nil), pairs...)
+	return context.WithValue(ctx, quotaEnvKey{}, cloned)
+}
+
+func quotaEnvPairs(ctx context.Context) []string {
+	pairs, _ := ctx.Value(quotaEnvKey{}).([]string)
+	return pairs
+}
+
+func quotaEnvValue(ctx context.Context, key string) string {
+	for i := len(quotaEnvPairs(ctx)) - 1; i >= 0; i-- {
+		if k, v, ok := strings.Cut(quotaEnvPairs(ctx)[i], "="); ok && strings.TrimSpace(k) == key {
+			return strings.TrimSpace(v)
+		}
+	}
+	return os.Getenv(key)
+}
+
+func quotaProcessEnv(ctx context.Context) []string {
+	extra := quotaEnvPairs(ctx)
+	if len(extra) == 0 {
+		return nil
+	}
+	return mergeQuotaEnv(os.Environ(), extra)
+}
+
+func mergeQuotaEnv(base, extra []string) []string {
+	out := make([]string, 0, len(base)+len(extra))
+	index := make(map[string]int, len(base)+len(extra))
+	put := func(entry string) {
+		k, _, ok := strings.Cut(entry, "=")
+		if !ok || strings.TrimSpace(k) == "" {
+			return
+		}
+		k = strings.TrimSpace(k)
+		if pos, exists := index[k]; exists {
+			out[pos] = entry
+			return
+		}
+		index[k] = len(out)
+		out = append(out, entry)
+	}
+	for _, entry := range base {
+		put(entry)
+	}
+	for _, entry := range extra {
+		put(entry)
+	}
+	return out
+}
+
+func quotaProxyConfig(ctx context.Context) *httpproxy.Config {
+	config := httpproxy.FromEnvironment()
+	extra := quotaEnvPairs(ctx)
+	if len(extra) == 0 {
+		return config
+	}
+	saved := make(map[string]string, len(extra))
+	for _, entry := range extra {
+		if k, v, ok := strings.Cut(entry, "="); ok {
+			saved[strings.TrimSpace(k)] = strings.TrimSpace(v)
+		}
+	}
+	config.HTTPProxy = cmp.Or(saved["HTTP_PROXY"], saved["http_proxy"], config.HTTPProxy)
+	config.HTTPSProxy = cmp.Or(saved["HTTPS_PROXY"], saved["https_proxy"], config.HTTPSProxy)
+	config.NoProxy = cmp.Or(saved["NO_PROXY"], saved["no_proxy"], config.NoProxy)
+	return config
+}
+
+func quotaProxyIdentity(ctx context.Context) string {
+	cfg := quotaProxyConfig(ctx)
+	return cfg.HTTPProxy + "\x00" + cfg.HTTPSProxy + "\x00" + cfg.NoProxy
 }
 
 // ReadQuotaFast returns cached or stale quota immediately and caps cold-miss waits
@@ -122,6 +207,9 @@ func (out *quotaOutput) Write(data []byte) (int, error) {
 func quotaCommand(ctx context.Context, binary string, args ...string) ([]byte, error) {
 	command := exec.CommandContext(ctx, binary, args...)
 	command.Dir, _ = os.UserHomeDir()
+	if env := quotaProcessEnv(ctx); len(env) > 0 {
+		command.Env = env
+	}
 	command.WaitDelay = time.Second
 	var output quotaOutput
 	command.Stdout = &output
@@ -139,6 +227,16 @@ func requestQuota(ctx context.Context, client *http.Client, endpoint, key string
 		req.Header.Set(name, value)
 	}
 	guarded := *client
+	if client == http.DefaultClient && len(quotaEnvPairs(ctx)) > 0 {
+		if base, ok := http.DefaultTransport.(*http.Transport); ok {
+			transport := base.Clone()
+			proxyFunc := quotaProxyConfig(ctx).ProxyFunc()
+			transport.Proxy = func(r *http.Request) (*url.URL, error) {
+				return proxyFunc(r.URL)
+			}
+			guarded.Transport = transport
+		}
+	}
 	guarded.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	res, err := guarded.Do(req)
 	if err != nil {
@@ -164,6 +262,7 @@ var (
 	quotaProbes           singleflight.Group
 	nonBlockingQuotaGrace = 150 * time.Millisecond
 	quotaStaleWindow      = 15 * time.Minute
+	quotaProbeTimeout     = 25 * time.Second
 )
 
 var quotaResults = struct {
@@ -178,7 +277,7 @@ type quotaResult struct {
 }
 
 func cachedQuota(ctx context.Context, identity string, ttl time.Duration, query func(context.Context) AgentQuota) AgentQuota {
-	key := sha256.Sum256([]byte(identity))
+	key := sha256.Sum256([]byte(identity + "\x00" + quotaProxyIdentity(ctx)))
 	now := time.Now()
 	quotaResults.Lock()
 	entry, ok := quotaResults.entries[key]
@@ -195,7 +294,7 @@ func cachedQuota(ctx context.Context, identity string, ttl time.Duration, query 
 		if exists && start.Before(cached.freshUntil) {
 			return cached.quota, nil
 		}
-		probe, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+		probe, cancel := context.WithTimeout(context.WithoutCancel(ctx), quotaProbeTimeout)
 		defer cancel()
 		q := query(probe)
 		effectiveTTL := ttl

@@ -155,8 +155,15 @@ func readCodexConfiguration(ctx context.Context, binary, directory string, overr
 }
 
 func ReadCodexAppServer(ctx context.Context, binary, directory, method string, params, result any, overrides ...string) error {
+	return ReadCodexAppServerWithEnv(ctx, binary, directory, nil, method, params, result, overrides...)
+}
+
+func ReadCodexAppServerWithEnv(ctx context.Context, binary, directory string, env []string, method string, params, result any, overrides ...string) error {
 	command := exec.CommandContext(ctx, binary, append(overrides, "app-server", "--stdio")...)
 	command.Dir = directory
+	if len(env) > 0 {
+		command.Env = env
+	}
 	command.Stderr = io.Discard
 	command.WaitDelay = time.Second
 	input, err := command.StdinPipe()

@@ -35,7 +35,7 @@ func openCodeQuota(ctx context.Context, binary, version string, connection Quota
 				return unavailableQuota("request_failed")
 			}
 			if key == "" {
-				key = os.Getenv("OPENCODE_API_KEY")
+				key = quotaEnvValue(ctx, "OPENCODE_API_KEY")
 			}
 			if key == "" {
 				return unavailableQuota("login_required")
@@ -45,7 +45,7 @@ func openCodeQuota(ctx context.Context, binary, version string, connection Quota
 	}
 	key := localQuotaCredentials(filepath.Join(dir, "opencode", "auth.json"), "opencode-go").Key
 	if key == "" {
-		key = os.Getenv("OPENCODE_API_KEY")
+		key = quotaEnvValue(ctx, "OPENCODE_API_KEY")
 	}
 	return openCodeGoQuota(ctx, key)
 }

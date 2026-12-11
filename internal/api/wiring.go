@@ -21,7 +21,7 @@ func (a *API) activityRoutes() *activity.Handler {
 }
 
 func (a *API) agentRoutes() *agent.Handler {
-	return &agent.Handler{AgentProviders: a.AgentProviders, AgentVerification: a.AgentVerification}
+	return &agent.Handler{AgentProviders: a.AgentProviders, AgentVerification: a.AgentVerification, EnvPairs: a.envPairs}
 }
 
 func (a *API) commandRoutes() *command.Handler { return &command.Handler{CLI: a.CLI} }

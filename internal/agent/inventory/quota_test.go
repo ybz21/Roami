@@ -86,7 +86,7 @@ func TestCachedQuotaNonBlockingColdMissAndSWR(t *testing.T) {
 	t.Cleanup(func() { nonBlockingQuotaGrace = prevGrace })
 
 	identity := fmt.Sprintf("swr-test-%d", time.Now().UnixNano())
-	key := sha256.Sum256([]byte(identity))
+	key := sha256.Sum256([]byte(identity + "\x00" + quotaProxyIdentity(context.Background())))
 	t.Cleanup(func() {
 		quotaResults.Lock()
 		delete(quotaResults.entries, key)
@@ -163,5 +163,35 @@ func TestCachedQuotaNonBlockingColdMissAndSWR(t *testing.T) {
 	}
 	if calls.Load() != 2 {
 		t.Fatalf("expected exactly 2 singleflight probes, got %d", calls.Load())
+	}
+}
+
+func TestCachedQuotaProxyChangeInvalidatesFailedEntry(t *testing.T) {
+	t.Setenv("http_proxy", "")
+	t.Setenv("https_proxy", "")
+	t.Setenv("HTTP_PROXY", "")
+	t.Setenv("HTTPS_PROXY", "")
+	t.Setenv("no_proxy", "")
+	t.Setenv("NO_PROXY", "")
+
+	identity := fmt.Sprintf("proxy-key-%d", time.Now().UnixNano())
+	query := func(ctx context.Context) AgentQuota {
+		if quotaProxyConfig(ctx).HTTPSProxy == "http://127.0.0.1:7890" {
+			return quotaWithWindows("Antigravity CLI", []quotaWindow{{Remaining: 63, WindowMin: 10080}})
+		}
+		return unavailableQuota("request_failed")
+	}
+
+	// Without proxy, fails and caches request_failed under empty proxy identity.
+	noProxy := cachedQuota(context.Background(), identity, time.Minute, query)
+	if noProxy.Reason != "request_failed" {
+		t.Fatalf("without proxy = %+v, want request_failed", noProxy)
+	}
+
+	// Adding https_proxy via Roami global env uses a distinct cache key and succeeds immediately.
+	withProxyCtx := WithQuotaEnv(context.Background(), []string{"https_proxy=http://127.0.0.1:7890"})
+	withProxy := cachedQuota(withProxyCtx, identity, time.Minute, query)
+	if withProxy.State != "available" || len(withProxy.Windows) != 1 || withProxy.Windows[0].Remaining != 63 {
+		t.Fatalf("with proxy = %+v, want 63%% available", withProxy)
 	}
 }

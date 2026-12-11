@@ -195,7 +195,7 @@ func (a *Handler) VerifyProfessionalAgent(c *gin.Context) {
 	cmd := exec.CommandContext(ctx, row.Binary, args...)
 	cmd.Dir = directory
 	cmd.Stdin = strings.NewReader(prompt)
-	cmd.Env = gitcontext.ForDirectory(os.Environ())
+	cmd.Env = gitcontext.ForDirectory(append(os.Environ(), a.envPairs()...))
 	if kind == "mcode" {
 		cmd.Env = append(cmd.Env, mcode.DataDirEnv+"="+agentlifecycle.MCodeProfile(store.root), "MINIMAX_PROFILE=")
 	}

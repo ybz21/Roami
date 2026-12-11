@@ -3,7 +3,6 @@ package agentinventory
 import (
 	"context"
 	"net/http"
-	"os"
 	"time"
 )
 
@@ -11,7 +10,7 @@ func miniMaxQuota(ctx context.Context, connection QuotaConnection) AgentQuota {
 	if connection.Custom || connection.BaseURL != "" {
 		return providerQuota(ctx, connection)
 	}
-	return miniMaxPlanQuota(ctx, "https://www.minimax.io/v1/token_plan/remains", os.Getenv("MINIMAX_API_KEY"))
+	return miniMaxPlanQuota(ctx, "https://www.minimax.io/v1/token_plan/remains", quotaEnvValue(ctx, "MINIMAX_API_KEY"))
 }
 
 func miniMaxPlanQuota(ctx context.Context, endpoint, key string) AgentQuota {

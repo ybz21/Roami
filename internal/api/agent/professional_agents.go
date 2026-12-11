@@ -50,6 +50,7 @@ func (a *Handler) ProfessionalAgents(c *gin.Context) {
 }
 
 func (a *Handler) annotateProfessionalQuotas(ctx context.Context, rows []agentinventory.ProfessionalAgent, fast bool) {
+	ctx = agentinventory.WithQuotaEnv(ctx, a.envPairs())
 	var kinds []string
 	for _, row := range rows {
 		if row.Models {

@@ -39,12 +39,13 @@ func codexQuota(ctx context.Context, binary string, connection QuotaConnection) 
 	}
 	identity := "codex\x00" + binary + "\x00" + fileIdentity(filepath.Join(dir, "auth.json"))
 	return cachedQuota(ctx, identity, time.Minute, func(ctx context.Context) AgentQuota {
+		env := quotaProcessEnv(ctx)
 		var response codexQuotaResponse
-		if err := agentlifecycle.ReadCodexAppServer(ctx, binary, home, "account/rateLimits/read", nil, &response); err != nil {
+		if err := agentlifecycle.ReadCodexAppServerWithEnv(ctx, binary, home, env, "account/rateLimits/read", nil, &response); err != nil {
 			var account struct {
 				Account *struct{ Type string }
 			}
-			if agentlifecycle.ReadCodexAppServer(ctx, binary, home, "account/read", map[string]bool{"refreshToken": false}, &account) == nil {
+			if agentlifecycle.ReadCodexAppServerWithEnv(ctx, binary, home, env, "account/read", map[string]bool{"refreshToken": false}, &account) == nil {
 				if account.Account == nil {
 					return unavailableQuota("login_required")
 				}

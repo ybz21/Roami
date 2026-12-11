@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"net/http"
+	"path/filepath"
 
 	"github.com/gin-gonic/gin"
 	agentproviders "github.com/ybz21/Roami/internal/agent/providers"
@@ -20,6 +21,7 @@ import (
 	"github.com/ybz21/Roami/internal/search"
 	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
 	sessionlifecycle "github.com/ybz21/Roami/internal/session/lifecycle"
+	tmuxrt "github.com/ybz21/Roami/internal/terminal/tmux"
 	"github.com/ybz21/Roami/internal/worktree"
 )
 
@@ -48,6 +50,7 @@ type API struct {
 	Meta              *metadb.DB        // 台账库直连；降级时各 store 自动退回 JSON
 	projectOKRGitHub  okr.GitHub
 	NativeBackend     sessionbackend.SessionBackend
+	envPairs          func() []string
 }
 
 func New(browserHome, dataDir string) *API {
@@ -77,7 +80,8 @@ func newAPI(cli command.Runner, meta *metadb.DB, browserHome, dataDir string) *A
 			return nil
 		}),
 		Projects: projectStore, ProjectOKR: projects.OpenProjectOKR(dataDir, projectStore), FileIndex: search.NewFileIndex(), Meta: meta, Lifecycle: lifecycle,
-		sessionState: sessions.NewState()}
+		sessionState: sessions.NewState(),
+		envPairs:     tmuxrt.Runtime{EnvFile: filepath.Join(dataDir, "env")}.EnvPairs}
 	a.WT.SetNativeSessionSource(func(ctx context.Context) []sessionbackend.SessionSummary {
 		return a.sessionsRoutes().ListNativeSummaries(ctx)
 	})

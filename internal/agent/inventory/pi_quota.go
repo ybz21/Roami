@@ -28,13 +28,13 @@ func piQuota(ctx context.Context, connection QuotaConnection) AgentQuota {
 	case "opencode-go":
 		key := credentials.Key
 		if key == "" {
-			key = os.Getenv("OPENCODE_API_KEY")
+			key = quotaEnvValue(ctx, "OPENCODE_API_KEY")
 		}
 		return openCodeGoQuota(ctx, key)
 	case "minimax", "minimax-cn":
 		key := credentials.Key
 		if key == "" {
-			key = os.Getenv("MINIMAX_API_KEY")
+			key = quotaEnvValue(ctx, "MINIMAX_API_KEY")
 		}
 		endpoint := "https://www.minimax.io/v1/token_plan/remains"
 		if connection.Provider == "minimax-cn" {
