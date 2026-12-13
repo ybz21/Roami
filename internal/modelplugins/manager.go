@@ -393,13 +393,22 @@ func (m *Manager) Auth(ctx context.Context, s Source, method string, input map[s
 	if DesktopUnavailable(s.ProviderID) {
 		return errors.New("MODEL_PLUGIN_DESKTOP_UNAVAILABLE")
 	}
-	if DesktopAppMissing(s.ProviderID) {
+	if method != "signOut" && DesktopAppMissing(s.ProviderID) {
 		return errors.New("MODEL_PLUGIN_DESKTOP_APP_MISSING")
 	}
 	switch method {
 	case "prompt", "validate", "authorize", "callback", "apiKey", "signOut":
 	default:
 		return errors.New("MODEL_PLUGIN_INVALID_AUTH_METHOD")
+	}
+	if method == "signOut" {
+		m.mu.Lock()
+		for _, job := range m.jobs {
+			if job.SourceID == s.ID {
+				job.Cancel()
+			}
+		}
+		m.mu.Unlock()
 	}
 	w, err := m.getWorker(ctx, s)
 	if err != nil {
@@ -410,9 +419,24 @@ func (m *Manager) Auth(ctx context.Context, s Source, method string, input map[s
 		params[k] = v
 	}
 	params["provider"] = s.ProviderID
-	params["account"] = s.ProviderID
+	if method == "signOut" {
+		delete(params, "account")
+	} else {
+		params["account"] = s.ProviderID
+	}
 	if err := w.host.Call(ctx, method, params, result); err != nil {
 		return err
+	}
+	if method == "signOut" {
+		m.mu.Lock()
+		removeErr := os.Remove(filepath.Join(m.Root, "sources", s.ID, "provider.json"))
+		m.mu.Unlock()
+		if removeErr != nil && !os.IsNotExist(removeErr) {
+			return removeErr
+		}
+		if reply, ok := result.(*AuthReply); ok {
+			reply.OK = true
+		}
 	}
 	if reply, ok := result.(*AuthReply); ok && (reply.OK && (method == "apiKey" || method == "callback") || method == "signOut") && m.AuthChanged != nil {
 		return m.AuthChanged(s.ID)

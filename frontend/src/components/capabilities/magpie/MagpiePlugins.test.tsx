@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { App } from 'antd'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../../../api'
 import { clearAgentDataCache } from '../../agent/workspace/agent-data-cache'
@@ -156,4 +156,86 @@ it('filters repository metadata, dependencies and environment files before a fol
   fireEvent.change(page.container.querySelector('input[webkitdirectory]')!, { target: { files } })
   await waitFor(() => expect(sent).toBeTruthy())
   expect(sent!.getAll('paths')).toEqual(['repo/packages/plugin/package.json'])
+})
+
+it('confirms sign-out, clears credentials, and reopens login controls', async () => {
+  let signedIn = true
+  const onChanged = vi.fn()
+  vi.mocked(api).mockImplementation(async (method, path, body) => {
+    if (path.endsWith('/info')) return { data: { provider: { ...provider, signedIn, usage: true }, options: {}, desktopUnavailable: false } }
+    if (path.endsWith('/usage')) return { data: { balance: '30 credits', windows: [] } }
+    if (method === 'POST' && path.endsWith('/auth') && body.action === 'signOut') {
+      signedIn = false
+      return { data: { ok: true } }
+    }
+    return { data: {} }
+  })
+  render(<App><MagpieSourceSettings sourceId="account-id" onChanged={onChanged} /></App>)
+  await screen.findByText('30 credits')
+  expect(screen.getByRole('button', { name: 'hub.plugin.reSignIn' })).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'hub.plugin.signOut' }))
+  const dialog = await screen.findByRole('alertdialog')
+  fireEvent.click(within(dialog).getByRole('button', { name: 'common.cancel' }))
+  expect(vi.mocked(api).mock.calls.some(([method, path]) => method === 'POST' && path.endsWith('/auth'))).toBe(false)
+
+  fireEvent.click(screen.getByRole('button', { name: 'hub.plugin.signOut' }))
+  const confirmDialog = await screen.findByRole('alertdialog')
+  fireEvent.click(within(confirmDialog).getByRole('button', { name: 'hub.plugin.signOut' }))
+  await screen.findByText('hub.plugin.notSignedIn')
+  expect(api).toHaveBeenCalledWith('POST', '/agent/model-gateway/plugins/sources/account-id/auth', { action: 'signOut' })
+  expect(onChanged).toHaveBeenCalledWith(false)
+  expect(screen.queryByText('30 credits')).toBeNull()
+  expect(screen.getByRole('button', { name: 'hub.plugin.signIn' })).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'hub.plugin.signOut' })).toBeNull()
+})
+
+it('starts OAuth re-login directly and refreshes expired quota after completion', async () => {
+  let expired = true
+  const onChanged = vi.fn()
+  const oauthProvider = { ...provider, signedIn: true, usage: true, methods: [{ type: 'oauth', label: 'Browser' }] }
+  vi.mocked(api).mockImplementation(async (method, path, body) => {
+    if (path.endsWith('/info')) return { data: { provider: oauthProvider, options: {}, desktopUnavailable: false } }
+    if (path.endsWith('/usage')) {
+      if (expired) throw { apiError: { code: 'MODEL_PLUGIN_SIGN_IN_FAILED' } }
+      return { data: { balance: '50 credits', windows: [] } }
+    }
+    if (method === 'POST' && path.endsWith('/auth')) {
+      if (body.action === 'prompt') return { data: { prompt: null } }
+      if (body.action === 'authorize') return { data: { ok: true, session: 'sess-1', url: 'https://login.example/auth', instructions: 'Complete login in browser', method: 'auto' } }
+      if (body.action === 'callback') return { data: { jobId: 'job-1' } }
+    }
+    if (method === 'GET' && path.endsWith('/auth-jobs/job-1')) {
+      expired = false
+      return { data: { done: true, ok: true } }
+    }
+    return { data: {} }
+  })
+  render(<App><MagpieSourceSettings sourceId="wb-id" onChanged={onChanged} /></App>)
+  await screen.findByText('hub.plugin.signInExpired')
+  fireEvent.click(screen.getByRole('button', { name: 'hub.plugin.reSignIn' }))
+  expect(await screen.findByText('Complete login in browser')).toBeTruthy()
+  expect(screen.getByRole('link', { name: 'hub.plugin.openLogin' }).getAttribute('href')).toBe('https://login.example/auth')
+  await screen.findByText('50 credits', undefined, { timeout: 3000 })
+  expect(onChanged).toHaveBeenCalledWith(false)
+})
+
+it('opens authorization form for API key re-login without submitting an empty key', async () => {
+  const onChanged = vi.fn()
+  vi.mocked(api).mockImplementation(async (method, path, body) => {
+    if (path.endsWith('/info')) return { data: { provider: { ...provider, signedIn: true }, options: {}, desktopUnavailable: false } }
+    if (method === 'POST' && path.endsWith('/auth')) {
+      if (body.action === 'prompt') return { data: { prompt: null } }
+      if (body.action === 'apiKey') return { data: { ok: true } }
+    }
+    return { data: {} }
+  })
+  render(<App><MagpieSourceSettings sourceId="api-id" onChanged={onChanged} /></App>)
+  await screen.findByText('hub.plugin.signedIn')
+  fireEvent.click(screen.getByRole('button', { name: 'hub.plugin.reSignIn' }))
+  expect(vi.mocked(api).mock.calls.some(([method]) => method === 'POST')).toBe(false)
+  const input = screen.getByLabelText('agent.models.apiKey') as HTMLInputElement
+  fireEvent.change(input, { target: { value: 'fixture-updated-key' } })
+  fireEvent.click(screen.getByRole('button', { name: 'hub.plugin.reSignIn' }))
+  await waitFor(() => expect(api).toHaveBeenCalledWith('POST', '/agent/model-gateway/plugins/sources/api-id/auth', { action: 'apiKey', method: 0, key: 'fixture-updated-key', inputs: {} }))
+  expect(onChanged).toHaveBeenCalledWith(false)
 })

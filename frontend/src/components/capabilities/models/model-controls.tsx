@@ -27,7 +27,8 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function ModelB
 const TextInput = forwardRef<HTMLInputElement, Omit<InputHTMLAttributes<HTMLInputElement>, 'prefix'> & { prefix?: ReactNode; allowClear?: boolean; onPressEnter?: (event: React.KeyboardEvent<HTMLInputElement>) => void; status?: string }>(({ prefix, allowClear, onPressEnter, status, className = '', ...props }, ref) => <span className={'tt-model-input-wrap ' + className} data-invalid={status === 'error' || undefined}>{prefix}<input {...props} ref={ref} type={props.type || (allowClear ? 'search' : 'text')} className="tt-model-input" aria-invalid={status === 'error' || props['aria-invalid']} onKeyDown={event => { props.onKeyDown?.(event); if (event.key === 'Enter') onPressEnter?.(event) }} /></span>)
 TextInput.displayName = 'ModelInput'
 const TextArea = (props: TextareaHTMLAttributes<HTMLTextAreaElement>) => <textarea {...props} className={'tt-model-input tt-model-textarea ' + (props.className || '')} />
-const Password = ({ visibilityToggle: _visibilityToggle, ...props }: ComponentProps<typeof TextInput> & { visibilityToggle?: boolean }) => <TextInput {...props} type="password" />
+const Password = forwardRef<HTMLInputElement, ComponentProps<typeof TextInput> & { visibilityToggle?: boolean }>(({ visibilityToggle: _visibilityToggle, ...props }, ref) => <TextInput {...props} ref={ref} type="password" />)
+Password.displayName = 'ModelPassword'
 export const Input = Object.assign(TextInput, { TextArea, Password })
 export function InputNumber({ value, onChange, precision: _precision, ...props }: Omit<InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange'> & { value?: number | null; onChange?: (value: number | null) => void; precision?: number }) { return <TextInput {...props} type="number" value={value ?? ''} onChange={event => onChange?.(event.target.value === '' ? null : Number(event.target.value))} /> }
 // Render every option for assistive technology.
