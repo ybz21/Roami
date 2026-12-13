@@ -10,6 +10,8 @@ export default {
   'file.pathCopied': 'Path copied',
   'file.copyContent': 'Copy file contents',
   'file.contentCopied': 'File contents copied',
+  'file.copyRendered': 'Copy rendered content',
+  'file.renderedCopied': 'Rendered content copied',
   'file.truncatedShort': 'Showing first 512 KB only',
   'file.truncatedLong': 'Large file. Showing first 512 KB only',
   'file.tablePreviewTitle': '{kind} table preview · up to 80 rows / 12 columns',
