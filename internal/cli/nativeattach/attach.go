@@ -237,7 +237,7 @@ func (f *PrefixFilter) Feed(chunk []byte) []Action {
 	return actions
 }
 
-// FilterAutoReplies drops outer-terminal DA1/DA2/CPR responses so the host VT remains sole responder.
+// FilterAutoReplies drops outer-terminal DA1/DA2/CPR/DECRPM responses so the host VT remains sole responder.
 func FilterAutoReplies(data []byte) []byte {
 	if len(data) < 3 {
 		return data
@@ -294,6 +294,9 @@ func matchAutoReplyCSI(s []byte) int {
 	}
 	if final == 'R' && prefix == 0 && hasSemi {
 		return j + 1
+	}
+	if final == '$' && j+1 < len(s) && s[j+1] == 'y' && prefix == '?' && hasSemi {
+		return j + 2
 	}
 	return 0
 }

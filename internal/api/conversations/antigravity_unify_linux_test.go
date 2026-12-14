@@ -11,6 +11,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -220,17 +222,104 @@ func TestManualAntigravitySessionAgentsTranscriptAndActivity(t *testing.T) {
 		Data struct {
 			File         string `json:"file"`
 			Conversation string `json:"conversation"`
+			NextOffset   int64  `json:"nextOffset"`
+			Replace      bool   `json:"replace"`
+			Append       bool   `json:"append"`
 			Messages     []cMsg `json:"messages"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &txResp); err != nil {
 		t.Fatal(err)
 	}
-	if txResp.Data.File == "" || txResp.Data.Conversation == "" || len(txResp.Data.Messages) != 2 {
+	if txResp.Data.File == "" || txResp.Data.Conversation == "" || len(txResp.Data.Messages) != 2 || !txResp.Data.Replace {
 		t.Fatalf("unexpected transcript data: %+v", txResp.Data)
 	}
 	if txResp.Data.Messages[0].Blocks[0].Text != "Hello manual agy" || txResp.Data.Messages[1].Blocks[0].Text != "Unified view works." {
 		t.Fatalf("unexpected messages: %+v", txResp.Data.Messages)
+	}
+
+	// 2b. Pure append streams only the newly appended delta (append=true, replace=false),
+	// and earlier-page pagination using the previous verified token still succeeds.
+	firstFile := txResp.Data.File
+	firstOffset := txResp.Data.NextOffset
+	secondMsgOffset := txResp.Data.Messages[1].ID
+	appendedLine := `{"step_index":2,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"` + msgTime.Format(time.RFC3339) + `","content":"Streamed delta."}` + "\n"
+	fAppend, err := os.OpenFile(transcript, os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fAppend.WriteString(appendedLine); err != nil {
+		_ = fAppend.Close()
+		t.Fatal(err)
+	}
+	if err := fAppend.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet,
+		"/sessions/"+sessName+"/antigravity-transcript?binding="+procIdentity+"&offset="+strconv.FormatInt(firstOffset, 10)+"&file="+firstFile, nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET append transcript status = %d: %s", rec.Code, rec.Body.String())
+	}
+	var appendResp struct {
+		Data struct {
+			File       string `json:"file"`
+			NextOffset int64  `json:"nextOffset"`
+			Replace    bool   `json:"replace"`
+			Append     bool   `json:"append"`
+			Messages   []cMsg `json:"messages"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &appendResp); err != nil {
+		t.Fatal(err)
+	}
+	if !appendResp.Data.Append || appendResp.Data.Replace || len(appendResp.Data.Messages) != 1 || appendResp.Data.Messages[0].Blocks[0].Text != "Streamed delta." {
+		t.Fatalf("expected incremental append delta, got %+v", appendResp.Data)
+	}
+	if appendResp.Data.NextOffset <= firstOffset || appendResp.Data.File == firstFile {
+		t.Fatalf("append did not advance cursor/file: offset=%d->%d file=%q->%q", firstOffset, appendResp.Data.NextOffset, firstFile, appendResp.Data.File)
+	}
+
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet,
+		"/sessions/"+sessName+"/antigravity-transcript?binding="+procIdentity+"&before="+secondMsgOffset+"&tail=10&file="+firstFile, nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET before transcript status = %d: %s", rec.Code, rec.Body.String())
+	}
+	var beforeResp struct {
+		Data struct {
+			File     string `json:"file"`
+			Messages []cMsg `json:"messages"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &beforeResp); err != nil {
+		t.Fatal(err)
+	}
+	if beforeResp.Data.File != firstFile || len(beforeResp.Data.Messages) != 1 || beforeResp.Data.Messages[0].Blocks[0].Text != "Hello manual agy" {
+		t.Fatalf("expected before pagination to succeed across pure append, got %+v", beforeResp.Data)
+	}
+
+	// 2c. In-place rewrite of earlier bytes invalidates prefix hash and falls back to replace=true.
+	rewritten := strings.Replace(transcriptBody, "Hello manual agy", "Rewritten prompt", 1) + appendedLine
+	if err := os.WriteFile(transcript, []byte(rewritten), 0600); err != nil {
+		t.Fatal(err)
+	}
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet,
+		"/sessions/"+sessName+"/antigravity-transcript?binding="+procIdentity+"&offset="+strconv.FormatInt(appendResp.Data.NextOffset, 10)+"&file="+appendResp.Data.File, nil))
+	var rewriteResp struct {
+		Data struct {
+			Replace  bool   `json:"replace"`
+			Append   bool   `json:"append"`
+			Messages []cMsg `json:"messages"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &rewriteResp); err != nil {
+		t.Fatal(err)
+	}
+	if !rewriteResp.Data.Replace || rewriteResp.Data.Append || len(rewriteResp.Data.Messages) != 3 || rewriteResp.Data.Messages[0].Blocks[0].Text != "Rewritten prompt" {
+		t.Fatalf("expected rewrite to trigger full replace, got %+v", rewriteResp.Data)
 	}
 
 	// 3. ActivityTranscripts.Sample tracks confirmed activity with mandatory observer.

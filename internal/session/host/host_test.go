@@ -154,6 +154,18 @@ func TestEmulatorQueriesScrollbackAndLastRealCol(t *testing.T) {
 		t.Fatalf("unexpected VT replies: %q", replies)
 	}
 
+	// DECRQM (?2026$p) advertises DEC synchronized output so TUIs like agy enable ?2026h/?2026l.
+	replies, _ = em.Feed([]byte("\x1b[?2026$p\x1b[?2027$p\x1b[?2026h\x1b[?2026$p\x1b[?2026l\x1b[?2026$p"))
+	wantDECRPM := []string{"\x1b[?2026;2$y", "\x1b[?2027;0$y", "\x1b[?2026;1$y", "\x1b[?2026;2$y"}
+	if len(replies) != len(wantDECRPM) {
+		t.Fatalf("DECRQM replies = %q, want %q", replies, wantDECRPM)
+	}
+	for i, want := range wantDECRPM {
+		if string(replies[i]) != want {
+			t.Fatalf("DECRQM reply[%d] = %q, want %q", i, replies[i], want)
+		}
+	}
+
 	// Dim/gray ghost suggestion ignored by LastRealCol.
 	em.Feed([]byte("\x1b[?1049h\x1b[1;1Hhello \x1b[90msuggestion\x1b[0m"))
 	if !em.Mode().AltScreen {

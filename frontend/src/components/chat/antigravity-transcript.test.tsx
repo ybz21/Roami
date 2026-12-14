@@ -597,3 +597,50 @@ it('re-enables load-earlier after switching away mid-pagination', async () => {
   view.rerender(<AntigravityChat name="agy-detach" identity="linux:42:99" active />)
   await waitFor(() => expect(btn.disabled).toBe(false))
 })
+
+it('appends incremental agy deltas without replacing prior messages or aborting in-flight pagination', async () => {
+  const mk = (id: string, text = id) => ({ id, role: 'assistant', blocks: [{ kind: 'text', text }] })
+  let releaseBefore!: () => void
+  const beforeGate = new Promise<void>(res => { releaseBefore = res })
+  let allowDelta = false
+  let sentDelta = false
+  api.mockReset().mockImplementation((_m: string, url: string) => {
+    const q = new URLSearchParams(url.split('?')[1])
+    const offset = Number(q.get('offset'))
+    if (Number(q.get('before')) > 0) {
+      return beforeGate.then(() => ({
+        data: { file: 'v2:s:100:h1', conversation: 'convA', messages: [mk('10')], before: 0, truncated: false },
+      }))
+    }
+    if (offset === 0) {
+      return Promise.resolve({
+        data: { file: 'v2:s:100:h1', conversation: 'convA', nextOffset: 100, replace: true, truncated: true, before: 50, messages: [mk('50'), mk('80')] },
+      })
+    }
+    if (allowDelta && !sentDelta) {
+      sentDelta = true
+      return Promise.resolve({
+        data: { file: 'v2:s:140:h2', conversation: 'convA', nextOffset: 140, append: true, messages: [mk('100', 'delta')] },
+      })
+    }
+    return Promise.resolve({
+      data: { file: sentDelta ? 'v2:s:140:h2' : 'v2:s:100:h1', conversation: 'convA', nextOffset: sentDelta ? 140 : 100, messages: [] },
+    })
+  })
+  const hook = renderHook(() => useTranscript('roami-session', undefined, 'antigravity-transcript', { identity: 'launch', active: true, interval: 30 }),
+    { wrapper: Wrapper })
+  await waitFor(() => expect(hook.result.current.msgs.map(m => m.id)).toEqual(['50', '80']))
+  const firstRef = hook.result.current.msgs[0]
+
+  // Start manual loadEarlier while an incremental append arrives on the tail.
+  let loadDone = false
+  act(() => { void hook.result.current.loadEarlier().then(() => { loadDone = true }) })
+  allowDelta = true
+  await waitFor(() => expect(hook.result.current.msgs.map(m => m.id)).toEqual(['50', '80', '100']))
+  expect(hook.result.current.msgs[0]).toBe(firstRef) // Prior message reference preserved (no full-window replace).
+
+  releaseBefore()
+  await waitFor(() => expect(loadDone).toBe(true))
+  expect(hook.result.current.msgs.map(m => m.id)).toEqual(['10', '50', '80', '100'])
+  expect(hook.result.current.hasEarlier).toBe(false)
+})
