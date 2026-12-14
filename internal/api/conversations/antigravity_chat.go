@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash"
 	"io/fs"
 	"net/http"
 	"strconv"
@@ -518,6 +519,76 @@ func antigravityConversationIdentity(binding agentstartup.AntigravityConversatio
 		binding.Process, binding.Generation, binding.ID)))
 }
 
+const maxAntigravityPrefixHashBytes = 64 << 20
+
+type antigravityFileToken struct {
+	streamID   string
+	offset     int64
+	prefixHash string
+}
+
+func antigravityStreamID(binding agentstartup.AntigravityConversation, dev, ino uint64) string {
+	sum := sha256.Sum256(fmt.Appendf(nil, "%s:%d:%s:%d:%d",
+		binding.Process, binding.Generation, binding.ID, dev, ino))
+	return fmt.Sprintf("%x", sum[:12])
+}
+
+func formatAntigravityFileToken(streamID string, offset int64, prefixHash string) string {
+	return fmt.Sprintf("v2:%s:%d:%s", streamID, offset, prefixHash)
+}
+
+func parseAntigravityFileToken(raw string) (antigravityFileToken, bool) {
+	parts := strings.Split(raw, ":")
+	if len(parts) != 4 || parts[0] != "v2" || parts[1] == "" || parts[3] == "" {
+		return antigravityFileToken{}, false
+	}
+	offset, err := strconv.ParseInt(parts[2], 10, 64)
+	if err != nil || offset < 0 {
+		return antigravityFileToken{}, false
+	}
+	return antigravityFileToken{streamID: parts[1], offset: offset, prefixHash: parts[3]}, true
+}
+
+func antigravityHashPrefix(readAt func([]byte, int64) (int, error), end int64) (hash.Hash, string, error) {
+	if end < 0 || end > maxAntigravityPrefixHashBytes {
+		return nil, "", errors.New("prefix out of bounds")
+	}
+	h := sha256.New()
+	var buf [32 << 10]byte
+	for pos := int64(0); pos < end; {
+		n := int(min(int64(len(buf)), end-pos))
+		if _, err := readAt(buf[:n], pos); err != nil {
+			return nil, "", err
+		}
+		_, _ = h.Write(buf[:n])
+		pos += int64(n)
+	}
+	return h, fmt.Sprintf("%x", h.Sum(nil)), nil
+}
+
+func antigravityDeltaMessages(readAt func([]byte, int64) (int, error), offset, size int64) ([]cMsg, cStatus, int64, []byte, bool, bool, error) {
+	buf := make([]byte, size-offset)
+	if _, err := readAt(buf, offset); err != nil {
+		return nil, cStatus{}, offset, nil, false, false, err
+	}
+	lines := splitLines(buf, offset)
+	next := lastComplete(lines, offset)
+	if next == offset {
+		return []cMsg{}, cStatus{}, offset, nil, false, false, nil
+	}
+	var initialPending []string
+	if len(lines) > 0 && offset > 0 && antigravityNeedsLeadingPending(lines) {
+		var err error
+		initialPending, err = antigravityPendingBefore(readAt, offset)
+		if err != nil {
+			return nil, cStatus{}, offset, nil, false, false, err
+		}
+	}
+	messages, status, _, pending := parseAntigravityLinesWithPending(lines, max(len(lines), 1), initialPending)
+	hasPendingUpdate := len(messages) > 0 || pending
+	return messages, status, next, buf[:next-offset], pending, hasPendingUpdate, nil
+}
+
 func (a *Handler) AntigravityTranscript(c *gin.Context) {
 	ctx := c.Request.Context()
 	name := a.Sessions.SessionTarget(c)
@@ -548,38 +619,107 @@ func (a *Handler) AntigravityTranscript(c *gin.Context) {
 		empty()
 		return
 	}
-	// Agy rewrites its JSONL projection. Tie byte cursors to one version of
-	// that projection and one active-stream generation.
-	file := fmt.Sprintf("%x", sha256.Sum256(fmt.Appendf(nil, "%s:%d:%s:%d:%d:%d:%d",
+	// Agy can rewrite its JSONL projection, but during normal turns it appends new steps.
+	// Verify prefix bytes up to the client's cursor so pure appends stream incrementally
+	// while in-place rewrites or inode replacements still fall back to full-window replace.
+	legacyFile := fmt.Sprintf("%x", sha256.Sum256(fmt.Appendf(nil, "%s:%d:%s:%d:%d:%d:%d",
 		binding.Process, binding.Generation, binding.ID, f.Device, f.Inode, info.ModTime().UnixNano(), info.Size())))
+	streamID := antigravityStreamID(binding, f.Device, f.Inode)
 	// conversation 是稳定绑定身份（Process:Generation:ID）：append、原地重写、原子替换（inode 变）
 	// 都不变；仅换绑/新对话才变。inode/device/mtime/size/内容指纹留给上面的 file 版本校验——版本变化
 	// 前端按同一对话向新版本补页恢复锚点，而非当成新对话清空。
 	conversation := antigravityConversationIdentity(binding)
 	offset, _ := strconv.ParseInt(c.Query("offset"), 10, 64)
 	before, _ := strconv.ParseInt(c.Query("before"), 10, 64)
-	if before > 0 && (before > info.Size() || c.Query("file") != file) {
-		empty()
-		return
-	}
+	reqFile := c.Query("file")
+	reqTok, hasTok := parseAntigravityFileToken(reqFile)
+
 	messages := []cMsg{}
 	status := cStatus{}
 	pending := false
+	hasPendingUpdate := false
 	next, earlier := int64(0), int64(0)
 	parsed := false
+	isAppend := false
 	readFailed := false
-	if before == 0 && offset > 0 && offset <= info.Size() && c.Query("file") == file {
-		next = offset
-	} else {
+	responseFile := legacyFile
+
+	if before > 0 {
+		if before > info.Size() {
+			empty()
+			return
+		}
+		fileValid := reqFile == legacyFile
+		if !fileValid && hasTok && reqTok.streamID == streamID && before <= reqTok.offset && reqTok.offset <= info.Size() {
+			if _, digest, herr := antigravityHashPrefix(f.ReadAt, reqTok.offset); herr == nil && digest == reqTok.prefixHash {
+				fileValid = true
+			}
+		}
+		if !fileValid {
+			empty()
+			return
+		}
 		limit := tailLimit(c, 0)
-		var err error
-		messages, status, next, earlier, pending, err = antigravityPageMessages(f.ReadAt, info.Size(), before, limit)
-		if err != nil {
-			// 短读（如 Stat 后文件被原地截短致 ReadAt 提前 EOF）不立即 empty：落到下方绑定/版本复核，
-			// 绑定有效且版本变化走 retry，真实解绑/权限/IO 错误才清理。
+		var perr error
+		messages, status, next, earlier, pending, perr = antigravityPageMessages(f.ReadAt, info.Size(), before, limit)
+		if perr != nil {
 			readFailed = true
 		} else {
 			parsed = true
+			hasPendingUpdate = true
+			responseFile = reqFile
+		}
+	} else {
+		handled := false
+		if offset > 0 && offset <= info.Size() {
+			if reqFile == legacyFile {
+				next = offset
+				responseFile = legacyFile
+				handled = true
+			} else if hasTok && reqTok.streamID == streamID && reqTok.offset == offset {
+				prefixHasher, digest, herr := antigravityHashPrefix(f.ReadAt, offset)
+				if herr == nil && digest == reqTok.prefixHash {
+					if offset == info.Size() {
+						next = offset
+						responseFile = reqFile
+						handled = true
+					} else if info.Size()-offset <= 2*tailChunkSize {
+						var consumed []byte
+						var derr error
+						messages, status, next, consumed, pending, hasPendingUpdate, derr = antigravityDeltaMessages(f.ReadAt, offset, info.Size())
+						if derr != nil {
+							readFailed = true
+							handled = true
+						} else {
+							if len(consumed) > 0 {
+								_, _ = prefixHasher.Write(consumed)
+								responseFile = formatAntigravityFileToken(streamID, next, fmt.Sprintf("%x", prefixHasher.Sum(nil)))
+								parsed = true
+								isAppend = true
+							} else {
+								responseFile = reqFile
+							}
+							handled = true
+						}
+					}
+				}
+			}
+		}
+		if !handled {
+			limit := tailLimit(c, 0)
+			var perr error
+			messages, status, next, earlier, pending, perr = antigravityPageMessages(f.ReadAt, info.Size(), 0, limit)
+			if perr != nil {
+				// 短读（如 Stat 后文件被原地截短致 ReadAt 提前 EOF）不立即 empty：落到下方绑定/版本复核，
+				// 绑定有效且版本变化走 retry，真实解绑/权限/IO 错误才清理。
+				readFailed = true
+			} else {
+				parsed = true
+				hasPendingUpdate = true
+				if _, digest, herr := antigravityHashPrefix(f.ReadAt, next); herr == nil {
+					responseFile = formatAntigravityFileToken(streamID, next, digest)
+				}
+			}
 		}
 	}
 	currentPane := a.currentAntigravityPane(ctx, name)
@@ -590,6 +730,10 @@ func (a *Handler) AntigravityTranscript(c *gin.Context) {
 	}
 	latest, err := agentstartup.OpenAntigravityTranscript(binding)
 	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			c.JSON(http.StatusOK, gin.H{"data": gin.H{"retry": true}})
+			return
+		}
 		empty()
 		return
 	}
@@ -607,12 +751,16 @@ func (a *Handler) AntigravityTranscript(c *gin.Context) {
 		empty()
 		return
 	}
-	data := gin.H{"messages": messages, "nextOffset": next, "file": file, "conversation": conversation}
+	data := gin.H{"messages": messages, "nextOffset": next, "file": responseFile, "conversation": conversation}
 	if parsed {
 		data["status"] = status
-		data["pending"] = pending
+		if hasPendingUpdate {
+			data["pending"] = pending
+		}
 	}
-	if before > 0 || offset == 0 || c.Query("file") != file {
+	if isAppend {
+		data["append"] = true
+	} else if before > 0 || offset == 0 || reqFile != responseFile {
 		data["replace"] = true
 		data["truncated"] = earlier > 0
 		data["before"] = earlier

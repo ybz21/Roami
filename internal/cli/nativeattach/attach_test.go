@@ -436,7 +436,7 @@ func TestMultiClientPhoneDesktopResizeFollowsActiveController(t *testing.T) {
 }
 
 func TestFilterAutoReplies(t *testing.T) {
-	in := []byte("hi\x1b[?62;4c\x1b[12;34R\x1b[>0;276;0c\x1b[Aok")
+	in := []byte("hi\x1b[?62;4c\x1b[12;34R\x1b[>0;276;0c\x1b[?2026;2$y\x1b[?2027;0$y\x1b[Aok")
 	got := FilterAutoReplies(in)
 	want := []byte("hi\x1b[Aok")
 	if !bytes.Equal(got, want) {

@@ -116,7 +116,10 @@ function createFeed(scope: ViewStateScope, node: string | null, name: string, pa
       validate = false
 
       const resolvedFile = typeof d.file === 'string' ? d.file : current.resolvedFile
-      const replaced = resolvedFile !== current.resolvedFile && current.resolvedFile !== undefined
+      const conversation = typeof d.conversation === 'string' ? d.conversation : current.conversation
+      const sameConversation = liveBinding && !!conversation && conversation === snapshot.conversation
+      const incrementalAppend = liveBinding && d.append === true && sameConversation && d.replace !== true
+      const replaced = !incrementalAppend && resolvedFile !== current.resolvedFile && current.resolvedFile !== undefined
       const truncated = typeof d.nextOffset === 'number' && d.nextOffset < cursor
       if (replaced || truncated) {
         revision++
@@ -132,9 +135,7 @@ function createFeed(scope: ViewStateScope, node: string | null, name: string, pa
       const previous = replaced || truncated ? empty : current
       const replaceWindow = (path === 'pi-transcript' || liveBinding) && d.replace === true
       const messages: Msg[] = d.messages || []
-      const conversation = typeof d.conversation === 'string' ? d.conversation : current.conversation
       const page = cursor === 0 || replaceWindow
-      const sameConversation = liveBinding && !!conversation && conversation === snapshot.conversation
       let msgs: Msg[]
       let winBefore = page ? d.before : previous.before
       let winHasEarlier = page && typeof d.truncated === 'boolean' ? d.truncated : previous.hasEarlier

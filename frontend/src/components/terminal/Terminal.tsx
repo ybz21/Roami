@@ -21,6 +21,7 @@ import { parseTerminalPong, parseTerminalRevived } from './terminal-lifecycle'
 import { synchronizeTerminalAtlas } from './terminal-atlas'
 import { createTerminalRenderer, disposeTerminalWebgl, sharedTerminalRendererPool } from './terminal-renderer'
 import { createTerminalOutputBatcher, type TerminalOutputBatcher } from './terminal-output-batcher'
+import { createTerminalScrollFollow } from './terminal-scroll-follow'
 import { bindTerminalInput, clearTerminalInputContext } from './terminal-ime'
 import { isTerminalPasteShortcut, forwardAuthorizationPaste } from './terminal-paste'
 import { useI18n } from '../../i18n'
@@ -255,7 +256,7 @@ const Term = forwardRef<TermHandle, {
   viewportActiveRef.current = viewportActive ?? active
   const showLatestRef = useRef(showLatest)
   showLatestRef.current = showLatest
-  const followLatest = useRef(false)
+  const scrollFollow = useRef(createTerminalScrollFollow(false))
   const latestScrollFrame = useRef<number>()
   const outputBatcherRef = useRef<TerminalOutputBatcher>()
   const connectIfNeededRef = useRef<() => void>()
@@ -363,15 +364,18 @@ const Term = forwardRef<TermHandle, {
     resizeTimer.current = setTimeout(applyResize, delay)
   }
 
+  const isTerminalAtBottom = (term: Terminal) =>
+    term.buffer.active.type === 'normal' && term.buffer.active.viewportY >= term.buffer.active.baseY
+
   // 滚动会话历史：独立原生窗格普通屏直接滚本地 xterm 5000 行缓冲；tmux / 备用屏 TUI 交后端处理。
   // 备用屏必须走后端：它没有本地 scrollback，滚 xterm 是空操作，而 Codex/agy/less 这类
   // 没开鼠标上报的 TUI 要靠后端发翻页键才滚得动。
   const sendScroll = (dir: string, lines: number) => {
     const t = termRef.current
     if (paneId && !mouseMode.current.on && t && t.buffer.active.type !== 'alternate') {
-      followLatest.current = !!showLatestRef.current && dir === 'bottom'
       if (dir === 'bottom') t.scrollToBottom()
       else t.scrollLines(dir === 'up' ? -lines : lines)
+      scrollFollow.current.onSendScroll(dir, isTerminalAtBottom(t))
       return
     }
     const ws = wsRef.current
@@ -379,13 +383,13 @@ const Term = forwardRef<TermHandle, {
   }
 
   const pinLatestNow = (term: Terminal) => {
-    if (!showLatestRef.current || !followLatest.current) return
+    if (!showLatestRef.current || !scrollFollow.current.following) return
     const buffer = term.buffer.active
     if (buffer.type === 'normal' && buffer.viewportY !== buffer.baseY) term.scrollToBottom()
   }
 
   const keepLatestVisible = (term: Terminal) => {
-    if (!showLatestRef.current || !followLatest.current || latestScrollFrame.current !== undefined) return
+    if (!showLatestRef.current || !scrollFollow.current.following || latestScrollFrame.current !== undefined) return
     latestScrollFrame.current = requestAnimationFrame(() => {
       latestScrollFrame.current = undefined
       if (termRef.current === term) pinLatestNow(term)
@@ -591,11 +595,16 @@ const Term = forwardRef<TermHandle, {
       const t = termRef.current
       if (!t || unmounted.current || wsRef.current !== ws) return
       const firstFrame = !hasServerFrame.current
+      const wasAtBottom = isTerminalAtBottom(t)
       hasServerFrame.current = true
       const data = stripMouseEnableBytes(raw, mouseMode.current)
       t.write(data, () => {
-        if (firstFrame && paneId && t.buffer.active.type !== 'alternate') t.scrollToBottom()
-        if (paneId) pinLatestNow(t)
+        const isNormal = t.buffer.active.type === 'normal'
+        if (firstFrame && paneId && isNormal) t.scrollToBottom()
+        if (paneId && scrollFollow.current.shouldPinAfterWrite(wasAtBottom, isNormal)) {
+          pinLatestNow(t)
+          if (firstFrame) keepLatestVisible(t)
+        }
         releaseVisualHandoff()
       })
     }
@@ -781,10 +790,15 @@ const Term = forwardRef<TermHandle, {
     termRef.current = term
     const viewport = elRef.current!.querySelector('.xterm-viewport')
     // Long redraws can move the DOM scrollbar after xterm has parsed the latest output.
-    const onViewportScroll = () => keepLatestVisible(term)
-    const onScrollbarPress = () => { followLatest.current = false }
+    const onViewportScroll = () => {
+      if (scrollFollow.current.onViewportScroll(isTerminalAtBottom(term))) keepLatestVisible(term)
+    }
+    const onScrollbarPress = () => { scrollFollow.current.onScrollbarPointerDown() }
+    const onScrollbarRelease = () => { scrollFollow.current.onScrollbarPointerUp(isTerminalAtBottom(term)) }
     viewport?.addEventListener('scroll', onViewportScroll)
     viewport?.addEventListener('pointerdown', onScrollbarPress)
+    window.addEventListener('pointerup', onScrollbarRelease)
+    window.addEventListener('pointercancel', onScrollbarRelease)
     fitRef.current = fit
     if (restoredFrame) {
       // 正常由首批 PTY 数据的 write callback 撤下；后端异常/会话已消失时也不能永久盖着旧图。
@@ -945,7 +959,7 @@ const Term = forwardRef<TermHandle, {
     }
     term.attachCustomKeyEventHandler((e) => {
       if (e.type !== 'keydown') return true
-      if (e.shiftKey && (e.key === 'PageUp' || e.key === 'PageDown')) followLatest.current = false
+      if (e.shiftKey && (e.key === 'PageUp' || e.key === 'PageDown')) scrollFollow.current.onShiftPageKey()
       // Shift+Enter → CSI u 序列 \x1b[13;2u：让 Claude Code / Codex 等 TUI 识别为换行而非提交。
       // 需配合后端 tmux set-option extended-keys always。
       if (e.key === 'Enter' && e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
@@ -1039,7 +1053,7 @@ const Term = forwardRef<TermHandle, {
     const el = elRef.current!
     let lastY = 0
     let acc = 0
-    const lineH = () => (termRef.current?.options.fontSize || 13) * 1.3
+    const lineH = () => cellSize()?.ch || (termRef.current?.options.fontSize || 13) * 1.3
     // 轻点/单击(非拖选)判定用：起点坐标 + 触屏结束时间(去重触屏后浏览器补发的合成 mouse 事件)
     let tapStart: { x: number; y: number } | null = null
     let mouseDownAt: { x: number; y: number } | null = null
@@ -1117,7 +1131,12 @@ const Term = forwardRef<TermHandle, {
       if (n !== 0) { wheelAcc -= n; sendScroll(n < 0 ? 'up' : 'down', Math.abs(n)) }
     }
     const onWheel = (e: WheelEvent) => {
-      const rows = termRef.current?.rows || 24
+      const t = termRef.current
+      if (paneId && !mouseMode.current.on && t && t.buffer.active.type === 'normal') {
+        scrollFollow.current.onUserWheel(e.deltaY, true, isTerminalAtBottom(t))
+        return
+      }
+      const rows = t?.rows || 24
       wheelAcc += e.deltaMode === 1 ? e.deltaY : e.deltaMode === 2 ? e.deltaY * rows : e.deltaY / lineH()
       if (mouseMode.current.on) {
         const n = Math.trunc(wheelAcc / WHEEL_LINES_PER_NOTCH)
@@ -1293,6 +1312,8 @@ const Term = forwardRef<TermHandle, {
       latestScrollFrame.current = undefined
       viewport?.removeEventListener('scroll', onViewportScroll)
       viewport?.removeEventListener('pointerdown', onScrollbarPress)
+      window.removeEventListener('pointerup', onScrollbarRelease)
+      window.removeEventListener('pointercancel', onScrollbarRelease)
       liveTerms.delete(diagEntry)
       outputBatcherRef.current?.dispose()
       outputBatcherRef.current = undefined
@@ -1323,8 +1344,7 @@ const Term = forwardRef<TermHandle, {
 
   useEffect(() => {
     const term = termRef.current
-    followLatest.current = !!showLatest && !!paneId
-    if (term) {
+    if (scrollFollow.current.setEnabled(!!showLatest && !!paneId) && term) {
       pinLatestNow(term)
       keepLatestVisible(term)
     }

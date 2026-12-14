@@ -13,4 +13,5 @@
 /* Keep the viewport on the screen's grid track so keyboard transitions cannot clamp scrollback before xterm fits. */
 .tt-terminal-host > .xterm > .xterm-viewport {
   grid-area: 1 / 1 / 2 / 2;
+  overscroll-behavior: contain;
 }

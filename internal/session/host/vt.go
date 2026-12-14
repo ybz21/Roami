@@ -401,6 +401,7 @@ type Emulator struct {
 	mouseSGR       bool
 	decckm         bool
 	bracketedPaste bool
+	syncOutput     bool
 	cwd            string
 
 	// Current pen style.
@@ -603,7 +604,7 @@ func (e *Emulator) reset() {
 	e.normal = newVTScreen(cols, rows, maxScroll)
 	e.alt = newVTScreen(cols, rows, 0)
 	e.cur = e.normal
-	e.altOn, e.autoWrap, e.mouseOn, e.mouseSGR, e.decckm, e.bracketedPaste = false, true, false, false, false, false
+	e.altOn, e.autoWrap, e.mouseOn, e.mouseSGR, e.decckm, e.bracketedPaste, e.syncOutput = false, true, false, false, false, false, false
 	e.dim, e.gray, e.bold, e.inv, e.fg, e.bg = false, false, false, false, "", ""
 }
 
@@ -717,8 +718,18 @@ func (e *Emulator) execCSI(raw string, final byte) []byte {
 					e.mouseSGR = on
 				case 2004:
 					e.bracketedPaste = on
+				case 2026:
+					e.syncOutput = on
 				}
 			}
+			return nil
+		}
+		if final == 'p' && strings.HasSuffix(raw, "$") {
+			modeNum, err := strconv.Atoi(strings.TrimSuffix(raw, "$"))
+			if err != nil {
+				return nil
+			}
+			return []byte(fmt.Sprintf("\x1b[?%d;%d$y", modeNum, e.decPrivateModeStatus(modeNum)))
 		}
 		return nil
 	}
@@ -889,6 +900,33 @@ func (e *Emulator) execCSI(raw string, final byte) []byte {
 		e.cur.pendingWrap = false
 	}
 	return nil
+}
+
+func (e *Emulator) decPrivateModeStatus(mode int) int {
+	boolStatus := func(on bool) int {
+		if on {
+			return 1
+		}
+		return 2
+	}
+	switch mode {
+	case 1:
+		return boolStatus(e.decckm)
+	case 7:
+		return boolStatus(e.autoWrap)
+	case 47, 1047, 1049:
+		return boolStatus(e.altOn)
+	case 1000, 1001, 1002, 1003:
+		return boolStatus(e.mouseOn)
+	case 1006:
+		return boolStatus(e.mouseSGR)
+	case 2004:
+		return boolStatus(e.bracketedPaste)
+	case 2026:
+		return boolStatus(e.syncOutput)
+	default:
+		return 0
+	}
 }
 
 func (e *Emulator) applySGR(raw string) {
