@@ -353,7 +353,95 @@ class PreflightGate:
             )
 
             step = "revival"
+            prechecked_routes = {}
+
+            def binding_routes(binding, observation):
+                if not binding["model"]:
+                    raise DomainError("MODEL_NOT_CONFIGURED", 409)
+                if not _gateway_routed(binding["executor"], observation):
+                    return []
+                role = "worker" if binding.get("member_id") else "main"
+                free_only = binding["executor"] == "claude" and not observation["allowMetered"]
+                items = []
+                for model in (binding["model"], observation.get("classifierModel")):
+                    if model:
+                        route = {
+                            "executor": binding["executor"],
+                            "model": model,
+                            "role": role,
+                            "freeOnly": free_only,
+                        }
+                        if route not in items:
+                            items.append(route)
+                return items
+
+            def route_evidence_ok(evidence):
+                return (
+                    [item["layer"] for item in evidence] == ["configuration", "cache", "admission"]
+                    and evidence[0]["status"] == "ok"
+                    and evidence[-1]["status"] == "ok"
+                )
+
+            async def record_route_evidence(route, evidence):
+                for receipt in evidence:
+                    await record(
+                        "route_" + receipt["layer"],
+                        "blocked" if receipt["status"] == "blocked" else "ok",
+                        route=route["model"],
+                        result=receipt,
+                    )
+                if not route_evidence_ok(evidence):
+                    raise DomainError(
+                        public_error_code(evidence[-1].get("code"))
+                        or "MODEL_GATEWAY_PREFLIGHT_UNCONFIRMED",
+                        409,
+                    )
+
             if can_heal:
+                # Verify gateway routes before closing or launching replacement sessions so an
+                # upstream outage fails cleanly at route preflight without poisoning workspaces.
+                for binding, observation in zip(bindings, observations, strict=True):
+                    if observation["state"] == "ready" or not _gateway_routed(
+                        binding["executor"], observation
+                    ):
+                        continue
+                    effective = observation
+                    if observation.get("allowMetered") is None:
+                        if binding["executor"] == "claude":
+                            try:
+                                origin = await self.command(
+                                    "status", "--key", binding["launch_key"]
+                                )
+                            except DomainError:
+                                continue
+                            allow_metered = origin.get("specAllowMetered")
+                            if type(allow_metered) is not bool:
+                                continue
+                            effective = {
+                                **observation,
+                                "allowMetered": allow_metered,
+                                **(
+                                    {"classifierModel": origin["classifierModel"]}
+                                    if origin.get("classifierModel")
+                                    and not observation.get("classifierModel")
+                                    else {}
+                                ),
+                            }
+                        else:
+                            effective = {**observation, "allowMetered": False}
+                    for route in binding_routes(binding, effective):
+                        route_key = encoded(route)
+                        if route_key in prechecked_routes:
+                            continue
+                        try:
+                            evidence = await self.route_check(route)
+                        except DomainError:
+                            step = "route"
+                            raise
+                        if not route_evidence_ok(evidence):
+                            step = "route"
+                            await record_route_evidence(route, evidence)
+                        prechecked_routes[route_key] = evidence
                 if reprobe_reason is not None and any(
                     item["state"] != "ready" for item in observations
                 ):
@@ -440,40 +528,14 @@ class PreflightGate:
             if not bindings or bindings[0].get("member_id"):
                 routes.append(configured_route(self.settings, "main"))
             for binding, observation in zip(bindings, observations, strict=True):
-                if not binding["model"]:
-                    raise DomainError("MODEL_NOT_CONFIGURED", 409)
-                if not _gateway_routed(binding["executor"], observation):
-                    continue
-                for model in (binding["model"], observation.get("classifierModel")):
-                    if model:
-                        route = {
-                            "executor": binding["executor"],
-                            "model": model,
-                            "role": "worker" if binding.get("member_id") else "main",
-                            "freeOnly": binding["executor"] == "claude"
-                            and not observation["allowMetered"],
-                        }
-                        if route not in routes:
-                            routes.append(route)
+                for route in binding_routes(binding, observation):
+                    if route not in routes:
+                        routes.append(route)
             for route in routes:
-                evidence = await self.route_check(route)
-                for receipt in evidence:
-                    await record(
-                        "route_" + receipt["layer"],
-                        "blocked" if receipt["status"] == "blocked" else "ok",
-                        route=route["model"],
-                        result=receipt,
-                    )
-                if (
-                    [item["layer"] for item in evidence] != ["configuration", "cache", "admission"]
-                    or evidence[0]["status"] != "ok"
-                    or evidence[-1]["status"] != "ok"
-                ):
-                    raise DomainError(
-                        public_error_code(evidence[-1].get("code"))
-                        or "MODEL_GATEWAY_PREFLIGHT_UNCONFIRMED",
-                        409,
-                    )
+                evidence = prechecked_routes.get(encoded(route))
+                if evidence is None:
+                    evidence = await self.route_check(route)
+                await record_route_evidence(route, evidence)
 
             step = "complete"
 

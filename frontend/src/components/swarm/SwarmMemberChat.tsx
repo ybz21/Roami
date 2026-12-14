@@ -10,9 +10,11 @@ import { nodeApi, useCurrentNodeId } from '../cluster/node-url'
 import { openAgentPage } from '../agent/workspace/agent-page-route'
 import type { TaskDetail } from '../agent/tasks/agent-task-protocol'
 import NativeSession from '../agent/native/NativeSession'
+import ConversationComposer from '../chat/ConversationComposer'
 import ExecutorSessionChat from '../chat/ExecutorSessionChat'
 import type { SwarmTeamMember } from './swarm-members'
 import type { SwarmSnapshot } from './swarm-protocol'
+import { swarmActionErrorKey } from './swarm-action-error'
 import { useSwarmPrivateMessages } from './useSwarmPrivateMessages'
 import { memberDraft, transferMemberDraft } from './swarm-member-draft'
 import { memberSession, memberSessionIdentity } from './swarm-member-session'
@@ -51,6 +53,13 @@ export default function SwarmMemberChat({ data, member, onMain, onGroup, onSessi
   const [showRecords, setShowRecords] = useState(false)
   const privateHistory = useSwarmPrivateMessages(data.id, member.id)
   const taskId = member.work?.task_id
+  const wakeDraftKey = 'roami.swarm.member.wake-draft:' + nodeApi('/agent/swarms/' + data.id) + ':' + member.id
+  const [wakeDraft, setWakeDraft] = usePersistedViewState('swarm.member.wakeDraft:' + data.id + ':' + member.id, wakeDraftKey, '', {
+    policy: value => value ? 'draft' : 'view', parse: raw => raw, serialize: value => value || null,
+  })
+  const [wakeSending, setWakeSending] = useState(false)
+  const [wakeError, setWakeError] = useState('')
+  const [wakeSent, setWakeSent] = useState(false)
   const pendingKey = 'roami.swarm.member.pending:' + nodeApi('/agent/swarms/' + data.id) + ':' + member.id
   const [pending, setPending] = usePersistedViewState<MemberPending | null>('swarm.member.pending:' + data.id + ':' + member.id,
     pendingKey, () => seedPending(data, member, pendingKey), { policy: value => value ? 'draft' : 'view',
@@ -80,11 +89,15 @@ export default function SwarmMemberChat({ data, member, onMain, onGroup, onSessi
     if (memberDraft(data.id, member)?.saved?.pending?.key === current.key) writePersisted(pendingKey + ':migration', current.key)
     storePending(null)
   }
+  useEffect(() => {
+    setWakeError('')
+    setWakeSent(false)
+  }, [identity])
   const send = async (text: string) => {
     const previous = pendingRef.current
     if (needsReview(previous)) throw new Error(t('swarm.workspace.pendingReviewRequired'))
     if (blockedReason) throw new Error(blockedReason)
-    if (!member.work?.task_id || !member.work.revision || !target || data.archived || nodeApi('/agent/swarms/' + data.id) + ':' + memberSessionIdentity(data, member) !== identity) throw new Error(t('swarm.member.sessionUnavailable'))
+    if (!member.work?.task_id || !member.work.revision || (!target && !canWakeSend) || data.archived || nodeApi('/agent/swarms/' + data.id) + ':' + memberSessionIdentity(data, member) !== identity) throw new Error(t('swarm.member.sessionUnavailable'))
     const request = previous?.kind === 'private' && previous.text === text ? previous : {
       kind: 'private' as const, recipientMemberId: member.id, text, revision: member.work.revision,
       workId: member.work.id, taskId: member.work.task_id, key: crypto.randomUUID(),
@@ -123,6 +136,26 @@ export default function SwarmMemberChat({ data, member, onMain, onGroup, onSessi
   const loading = loaded.identity !== identity
   const { target, recoverable } = memberSession(data, member, loading ? undefined : loaded.detail, sessions.failed ? [] : sessions.value)
   const canRecover = recoverable && sessions.loaded && !sessions.failed
+  const latestAttempt = loading ? undefined : loaded.detail?.attempts?.[0]
+  const attemptResolved = latestAttempt?.state !== 'unknown' && latestAttempt?.result?.outcomeKnown !== false
+  const canWakeSend = !target && canRecover && !!member.work?.task_id && !!member.work.revision && !data.archived && !!loaded.detail && attemptResolved
+  const sendWake = async () => {
+    const body = wakeDraft.trim()
+    if (!body || wakeSending || blockedReason || !canWakeSend) return
+    setWakeSending(true)
+    setWakeError('')
+    try {
+      await send(body)
+      setWakeDraft('')
+      setWakeSent(true)
+    } catch (cause) {
+      const code = (cause as { apiError?: { code?: string } }).apiError?.code
+      const mapped = swarmActionErrorKey(code)
+      setWakeError(mapped ? t(mapped) : cause instanceof Error && cause.message ? cause.message : t('agent.requestFailed'))
+    } finally {
+      setWakeSending(false)
+    }
+  }
   const recordsAction = <button type="button" className="tt-act" aria-pressed={showRecords} onClick={() => setShowRecords(value => !value)}>{t('swarm.workspace.privateRecords')}</button>
   const nativeAction = target?.kind === 'native' && <button type="button" className="tt-act" onClick={() => openAgentPage('session', target.id)}>{t('swarm.managed.openSession')}</button>
   const actions = <>{nativeAction}{recordsAction}</>
@@ -147,7 +180,35 @@ export default function SwarmMemberChat({ data, member, onMain, onGroup, onSessi
     </div>}
     {recordsPane}
     <div hidden={showRecords} className="swarm-member-transcript">
-      {loading ? <Spin /> : !target ? <SwarmSessionRecovery
+      {loading ? <Spin /> : !target && canWakeSend ? <div className="swarm-member-wake">
+        <div className="swarm-member-wake-head">
+          <SwarmSessionRecovery
+            key={identity}
+            status={wakeSent ? 'swarm.member.wakeSent' : 'swarm.member.dormantWake'}
+            swarmId={data.id}
+            refresh={async () => { setRetry(value => value + 1); await onChanged() }}
+          >
+            <button type="button" className="tt-act" onClick={() => openAgentPage('tasks', taskId!)}>{t('swarm.managed.openTask')}</button>
+            <button type="button" className="tt-act" onClick={onMain}>{t('swarm.relations.adjustMain')}</button>
+          </SwarmSessionRecovery>
+        </div>
+        <div className="swarm-private-records swarm-member-wake-log">
+          {privateHistory.supported && privateHistory.hasEarlier && <button type="button" className="tt-act" disabled={privateHistory.loadingMore} onClick={() => void privateHistory.loadEarlier()}>{t('swarm.member.earlier')}</button>}
+          {privateHistory.moreFailed && <p role="alert">{t('agent.requestFailed')}</p>}
+          {privateHistory.supported && privateHistory.records.length > 0 && <ol>{privateHistory.records.map(item => <li key={item.id}><p>{item.text}</p><time dateTime={new Date(item.createdMs).toISOString()}>{new Date(item.createdMs).toLocaleString()}</time></li>)}</ol>}
+        </div>
+        {wakeError && <p className="swarm-member-wake-error" role="alert">{wakeError}</p>}
+        {blockedReason && !reviewRequired && <p className="swarm-note" role="status">{blockedReason}</p>}
+        <ConversationComposer
+          className="swarm-chat-composer"
+          value={wakeDraft}
+          onChange={value => { setWakeDraft(value); if (wakeError) setWakeError('') }}
+          label={t('agent.message')}
+          placeholder={t('swarm.member.wakePlaceholder')}
+          disabled={!!blockedReason}
+          send={{ label: t('common.send'), pending: wakeSending, disabled: !!blockedReason, onClick: () => void sendWake() }}
+        />
+      </div> : !target ? <SwarmSessionRecovery
         key={identity}
         status={taskId ? 'swarm.member.sessionUnavailable' : 'swarm.member.unassigned'}
         swarmId={canRecover ? data.id : undefined}
