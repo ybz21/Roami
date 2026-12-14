@@ -8,6 +8,7 @@ export default defineConfig({
     outDir: 'dist',
     emptyOutDir: false,
     cssCodeSplit: false,
+    assetsInlineLimit: 16384,
     lib: {
       entry: {
         index: resolve(__dirname, 'src/index.ts'),

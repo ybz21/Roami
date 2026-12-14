@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -140,6 +141,9 @@ func TestMultiUserSessionAndLibraryIsolation(t *testing.T) {
 		t.Fatalf("expected resumed=false on first ensure")
 	}
 	aliceSessID := res1.Data.Session.ID
+	if !regexp.MustCompile(`^sdk-\d{8}-\d{6}-[0-9a-f]{4}$`).MatchString(aliceSessID) {
+		t.Fatalf("expected timestamped SDK session id sdk-YYYYMMDD-HHMMSS-xxxx, got %q", aliceSessID)
+	}
 	aliceWsID := res1.Data.Session.WorkspaceID
 	aliceProvider1 := res1.Data.Session.ProviderSessionID
 	if aliceProvider1 == "" {

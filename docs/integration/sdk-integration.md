@@ -5,9 +5,36 @@
 核心场景：**Roami 部署在远端开发机或中心集群（Hub），第三方平台作为独立客户端，通过配置远程地址（`serverUrl` + 可选 `nodeId`）安全接入**，并在 UI 中切换智能体、传入 Skill / MCP / 上下文文件夹与设置工作目录。
 
 关联资料：
-- [设计方案与交互原型](./design/20261208-agent-ui-sdk/README.md)
-- [SDK 包源码与导出清单](../frontend/sdk/README.md)
-- [第三方集成可运行 Demo](../frontend/sdk/examples/third-party-demo/README.md)（`cd frontend/sdk && npm run demo`）
+- [集成效果展示页（HTML）](./index.html)
+- [设计方案与交互原型](../design/20261208-agent-ui-sdk/README.md)
+- [SDK 包源码与导出清单](../../frontend/sdk/README.md)
+- [第三方集成可运行 Demo](../../frontend/sdk/examples/third-party-demo/README.md)（`cd frontend/sdk && npm run demo`）
+
+---
+
+## 集成效果预览
+
+> 完整交互式画廊、放大预览与代码片段见 [docs/integration/index.html](./index.html)。
+
+### 1. 第三方平台集成示例（全宽工作台）
+
+![第三方平台集成示例：全宽工作台](./screenshots/third-party-demo-studio.png)
+
+### 2. 多智能体动态发现与切换（官方品牌 Logo）
+
+![多智能体动态发现与官方品牌 Logo](./screenshots/third-party-demo-agents.png)
+
+### 3. 宿主业务页右侧抽屉嵌入（460px 自适应）
+
+![第三方平台集成示例：右侧抽屉嵌入](./screenshots/third-party-demo-drawer.png)
+
+### 4. 多会话列表与生命周期管理（切换 / 清空 / 新建）
+
+![第三方平台集成示例：多会话列表与管理](./screenshots/third-party-demo-sessions.png)
+
+### 5. Skill / MCP 能力抽屉与上传管理
+
+![Skill 与 MCP 能力管理抽屉](./screenshots/third-party-demo-capabilities.png)
 
 ---
 

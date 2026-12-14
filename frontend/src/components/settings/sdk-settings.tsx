@@ -113,6 +113,7 @@ export function SdkSettings() {
     .map(([key]) => key)
 
   return (
+    <form autoComplete="off" onSubmit={(e) => e.preventDefault()}>
     <Space direction="vertical" size="middle" style={{ width: '100%', maxWidth: 560 }}>
       <div style={{ color: 'var(--text-dim)', fontSize: 'var(--fs-sm)' }}>
         {t('sdk.separateKeyNote')}
@@ -199,6 +200,10 @@ export function SdkSettings() {
             <Space wrap>
               <Input.Password
                 id="sdk-custom-key"
+                name="sdk-custom-api-key"
+                autoComplete="new-password"
+                data-1p-ignore="true"
+                data-lpignore="true"
                 style={{ width: 280 }}
                 value={apiKeyDraft}
                 onChange={(e) => setApiKeyDraft(e.target.value)}
@@ -246,5 +251,6 @@ export function SdkSettings() {
         </Button>
       </div>
     </Space>
+    </form>
   )
 }

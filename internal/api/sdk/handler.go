@@ -450,9 +450,9 @@ type createSessionRequest struct {
 }
 
 func newSDKSessionID() string {
-	b := make([]byte, 6)
+	b := make([]byte, 2)
 	_, _ = rand.Read(b)
-	return "sdk_" + hex.EncodeToString(b)
+	return fmt.Sprintf("sdk-%s-%s", time.Now().Format("20060102-150405"), hex.EncodeToString(b))
 }
 
 // CreateSession POST /api/sdk/sessions — atomically validates policy, materializes overlay,

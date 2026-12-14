@@ -16,6 +16,8 @@
   flex: 1; min-width: 0; border: 0; outline: 0; background: none;
   color: var(--text-bright); font: var(--fs-body)/1 inherit;
 }
+.tt-set-search input::-webkit-search-cancel-button,
+.tt-mobile-page-search input::-webkit-search-cancel-button { display: none; }
 .tt-set-search input::placeholder { color: var(--text-dimmer); }
 .tt-set-search .count { flex: 0 0 auto; font-size: var(--fs-micro); color: var(--text-dimmer); }
 .tt-set-search .clr {
