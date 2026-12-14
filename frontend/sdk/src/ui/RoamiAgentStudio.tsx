@@ -565,7 +565,7 @@ export function RoamiAgentStudio(props: RoamiAgentStudioProps) {
                         void sessionState.selectSession(item.sessionId).catch(() => {})
                       }}
                     >
-                      <span className={`roami-sdk-dot ${item.state === 'running' || item.nativeSession ? 'ok' : ''}`} />
+                      <AgentBrandMark kind={item.agent} size={14} />
                       <span className="roami-sdk-session-meta">
                         <span className="roami-sdk-session-name">{item.title || item.sessionId}</span>
                         <span className="roami-sdk-session-sub">

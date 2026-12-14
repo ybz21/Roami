@@ -150,12 +150,13 @@ export default function SettingsPage({ sub, onNav, onLogout, onInstall, fullscre
       <div className="tt-set-headrow">
         <span className="tt-pagename">{t('nav.env')}</span><Button type="text" onClick={() => onNav?.('onboarding')}>{t('onboarding.title')}</Button>
         <span className="tt-pagedivider" aria-hidden="true" />
-        <div className={`tt-set-search${q ? ' has' : ''}`}>
+        <form className={`tt-set-search${q ? ' has' : ''}`} role="search" autoComplete="off" onSubmit={(e) => e.preventDefault()}>
           <SearchIcon size={15} />
           <input
-            ref={searchRef} value={q} onChange={(e) => setQ(e.target.value)}
+            ref={searchRef} type="search" name="settings-search" value={q} onChange={(e) => setQ(e.target.value)}
             placeholder={t('set.searchPlaceholder')} aria-label={t('set.searchPlaceholder')}
-            autoComplete="off" spellCheck={false}
+            autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false}
+            data-1p-ignore="true" data-lpignore="true" data-bwignore="true"
           />
           {query && totalHits > 0 && <span className="count">{t('set.hitCount', { n: totalHits })}</span>}
           {q && (
@@ -163,7 +164,7 @@ export default function SettingsPage({ sub, onNav, onLogout, onInstall, fullscre
               <CloseIcon size={14} />
             </button>
           )}
-        </div>
+        </form>
       </div>
     </div>
   )

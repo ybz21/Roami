@@ -74,6 +74,9 @@ describe('SdkSettings', () => {
 
     const origins = (await screen.findByLabelText('sdk.allowedOriginsLabel')) as HTMLTextAreaElement
     expect(origins.value).toBe('https://chem.example.com')
+    const customKey = screen.getByLabelText('sdk.customKeyLabel') as HTMLInputElement
+    expect(customKey.getAttribute('autocomplete')).toBe('new-password')
+    expect(customKey.closest('form')).not.toBeNull()
 
     fireEvent.click(screen.getByRole('button', { name: 'sdk.generateKey' }))
 

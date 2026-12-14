@@ -78,7 +78,89 @@ export function createMockRemoteFetch(): typeof globalThis.fetch {
   const allowedPrefix = '/srv/workspaces'
   const sessions = new Map<string, SessionRecord>()
   const workspaceFiles = new Map<string, WorkspaceFileInfo[]>()
+  const userSkills: Array<{ id: string; name: string; description?: string; source: string; fileCount: number; totalBytes: number; enabledDefault: boolean; createdAt: string; updatedAt: string }> = [
+    { id: 'usk_demo_1', name: 'go-perf-checklist', description: 'Go 并发性能与 pprof 排查清单（用户上传）', source: 'upload_archive', fileCount: 3, totalBytes: 4820, enabledDefault: true, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() },
+  ]
+  const userMcps: Array<{ id: string; name: string; transport: string; url?: string; enabledDefault: boolean; createdAt: string; updatedAt: string }> = [
+    { id: 'umcp_demo_1', name: 'billing-staging-mcp', transport: 'streamable_http', url: 'https://mcp.corp.internal/billing', enabledDefault: true, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() },
+  ]
+  const sampleFileContents: Record<string, string> = {
+    'src/billing/aggregator.go': `package billing\n\nimport (\n\t"context"\n\t"time"\n)\n\n// AggregateInvoices merges downstream billing batches with bounded retry.\nfunc AggregateInvoices(ctx context.Context, tenantID string) error {\n\t// TODO(TICKET-408): apply jittered exponential backoff on timeout\n\t_ = time.Second\n\treturn nil\n}\n`,
+    'src/billing/retry_policy.go': `package billing\n\nimport "time"\n\ntype RetryPolicy struct {\n\tMaxAttempts int\n\tBaseDelay   time.Duration\n}\n`,
+    'src/billing/aggregator_test.go': `package billing\n\nimport "testing"\n\nfunc TestAggregateInvoices(t *testing.T) {}\n`,
+    'go.mod': `module corp.internal/billing-api\n\ngo 1.24\n`,
+  }
+  const transcriptMessages: Array<Record<string, unknown>> = [
+    {
+      id: 'm_u1',
+      role: 'user',
+      ts: new Date(Date.now() - 45_000).toISOString(),
+      blocks: [{ kind: 'text', text: '请先阅读 TICKET-408 和 src/billing/aggregator.go，定位账单聚合超时原因并给出修复方案。' }],
+    },
+    {
+      id: 'm_a1',
+      role: 'assistant',
+      ts: new Date(Date.now() - 38_000).toISOString(),
+      blocks: [
+        { kind: 'thinking', text: '先检查工作区挂载的 ticket-context 与 aggregator.go，确认重试退避和 context 超时配置。' },
+        { kind: 'tool_use', id: 'tu_1', name: 'Read', input: JSON.stringify({ file_path: 'src/billing/aggregator.go' }) },
+        { kind: 'tool_result', toolUseId: 'tu_1', text: sampleFileContents['src/billing/aggregator.go'], isError: false },
+        { kind: 'tool_use', id: 'tu_2', name: 'Bash', input: JSON.stringify({ command: 'go test ./src/billing/...' }) },
+        { kind: 'tool_result', toolUseId: 'tu_2', text: 'PASS\nok  \tcorp.internal/billing-api/src/billing\t0.142s', isError: false },
+        {
+          kind: 'text',
+          text: '已定位到 **TICKET-408** 的根因：`AggregateInvoices` 目前未对下游查询超时做带抖动的指数退避（见 `billing-domain` Skill 约束）。\n\n建议修复步骤：\n1. 在 `src/billing/retry_policy.go` 增加 `JitterRatio` 字段与计算方法；\n2. 在 `AggregateInvoices` 中复用 `RetryPolicy` 并正确传递 `ctx`；\n3. 运行 `go test ./src/billing/...` 验证并发超时回归用例。',
+        },
+      ],
+    },
+  ]
   let seq = 1
+
+  const createDemoSession = (body: Record<string, any>) => {
+    const wsInput = body.workspace || { mode: 'path', path: '/srv/workspaces/billing-api' }
+    const workdir = wsInput.mode === 'path' ? wsInput.path : wsInput.mode === 'worktree' ? wsInput.repoPath : '~/.roami/sdk-workspaces/ws_upload'
+    if (wsInput.mode === 'path' && !String(workdir).startsWith(allowedPrefix)) {
+      return { error: { code: 'FORBIDDEN_BY_POLICY', message: `FORBIDDEN_BY_POLICY: "${workdir}" 不在服务端 allowedRoots (${allowedPrefix}) 白名单内` }, status: 403 }
+    }
+    const mcps: McpServerInput[] = body.mcps || []
+    for (const m of mcps) {
+      if (m.transport === 'stdio') {
+        return { error: { code: 'MCP_STDIO_FORBIDDEN', message: 'MCP_STDIO_FORBIDDEN: 禁止浏览器端直传任意 stdio MCP 命令' }, status: 403 }
+      }
+    }
+    const id = `sdk_demo_${seq++}`
+    const wsId = `ws_demo_${seq}`
+    const folders: FolderMount[] = body.folders || []
+    const skills: SkillInput[] = body.skills || []
+    const agent = body.agent || 'claude'
+    const now = new Date().toISOString()
+    const rec: SessionRecord = {
+      sessionId: id,
+      workspaceId: wsId,
+      agent,
+      model: body.model,
+      workdir,
+      title: 'TICKET-408 账单聚合并发超时排查',
+      status: 'running',
+      scopeKey: body.scopeKey || 'default',
+      folders,
+      skills,
+      mcps,
+      overlay: buildPreview(agent, id, workdir, skills, mcps, folders),
+      nativeSession: false,
+      createdAt: now,
+      updatedAt: now,
+      lastActiveAt: now,
+    }
+    sessions.set(id, rec)
+    workspaceFiles.set(wsId, [
+      { path: 'src/billing/aggregator.go', isDir: false, size: 4210 },
+      { path: 'src/billing/retry_policy.go', isDir: false, size: 1980 },
+      { path: 'src/billing/aggregator_test.go', isDir: false, size: 3120 },
+      { path: 'go.mod', isDir: false, size: 480 },
+    ])
+    return { rec }
+  }
 
   const jsonResp = (data: unknown, status = 200) =>
     new Response(JSON.stringify(status >= 400 ? { error: data } : { data }), {
@@ -104,44 +186,64 @@ export function createMockRemoteFetch(): typeof globalThis.fetch {
       return jsonResp({ ticket: `demo_tk_${Date.now()}`, expiresIn: 30 })
     }
 
+    if (path === '/api/sdk/sessions' && method === 'GET') {
+      return jsonResp({ sessions: Array.from(sessions.values()) })
+    }
+
+    if (path === '/api/sdk/sessions/ensure' && method === 'POST') {
+      const existing = Array.from(sessions.values())[0]
+      if (existing) return jsonResp({ session: existing, created: false, resumed: true })
+      const created = createDemoSession(body)
+      if ('error' in created) return jsonResp(created.error, created.status)
+      return jsonResp({ session: created.rec, created: true, resumed: false })
+    }
+
     if (path === '/api/sdk/sessions' && method === 'POST') {
-      const wsInput = body.workspace || { mode: 'path', path: '/srv/workspaces/billing-api' }
-      const workdir = wsInput.mode === 'path' ? wsInput.path : wsInput.mode === 'worktree' ? wsInput.repoPath : '~/.roami/sdk-workspaces/ws_upload'
-      if (wsInput.mode === 'path' && !String(workdir).startsWith(allowedPrefix)) {
-        return jsonResp({ code: 'FORBIDDEN_BY_POLICY', message: `FORBIDDEN_BY_POLICY: "${workdir}" 不在服务端 allowedRoots (${allowedPrefix}) 白名单内` }, 403)
-      }
-      const mcps: McpServerInput[] = body.mcps || []
-      for (const m of mcps) {
-        if (m.transport === 'stdio') {
-          return jsonResp({ code: 'MCP_STDIO_FORBIDDEN', message: 'MCP_STDIO_FORBIDDEN: 禁止浏览器端直传任意 stdio MCP 命令' }, 403)
-        }
-      }
-      const id = `sdk_demo_${seq++}`
-      const wsId = `ws_demo_${seq}`
-      const folders: FolderMount[] = body.folders || []
-      const skills: SkillInput[] = body.skills || []
-      const agent = body.agent || 'claude'
-      const rec: SessionRecord = {
-        sessionId: id,
-        workspaceId: wsId,
-        agent,
-        model: body.model,
-        workdir,
-        folders,
-        skills,
-        mcps,
-        overlay: buildPreview(agent, id, workdir, skills, mcps, folders),
-        nativeSession: false,
-        createdAt: new Date().toISOString(),
-      }
-      sessions.set(id, rec)
-      workspaceFiles.set(wsId, [
-        { path: 'src/billing/aggregator.go', isDir: false, size: 4210 },
-        { path: 'src/billing/retry_policy.go', isDir: false, size: 1980 },
-        { path: 'src/billing/aggregator_test.go', isDir: false, size: 3120 },
-        { path: 'go.mod', isDir: false, size: 480 },
-      ])
-      return jsonResp(rec)
+      const created = createDemoSession(body)
+      if ('error' in created) return jsonResp(created.error, created.status)
+      return jsonResp(created.rec)
+    }
+
+    if (path === '/api/sdk/skills' && method === 'GET') {
+      return jsonResp({ skills: userSkills })
+    }
+
+    if (path === '/api/sdk/mcps' && method === 'GET') {
+      return jsonResp({ mcps: userMcps })
+    }
+
+    const fileReadMatch = path.match(/^\/api\/sdk\/workspaces\/([^/]+)\/file$/)
+    if (fileReadMatch && method === 'GET') {
+      const rel = url.searchParams.get('path') || ''
+      const content = sampleFileContents[rel] ?? `// ${rel}\n// Demo preview content\n`
+      return jsonResp({ path: rel, size: content.length, content, truncated: false, isBinary: false })
+    }
+
+    const transcriptMatch = path.match(/^\/api\/sdk\/sessions\/([^/]+)\/transcript$/)
+    if (transcriptMatch && method === 'GET') {
+      return jsonResp({ messages: transcriptMessages, nextOffset: transcriptMessages.length, file: 'demo-transcript.jsonl', more: false })
+    }
+
+    const tailMatch = path.match(/^\/api\/sdk\/sessions\/([^/]+)\/tail$/)
+    if (tailMatch && method === 'GET') {
+      return jsonResp({
+        lines: [
+          '$ go test ./src/billing/...',
+          'PASS',
+          'ok  \tcorp.internal/billing-api/src/billing\t0.142s',
+        ],
+        running: true,
+      })
+    }
+
+    const resetMatch = path.match(/^\/api\/sdk\/sessions\/([^/]+)\/reset$/)
+    if (resetMatch && method === 'POST') {
+      const prev = sessions.get(decodeURIComponent(resetMatch[1]))
+      if (!prev) return jsonResp({ code: 'SESSION_NOT_FOUND', message: 'session not found' }, 404)
+      transcriptMessages.length = 0
+      const updated = { ...prev, title: '新会话', updatedAt: new Date().toISOString() }
+      sessions.set(prev.sessionId, updated)
+      return jsonResp({ session: updated })
     }
 
     const filesMatch = path.match(/^\/api\/sdk\/workspaces\/([^/]+)\/files$/)

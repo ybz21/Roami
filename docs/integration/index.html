@@ -1,0 +1,811 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Roami Agent UI SDK · 第三方集成效果展示</title>
+  <style>
+    :root {
+      --bg-base: #0d1117;
+      --bg-container: #161b22;
+      --bg-elevated: #1c2128;
+      --border-subtle: #30363d;
+      --text-primary: #e6edf3;
+      --text-secondary: #8b949e;
+      --text-muted: #6e7681;
+      --accent: #58a6ff;
+      --accent-soft: rgba(88, 166, 255, 0.14);
+      --accent-border: rgba(88, 166, 255, 0.35);
+      --ok: #3fb950;
+      --ok-soft: rgba(63, 185, 80, 0.14);
+      --ok-border: rgba(63, 185, 80, 0.35);
+      --scroll-thumb: #2a313a;
+      --scroll-thumb-hover: #3d444d;
+      --r-xs: 4px;
+      --r-sm: 6px;
+      --r-card: 10px;
+      --r-pill: 999px;
+      --sp-1: 4px;
+      --sp-2: 8px;
+      --sp-3: 12px;
+      --sp-4: 16px;
+      --sp-5: 24px;
+      --fs-micro: 11px;
+      --fs-meta: 12px;
+      --fs-sm: 13px;
+      --fs-body: 14px;
+      --fs-lg: 18px;
+      --fs-title: 24px;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans SC", sans-serif;
+    }
+
+    html[data-theme="light"] {
+      --bg-base: #ffffff;
+      --bg-container: #f6f8fa;
+      --bg-elevated: #ffffff;
+      --border-subtle: #d0d7de;
+      --text-primary: #1f2328;
+      --text-secondary: #59636e;
+      --text-muted: #6e7781;
+      --accent: #0969da;
+      --accent-soft: rgba(9, 105, 218, 0.1);
+      --accent-border: rgba(9, 105, 218, 0.32);
+      --ok: #1a7f37;
+      --ok-soft: rgba(26, 127, 55, 0.1);
+      --ok-border: rgba(26, 127, 55, 0.32);
+      --scroll-thumb: #c9d1d9;
+      --scroll-thumb-hover: #aab1b9;
+    }
+
+    * {
+      box-sizing: border-box;
+      scrollbar-width: thin;
+      scrollbar-color: var(--scroll-thumb) transparent;
+    }
+
+    *::-webkit-scrollbar { width: 8px; height: 8px; }
+    *::-webkit-scrollbar-track { background: transparent; }
+    *::-webkit-scrollbar-thumb {
+      background: var(--scroll-thumb);
+      border-radius: 8px;
+      border: 2px solid transparent;
+      background-clip: content-box;
+    }
+    *::-webkit-scrollbar-thumb:hover {
+      background: var(--scroll-thumb-hover);
+      background-clip: content-box;
+    }
+    *::-webkit-scrollbar-corner { background: transparent; }
+
+    body {
+      margin: 0;
+      background: var(--bg-base);
+      color: var(--text-primary);
+      font-family: var(--sans);
+      font-size: var(--fs-body);
+      line-height: 1.6;
+    }
+
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: var(--bg-base);
+      border-bottom: 1px solid var(--border-subtle);
+      padding: var(--sp-3) var(--sp-5);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--sp-4);
+      flex-wrap: wrap;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: var(--sp-3);
+      min-width: 0;
+    }
+
+    .brand-title {
+      font-size: var(--fs-lg);
+      font-weight: 600;
+      margin: 0;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: var(--fs-meta);
+      padding: 2px 10px;
+      border-radius: var(--r-pill);
+      border: 1px solid var(--ok-border);
+      background: var(--ok-soft);
+      color: var(--ok);
+      font-weight: 500;
+    }
+
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: currentColor;
+      display: inline-block;
+    }
+
+    .nav-actions {
+      display: flex;
+      align-items: center;
+      gap: var(--sp-2);
+      flex-wrap: wrap;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      font-size: var(--fs-sm);
+      font-family: inherit;
+      color: var(--text-primary);
+      background: transparent;
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--r-sm);
+      cursor: pointer;
+      text-decoration: none;
+    }
+
+    .btn:hover {
+      border-color: var(--accent-border);
+      background: var(--accent-soft);
+      text-decoration: none;
+    }
+
+    .btn-primary {
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
+      color: var(--accent);
+      font-weight: 500;
+    }
+
+    main {
+      max-width: 1440px;
+      margin: 0 auto;
+      padding: var(--sp-5);
+      display: flex;
+      flex-direction: column;
+      gap: var(--sp-5);
+    }
+
+    .hero {
+      border-bottom: 1px solid var(--border-subtle);
+      padding-bottom: var(--sp-5);
+      display: grid;
+      grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+      gap: var(--sp-5);
+      align-items: start;
+    }
+
+    @media (max-width: 960px) {
+      .hero { grid-template-columns: 1fr; }
+    }
+
+    .hero h1 {
+      font-size: var(--fs-title);
+      margin: 0 0 var(--sp-2);
+      line-height: 1.3;
+    }
+
+    .hero p {
+      margin: 0;
+      color: var(--text-secondary);
+      max-width: 68ch;
+    }
+
+    .cap-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: var(--sp-2);
+    }
+
+    .cap-item {
+      background: var(--bg-container);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--r-sm);
+      padding: var(--sp-3);
+    }
+
+    .cap-item strong {
+      display: block;
+      font-size: var(--fs-sm);
+      margin-bottom: 2px;
+    }
+
+    .cap-item span {
+      font-size: var(--fs-meta);
+      color: var(--text-secondary);
+    }
+
+    .section-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--sp-3);
+      flex-wrap: wrap;
+      margin-bottom: var(--sp-3);
+    }
+
+    .section-head h2 {
+      margin: 0;
+      font-size: var(--fs-lg);
+      font-weight: 600;
+    }
+
+    .tabs {
+      display: flex;
+      gap: var(--sp-1);
+      flex-wrap: wrap;
+    }
+
+    .tab-btn {
+      padding: 6px 12px;
+      font-size: var(--fs-sm);
+      font-family: inherit;
+      color: var(--text-secondary);
+      background: transparent;
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--r-sm);
+      cursor: pointer;
+    }
+
+    .tab-btn[aria-selected="true"] {
+      color: var(--accent);
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
+      font-weight: 500;
+    }
+
+    .stage {
+      background: var(--bg-container);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--r-card);
+      overflow: hidden;
+    }
+
+    .stage-meta {
+      padding: var(--sp-3) var(--sp-4);
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--sp-3);
+      flex-wrap: wrap;
+    }
+
+    .stage-meta-text strong {
+      font-size: var(--fs-body);
+      margin-right: var(--sp-2);
+    }
+
+    .stage-meta-text span {
+      font-size: var(--fs-sm);
+      color: var(--text-secondary);
+    }
+
+    .stage-img-wrap {
+      background: var(--bg-base);
+      padding: var(--sp-3);
+      display: flex;
+      justify-content: center;
+    }
+
+    .stage-img-wrap img {
+      display: block;
+      width: 100%;
+      height: auto;
+      max-height: 760px;
+      object-fit: contain;
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--r-sm);
+      cursor: zoom-in;
+    }
+
+    .thumbs {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: var(--sp-3);
+    }
+
+    @media (max-width: 960px) {
+      .thumbs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+
+    @media (max-width: 640px) {
+      .thumbs { grid-template-columns: 1fr; }
+    }
+
+    .thumb-card {
+      padding: 0;
+      text-align: left;
+      font-family: inherit;
+      color: var(--text-primary);
+      background: var(--bg-container);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--r-card);
+      overflow: hidden;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .thumb-card[data-active="true"] {
+      border-color: var(--accent);
+    }
+
+    .thumb-card img {
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      object-fit: cover;
+      object-position: top;
+      display: block;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+
+    .thumb-caption {
+      padding: var(--sp-3);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .thumb-caption strong {
+      font-size: var(--fs-sm);
+    }
+
+    .thumb-caption span {
+      font-size: var(--fs-meta);
+      color: var(--text-secondary);
+    }
+
+    .code-panel {
+      background: var(--bg-container);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--r-card);
+      overflow: hidden;
+    }
+
+    .code-toolbar {
+      padding: var(--sp-2) var(--sp-3);
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--sp-2);
+      flex-wrap: wrap;
+    }
+
+    pre {
+      margin: 0;
+      padding: var(--sp-4);
+      overflow-x: auto;
+      font-family: var(--mono);
+      font-size: var(--fs-sm);
+      line-height: 1.55;
+      color: var(--text-primary);
+      background: var(--bg-base);
+    }
+
+    .lightbox {
+      position: fixed;
+      inset: 0;
+      z-index: 100;
+      background: rgba(1, 4, 9, 0.88);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: var(--sp-5);
+    }
+
+    .lightbox.open { display: flex; }
+
+    .lightbox-inner {
+      max-width: 96vw;
+      max-height: 94vh;
+      display: flex;
+      flex-direction: column;
+      gap: var(--sp-2);
+    }
+
+    .lightbox-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      color: #e6edf3;
+      font-size: var(--fs-sm);
+    }
+
+    .lightbox img {
+      max-width: 96vw;
+      max-height: 86vh;
+      object-fit: contain;
+      border: 1px solid #30363d;
+      border-radius: var(--r-sm);
+      background: #0d1117;
+    }
+
+    footer {
+      border-top: 1px solid var(--border-subtle);
+      padding-top: var(--sp-4);
+      color: var(--text-secondary);
+      font-size: var(--fs-meta);
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: var(--sp-2);
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <h1 class="brand-title">Roami Agent UI SDK · 集成效果展示</h1>
+      <span class="badge"><i class="dot"></i>@roami/agent-sdk v2</span>
+    </div>
+    <nav class="nav-actions" aria-label="文档导航">
+      <a class="btn btn-primary" href="./sdk-integration.md">集成文档（Markdown）</a>
+      <a class="btn" href="../design/20261208-agent-ui-sdk/index.html">架构设计方案</a>
+      <button type="button" class="btn" id="themeToggle">切换亮色</button>
+    </nav>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div>
+        <h1>把 Roami 多智能体工作台直接嵌入任意第三方平台</h1>
+        <p>
+          通过远端 <code>serverUrl</code> + 短期 <code>EmbedToken</code> 接入，一行 React 组件（或 Web Component / Iframe）即可获得
+          多智能体动态发现（Claude Code、Codex、OpenCode、Pi、Antigravity、MiniMax Code 等）、多用户隔离持久化会话、
+          原生渲染对话 + 实时终端、右侧文件工作区预览，以及 Skill / MCP 注入与上传能力。
+        </p>
+      </div>
+      <div class="cap-grid">
+        <div class="cap-item">
+          <strong>多用户隔离 &amp; 会话持久化</strong>
+          <span>按 (appId, tenantId, userId) 隔离目录与历史，刷新与重启自动续接</span>
+        </div>
+        <div class="cap-item">
+          <strong>原生渲染对话 + 实时终端</strong>
+          <span>工具调用折叠卡片、推理折叠、Markdown、底部 LiveTail 与一键切原生终端</span>
+        </div>
+        <div class="cap-item">
+          <strong>工作目录 &amp; 虚拟挂载</strong>
+          <span>支持白名单目录、只读上下文挂载、文件/目录上传与内联源码预览</span>
+        </div>
+        <div class="cap-item">
+          <strong>Skill / MCP 能力治理</strong>
+          <span>宿主锁定注入 + 用户上传 .zip/.tar.gz/目录 Skill 与 mcp.json 批量导入</span>
+        </div>
+      </div>
+    </section>
+
+    <section aria-label="集成实景展示">
+      <div class="section-head">
+        <h2>集成效果截图</h2>
+        <div class="tabs" role="tablist" id="shotTabs"></div>
+      </div>
+
+      <div class="stage">
+        <div class="stage-meta">
+          <div class="stage-meta-text">
+            <strong id="stageTitle"></strong>
+            <span id="stageDesc"></span>
+          </div>
+          <button type="button" class="btn" id="zoomBtn">查看大图</button>
+        </div>
+        <div class="stage-img-wrap">
+          <img id="stageImg" src="./screenshots/third-party-demo-studio.png" alt="第三方集成示例截图" />
+        </div>
+      </div>
+    </section>
+
+    <section aria-label="全部场景缩略图">
+      <div class="section-head">
+        <h2>全场景一览（点击切换）</h2>
+      </div>
+      <div class="thumbs" id="thumbGrid"></div>
+    </section>
+
+    <section aria-label="快速接入代码">
+      <div class="section-head">
+        <h2>快速接入示例</h2>
+        <div class="tabs" role="tablist" id="codeTabs"></div>
+      </div>
+      <div class="code-panel">
+        <div class="code-toolbar">
+          <span id="codeLabel" style="font-size: var(--fs-meta); color: var(--text-secondary);"></span>
+          <button type="button" class="btn" id="copyBtn">复制代码</button>
+        </div>
+        <pre><code id="codeContent"></code></pre>
+      </div>
+    </section>
+
+    <footer>
+      <span>完整参数、安全边界与排查指南请查阅 <a href="./sdk-integration.md">docs/integration/sdk-integration.md</a></span>
+      <span>本地可运行示例：<code>cd frontend/sdk &amp;&amp; npm run demo</code></span>
+    </footer>
+  </main>
+
+  <div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="图片放大预览">
+    <div class="lightbox-inner">
+      <div class="lightbox-bar">
+        <span id="lightboxCaption"></span>
+        <button type="button" class="btn" id="closeLightbox" style="color: #e6edf3; border-color: #30363d;">关闭 (ESC)</button>
+      </div>
+      <img id="lightboxImg" src="" alt="" />
+    </div>
+  </div>
+
+  <script>
+    const SHOTS = [
+      {
+        id: 'studio',
+        tab: '全宽工作台（暗色）',
+        title: '第三方平台集成示例 · 全宽工作台模式',
+        desc: '展示远端 Roami 地址 / Hub Node ID / EmbedToken 配置栏、原生渲染对话卡片、底部 LiveTail 与右侧工作区文件列表。',
+        src: './screenshots/third-party-demo-studio.png',
+      },
+      {
+        id: 'agents',
+        tab: '多智能体切换',
+        title: '多智能体动态发现与官方品牌标切换',
+        desc: '自动发现远端注册的全部智能体（Claude Code、Codex、OpenCode、Pi、Antigravity、MiniMax Code、Roami 助手），展示官方原色 Logo 与注入模式。',
+        src: './screenshots/third-party-demo-agents.png',
+      },
+      {
+        id: 'drawer',
+        tab: '右侧抽屉嵌入（460px）',
+        title: '第三方宿主页面 + 右侧 460px 抽屉嵌入',
+        desc: '左侧为宿主业务工单与回调事件日志（onAgentChange / onWorkspaceChange），右侧 SDK 根据容器宽度自动进入紧凑模式。',
+        src: './screenshots/third-party-demo-drawer.png',
+      },
+      {
+        id: 'sessions',
+        tab: '会话列表管理',
+        title: '多用户持久化会话列表 · 切换 / 清空 / 新建',
+        desc: '自动复原当前用户最近会话，支持在会话列表中随时切换历史会话、清空当前上下文或新建独立会话，刷新与重启不丢记录。',
+        src: './screenshots/third-party-demo-sessions.png',
+      },
+      {
+        id: 'capabilities',
+        tab: 'Skill / MCP 上传管理',
+        title: '能力抽屉 · Skill 上传与宿主锁定注入',
+        desc: '支持上传 .zip / .tar.gz / 目录 / SKILL.md 到个人跨会话能力库，并与宿主锁定 Skill、MCP 按优先级合并。',
+        src: './screenshots/third-party-demo-capabilities.png',
+      },
+      {
+        id: 'preview',
+        tab: '工具调用展开',
+        title: '工具调用卡片内联展开预览',
+        desc: 'read / bash 工具调用与结果配对成单行卡片，点击展开即可查看源码内容与命令输出，保持对话主视图简洁。',
+        src: './screenshots/third-party-demo-file-preview.png',
+      },
+      {
+        id: 'light',
+        tab: '亮色主题',
+        title: '亮色主题全宽集成视图',
+        desc: '通过 RoamiProvider 的 theme="light" 与宿主亮色皮肤无缝一致，所有控件与代码块自动适配高对比度亮色语义色阶。',
+        src: './screenshots/third-party-demo-light.png',
+      },
+    ];
+
+    const SNIPPETS = [
+      {
+        id: 'react',
+        tab: 'React 组件接入',
+        label: '宿主前端：使用 RoamiProvider + RoamiAgentStudio 嵌入完整工作台',
+        code: `import { RoamiProvider, RoamiAgentStudio } from '@roami/agent-sdk'
+import '@roami/agent-sdk/style.css'
+
+export function EmbeddedAgentDrawer({ tenantId, projectRoot }: { tenantId: string; projectRoot: string }) {
+  return (
+    <RoamiProvider
+      serverUrl="https://roami.example.com:13579"
+      token={async () => {
+        const res = await fetch('/bff/roami-token', { method: 'POST' })
+        const data = await res.json()
+        return data.token
+      }}
+      theme="dark"
+      locale="zh-CN"
+    >
+      <RoamiAgentStudio
+        sessionMode="multi"
+        defaultAgent="claude"
+        defaultView="chat"
+        workspace={{ mode: 'path', path: projectRoot }}
+        skills={[{ source: 'inline', name: 'corp-review', skillMd: '...', locked: true }]}
+        mcps={[{ name: 'jira', transport: 'streamable_http', url: 'https://mcp.corp.internal/jira', locked: true }]}
+        features={{
+          terminal: true,
+          liveTerminalTail: true,
+          fileExplorer: true,
+          folderUpload: true,
+          fileUpload: true,
+          voiceInput: true,
+          skillDrawer: true,
+          sessionHistory: true,
+          sessionReset: true,
+        }}
+      />
+    </RoamiProvider>
+  )
+}`,
+      },
+      {
+        id: 'bff',
+        tab: 'BFF 签发 Token',
+        label: '第三方后端 BFF：用 Master SDK Key 为当前登录用户签发短期隔离 EmbedToken',
+        code: `import { RoamiClient } from '@roami/agent-sdk/client'
+
+const bffClient = new RoamiClient({
+  serverUrl: process.env.ROAMI_SERVER_URL!,
+  apiKey: process.env.ROAMI_SDK_API_KEY!,
+})
+
+export async function issueUserEmbedToken(tenantId: string, userId: string, repoRoot: string) {
+  return bffClient.mintToken({
+    appId: 'my-platform',
+    tenantId,
+    subject: userId, // 决定多用户会话、历史与能力库隔离边界
+    ttlSeconds: 1800,
+    allowedAgents: ['claude', 'codex', 'roami'],
+    allowedRoots: [repoRoot],
+    allowedMcpHosts: ['mcp.corp.internal'],
+    allowInlineSkills: true,
+  })
+}`,
+      },
+      {
+        id: 'wc',
+        tab: 'Web Component（Vue / 原生）',
+        label: '非 React 宿主：通过 Shadow DOM 自定义元素无样式污染嵌入',
+        code: `<script type="module">
+  import { registerRoamiElements } from '@roami/agent-sdk/element'
+  registerRoamiElements()
+
+  const el = document.querySelector('roami-agent-studio')
+  el.config = {
+    serverUrl: 'https://roami.example.com:13579',
+    token: async () => (await (await fetch('/bff/roami-token', { method: 'POST' })).json()).token,
+    defaultAgent: 'claude',
+    workspace: { mode: 'path', path: '/srv/workspaces/demo' },
+    theme: 'dark',
+    locale: 'zh-CN',
+  }
+<\/script>
+
+<roami-agent-studio style="display:block;height:680px;"></roami-agent-studio>`,
+      },
+    ];
+
+    let activeShot = SHOTS[0];
+    let activeSnippet = SNIPPETS[0];
+
+    const shotTabs = document.getElementById('shotTabs');
+    const thumbGrid = document.getElementById('thumbGrid');
+    const stageTitle = document.getElementById('stageTitle');
+    const stageDesc = document.getElementById('stageDesc');
+    const stageImg = document.getElementById('stageImg');
+    const lightbox = document.getElementById('lightbox');
+    const lightboxImg = document.getElementById('lightboxImg');
+    const lightboxCaption = document.getElementById('lightboxCaption');
+
+    function renderShots() {
+      shotTabs.innerHTML = '';
+      thumbGrid.innerHTML = '';
+
+      SHOTS.forEach((shot) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'tab-btn';
+        btn.setAttribute('role', 'tab');
+        btn.setAttribute('aria-selected', String(shot.id === activeShot.id));
+        btn.textContent = shot.tab;
+        btn.onclick = () => selectShot(shot.id);
+        shotTabs.appendChild(btn);
+
+        const card = document.createElement('button');
+        card.type = 'button';
+        card.className = 'thumb-card';
+        card.dataset.active = String(shot.id === activeShot.id);
+        card.innerHTML = `<img src="${shot.src}" alt="${shot.title}" loading="lazy" /><div class="thumb-caption"><strong>${shot.tab}</strong><span>${shot.desc}</span></div>`;
+        card.onclick = () => {
+          selectShot(shot.id);
+          stageImg.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        };
+        thumbGrid.appendChild(card);
+      });
+
+      stageTitle.textContent = activeShot.title;
+      stageDesc.textContent = activeShot.desc;
+      stageImg.src = activeShot.src;
+      stageImg.alt = activeShot.title;
+    }
+
+    function selectShot(id) {
+      const found = SHOTS.find((s) => s.id === id);
+      if (!found) return;
+      activeShot = found;
+      renderShots();
+    }
+
+    function openLightbox() {
+      lightboxImg.src = activeShot.src;
+      lightboxImg.alt = activeShot.title;
+      lightboxCaption.textContent = `${activeShot.title} — ${activeShot.desc}`;
+      lightbox.classList.add('open');
+    }
+
+    function closeLightbox() {
+      lightbox.classList.remove('open');
+    }
+
+    stageImg.onclick = openLightbox;
+    document.getElementById('zoomBtn').onclick = openLightbox;
+    document.getElementById('closeLightbox').onclick = closeLightbox;
+    lightbox.onclick = (e) => { if (e.target === lightbox) closeLightbox(); };
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeLightbox(); });
+
+    const codeTabs = document.getElementById('codeTabs');
+    const codeLabel = document.getElementById('codeLabel');
+    const codeContent = document.getElementById('codeContent');
+    const copyBtn = document.getElementById('copyBtn');
+
+    function renderCode() {
+      codeTabs.innerHTML = '';
+      SNIPPETS.forEach((sn) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'tab-btn';
+        btn.setAttribute('role', 'tab');
+        btn.setAttribute('aria-selected', String(sn.id === activeSnippet.id));
+        btn.textContent = sn.tab;
+        btn.onclick = () => {
+          activeSnippet = sn;
+          renderCode();
+        };
+        codeTabs.appendChild(btn);
+      });
+      codeLabel.textContent = activeSnippet.label;
+      codeContent.textContent = activeSnippet.code;
+      copyBtn.textContent = '复制代码';
+    }
+
+    copyBtn.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(activeSnippet.code);
+        copyBtn.textContent = '已复制';
+        setTimeout(() => { copyBtn.textContent = '复制代码'; }, 1500);
+      } catch {
+        copyBtn.textContent = '请手动复制';
+      }
+    };
+
+    const themeToggle = document.getElementById('themeToggle');
+    themeToggle.onclick = () => {
+      const root = document.documentElement;
+      const next = root.getAttribute('data-theme') === 'light' ? 'dark' : 'light';
+      root.setAttribute('data-theme', next);
+      themeToggle.textContent = next === 'light' ? '切换暗色' : '切换亮色';
+    };
+
+    renderShots();
+    renderCode();
+  </script>
+</body>
+</html>

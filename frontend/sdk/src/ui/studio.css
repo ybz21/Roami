@@ -25,6 +25,8 @@
   --swarm: #a371f7;
   --swarm-soft: rgba(163, 113, 247, 0.14);
   --sel-bg: rgba(255, 255, 255, 0.065);
+  --scroll-thumb: #2a313a;
+  --scroll-thumb-hover: #3d444d;
   --brand-claude: #d97757;
   --brand-codex: #e6edf3;
   --fs-micro: 11px;
@@ -59,6 +61,42 @@
   box-sizing: border-box;
 }
 
+.roami-sdk,
+.roami-sdk * {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scroll-thumb) transparent;
+}
+
+.roami-sdk::-webkit-scrollbar,
+.roami-sdk *::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.roami-sdk::-webkit-scrollbar-track,
+.roami-sdk *::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.roami-sdk::-webkit-scrollbar-thumb,
+.roami-sdk *::-webkit-scrollbar-thumb {
+  background: var(--scroll-thumb);
+  border-radius: 8px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+:where(.roami-sdk[data-pointer="fine"])::-webkit-scrollbar-thumb:hover,
+:where(.roami-sdk[data-pointer="fine"]) *::-webkit-scrollbar-thumb:hover {
+  background: var(--scroll-thumb-hover);
+  background-clip: content-box;
+}
+
+.roami-sdk::-webkit-scrollbar-corner,
+.roami-sdk *::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
 .roami-sdk[data-theme="light"] {
   --bg-base: #f6f8fa;
   --bg-container: #ffffff;
@@ -85,6 +123,8 @@
   --swarm: #8250df;
   --swarm-soft: rgba(130, 80, 223, 0.1);
   --sel-bg: rgba(0, 0, 0, 0.05);
+  --scroll-thumb: #c9d1d9;
+  --scroll-thumb-hover: #aab1b9;
   --brand-codex: #1f2328;
 }
 
@@ -103,6 +143,10 @@
 
 .roami-sdk-icon { width: 15px; height: 15px; flex-shrink: 0; display: inline-block; }
 .roami-sdk-icon-sm { width: 13px; height: 13px; flex-shrink: 0; display: inline-block; }
+.roami-sdk-opencode-logo { display: inline-flex; flex-shrink: 0; }
+.roami-sdk-opencode-logo .light { display: none; }
+.roami-sdk[data-theme="light"] .roami-sdk-opencode-logo .dark { display: none; }
+.roami-sdk[data-theme="light"] .roami-sdk-opencode-logo .light { display: block; }
 
 .roami-sdk-topbar {
   height: 44px;
