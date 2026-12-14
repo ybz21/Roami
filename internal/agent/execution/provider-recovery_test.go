@@ -315,7 +315,7 @@ func TestRecoverySourceRequiresSameHostProfileAndCompleteOriginalTranscript(t *t
 }
 
 func TestProviderRecoveryUsesBoundPreparedContinuation(t *testing.T) {
-	for _, name := range []string{"valid continuation", "unrelated continuation", "pending stop", "changed provider", "changed workspace", "closed origin"} {
+	for _, name := range []string{"valid continuation", "unrelated continuation", "pending stop", "changed provider", "changed workspace", "closed origin", "closed model-idle without completed key", "closed with active launch"} {
 		t.Run(name, func(t *testing.T) {
 			s := testService(t)
 			bound := SessionBinding{ID: "session", ProviderID: fixture.CompletionThread, PID: 7, Processes: map[int]string{7: "owner"}, Directory: t.TempDir()}
@@ -342,6 +342,13 @@ func TestProviderRecoveryUsesBoundPreparedContinuation(t *testing.T) {
 				state.Binding = continued
 			case "changed workspace":
 				laterReceipt.Workspace = &Workspace{ID: "other-workspace", Directory: bound.Directory}
+			case "closed model-idle without completed key":
+				state.State = "unknown"
+				state.CompletedKey = ""
+			case "closed with active launch":
+				state.State = "unknown"
+				state.CompletedKey = ""
+				state.LaunchKey = "inflight"
 			}
 			save := func(key, name string, data any) {
 				t.Helper()
@@ -357,7 +364,7 @@ func TestProviderRecoveryUsesBoundPreparedContinuation(t *testing.T) {
 			save(later.Key, "spec.json", later)
 			save(later.Key, "receipt.json", laterReceipt)
 			save(later.Key, "result.json", result)
-			if name == "closed origin" {
+			if name == "closed origin" || name == "closed model-idle without completed key" || name == "closed with active launch" {
 				save(prior.Key, "closed.json", map[string]bool{"closed": true})
 			}
 			source := providerRecoverySource{Spec: prior, Receipt: initialReceipt, Lifecycle: state}
@@ -367,7 +374,7 @@ func TestProviderRecoveryUsesBoundPreparedContinuation(t *testing.T) {
 				if err != nil || got.Spec.Key != later.Key || got.Receipt.Binding.PID != bound.PID {
 					t.Fatalf("expected bound terminal continuation: %+v %v", got, err)
 				}
-			case "closed origin":
+			case "closed origin", "closed model-idle without completed key":
 				if err == nil || err.Error() != "SESSION_RECOVERY_EXPLICITLY_CLOSED" {
 					t.Fatalf("closed source was not rejected: %v", err)
 				}
