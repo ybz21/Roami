@@ -29,7 +29,7 @@ export default function MagpieAccountCapabilities({ path, provider, disabled = f
     void api('GET', path + '/usage', undefined, { signal: request.signal }).then(({ data }) => {
       if (!request.signal.aborted) setQuota(data)
     }).catch(cause => {
-      if (!request.signal.aborted) setError(cause?.apiError?.code === 'MODEL_PLUGIN_SIGN_IN_FAILED' ? 'hub.plugin.signInFailed' : 'hub.plugin.quotaUnavailable')
+      if (!request.signal.aborted) setError(cause?.apiError?.code === 'MODEL_PLUGIN_SIGN_IN_FAILED' ? 'hub.plugin.signInExpired' : 'hub.plugin.quotaUnavailable')
     }).finally(() => { if (!request.signal.aborted) setLoading(false) })
     return () => request.abort()
   }, [path, revision, usage])
@@ -45,7 +45,7 @@ export default function MagpieAccountCapabilities({ path, provider, disabled = f
       setResult(data)
       if (data.outcome === 'claimed' || data.outcome === 'done') setRevision(value => value + 1)
     } catch (cause: any) {
-      if (!request.signal.aborted) setCheckInError(cause?.apiError?.code === 'MODEL_PLUGIN_BUSY' ? 'hub.plugin.busy' : 'hub.plugin.checkInUnconfirmed')
+      if (!request.signal.aborted) setCheckInError(cause?.apiError?.code === 'MODEL_PLUGIN_BUSY' ? 'hub.plugin.busy' : cause?.apiError?.code === 'MODEL_PLUGIN_SIGN_IN_FAILED' ? 'hub.plugin.signInExpired' : 'hub.plugin.checkInUnconfirmed')
     } finally {
       operation.current = null
       if (!request.signal.aborted) setChecking(false)

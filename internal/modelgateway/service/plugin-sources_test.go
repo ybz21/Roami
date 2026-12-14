@@ -417,3 +417,100 @@ func TestPluginTenIndependentAccounts(t *testing.T) {
 		t.Fatal("sign-out affected another account", err)
 	}
 }
+
+func TestPluginSourceSignOutAndReSignIn(t *testing.T) {
+	if os.Getenv("ROAMI_MAGPIE_BUN") == "" {
+		t.Skip("set ROAMI_MAGPIE_BUN for the sandbox integration")
+	}
+	h := pluginTestHandler(t)
+	script := `export const Plugin=async()=>({
+  config:async cfg=>{cfg.provider??={};cfg.provider.workbuddy={name:'WorkBuddy',npm:'@ai-sdk/openai-compatible',api:'https://fixture.invalid/v1',models:{sample:{name:'Sample',limit:{context:1000,output:100}}}}},
+  auth:{provider:'workbuddy',methods:[{type:'api',label:'Key'}],
+    usage:async getAuth=>{const key=(await getAuth())?.key;if(key==='expired-key')return {signIn:'expired'};return {balance:'key:'+key}},
+    loader:async getAuth=>({apiKey:(await getAuth())?.key,fetch:async()=>new Response(JSON.stringify({id:'fixture',choices:[{message:{role:'assistant',content:(await getAuth())?.key},finish_reason:'stop'}],usage:{prompt_tokens:2,completion_tokens:1}}),{headers:{'content-type':'application/json'}})})
+  }
+})`
+	uploaded := pluginUpload(t, h, map[string]string{"package.json": `{"name":"test-reauth-workbuddy","main":"index.mjs"}`, "index.mjs": script}, true)
+	if uploaded.Code != 200 {
+		t.Fatal(uploaded.Body.String())
+	}
+	var pkg struct {
+		Data modelplugins.Package `json:"data"`
+	}
+	if err := json.Unmarshal(uploaded.Body.Bytes(), &pkg); err != nil {
+		t.Fatal(err)
+	}
+	created := pluginJSON(t, h, "POST", "/sources", map[string]any{"packageId": pkg.Data.ID, "providerId": "workbuddy", "revision": h.Catalog.value.Revision})
+	var source struct {
+		SourceID string `json:"sourceId"`
+	}
+	if err := json.Unmarshal(created, &source); err != nil {
+		t.Fatal(err)
+	}
+	path := "/sources/" + source.SourceID
+
+	readInfo := func() modelplugins.Provider {
+		t.Helper()
+		raw := pluginJSON(t, h, "GET", path+"/info", nil)
+		var resp struct {
+			Provider modelplugins.Provider `json:"provider"`
+		}
+		if err := json.Unmarshal(raw, &resp); err != nil {
+			t.Fatal(err)
+		}
+		return resp.Provider
+	}
+
+	// 1. Initial sign-in with an expired key.
+	pluginJSON(t, h, "POST", path+"/auth", map[string]any{"action": "apiKey", "method": 0, "key": "expired-key"})
+	if !readInfo().SignedIn {
+		t.Fatal("expected source to be signed in")
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("GET", "/v1/model-gateway/plugins"+path+"/usage", nil))
+	if w.Code != 502 || !strings.Contains(w.Body.String(), "MODEL_PLUGIN_SIGN_IN_FAILED") {
+		t.Fatalf("expected expired sign-in usage failure, got %d %s", w.Code, w.Body)
+	}
+
+	// 2. Direct re-login replaces credentials without signing out first.
+	revBefore := h.Catalog.snapshot().Sources[len(h.Catalog.snapshot().Sources)-1].PluginRevision
+	pluginJSON(t, h, "POST", path+"/auth", map[string]any{"action": "apiKey", "method": 0, "key": "fresh-key"})
+	revAfter := h.Catalog.snapshot().Sources[len(h.Catalog.snapshot().Sources)-1].PluginRevision
+	if revAfter == revBefore {
+		t.Fatal("expected PluginRevision to change on re-login")
+	}
+	if usage := pluginJSON(t, h, "GET", path+"/usage", nil); !strings.Contains(string(usage), `"balance":"key:fresh-key"`) {
+		t.Fatalf("expected refreshed usage after re-login, got %s", usage)
+	}
+
+	// 3. Sign out returns ok:true, clears credentials and cached provider state, and blocks usage.
+	signedOut := pluginJSON(t, h, "POST", path+"/auth", map[string]any{"action": "signOut"})
+	var signOutReply modelplugins.AuthReply
+	if err := json.Unmarshal(signedOut, &signOutReply); err != nil || !signOutReply.OK {
+		t.Fatalf("expected signOut ok:true, got %s (%v)", signedOut, err)
+	}
+	if readInfo().SignedIn {
+		t.Fatal("expected source to be signed out")
+	}
+	saved, err := h.Plugins.ReadSource(source.SourceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cached, err := h.Plugins.CachedProvider(saved); err == nil && cached.SignedIn {
+		t.Fatal("cached provider remained signed in after sign-out")
+	}
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("GET", "/v1/model-gateway/plugins"+path+"/usage", nil))
+	if w.Code != 409 || !strings.Contains(w.Body.String(), "MODEL_PLUGIN_SIGN_IN_FAILED") {
+		t.Fatalf("expected 409 after sign-out, got %d %s", w.Code, w.Body)
+	}
+
+	// 4. Sign back in after sign-out succeeds with fresh credentials.
+	pluginJSON(t, h, "POST", path+"/auth", map[string]any{"action": "apiKey", "method": 0, "key": "restored-key"})
+	if !readInfo().SignedIn {
+		t.Fatal("expected source to be signed in after re-authentication")
+	}
+	if usage := pluginJSON(t, h, "GET", path+"/usage", nil); !strings.Contains(string(usage), `"balance":"key:restored-key"`) {
+		t.Fatalf("expected restored usage after sign-in, got %s", usage)
+	}
+}

@@ -43,3 +43,7 @@ type DirectoryEvidence struct {
 func (s *Selector) InvalidateQuota(source, account string) {
 	s.quota.invalidate(source, account)
 }
+
+func (s *Selector) InvalidateSourceQuota(source string) {
+	s.quota.invalidateSource(source)
+}

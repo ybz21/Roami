@@ -220,7 +220,7 @@ func (h *Handler) pluginsManagement(w http.ResponseWriter, r *http.Request) bool
 			pluginFailure(w, err)
 			return true
 		}
-		if result.OK && input.Action == "apiKey" || input.Action == "signOut" {
+		if result.OK && (input.Action == "apiKey" || input.Action == "signOut") {
 			_, _ = h.Plugins.Provider(r.Context(), source)
 		}
 		result.Invalid = result.Error != ""
@@ -306,6 +306,7 @@ func (h *Handler) importModelPlugin(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) pluginAuthChanged(id string) error {
+	h.routing.InvalidateSourceQuota(id)
 	s := h.Catalog
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -41,6 +41,17 @@ func (c *quotaCache) invalidate(source, account string) {
 	c.mu.Unlock()
 }
 
+func (c *quotaCache) invalidateSource(source string) {
+	prefix := source + "/"
+	c.mu.Lock()
+	for key := range c.entries {
+		if strings.HasPrefix(key, prefix) {
+			delete(c.entries, key)
+		}
+	}
+	c.mu.Unlock()
+}
+
 func (c *quotaCache) read(ctx context.Context, manager *modelplugins.Manager, source modelplugins.Source, account string) (modelplugins.Quota, bool) {
 	key := source.ID + "/" + account
 	now := time.Now()

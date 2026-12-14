@@ -110,6 +110,9 @@ html[data-keyboard="open"] .tt-model-source-footer { padding-bottom:calc(var(--s
 .tt-model-plugin-import, .tt-model-plugin-settings { display: flex; flex-direction: column; gap: var(--sp-3); }
 .tt-model-plugin-settings { box-sizing:border-box; min-width:0; width:100%; max-width:var(--content-form); padding:0 0 var(--sp-4); border-bottom: 1px solid var(--border-subtle); }
 .tt-model-plugin-settings > p { margin:0; }
+.tt-model-plugin-status { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:var(--sp-2); }
+.tt-model-plugin-status > p { margin:0; }
+.tt-model-plugin-status-actions { display:flex; align-items:center; flex-wrap:wrap; gap:var(--sp-2); }
 .tt-model-plugin-signin { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-2); }
 .tt-model-plugin-signin p { white-space: pre-wrap; overflow-wrap: anywhere; }
 .tt-model-plugin-options { display: flex; flex-direction: column; gap: var(--sp-3); }
