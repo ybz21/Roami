@@ -10,6 +10,8 @@ export default {
   'file.pathCopied': '已复制路径',
   'file.copyContent': '复制文件内容',
   'file.contentCopied': '已复制文件内容',
+  'file.copyRendered': '复制渲染内容',
+  'file.renderedCopied': '已复制渲染内容',
   'file.truncatedShort': '仅显示前 512 KB',
   'file.truncatedLong': '文件较大，仅显示前 512 KB',
   'file.tablePreviewTitle': '{kind} 表格预览 · 最多 80 行 / 12 列',

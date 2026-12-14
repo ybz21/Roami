@@ -1,7 +1,7 @@
 // HTML 展示：不在前端拼 DOM，直接 iframe 后端服务代理(/api/file/serve/<绝对路径> 以
 // text/html 直出)，脚本/样式按原样运行；绝对路径进 URL 路径 → 同目录相对引用(css/js/img)
 // 能被浏览器解析到同目录资源。key 绑 mtime → 文件被外部(cc/codex)改动时 iframe 自动重载。
-import { useCallback, useEffect, useRef } from 'react'
+import { type RefObject, useCallback, useEffect, useRef } from 'react'
 import { useThemeMode } from '../../../theme'
 import { useFileViewState, type FrameScroll } from './file-view-state'
 
@@ -17,17 +17,19 @@ function isDarkColor(rgb: string) {
   return (0.299 * r + 0.587 * g + 0.114 * b) / 255 < 0.5
 }
 
-export function HtmlView({ path, rawUrl, name, mtime, height }: {
+export function HtmlView({ path, rawUrl, name, mtime, height, frameRef }: {
   /** 滚动位置按它记：切走再切回来还在原处 */
   path: string
   rawUrl: string
   name: string
   mtime?: number
   height: string
+  frameRef?: RefObject<HTMLIFrameElement | null>
 }) {
   const { recallFrameScroll, rememberFrameScroll } = useFileViewState()
   const { mode } = useThemeMode()
-  const ref = useRef<HTMLIFrameElement>(null)
+  const localRef = useRef<HTMLIFrameElement>(null)
+  const ref = frameRef ?? localRef
 
   // iframe 里是另一份文档：外面的 color-scheme 不跨帧传，给 iframe 元素铺的底也盖不住它的
   // 画布。于是深色页面在黑主题下右边挂一条白滚动条，只给卡片上色、body 不铺底的（设计稿

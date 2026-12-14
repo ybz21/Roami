@@ -93,3 +93,6 @@ html[data-pointer="coarse"] .cc-git-section-act .cc-dl { opacity: 1; }
   padding: var(--sp-1) var(--sp-2); border-top: 1px solid var(--border-subtle); }
 .tt-imgview-bar .dim { margin-left: auto; color: var(--text-dimmer);
   font: var(--fs-micro)/1 ui-monospace, monospace; }
+
+.tt-fileview-float-btn { position: relative; }
+html[data-pointer="coarse"] .tt-fileview-float-btn::after { content: ''; position: absolute; inset: -8px; }

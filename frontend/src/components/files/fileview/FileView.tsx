@@ -24,7 +24,8 @@ import { CsvView } from './CsvView'
 import { CodeView } from './CodeView'
 import { OfficeView } from './OfficeView'
 import { MediaView } from './MediaView'
-import { ChevronRight, CopyIcon, WarnIcon } from '../../../icons'
+import { CheckIcon, ChevronRight, CopyIcon, WarnIcon } from '../../../icons'
+import { copyPlainClipboard, copyRenderedClipboard, extractRenderedClipboard } from './rendered-clipboard'
 
 export function FileView(props: Parameters<typeof FileViewBody>[0]) {
   const scope = useFileResourceScope(props.path, props.forcePreview)
@@ -92,9 +93,24 @@ function FileViewBody({
   const [draft, setDraft] = useState(() => savedEdit?.draft || '') // 编辑器当前文本
   const [saving, setSaving] = useState(false)
   const [stale, setStale] = useViewState('stale', false) // 磁盘上文件已被外部(cc/codex)改动，但本地有未保存改动没自动覆盖
+  const [copied, setCopied] = useState(false)
+  const copiedTimer = useRef<number | null>(null)
+  const markdownContentRef = useRef<HTMLDivElement>(null)
+  const htmlFrameRef = useRef<HTMLIFrameElement>(null)
   const { message } = AntApp.useApp()
   const { t } = useI18n()
   const { mode } = useThemeMode()
+
+  useEffect(() => () => {
+    if (copiedTimer.current !== null) window.clearTimeout(copiedTimer.current)
+  }, [])
+  useEffect(() => {
+    setCopied(false)
+    if (copiedTimer.current !== null) {
+      window.clearTimeout(copiedTimer.current)
+      copiedTimer.current = null
+    }
+  }, [path, source, forcePreview])
 
   // 可编辑：文本/代码/JSON/Markdown（源码）；二进制、被截断的大文件、表格/图片/PDF/Office 不可编辑。
   const editable = !!data && !data.binary && !data.truncated && !isSheet && !rawOnly
@@ -176,23 +192,44 @@ function FileViewBody({
       message.error(t('common.copyFailed'))
     }
   }
+  const isRenderedPreview = (isMd || isHtml) && (!source || !!forcePreview)
+  const copyLabel = t(isRenderedPreview ? 'file.copyRendered' : 'file.copyContent')
+  const markCopied = () => {
+    setCopied(true)
+    if (copiedTimer.current !== null) window.clearTimeout(copiedTimer.current)
+    copiedTimer.current = window.setTimeout(() => {
+      setCopied(false)
+      copiedTimer.current = null
+    }, 1500)
+  }
   const copyContent = async () => {
-    if (!data?.content) return
-    try {
-      if (!navigator.clipboard?.writeText) throw new Error('clipboard unavailable')
-      await navigator.clipboard.writeText(data.content)
+    const sourceText = editable ? draft : (data?.content || '')
+    if (!sourceText) return
+    if (isRenderedPreview) {
+      let renderedRoot: HTMLElement | null = null
+      if (isMd) {
+        renderedRoot = markdownContentRef.current
+      } else if (isHtml) {
+        try { renderedRoot = htmlFrameRef.current?.contentDocument?.body ?? null } catch { renderedRoot = null }
+      }
+      const payload = renderedRoot ? extractRenderedClipboard(renderedRoot, { preserveInlineStyles: isHtml }) : null
+      if (payload) {
+        const ok = await copyRenderedClipboard(payload)
+        if (ok) {
+          markCopied()
+          message.success(t('file.renderedCopied'))
+        } else {
+          message.error(t('common.copyFailed'))
+        }
+        return
+      }
+    }
+    const ok = await copyPlainClipboard(sourceText)
+    if (ok) {
+      markCopied()
       message.success(t('file.contentCopied'))
-    } catch {
-      const field = document.createElement('textarea')
-      field.value = data.content
-      field.style.position = 'fixed'
-      field.style.opacity = '0'
-      document.body.appendChild(field)
-      let copied = false
-      try { field.select(); copied = document.execCommand('copy') } catch { /* show failure below */ }
-      finally { field.remove() }
-      if (copied) message.success(t('file.contentCopied'))
-      else message.error(t('common.copyFailed'))
+    } else {
+      message.error(t('common.copyFailed'))
     }
   }
   const resolvePreviewHref = (href: string, refKind: 'link' | 'image') => {
@@ -235,7 +272,7 @@ function FileViewBody({
         <Button size="small" onClick={() => setAgentPick(true)}>{t('file.openInAgent')}</Button>
       )}
       <Button size="small" onClick={copyPath}>{t('file.copyPath')}</Button>
-      {data && !data.binary && (isMd || isHtml || isSheet) && <Button size="small" onClick={() => void copyContent()}>{t('file.copyContent')}</Button>}
+      {data && !data.binary && (isMd || isHtml || isSheet) && <Button size="small" onClick={() => void copyContent()}>{copyLabel}</Button>}
       <Button size="small" href={downloadUrl} download={downloadName}>{t('file.download')}</Button>
       <a href={rawUrl} target="_blank" rel="noreferrer" style={{ color: 'var(--text-dim)', fontSize: 12 }}>{t('file.raw')}</a>
       {inline && !tabbed && !onBack && <IconButton title={t('file.closePreview')} onClick={onClose}><CloseIcon /></IconButton>}
@@ -263,9 +300,9 @@ function FileViewBody({
               {isSheet
                 ? <CsvView path={path} text={data.content} sep={extOf(path) === 'tsv' ? '\t' : ','} height={previewHeight} inline={inline} truncated={data.truncated} />
                 : isMd && (!source || forcePreview)
-                  ? <MarkdownView path={path} content={data.content} accent={accent} height={previewHeight} pad={forcePreview ? '0 8px' : undefined} resolveHref={resolvePreviewHref} onLinkClick={openPreviewLink} />
+                  ? <MarkdownView path={path} content={data.content} accent={accent} height={previewHeight} pad={forcePreview ? '0 8px' : undefined} resolveHref={resolvePreviewHref} onLinkClick={openPreviewLink} contentRef={markdownContentRef} />
                   : isHtml && (!source || forcePreview)
-                    ? <HtmlView path={path} rawUrl={serveUrl} name={name} mtime={data.mtime} height={previewHeight} />
+                    ? <HtmlView path={path} rawUrl={serveUrl} name={name} mtime={data.mtime} height={previewHeight} frameRef={htmlFrameRef} />
                     : <CodeView stateKey={path} value={draft} language={monacoLangOf(path)} dark={mode === 'dark'} readOnly={!editable} tabbed={inline || tabbed} height={previewHeight} onChange={setDraft} onSave={() => saveRef.current()} />}
               {data.truncated && <div style={{ color: '#d29922', fontSize: 12, marginTop: 6, display: 'flex', alignItems: 'center', gap: 5 }}><WarnIcon size={12} />{t('file.truncatedLong')}</div>}
             </>
@@ -301,8 +338,8 @@ function FileViewBody({
               {(isMd || isHtml) && !forcePreview && <Tooltip title={source ? t('file.preview') : t('file.source')} placement="bottom">
                 <Button type="text" size="small" onClick={() => setSource((s) => !s)} aria-label={source ? t('file.preview') : t('file.source')} style={{ color: !source ? accent : 'var(--text-dim)', width: 28, height: 28, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}><PreviewIcon /></Button>
               </Tooltip>}
-              <Tooltip title={t('file.copyContent')} placement="bottom">
-                <Button type="text" size="small" onClick={() => void copyContent()} aria-label={t('file.copyContent')} style={{ color: 'var(--text-dim)', width: 28, height: 28, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}><CopyIcon size={16} /></Button>
+              <Tooltip title={copyLabel} placement="bottom">
+                <Button type="text" size="small" className="tt-fileview-float-btn" onClick={() => void copyContent()} aria-label={copyLabel} style={{ color: copied ? 'var(--ok)' : 'var(--text-dim)', width: 28, height: 28, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>{copied ? <CheckIcon size={16} /> : <CopyIcon size={16} />}</Button>
               </Tooltip>
               {!forcePreview && onPreviewToSide && (
                 <Tooltip title={t('file.previewToSide')} placement="bottom">
