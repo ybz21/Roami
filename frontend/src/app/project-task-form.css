@@ -71,8 +71,6 @@
 
 .tt-project-task-page .prj-go { flex: 1; min-width: 0; }
 .tt-project-task-page .tt-composer > .tt-review-row { padding-inline: 0; }
-.tt-composer > .tt-task-model-fields { padding: var(--sp-3); }
-.tt-project-task-page .tt-task-model-fields { padding-inline: 0; }
 
 html[data-pointer="coarse"] :is(.tt-project-task-page, .tt-project-task-options) :is(.ant-select, .ant-select-item, .tt-pill, .prj-go) {
   min-height: var(--tap);

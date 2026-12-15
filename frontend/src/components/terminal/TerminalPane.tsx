@@ -1165,34 +1165,41 @@ export default function TerminalPane(props: {
   ) : null
 
   // 工具条分三段：左=会话身份与动作，中=面板开关，右（分段组）=只读的画面控制
-  const connLabel = st === 'exited' ? t('terminal.status.exited') : activeNeedsInput ? t('session.waiting') : st === 'connected' ? t('terminal.status.connected') : st === 'connecting' ? t('terminal.status.connecting') : t('terminal.status.disconnected')
+  const activeNative = !!(active && nativeSessionId(active))
+  const connLabel = activeNative
+    ? (activeNeedsInput ? t('session.waiting') : active && activityMap?.[active]?.running ? t('mobile.st.running') : t('terminal.status.connected'))
+    : st === 'exited' ? t('terminal.status.exited') : activeNeedsInput ? t('session.waiting') : st === 'connected' ? t('terminal.status.connected') : st === 'connecting' ? t('terminal.status.connecting') : t('terminal.status.disconnected')
   const sessionLead = (
     <>
       <span className="tt-status">{statusDot(dot, 7)}{connLabel}</span>
-      {activeChatViews.map(({ agent, chat, toggle }) => <AgentViewToggle key={agent} agent={agent} chat={chat} onToggle={toggle} />)}
+      {activeNative
+        ? <span className="tt-tbtn agent-view-toggle is-static"><AgentLogo kind="native" size={14} /><span>{agentName('native')}</span></span>
+        : activeChatViews.map(({ agent, chat, toggle }) => <AgentViewToggle key={agent} agent={agent} chat={chat} onToggle={toggle} />)}
     </>
   )
-  const sessionToolbar = active && (nativeSessionId(active) || preparingSession(active)) ? null : (
+  const sessionToolbar = active && preparingSession(active) ? null : (
     <div className="tt-tbar tt-session-toolbar">
       {sessionLead}<span className="tt-sep" />
-      <Dropdown
-        trigger={['click']}
-        onOpenChange={(open) => { if (open && active) void refreshLayoutMenuState(active) }}
-        menu={{
-          items: buildTerminalLayoutMenu(t, layoutMenuState) as any,
-          onClick: ({ key }) => {
-            if (!active) return
-            const action = parseTerminalLayoutMenuKey(key)
-            if (action) void runTerminalAction(active, action)
-          },
-        }}
-        placement="bottomLeft"
-      >
-        <button type="button" className="tt-tbtn">{TI.tmux}<span>{t('terminal.layoutMenu')}</span><span style={{ color: 'var(--text-dimmer)', display: 'inline-flex' }}><ChevronDown size={11} /></span></button>
-      </Dropdown>
+      {!activeNative && (
+        <Dropdown
+          trigger={['click']}
+          onOpenChange={(open) => { if (open && active) void refreshLayoutMenuState(active) }}
+          menu={{
+            items: buildTerminalLayoutMenu(t, layoutMenuState) as any,
+            onClick: ({ key }) => {
+              if (!active) return
+              const action = parseTerminalLayoutMenuKey(key)
+              if (action) void runTerminalAction(active, action)
+            },
+          }}
+          placement="bottomLeft"
+        >
+          <button type="button" className="tt-tbtn">{TI.tmux}<span>{t('terminal.layoutMenu')}</span><span style={{ color: 'var(--text-dimmer)', display: 'inline-flex' }}><ChevronDown size={11} /></span></button>
+        </Dropdown>
+      )}
       {/* 「新标签」进了标签右键菜单（标签条上已有「新建」）；文件 / Git 归右栏活动条；
           语音归 composer——22 设计 §3.3 去掉的四枚。独立页（左停靠）没有右栏，文件 / Git 仍在这 */}
-      {active && <TBtn icon={TI.tmux} label={t('session.process.title')} onClick={() => setProcessSession(active)} />}
+      {active && !activeNative && <TBtn icon={TI.tmux} label={t('session.process.title')} onClick={() => setProcessSession(active)} />}
       {active && <TBtn icon={TI.rename} label={t('session.rename')} title={t('session.renameTitle')} onClick={() => setRenameSession(active)} />}
       {/* 终端视图的话筒：识别结果填到命令行上，回车才发（同 /type 的约定）。对话视图的话筒在 composer 里，不重复。
           不看 showVoiceButton：那个开关管的是手机上的悬浮圆钮；工具条这枚和 composer 里那枚一样常在 */}
@@ -1203,18 +1210,22 @@ export default function TerminalPane(props: {
       <TBtn icon={promptOff ? TI.bellOff : TI.bellOn} label={t('prompt.popup')} on={!promptOff}
         title={promptOff ? t('prompt.popupOff') : t('prompt.popupOn')} onClick={togglePromptOff} />
       <span className="tt-spacer" />
-      <span className="tt-tgroup">
-        <TBtn icon={TI.scrollUp} title={t('terminal.scrollHistory')} onClick={() => active && termRefs.current[active]?.scroll(-12)} />
-        <TBtn icon={TI.toBottom} title={t('terminal.toBottom')} onClick={() => active && termRefs.current[active]?.toBottom()} />
-      </span>
-      <span className="tt-tgroup" style={{ marginLeft: 6 }}>
-        <TBtn label={<span style={{ fontWeight: 600 }}>A−</span>} title={t('terminal.decreaseFont')} onClick={() => setFontSize(Math.max(10, fontSize - 1))} />
-        <TBtn label={<span style={{ fontWeight: 600 }}>A+</span>} title={t('terminal.increaseFont')} onClick={() => setFontSize(Math.min(22, fontSize + 1))} />
-      </span>
-      <span className="tt-tgroup" style={{ marginLeft: 6 }}>
-        <TBtn icon={TI.redraw} title={t('terminal.redraw')} onClick={() => active && termRefs.current[active]?.redraw()} />
-        <TBtn icon={TI.reconnect} title={t('terminal.reconnect')} onClick={() => active && termRefs.current[active]?.reconnect()} />
-      </span>
+      {!activeNative && (
+        <>
+          <span className="tt-tgroup">
+            <TBtn icon={TI.scrollUp} title={t('terminal.scrollHistory')} onClick={() => active && termRefs.current[active]?.scroll(-12)} />
+            <TBtn icon={TI.toBottom} title={t('terminal.toBottom')} onClick={() => active && termRefs.current[active]?.toBottom()} />
+          </span>
+          <span className="tt-tgroup" style={{ marginLeft: 6 }}>
+            <TBtn label={<span style={{ fontWeight: 600 }}>A−</span>} title={t('terminal.decreaseFont')} onClick={() => setFontSize(Math.max(10, fontSize - 1))} />
+            <TBtn label={<span style={{ fontWeight: 600 }}>A+</span>} title={t('terminal.increaseFont')} onClick={() => setFontSize(Math.min(22, fontSize + 1))} />
+          </span>
+          <span className="tt-tgroup" style={{ marginLeft: 6 }}>
+            <TBtn icon={TI.redraw} title={t('terminal.redraw')} onClick={() => active && termRefs.current[active]?.redraw()} />
+            <TBtn icon={TI.reconnect} title={t('terminal.reconnect')} onClick={() => active && termRefs.current[active]?.reconnect()} />
+          </span>
+        </>
+      )}
       {/* Focus 与「返回分栏」是同一枚按钮的两态（14 §7.2）：不额外插一条只在
           Focus 时出现的横条——那种横条会让 Focus 前后的工具条高度跳一下。 */}
       {focus && (

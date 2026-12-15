@@ -39,7 +39,11 @@ def origin_turn(db, owner, turn_id=None, task_id=None):
             if source["parent_task_id"]:
                 task_id = source["parent_task_id"]
                 continue
-            if source["turn_id"] is None:
+            if source["turn_id"] is None or row(
+                db,
+                "SELECT 1 FROM task_attempts WHERE task_id=? AND native_branch_id=? LIMIT 1",
+                (source["id"], source["origin_branch_id"]),
+            ):
                 return {
                     "id": source["id"],
                     "node_kind": "task",

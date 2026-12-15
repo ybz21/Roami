@@ -308,3 +308,55 @@ async def test_standalone_native_sessions_run_concurrent_independent_loops(store
     finally:
         release.set()
         await runtime.close()
+
+
+async def test_standalone_native_session_with_development_rsi_avoids_trace_cycle(store, tmp_path):
+    workdir = tmp_path / "repo"
+    workdir.mkdir()
+    runtime = Runtime(store, ConversationModel(), development_rsi=True)
+    runtime.improvement.ledger.path.parent.mkdir(parents=True, exist_ok=True)
+    runtime.improvement.ledger.path.write_text("", encoding="utf-8")
+    await runtime.start()
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=create_app(runtime)),
+            base_url="http://test",
+            headers={"X-Roami-Owner": "alice"},
+        ) as client:
+            created = await client.post(
+                "/v1/native-sessions",
+                json={
+                    "requestKey": "rsi-standalone-1",
+                    "title": "RSI Check",
+                    "task": "Inspect repository",
+                    "directory": str(workdir),
+                },
+            )
+            assert created.status_code == 202
+            task_id = created.json()["data"]["taskId"]
+            await until(
+                store,
+                lambda db: row(
+                    db, "SELECT id FROM tasks WHERE id=? AND state='succeeded'", (task_id,)
+                ),
+            )
+            trace = await runtime.traces.get("alice", task_id=task_id)
+            assert trace["traceId"] == task_id
+
+            steered = await client.post(
+                f"/v1/tasks/{task_id}/steer",
+                json={"requestKey": "rsi-standalone-steer", "revision": 1, "text": "Follow up"},
+            )
+            assert steered.status_code == 202
+            await until(
+                store,
+                lambda db: row(
+                    db,
+                    "SELECT id FROM tasks WHERE id=? AND revision=2 AND state='succeeded'",
+                    (task_id,),
+                ),
+            )
+            trace_after = await runtime.traces.get("alice", task_id=task_id)
+            assert trace_after["traceId"] == task_id
+    finally:
+        await runtime.close()

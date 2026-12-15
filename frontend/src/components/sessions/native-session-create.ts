@@ -1,7 +1,7 @@
 import { useRef } from 'react'
 import { api } from '../../api'
 import type { useI18n } from '../../i18n'
-import { modelChoiceRequest, type ModelChoice } from '../capabilities/models/ModelSelectionFields'
+import { defaultModelChoice, modelChoiceRequest, type ModelChoice } from '../capabilities/models/ModelSelectionFields'
 import { nodeApi } from '../cluster/node-url'
 import { refreshSessionLists } from './native-session-list'
 import { lifecycleRequestError } from './session-lifecycle'
@@ -10,7 +10,7 @@ export function useNativeSessionCreate() {
   const request = useRef<{ signature: string; key: string } | null>(null)
   return {
     reset: () => { request.current = null },
-    create: async (title: string, task: string, directory: string, choice: ModelChoice) => {
+    create: async (title: string, task: string, directory: string, choice: ModelChoice = defaultModelChoice) => {
       const route = '/agent/native-sessions'
       const destination = nodeApi(route)
       const body = {

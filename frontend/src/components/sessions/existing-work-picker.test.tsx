@@ -130,7 +130,7 @@ describe('开任务 · 「已有」选择器', () => {
     expect(body('/worktree-sessions')).toHaveLength(0)
   })
 
-  it('切换项目时保留任务和 Roami 选项，按新项目目录提交', async () => {
+  it('切换项目时保留任务和 Roami 选项，使用默认模型按新项目目录提交', async () => {
     const openTerm = vi.fn()
     const composer = (dir: string) => <I18nProvider><AntApp>
       <TaskComposer dir={dir} isGit allowNative openTerm={openTerm} />
@@ -138,15 +138,16 @@ describe('开任务 · 「已有」选择器', () => {
     const { rerender } = render(composer('/repo'))
     fireEvent.change(screen.getByRole('textbox', { name: '描述任务' }), { target: { value: '检查项目选择' } })
     fireEvent.click(screen.getByRole('button', { name: 'Roami' }))
-    fireEvent.click(screen.getByRole('checkbox', { name: '仅免费' }))
+    expect(screen.queryByRole('checkbox', { name: '仅免费' })).toBeNull()
 
     rerender(composer('/other-project'))
     fireEvent.click(screen.getByRole('button', { name: /开\s*干/ }))
 
     await waitFor(() => expect(openTerm).toHaveBeenCalledWith('native:session-1'))
     expect(body('/agent/native-sessions')).toEqual([expect.objectContaining({
-      task: '检查项目选择', directory: '/other-project', model: 'auto', freeOnly: true,
+      task: '检查项目选择', directory: '/other-project', freeOnly: false,
     })])
+    expect(body('/agent/native-sessions')[0].model).toBeUndefined()
     expect(body('/session-lifecycle/operations')).toHaveLength(0)
   })
 })
