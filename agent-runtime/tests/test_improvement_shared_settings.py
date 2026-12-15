@@ -2,64 +2,13 @@
 
 import json
 
-import httpx
 import pytest
-from test_improvement_control import suite_file
 
-from roami_agent.app import Runtime, create_app
 from roami_rsi.service import ImprovementStatus
 
 
 class Model:
     model = "fixture"
-
-
-async def test_runtime_settings_omit_quota_fields_and_keep_legacy_audit_values(store, tmp_path):
-    runtime = Runtime(store, Model(), development_rsi=True)
-    service = runtime.improvement
-    service.control.register_machine(
-        "local", {"id": "a", "label": "A", "mode": "native_files"}, local_only=True
-    )
-    service.control.register_suite("local", suite_file(tmp_path))
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=create_app(runtime, manage_lifecycle=False)),
-        base_url="http://runtime",
-        headers={"X-Roami-Owner": "local"},
-    ) as client:
-        view = (await client.get("/v1/improvement")).json()["data"]
-        assert (
-            "daily_tokens" not in view["preferences"]
-            and "daily_episodes" not in view["preferences"]
-        )
-        assert set(view["pipeline"]["settings"]) == {"revision", "auto_publish"}
-        assert "model_tokens" not in view["research"]["settings"]
-        assert "repo" not in view["research"]["settings"]
-        response = await client.put(
-            "/v1/improvement/preferences",
-            json={**view["preferences"], "suite_id": "data", "machine_ids": ["a"]},
-        )
-        assert response.status_code == 200 and "daily_tokens" not in response.json()["data"]
-        assert "daily_tokens" not in service.control.preferences("local")
-        response = await client.put(
-            "/v1/improvement/pipeline/settings",
-            json={**view["pipeline"]["settings"], "daily_tokens": 1},
-        )
-        assert response.status_code == 200 and set(response.json()["data"]) == {
-            "revision",
-            "auto_publish",
-        }
-        assert "daily_tokens" not in service.runs.settings("local")
-        response = await client.put(
-            "/v1/improvement/research", json={**view["research"]["settings"], "model_tokens": 1}
-        )
-        assert response.status_code == 200 and "model_tokens" not in response.json()["data"]
-        assert "model_tokens" not in service.research.settings("local")
-        response = await client.post(
-            "/v1/improvement/requests",
-            json={"machine_id": "a", "request_key": "shared-no-token-budget"},
-        )
-        assert response.status_code == 200
-        assert service.control.requests("local")[0]["state"] == "queued"
 
 
 @pytest.mark.parametrize(

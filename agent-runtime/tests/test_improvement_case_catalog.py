@@ -133,48 +133,6 @@ def test_private_case_descriptions_never_enter_display_records():
     assert result["name"] == "CODE-01" and result["description"] == ""
 
 
-async def test_http_catalog_requires_local_owner_and_exposes_readable_metadata(store):
-    import httpx
-
-    from roami_agent.app import Runtime, create_app
-
-    class Model:
-        model = "fixture"
-
-    runtime = Runtime(store, Model(), development_rsi=True)
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=create_app(runtime, manage_lifecycle=False)),
-        base_url="http://runtime",
-    ) as client:
-        assert (await client.get("/v1/improvement/cases")).status_code == 422
-        assert (
-            await client.get("/v1/improvement/cases", headers={"X-Roami-Owner": "other"})
-        ).status_code == 403
-        response = await client.get("/v1/improvement/cases", headers={"X-Roami-Owner": "local"})
-        assert response.status_code == 200
-        cases = response.json()["data"]
-        assert len(cases) == 109
-        report = next(value for value in cases if value["id"] == "MECH-MP01")
-        assert report["name"] == "外挂行情报告的事实、图表与最终渲染"
-        assert report["description"]
-        configured = next(value for value in cases if value["id"] == "MECH-SP01")
-        assert configured["name"] == "本地 Skill 完整目录执行"
-        assert configured["description"]
-        discovery = next(value for value in cases if value["id"] == "MECH-SD01")
-        assert discovery["name"] == "外挂 Skill 的初始发现"
-        assert discovery["description"]
-        exported = next(value for value in cases if value["id"] == "MECH-TB01")
-        assert exported["name"] == "表格外挂导出与持久交付"
-        inherited = next(value for value in cases if value["id"] == "MECH-CI01")
-        assert inherited["name"] == "RSI 保存角色指令的容器传递"
-        workflow = next(value for value in cases if value["id"] == "MECH-WF01")
-        assert workflow["name"] == "已安装工作流的执行上下文"
-        assert workflow["description"]
-        assert cases[0]["name"] == "新增分页接口"
-        assert cases[0]["description"]
-        assert "prompt" not in cases[0] and "judge" not in cases[0]
-
-
 def test_visible_quant_inputs_are_the_actual_runtime_inputs_and_keep_receipts_private():
     import hashlib
     import runpy

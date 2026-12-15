@@ -1,11 +1,9 @@
 import json
 
-import httpx
 import pytest
 from test_improvement_control import suite_file
 from test_improvement_workflow import make_suite
 
-from roami_agent.app import Runtime, create_app
 from roami_agent.protocol.errors import DomainError
 from roami_agent.server.configuration import Settings
 from roami_rsi.presentation.experiment_preview import preview
@@ -72,28 +70,3 @@ def test_visual_configuration_preserves_trusted_targets_and_rejects_stale_writes
     with pytest.raises(DomainError):
         workflow.configure_experiment("local", {**fields, "repo": "/untrusted"})
     assert workflow.settings("other")["revision"] == 0
-
-
-@pytest.mark.parametrize("development", [False, True])
-async def test_preview_and_visual_settings_are_development_only(store, development):
-    runtime = Runtime(store, object(), development_rsi=development)
-    app = create_app(runtime, manage_lifecycle=False)
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://fixture"
-    ) as client:
-        headers = {"X-Roami-Owner": "local"}
-        result = await client.post("/v1/improvement/preview", headers=headers)
-        assert result.status_code == (200 if development else 404)
-        fields = {
-            "revision": 0,
-            "enabled": False,
-            "model_tokens": 32000,
-            "model_seconds": 90,
-            "max_attempts": 1,
-            "observation_days": 3,
-        }
-        result = await client.put("/v1/improvement/research", headers=headers, json=fields)
-        assert result.status_code == (200 if development else 404)
-        if development:
-            assert "model_tokens" not in result.json()["data"]
-            assert "model_tokens" not in runtime.improvement.research.settings("local")

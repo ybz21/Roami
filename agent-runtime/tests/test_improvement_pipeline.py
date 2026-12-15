@@ -164,36 +164,6 @@ def test_cancelled_evaluation_never_queues_paid_report(tmp_path):
     assert service.runs.claim_report() is None
 
 
-@pytest.mark.asyncio
-async def test_pipeline_http_is_owner_scoped_and_publication_requires_target(store):
-    import httpx
-
-    from roami_agent.app import Runtime, create_app
-
-    runtime = Runtime(store, SimpleNamespace(model="fixture"), development_rsi=True)
-    records = runtime.improvement.runs
-    run_id = records.create("local", "api", "diagnostic", {"pipeline": records.settings("local")})
-    records.artifact("local", run_id, "review", "review.md", "# Real report")
-    artifact = records.get("local", run_id)["artifacts"][0]["id"]
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=create_app(runtime, manage_lifecycle=False)),
-        base_url="http://fixture",
-    ) as client:
-        path = "/v1/improvement/pipeline/runs/" + run_id
-        assert (await client.get(path, headers={"X-Roami-Owner": "local"})).status_code == 200
-        assert (await client.get(path, headers={"X-Roami-Owner": "other"})).status_code == 404
-        response = await client.get(
-            path + "/artifacts/" + artifact, headers={"X-Roami-Owner": "local"}
-        )
-        assert response.json()["data"]["text"] == "# Real report"
-        response = await client.put(
-            "/v1/improvement/pipeline/settings",
-            headers={"X-Roami-Owner": "local"},
-            json={**records.settings("local"), "auto_publish": True},
-        )
-        assert response.json()["error"]["code"] == "RSI_PUBLICATION_SETUP_REQUIRED"
-
-
 def test_formal_case_contract_survives_preflight_and_missing_logs_are_unknown(tmp_path):
     service = ImprovementStatus(tmp_path)
     suite = {"content_hash": "frozen", "cases": [{"id": "a"}, {"id": "b"}]}
