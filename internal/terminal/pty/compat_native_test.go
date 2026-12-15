@@ -297,3 +297,17 @@ func TestNativeSinglePanePassiveAttachDoesNotResizeUntilFocus(t *testing.T) {
 	capAfter, _ := host.Capture(ctx, sessionbackend.Target{SessionID: ref.SessionID, PaneID: ref.PaneID}, sessionbackend.CaptureOpts{})
 	t.Fatalf("pane did not resize on focus: got %dx%d, want 120x40", capAfter.Mode.Cols, capAfter.Mode.Rows)
 }
+
+func TestAppendSnapshotMouseMode(t *testing.T) {
+	if got := string(appendSnapshotMouseMode([]byte("snap"), nil)); got != "snap" {
+		t.Fatalf("nil mode changed snapshot: %q", got)
+	}
+	on := &sessionbackend.TerminalMode{AltScreen: true, MouseOn: true, MouseSGR: true}
+	if got := string(appendSnapshotMouseMode([]byte("snap"), on)); got != "snap\x1b[?1000h\x1b[?1006h" {
+		t.Fatalf("mouse on snapshot = %q", got)
+	}
+	off := &sessionbackend.TerminalMode{AltScreen: false, MouseOn: false, MouseSGR: false}
+	if got := string(appendSnapshotMouseMode([]byte("snap"), off)); got != "snap\x1b[?1000l\x1b[?1006l" {
+		t.Fatalf("mouse off snapshot = %q", got)
+	}
+}

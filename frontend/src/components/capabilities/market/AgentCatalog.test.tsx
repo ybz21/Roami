@@ -4,7 +4,7 @@ import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { message } from 'antd'
 import { AgentCatalog } from './AgentCatalog'
 import { AgentBalance } from './AgentBalance'
-import { checkAgent, discoverAgentCatalog, installAgent, upgradeAgent, type RegisteredAgent } from '../../../agent-registry'
+import { checkAgent, discoverAgentCatalog, installAgent, readAntigravitySettings, saveAntigravitySettings, upgradeAgent, type RegisteredAgent } from '../../../agent-registry'
 import { ViewStateProvider, WorkspaceStateProvider } from '../../../view-state'
 import { WorkspaceStateStore } from '../../../workspace-state'
 import { useBackDismiss } from '../../shell/useBackDismiss'
@@ -16,7 +16,7 @@ const state = vi.hoisted(() => ({
 vi.mock('../models/AgentModels', () => ({ default: ({ setup }: { setup?: import('react').ReactNode }) => <div>{setup}</div> }))
 vi.mock('../models/RoamiAgentModels', () => ({ default: ({ onMemory }: { onMemory?: () => void }) => <div>roami-models<button onClick={onMemory}>memory</button></div> }))
 vi.mock('../models/RoamiAgentMemory', () => ({ default: ({ onBack }: { onBack: () => void }) => <button onClick={onBack}>memory-back</button> }))
-vi.mock('../../../agent-registry', async importOriginal => ({ ...(await importOriginal<typeof import('../../../agent-registry')>()), discoverAgentCatalog: vi.fn(), installAgent: vi.fn(), checkAgent: vi.fn(), upgradeAgent: vi.fn() }))
+vi.mock('../../../agent-registry', async importOriginal => ({ ...(await importOriginal<typeof import('../../../agent-registry')>()), discoverAgentCatalog: vi.fn(), installAgent: vi.fn(), checkAgent: vi.fn(), upgradeAgent: vi.fn(), readAntigravitySettings: vi.fn(), saveAntigravitySettings: vi.fn() }))
 vi.mock('../../../preferences', () => ({ usePreferences: () => [state.prefs, state.save], preferencesLoaded: () => state.loaded }))
 vi.mock('../../../layout', () => ({ useLayout: () => ({ phone: state.phone }) }))
 vi.mock('../../../visible-poll', () => ({ pollWhileVisible: (load: (signal: AbortSignal) => Promise<unknown>, interval: number | (() => number)) => {
@@ -32,7 +32,7 @@ beforeAll(() => {
   const style = window.getComputedStyle; window.getComputedStyle = element => style(element)
   window.matchMedia = vi.fn().mockImplementation(() => ({ matches: false, addListener: vi.fn(), removeListener: vi.fn(), addEventListener: vi.fn(), removeEventListener: vi.fn() }))
 })
-beforeEach(() => { vi.mocked(discoverAgentCatalog).mockResolvedValue({ agents: [{ kind: 'claude', displayName: 'Claude Code', installed: false, quota: { state: 'unknown' } }, snapshot, { kind: 'opencode', installed: false, quota: { state: 'unknown' } }, { kind: 'pi', installed: false, quota: { state: 'unknown' } }] }); state.save.mockResolvedValue(true) })
+beforeEach(() => { vi.mocked(discoverAgentCatalog).mockResolvedValue({ agents: [{ kind: 'claude', displayName: 'Claude Code', installed: false, quota: { state: 'unknown' } }, snapshot, { kind: 'opencode', installed: false, quota: { state: 'unknown' } }, { kind: 'pi', installed: false, quota: { state: 'unknown' } }] }); vi.mocked(readAntigravitySettings).mockResolvedValue({ altScreenMode: 'always', explicit: false }); vi.mocked(saveAntigravitySettings).mockImplementation(async mode => ({ altScreenMode: mode, explicit: true })); state.save.mockResolvedValue(true) })
 afterEach(() => { cleanup(); act(() => message.destroy()); vi.clearAllMocks(); state.polls = []; state.intervals = []; state.loaded = true; state.phone = false; state.prefs = { agentBalanceRefreshSeconds: 60, codexCommand: 'codex --model configured', claudeCommand: 'claude', piCommand: 'pi', opencodeCommand: 'opencode', mcodeCommand: 'mcode' } })
 
 it('keeps Roami model configuration separate from professional agent polling', () => {
@@ -265,6 +265,11 @@ it('enables Antigravity verification with standard hint without legacy API-key-o
   expect(verify.disabled).toBe(false)
   expect(screen.getByText('onboarding.verifyHint')).toBeTruthy()
   expect(screen.queryByText('capabilities.agents.antigravityManagedHint')).toBeNull()
+  const altToggle = await screen.findByRole('switch', { name: 'capabilities.agents.altScreen' })
+  await waitFor(() => expect(altToggle.getAttribute('aria-checked')).toBe('true'))
+  fireEvent.click(altToggle)
+  await waitFor(() => expect(saveAntigravitySettings).toHaveBeenCalledWith('never'))
+  await waitFor(() => expect(altToggle.getAttribute('aria-checked')).toBe('false'))
 })
 
 it('uses fast follow-up polling while quotas refresh and reuses cached cards across remounts', async () => {

@@ -135,3 +135,38 @@ func (a *Handler) UpgradeProfessionalAgent(c *gin.Context) {
 func (a *Handler) AgentRegistry(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"agents": agent.Descriptors()})
 }
+
+func (a *Handler) AgentSettings(c *gin.Context) {
+	if c.Param("kind") != "antigravity" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "INVALID_AGENT_KIND"}})
+		return
+	}
+	mode, explicit, err := agent.ReadAntigravityAltScreenMode()
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "AGENT_SETTINGS_READ_FAILED"}})
+		return
+	}
+	if !explicit {
+		mode = agent.AntigravityAltScreenAlways
+	}
+	c.JSON(http.StatusOK, gin.H{"altScreenMode": mode, "explicit": explicit})
+}
+
+func (a *Handler) SaveAgentSettings(c *gin.Context) {
+	if c.Param("kind") != "antigravity" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "INVALID_AGENT_KIND"}})
+		return
+	}
+	var req struct {
+		AltScreenMode string `json:"altScreenMode"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil || !agent.ValidAntigravityAltScreenMode(req.AltScreenMode) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "INVALID_AGENT_SETTINGS"}})
+		return
+	}
+	if err := agent.WriteAntigravityAltScreenMode(req.AltScreenMode); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "AGENT_SETTINGS_WRITE_FAILED"}})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"altScreenMode": req.AltScreenMode, "explicit": true})
+}

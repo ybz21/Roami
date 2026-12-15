@@ -413,6 +413,9 @@ func (a *Handler) lifecycleLaunch(ctx context.Context, o life.Operation) (any, e
 		command = a.antigravityNodeCommand(launch)
 		bin, args, _ = agent.AntigravityInvocation(command)
 		if bin != "" {
+			if err := agent.EnsureAntigravityDefaultAltScreenMode(); err != nil {
+				log.Printf("antigravity altScreenMode default unavailable: %v", err)
+			}
 			if merged, err := agentlifecycle.MergeAntigravityTrustedWorkspaceArgs(ctx, bin, prepared.Path, args); err == nil {
 				args = merged
 			} else {

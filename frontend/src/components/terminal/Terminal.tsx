@@ -22,6 +22,7 @@ import { synchronizeTerminalAtlas } from './terminal-atlas'
 import { createTerminalRenderer, disposeTerminalWebgl, sharedTerminalRendererPool } from './terminal-renderer'
 import { createTerminalOutputBatcher, type TerminalOutputBatcher } from './terminal-output-batcher'
 import { containsEraseScrollback, createTerminalScrollFollow, scrollRestoreTarget } from './terminal-scroll-follow'
+import { stripMouseEnableBytes, stripMouseEnableStr, type MouseMode } from './terminal-mouse-mode'
 import { bindTerminalInput, clearTerminalInputContext } from './terminal-ime'
 import { isTerminalPasteShortcut, forwardAuthorizationPaste } from './terminal-paste'
 import { useI18n } from '../../i18n'
@@ -152,36 +153,6 @@ function minContrast(): number {
 // 滤掉应用(Claude Code/Codex/vim 等)开启「鼠标上报」的 DECSET 序列 ESC[?1000/1001/1002/1003h。
 // 否则 xterm 会把鼠标事件转发给应用，本地拖选失效 → 选不中文本、无法复制。
 // 只滤显示流：应用自身仍以为鼠标开着，后端合成的滚轮(sendScroll)不受影响。
-// 字节级处理，不解码，避免拆断跨帧的多字节 UTF-8。
-const MOUSE_ON = new Set(['1000', '1001', '1002', '1003'])
-// 应用的鼠标模式，从显示流里顺手记下来：开了就把滚轮直接变成鼠标序列写进输入流（同 xterm.js），
-// 不再绕后端起 tmux 进程——那条路一忙就一卡一卡
-type MouseMode = { on: boolean; sgr: boolean }
-function noteMouseMode(mode: MouseMode, num: string, on: boolean) {
-  if (MOUSE_ON.has(num)) mode.on = on
-  else if (num === '1006') mode.sgr = on
-}
-function stripMouseEnableBytes(buf: Uint8Array, mode: MouseMode): Uint8Array {
-  let hit = false
-  for (let i = 0; i + 3 < buf.length; i++) {
-    if (buf[i] === 0x1b && buf[i + 1] === 0x5b && buf[i + 2] === 0x3f) { hit = true; break }
-  }
-  if (!hit) return buf // 常见情况：无 ESC[? 直接原样返回，零拷贝
-  const out: number[] = []
-  for (let i = 0; i < buf.length; i++) {
-    if (buf[i] === 0x1b && buf[i + 1] === 0x5b && buf[i + 2] === 0x3f) {
-      let j = i + 3, num = ''
-      while (j < buf.length && buf[j] >= 0x30 && buf[j] <= 0x39) { num += String.fromCharCode(buf[j]); j++ }
-      if (j < buf.length && (buf[j] === 0x68 || buf[j] === 0x6c)) noteMouseMode(mode, num, buf[j] === 0x68)
-      if (j < buf.length && buf[j] === 0x68 /* 'h' */ && MOUSE_ON.has(num)) { i = j; continue } // 跳过整段
-    }
-    out.push(buf[i])
-  }
-  return new Uint8Array(out)
-}
-const stripMouseEnableStr = (s: string, mode: MouseMode) => s
-  .replace(/\x1b\[\?(1000|1001|1002|1003|1006)([hl])/g, (m, num, hl) => { noteMouseMode(mode, num, hl === 'h'); return MOUSE_ON.has(num) && hl === 'h' ? '' : m })
-
 // 终端单元格坐标（0 基，含端点）
 type Cell = { col: number; row: number }
 const cmpCell = (a: Cell, b: Cell) => a.row - b.row || a.col - b.col

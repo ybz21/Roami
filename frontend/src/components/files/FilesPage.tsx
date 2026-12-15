@@ -46,7 +46,7 @@ function FilesPageContent({ openTerm }: { openTerm: (name: string) => void }) {
     const name = `${kind}-${base}-${Date.now().toString(36).slice(-5)}`
     const dir = pathDirname(file)
     try {
-      if (kind === 'mcode') {
+      if (kind === 'mcode' || kind === 'antigravity') {
         const op = await submitLifecycle('create', {
           name,
           dir,

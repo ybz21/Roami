@@ -181,12 +181,13 @@ func TestEmulatorQueriesScrollbackAndLastRealCol(t *testing.T) {
 		t.Fatalf("Cwd = %q, want /tmp/project", em.Cwd())
 	}
 
-	// Snapshot restores into a fresh emulator cleanly.
+	// Snapshot restores into a fresh emulator cleanly (including mouse tracking + SGR mode).
+	em.Feed([]byte("\x1b[?1000;1006h"))
 	snap := em.SnapshotANSI()
 	em2 := NewEmulator(40, 4, 100)
 	em2.Feed(snap)
-	if !em2.Mode().AltScreen || !strings.Contains(em2.CaptureText(10, false), "hello") {
-		t.Fatalf("snapshot replay mismatch: alt=%v text=%q", em2.Mode().AltScreen, em2.CaptureText(10, false))
+	if !em2.Mode().AltScreen || !em2.Mode().MouseOn || !em2.Mode().MouseSGR || !strings.Contains(em2.CaptureText(10, false), "hello") {
+		t.Fatalf("snapshot replay mismatch: mode=%+v text=%q", em2.Mode(), em2.CaptureText(10, false))
 	}
 }
 

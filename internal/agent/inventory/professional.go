@@ -153,6 +153,9 @@ func InstallProfessionalAgent(ctx context.Context, kind string) error {
 	if err != nil {
 		return maintenanceFailure(ctx, "AGENT_INSTALL_FAILED", output, err)
 	}
+	if kind == "antigravity" {
+		_ = agent.EnsureAntigravityDefaultAltScreenMode()
+	}
 	professionalVersions.Lock()
 	clear(professionalVersions.entries)
 	professionalVersions.Unlock()

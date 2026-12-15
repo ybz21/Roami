@@ -155,3 +155,16 @@ export async function verifyAgent(kind: string): Promise<RegisteredAgent> {
   const result = await api('POST', `/agent/professional/${encodeURIComponent(kind)}/verify`)
   return result.agent
 }
+
+export type AntigravitySettings = {
+  altScreenMode: 'always' | 'never'
+  explicit: boolean
+}
+
+export async function readAntigravitySettings(signal?: AbortSignal): Promise<AntigravitySettings> {
+  return api('GET', '/agent/professional/antigravity/settings', undefined, { signal })
+}
+
+export async function saveAntigravitySettings(altScreenMode: 'always' | 'never'): Promise<AntigravitySettings> {
+  return api('PUT', '/agent/professional/antigravity/settings', { altScreenMode })
+}

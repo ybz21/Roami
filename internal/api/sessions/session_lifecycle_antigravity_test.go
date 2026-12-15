@@ -32,6 +32,8 @@ func TestAntigravityLifecycleIsolated(t *testing.T) {
 	}
 	for _, native := range []bool{true} {
 		t.Run(fmt.Sprintf("native=%t", native), func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
 			root := os.Getenv("ROAMI_DATA")
 			a := newSessionFixture(root)
 			if native {
@@ -332,6 +334,17 @@ func TestAntigravityLifecycleIsolated(t *testing.T) {
 						}
 						if _, exists := settings["modelProvider"]; exists {
 							t.Fatalf("interactive settings changed the model provider: %s", argv[1])
+						}
+						rawUserSettings, err := os.ReadFile(filepath.Join(home, ".gemini", "antigravity-cli", "settings.json"))
+						if err != nil {
+							t.Fatalf("expected altScreenMode to be persisted to settings.json: %v", err)
+						}
+						var userSettings map[string]json.RawMessage
+						if err := json.Unmarshal(rawUserSettings, &userSettings); err != nil {
+							t.Fatal(err)
+						}
+						if got := string(userSettings["altScreenMode"]); got != `"always"` {
+							t.Fatalf("persisted altScreenMode = %s, want \"always\"", got)
 						}
 						if tc.mode == "trusted-custom-settings" && string(settings["theme"]) != `"dark"` {
 							t.Fatalf("custom theme was lost: %s", argv[1])

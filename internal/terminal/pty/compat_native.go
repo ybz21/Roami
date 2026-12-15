@@ -441,6 +441,25 @@ func serveNativeCompatWS(c *gin.Context, backend sessionbackend.SessionBackend, 
 	}
 }
 
+// appendSnapshotMouseMode ensures the web client's mouse-mode tracker stays synced on reconnect
+// even when attached to an older roami-term host whose SnapshotANSI predated mouse-mode emission.
+func appendSnapshotMouseMode(buf []byte, mode *sessionbackend.TerminalMode) []byte {
+	if mode == nil {
+		return buf
+	}
+	if mode.MouseOn {
+		buf = append(buf, "\x1b[?1000h"...)
+	} else {
+		buf = append(buf, "\x1b[?1000l"...)
+	}
+	if mode.MouseSGR {
+		buf = append(buf, "\x1b[?1006h"...)
+	} else {
+		buf = append(buf, "\x1b[?1006l"...)
+	}
+	return buf
+}
+
 // serveNativeSinglePaneWS binds one WebSocket 1:1 to a single native pane with zero character-grid
 // compositing and zero ANSI status bar, so Roami's DOM SplitTree owns layout while each xterm.js
 // instance keeps native multi-line selection, select-all, copy, and independent scrollback.
@@ -589,9 +608,10 @@ func serveNativeSinglePaneWS(
 					}
 					ctrlMu.Unlock()
 				case sessionbackend.EventSnapshot:
-					buf := make([]byte, 0, 7+len(ev.Data))
+					buf := make([]byte, 0, 23+len(ev.Data))
 					buf = append(buf, "\x1b[2J\x1b[H"...)
 					buf = append(buf, ev.Data...)
+					buf = appendSnapshotMouseMode(buf, ev.Mode)
 					if err := writeMessage(websocket.BinaryMessage, buf); err != nil {
 						return
 					}

@@ -1152,6 +1152,16 @@ func (e *Emulator) SnapshotANSI() []byte {
 	} else {
 		b.WriteString("\x1b[?2004l")
 	}
+	if e.mouseOn {
+		b.WriteString("\x1b[?1000h")
+	} else {
+		b.WriteString("\x1b[?1000l")
+	}
+	if e.mouseSGR {
+		b.WriteString("\x1b[?1006h")
+	} else {
+		b.WriteString("\x1b[?1006l")
+	}
 	if e.autoWrap {
 		b.WriteString("\x1b[?7h")
 	} else {
