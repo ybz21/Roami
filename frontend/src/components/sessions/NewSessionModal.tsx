@@ -1,7 +1,6 @@
 // ── 新建会话（prompt-first 派活）/ 派生子会话 ──
 // parent 非空 = 派生模式：同一张表单（目录默认父 cwd 可改、三选一、命名约定 prompt 全同款），
 // 仅提交路由不同（fork / fork-worktree，meta 记父子关系）。两处不再各维护一份表单。
-import ModelSelectionFields, { defaultModelChoice, type ModelChoice } from '../capabilities/models/ModelSelectionFields'
 import { useLayout } from '../../layout'
 import MobileSubPage from '../MobileSubPage'
 import './new-session-modal.css'
@@ -28,7 +27,6 @@ import { taskNameFromPrompt } from './task-name'
 export function NewSessionModal({ open, parent, onClose, onDone }: { open: boolean; parent?: string | null; onClose: () => void; onDone: (name: string) => void }) {
   const { phone } = useLayout()
   const agents = useRegisteredAgents(open)
-  const [modelChoice, setModelChoice] = useState<ModelChoice>(defaultModelChoice)
   const nativeSession = useNativeSessionCreate()
   const [prompt, setPrompt] = useState('')
   const [name, setName] = useState('')
@@ -58,7 +56,7 @@ export function NewSessionModal({ open, parent, onClose, onDone }: { open: boole
   useEffect(() => {
     if (!open) return
     setPrompt(''); setName(''); setDir(''); setAgent('claude'); setWtMode('new'); review.reset()
-    setModelChoice(defaultModelChoice); nativeSession.reset()
+    nativeSession.reset()
     setBase(''); setBranches([]); setRemoteBranches([]); setExistingWts([]); setMainPath(''); setExisting('')
     // 派生模式：目录默认父会话 cwd（可改成任意目录，与新建一致）
     if (parent) {
@@ -112,7 +110,7 @@ export function NewSessionModal({ open, parent, onClose, onDone }: { open: boole
     try {
       setCreating(true)
       if (agent === 'native') {
-        const { session, onCurrentNode } = await nativeSession.create(explicitName || taskNameFromPrompt(prompt), prompt, dir.trim(), modelChoice)
+        const { session, onCurrentNode } = await nativeSession.create(explicitName || taskNameFromPrompt(prompt), prompt, dir.trim())
         onClose()
         if (onCurrentNode) onDone(session)
         else message.info(t('modelSelection.createdOnOriginalNode'))
@@ -254,7 +252,6 @@ export function NewSessionModal({ open, parent, onClose, onDone }: { open: boole
             <Radio.Button value="none">{t('session.agentNone')}</Radio.Button>
             {agents.map(row => <Radio.Button key={row.kind} value={row.kind} disabled={!row.interactive && !prompt.trim()}>{row.displayName}</Radio.Button>)}
           </Radio.Group>
-          {agent === 'native' && <ModelSelectionFields value={modelChoice} onChange={setModelChoice} disabled={creating} />}
           <Input.TextArea placeholder={t('session.promptPlaceholder')} value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
             autoSize={{ minRows: 3, maxRows: 8 }} />

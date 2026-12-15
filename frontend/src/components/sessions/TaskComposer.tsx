@@ -16,7 +16,6 @@ import { useRegisteredAgents } from '../../agent-registry'
 import { agentName, type AgentKind } from '../../agent-kind'
 import { useI18n } from '../../i18n'
 import { usePreferences } from '../../preferences'
-import ModelSelectionFields, { type ModelChoice } from '../capabilities/models/ModelSelectionFields'
 import { taskNameFromPrompt } from './task-name'
 import { VoiceInput } from '../chat/VoiceInput'
 import { AgentLogo, ChevronDown, PaperclipIcon, TerminalIcon } from '../../icons'
@@ -56,7 +55,6 @@ export const TaskComposer = forwardRef<TaskComposerHandle, {
   const [agent, setAgent] = useState<AgentKind | 'none' | 'native'>(initialAgent)
   const native = agent === 'native'
   const nativeSession = useNativeSessionCreate()
-  const [modelChoice, setModelChoice] = useState<ModelChoice>({ model: 'auto', freeOnly: false })
   const [wtsAll, setWtsAll] = useState<any[]>([])
   // 「已有」选中值：'wt:<路径>'（进这个工作区）/ 'br:<分支>'（为这条分支开一个工作区）
   const [existing, setExisting] = useState('')
@@ -156,7 +154,7 @@ export const TaskComposer = forwardRef<TaskComposerHandle, {
     try {
       setCreating(true)
       if (native) {
-        const { session, onCurrentNode } = await nativeSession.create(taskNameFromPrompt(prompt), prompt, dir, modelChoice)
+        const { session, onCurrentNode } = await nativeSession.create(taskNameFromPrompt(prompt), prompt, dir)
         setPrompt('')
         if (onCurrentNode) openTerm(session)
         else message.info(t('modelSelection.createdOnOriginalNode'))
@@ -243,7 +241,6 @@ export const TaskComposer = forwardRef<TaskComposerHandle, {
         </span>
       </div>
       {reviewControls.row}
-      {native && <div className="tt-task-model-fields"><ModelSelectionFields value={modelChoice} onChange={setModelChoice} disabled={creating} /></div>}
     </div>
   )
 })
