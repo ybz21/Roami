@@ -27,7 +27,9 @@ class CreateNativeSession(Payload):
 
 
 class RenameNativeSession(Payload):
-    name: str = Field(min_length=1, max_length=200)
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    model: str | None = Field(default=None, max_length=300)
+    freeOnly: bool | None = None
 
 
 class CancelTask(Payload):

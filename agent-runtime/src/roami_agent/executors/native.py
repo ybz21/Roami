@@ -1,6 +1,7 @@
 """Native branches bind private task directories or selected workspaces before file admission."""
 
 import asyncio
+import hashlib
 import json
 
 from roami_agent.context.execution_brief import execution_guide, managed_handoff
@@ -241,10 +242,22 @@ class NativeExecutor:
                 await self.db.call(bind, write=True)
                 return await execute(dict(turn, workspace=workspace))
 
-            target = json.loads(task["intent_json"])["target"]
+            intent = json.loads(task["intent_json"])
+            target = intent["target"]
             if automatic_task_directory(target):
                 workspace = await prepare_task_directory(self.db.data_root, task["id"])
                 return await execute_bound(workspace)
+            if intent.get("standalone") and target["kind"] == "new_session":
+                directory = str(
+                    target.get("directory") or getattr(self.settings, "coding_directory", "") or ""
+                )
+                if directory:
+                    return await execute_bound(
+                        {
+                            "workspaceId": hashlib.sha256(directory.encode()).hexdigest(),
+                            "directory": directory,
+                        }
+                    )
             releasing_workspace = False
 
             async def run_in_workspace():

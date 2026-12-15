@@ -7,7 +7,7 @@ import { Button, App as AntApp } from 'antd'
 import { api, upload, makeClipboardImageFile } from '../../api'
 import { PromptPanel } from '../prompt'
 import { useI18n } from '../../i18n'
-import { VoiceInput } from './VoiceInput'
+import VoiceInput from './VoiceInput'
 import type { Block, Msg } from './types'
 import { groupRuns } from './runs'
 import { ToolRun } from './ToolRun'
@@ -36,12 +36,24 @@ type ReadingPosition = { height: number; top: number; firstId: string }
 type ReadingState = { position: ReadingPosition; limit: number; atBottom: boolean; seen: number }
 const firstPosition: ReadingPosition = { height: 0, top: 0, firstId: '' }
 
-export function ChatShell({ name, sessionIdentity, accent, placeholder, messages, results, renderMessage, pending, busy, liveOutput = true, mainTurnId, error, onOpenFile, tasks, status, onOpenGit, lastErrorId, hasEarlier, onLoadEarlier, onTranscriptRefresh, agent, emptyHint, active, onSend, onCommand, blockedReason, readOnly = false }: {
+export function ChatShell({ name, sessionIdentity, accent, placeholder, messages, results, renderMessage, pending, busy, liveOutput = true, mainTurnId, error, onOpenFile, tasks, status, onOpenGit, lastErrorId, hasEarlier, onLoadEarlier, onTranscriptRefresh, agent, emptyHint, active, onSend, onCommand, onStop, stopDisabled, blockedReason, readOnly = false, draftKey: customDraftKey, uploadDirectory, sendLabel, composerDisabled = false, composerLeading, composerSettings, notices, afterTranscript, showPromptPanel = true, showOutbox = true }: {
   /** 这条 composer 发给谁：左端那枚亮着的 agent pill（22 设计 §3.3） */
   onSend?: (text: string) => Promise<void>
   onCommand?: (text: string) => Promise<void>
+  onStop?: () => void
+  stopDisabled?: boolean
   blockedReason?: string
   readOnly?: boolean
+  draftKey?: string
+  uploadDirectory?: string
+  sendLabel?: string
+  composerDisabled?: boolean
+  composerLeading?: (actions: { pickFiles: () => void }) => ReactNode
+  composerSettings?: ReactNode
+  notices?: ReactNode
+  afterTranscript?: ReactNode
+  showPromptPanel?: boolean
+  showOutbox?: boolean
   agent?: string
   /** 还没有对话文件（agent 刚起、一句没说）：显示这句而不是「加载中」 */
   emptyHint?: ReactNode
@@ -82,7 +94,7 @@ export function ChatShell({ name, sessionIdentity, accent, placeholder, messages
   const readingScope = useMemo(() => store.node(node).child('page', page, 'conversation', name, sessionIdentity || '', agent || ''),
     [store, node, page, name, sessionIdentity, agent])
   const saved = useMemo(() => readingScope.get<ReadingState>('scroll'), [readingScope])
-  const draftKey = sessionDraftKey(name)
+  const draftKey = customDraftKey || sessionDraftKey(name)
   const [input, editInput] = useAgentDraft(draftKey)
   const inputRef = useRef(input); inputRef.current = input
   const setInput = (value: string | ((previous: string) => string)) => {
@@ -144,8 +156,7 @@ export function ChatShell({ name, sessionIdentity, accent, placeholder, messages
   // 普通文件上传到会话工作目录并插入文件名，方便直接让模型处理
   const uploadFilesToCwd = async (files: File[]) => {
     if (!files.length) return
-    const cwd = await api('GET', `/sessions/${encodeURIComponent(name)}/cwd`)
-    const dir = cwd?.data?.dir
+    const dir = uploadDirectory || (await api('GET', `/sessions/${encodeURIComponent(name)}/cwd`))?.data?.dir
     if (!dir) { message.error(t('chat.cwdMissing')); return }
     const res = await upload(dir, files)
     // 插完整路径而不是文件名：@ 后面跟绝对路径，模型不必猜「相对谁」——
@@ -305,7 +316,7 @@ export function ChatShell({ name, sessionIdentity, accent, placeholder, messages
   //（同一时间只挂一个终端连接），ChatShell 跟着卸载，state 初始化一次就清零了——
   // 于是"切一下会话再切回来，排队中的气泡凭空消失"，其实消息已经发出去、真排在 TUI 队列里，
   // 消失的只是本地这个提示气泡。按会话名存到组件外面，卸载/重挂都读得到同一份。
-  const [outbox, setOutboxState] = useState<{ id: number; text: string }[]>(() => readOnly ? [] : outboxStore.get(name) || [])
+  const [outbox, setOutboxState] = useState<{ id: number; text: string }[]>(() => readOnly || !showOutbox ? [] : outboxStore.get(name) || [])
   useLayoutEffect(() => {
     const el = boxRef.current
     if (!live) { wasLive.current = false; return }
@@ -382,9 +393,9 @@ export function ChatShell({ name, sessionIdentity, accent, placeholder, messages
         if (unchanged) setInput('')
       }
       atBottom.current = true
-      setOutbox((q) => [...q, { id: q.length ? q[q.length - 1].id + 1 : 1, text }])
+      if (showOutbox) setOutbox((q) => [...q, { id: q.length ? q[q.length - 1].id + 1 : 1, text }])
     }
-    catch (e: any) { setSendErr(e.message) }
+    catch (e: any) { if (e?.message) setSendErr(e.message) }
     finally { setSending(false) }
   }
 
@@ -521,6 +532,7 @@ export function ChatShell({ name, sessionIdentity, accent, placeholder, messages
               </div>
             ))}
             {live && (busy && liveOutput ? <LiveTail key={mainTurnId} name={name} sessionIdentity={sessionIdentity} accent={accent} idle={pending} lastUser={lastUserText} /> : pending)}
+            {afterTranscript}
             </div>
           </div>
           {/* 「回到底部」已并进下方状态条（带未读数）；状态条一个字段都没有时（刚进页面、
@@ -533,18 +545,19 @@ export function ChatShell({ name, sessionIdentity, accent, placeholder, messages
           )}
         </div>
         {/* 交互式选择框（权限确认/选项菜单）：检测到才显示，可点选 */}
-        {!readOnly && <PromptPanel name={name} sessionIdentity={sessionIdentity} accent={accent} enabled={live} />}
+        {!readOnly && showPromptPanel && <PromptPanel name={name} sessionIdentity={sessionIdentity} accent={accent} enabled={live} />}
         {blockedReason && <p className="conversation-send-blocked" role="status">{blockedReason}</p>}
-        {errMsg && !blockedReason && <div style={{ color: '#f85149', fontSize: 12, padding: '2px 12px' }}>{errMsg}</div>}
+        {notices}
+        {errMsg && !blockedReason && !notices && <div style={{ color: '#f85149', fontSize: 12, padding: '2px 12px' }}>{errMsg}</div>}
         {!readOnly && <div className="conversation-composer-dock">
           <input ref={fileRef} type="file" multiple style={{ display: 'none' }} onChange={event => { const files = Array.from(event.target.files || []); event.target.value = ''; if (files.length) void doUpload(files) }} />
-          <ConversationComposer value={input} onChange={setInput} label={placeholder} placeholder={placeholder} onPaste={onPaste}
+          <ConversationComposer value={input} onChange={setInput} label={placeholder} placeholder={placeholder} disabled={composerDisabled} onPaste={onPaste}
             header={(hasStatus || unread > 0) && <StatusBar hideModel status={status || {}} accent={accent} unread={unread} onJump={jump} actions={statusActions} />}
-            send={{ label: t('common.send'), disabled: sending || !input.trim() || Boolean(blockedReason), pending: sending, onClick: send }}
-            stop={busy ? { label: t(forceStop ? 'chat.forceStop' : 'chat.stop'), disabled: stopCooling, force: forceStop, onClick: stop } : undefined}
-            leading={<ComposerPlus name={name} agent={agent} status={status} uploading={uploading} onMouseDown={noBlur} onFiles={() => fileRef.current?.click()} onCycleMode={cycleMode} onCommand={sendCommand} onOpenGit={onOpenGit} />}
-            settings={agent && <><button type="button" className="tt-pill conversation-model" aria-label={t('chat.modelPick')} onClick={() => sendCommand('/model')}><span>{modelTitle || t('chat.model')}</span><ChevronDown size={14} /></button>{(agent === 'codex' || agent === 'claude' || status?.effort) && <button type="button" className="tt-pill conversation-thinking" aria-label={t('agent.reasoning.picker', { effort: effortText })} onClick={() => sendCommand(agent === 'claude' ? '/effort' : '/model')}><span>{effortText}</span></button>}</>}
-            voice={<VoiceInput inline scope={name + ':' + currentNodeId()} hotkey={live} disabled={!live} accent={accent} onResult={appendText} />} />
+            send={{ label: sendLabel || t('common.send'), disabled: composerDisabled || sending || !input.trim() || Boolean(blockedReason), pending: sending, onClick: send }}
+            stop={busy ? { label: t(onStop ? 'chat.stop' : forceStop ? 'chat.forceStop' : 'chat.stop'), disabled: onStop ? stopDisabled : stopCooling, force: onStop ? false : forceStop, onClick: onStop || stop } : undefined}
+            leading={composerLeading ? composerLeading({ pickFiles: () => fileRef.current?.click() }) : <ComposerPlus name={name} agent={agent} status={status} uploading={uploading} onMouseDown={noBlur} onFiles={() => fileRef.current?.click()} onCycleMode={cycleMode} onCommand={sendCommand} onOpenGit={onOpenGit} />}
+            settings={composerSettings !== undefined ? composerSettings : (agent && <><button type="button" className="tt-pill conversation-model" aria-label={t('chat.modelPick')} onClick={() => sendCommand('/model')}><span>{modelTitle || t('chat.model')}</span><ChevronDown size={14} /></button>{(agent === 'codex' || agent === 'claude' || status?.effort) && <button type="button" className="tt-pill conversation-thinking" aria-label={t('agent.reasoning.picker', { effort: effortText })} onClick={() => sendCommand(agent === 'claude' ? '/effort' : '/model')}><span>{effortText}</span></button>}</>)}
+            voice={<VoiceInput inline scope={name + ':' + currentNodeId()} hotkey={live} disabled={!live || composerDisabled} accent={accent} onResult={appendText} />} />
         </div>}
       </div>
     </div>

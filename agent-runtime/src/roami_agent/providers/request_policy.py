@@ -63,6 +63,9 @@ def request_identity(endpoint, model, capabilities, cache, parameters=None):
     return "chat-completions:" + provider, settings
 
 
+MAX_RETRY_DELAY_SECONDS = 30.0
+
+
 def retry_delay(header, attempt):
     delay = min(0.25 * (2**attempt), 2)
     if header:

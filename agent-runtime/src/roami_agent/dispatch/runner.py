@@ -816,10 +816,15 @@ class TaskDispatcher:
                     db.execute("UPDATE jobs SET state='done' WHERE id=?", (job_id,))
                 return
             # Acceptance records the user's decision without repeating the result in Main.
-            if (confirmation and state == "succeeded") or row(
-                db,
-                "SELECT id FROM jobs WHERE kind='task.steer' AND aggregate_id=? AND state='queued'",
-                (task["id"],),
+            # Standalone native sessions have no parent Main conversation to notify.
+            if (
+                (confirmation and state == "succeeded")
+                or json.loads(task["intent_json"]).get("standalone")
+                or row(
+                    db,
+                    "SELECT id FROM jobs WHERE kind='task.steer' AND aggregate_id=? AND state='queued'",
+                    (task["id"],),
+                )
             ):
                 event(
                     db,

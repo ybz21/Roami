@@ -12,7 +12,7 @@ from roami_agent.storage.external_action_reconciliation import PROMPT_MISMATCH, 
 from roami_agent.storage.reply_previews import clear_reply_previews
 
 NO_PROGRESS_SECONDS = 10 * 60
-WALL_CLOCK_SECONDS = 60 * 60
+WALL_CLOCK_SECONDS = 6 * 60 * 60
 CHECK_SECONDS = 5
 STOP_GRACE_SECONDS = 60
 log = logging.getLogger(__name__)

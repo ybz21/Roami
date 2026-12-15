@@ -18,6 +18,7 @@ from roami_agent.protocol.serialization import encoded
 from roami_agent.providers.context_rejection import context_rejected
 from roami_agent.providers.generation_parameters import generation_parameters
 from roami_agent.providers.request_policy import (
+    MAX_RETRY_DELAY_SECONDS,
     normalized_usage,
     request_identity,
     request_policy,
@@ -98,9 +99,12 @@ class ChatCompletions:
             self.endpoint, model, self.capabilities, self.cache, self.parameters
         )
         self.timeout, self.max_retries, self.sleep = timeout or None, max_retries, sleep
-        self.client = client or httpx.AsyncClient(
-            timeout=httpx.Timeout(self.timeout, connect=10), follow_redirects=False
+        http_timeout = (
+            httpx.Timeout(self.timeout, connect=10)
+            if self.timeout is not None
+            else httpx.Timeout(None, connect=10, read=300.0, write=30.0, pool=30.0)
         )
+        self.client = client or httpx.AsyncClient(timeout=http_timeout, follow_redirects=False)
 
     def with_model(self, model, *, free_only=False):
         selected = copy(self)
@@ -162,7 +166,7 @@ class ChatCompletions:
                         else (
                             "MODEL_RETRY_DEADLINE"
                             if deadline is not None and delay >= deadline - time.monotonic()
-                            else None
+                            else (code if delay > MAX_RETRY_DELAY_SECONDS else None)
                         )
                     )
                     if terminal:

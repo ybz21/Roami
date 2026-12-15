@@ -50,6 +50,15 @@ RETRYABLE_RUNNING = {
 }
 
 
+def standalone_native_task(task):
+    if not task.get("intent_json") or task.get("executor_kind") != "native":
+        return False
+    try:
+        return bool(json.loads(task["intent_json"]).get("standalone"))
+    except (ValueError, TypeError):
+        return False
+
+
 class Scheduler:
     def __init__(
         self,
@@ -165,7 +174,9 @@ class Scheduler:
         native_mains = await self.db.call(native_directories)
         external_running = sum(task["executor_kind"] == "cli" for task in running)
         stamp = now_ms()
-        reservations = await self.active_workspace_reservations(running, native_mains, stamp)
+        reservations = await self.active_workspace_reservations(
+            [task for task in running if not standalone_native_task(task)], native_mains, stamp
+        )
         if stamp >= self.queue_check_after_ms:
             await self._diagnose_task_queue(stamp, reservations, running)
             self.queue_check_after_ms = stamp + 30_000
@@ -184,13 +195,16 @@ class Scheduler:
                 for item in self.active.values()
             ):
                 continue
-            group = self._group(job["kind"])
+            standalone = job["kind"] == "task.run" and standalone_native_task(job)
+            group = "standalone" if standalone else self._group(job["kind"])
             capacity = self._capacity(group)
             if sum(v["group"] == group for v in self.active.values()) >= capacity:
                 continue
             task_run = job["kind"] == "task.run"
             native_main = job["kind"] == "turn.run" and job.get("native_binding_json") is not None
-            workspace_job = task_run or native_main or job.get("approval_resume")
+            workspace_job = (
+                (task_run and not standalone) or native_main or job.get("approval_resume")
+            )
             directory = directory_key(job) if workspace_job else None
             digest = leases.directory_digest(directory)
             if workspace_job and (preparing or digest in occupied or (not digest and occupied)):
@@ -346,6 +360,8 @@ class Scheduler:
     def _capacity(self, group):
         if group == "main":
             return self.settings.main_concurrency
+        if group == "standalone":
+            return 64
         return self.settings.workers if group == "worker" else 1
 
     async def _candidates(self):
@@ -412,6 +428,10 @@ class Scheduler:
                 kind
                 for kind in kinds
                 if occupied.get(group := self._group(kind), 0) < self._capacity(group)
+                or (
+                    kind == "task.run"
+                    and occupied.get("standalone", 0) < self._capacity("standalone")
+                )
             ]
             if not eligible:
                 self.candidate_position = FIRST_CANDIDATE

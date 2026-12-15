@@ -758,20 +758,20 @@ def create_app(
 
     @app.post("/v1/native-sessions", status_code=202)
     async def create_native_session(body: CreateNativeSession, owner: Owner):
-        conversation = await runtime.conversations.main(owner)
         target = {"kind": "new_session"}
         if body.directory is not None:
             target["directory"] = body.directory
         task = await runtime.tasks.create(
             owner,
-            conversation["id"],
+            None,
             body.task,
             key=body.requestKey,
             executor="native",
             model=body.model,
             free_only=body.freeOnly,
             target=target,
-            record_intent=True,
+            record_intent=False,
+            standalone=True,
             title=body.title or None,
         )
         detail = await runtime.tasks.get(owner, task["id"])
@@ -798,7 +798,18 @@ def create_app(
 
     @app.patch("/v1/native-sessions/{session_id}")
     async def rename_native_session(session_id: str, body: RenameNativeSession, owner: Owner):
-        return {"data": await runtime.native_sessions.rename(owner, session_id, body.name)}
+        return {
+            "data": await runtime.native_sessions.update(
+                owner,
+                session_id,
+                name=body.name,
+                model=body.model,
+                free_only=body.freeOnly,
+                has_name="name" in body.model_fields_set,
+                has_model="model" in body.model_fields_set,
+                has_free_only="freeOnly" in body.model_fields_set,
+            )
+        }
 
     @app.get("/v1/native-sessions/{session_id}/conversation")
     async def native_conversation(

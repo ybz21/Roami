@@ -1326,7 +1326,7 @@ export default function TerminalPane(props: {
               </div>}
             </div> : preparingSession(termName) ? <PendingSessionLifecycle name={termName} onOpen={onOpenSession} /> : nativeSessionId(termName) ? (
               <PageActivityProvider active={termName === visibleSession}>
-                <NativeSession embedded id={nativeSessionId(termName)!} node={node} projects={[]} onChanged={refreshSessionLists} onSession={onOpenSession} />
+                <NativeSession embedded id={nativeSessionId(termName)!} node={node} projects={[]} onChanged={refreshSessionLists} onSession={onOpenSession} onOpenFile={openFileFromChat} onOpenGit={openGitFromChat} />
               </PageActivityProvider>
             ) : <NativeSplitWorkspace
               ref={(h) => { termRefs.current[termName] = h; splitRefs.current[termName] = h }}
