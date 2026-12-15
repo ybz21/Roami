@@ -33,6 +33,7 @@ func (e *MaintenanceError) Error() string { return e.Code }
 type ProfessionalAgent struct {
 	agent.Descriptor
 	Verified       bool       `json:"verified"`
+	Settings       bool       `json:"settings"`
 	Kind           string     `json:"kind"`
 	Installed      bool       `json:"installed"`
 	Binary         string     `json:"binary,omitempty"`

@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -129,18 +130,72 @@ func OpenContext(ctx context.Context, path string) (*DB, error) {
 		name = "/" + name
 	}
 	source := url.URL{Scheme: "file", Path: name}
-	dsn := source.String() + "?_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_txlock=immediate"
+	// Apply journal_mode=WAL inside initSchema with busy retries: concurrent
+	// openers transitioning a brand-new DB to WAL can receive SQLITE_BUSY
+	// immediately, bypassing busy_timeout.
+	dsn := source.String() + "?_pragma=busy_timeout(10000)&_pragma=synchronous(NORMAL)&_txlock=immediate"
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, err
 	}
 	db.SetMaxOpenConns(4)
 	db.SetMaxIdleConns(4)
-	if _, err := db.ExecContext(ctx, coordSchema); err != nil {
+	if err := initCoordSchema(ctx, db); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("sessioncoord: init schema: %w", err)
 	}
 	return &DB{db: db, path: path, now: time.Now}, nil
+}
+
+func isSQLiteBusy(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "SQLITE_BUSY") || strings.Contains(msg, "database is locked")
+}
+
+func retrySQLiteBusy(ctx context.Context, fn func() error) error {
+	deadline := time.Now().Add(10 * time.Second)
+	for delay := 5 * time.Millisecond; ; {
+		err := fn()
+		if !isSQLiteBusy(err) {
+			return err
+		}
+		if ctx.Err() != nil || time.Now().After(deadline) {
+			return err
+		}
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+		if delay < 50*time.Millisecond {
+			delay *= 2
+		}
+	}
+}
+
+func initCoordSchema(ctx context.Context, db *sql.DB) error {
+	if err := retrySQLiteBusy(ctx, func() error {
+		_, err := db.ExecContext(ctx, `PRAGMA journal_mode=WAL`)
+		return err
+	}); err != nil {
+		return err
+	}
+	return retrySQLiteBusy(ctx, func() error {
+		tx, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, coordSchema); err != nil {
+			_ = tx.Rollback()
+			return err
+		}
+		return tx.Commit()
+	})
 }
 
 func (c *DB) Close() error { return c.db.Close() }

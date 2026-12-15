@@ -63,3 +63,4 @@ html[data-keyboard="open"] .onboarding-footer{display:none}
 .onboarding-model-editor{margin-top:var(--sp-5)}
 .onboarding-page .tt-agent-models{height:auto;flex:none}
 .onboarding-page .tt-agent-model-scroll{overflow:visible;flex:none}
+.onboarding-page .tt-agent-settings{height:60dvh}

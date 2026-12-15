@@ -139,6 +139,8 @@ func New(cfg Config) *gin.Engine {
 		g.GET("/agent/professional/:kind/settings", h.AgentSettings)
 		g.PUT("/agent/professional/:kind/settings", h.SaveAgentSettings)
 		g.GET("/agent/professional/:kind/models", h.AgentModelProfiles)
+		g.GET("/agent/professional/:kind/native-settings", h.AgentNativeSettings)
+		g.PUT("/agent/professional/:kind/native-settings", h.SaveAgentNativeSettings)
 		g.POST("/agent/professional/:kind/model-options", h.AgentModelOptions)
 		g.POST("/agent/professional/:kind/models", h.SaveAgentModelProfile)
 		g.PUT("/agent/professional/:kind/models/:profile", h.SaveAgentModelProfile)

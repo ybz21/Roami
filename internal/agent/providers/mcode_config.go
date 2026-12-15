@@ -24,6 +24,15 @@ func splitMCodeModel(ref string) (provider, model string) {
 	return provider, model
 }
 
+func mcodeProviderDisabled(values map[string]any, provider string) bool {
+	raw := valueAt(values, []string{"custom_provider", provider, "enabled"})
+	if raw == nil {
+		return false
+	}
+	var enabled bool
+	return json.Unmarshal(raw, &enabled) == nil && !enabled
+}
+
 func parseYAMLDocument(data []byte) (*yaml.Node, error) {
 	if len(data) > maxFileSize {
 		return nil, errInvalidYAMLConfig

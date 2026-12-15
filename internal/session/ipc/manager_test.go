@@ -317,7 +317,7 @@ func TestManagerConcurrentConnectionsWaitForSameHost(t *testing.T) {
 	}
 	select {
 	case early := <-results:
-		t.Fatalf("connector returned before startup lease release: %+v", early)
+		t.Fatalf("connector returned before startup lease release: client=%v ptr=%+v err=%v", early.client, early.ptr, early.err)
 	case <-time.After(100 * time.Millisecond):
 	}
 	release()

@@ -28,6 +28,7 @@ export function useRegisteredAgents(enabled = true) {
 
 export type RegisteredAgent = Partial<AgentDefinition> & {
   verified?: boolean
+  settings?: boolean
   kind: string
   installed: boolean
   binary?: string
@@ -167,4 +168,26 @@ export async function readAntigravitySettings(signal?: AbortSignal): Promise<Ant
 
 export async function saveAntigravitySettings(altScreenMode: 'always' | 'never'): Promise<AntigravitySettings> {
   return api('PUT', '/agent/professional/antigravity/settings', { altScreenMode })
+}
+
+export type AgentSettingFile = {
+  name: string
+  path: string
+  format: 'json' | 'jsonc' | 'toml' | 'yaml'
+  content: string
+  exists: boolean
+}
+
+export type AgentSettingsView = {
+  kind: string
+  revision: string
+  files: AgentSettingFile[]
+}
+
+export async function agentSettings(kind: string, signal?: AbortSignal): Promise<AgentSettingsView> {
+  return api('GET', `/agent/professional/${encodeURIComponent(kind)}/native-settings`, undefined, { signal })
+}
+
+export async function saveAgentSettings(kind: string, input: { name: string; content: string; revision: string }): Promise<AgentSettingsView> {
+  return api('PUT', `/agent/professional/${encodeURIComponent(kind)}/native-settings`, input)
 }
