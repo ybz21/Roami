@@ -9,75 +9,150 @@ on:
 permissions:
   contents: read
 
+env:
+  QUALITY_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+  QUALITY_HEAD_SHA: ${{ github.sha }}
+  CHECK_MODE: ${{ github.event_name == 'workflow_dispatch' && 'release' || 'full' }}
+
 jobs:
-  quality:
-    name: Build, Test, And Compliance
+  plan:
+    name: Plan Affected Checks
     runs-on: ubuntu-latest
-    env:
-      QUALITY_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-      QUALITY_HEAD_SHA: ${{ github.sha }}
+    outputs:
+      go: ${{ steps.plan.outputs.go }}
+      python: ${{ steps.plan.outputs.python }}
+      runtime: ${{ steps.plan.outputs.runtime }}
+      rsi: ${{ steps.plan.outputs.rsi }}
+      frontend: ${{ steps.plan.outputs.frontend }}
+      presentation: ${{ steps.plan.outputs.presentation }}
+      tabular: ${{ steps.plan.outputs.tabular }}
+      market: ${{ steps.plan.outputs.market }}
+      video: ${{ steps.plan.outputs.video }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - name: Compute affected suites
+        id: plan
+        run: node scripts/dev/quality/python-check-plan.mjs "$CHECK_MODE" --github-output
 
+  audit:
+    name: Repository Audits
+    needs: plan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
           cache-dependency-path: go.sum
+      - name: Run repository audits
+        env:
+          QUALITY_SUITE: audit
+        run: scripts/dev/quality/check.sh "$CHECK_MODE"
 
-      - uses: actions/setup-node@v4
+  go:
+    name: Go Tests
+    needs: plan
+    if: needs.plan.outputs.go == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
         with:
-          node-version: '20'
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-
-      - name: Select Python checks
-        id: python
-        run: node scripts/dev/quality/python-check-plan.mjs "${{ github.event_name == 'workflow_dispatch' && 'release' || 'full' }}" --github-output
-
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
       - uses: actions/setup-python@v5
-        if: steps.python.outputs.python == 'true'
         with:
           python-version: '3.12'
-
       - name: Install Python package runner
-        if: steps.python.outputs.python == 'true'
         run: python -m pip install uv==0.11.2
+      - name: Run Go test suite
+        env:
+          QUALITY_SUITE: go
+        run: |
+          instance=$(mktemp -d "$RUNNER_TEMP/roami-quality.XXXXXX")
+          trap 'scripts/dev/isolated-roami.sh "$instance" --stop' EXIT
+          scripts/dev/isolated-roami.sh "$instance" scripts/dev/quality/check.sh "$CHECK_MODE"
 
+  python:
+    name: Python Tests
+    needs: plan
+    if: needs.plan.outputs.runtime == 'true' || needs.plan.outputs.presentation == 'true' || needs.plan.outputs.tabular == 'true' || needs.plan.outputs.market == 'true' || needs.plan.outputs.video == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install Python package runner
+        run: python -m pip install uv==0.11.2
       - name: Verify installed Agent wheels
-        if: steps.python.outputs.runtime == 'true'
+        if: needs.plan.outputs.runtime == 'true'
         run: bash scripts/dev/quality/agent-wheel-check.sh
-
       - name: Install report dependencies
-        if: steps.python.outputs.market == 'true'
+        if: needs.plan.outputs.market == 'true'
         run: |
           if ! command -v soffice >/dev/null || ! command -v pdftoppm >/dev/null || ! command -v pdffonts >/dev/null || ! command -v fc-match >/dev/null || ! dpkg -s fonts-liberation 2>/dev/null | grep -q '^Status: install ok installed$'; then
             sudo apt-get update
             sudo apt-get install -y libreoffice-impress poppler-utils fontconfig fonts-liberation
           fi
-
       - name: Install video dependencies
-        if: steps.python.outputs.video == 'true'
+        if: needs.plan.outputs.video == 'true'
         run: |
           if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
             sudo apt-get update
             sudo apt-get install -y ffmpeg
           fi
+      - name: Run Python test suite
+        env:
+          QUALITY_SUITE: python
+        run: scripts/dev/quality/check.sh "$CHECK_MODE"
 
+  frontend:
+    name: Frontend Checks And Build
+    needs: plan
+    if: needs.plan.outputs.frontend == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
       - name: Install frontend dependencies
         working-directory: frontend
         run: npm ci
-
-      - name: Run quality gate
+      - name: Run frontend suite
         env:
-          CHECK_MODE: ${{ github.event_name == 'workflow_dispatch' && 'release' || 'full' }}
-          CHECK_GO: ${{ steps.python.outputs.go }}
+          QUALITY_SUITE: frontend
+        run: scripts/dev/quality/check.sh "$CHECK_MODE"
+
+  quality:
+    name: Build, Test, And Compliance
+    needs: [plan, audit, go, python, frontend]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify all required checks passed
         run: |
-          if [ "$CHECK_GO" != true ]; then
-            scripts/dev/quality/check.sh "$CHECK_MODE"
-            exit
-          fi
-          instance=$(mktemp -d "$RUNNER_TEMP/roami-quality.XXXXXX")
-          trap 'scripts/dev/isolated-roami.sh "$instance" --stop' EXIT
-          scripts/dev/isolated-roami.sh "$instance" scripts/dev/quality/check.sh "$CHECK_MODE"
+          for result in \
+            "${{ needs.plan.result }}" \
+            "${{ needs.audit.result }}" \
+            "${{ needs.go.result }}" \
+            "${{ needs.python.result }}" \
+            "${{ needs.frontend.result }}"; do
+            if [ "$result" != "success" ] && [ "$result" != "skipped" ]; then
+              echo "Quality gate failed: job result=$result" >&2
+              exit 1
+            fi
+          done

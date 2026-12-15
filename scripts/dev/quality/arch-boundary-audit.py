@@ -448,19 +448,31 @@ def python_violations(files):
                     yield f"{location}: new roami_agent.storage upward import of {target}"
 
 
+def _root_prefixes(roots):
+    return tuple(f"{root.as_posix()}/" for root in roots)
+
+
+FRAMEWORK_PREFIXES = _root_prefixes(FRAMEWORK_ROOTS)
+PROMOTION_PREFIXES = _root_prefixes(PROMOTION_ROOTS)
+LEDGER_OWNER_PREFIXES = _root_prefixes(LEDGER_OWNERS)
+FRONTEND_OKR_PREFIXES = _root_prefixes((*SHARED_UI_ROOTS, LOCALE_ROOT))
+TEAM_COPY_PREFIXES = _root_prefixes(TEAM_COPY_ROOTS)
+
+
 def framework_violations(files):
     for file in files:
-        if file != FRAMEWORK_PROXY and not any(
-            root in file.parents for root in FRAMEWORK_ROOTS
-        ):
+        posix = file.as_posix()
+        if file != FRAMEWORK_PROXY and not posix.startswith(FRAMEWORK_PREFIXES):
             continue
         try:
             source = file.read_text(encoding="utf-8")
         except UnicodeDecodeError:
             continue
-        path_match = BUSINESS_TERMS.search(file.as_posix())
+        path_match = BUSINESS_TERMS.search(posix)
         if path_match:
             yield f"{file}: framework path contains prohibited term {path_match.group()}"
+        if not BUSINESS_TERMS.search(source):
+            continue
         for line, content in enumerate(source.splitlines(), 1):
             for match in BUSINESS_TERMS.finditer(content):
                 yield f"{file}:{line}: framework contains prohibited term {match.group()}"
@@ -468,17 +480,18 @@ def framework_violations(files):
 
 def promotion_residue_violations(files):
     for file in files:
-        if file not in PROMOTION_FILES and not any(
-            root == file or root in file.parents for root in PROMOTION_ROOTS
-        ):
+        posix = file.as_posix()
+        if file not in PROMOTION_FILES and not posix.startswith(PROMOTION_PREFIXES):
             continue
         try:
             source = file.read_text(encoding="utf-8")
         except UnicodeDecodeError:
             continue
-        path_match = PROMOTION_TERMS.search(file.as_posix())
+        path_match = PROMOTION_TERMS.search(posix)
         if path_match:
             yield f"{file}: project business path term {path_match.group()}"
+        if not PROMOTION_TERMS.search(source):
+            continue
         for line, content in enumerate(source.splitlines(), 1):
             match = PROMOTION_TERMS.search(content)
             if match:
@@ -513,12 +526,12 @@ def name_violations(files):
 
 def frontend_zero_okr_violations(files):
     for file in files:
-        if file in OKR_LOCALES or not any(
-            root in file.parents for root in (*SHARED_UI_ROOTS, LOCALE_ROOT)
-        ):
+        if file in OKR_LOCALES or not file.as_posix().startswith(FRONTEND_OKR_PREFIXES):
             continue
         imports = OKR_LOCALE_IMPORTS.get(file, ())
         source = file.read_text(encoding="utf-8", errors="replace")
+        if "okr" not in source.lower():
+            continue
         for line, content in enumerate(source.splitlines(), 1):
             if content.strip() not in imports and OKR_TOKEN.search(content):
                 yield f"{file}:{line}: shared swarm/agent UI must not reference OKR identifiers, routes, error codes, classes or i18n keys"
@@ -526,8 +539,10 @@ def frontend_zero_okr_violations(files):
 
 def team_copy_violations(files):
     for file in files:
-        if any(root in file.parents for root in TEAM_COPY_ROOTS):
+        if file.as_posix().startswith(TEAM_COPY_PREFIXES):
             source = file.read_text(encoding="utf-8", errors="replace")
+            if "蜂群" not in source:
+                continue
             for line, content in enumerate(source.splitlines(), 1):
                 if "蜂群" in content:
                     yield f"{file}:{line}: use 团队 in place of 蜂群"
@@ -549,9 +564,7 @@ def join_sql_literals(source):
 
 def ledger_violations(files):
     for file in files:
-        if file in LEDGER_TESTS or file in LEDGER_DESIGN_DOCS or file in AUDIT_SOURCES or any(
-            root in file.parents for root in LEDGER_OWNERS
-        ):
+        if file in LEDGER_TESTS or file in LEDGER_DESIGN_DOCS or file in AUDIT_SOURCES or file.as_posix().startswith(LEDGER_OWNER_PREFIXES):
             continue
         try:
             source = file.read_text(encoding="utf-8")
@@ -584,13 +597,30 @@ def storage_import_offsets(file, source, line_starts):
 
 def ledger_source_violations(file, source):
     # A literal escape must delimit SQL tokens without moving their source positions.
-    view = SOURCE_ESCAPE.sub(lambda match: " " * len(match[0]), source)
-    sql, joins, removed = join_sql_literals(view)
-    writes = list(LEDGER_WRITE.finditer(sql))
-    source_references = list(LEDGER_REFERENCE.finditer(view))
-    joined_references = list(LEDGER_REFERENCE.finditer(sql))
-    if not writes and not source_references and not joined_references:
+    view = SOURCE_ESCAPE.sub(lambda match: " " * len(match[0]), source) if "\\" in source else source
+    low_view = view.lower()
+    source_references = (
+        list(LEDGER_REFERENCE.finditer(view))
+        if any(table in low_view for table in LEDGER_TABLES)
+        else []
+    )
+    if "'" in view or '"' in view or "`" in view:
+        sql, joins, removed = join_sql_literals(view)
+        if len(joins) > 1:
+            low_sql = sql.lower()
+            joined_references = (
+                list(LEDGER_REFERENCE.finditer(sql))
+                if any(table in low_sql for table in LEDGER_TABLES)
+                else []
+            )
+        else:
+            joined_references = source_references
+    else:
+        sql, joins, removed = view, [0], [0]
+        joined_references = source_references
+    if not source_references and not joined_references:
         return
+    writes = list(LEDGER_WRITE.finditer(sql)) if joined_references else []
 
     line_starts = [0, *(match.end() for match in re.finditer("\n", source))]
 

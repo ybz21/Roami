@@ -76,7 +76,7 @@ func TestAntigravityLifecycleIsolated(t *testing.T) {
 						for i, step := range steps {
 							if step.Name == "launch" {
 								steps[i].Run = func(ctx context.Context, o life.Operation) (any, error) {
-									window := 4 * time.Second
+									window := 1500 * time.Millisecond
 									ctx, cancel := context.WithTimeout(ctx, window+agentstartup.AntigravityExchangeWait+agentstartup.AntigravityFinalizeWait)
 									defer cancel()
 									return step.Run(ctx, o)
@@ -189,7 +189,7 @@ func TestAntigravityLifecycleIsolated(t *testing.T) {
 					}); err != nil {
 						return err
 					}
-					time.Sleep(1300 * time.Millisecond)
+					time.Sleep(500 * time.Millisecond)
 					current, err := check(o, "running", "")
 					if err != nil {
 						return err
@@ -220,7 +220,7 @@ func TestAntigravityLifecycleIsolated(t *testing.T) {
 							return failf("missing startup deadline")
 						}
 						originalCutoff := time.UnixMilli(attempt.Deadline).Add(-agentstartup.AntigravityExchangeWait - agentstartup.AntigravityFinalizeWait)
-						time.Sleep(time.Until(originalCutoff.Add(-350 * time.Millisecond)))
+						time.Sleep(time.Until(originalCutoff.Add(-200 * time.Millisecond)))
 					}
 					if err := socket.WriteMessage(websocket.BinaryMessage, []byte("\x1b[?1;2c\x1b]10;rgb:e6e6/eded/f3f3\x1b\\"+input+"\r")); err != nil {
 						return err
@@ -404,18 +404,30 @@ func TestAntigravityLifecycleIsolated(t *testing.T) {
 				return nil
 			}
 
-			// Trusted cases need GEMINI_API_KEY in env, so run them sequentially first.
-			for _, tc := range []agyCase{
-				{"trusted", "", false},
-				{"trusted-custom-settings", "", false},
-			} {
-				t.Run(tc.mode, func(t *testing.T) {
-					t.Setenv("GEMINI_API_KEY", "fixture-key")
-					if err := runCase(t, tc); err != nil {
-						t.Fatal(err)
+			// Trusted cases need GEMINI_API_KEY in env, so run them concurrently with each other
+			// under a shared subtest before restoring the environment for the remaining modes.
+			t.Run("trusted-cases", func(t *testing.T) {
+				t.Setenv("GEMINI_API_KEY", "fixture-key")
+				trustedCases := []agyCase{
+					{"trusted", "", false},
+					{"trusted-custom-settings", "", false},
+				}
+				trustedErrs := make([]error, len(trustedCases))
+				var trustedWG sync.WaitGroup
+				for i, tc := range trustedCases {
+					trustedWG.Add(1)
+					go func(i int, tc agyCase) {
+						defer trustedWG.Done()
+						trustedErrs[i] = runCase(t, tc)
+					}(i, tc)
+				}
+				trustedWG.Wait()
+				for i, err := range trustedErrs {
+					if err != nil {
+						t.Errorf("%s: %v", trustedCases[i].mode, err)
 					}
-				})
-			}
+				}
+			})
 
 			// All remaining modes are fully isolated and run concurrently to avoid serial wait accumulation.
 			concurrent := []agyCase{
@@ -504,7 +516,7 @@ case "$mode" in
     printf '\033[?1049hEnter the authorization code:\n? for shortcuts\n'
     IFS= read -r input
     printf '%s' "$input" > "$0.authorized"
-    if [ "$mode" = late-oauth ]; then sleep 1.2; fi
+    if [ "$mode" = late-oauth ]; then sleep 0.5; fi
     if [ "$mode" = authorized ]; then
       printf '\033[2J\033[H> \n? for shortcuts\n'
     else

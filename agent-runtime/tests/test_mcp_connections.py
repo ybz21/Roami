@@ -84,7 +84,7 @@ async def test_stdio_timeout_cancels_process_and_does_not_replay_write(tmp_path,
     pool = MCPConnections(registry, {"docs": spec(tmp_path)})
     try:
         await pool.discover({"server": "docs"}, {})
-        pool.connections["docs"].config["timeout_seconds"] = 1
+        pool.connections["docs"].config["timeout_seconds"] = 0.3
         with pytest.raises(DomainError, match="MCP_OUTCOME_UNKNOWN"):
             await registry.invoke(wire(named(registry, "slow")), "worker", {})
         pid = int((tmp_path / "called-slow").read_text())
@@ -94,6 +94,7 @@ async def test_stdio_timeout_cancels_process_and_does_not_replay_write(tmp_path,
         with pytest.raises(DomainError, match="MCP_RECONNECT_BACKOFF"):
             await pool.discover({"server": "docs"}, {})
         pool.connections["docs"].retry_after = 0
+        pool.connections["docs"].config["timeout_seconds"] = 10
         await pool.discover({"server": "docs"}, {})
         assert int((tmp_path / "pid").read_text()) != pid
         assert int((tmp_path / "called-slow").read_text()) == pid

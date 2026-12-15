@@ -287,6 +287,7 @@ func TestUnenrolledSessionIsRejectedBeforeSubmitting(t *testing.T) {
 }
 
 func TestSessionContinuationThroughRealPythonAndGoCLI(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("uv"); err != nil {
 		t.Skip("uv required")
 	}

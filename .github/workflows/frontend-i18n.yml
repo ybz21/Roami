@@ -13,15 +13,22 @@ jobs:
   i18n:
     name: i18n audit and frontend build
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: frontend
+    env:
+      QUALITY_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+      QUALITY_HEAD_SHA: ${{ github.sha }}
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check if frontend changed
+        id: plan
+        run: node scripts/dev/quality/python-check-plan.mjs full --github-output
 
       - name: Setup Node
+        if: steps.plan.outputs.frontend == 'true'
         uses: actions/setup-node@v4
         with:
           node-version: '20'
@@ -29,10 +36,16 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
 
       - name: Install dependencies
+        if: steps.plan.outputs.frontend == 'true'
+        working-directory: frontend
         run: npm ci
 
       - name: Run i18n audit
+        if: steps.plan.outputs.frontend == 'true'
+        working-directory: frontend
         run: npm run i18n:check
 
       - name: Build frontend
+        if: steps.plan.outputs.frontend == 'true'
+        working-directory: frontend
         run: npm run build

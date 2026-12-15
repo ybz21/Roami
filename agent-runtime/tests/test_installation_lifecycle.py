@@ -89,7 +89,7 @@ async def test_go_supervisor_restarts_child_and_closes_it_when_parent_exits(
                     data = json.loads(out)["data"]
                     if previous is None or data["pid"] != previous:
                         return data
-                await asyncio.sleep(0.1)
+                await asyncio.sleep(0.03)
 
     child = None
     with (tmp_path / "supervisor.log").open("w") as log:
@@ -116,7 +116,7 @@ async def test_go_supervisor_restarts_child_and_closes_it_when_parent_exits(
                     stat = Path(f"/proc/{child}/stat")
                     if stat.exists() and stat.read_text().rsplit(")", 1)[1].split()[0] == "Z":
                         break
-                    await asyncio.sleep(0.1)
+                    await asyncio.sleep(0.03)
         finally:
             if process.returncode is None:
                 process.terminate()

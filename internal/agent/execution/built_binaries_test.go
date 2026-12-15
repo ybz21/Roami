@@ -18,6 +18,11 @@ var (
 )
 
 func TestMain(m *testing.M) {
+	// Skip the redundant 50ms double-Enter wait in fake-tmux unit tests; real native terminal
+	// tests do not use tmux sendPromptSubmit.
+	if os.Getenv("TTMUX_FORCE_PROMPT_SUBMIT") == "" {
+		_ = os.Setenv("TTMUX_FORCE_PROMPT_SUBMIT", "0")
+	}
 	code := m.Run()
 	if builtBinariesDir != "" {
 		_ = os.RemoveAll(builtBinariesDir)

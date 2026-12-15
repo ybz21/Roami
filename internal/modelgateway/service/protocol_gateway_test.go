@@ -152,7 +152,7 @@ func TestGatewayConvertsAllProtocolPairsWithoutDuplicatingSources(t *testing.T) 
 func TestSharedSourceAppliesNativeProtocolsAndListsModelsForEveryAgent(t *testing.T) {
 	for _, kind := range []string{"claude", "codex", "opencode", "pi"} {
 		t.Run(kind, func(t *testing.T) {
-			h := catalogHandler(t, "https://shared.example/v1", "openai-completions")
+			h := catalogHandler(t, "http://127.0.0.1:1/v1", "openai-completions")
 			view, err := h.Catalog.agents.View(context.Background(), kind)
 			if err != nil {
 				t.Fatal(err)

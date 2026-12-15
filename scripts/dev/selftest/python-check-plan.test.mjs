@@ -159,6 +159,26 @@ test('offline RSI tests are only enabled when roami_rsi or evaluation files chan
   assert.equal(f.plan('full').rsi, true)
 })
 
+test('frontend checks are scoped to frontend and pipeline changes', t => {
+  const f = fixture(t)
+  f.write('internal/agent/execution/service.go'); f.git('add', '.')
+  assert.equal(f.plan('full').frontend, false)
+  f.write('frontend/page.tsx'); f.git('add', '.')
+  assert.equal(f.plan('full').frontend, true)
+  assert.equal(f.plan('release').frontend, true)
+})
+
+test('agent-runtime test-only edits run Python runtime without unrelated Go or frontend suites', t => {
+  const f = fixture(t)
+  f.write('agent-runtime/tests/test_swarm_chat.py'); f.git('add', '.')
+  const value = f.plan('full')
+  expect(value, ['runtime'], false)
+  assert.equal(value.frontend, false)
+  assert.equal(value.rsi, false)
+  f.write('agent-runtime/tests/test_native_evaluation_tool_parity.py'); f.git('add', '.')
+  assert.equal(f.plan('full').rsi, true)
+})
+
 test('committed or staged bytecode changes retain conservative checks', t => {
   const f = fixture(t)
   f.write('internal/okr/skills/okr-development/scripts/__pycache__/tracked.pyc')

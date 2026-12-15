@@ -68,7 +68,7 @@ async def main():
                 if status.get("result"):
                     assert status["state"] == expected, status
                     return status
-                await asyncio.sleep(0.1)
+                await asyncio.sleep(0.03)
 
     async def settle(task, run, status):
         await executor.record(task, run, status)
@@ -248,7 +248,7 @@ async def restore_scheduled_team(database, executor, root):
         )
         async with asyncio.timeout(20):
             while not (await executor.command("status", "--key", role)).get("result"):
-                await asyncio.sleep(0.1)
+                await asyncio.sleep(0.03)
         proof = await executor.command("prepared", "--key", role)
         return workdir, proof
 
@@ -367,7 +367,7 @@ async def restore_scheduled_team(database, executor, root):
         )
         async with asyncio.timeout(20):
             while not (await executor.command("status", "--key", last_key)).get("result"):
-                await asyncio.sleep(0.1)
+                await asyncio.sleep(0.03)
         assert (await executor.command("status", "--key", last_key))["state"] == "succeeded"
         await kill(main_proof["sessionId"])
 
@@ -382,7 +382,7 @@ async def restore_scheduled_team(database, executor, root):
                     )
                     if not any(item["id"] == session_id for item in json.loads(live.stdout)):
                         return
-                    await asyncio.sleep(0.1)
+                    await asyncio.sleep(0.03)
 
         async def wait_result(key):
             async with asyncio.timeout(20):
@@ -390,7 +390,7 @@ async def restore_scheduled_team(database, executor, root):
                     receipt = await executor.command("status", "--key", key)
                     if receipt.get("result"):
                         return receipt
-                    await asyncio.sleep(0.1)
+                    await asyncio.sleep(0.03)
 
         stale_key = "previous-operator-recovery"
         manual = {
@@ -563,7 +563,7 @@ async def restore_scheduled_team(database, executor, root):
         )
         async with asyncio.timeout(20):
             while (member_dir / "last-completed.txt").read_text() != "3":
-                await asyncio.sleep(0.1)
+                await asyncio.sleep(0.03)
         runtime.settings.workers = 0
         await kill(recovered["session_id"])
 

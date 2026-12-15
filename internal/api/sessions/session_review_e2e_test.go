@@ -77,7 +77,7 @@ func TestSessionReviewHarness(t *testing.T) {
 			_, _ = fmt.Fprintln(incoming, input.Text())
 		}
 	}()
-	tick := time.NewTicker(25 * time.Millisecond)
+	tick := time.NewTicker(5 * time.Millisecond)
 	defer tick.Stop()
 	for range tick.C {
 		contents, err := os.ReadFile(file + ".send")
@@ -201,7 +201,7 @@ func TestSessionReviewIsolatedE2E(t *testing.T) {
 			if data, err := os.ReadFile(path); err == nil && strings.Contains(string(data), want) {
 				return string(data)
 			}
-			time.Sleep(30 * time.Millisecond)
+			time.Sleep(5 * time.Millisecond)
 		}
 		data, _ := os.ReadFile(path)
 		t.Fatalf("missing %q in %s: %s", want, path, data)
