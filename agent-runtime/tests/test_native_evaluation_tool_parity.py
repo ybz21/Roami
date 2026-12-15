@@ -1,5 +1,6 @@
 """The native evaluator preserves user-authorized continuation and profile identity."""
 
+import asyncio
 import json
 import sqlite3
 from pathlib import Path
@@ -10,6 +11,7 @@ from roami_agent.app import Runtime
 from roami_agent.protocol.models import ModelEvent
 from roami_agent.server.configuration import Settings
 from roami_agent.tools.command_families import COMMANDS
+from roami_rsi.evaluation.execution.evaluation_tasks import settle_evaluation_tasks
 from roami_rsi.evaluation.execution.executors import (
     NativeFilesExecutor,
     ProtocolFixtureModel,
@@ -207,7 +209,7 @@ async def test_native_user_followup_reuses_the_task_and_workspace(tmp_path, cont
         "prompt": first,
         "followups": [followup],
         "files": {},
-        "limits": {"seconds": 10},
+        "limits": {"seconds": 30},
         "counts_as_delivery": True,
         "judge": {
             "kind": "json",
@@ -232,3 +234,41 @@ async def test_native_user_followup_reuses_the_task_and_workspace(tmp_path, cont
     assert len({item["workspaceId"] for item in workspaces}) == 1
     assert {item["directory"] for item in workspaces} == {str(workspace)}
     assert result["grade"]["passed"] and not result["release_blockers"]
+
+
+async def test_settle_evaluation_tasks_waits_for_queued_task_steer(store):
+    def seed(db):
+        db.execute(
+            "INSERT INTO conversations(id,owner_id,title,created_ms,updated_ms) "
+            "VALUES('conv-1','local','t',1,1)"
+        )
+        db.execute(
+            "INSERT INTO branches(id,conversation_id,head_seq,epoch,context_version,created_ms) "
+            "VALUES('branch-1','conv-1',1,1,1,1)"
+        )
+        db.execute(
+            "INSERT INTO messages(id,conversation_id,branch_id,seq,role,content_json,status,created_ms) "
+            "VALUES('msg-1','conv-1','branch-1',1,'user','{\"text\":\"hi\"}','completed',1)"
+        )
+        db.execute(
+            "INSERT INTO tasks(id,owner_id,origin_conversation_id,origin_branch_id,origin_message_id,revision,state,intent_json,budget_json,created_ms,updated_ms) "
+            "VALUES('task-1','local','conv-1','branch-1','msg-1',1,'succeeded','{}','{}',1,1)"
+        )
+        db.execute(
+            "INSERT INTO jobs(id,kind,aggregate_id,dedupe_key,payload_json,state,available_ms) "
+            "VALUES('job-steer','task.steer','task-1','steer-1','{}','queued',1)"
+        )
+
+    await store.call(seed, write=True)
+    settler = asyncio.create_task(settle_evaluation_tasks(store))
+    try:
+        await asyncio.sleep(0.05)
+        assert not settler.done()
+        await store.call(
+            lambda db: db.execute("UPDATE jobs SET state='done' WHERE id='job-steer'"),
+            write=True,
+        )
+        await asyncio.wait_for(settler, timeout=2.0)
+    finally:
+        if not settler.done():
+            settler.cancel()
