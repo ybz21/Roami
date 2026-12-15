@@ -172,16 +172,39 @@ func (h *Handler) refreshRuntimeState(ctx context.Context, rec *SessionRecord) {
 	h.mu.Unlock()
 }
 
+// CanAttachNativeSession reports whether an SDK EmbedToken / WS ticket may attach to
+// sessionID's native Agent view. Only owned, registered non-shell SDK Agent sessions are allowed.
+func (h *Handler) CanAttachNativeSession(claims *auth.SDKClaims, sessionID string) bool {
+	if h == nil || claims == nil || !claims.HasScope("terminal:attach") {
+		return false
+	}
+	owner := sdk.Principal{
+		AppID:    claims.AppID,
+		TenantID: claims.TenantID,
+		UserID:   claims.Subject,
+	}.Normalize()
+	rec, ok := h.loadSessionForOwner(owner, sessionID)
+	if !ok || rec == nil {
+		return false
+	}
+	kind := normalizeAgentKind(rec.Agent)
+	return kind != nativeRuntimeAgentKind && isRegisteredAgent(kind)
+}
+
 func (h *Handler) ensureRuntimeRunning(ctx context.Context, rec *SessionRecord, policy sdk.Policy, resume bool) {
 	if rec == nil || h.NativeBackend == nil || normalizeAgentKind(rec.Agent) == nativeRuntimeAgentKind {
 		return
 	}
-	if st, err := h.NativeBackend.Observe(ctx, rec.ID); err == nil && st.Status == sessionbackend.StatusAlive {
-		h.mu.Lock()
-		rec.NativeSession = true
-		rec.State = "running"
-		h.mu.Unlock()
-		return
+	if st, err := h.NativeBackend.Observe(ctx, rec.ID); err == nil {
+		if st.Status == sessionbackend.StatusAlive {
+			h.mu.Lock()
+			rec.NativeSession = true
+			rec.State = "running"
+			h.mu.Unlock()
+			return
+		}
+		// Clean up exited agent pane before restarting the agent process directly.
+		_ = h.NativeBackend.Close(ctx, rec.ID)
 	}
 
 	plan, err := h.prepareNativeLaunch(ctx, rec.Agent, rec.Model, rec.Workdir)
@@ -205,19 +228,11 @@ func (h *Handler) ensureRuntimeRunning(ctx context.Context, rec *SessionRecord, 
 	if err != nil {
 		return
 	}
-	paneEnv := mergeLaunchEnv(overlay, plan.scopedEnv)
 	label := rec.Title
 	if strings.TrimSpace(label) == "" {
 		label = fmt.Sprintf("sdk:%s", rec.Agent)
 	}
-	if _, err := h.NativeBackend.Create(ctx, sessionbackend.CreateSpec{
-		SessionID:  rec.ID,
-		Label:      label,
-		Dir:        rec.Workdir,
-		Env:        paneEnv,
-		LoginShell: true,
-	}); err == nil {
-		h.launchAgentInNativePane(ctx, rec.ID, plan, rec.Model, overlay, "")
+	if started, err := h.startAgentNativePane(ctx, rec.ID, label, rec.Workdir, plan, rec.Model, overlay, ""); err == nil && started {
 		h.mu.Lock()
 		rec.Overlay = overlay
 		rec.TranscriptRoot = overlay.TranscriptRoot
@@ -368,17 +383,17 @@ func (h *Handler) createOwnedSession(c *gin.Context, req createSessionRequest) (
 				return nil, false
 			}
 		}
-		paneEnv := mergeLaunchEnv(overlay, launchPlan.scopedEnv)
-		_, err := h.NativeBackend.Create(c.Request.Context(), sessionbackend.CreateSpec{
-			SessionID:  sessID,
-			Label:      fmt.Sprintf("sdk:%s", agentKind),
-			Dir:        ws.Workdir,
-			Env:        paneEnv,
-			LoginShell: true,
-		})
-		if err == nil {
+		if started, err := h.startAgentNativePane(
+			c.Request.Context(),
+			sessID,
+			fmt.Sprintf("sdk:%s", agentKind),
+			ws.Workdir,
+			launchPlan,
+			req.Model,
+			overlay,
+			req.Prompt,
+		); err == nil && started {
 			nativeStarted = true
-			h.launchAgentInNativePane(c.Request.Context(), sessID, launchPlan, req.Model, overlay, req.Prompt)
 		}
 	}
 
@@ -529,16 +544,17 @@ func (h *Handler) ResetSession(c *gin.Context) {
 	nativeStarted := false
 	if h.NativeBackend != nil && normalizeAgentKind(rec.Agent) != nativeRuntimeAgentKind {
 		if plan, prepErr := h.prepareNativeLaunch(c.Request.Context(), rec.Agent, rec.Model, rec.Workdir); prepErr == nil {
-			paneEnv := mergeLaunchEnv(overlay, plan.scopedEnv)
-			if _, err := h.NativeBackend.Create(c.Request.Context(), sessionbackend.CreateSpec{
-				SessionID:  rec.ID,
-				Label:      fmt.Sprintf("sdk:%s", rec.Agent),
-				Dir:        rec.Workdir,
-				Env:        paneEnv,
-				LoginShell: true,
-			}); err == nil {
+			if started, err := h.startAgentNativePane(
+				c.Request.Context(),
+				rec.ID,
+				fmt.Sprintf("sdk:%s", rec.Agent),
+				rec.Workdir,
+				plan,
+				rec.Model,
+				overlay,
+				"",
+			); err == nil && started {
 				nativeStarted = true
-				h.launchAgentInNativePane(c.Request.Context(), rec.ID, plan, rec.Model, overlay, "")
 			}
 		}
 	}
@@ -726,21 +742,21 @@ func (h *Handler) SwitchAgent(c *gin.Context) {
 
 	nativeStarted := false
 	if h.NativeBackend != nil && targetAgent != nativeRuntimeAgentKind {
-		paneEnv := mergeLaunchEnv(overlay, launchPlan.scopedEnv)
-		_, err := h.NativeBackend.Create(c.Request.Context(), sessionbackend.CreateSpec{
-			SessionID:  newID,
-			Label:      fmt.Sprintf("sdk:%s", targetAgent),
-			Dir:        workdir,
-			Env:        paneEnv,
-			LoginShell: true,
-		})
-		if err == nil {
+		prompt := ""
+		if strategy == "handoff" && strings.TrimSpace(req.HandoffBrief) != "" {
+			prompt = req.HandoffBrief
+		}
+		if started, err := h.startAgentNativePane(
+			c.Request.Context(),
+			newID,
+			fmt.Sprintf("sdk:%s", targetAgent),
+			workdir,
+			launchPlan,
+			req.Model,
+			overlay,
+			prompt,
+		); err == nil && started {
 			nativeStarted = true
-			prompt := ""
-			if strategy == "handoff" && strings.TrimSpace(req.HandoffBrief) != "" {
-				prompt = req.HandoffBrief
-			}
-			h.launchAgentInNativePane(c.Request.Context(), newID, launchPlan, req.Model, overlay, prompt)
 		}
 	}
 

@@ -7,9 +7,11 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/ybz21/Roami/internal/server/config"
+	sessionhost "github.com/ybz21/Roami/internal/session/host"
 )
 
 func TestSDKRemoteOriginAuthWorkspaceOverlayAndSwitchFlow(t *testing.T) {
@@ -23,10 +25,14 @@ func TestSDKRemoteOriginAuthWorkspaceOverlayAndSwitchFlow(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	host := sessionhost.NewHost(sessionhost.Config{LogsDir: t.TempDir()})
+	t.Cleanup(func() { host.Shutdown(t.Context()) })
+
 	engine := New(Config{
-		DataDir:  dataDir,
-		Password: "admin-password",
-		Version:  "test-1.0",
+		DataDir:              dataDir,
+		Password:             "admin-password",
+		Version:              "test-1.0",
+		NativeSessionBackend: host,
 		SDK: config.SDK{
 			Enabled:         true,
 			APIKey:          "master-sdk-key-123",
@@ -218,7 +224,30 @@ func TestSDKRemoteOriginAuthWorkspaceOverlayAndSwitchFlow(t *testing.T) {
 		t.Fatalf("expected ws ticket replay 401, got %d", w.Code)
 	}
 
-	// 10. Hosted iframe embed page returns configured frame-ancestors CSP.
+	// 10. Security guardrail: SDK tokens cannot create/list host shell sessions or attach to non-SDK sessions.
+	for _, tc := range []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{http.MethodPost, "/api/native-sessions", `{"loginShell":true}`},
+		{http.MethodGet, "/api/native-sessions", ""},
+		{http.MethodGet, "/api/term/host-shell", ""},
+		{http.MethodGet, "/api/term/native/host-shell", ""},
+	} {
+		req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
+		if tc.body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		req.Header.Set("Authorization", "Bearer "+embedToken)
+		w = httptest.NewRecorder()
+		engine.ServeHTTP(w, req)
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("expected 403 for SDK token on %s %s, got %d %s", tc.method, tc.path, w.Code, w.Body.String())
+		}
+	}
+
+	// 11. Hosted iframe embed page returns configured frame-ancestors CSP.
 	embReq := httptest.NewRequest(http.MethodGet, "/embed/agent", nil)
 	w = httptest.NewRecorder()
 	engine.ServeHTTP(w, embReq)

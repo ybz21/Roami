@@ -180,4 +180,26 @@ printf "DATA_DIR=%s\nPROFILE=%s\nARGS=%s\n" "$MINIMAX_DATA_DIR" "$MINIMAX_PROFIL
 	if raw, err := os.ReadFile(sentinel); err != nil || string(raw) != "original\n" {
 		t.Fatalf("global installer profile changed: %q %v", raw, err)
 	}
+
+	// Security guardrail: once the directly-exec'd mcode process finishes, the pane must exit
+	// cleanly rather than dropping back to an interactive host shell prompt.
+	exitDeadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(exitDeadline) {
+		st, obsErr := host.Observe(ctx, resp.Data.ID)
+		if obsErr == nil && st.Status == "exited" {
+			break
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	st, obsErr := host.Observe(ctx, resp.Data.ID)
+	if obsErr != nil || st.Status != "exited" {
+		t.Fatalf("expected agent pane to exit without falling back to host shell, got status=%q err=%v", st.Status, obsErr)
+	}
+
+	// Refuse empty or interactive shell binaries in startAgentNativePane.
+	for _, badBin := range []string{"", "/bin/sh", "/bin/bash", "/usr/bin/zsh", "fish"} {
+		if _, err := h.startAgentNativePane(ctx, "sdk-bad-shell", "bad", data, &preparedNativeLaunch{binary: badBin}, "", nil, ""); err == nil {
+			t.Fatalf("expected startAgentNativePane to reject shell/empty binary %q", badBin)
+		}
+	}
 }

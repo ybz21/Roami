@@ -79,3 +79,12 @@ func (s *moduleSet) MountProtected(g *gin.RouterGroup, ctx MountContext) {
 		m.MountProtected(g, ctx)
 	}
 }
+
+func (s *moduleSet) canAttachSDKNativeSession(claims *auth.SDKClaims, sessionID string) bool {
+	for _, m := range s.modules {
+		if sm, ok := m.(*sdkModule); ok && sm.handler != nil {
+			return sm.handler.CanAttachNativeSession(claims, sessionID)
+		}
+	}
+	return false
+}
