@@ -424,9 +424,13 @@ export function SdkConversationView(props: SdkConversationViewProps) {
               {sessionTitle && sessionTitle !== '新对话' ? sessionTitle : agentDisplayName}
             </div>
             <div className="roami-sdk-empty-desc">
-              {zh
-                ? '直接输入指令、拖拽或上传文件，或使用语音输入；底部可随时展开实时终端。'
-                : 'Send a message, attach files, or use voice input; expand Live Terminal below anytime.'}
+              {allowTerminal
+                ? zh
+                  ? '直接输入指令、拖拽或上传文件，或使用语音输入；底部可随时展开实时终端。'
+                  : 'Send a message, attach files, or use voice input; expand Live Terminal below anytime.'
+                : zh
+                  ? '直接输入指令、拖拽或上传文件，或使用语音输入。'
+                  : 'Send a message, attach files, or use voice input.'}
             </div>
           </div>
         ) : (
@@ -675,16 +679,18 @@ export function SdkConversationView(props: SdkConversationViewProps) {
                   {zh ? '切换' : 'Apply'}
                 </button>
               </form>
-              <button
-                type="button"
-                role="menuitem"
-                className="roami-sdk-plus-row"
-                onClick={triggerInteractiveModel}
-              >
-                <span className="ic"><TerminalIcon /></span>
-                <span className="nm">{zh ? '在终端交互选择' : 'Interactive picker in terminal'}</span>
-                <kbd>/model</kbd>
-              </button>
+              {allowTerminal && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="roami-sdk-plus-row"
+                  onClick={triggerInteractiveModel}
+                >
+                  <span className="ic"><TerminalIcon /></span>
+                  <span className="nm">{zh ? '在终端交互选择' : 'Interactive picker in terminal'}</span>
+                  <kbd>/model</kbd>
+                </button>
+              )}
             </div>
           </div>
         )}
