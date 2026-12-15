@@ -8,9 +8,11 @@ export type SwarmWork = {
   attempt: { runId: string; state: string; interactionCode?: string; sessionId?: string; finishedMs?: number; summary?: string } | null
   memberId?: string
 }
+export type SwarmMemberChatState = 'idle' | 'working' | 'offline' | 'retired'
 export type SwarmMember = {
   id: string; swarm_id: string; name: string; executor: string; dutyPreview: string; workId: string | null
   taskId: string | null; taskRevision: number | null; state: string; memoryPath: string; roundCount: number
+  chatState?: SwarmMemberChatState
   model?: string | null
   modelSelection?: { state: string; model: string; commandKey?: string }
   retiredAtMs?: number | null
@@ -41,6 +43,7 @@ export type SwarmSessionOwner =
 export type SwarmSnapshot = {
   logo?: SwarmLogo
   id: string; name: string; goal: string; mainConversationId: string; revision: number; sequence: number
+  autoWakePaused?: boolean
   workPause?: { state: 'stopping' | 'paused' | 'blocked'; errorCode?: string } | null
   mainModelWait?: { retryAtMs: number } | null
   mainState?: string; paused: boolean; archived: boolean; state: SwarmState; target: { kind?: string; projectId?: string; directory?: string }

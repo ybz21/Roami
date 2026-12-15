@@ -2,6 +2,7 @@ import { createPortal } from 'react-dom'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Spin } from 'antd'
 import { api } from '../../api'
+import { TerminalIcon } from '../../icons'
 import { useI18n } from '../../i18n'
 import { usePersistedViewState } from '../../view-state'
 import { readPersisted, writePersisted } from '../../workspace-state'
@@ -202,8 +203,8 @@ export default function SwarmMemberChat({ data, member, onMain, onGroup, onSessi
     }
   }
   const recordsAction = <button type="button" className="tt-act" aria-pressed={showRecords} onClick={() => setShowRecords(value => !value)}>{t('swarm.workspace.privateRecords')}</button>
-  const nativeAction = target?.kind === 'native' && <button type="button" className="tt-act" onClick={() => openAgentPage('session', target.id)}>{t('swarm.managed.openSession')}</button>
-  const actions = <>{nativeAction}{recordsAction}</>
+  const nativeAction = target?.kind === 'native' && <button type="button" className="tt-act swarm-icon-action" aria-label={t('swarm.managed.openSession')} onClick={() => openAgentPage('session', target.id)}><TerminalIcon size={15} /></button>
+  const actions = <>{nativeAction}</>
   const recordsPane = showRecords && <div className="swarm-private-records" role="region" aria-label={t('swarm.workspace.privateRecords')}>
     {!privateHistory.supported ? <p role="status">{t(privateHistory.loading ? 'common.loading' : 'swarm.workspace.privateUnavailable')} <button type="button" className="tt-act" onClick={privateHistory.refresh}>{t('agent.retry')}</button></p> : <>
       {privateHistory.hasEarlier && <button type="button" className="tt-act" disabled={privateHistory.loadingMore} onClick={() => void privateHistory.loadEarlier()}>{t('swarm.member.earlier')}</button>}
@@ -263,7 +264,7 @@ export default function SwarmMemberChat({ data, member, onMain, onGroup, onSessi
         <button type="button" className="tt-act" onClick={onMain}>{t('swarm.relations.adjustMain')}</button>
       </SwarmSessionRecovery> :
         target.kind === 'native' ? <NativeSession key={target.id} id={target.id} node={node} projects={[]} embedded expectedTask={{ id: target.taskId, projectId: target.projectId, conversationId: member.registered!.instance!.conversationId, branchId: member.registered!.instance!.branchId, revision: member.work!.revision! }} onChanged={onChanged} onSession={onSession} onManagedSend={send} blockedReason={blockedReason} /> :
-          <MemberCLIChat key={identity} swarmId={data.id} member={member} sessionId={target.id} sessionIdentity={sessions.value.find(session => session.name === target.id)?.identity} executor={target.kind} onSend={send} onSession={onSession} actionsContainer={actionsContainer} extraActions={recordsAction} blockedReason={blockedReason} />}
+          <MemberCLIChat key={identity} swarmId={data.id} member={member} sessionId={target.id} sessionIdentity={sessions.value.find(session => session.name === target.id)?.identity} executor={target.kind} onSend={send} onSession={onSession} actionsContainer={actionsContainer} extraActions={null} blockedReason={blockedReason} />}
     </div>
   </section>
 }

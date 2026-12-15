@@ -1,12 +1,21 @@
-import type { SwarmMember, SwarmSnapshot, SwarmWork } from './swarm-protocol'
+import type { SwarmMember, SwarmMemberChatState, SwarmSnapshot, SwarmWork } from './swarm-protocol'
 
 export type SwarmTeamMember = {
-  id: string; name: string; executor: string; duty: string; state: string; work?: SwarmWork; roundCount?: number; registered?: SwarmMember
+  id: string; name: string; executor: string; duty: string; state: string; chatState?: SwarmMemberChatState; model?: string | null; work?: SwarmWork; roundCount?: number; registered?: SwarmMember
+}
+
+export function deriveMemberChatState(state: string, member?: SwarmMember): SwarmMemberChatState {
+  if (member?.chatState && ['idle', 'working', 'offline', 'retired'].includes(member.chatState)) return member.chatState
+  if (state === 'retired' || member?.retiredAtMs) return 'retired'
+  if (['running', 'preparing', 'queued', 'verifying', 'cancelling'].includes(state)) return 'working'
+  if (['closed', 'closing', 'failed', 'blocked', 'unknown', 'interrupted', 'cancelled'].includes(state)
+    || (member?.instance && ['closed', 'closing', 'unknown'].includes(member.instance.state))) return 'offline'
+  return 'idle'
 }
 
 export function swarmMembers(data: SwarmSnapshot): SwarmTeamMember[] {
   if (data.memberProtocol !== undefined && ![0, 1].includes(data.memberProtocol)) return []
-  if (!data.members) return data.memberProtocol === 1 ? [] : data.work.map(work => ({ id: work.id, name: work.member_name, executor: work.executor, duty: work.title, state: work.state, work }))
+  if (!data.members) return data.memberProtocol === 1 ? [] : data.work.map(work => ({ id: work.id, name: work.member_name, executor: work.executor, duty: work.title, state: work.state, chatState: deriveMemberChatState(work.state), work }))
   return data.members.filter(member => member.swarm_id === data.id).map(member => {
     const candidate = data.work.find(work => work.id === member.workId)
     const bound = candidate && candidate.executor === member.executor
@@ -15,14 +24,20 @@ export function swarmMembers(data: SwarmSnapshot): SwarmTeamMember[] {
       && (!member.instance?.taskId || member.instance.taskId === candidate.task_id)
     const work = bound ? candidate : undefined
     const unavailable = Boolean(member.workId && !work)
-    return { id: member.id, name: member.name, executor: member.executor, duty: member.dutyPreview, state: unavailable ? 'unknown' : member.instance && ['closed', 'closing', 'unknown'].includes(member.instance.state) ? member.instance.state : member.state, work, roundCount: member.roundCount, registered: member }
+    const state = unavailable ? 'unknown' : member.instance && ['closed', 'closing', 'unknown'].includes(member.instance.state) ? member.instance.state : member.state
+    return {
+      id: member.id, name: member.name, executor: member.executor, duty: member.dutyPreview,
+      state, chatState: deriveMemberChatState(state, member), model: member.model || member.provider?.model || null,
+      work, roundCount: member.roundCount, registered: member,
+    }
   })
 }
 
 export function retiredSwarmMembers(data: SwarmSnapshot): SwarmTeamMember[] {
   return (data.retiredMembers || []).map(member => ({
     id: member.id, name: member.name, executor: member.executor,
-    duty: member.dutyPreview, state: 'retired', roundCount: member.roundCount, registered: member,
+    duty: member.dutyPreview, state: 'retired', chatState: 'retired', model: member.model || member.provider?.model || null,
+    roundCount: member.roundCount, registered: member,
   }))
 }
 

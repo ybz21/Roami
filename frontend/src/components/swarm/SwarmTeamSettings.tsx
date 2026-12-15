@@ -201,6 +201,10 @@ export default function SwarmTeamSettings({ data, members, refresh, section = 'a
           disabled={data.archived || savingProfile} onChange={setDraftLogo} />
         <Button htmlType="submit" loading={savingProfile} disabled={!canSaveProfile}>{t('swarm.settings.save')}</Button>
       </div>
+      {data.goal && <div className="swarm-settings-goal">
+        <span className="swarm-settings-field-label">{t('swarm.managed.goal')}</span>
+        <p className="swarm-settings-goal-text">{data.goal}</p>
+      </div>}
       {profileError && <p className="swarm-note" role="alert">{t('swarm.settings.profileFailed')}</p>}
     </form>}
     {section === 'all' && <SwarmAddMember data={data} refresh={refresh} />}
@@ -265,6 +269,14 @@ export default function SwarmTeamSettings({ data, members, refresh, section = 'a
 }
 
 const FALLBACK_CLI_EXECUTORS = ['claude', 'codex', 'antigravity', 'pi', 'opencode'] as const
+
+function renderExecutorOption(value: unknown, label: ReactNode) {
+  const kind = typeof value === 'string' && isAgentKind(value) ? value : 'native'
+  return <span className="swarm-executor-option">
+    <span className="tt-agentmark" aria-hidden="true"><AgentLogo kind={kind} size={14} /></span>
+    <span>{label}</span>
+  </span>
+}
 
 function useExecutorOptions(enabled = true) {
   const registeredAgents = useRegisteredAgents(enabled)
@@ -435,7 +447,9 @@ function SwarmMemberConfigForm({ data, member, models, pricingReady, catalogFail
     <label>
       {t('swarm.settings.executor')}
       <Select aria-label={t('swarm.settings.executor')} value={executor} disabled={readOnly || saving || modelLocked}
-        options={executorOptions} onFocus={() => setLoadRegistry(true)} onChange={value => { setExecutor(value); setSaved(false) }} />
+        options={executorOptions} optionRender={option => renderExecutorOption(option.value, option.label)}
+        labelRender={props => renderExecutorOption(props.value, props.label)}
+        onFocus={() => setLoadRegistry(true)} onChange={value => { setExecutor(value); setSaved(false) }} />
     </label>
     <label>
       {t('swarm.settings.memberModel')}
@@ -508,7 +522,10 @@ export function SwarmAddMember({ data, refresh, scope, onAdded }: {
     <form className="swarm-settings-member-form" onSubmit={event => { event.preventDefault(); void add() }}>
       <Input value={draft.name} aria-label={t('swarm.settings.memberName')} placeholder={t('swarm.settings.memberName')} maxLength={80} disabled={disabled} onChange={event => { const name = event.target.value; setDraft(value => ({ ...value, name })) }} />
       <Input.TextArea value={draft.duty} aria-label={t('swarm.settings.memberDuty')} placeholder={t('swarm.settings.memberDuty')} maxLength={8000} autoSize={{ minRows: 2, maxRows: 5 }} disabled={disabled} onChange={event => { const duty = event.target.value; setDraft(value => ({ ...value, duty })) }} />
-      <Select aria-label={t('swarm.settings.executor')} value={draft.executor} disabled={disabled} onChange={executor => setDraft(value => ({ ...value, executor }))} options={executorOptions} />
+      <Select aria-label={t('swarm.settings.executor')} value={draft.executor} disabled={disabled}
+        optionRender={option => renderExecutorOption(option.value, option.label)}
+        labelRender={props => renderExecutorOption(props.value, props.label)}
+        onChange={executor => setDraft(value => ({ ...value, executor }))} options={executorOptions} />
       <Select aria-label={t('swarm.settings.memberModel')} value={draft.model || ''} disabled={disabled} showSearch optionFilterProp="label" onChange={model => setDraft(value => ({ ...value, model: model || '' }))} options={modelOptions} />
       <Button htmlType="submit" loading={adding} disabled={disabled || !valid}>{t('swarm.settings.addMember')}</Button>
     </form>
