@@ -4,6 +4,7 @@ import { useAgentKindInventory } from '../../agent-kind'
 import { api } from '../../api'
 import { useBrowserEnvironment } from '../../app/useBrowserEnvironment'
 import { useClusterNavigation } from '../../app/useClusterNavigation'
+import { useTabInspector } from '../../app/useTabInspector'
 import { useTerminalRuntime } from '../../app/useTerminalRuntime'
 import { useI18n } from '../../i18n'
 import { ExitFullscreenIcon, FullscreenIcon, SearchIcon } from '../../icons'
@@ -21,7 +22,7 @@ import { buildSessionProjects, setSessionProjects, useSessionProject } from '../
 import { nativeSessionId, nativeSessionName } from '../sessions/session-record'
 import { taskKeyOf } from '../sessions/task-key'
 import { InspectorColumn } from '../shell/InspectorColumn'
-import { InspectorPanels, type InspectorPanelKind } from '../shell/InspectorPanels'
+import { InspectorPanels } from '../shell/InspectorPanels'
 import { matchHotkey, useKeybindings } from '../shell/keybindings'
 import { GlobalSearch, openPalette, type PaletteActions, type PaletteItem } from '../shell/palette'
 import type { StatusAction } from '../shell/status-cells'
@@ -63,18 +64,10 @@ export default function SoloTerminal({ name }: { name: string }) {
   const [reveal, setReveal] = useState<{ path: string; line: number; nonce: number } | undefined>()
   const [fetchedCwd, setFetchedCwd] = useState('')
   const [git, setGit] = useState<{ branch: string; ahead: number; behind: number; files: number; state: string; conflicts: number } | null>(null)
-  const [searchNonce, setSearchNonce] = useState(0)
-  const [panel, setPanelLocal] = useState<InspectorPanelKind>(() => {
-    try {
-      const saved = localStorage.getItem('roam.inspectorPanel')
-      return saved === 'git' || saved === 'worktree' ? saved : 'files'
-    } catch { return 'files' }
-  })
-
-  const setPanel = (next: InspectorPanelKind) => {
-    setPanelLocal(next)
-    try { localStorage.setItem('roam.inspectorPanel', next) } catch { /* ignore storage errors */ }
-  }
+  const { panel, pickPanel, toggleInspector, showInspector, searchNonce, search } = useTabInspector(
+    { active: name, activeFile, taskView: hasSider, space },
+    null,
+  )
 
   useEffect(() => {
     setFileTabs([])
@@ -174,12 +167,6 @@ export default function SoloTerminal({ name }: { name: string }) {
     setFileTabs((list) => list.map((file) => (file.path === path ? { ...file, mode, preview: false } : file)))
   }
 
-  const toggleInspector = () => space.setInspectorCollapsed(!space.inspectorCollapsed)
-  const showInspector = (next?: InspectorPanelKind) => {
-    if (next) setPanel(next)
-    space.setInspectorCollapsed(false)
-  }
-
   useEffect(() => {
     if (!hasSider) return
     const onKey = (e: KeyboardEvent) => {
@@ -188,8 +175,7 @@ export default function SoloTerminal({ name }: { name: string }) {
         toggleInspector()
       } else if (matchHotkey(e, keys.searchContent.key)) {
         e.preventDefault()
-        showInspector('files')
-        setSearchNonce((n) => n + 1)
+        search()
       } else if (matchHotkey(e, keys.panelFiles.key)) {
         e.preventDefault()
         showInspector('files')
@@ -203,7 +189,7 @@ export default function SoloTerminal({ name }: { name: string }) {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [hasSider, keys, activeFile, space.inspectorCollapsed]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [hasSider, keys, activeFile, space.inspectorCollapsed, panel]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const paletteItems: PaletteItem[] = [
     { key: 'page:home', group: t('workspace.groupPages'), title: t('nav.home'), keywords: 'home', run: () => { location.hash = '#/home' } },
@@ -317,7 +303,7 @@ export default function SoloTerminal({ name }: { name: string }) {
         <InspectorPanels
           open={space.large || !space.inspectorCollapsed}
           panel={panel}
-          onPanel={setPanel}
+          onPanel={pickPanel}
           dir={sessionDir}
           scope={inspectorScope}
           openTerm={paletteActions.openSession}

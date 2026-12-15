@@ -7,6 +7,7 @@ import { WorkspaceStateProvider } from '../../view-state'
 import { setSessionLabels } from '../sessions/session-label'
 import { setSessionProjects } from '../sessions/session-project'
 import { resetInspector } from '../shell/inspector'
+import { rememberTabInspector } from '../shell/tab-inspector-memory'
 import SoloTerminal from './SoloTerminal'
 
 const session = '2026-1123-1751-2r6z'
@@ -219,6 +220,7 @@ afterEach(() => {
 
 describe('SoloTerminal', () => {
   it('switches between the session and open files in the content bar on desktop', async () => {
+    rememberTabInspector(`s:${session}`, { collapsed: false, panel: 'files' })
     const { container } = renderSolo()
 
     await waitFor(() => {
@@ -369,5 +371,11 @@ describe('SoloTerminal', () => {
     expect(rendered).toBeTruthy()
     expect(rendered.parentElement?.className).toBe('tt-chat-overlay')
     expect(container.querySelector('.tt-chat-overlay')).not.toBeNull()
+  })
+
+  it('defaults a newly opened unrecorded session to collapsed inspector on desktop', () => {
+    mocks.inspectorCollapsed = false
+    renderSolo('2026-1215-1400-fresh')
+    expect(mocks.setInspectorCollapsed).toHaveBeenCalledWith(true)
   })
 })

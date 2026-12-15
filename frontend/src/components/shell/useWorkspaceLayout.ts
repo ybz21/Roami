@@ -89,8 +89,8 @@ export type WorkspaceLayout = {
   canvasFitsInspector: boolean
   /** Inspector 折起（面板仍挂着，只是这一列宽度归零）；把手上那枚握把切它 */
   inspectorCollapsed: boolean
-  /** 展开右栏。只有人的动作该调它（开关钮 / ⌘⇧E·G·F / 对话工具行的 Git） */
-  setInspectorCollapsed: (collapsed: boolean) => void
+  /** 展开/收起右栏。persist: false 仅同步当前标签态并阻止后续偏好回填覆盖，不写全局偏好。 */
+  setInspectorCollapsed: (collapsed: boolean, options?: { persist?: boolean }) => void
   toggleInspectorCollapsed: () => void
 }
 
@@ -118,6 +118,7 @@ export function useWorkspaceLayout(hasTerms: boolean, taskView = false, options?
   const [insWidth, setInsWidthLocal] = useState(ws.inspectorWidth || 0)
   const [inspectorCollapsed, setInspectorCollapsedLocal] = useState(ws.inspectorCollapsed)
   const hydrated = useRef(false)
+  const touched = useRef(new Set<'dockOpen' | 'focus' | 'navCollapsed' | 'inspectorWidth' | 'inspectorCollapsed'>())
 
   /**
    * 偏好从服务端到达后同步一次。
@@ -126,17 +127,16 @@ export function useWorkspaceLayout(hasTerms: boolean, taskView = false, options?
    * 异步 GET 的，mount 那一跑手里还是默认值，旧写法在那时就把 hydrated 置了位，
    * 真正带着用户宽度的那一跑被 early-return 挡掉——**拖过的分隔条存了却从没读回来**。
    *
-   * 用户已经动过手（拖/收/聚焦）之后就不再回填：偏好 GET 与他的操作可能撞在一起，
-   * 那时候盖回去等于当着面把他刚拖的位置抹掉。
+   * 仅跳过用户或当前标签已经显式设置过的字段，避免同步右栏收起态时挡住宽度或导航轨回填。
    */
   useEffect(() => {
     if (hydrated.current || !preferencesLoaded()) return
     hydrated.current = true
-    setDockOpenLocal(ws.dockOpen)
-    setFocusLocal(ws.workspaceFocus)
-    setNavCollapsedLocal(ws.navCollapsed)
-    setInsWidthLocal(ws.inspectorWidth || 0)
-    setInspectorCollapsedLocal(ws.inspectorCollapsed)
+    if (!touched.current.has('dockOpen')) setDockOpenLocal(ws.dockOpen)
+    if (!touched.current.has('focus')) setFocusLocal(ws.workspaceFocus)
+    if (!touched.current.has('navCollapsed')) setNavCollapsedLocal(ws.navCollapsed)
+    if (!touched.current.has('inspectorWidth')) setInsWidthLocal(ws.inspectorWidth || 0)
+    if (!touched.current.has('inspectorCollapsed')) setInspectorCollapsedLocal(ws.inspectorCollapsed)
   }, [ws])
 
   const large = layout.size === 'large'
@@ -154,19 +154,19 @@ export function useWorkspaceLayout(hasTerms: boolean, taskView = false, options?
   }, [insWidth, insBounds])
 
   const setDockOpen = useCallback((open: boolean) => {
-    hydrated.current = true
+    touched.current.add('dockOpen')
     setDockOpenLocal(open)
     saveWorkspace({ dockOpen: open })
   }, [])
 
   const setFocus = useCallback((target: FocusTarget) => {
-    hydrated.current = true
+    touched.current.add('focus')
     setFocusLocal(target)
     saveWorkspace({ workspaceFocus: target })
   }, [])
 
   const setInspectorWidth = useCallback((next: number) => {
-    hydrated.current = true
+    touched.current.add('inspectorWidth')
     const clamped = Math.round(Math.max(insBounds.min, Math.min(insBounds.max, next)))
     setInsWidthLocal(clamped)
     saveWorkspace({ inspectorWidth: clamped })
@@ -200,15 +200,15 @@ export function useWorkspaceLayout(hasTerms: boolean, taskView = false, options?
   }, [wantInspector, inspectorWidth])
 
   const setNavCollapsed = useCallback((collapsed: boolean) => {
-    hydrated.current = true
+    touched.current.add('navCollapsed')
     setNavCollapsedLocal(collapsed)
     saveWorkspace({ navCollapsed: collapsed })
   }, [])
 
-  const setInspectorCollapsed = useCallback((collapsed: boolean) => {
-    hydrated.current = true
+  const setInspectorCollapsed = useCallback((collapsed: boolean, options?: { persist?: boolean }) => {
+    touched.current.add('inspectorCollapsed')
     setInspectorCollapsedLocal(collapsed)
-    saveWorkspace({ inspectorCollapsed: collapsed })
+    if (options?.persist !== false) saveWorkspace({ inspectorCollapsed: collapsed })
   }, [])
 
   useEffect(() => {
@@ -236,7 +236,7 @@ export function useWorkspaceLayout(hasTerms: boolean, taskView = false, options?
     inspectorWidth,
     inspectorBounds: insBounds,
     setInspectorWidth,
-    resetInspectorWidth: () => { hydrated.current = true; setInsWidthLocal(0); saveWorkspace({ inspectorWidth: 0 }) },
+    resetInspectorWidth: () => { touched.current.add('inspectorWidth'); setInsWidthLocal(0); saveWorkspace({ inspectorWidth: 0 }) },
     canvasFitsInspector: canvasFitsWith({ workspaceWidth, inspectorWidth }),
     inspectorCollapsed,
     setInspectorCollapsed,
