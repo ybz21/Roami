@@ -87,6 +87,13 @@ function normalizeTranscriptTurn(
   }
 }
 
+function workspaceInputKey(ws?: WorkspaceInput): string {
+  if (!ws) return ''
+  if (ws.mode === 'path') return `path:${ws.path}:${ws.allowCreate ? '1' : '0'}`
+  if (ws.mode === 'worktree') return `worktree:${ws.repoPath}:${ws.baseBranch || ''}:${ws.branch || ''}`
+  return `upload:${ws.files?.length || 0}`
+}
+
 function buildSeedAgents(allowedAgents?: AgentKind[], defaultAgent?: AgentKind): AgentDescriptor[] {
   const kinds = new Set<string>()
   for (const kind of allowedAgents || []) {
@@ -150,6 +157,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     turnCount: 0,
   })
   const transcriptInFlightRef = useRef(false)
+  const activeWorkspaceIdRef = useRef('')
+  const activeWorkdirRef = useRef(opts.workspace?.mode === 'path' ? opts.workspace.path : '')
+  const prevOptsWorkspaceKeyRef = useRef(workspaceInputKey(opts.workspace))
 
   const latestCallbacks = useRef({
     onAgentChange: opts.onAgentChange,
@@ -164,6 +174,34 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     onError: opts.onError,
   }
 
+  // Sync workspace state only when the host explicitly changes opts.workspace by value.
+  const optsWorkspaceKey = workspaceInputKey(opts.workspace)
+  useEffect(() => {
+    if (optsWorkspaceKey === prevOptsWorkspaceKeyRef.current) return
+    prevOptsWorkspaceKeyRef.current = optsWorkspaceKey
+    activeWorkspaceIdRef.current = ''
+    if (opts.workspace) {
+      setWorkspaceState(opts.workspace)
+      activeWorkdirRef.current = opts.workspace.mode === 'path' ? opts.workspace.path : ''
+    }
+  }, [opts.workspace, optsWorkspaceKey])
+
+  const syncWorkspaceFromRecord = useCallback((rec: SessionRecord, workspaceMode?: string) => {
+    if (rec.workspaceId) activeWorkspaceIdRef.current = rec.workspaceId
+    if (rec.workdir) activeWorkdirRef.current = rec.workdir
+    if (workspaceMode === 'path' && rec.workdir) {
+      setWorkspaceState({ mode: 'path', path: rec.workdir })
+      return
+    }
+    if (workspaceMode === 'upload' || workspaceMode === 'managed') {
+      setWorkspaceState((prev) => (prev.mode === 'upload' ? prev : { mode: 'upload', files: [] }))
+      return
+    }
+    if (rec.workdir) {
+      setWorkspaceState((prev) => (prev.mode === 'path' ? { ...prev, path: rec.workdir } : prev))
+    }
+  }, [])
+
   const reportError = useCallback((err: unknown) => {
     const e = err instanceof Error ? err : new Error(String(err))
     setError(e.message)
@@ -173,6 +211,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
 
   const activateSession = useCallback(
     async (rec: SessionRecord, strategy: 'init' | 'clean' | 'handoff' = 'init', prevAgent?: AgentKind) => {
+      const prevWorkspaceId = activeWorkspaceIdRef.current
       transcriptCursorRef.current = {
         sessionId: rec.sessionId,
         generation: rec.generation || 1,
@@ -185,13 +224,28 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       setTailLines([])
       setSession(rec)
       setAgent(rec.agent)
+      syncWorkspaceFromRecord(rec)
       if (rec.folders?.length) setFolders(rec.folders)
+      if (rec.skills?.length) setSkills(rec.skills)
+      if (rec.mcps?.length) setMcps(rec.mcps)
       setSessions((prev) => {
         const rest = prev.filter((item) => item.sessionId !== rec.sessionId)
         return [rec, ...rest]
       })
-      const listing = await client.listWorkspaceFiles(rec.workspaceId).catch(() => null)
-      if (listing) setFiles(listing.files || [])
+      const listing = rec.workspaceId
+        ? await client.listWorkspaceFiles(rec.workspaceId).catch(() => null)
+        : null
+      if (listing) {
+        setFiles(listing.files || [])
+        if (listing.workspace?.mode) {
+          syncWorkspaceFromRecord(
+            listing.workspace.workdir && !rec.workdir ? { ...rec, workdir: listing.workspace.workdir } : rec,
+            listing.workspace.mode,
+          )
+        }
+      } else if (prevWorkspaceId && prevWorkspaceId !== rec.workspaceId) {
+        setFiles([])
+      }
       latestCallbacks.current.onSessionChange?.(rec)
       latestCallbacks.current.onAgentChange?.({
         from: prevAgent,
@@ -202,7 +256,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       latestCallbacks.current.onWorkspaceChange?.(rec.workdir, rec.workspaceId)
       return rec
     },
-    [client],
+    [client, syncWorkspaceFromRecord],
   )
 
   const refreshSessions = useCallback(async () => {
@@ -253,6 +307,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     (override?: {
       agent?: AgentKind
       workspace?: WorkspaceInput
+      workspaceId?: string
       folders?: FolderMount[]
       skills?: SkillInput[]
       mcps?: McpServerInput[]
@@ -260,12 +315,25 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       title?: string
     }) => {
       const targetAgent = override?.agent || agent
+      const explicitWorkspace = Boolean(override?.workspace)
+      const explicitFolders = Boolean(override?.folders)
+      const inheritedWorkspaceId =
+        override?.workspaceId ??
+        (!explicitWorkspace && !explicitFolders && (override?.scopeKey === undefined || override.scopeKey === effectiveScopeKey)
+          ? activeWorkspaceIdRef.current || undefined
+          : undefined)
+      const resolvedWorkspace =
+        override?.workspace ||
+        (workspace.mode === 'path' && activeWorkdirRef.current && workspace.path !== activeWorkdirRef.current
+          ? { ...workspace, path: activeWorkdirRef.current }
+          : workspace)
       return {
         ...(targetAgent ? { agent: targetAgent } : {}),
         model: targetAgent ? opts.defaultModel?.[targetAgent] : undefined,
         scopeKey: override?.scopeKey ?? effectiveScopeKey,
         title: override?.title,
-        workspace: override?.workspace || workspace,
+        ...(inheritedWorkspaceId ? { workspaceId: inheritedWorkspaceId } : {}),
+        workspace: resolvedWorkspace,
         folders: override?.folders || folders,
         skills: override?.skills || skills,
         mcps: override?.mcps || mcps,
@@ -347,6 +415,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
 
   useEffect(() => {
     if (opts.autoConnect === false) return
+    activeWorkspaceIdRef.current = ''
+    activeWorkdirRef.current = opts.workspace?.mode === 'path' ? opts.workspace.path : ''
     void ensureOrResumeSession().catch(() => {})
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [endpoint.serverUrl, endpoint.nodeId, effectiveScopeKey, opts.sessionId])
@@ -434,6 +504,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           if (remaining.length > 0) {
             await activateSession(remaining[0], 'init', session.agent)
           } else {
+            activeWorkspaceIdRef.current = ''
             setSession(null)
             setMessages([])
             setFiles([])
@@ -594,9 +665,17 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           strategy,
           handoffBrief,
         })
-        await activateSession(res.session, strategy, prevAgent)
+        const nextSession: SessionRecord = {
+          ...res.session,
+          workspaceId: res.session.workspaceId || session.workspaceId,
+          workdir: res.session.workdir || session.workdir,
+          folders: res.session.folders?.length ? res.session.folders : session.folders,
+          skills: res.session.skills?.length ? res.session.skills : session.skills,
+          mcps: res.session.mcps?.length ? res.session.mcps : session.mcps,
+        }
+        await activateSession(nextSession, strategy, prevAgent)
         void refreshSessions()
-        return res.session
+        return nextSession
       } catch (err) {
         throw reportError(err)
       } finally {
@@ -608,8 +687,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
 
   const setWorkdir = useCallback(
     async (nextWorkspace: WorkspaceInput) => {
-      setWorkspaceState(nextWorkspace)
-      return newSession({ workspace: nextWorkspace })
+      const created = await newSession({ workspace: nextWorkspace })
+      setWorkspaceState(
+        nextWorkspace.mode === 'path' && created.workdir
+          ? { ...nextWorkspace, path: created.workdir }
+          : nextWorkspace,
+      )
+      return created
     },
     [newSession],
   )

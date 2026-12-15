@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"maps"
 	"net/http"
 	"regexp"
 	"strings"
@@ -560,6 +561,230 @@ func (h *Handler) ResetSession(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"data": gin.H{
 		"session": rec,
 		"reset":   true,
+	}})
+}
+
+func cloneFolderMounts(src []sdk.FolderMount) []sdk.FolderMount {
+	if len(src) == 0 {
+		return []sdk.FolderMount{}
+	}
+	out := make([]sdk.FolderMount, len(src))
+	for i, f := range src {
+		cp := f
+		if len(f.Files) > 0 {
+			cp.Files = append([]sdk.VirtualFileEntry(nil), f.Files...)
+		}
+		out[i] = cp
+	}
+	return out
+}
+
+func cloneSkillInputs(src []sdk.SkillInput) []sdk.SkillInput {
+	if len(src) == 0 {
+		return []sdk.SkillInput{}
+	}
+	out := make([]sdk.SkillInput, len(src))
+	for i, s := range src {
+		cp := s
+		if len(s.Files) > 0 {
+			cp.Files = append([]sdk.VirtualFileEntry(nil), s.Files...)
+		}
+		out[i] = cp
+	}
+	return out
+}
+
+func cloneMCPInputs(src []sdk.MCPServerInput) []sdk.MCPServerInput {
+	if len(src) == 0 {
+		return []sdk.MCPServerInput{}
+	}
+	out := make([]sdk.MCPServerInput, len(src))
+	for i, m := range src {
+		cp := m
+		if len(m.Args) > 0 {
+			cp.Args = append([]string(nil), m.Args...)
+		}
+		if len(m.Headers) > 0 {
+			cp.Headers = maps.Clone(m.Headers)
+		}
+		if len(m.HeaderSecretRefs) > 0 {
+			cp.HeaderSecretRefs = maps.Clone(m.HeaderSecretRefs)
+		}
+		if len(m.ReadOnlyTools) > 0 {
+			cp.ReadOnlyTools = append([]string(nil), m.ReadOnlyTools...)
+		}
+		out[i] = cp
+	}
+	return out
+}
+
+// resolveInheritedWorkspace resolves the authoritative workspace binding from prev so switching
+// agents never creates a new empty workspace or drifts to a different workdir.
+func (h *Handler) resolveInheritedWorkspace(owner sdk.Principal, prev *SessionRecord) (workspaceID, workdir, branch string, folders []sdk.FolderMount) {
+	workspaceID = strings.TrimSpace(prev.WorkspaceID)
+	workdir = strings.TrimSpace(prev.Workdir)
+	branch = prev.Branch
+	folders = cloneFolderMounts(prev.Folders)
+
+	if workspaceID != "" && h.Workspaces != nil {
+		if ws, ok := h.Workspaces.GetForOwner(owner, workspaceID); ok && ws != nil {
+			if strings.TrimSpace(ws.Workdir) != "" {
+				workdir = ws.Workdir
+			}
+			if branch == "" {
+				branch = ws.Branch
+			}
+			if len(folders) == 0 && len(ws.Folders) > 0 {
+				folders = cloneFolderMounts(ws.Folders)
+			}
+		}
+	}
+	return workspaceID, workdir, branch, folders
+}
+
+// SwitchAgent POST /api/sdk/sessions/:id/switch-agent — switches to a new agent under either
+// "clean" or "handoff" strategy while strictly inheriting the source session's workspaceId,
+// workdir, uploaded files, mounted folders, skills, MCPs, scopeKey, and contextEnvelope.
+func (h *Handler) SwitchAgent(c *gin.Context) {
+	owner := h.requestPrincipal(c)
+	prevID := c.Param("id")
+	prev, ok := h.loadSessionForOwner(owner, prevID)
+	if !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "SESSION_NOT_FOUND"}})
+		return
+	}
+	var req struct {
+		Agent        string `json:"agent"`
+		Model        string `json:"model,omitempty"`
+		Strategy     string `json:"strategy,omitempty"` // "clean" | "handoff"
+		HandoffBrief string `json:"handoffBrief,omitempty"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil || strings.TrimSpace(req.Agent) == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_REQUEST", "message": "agent is required"}})
+		return
+	}
+	strategy := strings.ToLower(strings.TrimSpace(req.Strategy))
+	if strategy == "" {
+		strategy = "clean"
+	}
+	if strategy != "clean" && strategy != "handoff" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_REQUEST", "message": `strategy must be "clean" or "handoff"`}})
+		return
+	}
+	targetAgent := normalizeAgentKind(req.Agent)
+	if !isRegisteredAgent(targetAgent) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "UNKNOWN_AGENT_KIND", "message": fmt.Sprintf("agent %q is not registered", targetAgent)}})
+		return
+	}
+	claims, _ := auth.SDKClaimsFromContext(c.Request.Context())
+	if !claims.AllowsAgent(targetAgent) {
+		c.JSON(http.StatusForbidden, gin.H{"error": gin.H{"code": "FORBIDDEN_BY_POLICY", "message": "agent not allowed"}})
+		return
+	}
+
+	workspaceID, workdir, branch, folders := h.resolveInheritedWorkspace(owner, prev)
+	if workdir == "" {
+		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "WORKSPACE_NOT_FOUND", "message": "source session workspace is unavailable"}})
+		return
+	}
+	skills := cloneSkillInputs(prev.Skills)
+	mcps := cloneMCPInputs(prev.MCPs)
+	var contextEnvelope map[string]any
+	if len(prev.ContextEnvelope) > 0 {
+		contextEnvelope = maps.Clone(prev.ContextEnvelope)
+	}
+
+	var launchPlan *preparedNativeLaunch
+	if h.NativeBackend != nil && targetAgent != nativeRuntimeAgentKind {
+		var prepErr error
+		launchPlan, prepErr = h.prepareNativeLaunch(c.Request.Context(), targetAgent, req.Model, workdir)
+		if prepErr != nil {
+			respond.LifecycleError(c, prepErr)
+			return
+		}
+	}
+	policy := h.effectivePolicy(c)
+	newID := newSDKSessionID()
+	providerID := newProviderUUID()
+	mergedSkills, mergedMCPs := h.mergeWithUserLibrary(owner, skills, mcps)
+	overlay, err := sdk.Materialize(h.DataDir, sdk.OverlaySpec{
+		SessionID:         newID,
+		Owner:             owner,
+		DataDir:           h.DataDir,
+		ProviderSessionID: providerID,
+		Agent:             targetAgent,
+		Model:             req.Model,
+		Workdir:           workdir,
+		Folders:           folders,
+		Skills:            mergedSkills,
+		MCPs:              mergedMCPs,
+	}, policy.SecretBindings)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "OVERLAY_FAILED", "message": err.Error()}})
+		return
+	}
+
+	nativeStarted := false
+	if h.NativeBackend != nil && targetAgent != nativeRuntimeAgentKind {
+		paneEnv := mergeLaunchEnv(overlay, launchPlan.scopedEnv)
+		_, err := h.NativeBackend.Create(c.Request.Context(), sessionbackend.CreateSpec{
+			SessionID:  newID,
+			Label:      fmt.Sprintf("sdk:%s", targetAgent),
+			Dir:        workdir,
+			Env:        paneEnv,
+			LoginShell: true,
+		})
+		if err == nil {
+			nativeStarted = true
+			prompt := ""
+			if strategy == "handoff" && strings.TrimSpace(req.HandoffBrief) != "" {
+				prompt = req.HandoffBrief
+			}
+			h.launchAgentInNativePane(c.Request.Context(), newID, launchPlan, req.Model, overlay, prompt)
+		}
+	}
+
+	now := time.Now().UTC()
+	if !now.After(prev.LastActiveAt) {
+		now = prev.LastActiveAt.Add(time.Microsecond)
+	}
+	state := "created"
+	if nativeStarted {
+		state = "running"
+	}
+	rec := &SessionRecord{
+		ID:                newID,
+		Owner:             owner,
+		ScopeKey:          prev.ScopeKey,
+		Title:             prev.Title,
+		WorkspaceID:       workspaceID,
+		Agent:             targetAgent,
+		Model:             req.Model,
+		Workdir:           workdir,
+		Branch:            branch,
+		Folders:           folders,
+		Skills:            skills,
+		MCPs:              mcps,
+		ContextEnvelope:   contextEnvelope,
+		Generation:        1,
+		ProviderSessionID: providerID,
+		TranscriptRoot:    overlay.TranscriptRoot,
+		State:             state,
+		Overlay:           overlay,
+		NativeSession:     nativeStarted,
+		LastActiveAt:      now,
+		CreatedAt:         now,
+	}
+	h.mu.Lock()
+	h.sessions[newID] = rec
+	h.mu.Unlock()
+	h.persistSession(rec)
+	h.enforcePerUserActiveLimit(c.Request.Context(), owner, newID)
+
+	c.JSON(http.StatusOK, gin.H{"data": gin.H{
+		"session":           rec,
+		"previousSessionId": prevID,
+		"strategy":          strategy,
 	}})
 }
 

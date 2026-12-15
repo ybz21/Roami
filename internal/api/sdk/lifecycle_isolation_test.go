@@ -7,6 +7,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -74,8 +75,10 @@ func setupIsolationRouter(t *testing.T, dataDir string, existingAuth *auth.Auth)
 	r.GET("/api/sdk/sessions/:id", h.GetSession)
 	r.PATCH("/api/sdk/sessions/:id", h.PatchSession)
 	r.POST("/api/sdk/sessions/:id/reset", h.ResetSession)
+	r.POST("/api/sdk/sessions/:id/switch-agent", h.SwitchAgent)
 	r.DELETE("/api/sdk/sessions/:id", h.DeleteSession)
 	r.GET("/api/sdk/workspaces/:id/files", h.ListWorkspaceFiles)
+	r.PUT("/api/sdk/workspaces/:id/files", h.PutWorkspaceFiles)
 	r.GET("/api/sdk/workspaces/:id/file", h.ReadWorkspaceFile)
 	r.POST("/api/sdk/skills/upload", h.UploadSkill)
 	r.GET("/api/sdk/skills", h.ListSkills)
@@ -262,5 +265,248 @@ func TestMultiUserSessionAndLibraryIsolation(t *testing.T) {
 	r2.ServeHTTP(wAfter, reqAfterRestart)
 	if !strings.Contains(wAfter.Body.String(), aliceSessID) {
 		t.Fatalf("expected persisted session %s after restart, got %s", aliceSessID, wAfter.Body.String())
+	}
+}
+
+func TestSwitchAgentPreservesWorkspaceFilesAndCapabilities(t *testing.T) {
+	dataDir := t.TempDir()
+	projectDir := filepath.Join(dataDir, "project-alpha")
+	docsDir := filepath.Join(dataDir, "shared-docs")
+	if err := os.MkdirAll(projectDir, 0o755); err != nil {
+		t.Fatalf("mkdir projectDir: %v", err)
+	}
+	if err := os.MkdirAll(docsDir, 0o755); err != nil {
+		t.Fatalf("mkdir docsDir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(projectDir, "README.md"), []byte("# Alpha\n"), 0o644); err != nil {
+		t.Fatalf("write README: %v", err)
+	}
+
+	r, _, a := setupIsolationRouter(t, dataDir, nil)
+	tokAlice := mintUserToken(t, a, "chemmind", "org-a", "alice", dataDir)
+
+	doJSON := func(router *gin.Engine, method, path string, body any) *httptest.ResponseRecorder {
+		var buf bytes.Buffer
+		if body != nil {
+			_ = json.NewEncoder(&buf).Encode(body)
+		}
+		req := httptest.NewRequest(method, path, &buf)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+tokAlice)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		return w
+	}
+
+	// 1. Path workspace with mounted folder, inline skill, MCP, and contextEnvelope.
+	wCreate := doJSON(r, http.MethodPost, "/api/sdk/sessions", map[string]any{
+		"agent":    "claude",
+		"scopeKey": "plan:alpha",
+		"title":    "Alpha Plan",
+		"workspace": map[string]any{
+			"mode": "path",
+			"path": projectDir,
+		},
+		"folders": []map[string]any{
+			{"alias": "docs", "type": "path", "path": docsDir, "access": "ro"},
+		},
+		"skills": []map[string]any{
+			{"source": "inline", "name": "chem-check", "skillMd": "---\nname: chem-check\n---\nCheck feed."},
+		},
+		"mcps": []map[string]any{
+			{"name": "chem-sim", "transport": "streamable_http", "url": "https://mcp.example.com/chem"},
+		},
+		"contextEnvelope": map[string]any{"planId": "alpha-42"},
+	})
+	if wCreate.Code != http.StatusOK {
+		t.Fatalf("create path session: %d %s", wCreate.Code, wCreate.Body.String())
+	}
+	var createRes struct {
+		Data SessionRecord `json:"data"`
+	}
+	if err := json.Unmarshal(wCreate.Body.Bytes(), &createRes); err != nil {
+		t.Fatalf("decode create response: %v", err)
+	}
+	orig := createRes.Data
+	if orig.WorkspaceID == "" || orig.Workdir != projectDir {
+		t.Fatalf("unexpected initial workspace: id=%q workdir=%q", orig.WorkspaceID, orig.Workdir)
+	}
+
+	// Switch agent under clean strategy -> must keep exact workspaceId, workdir, folders, skills, mcps, scopeKey, contextEnvelope.
+	wClean := doJSON(r, http.MethodPost, "/api/sdk/sessions/"+orig.ID+"/switch-agent", map[string]any{
+		"agent":    "codex",
+		"strategy": "clean",
+	})
+	if wClean.Code != http.StatusOK {
+		t.Fatalf("switch-agent clean: %d %s", wClean.Code, wClean.Body.String())
+	}
+	var switchRes struct {
+		Data struct {
+			Session           SessionRecord `json:"session"`
+			PreviousSessionID string        `json:"previousSessionId"`
+			Strategy          string        `json:"strategy"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(wClean.Body.Bytes(), &switchRes); err != nil {
+		t.Fatalf("decode clean switch response: %v", err)
+	}
+	cleanSess := switchRes.Data.Session
+	if switchRes.Data.Strategy != "clean" || switchRes.Data.PreviousSessionID != orig.ID {
+		t.Fatalf("unexpected clean switch metadata: %+v", switchRes.Data)
+	}
+	if cleanSess.WorkspaceID != orig.WorkspaceID || cleanSess.Workdir != orig.Workdir {
+		t.Fatalf("clean switch drifted workspace: got (%q, %q), want (%q, %q)", cleanSess.WorkspaceID, cleanSess.Workdir, orig.WorkspaceID, orig.Workdir)
+	}
+	if cleanSess.ScopeKey != "plan:alpha" || cleanSess.Title != "Alpha Plan" {
+		t.Fatalf("clean switch lost scope/title: scope=%q title=%q", cleanSess.ScopeKey, cleanSess.Title)
+	}
+	if len(cleanSess.Folders) != 1 || cleanSess.Folders[0].Alias != "docs" ||
+		len(cleanSess.Skills) != 1 || cleanSess.Skills[0].Name != "chem-check" ||
+		len(cleanSess.MCPs) != 1 || cleanSess.MCPs[0].Name != "chem-sim" ||
+		cleanSess.ContextEnvelope["planId"] != "alpha-42" {
+		t.Fatalf("clean switch lost capabilities/context: folders=%+v skills=%+v mcps=%+v ctx=%+v",
+			cleanSess.Folders, cleanSess.Skills, cleanSess.MCPs, cleanSess.ContextEnvelope)
+	}
+
+	// Switch agent under handoff strategy -> must keep exact workspaceId, workdir, and capabilities.
+	wHandoff := doJSON(r, http.MethodPost, "/api/sdk/sessions/"+cleanSess.ID+"/switch-agent", map[string]any{
+		"agent":        "claude",
+		"strategy":     "handoff",
+		"handoffBrief": "Continue analyzing Alpha Plan",
+	})
+	if wHandoff.Code != http.StatusOK {
+		t.Fatalf("switch-agent handoff: %d %s", wHandoff.Code, wHandoff.Body.String())
+	}
+	var handoffRes struct {
+		Data struct {
+			Session  SessionRecord `json:"session"`
+			Strategy string        `json:"strategy"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(wHandoff.Body.Bytes(), &handoffRes); err != nil {
+		t.Fatalf("decode handoff switch response: %v", err)
+	}
+	handoffSess := handoffRes.Data.Session
+	if handoffRes.Data.Strategy != "handoff" || handoffSess.WorkspaceID != orig.WorkspaceID || handoffSess.Workdir != orig.Workdir {
+		t.Fatalf("handoff switch drifted workspace: got (%q, %q, %q), want (%q, %q)", handoffRes.Data.Strategy, handoffSess.WorkspaceID, handoffSess.Workdir, orig.WorkspaceID, orig.Workdir)
+	}
+	if len(handoffSess.Folders) != 1 || len(handoffSess.Skills) != 1 || len(handoffSess.MCPs) != 1 {
+		t.Fatalf("handoff switch lost capabilities: folders=%+v skills=%+v mcps=%+v", handoffSess.Folders, handoffSess.Skills, handoffSess.MCPs)
+	}
+
+	// EnsureSession on the same scope resumes the latest switched session with the exact same workspaceId & workdir.
+	wEnsure := doJSON(r, http.MethodPost, "/api/sdk/sessions/ensure", map[string]any{
+		"agent":    "claude",
+		"scopeKey": "plan:alpha",
+	})
+	if wEnsure.Code != http.StatusOK {
+		t.Fatalf("ensure after switch: %d %s", wEnsure.Code, wEnsure.Body.String())
+	}
+	var ensureRes struct {
+		Data struct {
+			Session SessionRecord `json:"session"`
+			Resumed bool          `json:"resumed"`
+		} `json:"data"`
+	}
+	_ = json.Unmarshal(wEnsure.Body.Bytes(), &ensureRes)
+	if !ensureRes.Data.Resumed || ensureRes.Data.Session.ID != handoffSess.ID ||
+		ensureRes.Data.Session.WorkspaceID != orig.WorkspaceID || ensureRes.Data.Session.Workdir != orig.Workdir {
+		t.Fatalf("ensure after switch drifted: %+v", ensureRes.Data)
+	}
+
+	// Invalid strategy returns 400.
+	wBadStrategy := doJSON(r, http.MethodPost, "/api/sdk/sessions/"+handoffSess.ID+"/switch-agent", map[string]any{
+		"agent":    "codex",
+		"strategy": "invalid",
+	})
+	if wBadStrategy.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid strategy, got %d %s", wBadStrategy.Code, wBadStrategy.Body.String())
+	}
+
+	// 2. Upload/managed workspace with uploaded files survives server restart + switch-agent (both clean & handoff).
+	wUploadCreate := doJSON(r, http.MethodPost, "/api/sdk/sessions", map[string]any{
+		"agent":    "claude",
+		"scopeKey": "upload:case",
+		"workspace": map[string]any{
+			"mode": "upload",
+			"files": []map[string]any{
+				{"path": "inputs/feed.csv", "content": "temp,yield\n820,0.41\n"},
+			},
+		},
+	})
+	if wUploadCreate.Code != http.StatusOK {
+		t.Fatalf("create upload session: %d %s", wUploadCreate.Code, wUploadCreate.Body.String())
+	}
+	var uploadCreateRes struct {
+		Data SessionRecord `json:"data"`
+	}
+	_ = json.Unmarshal(wUploadCreate.Body.Bytes(), &uploadCreateRes)
+	uploadOrig := uploadCreateRes.Data
+
+	wPutFile := doJSON(r, http.MethodPut, "/api/sdk/workspaces/"+uploadOrig.WorkspaceID+"/files", map[string]any{
+		"files": []map[string]any{
+			{"path": "notes/obs.txt", "content": "tube-1 steady\n"},
+		},
+	})
+	if wPutFile.Code != http.StatusOK {
+		t.Fatalf("put workspace file: %d %s", wPutFile.Code, wPutFile.Body.String())
+	}
+
+	// Simulate server restart: fresh handler with empty in-memory maps backed by same SQLite DB.
+	r2, _, _ := setupIsolationRouter(t, dataDir, a)
+	for _, tc := range []struct {
+		fromID   string
+		agent    string
+		strategy string
+	}{
+		{uploadOrig.ID, "codex", "clean"},
+	} {
+		wSw := doJSON(r2, http.MethodPost, "/api/sdk/sessions/"+tc.fromID+"/switch-agent", map[string]any{
+			"agent":    tc.agent,
+			"strategy": tc.strategy,
+		})
+		if wSw.Code != http.StatusOK {
+			t.Fatalf("post-restart switch-agent %s: %d %s", tc.strategy, wSw.Code, wSw.Body.String())
+		}
+		var sw struct {
+			Data struct {
+				Session SessionRecord `json:"session"`
+			} `json:"data"`
+		}
+		_ = json.Unmarshal(wSw.Body.Bytes(), &sw)
+		if sw.Data.Session.WorkspaceID != uploadOrig.WorkspaceID || sw.Data.Session.Workdir != uploadOrig.Workdir {
+			t.Fatalf("post-restart %s switch drifted upload workspace: got (%q, %q), want (%q, %q)",
+				tc.strategy, sw.Data.Session.WorkspaceID, sw.Data.Session.Workdir, uploadOrig.WorkspaceID, uploadOrig.Workdir)
+		}
+
+		// Both original and additionally uploaded files remain accessible in the same workspace.
+		wList := doJSON(r2, http.MethodGet, "/api/sdk/workspaces/"+sw.Data.Session.WorkspaceID+"/files", nil)
+		if wList.Code != http.StatusOK || !strings.Contains(wList.Body.String(), "inputs/feed.csv") || !strings.Contains(wList.Body.String(), "notes/obs.txt") {
+			t.Fatalf("uploaded files missing after switch: %d %s", wList.Code, wList.Body.String())
+		}
+		wRead := doJSON(r2, http.MethodGet, "/api/sdk/workspaces/"+sw.Data.Session.WorkspaceID+"/file?path=notes/obs.txt", nil)
+		if wRead.Code != http.StatusOK || !strings.Contains(wRead.Body.String(), "tube-1 steady") {
+			t.Fatalf("uploaded file content missing after switch: %d %s", wRead.Code, wRead.Body.String())
+		}
+
+		// Follow-up handoff switch on restarted handler also preserves upload workspace & files.
+		wSw2 := doJSON(r2, http.MethodPost, "/api/sdk/sessions/"+sw.Data.Session.ID+"/switch-agent", map[string]any{
+			"agent":        "claude",
+			"strategy":     "handoff",
+			"handoffBrief": "Review tube-1 notes",
+		})
+		if wSw2.Code != http.StatusOK {
+			t.Fatalf("post-restart handoff switch: %d %s", wSw2.Code, wSw2.Body.String())
+		}
+		var sw2 struct {
+			Data struct {
+				Session SessionRecord `json:"session"`
+			} `json:"data"`
+		}
+		_ = json.Unmarshal(wSw2.Body.Bytes(), &sw2)
+		if sw2.Data.Session.WorkspaceID != uploadOrig.WorkspaceID || sw2.Data.Session.Workdir != uploadOrig.Workdir {
+			t.Fatalf("post-restart handoff switch drifted upload workspace: got (%q, %q), want (%q, %q)",
+				sw2.Data.Session.WorkspaceID, sw2.Data.Session.Workdir, uploadOrig.WorkspaceID, uploadOrig.Workdir)
+		}
 	}
 }
