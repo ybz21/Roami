@@ -106,4 +106,57 @@ describe('terminal output batcher', () => {
       vi.useRealTimers()
     }
   })
+
+  it('coalesces consecutive complete frames in one chunk into a single write', () => {
+    const out: string[] = []
+    const batcher = createTerminalOutputBatcher((d) => out.push(dec(d)))
+    batcher.push(enc('\x1b[?25lf1\x1b[?25h\x1b[?25lf2\x1b[?25h\x1b[?25lf3\x1b[?25h'))
+    expect(out).toEqual(['\x1b[?25lf1\x1b[?25h\x1b[?25lf2\x1b[?25h\x1b[?25lf3\x1b[?25h'])
+    batcher.dispose()
+  })
+
+  it('keeps coalescing an active multi-chunk reprint across cursorTimeoutMs up to maxFrameDurationMs', () => {
+    vi.useFakeTimers()
+    try {
+      const out: string[] = []
+      const batcher = createTerminalOutputBatcher((d) => out.push(dec(d)), {
+        cursorTimeoutMs: 50,
+        maxFrameDurationMs: 200,
+      })
+      batcher.push(enc('\x1b[?25l\x1b[2J\x1b[3J\x1b[Hchunk1'))
+      vi.advanceTimersByTime(35)
+      batcher.push(enc('-chunk2'))
+      vi.advanceTimersByTime(35)
+      batcher.push(enc('-chunk3'))
+      vi.advanceTimersByTime(35)
+      // Total elapsed 105ms (> cursorTimeoutMs=50ms, < maxFrameDurationMs=200ms): still atomic.
+      expect(out).toEqual([])
+      batcher.push(enc('-chunk4\x1b[?25h'))
+      expect(out).toEqual(['\x1b[?25l\x1b[2J\x1b[3J\x1b[Hchunk1-chunk2-chunk3-chunk4\x1b[?25h'])
+      batcher.dispose()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('flushes an endless active hidden-cursor stream once maxFrameDurationMs elapses', () => {
+    vi.useFakeTimers()
+    try {
+      const out: string[] = []
+      const batcher = createTerminalOutputBatcher((d) => out.push(dec(d)), {
+        cursorTimeoutMs: 50,
+        maxFrameDurationMs: 120,
+      })
+      batcher.push(enc('\x1b[?25lp1'))
+      vi.advanceTimersByTime(40)
+      batcher.push(enc('p2'))
+      vi.advanceTimersByTime(40)
+      batcher.push(enc('p3'))
+      vi.advanceTimersByTime(40)
+      expect(out).toEqual(['\x1b[?25lp1p2p3'])
+      batcher.dispose()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

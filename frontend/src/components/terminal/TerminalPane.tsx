@@ -1334,7 +1334,6 @@ export default function TerminalPane(props: {
               fontSize={fontSize}
               active={termName === active}
               viewportActive={termName === visibleSession && !renderedChat}
-              showLatest={termName === visibleSession && agentKinds[termName] === 'antigravity' && !renderedChat}
               layoutState={layoutEntry ?? null}
               layoutLoading={!hasLayoutEntry}
               onLayoutRefresh={() => { void refreshLayoutMenuState(termName) }}

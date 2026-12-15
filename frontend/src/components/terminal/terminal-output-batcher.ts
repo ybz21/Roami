@@ -1,15 +1,18 @@
 // Coalesces split PTY frames bracketed by DEC synchronized output (?2026h..?2026l)
-// or cursor-hidden TUI redraws (?25l..?25h, used by agy/Ink) into one atomic xterm write.
+// or cursor-hidden TUI redraws (?25l..?25h) into atomic xterm writes.
 
 export interface TerminalOutputBatcherOptions {
-  /** Safety timeout (ms) for an unterminated ?2026h synchronized update. */
+  /** Inactivity timeout (ms) for an unterminated ?2026h synchronized update. */
   syncTimeoutMs?: number
-  /** Safety timeout (ms) for a ?25l cursor-hide burst (keeps idle hidden-cursor TUIs responsive). */
+  /** Inactivity timeout (ms) for a ?25l cursor-hide burst (keeps idle hidden-cursor TUIs responsive). */
   cursorTimeoutMs?: number
+  /** Hard upper bound (ms) on buffering an active multi-chunk frame before forcing a flush. */
+  maxFrameDurationMs?: number
   /** Upper bound on buffered bytes before forcing an immediate flush. */
   maxBufferedBytes?: number
   setTimer?: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>
   clearTimer?: (id: ReturnType<typeof setTimeout>) => void
+  now?: () => number
 }
 
 export interface TerminalOutputBatcher {
@@ -20,6 +23,7 @@ export interface TerminalOutputBatcher {
 
 const DEFAULT_SYNC_TIMEOUT_MS = 120
 const DEFAULT_CURSOR_TIMEOUT_MS = 80
+const DEFAULT_MAX_FRAME_DURATION_MS = 250
 const DEFAULT_MAX_BUFFERED_BYTES = 256 * 1024
 
 const enum ScanState {
@@ -48,9 +52,11 @@ export function createTerminalOutputBatcher(
 ): TerminalOutputBatcher {
   const syncTimeoutMs = options.syncTimeoutMs ?? DEFAULT_SYNC_TIMEOUT_MS
   const cursorTimeoutMs = options.cursorTimeoutMs ?? DEFAULT_CURSOR_TIMEOUT_MS
+  const maxFrameDurationMs = options.maxFrameDurationMs ?? DEFAULT_MAX_FRAME_DURATION_MS
   const maxBufferedBytes = options.maxBufferedBytes ?? DEFAULT_MAX_BUFFERED_BYTES
   const setTimer = options.setTimer ?? ((fn, ms) => setTimeout(fn, ms))
   const clearTimer = options.clearTimer ?? ((id) => clearTimeout(id))
+  const now = options.now ?? (() => Date.now())
 
   let disposed = false
   let state = ScanState.Ground
@@ -65,8 +71,8 @@ export function createTerminalOutputBatcher(
 
   let pending: Uint8Array[] = []
   let pendingBytes = 0
+  let frameStartAt = 0
   let timer: ReturnType<typeof setTimeout> | undefined
-  let timerIsSync = false
 
   const clearPendingTimer = () => {
     if (timer !== undefined) {
@@ -83,6 +89,7 @@ export function createTerminalOutputBatcher(
 
   const flush = () => {
     clearPendingTimer()
+    frameStartAt = 0
     if (pending.length === 0) return
     const batch = pending
     pending = []
@@ -90,23 +97,29 @@ export function createTerminalOutputBatcher(
     emitNow(batch)
   }
 
+  const expireFrame = () => {
+    timer = undefined
+    if (disposed) return
+    if (syncActive) syncActive = false
+    if (cursorHidden) {
+      cursorHidden = false
+      cursorHiddenIdle = true
+    }
+    flush()
+  }
+
   const armTimer = () => {
-    const wantSync = syncActive
-    if (timer !== undefined && timerIsSync === wantSync) return
+    const idleMs = syncActive ? syncTimeoutMs : cursorTimeoutMs
+    const currentNow = now()
+    if (frameStartAt === 0) frameStartAt = currentNow
+    const remainingCap = Math.max(0, maxFrameDurationMs - (currentNow - frameStartAt))
+    if (remainingCap === 0) {
+      expireFrame()
+      return
+    }
+    const waitMs = Math.min(idleMs, remainingCap)
     clearPendingTimer()
-    timerIsSync = wantSync
-    timer = setTimer(() => {
-      timer = undefined
-      if (disposed) return
-      if (syncActive) {
-        syncActive = false
-      }
-      if (cursorHidden) {
-        cursorHidden = false
-        cursorHiddenIdle = true
-      }
-      flush()
-    }, wantSync ? syncTimeoutMs : cursorTimeoutMs)
+    timer = setTimer(expireFrame, waitMs)
   }
 
   const isBuffering = () => syncActive || cursorHidden
@@ -114,9 +127,11 @@ export function createTerminalOutputBatcher(
   const push = (chunk: Uint8Array) => {
     if (disposed || chunk.length === 0) return
 
-    let sliceStart = 0
-    // If we began parsing an ESC sequence in a previous chunk, its start is before this chunk.
     seqStartInChunk = -1
+    // Tracks the latest boundary inside this chunk where no frame is open.
+    // Consecutive complete frames in one chunk stay coalesced into a single emit,
+    // while a trailing open frame splits cleanly at this boundary.
+    let safeSplit = -1
 
     for (let i = 0; i < chunk.length; i++) {
       const b = chunk[i]
@@ -185,48 +200,49 @@ export function createTerminalOutputBatcher(
       const nowBuffering = isBuffering()
 
       if (!wasBuffering && nowBuffering) {
-        // Flush any plain text that preceded this frame's opening marker in the same chunk.
-        const beforeEnd = start >= sliceStart ? start : sliceStart
-        if (beforeEnd > sliceStart || pending.length > 0) {
-          if (beforeEnd > sliceStart) {
-            pending.push(chunk.subarray(sliceStart, beforeEnd))
-            pendingBytes += beforeEnd - sliceStart
-          }
-          flush()
-          sliceStart = beforeEnd
-        }
+        safeSplit = start >= 0 ? start : 0
+        frameStartAt = now()
       } else if (wasBuffering && !nowBuffering) {
-        // Frame ended at i; flush everything through byte i atomically.
-        const frameEnd = i + 1
-        if (frameEnd > sliceStart) {
-          pending.push(chunk.subarray(sliceStart, frameEnd))
-          pendingBytes += frameEnd - sliceStart
-        }
-        flush()
-        sliceStart = frameEnd
+        safeSplit = i + 1
+        frameStartAt = 0
       }
     }
 
-    const tail = chunk.subarray(sliceStart)
-    if (tail.length > 0) {
-      if (isBuffering()) {
-        pending.push(tail)
-        pendingBytes += tail.length
-        if (pendingBytes >= maxBufferedBytes) {
-          flush()
-        } else {
-          armTimer()
-        }
+    if (!isBuffering()) {
+      clearPendingTimer()
+      frameStartAt = 0
+      if (pending.length > 0) {
+        pending.push(chunk)
+        pendingBytes += chunk.length
+        flush()
       } else {
-        if (pending.length > 0) {
-          pending.push(tail)
-          pendingBytes += tail.length
-          flush()
-        } else {
-          emitNow([tail])
-        }
+        emitNow([chunk])
       }
-    } else if (pending.length > 0 && isBuffering()) {
+      return
+    }
+
+    if (safeSplit >= 0) {
+      if (safeSplit > 0 || pending.length > 0) {
+        if (safeSplit > 0) {
+          pending.push(chunk.subarray(0, safeSplit))
+          pendingBytes += safeSplit
+        }
+        flush()
+      }
+      const openTail = chunk.subarray(safeSplit)
+      if (openTail.length > 0) {
+        frameStartAt = now()
+        pending.push(openTail)
+        pendingBytes += openTail.length
+      }
+    } else {
+      pending.push(chunk)
+      pendingBytes += chunk.length
+    }
+
+    if (pendingBytes >= maxBufferedBytes) {
+      flush()
+    } else if (pending.length > 0) {
       armTimer()
     }
   }
@@ -234,6 +250,7 @@ export function createTerminalOutputBatcher(
   const dispose = () => {
     disposed = true
     clearPendingTimer()
+    frameStartAt = 0
     pending = []
     pendingBytes = 0
   }
