@@ -270,6 +270,7 @@ export default function ManagedSwarm({ id, onBack, openTerm, embedded = false, p
         </div>}
     </section>
 
+  const activeMemberCount = currentMembers.filter(member => ['running', 'preparing', 'queued', 'verifying'].includes(member.state)).length
   return <RestrictedMarkdown.Provider value={true}><div className="swarm-managed" data-embedded={embedded}>
     {!embedded && <header className="tt-pagehead"><div className="swarm-page-identity">
       {!phone && <BackButton onClick={onBack} />}<SwarmMark name={data.name} logo={data.logo} /><h2>{data.name}</h2>
@@ -280,7 +281,12 @@ export default function ManagedSwarm({ id, onBack, openTerm, embedded = false, p
       {!phone && <aside className="swarm-directory-pane"><header className="swarm-workspace-head"><div className="swarm-head-title"><strong>{t('swarm.conversation.chat')}</strong></div><div className="swarm-head-actions">{teamButtons}</div></header>{directory}</aside>}
       <section className="swarm-conversation-pane" data-recipient={recipient} aria-label={t('swarm.conversation.chat')}>
         <header className="swarm-workspace-head swarm-conversation-head">
-          <div className="swarm-head-title"><strong>{recipient === 'main' ? t('swarm.conversation.main') : recipient === 'group' ? t('swarm.managed.tab.chat') : currentMember?.name || t('swarm.member.recipientUnavailable')}</strong></div>
+          <div className="swarm-head-title">
+            <strong>{recipient === 'main' ? t('swarm.conversation.main') : recipient === 'group' ? t('swarm.managed.tab.chat') : currentMember?.name || t('swarm.member.recipientUnavailable')}</strong>
+            {recipient === 'group' && currentMembers.length > 0 && <small>{activeMemberCount > 0
+              ? t('swarm.chat.groupMembersActive', { count: currentMembers.length, active: activeMemberCount })
+              : t('swarm.chat.groupMembers', { count: currentMembers.length })}</small>}
+          </div>
           <div className="swarm-head-actions">
             {phone && <button type="button" className="tt-act swarm-icon-action" aria-label={t('swarm.conversation.list')} onClick={() => setTeamOpen(true)}><UserIcon /></button>}
             {(phone || collapsed) && workspaceButton}{phone && teamButtons}
@@ -587,28 +593,68 @@ function SwarmChat({ data, members, currentMembers, recipient, selected, legacyS
     {!visibleMessages.length && <p className="swarm-note">{t('swarm.managed.chatEmpty')}</p>}
     {visibleMessages.map(item => {
       const author = identity(item), kind = kindLabel(item)
+      const activeMember = item.work ? currentMembers.find(member => member.work?.id === item.work?.id) : undefined
+      const sourceMeta = [
+        item.sourceRevision != null && t('swarm.chat.sourceRevision', { revision: item.sourceRevision }),
+        !item.result && item.sourceRunId && t('swarm.chat.sourceRun'),
+      ].filter(Boolean)
+      const insertMention = (handle: string) => {
+        const prefix = draft && !/\s$/.test(draft) ? draft + ' ' : draft
+        editDraft(prefix + '@' + handle + ' ')
+        chatSection.current?.querySelector<HTMLTextAreaElement>('textarea')?.focus()
+      }
       return <article className="swarm-chat-message" key={item.id} data-selected={item.work?.id === selected} data-author-kind={author.kind} data-kind={item.kind}>
-        <header><span className="swarm-chat-identity"><span className="swarm-chat-avatar" data-kind={author.kind} aria-hidden="true">{Array.from(author.name.trim())[0] || ''}</span><button type="button" className="tt-act" onClick={() => item.work ? chooseRecipient(swarmMember(members, item.work.id)?.id || item.work.id) : chooseRecipient('main')}>{author.name}</button>{author.role && <small>{author.role}</small>}</span>{kind && <span className="swarm-chat-kind" data-kind={item.result ? 'report' : item.kind}>{kind}</span>}{item.time > 0 && <time>{new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit' }).format(item.time)}</time>}</header>
-        {item.recipientMemberId && <span className="swarm-chat-meta">{t('swarm.chat.toMember', { name: recipientName(item.recipientMemberId) })}</span>}
-        {item.replyTo != null && <blockquote className="swarm-chat-quote">{quote(item.replyTo)}</blockquote>}
-        {(item.sourceRevision != null || item.sourceRunId) && <span className="swarm-chat-meta">{[item.sourceRevision != null && t('swarm.chat.sourceRevision', { revision: item.sourceRevision }), item.sourceRunId && t('swarm.chat.sourceRun')].filter(Boolean).join(' · ')}</span>}
-        {item.pending && <span className="swarm-note">{t('swarm.managed.deliveryPending')}</span>}
-        {item.result && item.text === 'SESSION_TARGET_NOT_FOUND' && <p role="status">{t('swarm.chat.sessionMissing')}</p>}
-        {item.result ? <details><summary>{t('swarm.managed.report')}</summary><Markdown>{redact(item.text)}</Markdown></details> : <Markdown>{redact(item.text)}</Markdown>}
-        {scope === 'group' && item.mainTurn?.state === 'failed' && <SwarmSessionRecovery inline status="swarm.chat.mainReplyFailed"
-          swarmId={data.archived ? undefined : data.id} refresh={data.archived ? undefined : onSent}>
-          <button type="button" className="tt-act" onClick={() => chooseRecipient('main')}>{t('swarm.chat.viewMain')}</button>
-        </SwarmSessionRecovery>}
-        {scope === 'group' && item.work && <div className="swarm-chat-task-actions"><button type="button" className="tt-act" onClick={() => onWork(item.work!)}>{t('swarm.managed.openTask')}</button>{currentMembers.some(member => member.work?.id === item.work?.id) && <button type="button" className="tt-act" onClick={() => chooseRecipient(item.work!.id)}>{t('swarm.managed.replyMember')}</button>}</div>}
+        <header>
+          <span className="swarm-chat-identity">
+            <span className="swarm-chat-avatar" data-kind={author.kind} aria-hidden="true">{Array.from(author.name.trim())[0] || ''}</span>
+            {author.kind === 'human'
+              ? <strong className="swarm-chat-author-label">{author.name}</strong>
+              : <button type="button" className="swarm-chat-author" onClick={() => item.work ? chooseRecipient(swarmMember(members, item.work.id)?.id || item.work.id) : chooseRecipient('main')}>{author.name}</button>}
+            {author.role && <small>{author.role}</small>}
+            {kind && <span className="swarm-chat-kind" data-kind={item.result ? 'report' : item.kind}>{kind}</span>}
+          </span>
+          {item.time > 0 && <time>{new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit' }).format(item.time)}</time>}
+        </header>
+        <div className="swarm-chat-body">
+          {(item.recipientMemberId || sourceMeta.length > 0) && <div className="swarm-chat-meta-row">
+            {item.recipientMemberId && <span className="swarm-chat-meta">{t('swarm.chat.toMember', { name: recipientName(item.recipientMemberId) })}</span>}
+            {sourceMeta.length > 0 && <span className="swarm-chat-meta">{sourceMeta.join(' · ')}</span>}
+          </div>}
+          {item.replyTo != null && <blockquote className="swarm-chat-quote">{quote(item.replyTo)}</blockquote>}
+          {item.pending && <span className="swarm-note">{t('swarm.managed.deliveryPending')}</span>}
+          {item.result && item.text === 'SESSION_TARGET_NOT_FOUND' && <p role="status">{t('swarm.chat.sessionMissing')}</p>}
+          {item.result ? <details className="swarm-chat-report"><summary>{t('swarm.managed.report')}</summary><Markdown>{redact(item.text)}</Markdown></details> : <Markdown>{redact(item.text)}</Markdown>}
+          {scope === 'group' && item.mainTurn?.state === 'failed' && <SwarmSessionRecovery inline status="swarm.chat.mainReplyFailed"
+            swarmId={data.archived ? undefined : data.id} refresh={data.archived ? undefined : onSent}>
+            <button type="button" className="tt-act" onClick={() => chooseRecipient('main')}>{t('swarm.chat.viewMain')}</button>
+          </SwarmSessionRecovery>}
+          {scope === 'group' && item.work && <div className="swarm-chat-task-actions">
+            <button type="button" className="swarm-chat-action" onClick={() => onWork(item.work!)}>{t('swarm.managed.openTask')}</button>
+            {activeMember && <button type="button" className="swarm-chat-action" onClick={() => chooseRecipient(item.work!.id)}>{t('swarm.managed.replyMember')}</button>}
+            {activeMember && !data.archived && <button type="button" className="swarm-chat-action" onClick={() => insertMention(activeMember.name)}>{t('swarm.chat.mentionMember')}</button>}
+          </div>}
+        </div>
       </article>
     })}
-  </div>{scope === 'group' && data.workPause && <p className="swarm-work-status">{t('swarm.work.groupPaused')}</p>}{legacyDirect && <p role="status" className="swarm-work-status">{t('swarm.workspace.privateUnavailable')}</p>}<ConversationComposer className="swarm-chat-composer" value={draft} onChange={editDraft} label={t('swarm.managed.messages')} placeholder={scope === 'group' ? t('swarm.conversation.groupPlaceholder') : t('chat.sendTo', { name: currentMember?.name || '' })} disabled={data.archived || Boolean(data.workPause)} maxLength={8000}
+  </div>{scope === 'group' && !data.archived && !data.workPause && (() => {
+    const mainReplying = ['queued', 'running'].includes(data.mainState || '') || visibleMessages.some(item => item.mainTurn && ['queued', 'running'].includes(item.mainTurn.state))
+    const working = currentMembers.filter(member => ['running', 'preparing'].includes(member.state)).map(member => member.name)
+    if (!mainReplying && !working.length) return null
+    const statusParts = [
+      mainReplying && t('swarm.chat.mainReplying'),
+      working.length > 0 && t('swarm.chat.membersWorking', { names: new Intl.ListFormat(locale, { style: 'short', type: 'conjunction' }).format(working.slice(0, 3)) }),
+    ].filter(Boolean)
+    return <div className="swarm-chat-live" role="status"><span className="swarm-chat-live-dot" aria-hidden="true" /><span>{statusParts.join(' · ')}</span></div>
+  })()}{scope === 'group' && data.workPause && <p className="swarm-work-status">{t('swarm.work.groupPaused')}</p>}{legacyDirect && <p role="status" className="swarm-work-status">{t('swarm.workspace.privateUnavailable')}</p>}<ConversationComposer className="swarm-chat-composer" value={draft} onChange={editDraft} label={t('swarm.managed.messages')} placeholder={scope === 'group' ? t('swarm.conversation.groupPlaceholder') : t('chat.sendTo', { name: currentMember?.name || '' })} disabled={data.archived || Boolean(data.workPause)} maxLength={8000}
     send={{ label: t('common.send'), pending: sending, disabled: legacyDirect || Boolean(data.workPause) || unavailableRecipient || unavailableSession || Boolean(currentMember && !currentWork), onClick: () => void send() }}
-    suggestions={scope === 'group' && /^\s*@[^\n]*$/.test(draft) && (() => {
-      const query = draft.trimStart().slice(1).toLowerCase()
-      const options = [{ name: 'leader', id: 'main' }, ...currentMembers.map(member => ({ name: member.name, id: member.id }))]
-        .filter(member => member.name.toLowerCase().startsWith(query))
-      return options.length > 0 && <div className="swarm-detail-actions">{options.map(member => <button type="button" key={member.id} className="tt-act" onClick={() => { editDraft('@' + member.name + ' '); chatSection.current?.querySelector<HTMLTextAreaElement>('textarea')?.focus() }}>{'@' + member.name}</button>)}</div>
+    suggestions={scope === 'group' && (() => {
+      const match = /(?:^|\s)@([^\s@]*)$/.exec(draft)
+      if (!match) return false
+      const query = match[1].toLowerCase()
+      const options = [{ name: 'leader', id: 'main', aliases: ['leader', 'main'] }, ...currentMembers.map(member => ({ name: member.name, id: member.id, aliases: [member.name, member.registered?.name || ''] }))]
+        .filter(member => !query || member.aliases.some(alias => alias.toLowerCase().includes(query)))
+      const tokenStart = draft.length - match[1].length - 1
+      return options.length > 0 && <div className="swarm-chat-mentions">{options.map(member => <button type="button" key={member.id} className="tt-act" onClick={() => { editDraft(draft.slice(0, tokenStart) + '@' + member.name + ' '); chatSection.current?.querySelector<HTMLTextAreaElement>('textarea')?.focus() }}>{'@' + member.name}</button>)}</div>
     })()} />
   </section>
 }

@@ -1234,3 +1234,28 @@ it('retires a delegated member directly with removeFromDelegation without confir
   })))
   expect(test.confirm).not.toHaveBeenCalled()
 })
+
+it('shows group member summary, live replying status, mid-sentence @mention, and inline mention button', () => {
+  test.data = {
+    ...snapshot(),
+    memberProtocol: 1,
+    members: [
+      { id: 'm-x', swarm_id: 'sw-one', name: 'X维护', executor: 'claude', dutyPreview: 'X', workId: 'work', taskId: 'task', taskRevision: 2, state: 'running', memoryPath: '', roundCount: 2 },
+    ],
+    work: [{ ...snapshot().work[0], memberId: 'm-x', member_name: 'X维护', executor: 'claude', state: 'running', revision: 2, attempt: { runId: 'run-2', state: 'running', summary: 'Done X' } }],
+    posts: [
+      { id: 1, author: 'human', authorKind: 'human', text: '进度如何', createdMs: 10, mainTurn: { id: 'turn-1', conversationId: snapshot().mainConversationId!, state: 'running' } },
+    ],
+  }
+  render(<ManagedSwarm id="sw-one" embedded onBack={vi.fn()} openTerm={vi.fn()} />)
+  expect(screen.getByText('swarm.chat.groupMembersActive')).toBeTruthy()
+  expect(screen.getByText(/swarm\.chat\.mainReplying/).textContent).toContain('swarm.chat.membersWorking')
+  expect(screen.queryByRole('button', { name: 'swarm.chat.you' })).toBeNull()
+  expect(screen.getAllByText('swarm.chat.sourceRun')).toHaveLength(1)
+  fireEvent.click(screen.getByRole('button', { name: 'swarm.chat.mentionMember' }))
+  const input = screen.getByRole('textbox') as HTMLTextAreaElement
+  expect(input.value).toBe('@X维护 ')
+  fireEvent.change(input, { target: { value: '请 @le' } })
+  fireEvent.click(screen.getByRole('button', { name: '@leader' }))
+  expect(input.value).toBe('请 @leader ')
+})
