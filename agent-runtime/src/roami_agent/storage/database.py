@@ -98,7 +98,7 @@ class Database:
         self.connection = sqlite3.connect(self.path, isolation_level=None, factory=NativeConnection)
         os.chmod(self.path, 0o600)
         self.connection.row_factory = sqlite3.Row
-        self.connection.executescript("PRAGMA foreign_keys=ON; PRAGMA busy_timeout=1000;")
+        self.connection.executescript("PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON;")
         has_schema = self.connection.execute(
             "SELECT 1 FROM sqlite_master WHERE name='schema_meta'"
         ).fetchone()
@@ -162,7 +162,7 @@ class Database:
                 reader.native_payloads = self.connection.native_payloads
                 reader._on_trace_callback = self._set_reader_trace_callback
                 reader.executescript(
-                    "PRAGMA foreign_keys=ON; PRAGMA query_only=ON; PRAGMA busy_timeout=1000;"
+                    "PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON; PRAGMA query_only=ON;"
                 )
                 self._configure(reader)
             except BaseException:
