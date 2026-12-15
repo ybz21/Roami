@@ -372,10 +372,18 @@ func providerStopped(binding SessionBinding) bool {
 // A bound continuation can provide the stop proof while recovery keeps the original binding key.
 func (s Service) providerRecoveryTerminalSource(source providerRecoverySource) (providerRecoverySource, error) {
 	state := source.Lifecycle
+	changed := fmt.Errorf("SESSION_RECOVERY_SOURCE_CHANGED")
+	if source.Receipt.Binding != nil && source.Receipt.Workspace != nil &&
+		state.LaunchKey == "" && len(state.Tools) == 0 && state.ProviderConflict == nil {
+		if dir, err := s.directory(source.Spec.Key); err == nil {
+			if _, err := os.Stat(filepath.Join(dir, "closed.json")); !os.IsNotExist(err) {
+				return providerRecoverySource{}, fmt.Errorf("SESSION_RECOVERY_EXPLICITLY_CLOSED")
+			}
+		}
+	}
 	if state.CompletedKey == source.Spec.Key {
 		return source, nil
 	}
-	changed := fmt.Errorf("SESSION_RECOVERY_SOURCE_CHANGED")
 	if source.Receipt.Binding == nil || source.Receipt.Workspace == nil ||
 		!preparedModelOriginAllowed(source.Spec, source.Receipt) || state.CompletedKey == "" {
 		return providerRecoverySource{}, changed
