@@ -15,6 +15,7 @@ import (
 func TestAgentSettingsHTTPReadValidateAndSave(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("PATH", t.TempDir())
 	t.Setenv("MINIMAX_DATA_DIR", "")
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 
@@ -49,11 +50,12 @@ func TestAgentSettingsHTTPReadValidateAndSave(t *testing.T) {
 	for _, tc := range []struct {
 		kind    string
 		name    string
+		path    string
 		valid   string
 		invalid string
 	}{
-		{"mcode", "config", "logLevel: debug\n", "defaultModel: [broken"},
-		{"antigravity", "settings", "{\n  \"theme\": \"dark\"\n}\n", "{bad"},
+		{"mcode", "config", "~/.minimax/config.yaml", "logLevel: debug\n", "defaultModel: [broken"},
+		{"antigravity", "settings", "~/.gemini/antigravity-cli/settings.json", "{\n  \"theme\": \"dark\"\n}\n", "{bad"},
 	} {
 		t.Run(tc.kind, func(t *testing.T) {
 			getResp := httptest.NewRecorder()
@@ -67,6 +69,9 @@ func TestAgentSettingsHTTPReadValidateAndSave(t *testing.T) {
 			}
 			if view.Kind != tc.kind || view.Revision == "" || len(view.Files) != 1 {
 				t.Fatalf("unexpected GET view: %+v", view)
+			}
+			if view.Files[0].Path != tc.path {
+				t.Fatalf("expected path %q, got %q", tc.path, view.Files[0].Path)
 			}
 
 			// Invalid syntax returns 409 AGENT_CONFIG_INVALID with message detail.

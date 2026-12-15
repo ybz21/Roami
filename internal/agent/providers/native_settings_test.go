@@ -25,41 +25,55 @@ func TestNativeSettingsReadWriteAllAgents(t *testing.T) {
 	store := NewStore(data)
 
 	cases := []struct {
-		kind     string
-		fileName string
-		format   string
-		valid    string
-		invalid  string
+		kind        string
+		fileName    string
+		format      string
+		displayPath string
+		diskPath    string
+		valid       string
+		invalid     string
 	}{
 		{
 			kind: "claude", fileName: "settings", format: "json",
-			valid:   "{\n  \"theme\": \"dark\"\n}\n",
-			invalid: "{ invalid json",
+			displayPath: "~/.claude/settings.json",
+			diskPath:    filepath.Join(home, ".claude", "settings.json"),
+			valid:       "{\n  \"theme\": \"dark\"\n}\n",
+			invalid:     "{ invalid json",
 		},
 		{
 			kind: "codex", fileName: "config", format: "toml",
-			valid:   "model = \"gpt-5\"\nmodel_reasoning_effort = \"high\"\n",
-			invalid: "model = [unterminated",
+			displayPath: "~/.codex/config.toml",
+			diskPath:    filepath.Join(home, ".codex", "config.toml"),
+			valid:       "model = \"gpt-5\"\nmodel_reasoning_effort = \"high\"\n",
+			invalid:     "model = [unterminated",
 		},
 		{
 			kind: "antigravity", fileName: "settings", format: "json",
-			valid:   "{\n  \"trustedWorkspaces\": [\"/tmp/demo\"]\n}\n",
-			invalid: "// comment not allowed in standard json\n{}",
+			displayPath: "~/.gemini/antigravity-cli/settings.json",
+			diskPath:    filepath.Join(home, ".gemini", "antigravity-cli", "settings.json"),
+			valid:       "{\n  \"trustedWorkspaces\": [\"/tmp/demo\"]\n}\n",
+			invalid:     "// comment not allowed in standard json\n{}",
 		},
 		{
 			kind: "opencode", fileName: "config", format: "jsonc",
-			valid:   "// allow jsonc comment\n{\n  \"model\": \"demo/model\"\n}\n",
-			invalid: "[\"array-not-object\"]",
+			displayPath: "~/.config/opencode/opencode.json",
+			diskPath:    filepath.Join(home, ".config", "opencode", "opencode.json"),
+			valid:       "// allow jsonc comment\n{\n  \"model\": \"demo/model\"\n}\n",
+			invalid:     "[\"array-not-object\"]",
 		},
 		{
 			kind: "pi", fileName: "settings", format: "json",
-			valid:   "{\n  \"defaultProvider\": \"demo\"\n}\n",
-			invalid: "{\"a\": 1, \"a\": 2}",
+			displayPath: "~/.pi/agent/settings.json",
+			diskPath:    filepath.Join(home, ".pi", "agent", "settings.json"),
+			valid:       "{\n  \"defaultProvider\": \"demo\"\n}\n",
+			invalid:     "{\"a\": 1, \"a\": 2}",
 		},
 		{
 			kind: "mcode", fileName: "config", format: "yaml",
-			valid:   "logLevel: debug\nmemory:\n  enabled: false\n",
-			invalid: "- root-sequence-not-mapping\n",
+			displayPath: "~/.minimax/config.yaml",
+			diskPath:    filepath.Join(home, ".minimax", "config.yaml"),
+			valid:       "logLevel: debug\nmemory:\n  enabled: false\n",
+			invalid:     "- root-sequence-not-mapping\n",
 		},
 	}
 
@@ -87,6 +101,9 @@ func TestNativeSettingsReadWriteAllAgents(t *testing.T) {
 			if target.Format != tc.format || target.Exists {
 				t.Fatalf("unexpected target file before save: %+v", target)
 			}
+			if target.Path != tc.displayPath {
+				t.Fatalf("expected display path %q, got %q", tc.displayPath, target.Path)
+			}
 
 			// Invalid syntax must fail with ConfigValidationError and not create the file.
 			_, err = store.SaveNativeSettings(ctx, tc.kind, NativeSettingsUpdate{
@@ -96,8 +113,8 @@ func TestNativeSettingsReadWriteAllAgents(t *testing.T) {
 			if !errors.As(err, &validationErr) || validationErr.Detail == "" {
 				t.Fatalf("expected ConfigValidationError for %q, got %v", tc.kind, err)
 			}
-			if _, statErr := os.Stat(target.Path); !os.IsNotExist(statErr) {
-				t.Fatalf("invalid save created file %s", target.Path)
+			if _, statErr := os.Stat(tc.diskPath); !os.IsNotExist(statErr) {
+				t.Fatalf("invalid save created file %s", tc.diskPath)
 			}
 
 			// Valid content saves cleanly and returns updated revision.
@@ -110,7 +127,7 @@ func TestNativeSettingsReadWriteAllAgents(t *testing.T) {
 			if saved.Revision == initial.Revision {
 				t.Fatalf("revision did not change after save")
 			}
-			raw, err := os.ReadFile(target.Path)
+			raw, err := os.ReadFile(tc.diskPath)
 			if err != nil || string(raw) != tc.valid {
 				t.Fatalf("file content mismatch: %q (%v)", raw, err)
 			}
@@ -173,5 +190,16 @@ func TestNativeSettingsRejectsInvalidKindAndMCodeSymlink(t *testing.T) {
 	}
 	if _, err := store.SaveNativeSettings(ctx, "claude", NativeSettingsUpdate{Name: "settings", Content: strings.Repeat(" ", maxFileSize+1), Revision: "x"}); err == nil {
 		t.Fatal("expected error for oversized content")
+	}
+}
+
+func TestDisplaySettingPathPreservesPathsOutsideHome(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "home")
+	outside := filepath.Join(t.TempDir(), "custom-minimax", "config.yaml")
+	if got := displaySettingPath(home, filepath.Join(home, ".minimax", "config.yaml")); got != "~/.minimax/config.yaml" {
+		t.Fatalf("inside home: got %q", got)
+	}
+	if got := displaySettingPath(home, outside); got != outside {
+		t.Fatalf("outside home: got %q, want %q", got, outside)
 	}
 }

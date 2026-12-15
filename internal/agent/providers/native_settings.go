@@ -56,10 +56,10 @@ func HasNativeSettings(kind string) bool {
 	}
 }
 
-func (s *Store) nativeSettingsDocuments(kind string) ([]document, error) {
+func (s *Store) nativeSettingsDocuments(kind string) (string, []document, error) {
 	home, err := os.UserHomeDir()
 	if err != nil || !filepath.IsAbs(home) {
-		return nil, errConfigPathInvalid
+		return "", nil, errConfigPathInvalid
 	}
 	var docs []document
 	var dir string
@@ -76,7 +76,7 @@ func (s *Store) nativeSettingsDocuments(kind string) ([]document, error) {
 	case "antigravity":
 		agyHome := agent.AntigravityHomeDir()
 		if agyHome == "" {
-			return nil, errConfigPathInvalid
+			return "", nil, errConfigPathInvalid
 		}
 		docs = []document{{Name: "settings", Path: filepath.Join(agyHome, "settings.json")}}
 	case "pi":
@@ -95,22 +95,22 @@ func (s *Store) nativeSettingsDocuments(kind string) ([]document, error) {
 			}
 		}
 		if os.Getenv("OPENCODE_CONFIG_CONTENT") != "" {
-			return nil, fmt.Errorf("AGENT_CONFIG_INLINE_OVERRIDE")
+			return "", nil, fmt.Errorf("AGENT_CONFIG_INLINE_OVERRIDE")
 		}
 		docs = []document{{Name: "config", Path: path}}
 	default:
-		return nil, fmt.Errorf("INVALID_AGENT_KIND")
+		return "", nil, fmt.Errorf("INVALID_AGENT_KIND")
 	}
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
 	for i := range docs {
 		docs[i], err = s.readDocument(docs[i])
 		if err != nil {
-			return nil, err
+			return "", nil, err
 		}
 	}
-	return docs, nil
+	return home, docs, nil
 }
 
 func settingFormat(kind string, doc document) string {
@@ -126,12 +126,27 @@ func settingFormat(kind string, doc document) string {
 	return "json"
 }
 
-func makeNativeSettingsView(kind string, docs []document) NativeSettingsView {
+func displaySettingPath(home, path string) string {
+	cleanPath := filepath.Clean(path)
+	if home == "" {
+		return cleanPath
+	}
+	rel, err := filepath.Rel(filepath.Clean(home), cleanPath)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return cleanPath
+	}
+	if rel == "." {
+		return "~"
+	}
+	return "~/" + filepath.ToSlash(rel)
+}
+
+func makeNativeSettingsView(kind, home string, docs []document) NativeSettingsView {
 	files := make([]NativeSettingFile, 0, len(docs))
 	for _, doc := range docs {
 		files = append(files, NativeSettingFile{
 			Name:    doc.Name,
-			Path:    doc.Path,
+			Path:    displaySettingPath(home, doc.Path),
 			Format:  settingFormat(kind, doc),
 			Content: string(doc.Data),
 			Exists:  doc.Exists,
@@ -225,11 +240,11 @@ func (s *Store) NativeSettings(ctx context.Context, kind string) (NativeSettings
 		if kind == "mcode" {
 			_ = s.migrateLegacyMCodeLocked(ctx, state)
 		}
-		docs, err := s.nativeSettingsDocuments(kind)
+		home, docs, err := s.nativeSettingsDocuments(kind)
 		if err != nil {
 			return err
 		}
-		view = makeNativeSettingsView(kind, docs)
+		view = makeNativeSettingsView(kind, home, docs)
 		return nil
 	})
 	return view, err
@@ -245,7 +260,7 @@ func (s *Store) SaveNativeSettings(ctx context.Context, kind string, update Nati
 		if err := s.prepareNativeWrite(kind); err != nil {
 			return err
 		}
-		docs, err := s.nativeSettingsDocuments(kind)
+		home, docs, err := s.nativeSettingsDocuments(kind)
 		if err != nil {
 			return err
 		}
@@ -274,7 +289,7 @@ func (s *Store) SaveNativeSettings(ctx context.Context, kind string, update Nati
 		if err := s.commitNative(ctx, state, before, after); err != nil {
 			return err
 		}
-		view = makeNativeSettingsView(kind, afterDocs)
+		view = makeNativeSettingsView(kind, home, afterDocs)
 		return nil
 	})
 	return view, err

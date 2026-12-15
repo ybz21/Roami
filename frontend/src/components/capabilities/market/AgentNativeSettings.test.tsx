@@ -33,12 +33,12 @@ it('loads, edits, saves agent settings and notifies catalog listeners', async ()
   vi.mocked(agentSettings).mockResolvedValue({
     kind: 'mcode',
     revision: 'rev-1',
-    files: [{ name: 'config', path: '/home/ai/.minimax/config.yaml', format: 'yaml', content: 'logLevel: info\n', exists: true }],
+    files: [{ name: 'config', path: '~/.minimax/config.yaml', format: 'yaml', content: 'logLevel: info\n', exists: true }],
   })
   vi.mocked(saveAgentSettings).mockResolvedValue({
     kind: 'mcode',
     revision: 'rev-2',
-    files: [{ name: 'config', path: '/home/ai/.minimax/config.yaml', format: 'yaml', content: 'logLevel: debug\n', exists: true }],
+    files: [{ name: 'config', path: '~/.minimax/config.yaml', format: 'yaml', content: 'logLevel: debug\n', exists: true }],
   })
   const changed = vi.fn()
   window.addEventListener('roam:agent-models-changed', changed)
@@ -46,7 +46,7 @@ it('loads, edits, saves agent settings and notifies catalog listeners', async ()
     render(<AgentNativeSettings kind="mcode" />)
     const editor = await screen.findByRole('textbox', { name: 'capabilities.settings.editorLabel' }) as HTMLTextAreaElement
     expect(editor.value).toBe('logLevel: info\n')
-    expect(screen.getByText('/home/ai/.minimax/config.yaml')).toBeTruthy()
+    expect(screen.getByText('~/.minimax/config.yaml')).toBeTruthy()
     expect(screen.getByText('YAML')).toBeTruthy()
 
     const save = screen.getByRole('button', { name: 'capabilities.save' }) as HTMLButtonElement
@@ -72,8 +72,8 @@ it('preserves drafts across multi-file tabs and formats JSON settings', async ()
     kind: 'pi',
     revision: 'rev-1',
     files: [
-      { name: 'settings', path: '/home/ai/.pi/agent/settings.json', format: 'json', content: '{"a":1}', exists: true },
-      { name: 'models', path: '/home/ai/.pi/agent/models.json', format: 'json', content: '{"providers":{}}', exists: false },
+      { name: 'settings', path: '~/.pi/agent/settings.json', format: 'json', content: '{"a":1}', exists: true },
+      { name: 'models', path: '~/.pi/agent/models.json', format: 'json', content: '{"providers":{}}', exists: false },
     ],
   })
   render(<AgentNativeSettings kind="pi" />)
@@ -96,7 +96,7 @@ it('shows syntax validation details and reload recovery on revision conflict', a
   vi.mocked(agentSettings).mockResolvedValueOnce({
     kind: 'claude',
     revision: 'rev-1',
-    files: [{ name: 'settings', path: '/home/ai/.claude/settings.json', format: 'json', content: '{}\n', exists: true }],
+    files: [{ name: 'settings', path: '~/.claude/settings.json', format: 'json', content: '{}\n', exists: true }],
   })
   vi.mocked(saveAgentSettings).mockRejectedValueOnce(Object.assign(new Error('invalid'), {
     apiError: { code: 'AGENT_CONFIG_INVALID', message: 'unexpected end of JSON input' },
@@ -113,7 +113,7 @@ it('shows syntax validation details and reload recovery on revision conflict', a
   vi.mocked(agentSettings).mockResolvedValueOnce({
     kind: 'claude',
     revision: 'rev-2',
-    files: [{ name: 'settings', path: '/home/ai/.claude/settings.json', format: 'json', content: '{"updated":true}\n', exists: true }],
+    files: [{ name: 'settings', path: '~/.claude/settings.json', format: 'json', content: '{"updated":true}\n', exists: true }],
   })
   fireEvent.click(screen.getByRole('button', { name: 'capabilities.save' }))
   const reload = await screen.findByRole('button', { name: 'capabilities.models.reread' })
