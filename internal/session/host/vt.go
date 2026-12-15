@@ -1074,6 +1074,29 @@ func (e *Emulator) CaptureText(lines int, includeHistory bool) string {
 	return strings.Join(out, "\n")
 }
 
+// CaptureStyledText returns the visible screen (and optional scrollback) with ANSI SGR styles preserved.
+func (e *Emulator) CaptureStyledText(lines int, includeHistory bool) string {
+	var all [][]vtCell
+	if includeHistory && !e.altOn && len(e.normal.scrollback) > 0 {
+		all = append(all, e.normal.scrollback...)
+	}
+	all = append(all, e.cur.grid...)
+	for len(all) > 0 && rowPlainText(all[len(all)-1]) == "" {
+		all = all[:len(all)-1]
+	}
+	if lines > 0 && len(all) > lines {
+		all = all[len(all)-lines:]
+	}
+	out := make([]string, 0, len(all))
+	var b bytes.Buffer
+	for _, row := range all {
+		b.Reset()
+		writeRowANSI(&b, row)
+		out = append(out, b.String())
+	}
+	return strings.Join(out, "\n")
+}
+
 // RenderRowFixed serializes exactly e.cur.cols display cells of rowIdx with ANSI styles
 // and trailing spaces (no trailing newline or erase-to-EOL) for side-by-side pane compositing.
 func (e *Emulator) RenderRowFixed(rowIdx int) string {

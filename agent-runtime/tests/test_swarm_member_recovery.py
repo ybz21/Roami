@@ -174,3 +174,104 @@ async def test_original_member_recovery_preserves_a_stopped_run_and_continues_it
         "providerLaunchKey": "recovered-role",
     }
     assert intent["model"] == spec["model"]
+
+
+@pytest.mark.parametrize("legacy_unstarted_gap", [False, True])
+async def test_steer_targets_rebuilt_unused_provider_generation_with_new_provider_id(
+    delegated_team, monkeypatch, legacy_unstarted_gap
+):
+    runtime, team, member, selection = await member_with_review(delegated_team, monkeypatch)
+    tid = selection["taskId"]
+    # Simulate a member rebuilt to a fresh Claude session with a brand-new provider_id.
+    new_session = "exec-rebuilt-live"
+    new_provider = "brand-new-provider-uuid"
+    new_launch = "rebuilt-launch-key"
+    new_model = "rebuilt-model-id"
+    rebuilt_gen = selection["expectedGeneration"] + 1
+
+    def setup_rebuilt(db):
+        if legacy_unstarted_gap:
+            db.execute(
+                "INSERT INTO task_attempts(id,task_id,task_revision,attempt_no,executor_kind,"
+                "launch_id,state,result_json,lease_epoch,started_ms,finished_ms) "
+                "VALUES('att-gap',?,2,2,'cli','launch-gap','failed',?,2,100,101)",
+                (tid, json.dumps({"state": "failed", "summary": "CODING_EXECUTOR_NOT_STARTED"})),
+            )
+            db.execute(
+                "UPDATE tasks SET revision=2,state='failed' WHERE id=?",
+                (tid,),
+            )
+        db.execute(
+            "UPDATE swarm_members SET execution_generation=?,model=? WHERE id=?",
+            (rebuilt_gen, new_model, member["id"]),
+        )
+        db.execute(
+            "UPDATE swarm_work_items SET execution_generation=?,model=? WHERE task_id=?",
+            (rebuilt_gen, new_model, tid),
+        )
+        db.execute(
+            "INSERT INTO swarm_member_provider_generations("
+            "member_id,swarm_id,owner_id,generation,executor,model,launch_key,session_id,"
+            "provider_id,binding_json,workspace_json,created_ms) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                member["id"],
+                team["id"],
+                "alice",
+                rebuilt_gen,
+                "claude",
+                new_model,
+                new_launch,
+                new_session,
+                new_provider,
+                json.dumps({"id": new_session, "providerConversationId": new_provider}),
+                "{}",
+                200,
+            ),
+        )
+
+    await runtime.db.call(setup_rebuilt, write=True)
+    current_rev = 2 if legacy_unstarted_gap else selection["expectedTaskRevision"]
+    await runtime.tasks.revisions.request(
+        "alice", tid, "Continue on rebuilt session", current_rev, "steer-rebuilt"
+    )
+    await runtime.tasks.revisions.advance()
+    next_task = await runtime.db.call(lambda db: row(db, "SELECT * FROM tasks WHERE id=?", (tid,)))
+    assert next_task["revision"] == current_rev + 1
+    intent = json.loads(next_task["intent_json"])
+    assert intent["target"] == {
+        "kind": "session",
+        "sessionId": new_session,
+        "nodeId": "local",
+        "providerLaunchKey": new_launch,
+    }
+    assert intent["model"] == new_model
+    assert "providerRunId" not in intent.get("continuation", {})
+
+
+async def test_database_read_pool_allows_concurrent_wal_reads(store):
+    import asyncio
+    import threading
+
+    entered = threading.Event()
+    release = threading.Event()
+
+    def slow_read(db):
+        entered.set()
+        assert release.wait(timeout=5)
+        return db.execute("SELECT 1").fetchone()[0]
+
+    traced = []
+    await store.call(lambda db: db.set_trace_callback(traced.append))
+    slow_task = asyncio.create_task(store.call(slow_read))
+    await asyncio.to_thread(entered.wait, 5)
+    try:
+        fast = await asyncio.wait_for(
+            store.call(lambda db: db.execute("SELECT 2").fetchone()[0]),
+            timeout=2,
+        )
+        assert fast == 2
+        assert any("SELECT 2" in sql for sql in traced)
+    finally:
+        release.set()
+        await store.call(lambda db: db.set_trace_callback(None))
+    assert await slow_task == 1

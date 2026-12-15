@@ -609,8 +609,14 @@ func (p *managedPane) capture(opts sessionbackend.CaptureOpts) sessionbackend.Ca
 	if lines <= 0 {
 		lines = 200
 	}
+	var text string
+	if opts.IncludeStyles {
+		text = p.vt.CaptureStyledText(lines, opts.IncludeHistory)
+	} else {
+		text = p.vt.CaptureText(lines, opts.IncludeHistory)
+	}
 	return sessionbackend.CaptureResult{
-		Text:         p.vt.CaptureText(lines, opts.IncludeHistory),
+		Text:         text,
 		PaneGen:      p.paneGen,
 		Mode:         p.vt.Mode(),
 		InputVersion: version,

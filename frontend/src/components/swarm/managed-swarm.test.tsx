@@ -1259,3 +1259,42 @@ it('shows group member summary, live replying status, mid-sentence @mention, and
   fireEvent.click(screen.getByRole('button', { name: '@leader' }))
   expect(input.value).toBe('请 @leader ')
 })
+
+it('shows sent group message immediately before snapshot refresh settles and reconciles cleanly', async () => {
+  let resolveRefresh!: () => void
+  test.refresh.mockImplementationOnce(() => new Promise<void>(resolve => { resolveRefresh = resolve }))
+  test.api.mockResolvedValueOnce({ data: { kind: 'message', turnId: 'turn-fast-1' } })
+  const base = snapshot()
+  test.data = { ...base, posts: [] }
+  const { rerender } = render(<ManagedSwarm id="sw-one" embedded onBack={vi.fn()} openTerm={vi.fn()} />)
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: '大家今天都干了啥' } })
+  fireEvent.click(screen.getByRole('button', { name: 'common.send' }))
+  await waitFor(() => expect(screen.getByText('大家今天都干了啥')).toBeTruthy())
+  expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('')
+  test.data = {
+    ...base,
+    posts: [{
+      id: 901, author: 'human', authorKind: 'human', text: '大家今天都干了啥', createdMs: Date.now(),
+      deliveryState: 'accepted', mainTurn: { id: 'turn-fast-1', conversationId: base.mainConversationId!, state: 'running' },
+    }],
+  }
+  resolveRefresh()
+  rerender(<ManagedSwarm id="sw-one" embedded onBack={vi.fn()} openTerm={vi.fn()} />)
+  await waitFor(() => expect(screen.getAllByText('大家今天都干了啥')).toHaveLength(1))
+})
+
+it('does not append slash commands as phantom local group posts', async () => {
+  test.api.mockResolvedValueOnce({ data: { kind: 'status', text: 'ok' } })
+  test.api.mockResolvedValueOnce({ data: { kind: 'compaction', operationId: 'op-1', state: 'queued' } })
+  test.data = { ...snapshot(), posts: [] }
+  render(<ManagedSwarm id="sw-one" embedded onBack={vi.fn()} openTerm={vi.fn()} />)
+  const input = screen.getByRole('textbox')
+  fireEvent.change(input, { target: { value: '/status' } })
+  fireEvent.click(screen.getByRole('button', { name: 'common.send' }))
+  await waitFor(() => expect((input as HTMLTextAreaElement).value).toBe(''))
+  expect(screen.queryByText('/status')).toBeNull()
+  fireEvent.change(input, { target: { value: '/compact' } })
+  fireEvent.click(screen.getByRole('button', { name: 'common.send' }))
+  await waitFor(() => expect((input as HTMLTextAreaElement).value).toBe(''))
+  expect(screen.queryByText('/compact')).toBeNull()
+})

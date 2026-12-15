@@ -18,6 +18,10 @@ func TestClaudeContinuationDoesNotMistakeDimSuggestionForDraft(t *testing.T) {
 	}{
 		{"empty", mark, true},
 		{"provider suggestion", mark + dim + suggest + normal, true},
+		{"vt styled dim suggestion with fg", "❯\u00a0\x1b[0;2;38;2;136;136;136m继续干活，别停\x1b[0m", true},
+		{"vt styled dim suggestion", "❯\u00a0\x1b[0;2m继续干活，别停\x1b[0m", true},
+		{"shorthand reset clears dim", "❯ \x1b[2;m继续干活\x1b[0m", false},
+		{"truecolor non-dim text containing 2", "❯ \x1b[38;2;200;200;200m继续干活\x1b[0m", false},
 		{"typed identical phrase", mark + suggest, false},
 		{"typed prefix and suggested suffix", mark + "\"push it " + dim + `to main branch"` + normal, false},
 		{"suggestion and editable suffix", mark + dim + suggest + normal + " now", false},
