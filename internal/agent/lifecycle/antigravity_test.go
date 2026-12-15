@@ -84,6 +84,20 @@ func TestPrepareAntigravityScopesHooksAndRespectsOAuthVsAPIKey(t *testing.T) {
 		if _, hasProvider := settings["modelProvider"]; hasProvider {
 			t.Fatalf("OAuth mode must not inject modelProvider: %s", args[1])
 		}
+		if _, hasAltScreen := settings["altScreenMode"]; hasAltScreen {
+			t.Fatalf("PrepareAntigravity should persist altScreenMode to settings.json instead of overriding via --settings: %s", args[1])
+		}
+		persistedRaw, err := os.ReadFile(filepath.Join(options.HomeDir, ".gemini", "antigravity-cli", "settings.json"))
+		if err != nil {
+			t.Fatalf("expected settings.json to be written: %v", err)
+		}
+		var persisted map[string]any
+		if err := json.Unmarshal(persistedRaw, &persisted); err != nil {
+			t.Fatal(err)
+		}
+		if persisted["altScreenMode"] != "always" {
+			t.Fatalf("persisted altScreenMode = %v, want always", persisted["altScreenMode"])
+		}
 		hookDir := args[5]
 		meta, ok := ReadAntigravityLaunchMetadata(hookDir)
 		if !ok || meta.Executable != stableExe || meta.LockDir != filepath.Join(options.DatabaseDir, "meta.db.lifecycle-locks") {
@@ -137,6 +151,41 @@ func TestPrepareAntigravityScopesHooksAndRespectsOAuthVsAPIKey(t *testing.T) {
 		}
 		if settings["modelProvider"] != "gemini" {
 			t.Fatalf("API key mode missing modelProvider=gemini: %s", args[1])
+		}
+	})
+
+	t.Run("preserves explicit never in settings.json", func(t *testing.T) {
+		t.Setenv("GEMINI_API_KEY", "")
+		options, _ := antigravityFixtureOptions(t)
+		agyDir := filepath.Join(options.HomeDir, ".gemini", "antigravity-cli")
+		if err := os.MkdirAll(agyDir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		settingsPath := filepath.Join(agyDir, "settings.json")
+		if err := os.WriteFile(settingsPath, []byte(`{"altScreenMode":"never","theme":"dark"}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+		args, err := PrepareAntigravity(context.Background(), options)
+		if err != nil {
+			t.Fatalf("PrepareAntigravity: %v", err)
+		}
+		var cliSettings map[string]any
+		if err := json.Unmarshal([]byte(args[1]), &cliSettings); err != nil {
+			t.Fatal(err)
+		}
+		if _, hasAltScreen := cliSettings["altScreenMode"]; hasAltScreen {
+			t.Fatalf("CLI --settings must not override explicit settings.json altScreenMode=never: %s", args[1])
+		}
+		raw, err := os.ReadFile(settingsPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var persisted map[string]any
+		if err := json.Unmarshal(raw, &persisted); err != nil {
+			t.Fatal(err)
+		}
+		if persisted["altScreenMode"] != "never" || persisted["theme"] != "dark" {
+			t.Fatalf("explicit settings.json was clobbered: %s", raw)
 		}
 	})
 }

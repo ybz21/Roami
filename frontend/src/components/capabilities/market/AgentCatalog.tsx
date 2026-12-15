@@ -1,13 +1,13 @@
 import { usePageEffect } from '../../../page-activity'
 import BackButton from '../../BackButton'
 import { useEffect, useRef, useState } from 'react'
-import { Alert, Button, Empty, Input, Modal, Popconfirm, Select, Spin, message } from 'antd'
+import { Alert, Button, Empty, Input, Modal, Popconfirm, Select, Spin, Switch, message } from 'antd'
 import { AgentLogo, RoamiLogo, GearIcon, SearchIcon } from '../../../icons'
 import RoamiAgentModels from '../models/RoamiAgentModels'
 import RoamiAgentMemory from '../models/RoamiAgentMemory'
 import { type AgentKind, agentName } from '../../../agent-kind'
 import { agentCommand, agentCommandKeys } from '../../../agent-command'
-import { checkAgent, discoverAgentCatalog, installAgent, upgradeAgent, verifyAgent, type RegisteredAgent, type GatewayDailyQuota } from '../../../agent-registry'
+import { checkAgent, discoverAgentCatalog, installAgent, readAntigravitySettings, saveAntigravitySettings, upgradeAgent, verifyAgent, type RegisteredAgent, type GatewayDailyQuota } from '../../../agent-registry'
 import { useI18n } from '../../../i18n'
 import { useLayout } from '../../../layout'
 import { preferencesLoaded, usePreferences, type Preferences } from '../../../preferences'
@@ -149,6 +149,7 @@ function ProfessionalAgentCatalog({ initialKind, initialSection, onSelect, onLau
     {selected?.installed && selected.canUpgrade === false && <p>{t('capabilities.agents.manualUpgrade')}</p>}
     <p>{t(loginHint, { command: selected?.setupCommand || selected?.command || current })}</p>
     <p>{t('onboarding.verifyHint')}</p>
+    {selected && selected.kind === 'antigravity' && <AntigravityDisplaySetting />}
     {selected && <AgentCommandForm key={current} kind={current} defaultCommand={selected.command} />}
     {selected?.installed && <AgentBalance agent={selected} gateway={gatewayQuota} detail />}
     {selected?.installed && selected.kind === 'mcode' && selected.quota.reason === 'login_required' && <p className="agent-settings-hint">{t('agent.professional.miniMaxQuotaHint')}</p>}
@@ -218,4 +219,50 @@ function AgentCommandForm({ kind, defaultCommand }: { kind: AgentKind; defaultCo
     {failed && <Alert type="error" showIcon message={t('settings.preference.failed')} />}
     <Button type="primary" htmlType="submit" disabled={!ready || draft === baseline} loading={saving}>{t('capabilities.saveChanges')}</Button>
   </form>
+}
+
+function AntigravityDisplaySetting() {
+  const { t } = useI18n()
+  const [mode, setMode] = useState<'always' | 'never'>('always')
+  const [ready, setReady] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    const abort = new AbortController()
+    void readAntigravitySettings(abort.signal).then(res => {
+      if (abort.signal.aborted) return
+      setMode(res.altScreenMode === 'never' ? 'never' : 'always')
+      setReady(true)
+    }).catch(() => {
+      if (!abort.signal.aborted) setReady(true)
+    })
+    return () => abort.abort()
+  }, [])
+  const toggle = async (checked: boolean) => {
+    if (!ready || saving) return
+    const next: 'always' | 'never' = checked ? 'always' : 'never'
+    const previous = mode
+    setMode(next)
+    setSaving(true)
+    setFailed(false)
+    try {
+      const saved = await saveAntigravitySettings(next)
+      setMode(saved.altScreenMode === 'never' ? 'never' : 'always')
+      message.success(t('capabilities.agents.altScreenSaved'))
+    } catch {
+      setMode(previous)
+      setFailed(true)
+      message.error(t('capabilities.agents.altScreenFailed'))
+    } finally {
+      setSaving(false)
+    }
+  }
+  return <div className="tt-agent-setting">
+    <div className="tt-agent-setting-row">
+      <span>{t('capabilities.agents.altScreen')}</span>
+      <Switch aria-label={t('capabilities.agents.altScreen')} checked={mode === 'always'} disabled={!ready} loading={saving} onChange={checked => { void toggle(checked) }} />
+    </div>
+    <p>{t('capabilities.agents.altScreenHint')}</p>
+    {failed && <Alert type="error" showIcon message={t('capabilities.agents.altScreenFailed')} />}
+  </div>
 }

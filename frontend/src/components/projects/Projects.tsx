@@ -911,7 +911,7 @@ function ProjectHome({ proj, allProjects, loaded, openTerm, closeTerm, refresh, 
     const base = (w.branch || 'wt').replace(/[^a-zA-Z0-9_.-]+/g, '-')
     const name = `${base}-${kind === 'shell' ? 'sh' : kind}`
     try {
-      if (kind === 'mcode') {
+      if (kind === 'mcode' || kind === 'antigravity') {
         const op = await submitLifecycle('create', {
           name, dir: w.path, projectId: proj?.key,
           launch: lifecycleLaunchIntent(kind, prefs, '', 'plain', false, t),

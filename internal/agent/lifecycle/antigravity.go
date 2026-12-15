@@ -144,7 +144,13 @@ func PrepareAntigravity(ctx context.Context, options SessionOptions) ([]string, 
 		return nil, err
 	}
 
-	settingsArgs, err := antigravitySettingsArgs([]string{options.Directory, hookDir})
+	agyHome := agent.AntigravityHomeDir()
+	if options.HomeDir != "" {
+		agyHome = filepath.Join(options.HomeDir, ".gemini", "antigravity-cli")
+	}
+	fallbackAltScreen := agent.EnsureAntigravityDefaultAltScreenModeIn(agyHome) != nil
+
+	settingsArgs, err := antigravitySettingsArgs([]string{options.Directory, hookDir}, fallbackAltScreen)
 	if err != nil {
 		return nil, err
 	}
@@ -295,8 +301,11 @@ func readAntigravitySettings(directory, value string) (map[string]json.RawMessag
 	return settings, nil
 }
 
-func antigravitySettingsArgs(trusted []string) ([]string, error) {
+func antigravitySettingsArgs(trusted []string, fallbackAltScreen bool) ([]string, error) {
 	settings := map[string]any{"trustedWorkspaces": trusted}
+	if fallbackAltScreen {
+		settings["altScreenMode"] = agent.AntigravityAltScreenAlways
+	}
 	// Only override modelProvider when routing via GEMINI_API_KEY; preserve OAuth login state otherwise.
 	if agent.AntigravityUseAPIKey() {
 		settings["modelProvider"] = "gemini"
