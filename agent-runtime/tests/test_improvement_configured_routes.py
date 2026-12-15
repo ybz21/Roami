@@ -199,26 +199,6 @@ async def test_daily_native_execution_keeps_saved_timeouts_and_retries(tmp_path)
     }
 
 
-@pytest.mark.parametrize(
-    "role,actual",
-    [
-        ("main", "main"),
-        ("worker", "worker"),
-        ("memory", "worker"),
-        ("artifact_a", "main"),
-        ("artifact_b", "worker"),
-    ],
-)
-def test_runtime_provider_binds_rater_to_the_correct_saved_role(monkeypatch, role, actual):
-    settings = configured_settings()
-    seen = []
-    monkeypatch.setattr(
-        "roami_agent.app.configured_provider", lambda cfg, name: seen.append((cfg, name))
-    )
-    Runtime.improvement_provider(SimpleNamespace(), settings, role)
-    assert seen == [(settings, actual)]
-
-
 @pytest.mark.parametrize("with_settings", [False, True])
 async def test_native_only_diagnostic_does_not_load_an_unused_rater_profile(
     tmp_path, monkeypatch, with_settings

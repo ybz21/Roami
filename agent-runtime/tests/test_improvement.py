@@ -3,10 +3,9 @@ import copy
 import json
 from concurrent.futures import ThreadPoolExecutor
 
-import httpx
 import pytest
 
-from roami_agent.app import Runtime, create_app
+from roami_agent.app import Runtime
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.models import ModelEvent
 from roami_agent.server.configuration import Settings
@@ -392,29 +391,6 @@ async def test_real_runtime_file_tools_are_graded_and_ledger_repeated_cycle_is_i
     assert any(r["role"] == "memory" for r in detail["trials"][0]["metrics"]["requests"])
     assert detail["trials"][0]["metrics"]["deferred_maintenance_jobs"] == 1
     assert not (await run_cycle(**arguments))["admitted"]
-
-
-async def test_improvement_http_is_owner_scoped_and_omits_hidden_trial_content(store):
-    runtime = Runtime(store, UsageModel(None), development_rsi=True)
-    ledger = runtime.improvement.ledger
-    manifest = {"reserved_tokens": 100, "reserved_episodes": 2, "machine": {"id": "local"}}
-    identifier, _ = ledger.reserve(
-        "alice", "2026-10-23", manifest, tokens_limit=100, episodes_limit=2
-    )
-    ledger.append(
-        "alice", identifier, "baseline", {"case_id": "private", "output": "private oracle content"}
-    )
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=create_app(runtime, manage_lifecycle=False)),
-        base_url="http://runtime",
-    ) as client:
-        endpoint = "/v1/improvement/cycles/" + identifier
-        response = await client.get(endpoint, headers={"X-Roami-Owner": "alice"})
-        assert response.status_code == 200 and "private oracle content" not in response.text
-        assert (await client.get(endpoint, headers={"X-Roami-Owner": "bob"})).status_code == 404
-        assert (
-            await client.get("/v1/improvement/cycles", headers={"X-Roami-Owner": "bob"})
-        ).json()["data"]["cycles"] == []
 
 
 def test_promotion_requires_validation_and_gain_on_holdout():

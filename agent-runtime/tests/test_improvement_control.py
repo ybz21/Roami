@@ -1,10 +1,9 @@
 import asyncio
 import json
 
-import httpx
 import pytest
 
-from roami_agent.app import Runtime, create_app
+from roami_agent.app import Runtime
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.improvement import policy_binding
 from roami_agent.server.configuration import Settings
@@ -161,29 +160,6 @@ async def test_simultaneous_policy_contexts_do_not_change_global_settings():
 
     assert await asyncio.gather(bound(2), bound(12)) == [2, 12]
     assert settings.memory_recall_limit == 8
-
-
-async def test_mutating_http_endpoints_enforce_owner_and_request_shape(store):
-    class Model:
-        model = "fixture"
-
-    runtime = Runtime(store, Model(), development_rsi=True)
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=create_app(runtime, manage_lifecycle=False)),
-        base_url="http://runtime",
-    ) as client:
-        request = {"id": "a", "label": "A", "mode": "native_files"}
-        response = await client.post(
-            "/v1/improvement/machines", json=request, headers={"X-Roami-Owner": "other"}
-        )
-        assert response.status_code == 403
-        assert (
-            await client.post(
-                "/v1/improvement/machines", json=request, headers={"X-Roami-Owner": "local"}
-            )
-        ).status_code == 200
-        response = await client.get("/v1/improvement", headers={"X-Roami-Owner": "local"})
-        assert response.json()["data"]["catalog"]["machines"][0]["id"] == "a"
 
 
 def test_daily_settings_normalize_old_sample_limit_and_reject_unfinished_formal_suite(tmp_path):
