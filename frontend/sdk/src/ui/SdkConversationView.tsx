@@ -426,8 +426,8 @@ export function SdkConversationView(props: SdkConversationViewProps) {
             <div className="roami-sdk-empty-desc">
               {allowTerminal
                 ? zh
-                  ? '直接输入指令、拖拽或上传文件，或使用语音输入；底部可随时展开实时终端。'
-                  : 'Send a message, attach files, or use voice input; expand Live Terminal below anytime.'
+                  ? '直接输入指令、拖拽或上传文件，或使用语音输入；底部可随时展开原生实时输出。'
+                  : 'Send a message, attach files, or use voice input; expand live native output below anytime.'
                 : zh
                   ? '直接输入指令、拖拽或上传文件，或使用语音输入。'
                   : 'Send a message, attach files, or use voice input.'}
@@ -519,7 +519,7 @@ export function SdkConversationView(props: SdkConversationViewProps) {
             >
               {showLiveTail ? <ChevronDownIcon /> : <ChevronRightIcon />}
               <span className={`roami-sdk-dot ${tailRunning ? 'ok' : ''}`} />
-              <span>{zh ? '实时输出（终端）' : 'Live output (terminal)'}</span>
+              <span>{zh ? '实时输出（原生）' : 'Live output (native)'}</span>
             </button>
             {onSwitchToTerminal && (
               <button
@@ -527,7 +527,7 @@ export function SdkConversationView(props: SdkConversationViewProps) {
                 className="roami-sdk-chip"
                 onClick={onSwitchToTerminal}
               >
-                {zh ? '切到原生终端' : 'Open terminal'}
+                {zh ? '切到原生模式' : 'Switch to native'}
               </button>
             )}
           </div>
@@ -536,8 +536,8 @@ export function SdkConversationView(props: SdkConversationViewProps) {
               {tailLines.length > 0
                 ? tailLines.join('\n')
                 : zh
-                  ? '等待终端输出…'
-                  : 'Waiting for terminal output…'}
+                  ? '等待智能体实时输出…'
+                  : 'Waiting for live agent output…'}
             </pre>
           )}
         </div>
@@ -687,7 +687,7 @@ export function SdkConversationView(props: SdkConversationViewProps) {
                   onClick={triggerInteractiveModel}
                 >
                   <span className="ic"><TerminalIcon /></span>
-                  <span className="nm">{zh ? '在终端交互选择' : 'Interactive picker in terminal'}</span>
+                  <span className="nm">{zh ? '在原生模式交互选择' : 'Interactive picker in native view'}</span>
                   <kbd>/model</kbd>
                 </button>
               )}

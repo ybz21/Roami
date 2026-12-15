@@ -472,10 +472,10 @@ export function RoamiAgentStudio(props: RoamiAgentStudioProps) {
           {features.terminal && (
             <div className="roami-sdk-seg" role="group" aria-label={zh ? '视图模式' : 'View mode'}>
               <button type="button" className={view === 'chat' ? 'active' : ''} onClick={() => setView('chat')}>
-                {zh ? '对话' : 'Chat'}
+                {zh ? '渲染' : 'Rendered'}
               </button>
               <button type="button" className={view === 'terminal' ? 'active' : ''} onClick={() => setView('terminal')}>
-                {zh ? '终端' : 'Terminal'}
+                {zh ? '原生' : 'Native'}
               </button>
             </div>
           )}
@@ -768,7 +768,7 @@ export function RoamiAgentStudio(props: RoamiAgentStudioProps) {
               apiRef={termApiRef}
             />
           ) : (
-            <div className="roami-sdk-terminal" aria-label={zh ? '远程实时终端' : 'Remote live terminal'}>
+            <div className="roami-sdk-terminal" aria-label={zh ? '智能体原生视图' : 'Agent native view'}>
               <div className="roami-sdk-term-banner">
                 <span className="roami-sdk-dot warn" />
                 <span>{zh ? '正在启动远程智能体会话…' : 'Starting remote agent session…'}</span>

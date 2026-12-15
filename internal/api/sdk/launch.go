@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"github.com/ybz21/Roami/internal/agent"
 	agentlifecycle "github.com/ybz21/Roami/internal/agent/lifecycle"
 	"github.com/ybz21/Roami/internal/sdk"
+	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
 )
 
 const nativeRuntimeAgentKind = "roami"
@@ -145,34 +147,116 @@ func mergeLaunchEnv(overlay *sdk.MaterializedOverlay, scopedEnv map[string]strin
 	return out
 }
 
-func buildNativeLaunchCommand(plan *preparedNativeLaunch, model string, overlay *sdk.MaterializedOverlay, prompt string) string {
+func isInteractiveShellBinary(exe string) bool {
+	base := strings.ToLower(strings.TrimSpace(filepath.Base(exe)))
+	switch base {
+	case "sh", "bash", "zsh", "fish", "dash", "ash", "ksh", "csh", "tcsh", "rbash", "pwsh", "powershell", "cmd", "cmd.exe":
+		return true
+	default:
+		return false
+	}
+}
+
+func ensureBinaryDirInEnv(env []string, exe string) []string {
+	if !filepath.IsAbs(exe) {
+		return env
+	}
+	dir := filepath.Dir(exe)
+	if dir == "" || dir == "." {
+		return env
+	}
+	out := append([]string(nil), env...)
+	for i, entry := range out {
+		if strings.HasPrefix(entry, "PATH=") {
+			val := strings.TrimPrefix(entry, "PATH=")
+			for _, p := range filepath.SplitList(val) {
+				if p == dir {
+					return out
+				}
+			}
+			out[i] = "PATH=" + dir + string(os.PathListSeparator) + val
+			return out
+		}
+	}
+	cur := os.Getenv("PATH")
+	for _, p := range filepath.SplitList(cur) {
+		if p == dir {
+			return out
+		}
+	}
+	if cur != "" {
+		return append(out, "PATH="+dir+string(os.PathListSeparator)+cur)
+	}
+	return append(out, "PATH="+dir)
+}
+
+// buildNativeLaunchSpec builds the direct executable + argv for launching an SDK agent process
+// without any intermediate interactive login shell.
+func buildNativeLaunchSpec(plan *preparedNativeLaunch, model string, overlay *sdk.MaterializedOverlay, prompt string) (string, []string) {
 	if plan == nil || plan.agent == nil {
-		return ""
+		return "", nil
+	}
+	exe := strings.TrimSpace(plan.binary)
+	if exe == "" {
+		return "", nil
+	}
+	if !filepath.IsAbs(exe) {
+		if resolved, err := exec.LookPath(exe); err == nil && resolved != "" {
+			exe = resolved
+		}
 	}
 	args := plan.agent.InteractiveArgs(agent.StartOpts{Model: model})
 	args = append(args, plan.lifecycleArgs...)
 	args = append(args, overlay.LaunchArgs...)
 
-	parts := append([]string{plan.binary}, args...)
 	if strings.TrimSpace(prompt) != "" {
 		switch plan.descriptor.InitialPromptMode {
 		case agent.InitialPromptFlag:
 			if plan.descriptor.PromptFlag != "" {
-				parts = append(parts, plan.descriptor.PromptFlag, prompt)
+				args = append(args, plan.descriptor.PromptFlag, prompt)
 			} else {
-				parts = append(parts, prompt)
+				args = append(args, prompt)
 			}
 		case agent.InitialPromptDeferred:
 			// Deferred agents receive initial prompt after TUI startup.
 		default:
 			if delim, ok := plan.agent.(interface{ InitialPromptDelimiter() string }); ok && delim.InitialPromptDelimiter() != "" {
-				parts = append(parts, delim.InitialPromptDelimiter())
+				args = append(args, delim.InitialPromptDelimiter())
 			}
-			parts = append(parts, prompt)
+			args = append(args, prompt)
 		}
 	}
-	for i, arg := range parts {
-		parts[i] = shellSingleQuote(arg)
+	return exe, args
+}
+
+// startAgentNativePane directly execs the agent binary as the PTY root process (LoginShell=false).
+// It never spawns an interactive host shell and fails closed if the target binary is missing or a shell.
+func (h *Handler) startAgentNativePane(
+	ctx context.Context,
+	sessionID, label, workdir string,
+	plan *preparedNativeLaunch,
+	model string,
+	overlay *sdk.MaterializedOverlay,
+	prompt string,
+) (bool, error) {
+	if h.NativeBackend == nil {
+		return false, nil
 	}
-	return strings.Join(parts, " ")
+	exe, args := buildNativeLaunchSpec(plan, model, overlay, prompt)
+	if exe == "" || isInteractiveShellBinary(exe) {
+		return false, fmt.Errorf("SDK_AGENT_EXEC_REQUIRED: refusing to start interactive shell for agent pane")
+	}
+	paneEnv := ensureBinaryDirInEnv(mergeLaunchEnv(overlay, plan.scopedEnv), exe)
+	if _, err := h.NativeBackend.Create(ctx, sessionbackend.CreateSpec{
+		SessionID:  sessionID,
+		Label:      label,
+		Dir:        workdir,
+		Exe:        exe,
+		Args:       args,
+		Env:        paneEnv,
+		LoginShell: false,
+	}); err != nil {
+		return false, err
+	}
+	return true, nil
 }
