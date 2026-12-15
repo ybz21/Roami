@@ -69,10 +69,11 @@ func testMCodeProfileLifecycle(t *testing.T, protocol string, useEnv bool) {
 	t.Helper()
 	ctx := context.Background()
 	root := t.TempDir()
+	home := t.TempDir()
 	store := NewStore(root)
-	path := filepath.Join(root, "agents", "mcode", "config.yaml")
-	t.Setenv("MINIMAX_DATA_DIR", t.TempDir())
-	t.Setenv("HOME", "")
+	t.Setenv("HOME", home)
+	t.Setenv("MINIMAX_DATA_DIR", "")
+	path := filepath.Join(home, ".minimax", "config.yaml")
 	const original = `# existing config
 defaultModel: custom_provider:existing/old/model
 logLevel: debug
@@ -211,9 +212,16 @@ custom_provider:
 
 func TestMCodeApplyKeepsCommentOnlyConfigHeader(t *testing.T) {
 	ctx := context.Background()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("MINIMAX_DATA_DIR", "")
 	store := NewStore(t.TempDir())
+	path, err := store.mcodeConfigPath()
+	if err != nil {
+		t.Fatal(err)
+	}
 	const header = "\uFEFF# First comment\n\n# Second comment\n"
-	if err := writePrivate(store.mcodeConfigPath(), []byte(header)); err != nil {
+	if err := writePrivate(path, []byte(header)); err != nil {
 		t.Fatal(err)
 	}
 	initial, err := store.View(ctx, "mcode")
@@ -229,7 +237,7 @@ func TestMCodeApplyKeepsCommentOnlyConfigHeader(t *testing.T) {
 	if err != nil || applied.Current.Model != input.Model {
 		t.Fatalf("apply: %+v, %v", applied, err)
 	}
-	raw, err := os.ReadFile(store.mcodeConfigPath())
+	raw, err := os.ReadFile(path)
 	if err != nil || !bytes.HasPrefix(raw, []byte(strings.TrimPrefix(header, "\uFEFF"))) {
 		t.Fatalf("comment header missing: %s (%v)", raw, err)
 	}

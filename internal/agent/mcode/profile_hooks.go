@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"os"
+	"path/filepath"
 	"syscall"
 
 	"github.com/ybz21/Roami/internal/fsguard"
@@ -66,27 +67,25 @@ func tightenProfileDirectory(root *os.Root, info os.FileInfo) (os.FileInfo, erro
 	return current, nil
 }
 
-// EnsureScopedProfile prepares private directories before MCode can create them with its umask.
-func EnsureScopedProfile(dataDir string) error {
-	profile, err := prepareScopedProfile(dataDir)
+// EnsureProfile prepares private directories before MCode can create them with its umask.
+func EnsureProfile(profileDir string) error {
+	profile, err := prepareProfile(profileDir)
 	if err != nil {
 		return err
 	}
 	return profile.Close()
 }
 
-func prepareScopedProfile(dataDir string) (*os.Root, error) {
-	data, privateParent, err := openAncestorsWithPrivacy(dataDir)
+func prepareProfile(profileDir string) (*os.Root, error) {
+	if !filepath.IsAbs(profileDir) || filepath.Clean(profileDir) != profileDir || profileDir == "/" {
+		return nil, os.ErrInvalid
+	}
+	parent, privateParent, err := openAncestorsWithPrivacy(filepath.Dir(profileDir))
 	if err != nil {
 		return nil, err
 	}
-	defer data.Close()
-	agents, privateParent, err := makeProfileDirectory(data, "agents", false, privateParent)
-	if err != nil {
-		return nil, err
-	}
-	defer agents.Close()
-	profile, privateParent, err := makeProfileDirectory(agents, "mcode", true, privateParent)
+	defer parent.Close()
+	profile, privateParent, err := makeProfileDirectory(parent, filepath.Base(profileDir), true, privateParent)
 	if err != nil {
 		return nil, err
 	}
@@ -99,13 +98,18 @@ func prepareScopedProfile(dataDir string) (*os.Root, error) {
 	return profile, nil
 }
 
-// WriteScopedHooks creates the profile beneath the instance and replaces its hook file atomically.
-func WriteScopedHooks(dataDir string, contents []byte) error {
-	profile, err := prepareScopedProfile(dataDir)
+// WriteProfileHooks prepares the profile directory and replaces its hook file atomically.
+func WriteProfileHooks(profileDir string, contents []byte) error {
+	profile, err := prepareProfile(profileDir)
 	if err != nil {
 		return err
 	}
 	defer profile.Close()
+	if info, err := profile.Lstat("hooks.json"); err == nil && !info.Mode().IsRegular() {
+		return os.ErrPermission
+	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
 	return writeProfileFile(profile, "hooks.json", contents)
 }
 

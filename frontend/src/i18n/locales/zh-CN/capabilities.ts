@@ -258,7 +258,6 @@ export default {
   'capabilities.agents.binary': "程序位置",
   'capabilities.agents.openTerminal': "打开终端",
   'capabilities.agents.loginHint': "在 Agent 终端中完成登录和模型选择，各 Agent 沿用自己的账户与配置。",
-  'capabilities.agents.mcodeLoginHint': "在 Roami 打开的 MiniMax Code 终端中运行 /login，登录此实例的账户。",
   'capabilities.agents.antigravityLoginHint': "在 Antigravity CLI 终端中登录。",
   'capabilities.agents.command': "启动命令",
   'capabilities.agents.mcodeCommandHint': "使用 mcode 或可执行文件的绝对路径，可附加 --model。保存后对新会话生效。",

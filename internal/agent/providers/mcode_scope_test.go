@@ -12,9 +12,12 @@ import (
 )
 
 func TestMCodeRejectsSymlinkedConfigPaths(t *testing.T) {
-	for _, part := range []string{"agents", "agents/mcode", "agents/mcode/config.yaml"} {
+	for _, part := range []string{".minimax", ".minimax/config.yaml"} {
 		t.Run(part, func(t *testing.T) {
 			ctx := context.Background()
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("MINIMAX_DATA_DIR", "")
 			data := t.TempDir()
 			store := NewStore(data)
 			input := modelInput("mcode")
@@ -36,7 +39,7 @@ func TestMCodeRejectsSymlinkedConfigPaths(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			victim := filepath.Join(data, part)
+			victim := filepath.Join(home, part)
 			target := filepath.Join(t.TempDir(), "original")
 			relative, err := filepath.Rel(victim, path)
 			if err != nil {
@@ -86,25 +89,34 @@ func TestMCodeApplyPreparesProfileForLifecycle(t *testing.T) {
 			ctx := context.Background()
 			parent := t.TempDir()
 			if tc.mode == 0775 {
-				probe := filepath.Join(parent, "probe")
-				if err := os.Mkdir(probe, 0700); err != nil {
+				probe := filepath.Join(parent, "probe", ".minimax")
+				if err := os.MkdirAll(filepath.Dir(probe), 0700); err != nil {
 					t.Fatal(err)
 				}
-				if err := mcode.EnsureScopedProfile(probe); err != nil {
+				if err := mcode.EnsureProfile(probe); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.Chmod(filepath.Join(probe, "agents", "mcode"), 0775); err != nil {
+				if err := os.Chmod(probe, 0775); err != nil {
 					t.Fatal(err)
 				}
-				if err := mcode.EnsureScopedProfile(probe); errors.Is(err, os.ErrPermission) {
+				if err := mcode.EnsureProfile(probe); errors.Is(err, os.ErrPermission) {
 					t.Skip("host has no verified Linux user private group")
 				} else if err != nil {
 					t.Fatal(err)
 				}
 			}
+			home := filepath.Join(parent, "user")
+			if err := os.MkdirAll(home, 0700); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("HOME", home)
+			t.Setenv("MINIMAX_DATA_DIR", "")
 			data := filepath.Join(parent, ".roami")
 			store := NewStore(data)
-			path := store.mcodeConfigPath()
+			path, err := store.mcodeConfigPath()
+			if err != nil {
+				t.Fatal(err)
+			}
 			dir := filepath.Dir(path)
 			v2 := filepath.Join(dir, "v2")
 			if err := os.MkdirAll(v2, 0700); err != nil {
@@ -124,10 +136,8 @@ func TestMCodeApplyPreparesProfileForLifecycle(t *testing.T) {
 			}
 
 			if tc.mode == 0775 {
-				for _, ancestor := range []string{data, filepath.Dir(dir)} {
-					if err := os.Chmod(ancestor, tc.mode); err != nil {
-						t.Fatal(err)
-					}
+				if err := os.Chmod(home, tc.mode); err != nil {
+					t.Fatal(err)
 				}
 			}
 			for _, directory := range []string{dir, v2} {
@@ -163,11 +173,10 @@ func TestMCodeApplyPreparesProfileForLifecycle(t *testing.T) {
 			assertMCodeMode(t, v2, 0700)
 			assertMCodeMode(t, path, 0600)
 			if tc.mode == 0775 {
-				assertMCodeMode(t, data, 0775)
-				assertMCodeMode(t, filepath.Dir(dir), 0700)
+				assertMCodeMode(t, home, 0775)
 			}
 			hooks := []byte(`{"hooks":{}}`)
-			if err := mcode.WriteScopedHooks(data, hooks); err != nil {
+			if err := mcode.WriteProfileHooks(dir, hooks); err != nil {
 				t.Fatal(err)
 			}
 			if raw, err := mcode.ReadPrivateFile(dir, "hooks.json", 1024); err != nil || !bytes.Equal(raw, hooks) {
@@ -179,8 +188,14 @@ func TestMCodeApplyPreparesProfileForLifecycle(t *testing.T) {
 
 func TestMCodeRecoveryRejectsLinkAndRestoresPrivateConfig(t *testing.T) {
 	ctx := context.Background()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("MINIMAX_DATA_DIR", "")
 	store := NewStore(t.TempDir())
-	path := store.mcodeConfigPath()
+	path, err := store.mcodeConfigPath()
+	if err != nil {
+		t.Fatal(err)
+	}
 	const original = "logLevel: debug\n"
 	if err := writePrivate(path, []byte(original)); err != nil {
 		t.Fatal(err)

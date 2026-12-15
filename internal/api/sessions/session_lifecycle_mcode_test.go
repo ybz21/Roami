@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	agentlifecycle "github.com/ybz21/Roami/internal/agent/lifecycle"
 	sessionhost "github.com/ybz21/Roami/internal/session/host"
 	life "github.com/ybz21/Roami/internal/session/lifecycle"
 )
@@ -52,7 +51,7 @@ test -f "$MINIMAX_DATA_DIR/hooks.json" || touch "$HOME/.minimax-code/unsafe-laun
 		t.Fatal(err)
 	}
 	sentinel := filepath.Join(global, "hooks.json")
-	if err := os.WriteFile(sentinel, []byte("global hook"), 0600); err != nil {
+	if err := os.WriteFile(sentinel, []byte(`{"enabled":true,"hooks":{"Custom":[{"hooks":[{"type":"command","command":"echo global-hook"}]}]}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	post := func(key string, intent life.Intent, want int) (*httptest.ResponseRecorder, life.Operation) {
@@ -107,12 +106,12 @@ test -f "$MINIMAX_DATA_DIR/hooks.json" || touch "$HOME/.minimax-code/unsafe-laun
 	}
 	eventuallyAntigravity(t, 3*time.Second, func() bool {
 		raw, err := os.ReadFile(copyArgs)
-		want := agentlifecycle.MCodeProfile(data) + "\n\n--model\ncustom_provider:fixture/fixture\n--tui-mode\nfullscreen\n"
+		want := global + "\n\n--model\ncustom_provider:fixture/fixture\n--tui-mode\nfullscreen\n"
 		return err == nil && string(raw) == want
 	})
 	raw, err := os.ReadFile(sentinel)
-	if err != nil || string(raw) != "global hook" {
-		t.Fatalf("global MiniMax profile changed: %q, %v", raw, err)
+	if err != nil || !strings.Contains(string(raw), "echo global-hook") || !strings.Contains(string(raw), "--executor") {
+		t.Fatalf("global MiniMax hooks did not merge cleanly: %q, %v", raw, err)
 	}
 	if _, err := os.Stat(filepath.Join(home, ".minimax-code")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("global installer profile modified: %v", err)

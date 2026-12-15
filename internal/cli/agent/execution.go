@@ -214,7 +214,8 @@ func runAgentExecution(args []string) int {
 		if *executor == "mcode" {
 			session, observedPane := mcode.HookPane(os.Getppid(), os.Getenv(mcode.DataDirEnv))
 			if session == "" || observedPane == "" {
-				return fail(fmt.Errorf("MCODE_HOOK_PARENT_UNAVAILABLE"))
+				// Global hooks also fire for standalone mcode / mcode exec invocations outside Roami.
+				return 0
 			}
 			_ = os.Setenv("ROAMI_SESSION", session)
 			pane = observedPane

@@ -18,7 +18,6 @@ import (
 	"syscall"
 
 	"github.com/ybz21/Roami/internal/agent/inventory"
-	"github.com/ybz21/Roami/internal/agent/lifecycle"
 	"github.com/ybz21/Roami/internal/agent/mcode"
 	modelcatalog "github.com/ybz21/Roami/internal/modelgateway/catalog"
 )
@@ -41,12 +40,26 @@ type nativeConfig struct {
 
 var errConfigPathInvalid = errors.New("AGENT_CONFIG_PATH_INVALID")
 
-func (s *Store) mcodeConfigPath() string {
-	return filepath.Join(agentlifecycle.MCodeProfile(s.dataRoot), "config.yaml")
+func (s *Store) mcodeConfigPath() (string, error) {
+	if raw := os.Getenv(mcode.DataDirEnv); raw != "" {
+		if !filepath.IsAbs(raw) {
+			return "", errConfigPathInvalid
+		}
+		return filepath.Join(filepath.Clean(raw), "config.yaml"), nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || !filepath.IsAbs(home) {
+		return "", errConfigPathInvalid
+	}
+	return filepath.Join(filepath.Clean(home), ".minimax", "config.yaml"), nil
 }
 
 func (s *Store) prepareNativeWrite(kind string) error {
-	if kind == "mcode" && mcode.EnsureScopedProfile(s.dataRoot) != nil {
+	if kind != "mcode" {
+		return nil
+	}
+	path, err := s.mcodeConfigPath()
+	if err != nil || mcode.EnsureProfile(filepath.Dir(path)) != nil {
 		return errConfigPathInvalid
 	}
 	return nil
@@ -68,20 +81,17 @@ func (s *Store) loadNative(ctx context.Context, kind string) (nativeConfig, erro
 }
 
 func (s *Store) readNative(ctx context.Context, kind string, checkVersion bool) (nativeConfig, error) {
-	var home string
-	var err error
-	if kind != "mcode" {
-		home, err = os.UserHomeDir()
-		if err != nil || !filepath.IsAbs(home) {
-			return nativeConfig{}, fmt.Errorf("AGENT_CONFIG_PATH_INVALID")
-		}
+	home, err := os.UserHomeDir()
+	if err != nil || !filepath.IsAbs(home) {
+		return nativeConfig{}, fmt.Errorf("AGENT_CONFIG_PATH_INVALID")
 	}
 	var docs []document
 	var dir string
 	major := 0
 	switch kind {
 	case "mcode":
-		docs = []document{{Name: "config", Path: s.mcodeConfigPath(), IsYAML: true}}
+		dir, err = configDirectory(mcode.DataDirEnv, filepath.Join(home, ".minimax"))
+		docs = []document{{Name: "config", Path: filepath.Join(dir, "config.yaml"), IsYAML: true}}
 	case "claude":
 		dir, err = configDirectory("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
 		docs = []document{{Name: "settings", Path: filepath.Join(dir, "settings.json")}}
@@ -166,10 +176,11 @@ func (s *Store) readDocument(doc document) (document, error) {
 	var f *os.File
 	var err error
 	if doc.IsYAML {
-		if doc.Path != s.mcodeConfigPath() {
+		expected, pathErr := s.mcodeConfigPath()
+		if pathErr != nil || doc.Path != expected {
 			return document{}, errConfigPathInvalid
 		}
-		f, err = mcode.OpenScopedConfig(s.dataRoot)
+		f, err = mcode.OpenProfileConfig(filepath.Dir(doc.Path))
 		if errors.Is(err, os.ErrPermission) || errors.Is(err, os.ErrInvalid) || errors.Is(err, syscall.ELOOP) {
 			return document{}, errConfigPathInvalid
 		}
@@ -203,10 +214,11 @@ func (s *Store) readDocument(doc document) (document, error) {
 
 func (s *Store) writeDocument(doc document) error {
 	if doc.IsYAML {
-		if doc.Path != s.mcodeConfigPath() {
+		expected, pathErr := s.mcodeConfigPath()
+		if pathErr != nil || doc.Path != expected {
 			return errConfigPathInvalid
 		}
-		return mcode.WriteScopedConfig(s.dataRoot, doc.Data, doc.Exists)
+		return mcode.WriteProfileConfig(filepath.Dir(doc.Path), doc.Data, doc.Exists)
 	}
 	if !doc.Exists {
 		return os.Remove(doc.Path)

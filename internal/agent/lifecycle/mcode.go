@@ -3,7 +3,9 @@ package agentlifecycle
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -39,7 +41,19 @@ type mcodeConfig struct {
 	body []byte
 }
 
-func MCodeProfile(dataDir string) string { return filepath.Join(dataDir, "agents", "mcode") }
+// MCodeProfile resolves MiniMax Code's global data directory ($MINIMAX_DATA_DIR or ~/.minimax).
+func MCodeProfile(_ string) string {
+	if raw := os.Getenv(mcode.DataDirEnv); raw != "" {
+		if !filepath.IsAbs(raw) {
+			return ""
+		}
+		return filepath.Clean(raw)
+	}
+	if home, err := os.UserHomeDir(); err == nil && filepath.IsAbs(home) {
+		return filepath.Join(filepath.Clean(home), ".minimax")
+	}
+	return ""
+}
 
 func (c mcodeConfig) Env(string) (map[string]string, error) {
 	raw, err := mcode.ReadPrivateFile(c.home, "hooks.json", 256<<10)
@@ -96,6 +110,9 @@ func (mcodePreparer) PrepareInteractiveConfig(ctx context.Context, opt SessionOp
 		return nil, nil, fmt.Errorf("MCODE_LIFECYCLE_UNAVAILABLE")
 	}
 	home := MCodeProfile(opt.DataDir)
+	if home == "" || strings.ContainsAny(home, "\r\n\x00$") {
+		return nil, nil, fmt.Errorf("INVALID_MCODE_LIFECYCLE_PATH")
+	}
 	opt.Executable = stableHookExecutable(opt.Executable)
 	if strings.ContainsAny(opt.Executable, "\r\n\x00$") {
 		return nil, nil, fmt.Errorf("INVALID_MCODE_LIFECYCLE_PATH")
@@ -105,16 +122,83 @@ func (mcodePreparer) PrepareInteractiveConfig(ctx context.Context, opt SessionOp
 	for _, arg := range argv {
 		command += " " + shellQuote(arg)
 	}
-	hooks := map[string]any{}
-	for _, event := range []string{"SessionStart", "SessionEnd", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop"} {
-		hooks[event] = []any{map[string]any{"hooks": []any{map[string]any{"type": "command", "command": command, "timeout": 5}}}}
-	}
-	body, err := json.Marshal(map[string]any{"enabled": true, "hooks": hooks})
+	body, err := mergeMCodeHooks(home, command)
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := mcode.WriteScopedHooks(opt.DataDir, body); err != nil {
+	if err := mcode.WriteProfileHooks(home, body); err != nil {
 		return nil, nil, fmt.Errorf("INVALID_MCODE_LIFECYCLE_PATH: %w", err)
 	}
 	return []string{"--tui-mode", "fullscreen"}, mcodeConfig{home, body}, nil
+}
+
+func mergeMCodeHooks(home, command string) ([]byte, error) {
+	const maxHooksSize = 256 << 10
+	doc := map[string]any{}
+	if f, err := mcode.OpenProfileHooks(home); err == nil {
+		raw, readErr := io.ReadAll(io.LimitReader(f, maxHooksSize+1))
+		_ = f.Close()
+		if readErr != nil || len(raw) > maxHooksSize {
+			return nil, fmt.Errorf("INVALID_MCODE_LIFECYCLE_PATH")
+		}
+		if len(strings.TrimSpace(string(raw))) > 0 {
+			if err := json.Unmarshal(raw, &doc); err != nil || doc == nil {
+				return nil, fmt.Errorf("INVALID_MCODE_LIFECYCLE_PATH")
+			}
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("INVALID_MCODE_LIFECYCLE_PATH: %w", err)
+	}
+	hooks, ok := doc["hooks"].(map[string]any)
+	if !ok {
+		if _, exists := doc["hooks"]; exists {
+			return nil, fmt.Errorf("INVALID_MCODE_LIFECYCLE_PATH")
+		}
+		hooks = map[string]any{}
+	}
+	roamiGroup := map[string]any{"hooks": []any{map[string]any{"type": "command", "command": command, "timeout": 5}}}
+	for _, event := range []string{"SessionStart", "SessionEnd", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop"} {
+		var kept []any
+		if existing, ok := hooks[event].([]any); ok {
+			for _, item := range existing {
+				if !isRoamiMCodeHookGroup(item) {
+					kept = append(kept, item)
+				}
+			}
+		}
+		hooks[event] = append(kept, roamiGroup)
+	}
+	doc["enabled"] = true
+	doc["hooks"] = hooks
+	body, err := json.Marshal(doc)
+	if err != nil {
+		return nil, err
+	}
+	if len(body) > maxHooksSize {
+		return nil, fmt.Errorf("INVALID_MCODE_LIFECYCLE_PATH")
+	}
+	return body, nil
+}
+
+func isRoamiMCodeHookGroup(item any) bool {
+	group, ok := item.(map[string]any)
+	if !ok {
+		return false
+	}
+	entries, ok := group["hooks"].([]any)
+	if !ok || len(entries) == 0 {
+		return false
+	}
+	for _, raw := range entries {
+		entry, ok := raw.(map[string]any)
+		if !ok {
+			return false
+		}
+		cmd, _ := entry["command"].(string)
+		if !strings.Contains(cmd, "'agent' 'execution' 'event' '--executor' 'mcode'") &&
+			!strings.Contains(cmd, "agent execution event --executor mcode") {
+			return false
+		}
+	}
+	return true
 }

@@ -77,7 +77,7 @@ func (a *Handler) verificationSignature(ctx context.Context, row agentinventory.
 	case "opencode":
 		paths = []string{filepath.Join(configRoot("XDG_DATA_HOME", filepath.Join(home, ".local", "share")), "opencode", "auth.json")}
 	case "mcode":
-		paths = []string{filepath.Join(agentlifecycle.MCodeProfile(a.AgentVerification.root), "config.yaml")}
+		paths = []string{filepath.Join(configRoot(mcode.DataDirEnv, filepath.Join(home, ".minimax")), "config.yaml")}
 	case "antigravity":
 		agyHome := agent.AntigravityHomeDir()
 		if agyHome == "" {
@@ -165,7 +165,7 @@ func (a *Handler) VerifyProfessionalAgent(c *gin.Context) {
 	defer func() { store.mu.Lock(); delete(store.running, kind); store.mu.Unlock() }()
 	row, err := agentinventory.CheckProfessionalAgent(c.Request.Context(), kind)
 	if err == nil && row.Installed && kind == "mcode" {
-		if err := mcode.EnsureScopedProfile(store.root); err != nil {
+		if profile := agentlifecycle.MCodeProfile(store.root); profile == "" || mcode.EnsureProfile(profile) != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "AGENT_VERIFICATION_FAILED"}})
 			return
 		}

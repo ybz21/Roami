@@ -38,24 +38,24 @@ func setDirectoryACL(t *testing.T, path, attribute string) {
 
 func TestScopedProfileRejectsPOSIXACLs(t *testing.T) {
 	for _, attribute := range []string{"system.posix_acl_access", "system.posix_acl_default"} {
-		for _, path := range []string{".roami", ".roami/agents", ".roami/agents/mcode", ".roami/agents/mcode/v2"} {
+		for _, path := range []string{"user", "user/.minimax", "user/.minimax/v2"} {
 			t.Run(path+"/"+attribute, func(t *testing.T) {
 				parent, mode := t.TempDir(), os.FileMode(0700)
-				if path == ".roami" {
+				if path == "user" {
 					if !soleUserPrivateGroup(uint32(os.Getegid())) {
 						t.Skip("host has no verified Linux user private group")
 					}
 					parent, mode = mcodeTestDirectory(t, "/tmp"), 0775
 					setDirectoryMode(t, parent, 0755)
 				}
-				data := filepath.Join(parent, ".roami")
+				profile := filepath.Join(parent, "user", ".minimax")
 				target := filepath.Join(parent, path)
-				if err := os.MkdirAll(filepath.Join(data, "agents", "mcode", "v2"), 0700); err != nil {
+				if err := os.MkdirAll(filepath.Join(profile, "v2"), 0700); err != nil {
 					t.Fatal(err)
 				}
 				setDirectoryACL(t, target, attribute)
 				setDirectoryMode(t, target, mode)
-				for _, err := range []error{EnsureScopedProfile(data), WriteScopedHooks(data, nil)} {
+				for _, err := range []error{EnsureProfile(profile), WriteProfileHooks(profile, nil)} {
 					if !errors.Is(err, os.ErrPermission) {
 						t.Fatalf("want ACL rejection, got %v", err)
 					}

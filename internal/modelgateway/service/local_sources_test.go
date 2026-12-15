@@ -112,7 +112,7 @@ func TestImportedAnthropicSourceUsesNativeAPIKeyHeader(t *testing.T) {
 			case "pi":
 				path, native = filepath.Join(os.Getenv("PI_CODING_AGENT_DIR"), "models.json"), fmt.Sprintf(`{"providers":{"work":{"api":"anthropic-messages","baseUrl":%q,"apiKey":"fixture-anthropic-key"}}}`, upstream.URL)
 			case "mcode":
-				path = filepath.Join(h.state.paths.Data, "agents", "mcode", "config.yaml")
+				path = filepath.Join(os.Getenv("MINIMAX_DATA_DIR"), "config.yaml")
 				t.Setenv("MCODE_IMPORT_KEY", "fixture-anthropic-key")
 				native = fmt.Sprintf(`custom_provider:
   work:
