@@ -320,6 +320,7 @@ const Term = forwardRef<TermHandle, {
   // tmux 整屏重排 → 肉眼一闪，所以这里做去重闸门。新连接时清零以强制重报（新 tmux 客户端要知道尺寸）。
   const lastSent = useRef({ cols: 0, rows: 0 })
   const resizeTimer = useRef<any>()
+  const pendingFocusSync = useRef(false)
 
   // 唯一的“测量 → 本地 fit → 必要时通知后端”入口。所有普通布局来源都只能直接或防抖后走这里。
   const applyResize = (): TerminalDimensions | null => {
@@ -358,7 +359,17 @@ const Term = forwardRef<TermHandle, {
   // 滚动收缩展开、横竖屏旋转，逐帧上报会让 tmux 连续整屏重排（就是用户看到的持续闪烁）。
   const scheduleResize = (delay = 150) => {
     clearTimeout(resizeTimer.current)
-    resizeTimer.current = setTimeout(applyResize, delay)
+    resizeTimer.current = setTimeout(() => {
+      resizeTimer.current = undefined
+      const dims = applyResize()
+      if (pendingFocusSync.current) {
+        pendingFocusSync.current = false
+        const ws = wsRef.current
+        if (dims && ws?.readyState === WebSocket.OPEN && viewportActiveRef.current && focusedRef.current && !document.hidden && document.hasFocus()) {
+          ws.send(JSON.stringify({ type: 'focus', cols: dims.cols, rows: dims.rows }))
+        }
+      }
+    }, delay)
   }
 
   const isTerminalAtBottom = (term: Terminal) =>
@@ -643,7 +654,7 @@ const Term = forwardRef<TermHandle, {
         forceRepaint.current = false
         const current = { cols: t.cols, rows: t.rows }
         lastAttach.current = current
-        if (shouldJiggleAfterAttach(prev, current, forced)) jiggleResize()
+        if (shouldJiggleAfterAttach(prev, current, forced, !!paneId)) jiggleResize()
       }, 600)
     }
     ws.onmessage = (e) => {
@@ -893,7 +904,7 @@ const Term = forwardRef<TermHandle, {
     // 正常、屏幕是花的。
     let hiddenAt = 0
     const healAfterAway = (away: number) => {
-      const heal = resumeHealFor(away)
+      const heal = resumeHealFor(away, !!paneId)
       if (heal === 'none') return
       // 不可见的标签先记账：现在重建渲染器/抖尺寸都白做（画不出来、尺寸还是折叠态的），
       // 等它被切到前台再修。
@@ -947,7 +958,7 @@ const Term = forwardRef<TermHandle, {
         atlasClearedForFonts = true
         try { term.clearTextureAtlas() } catch {}
       }
-      applyResize()
+      scheduleResize()
     }).catch(() => {})
 
     let pasteTimer: ReturnType<typeof setTimeout> | undefined
@@ -1028,16 +1039,18 @@ const Term = forwardRef<TermHandle, {
     let lastObservedH = elRef.current?.clientHeight || 0
     const connectAfterLayoutSettles = (delay = 50) => {
       clearTimeout(initialConnectTimer)
+      initialConnectTimer = undefined
       const host = elRef.current
       if (!host || host.clientWidth === 0 || host.clientHeight === 0) return
       initialConnectTimer = setTimeout(() => {
+        initialConnectTimer = undefined
         if (unmounted.current || wsRef.current) return
         if (!applyResize()) return
         connect()
       }, delay)
     }
     connectIfNeededRef.current = () => {
-      if (!wsRef.current) connectAfterLayoutSettles(30)
+      if (!wsRef.current && initialConnectTimer === undefined) connectAfterLayoutSettles(50)
     }
     const onViewportChange = () => {
       scheduleResize()
@@ -1293,6 +1306,7 @@ const Term = forwardRef<TermHandle, {
       window.removeEventListener('resize', onViewportChange)
       window.visualViewport?.removeEventListener('resize', onViewportChange)
       clearTimeout(resizeTimer.current)
+      resizeTimer.current = undefined
       el.removeEventListener('touchstart', onTS, { capture: true } as any)
       el.removeEventListener('touchmove', onTM, { capture: true } as any)
       el.removeEventListener('wheel', onWheel, { capture: true } as any)
@@ -1373,8 +1387,14 @@ const Term = forwardRef<TermHandle, {
     // A different client can resize the PTY while our local grid stays unchanged.
     const syncViewport = () => {
       const ws = wsRef.current
+      if (ws?.readyState !== WebSocket.OPEN) return
+      if (resizeTimer.current !== undefined) {
+        pendingFocusSync.current = true
+        return
+      }
+      pendingFocusSync.current = false
       const dims = applyResize()
-      if (document.hidden || !document.hasFocus() || ws?.readyState !== WebSocket.OPEN || !dims) return
+      if (document.hidden || !document.hasFocus() || !dims) return
       ws.send(JSON.stringify({ type: 'focus', cols: dims.cols, rows: dims.rows }))
     }
     syncViewport()
