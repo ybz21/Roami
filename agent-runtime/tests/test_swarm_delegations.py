@@ -454,3 +454,35 @@ async def test_goal_enable_and_revoke_can_target_later_revisions_in_same_turn(de
         revoked = await revoke(revocation, bound)
         assert revoked["delegationId"] == enabled["delegationId"]
         assert revoked["revoked"] is True and await revoke(revocation, bound) == revoked
+
+
+async def test_roster_retirement_can_opt_in_to_prune_delegation(delegated_team):
+    runtime, service, team, _, _, binding, spec = delegated_team
+    sid = team["id"]
+    await service.enable("alice", sid, spec, binding=binding)
+    removed, *remaining = spec["memberIds"]
+    with pytest.raises(DomainError, match="SWARM_MEMBER_DELEGATION_ACTIVE"):
+        await runtime.swarms.change_members(
+            "alice",
+            sid,
+            {
+                "commandKey": "retire-default-blocked",
+                "expectedRevision": 2,
+                "action": "retire",
+                "memberIds": [removed],
+            },
+        )
+    pruned = await runtime.swarms.change_members(
+        "alice",
+        sid,
+        {
+            "commandKey": "retire-prune-delegation",
+            "expectedRevision": 2,
+            "action": "retire",
+            "memberIds": [removed],
+            "removeFromDelegation": True,
+        },
+    )
+    assert pruned["revision"] == 3
+    assert pruned["members"][0]["retiredAtMs"] is not None
+    assert json.loads((await service.current("alice", sid))["member_ids_json"]) == remaining

@@ -7,6 +7,7 @@ from pathlib import Path
 
 from roami_agent.protocol.errors import DomainError, public_error_code
 from roami_agent.protocol.executor_kind import is_cli_executor
+from roami_agent.protocol.identity import now_ms
 from roami_agent.protocol.serialization import encoded
 from roami_agent.protocol.turn_progress import turn_progress
 from roami_agent.replies.background_health import background_outcome
@@ -80,6 +81,18 @@ def revival_notice(db, owner, conversation_id, binding, code):
         threshold=1,
         source="native_session_recovery",
     )
+
+
+def _is_historical_terminal_failure(result, started_ms):
+    if not isinstance(result, dict):
+        return False
+    if result.get("state") not in {"failed", "cancelled"}:
+        return False
+    settled = result.get("executionStarted") is False or (
+        result.get("inputStopped") is True and result.get("outcomeKnown") is True
+    )
+    finished_ms = result.get("finishedMs")
+    return settled and isinstance(finished_ms, int) and finished_ms < started_ms
 
 
 async def _reconcile_unknown_recovery(command, key):
@@ -221,7 +234,15 @@ async def prepare_revival(command, binding, *, recovery_receipt=None):
     return proof
 
 
-async def prepare_rebuild(command, binding, *, fence, observation=None, recovery_receipt=None):
+async def prepare_rebuild(
+    command,
+    binding,
+    *,
+    fence,
+    observation=None,
+    recovery_receipt=None,
+    attempt_id=None,
+):
     original = json.loads(binding["binding_json"])
     source = binding["launch_key"]
     provider_id = binding["provider_id"]
@@ -307,7 +328,29 @@ async def prepare_rebuild(command, binding, *, fence, observation=None, recovery
         async with asyncio.timeout(RECOVERY_TIMEOUT_SECONDS):
             if progress:
                 progress.start_native(key)
+            launch_started_ms = now_ms()
             status = await _launch_recovery(command, spec)
+            if attempt_id and _is_historical_terminal_failure(
+                status.get("result"), launch_started_ms
+            ):
+                key = (
+                    "native-rebuild:"
+                    + hashlib.sha256(
+                        encoded(
+                            [
+                                source,
+                                binding["session_id"],
+                                binding["generation"],
+                                fence,
+                                attempt_id,
+                            ]
+                        ).encode()
+                    ).hexdigest()
+                )
+                spec = {**spec, "key": key}
+                if progress:
+                    progress.start_native(key)
+                status = await _launch_recovery(command, spec)
             reconciled_unknown = False
             while not status.get("result"):
                 if status.get("state") == "unknown" and not reconciled_unknown:

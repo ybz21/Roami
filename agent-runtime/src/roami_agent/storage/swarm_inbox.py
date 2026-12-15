@@ -81,7 +81,7 @@ def record_post(db, group, spec, author, task_id, binding, delivery_key):
         encoded(
             [spec["text"].strip(), kind, reply_to, recipient]
             + (
-                [spec["audience"], task_id, spec["workId"], spec["taskRevision"]]
+                [spec["audience"], task_id, spec.get("workId"), spec.get("taskRevision")]
                 if spec.get("audience")
                 else []
             )
@@ -143,8 +143,8 @@ def record_post(db, group, spec, author, task_id, binding, delivery_key):
             now_ms(),
             delivery_key,
             recipient if spec.get("audience") else None,
-            spec["workId"] if spec.get("audience") else None,
-            spec["taskRevision"] if spec.get("audience") else None,
+            spec.get("workId") if spec.get("audience") else None,
+            spec.get("taskRevision") if spec.get("audience") else None,
             binding.get("turnId") if author_kind == "main" else None,
         ),
     ).lastrowid

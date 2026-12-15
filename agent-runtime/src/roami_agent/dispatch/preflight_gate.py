@@ -856,6 +856,7 @@ class PreflightGate:
                     fence=fence,
                     observation=observation,
                     recovery_receipt=detail,
+                    attempt_id=reservation,
                 )
             except Exception as exc:
                 err_code = public_error_code(getattr(exc, "code", None)) or UNCONFIRMED

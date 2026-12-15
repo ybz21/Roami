@@ -1092,3 +1092,221 @@ async def test_member_read_rebuilds_missing_applied_round_under_concurrent_reque
         reply["rounds"]["items"][0]["request_text"] == "Request for round two" for reply in replies
     )
     assert len({reply["rounds"]["items"][0]["id"] for reply in replies}) == 1
+
+
+async def test_unassigned_member_receives_private_and_group_mention_messages(team):
+    runtime, group = team
+    sid = group["id"]
+    registered = await runtime.swarms.register_members(
+        "alice",
+        sid,
+        {
+            "expectedRevision": 1,
+            "commandKey": "reg-unassigned",
+            "members": [
+                {"name": "Content", "executor": "native", "duty": "Write core articles"},
+                {"name": "Content Ops", "executor": "native", "duty": "Write daily content"},
+                {"name": "x-content-r2", "executor": "native", "duty": "Maintain X channel"},
+            ],
+        },
+    )
+    content, ops, x_member = registered["members"]
+
+    # Private message to unassigned member creates work item, records private message, and dispatches.
+    priv = await runtime.swarms.send(
+        "alice",
+        sid,
+        {
+            "audience": "member",
+            "recipientMemberId": ops["id"],
+            "text": "Draft today's launch thread",
+            "commandKey": "priv-unassigned-1",
+        },
+    )
+    assert priv["kind"] == "assigned" and priv["memberId"] == ops["id"]
+    assert priv["workId"] and priv["taskRevision"] == 1
+    page = await runtime.swarms.member_messages("alice", sid, ops["id"])
+    assert len(page["items"]) == 1
+    assert page["items"][0]["text"] == "Draft today's launch thread"
+
+    # Group @mention with explicit recipientMemberId (e.g., role display name '@X维护' -> 'x-content-r2')
+    # also works cleanly for an unassigned member without requiring a pre-existing task_id.
+    grp = await runtime.swarms.send(
+        "alice",
+        sid,
+        {
+            "recipientMemberId": x_member["id"],
+            "text": "@X维护 整理今日推文素材",
+            "commandKey": "grp-unassigned-1",
+        },
+    )
+    assert grp["kind"] == "assigned" and grp["memberId"] == x_member["id"]
+
+    await runtime.swarms.advance({"id": "adv-unassigned", "aggregate_id": sid})
+    snap = await runtime.swarms.snapshot("alice", sid)
+    by_id = {m["id"]: m for m in snap["members"]}
+    assert by_id[ops["id"]]["taskId"] is not None
+    assert by_id[x_member["id"]]["taskId"] is not None
+    assert (await runtime.swarms.member_messages("alice", sid, ops["id"]))["items"][0][
+        "taskId"
+    ] == by_id[ops["id"]]["taskId"]
+
+    # Group @mention matching a member name containing a space works without explicit recipientMemberId.
+    snap = await runtime.swarms.snapshot("alice", sid)
+    ops_work = next(w for w in snap["work"] if w["memberId"] == ops["id"])
+    await finish_round(runtime, ops_work, 1)
+    space_mention = await runtime.swarms.send(
+        "alice",
+        sid,
+        {
+            "text": "@Content Ops follow up with metrics",
+            "commandKey": "grp-space-name-1",
+            "taskRevision": 1,
+        },
+    )
+    assert space_mention["taskId"] == ops_work["task_id"]
+    short_mention = await runtime.swarms.send(
+        "alice",
+        sid,
+        {
+            "text": "@Content draft homepage copy",
+            "commandKey": "grp-short-name-1",
+        },
+    )
+    assert short_mention["kind"] == "assigned" and short_mention["memberId"] == content["id"]
+
+    # Whitespace-only '@' mention must not raise IndexError.
+    from roami_agent.storage.swarm_mentions import recipient as resolve_recipient
+
+    latest_snap = await runtime.swarms.snapshot("alice", sid)
+    assert resolve_recipient({"text": "@ ", "commandKey": "ws-1"}, latest_snap) == {
+        "text": "@ ",
+        "commandKey": "ws-1",
+    }
+    assert resolve_recipient({"text": "@\t", "commandKey": "ws-2"}, latest_snap) == {
+        "text": "@\t",
+        "commandKey": "ws-2",
+    }
+
+
+async def test_member_registration_model_and_patch_update_without_pausing_team(team):
+    runtime, group = team
+    sid = group["id"]
+    reg = await runtime.swarms.register_members(
+        "alice",
+        sid,
+        {
+            "expectedRevision": 1,
+            "commandKey": "reg-with-model",
+            "members": [
+                {
+                    "name": "analyst",
+                    "executor": "claude",
+                    "duty": "Analyze funnel metrics",
+                    "model": "model-a",
+                }
+            ],
+        },
+    )
+    mid = reg["members"][0]["id"]
+    snap = await runtime.swarms.snapshot("alice", sid)
+    assert snap["members"][0]["model"] == "model-a"
+
+    # Update name, multiline duty, executor, and model without pausing the team.
+    patched = await runtime.swarms.update_member(
+        "alice",
+        sid,
+        mid,
+        {
+            "expectedRevision": snap["revision"],
+            "commandKey": "patch-member-1",
+            "name": "growth analyst",
+            "duty": "Line 1: track daily signups\nLine 2: report blockers",
+            "executor": "native",
+            "model": "model-b",
+        },
+    )
+    assert patched["member"]["name"] == "growth analyst"
+    assert patched["member"]["executor"] == "native"
+    assert patched["member"]["model"] == "model-b"
+    detail = await runtime.swarms.member("alice", sid, mid)
+    assert detail["member"]["duty"] == "Line 1: track daily signups\nLine 2: report blockers"
+
+    # Assign work, then verify running task rejects model change while settled task allows model change
+    # and preserves task_id without pausing the team.
+    await runtime.swarms.send(
+        "alice",
+        sid,
+        {
+            "audience": "member",
+            "recipientMemberId": mid,
+            "text": "Run report",
+            "commandKey": "start-analyst",
+        },
+    )
+    await runtime.swarms.advance({"id": "adv-analyst", "aggregate_id": sid})
+    snap = await runtime.swarms.snapshot("alice", sid)
+    work = next(w for w in snap["work"] if w["memberId"] == mid)
+    assert work["task_id"] is not None
+
+    with pytest.raises(DomainError, match="SWARM_MEMBER_STOP_REQUIRED"):
+        await runtime.swarms.update_member(
+            "alice",
+            sid,
+            mid,
+            {
+                "expectedRevision": snap["revision"],
+                "commandKey": "patch-while-running",
+                "model": "model-c",
+            },
+        )
+
+    await finish_round(runtime, work, 1)
+    await runtime.db.call(
+        lambda db: db.execute(
+            "UPDATE jobs SET state='done' WHERE aggregate_id=?", (work["task_id"],)
+        ),
+        write=True,
+    )
+    model_only = await runtime.swarms.update_member(
+        "alice",
+        sid,
+        mid,
+        {
+            "expectedRevision": snap["revision"],
+            "commandKey": "patch-model-settled",
+            "model": "model-c",
+        },
+    )
+    assert model_only["member"]["model"] == "model-c"
+    snap_after = await runtime.swarms.snapshot("alice", sid)
+    assert next(w for w in snap_after["work"] if w["memberId"] == mid)["task_id"] == work["task_id"]
+
+    # Switching native -> claude -> native cleanly rebinds a fresh native instance for the new generation.
+    to_claude = await runtime.swarms.update_member(
+        "alice",
+        sid,
+        mid,
+        {
+            "expectedRevision": snap_after["revision"],
+            "commandKey": "patch-to-claude",
+            "executor": "claude",
+            "model": "model-c",
+        },
+    )
+    back_native = await runtime.swarms.update_member(
+        "alice",
+        sid,
+        mid,
+        {
+            "expectedRevision": to_claude["revision"],
+            "commandKey": "patch-back-native",
+            "executor": "native",
+            "model": "model-c",
+        },
+    )
+    assert back_native["member"]["executor"] == "native"
+    await runtime.swarms.advance({"id": "adv-analyst-rebound", "aggregate_id": sid})
+    snap_rebound = await runtime.swarms.snapshot("alice", sid)
+    rebound_work = next(w for w in snap_rebound["work"] if w["memberId"] == mid)
+    assert rebound_work["task_id"] is not None and rebound_work["task_id"] != work["task_id"]
