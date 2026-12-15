@@ -18,11 +18,12 @@ import (
 )
 
 type Config struct {
-	HostID      string
-	LogsDir     string
-	LogMaxBytes func() int64
-	Coord       *CoordDB
-	Backend     terminal.TerminalBackend
+	HostID         string
+	LogsDir        string
+	LogMaxBytes    func() int64
+	Coord          *CoordDB
+	Backend        terminal.TerminalBackend
+	TerminateGrace time.Duration // optional; defaults to 2s when <= 0
 }
 
 type managedSession struct {
@@ -39,11 +40,12 @@ type managedSession struct {
 // Host owns native terminal sessions, windows, split trees, and panes in-process.
 // It implements both SessionBackend and LayoutBackend.
 type Host struct {
-	hostID      string
-	logs        terminallog.Writers
-	logMaxBytes func() int64
-	coord       *CoordDB
-	backend     terminal.TerminalBackend
+	hostID         string
+	logs           terminallog.Writers
+	logMaxBytes    func() int64
+	coord          *CoordDB
+	backend        terminal.TerminalBackend
+	terminateGrace time.Duration
 
 	mu       sync.RWMutex
 	sessions map[string]*managedSession
@@ -67,13 +69,18 @@ func NewHost(cfg Config) *Host {
 	if id == "" {
 		id = fmt.Sprintf("host-%d", time.Now().UnixNano())
 	}
+	grace := cfg.TerminateGrace
+	if grace <= 0 {
+		grace = 2 * time.Second
+	}
 	return &Host{
-		hostID:      id,
-		logs:        terminallog.Writers{Dir: cfg.LogsDir},
-		logMaxBytes: cfg.LogMaxBytes,
-		coord:       cfg.Coord,
-		backend:     b,
-		sessions:    make(map[string]*managedSession),
+		hostID:         id,
+		logs:           terminallog.Writers{Dir: cfg.LogsDir},
+		logMaxBytes:    cfg.LogMaxBytes,
+		coord:          cfg.Coord,
+		backend:        b,
+		terminateGrace: grace,
+		sessions:       make(map[string]*managedSession),
 	}
 }
 
@@ -306,7 +313,9 @@ func (h *Host) spawnPane(ctx context.Context, sessionID, paneID string, spec ter
 	if rows == 0 {
 		rows = terminal.DefaultRows
 	}
-	return newManagedPane(sessionID, paneID, int64(h.seq.Add(1)), term, procID, spec.Cwd, outputLog, cols, rows), nil
+	p := newManagedPane(sessionID, paneID, int64(h.seq.Add(1)), term, procID, spec.Cwd, outputLog, cols, rows)
+	p.terminateGrace = h.terminateGrace
+	return p, nil
 }
 
 func (h *Host) activePaneLocked(s *managedSession) (*sessionbackend.Window, *managedPane) {

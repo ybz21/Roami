@@ -19,12 +19,14 @@ import (
 )
 
 func TestAntigravityStartProcess(t *testing.T) {
+	t.Parallel()
 	if len(os.Args) >= 7 && os.Args[3] == CommandName {
 		os.Exit(RunAntigravity(os.Args[4:]))
 	}
 }
 
 func TestCLIStartForceInterruptsHungCookedChild(t *testing.T) {
+	t.Parallel()
 	pidFile := filepath.Join(t.TempDir(), "child.pid")
 	// Ignore both SIGINT and SIGTERM in cooked mode so only relay forced termination can break out.
 	cmd := `trap '' INT TERM; echo $$ > ` + strconv.Quote(pidFile) + `; echo READY; while true; do sleep 1; done`
@@ -100,6 +102,7 @@ func TestCLIStartForceInterruptsHungCookedChild(t *testing.T) {
 }
 
 func TestAntigravityStartForceInterruptsHungShutdown(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	fakeAgy := filepath.Join(dir, "agy")
 	pidFile := filepath.Join(dir, "agy.pid")
@@ -228,6 +231,7 @@ while true; do sleep 1; done
 }
 
 func TestCLIStartCtrlZSuspendsAndResumesUnderInteractiveBash(t *testing.T) {
+	t.Parallel()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -327,6 +331,7 @@ func TestCLIStartCtrlZSuspendsAndResumesUnderInteractiveBash(t *testing.T) {
 }
 
 func TestCLIStartCtrlZThenKillCleansUpHungChild(t *testing.T) {
+	t.Parallel()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"os"
 	"path/filepath"
 	"reflect"
 	"sync"
@@ -14,9 +15,18 @@ import (
 	storage "github.com/ybz21/Roami/internal/storage"
 )
 
+func fastTempDir(t *testing.T) string {
+	t.Helper()
+	if dir, err := os.MkdirTemp("/dev/shm", "roami-okr-test-*"); err == nil {
+		t.Cleanup(func() { _ = os.RemoveAll(dir) })
+		return dir
+	}
+	return t.TempDir()
+}
+
 func testStore(t *testing.T) (*Store, storage.Paths) {
 	t.Helper()
-	root := t.TempDir()
+	root := fastTempDir(t)
 	paths := storage.Paths{Home: root, Data: root, Database: filepath.Join(root, "database"), Backup: filepath.Join(root, "backups")}
 	s, err := Open(paths)
 	if err != nil {
@@ -31,6 +41,7 @@ func testConfig() Config {
 }
 
 func TestStoreRestartHistoryAndReviewEvidence(t *testing.T) {
+	t.Parallel()
 	s, paths := testStore(t)
 	w, err := s.Save("project", testConfig())
 	if err != nil {
@@ -89,6 +100,7 @@ func TestStoreRestartHistoryAndReviewEvidence(t *testing.T) {
 }
 
 func TestRevisionRaceAndFailedWritePreserveData(t *testing.T) {
+	t.Parallel()
 	s, paths := testStore(t)
 	w, err := s.Save("project", testConfig())
 	if err != nil {
@@ -145,6 +157,7 @@ func TestRevisionRaceAndFailedWritePreserveData(t *testing.T) {
 }
 
 func TestValidationRejectsUnknownReferencesDatesAndNumbers(t *testing.T) {
+	t.Parallel()
 	s, _ := testStore(t)
 	changes := []func(*Config){
 		func(c *Config) { c.KeyResults[0].MetricID = "missing" },

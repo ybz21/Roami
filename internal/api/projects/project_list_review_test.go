@@ -170,6 +170,7 @@ fi`)
 
 func TestProjectListReviewStatusFailureIsLocal(t *testing.T) {
 	a, router, repo, key := projectListFixture(t)
+	a.WT.ListCacheTTL = 50 * time.Millisecond
 	other := apitest.InitGitRepo(t, t.TempDir())
 	otherKey, _ := a.Projects.Add(other, "Healthy")
 	created, err := a.WT.Create(context.Background(), worktree.CreateReq{Dir: repo, Base: "main", Branch: "fixture-owned"})
@@ -195,7 +196,7 @@ fi`)
 	}
 	projectExternalWorktree(t, other)
 
-	time.Sleep(3 * time.Second)
+	time.Sleep(70 * time.Millisecond)
 	expireProjectList(a)
 	projectRead(t, router, "/projects")
 	projectRefreshDone(t, a)
@@ -224,7 +225,7 @@ fi`)
 			t.Fatal(err)
 		}
 	}
-	time.Sleep(3 * time.Second)
+	time.Sleep(70 * time.Millisecond)
 	expireProjectList(a)
 	projectRead(t, router, "/projects")
 	projectRefreshDone(t, a)
@@ -281,6 +282,7 @@ func TestProjectListReviewCachedReadDuringSQLiteWrite(t *testing.T) {
 
 func TestProjectListReviewInventoryFailureIsLocal(t *testing.T) {
 	a, router, repo, key := projectListFixture(t)
+	a.WT.ListCacheTTL = 50 * time.Millisecond
 	other := apitest.InitGitRepo(t, t.TempDir())
 	otherKey, _ := a.Projects.Add(other, "Healthy")
 	if _, err := a.WT.Create(context.Background(), worktree.CreateReq{Dir: repo, Base: "main", Branch: "fixture-owned"}); err != nil {
@@ -304,7 +306,7 @@ fi`)
 		t.Fatal(err)
 	}
 	projectExternalWorktree(t, other)
-	time.Sleep(3 * time.Second)
+	time.Sleep(70 * time.Millisecond)
 	expireProjectList(a)
 	projectRead(t, router, "/projects")
 	projectRefreshDone(t, a)
@@ -376,6 +378,8 @@ fi`)
 
 func TestProjectListReviewRepositoryTimeoutAllowsHealthyPublication(t *testing.T) {
 	a, router, repo, key := projectListFixture(t)
+	a.WT.ListCacheTTL = 50 * time.Millisecond
+	a.repoWaitTimeout = 400 * time.Millisecond
 	other := apitest.InitGitRepo(t, t.TempDir())
 	otherKey, _ := a.Projects.Add(other, "Healthy")
 	if _, err := a.WT.Create(context.Background(), worktree.CreateReq{Dir: repo, Base: "main", Branch: "fixture-owned"}); err != nil {
@@ -396,7 +400,7 @@ fi`)
 		t.Fatal(err)
 	}
 	projectExternalWorktree(t, other)
-	time.Sleep(3 * time.Second)
+	time.Sleep(70 * time.Millisecond)
 	expireProjectList(a)
 	started := time.Now()
 	projectRead(t, router, "/projects")
@@ -469,6 +473,8 @@ func TestProjectListReviewMissingAttributionPreservesProjectID(t *testing.T) {
 
 func TestProjectListReviewSlowInventoryEventuallyPublishes(t *testing.T) {
 	a, router, repo, key := projectListFixture(t)
+	a.WT.ListCacheTTL = 50 * time.Millisecond
+	a.repoWaitTimeout = 400 * time.Millisecond
 	if _, err := a.WT.Create(context.Background(), worktree.CreateReq{Dir: repo, Base: "main", Branch: "fixture-owned"}); err != nil {
 		t.Fatal(err)
 	}
@@ -476,7 +482,7 @@ func TestProjectListReviewSlowInventoryEventuallyPublishes(t *testing.T) {
 if [ "$2" = "$ROAMI_FIXTURE_REPO" ] && [ "$5" = worktree ] && [ "$6" = list ] &&
    [ -f "$ROAMI_FIXTURE_DIR/slow" ]; then
     printf 'scan\n' >> "$ROAMI_FIXTURE_DIR/scans"
-    exec python3 -c 'import os, time; time.sleep(6); open(os.environ["ROAMI_FIXTURE_DIR"]+"/finished", "w").close(); os.execv(os.environ["ROAMI_FIXTURE_GIT"], [os.environ["ROAMI_FIXTURE_GIT"]] + __import__("sys").argv[1:])' "$@"
+    exec python3 -c 'import os, time; time.sleep(0.7); open(os.environ["ROAMI_FIXTURE_DIR"]+"/finished", "w").close(); os.execv(os.environ["ROAMI_FIXTURE_GIT"], [os.environ["ROAMI_FIXTURE_GIT"]] + __import__("sys").argv[1:])' "$@"
 fi`)
 	if row := projectSummaries(t, projectRead(t, router, "/projects"))[key]; row.Worktrees != 1 {
 		t.Fatalf("unexpected initial worktree count: %+v", row)
@@ -485,7 +491,7 @@ fi`)
 	if err := os.WriteFile(filepath.Join(dir, "slow"), nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(3 * time.Second)
+	time.Sleep(70 * time.Millisecond)
 	expireProjectList(a)
 	projectRead(t, router, "/projects")
 	select {

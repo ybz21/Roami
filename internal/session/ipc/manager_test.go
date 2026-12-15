@@ -5,6 +5,7 @@ package sessionipc
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -25,11 +26,7 @@ func TestManagerOnDemandSpawnAndRouter(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
-	bin := filepath.Join(t.TempDir(), "roami-term")
-	build := exec.CommandContext(ctx, "go", "build", "-o", bin, "../../../cmd/roami-term")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build roami-term failed: %v\n%s", err, string(out))
-	}
+	bin := buildManagerHost(t, ctx)
 
 	polluted := map[string]string{
 		"NO_COLOR": "1", "TERM": "dumb", "COLORTERM": "", "CODEX_CI": "1", "FORCE_COLOR": "false", "CLICOLOR": "0",
@@ -112,12 +109,10 @@ func awaitPaneText(t *testing.T, ctx context.Context, router *sessionbackend.Rou
 }
 
 func TestManagerActivatesChangedBinaryWithoutInterruptingSessions(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	oldBin := filepath.Join(t.TempDir(), "roami-term")
-	if out, err := exec.CommandContext(ctx, "go", "build", "-o", oldBin, "../../../cmd/roami-term").CombinedOutput(); err != nil {
-		t.Fatalf("build host: %v\n%s", err, out)
-	}
+	oldBin := buildManagerHost(t, ctx)
 	root := t.TempDir()
 	registry, err := sessioncoord.Open(filepath.Join(root, "session-host.db"))
 	if err != nil {
@@ -289,6 +284,7 @@ exec sleep 60
 }
 
 func TestManagerConcurrentConnectionsWaitForSameHost(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
 	bin := buildManagerHost(t, ctx)
@@ -342,6 +338,7 @@ func TestManagerConcurrentConnectionsWaitForSameHost(t *testing.T) {
 }
 
 func TestManagerRetiresOnlyIdleHostsBeforeReplacement(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	root := t.TempDir()
@@ -444,13 +441,41 @@ func TestManagerRetiresOnlyIdleHostsBeforeReplacement(t *testing.T) {
 	}
 }
 
+var (
+	managerHostOnce sync.Once
+	managerHostBin  string
+	managerHostDir  string
+	managerHostErr  error
+)
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if managerHostDir != "" {
+		_ = os.RemoveAll(managerHostDir)
+	}
+	os.Exit(code)
+}
+
 func buildManagerHost(t *testing.T, ctx context.Context) string {
 	t.Helper()
-	bin := filepath.Join(t.TempDir(), "roami-term")
-	if out, err := exec.CommandContext(ctx, "go", "build", "-o", bin, "../../../cmd/roami-term").CombinedOutput(); err != nil {
-		t.Fatalf("build host: %v\n%s", err, out)
+	managerHostOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "roami-ipc-host-*")
+		if err != nil {
+			managerHostErr = err
+			return
+		}
+		managerHostDir = dir
+		bin := filepath.Join(dir, "roami-term")
+		if out, err := exec.Command("go", "build", "-o", bin, "../../../cmd/roami-term").CombinedOutput(); err != nil {
+			managerHostErr = fmt.Errorf("build host: %w\n%s", err, out)
+			return
+		}
+		managerHostBin = bin
+	})
+	if managerHostErr != nil {
+		t.Fatal(managerHostErr)
 	}
-	return bin
+	return managerHostBin
 }
 
 func stopFixtureHost(pid int) {

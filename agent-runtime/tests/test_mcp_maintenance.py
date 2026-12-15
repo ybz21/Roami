@@ -28,6 +28,7 @@ async def test_idle_process_loss_recovers_and_preserves_disabled_tools(tmp_path,
     monkeypatch.setenv("FIXTURE_MCP_TOKEN", "fixture-token")
     monkeypatch.setattr(mcp, "HEARTBEAT_SECONDS", 0.05)
     monkeypatch.setattr(mcp, "HEALTH_TIMEOUT_SECONDS", 0.1)
+    monkeypatch.setattr(mcp, "RECONNECT_BASE_SECONDS", 0.05)
     registry = Tools()
     pool = mcp.MCPConnections(registry, {"docs": spec(tmp_path)})
     try:
@@ -57,6 +58,7 @@ async def test_heartbeat_timeout_recovers_without_any_user_request(tmp_path, mon
     monkeypatch.setenv("FIXTURE_MCP_TOKEN", "fixture-token")
     monkeypatch.setattr(mcp, "HEARTBEAT_SECONDS", 0.05)
     monkeypatch.setattr(mcp, "HEALTH_TIMEOUT_SECONDS", 0.05)
+    monkeypatch.setattr(mcp, "RECONNECT_BASE_SECONDS", 0.05)
     original = ClientSession.send_ping
     pings = []
 

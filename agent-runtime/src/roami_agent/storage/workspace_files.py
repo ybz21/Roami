@@ -14,6 +14,7 @@ from roami_agent.storage.database import row
 from roami_agent.storage.file_lines import read_line_page
 
 CURRENT_CONTENT = object()
+CANCEL_WAIT_SECONDS = 2
 
 
 class WorkspaceFiles:
@@ -48,7 +49,7 @@ class WorkspaceFiles:
         except asyncio.CancelledError:
             if not future.done():
                 try:
-                    await asyncio.wait({future}, timeout=2)
+                    await asyncio.wait({future}, timeout=CANCEL_WAIT_SECONDS)
                 except asyncio.CancelledError:
                     pass
             raise ToolCancellation(input_stopped=future.done()) from None

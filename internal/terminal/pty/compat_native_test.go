@@ -19,7 +19,7 @@ func TestNativeSinglePaneWebSocketDirectAndLayoutNotify(t *testing.T) {
 		t.Skip("unix shell integration test")
 	}
 	gin.SetMode(gin.TestMode)
-	host := sessionhost.NewHost(sessionhost.Config{HostID: "test-host-ws", LogsDir: t.TempDir()})
+	host := sessionhost.NewHost(sessionhost.Config{HostID: "test-host-ws", LogsDir: t.TempDir(), TerminateGrace: 50 * time.Millisecond})
 	t.Cleanup(func() { host.Shutdown(context.Background()) })
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -121,7 +121,7 @@ func TestNativeScrollBytes(t *testing.T) {
 }
 
 func TestTerminalAttachClosesDistinguishMissingSessionFromUnavailableHost(t *testing.T) {
-	host := sessionhost.NewHost(sessionhost.Config{LogsDir: t.TempDir()})
+	host := sessionhost.NewHost(sessionhost.Config{LogsDir: t.TempDir(), TerminateGrace: 50 * time.Millisecond})
 	t.Cleanup(func() { host.Shutdown(context.Background()) })
 	for _, tc := range []struct {
 		name    string
@@ -159,7 +159,7 @@ func TestTerminalAttachReplaysExitedSession(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("unix shell integration test")
 	}
-	host := sessionhost.NewHost(sessionhost.Config{LogsDir: t.TempDir()})
+	host := sessionhost.NewHost(sessionhost.Config{LogsDir: t.TempDir(), TerminateGrace: 50 * time.Millisecond})
 	t.Cleanup(func() { host.Shutdown(context.Background()) })
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -236,7 +236,7 @@ func TestNativeSinglePanePassiveAttachDoesNotResizeUntilFocus(t *testing.T) {
 		t.Skip("unix shell integration test")
 	}
 	gin.SetMode(gin.TestMode)
-	host := sessionhost.NewHost(sessionhost.Config{HostID: "test-host-passive", LogsDir: t.TempDir()})
+	host := sessionhost.NewHost(sessionhost.Config{HostID: "test-host-passive", LogsDir: t.TempDir(), TerminateGrace: 50 * time.Millisecond})
 	t.Cleanup(func() { host.Shutdown(context.Background()) })
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

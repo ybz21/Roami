@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/ybz21/Roami/internal/agent"
@@ -31,13 +32,14 @@ import (
 )
 
 func TestDormantSessionClose(t *testing.T) {
+	t.Parallel()
 	if apitest.RunInLifecycleInstance(t) {
 		return
 	}
 	ctx := context.Background()
 	rt := runtime.New()
 	h := newSessionFixture(rt.DataDir)
-	host := sessionhost.NewHost(sessionhost.Config{LogsDir: t.TempDir()})
+	host := sessionhost.NewHost(sessionhost.Config{LogsDir: t.TempDir(), TerminateGrace: 50 * time.Millisecond})
 	t.Cleanup(func() { host.Shutdown(context.Background()) })
 	h.NativeBackend = host
 	meta := sessmeta.New(rt.HomeDir)

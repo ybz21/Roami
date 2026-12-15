@@ -9,6 +9,7 @@ import (
 )
 
 func TestWorkspaceQueryValidatesRangeAndFilters(t *testing.T) {
+	t.Parallel()
 	l := newLedger(t)
 	h := NewHandler(l)
 	for _, query := range []string{"view=wrong", "view=audit&page=0", "view=audit&page=abc", "view=audit&state=paid", "view=overview&source=OpenAI", "view=audit&unattributed=1&sourceId=a", "view=overview&start=2026-10-30&end=2026-10-29", "view=overview&start=2026-10-28", "view=overview&start=2026-02-30&end=2026-10-29"} {

@@ -137,16 +137,7 @@ func TestNativeReconciliationThroughRealCLI(t *testing.T) {
 		t.Fatal(err)
 	}
 	release()
-	root, err := filepath.Abs("../../..")
-	if err != nil {
-		t.Fatal(err)
-	}
-	binary := filepath.Join(t.TempDir(), "roami")
-	build := exec.Command("go", "build", "-o", binary, "./cmd/roami")
-	build.Dir = root
-	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build: %v %s", err, output)
-	}
+	binary, _ := builtRoamiBinaries(t)
 	proof := NativeStopConfirmation{Stopped: true, EvidenceSHA256: strings.Repeat("d", 64)}
 	content, _ := json.Marshal(proof)
 	command := exec.Command(binary, "agent", "execution", "reconcile-native", "--key", spec.Key, "--file", "-")
@@ -177,12 +168,7 @@ func TestNativeReconciliationThroughRealPythonAndCLI(t *testing.T) {
 	if _, err := os.ReadFile(filepath.Join(repository, "agent-runtime", "tests", "test_native_reconciliation.py")); err != nil {
 		t.Fatal(err)
 	}
-	binary := filepath.Join(t.TempDir(), "roami")
-	build := exec.Command("go", "build", "-o", binary, "./cmd/roami")
-	build.Dir = repository
-	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build: %v %s", err, output)
-	}
+	binary, _ := builtRoamiBinaries(t)
 	directory := t.TempDir()
 	command := exec.Command("uv", "run", "--frozen", "--directory", filepath.Join(repository, "agent-runtime"), "python", "tests/native_reconciliation_scenario.py", binary, s.Runtime.DataDir, directory)
 	command.Env = append(os.Environ(), "ROAMI_HOME="+s.Runtime.HomeDir, "ROAMI_DATA="+s.Runtime.DataDir, "ROAMI_DATABASE_DIR="+filepath.Join(s.Runtime.DataDir, "database"), "ROAMI_BACKUP_DIR="+filepath.Join(s.Runtime.DataDir, "backups"), "ROAMI_CONFIG="+filepath.Join(s.Runtime.HomeDir, "config.yaml"))

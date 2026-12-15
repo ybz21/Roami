@@ -28,6 +28,7 @@ log = logging.getLogger(__name__)
 HEARTBEAT_SECONDS = 30
 HEALTH_TIMEOUT_SECONDS = 10
 CONNECT_TIMEOUT_SECONDS = 25
+RECONNECT_BASE_SECONDS = 1
 
 
 def validate_servers(configs):
@@ -526,7 +527,7 @@ class MCPConnections:
             self._remove(connection)
             connection.failures += 1
             connection.retry_after = time.monotonic() + min(
-                30, 2 ** min(connection.failures - 1, 5)
+                30, RECONNECT_BASE_SECONDS * (2 ** min(connection.failures - 1, 5))
             )
             if not connection.ready.done():
                 connection.ready.set_exception(DomainError("MCP_UNAVAILABLE"))

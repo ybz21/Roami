@@ -11,6 +11,7 @@ import (
 )
 
 func TestProjectOKROverviewSkipsBrokenPointerAndKeepsHealthyProject(t *testing.T) {
+	t.Parallel()
 	a, router, healthy := projectOKRFixture(t)
 	root := t.TempDir()
 	damaged, ok := a.Projects.Add(root, "Damaged")

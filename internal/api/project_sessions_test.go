@@ -29,7 +29,7 @@ func TestProjectMembershipIncludesSessionsBeyondTopThree(t *testing.T) {
 		return
 	}
 	tmp := t.TempDir()
-	host := sessionhost.NewHost(sessionhost.Config{LogsDir: t.TempDir()})
+	host := sessionhost.NewHost(sessionhost.Config{LogsDir: t.TempDir(), TerminateGrace: 50 * time.Millisecond})
 	t.Cleanup(func() { host.Shutdown(context.Background()) })
 	repo := apitest.InitGitRepo(t, tmp)
 	h := New("", os.Getenv("ROAMI_DATA"))

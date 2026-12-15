@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
 	sessionhost "github.com/ybz21/Roami/internal/session/host"
@@ -30,7 +31,7 @@ func TestNativeCLICreateRollsBackUnrecordedSession(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	host := sessionhost.NewHost(sessionhost.Config{LogsDir: t.TempDir()})
+	host := sessionhost.NewHost(sessionhost.Config{LogsDir: t.TempDir(), TerminateGrace: 50 * time.Millisecond})
 	t.Cleanup(func() { host.Shutdown(context.Background()) })
 	var out, errOut bytes.Buffer
 	code := nativeCLICreate(host, []string{"record-failure", "--dir", root, "--json", "--", "/bin/sh", "-c", "sleep 60"}, bytes.NewReader(nil), &out, &errOut)

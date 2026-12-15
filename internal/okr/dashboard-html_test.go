@@ -25,6 +25,7 @@ func htmlConfig(t *testing.T, project string) Config {
 }
 
 func TestHTMLDashboardConfirmedAssetsAndDataRevisions(t *testing.T) {
+	t.Parallel()
 	s, project := fileStore(t)
 	w, err := s.Save("project", htmlConfig(t, project))
 	if err != nil {
@@ -83,6 +84,7 @@ func TestHTMLDashboardConfirmedAssetsAndDataRevisions(t *testing.T) {
 }
 
 func TestHTMLDashboardRejectsInvalidPublishWithoutReplacingSnapshot(t *testing.T) {
+	t.Parallel()
 	for _, content := range []string{
 		`<script src="https://example.com/app.js"></script>`, `<script src="../agents/main.js"></script>`,
 		`<script src="/dashboard/page.js"></script>`, `<script src="page.js?x=1"></script>`,
@@ -112,6 +114,7 @@ func TestHTMLDashboardRejectsInvalidPublishWithoutReplacingSnapshot(t *testing.T
 }
 
 func TestHTMLDashboardRejectsSiblingSymlinkAndTamperedBundle(t *testing.T) {
+	t.Parallel()
 	s, project := fileStore(t)
 	c := htmlConfig(t, project)
 	root := filepath.Join(project, ".roami", "okr")
@@ -143,6 +146,7 @@ func TestHTMLDashboardRejectsSiblingSymlinkAndTamperedBundle(t *testing.T) {
 }
 
 func TestHTMLDashboardValidatesBindingsAndStorage(t *testing.T) {
+	t.Parallel()
 	s, project := fileStore(t)
 	for _, mutate := range []func(*HTMLDashboard){
 		func(h *HTMLDashboard) { h.Entry = "../index.html" },

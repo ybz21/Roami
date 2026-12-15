@@ -11,6 +11,7 @@ import (
 )
 
 func TestCopiedGenericAuthoringTemplatePublishesConfirmedFacts(t *testing.T) {
+	t.Parallel()
 	s, project := fileStore(t)
 	if err := os.CopyFS(project, os.DirFS("skills/okr-development/assets")); err != nil {
 		t.Fatal(err)

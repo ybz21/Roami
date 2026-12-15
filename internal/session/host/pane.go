@@ -76,7 +76,8 @@ type managedPane struct {
 	inputVersion uint64
 	receipts     map[string]sessionbackend.SubmitReceipt
 
-	outputLog io.WriteCloser
+	outputLog      io.WriteCloser
+	terminateGrace time.Duration
 }
 
 func newManagedPane(sessionID, paneID string, paneGen int64, term terminal.Terminal, processID, initialDir string, outputLog io.WriteCloser, cols, rows uint16) *managedPane {
@@ -627,7 +628,11 @@ func (p *managedPane) cwd() string {
 }
 
 func (p *managedPane) terminate(ctx context.Context) error {
-	if err := p.term.Terminate(ctx, 2*time.Second); err != nil {
+	grace := p.terminateGrace
+	if grace <= 0 {
+		grace = 2 * time.Second
+	}
+	if err := p.term.Terminate(ctx, grace); err != nil {
 		return err
 	}
 	_ = p.term.Close()

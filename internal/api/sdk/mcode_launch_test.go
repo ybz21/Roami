@@ -37,7 +37,7 @@ func TestSDKRejectsUnscopedMCodeLaunch(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(home, "mcode"), []byte("#!/bin/sh\nmkdir -p \"$HOME/.minimax\"; echo started > \"$HOME/.minimax-code/config.yaml\"\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	host := sessionhost.NewHost(sessionhost.Config{LogsDir: t.TempDir()})
+	host := sessionhost.NewHost(sessionhost.Config{LogsDir: t.TempDir(), TerminateGrace: 50 * time.Millisecond})
 	t.Cleanup(func() { host.Shutdown(ctx) })
 	h := NewHandler(nil, config.SDK{}, data, "test", nil, host)
 	h.sessions["source"] = &SessionRecord{ID: "source", Workdir: home, Agent: "roami"}
@@ -134,7 +134,7 @@ printf "DATA_DIR=%s\nPROFILE=%s\nARGS=%s\n" "$MINIMAX_DATA_DIR" "$MINIMAX_PROFIL
 	if err := os.WriteFile(filepath.Join(home, "mcode"), []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
-	host := sessionhost.NewHost(sessionhost.Config{LogsDir: t.TempDir()})
+	host := sessionhost.NewHost(sessionhost.Config{LogsDir: t.TempDir(), TerminateGrace: 50 * time.Millisecond})
 	t.Cleanup(func() { host.Shutdown(ctx) })
 	h := NewHandler(nil, config.SDK{}, data, "test", nil, host)
 	router := gin.New()

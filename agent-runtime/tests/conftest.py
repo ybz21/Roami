@@ -1,7 +1,151 @@
+import fcntl
+import json
+import os
+import shutil
+import sqlite3
+import tempfile
+from contextlib import contextmanager
+from pathlib import Path
+
 import pytest
+from jsonschema import Draft202012Validator
 
 from roami_agent.executors.targets import TargetDirectory
+from roami_agent.storage import migrations
 from roami_agent.storage.database import Database
+from roami_rsi.domain.contracts import require
+from roami_rsi.persistence.ledger import Ledger
+from roami_rsi.persistence.schema import EVALUATION_SCHEMA, PIPELINE_SCHEMA, RESEARCH_SCHEMA
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _fast_test_storage():
+    """Avoid per-test fsync and repeated 54-step SQLite migrations in unit tests."""
+    real_fsync = os.fsync
+    real_db_open = Database._open
+    real_ledger_connection = Ledger.connection
+    real_check_schema = Draft202012Validator.check_schema
+    validated_schemas: set[str] = set()
+
+    def _cached_check_schema(schema, *args, **kwargs):
+        if not args and not kwargs:
+            try:
+                key = json.dumps(schema, sort_keys=True, separators=(",", ":"))
+            except TypeError:
+                key = None
+            if key is not None:
+                if key in validated_schemas:
+                    return None
+                result = real_check_schema(schema)
+                validated_schemas.add(key)
+                return result
+        return real_check_schema(schema, *args, **kwargs)
+
+    Draft202012Validator.check_schema = staticmethod(_cached_check_schema)
+
+    def _noop_fsync(_fd: int) -> None:
+        return None
+
+    os.fsync = _noop_fsync
+
+    # Build one fully migrated template runtime.db via real Database._open once per session.
+    template_root = Path(tempfile.mkdtemp(prefix="roami-pytest-db-template-"))
+    template_db_path = template_root / "runtime.db"
+    template_version = migrations.SCHEMA_VERSION
+    template_db = Database(template_db_path, template_root, managed=False)
+    real_db_open(template_db)
+    template_db.connection.execute("PRAGMA synchronous=OFF;")
+    template_db.connection.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+    template_db.connection.close()
+    for lock in reversed(template_db.locks):
+        os.close(lock)
+    template_db.locks.clear()
+
+    def _can_seed_template(db_obj: Database) -> bool:
+        if db_obj.path.exists() or migrations.SCHEMA_VERSION != template_version:
+            return False
+        if not db_obj.managed:
+            return True
+        try:
+            layout = json.loads((db_obj.data_root / "storage-layout.json").read_text())
+            if (db_obj.data_root / "storage-migration.json").exists():
+                return False
+            db_root = Path(layout["paths"]["databaseRoot"])
+            catalog = json.loads((db_root / "catalog.json").read_text())
+            if catalog["instanceId"] != layout["instanceId"]:
+                return False
+            entry = next((d for d in catalog["databases"] if d["id"] == "agent-runtime"), None)
+            return bool(
+                entry
+                and entry["kind"] == "agent"
+                and entry["owner"] == "python-agent"
+                and (db_root / entry["path"]).resolve() == db_obj.path.resolve()
+                and entry["state"] != "ready"
+            )
+        except (OSError, ValueError, KeyError, TypeError):
+            return False
+
+    def _fast_db_open(self: Database):
+        seeded = False
+        if _can_seed_template(self):
+            self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            shutil.copyfile(template_db_path, self.path)
+            seeded = True
+        try:
+            real_db_open(self)
+        except BaseException:
+            if seeded and self.path.exists():
+                self.path.unlink(missing_ok=True)
+            raise
+        if self.connection is not None:
+            self.connection.execute("PRAGMA synchronous=OFF;")
+
+    @contextmanager
+    def _fast_ledger_connection(self: Ledger):
+        self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        require(not self.path.is_symlink(), "RSI_PRIVATE_LEDGER_REQUIRED")
+        lock = os.open(str(self.path) + ".lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        db = None
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            fd = os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+            os.fchmod(fd, 0o600)
+            os.close(fd)
+            db = sqlite3.connect(self.path, timeout=10, isolation_level=None)
+            db.row_factory = sqlite3.Row
+            exists = db.execute("SELECT 1 FROM sqlite_master WHERE name='rsi_schema'").fetchone()
+            if exists:
+                require(
+                    [r[0] for r in db.execute("SELECT version FROM rsi_schema")] in ([1], [2], [3]),
+                    "RSI_LEDGER_VERSION",
+                )
+            db.executescript(
+                "PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=OFF;"
+            )
+            if not exists or [r[0] for r in db.execute("SELECT version FROM rsi_schema")] != [3]:
+                db.executescript(EVALUATION_SCHEMA)
+                db.executescript(RESEARCH_SCHEMA)
+                db.executescript(PIPELINE_SCHEMA)
+                db.execute("DELETE FROM rsi_schema WHERE version IN (1,2)")
+                db.execute("INSERT OR IGNORE INTO rsi_schema VALUES (3)")
+            yield db
+            if db.in_transaction:
+                db.commit()
+        finally:
+            if db is not None:
+                db.close()
+            os.close(lock)
+
+    Database._open = _fast_db_open
+    Ledger.connection = _fast_ledger_connection
+    try:
+        yield
+    finally:
+        Draft202012Validator.check_schema = staticmethod(real_check_schema)
+        Database._open = real_db_open
+        Ledger.connection = real_ledger_connection
+        os.fsync = real_fsync
+        shutil.rmtree(template_root, ignore_errors=True)
 
 
 @pytest.fixture

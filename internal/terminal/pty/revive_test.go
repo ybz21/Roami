@@ -4,6 +4,7 @@ import (
 	"context"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/ybz21/Roami/internal/session/backend"
 	"github.com/ybz21/Roami/internal/session/host"
@@ -30,7 +31,7 @@ func TestDormantLegacySessionRevivesOnNativeHost(t *testing.T) {
 		t.Fatal(err)
 	}
 	meta.ReconcileHostGone("tmux", "", "old-boot")
-	host := sessionhost.NewHost(sessionhost.Config{LogsDir: t.TempDir()})
+	host := sessionhost.NewHost(sessionhost.Config{LogsDir: t.TempDir(), TerminateGrace: 50 * time.Millisecond})
 	t.Cleanup(func() { host.Shutdown(ctx) })
 
 	name, ok := reviveDormant(ctx, original, host)

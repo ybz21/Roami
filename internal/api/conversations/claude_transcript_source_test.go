@@ -41,7 +41,7 @@ func TestWrappedClaudeSessionsUseOnlyTheirOwnHistory(t *testing.T) {
 	write(claude, "#!/bin/sh\nwhile read -r line; do :; done\n", 0700)
 	codex := filepath.Join(root, "bin", "codex")
 	write(codex, "#!/bin/sh\nwhile read -r line; do :; done\n", 0700)
-	h := sessionhost.NewHost(sessionhost.Config{HostID: "history-host", LogsDir: t.TempDir()})
+	h := sessionhost.NewHost(sessionhost.Config{HostID: "history-host", LogsDir: t.TempDir(), TerminateGrace: 50 * time.Millisecond})
 	t.Cleanup(func() { h.Shutdown(ctx) })
 	states := map[string]sessionbackend.SessionState{}
 	procs := map[string]AgentProcess{}

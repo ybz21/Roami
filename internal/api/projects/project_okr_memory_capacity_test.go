@@ -11,6 +11,7 @@ import (
 )
 
 func TestOKRMemoryCapacityIsActionableConflict(t *testing.T) {
+	t.Parallel()
 	recorder := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(recorder)
 	okrError(c, &okr.MemoryCapacityError{CurrentBytes: 64356, RequestedBytes: 67000, LimitBytes: 65536})

@@ -33,6 +33,7 @@ import (
 )
 
 func TestExitedNativeSessionClose(t *testing.T) {
+	t.Parallel()
 	if apitest.RunInLifecycleInstance(t) {
 		return
 	}
@@ -40,7 +41,7 @@ func TestExitedNativeSessionClose(t *testing.T) {
 	defer cancel()
 	rt := runtime.New()
 	h := newSessionFixture(rt.DataDir)
-	host := sessionhost.NewHost(sessionhost.Config{HostID: "test-host", LogsDir: t.TempDir()})
+	host := sessionhost.NewHost(sessionhost.Config{HostID: "test-host", LogsDir: t.TempDir(), TerminateGrace: 50 * time.Millisecond})
 	t.Cleanup(func() { host.Shutdown(context.Background()) })
 	// The close preflight can be the first request after a web server restart.
 	h.NativeBackend = sessionbackend.NewRouter(host.HostID(), map[string]sessionbackend.SessionBackend{host.HostID(): host})
@@ -101,6 +102,7 @@ func TestExitedNativeSessionClose(t *testing.T) {
 }
 
 func TestSessionLifecycleIsolatedE2E(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("ROAMI_LIFECYCLE_TEST_CHILD") != "1" {
 		root := apitest.RepoRoot()
 		directory := t.TempDir()
@@ -124,7 +126,7 @@ func TestSessionLifecycleIsolatedE2E(t *testing.T) {
 	ctx := context.Background()
 	rt := runtime.New()
 	h := newSessionFixture(rt.DataDir)
-	host := sessionhost.NewHost(sessionhost.Config{LogsDir: t.TempDir()})
+	host := sessionhost.NewHost(sessionhost.Config{LogsDir: t.TempDir(), TerminateGrace: 50 * time.Millisecond})
 	t.Cleanup(func() { host.Shutdown(context.Background()) })
 	h.NativeBackend = host
 	router := gin.New()

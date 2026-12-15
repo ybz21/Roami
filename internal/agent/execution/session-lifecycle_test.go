@@ -295,15 +295,11 @@ func TestSessionContinuationThroughRealPythonAndGoCLI(t *testing.T) {
 		t.Fatal(err)
 	}
 	recordRuntimeSources(t, repository, "session_continuation_scenario.py")
-	binDir := t.TempDir()
-	binary := filepath.Join(binDir, "roami")
-	build := exec.Command("go", "build", "-o", binDir+string(os.PathSeparator), "./cmd/roami", "./cmd/roami-term")
-	build.Dir = repository
-	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build: %v %s", err, output)
-	}
+	binary, termBin := builtRoamiBinaries(t)
 	for _, provider := range []string{"codex", "claude"} {
+		provider := provider
 		t.Run(provider, func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			launcher := filepath.Join(repository, "scripts/dev/isolated-roami.sh")
 			if out, err := exec.Command(launcher, root, "true").CombinedOutput(); err != nil {
@@ -321,7 +317,7 @@ func TestSessionContinuationThroughRealPythonAndGoCLI(t *testing.T) {
 			scenario := filepath.Join(repository, "agent-runtime", "tests", "session_continuation_scenario.py")
 			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 			defer cancel()
-			manager := sessionipc.NewManager(root, filepath.Join(binDir, "roami-term"), "")
+			manager := sessionipc.NewManager(root, termBin, "")
 			defer manager.Close()
 			router, err := manager.Router(ctx)
 			if err != nil {

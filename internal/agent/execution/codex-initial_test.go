@@ -109,17 +109,13 @@ func TestCodexInitialProcessFixture(t *testing.T) {
 
 func buildInitialTestTerminal(t *testing.T) string {
 	t.Helper()
-	bin := filepath.Join(t.TempDir(), "roami-term")
-	build := exec.Command("go", "build", "-o", bin, "../../../cmd/roami-term")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build test host: %v %s", err, out)
-	}
+	_, bin := builtRoamiBinaries(t)
 	return bin
 }
 
 func initialRealFixture(t *testing.T, mode, term string) (Service, Spec, SessionBinding, []map[string]any) {
 	t.Helper()
-	root := t.TempDir()
+	root := fastTempDir(t)
 	const launcher = "../../../scripts/dev/isolated-roami.sh"
 	if out, err := exec.Command(launcher, root, "true").CombinedOutput(); err != nil {
 		t.Fatalf("prepare test instance: %v %s", err, out)

@@ -16,6 +16,7 @@ import (
 )
 
 func TestRequestMonitorFiltersFailureReasonsWithinPinnedBucket(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, time.November, 20, 14, 30, 0, 0, time.UTC)
 	store, err := monitor.Open(filepath.Join(t.TempDir(), "monitor.ring"), 20, func() time.Time { return now })
 	if err != nil {
@@ -91,6 +92,7 @@ func TestRequestMonitorFiltersFailureReasonsWithinPinnedBucket(t *testing.T) {
 }
 
 func TestRequestMonitorDistinguishesGatewayAndUpstreamFailures(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		row  monitor.Record
 		want string

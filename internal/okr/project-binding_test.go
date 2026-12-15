@@ -7,6 +7,7 @@ import (
 )
 
 func TestConfigReadOnlyDoesNotMigrateOrFallBackAfterConfirmation(t *testing.T) {
+	t.Parallel()
 	s, _ := testStore(t)
 	legacy, err := s.Save("project", testConfig())
 	if err != nil {

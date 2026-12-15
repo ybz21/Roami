@@ -28,7 +28,7 @@ func e2eSetup(t *testing.T) (*gin.Engine, string, *sessionhost.Host) {
 	tmp := t.TempDir()
 	gin.SetMode(gin.TestMode)
 	h := newSessionFixture(os.Getenv("ROAMI_DATA"))
-	host := sessionhost.NewHost(sessionhost.Config{LogsDir: t.TempDir()})
+	host := sessionhost.NewHost(sessionhost.Config{LogsDir: t.TempDir(), TerminateGrace: 50 * time.Millisecond})
 	t.Cleanup(func() { host.Shutdown(context.Background()) })
 	h.NativeBackend = host
 	r := gin.New()
@@ -47,6 +47,7 @@ func e2eSetup(t *testing.T) (*gin.Engine, string, *sessionhost.Host) {
 }
 
 func TestWorktreeSessionLifecycle(t *testing.T) {
+	t.Parallel()
 	if apitest.RunInLifecycleInstance(t) {
 		return
 	}
@@ -188,6 +189,7 @@ func TestWorktreeSessionLifecycle(t *testing.T) {
 
 // Race Service：开赛（先会话后 worktree × N）→ 赢家做出改动 → crown（wip→squash→清理输家）。
 func TestRaceLifecycle(t *testing.T) {
+	t.Parallel()
 	if apitest.RunInLifecycleInstance(t) {
 		return
 	}
@@ -263,6 +265,7 @@ func TestRaceLifecycle(t *testing.T) {
 // 缺省基准跟随远端主干最新：本地 main 落后于 origin/main 时，未显式指定 base/remote
 // 建 worktree 应从 origin/main 最新处开分叉（自动 fetch），而非本地旧 main。
 func TestWorktreeCreateAutoBaseFollowsRemote(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	h := newSessionFixture(tmp)
 	repo := apitest.InitGitRepo(t, tmp)
@@ -317,6 +320,7 @@ func TestWorktreeCreateAutoBaseFollowsRemote(t *testing.T) {
 // /git/worktree/sync 路由（10 §3/§4）：本地 bare origin 上「合并」后，sync → list
 // 能看到 mergedInto/mergedKind。不依赖 tmux/CLI（session join 优雅降级为空）。
 func TestWorktreeSyncRoute(t *testing.T) {
+	t.Parallel()
 	gin.SetMode(gin.TestMode)
 	tmp := t.TempDir()
 	h := newSessionFixture(tmp)

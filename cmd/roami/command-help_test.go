@@ -14,6 +14,7 @@ import (
 )
 
 func TestIndexedSubcommandHelpDoesNotInitializeResources(t *testing.T) {
+	t.Parallel()
 	executable, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -24,7 +25,9 @@ func TestIndexedSubcommandHelpDoesNotInitializeResources(t *testing.T) {
 		"project ls", "project show", "agent capability list", "agent capability show",
 		"cron", "cron status", "cron add", "cron runs", "cron tick",
 	} {
+		command := command
 		t.Run(command, func(t *testing.T) {
+			t.Parallel()
 			root := filepath.Join(t.TempDir(), "uninitialized")
 			args := append(strings.Fields(command), "--help")
 			raw, _ := json.Marshal(args)
@@ -42,6 +45,7 @@ func TestIndexedSubcommandHelpDoesNotInitializeResources(t *testing.T) {
 }
 
 func TestEveryCommandGuideHasLocalHelp(t *testing.T) {
+	t.Parallel()
 	executable, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -52,7 +56,9 @@ func TestEveryCommandGuideHasLocalHelp(t *testing.T) {
 		names = append(names, strings.Join(path, " "))
 	}
 	for _, name := range names {
+		name := name
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			var firstOutput []byte
 			for _, form := range []string{"-h", "--help", "help", "topic-help"} {
 				root := filepath.Join(t.TempDir(), "uninitialized")

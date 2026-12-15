@@ -8,6 +8,7 @@ import (
 )
 
 func TestArtifactDatabaseRootMigrationKeepsPathsAndCompleteBackup(t *testing.T) {
+	t.Parallel()
 	source, database, entry := artifactBackupInstance(t)
 	before, err := source.ReadLayout()
 	if err != nil {
@@ -61,6 +62,7 @@ func TestArtifactDatabaseRootMigrationKeepsPathsAndCompleteBackup(t *testing.T) 
 }
 
 func TestArtifactLayoutMigrationRejectsInvalidEvidenceBeforePublishing(t *testing.T) {
+	t.Parallel()
 	for _, failure := range []string{"missing", "corrupt", "symlink"} {
 		t.Run(failure, func(t *testing.T) {
 			source, database, entry := artifactBackupInstance(t)
@@ -104,6 +106,7 @@ func TestArtifactLayoutMigrationRejectsInvalidEvidenceBeforePublishing(t *testin
 }
 
 func TestDataRootRelocationUsesCompleteBackupAndRestore(t *testing.T) {
+	t.Parallel()
 	source, database, _ := artifactBackupInstance(t)
 	if err := Discard(database.Path()); err != nil {
 		t.Fatal(err)
@@ -129,6 +132,7 @@ func TestDataRootRelocationUsesCompleteBackupAndRestore(t *testing.T) {
 }
 
 func TestLayoutRecoveryRechecksArtifactsBeforeUnblockingWriters(t *testing.T) {
+	t.Parallel()
 	source, database, entry := artifactBackupInstance(t)
 	layout, err := source.ReadLayout()
 	if err != nil {
@@ -196,6 +200,7 @@ func TestLayoutRecoveryRechecksArtifactsBeforeUnblockingWriters(t *testing.T) {
 }
 
 func TestLayoutPreviewRejectsEscapingRegisteredDatabase(t *testing.T) {
+	t.Parallel()
 	source, database, _ := artifactBackupInstance(t)
 	if err := Discard(database.Path()); err != nil {
 		t.Fatal(err)

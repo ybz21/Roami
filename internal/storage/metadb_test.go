@@ -26,6 +26,7 @@ func testOpen(t *testing.T) *DB {
 }
 
 func TestFreshDBReachesLatestVersion(t *testing.T) {
+	t.Parallel()
 	d := testOpen(t)
 	v, err := d.Version()
 	if err != nil {
@@ -55,6 +56,7 @@ func TestFreshDBReachesLatestVersion(t *testing.T) {
 
 // 全新空库不该留下备份文件——不然每台新机器都多一个没用的 .bak。
 func TestFreshDBLeavesNoBackup(t *testing.T) {
+	t.Parallel()
 	d := testOpen(t)
 	ents, _ := os.ReadDir(filepath.Dir(d.Path()))
 	for _, e := range ents {
@@ -65,6 +67,7 @@ func TestFreshDBLeavesNoBackup(t *testing.T) {
 }
 
 func TestPragmasApplied(t *testing.T) {
+	t.Parallel()
 	d := testOpen(t)
 	var journal string
 	if err := d.QueryRow(`PRAGMA journal_mode`).Scan(&journal); err != nil {
@@ -90,6 +93,7 @@ func TestPragmasApplied(t *testing.T) {
 }
 
 func TestOpenReturnsOneHandlePerPath(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	a, err := Open(dir, Options{DataDir: dir})
 	if err != nil {
@@ -107,6 +111,7 @@ func TestOpenReturnsOneHandlePerPath(t *testing.T) {
 
 // Rows 没读完时连接是被占住的：池上限设成 1 会自锁。这条守住那个决定。
 func TestQueryWhileRowsOpen(t *testing.T) {
+	t.Parallel()
 	d := testOpen(t)
 	for i := 0; i < 3; i++ {
 		if _, err := d.Exec(`INSERT INTO sessions(id,created_at) VALUES(?,?)`,
@@ -133,6 +138,7 @@ func TestQueryWhileRowsOpen(t *testing.T) {
 }
 
 func TestConcurrentWritesAllLand(t *testing.T) {
+	t.Parallel()
 	d := testOpen(t)
 	var wg sync.WaitGroup
 	for i := 0; i < 8; i++ {
@@ -157,6 +163,7 @@ func TestConcurrentWritesAllLand(t *testing.T) {
 }
 
 func TestTxRollbackLeavesNothing(t *testing.T) {
+	t.Parallel()
 	d := testOpen(t)
 	wantErr := os.ErrInvalid
 	err := d.Tx(func(tx *sql.Tx) error {
@@ -178,6 +185,7 @@ func TestTxRollbackLeavesNothing(t *testing.T) {
 // 把 bug 本身写成断言：开 WAL 之后，最近的提交还躺在 -wal 里没 checkpoint，
 // 按字节拷贝会拷出一份少了几笔的库；VACUUM INTO 不会。
 func TestBackupCapturesUncheckpointedWAL(t *testing.T) {
+	t.Parallel()
 	d := testOpen(t)
 	if _, err := d.Exec(`INSERT INTO sessions(id,created_at) VALUES('fresh','t')`); err != nil {
 		t.Fatal(err)
@@ -224,6 +232,7 @@ func countSession(t *testing.T, path, id string) int {
 }
 
 func TestBackupRefusesToClobber(t *testing.T) {
+	t.Parallel()
 	d := testOpen(t)
 	dest := filepath.Join(t.TempDir(), "snap.db")
 	first, err := d.Backup(dest)
@@ -242,6 +251,7 @@ func TestBackupRefusesToClobber(t *testing.T) {
 // 父会话经常没有自己的行（只有 fork 出来的孩子才写行）。
 // foreign_keys=ON 之下这条不变量必须还成立 —— 所以 parent_id 绝不能加 FK。
 func TestParentWithoutRowStillInserts(t *testing.T) {
+	t.Parallel()
 	d := testOpen(t)
 	if _, err := d.Exec(`INSERT INTO sessions(id,parent_id,created_at) VALUES('kid','ghost-dad','t')`); err != nil {
 		t.Fatalf("父无行时子会话必须插得进去: %v", err)
@@ -250,6 +260,7 @@ func TestParentWithoutRowStillInserts(t *testing.T) {
 
 // 表族内的 FK 该级联：删掉蜂群，成员和卡片跟着走。
 func TestDeleteSwarmCascades(t *testing.T) {
+	t.Parallel()
 	d := testOpen(t)
 	if _, err := d.Exec(`INSERT INTO swarms(id,name) VALUES('s1','群')`); err != nil {
 		t.Fatal(err)
@@ -274,6 +285,7 @@ func TestDeleteSwarmCascades(t *testing.T) {
 
 // 老 plugind 还活着、CLI 已经升级过 —— 版本比我新时不能报错。
 func TestNewerDBVersionIsTolerated(t *testing.T) {
+	t.Parallel()
 	d := testOpen(t)
 	if _, err := d.Exec(`INSERT INTO schema_meta(version,name,applied_at) VALUES(99,'future','t')`); err != nil {
 		t.Fatal(err)
@@ -291,6 +303,7 @@ func TestNewerDBVersionIsTolerated(t *testing.T) {
 
 // activity.log 收编：两代都要收，坏行只丢自己，重跑不翻倍。
 func TestImportsActivityLog(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	write := func(name string, lines ...string) {
 		if err := os.WriteFile(filepath.Join(dir, name),
@@ -354,6 +367,7 @@ func importTraces2(d *DB, dataDir string) error {
 }
 
 func TestSessionProjectBackfill(t *testing.T) {
+	t.Parallel()
 	d := testOpen(t)
 	if _, err := d.Exec(`INSERT INTO projects(id,dir,origin) VALUES
 		('p-root','/work','user'),

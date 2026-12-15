@@ -108,8 +108,9 @@ func TestAttachMenuAndWindowSwitcher(t *testing.T) {
 		t.Skip("unix shell integration test")
 	}
 	host := sessionhost.NewHost(sessionhost.Config{
-		HostID:  "cli-menu-test",
-		LogsDir: t.TempDir(),
+		HostID:         "cli-menu-test",
+		LogsDir:        t.TempDir(),
+		TerminateGrace: 50 * time.Millisecond,
 	})
 	defer host.Shutdown(context.Background())
 
@@ -234,8 +235,9 @@ func TestMultiPaneCompositorSideBySideAndVertical(t *testing.T) {
 	// End-to-end real multi-pane compositing test: split right, write to right pane, focus left with Ctrl+b ←,
 	// write to left pane, and verify both outputs + vertical border │ render together on screen.
 	host := sessionhost.NewHost(sessionhost.Config{
-		HostID:  "cli-compositor-test",
-		LogsDir: t.TempDir(),
+		HostID:         "cli-compositor-test",
+		LogsDir:        t.TempDir(),
+		TerminateGrace: 50 * time.Millisecond,
 	})
 	defer host.Shutdown(context.Background())
 
@@ -348,8 +350,9 @@ func TestMultiClientPhoneDesktopResizeFollowsActiveController(t *testing.T) {
 		t.Skip("unix shell integration test")
 	}
 	host := sessionhost.NewHost(sessionhost.Config{
-		HostID:  "resize-handoff-host",
-		LogsDir: t.TempDir(),
+		HostID:         "resize-handoff-host",
+		LogsDir:        t.TempDir(),
+		TerminateGrace: 50 * time.Millisecond,
 	})
 	defer host.Shutdown(context.Background())
 
@@ -466,8 +469,9 @@ func TestAttachDetachAndReattachPreservesSession(t *testing.T) {
 		t.Skip("unix shell integration test")
 	}
 	host := sessionhost.NewHost(sessionhost.Config{
-		HostID:  "cli-attach-test",
-		LogsDir: t.TempDir(),
+		HostID:         "cli-attach-test",
+		LogsDir:        t.TempDir(),
+		TerminateGrace: 50 * time.Millisecond,
 	})
 	defer host.Shutdown(context.Background())
 

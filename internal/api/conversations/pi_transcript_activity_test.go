@@ -149,7 +149,7 @@ func TestManagedPiTranscriptUsesBoundProviderHomeAcrossProfileChanges(t *testing
 
 	const name = "2026-1209-1900-pi01"
 	const provider = "pi-bound-profile-1"
-	host := sessionhost.NewHost(sessionhost.Config{HostID: "fixture-server", LogsDir: t.TempDir()})
+	host := sessionhost.NewHost(sessionhost.Config{HostID: "fixture-server", LogsDir: t.TempDir(), TerminateGrace: 50 * time.Millisecond})
 	ctx := context.Background()
 	t.Cleanup(func() { host.Shutdown(ctx) })
 	if _, err := host.Create(ctx, sessionbackend.CreateSpec{SessionID: name, Exe: "/bin/sh", Dir: root}); err != nil {

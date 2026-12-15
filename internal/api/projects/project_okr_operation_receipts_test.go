@@ -7,6 +7,7 @@ import (
 )
 
 func TestProjectOKRStableOperationKeysReturnOriginalEffects(t *testing.T) {
+	t.Parallel()
 	a, router, id := projectOKRFixture(t)
 	endpoint := "/projects/" + id + "/okr"
 	w := decodeProjectOKR(t, projectOKRRequest(t, router, "PUT", endpoint, projectOKRConfigJSON(), 200))

@@ -37,6 +37,7 @@ func nativeBackupInstance(t *testing.T) (Paths, NativeBackupEntry) {
 }
 
 func TestNativeBackupRestoresJournalAndSegments(t *testing.T) {
+	t.Parallel()
 	source, segment := nativeBackupInstance(t)
 	backup, err := source.BackupSet("")
 	if err != nil {
@@ -68,6 +69,7 @@ func TestNativeBackupRestoresJournalAndSegments(t *testing.T) {
 }
 
 func TestNativeBackupRejectsMissingAndSymlinkSegments(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"missing", "symlink", "corrupt"} {
 		t.Run(mode, func(t *testing.T) {
 			p, entry := nativeBackupInstance(t)
@@ -89,6 +91,7 @@ func TestNativeBackupRejectsMissingAndSymlinkSegments(t *testing.T) {
 }
 
 func TestNativeRestoreRecoveryVerifiesPublishedFiles(t *testing.T) {
+	t.Parallel()
 	source, _ := nativeBackupInstance(t)
 	backup, err := source.BackupSet("")
 	if err != nil {

@@ -29,7 +29,7 @@ func TestLifecycleContinuesWithLocalBase(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	h := newSessionFixture(runtime.New().DataDir)
-	host := sessionhost.NewHost(sessionhost.Config{LogsDir: t.TempDir()})
+	host := sessionhost.NewHost(sessionhost.Config{LogsDir: t.TempDir(), TerminateGrace: 50 * time.Millisecond})
 	t.Cleanup(func() { host.Shutdown(context.Background()) })
 	h.NativeBackend = host
 	worker := life.Worker{Store: h.Lifecycle, Steps: h.lifecycleSteps}
@@ -135,7 +135,7 @@ func TestLifecycleAutoFallsBackToLocalBaseOnTransientRemoteFailure(t *testing.T)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	h := newSessionFixture(runtime.New().DataDir)
-	host := sessionhost.NewHost(sessionhost.Config{LogsDir: t.TempDir()})
+	host := sessionhost.NewHost(sessionhost.Config{LogsDir: t.TempDir(), TerminateGrace: 50 * time.Millisecond})
 	t.Cleanup(func() { host.Shutdown(context.Background()) })
 	h.NativeBackend = host
 	worker := life.Worker{Store: h.Lifecycle, Steps: h.lifecycleSteps}

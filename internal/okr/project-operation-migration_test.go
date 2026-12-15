@@ -11,6 +11,7 @@ import (
 )
 
 func TestMemoryEditMigrationKeepsV3OperationBytesAndImmutability(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	paths := storage.Paths{Home: root, Data: root, Database: filepath.Join(root, "database"), Backup: filepath.Join(root, "backups")}
 	if _, err := paths.Ensure(); err != nil {
@@ -96,6 +97,7 @@ END;
 }
 
 func TestOperationMigrationKeepsLegacyEvidenceAndFileOwnership(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	paths := storage.Paths{Home: root, Data: root, Database: filepath.Join(root, "database"), Backup: filepath.Join(root, "backups")}
 	if _, err := paths.Ensure(); err != nil {

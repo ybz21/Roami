@@ -18,6 +18,7 @@ import (
 )
 
 func TestCLIStartProcess(t *testing.T) {
+	t.Parallel()
 	if len(os.Args) == 7 && os.Args[3] == CLICommandName {
 		os.Exit(RunCLIStart(os.Args[4:]))
 	}
@@ -46,6 +47,7 @@ func startCLIProbe(t *testing.T, command string) (terminal.Terminal, time.Time, 
 }
 
 func TestCLIStartHandsOffLiveProcess(t *testing.T) {
+	t.Parallel()
 	term, deadline, path := startCLIProbe(t, `stty -echo; printf 'started\n';
 IFS= read -r first; printf 'before: %s\n' "$first";
 IFS= read -r second; printf 'after: %s\n' "$second"; stty size; exit 9`)
@@ -109,6 +111,7 @@ IFS= read -r second; printf 'after: %s\n' "$second"; stty size; exit 9`)
 }
 
 func TestCLIStartQuickExit(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, command, detail string
 		code                  int
@@ -153,6 +156,7 @@ func checkCLIProbeExit(t *testing.T, term terminal.Terminal, code int) {
 }
 
 func TestCLIFailureDetail(t *testing.T) {
+	t.Parallel()
 	raw := "discard\r\n1\r\n2\r\n3\r\n4\r\n\x1b]0;terminal title\x07\x1b[?1049l最后一行\x1b[0m\r\n"
 	if got := cliFailureDetail([]byte(raw)); got != "1\n2\n3\n4\n最后一行" {
 		t.Fatalf("unexpected diagnostic lines %q", got)

@@ -47,6 +47,7 @@ func emptyRestorePaths(t *testing.T) Paths {
 }
 
 func TestArtifactBackupRestoresSharedBytesAndOwnerReferences(t *testing.T) {
+	t.Parallel()
 	p, _, entry := artifactBackupInstance(t)
 	backup, err := p.BackupSet("")
 	if err != nil {
@@ -78,6 +79,7 @@ func TestArtifactBackupRestoresSharedBytesAndOwnerReferences(t *testing.T) {
 }
 
 func TestArtifactBackupRefusesMissingCorruptAndSymlinkedFiles(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"missing", "corrupt", "symlink", "forged-index"} {
 		t.Run(mode, func(t *testing.T) {
 			p, db, entry := artifactBackupInstance(t)
@@ -118,6 +120,7 @@ func TestArtifactBackupRefusesMissingCorruptAndSymlinkedFiles(t *testing.T) {
 }
 
 func TestArtifactRestoreRejectsIncompletePackageAndPreservesExistingDestination(t *testing.T) {
+	t.Parallel()
 	p, _, entry := artifactBackupInstance(t)
 	backup, err := p.BackupSet("")
 	if err != nil {
@@ -157,6 +160,7 @@ func TestArtifactRestoreRejectsIncompletePackageAndPreservesExistingDestination(
 }
 
 func TestArtifactRestoreRecoversBeforeAndAfterFilePublication(t *testing.T) {
+	t.Parallel()
 	for _, filePublished := range []bool{false, true} {
 		t.Run(fmt.Sprint(filePublished), func(t *testing.T) {
 			p, _, entry := artifactBackupInstance(t)
@@ -222,6 +226,7 @@ func TestArtifactRestoreRecoversBeforeAndAfterFilePublication(t *testing.T) {
 }
 
 func TestArtifactBackupPreservesPurgedTombstonesInSchemaSix(t *testing.T) {
+	t.Parallel()
 	p, db, entry := artifactBackupInstance(t)
 	if _, err := db.Exec("ALTER TABLE artifacts ADD COLUMN purged_ms INTEGER"); err != nil {
 		t.Fatal(err)

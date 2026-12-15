@@ -23,7 +23,7 @@ func TestMCodeLifecycleUsesScopedCustomCommand(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("MINIMAX_DATA_DIR", filepath.Join(home, ".minimax"))
 	t.Setenv("MINIMAX_PROFILE", "global")
-	host := sessionhost.NewHost(sessionhost.Config{LogsDir: t.TempDir()})
+	host := sessionhost.NewHost(sessionhost.Config{LogsDir: t.TempDir(), TerminateGrace: 50 * time.Millisecond})
 	t.Cleanup(func() { host.Shutdown(context.Background()) })
 	a := newSessionFixture(data)
 	a.NativeBackend = host

@@ -14,6 +14,7 @@ import (
 )
 
 func TestActiveUsageAdmission(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name       string
 		limit      *float64
@@ -97,6 +98,7 @@ func TestActiveUsageAdmission(t *testing.T) {
 }
 
 func TestCancelledAdmissionDoesNotCreateCallOrReplay(t *testing.T) {
+	t.Parallel()
 	ledger := newLedger(t)
 	if err := ledger.accounting.Configure(testConfiguration(floatPointer(10))); err != nil {
 		t.Fatal(err)
@@ -149,6 +151,7 @@ func TestCancelledAdmissionDoesNotCreateCallOrReplay(t *testing.T) {
 }
 
 func TestAdmissionRechecksChangedDailyPolicy(t *testing.T) {
+	t.Parallel()
 	ledger := newLedger(t)
 	if err := ledger.accounting.Configure(testConfiguration(nil)); err != nil {
 		t.Fatal(err)
@@ -207,6 +210,7 @@ func TestAdmissionRechecksChangedDailyPolicy(t *testing.T) {
 }
 
 func TestUnownedPendingCallIsNotWaitedOnOrReplayed(t *testing.T) {
+	t.Parallel()
 	ledger := newLedger(t)
 	if err := ledger.accounting.Configure(testConfiguration(floatPointer(10))); err != nil {
 		t.Fatal(err)
@@ -226,6 +230,7 @@ func TestUnownedPendingCallIsNotWaitedOnOrReplayed(t *testing.T) {
 }
 
 func TestConcurrentAdmissionSettlesEveryRequestOnce(t *testing.T) {
+	t.Parallel()
 	ledger := newLedger(t)
 	if err := ledger.accounting.Configure(testConfiguration(floatPointer(100))); err != nil {
 		t.Fatal(err)

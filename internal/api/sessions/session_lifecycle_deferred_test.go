@@ -21,7 +21,7 @@ func (deferredLifecycleAgent) PromptFlag() string        { return "--prompt" }
 func TestLifecycleLaunchDeferredInitialPrompt(t *testing.T) {
 	runner := deferredLifecycleAgent{Agent: agent.Get("claude")}
 	agent.Register(runner)
-	host := sessionhost.NewHost(sessionhost.Config{LogsDir: t.TempDir()})
+	host := sessionhost.NewHost(sessionhost.Config{LogsDir: t.TempDir(), TerminateGrace: 50 * time.Millisecond})
 	t.Cleanup(func() { host.Shutdown(context.Background()) })
 	a := newSessionFixture(os.Getenv("ROAMI_DATA"))
 	a.NativeBackend = host

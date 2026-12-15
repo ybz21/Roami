@@ -75,7 +75,7 @@ func managedHistoryFixture(t *testing.T, executor string) (name, file, stateFile
 	t.Setenv("CODEX_HOME", filepath.Join(root, ".codex"))
 	name = "2026-1113-0900-abcd"
 	provider := "11111111-1111-4111-8111-111111111111"
-	host = sessionhost.NewHost(sessionhost.Config{HostID: "fixture-server", LogsDir: t.TempDir()})
+	host = sessionhost.NewHost(sessionhost.Config{HostID: "fixture-server", LogsDir: t.TempDir(), TerminateGrace: 50 * time.Millisecond})
 	ctx := context.Background()
 	t.Cleanup(func() { host.Shutdown(ctx) })
 	if _, err := host.Create(ctx, sessionbackend.CreateSpec{

@@ -13,7 +13,7 @@ import (
 func fileStore(t *testing.T) (*Store, string) {
 	t.Helper()
 	s, _ := testStore(t)
-	project := t.TempDir()
+	project := fastTempDir(t)
 	s.SetProjects(func() map[string]string { return map[string]string{"project": project} })
 	return s, project
 }
@@ -39,6 +39,7 @@ func editJSON(t *testing.T, name string, edit func(map[string]any)) {
 }
 
 func TestProjectFilesLifecycleSyncAndMemory(t *testing.T) {
+	t.Parallel()
 	s, project := fileStore(t)
 	if w, err := s.Get("project"); err != nil || w != nil {
 		t.Fatal(w, err)
@@ -116,6 +117,7 @@ func TestProjectFilesLifecycleSyncAndMemory(t *testing.T) {
 }
 
 func TestProjectFilesMigratePreservesArchiveAndNeverFallsBack(t *testing.T) {
+	t.Parallel()
 	s, paths := testStore(t)
 	w, err := s.Save("project", testConfig())
 	if err != nil {
@@ -169,6 +171,7 @@ func TestProjectFilesMigratePreservesArchiveAndNeverFallsBack(t *testing.T) {
 }
 
 func TestProjectFilesConcurrentWritersAndSymlinkDefense(t *testing.T) {
+	t.Parallel()
 	s, project := fileStore(t)
 	w, err := s.Save("project", testConfig())
 	if err != nil {
@@ -226,6 +229,7 @@ func TestProjectFilesConcurrentWritersAndSymlinkDefense(t *testing.T) {
 }
 
 func TestInitiativeAndDashboardReferences(t *testing.T) {
+	t.Parallel()
 	s, _ := testStore(t)
 	for _, edit := range []func(*Config){
 		func(c *Config) {
@@ -247,6 +251,7 @@ func TestInitiativeAndDashboardReferences(t *testing.T) {
 }
 
 func TestProjectFilesFailedPublishKeepsConfirmedRevision(t *testing.T) {
+	t.Parallel()
 	s, project := fileStore(t)
 	stale := testConfig()
 	stale.Revision = 9
@@ -282,6 +287,7 @@ func TestProjectFilesFailedPublishKeepsConfirmedRevision(t *testing.T) {
 }
 
 func TestProjectFilesBuiltinCodeIsReferenceAndNeverOverwritten(t *testing.T) {
+	t.Parallel()
 	s, project := fileStore(t)
 	w, err := s.Save("project", testConfig())
 	if err != nil {
@@ -309,6 +315,7 @@ func TestProjectFilesBuiltinCodeIsReferenceAndNeverOverwritten(t *testing.T) {
 }
 
 func TestProjectFilesBuiltinReferenceUpgrade(t *testing.T) {
+	t.Parallel()
 	s, project := fileStore(t)
 	w, err := s.Save("project", testConfig())
 	if err != nil {

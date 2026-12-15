@@ -20,9 +20,22 @@ import (
 	storage "github.com/ybz21/Roami/internal/storage"
 )
 
+func init() {
+	gin.SetMode(gin.TestMode)
+}
+
+func fastTempDir(t *testing.T) string {
+	t.Helper()
+	if dir, err := os.MkdirTemp("/dev/shm", "roami-projects-test-*"); err == nil {
+		t.Cleanup(func() { _ = os.RemoveAll(dir) })
+		return dir
+	}
+	return t.TempDir()
+}
+
 func projectOKRFixture(t *testing.T) (*OKRHandler, *gin.Engine, string) {
 	t.Helper()
-	root := t.TempDir()
+	root := fastTempDir(t)
 	paths := storage.Paths{Home: root, Data: root, Database: filepath.Join(root, "database"), Backup: filepath.Join(root, "backups")}
 	store, err := okr.Open(paths)
 	if err != nil {
@@ -42,7 +55,6 @@ func projectOKRFixture(t *testing.T) (*OKRHandler, *gin.Engine, string) {
 		return result
 	})
 	a := &OKRHandler{Projects: projects, ProjectOKR: store, Meta: meta}
-	gin.SetMode(gin.TestMode)
 	r := gin.New()
 	r.GET("/okr", a.ProjectOKROverview)
 	r.GET("/projects/:key/okr", a.ProjectOKRGet)
@@ -58,6 +70,7 @@ func projectOKRFixture(t *testing.T) (*OKRHandler, *gin.Engine, string) {
 }
 
 func TestProjectOKROverviewOnlyListsSavedObjectives(t *testing.T) {
+	t.Parallel()
 	a, router, id := projectOKRFixture(t)
 	other, _ := a.Projects.Add(t.TempDir(), "No objective")
 	response := projectOKRRequest(t, router, "GET", "/okr", "", 200)
@@ -110,6 +123,7 @@ func decodeProjectOKR(t *testing.T, response *httptest.ResponseRecorder) *okr.Wo
 }
 
 func TestProjectOKRAPISavesDesiredTeamWithoutLaunchingSwarm(t *testing.T) {
+	t.Parallel()
 	a, router, projectID := projectOKRFixture(t)
 	var config okr.Config
 	if err := json.Unmarshal([]byte(projectOKRConfigJSON()), &config); err != nil {
@@ -138,6 +152,7 @@ func TestProjectOKRAPISavesDesiredTeamWithoutLaunchingSwarm(t *testing.T) {
 }
 
 func TestProjectOKRAPIHistoryRevisionsAndProjectAliases(t *testing.T) {
+	t.Parallel()
 	a, router, projectID := projectOKRFixture(t)
 	path := "/projects/" + projectID + "/okr"
 	if w := decodeProjectOKR(t, projectOKRRequest(t, router, "GET", path, "", 200)); w != nil {
@@ -179,6 +194,7 @@ func TestProjectOKRAPIHistoryRevisionsAndProjectAliases(t *testing.T) {
 }
 
 func TestProjectOKRAPIRejectsHistoryNullValuesAndMalformedInput(t *testing.T) {
+	t.Parallel()
 	_, router, projectID := projectOKRFixture(t)
 	path := "/projects/" + projectID + "/okr"
 	for _, body := range []string{
@@ -213,6 +229,7 @@ func TestProjectOKRAPIRejectsHistoryNullValuesAndMalformedInput(t *testing.T) {
 }
 
 func TestProjectOKRAPIBindsManagedSwarmByStableID(t *testing.T) {
+	t.Parallel()
 	const id = "sw-0123456789abcdef0123456789abcdef"
 	const other = "sw-1123456789abcdef0123456789abcdef"
 	for _, tc := range []struct {
@@ -271,6 +288,7 @@ func TestProjectOKRAPIBindsManagedSwarmByStableID(t *testing.T) {
 }
 
 func TestProjectOKRSwarmSyncChecksScopeWithoutBoundMembers(t *testing.T) {
+	t.Parallel()
 	_, router, id, config, snapshot, file := roleBindingFixture(t)
 	config.Team = nil
 	endpoint := "/projects/" + id + "/okr"
@@ -286,6 +304,7 @@ func TestProjectOKRSwarmSyncChecksScopeWithoutBoundMembers(t *testing.T) {
 }
 
 func TestProjectOKRCollectorAllowsMissingProjects(t *testing.T) {
+	t.Parallel()
 	a, _, _ := projectOKRFixture(t)
 	a.Projects = nil
 	ctx, cancel := context.WithCancel(context.Background())
@@ -298,6 +317,7 @@ func TestProjectOKRCollectorAllowsMissingProjects(t *testing.T) {
 }
 
 func TestProjectOKRMemoryChecksRevisionAndUnicode(t *testing.T) {
+	t.Parallel()
 	_, router, id := projectOKRFixture(t)
 	endpoint := "/projects/" + id + "/okr"
 	w := decodeProjectOKR(t, projectOKRRequest(t, router, "PUT", endpoint, projectOKRConfigJSON(), 200))
@@ -341,6 +361,7 @@ type okrAPITransport func(*http.Request) (*http.Response, error)
 func (f okrAPITransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestProjectOKRAPICollectionFailurePreservesLastKnownValue(t *testing.T) {
+	t.Parallel()
 	a, router, projectID := projectOKRFixture(t)
 	path := "/projects/" + projectID + "/okr"
 	config := strings.Replace(projectOKRConfigJSON(), `"source":"manual"`, `"source":"github","repo":"owner/repo","field":"stars"`, 1)
@@ -369,6 +390,7 @@ func TestProjectOKRAPICollectionFailurePreservesLastKnownValue(t *testing.T) {
 }
 
 func TestProjectOKRSyncAndSharedMemory(t *testing.T) {
+	t.Parallel()
 	a, router, id := projectOKRFixture(t)
 	endpoint := "/projects/" + id + "/okr"
 	w := decodeProjectOKR(t, projectOKRRequest(t, router, "PUT", endpoint, projectOKRConfigJSON(), 200))
@@ -409,6 +431,7 @@ func TestProjectOKRSyncAndSharedMemory(t *testing.T) {
 }
 
 func TestProjectOKRMemoryAppendPreservesPriorAndRejectsUnknownMode(t *testing.T) {
+	t.Parallel()
 	_, router, id := projectOKRFixture(t)
 	endpoint := "/projects/" + id + "/okr"
 	w := decodeProjectOKR(t, projectOKRRequest(t, router, "PUT", endpoint, projectOKRConfigJSON(), 200))

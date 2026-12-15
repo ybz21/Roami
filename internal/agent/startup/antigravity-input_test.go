@@ -7,6 +7,7 @@ import (
 )
 
 func TestAntigravityInputStartsOneExchangeWindow(t *testing.T) {
+	t.Parallel()
 	var terminal bytes.Buffer
 	input := antigravityInput{pty: &terminal, startupUntil: time.Now().Add(time.Second)}
 	_, _ = input.Write([]byte("\r"))
@@ -30,6 +31,7 @@ func TestAntigravityInputStartsOneExchangeWindow(t *testing.T) {
 }
 
 func TestAntigravityInputKeepsExpiredDeadline(t *testing.T) {
+	t.Parallel()
 	var terminal bytes.Buffer
 	input := antigravityInput{pty: &terminal, startupUntil: time.Now().Add(-time.Second)}
 	input.setAuthorizing(true)

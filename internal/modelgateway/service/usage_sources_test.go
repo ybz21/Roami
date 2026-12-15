@@ -10,6 +10,7 @@ import (
 )
 
 func TestUsageSourceFilteringIncludesLegacySessionsAndFiltersBeforeRecentLimit(t *testing.T) {
+	t.Parallel()
 	l := newLedger(t)
 	if err := l.accounting.Configure(testConfiguration(nil)); err != nil {
 		t.Fatal(err)
@@ -141,6 +142,7 @@ func TestUsageSourceFilteringIncludesLegacySessionsAndFiltersBeforeRecentLimit(t
 }
 
 func TestUsageSourceQueriesCannotSeparateDailyAdmission(t *testing.T) {
+	t.Parallel()
 	l := newLedger(t)
 	limit := 2.0
 	if err := l.accounting.Configure(testConfiguration(&limit)); err != nil {

@@ -77,6 +77,7 @@ func connectorFixture(t *testing.T, github bool) (*Store, string, *Workspace, Co
 }
 
 func TestConnectorBatchCommitReplayAndFileRecovery(t *testing.T) {
+	t.Parallel()
 	s, project, before, batch := connectorFixture(t, false)
 	after, err := s.RecordConnectorBatch("project", before.Revision, batch)
 	if err != nil {
@@ -113,6 +114,7 @@ func TestConnectorBatchCommitReplayAndFileRecovery(t *testing.T) {
 }
 
 func TestConnectorBatchConcurrentRetryPublishesOnce(t *testing.T) {
+	t.Parallel()
 	s, _, before, batch := connectorFixture(t, true)
 	var group sync.WaitGroup
 	for i := 0; i < 5; i++ {
@@ -132,6 +134,7 @@ func TestConnectorBatchConcurrentRetryPublishesOnce(t *testing.T) {
 }
 
 func TestConnectorBatchRejectsInvalidEvidenceWithoutChangingFacts(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"unit", "metric", "duplicate", "null", "source", "package", "evidence", "path", "future", "window", "date", "script"} {
 		t.Run(name, func(t *testing.T) {
 			s, project, before, batch := connectorFixture(t, false)
@@ -185,6 +188,7 @@ func TestConnectorBatchRejectsInvalidEvidenceWithoutChangingFacts(t *testing.T) 
 }
 
 func TestConnectorBindingCodeChangesRequireConfirmationAndLegacyClientsPreserveBinding(t *testing.T) {
+	t.Parallel()
 	s, project, before, batch := connectorFixture(t, false)
 	config := before.Config
 	config.Connectors = nil
@@ -218,6 +222,7 @@ func TestConnectorBindingCodeChangesRequireConfirmationAndLegacyClientsPreserveB
 }
 
 func TestGitHubSkillBatchRequiresRepositoryIdentityAndExactRawCounts(t *testing.T) {
+	t.Parallel()
 	s, project, before, batch := connectorFixture(t, true)
 	wrong := 9.0
 	batch.Values[0].Value = &wrong
@@ -245,6 +250,7 @@ func TestGitHubSkillBatchRequiresRepositoryIdentityAndExactRawCounts(t *testing.
 }
 
 func TestConnectorPackageAndEvidenceRejectSymlinks(t *testing.T) {
+	t.Parallel()
 	s, project, before, batch := connectorFixture(t, false)
 	file := filepath.Join(project, batch.Evidence[0].Path)
 	if err := os.Remove(file); err != nil {
@@ -268,6 +274,7 @@ func TestConnectorPackageAndEvidenceRejectSymlinks(t *testing.T) {
 }
 
 func TestConnectorBatchReceiptExportIsJSON(t *testing.T) {
+	t.Parallel()
 	s, project, before, batch := connectorFixture(t, true)
 	after, err := s.RecordConnectorBatch("project", before.Revision, batch)
 	if err != nil {
@@ -292,6 +299,7 @@ func TestConnectorBatchReceiptExportIsJSON(t *testing.T) {
 }
 
 func TestGitHubPreparedSkillBatchPublishesExactCandidate(t *testing.T) {
+	t.Parallel()
 	s, project, before, _ := connectorFixture(t, true)
 	script, err := os.ReadFile("skills/okr-development/parts/connectors/github/scripts/prepare_batch.py")
 	if err != nil {
