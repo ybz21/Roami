@@ -166,6 +166,7 @@ export default {
   'quickCmd.add': 'Add shortcut',
   'quickCmd.addOk': 'Add',
   'composer.nativeModelHint': 'Changes the default model and effort for future local tasks.',
+  'composer.sessionModelHint': 'Switches the model used for the next turn in this session.',
   'composer.effort.default': 'Default',
   'composer.effort.none': 'Off',
   'composer.effort.minimal': 'Minimal',

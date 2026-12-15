@@ -174,6 +174,9 @@ class NativeSessions:
             else "open",
             "closureError": session.get("session_close_error"),
             "revision": session["revision"],
+            "model": intent.get("model"),
+            "freeOnly": bool(intent.get("freeOnly")),
+            "standalone": bool(intent.get("standalone")),
             "createdAt": datetime.fromtimestamp(session["created_ms"] / 1000, UTC).isoformat(),
             "storageDirectory": str(self.root / session["id"]),
             "committedSeq": session["last_seq"],
@@ -183,16 +186,64 @@ class NativeSessions:
         }
 
     async def rename(self, owner, ident, name):
-        label = name.strip()
-        if not label:
-            raise DomainError("SESSION_NAME_REQUIRED", 422)
+        return await self.update(owner, ident, name=name, has_name=True)
+
+    async def update(
+        self,
+        owner,
+        ident,
+        *,
+        name=None,
+        model=None,
+        free_only=None,
+        has_name=False,
+        has_model=False,
+        has_free_only=False,
+    ):
+        if not (has_name or has_model or has_free_only):
+            raise DomainError("SESSION_UPDATE_REQUIRED", 422)
+        label = None
+        if has_name:
+            if not isinstance(name, str) or not name.strip():
+                raise DomainError("SESSION_NAME_REQUIRED", 422)
+            label = name.strip()
+        next_model = None
+        if has_model and model is not None:
+            if not isinstance(model, str) or len(model) > 300:
+                raise DomainError("INVALID_TASK_MODEL", 422)
+            cleaned = model.strip()
+            next_model = None if not cleaned or cleaned == "auto" else cleaned
 
         def write(db):
             session = self._get(db, owner, ident)
             if session.get("session_closure") in {"closed", "closing", "unknown"}:
                 raise DomainError("TASK_SESSION_CLOSED", 409)
-            db.execute("UPDATE native_sessions SET label=? WHERE id=?", (label, ident))
-            return {"id": ident, "label": label}
+            if has_name:
+                db.execute("UPDATE native_sessions SET label=? WHERE id=?", (label, ident))
+            intent = json.loads(session["intent_json"])
+            if has_model or has_free_only:
+                if "initialIntent" not in intent:
+                    intent["initialIntent"] = dict(intent)
+                if has_model:
+                    if next_model is None:
+                        intent.pop("model", None)
+                    else:
+                        intent["model"] = next_model
+                if has_free_only:
+                    if free_only:
+                        intent["freeOnly"] = True
+                    else:
+                        intent.pop("freeOnly", None)
+                db.execute(
+                    "UPDATE tasks SET intent_json=?,updated_ms=? WHERE id=?",
+                    (encoded(intent), now_ms(), session["task_id"]),
+                )
+            updated = self._get(db, owner, ident)
+            meta = self.metadata(updated)
+            result = {"id": ident, "label": meta["title"]}
+            if has_model or has_free_only:
+                result.update(model=meta["model"], freeOnly=meta["freeOnly"])
+            return result
 
         return await self.db.call(write, write=True)
 

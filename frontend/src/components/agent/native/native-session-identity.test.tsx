@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, expect, it, vi } from 'vitest'
 import NativeSession from './NativeSession'
 const state = vi.hoisted(() => ({ metadata: {} as Record<string, unknown>, task: vi.fn(), api: vi.fn(), refresh: vi.fn() }))
-vi.mock('../workspace/useAgentData', () => ({ useAgentData: (path: string) => ({ value: path.endsWith('/conversation') ? { messages: [] } : state.metadata, loading: false, failed: false, refresh: state.refresh }) }))
+vi.mock('../workspace/useAgentData', () => ({ useAgentData: (path: string | null) => ({ value: path?.endsWith('/conversation') ? { messages: [] } : path ? state.metadata : null, loading: false, failed: false, refresh: state.refresh }) }))
 vi.mock('../tasks/useAgentTask', () => ({ useAgentTask: state.task }))
 vi.mock('../chat/useAgentModels', () => ({ useAgentModels: () => ({ models: [] }) }))
 vi.mock('../../chat/VoiceInput', () => ({ default: () => null }))

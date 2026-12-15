@@ -66,22 +66,23 @@ async def test_parallel_model_choices_share_connection_without_mutating_default(
     assert provider.with_model("auto").model == "default-worker"
 
 
+class SelectedModel(ConversationModel):
+    def __init__(self):
+        self.seen = []
+
+    def with_model(self, model, *, free_only=False):
+        selected = copy(self)
+        selected.model = model
+        selected.free_only = free_only
+        return selected
+
+    async def stream(self, messages, tools):
+        self.seen.append((self.model, getattr(self, "free_only", False)))
+        async for event in super().stream(messages, tools):
+            yield event
+
+
 async def test_native_task_execution_receives_selected_model(store):
-    class SelectedModel(ConversationModel):
-        def __init__(self):
-            self.seen = []
-
-        def with_model(self, model, *, free_only=False):
-            selected = copy(self)
-            selected.model = model
-            selected.free_only = free_only
-            return selected
-
-        async def stream(self, messages, tools):
-            self.seen.append((self.model, getattr(self, "free_only", False)))
-            async for event in super().stream(messages, tools):
-                yield event
-
     provider = SelectedModel()
     runtime = Runtime(store, provider)
     await runtime.start()
@@ -144,5 +145,166 @@ async def test_native_session_http_is_idempotent_and_owned(store):
                     headers={"X-Roami-Owner": "bob"},
                 )
             ).status_code == 404
+            # Standalone native sessions must not pollute the owner's Home main conversation.
+            main = await runtime.conversations.main("alice")
+            main_messages = await store.call(
+                lambda db: db.execute(
+                    "SELECT id FROM messages WHERE conversation_id=?", (main["id"],)
+                ).fetchall()
+            )
+            assert main_messages == []
+            assert detail["task"]["origin_conversation_id"] == receipt["conversationId"]
+            assert receipt["conversationId"] != main["id"]
     finally:
+        await runtime.close()
+
+
+async def test_standalone_native_session_supports_model_switch_and_clean_steer(store):
+    provider = SelectedModel()
+    runtime = Runtime(store, provider)
+    await runtime.start()
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=create_app(runtime)),
+            base_url="http://test",
+            headers={"X-Roami-Owner": "alice"},
+        ) as client:
+            main = await runtime.conversations.main("alice")
+            created = await client.post(
+                "/v1/native-sessions",
+                json={
+                    "requestKey": "standalone-1",
+                    "title": "Build",
+                    "task": "Initial step",
+                    "model": "first-model",
+                },
+            )
+            assert created.status_code == 202, created.text
+            receipt = created.json()["data"]
+            session_id = receipt["session"][6:]
+            task_id = receipt["taskId"]
+
+            await until(
+                store,
+                lambda db: row(
+                    db,
+                    "SELECT id FROM tasks WHERE id=? AND state='succeeded'",
+                    (task_id,),
+                ),
+            )
+            assert ("first-model", False) in provider.seen
+
+            # Switch model for this session only via PATCH /v1/native-sessions/{id}.
+            patched = await client.patch(
+                f"/v1/native-sessions/{session_id}",
+                json={"model": "second-model"},
+            )
+            assert patched.status_code == 200, patched.text
+            assert patched.json()["data"]["model"] == "second-model"
+            meta = (await client.get(f"/v1/native-sessions/{session_id}")).json()["data"]
+            assert meta["model"] == "second-model"
+
+            # Follow-up steer runs on the newly selected model and never duplicates user messages
+            # or leaks anything to Home main conversation.
+            steered = await client.post(
+                f"/v1/tasks/{task_id}/steer",
+                json={"requestKey": "steer-1", "text": "Follow up", "revision": 1},
+            )
+            assert steered.status_code == 202, steered.text
+            await until(
+                store,
+                lambda db: row(
+                    db,
+                    "SELECT id FROM tasks WHERE id=? AND revision=2 AND state='succeeded'",
+                    (task_id,),
+                ),
+            )
+            assert ("second-model", False) in provider.seen
+
+            convo = (await client.get(f"/v1/native-sessions/{session_id}/conversation")).json()[
+                "data"
+            ]
+            user_texts = [m["content"]["text"] for m in convo["messages"] if m["role"] == "user"]
+            assert user_texts == ["Initial step", "Follow up"]
+
+            main_messages = await store.call(
+                lambda db: db.execute(
+                    "SELECT id FROM messages WHERE conversation_id=?", (main["id"],)
+                ).fetchall()
+            )
+            main_turns = await store.call(
+                lambda db: db.execute(
+                    "SELECT id FROM turns WHERE conversation_id=?", (main["id"],)
+                ).fetchall()
+            )
+            assert main_messages == []
+            assert main_turns == []
+    finally:
+        await runtime.close()
+
+
+async def test_standalone_native_sessions_run_concurrent_independent_loops(store, tmp_path):
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    active = 0
+    peak = 0
+
+    class ConcurrentModel(ConversationModel):
+        def with_model(self, model, *, free_only=False):
+            return self
+
+        async def stream(self, messages, tools):
+            nonlocal active, peak
+            active += 1
+            peak = max(peak, active)
+            if peak >= 2:
+                entered.set()
+            await asyncio.wait_for(release.wait(), timeout=5)
+            active -= 1
+            async for event in super().stream(messages, tools):
+                yield event
+
+    workdir = tmp_path / "repo"
+    workdir.mkdir()
+    runtime = Runtime(store, ConcurrentModel(), settings=Settings(workers=1))
+    await runtime.start()
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=create_app(runtime)),
+            base_url="http://test",
+            headers={"X-Roami-Owner": "alice"},
+        ) as client:
+            first = await client.post(
+                "/v1/native-sessions",
+                json={
+                    "requestKey": "concurrent-1",
+                    "title": "Agent 1",
+                    "task": "Work one",
+                    "directory": str(workdir),
+                },
+            )
+            second = await client.post(
+                "/v1/native-sessions",
+                json={
+                    "requestKey": "concurrent-2",
+                    "title": "Agent 2",
+                    "task": "Work two",
+                    "directory": str(workdir),
+                },
+            )
+            assert first.status_code == 202 and second.status_code == 202
+            await asyncio.wait_for(entered.wait(), timeout=5)
+            assert peak == 2
+            release.set()
+            for receipt in (first.json()["data"], second.json()["data"]):
+                await until(
+                    store,
+                    lambda db, tid=receipt["taskId"]: row(
+                        db,
+                        "SELECT id FROM tasks WHERE id=? AND state='succeeded'",
+                        (tid,),
+                    ),
+                )
+    finally:
+        release.set()
         await runtime.close()

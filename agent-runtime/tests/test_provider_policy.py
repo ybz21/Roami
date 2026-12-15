@@ -394,3 +394,29 @@ async def test_prompt_manifests_partition_identical_text_by_endpoint_model_and_c
     assert len({item["prefix_sha256"] for item in records}) == 4
     assert records[0]["provider_key"] == records[2]["provider_key"] == records[3]["provider_key"]
     assert records[0]["provider_key"] != records[1]["provider_key"]
+
+
+async def test_unbounded_timeout_fails_fast_on_excessive_retry_after():
+    calls, sleeps = [], []
+
+    async def handle(request):
+        calls.append(request)
+        return httpx.Response(429, headers={"Retry-After": "1461786"})
+
+    async def sleep(delay):
+        sleeps.append(delay)
+
+    model = ChatCompletions(
+        "https://provider.invalid/v1",
+        "fixture",
+        timeout=0,
+        client=httpx.AsyncClient(transport=httpx.MockTransport(handle)),
+        sleep=sleep,
+    )
+    try:
+        with pytest.raises(DomainError, match="^MODEL_HTTP_429$"):
+            _ = [part async for part in model.stream([], [])]
+        assert len(calls) == 1
+        assert sleeps == []
+    finally:
+        await model.close()

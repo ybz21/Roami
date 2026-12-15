@@ -11,16 +11,20 @@ vi.mock('../../../layout', () => ({ useLayout: () => ({ phone: false }) }))
 vi.mock('../../../api', () => ({ api: vi.fn() }))
 vi.mock('../../../i18n', () => ({ useI18n: () => ({ t: (key: string, params?: Record<string, unknown>) => key + (params ? ' ' + Object.values(params).join(' ') : ''), locale: 'en-US' }) }))
 vi.mock('../../cluster/node-url', async importOriginal => ({ ...await importOriginal<typeof import('../../cluster/node-url')>(), currentNodeId: () => 'selected', useCurrentNodeId: () => 'selected', nodeApi: (path: string) => '/n/selected/api' + path }))
-vi.mock('antd', () => ({
-  Dropdown: ({ children }: any) => <>{children}</>,
-  App: { useApp: () => ({ message: { error: vi.fn() } }) },
-  Button: ({ children, loading: _loading, danger: _danger, ...props }: any) => <button {...props}>{children}</button>,
-  Input: { TextArea: ({ autoSize: _auto, onPressEnter: _enter, ...props }: any) => <textarea {...props} /> },
-  Spin: () => <span role="progressbar" />,
-  Modal: ({ open, title, children, okText, cancelText, onOk, onCancel }: any) => open ? <div role="dialog">{title}{children}<button onClick={onOk}>{okText}</button><button onClick={onCancel}>{cancelText || 'common.cancel'}</button></div> : null,
-  Segmented: ({ value, options, onChange }: any) => <div role="tablist">{options.map((item: any) => <button type="button" role="tab" key={item.value} aria-selected={value === item.value} onClick={() => onChange(item.value)}>{item.label}</button>)}</div>,
-  Select: ({ value, options, onChange, ...props }: any) => <select {...props} value={value} onChange={e => onChange(e.target.value)}>{options.map((item: any) => <option key={item.value} value={item.value}>{item.label}</option>)}</select>,
-}))
+vi.mock('antd', () => {
+  const Input: any = ({ allowClear: _clear, prefix: _prefix, ...props }: any) => <input {...props} />
+  Input.TextArea = ({ autoSize: _auto, onPressEnter: _enter, ...props }: any) => <textarea {...props} />
+  return {
+    Dropdown: ({ children, menu }: any) => <>{children}{menu?.items?.map((item: any) => <button key={item.key} type="button" role="menuitem" disabled={item.disabled} onClick={() => menu.onClick?.({ key: item.key })}>{item.label}</button>)}</>,
+    App: { useApp: () => ({ message: { error: vi.fn() } }) },
+    Button: ({ children, loading: _loading, danger: _danger, ...props }: any) => <button {...props}>{children}</button>,
+    Input,
+    Spin: () => <span role="progressbar" />,
+    Modal: ({ open, title, children, okText, cancelText, onOk, onCancel }: any) => open ? <div role="dialog">{title}{children}{okText && <button onClick={onOk}>{okText}</button>}<button onClick={onCancel}>{cancelText || 'common.cancel'}</button></div> : null,
+    Segmented: ({ value, options, onChange }: any) => <div role="tablist">{options.map((item: any) => <button type="button" role="tab" key={item.value} aria-selected={value === item.value} onClick={() => onChange(item.value)}>{item.label}</button>)}</div>,
+    Select: ({ value, options, onChange, ...props }: any) => <select {...props} value={value} onChange={e => onChange(e.target.value)}>{options.map((item: any) => <option key={item.value} value={item.value}>{item.label}</option>)}</select>,
+  }
+})
 afterEach(() => { clearAgentDataCache(); cleanup(); localStorage.clear(); vi.useRealTimers(); vi.resetAllMocks() })
 
 const task = (id: string, parent?: string, revision = 1) => ({ id, parent_task_id: parent, revision, state: 'succeeded', intent_json: JSON.stringify({ goal: 'Goal ' + id }) })
@@ -617,7 +621,7 @@ it('keeps a running professional session visible while its provider context is s
   expect(screen.getByRole('button', { name: 'agent.task.enterSession' })).toBeTruthy()
 })
 
-it('loads native execution steps on demand and retains the draft across tabs and failed continuation', async () => {
+it('loads native execution steps on demand from the plus menu and retains the draft across failed continuation', async () => {
   let reject = true
   const posts: any[] = []
   vi.mocked(api).mockImplementation(async (method, path, body) => {
@@ -630,22 +634,23 @@ it('loads native execution steps on demand and retains the draft across tabs and
     if (path.startsWith('/agent/artifacts')) return { data: [] }
     return { data: detail('original') }
   })
-  render(<NativeSession id="native-id" node="selected" projects={[]} onChanged={vi.fn()} />)
+  const view = render(<NativeSession id="native-id" node="selected" projects={[]} onChanged={vi.fn()} />)
   await screen.findByText('Goal original')
+  expect(view.container.querySelector('.session-chat-shell')).toBeTruthy()
+  expect(screen.queryAllByRole('tab')).toHaveLength(0)
   expect(vi.mocked(api).mock.calls.some(([, path]) => path.endsWith('/activities'))).toBe(false)
   fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Keep the draft' } })
-  fireEvent.click(screen.getByRole('tab', { name: 'agent.task.sessionTab.process' }))
+  fireEvent.click(screen.getByRole('button', { name: 'chat.more' }))
+  fireEvent.click(await screen.findByText('agent.task.sessionTab.process'))
   await screen.findByText('agent.activity.shell shell')
   fireEvent.click(screen.getByRole('button', { name: /agent.activity.shell/ }))
   await screen.findByText(/node build.mjs/)
-  fireEvent.click(screen.getByRole('tab', { name: 'agent.task.sessionTab.artifacts' }))
-  await screen.findByText('agent.task.noArtifacts')
+  fireEvent.click(screen.getByRole('button', { name: 'common.cancel' }))
   expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('Keep the draft')
   fireEvent.click(screen.getByRole('button', { name: 'agent.send' }))
   await screen.findByRole('alert')
   expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('Keep the draft')
   reject = false
-  fireEvent.click(screen.getByRole('tab', { name: 'agent.task.sessionTab.conversation' }))
   await waitFor(() => expect((screen.getByRole('button', { name: 'agent.send' }) as HTMLButtonElement).disabled).toBe(false))
   fireEvent.click(screen.getByRole('button', { name: 'agent.send' }))
   await waitFor(() => expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe(''))
@@ -665,7 +670,8 @@ it('separates native deliverables by execution and keeps task failure visible du
   })
   render(<NativeSession id="native-id" node="selected" projects={[]} onChanged={vi.fn()} />)
   await screen.findByText('Goal original')
-  fireEvent.click(screen.getByRole('tab', { name: 'agent.task.sessionTab.artifacts' }))
+  fireEvent.click(screen.getByRole('button', { name: 'chat.more' }))
+  fireEvent.click(await screen.findByText('agent.task.sessionTab.artifacts'))
   await screen.findByText('agent.task.currentArtifacts')
   expect(screen.getByText('agent.task.previousArtifacts')).toBeTruthy()
   expect(screen.getByText('agent.task.otherArtifacts')).toBeTruthy()
@@ -679,7 +685,6 @@ it('separates native deliverables by execution and keeps task failure visible du
   expect(preview.getAttribute('href')).toContain('#/artifact/current?')
   expect(new URLSearchParams(preview.getAttribute('href')!.split('?')[1]).get('node')).toBe('selected')
   expect(screen.queryByRole('img', { name: 'current.png' })).toBeNull()
-  expect(screen.queryByRole('dialog')).toBeNull()
 })
 
 
@@ -731,6 +736,28 @@ it('shows a model authentication failure in chat while keeping the session avail
   expect(await screen.findByRole('alert')).toHaveProperty('textContent', 'agent.task.failure.authentication')
   expect(screen.getByRole('textbox').hasAttribute('disabled')).toBe(false)
   expect(screen.queryByText('MODEL_HTTP_401')).toBeNull()
+})
+
+it('shows rate-limit failure and keeps the per-session model picker interactive even with an explicit session model', async () => {
+  const patches: any[] = []
+  vi.mocked(api).mockImplementation(async (method, path, body) => {
+    if (method === 'PATCH') { patches.push({ path, body }); return { data: { id: 'rate', label: 'Chat', model: (body as any).model, freeOnly: false } } }
+    if (path === '/agent/native-sessions/rate') return { data: { nativeSessionId: 'rate', taskId: 'one', title: 'Chat', model: 'qwen-plan' } }
+    if (path.endsWith('/conversation')) return { data: { messages: [], before: null } }
+    if (path.endsWith('/resources')) return { data: controls() }
+    if (path.startsWith('/agent/artifacts')) return { data: [] }
+    if (path === '/agent/model-settings') return { data: { main: { baseUrl: 'http://127.0.0.1:41155/v1', model: 'qwen-plan' }, worker: { baseUrl: 'http://127.0.0.1:41155/v1', model: 'qwen-plan' } } }
+    if (path === '/agent/model-gateway/catalog') return { data: { baseUrl: 'http://127.0.0.1:41155', revision: 'rev-1', sources: [{ id: 's1', name: 'qwen-plan', sourceKey: 'qwen-plan', protocol: 'openai-completions' }, { id: 's2', name: 'guiji', sourceKey: 'guiji', protocol: 'openai-completions' }], models: [{ id: 'qwen-plan', name: 'deepseek-v4.1-flash', protocol: 'openai-completions', enabled: true, candidates: [{ sourceId: 's1', model: 'deepseek-v4.1-flash' }] }, { id: 'guiji-ds', name: 'guiji-ds', protocol: 'openai-completions', enabled: true, candidates: [{ sourceId: 's2', model: 'guiji-ds' }] }] } }
+    if (path.startsWith('/agent/model-gateway/models')) return { data: { revision: 'rev-1', models: [] } }
+    return { data: { ...detail('one'), task: { ...task('one'), state: 'failed', intent_json: JSON.stringify({ model: 'qwen-plan' }) }, attempts: [{ id: 'run', revision: 1, state: 'failed', result: { summary: 'MODEL_HTTP_429' } }] } }
+  })
+  render(<NativeSession id="rate" node="selected" projects={[]} onChanged={vi.fn()} />)
+  expect(await screen.findByRole('alert')).toHaveProperty('textContent', 'agent.task.failure.rateLimit')
+  const picker = screen.getByRole('button', { name: /agent\.models\.trigger/ })
+  expect(picker.hasAttribute('disabled')).toBe(false)
+  fireEvent.click(picker)
+  fireEvent.click(await screen.findByRole('option', { name: /guiji-ds/ }))
+  await waitFor(() => expect(patches).toEqual([{ path: '/agent/native-sessions/rate', body: { model: 'guiji-ds' } }]))
 })
 
 

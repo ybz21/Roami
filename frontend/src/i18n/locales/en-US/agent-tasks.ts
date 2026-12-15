@@ -140,6 +140,7 @@ export default {
   'agent.task.failure.browser': 'Browser connection failed. Check the browser service before continuing.',
   'agent.task.failure.toolProgress': 'The tool call could not be corrected. The task has stopped.',
   'agent.task.failure.authentication': 'Model authentication failed. Repair the connection before continuing; creating another task will not fix it.',
+  'agent.task.failure.rateLimit': 'Model rate limit or quota reached. Switch models and retry.',
   'agent.task.failure.deadline': 'Execution reached its deadline or was interrupted. Inspect logs and existing outputs before continuing the original task.',
   'agent.task.failure.steps': 'Execution reached its step limit. Inspect existing progress before repeating work.',
   'agent.task.failure.workspace': 'Task workspace is unavailable. Check the actual project and directory before retrying.',

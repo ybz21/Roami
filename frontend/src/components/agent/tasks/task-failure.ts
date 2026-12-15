@@ -4,6 +4,7 @@ const reasons: Record<string, string> = {
   WEB_RETRIEVAL_EVIDENCE_MISSING: 'retrieval',
   TOOL_ARGUMENT_REPAIR_STALLED: 'toolProgress',
   MODEL_HTTP_401: 'authentication', MODEL_HTTP_403: 'authentication',
+  MODEL_HTTP_429: 'rateLimit',
   MODEL_DEADLINE: 'deadline', EXECUTION_DEADLINE_OR_INTERRUPTION: 'deadline', TASK_BUDGET_EXCEEDED: 'deadline',
   AGENT_STEP_LIMIT: 'steps',
   WORKSPACE_STALE: 'workspace', UNKNOWN_WORKSPACE: 'workspace', WORKSPACE_PROJECT_MISMATCH: 'workspace',

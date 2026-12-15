@@ -140,6 +140,7 @@ export default {
   'agent.task.failure.browser': '浏览器连接失败，检查浏览器服务后可继续任务。',
   'agent.task.failure.toolProgress': '工具调用未能修正，任务已停止。',
   'agent.task.failure.authentication': '模型鉴权失败。需修复连接配置后继续，重复建任务无法解决。',
+  'agent.task.failure.rateLimit': '模型限流或额度已耗尽。请切换模型后重试。',
   'agent.task.failure.deadline': '执行达到时限或被中断。先检查日志和已有产物，再续接原任务。',
   'agent.task.failure.steps': '达到执行步数上限。先检查已有进展，避免从头重复执行。',
   'agent.task.failure.workspace': '任务工作区不可用。请核对真实项目和目录，不能猜测路径重试。',

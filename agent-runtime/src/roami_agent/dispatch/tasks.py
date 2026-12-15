@@ -89,8 +89,19 @@ class Tasks:
         bind_task=None,
         member_instance_id=None,
         resolve_member_instance=None,
+        standalone=False,
     ):
         if not key or len(key) > 200 or not goal.strip() or not is_executor(executor):
+            raise DomainError("INVALID_TASK")
+        if standalone and (
+            executor != "native"
+            or parent_task_id
+            or from_message_id
+            or member_instance_id is not None
+            or resolve_member_instance is not None
+            or source_turn_id
+            or source_assistant_message_id
+        ):
             raise DomainError("INVALID_TASK")
         if model is not None and (
             target
@@ -174,6 +185,8 @@ class Tasks:
             spec["freeOnly"] = True
         if title is not None:
             spec["title"] = title
+        if standalone:
+            spec["standalone"] = True
         if routing_decision is not None:
             spec["routingDecision"] = routing_decision
         if source_turn_id or source_assistant_message_id:
@@ -193,7 +206,7 @@ class Tasks:
                 resolve_member_instance(db) if resolve_member_instance else member_instance_id
             )
             task_spec = {**spec, **({"memberInstanceId": instance_id} if instance_id else {})}
-            c = owned(db, owner, cid)
+            c = None if standalone else owned(db, owner, cid)
             if source_turn_id or source_assistant_message_id:
                 if not row(
                     db,
@@ -216,7 +229,12 @@ class Tasks:
                 stored_spec = json.loads(task["intent_json"])
                 stored_spec = dict(stored_spec.get("initialIntent", stored_spec))
                 stored_spec.pop("parentTaskRevision", None)
-                if stored_spec != task_spec or task["origin_conversation_id"] != cid:
+                owner_matches = (
+                    task["owner_id"] == owner
+                    if standalone
+                    else task["origin_conversation_id"] == cid
+                )
+                if stored_spec != task_spec or not owner_matches:
                     raise DomainError("TASK_KEY_CONFLICT", 409)
                 return admitted(db, task)
             if (
@@ -345,24 +363,55 @@ class Tasks:
                 ).fetchone()[0]
                 if self.max_children and active >= self.max_children:
                     raise DomainError("TASK_CONCURRENCY_EXCEEDED", 409)
-            transcript = history(db, c["active_branch_id"])
-            origin = next(
-                (
-                    m
-                    for m in reversed(transcript)
-                    if m["role"] == "user"
-                    and (not origin_message_id or m["id"] == origin_message_id)
-                ),
-                None,
-            )
-            if record_intent:
+            standalone_child = standalone_branch = None
+            if standalone:
+                standalone_child, standalone_branch = identity(), identity()
+                db.execute("INSERT OR IGNORE INTO owner_versions(owner_id) VALUES(?)", (owner,))
+                db.execute(
+                    "INSERT INTO conversations(id,owner_id,title,created_ms,updated_ms) VALUES(?,?,?,?,?)",
+                    (standalone_child, owner, (title or goal)[:100], now_ms(), now_ms()),
+                )
+                db.execute(
+                    "INSERT INTO branches(id,conversation_id,parent_branch_id,fork_message_id,created_ms) VALUES(?,?,NULL,NULL,?)",
+                    (standalone_branch, standalone_child, now_ms()),
+                )
+                db.execute(
+                    "UPDATE conversations SET active_branch_id=? WHERE id=?",
+                    (standalone_branch, standalone_child),
+                )
+                origin_cid, origin_branch_id = standalone_child, standalone_branch
+                # Insert as pending first so updating to completed after register_native_session
+                # emits message.committed in seq order after session.created.
                 mid = message(
-                    db, cid, c["active_branch_id"], "user", {"text": goal, "taskIntent": True}
+                    db,
+                    standalone_child,
+                    standalone_branch,
+                    "user",
+                    {"text": goal, "displayText": goal},
+                    status="pending",
                 )
                 origin = row(db, "SELECT * FROM messages WHERE id=?", (mid,))
-                event(db, cid, "task.intent", {"messageId": mid}, message_id=mid)
-            if not origin:
-                raise DomainError("TASK_REQUIRES_ORIGIN_MESSAGE", 409)
+                transcript = []
+            else:
+                origin_cid, origin_branch_id = cid, c["active_branch_id"]
+                transcript = history(db, origin_branch_id)
+                origin = next(
+                    (
+                        m
+                        for m in reversed(transcript)
+                        if m["role"] == "user"
+                        and (not origin_message_id or m["id"] == origin_message_id)
+                    ),
+                    None,
+                )
+                if record_intent:
+                    mid = message(
+                        db, origin_cid, origin_branch_id, "user", {"text": goal, "taskIntent": True}
+                    )
+                    origin = row(db, "SELECT * FROM messages WHERE id=?", (mid,))
+                    event(db, origin_cid, "task.intent", {"messageId": mid}, message_id=mid)
+                if not origin:
+                    raise DomainError("TASK_REQUIRES_ORIGIN_MESSAGE", 409)
             if source_turn_id and not parent_task_id:
                 source_turn = row(db, "SELECT * FROM turns WHERE id=?", (source_turn_id,))
                 if unresolved_repeated_requests(db, dict(source_turn, owner_id=owner), origin):
@@ -435,8 +484,8 @@ class Tasks:
                 (
                     tid,
                     owner,
-                    cid,
-                    c["active_branch_id"],
+                    origin_cid,
+                    origin_branch_id,
                     origin["id"],
                     parent_task_id,
                     encoded(task_spec),
@@ -456,57 +505,63 @@ class Tasks:
             )
             branch_id = None
             if executor == "native":
-                if instance_id:
-                    from roami_agent.storage.member_instances import native_task_instance
-
-                    instance = native_task_instance(db, owner, cid, instance_id, key)
-                    if instance["task_id"] is not None:
-                        raise DomainError("MEMBER_INSTANCE_BINDING_CONFLICT", 409)
-                    child, branch_id = instance["conversation_id"], instance["branch_id"]
+                if standalone:
+                    child, branch_id = standalone_child, standalone_branch
+                    register_native_session(db, tid, child, branch_id)
+                    db.execute("UPDATE messages SET status='completed' WHERE id=?", (origin["id"],))
                 else:
-                    child, branch_id = identity(), identity()
-                    db.execute(
-                        "INSERT INTO conversations(id,owner_id,title,created_ms,updated_ms) VALUES(?,?,?,?,?)",
-                        (child, owner, "Task: " + goal[:100], now_ms(), now_ms()),
-                    )
-                    db.execute(
-                        "INSERT INTO branches(id,conversation_id,parent_branch_id,fork_message_id,created_ms) VALUES(?,?,?,?,?)",
-                        (
-                            branch_id,
-                            child,
-                            fork_point["branch_id"] if fork_point else None,
-                            from_message_id,
-                            now_ms(),
-                        ),
-                    )
-                    db.execute(
-                        "UPDATE conversations SET active_branch_id=? WHERE id=?", (branch_id, child)
-                    )
-                register_native_session(db, tid, child, branch_id)
-                source_content = json.loads(origin["content_json"])
-                resource_only = (spec.get("target") or {}).get("resourceOnly")
-                child_content = {"text": goal}
-                if not fork_point or resource_only:
-                    seed = (
-                        "Original user request (defines the requested facts and scope):\n"
-                        + source_content.get("text", "")
-                        + "\n\nDelegated goal (context only; do not broaden or change the original request):\n"
-                        + goal
-                    )
-                    child_content["text"] = seed
-                    if not resource_only:
-                        child_content.update(
-                            text=seed
-                            + "\n\nComplete only the delegated part. Original user contracts override conflicting "
-                            "coordinator interpretations. If the user supplied an output schema, keep its "
-                            "exact fields/types; extra factual metadata belongs in a requested report unless "
-                            "the user allowed extensions. Coordinator-added formulas or checks are proposals, "
-                            "not user requirements.",
-                            displayText=goal,
+                    if instance_id:
+                        from roami_agent.storage.member_instances import native_task_instance
+
+                        instance = native_task_instance(db, owner, origin_cid, instance_id, key)
+                        if instance["task_id"] is not None:
+                            raise DomainError("MEMBER_INSTANCE_BINDING_CONFLICT", 409)
+                        child, branch_id = instance["conversation_id"], instance["branch_id"]
+                    else:
+                        child, branch_id = identity(), identity()
+                        db.execute(
+                            "INSERT INTO conversations(id,owner_id,title,created_ms,updated_ms) VALUES(?,?,?,?,?)",
+                            (child, owner, "Task: " + goal[:100], now_ms(), now_ms()),
                         )
-                if source_content.get("attachments"):
-                    child_content["attachments"] = source_content["attachments"]
-                message(db, child, branch_id, "user", child_content)
+                        db.execute(
+                            "INSERT INTO branches(id,conversation_id,parent_branch_id,fork_message_id,created_ms) VALUES(?,?,?,?,?)",
+                            (
+                                branch_id,
+                                child,
+                                fork_point["branch_id"] if fork_point else None,
+                                from_message_id,
+                                now_ms(),
+                            ),
+                        )
+                        db.execute(
+                            "UPDATE conversations SET active_branch_id=? WHERE id=?",
+                            (branch_id, child),
+                        )
+                    register_native_session(db, tid, child, branch_id)
+                    source_content = json.loads(origin["content_json"])
+                    resource_only = (spec.get("target") or {}).get("resourceOnly")
+                    child_content = {"text": goal}
+                    if not fork_point or resource_only:
+                        seed = (
+                            "Original user request (defines the requested facts and scope):\n"
+                            + source_content.get("text", "")
+                            + "\n\nDelegated goal (context only; do not broaden or change the original request):\n"
+                            + goal
+                        )
+                        child_content["text"] = seed
+                        if not resource_only:
+                            child_content.update(
+                                text=seed
+                                + "\n\nComplete only the delegated part. Original user contracts override conflicting "
+                                "coordinator interpretations. If the user supplied an output schema, keep its "
+                                "exact fields/types; extra factual metadata belongs in a requested report unless "
+                                "the user allowed extensions. Coordinator-added formulas or checks are proposals, "
+                                "not user requirements.",
+                                displayText=goal,
+                            )
+                    if source_content.get("attachments"):
+                        child_content["attachments"] = source_content["attachments"]
+                    message(db, child, branch_id, "user", child_content)
             db.execute(
                 "INSERT INTO task_attempts(id,task_id,task_revision,attempt_no,executor_kind,launch_id,"
                 "state,native_branch_id,lease_epoch) VALUES(?,?,1,1,?,?,'accepted',?,1)",
@@ -526,7 +581,7 @@ class Tasks:
             )
             event(
                 db,
-                cid,
+                origin_cid,
                 "task.accepted",
                 {"taskId": tid, "runId": rid},
                 key="accepted:" + tid,

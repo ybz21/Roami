@@ -166,6 +166,7 @@ export default {
   'quickCmd.add': '添加快捷输入',
   'quickCmd.addOk': '添加',
   'composer.nativeModelHint': '这里修改后续本地任务的默认模型与思考强度。',
+  'composer.sessionModelHint': '这里切换当前会话下一轮使用的模型。',
   'composer.effort.default': '默认',
   'composer.effort.none': '关闭',
   'composer.effort.minimal': '极低',

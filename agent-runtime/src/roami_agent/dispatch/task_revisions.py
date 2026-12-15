@@ -267,6 +267,7 @@ class TaskRevisions:
                     "user",
                     {
                         "text": text_for_execution,
+                        "displayText": text_for_execution,
                         "taskSteer": task_id,
                         "operationId": operation,
                         "taskRevision": expected_revision,
@@ -637,50 +638,54 @@ class TaskRevisions:
                 budget = json.loads(task["budget_json"])
                 budget.update(usedSteps=0, maxTurns=0, timeoutMs=0, deadlineMs=0)
                 if run["native_branch_id"]:
-                    source = task_user_request(
-                        db, row(db, "SELECT * FROM messages WHERE id=?", (payload["messageId"],))
-                    )
-                    attachments = (
-                        []
-                        if payload.get("privateMemberId")
-                        else json.loads(source["content_json"]).get("attachments", [])
-                    )
                     branch = row(
                         db,
                         "SELECT conversation_id FROM branches WHERE id=?",
                         (run["native_branch_id"],),
                     )
-                    execution_text = payload.get("executionText", payload["text"])
-                    if payload.get("instructionAuthor") == "main":
-                        execution_text = (
-                            member_authorization_context(
-                                message_content(db).human_text(json.loads(source["content_json"]))
+                    if branch["conversation_id"] != task["origin_conversation_id"]:
+                        source = task_user_request(
+                            db,
+                            row(db, "SELECT * FROM messages WHERE id=?", (payload["messageId"],)),
+                        )
+                        attachments = (
+                            []
+                            if payload.get("privateMemberId")
+                            else json.loads(source["content_json"]).get("attachments", [])
+                        )
+                        execution_text = payload.get("executionText", payload["text"])
+                        if payload.get("instructionAuthor") == "main":
+                            execution_text = (
+                                member_authorization_context(
+                                    message_content(db).human_text(
+                                        json.loads(source["content_json"])
+                                    )
+                                )
+                                + "\n\nMain's assignment for this member:\n"
+                                + execution_text
                             )
-                            + "\n\nMain's assignment for this member:\n"
-                            + execution_text
+                        if payload.get("coordinationAuthorization"):
+                            execution_text += (
+                                "\n\nOngoing delegated goal (authorization limit, not extra work):\n"
+                                + encoded(payload["coordinationAuthorization"]["goalQuote"])
+                            )
+                        message(
+                            db,
+                            branch["conversation_id"],
+                            run["native_branch_id"],
+                            "user",
+                            {
+                                "text": execution_text,
+                                "taskRevision": revision,
+                                "displayText": payload.get("executionText", payload["text"]),
+                                **(
+                                    {"instructionAuthor": "main"}
+                                    if payload.get("instructionAuthor") == "main"
+                                    else {}
+                                ),
+                                **({"attachments": attachments} if attachments else {}),
+                            },
                         )
-                    if payload.get("coordinationAuthorization"):
-                        execution_text += (
-                            "\n\nOngoing delegated goal (authorization limit, not extra work):\n"
-                            + encoded(payload["coordinationAuthorization"]["goalQuote"])
-                        )
-                    message(
-                        db,
-                        branch["conversation_id"],
-                        run["native_branch_id"],
-                        "user",
-                        {
-                            "text": execution_text,
-                            "taskRevision": revision,
-                            "displayText": payload.get("executionText", payload["text"]),
-                            **(
-                                {"instructionAuthor": "main"}
-                                if payload.get("instructionAuthor") == "main"
-                                else {}
-                            ),
-                            **({"attachments": attachments} if attachments else {}),
-                        },
-                    )
                 db.execute(
                     "UPDATE tasks SET revision=?,state='queued',intent_json=?,origin_message_id=?,budget_json=?,updated_ms=? WHERE id=?",
                     (
