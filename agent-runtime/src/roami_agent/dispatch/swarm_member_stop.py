@@ -59,6 +59,14 @@ def require_stopped_member_task(
             and (
                 outcome.get("executionStarted") is False
                 or (latest["state"] == "cancelled" and latest["started_ms"] is None)
+                or (
+                    latest["executor_kind"] == "cli"
+                    and latest["state"] == outcome.get("state") == "failed"
+                    and latest["session_id"] is None
+                    and latest["agent_conversation_id"] is None
+                    and outcome.get("summary")
+                    in {"CODING_EXECUTOR_NOT_STARTED", "SESSION_TARGET_NOT_FOUND"}
+                )
             )
         )
         settled_native = (

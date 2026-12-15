@@ -456,3 +456,198 @@ async def test_member_applied_model_with_prepared_timeouts_requires_same_key_obs
     task = (await runtime.tasks.get("alice", spec["taskId"]))["task"]
     assert task["revision"] == 2
     assert json.loads(task["intent_json"])["model"] == spec["model"]
+
+
+async def test_rebuilt_member_after_not_started_attempt_can_switch_model_configure_and_retire(
+    delegated_team, monkeypatch
+):
+    from roami_agent.dispatch.swarm_member_config import update_member
+    from roami_agent.dispatch.swarm_provider_generations import bind_prepared_member
+
+    runtime, group, member, spec = await member_with_review(delegated_team, monkeypatch)
+    sid, mid = group["id"], member["id"]
+
+    # Simulate a stopped failed attempt that never started (session_id=NULL) followed by an
+    # auto-rebuilt persistent provider generation (new session & provider conversation).
+    def setup_rebuilt(db):
+        db.execute("UPDATE tasks SET state='failed' WHERE id=?", (spec["taskId"],))
+        db.execute(
+            "UPDATE task_attempts SET state='failed',session_id=NULL,agent_conversation_id=NULL,"
+            "finished_ms=1000,result_json=? WHERE id=?",
+            (
+                json.dumps({"state": "failed", "summary": "CODING_EXECUTOR_NOT_STARTED"}),
+                spec["expectedRunId"],
+            ),
+        )
+        team = row(db, "SELECT * FROM swarm_groups WHERE id=?", (sid,))
+        current_gen = row(db, "SELECT execution_generation FROM swarm_members WHERE id=?", (mid,))[
+            "execution_generation"
+        ]
+        next_gen = current_gen + 1
+        db.execute("UPDATE swarm_members SET execution_generation=? WHERE id=?", (next_gen, mid))
+        db.execute(
+            "UPDATE swarm_work_items SET execution_generation=? WHERE task_id=?",
+            (next_gen, spec["taskId"]),
+        )
+        rebuilt_proof = prepared("native-rebuild:fresh-key", session="session-rebuilt")
+        rebuilt_proof["sessionBinding"]["providerConversationId"] = "provider-rebuilt"
+        bind_prepared_member(db, team, {"id": mid}, next_gen, rebuilt_proof)
+        return next_gen
+
+    rebuilt_gen = await runtime.db.call(setup_rebuilt, write=True)
+
+    # 1. Live model selection works on the rebuilt generation without SWARM_MEMBER_MODEL_BINDING_CHANGED.
+    rebuilt_spec = {**spec, "expectedGeneration": rebuilt_gen, "commandKey": "rebuilt-switch"}
+    calls = []
+
+    async def command(sub, *args, spec=None):
+        calls.append(sub)
+        if sub == "prepared":
+            proof = prepared(
+                "native-rebuild:fresh-key",
+                session="session-rebuilt",
+                model="saved-alternate",
+            )
+            proof["sessionBinding"]["providerConversationId"] = "provider-rebuilt"
+            return proof
+        return {
+            **spec,
+            "sessionId": "session-rebuilt",
+            "providerConversationId": "provider-rebuilt",
+            "proof": {"sourceSha256": "c" * 64},
+        }
+
+    runtime.member_model_selections.executor = SimpleNamespace(command=command)
+    assert (await runtime.member_model_selections.request("alice", sid, mid, rebuilt_spec))[
+        "state"
+    ] == "pending"
+    await runtime.member_model_selections.advance(await selection_job(runtime, spec["taskId"]))
+    assert (await runtime.member_model_selections.request("alice", sid, mid, rebuilt_spec))[
+        "state"
+    ] == "applied"
+
+    # 2. Inline member config PATCH succeeds without SWARM_MEMBER_STOP_UNCONFIRMED.
+    snap = await runtime.swarms.snapshot("alice", sid, include_memory=False)
+    patched = await runtime.db.call(
+        lambda db: update_member(
+            db,
+            "alice",
+            sid,
+            mid,
+            {
+                "expectedRevision": snap["revision"],
+                "commandKey": "patch-rebuilt-member",
+                "executor": "mcode",
+                "model": "qwen4-max",
+            },
+        ),
+        write=True,
+    )
+    assert patched["member"]["executor"] == "mcode"
+    assert patched["member"]["model"] == "qwen4-max"
+
+    # 3. Direct retire with removeFromDelegation succeeds without SWARM_MEMBER_STOP_UNCONFIRMED.
+    retired = await runtime.swarms.change_members(
+        "alice",
+        sid,
+        {
+            "action": "retire",
+            "memberIds": [mid],
+            "expectedRevision": patched["revision"],
+            "commandKey": "retire-rebuilt-member",
+            "removeFromDelegation": True,
+        },
+    )
+    after = await runtime.swarms.snapshot("alice", sid, include_memory=False)
+    assert [m["id"] for m in after["retiredMembers"]] == [mid]
+    assert retired["revision"] == after["revision"]
+
+
+async def test_v55_migration_realigns_drifted_stopped_work_generation(tmp_path, monkeypatch):
+    from roami_agent.storage import database as database_module
+    from roami_agent.storage import migrations
+
+    db_path = tmp_path / "runtime.db"
+    with monkeypatch.context() as old:
+        old.setattr(migrations, "SCHEMA_VERSION", 54)
+        old.setattr(database_module, "SCHEMA_VERSION", 54)
+        old_db = database_module.Database(db_path, tmp_path, managed=False)
+        await old_db.open()
+
+        def seed(db):
+            db.execute(
+                "INSERT INTO conversations(id,owner_id,title,created_ms,updated_ms) VALUES('c1','alice','Main',1,1)"
+            )
+            db.execute("INSERT INTO branches(id,conversation_id,created_ms) VALUES('b1','c1',1)")
+            db.execute("UPDATE conversations SET active_branch_id='b1' WHERE id='c1'")
+            db.execute(
+                "INSERT INTO swarm_groups(id,owner_id,name,goal,conversation_id,target_json,revision,paused,archived,created_ms,updated_ms,member_protocol) "
+                "VALUES('sw1','alice','Team','Goal','c1','{\"kind\":\"project\",\"projectId\":\"p1\"}',1,0,0,1,1,1)"
+            )
+            db.execute(
+                "INSERT INTO messages(id,conversation_id,branch_id,seq,role,content_json,status,created_ms) VALUES('msg1','c1','b1',1,'user','{}','completed',1)"
+            )
+            db.execute(
+                "INSERT INTO tasks(id,owner_id,origin_conversation_id,origin_branch_id,origin_message_id,parent_task_id,revision,intent_json,target_json,budget_json,state,created_ms,updated_ms) "
+                "VALUES('t-stopped','alice','c1','b1','msg1',NULL,1,'{}','{}','{}','failed',1,1),"
+                "('t-running','alice','c1','b1','msg1',NULL,1,'{}','{}','{}','running',1,1)"
+            )
+            db.execute(
+                "INSERT INTO swarm_work_items(id,swarm_id,member_name,executor,title,goal,acceptance,integration,task_id,required_task_revision,model,execution_generation) "
+                "VALUES('w-stopped','sw1','ops','claude','T1','G1','A1',0,'t-stopped',1,'workbuddy',6),"
+                "('w-running','sw1','dev','claude','T2','G2','A2',0,'t-running',1,'workbuddy',6)"
+            )
+            db.execute(
+                "INSERT INTO swarm_members(id,swarm_id,name,executor,duty,current_work_id,legacy,created_ms,model,execution_generation) "
+                "VALUES('m-stopped','sw1','ops','claude','D1','w-stopped',0,1,'workbuddy',7),"
+                "('m-running','sw1','dev','claude','D2','w-running',0,1,'workbuddy',7)"
+            )
+            db.execute(
+                "INSERT INTO swarm_member_provider_generations(member_id,generation,owner_id,swarm_id,executor,model,launch_key,session_id,provider_id,binding_json,workspace_json,created_ms) "
+                "VALUES('m-stopped',7,'alice','sw1','claude','workbuddy','lk1','s1','p1','{}','{}',2),"
+                "('m-running',7,'alice','sw1','claude','workbuddy','lk2','s2','p2','{}','{}',2)"
+            )
+
+        await old_db.call(seed, write=True)
+        await old_db.close()
+
+    upgraded = database_module.Database(db_path, tmp_path, managed=False)
+    await upgraded.open()
+    try:
+        rows_after = await upgraded.call(
+            lambda db: {
+                r["id"]: r["execution_generation"]
+                for r in db.execute("SELECT id,execution_generation FROM swarm_work_items")
+            }
+        )
+        assert rows_after == {"w-stopped": 7, "w-running": 6}
+    finally:
+        await upgraded.close()
+
+
+async def test_native_failed_attempt_without_stop_proof_still_rejected(delegated_team, monkeypatch):
+    from roami_agent.dispatch.swarm_member_stop import require_stopped_member_task
+
+    runtime, group, _member, spec = await member_with_review(delegated_team, monkeypatch)
+    sid = group["id"]
+
+    def make_native_unsettled(db):
+        db.execute("UPDATE tasks SET state='failed' WHERE id=?", (spec["taskId"],))
+        db.execute(
+            "UPDATE task_attempts SET executor_kind='native',state='failed',session_id=NULL,"
+            "agent_conversation_id=NULL,finished_ms=1000,result_json=? WHERE id=?",
+            (
+                json.dumps({"state": "failed", "summary": "SESSION_TARGET_NOT_FOUND"}),
+                spec["expectedRunId"],
+            ),
+        )
+
+    await runtime.db.call(make_native_unsettled, write=True)
+
+    def check(db):
+        team = row(db, "SELECT * FROM swarm_groups WHERE id=?", (sid,))
+        task = row(db, "SELECT * FROM tasks WHERE id=?", (spec["taskId"],))
+        require_stopped_member_task(db, "alice", team, task)
+
+    with pytest.raises(DomainError, match="SWARM_MEMBER_STOP_UNCONFIRMED"):
+        await runtime.db.call(check)

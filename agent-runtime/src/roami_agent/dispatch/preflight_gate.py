@@ -33,6 +33,7 @@ from roami_agent.storage import swarm_recovery_attempts as attempts
 from roami_agent.storage import workspace_reservations as leases
 from roami_agent.storage.database import event, row, rows
 from roami_agent.storage.swarm_delegations import current_delegation
+from roami_agent.storage.swarm_members import pending_member_model_selection
 from roami_agent.storage.swarm_recovery_evidence import pending as recovery_evidence_pending
 from roami_agent.storage.swarm_repository import changed, group
 from roami_agent.storage.swarm_work_pause import active_pause
@@ -92,6 +93,8 @@ def _check_binding(db, team, binding):
     if binding.get("member_id"):
         if binding["task_state"] in {"preparing", "running", "cancelling"}:
             raise DomainError(leases.WAIT_REASON, 409)
+        if binding.get("task_id") and pending_member_model_selection(db, binding["task_id"]):
+            raise DomainError("SWARM_MEMBER_MODEL_SELECTION_PENDING", 409)
     elif pending_model_selection(db, cid):
         raise DomainError("SESSION_MODEL_SELECTION_PENDING", 409)
     assert_revival_safe(db, cid, binding["session_id"], task_id=binding.get("task_id"))
@@ -121,19 +124,19 @@ def _bind(db, team, original, proof, *, rebuilt=False):
             proof,
             check_reserved_provider=require_project_provider_available,
         )
-        pending_work = (
+        matching_work = (
             original["current_work_id"]
-            and (not task or original["task_state"] == "queued")
+            and (not task or original["task_state"] not in {"preparing", "running", "cancelling"})
             and original["work_executor"] == original["executor"]
             and original["work_model"] == original["model"]
             and original["work_generation"] == original["generation"]
         )
-        if pending_work:
+        if matching_work:
             db.execute(
                 "UPDATE swarm_work_items SET execution_generation=? WHERE id=? AND execution_generation=?",
                 (generation, original["current_work_id"], original["generation"]),
             )
-        if pending_work and task:
+        if matching_work and task and original["task_state"] == "queued":
             db.execute(
                 "UPDATE tasks SET intent_json=json_set(intent_json,'$.target.sessionId',?,"
                 "'$.target.providerLaunchKey',?) WHERE id=? AND revision=? AND state='queued'",

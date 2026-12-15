@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
-import { App, Button, Checkbox, Input, Select } from 'antd'
+import { App, Button, Input, Select } from 'antd'
 import { api } from '../../api'
 import { AgentLogo } from '../../icons'
 import { agentName, isAgentKind } from '../../agent-kind'
@@ -13,8 +13,8 @@ import { SWARM_PROFILE_CHANGED } from './swarm-directory'
 import { swarmActionErrorKey } from './swarm-action-error'
 import { useAgentData } from '../agent/workspace/useAgentData'
 import { currentNodeId, useCurrentNodeId } from '../cluster/node-url'
-import { freeGatewayModel, type GatewayModel, type GatewayModelCatalog } from '../capabilities/gateway/gateway-model-catalog'
-import { MODEL_CATALOG_CHANGED } from '../capabilities/models/model-hub-api'
+import { configuredGatewayModels, directoryModelTitle, freeGatewayModel, isSelectableGatewayModel, prioritizeGatewayModels, type GatewayModel, type GatewayModelCatalog } from '../capabilities/gateway/gateway-model-catalog'
+import { MODEL_CATALOG_CHANGED, modelProtocols, type ModelCatalog } from '../capabilities/models/model-hub-api'
 import type { SwarmTeamMember } from './swarm-members'
 import type { SwarmLogo, SwarmSnapshot } from './swarm-protocol'
 import SwarmMark from './SwarmMark'
@@ -25,7 +25,7 @@ type MainExecution = {
   executor: string
   generation: number
   model: string
-  modelSelection?: { state: string; model: string }
+  modelSelection?: { state: string; model: string; commandKey?: string }
   reviewRoute?: { revision: number; model: string | null; freeOnly: boolean }
 }
 
@@ -36,11 +36,51 @@ type ModelWrite = { path: string; method: 'PUT' | 'POST'; body: object }
 type ModelDraft = { model: string; baseline: string; request?: ModelWrite; awaiting?: boolean }
 type PrepareModel = (model: string, allowMetered: boolean) => ModelWrite
 type SubmitModel = (request: ModelWrite) => Promise<ModelSelection | undefined>
+type ModelRecovery = { unconfirmed?: boolean; onCancel?: () => Promise<void>; onReconcile?: () => Promise<void> }
 const awaitingModel = (selection?: { state: string; model: string } | null) =>
   selection && ['pending', 'unconfirmed'].includes(selection.state) ? selection.model : undefined
 const failureReason = (cause: unknown) => {
   const error = cause as Error & { status?: number; apiError?: { message?: string; code?: string } }
   return error.apiError?.code || error.apiError?.message || (error.status ? 'HTTP ' + error.status : error.message)
+}
+
+function useSwarmGatewayModels(active: boolean) {
+  const catalog = useAgentData<ModelCatalog>(active ? '/agent/model-gateway/catalog' : null, 0)
+  const hasCatalog = Boolean(catalog.value && Array.isArray(catalog.value.sources))
+  const revision = hasCatalog ? catalog.value!.revision : undefined
+  const directoryPath = !active || (catalog.loading && !hasCatalog)
+    ? null
+    : revision
+      ? '/agent/model-gateway/models?revision=' + encodeURIComponent(revision)
+      : '/agent/model-gateway/models'
+  const directory = useAgentData<GatewayModelCatalog>(directoryPath, 0)
+  const refreshCatalog = catalog.refresh
+  const refreshDirectory = directory.refresh
+  usePageEffect(() => {
+    if (!active) return
+    const onChanged = () => {
+      refreshCatalog()
+      if (!revision) refreshDirectory()
+    }
+    window.addEventListener(MODEL_CATALOG_CHANGED, onChanged)
+    return () => window.removeEventListener(MODEL_CATALOG_CHANGED, onChanged)
+  }, [active, revision, refreshCatalog, refreshDirectory])
+  const matchedDirectory = revision && directory.value?.revision === revision ? directory.value : undefined
+  const models = useMemo(() => {
+    if (hasCatalog) {
+      return prioritizeGatewayModels(configuredGatewayModels(catalog.value, matchedDirectory).filter(isSelectableGatewayModel))
+    }
+    return prioritizeGatewayModels((directory.value?.models || []).filter(model =>
+      model.configured && model.enabled && !model.gatewayHidden && (!model.protocol || modelProtocols.includes(model.protocol))))
+  }, [hasCatalog, catalog.value, matchedDirectory, directory.value])
+  const pricingReady = !hasCatalog || Boolean(matchedDirectory) || directory.failed
+  return {
+    models,
+    pricingReady,
+    loading: (catalog.loading || directory.loading) && !models.length,
+    failed: directory.failed && !models.length,
+    refresh: () => { refreshCatalog(); refreshDirectory() },
+  }
 }
 
 export default function SwarmTeamSettings({ data, members, refresh, section = 'all', main = true, children }: {
@@ -63,27 +103,20 @@ export default function SwarmTeamSettings({ data, members, refresh, section = 'a
   const logo = draftLogo ?? data.logo ?? 'initial'
   const [savingProfile, setSavingProfile] = useState(false)
   const [profileError, setProfileError] = useState(false)
-  const [includeMetered, setIncludeMetered] = useState(false)
   const projectId = data.target?.projectId ?? (data.scope?.kind === 'project' ? data.scope.projectId : undefined)
   const showModels = section !== 'profile'
   const executionPath = showModels && main && data.mainConversationId
     ? '/agent/conversations/' + encodeURIComponent(data.mainConversationId) + '/execution'
     : null
   const execution = useAgentData<MainExecution>(executionPath, 0, 5000)
-  const catalog = useAgentData<GatewayModelCatalog>(showModels ? '/agent/model-gateway/models' : null, 0)
-  const refreshCatalog = catalog.refresh
-  usePageEffect(() => {
-    if (!showModels) return
-    window.addEventListener(MODEL_CATALOG_CHANGED, refreshCatalog)
-    return () => window.removeEventListener(MODEL_CATALOG_CHANGED, refreshCatalog)
-  }, [refreshCatalog, showModels])
+  const gatewayModels = useSwarmGatewayModels(showModels)
   const swarmPath = '/agent/swarms/' + encodeURIComponent(data.id)
   const mainExecution = execution.value?.conversationId === data.mainConversationId && (!projectId || execution.value?.projectId === projectId)
     ? execution.value : undefined
   const requestProjectId = mainExecution?.projectId ?? projectId
   const mainIdle = ['completed', 'idle', 'failed', 'cancelled', 'interrupted'].includes(data.mainState || '')
   const mainCanChangeModel = mainIdle || (data.mainState === 'queued' && !!data.mainModelWait)
-  const models = (catalog.value?.models || []).filter(model => model.configured && model.enabled && !model.gatewayHidden)
+  const models = gatewayModels.models
   const modelWrite = (path: string, method: 'PUT' | 'POST', body: object): ModelWrite =>
     ({ path, method, body: { ...body, commandKey: crypto.randomUUID() } })
   const submitModel: SubmitModel = async request => {
@@ -120,21 +153,40 @@ export default function SwarmTeamSettings({ data, members, refresh, section = 'a
 
   const row = (id: string, type: 'execution' | 'review', label: string, model: string | undefined, baseline: unknown[], enabled: boolean,
     prepare: PrepareModel, executor?: string, pending?: string, readOnly = data.archived,
-    unconfirmed?: { onCancel: () => Promise<void>; onReconcile: () => Promise<void> }) => {
+    recovery?: ModelRecovery) => {
     const key = JSON.stringify([id, type])
     return <TeamModelRow key={key} scope={modelScope} draftKey={key} baseline={JSON.stringify([model, ...baseline])}
-      {...{ label, model, models, includeMetered, enabled: enabled && !data.archived, readOnly, executor, prepare, submit: submitModel, pending, unconfirmed }} />
+      {...{ label, model, models, pricingReady: gatewayModels.pricingReady, enabled: enabled && !data.archived, readOnly, executor, prepare, submit: submitModel, pending, recovery }} />
   }
-  const modelRecoveryActions = (path: string, body: object) => ({
-    onCancel: async () => {
-      await api('DELETE', path, { ...body, commandKey: crypto.randomUUID() })
-      if (node === currentNodeId()) { execution.refresh(); await refresh() }
-    },
-    onReconcile: async () => {
-      await api('POST', path + '/reconcile', { ...body, commandKey: crypto.randomUUID() })
-      if (node === currentNodeId()) { execution.refresh(); await refresh() }
-    },
-  })
+  const modelRecoveryActions = (
+    path: string,
+    selection?: { state: string; model: string; commandKey?: string } | null,
+    extraQuery?: Record<string, string | undefined>,
+  ): ModelRecovery | undefined => {
+    if (!selection || !['pending', 'unconfirmed'].includes(selection.state) || !selection.commandKey || data.archived) return undefined
+    const params = new URLSearchParams({ commandKey: selection.commandKey })
+    for (const [key, value] of Object.entries(extraQuery || {})) {
+      if (value) params.set(key, value)
+    }
+    const query = '?' + params.toString()
+    return {
+      unconfirmed: selection.state === 'unconfirmed',
+      ...(selection.state === 'pending' ? {
+        onCancel: async () => {
+          if (node !== currentNodeId()) throw new Error('NODE_CHANGED')
+          await api('DELETE', path + query)
+          if (node === currentNodeId()) { execution.refresh(); await refresh() }
+        },
+      } : {}),
+      ...(selection.state === 'unconfirmed' ? {
+        onReconcile: async () => {
+          if (node !== currentNodeId()) throw new Error('NODE_CHANGED')
+          await api('POST', path + '/reconcile' + query)
+          if (node === currentNodeId()) { execution.refresh(); await refresh() }
+        },
+      } : {}),
+    }
+  }
 
   return <div className="swarm-settings">
     {section !== 'models' && <form className="swarm-settings-profile" onSubmit={event => { event.preventDefault(); if (canSaveProfile) void saveProfile() }}>
@@ -155,24 +207,25 @@ export default function SwarmTeamSettings({ data, members, refresh, section = 'a
     {children}
     {(() => {
       const singleMember = section === 'models' && !main && members.length === 1 && members[0].registered ? members[0] : undefined
-      const showLiveModels = showModels && (!singleMember || (singleMember.executor === 'claude' && Boolean(singleMember.registered?.provider?.generation)))
+      const showLiveModels = showModels && !singleMember
+      const singleRecovery = singleMember
+        ? modelRecoveryActions(swarmPath + '/members/' + encodeURIComponent(singleMember.id) + '/model', singleMember.registered?.modelSelection)
+        : undefined
       return <>
-        {singleMember && <SwarmMemberConfigForm data={data} member={singleMember} models={models} includeMetered={includeMetered} onIncludeMetered={setIncludeMetered} refresh={refresh} />}
+        {singleMember && <SwarmMemberConfigForm data={data} member={singleMember} models={models} pricingReady={gatewayModels.pricingReady} catalogFailed={gatewayModels.failed} onRetryCatalog={gatewayModels.refresh}
+          pendingModel={awaitingModel(singleMember.registered?.modelSelection)} recovery={singleRecovery} refresh={refresh} />}
         {showLiveModels && <section aria-label={t('swarm.settings.models')}>
           <div className="swarm-settings-section-head">
             <h3>{t('swarm.settings.models')}</h3>
-            {!singleMember && <Checkbox checked={includeMetered} onChange={event => setIncludeMetered(event.target.checked)}>{t('swarm.settings.showMetered')}</Checkbox>}
           </div>
-          {catalog.failed && <p className="swarm-note" role="alert">{t('modelSelection.failed')} <button className="tt-act" type="button" onClick={catalog.refresh}>{t('agent.retry')}</button></p>}
-          {catalog.loading && <p role="status">{t('common.loading')}</p>}
+          {gatewayModels.failed && <p className="swarm-note" role="alert">{t('modelSelection.failed')} <button className="tt-act" type="button" onClick={gatewayModels.refresh}>{t('agent.retry')}</button></p>}
+          {gatewayModels.loading && <p role="status">{t('common.loading')}</p>}
           {execution.failed && <p className="swarm-note" role="alert">{t('swarm.settings.loadFailed')} <button className="tt-act" type="button" onClick={execution.refresh}>{t('agent.retry')}</button></p>}
           {mainExecution && executionPath && <>
             {row('main', 'execution', t('swarm.conversation.main'), mainExecution.model, [mainExecution.conversationId, mainExecution.generation, mainExecution.executor], mainExecution.executor === 'claude' && mainCanChangeModel, (model, allowMetered) =>
               modelWrite(executionPath + '/model', 'POST', { projectId: requestProjectId, model, expectedModel: mainExecution.model, expectedGeneration: mainExecution.generation, allowMetered }), mainExecution.executor,
               awaitingModel(mainExecution.modelSelection), data.archived,
-              mainExecution.modelSelection?.state === 'unconfirmed' && !data.archived
-                ? modelRecoveryActions(executionPath + '/model', { projectId: requestProjectId, expectedGeneration: mainExecution.generation })
-                : undefined)}
+              modelRecoveryActions(executionPath + '/model', mainExecution.modelSelection, { projectId: requestProjectId }))}
             {row('main', 'review', t('swarm.settings.review'), mainExecution.reviewRoute?.model || undefined, [mainExecution.conversationId, mainExecution.generation, mainExecution.reviewRoute?.revision], mainCanChangeModel, (model, allowMetered) =>
               modelWrite(executionPath + '/review-model', 'PUT', { projectId: requestProjectId, model, expectedGeneration: mainExecution.generation, expectedReviewRevision: mainExecution.reviewRoute?.revision || 0, allowMetered }))}
           </>}
@@ -199,9 +252,7 @@ export default function SwarmTeamSettings({ data, members, refresh, section = 'a
                 model: next, allowMetered, taskId: work!.task_id, expectedGeneration: provider!.generation,
                 expectedTaskRevision: work!.revision, expectedRunId: work!.attempt!.runId, expectedModel: registered!.model,
               }), member.executor, awaitingModel(registered?.modelSelection), data.archived,
-              registered?.modelSelection?.state === 'unconfirmed' && work?.task_id && !data.archived
-                ? modelRecoveryActions(memberModelPath, { taskId: work.task_id, expectedGeneration: provider?.generation || 1 })
-                : undefined)
+              modelRecoveryActions(memberModelPath, registered?.modelSelection))
             return <div key={member.id}>
               {modelRow}
               {!data.archived && member.executor === 'claude' && running && <small className="swarm-note">{t('swarm.settings.runtimeHint')}</small>}
@@ -231,10 +282,12 @@ function useExecutorOptions(enabled = true) {
   }, [registeredAgents])
 }
 
-function SwarmMemberConfigForm({ data, member, models, includeMetered, onIncludeMetered, refresh }: {
-  data: SwarmSnapshot; member: SwarmTeamMember; models: GatewayModel[]; includeMetered: boolean; onIncludeMetered: (checked: boolean) => void; refresh: () => Promise<void>
+function SwarmMemberConfigForm({ data, member, models, pricingReady, catalogFailed, onRetryCatalog, pendingModel, recovery, refresh }: {
+  data: SwarmSnapshot; member: SwarmTeamMember; models: GatewayModel[]; pricingReady?: boolean; catalogFailed?: boolean; onRetryCatalog?: () => void
+  pendingModel?: string; recovery?: ModelRecovery; refresh: () => Promise<void>
 }) {
   const { t } = useI18n()
+  const { modal } = App.useApp()
   const node = useCurrentNodeId()
   const [loadRegistry, setLoadRegistry] = useState(false)
   const baseExecutorOptions = useExecutorOptions(loadRegistry)
@@ -257,6 +310,7 @@ function SwarmMemberConfigForm({ data, member, models, includeMetered, onInclude
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
   const [error, setError] = useState('')
+  const [checking, setChecking] = useState(false)
   const pending = useRef<{ payload: string; commandKey: string; revision: number }>()
 
   useEffect(() => {
@@ -288,41 +342,59 @@ function SwarmMemberConfigForm({ data, member, models, includeMetered, onInclude
 
   const work = member.work
   const executionActive = Boolean(work?.task_id && ['queued', 'preparing', 'running', 'cancelling', 'verifying'].includes(work.state))
+  const modelLocked = executionActive || Boolean(pendingModel)
   const readOnly = data.archived || member.state === 'retired'
   const modelOptions = useMemo(() => {
-    const list = models.filter(entry => includeMetered || freeGatewayModel(entry) || entry.id === initialModel)
-      .map(entry => ({ value: entry.id, label: entry.name }))
+    const list = models.map(entry => ({ value: entry.id, label: directoryModelTitle(entry) }))
     if (initialModel && !list.some(entry => entry.value === initialModel)) list.unshift({ value: initialModel, label: initialModel })
     return [{ value: '', label: t('swarm.settings.memberModelDefault') }, ...list]
-  }, [models, includeMetered, initialModel, t])
+  }, [models, initialModel, t])
 
   const dirtyName = name.trim() !== initialName
   const dirtyDuty = duty.trim() !== loadedDuty.trim()
   const dirtyExecutor = executor !== initialExecutor
   const dirtyModel = model !== initialModel
   const dirty = dirtyName || dirtyDuty || dirtyExecutor || dirtyModel
-  const valid = Boolean(name.trim() && duty.trim()) && (!executionActive || (!dirtyExecutor && !dirtyModel))
+  const valid = Boolean(name.trim() && duty.trim()) && (!modelLocked || (!dirtyExecutor && !dirtyModel))
 
-  const save = async () => {
+  const submitSave = async (allowMetered: boolean) => {
     if (readOnly || saving || !dirty || !valid || currentNodeId() !== node) return
-    const patch: Record<string, unknown> = {}
-    if (dirtyName) patch.name = name.trim()
-    if (dirtyDuty) patch.duty = duty.trim()
-    if (dirtyExecutor) patch.executor = executor
-    if (dirtyModel) patch.model = model || null
-    const payload = JSON.stringify(patch)
+    const liveSwitch = Boolean(
+      dirtyModel && !dirtyName && !dirtyDuty && !dirtyExecutor && model
+      && member.executor === 'claude' && work?.task_id && work.revision && work.attempt?.runId
+      && registered.provider?.generation && registered.model
+      && ['succeeded', 'failed', 'interrupted', 'waiting_user', 'cancelled'].includes(work.state),
+    )
+    const patch: Record<string, unknown> = liveSwitch
+      ? {
+        model, allowMetered, taskId: work!.task_id, expectedGeneration: registered.provider!.generation,
+        expectedTaskRevision: work!.revision, expectedRunId: work!.attempt!.runId, expectedModel: registered.model,
+      }
+      : {
+        ...(dirtyName ? { name: name.trim() } : {}),
+        ...(dirtyDuty ? { duty: duty.trim() } : {}),
+        ...(dirtyExecutor ? { executor } : {}),
+        ...(dirtyModel ? { model: model || null } : {}),
+      }
+    const payload = JSON.stringify({ liveSwitch, patch })
     if (!pending.current || pending.current.payload !== payload || pending.current.revision !== data.revision) {
       pending.current = { payload, revision: data.revision, commandKey: crypto.randomUUID() }
     }
     const request = pending.current
     setSaving(true); setError(''); setSaved(false)
     try {
-      await api('PATCH', `/agent/swarms/${encodeURIComponent(data.id)}/members/${encodeURIComponent(member.id)}`, {
-        expectedRevision: request.revision, commandKey: request.commandKey, ...patch,
-      })
+      const basePath = `/agent/swarms/${encodeURIComponent(data.id)}/members/${encodeURIComponent(member.id)}`
+      let result: ModelSelection | undefined
+      if (liveSwitch) {
+        const response = await api('POST', basePath + '/model', { commandKey: request.commandKey, ...patch })
+        result = response.data
+        if (result?.state === 'rejected') throw new Error((result as { reason?: string }).reason || 'MODEL_SELECTION_REJECTED')
+      } else {
+        await api('PATCH', basePath, { expectedRevision: request.revision, commandKey: request.commandKey, ...patch })
+      }
       if (currentNodeId() !== node) return
       pending.current = undefined
-      setSaved(true)
+      if (!liveSwitch || result?.state === 'applied') setSaved(true)
       await refresh()
     } catch (cause) {
       if (currentNodeId() !== node) return
@@ -332,12 +404,25 @@ function SwarmMemberConfigForm({ data, member, models, includeMetered, onInclude
       if (err.status === 409) { pending.current = undefined; void refresh() }
     } finally { setSaving(false) }
   }
+  const save = () => {
+    if (readOnly || saving || !dirty || !valid || currentNodeId() !== node) return
+    const selectedModel = models.find(entry => entry.id === model)
+    if (dirtyModel && model && (!selectedModel || !freeGatewayModel(selectedModel))) {
+      modal.confirm({
+        title: t('swarm.settings.meteredTitle'),
+        content: selectedModel ? directoryModelTitle(selectedModel) : model,
+        onOk: () => submitSave(true),
+      })
+      return
+    }
+    void submitSave(false)
+  }
 
   return <form className="swarm-settings-member-config" aria-label={t('swarm.settings.memberConfig')} onSubmit={event => { event.preventDefault(); void save() }}>
     <div className="swarm-settings-section-head">
       <h3>{t('swarm.settings.memberConfig')}</h3>
-      <Checkbox checked={includeMetered} onChange={event => onIncludeMetered(event.target.checked)}>{t('swarm.settings.showMetered')}</Checkbox>
     </div>
+    {catalogFailed && <p className="swarm-note" role="alert">{t('modelSelection.failed')} {onRetryCatalog && <button className="tt-act" type="button" onClick={onRetryCatalog}>{t('agent.retry')}</button>}</p>}
     <label>
       {t('swarm.settings.memberName')}
       <Input value={name} maxLength={80} disabled={readOnly || saving} onChange={event => { setName(event.target.value); setSaved(false) }} />
@@ -349,16 +434,23 @@ function SwarmMemberConfigForm({ data, member, models, includeMetered, onInclude
     </label>
     <label>
       {t('swarm.settings.executor')}
-      <Select aria-label={t('swarm.settings.executor')} value={executor} disabled={readOnly || saving || executionActive}
+      <Select aria-label={t('swarm.settings.executor')} value={executor} disabled={readOnly || saving || modelLocked}
         options={executorOptions} onFocus={() => setLoadRegistry(true)} onChange={value => { setExecutor(value); setSaved(false) }} />
     </label>
     <label>
       {t('swarm.settings.memberModel')}
-      <Select aria-label={t('swarm.settings.memberModel')} value={model} disabled={readOnly || saving || executionActive}
+      <Select aria-label={t('swarm.settings.memberModel')} value={model} disabled={readOnly || saving || modelLocked}
         showSearch optionFilterProp="label" options={modelOptions} onChange={value => { setModel(value || ''); setSaved(false) }} />
     </label>
     {executionActive && !readOnly && <small className="swarm-note">{t('swarm.settings.memberStopToEditExecution')}</small>}
-    <Button htmlType="submit" loading={saving} disabled={readOnly || !dirty || !valid}>{t('swarm.settings.save')}</Button>
+    {pendingModel && <small className="swarm-note" role="status">
+      {recovery?.unconfirmed ? t('swarm.settings.modelUnconfirmed') : t('swarm.settings.modelPending')}
+      {(recovery?.onReconcile || recovery?.onCancel) && <span className="swarm-settings-model-actions">
+        {recovery.onReconcile && <button className="tt-act" type="button" disabled={checking} onClick={() => { setChecking(true); setError(''); void recovery.onReconcile!().catch(cause => setError(failureReason(cause))).finally(() => setChecking(false)) }}>{t('swarm.settings.reconcileModel')}</button>}
+        {recovery.onCancel && <button className="tt-act" type="button" disabled={checking} onClick={() => { setChecking(true); setError(''); void recovery.onCancel!().catch(cause => setError(failureReason(cause))).finally(() => setChecking(false)) }}>{t('swarm.settings.cancelModel')}</button>}
+      </span>}
+    </small>}
+    <Button htmlType="submit" loading={saving} disabled={readOnly || !dirty || !valid || (dirtyModel && pricingReady === false)}>{t('swarm.settings.save')}</Button>
     {saved && <p className="swarm-note" role="status">{t('swarm.settings.memberSaved')}</p>}
     {error && <p className="swarm-note" role="alert">{error}</p>}
   </form>
@@ -370,11 +462,11 @@ export function SwarmAddMember({ data, refresh, scope, onAdded }: {
   const { t } = useI18n()
   const node = useCurrentNodeId()
   const executorOptions = useExecutorOptions()
-  const catalog = useAgentData<GatewayModelCatalog>('/agent/model-gateway/models', 0)
-  const modelOptions = useMemo(() => {
-    const configured = (catalog.value?.models || []).filter(model => model.configured && model.enabled && !model.gatewayHidden)
-    return [{ value: '', label: t('swarm.settings.memberModelDefault') }, ...configured.map(model => ({ value: model.id, label: model.name }))]
-  }, [catalog.value?.models, t])
+  const gatewayModels = useSwarmGatewayModels(true)
+  const modelOptions = useMemo(() => [
+    { value: '', label: t('swarm.settings.memberModelDefault') },
+    ...gatewayModels.models.map(model => ({ value: model.id, label: directoryModelTitle(model) })),
+  ], [gatewayModels.models, t])
   const [draft, setDraft] = useViewState('swarm.add:' + data.id, { name: '', duty: '', executor: 'claude', model: '' }, {
     scope, policy: value => value.name || value.duty || value.model ? 'draft' : 'view',
   })
@@ -424,9 +516,9 @@ export function SwarmAddMember({ data, refresh, scope, onAdded }: {
   </section>
 }
 
-function TeamModelRow({ label, model, models, includeMetered, enabled, readOnly, executor, pending, unconfirmed, scope, draftKey, baseline, prepare, submit }: {
-  label: string; model?: string; models: GatewayModel[]; includeMetered: boolean; enabled: boolean; readOnly?: boolean; executor?: string; pending?: string
-  unconfirmed?: { onCancel: () => Promise<void>; onReconcile: () => Promise<void> }
+function TeamModelRow({ label, model, models, pricingReady = true, enabled, readOnly, executor, pending, recovery, scope, draftKey, baseline, prepare, submit }: {
+  label: string; model?: string; models: GatewayModel[]; pricingReady?: boolean; enabled: boolean; readOnly?: boolean; executor?: string; pending?: string
+  recovery?: ModelRecovery
   scope: ViewStateScope; draftKey: string; baseline: string; prepare: PrepareModel; submit: SubmitModel
 }) {
   const { t } = useI18n()
@@ -480,8 +572,7 @@ function TeamModelRow({ label, model, models, includeMetered, enabled, readOnly,
     await check(draft)
     setChecking(false)
   }
-  const options = models.filter(entry => includeMetered || freeGatewayModel(entry) || entry.id === model)
-    .map(entry => ({ value: entry.id, label: entry.name, disabled: !includeMetered && !freeGatewayModel(entry) }))
+  const options: { value: string; label: string; disabled?: boolean }[] = models.map(entry => ({ value: entry.id, label: directoryModelTitle(entry) }))
   if (model && !options.some(entry => entry.value === model)) options.unshift({ value: model, label: model, disabled: true })
   const apply = async (allowMetered: boolean) => {
     if (!draft || !choice || awaiting || saving || currentBaseline.current !== baseline || scope.get(draftKey) !== draft) return
@@ -499,7 +590,7 @@ function TeamModelRow({ label, model, models, includeMetered, enabled, readOnly,
   const commit = () => {
     if (!selected) return
     if (freeGatewayModel(selected)) void apply(false)
-    else modal.confirm({ title: t('swarm.settings.meteredTitle'), content: selected.name, onOk: () => apply(true) })
+    else modal.confirm({ title: t('swarm.settings.meteredTitle'), content: directoryModelTitle(selected), onOk: () => apply(true) })
   }
   return <div className="swarm-settings-model">
     <label>
@@ -512,16 +603,16 @@ function TeamModelRow({ label, model, models, includeMetered, enabled, readOnly,
         disabled={readOnly || saving || awaiting || !models.length} />
     </label>
     <Button onClick={commit} loading={saving}
-      disabled={!enabled || awaiting || !selected || choice === model || (!includeMetered && !freeGatewayModel(selected))}>{t('swarm.settings.apply')}</Button>
+      disabled={!enabled || awaiting || !selected || choice === model || !pricingReady}>{t('swarm.settings.apply')}</Button>
     {draft && !awaiting && !saving && <small>{draft.baseline !== baseline && t('swarm.settings.modelBaselineChanged')}
       <button className="tt-act" type="button" onClick={() => { setDraft(null); setFailure('') }}>{t('common.cancel')}</button></small>}
     {(awaiting || failure) && <small role={failure ? 'alert' : 'status'}>{failure
       ? <>{failure === 'MODEL_SELECTION_UNCONFIRMED' ? t('swarm.settings.modelUnconfirmed') : `${t('swarm.settings.modelFailed')} · ${failure}`}
         {draft?.awaiting && <button className="tt-act" type="button" disabled={checking} onClick={() => void retry()}>{t('agent.retry')}</button>}</>
-      : unconfirmed ? t('swarm.settings.modelUnconfirmed') : t('swarm.settings.modelPending')}
-      {unconfirmed && <span className="swarm-settings-model-actions">
-        <button className="tt-act" type="button" disabled={checking} onClick={() => { setChecking(true); void unconfirmed.onReconcile().catch(cause => setFailure(failureReason(cause))).finally(() => setChecking(false)) }}>{t('swarm.settings.reconcileModel')}</button>
-        <button className="tt-act" type="button" disabled={checking} onClick={() => { setChecking(true); void unconfirmed.onCancel().catch(cause => setFailure(failureReason(cause))).finally(() => setChecking(false)) }}>{t('swarm.settings.cancelModel')}</button>
+      : recovery?.unconfirmed ? t('swarm.settings.modelUnconfirmed') : t('swarm.settings.modelPending')}
+      {(recovery?.onReconcile || recovery?.onCancel) && <span className="swarm-settings-model-actions">
+        {recovery.onReconcile && <button className="tt-act" type="button" disabled={checking} onClick={() => { setChecking(true); void recovery.onReconcile!().catch(cause => setFailure(failureReason(cause))).finally(() => setChecking(false)) }}>{t('swarm.settings.reconcileModel')}</button>}
+        {recovery.onCancel && <button className="tt-act" type="button" disabled={checking} onClick={() => { setChecking(true); void recovery.onCancel!().catch(cause => setFailure(failureReason(cause))).finally(() => setChecking(false)) }}>{t('swarm.settings.cancelModel')}</button>}
       </span>}</small>}
   </div>
 }

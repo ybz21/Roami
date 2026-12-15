@@ -142,14 +142,6 @@ export default function ManagedSwarm({ id, onBack, openTerm, embedded = false, p
       const code = error.apiError?.code
       message.error(t(swarmActionErrorKey(code) ?? (action === 'restore' ? 'swarm.member.restoreFailed' : 'swarm.workspace.memberActionFailed')))
       await refresh()
-      if (action === 'retire' && code === 'SWARM_MEMBER_DELEGATION_ACTIVE' && !prune && currentNodeId() === node) {
-        const target = members.find(member => member.id === memberId)
-        modal.confirm({
-          title: t('swarm.workspace.retireDelegationTitle', { name: target?.name || memberId }),
-          content: t('swarm.workspace.retireDelegationHint'),
-          onOk: () => memberLifecycle('retire', memberId, { removeFromDelegation: true }),
-        })
-      }
     } finally { setBusy(false) }
   }
   if (!data && missing && legacyPath) return <LegacySwarmHistory historyPath={legacyPath} onManage={onManage || onBack} />
@@ -222,12 +214,7 @@ export default function ManagedSwarm({ id, onBack, openTerm, embedded = false, p
   </div>
   const transition = (member: SwarmTeamMember) => {
     const restoring = member.state === 'retired'
-    const action = restoring ? 'restore' : 'retire'
-    modal.confirm({
-      title: t(restoring ? 'swarm.workspace.restoreTitle' : 'swarm.workspace.retireTitle', { name: member.name }),
-      content: t(restoring ? 'swarm.workspace.restoreHint' : 'swarm.workspace.retireHint'),
-      onOk: () => memberLifecycle(action, member.id),
-    })
+    void memberLifecycle(restoring ? 'restore' : 'retire', member.id, restoring ? undefined : { removeFromDelegation: true })
   }
   const canManageMember = (member: SwarmTeamMember) => Boolean(member.registered) && !data.archived && !busy
   const disableRetire = (member: SwarmTeamMember) => member.state !== 'retired' && ['running', 'preparing', 'cancelling', 'queued', 'verifying', 'unknown'].includes(member.state)
