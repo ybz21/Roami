@@ -13,9 +13,13 @@ from jsonschema import Draft202012Validator
 from roami_agent.executors.targets import TargetDirectory
 from roami_agent.storage import migrations
 from roami_agent.storage.database import Database
-from roami_rsi.domain.contracts import require
-from roami_rsi.persistence.ledger import Ledger
-from roami_rsi.persistence.schema import EVALUATION_SCHEMA, PIPELINE_SCHEMA, RESEARCH_SCHEMA
+
+try:
+    from roami_rsi.domain.contracts import require
+    from roami_rsi.persistence.ledger import Ledger
+    from roami_rsi.persistence.schema import EVALUATION_SCHEMA, PIPELINE_SCHEMA, RESEARCH_SCHEMA
+except ModuleNotFoundError:
+    Ledger = None  # Production wheel intentionally omits offline roami_rsi.
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -23,7 +27,7 @@ def _fast_test_storage():
     """Avoid per-test fsync and repeated 54-step SQLite migrations in unit tests."""
     real_fsync = os.fsync
     real_db_open = Database._open
-    real_ledger_connection = Ledger.connection
+    real_ledger_connection = Ledger.connection if Ledger is not None else None
     real_check_schema = Draft202012Validator.check_schema
     validated_schemas: set[str] = set()
 
@@ -137,13 +141,15 @@ def _fast_test_storage():
             os.close(lock)
 
     Database._open = _fast_db_open
-    Ledger.connection = _fast_ledger_connection
+    if Ledger is not None:
+        Ledger.connection = _fast_ledger_connection
     try:
         yield
     finally:
         Draft202012Validator.check_schema = staticmethod(real_check_schema)
         Database._open = real_db_open
-        Ledger.connection = real_ledger_connection
+        if Ledger is not None and real_ledger_connection is not None:
+            Ledger.connection = real_ledger_connection
         os.fsync = real_fsync
         shutil.rmtree(template_root, ignore_errors=True)
 

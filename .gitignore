@@ -24,6 +24,7 @@ roami-term
 /.roami/
 *.bak-gitpanel
 /frontend/dist.bak-*/
+/frontend/dist-rsi/
 
 /internal/webui/site/*
 !/internal/webui/site/.gitkeep

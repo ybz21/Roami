@@ -488,6 +488,13 @@ def main(*, runtime_factory=None):
     p.add_argument("--operation", required=True)
     p.add_argument("--reason", required=True)
     p.add_argument("--evidence", required=True, type=Path)
+    p = commands.add_parser("ui")
+    p.add_argument("--data-root", type=Path, default=Path.home() / ".roami")
+    p.add_argument("--config", type=Path, default=None)
+    p.add_argument("--ui-dir", type=Path, default=None)
+    p.add_argument("--host", default="127.0.0.1")
+    p.add_argument("--port", type=int, default=13580)
+    p.add_argument("--no-workers", action="store_true")
     p = commands.add_parser("smoke")
     p.add_argument("--output-root", required=True, type=Path)
     for name in ("cycle", "watch"):
@@ -602,6 +609,19 @@ def main(*, runtime_factory=None):
         elif name == "evaluation-config":
             p.add_argument("--config", required=True, type=Path)
     args = parser.parse_args()
+    if args.command == "ui":
+        from roami_rsi.entrypoints.offline_server import serve_offline_ui
+
+        serve_offline_ui(
+            data_root=args.data_root,
+            config=args.config,
+            ui_dir=args.ui_dir,
+            host=args.host,
+            port=args.port,
+            runtime_factory=runtime_factory,
+            manage_workers=not args.no_workers,
+        )
+        return
     try:
         result = asyncio.run(execute(args, runtime_factory=runtime_factory))
         if result is not None:
