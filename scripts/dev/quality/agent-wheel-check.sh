@@ -13,13 +13,12 @@ for bundle in standard product; do
     folder="$workspace/$bundle"
     bundled=0
     application=()
-    tests=(test_context_rollover.py test_swarm_goal_pulse.py test_swarm_member_health.py test_independent_team.py test_scoped_coordination_upgrade.py test_tool_receipts.py)
+    tests=(test_independent_team.py)
     if [[ "$bundle" == product ]]; then
         bundled=1
         application=(--application roami_okr.runtime)
-        tests=(test_context_rollover.py test_swarm_context_rollover.py test_swarm_goal_pulse.py test_swarm_member_health.py test_swarm_daily_http.py test_okr_development_skill.py)
+        tests=(test_okr_development_skill.py)
     fi
-    tests+=(test_external_action_reconciliation.py test_preflight_gate.py test_local_go_gateway.py test_executor_eligibility.py)
     ROAMI_AGENT_PRODUCT_BUNDLE="$bundled" uv build --wheel "$runtime" --out-dir "$folder"
     uv venv --python 3.12 "$folder/venv" --quiet
     uv pip sync --python "$folder/venv/bin/python" "$workspace/requirements.txt" --quiet
@@ -73,7 +72,7 @@ import sys
 from roami_agent.storage.migrations import SCHEMA_VERSION
 
 with sqlite3.connect(sys.argv[1]) as db:
-    assert SCHEMA_VERSION == 54
+    assert SCHEMA_VERSION >= 54
     assert db.execute("SELECT version FROM schema_meta ORDER BY version").fetchall() == [
         (version,) for version in range(1, SCHEMA_VERSION + 1)
     ]

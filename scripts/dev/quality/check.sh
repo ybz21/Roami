@@ -33,20 +33,29 @@ tracked_source_files() {
     done
 }
 
+staged_files="$(changed_files || true)"
+staged_matches() {
+  [ -n "$staged_files" ] && printf '%s\n' "$staged_files" | grep -Eq "$1"
+}
+
 section "CLI entry audit"
 node scripts/dev/quality/cli-entry-audit.mjs
-bash scripts/dev/selftest/install-storage-preflight.sh
-bash scripts/dev/selftest/install-release-discovery.sh
-bash scripts/dev/selftest/daily-release-tag.sh
-bash scripts/dev/selftest/install-antigravity-cli.sh
-bash scripts/dev/selftest/retired-session-entries.sh
-bash scripts/dev/selftest/python-check-scope.sh
-node --test scripts/dev/selftest/python-check-plan.test.mjs
-node --test scripts/dev/selftest/design-index.test.mjs
+if [ "$MODE" != quick ] || staged_matches '^(scripts/|\.githooks/|docs/design/)'; then
+  bash scripts/dev/selftest/install-storage-preflight.sh
+  bash scripts/dev/selftest/install-release-discovery.sh
+  bash scripts/dev/selftest/daily-release-tag.sh
+  bash scripts/dev/selftest/install-antigravity-cli.sh
+  bash scripts/dev/selftest/retired-session-entries.sh
+  bash scripts/dev/selftest/python-check-scope.sh
+  node --test scripts/dev/selftest/python-check-plan.test.mjs
+  node --test scripts/dev/selftest/design-index.test.mjs
+fi
 
 section "Architecture boundary audit"
 python3 scripts/dev/quality/arch-boundary-audit.py
-python3 scripts/dev/quality/arch-boundary-audit-test.py
+if [ "$MODE" != quick ] || staged_matches '^scripts/dev/quality/arch-boundary-audit'; then
+  python3 scripts/dev/quality/arch-boundary-audit-test.py
+fi
 
 section "Shell syntax"
 shell_files="$(git ls-files '*.sh' 'scripts/*.sh')"
@@ -77,39 +86,87 @@ if python_enabled python && ! command -v uv >/dev/null 2>&1; then
   echo "uv is missing. Install uv, then run: cd agent-runtime && uv sync --frozen" >&2
   exit 1
 fi
-for profile in presentation tabular market video; do
-  if python_enabled "$profile"; then
-    bash scripts/dev/quality/python-skill-dependencies.sh "$profile"
-  fi
-done
+if [ "$MODE" != quick ] || staged_matches '^skills/catalog/'; then
+  for profile in presentation tabular market video; do
+    if python_enabled "$profile"; then
+      bash scripts/dev/quality/python-skill-dependencies.sh "$profile"
+    fi
+  done
+fi
 if python_enabled go; then
-  section "Go tests"
-  go test ./...
+  if [ "$MODE" = quick ]; then
+    mapfile -t changed_go_pkgs < <(
+      printf '%s\n' "$staged_files" |
+        grep -E '\.go$' |
+        while IFS= read -r f; do
+          [ -f "$f" ] || continue
+          printf './%s\n' "$(dirname "$f")"
+        done | sort -u
+    )
+    if [ "${#changed_go_pkgs[@]}" -gt 0 ]; then
+      section "Go tests (changed packages)"
+      go test "${changed_go_pkgs[@]}"
+    else
+      section "Go tests skipped in quick mode (no staged .go files)"
+    fi
+  else
+    section "Go tests"
+    go test ./...
+  fi
 else
   section "Go tests skipped (no related changes)"
 fi
 if python_enabled runtime; then
   section "Python Agent runtime"
-  (cd agent-runtime && uv sync --frozen --quiet && uv run --frozen ruff check src tests && uv run --frozen ruff format --check src tests && uv run --frozen pytest -q)
+  if [ "$MODE" = quick ]; then
+    mapfile -t changed_py_tests < <(
+      printf '%s\n' "$staged_files" |
+        grep -E '^agent-runtime/tests/test_.*\.py$' |
+        sed 's|^agent-runtime/||' |
+        while IFS= read -r f; do
+          [ -f "agent-runtime/$f" ] || continue
+          printf '%s\n' "$f"
+        done | sort -u
+    )
+    (
+      cd agent-runtime &&
+        uv sync --frozen --quiet &&
+        uv run --frozen ruff check src tests &&
+        uv run --frozen ruff format --check src tests &&
+        if [ "${#changed_py_tests[@]}" -gt 1 ]; then
+          uv run --frozen pytest -q -n auto --dist loadfile "${changed_py_tests[@]}"
+        elif [ "${#changed_py_tests[@]}" -eq 1 ]; then
+          uv run --frozen pytest -q "${changed_py_tests[@]}"
+        fi
+    )
+  else
+    (cd agent-runtime && uv sync --frozen --quiet && uv run --frozen ruff check src tests && uv run --frozen ruff format --check src tests && uv run --frozen pytest -q -n auto --dist loadfile)
+  fi
 else
   section "Python Agent runtime skipped (no related changes)"
 fi
 
-for profile in presentation tabular market video; do
-  if python_enabled "$profile"; then
-    section "Python Skill: $profile"
-    bash scripts/dev/quality/python-skill-check.sh "$profile"
-  fi
-done
-
-section "Frontend checks"
-if [ ! -d frontend/node_modules ]; then
-  echo "frontend/node_modules is missing. Run: cd frontend && npm install" >&2
-  exit 1
+if [ "$MODE" != quick ] || staged_matches '^skills/catalog/'; then
+  for profile in presentation tabular market video; do
+    if python_enabled "$profile"; then
+      section "Python Skill: $profile"
+      bash scripts/dev/quality/python-skill-check.sh "$profile"
+    fi
+  done
 fi
-(cd frontend && npm run i18n:check)
-(cd frontend && npm run hover:check)
-(cd frontend && npm run typecheck)
+
+if [ "$MODE" != quick ] || staged_matches '^frontend/'; then
+  section "Frontend checks"
+  if [ ! -d frontend/node_modules ]; then
+    echo "frontend/node_modules is missing. Run: cd frontend && npm install" >&2
+    exit 1
+  fi
+  (cd frontend && npm run i18n:check)
+  (cd frontend && npm run hover:check)
+  (cd frontend && npm run typecheck)
+else
+  section "Frontend checks skipped in quick mode (no staged frontend changes)"
+fi
 
 if [ "$MODE" != quick ]; then
   section "Frontend tests"
