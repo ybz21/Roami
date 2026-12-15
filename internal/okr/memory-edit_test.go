@@ -11,6 +11,7 @@ import (
 )
 
 func TestMemoryEditKeepsHistoryAndDoesNotRepeatAfterNewKnowledge(t *testing.T) {
+	t.Parallel()
 	s, project := fileStore(t)
 	w, err := s.Save("project", testConfig())
 	if err != nil {
@@ -51,6 +52,7 @@ func TestMemoryEditKeepsHistoryAndDoesNotRepeatAfterNewKnowledge(t *testing.T) {
 }
 
 func TestMemoryEditRejectsTheWholeBatchBeforeAnyWrite(t *testing.T) {
+	t.Parallel()
 	for name, edits := range map[string][]MemoryEdit{
 		"missing":   {{"current", "changed"}, {"missing", "new"}},
 		"ambiguous": {{"aa", "new"}},
@@ -87,6 +89,7 @@ func TestMemoryEditRejectsTheWholeBatchBeforeAnyWrite(t *testing.T) {
 }
 
 func TestMemoryEditConcurrentCASAcceptsOnlyOneWriter(t *testing.T) {
+	t.Parallel()
 	s, _ := fileStore(t)
 	w, err := s.Save("project", testConfig())
 	if err != nil {
@@ -125,6 +128,7 @@ func TestMemoryEditConcurrentCASAcceptsOnlyOneWriter(t *testing.T) {
 }
 
 func TestMemoryEditPreparedRecoveryDoesNotRollBackLaterAppend(t *testing.T) {
+	t.Parallel()
 	s, project := fileStore(t)
 	w, err := s.Save("project", testConfig())
 	if err != nil {
@@ -167,6 +171,7 @@ func TestMemoryEditPreparedRecoveryDoesNotRollBackLaterAppend(t *testing.T) {
 }
 
 func TestMemoryEditRollRetainsUpdatedCurrentRulesAndEditedHistoricalSection(t *testing.T) {
+	t.Parallel()
 	s, project := fileStore(t)
 	if _, err := s.Save("project", testConfig()); err != nil {
 		t.Fatal(err)

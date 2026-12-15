@@ -32,7 +32,7 @@ func TestNativeWebSocketScroll(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
-			host := sessionhost.NewHost(sessionhost.Config{LogsDir: t.TempDir()})
+			host := sessionhost.NewHost(sessionhost.Config{LogsDir: t.TempDir(), TerminateGrace: 50 * time.Millisecond})
 			t.Cleanup(func() { host.Shutdown(context.Background()) })
 
 			const script = `stty raw -echo || exit

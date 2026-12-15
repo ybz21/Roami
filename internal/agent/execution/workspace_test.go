@@ -72,12 +72,11 @@ func TestProjectLaunchUsesFreshGoWorkspaceAndNeverRepreparesOnRetry(t *testing.T
 	git(source, "commit", "-m", "remote advance")
 	git(source, "push", "origin", "main")
 	fresh := git(source, "rev-parse", "HEAD")
-	binary := filepath.Join(root, "roami")
+	binary, termBin := builtRoamiBinaries(t)
 	repository, err := filepath.Abs("../../..")
 	if err != nil {
 		t.Fatal(err)
 	}
-	command(repository, "go", "build", "-o", root+string(os.PathSeparator), "./cmd/roami", "./cmd/roami-term")
 	binDir := filepath.Join(root, "bin")
 	if err := os.MkdirAll(binDir, 0700); err != nil {
 		t.Fatal(err)
@@ -96,7 +95,7 @@ func TestProjectLaunchUsesFreshGoWorkspaceAndNeverRepreparesOnRetry(t *testing.T
 			t.Errorf("stop isolated terminal fixture: %v %s", err, out)
 		}
 	})
-	manager := sessionipc.NewManager(instance.DataDir, filepath.Join(root, "roami-term"), os.Getenv("ROAMI_CONFIG"))
+	manager := sessionipc.NewManager(instance.DataDir, termBin, os.Getenv("ROAMI_CONFIG"))
 	defer manager.Close()
 	s := Service{Runtime: instance, Executable: binary, Terminal: manager}
 	db, err := s.platform(context.Background())

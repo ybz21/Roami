@@ -11,6 +11,7 @@ import (
 )
 
 func TestHTMLDashboardAPIRequiresConfirmedProjectAndDigest(t *testing.T) {
+	t.Parallel()
 	a, router, id := projectOKRFixture(t)
 	router.GET("/projects/:key/okr/dashboard", a.ProjectOKRDashboard)
 	router.GET("/projects/:key/okr/dashboard/document", a.ProjectOKRDashboardDocument)

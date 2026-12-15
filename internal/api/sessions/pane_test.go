@@ -35,11 +35,12 @@ func doJSON(t *testing.T, r *gin.Engine, method, path string) (int, map[string]a
 }
 
 func TestNativeTerminalActionAndWindowsAPI(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("unix shell integration test")
 	}
 	gin.SetMode(gin.TestMode)
-	host := sessionhost.NewHost(sessionhost.Config{HostID: "api-pane-test", LogsDir: t.TempDir()})
+	host := sessionhost.NewHost(sessionhost.Config{HostID: "api-pane-test", LogsDir: t.TempDir(), TerminateGrace: 50 * time.Millisecond})
 	defer host.Shutdown(context.Background())
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -194,8 +195,9 @@ func TestNativeSendForkAndIdentityResolution(t *testing.T) {
 	tmp := t.TempDir()
 	apitest.IsolateStorage(t, tmp)
 	host := sessionhost.NewHost(sessionhost.Config{
-		HostID:  "host-api-test",
-		LogsDir: tmp,
+		HostID:         "host-api-test",
+		LogsDir:        tmp,
+		TerminateGrace: 50 * time.Millisecond,
 	})
 	t.Cleanup(func() { host.Shutdown(context.Background()) })
 

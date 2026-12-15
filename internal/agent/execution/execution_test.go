@@ -15,9 +15,18 @@ import (
 	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
 )
 
+func fastTempDir(t *testing.T) string {
+	t.Helper()
+	if dir, err := os.MkdirTemp("/dev/shm", "roami-exec-test-*"); err == nil {
+		t.Cleanup(func() { _ = os.RemoveAll(dir) })
+		return dir
+	}
+	return t.TempDir()
+}
+
 func testService(t *testing.T) Service {
 	t.Helper()
-	root := t.TempDir()
+	root := fastTempDir(t)
 	return Service{Runtime: runtime.Runtime{HomeDir: root, DataDir: root, Now: time.Now}}
 }
 

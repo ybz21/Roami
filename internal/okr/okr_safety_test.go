@@ -14,6 +14,7 @@ import (
 )
 
 func TestMemoryCanReturnToHistoricalContentsWithNewOperationKey(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"edit", "append"} {
 		t.Run(kind, func(t *testing.T) {
 			s, dir := fileStore(t)
@@ -53,6 +54,7 @@ func TestMemoryCanReturnToHistoricalContentsWithNewOperationKey(t *testing.T) {
 }
 
 func TestPreparedMemoryRequiresEvidenceForItsOwnWrite(t *testing.T) {
+	t.Parallel()
 	for _, protocol := range []int{0, 1} {
 		s, dir := fileStore(t)
 		w, err := s.Save("project", testConfig())
@@ -110,6 +112,7 @@ func readOKRTestFile(t *testing.T, dir, name string) []byte {
 }
 
 func TestOversizeSnapshotPreservesAllPublishedFiles(t *testing.T) {
+	t.Parallel()
 	s, dir := fileStore(t)
 	w, err := s.Save("project", testConfig())
 	if err != nil {
@@ -135,6 +138,7 @@ func TestOversizeSnapshotPreservesAllPublishedFiles(t *testing.T) {
 }
 
 func TestPublicationRecoversExportsAfterInterruptedPointerUpdate(t *testing.T) {
+	t.Parallel()
 	s, dir := fileStore(t)
 	w, err := s.Save("project", testConfig())
 	if err != nil {
@@ -182,6 +186,7 @@ func TestPublicationRecoversExportsAfterInterruptedPointerUpdate(t *testing.T) {
 }
 
 func TestLegacySnapshotUpgradesToVerifiedEvidenceWithBoundedRetention(t *testing.T) {
+	t.Parallel()
 	s, dir := fileStore(t)
 	w, err := s.Save("project", testConfig())
 	if err != nil {
@@ -244,6 +249,7 @@ func TestLegacySnapshotUpgradesToVerifiedEvidenceWithBoundedRetention(t *testing
 }
 
 func TestCollectDueIsolatesProjectWithOversizedSnapshot(t *testing.T) {
+	t.Parallel()
 	s, corrupt := fileStore(t)
 	healthy := t.TempDir()
 	s.SetProjects(func() map[string]string { return map[string]string{"a-corrupt": corrupt, "z-healthy": healthy} })
@@ -276,6 +282,7 @@ func TestCollectDueIsolatesProjectWithOversizedSnapshot(t *testing.T) {
 }
 
 func TestFailedFirstSaveLeavesNoOKRBundle(t *testing.T) {
+	t.Parallel()
 	s, project := fileStore(t)
 	rejected := errors.New("effective config rejected")
 	if _, err := s.SaveValidated("project", testConfig(), func(*Config) error { return rejected }); !errors.Is(err, rejected) {
@@ -290,6 +297,7 @@ func TestFailedFirstSaveLeavesNoOKRBundle(t *testing.T) {
 }
 
 func TestSaveRechecksRevisionAfterExternalValidation(t *testing.T) {
+	t.Parallel()
 	s, _ := fileStore(t)
 	w, err := s.Save("project", testConfig())
 	if err != nil {
@@ -311,6 +319,7 @@ func TestSaveRechecksRevisionAfterExternalValidation(t *testing.T) {
 }
 
 func TestReviewEvidenceDoesNotPushConfirmedSnapshotPastSizeLimit(t *testing.T) {
+	t.Parallel()
 	s, dir := fileStore(t)
 	w, err := s.Save("project", testConfig())
 	if err != nil {
@@ -348,6 +357,7 @@ func TestReviewEvidenceDoesNotPushConfirmedSnapshotPastSizeLimit(t *testing.T) {
 }
 
 func TestLegacyOversizedExportIsReplacedByConfirmedFacts(t *testing.T) {
+	t.Parallel()
 	s, dir := fileStore(t)
 	w, err := s.Save("project", testConfig())
 	if err != nil {

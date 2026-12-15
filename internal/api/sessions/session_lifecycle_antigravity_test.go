@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -34,75 +35,390 @@ func TestAntigravityLifecycleIsolated(t *testing.T) {
 		t.Run(fmt.Sprintf("native=%t", native), func(t *testing.T) {
 			home := t.TempDir()
 			t.Setenv("HOME", home)
-			root := os.Getenv("ROAMI_DATA")
-			a := newSessionFixture(root)
-			if native {
-				host := sessionhost.NewHost(sessionhost.Config{LogsDir: t.TempDir()})
-				a.NativeBackend = host
-				t.Cleanup(func() { host.Shutdown(context.Background()) })
+			type agyCase struct {
+				mode, code string
+				model      bool
 			}
-			router := gin.New()
-			router.POST("/operations", a.LifecycleAccept)
-			router.POST("/operations/:operation/:action", a.LifecycleAction)
-			router.GET("/terminal/:name", pty.HandlerWithNative(a.NativeBackend))
-			worker := life.Worker{Store: a.Lifecycle, Steps: func(o life.Operation) []life.Step {
-				steps := a.lifecycleSteps(o)
-				switch o.Intent.Name {
-				case "trust-timeout", "silent", "onboarding", "late-oauth":
-					for i, step := range steps {
-						if step.Name == "launch" {
-							steps[i].Run = func(ctx context.Context, o life.Operation) (any, error) {
-								window := 4 * time.Second
-								ctx, cancel := context.WithTimeout(ctx, window+agentstartup.AntigravityExchangeWait+agentstartup.AntigravityFinalizeWait)
-								defer cancel()
-								return step.Run(ctx, o)
+			runCase := func(t *testing.T, tc agyCase) error {
+				failf := func(format string, args ...any) error {
+					return fmt.Errorf("[%s] "+format, append([]any{tc.mode}, args...)...)
+				}
+				checkTrustedSettings := tc.mode == "trusted" || tc.mode == "trusted-custom-settings"
+				ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+				defer cancel()
+				dir, err := os.MkdirTemp("", "roami-agy-"+tc.mode+"-*")
+				if err != nil {
+					return err
+				}
+				defer os.RemoveAll(dir)
+				subData := filepath.Join(dir, "data")
+				if err := os.MkdirAll(subData, 0700); err != nil {
+					return err
+				}
+				logsDir := filepath.Join(dir, "logs")
+				if err := os.MkdirAll(logsDir, 0700); err != nil {
+					return err
+				}
+				a := newSessionFixture(subData)
+				if native {
+					host := sessionhost.NewHost(sessionhost.Config{LogsDir: logsDir, TerminateGrace: 50 * time.Millisecond})
+					a.NativeBackend = host
+					defer host.Shutdown(context.Background())
+				}
+				router := gin.New()
+				router.POST("/operations", a.LifecycleAccept)
+				router.POST("/operations/:operation/:action", a.LifecycleAction)
+				router.GET("/terminal/:name", pty.HandlerWithNative(a.NativeBackend))
+				worker := life.Worker{Store: a.Lifecycle, Steps: func(o life.Operation) []life.Step {
+					steps := a.lifecycleSteps(o)
+					switch o.Intent.Name {
+					case "trust-timeout", "silent", "onboarding", "late-oauth":
+						for i, step := range steps {
+							if step.Name == "launch" {
+								steps[i].Run = func(ctx context.Context, o life.Operation) (any, error) {
+									window := 4 * time.Second
+									ctx, cancel := context.WithTimeout(ctx, window+agentstartup.AntigravityExchangeWait+agentstartup.AntigravityFinalizeWait)
+									defer cancel()
+									return step.Run(ctx, o)
+								}
 							}
 						}
 					}
+					return steps
+				}}
+				call := func(uri string, request any, status int) (life.Operation, error) {
+					body, _ := json.Marshal(request)
+					response := httptest.NewRecorder()
+					router.ServeHTTP(response, httptest.NewRequest(http.MethodPost, uri, bytes.NewReader(body)))
+					if response.Code != status {
+						return life.Operation{}, failf("%s: got %d, want %d: %s", uri, response.Code, status, response.Body.String())
+					}
+					var value struct{ Data life.Operation }
+					if err := json.Unmarshal(response.Body.Bytes(), &value); err != nil {
+						return life.Operation{}, err
+					}
+					return value.Data, nil
 				}
-				return steps
-			}}
-			call := func(t *testing.T, uri string, request any, status int) life.Operation {
-				t.Helper()
-				body, _ := json.Marshal(request)
-				response := httptest.NewRecorder()
-				router.ServeHTTP(response, httptest.NewRequest(http.MethodPost, uri, bytes.NewReader(body)))
-				if response.Code != status {
-					t.Fatalf("%s: got %d, want %d: %s", uri, response.Code, status, response.Body.String())
+				check := func(o life.Operation, state, code string) (life.Operation, error) {
+					o, err := a.Lifecycle.Get(o.ID)
+					if err != nil || o.State != state || o.ErrorCode != code {
+						return life.Operation{}, failf("lifecycle %s: got %s/%s at %s (%v), want %s/%s", o.ID, o.State, o.ErrorCode, o.Stage, err, state, code)
+					}
+					return o, nil
 				}
-				var value struct{ Data life.Operation }
-				if err := json.Unmarshal(response.Body.Bytes(), &value); err != nil {
-					t.Fatal(err)
+				run := func(o life.Operation, state, code string) (life.Operation, error) {
+					if err := worker.RunOne(ctx, o.ID); err != nil {
+						return life.Operation{}, err
+					}
+					return check(o, state, code)
 				}
-				return value.Data
-			}
-			check := func(t *testing.T, o life.Operation, state, code string) life.Operation {
-				t.Helper()
-				o, err := a.Lifecycle.Get(o.ID)
-				if err != nil || o.State != state || o.ErrorCode != code {
-					t.Fatalf("lifecycle %s: got %s/%s at %s (%v), want %s/%s", o.ID, o.State, o.ErrorCode, o.Stage, err, state, code)
+				checkReady := func(o life.Operation) error {
+					ready, err := life.Result[bool](o, "launch")
+					if err != nil || !ready {
+						return failf("launch did not reach ready: %s (%v)", o.Receipts["launch"], err)
+					}
+					return nil
 				}
-				return o
-			}
-			run := func(ctx context.Context, t *testing.T, o life.Operation, state, code string) life.Operation {
-				t.Helper()
-				if err := worker.RunOne(ctx, o.ID); err != nil {
-					t.Fatal(err)
+				eventually := func(wait time.Duration, condition func() bool) error {
+					for deadline := time.Now().Add(wait); time.Now().Before(deadline); {
+						if condition() {
+							return nil
+						}
+						time.Sleep(25 * time.Millisecond)
+					}
+					return failf("timed out waiting for startup evidence")
 				}
-				return check(t, o, state, code)
-			}
-			checkReady := func(t *testing.T, o life.Operation) {
-				t.Helper()
-				ready, err := life.Result[bool](o, "launch")
-				if err != nil || !ready {
-					t.Fatalf("launch did not reach ready: %s (%v)", o.Receipts["launch"], err)
+
+				bin := filepath.Join(dir, "agy")
+				if err := os.WriteFile(bin, []byte(agyStartupFixture), 0700); err != nil {
+					return err
 				}
+				mode := func(value string) error {
+					return os.WriteFile(bin+".mode", []byte(value), 0600)
+				}
+				model := "Selected model (High)"
+				setCommand := func(withModel bool) error {
+					command := shellQuote(bin)
+					if withModel {
+						command += " --model=" + shellQuote(model)
+					}
+					if tc.mode == "trusted-custom-settings" {
+						command += " --settings " + shellQuote(`{"theme":"dark"}`)
+					}
+					saved, _ := json.Marshal(map[string]any{"agentCommands": map[string]string{"antigravity": command}})
+					return a.Prefs.(*settings.PreferencesStore).Set(saved)
+				}
+				if err := mode(tc.mode); err != nil {
+					return err
+				}
+				if err := setCommand(tc.model); err != nil {
+					return err
+				}
+				intent := life.Intent{Name: tc.mode, Dir: dir, Launch: &life.Launch{
+					Agent: "antigravity", Command: "agy", NodeCommand: true, Task: "Keep 'quotes' and $(literal)",
+				}}
+				o, err := call("/operations", map[string]any{"kind": "create", "requestKey": fmt.Sprintf("agy-%t-%s", native, tc.mode), "intent": intent}, http.StatusAccepted)
+				if err != nil {
+					return err
+				}
+				if tc.mode == "escaped" {
+					defer func() {
+						if _, err := os.Stat(bin + ".child"); err == nil {
+							_ = os.WriteFile(bin+".release", nil, 0600)
+							_ = eventually(2*time.Second, func() bool {
+								_, err := os.Stat(bin + ".child-done")
+								return err == nil
+							})
+						}
+					}()
+				}
+				if tc.mode == "delayed" || tc.mode == "authorized" || tc.mode == "late-oauth" || tc.mode == "trust" {
+					server := httptest.NewServer(router)
+					defer server.Close()
+					interaction := agentstartup.Authorizing
+					prompt, input := "Enter the authorization code:", "fixture-code"
+					if tc.mode == "trust" {
+						interaction = agentstartup.AwaitingTrust
+						prompt, input = "Do you trust the contents of this project?", ""
+					}
+					done := make(chan error, 1)
+					go func() { done <- worker.RunOne(ctx, o.ID) }()
+					if err := eventually(6*time.Second, func() bool {
+						current, err := a.Lifecycle.Get(o.ID)
+						return err == nil && agentstartup.AntigravityStartupInteraction(current.Receipts[agentstartup.AntigravityAuthorizationReceipt]) == interaction
+					}); err != nil {
+						return err
+					}
+					time.Sleep(1300 * time.Millisecond)
+					current, err := check(o, "running", "")
+					if err != nil {
+						return err
+					}
+					if current.Has("launch") {
+						return failf("authorization was recorded as successful startup")
+					}
+					url := "ws" + strings.TrimPrefix(server.URL, "http") + "/terminal/" + o.ResourceID + "?startupAuthorization=1&restore=0"
+					socket, response, err := websocket.DefaultDialer.Dial(url, nil)
+					if err != nil {
+						return failf("authorize terminal: %v (%v)", err, response)
+					}
+					defer socket.Close()
+					if err := socket.SetReadDeadline(time.Now().Add(3 * time.Second)); err != nil {
+						return err
+					}
+					var screen bytes.Buffer
+					for !bytes.Contains(screen.Bytes(), []byte(prompt)) {
+						_, frame, err := socket.ReadMessage()
+						if err != nil {
+							return failf("authorization prompt did not reach the terminal: %v", err)
+						}
+						screen.Write(frame)
+					}
+					if tc.mode == "late-oauth" {
+						attempt, ok := agentstartup.DecodeAntigravityAttempt(current.Receipts["launch-intent"])
+						if !ok {
+							return failf("missing startup deadline")
+						}
+						originalCutoff := time.UnixMilli(attempt.Deadline).Add(-agentstartup.AntigravityExchangeWait - agentstartup.AntigravityFinalizeWait)
+						time.Sleep(time.Until(originalCutoff.Add(-350 * time.Millisecond)))
+					}
+					if err := socket.WriteMessage(websocket.BinaryMessage, []byte("\x1b[?1;2c\x1b]10;rgb:e6e6/eded/f3f3\x1b\\"+input+"\r")); err != nil {
+						return err
+					}
+					select {
+					case err := <-done:
+						if err != nil {
+							return err
+						}
+					case <-time.After(6 * time.Second):
+						return failf("OAuth failure was not observed after authorization input")
+					}
+					if tc.mode == "authorized" || tc.mode == "trust" {
+						o, err = check(o, "succeeded", "")
+						if err != nil {
+							return err
+						}
+						if err := checkReady(o); err != nil {
+							return err
+						}
+					} else {
+						if _, err := check(o, "attention", "LIFECYCLE_ANTIGRAVITY_OAUTH_NETWORK"); err != nil {
+							return err
+						}
+					}
+					if got, err := os.ReadFile(bin + ".authorized"); err != nil || string(got) != input {
+						return failf("authorization did not reach the same agy: %q (%v)", got, err)
+					}
+					return nil
+				}
+				if tc.code == "UNKNOWN" {
+					o, err = run(o, "attention", "LIFECYCLE_RESULT_UNKNOWN")
+					if err != nil {
+						return err
+					}
+					attempt, ok := agentstartup.DecodeAntigravityAttempt(o.Receipts["launch-intent"])
+					if !ok || o.Has("launch") {
+						return failf("unconfirmed launch lost its dispatch fence")
+					}
+					if err := eventually(3*time.Second, func() bool {
+						outcome, err := agentstartup.ReadOutcome(attempt.OutcomePath(a.Lifecycle.LockDir))
+						return err == nil && outcome == agentstartup.Unknown
+					}); err != nil {
+						return err
+					}
+					if tc.mode == "escaped" {
+						pidBytes, err := os.ReadFile(bin + ".child")
+						pid, parseErr := strconv.Atoi(string(pidBytes))
+						if err != nil || parseErr != nil || pid <= 1 {
+							return failf("fixture descendant is not still alive: %s (%v)", pidBytes, err)
+						}
+						if _, err := os.Stat(filepath.Join("/proc", strconv.Itoa(pid))); err != nil {
+							return failf("fixture descendant exited: %v", err)
+						}
+						if _, err := os.Stat(bin + ".child-done"); !os.IsNotExist(err) {
+							return failf("detached descendant already stopped before retry check")
+						}
+					}
+					if _, err := call("/operations/"+o.ID+"/retry", map[string]any{
+						"revision": o.Revision, "requestKey": "reject-" + o.RequestKey,
+					}, http.StatusConflict); err != nil {
+						return err
+					}
+					if _, err := check(o, "attention", "LIFECYCLE_RESULT_UNKNOWN"); err != nil {
+						return err
+					}
+					calls, err := os.ReadFile(bin + ".calls")
+					if err != nil || string(calls) != "launched\n" {
+						return failf("unconfirmed launch was replayed: %q (%v)", calls, err)
+					}
+					return nil
+				}
+				if tc.code == "" {
+					o, err = run(o, "succeeded", "")
+					if err != nil {
+						return err
+					}
+					switch tc.mode {
+					case "trust-timeout", "silent", "onboarding":
+						result, err := life.Result[lifecycleLaunchResult](o, "launch")
+						if err != nil || !result.HandedOff {
+							return failf("launch did not hand off: %+v (%v)", result, err)
+						}
+						_, err = a.NativeBackend.Submit(ctx, sessionbackend.Target{SessionID: o.ResourceID}, sessionbackend.SubmitReq{
+							RequestID: o.ID + "-after-handoff", SubmitEnter: true,
+						})
+						if err != nil {
+							return err
+						}
+						if err := eventually(3*time.Second, func() bool {
+							_, err := os.Stat(bin + ".authorized")
+							return err == nil
+						}); err != nil {
+							return err
+						}
+					default:
+						if err := checkReady(o); err != nil {
+							return err
+						}
+					}
+				} else {
+					o, err = run(o, "attention", "LIFECYCLE_ANTIGRAVITY_"+tc.code)
+					if err != nil {
+						return err
+					}
+					if tc.mode == "old" {
+						if _, err := os.Stat(bin + ".argv"); !os.IsNotExist(err) {
+							return failf("CLI launched with an unsupported model option")
+						}
+					}
+					if tc.mode != "oauth" && tc.mode != "old" {
+						return nil
+					}
+					if tc.mode == "old" {
+						if err := setCommand(false); err != nil {
+							return err
+						}
+					}
+					if err := mode("ready"); err != nil {
+						return err
+					}
+					retry := map[string]any{"revision": o.Revision, "requestKey": fmt.Sprintf("retry-%t-%s", native, tc.mode)}
+					uri := "/operations/" + o.ID + "/retry"
+					queued, err := call(uri, retry, http.StatusAccepted)
+					if err != nil {
+						return err
+					}
+					if _, err := call(uri, retry, http.StatusAccepted); err != nil {
+						return err
+					}
+					if queued.ResourceID != o.ResourceID || queued.Has("launch-intent") || !queued.Has("session") {
+						return failf("retry lost its session or kept the old dispatch marker")
+					}
+					queued, err = run(queued, "succeeded", "")
+					if err != nil {
+						return err
+					}
+					if err := checkReady(queued); err != nil {
+						return err
+					}
+				}
+				got, err := os.ReadFile(bin + ".argv")
+				if err != nil || !strings.Contains(string(got), "--prompt-interactive\n") || !strings.Contains(string(got), intent.Launch.Task) {
+					return failf("initial prompt was not preserved: %q (%v)", got, err)
+				}
+				hasModel := strings.Contains(string(got), "--model="+model+"\n")
+				if hasModel != (tc.mode == "oauth") {
+					return failf("unexpected model argument: %t", hasModel)
+				}
+				if checkTrustedSettings {
+					argv := strings.SplitN(string(got), "\n", 4)
+					if len(argv) != 4 || argv[0] != "--settings" || argv[2] != "--prompt-interactive" {
+						return failf("settings must precede the prompt: %q", argv)
+					}
+					var settings map[string]json.RawMessage
+					if err := json.Unmarshal([]byte(argv[1]), &settings); err != nil {
+						return err
+					}
+					if _, exists := settings["modelProvider"]; exists {
+						return failf("interactive settings changed the model provider: %s", argv[1])
+					}
+					rawUserSettings, err := os.ReadFile(filepath.Join(home, ".gemini", "antigravity-cli", "settings.json"))
+					if err != nil {
+						return failf("expected altScreenMode to be persisted to settings.json: %v", err)
+					}
+					var userSettings map[string]json.RawMessage
+					if err := json.Unmarshal(rawUserSettings, &userSettings); err != nil {
+						return err
+					}
+					if got := string(userSettings["altScreenMode"]); got != `"always"` {
+						return failf("persisted altScreenMode = %s, want \"always\"", got)
+					}
+					if tc.mode == "trusted-custom-settings" && string(settings["theme"]) != `"dark"` {
+						return failf("custom theme was lost: %s", argv[1])
+					}
+					var trusted []string
+					if err := json.Unmarshal(settings["trustedWorkspaces"], &trusted); err != nil || !slices.Contains(trusted, dir) {
+						return failf("trustedWorkspaces = %q (%v), want path %q", trusted, err, dir)
+					}
+				}
+				return nil
 			}
 
-			for _, tc := range []struct {
-				mode, code string
-				model      bool
-			}{
+			// Trusted cases need GEMINI_API_KEY in env, so run them sequentially first.
+			for _, tc := range []agyCase{
+				{"trusted", "", false},
+				{"trusted-custom-settings", "", false},
+			} {
+				t.Run(tc.mode, func(t *testing.T) {
+					t.Setenv("GEMINI_API_KEY", "fixture-key")
+					if err := runCase(t, tc); err != nil {
+						t.Fatal(err)
+					}
+				})
+			}
+
+			// All remaining modes are fully isolated and run concurrently to avoid serial wait accumulation.
+			concurrent := []agyCase{
 				{"oauth", "OAUTH_NETWORK", true},
 				{"login", "OAUTH_FAILED", false},
 				{"config", "CONFIG_FAILED", false},
@@ -114,247 +430,26 @@ func TestAntigravityLifecycleIsolated(t *testing.T) {
 				{"late-oauth", "OAUTH_NETWORK", false},
 				{"authorized", "", false},
 				{"trust", "", false},
-				{"trusted", "", false},
-				{"trusted-custom-settings", "", false},
 				{"trust-timeout", "", false},
 				{"silent", "", false},
 				{"onboarding", "", false},
 				{"clean-exit", "UNKNOWN", false},
 				{"escaped", "UNKNOWN", false},
-			} {
-				t.Run(tc.mode, func(t *testing.T) {
-					checkTrustedSettings := tc.mode == "trusted" || tc.mode == "trusted-custom-settings"
-					if checkTrustedSettings {
-						t.Setenv("GEMINI_API_KEY", "fixture-key")
-					}
-					ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-					defer cancel()
-					dir := t.TempDir()
-					bin := filepath.Join(dir, "agy")
-					if err := os.WriteFile(bin, []byte(agyStartupFixture), 0700); err != nil {
-						t.Fatal(err)
-					}
-					mode := func(value string) {
-						t.Helper()
-						if err := os.WriteFile(bin+".mode", []byte(value), 0600); err != nil {
-							t.Fatal(err)
-						}
-					}
-					model := "Selected model (High)"
-					setCommand := func(withModel bool) {
-						t.Helper()
-						command := shellQuote(bin)
-						if withModel {
-							command += " --model=" + shellQuote(model)
-						}
-						if tc.mode == "trusted-custom-settings" {
-							command += " --settings " + shellQuote(`{"theme":"dark"}`)
-						}
-						saved, _ := json.Marshal(map[string]any{"agentCommands": map[string]string{"antigravity": command}})
-						if err := a.Prefs.(*settings.PreferencesStore).Set(saved); err != nil {
-							t.Fatal(err)
-						}
-					}
-					mode(tc.mode)
-					setCommand(tc.model)
-					intent := life.Intent{Name: tc.mode, Dir: dir, Launch: &life.Launch{
-						Agent: "antigravity", Command: "agy", NodeCommand: true, Task: "Keep 'quotes' and $(literal)",
-					}}
-					o := call(t, "/operations", map[string]any{"kind": "create", "requestKey": fmt.Sprintf("agy-%t-%s", native, tc.mode), "intent": intent}, http.StatusAccepted)
-					if tc.mode == "escaped" {
-						t.Cleanup(func() {
-							if _, err := os.Stat(bin + ".child"); err == nil {
-								_ = os.WriteFile(bin+".release", nil, 0600)
-								eventuallyAntigravity(t, 2*time.Second, func() bool {
-									_, err := os.Stat(bin + ".child-done")
-									return err == nil
-								})
-							}
-						})
-					}
-					if tc.mode == "delayed" || tc.mode == "authorized" || tc.mode == "late-oauth" || tc.mode == "trust" {
-						server := httptest.NewServer(router)
-						defer server.Close()
-						interaction := agentstartup.Authorizing
-						prompt, input := "Enter the authorization code:", "fixture-code"
-						if tc.mode == "trust" {
-							interaction = agentstartup.AwaitingTrust
-							prompt, input = "Do you trust the contents of this project?", ""
-						}
-						done := make(chan error, 1)
-						go func() { done <- worker.RunOne(ctx, o.ID) }()
-						eventuallyAntigravity(t, 6*time.Second, func() bool {
-							current, err := a.Lifecycle.Get(o.ID)
-							return err == nil && agentstartup.AntigravityStartupInteraction(current.Receipts[agentstartup.AntigravityAuthorizationReceipt]) == interaction
-						})
-						time.Sleep(1300 * time.Millisecond)
-						current := check(t, o, "running", "")
-						if current.Has("launch") {
-							t.Fatal("authorization was recorded as successful startup")
-						}
-						url := "ws" + strings.TrimPrefix(server.URL, "http") + "/terminal/" + o.ResourceID + "?startupAuthorization=1&restore=0"
-						socket, response, err := websocket.DefaultDialer.Dial(url, nil)
-						if err != nil {
-							t.Fatalf("authorize terminal: %v (%v)", err, response)
-						}
-						defer socket.Close()
-						if err := socket.SetReadDeadline(time.Now().Add(3 * time.Second)); err != nil {
-							t.Fatal(err)
-						}
-						var screen bytes.Buffer
-						for !bytes.Contains(screen.Bytes(), []byte(prompt)) {
-							_, frame, err := socket.ReadMessage()
-							if err != nil {
-								t.Fatalf("authorization prompt did not reach the terminal: %v", err)
-							}
-							screen.Write(frame)
-						}
-						if tc.mode == "late-oauth" {
-							attempt, ok := agentstartup.DecodeAntigravityAttempt(current.Receipts["launch-intent"])
-							if !ok {
-								t.Fatal("missing startup deadline")
-							}
-							originalCutoff := time.UnixMilli(attempt.Deadline).Add(-agentstartup.AntigravityExchangeWait - agentstartup.AntigravityFinalizeWait)
-							time.Sleep(time.Until(originalCutoff.Add(-350 * time.Millisecond)))
-						}
-						if err := socket.WriteMessage(websocket.BinaryMessage, []byte("\x1b[?1;2c\x1b]10;rgb:e6e6/eded/f3f3\x1b\\"+input+"\r")); err != nil {
-							t.Fatal(err)
-						}
-						select {
-						case err := <-done:
-							if err != nil {
-								t.Fatal(err)
-							}
-						case <-time.After(6 * time.Second):
-							t.Fatal("OAuth failure was not observed after authorization input")
-						}
-						if tc.mode == "authorized" || tc.mode == "trust" {
-							checkReady(t, check(t, o, "succeeded", ""))
-						} else {
-							check(t, o, "attention", "LIFECYCLE_ANTIGRAVITY_OAUTH_NETWORK")
-						}
-						if got, err := os.ReadFile(bin + ".authorized"); err != nil || string(got) != input {
-							t.Fatalf("authorization did not reach the same agy: %q (%v)", got, err)
-						}
-						return
-					}
-					if tc.code == "UNKNOWN" {
-						o = run(ctx, t, o, "attention", "LIFECYCLE_RESULT_UNKNOWN")
-						attempt, ok := agentstartup.DecodeAntigravityAttempt(o.Receipts["launch-intent"])
-						if !ok || o.Has("launch") {
-							t.Fatal("unconfirmed launch lost its dispatch fence")
-						}
-						eventuallyAntigravity(t, 3*time.Second, func() bool {
-							outcome, err := agentstartup.ReadOutcome(attempt.OutcomePath(a.Lifecycle.LockDir))
-							return err == nil && outcome == agentstartup.Unknown
-						})
-						if tc.mode == "escaped" {
-							pidBytes, err := os.ReadFile(bin + ".child")
-							pid, parseErr := strconv.Atoi(string(pidBytes))
-							if err != nil || parseErr != nil || pid <= 1 {
-								t.Fatalf("fixture descendant is not still alive: %s (%v)", pidBytes, err)
-							}
-							if _, err := os.Stat(filepath.Join("/proc", strconv.Itoa(pid))); err != nil {
-								t.Fatalf("fixture descendant exited: %v", err)
-							}
-							if _, err := os.Stat(bin + ".child-done"); !os.IsNotExist(err) {
-								t.Fatal("detached descendant already stopped before retry check")
-							}
-						}
-						call(t, "/operations/"+o.ID+"/retry", map[string]any{
-							"revision": o.Revision, "requestKey": "reject-" + o.RequestKey,
-						}, http.StatusConflict)
-						check(t, o, "attention", "LIFECYCLE_RESULT_UNKNOWN")
-						calls, err := os.ReadFile(bin + ".calls")
-						if err != nil || string(calls) != "launched\n" {
-							t.Fatalf("unconfirmed launch was replayed: %q (%v)", calls, err)
-						}
-						return
-					}
-					if tc.code == "" {
-						o = run(ctx, t, o, "succeeded", "")
-						switch tc.mode {
-						case "trust-timeout", "silent", "onboarding":
-							result, err := life.Result[lifecycleLaunchResult](o, "launch")
-							if err != nil || !result.HandedOff {
-								t.Fatalf("launch did not hand off: %+v (%v)", result, err)
-							}
-							_, err = a.NativeBackend.Submit(ctx, sessionbackend.Target{SessionID: o.ResourceID}, sessionbackend.SubmitReq{
-								RequestID: o.ID + "-after-handoff", SubmitEnter: true,
-							})
-							if err != nil {
-								t.Fatal(err)
-							}
-							eventuallyAntigravity(t, 3*time.Second, func() bool {
-								_, err := os.Stat(bin + ".authorized")
-								return err == nil
-							})
-						default:
-							checkReady(t, o)
-						}
-					} else {
-						o = run(ctx, t, o, "attention", "LIFECYCLE_ANTIGRAVITY_"+tc.code)
-						if tc.mode == "old" {
-							if _, err := os.Stat(bin + ".argv"); !os.IsNotExist(err) {
-								t.Fatal("CLI launched with an unsupported model option")
-							}
-						}
-						if tc.mode != "oauth" && tc.mode != "old" {
-							return
-						}
-						if tc.mode == "old" {
-							setCommand(false)
-						}
-						mode("ready")
-						retry := map[string]any{"revision": o.Revision, "requestKey": fmt.Sprintf("retry-%t-%s", native, tc.mode)}
-						uri := "/operations/" + o.ID + "/retry"
-						queued := call(t, uri, retry, http.StatusAccepted)
-						call(t, uri, retry, http.StatusAccepted)
-						if queued.ResourceID != o.ResourceID || queued.Has("launch-intent") || !queued.Has("session") {
-							t.Fatal("retry lost its session or kept the old dispatch marker")
-						}
-						checkReady(t, run(ctx, t, queued, "succeeded", ""))
-					}
-					got, err := os.ReadFile(bin + ".argv")
-					if err != nil || !strings.Contains(string(got), "--prompt-interactive\n") || !strings.Contains(string(got), intent.Launch.Task) {
-						t.Fatalf("initial prompt was not preserved: %q (%v)", got, err)
-					}
-					hasModel := strings.Contains(string(got), "--model="+model+"\n")
-					if hasModel != (tc.mode == "oauth") {
-						t.Fatalf("unexpected model argument: %t", hasModel)
-					}
-					if checkTrustedSettings {
-						argv := strings.SplitN(string(got), "\n", 4)
-						if len(argv) != 4 || argv[0] != "--settings" || argv[2] != "--prompt-interactive" {
-							t.Fatalf("settings must precede the prompt: %q", argv)
-						}
-						var settings map[string]json.RawMessage
-						if err := json.Unmarshal([]byte(argv[1]), &settings); err != nil {
-							t.Fatal(err)
-						}
-						if _, exists := settings["modelProvider"]; exists {
-							t.Fatalf("interactive settings changed the model provider: %s", argv[1])
-						}
-						rawUserSettings, err := os.ReadFile(filepath.Join(home, ".gemini", "antigravity-cli", "settings.json"))
-						if err != nil {
-							t.Fatalf("expected altScreenMode to be persisted to settings.json: %v", err)
-						}
-						var userSettings map[string]json.RawMessage
-						if err := json.Unmarshal(rawUserSettings, &userSettings); err != nil {
-							t.Fatal(err)
-						}
-						if got := string(userSettings["altScreenMode"]); got != `"always"` {
-							t.Fatalf("persisted altScreenMode = %s, want \"always\"", got)
-						}
-						if tc.mode == "trusted-custom-settings" && string(settings["theme"]) != `"dark"` {
-							t.Fatalf("custom theme was lost: %s", argv[1])
-						}
-						var trusted []string
-						if err := json.Unmarshal(settings["trustedWorkspaces"], &trusted); err != nil || !slices.Contains(trusted, dir) {
-							t.Fatalf("trustedWorkspaces = %q (%v), want path %q", trusted, err, dir)
-						}
-					}
-				})
+			}
+			errs := make([]error, len(concurrent))
+			var wg sync.WaitGroup
+			for i, tc := range concurrent {
+				wg.Add(1)
+				go func(i int, tc agyCase) {
+					defer wg.Done()
+					errs[i] = runCase(t, tc)
+				}(i, tc)
+			}
+			wg.Wait()
+			for i, err := range errs {
+				if err != nil {
+					t.Errorf("%s: %v", concurrent[i].mode, err)
+				}
 			}
 		})
 	}

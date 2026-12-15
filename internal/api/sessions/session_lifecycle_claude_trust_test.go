@@ -20,7 +20,7 @@ func TestClaudeWorktreeTrustLifecycle(t *testing.T) {
 	if apitest.RunInLifecycleInstance(t) {
 		return
 	}
-	host := sessionhost.NewHost(sessionhost.Config{LogsDir: t.TempDir()})
+	host := sessionhost.NewHost(sessionhost.Config{LogsDir: t.TempDir(), TerminateGrace: 50 * time.Millisecond})
 	t.Cleanup(func() { host.Shutdown(context.Background()) })
 	a := newSessionFixture(os.Getenv("ROAMI_DATA"))
 	a.NativeBackend = host

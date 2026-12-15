@@ -6,6 +6,7 @@ import (
 )
 
 func TestLookup_ExactMatch(t *testing.T) {
+	t.Parallel()
 	pc := &PricingConfig{
 		Default: ModelPricing{InputPerMillion: 1, OutputPerMillion: 2},
 		Models: map[string]ModelPricing{
@@ -19,6 +20,7 @@ func TestLookup_ExactMatch(t *testing.T) {
 }
 
 func TestLookup_PrefixMatch(t *testing.T) {
+	t.Parallel()
 	pc := &PricingConfig{
 		Default: ModelPricing{InputPerMillion: 0},
 		Models: map[string]ModelPricing{
@@ -32,6 +34,7 @@ func TestLookup_PrefixMatch(t *testing.T) {
 }
 
 func TestLookup_FallbackDefault(t *testing.T) {
+	t.Parallel()
 	pc := &PricingConfig{
 		Default: ModelPricing{InputPerMillion: 0.5},
 		Models:  map[string]ModelPricing{},
@@ -43,6 +46,7 @@ func TestLookup_FallbackDefault(t *testing.T) {
 }
 
 func TestLookup_Nil(t *testing.T) {
+	t.Parallel()
 	var pc *PricingConfig
 	p := pc.Lookup("any")
 	if p.InputPerMillion != 0 {
@@ -51,6 +55,7 @@ func TestLookup_Nil(t *testing.T) {
 }
 
 func TestCalcCost(t *testing.T) {
+	t.Parallel()
 	pc := &PricingConfig{
 		Default: ModelPricing{},
 		Models: map[string]ModelPricing{
@@ -66,6 +71,7 @@ func TestCalcCost(t *testing.T) {
 }
 
 func TestCalcCost_Nil(t *testing.T) {
+	t.Parallel()
 	var pc *PricingConfig
 	cost := pc.CalcCost("any", 1000, 1000, 0)
 	if cost != 0 {
@@ -77,6 +83,7 @@ func TestCalcCost_Nil(t *testing.T) {
 // regardless of which source/native served it; falls back to source/native when
 // the exit name has no configured price.
 func TestCalcCostExit(t *testing.T) {
+	t.Parallel()
 	pc := &PricingConfig{
 		Default: ModelPricing{InputPerMillion: 99}, // sentinel: should never be hit here
 		Models: map[string]ModelPricing{
@@ -106,6 +113,7 @@ func TestCalcCostExit(t *testing.T) {
 }
 
 func TestLookupExit_Nil(t *testing.T) {
+	t.Parallel()
 	var pc *PricingConfig
 	if pc.CalcCostExit("a", "s", "n", 1000, 1000, 0) != 0 {
 		t.Error("nil config should return 0")

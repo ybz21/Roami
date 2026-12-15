@@ -14,6 +14,7 @@ import (
 )
 
 func TestProjectOKRRecordSupportsConfirmedSkillBatchAndExactRetry(t *testing.T) {
+	t.Parallel()
 	a, router, id := projectOKRFixture(t)
 	initial := projectOKRRequest(t, router, "PUT", "/projects/"+id+"/okr", projectOKRConfigJSON(), 200)
 	var response struct {

@@ -84,6 +84,7 @@ func requestLegacyHistory(t *testing.T, a *OKRHandler, id string) *legacySwarmHi
 }
 
 func TestProjectOKRLegacyHistoryUsesBoundReadOnlyArchiveAndWAL(t *testing.T) {
+	t.Parallel()
 	a, id, path, _ := legacyHistoryFixture(t)
 	beforeDB, err := os.ReadFile(path)
 	if err != nil {
@@ -116,6 +117,7 @@ func TestProjectOKRLegacyHistoryUsesBoundReadOnlyArchiveAndWAL(t *testing.T) {
 }
 
 func TestProjectOKRLegacyHistoryRefusesCrossProjectAndSymlinkSources(t *testing.T) {
+	t.Parallel()
 	a, id, path, _ := legacyHistoryFixture(t)
 	if _, err := a.Meta.Exec(`UPDATE swarms SET dir=? WHERE id='legacy-1'`, t.TempDir()); err != nil {
 		t.Fatal(err)
@@ -159,6 +161,7 @@ func TestProjectOKRLegacyHistoryRefusesCrossProjectAndSymlinkSources(t *testing.
 }
 
 func TestProjectOKRLegacyHistoryFallbackColumnsAndLimits(t *testing.T) {
+	t.Parallel()
 	a, id, _, group := legacyHistoryFixture(t)
 	if _, err := a.Meta.Exec(`DELETE FROM swarm_members WHERE swarm_id='legacy-1'`); err != nil {
 		t.Fatal(err)
@@ -184,6 +187,7 @@ func TestProjectOKRLegacyHistoryFallbackColumnsAndLimits(t *testing.T) {
 }
 
 func TestLegacyGroupSnapshotCoalescesReadersAndInvalidatesOnWALChange(t *testing.T) {
+	t.Parallel()
 	a, _, _, group := legacyHistoryFixture(t)
 	path := a.Meta.Info().Path
 	ctx := context.Background()
@@ -222,6 +226,7 @@ func TestLegacyGroupSnapshotCoalescesReadersAndInvalidatesOnWALChange(t *testing
 }
 
 func TestLegacyGroupSnapshotBoundsCombinedFilesAndWait(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dir := filepath.Join(root, "swarms", "group")
 	if err := os.MkdirAll(dir, 0700); err != nil {
@@ -253,6 +258,7 @@ func TestLegacyGroupSnapshotBoundsCombinedFilesAndWait(t *testing.T) {
 }
 
 func TestLegacyHistoryPrefersExactIDOverMatchingName(t *testing.T) {
+	t.Parallel()
 	a, id, _, _ := legacyHistoryFixture(t)
 	dir, _ := a.Projects.Dir(id)
 	if _, err := a.Meta.Exec(`INSERT INTO swarms(id,name,goal,status,dir)

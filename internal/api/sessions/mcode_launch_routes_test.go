@@ -47,7 +47,7 @@ func TestMCodeLegacySendAndRaceRejectUnscopedLaunch(t *testing.T) {
 	if err := os.WriteFile(binary, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
-	host := sessionhost.NewHost(sessionhost.Config{LogsDir: t.TempDir()})
+	host := sessionhost.NewHost(sessionhost.Config{LogsDir: t.TempDir(), TerminateGrace: 50 * time.Millisecond})
 	t.Cleanup(func() { host.Shutdown(context.Background()) })
 	a := newSessionFixture(os.Getenv("ROAMI_DATA"))
 	a.NativeBackend = host
@@ -170,7 +170,7 @@ func TestMCodeDialogueRejectsShellRestoredBeforeSubmit(t *testing.T) {
 	if err := os.WriteFile(binary, []byte("#!/bin/sh\nprintf started > "+shellQuote(launched)+"\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	host := sessionhost.NewHost(sessionhost.Config{LogsDir: t.TempDir()})
+	host := sessionhost.NewHost(sessionhost.Config{LogsDir: t.TempDir(), TerminateGrace: 50 * time.Millisecond})
 	t.Cleanup(func() { host.Shutdown(context.Background()) })
 	server, err := sessionipc.NewServer(host, dir)
 	if err != nil {
@@ -249,7 +249,7 @@ func TestSendReachesForegroundApplication(t *testing.T) {
 		t.Skip("ConPTY has no foreground process group")
 	}
 	ctx := context.Background()
-	host := sessionhost.NewHost(sessionhost.Config{LogsDir: t.TempDir()})
+	host := sessionhost.NewHost(sessionhost.Config{LogsDir: t.TempDir(), TerminateGrace: 50 * time.Millisecond})
 	t.Cleanup(func() { host.Shutdown(ctx) })
 	app, err := host.Create(ctx, sessionbackend.CreateSpec{
 		Dir: t.TempDir(), Exe: "/bin/sh",

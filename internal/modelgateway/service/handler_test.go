@@ -30,6 +30,7 @@ func modelRequest(target string) *http.Request {
 }
 
 func TestGatewayStreamsAccountsAndRejectsBeforeUpstream(t *testing.T) {
+	t.Parallel()
 	l := newLedger(t)
 	limit := 2.0
 	if err := l.accounting.Configure(testConfiguration(&limit)); err != nil {
@@ -67,6 +68,7 @@ func TestGatewayStreamsAccountsAndRejectsBeforeUpstream(t *testing.T) {
 }
 
 func TestTerminalUsageSettlesWhenCallerClosesBeforeHTTPBodyEnds(t *testing.T) {
+	t.Parallel()
 	l := newLedger(t)
 	limit := 2.0
 	if err := l.accounting.Configure(testConfiguration(&limit)); err != nil {
@@ -122,6 +124,7 @@ func TestTerminalUsageSettlesWhenCallerClosesBeforeHTTPBodyEnds(t *testing.T) {
 }
 
 func TestHTTPFailuresUnknownUsageAndNoRedirect(t *testing.T) {
+	t.Parallel()
 	for _, status := range []int{0, 200, 302, 401, 500} {
 		name := http.StatusText(status)
 		if status == 0 {
@@ -169,6 +172,7 @@ func TestHTTPFailuresUnknownUsageAndNoRedirect(t *testing.T) {
 }
 
 func TestServiceSocketLockAndRecovery(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	paths, err := metadb.ResolvePaths(root, root)
 	if err != nil {

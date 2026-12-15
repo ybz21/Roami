@@ -43,6 +43,7 @@ func roleBindingFixture(t *testing.T) (*OKRHandler, *gin.Engine, string, okr.Con
 }
 
 func TestProjectOKRBindingLookupCanReenterProjectRead(t *testing.T) {
+	t.Parallel()
 	a, router, id, config, snapshot, file := roleBindingFixture(t)
 	writeBindingSnapshot(t, file, snapshot)
 	endpoint := "/projects/" + id + "/okr"
@@ -81,6 +82,7 @@ func TestProjectOKRBindingLookupCanReenterProjectRead(t *testing.T) {
 }
 
 func TestProjectOKRSyncRejectsRoleEditDuringTeamLookup(t *testing.T) {
+	t.Parallel()
 	a, router, id, config, snapshot, file := roleBindingFixture(t)
 	writeBindingSnapshot(t, file, snapshot)
 	endpoint := "/projects/" + id + "/okr"
@@ -129,6 +131,7 @@ func bindingConfigBody(t *testing.T, config okr.Config) string {
 }
 
 func TestProjectOKRRoleBindingRoundTripAndOlderClient(t *testing.T) {
+	t.Parallel()
 	a, router, id, config, snapshot, file := roleBindingFixture(t)
 	writeBindingSnapshot(t, file, snapshot)
 	endpoint := "/projects/" + id + "/okr"
@@ -160,6 +163,7 @@ func TestProjectOKRRoleBindingRoundTripAndOlderClient(t *testing.T) {
 }
 
 func TestProjectOKRSwarmRosterUsesConfirmedRoleBindings(t *testing.T) {
+	t.Parallel()
 	a, router, id, config, snapshot, file := roleBindingFixture(t)
 	writeBindingSnapshot(t, file, snapshot)
 	endpoint := "/projects/" + id + "/okr"
@@ -180,6 +184,7 @@ func TestProjectOKRSwarmRosterUsesConfirmedRoleBindings(t *testing.T) {
 }
 
 func TestProjectOKRRoleBindingRejectsForeignAmbiguousAndInvalidMembers(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"foreign project", "session target", "foreign swarm", "foreign member", "archived", "legacy protocol", "missing member", "wrong executor", "duplicate member", "duplicate roles", "malformed member", "no team"} {
 		t.Run(name, func(t *testing.T) {
 			_, router, id, config, snapshot, file := roleBindingFixture(t)
@@ -224,6 +229,7 @@ func TestProjectOKRRoleBindingRejectsForeignAmbiguousAndInvalidMembers(t *testin
 }
 
 func TestProjectOKRSyncValidatesPreservedBindingAndRollsBack(t *testing.T) {
+	t.Parallel()
 	a, router, id, config, snapshot, file := roleBindingFixture(t)
 	writeBindingSnapshot(t, file, snapshot)
 	endpoint := "/projects/" + id + "/okr"

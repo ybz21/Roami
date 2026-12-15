@@ -3,6 +3,7 @@ package projects
 
 import (
 	"context"
+	"time"
 
 	"github.com/ybz21/Roami/internal/api/conversations"
 	"github.com/ybz21/Roami/internal/api/race"
@@ -29,12 +30,13 @@ type sessionReader interface {
 }
 
 type Handler struct {
-	CLI      contextualCommand
-	Projects *project.Store
-	WT       *worktree.Service
-	Races    *race.Store
-	Cache    *ListCache
-	Sessions sessionReader
+	CLI             contextualCommand
+	Projects        *project.Store
+	WT              *worktree.Service
+	Races           *race.Store
+	Cache           *ListCache
+	Sessions        sessionReader
+	repoWaitTimeout time.Duration // optional; defaults to 5s when <= 0
 }
 
 type OKRHandler struct {

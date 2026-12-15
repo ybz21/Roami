@@ -28,6 +28,7 @@ func githubConfig() Config {
 }
 
 func TestCollectionStableIdentityVersionsAndDailyRestartDeduplication(t *testing.T) {
+	t.Parallel()
 	s, paths := testStore(t)
 	w, err := s.Save("project", githubConfig())
 	if err != nil {
@@ -100,6 +101,7 @@ func TestCollectionStableIdentityVersionsAndDailyRestartDeduplication(t *testing
 }
 
 func TestCollectionFailureIsAtomicAndConcurrentEditDiscardsResponse(t *testing.T) {
+	t.Parallel()
 	s, _ := testStore(t)
 	c := githubConfig()
 	c.Metrics = append(c.Metrics, Metric{ID: "forks", Name: "Forks", Source: "github", Repo: "owner/second", Field: "forks"})
@@ -144,6 +146,7 @@ func TestCollectionFailureIsAtomicAndConcurrentEditDiscardsResponse(t *testing.T
 }
 
 func TestGitHubRejectsRedirectMissingCountsPrivateAndTimeout(t *testing.T) {
+	t.Parallel()
 	for _, body := range []string{
 		`{}`,
 		`{"id":42,"full_name":"owner/repo","private":false,"stargazers_count":0}`,
@@ -177,6 +180,7 @@ func TestGitHubRejectsRedirectMissingCountsPrivateAndTimeout(t *testing.T) {
 }
 
 func TestAutomaticCollectionOnlyEnabledProjectsAndLifecycleCancellation(t *testing.T) {
+	t.Parallel()
 	s, _ := testStore(t)
 	c := githubConfig()
 	c.AutoCollect = false
@@ -222,6 +226,7 @@ func TestAutomaticCollectionOnlyEnabledProjectsAndLifecycleCancellation(t *testi
 }
 
 func TestAutomaticPartialFailurePersistsSuccessfulSourceOncePerDay(t *testing.T) {
+	t.Parallel()
 	s, _ := testStore(t)
 	c := githubConfig()
 	c.Metrics = append(c.Metrics, Metric{ID: "forks", Name: "Forks", Source: "github", Repo: "owner/unavailable", Field: "forks"})

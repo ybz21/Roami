@@ -24,17 +24,14 @@ def roami_binary(tmp_path_factory):
             "Go compiler unavailable; cross-language smoke requires the repository toolchain"
         )
     root = Path(__file__).resolve().parents[2]
-    binary = tmp_path_factory.mktemp("roami-build") / "roami"
+    build_dir = tmp_path_factory.mktemp("roami-build")
     subprocess.run(
-        ["go", "build", "-o", str(binary), "./cmd/roami"], cwd=root, check=True, capture_output=True
-    )
-    subprocess.run(
-        ["go", "build", "-o", str(binary.with_name("roami-term")), "./cmd/roami-term"],
+        ["go", "build", "-o", str(build_dir) + os.sep, "./cmd/roami", "./cmd/roami-term"],
         cwd=root,
         check=True,
         capture_output=True,
     )
-    return binary
+    return build_dir / "roami"
 
 
 @pytest.fixture

@@ -10,6 +10,7 @@ import (
 )
 
 func TestMemoryAppendRetainsExactPriorBytesAndCAS(t *testing.T) {
+	t.Parallel()
 	s, dir := fileStore(t)
 	w, err := s.Save("project", testConfig())
 	if err != nil {
@@ -70,6 +71,7 @@ func TestMemoryAppendRetainsExactPriorBytesAndCAS(t *testing.T) {
 }
 
 func TestMemoryHistoryFailureAndOversizedAppendPreserveCurrent(t *testing.T) {
+	t.Parallel()
 	s, dir := fileStore(t)
 	w, err := s.Save("project", testConfig())
 	if err != nil {

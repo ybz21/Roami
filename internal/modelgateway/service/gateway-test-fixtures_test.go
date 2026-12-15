@@ -1,6 +1,7 @@
 package service
 
 import (
+	"os"
 	"testing"
 	"time"
 
@@ -8,9 +9,18 @@ import (
 	metadb "github.com/ybz21/Roami/internal/storage"
 )
 
+func fastTempDir(t *testing.T) string {
+	t.Helper()
+	if dir, err := os.MkdirTemp("/dev/shm", "roami-gw-test-*"); err == nil {
+		t.Cleanup(func() { _ = os.RemoveAll(dir) })
+		return dir
+	}
+	return t.TempDir()
+}
+
 func newLedger(t *testing.T) *gatewayState {
 	t.Helper()
-	root := t.TempDir()
+	root := fastTempDir(t)
 	paths, err := metadb.ResolvePaths(root, root)
 	if err != nil {
 		t.Fatal(err)

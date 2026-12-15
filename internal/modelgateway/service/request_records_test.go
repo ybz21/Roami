@@ -9,6 +9,7 @@ import (
 )
 
 func TestUnknownRequestRecordsPreserveTokensAndRemainDiscoverable(t *testing.T) {
+	t.Parallel()
 	l := newLedger(t)
 	if err := l.accounting.Configure(testConfiguration(nil)); err != nil {
 		t.Fatal(err)

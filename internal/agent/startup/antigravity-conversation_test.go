@@ -8,6 +8,7 @@ import (
 )
 
 func TestAntigravityStreamBindings(t *testing.T) {
+	t.Parallel()
 	const old = "88a9e8ea-c52c-4a89-82c2-66ab5c93acdb"
 	const next = "b62521c5-5e6f-4db6-820b-83bd888a93af"
 	header := "I1130 14:24:21.981527      82 "
@@ -33,6 +34,7 @@ func TestAntigravityStreamBindings(t *testing.T) {
 }
 
 func TestAntigravityReadyWithModelOnShortcutLine(t *testing.T) {
+	t.Parallel()
 	var screen antigravityScreen
 	for _, capture := range []string{
 		">\n? for shortcuts                            Gemini 3.1 Pro · low",
@@ -46,6 +48,7 @@ func TestAntigravityReadyWithModelOnShortcutLine(t *testing.T) {
 }
 
 func TestAntigravityVersionSupportsLogFile(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		raw  string
 		want bool

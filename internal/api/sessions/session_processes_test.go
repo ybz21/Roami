@@ -25,7 +25,7 @@ func TestNativeSessionProcessesIncludesBackgroundWindows(t *testing.T) {
 	root := t.TempDir()
 	apitest.IsolateStorage(t, root)
 	ctx := context.Background()
-	host := sessionhost.NewHost(sessionhost.Config{})
+	host := sessionhost.NewHost(sessionhost.Config{TerminateGrace: 50 * time.Millisecond})
 	t.Cleanup(func() { host.Shutdown(ctx) })
 	ref, err := host.Create(ctx, sessionbackend.CreateSpec{
 		Exe: "/bin/sh", Args: []string{"-c", "sleep 60 & wait"}, Dir: root,

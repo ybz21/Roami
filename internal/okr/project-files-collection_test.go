@@ -15,6 +15,7 @@ import (
 )
 
 func TestProjectFileDefinitionsDriveCollectionAndSurviveDatabaseReplacement(t *testing.T) {
+	t.Parallel()
 	s, project := fileStore(t)
 	w, err := s.Save("project", githubConfig())
 	if err != nil {
@@ -113,6 +114,7 @@ func TestProjectFileDefinitionsDriveCollectionAndSurviveDatabaseReplacement(t *t
 }
 
 func TestProjectTeamDefinitionValidationAndLegacySaves(t *testing.T) {
+	t.Parallel()
 	s, project := fileStore(t)
 	c := testConfig()
 	c.Team = &TeamDefinition{SchemaVersion: 1, Roles: []TeamRole{{ID: "editor", Name: "Editor", Executor: "codex", Duty: "Draft"}}}
@@ -158,6 +160,7 @@ func TestProjectTeamDefinitionValidationAndLegacySaves(t *testing.T) {
 }
 
 func TestProjectTeamAcceptsRegistryUnicodeNameLimit(t *testing.T) {
+	t.Parallel()
 	s, _ := fileStore(t)
 	c := testConfig()
 	c.Team = &TeamDefinition{SchemaVersion: 1, Roles: []TeamRole{{ID: "editor", Name: strings.Repeat("编", 80), Executor: "codex", Duty: "Draft"}}}
@@ -168,6 +171,7 @@ func TestProjectTeamAcceptsRegistryUnicodeNameLimit(t *testing.T) {
 }
 
 func TestProjectFilesWithoutTeamDefinitionRemainReadable(t *testing.T) {
+	t.Parallel()
 	s, project := fileStore(t)
 	w, err := s.Save("project", testConfig())
 	if err != nil {
@@ -196,6 +200,7 @@ func TestProjectFilesWithoutTeamDefinitionRemainReadable(t *testing.T) {
 }
 
 func TestTeamAcceptsEveryRegisteredHarness(t *testing.T) {
+	t.Parallel()
 	for _, kind := range agent.Kinds() {
 		config := testConfig()
 		config.Team = &TeamDefinition{SchemaVersion: 1, Roles: []TeamRole{{ID: "editor", Name: "Editor", Executor: kind, Duty: "Prepare evidence"}}}

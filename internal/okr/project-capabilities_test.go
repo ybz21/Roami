@@ -15,6 +15,7 @@ import (
 )
 
 func TestProjectCapabilitiesPersistAndExposeRealGuidance(t *testing.T) {
+	t.Parallel()
 	s, project := fileStore(t)
 	w, err := s.Save("project", testConfig())
 	if err != nil {
@@ -54,6 +55,7 @@ func TestProjectCapabilitiesPersistAndExposeRealGuidance(t *testing.T) {
 }
 
 func TestProjectSkillReferencesRemainBoundToProjectFiles(t *testing.T) {
+	t.Parallel()
 	s, project := fileStore(t)
 	w, err := s.Save("project", testConfig())
 	if err != nil {
@@ -74,6 +76,7 @@ func TestProjectSkillReferencesRemainBoundToProjectFiles(t *testing.T) {
 }
 
 func TestProjectAndConnectorSkillsShareBudgetAndIDs(t *testing.T) {
+	t.Parallel()
 	s, project, w, _ := connectorFixture(t, false)
 	root := filepath.Join(project, bundleRoot)
 	connectorPath := filepath.Join(root, "connectors/source/SKILL.md")
@@ -141,6 +144,7 @@ func TestProjectAndConnectorSkillsShareBudgetAndIDs(t *testing.T) {
 }
 
 func TestSaveRejectsCombinedSkillOverflowBeforeConfirmingConnector(t *testing.T) {
+	t.Parallel()
 	s, project, w, _ := connectorFixture(t, false)
 	config := w.Config
 	connectors := config.Connectors
@@ -166,6 +170,7 @@ func TestSaveRejectsCombinedSkillOverflowBeforeConfirmingConnector(t *testing.T)
 }
 
 func TestProjectWorkflowIsSeededOnlyForOKRAndPreservesProjectRules(t *testing.T) {
+	t.Parallel()
 	s, project := fileStore(t)
 	if w, err := s.Get("project"); err != nil || w != nil {
 		t.Fatal(w, err)
@@ -219,6 +224,7 @@ func TestProjectWorkflowIsSeededOnlyForOKRAndPreservesProjectRules(t *testing.T)
 }
 
 func TestSavedProjectGetsExecutableCanonicalResourcesWithoutInventedState(t *testing.T) {
+	t.Parallel()
 	s, project := fileStore(t)
 	w, err := s.Save("project", testConfig())
 	if err != nil {
@@ -313,6 +319,7 @@ func TestSavedProjectGetsExecutableCanonicalResourcesWithoutInventedState(t *tes
 }
 
 func TestCanonicalSeedRejectsSymlinkedProjectResourceDirectory(t *testing.T) {
+	t.Parallel()
 	s, project := fileStore(t)
 	if _, err := s.Save("project", testConfig()); err != nil {
 		t.Fatal(err)

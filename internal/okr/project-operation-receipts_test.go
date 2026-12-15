@@ -11,6 +11,7 @@ import (
 )
 
 func TestReviewOperationKeepsOneOriginalReceiptAfterNewRevision(t *testing.T) {
+	t.Parallel()
 	s, _ := fileStore(t)
 	w, err := s.Save("project", testConfig())
 	if err != nil {
@@ -44,6 +45,7 @@ func TestReviewOperationKeepsOneOriginalReceiptAfterNewRevision(t *testing.T) {
 }
 
 func TestObservationOperationRetainsZeroAndRejectsChangedPayload(t *testing.T) {
+	t.Parallel()
 	s, _ := fileStore(t)
 	w, err := s.Save("project", testConfig())
 	if err != nil {
@@ -67,6 +69,7 @@ func TestObservationOperationRetainsZeroAndRejectsChangedPayload(t *testing.T) {
 }
 
 func TestMemoryOperationDoesNotAppendAgainAfterFreshCAS(t *testing.T) {
+	t.Parallel()
 	s, _ := fileStore(t)
 	w, err := s.Save("project", testConfig())
 	if err != nil {
@@ -100,6 +103,7 @@ func TestMemoryOperationDoesNotAppendAgainAfterFreshCAS(t *testing.T) {
 }
 
 func TestAppliedFileEffectReconcilesAfterReceiptFailureAndStoreRestart(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"review", "observation", "memory_append"} {
 		t.Run(kind, func(t *testing.T) {
 			s, paths := testStore(t)
@@ -161,6 +165,7 @@ func TestAppliedFileEffectReconcilesAfterReceiptFailureAndStoreRestart(t *testin
 }
 
 func TestMemoryPreparedEffectUsesWriteProofAfterLaterAppend(t *testing.T) {
+	t.Parallel()
 	s, _ := fileStore(t)
 	w, err := s.Save("project", testConfig())
 	if err != nil {
@@ -194,6 +199,7 @@ func TestMemoryPreparedEffectUsesWriteProofAfterLaterAppend(t *testing.T) {
 }
 
 func TestPreparedReviewCannotUseANewRevisionToRepeatOrOverwrite(t *testing.T) {
+	t.Parallel()
 	s, directory := fileStore(t)
 	w, err := s.Save("project", testConfig())
 	if err != nil {
@@ -239,6 +245,7 @@ func TestPreparedReviewCannotUseANewRevisionToRepeatOrOverwrite(t *testing.T) {
 }
 
 func TestConcurrentSameMemoryOperationReturnsOneReceipt(t *testing.T) {
+	t.Parallel()
 	s, _ := fileStore(t)
 	w, err := s.Save("project", testConfig())
 	if err != nil {

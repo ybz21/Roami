@@ -305,7 +305,11 @@ preload:
 		go func(dir string) {
 			defer wtWG.Done()
 			defer func() { <-wtSem }()
-			repoCtx, cancel := context.WithTimeout(inventoryCtx, 5*time.Second)
+			wait := a.repoWaitTimeout
+			if wait <= 0 {
+				wait = 5 * time.Second
+			}
+			repoCtx, cancel := context.WithTimeout(inventoryCtx, wait)
 			defer cancel()
 			var result wtResult
 			if _, result.err = os.Stat(dir); result.err == nil {

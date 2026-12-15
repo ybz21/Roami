@@ -10,6 +10,7 @@ import (
 )
 
 func TestRelayInputEscapeRawModeForwardsUntouched(t *testing.T) {
+	t.Parallel()
 	var dst bytes.Buffer
 	forced := 0
 	suspended := 0
@@ -40,6 +41,7 @@ func TestRelayInputEscapeRawModeForwardsUntouched(t *testing.T) {
 }
 
 func TestRelayInputEscapeCbreakModeNeverForceInterrupts(t *testing.T) {
+	t.Parallel()
 	var dst bytes.Buffer
 	forced := 0
 	suspended := 0
@@ -73,6 +75,7 @@ func TestRelayInputEscapeCbreakModeNeverForceInterrupts(t *testing.T) {
 }
 
 func TestRelayInputEscapeCookedModeForceInterruptRules(t *testing.T) {
+	t.Parallel()
 	var dst bytes.Buffer
 	forced := 0
 	now := time.Unix(1000, 0)
@@ -127,6 +130,7 @@ func TestRelayInputEscapeCookedModeForceInterruptRules(t *testing.T) {
 }
 
 func TestRelayInputEscapeCookedBurstAndSuspend(t *testing.T) {
+	t.Parallel()
 	var dst bytes.Buffer
 	forced := 0
 	suspended := 0

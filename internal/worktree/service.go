@@ -62,6 +62,7 @@ type Service struct {
 	remote                         map[string]remoteState // key: commonDir（Sync 的远端观测，进程内缓存）
 	homes                          *homeStore             // session → 钉死的归属目录（见 sessionhome.go）
 	nativeSessions                 func(context.Context) []sessionbackend.SessionSummary
+	ListCacheTTL                   time.Duration // optional; defaults to 3s when <= 0
 }
 
 type listCache struct {
@@ -677,7 +678,11 @@ func (s *Service) listInventory(ctx context.Context, dir string, repo Repo) (Rep
 	for ctx.Err() == nil {
 		s.mu.Lock()
 		entry := s.cache[repo.CommonDir]
-		if entry == nil || (!entry.at.IsZero() && (entry.err != nil || time.Since(entry.at) >= listCacheTTL)) {
+		ttl := s.ListCacheTTL
+		if ttl <= 0 {
+			ttl = listCacheTTL
+		}
+		if entry == nil || (!entry.at.IsZero() && (entry.err != nil || time.Since(entry.at) >= ttl)) {
 			var previous []Worktree
 			if entry != nil {
 				previous = entry.data

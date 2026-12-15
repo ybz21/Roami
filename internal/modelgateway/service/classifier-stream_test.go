@@ -13,6 +13,7 @@ import (
 )
 
 func TestClassifierStreamReturnsOneJSONMessageWithActualUsage(t *testing.T) {
+	t.Parallel()
 	body, _ := json.Marshal(protocoltest.Request("anthropic-messages", false))
 	wire, bridge, err := wireprotocol.Prepare(body, "anthropic-messages", "openai-completions", "configured-model", true)
 	if err != nil {
@@ -58,6 +59,7 @@ func TestClassifierStreamReturnsOneJSONMessageWithActualUsage(t *testing.T) {
 }
 
 func TestClassifierStreamNeverTurnsTruncatedOutputIntoSuccess(t *testing.T) {
+	t.Parallel()
 	body, _ := json.Marshal(protocoltest.Request("anthropic-messages", false))
 	_, bridge, err := wireprotocol.Prepare(body, "anthropic-messages", "openai-completions", "configured-model", true)
 	if err != nil {

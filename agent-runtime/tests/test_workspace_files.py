@@ -236,6 +236,9 @@ async def test_main_cannot_use_worker_file_tools(files):
 async def test_unconfirmed_io_stop_is_retained_until_shutdown_can_drain(
     files, tmp_path, monkeypatch
 ):
+    from roami_agent.storage import workspace_files
+
+    monkeypatch.setattr(workspace_files, "CANCEL_WAIT_SECONDS", 0.05)
     started, release = threading.Event(), threading.Event()
     original = files._modify
 

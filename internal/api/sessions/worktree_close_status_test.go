@@ -47,7 +47,7 @@ func TestWorktreeCloseStatusSync(t *testing.T) {
 			ctx := context.Background()
 			rt := runtime.New()
 			h := newSessionFixture(rt.DataDir)
-			host := sessionhost.NewHost(sessionhost.Config{LogsDir: t.TempDir()})
+			host := sessionhost.NewHost(sessionhost.Config{LogsDir: t.TempDir(), TerminateGrace: 50 * time.Millisecond})
 			t.Cleanup(func() { host.Shutdown(context.Background()) })
 			h.NativeBackend = host
 			router := gin.New()

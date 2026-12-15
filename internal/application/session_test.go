@@ -18,8 +18,9 @@ func TestSessionServiceWithNativeBackendAndLayout(t *testing.T) {
 
 	dir := t.TempDir()
 	host := sessionhost.NewHost(sessionhost.Config{
-		HostID:  "app-host-1",
-		LogsDir: dir,
+		HostID:         "app-host-1",
+		LogsDir:        dir,
+		TerminateGrace: 50 * time.Millisecond,
 	})
 	defer host.Shutdown(ctx)
 

@@ -62,7 +62,7 @@ func TestSessionActivityIsolatedE2E(t *testing.T) {
 	router.GET("/projects", a.ProjectsList)
 
 	ctx := context.Background()
-	host := sessionhost.NewHost(sessionhost.Config{HostID: "activity-test", LogsDir: t.TempDir()})
+	host := sessionhost.NewHost(sessionhost.Config{HostID: "activity-test", LogsDir: t.TempDir(), TerminateGrace: 50 * time.Millisecond})
 	t.Cleanup(func() { host.Shutdown(ctx) })
 	a.NativeBackend = host
 	const name = "activity-check"

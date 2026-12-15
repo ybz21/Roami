@@ -24,7 +24,7 @@ func TestLifecycleCLIStartupIsolated(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("requires a Unix PTY")
 	}
-	host := sessionhost.NewHost(sessionhost.Config{LogsDir: t.TempDir()})
+	host := sessionhost.NewHost(sessionhost.Config{LogsDir: t.TempDir(), TerminateGrace: 50 * time.Millisecond})
 	t.Cleanup(func() { host.Shutdown(context.Background()) })
 	a := newSessionFixture(os.Getenv("ROAMI_DATA"))
 	a.NativeBackend = host
@@ -32,7 +32,7 @@ func TestLifecycleCLIStartupIsolated(t *testing.T) {
 	router := gin.New()
 	router.POST("/operations/:operation/:action", a.LifecycleAction)
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
-	defer cancel()
+	t.Cleanup(cancel)
 
 	accept := func(t *testing.T, kind, dir, command, task string) life.Operation {
 		t.Helper()
@@ -109,7 +109,9 @@ func TestLifecycleCLIStartupIsolated(t *testing.T) {
 		{name: "deferred", kind: deferred.Kind(), task: "Keep this task for later"},
 		{name: "recovery", kind: "future-cli", recover: true},
 	} {
+		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			dir := t.TempDir()
 			command := `printf 'started\n' >> starts; IFS= read -r line && printf '%s\n' "$line" > received`
 			o := accept(t, tc.kind, dir, command, tc.task)

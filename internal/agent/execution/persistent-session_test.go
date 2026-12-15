@@ -36,12 +36,7 @@ func TestPersistentSessionsRetainContextUntilExplicitClosure(t *testing.T) {
 		t.Fatal(err)
 	}
 	root := t.TempDir()
-	binary := filepath.Join(root, "roami")
-	build := exec.Command("go", "build", "-o", root+string(os.PathSeparator), "./cmd/roami", "./cmd/roami-term")
-	build.Dir = repository
-	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build: %v %s", err, output)
-	}
+	binary, termBin := builtRoamiBinaries(t)
 	launcher := filepath.Join(repository, "scripts/dev/isolated-roami.sh")
 	run := func(t *testing.T, scopeMode string, env ...string) {
 		instance := filepath.Join(root, scopeMode)
@@ -52,7 +47,7 @@ func TestPersistentSessionsRetainContextUntilExplicitClosure(t *testing.T) {
 		})
 		command := exec.Command(launcher, instance, "uv", "run", "--frozen", "--directory", filepath.Join(repository, "agent-runtime"), "python", "tests/persistent_session_scenario.py", binary, instance, scopeMode)
 		command.Dir = repository
-		command.Env = append(os.Environ(), "ROAMI_TERM_BIN="+filepath.Join(root, "roami-term"))
+		command.Env = append(os.Environ(), "ROAMI_TERM_BIN="+termBin)
 		command.Env = append(command.Env, env...)
 		output, err := command.CombinedOutput()
 		if err != nil || !strings.Contains(string(output), "persistent session scenario passed") {
@@ -61,9 +56,11 @@ func TestPersistentSessionsRetainContextUntilExplicitClosure(t *testing.T) {
 		t.Log(strings.TrimSpace(string(output)))
 	}
 	t.Run("unavailable-scope", func(t *testing.T) {
+		t.Parallel()
 		run(t, "unavailable", memguard.EnvMax+"=off")
 	})
 	t.Run("verified-scope", func(t *testing.T) {
+		t.Parallel()
 		if !terminal.NewBackendWithMemoryGuard(os.Getenv).Capabilities().MemoryLimit {
 			t.Skip("native pane scopes are unavailable on this runner")
 		}
@@ -75,12 +72,7 @@ func preparedNativePane(t *testing.T) (Service, SessionBinding) {
 	t.Helper()
 	s := testService(t)
 	root := s.Runtime.DataDir
-	binary := filepath.Join(t.TempDir(), "roami-term")
-	build := exec.Command("go", "build", "-o", binary, "./cmd/roami-term")
-	build.Dir = "../../.."
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build terminal fixture: %v %s", err, out)
-	}
+	_, binary := builtRoamiBinaries(t)
 	launcher := "../../../scripts/dev/isolated-roami.sh"
 	if out, err := exec.Command(launcher, root, "true").CombinedOutput(); err != nil {
 		t.Fatalf("initialize isolated fixture: %v %s", err, out)

@@ -8,6 +8,7 @@ import (
 const antigravityKickoffBox = "────────────\n│ > │\n────────────\n"
 
 func TestAntigravityScreenRetainsScrolledBanner(t *testing.T) {
+	t.Parallel()
 	var screen antigravityScreen
 	if failure, ready, interaction := screen.classify("Antigravity CLI 1.5.27\n"); failure != Pending || ready || interaction != Pending {
 		t.Fatalf("banner alone: failure=%v ready=%v interaction=%v", failure, ready, interaction)
@@ -24,6 +25,7 @@ func TestAntigravityScreenRetainsScrolledBanner(t *testing.T) {
 }
 
 func TestAntigravityScreenStartupClassification(t *testing.T) {
+	t.Parallel()
 	running := antigravityKickoffBox + "esc to cancel   Gemini 3.1 Pro · low\n"
 	for _, tc := range []struct {
 		name        string

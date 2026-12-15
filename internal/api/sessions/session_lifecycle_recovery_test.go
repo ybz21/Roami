@@ -30,6 +30,7 @@ import (
 )
 
 func TestCancelledWorkspacePreparationCanBeDeleted(t *testing.T) {
+	t.Parallel()
 	if apitest.RunInLifecycleInstance(t) {
 		return
 	}
@@ -101,12 +102,13 @@ func TestCancelledWorkspacePreparationCanBeDeleted(t *testing.T) {
 }
 
 func TestCancelUnacknowledgedNativeCreation(t *testing.T) {
+	t.Parallel()
 	if apitest.RunInLifecycleInstance(t) {
 		return
 	}
 	rt := runtime.New()
 	a := newSessionFixture(rt.DataDir)
-	host := sessionhost.NewHost(sessionhost.Config{})
+	host := sessionhost.NewHost(sessionhost.Config{TerminateGrace: 50 * time.Millisecond})
 	a.NativeBackend = host
 	t.Cleanup(func() { host.Shutdown(context.Background()) })
 	repo := t.TempDir()
@@ -165,6 +167,7 @@ func TestCancelUnacknowledgedNativeCreation(t *testing.T) {
 }
 
 func TestPeerReviewCreatesNativePair(t *testing.T) {
+	t.Parallel()
 	if _, err := os.Stat("/proc/self/stat"); err != nil {
 		t.Skip("peer review process verification requires procfs")
 	}
@@ -173,7 +176,7 @@ func TestPeerReviewCreatesNativePair(t *testing.T) {
 	}
 	rt := runtime.New()
 	a := newSessionFixture(rt.DataDir)
-	host := sessionhost.NewHost(sessionhost.Config{LogsDir: t.TempDir()})
+	host := sessionhost.NewHost(sessionhost.Config{LogsDir: t.TempDir(), TerminateGrace: 50 * time.Millisecond})
 	a.NativeBackend = host
 	t.Cleanup(func() { host.Shutdown(context.Background()) })
 	repo := t.TempDir()

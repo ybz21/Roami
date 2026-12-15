@@ -10,6 +10,7 @@ import (
 )
 
 func TestFullMemoryRollsOlderParagraphsAndRetainsLatestDecision(t *testing.T) {
+	t.Parallel()
 	s, project := fileStore(t)
 	w, err := s.Save("project", testConfig())
 	if err != nil {
@@ -67,6 +68,7 @@ func TestFullMemoryRollsOlderParagraphsAndRetainsLatestDecision(t *testing.T) {
 }
 
 func TestMemoryArchiveAlreadyDurableWhenPreparedAppendRetries(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"archive-first", "pending", "head-published"} {
 		t.Run(name, func(t *testing.T) {
 			s, project := fileStore(t)

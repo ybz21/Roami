@@ -78,33 +78,30 @@ func TestNativeProjectThroughRealPythonAndGoCLI(t *testing.T) {
 	if _, err := exec.LookPath("uv"); err != nil {
 		t.Skip("uv required")
 	}
-	s := testService(t)
-	db, err := s.platform(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	directory := t.TempDir()
-	store := project.NewStore(s.Runtime.DataDir, db)
-	projectID, _ := store.Add(directory, "Native project")
-	router := gin.New()
-	handler := &api.API{Projects: store}
-	router.POST("/api/projects", handler.ProjectCreate)
-	server := httptest.NewServer(router)
-	defer server.Close()
 	repository, err := filepath.Abs("../../..")
 	if err != nil {
 		t.Fatal(err)
 	}
 	recordRuntimeSources(t, repository, "native_workspace_scenario.py", "native_prompt_messages.py")
 
-	binary := filepath.Join(t.TempDir(), "roami")
-	build := exec.Command("go", "build", "-o", binary, "./cmd/roami")
-	build.Dir = repository
-	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build: %v %s", err, output)
-	}
+	binary, _ := builtRoamiBinaries(t)
 	for _, mode := range []string{"existing", "new"} {
+		mode := mode
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			s := testService(t)
+			db, err := s.platform(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			directory := t.TempDir()
+			store := project.NewStore(s.Runtime.DataDir, db)
+			projectID, _ := store.Add(directory, "Native project")
+			router := gin.New()
+			handler := &api.API{Projects: store}
+			router.POST("/api/projects", handler.ProjectCreate)
+			server := httptest.NewServer(router)
+			t.Cleanup(server.Close)
 			currentDirectory := directory
 			if mode == "new" {
 				currentDirectory = filepath.Join(t.TempDir(), "New native project")

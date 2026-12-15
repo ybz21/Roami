@@ -43,6 +43,7 @@ func sessionRow(t *testing.T, d *DB, id string) (parent, by, at, cwd, status str
 // 关键是**不问 tmux** —— 老实现要先拿到「名字 → $N」才肯搬，tmux 一死就整批丢弃，
 // 那正是重启后会话历史被清空的第二重原因。
 func TestAdoptV1Sessions(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeV1(t, filepath.Join(dir, "meta.db"), []v1row{
 		{"kid", "dad", "fork", "2026-07-01T00:00:00Z", "/repo"},
@@ -73,6 +74,7 @@ func TestAdoptV1Sessions(t *testing.T) {
 // v2 老库（$N 当主键、名字在 name 列）：按 name 重建主键，parent 的 $N 用
 // **同表内**的映射翻译。同样不依赖 tmux。
 func TestAdoptV2Sessions(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeV2(t, filepath.Join(dir, "meta.db"), []v2row{
 		{"$2", "kid", "$1", "fork", "2026-07-01T00:00:00Z", "/repo"},
@@ -97,6 +99,7 @@ func TestAdoptV2Sessions(t *testing.T) {
 
 // 接管老库要留一份后悔药；全新空库不留（TestFreshDBLeavesNoBackup 管另一半）。
 func TestAdoptBacksUpOldDB(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeV1(t, filepath.Join(dir, "meta.db"), []v1row{{"kid", "", "new", "t", ""}})
 	adopt(t, dir)
@@ -115,6 +118,7 @@ func TestAdoptBacksUpOldDB(t *testing.T) {
 
 // 老 swarms 表没有 dir 列 —— baseline 要补上而不是报错。
 func TestAdoptSwarmsWithoutDirColumn(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	raw := openRaw(t, filepath.Join(dir, "meta.db"))
 	mustExec(t, raw, `CREATE TABLE swarms(id TEXT PRIMARY KEY, name TEXT UNIQUE, goal TEXT,
@@ -139,6 +143,7 @@ func TestAdoptSwarmsWithoutDirColumn(t *testing.T) {
 
 // 老 plugins 表没有 install_path / removed —— 同样要补。
 func TestAdoptPluginTablesWithoutNewColumns(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	raw := openRaw(t, filepath.Join(dir, "meta.db"))
 	mustExec(t, raw, `CREATE TABLE plugins (id TEXT PRIMARY KEY, version TEXT, kind TEXT,
@@ -161,6 +166,7 @@ func TestAdoptPluginTablesWithoutNewColumns(t *testing.T) {
 // 两个独立连接同时迁移（对 SQLite 就是两个进程）：都不该报错，且只盖一次章。
 // 这条顶掉了原先 sessmeta 里那段「ALTER 失败就重新探测版本」的特判兜底。
 func TestConcurrentMigrateStampsOnce(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "meta.db")
 	errs := make(chan error, 2)
@@ -239,6 +245,7 @@ func writeV2(t *testing.T, path string, rows []v2row) {
 // 按 MAX(version) 判「做到哪了」，这一推迟就会把它后面所有步骤永远关在门外——
 // 实际踩到过：sessions 少了一列，History() 整条 SELECT 失败、历史读出来是空的。
 func TestDeferredStepDoesNotBlockLaterOnes(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	// 不给 DataDir → 收编那一步推迟
 	d, err := Open(dir, Options{Now: fixedNow})
@@ -296,6 +303,7 @@ func TestDeferredStepDoesNotBlockLaterOnes(t *testing.T) {
 }
 
 func TestLegacySwarmArchiveAdoptsVersion14RowsInPlace(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	legacy, err := sql.Open("sqlite", filepath.Join(dir, "meta.db"))
 	if err != nil {
@@ -332,6 +340,7 @@ func TestLegacySwarmArchiveAdoptsVersion14RowsInPlace(t *testing.T) {
 }
 
 func TestStep16PreservesExistingLedger(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "before-cron.db")
 	db, err := OpenFile(path, mainSteps[:15], Options{HomeDir: dir, DataDir: dir})

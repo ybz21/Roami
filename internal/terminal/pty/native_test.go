@@ -25,8 +25,9 @@ func TestNativeWebSocketBridgeEndToEnd(t *testing.T) {
 
 	root := t.TempDir()
 	host := sessionhost.NewHost(sessionhost.Config{
-		HostID:  "ws-host-1",
-		LogsDir: filepath.Join(root, "logs"),
+		HostID:         "ws-host-1",
+		LogsDir:        filepath.Join(root, "logs"),
+		TerminateGrace: 50 * time.Millisecond,
 	})
 	defer host.Shutdown(ctx)
 
@@ -138,7 +139,7 @@ func TestHandlerWithNativeCompatWebSocket(t *testing.T) {
 		t.Skip("unix shell integration test")
 	}
 	gin.SetMode(gin.TestMode)
-	host := sessionhost.NewHost(sessionhost.Config{HostID: "compat-ws-host", LogsDir: t.TempDir()})
+	host := sessionhost.NewHost(sessionhost.Config{HostID: "compat-ws-host", LogsDir: t.TempDir(), TerminateGrace: 50 * time.Millisecond})
 	defer host.Shutdown(context.Background())
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

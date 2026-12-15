@@ -7,6 +7,7 @@ import (
 )
 
 func TestDashboardRejectsResourceReferencesOutsideItsBundle(t *testing.T) {
+	t.Parallel()
 	cases := map[string]string{
 		"SVG XLink":         `<svg><image XLINK:HREF="https://fixture.invalid/image"></image></svg>`,
 		"SVG href":          `<svg><use href="https://fixture.invalid/image#source"></use></svg>`,
@@ -33,6 +34,7 @@ func TestDashboardRejectsResourceReferencesOutsideItsBundle(t *testing.T) {
 }
 
 func TestDashboardValidatesBundledCSSBeforeEmbedding(t *testing.T) {
+	t.Parallel()
 	const entry = "dashboard/index.html"
 	const style = "dashboard/style.css"
 	bundle := DashboardBundle{Entry: entry, Assets: map[string]DashboardAsset{

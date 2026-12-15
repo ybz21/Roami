@@ -101,6 +101,7 @@ func TestSessionReviewHarness(t *testing.T) {
 }
 
 func TestSessionReviewIsolatedE2E(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("ROAMI_REVIEW_TEST_CHILD") != "1" {
 		root := apitest.RepoRoot()
 		instance := t.TempDir()

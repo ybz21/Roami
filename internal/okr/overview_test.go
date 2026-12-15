@@ -3,6 +3,7 @@ package okr
 import "testing"
 
 func TestOverviewKeepsSourceDatesAndFirstBaseline(t *testing.T) {
+	t.Parallel()
 	w := Workspace{Config: Config{StartDate: "2026-11-01", Metrics: []Metric{{ID: "stars", Source: "github", SourceKey: "github:7:stars"}}, KeyResults: []KeyResult{{ID: "growth", MetricID: "stars", DueDate: "2026-11-03"}}}}
 	for i, o := range []Observation{
 		{Date: "2026-11-01", Value: 10}, {Date: "2026-11-01", Value: 12},
@@ -30,6 +31,7 @@ func TestOverviewKeepsSourceDatesAndFirstBaseline(t *testing.T) {
 }
 
 func TestOverviewOrdersDailyCorrectionsByCaptureTimeAndID(t *testing.T) {
+	t.Parallel()
 	w := Workspace{Config: Config{StartDate: "2026-11-01",
 		Metrics:    []Metric{{ID: "users", Source: "manual"}},
 		KeyResults: []KeyResult{{ID: "reach", MetricID: "users", DueDate: "2026-11-03"}},

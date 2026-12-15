@@ -10,6 +10,7 @@ import (
 )
 
 func TestProjectOKRMemoryEditCompactReceiptAndConflicts(t *testing.T) {
+	t.Parallel()
 	_, router, id := projectOKRFixture(t)
 	endpoint := "/projects/" + id + "/okr"
 	w := decodeProjectOKR(t, projectOKRRequest(t, router, "PUT", endpoint, projectOKRConfigJSON(), 200))

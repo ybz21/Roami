@@ -26,6 +26,7 @@ func awaitAdmissionQueue(t *testing.T, handler *Handler, count int) {
 }
 
 func TestAdmissionServesOlderWaiterBeforeLaterArrival(t *testing.T) {
+	t.Parallel()
 	ledger := newLedger(t)
 	if err := ledger.accounting.Configure(testConfiguration(floatPointer(100))); err != nil {
 		t.Fatal(err)
@@ -105,6 +106,7 @@ func TestAdmissionServesOlderWaiterBeforeLaterArrival(t *testing.T) {
 }
 
 func TestConfirmedFreeAdmissionDoesNotBlockPaidQueue(t *testing.T) {
+	t.Parallel()
 	ledger := newLedger(t)
 	config := testConfiguration(floatPointer(100))
 	if err := ledger.accounting.Configure(config); err != nil {
@@ -163,6 +165,7 @@ func TestConfirmedFreeAdmissionDoesNotBlockPaidQueue(t *testing.T) {
 }
 
 func TestAdmissionRevalidatesNonHeadWhileUsageIsPending(t *testing.T) {
+	t.Parallel()
 	ledger := newLedger(t)
 	if err := ledger.accounting.Configure(testConfiguration(floatPointer(100))); err != nil {
 		t.Fatal(err)
@@ -238,6 +241,7 @@ func TestAdmissionRevalidatesNonHeadWhileUsageIsPending(t *testing.T) {
 }
 
 func TestAdmissionCancellationPreservesRemainingOrder(t *testing.T) {
+	t.Parallel()
 	for _, cancelled := range []string{"alpha", "beta"} {
 		t.Run(cancelled, func(t *testing.T) {
 			ledger := newLedger(t)
@@ -310,6 +314,7 @@ func TestAdmissionCancellationPreservesRemainingOrder(t *testing.T) {
 }
 
 func TestRemovingLimitAdmitsEveryWaiterBeforeActiveCallFinishes(t *testing.T) {
+	t.Parallel()
 	ledger := newLedger(t)
 	if err := ledger.accounting.Configure(testConfiguration(floatPointer(100))); err != nil {
 		t.Fatal(err)

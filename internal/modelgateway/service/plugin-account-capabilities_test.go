@@ -12,6 +12,7 @@ import (
 )
 
 func TestPluginAccountCapabilitiesUseTheInstalledHook(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("ROAMI_MAGPIE_BUN") == "" {
 		t.Skip("set ROAMI_MAGPIE_BUN for the sandbox integration")
 	}

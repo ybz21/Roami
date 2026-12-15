@@ -12,6 +12,7 @@ import (
 //
 // 用 ROAM_TEST_HOME 指向副本目录才会跑（不设就跳过），绝不碰线上库。
 func TestAdoptRealHome(t *testing.T) {
+	t.Parallel()
 	dir := os.Getenv("ROAM_TEST_HOME")
 	if dir == "" {
 		t.Skip("设 ROAM_TEST_HOME=<真实主目录的副本> 才跑")

@@ -26,6 +26,7 @@ async def daemon(tmp_path, monkeypatch):
     from roami_agent.tools import mcp
 
     monkeypatch.setattr(mcp, "HEARTBEAT_SECONDS", 0.05)
+    monkeypatch.setattr(mcp, "RECONNECT_BASE_SECONDS", 0.05)
     monkeypatch.setenv("FIXTURE_MCP_TOKEN", "fixture-token")
     root = tmp_path / "node"
     (root / "agents").mkdir(parents=True, mode=0o700)
@@ -45,7 +46,7 @@ async def daemon(tmp_path, monkeypatch):
         path = Path(short) / "m.sock"
         server = uvicorn.Server(
             uvicorn.Config(
-                create_app(owner), uds=str(path), log_level="error", timeout_graceful_shutdown=1
+                create_app(owner), uds=str(path), log_level="error", timeout_graceful_shutdown=0.05
             )
         )
         serving = asyncio.create_task(server.serve())
@@ -109,6 +110,7 @@ async def test_daemon_reconnects_while_all_agent_clients_are_stopped(daemon, tmp
     from roami_agent.tools import mcp
 
     monkeypatch.setattr(mcp, "HEARTBEAT_SECONDS", 0.05)
+    monkeypatch.setattr(mcp, "RECONNECT_BASE_SECONDS", 0.05)
     owner, path, config, _ = daemon
     first, _ = await client(path, config)
     await first.close()

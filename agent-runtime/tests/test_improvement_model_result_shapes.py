@@ -76,16 +76,20 @@ class ScriptedModel:
         yield ModelEvent("usage", dict(FIXTURE["usage"]))
 
 
-@pytest.mark.parametrize("value", FIXTURE["invalid_read_requests"])
-async def test_observer_rejects_nonobject_evidence_request(tmp_path, value):
+async def test_observer_rejects_nonobject_evidence_request(tmp_path):
     workflow, config, _, _, cycle = await setup(tmp_path)
     workflow.discover()
     action = workflow.claim()
-    model = ScriptedModel({"reviewed": True, "reads": [value], "findings": []})
-    with pytest.raises(DomainError, match="RSI_INVALID_EVIDENCE_REFERENCE"):
-        await observe_cycle(workflow, action, Settings(), config, provider_factory=lambda _: model)
-    assert model.calls == 1
-    assert workflow.review_saved("owner", cycle["cycle_id"]) == {}
+    for value in FIXTURE["invalid_read_requests"]:
+        with workflow.ledger.connection() as db:
+            db.execute("DELETE FROM rsi_operation_costs")
+        model = ScriptedModel({"reviewed": True, "reads": [value], "findings": []})
+        with pytest.raises(DomainError, match="RSI_INVALID_EVIDENCE_REFERENCE"):
+            await observe_cycle(
+                workflow, action, Settings(), config, provider_factory=lambda _, m=model: m
+            )
+        assert model.calls == 1
+        assert workflow.review_saved("owner", cycle["cycle_id"]) == {}
 
 
 @pytest.mark.parametrize("value", VALUES)
