@@ -21,7 +21,7 @@ import { parseTerminalPong, parseTerminalRevived } from './terminal-lifecycle'
 import { synchronizeTerminalAtlas } from './terminal-atlas'
 import { createTerminalRenderer, disposeTerminalWebgl, sharedTerminalRendererPool } from './terminal-renderer'
 import { createTerminalOutputBatcher, type TerminalOutputBatcher } from './terminal-output-batcher'
-import { createTerminalScrollFollow } from './terminal-scroll-follow'
+import { containsEraseScrollback, createTerminalScrollFollow, scrollRestoreTarget } from './terminal-scroll-follow'
 import { bindTerminalInput, clearTerminalInputContext } from './terminal-ime'
 import { isTerminalPasteShortcut, forwardAuthorizationPaste } from './terminal-paste'
 import { useI18n } from '../../i18n'
@@ -219,7 +219,6 @@ const Term = forwardRef<TermHandle, {
   fontSize: number
   active: boolean
   viewportActive?: boolean
-  showLatest?: boolean
   focused?: boolean
   preferWebgl?: boolean
   restore?: boolean
@@ -232,7 +231,7 @@ const Term = forwardRef<TermHandle, {
   onSelectionMenu?: (e: { x: number; y: number; selection: string }) => void
   onPaste?: () => void // Ctrl+Shift+V / Cmd+V：交父组件走应用粘贴（读剪贴板→失败弹手动框）
   onImagePaste?: (files: File[]) => void // 粘贴事件含图片时回调（绕过键盘拦截时的兜底）
-}>(function Term({ name, paneId, fontSize, active, viewportActive, showLatest, focused, preferWebgl = true, restore = true, startupAuthorization = false, onStatus, onLayoutChange, onRevived, onContextMenu, onSelectionMenu, onPaste, onImagePaste }, ref) {
+}>(function Term({ name, paneId, fontSize, active, viewportActive, focused, preferWebgl = true, restore = true, startupAuthorization = false, onStatus, onLayoutChange, onRevived, onContextMenu, onSelectionMenu, onPaste, onImagePaste }, ref) {
   const { coarse } = useLayout()
   const { t } = useI18n()
   const elRef = useRef<HTMLDivElement>(null)
@@ -254,9 +253,7 @@ const Term = forwardRef<TermHandle, {
   activeRef.current = active
   const viewportActiveRef = useRef(viewportActive ?? active)
   viewportActiveRef.current = viewportActive ?? active
-  const showLatestRef = useRef(showLatest)
-  showLatestRef.current = showLatest
-  const scrollFollow = useRef(createTerminalScrollFollow(false))
+  const scrollFollow = useRef(createTerminalScrollFollow(!!paneId))
   const latestScrollFrame = useRef<number>()
   const outputBatcherRef = useRef<TerminalOutputBatcher>()
   const connectIfNeededRef = useRef<() => void>()
@@ -383,13 +380,13 @@ const Term = forwardRef<TermHandle, {
   }
 
   const pinLatestNow = (term: Terminal) => {
-    if (!showLatestRef.current || !scrollFollow.current.following) return
+    if (!scrollFollow.current.following) return
     const buffer = term.buffer.active
     if (buffer.type === 'normal' && buffer.viewportY !== buffer.baseY) term.scrollToBottom()
   }
 
   const keepLatestVisible = (term: Terminal) => {
-    if (!showLatestRef.current || !scrollFollow.current.following || latestScrollFrame.current !== undefined) return
+    if (!scrollFollow.current.following || latestScrollFrame.current !== undefined) return
     latestScrollFrame.current = requestAnimationFrame(() => {
       latestScrollFrame.current = undefined
       if (termRef.current === term) pinLatestNow(term)
@@ -596,14 +593,26 @@ const Term = forwardRef<TermHandle, {
       if (!t || unmounted.current || wsRef.current !== ws) return
       const firstFrame = !hasServerFrame.current
       const wasAtBottom = isTerminalAtBottom(t)
+      const linesFromBottom = t.buffer.active.type === 'normal'
+        ? Math.max(0, t.buffer.active.baseY - t.buffer.active.viewportY)
+        : 0
       hasServerFrame.current = true
       const data = stripMouseEnableBytes(raw, mouseMode.current)
+      const clearsScrollback = containsEraseScrollback(data)
       t.write(data, () => {
         const isNormal = t.buffer.active.type === 'normal'
-        if (firstFrame && paneId && isNormal) t.scrollToBottom()
-        if (paneId && scrollFollow.current.shouldPinAfterWrite(wasAtBottom, isNormal)) {
-          pinLatestNow(t)
-          if (firstFrame) keepLatestVisible(t)
+        if (firstFrame && paneId && isNormal) {
+          t.scrollToBottom()
+          keepLatestVisible(t)
+        } else if (paneId && isNormal) {
+          const pin = scrollFollow.current.shouldPinAfterWrite(wasAtBottom, isNormal)
+          if (pin) {
+            pinLatestNow(t)
+            if (clearsScrollback) keepLatestVisible(t)
+          } else {
+            const restoreLine = scrollRestoreTarget(t.buffer.active.baseY, linesFromBottom, false, clearsScrollback)
+            if (restoreLine !== null) t.scrollToLine(restoreLine)
+          }
         }
         releaseVisualHandoff()
       })
@@ -1344,11 +1353,19 @@ const Term = forwardRef<TermHandle, {
 
   useEffect(() => {
     const term = termRef.current
-    if (scrollFollow.current.setEnabled(!!showLatest && !!paneId) && term) {
+    if (scrollFollow.current.setEnabled(!!paneId) && term) {
       pinLatestNow(term)
       keepLatestVisible(term)
     }
-  }, [showLatest, paneId])
+  }, [paneId])
+
+  useEffect(() => {
+    const term = termRef.current
+    if (viewportActive && paneId && scrollFollow.current.following && term) {
+      pinLatestNow(term)
+      keepLatestVisible(term)
+    }
+  }, [viewportActive, paneId])
 
   useEffect(() => {
     if (!paneId || !viewportActive || !isFocused) return
