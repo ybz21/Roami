@@ -1374,10 +1374,28 @@ class SwarmPlans:
     async def send(self, owner, sid, spec):
         from roami_agent.storage.swarm_mentions import recipient
 
-        async with self.lock(sid):
-            info = await self.db.call(
-                lambda db: snapshot(db, owner, sid, work_pause_view=work_pause_view)
+        def routing_info(db):
+            team = group(db, owner, sid)
+            work = rows(
+                db,
+                "SELECT id,member_name,task_id FROM swarm_work_items WHERE swarm_id=? ORDER BY rowid",
+                (sid,),
             )
+            members = rows(
+                db,
+                "SELECT id,name,current_work_id AS workId,retired_ms AS retiredAtMs "
+                "FROM swarm_members WHERE swarm_id=? AND retired_ms IS NULL ORDER BY rowid",
+                (sid,),
+            )
+            return {
+                "archived": bool(team["archived"]),
+                "mainConversationId": team["conversation_id"],
+                "work": work,
+                "members": members,
+            }
+
+        async with self.lock(sid):
+            info = await self.db.call(routing_info)
             private = spec.get("audience") == "member"
             if private:
                 if not spec.get("recipientMemberId"):

@@ -363,6 +363,7 @@ function SwarmChat({ data, members, currentMembers, recipient, selected, legacyS
   const chooseRecipient = (id: string) => onSelect(swarmMember(members, id)?.id || id)
 
   const [olderPosts, setOlderPosts] = useViewState<SwarmPost[]>('earlier', [], { scope: threadScope, policy: 'cache' })
+  const [localPosts, setLocalPosts] = useState<Array<{ key: string; afterPostId: number; post: SwarmPost }>>([])
   const [hasEarlier, setHasEarlier] = useState(data.posts.length >= 100)
   const [earlierBusy, setEarlierBusy] = useState(false), [earlierFailed, setEarlierFailed] = useState(false)
   const previousPosts = useRef(data.posts), earlierExhausted = useRef(false)
@@ -383,12 +384,29 @@ function SwarmChat({ data, members, currentMembers, recipient, selected, legacyS
     for (const post of [...olderPosts, ...data.posts]) if (post.audience !== 'member') merged.set(post.id, post)
     return [...merged.values()].sort((a, b) => a.id - b.id)
   }, [olderPosts, data.posts])
+  const pendingLocalPosts = useMemo(() => {
+    const consumed = new Set<number>()
+    return localPosts.filter(entry => {
+      const match = allPosts.find(post => {
+        if (consumed.has(post.id)) return false
+        if (entry.post.mainTurn?.id) return post.mainTurn?.id === entry.post.mainTurn.id
+        return post.id > entry.afterPostId &&
+          (post.author === 'human' || post.authorKind === 'human') &&
+          post.text === entry.post.text
+      })
+      if (match) { consumed.add(match.id); return false }
+      return true
+    })
+  }, [localPosts, allPosts])
+  useEffect(() => {
+    if (pendingLocalPosts.length !== localPosts.length) setLocalPosts(pendingLocalPosts)
+  }, [pendingLocalPosts, localPosts.length])
   const latestTime = useMemo(() => allPosts.reduce((max, post) => Math.max(max, post.createdMs), 0), [allPosts])
   const messages = useMemo(() => {
-    const posts = allPosts.map(post => {
+    const posts = [...allPosts.map(post => ({ key: 'post:' + post.id, post })), ...pendingLocalPosts.map(entry => ({ key: 'local:' + entry.key, post: entry.post }))].map(({ key, post }) => {
       const work = post.taskId ? data.work.find(item => item.task_id === post.taskId) : undefined
       return {
-        id: 'post:' + post.id, taskId: post.taskId, author: post.author, authorKind: post.authorKind,
+        id: key, taskId: post.taskId, author: post.author, authorKind: post.authorKind,
         text: post.text, time: post.createdMs, pending: post.deliveryState === 'pending',
         mainTurn: post.mainTurn?.conversationId === data.mainConversationId ? post.mainTurn : undefined, work,
         kind: post.kind, replyTo: post.replyTo, recipientMemberId: post.recipientMemberId,
@@ -408,7 +426,7 @@ function SwarmChat({ data, members, currentMembers, recipient, selected, legacyS
       kind: undefined, replyTo: undefined, recipientMemberId: undefined, sourceRevision: undefined, sourceRunId: undefined, result: false, mainOnly: true,
     }))
     return [...posts, ...reports, ...main].sort((a, b) => a.time - b.time)
-  }, [allPosts, data.work, data.mainConversationId, data.mainMessages, latestTime])
+  }, [allPosts, pendingLocalPosts, data.work, data.mainConversationId, data.mainMessages, latestTime])
   const postsById = useMemo(() => new Map(allPosts.map(post => [post.id, post])), [allPosts])
   const currentMember = swarmMember(members, scope)
   const currentWork = currentMember?.work?.task_id ? currentMember.work : undefined
@@ -560,8 +578,9 @@ function SwarmChat({ data, members, currentMembers, recipient, selected, legacyS
     pendingRef.current = sendKey
     setPending(sendKey); sendingRef.current = true; setSending(true)
     const requestedNode = nodeApi('/agent/swarms/' + data.id)
+    const afterPostId = allPosts.reduce((max, post) => Math.max(max, post.id), 0)
     try {
-      await api('POST', `/agent/swarms/${encodeURIComponent(data.id)}/messages`, { ...body, commandKey: sendKey.key })
+      const response = await api('POST', `/agent/swarms/${encodeURIComponent(data.id)}/messages`, { ...body, commandKey: sendKey.key })
       if (nodeApi('/agent/swarms/' + data.id) !== requestedNode) return
       const next = emptySendKey()
       setThreadState(current => {
@@ -570,7 +589,30 @@ function SwarmChat({ data, members, currentMembers, recipient, selected, legacyS
         writePersisted(storageKey, JSON.stringify({ draft, scope, pending: next }))
         return { draft, pending: next }
       })
-      if (alive.current) { followLatest.current = true; await onSent() }
+      if (alive.current) {
+        const result = (response?.data || {}) as { kind?: string; turnId?: string; taskId?: string; operationId?: string }
+        const persistedPost = result.kind === 'message' || result.kind === 'assigned' || (!result.kind && Boolean(result.operationId || result.taskId))
+        if (persistedPost) {
+          const createdMs = Math.max(Date.now(), latestTime)
+          setLocalPosts(current => current.some(entry => entry.key === sendKey.key) ? current : [...current, {
+            key: sendKey.key,
+            afterPostId,
+            post: {
+              id: -(createdMs * 100 + current.length + 1),
+              author: 'human',
+              authorKind: 'human',
+              text: body.text,
+              taskId: result.taskId || work?.task_id || null,
+              createdMs,
+              deliveryState: 'accepted',
+              recipientMemberId: body.recipientMemberId || null,
+              ...(result.kind === 'message' && result.turnId && data.mainConversationId ? { mainTurn: { id: result.turnId, conversationId: data.mainConversationId, state: 'queued' } } : {}),
+            },
+          }])
+        }
+        followLatest.current = true
+        void onSent()
+      }
     } catch (cause) {
       if (alive.current && nodeApi('/agent/swarms/' + data.id) === requestedNode) {
         const error = cause as { status?: number; apiError?: { code?: string } }

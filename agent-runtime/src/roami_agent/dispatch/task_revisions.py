@@ -582,6 +582,7 @@ class TaskRevisions:
                     intent.setdefault("provisionLaunchId", run["launch_id"])
                 target = json.loads(task["target_json"]) if task["target_json"] else {}
                 fresh_target = unstarted_target(db, task, run["attempt_no"], intent)
+                rebuilt_checked = False
                 if fresh_target:
                     intent["target"] = fresh_target
                 elif provider or run["executor_kind"] == "cli" and run["session_id"]:
@@ -606,6 +607,7 @@ class TaskRevisions:
                             "providerLaunchKey": rollover["launch_key"],
                         }
                         intent["model"] = binding["model"]
+                        rebuilt_checked = True
                     elif (
                         binding
                         and binding["model"]
@@ -619,6 +621,7 @@ class TaskRevisions:
                                 "nodeId": "local",
                                 "providerLaunchKey": binding["launch_key"],
                             }
+                        rebuilt_checked = True
 
                 elif (
                     intent["target"]["kind"] != "session"
@@ -634,6 +637,39 @@ class TaskRevisions:
                         if target.get("projectId")
                         else {"kind": "new_session", "directory": target["workdir"]}
                     )
+                if not rebuilt_checked and run["executor_kind"] == "cli":
+                    # A member rebuilt to a new unused provider generation must steer onto that
+                    # live session even when prior attempts failed before starting or changed provider_id.
+                    from roami_agent.dispatch.swarm_provider_generations import provider_for_work
+
+                    work = row(db, "SELECT id FROM swarm_work_items WHERE task_id=?", (task["id"],))
+                    binding = provider_for_work(db, work["id"]) if work else None
+                    if (
+                        binding
+                        and binding.get("executor") == intent.get("executor")
+                        and binding.get("session_id")
+                        and binding.get("launch_key")
+                        and binding["session_id"] != intent["target"].get("sessionId")
+                        and not row(
+                            db,
+                            "SELECT 1 FROM task_attempts WHERE session_id=?",
+                            (binding["session_id"],),
+                        )
+                    ):
+                        intent["target"] = {
+                            "kind": "session",
+                            "sessionId": binding["session_id"],
+                            "nodeId": "local",
+                            "providerLaunchKey": binding["launch_key"],
+                        }
+                        if binding.get("model"):
+                            intent["model"] = binding["model"]
+                        if (
+                            provider
+                            and binding.get("provider_id")
+                            and binding["provider_id"] != provider["agent_conversation_id"]
+                        ):
+                            intent["continuation"].pop("providerRunId", None)
                 revision, rid = task["revision"] + 1, identity()
                 budget = json.loads(task["budget_json"])
                 budget.update(usedSteps=0, maxTurns=0, timeoutMs=0, deadlineMs=0)

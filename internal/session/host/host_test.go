@@ -650,3 +650,47 @@ func TestExitOnlySubscriptionOmitsTerminalOutput(t *testing.T) {
 		t.Fatal(ctx.Err())
 	}
 }
+
+func TestCaptureIncludeStylesPreservesDimPromptSuggestion(t *testing.T) {
+	em := NewEmulator(80, 6, 20)
+	em.Feed([]byte("────────────────────────────────\r\n\x1b[39m❯\u00a0\x1b[2m继续干活，别停\x1b[22m\r\n────────────────────────────────\r\n"))
+
+	plain := em.CaptureText(10, false)
+	if strings.Contains(plain, "\x1b[") {
+		t.Fatalf("CaptureText leaked ANSI escapes: %q", plain)
+	}
+	styled := em.CaptureStyledText(10, false)
+	if !strings.Contains(styled, "\x1b[0;2m继续干活，别停\x1b[0m") {
+		t.Fatalf("CaptureStyledText missing dim SGR sequence: %q", styled)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	h := NewHost(Config{HostID: "styled-capture", LogsDir: t.TempDir()})
+	defer h.Shutdown(ctx)
+	ref, err := h.Create(ctx, sessionbackend.CreateSpec{
+		Exe:  "/bin/sh",
+		Args: []string{"-c", "printf '────────\\r\\n\\033[39m❯ \\033[2mcontinue work\\033[22m\\r\\n────────\\r\\n'; sleep 5"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := sessionbackend.Target{SessionID: ref.SessionID, PaneID: ref.PaneID}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		capStyled, err := h.Capture(ctx, target, sessionbackend.CaptureOpts{Lines: 10, IncludeStyles: true})
+		if err == nil && strings.Contains(capStyled.Text, "\x1b[0;2mcontinue work\x1b[0m") {
+			capPlain, err := h.Capture(ctx, target, sessionbackend.CaptureOpts{Lines: 10, IncludeStyles: false})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(capPlain.Text, "\x1b[") {
+				t.Fatalf("IncludeStyles=false leaked ANSI: %q", capPlain.Text)
+			}
+			return
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	got, _ := h.Capture(ctx, target, sessionbackend.CaptureOpts{Lines: 10, IncludeStyles: true})
+	t.Fatalf("expected styled dim capture, got %q", got.Text)
+}

@@ -90,11 +90,12 @@ def compaction_history(db, branch, source, epoch, focus):
 
 def context_history(db, branch_id, through_turn=None):
     transcript = history(db, branch_id)
-    owner = row(
+    branch_meta = row(
         db,
-        "SELECT c.owner_id FROM branches b JOIN conversations c ON c.id=b.conversation_id WHERE b.id=?",
+        "SELECT c.id AS conversation_id, c.owner_id FROM branches b JOIN conversations c ON c.id=b.conversation_id WHERE b.id=?",
         (branch_id,),
-    )["owner_id"]
+    )
+    owner = branch_meta["owner_id"]
     omitted = {
         r[0]
         for r in db.execute("SELECT message_id FROM context_omissions WHERE owner_id=?", (owner,))
@@ -104,32 +105,53 @@ def context_history(db, branch_id, through_turn=None):
         if through_turn
         else None
     )
+    turn_ordinals = (
+        {
+            r[0]: r[1]
+            for r in db.execute(
+                "SELECT id, rowid FROM turns WHERE conversation_id=?",
+                (branch_meta["conversation_id"],),
+            )
+        }
+        if current
+        else None
+    )
     groups = {}
     for m in transcript:
         if m["id"] in omitted:
             continue
-        source = task_user_request(db, m)
-        if source is None:
-            continue
-        if source["id"] != m["id"]:
-            m = dict(m, agent_task_instruction=True)
+        raw = m["content_json"]
+        if '"taskSteer"' in raw:
+            source = task_user_request(db, m)
+            if source is None:
+                continue
+            if source["id"] != m["id"]:
+                m = dict(m, agent_task_instruction=True)
         if m["turn_id"] and current:
-            t = row(db, "SELECT rowid AS ordinal FROM turns WHERE id=?", (m["turn_id"],))
-            if t["ordinal"] > current["ordinal"]:
+            ordinal = turn_ordinals.get(m["turn_id"])
+            if ordinal is None:
+                t = row(db, "SELECT rowid AS ordinal FROM turns WHERE id=?", (m["turn_id"],))
+                ordinal = t["ordinal"]
+            if ordinal > current["ordinal"]:
                 continue
         key = ("turn", m["turn_id"]) if m["turn_id"] else ("message", m["id"])
         groups.setdefault(key, []).append(m)
     result = []
     for group in groups.values():
         for m in group:
-            content = json.loads(m["content_json"])
-            if "replyPreview" in content:
-                content.pop("replyPreview")
-                m = dict(m, content_json=encoded(content))
-            if content.get("attachments"):
-                previews, evidence = context_attachments(db, owner, content)
-                content.update(attachmentPreviews=previews, attachmentEvidence=evidence)
-                m = dict(m, content_json=encoded(content))
+            raw = m["content_json"]
+            if '"replyPreview"' in raw or '"attachments"' in raw:
+                content = json.loads(raw)
+                changed = False
+                if "replyPreview" in content:
+                    content.pop("replyPreview")
+                    changed = True
+                if content.get("attachments"):
+                    previews, evidence = context_attachments(db, owner, content)
+                    content.update(attachmentPreviews=previews, attachmentEvidence=evidence)
+                    changed = True
+                if changed:
+                    m = dict(m, content_json=encoded(content))
             result.append(m)
     return result
 

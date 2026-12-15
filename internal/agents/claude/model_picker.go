@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/ybz21/Roami/internal/agent/execution/record"
 	agentproviders "github.com/ybz21/Roami/internal/agent/providers"
@@ -27,10 +29,6 @@ var claudePickerNotOpened = errors.New("SESSION_MODEL_PICKER_NOT_OPENED")
 var claudePickerStyle = regexp.MustCompile(`\x1b\[[0-9:;]*m`)
 
 const claudePickerRetryHint = "Resend your message to try again"
-
-var claudePickerDimHint = regexp.MustCompile(`\x1b\[(?:0;)?2m[ \t]*` + regexp.QuoteMeta(claudePickerRetryHint))
-
-var claudeDimInputSuggestion = regexp.MustCompile(`\x1b\[(?:0;)?2m([^\x1b\r\n]+)`)
 
 func (s Session) claudePickerTargets(ctx context.Context, id, currentID string, settings []byte, allowMetered bool) (record.ClaudePickerModel, record.ClaudePickerModel, error) {
 	ctx, cancel := context.WithTimeout(ctx, 7*time.Second)
@@ -298,12 +296,80 @@ func ClaudeContinuationInputReady(styled string) bool {
 
 	// Claude draws its suggestion in faint text while the actual input is empty.
 	line := strings.Split(styled, "\n")[index]
-	for _, match := range claudeDimInputSuggestion.FindAllStringSubmatch(line, -1) {
-		if strings.TrimSpace(match[1]) == text {
-			return true
+	return claudePromptTextIsAllDim(line, text)
+}
+
+func claudePromptTextIsAllDim(styledLine, expected string) bool {
+	if expected == "" {
+		return true
+	}
+	// Strip up to and including the prompt marker while tracking SGR dim state.
+	dim := false
+	afterPrompt := false
+	var visible strings.Builder
+	for i := 0; i < len(styledLine); {
+		if styledLine[i] == 0x1b && i+1 < len(styledLine) && styledLine[i+1] == '[' {
+			end := i + 2
+			for end < len(styledLine) && (styledLine[end] >= '0' && styledLine[end] <= '9' || styledLine[end] == ';' || styledLine[end] == ':') {
+				end++
+			}
+			if end < len(styledLine) && styledLine[end] == 'm' {
+				dim = applySGRDim(dim, styledLine[i+2:end])
+				i = end + 1
+				continue
+			}
+		}
+		r, size := utf8.DecodeRuneInString(styledLine[i:])
+		i += size
+		if !afterPrompt {
+			if r == '❯' {
+				afterPrompt = true
+			}
+			continue
+		}
+		if unicode.IsSpace(r) {
+			visible.WriteRune(r)
+			continue
+		}
+		if !dim {
+			return false
+		}
+		visible.WriteRune(r)
+	}
+	return afterPrompt && strings.TrimSpace(visible.String()) == expected
+}
+
+func applySGRDim(dim bool, raw string) bool {
+	if raw == "" {
+		return false
+	}
+	parts := strings.Split(raw, ";")
+	for i := 0; i < len(parts); i++ {
+		code := 0
+		if parts[i] != "" {
+			parsed, err := strconv.Atoi(parts[i])
+			if err != nil {
+				continue
+			}
+			code = parsed
+		}
+		switch code {
+		case 0, 22:
+			dim = false
+		case 2:
+			dim = true
+		case 38, 48, 58:
+			if i+1 < len(parts) {
+				switch parts[i+1] {
+				case "5":
+					i += 2
+				case "2":
+					i += 4
+				}
+			}
 		}
 	}
-	return false
+	return dim
 }
 
 func claudePickerPrompt(screen string) (int, string) {
@@ -327,8 +393,8 @@ func claudePickerPrompt(screen string) (int, string) {
 func claudeRouteRetryPrompt(styled string) bool {
 	screen := claudePickerStyle.ReplaceAllString(styled, "")
 	index, text := claudePickerPrompt(screen)
-	return text == claudePickerRetryHint && strings.Contains(screen, "MODEL_ROUTE_NO_AVAILABLE_MEMBER") &&
-		claudePickerDimHint.MatchString(strings.Split(styled, "\n")[index])
+	return index >= 0 && text == claudePickerRetryHint && strings.Contains(screen, "MODEL_ROUTE_NO_AVAILABLE_MEMBER") &&
+		claudePromptTextIsAllDim(strings.Split(styled, "\n")[index], claudePickerRetryHint)
 }
 
 func claudePickerInputReady(ctx context.Context, capture func() (string, error)) bool {

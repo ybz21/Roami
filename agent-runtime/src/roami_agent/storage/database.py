@@ -5,6 +5,7 @@ import fcntl
 import json
 import os
 import sqlite3
+import threading
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -31,9 +32,11 @@ class Database:
     def __init__(self, path: Path, data_root: Path, *, managed: bool = True):
         self.path, self.data_root, self.managed = path, data_root, managed
         self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="agent-db")
-        self.read_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="agent-db-read")
+        self.read_pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="agent-db-read")
         self.connection = None
-        self.reader = None
+        self._reader_local = threading.local()
+        self._readers: list[sqlite3.Connection] = []
+        self._readers_lock = threading.Lock()
         self.locks = []
         self.closed = False
         self.pending = 0
@@ -133,11 +136,13 @@ class Database:
         connection.create_function("native_public", 1, public_json)
 
     def _reader(self):
-        if self.reader is None:
+        reader = getattr(self._reader_local, "connection", None)
+        if reader is None:
             reader = sqlite3.connect(
                 self.path.resolve().as_uri() + "?mode=ro",
                 uri=True,
                 isolation_level=None,
+                check_same_thread=False,
                 factory=NativeConnection,
             )
             try:
@@ -150,8 +155,10 @@ class Database:
             except BaseException:
                 reader.close()
                 raise
-            self.reader = reader
-        return self.reader
+            self._reader_local.connection = reader
+            with self._readers_lock:
+                self._readers.append(reader)
+        return reader
 
     async def call(self, fn: Callable[[sqlite3.Connection], T], *, write: bool = False) -> T:
         if self.closed:
@@ -186,7 +193,7 @@ class Database:
                     connection.event_conversations = None
 
         try:
-            if not write and self.cancelled_writes:
+            while not write and self.cancelled_writes:
                 # Reconcile writes whose callers have already observed cancellation.
                 await asyncio.wait(tuple(self.cancelled_writes))
                 if self.closed:
@@ -226,12 +233,11 @@ class Database:
 
         loop = asyncio.get_running_loop()
 
-        def finish_reader():
-            if self.reader is not None:
-                self.reader.close()
-
-        await loop.run_in_executor(self.read_pool, finish_reader)
-        self.read_pool.shutdown(wait=True)
+        await loop.run_in_executor(None, self.read_pool.shutdown, True)
+        with self._readers_lock:
+            for reader in self._readers:
+                reader.close()
+            self._readers.clear()
         await loop.run_in_executor(self.pool, finish)
         self.pool.shutdown(wait=True)
 
