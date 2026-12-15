@@ -82,6 +82,7 @@ func newAPI(cli command.Runner, meta *metadb.DB, browserHome, dataDir string) *A
 		return a.sessionsRoutes().ListNativeSummaries(ctx)
 	})
 	a.WT.SetListInvalidation(a.projectList.Invalidate)
+	_ = a.AgentProviders.MigrateLegacyMCode(context.Background())
 	return a
 }
 

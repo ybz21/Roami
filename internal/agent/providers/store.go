@@ -116,6 +116,11 @@ func (s *Store) View(ctx context.Context, kind string) (View, error) {
 	}
 	var view View
 	err := s.locked(func(state *catalog) error {
+		if kind == "mcode" {
+			if err := s.migrateLegacyMCodeLocked(ctx, state); err != nil {
+				return err
+			}
+		}
 		config, err := s.loadNative(ctx, kind)
 		if err != nil {
 			return err
@@ -131,7 +136,10 @@ func (s *Store) VerificationRevision(ctx context.Context, kind string) (revision
 	if err := validateKind(kind); err != nil {
 		return "", "", err
 	}
-	err = s.locked(func(_ *catalog) error {
+	err = s.locked(func(state *catalog) error {
+		if kind == "mcode" {
+			_ = s.migrateLegacyMCodeLocked(ctx, state)
+		}
 		config, err := s.readNative(ctx, kind, false)
 		if err != nil {
 			return err
@@ -147,6 +155,7 @@ func (s *Store) VerificationRevision(ctx context.Context, kind string) (revision
 func (s *Store) Observations(ctx context.Context) map[string]string {
 	result := map[string]string{}
 	_ = s.locked(func(state *catalog) error {
+		_ = s.migrateLegacyMCodeLocked(ctx, state)
 		for kind, current := range state.Kinds {
 			if current == nil || current.ActiveID == "" || validateKind(kind) != nil {
 				continue

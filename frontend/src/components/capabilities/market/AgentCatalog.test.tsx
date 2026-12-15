@@ -14,6 +14,7 @@ const state = vi.hoisted(() => ({
   loaded: true, phone: false, save: vi.fn(), polls: [] as Array<(signal: AbortSignal) => Promise<unknown>>, intervals: [] as Array<number | (() => number)>, stop: vi.fn(),
 }))
 vi.mock('../models/AgentModels', () => ({ default: ({ setup }: { setup?: import('react').ReactNode }) => <div>{setup}</div> }))
+vi.mock('./AgentNativeSettings', () => ({ default: ({ kind }: { kind: string }) => <div data-testid="agent-native-settings">{kind}</div> }))
 vi.mock('../models/RoamiAgentModels', () => ({ default: ({ onMemory }: { onMemory?: () => void }) => <div>roami-models<button onClick={onMemory}>memory</button></div> }))
 vi.mock('../models/RoamiAgentMemory', () => ({ default: ({ onBack }: { onBack: () => void }) => <button onClick={onBack}>memory-back</button> }))
 vi.mock('../../../agent-registry', async importOriginal => ({ ...(await importOriginal<typeof import('../../../agent-registry')>()), discoverAgentCatalog: vi.fn(), installAgent: vi.fn(), checkAgent: vi.fn(), upgradeAgent: vi.fn(), readAntigravitySettings: vi.fn(), saveAntigravitySettings: vi.fn() }))
@@ -176,6 +177,19 @@ it('opens the agent model route directly from its card', async () => {
   expect(select).toHaveBeenCalledWith('codex/models')
 })
 
+it.each([false, true])('opens native agent settings from card and detail on phone=%s', async phone => {
+  state.phone = phone
+  const select = vi.fn()
+  const view = render(<AgentCatalog onSelect={select} />)
+  const card = await screen.findByRole('article', { name: 'Codex' })
+  fireEvent.click(within(card).getByRole('button', { name: 'capabilities.settings.manage' }))
+  expect(select).toHaveBeenCalledWith('codex/settings')
+
+  view.rerender(<AgentCatalog initialKind="codex" initialSection="settings" onSelect={select} />)
+  expect(await screen.findByTestId('agent-native-settings')).toBeTruthy()
+  expect(screen.getByTestId('agent-native-settings').textContent).toBe('codex')
+})
+
 it('shows all installed versions on entry without explicit checks and marks unreadable versions', async () => {
   vi.mocked(discoverAgentCatalog).mockResolvedValue({ agents: [
     ...['claude', 'codex', 'opencode'].map(kind => ({ ...snapshot, kind, version: kind + ' 1.0', versionState: 'available' as const })),
@@ -239,12 +253,13 @@ it('installs Claude Code directly from its model settings page', async () => {
 })
 
 it.each(['batch-harness', 'future-harness'])('hydrates %s from host metadata without an existing registry cache', async kind => {
-  vi.mocked(discoverAgentCatalog).mockResolvedValue({ agents: [{ ...snapshot, kind, displayName: 'Registered Harness', command: 'registered-cli --task', interactive: false, models: false, canInstall: true }] })
+  vi.mocked(discoverAgentCatalog).mockResolvedValue({ agents: [{ ...snapshot, kind, displayName: 'Registered Harness', command: 'registered-cli --task', interactive: false, models: false, settings: false, canInstall: true }] })
   render(<AgentCatalog initialKind={kind} onSelect={vi.fn()} onLaunch={vi.fn()} />)
   const field = await screen.findByRole('textbox', { name: 'capabilities.agents.command' }) as HTMLInputElement
   await waitFor(() => expect(field.value).toBe('registered-cli --task'))
   expect(screen.queryByRole('button', { name: 'capabilities.agents.openTerminal' })).toBeNull()
   expect(within(screen.getByRole('dialog')).queryByRole('button', { name: 'capabilities.models.manage' })).toBeNull()
+  expect(within(screen.getByRole('dialog')).queryByRole('button', { name: 'capabilities.settings.manage' })).toBeNull()
   expect(screen.getByRole('article', { name: 'Registered Harness' })).toBeTruthy()
   fireEvent.change(field, { target: { value: '' } })
   fireEvent.click(screen.getByRole('button', { name: 'capabilities.saveChanges' }))

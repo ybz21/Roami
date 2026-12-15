@@ -64,7 +64,7 @@ func (c mcodeConfig) Env(string) (map[string]string, error) {
 }
 
 // Version 0.8.7 was verified with scoped hooks and canonical v2 message records.
-var mcodeVersion = regexp.MustCompile(`^0\.([0-9]{1,3})\.([0-9]{1,3})$`)
+var mcodeVersion = regexp.MustCompile(`^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$`)
 
 func supportsMCode(ctx context.Context, bin, dir string) bool {
 	probeHome, err := os.MkdirTemp("", "roami-mcode-probe-*")
@@ -90,9 +90,10 @@ func supportsMCode(ctx context.Context, bin, dir string) bool {
 	if version == nil {
 		return false
 	}
-	minor, _ := strconv.Atoi(version[1])
-	patch, _ := strconv.Atoi(version[2])
-	if minor < 8 || minor == 8 && patch < 7 {
+	major, _ := strconv.Atoi(version[1])
+	minor, _ := strconv.Atoi(version[2])
+	patch, _ := strconv.Atoi(version[3])
+	if major == 0 && (minor < 8 || minor == 8 && patch < 7) {
 		return false
 	}
 	help := probe("--help", 32<<10)

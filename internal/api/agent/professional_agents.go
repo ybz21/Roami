@@ -63,6 +63,7 @@ func (a *Handler) annotateProfessionalQuotas(ctx context.Context, rows []agentin
 	var pending sync.WaitGroup
 	for i := range rows {
 		row := &rows[i]
+		row.Settings = agentproviders.HasNativeSettings(row.Kind)
 		observation := connections[row.Kind]
 		row.ModelPreset = observation.Preset
 		if !row.Installed {

@@ -16,6 +16,7 @@ import { useViewState } from '../../../view-state'
 import MobileSubPage from '../../MobileSubPage'
 import { AgentBalance, GatewayBalance } from './AgentBalance'
 import AgentModels from '../models/AgentModels'
+import AgentNativeSettings from './AgentNativeSettings'
 import { onboardingChanged } from '../../onboarding/onboarding-state'
 import './capabilities.css'
 import './agents.css'
@@ -70,6 +71,7 @@ function ProfessionalAgentCatalog({ initialKind, initialSection, onSelect, onLau
   }
   const current = rows.find(row => row.kind === initialKind)?.kind || null
   const modelsOpen = initialSection === 'models' && rows.some(row => row.kind === current && row.models !== false)
+  const settingsOpen = initialSection === 'settings' && rows.some(row => row.kind === current && row.settings !== false)
   const selected = rows.find(row => row.kind === current)
   const loginHint = current === 'antigravity' ? 'capabilities.agents.antigravityLoginHint' : selected?.interactive === false ? 'capabilities.agents.headlessHint' : 'capabilities.agents.loginHint'
   const close = () => onSelect('')
@@ -145,6 +147,7 @@ function ProfessionalAgentCatalog({ initialKind, initialSection, onSelect, onLau
       <Button loading={busy === 'verify:' + current} disabled={!selected?.installed || !!busy} onClick={() => { void verify(current) }}>{t('onboarding.verify')}</Button>
       {selected?.verified && <span role="status">{t('onboarding.verified')}</span>}
       {selected?.models !== false && <Button disabled={!!busy} onClick={() => onSelect(current + '/models')}>{t('capabilities.models.manage')}</Button>}
+      {selected?.settings !== false && <Button disabled={!!busy} onClick={() => onSelect(current + '/settings')}>{t('capabilities.settings.manage')}</Button>}
     </div>
     {selected?.installed && selected.canUpgrade === false && <p>{t('capabilities.agents.manualUpgrade')}</p>}
     <p>{t(loginHint, { command: selected?.setupCommand || selected?.command || current })}</p>
@@ -155,8 +158,9 @@ function ProfessionalAgentCatalog({ initialKind, initialSection, onSelect, onLau
     {selected?.installed && selected.kind === 'mcode' && selected.quota.reason === 'login_required' && <p className="agent-settings-hint">{t('agent.professional.miniMaxQuotaHint')}</p>}
   </div>
   const models = current && selected?.models !== false && <AgentModels key={current} kind={current} installed={selected?.installed === true} setup={<div className="tt-agent-model-toolbar"><span>{installation(selected)}{selected?.version && ' · ' + selected.version}</span><div className="tt-agent-detail-actions">{installAction(current, selected)}{onLaunch && selected?.interactive !== false && <Button disabled={!selected?.installed || !!busy || !preferencesLoaded()} loading={launching} onClick={() => { void launch() }}>{t('capabilities.agents.openTerminal')}</Button>}</div></div>} />
+  const settings = current && selected?.settings !== false && <AgentNativeSettings key={current} kind={current} />
   const filtered = kinds.filter(kind => `${names[kind]} ${description(kind)}`.toLowerCase().includes(query.trim().toLowerCase()))
-  if (embedded && current) return <section className="onboarding-agent-detail">{!phone && <BackButton onClick={close} />}{modelsOpen ? models : detail}</section>
+  if (embedded && current) return <section className="onboarding-agent-detail">{!phone && <BackButton onClick={close} />}{modelsOpen ? models : settingsOpen ? settings : detail}</section>
   return <section className="tt-capability-catalog" data-kind="agents" data-filtered={!!query}>
     <div className="tt-capability-toolbar"><Input prefix={<SearchIcon size={16} />} aria-label={t('capabilities.agents.search')} placeholder={t('capabilities.agents.search')} value={query} onChange={event => setQuery(event.target.value)} allowClear /></div>
     {failed && <Alert type="error" className="tt-capability-alert" showIcon message={t('agent.professional.loadFailed')} action={<Button onClick={() => setVersion(value => value + 1)}>{t('agent.retry')}</Button>} />}
@@ -175,7 +179,8 @@ function ProfessionalAgentCatalog({ initialKind, initialSection, onSelect, onLau
         <div className="tt-agent-meta"><span>{row?.verified ? t('onboarding.verified') : authentication(row)}</span></div>
         {row?.installed && <AgentBalance agent={row} gateway={gatewayQuota} onDetails={() => onSelect(kind)} />}
         <div className="tt-capability-cardfooter"><div><button type="button" className="tt-act" onClick={() => onSelect(kind)}><GearIcon size={14} />{t('capabilities.agents.manage')}</button>
-          {row?.models !== false && <button type="button" className="tt-act" onClick={() => onSelect(kind + '/models')}>{t('capabilities.models.manage')}</button>}</div>
+          {row?.models !== false && <button type="button" className="tt-act" onClick={() => onSelect(kind + '/models')}>{t('capabilities.models.manage')}</button>}
+          {row?.settings !== false && <button type="button" className="tt-act" onClick={() => onSelect(kind + '/settings')}>{t('capabilities.settings.manage')}</button>}</div>
           <div>{installAction(kind, row)}</div>
         </div>
         {row?.installed && row.canUpgrade === false && <p className="tt-agent-upgrade-hint">{t('capabilities.agents.manualUpgrade')}</p>}
@@ -184,10 +189,10 @@ function ProfessionalAgentCatalog({ initialKind, initialSection, onSelect, onLau
     <div className="tt-agent-cadence"><span>{t('agent.professional.refreshInterval')}</span><Select aria-label={t('agent.professional.refreshInterval')} value={interval}
       options={intervals.map(seconds => ({ value: seconds, label: t('agent.professional.everySeconds', { seconds }) }))}
       onChange={seconds => { void savePrefs({ agentBalanceRefreshSeconds: seconds }).then(ok => { if (!ok) message.error(t('settings.preference.failed')) }) }} /></div>
-    {phone ? current && <MobileSubPage title={modelsOpen ? t('capabilities.models.title', { name: names[current] }) : names[current]} search={false} onBack={close} manageHistory={false} keepBottomNav>
-      {modelsOpen ? models : <div className="tt-capability-detail-scroll">{detail}</div>}</MobileSubPage>
-      : <Modal open={!!current} title={current ? modelsOpen ? t('capabilities.models.title', { name: names[current] }) : names[current] : ''} onCancel={close} footer={null} width="var(--content-form)" className={'tt-capability-modal' + (modelsOpen ? ' tt-agent-model-modal' : '')} destroyOnClose>
-        {modelsOpen && current ? models : detail}</Modal>}
+    {phone ? current && <MobileSubPage title={modelsOpen ? t('capabilities.models.title', { name: names[current] }) : settingsOpen ? t('capabilities.settings.title', { name: names[current] }) : names[current]} search={false} onBack={close} manageHistory={false} keepBottomNav>
+      {modelsOpen ? models : settingsOpen ? settings : <div className="tt-capability-detail-scroll">{detail}</div>}</MobileSubPage>
+      : <Modal open={!!current} title={current ? modelsOpen ? t('capabilities.models.title', { name: names[current] }) : settingsOpen ? t('capabilities.settings.title', { name: names[current] }) : names[current] : ''} onCancel={close} footer={null} width="var(--content-form)" className={'tt-capability-modal' + (modelsOpen || settingsOpen ? ' tt-agent-model-modal' : '')} destroyOnClose>
+        {modelsOpen && current ? models : settingsOpen && current ? settings : detail}</Modal>}
   </section>
 }
 
