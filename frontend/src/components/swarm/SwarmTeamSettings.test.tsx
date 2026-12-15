@@ -6,7 +6,16 @@ import SwarmTeamSettings from './SwarmTeamSettings'
 import type { SwarmSnapshot } from './swarm-protocol'
 import { WorkspaceStateProvider } from '../../view-state'
 
-const test = vi.hoisted(() => ({ api: vi.fn(), refresh: vi.fn(), generation: 7, pending: null as { state: string; model: string } | null }))
+const test = vi.hoisted(() => ({
+  api: vi.fn(),
+  refresh: vi.fn(),
+  confirm: vi.fn(),
+  generation: 7,
+  pending: null as { state: string; model: string; commandKey?: string } | null,
+  catalog: null as Record<string, unknown> | null,
+  directoryRevision: 'rev-latest' as string | undefined,
+  models: ['free', 'vision'].map(id => ({ id, name: id, configured: true, enabled: true, pricing: 'confirmed-free' })) as Record<string, unknown>[],
+}))
 vi.mock('../../i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 vi.mock('../../api', () => ({ api: test.api }))
 vi.mock('../../agent-registry', () => ({
@@ -23,11 +32,13 @@ vi.mock('../cluster/node-url', () => ({ currentNodeId: () => null, useCurrentNod
 vi.mock('../agent/workspace/useAgentData', () => ({ useAgentData: (path: string | null) => ({
   value: path?.endsWith('/execution')
     ? { projectId: 'project', conversationId: 'main', model: 'free', executor: 'claude', generation: test.generation, modelSelection: test.pending }
-    : { models: ['free', 'vision'].map(id => ({ id, name: id, configured: true, enabled: true, pricing: 'confirmed-free' })) },
+    : path === '/agent/model-gateway/catalog'
+      ? test.catalog
+      : { revision: test.directoryRevision, models: test.models },
   refresh: test.refresh,
 }) }))
 vi.mock('antd', () => ({
-  App: { useApp: () => ({ modal: { confirm: vi.fn() } }) },
+  App: { useApp: () => ({ modal: { confirm: test.confirm } }) },
   Button: ({ loading, htmlType, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { loading?: boolean; htmlType?: 'submit' }) => <button {...props} type={htmlType || 'button'} disabled={props.disabled || loading} />,
   Checkbox: ({ children }: { children: string }) => <label><input type="checkbox" />{children}</label>,
   Input: Object.assign(
@@ -46,7 +57,10 @@ const swarm: SwarmSnapshot = {
 const waiting = { retryAtMs: 1796003092000 }
 const mainPicker = () => screen.getByRole<HTMLSelectElement>('combobox', { name: 'swarm.conversation.main' })
 const reviewPicker = () => screen.getByRole<HTMLSelectElement>('combobox', { name: 'swarm.settings.review' })
-afterEach(() => { cleanup(); vi.clearAllMocks(); test.generation = 7; test.pending = null })
+afterEach(() => {
+  cleanup(); vi.clearAllMocks(); test.generation = 7; test.pending = null; test.catalog = null; test.directoryRevision = 'rev-latest'
+  test.models = ['free', 'vision'].map(id => ({ id, name: id, configured: true, enabled: true, pricing: 'confirmed-free' }))
+})
 
 it('restores a model draft after the settings tab unmounts and guards its confirmed baseline', () => {
   const member = { id: 'member', name: 'Member', executor: 'claude', duty: '', state: 'idle' }
@@ -317,16 +331,65 @@ it('supports optional model when adding a member and edits member config via PAT
   expect(screen.getByRole('status').textContent).toBe('swarm.settings.memberSaved')
 })
 
-it('exposes reconcile and cancel actions for an unconfirmed Main model selection', async () => {
-  test.pending = { state: 'unconfirmed', model: 'vision' }
+it('exposes reconcile for unconfirmed and cancel for pending Main model selection using query params', async () => {
+  test.pending = { state: 'unconfirmed', model: 'vision', commandKey: 'orig-cmd-1' }
   test.api.mockResolvedValue({ data: { state: 'applied' } })
-  render(<SwarmTeamSettings section="models" data={{ ...swarm, mainState: 'cancelled' }} members={[]} refresh={test.refresh} />)
+  const view = render(<SwarmTeamSettings section="models" data={{ ...swarm, mainState: 'cancelled' }} members={[]} refresh={test.refresh} />)
+  expect(screen.queryByRole('button', { name: 'swarm.settings.cancelModel' })).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'swarm.settings.reconcileModel' }))
-  await waitFor(() => expect(test.api).toHaveBeenCalledWith('POST', '/agent/conversations/main/execution/model/reconcile', {
-    projectId: 'project', expectedGeneration: 7, commandKey: expect.any(String),
-  }))
+  await waitFor(() => expect(test.api).toHaveBeenCalledWith('POST', '/agent/conversations/main/execution/model/reconcile?commandKey=orig-cmd-1&projectId=project'))
+
+  test.pending = { state: 'pending', model: 'vision', commandKey: 'orig-cmd-2' }
+  view.rerender(<SwarmTeamSettings section="models" data={{ ...swarm, mainState: 'cancelled' }} members={[]} refresh={test.refresh} />)
+  expect(screen.queryByRole('button', { name: 'swarm.settings.reconcileModel' })).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'swarm.settings.cancelModel' }))
-  await waitFor(() => expect(test.api).toHaveBeenCalledWith('DELETE', '/agent/conversations/main/execution/model', {
-    projectId: 'project', expectedGeneration: 7, commandKey: expect.any(String),
+  await waitFor(() => expect(test.api).toHaveBeenCalledWith('DELETE', '/agent/conversations/main/execution/model?commandKey=orig-cmd-2&projectId=project'))
+})
+
+it('shows all latest configured gateway models, routes live Claude model switch in-place, and reconciles via query params', async () => {
+  test.catalog = {
+    revision: 'rev-latest',
+    sources: [{ id: 'src-qwen', name: 'Qwen Plan', sourceKey: 'qwen-plan', protocol: 'openai-completions' }],
+    models: [
+      { id: 'pool-wb', name: 'workbuddy', aggregate: true, enabled: true, protocol: 'openai-completions', candidates: [{ sourceId: 'src-qwen', model: 'auto' }] },
+      { id: 'm-qwen4', name: 'qwen4-max', enabled: true, protocol: 'openai-completions', candidates: [{ sourceId: 'src-qwen', model: 'qwen4-max' }] },
+    ],
+  }
+  test.models = [
+    { id: 'pool-wb', name: 'workbuddy', kind: 'aggregate', configured: true, enabled: true, pricing: 'unknown', protocol: 'openai-completions' },
+    { id: 'm-qwen4', name: 'qwen4-max', kind: 'single', configured: true, enabled: true, pricing: 'unknown', protocol: 'openai-completions', sourceKey: 'qwen-plan' },
+  ]
+  const member = {
+    id: 'm-claude', name: 'ops', executor: 'claude', duty: 'Run ops', state: 'failed',
+    work: { id: 'w1', member_name: 'ops', task_id: 't1', revision: 8, executor: 'claude', state: 'failed' as const, title: 'Ops', goal: '', acceptance: '', integration: 0, dispatch_error: null, deliverables: [], dependencies: [], attempt: { runId: 'r1', state: 'failed', sessionId: null } },
+    registered: {
+      id: 'm-claude', swarm_id: 'team', name: 'ops', executor: 'claude', dutyPreview: 'Run ops',
+      workId: 'w1', taskId: 't1', taskRevision: 8, state: 'failed', memoryPath: '', roundCount: 1, model: 'pool-wb',
+      provider: { generation: 7, sessionId: 'exec-1', executor: 'claude', model: 'pool-wb' },
+    },
+  }
+  test.api.mockResolvedValue({ data: { state: 'pending' } })
+  const view = render(<SwarmTeamSettings section="models" main={false} data={swarm} members={[member]} refresh={test.refresh} />)
+  expect(screen.queryByRole('region', { name: 'swarm.settings.models' })).toBeNull()
+  const picker = screen.getByRole<HTMLSelectElement>('combobox', { name: 'swarm.settings.memberModel' })
+  expect(Array.from(picker.options, option => option.label)).toEqual(['swarm.settings.memberModelDefault', 'workbuddy', 'qwen-plan/qwen4-max'])
+  fireEvent.change(picker, { target: { value: 'm-qwen4' } })
+  fireEvent.click(screen.getByRole('button', { name: 'swarm.settings.save' }))
+  expect(test.confirm).toHaveBeenCalledWith(expect.objectContaining({ title: 'swarm.settings.meteredTitle', content: 'qwen-plan/qwen4-max' }))
+  await (test.confirm.mock.lastCall?.[0] as { onOk: () => Promise<void> }).onOk()
+  await waitFor(() => expect(test.api).toHaveBeenCalledWith('POST', '/agent/swarms/team/members/m-claude/model', {
+    model: 'm-qwen4', allowMetered: true, taskId: 't1', expectedGeneration: 7,
+    expectedTaskRevision: 8, expectedRunId: 'r1', expectedModel: 'pool-wb', commandKey: expect.any(String),
   }))
+  expect(screen.queryByText('swarm.settings.memberSaved')).toBeNull()
+
+  const unconfirmedMember = {
+    ...member,
+    registered: { ...member.registered, modelSelection: { state: 'unconfirmed', model: 'm-qwen4', commandKey: 'mem-cmd-9' } },
+  }
+  view.rerender(<SwarmTeamSettings section="models" main={false} data={swarm} members={[unconfirmedMember]} refresh={test.refresh} />)
+  expect(picker.disabled).toBe(true)
+  expect(screen.queryByRole('button', { name: 'swarm.settings.cancelModel' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'swarm.settings.reconcileModel' }))
+  await waitFor(() => expect(test.api).toHaveBeenCalledWith('POST', '/agent/swarms/team/members/m-claude/model/reconcile?commandKey=mem-cmd-9'))
 })

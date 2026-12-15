@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-const maxPythonAgentSchemaVersion = 54
+const maxPythonAgentSchemaVersion = 55
 
 type BackupEntry struct {
 	DatabaseDescriptor

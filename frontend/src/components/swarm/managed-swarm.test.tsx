@@ -1053,8 +1053,8 @@ it('lists retired members and restores one at the current revision', async () =>
   fireEvent.click(within(directory).getByText('swarm.member.retired'))
   openMemberSettings('old')
   fireEvent.click(screen.getByRole('button', { name: 'swarm.member.restore' }))
-  confirmAction()
   await waitFor(() => expect(test.api).toHaveBeenCalledWith('POST', '/agent/swarms/sw-one/members/lifecycle', expect.objectContaining({ action: 'restore', memberIds: ['old'], expectedRevision: 2 })))
+  expect(test.confirm).not.toHaveBeenCalled()
 })
 
 it('retires a member whose task is waiting for dispatch and leaves the runtime hint hidden', async () => {
@@ -1065,9 +1065,9 @@ it('retires a member whose task is waiting for dispatch and leaves the runtime h
   openMemberSettings('role')
   expect(screen.queryByText('swarm.settings.runtimeHint')).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'swarm.workspace.retire' }))
-  confirmAction()
   await waitFor(() => expect(test.refresh).toHaveBeenCalled())
-  expect(test.api).toHaveBeenCalledWith('POST', '/agent/swarms/sw-one/members/lifecycle', expect.objectContaining({ action: 'retire', memberIds: ['role'], expectedRevision: 2 }))
+  expect(test.api).toHaveBeenCalledWith('POST', '/agent/swarms/sw-one/members/lifecycle', expect.objectContaining({ action: 'retire', memberIds: ['role'], expectedRevision: 2, removeFromDelegation: true }))
+  expect(test.confirm).not.toHaveBeenCalled()
 })
 
 it('pauses and resumes member intake against the refreshed roster', async () => {
@@ -1102,7 +1102,6 @@ it.each([
   render(<ManagedSwarm id="sw-one" embedded onBack={vi.fn()} openTerm={vi.fn()} />)
   openMemberSettings('role')
   fireEvent.click(screen.getByRole('button', { name: 'swarm.workspace.retire' }))
-  confirmAction()
   await waitFor(() => expect(test.error).toHaveBeenCalledWith(key))
   expect(test.refresh).toHaveBeenCalledTimes(1)
 })
@@ -1257,7 +1256,7 @@ it('sends recipientMemberId for group @mentions with role display names and unas
   }))
 })
 
-it('prompts to prune active delegation when retiring a delegated member', async () => {
+it('retires a delegated member directly with removeFromDelegation without confirmation prompts', async () => {
   test.data = {
     ...snapshot(),
     memberProtocol: 1,
@@ -1266,15 +1265,12 @@ it('prompts to prune active delegation when retiring a delegated member', async 
     ],
     work: [{ ...snapshot().work[0], memberId: 'role', state: 'succeeded' }],
   }
-  test.api.mockRejectedValueOnce({ status: 409, apiError: { code: 'SWARM_MEMBER_DELEGATION_ACTIVE' } })
   test.api.mockResolvedValueOnce({ data: {} })
   render(<ManagedSwarm id="sw-one" embedded onBack={vi.fn()} openTerm={vi.fn()} />)
   openMemberSettings('role')
   fireEvent.click(screen.getByRole('button', { name: 'swarm.workspace.retire' }))
-  confirmAction()
-  await waitFor(() => expect(test.confirm).toHaveBeenCalledTimes(2))
-  confirmAction()
-  await waitFor(() => expect(test.api).toHaveBeenLastCalledWith('POST', '/agent/swarms/sw-one/members/lifecycle', expect.objectContaining({
+  await waitFor(() => expect(test.api).toHaveBeenCalledWith('POST', '/agent/swarms/sw-one/members/lifecycle', expect.objectContaining({
     action: 'retire', memberIds: ['role'], removeFromDelegation: true,
   })))
+  expect(test.confirm).not.toHaveBeenCalled()
 })

@@ -12,7 +12,7 @@ export type SwarmMember = {
   id: string; swarm_id: string; name: string; executor: string; dutyPreview: string; workId: string | null
   taskId: string | null; taskRevision: number | null; state: string; memoryPath: string; roundCount: number
   model?: string | null
-  modelSelection?: { state: string; model: string }
+  modelSelection?: { state: string; model: string; commandKey?: string }
   retiredAtMs?: number | null
   intakePaused?: boolean
   provider?: { generation: number; model: string | null; sessionId: string }
