@@ -13,11 +13,11 @@ type RemoteBudget struct {
 
 func DefaultRemoteBudget() RemoteBudget {
 	return RemoteBudget{
-		HeadAttemptTimeout:  45 * time.Second,
+		HeadAttemptTimeout:  15 * time.Second,
 		HeadAttempts:        2,
-		FetchAttemptTimeout: 120 * time.Second,
+		FetchAttemptTimeout: 45 * time.Second,
 		FetchAttempts:       2,
-		SyncTimeout:         45 * time.Second,
+		SyncTimeout:         30 * time.Second,
 		LocalOverhead:       30 * time.Second,
 	}
 }

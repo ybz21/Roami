@@ -379,3 +379,23 @@ func TestGitRemoteDiagnosticKinds(t *testing.T) {
 		t.Fatalf("context timeout classified as %q", got)
 	}
 }
+
+func TestRunGitRemoteSetsDefaultTransportEnv(t *testing.T) {
+	fakeRemoteGit(t, `printf '%s|%s|%s\n' "$GIT_HTTP_LOW_SPEED_LIMIT" "$GIT_HTTP_LOW_SPEED_TIME" "$SSH_ASKPASS_REQUIRE"`)
+	out, _, err := runGitRemote(context.Background(), ".", time.Second, "ls-remote")
+	if err != nil {
+		t.Fatalf("runGitRemote: %v", err)
+	}
+	if strings.TrimSpace(out) != "1000|20|never" {
+		t.Fatalf("default env = %q, want 1000|20|never", strings.TrimSpace(out))
+	}
+	t.Setenv("GIT_HTTP_LOW_SPEED_TIME", "7")
+	t.Setenv("SSH_ASKPASS_REQUIRE", "prefer")
+	out, _, err = runGitRemote(context.Background(), ".", time.Second, "ls-remote")
+	if err != nil {
+		t.Fatalf("runGitRemote with override: %v", err)
+	}
+	if strings.TrimSpace(out) != "1000|7|prefer" {
+		t.Fatalf("override env = %q, want 1000|7|prefer", strings.TrimSpace(out))
+	}
+}

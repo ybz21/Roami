@@ -30,6 +30,7 @@ export type TreeSession = {
   /** 互审陪跑会话：树上显示被审会话的名称。 */
   reviewOf?: string
   review?: SessionReview
+  lifecycle?: 'preparing' | 'closing' | 'attention'
 }
 
 export type TreeTask = {
@@ -62,7 +63,7 @@ type ProjIn = {
   needs?: { name: string; label?: string; running?: boolean; waiting?: boolean; agent?: AgentKind; state?: string }[] | null
 }
 type WtIn = { path: string; branch: string; isMain: boolean; committedAhead?: number; dirty?: number; untracked?: number; behind?: number; mergedInto?: string; pushed?: boolean; sessions?: { session: string; dormant?: boolean }[] | null }
-type SessIn = { name: string; label?: string; lastActivity?: number; agent?: AgentKind; parent?: string; createdBy?: string; projectKey?: string; cwd?: string; worktree?: string; branch?: string; review?: SessionReview }
+type SessIn = { name: string; label?: string; lastActivity?: number; agent?: AgentKind; parent?: string; createdBy?: string; projectKey?: string; cwd?: string; worktree?: string; branch?: string; review?: SessionReview; lifecycle?: 'preparing' | 'closing' | 'attention' }
 
 export function buildTaskTree(o: {
   projects: ProjIn[]
@@ -100,6 +101,7 @@ export function buildTaskTree(o: {
       agent: s.agent || cur.agent,
       running: s.running ?? cur.running,
       waiting: s.waiting ?? cur.waiting,
+      lifecycle: s.lifecycle ?? cur.lifecycle,
     })
   }
   for (const p of o.projects) {
