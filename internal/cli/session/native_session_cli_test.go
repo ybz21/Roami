@@ -25,7 +25,7 @@ func TestNativeSessionCLIEndToEnd(t *testing.T) {
 
 	tmp := t.TempDir()
 	termBin := filepath.Join(tmp, "roami-term")
-	build := exec.Command("go", "build", "-o", termBin, "../../../cmd/roami-term")
+	build := exec.Command("go", "build", "-buildvcs=false", "-o", termBin, "../../../cmd/roami-term")
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build roami-term: %v\n%s", err, out)
 	}
@@ -168,7 +168,7 @@ func TestNativeSessionCLIEndToEnd(t *testing.T) {
 		if strings.Contains(captured, "CLI_NATIVE_OK") {
 			break
 		}
-		time.Sleep(50 * time.Millisecond)
+		time.Sleep(15 * time.Millisecond)
 	}
 	if !strings.Contains(captured, "CLI_NATIVE_OK") {
 		t.Fatalf("capture by label missing CLI_NATIVE_OK: %q", captured)
@@ -200,7 +200,7 @@ func TestNativeSessionCLIEndToEnd(t *testing.T) {
 		if time.Now().After(hostDeadline) {
 			t.Fatal("second terminal host did not register")
 		}
-		time.Sleep(25 * time.Millisecond)
+		time.Sleep(10 * time.Millisecond)
 	}
 	if _, err := coord.SwitchHost(nextHost, previous.CurrentHost, previous.Generation, sessioncoord.DefaultMaxDrainingHosts); err != nil {
 		t.Fatal(err)
@@ -212,7 +212,7 @@ func TestNativeSessionCLIEndToEnd(t *testing.T) {
 	t.Run("send bracketed paste then enter", func(t *testing.T) {
 		const payload = "first line\nsecond line"
 		const fixture = `
-stty raw -echo min 0 time 20 || exit 1
+stty raw -echo min 0 time 5 || exit 1
 printf '\033[?2004hPASTE_READY\r\n'
 expected=$(printf '\033[200~%s\033[201~\r' "$1")
 received=$(dd bs=1 count="${#expected}" 2>/dev/null)
@@ -238,7 +238,7 @@ IFS= read -r ignored
 				if strings.Contains(captured, marker) || strings.Contains(captured, "PASTE_MISMATCH") || time.Now().After(deadline) {
 					return captured
 				}
-				time.Sleep(50 * time.Millisecond)
+				time.Sleep(15 * time.Millisecond)
 			}
 		}
 		if got := waitForCapture("PASTE_READY"); !strings.Contains(got, "PASTE_READY") {
@@ -286,7 +286,7 @@ IFS= read -r ignored
 		_, c := dispatchNativeSessionCLI("attach", []string{"cli-e2e:logs"}, inWinR, &winAttachOut, &winAttachErr)
 		winDone <- c
 	}()
-	time.Sleep(200 * time.Millisecond)
+	time.Sleep(60 * time.Millisecond)
 	_, _ = inWinW.Write([]byte{nativeattach.DefaultPrefix, 'd'})
 	select {
 	case c := <-winDone:
@@ -325,7 +325,7 @@ IFS= read -r ignored
 		_, c := dispatchNativeSessionCLI("a", []string{"cli-e2e"}, inR, &attachOut, &attachErr)
 		done <- c
 	}()
-	time.Sleep(200 * time.Millisecond)
+	time.Sleep(60 * time.Millisecond)
 	_, _ = inW.Write([]byte{nativeattach.DefaultPrefix, 'd'})
 	select {
 	case c := <-done:
@@ -389,7 +389,7 @@ IFS= read -r ignored
 			if time.Now().After(deadline) {
 				t.Fatalf("--data-dir session did not read its env file: %q", captured)
 			}
-			time.Sleep(50 * time.Millisecond)
+			time.Sleep(15 * time.Millisecond)
 		}
 		checkNativeCLILogCap(t, data, "cli-data-only")
 	})
@@ -432,7 +432,7 @@ func checkNativeCLILogCap(t *testing.T, data, session string) {
 			}
 			return
 		}
-		time.Sleep(50 * time.Millisecond)
+		time.Sleep(15 * time.Millisecond)
 	}
 	t.Fatal("latest persisted output was not observed")
 }

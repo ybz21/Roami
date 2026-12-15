@@ -148,7 +148,7 @@ async def test_timeout_before_response_headers_preserves_unknown_write_outcome(
     daemon, tmp_path, monkeypatch
 ):
     owner, path, config, imports = daemon
-    config["timeout_seconds"] = 2
+    config["timeout_seconds"] = 1
     saved = json.loads(imports.read_text())
     saved["mcp"]["docs"]["config"] = config
     imports.write_text(json.dumps(saved))

@@ -1,6 +1,7 @@
 """Cross-language smoke: real Go entry, catalog initialization, Python UDS and model HTTP."""
 
 import asyncio
+import fcntl
 import json
 import os
 import shutil
@@ -24,14 +25,33 @@ def roami_binary(tmp_path_factory):
             "Go compiler unavailable; cross-language smoke requires the repository toolchain"
         )
     root = Path(__file__).resolve().parents[2]
-    build_dir = tmp_path_factory.mktemp("roami-build")
-    subprocess.run(
-        ["go", "build", "-o", str(build_dir) + os.sep, "./cmd/roami", "./cmd/roami-term"],
-        cwd=root,
-        check=True,
-        capture_output=True,
+    shared_root = (
+        tmp_path_factory.getbasetemp().parent
+        if os.environ.get("PYTEST_XDIST_WORKER")
+        else tmp_path_factory.getbasetemp()
     )
-    return build_dir / "roami"
+    build_dir = shared_root / "roami-shared-bins"
+    lock_path = shared_root / "roami-shared-bins.lock"
+    with lock_path.open("a+") as lock_file:
+        fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+        binary = build_dir / "roami"
+        if not binary.exists():
+            build_dir.mkdir(parents=True, exist_ok=True)
+            subprocess.run(
+                [
+                    "go",
+                    "build",
+                    "-buildvcs=false",
+                    "-o",
+                    str(build_dir) + os.sep,
+                    "./cmd/roami",
+                    "./cmd/roami-term",
+                ],
+                cwd=root,
+                check=True,
+                capture_output=True,
+            )
+    return binary
 
 
 @pytest.fixture

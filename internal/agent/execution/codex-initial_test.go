@@ -113,7 +113,14 @@ func buildInitialTestTerminal(t *testing.T) string {
 	return bin
 }
 
-func initialRealFixture(t *testing.T, mode, term string) (Service, Spec, SessionBinding, []map[string]any) {
+type initialRealEnv struct {
+	s        Service
+	router   *sessionbackend.Router
+	provider string
+	host     string
+}
+
+func newInitialRealEnv(t *testing.T, term string) *initialRealEnv {
 	t.Helper()
 	root := fastTempDir(t)
 	const launcher = "../../../scripts/dev/isolated-roami.sh"
@@ -145,40 +152,61 @@ func initialRealFixture(t *testing.T, mode, term string) (Service, Spec, Session
 	if !router.Capabilities().MemoryLimit {
 		t.Skip("requires a verified native pane scope")
 	}
-
-	directory, executables := t.TempDir(), t.TempDir()
+	executables := t.TempDir()
 	provider, host := filepath.Join(executables, "codex"), filepath.Join(executables, "codex-code-mode-host")
 	copyCodeModeExecutable(t, provider)
 	copyCodeModeExecutable(t, host)
+	return &initialRealEnv{
+		s:        Service{Runtime: rt, Terminal: manager},
+		router:   router,
+		provider: provider,
+		host:     host,
+	}
+}
+
+func (e *initialRealEnv) spawnPane(t *testing.T, mode string) SessionBinding {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	directory := t.TempDir()
 	name := id.New()
-	s := Service{Runtime: rt, Terminal: manager}
-	execution, _ := s.directory("initial-codex:" + name)
+	execution, _ := e.s.directory("initial-codex:" + name)
 	marker := filepath.Base(execution)
 	if mode == "wrong-marker" {
 		marker = "other"
 	}
-	if _, err := router.Create(ctx, sessionbackend.CreateSpec{
+	if _, err := e.router.Create(ctx, sessionbackend.CreateSpec{
 		SessionID: name, Dir: directory, Exe: "/bin/sh", Env: []string{"ROAMI_AGENT_LAUNCH=" + marker},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = router.Close(context.Background(), name) })
-	binding, err := s.paneBinding(name, false)
+	t.Cleanup(func() { _ = e.router.Close(context.Background(), name) })
+	binding, err := e.s.paneBinding(name, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	spec, prompt := initialController(t, s, binding)
+	_, prompt := initialController(t, e.s, binding)
 	ready := filepath.Join(directory, "ready")
-	command := "ROAMI_INITIAL_FIXTURE=1 exec " + quote(provider) + " -test.run=TestCodexInitialProcessFixture -- " + quote(prompt) + " " + quote(ready) + " " + quote(host) + " " + quote(mode)
-	if _, err := router.Submit(ctx, sessionbackend.Target{SessionID: name, PaneID: binding.Pane}, sessionbackend.SubmitReq{
+	command := "ROAMI_INITIAL_FIXTURE=1 exec " + quote(e.provider) + " -test.run=TestCodexInitialProcessFixture -- " + quote(prompt) + " " + quote(ready) + " " + quote(e.host) + " " + quote(mode)
+	if _, err := e.router.Submit(ctx, sessionbackend.Target{SessionID: name, PaneID: binding.Pane}, sessionbackend.SubmitReq{
 		RequestID: "test-initial-process", Payload: command, SubmitEnter: true,
 	}); err != nil {
 		t.Fatal(err)
 	}
 	waitCodeModeFile(t, ready)
+	return binding
+}
+
+func (e *initialRealEnv) resetCase(t *testing.T, binding SessionBinding) (Service, Spec, SessionBinding, []map[string]any) {
+	t.Helper()
+	dir, _ := e.s.directory("initial-codex:" + binding.ID)
+	_ = os.RemoveAll(dir)
+	_ = os.Remove(filepath.Join(binding.Directory, "claimed-result.json"))
+	path, _ := e.s.lifecycleFile(binding)
+	_ = os.Remove(path)
+	spec, prompt := initialController(t, e.s, binding)
 	state := execrecord.Lifecycle{InitialLaunch: true, Binding: binding, Executor: "codex", State: "unknown", UnknownReason: "SESSION_COMPLETION_MISMATCH", LaunchKey: spec.Key, Tools: map[string]bool{}, ProviderConflict: &execrecord.ProviderConflict{Executor: "codex", ProviderID: fixture.CompletionThread, TurnID: "initial-turn", Hook: "PostToolUse"}}
 	state.Binding.ProviderID = "unverified-startup"
-	path, _ := s.lifecycleFile(binding)
 	if err := journal.Write(path, state); err != nil {
 		t.Fatal(err)
 	}
@@ -193,18 +221,20 @@ func initialRealFixture(t *testing.T, mode, term string) (Service, Spec, Session
 	metadata := records[0]["payload"].(map[string]any)
 	metadata["source"], metadata["originator"] = "cli", "codex-tui"
 	records[1]["payload"].(map[string]any)["root_turn_id"] = "initial-turn"
-	return s, spec, binding, records
+	return e.s, spec, binding, records
 }
 
 func TestInitialCodexRecoveryUsesOnlyAuthenticatedRootAndIdleResidents(t *testing.T) {
 	term := buildInitialTestTerminal(t)
+	env := newInitialRealEnv(t, term)
+	cleanBinding := env.spawnPane(t, "clean")
 	for _, mode := range []string{"valid", "future-baseline", "unrelated-large", "worker", "orphan", "wrong-source", "wrong-originator", "wrong-input", "wrong-root-start", "changed-prompt-file", "missing-structured-final", "pending-tool", "new-user", "ambiguous-root", "wrong-marker", "wrong-pane-pid", "wrong-launch", "bound-receipt", "ordinary-unknown", "claude", "missing-process-token", "wrong-saved-token"} {
 		t.Run(mode, func(t *testing.T) {
-			processMode := mode
-			if mode != "worker" && mode != "orphan" && mode != "wrong-marker" {
-				processMode = "clean"
+			binding := cleanBinding
+			if mode == "worker" || mode == "orphan" || mode == "wrong-marker" {
+				binding = env.spawnPane(t, mode)
 			}
-			s, spec, binding, records := initialRealFixture(t, processMode, term)
+			s, spec, binding, records := env.resetCase(t, binding)
 			dir, _ := s.directory(spec.Key)
 			path, _ := s.lifecycleFile(binding)
 			var state execrecord.Lifecycle
@@ -366,9 +396,11 @@ func TestInitialCodexInputRequiresOriginalControllerStartToken(t *testing.T) {
 
 func TestInitialCodexControlSerializesCancelAndTerminalRecovery(t *testing.T) {
 	term := buildInitialTestTerminal(t)
+	env := newInitialRealEnv(t, term)
+	cleanBinding := env.spawnPane(t, "clean")
 	for _, first := range []string{"cancel", "completion"} {
 		t.Run(first, func(t *testing.T) {
-			s, spec, _, records := initialRealFixture(t, "clean", term)
+			s, spec, _, records := env.resetCase(t, cleanBinding)
 			dir, _ := s.directory(spec.Key)
 			var receipt Receipt
 			if err := journal.Read(filepath.Join(dir, "receipt.json"), &receipt); err != nil {

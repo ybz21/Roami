@@ -75,6 +75,7 @@ func TestNativeHoldRequiresExplicitStoppedConfirmation(t *testing.T) {
 }
 
 func TestNativeProjectThroughRealPythonAndGoCLI(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("uv"); err != nil {
 		t.Skip("uv required")
 	}

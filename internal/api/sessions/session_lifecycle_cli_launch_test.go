@@ -21,6 +21,7 @@ import (
 )
 
 func TestLifecycleCLIStartupIsolated(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("requires a Unix PTY")
 	}

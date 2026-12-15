@@ -10,7 +10,8 @@ const suites = ['runtime', 'presentation', 'tabular', 'market', 'video']
 const plan = Object.fromEntries(suites.map(name => [name, false]))
 plan.go = false
 plan.rsi = false
-const all = () => { suites.forEach(name => { plan[name] = true }); plan.go = true; plan.rsi = true }
+plan.frontend = false
+const all = () => { suites.forEach(name => { plan[name] = true }); plan.go = true; plan.rsi = true; plan.frontend = true }
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
 const paths = text => text.split('\0').filter(Boolean)
 let reason = mode
@@ -66,8 +67,8 @@ function select(path) {
     const prose = !/\.pyi?$/.test(path) && /^agent-runtime\/(?:docs\/|README(?:\.(?:md|rst|txt))?$)/.test(path)
     if (!prose) {
       plan.runtime = true
-      plan.go = true
-      if (/^agent-runtime\/(?:src\/roami_rsi\/|tests\/test_(?:improvement|evaluation))/.test(path)) plan.rsi = true
+      if (!path.startsWith('agent-runtime/tests/')) plan.go = true
+      if (/^agent-runtime\/(?:src\/roami_rsi\/|tests\/test_(?:improvement|evaluation|native_evaluation))/.test(path)) plan.rsi = true
     }
     return
   }
@@ -77,7 +78,8 @@ function select(path) {
   // Comparisons can still include deletions from the old Go source tree.
   if (path.startsWith('backend/') && path.endsWith('.go')) { plan.go = true; return }
   if (/\.pyi?$/.test(path)) { all(); return }
-  if (/^(?:frontend|docs)\//.test(path) || /\.(?:md|rst|txt)$/.test(path) || ['LICENSE', '.github/workflows/frontend-i18n.yml'].includes(path)) return
+  if (path.startsWith('frontend/') || path === '.github/workflows/frontend-i18n.yml') { plan.frontend = true; return }
+  if (path.startsWith('docs/') || /\.(?:md|rst|txt)$/.test(path) || path === 'LICENSE') return
   all()
 }
 

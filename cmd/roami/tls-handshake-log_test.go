@@ -40,6 +40,7 @@ func TestLoopbackCertificateRejection(t *testing.T) {
 }
 
 func TestTLSLoopbackCertificateDiagnostics(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	certPath, keyPath := filepath.Join(dir, "cert.pem"), filepath.Join(dir, "key.pem")
 	if _, err := ensureSelfSignedCert(certPath, keyPath, nil); err != nil {

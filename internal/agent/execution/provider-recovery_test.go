@@ -122,6 +122,7 @@ func TestProviderRecoveryWorkspaceNeverSubstitutesAnotherRegistryEntry(t *testin
 }
 
 func TestProviderRecoveryThroughRealPythonAndGoCLI(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("uv"); err != nil {
 		t.Skip("uv required")
 	}

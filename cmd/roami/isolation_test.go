@@ -34,6 +34,7 @@ func TestIsolationLauncherDiscardsInheritedStorageRoots(t *testing.T) {
 }
 
 func TestIsolatedCleanupKeepsOtherHostAlive(t *testing.T) {
+	t.Parallel()
 	const launcherPath = "../../scripts/dev/isolated-roami.sh"
 	fixture := t.TempDir()
 	build := exec.Command("go", "build", "-o", fixture+string(os.PathSeparator), "./cmd/roami", "./cmd/roami-term")

@@ -13,13 +13,15 @@ import (
 )
 
 func TestIPCClientServerEndToEndAndSplit(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
 	root := t.TempDir()
 	host := sessionhost.NewHost(sessionhost.Config{
-		HostID:  "ipc-host-1",
-		LogsDir: filepath.Join(root, "logs"),
+		HostID:         "ipc-host-1",
+		LogsDir:        filepath.Join(root, "logs"),
+		TerminateGrace: 50 * time.Millisecond,
 	})
 	defer host.Shutdown(ctx)
 
