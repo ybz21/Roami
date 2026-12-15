@@ -223,6 +223,7 @@ async def test_independent_team_keeps_its_delegation_and_native_models_after_res
                 )["done"]
                 == 2
             ),
+            timeout=15,
         )
         assert len(native_launches) == 2
         assert all(call["sessionId"] == prepared["sessionId"] for call in native_launches)

@@ -260,6 +260,8 @@ async def test_database_read_pool_allows_concurrent_wal_reads(store):
         assert release.wait(timeout=5)
         return db.execute("SELECT 1").fetchone()[0]
 
+    traced = []
+    await store.call(lambda db: db.set_trace_callback(traced.append))
     slow_task = asyncio.create_task(store.call(slow_read))
     await asyncio.to_thread(entered.wait, 5)
     try:
@@ -268,6 +270,8 @@ async def test_database_read_pool_allows_concurrent_wal_reads(store):
             timeout=2,
         )
         assert fast == 2
+        assert any("SELECT 2" in sql for sql in traced)
     finally:
         release.set()
+        await store.call(lambda db: db.set_trace_callback(None))
     assert await slow_task == 1

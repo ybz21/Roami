@@ -26,6 +26,14 @@ class NativeConnection(sqlite3.Connection):
     event_conversations = None
     message_content = LITERAL_CONTENT
     check_schedule_trigger = None
+    _on_trace_callback = None
+    _applied_trace_callback = None
+
+    def set_trace_callback(self, trace_callback):
+        super().set_trace_callback(trace_callback)
+        self._applied_trace_callback = trace_callback
+        if self._on_trace_callback is not None:
+            self._on_trace_callback(trace_callback)
 
 
 class Database:
@@ -37,6 +45,7 @@ class Database:
         self._reader_local = threading.local()
         self._readers: list[sqlite3.Connection] = []
         self._readers_lock = threading.Lock()
+        self._reader_trace_callback = None
         self.locks = []
         self.closed = False
         self.pending = 0
@@ -135,6 +144,9 @@ class Database:
 
         connection.create_function("native_public", 1, public_json)
 
+    def _set_reader_trace_callback(self, callback):
+        self._reader_trace_callback = callback
+
     def _reader(self):
         reader = getattr(self._reader_local, "connection", None)
         if reader is None:
@@ -148,6 +160,7 @@ class Database:
             try:
                 reader.row_factory = sqlite3.Row
                 reader.native_payloads = self.connection.native_payloads
+                reader._on_trace_callback = self._set_reader_trace_callback
                 reader.executescript(
                     "PRAGMA foreign_keys=ON; PRAGMA query_only=ON; PRAGMA busy_timeout=1000;"
                 )
@@ -172,6 +185,11 @@ class Database:
         def execute():
             connection = self.connection if write else self._reader()
             try:
+                if not write:
+                    trace_callback = self._reader_trace_callback
+                    if connection._applied_trace_callback is not trace_callback:
+                        sqlite3.Connection.set_trace_callback(connection, trace_callback)
+                        connection._applied_trace_callback = trace_callback
                 connection.message_content = self.message_content
                 connection.check_schedule_trigger = self.check_schedule_trigger
                 connection.execute("BEGIN IMMEDIATE" if write else "BEGIN")
