@@ -164,7 +164,7 @@ async def settle_evaluation_tasks(database):
             raise DomainError("RSI_NATIVE_TASK_FAILED")
         active = await database.call(
             lambda db: db.execute(
-                "SELECT COUNT(*) FROM jobs WHERE kind IN ('turn.run','task.run','task.verify') AND state IN ('queued','running')"
+                "SELECT COUNT(*) FROM jobs WHERE kind IN ('turn.run','task.run','task.steer','task.verify') AND state IN ('queued','running')"
             ).fetchone()[0]
         )
         if not active and all(s in {"succeeded", "waiting_user"} for s in states):
