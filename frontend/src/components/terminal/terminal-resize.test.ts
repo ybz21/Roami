@@ -17,6 +17,11 @@ describe('shouldJiggleAfterAttach', () => {
   it('honors an explicit resync after a long background suspension', () => {
     expect(shouldJiggleAfterAttach(null, { cols: 181, rows: 86 }, true)).toBe(true)
   })
+
+  it('never auto-jiggles native panes that sync geometry via server snapshots and focus', () => {
+    expect(shouldJiggleAfterAttach({ cols: 181, rows: 86 }, { cols: 120, rows: 60 }, false, true)).toBe(false)
+    expect(shouldJiggleAfterAttach(null, { cols: 181, rows: 86 }, true, true)).toBe(false)
+  })
 })
 
 describe('resumeHealFor', () => {
@@ -34,5 +39,10 @@ describe('resumeHealFor', () => {
   it('also repaints the content after a long absence', () => {
     expect(resumeHealFor(RESUME_RESYNC_MS + 1)).toBe('renderer+content')
     expect(resumeHealFor(6 * 60 * 60 * 1000)).toBe('renderer+content')
+  })
+
+  it('rebuilds only the renderer for native panes after a long absence without fake SIGWINCH jiggle', () => {
+    expect(resumeHealFor(RESUME_RESYNC_MS + 1, true)).toBe('renderer')
+    expect(resumeHealFor(6 * 60 * 60 * 1000, true)).toBe('renderer')
   })
 })

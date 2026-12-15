@@ -48,9 +48,15 @@
 }
 .tt-chat-overlay { position: absolute; inset: 0; z-index: var(--z-sticky); }
 .tt-terminal-only { color: var(--text-dim); font-size: var(--fs-sm); }
+/* Overlay inside the tab layer so async agent-kind loading never shifts terminal height / triggers SIGWINCH. */
 .tt-terminal-only-bar {
-  flex: 0 0 auto; padding: var(--sp-1) var(--sp-3);
-  border-bottom: 1px solid var(--border-subtle);
+  position: absolute; top: var(--sp-2); right: var(--sp-3); z-index: var(--z-sticky);
+  max-width: calc(100% - var(--sp-5) * 2);
+  padding: var(--sp-1) var(--sp-2);
+  background: var(--bg-container);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-sm);
+  pointer-events: none;
 }
 .tt-recovery-alert {
   display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2);
