@@ -15,7 +15,6 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/ybz21/Roami/internal/agent"
 	agentlifecycle "github.com/ybz21/Roami/internal/agent/lifecycle"
-	"github.com/ybz21/Roami/internal/api/respond"
 	"github.com/ybz21/Roami/internal/sdk"
 	"github.com/ybz21/Roami/internal/server/auth"
 	"github.com/ybz21/Roami/internal/server/config"
@@ -591,127 +590,6 @@ func (h *Handler) Transcript(c *gin.Context) {
 	default:
 		c.JSON(http.StatusOK, gin.H{"data": gin.H{"messages": []any{}, "nextOffset": 0, "file": ""}})
 	}
-}
-
-// SwitchAgent POST /api/sdk/sessions/:id/switch-agent — switches to a new agent while keeping
-// the same workspace, folders, skills, and MCPs.
-func (h *Handler) SwitchAgent(c *gin.Context) {
-	owner := h.requestPrincipal(c)
-	prevID := c.Param("id")
-	prev, ok := h.loadSessionForOwner(owner, prevID)
-	if !ok {
-		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "SESSION_NOT_FOUND"}})
-		return
-	}
-	var req struct {
-		Agent        string `json:"agent"`
-		Model        string `json:"model,omitempty"`
-		Strategy     string `json:"strategy,omitempty"` // "clean" | "handoff"
-		HandoffBrief string `json:"handoffBrief,omitempty"`
-	}
-	if err := c.ShouldBindJSON(&req); err != nil || strings.TrimSpace(req.Agent) == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_REQUEST", "message": "agent is required"}})
-		return
-	}
-	targetAgent := normalizeAgentKind(req.Agent)
-	if !isRegisteredAgent(targetAgent) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "UNKNOWN_AGENT_KIND", "message": fmt.Sprintf("agent %q is not registered", targetAgent)}})
-		return
-	}
-	claims, _ := auth.SDKClaimsFromContext(c.Request.Context())
-	if !claims.AllowsAgent(targetAgent) {
-		c.JSON(http.StatusForbidden, gin.H{"error": gin.H{"code": "FORBIDDEN_BY_POLICY", "message": "agent not allowed"}})
-		return
-	}
-	var launchPlan *preparedNativeLaunch
-	if h.NativeBackend != nil && targetAgent != nativeRuntimeAgentKind {
-		var prepErr error
-		launchPlan, prepErr = h.prepareNativeLaunch(c.Request.Context(), targetAgent, req.Model, prev.Workdir)
-		if prepErr != nil {
-			respond.LifecycleError(c, prepErr)
-			return
-		}
-	}
-	policy := h.effectivePolicy(c)
-	newID := newSDKSessionID()
-	providerID := newProviderUUID()
-	mergedSkills, mergedMCPs := h.mergeWithUserLibrary(owner, prev.Skills, prev.MCPs)
-	overlay, err := sdk.Materialize(h.DataDir, sdk.OverlaySpec{
-		SessionID:         newID,
-		Owner:             owner,
-		DataDir:           h.DataDir,
-		ProviderSessionID: providerID,
-		Agent:             targetAgent,
-		Model:             req.Model,
-		Workdir:           prev.Workdir,
-		Folders:           prev.Folders,
-		Skills:            mergedSkills,
-		MCPs:              mergedMCPs,
-	}, policy.SecretBindings)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "OVERLAY_FAILED", "message": err.Error()}})
-		return
-	}
-
-	nativeStarted := false
-	if h.NativeBackend != nil && targetAgent != nativeRuntimeAgentKind {
-		paneEnv := mergeLaunchEnv(overlay, launchPlan.scopedEnv)
-		_, err := h.NativeBackend.Create(c.Request.Context(), sessionbackend.CreateSpec{
-			SessionID:  newID,
-			Label:      fmt.Sprintf("sdk:%s", targetAgent),
-			Dir:        prev.Workdir,
-			Env:        paneEnv,
-			LoginShell: true,
-		})
-		if err == nil {
-			nativeStarted = true
-			prompt := ""
-			if req.Strategy == "handoff" && strings.TrimSpace(req.HandoffBrief) != "" {
-				prompt = req.HandoffBrief
-			}
-			h.launchAgentInNativePane(c.Request.Context(), newID, launchPlan, req.Model, overlay, prompt)
-		}
-	}
-
-	now := time.Now().UTC()
-	state := "created"
-	if nativeStarted {
-		state = "running"
-	}
-	rec := &SessionRecord{
-		ID:                newID,
-		Owner:             owner,
-		ScopeKey:          prev.ScopeKey,
-		Title:             prev.Title,
-		WorkspaceID:       prev.WorkspaceID,
-		Agent:             targetAgent,
-		Model:             req.Model,
-		Workdir:           prev.Workdir,
-		Branch:            prev.Branch,
-		Folders:           prev.Folders,
-		Skills:            prev.Skills,
-		MCPs:              prev.MCPs,
-		ContextEnvelope:   prev.ContextEnvelope,
-		Generation:        1,
-		ProviderSessionID: providerID,
-		TranscriptRoot:    overlay.TranscriptRoot,
-		State:             state,
-		Overlay:           overlay,
-		NativeSession:     nativeStarted,
-		LastActiveAt:      now,
-		CreatedAt:         now,
-	}
-	h.mu.Lock()
-	h.sessions[newID] = rec
-	h.mu.Unlock()
-	h.persistSession(rec)
-	h.enforcePerUserActiveLimit(c.Request.Context(), owner, newID)
-
-	c.JSON(http.StatusOK, gin.H{"data": gin.H{
-		"session":           rec,
-		"previousSessionId": prevID,
-		"strategy":          req.Strategy,
-	}})
 }
 
 // UpdateOverlay PATCH /api/sdk/sessions/:id/overlay — dynamically updates session skills/MCPs/folders.
