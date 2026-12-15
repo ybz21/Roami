@@ -100,8 +100,7 @@ it('renders the phone task destination as an accessible icon without visible tex
   } finally { host.remove() }
 })
 
-it.each([undefined, false, true])('shows RSI only after the node confirms development availability (%s)', developmentRsi => {
-  state.developmentRsi = developmentRsi
+it('does not expose offline RSI inside the conversation overflow menu', () => {
   render(<AgentChat {...props} />)
-  expect(state.menuItems.some(item => item.key === 'improvement')).toBe(developmentRsi === true)
+  expect(state.menuItems.some(item => item.key === 'improvement')).toBe(false)
 })

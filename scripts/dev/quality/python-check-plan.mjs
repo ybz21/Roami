@@ -9,7 +9,8 @@ if (!['quick', 'full', 'release'].includes(mode) || !['json', '--runtime', '--li
 const suites = ['runtime', 'presentation', 'tabular', 'market', 'video']
 const plan = Object.fromEntries(suites.map(name => [name, false]))
 plan.go = false
-const all = () => { suites.forEach(name => { plan[name] = true }); plan.go = true }
+plan.rsi = false
+const all = () => { suites.forEach(name => { plan[name] = true }); plan.go = true; plan.rsi = true }
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
 const paths = text => text.split('\0').filter(Boolean)
 let reason = mode
@@ -63,7 +64,11 @@ function select(path) {
   }
   if (path.startsWith('agent-runtime/')) {
     const prose = !/\.pyi?$/.test(path) && /^agent-runtime\/(?:docs\/|README(?:\.(?:md|rst|txt))?$)/.test(path)
-    if (!prose) { plan.runtime = true; plan.go = true }
+    if (!prose) {
+      plan.runtime = true
+      plan.go = true
+      if (/^agent-runtime\/(?:src\/roami_rsi\/|tests\/test_(?:improvement|evaluation))/.test(path)) plan.rsi = true
+    }
     return
   }
   if (path.startsWith('prompts/')) { plan.runtime = true; plan.go = true; return }

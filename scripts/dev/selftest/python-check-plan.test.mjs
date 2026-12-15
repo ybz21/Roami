@@ -151,6 +151,14 @@ test('bytecode alone leaves a clean source scope while untracked Python remains 
   expect(f.plan('full'), ['runtime'])
 })
 
+test('offline RSI tests are only enabled when roami_rsi or evaluation files change', t => {
+  const f = fixture(t)
+  f.write('agent-runtime/src/agent.py'); f.git('add', '.')
+  assert.equal(f.plan('full').rsi, false)
+  f.write('agent-runtime/src/roami_rsi/service.py'); f.git('add', '.')
+  assert.equal(f.plan('full').rsi, true)
+})
+
 test('committed or staged bytecode changes retain conservative checks', t => {
   const f = fixture(t)
   f.write('internal/okr/skills/okr-development/scripts/__pycache__/tracked.pyc')

@@ -9,7 +9,6 @@ import { pollWhileVisible } from '../../visible-poll'
 import { nodeApi } from '../cluster/node-url'
 import ManagedSwarm from './ManagedSwarm'
 import type { SwarmRoleBinding } from './swarm-members'
-import LegacySwarmHistory from './LegacySwarmHistory'
 import { NewSwarmModal } from './NewSwarmModal'
 import { swarmStateToken, type SwarmSnapshot } from './swarm-protocol'
 import './swarm.css'
@@ -31,8 +30,7 @@ export default function Swarm({ openTerm, initialSwarm, onNav, embedded = false,
     }, 10000).stop
   }, [initialSwarm, scope])
   const list = directory.scope === scope ? directory.list : null
-  if (initialSwarm && projectId && legacyPath && !/^sw-[a-f0-9]{32}$/.test(initialSwarm)) return <LegacySwarmHistory historyPath={legacyPath} onManage={onManage || (() => onNav?.(null))} />
-  if (initialSwarm) return <ManagedSwarm key={scope + initialSwarm} id={initialSwarm} onBack={() => onNav?.(null)} openTerm={openTerm} embedded={embedded} projectId={projectId} legacyPath={legacyPath} identityKind={identityKind} onManage={onManage} renderMain={renderMain} mainRequest={mainRequest} onRecipientChange={onRecipientChange} roles={roles} />
+  if (initialSwarm) return <ManagedSwarm key={scope + initialSwarm} id={initialSwarm} onBack={() => onNav?.(null)} openTerm={openTerm} embedded={embedded} projectId={projectId} identityKind={identityKind} onManage={onManage} renderMain={renderMain} mainRequest={mainRequest} onRecipientChange={onRecipientChange} roles={roles} />
   const shown = list && standaloneSwarms(list, archived)
   return <div className="swarm-directory">
     <header className="tt-pagehead">{!phone && <h2>{t('nav.swarm')}</h2>}<div className="acts"><Select aria-label={t('swarm.managed.filter')} value={archived ? 'archived' : 'active'} onChange={value => setArchived(value === 'archived')} options={[{ value: 'active', label: t('swarm.active') }, { value: 'archived', label: t('swarm.status.archived') }]} /><Button type="primary" icon={<PlusIcon />} onClick={() => setCreating(true)}>{t('swarm.new')}</Button></div></header>

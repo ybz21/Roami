@@ -7,8 +7,8 @@ import json
 from pathlib import Path
 
 from roami_agent.app import Runtime
-from roami_agent.improvement.entrypoints.node_models import node_model_settings
-from roami_agent.improvement.integrations.tool_process import tool_process_metrics
+from roami_rsi.entrypoints.node_models import node_model_settings
+from roami_rsi.integrations.tool_process import tool_process_metrics
 from roami_agent.providers.factory import configured_provider
 from roami_agent.storage.database import Database, row, rows
 

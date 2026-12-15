@@ -34,7 +34,9 @@ def test_dependencies_do_not_point_up_into_workflows_views_or_composition():
                 else []
             )
             for name in names:
-                if name == "roami_agent.app" or name.startswith("roami_agent.improvement"):
+                if (name == "roami_agent.app" and layer != "entrypoints") or name.startswith(
+                    "roami_agent.improvement"
+                ):
                     violations.append((str(path.relative_to(ROOT)), node.lineno, name))
                 if not name.startswith("roami_rsi."):
                     continue
@@ -42,6 +44,24 @@ def test_dependencies_do_not_point_up_into_workflows_views_or_composition():
                 target = "service.py" if target == "service" else target
                 if LAYERS[target] > LAYERS[layer]:
                     violations.append((str(path.relative_to(ROOT)), node.lineno, name))
+    assert not violations, violations
+
+
+def test_live_roami_agent_never_imports_offline_roami_rsi():
+    agent_root = Path(__file__).parents[1] / "src/roami_agent"
+    violations = []
+    for path in agent_root.rglob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text())):
+            names = (
+                [node.module]
+                if isinstance(node, ast.ImportFrom) and node.module
+                else [alias.name for alias in node.names]
+                if isinstance(node, ast.Import)
+                else []
+            )
+            for name in names:
+                if name == "roami_rsi" or name.startswith("roami_rsi."):
+                    violations.append((str(path.relative_to(agent_root)), node.lineno, name))
     assert not violations, violations
 
 

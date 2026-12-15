@@ -15,7 +15,6 @@ import { AboutSettings } from './about-settings'
 import { ClusterSettings } from '../cluster/ClusterSettings'
 import { AgentMessageSettings } from './agent-message-settings'
 import { FullscreenAction, LogoutAction, fullscreenSupported } from './account-actions'
-import AgentImprovement from '../agent/rsi/AgentImprovement'
 
 export const MAX_ROWS = 6
 
@@ -88,10 +87,7 @@ export function buildSettings(deps: {
   setWorkspace: (p: any) => void
   /** 退出登录：原来在侧栏脚「当前设备」菜单里，22 设计把它并进设置页 */
   onLogout?: () => void
-  developmentRsi?: boolean
   nodeId?: string | null
-  experimentRunId?: string
-  onExperimentRun?: (id: string) => void
   onBrowserReady?: (run: (() => Promise<void>) | null) => void
   onBrowserRestart: () => void
   onEnvPush: () => void
@@ -139,7 +135,6 @@ export function buildSettings(deps: {
   }
 
   const pages: SettingsPageDef[] = [
-    ...(deps.developmentRsi ? [{ id: 'experiments.rsi', name: t('set.pageImprovement'), scope: 'node' as const, items: [{ id: 'rsiWorkflow', label: t('agent.experiment.title'), bare: true, control: { kind: 'custom' as const, node: <AgentImprovement key={deps.nodeId} node={deps.nodeId || null} workflow runId={deps.experimentRunId} onRun={deps.onExperimentRun} /> }, keywords: 'RSI workflow pipeline experiment 流水线 实验 每日 复盘 Issue Codex' }] }] : []),
     { id: 'agent.messages', name: t('set.pageNotifications'), scope: 'node', items: [{ id: 'agentMessages', label: t('agent.notification.settings'), bare: true, control: { kind: 'custom', node: <AgentMessageSettings /> }, keywords: 'notifications reminders delivery quiet hours 通知 消息 免打扰 提醒 投递' }, pushItem] },
     {
       id: 'ui.look', name: t('set.pageLook'), scope: 'mine',
@@ -281,7 +276,6 @@ export function buildSettings(deps: {
 
   const groups: SettingsGroup[] = [
     { title: t('set.groupPreferences'), pages: ['ui.look', 'ui.layout', 'ui.keys', 'agent.new'] },
-    ...(deps.developmentRsi ? [{ title: t('set.groupAgent'), pages: ['experiments.rsi'] }] : []),
     { title: t('set.groupNotifications'), pages: ['agent.messages'] },
     { title: t('set.groupDevices'), pages: ['node.browser', 'node.phone', 'node.p2p', 'cluster'] },
     { title: t('set.groupSystem'), pages: ['node.env', 'sdk', 'sec', 'about'] },

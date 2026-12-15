@@ -74,10 +74,9 @@ from roami_agent.executors.targets import TargetDirectory
 from roami_agent.memory.jobs import MemoryJobs
 from roami_agent.memory.records import Memories
 from roami_agent.observability.execution_debug import ExecutionDebug
-from roami_agent.observability.execution_traces import ExecutionTraces, origin_turn
+from roami_agent.observability.execution_traces import ExecutionTraces
 from roami_agent.observability.prompt_manifests import PromptManifests
 from roami_agent.protocol.errors import DomainError
-from roami_agent.protocol.improvement import policy_binding
 from roami_agent.providers.factory import configured_provider
 from roami_agent.providers.live_model import LiveModel
 from roami_agent.replies.completion_delivery import render_completion_delivery
@@ -123,9 +122,6 @@ from roami_agent.tools.swarm_goal_catalog import register_schedule_wait, registe
 from roami_agent.tools.web_research import register_research_tools
 from roami_agent.tools.worker_catalog import add_worker_tools
 from roami_agent.tools.workspace_images import WorkspaceImageReads
-from roami_rsi.domain.policy import BOUNDS
-from roami_rsi.entrypoints.http import mount_routes as mount_rsi_routes
-from roami_rsi.service import ImprovementStatus
 
 log = logging.getLogger(__name__)
 
@@ -141,7 +137,6 @@ class Runtime:
         memory_model=None,
         executor=None,
         verifier: Callable[[dict, dict], Awaitable[bool]] | None = None,
-        development_rsi=False,
         review_replies=False,
         require_final_tool=False,
         execution_deadline: Callable[[], int | None] | None = None,
@@ -397,7 +392,6 @@ class Runtime:
         self.cli_commands = CLICommands(database, self.tools, self.journal)
         self.manifests = PromptManifests(database)
         self.traces = ExecutionTraces(database)
-        self.improvement = ImprovementStatus(database.data_root) if development_rsi else None
         self.debug = ExecutionDebug(database, self.context, self.settings, self.traces)
         self.dispatch = TaskDispatcher(
             database,
@@ -479,10 +473,6 @@ class Runtime:
         self.model_settings = ModelSettings(self, configured_provider)
         self.chat.model_settings = self.model_settings
         self.chat.model_binding = conversation_model_binding
-        if self.improvement is not None:
-            self.improvement.ledger.shared_daily_limit = True
-            self.improvement.provider_factory = self.improvement_provider
-            self.improvement.research.provider_factory = self.improvement_provider
         self.capability_imports = CapabilityImports(self)
         self.capability_settings = CapabilitySettings(self)
         self.capability_markets = CapabilityMarkets(self)
@@ -522,10 +512,6 @@ class Runtime:
         if isinstance(self.executor, CodingExecutor):
             self.executor.capabilities = self.professional_capabilities
 
-    def improvement_provider(self, settings, role):
-        actual = "main" if role in {"main", "artifact_a"} else "worker"
-        return configured_provider(settings, actual)
-
     async def run_turn(self, turn, *args, **kwargs):
         try:
             loop = self.loop
@@ -544,32 +530,7 @@ class Runtime:
                 log.exception("Native artifact view cleanup failed")
 
     async def run_loop(self, loop, turn, *args, **kwargs):
-        if self.improvement is None or not self.improvement.ledger.path.exists():
-            return await loop.run(turn, *args, **kwargs)
-
-        def scope(db):
-            root = origin_turn(db, turn["owner_id"], turn_id=turn["id"])
-            return dict(
-                db.execute(
-                    "SELECT id,created_ms FROM conversations WHERE id=? AND owner_id=?",
-                    (root["conversation_id"], turn["owner_id"]),
-                ).fetchone()
-            )
-
-        conversation = await self.db.call(scope)
-        baseline = {key: getattr(self.settings.current, key) for key in BOUNDS}
-        binding = await asyncio.to_thread(
-            self.improvement.releases.bind,
-            turn["owner_id"],
-            conversation["id"],
-            conversation["created_ms"],
-            baseline,
-        )
-        token = policy_binding.set(binding)
-        try:
-            return await loop.run(turn, *args, **kwargs)
-        finally:
-            policy_binding.reset(token)
+        return await loop.run(turn, *args, **kwargs)
 
     async def start(self):
         try:
@@ -619,23 +580,6 @@ class Runtime:
         if self.settings.proactive_enabled:
             self.proactive_monitor = asyncio.create_task(self._monitor_proactive())
         self.wakeup.set()
-        if self.db.managed and self.improvement is not None:
-            from roami_rsi.workflows.worker import EvaluationWorker
-
-            self.improvement.worker = EvaluationWorker(
-                self, self.improvement, runtime_factory=type(self)
-            )
-            await self.improvement.worker.start()
-            from roami_rsi.workflows.research_worker import ResearchWorker
-
-            self.improvement.research_worker = ResearchWorker(self, self.improvement)
-            await self.improvement.research_worker.start()
-            from roami_rsi.workflows.pipeline_reports import PipelineReportWorker
-
-            self.improvement.report_worker = PipelineReportWorker(
-                self.improvement, settings=lambda: self.settings.current
-            )
-            await self.improvement.report_worker.start()
 
     async def _monitor(self, label, interval, tick, *, initial_delay=False):
         delay = interval if initial_delay else 0
@@ -751,12 +695,6 @@ class Runtime:
         self.scheduler.stopping = self.dispatch.stopping = True
         await self.preflight.close()
         self.mcp.shutting_down = True
-        if self.improvement is not None and self.improvement.report_worker:
-            await self.improvement.report_worker.close()
-        if self.improvement is not None and self.improvement.research_worker:
-            await self.improvement.research_worker.close()
-        if self.improvement is not None and self.improvement.worker:
-            await self.improvement.worker.close()
         if self.supervisor:
             self.supervisor.cancel()
             await asyncio.gather(self.supervisor, return_exceptions=True)
@@ -826,9 +764,7 @@ def create_app(
     status_capabilities=None,
     socket_auth=None,
 ):
-    service = runtime.improvement
-
-    app = create_agent_app(
+    return create_agent_app(
         runtime,
         manage_lifecycle=manage_lifecycle,
         mount_conversation_intake=mount_conversation_intake or runtime.plugin.mount_intake,
@@ -836,39 +772,8 @@ def create_app(
             **runtime.plugin.status_capabilities,
             **(status_capabilities or {}),
             "teamMainExecution": True,
-            "developmentRsi": service is not None,
         },
         socket_auth=socket_auth,
-    )
-    if service is not None:
-        mount_rsi_routes(app, service, current_settings=lambda: runtime.settings.current)
-    return app
-
-
-def evaluation_cli():
-    from roami_rsi.entrypoints.cli import main
-
-    main(runtime_factory=Runtime)
-
-
-def evaluation_container():
-    from roami_rsi.evaluation.execution.container_agent import run
-
-    run(runtime_factory=Runtime)
-
-
-async def run_conversation_scenario(
-    scenario, root, *, settings=None, provider=None, review_replies=False
-):
-    from roami_rsi.evaluation.conversation_scenarios import run_conversation
-
-    return await run_conversation(
-        scenario,
-        root,
-        runtime_factory=Runtime,
-        settings=settings,
-        provider=provider,
-        review_replies=review_replies,
     )
 
 
@@ -895,7 +800,6 @@ async def serve(args, *, runtime_factory, create_app):
         settings=settings,
         worker_model=worker,
         executor=CodingExecutor(database, settings),
-        development_rsi=getattr(args, "development_rsi", False),
         review_replies=True,
         require_final_tool=True,
     )
@@ -966,7 +870,6 @@ def main():
     parser.add_argument("--socket", type=Path)
     parser.add_argument("--initialize", action="store_true")
     parser.add_argument("--application", help=argparse.SUPPRESS)
-    parser.add_argument("--development-rsi", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--parent-fd", type=int)
     args = parser.parse_args()
     if not args.initialize and not args.socket:

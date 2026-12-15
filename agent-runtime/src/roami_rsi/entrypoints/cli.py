@@ -475,7 +475,11 @@ async def execute(args, *, runtime_factory):
     return await run(datetime.now(ZoneInfo(timezone)).date().isoformat())
 
 
-def main(*, runtime_factory):
+def main(*, runtime_factory=None):
+    if runtime_factory is None:
+        from roami_agent.app import Runtime
+
+        runtime_factory = Runtime
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     p = commands.add_parser("quarantine-operation")

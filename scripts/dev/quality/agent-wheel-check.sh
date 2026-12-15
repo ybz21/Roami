@@ -35,6 +35,7 @@ import roami_agent
 assert Path(roami_agent.__file__).is_relative_to(Path(sys.prefix))
 product = sys.argv[1] == "product"
 assert (find_spec("roami_okr") is not None) == product, "roami_okr"
+assert find_spec("roami_rsi") is None, "roami_rsi must stay offline"
 print(f"{sys.argv[1]} wheel: package boundary verified")
 if product:
     import roami_okr

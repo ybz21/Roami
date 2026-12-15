@@ -310,12 +310,10 @@ async def test_standalone_native_sessions_run_concurrent_independent_loops(store
         await runtime.close()
 
 
-async def test_standalone_native_session_with_development_rsi_avoids_trace_cycle(store, tmp_path):
+async def test_standalone_native_session_trace_avoids_cycle(store, tmp_path):
     workdir = tmp_path / "repo"
     workdir.mkdir()
-    runtime = Runtime(store, ConversationModel(), development_rsi=True)
-    runtime.improvement.ledger.path.parent.mkdir(parents=True, exist_ok=True)
-    runtime.improvement.ledger.path.write_text("", encoding="utf-8")
+    runtime = Runtime(store, ConversationModel())
     await runtime.start()
     try:
         async with httpx.AsyncClient(

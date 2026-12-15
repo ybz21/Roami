@@ -43,7 +43,6 @@ export default defineConfig({
           if (pkg === 'echarts' && id.endsWith('echarts.min.js?raw')) return 'okr-chart-runtime'
           if (pkg === 'echarts' || pkg === 'zrender') return 'usage-charts'
           if (pkg === 'monaco-editor' || pkg.startsWith('@monaco-editor/') || pkg === 'state-local') return 'monaco'
-          if (pkg === 'three') return 'swarm-three'
           if (pkg === 'pdfjs-dist' && !id.includes('?url')) return 'pdf'
           if (pkg === 'docx-preview') return 'office-docx'
           if (pkg === 'xlsx-js-style') return 'office-xlsx'

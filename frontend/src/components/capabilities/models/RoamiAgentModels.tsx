@@ -9,9 +9,10 @@ import { AgentSettingsForm } from '../../settings/agent-settings'
 import { useSettingsDraft } from '../../settings/settings-draft'
 import { configuredGatewayModels, isSelectableGatewayModel, useGatewayModelCatalog } from '../gateway/gateway-model-catalog'
 import { catalogFailure, useModelCatalog } from './model-hub-api'
-import { modelCapabilities } from './ModelSelectionFields'
 import GatewayModelPicker from '../gateway/GatewayModelPicker'
 import './model-hub.css'
+
+const modelCapabilities = ['text', 'image', 'audio', 'video', 'tools', 'reasoning', 'structuredOutput', 'streaming'] as const
 
 export default function RoamiAgentModels({ onBack, onMemory, inline = false, onSelectionChange }: { onBack: () => void; onMemory?: () => void; inline?: boolean; onSelectionChange?: (applied: boolean) => void }) {
   const { t } = useI18n(), { phone } = useLayout()
