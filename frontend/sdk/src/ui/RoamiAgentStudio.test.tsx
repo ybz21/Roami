@@ -324,10 +324,15 @@ describe('<RoamiAgentStudio /> remote embedding', () => {
     expect(screen.getByLabelText('会话列表')).toBeTruthy()
     expect(screen.getByLabelText('清空当前会话')).toBeTruthy()
     expect(screen.getByLabelText('新建会话')).toBeTruthy()
-    expect(screen.getByText('实时输出（终端）')).toBeTruthy()
+    expect(screen.getByRole('button', { name: '渲染' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: '原生' })).toBeTruthy()
+    expect(screen.getByText('实时输出（原生）')).toBeTruthy()
+    expect(screen.getByText('切到原生模式')).toBeTruthy()
+    expect(screen.queryByText(/终端/)).toBeNull()
 
-    // Test model switching from composer popover
+    // Test model switching from composer popover (also shows native-mode interactive picker)
     fireEvent.click(screen.getByLabelText('切换模型'))
+    expect(screen.getByText('在原生模式交互选择')).toBeTruthy()
     fireEvent.click(screen.getByText('claude-opus-4-6'))
     await waitFor(() => {
       expect(sentMessages).toContain('/model claude-opus-4-6')
@@ -352,7 +357,7 @@ describe('<RoamiAgentStudio /> remote embedding', () => {
     expect(screen.getByText('上传 mcp.json')).toBeTruthy()
   })
 
-  it('hides all terminal copy and interactive terminal model picker when features.terminal is false', async () => {
+  it('hides all native-view copy and interactive model picker when features.terminal is false', async () => {
     const mockFetch = createMockRemoteFetch()
     const client = new RoamiClient({
       serverUrl: 'https://roami-remote.example.com:13579',
@@ -374,15 +379,16 @@ describe('<RoamiAgentStudio /> remote embedding', () => {
       expect(screen.getByText('src/index.ts')).toBeTruthy()
     })
 
-    // Rendered conversation view stays active and omits all terminal UI/copy.
+    // Rendered conversation view stays active and omits all native-view/terminal UI & copy.
     expect(screen.queryByRole('group', { name: '视图模式' })).toBeNull()
-    expect(screen.queryByText('实时输出（终端）')).toBeNull()
-    expect(screen.queryByText(/实时终端/)).toBeNull()
+    expect(screen.queryByText('实时输出（原生）')).toBeNull()
+    expect(screen.queryByText(/原生实时输出/)).toBeNull()
+    expect(screen.queryByText(/终端/)).toBeNull()
     expect(screen.getByText('直接输入指令、拖拽或上传文件，或使用语音输入。')).toBeTruthy()
 
-    // Model picker keeps presets & custom input but hides the terminal-only interactive /model entry.
+    // Model picker keeps presets & custom input but hides the native-view-only interactive /model entry.
     fireEvent.click(screen.getByLabelText('切换模型'))
     expect(screen.getByText('claude-opus-4-6')).toBeTruthy()
-    expect(screen.queryByText('在终端交互选择')).toBeNull()
+    expect(screen.queryByText('在原生模式交互选择')).toBeNull()
   })
 })

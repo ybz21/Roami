@@ -368,8 +368,8 @@ func New(cfg Config) *gin.Engine {
 		g.POST("/2fa/disable", a.TOTPDisable) // 关闭
 
 		// 实时通道
-		g.GET("/term/:name", pty.HandlerWithNative(cfg.NativeSessionBackend))
-		mountNativeTerminal(g, cfg.NativeSessionBackend)
+		g.GET("/term/:name", rejectSDKHostShellRequest, pty.HandlerWithNative(cfg.NativeSessionBackend))
+		mountNativeTerminal(g, cfg.NativeSessionBackend, modules.canAttachSDKNativeSession)
 		g.GET("/browser/stream", browser.Handler) // 镜像全局 Chrome 画面
 		g.GET("/browser/tabs", browser.Tabs)      // 标签页：列出
 		g.POST("/browser/tabs", browser.NewTab)   // 标签页：新建

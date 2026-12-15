@@ -2,7 +2,6 @@
 package sdkapi
 
 import (
-	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -467,18 +466,6 @@ func (h *Handler) CreateSession(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"data": rec})
-}
-
-func (h *Handler) launchAgentInNativePane(ctx context.Context, sessionID string, plan *preparedNativeLaunch, model string, overlay *sdk.MaterializedOverlay, prompt string) {
-	cmd := buildNativeLaunchCommand(plan, model, overlay, prompt)
-	if cmd == "" {
-		return
-	}
-	_, _ = h.NativeBackend.Submit(ctx, sessionbackend.Target{SessionID: sessionID}, sessionbackend.SubmitReq{
-		RequestID:   "launch-" + sessionID,
-		Payload:     cmd,
-		SubmitEnter: true,
-	})
 }
 
 // SendMessage POST /api/sdk/sessions/:id/messages — delivers a user prompt to the active SDK session

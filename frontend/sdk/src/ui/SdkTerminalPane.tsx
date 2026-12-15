@@ -189,7 +189,7 @@ export function SdkTerminalPane({ client, sessionId, nativeSession, theme, local
         ws.onerror = () => {
           if (!disposed) {
             setStatus('error')
-            setErrorText(zh ? '终端 WebSocket 连接失败，请检查远程地址或网络。' : 'Terminal WebSocket connection failed.')
+            setErrorText(zh ? '原生视图连接失败，请检查远程地址或网络。' : 'Native view connection failed.')
           }
         }
 
@@ -221,16 +221,16 @@ export function SdkTerminalPane({ client, sessionId, nativeSession, theme, local
   }, [client, nativeSession, sessionId])
 
   return (
-    <div className="roami-sdk-terminal" aria-label={zh ? '远程实时终端' : 'Remote live terminal'}>
+    <div className="roami-sdk-terminal" aria-label={zh ? '智能体原生视图' : 'Agent native view'}>
       {status !== 'connected' && (
         <div className="roami-sdk-term-banner">
           <span className={`roami-sdk-dot ${status === 'error' ? 'danger' : 'warn'}`} />
           <span>
             {status === 'connecting'
-              ? zh ? '正在连接远程终端…' : 'Connecting to remote terminal…'
+              ? zh ? '正在连接智能体原生视图…' : 'Connecting to agent native view…'
               : status === 'error'
-                ? errorText || (zh ? '终端连接失败' : 'Terminal error')
-                : zh ? '终端连接已关闭' : 'Terminal disconnected'}
+                ? errorText || (zh ? '原生视图连接失败' : 'Native view error')
+                : zh ? '智能体会话已结束，发消息或重置可重新启动。' : 'Agent session exited; send a message or reset to restart.'}
           </span>
         </div>
       )}
