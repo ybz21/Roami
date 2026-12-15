@@ -18,10 +18,19 @@ func IsTerminal(fd uintptr) bool {
 	return err == nil
 }
 
-func MakeRaw(fd uintptr) (func(), error) {
+// RawGuard owns raw-mode state for one terminal descriptor and supports suspend/resume cycles.
+type RawGuard struct {
+	fd     int
+	old    unix.Termios
+	raw    unix.Termios
+	mu     sync.Mutex
+	active bool
+}
+
+func EnterRaw(fd uintptr) (*RawGuard, error) {
 	oldState, err := unix.IoctlGetTermios(int(fd), ioctlReadTermios)
 	if err != nil {
-		return func() {}, err
+		return nil, err
 	}
 	raw := *oldState
 	raw.Iflag &^= unix.IGNBRK | unix.BRKINT | unix.PARMRK | unix.ISTRIP | unix.INLCR | unix.IGNCR | unix.ICRNL | unix.IXON
@@ -33,15 +42,73 @@ func MakeRaw(fd uintptr) (func(), error) {
 	raw.Cc[unix.VTIME] = 0
 
 	if err := unix.IoctlSetTermios(int(fd), ioctlWriteTermios, &raw); err != nil {
+		return nil, err
+	}
+	return &RawGuard{fd: int(fd), old: *oldState, raw: raw, active: true}, nil
+}
+
+func (g *RawGuard) Suspend() {
+	if g == nil {
+		return
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if !g.active {
+		return
+	}
+	old := g.old
+	_ = unix.IoctlSetTermios(g.fd, ioctlWriteTermios, &old)
+	g.active = false
+}
+
+func (g *RawGuard) Resume() error {
+	if g == nil {
+		return nil
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.active {
+		return nil
+	}
+	raw := g.raw
+	if err := unix.IoctlSetTermios(g.fd, ioctlWriteTermios, &raw); err != nil {
+		return err
+	}
+	g.active = true
+	return nil
+}
+
+func (g *RawGuard) Restore() {
+	g.Suspend()
+}
+
+func MakeRaw(fd uintptr) (func(), error) {
+	guard, err := EnterRaw(fd)
+	if err != nil {
 		return func() {}, err
 	}
-	var once sync.Once
-	restore := func() {
-		once.Do(func() {
-			_ = unix.IoctlSetTermios(int(fd), ioctlWriteTermios, oldState)
-		})
+	return guard.Restore, nil
+}
+
+func ReadLineDiscipline(fd uintptr) (LineDiscipline, bool) {
+	state, err := unix.IoctlGetTermios(int(fd), ioctlReadTermios)
+	if err != nil {
+		return LineDiscipline{}, false
 	}
-	return restore, nil
+	return LineDiscipline{
+		Signals:   state.Lflag&unix.ISIG != 0,
+		Canonical: state.Lflag&unix.ICANON != 0,
+		IntrChar:  state.Cc[unix.VINTR],
+		SuspChar:  state.Cc[unix.VSUSP],
+	}, true
+}
+
+func ForegroundPgrp(fd uintptr) (int, bool) {
+	pgrp, err := unix.IoctlGetInt(int(fd), unix.TIOCGPGRP)
+	if err != nil || pgrp <= 0 {
+		return 0, false
+	}
+	return pgrp, true
 }
 
 func Size(fd uintptr) (cols, rows uint16, err error) {

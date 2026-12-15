@@ -18,6 +18,7 @@ import (
 	"time"
 
 	creackpty "github.com/creack/pty"
+	"github.com/ybz21/Roami/internal/terminal/ttyraw"
 )
 
 // UnixBackend implements TerminalBackend using system PTYs via creack/pty.
@@ -142,6 +143,37 @@ func (t *unixTerminal) releaseEmptyScope() {
 }
 
 func (t *unixTerminal) PID() int { return t.pid }
+
+func (t *unixTerminal) LineDiscipline() (LineDisciplineState, bool) {
+	t.mu.Lock()
+	closed := t.closed
+	ptmx := t.ptmx
+	t.mu.Unlock()
+	if closed || ptmx == nil {
+		return LineDisciplineState{}, false
+	}
+	ld, ok := ttyraw.ReadLineDiscipline(ptmx.Fd())
+	if !ok {
+		return LineDisciplineState{}, false
+	}
+	return LineDisciplineState{
+		Signals:   ld.Signals,
+		Canonical: ld.Canonical,
+		IntrChar:  ld.IntrChar,
+		SuspChar:  ld.SuspChar,
+	}, true
+}
+
+func (t *unixTerminal) ForegroundPgrp() (int, bool) {
+	t.mu.Lock()
+	closed := t.closed
+	ptmx := t.ptmx
+	t.mu.Unlock()
+	if closed || ptmx == nil {
+		return 0, false
+	}
+	return ttyraw.ForegroundPgrp(ptmx.Fd())
+}
 
 func (t *unixTerminal) Read(p []byte) (int, error) {
 	n, err := t.ptmx.Read(p)

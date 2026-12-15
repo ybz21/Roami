@@ -7,11 +7,14 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"syscall"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -96,15 +99,15 @@ func RunCLIStart(args []string) int {
 }
 
 func runCLITerminal(path string, observeUntil time.Time, command string) (CLIOutcome, int) {
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGHUP, syscall.SIGTERM)
 	defer cancel()
 	fd := os.Stdin.Fd()
 	cols, rows, _ := ttyraw.Size(fd)
-	restore, err := ttyraw.MakeRaw(fd)
+	raw, err := ttyraw.EnterRaw(fd)
 	if err != nil {
 		return CLIOutcome{State: "unknown"}, 1
 	}
-	defer restore()
+	defer raw.Restore()
 	var env []string
 	// The PTY backend strips caller identity unless it is passed as a pane override.
 	for _, key := range []string{"ROAMI_SESSION", "ROAMI_PANE"} {
@@ -120,7 +123,21 @@ func runCLITerminal(path string, observeUntil time.Time, command string) (CLIOut
 	}
 	defer term.Close()
 	go ttyraw.WatchResize(ctx, fd, func(c, r uint16) { _ = term.Resize(c, r) })
-	go func() { _, _ = io.Copy(term, os.Stdin) }()
+	var handedOff atomic.Bool
+	forcedInterrupt := make(chan struct{}, 1)
+	relayInput := newRelayInputEscape(
+		term,
+		term,
+		handedOff.Load,
+		func() relaySuspendResult { return suspendRelay(ctx, raw, fd, term, nil) },
+		func() {
+			select {
+			case forcedInterrupt <- struct{}{}:
+			default:
+			}
+		},
+	)
+	go func() { _, _ = io.Copy(relayInput, os.Stdin) }()
 
 	output := &cliOutputRelay{tail: make([]byte, cliOutputTailSize)}
 	drained := make(chan struct{})
@@ -139,8 +156,13 @@ func runCLITerminal(path string, observeUntil time.Time, command string) (CLIOut
 	}()
 	timer := time.NewTimer(time.Until(observeUntil))
 	var exit observedExit
+	var interrupted, canceled bool
 	select {
 	case exit = <-exited:
+	case <-forcedInterrupt:
+		interrupted = true
+	case <-ctx.Done():
+		canceled = true
 	case <-timer.C:
 		select {
 		case exit = <-exited:
@@ -148,12 +170,29 @@ func runCLITerminal(path string, observeUntil time.Time, command string) (CLIOut
 		}
 	}
 	timer.Stop()
+	if interrupted {
+		stopCLITerminal(term, true)
+		return CLIOutcome{State: "exited", ExitCode: 130, Detail: cliFailureDetail(output.release())}, 130
+	}
+	if canceled {
+		stopCLITerminal(term, false)
+		return CLIOutcome{State: "unknown"}, 143
+	}
 	early := !exit.at.IsZero() && exit.at.Before(observeUntil)
 	if !early {
 		output.release()
 		_ = writeCLIOutcome(path, CLIOutcome{State: "alive"})
+		handedOff.Store(true)
 		if exit.at.IsZero() {
-			exit = <-exited
+			select {
+			case exit = <-exited:
+			case <-forcedInterrupt:
+				stopCLITerminal(term, true)
+				return CLIOutcome{}, 130
+			case <-ctx.Done():
+				stopCLITerminal(term, false)
+				return CLIOutcome{}, 143
+			}
 		}
 	}
 	drain := time.NewTimer(150 * time.Millisecond)
@@ -172,6 +211,17 @@ func runCLITerminal(path string, observeUntil time.Time, command string) (CLIOut
 		return CLIOutcome{State: "alive"}, 0
 	}
 	return CLIOutcome{State: "exited", ExitCode: exit.ExitCode, Detail: cliFailureDetail(output.release())}, exit.ExitCode
+}
+
+func stopCLITerminal(term terminal.Terminal, newline bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	_ = term.Terminate(ctx, 300*time.Millisecond)
+	seq := terminalModeResetSeq
+	if newline {
+		seq += "\r\n"
+	}
+	writeTerminalOutput(seq)
 }
 
 type cliOutputRelay struct {

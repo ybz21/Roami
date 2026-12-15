@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strconv"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -151,11 +152,11 @@ func RunAntigravity(args []string) int {
 func runAntigravityTerminal(ctx context.Context, path string, observeUntil time.Time, binary string, args []string) Outcome {
 	fd := os.Stdin.Fd()
 	cols, rows, _ := ttyraw.Size(fd)
-	restore, err := ttyraw.MakeRaw(fd)
+	raw, err := ttyraw.EnterRaw(fd)
 	if err != nil {
 		return StartFailed
 	}
-	defer restore()
+	defer raw.Restore()
 	proof := armAntigravityStopProof()
 	if agent.AntigravityHasModelArg(args) {
 		supported := agent.AntigravitySupportsModel(ctx, binary)
@@ -184,16 +185,31 @@ func runAntigravityTerminal(ctx context.Context, path string, observeUntil time.
 	log.monitor(term.PID())
 	type size struct{ cols, rows uint16 }
 	resized := make(chan size, 1)
-	go ttyraw.WatchResize(ctx, fd, func(c, r uint16) {
+	notifyResize := func(c, r uint16) {
 		_ = term.Resize(c, r)
 		select {
 		case <-resized:
 		default:
 		}
 		resized <- size{c, r}
-	})
+	}
+	go ttyraw.WatchResize(ctx, fd, notifyResize)
+	var handedOff atomic.Bool
+	forcedInterrupt := make(chan struct{}, 1)
 	input := &antigravityInput{pty: term, startupUntil: observeUntil}
-	go func() { _, _ = io.Copy(input, os.Stdin) }()
+	relayInput := newRelayInputEscape(
+		input,
+		term,
+		handedOff.Load,
+		func() relaySuspendResult { return suspendRelay(ctx, raw, fd, term, notifyResize) },
+		func() {
+			select {
+			case forcedInterrupt <- struct{}{}:
+			default:
+			}
+		},
+	)
+	go func() { _, _ = io.Copy(relayInput, os.Stdin) }()
 	observed := make(chan terminal.ExitResult, 1)
 	go func() { result, _ := term.Wait(); observed <- result }()
 	readCtx, cancelRead := context.WithCancel(ctx)
@@ -253,12 +269,27 @@ func runAntigravityTerminal(ctx context.Context, path string, observeUntil time.
 			proof = false
 		}
 		vt, deadline, tick = nil, nil, nil
+		handedOff.Store(true)
 		return nil
 	}
 	for output != nil || observed != nil {
 		select {
 		case <-ctx.Done():
+			if vt == nil {
+				_ = stopAntigravityTerminal(term, Pending, proof)
+				return Pending
+			}
 			return stopAntigravityTerminal(term, Unknown, proof)
+		case <-forcedInterrupt:
+			closeAuthorizationInput()
+			if vt == nil {
+				_ = stopAntigravityTerminal(term, Pending, proof)
+				writeTerminalOutput("\r\n")
+				return Pending
+			}
+			outcome := stopAntigravityTerminal(term, StartFailed, proof)
+			writeTerminalOutput("\r\n")
+			return outcome
 		case exit = <-observed:
 			observed = nil
 			// A descendant holding the PTY must not delay the shell's exit receipt.
@@ -357,7 +388,7 @@ func stopAntigravityTerminal(term terminal.Terminal, outcome Outcome, proof bool
 		return Unknown
 	}
 	// A killed TUI cannot leave its alternate screen or restore terminal modes.
-	_, _ = io.WriteString(os.Stdout, "\x1b[?1049l\x1b[?25h\x1b[?2004l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1l\x1b[<u\x1b[>4m\x1b[0m")
+	writeTerminalOutput(terminalModeResetSeq)
 	if !proof || !antigravityChildrenStopped() {
 		return Unknown
 	}

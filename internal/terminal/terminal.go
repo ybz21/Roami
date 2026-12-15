@@ -93,6 +93,20 @@ type PauseController interface {
 	SetPaused(paused bool) error
 }
 
+// LineDisciplineState reports live PTY line-discipline flags relevant to signal handling.
+type LineDisciplineState struct {
+	Signals   bool
+	Canonical bool
+	IntrChar  byte
+	SuspChar  byte
+}
+
+// LineDisciplineInspector optionally inspects a running PTY's live line discipline and foreground process group.
+type LineDisciplineInspector interface {
+	LineDiscipline() (LineDisciplineState, bool)
+	ForegroundPgrp() (int, bool)
+}
+
 // DefaultShell returns the platform's preferred interactive shell executable.
 func DefaultShell() string {
 	if runtime.GOOS == "windows" {

@@ -133,3 +133,80 @@ func TestUnixTerminalTerminateProcessGroup(t *testing.T) {
 		t.Fatalf("process group -%d still alive after Terminate", term.PID())
 	}
 }
+
+func TestUnixTerminalLineDisciplineInspector(t *testing.T) {
+	b := NewBackend()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	term, err := b.Start(ctx, LaunchSpec{
+		Exe:  "/bin/sh",
+		Args: []string{"-c", "echo COOKED; read -r _; stty raw -isig -icanon; echo RAW; dd bs=1 count=1 2>/dev/null >/dev/null"},
+		Cols: 80,
+		Rows: 24,
+	})
+	if err != nil {
+		t.Fatalf("Start failed: %v", err)
+	}
+	defer term.Close()
+
+	inspector, ok := term.(LineDisciplineInspector)
+	if !ok {
+		t.Fatalf("unixTerminal must implement LineDisciplineInspector")
+	}
+
+	var out bytes.Buffer
+	outCh := make(chan string, 8)
+	go func() {
+		buf := make([]byte, 1024)
+		for {
+			n, err := term.Read(buf)
+			if n > 0 {
+				out.Write(buf[:n])
+				select {
+				case outCh <- out.String():
+				default:
+				}
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+
+	waitFor := func(substr string) {
+		t.Helper()
+		deadline := time.After(3 * time.Second)
+		for {
+			select {
+			case got := <-outCh:
+				if strings.Contains(got, substr) {
+					return
+				}
+			case <-deadline:
+				t.Fatalf("timed out waiting for %q", substr)
+			}
+		}
+	}
+
+	waitFor("COOKED")
+	ld, ok := inspector.LineDiscipline()
+	if !ok || !ld.Signals || !ld.Canonical || ld.IntrChar == 0 || ld.SuspChar == 0 {
+		t.Fatalf("cooked line discipline = %+v (ok=%v), want ISIG+ICANON", ld, ok)
+	}
+	if pgrp, ok := inspector.ForegroundPgrp(); !ok || pgrp <= 0 {
+		t.Fatalf("ForegroundPgrp = %d (ok=%v), want positive pgrp", pgrp, ok)
+	}
+
+	if _, err := io.WriteString(term, "\n"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor("RAW")
+	ld, ok = inspector.LineDiscipline()
+	if !ok || ld.Signals || ld.Canonical {
+		t.Fatalf("raw line discipline = %+v (ok=%v), want -isig -icanon", ld, ok)
+	}
+
+	_, _ = term.Write([]byte("x"))
+	_, _ = term.Wait()
+}
