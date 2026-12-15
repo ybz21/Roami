@@ -6,7 +6,6 @@ import zhCN from '../../../i18n/locales/zh-CN'
 import enUS from '../../../i18n/locales/en-US'
 import AgentMessageView from './AgentMessageView'
 import AgentActivity from '../workspace/AgentActivity'
-import { rsiErrorMessage } from '../rsi/rsi-error-message'
 import type { AgentMessage } from '../workspace/agent-protocol'
 
 vi.mock('../../../preferences', () => ({ usePreferences: () => [{}], savePreferences: vi.fn() }))
@@ -43,14 +42,10 @@ it.each(['zh-CN', 'en-US'] as const)('retains a completed task when only its rep
   expect(status.querySelector('small')?.textContent).toContain(locale === 'zh-CN' ? '请稍后重试' : 'settling')
 })
 
-it.each(['zh-CN', 'en-US'] as const)('shows a settling hint in activity and RSI without exposing an enum in %s', locale => {
+it.each(['zh-CN', 'en-US'] as const)('shows a settling hint in activity without exposing an enum in %s', locale => {
   localStorage.setItem('ttmux-locale', locale)
-  const dict: Record<string, string> = locale === 'zh-CN' ? zhCN : enUS
   render(<I18nProvider><AgentActivity items={[{ id: 'turn', anchorMessageId: 'message', kind: 'turn', name: 'main', state: 'failed', errorCode: 'MODEL_PROXY_USAGE_PENDING', startedMs: 1, updatedMs: 2 }]} onSession={vi.fn()} /></I18nProvider>)
   expect(screen.getByRole('status').textContent).toContain(locale === 'zh-CN' ? '请稍后重试' : 'settling')
-  const text = rsiErrorMessage('MODEL_PROXY_USAGE_PENDING', key => dict[key] || key)
-  expect(text).toContain(locale === 'zh-CN' ? '请稍后重试' : 'settling')
-  expect(text).not.toContain('MODEL_PROXY_USAGE_PENDING')
 })
 
 it.each(['zh-CN', 'en-US'] as const)('keeps the existing fallback when an older record has no report error in %s', locale => {

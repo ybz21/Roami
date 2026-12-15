@@ -13,12 +13,11 @@ import MobilePageSearch from '../mobile/MobilePageSearch'
 import { SettingRow } from './SettingRow'
 import { useEnvPush } from './env-vars'
 import { buildSettings, itemText, type SettingsPageDef } from './registry'
-import { useAgentData } from '../agent/workspace/useAgentData'
 
 const DEFAULT_PAGE = 'ui.look'
 
 /** 路由片段 ↔ 页 id：URL 里用 /，id 里用 . */
-export function pageFromRoute(sub: string): string { return sub === 'experiments' ? 'experiments.rsi' : sub.replace(/\//g, '.') }
+export function pageFromRoute(sub: string): string { return sub.replace(/\//g, '.') }
 export function routeFromPage(id: string): string { return id.replace(/\./g, '/') }
 
 function Chevron() { return <span className="cv"><ChevronRight size={12} /></span> }
@@ -78,7 +77,6 @@ export default function SettingsPage({ sub, onNav, onLogout, onInstall, fullscre
   const { phone: compact } = useLayout()
   const nodeId = useCurrentNodeId()
   const [q, setQ] = useViewState('settings.query', '')
-  const channel = useAgentData<{ developmentRsi: boolean }>('/agent/status', 60000)
   const [mobileSearchOpen, setMobileSearchOpen] = useViewState('settings.searchOpen', false)
   const searchRef = useRef<HTMLInputElement>(null)
   const lastSearchNonce = useRef(searchNonce)
@@ -95,7 +93,6 @@ export default function SettingsPage({ sub, onNav, onLogout, onInstall, fullscre
 
   const browserRestart = useRef<(() => Promise<void>) | null>(null)
   const registerBrowserRestart = useRef((run: (() => Promise<void>) | null) => { browserRestart.current = run }).current
-  const runId = sub?.startsWith('experiments/rsi/') ? sub.slice('experiments/rsi/'.length) : ''
   const model = useMemo(() => buildSettings({
     t, theme: mode, setTheme: setMode, locale, setLocale, prefs, setPrefs,
     setWorkspace: saveWorkspace, onLogout, onInstall, fullscreen,
@@ -105,11 +102,10 @@ export default function SettingsPage({ sub, onNav, onLogout, onInstall, fullscre
       await browserRestart.current()
     },
     onEnvPush: pushEnv,
-    developmentRsi: channel.value?.developmentRsi === true, nodeId, experimentRunId: runId,
-    onExperimentRun: id => { const route = 'settings/experiments/rsi' + (id ? '/' + encodeURIComponent(id) : ''); if (onNav) onNav(route); else location.hash = '#/' + route },
-  }), [t, mode, locale, prefs, onLogout, nodeId, channel.value?.developmentRsi, runId, onNav, onInstall, fullscreen?.active, fullscreen?.toggle])
+    nodeId,
+  }), [t, mode, locale, prefs, onLogout, nodeId, onInstall, fullscreen?.active, fullscreen?.toggle])
 
-  const routed = pageFromRoute(runId ? 'experiments/rsi' : sub || '')
+  const routed = pageFromRoute(sub || '')
   const current = model.pages[routed] ? routed : DEFAULT_PAGE
   const go = (id: string) => {
     setQ('')
@@ -218,7 +214,7 @@ export default function SettingsPage({ sub, onNav, onLogout, onInstall, fullscre
           </div>
         )}
         {openSub && (
-          <MobileSubPage title={openSub.name} onBack={() => { const route = runId ? 'settings/experiments/rsi' : 'settings'; if (onNav) onNav(route); else location.hash = '#/' + route }} manageHistory={false} keepBottomNav>
+          <MobileSubPage title={openSub.name} onBack={() => { if (onNav) onNav('settings'); else location.hash = '#/settings' }} manageHistory={false} keepBottomNav>
             <div className="tt-set-pane scroll">
               {openSub.id !== 'experiments.rsi' && <PaneHead page={openSub} compact />}
               {saveStatus}

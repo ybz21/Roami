@@ -6,7 +6,6 @@ import zhCN from '../../../i18n/locales/zh-CN'
 import enUS from '../../../i18n/locales/en-US'
 import AgentMessageView from './AgentMessageView'
 import AgentActivity from '../workspace/AgentActivity'
-import { rsiErrorMessage } from '../rsi/rsi-error-message'
 import type { AgentMessage } from '../workspace/agent-protocol'
 
 vi.mock('../../../preferences', () => ({ usePreferences: () => [{}], savePreferences: vi.fn() }))
@@ -34,15 +33,12 @@ it.each(['zh-CN', 'en-US'] as const)('shows each report-generation cause without
   }
 })
 
-it.each(['zh-CN', 'en-US'] as const)('preserves readiness and authentication recovery hints in RSI and activity in %s', locale => {
+it.each(['zh-CN', 'en-US'] as const)('preserves readiness and authentication recovery hints in activity in %s', locale => {
   localStorage.setItem('ttmux-locale', locale)
-  const dict: Record<string, string> = locale === 'zh-CN' ? zhCN : enUS
   for (const [code, zh, en] of cases) {
     const view = render(<I18nProvider><AgentActivity items={[{ id: 'turn', anchorMessageId: 'message', kind: 'turn', name: 'main', state: 'failed', errorCode: code, startedMs: 1, updatedMs: 2 }]} onSession={vi.fn()} /></I18nProvider>)
     const hint = locale === 'zh-CN' ? zh : en
     expect(screen.getByRole('status').textContent).toContain(hint)
-    expect(rsiErrorMessage(code, key => dict[key] || key)).toContain(hint)
-    expect(dict['agent.pipeline.signal.' + code]).toBeTruthy()
     expect(screen.getByRole('status').textContent).not.toContain(code)
     view.unmount()
   }

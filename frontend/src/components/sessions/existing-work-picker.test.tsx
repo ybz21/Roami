@@ -145,7 +145,7 @@ describe('开任务 · 「已有」选择器', () => {
 
     await waitFor(() => expect(openTerm).toHaveBeenCalledWith('native:session-1'))
     expect(body('/agent/native-sessions')).toEqual([expect.objectContaining({
-      task: '检查项目选择', directory: '/other-project', freeOnly: false,
+      task: '检查项目选择', directory: '/other-project',
     })])
     expect(body('/agent/native-sessions')[0].model).toBeUndefined()
     expect(body('/session-lifecycle/operations')).toHaveLength(0)

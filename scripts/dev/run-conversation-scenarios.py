@@ -11,8 +11,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-from roami_agent.improvement.entrypoints.node_models import node_model_settings
-from roami_agent.improvement.evaluation.conversation_scenarios import run_conversation
+from roami_rsi.entrypoints.node_models import node_model_settings
+from roami_rsi.evaluation.conversation_scenarios import run_conversation
 from roami_agent.providers.factory import configured_provider
 
 CASES = ["CHAT-STACK01", "TASK-NEW01", "TASK-STACK01", "TASK-SCOPE01"]

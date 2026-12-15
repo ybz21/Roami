@@ -140,7 +140,11 @@ if python_enabled runtime; then
         fi
     )
   else
-    (cd agent-runtime && uv sync --frozen --quiet && uv run --frozen ruff check src tests && uv run --frozen ruff format --check src tests && uv run --frozen pytest -q -n auto --dist loadfile)
+    if python_enabled rsi; then
+      (cd agent-runtime && uv sync --frozen --quiet && uv run --frozen ruff check src tests && uv run --frozen ruff format --check src tests && uv run --frozen pytest -q -n auto --dist loadfile)
+    else
+      (cd agent-runtime && uv sync --frozen --quiet && uv run --frozen ruff check src tests && uv run --frozen ruff format --check src tests && uv run --frozen pytest -q -n auto --dist loadfile --ignore-glob='tests/test_improvement_*.py' --ignore-glob='tests/test_evaluation_*.py')
+    fi
   fi
 else
   section "Python Agent runtime skipped (no related changes)"

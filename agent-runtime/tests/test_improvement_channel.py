@@ -1,4 +1,4 @@
-"""Installed runtimes ignore persisted RSI settings and expose no RSI actions."""
+"""Live runtimes ignore persisted RSI settings and expose no RSI routes or workers."""
 
 import asyncio
 import json
@@ -20,7 +20,7 @@ class Model:
 
 
 @pytest.mark.parametrize("old_settings", [False, True])
-async def test_release_has_no_rsi_routes_workers_policy_binding_or_ledger_writes(
+async def test_live_runtime_has_no_rsi_routes_workers_policy_binding_or_ledger_writes(
     store, monkeypatch, old_settings
 ):
     root = store.data_root / "agents" / "improvement"
@@ -36,13 +36,12 @@ async def test_release_has_no_rsi_routes_workers_policy_binding_or_ledger_writes
     before = {p.name: p.read_bytes() for p in root.iterdir()} if root.exists() else {}
 
     def forbidden(*args, **kwargs):
-        raise AssertionError("Release runtime must not construct RSI services or workers")
+        raise AssertionError("Live runtime must not construct offline RSI workers")
 
-    monkeypatch.setattr("roami_agent.app.ImprovementStatus", forbidden)
     monkeypatch.setattr("roami_rsi.workflows.worker.EvaluationWorker", forbidden)
     monkeypatch.setattr("roami_rsi.workflows.research_worker.ResearchWorker", forbidden)
     runtime = Runtime(store, Model())
-    assert runtime.improvement is None
+    assert not hasattr(runtime, "improvement")
     store.managed = True
     await runtime.start()
     try:
@@ -53,7 +52,7 @@ async def test_release_has_no_rsi_routes_workers_policy_binding_or_ledger_writes
         ) as client:
             headers = {"X-Roami-Owner": "local"}
             status = await client.get("/v1/status", headers=headers)
-            assert status.json()["data"]["developmentRsi"] is False
+            assert "developmentRsi" not in status.json()["data"]
             for method, path in [
                 ("GET", "/v1/improvement"),
                 ("GET", "/v1/improvement/pipeline/runs/fake"),
@@ -84,18 +83,3 @@ async def test_release_has_no_rsi_routes_workers_policy_binding_or_ledger_writes
         store.managed = False
     after = {p.name: p.read_bytes() for p in root.iterdir()} if root.exists() else {}
     assert after == before
-
-
-async def test_development_runtime_exposes_rsi_but_does_not_enable_schedule(store):
-    runtime = Runtime(store, Model(), development_rsi=True)
-    app = create_app(runtime, manage_lifecycle=False)
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://fixture"
-    ) as client:
-        headers = {"X-Roami-Owner": "local"}
-        assert (await client.get("/v1/status", headers=headers)).json()["data"][
-            "developmentRsi"
-        ] is True
-        response = await client.get("/v1/improvement", headers=headers)
-        assert response.status_code == 200
-        assert response.json()["data"]["preferences"]["enabled"] is False

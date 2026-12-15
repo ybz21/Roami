@@ -17,7 +17,6 @@ vi.mock('../components/projects/Projects', () => ({ default: () => <div data-tes
 vi.mock('../components/mobile/MobileSessions', () => ({ default: () => <div data-testid="mobile-projects" /> }))
 vi.mock('../components/projects/okr/OkrProjects', () => ({ default: () => <div data-testid="okr-projects" /> }))
 vi.mock('../components/projects/okr/ProjectOkr', () => ({ default: () => <div data-testid="okr" /> }))
-vi.mock('../components/swarm/SwarmStudio', () => ({ default: () => <div data-testid="studio" /> }))
 vi.mock('../components/agent/native/NativeConversation', () => ({ default: () => <div data-testid="conversation" /> }))
 
 const swarmId = 'sw-' + 'c'.repeat(32)

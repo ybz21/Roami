@@ -28,15 +28,6 @@ class CaseBuildHook(BuildHookInterface):
             build_data["force_include"][str(source)] = destination + name
         if os.environ.get("ROAMI_AGENT_PRODUCT_BUNDLE") == "1":
             self.include_product(root, build_data["force_include"])
-        if os.environ.get("ROAMI_RSI_CONTAINER_BUILD") == "1":
-            return
-        cases = root / "cases"
-        if not cases.is_dir():
-            cases = root.parent / "cases"
-        if not cases.is_dir():
-            raise FileNotFoundError("Canonical cases/ directory is required for runtime packaging")
-        destination = "roami_rsi/cases" if self.target_name == "wheel" else "cases"
-        build_data["force_include"][str(cases)] = destination
 
     def include_product(self, root, includes):
         if self.target_name == "wheel":
