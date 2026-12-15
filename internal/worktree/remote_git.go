@@ -61,6 +61,11 @@ func runGitRemote(ctx context.Context, dir string, timeout time.Duration, args .
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := gitCommand(ctx, dir, args...)
+	cmd.Env = withDefaultEnv(cmd.Env,
+		"GIT_HTTP_LOW_SPEED_LIMIT", "1000",
+		"GIT_HTTP_LOW_SPEED_TIME", "20",
+		"SSH_ASKPASS_REQUIRE", "never",
+	)
 	// Git transports and index-pack can outlive git and keep its output pipes open.
 	procctl.SetProcessGroup(cmd)
 	cmd.Cancel = func() error {
@@ -75,6 +80,24 @@ func runGitRemote(ctx context.Context, dir string, timeout time.Duration, args .
 		err = ctx.Err()
 	}
 	return string(out), stderr.String(), err
+}
+
+func withDefaultEnv(env []string, pairs ...string) []string {
+	for i := 0; i+1 < len(pairs); i += 2 {
+		key, val := pairs[i], pairs[i+1]
+		prefix := key + "="
+		found := false
+		for _, entry := range env {
+			if strings.HasPrefix(entry, prefix) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			env = append(env, prefix+val)
+		}
+	}
+	return env
 }
 
 var gitRemoteURL = regexp.MustCompile(`[[:alpha:]][[:alnum:].+-]*://[^[:space:]'"<>]+`)

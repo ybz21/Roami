@@ -37,9 +37,11 @@ function writeClosed(s: Set<string>) {
 }
 
 /** 状态属于具体会话，不向父会话汇总。 */
-function dot(o: { running?: boolean; waiting?: boolean }, label: string): ReactNode {
+function dot(o: { running?: boolean; waiting?: boolean; lifecycle?: TreeSession['lifecycle'] }, t: (k: string) => string): ReactNode {
+  if (o.lifecycle === 'attention') return <i className="dot error" role="img" aria-label={t('session.lifecycle.attention')} />
+  if (o.lifecycle === 'preparing') return <i className="dot prep" role="img" aria-label={t('session.lifecycle.preparing')} />
   const tone = o.waiting ? 'wait' : o.running ? 'run' : ''
-  return tone ? <i className={`dot ${tone}`} role="img" aria-label={label} /> : null
+  return tone ? <i className={`dot ${tone}`} role="img" aria-label={t(o.waiting ? 'mobile.st.waiting' : 'mobile.st.running')} /> : null
 }
 
 export function ProjectTree({ tree, activeTask, activeSession, projectSwarms, managedSwarmSessions, activeSwarmProject, onProject, onSession, onSwarm, onAddProject, onRename, onNewTask, onKill, onNewInTask, onRemoveProject }: {
@@ -122,8 +124,11 @@ export function ProjectTree({ tree, activeTask, activeSession, projectSwarms, ma
           aria-current={activeTask === task && activeSession === s.name ? 'true' : undefined}>
           <span className="ic">{s.agent ? <AgentLogo kind={s.agent} size={15} /> : <TerminalIcon size={15} />}</span>
           <span className="nm">{label}</span>
-          {s.dormant ? <span className="dot sleep" role="img" aria-label={t('tree.dormant')} /> : dot(s, t(s.waiting ? 'mobile.st.waiting' : 'mobile.st.running'))}
-          {s.review?.role === 'reviewer' ? <span className="tm">{t(`session.review.phase.${s.review.phase}`)}</span> : s.at ? <span className="tm" title={absTime(s.at)}>{ago(s.at, t)}</span> : null}
+          {s.dormant ? <span className="dot sleep" role="img" aria-label={t('tree.dormant')} /> : dot(s, t)}
+          {s.lifecycle === 'attention' ? <span className="tm error">{t('session.lifecycle.attention')}</span>
+            : s.lifecycle === 'preparing' ? <span className="tm">{t('session.lifecycle.preparing')}</span>
+            : s.review?.role === 'reviewer' ? <span className="tm">{t(`session.review.phase.${s.review.phase}`)}</span>
+            : s.at ? <span className="tm" title={absTime(s.at)}>{ago(s.at, t)}</span> : null}
         </button>
       </Dropdown>
     )

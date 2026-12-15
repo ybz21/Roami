@@ -152,3 +152,20 @@ it('groups managed agent-execution sessions and replaces raw readiness prompts w
   fireEvent.click(screen.getByRole('button', { name: 'Alpha Team · Main' }))
   expect(open).toHaveBeenCalledWith('wt:/repo', 'exec-main')
 })
+
+it('shows agent icon and lifecycle status for attention and preparing sessions', () => {
+  const worktree = task('/repo', 'Workspace', [
+    { name: 'failed-agy', label: '2026-1215-1346-yyms', agent: 'antigravity', lifecycle: 'attention' },
+    { name: 'prep-agy', label: '2026-1215-1347-prep', agent: 'antigravity', lifecycle: 'preparing' },
+  ])
+  render(<I18nProvider><ProjectTree tree={{ projects: [{ key: 'p', name: 'Roami', dir: '/repo', needs: 0, tasks: [worktree] }], loose: [] }}
+    activeTask={null} activeSession={null} onProject={vi.fn()} onSession={vi.fn()} /></I18nProvider>)
+  const failedRow = screen.getByText('2026-1215-1346-yyms').closest('button')!
+  expect(failedRow.querySelector('img')?.getAttribute('src')).toBe(antigravityLogo)
+  expect(failedRow.querySelector('.dot.error')).not.toBeNull()
+  expect(failedRow.querySelector('.tm.error')?.textContent).toMatch(/需要处理|Needs attention/)
+  const prepRow = screen.getByText('2026-1215-1347-prep').closest('button')!
+  expect(prepRow.querySelector('img')?.getAttribute('src')).toBe(antigravityLogo)
+  expect(prepRow.querySelector('.dot.prep')).not.toBeNull()
+  expect(prepRow.querySelector('.tm')?.textContent).toMatch(/准备中|Preparing/)
+})

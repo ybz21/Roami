@@ -8,7 +8,7 @@ import (
 	"golang.org/x/sync/singleflight"
 )
 
-const remoteHeadTTL = 30 * time.Second
+const remoteHeadTTL = 5 * time.Minute
 
 type remoteHeadKey struct {
 	commonDir, remote, url string

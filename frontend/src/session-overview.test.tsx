@@ -27,3 +27,25 @@ it('hides an accepted closure before stop receipts arrive and keeps it hidden af
   expect(view.result.current.closingNames.size).toBe(0)
   expect(view.result.current.value.map(item => item.name)).toEqual(['closing', 'remaining'])
 })
+
+it('preserves launch agent kind on preparing and attention create operations', () => {
+  state.items = []
+  state.operations = [
+    {
+      operationId: 'create-agy', resourceId: '2026-1215-1346-yyms', requestKey: 'k1', kind: 'create',
+      intent: { dir: '/repo', projectId: 'p1', launch: { command: 'agy', agent: 'antigravity', task: '', preamble: '', taskHeading: '', setupHeading: '', fileBase: '', autoReview: false } },
+      state: 'attention', stage: 'workspace', revision: 1, cancelRequested: false, receipts: {}, acceptedAt: 1000, updatedAt: 2000,
+    },
+    {
+      operationId: 'create-shell', resourceId: '2026-1215-1347-sh00', requestKey: 'k2', kind: 'create',
+      intent: { dir: '/repo', projectId: 'p1', launch: { command: '', agent: 'none', task: '', preamble: '', taskHeading: '', setupHeading: '', fileBase: '', autoReview: false } },
+      state: 'running', stage: 'workspace', revision: 1, cancelRequested: false, receipts: {}, acceptedAt: 1000, updatedAt: 2000,
+    },
+  ]
+  const view = renderHook(() => useSessionOverview())
+  const byName = Object.fromEntries(view.result.current.value.map(item => [item.name, item]))
+  expect(byName['2026-1215-1346-yyms'].agent).toBe('antigravity')
+  expect(byName['2026-1215-1346-yyms'].lifecycle).toBe('attention')
+  expect(byName['2026-1215-1347-sh00'].agent).toBeUndefined()
+  expect(byName['2026-1215-1347-sh00'].lifecycle).toBe('preparing')
+})

@@ -1,3 +1,4 @@
+import { isAgentKind } from './agent-kind'
 import type { SessionAgent } from './components/sessions/session-record'
 import type { SessionMem } from './components/sessions/session-memory'
 import { createSessionPoll } from './session-poll'
@@ -31,8 +32,9 @@ export function useSessionOverview(enabled = true) {
       const lifecycle = op.state === 'attention' ? 'attention' : op.kind === 'create' ? 'preparing' : 'closing'
       const workspacePath = op.receipts.workspace?.result?.path
       const cwd = workspacePath || op.intent.path || op.intent.dir
-      if (index >= 0) result[index] = { ...result[index], projectKey: result[index].projectKey || op.intent.projectId, worktree: result[index].worktree || workspacePath, lifecycle }
-      else result.push({ name: op.resourceId, label: op.intent.name || op.resourceId, parent: op.intent.parent, projectKey: op.intent.projectId, cwd, worktree: workspacePath, lastActivity: op.acceptedAt / 1000, dormant: false, running: false, waiting: false, lifecycle })
+      const launchAgent: SessionAgent | undefined = isAgentKind(op.intent.launch?.agent) ? op.intent.launch.agent : undefined
+      if (index >= 0) result[index] = { ...result[index], agent: result[index].agent || launchAgent, projectKey: result[index].projectKey || op.intent.projectId, worktree: result[index].worktree || workspacePath, lifecycle }
+      else result.push({ name: op.resourceId, label: op.intent.name || op.resourceId, parent: op.intent.parent, projectKey: op.intent.projectId, cwd, worktree: workspacePath, agent: launchAgent, lastActivity: op.acceptedAt / 1000, dormant: false, running: false, waiting: false, lifecycle })
     }
     return operations.value.length ? result : snapshot.value
   }, [snapshot.value, operations.value])

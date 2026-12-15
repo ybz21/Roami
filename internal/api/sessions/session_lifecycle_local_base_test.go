@@ -127,3 +127,81 @@ func TestLifecycleContinuesWithLocalBase(t *testing.T) {
 		t.Fatalf("request replay: %s", r.Body.String())
 	}
 }
+
+func TestLifecycleAutoFallsBackToLocalBaseOnTransientRemoteFailure(t *testing.T) {
+	if apitest.RunInLifecycleInstance(t) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	h := newSessionFixture(runtime.New().DataDir)
+	host := sessionhost.NewHost(sessionhost.Config{LogsDir: t.TempDir()})
+	t.Cleanup(func() { host.Shutdown(context.Background()) })
+	h.NativeBackend = host
+	worker := life.Worker{Store: h.Lifecycle, Steps: h.lifecycleSteps}
+
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := t.TempDir()
+	git := func(args ...string) string {
+		t.Helper()
+		cmd := exec.CommandContext(ctx, realGit, args...)
+		cmd.Dir, cmd.Env = repo, gitcontext.ForDirectory(os.Environ())
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git("init", "-b", "main")
+	git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-m", "cached remote")
+	cached := git("rev-parse", "HEAD")
+	git("remote", "add", "origin", "git@example.invalid:org/repo.git")
+	git("update-ref", "refs/remotes/origin/main", cached)
+	git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+
+	fakeBin := t.TempDir()
+	script := "#!/bin/sh\nif [ \"$5\" = ls-remote ] || [ \"$5\" = fetch ]; then\n  printf 'ssh: connect to host example.invalid port 22: Connection timed out\\n' >&2\n  exit 128\nfi\nexec \"$ROAMI_TEST_REAL_GIT\" \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(fakeBin, "git"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ROAMI_TEST_REAL_GIT", realGit)
+	t.Setenv("PATH", fakeBin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	o, err := h.Lifecycle.Accept(lifecycleID(), "auto-fallback", "auto-fallback-key", "create", life.Intent{Dir: repo, Worktree: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := worker.RunOne(ctx, o.ID); err != nil {
+		t.Fatal(err)
+	}
+	result, err := h.Lifecycle.Get(o.ID)
+	if err != nil || result.State != "succeeded" {
+		t.Fatalf("transient network failure should auto-fallback to local snapshot: %+v, %v", result, err)
+	}
+	ws, err := life.Result[lifecycleWorkspace](result, "workspace")
+	if err != nil || ws.BaseSource != "local-cache" || !ws.StaleRemote || ws.BaseRef != "refs/remotes/origin/main" || ws.StartOid != cached {
+		t.Fatalf("unexpected fallback workspace receipt: %+v, %v", ws, err)
+	}
+	if got := git("-C", ws.Path, "rev-parse", "HEAD"); got != cached {
+		t.Fatalf("checkout is %s, want %s", got, cached)
+	}
+	if _, ok := h.NativeSession(ctx, o.ResourceID); !ok {
+		t.Fatal("native session did not start after fallback")
+	}
+
+	// Without a matching local snapshot, even a transient failure must pause in attention.
+	missing, err := h.Lifecycle.Accept(lifecycleID(), "auto-fallback-missing", "auto-fallback-missing-key", "create", life.Intent{Dir: repo, Worktree: true, Base: "nonexistent"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := worker.RunOne(ctx, missing.ID); err != nil {
+		t.Fatal(err)
+	}
+	missingResult, err := h.Lifecycle.Get(missing.ID)
+	if err != nil || missingResult.State != "attention" || missingResult.ErrorCode != life.WorkspaceFetchFailed {
+		t.Fatalf("missing snapshot should pause in attention: %+v, %v", missingResult, err)
+	}
+}

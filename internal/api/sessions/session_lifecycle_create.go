@@ -62,6 +62,18 @@ type lifecycleWorkspaceFailure struct {
 	LocalBase *worktree.LocalBase    `json:"localBase,omitempty"`
 }
 
+func canAutoFallbackToLocalBase(o life.Operation, remote worktree.RemoteFailure) bool {
+	if o.Intent.Existing || o.Has(workspaceLocalBaseIntent) || o.CancelRequested {
+		return false
+	}
+	switch remote.Kind {
+	case "timeout", "dns", "proxy", "tls", "ssh":
+		return true
+	default:
+		return false
+	}
+}
+
 func canContinueWithLocalBase(o *life.Operation) bool {
 	return o.Kind == "create" && o.State == "attention" && o.Stage == "workspace" &&
 		o.ErrorCode == life.WorkspaceFetchFailed && o.Intent.Worktree && !o.Intent.Existing && !o.CancelRequested && !o.Has("workspace")
@@ -146,27 +158,14 @@ func (a *Handler) lifecyclePrepareWorkspace(ctx context.Context, o life.Operatio
 		req := worktree.CreateReq{Dir: o.Intent.Dir, Branch: branch, Base: o.Intent.Base, Remote: o.Intent.Remote,
 			Dirname: o.ResourceID, Existing: o.Intent.Existing, OperationID: o.ID, ExpectedPath: planned.Path,
 			RefreshRemoteHead: o.Has(workspaceRefreshIntent)}
-		if o.Has(workspaceLocalBaseIntent) {
-			var base worktree.LocalBase
-			if err := o.Receipt(workspaceLocalBaseIntent, &base); err != nil {
-				return nil, err
-			}
-			prepared.CreateResp, err = a.WT.CreateFromLocalBase(ctx, req, base)
-		} else {
-			prepared.CreateResp, err = a.WT.Create(ctx, req)
-		}
+		created, err := a.createLifecycleWorktree(ctx, o, req)
 		if err != nil {
-			var gitErr *worktree.Err
-			if errors.As(err, &gitErr) && gitErr.Code == "FETCH_FAILED" {
-				remote, _ := gitErr.Extra["remoteFailure"].(worktree.RemoteFailure)
-				failure := lifecycleWorkspaceFailure{Remote: remote}
-				if base, e := a.WT.FindLocalBase(ctx, req.Dir, req.Base, req.Remote, remote); e == nil {
-					failure.LocalBase = &base
-				}
-				return nil, &life.Failure{Code: life.WorkspaceFetchFailed, Err: err, Receipt: failure}
-			}
-			return nil, lifecycleFailure(err)
+			return nil, err
 		}
+		if created.Path == "" {
+			return lifecycleWorkspace{}, nil
+		}
+		prepared.CreateResp = created
 		prepared.Owned = true
 		prepared.Snapshot, err = a.WT.Snapshot(ctx, prepared.Path)
 		if err != nil {
@@ -174,6 +173,46 @@ func (a *Handler) lifecyclePrepareWorkspace(ctx context.Context, o life.Operatio
 		}
 	}
 	return prepared, nil
+}
+
+func (a *Handler) createLifecycleWorktree(ctx context.Context, o life.Operation, req worktree.CreateReq) (worktree.CreateResp, error) {
+	if o.Has(workspaceLocalBaseIntent) {
+		var base worktree.LocalBase
+		if err := o.Receipt(workspaceLocalBaseIntent, &base); err != nil {
+			return worktree.CreateResp{}, err
+		}
+		resp, err := a.WT.CreateFromLocalBase(ctx, req, base)
+		if err != nil {
+			return worktree.CreateResp{}, lifecycleFailure(err)
+		}
+		return resp, nil
+	}
+	resp, err := a.WT.Create(ctx, req)
+	if err == nil {
+		return resp, nil
+	}
+	var gitErr *worktree.Err
+	if !errors.As(err, &gitErr) || gitErr.Code != "FETCH_FAILED" {
+		return worktree.CreateResp{}, lifecycleFailure(err)
+	}
+	remote, _ := gitErr.Extra["remoteFailure"].(worktree.RemoteFailure)
+	failure := lifecycleWorkspaceFailure{Remote: remote}
+	if base, e := a.WT.FindLocalBase(ctx, req.Dir, req.Base, req.Remote, remote); e == nil {
+		failure.LocalBase = &base
+		if canAutoFallbackToLocalBase(o, remote) && ctx.Err() == nil {
+			if latest, getErr := a.Lifecycle.Get(o.ID); getErr == nil && latest.CancelRequested {
+				return worktree.CreateResp{}, nil
+			}
+			log.Printf("worktree remote %s failed (%s); falling back to local base %s (%s) for session %s",
+				remote.Phase, remote.Kind, base.BaseRef, base.StartOid, o.ResourceID)
+			resp, err = a.WT.CreateFromLocalBase(ctx, req, base)
+			if err != nil {
+				return worktree.CreateResp{}, lifecycleFailure(err)
+			}
+			return resp, nil
+		}
+	}
+	return worktree.CreateResp{}, &life.Failure{Code: life.WorkspaceFetchFailed, Err: err, Receipt: failure}
 }
 
 func (a *Handler) lifecyclePrepareSession(ctx context.Context, o life.Operation) (any, error) {
