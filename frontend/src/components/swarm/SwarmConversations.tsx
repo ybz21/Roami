@@ -1,55 +1,183 @@
-import { useState, type ReactNode } from 'react'
+import { useState } from 'react'
 import { Dropdown } from 'antd'
-import { GearIcon } from '../../icons'
+import { AgentLogo, Disclosure, GearIcon, HashIcon, PlusIcon } from '../../icons'
+import { agentName, isAgentKind } from '../../agent-kind'
 import { useI18n } from '../../i18n'
-import { swarmStateToken } from './swarm-protocol'
-import { swarmDuplicateIndex, type SwarmTeamMember, type SwarmRoleBinding } from './swarm-members'
+import type { SwarmMemberChatState } from './swarm-protocol'
+import { deriveMemberChatState, type SwarmTeamMember, type SwarmRoleBinding } from './swarm-members'
+import { cleanMemberName, mainChatState, shortModelName } from './swarm-chat-model'
 
-export default function SwarmConversations({ members, historical = [], retired = [], unbound = [], selected, onSelect, onSettings, onTask }: {
-  members: SwarmTeamMember[]; historical?: SwarmTeamMember[]; retired?: SwarmTeamMember[]; unbound?: SwarmRoleBinding[]
-  selected: string; onSelect: (id: string) => void; onSettings: (id: string) => void; onTask: (id: string) => void
+function MemberStatusDot({ state, label }: { state: SwarmMemberChatState; label: string }) {
+  return <span className="swarm-status-dot" data-chat-state={state} title={label} aria-label={label} />
+}
+
+export default function SwarmConversations({
+  members,
+  retired = [],
+  selected,
+  mainState,
+  archived = false,
+  onSelect,
+  onSettings,
+  onTask,
+  onAddMember,
+}: {
+  members: SwarmTeamMember[]
+  historical?: SwarmTeamMember[]
+  retired?: SwarmTeamMember[]
+  unbound?: SwarmRoleBinding[]
+  selected: string
+  mainState?: string
+  archived?: boolean
+  onSelect: (id: string) => void
+  onSettings: (id: string) => void
+  onTask: (id: string) => void
+  onAddMember?: () => void
 }) {
   const { t, locale } = useI18n()
   const [context, setContext] = useState('')
-  const known = [...members, ...historical, ...retired]
-  const label = (member: SwarmTeamMember) => {
-    const duplicate = swarmDuplicateIndex(known, member)
-    if (duplicate) return `${member.name} · ${t('swarm.member.duplicate', { index: duplicate })}`
-    const derived = /-r(\d+)$/.exec(member.name)
-    return derived && known.some(other => other.name === member.name.replace(/-r\d+$/, ''))
-      ? `${member.name} · ${t('swarm.member.derived', { round: derived[1] })}`
-      : member.name
-  }
-  const row = (id: string, name: string, hint: ReactNode, member?: SwarmTeamMember) => {
-    const settings = t('swarm.workspace.memberSettings', { name })
-    return <Dropdown key={id} trigger={['contextMenu']} open={id === context} onOpenChange={open => setContext(open ? id : '')}
-      autoFocus menu={{ items: [
-        { key: 'settings', label: settings, icon: <GearIcon /> },
-        ...(member?.work ? [{ key: 'task', label: t('swarm.managed.openTask') }] : []),
-      ], onClick: ({ key }) => { setContext(''); if (key === 'settings') onSettings(id); else if (member?.work) onTask(member.work.id) } }}>
-      <div className="swarm-conversation-row" data-selected={selected === id} onKeyDown={event => {
-        if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) { event.preventDefault(); setContext(id) }
-        if (event.key === 'Escape') setContext('')
-      }}>
-        <button type="button" className="swarm-conversation-choice" aria-label={name} aria-pressed={selected === id} onClick={() => onSelect(id)}><strong>{name}</strong><small>{hint}</small></button>
-        <button type="button" className="tt-act swarm-icon-action" aria-label={settings} data-member-settings={id} onClick={() => { setContext(''); onSettings(id) }}><GearIcon /></button>
+  const [retiredOpen, setRetiredOpen] = useState(() => retired.some(member => member.id === selected))
+
+  const mainStatus = mainChatState(mainState)
+  const workingCount = (mainStatus === 'working' ? 1 : 0)
+    + members.filter(member => (member.chatState ?? deriveMemberChatState(member.state, member.registered)) === 'working').length
+  const totalCount = members.length + 1
+  const groupSummary = workingCount > 0
+    ? t('swarm.chat.groupMembersActive', { count: totalCount, active: workingCount })
+    : t('swarm.chat.groupMembers', { count: totalCount })
+
+  const stateText = (state: SwarmMemberChatState) => t(`swarm.chat.memberState.${state}`)
+
+  const renderRow = (
+    id: string,
+    name: string,
+    logoKind: string,
+    chatState: SwarmMemberChatState,
+    sublabel: string,
+    member?: SwarmTeamMember,
+  ) => {
+    const settingsLabel = t('swarm.workspace.memberSettings', { name })
+    const agentKind = isAgentKind(logoKind) ? logoKind : 'native'
+    const statusLabel = stateText(chatState)
+    return <Dropdown
+      key={id}
+      trigger={['contextMenu']}
+      open={id === context}
+      onOpenChange={open => setContext(open ? id : '')}
+      autoFocus
+      menu={{
+        items: [
+          { key: 'settings', label: settingsLabel, icon: <GearIcon /> },
+          ...(member?.work ? [{ key: 'task', label: t('swarm.managed.openTask') }] : []),
+        ],
+        onClick: ({ key }) => {
+          setContext('')
+          if (key === 'settings') onSettings(id)
+          else if (member?.work) onTask(member.work.id)
+        },
+      }}
+    >
+      <div
+        className="swarm-conversation-row"
+        data-selected={selected === id}
+        data-chat-state={chatState}
+        onKeyDown={event => {
+          if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) {
+            event.preventDefault()
+            setContext(id)
+          }
+          if (event.key === 'Escape') setContext('')
+        }}
+      >
+        <button
+          type="button"
+          className="swarm-conversation-choice"
+          aria-label={name}
+          aria-pressed={selected === id}
+          onClick={() => onSelect(id)}
+        >
+          <span className="swarm-member-mark tt-agentmark" aria-hidden="true">
+            <AgentLogo kind={agentKind} size={16} />
+          </span>
+          <span className="swarm-member-copy">
+            <span className="swarm-member-topline">
+              <strong>{name}</strong>
+              <MemberStatusDot state={chatState} label={statusLabel} />
+            </span>
+            <small>{sublabel}</small>
+          </span>
+        </button>
+        <button
+          type="button"
+          className="tt-act swarm-icon-action swarm-row-gear"
+          aria-label={settingsLabel}
+          data-member-settings={id}
+          onClick={() => { setContext(''); onSettings(id) }}
+        >
+          <GearIcon size={14} />
+        </button>
       </div>
     </Dropdown>
   }
-  const memberRow = (member: SwarmTeamMember) => row(member.id, label(member),
-    <>
-      <span style={{ color: `var(${swarmStateToken(member.state)})` }}>{t(`swarm.managed.state.${member.state}`)}</span>
-      {member.state !== 'retired' && member.registered?.intakePaused && <> · <span>{t('swarm.workspace.intakePausedBadge')}</span></>}
-    </>, member)
-  return <nav className="swarm-conversations" aria-label={t('swarm.conversation.list')} onScroll={() => setContext('')}>
-    <div className="swarm-conversation-row" data-selected={selected === 'group'}>
-      <button type="button" className="swarm-conversation-choice" aria-label={t('swarm.managed.tab.chat')} aria-pressed={selected === 'group'} onClick={() => onSelect('group')}><strong>{t('swarm.managed.tab.chat')}</strong><small>{t('swarm.conversation.groupRole')}</small></button>
+
+  const memberRow = (member: SwarmTeamMember) => {
+    const chatState = member.chatState ?? deriveMemberChatState(member.state, member.registered)
+    const displayName = cleanMemberName(member.name)
+    const model = shortModelName(member.model ?? member.registered?.model ?? member.registered?.provider?.model)
+    const sublabel = model || (isAgentKind(member.executor) ? agentName(member.executor) : stateText(chatState))
+    return renderRow(member.id, displayName, member.executor, chatState, sublabel, member)
+  }
+
+  const retiredCount = new Intl.NumberFormat(locale).format(retired.length)
+
+  return <nav className="swarm-sidebar-shell" aria-label={t('swarm.conversation.list')}>
+    <div className="swarm-sidebar-pinned">
+      <div className="swarm-conversation-row swarm-channel-row" data-selected={selected === 'group'}>
+        <button
+          type="button"
+          className="swarm-conversation-choice swarm-channel-choice"
+          aria-label={t('swarm.managed.tab.chat')}
+          aria-pressed={selected === 'group'}
+          onClick={() => onSelect('group')}
+        >
+          <span className="swarm-channel-hash" aria-hidden="true"><HashIcon size={15} /></span>
+          <span className="swarm-member-copy">
+            <span className="swarm-member-topline">
+              <strong>{t('swarm.managed.tab.chat')}</strong>
+            </span>
+            <small>{groupSummary}</small>
+          </span>
+        </button>
+      </div>
     </div>
-    {row('main', t('swarm.conversation.main'), t('swarm.conversation.mainRole'))}
-    {Boolean(members.length) && <h3>{t('swarm.conversation.members')}</h3>}
-    {members.map(memberRow)}
-    {Boolean(retired.length) && <details className="swarm-conversation-history" open={retired.some(member => member.id === selected) || undefined}><summary>{t('swarm.member.retired')}</summary>{retired.map(memberRow)}</details>}
-    {Boolean(unbound.length) && <p className="swarm-note">{t('swarm.member.rolesUnbound', { names: new Intl.ListFormat(locale, { style: 'short', type: 'conjunction' }).format(unbound.map(role => role.name)) })}</p>}
-    {Boolean(historical.length) && <details className="swarm-conversation-history" open={historical.some(member => member.id === selected) || undefined}><summary>{t('swarm.member.history', { count: new Intl.NumberFormat(locale).format(historical.length) })}</summary>{historical.map(memberRow)}</details>}
+    <div className="swarm-conversations" onScroll={() => setContext('')}>
+      <div className="swarm-section-label">{t('swarm.conversation.members')}</div>
+      {renderRow('main', t('swarm.conversation.main'), 'native', mainStatus, t('swarm.conversation.mainRole'))}
+      {members.map(memberRow)}
+      {retired.length > 0 && <details
+        className="swarm-conversation-retired-group"
+        open={retiredOpen || retired.some(member => member.id === selected)}
+        onToggle={event => setRetiredOpen(event.currentTarget.open)}
+      >
+        <summary>
+          <Disclosure open={retiredOpen || retired.some(member => member.id === selected)} size={12} />
+          <span>{t('swarm.member.retiredCount', { count: retiredCount })}</span>
+        </summary>
+        <div className="swarm-retired-list">
+          {retired.map(memberRow)}
+        </div>
+      </details>}
+    </div>
+    {onAddMember && <div className="swarm-sidebar-footer">
+      <button
+        type="button"
+        className="swarm-add-member-btn"
+        disabled={archived}
+        onClick={onAddMember}
+      >
+        <PlusIcon size={14} />
+        <span>{t('swarm.settings.addMember')}</span>
+      </button>
+    </div>}
   </nav>
 }

@@ -6,7 +6,7 @@ import { agentDataKey, invalidateAgentData, loadAgentData } from '../agent/works
 import { agentEvents } from '../agent/workspace/agent-protocol'
 import { nodeApi } from '../cluster/node-url'
 import type { SwarmPulse } from './swarm-pulse'
-import type { SwarmSnapshot } from './swarm-protocol'
+import type { SwarmPost, SwarmSnapshot } from './swarm-protocol'
 
 type SwarmSnapshotState = { scope: string; data: SwarmSnapshot | null; error: boolean; missing: boolean }
 const emptySnapshot = (scope: string): SwarmSnapshotState => ({ scope, data: null, error: false, missing: false })
@@ -101,6 +101,21 @@ export function useSwarmSnapshot(id: string, includePulse = false) {
             payload = event.payload.patch
           } else if (event.kind === 'swarm.snapshot') {
             payload = event.payload
+          } else if (event.kind === 'swarm.post' || event.kind === 'swarm.message' || event.kind === 'swarm.post.created') {
+            const incoming = (event.payload?.post ?? event.payload) as SwarmPost | undefined
+            const currentSnapshot = streamed ?? dataRef.current
+            if (!incoming || typeof incoming.id !== 'number' || !currentSnapshot || currentSnapshot.id !== id) continue
+            const exists = currentSnapshot.posts.some(item => item.id === incoming.id)
+            const nextPosts = exists
+              ? currentSnapshot.posts.map(item => item.id === incoming.id ? { ...item, ...incoming } : item)
+              : [...currentSnapshot.posts, incoming].sort((a, b) => a.id - b.id)
+            const nextSeq = typeof event.id === 'number' && event.id > currentSnapshot.sequence ? event.id : currentSnapshot.sequence
+            const nextSnapshot: SwarmSnapshot = { ...currentSnapshot, sequence: nextSeq, posts: nextPosts }
+            streamed = nextSnapshot
+            update({ data: nextSnapshot, error: false, missing: false })
+            dataRef.current = nextSnapshot
+            failures = 0
+            continue
           } else {
             continue
           }
