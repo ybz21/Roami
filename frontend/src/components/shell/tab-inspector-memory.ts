@@ -53,18 +53,22 @@ export function rememberTabInspector(key: string, rec: TabInspector) {
   writeAll(all)
 }
 
-/** 没记过就返回 null——调用方据此「保持现状」，而不是把它当成收起 */
+/** 没记过就返回 null——会话标签据此默认收起，文件标签保持现状 */
 export function recallTabInspector(key: string): TabInspector | null {
   if (!key) return null
   return readAll()[key] || null
 }
 
 /**
- * 切到新标签时该摆成什么样。没记过就**保持现状**——新开一个标签不该把右栏弹开，
- * 也不该把正开着的收掉；它自己被切走时才留下第一笔。
+ * 切到标签时该摆成什么样。
+ * - 记过的标签按记忆还原；
+ * - 没记过的会话标签（新建对话 / 首次打开的会话）默认收起右栏，不沿用旧会话或全局偏好的展开态；
+ * - 没记过的文件标签保持现状（在右栏文件树里点开文件时不该把文件树收掉）。
  */
-export function nextInspector(rec: TabInspector | null, cur: TabInspector): TabInspector {
-  return rec || cur
+export function nextInspector(rec: TabInspector | null, cur: TabInspector, key = ''): TabInspector {
+  if (rec) return rec
+  if (key.startsWith('s:')) return { collapsed: true, panel: cur.panel }
+  return cur
 }
 
 /**

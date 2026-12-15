@@ -27,12 +27,17 @@ describe('记住与取回', () => {
     rememberTabInspector(`s:${SESS}`, { collapsed: false, panel: 'git' })
     expect(recallTabInspector(`s:${SESS}`)).toEqual({ collapsed: false, panel: 'git' })
   })
-  it('没记过的标签返回 null，由调用方保持现状', () => {
+  it('没记过的文件标签返回 null 并保持现状', () => {
     expect(recallTabInspector(`f:${FILE}`)).toBeNull()
-    expect(nextInspector(null, { collapsed: true, panel: 'files' })).toEqual({ collapsed: true, panel: 'files' })
+    expect(nextInspector(null, { collapsed: false, panel: 'files' }, `f:${FILE}`)).toEqual({ collapsed: false, panel: 'files' })
+    expect(nextInspector(null, { collapsed: true, panel: 'files' }, `f:${FILE}`)).toEqual({ collapsed: true, panel: 'files' })
+  })
+  it('没记过的会话标签默认收起右栏，不沿用展开态', () => {
+    expect(recallTabInspector(`s:${SESS}`)).toBeNull()
+    expect(nextInspector(null, { collapsed: false, panel: 'git' }, `s:${SESS}`)).toEqual({ collapsed: true, panel: 'git' })
   })
   it('记过就按记的来，哪怕和当前不一样', () => {
-    expect(nextInspector({ collapsed: false, panel: 'git' }, { collapsed: true, panel: 'files' }))
+    expect(nextInspector({ collapsed: false, panel: 'git' }, { collapsed: true, panel: 'files' }, `s:${SESS}`))
       .toEqual({ collapsed: false, panel: 'git' })
   })
   it('两个标签各记各的', () => {

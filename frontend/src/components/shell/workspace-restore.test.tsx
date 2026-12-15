@@ -133,4 +133,19 @@ describe('右栏：第一次进来收着，拉开过就记住', () => {
     expect(result.current.inspectorWidth).toBe(width)
   })
 
+  it('non-persisted inspector collapse blocks late server reopen without blocking width hydration', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).includes('/api/preferences')) {
+        return jsonResponse({ data: { _migrated: true, workspace: { inspectorCollapsed: false, inspectorWidth: SAVED } } })
+      }
+      return jsonResponse({ data: {} })
+    }))
+    const m = await freshModules()
+    const { result } = renderHook(() => m.useWorkspaceLayout(true, true))
+    act(() => result.current.setInspectorCollapsed(true, { persist: false }))
+    await m.loadPreferences()
+    await waitFor(() => expect(result.current.inspectorWidth).toBe(SAVED))
+    expect(result.current.inspectorCollapsed).toBe(true)
+  })
+
 })

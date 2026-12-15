@@ -277,7 +277,7 @@ function AppShellContent({ routing, logout }: AppShellProps) {
           const dir = activeTask && !loose ? activeTask : (activeProject?.dir || '')
           const scope = owner && task ? `${owner.name} · ${task.name}` : (active ? sessionLabel(active) || active : '')
           return (
-            <InspectorPanels open={taskView} panel={panel} onPanel={pickPanel} dir={dir} scope={scope}
+            <InspectorPanels open={taskView && (space.large || !space.inspectorCollapsed)} panel={panel} onPanel={pickPanel} dir={dir} scope={scope}
               openTerm={openTerm}
               onOpenFile={(p) => openFileTab(p)} selectedPath={curFile}
               searchNonce={searchNonce} onOpenLine={(p, line) => openFileTab(p, line)}
