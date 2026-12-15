@@ -42,6 +42,7 @@ p.swarm-note { padding:var(--sp-3) var(--sp-4); margin:0; }
 html[data-pointer="coarse"] .swarm-chat-author::after { content:''; position:absolute; inset-inline:calc(-1 * var(--sp-1)); top:50%; min-height:var(--tap); transform:translateY(-50%); }
 .swarm-chat-author-label { font-size:var(--fs-body); font-weight:600; color:var(--text-bright); }
 .swarm-chat-body { padding-inline-start:calc(var(--sp-5) + var(--sp-2)); margin-top:var(--sp-1); line-height:1.6; }
+html[data-size="compact"] .swarm-chat-body { padding-inline-start:0; }
 .swarm-chat-body > :first-child { margin-top:0; }
 .swarm-chat-body > :last-child { margin-bottom:0; }
 .swarm-chat-report { margin-top:var(--sp-1); }
