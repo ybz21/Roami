@@ -298,7 +298,8 @@ it('supports optional model when adding a member and edits member config via PAT
       workId: null, taskId: null, taskRevision: null, state: 'unassigned', memoryPath: '', roundCount: 0, model: 'free',
     },
   }
-  render(<SwarmTeamSettings section="models" main={false} data={swarm} members={[member]} refresh={test.refresh} />)
+  const view = render(<SwarmTeamSettings section="models" main={false} data={swarm} members={[member]} refresh={test.refresh} />)
+  expect(screen.queryByRole('region', { name: 'swarm.settings.models' })).toBeNull()
   fireEvent.change(screen.getByDisplayValue('ops'), { target: { value: 'ops-renamed' } })
   fireEvent.change(screen.getByDisplayValue('Initial duty'), { target: { value: 'Updated\nduty' } })
   fireEvent.change(screen.getByRole('combobox', { name: 'swarm.settings.executor' }), { target: { value: 'codex' } })
@@ -308,6 +309,12 @@ it('supports optional model when adding a member and edits member config via PAT
     expectedRevision: 1, commandKey: expect.any(String),
     name: 'ops-renamed', duty: 'Updated\nduty', executor: 'codex', model: 'vision',
   }))
+  const updated = {
+    ...member, name: 'ops-renamed', duty: 'Updated\nduty', executor: 'codex',
+    registered: { ...member.registered, name: 'ops-renamed', dutyPreview: 'Updated\nduty', executor: 'codex', model: 'vision' },
+  }
+  view.rerender(<SwarmTeamSettings section="models" main={false} data={{ ...swarm, revision: 2 }} members={[updated]} refresh={test.refresh} />)
+  expect(screen.getByRole('status').textContent).toBe('swarm.settings.memberSaved')
 })
 
 it('exposes reconcile and cancel actions for an unconfirmed Main model selection', async () => {
