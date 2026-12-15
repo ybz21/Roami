@@ -122,7 +122,9 @@ export function RoamiAgentStudio(props: RoamiAgentStudioProps) {
 
   const [size, setSize] = useState<ContainerSize>('wide')
   // Default to Roami's rendered conversation view (with collapsible LiveTail + 1-click switch to full Terminal).
-  const [view, setView] = useState<'chat' | 'terminal'>(props.defaultView ?? 'chat')
+  const [view, setView] = useState<'chat' | 'terminal'>(
+    features.terminal ? (props.defaultView ?? 'chat') : 'chat',
+  )
   const [showFiles, setShowFiles] = useState(features.fileExplorer)
   const [previewPath, setPreviewPath] = useState<string | null>(null)
   const [showCaps, setShowCaps] = useState(false)
@@ -172,12 +174,12 @@ export function RoamiAgentStudio(props: RoamiAgentStudioProps) {
     onError: props.onError,
   })
 
-  // Fall back to rendered chat automatically if the connected agent has no PTY terminal.
+  // Fall back to rendered chat automatically if terminal is disabled or the connected agent has no PTY terminal.
   useEffect(() => {
-    if (sessionState.session && !sessionState.session.nativeSession && view === 'terminal') {
+    if (view === 'terminal' && (!features.terminal || (sessionState.session && !sessionState.session.nativeSession))) {
       setView('chat')
     }
-  }, [sessionState.session, view])
+  }, [features.terminal, sessionState.session, view])
 
   // Auto-scroll rendered conversation on new turns.
   useEffect(() => {

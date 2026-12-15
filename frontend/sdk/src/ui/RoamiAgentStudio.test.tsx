@@ -351,4 +351,38 @@ describe('<RoamiAgentStudio /> remote embedding', () => {
     fireEvent.click(screen.getByText('MCP'))
     expect(screen.getByText('上传 mcp.json')).toBeTruthy()
   })
+
+  it('hides all terminal copy and interactive terminal model picker when features.terminal is false', async () => {
+    const mockFetch = createMockRemoteFetch()
+    const client = new RoamiClient({
+      serverUrl: 'https://roami-remote.example.com:13579',
+      fetch: mockFetch as typeof globalThis.fetch,
+    })
+
+    render(
+      <RoamiProvider client={client} locale="zh-CN">
+        <RoamiAgentStudio
+          defaultAgent="claude"
+          defaultView="terminal"
+          features={{ terminal: false, liveTerminalTail: false }}
+          workspace={{ mode: 'path', path: '/srv/workspaces/demo' }}
+        />
+      </RoamiProvider>,
+    )
+
+    await waitFor(() => {
+      expect(screen.getByText('src/index.ts')).toBeTruthy()
+    })
+
+    // Rendered conversation view stays active and omits all terminal UI/copy.
+    expect(screen.queryByRole('group', { name: '视图模式' })).toBeNull()
+    expect(screen.queryByText('实时输出（终端）')).toBeNull()
+    expect(screen.queryByText(/实时终端/)).toBeNull()
+    expect(screen.getByText('直接输入指令、拖拽或上传文件，或使用语音输入。')).toBeTruthy()
+
+    // Model picker keeps presets & custom input but hides the terminal-only interactive /model entry.
+    fireEvent.click(screen.getByLabelText('切换模型'))
+    expect(screen.getByText('claude-opus-4-6')).toBeTruthy()
+    expect(screen.queryByText('在终端交互选择')).toBeNull()
+  })
 })
