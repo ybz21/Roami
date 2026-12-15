@@ -103,6 +103,45 @@ func (c *runtimeClient) request(ctx context.Context, method, path string, body a
 	return readResponse(c.open(ctx, method, path, body))
 }
 
+type memberSession struct {
+	SwarmID      string `json:"swarmId"`
+	MemberID     string `json:"memberId"`
+	MemberName   string `json:"memberName"`
+	TaskID       string `json:"taskId"`
+	RunID        string `json:"runId"`
+	TaskRevision int    `json:"taskRevision"`
+	Credential   string `json:"credential"`
+}
+
+func (c *runtimeClient) discoverMemberSession(ctx context.Context, swarmID string) (memberSession, error) {
+	pane := os.Getenv("ROAMI_PANE")
+	if pane == "" {
+		return memberSession{}, fmt.Errorf("SWARM_MEMBER_CREDENTIAL_REQUIRED: run this command from the current managed execution")
+	}
+	payload := map[string]any{"pane": pane}
+	if swarmID != "" {
+		payload["swarmId"] = swarmID
+	}
+	if sessionID := os.Getenv("ROAMI_SESSION"); sessionID != "" {
+		payload["sessionId"] = sessionID
+	}
+	raw, err := readResponse(c.open(ctx, "POST", "/v1/swarms/member-session", payload))
+	if err != nil {
+		return memberSession{}, err
+	}
+	var session memberSession
+	if err := responseData(raw, &session); err != nil || session.Credential == "" || session.SwarmID == "" {
+		return memberSession{}, fmt.Errorf("INVALID_SWARM_MEMBER_CREDENTIAL")
+	}
+	return session, nil
+}
+
+func (c *runtimeClient) requestMemberWithCredential(ctx context.Context, team, route string, body map[string]any, credential string) (json.RawMessage, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	return readResponse(openRequest(ctx, c.http, "POST", "http://roami-agent"+team+route, body, true, credential))
+}
+
 func (c *runtimeClient) requestMember(ctx context.Context, team, route string, body map[string]any) (json.RawMessage, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()

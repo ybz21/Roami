@@ -100,7 +100,7 @@ func runCommand(ctx context.Context, rt runtime.Runtime, args []string, w io.Wri
 		valueFlags = "file key revision depends-on"
 		switchFlags = "clear"
 	case "say":
-		valueFlags = "file key to task-revision"
+		valueFlags = "file key to task-revision kind message-key reply-to recipient-member"
 	case "post":
 		valueFlags = "file key task run task-revision kind message-key reply-to recipient-member"
 	case "pause", "resume", "stop", "archive":
@@ -140,11 +140,15 @@ func runCommand(ctx context.Context, rt runtime.Runtime, args []string, w io.Wri
 	}
 	min, max := 1, 1
 	isChat := command == "chat" || command == "feed"
+	allowAutoMember := false
 	switch command {
 	case "chat", "feed", "inbox":
 		if len(options.args) == 0 {
 			if id := os.Getenv("ROAMI_SWARM_ID"); id != "" {
 				options.args = []string{id}
+			} else if command == "inbox" && os.Getenv("ROAMI_PANE") != "" {
+				min, max = 0, 1
+				allowAutoMember = true
 			}
 		}
 	case "member-add", "member-register":
@@ -155,7 +159,23 @@ func runCommand(ctx context.Context, rt runtime.Runtime, args []string, w io.Wri
 		if options.value("file") == "" {
 			min, max = 2, 2
 		}
-	case "say", "post":
+	case "say":
+		if options.value("file") == "" {
+			if len(options.args) == 1 && !managedID.MatchString(options.args[0]) {
+				if id := os.Getenv("ROAMI_SWARM_ID"); id != "" {
+					options.args = []string{id, options.args[0]}
+					min, max = 2, 2
+				} else if os.Getenv("ROAMI_PANE") != "" {
+					min, max = 1, 2
+					allowAutoMember = true
+				} else {
+					min, max = 2, 2
+				}
+			} else {
+				min, max = 2, 2
+			}
+		}
+	case "post":
 		if options.value("file") == "" {
 			min, max = 2, 2
 		}
@@ -165,9 +185,12 @@ func runCommand(ctx context.Context, rt runtime.Runtime, args []string, w io.Wri
 	if err = options.arguments(min, max); err != nil {
 		return err
 	}
-	path, err := swarmPath(options.args[0])
-	if err != nil {
-		return err
+	path := ""
+	if !allowAutoMember {
+		path, err = swarmPath(options.args[0])
+		if err != nil {
+			return err
+		}
 	}
 	if command == "wake" {
 		return wakeGoal(ctx, rt, path, options, w, jsonOutput)

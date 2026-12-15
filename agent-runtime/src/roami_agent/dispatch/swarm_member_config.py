@@ -114,6 +114,12 @@ def update_member(db, owner, sid, member_id, spec):
             )
             if work:
                 if executor_changed:
+                    if task:
+                        from roami_agent.dispatch.swarm_member_lifecycle import (
+                            schedule_task_session_close,
+                        )
+
+                        schedule_task_session_close(db, owner, task["id"])
                     db.execute(
                         "UPDATE swarm_work_items SET member_name=?,executor=?,model=?,task_id=NULL,"
                         "dispatch_error=NULL,required_task_revision=1,execution_generation=? WHERE id=?",

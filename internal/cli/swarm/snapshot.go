@@ -78,6 +78,7 @@ type member struct {
 	Duty         string          `json:"duty,omitempty"`
 	DutyPreview  string          `json:"dutyPreview,omitempty"`
 	State        string          `json:"state"`
+	ChatState    string          `json:"chatState,omitempty"`
 	WorkID       string          `json:"workId"`
 	TaskID       string          `json:"taskId"`
 	TaskRevision int             `json:"taskRevision"`
@@ -95,6 +96,7 @@ type snapshot struct {
 	Revision           int             `json:"revision"`
 	Sequence           int64           `json:"sequence"`
 	Paused             bool            `json:"paused"`
+	AutoWakePaused     bool            `json:"autoWakePaused,omitempty"`
 	Archived           bool            `json:"archived"`
 	State              string          `json:"state"`
 	Target             json.RawMessage `json:"target"`

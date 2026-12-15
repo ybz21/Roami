@@ -18,7 +18,7 @@ from roami_agent.dispatch.swarm_message_binding import bound_member
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.serialization import encoded
 from roami_agent.storage.approval_gate import audit_denial
-from roami_agent.storage.database import row
+from roami_agent.storage.database import row, rows
 from roami_agent.storage.swarm_members import managed_team_task
 from roami_agent.storage.swarm_repository import group
 from roami_agent.tools.process import execute
@@ -195,3 +195,77 @@ class SwarmSocketAuth:
         if await runtime.swarms.db.call(current_launch) != launch:
             raise DomainError("TASK_RESULT_SUPERSEDED", 409)
         return self.issue(request, owner, sid, binding)
+
+    async def discover_member_session(self, runtime, request, owner, body):
+        """Resolve and attest an active managed member identity from Unix peer + pane."""
+        peer = request.scope.get(PEER_PID)
+        if peer is None:
+            raise DomainError("SWARM_MEMBER_CREDENTIAL_REQUIRED", 403)
+        settings = runtime.settings
+        if settings is None:
+            raise DomainError("SWARM_MEMBER_CREDENTIAL_REQUIRED", 403)
+
+        def candidates(db):
+            return rows(
+                db,
+                "SELECT g.id AS swarm_id,m.id AS member_id,m.name AS member_name,"
+                "t.id AS task_id,t.revision AS task_revision,a.id AS run_id,a.launch_id "
+                "FROM swarm_groups g "
+                "JOIN swarm_members m ON m.swarm_id=g.id "
+                "JOIN swarm_work_items w ON w.id=m.current_work_id AND w.swarm_id=g.id "
+                "JOIN tasks t ON t.id=w.task_id "
+                "JOIN task_attempts a ON a.task_id=t.id AND a.task_revision=t.revision "
+                "WHERE g.owner_id=? AND g.archived=0 AND m.retired_ms IS NULL "
+                "AND a.executor_kind='cli' AND a.finished_ms IS NULL AND a.launch_id IS NOT NULL "
+                "AND t.state IN ('queued','preparing','running','verifying','waiting_user') "
+                "AND a.attempt_no=(SELECT MAX(z.attempt_no) FROM task_attempts z WHERE z.task_id=t.id) "
+                "AND NOT EXISTS(SELECT 1 FROM task_session_closures c WHERE c.task_id=t.id AND c.state IN ('closing','closed')) "
+                "AND (? IS NULL OR g.id=?) "
+                "AND (? IS NULL OR a.session_id=?) "
+                "ORDER BY a.started_ms DESC, a.rowid DESC LIMIT 20",
+                (owner, body.swarmId, body.swarmId, body.sessionId, body.sessionId),
+            )
+
+        matches = await runtime.swarms.db.call(candidates)
+        for item in matches:
+            try:
+                result = await execute(
+                    [settings.cli_bin, "agent", "execution", "check-peer"],
+                    input_data=encoded(
+                        {"pid": peer, "pane": body.pane, "launchKey": item["launch_id"]}
+                    ).encode(),
+                    excluded_env=settings.provider_key_environments(),
+                    timeout=5,
+                    max_bytes=4096,
+                )
+            except (OSError, TimeoutError):
+                continue
+            if result["exitCode"]:
+                continue
+            binding = {
+                "taskId": item["task_id"],
+                "runId": item["run_id"],
+                "taskRevision": item["task_revision"],
+            }
+
+            def verify_current(db, item=item, binding=binding):
+                team = group(db, owner, item["swarm_id"])
+                bound_member(db, team, binding, active_run=True)
+                launch = row(
+                    db, "SELECT launch_id FROM task_attempts WHERE id=?", (item["run_id"],)
+                )
+                return launch["launch_id"] if launch else None
+
+            if await runtime.swarms.db.call(verify_current) != item["launch_id"]:
+                raise DomainError("TASK_RESULT_SUPERSEDED", 409)
+            token = self.issue(request, owner, item["swarm_id"], binding)
+            return {
+                "swarmId": item["swarm_id"],
+                "memberId": item["member_id"],
+                "memberName": item["member_name"],
+                "taskId": item["task_id"],
+                "runId": item["run_id"],
+                "taskRevision": item["task_revision"],
+                "credential": token,
+            }
+        raise DomainError("SWARM_MEMBER_CREDENTIAL_REQUIRED", 403)

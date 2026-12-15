@@ -9,6 +9,22 @@ from roami_agent.protocol.swarm_provider import provider_summary as public_provi
 from roami_agent.storage.database import row, rows
 
 MEMBER_MODEL_JOB = "swarm.member.select_model"
+WORKING_CHAT_STATES = {"queued", "preparing", "running", "verifying", "cancelling"}
+OFFLINE_CHAT_STATES = {"blocked", "unknown", "failed", "interrupted"}
+
+
+def member_chat_state(member, item=None):
+    if member.get("retiredAtMs") is not None or member.get("retired_ms") is not None:
+        return "retired"
+    state = item["state"] if item else "unassigned"
+    if state in WORKING_CHAT_STATES:
+        return "working"
+    if (
+        bool(member.get("intakePaused") or member.get("intake_paused"))
+        or state in OFFLINE_CHAT_STATES
+    ):
+        return "offline"
+    return "idle"
 
 
 def selection_status(job):
@@ -108,6 +124,7 @@ def member_list(db, sid, work):
             taskId=item["task_id"] if item else None,
             taskRevision=item["revision"] if item else None,
             state=item["state"] if item else "unassigned",
+            chatState=member_chat_state(member, item),
             memoryPath="members/" + member["id"] + "/memory.md",
             instance=instances.get(member["id"]),
             provider=provider_summary(db, member),

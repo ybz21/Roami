@@ -646,6 +646,42 @@ def _deliver_handoff(db, post_id, main_id, member_id):
     )
 
 
+def mentioned_member_ids_for_post(db, group, post_id):
+    """Return active member IDs explicitly @mentioned in a public post (excluding author)."""
+    post = row(
+        db,
+        "SELECT p.text,r.author_member_id FROM swarm_posts p "
+        "LEFT JOIN swarm_post_routes r ON r.post_id=p.id "
+        "WHERE p.id=? AND p.swarm_id=? AND p.private_member_id IS NULL",
+        (post_id, group["id"]),
+    )
+    if not post or "@" not in (post["text"] or ""):
+        return []
+    from roami_agent.storage.swarm_mentions import extract_mentions
+
+    members = rows(
+        db,
+        "SELECT id,name,current_work_id AS workId,retired_ms AS retiredAtMs,intake_paused AS intakePaused "
+        "FROM swarm_members WHERE swarm_id=? AND retired_ms IS NULL ORDER BY rowid",
+        (group["id"],),
+    )
+    if not members:
+        return []
+    mentions = extract_mentions(post["text"], {"members": members, "work": []})
+    author_id = post["author_member_id"]
+    result = []
+    for target in mentions["targets"]:
+        member = target["member"]
+        if (
+            member
+            and member["id"] != author_id
+            and member.get("retiredAtMs") is None
+            and not member.get("intakePaused")
+        ):
+            result.append(member["id"])
+    return result
+
+
 def project_post_handoffs(db, group, post_id):
     route = row(
         db,
@@ -661,24 +697,29 @@ def project_post_handoffs(db, group, post_id):
     kind, author_kind = route["kind"], route["author_kind"]
     main_id = group["conversation_id"]
     to_main = False
-    to_member = recipient if recipient != author else None
+    to_members = []
+    if recipient and recipient != author:
+        to_members.append(recipient)
     if kind in {"question", "blocker", "handoff"}:
         to_main = author_kind != "main"
     elif kind == "reply":
         parent = route["parent_member_id"]
         if (
-            not to_member
+            not to_members
             and parent
             and parent != author
             and row(db, "SELECT 1 FROM swarm_members WHERE id=? AND retired_ms IS NULL", (parent,))
         ):
-            to_member = parent
-        to_main = not to_member and route["parent_kind"] == "main" and author_kind != "main"
+            to_members.append(parent)
+        to_main = not to_members and route["parent_kind"] == "main" and author_kind != "main"
         settle_handoffs(db, group["id"], post_id=route["reply_to_post_id"])
-    else:
+    for mentioned_id in mentioned_member_ids_for_post(db, group, post_id):
+        if mentioned_id not in to_members:
+            to_members.append(mentioned_id)
+    if not to_members and not to_main:
         return False
-    if to_member:
-        _deliver_handoff(db, post_id, None, to_member)
+    for member_id in to_members:
+        _deliver_handoff(db, post_id, None, member_id)
     if to_main:
         _deliver_handoff(db, post_id, main_id, None)
     return to_main and author_kind == "member"

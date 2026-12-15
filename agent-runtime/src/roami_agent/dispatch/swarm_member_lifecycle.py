@@ -3,13 +3,104 @@
 import json
 
 from roami_agent.dispatch.swarm_member_stop import require_stopped_member_task
+from roami_agent.dispatch.task_cancellation import request_task_cancellation
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import identity, now_ms
 from roami_agent.protocol.serialization import encoded
-from roami_agent.storage.database import row, rows
+from roami_agent.storage.database import event, row, rows
 from roami_agent.storage.swarm_goal_pulse import configure as configure_pulse
 from roami_agent.storage.swarm_member_health import reset_after_restore
 from roami_agent.storage.swarm_repository import changed, enqueue, group, receipt
+from roami_agent.storage.task_session_closures import session_closure
+
+_STABLE_TASK_STATES = {"succeeded", "failed", "cancelled", "interrupted", "waiting_user"}
+
+
+def schedule_task_session_close(db, owner, task_id):
+    """Cancel active execution and enqueue session closure so no zombie session remains."""
+    task = row(db, "SELECT * FROM tasks WHERE id=? AND owner_id=?", (task_id, owner))
+    if not task:
+        return False
+    tree = (
+        "WITH RECURSIVE tree(id) AS ("
+        "SELECT ? UNION SELECT t.id FROM tasks t JOIN tree ON t.parent_task_id=tree.id) "
+    )
+    for job in rows(
+        db,
+        tree + "SELECT * FROM jobs WHERE aggregate_id IN (SELECT id FROM tree) "
+        "AND kind='task.steer' AND state='queued'",
+        (task_id,),
+    ):
+        payload = json.loads(job["payload_json"])
+        payload["status"] = "cancelled"
+        db.execute(
+            "UPDATE jobs SET state='done',payload_json=? WHERE id=?",
+            (encoded(payload), job["id"]),
+        )
+    if row(
+        db,
+        tree + "SELECT id FROM tasks WHERE id IN (SELECT id FROM tree) "
+        "AND state NOT IN ('succeeded','failed','cancelled','interrupted','waiting_user') LIMIT 1",
+        (task_id,),
+    ):
+        request_task_cancellation(db, owner, task_id)
+    run = row(
+        db,
+        "SELECT * FROM task_attempts WHERE task_id=? ORDER BY attempt_no DESC LIMIT 1",
+        (task_id,),
+    )
+    if not run:
+        return False
+    prior = session_closure(db, task_id)
+    if prior and prior["state"] in {"closing", "closed"}:
+        return False
+    native = row(db, "SELECT id FROM native_sessions WHERE task_id=?", (task_id,))
+    session_id = native["id"] if run["executor_kind"] == "native" and native else run["session_id"]
+    if not session_id:
+        return False
+    stamp = now_ms()
+    db.execute(
+        "INSERT INTO task_session_closures(task_id,task_revision,run_id,launch_id,session_id,state,updated_ms) "
+        "VALUES(?,?,?,?,?,'closing',?) ON CONFLICT(task_id) DO UPDATE SET "
+        "task_revision=excluded.task_revision,run_id=excluded.run_id,launch_id=excluded.launch_id,"
+        "session_id=excluded.session_id,state='closing',error_code=NULL,updated_ms=excluded.updated_ms",
+        (task_id, task["revision"], run["id"], run["launch_id"], session_id, stamp),
+    )
+    db.execute(
+        "INSERT INTO jobs(id,kind,aggregate_id,dedupe_key,payload_json,state,available_ms) "
+        "VALUES(?,'task.close_session',?,?,?,'queued',?) ON CONFLICT(dedupe_key) DO UPDATE SET "
+        "state='queued',payload_json=excluded.payload_json,available_ms=excluded.available_ms",
+        (
+            identity(),
+            task_id,
+            "close-session:" + task_id,
+            encoded({"owner": owner, "revision": task["revision"], "runId": run["id"]}),
+            stamp,
+        ),
+    )
+    event(
+        db,
+        task["origin_conversation_id"],
+        "task.session_closing",
+        {"taskId": task_id},
+        task_id=task_id,
+    )
+    return True
+
+
+def _stop_member_sessions(db, owner, member_id):
+    stopped = False
+    for task in rows(
+        db,
+        "SELECT DISTINCT t.id FROM tasks t WHERE t.id IN ("
+        "SELECT w.task_id FROM swarm_member_work b JOIN swarm_work_items w ON b.work_id=w.id "
+        "WHERE b.member_id=? AND w.task_id IS NOT NULL "
+        "UNION SELECT task_id FROM swarm_member_rounds WHERE member_id=?)",
+        (member_id, member_id),
+    ):
+        if schedule_task_session_close(db, owner, task["id"]):
+            stopped = True
+    return stopped
 
 
 def change_members(db, owner, sid, spec):
@@ -52,15 +143,17 @@ def change_members(db, owner, sid, spec):
                     updated = True
             elif (member["retired_ms"] is not None) != retire:
                 if retire:
-                    require_retirement_ready(
-                        db,
-                        owner,
-                        team,
-                        member,
-                        remove_from_delegation=remove_from_delegation,
-                    )
                     if remove_from_delegation:
                         _prune_member_from_delegations(db, sid, ident)
+                        _stop_member_sessions(db, owner, ident)
+                    else:
+                        require_retirement_ready(
+                            db,
+                            owner,
+                            team,
+                            member,
+                            remove_from_delegation=False,
+                        )
                     db.execute(
                         "UPDATE swarm_work_items SET dispatch_error='SWARM_MEMBER_RETIRED' "
                         "WHERE id IN (SELECT work_id FROM swarm_member_work WHERE member_id=?) "

@@ -1403,22 +1403,25 @@ async def test_prompt_supplies_current_team_memory_as_reference(collaboration, s
     assert memory["source"] in prompt[0]["content"]
 
 
-async def test_member_mentions_require_revision_and_preserve_bound_retry(collaboration):
+async def test_member_mentions_auto_resolve_revision_and_preserve_bound_retry(collaboration):
     swarms, created = collaboration
     await plan(swarms, created, [item("writer", executor="native")])
     await advance(swarms, created)
     work = (await swarms.snapshot("alice", created["id"]))["work"][0]
-    with pytest.raises(DomainError, match="TASK_REVISION_REQUIRED"):
-        await swarms.send(
-            "alice", created["id"], {"commandKey": "unsafe", "text": "@writer Improve output"}
-        )
-    spec = {"commandKey": "writer", "text": "@writer Improve output", "taskRevision": 1}
-    receipt = await swarms.send("alice", created["id"], spec)
+    auto = await swarms.send(
+        "alice", created["id"], {"commandKey": "auto-rev", "text": "@writer Improve output"}
+    )
+    assert auto["taskId"] == work["task_id"] and auto["revision"] == 1
     await swarms.db.call(
         lambda db: db.execute("UPDATE tasks SET revision=2 WHERE id=?", (work["task_id"],)),
         write=True,
     )
-    assert await swarms.send("alice", created["id"], spec) == receipt
+    assert (
+        await swarms.send(
+            "alice", created["id"], {"commandKey": "auto-rev", "text": "@writer Improve output"}
+        )
+        == auto
+    )
 
 
 async def test_registered_project_dispatch_ignores_legacy_client_directory(collaboration):

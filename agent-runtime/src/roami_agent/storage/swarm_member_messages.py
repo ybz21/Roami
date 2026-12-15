@@ -34,9 +34,10 @@ def message_page(db, owner, sid, member_id, *, before, limit):
         "p.private_member_id AS recipientMemberId,p.private_work_id AS workId,"
         "p.private_task_revision AS taskRevision "
         "FROM swarm_posts p LEFT JOIN tasks t ON t.id=p.task_id "
-        "JOIN swarm_work_items w ON w.id=p.private_work_id AND w.swarm_id=p.swarm_id "
-        "JOIN swarm_member_work b ON b.work_id=w.id AND b.member_id=p.private_member_id "
+        "LEFT JOIN swarm_work_items w ON w.id=p.private_work_id AND w.swarm_id=p.swarm_id "
+        "LEFT JOIN swarm_member_work b ON b.work_id=w.id AND b.member_id=p.private_member_id "
         "WHERE p.swarm_id=? AND p.private_member_id=? AND p.delivery_json IS NOT NULL "
+        "AND (p.private_work_id IS NULL OR b.member_id=p.private_member_id) "
         "AND (p.task_id IS NULL OR (t.owner_id=? AND t.origin_conversation_id=?)) "
         "AND (? IS NULL OR p.id<?) ORDER BY p.id DESC LIMIT ?",
         (sid, member_id, owner, team["conversation_id"], before, before, limit + 1),

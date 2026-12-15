@@ -3,12 +3,14 @@ package swarm
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/url"
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/ybz21/Roami/internal/agent"
 	"github.com/ybz21/Roami/internal/terminal/tmux"
@@ -133,6 +135,68 @@ func mutateSwarm(ctx context.Context, rt runtime.Runtime, command, path string, 
 			return err
 		}
 		return renderReceipt(w, raw, jsonOutput)
+	}
+	// Autonomous persistent member shortcut: inside a managed member pane,
+	// `roami swarm say [SWARM_ID] "message"` auto-identifies the member over
+	// the local Unix socket without interactive web login or manual task flags.
+	if command == "say" && o.value("file") == "" && o.value("to") == "" && os.Getenv("ROAMI_PANE") != "" && (path == "" || o.value("key") == "" || os.Getenv("ROAMI_AGENT_LAUNCH") != "") {
+		text := ""
+		if path == "" && len(o.args) == 1 {
+			text = o.args[0]
+		} else if len(o.args) >= 2 {
+			text = o.args[1]
+		}
+		if strings.TrimSpace(text) == "" {
+			return fmt.Errorf("message text is required")
+		}
+		client, err := newRuntimeClient(rt)
+		if err != nil {
+			return err
+		}
+		defer client.close()
+		swarmID := strings.TrimPrefix(path, "/v1/swarms/")
+		session, discoverErr := client.discoverMemberSession(ctx, swarmID)
+		if discoverErr == nil {
+			key := o.value("key")
+			if key == "" {
+				key = fmt.Sprintf("member-say-%d", time.Now().UnixNano())
+			}
+			memberBody := map[string]any{
+				"commandKey":   key,
+				"text":         text,
+				"taskId":       session.TaskID,
+				"runId":        session.RunID,
+				"taskRevision": session.TaskRevision,
+			}
+			for _, field := range []struct{ flag, key string }{{"kind", "kind"}, {"message-key", "messageKey"}, {"recipient-member", "recipientMemberId"}} {
+				if value := o.value(field.flag); value != "" {
+					memberBody[field.key] = value
+				}
+			}
+			if o.value("reply-to") != "" {
+				value, err := o.positive("reply-to")
+				if err != nil {
+					return err
+				}
+				memberBody["replyTo"] = value
+			}
+			memberPath, err := swarmPath(session.SwarmID)
+			if err != nil {
+				return err
+			}
+			raw, err := client.requestMemberWithCredential(ctx, memberPath, "/member-posts", memberBody, session.Credential)
+			if err != nil {
+				return err
+			}
+			return renderReceipt(w, raw, jsonOutput)
+		}
+		var rejected *runtimeError
+		if path == "" || !errors.As(discoverErr, &rejected) || (rejected.status != 403 && rejected.status != 404) {
+			return discoverErr
+		}
+	}
+	if path == "" {
+		return fmt.Errorf("managed swarm ID required (sw-...)")
 	}
 	var body map[string]any
 	var err error
