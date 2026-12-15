@@ -255,7 +255,7 @@ export class RoamiClient {
 
   async patchSession(
     sessionId: string,
-    patch: { title?: string; archived?: boolean; contextEnvelope?: Record<string, unknown> },
+    patch: { title?: string; model?: string; archived?: boolean; contextEnvelope?: Record<string, unknown> },
   ): Promise<SessionRecord> {
     return this.request('PATCH', `/sdk/sessions/${encodeURIComponent(sessionId)}`, patch)
   }

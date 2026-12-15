@@ -849,39 +849,309 @@
 }
 
 .roami-sdk-composer {
+  position: relative;
   border-top: 1px solid var(--border-subtle);
-  padding: 10px var(--sp-3);
+  padding: var(--sp-2) var(--sp-4);
+  background: var(--bg-base);
   flex-shrink: 0;
 }
 
 .roami-sdk-composer-box {
-  border: 1px solid var(--border);
+  position: relative;
+  width: 100%;
+  border: 1px solid var(--border-subtle);
   border-radius: var(--r-card);
   background: var(--bg-container);
-  padding: 8px 10px;
+  padding: var(--sp-3);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 0;
+}
+
+.roami-sdk-composer-box:focus-within {
+  border-color: var(--accent-border);
 }
 
 .roami-sdk-composer-box textarea {
   width: 100%;
+  min-width: 0;
   resize: none;
   border: 0;
   background: transparent;
   color: var(--text-bright);
-  font: var(--fs-sm)/1.5 inherit;
-  min-height: 44px;
-  max-height: 120px;
+  font: var(--fs-body)/1.6 inherit;
+  padding: var(--sp-1) var(--sp-1) var(--sp-3);
+  min-height: 60px;
+  max-height: 180px;
   outline: none;
 }
 
-.roami-sdk-composer-foot {
+.roami-sdk-composer-box textarea::placeholder {
+  color: var(--text-dim);
+}
+
+.roami-sdk-composer-bar {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--sp-2);
+  padding-top: var(--sp-1);
+}
+
+.roami-sdk-composer-leading,
+.roami-sdk-composer-end {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  flex: none;
+}
+
+.roami-sdk-composer-end {
+  margin-left: auto;
+}
+
+.roami-sdk-composer-settings {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+
+.roami-sdk-pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0 var(--sp-2);
+  gap: var(--sp-1);
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+
+.roami-sdk-pill.ico {
+  width: 32px;
+  padding: 0;
+  flex: none;
+}
+
+.roami-sdk-pill > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.roami-sdk-pill.model {
+  flex: 0 1 auto;
+  color: var(--text-bright);
+}
+
+.roami-sdk-pill.thinking {
+  flex: 0 1 auto;
+  max-width: 96px;
+  color: var(--text-dim);
+}
+
+.roami-sdk-pill.on {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.roami-sdk-pill.rec {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+:where(.roami-sdk[data-pointer="fine"]) .roami-sdk-pill:hover:not(:disabled) {
+  background: var(--sel-bg);
+  color: var(--text-bright);
+}
+
+.roami-sdk-pill:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.roami-sdk-send {
+  flex: none;
+  position: relative;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--accent-solid);
+  color: #ffffff;
+  cursor: pointer;
+  transition: opacity 0.15s, transform 0.12s;
+}
+
+.roami-sdk-send:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+:where(.roami-sdk[data-pointer="fine"]) .roami-sdk-send:not(:disabled):hover {
+  transform: scale(1.06);
+}
+
+.roami-sdk-send.stop {
+  background: var(--danger);
+}
+
+.roami-sdk-plus-menu {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: var(--sp-4);
+  z-index: 45;
+  width: min(272px, calc(100% - 32px));
+  padding: var(--sp-1);
+  border-radius: var(--r-sm);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+  max-height: min(60vh, 420px);
+  overflow-y: auto;
+}
+
+.roami-sdk-model-menu {
+  left: 52px;
+  width: min(296px, calc(100% - 32px));
+}
+
+.roami-sdk-effort-menu {
+  left: 112px;
+  width: min(200px, calc(100% - 32px));
+}
+
+.roami-sdk-plus-grp + .roami-sdk-plus-grp {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.roami-sdk-plus-head {
+  padding: 4px 8px 2px;
+  color: var(--text-dimmer);
+  font-size: var(--fs-micro);
+}
+
+.roami-sdk-plus-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
+  gap: var(--sp-2);
+  width: 100%;
+  min-height: 32px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: transparent;
+  color: var(--text-bright);
+  font: inherit;
+  font-size: var(--fs-sm);
+  text-align: left;
+  cursor: pointer;
+}
+
+.roami-sdk-plus-row .ic {
+  flex: 0 0 auto;
+  width: 15px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-dim);
+}
+
+.roami-sdk-plus-row[aria-checked="true"] .ic {
+  color: var(--accent);
+}
+
+.roami-sdk-plus-row .nm {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.roami-sdk-plus-row .val {
+  flex: 0 1 auto;
+  max-width: 112px;
+  color: var(--text-dim);
+  font-size: var(--fs-meta);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.roami-sdk-plus-row kbd {
+  flex: 0 0 auto;
+  padding: 1px 5px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-xs);
+  color: var(--text-dimmer);
+  font: 500 var(--fs-micro)/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+:where(.roami-sdk[data-pointer="fine"]) .roami-sdk-plus-row:not(:disabled):hover {
+  background: var(--sel-bg);
+}
+
+.roami-sdk-model-custom {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px 6px;
+}
+
+.roami-sdk-model-custom input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: var(--r-xs);
+  border: 1px solid var(--border);
+  background: var(--bg-base);
+  color: var(--text-bright);
+  font-size: var(--fs-meta);
+  outline: none;
+}
+
+.roami-sdk-model-custom input:focus {
+  border-color: var(--accent-border);
+}
+
+.roami-sdk[data-pointer="coarse"] .roami-sdk-pill {
+  height: 36px;
+  min-width: 36px;
+}
+
+.roami-sdk[data-pointer="coarse"] .roami-sdk-send {
+  width: 40px;
+  height: 40px;
+}
+
+.roami-sdk[data-pointer="coarse"] .roami-sdk-pill::after,
+.roami-sdk[data-pointer="coarse"] .roami-sdk-send::after {
+  content: '';
+  position: absolute;
+  left: -4px;
+  right: -4px;
+  top: 50%;
+  height: 44px;
+  transform: translateY(-50%);
 }
 
 .roami-sdk-chips { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }

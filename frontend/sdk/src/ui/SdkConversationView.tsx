@@ -1,29 +1,42 @@
-import { useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { SkillInput, TranscriptBlock } from '../client'
 import type { ChatTimelineItem } from '../react'
 import {
+  ArchiveIcon,
+  ArrowUpIcon,
+  BotIcon,
+  CheckIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   EditIcon,
   FileIcon,
   MicIcon,
   PaperclipIcon,
-  SendIcon,
+  PlusIcon,
+  SearchIcon,
   StopIcon,
   TerminalIcon,
 } from './icons'
+
+export type EffortLevel = 'default' | 'low' | 'medium' | 'high'
 
 export interface SdkConversationViewProps {
   messages: ChatTimelineItem[]
   awaitingReply: boolean
   busy: boolean
+  agent?: string
   agentDisplayName: string
+  model?: string
+  effort?: EffortLevel
   sessionTitle?: string
   workdir?: string
   draft: string
   onDraftChange: (next: string) => void
   onSend: () => void
   onInterrupt: () => void
+  onChangeModel?: (model: string) => void
+  onChangeEffort?: (effort: EffortLevel) => void
+  onCommand?: (command: string) => void
   onFilePick: (files: FileList | null) => void
   onVoiceToggle: () => void
   onOpenFile?: (path: string) => void
@@ -42,6 +55,23 @@ export interface SdkConversationViewProps {
   voiceNote: string | null
   zh: boolean
   messagesEndRef: React.RefObject<HTMLDivElement>
+}
+
+const AGENT_MODEL_PRESETS: Record<string, string[]> = {
+  claude: ['claude-sonnet-4-6', 'claude-opus-4-6', 'claude-haiku-4-5'],
+  codex: ['gpt-5.4', 'gpt-5.3-codex', 'o3'],
+  mcode: ['MiniMax-M2.5', 'MiniMax-Text-01'],
+  opencode: ['claude-sonnet-4-6', 'gpt-5.4'],
+  pi: ['claude-sonnet-4-6', 'gpt-5.4'],
+  antigravity: ['gemini-2.5-pro', 'claude-sonnet-4-6'],
+  roami: ['auto'],
+}
+
+function effortDisplay(effort: EffortLevel, zh: boolean): string {
+  if (effort === 'low') return zh ? '低' : 'Low'
+  if (effort === 'medium') return zh ? '中' : 'Medium'
+  if (effort === 'high') return zh ? '高' : 'High'
+  return zh ? '默认' : 'Default'
 }
 
 interface ToolInputParsed {
@@ -278,13 +308,19 @@ export function SdkConversationView(props: SdkConversationViewProps) {
     messages,
     awaitingReply,
     busy,
+    agent = '',
     agentDisplayName,
+    model = '',
+    effort = 'default',
     sessionTitle,
     workdir,
     draft,
     onDraftChange,
     onSend,
     onInterrupt,
+    onChangeModel,
+    onChangeEffort,
+    onCommand,
     onFilePick,
     onVoiceToggle,
     onOpenFile,
@@ -306,6 +342,56 @@ export function SdkConversationView(props: SdkConversationViewProps) {
   } = props
 
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const composerRef = useRef<HTMLDivElement>(null)
+  const composingRef = useRef(false)
+  const [composerMenu, setComposerMenu] = useState<'none' | 'plus' | 'model' | 'effort'>('none')
+  const [customModelDraft, setCustomModelDraft] = useState('')
+
+  useEffect(() => {
+    if (composerMenu === 'none') return
+    const onPointerDown = (e: MouseEvent) => {
+      if (composerRef.current && !composerRef.current.contains(e.target as Node)) {
+        setComposerMenu('none')
+      }
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setComposerMenu('none')
+    }
+    document.addEventListener('mousedown', onPointerDown)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown)
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [composerMenu])
+
+  const modelPresets = useMemo(() => {
+    const base = AGENT_MODEL_PRESETS[agent] || ['claude-sonnet-4-6', 'gpt-5.4']
+    const set = new Set<string>(base)
+    if (model.trim()) set.add(model.trim())
+    return Array.from(set)
+  }, [agent, model])
+
+  const showEffort = agent === 'claude' || agent === 'codex' || agent === 'mcode'
+  const stopOnly = awaitingReply && !draft.trim()
+  const submitDraft = () => {
+    if (busy || !draft.trim()) return
+    onSend()
+  }
+
+  const pickModel = (next: string) => {
+    const trimmed = next.trim()
+    if (!trimmed) return
+    setComposerMenu('none')
+    setCustomModelDraft('')
+    onChangeModel?.(trimmed)
+  }
+
+  const triggerInteractiveModel = () => {
+    setComposerMenu('none')
+    onCommand?.('/model')
+    if (allowTerminal && !showLiveTail) onToggleLiveTail()
+  }
 
   // Pair every tool_result with its originating tool_use ID so results attach inside the tool card
   // instead of flooding the conversation with separate "Tool Result" bubbles.
@@ -453,66 +539,252 @@ export function SdkConversationView(props: SdkConversationViewProps) {
         </div>
       )}
 
-      {/* Roami-style Composer */}
-      <div className="roami-sdk-composer">
-        <div className="roami-sdk-composer-box">
-          <textarea
-            value={draft}
-            onChange={(e) => onDraftChange(e.target.value)}
-            placeholder={
-              zh
-                ? `给 ${sessionTitle || agentDisplayName} 发消息…（Ctrl/Cmd+Enter 发送）`
-                : `Message ${sessionTitle || agentDisplayName}… (Ctrl/Cmd+Enter to send)`
-            }
-            onKeyDown={(e) => {
-              if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-                e.preventDefault()
-                onSend()
-              }
+      {/* Roami-style ConversationComposer */}
+      <div className="roami-sdk-composer" ref={composerRef}>
+        {allowFileUpload && (
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            style={{ display: 'none' }}
+            aria-label={zh ? '上传文件' : 'Upload files'}
+            onChange={(e) => {
+              onFilePick(e.target.files)
+              e.target.value = ''
             }}
           />
-          {voiceNote && <div className="roami-sdk-voice-note">{voiceNote}</div>}
-          <div className="roami-sdk-composer-foot">
-            <div className="roami-sdk-chips">
+        )}
+
+        {/* Popover: ComposerPlus ("+" menu) */}
+        {composerMenu === 'plus' && (
+          <div className="roami-sdk-plus-menu" role="menu" aria-label={zh ? '更多操作' : 'More actions'}>
+            <div className="roami-sdk-plus-grp">
+              <div className="roami-sdk-plus-head">{zh ? '带入上下文' : 'Context'}</div>
               {allowFileUpload && (
-                <>
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    multiple
-                    style={{ display: 'none' }}
-                    onChange={(e) => {
-                      onFilePick(e.target.files)
-                      e.target.value = ''
-                    }}
-                  />
-                  <button
-                    type="button"
-                    className="roami-sdk-icon-btn"
-                    disabled={busy}
-                    aria-label={zh ? '上传文件' : 'Upload files'}
-                    onClick={() => fileInputRef.current?.click()}
-                  >
-                    <PaperclipIcon />
-                  </button>
-                </>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="roami-sdk-plus-row"
+                  disabled={busy}
+                  onClick={() => {
+                    setComposerMenu('none')
+                    fileInputRef.current?.click()
+                  }}
+                >
+                  <span className="ic"><PaperclipIcon /></span>
+                  <span className="nm">{zh ? '上传文件到工作区' : 'Upload files to workspace'}</span>
+                </button>
               )}
               {enabledSkills.map((s) => (
                 <button
                   key={s.id || s.name}
                   type="button"
-                  className="roami-sdk-chip"
-                  onClick={() => onInsertSkill?.(s.name)}
+                  role="menuitem"
+                  className="roami-sdk-plus-row"
+                  onClick={() => {
+                    setComposerMenu('none')
+                    onInsertSkill?.(s.name)
+                  }}
                 >
-                  /{s.name}
+                  <span className="ic"><FileIcon /></span>
+                  <span className="nm">/{s.name}</span>
+                  <span className="val">Skill</span>
                 </button>
               ))}
             </div>
-            <div className="roami-sdk-composer-actions">
+
+            <div className="roami-sdk-plus-grp">
+              <div className="roami-sdk-plus-head">{zh ? '本轮运行' : 'This turn'}</div>
+              <button
+                type="button"
+                role="menuitem"
+                className="roami-sdk-plus-row"
+                onClick={() => setComposerMenu('model')}
+              >
+                <span className="ic"><BotIcon /></span>
+                <span className="nm">{zh ? '切换模型' : 'Switch model'}</span>
+                <span className="val">{model || (zh ? '默认' : 'Default')}</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="roami-sdk-plus-row"
+                disabled={busy}
+                onClick={() => {
+                  setComposerMenu('none')
+                  onCommand?.('/compact')
+                }}
+              >
+                <span className="ic"><ArchiveIcon /></span>
+                <span className="nm">{zh ? '压缩上下文' : 'Compact context'}</span>
+                <kbd>/compact</kbd>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="roami-sdk-plus-row"
+                disabled={busy}
+                onClick={() => {
+                  setComposerMenu('none')
+                  onCommand?.('/review')
+                }}
+              >
+                <span className="ic"><SearchIcon /></span>
+                <span className="nm">{zh ? '代码审查' : 'Code review'}</span>
+                <kbd>/review</kbd>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Popover: Model Picker */}
+        {composerMenu === 'model' && (
+          <div className="roami-sdk-plus-menu roami-sdk-model-menu" role="menu" aria-label={zh ? '切换模型' : 'Switch model'}>
+            <div className="roami-sdk-plus-grp">
+              <div className="roami-sdk-plus-head">{zh ? '选择模型' : 'Select model'}</div>
+              {modelPresets.map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={model === m}
+                  className="roami-sdk-plus-row"
+                  onClick={() => pickModel(m)}
+                >
+                  <span className="ic">{model === m ? <CheckIcon /> : <BotIcon />}</span>
+                  <span className="nm">{m}</span>
+                  {model === m && <span className="val">{zh ? '当前' : 'Active'}</span>}
+                </button>
+              ))}
+            </div>
+            <div className="roami-sdk-plus-grp">
+              <form
+                className="roami-sdk-model-custom"
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  pickModel(customModelDraft)
+                }}
+              >
+                <input
+                  value={customModelDraft}
+                  onChange={(e) => setCustomModelDraft(e.target.value)}
+                  placeholder={zh ? '输入自定义模型名…' : 'Custom model name…'}
+                  aria-label={zh ? '自定义模型名' : 'Custom model name'}
+                />
+                <button type="submit" className="roami-sdk-chip" disabled={!customModelDraft.trim()}>
+                  {zh ? '切换' : 'Apply'}
+                </button>
+              </form>
+              <button
+                type="button"
+                role="menuitem"
+                className="roami-sdk-plus-row"
+                onClick={triggerInteractiveModel}
+              >
+                <span className="ic"><TerminalIcon /></span>
+                <span className="nm">{zh ? '在终端交互选择' : 'Interactive picker in terminal'}</span>
+                <kbd>/model</kbd>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Popover: Thinking / Effort Picker */}
+        {composerMenu === 'effort' && (
+          <div className="roami-sdk-plus-menu roami-sdk-effort-menu" role="menu" aria-label={zh ? '思考强度' : 'Reasoning effort'}>
+            <div className="roami-sdk-plus-grp">
+              <div className="roami-sdk-plus-head">{zh ? '思考强度' : 'Reasoning effort'}</div>
+              {(['default', 'low', 'medium', 'high'] as EffortLevel[]).map((lvl) => (
+                <button
+                  key={lvl}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={effort === lvl}
+                  className="roami-sdk-plus-row"
+                  onClick={() => {
+                    setComposerMenu('none')
+                    onChangeEffort?.(lvl)
+                  }}
+                >
+                  <span className="ic">{effort === lvl ? <CheckIcon /> : null}</span>
+                  <span className="nm">{effortDisplay(lvl, zh)}</span>
+                  <span className="val">{lvl}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <form
+          className="roami-sdk-composer-box"
+          onSubmit={(e) => {
+            e.preventDefault()
+            submitDraft()
+          }}
+        >
+          <textarea
+            value={draft}
+            onChange={(e) => onDraftChange(e.target.value)}
+            placeholder={
+              zh
+                ? `给 ${sessionTitle || agentDisplayName} 发消息…`
+                : `Message ${sessionTitle || agentDisplayName}…`
+            }
+            onCompositionStart={() => { composingRef.current = true }}
+            onCompositionEnd={() => { composingRef.current = false }}
+            onKeyDown={(e) => {
+              if (composingRef.current || e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault()
+                submitDraft()
+              }
+            }}
+          />
+          {voiceNote && <div className="roami-sdk-voice-note">{voiceNote}</div>}
+
+          <div className="roami-sdk-composer-bar">
+            <div className="roami-sdk-composer-leading">
+              <button
+                type="button"
+                className={`roami-sdk-pill ico ${composerMenu === 'plus' ? 'on' : ''}`}
+                aria-label={zh ? '更多操作' : 'More actions'}
+                aria-expanded={composerMenu === 'plus'}
+                title={zh ? '上传文件、Skill、压缩上下文' : 'Files, skills, commands'}
+                onClick={() => setComposerMenu((m) => (m === 'plus' ? 'none' : 'plus'))}
+              >
+                <PlusIcon />
+              </button>
+            </div>
+
+            <div className="roami-sdk-composer-settings">
+              <button
+                type="button"
+                className={`roami-sdk-pill model ${composerMenu === 'model' ? 'on' : ''}`}
+                aria-label={zh ? '切换模型' : 'Switch model'}
+                aria-expanded={composerMenu === 'model'}
+                onClick={() => setComposerMenu((m) => (m === 'model' ? 'none' : 'model'))}
+              >
+                <span>{model || (zh ? '模型' : 'Model')}</span>
+                <ChevronDownIcon />
+              </button>
+              {showEffort && (
+                <button
+                  type="button"
+                  className={`roami-sdk-pill thinking ${composerMenu === 'effort' ? 'on' : ''}`}
+                  aria-label={zh ? '思考强度' : 'Reasoning effort'}
+                  aria-expanded={composerMenu === 'effort'}
+                  onClick={() => setComposerMenu((m) => (m === 'effort' ? 'none' : 'effort'))}
+                >
+                  <span>{effortDisplay(effort, zh)}</span>
+                </button>
+              )}
+            </div>
+
+            <div className="roami-sdk-composer-end">
               {allowVoiceInput && (
                 <button
                   type="button"
-                  className={`roami-sdk-icon-btn ${recording ? 'recording' : ''}`}
+                  className={`roami-sdk-pill ico ${recording ? 'rec' : ''}`}
                   disabled={transcribing}
                   aria-label={
                     recording
@@ -523,35 +795,40 @@ export function SdkConversationView(props: SdkConversationViewProps) {
                   onClick={onVoiceToggle}
                 >
                   <MicIcon />
-                  {(recording || transcribing) && (
-                    <span>{recording ? (zh ? '录音中' : 'Rec') : zh ? '识别中' : '…'}</span>
-                  )}
                 </button>
               )}
-              {awaitingReply ? (
+              {awaitingReply && !stopOnly && (
                 <button
                   type="button"
-                  className="roami-sdk-btn-stop"
+                  className="roami-sdk-pill ico"
                   aria-label={zh ? '中止当前执行' : 'Stop execution'}
                   onClick={onInterrupt}
                 >
                   <StopIcon />
-                  <span>{zh ? '停止' : 'Stop'}</span>
+                </button>
+              )}
+              {stopOnly ? (
+                <button
+                  type="button"
+                  className="roami-sdk-send stop"
+                  aria-label={zh ? '中止当前执行' : 'Stop execution'}
+                  onClick={onInterrupt}
+                >
+                  <StopIcon />
                 </button>
               ) : (
                 <button
-                  type="button"
-                  className="roami-sdk-btn-primary"
+                  type="submit"
+                  className="roami-sdk-send"
+                  aria-label={zh ? '发送' : 'Send'}
                   disabled={busy || !draft.trim()}
-                  onClick={onSend}
                 >
-                  <SendIcon />
-                  <span>{zh ? '发送' : 'Send'}</span>
+                  <ArrowUpIcon />
                 </button>
               )}
             </div>
           </div>
-        </div>
+        </form>
       </div>
     </>
   )
