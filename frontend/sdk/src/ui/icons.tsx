@@ -173,6 +173,53 @@ export function CloseIcon() {
   )
 }
 
+export function ArrowUpIcon() {
+  return (
+    <svg className="roami-sdk-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <line x1="12" y1="19" x2="12" y2="5" />
+      <polyline points="5 12 12 5 19 12" />
+    </svg>
+  )
+}
+
+export function BotIcon() {
+  return (
+    <svg className="roami-sdk-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="4" y="7" width="16" height="12" rx="3" />
+      <path d="M12 7V4" />
+      <circle cx="9.5" cy="13" r="1" fill="currentColor" stroke="none" />
+      <circle cx="14.5" cy="13" r="1" fill="currentColor" stroke="none" />
+    </svg>
+  )
+}
+
+export function ArchiveIcon() {
+  return (
+    <svg className="roami-sdk-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="3" y="4" width="18" height="4" rx="1" />
+      <path d="M5 8v11a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8" />
+      <line x1="10" y1="12" x2="14" y2="12" />
+    </svg>
+  )
+}
+
+export function SearchIcon() {
+  return (
+    <svg className="roami-sdk-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="11" cy="11" r="7" />
+      <line x1="20" y1="20" x2="16.65" y2="16.65" />
+    </svg>
+  )
+}
+
+export function CheckIcon() {
+  return (
+    <svg className="roami-sdk-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <polyline points="20 6 9 17 4 12" />
+    </svg>
+  )
+}
+
 export function AgentBrandMark({ kind, size = 14 }: { kind: AgentKind; size?: number }) {
   if (kind === 'claude' || kind === 'codex') {
     return (

@@ -138,6 +138,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const [awaitingReply, setAwaitingReply] = useState(false)
   const [tailLines, setTailLines] = useState<string[]>([])
   const [tailRunning, setTailRunning] = useState(false)
+  const [effort, setEffort] = useState<'default' | 'low' | 'medium' | 'high'>('default')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -873,10 +874,81 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     [client, ensureOrResumeSession, fetchTranscript, reportError, session],
   )
 
+  const sendCommand = useCallback(
+    async (command: string) => {
+      const cmd = command.trim()
+      if (!cmd) return null
+      setBusy(true)
+      setError(null)
+      try {
+        const active = session ?? (await ensureOrResumeSession())
+        if (!active) return null
+        const receipt = await client.sendMessage(active.sessionId, cmd)
+        void fetchTranscript(active)
+        return receipt
+      } catch (err) {
+        throw reportError(err)
+      } finally {
+        setBusy(false)
+      }
+    },
+    [client, ensureOrResumeSession, fetchTranscript, reportError, session],
+  )
+
+  const changeModel = useCallback(
+    async (nextModel: string) => {
+      const trimmed = nextModel.trim()
+      if (!trimmed) return null
+      setBusy(true)
+      setError(null)
+      try {
+        const active = session ?? (await ensureOrResumeSession())
+        if (!active) return null
+        const optimistic: SessionRecord = { ...active, model: trimmed }
+        setSession(optimistic)
+        setSessions((prev) => prev.map((s) => (s.sessionId === active.sessionId ? optimistic : s)))
+        try {
+          const updated = await client.patchSession(active.sessionId, { model: trimmed })
+          if (updated && updated.sessionId) {
+            const merged: SessionRecord = { ...active, ...updated, model: updated.model || trimmed }
+            setSession(merged)
+            setSessions((prev) => prev.map((s) => (s.sessionId === active.sessionId ? merged : s)))
+          }
+        } catch {
+          // Older remote servers may ignore model in PATCH; still dispatch /model to the live CLI.
+        }
+        await client.sendMessage(active.sessionId, `/model ${trimmed}`)
+        void fetchTranscript(optimistic)
+        return optimistic
+      } catch (err) {
+        throw reportError(err)
+      } finally {
+        setBusy(false)
+      }
+    },
+    [client, ensureOrResumeSession, fetchTranscript, reportError, session],
+  )
+
+  const changeEffort = useCallback(
+    async (nextEffort: 'default' | 'low' | 'medium' | 'high') => {
+      setEffort(nextEffort)
+      const cmd =
+        agent === 'claude'
+          ? nextEffort === 'default'
+            ? '/effort medium'
+            : `/effort ${nextEffort}`
+          : '/model'
+      return sendCommand(cmd)
+    },
+    [agent, sendCommand],
+  )
+
   return {
     agents,
     agentsLoaded,
     agent,
+    model: session?.model || opts.defaultModel?.[agent] || '',
+    effort,
     sessions,
     session,
     workspace,
@@ -904,6 +976,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     renameSession,
     deleteSession,
     switchAgent,
+    changeModel,
+    changeEffort,
+    sendCommand,
     setWorkdir,
     uploadDirectory,
     uploadFiles: uploadDirectory,

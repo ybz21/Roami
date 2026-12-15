@@ -315,7 +315,10 @@ describe('<RoamiAgentStudio /> remote embedding', () => {
       expect(screen.getByText('README.md')).toBeTruthy()
     })
 
-    // Verify rendered mode controls exist: upload file + voice input + live terminal tail + session list + reset + new
+    // Verify Roami-native composer controls: "+" menu, model switcher, reasoning effort, upload file, voice input, circular send
+    expect(screen.getByLabelText('更多操作')).toBeTruthy()
+    expect(screen.getByLabelText('切换模型')).toBeTruthy()
+    expect(screen.getByLabelText('思考强度')).toBeTruthy()
     expect(screen.getByLabelText('上传文件')).toBeTruthy()
     expect(screen.getByLabelText('语音输入')).toBeTruthy()
     expect(screen.getByLabelText('会话列表')).toBeTruthy()
@@ -323,9 +326,16 @@ describe('<RoamiAgentStudio /> remote embedding', () => {
     expect(screen.getByLabelText('新建会话')).toBeTruthy()
     expect(screen.getByText('实时输出（终端）')).toBeTruthy()
 
+    // Test model switching from composer popover
+    fireEvent.click(screen.getByLabelText('切换模型'))
+    fireEvent.click(screen.getByText('claude-opus-4-6'))
+    await waitFor(() => {
+      expect(sentMessages).toContain('/model claude-opus-4-6')
+    })
+
     const textarea = screen.getByPlaceholderText(/发消息/)
     fireEvent.change(textarea, { target: { value: '帮我看一下 README' } })
-    fireEvent.click(screen.getByText('发送'))
+    fireEvent.click(screen.getByLabelText('发送'))
 
     await waitFor(() => {
       expect(screen.getByText('这里是来自真实 Claude 会话的回复。')).toBeTruthy()

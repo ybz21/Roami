@@ -724,13 +724,19 @@ export function RoamiAgentStudio(props: RoamiAgentStudioProps) {
               messages={sessionState.messages}
               awaitingReply={sessionState.awaitingReply}
               busy={sessionState.busy}
+              agent={sessionState.agent}
               agentDisplayName={activeAgentInfo?.displayName || sessionState.agent || 'Agent'}
+              model={sessionState.model}
+              effort={sessionState.effort}
               sessionTitle={sessionState.session?.title}
               workdir={sessionState.workdir}
               draft={draft}
               onDraftChange={setDraft}
               onSend={handleSend}
               onInterrupt={() => void sessionState.interruptSession().catch(() => {})}
+              onChangeModel={(m) => void sessionState.changeModel(m).catch(() => {})}
+              onChangeEffort={(lvl) => void sessionState.changeEffort(lvl).catch(() => {})}
+              onCommand={(cmd) => void sessionState.sendCommand(cmd).catch(() => {})}
               onFilePick={(f) => void handleFilePick(f)}
               onVoiceToggle={() => void handleVoiceToggle()}
               onOpenFile={features.fileExplorer ? handleOpenFileInPane : undefined}

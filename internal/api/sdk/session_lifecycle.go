@@ -595,6 +595,7 @@ func (h *Handler) PatchSession(c *gin.Context) {
 	}
 	var req struct {
 		Title           *string        `json:"title,omitempty"`
+		Model           *string        `json:"model,omitempty"`
 		Archived        *bool          `json:"archived,omitempty"`
 		ContextEnvelope map[string]any `json:"contextEnvelope,omitempty"`
 	}
@@ -605,6 +606,9 @@ func (h *Handler) PatchSession(c *gin.Context) {
 	h.mu.Lock()
 	if req.Title != nil {
 		rec.Title = strings.TrimSpace(*req.Title)
+	}
+	if req.Model != nil {
+		rec.Model = strings.TrimSpace(*req.Model)
 	}
 	if req.ContextEnvelope != nil {
 		rec.ContextEnvelope = req.ContextEnvelope
