@@ -91,12 +91,22 @@ class RoleSpec(Payload):
     name: str = Field(min_length=1, max_length=80)
     executor: str = Field(pattern=EXECUTOR_PATTERN)
     duty: str = Field(min_length=1, max_length=8000)
+    model: str | None = Field(default=None, min_length=1, max_length=300)
 
 
 class RegisterMembers(Payload):
     commandKey: str = Field(min_length=1, max_length=200)
     expectedRevision: int = Field(ge=1)
     members: list[RoleSpec] = Field(min_length=1, max_length=100)
+
+
+class UpdateSwarmMember(Payload):
+    commandKey: str = Field(min_length=1, max_length=200)
+    expectedRevision: int = Field(ge=1)
+    name: str | None = Field(default=None, min_length=1, max_length=80)
+    duty: str | None = Field(default=None, min_length=1, max_length=8000)
+    executor: str | None = Field(default=None, pattern=EXECUTOR_PATTERN)
+    model: str | None = Field(default=None, max_length=300)
 
 
 class ChangeMembers(Payload):
@@ -106,6 +116,7 @@ class ChangeMembers(Payload):
     memberIds: list[Annotated[str, Field(min_length=1, max_length=200)]] = Field(
         min_length=1, max_length=100
     )
+    removeFromDelegation: StrictBool = False
 
 
 class ExecutionMember(Payload):
@@ -372,9 +383,21 @@ def mount_swarm_routes(app, runtime, *, socket_auth=None):
     async def register_members(sid: str, body: RegisterMembers, owner: HostOwner):
         return {"data": await runtime.swarms.register_members(owner, sid, body.model_dump())}
 
+    @app.patch("/v1/swarms/{sid}/members/{member_id}")
+    async def update_member(sid: str, member_id: str, body: UpdateSwarmMember, owner: HostOwner):
+        return {
+            "data": await runtime.swarms.update_member(
+                owner, sid, member_id, body.model_dump(exclude_unset=True)
+            )
+        }
+
     @app.post("/v1/swarms/{sid}/members/lifecycle")
     async def change_members(sid: str, body: ChangeMembers, owner: HostOwner):
-        return {"data": await runtime.swarms.change_members(owner, sid, body.model_dump())}
+        return {
+            "data": await runtime.swarms.change_members(
+                owner, sid, body.model_dump(exclude_defaults=True)
+            )
+        }
 
     @app.post("/v1/swarms/{sid}/execution-migrations")
     async def migrate_execution(sid: str, body: MigrateExecution, owner: HostOwner):

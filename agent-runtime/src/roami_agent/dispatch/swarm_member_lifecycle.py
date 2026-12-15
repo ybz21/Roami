@@ -1,9 +1,13 @@
 """Change the current roster without discarding a member's execution history."""
 
+import json
+
 from roami_agent.dispatch.swarm_member_stop import require_stopped_member_task
 from roami_agent.protocol.errors import DomainError
-from roami_agent.protocol.identity import now_ms
+from roami_agent.protocol.identity import identity, now_ms
+from roami_agent.protocol.serialization import encoded
 from roami_agent.storage.database import row, rows
+from roami_agent.storage.swarm_goal_pulse import configure as configure_pulse
 from roami_agent.storage.swarm_member_health import reset_after_restore
 from roami_agent.storage.swarm_repository import changed, enqueue, group, receipt
 
@@ -12,14 +16,17 @@ def change_members(db, owner, sid, spec):
     from roami_agent.dispatch.swarm_plans import SwarmPlans
 
     action, ids = spec.get("action"), spec.get("memberIds")
+    raw_remove = spec.get("removeFromDelegation", False)
     if (
         action not in ("retire", "restore", "pause_intake", "resume_intake")
         or not isinstance(ids, list)
         or not 1 <= len(ids) <= 100
         or any(not isinstance(ident, str) or not ident.strip() or len(ident) > 200 for ident in ids)
         or len(ids) != len(set(ids))
+        or type(raw_remove) is not bool
     ):
         raise DomainError("INVALID_SWARM_MEMBER_LIFECYCLE")
+    remove_from_delegation = raw_remove
 
     def apply():
         team = group(db, owner, sid)
@@ -45,7 +52,15 @@ def change_members(db, owner, sid, spec):
                     updated = True
             elif (member["retired_ms"] is not None) != retire:
                 if retire:
-                    require_retirement_ready(db, owner, team, member)
+                    require_retirement_ready(
+                        db,
+                        owner,
+                        team,
+                        member,
+                        remove_from_delegation=remove_from_delegation,
+                    )
+                    if remove_from_delegation:
+                        _prune_member_from_delegations(db, sid, ident)
                     db.execute(
                         "UPDATE swarm_work_items SET dispatch_error='SWARM_MEMBER_RETIRED' "
                         "WHERE id IN (SELECT work_id FROM swarm_member_work WHERE member_id=?) "
@@ -76,8 +91,54 @@ def change_members(db, owner, sid, spec):
     return receipt(db, owner, spec.get("commandKey"), {"swarmId": sid, **spec}, apply, swarm_id=sid)
 
 
-def require_retirement_ready(db, owner, team, member):
-    if row(
+def _prune_member_from_delegations(db, sid, member_id):
+    stamp = now_ms()
+    for delegation in rows(
+        db,
+        "SELECT * FROM swarm_goal_delegations WHERE swarm_id=? AND revoked_ms IS NULL "
+        "ORDER BY revision DESC",
+        (sid,),
+    ):
+        current = json.loads(delegation["member_ids_json"] or "[]")
+        if member_id not in current:
+            continue
+        remaining = [item for item in current if item != member_id]
+        db.execute(
+            "UPDATE swarm_goal_delegations SET revoked_ms=?,revoked_by_message_id=? WHERE id=?",
+            (stamp, delegation["source_message_id"], delegation["id"]),
+        )
+        if remaining:
+            previous = (
+                row(
+                    db,
+                    "SELECT max(revision) AS revision FROM swarm_goal_delegations WHERE swarm_id=?",
+                    (sid,),
+                )["revision"]
+                or 0
+            )
+            new_id = identity()
+            db.execute(
+                "INSERT INTO swarm_goal_delegations("
+                "id,swarm_id,revision,source_message_id,source_quote,source_sha256,"
+                "source_messages_json,member_ids_json,created_ms"
+                ") VALUES(?,?,?,?,?,?,?,?,?)",
+                (
+                    new_id,
+                    sid,
+                    previous + 1,
+                    delegation["source_message_id"],
+                    delegation["source_quote"],
+                    delegation["source_sha256"],
+                    delegation["source_messages_json"],
+                    encoded(remaining),
+                    stamp,
+                ),
+            )
+            configure_pulse(db, sid, new_id, stamp=stamp)
+
+
+def require_retirement_ready(db, owner, team, member, *, remove_from_delegation=False):
+    if not remove_from_delegation and row(
         db,
         "SELECT 1 FROM swarm_goal_delegations d, json_each(d.member_ids_json) m "
         "WHERE d.swarm_id=? AND d.revoked_ms IS NULL AND m.value=? LIMIT 1",

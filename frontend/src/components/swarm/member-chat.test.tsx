@@ -343,3 +343,43 @@ it('disables the wake composer while member intake is paused', async () => {
   expect(input.disabled).toBe(true)
   expect(screen.getByText('swarm.workspace.intakePaused')).toBeTruthy()
 })
+
+it('starts an unassigned active member directly from private chat', async () => {
+  state.sessions = []
+  const data = snapshot('claude')
+  data.work = []
+  data.members![0] = {
+    ...data.members![0],
+    workId: null, taskId: null, taskRevision: null, state: 'unassigned', roundCount: 0, instance: null, provider: null,
+  }
+  state.api.mockResolvedValue({ data: { kind: 'assigned', workId: 'w-new', memberId: 'member', taskRevision: 1 } })
+  render(view(data))
+  const input = await screen.findByPlaceholderText<HTMLTextAreaElement>('swarm.member.startPlaceholder')
+  expect(screen.getByText('swarm.member.unassignedStart')).toBeTruthy()
+  fireEvent.change(input, { target: { value: 'Start checking X metrics' } })
+  fireEvent.click(screen.getByRole('button', { name: 'common.send' }))
+  await waitFor(() => expect(state.api).toHaveBeenCalledWith('POST', '/agent/swarms/swarm/messages', {
+    audience: 'member', recipientMemberId: 'member', text: 'Start checking X metrics', commandKey: expect.any(String),
+  }))
+  expect(screen.getByText('swarm.member.startSent')).toBeTruthy()
+})
+
+it('allows retrying a pre-launch failed member directly from private chat', async () => {
+  state.sessions = []
+  const data = snapshot('claude')
+  data.work[0].state = 'failed'
+  data.work[0].attempt = { runId: 'run', state: 'failed', sessionId: null }
+  data.members![0].instance = null
+  data.members![0].provider = null
+  state.api.mockImplementation(async method => method === 'GET'
+    ? { data: { ...detail('claude'), attempts: [{ id: 'run', revision: 2, sessionId: null, state: 'failed', result: { outcomeKnown: true } }] } }
+    : { data: { ok: true } })
+  render(view(data))
+  const input = await screen.findByPlaceholderText<HTMLTextAreaElement>('swarm.member.wakePlaceholder')
+  expect(screen.getByText('swarm.member.prelaunchFailed')).toBeTruthy()
+  fireEvent.change(input, { target: { value: 'Retry launch now' } })
+  fireEvent.click(screen.getByRole('button', { name: 'common.send' }))
+  await waitFor(() => expect(state.api).toHaveBeenCalledWith('POST', '/agent/swarms/swarm/messages', expect.objectContaining({
+    audience: 'member', recipientMemberId: 'member', workId: 'work', taskRevision: 2, text: 'Retry launch now',
+  })))
+})

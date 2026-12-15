@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import type { ButtonHTMLAttributes, InputHTMLAttributes } from 'react'
+import type { ButtonHTMLAttributes, InputHTMLAttributes, TextareaHTMLAttributes } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import SwarmTeamSettings from './SwarmTeamSettings'
 import type { SwarmSnapshot } from './swarm-protocol'
@@ -30,7 +30,10 @@ vi.mock('antd', () => ({
   App: { useApp: () => ({ modal: { confirm: vi.fn() } }) },
   Button: ({ loading, htmlType, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { loading?: boolean; htmlType?: 'submit' }) => <button {...props} type={htmlType || 'button'} disabled={props.disabled || loading} />,
   Checkbox: ({ children }: { children: string }) => <label><input type="checkbox" />{children}</label>,
-  Input: (props: InputHTMLAttributes<HTMLInputElement>) => <input {...props} />,
+  Input: Object.assign(
+    (props: InputHTMLAttributes<HTMLInputElement>) => <input {...props} />,
+    { TextArea: ({ autoSize: _autoSize, ...props }: TextareaHTMLAttributes<HTMLTextAreaElement> & { autoSize?: unknown }) => <textarea {...props} /> },
+  ),
   Select: ({ options, onChange, value, disabled, 'aria-label': label }: { options: { label: string; value: string; disabled?: boolean }[]; value?: string; disabled?: boolean; onChange: (value: string) => void; 'aria-label'?: string }) =>
     <select value={value} disabled={disabled} aria-label={label} onChange={event => onChange(event.target.value)}>{options.map(({ label, ...option }) => <option key={option.value} {...option}>{label}</option>)}</select>,
 }))
@@ -271,5 +274,52 @@ it('exposes all five CLI executors and native when adding a team member', async 
   await waitFor(() => expect(test.api).toHaveBeenCalledWith('POST', '/agent/swarms/team/members', {
     commandKey: expect.any(String), expectedRevision: 1,
     members: [{ name: 'agy-role', executor: 'antigravity', duty: 'Review design' }],
+  }))
+})
+
+it('supports optional model when adding a member and edits member config via PATCH without pausing', async () => {
+  test.api.mockResolvedValue({ data: {} })
+  render(<SwarmTeamSettings data={swarm} members={[]} refresh={test.refresh} />)
+  fireEvent.change(screen.getByLabelText('swarm.settings.memberName'), { target: { value: 'ops' } })
+  fireEvent.change(screen.getByLabelText('swarm.settings.memberDuty'), { target: { value: 'Line 1\nLine 2' } })
+  fireEvent.change(screen.getByRole('combobox', { name: 'swarm.settings.memberModel' }), { target: { value: 'vision' } })
+  fireEvent.click(screen.getByRole('button', { name: 'swarm.settings.addMember' }))
+  await waitFor(() => expect(test.api).toHaveBeenCalledWith('POST', '/agent/swarms/team/members', {
+    commandKey: expect.any(String), expectedRevision: 1,
+    members: [{ name: 'ops', executor: 'claude', duty: 'Line 1\nLine 2', model: 'vision' }],
+  }))
+
+  cleanup()
+  test.api.mockClear()
+  const member = {
+    id: 'm1', name: 'ops', executor: 'claude', duty: 'Initial duty', state: 'unassigned',
+    registered: {
+      id: 'm1', swarm_id: 'team', name: 'ops', executor: 'claude', dutyPreview: 'Initial duty',
+      workId: null, taskId: null, taskRevision: null, state: 'unassigned', memoryPath: '', roundCount: 0, model: 'free',
+    },
+  }
+  render(<SwarmTeamSettings section="models" main={false} data={swarm} members={[member]} refresh={test.refresh} />)
+  fireEvent.change(screen.getByDisplayValue('ops'), { target: { value: 'ops-renamed' } })
+  fireEvent.change(screen.getByDisplayValue('Initial duty'), { target: { value: 'Updated\nduty' } })
+  fireEvent.change(screen.getByRole('combobox', { name: 'swarm.settings.executor' }), { target: { value: 'codex' } })
+  fireEvent.change(screen.getByRole('combobox', { name: 'swarm.settings.memberModel' }), { target: { value: 'vision' } })
+  fireEvent.click(screen.getByRole('button', { name: 'swarm.settings.save' }))
+  await waitFor(() => expect(test.api).toHaveBeenCalledWith('PATCH', '/agent/swarms/team/members/m1', {
+    expectedRevision: 1, commandKey: expect.any(String),
+    name: 'ops-renamed', duty: 'Updated\nduty', executor: 'codex', model: 'vision',
+  }))
+})
+
+it('exposes reconcile and cancel actions for an unconfirmed Main model selection', async () => {
+  test.pending = { state: 'unconfirmed', model: 'vision' }
+  test.api.mockResolvedValue({ data: { state: 'applied' } })
+  render(<SwarmTeamSettings section="models" data={{ ...swarm, mainState: 'cancelled' }} members={[]} refresh={test.refresh} />)
+  fireEvent.click(screen.getByRole('button', { name: 'swarm.settings.reconcileModel' }))
+  await waitFor(() => expect(test.api).toHaveBeenCalledWith('POST', '/agent/conversations/main/execution/model/reconcile', {
+    projectId: 'project', expectedGeneration: 7, commandKey: expect.any(String),
+  }))
+  fireEvent.click(screen.getByRole('button', { name: 'swarm.settings.cancelModel' }))
+  await waitFor(() => expect(test.api).toHaveBeenCalledWith('DELETE', '/agent/conversations/main/execution/model', {
+    projectId: 'project', expectedGeneration: 7, commandKey: expect.any(String),
   }))
 })

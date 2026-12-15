@@ -33,18 +33,20 @@ def message_page(db, owner, sid, member_id, *, before, limit):
         "SELECT p.id,p.text,p.created_ms AS createdMs,p.task_id AS taskId,"
         "p.private_member_id AS recipientMemberId,p.private_work_id AS workId,"
         "p.private_task_revision AS taskRevision "
-        "FROM swarm_posts p JOIN tasks t ON t.id=p.task_id "
+        "FROM swarm_posts p LEFT JOIN tasks t ON t.id=p.task_id "
         "JOIN swarm_work_items w ON w.id=p.private_work_id AND w.swarm_id=p.swarm_id "
         "JOIN swarm_member_work b ON b.work_id=w.id AND b.member_id=p.private_member_id "
         "WHERE p.swarm_id=? AND p.private_member_id=? AND p.delivery_json IS NOT NULL "
-        "AND t.owner_id=? AND t.origin_conversation_id=? "
+        "AND (p.task_id IS NULL OR (t.owner_id=? AND t.origin_conversation_id=?)) "
         "AND (? IS NULL OR p.id<?) ORDER BY p.id DESC LIMIT ?",
         (sid, member_id, owner, team["conversation_id"], before, before, limit + 1),
     )
     more = len(items) > limit
     items = items[:limit]
     for item in items:
-        if not task_in_team(team, row(db, "SELECT * FROM tasks WHERE id=?", (item["taskId"],))):
+        if item["taskId"] and not task_in_team(
+            team, row(db, "SELECT * FROM tasks WHERE id=?", (item["taskId"],))
+        ):
             raise DomainError("SWARM_MESSAGE_SCOPE_CONFLICT", 409)
         item["audience"] = "member"
     return {"items": items, "nextBefore": items[-1]["id"] if more else None}

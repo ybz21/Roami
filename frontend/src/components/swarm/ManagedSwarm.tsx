@@ -120,23 +120,36 @@ export default function ManagedSwarm({ id, onBack, openTerm, embedded = false, p
       await refresh()
     } finally { setBusy(false) }
   }
-  const memberCommand = useRef<{ action: string; id: string; revision: number; key: string }>()
-  const memberLifecycle = async (action: 'retire' | 'restore' | 'pause_intake' | 'resume_intake', memberId: string) => {
+  const memberCommand = useRef<{ action: string; id: string; revision: number; key: string; removeFromDelegation?: boolean }>()
+  const memberLifecycle = async (action: 'retire' | 'restore' | 'pause_intake' | 'resume_intake', memberId: string, options?: { removeFromDelegation?: boolean }) => {
     if (!data || busy) return
     setBusy(true)
-    if (!memberCommand.current || memberCommand.current.action !== action || memberCommand.current.id !== memberId || memberCommand.current.revision !== data.revision) {
-      memberCommand.current = { action, id: memberId, revision: data.revision, key: crypto.randomUUID() }
+    const prune = Boolean(options?.removeFromDelegation)
+    if (!memberCommand.current || memberCommand.current.action !== action || memberCommand.current.id !== memberId || memberCommand.current.revision !== data.revision || Boolean(memberCommand.current.removeFromDelegation) !== prune) {
+      memberCommand.current = { action, id: memberId, revision: data.revision, key: crypto.randomUUID(), removeFromDelegation: prune }
     }
     try {
-      await api('POST', `/agent/swarms/${encodeURIComponent(id)}/members/lifecycle`, { action, memberIds: [memberId], expectedRevision: data.revision, commandKey: memberCommand.current.key })
+      await api('POST', `/agent/swarms/${encodeURIComponent(id)}/members/lifecycle`, {
+        action, memberIds: [memberId], expectedRevision: data.revision, commandKey: memberCommand.current.key,
+        ...(prune ? { removeFromDelegation: true } : {}),
+      })
       memberCommand.current = undefined
       if (currentNodeId() === node) await refresh()
     } catch (cause) {
       if (currentNodeId() !== node) return
       const error = cause as { status?: number; apiError?: { code?: string } }
       if (error.status === 409) memberCommand.current = undefined
-      message.error(t(swarmActionErrorKey(error.apiError?.code) ?? (action === 'restore' ? 'swarm.member.restoreFailed' : 'swarm.workspace.memberActionFailed')))
+      const code = error.apiError?.code
+      message.error(t(swarmActionErrorKey(code) ?? (action === 'restore' ? 'swarm.member.restoreFailed' : 'swarm.workspace.memberActionFailed')))
       await refresh()
+      if (action === 'retire' && code === 'SWARM_MEMBER_DELEGATION_ACTIVE' && !prune && currentNodeId() === node) {
+        const target = members.find(member => member.id === memberId)
+        modal.confirm({
+          title: t('swarm.workspace.retireDelegationTitle', { name: target?.name || memberId }),
+          content: t('swarm.workspace.retireDelegationHint'),
+          onOk: () => memberLifecycle('retire', memberId, { removeFromDelegation: true }),
+        })
+      }
     } finally { setBusy(false) }
   }
   if (!data && missing && legacyPath) return <LegacySwarmHistory historyPath={legacyPath} onManage={onManage || onBack} />
@@ -217,7 +230,7 @@ export default function ManagedSwarm({ id, onBack, openTerm, embedded = false, p
     })
   }
   const canManageMember = (member: SwarmTeamMember) => Boolean(member.registered) && !data.archived && !busy
-  const disableRetire = (member: SwarmTeamMember) => member.state !== 'retired' && ['running', 'preparing', 'cancelling', 'unknown'].includes(member.state)
+  const disableRetire = (member: SwarmTeamMember) => member.state !== 'retired' && ['running', 'preparing', 'cancelling', 'queued', 'verifying', 'unknown'].includes(member.state)
   const scopeActions = inspectedMember && <section className="swarm-settings-member-actions">
     {inspectedMember.state !== 'retired' && <><p role="status">{t(inspectedMember.registered?.intakePaused === true ? 'swarm.workspace.intakePaused' :
       inspectedMember.registered?.intakePaused === false ? 'swarm.workspace.intakeOpen' : 'swarm.workspace.intakeUnsupported')}</p>
@@ -228,7 +241,10 @@ export default function ManagedSwarm({ id, onBack, openTerm, embedded = false, p
           onOk: () => memberLifecycle(inspectedMember.registered!.intakePaused ? 'resume_intake' : 'pause_intake', inspectedMember.id),
         })}>{t(inspectedMember.registered.intakePaused ? 'swarm.workspace.resumeIntake' : 'swarm.workspace.pauseIntake')}</button>}</>}
     <button type="button" className="tt-act" disabled={!canManageMember(inspectedMember) || disableRetire(inspectedMember)} onClick={() => transition(inspectedMember)}>{t(inspectedMember.state === 'retired' ? 'swarm.member.restore' : 'swarm.workspace.retire')}</button>
-    {disableRetire(inspectedMember) && <p className="swarm-note">{t('swarm.workspace.retireBlocked')}</p>}
+    {disableRetire(inspectedMember) && <div className="swarm-detail-actions">
+      <p className="swarm-note">{t('swarm.workspace.retireBlocked')}</p>
+      {inspectedMember.work?.task_id && <button type="button" className="tt-act" onClick={() => openAgentPage('tasks', inspectedMember.work!.task_id!)}>{t('swarm.managed.openTask')}</button>}
+    </div>}
   </section>
   const workControl = <section className="swarm-team-controls">
     <h3>{t('swarm.workspace.workControl')}</h3>
@@ -303,7 +319,7 @@ export default function ManagedSwarm({ id, onBack, openTerm, embedded = false, p
           <SwarmMainChat key={nodeApi('/agent/conversations/' + data.mainConversationId)} conversationId={data.mainConversationId} projectId={data.target?.projectId} identityKind={identityKind} workPaused={Boolean(data.workPause)} onSent={refresh} /> :
           <p role="alert" className="swarm-note">{t('swarm.relations.mainUnavailable')}</p> :
           currentMember?.registered ? <SwarmMemberChat key={panelKey + ':' + currentMember.id} data={data} member={currentMember} onMain={() => openChat('main')} onGroup={() => openChat('group')} onSession={openTerm} onChanged={refresh} actionsContainer={chatActions} /> :
-          <SwarmChat members={members} currentMembers={currentMembers} key={panelKey + ':' + recipient} data={data} recipient={recipient} legacySharedDelivery={!embedded} selected={selected} onSelect={openChat} onWork={openWork} onSession={openTerm} onSent={refresh} />}
+          <SwarmChat members={members} currentMembers={[...currentMembers, ...registeredUnassigned]} key={panelKey + ':' + recipient} data={data} recipient={recipient} legacySharedDelivery={!embedded} selected={selected} onSelect={openChat} onWork={openWork} onSession={openTerm} onSent={refresh} />}
       </section>
       {!phone && workspaceVisible && <SwarmWorkspaceDivider key={panelKey} width={workspaceSize.width || 0} min={workspaceSize.min} max={workspaceSize.max} onResize={workspaceSize.resize} />}
       {!phone && workspaceVisible && <aside className="swarm-collaboration-pane" aria-label={t('swarm.workspace.open')}>{panel ? management : workspace}</aside>}
@@ -319,7 +335,7 @@ export default function ManagedSwarm({ id, onBack, openTerm, embedded = false, p
   </div></RestrictedMarkdown.Provider>
 }
 
-type SendKey = { key: string; payload: string; body?: { text: string; workId?: string; taskRevision?: number | null } }
+type SendKey = { key: string; payload: string; body?: { text: string; workId?: string; taskRevision?: number | null; recipientMemberId?: string } }
 const emptySendKey = (): SendKey => ({ key: crypto.randomUUID(), payload: '' })
 
 function loadThread(storageKey: string, legacyKey: string, recipient: string, members: SwarmTeamMember[]) {
@@ -506,21 +522,54 @@ function SwarmChat({ data, members, currentMembers, recipient, selected, legacyS
     } catch { if (alive.current && latestScope.current === requestedScope) fallback() }
     finally { openingRef.current = false; if (alive.current) setOpening(false) }
   }
+  const matchMention = (input: string, pool: SwarmTeamMember[]) => {
+    const trimmed = input.trimStart()
+    if (!trimmed.startsWith('@')) return null
+    const rest = trimmed.slice(1)
+    const token = /^([^\s]+)(?:\s+|$)/.exec(rest)?.[1]
+    if (token && ['leader', 'main'].includes(token.toLowerCase())) {
+      return { addressedMain: true, matches: [] as SwarmTeamMember[] }
+    }
+    const candidates = new Map<string, SwarmTeamMember[]>()
+    for (const entry of pool) {
+      for (const alias of [entry.name, entry.registered?.name]) {
+        if (!alias) continue
+        const list = candidates.get(alias) || []
+        if (!list.includes(entry)) list.push(entry)
+        candidates.set(alias, list)
+      }
+    }
+    const ordered = [...candidates.entries()].sort((a, b) => b[0].length - a[0].length)
+    for (const [alias, matched] of ordered) {
+      if (rest.startsWith(alias) && (rest.length === alias.length || /\s/.test(rest[alias.length]))) {
+        return { addressedMain: false, matches: matched }
+      }
+    }
+    if (token) return { addressedMain: false, matches: [] as SwarmTeamMember[] }
+    return null
+  }
   const legacyDirect = !legacySharedDelivery && scope !== 'group' && scope !== 'main'
   const send = async () => {
-    if (!draft.trim() || sendingRef.current || legacyDirect || data.archived) return
-    const mention = /^\s*@([^\s]+)(?:\s+|$)/.exec(draft)?.[1]
+    if (!draft.trim() || sendingRef.current || legacyDirect || data.archived || Boolean(data.workPause)) return
     const target = thread === 'group' ? 'main' : thread
-    const addressedMain = ['leader', 'main'].includes(mention?.toLowerCase() || '')
-    const matches = mention ? (scope === 'group' ? currentMembers : members).filter(member => member.name === mention || member.registered?.name === mention) : []
-    if (mention && !addressedMain && matches.length !== 1) { message.error(t('swarm.member.recipientUnavailable')); return }
-    const destination = scope === 'group' ? addressedMain || !mention ? target : matches[0].id : scope
+    const primaryPool = scope === 'group' ? currentMembers : members
+    const parsed = matchMention(draft, primaryPool)
+    const addressedMain = Boolean(parsed?.addressedMain)
+    const matches = parsed?.matches || []
+    if (parsed && !addressedMain && matches.length !== 1) { message.error(t('swarm.member.recipientUnavailable')); return }
+    const destination = scope === 'group' ? addressedMain || !parsed ? target : matches[0].id : scope
     const member = swarmMember(members, destination)
     const work = member?.work
-    if (scope !== 'group' && mention && (addressedMain || matches[0]?.id !== currentMember?.id)) { message.error(t('swarm.conversation.recipientConflict')); return }
-    if (destination !== 'main' && (!work?.task_id || !work.revision || member?.registered?.instance && ['closed', 'closing', 'unknown'].includes(member.registered.instance.state))) { message.error(t('swarm.member.recipientUnavailable')); return }
-    let body = { text: draft.trim(), ...(work ? { workId: work.id, taskRevision: work.revision } : {}) }
-    const payload = JSON.stringify({ text: body.text, workId: body.workId })
+    if (scope !== 'group' && parsed && (addressedMain || matches[0]?.id !== currentMember?.id)) { message.error(t('swarm.conversation.recipientConflict')); return }
+    const canStartUnassigned = Boolean(scope === 'group' && member?.registered && member.state !== 'retired' && !member.registered.retiredAtMs && (!member.registered.workId || (member.work && !member.work.task_id && !member.work.dependencies.length)))
+    const closedInstance = Boolean(member?.registered?.instance && ['closed', 'closing', 'unknown'].includes(member.registered.instance.state))
+    if (destination !== 'main' && (closedInstance || (!canStartUnassigned && (!work?.task_id || !work.revision)))) { message.error(t('swarm.member.recipientUnavailable')); return }
+    let body: { text: string; workId?: string; taskRevision?: number | null; recipientMemberId?: string } = {
+      text: draft.trim(),
+      ...(work?.task_id ? { workId: work.id, taskRevision: work.revision } : {}),
+      ...(destination !== 'main' && member?.registered ? { recipientMemberId: member.id } : {}),
+    }
+    const payload = JSON.stringify({ text: body.text, workId: body.workId, recipientMemberId: body.recipientMemberId })
     let sendKey = pendingRef.current
     if (sendKey.payload && payload !== sendKey.payload) sendKey = emptySendKey()
     if (sendKey.payload === payload && sendKey.body) body = sendKey.body
@@ -545,7 +594,8 @@ function SwarmChat({ data, members, currentMembers, recipient, selected, legacyS
       if (alive.current && nodeApi('/agent/swarms/' + data.id) === requestedNode) {
         const error = cause as { status?: number; apiError?: { code?: string } }
         if (error.status === 409) setPending(emptySendKey())
-        message.error(t(error.apiError?.code === 'SWARM_MEMBER_INTAKE_PAUSED' ? 'swarm.workspace.intakePaused' : 'swarm.managed.sendFailed'))
+        const code = error.apiError?.code
+        message.error(t(code === 'SWARM_MEMBER_INTAKE_PAUSED' ? 'swarm.workspace.intakePaused' : (swarmActionErrorKey(code) ?? 'swarm.managed.sendFailed')))
       }
     } finally {
       sendingRef.current = false
@@ -577,8 +627,13 @@ function SwarmChat({ data, members, currentMembers, recipient, selected, legacyS
         {scope === 'group' && item.work && <div className="swarm-chat-task-actions"><button type="button" className="tt-act" onClick={() => onWork(item.work!)}>{t('swarm.managed.openTask')}</button>{currentMembers.some(member => member.work?.id === item.work?.id) && <button type="button" className="tt-act" onClick={() => chooseRecipient(item.work!.id)}>{t('swarm.managed.replyMember')}</button>}</div>}
       </article>
     })}
-  </div>{legacyDirect && <p role="status" className="swarm-work-status">{t('swarm.workspace.privateUnavailable')}</p>}<ConversationComposer className="swarm-chat-composer" value={draft} onChange={editDraft} label={t('swarm.managed.messages')} placeholder={scope === 'group' ? t('swarm.conversation.groupPlaceholder') : t('chat.sendTo', { name: currentMember?.name || '' })} disabled={data.archived} maxLength={8000}
-    send={{ label: t('common.send'), pending: sending, disabled: legacyDirect || unavailableRecipient || unavailableSession || Boolean(currentMember && !currentWork), onClick: () => void send() }}
-    suggestions={scope === 'group' && /^\s*@[^\s]*$/.test(draft) && <div className="swarm-detail-actions">{[{ name: 'leader', id: 'main' }, ...currentMembers.map(member => ({ name: member.name, id: member.id }))].filter(member => member.name.toLowerCase().startsWith(draft.trim().slice(1).toLowerCase())).map(member => <button type="button" key={member.id} className="tt-act" onClick={() => { editDraft('@' + member.name + ' '); chatSection.current?.querySelector<HTMLTextAreaElement>('textarea')?.focus() }}>{'@' + member.name}</button>)}</div>} />
+  </div>{scope === 'group' && data.workPause && <p className="swarm-work-status">{t('swarm.work.groupPaused')}</p>}{legacyDirect && <p role="status" className="swarm-work-status">{t('swarm.workspace.privateUnavailable')}</p>}<ConversationComposer className="swarm-chat-composer" value={draft} onChange={editDraft} label={t('swarm.managed.messages')} placeholder={scope === 'group' ? t('swarm.conversation.groupPlaceholder') : t('chat.sendTo', { name: currentMember?.name || '' })} disabled={data.archived || Boolean(data.workPause)} maxLength={8000}
+    send={{ label: t('common.send'), pending: sending, disabled: legacyDirect || Boolean(data.workPause) || unavailableRecipient || unavailableSession || Boolean(currentMember && !currentWork), onClick: () => void send() }}
+    suggestions={scope === 'group' && /^\s*@[^\n]*$/.test(draft) && (() => {
+      const query = draft.trimStart().slice(1).toLowerCase()
+      const options = [{ name: 'leader', id: 'main' }, ...currentMembers.map(member => ({ name: member.name, id: member.id }))]
+        .filter(member => member.name.toLowerCase().startsWith(query))
+      return options.length > 0 && <div className="swarm-detail-actions">{options.map(member => <button type="button" key={member.id} className="tt-act" onClick={() => { editDraft('@' + member.name + ' '); chatSection.current?.querySelector<HTMLTextAreaElement>('textarea')?.focus() }}>{'@' + member.name}</button>)}</div>
+    })()} />
   </section>
 }

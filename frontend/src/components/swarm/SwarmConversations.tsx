@@ -37,7 +37,10 @@ export default function SwarmConversations({ members, historical = [], retired =
     </Dropdown>
   }
   const memberRow = (member: SwarmTeamMember) => row(member.id, label(member),
-    <span style={{ color: `var(${swarmStateToken(member.state)})` }}>{t(`swarm.managed.state.${member.state}`)}</span>, member)
+    <>
+      <span style={{ color: `var(${swarmStateToken(member.state)})` }}>{t(`swarm.managed.state.${member.state}`)}</span>
+      {member.state !== 'retired' && member.registered?.intakePaused && <> · <span>{t('swarm.workspace.intakePausedBadge')}</span></>}
+    </>, member)
   return <nav className="swarm-conversations" aria-label={t('swarm.conversation.list')} onScroll={() => setContext('')}>
     <div className="swarm-conversation-row" data-selected={selected === 'group'}>
       <button type="button" className="swarm-conversation-choice" aria-label={t('swarm.managed.tab.chat')} aria-pressed={selected === 'group'} onClick={() => onSelect('group')}><strong>{t('swarm.managed.tab.chat')}</strong><small>{t('swarm.conversation.groupRole')}</small></button>

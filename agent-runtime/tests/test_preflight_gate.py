@@ -3149,3 +3149,106 @@ async def test_prepare_rebuild_reconciles_unknown_status_into_typed_gateway_erro
     assert exc.value.code == "MODEL_ROUTE_NO_AVAILABLE_MEMBER"
     assert len(reconciled_keys) == 1
     assert reconciled_keys[0].startswith("native-rebuild:")
+
+
+@pytest.mark.parametrize(
+    "historical_result",
+    [
+        {
+            "state": "failed",
+            "errorCode": "MODEL_ROUTE_NO_AVAILABLE_MEMBER",
+            "inputStopped": True,
+            "outcomeKnown": True,
+            "finishedMs": 1_000,
+        },
+        {
+            "state": "failed",
+            "errorCode": "WORKSPACE_OUTCOME_UNKNOWN",
+            "executionStarted": False,
+            "finishedMs": 1_000,
+        },
+    ],
+)
+async def test_prepare_rebuild_mints_retry_key_after_historical_terminal_failure(
+    tmp_path, historical_result
+):
+    from roami_agent.providers.native_revival import prepare_rebuild
+
+    fixture = RebuildFixture(tmp_path)
+    proof = fixture.register(
+        launch_key="origin",
+        session_id="session-old",
+        provider_id="provider-old",
+        executor="claude",
+        model="workbuddy",
+        already_closed=True,
+    )
+    binding = {
+        "launch_key": "origin",
+        "session_id": "session-old",
+        "provider_id": "provider-old",
+        "executor": "claude",
+        "model": "workbuddy",
+        "generation": 1,
+        "binding_json": json.dumps(proof["sessionBinding"]),
+    }
+    launched_keys = []
+
+    async def command(sub, *args, spec=None):
+        if sub == "launch":
+            launched_keys.append(spec["key"])
+            if len(launched_keys) == 1:
+                return {"session": "exec-stale", "state": "failed", "result": historical_result}
+        return await fixture.command(sub, *args, spec=spec)
+
+    prepared = await prepare_rebuild(command, binding, fence="fence-1", attempt_id="res-42")
+    assert prepared["ready"] is True
+    assert len(launched_keys) == 2
+    assert launched_keys[0] != launched_keys[1]
+    assert launched_keys[1].startswith("native-rebuild:")
+    assert fixture.actual_launches == 1
+
+
+async def test_prepare_rebuild_does_not_double_launch_same_attempt_failure(tmp_path):
+    from roami_agent.providers.native_revival import prepare_rebuild
+
+    fixture = RebuildFixture(tmp_path)
+    proof = fixture.register(
+        launch_key="origin",
+        session_id="session-old",
+        provider_id="provider-old",
+        executor="claude",
+        model="workbuddy",
+        already_closed=True,
+    )
+    binding = {
+        "launch_key": "origin",
+        "session_id": "session-old",
+        "provider_id": "provider-old",
+        "executor": "claude",
+        "model": "workbuddy",
+        "generation": 1,
+        "binding_json": json.dumps(proof["sessionBinding"]),
+    }
+    launched_keys = []
+
+    async def command(sub, *args, spec=None):
+        if sub == "launch":
+            launched_keys.append(spec["key"])
+            return {
+                "session": "exec-fresh",
+                "state": "failed",
+                "result": {
+                    "state": "failed",
+                    "errorCode": "MODEL_ROUTE_NO_AVAILABLE_MEMBER",
+                    "inputStopped": True,
+                    "outcomeKnown": True,
+                    "finishedMs": 9_999_999_999_999,
+                },
+            }
+        return await fixture.command(sub, *args, spec=spec)
+
+    with pytest.raises(DomainError) as exc:
+        await prepare_rebuild(command, binding, fence="fence-1", attempt_id="res-43")
+    assert exc.value.code == "MODEL_ROUTE_NO_AVAILABLE_MEMBER"
+    assert len(launched_keys) == 1

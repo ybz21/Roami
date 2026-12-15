@@ -57,15 +57,21 @@ def ensure_native_instance(db, member):
 def native_task_instance(db, owner, main_cid, ident, key):
     value = row(
         db,
-        "SELECT i.*,g.conversation_id AS main_cid,w.id AS work_id FROM swarm_member_instances i JOIN swarm_members m ON m.id=i.member_id JOIN swarm_groups g ON g.id=m.swarm_id LEFT JOIN swarm_work_items w ON w.id=m.current_work_id WHERE i.id=? AND i.owner_id=? AND m.executor='native' AND m.retired_ms IS NULL",
+        "SELECT i.*,g.conversation_id AS main_cid,w.id AS work_id,w.execution_generation AS work_generation "
+        "FROM swarm_member_instances i JOIN swarm_members m ON m.id=i.member_id "
+        "JOIN swarm_groups g ON g.id=m.swarm_id LEFT JOIN swarm_work_items w ON w.id=m.current_work_id "
+        "WHERE i.id=? AND i.owner_id=? AND m.executor='native' AND m.retired_ms IS NULL",
         (ident, owner),
     )
-    if (
-        not value
-        or value["main_cid"] != main_cid
-        or not value["work_id"]
-        or key != "swarm.work:" + value["work_id"]
-    ):
+    generation = value["work_generation"] if value else None
+    expected_key = (
+        "swarm.work:"
+        + value["work_id"]
+        + (":generation:" + str(generation) if (generation or 1) > 1 else "")
+        if value and value["work_id"]
+        else None
+    )
+    if not value or value["main_cid"] != main_cid or not value["work_id"] or key != expected_key:
         raise DomainError("MEMBER_INSTANCE_BINDING_CONFLICT", 409)
     conversation = owned(db, owner, value["conversation_id"])
     if conversation["active_branch_id"] != value["branch_id"]:

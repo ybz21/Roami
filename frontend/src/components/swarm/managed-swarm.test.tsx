@@ -597,7 +597,7 @@ it('keeps planned current roles selectable and excludes retired roles from the s
   expect(screen.getByRole('button', { name: 'Analysis', pressed: true })).toBeTruthy()
   expect(document.querySelector('.swarm-conversation-pane')?.getAttribute('data-recipient')).toBe('analyst')
   expect(screen.getByTestId('studio-selection').textContent).toContain('analyst')
-  expect(screen.queryByRole('textbox')).toBeNull()
+  expect(screen.getByPlaceholderText('swarm.member.startPlaceholder')).toBeTruthy()
   expect(terminal).not.toHaveBeenCalled()
   expect(test.api).not.toHaveBeenCalled()
   fireEvent.click(screen.getByRole('button', { name: 'Comments', pressed: false }))
@@ -635,15 +635,14 @@ it('restores an exact old work draft to the stable role without changing its des
   expect(test.api.mock.calls[1][2]).toMatchObject({ audience: 'member', recipientMemberId: 'role', workId: 'work', taskRevision: 1 })
   expect(within(screen.getByRole('navigation', { name: 'swarm.conversation.list' })).getAllByRole('button', { name: 'frontend' })).toHaveLength(1)
 })
-it('keeps an idle registered role visible but never sends its draft through Main implicitly', () => {
+it('keeps an idle registered role visible and lets it start directly without routing through Main', () => {
   registeredTeam(); test.data!.work = []
   Object.assign(test.data!.members![0], { workId: null, taskId: null, taskRevision: null, state: 'unassigned' })
   render(<ManagedSwarm id="sw-one" onBack={vi.fn()} openTerm={vi.fn()} />)
   fireEvent.click(screen.getByRole('button', { name: 'frontend', pressed: false }))
   expect(document.querySelector('.swarm-conversation-pane')?.getAttribute('data-recipient')).toBe('role')
-  expect(screen.queryByRole('textbox')).toBeNull()
-  expect(screen.queryByRole('button', { name: 'common.send' })).toBeNull()
-  expect(screen.getByText('swarm.member.unassigned')).toBeTruthy()
+  expect(screen.getByPlaceholderText('swarm.member.startPlaceholder')).toBeTruthy()
+  expect(screen.getByText('swarm.member.unassignedStart')).toBeTruthy()
   expect(test.api).not.toHaveBeenCalled()
 })
 it('does not reconstruct people from tasks when the registered team response is incomplete', () => {
@@ -1228,4 +1227,54 @@ it('keeps known private records out of the group while preserving legacy shared 
   render(<ManagedSwarm id="sw-one" embedded onBack={vi.fn()} openTerm={vi.fn()} />)
   expect(screen.getByText('Shared from older host')).toBeTruthy()
   expect(screen.queryByText('Private from newer host')).toBeNull()
+})
+
+it('sends recipientMemberId for group @mentions with role display names and unassigned members', async () => {
+  test.data = {
+    ...snapshot(),
+    memberProtocol: 1,
+    target: { projectId: 'proj-1' },
+    currentMemberIds: ['m-x'],
+    members: [
+      { id: 'm-x', swarm_id: 'sw-one', name: 'x-content-r2', executor: 'claude', dutyPreview: 'X ops', workId: 'work', taskId: 'task', taskRevision: 1, state: 'succeeded', memoryPath: '', roundCount: 1 },
+      { id: 'm-new', swarm_id: 'sw-one', name: 'New Helper', executor: 'codex', dutyPreview: 'Help', workId: null, taskId: null, taskRevision: null, state: 'unassigned', memoryPath: '', roundCount: 0 },
+    ],
+    work: [{ ...snapshot().work[0], memberId: 'm-x', member_name: 'x-content-r2', executor: 'claude', state: 'succeeded' }],
+  }
+  const roles = [{ id: 'x', name: 'X维护', executor: 'claude', duty: 'X channel', memberId: 'm-x' }]
+  render(<ManagedSwarm id="sw-one" projectId="proj-1" roles={roles} embedded onBack={vi.fn()} openTerm={vi.fn()} />)
+  const input = screen.getByRole('textbox')
+  fireEvent.change(input, { target: { value: '@X维护 整理今日推文' } })
+  fireEvent.click(screen.getByRole('button', { name: 'common.send' }))
+  await waitFor(() => expect(test.api).toHaveBeenCalledWith('POST', '/agent/swarms/sw-one/messages', {
+    text: '@X维护 整理今日推文', workId: 'work', taskRevision: 1, recipientMemberId: 'm-x', commandKey: expect.any(String),
+  }))
+
+  fireEvent.change(input, { target: { value: '@New Helper check landing page' } })
+  fireEvent.click(screen.getByRole('button', { name: 'common.send' }))
+  await waitFor(() => expect(test.api).toHaveBeenCalledWith('POST', '/agent/swarms/sw-one/messages', {
+    text: '@New Helper check landing page', recipientMemberId: 'm-new', commandKey: expect.any(String),
+  }))
+})
+
+it('prompts to prune active delegation when retiring a delegated member', async () => {
+  test.data = {
+    ...snapshot(),
+    memberProtocol: 1,
+    members: [
+      { id: 'role', swarm_id: 'sw-one', name: 'frontend', executor: 'codex', dutyPreview: 'Build', workId: 'work', taskId: 'task', taskRevision: 1, state: 'succeeded', memoryPath: '', roundCount: 1 },
+    ],
+    work: [{ ...snapshot().work[0], memberId: 'role', state: 'succeeded' }],
+  }
+  test.api.mockRejectedValueOnce({ status: 409, apiError: { code: 'SWARM_MEMBER_DELEGATION_ACTIVE' } })
+  test.api.mockResolvedValueOnce({ data: {} })
+  render(<ManagedSwarm id="sw-one" embedded onBack={vi.fn()} openTerm={vi.fn()} />)
+  openMemberSettings('role')
+  fireEvent.click(screen.getByRole('button', { name: 'swarm.workspace.retire' }))
+  confirmAction()
+  await waitFor(() => expect(test.confirm).toHaveBeenCalledTimes(2))
+  confirmAction()
+  await waitFor(() => expect(test.api).toHaveBeenLastCalledWith('POST', '/agent/swarms/sw-one/members/lifecycle', expect.objectContaining({
+    action: 'retire', memberIds: ['role'], removeFromDelegation: true,
+  })))
 })

@@ -40,7 +40,7 @@ def require_member_model_settled(db, task_id):
         raise DomainError("SWARM_MEMBER_MODEL_SELECTION_PENDING", 409)
 
 
-def member_for_plan(db, group, name, executor, duty, member_id=None):
+def member_for_plan(db, group, name, executor, duty, member_id=None, *, model=None):
     if (
         not isinstance(name, str)
         or not name.strip()
@@ -51,9 +51,12 @@ def member_for_plan(db, group, name, executor, duty, member_id=None):
         or not isinstance(duty, str)
         or not duty.strip()
         or len(duty) > 8000
+        or model is not None
+        and (not isinstance(model, str) or not model.strip() or len(model.strip()) > 300)
     ):
         raise DomainError("INVALID_SWARM_MEMBER")
     name = name.strip()
+    model = model.strip() if isinstance(model, str) else None
     member = row(db, "SELECT * FROM swarm_members WHERE swarm_id=? AND name=?", (group["id"], name))
     if member_id and (not member or member["id"] != member_id):
         raise DomainError("SWARM_MEMBER_NOT_FOUND", 404)
@@ -68,8 +71,8 @@ def member_for_plan(db, group, name, executor, duty, member_id=None):
         return member
     ident = identity()
     db.execute(
-        "INSERT INTO swarm_members(id,swarm_id,name,executor,duty,created_ms) VALUES(?,?,?,?,?,?)",
-        (ident, group["id"], name, executor, duty.strip(), now_ms()),
+        "INSERT INTO swarm_members(id,swarm_id,name,executor,model,duty,created_ms) VALUES(?,?,?,?,?,?,?)",
+        (ident, group["id"], name, executor, model, duty.strip(), now_ms()),
     )
     member = row(db, "SELECT * FROM swarm_members WHERE id=?", (ident,))
     from roami_agent.storage.member_instances import ensure_native_instance
