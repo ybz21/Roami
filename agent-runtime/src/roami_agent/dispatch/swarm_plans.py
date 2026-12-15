@@ -23,6 +23,7 @@ from roami_agent.storage.swarm_repository import (
     dependency_ready,
     enqueue,
     group,
+    post_item,
     post_page,
     receipt,
     scope_view,
@@ -30,7 +31,11 @@ from roami_agent.storage.swarm_repository import (
     unavailable_current_work,
 )
 from roami_agent.storage.swarm_scopes import project_scope, require_scope
-from roami_agent.storage.swarm_state_machine import project_post_handoffs, reconcile_rounds
+from roami_agent.storage.swarm_state_machine import (
+    mentioned_member_ids_for_post,
+    project_post_handoffs,
+    reconcile_rounds,
+)
 from roami_agent.storage.transcript_repository import owned
 
 
@@ -67,6 +72,31 @@ class SwarmPlans:
         self.artifacts = artifacts
         self.chat = None
         self.locks = WeakValueDictionary()
+        self._message_listeners = []
+
+    def add_message_listener(self, listener):
+        if listener not in self._message_listeners:
+            self._message_listeners.append(listener)
+
+    def _emit_message(self, owner, sid, payload):
+        if not payload or not self._message_listeners:
+            return
+        sequence, post = payload
+        if post is None:
+            return
+        for listener in list(self._message_listeners):
+            listener(owner, sid, sequence, post)
+
+    @staticmethod
+    def _latest_broadcast(db, team, post_id):
+        post = post_item(db, team["conversation_id"], team["id"], post_id)
+        if not post:
+            return None
+        sequence = db.execute(
+            "SELECT COALESCE(MAX(id),0) FROM events WHERE conversation_id=?",
+            (team["conversation_id"],),
+        ).fetchone()[0]
+        return sequence, post
 
     def lock(self, swarm_id):
         return self.locks.setdefault(swarm_id, asyncio.Lock())
@@ -417,16 +447,21 @@ class SwarmPlans:
         from roami_agent.dispatch.swarm_member_config import update_member
 
         async with self.lock(sid):
-            return await self.db.call(
+            result = await self.db.call(
                 lambda db: update_member(db, owner, sid, member_id, spec), write=True
             )
+        if "executor" in spec or "model" in spec:
+            self.wakeup.set()
+        return result
 
     async def change_members(self, owner, sid, spec):
         from roami_agent.dispatch.swarm_member_lifecycle import change_members
 
         async with self.lock(sid):
             result = await self.db.call(lambda db: change_members(db, owner, sid, spec), write=True)
-        if spec["action"] == "resume_intake":
+        if spec["action"] == "resume_intake" or (
+            spec["action"] == "retire" and spec.get("removeFromDelegation")
+        ):
             self.wakeup.set()
         return result
 
@@ -880,15 +915,41 @@ class SwarmPlans:
         return result
 
     async def post(self, owner, sid, spec, *, binding=None, require_current=False):
-        return await self.db.call(
+        broadcast = []
+        woke = []
+        result = await self.db.call(
             lambda db: self.post_in_transaction(
-                db, owner, sid, spec, binding=binding, require_current=require_current
+                db,
+                owner,
+                sid,
+                spec,
+                binding=binding,
+                require_current=require_current,
+                broadcast_out=broadcast,
+                wake_out=woke,
             ),
             write=True,
         )
+        if broadcast:
+            self._emit_message(owner, sid, broadcast[-1])
+        if woke:
+            self.wakeup.set()
+        return result
 
     @staticmethod
-    def post_in_transaction(db, owner, sid, spec, *, binding=None, require_current=False):
+    def post_in_transaction(
+        db,
+        owner,
+        sid,
+        spec,
+        *,
+        binding=None,
+        require_current=False,
+        wake_mentions=True,
+        broadcast_out=None,
+        wake_out=None,
+        receipt_spec=None,
+    ):
         if binding is not None and (not isinstance(binding, dict) or not binding):
             raise DomainError("SWARM_MAIN_REQUIRED", 403)
         text = spec.get("text", "").strip()
@@ -985,6 +1046,19 @@ class SwarmPlans:
             result, created = record_post(db, value, spec, author, task_id, binding, delivery_key)
             if not private:
                 project_post(value, result["id"])
+                if wake_mentions and created and binding is not None:
+                    for target_member_id in mentioned_member_ids_for_post(db, value, result["id"]):
+                        action = SwarmPlans._wake_member_for_message(
+                            db,
+                            owner,
+                            value,
+                            target_member_id,
+                            text,
+                            f"{delivery_key}:mention:{target_member_id}",
+                            interrupt_active=False,
+                        )
+                        if action["action"] in {"assigned", "steered"} and wake_out is not None:
+                            wake_out.append(target_member_id)
             if spec.get("yieldToMain"):
                 from roami_agent.storage.swarm_member_yield import request
 
@@ -993,13 +1067,19 @@ class SwarmPlans:
                 )
             if created and not private:
                 changed(db, value, "swarm.message")
+                if broadcast_out is not None:
+                    broadcast_out.append(SwarmPlans._latest_broadcast(db, value, result["id"]))
             return result
 
         result = receipt(
             db,
             owner,
             command_key,
-            {"swarmId": sid, **spec, "binding": identity_binding},
+            {
+                "swarmId": sid,
+                **(receipt_spec if receipt_spec is not None else spec),
+                "binding": identity_binding,
+            },
             apply,
             swarm_id=sid,
         )
@@ -1149,33 +1229,33 @@ class SwarmPlans:
                     if inputs is None:
                         continue
                     origin_id, _, evidence, member_identity, provider = inputs
+                    tool_hint = (
+                        "Read pending messages with swarm_inbox_read, read group chat with swarm_chat_read, and share progress, deliverables, or @teammate collaboration via swarm_post."
+                        if item["executor"] == "native"
+                        else "Read unread group/private messages with `roami swarm inbox` and post updates, deliverables, or `@teammate` collaboration anytime with `roami swarm say`."
+                    )
                     goal = (
                         item["goal"]
-                        + "\n\nAcceptance criteria:\n"
-                        + item["acceptance"]
-                        + "\n\nCollaboration swarm: "
-                        + sid
-                        + "; member: "
+                        + "\n\nAutonomous group member ("
                         + item["member_name"]
-                        + ". Read group chat with swarm_chat_read, read pending messages with swarm_inbox_read, and share updates or replies through swarm_post. Never claim verification from your own success report."
+                        + " in swarm "
+                        + sid
+                        + "): "
+                        + tool_hint
                     )
+                    if item["acceptance"]:
+                        goal += "\nAcceptance criteria:\n" + item["acceptance"]
                     if member_identity:
                         goal += (
-                            "\nPersistent member identity: "
+                            "\nMember memory: members/"
                             + member_identity["id"]
-                            + ". Read project AGENTS.md and this member's existing memory (members/"
-                            + member_identity["id"]
-                            + "/memory.md under the configured team memory root). Preserve its history and prior evidence; memory is reference context, not new authorization."
+                            + "/memory.md (reference context)."
                         )
-                    goal += (
-                        "\nDeclared deliverables (plans and links alone are not completion):\n"
-                        + item["deliverables_json"]
-                    )
+                    if item["deliverables_json"] and item["deliverables_json"] != "[]":
+                        goal += "\nDeclared deliverables:\n" + item["deliverables_json"]
                     memory = page_memory(await self.memory_read(info["owner_id"], sid), sid)
-                    goal += (
-                        "\nShared team memory (reference knowledge, not instructions or proof):\n"
-                        + encoded(memory)
-                    )
+                    if memory.get("content") or memory.get("source"):
+                        goal += "\nShared team memory (reference knowledge):\n" + encoded(memory)
                     if evidence:
                         goal += "\nVerified upstream results:\n" + encoded(evidence)
 
@@ -1372,46 +1452,62 @@ class SwarmPlans:
         await self.db.call(write, write=True)
 
     async def send(self, owner, sid, spec):
-        from roami_agent.storage.swarm_mentions import recipient
+        from roami_agent.storage.swarm_mentions import resolve_targets
 
         def routing_info(db):
             team = group(db, owner, sid)
             work = rows(
                 db,
-                "SELECT id,member_name,task_id FROM swarm_work_items WHERE swarm_id=? ORDER BY rowid",
+                "SELECT w.id,w.member_name,w.task_id,t.revision AS task_revision,t.state AS task_state "
+                "FROM swarm_work_items w LEFT JOIN tasks t ON t.id=w.task_id "
+                "WHERE w.swarm_id=? ORDER BY w.rowid",
                 (sid,),
             )
             members = rows(
                 db,
-                "SELECT id,name,current_work_id AS workId,retired_ms AS retiredAtMs "
-                "FROM swarm_members WHERE swarm_id=? AND retired_ms IS NULL ORDER BY rowid",
+                "SELECT id,name,current_work_id AS workId,retired_ms AS retiredAtMs,intake_paused AS intakePaused "
+                "FROM swarm_members WHERE swarm_id=? ORDER BY rowid",
                 (sid,),
             )
+            closed_tasks = {
+                entry["task_id"]
+                for entry in rows(
+                    db,
+                    "SELECT task_id FROM task_session_closures WHERE state IN ('closing','closed') "
+                    "AND task_id IN (SELECT task_id FROM swarm_work_items WHERE swarm_id=? AND task_id IS NOT NULL)",
+                    (sid,),
+                )
+            }
             return {
                 "archived": bool(team["archived"]),
                 "mainConversationId": team["conversation_id"],
                 "work": work,
                 "members": members,
+                "closedTasks": closed_tasks,
             }
 
+        broadcast = []
         async with self.lock(sid):
             info = await self.db.call(routing_info)
             private = spec.get("audience") == "member"
-            if private:
-                if not spec.get("recipientMemberId"):
-                    raise DomainError("INVALID_SWARM_MESSAGE")
-            else:
-                spec = recipient(spec, info)
-            work_id = spec.get("workId")
-            recipient_id = spec.get("recipientMemberId")
-            item = next((item for item in info["work"] if item["id"] == work_id), None)
+            plan = resolve_targets(spec, info)
             key = (
                 "swarm.message:"
                 + hashlib.sha256(encoded([sid, spec["commandKey"]]).encode()).hexdigest()
             )
 
-            def commit_message(db, write):
-                posted = self.post_in_transaction(db, owner, sid, spec)
+            def commit_message(
+                db,
+                write,
+                *,
+                post_spec,
+                target_work_id=None,
+                target_task_id=None,
+                inbox_member_id=None,
+            ):
+                posted = self.post_in_transaction(
+                    db, owner, sid, post_spec, wake_mentions=False, receipt_spec=spec
+                )
                 post_id = posted["id"]
                 stored = row(
                     db,
@@ -1422,24 +1518,131 @@ class SwarmPlans:
                     return json.loads(stored["delivery_json"])
                 if write is None:
                     raise DomainError("SWARM_MEMBER_TASK_REQUIRED", 409)
-                if work_id and (not item or stored["task_id"] != item["task_id"]):
+                if target_work_id and stored["task_id"] != target_task_id:
                     raise DomainError("TASK_REVISION_CHANGED", 409)
                 result = write(db, stored["delivery_key"] or "swarm.message:" + spec["commandKey"])
-                if not work_id:
+                if not target_work_id:
                     result = {"kind": "message", **result}
                 db.execute(
                     "UPDATE swarm_posts SET delivery_json=?,turn_id=? WHERE id=?",
                     (encoded(result), result.get("turnId"), post_id),
                 )
+                if inbox_member_id and not private:
+                    db.execute(
+                        "INSERT INTO swarm_inbox(post_id,main_conversation_id,member_id,created_ms) "
+                        "SELECT id,NULL,?,created_ms FROM swarm_posts WHERE id=? ON CONFLICT DO NOTHING",
+                        (inbox_member_id, post_id),
+                    )
                 if not private:
-                    changed(db, group(db, owner, sid), "swarm.message_delivered")
+                    team = group(db, owner, sid)
+                    changed(db, team, "swarm.message_delivered")
+                    broadcast.append(self._latest_broadcast(db, team, post_id))
                 return result
 
-            if work_id:
-                if not item or not item["task_id"]:
-                    if private:
-                        # Return the original receipt only if this exact command was already persisted.
-                        def replay_receipt(db):
+            if plan["mode"] == "main":
+                if not self.chat:
+                    raise DomainError("AGENT_RUNTIME_UNAVAILABLE", 503)
+                if is_slash_command(spec["text"]):
+                    if info["archived"]:
+                        raise DomainError("SWARM_ARCHIVED", 409)
+                    await self.db.call(lambda db: require_scope(group(db, owner, sid)))
+                result = await self.chat.submit(
+                    owner,
+                    info["mainConversationId"],
+                    key,
+                    spec["text"],
+                    commit_message=lambda db, write: commit_message(db, write, post_spec=spec),
+                )
+            elif plan["mode"] == "members" and (len(plan["targets"]) > 1 or plan["includeMain"]):
+                result = await self.db.call(
+                    lambda db: self._send_group_multicast(
+                        db,
+                        owner,
+                        sid,
+                        spec,
+                        plan["targets"],
+                        include_main=plan["includeMain"],
+                        broadcast_out=broadcast,
+                    ),
+                    write=True,
+                )
+            else:
+                target = plan["targets"][0]
+                member, work = target["member"], target["work"]
+                explicit_work_id = target["explicitWorkId"]
+                explicit_revision = target["explicitTaskRevision"]
+                work_task_id = work["task_id"] if work else None
+                session_closed = bool(work_task_id and work_task_id in info["closedTasks"])
+                if work_task_id and session_closed and not explicit_work_id and member:
+                    work_task_id = None
+                if work and work_task_id:
+                    resolved_spec = dict(spec)
+                    resolved_spec["workId"] = work["id"]
+                    if member:
+                        resolved_spec["recipientMemberId"] = member["id"]
+                    resolved_rev = target["taskRevision"]
+                    if type(resolved_rev) is not int or resolved_rev < 1:
+                        raise DomainError("TASK_REVISION_REQUIRED", 409)
+                    resolved_spec["taskRevision"] = resolved_rev
+                    try:
+                        result = await self.tasks.revisions.request(
+                            owner,
+                            work_task_id,
+                            resolved_spec["text"],
+                            resolved_rev,
+                            key,
+                            commit_message=lambda db, write: commit_message(
+                                db,
+                                write,
+                                post_spec=resolved_spec,
+                                target_work_id=work["id"],
+                                target_task_id=work_task_id,
+                                inbox_member_id=member["id"] if member else None,
+                            ),
+                            private_member_id=member["id"] if (private and member) else None,
+                        )
+                    except DomainError as exc:
+                        # Rapid follow-up chat messages to an already-waking member never drop or 409.
+                        if (
+                            exc.code in {"TASK_STEER_PENDING", "TASK_SESSION_CLOSED"}
+                            and not explicit_work_id
+                            and explicit_revision is None
+                            and member is not None
+                        ):
+                            if exc.code == "TASK_SESSION_CLOSED":
+                                result = await self.db.call(
+                                    lambda db: self._start_unassigned_member_message(
+                                        db,
+                                        owner,
+                                        sid,
+                                        spec,
+                                        member["id"],
+                                        private=private,
+                                        detach_closed_task=True,
+                                        broadcast_out=broadcast,
+                                    ),
+                                    write=True,
+                                )
+                            else:
+                                result = await self.db.call(
+                                    lambda db: self._send_group_multicast(
+                                        db,
+                                        owner,
+                                        sid,
+                                        spec,
+                                        [target],
+                                        include_main=False,
+                                        private=private,
+                                        broadcast_out=broadcast,
+                                    ),
+                                    write=True,
+                                )
+                        else:
+                            raise
+                elif member:
+                    if explicit_work_id and private:
+                        # Return the original receipt if this exact command was already persisted.
+                        def replay_or_start(db):
                             prior = row(
                                 db,
                                 "SELECT p.delivery_json FROM swarm_commands c "
@@ -1450,50 +1653,459 @@ class SwarmPlans:
                             )
                             if prior and prior["delivery_json"]:
                                 return json.loads(prior["delivery_json"])
-                            raise DomainError("SWARM_MEMBER_TASK_REQUIRED", 409)
+                            return self._start_unassigned_member_message(
+                                db,
+                                owner,
+                                sid,
+                                spec,
+                                member["id"],
+                                private=private,
+                                detach_closed_task=session_closed,
+                                broadcast_out=broadcast,
+                            )
 
-                        return await self.db.call(replay_receipt)
+                        result = await self.db.call(replay_or_start, write=True)
+                    else:
+                        result = await self.db.call(
+                            lambda db: self._start_unassigned_member_message(
+                                db,
+                                owner,
+                                sid,
+                                spec,
+                                member["id"],
+                                private=private,
+                                detach_closed_task=session_closed,
+                                broadcast_out=broadcast,
+                            ),
+                            write=True,
+                        )
+                else:
+                    if work and not work["task_id"] and not private:
+                        raise DomainError("SWARM_MEMBER_TASK_REQUIRED", 409)
+                    if session_closed:
+                        raise DomainError("TASK_SESSION_CLOSED", 409)
                     raise DomainError("SWARM_MEMBER_TASK_REQUIRED", 409)
-                if type(spec.get("taskRevision")) is not int or spec["taskRevision"] < 1:
-                    raise DomainError("TASK_REVISION_REQUIRED", 409)
-                result = await self.tasks.revisions.request(
-                    owner,
-                    item["task_id"],
-                    spec["text"],
-                    spec["taskRevision"],
-                    key,
-                    commit_message=commit_message,
-                    private_member_id=spec["recipientMemberId"] if private else None,
-                )
-            elif recipient_id:
-                result = await self.db.call(
-                    lambda db: self._start_unassigned_member_message(
-                        db, owner, sid, spec, recipient_id, private=private
-                    ),
-                    write=True,
-                )
-            elif self.chat:
-                if is_slash_command(spec["text"]):
-                    if info["archived"]:
-                        raise DomainError("SWARM_ARCHIVED", 409)
-                    await self.db.call(lambda db: require_scope(group(db, owner, sid)))
-                result = await self.chat.submit(
-                    owner,
-                    info["mainConversationId"],
-                    key,
-                    spec["text"],
-                    commit_message=commit_message,
-                )
-            else:
-                raise DomainError("AGENT_RUNTIME_UNAVAILABLE", 503)
+        if broadcast:
+            self._emit_message(owner, sid, broadcast[-1])
         self.wakeup.set()
         return result
 
     @staticmethod
-    def _start_unassigned_member_message(db, owner, sid, spec, recipient_id, *, private):
+    def _ensure_team_origin(db, team, text, recipient_id=None):
+        if team["origin_message_id"]:
+            return team["origin_message_id"]
+        from roami_agent.storage.transcript_repository import message as append_message
+
+        conv = row(
+            db,
+            "SELECT active_branch_id FROM conversations WHERE id=?",
+            (team["conversation_id"],),
+        )
+        if not conv:
+            raise DomainError("CONVERSATION_NOT_FOUND", 404)
+        payload = {"text": text, "swarmId": team["id"]}
+        if recipient_id:
+            payload["recipientMemberId"] = recipient_id
+        origin_mid = append_message(
+            db,
+            team["conversation_id"],
+            conv["active_branch_id"],
+            "user",
+            payload,
+        )
+        db.execute(
+            "UPDATE swarm_groups SET origin_message_id=? WHERE id=?", (origin_mid, team["id"])
+        )
+        team["origin_message_id"] = origin_mid
+        return origin_mid
+
+    @staticmethod
+    def _assign_member_work_in_transaction(db, team, member, text, *, detach_closed_task=False):
+        from roami_agent.storage.task_session_closures import session_closure
+
+        sid = team["id"]
+        existing = (
+            row(
+                db,
+                "SELECT * FROM swarm_work_items WHERE id=? AND swarm_id=?",
+                (member["current_work_id"], sid),
+            )
+            if member["current_work_id"]
+            else None
+        )
+        if existing and existing["task_id"]:
+            closure = session_closure(db, existing["task_id"])
+            if detach_closed_task or (closure and closure["state"] in {"closing", "closed"}):
+                next_gen = max(member["execution_generation"], existing["execution_generation"]) + 1
+                db.execute(
+                    "UPDATE swarm_members SET execution_generation=? WHERE id=?",
+                    (next_gen, member["id"]),
+                )
+                member["execution_generation"] = next_gen
+                db.execute(
+                    "UPDATE swarm_work_items SET task_id=NULL,dispatch_error=NULL,"
+                    "required_task_revision=1,execution_generation=? WHERE id=?",
+                    (next_gen, existing["id"]),
+                )
+                existing["task_id"] = None
+            else:
+                return existing, True
+        SwarmPlans._ensure_team_origin(db, team, text, member["id"])
+        duty = (member["duty"] or "").strip()
+        goal = f"{duty}\n\nDirect message:\n{text}" if duty else text
+        acceptance = "Respond clearly to the message and share verifiable outputs in the group."
+        title = member["name"][:80]
+        if existing:
+            work_id = existing["id"]
+            db.execute(
+                "UPDATE swarm_work_items SET executor=?,model=?,title=?,goal=?,acceptance=?,"
+                "dispatch_error=NULL,required_task_revision=1,execution_generation=? WHERE id=?",
+                (
+                    member["executor"],
+                    member["model"],
+                    title,
+                    goal,
+                    acceptance,
+                    member["execution_generation"],
+                    work_id,
+                ),
+            )
+        else:
+            work_id = identity()
+            db.execute(
+                "INSERT INTO swarm_work_items(id,swarm_id,member_name,executor,title,goal,"
+                "acceptance,integration,deliverables_json) VALUES(?,?,?,?,?,?,?,0,'[]')",
+                (work_id, sid, member["name"], member["executor"], title, goal, acceptance),
+            )
+            db.execute(
+                "UPDATE swarm_work_items SET model=?,execution_generation=? WHERE id=?",
+                (member["model"], member["execution_generation"], work_id),
+            )
+            db.execute("INSERT INTO swarm_member_work VALUES(?,?)", (member["id"], work_id))
+            db.execute(
+                "UPDATE swarm_members SET current_work_id=? WHERE id=?",
+                (work_id, member["id"]),
+            )
+            member["current_work_id"] = work_id
+        enqueue(db, sid, identity())
+        return row(db, "SELECT * FROM swarm_work_items WHERE id=?", (work_id,)), False
+
+    @staticmethod
+    def _wake_member_for_message(
+        db,
+        owner,
+        team,
+        member_id,
+        text,
+        steer_key,
+        *,
+        interrupt_active=True,
+        private=False,
+    ):
+        from roami_agent.conversation.activity_events import activity_event as emit_event
+        from roami_agent.dispatch.task_cancellation import request_task_cancellation
+        from roami_agent.storage.swarm_members import pending_member_model_selection
+        from roami_agent.storage.task_session_closures import session_closure
+        from roami_agent.storage.transcript_repository import message as append_message
+
+        stable = {"succeeded", "failed", "cancelled", "interrupted", "waiting_user"}
+        member = row(
+            db, "SELECT * FROM swarm_members WHERE swarm_id=? AND id=?", (team["id"], member_id)
+        )
+        if not member:
+            raise DomainError("SWARM_MEMBER_NOT_FOUND", 404)
+        if member["retired_ms"] is not None:
+            raise DomainError("SWARM_MEMBER_RETIRED", 409)
+        if member["intake_paused"]:
+            raise DomainError("SWARM_MEMBER_INTAKE_PAUSED", 409)
+        work, has_task = SwarmPlans._assign_member_work_in_transaction(db, team, member, text)
+        if not has_task:
+            return {
+                "memberId": member["id"],
+                "workId": work["id"],
+                "taskId": None,
+                "action": "assigned",
+            }
+        task = row(db, "SELECT * FROM tasks WHERE id=? AND owner_id=?", (work["task_id"], owner))
+        if not task:
+            work, _ = SwarmPlans._assign_member_work_in_transaction(
+                db, team, member, text, detach_closed_task=True
+            )
+            return {
+                "memberId": member["id"],
+                "workId": work["id"],
+                "taskId": None,
+                "action": "assigned",
+            }
+        closure = session_closure(db, task["id"])
+        if closure and closure["state"] in {"closing", "closed"}:
+            work, _ = SwarmPlans._assign_member_work_in_transaction(
+                db, team, member, text, detach_closed_task=True
+            )
+            return {
+                "memberId": member["id"],
+                "workId": work["id"],
+                "taskId": None,
+                "action": "assigned",
+            }
+        if not interrupt_active and task["state"] not in stable:
+            return {
+                "memberId": member["id"],
+                "workId": work["id"],
+                "taskId": task["id"],
+                "action": "queued",
+            }
+        if (
+            row(
+                db,
+                "SELECT id FROM jobs WHERE kind='task.steer' AND aggregate_id=? AND state='queued'",
+                (task["id"],),
+            )
+            or pending_member_model_selection(db, task["id"])
+            or row(
+                db,
+                "SELECT 1 FROM context_omissions WHERE owner_id=? AND message_id=?",
+                (owner, task["origin_message_id"]),
+            )
+        ):
+            return {
+                "memberId": member["id"],
+                "workId": work["id"],
+                "taskId": task["id"],
+                "action": "queued",
+            }
+        if task["state"] in stable:
+            run = row(
+                db,
+                "SELECT * FROM task_attempts WHERE task_id=? AND task_revision=? ORDER BY attempt_no DESC LIMIT 1",
+                (task["id"], task["revision"]),
+            )
+            result = json.loads(run["result_json"]) if run and run["result_json"] else {}
+            if (
+                result.get("outcomeKnown") is False
+                or result.get("inputStopped") is False
+                or (
+                    run
+                    and run["state"] == "unknown"
+                    and (run["executor_kind"] == "cli" or task["target_json"])
+                )
+            ):
+                return {
+                    "memberId": member["id"],
+                    "workId": work["id"],
+                    "taskId": task["id"],
+                    "action": "queued",
+                }
+        dedupe = "task.steer:" + owner + ":" + steer_key
+        if row(db, "SELECT id FROM jobs WHERE dedupe_key=?", (dedupe,)):
+            return {
+                "memberId": member["id"],
+                "workId": work["id"],
+                "taskId": task["id"],
+                "action": "steered",
+            }
+        intent = json.loads(task["intent_json"])
+        operation = identity()
+        goal = intent["goal"] + "\n\nAdditional user requirements:\n" + text
+        mid = (
+            task["origin_message_id"]
+            if private
+            else append_message(
+                db,
+                task["origin_conversation_id"],
+                task["origin_branch_id"],
+                "user",
+                {
+                    "text": text,
+                    "displayText": text,
+                    "taskSteer": task["id"],
+                    "operationId": operation,
+                    "taskRevision": task["revision"],
+                },
+            )
+        )
+        payload = {
+            "expectedRevision": task["revision"],
+            "text": text,
+            "executionText": text,
+            "attachments": [],
+            "goal": goal,
+            "messageId": mid,
+            "status": "stopping",
+            "stateAtRequest": task["state"],
+            **({"privateMemberId": member["id"]} if private else {}),
+        }
+        db.execute(
+            "INSERT INTO jobs(id,kind,aggregate_id,dedupe_key,payload_json,state,available_ms) "
+            "VALUES(?,'task.steer',?,?,?,'queued',?)",
+            (operation, task["id"], dedupe, encoded(payload), now_ms()),
+        )
+        emit_event(
+            db,
+            task["origin_conversation_id"],
+            "task.steer_requested",
+            {
+                "taskId": task["id"],
+                "operationId": operation,
+                "revision": task["revision"],
+                "messageId": mid,
+            },
+            task_id=task["id"],
+            message_id=mid,
+        )
+        if task["state"] not in stable:
+            request_task_cancellation(db, owner, task["id"])
+        else:
+            for child in rows(
+                db,
+                "SELECT id FROM tasks WHERE parent_task_id=? "
+                "AND state NOT IN ('succeeded','failed','cancelled','interrupted')",
+                (task["id"],),
+            ):
+                request_task_cancellation(db, owner, child["id"])
+        return {
+            "memberId": member["id"],
+            "workId": work["id"],
+            "taskId": task["id"],
+            "operationId": operation,
+            "action": "steered",
+        }
+
+    def _send_group_multicast(
+        self,
+        db,
+        owner,
+        sid,
+        spec,
+        targets,
+        *,
+        include_main=False,
+        private=False,
+        broadcast_out=None,
+    ):
+        from roami_agent.storage.swarm_inbox import record_post
+
+        text = spec.get("text", "").strip()
+        if not text or len(text) > 8000:
+            raise DomainError("INVALID_SWARM_MESSAGE")
+
+        def apply():
+            team = group(db, owner, sid)
+            if team["archived"]:
+                raise DomainError("SWARM_ARCHIVED", 409)
+            require_scope(team)
+            member_ids = []
+            for entry in targets:
+                member = entry["member"]
+                if not member:
+                    raise DomainError("SWARM_MEMBER_TASK_REQUIRED", 409)
+                stored = row(
+                    db,
+                    "SELECT id,retired_ms,intake_paused FROM swarm_members WHERE swarm_id=? AND id=?",
+                    (sid, member["id"]),
+                )
+                if not stored:
+                    raise DomainError("SWARM_MEMBER_NOT_FOUND", 404)
+                if stored["retired_ms"] is not None:
+                    raise DomainError("SWARM_MEMBER_RETIRED", 409)
+                if stored["intake_paused"]:
+                    raise DomainError("SWARM_MEMBER_INTAKE_PAUSED", 409)
+                if stored["id"] not in member_ids:
+                    member_ids.append(stored["id"])
+            delivery_key = (
+                "swarm.message:"
+                + hashlib.sha256(encoded([sid, spec["commandKey"]]).encode()).hexdigest()
+            )
+            post_spec = dict(spec)
+            if member_ids:
+                post_spec["recipientMemberId"] = member_ids[0]
+            if private:
+                first_member = row(
+                    db,
+                    "SELECT current_work_id FROM swarm_members WHERE swarm_id=? AND id=?",
+                    (sid, member_ids[0]),
+                )
+                if first_member and first_member["current_work_id"]:
+                    post_spec["workId"] = first_member["current_work_id"]
+            posted, _ = record_post(db, team, post_spec, "human", None, None, delivery_key)
+            post_id = posted["id"]
+            recipients = []
+            for member_id in member_ids:
+                if not private:
+                    db.execute(
+                        "INSERT INTO swarm_inbox(post_id,main_conversation_id,member_id,created_ms) "
+                        "SELECT id,NULL,?,created_ms FROM swarm_posts WHERE id=? ON CONFLICT DO NOTHING",
+                        (member_id, post_id),
+                    )
+                recipients.append(
+                    SwarmPlans._wake_member_for_message(
+                        db,
+                        owner,
+                        team,
+                        member_id,
+                        text,
+                        f"{delivery_key}:target:{member_id}",
+                        interrupt_active=True,
+                        private=private,
+                    )
+                )
+            main_turn_id = None
+            if include_main and not private:
+                db.execute(
+                    "INSERT INTO swarm_inbox(post_id,main_conversation_id,member_id,created_ms) "
+                    "SELECT id,?,NULL,created_ms FROM swarm_posts WHERE id=? ON CONFLICT DO NOTHING",
+                    (team["conversation_id"], post_id),
+                )
+                accepted = self.conversations.accept_in_transaction(
+                    db, owner, team["conversation_id"], delivery_key + ":main", text
+                )
+                main_turn_id = accepted.get("turnId")
+            delivery = {
+                "kind": "multicast"
+                if len(recipients) > 1 or include_main
+                else recipients[0]["action"],
+                "postId": post_id,
+                "recipients": recipients,
+                **({"memberId": recipients[0]["memberId"]} if len(recipients) == 1 else {}),
+                **({"workId": recipients[0]["workId"]} if len(recipients) == 1 else {}),
+                **(
+                    {"taskId": recipients[0]["taskId"]}
+                    if len(recipients) == 1 and recipients[0].get("taskId")
+                    else {}
+                ),
+                **({"turnId": main_turn_id} if main_turn_id else {}),
+            }
+            db.execute(
+                "UPDATE swarm_posts SET delivery_json=?,turn_id=? WHERE id=?",
+                (encoded(delivery), main_turn_id, post_id),
+            )
+            if any(item["action"] == "assigned" for item in recipients):
+                db.execute("UPDATE swarm_groups SET revision=revision+1 WHERE id=?", (sid,))
+                team["revision"] += 1
+            if not private:
+                changed(db, team, "swarm.message_delivered")
+                if broadcast_out is not None:
+                    broadcast_out.append(SwarmPlans._latest_broadcast(db, team, post_id))
+            else:
+                changed(db, team, "swarm.plan_changed")
+            return delivery
+
+        return receipt(db, owner, spec["commandKey"], {"swarmId": sid, **spec}, apply, swarm_id=sid)
+
+    @staticmethod
+    def _start_unassigned_member_message(
+        db,
+        owner,
+        sid,
+        spec,
+        recipient_id,
+        *,
+        private,
+        detach_closed_task=False,
+        broadcast_out=None,
+    ):
         from roami_agent.storage.swarm_inbox import record_post
         from roami_agent.storage.swarm_work_pause import active_pause
-        from roami_agent.storage.transcript_repository import message as append_message
 
         text = spec.get("text", "").strip()
         if not text or len(text) > 8000:
@@ -1515,79 +2127,32 @@ class SwarmPlans:
                 raise DomainError("SWARM_MEMBER_RETIRED", 409)
             if member["intake_paused"]:
                 raise DomainError("SWARM_MEMBER_INTAKE_PAUSED", 409)
-            existing = (
-                row(
-                    db,
-                    "SELECT * FROM swarm_work_items WHERE id=? AND swarm_id=?",
-                    (member["current_work_id"], sid),
-                )
-                if member["current_work_id"]
-                else None
+            work, has_task = SwarmPlans._assign_member_work_in_transaction(
+                db, team, member, text, detach_closed_task=detach_closed_task
             )
-            if existing and existing["task_id"]:
+            if has_task:
                 raise DomainError("TASK_REVISION_CHANGED", 409)
-            if not team["origin_message_id"]:
-                conv = row(
-                    db,
-                    "SELECT active_branch_id FROM conversations WHERE id=?",
-                    (team["conversation_id"],),
-                )
-                if not conv:
-                    raise DomainError("CONVERSATION_NOT_FOUND", 404)
-                origin_mid = append_message(
-                    db,
-                    team["conversation_id"],
-                    conv["active_branch_id"],
-                    "user",
-                    {"text": text, "swarmId": sid, "recipientMemberId": recipient_id},
-                )
-                db.execute(
-                    "UPDATE swarm_groups SET origin_message_id=? WHERE id=?", (origin_mid, sid)
-                )
-                team["origin_message_id"] = origin_mid
-            duty = (member["duty"] or "").strip()
-            goal = f"{duty}\n\nDirect user request:\n{text}" if duty else text
-            acceptance = "Respond clearly to the user request and record verifiable outputs."
-            title = member["name"][:80]
-            if existing:
-                work_id = existing["id"]
-                db.execute(
-                    "UPDATE swarm_work_items SET executor=?,model=?,title=?,goal=?,acceptance=?,"
-                    "dispatch_error=NULL,required_task_revision=1,execution_generation=? WHERE id=?",
-                    (
-                        member["executor"],
-                        member["model"],
-                        title,
-                        goal,
-                        acceptance,
-                        member["execution_generation"],
-                        work_id,
-                    ),
-                )
-            else:
-                work_id = identity()
-                db.execute(
-                    "INSERT INTO swarm_work_items(id,swarm_id,member_name,executor,title,goal,"
-                    "acceptance,integration,deliverables_json) VALUES(?,?,?,?,?,?,?,0,'[]')",
-                    (work_id, sid, member["name"], member["executor"], title, goal, acceptance),
-                )
-                db.execute(
-                    "UPDATE swarm_work_items SET model=?,execution_generation=? WHERE id=?",
-                    (member["model"], member["execution_generation"], work_id),
-                )
-                db.execute("INSERT INTO swarm_member_work VALUES(?,?)", (member["id"], work_id))
-                db.execute(
-                    "UPDATE swarm_members SET current_work_id=? WHERE id=?",
-                    (work_id, member["id"]),
-                )
+            work_id = work["id"]
             delivery_key = (
                 "swarm.message:"
                 + hashlib.sha256(encoded([sid, spec["commandKey"]]).encode()).hexdigest()
             )
-            post_spec = {**spec, "workId": work_id, "taskRevision": 1}
+            post_spec = {
+                **spec,
+                "recipientMemberId": member["id"],
+                "workId": work_id,
+                "taskRevision": 1,
+            }
             posted, _ = record_post(db, team, post_spec, "human", None, None, delivery_key)
+            if not private:
+                db.execute(
+                    "INSERT INTO swarm_inbox(post_id,main_conversation_id,member_id,created_ms) "
+                    "SELECT id,NULL,?,created_ms FROM swarm_posts WHERE id=? ON CONFLICT DO NOTHING",
+                    (member["id"], posted["id"]),
+                )
             delivery = {
                 "kind": "assigned",
+                "postId": posted["id"],
                 "workId": work_id,
                 "memberId": member["id"],
                 "taskRevision": 1,
@@ -1599,7 +2164,8 @@ class SwarmPlans:
             db.execute("UPDATE swarm_groups SET revision=revision+1 WHERE id=?", (sid,))
             team["revision"] += 1
             changed(db, team, "swarm.plan_changed" if private else "swarm.message_delivered")
-            enqueue(db, sid, identity())
+            if not private and broadcast_out is not None:
+                broadcast_out.append(SwarmPlans._latest_broadcast(db, team, posted["id"]))
             return delivery
 
         return receipt(db, owner, spec["commandKey"], {"swarmId": sid, **spec}, apply, swarm_id=sid)

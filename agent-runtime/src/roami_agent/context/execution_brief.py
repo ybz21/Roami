@@ -44,6 +44,8 @@ def managed_handoff(run):
 
 
 def swarm_handoff(cli, swarm, task, run):
+    say_cmd = shlex.join([cli, "swarm", "say", "同步进展、交付物或 @队友 协作"])
+    inbox_cmd = shlex.join([cli, "swarm", "inbox"])
     message = {
         "taskId": task["id"],
         "runId": run["id"],
@@ -53,47 +55,24 @@ def swarm_handoff(cli, swarm, task, run):
         "kind": "progress",
         "text": "替换为本次实际进展、下一步和阻塞。",
     }
-    return (
-        execution_prompt("task-report-swarm.md")
-        .replace("{{SWARM}}", swarm["swarm_id"])
-        .replace("{{MEMBER}}", swarm["member_name"])
-        .replace("{{MESSAGE}}", json.dumps(message, ensure_ascii=False, indent=2))
-        .replace(
-            "{{POST_COMMAND}}",
-            shlex.join([cli, "swarm", "post", swarm["swarm_id"], "--file", "MESSAGE.json"]),
-        )
-        .replace(
-            "{{CHAT_COMMAND}}",
-            shlex.join([cli, "swarm", "chat", swarm["swarm_id"], "--limit", "20"]),
-        )
-        .replace(
-            "{{INBOX_COMMAND}}",
-            shlex.join(
-                [
-                    cli,
-                    "swarm",
-                    "inbox",
-                    swarm["swarm_id"],
-                    "--task",
-                    task["id"],
-                    "--run",
-                    run["id"],
-                    "--task-revision",
-                    str(run["task_revision"]),
-                ]
-            ),
-        )
-        .replace(
-            "{{STATUS_COMMAND}}", shlex.join([cli, "swarm", "status", swarm["swarm_id"], "--json"])
-        )
-        + "\n\nIf the current task must wait for Main, check memberYieldSupported in the actual "
-        "swarm status. When supported, post kind=question or blocker with yieldToMain=true "
-        "through the same bound member post command. Describe the precise decision needed. "
-        "The receipt only accepts the request: the host stops this input with real proof before "
-        "Main runs, preserving this session. Do not keep a shell/chat-follow process waiting "
-        "for Main in the shared workspace. Ordinary progress and nonblocking questions do not "
-        "request yield. Unknown publication attempts must be identified for reconciliation, "
-        "never retried as new submissions. Missing support is a capability gap, not approval."
+    quick_guide = (
+        f"你是群 {swarm['swarm_id']} 的自主常驻成员「{swarm['member_name']}」。\n"
+        f"- 收到新消息或需要群聊上下文时，直接运行 `{inbox_cmd}` 查看未读消息（自动识别当前成员身份，无需登录）。\n"
+        f"- 直接专注完成工作，随时运行 `{say_cmd}` 在群里同步进展、交付物，或 `@队友名` 唤醒其他成员协作。\n"
+        "- 若必须等待 Main 决策，可通过结构化 `swarm post` 发送 `kind=question|blocker` 并附带 `yieldToMain=true`。\n\n"
+    )
+    return quick_guide + execution_prompt("task-report-swarm.md").replace(
+        "{{SWARM}}", swarm["swarm_id"]
+    ).replace("{{MEMBER}}", swarm["member_name"]).replace(
+        "{{MESSAGE}}", json.dumps(message, ensure_ascii=False, indent=2)
+    ).replace(
+        "{{POST_COMMAND}}",
+        shlex.join([cli, "swarm", "post", swarm["swarm_id"], "--file", "MESSAGE.json"]),
+    ).replace(
+        "{{CHAT_COMMAND}}",
+        shlex.join([cli, "swarm", "chat", swarm["swarm_id"], "--limit", "20"]),
+    ).replace("{{INBOX_COMMAND}}", inbox_cmd).replace(
+        "{{STATUS_COMMAND}}", shlex.join([cli, "swarm", "status", swarm["swarm_id"], "--json"])
     )
 
 

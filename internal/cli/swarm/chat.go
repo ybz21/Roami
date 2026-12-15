@@ -118,6 +118,27 @@ func followChat(ctx context.Context, client *runtimeClient, path string, query u
 		return err
 	}
 	first := true
+	var lastPostID int64
+	if afterRaw := query.Get("after"); afterRaw != "" {
+		if parsed, parseErr := strconv.ParseInt(afterRaw, 10, 64); parseErr == nil {
+			lastPostID = parsed
+		}
+	}
+	emitPost := func(sequence int64, post chatPost) error {
+		if post.ID <= lastPostID {
+			return nil
+		}
+		if jsonOutput {
+			if err := writeJSON(w, map[string]any{"kind": "swarm.message", "id": sequence, "data": post}); err != nil {
+				return err
+			}
+		} else if err := renderChat(w, []chatPost{post}); err != nil {
+			return err
+		}
+		lastPostID = post.ID
+		query.Set("after", strconv.FormatInt(lastPostID, 10))
+		return nil
+	}
 	drain := func(sequence int64) error {
 		catchUp := query.Has("after")
 		for {
@@ -130,19 +151,36 @@ func followChat(ctx context.Context, client *runtimeClient, path string, query u
 					if err := writeJSON(w, map[string]any{"kind": "swarm.chat", "id": sequence, "data": page}); err != nil {
 						return err
 					}
+					if page.LatestID > lastPostID {
+						lastPostID = page.LatestID
+					}
 				} else {
 					for _, post := range page.Posts {
-						if err := writeJSON(w, map[string]any{"kind": "swarm.message", "id": sequence, "data": post}); err != nil {
+						if err := emitPost(sequence, post); err != nil {
 							return err
 						}
 					}
 				}
-			} else if err := renderChat(w, page.Posts); err != nil {
-				return err
+			} else {
+				unseen := page.Posts
+				if !first {
+					unseen = make([]chatPost, 0, len(page.Posts))
+					for _, post := range page.Posts {
+						if post.ID > lastPostID {
+							unseen = append(unseen, post)
+						}
+					}
+				}
+				if err := renderChat(w, unseen); err != nil {
+					return err
+				}
+				if page.LatestID > lastPostID {
+					lastPostID = page.LatestID
+				}
 			}
 			first = false
-			if page.LatestID != 0 {
-				query.Set("after", strconv.FormatInt(page.LatestID, 10))
+			if lastPostID != 0 {
+				query.Set("after", strconv.FormatInt(lastPostID, 10))
 			}
 			if !catchUp || !page.HasMore || page.LatestID == 0 {
 				return nil
@@ -152,7 +190,16 @@ func followChat(ctx context.Context, client *runtimeClient, path string, query u
 	if err := drain(initial.Sequence); err != nil {
 		return err
 	}
-	return followSnapshots(ctx, client, path, initial, func(_ snapshot, event snapshotEvent) error {
-		return drain(event.ID)
-	})
+	return followStreamEvents(
+		ctx,
+		client,
+		path,
+		initial,
+		func(_ snapshot, event snapshotEvent) error {
+			return drain(event.ID)
+		},
+		func(msg messageEvent) error {
+			return emitPost(msg.Sequence, msg.Post)
+		},
+	)
 }

@@ -303,6 +303,44 @@ def post_rows(db, conversation_id, swarm_id, *, before=None, after=None, limit=1
     return posts
 
 
+def post_item(db, conversation_id, swarm_id, post_id):
+    posts = rows(
+        db,
+        "SELECT p.id,p.author,p.text,p.task_id AS taskId,p.created_ms AS createdMs,"
+        "CASE WHEN r.author_kind IN ('member','main') OR p.author!='human' OR p.turn_id IS NOT NULL OR p.delivery_json IS NOT NULL "
+        "THEN 'accepted' ELSE 'pending' END AS deliveryState,"
+        "t.id AS mainTurnId,t.state AS mainTurnState,r.kind,r.author_kind AS authorKind,r.reply_to_post_id AS replyTo,"
+        "r.recipient_member_id AS recipientMemberId,r.source_task_revision AS sourceRevision,r.source_run_id AS sourceRunId "
+        "FROM swarm_posts p LEFT JOIN swarm_post_routes r ON r.post_id=p.id "
+        "LEFT JOIN turns t ON t.id=p.turn_id AND t.conversation_id=? "
+        "AND p.author='human' AND p.task_id IS NULL "
+        "AND json_extract(CASE WHEN json_valid(p.delivery_json) THEN p.delivery_json ELSE '{}' END,'$.kind')='message' "
+        "WHERE p.swarm_id=? AND p.id=? AND p.private_member_id IS NULL LIMIT 1",
+        (conversation_id, swarm_id, post_id),
+    )
+    if not posts:
+        return None
+    post = posts[0]
+    deliveries = rows(
+        db,
+        "SELECT i.main_conversation_id AS mainConversationId,i.member_id AS memberId,"
+        "i.read_ms AS readMs,i.handled_post_id AS replyPostId FROM swarm_inbox i "
+        "WHERE i.post_id=?",
+        (post["id"],),
+    )
+    post["kind"] = post["kind"] or "progress"
+    post["inbox"] = deliveries
+    turn_id = post.pop("mainTurnId")
+    turn_state = post.pop("mainTurnState")
+    if turn_id:
+        post["mainTurn"] = {
+            "id": turn_id,
+            "conversationId": conversation_id,
+            "state": turn_state,
+        }
+    return post
+
+
 def post_page(db, team, *, before=None, after=None, limit=50):
     swarm_id = team["id"]
     posts = post_rows(
@@ -478,6 +516,7 @@ def snapshot(db, owner, swarm_id, *, work_pause_view):
         and not value["archived"]
         else None
     )
+    work_pause = work_pause_view(db, swarm_id)
     return {
         "id": swarm_id,
         "name": value["name"],
@@ -489,7 +528,8 @@ def snapshot(db, owner, swarm_id, *, work_pause_view):
         "target": json.loads(value["target_json"]),
         "revision": value["revision"],
         "paused": bool(value["paused"]),
-        "workPause": work_pause_view(db, swarm_id),
+        "workPause": work_pause,
+        "autoWakePaused": bool(value["paused"] or work_pause is not None),
         "archived": bool(value["archived"]),
         "state": state,
         "sequence": sequence,

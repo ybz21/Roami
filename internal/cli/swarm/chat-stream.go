@@ -20,6 +20,12 @@ type snapshotEvent struct {
 	Payload json.RawMessage `json:"payload"`
 }
 
+type messageEvent struct {
+	SwarmID  string   `json:"swarmId"`
+	Sequence int64    `json:"sequence"`
+	Post     chatPost `json:"post"`
+}
+
 func applySnapshotDelta(current map[string]json.RawMessage, raw json.RawMessage) error {
 	var patch struct {
 		Fields  map[string]json.RawMessage
@@ -56,6 +62,10 @@ func applySnapshotDelta(current map[string]json.RawMessage, raw json.RawMessage)
 }
 
 func consumeSnapshots(reader io.Reader, cursor *int64, groupID string, consume func(snapshot, snapshotEvent) error) error {
+	return consumeStreamEvents(reader, cursor, groupID, consume, nil)
+}
+
+func consumeStreamEvents(reader io.Reader, cursor *int64, groupID string, consume func(snapshot, snapshotEvent) error, onMessage func(messageEvent) error) error {
 	lines := bufio.NewReader(reader)
 	var current map[string]json.RawMessage
 	var pending struct {
@@ -74,6 +84,23 @@ func consumeSnapshots(reader io.Reader, cursor *int64, groupID string, consume f
 		var event snapshotEvent
 		if err := json.Unmarshal([]byte(raw), &event); err != nil {
 			return fmt.Errorf("invalid swarm event: %w", err)
+		}
+		if event.Kind == "swarm.message" {
+			if onMessage == nil {
+				return nil
+			}
+			var msg messageEvent
+			if err := json.Unmarshal(event.Payload, &msg); err != nil {
+				return fmt.Errorf("invalid swarm message event: %w", err)
+			}
+			if msg.SwarmID != "" && msg.SwarmID != groupID {
+				return fmt.Errorf("SWARM_EVENT_ID_MISMATCH")
+			}
+			if msg.Sequence == 0 {
+				msg.Sequence = event.ID
+			}
+			// Incremental message events do not advance snapshot base cursor so swarm.delta stays aligned.
+			return onMessage(msg)
 		}
 		if event.ID <= *cursor {
 			return nil
@@ -171,6 +198,10 @@ func consumeSnapshots(reader io.Reader, cursor *int64, groupID string, consume f
 	return io.EOF
 }
 func followSnapshots(ctx context.Context, client *runtimeClient, path string, initial snapshot, consume func(snapshot, snapshotEvent) error) error {
+	return followStreamEvents(ctx, client, path, initial, consume, nil)
+}
+
+func followStreamEvents(ctx context.Context, client *runtimeClient, path string, initial snapshot, consume func(snapshot, snapshotEvent) error, onMessage func(messageEvent) error) error {
 	cursor := initial.Sequence
 	delay := time.Second
 	for {
@@ -182,10 +213,17 @@ func followSnapshots(ctx context.Context, client *runtimeClient, path string, in
 				response.Body.Close()
 				return fmt.Errorf("INVALID_SWARM_EVENT_STREAM")
 			}
-			err = consumeSnapshots(response.Body, &cursor, initial.ID, func(value snapshot, event snapshotEvent) error {
+			var msgCallback func(messageEvent) error
+			if onMessage != nil {
+				msgCallback = func(msg messageEvent) error {
+					renderError = onMessage(msg)
+					return renderError
+				}
+			}
+			err = consumeStreamEvents(response.Body, &cursor, initial.ID, func(value snapshot, event snapshotEvent) error {
 				renderError = consume(value, event)
 				return renderError
-			})
+			}, msgCallback)
 			response.Body.Close()
 		}
 		if ctx.Err() != nil {

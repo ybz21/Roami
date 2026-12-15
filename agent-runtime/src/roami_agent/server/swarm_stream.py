@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+from collections import deque
 from contextlib import asynccontextmanager
 
 from roami_agent.dispatch.supervision import failure_delay
@@ -74,6 +75,7 @@ class SwarmStream:
         self.value = None
         self.full = self.delta = self.legacy = None
         self.base = None
+        self.messages = deque(maxlen=256)
         self.worker = asyncio.create_task(self.run(), name="swarm-stream-" + sid)
 
     async def run(self):
@@ -106,6 +108,23 @@ class SwarmStream:
         for subscriber in self.subscribers:
             subscriber.set()
 
+    def push_message(self, sequence, post):
+        payload = {"swarmId": self.sid, "sequence": sequence, "post": post}
+        self.messages.append((sequence, frame(sequence, "swarm.message", payload)))
+        for subscriber in self.subscribers:
+            subscriber.set()
+
+    def pending_messages(self, cursor):
+        if not self.messages:
+            return cursor, ()
+        out = []
+        latest = cursor
+        for sequence, message_frame in self.messages:
+            if sequence > cursor:
+                out.append(message_frame)
+                latest = max(latest, sequence)
+        return latest, tuple(out)
+
     def update(self, cursor, *, incremental, has_base):
         if self.value is None or self.value["sequence"] <= cursor:
             return cursor, ()
@@ -125,6 +144,11 @@ class SwarmStreams:
     def __init__(self, runtime):
         self.runtime = runtime
         self.active = {}
+
+    def publish_message(self, owner, sid, sequence, post):
+        stream = self.active.get((owner, sid))
+        if stream is not None:
+            stream.push_message(sequence, post)
 
     @asynccontextmanager
     async def subscribe(self, owner, sid, conversation_id):

@@ -3,9 +3,12 @@ package swarm
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/url"
+	"os"
+	"strings"
 )
 
 func readInbox(ctx context.Context, client *runtimeClient, path string, options commandOptions, w io.Writer, jsonOutput bool) error {
@@ -25,8 +28,13 @@ func readInbox(ctx context.Context, client *runtimeClient, path string, options 
 		query.Set(name, fmt.Sprint(number))
 		body[name] = number
 	}
-	endpoint := path + "/inbox"
-	if options.value("task") != "" || options.value("run") != "" || options.value("task-revision") != "" {
+	explicitBound := options.value("task") != "" || options.value("run") != "" || options.value("task-revision") != ""
+	var raw json.RawMessage
+	var err error
+	if explicitBound {
+		if path == "" {
+			return fmt.Errorf("managed swarm ID required (sw-...)")
+		}
 		if options.value("member") != "" {
 			return fmt.Errorf("--member cannot override a bound task recipient")
 		}
@@ -42,24 +50,45 @@ func readInbox(ctx context.Context, client *runtimeClient, path string, options 
 			return err
 		}
 		body["taskRevision"] = revision
-	} else {
-		if id := options.value("member"); id != "" {
-			if !memberID.MatchString(id) {
-				return fmt.Errorf("persistent member ID required")
-			}
-			query.Set("memberId", id)
-		}
-		if len(query) > 0 {
-			endpoint += "?" + query.Encode()
-		}
-		body = nil
-	}
-	var raw json.RawMessage
-	var err error
-	if body != nil {
 		raw, err = client.requestMember(ctx, path, "/member-inbox", body)
 	} else {
-		raw, err = client.request(ctx, "GET", endpoint, nil)
+		autoDiscover := options.value("member") == "" && os.Getenv("ROAMI_PANE") != "" && (path == "" || os.Getenv("ROAMI_AGENT_LAUNCH") != "")
+		usedMemberSession := false
+		if autoDiscover {
+			swarmID := strings.TrimPrefix(path, "/v1/swarms/")
+			session, discoverErr := client.discoverMemberSession(ctx, swarmID)
+			if discoverErr == nil {
+				body["taskId"] = session.TaskID
+				body["runId"] = session.RunID
+				body["taskRevision"] = session.TaskRevision
+				memberPath, pathErr := swarmPath(session.SwarmID)
+				if pathErr != nil {
+					return pathErr
+				}
+				raw, err = client.requestMemberWithCredential(ctx, memberPath, "/member-inbox", body, session.Credential)
+				usedMemberSession = true
+			} else if path == "" {
+				return discoverErr
+			} else {
+				var rejected *runtimeError
+				if !errors.As(discoverErr, &rejected) || (rejected.status != 403 && rejected.status != 404) {
+					return discoverErr
+				}
+			}
+		}
+		if !usedMemberSession {
+			endpoint := path + "/inbox"
+			if id := options.value("member"); id != "" {
+				if !memberID.MatchString(id) {
+					return fmt.Errorf("persistent member ID required")
+				}
+				query.Set("memberId", id)
+			}
+			if len(query) > 0 {
+				endpoint += "?" + query.Encode()
+			}
+			raw, err = client.request(ctx, "GET", endpoint, nil)
+		}
 	}
 	if err != nil {
 		return err

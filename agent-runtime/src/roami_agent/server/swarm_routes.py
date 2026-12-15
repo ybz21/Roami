@@ -210,6 +210,12 @@ class MemberCredential(MemberIdentity):
     pane: str = Field(min_length=1, max_length=200)
 
 
+class MemberSessionDiscovery(Payload):
+    pane: str = Field(min_length=1, max_length=200)
+    swarmId: str | None = Field(default=None, min_length=1, max_length=200)
+    sessionId: str | None = Field(default=None, min_length=1, max_length=200)
+
+
 class MemberPost(PostSwarm, MemberIdentity):
     taskRevision: int = Field(ge=1, strict=True)
     yieldToMain: bool = Field(default=False, strict=True, exclude_if=lambda value: value is False)
@@ -251,6 +257,8 @@ def mount_swarm_routes(app, runtime, *, socket_auth=None):
 
     authority = socket_auth if socket_auth is not None else SwarmSocketAuth()
     streams = SwarmStreams(runtime)
+    if hasattr(runtime.swarms, "add_message_listener"):
+        runtime.swarms.add_message_listener(streams.publish_message)
 
     async def host_owner(request: Request, owner: Owner):
         authority.require_host(request)
@@ -523,6 +531,10 @@ def mount_swarm_routes(app, runtime, *, socket_auth=None):
     async def swarm_message(sid: str, body: SendSwarm, owner: HostOwner):
         return {"data": await runtime.swarms.send(owner, sid, body.model_dump(exclude_none=True))}
 
+    @app.post("/v1/swarms/member-session")
+    async def member_session(body: MemberSessionDiscovery, request: Request, owner: Owner):
+        return {"data": await authority.discover_member_session(runtime, request, owner, body)}
+
     @app.post("/v1/swarms/{sid}/member-credential")
     async def member_credential(sid: str, body: MemberCredential, request: Request, owner: Owner):
         token = await authority.credential(runtime, request, owner, sid, body)
@@ -568,17 +580,27 @@ def mount_swarm_routes(app, runtime, *, socket_auth=None):
 
         async def stream():
             cursor = after
+            message_cursor = after
             has_base = False
             async with streams.subscribe(owner, sid, team["mainConversationId"]) as (shared, wake):
                 while not await request.is_disconnected():
                     wake.clear()
+                    emitted = False
+                    message_cursor, message_frames = shared.pending_messages(message_cursor)
+                    if message_frames:
+                        for message_frame in message_frames:
+                            yield message_frame
+                        emitted = True
                     cursor, frames = shared.update(
                         cursor, incremental=format == "delta", has_base=has_base
                     )
                     if frames:
-                        for frame in frames:
-                            yield frame
+                        for item_frame in frames:
+                            yield item_frame
                         has_base = True
+                        message_cursor = max(message_cursor, cursor)
+                        emitted = True
+                    if emitted:
                         continue
                     try:
                         await asyncio.wait_for(wake.wait(), timeout=10)
