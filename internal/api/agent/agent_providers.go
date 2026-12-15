@@ -2,6 +2,7 @@ package agent
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -14,21 +15,34 @@ func providerError(c *gin.Context, err error) {
 	code := err.Error()
 	status := http.StatusInternalServerError
 	switch code {
-	case "INVALID_AGENT_KIND", "INVALID_MODEL_PROFILE", "INVALID_MODEL_PROTOCOL", "INVALID_MODEL_KEY", "MODEL_KEY_ENV_MISSING":
+	case "INVALID_AGENT_KIND", "INVALID_MODEL_PROFILE", "INVALID_MODEL_PROTOCOL", "INVALID_MODEL_KEY", "MODEL_KEY_ENV_MISSING", "BAD_REQUEST":
 		status = http.StatusBadRequest
 	case "MODEL_LIST_UNAUTHORIZED", "MODEL_LIST_UNSUPPORTED", "MODEL_LIST_FAILED":
 		status = http.StatusBadGateway
 	case "MODEL_PROFILE_NOT_FOUND":
 		status = http.StatusNotFound
 	case "MODEL_PROFILE_ACTIVE", "MODEL_PROFILE_NAME_EXISTS", "MODEL_PROFILE_LIMIT", "AGENT_CONFIG_CHANGED", "AGENT_CONFIG_INVALID", "AGENT_CONFIG_PATH_INVALID",
-		"AGENT_CONFIG_INLINE_OVERRIDE", "AGENT_CONFIG_RESTORE_UNAVAILABLE", "OPENCODE_CONFIG_VERSION_UNKNOWN", "AGENT_CONFIG_RECOVERY_REQUIRED":
+		"AGENT_CONFIG_INLINE_OVERRIDE", "AGENT_CONFIG_RESTORE_UNAVAILABLE", "OPENCODE_CONFIG_VERSION_UNKNOWN", "AGENT_CONFIG_RECOVERY_REQUIRED", "AGENT_CONFIG_TOO_LARGE":
 		status = http.StatusConflict
 	}
-	c.JSON(status, gin.H{"error": gin.H{"code": code}})
+	payload := gin.H{"code": code}
+	var validation *agentproviders.ConfigValidationError
+	if errors.As(err, &validation) && validation.Detail != "" {
+		payload["message"] = validation.Detail
+	}
+	c.JSON(status, gin.H{"error": payload})
 }
 
 func providerBody(c *gin.Context, body any) bool {
-	reader := http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)
+	return decodeLimitedBody(c, body, 64<<10)
+}
+
+func settingsBody(c *gin.Context, body any) bool {
+	return decodeLimitedBody(c, body, (1<<20)+(16<<10))
+}
+
+func decodeLimitedBody(c *gin.Context, body any, limit int64) bool {
+	reader := http.MaxBytesReader(c.Writer, c.Request.Body, limit)
 	decoder := json.NewDecoder(reader)
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(body); err != nil {

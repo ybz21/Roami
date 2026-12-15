@@ -80,3 +80,18 @@ html[data-pointer="coarse"] .tt-agent-model-picker .ant-input-affix-wrapper > .a
 .tt-capability-catalog[data-kind="agents"][data-filtered="false"] .tt-capability-list {
   grid-template-columns:repeat(auto-fit,minmax(min(100%,calc(var(--sp-5) * 13)),1fr));
 }
+
+.tt-agent-settings { display:flex; flex-direction:column; gap:var(--sp-3); min-width:0; min-height:0; height:70dvh; }
+.tt-agent-settings-header { display:flex; flex-direction:column; gap:var(--sp-2); flex-shrink:0; }
+.tt-agent-settings-meta { display:flex; align-items:center; flex-wrap:wrap; gap:var(--sp-2); font-size:var(--fs-meta); color:var(--text-dim); }
+.tt-agent-settings-path { font-family:var(--mono); font-size:var(--fs-meta); color:var(--text-dim); overflow-wrap:anywhere; }
+.tt-agent-settings-format { font-size:var(--fs-micro); font-family:var(--mono); color:var(--text-dim); background:var(--bg-container); border:1px solid var(--border-subtle); border-radius:var(--r-pill); padding:0 var(--sp-2); line-height:1.6; }
+.tt-agent-settings-status { font-size:var(--fs-meta); color:var(--warn); }
+.tt-agent-settings-editor { flex:1; min-height:0; width:100%; box-sizing:border-box; padding:var(--sp-3); border:1px solid var(--border); border-radius:var(--r-sm); background:var(--bg-container); color:var(--text-bright); font-family:var(--mono); font-size:var(--fs-sm); line-height:1.55; resize:none; outline:none; }
+.tt-agent-settings-editor:focus { border-color:var(--accent); }
+.tt-agent-settings-hint { margin:0; font-size:var(--fs-meta); color:var(--text-dim); flex-shrink:0; }
+.tt-agent-settings-actions { flex-shrink:0; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:var(--sp-2); padding-top:var(--sp-3); border-top:1px solid var(--border-subtle); }
+.tt-agent-settings-state { font-size:var(--fs-meta); color:var(--text-dim); }
+.tt-agent-settings-buttons { display:flex; align-items:center; gap:var(--sp-2); margin-left:auto; }
+html:is([data-size="compact"],[data-size="medium"]) .tt-agent-settings { flex:1; height:100%; padding:var(--sp-4) var(--pad-page); box-sizing:border-box; }
+html[data-pointer="coarse"] .tt-agent-settings .ant-btn { min-height:var(--tap); }

@@ -36,6 +36,11 @@ func (s *Store) RefreshGatewayModels(ctx context.Context, baseURL string, models
 	var refreshErr error
 	for _, kind := range []string{"pi", "opencode", "mcode"} {
 		err := s.locked(func(state *catalog) error {
+			if kind == "mcode" {
+				if err := s.migrateLegacyMCodeLocked(ctx, state); err != nil {
+					return err
+				}
+			}
 			return s.refreshGatewayModels(ctx, state, kind, baseURL, models)
 		})
 		refreshErr = errors.Join(refreshErr, err)

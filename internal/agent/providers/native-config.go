@@ -299,7 +299,7 @@ func defaultFields(kind string) []field {
 	case "opencode":
 		paths = [][]string{{"model"}, {"small_model"}}
 	case "mcode":
-		paths = [][]string{{"defaultModel"}}
+		paths = [][]string{{"defaultModel"}, {"defaultModelVariant"}, {"defaultModelThinking"}, {"defaultModelContextWindow"}}
 	case "pi":
 		doc = "settings"
 		paths = [][]string{{"defaultProvider"}, {"defaultModel"}}
@@ -347,7 +347,7 @@ func (config nativeConfig) connectionMode(kind string) string {
 			}
 		case "mcode":
 			provider, _ := splitMCodeModel(textAt(values, "defaultModel"))
-			if provider != "" && (strings.HasPrefix(provider, "roami_") || textAt(values, "custom_provider", provider, "options", "baseURL") != "") {
+			if provider != "" && !mcodeProviderDisabled(values, provider) && (strings.HasPrefix(provider, "roami_") || textAt(values, "custom_provider", provider, "options", "baseURL") != "") {
 				return "custom"
 			}
 		case "opencode", "pi":
@@ -547,6 +547,9 @@ func profileFields(kind string, profile Profile, major int) ([]field, error) {
 		}
 	case "mcode":
 		add("config", "custom_provider:"+provider+"/"+profile.Model, "defaultModel")
+		add("config", nil, "defaultModelVariant")
+		add("config", nil, "defaultModelThinking")
+		add("config", nil, "defaultModelContextWindow")
 		add("config", map[string]any{
 			"name": profile.Name, "api": profile.Protocol, "enabled": true,
 			"options": map[string]any{"baseURL": profile.BaseURL, "apiKey": key},

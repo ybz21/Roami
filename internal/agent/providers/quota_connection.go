@@ -17,6 +17,9 @@ func (s *Store) QuotaConnections(ctx context.Context, kinds []string) map[string
 	result := make(map[string]QuotaObservation, len(kinds))
 	_ = s.locked(func(catalog *catalog) error {
 		for _, kind := range kinds {
+			if kind == "mcode" {
+				_ = s.migrateLegacyMCodeLocked(ctx, catalog)
+			}
 			config, err := s.readNative(ctx, kind, false)
 			if err != nil {
 				result[kind] = QuotaObservation{Connection: agentinventory.QuotaConnection{Custom: true}}
