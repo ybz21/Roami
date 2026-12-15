@@ -24,6 +24,7 @@ func testAgentModelHTTPPrivateApplyAndConflicts(t *testing.T, kind string) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
+	t.Setenv("MINIMAX_DATA_DIR", filepath.Join(home, ".minimax"))
 	t.Setenv("PATH", t.TempDir())
 	a := &Handler{AgentProviders: agentproviders.NewStore(filepath.Join(home, "data"))}
 	r := gin.New()
@@ -49,7 +50,7 @@ func testAgentModelHTTPPrivateApplyAndConflicts(t *testing.T, kind string) {
 	}
 	configPath := filepath.Join(home, ".claude", "settings.json")
 	if kind == "mcode" {
-		configPath = filepath.Join(home, "data", "agents", "mcode", "config.yaml")
+		configPath = filepath.Join(home, ".minimax", "config.yaml")
 	}
 	if _, err := os.Stat(configPath); !os.IsNotExist(err) {
 		t.Fatal("save touched native config")

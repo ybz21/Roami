@@ -14,7 +14,7 @@ func isolatedProviderStore(t *testing.T) (*Store, string) {
 	t.Helper()
 	home := t.TempDir()
 	for key, value := range map[string]string{"HOME": home, "CLAUDE_CONFIG_DIR": filepath.Join(home, ".claude"), "CODEX_HOME": filepath.Join(home, ".codex"),
-		"XDG_CONFIG_HOME": filepath.Join(home, ".config"), "OPENCODE_CONFIG": "", "OPENCODE_CONFIG_CONTENT": "", "PI_CODING_AGENT_DIR": filepath.Join(home, ".pi", "agent")} {
+		"XDG_CONFIG_HOME": filepath.Join(home, ".config"), "OPENCODE_CONFIG": "", "OPENCODE_CONFIG_CONTENT": "", "PI_CODING_AGENT_DIR": filepath.Join(home, ".pi", "agent"), "MINIMAX_DATA_DIR": filepath.Join(home, ".minimax")} {
 		t.Setenv(key, value)
 	}
 	bin := filepath.Join(home, "bin")

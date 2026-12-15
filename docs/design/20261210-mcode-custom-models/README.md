@@ -2,7 +2,7 @@
 
 MiniMax Code 在「能力 → 智能体 → 模型」复用模型网关与高级预设。覆盖保存、编辑、获取模型、应用、恢复、原厂模式和删除。「启动命令」接受 `mcode` 或可执行文件的绝对路径，可附加 `--model`。
 
-Roami 在当前节点的 `agents/mcode/config.yaml` 写入 `defaultModel` 和对应的 `custom_provider` 项。预设、网关目录刷新和密钥轮换共用现有的修订检查和原子写入。恢复原始模型和切回原厂模式只调整 `defaultModel`，保留日志、记忆、数据贡献设置和已配置的提供方。
+Roami 在 MiniMax Code 的全局配置目录（`$MINIMAX_DATA_DIR/config.yaml`，未设置时默认为 `~/.minimax/config.yaml`）写入 `defaultModel` 和对应的 `custom_provider` 项，与 Claude、Codex、OpenCode、Pi 保持一致。预设、网关目录刷新和密钥轮换共用现有的修订检查和原子写入。恢复原始模型和切回原厂模式只调整 `defaultModel`，保留日志、记忆、数据贡献设置和已配置的提供方。
 
 ## 验收记录
 

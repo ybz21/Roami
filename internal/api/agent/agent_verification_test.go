@@ -16,6 +16,7 @@ import (
 func TestMCodeVerificationPreparesPrivateProfileBeforeProbe(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("HOME", root)
+	t.Setenv("MINIMAX_DATA_DIR", "")
 	t.Setenv("PATH", root+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("MINIMAX_PROFILE", "global")
 	binary := filepath.Join(root, "mcode")

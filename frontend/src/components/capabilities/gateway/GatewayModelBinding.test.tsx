@@ -189,7 +189,7 @@ it.each(['pi', 'opencode', 'mcode'] as const)('excludes disabled groups when che
 })
 
 it('uses the qualified model name as the primary label and shows its capabilities', async () => {
-  const direct = { ...models[0], gatewayAlias: 'coding' }
+  const direct = { ...models[0] }
   const publishedModelIds = { [direct.id]: 'roami.gateway/local/test/gateway/source/a/upstream-a' }
   const qualifiedModelIds = { [direct.id]: 'a/upstream-a' }
   vi.mocked(api).mockImplementation(async (_method, path) => path.startsWith('/agent/model-gateway/models?')

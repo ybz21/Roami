@@ -16,21 +16,27 @@ import (
 	backend "github.com/ybz21/Roami/internal/session/backend"
 )
 
-func TestMCodePreparerInstallsScopedStableHooks(t *testing.T) {
+func TestMCodePreparerInstallsGlobalStableHooks(t *testing.T) {
 	base := t.TempDir()
 	if err := os.Chmod(base, 0700); err != nil {
 		t.Fatal(err)
 	}
 	home := filepath.Join(base, "user")
 	t.Setenv("HOME", home)
-	globals := []string{filepath.Join(home, ".minimax"), filepath.Join(home, ".minimax-code")}
-	for _, dir := range globals {
+	t.Setenv("MINIMAX_DATA_DIR", "")
+	globalDir := filepath.Join(home, ".minimax")
+	installerDir := filepath.Join(home, ".minimax-code")
+	for _, dir := range []string{globalDir, installerDir} {
 		if err := os.MkdirAll(dir, 0700); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(dir, "hooks.json"), []byte("original"), 0600); err != nil {
-			t.Fatal(err)
-		}
+	}
+	const existingHooks = `{"enabled":true,"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"echo user-hook"}]}],"CustomEvent":[{"hooks":[{"type":"command","command":"echo keep"}]}]}}`
+	if err := os.WriteFile(filepath.Join(globalDir, "hooks.json"), []byte(existingHooks), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(installerDir, "hooks.json"), []byte("original"), 0600); err != nil {
+		t.Fatal(err)
 	}
 	install := filepath.Join(base, "path with 'quote;")
 	release := filepath.Join(install, "releases", "v1")
@@ -60,28 +66,31 @@ func TestMCodePreparerInstallsScopedStableHooks(t *testing.T) {
 		t.Fatalf("prepare args %v: %v", args, err)
 	}
 	profile := MCodeProfile(data)
+	if profile != globalDir {
+		t.Fatalf("profile = %q, want %q", profile, globalDir)
+	}
 	got, err := env.Env("")
 	if err != nil || got[mcode.DataDirEnv] != profile || got["MINIMAX_PROFILE"] != "" {
-		t.Fatalf("scoped environment %+v: %v", got, err)
+		t.Fatalf("environment %+v: %v", got, err)
 	}
 	path := filepath.Join(profile, "hooks.json")
 	info, err := os.Stat(path)
 	if err != nil || info.Mode().Perm() != 0600 {
-		t.Fatalf("unsafe scoped hook mode: %v %v", info, err)
+		t.Fatalf("unsafe hook mode: %v %v", info, err)
 	}
 	var config struct {
 		Enabled bool
 		Hooks   map[string][]struct{ Hooks []struct{ Command string } }
 	}
 	raw, err := os.ReadFile(path)
-	if err != nil || json.Unmarshal(raw, &config) != nil || !config.Enabled || len(config.Hooks) != 6 {
+	if err != nil || json.Unmarshal(raw, &config) != nil || !config.Enabled || len(config.Hooks) != 7 {
 		t.Fatalf("invalid hook configuration %s: %v", raw, err)
 	}
 	hooks := config.Hooks["UserPromptSubmit"]
-	if len(hooks) != 1 || len(hooks[0].Hooks) != 1 {
-		t.Fatal(" missing user prompt hook")
+	if len(hooks) != 2 || hooks[0].Hooks[0].Command != "echo user-hook" || len(config.Hooks["CustomEvent"]) != 1 {
+		t.Fatalf("did not preserve existing user hooks: %+v", config.Hooks)
 	}
-	command := hooks[0].Hooks[0].Command
+	command := hooks[1].Hooks[0].Command
 	if !strings.Contains(command, "/current/bin/roami") || strings.Contains(command, "/releases/v1/") {
 		t.Fatalf("did not use stable executable: %s", command)
 	}
@@ -89,27 +98,35 @@ func TestMCodePreparerInstallsScopedStableHooks(t *testing.T) {
 	if err != nil || !strings.HasPrefix(string(out), profile+"\n") || !strings.HasSuffix(string(out), "event\n--executor\nmcode\n--file\n-\n") {
 		t.Fatalf("hook arguments escaped their boundaries: %q %v", out, err)
 	}
-	for _, dir := range globals {
-		raw, err := os.ReadFile(filepath.Join(dir, "hooks.json"))
-		if err != nil || string(raw) != "original" {
-			t.Fatalf("modified global hooks: %v", err)
-		}
+	if raw, err := os.ReadFile(filepath.Join(installerDir, "hooks.json")); err != nil || string(raw) != "original" {
+		t.Fatalf("modified installer dir hooks: %v", err)
 	}
-	redirected := filepath.Join(base, "redirected")
+	// Preparing again replaces Roami's hook rather than duplicating it.
+	if _, _, _, err = PrepareInteractiveConfig(context.Background(), "mcode", SessionOptions{
+		Binary: binary, Executable: executable, Directory: base, DataDir: data, HomeDir: home,
+	}); err != nil {
+		t.Fatalf("second prepare: %v", err)
+	}
+	raw, err = os.ReadFile(path)
+	if err != nil || json.Unmarshal(raw, &config) != nil || len(config.Hooks["UserPromptSubmit"]) != 2 {
+		t.Fatalf("duplicated Roami hook on re-prepare: %s %v", raw, err)
+	}
+	redirected := filepath.Join(base, "redirected-home")
 	if err := os.Mkdir(redirected, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(globals[0], filepath.Join(redirected, "agents")); err != nil {
+	if err := os.Symlink(installerDir, filepath.Join(redirected, ".minimax")); err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv("HOME", redirected)
 	_, env, _, err = PrepareInteractiveConfig(context.Background(), "mcode", SessionOptions{
-		Binary: binary, Executable: executable, Directory: base, DataDir: redirected, HomeDir: home,
+		Binary: binary, Executable: executable, Directory: base, DataDir: data, HomeDir: redirected,
 	})
 	if err == nil || env != nil {
-		t.Fatal("failed to reject a profile redirected into the user's MiniMax directory")
+		t.Fatal("failed to reject a symlinked .minimax directory")
 	}
-	if _, err := os.Stat(filepath.Join(globals[0], "mcode")); !os.IsNotExist(err) {
-		t.Fatalf("created a profile through a symlink: %v", err)
+	if raw, err := os.ReadFile(filepath.Join(installerDir, "hooks.json")); err != nil || string(raw) != "original" {
+		t.Fatalf("modified symlink target: %v", err)
 	}
 }
 

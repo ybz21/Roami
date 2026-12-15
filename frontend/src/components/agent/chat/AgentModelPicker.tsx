@@ -79,7 +79,8 @@ export default function AgentModelPicker({ models, disabled, node, openRequest =
   }
   const visibleCallId = (id: string) => {
     const value = callId(id)
-    return models.modelKinds?.[id] === 'aggregate' || displayName(id) === value ? '' : value
+    if (models.modelKinds?.[id] === 'aggregate' || displayName(id) === value || value.startsWith('roami.gateway/')) return ''
+    return value
   }
   const kindLabel = (id: string) => t('agent.models.kind.' + (models.modelKinds?.[id] || 'unknown'))
   const names = [...new Set([selectedModel, ...models.models].filter(Boolean))].filter(name => [name, displayName(name), callId(name), models.modelDetails?.[name]?.name, models.modelDetails?.[name]?.sourceName].some(value => value?.toLowerCase().includes(query.trim().toLowerCase()))).sort((a, b) => Number(models.modelKinds?.[b] === 'aggregate') - Number(models.modelKinds?.[a] === 'aggregate'))

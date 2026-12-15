@@ -24,6 +24,7 @@ func TestSDKRejectsUnscopedMCodeLaunch(t *testing.T) {
 	ctx := context.Background()
 	data, home := t.TempDir(), t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("MINIMAX_DATA_DIR", "")
 	t.Setenv("PATH", home+string(os.PathListSeparator)+os.Getenv("PATH"))
 	profile := filepath.Join(home, ".minimax-code")
 	if err := os.Mkdir(profile, 0700); err != nil {
@@ -112,6 +113,7 @@ func TestSDKScopedMCodeLaunchSucceedsWithoutTouchingGlobalProfile(t *testing.T) 
 	ctx := context.Background()
 	data, home := t.TempDir(), t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("MINIMAX_DATA_DIR", "")
 	t.Setenv("PATH", home+string(os.PathListSeparator)+os.Getenv("PATH"))
 	profile := filepath.Join(home, ".minimax-code")
 	if err := os.Mkdir(profile, 0700); err != nil {
@@ -157,9 +159,9 @@ printf "DATA_DIR=%s\nPROFILE=%s\nARGS=%s\n" "$MINIMAX_DATA_DIR" "$MINIMAX_PROFIL
 	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
 		t.Fatal(err)
 	}
-	expectedDataDir := filepath.Join(data, "agents", "mcode")
+	expectedDataDir := filepath.Join(home, ".minimax")
 	if resp.Data.Overlay == nil || resp.Data.Overlay.EnvPreview["MINIMAX_DATA_DIR"] != expectedDataDir {
-		t.Fatalf("expected scoped MINIMAX_DATA_DIR=%q in envPreview, got %+v", expectedDataDir, resp.Data.Overlay)
+		t.Fatalf("expected global MINIMAX_DATA_DIR=%q in envPreview, got %+v", expectedDataDir, resp.Data.Overlay)
 	}
 
 	// Wait briefly for the native shell pane to execute the submitted scoped mcode command.
@@ -173,10 +175,7 @@ printf "DATA_DIR=%s\nPROFILE=%s\nARGS=%s\n" "$MINIMAX_DATA_DIR" "$MINIMAX_PROFIL
 		time.Sleep(50 * time.Millisecond)
 	}
 	if !strings.Contains(recorded, "DATA_DIR="+expectedDataDir) || !strings.Contains(recorded, "--tui-mode fullscreen") {
-		t.Fatalf("expected scoped mcode launch receipt with MINIMAX_DATA_DIR and --tui-mode fullscreen, got %q", recorded)
-	}
-	if _, err := os.Stat(filepath.Join(home, ".minimax")); !os.IsNotExist(err) {
-		t.Fatalf("global profile created unexpectedly: %v", err)
+		t.Fatalf("expected global mcode launch receipt with MINIMAX_DATA_DIR and --tui-mode fullscreen, got %q", recorded)
 	}
 	if raw, err := os.ReadFile(sentinel); err != nil || string(raw) != "original\n" {
 		t.Fatalf("global installer profile changed: %q %v", raw, err)

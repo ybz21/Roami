@@ -138,7 +138,7 @@ func init() {
 	})
 	RegisterOverlayAdapter(funcOverlayAdapter{
 		kind:        "mcode",
-		mode:        "MINIMAX_DATA_DIR (scoped) + skills/ + mcp.json",
+		mode:        "MINIMAX_DATA_DIR + skills/ + mcp.json",
 		materialize: materializeGeneric,
 	})
 	for _, nativeKind := range []string{"roami", "native"} {

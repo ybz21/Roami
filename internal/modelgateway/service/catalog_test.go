@@ -25,6 +25,7 @@ func catalogHandler(t *testing.T, upstream, protocol string) *Handler {
 	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
 	t.Setenv("PI_CODING_AGENT_DIR", filepath.Join(home, ".pi"))
+	t.Setenv("MINIMAX_DATA_DIR", filepath.Join(home, ".minimax"))
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	t.Setenv("OPENCODE_CONFIG", filepath.Join(home, "opencode.json"))
 	t.Setenv("OPENCODE_CONFIG_CONTENT", "")

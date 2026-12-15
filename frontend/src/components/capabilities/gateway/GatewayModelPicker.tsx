@@ -53,8 +53,7 @@ export default function GatewayModelPicker({ value, models, onChange, loading = 
         const model = data.model
         if (!model) return <span>{label}</span>
         const title = directoryModelTitle(model)
-        const callId = directoryModelId(model)
-        const details = model.kind === 'aggregate' ? [] : [...new Set([model.name, callId === model.id ? '' : callId])].filter(text => text && text !== title)
+        const details = model.kind === 'aggregate' ? [] : [...new Set([model.name, model.gatewayAlias])].filter(text => text && text !== title)
         return <span className="tt-gateway-model-picker-option">
           <span className="tt-gateway-model-picker-option-head"><strong>{title}</strong><span>{sourceName(model)}</span></span>
           {!!details.length && <span className="tt-gateway-model-picker-id">{details.join(' · ')}</span>}
