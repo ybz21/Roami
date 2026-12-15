@@ -352,6 +352,7 @@ html[data-pointer="coarse"] .swarm-studio-label::after { content:''; position:ab
 .swarm-settings-member-form .ant-input,.swarm-settings-member-form .ant-select { width:100%; min-width:0; }
 .swarm-settings-member-form .ant-btn { align-self:flex-start; }
 .swarm-settings-member-config { display:grid; gap:var(--sp-2); padding-bottom:var(--sp-3); margin-bottom:var(--sp-3); border-bottom:1px solid var(--border-subtle); }
+.swarm-settings-member-config > .swarm-settings-section-head { border-top:0; padding-top:0; }
 .swarm-settings-member-config h3 { margin:0; font-size:var(--fs-sm); font-weight:500; }
 .swarm-settings-member-config label { display:grid; gap:var(--sp-1); font-size:var(--fs-meta); color:var(--text-dim); }
 .swarm-settings-member-config .ant-btn { justify-self:start; }
