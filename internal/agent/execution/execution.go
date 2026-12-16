@@ -51,7 +51,7 @@ func (s Service) Launch(ctx context.Context, spec Spec) (Status, error) {
 	if err := validateResidentLaunch(spec); err != nil {
 		return Status{}, err
 	}
-	if spec.PromptFormat != "" && spec.PromptFormat != "markdown" && spec.PromptFormat != "markdown-session" {
+	if spec.PromptFormat != "" && spec.PromptFormat != "markdown" && spec.PromptFormat != "markdown-session" && spec.PromptFormat != "chat" {
 		return Status{}, fmt.Errorf("INVALID_EXECUTION_SPEC")
 	}
 	if spec.ShortExecutionLabel && spec.PromptFormat != "markdown-session" {
@@ -381,7 +381,7 @@ func (s Service) Run(ctx context.Context, key string, stdout, stderr io.Writer) 
 	if structured.Supports(spec.Executor) {
 		return s.runStructuredOnce(ctx, dir, spec, stdout, stderr)
 	}
-	if spec.PromptFormat == "markdown-session" {
+	if spec.PromptFormat == "markdown-session" || spec.PromptFormat == "chat" {
 		spec.Prompt = record.SessionPrompt(dir, spec)
 	}
 	a := agent.Get(spec.Executor)

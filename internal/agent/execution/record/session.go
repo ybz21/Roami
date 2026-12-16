@@ -144,6 +144,13 @@ func (binding SessionBinding) ResourceID() string {
 }
 
 func SessionPrompt(dir string, spec Spec) string {
+	if spec.PromptFormat == "chat" {
+		id := filepath.Base(dir)
+		if len(id) > 8 {
+			id = id[:8]
+		}
+		return spec.Prompt + "\n\n[" + id + "]"
+	}
 	if spec.PromptFormat == "markdown-session" {
 		var receipt Receipt
 		context := ""

@@ -37,7 +37,7 @@ func oneShotArgs(spec record.Spec, provider string) []string {
 // Run executes a single non-interactive structured one-shot turn and returns
 // the verified terminal result.
 func Run(ctx context.Context, dir string, spec record.Spec, receipt record.Receipt, stdout, stderr io.Writer) record.Result {
-	if spec.PromptFormat == "markdown-session" {
+	if spec.PromptFormat == "markdown-session" || spec.PromptFormat == "chat" {
 		spec.Prompt = record.SessionPrompt(dir, spec)
 	}
 	result := record.Result{State: "failed", ExitCode: -1, Summary: "EXECUTOR_START_FAILED"}

@@ -295,24 +295,34 @@ class CodingExecutor:
         continuing_session = target["kind"] == "session" and spec.get("continuation", {}).get(
             "text"
         )
-        launch["prompt"] = (
-            "# 任务：\n\n"
-            + launch["prompt"].strip()
-            + "\n\n# 开工准备\n\n"
-            + managed_setup(target)
-            + "\n\n"
-            + execution_guide()
-            + "\n\n"
-            + managed_handoff(run)
+        continuation = spec.get("continuation", {})
+        swarm_chat_turn = bool(swarm) and (
+            continuation.get("promptMode") == "chat"
+            or (bool(continuing_session) and continuation.get("instructionAuthor") != "main")
         )
-        if swarm:
-            launch["prompt"] += "\n\n" + swarm_handoff(self.settings.cli_bin, swarm, task, run)
-        if self.artifacts:
-            launch["prompt"] += await professional_brief(
-                self.db, self.artifacts, task, run, continuation=bool(continuing_session)
+        if swarm_chat_turn:
+            launch["promptFormat"] = "chat"
+            launch["shortExecutionLabel"] = False
+            launch["prompt"] = launch["prompt"].strip()
+        else:
+            launch["prompt"] = (
+                "# 任务：\n\n"
+                + launch["prompt"].strip()
+                + "\n\n# 开工准备\n\n"
+                + managed_setup(target)
+                + "\n\n"
+                + execution_guide()
+                + "\n\n"
+                + managed_handoff(run)
             )
-        if self.capabilities:
-            launch["prompt"] += await self.capabilities.brief(task, run)
+            if swarm:
+                launch["prompt"] += "\n\n" + swarm_handoff(self.settings.cli_bin, swarm, task, run)
+            if self.artifacts:
+                launch["prompt"] += await professional_brief(
+                    self.db, self.artifacts, task, run, continuation=bool(continuing_session)
+                )
+            if self.capabilities:
+                launch["prompt"] += await self.capabilities.brief(task, run)
         if target.get("nodeId", "local") != "local":
             raise DomainError("CODING_NODE_UNAVAILABLE")
         if target["kind"] == "session":
