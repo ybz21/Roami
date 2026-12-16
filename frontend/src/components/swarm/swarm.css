@@ -2483,9 +2483,10 @@ html[data-pointer="coarse"] .swarm-feed-row {
   gap: var(--sp-3);
 }
 
-.swarm-schedule-heading h3 {
-  margin: 0;
-  font-size: var(--fs-lg);
+.swarm-schedule-status {
+  color: var(--text-bright);
+  font-size: var(--fs-body);
+  font-weight: 500;
 }
 
 .swarm-schedule-meta {
@@ -2516,8 +2517,13 @@ html[data-pointer="coarse"] .swarm-feed-row {
 .swarm-schedule-form {
   display: grid;
   gap: var(--sp-3);
-  margin-top: var(--sp-3);
   max-width: var(--content-form);
+}
+
+.swarm-schedule-summary + .swarm-schedule-form {
+  margin-top: var(--sp-3);
+  padding-top: var(--sp-3);
+  border-top: 1px solid var(--border-subtle);
 }
 
 .swarm-schedule-form fieldset {
@@ -2531,8 +2537,12 @@ html[data-pointer="coarse"] .swarm-feed-row {
 
 .swarm-schedule-fields {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(var(--sp-5) * 6)), 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--sp-2) var(--sp-3);
+}
+
+html[data-size="compact"] .swarm-schedule-fields {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .swarm-schedule-form label {
@@ -2583,10 +2593,17 @@ html[data-pointer="coarse"] .swarm-feed-row {
   padding-block: var(--sp-2);
 }
 
-.swarm-schedule-slot legend {
-  padding: 0 var(--sp-2) 0 0;
+.swarm-schedule-slot-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.swarm-schedule-slot-title {
   color: var(--text-dim);
   font-size: var(--fs-sm);
+  font-weight: 500;
 }
 
 html[data-pointer="coarse"] .swarm-schedule-form :is(.swarm-schedule-toggle, input:not([type="checkbox"]), select, textarea),

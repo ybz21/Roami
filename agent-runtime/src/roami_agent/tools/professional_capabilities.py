@@ -79,10 +79,11 @@ class ProfessionalCapabilities:
     def signature(self, context):
         return hmac.new(self.signing_key(), encoded(context).encode(), hashlib.sha256).hexdigest()
 
-    def write_context(self, context, *, file_key=None):
+    def write_context(self, context, *, file_key=None, short=False):
         body = encoded(context)
         digest = hashlib.sha256((body if file_key is None else file_key).encode()).hexdigest()
-        path = self.private_directory() / (digest + ".json")
+        stem = digest[:16] if short else digest
+        path = self.private_directory() / (stem + ".json")
         descriptor, temporary = tempfile.mkstemp(prefix=".context-", dir=path.parent)
         try:
             with os.fdopen(descriptor, "w") as output:

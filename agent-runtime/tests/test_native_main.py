@@ -503,7 +503,7 @@ async def test_native_main_swarm_user_chat_uses_minimal_chat_prompt():
     await anext(model.stream(messages, [{"type": "function", "function": {"name": "swarm_post"}}]))
     spec = calls[0]
     assert spec["promptFormat"] == "chat"
-    assert spec["prompt"].startswith("在群聊里，用户 找了你：\n每个都能干起活来啊")
+    assert spec["prompt"].startswith("在群聊里，用户找了你：\n每个都能干起活来啊")
     assert "Older history message" not in spec["prompt"]
     assert "End host capability schemas" not in spec["prompt"]
     assert "The following is the host-prepared" not in spec["prompt"]
