@@ -251,6 +251,13 @@ def go_session_layer_violations(file, line, local_target, target):
     ):
         yield f"{location}: internal/session/recovery cannot import {target}"
 
+    # 6. Storage layer packages stay path-neutral and must not import internal/runtime.
+    if (
+        matches_go_package(source_pkg, "internal/storage")
+        or matches_go_package(source_pkg, "internal/metadb")
+    ) and matches_go_package(local_target, "internal/runtime"):
+        yield f"{location}: {source_pkg} cannot import {target}"
+
 
 def local_go_package(target):
     if target == GO_MODULE_ROOT:

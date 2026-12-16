@@ -174,7 +174,7 @@ func TestWeightedModelsUseProviderAccountStrategy(t *testing.T) {
 	a.Member, b.Member = "same-model", "same-model"
 	a.Weight, b.Weight = 3, 3
 	targets := []routeTarget{a, b}
-	provider := ProviderModel(catalog.ModelCandidate{"source", "native"}, "rotate")
+	provider := ProviderModel(catalog.ModelCandidate{SourceID: "source", Model: "native"}, "rotate")
 	state := Selector{}
 	providerMemory := state.memory(provider, nil)
 	rootMemory := &routeMemory{Weights: map[string]int64{}}
@@ -196,7 +196,7 @@ func TestWeightedModelsUseProviderAccountStrategy(t *testing.T) {
 }
 func TestUnionModelMetadataDoesNotProveEveryAccountIsFree(t *testing.T) {
 	model := &modelplugins.Model{Free: true, Rate: 1}
-	candidate := catalog.ModelCandidate{"source", "native"}
+	candidate := catalog.ModelCandidate{SourceID: "source", Model: "native"}
 	pool := catalog.CatalogModel{FreeOnly: true, AllowPlan: true}
 	quota := routingQuota{Known: true, Remaining: routeNumber(100)}
 	if !routeAllowed(pool, candidate, AccountPricingModel(model, 1), quota, accounting.PricingConfig{}) {

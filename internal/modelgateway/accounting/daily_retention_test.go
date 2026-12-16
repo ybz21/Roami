@@ -27,16 +27,16 @@ func TestDailyRetentionPreservesAccountingAndLateReceipts(t *testing.T) {
 		}
 		return call
 	}
-	settle("fixture", "rsi-historic", "codex", &Usage{100, 9, 10}, "")
+	settle("fixture", "rsi-historic", "codex", &Usage{Input: 100, Output: 9, Cached: 10}, "")
 	settle("fixture", "", "claude", nil, "MODEL_TRANSPORT_FAILED")
-	settle("unpriced", "", "opencode", &Usage{123, 9, 0}, "")
+	settle("unpriced", "", "opencode", &Usage{Input: 123, Output: 9, Cached: 0}, "")
 	settle("fixture", "", "claude", &Usage{}, "MODEL_HTTP_401")
 	pending, err := l.Admit("worker", "fixture", "", "late-receipt")
 	if err != nil {
 		t.Fatal(err)
 	}
 	now = now.Add(time.Millisecond)
-	fresh := settle("fixture", "rsi-fresh", "codex", &Usage{200, 19, 20}, "")
+	fresh := settle("fixture", "rsi-fresh", "codex", &Usage{Input: 200, Output: 19, Cached: 20}, "")
 	now = now.Add(48*time.Hour - time.Millisecond)
 	before, err := l.Statistics(0)
 	if err != nil {
@@ -72,7 +72,7 @@ func TestDailyRetentionPreservesAccountingAndLateReceipts(t *testing.T) {
 	if err := l.Configure(c); err == nil || err.Error() != "MODEL_PROXY_CURRENCY_MISMATCH" {
 		t.Fatalf("aggregated unknown costs lost their configuration guard: %v", err)
 	}
-	if err := l.Settle(pending, &Usage{50, 5, 0}, 200, "", false); err != nil {
+	if err := l.Settle(pending, &Usage{Input: 50, Output: 5, Cached: 0}, 200, "", false); err != nil {
 		t.Fatal(err)
 	}
 	if err := l.Compact(); err != nil {

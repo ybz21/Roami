@@ -41,7 +41,7 @@ func catalogHandler(t *testing.T, upstream, protocol string) *Handler {
 	s.baseURL = "http://127.0.0.1:19999"
 	value := s.snapshot()
 	value.Sources = []ModelSource{{ID: "work", Name: "Work", BaseURL: upstream, Protocol: protocol, AuthMode: "bearer", APIKey: "upstream-secret"}}
-	value.Models = []CatalogModel{{ID: "coding-main", Name: "Coding", Protocol: protocol, Strategy: "fixed", Candidates: []ModelCandidate{{"work", "fixture"}}}}
+	value.Models = []CatalogModel{{ID: "coding-main", Name: "Coding", Protocol: protocol, Strategy: "fixed", Candidates: []ModelCandidate{{SourceID: "work", Model: "fixture"}}}}
 	if err = s.update(context.Background(), value); err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +70,7 @@ func TestCatalogSecretsRevisionDraftAndConfigurationPreservation(t *testing.T) {
 	if strings.Contains(string(raw), "upstream-secret") || strings.Contains(string(raw), s.value.Token) || !view.Sources[0].HasKey {
 		t.Fatal("secret escaped summary")
 	}
-	view.Drafts = []CatalogModel{{ID: "draft", Name: "Draft", Protocol: "openai-responses", Strategy: "fixed", Candidates: []ModelCandidate{{"work", "next"}}}}
+	view.Drafts = []CatalogModel{{ID: "draft", Name: "Draft", Protocol: "openai-responses", Strategy: "fixed", Candidates: []ModelCandidate{{SourceID: "work", Model: "next"}}}}
 	if err := s.update(context.Background(), view); err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +159,7 @@ func TestNativeGatewayFailoverOnlyBeforeConnectionAndKeepsUnknownCharges(t *test
 			s := h.Catalog
 			s.value.Sources = append(s.value.Sources, ModelSource{ID: "backup", Name: "Backup", BaseURL: backup.URL, Protocol: "openai-responses", AuthMode: "bearer"})
 			s.value.Models[0].Strategy = "failover"
-			s.value.Models[0].Candidates = append(s.value.Models[0].Candidates, ModelCandidate{"backup", "fixture"})
+			s.value.Models[0].Candidates = append(s.value.Models[0].Candidates, ModelCandidate{SourceID: "backup", Model: "fixture"})
 			w := catalogRequest(h, "/v1/responses", `{"model":"coding-main","stream":true}`)
 			stats, _ := h.state.accounting.Statistics(1)
 			if mode == "dial" {

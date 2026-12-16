@@ -53,7 +53,7 @@ func TestUnrelatedCatalogChangesPreserveExistingRouteVerification(t *testing.T) 
 	before := read()["coding-main"]
 	next := s.view(context.Background())
 	next.Sources = append(next.Sources, ModelSource{ID: "other", Name: "Other", BaseURL: "https://other.example/v1", Protocol: "openai-responses", AuthMode: "bearer", APIKey: "test-other"})
-	next.Models = append(next.Models, CatalogModel{ID: "other-model", Name: "Other", Protocol: "openai-responses", Strategy: "fixed", Candidates: []ModelCandidate{{"other", "other-upstream"}}})
+	next.Models = append(next.Models, CatalogModel{ID: "other-model", Name: "Other", Protocol: "openai-responses", Strategy: "fixed", Candidates: []ModelCandidate{{SourceID: "other", Model: "other-upstream"}}})
 	if err := s.update(context.Background(), next); err != nil {
 		t.Fatal(err)
 	}

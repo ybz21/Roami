@@ -41,10 +41,10 @@ func TestContextRouteRefreshLoadsNestedCandidateWindowsFromColdGateway(t *testin
 	disabled := false
 	config.Models = append(config.Models,
 		CatalogModel{ID: "unused-route", Name: "Unused", Protocol: protocol, Strategy: "fixed",
-			Enabled: &disabled, Candidates: []ModelCandidate{{"unused", "fixture"}}},
+			Enabled: &disabled, Candidates: []ModelCandidate{{SourceID: "unused", Model: "fixture"}}},
 		CatalogModel{ID: "pool", Name: "Pool", Protocol: protocol, Strategy: "order",
 			Aggregate: true, Candidates: []ModelCandidate{
-				{groupSource, "coding-main"}, {groupSource, "unused-route"},
+				{SourceID: groupSource, Model: "coding-main"}, {SourceID: groupSource, Model: "unused-route"},
 			}},
 	)
 	if err := h.Catalog.update(context.Background(), config); err != nil {

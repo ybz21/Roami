@@ -112,12 +112,16 @@ if suite_enabled go; then
           done | sort -u
       )
       if [ "${#changed_go_pkgs[@]}" -gt 0 ]; then
+        section "Go vet (changed packages)"
+        go vet "${changed_go_pkgs[@]}"
         section "Go tests (changed packages)"
         go test "${changed_go_pkgs[@]}"
       else
         section "Go tests skipped in quick mode (no staged .go files)"
       fi
     else
+      section "Go vet"
+      go vet ./...
       section "Go tests"
       go test ./...
     fi

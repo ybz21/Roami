@@ -51,16 +51,16 @@ func TestRequestSummaryUsesTerminalRequestsAndSelectedWindow(t *testing.T) {
 		}
 	}
 	add(11, monitor.Record{Outcome: "failed", Error: "MODEL_HTTP_429", Status: 429, Attempts: 1, SourceID: "primary"})
-	add(10, monitor.Record{Outcome: "success", Duration: 98, SourceID: "primary", TokenUsage: &monitor.TokenUsage{100, 10}})
+	add(10, monitor.Record{Outcome: "success", Duration: 98, SourceID: "primary", TokenUsage: &monitor.TokenUsage{Input: 100, Output: 10}})
 	add(9, monitor.Record{RequestID: "legacy", Attempt: 1, SourceID: "primary", Duration: 300, FirstToken: floatPointer(40)})
 	add(8, monitor.Record{RequestID: "legacy", Attempt: 2, SourceID: "backup", Success: true, FirstToken: floatPointer(120)})
 	add(8, monitor.Record{RequestID: "legacy", Outcome: "recovered", Switch: "source", Attempts: 2, SourceID: "backup", Duration: 900})
-	add(7, monitor.Record{Outcome: "success", SourceID: "primary", Duration: 500, FirstToken: floatPointer(100), TokenUsage: &monitor.TokenUsage{700, 400}})
+	add(7, monitor.Record{Outcome: "success", SourceID: "primary", Duration: 500, FirstToken: floatPointer(100), TokenUsage: &monitor.TokenUsage{Input: 700, Output: 400}})
 	add(6, monitor.Record{Outcome: "failed", Status: 429, Attempts: 1, SourceID: "primary", Duration: 2000})
 	add(5, monitor.Record{Outcome: "blocked"})
 	add(4, monitor.Record{Outcome: "cancelled", SourceID: "primary"})
-	add(3, monitor.Record{Outcome: "success", Caller: "codex", SourceID: "primary", Duration: 400, TokenUsage: &monitor.TokenUsage{900, 800}})
-	add(2, monitor.Record{Outcome: "success", RouteID: "other", SourceID: "backup", Duration: 600, TokenUsage: &monitor.TokenUsage{60, 40}})
+	add(3, monitor.Record{Outcome: "success", Caller: "codex", SourceID: "primary", Duration: 400, TokenUsage: &monitor.TokenUsage{Input: 900, Output: 800}})
+	add(2, monitor.Record{Outcome: "success", RouteID: "other", SourceID: "backup", Duration: 600, TokenUsage: &monitor.TokenUsage{Input: 60, Output: 40}})
 
 	from, to := now.Add(-10*time.Minute).UnixMilli(), now.UnixMilli()
 	query := url.Values{
@@ -68,14 +68,14 @@ func TestRequestSummaryUsesTerminalRequestsAndSelectedWindow(t *testing.T) {
 		"from": {strconv.FormatInt(from, 10)}, "to": {strconv.FormatInt(to, 10)}, "end": {strconv.FormatInt(to, 10)},
 	}
 	data := readRequestSummary(t, h, query)
-	if data.Range != (monitor.RequestSummaryRange{from, to}) || data.Now != to ||
+	if data.Range != (monitor.RequestSummaryRange{From: from, To: to}) || data.Now != to ||
 		data.Totals != (monitor.RequestTotals{Requests: 5, Failed: 2, Recovered: 1, Uncertain: 1, CrossSource: 1}) ||
 		len(data.Points) != 6 || data.Points[4].Totals.Requests != 2 || data.Points[5].Totals != data.Totals {
 		t.Fatalf("range, totals and buckets = %+v", data)
 	}
 	if data.FirstToken == nil || *data.FirstToken != (monitor.RequestPercentiles{Samples: 2, P50: 100, P95: 120, P99: 120}) ||
 		data.Duration == nil || *data.Duration != (monitor.RequestPercentiles{Samples: 2, P50: 500, P95: 900, P99: 900}) ||
-		data.Tokens != (monitor.RequestTokenSummary{TokenUsage: monitor.TokenUsage{700, 400}, Samples: 1}) {
+		data.Tokens != (monitor.RequestTokenSummary{TokenUsage: monitor.TokenUsage{Input: 700, Output: 400}, Samples: 1}) {
 		t.Fatalf("selected latency and token metrics = %+v, %+v, %+v", data.FirstToken, data.Duration, data.Tokens)
 	}
 	if len(data.ByModel) != 1 || data.ByModel[0] != (monitor.RequestSummaryGroup{ID: "coding", Totals: data.Totals}) ||

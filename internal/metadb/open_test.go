@@ -38,3 +38,40 @@ func TestOpenDegradesWhenDatabaseDirectoryIsUnavailable(t *testing.T) {
 		t.Fatalf("expected a database fallback with its reason, got %s (%s)", db.Mode(), db.Why())
 	}
 }
+
+func TestOpenRespectsLegacyEnvAliasesWithoutRuntime(t *testing.T) {
+	home, data := t.TempDir(), t.TempDir()
+	dbDir := filepath.Join(home, "custom-db")
+	t.Setenv("ROAMI_HOME", "")
+	t.Setenv("ROAMI_DATA", "")
+	t.Setenv("ROAMI_DATA_DIR", "")
+	t.Setenv("ROAMI_DATABASE_DIR", dbDir)
+	t.Setenv("ROAM_HOME", home)
+	t.Setenv("ROAM_DATA", data)
+
+	paths, err := storage.ResolvePaths("", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := Open()
+	if !db.OK() || db.Info().Path != paths.MainPath() {
+		t.Fatalf("database at %q with status %q, want %q", db.Info().Path, db.Why(), paths.MainPath())
+	}
+}
+
+func TestReimportAcceptsBothEnvPrefixes(t *testing.T) {
+	t.Setenv("ROAMI_METADB_REIMPORT", "")
+	t.Setenv("ROAM_METADB_REIMPORT", "")
+	if Reimport() {
+		t.Fatal("expected Reimport false when unset")
+	}
+	t.Setenv("ROAMI_METADB_REIMPORT", "1")
+	if !Reimport() {
+		t.Fatal("expected Reimport true for ROAMI_METADB_REIMPORT=1")
+	}
+	t.Setenv("ROAMI_METADB_REIMPORT", "")
+	t.Setenv("ROAM_METADB_REIMPORT", "1")
+	if !Reimport() {
+		t.Fatal("expected Reimport true for ROAM_METADB_REIMPORT=1")
+	}
+}

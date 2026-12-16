@@ -26,7 +26,7 @@ func TestModelDirectoryEvidenceIsCachedScopedAndNeverInvented(t *testing.T) {
 	s := h.Catalog
 	next := s.snapshot()
 	next.Models[0].Candidates[0].Model = "vision"
-	next.Models = append(next.Models, CatalogModel{ID: "pool", Name: "Pool", Protocol: "openai-completions", Aggregate: true, FreeOnly: true, Strategy: "order", Candidates: []ModelCandidate{{"work", "vision"}}})
+	next.Models = append(next.Models, CatalogModel{ID: "pool", Name: "Pool", Protocol: "openai-completions", Aggregate: true, FreeOnly: true, Strategy: "order", Candidates: []ModelCandidate{{SourceID: "work", Model: "vision"}}})
 	if err := s.update(context.Background(), next); err != nil {
 		t.Fatal(err)
 	}
@@ -115,12 +115,12 @@ func TestSelectedNativeModelUsesFreeRoutesWithoutChangingDefaults(t *testing.T) 
 	s := h.Catalog
 	next := s.snapshot()
 	next.Sources = append(next.Sources, ModelSource{ID: "free", Name: "Free", BaseURL: b.URL, Protocol: "openai-completions", AuthMode: "bearer"})
-	next.Models = append(next.Models, CatalogModel{ID: "pool", Name: "Pool", Protocol: "openai-completions", Aggregate: true, FreeOnly: true, Strategy: "order", Candidates: []ModelCandidate{{"work", "paid"}, {"free", "free"}}})
+	next.Models = append(next.Models, CatalogModel{ID: "pool", Name: "Pool", Protocol: "openai-completions", Aggregate: true, FreeOnly: true, Strategy: "order", Candidates: []ModelCandidate{{SourceID: "work", Model: "paid"}, {SourceID: "free", Model: "free"}}})
 	if err := s.update(context.Background(), next); err != nil {
 		t.Fatal(err)
 	}
 	cfg := testConfiguration(nil)
-	cfg.Pricing.Sources = map[string]SourcePricing{"work": {Default: PriceRule{Mode: "tokens", Price: ModelPricing{1, 1, 0}}}, "free": {Default: PriceRule{Mode: "free", Confirmed: true}}}
+	cfg.Pricing.Sources = map[string]SourcePricing{"work": {Default: PriceRule{Mode: "tokens", Price: ModelPricing{InputPerMillion: 1, OutputPerMillion: 1, CacheReadPerMillion: 0}}}, "free": {Default: PriceRule{Mode: "free", Confirmed: true}}}
 	if err := h.state.accounting.Configure(cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -203,13 +203,13 @@ func TestClaudeFreeEndpointRechecksCandidatePricing(t *testing.T) {
 	next := store.snapshot()
 	next.Sources = append(next.Sources, ModelSource{ID: "free", Name: "Free", BaseURL: b.URL, Protocol: "openai-completions", AuthMode: "bearer"})
 	next.Models = append(next.Models, CatalogModel{ID: "pool", Name: "Pool", Protocol: "openai-completions", Strategy: "order", Aggregate: true,
-		Candidates: []ModelCandidate{{"work", "paid"}, {"free", "free"}}})
+		Candidates: []ModelCandidate{{SourceID: "work", Model: "paid"}, {SourceID: "free", Model: "free"}}})
 	if err := store.update(context.Background(), next); err != nil {
 		t.Fatal(err)
 	}
 	settings := testConfiguration(nil)
 	settings.Pricing.Sources = map[string]SourcePricing{
-		"work": {Default: PriceRule{Mode: "tokens", Price: ModelPricing{1, 1, 0}}},
+		"work": {Default: PriceRule{Mode: "tokens", Price: ModelPricing{InputPerMillion: 1, OutputPerMillion: 1, CacheReadPerMillion: 0}}},
 		"free": {Default: PriceRule{Mode: "free", Confirmed: true}},
 	}
 	if err := h.state.accounting.Configure(settings); err != nil {
@@ -250,7 +250,7 @@ func TestFreeSelectionRejectsPricingChangesDuringAdmission(t *testing.T) {
 		t.Fatal(err)
 	}
 	revision := routingPriceRevision(config)
-	config.Pricing.Sources["source"] = SourcePricing{Default: PriceRule{Mode: "tokens", Price: ModelPricing{1, 1, 0}}}
+	config.Pricing.Sources["source"] = SourcePricing{Default: PriceRule{Mode: "tokens", Price: ModelPricing{InputPerMillion: 1, OutputPerMillion: 1, CacheReadPerMillion: 0}}}
 	if err := ledger.accounting.Configure(config); err != nil {
 		t.Fatal(err)
 	}
@@ -265,7 +265,7 @@ func TestDirectoryPreservesInputOutputEvidenceAndAggregatePriority(t *testing.T)
 	s := h.Catalog
 	next := s.snapshot()
 	next.Models[0].Candidates[0].Model = "vision"
-	next.Models = append(next.Models, CatalogModel{ID: "z-pool", Name: "Pool", Protocol: "openai-completions", Aggregate: true, Strategy: "order", Candidates: []ModelCandidate{{"work", "vision"}}})
+	next.Models = append(next.Models, CatalogModel{ID: "z-pool", Name: "Pool", Protocol: "openai-completions", Aggregate: true, Strategy: "order", Candidates: []ModelCandidate{{SourceID: "work", Model: "vision"}}})
 	if err := s.update(context.Background(), next); err != nil {
 		t.Fatal(err)
 	}

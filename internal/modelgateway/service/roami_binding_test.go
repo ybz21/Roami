@@ -23,7 +23,7 @@ func TestRoamiSingleRoleBindingPreservesOtherRole(t *testing.T) {
 				h := catalogHandler(t, "https://provider.example/v1", "openai-completions")
 				s := h.Catalog
 				next := s.snapshot()
-				next.Models = append(next.Models, CatalogModel{ID: "workbuddy-hy4", Name: "WorkBuddy Hy4", Protocol: "openai-completions", Strategy: "fixed", Candidates: []ModelCandidate{{"work", "hy4-preview-f"}}})
+				next.Models = append(next.Models, CatalogModel{ID: "workbuddy-hy4", Name: "WorkBuddy Hy4", Protocol: "openai-completions", Strategy: "fixed", Candidates: []ModelCandidate{{SourceID: "work", Model: "hy4-preview-f"}}})
 				if err := s.update(context.Background(), next); err != nil {
 					t.Fatal(err)
 				}

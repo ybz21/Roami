@@ -49,10 +49,10 @@ func TestLedgerPriceSnapshotCacheAndDailyQuota(t *testing.T) {
 	if err = l.Configure(c); err != nil {
 		t.Fatal(err)
 	}
-	if err = l.Settle(call, &Usage{1_000_000, 125_000, 500_000}, 200, "", false); err != nil {
+	if err = l.Settle(call, &Usage{Input: 1_000_000, Output: 125_000, Cached: 500_000}, 200, "", false); err != nil {
 		t.Fatal(err)
 	}
-	if err = l.Settle(call, &Usage{1, 1, 0}, 200, "", false); err != nil {
+	if err = l.Settle(call, &Usage{Input: 1, Output: 1, Cached: 0}, 200, "", false); err != nil {
 		t.Fatal(err)
 	}
 	stats, err := l.Statistics(7)
@@ -292,7 +292,7 @@ func TestIntegerCostPrecisionAndLongestPrefix(t *testing.T) {
 			t.Fatal("non-deterministic prefix price")
 		}
 	}
-	if got := costNano(ModelPricing{InputPerMillion: .1}, Usage{3, 0, 0}); got != 300 {
+	if got := costNano(ModelPricing{InputPerMillion: .1}, Usage{Input: 3, Output: 0, Cached: 0}); got != 300 {
 		t.Fatalf("decimal cost: %d", got)
 	}
 }

@@ -31,7 +31,7 @@ func TestUsageSourceFilteringIncludesLegacySessionsAndFiltersBeforeRecentLimit(t
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err = l.accounting.Settle(call, &Usage{100, 20, 10}, 200, "", false); err != nil {
+		if err = l.accounting.Settle(call, &Usage{Input: 100, Output: 20, Cached: 10}, 200, "", false); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -153,7 +153,7 @@ func TestUsageSourceQueriesCannotSeparateDailyAdmission(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err = l.accounting.Settle(call, &Usage{500000, 0, 0}, 200, "", false); err != nil {
+		if err = l.accounting.Settle(call, &Usage{Input: 500000, Output: 0, Cached: 0}, 200, "", false); err != nil {
 			t.Fatal(err)
 		}
 	}

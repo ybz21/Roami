@@ -43,7 +43,7 @@ func openCatalog(l *gatewayState) (*CatalogStore, error) {
 		s.value = ModelCatalog{identity: localGatewayIdentity(), Sources: []ModelSource{}, Models: []CatalogModel{}, Drafts: []CatalogModel{}, Token: token}
 		if route, e := hostroute.Read(l.paths, "main"); e == nil {
 			s.value.Sources = append(s.value.Sources, ModelSource{ID: "existing", Name: route.Endpoint, BaseURL: route.Endpoint, Protocol: "openai-completions", AuthMode: "bearer", APIKey: route.Key})
-			s.value.Models = append(s.value.Models, CatalogModel{ID: "existing-main", Name: route.Model, Protocol: "openai-completions", Strategy: "fixed", Candidates: []ModelCandidate{{"existing", route.Model}}})
+			s.value.Models = append(s.value.Models, CatalogModel{ID: "existing-main", Name: route.Model, Protocol: "openai-completions", Strategy: "fixed", Candidates: []ModelCandidate{{SourceID: "existing", Model: route.Model}}})
 		}
 		modelcatalog.AssignSourceKeys(s.value.Sources)
 		if e := s.persist(s.value); e != nil {

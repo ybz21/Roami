@@ -228,10 +228,13 @@ func (s *StateStore) SaveWorkspace(owner Principal, rec *WorkspaceRecord) error 
 		return nil
 	}
 	o := owner.Normalize()
-	foldersRaw, _ := json.Marshal(rec.Folders)
+	foldersRaw, err := json.Marshal(rec.Folders)
+	if err != nil {
+		return fmt.Errorf("marshal workspace %s folders: %w", rec.ID, err)
+	}
 	now := formatTS(time.Now().UTC())
 	created := formatTS(rec.CreatedAt)
-	_, err := s.db.Exec(`
+	_, err = s.db.Exec(`
 INSERT INTO sdk_workspaces (
 	id, app_id, tenant_id, user_id, mode, workdir, branch, ephemeral, read_only, folders_json, total_bytes, created_at, updated_at
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -276,7 +279,11 @@ WHERE id = ? AND app_id = ? AND tenant_id = ? AND user_id = ?
 	rec.Owner = o
 	rec.Ephemeral = eph != 0
 	rec.ReadOnly = ro != 0
-	_ = json.Unmarshal([]byte(foldersRaw), &rec.Folders)
+	if strings.TrimSpace(foldersRaw) != "" {
+		if err := json.Unmarshal([]byte(foldersRaw), &rec.Folders); err != nil {
+			return nil, fmt.Errorf("decode workspace %s folders: %w", rec.ID, err)
+		}
+	}
 	rec.CreatedAt = parseTS(createdRaw)
 	return &rec, nil
 }
@@ -300,15 +307,27 @@ func (s *StateStore) SaveSession(rec *PersistedSession) error {
 		rec.Generation = 1
 	}
 
-	foldersRaw, _ := json.Marshal(rec.Folders)
-	skillsRaw, _ := json.Marshal(rec.Skills)
-	mcpsRaw, _ := json.Marshal(rec.MCPs)
-	ctxRaw, _ := json.Marshal(rec.ContextEnvelope)
+	foldersRaw, err := json.Marshal(rec.Folders)
+	if err != nil {
+		return fmt.Errorf("marshal session %s folders: %w", rec.ID, err)
+	}
+	skillsRaw, err := json.Marshal(rec.Skills)
+	if err != nil {
+		return fmt.Errorf("marshal session %s skills: %w", rec.ID, err)
+	}
+	mcpsRaw, err := json.Marshal(rec.MCPs)
+	if err != nil {
+		return fmt.Errorf("marshal session %s mcps: %w", rec.ID, err)
+	}
+	ctxRaw, err := json.Marshal(rec.ContextEnvelope)
+	if err != nil {
+		return fmt.Errorf("marshal session %s context: %w", rec.ID, err)
+	}
 	if len(ctxRaw) == 0 || string(ctxRaw) == "null" {
 		ctxRaw = []byte("{}")
 	}
 
-	_, err := s.db.Exec(`
+	_, err = s.db.Exec(`
 INSERT INTO sdk_sessions (
 	id, app_id, tenant_id, user_id, scope_key, title, agent, model, workspace_id, workdir, branch,
 	folders_json, skills_json, mcps_json, context_json, generation, provider_session_id,
@@ -357,10 +376,26 @@ func scanPersistedSession(scan func(dest ...any) error) (*PersistedSession, erro
 	if err != nil {
 		return nil, err
 	}
-	_ = json.Unmarshal([]byte(foldersRaw), &rec.Folders)
-	_ = json.Unmarshal([]byte(skillsRaw), &rec.Skills)
-	_ = json.Unmarshal([]byte(mcpsRaw), &rec.MCPs)
-	_ = json.Unmarshal([]byte(ctxRaw), &rec.ContextEnvelope)
+	if strings.TrimSpace(foldersRaw) != "" {
+		if err := json.Unmarshal([]byte(foldersRaw), &rec.Folders); err != nil {
+			return nil, fmt.Errorf("decode session %s folders: %w", rec.ID, err)
+		}
+	}
+	if strings.TrimSpace(skillsRaw) != "" {
+		if err := json.Unmarshal([]byte(skillsRaw), &rec.Skills); err != nil {
+			return nil, fmt.Errorf("decode session %s skills: %w", rec.ID, err)
+		}
+	}
+	if strings.TrimSpace(mcpsRaw) != "" {
+		if err := json.Unmarshal([]byte(mcpsRaw), &rec.MCPs); err != nil {
+			return nil, fmt.Errorf("decode session %s mcps: %w", rec.ID, err)
+		}
+	}
+	if strings.TrimSpace(ctxRaw) != "" {
+		if err := json.Unmarshal([]byte(ctxRaw), &rec.ContextEnvelope); err != nil {
+			return nil, fmt.Errorf("decode session %s context: %w", rec.ID, err)
+		}
+	}
 	if rec.Folders == nil {
 		rec.Folders = []FolderMount{}
 	}
@@ -510,7 +545,10 @@ func (s *StateStore) DeleteSession(owner Principal, id string) error {
 	if err != nil {
 		return err
 	}
-	n, _ := res.RowsAffected()
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
 	if n == 0 {
 		return ErrSessionNotFound
 	}
@@ -550,8 +588,10 @@ ON CONFLICT(app_id, tenant_id, user_id, name) DO UPDATE SET
 		return err
 	}
 	// Reload canonical ID in case of name upsert.
-	_ = s.db.QueryRow(`SELECT id FROM sdk_user_skills WHERE app_id = ? AND tenant_id = ? AND user_id = ? AND name = ?`,
-		o.AppID, o.TenantID, o.UserID, rec.Name).Scan(&rec.ID)
+	if err := s.db.QueryRow(`SELECT id FROM sdk_user_skills WHERE app_id = ? AND tenant_id = ? AND user_id = ? AND name = ?`,
+		o.AppID, o.TenantID, o.UserID, rec.Name).Scan(&rec.ID); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -626,7 +666,11 @@ func (s *StateStore) SetUserSkillEnabled(owner Principal, id string, enabled boo
 	if err != nil {
 		return nil, err
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
+	n, err := res.RowsAffected()
+	if err != nil {
+		return nil, err
+	}
+	if n == 0 {
 		return nil, ErrSkillNotFound
 	}
 	return s.GetUserSkill(owner, id)
@@ -656,15 +700,21 @@ func (s *StateStore) UpsertUserMCP(rec *UserMCPRecord) error {
 		rec.CreatedAt = now
 	}
 	rec.UpdatedAt = now
-	headersRaw, _ := json.Marshal(rec.Headers)
+	headersRaw, err := json.Marshal(rec.Headers)
+	if err != nil {
+		return fmt.Errorf("marshal mcp %s headers: %w", rec.Name, err)
+	}
 	if len(headersRaw) == 0 || string(headersRaw) == "null" {
 		headersRaw = []byte("{}")
 	}
-	refsRaw, _ := json.Marshal(rec.HeaderSecretRefs)
+	refsRaw, err := json.Marshal(rec.HeaderSecretRefs)
+	if err != nil {
+		return fmt.Errorf("marshal mcp %s secret_refs: %w", rec.Name, err)
+	}
 	if len(refsRaw) == 0 || string(refsRaw) == "null" {
 		refsRaw = []byte("{}")
 	}
-	_, err := s.db.Exec(`
+	_, err = s.db.Exec(`
 INSERT INTO sdk_user_mcps (
 	id, app_id, tenant_id, user_id, name, transport, url, template_id, headers_json, secret_refs_json, enabled_default, created_at, updated_at
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -684,8 +734,10 @@ ON CONFLICT(app_id, tenant_id, user_id, name) DO UPDATE SET
 	if err != nil {
 		return err
 	}
-	_ = s.db.QueryRow(`SELECT id FROM sdk_user_mcps WHERE app_id = ? AND tenant_id = ? AND user_id = ? AND name = ?`,
-		o.AppID, o.TenantID, o.UserID, rec.Name).Scan(&rec.ID)
+	if err := s.db.QueryRow(`SELECT id FROM sdk_user_mcps WHERE app_id = ? AND tenant_id = ? AND user_id = ? AND name = ?`,
+		o.AppID, o.TenantID, o.UserID, rec.Name).Scan(&rec.ID); err != nil {
+		return err
+	}
 	rec.HeaderKeys = mapKeysSorted(rec.Headers)
 	return nil
 }
@@ -725,8 +777,16 @@ ORDER BY updated_at DESC`, o.AppID, o.TenantID, o.UserID)
 			return nil, err
 		}
 		rec.Owner = o
-		_ = json.Unmarshal([]byte(headersRaw), &rec.Headers)
-		_ = json.Unmarshal([]byte(refsRaw), &rec.HeaderSecretRefs)
+		if strings.TrimSpace(headersRaw) != "" {
+			if err := json.Unmarshal([]byte(headersRaw), &rec.Headers); err != nil {
+				return nil, fmt.Errorf("decode mcp %s headers: %w", rec.ID, err)
+			}
+		}
+		if strings.TrimSpace(refsRaw) != "" {
+			if err := json.Unmarshal([]byte(refsRaw), &rec.HeaderSecretRefs); err != nil {
+				return nil, fmt.Errorf("decode mcp %s secret_refs: %w", rec.ID, err)
+			}
+		}
 		rec.HeaderKeys = mapKeysSorted(rec.Headers)
 		rec.EnabledDefault = en != 0
 		rec.CreatedAt = parseTS(createdRaw)
@@ -758,8 +818,16 @@ WHERE id = ? AND app_id = ? AND tenant_id = ? AND user_id = ?`, id, o.AppID, o.T
 		return nil, err
 	}
 	rec.Owner = o
-	_ = json.Unmarshal([]byte(headersRaw), &rec.Headers)
-	_ = json.Unmarshal([]byte(refsRaw), &rec.HeaderSecretRefs)
+	if strings.TrimSpace(headersRaw) != "" {
+		if err := json.Unmarshal([]byte(headersRaw), &rec.Headers); err != nil {
+			return nil, fmt.Errorf("decode mcp %s headers: %w", rec.ID, err)
+		}
+	}
+	if strings.TrimSpace(refsRaw) != "" {
+		if err := json.Unmarshal([]byte(refsRaw), &rec.HeaderSecretRefs); err != nil {
+			return nil, fmt.Errorf("decode mcp %s secret_refs: %w", rec.ID, err)
+		}
+	}
 	rec.HeaderKeys = mapKeysSorted(rec.Headers)
 	rec.EnabledDefault = en != 0
 	rec.CreatedAt = parseTS(createdRaw)
@@ -778,7 +846,11 @@ func (s *StateStore) SetUserMCPEnabled(owner Principal, id string, enabled bool)
 	if err != nil {
 		return nil, err
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
+	n, err := res.RowsAffected()
+	if err != nil {
+		return nil, err
+	}
+	if n == 0 {
 		return nil, ErrMCPNotFound
 	}
 	return s.GetUserMCP(owner, id)
@@ -795,7 +867,11 @@ func (s *StateStore) DeleteUserMCP(owner Principal, id string) error {
 	if err != nil {
 		return err
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
 		return ErrMCPNotFound
 	}
 	return nil

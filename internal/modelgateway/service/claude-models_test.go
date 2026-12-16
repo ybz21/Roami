@@ -119,7 +119,7 @@ func TestClaudeDiscoveryAndDefaultFollowSavedMainAcrossSources(t *testing.T) {
 	otherKey := "other"
 	second.SourceKey = &otherKey
 	s.value.Sources = append(s.value.Sources, second)
-	s.value.Models = append(s.value.Models, CatalogModel{ID: "another-model", Name: "Another", Protocol: second.Protocol, Strategy: "fixed", Candidates: []ModelCandidate{{second.ID, "second"}}})
+	s.value.Models = append(s.value.Models, CatalogModel{ID: "another-model", Name: "Another", Protocol: second.Protocol, Strategy: "fixed", Candidates: []ModelCandidate{{SourceID: second.ID, Model: "second"}}})
 	main := func(id string) {
 		saveNodeModels(t, h.state, map[string]any{"connection": map[string]string{"baseUrl": s.baseURL + "/v1", "apiKey": s.credential("roami")}, "main": map[string]string{"model": id}})
 	}
@@ -210,7 +210,7 @@ func TestClaudeLabelsDistinguishRoutesSharingTheSameUpstream(t *testing.T) {
 	duplicate := model
 	duplicate.ID = "another-route"
 	pool := CatalogModel{ID: "pool", Name: "Coding Pool", GatewayAlias: "coding-pool", Aggregate: true, Strategy: "order", Protocol: source.Protocol, Candidates: model.Candidates}
-	failover := CatalogModel{ID: "backup", Name: "Backups", GatewayAlias: "coding-backup", Strategy: "failover", Protocol: source.Protocol, Candidates: []ModelCandidate{{source.ID, "fixture"}, {source.ID, "backup"}}}
+	failover := CatalogModel{ID: "backup", Name: "Backups", GatewayAlias: "coding-backup", Strategy: "failover", Protocol: source.Protocol, Candidates: []ModelCandidate{{SourceID: source.ID, Model: "fixture"}, {SourceID: source.ID, Model: "backup"}}}
 	c.Models = append(c.Models, duplicate, pool, failover)
 	names := c.gatewayNames().modelLabels(c, nil)
 	if a, b := names[model.ID], names[duplicate.ID]; a == b || !strings.HasPrefix(a, "work/fixture · ") || !strings.HasPrefix(b, "work/fixture · ") {

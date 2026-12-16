@@ -246,7 +246,9 @@ func materializeUploadedSkillFiles(destDir string, rawFiles map[string][]byte) (
 		return SkillMeta{}, fmt.Errorf("%w: invalid skill name %q (must match [a-zA-Z0-9][a-zA-Z0-9._-]{0,63})", ErrInvalidSkillConfig, name)
 	}
 
-	_ = os.RemoveAll(destDir)
+	if err := os.RemoveAll(destDir); err != nil {
+		return SkillMeta{}, err
+	}
 	if err := os.MkdirAll(destDir, 0o700); err != nil {
 		return SkillMeta{}, err
 	}

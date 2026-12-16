@@ -32,7 +32,7 @@ func TestGatewayPublishesAndRoutesSourceQualifiedModelIDs(t *testing.T) {
 	next.Sources = append(next.Sources, second)
 	next.Models[0].Candidates[0].Model = upstreamModel
 	other := next.Models[0]
-	other.ID, other.Candidates = "other-route", []ModelCandidate{{second.ID, upstreamModel}}
+	other.ID, other.Candidates = "other-route", []ModelCandidate{{SourceID: second.ID, Model: upstreamModel}}
 	duplicate := next.Models[0]
 	duplicate.ID = "duplicate-route"
 	pool := CatalogModel{ID: "pool", Name: "Pool", Aggregate: true, Strategy: "order", Protocol: other.Protocol, Candidates: other.Candidates}

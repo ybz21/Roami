@@ -108,14 +108,14 @@ func (s *CatalogStore) cachedModelDetails(catalog ModelCatalog) (map[ModelCandid
 		s.mu.Unlock()
 		if entry.Fingerprint == sourceDirectoryFingerprint(source) && time.Since(entry.ObservedAt) < 15*time.Minute {
 			for _, detail := range entry.Details {
-				details[ModelCandidate{source.ID, detail.ID}] = detail
+				details[ModelCandidate{SourceID: source.ID, Model: detail.ID}] = detail
 			}
 		}
 		if source.PluginSourceID != "" && s.plugins != nil {
 			if saved, err := s.plugins.ReadSource(source.PluginSourceID); err == nil {
 				if provider, err := s.plugins.CachedProvider(saved); err == nil && !provider.FellBack {
 					for _, model := range provider.Models {
-						candidate := ModelCandidate{source.ID, model.ID}
+						candidate := ModelCandidate{SourceID: source.ID, Model: model.ID}
 						if provider.SignedIn && routing.AccountPricingModel(&model, len(provider.Accounts)).Free {
 							pluginFree[candidate] = true
 						}

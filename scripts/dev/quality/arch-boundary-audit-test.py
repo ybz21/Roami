@@ -590,6 +590,25 @@ import (
             ],
         )
 
+    def test_blocks_storage_and_metadb_importing_runtime(self):
+        self.write(
+            "internal/metadb/metadb.go",
+            f'package metadb\nimport "{GO_MODULE}/internal/runtime"\n',
+        )
+        self.write(
+            "internal/storage/layout.go",
+            f'package metadb\nimport "{GO_MODULE}/internal/runtime"\n',
+        )
+        result = self.audit()
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(
+            result.stderr.splitlines(),
+            [
+                f"internal/metadb/metadb.go:2: internal/metadb cannot import {GO_MODULE}/internal/runtime",
+                f"internal/storage/layout.go:2: internal/storage cannot import {GO_MODULE}/internal/runtime",
+            ],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

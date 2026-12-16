@@ -26,7 +26,7 @@ func aggregateFixture(t *testing.T, first, second http.HandlerFunc) *Handler {
 	value.Sources = append(value.Sources, ModelSource{ID: "backup", Name: "Backup", BaseURL: b.URL, Protocol: "openai-responses", AuthMode: "bearer"})
 	value.Models[0].Aggregate = true
 	value.Models[0].Strategy = "smart"
-	value.Models[0].Candidates = append(value.Models[0].Candidates, ModelCandidate{"backup", "fixture"})
+	value.Models[0].Candidates = append(value.Models[0].Candidates, ModelCandidate{SourceID: "backup", Model: "fixture"})
 	if err := h.Catalog.update(context.Background(), value); err != nil {
 		t.Fatal(err)
 	}
@@ -367,7 +367,7 @@ func TestNestedGroupsAndCatalogCycleRejection(t *testing.T) {
 	child.Strategy = "weight"
 	child.Weights = map[string]int{"work/fixture": 3, "backup/fixture": 1}
 	value.Models = append(value.Models, child)
-	value.Models[0].Candidates = []ModelCandidate{{groupSource, "child"}}
+	value.Models[0].Candidates = []ModelCandidate{{SourceID: groupSource, Model: "child"}}
 	if err := h.Catalog.update(context.Background(), value); err != nil {
 		t.Fatal(err)
 	}
@@ -376,7 +376,7 @@ func TestNestedGroupsAndCatalogCycleRejection(t *testing.T) {
 		t.Fatal(w.Body.String())
 	}
 	value = h.Catalog.snapshot()
-	value.Models[1].Candidates = []ModelCandidate{{groupSource, "coding-main"}}
+	value.Models[1].Candidates = []ModelCandidate{{SourceID: groupSource, Model: "coding-main"}}
 	value.Models[1].Weights = nil
 	if err := h.Catalog.update(context.Background(), value); err == nil || err.Error() != "MODEL_ROUTE_CYCLE" {
 		t.Fatalf("cycle accepted: %v", err)
@@ -385,7 +385,7 @@ func TestNestedGroupsAndCatalogCycleRejection(t *testing.T) {
 func TestSourcePolicyOverridesAndGlobalEditsPreserveIndependentSourceSave(t *testing.T) {
 	h := aggregateFixture(t, responseFixture, responseFixture)
 	config, _ := h.state.accounting.Configuration()
-	config.Pricing.Sources["work"] = SourcePricing{Default: PriceRule{Mode: "tokens", Price: ModelPricing{1, 2, .1}}, Models: map[string]PriceRule{"fixture": {Mode: "unknown"}}}
+	config.Pricing.Sources["work"] = SourcePricing{Default: PriceRule{Mode: "tokens", Price: ModelPricing{InputPerMillion: 1, OutputPerMillion: 2, CacheReadPerMillion: .1}}, Models: map[string]PriceRule{"fixture": {Mode: "unknown"}}}
 	if err := h.state.accounting.Configure(config); err != nil {
 		t.Fatal(err)
 	}
