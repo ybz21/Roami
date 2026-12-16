@@ -89,7 +89,7 @@ func readClaudeTerminalOutcome(binding execrecord.SessionBinding, turn, promptHa
 	// Bound each record so long-lived sessions can retain their original proof.
 	scanner := bufio.NewScanner(input)
 	scanner.Buffer(make([]byte, 64<<10), 64<<20)
-	matched, terminal, compact := false, false, false
+	matched, terminal, compact, terminalAtisLatch := false, false, false, false
 	companions := newClaudeCompanions(binding)
 	reachable := map[string]bool{}
 	pending := map[string]string{}
@@ -150,10 +150,22 @@ func readClaudeTerminalOutcome(binding execrecord.SessionBinding, turn, promptHa
 		}
 		if terminal {
 			switch record.Type {
-			case "cost-state", "ai-title", "last-prompt", "mode", "permission-mode", "atis-latch", "tools-used", "file-history-snapshot", "file-history-delta":
+			case "atis-latch":
+				terminalAtisLatch = true
+				continue
+			case "api-request-route":
+				// Claude Code flushes a trailing session footer (last-prompt..atis-latch..api-request-route) after stop.
+				if terminalAtisLatch {
+					terminalAtisLatch = false
+					continue
+				}
+				return nil, nil
+			case "cost-state", "ai-title", "last-prompt", "mode", "permission-mode", "tools-used", "file-history-snapshot", "file-history-delta":
+				terminalAtisLatch = false
 				continue
 			}
 			if record.Type == "system" && record.Subtype == "turn_duration" {
+				terminalAtisLatch = false
 				continue
 			}
 			return nil, nil
@@ -375,6 +387,26 @@ func (s Session) reconcileClaudePastedCompletion(ctx context.Context, key, dir, 
 	turn := ownedClaudePastedTurn(state.Binding, hash, since)
 	if turn == "" {
 		return s.reconcileDisplacedClaudeWriter(ctx, key, dir, path, spec, receipt, state, since, hash)
+	}
+	return s.settleClaudeRecordedCompletion(ctx, key, dir, path, receipt, state, turn, hash, since)
+}
+
+func (s Session) reconcileClaudeUntrackedStart(ctx context.Context, key, dir, path string, spec execrecord.Spec, receipt execrecord.Receipt, state *execrecord.Lifecycle) (execrecord.Status, error) {
+	empty := execrecord.Status{}
+	if spec.PreparedFrom == "" || spec.SessionID == "" || receipt.Binding == nil || receipt.Workspace == nil || state.Executor != "claude" || state.Structured || state.State != "unknown" || state.UnknownReason != "SESSION_START_UNTRACKED" || state.LaunchKey != key || state.ProviderConflict != nil || !reflect.DeepEqual(state.Binding, *receipt.Binding) || state.EndedIdle || len(state.Tools) != 0 {
+		return empty, fmt.Errorf("SESSION_RECONCILIATION_SCOPE_REQUIRED")
+	}
+	if err := s.Host.PreparedContinuation(spec, *state); err != nil {
+		return empty, err
+	}
+	since, err := storedClaudeSubmissionTime(dir, spec, receipt)
+	if err != nil {
+		return empty, err
+	}
+	hash := execrecord.Hash(execrecord.SessionPrompt(dir, spec))
+	turn := OwnedClaudePromptTurn(state.Binding, hash, since, false)
+	if turn == "" {
+		return empty, fmt.Errorf("SESSION_RECONCILIATION_STOP_UNCONFIRMED")
 	}
 	return s.settleClaudeRecordedCompletion(ctx, key, dir, path, receipt, state, turn, hash, since)
 }

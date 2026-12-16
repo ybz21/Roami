@@ -90,6 +90,9 @@ func (s Session) Reconcile(ctx context.Context, key, dir, path string, spec reco
 	if state.UnknownReason == "SESSION_TOOL_EVENT_MISMATCH" && state.LaunchKey == key {
 		return s.reconcileClaudeMissedSubmit(ctx, key, dir, path, spec, receipt, state)
 	}
+	if state.UnknownReason == "SESSION_START_UNTRACKED" && state.LaunchKey == key {
+		return s.reconcileClaudeUntrackedStart(ctx, key, dir, path, spec, receipt, state)
+	}
 	if state.UnknownReason == "SESSION_PROMPT_MISMATCH" && state.LaunchKey == key {
 		if len(state.Tools) == 0 && spec.PreparedFrom != "" && state.PromptHash != record.Hash(record.SessionPrompt(dir, spec)) {
 			return s.reconcileClaudePastedCompletion(ctx, key, dir, path, spec, receipt, state)

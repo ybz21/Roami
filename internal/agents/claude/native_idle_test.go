@@ -81,3 +81,68 @@ func TestReadClaudeInterruptedEvidenceIgnoresAPIRequestRoute(t *testing.T) {
 		t.Fatalf("interrupted evidence with api-request-route should succeed, got res=%+v digest=%q", res, digest)
 	}
 }
+
+func TestReadClaudeTerminalOutcomeIgnoresTrailingAPIRequestRoute(t *testing.T) {
+	dir := t.TempDir()
+	binding := execrecord.SessionBinding{
+		Directory:  dir,
+		ProviderID: "sess-1",
+	}
+	prompt := "hello world"
+	hash := execrecord.Hash(prompt)
+	turn := "turn-1"
+	prevented := false
+	records := []map[string]any{
+		{
+			"type":      "user",
+			"uuid":      "u1",
+			"sessionId": "sess-1",
+			"cwd":       dir,
+			"promptId":  turn,
+			"timestamp": "2026-12-16T10:00:05.000Z",
+			"message":   map[string]any{"role": "user", "content": prompt},
+		},
+		{
+			"type":       "assistant",
+			"uuid":       "a1",
+			"parentUuid": "u1",
+			"sessionId":  "sess-1",
+			"promptId":   turn,
+			"timestamp":  "2026-12-16T10:00:06.000Z",
+			"message": map[string]any{
+				"role":        "assistant",
+				"stop_reason": "end_turn",
+				"content":     []map[string]any{{"type": "text", "text": "done"}},
+			},
+		},
+		{
+			"type":                   "system",
+			"subtype":                "stop_hook_summary",
+			"uuid":                   "s1",
+			"parentUuid":             "a1",
+			"session_id":             "sess-1",
+			"timestamp":              "2026-12-16T10:00:07.000Z",
+			"preventedContinuation":  prevented,
+			"hookErrors":             []any{},
+			"failedHookErrorIndexes": []any{},
+			"hookAdditionalContext":  []any{},
+		},
+		{"type": "system", "subtype": "turn_duration", "uuid": "s2", "parentUuid": "s1", "timestamp": "2026-12-16T10:00:07.100Z"},
+		{"type": "atis-latch"},
+		{"type": "api-request-route"},
+	}
+	var buf strings.Builder
+	for _, r := range records {
+		b, err := json.Marshal(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		buf.Write(b)
+		buf.WriteByte('\n')
+	}
+	since := int64(1797415201000)
+	res, _ := readClaudeTerminalOutcome(binding, turn, hash, since, "", claudeStopHook, strings.NewReader(buf.String()))
+	if res == nil || res.State != "succeeded" || res.Summary != "done" {
+		t.Fatalf("terminal outcome with trailing api-request-route should succeed, got %+v", res)
+	}
+}
