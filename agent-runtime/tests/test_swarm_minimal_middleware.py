@@ -1119,3 +1119,109 @@ async def test_member_round_completion_skips_inbox_drain_when_paused_or_retired(
         )
     )
     assert inbox_row is not None and inbox_row["read_ms"] is None
+
+
+def test_swarm_chat_message_formatting_is_concise_and_direct():
+    from roami_agent.dispatch.swarm_plans import SwarmPlans
+
+    group_human = SwarmPlans._format_swarm_chat_message(
+        "human", "@B站维护 你这几天发b站了吗", private=False
+    )
+    assert group_human.startswith("在群聊里，用户 找了你：\n@B站维护 你这几天发b站了吗")
+    assert "roami swarm say" in group_human
+    assert "# 开工准备" not in group_human
+
+    group_peer = SwarmPlans._format_swarm_chat_message(
+        "X维护", "@B站维护 同步下素材", private=False
+    )
+    assert group_peer.startswith("在群聊里，X维护 找了你：\n@B站维护 同步下素材")
+
+    dm_peer = SwarmPlans._format_swarm_chat_message("X维护", "发你一张封面图", private=True)
+    assert dm_peer.startswith("X维护 给你发了私信：\n发你一张封面图")
+    assert "--to X维护" in dm_peer
+
+    dm_human = SwarmPlans._format_swarm_chat_message("human", "直接聊聊今天的排期", private=True)
+    assert dm_human == "直接聊聊今天的排期"
+
+
+async def test_swarm_member_chat_continuation_uses_direct_chat_prompt(
+    minimal_swarm, store, tmp_path
+):
+    from types import SimpleNamespace
+
+    from roami_agent.executors.roami_cli import CodingExecutor
+
+    runtime, created = minimal_swarm
+    sid = created["id"]
+    await register_member(runtime, sid, "B站维护", executor="claude", duty="B站内容运营")
+    task_id, _ = await _setup_running_member(runtime, store, created, "B站维护", key="bili-chat")
+
+    await store.call(
+        lambda db: db.execute("UPDATE tasks SET state='succeeded' WHERE id=?", (task_id,)),
+        write=True,
+    )
+    await runtime.swarms.send(
+        "alice", sid, {"commandKey": "bili-q1", "text": "@B站维护 你这几天发b站了吗"}
+    )
+    steer_job = await store.call(
+        lambda db: row(
+            db,
+            "SELECT payload_json FROM jobs WHERE kind='task.steer' AND aggregate_id=? ORDER BY rowid DESC LIMIT 1",
+            (task_id,),
+        )
+    )
+    assert steer_job is not None
+    payload = json.loads(steer_job["payload_json"])
+    assert payload["promptMode"] == "chat"
+    assert payload["executionText"].startswith(
+        "在群聊里，用户 找了你：\n@B站维护 你这几天发b站了吗"
+    )
+
+    task = await store.call(lambda db: row(db, "SELECT * FROM tasks WHERE id=?", (task_id,)))
+    intent = json.loads(task["intent_json"])
+    intent["target"] = {"kind": "session", "sessionId": "sess-bili-1", "nodeId": "local"}
+    intent["continuation"] = {
+        "text": payload["executionText"],
+        "promptMode": payload["promptMode"],
+        "runId": "run-prev",
+        "state": "succeeded",
+    }
+    await store.call(
+        lambda db: db.execute(
+            "UPDATE tasks SET intent_json=?,target_json=? WHERE id=?",
+            (json.dumps(intent, ensure_ascii=False), json.dumps(intent["target"]), task_id),
+        ),
+        write=True,
+    )
+    task = await store.call(lambda db: row(db, "SELECT * FROM tasks WHERE id=?", (task_id,)))
+
+    launched = []
+
+    class _FakeExecutor(CodingExecutor):
+        async def launch(self, task_arg, run_arg, spec_arg):
+            launched.append(spec_arg)
+            return {"state": "running", "sessionId": "sess-bili-1"}
+
+        async def wait(self, task_arg, run_arg, receipt_arg):
+            return {"state": "succeeded", "summary": "ok"}
+
+    executor = _FakeExecutor(
+        store,
+        SimpleNamespace(cli_bin="roami", coding_directory=tmp_path),
+    )
+    run = {"id": "run-chat-2", "launch_id": "launch-chat-2", "task_revision": 2}
+    await executor.run(task, run)
+    assert len(launched) == 1
+    launch_spec = launched[0]
+    assert launch_spec["promptFormat"] == "chat"
+    assert launch_spec["shortExecutionLabel"] is False
+    assert launch_spec["prompt"].startswith("在群聊里，用户 找了你：\n@B站维护 你这几天发b站了吗")
+    for boilerplate in (
+        "# 任务：",
+        "# 开工准备",
+        "# 执行约定",
+        "## 产物交付",
+        "# 回报通道",
+        "# Roami 本机能力",
+    ):
+        assert boilerplate not in launch_spec["prompt"]

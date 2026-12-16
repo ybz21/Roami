@@ -1124,7 +1124,7 @@ class SwarmPlans:
                         owner,
                         value,
                         target_member["id"],
-                        f"[私信 来自 {author}] {text}",
+                        SwarmPlans._format_swarm_chat_message(author, text, private=True),
                         f"{delivery_key}:dm:{target_member['id']}",
                         interrupt_active=False,
                         private=True,
@@ -1209,7 +1209,7 @@ class SwarmPlans:
                             owner,
                             value,
                             target_member_id,
-                            text,
+                            SwarmPlans._format_swarm_chat_message(author, text, private=False),
                             f"{delivery_key}:mention:{target_member_id}",
                             interrupt_active=False,
                         )
@@ -1785,6 +1785,10 @@ class SwarmPlans:
                                 inbox_member_id=member["id"] if member else None,
                             ),
                             private_member_id=member["id"] if (private and member) else None,
+                            execution_text=SwarmPlans._format_swarm_chat_message(
+                                "human", resolved_spec["text"], private=private
+                            ),
+                            prompt_mode="chat",
                         )
                     except DomainError as exc:
                         # Rapid follow-up chat messages to an already-waking member never drop or 409.
@@ -1976,6 +1980,30 @@ class SwarmPlans:
         return row(db, "SELECT * FROM swarm_work_items WHERE id=?", (work_id,)), False
 
     @staticmethod
+    def _chat_sender_label(author):
+        if author == "human":
+            return "用户"
+        if author == "main":
+            return "Main"
+        return author
+
+    @staticmethod
+    def _format_swarm_chat_message(author, text, *, private=False):
+        body = text.strip()
+        if private and author == "human":
+            return body
+        sender = SwarmPlans._chat_sender_label(author)
+        if private:
+            return (
+                f"{sender} 给你发了私信：\n{body}\n\n"
+                f'（回复对方用 `roami swarm say --to {author} "回复内容"`，发群里用 `roami swarm say "回复内容"`）'
+            )
+        return (
+            f"在群聊里，{sender} 找了你：\n{body}\n\n"
+            '（群里回复用 `roami swarm say "回复内容"`，私信他人用 `roami swarm say --to 对方名 "私信内容"`）'
+        )
+
+    @staticmethod
     def _wake_member_for_message(
         db,
         owner,
@@ -2113,6 +2141,7 @@ class SwarmPlans:
             "expectedRevision": task["revision"],
             "text": text,
             "executionText": text,
+            "promptMode": "chat",
             "attachments": [],
             "goal": goal,
             "messageId": mid,
@@ -2221,15 +2250,22 @@ class SwarmPlans:
         if row(db, "SELECT id FROM jobs WHERE dedupe_key=?", (dedupe,)):
             mark_handoffs_read(db, inbox_ids, now_ms())
             return False
-        lines = [
-            f"[{'私信' if item['audience'] == 'member' else '群聊'} 来自 {item['author']}] {item['text']}"
-            for item in items
-        ]
-        summary = (
-            lines[0]
-            if len(lines) == 1
-            else "以下是在你上一轮执行期间收到的未读消息：\n" + "\n".join(lines)
-        )
+        if len(items) == 1:
+            only = items[0]
+            summary = SwarmPlans._format_swarm_chat_message(
+                only["author"], only["text"], private=only["audience"] == "member"
+            )
+        else:
+            lines = [
+                f"- {'私信' if item['audience'] == 'member' else '群聊'} · "
+                f"{SwarmPlans._chat_sender_label(item['author'])}：{item['text']}"
+                for item in items
+            ]
+            summary = (
+                "你刚才收到以下未读消息：\n"
+                + "\n".join(lines)
+                + '\n\n（群里回复用 `roami swarm say "回复内容"`，私信他人用 `roami swarm say --to 对方名 "私信内容"`）'
+            )
         private = any(item["audience"] == "member" for item in items)
         action = SwarmPlans._wake_member_for_message(
             db,
@@ -2317,7 +2353,7 @@ class SwarmPlans:
                     owner,
                     team,
                     member_id,
-                    text,
+                    SwarmPlans._format_swarm_chat_message("human", text, private=private),
                     f"{delivery_key}:target:{member_id}",
                     interrupt_active=True,
                     private=private,

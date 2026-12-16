@@ -84,6 +84,8 @@ class TaskRevisions:
         source_lease_epoch=None,
         commit_message=None,
         private_member_id=None,
+        execution_text=None,
+        prompt_mode=None,
     ):
         if (
             not isinstance(text, str)
@@ -252,7 +254,7 @@ class TaskRevisions:
             else:
                 if source_quote is not None or authorization_quote is not None:
                     raise DomainError("TASK_STEER_SOURCE_REQUIRED")
-                text_for_execution = text
+                text_for_execution = execution_text if execution_text is not None else text
             attachments = (
                 json.loads(source_user["content_json"]).get("attachments", [])
                 if source_user
@@ -273,10 +275,11 @@ class TaskRevisions:
                 if not private_member_id and isinstance(intent.get("pendingStartupPrompt"), str)
                 else ""
             )
+            transcript_text = text if execution_text is not None else text_for_execution
             user_message_text = (
-                compose_startup_prompt(text_for_execution, pending_startup)
+                compose_startup_prompt(transcript_text, pending_startup)
                 if pending_startup
-                else text_for_execution
+                else transcript_text
             )
             # A private instruction is durable in the steer job and member post.
             # The task keeps its original authorization anchor in Main.
@@ -290,7 +293,7 @@ class TaskRevisions:
                     "user",
                     {
                         "text": user_message_text,
-                        "displayText": user_message_text if pending_startup else text_for_execution,
+                        "displayText": user_message_text if pending_startup else transcript_text,
                         "taskSteer": task_id,
                         "operationId": operation,
                         "taskRevision": expected_revision,
@@ -303,6 +306,7 @@ class TaskRevisions:
             payload = {
                 **spec,
                 "executionText": text_for_execution,
+                **({"promptMode": prompt_mode} if prompt_mode else {}),
                 "attachments": attachments,
                 "goal": goal,
                 "messageId": mid,
@@ -577,6 +581,7 @@ class TaskRevisions:
                 )
                 intent["continuation"] = {
                     "text": payload.get("executionText", payload["text"]),
+                    **({"promptMode": payload["promptMode"]} if payload.get("promptMode") else {}),
                     **(
                         {"instructionAuthor": "main"}
                         if payload.get("instructionAuthor") == "main"
