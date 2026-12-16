@@ -100,6 +100,7 @@ func readInbox(ctx context.Context, client *runtimeClient, path string, options 
 		Items []struct {
 			PostID        int64  `json:"postId"`
 			Author        string `json:"author"`
+			Audience      string `json:"audience"`
 			Text          string `json:"text"`
 			ReadMS        *int64 `json:"readMs"`
 			SourceCurrent bool   `json:"sourceCurrent"`
@@ -117,6 +118,9 @@ func readInbox(ctx context.Context, client *runtimeClient, path string, options 
 		state := "待处理"
 		if item.ReadMS != nil {
 			state = "已获取，待答复"
+		}
+		if item.Audience == "member" {
+			state = "私信 / " + state
 		}
 		if !item.SourceCurrent {
 			state += " / 历史任务轮次"

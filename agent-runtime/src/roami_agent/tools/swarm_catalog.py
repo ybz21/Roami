@@ -371,7 +371,7 @@ def register_swarm_tools(
         ),
         (
             "swarm_post",
-            "Post to your group under the current Main/member/run identity. Default progress is discussion only. question/blocker/handoff persist in the original Main inbox; recipientMemberId addresses a same-team persistent role. Preserve messageKey for retries. reply needs replyTo and records an actual response, not task acceptance. Does not inject terminal input or claim an automatic Main wake.",
+            "Post to group chat (use @teammate/@main/@all in text to wake teammates) or send a private direct message (set audience='member' with recipient name/ID or recipientMemberId). Default progress is discussion. question/blocker/handoff persist in the original Main inbox. Preserve messageKey for retries. reply needs replyTo and records an actual response.",
             object_schema(
                 {
                     "swarmId": string,
@@ -383,6 +383,8 @@ def register_swarm_tools(
                     "messageKey": {"type": "string", "minLength": 1, "maxLength": 200},
                     "replyTo": {"type": "integer", "minimum": 1},
                     "recipientMemberId": string,
+                    "recipient": string,
+                    "audience": {"type": "string", "enum": ["member"]},
                 },
                 ["swarmId", "text"],
             ),

@@ -646,17 +646,17 @@ def _deliver_handoff(db, post_id, main_id, member_id):
     )
 
 
-def mentioned_member_ids_for_post(db, group, post_id):
-    """Return active member IDs explicitly @mentioned in a public post (excluding author)."""
+def mentioned_targets_for_post(db, group, post_id):
+    """Return active member IDs and Main flag explicitly @mentioned in a public post."""
     post = row(
         db,
-        "SELECT p.text,r.author_member_id FROM swarm_posts p "
+        "SELECT p.text,r.author_member_id,r.author_kind FROM swarm_posts p "
         "LEFT JOIN swarm_post_routes r ON r.post_id=p.id "
         "WHERE p.id=? AND p.swarm_id=? AND p.private_member_id IS NULL",
         (post_id, group["id"]),
     )
     if not post or "@" not in (post["text"] or ""):
-        return []
+        return {"members": [], "main": False}
     from roami_agent.storage.swarm_mentions import extract_mentions
 
     members = rows(
@@ -665,8 +665,6 @@ def mentioned_member_ids_for_post(db, group, post_id):
         "FROM swarm_members WHERE swarm_id=? AND retired_ms IS NULL ORDER BY rowid",
         (group["id"],),
     )
-    if not members:
-        return []
     mentions = extract_mentions(post["text"], {"members": members, "work": []})
     author_id = post["author_member_id"]
     result = []
@@ -679,7 +677,12 @@ def mentioned_member_ids_for_post(db, group, post_id):
             and not member.get("intakePaused")
         ):
             result.append(member["id"])
-    return result
+    return {"members": result, "main": bool(mentions["main"] and post["author_kind"] != "main")}
+
+
+def mentioned_member_ids_for_post(db, group, post_id):
+    """Return active member IDs explicitly @mentioned in a public post (excluding author)."""
+    return mentioned_targets_for_post(db, group, post_id)["members"]
 
 
 def project_post_handoffs(db, group, post_id):
@@ -713,9 +716,12 @@ def project_post_handoffs(db, group, post_id):
             to_members.append(parent)
         to_main = not to_members and route["parent_kind"] == "main" and author_kind != "main"
         settle_handoffs(db, group["id"], post_id=route["reply_to_post_id"])
-    for mentioned_id in mentioned_member_ids_for_post(db, group, post_id):
+    mentioned = mentioned_targets_for_post(db, group, post_id)
+    for mentioned_id in mentioned["members"]:
         if mentioned_id not in to_members:
             to_members.append(mentioned_id)
+    if mentioned["main"] and author_kind != "main":
+        to_main = True
     if not to_members and not to_main:
         return False
     for member_id in to_members:

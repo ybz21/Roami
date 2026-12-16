@@ -40,6 +40,16 @@ export type SwarmSessionOwner =
   | { role: 'main' }
   | { role: 'member'; memberId?: string; memberName?: string }
 
+export type SwarmDirectMessage = {
+  id: number
+  author: string
+  authorKind: 'main' | 'member'
+  authorMemberId: string | null
+  recipientMemberId: string
+  recipientName: string
+  text: string
+  createdMs: number
+}
 export type SwarmSnapshot = {
   logo?: SwarmLogo
   id: string; name: string; goal: string; mainConversationId: string; revision: number; sequence: number
@@ -55,6 +65,7 @@ export type SwarmSnapshot = {
   teamMemory?: { available: boolean; content?: string; sha256?: string; source: string; updatedMs?: number | null; author?: string | null; errorCode?: string }
   memberProtocol?: number; members?: SwarmMember[]; retiredMembers?: SwarmMember[]
   work: SwarmWork[]; posts: SwarmPost[]
+  recentDirectMessages?: SwarmDirectMessage[]
   mainMessages: { id: string; role: string; text: string; createdMs: number }[]
 }
 export function matchesSwarmProject(group: SwarmSnapshot, projectId: string) {
@@ -63,7 +74,22 @@ export function matchesSwarmProject(group: SwarmSnapshot, projectId: string) {
     && (group.scope === undefined || (group.scope.kind === 'project' && group.scope.projectId === projectId))
 }
 
-export type StudioNode = { id: string; name: string; executor: string; state: string; main?: boolean }
+export type StudioNode = {
+  id: string
+  name: string
+  executor: string
+  state: string
+  chatState?: SwarmMemberChatState
+  activity?: string
+  main?: boolean
+}
+export type StudioTraffic = {
+  id: string
+  fromId: string
+  toId: string
+  audience: 'member' | 'group'
+  createdMs: number
+}
 export function swarmColumn(state: string) {
   if (state === 'succeeded' || state === 'done') return 'done'
   if (['failed', 'blocked', 'unknown', 'interrupted', 'cancelled'].includes(state)) return 'blocked'

@@ -202,20 +202,27 @@ export default function SwarmMemberChat({ data, member, onMain, onGroup, onSessi
       setWakeSending(false)
     }
   }
-  const recordsAction = <button type="button" className="tt-act" aria-pressed={showRecords} onClick={() => setShowRecords(value => !value)}>{t('swarm.workspace.privateRecords')}</button>
+  const hasAgentPrivateRecords = privateHistory.records.some(item => item.authorKind && item.authorKind !== 'human')
+  const recordsAction = hasAgentPrivateRecords && <button type="button" className="tt-act" aria-pressed={showRecords} onClick={() => setShowRecords(value => !value)}>{t('swarm.workspace.privateRecords')}</button>
   const nativeAction = target?.kind === 'native' && <button type="button" className="tt-act swarm-icon-action" aria-label={t('swarm.managed.openSession')} onClick={() => openAgentPage('session', target.id)}><TerminalIcon size={15} /></button>
-  const actions = <>{nativeAction}</>
+  const actions = <>{recordsAction}{nativeAction}</>
+  const renderPrivateItem = (item: typeof privateHistory.records[number]) => {
+    const route = item.authorKind && item.authorKind !== 'human' && item.author
+      ? t('swarm.workspace.privateRoute', { from: item.author, to: item.recipientName || member.name })
+      : null
+    return <li key={item.id}>{route && <small>{route}</small>}<p>{item.text}</p><time dateTime={new Date(item.createdMs).toISOString()}>{new Date(item.createdMs).toLocaleString()}</time></li>
+  }
   const recordsPane = showRecords && <div className="swarm-private-records" role="region" aria-label={t('swarm.workspace.privateRecords')}>
     {!privateHistory.supported ? <p role="status">{t(privateHistory.loading ? 'common.loading' : 'swarm.workspace.privateUnavailable')} <button type="button" className="tt-act" onClick={privateHistory.refresh}>{t('agent.retry')}</button></p> : <>
       {privateHistory.hasEarlier && <button type="button" className="tt-act" disabled={privateHistory.loadingMore} onClick={() => void privateHistory.loadEarlier()}>{t('swarm.member.earlier')}</button>}
       {privateHistory.moreFailed && <p role="alert">{t('agent.requestFailed')}</p>}
-      {privateHistory.records.length ? <ol>{privateHistory.records.map(item => <li key={item.id}><p>{item.text}</p><time dateTime={new Date(item.createdMs).toISOString()}>{new Date(item.createdMs).toLocaleString()}</time></li>)}</ol> :
+      {privateHistory.records.length ? <ol>{privateHistory.records.map(renderPrivateItem)}</ol> :
         <p className="swarm-note">{t('swarm.workspace.noPrivateRecords')}</p>}
     </>}
   </div>
   const previousTask = pending?.taskId || (pending?.workId === member.work?.id ? taskId : undefined)
   return <section className="swarm-member-chat" aria-label={member.name}>
-    {(!target || target.kind === 'native') && (actionsContainer === undefined ? <div className="swarm-member-session-actions">{actions}</div> : actionsContainer && createPortal(actions, actionsContainer))}
+    {(!target || target.kind === 'native' || hasAgentPrivateRecords) && (actionsContainer === undefined ? <div className="swarm-member-session-actions">{actions}</div> : actionsContainer && createPortal(actions, actionsContainer))}
     {reviewRequired && <div className="swarm-work-status swarm-delivery-review">
       <p role="alert">{t(pending?.kind === 'legacy' ? 'swarm.workspace.legacyPending' : 'swarm.workspace.pendingConflict')}</p>
       <div className="swarm-detail-actions">
@@ -241,7 +248,7 @@ export default function SwarmMemberChat({ data, member, onMain, onGroup, onSessi
         <div className="swarm-private-records swarm-member-wake-log">
           {privateHistory.supported && privateHistory.hasEarlier && <button type="button" className="tt-act" disabled={privateHistory.loadingMore} onClick={() => void privateHistory.loadEarlier()}>{t('swarm.member.earlier')}</button>}
           {privateHistory.moreFailed && <p role="alert">{t('agent.requestFailed')}</p>}
-          {privateHistory.supported && privateHistory.records.length > 0 && <ol>{privateHistory.records.map(item => <li key={item.id}><p>{item.text}</p><time dateTime={new Date(item.createdMs).toISOString()}>{new Date(item.createdMs).toLocaleString()}</time></li>)}</ol>}
+          {privateHistory.supported && privateHistory.records.length > 0 && <ol>{privateHistory.records.map(renderPrivateItem)}</ol>}
         </div>
         {wakeError && <p className="swarm-member-wake-error" role="alert">{wakeError}</p>}
         {blockedReason && !reviewRequired && <p className="swarm-note" role="status">{blockedReason}</p>}

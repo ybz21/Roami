@@ -32,7 +32,7 @@ from roami_agent.storage.swarm_repository import (
 )
 from roami_agent.storage.swarm_scopes import project_scope, require_scope
 from roami_agent.storage.swarm_state_machine import (
-    mentioned_member_ids_for_post,
+    mentioned_targets_for_post,
     project_post_handoffs,
     reconcile_rounds,
 )
@@ -927,6 +927,7 @@ class SwarmPlans:
                 require_current=require_current,
                 broadcast_out=broadcast,
                 wake_out=woke,
+                conversations=self.conversations,
             ),
             write=True,
         )
@@ -935,6 +936,54 @@ class SwarmPlans:
         if woke:
             self.wakeup.set()
         return result
+
+    @staticmethod
+    def _resolve_private_target(db, value, spec, actor, binding):
+        explicit_id = spec.get("recipientMemberId")
+        raw_target = spec.get("recipient")
+        if explicit_id:
+            target = row(
+                db,
+                "SELECT * FROM swarm_members WHERE swarm_id=? AND id=?",
+                (value["id"], explicit_id),
+            )
+            if not target:
+                raise DomainError("SWARM_MEMBER_NOT_FOUND", 404)
+            kind = "member"
+        elif isinstance(raw_target, str) and raw_target.strip():
+            cleaned = raw_target.strip().lstrip("@").strip()
+            if not cleaned:
+                raise DomainError("INVALID_SWARM_MESSAGE")
+            if cleaned.casefold() in {"main", "leader"}:
+                if not binding.get("taskId"):
+                    raise DomainError("INVALID_SWARM_MESSAGE")
+                return {"kind": "main"}
+            target = row(
+                db,
+                "SELECT * FROM swarm_members WHERE swarm_id=? AND id=?",
+                (value["id"], cleaned),
+            )
+            if not target:
+                members = rows(
+                    db,
+                    "SELECT * FROM swarm_members WHERE swarm_id=? AND retired_ms IS NULL ORDER BY rowid",
+                    (value["id"],),
+                )
+                target = next((m for m in members if m["name"] == cleaned), None) or next(
+                    (m for m in members if m["name"].casefold() == cleaned.casefold()), None
+                )
+            if not target:
+                raise DomainError("SWARM_MEMBER_NOT_FOUND", 404)
+            kind = "member"
+        else:
+            raise DomainError("INVALID_SWARM_MESSAGE")
+        if actor and target["id"] == actor["id"]:
+            raise DomainError("INVALID_SWARM_MESSAGE")
+        if target["retired_ms"] is not None:
+            raise DomainError("SWARM_MEMBER_RETIRED", 409)
+        if target["intake_paused"]:
+            raise DomainError("SWARM_MEMBER_INTAKE_PAUSED", 409)
+        return {"kind": kind, "member": target}
 
     @staticmethod
     def post_in_transaction(
@@ -949,6 +998,7 @@ class SwarmPlans:
         broadcast_out=None,
         wake_out=None,
         receipt_spec=None,
+        conversations=None,
     ):
         if binding is not None and (not isinstance(binding, dict) or not binding):
             raise DomainError("SWARM_MAIN_REQUIRED", 403)
@@ -958,9 +1008,11 @@ class SwarmPlans:
         private = spec.get("audience") == "member"
         if "audience" in spec and (
             not private
-            or binding is not None
-            or not spec.get("recipientMemberId")
             or spec.get("replyTo") is not None
+            or (binding is None and not spec.get("recipientMemberId"))
+            or (
+                binding is not None and not (spec.get("recipientMemberId") or spec.get("recipient"))
+            )
         ):
             raise DomainError("INVALID_SWARM_MESSAGE")
         if type(spec.get("yieldToMain", False)) is not bool:
@@ -968,6 +1020,7 @@ class SwarmPlans:
         if spec.get("yieldToMain") and (
             not binding
             or not binding.get("taskId")
+            or private
             or spec.get("kind") not in {"question", "blocker"}
         ):
             raise DomainError("SWARM_MEMBER_REQUIRED", 403)
@@ -995,7 +1048,8 @@ class SwarmPlans:
             if project_post_handoffs(db, value, post_id):
                 from roami_agent.storage.swarm_inbox_wakeup import queue_post
 
-                queue_post(db, value, post_id)
+                return queue_post(db, value, post_id)
+            return None
 
         applied = False
 
@@ -1043,11 +1097,109 @@ class SwarmPlans:
             delivery_key = (
                 "swarm.message:" + hashlib.sha256(encoded([sid, command_key]).encode()).hexdigest()
             )
-            result, created = record_post(db, value, spec, author, task_id, binding, delivery_key)
+            dm_target = None
+            resolved_spec = spec
+            if private and binding is not None:
+                dm_target = SwarmPlans._resolve_private_target(db, value, spec, actor, binding)
+                resolved_spec = dict(spec)
+                if dm_target["kind"] == "member":
+                    resolved_spec["recipientMemberId"] = dm_target["member"]["id"]
+                    resolved_spec.pop("recipient", None)
+                else:
+                    resolved_spec["recipient"] = "main"
+                    resolved_spec.pop("recipientMemberId", None)
+            result, created = record_post(
+                db, value, resolved_spec, author, task_id, binding, delivery_key
+            )
+            if private and binding is not None and created:
+                if dm_target["kind"] == "member":
+                    target_member = dm_target["member"]
+                    db.execute(
+                        "INSERT INTO swarm_inbox(post_id,main_conversation_id,member_id,created_ms) "
+                        "SELECT id,NULL,?,created_ms FROM swarm_posts WHERE id=? ON CONFLICT DO NOTHING",
+                        (target_member["id"], result["id"]),
+                    )
+                    action = SwarmPlans._wake_member_for_message(
+                        db,
+                        owner,
+                        value,
+                        target_member["id"],
+                        f"[私信 来自 {author}] {text}",
+                        f"{delivery_key}:dm:{target_member['id']}",
+                        interrupt_active=False,
+                        private=True,
+                    )
+                    delivery = {
+                        "kind": "member_dm",
+                        "author": author,
+                        "authorMemberId": actor["id"] if actor else None,
+                        "recipientMemberId": target_member["id"],
+                        "recipientName": target_member["name"],
+                        "action": action["action"],
+                        "workId": action.get("workId"),
+                        "taskId": action.get("taskId"),
+                    }
+                    db.execute(
+                        "UPDATE swarm_posts SET delivery_json=? WHERE id=?",
+                        (encoded(delivery), result["id"]),
+                    )
+                    if action["action"] == "assigned":
+                        db.execute("UPDATE swarm_groups SET revision=revision+1 WHERE id=?", (sid,))
+                        value["revision"] += 1
+                    if action["action"] in {"assigned", "steered"} and wake_out is not None:
+                        wake_out.append(target_member["id"])
+                    result["audience"] = "member"
+                    result["recipientMemberId"] = target_member["id"]
+                    result["recipientName"] = target_member["name"]
+                    changed(db, value, "swarm.private_message")
+                else:
+                    db.execute(
+                        "INSERT INTO swarm_inbox(post_id,main_conversation_id,member_id,created_ms) "
+                        "SELECT id,?,NULL,created_ms FROM swarm_posts WHERE id=? ON CONFLICT DO NOTHING",
+                        (value["conversation_id"], result["id"]),
+                    )
+                    from roami_agent.storage.swarm_inbox_wakeup import queue_post
+
+                    queued_job = queue_post(db, value, result["id"])
+                    main_turn_id = None
+                    if not queued_job and conversations is not None and not value["paused"]:
+                        try:
+                            accepted = conversations.accept_in_transaction(
+                                db,
+                                owner,
+                                value["conversation_id"],
+                                f"{delivery_key}:dm:main",
+                                f"[私信 来自 {author}] {text}",
+                            )
+                            main_turn_id = accepted.get("turnId")
+                            if wake_out is not None:
+                                wake_out.append("main")
+                        except DomainError:
+                            pass
+                    elif queued_job and wake_out is not None:
+                        wake_out.append("main")
+                    delivery = {
+                        "kind": "member_dm",
+                        "author": author,
+                        "authorMemberId": actor["id"] if actor else None,
+                        "recipientMemberId": "main",
+                        "recipientName": "main",
+                        **({"turnId": main_turn_id} if main_turn_id else {}),
+                    }
+                    db.execute(
+                        "UPDATE swarm_posts SET delivery_json=? WHERE id=?",
+                        (encoded(delivery), result["id"]),
+                    )
+                    result["audience"] = "member"
+                    result["recipientMemberId"] = "main"
+                    result["recipientName"] = "main"
+                    changed(db, value, "swarm.private_message")
             if not private:
-                project_post(value, result["id"])
+                queued_main_job = project_post(value, result["id"])
                 if wake_mentions and created and binding is not None:
-                    for target_member_id in mentioned_member_ids_for_post(db, value, result["id"]):
+                    mentioned = mentioned_targets_for_post(db, value, result["id"])
+                    assigned_any = False
+                    for target_member_id in mentioned["members"]:
                         action = SwarmPlans._wake_member_for_message(
                             db,
                             owner,
@@ -1057,8 +1209,33 @@ class SwarmPlans:
                             f"{delivery_key}:mention:{target_member_id}",
                             interrupt_active=False,
                         )
+                        if action["action"] == "assigned":
+                            assigned_any = True
                         if action["action"] in {"assigned", "steered"} and wake_out is not None:
                             wake_out.append(target_member_id)
+                    if assigned_any:
+                        db.execute("UPDATE swarm_groups SET revision=revision+1 WHERE id=?", (sid,))
+                        value["revision"] += 1
+                    if mentioned["main"] and author != "main":
+                        if queued_main_job and wake_out is not None:
+                            wake_out.append("main")
+                        elif (
+                            not queued_main_job
+                            and conversations is not None
+                            and not value["paused"]
+                        ):
+                            try:
+                                conversations.accept_in_transaction(
+                                    db,
+                                    owner,
+                                    value["conversation_id"],
+                                    f"{delivery_key}:mention:main",
+                                    f"[群聊 {author} 提及你] {text}",
+                                )
+                                if wake_out is not None:
+                                    wake_out.append("main")
+                            except DomainError:
+                                pass
             if spec.get("yieldToMain"):
                 from roami_agent.storage.swarm_member_yield import request
 
@@ -1232,7 +1409,7 @@ class SwarmPlans:
                     tool_hint = (
                         "Read pending messages with swarm_inbox_read, read group chat with swarm_chat_read, and share progress, deliverables, or @teammate collaboration via swarm_post."
                         if item["executor"] == "native"
-                        else "Read unread group/private messages with `roami swarm inbox` and post updates, deliverables, or `@teammate` collaboration anytime with `roami swarm say`."
+                        else 'Read unread group/private messages with `roami swarm inbox`. Post updates or `@teammate` in group chat with `roami swarm say "..."`, or send a direct private message to a teammate/Main with `roami swarm say --to <teammate|main> "..."`.'
                     )
                     goal = (
                         item["goal"]

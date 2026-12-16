@@ -22,6 +22,7 @@ import SwarmGroupChat from './SwarmGroupChat'
 import SwarmMainChat from './SwarmMainChat'
 import SwarmMemberChat from './SwarmMemberChat'
 import SwarmScheduleSection from './SwarmScheduleSection'
+import SwarmStudio from './SwarmStudio'
 import { useSwarmConversationSelection } from './swarm-conversation-selection'
 import { matchesSwarmTaskFilter, swarmTaskFilters, type SwarmTaskFilter } from './swarm-task-filter'
 import SwarmMark from './SwarmMark'
@@ -80,10 +81,11 @@ export default function ManagedSwarm({
   const [detail, setDetail] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
-  // Right drawer has 2 focused tabs: 'board' (Tasks & Outputs) and 'schedule' (Scheduled Cadence).
-  const [tab, setTab] = useViewState<'board' | 'schedule'>('tab', () => {
+  // Right drawer has 3 focused tabs: 'studio' (3D Live Collaboration), 'board' (Tasks & Outputs), and 'schedule' (Scheduled Cadence).
+  const [tab, setTab] = useViewState<'studio' | 'board' | 'schedule'>('tab', () => {
     const saved = readPersisted(panelKey)
-    return saved === 'schedule' ? 'schedule' : 'board'
+    if (saved === 'schedule' || saved === 'board' || saved === 'studio') return saved
+    return 'studio'
   }, { scope: panelScope })
 
   // Right drawer defaults to collapsed (0px) to give 100% canvas to chat.
@@ -137,9 +139,10 @@ export default function ManagedSwarm({
     setTeamOpen(false)
   }, [mainRequest, recipient])
 
-  const switchTab = (next: 'board' | 'schedule') => {
+  const switchTab = (next: 'studio' | 'board' | 'schedule') => {
     if (taskList.current) taskScroll.current = taskList.current.scrollTop
     setTab(next)
+    writePersisted(panelKey, next)
   }
 
   useLayoutEffect(() => { if (taskList.current) taskList.current.scrollTop = taskScroll.current }, [tab, detail, drawerOpen])
@@ -333,6 +336,7 @@ export default function ManagedSwarm({
     <header className="swarm-workspace-head swarm-workbench-head">
       {phone ? <BackButton onClick={() => showWorkspace(false)} /> : work && tab === 'board' && <BackButton label={t('swarm.workspace.backToTasks')} onClick={taskViewBack} />}
       <nav className="swarm-tabs" aria-label={t('swarm.managed.workspace')}>
+        <button type="button" aria-pressed={tab === 'studio'} onClick={() => switchTab('studio')}>{t('swarm.studio.title')}</button>
         <button type="button" aria-pressed={tab === 'board'} onClick={() => switchTab('board')}>{t('swarm.drawer.tasksAndOutputs')}</button>
         <button type="button" aria-pressed={tab === 'schedule'} onClick={() => switchTab('schedule')}>{t('swarm.schedule.title')}</button>
       </nav>
@@ -340,7 +344,16 @@ export default function ManagedSwarm({
         {!phone && <button type="button" className="tt-act swarm-icon-action" aria-label={t('workspace.collapsePanel')} onClick={() => showWorkspace(false)}><CloseIcon /></button>}
       </div>
     </header>
-    {tab === 'schedule' ? scheduleTabContent : <>
+    {tab === 'studio' ? (
+      <SwarmStudio
+        data={data}
+        members={activeMembers}
+        selected={selected}
+        onSelect={memberId => { openChat(memberId); if (phone) showWorkspace(false) }}
+        onOpenRecipient={targetRecipient => { openChat(targetRecipient); if (phone) showWorkspace(false) }}
+        active={drawerOpen && !panel}
+      />
+    ) : tab === 'schedule' ? scheduleTabContent : <>
       {(!work || phone) && pinnedDeliverables.length > 0 && <section className="swarm-pinned-outputs" aria-label={t('swarm.managed.outputs')}>
         <div className="swarm-section-label">{t('swarm.managed.outputs')}</div>
         <ul className="swarm-deliverable-list">

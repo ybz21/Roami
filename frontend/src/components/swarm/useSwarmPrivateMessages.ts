@@ -7,10 +7,14 @@ export type PrivateSwarmMessage = {
   id: number
   text: string
   createdMs: number
-  workId: string
-  taskRevision: number
-  taskId: string
+  workId: string | null
+  taskRevision: number | null
+  taskId: string | null
   recipientMemberId: string
+  author?: string
+  authorKind?: string
+  authorMemberId?: string | null
+  recipientName?: string | null
 }
 type PrivatePage = { items: PrivateSwarmMessage[]; nextBefore: number | null }
 
@@ -47,7 +51,9 @@ export function useSwarmPrivateMessages(swarmId: string, memberId: string) {
     }
   }
   const current = Array.isArray(first.value?.items) ? first.value.items : []
-  const records = [...new Map([...older, ...current].filter(item => item?.recipientMemberId === memberId && Number.isSafeInteger(item.id)
+  const records = [...new Map([...older, ...current].filter(item =>
+    (item?.recipientMemberId === memberId || item?.authorMemberId === memberId)
+    && Number.isSafeInteger(item.id)
     && typeof item.text === 'string' && Number.isFinite(new Date(item.createdMs).getTime()))
     .map(item => [item.id, item])).values()].sort((a, b) => a.id - b.id)
   return { supported, loading: first.loading, records, hasEarlier: !!before, loadingMore, moreFailed, loadEarlier, refresh: first.refresh }
