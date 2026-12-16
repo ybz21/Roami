@@ -93,6 +93,39 @@ tmux 兼容层遗留问题（原第 1、2 条）已随 #1441 彻底移除，会�
 
 ---
 
+## 三点五、文件层级问题（第二轮扫描）
+
+### F1 · 目录名与包名不一致：`internal/storage` 实际包名是 `metadb`
+- **证据**：`internal/storage/layout.go`、`internal/storage/schema.go` 声明 `package metadb`；而目录 `internal/metadb/metadb.go` 也声明 `package metadb` 并 `import core "github.com/ybz21/Roami/internal/storage"`——两个不同目录顶着同一个包名，靠 import 别名 `core` 区分。`internal/storage/legacy.go`（499 行）与 `internal/metadb/legacyfiles.go`（78 行）职责重叠。
+- **影响**：新人无法从路径推断包名；`storage` 与 `metadb` 两个"唯一数据库管理者"并存，正是 P1（路径职责）的根因之一。
+- **建议**：合并为一处（保留 `internal/storage` 或 `internal/metadb` 其一），包名与目录对齐。
+
+### F2 · 文件命名分隔符混用：下划线 279 vs 连字符 138
+- **证据**：`internal` 下非测试 go 文件两种风格并存；同一目录混用最严重：`internal/modelgateway/service`（下划线 63 + 连字符 36）、`internal/okr`（26 + 25）、`internal/agent`（12 + 1，如 `antigravity-capabilities.go`）。
+- **影响**：检索、补全、脚本匹配都要兼容两种模式；diff/rename 历史更易断。
+- **建议**：Go 惯例用下划线；定一个脚本化 rename 提交统一，并加门禁禁止新增连字符命名。
+
+### F3 · 平铺过度：单目录文件数失控
+- **证据**（非测试 go 文件数/目录）：`internal/agent` 139、`internal/api` 124、`internal/modelgateway` 94、`internal/cli` 85、`agent/execution` 54、`session` 51、`modelgateway/service` 40（87 个 go 含测试）。
+- **影响**：`internal/agent` 顶层同时放 6 个 Agent 的实现文件（claude.go/codex.go/opencode.go/pi.go/mcode.go/antigravity*.go），与 `internal/agents/` 子目录并存（见 F4）；`api` 顶层 19 个文件全是 `*_routes.go` + wiring，与 16 个 handler 子目录形成两层结构但归属模糊。
+- **建议**：`internal/agent` 按 Agent 分子目录（与 F4 合并解决）；`modelgateway/service` 40 文件按 catalog/routing/accounting 已有子包收敛。
+
+### F4 · `agent/` 与 `agents/` 一字之差双目录
+- **证据**：`internal/agent/`（139 文件，含 execution 执行层）与 `internal/agents/`（claude/codex/opencode/pi/antigravity/mcode 六个驱动）并存，且互相 import（P2 已述）。目录名仅差一个 s，import 时靠 `agent`/`agentruntime` 区别符区分（`cmd/roami/server.go`）。
+- **影响**：认知成本高，import 别名易错；两层职责（驱动定义 vs 执行编排）未在目录上表达。
+- **建议**：`agents/` 更名表达职责（如 `internal/agentdriver/`）或并入 `agent/drivers/`，同时落 P2 的注册表方案。
+
+### F5 · 测试 fixture/样例文件混在包根
+- **证据**：`internal/api` 顶层混有 `project_fixture_test.go`、`session_activity_integration_test.go`、`storage_test_instance_test.go` 等集成测试，与 12 个路由文件同层；`internal/api/internal/apitest` 是测试辅助包但无测试文件（7 个源文件，见 P9）。
+- **建议**：集成测试归入 `apitest` 包或 build tag 隔离；`apitest` 补最小自测。
+
+### F6 · 顶层与 docs/scripts 层级基本健康，小问题
+- 根目录仅 `start.sh`/`install.sh` 两个脚本外露（安装器入口，可接受）；`docs/` 与 `scripts/` 均已按 build/deploy/dev/install 分类。
+- 唯一例外：`docs/architecture/`（本轮新增）与 `docs/design/`（37+ 个日期前缀设计目录）并存，设计文档与架构文档入口分离；建议在 `docs/README.md` 建立索引。
+- `agent-runtime/` 作为 Python 子项目自带 src/tests/pyproject，层级清晰，无问题。
+
+---
+
 ## 四、做得好的（本轮确认）
 
 - 无 SQL 字符串拼接（`fmt.Sprintf` + SELECT/UPDATE/DELETE 0 命中）。
