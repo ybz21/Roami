@@ -2,6 +2,7 @@ package sdkapi
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -124,5 +125,19 @@ func TestSDKSupportsDynamicallyRegisteredAgent(t *testing.T) {
 	router.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/sdk/sessions", strings.NewReader(`{"agent":"unregistered-bot"}`)))
 	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "UNKNOWN_AGENT_KIND") {
 		t.Fatalf("expected 400 UNKNOWN_AGENT_KIND, got %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestWritePolicyErrorMapsStoragePersistenceTo500(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+
+	writePolicyError(c, fmt.Errorf("%w: sqlite database is closed", sdk.ErrStoragePersistence))
+	if w.Code != http.StatusInternalServerError {
+		t.Fatalf("expected HTTP 500, got %d (%s)", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), `"STORAGE_ERROR"`) || strings.Contains(w.Body.String(), "sqlite database is closed") {
+		t.Fatalf("unexpected response body: %s", w.Body.String())
 	}
 }

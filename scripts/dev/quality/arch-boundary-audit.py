@@ -195,7 +195,7 @@ def is_api_driver_forbidden(local_target):
     )
 
 
-def go_session_layer_violations(file, line, local_target, target):
+def go_layer_violations(file, line, local_target, target):
     source_pkg = Path(file).parent.as_posix()
     location = f"{file}:{line}"
 
@@ -361,7 +361,7 @@ def go_violations(files):
             yield f"{location}: {layer}/ cannot import {target}"
         if target_layer == "backend":
             yield f"{location}: {layer}/ cannot import {target}"
-        yield from go_session_layer_violations(file, line, local_target, target)
+        yield from go_layer_violations(file, line, local_target, target)
     yield from api_driver_transitive_violations(entries)
 
 
