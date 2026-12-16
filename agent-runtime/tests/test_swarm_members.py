@@ -1282,7 +1282,8 @@ async def test_member_registration_model_and_patch_update_without_pausing_team(t
     snap_after = await runtime.swarms.snapshot("alice", sid)
     assert next(w for w in snap_after["work"] if w["memberId"] == mid)["task_id"] == work["task_id"]
 
-    # Switching native -> claude -> native cleanly rebinds a fresh native instance for the new generation.
+    # Switching native -> claude -> native cleanly rebinds a fresh native instance for the new generation
+    # and enqueues swarm.advance so the member automatically resumes working on the new executor.
     to_claude = await runtime.swarms.update_member(
         "alice",
         sid,
@@ -1294,6 +1295,14 @@ async def test_member_registration_model_and_patch_update_without_pausing_team(t
             "model": "model-c",
         },
     )
+    queued_advance = await runtime.db.call(
+        lambda db: row(
+            db,
+            "SELECT id FROM jobs WHERE kind='swarm.advance' AND aggregate_id=? AND state='queued'",
+            (sid,),
+        )
+    )
+    assert queued_advance is not None
     back_native = await runtime.swarms.update_member(
         "alice",
         sid,
@@ -1310,3 +1319,30 @@ async def test_member_registration_model_and_patch_update_without_pausing_team(t
     snap_rebound = await runtime.swarms.snapshot("alice", sid)
     rebound_work = next(w for w in snap_rebound["work"] if w["memberId"] == mid)
     assert rebound_work["task_id"] is not None and rebound_work["task_id"] != work["task_id"]
+
+    # An idle waiting_user member can also switch executor directly without returning 409.
+    await finish_round(runtime, rebound_work, 1)
+    await runtime.db.call(
+        lambda db: db.execute(
+            "UPDATE tasks SET state='waiting_user' WHERE id=?", (rebound_work["task_id"],)
+        ),
+        write=True,
+    )
+    await runtime.db.call(
+        lambda db: db.execute(
+            "UPDATE jobs SET state='done' WHERE aggregate_id=?", (rebound_work["task_id"],)
+        ),
+        write=True,
+    )
+    switched_idle = await runtime.swarms.update_member(
+        "alice",
+        sid,
+        mid,
+        {
+            "expectedRevision": snap_rebound["revision"],
+            "commandKey": "patch-waiting-user-to-mcode",
+            "executor": "mcode",
+            "model": "model-c",
+        },
+    )
+    assert switched_idle["member"]["executor"] == "mcode"

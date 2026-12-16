@@ -1,6 +1,6 @@
 export default {
   'swarm.error.delegationActive': 'This member is part of an active goal delegation. Update or revoke the delegation before removing the member.',
-  'swarm.error.memberStopRequired': 'Stop the member’s running task before removing them.',
+  'swarm.error.memberStopRequired': 'Stop this member’s running task before updating or removing them.',
   'swarm.error.memberStopUnconfirmed': 'This member’s last run has no confirmed stop outcome. Check the task details before removing the member.',
   'swarm.error.memberRetired': 'This member has been removed. Restore their membership and try again.',
   'swarm.error.memberIntakePaused': 'This member has paused intake. Resume intake in member settings first.',

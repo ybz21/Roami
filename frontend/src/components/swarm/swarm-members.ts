@@ -66,7 +66,7 @@ export function swarmRoleMembers(data: SwarmSnapshot, roles?: SwarmRoleBinding[]
   const unbound: SwarmRoleBinding[] = []
   for (const role of roles || []) {
     const member = members.find(member => member.id === role.memberId && member.registered)
-    if (!validProject || !member || member.executor !== role.executor || (confirmed && !confirmed.has(member.id)) || roles!.filter(other => other.memberId === role.memberId).length !== 1) unbound.push(role)
+    if (!validProject || !member || (confirmed && !confirmed.has(member.id)) || roles!.filter(other => other.memberId === role.memberId).length !== 1) unbound.push(role)
     else bound.set(member.id, role)
   }
   const named = members.map(member => { const role = bound.get(member.id); return role ? { ...member, name: role.name, duty: role.duty } : member })
