@@ -1983,7 +1983,7 @@ html[data-size="compact"] .swarm-conversation-head .swarm-head-actions {
 
 .swarm-stage {
   position: relative;
-  height: 230px;
+  height: 280px;
   overflow: hidden;
   background: var(--bg-base);
 }
@@ -2019,7 +2019,7 @@ html[data-size="compact"] .swarm-conversation-head .swarm-head-actions {
   border: 1px solid var(--accent-border);
   font-size: var(--fs-micro);
   line-height: 1.35;
-  color: var(--text);
+  color: var(--text-bright);
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -2057,7 +2057,7 @@ html[data-size="compact"] .swarm-conversation-head .swarm-head-actions {
   border-radius: var(--r-pill);
   border: 1px solid var(--border-subtle);
   background: var(--bg-container);
-  color: var(--text);
+  color: var(--text-bright);
   font-size: var(--fs-micro);
   line-height: 1.3;
   cursor: pointer;
@@ -2118,7 +2118,7 @@ html[data-size="compact"] .swarm-conversation-head .swarm-head-actions {
 }
 
 .swarm-studio-section-head strong {
-  color: var(--text);
+  color: var(--text-bright);
   font-weight: 600;
 }
 
@@ -2144,7 +2144,7 @@ html[data-size="compact"] .swarm-conversation-head .swarm-head-actions {
   flex-direction: column;
   gap: var(--sp-1);
   cursor: pointer;
-  color: var(--text);
+  color: var(--text-bright);
 }
 
 :where(html[data-pointer="fine"]) .swarm-studio-member:hover,

@@ -36,7 +36,10 @@ export function createStudio(
     if (!tokens.has(name)) tokens.set(name, getComputedStyle(root).getPropertyValue(name).trim())
     return tokens.get(name)!
   }
-  const color = (name: string) => new T.Color(css(name))
+  const color = (name: string) => {
+    const raw = css(name)
+    return raw ? new T.Color(raw) : new T.Color()
+  }
   const stateColors = new Map<string, T.Color>()
   const stateColor = (token: string) => {
     if (!stateColors.has(token)) stateColors.set(token, color(token))
@@ -254,7 +257,7 @@ export function createStudio(
       })
       const particles = [0, 1, 2].map(() => {
         const p = new T.Mesh(ballGeo, particleMat)
-        p.scale.setScalar(0.085)
+        p.scale.setScalar(0.11)
         scene.add(p)
         return p
       })
@@ -317,7 +320,7 @@ export function createStudio(
         if (!show) return
         const p = (elapsed * speed + i / 3 + idx * 0.13) % 1
         particle.position.copy(arc.curve.getPoint(p))
-        particle.scale.setScalar(isBoosted ? 0.115 : idx === 0 ? 0.095 : 0.072)
+        particle.scale.setScalar(isBoosted ? 0.14 : idx === 0 ? 0.115 : 0.09)
       })
     }
 
@@ -471,6 +474,7 @@ export function createStudio(
       theme()
       resize()
       schedule()
+      requestAnimationFrame(resize)
     },
     select(id: string) {
       selected = id

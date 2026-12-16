@@ -221,6 +221,7 @@ export function buildStudioModel(
 
   // 2. Group chat posts (mentions, @all, explicit recipient, or agent updates)
   for (const post of data.posts.slice(-40)) {
+    if (post.audience === 'member') continue
     const cleaned = cleanText(post.text)
     if (!cleaned) continue
     const author = resolveAuthor(post, memberRefs, labels)
