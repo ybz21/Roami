@@ -284,7 +284,7 @@ class CodingExecutor:
         swarm = await self.db.call(
             lambda db: row(
                 db,
-                "SELECT swarm_id,member_name FROM swarm_work_items WHERE task_id=?",
+                "SELECT swarm_id,member_name,acceptance FROM swarm_work_items WHERE task_id=?",
                 (task["id"],),
             )
         )
@@ -299,6 +299,11 @@ class CodingExecutor:
         swarm_chat_turn = bool(swarm) and (
             continuation.get("promptMode") == "chat"
             or (bool(continuing_session) and continuation.get("instructionAuthor") != "main")
+            or (
+                not continuing_session
+                and swarm.get("acceptance")
+                == "Respond clearly to the message and share verifiable outputs in the group."
+            )
         )
         if swarm_chat_turn:
             launch["promptFormat"] = "chat"
