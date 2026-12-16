@@ -3,39 +3,46 @@ import { useI18n } from '../../i18n'
 import { usePersistedViewState } from '../../view-state'
 import { PointerResizeShield, usePointerResize } from '../mirror/PointerResize'
 
+const SWARM_DRAWER_MIN = 360
+const SWARM_DRAWER_MAX = 520
+
 export function useSwarmWorkspaceWidth(host: RefObject<HTMLDivElement>, scope: string, active: boolean) {
-  const storageKey = scope + ':width'
-  const [fraction, setFraction] = usePersistedViewState('swarm.workspace.width:' + scope, storageKey, .4, {
+  const storageKey = scope + ':width.v2'
+  const [customWidth, setCustomWidth] = usePersistedViewState<number | null>('swarm.workspace.width.v2:' + scope, storageKey, null, {
     policy: 'view',
-    parse: raw => { const value = Number(raw); return value > 0 && value < 1 ? value : .4 },
-    serialize: value => String(value),
+    parse: raw => {
+      const value = Number(raw)
+      return Number.isFinite(value) && value >= 240 && value <= SWARM_DRAWER_MAX ? Math.round(value) : null
+    },
+    serialize: value => (value == null ? null : String(Math.round(value))),
   })
-  const [measured, setMeasured] = useState({ scope, available: 0, minimum: 0 })
+  const [measured, setMeasured] = useState({ scope, available: 0, pane: 0 })
   useLayoutEffect(() => {
     const element = host.current
     if (!active || !element) return
     const measure = () => {
       const directory = element.querySelector('.swarm-directory-pane')
       const rail = element.querySelector('.swarm-workspace-divider')
+      const pane = element.querySelector('.swarm-collaboration-pane')?.getBoundingClientRect().width || 0
       const available = Math.max(0, element.getBoundingClientRect().width - (directory?.getBoundingClientRect().width || 0) - (rail?.getBoundingClientRect().width || 0))
-      const minimum = parseFloat(getComputedStyle(element).getPropertyValue('--sp-5')) * 14 || available / 2
-      setMeasured(previous => previous.scope === scope && previous.available === available && previous.minimum === minimum ? previous : { scope, available, minimum })
+      setMeasured(previous => previous.scope === scope && previous.available === available && previous.pane === pane ? previous : { scope, available, pane })
     }
     measure()
     const observer = new ResizeObserver(measure); observer.observe(element)
     return () => observer.disconnect()
   }, [host, scope, active])
   const available = measured.scope === scope ? measured.available : 0
-  const min = Math.min(measured.minimum, available / 2), max = Math.max(min, available - min)
+  const min = available ? Math.min(SWARM_DRAWER_MIN, Math.round(available / 2)) : SWARM_DRAWER_MIN
+  const max = available ? Math.max(min, Math.min(SWARM_DRAWER_MAX, Math.round(available - min))) : SWARM_DRAWER_MAX
   const clamp = (width: number) => Math.round(Math.min(max, Math.max(min, width)))
+  const currentPane = measured.scope === scope && measured.pane > 0 ? measured.pane : Math.min(480, Math.max(380, Math.round(available * 0.3)))
   return {
-    fraction,
-    width: available ? clamp(available * fraction) : undefined,
+    customWidth: customWidth == null ? undefined : `${clamp(customWidth)}px`,
+    width: available ? clamp(customWidth ?? currentPane) : undefined,
     min, max,
     resize: (width: number) => {
       if (!available) return
-      const next = clamp(width) / available
-      setFraction(next)
+      setCustomWidth(clamp(width))
     },
   }
 }

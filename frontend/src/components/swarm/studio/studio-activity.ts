@@ -9,9 +9,18 @@ export type StudioMessageFlow = {
   toIds: string[]
   toLabel: string
   audience: 'member' | 'group'
+  isAgent: boolean
   text: string
   createdMs: number
   targetRecipient: string
+}
+
+export type StudioFeedFilter = 'agent' | 'dm' | 'all'
+
+export function filterStudioFlows(flows: StudioMessageFlow[], filter: StudioFeedFilter): StudioMessageFlow[] {
+  if (filter === 'dm') return flows.filter(flow => flow.audience === 'member')
+  if (filter === 'agent') return flows.filter(flow => flow.isAgent)
+  return flows
 }
 
 export type StudioActivitySummary = {
@@ -213,6 +222,7 @@ export function buildStudioModel(
       toIds: nodeIds.has(toId) ? [toId] : [],
       toLabel: toName,
       audience: 'member',
+      isAgent: true,
       text: truncate(cleaned, 110),
       createdMs: dm.createdMs,
       targetRecipient: toId === 'main' ? (fromId || 'main') : toId,
@@ -245,6 +255,7 @@ export function buildStudioModel(
       : toIds.length > 0
         ? toIds.map(id => nameById.get(id) || id).join(', ')
         : labels.group
+    const isHuman = post.authorKind === 'human' || post.author === 'human'
     flows.push({
       id: `post:${post.id}`,
       fromId: author.id && nodeIds.has(author.id) ? author.id : null,
@@ -252,6 +263,7 @@ export function buildStudioModel(
       toIds,
       toLabel,
       audience: 'group',
+      isAgent: !isHuman,
       text: truncate(cleaned, 110),
       createdMs: post.createdMs,
       targetRecipient: 'group',

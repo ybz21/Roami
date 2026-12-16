@@ -2,6 +2,7 @@
 # Swarm 极简群聊中间件与界面设计
 
 - 交互式架构图解与目录结构说明：[架构总览与通信机制（index.html）](./index.html)
+- UI 设计方案与交互式高保真原型：[群聊与 3D 协作实况 UI 重设计（product.html）](./product.html)
 
 ## 一、后端架构：轻薄 IM 群聊中间件与自主常驻会话
 

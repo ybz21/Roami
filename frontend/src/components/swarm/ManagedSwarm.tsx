@@ -6,7 +6,7 @@ import { useI18n } from '../../i18n'
 import { useViewState, useWorkspaceStateStore } from '../../view-state'
 import { readPersisted, writePersisted } from '../../workspace-state'
 import { AgentLogo, CloseIcon, FileTextIcon, GearIcon, HashIcon, MoreIcon, PanelRightIcon, UserIcon } from '../../icons'
-import { isAgentKind } from '../../agent-kind'
+import { agentName, isAgentKind } from '../../agent-kind'
 import BackButton from '../BackButton'
 import MobileSubPage from '../MobileSubPage'
 import Markdown from '../markdown/Markdown'
@@ -23,6 +23,7 @@ import SwarmMainChat from './SwarmMainChat'
 import SwarmMemberChat from './SwarmMemberChat'
 import SwarmScheduleSection from './SwarmScheduleSection'
 import SwarmStudio from './SwarmStudio'
+import SwarmActivityFeed from './SwarmActivityFeed'
 import { useSwarmConversationSelection } from './swarm-conversation-selection'
 import { matchesSwarmTaskFilter, swarmTaskFilters, type SwarmTaskFilter } from './swarm-task-filter'
 import SwarmMark from './SwarmMark'
@@ -81,10 +82,10 @@ export default function ManagedSwarm({
   const [detail, setDetail] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
-  // Right drawer has 3 focused tabs: 'studio' (3D Live Collaboration), 'board' (Tasks & Outputs), and 'schedule' (Scheduled Cadence).
-  const [tab, setTab] = useViewState<'studio' | 'board' | 'schedule'>('tab', () => {
+  // Right drawer has 4 focused full-height tabs: 'studio' (3D Live Studio), 'feed' (Collaboration Feed), 'board' (Tasks & Outputs), and 'schedule' (Scheduled Cadence).
+  const [tab, setTab] = useViewState<'studio' | 'feed' | 'board' | 'schedule'>('tab', () => {
     const saved = readPersisted(panelKey)
-    if (saved === 'schedule' || saved === 'board' || saved === 'studio') return saved
+    if (saved === 'studio' || saved === 'feed' || saved === 'board' || saved === 'schedule') return saved
     return 'studio'
   }, { scope: panelScope })
 
@@ -143,7 +144,7 @@ export default function ManagedSwarm({
     setTeamOpen(false)
   }, [mainRequest, recipient])
 
-  const switchTab = (next: 'studio' | 'board' | 'schedule') => {
+  const switchTab = (next: 'studio' | 'feed' | 'board' | 'schedule') => {
     if (taskList.current) taskScroll.current = taskList.current.scrollTop
     setTab(next)
     writePersisted(panelKey, next)
@@ -341,6 +342,7 @@ export default function ManagedSwarm({
       {phone ? <BackButton onClick={() => showWorkspace(false)} /> : work && tab === 'board' && <BackButton label={t('swarm.workspace.backToTasks')} onClick={taskViewBack} />}
       <nav className="swarm-tabs" aria-label={t('swarm.managed.workspace')}>
         <button type="button" aria-pressed={tab === 'studio'} onClick={() => switchTab('studio')}>{t('swarm.studio.title')}</button>
+        <button type="button" aria-pressed={tab === 'feed'} onClick={() => switchTab('feed')}>{t('swarm.feed.title')}</button>
         <button type="button" aria-pressed={tab === 'board'} onClick={() => switchTab('board')}>{t('swarm.drawer.tasksAndOutputs')}</button>
         <button type="button" aria-pressed={tab === 'schedule'} onClick={() => switchTab('schedule')}>{t('swarm.schedule.title')}</button>
       </nav>
@@ -354,8 +356,15 @@ export default function ManagedSwarm({
         members={activeMembers}
         selected={selected}
         onSelect={memberId => { openChat(memberId); if (phone) showWorkspace(false) }}
-        onOpenRecipient={targetRecipient => { openChat(targetRecipient); if (phone) showWorkspace(false) }}
+        onOpenFeed={() => switchTab('feed')}
         active={drawerOpen && !panel}
+      />
+    ) : tab === 'feed' ? (
+      <SwarmActivityFeed
+        data={data}
+        members={activeMembers}
+        onSelect={memberId => { openChat(memberId); if (phone) showWorkspace(false) }}
+        onOpenRecipient={targetRecipient => { openChat(targetRecipient); if (phone) showWorkspace(false) }}
       />
     ) : tab === 'schedule' ? scheduleTabContent : <>
       {(!work || phone) && pinnedDeliverables.length > 0 && <section className="swarm-pinned-outputs" aria-label={t('swarm.managed.outputs')}>
@@ -518,7 +527,8 @@ export default function ManagedSwarm({
       ? `${t('swarm.conversation.mainRole')} · ${t(`swarm.chat.memberState.${mainStatus}`)}`
       : currentMember
         ? [
-          shortModelName(currentMember.model ?? currentMember.registered?.model ?? currentMember.registered?.provider?.model) || currentMember.executor,
+          shortModelName(currentMember.model ?? currentMember.registered?.model ?? currentMember.registered?.provider?.model)
+            || (isAgentKind(currentMember.executor) ? agentName(currentMember.executor) : currentMember.duty),
           t(`swarm.chat.memberState.${currentMember.chatState ?? deriveMemberChatState(currentMember.state, currentMember.registered)}`),
         ].filter(Boolean).join(' · ')
         : ''
@@ -560,7 +570,7 @@ export default function ManagedSwarm({
         ref={workspaceHost}
         className="swarm-conversation-workspace"
         data-scene={!phone && workspaceVisible}
-        style={{ '--swarm-workspace-fraction': workspaceSize.fraction } as CSSProperties}
+        style={workspaceSize.customWidth ? ({ '--swarm-workspace-custom': workspaceSize.customWidth } as CSSProperties) : undefined}
       >
         {!phone && <aside className="swarm-directory-pane" aria-label={t('swarm.conversation.list')}>{directory}</aside>}
 

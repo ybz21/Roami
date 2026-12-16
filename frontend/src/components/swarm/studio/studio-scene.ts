@@ -58,8 +58,8 @@ export function createStudio(
 
   const scene = new T.Scene()
   const camera = new T.OrthographicCamera(-10, 10, 7, -7, 0.1, 100)
-  camera.position.set(11, 13, 16)
-  camera.lookAt(0, 0.4, 0)
+  camera.position.set(10.5, 16.5, 14.5)
+  camera.lookAt(0, 0.2, 0)
 
   const fill = new T.HemisphereLight(color('--text-bright'), color('--bg-base'), 2.4)
   const sun = new T.DirectionalLight(color('--text-bright'), 3)
@@ -166,7 +166,7 @@ export function createStudio(
       const order = [Math.PI, 0, Math.PI / 2, -Math.PI / 2]
       const memberIndex = Math.max(0, index - 1)
       const angle = total <= 4 ? order[memberIndex] : (memberIndex * Math.PI * 2) / Math.min(total, 12)
-      const radius = total <= 4 ? 4.1 : index <= 12 ? 4.6 : 7.5
+      const radius = total <= 4 ? 3.8 : index <= 12 ? 4.5 : 7.3
       position.set(Math.cos(angle) * radius, 0, Math.sin(angle) * radius)
     }
     const group = new T.Group()
@@ -302,7 +302,7 @@ export function createStudio(
 
       const label = labelsById.get(rig.node.id)
       if (label) {
-        const point = rig.position.clone().add(new T.Vector3(0, 2.55, 0)).project(camera)
+        const point = rig.position.clone().add(new T.Vector3(0.42, -0.05, 1.18)).project(camera)
         label.style.left = `${((point.x + 1) * host.clientWidth) / 2}px`
         label.style.top = `${((1 - point.y) * host.clientHeight) / 2}px`
       }
@@ -350,8 +350,11 @@ export function createStudio(
     }
     renderer.setSize(host.clientWidth, host.clientHeight, false)
     const aspect = host.clientWidth / host.clientHeight
-    const span = rigs.length > 13 ? 12 : 8.5
-    const half = Math.max(span * 0.74, span / aspect)
+    // Fit 5–24 nodes snugly into ~75% of the limiting stage dimension, leaving room for HUD & caption.
+    const worldRadius = rigs.length > 13 ? 9.8 : rigs.length > 5 ? 6.6 : 5.6
+    const halfFromWidth = (worldRadius / 0.8) / Math.max(aspect, 0.35)
+    const halfFromHeight = (worldRadius * 0.72 + 1.55) / 0.75
+    const half = Math.max(halfFromWidth, halfFromHeight)
     camera.left = -half * aspect
     camera.right = half * aspect
     camera.top = half
@@ -458,7 +461,7 @@ export function createStudio(
           rig.node = node
           return rig
         })
-        floor.scale.setScalar(shown.length > 13 ? 1.6 : 1)
+        floor.scale.setScalar(shown.length > 13 ? 1.48 : shown.length > 5 ? 1 : 0.86)
       } else {
         for (const rig of rigs) {
           const next = shown.find(node => node.id === rig.node.id)

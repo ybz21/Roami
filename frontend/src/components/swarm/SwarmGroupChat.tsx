@@ -6,8 +6,8 @@ import { useLayout } from '../../layout'
 import { useI18n } from '../../i18n'
 import { useViewState, useWorkspaceStateStore } from '../../view-state'
 import { readPersisted, writePersisted } from '../../workspace-state'
-import { AgentLogo, AtSignIcon, CheckIcon, CloseIcon, CopyIcon, FileTextIcon, ReplyIcon } from '../../icons'
-import { isAgentKind } from '../../agent-kind'
+import { AgentLogo, AtSignIcon, CheckIcon, CloseIcon, CopyIcon, FileTextIcon, ReplyIcon, WarnIcon } from '../../icons'
+import { agentName, isAgentKind } from '../../agent-kind'
 import { nodeApi, useCurrentNodeId } from '../cluster/node-url'
 import { openAgentPage } from '../agent/workspace/agent-page-route'
 import { taskExecutor, type TaskDetail } from '../agent/tasks/agent-task-protocol'
@@ -48,6 +48,12 @@ type LocalPostEntry = {
 }
 
 const emptySendKey = (): SendKey => ({ key: crypto.randomUUID(), payload: '' })
+
+const SESSION_CLOSED_CODES = new Set(['SESSION_TARGET_NOT_FOUND', 'TASK_SESSION_CLOSED'])
+
+function isSessionClosedNotice(text: string): boolean {
+  return SESSION_CLOSED_CODES.has(text.trim())
+}
 
 function loadThread(storageKey: string, legacyKey: string, recipient: string, members: SwarmTeamMember[]) {
   try {
@@ -308,11 +314,15 @@ export default function SwarmGroupChat({
     const member = members.find(entry => entry.name === item.author || entry.registered?.name === item.author || (item.work && entry.work?.id === item.work.id))
     const displayName = cleanMemberName(member?.name || item.author)
     const model = shortModelName(member?.model ?? member?.registered?.model ?? member?.registered?.provider?.model)
+    const executor = member?.executor || item.work?.executor || 'native'
+    const engine = isAgentKind(executor) ? agentName(executor) : ''
+    const duty = member?.duty?.trim() || member?.registered?.dutyPreview?.trim() || ''
+    const hint = model || (engine && duty ? `${engine} · ${duty}` : engine || duty)
     return {
       name: displayName,
       kind: 'member' as const,
-      hint: model || member?.executor || '',
-      executor: member?.executor || item.work?.executor || 'native',
+      hint,
+      executor,
       mentionHandle: member?.name || displayName,
     }
   }
@@ -404,7 +414,8 @@ export default function SwarmGroupChat({
         name: member.name,
         displayName: cleanMemberName(member.name),
         executor: member.executor,
-        hint: shortModelName(member.model ?? member.registered?.model ?? member.registered?.provider?.model) || member.executor,
+        hint: shortModelName(member.model ?? member.registered?.model ?? member.registered?.provider?.model)
+          || (isAgentKind(member.executor) ? agentName(member.executor) : member.duty || ''),
         aliases: [member.name, cleanMemberName(member.name), member.registered?.name || ''],
       })),
     ]
@@ -431,18 +442,59 @@ export default function SwarmGroupChat({
   }
 
   const insertMention = (handle: string) => {
-    const prefix = draft && !/\s$/.test(draft) ? draft + ' ' : draft
-    const next = prefix + '@' + handle + ' '
+    const textarea = chatSection.current?.querySelector<HTMLTextAreaElement>('textarea')
+    const hasSelection = textarea && typeof textarea.selectionStart === 'number' && typeof textarea.selectionEnd === 'number' && document.activeElement === textarea
+    const start = hasSelection ? textarea.selectionStart : Math.max(0, Math.min(cursorPos, draft.length))
+    const end = hasSelection ? textarea.selectionEnd : start
+    const before = draft.slice(0, start)
+    const after = draft.slice(end)
+    const needsSpaceBefore = before.length > 0 && !/\s$/.test(before)
+    const inserted = (needsSpaceBefore ? ' ' : '') + '@' + handle + ' '
+    const next = before + inserted + after
+    const nextCursor = before.length + inserted.length
     editDraft(next)
-    setCursorPos(next.length)
+    setCursorPos(nextCursor)
+    setDismissedMentionAt(null)
     requestAnimationFrame(() => {
-      const textarea = chatSection.current?.querySelector<HTMLTextAreaElement>('textarea')
-      if (textarea) {
-        textarea.focus()
-        textarea.setSelectionRange(next.length, next.length)
+      const target = chatSection.current?.querySelector<HTMLTextAreaElement>('textarea')
+      if (target) {
+        target.focus()
+        target.setSelectionRange(nextCursor, nextCursor)
       }
     })
   }
+
+  const quickMentionItems = useMemo(() => {
+    if (scope !== 'group' || data.archived) return []
+    const allHandle = t('swarm.chat.mentionAllHandle')
+    const prioritized = [...currentMembers].sort((a, b) => {
+      const aWorking = a.chatState === 'working' || ['running', 'preparing'].includes(a.state) ? 0 : 1
+      const bWorking = b.chatState === 'working' || ['running', 'preparing'].includes(b.state) ? 0 : 1
+      return aWorking - bWorking
+    })
+    return [
+      { id: 'all', handle: allHandle, label: '@' + allHandle },
+      ...prioritized.slice(0, 4).map(member => {
+        const display = cleanMemberName(member.name)
+        return { id: member.id, handle: display, label: '@' + display }
+      }),
+    ]
+  }, [scope, data.archived, currentMembers, t])
+
+  const closedSessionMemberNames = useMemo(() => {
+    if (scope !== 'group') return ''
+    const alreadyNotified = new Set(
+      visibleMessages
+        .filter(item => item.result && isSessionClosedNotice(item.text))
+        .map(item => cleanMemberName(item.author)),
+    )
+    const names = currentMembers
+      .filter(member => member.registered?.instance && ['closed', 'closing', 'unknown'].includes(member.registered.instance.state))
+      .map(member => cleanMemberName(member.name))
+      .filter(name => !alreadyNotified.has(name))
+    if (!names.length) return ''
+    return new Intl.ListFormat(locale, { style: 'short', type: 'conjunction' }).format(names)
+  }, [scope, currentMembers, visibleMessages, locale])
 
   const copyMessage = async (id: string, text: string) => {
     try {
@@ -642,10 +694,29 @@ export default function SwarmGroupChat({
         {earlierFailed && <span role="alert">{t('swarm.chat.earlierFailed')}</span>}
       </div>}
 
-      {!visibleMessages.length && <p className="swarm-note swarm-chat-empty">{t('swarm.managed.chatEmpty')}</p>}
+      {!visibleMessages.length && !closedSessionMemberNames && <p className="swarm-note swarm-chat-empty">{t('swarm.managed.chatEmpty')}</p>}
+
+      {closedSessionMemberNames && <div className="swarm-sys-notice" role="status">
+        <span className="swarm-sys-notice-icon" aria-hidden="true"><WarnIcon size={14} /></span>
+        <span className="swarm-sys-notice-body">
+          <strong>{closedSessionMemberNames}</strong>
+          <span>{t('swarm.chat.sessionClosedNotice')}</span>
+        </span>
+        {!data.archived && <SwarmSessionRecovery compact status="" swarmId={data.id} refresh={onSent} />}
+      </div>}
 
       {visibleMessages.map((item, index) => {
         const author = identity(item)
+        if (item.result && isSessionClosedNotice(item.text)) {
+          return <div key={item.id} className="swarm-sys-notice" role="status">
+            <span className="swarm-sys-notice-icon" aria-hidden="true"><WarnIcon size={14} /></span>
+            <span className="swarm-sys-notice-body">
+              <strong>{author.name}</strong>
+              <span>{t('swarm.chat.sessionClosedNotice')}</span>
+            </span>
+            {!data.archived && <SwarmSessionRecovery compact status="" swarmId={data.id} refresh={onSent} />}
+          </div>
+        }
         const prevItem = index > 0 ? visibleMessages[index - 1] : undefined
         const prevAuthor = prevItem ? identity(prevItem) : undefined
         const grouped = shouldGroupWithPrevious(
@@ -684,32 +755,34 @@ export default function SwarmGroupChat({
           data-grouped={grouped ? 'true' : 'false'}
         >
           {author.kind === 'human' ? (
-            <div className="swarm-human-card">
-              {!grouped && <header className="swarm-msg-head">
+            <div className="swarm-human-row">
+              {!grouped && <header className="swarm-msg-head swarm-human-head">
                 <span className="swarm-chat-identity">
                   <strong className="swarm-chat-author-label">{author.name}</strong>
                   {item.recipientMemberId && <span className="swarm-chat-to">{t('swarm.chat.toMember', { name: recipientName(item.recipientMemberId) })}</span>}
                 </span>
                 {timestampValue && <Timestamp value={timestampValue} />}
               </header>}
-              {grouped && timestampValue && <Timestamp value={timestampValue} className="swarm-grouped-time" />}
-              <div className="swarm-chat-body">
-                {quote && <blockquote className="swarm-chat-quote">
-                  {quote.authorName && <span className="swarm-chat-quote-author">{quote.authorName}</span>}
-                  <span>{quote.excerpt}</span>
-                </blockquote>}
-                {item.pending && <span className="swarm-note">{t('swarm.managed.deliveryPending')}</span>}
-                <Markdown>{cleaned}</Markdown>
-                {scope === 'group' && item.mainTurn?.state === 'failed' && <SwarmSessionRecovery
-                  inline
-                  status="swarm.chat.mainReplyFailed"
-                  swarmId={data.archived ? undefined : data.id}
-                  refresh={data.archived ? undefined : onSent}
-                >
-                  <button type="button" className="tt-act" onClick={() => chooseRecipient('main')}>{t('swarm.chat.viewMain')}</button>
-                </SwarmSessionRecovery>}
+              <div className="swarm-human-card">
+                <div className="swarm-chat-body">
+                  {quote && <blockquote className="swarm-chat-quote">
+                    {quote.authorName && <span className="swarm-chat-quote-author">{quote.authorName}</span>}
+                    <span>{quote.excerpt}</span>
+                  </blockquote>}
+                  {item.pending && <span className="swarm-note">{t('swarm.managed.deliveryPending')}</span>}
+                  <Markdown>{cleaned}</Markdown>
+                  {scope === 'group' && item.mainTurn?.state === 'failed' && <SwarmSessionRecovery
+                    inline
+                    status="swarm.chat.mainReplyFailed"
+                    swarmId={data.archived ? undefined : data.id}
+                    refresh={data.archived ? undefined : onSent}
+                  >
+                    <button type="button" className="tt-act" onClick={() => chooseRecipient('main')}>{t('swarm.chat.viewMain')}</button>
+                  </SwarmSessionRecovery>}
+                </div>
               </div>
               <div className="swarm-msg-actions" role="toolbar" aria-label={t('swarm.chat.messageActions')}>
+                {grouped && timestampValue && <Timestamp value={timestampValue} className="swarm-grouped-time" />}
                 {scope === 'group' && !data.archived && <button
                   type="button"
                   className="swarm-msg-act"
@@ -760,10 +833,7 @@ export default function SwarmGroupChat({
                     <span>{quote.excerpt}</span>
                   </blockquote>}
                   {item.pending && <span className="swarm-note">{t('swarm.managed.deliveryPending')}</span>}
-                  {item.result && item.text === 'SESSION_TARGET_NOT_FOUND' && <p role="status">{t('swarm.chat.sessionMissing')}</p>}
-                  {item.result
-                    ? <details className="swarm-chat-report"><summary>{t('swarm.managed.report')}</summary><Markdown>{cleaned}</Markdown></details>
-                    : <Markdown>{cleaned}</Markdown>}
+                  <Markdown>{cleaned}</Markdown>
                   {deliverables.length > 0 && <div className="swarm-chat-artifacts">
                     {deliverables.map(artifact => <a
                       key={artifact.id}
@@ -896,6 +966,18 @@ export default function SwarmGroupChat({
           >
             <CloseIcon size={13} />
           </button>
+        </div>}
+        leading={quickMentionItems.length > 0 && <div className="swarm-quick-mentions" role="group" aria-label={t('swarm.chat.quickMentions')}>
+          {quickMentionItems.map(item => <button
+            key={item.id}
+            type="button"
+            className="tt-pill swarm-mention-pill"
+            aria-label={t('swarm.chat.quickMention', { name: item.label })}
+            onMouseDown={event => event.preventDefault()}
+            onClick={() => insertMention(item.handle)}
+          >
+            <span>{item.label}</span>
+          </button>)}
         </div>}
         label={t('swarm.managed.messages')}
         placeholder={scope === 'group' ? t('swarm.conversation.groupPlaceholder') : t('chat.sendTo', { name: currentMember?.name || '' })}
