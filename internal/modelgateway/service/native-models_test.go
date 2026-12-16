@@ -32,7 +32,7 @@ func TestNativeAgentDefaultsAndCompleteModelCatalogs(t *testing.T) {
 			second := s.value.Sources[0]
 			second.ID = "second"
 			s.value.Sources = append(s.value.Sources, second)
-			s.value.Models = append(s.value.Models, CatalogModel{ID: "second-route", Name: "Second", Protocol: second.Protocol, Strategy: "fixed", Candidates: []ModelCandidate{{second.ID, "second"}}})
+			s.value.Models = append(s.value.Models, CatalogModel{ID: "second-route", Name: "Second", Protocol: second.Protocol, Strategy: "fixed", Candidates: []ModelCandidate{{SourceID: second.ID, Model: "second"}}})
 			main := func(id string) {
 				saveNodeModels(t, h.state, map[string]any{"connection": map[string]string{"baseUrl": s.baseURL + "/v1"}, "main": map[string]string{"model": id}})
 			}
@@ -162,7 +162,7 @@ func TestNativeGatewayInventoriesFollowCatalogChanges(t *testing.T) {
 	}
 	original := s.snapshot()
 	next := s.snapshot()
-	next.Models = append(next.Models, CatalogModel{ID: "new-route", Name: "New route", Protocol: "openai-completions", Strategy: "fixed", Candidates: []ModelCandidate{{"work", "new"}}})
+	next.Models = append(next.Models, CatalogModel{ID: "new-route", Name: "New route", Protocol: "openai-completions", Strategy: "fixed", Candidates: []ModelCandidate{{SourceID: "work", Model: "new"}}})
 	check := func(catalog ModelCatalog, want []agentproviders.ModelOption) {
 		t.Helper()
 		catalog.Revision = s.value.Revision

@@ -141,7 +141,11 @@ func importProjects(tx *sql.Tx, opt Options, rep *Report) error {
 		if err != nil {
 			return err
 		}
-		if n, _ := res.RowsAffected(); n > 0 {
+		n, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n > 0 {
 			rep.Projects++
 		}
 		if pid != key { // 老 key 留作别名，老书签 #/projects/<老key> 不失效
@@ -166,7 +170,11 @@ func putAlias(tx *sql.Tx, alias, projectID string, rep *Report) error {
 	if err != nil {
 		return err
 	}
-	if n, _ := res.RowsAffected(); n > 0 {
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n > 0 {
 		rep.Aliases++
 	}
 	return nil
@@ -205,8 +213,14 @@ func importRaces(tx *sql.Tx, opt Options, rep *Report) error {
 		if r.ID == "" {
 			continue
 		}
-		done, _ := json.Marshal(r.CrownDone)
-		cts, _ := json.Marshal(r.Contestants)
+		done, err := json.Marshal(r.CrownDone)
+		if err != nil {
+			return fmt.Errorf("marshal race %s crown_done: %w", r.ID, err)
+		}
+		cts, err := json.Marshal(r.Contestants)
+		if err != nil {
+			return fmt.Errorf("marshal race %s contestants: %w", r.ID, err)
+		}
 		res, err := tx.Exec(`INSERT OR IGNORE INTO races
 			(id,legacy_id,name,dir,base,prompt,created_at,status,winner,crown_done,contestants)
 			VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
@@ -215,7 +229,11 @@ func importRaces(tx *sql.Tx, opt Options, rep *Report) error {
 		if err != nil {
 			return err
 		}
-		if n, _ := res.RowsAffected(); n > 0 {
+		n, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n > 0 {
 			rep.Races++
 		}
 	}
@@ -257,7 +275,11 @@ func importSessionHomes(tx *sql.Tx, opt Options, rep *Report) error {
 	}
 	// v1 形态：裸 map[会话名]目录，没有 $N。只有台账事实那一半可搬。
 	var v1 map[string]string
-	if ok2, _ := readJSON(path, &v1); ok2 {
+	ok2, err := readJSON(path, &v1)
+	if err != nil {
+		return err
+	}
+	if ok2 {
 		for name, home := range v1 {
 			if err := adoptHome(tx, "", name, home, opt, rep); err != nil {
 				return err
@@ -285,7 +307,11 @@ func adoptHome(tx *sql.Tx, tmuxID, name, home string, opt Options, rep *Report) 
 	if err != nil {
 		return err
 	}
-	if n, _ := res.RowsAffected(); n > 0 {
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n > 0 {
 		return nil
 	}
 	// 台账里没有这个会话：宁可留一行 dead 记录，也不丢掉「它存在过、在这个目录」这个事实。
@@ -304,7 +330,10 @@ func adoptHome(tx *sql.Tx, tmuxID, name, home string, opt Options, rep *Report) 
 // 而且「删掉一个蜂群」现在是删一个目录，并进去就要变成一串带外键的 DELETE。
 func importSwarmDetail(tx *sql.Tx, opt Options, rep *Report) error {
 	// 蜂群库在 HomeDir 下（ROAM_DATA 可以把 DataDir 指到别处，两者不一定相同）。
-	dirs, _ := filepath.Glob(filepath.Join(opt.HomeDir, "swarms", "*", "swarm.db"))
+	dirs, err := filepath.Glob(filepath.Join(opt.HomeDir, "swarms", "*", "swarm.db"))
+	if err != nil {
+		return err
+	}
 	known, err := knownSwarms(tx)
 	if err != nil {
 		return err
@@ -391,7 +420,12 @@ func copySwarmDetail(tx *sql.Tx, dbPath, swarmID string, rep *Report) error {
 					rows.Close()
 					return err
 				}
-				if n, _ := res.RowsAffected(); n > 0 {
+				n, err := res.RowsAffected()
+				if err != nil {
+					rows.Close()
+					return err
+				}
+				if n > 0 {
 					rep.Members++
 				}
 			}
@@ -418,7 +452,11 @@ func copySwarmDetail(tx *sql.Tx, dbPath, swarmID string, rep *Report) error {
 			if err != nil {
 				return err
 			}
-			if n, _ := res.RowsAffected(); n > 0 {
+			n, err := res.RowsAffected()
+			if err != nil {
+				return err
+			}
+			if n > 0 {
 				rep.Cards++
 			}
 		}
@@ -480,7 +518,11 @@ func importTraces(tx *sql.Tx, opt Options) error {
 			if err != nil {
 				return err
 			}
-			if aff, _ := res.RowsAffected(); aff > 0 {
+			aff, err := res.RowsAffected()
+			if err != nil {
+				return err
+			}
+			if aff > 0 {
 				n++
 			}
 		}

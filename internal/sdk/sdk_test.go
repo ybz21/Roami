@@ -161,3 +161,113 @@ func TestOverlayRegistrySupportsGenericFallbackAndCustomAdapters(t *testing.T) {
 		t.Fatalf("expected ROAMI_SDK_OVERLAY_DIR in env preview: %+v", ov.EnvPreview)
 	}
 }
+
+func TestStateStoreRejectsCorruptedJSONAndUnmarshalablePayload(t *testing.T) {
+	store, err := OpenStateStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	owner := Principal{AppID: "app", TenantID: "tenant", UserID: "user"}
+
+	// Unmarshalable ContextEnvelope must return an error instead of silently persisting {}.
+	err = store.SaveSession(&PersistedSession{
+		ID:              "sess-bad-ctx",
+		Owner:           owner,
+		Agent:           "claude",
+		WorkspaceID:     "ws_1",
+		Workdir:         "/tmp",
+		State:           "created",
+		ContextEnvelope: map[string]any{"bad": func() {}},
+	})
+	if err == nil || !strings.Contains(err.Error(), "marshal session") {
+		t.Fatalf("expected marshal error for unmarshalable context, got %v", err)
+	}
+
+	// Corrupted workspace JSON must surface an error on GetWorkspace.
+	if err := store.SaveWorkspace(owner, &WorkspaceRecord{ID: "ws-corrupt", Mode: "managed", Workdir: "/tmp"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.Exec(`UPDATE sdk_workspaces SET folders_json = '{bad' WHERE id = 'ws-corrupt'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.GetWorkspace(owner, "ws-corrupt"); err == nil || !strings.Contains(err.Error(), "decode workspace") {
+		t.Fatalf("expected decode error for corrupted workspace folders, got %v", err)
+	}
+
+	// Corrupted session JSON must surface an error on GetSession.
+	if err := store.SaveSession(&PersistedSession{
+		ID:          "sess-corrupt",
+		Owner:       owner,
+		Agent:       "claude",
+		WorkspaceID: "ws_1",
+		Workdir:     "/tmp",
+		State:       "created",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.Exec(`UPDATE sdk_sessions SET skills_json = '[bad' WHERE id = 'sess-corrupt'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.GetSession(owner, "sess-corrupt"); err == nil || !strings.Contains(err.Error(), "decode session") {
+		t.Fatalf("expected decode error for corrupted session skills, got %v", err)
+	}
+
+	// Corrupted MCP JSON must surface an error on GetUserMCP and ListUserMCPs.
+	if err := store.UpsertUserMCP(&UserMCPRecord{
+		ID:        "mcp-corrupt",
+		Owner:     owner,
+		Name:      "demo",
+		Transport: "sse",
+		URL:       "https://example.test/sse",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.Exec(`UPDATE sdk_user_mcps SET headers_json = '{bad' WHERE id = 'mcp-corrupt'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.GetUserMCP(owner, "mcp-corrupt"); err == nil || !strings.Contains(err.Error(), "decode mcp") {
+		t.Fatalf("expected decode error on GetUserMCP, got %v", err)
+	}
+	if _, err := store.ListUserMCPs(owner); err == nil || !strings.Contains(err.Error(), "decode mcp") {
+		t.Fatalf("expected decode error on ListUserMCPs, got %v", err)
+	}
+}
+
+func TestWorkspaceStorePropagatesPersistenceErrors(t *testing.T) {
+	dataDir := t.TempDir()
+	db, err := OpenStateStore(dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws := NewWorkspaceStoreWithDB(dataDir, db)
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	owner := Principal{AppID: "app", TenantID: "tenant", UserID: "user"}
+	_, err = ws.CreateForOwner(owner, WorkspaceRequest{Mode: "managed"}, Policy{
+		AllowCreateEphemeral: true,
+		MaxUploadBytes:       1 << 20,
+	})
+	if err == nil || !strings.Contains(err.Error(), "persist workspace") {
+		t.Fatalf("expected persist workspace error when DB is closed, got %v", err)
+	}
+}
+
+func TestMaterializePropagatesSkillSymlinkCollision(t *testing.T) {
+	dataDir := t.TempDir()
+	skillSrc := t.TempDir()
+	_, err := Materialize(dataDir, OverlaySpec{
+		SessionID: "sess-dup-skill",
+		Agent:     "claude",
+		Workdir:   dataDir,
+		Skills: []SkillInput{
+			{Source: "path", Name: "dup", Path: skillSrc},
+			{Source: "path", Name: "dup", Path: skillSrc},
+		},
+	}, nil)
+	if err == nil {
+		t.Fatal("expected symlink collision error for duplicate skill name, got nil")
+	}
+}

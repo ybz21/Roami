@@ -17,7 +17,7 @@ func TestUsageDateSelectionHourlyAndLifetimeKeepTodaySeparate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = l.Settle(call, &Usage{100, 20, 10}, 200, "", false); err != nil {
+	if err = l.Settle(call, &Usage{Input: 100, Output: 20, Cached: 10}, 200, "", false); err != nil {
 		t.Fatal(err)
 	}
 	l.now = func() time.Time { return time.Date(2026, 10, 29, 2, 0, 0, 0, time.UTC) }
@@ -25,7 +25,7 @@ func TestUsageDateSelectionHourlyAndLifetimeKeepTodaySeparate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = l.Settle(call, &Usage{200, 30, 20}, 200, "", false); err != nil {
+	if err = l.Settle(call, &Usage{Input: 200, Output: 30, Cached: 20}, 200, "", false); err != nil {
 		t.Fatal(err)
 	}
 	selected, err := l.StatisticsFor(1, "2026-10-28")

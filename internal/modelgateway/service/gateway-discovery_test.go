@@ -45,13 +45,13 @@ func TestGatewayDiscoveryLANUsesOpenRouterContract(t *testing.T) {
 	cfg.Sources[0].ID, cfg.Sources[0].Name = sourceID, "OpenRouter Free"
 	legacyKey := sourceID
 	cfg.Sources[0].SourceKey = &legacyKey
-	cfg.Models[0].Candidates = []ModelCandidate{{sourceID, modelName}}
+	cfg.Models[0].Candidates = []ModelCandidate{{SourceID: sourceID, Model: modelName}}
 	cfg.Models[0].GatewayAlias = "coder"
 	disabled := false
 	cfg.Models = append(cfg.Models,
-		CatalogModel{ID: poolID, Name: "Coding Pool", Protocol: "openai-completions", Aggregate: true, Strategy: "order", HideMembers: true, Candidates: []ModelCandidate{{sourceID, "hidden-upstream"}}},
-		CatalogModel{ID: "hidden-route", Name: "Hidden", Protocol: "openai-completions", Strategy: "fixed", Candidates: []ModelCandidate{{sourceID, "hidden-upstream"}}},
-		CatalogModel{ID: "disabled-route", Name: "Disabled", Protocol: "openai-completions", Strategy: "fixed", Enabled: &disabled, Candidates: []ModelCandidate{{sourceID, "disabled-upstream"}}},
+		CatalogModel{ID: poolID, Name: "Coding Pool", Protocol: "openai-completions", Aggregate: true, Strategy: "order", HideMembers: true, Candidates: []ModelCandidate{{SourceID: sourceID, Model: "hidden-upstream"}}},
+		CatalogModel{ID: "hidden-route", Name: "Hidden", Protocol: "openai-completions", Strategy: "fixed", Candidates: []ModelCandidate{{SourceID: sourceID, Model: "hidden-upstream"}}},
+		CatalogModel{ID: "disabled-route", Name: "Disabled", Protocol: "openai-completions", Strategy: "fixed", Enabled: &disabled, Candidates: []ModelCandidate{{SourceID: sourceID, Model: "disabled-upstream"}}},
 	)
 	if err := s.update(context.Background(), cfg); err != nil {
 		t.Fatal(err)

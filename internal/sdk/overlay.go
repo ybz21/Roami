@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -160,7 +161,9 @@ func Materialize(dataDir string, spec OverlaySpec, secrets map[string]string) (*
 		return nil, fmt.Errorf("invalid session id %q", spec.SessionID)
 	}
 	root := filepath.Join(dataDir, "sdk-overlays", spec.SessionID)
-	_ = os.RemoveAll(root)
+	if err := os.RemoveAll(root); err != nil {
+		return nil, err
+	}
 	if err := os.MkdirAll(root, 0o700); err != nil {
 		return nil, err
 	}
@@ -203,7 +206,7 @@ func Materialize(dataDir string, spec OverlaySpec, secrets map[string]string) (*
 		return nil, err
 	}
 
-	manifestBytes, _ := json.MarshalIndent(overlayManifest{
+	manifestBytes, err := json.MarshalIndent(overlayManifest{
 		SessionID: spec.SessionID,
 		Agent:     spec.Agent,
 		Workdir:   spec.Workdir,
@@ -211,6 +214,9 @@ func Materialize(dataDir string, spec OverlaySpec, secrets map[string]string) (*
 		Skills:    skillNames,
 		MCPs:      mcpNames,
 	}, "", "  ")
+	if err != nil {
+		return nil, err
+	}
 	if err := os.WriteFile(filepath.Join(root, "manifest.json"), manifestBytes, 0o600); err != nil {
 		return nil, err
 	}
@@ -282,18 +288,30 @@ func materializeSkillsInto(skillsDir string, skills []SkillInput) error {
 			}
 		case "path":
 			if s.Path != "" {
-				_ = os.Symlink(s.Path, dest)
+				if err := os.Symlink(s.Path, dest); err != nil {
+					return err
+				}
 			}
 		case "registry":
 			// Link from local ~/.agents/skills/<name> if present, otherwise emit stub reference.
-			home, _ := os.UserHomeDir()
-			candidate := filepath.Join(home, ".agents", "skills", s.Name)
-			if st, err := os.Stat(candidate); err == nil && st.IsDir() {
-				_ = os.Symlink(candidate, dest)
-			} else {
-				_ = os.MkdirAll(dest, 0o700)
-				body := fmt.Sprintf("---\nname: %s\ndescription: %s\n---\nUse registered Roami skill %q.\n", s.Name, s.Description, s.Name)
-				_ = os.WriteFile(filepath.Join(dest, "SKILL.md"), []byte(body), 0o600)
+			var candidate string
+			if home, err := os.UserHomeDir(); err == nil {
+				candidate = filepath.Join(home, ".agents", "skills", s.Name)
+			}
+			if candidate != "" {
+				if st, err := os.Stat(candidate); err == nil && st.IsDir() {
+					if err := os.Symlink(candidate, dest); err != nil {
+						return err
+					}
+					continue
+				}
+			}
+			if err := os.MkdirAll(dest, 0o700); err != nil {
+				return err
+			}
+			body := fmt.Sprintf("---\nname: %s\ndescription: %s\n---\nUse registered Roami skill %q.\n", s.Name, s.Description, s.Name)
+			if err := os.WriteFile(filepath.Join(dest, "SKILL.md"), []byte(body), 0o600); err != nil {
+				return err
 			}
 		}
 	}
@@ -337,7 +355,9 @@ func buildMCPServersMap(mcps []MCPServerInput, secrets map[string]string, redact
 
 func symlinkUserFileIfExists(src, dst string) {
 	if _, err := os.Stat(src); err == nil {
-		_ = os.Symlink(src, dst)
+		if err := os.Symlink(src, dst); err != nil && !os.IsExist(err) {
+			log.Printf("sdk overlay: link %s -> %s: %v", src, dst, err)
+		}
 	}
 }
 
@@ -357,8 +377,12 @@ func materializeClaude(root string, spec OverlaySpec, skills []SkillInput, mcps 
 	if err := os.MkdirAll(isolatedSessions, 0o700); err != nil {
 		return err
 	}
-	_ = os.Symlink(isolatedProjects, filepath.Join(cfgDir, "projects"))
-	_ = os.Symlink(isolatedSessions, filepath.Join(cfgDir, "sessions"))
+	if err := os.Symlink(isolatedProjects, filepath.Join(cfgDir, "projects")); err != nil {
+		return err
+	}
+	if err := os.Symlink(isolatedSessions, filepath.Join(cfgDir, "sessions")); err != nil {
+		return err
+	}
 	res.TranscriptRoot = isolatedProjects
 
 	// Link read-only auth/model settings so Claude launches without onboarding prompts.
@@ -375,7 +399,10 @@ func materializeClaude(root string, spec OverlaySpec, skills []SkillInput, mcps 
 	}
 	mcpPath := filepath.Join(root, "mcp.json")
 	mcpPayload := map[string]any{"mcpServers": buildMCPServersMap(mcps, secrets, false)}
-	raw, _ := json.MarshalIndent(mcpPayload, "", "  ")
+	raw, err := json.MarshalIndent(mcpPayload, "", "  ")
+	if err != nil {
+		return err
+	}
 	if err := os.WriteFile(mcpPath, raw, 0o600); err != nil {
 		return err
 	}
@@ -397,7 +424,10 @@ func materializeClaude(root string, spec OverlaySpec, skills []SkillInput, mcps 
 			res.LaunchArgs = append(res.LaunchArgs, "--add-dir", f.RealDir)
 		}
 	}
-	redacted, _ := json.MarshalIndent(map[string]any{"mcpServers": buildMCPServersMap(mcps, secrets, true)}, "", "  ")
+	redacted, err := json.MarshalIndent(map[string]any{"mcpServers": buildMCPServersMap(mcps, secrets, true)}, "", "  ")
+	if err != nil {
+		return err
+	}
 	res.LaunchPreview = fmt.Sprintf("CLAUDE_CONFIG_DIR=%s\nclaude %s\n\n# mcp.json\n%s", cfgDir, strings.Join(res.LaunchArgs, " "), string(redacted))
 	return nil
 }
@@ -412,7 +442,9 @@ func materializeCodex(root string, spec OverlaySpec, skills []SkillInput, mcps [
 	if err := os.MkdirAll(isolatedSessions, 0o700); err != nil {
 		return err
 	}
-	_ = os.Symlink(isolatedSessions, filepath.Join(codexHome, "sessions"))
+	if err := os.Symlink(isolatedSessions, filepath.Join(codexHome, "sessions")); err != nil {
+		return err
+	}
 	res.TranscriptRoot = isolatedSessions
 
 	if home, err := os.UserHomeDir(); err == nil {
@@ -457,14 +489,20 @@ func materializeOpenCode(root string, spec OverlaySpec, skills []SkillInput, mcp
 		return err
 	}
 	cfgPath := filepath.Join(ocDir, "opencode.json")
-	raw, _ := json.MarshalIndent(map[string]any{"mcp": buildMCPServersMap(mcps, secrets, false)}, "", "  ")
+	raw, err := json.MarshalIndent(map[string]any{"mcp": buildMCPServersMap(mcps, secrets, false)}, "", "  ")
+	if err != nil {
+		return err
+	}
 	if err := os.WriteFile(cfgPath, raw, 0o600); err != nil {
 		return err
 	}
 	res.Env = append(res.Env, "XDG_CONFIG_HOME="+xdg, "OPENCODE_CONFIG="+cfgPath)
 	res.EnvPreview["XDG_CONFIG_HOME"] = xdg
 	res.EnvPreview["OPENCODE_CONFIG"] = cfgPath
-	redacted, _ := json.MarshalIndent(map[string]any{"mcp": buildMCPServersMap(mcps, secrets, true)}, "", "  ")
+	redacted, err := json.MarshalIndent(map[string]any{"mcp": buildMCPServersMap(mcps, secrets, true)}, "", "  ")
+	if err != nil {
+		return err
+	}
 	res.LaunchPreview = fmt.Sprintf("XDG_CONFIG_HOME=%s\nOPENCODE_CONFIG=%s\n\n%s", xdg, cfgPath, string(redacted))
 	return nil
 }
@@ -475,7 +513,10 @@ func materializePi(root string, spec OverlaySpec, skills []SkillInput, mcps []MC
 		return err
 	}
 	mcpPath := filepath.Join(piDir, "mcp.json")
-	raw, _ := json.MarshalIndent(map[string]any{"mcpServers": buildMCPServersMap(mcps, secrets, false)}, "", "  ")
+	raw, err := json.MarshalIndent(map[string]any{"mcpServers": buildMCPServersMap(mcps, secrets, false)}, "", "  ")
+	if err != nil {
+		return err
+	}
 	if err := os.WriteFile(mcpPath, raw, 0o600); err != nil {
 		return err
 	}
@@ -491,7 +532,10 @@ func materializeAntigravity(root string, spec OverlaySpec, skills []SkillInput, 
 		return err
 	}
 	mcpPath := filepath.Join(root, "mcp.json")
-	raw, _ := json.MarshalIndent(map[string]any{"mcpServers": buildMCPServersMap(mcps, secrets, false)}, "", "  ")
+	raw, err := json.MarshalIndent(map[string]any{"mcpServers": buildMCPServersMap(mcps, secrets, false)}, "", "  ")
+	if err != nil {
+		return err
+	}
 	if err := os.WriteFile(mcpPath, raw, 0o600); err != nil {
 		return err
 	}
@@ -513,8 +557,13 @@ func materializeRoamiNative(root string, spec OverlaySpec, skills []SkillInput, 
 		"mcps":      res.MCPNames,
 		"folders":   spec.Folders,
 	}
-	raw, _ := json.MarshalIndent(payload, "", "  ")
-	_ = os.WriteFile(filepath.Join(root, "roami-overlay.json"), raw, 0o600)
+	raw, err := json.MarshalIndent(payload, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(root, "roami-overlay.json"), raw, 0o600); err != nil {
+		return err
+	}
 	res.LaunchPreview = string(raw)
 	return nil
 }
@@ -525,7 +574,10 @@ func materializeGeneric(root string, spec OverlaySpec, skills []SkillInput, mcps
 		return err
 	}
 	mcpPath := filepath.Join(root, "mcp.json")
-	raw, _ := json.MarshalIndent(map[string]any{"mcpServers": buildMCPServersMap(mcps, secrets, false)}, "", "  ")
+	raw, err := json.MarshalIndent(map[string]any{"mcpServers": buildMCPServersMap(mcps, secrets, false)}, "", "  ")
+	if err != nil {
+		return err
+	}
 	if err := os.WriteFile(mcpPath, raw, 0o600); err != nil {
 		return err
 	}

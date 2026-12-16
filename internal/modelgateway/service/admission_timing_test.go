@@ -30,7 +30,7 @@ func TestAdmissionTimingAccumulatesCatalogFailover(t *testing.T) {
 	}
 	handler.Catalog.value.Sources = append(handler.Catalog.value.Sources, ModelSource{ID: "backup", Name: "Backup", BaseURL: backup.URL, Protocol: "openai-responses", AuthMode: "bearer"})
 	handler.Catalog.value.Models[0].Strategy = "failover"
-	handler.Catalog.value.Models[0].Candidates = append(handler.Catalog.value.Models[0].Candidates, ModelCandidate{"backup", "fixture"})
+	handler.Catalog.value.Models[0].Candidates = append(handler.Catalog.value.Models[0].Candidates, ModelCandidate{SourceID: "backup", Model: "fixture"})
 	prime, err := handler.admit(context.Background(), "main", "fixture", "", "timing-control", func() error { return nil })
 	if err != nil {
 		t.Fatal(err)

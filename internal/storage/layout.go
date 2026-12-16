@@ -103,7 +103,10 @@ func ResolvePaths(home, data string) (Paths, error) {
 	p.Backup = firstPath(envPath("ROAMI_BACKUP_DIR"), configPath(c.Storage.Backup), filepath.Join(p.Data, "backups"))
 	for _, v := range []*string{&p.Home, &p.Data, &p.Database, &p.Backup} {
 		if strings.HasPrefix(*v, "~/") {
-			u, _ := os.UserHomeDir()
+			u, e := os.UserHomeDir()
+			if e != nil {
+				return p, e
+			}
 			*v = filepath.Join(u, (*v)[2:])
 		}
 		a, e := filepath.Abs(*v)

@@ -146,7 +146,7 @@ func TestOpenRouterCompressedQuotaSpansDuplicateSourcesAndPreservesLocalFailures
 	})
 	missing := ModelCandidate{SourceID: "work", Model: "missing:free"}
 	value.Models[0].Aggregate, value.Models[0].Strategy = true, "order"
-	value.Models[0].Candidates = []ModelCandidate{missing, {"work", "limited:free"}, {"duplicate", "other:free"}}
+	value.Models[0].Candidates = []ModelCandidate{missing, {SourceID: "work", Model: "limited:free"}, {SourceID: "duplicate", Model: "other:free"}}
 	value.Models = append(value.Models, CatalogModel{
 		ID: "missing-route", Name: "Missing route", Protocol: "openai-completions", Strategy: "fixed", Candidates: []ModelCandidate{missing},
 	})
@@ -189,7 +189,7 @@ func TestOpenRouterCooldownFollowsCatalogCredential(t *testing.T) {
 	h := catalogHandler(t, catalog.OpenRouterBaseURL, "openai-completions")
 	value := h.Catalog.snapshot()
 	value.Models[0].Aggregate, value.Models[0].Strategy = true, "order"
-	value.Models[0].Candidates = []ModelCandidate{{"work", "first:free"}, {"work", "second:free"}}
+	value.Models[0].Candidates = []ModelCandidate{{SourceID: "work", Model: "first:free"}, {SourceID: "work", Model: "second:free"}}
 	value.Sources[0].APIKey = "old"
 	if err := h.Catalog.update(context.Background(), value); err != nil {
 		t.Fatal(err)
@@ -245,7 +245,7 @@ func TestOpenRouterCooldownFollowsCatalogCredential(t *testing.T) {
 	}
 	checkBlocked(call())
 	metered := old.Models[0]
-	metered.Candidates = []ModelCandidate{{"work", "metered-model"}}
+	metered.Candidates = []ModelCandidate{{SourceID: "work", Model: "metered-model"}}
 	choice, err = h.newRoutingChoice(context.Background(), old, metered, routing.Requirements{}, false)
 	if err != nil {
 		t.Fatal(err)
@@ -319,7 +319,7 @@ export const Plugin = async () => ({
 			t.Fatalf("created source: %s (%v)", raw, err)
 		}
 		pluginJSON(t, h, "POST", "/sources/"+source.SourceID+"/auth", map[string]any{"action": "apiKey", "method": 0, "key": account})
-		workbuddy = append(workbuddy, ModelCandidate{source.SourceID, "hy4flash-free"})
+		workbuddy = append(workbuddy, ModelCandidate{SourceID: source.SourceID, Model: "hy4flash-free"})
 	}
 
 	clock := h.state.now()
@@ -367,12 +367,12 @@ export const Plugin = async () => ({
 	models := []CatalogModel{
 		{ID: "openrouter-pool", Name: "OpenRouter pool", Aggregate: true, Protocol: "openai-completions", Strategy: "order"},
 		{ID: "free", Name: "free", Aggregate: true, RequireTools: true, Protocol: "openai-completions", Strategy: "order",
-			Candidates: []ModelCandidate{{workbuddy[0].SourceID, "hy4flash"}, workbuddy[0], workbuddy[1], {groupSource, "openrouter-pool"}, {"openrouter", "vision:free"}}},
+			Candidates: []ModelCandidate{{SourceID: workbuddy[0].SourceID, Model: "hy4flash"}, workbuddy[0], workbuddy[1], {SourceID: groupSource, Model: "openrouter-pool"}, {SourceID: "openrouter", Model: "vision:free"}}},
 	}
 	confirmed := PriceRule{Mode: "free", Confirmed: true}
 	openRouterRules := map[string]PriceRule{"paid": {Mode: "tokens", Price: ModelPricing{InputPerMillion: 1}}}
 	for _, id := range []string{"unverified", "paid", "no-tools:free", "text-only:free", "vision:free", "alternate:free"} {
-		models[0].Candidates = append(models[0].Candidates, ModelCandidate{"openrouter", id})
+		models[0].Candidates = append(models[0].Candidates, ModelCandidate{SourceID: "openrouter", Model: id})
 		if strings.HasSuffix(id, ":free") {
 			openRouterRules[id] = confirmed
 		}

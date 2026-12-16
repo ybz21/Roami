@@ -214,12 +214,14 @@ func (s *WorkspaceStore) CreateForOwner(owner Principal, req WorkspaceRequest, p
 		rec.Folders = append(rec.Folders, mount)
 	}
 
+	if s.db != nil {
+		if err := s.db.SaveWorkspace(owner, rec); err != nil {
+			return nil, fmt.Errorf("persist workspace %s: %w", wsID, err)
+		}
+	}
 	s.mu.Lock()
 	s.records[wsID] = rec
 	s.mu.Unlock()
-	if s.db != nil {
-		_ = s.db.SaveWorkspace(owner, rec)
-	}
 	return rec, nil
 }
 
@@ -346,7 +348,9 @@ func (s *WorkspaceStore) PutFilesForOwner(owner Principal, id string, files []Vi
 	}
 	cached.TotalBytes += written
 	if s.db != nil {
-		_ = s.db.SaveWorkspace(owner, cached)
+		if err := s.db.SaveWorkspace(owner, cached); err != nil {
+			return written, fmt.Errorf("persist workspace %s: %w", id, err)
+		}
 	}
 	return written, nil
 }

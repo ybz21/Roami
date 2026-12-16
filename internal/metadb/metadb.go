@@ -7,7 +7,6 @@ import (
 	"log"
 	"os"
 
-	"github.com/ybz21/Roami/internal/runtime"
 	core "github.com/ybz21/Roami/internal/storage"
 )
 
@@ -58,8 +57,11 @@ func NewLocal(d *core.DB) *DB {
 
 // Open uses the same storage paths and schema as the CLI.
 func Open() *DB {
-	rt := runtime.New()
-	db, err := core.Open(rt.HomeDir, core.Options{HomeDir: rt.HomeDir, DataDir: rt.DataDir})
+	paths, err := core.ResolvePaths("", "")
+	if err != nil {
+		return legacy(err.Error())
+	}
+	db, err := core.Open(paths.Home, core.Options{HomeDir: paths.Home, DataDir: paths.Data})
 	if err != nil {
 		return legacy(err.Error())
 	}
@@ -96,4 +98,6 @@ func (d *DB) Query(q string, args ...any) (*sql.Rows, error) {
 func (d *DB) QueryRow(q string, args ...any) *sql.Row { return d.db.QueryRow(q, args...) }
 
 // Reimport 报告是否要求重新收编旧 JSON（逃生口，正常不设）。
-func Reimport() bool { return os.Getenv("ROAM_METADB_REIMPORT") == "1" }
+func Reimport() bool {
+	return os.Getenv("ROAMI_METADB_REIMPORT") == "1" || os.Getenv("ROAM_METADB_REIMPORT") == "1"
+}

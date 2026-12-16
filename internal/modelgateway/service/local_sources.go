@@ -127,7 +127,7 @@ func (h *Handler) localSourcesManagement(w http.ResponseWriter, r *http.Request)
 		}
 		next.Sources = append(next.Sources, ModelSource{ID: sourceID, Name: p.Name, BaseURL: p.BaseURL, Protocol: p.Protocol, AuthMode: p.AuthMode, APIKey: p.APIKey})
 		if p.Model != "" && len(p.Model) <= 200 {
-			next.Models = append(next.Models, CatalogModel{ID: sourceID + "-model", Name: p.Model, Protocol: p.Protocol, Strategy: "fixed", Candidates: []ModelCandidate{{sourceID, p.Model}}})
+			next.Models = append(next.Models, CatalogModel{ID: sourceID + "-model", Name: p.Model, Protocol: p.Protocol, Strategy: "fixed", Candidates: []ModelCandidate{{SourceID: sourceID, Model: p.Model}}})
 		}
 		if err := s.update(r.Context(), next); err != nil {
 			code := err.Error()

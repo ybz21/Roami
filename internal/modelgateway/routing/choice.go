@@ -354,7 +354,7 @@ func (s *Selector) Choose(ctx context.Context, snapshot Snapshot, model catalog.
 				target.Kind, target.Channel = kind, channel
 				price, known := config.Pricing.RoutePriceAt(candidate.SourceID, candidate.Model, now)
 				if !known && pluginModel != nil && pluginModel.Cost != nil && config.Currency == "USD" {
-					price = accounting.ModelPricing{pluginModel.Cost.Input, pluginModel.Cost.Output, pluginModel.Cost.CacheRead}
+					price = accounting.ModelPricing{InputPerMillion: pluginModel.Cost.Input, OutputPerMillion: pluginModel.Cost.Output, CacheReadPerMillion: pluginModel.Cost.CacheRead}
 					factor := accounting.SourcePriceMultiplier(config.Pricing.Sources[candidate.SourceID], candidate.Model, now)
 					price.InputPerMillion *= factor
 					price.OutputPerMillion *= factor

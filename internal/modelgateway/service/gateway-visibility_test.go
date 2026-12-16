@@ -20,7 +20,7 @@ func TestPoolHidesDirectGatewayMembersAndPublishesAlias(t *testing.T) {
 	direct.ID, direct.GatewayAlias = "direct", "blade-direct"
 	next.Models = append(next.Models,
 		CatalogModel{ID: "nested", Name: "Nested", Aggregate: true, Strategy: "order", Protocol: direct.Protocol, Candidates: direct.Candidates},
-		CatalogModel{ID: "pool", Name: "Pool", Aggregate: true, Strategy: "order", Protocol: direct.Protocol, GatewayAlias: "blade-pool", HideMembers: true, Candidates: []ModelCandidate{{groupSource, "nested"}}},
+		CatalogModel{ID: "pool", Name: "Pool", Aggregate: true, Strategy: "order", Protocol: direct.Protocol, GatewayAlias: "blade-pool", HideMembers: true, Candidates: []ModelCandidate{{SourceID: groupSource, Model: "nested"}}},
 	)
 	if err := h.Catalog.update(ctx, next); err != nil {
 		t.Fatal(err)

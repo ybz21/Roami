@@ -20,7 +20,7 @@ func TestAggregateRenameKeepsBoundCallsAndNestedReferences(t *testing.T) {
 	h := catalogHandler(t, upstream.URL, "openai-completions")
 	s := h.Catalog
 	v := s.snapshot()
-	v.Models = append(v.Models, CatalogModel{ID: "old", Name: "Pool", Aggregate: true, Protocol: "openai-completions", Strategy: "order", Candidates: []ModelCandidate{{"work", "fixture"}}}, CatalogModel{ID: "parent", Name: "Parent", Aggregate: true, Protocol: "openai-completions", Strategy: "order", Candidates: []ModelCandidate{{groupSource, "old"}}})
+	v.Models = append(v.Models, CatalogModel{ID: "old", Name: "Pool", Aggregate: true, Protocol: "openai-completions", Strategy: "order", Candidates: []ModelCandidate{{SourceID: "work", Model: "fixture"}}}, CatalogModel{ID: "parent", Name: "Parent", Aggregate: true, Protocol: "openai-completions", Strategy: "order", Candidates: []ModelCandidate{{SourceID: groupSource, Model: "old"}}})
 	if err := s.update(context.Background(), v); err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +72,7 @@ func TestAggregateAliasValidationAndMemberBounds(t *testing.T) {
 		v := h.Catalog.snapshot()
 		m := CatalogModel{ID: "pool", Name: "Pool", Aggregate: true, Protocol: "openai-completions", Strategy: "weight", Weights: map[string]int{}}
 		for i := 0; i < count; i++ {
-			c := ModelCandidate{"work", fmt.Sprintf("m%d", i)}
+			c := ModelCandidate{SourceID: "work", Model: fmt.Sprintf("m%d", i)}
 			m.Candidates = append(m.Candidates, c)
 			m.Weights[c.Identity()] = 1
 		}
@@ -87,7 +87,7 @@ func TestAggregateAliasValidationAndMemberBounds(t *testing.T) {
 	v.Models[0].Strategy = "failover"
 	v.Models[0].Candidates = nil
 	for i := 0; i < 9; i++ {
-		v.Models[0].Candidates = append(v.Models[0].Candidates, ModelCandidate{"work", fmt.Sprint(i)})
+		v.Models[0].Candidates = append(v.Models[0].Candidates, ModelCandidate{SourceID: "work", Model: fmt.Sprint(i)})
 	}
 	if h.Catalog.update(context.Background(), v) == nil {
 		t.Fatal("native failover limit changed")
@@ -98,12 +98,12 @@ func TestAggregateManualOrderDoesNotChangeEntryProtocol(t *testing.T) {
 	h := catalogHandler(t, "https://provider.example/v1", "openai-completions")
 	v := h.Catalog.snapshot()
 	v.Sources = append(v.Sources, ModelSource{ID: "anthropic", Name: "Anthropic", BaseURL: "https://anthropic.example/v1", Protocol: "anthropic-messages", AuthMode: "api_key"})
-	v.Models = append(v.Models, CatalogModel{ID: "ordered", Name: "Ordered", Aggregate: true, Protocol: "openai-completions", Strategy: "order", Candidates: []ModelCandidate{{"work", "a"}, {"anthropic", "b"}}})
+	v.Models = append(v.Models, CatalogModel{ID: "ordered", Name: "Ordered", Aggregate: true, Protocol: "openai-completions", Strategy: "order", Candidates: []ModelCandidate{{SourceID: "work", Model: "a"}, {SourceID: "anthropic", Model: "b"}}})
 	if err := h.Catalog.update(context.Background(), v); err != nil {
 		t.Fatal(err)
 	}
 	v = h.Catalog.snapshot()
-	v.Models[1].Candidates = []ModelCandidate{{"anthropic", "b"}, {"work", "a"}}
+	v.Models[1].Candidates = []ModelCandidate{{SourceID: "anthropic", Model: "b"}, {SourceID: "work", Model: "a"}}
 	if err := h.Catalog.update(context.Background(), v); err != nil {
 		t.Fatal("reordering incompatible source protocols should not redefine the entry protocol:", err)
 	}
@@ -115,7 +115,7 @@ func TestAggregateManualOrderDoesNotChangeEntryProtocol(t *testing.T) {
 func TestDirectModelNameDoesNotResolveAsGatewayAlias(t *testing.T) {
 	h := catalogHandler(t, "https://provider.example/v1", "openai-completions")
 	v := h.Catalog.snapshot()
-	v.Models = append(v.Models, CatalogModel{ID: "old", Name: "Pool", Aggregate: true, Protocol: "openai-completions", Strategy: "order", Candidates: []ModelCandidate{{"work", "fixture"}}})
+	v.Models = append(v.Models, CatalogModel{ID: "old", Name: "Pool", Aggregate: true, Protocol: "openai-completions", Strategy: "order", Candidates: []ModelCandidate{{SourceID: "work", Model: "fixture"}}})
 	if err := h.Catalog.update(context.Background(), v); err != nil {
 		t.Fatal(err)
 	}
