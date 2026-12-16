@@ -383,6 +383,14 @@ export default function SwarmGroupChat({
     const query = mentionMatch.query.toLowerCase()
     const pool = [
       {
+        id: 'all',
+        name: t('swarm.chat.mentionAllHandle'),
+        displayName: t('swarm.chat.mentionAll'),
+        executor: 'native',
+        hint: t('swarm.chat.mentionAllHint'),
+        aliases: ['all', 'everyone', '所有人', '大家', '全体', '全体成员', t('swarm.chat.mentionAll'), t('swarm.chat.mentionAllHandle')],
+      },
+      {
         id: 'main',
         name: 'leader',
         displayName: t('swarm.conversation.main'),
@@ -450,22 +458,25 @@ export default function SwarmGroupChat({
     const target = thread === 'group' ? 'main' : thread
     const primaryPool = scope === 'group' ? currentMembers : members
     const parsed = matchMentionInText(trimmed, primaryPool)
+    const addressedAll = Boolean(parsed?.addressedAll)
+    const multiMention = Boolean(parsed?.multi)
     const addressedMain = Boolean(parsed?.addressedMain)
     const matches = parsed?.matches || []
-    if (parsed && !addressedMain && matches.length !== 1) { message.error(t('swarm.member.recipientUnavailable')); return }
-    const destination = scope === 'group' ? addressedMain || !parsed ? target : matches[0].id : scope
-    const member = swarmMember(members, destination)
+    const broadcastGroup = scope === 'group' && (addressedAll || multiMention)
+    if (parsed && !broadcastGroup && !addressedMain && matches.length !== 1) { message.error(t('swarm.member.recipientUnavailable')); return }
+    const destination = scope === 'group' ? (broadcastGroup || addressedMain || !parsed ? target : matches[0].id) : scope
+    const member = broadcastGroup ? undefined : swarmMember(members, destination)
     const work = member?.work
-    if (scope !== 'group' && parsed && (addressedMain || matches[0]?.id !== currentMember?.id)) { message.error(t('swarm.conversation.recipientConflict')); return }
-    const canStartUnassigned = Boolean(scope === 'group' && member?.registered && member.state !== 'retired' && !member.registered.retiredAtMs && (!member.registered.workId || (member.work && !member.work.task_id && !member.work.dependencies.length)))
+    if (scope !== 'group' && parsed && (addressedMain || addressedAll || matches[0]?.id !== currentMember?.id)) { message.error(t('swarm.conversation.recipientConflict')); return }
+    const canAutoWakeMember = Boolean(scope === 'group' && member?.registered && member.state !== 'retired' && !member.registered.retiredAtMs)
     const closedInstance = Boolean(member?.registered?.instance && ['closed', 'closing', 'unknown'].includes(member.registered.instance.state))
-    if (destination !== 'main' && (closedInstance || (!canStartUnassigned && (!work?.task_id || !work.revision)))) { message.error(t('swarm.member.recipientUnavailable')); return }
+    if (destination !== 'main' && !canAutoWakeMember && (closedInstance || !work?.task_id || !work.revision)) { message.error(t('swarm.member.recipientUnavailable')); return }
 
     const activeReply = replyTarget
     let body: { text: string; workId?: string; taskRevision?: number | null; recipientMemberId?: string; replyTo?: number } = {
       text: trimmed,
-      ...(work?.task_id ? { workId: work.id, taskRevision: work.revision } : {}),
-      ...(destination !== 'main' && member?.registered ? { recipientMemberId: member.id } : {}),
+      ...(!broadcastGroup && work?.task_id ? { workId: work.id, taskRevision: work.revision } : {}),
+      ...(!broadcastGroup && destination !== 'main' && member?.registered ? { recipientMemberId: member.id } : {}),
       ...(activeReply && activeReply.postId > 0 ? { replyTo: activeReply.postId } : {}),
     }
     const payload = JSON.stringify({ text: body.text, workId: body.workId, recipientMemberId: body.recipientMemberId, replyTo: body.replyTo })

@@ -644,3 +644,84 @@ async def test_member_post_mentions_wake_teammate_and_member_session_self_discov
         )
         assert inbox_res.status_code == 200
         assert inbox_res.json()["data"]["memberId"] == m_writer["id"]
+
+
+def test_mention_all_targets_main_and_all_active_members():
+    from roami_agent.storage.swarm_mentions import resolve_targets
+
+    info = {
+        "members": [
+            {
+                "id": "m1",
+                "name": "运营",
+                "workId": "w1",
+                "retiredAtMs": None,
+                "intakePaused": False,
+            },
+            {
+                "id": "m2",
+                "name": "数据分析",
+                "workId": None,
+                "retiredAtMs": None,
+                "intakePaused": False,
+            },
+            {
+                "id": "m3",
+                "name": "暂停成员",
+                "workId": None,
+                "retiredAtMs": None,
+                "intakePaused": True,
+            },
+        ],
+        "retiredMembers": [
+            {
+                "id": "m4",
+                "name": "旧成员",
+                "workId": None,
+                "retiredAtMs": 123456,
+                "intakePaused": False,
+            },
+        ],
+        "work": [
+            {"id": "w1", "memberId": "m1", "member_name": "运营", "task_id": "t1", "revision": 2}
+        ],
+    }
+    for text in ("@所有人 大家都在干啥", "请 @all 同步一下进展"):
+        plan = resolve_targets({"text": text}, info)
+        assert plan["mode"] == "members"
+        assert plan["includeMain"] is True
+        assert {entry["member"]["id"] for entry in plan["targets"]} == {"m1", "m2"}
+
+
+@pytest.mark.asyncio
+async def test_native_main_user_turn_bounds_session_not_idle_retries():
+    from roami_agent.coordinator.native_main import NativeMain
+    from roami_agent.protocol.errors import DomainError
+
+    calls = 0
+
+    async def fake_command(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        raise DomainError("SESSION_NOT_IDLE", 409)
+
+    async def no_sleep(_seconds):
+        return None
+
+    binding = {
+        "owner_id": "alice",
+        "conversation_id": "c1",
+        "executor": "claude",
+        "model": "test-model",
+        "provider_id": "p1",
+        "session_id": "exec-1",
+        "launch_key": "k1",
+        "binding": {},
+    }
+    turn = {"id": "t1", "owner_id": "alice", "conversation_id": "c1", "trigger_kind": "user"}
+    model = NativeMain(binding, turn, fake_command, sleep=no_sleep)
+    with pytest.raises(DomainError) as exc_info:
+        async for _ in model.stream([{"role": "user", "content": "hi"}], []):
+            pass
+    assert exc_info.value.code == "SESSION_NOT_IDLE"
+    assert calls == 8

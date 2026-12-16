@@ -3,6 +3,7 @@ package agentexecution
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/ybz21/Roami/internal/agent/execution/record"
@@ -209,10 +210,21 @@ func (claudeResidentTUIAdapter) RequiresContinuationInputReady(spec Spec) bool {
 
 func (claudeResidentTUIAdapter) CheckContinuationInput(s Service, _, binding SessionBinding) error {
 	screen, err := s.captureExecutionPane(binding, true, false)
-	if err != nil || !claude.ClaudeContinuationInputReady(screen) {
+	if err != nil {
 		return errors.New("SESSION_NOT_IDLE")
 	}
-	return nil
+	if claude.ClaudeContinuationInputReady(screen) {
+		return nil
+	}
+	// Legacy roami-term daemons created before styled capture strip ANSI SGR
+	// codes, hiding dim attributes on Claude ghost suggestions. When a detached
+	// native pane returns unstyled text at a bordered prompt, allow continuation.
+	if binding.NativeProcess != "" && !strings.Contains(screen, "\x1b[") && claude.ClaudeLegacyUnstyledPromptReady(screen) {
+		if attached, attachErr := s.executionAttached(binding); attachErr == nil && !attached {
+			return nil
+		}
+	}
+	return errors.New("SESSION_NOT_IDLE")
 }
 
 func (claudeResidentTUIAdapter) ReportProgress(key string, state record.Lifecycle, binding SessionBinding, status Status, dir string) (*ReportedProgress, *ReportedToolError, *NativeToolActivity) {

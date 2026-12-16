@@ -1300,8 +1300,10 @@ it('navigates mid-sentence @mention popover with ArrowDown and Enter', () => {
   render(<ManagedSwarm id="sw-one" embedded onBack={vi.fn()} openTerm={vi.fn()} />)
   const input = screen.getByRole('textbox') as HTMLTextAreaElement
   fireEvent.change(input, { target: { value: '请帮我 @' } })
+  expect(screen.getByRole('button', { name: '@swarm.chat.mentionAllHandle' })).toBeTruthy()
   expect(screen.getByRole('button', { name: '@leader' })).toBeTruthy()
   expect(screen.getByRole('button', { name: '@designer' })).toBeTruthy()
+  fireEvent.keyDown(input, { key: 'ArrowDown' })
   fireEvent.keyDown(input, { key: 'ArrowDown' })
   fireEvent.keyDown(input, { key: 'Enter' })
   expect(input.value).toBe('请帮我 @designer ')

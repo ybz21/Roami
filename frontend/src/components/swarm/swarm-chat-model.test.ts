@@ -45,9 +45,15 @@ describe('swarm-chat-model', () => {
   it('matches mid-sentence and start-of-line member mentions', () => {
     const members: SwarmTeamMember[] = [
       { id: 'm1', name: '数据分析', executor: 'claude', duty: 'Analyze', state: 'idle' },
+      { id: 'm2', name: '运营', executor: 'claude', duty: 'Ops', state: 'idle' },
     ]
     expect(matchMentionInText('帮我请 @数据分析 看下数据', members)?.matches.map(m => m.id)).toEqual(['m1'])
     expect(matchMentionInText('@leader 总结一下', members)?.addressedMain).toBe(true)
+    expect(matchMentionInText('@所有人 大家都在干啥', members)).toMatchObject({ addressedMain: true, addressedAll: true })
+    expect(matchMentionInText('@all status?', members)).toMatchObject({ addressedMain: true, addressedAll: true })
+    const multi = matchMentionInText('@数据分析 @运营 同步一下', members)
+    expect(multi?.multi).toBe(true)
+    expect(multi?.matches.map(m => m.id)).toEqual(['m1', 'm2'])
   })
 
   it('collects deduplicated deliverables across tasks', () => {

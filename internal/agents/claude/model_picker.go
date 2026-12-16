@@ -299,6 +299,18 @@ func ClaudeContinuationInputReady(styled string) bool {
 	return claudePromptTextIsAllDim(line, text)
 }
 
+// ClaudeLegacyUnstyledPromptReady checks whether an unstyled capture from a
+// legacy roami-term host sits at a bordered Claude composer prompt without a
+// modal picker or retry dialog. Callers must only use this fallback when the
+// native host returned no ANSI SGR styling at all and the pane is detached.
+func ClaudeLegacyUnstyledPromptReady(screen string) bool {
+	index, text := claudePickerPrompt(screen)
+	if index < 0 {
+		return false
+	}
+	return text != claudePickerRetryHint
+}
+
 func claudePromptTextIsAllDim(styledLine, expected string) bool {
 	if expected == "" {
 		return true
