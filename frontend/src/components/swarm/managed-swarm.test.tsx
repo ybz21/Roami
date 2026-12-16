@@ -82,20 +82,21 @@ function snapshot(): SwarmSnapshot {
 }
 beforeEach(() => { vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} }); test.sessions = [{ name: "real-session", agent: "codex", dormant: false }]; test.mainTurns = null; test.nativeSessions = []; localStorage.clear(); test.phone = false; test.data = snapshot(); test.api.mockReset().mockResolvedValue({ data: {} }); test.refresh.mockReset().mockResolvedValue(undefined); test.error.mockReset(); test.openTask.mockReset(); test.confirm.mockReset(); test.snapshot.mockReset().mockImplementation(() => ({ data: test.data, error: false, refresh: test.refresh })) })
 afterEach(cleanup)
-it('embeds the same managed workspace without an extra page return action and collapses drawer by default', () => {
+it('embeds the same managed workspace without an extra page return action and opens live studio drawer on desktop', () => {
   render(<ManagedSwarm id="sw-one" embedded onBack={vi.fn()} openTerm={vi.fn()} />)
   expect(screen.queryByRole('button', { name: 'common.back' })).toBeNull()
   expect(screen.queryAllByRole('combobox')).toHaveLength(0)
   expect(within(screen.getByRole('navigation', { name: 'swarm.conversation.list' })).getByRole('button', { name: 'swarm.managed.tab.chat' }).getAttribute('aria-pressed')).toBe('true')
-  expect(document.querySelector('.swarm-collaboration-pane')).toBeNull()
-  expect(screen.getByRole('button', { name: 'swarm.workspace.open' }).getAttribute('aria-expanded')).toBe('false')
+  expect(document.querySelector('.swarm-collaboration-pane')).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'swarm.workspace.open' }).getAttribute('aria-expanded')).toBe('true')
 })
 it('keeps Main discussion separate from undispatched members with no task identity', () => {
   test.data = { ...test.data!, posts: [{ id: 1, author: 'human', text: 'Discuss with Main', taskId: null, createdMs: 5 }], work: test.data!.work.map(item => ({ ...item, task_id: null, revision: null, attempt: null })) }
   render(<ManagedSwarm id="sw-one" embedded onBack={vi.fn()} openTerm={vi.fn()} />)
   chooseConversation('group')
-  expect(screen.getByText('Discuss with Main')).toBeTruthy()
-  expect(screen.queryByRole('button', { name: 'swarm.managed.replyMember' })).toBeNull()
+  const log = within(screen.getByRole('log'))
+  expect(log.getByText('Discuss with Main')).toBeTruthy()
+  expect(log.queryByRole('button', { name: 'swarm.managed.replyMember' })).toBeNull()
 })
 it('shows a failed group delivery and opens the same Main without retrying', () => {
   test.data = { ...test.data!, posts: [{ id: 2, author: 'human', text: 'Check this result', createdMs: 5, deliveryState: 'accepted', mainTurn: { id: 'shared-turn', conversationId: 'main', state: 'failed' } }] }
@@ -277,14 +278,13 @@ it('hydrates memory after its source recovers without seeding an empty draft', a
   view.rerender(<ManagedSwarm id="sw-one" onBack={vi.fn()} openTerm={vi.fn()} />)
   expect((screen.getByRole('textbox', { name: 'swarm.managed.memory' }) as HTMLTextAreaElement).value).toBe('Recovered source')
 })
-it('shows chat full-width with right drawer collapsed by default and studio, tasks/outputs, and schedule tabs when opened', () => {
+it('opens live 3D studio drawer by default on desktop with studio, tasks/outputs, and schedule tabs', () => {
   render(<ManagedSwarm id="sw-one" embedded onBack={vi.fn()} openTerm={vi.fn()} />)
   expect(screen.queryByRole('region', { name: 'swarm.relations.title' })).toBeNull()
   expect(document.querySelector('.conversation-composer')).toBeTruthy()
   expect(document.querySelector('.swarm-conversation-pane')?.getAttribute('data-recipient')).toBe('group')
-  expect(document.querySelector('.swarm-collaboration-pane')).toBeNull()
-  expect(document.querySelector('.swarm-conversation-workspace')?.getAttribute('data-scene')).toBe('false')
-  showWorkspace()
+  expect(document.querySelector('.swarm-collaboration-pane')).toBeTruthy()
+  expect(document.querySelector('.swarm-conversation-workspace')?.getAttribute('data-scene')).toBe('true')
   const workspace = within(screen.getByRole('navigation', { name: 'swarm.managed.workspace' }))
   expect(workspace.getAllByRole('button').map(button => button.textContent)).toEqual([
     'swarm.studio.title', 'swarm.drawer.tasksAndOutputs', 'swarm.schedule.title',
@@ -295,12 +295,11 @@ it('shows chat full-width with right drawer collapsed by default and studio, tas
   expect(test.api).not.toHaveBeenCalled()
 })
 
-it('opens and collapses the right drawer without unmounting chat or focusing its input', () => {
+it('collapses and reopens the right drawer without unmounting chat or focusing its input', () => {
   render(<ManagedSwarm id="sw-one" embedded onBack={vi.fn()} openTerm={vi.fn()} />)
   const input = screen.getByRole('textbox')
   fireEvent.change(input, { target: { value: 'Keep this Main draft' } })
-  expect(document.querySelector('.swarm-conversation-workspace')?.getAttribute('data-scene')).toBe('false')
-  showWorkspace()
+  expect(document.querySelector('.swarm-conversation-workspace')?.getAttribute('data-scene')).toBe('true')
   expect(screen.getByRole('navigation', { name: 'swarm.managed.workspace' })).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'workspace.collapsePanel' }))
   expect(screen.queryByRole('navigation', { name: 'swarm.managed.workspace' })).toBeNull()
@@ -308,6 +307,8 @@ it('opens and collapses the right drawer without unmounting chat or focusing its
   expect((input as HTMLTextAreaElement).value).toBe('Keep this Main draft')
   expect(document.activeElement).not.toBe(input)
   expect(document.querySelector('.swarm-conversation-workspace')?.getAttribute('data-scene')).toBe('false')
+  showWorkspace()
+  expect(document.querySelector('.swarm-conversation-workspace')?.getAttribute('data-scene')).toBe('true')
   expect(test.api).not.toHaveBeenCalled()
 })
 
@@ -330,11 +331,9 @@ it.each([false, true])('keeps chat mounted when schedule data is unavailable (ph
   expect(draft.value).toBe('Keep the group draft')
 })
 
-it('opens the live 3D studio tab by default when studio is persisted', () => {
-  localStorage.setItem('roami.swarm.panel.v2:/agent/swarms/sw-one', 'studio')
+it('opens the live 3D studio tab by default on desktop', () => {
   render(<ManagedSwarm id="sw-one" embedded onBack={vi.fn()} openTerm={vi.fn()} />)
   expect(document.querySelector('.swarm-conversation-pane')?.getAttribute('data-recipient')).toBe('group')
-  fireEvent.click(screen.getByRole('button', { name: 'swarm.workspace.open' }))
   expect(screen.getByRole('button', { name: 'swarm.studio.title' }).getAttribute('aria-pressed')).toBe('true')
   expect(screen.getByRole('region', { name: 'swarm.studio.title' })).toBeTruthy()
 })
@@ -783,8 +782,9 @@ it('only offers current project members as group recipients and keeps historical
   expect(screen.getByRole('button', { name: '@leader' })).toBeTruthy()
   expect(screen.getByRole('button', { name: '@frontend' })).toBeTruthy()
   expect(screen.queryByRole('button', { name: '@past-frontend' })).toBeNull()
-  expect(screen.getByText('Historical post')).toBeTruthy()
-  const historical = screen.getByText('Historical post').closest('article') as HTMLElement
+  const log = within(screen.getByRole('log'))
+  expect(log.getByText('Historical post')).toBeTruthy()
+  const historical = log.getByText('Historical post').closest('article') as HTMLElement
   expect(within(historical).queryByRole('button', { name: 'swarm.managed.replyMember' })).toBeNull()
 
   fireEvent.change(input, { target: { value: '@past-frontend Continue the old task' } })
@@ -858,14 +858,13 @@ it('defaults to active work, filters by real state, and remembers the selection'
 })
 
 
-it('starts with the right drawer collapsed and toggles cleanly with resize separator', () => {
+it('starts with the right studio drawer open on desktop and toggles cleanly with resize separator', () => {
   render(<ManagedSwarm id="sw-one" embedded onBack={vi.fn()} openTerm={vi.fn()} />)
-  expect(screen.queryByRole('separator')).toBeNull()
   expect(screen.getByRole('button', { name: 'swarm.settings.title' }).closest('.swarm-conversation-head')).toBeTruthy()
   const toggle = screen.getByRole('button', { name: 'swarm.workspace.open' })
-  expect(toggle.getAttribute('aria-expanded')).toBe('false')
-  showWorkspace()
+  expect(toggle.getAttribute('aria-expanded')).toBe('true')
   const header = document.querySelector('.swarm-workbench-head') as HTMLElement
+  expect(within(header).getByRole('button', { name: 'swarm.studio.title' })).toBeTruthy()
   expect(within(header).getByRole('button', { name: 'swarm.drawer.tasksAndOutputs' })).toBeTruthy()
   expect(within(header).getByRole('button', { name: 'swarm.schedule.title' })).toBeTruthy()
   expect(screen.getByRole('separator', { name: 'workspace.resizeInspector' })).toBeTruthy()
@@ -944,20 +943,22 @@ it('renders the group protocol: identity, actionable kind, reply quote, and reci
     { id: 2, author: 'human', authorKind: 'human', kind: 'reply', text: 'Here is the answer', replyTo: 1, createdMs: 20 },
   ] }
   render(<ManagedSwarm id="sw-one" embedded onBack={vi.fn()} openTerm={vi.fn()} />)
-  expect(screen.getByText('swarm.chat.kind.question')).toBeTruthy()
-  expect(screen.getByText('swarm.chat.toMember')).toBeTruthy()
-  expect(screen.queryByText(/swarm.chat.sourceRevision/)).toBeNull()
-  expect(screen.queryByText('swarm.chat.sourceRun')).toBeNull()
-  expect(screen.getAllByText('Need input').length).toBeGreaterThan(0)
-  expect(screen.getByText('Here is the answer')).toBeTruthy()
+  const log = within(screen.getByRole('log'))
+  expect(log.getByText('swarm.chat.kind.question')).toBeTruthy()
+  expect(log.getByText('swarm.chat.toMember')).toBeTruthy()
+  expect(log.queryByText(/swarm.chat.sourceRevision/)).toBeNull()
+  expect(log.queryByText('swarm.chat.sourceRun')).toBeNull()
+  expect(log.getAllByText('Need input').length).toBeGreaterThan(0)
+  expect(log.getByText('Here is the answer')).toBeTruthy()
 })
 
 it('shows a member execution report in the group and redacts internal ids', () => {
   test.data = { ...test.data!, work: test.data!.work.map(item => ({ ...item, attempt: { ...item.attempt!, summary: 'Verified sw-0123456789abcdef0123456789abcdef and 666ca19d…e6ae63' } })) }
   render(<ManagedSwarm id="sw-one" embedded onBack={vi.fn()} openTerm={vi.fn()} />)
-  expect(screen.getByText(/Verified/).textContent).toContain('swarm.chat.internalId')
-  expect(screen.queryByText(/sw-0123456789abcdef/)).toBeNull()
-  expect(screen.queryByText(/e6ae63/)).toBeNull()
+  const log = within(screen.getByRole('log'))
+  expect(log.getByText(/Verified/).textContent).toContain('swarm.chat.internalId')
+  expect(log.queryByText(/sw-0123456789abcdef/)).toBeNull()
+  expect(log.queryByText(/e6ae63/)).toBeNull()
 })
 
 it('loads earlier group posts before the oldest snapshot post', async () => {
@@ -1041,8 +1042,9 @@ it('keeps the boundary post when a live snapshot advances past the loaded window
 it('keeps a member summary even when the same run also produced progress posts', () => {
   test.data = { ...test.data!, posts: [{ id: 1, author: 'frontend', authorKind: 'member', kind: 'progress', text: 'Still running', sourceRunId: 'run', createdMs: 1 }] }
   render(<ManagedSwarm id="sw-one" embedded onBack={vi.fn()} openTerm={vi.fn()} />)
-  expect(screen.getByText('Still running')).toBeTruthy()
-  expect(screen.getByText('Reported outcome')).toBeTruthy()
+  const log = within(screen.getByRole('log'))
+  expect(log.getByText('Still running')).toBeTruthy()
+  expect(log.getByText('Reported outcome')).toBeTruthy()
 })
 
 it('offers earlier paging when the live snapshot grows from 99 to 100 posts', () => {
@@ -1111,7 +1113,8 @@ it('keeps known private records out of the group while preserving legacy shared 
     { id: 2, author: 'human', text: 'Private from newer host', createdMs: 2, recipientMemberId: 'current', audience: 'member' },
   ] }
   render(<ManagedSwarm id="sw-one" embedded onBack={vi.fn()} openTerm={vi.fn()} />)
-  expect(screen.getByText('Shared from older host')).toBeTruthy()
+  const log = within(screen.getByRole('log'))
+  expect(log.getByText('Shared from older host')).toBeTruthy()
   expect(screen.queryByText('Private from newer host')).toBeNull()
 })
 
@@ -1319,7 +1322,7 @@ it('shows sent group message immediately before snapshot refresh settles and rec
   const { rerender } = render(<ManagedSwarm id="sw-one" embedded onBack={vi.fn()} openTerm={vi.fn()} />)
   fireEvent.change(screen.getByRole('textbox'), { target: { value: '大家今天都干了啥' } })
   fireEvent.click(screen.getByRole('button', { name: 'common.send' }))
-  await waitFor(() => expect(screen.getByText('大家今天都干了啥')).toBeTruthy())
+  await waitFor(() => expect(within(screen.getByRole('log')).getByText('大家今天都干了啥')).toBeTruthy())
   expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('')
   test.data = {
     ...base,
@@ -1330,7 +1333,7 @@ it('shows sent group message immediately before snapshot refresh settles and rec
   }
   resolveRefresh()
   rerender(<ManagedSwarm id="sw-one" embedded onBack={vi.fn()} openTerm={vi.fn()} />)
-  await waitFor(() => expect(screen.getAllByText('大家今天都干了啥')).toHaveLength(1))
+  await waitFor(() => expect(within(screen.getByRole('log')).getAllByText('大家今天都干了啥')).toHaveLength(1))
 })
 
 it('does not append slash commands as phantom local group posts', async () => {

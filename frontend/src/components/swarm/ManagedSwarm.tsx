@@ -72,7 +72,7 @@ export default function ManagedSwarm({
   const [panel, setPanel] = useState<'settings' | 'add' | 'memory' | 'member' | ''>('')
   const [resumeBlocked, setResumeBlocked] = useState(false)
   const [chatActions, setChatActions] = useState<HTMLDivElement | null>(null)
-  const panelKey = 'roami.swarm.panel.v2:' + nodeApi('/agent/swarms/' + id)
+  const panelKey = 'roami.swarm.panel.v3:' + nodeApi('/agent/swarms/' + id)
   const store = useWorkspaceStateStore()
   const node = useCurrentNodeId()
   const panelScope = useMemo(() => store.node(node).child('page', panelKey), [store, node, panelKey])
@@ -88,9 +88,13 @@ export default function ManagedSwarm({
     return 'studio'
   }, { scope: panelScope })
 
-  // Right drawer defaults to collapsed (0px) to give 100% canvas to chat.
-  const drawerKey = panelKey + ':drawer.v1:' + (phone ? 'phone' : 'desktop')
-  const [drawerOpen, setDrawerOpen] = useViewState(drawerKey, () => readPersisted(drawerKey) === 'on', { scope: panelScope })
+  // Desktop opens the live 3D studio drawer by default (collapsible to 0px); phone stays collapsed until tapped.
+  const drawerKey = panelKey + ':drawer.v2:' + (phone ? 'phone' : 'desktop')
+  const [drawerOpen, setDrawerOpen] = useViewState(
+    drawerKey,
+    () => (phone ? readPersisted(drawerKey) === 'on' : readPersisted(drawerKey) !== 'off'),
+    { scope: panelScope },
+  )
   const taskList = useRef<HTMLUListElement>(null), taskScroll = useRef(0)
   const showWorkspace = (open: boolean) => {
     if (taskList.current) taskScroll.current = taskList.current.scrollTop
