@@ -103,19 +103,12 @@ export function NewSessionModal({ open, parent, onClose, onDone }: { open: boole
   // 单子里还多列一条主仓库检出的分支（置灰），免得搜不到时以为是漏了
   const pickable = branches.filter((b) => !b.worktree || b.worktree === mainPath)
   const ok = async () => {
-    if (creating || agent !== 'native' && setup.blocked) return
+    if (creating || setup.blocked) return
     if (agent === 'native' && !prompt.trim()) return message.error(t('session.promptOrNameRequired'))
     const explicitName = name.trim()
     if (!explicitName && !prompt.trim()) return message.error(t('session.promptOrNameRequired'))
     try {
       setCreating(true)
-      if (agent === 'native') {
-        const { session, onCurrentNode } = await nativeSession.create(explicitName || taskNameFromPrompt(prompt), prompt, dir.trim())
-        onClose()
-        if (onCurrentNode) onDone(session)
-        else message.info(t('modelSelection.createdOnOriginalNode'))
-        return
-      }
       const sessionDir = (wtMode === 'existing' ? pickedWtPath(existing) : '') || dir.trim()
       const madeWt = wtMode === 'new' && isGitRepo && !!sessionDir
       const adopt = wtMode === 'existing' && isGitRepo ? pickedBranch(existing) : ''
@@ -123,6 +116,19 @@ export function NewSessionModal({ open, parent, onClose, onDone }: { open: boole
       if (base.startsWith('remote:')) {
         const rest = base.slice('remote:'.length), sep = rest.indexOf(':')
         baseReq = { base: rest.slice(sep + 1), remote: rest.slice(0, sep) }
+      }
+      if (agent === 'native') {
+        const wtReq = madeWt
+          ? { dir: sessionDir, ...baseReq }
+          : adopt
+            ? { dir: sessionDir, branch: adopt, existing: true }
+            : undefined
+        const { session, onCurrentNode } = await nativeSession.create(explicitName || taskNameFromPrompt(prompt), prompt, sessionDir, wtReq)
+        pushRecentDir(dir)
+        onClose()
+        if (onCurrentNode) onDone(session)
+        else message.info(t('modelSelection.createdOnOriginalNode'))
+        return
       }
       const op = await submitLifecycle('create', {
         review: review.intent(prefs),
@@ -164,8 +170,8 @@ export function NewSessionModal({ open, parent, onClose, onDone }: { open: boole
               </div>
             )}
           </>)}
-          {agent !== 'native' && !!dir.trim() && <RepositorySetup setup={setup} />}
-          {agent !== 'native' && <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
+          {!!dir.trim() && <RepositorySetup setup={setup} />}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               <span style={{ color: 'var(--text-dim)', fontSize: 13, flex: '0 0 auto' }}>{t('session.wt.where')}</span>
               <Tooltip title={isGitRepo ? '' : parent ? t('session.fork.parentNotRepo') : t('session.worktreeNeedsRepo')}>
@@ -245,7 +251,7 @@ export function NewSessionModal({ open, parent, onClose, onDone }: { open: boole
                 </div>
               </div>
             )}
-          </div>}
+          </div>
           <Radio.Group value={agent} onChange={(e) => setAgent(e.target.value)} optionType="button" buttonStyle="solid"
             style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
             {!parent && <Radio.Button value="native">Roami</Radio.Button>}
@@ -262,8 +268,8 @@ export function NewSessionModal({ open, parent, onClose, onDone }: { open: boole
   const submitLabel = parent ? t('session.fork.ok') : t('file.create')
   return <>
     {phone ? open && <MobileSubPage title={title} dialogLabel={title} onBack={onClose} search={false}>
-      <div className="tt-session-create-scroll">{form}<Button type="primary" loading={creating} disabled={agent !== 'native' && setup.blocked} onMouseDown={event => event.preventDefault()} onClick={ok}>{submitLabel}</Button></div>
-    </MobileSubPage> : <Modal open={open} onCancel={onClose} onOk={ok} okText={submitLabel} title={title} destroyOnClose confirmLoading={creating} okButtonProps={{ disabled: agent !== 'native' && setup.blocked }}>{form}</Modal>}
+      <div className="tt-session-create-scroll">{form}<Button type="primary" loading={creating} disabled={setup.blocked} onMouseDown={event => event.preventDefault()} onClick={ok}>{submitLabel}</Button></div>
+    </MobileSubPage> : <Modal open={open} onCancel={onClose} onOk={ok} okText={submitLabel} title={title} destroyOnClose confirmLoading={creating} okButtonProps={{ disabled: setup.blocked }}>{form}</Modal>}
     <DirPicker open={pick} start={dir || undefined} onPick={path => { setDir(path); setPick(false) }} onClose={() => setPick(false)} />
   </>
 }

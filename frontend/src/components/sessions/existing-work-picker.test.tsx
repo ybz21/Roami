@@ -48,10 +48,14 @@ describe('开任务 · 「已有」选择器', () => {
       matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn(),
       addListener: vi.fn(), removeListener: vi.fn(),
     }))
-    fetchMock = vi.fn(async (url: string) => {
+    fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
       const u = String(url)
       if (u.includes('/git/is-repo')) return jsonResponse({ data: { repo: true, hasCommits: true } })
       if (u.includes('/git/worktrees')) return jsonResponse({ data: WORKTREES })
+      if (u.endsWith('/git/worktree')) {
+        const req = JSON.parse(String((init as RequestInit)?.body || '{}'))
+        return jsonResponse({ data: { path: `${req.dir}/.worktrees/${req.branch || 'new-wt'}` } })
+      }
       if (u.includes('/git/branches')) return jsonResponse({ data: BRANCHES })
       if (u.endsWith('/session-lifecycle/operations')) {
         return jsonResponse({ data: { operationId: 'op', resourceId: 'sess-1' } })
@@ -64,7 +68,7 @@ describe('开任务 · 「已有」选择器', () => {
   afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
   const body = (match: string) => fetchMock.mock.calls
-    .filter(([url]) => String(url).includes(match))
+    .filter(([url, init]) => String(url).endsWith(match) && (init as RequestInit | undefined)?.body != null)
     .map(([, init]) => JSON.parse(String((init as RequestInit).body)))
 
   const renderComposer = () => render(
@@ -130,24 +134,54 @@ describe('开任务 · 「已有」选择器', () => {
     expect(body('/worktree-sessions')).toHaveLength(0)
   })
 
-  it('切换项目时保留任务和 Roami 选项，使用默认模型按新项目目录提交', async () => {
+  it('切换项目时保留任务和 Roami 选项，保留 worktree 控件并按新项目建 worktree 提交', async () => {
     const openTerm = vi.fn()
     const composer = (dir: string) => <I18nProvider><AntApp>
       <TaskComposer dir={dir} isGit allowNative openTerm={openTerm} />
     </AntApp></I18nProvider>
     const { rerender } = render(composer('/repo'))
+    await screen.findByText('新建 worktree')
     fireEvent.change(screen.getByRole('textbox', { name: '描述任务' }), { target: { value: '检查项目选择' } })
     fireEvent.click(screen.getByRole('button', { name: 'Roami' }))
+    expect(screen.getByText('新建 worktree')).toBeTruthy()
+    expect(screen.getByText('已有 (2)')).toBeTruthy()
     expect(screen.queryByRole('checkbox', { name: '仅免费' })).toBeNull()
 
     rerender(composer('/other-project'))
+    await waitFor(() => expect((screen.getByRole('button', { name: /开\s*干/ }) as HTMLButtonElement).disabled).toBe(false))
     fireEvent.click(screen.getByRole('button', { name: /开\s*干/ }))
 
     await waitFor(() => expect(openTerm).toHaveBeenCalledWith('native:session-1'))
+    expect(body('/git/worktree')).toEqual([{ dir: '/other-project' }])
     expect(body('/agent/native-sessions')).toEqual([expect.objectContaining({
-      task: '检查项目选择', directory: '/other-project',
+      task: '检查项目选择', directory: '/other-project/.worktrees/new-wt',
     })])
     expect(body('/agent/native-sessions')[0].model).toBeUndefined()
     expect(body('/session-lifecycle/operations')).toHaveLength(0)
+  })
+
+  it('Roami 选已有 worktree 直接进入，选已有分支建 worktree 后再启动', async () => {
+    const openTerm = vi.fn()
+    render(<I18nProvider><AntApp>
+      <TaskComposer dir="/repo" isGit allowNative openTerm={openTerm} />
+    </AntApp></I18nProvider>)
+    fireEvent.click(screen.getByRole('button', { name: 'Roami' }))
+    fireEvent.change(screen.getByRole('textbox', { name: '描述任务' }), { target: { value: '在已有 worktree 里跑' } })
+    await openPicker()
+    fireEvent.click(list().getByText('feat/a'))
+    fireEvent.click(screen.getByRole('button', { name: /开\s*干/ }))
+
+    await waitFor(() => expect(openTerm).toHaveBeenCalledTimes(1))
+    expect(body('/git/worktree')).toHaveLength(0)
+    expect(body('/agent/native-sessions')[0]).toMatchObject({ directory: '/repo/.worktrees/a' })
+
+    fireEvent.change(screen.getByRole('textbox', { name: '描述任务' }), { target: { value: '收养分支跑 Roami' } })
+    fireEvent.click(await screen.findByLabelText('选一个工作区，或一条分支'))
+    fireEvent.click(list().getByText('feat/old'))
+    fireEvent.click(screen.getByRole('button', { name: /开\s*干/ }))
+
+    await waitFor(() => expect(openTerm).toHaveBeenCalledTimes(2))
+    expect(body('/git/worktree')).toEqual([{ dir: '/repo', branch: 'feat/old', existing: true }])
+    expect(body('/agent/native-sessions')[1]).toMatchObject({ directory: '/repo/.worktrees/feat/old' })
   })
 })
