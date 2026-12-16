@@ -2612,7 +2612,8 @@ async def test_turn_l2_rebuild_keeps_original_turn_or_task(store, tmp_path, role
                 assert posts[-1]["text"] == "Actual native answer"
                 assert (
                     goal.sid in submitted[0]["prompt"]
-                    and "groupChatPostId" in submitted[0]["prompt"]
+                    and "What's the status?" in submitted[0]["prompt"]
+                    and submitted[0]["promptFormat"] == "chat"
                 )
             current = await store.call(lambda db: main_binding(db, OWNER, goal.cid))
         else:
