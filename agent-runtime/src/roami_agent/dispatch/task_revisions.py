@@ -254,7 +254,11 @@ class TaskRevisions:
                 if main_instructions
                 else "Additional user requirements"
             )
-            goal = intent["goal"] + "\n\n" + instruction_kind + ":\n" + text_for_execution
+            goal = (
+                intent["goal"] + "\n\n" + instruction_kind + ":\n" + text_for_execution
+                if intent["goal"].strip()
+                else text_for_execution
+            )
             # A private instruction is durable in the steer job and member post.
             # The task keeps its original authorization anchor in Main.
             mid = (

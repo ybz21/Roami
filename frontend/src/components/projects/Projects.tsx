@@ -12,11 +12,12 @@ import { useSettingsDraft } from '../settings/settings-draft'
 import { useNativeSessionList } from '../sessions/native-session-list'
 import { closeSession, sendSessionPrompt, sessionActionError } from '../sessions/session-actions'
 import { lifecycleLaunchIntent, lifecycleRequestError, submitLifecycle } from '../sessions/session-lifecycle'
+import { createNativeSession, sessionCreateError } from '../sessions/native-session-create'
 import { refreshSessionLists } from '../sessions/native-session-list'
 import { independentProjectSessions, mergeProjectSessions, mergeWorktreeSessions } from './project-list/project-sessions'
 import { nativeSessionId, nativeSessionRecord } from '../sessions/session-record'
 import { useRegisteredAgents } from '../../agent-registry'
-import { agentName, useAgentKinds, type AgentKind } from '../../agent-kind'
+import { agentName, useAgentKinds, withNativeAgent, type AgentKind } from '../../agent-kind'
 import { agentCommand } from '../../agent-command'
 // 项目页（08 设计）——「项目 = 目录（git 可选），任务驱动」：
 //   #/projects        P1 工作台：问候+行动队列（原概览页，18 设计）+ 项目卡栅格 + 散会话 + 活动轨
@@ -746,7 +747,8 @@ function ProjectHome({ proj, allProjects, loaded, openTerm, closeTerm, refresh, 
   const agentKinds = useAgentKinds()
   const overview = useSessionOverview()
   const sessionActivity = useMemo(() => new Map(overview.value.map(item => [item.name, item])), [overview.value])
-  const agents = useRegisteredAgents()
+  const registeredAgents = useRegisteredAgents()
+  const agents = useMemo(() => withNativeAgent(registeredAgents), [registeredAgents])
   const cliKinds = ['shell', ...agents.map(agent => agent.kind)]
   const [races, setRaces] = useState<any[]>([])
   const swarmScope = nodeApi('/agent/swarms')
@@ -911,6 +913,13 @@ function ProjectHome({ proj, allProjects, loaded, openTerm, closeTerm, refresh, 
     const base = (w.branch || 'wt').replace(/[^a-zA-Z0-9_.-]+/g, '-')
     const name = `${base}-${kind === 'shell' ? 'sh' : kind}`
     try {
+      if (kind === 'native') {
+        const { session, onCurrentNode } = await createNativeSession(w.branch || base, '', w.path)
+        if (onCurrentNode) openTerm(session)
+        else message.info(t('modelSelection.createdOnOriginalNode'))
+        refresh()
+        return
+      }
       if (kind === 'mcode' || kind === 'antigravity') {
         const op = await submitLifecycle('create', {
           name, dir: w.path, projectId: proj?.key,
@@ -926,7 +935,7 @@ function ProjectHome({ proj, allProjects, loaded, openTerm, closeTerm, refresh, 
         await api('POST', '/tasks/_/send', { sess: actual, msg: cmd, activity: 'task' })
       }
       message.success(t('session.created')); openTerm(actual); refresh()
-    } catch (e: any) { message.error(lifecycleRequestError(e, t)) }
+    } catch (e: any) { message.error(sessionCreateError(e, t)) }
   }
   // 纯命令行：项目目录里开一个裸 shell 会话（同名已存在则直接进入，不重复建）
   // ＋命令行：每次都开一个新命令行会话（一个项目可有多个）；名字冲突就递增后缀。
@@ -1236,7 +1245,7 @@ function ProjectHome({ proj, allProjects, loaded, openTerm, closeTerm, refresh, 
 
         {/* Composer（hero）：需求 ⏎ 开干——抽成 TaskComposer，项目行「+」/ ⌘N 的弹窗用同一份 */}
         <div ref={composerRef} className="prj-task-composer prj-in" style={{ animationDelay: '60ms' }}>
-          <TaskComposer ref={composerApi} dir={dir} projectId={proj.key} isGit={isGit} allowNative openTerm={openTerm} onCreated={() => refresh()} />
+          <TaskComposer ref={composerApi} dir={dir} projectId={proj.key} isGit={isGit} openTerm={openTerm} onCreated={() => refresh()} />
         </div>
 
         {/* Tabs：任务 | Worktree | 编队 | 活动（非 git 只有任务）。同样 sticky，贴在项目头下面 */}

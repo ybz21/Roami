@@ -63,7 +63,7 @@ class NativeSessions:
             session = self._get(db, owner, ident)
             messages = rows(
                 db,
-                "SELECT m.* FROM messages m WHERE m.conversation_id=? AND m.branch_id=? AND m.deleted_ms IS NULL AND m.status!='deleted' AND m.role IN ('user','assistant','tool') AND (? IS NULL OR m.seq<?) AND NOT EXISTS(SELECT 1 FROM context_omissions o WHERE o.owner_id=? AND o.message_id=m.id) ORDER BY m.seq DESC LIMIT ?",
+                "SELECT m.* FROM messages m WHERE m.conversation_id=? AND m.branch_id=? AND m.deleted_ms IS NULL AND m.status!='deleted' AND m.role IN ('user','assistant','tool') AND COALESCE(json_extract(m.content_json,'$.hidden'),0)=0 AND (? IS NULL OR m.seq<?) AND NOT EXISTS(SELECT 1 FROM context_omissions o WHERE o.owner_id=? AND o.message_id=m.id) ORDER BY m.seq DESC LIMIT ?",
                 (
                     session["conversation_id"],
                     session["branch_id"],

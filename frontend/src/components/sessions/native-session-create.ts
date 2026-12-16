@@ -13,6 +13,33 @@ export type NativeWorktreeSpec = {
   existing?: boolean
 }
 
+export async function createNativeSession(
+  title: string,
+  task: string,
+  directory: string,
+  worktree?: NativeWorktreeSpec,
+  requestKey?: string,
+) {
+  const route = '/agent/native-sessions'
+  const destination = nodeApi(route)
+  let targetDir = directory
+  if (worktree) {
+    const created = await api('POST', '/git/worktree', worktree)
+    const wtPath = typeof created?.data?.path === 'string' ? created.data.path : ''
+    if (!wtPath) throw new Error('WORKTREE_CREATE_FAILED')
+    targetDir = wtPath
+  }
+  const { data } = await api('POST', route, {
+    title: title.slice(0, 80),
+    task,
+    directory: targetDir || undefined,
+    requestKey: requestKey || crypto.randomUUID(),
+  })
+  const onCurrentNode = nodeApi(route) === destination
+  if (onCurrentNode) refreshSessionLists()
+  return { session: data.session as string, onCurrentNode, directory: targetDir }
+}
+
 export function useNativeSessionCreate() {
   const request = useRef<{ signature: string; key: string; worktreePath?: string } | null>(null)
   return {
@@ -31,14 +58,9 @@ export function useNativeSessionCreate() {
         request.current.worktreePath = wtPath
         targetDir = wtPath
       }
-      const body = {
-        title: title.slice(0, 80), task, directory: targetDir || undefined,
-      }
-      const { data } = await api('POST', route, { ...body, requestKey })
+      const { session, onCurrentNode } = await createNativeSession(title, task, targetDir, undefined, requestKey)
       if (request.current?.key === requestKey) request.current = null
-      const onCurrentNode = nodeApi(route) === destination
-      if (onCurrentNode) refreshSessionLists()
-      return { session: data.session as string, onCurrentNode }
+      return { session, onCurrentNode }
     },
   }
 }

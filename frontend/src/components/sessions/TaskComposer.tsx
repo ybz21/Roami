@@ -13,7 +13,7 @@ import { api, upload, makeClipboardImageFile } from '../../api'
 import { pollWhileVisible } from '../../visible-poll'
 import { appendPaths } from '../../agent-paths'
 import { useRegisteredAgents } from '../../agent-registry'
-import { agentName, type AgentKind } from '../../agent-kind'
+import { agentName, withNativeAgent, type AgentKind } from '../../agent-kind'
 import { useI18n } from '../../i18n'
 import { usePreferences } from '../../preferences'
 import { taskNameFromPrompt } from './task-name'
@@ -37,12 +37,12 @@ export const TaskComposer = forwardRef<TaskComposerHandle, {
   /** 建完（会话已开）：项目主页刷新列表，弹窗关掉自己 */
   onCreated?: (name: string) => void
   autoFocus?: boolean
-  allowNative?: boolean
   draftKey?: string
   initialAgent?: AgentKind
   initialPrompt?: string
-}>(function TaskComposer({ dir, projectId, isGit: gitHint, openTerm, onCreated, autoFocus, allowNative, draftKey, initialAgent = 'claude', initialPrompt = '' }, ref) {
-  const agents = useRegisteredAgents()
+}>(function TaskComposer({ dir, projectId, isGit: gitHint, openTerm, onCreated, autoFocus, draftKey, initialAgent = 'claude', initialPrompt = '' }, ref) {
+  const registeredAgents = useRegisteredAgents()
+  const agents = useMemo(() => withNativeAgent(registeredAgents), [registeredAgents])
   const { t } = useI18n()
   const { phone, keyboard } = useLayout()
   const { message } = AntApp.useApp()
@@ -224,8 +224,6 @@ export const TaskComposer = forwardRef<TaskComposerHandle, {
           </span>
         )}
         <span className="tt-cgrp agents" role="group" aria-label={t('set.groupAgent')}>
-          {allowNative && <button type="button" className={`tt-pill ico${native ? ' on' : ''}`}
-            title={agentName('native')} aria-label={agentName('native')} aria-pressed={native} onClick={() => setAgent('native')}><AgentLogo kind="native" size={16} /></button>}
           {agents.map(({ kind }) => (
             <button key={kind} type="button" className={`tt-pill ico${agent === kind ? ' on' : ''}`}
               title={agentName(kind)} aria-label={agentName(kind)} aria-pressed={agent === kind}

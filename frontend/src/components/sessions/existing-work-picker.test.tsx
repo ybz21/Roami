@@ -137,7 +137,7 @@ describe('开任务 · 「已有」选择器', () => {
   it('切换项目时保留任务和 Roami 选项，保留 worktree 控件并按新项目建 worktree 提交', async () => {
     const openTerm = vi.fn()
     const composer = (dir: string) => <I18nProvider><AntApp>
-      <TaskComposer dir={dir} isGit allowNative openTerm={openTerm} />
+      <TaskComposer dir={dir} isGit openTerm={openTerm} />
     </AntApp></I18nProvider>
     const { rerender } = render(composer('/repo'))
     await screen.findByText('新建 worktree')
@@ -163,7 +163,7 @@ describe('开任务 · 「已有」选择器', () => {
   it('Roami 选已有 worktree 直接进入，选已有分支建 worktree 后再启动', async () => {
     const openTerm = vi.fn()
     render(<I18nProvider><AntApp>
-      <TaskComposer dir="/repo" isGit allowNative openTerm={openTerm} />
+      <TaskComposer dir="/repo" isGit openTerm={openTerm} />
     </AntApp></I18nProvider>)
     fireEvent.click(screen.getByRole('button', { name: 'Roami' }))
     fireEvent.change(screen.getByRole('textbox', { name: '描述任务' }), { target: { value: '在已有 worktree 里跑' } })

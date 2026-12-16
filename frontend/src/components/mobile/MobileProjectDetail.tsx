@@ -1,5 +1,6 @@
 import { usePageEffect } from '../../page-activity'
 import { useRegisteredAgents } from '../../agent-registry'
+import { withNativeAgent } from '../../agent-kind'
 // 手机上一个项目的 worktree 视图（从项目分组标题进入）：
 // 每张卡 = 分支 + 收尾状态 + 挂着的会话 + 在这个目录开 Claude / Codex / 终端；顶上「开任务」。
 // 桌面项目页那套问候 / 行动卡 / 筛选 chips / 路径在手机上是硬缩，这里不复用。
@@ -41,7 +42,8 @@ export default function MobileProjectDetail({ projectId, dir, swarm, managedSwar
   onOpenSession: (name: string) => void
   onNewInWorktree: (kind: string, path: string) => void
 }) {
-  const agents = useRegisteredAgents()
+  const registeredAgents = useRegisteredAgents()
+  const agents = useMemo(() => withNativeAgent(registeredAgents), [registeredAgents])
   const { t } = useI18n()
   useSessionLabelRevision()
   const { message, modal } = AntApp.useApp()
