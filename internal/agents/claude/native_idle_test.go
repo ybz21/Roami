@@ -146,3 +146,12 @@ func TestReadClaudeTerminalOutcomeIgnoresTrailingAPIRequestRoute(t *testing.T) {
 		t.Fatalf("terminal outcome with trailing api-request-route should succeed, got %+v", res)
 	}
 }
+
+func TestClaudeInputHashAcceptsPastedContentWithoutOuterNewlines(t *testing.T) {
+	expected := "hello\n\n[b75d65ec]"
+	hash := execrecord.Hash(expected)
+	wrapped := "<pasted_content id=\"b244\">\n" + expected + "\n</pasted_content id=\"b244\">"
+	if got := ClaudeInputHash(wrapped, hash); got != hash {
+		t.Fatalf("expected %s, got %s", hash, got)
+	}
+}
