@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/ybz21/Roami/internal/envcfg"
 	"github.com/ybz21/Roami/internal/filelock"
 	"gopkg.in/yaml.v3"
 )
@@ -41,8 +42,7 @@ type Catalog struct {
 }
 
 func ResolvePaths(home, data string) (Paths, error) {
-	userHome, _ := os.UserHomeDir()
-	defaultHome := firstPath(os.Getenv("ROAMI_HOME"), os.Getenv("ROAM_HOME"), os.Getenv("TTMUX_HOME"), filepath.Join(userHome, ".roami"))
+	defaultHome := envcfg.HomeDir()
 	// Stores handed an explicit instance root must not inherit another instance's overrides.
 	if home != "" && home == data {
 		var l Layout
@@ -51,29 +51,36 @@ func ResolvePaths(home, data string) (Paths, error) {
 		}
 	}
 	explicitInstance := home != "" && filepath.Clean(home) != filepath.Clean(defaultHome)
-	envPath := func(keys ...string) string {
+	envVal := func(resolve func() string) string {
 		if explicitInstance {
 			return ""
 		}
-		var values []string
-		for _, key := range keys {
-			values = append(values, os.Getenv(key))
-		}
-		return firstPath(values...)
+		return resolve()
 	}
 
 	if home == "" {
-		u, e := os.UserHomeDir()
-		if e != nil {
+		if _, e := os.UserHomeDir(); e != nil {
 			return Paths{}, e
 		}
-		home = firstPath(os.Getenv("ROAMI_HOME"), os.Getenv("ROAM_HOME"), os.Getenv("TTMUX_HOME"), filepath.Join(u, ".roami"))
+		home = defaultHome
 	}
+	dataEnv := envVal(func() string {
+		return envcfg.First(envcfg.KeyData, envcfg.KeyDataDir, "ROAM_DATA", "TTMUX_DATA")
+	})
 	if data == "" {
-		data = firstPath(envPath("ROAMI_DATA", "ROAMI_DATA_DIR", "ROAM_DATA", "TTMUX_DATA"), home)
+		if explicitInstance {
+			data = home
+		} else {
+			data = envcfg.DataDir(home)
+		}
 	}
 	p := Paths{Home: home, Data: data}
-	cfg := firstPath(envPath("ROAMI_CONFIG", "ROAM_CONFIG"), filepath.Join(home, "config.yaml"))
+	cfg := filepath.Join(home, "config.yaml")
+	if !explicitInstance {
+		cfg = envcfg.ConfigPath(home)
+	}
+	dbEnv := envVal(envcfg.DatabaseDir)
+	backupEnv := envVal(envcfg.BackupDir)
 	var c struct {
 		Storage struct {
 			Data     string `yaml:"data_dir"`
@@ -81,7 +88,7 @@ func ResolvePaths(home, data string) (Paths, error) {
 			Backup   string `yaml:"backup_dir"`
 		} `yaml:"storage"`
 	}
-	if envPath("ROAMI_DATA", "ROAMI_DATA_DIR") == "" || envPath("ROAMI_DATABASE_DIR") == "" || envPath("ROAMI_BACKUP_DIR") == "" {
+	if envVal(func() string { return envcfg.First(envcfg.KeyData, envcfg.KeyDataDir) }) == "" || dbEnv == "" || backupEnv == "" {
 		if b, e := os.ReadFile(cfg); e == nil {
 			if e = yaml.Unmarshal(b, &c); e != nil {
 				return p, e
@@ -96,11 +103,11 @@ func ResolvePaths(home, data string) (Paths, error) {
 		}
 		return s
 	}
-	if data == home && envPath("ROAMI_DATA", "ROAMI_DATA_DIR", "ROAM_DATA", "TTMUX_DATA") == "" && c.Storage.Data != "" {
+	if data == home && dataEnv == "" && c.Storage.Data != "" {
 		p.Data = configPath(c.Storage.Data)
 	}
-	p.Database = firstPath(envPath("ROAMI_DATABASE_DIR"), configPath(c.Storage.Database), filepath.Join(p.Data, "database"))
-	p.Backup = firstPath(envPath("ROAMI_BACKUP_DIR"), configPath(c.Storage.Backup), filepath.Join(p.Data, "backups"))
+	p.Database = firstPath(dbEnv, configPath(c.Storage.Database), filepath.Join(p.Data, "database"))
+	p.Backup = firstPath(backupEnv, configPath(c.Storage.Backup), filepath.Join(p.Data, "backups"))
 	for _, v := range []*string{&p.Home, &p.Data, &p.Database, &p.Backup} {
 		if strings.HasPrefix(*v, "~/") {
 			u, e := os.UserHomeDir()

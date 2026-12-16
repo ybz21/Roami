@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/ybz21/Roami/internal/envcfg"
 	"github.com/ybz21/Roami/internal/terminal/log"
 	"gopkg.in/yaml.v3"
 )
@@ -105,19 +106,12 @@ type Config struct {
 
 // Home 返回 Roami 主目录（数据/配置根）。优先 ROAMI_HOME，兼容旧 ROAM_HOME / TTMUX_HOME。
 func Home() string {
-	if d := firstEnv("ROAMI_HOME", "ROAM_HOME", "TTMUX_HOME"); d != "" {
-		return d
-	}
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".roami")
+	return envcfg.HomeDir()
 }
 
 // ResolvePath 解析配置文件路径：ROAMI_CONFIG（兼容 ROAM_CONFIG）> <home>/config.yaml。
 func ResolvePath() string {
-	if p := firstEnv("ROAMI_CONFIG", "ROAM_CONFIG"); p != "" {
-		return p
-	}
-	return filepath.Join(Home(), "config.yaml")
+	return envcfg.ConfigPath("")
 }
 
 // Load 读取并解析配置。若文件缺失，先用内嵌模板生成再读。
@@ -234,91 +228,91 @@ func (c *Config) applyDefaults() {
 	}
 }
 
-// applyEnv 让环境变量覆盖文件值。主键为 ROAM_*，兼容旧 TTMUX_*。
+// applyEnv 让环境变量覆盖文件值。主键为 ROAMI_* / ROAM_*，兼容旧 TTMUX_*。
 func (c *Config) applyEnv() {
-	if v := firstEnv("ROAM_WEB_PASSWORD", "TTMUX_WEB_PASSWORD"); v != "" {
+	if v := envcfg.First("ROAMI_WEB_PASSWORD", "ROAM_WEB_PASSWORD", "TTMUX_WEB_PASSWORD"); v != "" {
 		c.Web.Password = v
 	}
-	if v := firstEnv("ROAM_WEB_BIND", "TTMUX_WEB_BIND"); v != "" {
+	if v := envcfg.First("ROAMI_WEB_BIND", "ROAM_WEB_BIND", "TTMUX_WEB_BIND"); v != "" {
 		c.Web.Bind = v
 	}
-	if v := firstEnv("ROAM_WEB_TLS", "TTMUX_WEB_TLS"); v != "" {
+	if v := envcfg.First("ROAMI_WEB_TLS", "ROAM_WEB_TLS", "TTMUX_WEB_TLS"); v != "" {
 		c.Web.TLS = truthy(v)
 	}
-	if v := firstEnv("ROAM_WEB_TLS_SAN", "TTMUX_WEB_TLS_SAN"); v != "" {
+	if v := envcfg.First("ROAMI_WEB_TLS_SAN", "ROAM_WEB_TLS_SAN", "TTMUX_WEB_TLS_SAN"); v != "" {
 		c.Web.TLSSAN = splitCSV(v)
 	}
-	if v := firstEnv("ROAM_WEB_TOTP_SECRET", "TTMUX_WEB_TOTP_SECRET"); v != "" {
+	if v := envcfg.First("ROAMI_WEB_TOTP_SECRET", "ROAM_WEB_TOTP_SECRET", "TTMUX_WEB_TOTP_SECRET"); v != "" {
 		c.Web.TOTPSecret = v
 	}
-	if v := firstEnv("ROAM_WEB_2FA", "TTMUX_WEB_2FA"); v != "" {
+	if v := envcfg.First("ROAMI_WEB_2FA", "ROAM_WEB_2FA", "TTMUX_WEB_2FA"); v != "" {
 		c.Web.TwoFA = v
 	}
-	if v := firstEnv("ROAM_WEB_LOCK_AFTER", "TTMUX_WEB_LOCK_AFTER"); v != "" {
+	if v := envcfg.First("ROAMI_WEB_LOCK_AFTER", "ROAM_WEB_LOCK_AFTER", "TTMUX_WEB_LOCK_AFTER"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil && n > 0 {
 			c.Web.LockAfter = n
 		}
 	}
-	if v := firstEnv("ROAM_WEB_LOCK_SECS", "TTMUX_WEB_LOCK_SECS"); v != "" {
+	if v := envcfg.First("ROAMI_WEB_LOCK_SECS", "ROAM_WEB_LOCK_SECS", "TTMUX_WEB_LOCK_SECS"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil && n > 0 {
 			c.Web.LockSecs = n
 		}
 	}
-	if v := firstEnv("ROAM_WEB_P2P_ENABLE", "TTMUX_WEB_P2P_ENABLE"); v != "" {
+	if v := envcfg.First("ROAMI_WEB_P2P_ENABLE", "ROAM_WEB_P2P_ENABLE", "TTMUX_WEB_P2P_ENABLE"); v != "" {
 		c.Web.P2PEnabled = truthy(v)
 	}
-	if v := firstEnv("ROAM_WEB_P2P_ICE_SERVERS", "TTMUX_WEB_P2P_ICE_SERVERS"); v != "" {
+	if v := envcfg.First("ROAMI_WEB_P2P_ICE_SERVERS", "ROAM_WEB_P2P_ICE_SERVERS", "TTMUX_WEB_P2P_ICE_SERVERS"); v != "" {
 		c.Web.P2PICEServers = normalizeICEServers(splitCSV(v))
 	}
-	if v := firstEnv("ROAM_WEB_P2P_UDP_PORT", "TTMUX_WEB_P2P_UDP_PORT"); v != "" {
+	if v := envcfg.First("ROAMI_WEB_P2P_UDP_PORT", "ROAM_WEB_P2P_UDP_PORT", "TTMUX_WEB_P2P_UDP_PORT"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil {
 			c.Web.P2PUDPPort = n
 		}
 	}
-	if v := firstEnv("ROAM_WEB_P2P_UPNP", "TTMUX_WEB_P2P_UPNP"); v != "" {
+	if v := envcfg.First("ROAMI_WEB_P2P_UPNP", "ROAM_WEB_P2P_UPNP", "TTMUX_WEB_P2P_UPNP"); v != "" {
 		c.Web.P2PUPnP = truthy(v)
 	}
-	if v := firstEnv("ROAM_WEB_P2P_MDNS", "TTMUX_WEB_P2P_MDNS"); v != "" {
+	if v := envcfg.First("ROAMI_WEB_P2P_MDNS", "ROAM_WEB_P2P_MDNS", "TTMUX_WEB_P2P_MDNS"); v != "" {
 		c.Web.P2PMDNS = truthy(v)
 	}
 	// cluster 段的环境变量覆盖（横向扩展）。
-	if v := firstEnv("ROAM_CLUSTER_MODE"); v != "" {
+	if v := envcfg.Roami("CLUSTER_MODE", ""); v != "" {
 		c.Cluster.Mode = v
 	}
-	if v := firstEnv("ROAM_CLUSTER_HUB", "ROAM_CLUSTER_BROKER"); v != "" {
+	if v := envcfg.First("ROAMI_CLUSTER_HUB", "ROAM_CLUSTER_HUB", "ROAMI_CLUSTER_BROKER", "ROAM_CLUSTER_BROKER"); v != "" {
 		c.Cluster.Hub = v
 	}
-	if v := firstEnv("ROAM_CLUSTER_TOKEN"); v != "" {
+	if v := envcfg.Roami("CLUSTER_TOKEN", ""); v != "" {
 		c.Cluster.Token = v
 	}
-	if v := firstEnv("ROAM_CLUSTER_NAME"); v != "" {
+	if v := envcfg.Roami("CLUSTER_NAME", ""); v != "" {
 		c.Cluster.Name = v
 	}
-	if v := firstEnv("ROAM_CLUSTER_GROUP"); v != "" {
+	if v := envcfg.Roami("CLUSTER_GROUP", ""); v != "" {
 		c.Cluster.Group = v
 	}
-	if v := firstEnv("ROAM_CLUSTER_INSECURE"); v != "" {
+	if v := envcfg.Roami("CLUSTER_INSECURE", ""); v != "" {
 		c.Cluster.Insecure = truthy(v)
 	}
-	if v := firstEnv("ROAM_CLUSTER_PUBLIC_URL"); v != "" {
+	if v := envcfg.Roami("CLUSTER_PUBLIC_URL", ""); v != "" {
 		c.Cluster.PublicURL = v
 	}
-	if v := firstEnv("ROAMI_SDK_ENABLED", "ROAM_SDK_ENABLED"); v != "" {
+	if v := envcfg.Roami("SDK_ENABLED", ""); v != "" {
 		c.SDK.Enabled = truthy(v)
 	}
-	if v := firstEnv("ROAMI_SDK_API_KEY", "ROAM_SDK_API_KEY"); v != "" {
+	if v := envcfg.Roami("SDK_API_KEY", ""); v != "" {
 		c.SDK.APIKey = v
 	}
-	if v := firstEnv("ROAMI_SDK_ALLOWED_ORIGINS", "ROAM_SDK_ALLOWED_ORIGINS"); v != "" {
+	if v := envcfg.Roami("SDK_ALLOWED_ORIGINS", ""); v != "" {
 		c.SDK.AllowedOrigins = splitCSV(v)
 	}
-	if v := firstEnv("ROAMI_SDK_FRAME_ANCESTORS", "ROAM_SDK_FRAME_ANCESTORS"); v != "" {
+	if v := envcfg.Roami("SDK_FRAME_ANCESTORS", ""); v != "" {
 		c.SDK.FrameAncestors = splitCSV(v)
 	}
-	if v := firstEnv("ROAMI_SDK_ALLOWED_ROOTS", "ROAM_SDK_ALLOWED_ROOTS"); v != "" {
+	if v := envcfg.Roami("SDK_ALLOWED_ROOTS", ""); v != "" {
 		c.SDK.AllowedRoots = splitCSV(v)
 	}
-	if v := firstEnv("ROAMI_SDK_ALLOWED_MCP_HOSTS", "ROAM_SDK_ALLOWED_MCP_HOSTS"); v != "" {
+	if v := envcfg.Roami("SDK_ALLOWED_MCP_HOSTS", ""); v != "" {
 		c.SDK.AllowedMCPHosts = splitCSV(v)
 	}
 }
@@ -360,15 +354,6 @@ func yamlQuote(s string) string {
 	s = strings.ReplaceAll(s, `\`, `\\`)
 	s = strings.ReplaceAll(s, `"`, `\"`)
 	return `"` + s + `"`
-}
-
-func firstEnv(keys ...string) string {
-	for _, k := range keys {
-		if v := os.Getenv(k); v != "" {
-			return v
-		}
-	}
-	return ""
 }
 
 func truthy(s string) bool {

@@ -5,8 +5,8 @@ import (
 	"database/sql"
 	"fmt"
 	"log"
-	"os"
 
+	"github.com/ybz21/Roami/internal/envcfg"
 	"github.com/ybz21/Roami/internal/storage"
 )
 
@@ -99,5 +99,5 @@ func (d *DB) QueryRow(q string, args ...any) *sql.Row { return d.db.QueryRow(q, 
 
 // Reimport 报告是否要求重新收编旧 JSON（逃生口，正常不设）。
 func Reimport() bool {
-	return os.Getenv("ROAMI_METADB_REIMPORT") == "1" || os.Getenv("ROAM_METADB_REIMPORT") == "1"
+	return envcfg.Roami("METADB_REIMPORT", "") == "1"
 }
