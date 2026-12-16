@@ -682,8 +682,9 @@ export default function TerminalPane(props: {
   const [pasteText, setPasteText] = useState('')
   const [renameSession, setRenameSession] = useState<string | null>(null)
   const knownDirectory = visibleSession ? claudeMap[visibleSession]?.dir || codexMap[visibleSession]?.dir || openCodeMap[visibleSession]?.dir : undefined
+  const visiblePreparing = !!visibleSession && preparingSession(visibleSession)
   usePageEffect(() => {
-    if (!visibleSession) return
+    if (!visibleSession || visiblePreparing) return
     if (knownDirectory) { setCwd(knownDirectory); return }
     setCwd('')
     const controller = new AbortController()
@@ -691,7 +692,7 @@ export default function TerminalPane(props: {
     api('GET', nativeId ? `/agent/native-sessions/${encodeURIComponent(nativeId)}` : `/sessions/${encodeURIComponent(visibleSession)}/cwd`, undefined, { signal: controller.signal })
       .then(r => { if (!controller.signal.aborted) setCwd(r.data?.directory || r.data?.dir || '') }).catch(() => {})
     return () => controller.abort()
-  }, [visibleSession, knownDirectory, node])
+  }, [visibleSession, visiblePreparing, knownDirectory, node])
 
   useEffect(() => {
     syncKeyFade()

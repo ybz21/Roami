@@ -30,10 +30,17 @@ export async function closeSession(name: string) {
     if (st.pendingCreation) return lifecycleAction(st.pendingCreation, st.pendingCreation.dismissable ? 'dismiss' : 'cancel')
     return submitLifecycle('close', { mode: 'keep', path: st.path, sessionIdentity: st.sessionIdentity }, name)
   }
-  const { path, detail } = await nativeTask(name)
-  if (detail.sessionClosure?.state !== 'closed') await api('POST', path + '/close-session', { revision: detail.task.revision, runId: detail.attempts[0]?.id })
-  refreshTask(detail.task.id)
-  refreshSessionLists()
+  try {
+    const { path, detail } = await nativeTask(name)
+    if (detail.sessionClosure?.state !== 'closed') await api('POST', path + '/close-session', { revision: detail.task.revision, runId: detail.attempts[0]?.id })
+    refreshTask(detail.task.id)
+    refreshSessionLists()
+  } catch (error: any) {
+    if (error?.apiError?.code !== 'NATIVE_SESSION_NOT_FOUND') throw error
+    const st = (await api('GET', '/sessions/' + encodeURIComponent(name) + '/worktree-status')).data
+    if (st?.pendingCreation) return lifecycleAction(st.pendingCreation, st.pendingCreation.dismissable ? 'dismiss' : 'cancel')
+    throw error
+  }
 }
 
 export async function stopSession(name: string) {

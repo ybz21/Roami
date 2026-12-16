@@ -68,3 +68,17 @@ it('adds the foreground requirement to the send request only when enabled', asyn
     ['POST', '/tasks/_/send', { sess: 'shell-session', msg: 'pwd' }],
   ])
 })
+
+it('cancels a pending creation when closing a preparing Roami session', async () => {
+  vi.mocked(api).mockImplementation(async (method, path) => {
+    if (method === 'GET' && path === '/agent/native-sessions/pending-one') {
+      throw Object.assign(new Error('not found'), { apiError: { code: 'NATIVE_SESSION_NOT_FOUND' } })
+    }
+    if (method === 'GET' && path === '/sessions/roami%3Apending-one/worktree-status') {
+      return { data: { pendingCreation: { operationId: 'op-pending', revision: 2 } } }
+    }
+    return { data: { operationId: 'op-pending', revision: 3 } }
+  })
+  await closeSession('roami:pending-one')
+  expect(api).toHaveBeenLastCalledWith('POST', '/session-lifecycle/operations/op-pending/cancel', expect.objectContaining({ revision: 2 }))
+})

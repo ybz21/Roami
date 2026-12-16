@@ -46,20 +46,26 @@ it('opens a file with MiniMax Code through scoped session creation', async () =>
   }))
 })
 
-it('opens a file with Roami through native session creation', async () => {
-  vi.mocked(api).mockImplementation(async (method, path) => {
-    if (method === 'GET' && path === '/agent/capabilities') return { data: { executionGuide: 'guide', content: 'caps' } }
-    return { data: { session: 'roami:file-session' } }
-  })
+it('opens a file with Roami through scoped lifecycle creation', async () => {
+  vi.mocked(api).mockResolvedValue({ data: { operationId: 'operation-native', resourceId: 'roami:file-session' } })
   const openTerm = vi.fn()
   render(<WorkspaceStateProvider><I18nProvider><AntApp><FilesPage openTerm={openTerm} /></AntApp></I18nProvider></WorkspaceStateProvider>)
 
   fireEvent.click(screen.getByRole('button', { name: 'Open in Roami' }))
   await waitFor(() => expect(openTerm).toHaveBeenCalledWith('roami:file-session'))
-  expect(api).toHaveBeenCalledWith('POST', '/agent/native-sessions', expect.objectContaining({
-    directory: '/project',
-    task: expect.stringContaining('/project/notes.md'),
-    startupPrompt: expect.stringContaining('roami session rename {{SESSION}}'),
+  expect(api).toHaveBeenCalledTimes(1)
+  expect(api).toHaveBeenCalledWith('POST', '/session-lifecycle/operations', expect.objectContaining({
+    kind: 'create',
+    intent: expect.objectContaining({
+      name: 'notes.md',
+      dir: '/project',
+      launch: expect.objectContaining({
+        agent: 'native',
+        command: '',
+        task: expect.stringContaining('/project/notes.md'),
+        preamble: expect.stringContaining('roami session rename {{SESSION}}'),
+      }),
+    }),
   }))
 })
 

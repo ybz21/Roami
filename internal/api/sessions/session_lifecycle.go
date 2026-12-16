@@ -87,7 +87,15 @@ func (a *Handler) LifecycleAccept(c *gin.Context) {
 				return
 			}
 		}
-		b.ResourceID = id.NewAt(time.Now())
+		if isNativeAgentCreate(b.Intent) {
+			if b.Intent.Parent != "" {
+				c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_REQUEST"}})
+				return
+			}
+			b.ResourceID = nativeAgentPrefix + newNativeSessionID(time.Now())
+		} else {
+			b.ResourceID = id.NewAt(time.Now())
+		}
 	} else {
 		// 关闭以会话名为目标：早于可读 id 格式的旧会话（swarm-*、api …）也必须能关，
 		// 用 id.Valid 挡会把它们的关闭请求直接拒在 400。

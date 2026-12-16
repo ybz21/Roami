@@ -33,6 +33,16 @@ function promptSendError(error: unknown, t: (key: string) => string, fallback: s
   return code === 'LIFECYCLE_AGENT_NOT_RUNNING' ? lifecycleRequestError(error, t) : t(fallback)
 }
 
+function lifecycleErrorText(code: string, errorKey: string, t: (key: string) => string) {
+  switch (code) {
+    case 'MODEL_NOT_CONFIGURED': return t('modelSelection.notConfigured')
+    case 'MODEL_ROUTE_DISABLED': return t('modelSelection.disabled')
+    case 'MODEL_ROLE_REQUIRES_BINDING': return t('agent.models.bindRoles')
+    case 'AGENT_RUNTIME_UNAVAILABLE': return t('capabilities.error.AGENT_RUNTIME_UNAVAILABLE')
+    default: return t(errorKey) === errorKey ? t('session.lifecycle.error.generic') : t(errorKey)
+  }
+}
+
 export function LifecycleOperationView({ op, onOpen }: { op: LifecycleOperation; onOpen?: (name: string) => void }) {
   const { t, locale } = useI18n()
   const { message } = AntApp.useApp()
@@ -131,7 +141,7 @@ export function LifecycleOperationView({ op, onOpen }: { op: LifecycleOperation;
     </div>
     {op.errorCode && <p role="alert">{remote && t(remoteReason) !== remoteReason
       ? t('session.lifecycle.remote.diagnosis', { phase: t(phase), reason: t(remoteReason) })
-      : t(errorKey) === errorKey ? t('session.lifecycle.error.generic') : t(errorKey)}</p>}
+      : lifecycleErrorText(op.errorCode, errorKey, t)}</p>}
     {localBase && <p className="tt-lifecycle-base">{t('session.lifecycle.localBaseAvailable', { ref: localBase.baseRef, oid: localBase.startOid.slice(0, 12) })}</p>}
     {canContinueLocally && workspaceFailure && !localBase && <p className="tt-lifecycle-base">{t('session.lifecycle.localBaseMissing')}</p>}
     {workspace?.staleRemote && <p className="tt-lifecycle-base">{t('session.lifecycle.localBaseUsed', { ref: workspace.baseRef, oid: workspace.startOid.slice(0, 12) })}</p>}

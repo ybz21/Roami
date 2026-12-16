@@ -19,6 +19,7 @@ class CreateConversation(Payload):
 
 class CreateNativeSession(Payload):
     requestKey: str = Field(min_length=1, max_length=200)
+    sessionId: str | None = Field(default=None, pattern=r"^[0-9]{8}T[0-9]{9}Z-[a-f0-9]{12}$")
     title: str = Field(default="", max_length=80)
     task: str = Field(default="", max_length=100_000)
     startupPrompt: str = Field(default="", max_length=100_000)

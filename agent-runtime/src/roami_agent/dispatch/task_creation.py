@@ -86,6 +86,7 @@ def _provision_native_branch(
     standalone,
     idle_standalone,
     startup_prompt,
+    session_id,
     standalone_child,
     standalone_branch,
     instance_id,
@@ -94,7 +95,7 @@ def _provision_native_branch(
 ):
     if standalone:
         child, branch_id = standalone_child, standalone_branch
-        session = register_native_session(db, tid, child, branch_id)
+        session = register_native_session(db, tid, child, branch_id, session_id=session_id)
         resolved_startup = startup_prompt.replace("{{SESSION}}", "roami:" + session["id"]).strip()
         if resolved_startup:
             if idle_standalone:
@@ -195,6 +196,7 @@ class TaskCreationMixin:
         resolve_member_instance=None,
         standalone=False,
         startup_prompt="",
+        session_id=None,
     ):
         target, spec, title, idle_standalone = validate_and_build_spec(
             goal,
@@ -215,6 +217,7 @@ class TaskCreationMixin:
             resolve_member_instance=resolve_member_instance,
             standalone=standalone,
             startup_prompt=startup_prompt,
+            session_id=session_id,
         )
 
         def admitted(db, task):
@@ -324,6 +327,7 @@ class TaskCreationMixin:
                     standalone=standalone,
                     idle_standalone=idle_standalone,
                     startup_prompt=startup_prompt,
+                    session_id=session_id,
                     standalone_child=standalone_child,
                     standalone_branch=standalone_branch,
                     instance_id=instance_id,

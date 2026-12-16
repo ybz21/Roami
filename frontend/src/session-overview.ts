@@ -32,7 +32,9 @@ export function useSessionOverview(enabled = true) {
       const lifecycle = op.state === 'attention' ? 'attention' : op.kind === 'create' ? 'preparing' : 'closing'
       const workspacePath = op.receipts.workspace?.result?.path
       const cwd = workspacePath || op.intent.path || op.intent.dir
-      const launchAgent: SessionAgent | undefined = isAgentKind(op.intent.launch?.agent) ? op.intent.launch.agent : undefined
+      const launchAgent: SessionAgent | undefined = op.intent.launch?.agent === 'native'
+        ? 'native'
+        : isAgentKind(op.intent.launch?.agent) ? op.intent.launch.agent : undefined
       if (index >= 0) result[index] = { ...result[index], agent: result[index].agent || launchAgent, projectKey: result[index].projectKey || op.intent.projectId, worktree: result[index].worktree || workspacePath, lifecycle }
       else result.push({ name: op.resourceId, label: op.intent.name || op.resourceId, parent: op.intent.parent, projectKey: op.intent.projectId, cwd, worktree: workspacePath, agent: launchAgent, lastActivity: op.acceptedAt / 1000, dormant: false, running: false, waiting: false, lifecycle })
     }

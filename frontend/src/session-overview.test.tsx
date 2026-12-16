@@ -41,6 +41,11 @@ it('preserves launch agent kind on preparing and attention create operations', (
       intent: { dir: '/repo', projectId: 'p1', launch: { command: '', agent: 'none', task: '', preamble: '', taskHeading: '', setupHeading: '', fileBase: '', autoReview: false } },
       state: 'running', stage: 'workspace', revision: 1, cancelRequested: false, receipts: {}, acceptedAt: 1000, updatedAt: 2000,
     },
+    {
+      operationId: 'create-native', resourceId: 'roami:20261216T125645123Z-a1b2c3d4e5f6', requestKey: 'k3', kind: 'create',
+      intent: { name: 'Roami task', dir: '/repo', projectId: 'p1', launch: { command: '', agent: 'native', task: 'Fix', preamble: '', taskHeading: '', setupHeading: '', fileBase: '', autoReview: false } },
+      state: 'running', stage: 'workspace', revision: 1, cancelRequested: false, receipts: {}, acceptedAt: 1000, updatedAt: 2000,
+    },
   ]
   const view = renderHook(() => useSessionOverview())
   const byName = Object.fromEntries(view.result.current.value.map(item => [item.name, item]))
@@ -48,4 +53,6 @@ it('preserves launch agent kind on preparing and attention create operations', (
   expect(byName['2026-1215-1346-yyms'].lifecycle).toBe('attention')
   expect(byName['2026-1215-1347-sh00'].agent).toBeUndefined()
   expect(byName['2026-1215-1347-sh00'].lifecycle).toBe('preparing')
+  expect(byName['roami:20261216T125645123Z-a1b2c3d4e5f6'].agent).toBe('native')
+  expect(byName['roami:20261216T125645123Z-a1b2c3d4e5f6'].lifecycle).toBe('preparing')
 })

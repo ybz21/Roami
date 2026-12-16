@@ -8,6 +8,7 @@ from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.executor_kind import is_executor
 from roami_agent.storage.context_admission import assert_context_admitted
 from roami_agent.storage.database import row, rows
+from roami_agent.storage.native_session_files import SESSION_ID
 from roami_agent.storage.request_quotes import source_quote
 from roami_agent.storage.task_continuation import (
     continuation_candidates,
@@ -36,6 +37,7 @@ def validate_and_build_spec(
     resolve_member_instance,
     standalone,
     startup_prompt,
+    session_id=None,
 ):
     idle_standalone = standalone and not goal.strip()
     if (
@@ -46,6 +48,15 @@ def validate_and_build_spec(
         or not isinstance(startup_prompt, str)
         or len(startup_prompt) > 100_000
         or (startup_prompt and not standalone)
+        or (
+            session_id is not None
+            and (
+                not standalone
+                or executor != "native"
+                or not isinstance(session_id, str)
+                or not SESSION_ID.fullmatch(session_id)
+            )
+        )
     ):
         raise DomainError("INVALID_TASK")
     if standalone and (
@@ -144,6 +155,8 @@ def validate_and_build_spec(
         spec["standalone"] = True
     if startup_prompt:
         spec["startupPrompt"] = startup_prompt
+    if session_id is not None:
+        spec["sessionId"] = session_id
     if routing_decision is not None:
         spec["routingDecision"] = routing_decision
     if source_turn_id or source_assistant_message_id:

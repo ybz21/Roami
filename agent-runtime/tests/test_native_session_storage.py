@@ -657,3 +657,68 @@ async def test_removed_or_closing_session_cannot_be_renamed(store, state):
     )
     with pytest.raises(DomainError, match="TASK_SESSION_CLOSED"):
         await service.rename("alice", session["id"], "Changed")
+
+
+async def test_native_session_http_accepts_preallocated_session_id(store):
+    import httpx
+    from test_runtime import ConversationModel
+
+    from roami_agent.app import Runtime
+    from roami_agent.server.http import create_app
+
+    runtime = Runtime(store, ConversationModel())
+    session_id = "20261216T125645123Z-a1b2c3d4e5f6"
+    payload = {
+        "requestKey": "lifecycle:op-1",
+        "sessionId": session_id,
+        "title": "Fix bug",
+        "task": "Inspect logs",
+        "startupPrompt": "Task:\n{{TASK}}\nSession: {{SESSION}}",
+    }
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=create_app(runtime, manage_lifecycle=False)),
+            base_url="http://test",
+        ) as client:
+            created = await client.post(
+                "/v1/native-sessions",
+                json=payload,
+                headers={"X-Roami-Owner": "alice"},
+            )
+            assert created.status_code == 202
+            assert created.json()["data"]["session"] == "roami:" + session_id
+
+            retried = await client.post(
+                "/v1/native-sessions",
+                json=payload,
+                headers={"X-Roami-Owner": "alice"},
+            )
+            assert retried.status_code == 202
+            assert retried.json()["data"]["taskId"] == created.json()["data"]["taskId"]
+
+            convo = await client.get(
+                "/v1/native-sessions/" + session_id + "/conversation",
+                headers={"X-Roami-Owner": "alice"},
+            )
+            assert convo.status_code == 200
+            assert (
+                "Session: roami:" + session_id
+                in convo.json()["data"]["messages"][0]["content"]["text"]
+            )
+
+            conflict = await client.post(
+                "/v1/native-sessions",
+                json={**payload, "requestKey": "lifecycle:op-2"},
+                headers={"X-Roami-Owner": "alice"},
+            )
+            assert conflict.status_code == 409
+            assert conflict.json()["error"]["code"] == "NATIVE_SESSION_ID_CONFLICT"
+
+            invalid = await client.post(
+                "/v1/native-sessions",
+                json={**payload, "requestKey": "lifecycle:op-3", "sessionId": "bad-id"},
+                headers={"X-Roami-Owner": "alice"},
+            )
+            assert invalid.status_code == 422
+    finally:
+        await runtime.close()

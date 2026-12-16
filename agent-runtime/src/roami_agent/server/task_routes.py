@@ -54,6 +54,7 @@ def mount_task_routes(app, runtime, *, socket_auth=None):
             standalone=True,
             title=body.title or None,
             startup_prompt=body.startupPrompt,
+            session_id=body.sessionId,
         )
         detail = await runtime.tasks.get(owner, task["id"])
         native = detail["task"]["nativeSession"]

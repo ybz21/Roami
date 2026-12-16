@@ -117,10 +117,10 @@ export function submitLifecycle(kind: 'create' | 'close', intent: LifecycleInten
   return promise
 }
 
-export function lifecycleLaunchIntent(agent: AgentKind | 'none', prefs: Preferences, task: string, where: BriefWhere['kind'], autoReview: boolean, t: (key: string, vars?: Record<string, unknown>) => string) {
+export function lifecycleLaunchIntent(agent: AgentKind | 'none' | 'native', prefs: Preferences, task: string, where: BriefWhere['kind'], autoReview: boolean, t: (key: string, vars?: Record<string, unknown>) => string) {
   if (agent === 'none') return undefined
   const vars = { path: '{{PATH}}', branch: '{{BRANCH}}', base: '{{BASE}}', sess: '{{SESSION}}' }
-  return { command: agentLaunch(agent, prefs), agent, ...(agent === 'antigravity' ? { nodeCommand: true } : {}), task, preamble: briefPreamble({ kind: where, ...vars } as BriefWhere, vars.sess, autoReview, t), taskHeading: t('session.wt.briefTask'), setupHeading: t('session.wt.briefSetup'), fileBase: nodeApi('/file'), autoReview }
+  return { command: agent === 'native' ? '' : agentLaunch(agent, prefs), agent, ...(agent === 'antigravity' ? { nodeCommand: true } : {}), task, preamble: briefPreamble({ kind: where, ...vars } as BriefWhere, vars.sess, autoReview, t), taskHeading: t('session.wt.briefTask'), setupHeading: t('session.wt.briefSetup'), fileBase: nodeApi('/file'), autoReview }
 }
 
 export async function lifecycleAction(op: Pick<LifecycleOperation, 'operationId' | 'revision'>, action: LifecycleAction) {
