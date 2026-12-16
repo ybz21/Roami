@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { FileTextIcon } from '../../../icons'
 import { useI18n } from '../../../i18n'
 import { useLayout } from '../../../layout'
+import { Timestamp } from '../../Timestamp'
 import { nodeApi } from '../../cluster/node-url'
 import { canPreviewArtifact } from '../tasks/TaskOutput'
 import { TaskArtifactLink, TaskArtifactMobilePreview } from '../tasks/TaskArtifactLink'
@@ -35,7 +36,7 @@ export default function NativeSessionArtifacts({ detail, artifacts, failed, retr
     {groups.filter(group => group.files.length).map(group => <section key={group.key} className="native-artifact-group"><h3>{group.label}</h3>{group.files.map(file => {
       const run = detail.attempts.find(attempt => attempt.id === file.metadata?.runId)
       return <div className="native-artifact-row" key={file.id}>
-      <FileTextIcon size={20} /><div className="native-artifact-info"><b>{file.name}</b><small><span>{file.name.includes('.') ? file.name.split('.').pop()?.toUpperCase() : file.mimeType}</span><span>{new Intl.NumberFormat(locale, { style: 'unit', unit: file.sizeBytes < 1024 ? 'byte' : 'kilobyte', unitDisplay: 'short', maximumFractionDigits: 1 }).format(file.sizeBytes / (file.sizeBytes < 1024 ? 1 : 1024))}</span>{!!file.createdMs && <time>{new Date(file.createdMs).toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' })}</time>}</small>{group.key === 'history' && run && <small>{t('agent.task.executionNumber', { n: run.attemptNo ?? run.revision })}</small>}</div>
+      <FileTextIcon size={20} /><div className="native-artifact-info"><b>{file.name}</b><small><span>{file.name.includes('.') ? file.name.split('.').pop()?.toUpperCase() : file.mimeType}</span><span>{new Intl.NumberFormat(locale, { style: 'unit', unit: file.sizeBytes < 1024 ? 'byte' : 'kilobyte', unitDisplay: 'short', maximumFractionDigits: 1 }).format(file.sizeBytes / (file.sizeBytes < 1024 ? 1 : 1024))}</span>{!!file.createdMs && <Timestamp value={file.createdMs} />}</small>{group.key === 'history' && run && <small>{t('agent.task.executionNumber', { n: run.attemptNo ?? run.revision })}</small>}</div>
       <div className="agent-task-actions">{canPreviewArtifact(file) && <TaskArtifactLink artifact={file} onPreview={setPreviewId} />}{download(file)}</div>
     </div>})}</section>)}
     {!files.length && !failed && !detail.delivery?.unavailable.length && <p className="agent-muted">{t('agent.task.noArtifacts')}</p>}

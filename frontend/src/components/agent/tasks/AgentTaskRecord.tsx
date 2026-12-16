@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Segmented, Select, Spin } from 'antd'
 import { useI18n } from '../../../i18n'
+import { Timestamp } from '../../Timestamp'
 import { currentNodeId } from '../../cluster/node-url'
 import { openAgentPage } from '../workspace/agent-page-route'
 import AgentActivity from '../workspace/AgentActivity'
@@ -14,7 +15,7 @@ export default function AgentTaskRecord({ id, active, attempts, truncated, artif
   id: string; active: boolean; attempts: TaskAttempt[]; truncated: boolean; artifacts: TaskArtifact[]
   onPreview: (id: string) => void; onSession: (id: string) => void; onAnswer: (text: string) => Promise<boolean>; canAnswer: boolean
 }) {
-  const { t, locale } = useI18n(), [tab, setTab] = useState<string | null>(null)
+  const { t } = useI18n(), [tab, setTab] = useState<string | null>(null)
   const native = attempts.filter(attempt => attempt.hasConversation)
   const selected = tab || (native.length ? 'process' : 'reports')
   return <div className="agent-task-record">
@@ -27,7 +28,7 @@ export default function AgentTaskRecord({ id, active, attempts, truncated, artif
     {selected === 'conversation' && <TaskConversation id={id} active={active} attempts={native} currentRun={attempts[0]?.id} onAnswer={onAnswer} canAnswer={canAnswer} />}
     {selected === 'reports' && <>
       {!active && <p className="agent-muted">{t('agent.task.archivedRecord')}</p>}
-      {attempts.map(attempt => <div className="agent-task-attempt" key={attempt.id}><b>{t('agent.task.revision', { n: attempt.revision })}</b><span>{t('agent.state.' + attempt.state)}</span>{attempt.finishedMs && <time>{new Date(attempt.finishedMs).toLocaleString(locale)}</time>}<div className="agent-task-attempt-record"><TaskResult attempt={attempt} artifacts={artifacts} onPreview={onPreview} /></div></div>)}
+      {attempts.map(attempt => <div className="agent-task-attempt" key={attempt.id}><b>{t('agent.task.revision', { n: attempt.revision })}</b><span>{t('agent.state.' + attempt.state)}</span>{!!attempt.finishedMs && <Timestamp value={attempt.finishedMs} />}<div className="agent-task-attempt-record"><TaskResult attempt={attempt} artifacts={artifacts} onPreview={onPreview} /></div></div>)}
       {truncated && <small className="agent-muted">{t('agent.task.moreHistory')}</small>}
     </>}
   </div>

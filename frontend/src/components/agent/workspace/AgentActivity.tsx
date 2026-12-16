@@ -1,7 +1,7 @@
 import { modelProxyFailureKey } from '../chat/agent-models'
 import { memo, useEffect, useState } from 'react'
 import { api } from '../../../api'
-import { fmtTs } from '../../chat/blocks'
+import { Timestamp, formatTimestamp } from '../../Timestamp'
 import { BotIcon, RoamiLogo, ChevronDown, ChevronRight, ClockIcon, TerminalIcon } from '../../../icons'
 import { useI18n } from '../../../i18n'
 import type { AgentActivityItem } from './agent-protocol'
@@ -62,12 +62,12 @@ function ActivityStep({ item, severity, onSession, conversationId, branchId, tas
   const name = item.kind === 'turn' ? t('agent.activity.reply') : item.kind === 'task' ? t('agent.activity.task', { name: item.name }) : t('agent.activity.' + (toolNames[item.name] || 'tool'), { name: item.name })
   const rejected = item.kind === 'tool' && status === 'failed' && (item.executionStarted === false || item.errorCode === 'USE_REGISTERED_CLI_CAPABILITY' || item.errorCode === 'INVALID_CLI_ARGUMENTS')
   const state = rejected ? t('agent.activity.notExecuted') : item.kind === 'task' && status === 'failed' && item.external && !item.delivered ? t('agent.activity.notDelivered') : item.name === 'delegate' && status === 'succeeded' ? t('agent.activity.accepted') : t('agent.activity.state.' + status)
-  const formatTime = (ms: number) => fmtTs(ms)
+  const formatTime = (ms: number) => formatTimestamp(ms)
   const failed = attention.has(status)
   return <section className={`agent-activity is-${active.has(status) ? 'running' : failed ? 'failed' : status}`} data-severity={failed ? (severity || 'alert') : undefined} aria-label={t('agent.activity.title')} data-activity-id={item.id} data-state={status}>
     <button type="button" className="agent-activity-toggle" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
       {item.kind === 'task' ? item.name === 'native' ? <RoamiLogo size={16} /> : <BotIcon size={16} /> : item.name === 'shell' ? <TerminalIcon size={16} /> : <ClockIcon size={16} />}
-      <span className="agent-activity-name">{name}{item.summary && <small title={item.summary}>{item.summary}</small>}</span><time dateTime={new Date(item.startedMs).toISOString()}>{formatTime(item.startedMs)}</time><span className="agent-activity-summary">{state}</span>{expanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+      <span className="agent-activity-name">{name}{item.summary && <small title={item.summary}>{item.summary}</small>}</span><Timestamp value={item.startedMs} /><span className="agent-activity-summary">{state}</span>{expanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
     </button>
     {failed && <p className="agent-activity-failure" role="status">{!rejected && <>{state}{t('agent.activity.separator')}</>}{status === 'unknown' ? t('agent.activity.outcomeUnknown') : activityReason(item.errorCode, t)}</p>}
     {item.routingDecision && <p className="agent-routing-reason">{t('agent.routing.reason')}{t('agent.activity.separator')}{item.routingDecision.routingExplanation}</p>}

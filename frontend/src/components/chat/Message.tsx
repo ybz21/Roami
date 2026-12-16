@@ -6,7 +6,8 @@
 import { memo, useContext, useEffect, useRef, useState, type ReactNode, type ComponentProps } from 'react'
 import Markdown from '../markdown/Markdown'
 import { RestrictedMarkdown } from '../markdown/markdown-resource-policy'
-import { Collapsible, copyText, fmtTs, localizeSentinels } from './blocks'
+import { Collapsible, copyText, localizeSentinels } from './blocks'
+import { Timestamp } from '../Timestamp'
 import { useI18n } from '../../i18n'
 import type { Block, Msg } from './types'
 import { LooseResult, ToolView } from './tool-render'
@@ -60,7 +61,7 @@ function Footer({ m, actions, compact = false, onCopy }: { m: Msg; actions?: Rea
   const copyLabel = copied ? t('common.copied') : t('common.copy')
   return (
     <span className="conversation-message-footer" style={{ display: 'inline-flex', alignSelf: 'flex-start', alignItems: 'center', gap: 'var(--sp-2)', fontSize: 'var(--fs-meta)', color: 'var(--text-dimmer)', padding: '0 var(--sp-1)' }}>
-      {m.ts && <time dateTime={m.ts}>{fmtTs(m.ts)}</time>}
+      {m.ts && <Timestamp value={m.ts} />}
       <button type="button" className={'cc-msg-copy' + (compact ? ' conversation-copy-icon' : '') + (copied ? ' is-copied' : '')} aria-label={copyLabel} title={copyLabel} onClick={() => { void handleCopy() }}>{compact ? (copied ? <CheckIcon size={16} /> : <CopyIcon size={16} />) : copyLabel}</button>{actions}
     </span>
   )
@@ -143,7 +144,7 @@ function ClaudeLocalRecord({ m }: { m: Msg }) {
     m.source === 'claude_local_output' ? t('chat.commandOutput') : t('chat.localNotice')
   const entries = [m, ...(m.localRelated || [])]
   return <details className="conversation-local-record" data-msg-id={m.id}>
-    <summary><TerminalIcon size={14} />{command && <code>{command[1] || command[2]}</code>}{label}{m.ts && <time dateTime={m.ts}>{fmtTs(m.ts)}</time>}</summary>
+    <summary><TerminalIcon size={14} />{command && <code>{command[1] || command[2]}</code>}{label}{m.ts && <Timestamp value={m.ts} />}</summary>
     {entries.map((entry, index) => <pre key={entry.id || index}>{messageText(entry)}</pre>)}
   </details>
 }

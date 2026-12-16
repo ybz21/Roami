@@ -11,6 +11,7 @@ import { nodeApi, useCurrentNodeId } from '../cluster/node-url'
 import { openAgentPage } from '../agent/workspace/agent-page-route'
 import type { TaskDetail } from '../agent/tasks/agent-task-protocol'
 import NativeSession from '../agent/native/NativeSession'
+import { Timestamp } from '../Timestamp'
 import ConversationComposer from '../chat/ConversationComposer'
 import ExecutorSessionChat from '../chat/ExecutorSessionChat'
 import type { SwarmTeamMember } from './swarm-members'
@@ -223,7 +224,7 @@ export default function SwarmMemberChat({ data, member, onMain, onGroup, onSessi
     const route = item.authorKind && item.authorKind !== 'human' && item.author
       ? t('swarm.workspace.privateRoute', { from: item.author, to: item.recipientName || member.name })
       : null
-    return <li key={item.id}>{route && <small>{route}</small>}<p>{item.text}</p><time dateTime={new Date(item.createdMs).toISOString()}>{new Date(item.createdMs).toLocaleString()}</time></li>
+    return <li key={item.id}>{route && <small>{route}</small>}<p>{item.text}</p><Timestamp value={item.createdMs} /></li>
   }
   const recordsPane = showRecords && <div className="swarm-private-records" role="region" aria-label={t('swarm.workspace.privateRecords')}>
     {!privateHistory.supported ? <p role="status">{t(privateHistory.loading ? 'common.loading' : 'swarm.workspace.privateUnavailable')} <button type="button" className="tt-act" onClick={privateHistory.refresh}>{t('agent.retry')}</button></p> : <>

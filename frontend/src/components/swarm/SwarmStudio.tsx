@@ -5,14 +5,11 @@ import { useI18n } from '../../i18n'
 import { isAgentKind } from '../../agent-kind'
 import { AgentLogo, PauseIcon, PlayIcon } from '../../icons'
 import { usePersistedViewState } from '../../view-state'
+import { Timestamp } from '../Timestamp'
 import type { SwarmTeamMember } from './swarm-members'
 import type { SwarmSnapshot } from './swarm-protocol'
 import { buildStudioModel, type StudioMessageFlow } from './studio/studio-activity'
 import type { createStudio } from './studio/studio-scene'
-
-function formatShortTime(ms: number, locale: string) {
-  return new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit' }).format(ms)
-}
 
 export default function SwarmStudio({
   data,
@@ -30,7 +27,7 @@ export default function SwarmStudio({
   active?: boolean
 }) {
   const pageActive = usePageActive()
-  const { t, locale } = useI18n()
+  const { t } = useI18n()
   const layout = useLayout()
   const host = useRef<HTMLDivElement>(null)
   const labelsRef = useRef<HTMLDivElement>(null)
@@ -262,9 +259,7 @@ export default function SwarmStudio({
                         {flow.audience === 'member' ? t('swarm.studio.dmTag') : t('swarm.studio.groupTag')}
                       </span>
                       <span className="swarm-studio-flow-to">{flow.toLabel}</span>
-                      <time dateTime={new Date(flow.createdMs).toISOString()}>
-                        {formatShortTime(flow.createdMs, locale)}
-                      </time>
+                      <Timestamp value={flow.createdMs} />
                     </span>
                     <span className="swarm-studio-flow-text">{flow.text}</span>
                   </button>
