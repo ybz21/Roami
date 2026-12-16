@@ -540,7 +540,9 @@ class PromptBuilder:
                         "user choices. Reading a workflow does not add tasks or grant authorization.",
                     }
                 )
-            elif self.skills:
+            elif self.skills and not any(
+                m.get("role") == "assistant" for m in plan["messages"][plan["currentTurnStart"] :]
+            ):
                 available = self.skills()
                 if available:
                     plan["availableWorkflows"] = [

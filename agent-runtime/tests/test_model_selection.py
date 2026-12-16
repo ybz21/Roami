@@ -466,6 +466,10 @@ async def test_standalone_native_session_startup_prompt_expands_session_and_pres
                 ),
             )
             assert seen_prompts
+            system_msgs = [m["content"] for m in seen_prompts[0] if m["role"] == "system"]
+            assert not any(
+                "回传 Main" in s or "task-execution" in s or "# 执行约定" in s for s in system_msgs
+            )
             user_msgs = [m["content"] for m in seen_prompts[0] if m["role"] == "user"]
             assert len(user_msgs) == 1
             assert "# 任务：\n\nFix login" in user_msgs[0]
@@ -477,7 +481,7 @@ async def test_standalone_native_session_startup_prompt_expands_session_and_pres
                 "data"
             ]
             assert [m["content"]["text"] for m in convo["messages"] if m["role"] == "user"] == [
-                "Fix login"
+                user_msgs[0]
             ]
     finally:
         await runtime.close()
@@ -573,6 +577,78 @@ async def test_blank_standalone_native_session_injects_startup_prompt_once_on_fi
             ).json()["data"]
             assert [
                 m["content"]["text"] for m in convo_after["messages"] if m["role"] == "user"
-            ] == ["First task", "Second follow-up"]
+            ] == [first_users[0], "Second follow-up"]
+    finally:
+        await runtime.close()
+
+
+async def test_workflow_selection_hint_does_not_repeat_after_first_tool_step(store, tmp_path):
+    from roami_agent.protocol.models import ModelEvent
+
+    seen_prompts = []
+
+    class TwoStepModel(ConversationModel):
+        async def stream(self, messages, tools):
+            if not tools:
+                async for event in super().stream(messages, tools):
+                    yield event
+                return
+            seen_prompts.append(messages)
+            if len(seen_prompts) == 1:
+                yield ModelEvent(
+                    "tool",
+                    {
+                        "id": "step-1",
+                        "function": {"name": "tool_list", "arguments": '{"query": "arch"}'},
+                    },
+                )
+            else:
+                yield ModelEvent("text", "Done")
+
+    workdir = tmp_path / "wt-skill"
+    workdir.mkdir()
+    runtime = Runtime(store, TwoStepModel())
+    await runtime.capability_imports.save(
+        "local",
+        "skills",
+        {
+            "name": "mobile-only",
+            "description": "Mobile app UI design only",
+            "text": "Mobile UI steps",
+            "files": {},
+        },
+    )
+    await runtime.start()
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=create_app(runtime)),
+            base_url="http://test",
+            headers={"X-Roami-Owner": "alice"},
+        ) as client:
+            created = await client.post(
+                "/v1/native-sessions",
+                json={
+                    "requestKey": "no-repeat-skill-1",
+                    "title": "Arch",
+                    "task": "Draw architecture",
+                    "directory": str(workdir),
+                },
+            )
+            assert created.status_code == 202
+            task_id = created.json()["data"]["taskId"]
+            await until(
+                store,
+                lambda db: row(
+                    db, "SELECT id FROM tasks WHERE id=? AND state='succeeded'", (task_id,)
+                ),
+            )
+            assert len(seen_prompts) == 2
+            marker = "Optional workflow selection for this request: "
+            assert any(
+                m["role"] == "system" and m["content"].startswith(marker) for m in seen_prompts[0]
+            )
+            assert not any(
+                m["role"] == "system" and m["content"].startswith(marker) for m in seen_prompts[1]
+            )
     finally:
         await runtime.close()
