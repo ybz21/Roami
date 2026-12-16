@@ -153,8 +153,7 @@ it.each(['project', 'revision', 'run', 'closure', 'native identity', 'instance M
   expect(await screen.findByText(kind === 'live missing' ? 'swarm.member.dormantWake' : 'swarm.member.sessionUnavailable')).toBeTruthy()
   expect(screen.getByRole('button', { name: kind === 'live missing' ? 'swarm.sessionRecovery.action' : 'agent.retry' })).toBeTruthy()
   expect(screen.queryByText('codex:original')).toBeNull(); expect(screen.queryByText(/^native:/)).toBeNull()
-  if (kind === 'live missing') expect(screen.getByPlaceholderText('swarm.member.wakePlaceholder')).toBeTruthy()
-  else expect(screen.queryByPlaceholderText('swarm.member.wakePlaceholder')).toBeNull()
+  expect(screen.getByPlaceholderText('swarm.member.wakePlaceholder')).toBeTruthy()
   expect(state.api.mock.calls.every(call => call[0] === 'GET')).toBe(true)
 })
 it('discards a deferred old-run response when the member advances, and immediately drops a removed live session', async () => {
@@ -305,31 +304,96 @@ it('sends a wake message directly to a dormant recoverable member and reuses its
   expect(posts[1]).toEqual([
     'POST',
     '/agent/swarms/swarm/messages',
-    expect.objectContaining({
+    {
       audience: 'member',
       recipientMemberId: 'member',
-      workId: 'work',
-      taskRevision: 2,
       text: 'Wake up and continue',
       commandKey: expect.any(String),
-    }),
+    },
   ])
   await waitFor(() => expect(input.value).toBe(''))
   expect(screen.getByText('swarm.member.wakeSent')).toBeTruthy()
   expect(state.privateRefresh).toHaveBeenCalledOnce()
 })
 
-it.each(['unknown attempt', 'unknown outcome'])('withholds wake composer when the member has %s', async kind => {
+it.each(['unknown attempt', 'unknown outcome', 'closed session'])('keeps wake composer available and sends lightweight wake for %s', async kind => {
   state.sessions = []
   const data = snapshot('claude')
   data.members![0].provider = { generation: 2, model: 'fixture', sessionId: 'original' }
   const attempt = kind === 'unknown attempt'
     ? { ...detail('claude').attempts[0], state: 'unknown' }
-    : { ...detail('claude').attempts[0], state: 'failed', result: { outcomeKnown: false } }
-  state.api.mockResolvedValue({ data: { ...detail('claude'), attempts: [attempt] } })
+    : kind === 'unknown outcome'
+      ? { ...detail('claude').attempts[0], state: 'failed', result: { outcomeKnown: false } }
+      : { ...detail('claude').attempts[0], state: 'failed' }
+  const taskDetail = {
+    ...detail('claude'),
+    attempts: [attempt],
+    ...(kind === 'closed session' ? { sessionClosure: { state: 'closed' } } : {}),
+  }
+  state.api.mockImplementation(async method => method === 'GET' ? { data: taskDetail } : { data: { ok: true } })
+  render(view(data))
+  const input = await screen.findByPlaceholderText<HTMLTextAreaElement>('swarm.member.wakePlaceholder')
+  fireEvent.change(input, { target: { value: 'Wake from ' + kind } })
+  fireEvent.click(screen.getByRole('button', { name: 'common.send' }))
+  await waitFor(() => expect(state.api).toHaveBeenCalledWith('POST', '/agent/swarms/swarm/messages', {
+    audience: 'member',
+    recipientMemberId: 'member',
+    text: 'Wake from ' + kind,
+    commandKey: expect.any(String),
+  }))
+  expect(screen.getByText('swarm.member.wakeSent')).toBeTruthy()
+})
+
+it.each(['archived', 'retired'])('withholds wake composer when member is %s', async kind => {
+  state.sessions = []
+  const data = snapshot('claude')
+  if (kind === 'archived') data.archived = true
+  if (kind === 'retired') {
+    data.members![0].state = 'retired'
+    data.members![0].retiredAtMs = 123456
+  }
+  state.api.mockResolvedValue({ data: detail('claude') })
   render(view(data))
   expect(await screen.findByText('swarm.member.sessionUnavailable')).toBeTruthy()
   expect(screen.queryByPlaceholderText('swarm.member.wakePlaceholder')).toBeNull()
+})
+
+it.each(['TASK_REVISION_CHANGED', 'TASK_SESSION_CLOSED'])('falls back to lightweight send when direct send hits %s', async code => {
+  const data = snapshot()
+  state.api
+    .mockResolvedValueOnce({ data: detail() })
+    .mockRejectedValueOnce(Object.assign(new Error(code), { apiError: { code } }))
+    .mockResolvedValueOnce({ data: { ok: true } })
+  render(view(data))
+  fireEvent.click(await screen.findByText('codex:original'))
+  await waitFor(() => expect(state.api.mock.calls.filter(call => call[0] === 'POST')).toHaveLength(2))
+  const posts = state.api.mock.calls.filter(call => call[0] === 'POST')
+  expect(posts[0]).toEqual([
+    'POST',
+    '/agent/swarms/swarm/messages',
+    {
+      audience: 'member',
+      recipientMemberId: 'member',
+      workId: 'work',
+      taskRevision: 2,
+      text: 'Continue',
+      commandKey: expect.any(String),
+    },
+  ])
+  expect(posts[1]).toEqual([
+    'POST',
+    '/agent/swarms/swarm/messages',
+    {
+      audience: 'member',
+      recipientMemberId: 'member',
+      text: 'Continue',
+      commandKey: expect.any(String),
+    },
+  ])
+  expect(posts[1][2].commandKey).not.toBe(posts[0][2].commandKey)
+  expect(localStorage.getItem('roami.swarm.member.pending:/agent/swarms/swarm:member')).toBeNull()
+  expect(state.privateRefresh).toHaveBeenCalledOnce()
+  expect(props.onChanged).toHaveBeenCalledOnce()
 })
 
 it('disables the wake composer while member intake is paused', async () => {
@@ -379,7 +443,7 @@ it('allows retrying a pre-launch failed member directly from private chat', asyn
   expect(screen.getByText('swarm.member.prelaunchFailed')).toBeTruthy()
   fireEvent.change(input, { target: { value: 'Retry launch now' } })
   fireEvent.click(screen.getByRole('button', { name: 'common.send' }))
-  await waitFor(() => expect(state.api).toHaveBeenCalledWith('POST', '/agent/swarms/swarm/messages', expect.objectContaining({
-    audience: 'member', recipientMemberId: 'member', workId: 'work', taskRevision: 2, text: 'Retry launch now',
-  })))
+  await waitFor(() => expect(state.api).toHaveBeenCalledWith('POST', '/agent/swarms/swarm/messages', {
+    audience: 'member', recipientMemberId: 'member', text: 'Retry launch now', commandKey: expect.any(String),
+  }))
 })

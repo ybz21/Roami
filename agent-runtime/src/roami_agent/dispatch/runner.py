@@ -655,6 +655,8 @@ class TaskDispatcher:
         confirmation=False,
         prepare_confirmation=None,
     ):
+        drained = [False]
+
         def write(db, result=result, state=state):
             current = row(db, "SELECT * FROM tasks WHERE id=?", (task["id"],))
             if confirmation:
@@ -801,10 +803,7 @@ class TaskDispatcher:
                     task_id=task["id"],
                     key=key,
                 )
-                if job_id:
-                    db.execute("UPDATE jobs SET state='done' WHERE id=?", (job_id,))
-                return
-            if task["parent_task_id"]:
+            elif task["parent_task_id"]:
                 event(
                     db,
                     task["origin_conversation_id"],
@@ -812,12 +811,9 @@ class TaskDispatcher:
                     completion,
                     task_id=task["id"],
                 )
-                if job_id:
-                    db.execute("UPDATE jobs SET state='done' WHERE id=?", (job_id,))
-                return
             # Acceptance records the user's decision without repeating the result in Main.
             # Standalone native sessions have no parent Main conversation to notify.
-            if (
+            elif (
                 (confirmation and state == "succeeded")
                 or json.loads(task["intent_json"]).get("standalone")
                 or row(
@@ -834,32 +830,38 @@ class TaskDispatcher:
                     task_id=task["id"],
                     key=key,
                 )
-                if job_id:
-                    db.execute("UPDATE jobs SET state='done' WHERE id=?", (job_id,))
-                return
-            from roami_agent.dispatch.swarm_completion_bridge import route
+            else:
+                from roami_agent.dispatch.swarm_completion_bridge import route
 
-            if route(db, current, run, completion, key):
-                if job_id:
-                    db.execute("UPDATE jobs SET state='done' WHERE id=?", (job_id,))
-                return
-            if not row(db, "SELECT id FROM jobs WHERE dedupe_key=?", (key,)):
-                tid = identity()
-                db.execute(
-                    "INSERT INTO turns(id,conversation_id,branch_id,trigger_kind,state,created_ms) VALUES(?,?,?,'completion','queued',?)",
-                    (tid, task["origin_conversation_id"], task["origin_branch_id"], now_ms()),
-                )
-                db.execute(
-                    "INSERT INTO jobs(id,kind,aggregate_id,dedupe_key,payload_json,state,available_ms) VALUES(?,'turn.run',?,?,?,'queued',?)",
-                    (identity(), tid, key, encoded({"completion": completion}), now_ms()),
-                )
-                event(
-                    db,
-                    task["origin_conversation_id"],
-                    "task." + state,
-                    completion,
-                    task_id=task["id"],
-                )
+                if not route(db, current, run, completion, key) and not row(
+                    db, "SELECT id FROM jobs WHERE dedupe_key=?", (key,)
+                ):
+                    tid = identity()
+                    db.execute(
+                        "INSERT INTO turns(id,conversation_id,branch_id,trigger_kind,state,created_ms) VALUES(?,?,?,'completion','queued',?)",
+                        (
+                            tid,
+                            task["origin_conversation_id"],
+                            task["origin_branch_id"],
+                            now_ms(),
+                        ),
+                    )
+                    db.execute(
+                        "INSERT INTO jobs(id,kind,aggregate_id,dedupe_key,payload_json,state,available_ms) VALUES(?,'turn.run',?,?,?,'queued',?)",
+                        (identity(), tid, key, encoded({"completion": completion}), now_ms()),
+                    )
+                    event(
+                        db,
+                        task["origin_conversation_id"],
+                        "task." + state,
+                        completion,
+                        task_id=task["id"],
+                    )
+            if state in {"succeeded", "waiting_user"}:
+                from roami_agent.dispatch.swarm_completion_bridge import drain_member_inbox
+
+                if drain_member_inbox(db, task["id"]):
+                    drained[0] = True
             if job_id:
                 db.execute("UPDATE jobs SET state='done' WHERE id=?", (job_id,))
 
@@ -870,6 +872,8 @@ class TaskDispatcher:
                 record(db)
 
         await self.db.call(commit if prepare_confirmation else write, write=True)
+        if drained[0] and self.wakeup is not None:
+            self.wakeup.set()
 
     async def confirm(
         self,

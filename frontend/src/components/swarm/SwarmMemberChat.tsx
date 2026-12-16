@@ -24,6 +24,7 @@ import SwarmSessionRecovery from './SwarmSessionRecovery'
 type PendingDelivery = { text: string; revision: number | null; key: string; workId: string; taskId?: string }
 type MemberPending = PendingDelivery & (
   { kind: 'private'; recipientMemberId: string; taskId: string; revision: number }
+  | { kind: 'wake'; recipientMemberId: string }
   | { kind: 'unassigned'; recipientMemberId: string }
   | { kind: 'legacy' | 'conflict' }
 )
@@ -36,6 +37,8 @@ function readPending(value: unknown, memberId: string): MemberPending | null {
     taskId: typeof record.taskId === 'string' ? record.taskId : undefined }
   if (record.kind === 'private') return record.recipientMemberId === memberId && base.taskId && revision !== null
     ? { ...base, kind: 'private', recipientMemberId: memberId, taskId: base.taskId, revision } : { ...base, kind: 'conflict' }
+  if (record.kind === 'wake') return record.recipientMemberId === memberId
+    ? { ...base, kind: 'wake', recipientMemberId: memberId } : { ...base, kind: 'conflict' }
   if (record.kind === 'unassigned') return record.recipientMemberId === memberId
     ? { ...base, kind: 'unassigned', recipientMemberId: memberId } : { ...base, kind: 'conflict' }
   return { ...base, kind: record.kind === 'conflict' ? 'conflict' : 'legacy' }
@@ -76,9 +79,13 @@ export default function SwarmMemberChat({ data, member, onMain, onGroup, onSessi
     writePersisted(pendingKey, next ? JSON.stringify(next) : null)
   }
   const needsReview = (value: MemberPending | null) => Boolean(value && (
-    value.kind === 'unassigned' ? Boolean(taskId) : value.kind !== 'private' || value.workId !== member.work?.id || value.taskId !== taskId
+    value.kind === 'unassigned' ? Boolean(taskId)
+      : value.kind === 'wake' ? (value.taskId || '') !== (taskId || '')
+        : value.kind !== 'private' || value.workId !== member.work?.id || value.taskId !== taskId
   ))
   const reviewRequired = needsReview(pending)
+  const memberWritable = !data.archived && member.state !== 'retired'
+    && !member.registered?.retiredAtMs && Boolean(member.registered)
   const blockedReason = reviewRequired ? t('swarm.workspace.pendingReviewRequired') :
     member.registered?.intakePaused ? t('swarm.workspace.intakePaused') : data.workPause ? t('swarm.work.paused') :
     !privateHistory.supported && !privateHistory.loading ? t('swarm.workspace.privateUnavailable') : ''
@@ -98,43 +105,47 @@ export default function SwarmMemberChat({ data, member, onMain, onGroup, onSessi
     setWakeError('')
     setWakeSent(false)
   }, [identity])
+  const sendLightweight = async (text: string, previous: MemberPending | null) => {
+    const request: MemberPending = previous?.kind === 'wake' && previous.text === text ? previous : {
+      kind: 'wake', recipientMemberId: member.id, text, revision: null, workId: member.work?.id || '', taskId, key: crypto.randomUUID(),
+    }
+    if (request !== previous) storePending(request)
+    try {
+      await api('POST', '/agent/swarms/' + encodeURIComponent(data.id) + '/messages', {
+        audience: 'member', recipientMemberId: request.recipientMemberId,
+        text: request.text, commandKey: request.key,
+      })
+    } catch (cause) {
+      const code = (cause as { apiError?: { code?: string } }).apiError?.code
+      if (code === 'REQUEST_KEY_CONFLICT') {
+        if (pendingRef.current?.key === request.key) storePending({ ...request, kind: 'conflict' })
+        throw new Error(t('swarm.workspace.pendingConflict'))
+      }
+      if (code === 'SWARM_MEMBER_INTAKE_PAUSED' || code === 'TASK_REVISION_CHANGED' || code === 'SWARM_WORK_PAUSED' || code === 'TASK_SESSION_CLOSED') {
+        if (pendingRef.current?.key === request.key) storePending(null)
+        onChanged()
+        const mapped = swarmActionErrorKey(code)
+        if (mapped) throw new Error(t(mapped))
+      }
+      throw cause
+    }
+    if (pendingRef.current?.key === request.key) storePending(null)
+    privateHistory.refresh()
+    onChanged()
+  }
   const send = async (text: string) => {
     const previous = pendingRef.current
     if (needsReview(previous)) throw new Error(t('swarm.workspace.pendingReviewRequired'))
     if (blockedReason) throw new Error(blockedReason)
-    if (data.archived || nodeApi('/agent/swarms/' + data.id) + ':' + memberSessionIdentity(data, member) !== identity) throw new Error(t('swarm.member.sessionUnavailable'))
-    if (canStartUnassigned && !member.work?.task_id) {
-      const request = previous?.kind === 'unassigned' && previous.text === text ? previous : {
-        kind: 'unassigned' as const, recipientMemberId: member.id, text, revision: null, workId: '', key: crypto.randomUUID(),
-      }
-      if (request !== previous) storePending(request)
-      try {
-        await api('POST', '/agent/swarms/' + encodeURIComponent(data.id) + '/messages', {
-          audience: 'member', recipientMemberId: request.recipientMemberId,
-          text: request.text, commandKey: request.key,
-        })
-      } catch (cause) {
-        const code = (cause as { apiError?: { code?: string } }).apiError?.code
-        if (code === 'REQUEST_KEY_CONFLICT') {
-          if (pendingRef.current?.key === request.key) storePending({ ...request, kind: 'conflict' })
-          throw new Error(t('swarm.workspace.pendingConflict'))
-        }
-        if (code === 'SWARM_MEMBER_INTAKE_PAUSED' || code === 'TASK_REVISION_CHANGED' || code === 'SWARM_WORK_PAUSED') {
-          if (pendingRef.current?.key === request.key) storePending(null)
-          onChanged()
-          const mapped = swarmActionErrorKey(code)
-          if (mapped) throw new Error(t(mapped))
-        }
-        throw cause
-      }
-      if (pendingRef.current?.key === request.key) storePending(null)
-      privateHistory.refresh()
-      onChanged()
+    if (!memberWritable || nodeApi('/agent/swarms/' + data.id) + ':' + memberSessionIdentity(data, member) !== identity) {
+      throw new Error(t('swarm.member.sessionUnavailable'))
+    }
+    if (!target || !member.work?.task_id || !member.work.revision) {
+      await sendLightweight(text, previous)
       return
     }
-    if (!member.work?.task_id || !member.work.revision || (!target && !canWakeSend)) throw new Error(t('swarm.member.sessionUnavailable'))
-    const request = previous?.kind === 'private' && previous.text === text ? previous : {
-      kind: 'private' as const, recipientMemberId: member.id, text, revision: member.work.revision,
+    const request: MemberPending = previous?.kind === 'private' && previous.text === text ? previous : {
+      kind: 'private', recipientMemberId: member.id, text, revision: member.work.revision,
       workId: member.work.id, taskId: member.work.task_id, key: crypto.randomUUID(),
     }
     if (request !== previous) storePending(request)
@@ -149,10 +160,16 @@ export default function SwarmMemberChat({ data, member, onMain, onGroup, onSessi
         if (pendingRef.current?.key === request.key) storePending({ ...request, kind: 'conflict' })
         throw new Error(t('swarm.workspace.pendingConflict'))
       }
-      if (code === 'SWARM_MEMBER_INTAKE_PAUSED' || code === 'TASK_REVISION_CHANGED') {
+      if (code === 'TASK_REVISION_CHANGED' || code === 'TASK_SESSION_CLOSED') {
+        if (pendingRef.current?.key === request.key) storePending(null)
+        await sendLightweight(text, null)
+        return
+      }
+      if (code === 'SWARM_MEMBER_INTAKE_PAUSED' || code === 'SWARM_WORK_PAUSED') {
         if (pendingRef.current?.key === request.key) storePending(null)
         onChanged()
-        if (code === 'SWARM_MEMBER_INTAKE_PAUSED') throw new Error(t('swarm.workspace.intakePaused'))
+        const mapped = swarmActionErrorKey(code)
+        if (mapped) throw new Error(t(mapped))
       }
       throw cause
     }
@@ -172,19 +189,15 @@ export default function SwarmMemberChat({ data, member, onMain, onGroup, onSessi
   const { target, recoverable } = memberSession(data, member, loading ? undefined : loaded.detail, sessions.failed ? [] : sessions.value)
   const canRecover = recoverable && sessions.loaded && !sessions.failed
   const latestAttempt = loading ? undefined : loaded.detail?.attempts?.[0]
-  const attemptResolved = latestAttempt?.state !== 'unknown' && latestAttempt?.result?.outcomeKnown !== false
-  const canPrelaunchWake = !target && !canRecover && !!member.work?.task_id && !!member.work.revision && !data.archived
-    && !!loaded.detail && attemptResolved && latestAttempt?.state === 'failed'
+  const isPrelaunchFailed = !canRecover && Boolean(taskId) && latestAttempt?.state === 'failed'
     && !latestAttempt?.sessionId && !member.registered?.provider?.sessionId
-    && !['closing', 'closed', 'unknown'].includes(loaded.detail.sessionClosure?.state || '')
-    && !['closing', 'closed', 'unknown'].includes(member.registered?.instance?.state || '')
-  const canStartUnassigned = !target && !taskId && !canRecover && !data.archived
-    && member.state !== 'retired' && Boolean(member.registered)
-    && !member.registered?.retiredAtMs
-    && (!member.registered?.workId || Boolean(member.work && !member.work.task_id && !member.work.dependencies.length))
-    && !['closing', 'closed', 'unknown'].includes(member.registered?.instance?.state || '')
-  const canWakeSend = !target && (canRecover || canPrelaunchWake) && !!member.work?.task_id && !!member.work.revision && !data.archived && !!loaded.detail && attemptResolved
-  const canComposeOffline = canWakeSend || canStartUnassigned
+  const canComposeOffline = !target && memberWritable
+  const offlineStatus = wakeSent
+    ? (!taskId ? 'swarm.member.startSent' : 'swarm.member.wakeSent')
+    : !taskId ? 'swarm.member.unassignedStart'
+      : canRecover ? 'swarm.member.dormantWake'
+        : isPrelaunchFailed ? 'swarm.member.prelaunchFailed'
+          : 'swarm.member.sessionUnavailable'
   const sendWake = async () => {
     const body = wakeDraft.trim()
     if (!body || wakeSending || blockedReason || !canComposeOffline) return
@@ -237,7 +250,7 @@ export default function SwarmMemberChat({ data, member, onMain, onGroup, onSessi
         <div className="swarm-member-wake-head">
           <SwarmSessionRecovery
             key={identity}
-            status={wakeSent ? (canStartUnassigned ? 'swarm.member.startSent' : 'swarm.member.wakeSent') : canStartUnassigned ? 'swarm.member.unassignedStart' : canPrelaunchWake ? 'swarm.member.prelaunchFailed' : 'swarm.member.dormantWake'}
+            status={offlineStatus}
             swarmId={canRecover ? data.id : undefined}
             refresh={canRecover || taskId ? async () => { setRetry(value => value + 1); await onChanged() } : undefined}
           >
@@ -257,7 +270,7 @@ export default function SwarmMemberChat({ data, member, onMain, onGroup, onSessi
           value={wakeDraft}
           onChange={value => { setWakeDraft(value); if (wakeError) setWakeError('') }}
           label={t('agent.message')}
-          placeholder={t(canStartUnassigned ? 'swarm.member.startPlaceholder' : 'swarm.member.wakePlaceholder')}
+          placeholder={t(!taskId ? 'swarm.member.startPlaceholder' : 'swarm.member.wakePlaceholder')}
           disabled={!!blockedReason}
           send={{ label: t('common.send'), pending: wakeSending, disabled: !!blockedReason, onClick: () => void sendWake() }}
         />
