@@ -3,11 +3,13 @@
 import json
 
 from roami_agent.dispatch.swarm_member_stop import require_stopped_member_task
+from roami_agent.dispatch.swarm_work_control import work_pause_view
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.executor_kind import is_executor
+from roami_agent.protocol.identity import identity
 from roami_agent.storage.database import row
 from roami_agent.storage.swarm_members import require_member_model_settled
-from roami_agent.storage.swarm_repository import changed, group, receipt
+from roami_agent.storage.swarm_repository import changed, enqueue, group, receipt
 
 
 def update_member(db, owner, sid, member_id, spec):
@@ -92,7 +94,7 @@ def update_member(db, owner, sid, member_id, spec):
                 team,
                 task,
                 allow_settled_native=True,
-                allow_waiting_review=not executor_changed,
+                allow_waiting_review=True,
             )
 
         next_generation = member["execution_generation"]
@@ -165,6 +167,14 @@ def update_member(db, owner, sid, member_id, spec):
             db.execute("UPDATE swarm_groups SET revision=revision+1 WHERE id=?", (sid,))
             team["revision"] += 1
             changed(db, team, "swarm.members_changed")
+            if (
+                executor_changed
+                and work
+                and not team["paused"]
+                and not team["archived"]
+                and work_pause_view(db, sid) is None
+            ):
+                enqueue(db, sid, identity())
 
         return {
             "id": sid,

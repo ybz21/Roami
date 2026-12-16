@@ -1,6 +1,7 @@
 """Project names, receipts and Main messages share one durable scope."""
 
 import asyncio
+import copy
 import json
 from contextlib import aclosing
 from types import SimpleNamespace
@@ -179,6 +180,13 @@ async def test_swarm_status_counts_confirmed_current_work_and_keeps_history(scop
     apply_current_work(running, roster)
     assert running["state"] == "running"
     assert [item["state"] for item in running["work"]] == ["running", "blocked"]
+
+    # Switching a member's executor keeps them in currentMemberIds even when the static project roster still lists the old executor.
+    switched = copy.deepcopy(running)
+    switched["members"][0]["executor"] = "mcode"
+    apply_current_work(switched, roster)
+    assert current["id"] in switched["currentMemberIds"]
+    assert switched["work"][0]["id"] in switched["currentWorkIds"]
 
     async def unavailable(_scope):
         raise TimeoutError

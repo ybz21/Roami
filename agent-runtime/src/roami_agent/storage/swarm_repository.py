@@ -227,11 +227,7 @@ def apply_current_work(value, members):
     if value["memberProtocol"] != 1:
         unavailable_current_work(value)
         return
-    registered = [
-        member
-        for member in value["members"]
-        if member["id"] in members and members[member["id"]] == member["executor"]
-    ]
+    registered = [member for member in value["members"] if member["id"] in members]
     current_ids = {member["workId"] for member in registered if member["workId"]}
     active_work = [item for item in value["work"] if item["id"] in current_ids]
     states = {item["state"] for item in active_work}

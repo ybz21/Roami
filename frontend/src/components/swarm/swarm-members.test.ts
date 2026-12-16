@@ -64,7 +64,10 @@ it('never guesses bindings from matching names, labels or task IDs', () => {
   expect(result.historical).toHaveLength(1)
   expect(result.unbound).toEqual(roles)
   expect(swarmRoleMembers(data, [{ ...roles[0], memberId: 'role' }], 'other-project').current).toEqual([])
-  expect(swarmRoleMembers(data, [{ ...roles[0], memberId: 'role', executor: 'native' }], 'project').current).toEqual([])
+  // Switching a member's executor in the UI keeps the role binding and display name intact.
+  const switched = swarmRoleMembers(data, [{ ...roles[0], memberId: 'role', executor: 'native' }], 'project')
+  expect(switched.current.map(item => [item.id, item.name, item.executor])).toEqual([['role', 'Writer', 'codex']])
+  expect(switched.unbound).toEqual([])
 })
 
 it('preserves unassigned member identities and rejects duplicate role bindings', () => {

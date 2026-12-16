@@ -1,6 +1,6 @@
 export default {
   'swarm.error.delegationActive': '该成员仍在当前持续目标委托中。请先更新或撤销委托，再移出成员。',
-  'swarm.error.memberStopRequired': '请先停止该成员正在运行的任务，再移出成员。',
+  'swarm.error.memberStopRequired': '该成员当前有正在执行的任务，请先停止后再调整或移出。',
   'swarm.error.memberStopUnconfirmed': '该成员上次执行的停止结果尚未确认。请先在任务详情核对，再移出成员。',
   'swarm.error.memberRetired': '该成员已移出。请先恢复成员资格，再重试。',
   'swarm.error.memberIntakePaused': '该成员已暂停接单。请先在成员设置中恢复接单。',
