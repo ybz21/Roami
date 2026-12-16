@@ -100,7 +100,7 @@ func readClaudeReadonlyLoss(binding execrecord.SessionBinding, turn, promptHash 
 			return nil, nil
 		}
 		switch record.Type {
-		case "last-prompt", "mode", "permission-mode", "atis-latch", "tools-used", "api-request-blob", "api-request", "api-request-shape", "file-history-snapshot", "file-history-delta", "cost-state", "ai-title":
+		case "last-prompt", "mode", "permission-mode", "atis-latch", "tools-used", "api-request-blob", "api-request", "api-request-shape", "api-request-route", "file-history-snapshot", "file-history-delta", "cost-state", "ai-title":
 			continue
 		case "attachment", "user", "assistant":
 		default:

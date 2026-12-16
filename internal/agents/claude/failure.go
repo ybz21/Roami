@@ -197,7 +197,7 @@ func claudeRejectedWindow(binding execrecord.SessionBinding, turn, promptHash st
 			default:
 				return nil, ""
 			}
-		case "api-request-shape", "api-request-blob", "api-request":
+		case "api-request-shape", "api-request-blob", "api-request", "api-request-route":
 			if result != nil || commandStep != 0 {
 				return nil, ""
 			}

@@ -135,7 +135,7 @@ func readClaudeInterruptedEvidence(binding execrecord.SessionBinding, turn, prom
 		}
 		if terminal {
 			switch record.Type {
-			case "cost-state", "last-prompt", "mode", "permission-mode", "atis-latch", "tools-used", "file-history-snapshot", "file-history-delta", "ai-title":
+			case "cost-state", "last-prompt", "mode", "permission-mode", "atis-latch", "tools-used", "file-history-snapshot", "file-history-delta", "ai-title", "api-request-route":
 				continue
 			}
 			return nil, "", nil
@@ -160,7 +160,7 @@ func readClaudeInterruptedEvidence(binding execrecord.SessionBinding, turn, prom
 				if linked {
 					companions.observe(record, nil)
 				}
-			case "last-prompt", "mode", "permission-mode", "atis-latch", "tools-used", "api-request-blob", "api-request", "api-request-shape", "file-history-snapshot", "file-history-delta", "cost-state", "ai-title":
+			case "last-prompt", "mode", "permission-mode", "atis-latch", "tools-used", "api-request-blob", "api-request", "api-request-shape", "api-request-route", "file-history-snapshot", "file-history-delta", "cost-state", "ai-title":
 			default:
 				return nil, "", nil
 			}

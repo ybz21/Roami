@@ -51,7 +51,7 @@ func readClaudeNativeIdle(input io.Reader, state record.Lifecycle) bool {
 			return false
 		}
 		switch r.Type {
-		case "api-request", "api-request-blob", "api-request-shape":
+		case "api-request", "api-request-blob", "api-request-shape", "api-request-route":
 			if final {
 				return false
 			}

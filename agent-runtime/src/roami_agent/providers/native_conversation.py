@@ -119,49 +119,95 @@ class NativeConversation:
         prompt = self.prompt_intro()
         prepared = None
         launch_turn = {**self.turn, "native_launch_key": key}
-        if (
-            self.capabilities
-            and self.binding["executor"] == "claude"
-            and self.turn.get("trigger_kind") == "continuation"
-            and len(payload_bytes) > INLINE_LIMIT
-        ):
-            packet = NativePrompt(messages)
-            if packet.batch_index is not None:
-                prepared = packet
-        if prepared is None:
-            prompt += (
-                "\nThe following is the host-prepared conversation context, with its original roles:\n"
-                + payload
-            )
-        if self.capabilities:
-            if prepared is not None:
-                prompt += await self.capabilities.brief(
-                    self.binding,
-                    launch_turn,
-                    prepared_context=prepared,
-                    available_bytes=INLINE_LIMIT - len(prompt.encode()),
+        swarm_user_chat = (
+            bool(self.turn.get("swarmId"))
+            and self.turn.get("trigger_kind") == "user"
+            and (self.capabilities is None or hasattr(self.capabilities, "chat_brief"))
+        )
+        if swarm_user_chat:
+            user_text = ""
+            for msg in reversed(messages or []):
+                if msg.get("role") == "user":
+                    content = msg.get("content")
+                    if isinstance(content, str) and content.strip():
+                        user_text = content.strip()
+                        break
+                    if isinstance(content, list):
+                        parts = [
+                            item.get("text", "").strip()
+                            for item in content
+                            if isinstance(item, dict) and item.get("text")
+                        ]
+                        joined = "\n".join(p for p in parts if p)
+                        if joined:
+                            user_text = joined
+                            break
+            if user_text:
+                prefix = (
+                    "在群聊里，用户 找了你：\n"
+                    if self.turn.get("groupChatPostId") is not None
+                    else ""
                 )
+                prompt = prefix + user_text
+                if self.capabilities:
+                    prompt += "\n\n" + await self.capabilities.chat_brief(self.binding, launch_turn)
+                spec = {
+                    "key": key,
+                    "executor": self.binding["executor"],
+                    "sessionId": self.binding["session_id"],
+                    "preparedFrom": self.binding["launch_key"],
+                    "persistent": True,
+                    "promptFormat": "chat",
+                    "prompt": prompt.rstrip(),
+                }
             else:
-                schemas = [
-                    tool for tool in tools or [] if tool.get("function", {}).get("name") != "reply"
-                ]
+                swarm_user_chat = False
+        if not swarm_user_chat:
+            if (
+                self.capabilities
+                and self.binding["executor"] == "claude"
+                and self.turn.get("trigger_kind") == "continuation"
+                and len(payload_bytes) > INLINE_LIMIT
+            ):
+                packet = NativePrompt(messages)
+                if packet.batch_index is not None:
+                    prepared = packet
+            if prepared is None:
                 prompt += (
-                    "\nHost capability schemas for this turn follow. These are not native tools: "
-                    "invoke their exact names and arguments through the signed capability call below. "
-                    "Core read supports retained artifact:// paths; do not recover syntax or signed "
-                    "contexts from old transcripts.\n"
-                    + encoded(schemas)
-                    + "\nEnd host capability schemas.\n"
+                    "\nThe following is the host-prepared conversation context, with its original roles:\n"
+                    + payload
                 )
-                prompt += await self.capabilities.brief(self.binding, launch_turn)
-        spec = {
-            "key": key,
-            "executor": self.binding["executor"],
-            "sessionId": self.binding["session_id"],
-            "preparedFrom": self.binding["launch_key"],
-            "persistent": True,
-            "prompt": prompt.rstrip(),
-        }
+            if self.capabilities:
+                if prepared is not None:
+                    prompt += await self.capabilities.brief(
+                        self.binding,
+                        launch_turn,
+                        prepared_context=prepared,
+                        available_bytes=INLINE_LIMIT - len(prompt.encode()),
+                    )
+                else:
+                    schemas = [
+                        tool
+                        for tool in tools or []
+                        if tool.get("function", {}).get("name") != "reply"
+                    ]
+                    prompt += (
+                        "\nHost capability schemas for this turn follow. These are not native tools: "
+                        "invoke their exact names and arguments through the signed capability call below. "
+                        "Core read supports retained artifact:// paths; do not recover syntax or signed "
+                        "contexts from old transcripts.\n"
+                        + encoded(schemas)
+                        + "\nEnd host capability schemas.\n"
+                    )
+                    prompt += await self.capabilities.brief(self.binding, launch_turn)
+            spec = {
+                "key": key,
+                "executor": self.binding["executor"],
+                "sessionId": self.binding["session_id"],
+                "preparedFrom": self.binding["launch_key"],
+                "persistent": True,
+                "prompt": prompt.rstrip(),
+            }
         may_have_submitted = False
         progress = turn_progress.get()
         try:
