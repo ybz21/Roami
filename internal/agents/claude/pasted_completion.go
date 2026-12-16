@@ -190,7 +190,7 @@ func readClaudeTerminalOutcome(binding execrecord.SessionBinding, turn, promptHa
 					}
 					compact = true
 				}
-			case "attachment", "last-prompt", "mode", "permission-mode", "atis-latch", "tools-used", "api-request-blob", "api-request", "api-request-shape", "file-history-snapshot", "file-history-delta", "cost-state", "ai-title":
+			case "attachment", "last-prompt", "mode", "permission-mode", "atis-latch", "tools-used", "api-request-blob", "api-request", "api-request-shape", "api-request-route", "file-history-snapshot", "file-history-delta", "cost-state", "ai-title":
 			default:
 				return nil, nil
 			}

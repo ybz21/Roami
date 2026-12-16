@@ -107,6 +107,36 @@ class NativeMainCapabilities(ProfessionalCapabilities):
                 selected = candidate
         return prefix + encoded(selected) + suffix if selected else ""
 
+    async def chat_brief(self, binding, turn):
+        context = {
+            "kind": "project_main",
+            "owner": binding["owner_id"],
+            **({"projectId": binding["project_id"]} if binding.get("project_id") else {}),
+            "conversationId": binding["conversation_id"],
+            "turnId": turn["id"],
+            "leaseEpoch": turn["lease_epoch"],
+            "generation": binding["generation"],
+            "providerId": binding["provider_id"],
+        }
+        launch_key = turn.get("native_launch_key")
+        if launch_key and binding["executor"] == "claude":
+            context["nativeLaunchKey"] = launch_key
+        elif launch_key:
+            context["promptLaunchKey"] = launch_key
+        await self.db.call(lambda db: self.admitted(db, context, context["owner"]))
+        context["signature"] = self.signature(context)
+        path = self.write_context(context)
+        cli = shlex.quote(self.runtime.settings.cli_bin)
+        scope_arg = f"--context {shlex.quote(str(path))}"
+        discover = shlex.quote(encoded({"query": "swarm_status", "limit": 1}))
+        sid = turn.get("swarmId") or ""
+        return (
+            f"（团队 `{sid}`：直接回复即可自动发到群里；看群聊用 `{cli} swarm chat {sid} --limit 20`；"
+            f"查团队能力示例：\n"
+            f"{cli} agent capability call tool_list {scope_arg} --call discover-swarm-status --input {discover}\n"
+            f"常用能力：`swarm_status`、`swarm_post`、`swarm_members_register`。）"
+        )
+
     async def brief(self, binding, turn, *, prepared_context=None, available_bytes=0):
         context = {
             "kind": "project_main",

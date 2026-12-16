@@ -469,3 +469,41 @@ async def test_native_main_exposes_current_host_read_schema_without_native_tool_
     assert "artifact://" in prompt and "not native tools" in prompt
     await anext(model.stream(messages, []))
     assert calls[1]["key"] == calls[0]["key"]
+
+
+async def test_native_main_swarm_user_chat_uses_minimal_chat_prompt():
+    binding = fixture_binding()
+    calls = []
+
+    class Capabilities:
+        async def chat_brief(self, bound, turn):
+            assert bound is binding
+            return f"（团队 `{turn['swarmId']}`：直接回复即可自动发到群里）"
+
+        async def brief(self, *args, **kwargs):
+            raise AssertionError("full heavy brief should not run for swarm user chat")
+
+    async def command(sub, *args, **kwargs):
+        calls.append(kwargs["spec"])
+        return stopped(binding)
+
+    turn = {
+        **fixture_turn(),
+        "trigger_kind": "user",
+        "swarmId": "sw-promo",
+        "groupChatPostId": 99,
+    }
+    model = NativeMain(binding, turn, command, capabilities=Capabilities())
+    messages = [
+        {"role": "system", "content": "Huge system prompt"},
+        {"role": "user", "content": "Older history message"},
+        {"role": "assistant", "content": "Older assistant reply"},
+        {"role": "user", "content": "每个都能干起活来啊"},
+    ]
+    await anext(model.stream(messages, [{"type": "function", "function": {"name": "swarm_post"}}]))
+    spec = calls[0]
+    assert spec["promptFormat"] == "chat"
+    assert spec["prompt"].startswith("在群聊里，用户 找了你：\n每个都能干起活来啊")
+    assert "Older history message" not in spec["prompt"]
+    assert "End host capability schemas" not in spec["prompt"]
+    assert "The following is the host-prepared" not in spec["prompt"]

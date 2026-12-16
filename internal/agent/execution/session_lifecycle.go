@@ -337,6 +337,17 @@ func (s Service) continueSession(ctx context.Context, spec Spec) (Status, error)
 	if err != nil {
 		return Status{}, err
 	}
+	var peek record.Lifecycle
+	if journal.Read(path, &peek) == nil && (peek.State == "busy" || peek.State == "unknown") && peek.LaunchKey != "" && peek.LaunchKey != spec.Key {
+		if priorDir, keyErr := s.directory(peek.LaunchKey); keyErr == nil {
+			var cancel struct {
+				Cancel bool `json:"cancel"`
+			}
+			if journal.Read(filepath.Join(priorDir, "cancel.json"), &cancel) == nil && cancel.Cancel {
+				_, _ = s.ReconcileSession(ctx, peek.LaunchKey)
+			}
+		}
+	}
 	stateUnlock, err := journal.LockContext(ctx, filepath.Join(filepath.Dir(path), "state.lock"))
 	if err != nil {
 		return Status{}, err
